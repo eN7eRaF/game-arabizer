@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.37.0"
+VERSION = "5.37.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3857,6 +3857,7 @@ ENGINE_PRESETS = {
     "twine": ("Twine (SugarCube / Harlowe)", "none"),
     "tyrano": ("TyranoScript / TyranoBuilder", "none"),
     "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
+    "wolf": ("WOLF RPG Editor", "reshape_reverse"),
     "custom": ("مخصص", None),
 }
 
@@ -4036,6 +4037,10 @@ def detect_game(folder):
     r = detect_tyrano(f, names)
     if r:
         return r
+    # --- WOLF RPG Editor: نتعرف عليها ونضيفها للمكتبة (التعريب قيد البناء) ---
+    if any(n.lower().endswith(".wolf") for n in names) or os.path.isfile(j("Data", "BasicData", "Game.dat")) \
+            or os.path.isfile(j("Data", "BasicData", "CommonEvent.dat")):
+        return res("wolf", [], "لعبة WOLF RPG Editor: تعريبها قيد البناء. أنشئ «تقرير مشكلة» لهذه اللعبة ليصلني شكل ملفاتها.")
     # --- Kirikiri / KAG ---
     r = detect_kirikiri(f, names)
     if r:
@@ -12785,7 +12790,7 @@ PROVIDERS = [("google", "Google — مجاني بدون مفتاح"), ("anthropi
              ("openai", "OpenAI / DeepSeek / OpenRouter / Ollama")]
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
 ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔️", "godot4": "🤖", "godot3": "🤖",
-               "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭", "kirikiri": "🌸"}
+               "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭", "kirikiri": "🌸", "wolf": "🐺"}
 
 
 def load_cfg():
