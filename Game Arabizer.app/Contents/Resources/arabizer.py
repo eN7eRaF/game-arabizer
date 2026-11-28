@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.33.0"
+VERSION = "5.34.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3810,6 +3810,7 @@ ENGINE_PRESETS = {
     "rgss": ("RPG Maker XP / VX / VX Ace", "reshape_reverse"),
     "twine": ("Twine (SugarCube / Harlowe)", "none"),
     "tyrano": ("TyranoScript / TyranoBuilder", "none"),
+    "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
     "custom": ("مخصص", None),
 }
 
@@ -3989,6 +3990,10 @@ def detect_game(folder):
     r = detect_tyrano(f, names)
     if r:
         return r
+    # --- Kirikiri / KAG ---
+    r = detect_kirikiri(f, names)
+    if r:
+        return r
     # --- Twine (ملف HTML واحد) ---
     htmls = [j(n) for n in names if n.lower().endswith((".html", ".htm")) and os.path.isfile(j(n))]
     tw = [h for h in htmls if is_twine_html(h)]
@@ -4070,6 +4075,8 @@ def detect_tyrano(f, names):
             bases += [os.path.join(f, n, "Contents", "Resources", "app.nw"), os.path.join(f, n, "Contents", "Resources", "app")]
     for b in bases:
         sd = os.path.join(b, "data", "scenario")
+        if os.path.isfile(os.path.join(b, "data", "startup.tjs")) and not os.path.isdir(os.path.join(b, "tyrano")):
+            continue  # هذه لعبة Kirikiri مفكوكة (نفس شكل المجلدات)، لا Tyrano
         if os.path.isdir(sd):
             ks = _walk_files(sd, {".ks"})
             if ks:
@@ -4091,6 +4098,161 @@ def detect_tyrano(f, names):
     return None
 
 
+# ---------- Kirikiri: أرشيف ‎.xp3‎ (قراءة، وكتابة أرشيف ترقيع ‎patch.xp3‎) ----------
+XP3_MAGIC = b"XP3\r\n \n\x1a\x8b\x67\x01"
+
+
+def xp3_list(path):
+    """يعيد قائمة ملفات الأرشيف: [{name, segs:[(flags, off, orig, packed)], enc}]."""
+    import struct
+    import zlib
+    with open(path, "rb") as fh:
+        if fh.read(11) != XP3_MAGIC:
+            raise ValueError("ليس أرشيف XP3")
+        off = struct.unpack("<Q", fh.read(8))[0]
+        if off == 0x17:  # صيغة Kirikiri Z: رأس إضافي
+            fh.seek(0x17)
+            fh.read(1 + 8)
+            off = struct.unpack("<Q", fh.read(8))[0]
+        while True:
+            fh.seek(off)
+            flag = fh.read(1)[0]
+            if flag & 0x07 == 1:
+                packed, orig = struct.unpack("<QQ", fh.read(16))
+                idx = zlib.decompress(fh.read(packed))
+            else:
+                size = struct.unpack("<Q", fh.read(8))[0]
+                idx = fh.read(size)
+            if flag & 0x80:  # فهرس مؤجل (نادر)
+                off = struct.unpack("<Q", idx[:8])[0]
+                continue
+            break
+    out, p = [], 0
+    while p + 12 <= len(idx):
+        tag = idx[p:p + 4]
+        size = struct.unpack("<Q", idx[p + 4:p + 12])[0]
+        body = idx[p + 12:p + 12 + size]
+        p += 12 + size
+        if tag != b"File":
+            continue
+        ent = {"name": None, "segs": [], "enc": False}
+        q = 0
+        while q + 12 <= len(body):
+            t2 = body[q:q + 4]
+            s2 = struct.unpack("<Q", body[q + 4:q + 12])[0]
+            b2 = body[q + 12:q + 12 + s2]
+            q += 12 + s2
+            if t2 == b"info":
+                fl = struct.unpack("<I", b2[:4])[0]
+                nl = struct.unpack("<H", b2[20:22])[0]
+                ent["name"] = b2[22:22 + nl * 2].decode("utf-16-le", "replace")
+                ent["enc"] = bool(fl & 0x80000000)
+            elif t2 == b"segm":
+                for k in range(0, len(b2) - 27, 28):
+                    ent["segs"].append(struct.unpack("<IQQQ", b2[k:k + 28]))
+        if ent["name"]:
+            out.append(ent)
+    return out
+
+
+def xp3_read(path, ent):
+    import zlib
+    parts = []
+    with open(path, "rb") as fh:
+        for fl, off, orig, packed in ent["segs"]:
+            fh.seek(off)
+            b = fh.read(packed)
+            parts.append(zlib.decompress(b) if fl & 0x07 == 1 else b)
+    return b"".join(parts)
+
+
+def xp3_write(path, files):
+    """أرشيف XP3 بسيط (غير مضغوط البيانات، فهرس مضغوط) يقرؤه كل إصدارات Kirikiri."""
+    import struct
+    import zlib
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as o:
+        o.write(XP3_MAGIC + struct.pack("<Q", 0))
+        index = b""
+        for name, data in files.items():
+            off = o.tell()
+            o.write(data)
+            nm = name.encode("utf-16-le")
+            info = struct.pack("<IQQH", 0, len(data), len(data), len(name)) + nm
+            segm = struct.pack("<IQQQ", 0, off, len(data), len(data))
+            adlr = struct.pack("<I", zlib.adler32(data) & 0xFFFFFFFF)
+            body = (b"info" + struct.pack("<Q", len(info)) + info + b"segm" + struct.pack("<Q", len(segm)) + segm +
+                    b"adlr" + struct.pack("<Q", len(adlr)) + adlr)
+            index += b"File" + struct.pack("<Q", len(body)) + body
+        ioff = o.tell()
+        z = zlib.compress(index, 9)
+        o.write(b"\x01" + struct.pack("<QQ", len(z), len(index)) + z)
+        o.seek(11)
+        o.write(struct.pack("<Q", ioff))
+    os.replace(tmp, path)
+
+
+def _kag_decode(raw):
+    """نصوص KAG: UTF-16 (BOM) أو UTF-8 أو Shift-JIS (الأكثر في الألعاب اليابانية)."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    for enc in ("utf-8-sig", "cp932", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+KAG_PATCH = "patch_arabizer.xp3"
+
+
+def detect_kirikiri(f, names):
+    """Kirikiri 2 / Z (نظام KAG): نصوص ‎*.ks‎ داخل ‎data.xp3‎ (أو أرشيفات ترقيع) أو في مجلد data مفكوك."""
+    if os.path.isdir(os.path.join(f, "tyrano")):
+        return None
+    xp3s = [n for n in names if n.lower().endswith(".xp3") and n != KAG_PATCH]
+    loose_dir = os.path.join(f, "data")
+    has_loose = os.path.isfile(os.path.join(loose_dir, "startup.tjs")) or os.path.isfile(
+        os.path.join(loose_dir, "system", "Config.tjs")) and not xp3s
+    if not xp3s and not has_loose:
+        return None
+    work = os.path.join(f, "_arabizer_work", "kag")
+    if not xp3s:
+        ks = _walk_files(loose_dir, {".ks"})
+        if not ks:
+            return None
+        return {"engine": "kirikiri", "label": ENGINE_PRESETS["kirikiri"][0], "root": f, "files": [], "note": "",
+                "kag_loose": loose_dir, "kag_src": {os.path.relpath(p, loose_dir).replace(os.sep, "/"): (None, p)
+                                                     for p in ks}, "work": work,
+                "files_pending": True}
+
+    def prio(n):  # data.xp3 أولاً ثم patch.xp3 ثم patch2.xp3 … (الأحدث يغلب)
+        low = n.lower()
+        if low == "data.xp3":
+            return (0, 0)
+        m = re.match(r"patch(\d*)\.xp3$", low)
+        return (2, int(m.group(1) or 1)) if m else (1, 0)
+    src, enc = {}, 0
+    for n in sorted(xp3s, key=prio):
+        try:
+            for e in xp3_list(os.path.join(f, n)):
+                if e["name"].lower().endswith(".ks"):
+                    if e["enc"]:
+                        enc += 1
+                        continue
+                    src[e["name"].replace("\\", "/")] = (os.path.join(f, n), e)
+        except Exception:  # noqa
+            continue
+    if not src:
+        note = ("نصوص هذه اللعبة مشفّرة داخل أرشيف ‎.xp3‎ بتشفير خاص بالناشر، فلا يمكن تعريبها تلقائياً."
+                if enc else "لم أجد نصوص KAG ‎(.ks)‎ داخل أرشيفات اللعبة.")
+        return {"engine": "kirikiri", "label": ENGINE_PRESETS["kirikiri"][0], "root": f, "files": [], "note": note}
+    return {"engine": "kirikiri", "label": ENGINE_PRESETS["kirikiri"][0], "root": f,
+            "files": [os.path.join(work, *k.split("/")) for k in sorted(src)], "note": "",
+            "kag_src": {k: (v[0], v[1]) for k, v in src.items()}, "work": work}
+
+
 def engine_pre_prepare(info, log=print):
     """تجهيز خاص قبل النسخ الاحتياطي: فك أرشيف RGSS، واستخراج نصوص Tyrano من app.asar."""
     import shutil
@@ -4110,6 +4272,21 @@ def engine_pre_prepare(info, log=print):
             os.remove(arch)
         info["files"] = [p for p in info["files"] if p != arch]
         info.pop("archive", None)
+    if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
+        work = info["work"]
+        if not os.path.isdir(work):
+            _record_installed(root, [os.path.relpath(os.path.dirname(work), root)])
+        files = []
+        for k, (arch, ent) in sorted(info["kag_src"].items()):
+            dst = os.path.join(work, *k.split("/"))
+            files.append(dst)
+            if not os.path.exists(dst):
+                raw = xp3_read(arch, ent) if arch else open(ent, "rb").read()
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "w", encoding="utf-8-sig", newline="") as o:
+                    o.write(_kag_decode(raw))
+        info["files"] = files
+        log("Kirikiri: استُخرج %d ملف نصوص" % len(files))
     if info.get("asar") and os.path.isfile(info["asar"]):
         work = info["work"]
         if not os.path.isdir(work):
@@ -4125,6 +4302,45 @@ def engine_pre_prepare(info, log=print):
 def engine_post_finish(info, log=print):
     if info.get("engine") == "rgss":
         install_rgss_font(info, log)
+    if info.get("kag_src") and info.get("work"):
+        # Kirikiri يقرأ أرشيفات الترقيع تلقائياً: نضع النصوص المعرّبة في أرشيف خاص بنا (UTF-16 كما يحب المحرك)
+        root, work = info["root"], info["work"]
+        files = {}
+        for k in info["kag_src"]:
+            p = os.path.join(work, *k.split("/"))
+            if os.path.isfile(p):
+                txt = open(p, encoding="utf-8-sig").read()
+                files[k] = b"\xff\xfe" + txt.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-16-le")
+        if info.get("kag_loose"):
+            for k, data in files.items():  # لعبة مفكوكة: نكتب فوق الملفات نفسها (الأصل في النسخة الاحتياطية)
+                dst = os.path.join(info["kag_loose"], *k.split("/"))
+                bdst = os.path.join(root, BACKUP_DIR, os.path.relpath(dst, root))
+                if not os.path.exists(bdst):
+                    os.makedirs(os.path.dirname(bdst), exist_ok=True)
+                    import shutil
+                    shutil.copy2(dst, bdst)
+                with open(dst, "wb") as o:
+                    o.write(data)
+        elif files:
+            # Kirikiri يحمّل patch.xp3 ثم patch2.xp3 …: نأخذ أول اسم بعد آخر ترقيع موجود
+            names = os.listdir(root)
+            used = [int(m.group(1) or 1) for m in (re.match(r"patch(\d*)\.xp3$", n.lower()) for n in names) if m]
+            nxt = max(used + [0]) + 1
+            target = os.path.join(root, "patch.xp3" if nxt == 1 else "patch%d.xp3" % nxt)
+            old = info.get("kag_patch_name")
+            prev = os.path.join(root, BACKUP_DIR, "kag_patch.txt")
+            try:
+                old = old or open(prev, encoding="utf-8").read().strip()
+            except OSError:
+                pass
+            if old and os.path.isfile(os.path.join(root, old)):
+                target = os.path.join(root, old)  # نحدّث أرشيفنا السابق بدل إنشاء جديد
+            xp3_write(target, files)
+            rel = os.path.basename(target)
+            os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
+            open(prev, "w", encoding="utf-8").write(rel)
+            _record_installed(root, [rel])
+            log("Kirikiri: كُتب أرشيف الترقيع %s (%d ملف)" % (rel, len(files)))
     if info.get("asar") and os.path.isfile(info["asar"]):
         repl = {}
         for k in info["asar_ks"]:
@@ -11994,7 +12210,7 @@ PROVIDERS = [("google", "Google — مجاني بدون مفتاح"), ("anthropi
              ("openai", "OpenAI / DeepSeek / OpenRouter / Ollama")]
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
 ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔️", "godot4": "🤖", "godot3": "🤖",
-               "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭"}
+               "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭", "kirikiri": "🌸"}
 
 
 def load_cfg():
