@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.35.0"
+VERSION = "5.35.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -14132,10 +14132,10 @@ def qt_gui():
             self.upd_timer = QtCore.QTimer(self)
             self.upd_timer.timeout.connect(self.check_new_version)
             self.upd_timer.start(15000)
-            # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل 3 ساعات (في الخلفية)
+            # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل نصف ساعة (في الخلفية)
             self.gh_upd_timer = QtCore.QTimer(self)
             self.gh_upd_timer.timeout.connect(self.github_update_bg)
-            self.gh_upd_timer.start(3 * 3600 * 1000)
+            self.gh_upd_timer.start(30 * 60 * 1000)
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
 
             self.pages.addWidget(self.build_home())
@@ -17866,7 +17866,7 @@ def qt_gui():
                      % REPORT_REPO, rep_tok),
                 srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
                      button("فحص التحديث", "pillBtn", self.check_update_now)),
-                srow("refresh", "التحديث التلقائي", "يفحص GitHub عند الفتح وكل 3 ساعات، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث",
+                srow("refresh", "التحديث التلقائي", "يفحص GitHub عند الفتح وكل نصف ساعة، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث",
                      auto_cb),
             ])
             sections = [("general", "عام", "settings", [gen]),
