@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.36.0"
+VERSION = "5.37.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -2983,6 +2983,8 @@ def handler_for(path):
     ext = os.path.splitext(base)[1].lower()
     if ext in (".tscn", ".tres", ".dtl", ".dialogue"):
         return GodotTextHandler()
+    if ext == ".locres":
+        return LocresHandler()
     if ext == ".json":
         return RpgMakerHandler() if RPGM_FILES.match(base) else JsonHandler()
     if ext in (".csv", ".tsv"):
@@ -4060,7 +4062,12 @@ def detect_game(folder):
     # --- Unreal ---
     if any(n.endswith(".uproject") for n in names) or os.path.isdir(j("Engine")):
         loc = _walk_files(f, {".po"})
-        return res("unreal", loc, "" if loc else "لعبة Unreal: نصوصها داخل ملفات ‎.pak‎؛ صدّرها كملفات ‎.po‎ أولاً.")
+        if loc:
+            return res("unreal", loc, "")
+        r = detect_unreal_pak(f, names)
+        if r:
+            return r
+        return res("unreal", [], "لعبة Unreal: لم أجد أرشيفات ‎.pak‎ فيها نصوص قابلة للتعريب.")
     # --- QSP (يشمل ألعاب Quest Navigator: assets/standalone_content/start.qsp) ---
     qsps = qsp_files(f)
     if qsps:
@@ -4141,6 +4148,318 @@ def detect_tyrano(f, names):
                     "files": [os.path.join(work, *k.split("/")) for k in sorted(ks)] + [a], "note": "",
                     "asar": a, "asar_ks": sorted(ks), "work": work}
     return None
+
+
+# ---------- Unreal Engine: أرشيف ‎.pak‎ وملفات الترجمة ‎.locres‎ ----------
+PAK_MAGIC = 0x5A6F12E1
+LOCRES_MAGIC = bytes.fromhex("0E147475674A03FC4A15909DC3377F1B")
+
+
+def _ue_fstring(b, p):
+    import struct
+    n = struct.unpack_from("<i", b, p)[0]
+    p += 4
+    if n == 0:
+        return "", p
+    if n < 0:
+        raw = b[p:p - n * 2]
+        return raw.decode("utf-16-le", "replace").rstrip("\x00"), p - n * 2
+    return b[p:p + n].decode("latin-1").rstrip("\x00"), p + n
+
+
+def _ue_wstring(s):
+    import struct
+    if not s:
+        return struct.pack("<i", 0)
+    try:
+        b = s.encode("ascii") + b"\x00"
+        return struct.pack("<i", len(b)) + b
+    except UnicodeEncodeError:
+        b = s.encode("utf-16-le") + b"\x00\x00"
+        return struct.pack("<i", -(len(b) // 2)) + b
+
+
+def pak_open(path):
+    """يقرأ فهرس أرشيف Unreal (الإصدارات 1 إلى 11، غير المشفّر). يعيد {ver, mount, files:{مسار: entry}, comp:[...]}"""
+    import struct
+    with open(path, "rb") as fh:
+        fh.seek(0, 2)
+        end = fh.tell()
+        fh.seek(max(0, end - 512))
+        tail = fh.read()
+    k = tail.rfind(struct.pack("<I", PAK_MAGIC))
+    if k < 0:
+        raise ValueError("ليس أرشيف Unreal")
+    ver, ioff, isize = struct.unpack_from("<iqq", tail, k + 4)
+    enc_index = ver >= 4 and tail[k - 1] == 1
+    if enc_index:
+        raise ValueError("فهرس الأرشيف مشفّر (مفتاح AES خاص باللعبة)")
+    comp = ["None"]
+    if ver >= 8:
+        q = k + 4 + 4 + 8 + 8 + 20
+        while q + 32 <= len(tail):
+            nm = tail[q:q + 32].split(b"\x00")[0].decode("ascii", "replace")
+            q += 32
+            if nm:
+                comp.append(nm)
+    with open(path, "rb") as fh:
+        fh.seek(ioff)
+        idx = fh.read(isize)
+
+    def entry(b, p):  # FPakEntry المسلسل
+        off, size, usize = struct.unpack_from("<qqq", b, p)
+        p += 24
+        if ver >= 8:
+            cm = struct.unpack_from("<I", b, p)[0]
+            p += 4
+        else:
+            cm = struct.unpack_from("<i", b, p)[0]
+            p += 4
+        if ver == 1:
+            p += 8
+        p += 20
+        blocks = []
+        if ver >= 3:
+            if cm:
+                n = struct.unpack_from("<I", b, p)[0]
+                p += 4
+                for _ in range(n):
+                    blocks.append(struct.unpack_from("<qq", b, p))
+                    p += 16
+            flags = b[p]
+            p += 1
+            bsz = struct.unpack_from("<I", b, p)[0]
+            p += 4
+        else:
+            flags, bsz = 0, 0
+        return {"off": off, "size": size, "usize": usize, "cm": cm, "blocks": blocks, "enc": bool(flags & 1),
+                "bsz": bsz}, p
+
+    mount, p = _ue_fstring(idx, 0)
+    n = struct.unpack_from("<i", idx, p)[0]
+    p += 4
+    files = {}
+    if ver < 10:
+        for _ in range(n):
+            name, p = _ue_fstring(idx, p)
+            e, p = entry(idx, p)
+            files[name] = e
+    else:
+        p += 8  # PathHashSeed
+        has_ph = struct.unpack_from("<i", idx, p)[0]
+        p += 4
+        if has_ph:
+            p += 8 + 8 + 20
+        has_fd = struct.unpack_from("<i", idx, p)[0]
+        p += 4
+        fd_off = fd_size = None
+        if has_fd:
+            fd_off, fd_size = struct.unpack_from("<qq", idx, p)
+            p += 16 + 20
+        enc_size = struct.unpack_from("<i", idx, p)[0]
+        p += 4
+        encoded = idx[p:p + enc_size]
+        p += enc_size
+        nfiles = struct.unpack_from("<i", idx, p)[0]
+        p += 4
+        plain = []
+        for _ in range(nfiles):
+            e, p = entry(idx, p)
+            plain.append(e)
+        if fd_off is None:
+            raise ValueError("أرشيف بلا فهرس مسارات")
+        with open(path, "rb") as fh:
+            fh.seek(fd_off)
+            fdi = fh.read(fd_size)
+
+        def decode(o):
+            v = struct.unpack_from("<I", encoded, o)[0]
+            o += 4
+            bsz = (v & 0x3F) << 11
+            if (v & 0x3F) == 0x3F:
+                bsz = struct.unpack_from("<I", encoded, o)[0]
+                o += 4
+            nblk = (v >> 6) & 0xFFFF
+            enc = bool((v >> 22) & 1)
+            cm = (v >> 23) & 0x3F
+            def num(big):
+                nonlocal o
+                if big:
+                    x = struct.unpack_from("<I", encoded, o)[0]
+                    o += 4
+                else:
+                    x = struct.unpack_from("<q", encoded, o)[0]
+                    o += 8
+                return x
+            off = num(v & (1 << 31))
+            usize = num(v & (1 << 30))
+            size = num(v & (1 << 29)) if cm else usize
+            blocks = []
+            hdr = 8 + 8 + 8 + 4 + 20 + (4 + 16 * nblk if cm else 0) + 1 + 4
+            if cm:
+                if nblk == 1 and not enc:
+                    blocks = [(off + hdr, off + hdr + size)]
+                else:
+                    cur = off + hdr
+                    for _ in range(nblk):
+                        bs = struct.unpack_from("<I", encoded, o)[0]
+                        o += 4
+                        blocks.append((cur, cur + bs))
+                        cur += (bs + 15) // 16 * 16 if enc else bs
+            return {"off": off, "size": size, "usize": usize, "cm": cm, "blocks": blocks, "enc": enc, "bsz": bsz}
+        q = 0
+        ndirs = struct.unpack_from("<i", fdi, q)[0]
+        q += 4
+        for _ in range(ndirs):
+            d, q = _ue_fstring(fdi, q)
+            nf = struct.unpack_from("<i", fdi, q)[0]
+            q += 4
+            for _ in range(nf):
+                fn, q = _ue_fstring(fdi, q)
+                eo = struct.unpack_from("<i", fdi, q)[0]
+                q += 4
+                name = (d.lstrip("/") + fn).lstrip("/")
+                try:
+                    files[name] = decode(eo) if eo >= 0 else plain[-eo - 1]
+                except Exception:  # noqa
+                    pass
+    return {"ver": ver, "mount": mount, "files": files, "comp": comp}
+
+
+def pak_read(path, info, e):
+    """يقرأ ملفاً من الأرشيف (غير مضغوط أو مضغوط بـ zlib). Oodle غير مدعوم."""
+    import zlib
+    if e["enc"]:
+        raise ValueError("الملف مشفّر داخل الأرشيف")
+    ver = info["ver"]
+    hdr = 8 + 8 + 8 + 4 + (8 if ver == 1 else 0) + 20 + ((4 + 16 * len(e["blocks"])) if (e["cm"] and ver >= 3) else 0) + \
+        (5 if ver >= 3 else 0)
+    with open(path, "rb") as fh:
+        if not e["cm"]:
+            fh.seek(e["off"] + hdr)
+            return fh.read(e["usize"])
+        name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
+        if ver < 8:
+            name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
+        if name.lower() not in ("zlib", "gzip"):
+            raise ValueError("ضغط %s غير مدعوم" % name)
+        out = b""
+        for a, b in e["blocks"]:
+            fh.seek(a if ver >= 5 else a)  # الإزاحات نسبية للملف منذ الإصدار 5
+            if ver >= 5 and a < e["off"]:
+                fh.seek(e["off"] + a)
+            out += zlib.decompress(fh.read(b - a), 47 if name.lower() == "gzip" else 15)
+        return out
+
+
+def pak_write(path, mount, files):
+    """أرشيف ترقيع بسيط (الإصدار 3، بلا ضغط) يحمّله Unreal فوق الأصل عند تسميته ‎*_P.pak‎."""
+    import hashlib
+    import struct
+
+    def ent(off, data):
+        return struct.pack("<qqqi", off, len(data), len(data), 0) + hashlib.sha1(data).digest() + b"\x00" + \
+            struct.pack("<I", 0)
+    body, index = b"", b""
+    for name, data in files.items():
+        off = len(body)
+        body += ent(0, data) + data
+        index += _ue_wstring(name) + ent(off, data)
+    index = _ue_wstring(mount) + struct.pack("<i", len(files)) + index
+    foot = struct.pack("<Iiqq", PAK_MAGIC, 3, len(body), len(index)) + hashlib.sha1(index).digest()
+    with open(path + ".tmp", "wb") as o:
+        o.write(body + index + foot)
+    os.replace(path + ".tmp", path)
+
+
+def locres_parse(b):
+    """يعيد (الإصدار، إزاحة جدول النصوص، النصوص[، عدادات الاستخدام])."""
+    import struct
+    if b[:16] != LOCRES_MAGIC:
+        raise ValueError("ملف locres قديم (غير مدعوم)")
+    ver = b[16]
+    off = struct.unpack_from("<q", b, 17)[0]
+    p = off
+    n = struct.unpack_from("<i", b, p)[0]
+    p += 4
+    strs, refs = [], []
+    for _ in range(n):
+        s, p = _ue_fstring(b, p)
+        strs.append(s)
+        if ver >= 3:
+            refs.append(struct.unpack_from("<i", b, p)[0])
+            p += 4
+    return ver, off, strs, refs
+
+
+def locres_build(b, new_strs):
+    import struct
+    ver, off, strs, refs = locres_parse(b)
+    out = b[:off] + struct.pack("<i", len(new_strs))
+    for i, s in enumerate(new_strs):
+        out += _ue_wstring(s)
+        if ver >= 3:
+            out += struct.pack("<i", refs[i] if i < len(refs) else 1)
+    return out
+
+
+class LocresHandler(Handler):
+    name = "Unreal .locres"
+
+    def extract(self, path):
+        _, _, strs, _ = locres_parse(open(path, "rb").read())
+        return [(str(i), s) for i, s in enumerate(strs) if s and looks_translatable(s)]
+
+    def write(self, path, out_path, tr):
+        b = open(path, "rb").read()
+        _, _, strs, _ = locres_parse(b)
+        new = [tr.get(str(i), s) for i, s in enumerate(strs)]
+        data = locres_build(b, new)
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, "wb") as o:
+            o.write(data)
+
+
+UE_PATCH = "zz_arabizer_P.pak"
+
+
+def detect_unreal_pak(f, names):
+    """لعبة Unreal: نبحث في ‎*/Content/Paks/*.pak‎ عن ملفات الترجمة ‎.locres‎ (لغة المصدر، غالباً en)."""
+    paks = []
+    for r, ds, fs in os.walk(f):
+        ds[:] = [d for d in ds if d not in (BACKUP_DIR, "_arabizer_work") and not d.startswith(".")]
+        if os.path.basename(r) == "Paks":
+            paks += [os.path.join(r, x) for x in fs if x.endswith(".pak") and x != UE_PATCH]
+        if r.count(os.sep) - f.count(os.sep) > 4:
+            ds[:] = []
+    if not paks:
+        return None
+    note, best = "", None
+    for pk in sorted(paks, key=os.path.getsize):
+        try:
+            info = pak_open(pk)
+        except Exception as ex:  # noqa
+            note = str(ex)
+            continue
+        locs = [n for n in info["files"] if n.lower().endswith(".locres")]
+        if not locs:
+            continue
+        by = {}
+        for n in locs:
+            parts = n.split("/")
+            cul = parts[-2].lower() if len(parts) >= 2 else ""
+            by.setdefault(cul, []).append(n)
+        cul = "en" if "en" in by else next((c for c in by if c.startswith("en")), sorted(by)[0])
+        best = (pk, info, by[cul], cul)
+        break
+    if not best:
+        return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0], "root": f, "files": [],
+                "note": note or "لم أجد ملفات ترجمة ‎(.locres)‎ في أرشيفات اللعبة؛ نصوصها مكتوبة داخل ملفاتها مباشرة."}
+    pk, info, locs, cul = best
+    work = os.path.join(f, "_arabizer_work", "unreal")
+    return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0] + " (‎.locres‎ — %s)" % cul, "root": f,
+            "files": [os.path.join(work, *n.split("/")) for n in locs], "note": "",
+            "ue_pak": pk, "ue_locres": locs, "work": work, "ue_mount": info["mount"]}
 
 
 # ---------- Godot: أرشيف ‎.pck‎ (منفصل أو مدمج في الملف التنفيذي) ----------
@@ -4477,6 +4796,17 @@ def engine_pre_prepare(info, log=print):
             os.remove(arch)
         info["files"] = [p for p in info["files"] if p != arch]
         info.pop("archive", None)
+    if info.get("ue_pak") and os.path.isfile(info["ue_pak"]):  # Unreal: نستخرج ملفات locres
+        work = info["work"]
+        if not os.path.isdir(work):
+            _record_installed(root, [os.path.relpath(os.path.dirname(work), root)])
+        pinfo = pak_open(info["ue_pak"])
+        for n in info["ue_locres"]:
+            dst = os.path.join(work, *n.split("/"))
+            if not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as o:
+                    o.write(pak_read(info["ue_pak"], pinfo, pinfo["files"][n]))
     if info.get("pck") and os.path.isfile(info["pck"]):  # Godot: نستخرج ملفات النصوص من الأرشيف
         work = info["work"]
         if not os.path.isdir(work):
@@ -4518,6 +4848,17 @@ def engine_pre_prepare(info, log=print):
 def engine_post_finish(info, log=print):
     if info.get("engine") == "rgss":
         install_rgss_font(info, log)
+    if info.get("ue_pak"):  # Unreal: أرشيف ترقيع ‎*_P.pak‎ يُحمَّل فوق الأصل (الأصل لا يُلمس)
+        files = {}
+        for n in info["ue_locres"]:
+            fp = os.path.join(info["work"], *n.split("/"))
+            if os.path.isfile(fp):
+                files[n] = open(fp, "rb").read()
+        if files:
+            target = os.path.join(os.path.dirname(info["ue_pak"]), UE_PATCH)
+            pak_write(target, info.get("ue_mount") or "../../../", files)
+            _record_installed(info["root"], [os.path.relpath(target, info["root"])])
+            log("Unreal: كُتب أرشيف الترقيع %s (%d ملف ترجمة)" % (UE_PATCH, len(files)))
     if info.get("pck") and os.path.isfile(info["pck"]):
         repl = {}
         for p in info["pck_files"]:
