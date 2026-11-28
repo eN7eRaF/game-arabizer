@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.34.0"
+VERSION = "5.34.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -14091,8 +14091,14 @@ def qt_gui():
             self.theme_btn.clicked.connect(lambda *_: self.toggle_theme())
             sv.insertWidget(sv.indexOf(self.navs[4]), self.search_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             sv.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignHCenter)
-            ver = label("v" + VERSION, "verLbl")
-            ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ver = QtWidgets.QPushButton("v" + VERSION)  # ضغطة على رقم الإصدار: فحص التحديث
+            ver.setObjectName("verLbl")
+            ver.setFlat(True)
+            ver.setStyleSheet("QPushButton#verLbl{background:transparent;border:none;padding:2px;}"
+                              "QPushButton#verLbl:hover{text-decoration:underline;}")
+            ver.setCursor(Qt.CursorShape.PointingHandCursor)
+            ver.setToolTip("فحص التحديث الآن")
+            ver.clicked.connect(lambda *_: self.check_update_now())
             sv.addWidget(ver)
             h.addWidget(side)
             h.addWidget(self.pages, 1)
@@ -16542,6 +16548,30 @@ def qt_gui():
                     self.bridge.ui.emit(self.check_new_version)
             threading.Thread(target=job, daemon=True).start()
 
+        def check_update_now(self):
+            """زر «فحص التحديث»: يسأل GitHub الآن ويخبرك بالنتيجة."""
+            self.statusBar().showMessage("⏳ أفحص التحديثات على GitHub…")
+
+            def job():
+                st, info = github_update_fetch(manual=True)
+
+                def done():
+                    if st in ("new", "ready"):
+                        self.check_new_version()
+                        self.statusBar().showMessage("✔ تحديث جاهز %s — اضغط زر «إعادة التشغيل» أسفل النافذة" % info, 15000)
+                        if QtWidgets.QMessageBox.question(
+                                self, "تحديث جاهز", "الإصدار %s جاهز.\nإعادة تشغيل البرنامج الآن عليه؟" % info) == \
+                                QtWidgets.QMessageBox.StandardButton.Yes:
+                            self.restart_new_version()
+                    elif st == "latest":
+                        self.statusBar().showMessage("✔ أنت على آخر إصدار (%s)" % VERSION, 8000)
+                        QtWidgets.QMessageBox.information(self, "التحديث", "أنت على آخر إصدار (%s)." % VERSION)
+                    else:
+                        self.statusBar().clearMessage()
+                        QtWidgets.QMessageBox.warning(self, "التحديث", info or "تعذّر فحص التحديث.")
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
         def restart_new_version(self):
             if self.busy:
                 QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعريب تعمل الآن؛ أعد التشغيل بعد انتهائها.")
@@ -17785,6 +17815,9 @@ def qt_gui():
             hero_cb = QtWidgets.QCheckBox()
             hero_cb.setChecked(bool(cfg.get("lib_hero", False)))
             hero_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_hero", bool(on)), save_cfg(cfg), self.refresh_library()))
+            auto_cb = QtWidgets.QCheckBox()
+            auto_cb.setChecked(cfg.get("auto_update", True) is not False)
+            auto_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_update", bool(on)), save_cfg(cfg)))
             gen = rows_card([
                 srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
                 srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
@@ -17792,7 +17825,10 @@ def qt_gui():
                      button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
                 srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
                      button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
-                srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION, None),
+                srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
+                     button("فحص التحديث", "pillBtn", self.check_update_now)),
+                srow("refresh", "التحديث التلقائي", "يفحص GitHub عند الفتح وكل 3 ساعات، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث",
+                     auto_cb),
             ])
             sections = [("general", "عام", "settings", [gen]),
                         ("translate", "الترجمة", "translate", [c1]),
@@ -19633,30 +19669,33 @@ UPDATE_RAW = "https://raw.githubusercontent.com/%s/main/" % UPDATE_REPO
 UPDATE_PAGE = "https://github.com/%s" % UPDATE_REPO
 
 
-def github_update_fetch():
-    """تحديث تلقائي من GitHub: يقرأ رقم آخر إصدار (ملف صغير)، وإن كان أحدث ينزّل البرنامج ويتحقق منه
-    ثم يضعه مكان النسخة المثبتة (مع حفظ السابقة للرجوع). يعيد رقم الإصدار الجديد أو None."""
-    if cfg_get_safe("auto_update", True) is False:
-        return None
+def github_update_fetch(manual=False):
+    """تحديث من GitHub: يقرأ رقم آخر إصدار (ملف صغير)، وإن كان أحدث ينزّل البرنامج ويتحقق منه
+    ثم يضعه مكان النسخة المثبتة (مع حفظ السابقة للرجوع).
+    يعيد رقم الإصدار الجديد أو None؛ ومع manual=True يعيد (الحالة، تفاصيل): new / latest / error."""
+    def ret(state, info=None):
+        return (state, info) if manual else (info if state == "new" else None)
+    if not manual and cfg_get_safe("auto_update", True) is False:
+        return ret("off")
     try:
-        rv = _http_raw(UPDATE_RAW + "version.txt?t=%d" % int(time.time()), timeout=10).decode("utf-8").strip()
-    except Exception:  # noqa
-        return None
+        rv = _http_raw(UPDATE_RAW + "version.txt?t=%d" % int(time.time()), timeout=15).decode("utf-8").strip()
+    except Exception as ex:  # noqa
+        return ret("error", "تعذّر الاتصال بـ GitHub: %s" % ex)
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", rv or ""):
-        return None
+        return ret("error", "رد غير متوقع من GitHub")
     inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
     have = _file_version(inst) or VERSION
     if _ver_tuple(rv) <= max(_ver_tuple(have), _ver_tuple(VERSION)):
-        return None
+        return ret("ready" if _ver_tuple(have) > _ver_tuple(VERSION) else "latest", have)
     try:
         data = _http_raw(UPDATE_RAW + "arabizer.py?t=%d" % int(time.time()), timeout=120)
         txt = data.decode("utf-8")
         m = re.search(r'^VERSION = "([0-9.]+)"', txt[:4000], re.M)
         if not m or m.group(1) != rv:
-            return None
+            return ret("error", "الملف المحمّل غير مكتمل، أعد المحاولة")
         compile(txt, "arabizer.py", "exec")  # لا نثبّت ملفاً ناقصاً أو تالفاً
-    except Exception:  # noqa
-        return None
+    except Exception as ex:  # noqa
+        return ret("error", "تعذّر تحميل التحديث: %s" % ex)
     import shutil
     os.makedirs(os.path.dirname(inst), exist_ok=True)
     if os.path.isfile(inst):
@@ -19664,7 +19703,7 @@ def github_update_fetch():
     with open(inst + ".tmp", "wb") as f:
         f.write(data)
     os.replace(inst + ".tmp", inst)
-    return rv
+    return ret("new", rv)
 
 
 def cfg_get_safe(key, default=None):
