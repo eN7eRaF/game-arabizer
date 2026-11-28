@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.34.1"
+VERSION = "5.35.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -16470,12 +16470,41 @@ def qt_gui():
             except Exception as ex:  # noqa
                 QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
                 return
+            tok = (cfg.get("gh_report_token") or "").strip()
+            if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
+                self.statusBar().showMessage("⏳ أرفع التقرير إلى GitHub…")
+
+                def job():
+                    try:
+                        url = github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
+                        res = (True, url)
+                    except Exception as ex:  # noqa
+                        res = (False, str(ex))
+
+                    def done():
+                        ok, info = res
+                        if ok:
+                            self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
+                            QtWidgets.QMessageBox.information(
+                                self, "تقرير المشكلة",
+                                "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
+                                "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
+                        else:
+                            self.statusBar().clearMessage()
+                            reveal_file(out)
+                            QtWidgets.QMessageBox.warning(
+                                self, "تقرير المشكلة",
+                                "تعذّر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
+                    self.bridge.ui.emit(done)
+                threading.Thread(target=job, daemon=True).start()
+                return
             reveal_file(out)
             QtWidgets.QApplication.clipboard().setText(out)
             QtWidgets.QMessageBox.information(
                 self, "تقرير المشكلة",
                 "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
-                "لا يحتوي مفاتيحك السرية (API)." % os.path.basename(out))
+                "لا يحتوي مفاتيحك السرية (API).\n\n"
+                "تقدر تخلي التقارير ترتفع تلقائياً إلى GitHub من: الإعدادات ← عام ← رفع التقارير." % os.path.basename(out))
 
         def show_diag(self, p):
             info = detect_game(p)
@@ -17815,6 +17844,13 @@ def qt_gui():
             hero_cb = QtWidgets.QCheckBox()
             hero_cb.setChecked(bool(cfg.get("lib_hero", False)))
             hero_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_hero", bool(on)), save_cfg(cfg), self.refresh_library()))
+            rep_tok = QtWidgets.QLineEdit(cfg.get("gh_report_token") or "")
+            rep_tok.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+            rep_tok.setPlaceholderText("مفتاح GitHub (github_pat_…)")
+            rep_tok.setMinimumWidth(240)
+            rep_tok.editingFinished.connect(
+                lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
+                         self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
             auto_cb = QtWidgets.QCheckBox()
             auto_cb.setChecked(cfg.get("auto_update", True) is not False)
             auto_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_update", bool(on)), save_cfg(cfg)))
@@ -17825,6 +17861,9 @@ def qt_gui():
                      button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
                 srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
                      button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+                srow("globe", "رفع التقارير إلى GitHub",
+                     "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
+                     % REPORT_REPO, rep_tok),
                 srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
                      button("فحص التحديث", "pillBtn", self.check_update_now)),
                 srow("refresh", "التحديث التلقائي", "يفحص GitHub عند الفتح وكل 3 ساعات، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث",
@@ -19704,6 +19743,36 @@ def github_update_fetch(manual=False):
         f.write(data)
     os.replace(inst + ".tmp", inst)
     return ret("new", rv)
+
+
+REPORT_REPO = "eN7eRaF/game-arabizer-reports"  # مستودع خاص للتقارير (لا تُرفع للمستودع العام)
+
+
+def github_upload_report(path, token, repo=None):
+    """يرفع ملف التقرير إلى مستودع التقارير الخاص عبر GitHub API. يعيد رابط الملف هناك."""
+    import base64
+    import platform
+    import socket
+    repo = repo or REPORT_REPO
+    dev = re.sub(r"[^A-Za-z0-9._-]+", "-", "%s-%s" % (socket.gethostname().split(".")[0] or "pc",
+                                                      platform.system().lower()))[:60]
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(path))
+    rel = "reports/%s/%s" % (dev, name)
+    body = json.dumps({"message": "تقرير: %s (%s)" % (name, VERSION),
+                       "content": base64.b64encode(open(path, "rb").read()).decode("ascii")}).encode("utf-8")
+    req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s" % (repo, rel), data=body, method="PUT",
+                                 headers={"Authorization": "Bearer " + token.strip(),
+                                          "Accept": "application/vnd.github+json",
+                                          "User-Agent": "GameArabizer/" + VERSION,
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        msg = {401: "المفتاح غير صحيح أو انتهت صلاحيته", 403: "المفتاح لا يملك صلاحية الكتابة على المستودع",
+               404: "لم أجد المستودع %s (أو المفتاح لا يصل إليه)" % repo}.get(e.code, "خطأ %s" % e.code)
+        raise RuntimeError(msg)
+    return (res.get("content") or {}).get("html_url") or rel
 
 
 def cfg_get_safe(key, default=None):
