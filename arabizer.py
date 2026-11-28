@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.35.2"
+VERSION = "5.35.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -11233,7 +11233,7 @@ def _unity_tips(u):
 # ---------------- التعريب بضغطة واحدة ----------------
 def arabize_game(folder, cfg, cb):
     """ينفّذ التعريب الكامل ويعيد dict: ok, title, message, info, proj."""
-    wrap, strip = int(cfg.get("wrap") or 0), bool(cfg.get("strip"))
+    wrap, strip = cfg_wrap(cfg), bool(cfg.get("strip"))
     cb.stage(0)
     cb.status("جاري فحص اللعبة...")
     info = detect_game(folder)
@@ -11349,6 +11349,15 @@ def load_project(folder, cb=None):
 
 
 AUTO_WRAP = {"rpgmaker": 40, "rgss": 36}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
+
+
+def cfg_wrap(cfg):
+    """طول السطر العام: أقل من 12 حرفاً يعني قيمة تغيّرت بالخطأ، فنعاملها كـ «تلقائي»."""
+    try:
+        w = int(cfg.get("wrap") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return w if w >= 12 else 0
 
 
 def game_wrap(info, cfg):
@@ -14155,7 +14164,7 @@ def qt_gui():
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+K"), self).activated.connect(lambda *_: self.open_spot())
 
             # ---- الترجمة المباشرة ----
-            self.live = LiveServer(lambda: make_live_translator(cfg), lambda: int(cfg.get("wrap") or 0),
+            self.live = LiveServer(lambda: make_live_translator(cfg), lambda: cfg_wrap(cfg),
                                    lambda k, t: self.bridge.live.emit(k, t))
             threading.Thread(target=rgss_ui_live_loop, args=(self.live,), daemon=True).start()
             if self.live.start():
@@ -18995,7 +19004,7 @@ def qt_gui():
                     if not out:
                         return
                     mode = ENGINE_PRESETS.get(self.info.get("engine"), (None, None))[1] or "reshape_reverse"
-                    n = self.proj.export(out, mode, int(cfg.get("wrap") or 0), bool(cfg.get("strip")), log=self.on_log)
+                    n = self.proj.export(out, mode, cfg_wrap(cfg), bool(cfg.get("strip")), log=self.on_log)
                     QtWidgets.QMessageBox.information(self, "تم", "صُدِّر %d ملف إلى:\n%s" % (n, out))
                 else:
                     save_project(self.info, self.proj, cfg, self.callbacks())
@@ -19603,6 +19612,13 @@ def qt_gui():
                     QtWidgets.QApplication.sendEvent(p.viewport(), ev)
                 return True
             return False
+    try:  # تصحيح قيمة كسر السطر إن تغيّرت بالخطأ (مثل 3)
+        _c = load_cfg()
+        if 0 < int(_c.get("wrap") or 0) < 12:
+            _c["wrap"] = 0
+            save_cfg(_c)
+    except Exception:  # noqa
+        pass
     _wg = _WheelGuard(app)
     app.installEventFilter(_wg)
 
