@@ -1,0 +1,22 @@
+#!/bin/bash
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+SUP="$HOME/Library/Application Support/GameArabizer"
+PY="$SUP/runtime/python/bin/python3"
+[ -f /etc/ssl/cert.pem ] && export SSL_CERT_FILE=/etc/ssl/cert.pem
+if [ ! -x "$PY" ]; then
+  osascript -e 'display notification "يتم تجهيز البرنامج لأول مرة فقط، انتظر دقيقة..." with title "معرّب الألعاب"' >/dev/null 2>&1
+  if [ "$(uname -m)" = "arm64" ]; then T=aarch64-apple-darwin; else T=x86_64-apple-darwin; fi
+  mkdir -p "$SUP/runtime"
+  curl -L --fail --retry 3 -s -o "$SUP/py.tar.gz" "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16+20261026-$T-install_only.tar.gz" && tar -xzf "$SUP/py.tar.gz" -C "$SUP/runtime"
+  rm -f "$SUP/py.tar.gz"
+  xattr -dr com.apple.quarantine "$SUP/runtime" >/dev/null 2>&1
+  if [ ! -x "$PY" ]; then
+    osascript -e 'display dialog "تعذّر التجهيز. تأكد من اتصالك بالإنترنت ثم افتح البرنامج مرة أخرى." buttons {"حسناً"} with title "معرّب الألعاب"'
+    exit 1
+  fi
+fi
+if ! "$PY" -c "import PySide6" >/dev/null 2>&1; then
+  osascript -e 'display notification "يتم تثبيت مكونات الواجهة لأول مرة فقط..." with title "معرّب الألعاب"' >/dev/null 2>&1
+  "$PY" -m pip install --disable-pip-version-check -q PySide6-Essentials
+fi
+exec "$PY" "$HERE/Resources/arabizer.py"
