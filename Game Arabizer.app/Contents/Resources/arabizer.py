@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.37.4"
+VERSION = "5.37.5"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -16549,6 +16549,16 @@ def qt_gui():
             m.addAction("🔄  البحث عن غلاف تلقائياً", lambda *_: main.refetch_cover(p))
             m.addAction("🔗  استيراد معلومات وصور من رابط صفحة اللعبة…", lambda *_: main.import_page_url_ask(p))
             m.addAction("🎯  تغيير ملف التشغيل...", lambda *_: main.change_exe(p))
+            if (it or {}).get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
+                ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
+                try:
+                    dbg_on = "EnableSilentMode=False" in open(ucfg, encoding="utf-8", errors="replace").read()
+                except OSError:
+                    dbg_on = False
+                a = m.addAction("🩺  وضع التشخيص لإضافة الترجمة (يسجّل كل نص تراه)")
+                a.setCheckable(True)
+                a.setChecked(dbg_on)
+                a.toggled.connect(lambda on, p=p: main.unity_debug_toggle(p, on))
             if os.path.isdir(p):
                 m.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
             gh_game = sys.platform == "darwin" and bool(gamehub_appid(p, it))
@@ -17199,6 +17209,26 @@ def qt_gui():
                 if v:
                     self.bridge.ui.emit(self.check_new_version)
             threading.Thread(target=job, daemon=True).start()
+
+        def unity_debug_toggle(self, p, on):
+            """يجعل XUnity يسجّل كل نص يمر عليه ومساره، لنعرف لماذا لا تُترجم الحوارات (ثم نرفع تقريراً)."""
+            if not self.game_closed_ok(p):
+                return
+            ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
+            try:
+                _set_ini(ucfg, {"Behaviour": {"EnableSilentMode": "False" if on else "True",
+                                              "EnableTextPathLogging": "True" if on else "False"},
+                                "Debug": {"EnableLog": "True" if on else "False"}})
+            except Exception as ex:  # noqa
+                QtWidgets.QMessageBox.warning(self, "وضع التشخيص", friendly_error(ex))
+                return
+            if on:
+                QtWidgets.QMessageBox.information(
+                    self, "وضع التشخيص",
+                    "فعّلت وضع التشخيص ✔\n\nشغّل اللعبة، وافتح مشهداً فيه حوار وانتظر عليه قليلاً، ثم أغلقها "
+                    "وأنشئ «تقرير مشكلة» لهذه اللعبة.\n\nبعد حل المشكلة أطفئه من نفس القائمة (يبطئ اللعبة قليلاً).")
+            else:
+                self.statusBar().showMessage("أُطفئ وضع التشخيص", 6000)
 
         def check_update_now(self):
             """زر «فحص التحديث»: يسأل GitHub الآن ويخبرك بالنتيجة."""
