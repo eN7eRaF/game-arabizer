@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.35.1"
+VERSION = "5.35.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -11358,11 +11358,12 @@ def game_wrap(info, cfg):
         w = int(e.get("wrap") or 0)
     except (TypeError, ValueError):
         w = 0
-    if w > 0:
+    # أقل من 12 حرفاً ليس طول سطر حقيقياً (غالباً تغيّر بالخطأ بتمرير العجلة فوق الخانة): يقطع كل كلمة في سطر
+    if w >= 12:
         return w
     if w < 0:
         return 0
-    if int(cfg.get("wrap") or 0) > 0:
+    if int(cfg.get("wrap") or 0) >= 12:
         return int(cfg["wrap"])
     return AUTO_WRAP.get(info.get("engine"), 0) if cfg.get("auto_wrap", True) else 0
 
@@ -17665,7 +17666,8 @@ def qt_gui():
             f2.addRow(label("عرض النص داخل اللعبة", "h2"))
             self.wrap = QtWidgets.QSpinBox()
             self.wrap.setRange(0, 300)
-            self.wrap.setValue(int(cfg.get("wrap") or 0))
+            _w0 = int(cfg.get("wrap") or 0)
+            self.wrap.setValue(_w0 if _w0 >= 12 else 0)
             self.wrap.setSpecialValueText("تلقائي حسب المحرك")
             self.wrap.setToolTip("تلقائي: يُقسَّم النص الطويل على الأسطر حسب عرض نافذة الحوار في ألعاب RPG Maker.\n"
                                  "أو حدد عدد الأحرف في السطر لكل الألعاب (مثلاً 40). ويمكن تغييره لكل لعبة من صفحتها.")
@@ -19587,6 +19589,22 @@ def qt_gui():
                 sb = a.verticalScrollBar()
                 sb.setValue(sb.value() + d * int(a.viewport().height() * 0.85))
                 QtCore.QTimer.singleShot(30, self._place)
+
+    class _WheelGuard(QtCore.QObject):
+        """عجلة الفأرة / لوحة اللمس فوق خانة أرقام أو قائمة منسدلة لا تغيّر قيمتها إلا إن ضغطت عليها أولاً
+        (كانت تتغير بالخطأ أثناء تمرير الصفحة، مثل «كسر السطر» الذي صار 3 فقطعت كل كلمة في سطر)."""
+        def eventFilter(self, obj, ev):
+            if ev.type() == QtCore.QEvent.Type.Wheel and isinstance(obj, (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)) \
+                    and not obj.hasFocus():
+                p = obj.parentWidget()
+                while p is not None and not isinstance(p, QtWidgets.QAbstractScrollArea):
+                    p = p.parentWidget()
+                if p is not None:  # نمرّر العجلة للصفحة نفسها فتتحرك كالمعتاد
+                    QtWidgets.QApplication.sendEvent(p.viewport(), ev)
+                return True
+            return False
+    _wg = _WheelGuard(app)
+    app.installEventFilter(_wg)
 
     w = qt_gui.main = Main()
     try:
