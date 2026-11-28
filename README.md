@@ -4,7 +4,7 @@
 
 ## التحميل
 
-**[⬇️ تحميل آخر نسخة (GameArabizer.zip)](https://github.com/eN7eRaF/game-arabizer/releases/latest/download/GameArabizer.zip)**
+**[⬇️ تحميل آخر نسخة (GameArabizer.zip)](https://github.com/eN7eRaF/game-arabizer/raw/main/GameArabizer.zip)**
 
 بعد التحميل فك الضغط، ثم:
 

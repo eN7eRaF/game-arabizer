@@ -19414,7 +19414,7 @@ def _file_version(path):
 
 UPDATE_REPO = "eN7eRaF/game-arabizer"
 UPDATE_RAW = "https://raw.githubusercontent.com/%s/main/" % UPDATE_REPO
-UPDATE_PAGE = "https://github.com/%s/releases/latest" % UPDATE_REPO
+UPDATE_PAGE = "https://github.com/%s" % UPDATE_REPO
 
 
 def github_update_fetch():
