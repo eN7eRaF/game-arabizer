@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.35.3"
+VERSION = "5.36.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -2936,9 +2936,53 @@ def _asar_fix_plist(asar_path, header_json):
         pass
 
 
+class GodotTextHandler(Handler):
+    """نصوص Godot النصية: مشاهد ‎.tscn/.tres‎ (text = "…")، وحوارات Dialogic ‎.dtl‎ و Dialogue Manager ‎.dialogue‎."""
+    name = "Godot"
+    PROP = re.compile(r'^(\s*(?:text|title|tooltip_text|placeholder_text|hint_tooltip|bbcode_text|dialog_text)\s*=\s*")'
+                      r'((?:[^"\\]|\\.)*)("\s*)$')
+    SPEAK = re.compile(r"^(\s*(?:-\s+)?(?:[\w\u00C0-\uFFFF .'-]{1,40}:\s+)?)(.+?)(\s*)$")
+
+    def _items(self, txt, ext):
+        for no, line in enumerate(txt.split("\n")):
+            if ext in (".tscn", ".tres"):
+                m = self.PROP.match(line)
+                if m and m.group(2).strip():
+                    val = m.group(2).replace('\\"', '"').replace("\\n", "\n")
+                    yield no, m.group(1), val, m.group(3), True
+            else:  # .dtl / .dialogue: سطر حوار «الاسم: النص» أو خيار «- النص»
+                s = line.strip()
+                if not s or s.startswith(("#", "[", "~", "=>", "if ", "elif ", "else", "do ", "set ", "jump ",
+                                          "label ", "join ", "leave ", "import ", "using ", "%", "{")):
+                    continue
+                m = self.SPEAK.match(line)
+                if m and re.search(r"[^\W\d_]{2,}", m.group(2)):
+                    yield no, m.group(1), m.group(2), m.group(3), False
+
+    def extract(self, path):
+        txt, _ = _read_text(path)
+        ext = os.path.splitext(path)[1].lower()
+        return [("%d" % no, val) for no, _, val, _, _ in self._items(txt, ext) if looks_translatable(val)]
+
+    def write(self, path, out_path, tr):
+        txt, bom = _read_text(path)
+        ext = os.path.splitext(path)[1].lower()
+        lines = txt.split("\n")
+        for no, pre, val, post, quoted in list(self._items(txt, ext)):
+            t = tr.get("%d" % no)
+            if t is None:
+                continue
+            if quoted:
+                t = t.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+            lines[no] = pre + t + post
+        _write_text(out_path, "\n".join(lines), bom)
+
+
 def handler_for(path):
     base = os.path.basename(path)
     ext = os.path.splitext(base)[1].lower()
+    if ext in (".tscn", ".tres", ".dtl", ".dialogue"):
+        return GodotTextHandler()
     if ext == ".json":
         return RpgMakerHandler() if RPGM_FILES.match(base) else JsonHandler()
     if ext in (".csv", ".tsv"):
@@ -4010,8 +4054,9 @@ def detect_game(folder):
     # --- Godot ---
     if os.path.isfile(j("project.godot")):
         return res("godot4", _walk_files(f, {".csv", ".po", ".pot"}, skip=(".godot", ".import", "addons")))
-    if any(n.endswith(".pck") for n in names):
-        return res("godot4", [], "لعبة Godot مصدّرة بملف ‎.pck‎ مضغوط؛ تحتاج فك الضغط بأداة GDRE Tools أولاً.")
+    r = detect_godot_pck(f, names) if not is_unity else None
+    if r:
+        return r
     # --- Unreal ---
     if any(n.endswith(".uproject") for n in names) or os.path.isdir(j("Engine")):
         loc = _walk_files(f, {".po"})
@@ -4095,6 +4140,166 @@ def detect_tyrano(f, names):
             return {"engine": "tyrano", "label": ENGINE_PRESETS["tyrano"][0] + " (app.asar)", "root": f,
                     "files": [os.path.join(work, *k.split("/")) for k in sorted(ks)] + [a], "note": "",
                     "asar": a, "asar_ks": sorted(ks), "work": work}
+    return None
+
+
+# ---------- Godot: أرشيف ‎.pck‎ (منفصل أو مدمج في الملف التنفيذي) ----------
+GODOT_TEXT_EXT = (".json", ".csv", ".tscn", ".tres", ".dtl", ".dialogue")
+
+
+def pck_open(path):
+    """يقرأ فهرس الأرشيف: {start, ver, flags, files:[{path, off(مطلق), size, md5, flags}]}"""
+    import struct
+    with open(path, "rb") as fh:
+        start = 0
+        if fh.read(4) != b"GDPC":  # مدمج في آخر الملف التنفيذي: [pck][u64 الحجم]["GDPC"]
+            fh.seek(-12, 2)
+            size, magic = struct.unpack("<Q4s", fh.read(12))
+            if magic != b"GDPC":
+                raise ValueError("ليس أرشيف Godot")
+            fh.seek(-12 - size, 2)
+            start = fh.tell()
+            if fh.read(4) != b"GDPC":
+                raise ValueError("أرشيف Godot المدمج تالف")
+        ver, major, minor, patch = struct.unpack("<IIII", fh.read(16))
+        flags, base, diroff = 0, 0, None
+        if ver >= 2:
+            flags, base = struct.unpack("<IQ", fh.read(12))
+            if ver >= 3:
+                diroff = struct.unpack("<Q", fh.read(8))[0]
+        fh.read(64)
+        if flags & 1:
+            raise ValueError("أرشيف Godot مشفّر (مفتاح خاص باللعبة)")
+        if diroff is not None:
+            fh.seek(start + diroff)
+        n = struct.unpack("<I", fh.read(4))[0]
+        files = []
+        for _ in range(n):
+            ln = struct.unpack("<I", fh.read(4))[0]
+            p = fh.read(ln).rstrip(b"\x00").decode("utf-8", "replace")
+            off, size = struct.unpack("<QQ", fh.read(16))
+            md5 = fh.read(16)
+            ff = struct.unpack("<I", fh.read(4))[0] if ver >= 2 else 0
+            absoff = start + (base + off if ver >= 2 else off)
+            files.append({"path": p, "off": absoff, "size": size, "md5": md5, "flags": ff})
+    return {"start": start, "ver": ver, "gv": (major, minor, patch), "flags": flags, "files": files}
+
+
+def pck_read(path, ent):
+    with open(path, "rb") as fh:
+        fh.seek(ent["off"])
+        return fh.read(ent["size"])
+
+
+def pck_rewrite(path, repl, log=print):
+    """يعيد بناء الأرشيف بنفس صيغته مع استبدال ملفات: repl = {res://المسار: بايتات}."""
+    import hashlib
+    import struct
+    info = pck_open(path)
+    ver, start = info["ver"], info["start"]
+    ents = info["files"]
+    tmp = path + ".arabizer_tmp"
+
+    def enc_path(p):
+        b = p.encode("utf-8")
+        pad = (4 - len(b) % 4) % 4
+        return struct.pack("<I", len(b) + pad) + b + b"\x00" * pad
+    with open(path, "rb") as src, open(tmp, "wb") as o:
+        if start:  # ملف تنفيذي: ننسخ الجزء التنفيذي كما هو
+            src.seek(0)
+            left = start
+            while left:
+                b = src.read(min(left, 1 << 20))
+                o.write(b)
+                left -= len(b)
+        p0 = o.tell()
+
+        def datum(e):
+            if e["path"] in repl:
+                return repl[e["path"]]
+            src.seek(e["off"])
+            return src.read(e["size"])
+        gv = info["gv"]
+        head = b"GDPC" + struct.pack("<IIII", ver, *gv)
+        dirb = b""
+        if ver == 1:
+            hdr_len = len(head) + 64 + 4
+            dir_len = sum(len(enc_path(e["path"])) + 16 + 16 for e in ents)
+            off = hdr_len + dir_len
+            meta, blobs = [], []
+            for e in ents:
+                d = datum(e)
+                meta.append((e, off, d))
+                off += len(d)
+            o.write(head + b"\x00" * 64 + struct.pack("<I", len(ents)))
+            for e, off2, d in meta:
+                o.write(enc_path(e["path"]) + struct.pack("<QQ", off2, len(d)) + hashlib.md5(d).digest())
+            for e, off2, d in meta:
+                o.write(d)
+        else:
+            flags = (info["flags"] & ~1) | 2  # PACK_REL_FILEBASE
+            ent_len = sum(len(enc_path(e["path"])) + 16 + 16 + 4 for e in ents)
+            fixed = len(head) + 4 + 8 + (8 if ver >= 3 else 0) + 64
+            base = fixed + (0 if ver >= 3 else 4 + ent_len)
+            base += (32 - base % 32) % 32
+            rel, metas = 0, []
+            for e in ents:
+                d = datum(e)
+                metas.append((e, rel, d))
+                rel += len(d) + ((32 - len(d) % 32) % 32)
+            diroff = base + rel if ver >= 3 else None
+            o.write(head + struct.pack("<IQ", flags, base))
+            if ver >= 3:
+                o.write(struct.pack("<Q", diroff))
+            o.write(b"\x00" * 64)
+            for e, r, d in metas:
+                dirb += enc_path(e["path"]) + struct.pack("<QQ", r, len(d)) + hashlib.md5(d).digest() + \
+                    struct.pack("<I", e["flags"] & ~1)
+            if ver < 3:
+                o.write(struct.pack("<I", len(ents)) + dirb)
+            o.write(b"\x00" * (p0 + base - o.tell()))
+            for e, r, d in metas:
+                o.write(d + b"\x00" * ((32 - len(d) % 32) % 32))
+            if ver >= 3:
+                o.write(struct.pack("<I", len(ents)) + dirb)
+        if start:
+            size = o.tell() - p0
+            o.write(struct.pack("<Q", size) + b"GDPC")
+    os.replace(tmp, path)
+    log("حُدّث أرشيف Godot %s (%d ملف)" % (os.path.basename(path), len(repl)))
+
+
+def detect_godot_pck(f, names):
+    cands = [os.path.join(f, n) for n in names if n.lower().endswith(".pck")]
+    cands += [os.path.join(f, n) for n in names if n.lower().endswith((".exe", ".x86_64", ".64")) and
+              os.path.getsize(os.path.join(f, n)) > 1 << 20]
+    for n in names:
+        if n.endswith(".app"):
+            res = os.path.join(f, n, "Contents", "Resources")
+            if os.path.isdir(res):
+                cands += [os.path.join(res, x) for x in os.listdir(res) if x.lower().endswith(".pck")]
+    for pk in cands:
+        try:
+            info = pck_open(pk)
+        except Exception as ex:  # noqa
+            if "مشفّر" in str(ex):
+                return {"engine": "godot4", "label": ENGINE_PRESETS["godot4"][0], "root": f, "files": [],
+                        "note": "أرشيف هذه اللعبة مشفّر بمفتاح خاص بها، فلا يمكن تعريبها تلقائياً."}
+            continue
+        txt = [e for e in info["files"] if e["path"].lower().endswith(GODOT_TEXT_EXT)
+               and not e["path"].startswith(("res://.godot/", "res://addons/", ".godot/", "addons/"))]
+        eng = "godot3" if info["gv"][0] == 3 else "godot4"
+        if not txt:
+            return {"engine": eng, "label": ENGINE_PRESETS[eng][0], "root": f, "files": [],
+                    "note": "لم أجد نصوصاً قابلة للتعريب داخل أرشيف اللعبة (نصوصها مخزنة بصيغة ثنائية مضغوطة)."}
+        work = os.path.join(f, "_arabizer_work", "godot")
+        rels = {e["path"]: e for e in txt}
+
+        def loc(p):
+            return os.path.join(work, *p.replace("res://", "").split("/"))
+        return {"engine": eng, "label": ENGINE_PRESETS[eng][0] + " (‎.pck‎)", "root": f,
+                "files": [loc(p) for p in sorted(rels)] + [pk], "note": "",
+                "pck": pk, "pck_files": sorted(rels), "work": work}
     return None
 
 
@@ -4272,6 +4477,17 @@ def engine_pre_prepare(info, log=print):
             os.remove(arch)
         info["files"] = [p for p in info["files"] if p != arch]
         info.pop("archive", None)
+    if info.get("pck") and os.path.isfile(info["pck"]):  # Godot: نستخرج ملفات النصوص من الأرشيف
+        work = info["work"]
+        if not os.path.isdir(work):
+            _record_installed(root, [os.path.relpath(os.path.dirname(work), root)])
+        idx = {e["path"]: e for e in pck_open(info["pck"])["files"]}
+        for p in info["pck_files"]:
+            dst = os.path.join(work, *p.replace("res://", "").split("/"))
+            if not os.path.exists(dst) and p in idx:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as o:
+                    o.write(pck_read(info["pck"], idx[p]))
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
         work = info["work"]
         if not os.path.isdir(work):
@@ -4302,6 +4518,14 @@ def engine_pre_prepare(info, log=print):
 def engine_post_finish(info, log=print):
     if info.get("engine") == "rgss":
         install_rgss_font(info, log)
+    if info.get("pck") and os.path.isfile(info["pck"]):
+        repl = {}
+        for p in info["pck_files"]:
+            fp = os.path.join(info["work"], *p.replace("res://", "").split("/"))
+            if os.path.isfile(fp):
+                repl[p] = open(fp, "rb").read()
+        if repl:
+            pck_rewrite(info["pck"], repl, log)
     if info.get("kag_src") and info.get("work"):
         # Kirikiri يقرأ أرشيفات الترقيع تلقائياً: نضع النصوص المعرّبة في أرشيف خاص بنا (UTF-16 كما يحب المحرك)
         root, work = info["root"], info["work"]
