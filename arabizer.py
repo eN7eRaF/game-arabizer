@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.37.1"
+VERSION = "5.37.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -13368,7 +13368,15 @@ def qt_gui():
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-            r = QtCore.QRectF(self.rect())
+            # بطاقات المكتبة: الإطار كله (لا الصورة وحدها) يكبر عند التمرير/التحديد مثل GameHub
+            gp = float(getattr(self, "grow_pad", 0) or 0)
+            ins = gp * (1.0 - self.zoom)
+            r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
+            if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
+                p.setPen(Qt.PenStyle.NoPen)
+                for k in range(3):
+                    p.setBrush(QtGui.QColor(0, 0, 0, int(28 * self.zoom)))
+                    p.drawRoundedRect(r.adjusted(-k - 1, -k + 1, k + 1, k + 3), self.radius + k, self.radius + k)
             clip = QtGui.QPainterPath()
             clip.addRoundedRect(r, self.radius, self.radius)
             p.setClipPath(clip)
@@ -13683,7 +13691,15 @@ def qt_gui():
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-            r = QtCore.QRectF(self.rect())
+            # بطاقات المكتبة: الإطار كله (لا الصورة وحدها) يكبر عند التمرير/التحديد مثل GameHub
+            gp = float(getattr(self, "grow_pad", 0) or 0)
+            ins = gp * (1.0 - self.zoom)
+            r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
+            if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
+                p.setPen(Qt.PenStyle.NoPen)
+                for k in range(3):
+                    p.setBrush(QtGui.QColor(0, 0, 0, int(28 * self.zoom)))
+                    p.drawRoundedRect(r.adjusted(-k - 1, -k + 1, k + 1, k + 3), self.radius + k, self.radius + k)
             clip = QtGui.QPainterPath()
             clip.addRoundedRect(r, self.radius, self.radius)
             p.setClipPath(clip)
@@ -13694,15 +13710,13 @@ def qt_gui():
                         else Qt.TransformationMode.SmoothTransformation
                     self._cache = (key, self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, mode))
                 s = self._cache[1]
-                z = 1.0 + 0.06 * self.zoom
-                if z > 1.001:
-                    p.save()
-                    p.translate(self.width() / 2, self.height() / 2)
-                    p.scale(z, z)
-                    p.drawPixmap(int(-s.width() / 2), int(-s.height() / 2), s)
-                    p.restore()
-                else:
-                    p.drawPixmap(int((self.width() - s.width()) / 2), int((self.height() - s.height()) / 2), s)
+                src = QtCore.QRectF((s.width() - self.width()) / 2, (s.height() - self.height()) / 2,
+                                    self.width(), self.height())
+                if not gp and self.zoom > 0.01:  # المعرض: تكبير الصورة داخل إطار ثابت
+                    z = 1.0 + 0.06 * self.zoom
+                    cw, ch = src.width() / z, src.height() / z
+                    src = QtCore.QRectF(src.center().x() - cw / 2, src.center().y() - ch / 2, cw, ch)
+                p.drawPixmap(r, s, src)
             else:
                 g = QtGui.QLinearGradient(0, 0, self.width(), self.height())
                 g.setColorAt(0, QtGui.QColor.fromHsv(self.hue, 120, 150))
@@ -13745,7 +13759,7 @@ def qt_gui():
                            QtGui.QColor(colors.get("accent", "#7FE3C9")))
             p.setClipping(False)
             if self.zoom > 0.01 or self.hover:
-                a = int(150 * (self.zoom if self.zoom > 0.01 else 1.0))
+                a = int(170 * (self.zoom if self.zoom > 0.01 else 1.0))
                 pen = QtGui.QPen(QtGui.QColor(255, 255, 255, a))
                 pen.setWidthF(1.6)
                 p.setPen(pen)
@@ -14139,6 +14153,7 @@ def qt_gui():
         def set_width(self, w):
             h = int(w * 0.575)
             self.art.setFixedSize(w, h)
+            self.art.grow_pad = max(4, int(w * 0.025))  # مساحة يكبر فيها الإطار عند التمرير
             self.setFixedSize(w, h + 34)
             fm = QtGui.QFontMetrics(self.nm.font())
             bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
