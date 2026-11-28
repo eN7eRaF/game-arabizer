@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.37.2"
+VERSION = "5.37.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -11249,6 +11249,29 @@ def make_report(entry=None):
                 z.writestr("game/launch.txt", json.dumps(how, ensure_ascii=False, default=str))
             except Exception:  # noqa
                 pass
+            try:  # ما يراه البرنامج في اللعبة: المحرك وسبب عدم وجود نصوص (مثل أرشيف مشفّر)
+                di = detect_game(root)
+                z.writestr("game/detect.txt", json.dumps({k: v for k, v in di.items() if k in (
+                    "engine", "label", "note", "root", "ue_pak", "pck", "asar", "archive")} | {
+                    "n_files": len(di.get("files") or [])}, ensure_ascii=False, indent=1, default=str))
+                listing = []
+                for r, ds, fs in os.walk(root):  # شجرة الملفات (عمق 4) لمعرفة شكل اللعبة
+                    ds[:] = [d for d in ds if d not in (BACKUP_DIR,) and not d.startswith(".")][:60]
+                    depth = os.path.relpath(r, root).count(os.sep) + (0 if r == root else 1)
+                    if depth > 4:
+                        ds[:] = []
+                        continue
+                    for fn in fs[:80]:
+                        try:
+                            sz = os.path.getsize(os.path.join(r, fn))
+                        except OSError:
+                            sz = -1
+                        listing.append("%s\t%d" % (os.path.relpath(os.path.join(r, fn), root), sz))
+                    if len(listing) > 3000:
+                        break
+                z.writestr("game/tree.txt", "\n".join(listing))
+            except Exception as ex:  # noqa
+                z.writestr("game/detect.txt", "error: %s" % ex)
             g, base = _renpy_base(root)
             files = []
             if g:
