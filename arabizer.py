@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.41.1"
+VERSION = "5.41.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10647,8 +10647,9 @@ QNAV_HOST_JS = r'''
   })();
   function ltWanted(k) {
     if (k.length < 3 || k.length > 1500 || (DMAP.exact && DMAP.exact[k]) || LT.fail[k]) return false;
-    var lat = (k.match(/[A-Za-z]/g) || []).length;
-    if (lat < 4 || !/[A-Za-z]{3,}/.test(k)) return false;
+    // حروف لغة أجنبية: لاتينية أو روسية أو غيرها (أي حرف ليس عربياً)
+    var lat = (k.match(/[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g) || []).length;
+    if (lat < 3 || !/[A-Za-z\u00C0-\u024F\u0400-\u04FF]{3,}|[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]{2,}/.test(k)) return false;
     var ar = (k.match(/[؀-ۿ]/g) || []).length;
     if (ar > lat) return false;
     if (/^(https?:|exec:|[\w.\/\\-]+\.(png|jpe?g|gif|webp|mp3|ogg|mp4)$)/i.test(k)) return false;
