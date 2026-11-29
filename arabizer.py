@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.45.1"
+VERSION = "5.46.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7125,6 +7125,40 @@ def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
             .replace("@VER@", VERSION).replace("@FONTS@", ""))
 
 
+def live_tr_on(root):
+    """الترجمة الاحتياطية أثناء اللعب مفعّلة لهذه اللعبة؟ (تُطفأ من قائمة اللعبة)."""
+    return (lib_get(root) or {}).get("live_tr", True) is not False
+
+
+def live_apply_flag(root, log=print):
+    """يطبّق تشغيل/إيقاف الترجمة أثناء اللعب على ملفات الربط داخل اللعبة (Unity / Ren'Py / RPG Maker MV-MZ):
+    الإيقاف = توجيهها لمنفذ مغلق فتبقى الترجمات المحفوظة وتُعرض النصوص الجديدة كما هي."""
+    port = LIVE_PORT if live_tr_on(root) else 1
+    root = os.path.abspath(root)
+    n = 0
+    targets = {"Arabizer_Live.js": r"(var PORT = )\d+", "zz_arabizer.rpy": r"(127\.0\.0\.1:)\d+",
+               "AutoTranslatorConfig.ini": r"(127\.0\.0\.1:)\d+"}
+    for dp, dns, fns in os.walk(root):
+        if os.path.relpath(dp, root).count(os.sep) >= 6:
+            dns[:] = []
+        dns[:] = [d for d in dns if d not in (BACKUP_DIR, "__pycache__", "saves", "cache", "Translation")]
+        for fn in fns:
+            rx = targets.get(fn)
+            if not rx:
+                continue
+            fp = os.path.join(dp, fn)
+            try:
+                t = open(fp, encoding="utf-8", errors="replace").read()
+                t2 = re.sub(rx, lambda m: m.group(1) + str(port), t)
+                if t2 != t:
+                    with open(fp, "w", encoding="utf-8") as f:
+                        f.write(t2)
+                    n += 1
+            except OSError as ex:
+                log("تعذر تعديل %s: %s" % (fn, ex))
+    return n
+
+
 def renpy_upgrade_all(log=print):
     """يحدّث ملف التفعيل داخل كل ألعاب Ren'Py في المكتبة إن كان قديماً."""
     n = 0
@@ -7141,6 +7175,8 @@ def renpy_upgrade_all(log=print):
             if ("Arabizer %s |" % VERSION) in cur and os.path.exists(os.path.join(g, "arabizer_font.ttf")):
                 continue
             renpy_install(info, renpy_load_memory(info), log)
+            if not live_tr_on(e["path"]):
+                live_apply_flag(e["path"], log)
             n += 1
         except Exception as ex:  # noqa
             log("تعذر تحديث %s: %s" % (e.get("name"), ex))
@@ -8152,6 +8188,11 @@ def lib_update(info, total, done):
     ent.pop("outdated", None)
     items.insert(0, ent)
     lib_save(items[:300])
+    if ent.get("live_tr") is False:
+        try:
+            live_apply_flag(root)
+        except Exception:  # noqa
+            pass
     try:
         update_fp_save(root)
     except Exception:  # noqa
@@ -17472,12 +17513,12 @@ def qt_gui():
                     t.addAction("⏸  إيقاف التعريب مؤقتاً", lambda *_: main.toggle_renpy_script(p, False))
                 elif st is False:
                     t.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
-            if it.get("engine") == "qsp":
+            if it.get("engine") in ("qsp", "unity", "renpy", "rpgmaker"):
                 a = t.addAction("🪄  ترجمة احتياطية تلقائية أثناء اللعب")
                 a.setCheckable(True)
                 a.setChecked(it.get("live_tr", True) is not False)
-                a.setToolTip("أي نص إنجليزي فات التعريب يُترجم عند ظهوره ويُحفظ للمرات القادمة")
-                a.toggled.connect(lambda on, p=p: lib_set(p, live_tr=bool(on)))
+                a.setToolTip("أي نص فات التعريب يُترجم عند ظهوره ويُحفظ للمرات القادمة")
+                a.toggled.connect(lambda on, p=p: main.live_tr_toggle(p, on))
             t.addSeparator()
             t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
             t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
@@ -17548,6 +17589,16 @@ def qt_gui():
             m.addSeparator()
             m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
             return m
+
+        def live_tr_toggle(self, p, on):
+            lib_set(p, live_tr=bool(on))
+            try:
+                n = live_apply_flag(p)
+            except Exception:  # noqa
+                n = 0
+            running = p in self.running or p in (getattr(self, "ext_running", {}) or {})
+            self.statusBar().showMessage(("🪄 فعّلت" if on else "⏸ أوقفت") + " الترجمة الاحتياطية أثناء اللعب لهذه اللعبة"
+                                         + (" — تسري من التشغيل القادم" if running else ""), 8000)
 
         def hover_open(self, btn, opener, delay=220):
             """يفتح قائمة الزر بمجرد مرور الماوس عليه، ويغلقها إذا ابتعد الماوس عنها وعن الزر."""
