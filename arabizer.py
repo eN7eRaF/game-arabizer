@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.9"
+VERSION = "5.40.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10087,7 +10087,9 @@ def run_nwjs(root, nw):
         nm = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(root.rstrip("/")))))) or nm
     logp = os.path.join(CACHE_DIR, "logs", "nwjs_%s.log" % re.sub(r"\W+", "_", nm)[:60])
     os.makedirs(os.path.dirname(logp), exist_ok=True)
+    qnav_harvest_livetr(logp)
     lf = open(logp, "w", encoding="utf-8", errors="replace")
+    lf.write("# qsp %s\n" % os.path.abspath(qsp_path))
     cmd = [nw, "--user-data-dir=" + prof, "--autoplay-policy=no-user-gesture-required",
            "--enable-logging=stderr", root]  # أخطاء JavaScript في اللعبة تظهر في السجل والتقرير
     lf.write("$ %s\n" % " ".join(cmd))
@@ -10446,6 +10448,77 @@ QNAV_HOST_JS = r'''
       return changed ? tpl.innerHTML : s;
     } catch (e) { return s; }
   }
+  // ---------- ترجمة احتياطية تلقائية: نص ظاهر فات التعريب يُترجم عند العرض ويُحفظ ----------
+  var LT = { on: CFG.liveTr !== false, cache: {}, queue: [], busy: 0, fail: {}, timer: null };
+  try { LT.cache = JSON.parse(localStorage.getItem('arabizer_livetr') || '{}') || {}; } catch (e) { LT.cache = {}; }
+  (function () {
+    var n = 0;
+    for (var k in LT.cache) { if (!DMAP.exact) DMAP.exact = {}; if (!DMAP.exact[k]) { DMAP.exact[k] = LT.cache[k]; n++; } }
+    if (n) dmapOn = true;
+  })();
+  function ltWanted(k) {
+    if (k.length < 3 || k.length > 1500 || (DMAP.exact && DMAP.exact[k]) || LT.fail[k]) return false;
+    var lat = (k.match(/[A-Za-z]/g) || []).length;
+    if (lat < 4 || !/[A-Za-z]{3,}/.test(k)) return false;
+    var ar = (k.match(/[؀-ۿ]/g) || []).length;
+    if (ar > lat) return false;
+    if (/^(https?:|exec:|[\w.\/\\-]+\.(png|jpe?g|gif|webp|mp3|ogg|mp4)$)/i.test(k)) return false;
+    if (/^(Ver\.?|v)?[\d.\s:%/+-]+[A-Za-z]{0,3}$/.test(k)) return false;  // أرقام وإصدارات
+    return true;
+  }
+  function ltSave() {
+    try { localStorage.setItem('arabizer_livetr', JSON.stringify(LT.cache)); } catch (e) { /* */ }
+  }
+  function ltApply(k, v) {
+    if (!DMAP.exact) DMAP.exact = {};
+    DMAP.exact[k] = v;
+    dmapOn = true;
+    var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n, hit = false;
+    while ((n = w.nextNode())) {
+      if (n.nodeValue.trim() === k) { n.nodeValue = n.nodeValue.replace(k, function () { return v; }); hit = true; }
+    }
+    if (hit) scheduleDir();
+  }
+  function ltPump() {
+    while (LT.busy < 3 && LT.queue.length) {
+      var k = LT.queue.shift();
+      LT.busy++;
+      (function (k) {
+        var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(k);
+        fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
+          var v = (j && j[0] || []).map(function (s) { return s && s[0] || ''; }).join('');
+          if (!v || v === k || !/[؀-ۿ]/.test(v)) { LT.fail[k] = 1; return; }
+          // المترجم يحوّل “ ” إلى " — نعرضها « » حتى لا تختلط بالكود
+          if (k.indexOf('"') < 0) { var o = true; v = v.replace(/"/g, function () { o = !o; return o ? '»' : '«'; }); }
+          LT.cache[k] = v;
+          ltSave();
+          ltApply(k, v);
+          try { console.log('ARABIZER_LIVETR ' + JSON.stringify([k, v])); } catch (e) { /* */ }
+        }).catch(function (e) { LT.fail[k] = 1; log('livetr', String(e)); }).then(function () {
+          LT.busy--;
+          ltPump();
+        });
+      })(k);
+    }
+  }
+  function ltScan() {
+    LT.timer = null;
+    if (!LT.on || !document.body) return;
+    var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n, seen = {};
+    while ((n = w.nextNode())) {
+      var p = n.parentNode;
+      if (!p || /^(SCRIPT|STYLE|TEXTAREA|INPUT|OPTION)$/.test(p.nodeName)) continue;
+      var k = n.nodeValue.trim();
+      if (!k || seen[k]) continue;
+      seen[k] = 1;
+      if (LT.cache[k]) { ltApply(k, LT.cache[k]); continue; }
+      if (ltWanted(k) && LT.queue.indexOf(k) < 0 && LT.queue.length < 200) LT.queue.push(k);
+    }
+    ltPump();
+  }
+  function ltSchedule() { if (LT.on && !LT.timer) LT.timer = setTimeout(ltScan, 600); }
+  try { new MutationObserver(ltSchedule).observe(document.documentElement, { childList: true, subtree: true, characterData: true }); } catch (e) { /* */ }
+
   function fixHtml(s) {
     s = (s === null || s === undefined) ? '' : fixPaths(String(s));
     if (!skin.useHtml) return escapeHtml(trText(s)).replace(/\r\n|\r|\n/g, '<br />');
@@ -11077,6 +11150,16 @@ def prepare_qnav(skin_html, qsp_path):
         pass
     cfg = {"game": game_rel, "wasm": "_arabizer_qnav/qsp-engine.wasm", "slots": slots, "slotSep": sep,
            "saves": saves, "title": title}
+    try:  # ترجمة احتياطية تلقائية للنصوص التي فاتت التعريب (تُطفأ من قائمة اللعبة)
+        d = os.path.dirname(os.path.abspath(qsp_path))
+        for _ in range(7):
+            e_ = lib_get(d)
+            if e_:
+                cfg["liveTr"] = e_.get("live_tr", True) is not False
+                break
+            d = os.path.dirname(d)
+    except Exception:  # noqa
+        pass
     page = _qnav_page_source(skin_html, sc, assets)
     dm_tag = ""
     # تعريب واجهة مرسومة كصور (أزرار القائمة): ملف CSS خاص باللعبة يُحفظ مع نسخها الاحتياطية
@@ -11133,6 +11216,37 @@ def prepare_qnav(skin_html, qsp_path):
     return assets
 
 
+def qnav_harvest_livetr(logp):
+    """ترجمات «الترجمة الاحتياطية التلقائية» من آخر تشغيل (في سجل المشغّل) تُضاف لذاكرة ترجمة اللعبة."""
+    try:
+        txt = open(logp, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return 0
+    m = re.search(r"^# qsp (.+)$", txt, re.M)
+    if not m:
+        return 0
+    mem = {}
+    for mm in re.finditer(r'ARABIZER_LIVETR (\[.*?\])", source:', txt, re.S):
+        try:
+            k, v = json.loads(mm.group(1))
+        except Exception:  # noqa
+            continue
+        if isinstance(k, str) and isinstance(v, str) and k.strip() and has_arabic(v):
+            mem[k.strip()] = v
+    if not mem:
+        return 0
+    d = os.path.dirname(m.group(1).strip())
+    for _ in range(7):
+        if os.path.isdir(os.path.join(d, BACKUP_DIR)):
+            try:
+                return tr_merge_into(d, mem)
+            except Exception as ex:  # noqa
+                print("livetr:", ex)
+                return 0
+        d = os.path.dirname(d)
+    return 0
+
+
 def run_qnav(skin_html, qsp_path, nw):
     import subprocess
     import hashlib
@@ -11141,7 +11255,9 @@ def run_qnav(skin_html, qsp_path, nw):
     os.makedirs(prof, exist_ok=True)
     logp = os.path.join(CACHE_DIR, "logs", "qnav.log")
     os.makedirs(os.path.dirname(logp), exist_ok=True)
+    qnav_harvest_livetr(logp)
     lf = open(logp, "w", encoding="utf-8", errors="replace")
+    lf.write("# qsp %s\n" % os.path.abspath(qsp_path))
     cmd = [nw, "--user-data-dir=" + prof, "--autoplay-policy=no-user-gesture-required", "--enable-logging=stderr", app]
     lf.write("$ %s\n" % " ".join(cmd))
     lf.flush()
@@ -16736,6 +16852,12 @@ def qt_gui():
                     t.addAction("⏸  إيقاف التعريب مؤقتاً", lambda *_: main.toggle_renpy_script(p, False))
                 elif st is False:
                     t.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
+            if it.get("engine") == "qsp":
+                a = t.addAction("🪄  ترجمة احتياطية تلقائية أثناء اللعب")
+                a.setCheckable(True)
+                a.setChecked(it.get("live_tr", True) is not False)
+                a.setToolTip("أي نص إنجليزي فات التعريب يُترجم عند ظهوره ويُحفظ للمرات القادمة")
+                a.toggled.connect(lambda on, p=p: lib_set(p, live_tr=bool(on)))
             t.addSeparator()
             t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
             t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
