@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.8"
+VERSION = "5.39.9"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10449,6 +10449,11 @@ QNAV_HOST_JS = r'''
   function fixHtml(s) {
     s = (s === null || s === undefined) ? '' : fixPaths(String(s));
     if (!skin.useHtml) return escapeHtml(trText(s)).replace(/\r\n|\r|\n/g, '<br />');
+    // مشغّل QSP الأصلي يمرّر كود روابط exec كما هو: «a=5 &gt 'x'» تعني «a=5 & gt 'x'».
+    // المتصفح يقرأ &gt على أنها «>» فينكسر الأمر (Type mismatch) — نحمي & داخل هذه الروابط
+    s = s.replace(/(href\s*=\s*)("exec:[^"]*"|'exec:[^']*')/gi, function (m, h, v) {
+      return h + v.replace(/&(?!amp;)/g, '&amp;');
+    });
     s = trHtml(s);
     return replaceNewlines(s.replace(/&(?![a-z][a-z0-9]*;|#[0-9]+;|#x[0-9a-f]+;)/gi, '&amp;'));
   }
