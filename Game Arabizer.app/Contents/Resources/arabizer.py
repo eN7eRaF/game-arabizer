@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.6"
+VERSION = "5.39.7"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -1440,6 +1440,35 @@ def _qsp_short_ok(code, s, val, shown):
     return bool(re.fullmatch(r"[^\W\d_][^\W_]*(?:[ \-][^\W_]+){0,4}", val.strip())) and 3 <= len(val.strip()) <= 40
 
 
+def _qsp_fix_quotes(orig, new):
+    """المترجم يحوّل علامات التنصيص المزخرفة (“ ” ’ `) إلى " و ' العادية، وهذه تكسر الكود حين يُدرج النص
+    داخل رابط أمر (href="exec:gt '...','<<$x.bio>>'") أو نص QSP. نحوّل ما أضافه المترجم إلى « » و ’
+    في النص فقط (لا داخل الوسوم ولا <<...>>)."""
+    parts = re.split(r"(<<.*?>>|<[^<>]+>)", orig)
+    o_txt = "".join(parts[0::2])
+    dq, sq = '"' not in o_txt, "'" not in o_txt
+    if not (dq or sq) or ('"' not in new and "'" not in new):
+        return new
+    out, open_q = [], [True]
+
+    def fix(t):
+        if dq and '"' in t:
+            buf = []
+            for ch in t:
+                if ch == '"':
+                    buf.append("«" if open_q[0] else "»")
+                    open_q[0] = not open_q[0]
+                else:
+                    buf.append(ch)
+            t = "".join(buf)
+        if sq:
+            t = t.replace("'", "’")
+        return t
+    for i, p in enumerate(re.split(r"(<<.*?>>|<[^<>]+>)", new)):
+        out.append(p if i % 2 else fix(p))
+    return "".join(out)
+
+
 class QspHandler(Handler):
     name = "QSP"
 
@@ -1500,16 +1529,16 @@ class QspHandler(Handler):
             for k in range(len(lits) - 1, -1, -1):
                 key = prefix + str(k)
                 if key in tr:
-                    s, e, q, _, _ = lits[k]
-                    code = code[:s] + q + tr[key].replace(q, q + q) + q + code[e:]
+                    s, e, q, val, _ = lits[k]
+                    code = code[:s] + q + _qsp_fix_quotes(val, tr[key]).replace(q, q + q) + q + code[e:]
             return code
         for li, loc in enumerate(g["locs"]):
             if "L%d:d" % li in tr:
-                loc["desc"] = tr["L%d:d" % li]
+                loc["desc"] = _qsp_fix_quotes(loc["desc"], tr["L%d:d" % li])
             loc["code"] = patch(loc["code"], "L%d:c:" % li)
             for ai, act in enumerate(loc["acts"]):
                 if "L%d:a%d:n" % (li, ai) in tr:
-                    act["name"] = tr["L%d:a%d:n" % (li, ai)]
+                    act["name"] = _qsp_fix_quotes(act["name"], tr["L%d:a%d:n" % (li, ai)])
                 act["code"] = patch(act["code"], "L%d:a%d:c:" % (li, ai))
         qsp_write(g, out_path)
 
