@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.42.0"
+VERSION = "5.42.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -8194,9 +8194,9 @@ def steam_self_art(log=print):
                 aid = _shortcut_appid(sc)
                 grid = os.path.join(ud, u, "config", "grid")
                 os.makedirs(grid, exist_ok=True)
-                for suf, name in SELF_ART_FILES.items():
-                    dst = os.path.join(grid, "%d%s" % (aid, suf))
-                    if os.path.isfile(dst):
+                for suf, name in list(SELF_ART_FILES.items()) + [(None, "icon_256.png")]:
+                    dst = os.path.join(grid, "%d%s" % (aid, suf)) if suf else None
+                    if dst and os.path.isfile(dst):
                         continue  # صورة وضعها المستخدم أو وضعناها قبل: لا نغيّرها
                     src = os.path.join(CACHE_DIR, "steam-art", name)
                     try:
@@ -8207,9 +8207,10 @@ def steam_self_art(log=print):
                                 raise RuntimeError("ملف غير صالح")
                             with open(src, "wb") as f:
                                 f.write(raw)
-                        import shutil
-                        shutil.copyfile(src, dst)
-                        done += 1
+                        if dst:  # الأيقونة تبقى في مجلد البرنامج ليختارها المستخدم من خصائص ستيم
+                            import shutil
+                            shutil.copyfile(src, dst)
+                            done += 1
                     except Exception as ex:  # noqa
                         log("صور ستيم: تعذر %s (%s)" % (name, ex))
     return done
@@ -15363,7 +15364,8 @@ def qt_gui():
                         n = 0
                     if n:
                         self.bridge.ui.emit(lambda: self.statusBar().showMessage(
-                            "🖼 وضعت غلاف «معرّب الألعاب» وصوره في مكتبة Steam — تظهر بعد إعادة تشغيل Steam", 15000))
+                            "🖼 وضعت غلاف «معرّب الألعاب» وصوره في مكتبة Steam — تظهر بعد إعادة تشغيل Steam. "
+                            "الأيقونة في: " + os.path.join(CACHE_DIR, "steam-art", "icon_256.png"), 15000))
                 QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
 
