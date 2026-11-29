@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.0"
+VERSION = "5.39.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10165,7 +10165,8 @@ def run_qspider(qsp_path, exe):
 
 # ---------------- Quest Navigator: تشغيل ألعاب QSP ذات الواجهة الخاصة أصلياً (NW.js + محرك QSP الرسمي) ----------------
 QNAV_ENGINE_VER = "1.0.5"  # محرك بقواعد QSP 5.7 (الصح = -1) التي صُنعت عليها ألعاب Quest Navigator
-QNAV_HOST_JS = r'''/* معرّب الألعاب: مشغّل Quest Navigator الأصلي على الماك.
+QNAV_HOST_JS = r'''
+/* معرّب الألعاب: مشغّل Quest Navigator الأصلي على الماك.
  * يحل محل مكتبة Awesomium في المشغّل الأصلي (QspLibAwesomium) ويربط واجهة اللعبة (skin)
  * بمحرك QSP الرسمي (@qsp/wasm-engine). */
 (function () {
@@ -10610,17 +10611,50 @@ QNAV_HOST_JS = r'''/* معرّب الألعاب: مشغّل Quest Navigator ال
 
   // ---------- ملاءمة الواجهة لحجم النافذة ----------
   // الواجهة مصممة على مقاس ثابت (من config.xml): نكبّرها أو نصغّرها لتملأ النافذة دون أن ينقص منها شيء
-  function fitZoom() {
-    var sz = window.ARABIZER_QNAV_SIZE;
-    if (!sz || !document.body) return;
-    var k = Math.min(window.innerWidth / sz[0], window.innerHeight / sz[1]);
-    if (!(k > 0)) return;
-    if (Math.abs(k - 1) < 0.02) k = 1;
-    document.documentElement.style.zoom = k;
+  // كثير من ألعاب QSP تستخدم جزءاً فقط من المقاس المعلن، فنقيس المحتوى الفعلي ونكبّره ليملأ عرض النافذة
+  var lastK = 0;
+  function contentBox() {
+    var vw = window.innerWidth, L = 1e9, R = -1e9, imgB = 0;
+    var els = document.body.getElementsByTagName('*');
+    for (var i = 0; i < els.length && i < 4000; i++) {
+      var el = els[i], r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || r.width >= vw * 0.97) continue;
+      if (el.tagName !== 'IMG' && !el.childElementCount && !(el.textContent || '').trim()) continue;
+      var cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || cs.position === 'fixed') continue;
+      if (r.left < L) L = r.left;
+      if (r.right > R) R = r.right;
+      if (el.tagName === 'IMG' && r.width * r.height > 40000 && r.bottom > imgB) imgB = r.bottom;
+    }
+    return R > L ? { w: R - L, imgB: imgB + window.scrollY } : null;
   }
-  window.addEventListener('resize', fitZoom);
+  function fitZoom() {
+    if (!document.body) return;
+    var sz = window.ARABIZER_QNAV_SIZE;
+    var de = document.documentElement, old = de.style.zoom;
+    de.style.zoom = 1;
+    var k = 0, box = null;
+    try { box = contentBox(); } catch (e) { /* */ }
+    if (box && box.w > 200) {
+      k = window.innerWidth * 0.96 / box.w;
+      if (box.imgB > 0) k = Math.min(k, window.innerHeight * 0.80 / box.imgB);  // الصورة الرئيسية تبقى ظاهرة كاملة
+    } else if (sz) {
+      k = Math.min(window.innerWidth / sz[0], window.innerHeight / sz[1]);
+    }
+    if (!(k > 0)) { de.style.zoom = old; return; }
+    k = Math.max(0.5, Math.min(k, 2.5));
+    if (Math.abs(k - 1) < 0.02) k = 1;
+    if (lastK && Math.abs(k - lastK) / lastK < 0.04) k = lastK;  // لا نهتز مع كل تغيير صغير
+    lastK = k;
+    de.style.zoom = k;
+  }
+  var fitTimer = null;
+  function scheduleFit(ms) { clearTimeout(fitTimer); fitTimer = setTimeout(fitZoom, ms || 250); }
+  window.addEventListener('resize', function () { lastK = 0; scheduleFit(120); });
   document.addEventListener('DOMContentLoaded', fitZoom);
+  document.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG') scheduleFit(400); }, true);
   setTimeout(fitZoom, 0);
+  setTimeout(fitZoom, 1500);
 
   // ---------- روابط exec: داخل نصوص اللعبة ----------
   document.addEventListener('click', function (ev) {
