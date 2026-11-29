@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.0"
+VERSION = "5.48.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -4335,6 +4335,22 @@ def detect_rgss(f, names):
 # وأزرار الواجهة في index.html بصيغة ‎<span class="lang-en">...</span>‎. نستبدل الإنجليزي بالعربي.
 _LAMB_JS = re.compile(r'(?<![\w$.])(en\s*:\s*)("((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\')')
 _LAMB_HTML = re.compile(r'(<(span|div|p|h\d|li|label|a)\b[^>]*class="[^"]*\blang-en\b[^"]*"[^>]*>)(.*?)(</\2>)', re.S)
+# زر خروج صغير (اللعبة بملء الشاشة بلا أزرار نافذة، والخروج من قائمتها فقط) + Ctrl+Q
+_LAMB_EXIT = """<div id="arabizer-exit" title="خروج (Ctrl+Q)" style="position:fixed;top:10px;left:10px;z-index:2147483647;
+width:38px;height:38px;border-radius:19px;background:rgba(0,0,0,.55);color:#fff;font:bold 20px/38px sans-serif;
+text-align:center;cursor:pointer;opacity:.35;user-select:none;transition:opacity .2s,background .2s">✕</div>
+<script>(function(){var b=document.getElementById('arabizer-exit'),armed=0,t=null;
+function quit(){try{require('electron').ipcRenderer.send('confirmed-close');}catch(e){}
+try{nw.App.quit();}catch(e){}setTimeout(function(){try{window.close();}catch(e){}},400);}
+function ask(){if(armed){quit();return;}armed=1;b.style.opacity=1;b.style.background='rgba(200,30,60,.9)';
+b.style.width='auto';b.style.padding='0 14px';b.textContent='اضغط مرة ثانية للخروج';
+clearTimeout(t);t=setTimeout(function(){armed=0;b.style.opacity=.35;b.style.background='rgba(0,0,0,.55)';
+b.style.width='38px';b.style.padding='0';b.textContent='✕';},3000);}
+b.addEventListener('mouseenter',function(){if(!armed)b.style.opacity=.9;});
+b.addEventListener('mouseleave',function(){if(!armed)b.style.opacity=.35;});
+b.addEventListener('click',function(e){e.stopPropagation();ask();});
+document.addEventListener('keydown',function(e){if(e.ctrlKey&&(e.key==='q'||e.key==='Q')){quit();}},true);})();</script>
+"""
 _LAMB_RTL_CSS = ('<style id="arabizer-rtl">.lang-en, #npc-line-space, #speaker-name, #pc-responses-list, '
                  '#pc-responses-list li, #log, .scroll-pane, #exploration-title, .tw-line-wrapper '
                  '{ direction: rtl; unicode-bidi: plaintext; }'
@@ -4445,6 +4461,11 @@ class LambHandler(Handler):
             txt = txt[:a] + t + txt[b:]
         if html and "arabizer-rtl" not in txt:
             txt = re.sub(r"(?i)</head>", lambda m: _LAMB_RTL_CSS + m.group(0), txt, count=1)
+        if html and "arabizer-exit" not in txt:
+            if re.search(r"(?i)</body>", txt):
+                txt = re.sub(r"(?i)</body>", lambda m: _LAMB_EXIT + m.group(0), txt, count=1)
+            else:
+                txt += _LAMB_EXIT
         _write_text(out_path, txt, bom)
 
 
