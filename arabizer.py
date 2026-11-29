@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.1"
+VERSION = "5.39.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -1296,8 +1296,28 @@ def _qsp_literals(code):
             stmt_start = i + 1
         elif c == "!" and depth == 0 and code[stmt_start:i].strip() == "":
             # تعليق فقط في بداية الأمر؛ أما «x ! -1» فهو عامل «لا يساوي»
-            # تعليق حتى نهاية السطر
+            # تعليق حتى نهاية السطر — لكن النص بين علامات التنصيص أو الأقواس داخله يبقى جزءاً منه حتى لو امتد أسطراً
+            # (!'<div ...>\n...\n</div>' تعليق متعدد الأسطر في QSP)
             while i < n and code[i] not in "\r\n":
+                ch = code[i]
+                if ch in "'\"":
+                    j = i + 1
+                    while j < n:
+                        if code[j] == ch:
+                            if j + 1 < n and code[j + 1] == ch:
+                                j += 2
+                                continue
+                            break
+                        j += 1
+                    i = j + 1
+                    continue
+                if ch == "{":
+                    d2, j = 1, i + 1
+                    while j < n and d2:
+                        d2 += {"{": 1, "}": -1}.get(code[j], 0)
+                        j += 1
+                    i = j
+                    continue
                 i += 1
             continue
         i += 1
@@ -1380,9 +1400,36 @@ def qnav_display_map(qsp_path):
         if "<" in k:
             continue
         exact[k] = v
-        if _qsp_label(k):
+        mm = re.fullmatch(r"(.{2,40}?) \(([^()<>]{1,50})\)", k)
+        if _qsp_label(k) or (mm and _qsp_label(mm.group(1))):  # «Chu Chuannan (sister)»
             names[k] = v
     return {"exact": exact, "names": names, "pat": pat}
+
+
+_QSP_MEDIA_EXT = re.compile(r"\.(?:png|jpe?g|gif|webp|bmp|mp4|webm|ogv|mp3|ogg|wav|m4a)\b", re.I)
+_QSP_ASSIGN_VAR = re.compile(r"\$([^\W\d][\w.#Ѐ-ӿ一-鿿]*)(?:\[[^\]]*\])?\s*=\s*$")
+
+
+def _qsp_path_vars(g):
+    """متغيرات نصية تدخل في مسارات الصور/الأصوات (src="images\\npc\\<<$GS.name>>.png"):
+    قيمها لا تُترجم في الكود (وإلا ينكسر المسار)، وتُترجم عند العرض فقط."""
+    out = set()
+    var_rx = re.compile(r"<<\s*\$?([^\W\d][\w.#Ѐ-ӿ一-鿿]*)\s*>>|\$([^\W\d][\w.#Ѐ-ӿ一-鿿]*)")
+    for loc in g["locs"]:
+        for txt in [loc["desc"], loc["code"]] + [a["code"] for a in loc["acts"]]:
+            for line in txt.split("\n"):
+                if not _QSP_MEDIA_EXT.search(line):
+                    continue
+                for m in _QSP_MEDIA_EXT.finditer(line):
+                    seg = line[max(0, m.start() - 250):m.start()]
+                    low = seg.lower()
+                    cut = max(low.rfind("src="), low.rfind("images"), low.rfind("img "), low.rfind("view "),
+                              low.rfind("play "))
+                    if cut < 0:
+                        cut = max(seg.rfind('"'), seg.rfind("'"))
+                    for v in var_rx.finditer(seg[max(cut, 0):]):
+                        out.add((v.group(1) or v.group(2)).lower())
+    return out
 
 
 def _qsp_short_ok(code, s, val, shown):
@@ -1399,13 +1446,19 @@ class QspHandler(Handler):
     def _items(self, g):
         reserved = _qsp_reserved(g)
         shown = _qsp_shown_vars(g)
+        pvars = _qsp_path_vars(g)
 
         def ok(t):
             return t and t not in reserved and looks_translatable(TOKEN_QSP.sub("", t) or t)
 
+        def pathval(code, s):
+            m = _QSP_ASSIGN_VAR.search(code[max(0, s - 120):s])
+            return bool(m and m.group(1).lower() in pvars)
+
         def lits(code, pre):
             for k, (s, _, _, val, disp) in enumerate(_qsp_literals(code)):
-                if (disp or (disp is None and _qsp_short_ok(code, s, val, shown))) and ok(val):
+                if (disp or (disp is None and _qsp_short_ok(code, s, val, shown))) and ok(val) \
+                        and not pathval(code, s):
                     yield pre + str(k), val
         # أسماء وعناوين تُخزَّن في متغيرات وتُستخدم في منطق اللعبة أيضاً ($characters[] = 'Евгения'):
         # لا نغيّرها في الكود، بل نترجمها لتُستبدل عند العرض فقط (qnav: _arabizer_qnav/dmap.js)
@@ -1414,8 +1467,9 @@ class QspHandler(Handler):
         for li, loc in enumerate(g["locs"]):
             for code in [loc["code"]] + [a["code"] for a in loc["acts"]]:
                 for k, (s, _, _, val, disp) in enumerate(_qsp_literals(code)):
-                    if disp is not True and val not in seen and val not in locnames and _qsp_label(val) \
-                            and _QSP_ASSIGN_BEFORE.search(code[max(0, s - 120):s]):
+                    if val not in seen and val not in locnames and (
+                            (disp is not True and _qsp_label(val) and _QSP_ASSIGN_BEFORE.search(code[max(0, s - 120):s]))
+                            or (pathval(code, s) and ok(val))):
                         seen.add(val)
                         yield "X:%d:%d" % (li, k), val
                     # رسائل داخل روابط الأوامر (‎<a href="exec:msg'...'">‎): الرابط لا يُغيَّر، والرسالة تُترجم عند ظهورها
@@ -10317,6 +10371,34 @@ QNAV_HOST_JS = r'''
     }
     return t;
   }
+  // حفظ قديم فيه أسماء مترجمة داخل مسارات الصور (images\npc_l\<<$GS.name>>.png): نرجّع الاسم الأصلي للمسار
+  var revList = null;
+  function revPath(src) {
+    if (!revList) {
+      revList = [];
+      var seen = {};
+      [DMAP.exact || {}, DMAP.names || {}].forEach(function (m) {
+        Object.keys(m).forEach(function (k) {
+          var v = m[k];
+          if (v && v.length >= 2 && !seen[v] && /[؀-ۿ]/.test(v)) { seen[v] = 1; revList.push([v, k]); }
+        });
+      });
+      revList.sort(function (a, b) { return b[0].length - a[0].length; });
+    }
+    var out = src;
+    for (var i = 0; i < revList.length; i++) if (out.indexOf(revList[i][0]) >= 0) out = out.split(revList[i][0]).join(revList[i][1]);
+    return out;
+  }
+  document.addEventListener('error', function (e) {
+    var el = e.target;
+    if (!el || !/^(IMG|VIDEO|SOURCE|AUDIO)$/.test(el.tagName) || el.__arRev) return;
+    var src = el.getAttribute('src') || '';
+    var dec = src;
+    try { dec = decodeURI(src); } catch (x) { /* */ }
+    if (!/[؀-ۿ]/.test(dec)) return;
+    var fixed = revPath(dec);
+    if (fixed !== dec) { el.__arRev = 1; el.setAttribute('src', fixed); }
+  }, true);
   var dmapOn = !!(nameRx || Object.keys(DMAP.exact || {}).length || (DMAP.pat || []).length);
   function trHtml(s) {
     // نمر على عُقد النص فقط (لا نلمس الروابط والأوامر داخل الوسوم)
@@ -10596,6 +10678,17 @@ QNAV_HOST_JS = r'''
       }
     }
   }
+  // بعض الألعاب تضع ارتفاع سطر أصغر من الخط (line-height:10px مع خط 17px): إذا التف الرابط لسطرين يتراكب فوق ما قبله
+  function fixTightLines() {
+    var els = document.body ? document.body.querySelectorAll('a, span, font, b, strong') : [];
+    for (var i = 0; i < els.length && i < 3000; i++) {
+      var el = els[i];
+      if (el.__lhOk || el.getClientRects().length < 2) continue;
+      var cs = getComputedStyle(el), lh = parseFloat(cs.lineHeight), fs = parseFloat(cs.fontSize);
+      if (lh && fs && lh < fs * 0.9) el.style.lineHeight = '1.2';
+      el.__lhOk = 1;
+    }
+  }
   document.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG') scheduleDir(); }, true);
   function scheduleDir() {
     if (dirTimer) return;
@@ -10603,6 +10696,7 @@ QNAV_HOST_JS = r'''
       dirTimer = null;
       try { fixDir(); } catch (e) { log('dir', e); }
       try { fixVideos(); } catch (e) { log('vid', e); }
+      try { fixTightLines(); } catch (e) { log('lh', e); }
     }, 30);
   }
   try {
