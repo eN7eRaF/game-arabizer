@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.44.0"
+VERSION = "5.45.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -5526,6 +5526,108 @@ def patch_list(root):
     except OSError:
         pass
     return out
+
+
+# ---------------- نسخ محفوظة من الباتشات (لإعادة تركيبها إن أُعيد تنزيل اللعبة) ----------------
+_PATCH_TEXT_EXT = (".json", ".txt", ".rpy", ".rpyc", ".qsp", ".gam", ".js", ".csv", ".tsv", ".xml", ".ks", ".po",
+                   ".ini", ".cfg", ".yml", ".yaml", ".lua", ".rxdata", ".rvdata", ".rvdata2", ".tjs", ".html", ".css")
+
+
+def patch_copy_dir(root):
+    return os.path.join(CACHE_DIR, "patch_copies", tr_game_key(root))
+
+
+def patch_save_copy(root, plan, name, pid, log=print):
+    """يحفظ نسخة مضغوطة من الباتش في مجلد البرنامج + عيّنة ملفات نعرف منها هل هو مركّب في اللعبة."""
+    import zipfile
+    src = plan["src"]
+    total = 0
+    for dp, _, fns in os.walk(src):
+        for fn in fns:
+            try:
+                total += os.path.getsize(os.path.join(dp, fn))
+            except OSError:
+                pass
+    if total > 3 * 1024 ** 3:
+        log("الباتش كبير جداً (%.1f GB) — لم أحفظ نسخة منه" % (total / 1024 ** 3))
+        return None
+    d = patch_copy_dir(root)
+    os.makedirs(d, exist_ok=True)
+    zp = os.path.join(d, pid + ".zip")
+    with zipfile.ZipFile(zp + ".tmp", "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for dp, _, fns in os.walk(src):
+            for fn in fns:
+                fp = os.path.join(dp, fn)
+                z.write(fp, os.path.relpath(fp, src))
+    os.replace(zp + ".tmp", zp)
+    sample = []
+    files = sorted(plan["files"], key=lambda sd: sd[1].lower().endswith(_PATCH_TEXT_EXT))  # الصور والأصوات أولاً
+    for s_, d_ in files[:30]:
+        try:
+            sample.append([os.path.relpath(d_, root), os.path.getsize(s_), d_.lower().endswith(_PATCH_TEXT_EXT)])
+        except OSError:
+            pass
+    meta = {"pid": pid, "name": name, "time": time.time(), "zip": os.path.basename(zp), "size": total,
+            "game": (lib_get(root) or {}).get("name") or game_name(root), "sample": sample}
+    _write_text(os.path.join(d, pid + ".json"), json.dumps(meta, ensure_ascii=False))
+    return meta
+
+
+def patch_copy_installed(root, meta):
+    """هل هذا الباتش مركّب فعلاً في ملفات اللعبة الحالية؟ (نقارن الملفات نفسها لا السجل)."""
+    sample = meta.get("sample") or []
+    if not sample:
+        return True
+    ok = 0
+    for rel, size, is_text in sample:
+        fp = os.path.join(root, rel)
+        if not os.path.isfile(fp):
+            continue
+        if is_text or os.path.getsize(fp) == size:  # الملفات النصية يغيّرها التعريب فنكتفي بوجودها
+            ok += 1
+    return ok >= max(1, int(len(sample) * 0.8))
+
+
+def patch_copies(root):
+    """الباتشات المحفوظة لهذه اللعبة: [(meta, مركّب؟)]."""
+    d = patch_copy_dir(root)
+    out = []
+    try:
+        for n in sorted(os.listdir(d)):
+            if n.endswith(".json"):
+                try:
+                    m = json.load(open(os.path.join(d, n), encoding="utf-8"))
+                    if os.path.isfile(os.path.join(d, m.get("zip", ""))):
+                        out.append((m, patch_copy_installed(root, m)))
+                except Exception:  # noqa
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def patch_backfill_copy(root, man, log=print):
+    """باتش رُكّب قبل ميزة النسخ المحفوظة: نبني نسخته من ملفاته الموجودة في اللعبة
+    (والنسخة غير المعرّبة من نسخة الأصل الاحتياطية إن وُجدت)."""
+    import tempfile
+    import shutil
+    tmp = tempfile.mkdtemp(prefix="arabizer_pcopy_")
+    files = []
+    try:
+        for it in man.get("files") or []:
+            rel = it["rel"]
+            src = os.path.join(root, BACKUP_DIR, rel) if it.get("had_orig") else os.path.join(root, rel)
+            if not os.path.isfile(src):
+                return None  # ناقص: لا نحفظ نسخة غير كاملة
+            dst = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            files.append((dst, os.path.join(root, rel)))
+        if not files:
+            return None
+        return patch_save_copy(root, {"src": tmp, "files": files}, man.get("name") or man.get("id"), man["id"], log)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def patch_install(root, plan, name, log=print):
@@ -16586,6 +16688,29 @@ def qt_gui():
             mainc.addWidget(fc)
             if exists:
                 pats = patch_list(p)
+                copies = patch_copies(p)
+                inst_by_pid = {m.get("pid"): ok for m, ok in copies}
+
+                def _stale(pt):
+                    """سجل باتش لا تطابقه ملفات اللعبة (أُعيد تنزيلها في نفس المكان)."""
+                    if pt.get("id") in inst_by_pid:
+                        return not inst_by_pid[pt["id"]]
+                    new = [it for it in pt.get("files") or [] if not it.get("had_game")]
+                    return bool(new) and not any(os.path.isfile(os.path.join(p, it["rel"])) for it in new)
+                pats = [pt for pt in pats if not _stale(pt)]
+                pending = [m for m, ok in copies if not ok]
+                tried = getattr(self, "_bf_tried", set())
+                self._bf_tried = tried
+                nocopy = [pt for pt in pats if pt.get("id") not in inst_by_pid and pt.get("id") not in tried]
+                tried.update(pt.get("id") for pt in nocopy)
+                if nocopy:  # باتشات رُكّبت قبل هذه الميزة: نحفظ نسختها في الخلفية
+                    def _bf(nocopy=nocopy):
+                        for pt in nocopy:
+                            try:
+                                patch_backfill_copy(p, pt)
+                            except Exception as ex:  # noqa
+                                print("patch backfill:", ex)
+                    threading.Thread(target=_bf, daemon=True).start()
                 pc = QtWidgets.QFrame()
                 pc.setObjectName("bigCard")
                 pcl = QtWidgets.QVBoxLayout(pc)
@@ -16595,7 +16720,17 @@ def qt_gui():
                 ph.addWidget(label("الباتشات", "cardTitle"), 1)
                 ph.addWidget(button("📦 تركيب باتش…", "pillBtn", lambda: self.install_patch_ui(p)))
                 pcl.addLayout(ph)
-                if not pats:
+                for m in pending:
+                    rw = QtWidgets.QHBoxLayout()
+                    rw.addWidget(label("💾 %s" % m.get("name"), "contName"))
+                    rw.addWidget(label("باتش ركّبته سابقاً وغير موجود الآن (أُعيد تنزيل اللعبة؟) · %s"
+                                       % time.strftime("%Y-%m-%d", time.localtime(m.get("time") or 0)), "muted"), 1)
+                    zp = os.path.join(patch_copy_dir(p), m.get("zip", ""))
+                    rw.addWidget(button("ركّبه", "accentPill",
+                                        lambda zp=zp, nm=m.get("name"): self.install_patch_ui(p, zp, saved_name=nm)))
+                    rw.addWidget(button("✕", "pillBtn", lambda m=m: self.patch_copy_forget(p, m), "حذف النسخة المحفوظة"))
+                    pcl.addLayout(rw)
+                if not pats and not pending:
                     pcl.addWidget(label("لعبة ناقصة محتوى؟ ركّب الباتش من هنا أو اسحب ملفه (zip) أو مجلده المفكوك وأفلته على هذه الصفحة. "
                                         "تقدر تزيله متى ما بغيت وترجع اللعبة كما كانت.", "muted", True))
                 for pt in pats:
@@ -17526,7 +17661,7 @@ def qt_gui():
             except RuntimeError:
                 pass
 
-        def install_patch_ui(self, p, archive=None):
+        def install_patch_ui(self, p, archive=None, saved_name=None):
             """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
             if not archive:
                 m = QtWidgets.QMenu(self)
@@ -17546,6 +17681,7 @@ def qt_gui():
                 return
             e = lib_get(p) or {}
             name = os.path.basename(archive.rstrip("/")) if os.path.isdir(archive) else os.path.splitext(os.path.basename(archive))[0]
+            name = saved_name or name
             self.statusBar().showMessage("⏳ فك الباتش «%s»…" % name)
 
             def job():
@@ -17555,10 +17691,10 @@ def qt_gui():
                     res = (plan, None)
                 except Exception as ex:  # noqa
                     res = (None, ex)
-                self.bridge.ui.emit(lambda: self._patch_confirm(p, name, *res))
+                self.bridge.ui.emit(lambda: self._patch_confirm(p, name, *res, from_copy=bool(saved_name)))
             threading.Thread(target=job, daemon=True).start()
 
-        def _patch_confirm(self, p, name, plan, err):
+        def _patch_confirm(self, p, name, plan, err, from_copy=False):
             self.statusBar().clearMessage()
             if err is not None:
                 QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر قراءة الباتش:\n" + friendly_error(err))
@@ -17584,6 +17720,11 @@ def qt_gui():
                 try:
                     man = patch_install(p, plan, name)
                     res = (man, None)
+                    if not from_copy:
+                        try:  # نسخة محفوظة: إن حُذفت اللعبة وأُعيد تنزيلها يُعاد تركيبه بضغطة
+                            patch_save_copy(p, plan, name, man["id"])
+                        except Exception as ex2:  # noqa
+                            print("patch copy:", ex2)
                 except Exception as ex:  # noqa
                     res = (None, ex)
 
@@ -17599,6 +17740,39 @@ def qt_gui():
                         self.start_job(p)  # يكمل التعريب: الجديد فقط يُترجم، والقديم من الذاكرة
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
+
+        def patch_copy_offer(self, p):
+            """بعد التعريب: لعبة كان لها باتش محفوظ غير مركّب الآن (أُعيد تنزيلها) — نعرض تركيبه مرة في الجلسة."""
+            asked = getattr(self, "_patch_offered", set())
+            self._patch_offered = asked
+            try:
+                pend = [m for m, ok in patch_copies(p) if not ok and m.get("pid") not in asked]
+            except Exception:  # noqa
+                return
+            if not pend or self.busy:
+                return
+            m = pend[-1]
+            for x in pend:
+                asked.add(x.get("pid"))
+            r = QtWidgets.QMessageBox.question(
+                self, "باتش محفوظ",
+                "«%s» كان مركّباً عليها الباتش «%s» (%s)، وهو غير موجود الآن.\n\nأركّبه من النسخة المحفوظة؟"
+                % ((lib_get(p) or {}).get("name") or game_name(p), m.get("name"),
+                   time.strftime("%Y-%m-%d", time.localtime(m.get("time") or 0))))
+            if r == QtWidgets.QMessageBox.StandardButton.Yes:
+                self.install_patch_ui(p, os.path.join(patch_copy_dir(p), m.get("zip", "")), saved_name=m.get("name"))
+
+        def patch_copy_forget(self, p, m):
+            if QtWidgets.QMessageBox.question(self, "باتش محفوظ", "أحذف النسخة المحفوظة من «%s»؟" % m.get("name")) \
+                    != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            d = patch_copy_dir(p)
+            for n in (m.get("zip"), (m.get("pid") or "") + ".json"):
+                try:
+                    os.remove(os.path.join(d, n))
+                except OSError:
+                    pass
+            self.open_game(p)
 
         def patch_autofix(self, p, pats, engine):
             """باتش رُكّب سابقاً في مكان لا تقرأه اللعبة (نسخ الماك: الملفات داخل التطبيق): ننقله تلقائياً."""
@@ -20333,6 +20507,7 @@ def qt_gui():
 
         def on_finished(self, r):
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+            QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
             if getattr(self, "batch_results", None) is not None:
                 self.set_busy(False)
                 _rt = r["info"]["root"]
