@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.46.1"
+VERSION = "5.46.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -12096,20 +12096,31 @@ def make_report(entry=None):
                     "engine", "label", "note", "root", "ue_pak", "pck", "asar", "archive")} | {
                     "n_files": len(di.get("files") or [])}, ensure_ascii=False, indent=1, default=str))
                 listing = []
-                for r, ds, fs in os.walk(root):  # شجرة الملفات (عمق 4) لمعرفة شكل اللعبة
-                    ds[:] = [d for d in ds if d not in (BACKUP_DIR,) and not d.startswith(".")][:60]
+                samples = []
+                for r, ds, fs in os.walk(root):  # شجرة الملفات (عمق 8) لمعرفة شكل اللعبة
+                    ds[:] = [d for d in ds if d not in (BACKUP_DIR, "locales", "swiftshader", "save", "saves")
+                             and not d.startswith(".") and not d.endswith(".framework")][:80]
                     depth = os.path.relpath(r, root).count(os.sep) + (0 if r == root else 1)
-                    if depth > 4:
+                    if depth > 8:
                         ds[:] = []
                         continue
+                    for fn in fs:  # ملفات تعرّف المحرك (لألعاب HTML / Electron / NW.js)
+                        if fn in ("package.json", "main.js", "index.html", "game.js", "config.json") and len(samples) < 12:
+                            samples.append(os.path.join(r, fn))
                     for fn in fs[:80]:
                         try:
                             sz = os.path.getsize(os.path.join(r, fn))
                         except OSError:
                             sz = -1
                         listing.append("%s\t%d" % (os.path.relpath(os.path.join(r, fn), root), sz))
-                    if len(listing) > 3000:
+                    if len(listing) > 6000:
                         break
+                for sp in samples:
+                    try:
+                        z.writestr("game/samples/" + os.path.relpath(sp, root).replace(os.sep, "__"),
+                                   open(sp, "rb").read()[:40000])
+                    except Exception:  # noqa
+                        pass
                 z.writestr("game/tree.txt", "\n".join(listing))
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
