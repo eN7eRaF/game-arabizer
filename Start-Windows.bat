@@ -14,7 +14,7 @@ if errorlevel 1 powershell -NoProfile -ExecutionPolicy Bypass -Command "$Progres
 tar -xzf runtime\py.tar.gz -C runtime
 del /q runtime\py.tar.gz 2>nul
 if not exist "%PYW%" goto fail
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Game Arabizer.lnk'); $s.TargetPath='%PYW%'; $s.Arguments=[char]34+'%~dp0arabizer.py'+[char]34; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Game Arabizer.lnk'); $s.TargetPath='%PYW%'; $s.Arguments=[char]34+'%~dp0arabizer.py'+[char]34; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%~dp0icon.ico'; $s.Save()" >nul 2>nul
 :run
 "%~dp0runtime\python\python.exe" -c "import PySide6" >nul 2>nul
 if not errorlevel 1 goto launch
