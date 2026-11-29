@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.41.0"
+VERSION = "5.41.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -11009,7 +11009,13 @@ QNAV_HOST_JS = r'''
     var els = document.body.getElementsByTagName('*');
     for (var i = 0; i < els.length && i < 4000; i++) {
       var el = els[i], r = el.getBoundingClientRect();
-      if (r.width < 4 || r.height < 4 || r.width >= vw * 0.97) continue;
+      if (r.width < 4 || r.height < 4) continue;
+      if (r.width >= vw * 0.9) {
+        // صورة تملأ العرض (شاشة عنوان أو خلفية): الواجهة مصممة لتملأ النافذة أصلاً — نرجع للمقاس المعلن
+        if (el.tagName === 'IMG' || el.tagName === 'VIDEO' || el.tagName === 'CANVAS' ||
+            (getComputedStyle(el).backgroundImage || 'none') !== 'none') return { full: true };
+        continue;
+      }
       if (el.tagName !== 'IMG' && !el.childElementCount && !(el.textContent || '').trim()) continue;
       var cs = getComputedStyle(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || cs.position === 'fixed') continue;
@@ -11028,6 +11034,7 @@ QNAV_HOST_JS = r'''
     de.style.zoom = 1;
     var k = 0, box = null;
     try { box = contentBox(); } catch (e) { /* */ }
+    if (box && box.full) box = null;
     if (box && box.w > 200) {
       k = window.innerWidth * 0.96 / box.w;
       if (box.imgB > 0) k = Math.min(k, window.innerHeight * 0.80 / box.imgB);  // الصورة الرئيسية تبقى ظاهرة كاملة
