@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.40.1"
+VERSION = "5.41.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7932,8 +7932,118 @@ def lib_update(info, total, done):
         ent["gid"] = game_mark(root) or uuid.uuid4().hex[:16]
     if game_mark(root) != ent["gid"]:
         game_mark(root, ent["gid"])
+    ent.pop("outdated", None)
     items.insert(0, ent)
     lib_save(items[:300])
+    try:
+        update_fp_save(root)
+    except Exception:  # noqa
+        pass
+
+
+# ---------------- اكتشاف تحديث اللعبة بعد تعريبها ----------------
+# بعد كل تعريب نحفظ «بصمة» الملفات التي كتبناها + أكبر ملفات اللعبة. إن تغيّرت لاحقاً فقد حدّثها Steam / itch / المستخدم:
+# الملفات الجديدة تصير هي «الأصل» (بدل النسخة الاحتياطية القديمة) ويُعاد التعريب من الذاكرة.
+FP_NAME = "fingerprint.json"
+
+
+def _fp_stat(path):
+    try:
+        st = os.stat(path)
+        return [st.st_size, int(st.st_mtime)]
+    except OSError:
+        return None
+
+
+def update_fp_save(root):
+    root = os.path.abspath(root)
+    b = os.path.join(root, BACKUP_DIR)
+    if not os.path.isdir(b):
+        return
+    files = {}
+    for dp, dns, fns in os.walk(b):
+        for fn in fns:
+            rel = os.path.relpath(os.path.join(dp, fn), b)
+            st = _fp_stat(os.path.join(root, rel))
+            if st and len(files) < 3000:
+                files[rel] = st
+    try:
+        for rel in json.load(open(os.path.join(b, "installed.json"), encoding="utf-8")):
+            st = _fp_stat(os.path.join(root, rel))
+            if st and os.path.isfile(os.path.join(root, rel)):
+                files[rel] = st
+    except Exception:  # noqa
+        pass
+    big, n = [], 0
+    skip_dirs = {BACKUP_DIR, "BepInEx", "_arabizer_qnav", ".git", "__MACOSX", "cache", "saves", "save", "logs",
+                 "Logs", "__pycache__", "Saves", "tmp", "temp", "screenshots"}
+    skip_ext = (".log", ".txt", ".rpyb", ".rpyc", ".sav", ".save", ".rvdata2.bak", ".bak", ".tmp", ".ini", ".cfg",
+                ".json", ".dat", ".rmmzsave", ".rpgsave", ".lock", ".qsp.ver", ".ver")
+    for dp, dns, fns in os.walk(root):
+        depth = os.path.relpath(dp, root).count(os.sep)
+        dns[:] = [d for d in dns if d not in skip_dirs and not d.startswith("_arabizer") and depth < 4]
+        for fn in fns:
+            n += 1
+            rel = os.path.relpath(os.path.join(dp, fn), root)
+            if rel in files or "arabizer" in fn.lower() or fn.lower().endswith(skip_ext) or fn == "package.json" \
+                    or fn.lower().startswith(("persistent", "output_log", "player")):
+                continue
+            st = _fp_stat(os.path.join(dp, fn))
+            if st:
+                big.append((st[0], rel, st))
+        if n > 40000:
+            break
+    big.sort(reverse=True)
+    sig = {rel: st for _, rel, st in big[:10]}
+    try:
+        _write_text(os.path.join(b, FP_NAME), json.dumps({"t": time.time(), "files": files, "sig": sig}))
+    except Exception:  # noqa
+        pass
+
+
+def game_update_check(root):
+    """هل تغيّرت ملفات اللعبة منذ آخر تعريب؟ يعيد None أو {"files": [...], "sig": bool, "fresh": bool}."""
+    root = os.path.abspath(root)
+    try:
+        fp = json.load(open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8"))
+    except Exception:  # noqa
+        return None
+    changed, newest = [], 0
+    for rel, old in (fp.get("files") or {}).items():
+        st = _fp_stat(os.path.join(root, rel))
+        if st and st != old:
+            changed.append(rel)
+            newest = max(newest, st[1])
+    sig = False
+    for rel, old in (fp.get("sig") or {}).items():
+        st = _fp_stat(os.path.join(root, rel))
+        if st != old:
+            sig = True
+            newest = max(newest, (st or [0, 0])[1])
+    if not changed and not sig:
+        return None
+    # ملفات تغيّرت للتو: ربما التحديث ما زال جارياً — ننتظر
+    return {"files": changed, "sig": sig, "fresh": time.time() - newest < 120}
+
+
+def game_update_adopt(root, changed, log=print):
+    """الملفات التي حدّثتها اللعبة تصير هي الأصل الجديد في النسخة الاحتياطية."""
+    import shutil
+    root = os.path.abspath(root)
+    b = os.path.join(root, BACKUP_DIR)
+    n = 0
+    for rel in changed:
+        g, bk = os.path.join(root, rel), os.path.join(b, rel)
+        if not os.path.isfile(g) or not os.path.exists(bk):
+            continue
+        try:
+            if _has_arabic_file(g):
+                continue  # ما زال ملفنا المعرّب (تغيّر وقته فقط)
+            shutil.copy2(g, bk)
+            n += 1
+        except Exception as ex:  # noqa
+            log("تعذر تحديث النسخة الاحتياطية لـ %s: %s" % (rel, ex))
+    return n
 
 
 def lib_remove(path):
@@ -9136,6 +9246,81 @@ def runner_label(e, how=None):
         pref = e.get("runner") or load_cfg().get("win_runner", "")
         return dict(WIN_RUNNERS).get(pref, "").split(" (")[0] if pref else "تطبيق ويندوز"
     return "أصلي"
+
+
+# ---------------- «نسخة جديدة متوفرة»: F95zone و itch.io ----------------
+_VER_RX = re.compile(r"(?i)(?:\b(?:ver(?:sion)?\.?|v)\s*)?(\d+(?:\.\d+)+[a-z]?)\b")
+
+
+def _ver_tuple(v):
+    m = re.match(r"(\d+(?:\.\d+)*)([a-z]?)", re.sub(r"^[^\d]*", "", (v or "").strip().lower()))
+    if not m:
+        return None
+    return tuple(int(x) for x in m.group(1).split(".")) + ((ord(m.group(2)) - 96,) if m.group(2) else ())
+
+
+def _ver_newer(a, b):
+    """هل النسخة a أحدث من b؟ (نقارن فقط صيغاً متشابهة: 0.71 مقابل 0.70، لا Ver.70 مقابل 0.71)."""
+    ta, tb = _ver_tuple(a), _ver_tuple(b)
+    if not ta or not tb:
+        return False
+    if (len(ta) == 1) != (len(tb) == 1):
+        return False
+    n = max(len(ta), len(tb))
+    return ta + (0,) * (n - len(ta)) > tb + (0,) * (n - len(tb))
+
+
+def installed_version(entry):
+    """رقم النسخة المثبتة: يدوي ← من اسم المجلد ومجلداته الأعلى ← من اسم اللعبة."""
+    if entry.get("inst_ver"):
+        return entry["inst_ver"]
+    p = os.path.abspath(entry.get("path") or "")
+    parts = [x for x in p.split(os.sep)[-3:] if x] + [entry.get("name") or ""]
+    for part in reversed(parts):
+        if part == BACKUP_DIR:
+            continue
+        m = re.search(r"(?i)\b(?:ver(?:sion)?\.?|v)\s*(\d+(?:\.\d+)+[a-z]?)\b", part.replace("_", " "))
+        if not m:
+            m = re.search(r"(?<![\d.])(\d+\.\d+(?:\.\d+)*[a-z]?)(?![\d.])", part.replace("_", " "))
+        if m:
+            return m.group(1)
+    return None
+
+
+def latest_version(entry):
+    """آخر نسخة منشورة في صفحة اللعبة (F95zone: عنوان الموضوع، itch.io: أسماء ملفات التحميل)."""
+    url = (entry.get("page_url") or "").strip()
+    if not url:
+        return None
+    if "f95zone.to" in url:
+        html_ = _http_page(url, timeout=25).decode("utf-8", "replace")
+        t = re.search(r"(?is)<title>(.*?)</title>", html_)
+        t = t.group(1) if t else ""
+        m = re.search(r"\[\s*v?\s*(\d+(?:\.\d+)*[a-z]?)[^\]]*\]", t, re.I) or \
+            re.search(r"(?i)<b>\s*Version\s*</b>\s*:\s*v?(\d+(?:\.\d+)*[a-z]?)", html_)
+        return m.group(1) if m else None
+    if ".itch.io/" in url:
+        html_ = _http_text(url.split("#")[0], timeout=25)
+        names = re.findall(r'class="name"[^>]*title="([^"]+)"', html_) + re.findall(r'class="upload_name".*?<strong[^>]*>([^<]+)<', html_, re.S)
+        best = None
+        for n in names:
+            for v in _VER_RX.findall(n.replace("_", " ")):
+                if best is None or _ver_newer(v, best):
+                    best = v
+        return best
+    return None
+
+
+def check_new_version(entry):
+    """يعيد رقم النسخة الأحدث إن وُجدت، وإلا None."""
+    cur = installed_version(entry)
+    if not cur:
+        return None
+    try:
+        lat = latest_version(entry)
+    except Exception:  # noqa
+        return None
+    return lat if lat and _ver_newer(lat, cur) else None
 
 
 # ---------------- اكتشاف الألعاب المثبتة (Steam / itch.io / GOG / Epic / Heroic / مجلدات الألعاب) ----------------
@@ -14459,6 +14644,12 @@ def qt_gui():
             self.run_pill.adjustSize()
             self.run_pill.move(12, 12)
             self.run_pill.hide()
+            self.nver_pill = None
+            if it.get("new_ver"):
+                self.nver_pill = pill("⬆  v%s" % it["new_ver"], "ok")
+                self.nver_pill.setParent(self.art)
+                self.nver_pill.setToolTip("نسخة جديدة متوفرة في صفحة اللعبة")
+                self.nver_pill.adjustSize()
             self.set_width(TileGrid.MINW)
             self.set_cover(find_wide(it, allow_net=False))
             self.set_running(self.path in self.main.running)
@@ -14468,6 +14659,8 @@ def qt_gui():
             self.art.setFixedSize(w, h)
             self.art.grow_pad = max(4, int(w * 0.025))  # مساحة يكبر فيها الإطار عند التمرير
             self.setFixedSize(w, h + 34)
+            if getattr(self, "nver_pill", None) is not None:
+                self.nver_pill.move(w - self.nver_pill.width() - 12, 12)
             fm = QtGui.QFontMetrics(self.nm.font())
             bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
             self.nm.setText(fm.elidedText(self.it.get("name", "?"), Qt.TextElideMode.ElideRight, w - bw - 16))
@@ -15044,6 +15237,16 @@ def qt_gui():
             self.gh_upd_timer = QtCore.QTimer(self)
             self.gh_upd_timer.timeout.connect(self.github_update_bg)
             self.gh_upd_timer.start(30 * 60 * 1000)
+            # ألعاب حدّثها Steam / itch بعد تعريبها: نعيد تعريبها من الذاكرة تلقائياً
+            self.gupd_timer = QtCore.QTimer(self)
+            self.gupd_timer.timeout.connect(lambda: self.game_updates_bg())
+            self.gupd_timer.start(20 * 60 * 1000)
+            QtCore.QTimer.singleShot(25000, lambda: self.game_updates_bg())
+            # «نسخة جديدة متوفرة» لألعاب F95zone و itch.io (كل لعبة تُفحص مرة يومياً)
+            self.nver_timer = QtCore.QTimer(self)
+            self.nver_timer.timeout.connect(lambda: self.new_versions_bg())
+            self.nver_timer.start(3 * 3600 * 1000)
+            QtCore.QTimer.singleShot(60000, lambda: self.new_versions_bg())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
 
             self.pages.addWidget(self.build_home())
@@ -16014,6 +16217,19 @@ def qt_gui():
             pb.setMaximum(max(total, 1))
             pb.setValue(done if total else (1 if tone in ("ok", "info") else 0))
             al.addWidget(pb)
+            if e.get("new_ver"):
+                nv = QtWidgets.QHBoxLayout()
+                cur_v = installed_version(e)
+                nv.addWidget(label("⬆  نسخة جديدة متوفرة: v%s%s" % (e["new_ver"], ("   (عندك v%s)" % cur_v) if cur_v else ""),
+                                   "cardTitle"))
+                nv.addStretch(1)
+                nv.addWidget(button("فتح صفحة اللعبة", "accentPill",
+                                    lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(e.get("page_url") or ""))))
+                nv.addWidget(button("✕", "pillBtn", lambda: (lib_set(p, new_ver=None, ver_dismiss=e.get("new_ver")),
+                                                             self.refresh_library(), self.open_game(p)), "تجاهل هذه النسخة"))
+                al.addLayout(nv)
+                al.addWidget(label("بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
+                                   "muted", True))
             # ---- تقدّم التعريب الجاري لهذه اللعبة (نفس عدّاد المكتبة، يتحدث لحظياً) ----
             jb = QtWidgets.QFrame()
             jl = QtWidgets.QVBoxLayout(jb)
@@ -16914,6 +17130,10 @@ def qt_gui():
             if os.path.isdir(p):
                 tl.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
             tl.addAction("📂  فتح مجلد اللعبة", lambda *_: main.open_folder(p))
+            if "f95zone.to" in (it.get("page_url") or "") or ".itch.io/" in (it.get("page_url") or ""):
+                tl.addAction("⬆  فحص وجود نسخة جديدة", lambda *_: (lib_set(p, ver_chk=0, ver_dismiss=None),
+                                                                    main.statusBar().showMessage("⏳ أفحص صفحة اللعبة…", 5000),
+                                                                    main.new_versions_bg()))
             tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
             if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
                 ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
@@ -17261,10 +17481,29 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
 
         # ================= تشغيل الألعاب =================
-        def play(self, p):
+        def play(self, p, skip_upd=False):
             e = lib_get(p)
             if not e:
                 return
+            skipped = getattr(self, "_upd_skip", set())
+            if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") \
+                    and p != getattr(self, "job_root", None):
+                r = game_update_check(p)
+                if r:
+                    box = QtWidgets.QMessageBox(self)
+                    box.setWindowTitle("اللعبة تحدّثت")
+                    box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+                    box.setText("«%s» تحدّثت بعد تعريبها، فبعض نصوصها رجعت إنجليزي." % e.get("name", game_name(p)))
+                    box.setInformativeText("أعيد تعريبها الآن؟ تُستخدم الترجمات المحفوظة ويُترجم الجديد فقط (عادةً ثوانٍ).")
+                    re_ = box.addButton("⟳ أعد التعريب", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+                    box.addButton("شغّل كما هي", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+                    box.exec()
+                    if box.clickedButton() is re_:
+                        game_update_adopt(p, r["files"])
+                        lib_set(p, outdated=time.time())
+                        self.start_job(p)
+                        return
+                    self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
             proc, err = launch_game(e)
             if err == NEED_RUNNER:
                 if self.choose_runner(p, True):
@@ -18929,6 +19168,9 @@ def qt_gui():
             sync_cb = QtWidgets.QCheckBox()
             sync_cb.setChecked(cfg.get("tr_sync", True) is not False)
             sync_cb.toggled.connect(lambda on: (cfg.__setitem__("tr_sync", bool(on)), save_cfg(cfg)))
+            rear_cb = QtWidgets.QCheckBox()
+            rear_cb.setChecked(cfg.get("auto_rearabize", True) is not False)
+            rear_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_rearabize", bool(on)), save_cfg(cfg)))
             auto_cb = QtWidgets.QCheckBox()
             auto_cb.setChecked(cfg.get("auto_update", True) is not False)
             auto_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_update", bool(on)), save_cfg(cfg)))
@@ -18942,6 +19184,9 @@ def qt_gui():
                 srow("refresh", "مزامنة التعريبات بين أجهزتك",
                      "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
                      sync_cb),
+                srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
+                     "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
+                     rear_cb),
                 srow("globe", "رفع التقارير إلى GitHub",
                      "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                      % REPORT_REPO, rep_tok),
@@ -19592,6 +19837,92 @@ def qt_gui():
             box.setInformativeText("\n".join(lines[:40]))
             box.exec()
 
+        def game_updates_bg(self, only=None):
+            """يفحص في الخلفية الألعاب المعرّبة: إن تحدّثت ملفاتها يعيد تعريبها من الذاكرة (بلا ترجمة من الصفر)."""
+            if getattr(self, "_gupd_busy", False):
+                return
+            self._gupd_busy = True
+            running = set(self.running) | set(getattr(self, "ext_running", {}) or {})
+            ents = [e for e in lib_load() if e.get("path") and (only is None or e.get("path") in only)
+                    and (e.get("done") or e.get("updated")) and not e.get("restored")]
+
+            def job():
+                hits = []
+                try:
+                    for e in ents:
+                        p = e["path"]
+                        if p in running or not os.path.isdir(p):
+                            continue
+                        if not os.path.isfile(os.path.join(p, BACKUP_DIR, FP_NAME)):
+                            try:  # ألعاب عُرّبت قبل هذه الميزة: نأخذ بصمتها الآن كنقطة بداية
+                                update_fp_save(p)
+                            except Exception:  # noqa
+                                pass
+                            continue
+                        r = game_update_check(p)
+                        if r and not r["fresh"]:
+                            hits.append((p, r))
+                finally:
+                    self.bridge.ui.emit(lambda: self._game_updates_found(hits))
+            threading.Thread(target=job, daemon=True).start()
+
+        def new_versions_bg(self, force=False):
+            if getattr(self, "_nver_busy", False):
+                return
+            now = time.time()
+            ents = [e for e in lib_load() if e.get("page_url") and os.path.isdir(e.get("path") or "")
+                    and ("f95zone.to" in e["page_url"] or ".itch.io/" in e["page_url"])
+                    and (force or now - (e.get("ver_chk") or 0) > 20 * 3600)]
+            if not ents:
+                return
+            self._nver_busy = True
+
+            def job():
+                res = []
+                for e in ents[:40]:
+                    try:
+                        res.append((e["path"], check_new_version(e)))
+                    except Exception:  # noqa
+                        res.append((e["path"], None))
+                    time.sleep(1.5)
+
+                def done():
+                    self._nver_busy = False
+                    changed = False
+                    for p, v in res:
+                        if v and v == (lib_get(p) or {}).get("ver_dismiss"):
+                            v = None
+                        old = (lib_get(p) or {}).get("new_ver")
+                        lib_set(p, ver_chk=time.time(), new_ver=v)
+                        if v and v != old:
+                            changed = True
+                            self.statusBar().showMessage("⬆ نسخة جديدة من «%s»: v%s" % ((lib_get(p) or {}).get("name", game_name(p)), v), 10000)
+                        elif old and not v:
+                            changed = True
+                    if len(res) == 1 and not res[0][1]:
+                        e1 = lib_get(res[0][0]) or {}
+                        self.statusBar().showMessage(
+                            "✔ عندك آخر نسخة (v%s)" % installed_version(e1) if installed_version(e1)
+                            else "⚠ ما عرفت رقم نسختك من اسم المجلد — ما أقدر أقارن", 8000)
+                    if changed:
+                        self.refresh_library()
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def _game_updates_found(self, hits):
+            self._gupd_busy = False
+            for p, r in hits:
+                if p in self.running or p == getattr(self, "job_root", None) or p in self.jq:
+                    continue
+                n = game_update_adopt(p, r["files"])
+                lib_set(p, outdated=time.time())
+                self.statusBar().showMessage("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…"
+                                             % (lib_get(p) or {}).get("name", game_name(p)), 10000)
+                if cfg.get("auto_rearabize", True) is not False:
+                    self.start_job(p, batch_label="⟳ تحديث: ")
+            if hits:
+                self.refresh_library()
+
         def start_job(self, folder, batch_label="", from_queue=False):
             if self.busy:
                 if getattr(self, "job_root", None) and os.path.abspath(self.job_root) == os.path.abspath(folder):
@@ -19630,6 +19961,10 @@ def qt_gui():
 
             def job():
                 try:
+                    try:
+                        tr_local_carry(folder, self.bridge.log.emit)
+                    except Exception:  # noqa
+                        pass
                     try:
                         tr_sync_pull(folder, snap, self.bridge.log.emit)
                     except Exception:  # noqa
@@ -20928,8 +21263,52 @@ def tr_game_key(root):
         aid = None
     if aid:
         return "steam-%s" % aid
-    nm = (e.get("name") or game_name(root) or "game").lower()
-    return re.sub(r"[^a-z0-9]+", "-", nm).strip("-")[:60] or "game"
+    return _name_key(e.get("name") or game_name(root)) or "game"
+
+
+def _name_key(nm, keep_ver=False):
+    """اسم اللعبة مبسّطاً — بدون رقم النسخة (Son of Asia v0.70 = Son of Asia v0.71)."""
+    nm = (nm or "").lower()
+    if not keep_ver:
+        nm = nm.replace("_", " ")
+        nm = re.sub(r"[\[(【]?\b(?:ver(?:sion)?|v)?\.?\s*\d+(?:[._]\d+)+[a-z]?\b[\])】]?", " ", nm)
+        nm = re.sub(r"[\[(【]?\b(?:ver(?:sion)?\.?|v)\s*\d+[a-z]?\b[\])】]?", " ", nm)
+        nm = re.sub(r"\b(?:final|fixed|pc|win|mac|linux|uncensored|compressed)\b", " ", nm)
+    return re.sub(r"[^a-z0-9]+", "-", nm).strip("-")[:60]
+
+
+def tr_local_carry(root, log=print):
+    """نسخة جديدة من لعبة عرّبتها قبل (مجلد آخر): ننقل لها ترجمات النسخة القديمة فلا يُترجم إلا الجديد."""
+    root = os.path.abspath(root)
+    e = lib_get(root) or {}
+    if e.get("tr_fresh"):
+        return 0
+    path = tr_memory_path(root)
+    if os.path.isfile(path) and len(tr_load(path)) >= 200:
+        return 0
+    mine = {k for k in (_name_key(e.get("name")), _name_key(game_name(root))) if len(k) >= 3}
+    if not mine:
+        return 0
+    best, best_n = None, 0
+    for o in lib_load():
+        op = os.path.abspath(o.get("path") or "")
+        if not op or op == root or not os.path.isdir(op):
+            continue
+        if not ({_name_key(o.get("name")), _name_key(game_name(op))} & mine):
+            continue
+        try:
+            mp = tr_memory_path(op)
+            n = len(tr_load(mp)) if os.path.isfile(mp) else 0
+        except Exception:  # noqa
+            n = 0
+        if n > best_n:
+            best, best_n = op, n
+    if not best:
+        return 0
+    n = tr_merge_into(root, tr_load(tr_memory_path(best)))
+    if n:
+        log("📦 نُقلت %d ترجمة من النسخة السابقة «%s» — يُترجم الجديد فقط" % (n, game_name(best)))
+    return n
 
 
 def tr_memory_path(root):
@@ -21020,15 +21399,25 @@ def tr_sync_pull(root, cfg_, log=print):
     if not tok or cfg_.get("tr_sync", True) is False or (lib_get(root) or {}).get("tr_fresh"):
         return 0
     repo = cfg_.get("gh_report_repo") or REPORT_REPO
-    url = "https://api.github.com/repos/%s/contents/translations/%s.json.gz" % (repo, tr_game_key(root))
-    try:
-        data = _gh_api("GET", url, tok, raw=True)
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            log("مزامنة التعريبات: تعذّر الجلب (%s)" % e.code)
-        return 0
-    except Exception as ex:  # noqa
-        log("مزامنة التعريبات: تعذّر الجلب (%s)" % ex)
+    keys = [tr_game_key(root)]
+    e_ = lib_get(root) or {}
+    legacy = _name_key(e_.get("name") or game_name(root), keep_ver=True)
+    if legacy and legacy not in keys and not keys[0].startswith("steam-"):
+        keys.append(legacy)  # مفتاح قديم (قبل حذف رقم النسخة من الاسم)
+    data = None
+    for key in keys:
+        url = "https://api.github.com/repos/%s/contents/translations/%s.json.gz" % (repo, key)
+        try:
+            data = _gh_api("GET", url, tok, raw=True)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                log("مزامنة التعريبات: تعذّر الجلب (%s)" % e.code)
+                return 0
+        except Exception as ex:  # noqa
+            log("مزامنة التعريبات: تعذّر الجلب (%s)" % ex)
+            return 0
+    if data is None:
         return 0
     try:
         mem = json.loads(gzip.decompress(data).decode("utf-8")).get("memory", {})
