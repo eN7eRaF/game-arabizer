@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.5"
+VERSION = "5.39.6"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10708,7 +10708,7 @@ QNAV_HOST_JS = r'''
   // كثير من ألعاب QSP تستخدم جزءاً فقط من المقاس المعلن، فنقيس المحتوى الفعلي ونكبّره ليملأ عرض النافذة
   var lastK = 0;
   function contentBox() {
-    var vw = window.innerWidth, L = 1e9, R = -1e9, imgB = 0;
+    var vw = window.innerWidth, L = 1e9, R = -1e9, imgB = 0, bigA = 40000, bigW = 0;
     var els = document.body.getElementsByTagName('*');
     for (var i = 0; i < els.length && i < 4000; i++) {
       var el = els[i], r = el.getBoundingClientRect();
@@ -10718,9 +10718,11 @@ QNAV_HOST_JS = r'''
       if (cs.visibility === 'hidden' || cs.display === 'none' || cs.position === 'fixed') continue;
       if (r.left < L) L = r.left;
       if (r.right > R) R = r.right;
-      if (el.tagName === 'IMG' && r.width * r.height > 40000 && r.bottom > imgB) imgB = r.bottom;
+      if (el.tagName === 'IMG' && r.width * r.height > bigA) { bigA = r.width * r.height; bigW = r.width; imgB = r.bottom; }
     }
-    return R > L ? { w: R - L, imgB: imgB + window.scrollY } : null;
+    // نحسب حساب الصورة الرئيسية فقط (صورة المشهد العريضة)، لا صور الشبكات والمعارض الصغيرة
+    if (R > L && bigW < (R - L) * 0.35) imgB = 0;
+    return R > L ? { w: R - L, imgB: imgB ? imgB + window.scrollY : 0 } : null;
   }
   function fitZoom() {
     if (!document.body) return;
