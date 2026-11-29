@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.43.0"
+VERSION = "5.44.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -1440,6 +1440,117 @@ def _qsp_short_ok(code, s, val, shown):
     return bool(re.fullmatch(r"[^\W\d_][^\W_]*(?:[ \-][^\W_]+){0,4}", val.strip())) and 3 <= len(val.strip()) <= 40
 
 
+# ---------------- إصلاحات خاصة بألعاب معيّنة ----------------
+# أخطاء في الألعاب الأصلية نفسها (أو تعريب واجهة مرسومة كصور). تُطبَّق تلقائياً في كل تعريب، فلا تضيع
+# إن حُذفت اللعبة وأُعيد تنزيلها. اللعبة تُعرف بمحتواها (أسماء مواقع QSP) لا باسم مجلدها.
+# ويمكن إضافة إصلاحات محلية بنفس الصيغة في ملفات JSON داخل مجلد البرنامج: game_fixes/*.json
+_SOB_MENU_CSS = """/* معرّب الألعاب: أزرار قائمة البداية مرسومة كصور بالروسي — نخفي الصورة ونكتب العربي فوقها */
+#img_start, #img_cont, #img_info, #img_history {
+  background-image: none !important;
+  overflow: visible !important;
+}
+#img_start > a, #img_cont > a, #img_info > a, #img_history > a {
+  text-decoration: none;
+}
+#img_start > a::after, #img_cont > a::after, #img_info > a::after, #img_history > a::after {
+  display: block;
+  height: 60px;
+  line-height: 60px;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  font-family: "Geeza Pro", "Al Nile", "Baghdad", "Noto Sans Arabic", "DejaVu Sans", sans-serif;
+  font-weight: 900;
+  font-size: 50px;
+  letter-spacing: 0;
+  color: #eef6ff;
+  -webkit-text-stroke: 2px #2f7dff;
+  text-shadow: 0 0 6px #4da3ff, 0 0 14px #1f6bff, 0 0 26px #1f6bff;
+  transition: color .15s, text-shadow .15s, -webkit-text-stroke-color .15s;
+}
+#img_start > a::after   { content: "العب"; }
+#img_cont > a::after    { content: "متابعة"; }
+#img_info > a::after    { content: "معلومات"; }
+#img_history > a::after { content: "التحديثات"; }
+#img_start:hover > a::after, #img_cont:hover > a::after,
+#img_info:hover > a::after, #img_history:hover > a::after {
+  color: #ffffff;
+  -webkit-text-stroke-color: #ff2a55;
+  text-shadow: 0 0 6px #ff5577, 0 0 16px #ff1f4b, 0 0 30px #ff1f4b;
+}
+"""
+GAME_FIXES = [
+    {"id": "sob-muscovite-tank", "name": "Son of a Bitch — خزان الموسكفيتش (سيارة اليانصيب) سعته صفر",
+     "locs": ["gs_gg_buy_car_var", "gas_station", "car", "tc"],
+     "qsp_inject": [
+         {"loc": "car", "code": "if $gg['Тачка'] = 6 and $taxi['бензин_бак'] <= 0: $taxi['бензин_бак'] = 50 & $taxi['шины'] = 470"},
+         {"loc": "gas_station", "code": "if $gg['Тачка'] = 6 and $taxi['бензин_бак'] <= 0: $taxi['бензин_бак'] = 50 & $taxi['шины'] = 470"},
+     ]},
+    {"id": "sob-menu-css", "name": "Son of a Bitch — أزرار القائمة الرئيسية بالعربي",
+     "locs": ["gs_gg_buy_car_var", "gas_station"], "qnav_css": _SOB_MENU_CSS},
+]
+
+
+def game_fix_list():
+    out = list(GAME_FIXES)
+    d = os.path.join(CACHE_DIR, "game_fixes")
+    try:
+        for n in sorted(os.listdir(d)):
+            if n.endswith(".json"):
+                try:
+                    x = json.load(open(os.path.join(d, n), encoding="utf-8"))
+                    out += x if isinstance(x, list) else [x]
+                except Exception:  # noqa
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def _root_of(path):
+    """مجلد اللعبة (الذي فيه مجلد النسخ الاحتياطي) لملف داخلها."""
+    d = os.path.dirname(os.path.abspath(path))
+    for _ in range(8):
+        if os.path.isdir(os.path.join(d, BACKUP_DIR)):
+            return d
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    return None
+
+
+def qsp_apply_fixes(g, out_path, log=print):
+    """يطبّق الإصلاحات المطابقة لهذه اللعبة على ملفها المعرّب (وملف تنسيق المشغّل إن وُجد)."""
+    names = {loc["name"] for loc in g["locs"]}
+    by = {loc["name"]: loc for loc in g["locs"]}
+    applied = []
+    for fx in game_fix_list():
+        locs = fx.get("locs") or []
+        if not locs or not all(n in names for n in locs):
+            continue
+        for inj in fx.get("qsp_inject") or []:
+            loc = by.get(inj.get("loc"))
+            code = (inj.get("code") or "").strip()
+            if loc is None or not code or code in loc["code"]:
+                continue
+            loc["code"] = code + "\r\n" + loc["code"]
+        if fx.get("qnav_css"):
+            root = _root_of(out_path)
+            if root:
+                p = os.path.join(root, BACKUP_DIR, "qnav_overlay.css")
+                try:
+                    old = open(p, encoding="utf-8").read() if os.path.isfile(p) else None
+                    if old != fx["qnav_css"]:
+                        _write_text(p, fx["qnav_css"])
+                except Exception as ex:  # noqa
+                    log("إصلاح %s: %s" % (fx.get("id"), ex))
+        applied.append(fx.get("name") or fx.get("id"))
+    for a in applied:
+        log("🔧 إصلاح خاص بهذه اللعبة: %s" % a)
+    return applied
+
+
 def _qsp_fix_quotes(orig, new):
     """المترجم يحوّل علامات التنصيص المزخرفة (“ ” ’ `) إلى " و ' العادية، وهذه تكسر الكود حين يُدرج النص
     داخل رابط أمر (href="exec:gt '...','<<$x.bio>>'") أو نص QSP. نحوّل ما أضافه المترجم إلى « » و ’
@@ -1540,6 +1651,10 @@ class QspHandler(Handler):
                 if "L%d:a%d:n" % (li, ai) in tr:
                     act["name"] = _qsp_fix_quotes(act["name"], tr["L%d:a%d:n" % (li, ai)])
                 act["code"] = patch(act["code"], "L%d:a%d:c:" % (li, ai))
+        try:
+            qsp_apply_fixes(g, out_path)
+        except Exception as ex:  # noqa
+            print("game fixes:", ex)
         qsp_write(g, out_path)
 
 
