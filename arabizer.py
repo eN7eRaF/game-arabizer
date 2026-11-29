@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.47.1"
+VERSION = "5.48.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -4341,6 +4341,28 @@ _LAMB_RTL_CSS = ('<style id="arabizer-rtl">.lang-en, #npc-line-space, #speaker-n
                  ' #npc-line-space, #pc-responses-list li, #log p, .scroll-pane p { text-align: right; }</style>')
 
 
+_LAMB_MOD = re.compile(r'var\s+m\s*=\s*Modules\.(\w+)\s*\[')
+_LAMB_FIELD = re.compile(r'(?<![\w$.])(speaker|text)\s*:\s*(?:"((?:[^"\\\n]|\\.)*)"|\[((?:\s*"(?:[^"\\\n]|\\.)*"\s*,)+)\s*(?=[\d.]+\s*\]))')
+
+
+def _lamb_split(text, n):
+    """نقسم الترجمة إلى n أسطر متقاربة الطول (كما كانت الجملة الأصلية مقسّمة)."""
+    if n <= 1:
+        return [text]
+    words = text.split()
+    total = len(text)
+    out, cur = [], []
+    for w in words:
+        cur.append(w)
+        if len(out) < n - 1 and len(" ".join(cur)) >= total / n:
+            out.append(" ".join(cur))
+            cur = []
+    out.append(" ".join(cur))
+    while len(out) < n:
+        out.append("")
+    return out
+
+
 def _js_unescape(s):
     out, i = [], 0
     while i < len(s):
@@ -4375,6 +4397,24 @@ class LambHandler(Handler):
                 if re.search(r"[A-Za-z]{2}", re.sub(r"<[^>]+>", "", inner)):
                     yield "h%d" % k, m.start(3), m.end(3), inner.strip(), None
             return
+        # الحوارات: كتل لكل لغة تبدأ بـ ‎var m = Modules.english["c1_010"];‎ — نعرّب الإنجليزية فقط
+        heads = list(_LAMB_MOD.finditer(txt))
+        for si, h in enumerate(heads):
+            if h.group(1).lower() not in ("english", "en"):
+                continue
+            a0 = h.end()
+            b0 = heads[si + 1].start() if si + 1 < len(heads) else len(txt)
+            seg = txt[a0:b0]
+            for k, m in enumerate(_LAMB_FIELD.finditer(seg)):
+                if m.group(2) is not None:  # نص واحد (speaker: "..." أو text: "...")
+                    val = _js_unescape(m.group(2))
+                    if re.search(r"[A-Za-z]{2}", re.sub(r"<[^>]+>", "", val)):
+                        yield "m%d.%d" % (si, k), a0 + m.start(2) - 1, a0 + m.end(2) + 1, val, '"'
+                else:  # text: ["سطر", "سطر", 0.45] — نجمع الأسطر جملة واحدة ونقسمها بعد الترجمة بنفس العدد
+                    lines = [_js_unescape(x) for x in re.findall(r'"((?:[^"\\\n]|\\.)*)"', m.group(3))]
+                    val = " ".join(x.strip() for x in lines)
+                    if lines and re.search(r"[A-Za-z]{2}", re.sub(r"<[^>]+>", "", val)):
+                        yield "m%d.%d" % (si, k), a0 + m.start(3), a0 + m.end(3), val, ("[", len(lines))
         for k, m in enumerate(_LAMB_JS.finditer(txt)):
             raw = m.group(3) if m.group(3) is not None else m.group(4)
             q = '"' if m.group(3) is not None else "'"
@@ -4394,7 +4434,13 @@ class LambHandler(Handler):
         edits = []
         for k, a, b, _v, q in self._items(txt, html):
             if k in tr and tr[k]:
-                edits.append((a, b, tr[k] if html else q + _js_escape(tr[k], q) + q))
+                if html:
+                    edits.append((a, b, tr[k]))
+                elif isinstance(q, tuple):  # مصفوفة أسطر
+                    parts = _lamb_split(tr[k], q[1])
+                    edits.append((a, b, ", ".join('"' + _js_escape(p, '"') + '"' for p in parts) + ", "))
+                else:
+                    edits.append((a, b, q + _js_escape(tr[k], q) + q))
         for a, b, t in reversed(edits):
             txt = txt[:a] + t + txt[b:]
         if html and "arabizer-rtl" not in txt:
