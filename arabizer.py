@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.46.3"
+VERSION = "5.47.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3196,7 +3196,11 @@ def handler_for(path):
     if ext in (".rxdata", ".rvdata", ".rvdata2"):
         return RgssHandler() if RGSS_FILES.match(base) else None
     if ext in (".html", ".htm"):
+        if _is_lamb_html(path):
+            return LambHandler()
         return TwineHandler() if is_twine_html(path) else None
+    if ext == ".js" and (os.path.basename(path).startswith("merged_") or "/chapters/" in path.replace(os.sep, "/")):
+        return LambHandler()
     if ext == ".ks":
         return TyranoHandler()
     if ext in (".qsp", ".gam"):
@@ -4054,6 +4058,7 @@ ENGINE_PRESETS = {
     "rgss": ("RPG Maker XP / VX / VX Ace", "reshape_reverse"),
     "twine": ("Twine (SugarCube / Harlowe)", "none"),
     "tyrano": ("TyranoScript / TyranoBuilder", "none"),
+    "lamb": ("Rolling Crown (HTML / Electron)", "none"),
     "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
     "wolf": ("WOLF RPG Editor", "reshape_reverse"),
     "custom": ("مخصص", None),
@@ -4235,6 +4240,10 @@ def detect_game(folder):
     r = detect_tyrano(f, names)
     if r:
         return r
+    # --- Rolling Crown (Demonheart) ---
+    r = detect_lamb(f, names)
+    if r:
+        return r
     # --- WOLF RPG Editor: نتعرف عليها ونضيفها للمكتبة (التعريب قيد البناء) ---
     if any(n.lower().endswith(".wolf") for n in names) or os.path.isfile(j("Data", "BasicData", "Game.dat")) \
             or os.path.isfile(j("Data", "BasicData", "CommonEvent.dat")):
@@ -4319,6 +4328,112 @@ def detect_rgss(f, names):
         info["files"] = sorted(loose) + [arch]
         info["note"] = "اللعبة محزومة في أرشيف مشفّر؛ سيُفك تلقائياً (يُحفظ الأصل ويُعاد عند إزالة التعريب)."
     return info
+
+
+# ---------------- Rolling Crown (Demonheart): محرك HTML خاص على Electron / NW.js ----------------
+# النصوص في chapters/*/merged_*.js وjs/merged_base.js بصيغة ‎{ en: "...", de: "...", ru: ... }‎،
+# وأزرار الواجهة في index.html بصيغة ‎<span class="lang-en">...</span>‎. نستبدل الإنجليزي بالعربي.
+_LAMB_JS = re.compile(r'(?<![\w$.])(en\s*:\s*)("((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\')')
+_LAMB_HTML = re.compile(r'(<(span|div|p|h\d|li|label|a)\b[^>]*class="[^"]*\blang-en\b[^"]*"[^>]*>)(.*?)(</\2>)', re.S)
+_LAMB_RTL_CSS = ('<style id="arabizer-rtl">.lang-en, #npc-line-space, #speaker-name, #pc-responses-list, '
+                 '#pc-responses-list li, #log, .scroll-pane, #exploration-title, .tw-line-wrapper '
+                 '{ direction: rtl; unicode-bidi: plaintext; }'
+                 ' #npc-line-space, #pc-responses-list li, #log p, .scroll-pane p { text-align: right; }</style>')
+
+
+def _js_unescape(s):
+    out, i = [], 0
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and i + 1 < len(s):
+            n = s[i + 1]
+            if n == "u" and re.match(r"[0-9a-fA-F]{4}", s[i + 2:i + 6]):
+                out.append(chr(int(s[i + 2:i + 6], 16)))
+                i += 6
+                continue
+            out.append({"n": "\n", "t": "\t", "r": "\r"}.get(n, n))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _js_escape(s, q):
+    return s.replace("\\", "\\\\").replace(q, "\\" + q).replace("\n", "\\n").replace("\r", "")
+
+
+class LambHandler(Handler):
+    name = "Rolling Crown HTML"
+
+    def _items(self, txt, html):
+        if html:
+            for k, m in enumerate(_LAMB_HTML.finditer(txt)):
+                inner = m.group(3)
+                if "<span" in inner or "<div" in inner:
+                    continue
+                if re.search(r"[A-Za-z]{2}", re.sub(r"<[^>]+>", "", inner)):
+                    yield "h%d" % k, m.start(3), m.end(3), inner.strip(), None
+            return
+        for k, m in enumerate(_LAMB_JS.finditer(txt)):
+            raw = m.group(3) if m.group(3) is not None else m.group(4)
+            q = '"' if m.group(3) is not None else "'"
+            val = _js_unescape(raw)
+            if not re.search(r"[A-Za-z]{2}", re.sub(r"<[^>]+>", "", val)) or re.fullmatch(r"[\w./-]+\.(png|jpg|ogg|tex|bg|eff|webp)", val):
+                continue
+            yield "j%d" % k, m.start(2), m.end(2), val, q
+
+    def extract(self, path):
+        txt, _ = _read_text(path)
+        html = path.lower().endswith((".html", ".htm"))
+        return [(k, v) for k, _a, _b, v, _q in self._items(txt, html)]
+
+    def write(self, path, out_path, tr):
+        txt, bom = _read_text(path)
+        html = path.lower().endswith((".html", ".htm"))
+        edits = []
+        for k, a, b, _v, q in self._items(txt, html):
+            if k in tr and tr[k]:
+                edits.append((a, b, tr[k] if html else q + _js_escape(tr[k], q) + q))
+        for a, b, t in reversed(edits):
+            txt = txt[:a] + t + txt[b:]
+        if html and "arabizer-rtl" not in txt:
+            txt = re.sub(r"(?i)</head>", lambda m: _LAMB_RTL_CSS + m.group(0), txt, count=1)
+        _write_text(out_path, txt, bom)
+
+
+def _is_lamb_html(path):
+    try:
+        t = open(path, encoding="utf-8", errors="replace").read(200000)
+    except OSError:
+        return False
+    return "merged_base.js" in t and 'class="lang-en"' in t
+
+
+def detect_lamb(f, names):
+    """ألعاب Rolling Crown (Demonheart …): index.html + chapters/*/merged_*.js، داخل app أو resources/app أو تطبيق ماك."""
+    bases = [f, os.path.join(f, "resources", "app"), os.path.join(f, "Contents", "Resources", "app"), os.path.join(f, "www")]
+    for n in names:
+        if n.endswith(".app"):
+            bases.append(os.path.join(f, n, "Contents", "Resources", "app"))
+    files = []
+    for b in bases:
+        idx = os.path.join(b, "index.html")
+        if not os.path.isfile(idx) or not _is_lamb_html(idx):
+            continue
+        files.append(idx)
+        base_js = os.path.join(b, "js", "merged_base.js")
+        if os.path.isfile(base_js):
+            files.append(base_js)
+        ch = os.path.join(b, "chapters")
+        if os.path.isdir(ch):
+            for d in sorted(os.listdir(ch)):
+                dp = os.path.join(ch, d)
+                if os.path.isdir(dp):
+                    files += [os.path.join(dp, n) for n in sorted(os.listdir(dp)) if n.startswith("merged_") and n.endswith(".js")]
+    if not files:
+        return None
+    return {"engine": "lamb", "label": ENGINE_PRESETS["lamb"][0], "root": f, "files": files, "note": ""}
 
 
 def detect_tyrano(f, names):
