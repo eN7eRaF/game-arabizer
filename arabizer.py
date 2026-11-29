@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.1"
+VERSION = "5.48.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -14411,6 +14411,7 @@ def qt_gui():
 
     # ---- أيقونات خطية بسيطة (SVG) ----
     ICON_SVG = {
+        "power": '<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>',
         "library": '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
                    '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
         "translate": '<path d="M4 5h9M8.5 3v2M6 5c0 4 3 7 6 8M11 5c0 4-3 7-6 8"/><path d="M13 21l4-9 4 9M14.5 18h5"/>',
@@ -15809,6 +15810,16 @@ def qt_gui():
             ver.setToolTip("فحص التحديث الآن")
             ver.clicked.connect(lambda *_: self.check_update_now())
             sv.addWidget(ver)
+            quit_btn = QtWidgets.QToolButton()  # إغلاق البرنامج (على الدك: النافذة بملء الشاشة بلا زر إغلاق)
+            quit_btn.setObjectName("nav")
+            quit_btn.setIcon(make_icon("power", "#FF6B7D", 24))
+            quit_btn.setIconSize(QtCore.QSize(22, 22))
+            quit_btn.setFixedSize(48, 48)
+            quit_btn.setToolTip("إغلاق البرنامج")
+            quit_btn.setAccessibleName("إغلاق البرنامج")
+            quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            quit_btn.clicked.connect(lambda *_: self.quit_app())
+            sv.addWidget(quit_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             h.addWidget(side)
             h.addWidget(self.pages, 1)
             self.side_wrap = side
@@ -17801,6 +17812,14 @@ def qt_gui():
             m.addSeparator()
             m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
             return m
+
+        def quit_app(self):
+            msg = "إغلاق معرّب الألعاب؟"
+            if self.busy:
+                msg += "\n\nفيه تعريب يعمل الآن — يُحفظ ما تُرجم ويكمل من حيث وقف حين تفتح البرنامج."
+            if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes:
+                self.close()
+                QtWidgets.QApplication.quit()
 
         def live_tr_toggle(self, p, on):
             lib_set(p, live_tr=bool(on))
