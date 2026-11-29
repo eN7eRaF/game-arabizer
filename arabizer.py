@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.41.2"
+VERSION = "5.42.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -8115,6 +8115,106 @@ def steam_roots():
     return [x for x in c if os.path.isdir(x)]
 
 
+# ---------------- صور البرنامج نفسه في مكتبة Steam (إن أُضيف كلعبة خارجية) ----------------
+SELF_ART_URL = "https://raw.githubusercontent.com/%s/main/steam-art/" % "eN7eRaF/game-arabizer"
+SELF_ART_FILES = {"p.png": "grid_portrait_600x900.png", ".png": "grid_wide_920x430.png",
+                  "_hero.png": "hero_1920x620.png", "_logo.png": "logo_transparent.png"}
+
+
+def steam_shortcuts(vdf_path):
+    """يقرأ shortcuts.vdf (صيغة ستيم الثنائية): قائمة {appid, AppName, Exe, icon}."""
+    import struct
+    data = open(vdf_path, "rb").read()
+    out, i, n = [], 0, len(data)
+
+    def cstr(j):
+        e = data.index(b"\x00", j)
+        return data[j:e].decode("utf-8", "replace"), e + 1
+    cur, depth = None, 0
+    while i < n:
+        t = data[i]
+        i += 1
+        if t == 0x08:
+            depth -= 1
+            if depth == 1 and cur is not None:
+                out.append(cur)
+                cur = None
+            if depth <= 0:
+                break
+            continue
+        key, i = cstr(i)
+        if t == 0x00:
+            depth += 1
+            if depth == 2:
+                cur = {}
+        elif t == 0x01:
+            val, i = cstr(i)
+            if cur is not None and depth == 2:
+                cur[key.lower()] = val
+        elif t == 0x02:
+            val = struct.unpack("<I", data[i:i + 4])[0]
+            i += 4
+            if cur is not None and depth == 2:
+                cur[key.lower()] = val
+        else:
+            break
+    return out
+
+
+def _shortcut_appid(sc):
+    import zlib
+    if sc.get("appid"):
+        return sc["appid"] & 0xFFFFFFFF
+    key = ((sc.get("exe") or "") + (sc.get("appname") or "")).encode("utf-8")
+    return (zlib.crc32(key) & 0xFFFFFFFF) | 0x80000000
+
+
+def steam_self_art(log=print):
+    """إن أُضيف «معرّب الألعاب» إلى Steam كلعبة خارجية: نضع له غلافه وبانره وشعاره (مرة واحدة)."""
+    done = 0
+    for root in steam_roots():
+        ud = os.path.join(root, "userdata")
+        try:
+            users = [u for u in os.listdir(ud) if u.isdigit()]
+        except OSError:
+            continue
+        for u in users:
+            vdf = os.path.join(ud, u, "config", "shortcuts.vdf")
+            if not os.path.isfile(vdf):
+                continue
+            try:
+                scs = steam_shortcuts(vdf)
+            except Exception as ex:  # noqa
+                log("shortcuts.vdf: %s" % ex)
+                continue
+            for sc in scs:
+                hay = ((sc.get("appname") or "") + " " + (sc.get("exe") or "")).lower()
+                if not ("arabizer" in hay or "معرّب" in hay or "معرب" in hay):
+                    continue
+                aid = _shortcut_appid(sc)
+                grid = os.path.join(ud, u, "config", "grid")
+                os.makedirs(grid, exist_ok=True)
+                for suf, name in SELF_ART_FILES.items():
+                    dst = os.path.join(grid, "%d%s" % (aid, suf))
+                    if os.path.isfile(dst):
+                        continue  # صورة وضعها المستخدم أو وضعناها قبل: لا نغيّرها
+                    src = os.path.join(CACHE_DIR, "steam-art", name)
+                    try:
+                        if not os.path.isfile(src):
+                            os.makedirs(os.path.dirname(src), exist_ok=True)
+                            raw = _http_raw(SELF_ART_URL + name, timeout=30)
+                            if not raw or raw[:4] != b"\x89PNG":
+                                raise RuntimeError("ملف غير صالح")
+                            with open(src, "wb") as f:
+                                f.write(raw)
+                        import shutil
+                        shutil.copyfile(src, dst)
+                        done += 1
+                    except Exception as ex:  # noqa
+                        log("صور ستيم: تعذر %s (%s)" % (name, ex))
+    return done
+
+
 def _norm_name(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
@@ -15255,6 +15355,16 @@ def qt_gui():
             self.nver_timer.timeout.connect(lambda: self.new_versions_bg())
             self.nver_timer.start(3 * 3600 * 1000)
             QtCore.QTimer.singleShot(60000, lambda: self.new_versions_bg())
+            if os.name != "nt":  # أُضيف البرنامج إلى Steam (الدك)؟ نضع غلافه وصوره تلقائياً
+                def _self_art():
+                    try:
+                        n = steam_self_art(lambda m: None)
+                    except Exception:  # noqa
+                        n = 0
+                    if n:
+                        self.bridge.ui.emit(lambda: self.statusBar().showMessage(
+                            "🖼 وضعت غلاف «معرّب الألعاب» وصوره في مكتبة Steam — تظهر بعد إعادة تشغيل Steam", 15000))
+                QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
 
             self.pages.addWidget(self.build_home())
