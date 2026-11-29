@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.40.0"
+VERSION = "5.40.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -9586,6 +9586,10 @@ def find_launch(entry):
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
+# على الماك: Wine العادي لا يعمل جيداً مع الألعاب (ولا نستخدمه)، فنخفيه — GameHub والتشغيل الأصلي يغنيان عنه
+WINE_HIDDEN = sys.platform == "darwin"
+if WINE_HIDDEN:
+    WIN_RUNNERS = [x for x in WIN_RUNNERS if x[0] != "wine"]
 NEED_RUNNER = "NEED_RUNNER"
 CX_BOTTLE = "GameArabizer"
 
@@ -9621,7 +9625,7 @@ def detect_runners():
             if os.path.isfile(cx):
                 r["crossover"] = cx
                 break
-    w, _app = find_wine()
+    w, _app = (None, None) if WINE_HIDDEN else find_wine()
     if w:
         r["wine"] = w
     return r
@@ -16246,7 +16250,8 @@ def qt_gui():
                     rgrp.addButton(r_)
                     rcl.addWidget(r_)
                 rcl.addWidget(button("📂 اختيار تطبيق آخر لتشغيلها...", "link", lambda: (self.choose_runner(p, False), self.open_game(p))))
-                rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))
+                if not WINE_HIDDEN:
+                    rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))
                 mainc.addWidget(rc)
             cols.addLayout(mainc, 1)
 
@@ -18229,7 +18234,8 @@ def qt_gui():
                     rc.setChecked(True)
             rc.clicked.connect(lambda *_: (not app_path[0]) and pick_app())
             v.addWidget(button("📂 اختيار تطبيق آخر...", "link", pick_app))
-            v.addWidget(button("🍷 تثبيت / إصلاح Wine...", "link", lambda: (d.reject(), self.wine_doctor_ui())))
+            if not WINE_HIDDEN:
+                v.addWidget(button("🍷 تثبيت / إصلاح Wine...", "link", lambda: (d.reject(), self.wine_doctor_ui())))
             v.addSpacing(6)
             scope_all = QtWidgets.QRadioButton("استخدمه لكل ألعاب ويندوز")
             scope_one = QtWidgets.QRadioButton("لهذه اللعبة فقط")
@@ -18778,11 +18784,12 @@ def qt_gui():
                 f4.addRow("تطبيق آخر:", rr)
                 self.runner_found = label("", "muted", True)
                 f4.addRow("المكتشف على جهازك:", self.runner_found)
-                wr = QtWidgets.QHBoxLayout()
-                wr.addWidget(button("🍷 تثبيت / إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
-                                    "يفحص Wine ويصلح مشاكله الشائعة خطوة بخطوة"))
-                wr.addStretch(1)
-                f4.addRow(wr)
+                if not WINE_HIDDEN:
+                    wr = QtWidgets.QHBoxLayout()
+                    wr.addWidget(button("🍷 تثبيت / إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
+                                        "يفحص Wine ويصلح مشاكله الشائعة خطوة بخطوة"))
+                    wr.addStretch(1)
+                    f4.addRow(wr)
                 self.runner.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_runner", self.runner.currentData()),
                                                                      save_cfg(cfg), self.update_runner_status()))
                 v.addWidget(c4)
@@ -19025,7 +19032,7 @@ def qt_gui():
             found = detect_runners()
             names = dict(WIN_RUNNERS)
             parts = [("✔ " if k in found else "✘ ") + names[k].split(" (")[0]
-                     for k in (["gamehub"] if sys.platform == "darwin" else []) + ["crossover", "wine"]]
+                     for k in (["gamehub"] if sys.platform == "darwin" else []) + ["crossover"] + ([] if WINE_HIDDEN else ["wine"])]
             k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"))
             self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + names[k].split(" (")[0] if k else
                                                            "   ←  لم تختر بعد؛ سيسألك البرنامج عند أول تشغيل"))
