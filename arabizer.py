@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.46.0"
+VERSION = "5.46.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -17796,6 +17796,19 @@ def qt_gui():
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
+        def unsupported_offer(self, p):
+            """لعبة لم يُعثر فيها على نصوص: نعرض إرسال تقرير بملفاتها لنضيف دعم محركها."""
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle("لم يُعثر على نصوص")
+            box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            box.setText("ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
+            box.setInformativeText("أرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) لنضيف دعمها.")
+            send = box.addButton("📤 أرسل تقرير", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is send:
+                self.report_ui(p)
+
         def patch_copy_offer(self, p):
             """بعد التعريب: لعبة كان لها باتش محفوظ غير مركّب الآن (أُعيد تنزيلها) — نعرض تركيبه مرة في الجلسة."""
             asked = getattr(self, "_patch_offered", set())
@@ -18213,7 +18226,7 @@ def qt_gui():
 
         def report_ui(self, p):
             try:
-                out = make_report(lib_get(p) if p else None)
+                out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None)
             except Exception as ex:  # noqa
                 QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
                 return
@@ -20563,6 +20576,8 @@ def qt_gui():
         def on_finished(self, r):
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
+            if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
+                QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
             if getattr(self, "batch_results", None) is not None:
                 self.set_busy(False)
                 _rt = r["info"]["root"]
