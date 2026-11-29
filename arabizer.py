@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.46.2"
+VERSION = "5.46.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -12115,6 +12115,19 @@ def make_report(entry=None):
                         listing.append("%s\t%d" % (os.path.relpath(os.path.join(r, fn), root), sz))
                     if len(listing) > 6000:
                         break
+                # عيّنة من بداية أكبر ملفات النصوص/السكربت (لمعرفة صيغة الحوارات في المحركات غير المدعومة)
+                big = []
+                for line in listing:
+                    rel, _, sz = line.rpartition("\t")
+                    low = rel.lower()
+                    if low.endswith((".js", ".json", ".txt", ".csv", ".xml", ".ks", ".lua", ".yaml", ".yml", ".dat", ".lang")) \
+                            and "node_modules" not in low and "/lib/" not in low and not low.startswith("save"):
+                        try:
+                            big.append((int(sz), rel))
+                        except ValueError:
+                            pass
+                for _sz, rel in sorted(big, reverse=True)[:4]:
+                    samples.append(os.path.join(root, rel))
                 for sp in samples:
                     try:
                         z.writestr("game/samples/" + os.path.relpath(sp, root).replace(os.sep, "__"),
