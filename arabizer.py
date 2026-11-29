@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.38.1"
+VERSION = "5.39.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -15666,6 +15666,7 @@ def qt_gui():
             more.setCursor(Qt.CursorShape.PointingHandCursor)
             more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
             more.setMenu(self.build_game_menu(p, e))
+            self.hover_open(more, more.showMenu)
             bl.addWidget(more)
             stage = MediaStage(self, items, e.get("name", ""), bar, p)
             stage.n_hidden = n_hidden
@@ -15768,8 +15769,9 @@ def qt_gui():
                     br.addWidget(button("إعادة تفعيل التعريب", "accentPill",
                                         lambda: (self.toggle_renpy_script(p, True), self.open_game(p))))
             br.addStretch(1)
-            rb = button("إزالة / استعادة…", "dangerPill", lambda: self.restore(p))
+            rb = button("إزالة / استعادة…", "dangerPill", lambda: self.restore(p, rb))
             rb.setEnabled(exists)
+            self.hover_open(rb, lambda: self.restore(p, rb))
             br.addWidget(rb)
             al.addLayout(br)
             mainc.addWidget(ac)
@@ -16536,37 +16538,44 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
 
         def build_game_menu(self, p, it):
-            """قائمة اللعبة الكاملة (على الغلاف بالزر الأيمن، وزر ⋯ في صفحة اللعبة)."""
+            """قائمة اللعبة (على الغلاف بالزر الأيمن، وزر ⋮ في صفحة اللعبة) مرتّبة في أقسام فرعية."""
             m = QtWidgets.QMenu(self)  # أب ثابت: لا تُحذف القائمة مع البطاقة
             main = self
-            m.addAction("🌐  متابعة التعريب / تحديث", lambda *_: main.start_job(p))
-            m.addAction("✏️  مراجعة الترجمة", lambda *_: main.open_editor(p))
-            m.addAction("🚩  الجمل المُبلّغ عنها (F8 داخل اللعبة)", lambda *_: main.open_flags(p))
-            m.addAction("✨  تحسين الترجمة بالذكاء الاصطناعي…", lambda *_: main.ai_refine_ask(p))
-            m.addSeparator()
-            m.addAction("🎨  اختيار غلاف من SteamGridDB...", lambda *_: main.pick_cover_sgdb(p))
-            m.addAction("🖼  تغيير الغلاف (صورة من جهازك)...", lambda *_: main.change_cover(p))
-            m.addAction("🔄  البحث عن غلاف تلقائياً", lambda *_: main.refetch_cover(p))
-            m.addAction("🔗  استيراد معلومات وصور من رابط صفحة اللعبة…", lambda *_: main.import_page_url_ask(p))
-            m.addAction("🎯  تغيير ملف التشغيل...", lambda *_: main.change_exe(p))
-            m.addSeparator()
-            m.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
-            m.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
-            if (it or {}).get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
-                ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
-                try:
-                    dbg_on = "EnableSilentMode=False" in open(ucfg, encoding="utf-8", errors="replace").read()
-                except OSError:
-                    dbg_on = False
-                a = m.addAction("🩺  وضع التشخيص لإضافة الترجمة (يسجّل كل نص تراه)")
-                a.setCheckable(True)
-                a.setChecked(dbg_on)
-                a.toggled.connect(lambda on, p=p: main.unity_debug_toggle(p, on))
-            if os.path.isdir(p):
-                m.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
+            it = it or {}
+
+            # ─── التعريب ───
+            t = m.addMenu("🌐  التعريب")
+            t.addAction("🌐  متابعة التعريب / تحديث", lambda *_: main.start_job(p))
+            t.addAction("✏️  مراجعة الترجمة", lambda *_: main.open_editor(p))
+            t.addAction("🚩  الجمل المُبلّغ عنها (F8 داخل اللعبة)", lambda *_: main.open_flags(p))
+            t.addAction("✨  تحسين الترجمة بالذكاء الاصطناعي…", lambda *_: main.ai_refine_ask(p))
+            if it.get("engine") == "renpy" and os.path.exists(p):
+                st = renpy_script_enabled(p)
+                if st is True:
+                    t.addAction("⏸  إيقاف التعريب مؤقتاً", lambda *_: main.toggle_renpy_script(p, False))
+                elif st is False:
+                    t.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
+            t.addSeparator()
+            t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
+            t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
+            t.addSeparator()
+            t.addAction("↩  إزالة / استعادة التعريب…", lambda *_: main.restore(p))
+
+            # ─── الغلاف والمعلومات ───
+            c = m.addMenu("🖼  الغلاف والمعلومات")
+            c.addAction("🎨  اختيار غلاف من SteamGridDB...", lambda *_: main.pick_cover_sgdb(p))
+            c.addAction("🖼  تغيير الغلاف (صورة من جهازك)...", lambda *_: main.change_cover(p))
+            c.addAction("🔄  البحث عن غلاف تلقائياً", lambda *_: main.refetch_cover(p))
+            c.addAction("🔗  استيراد معلومات وصور من رابط صفحة اللعبة…", lambda *_: main.import_page_url_ask(p))
+            c.addSeparator()
+            c.addAction("✏  إعادة التسمية", lambda *_: main.rename_game(p))
+
+            # ─── التشغيل ───
+            r = m.addMenu("▶  التشغيل")
+            r.addAction("🎯  تغيير ملف التشغيل...", lambda *_: main.change_exe(p))
             gh_game = sys.platform == "darwin" and bool(gamehub_appid(p, it))
             if gh_game:
-                a = m.addAction("🎮  التشغيل عبر GameHub")
+                a = r.addAction("🎮  التشغيل عبر GameHub")
                 a.setCheckable(True)
                 a.setChecked(gamehub_prefers(it, p))
                 a.setToolTip("بدون علامة: يشغّلها البرنامج بنفسه (مفيد إذا GameHub لا يشغّلها)")
@@ -16574,7 +16583,7 @@ def qt_gui():
                                               main.refresh_library(),
                                               main.game_path == p and main.open_game(p)))
             elif it.get("appid"):
-                a = m.addAction("التشغيل عبر Steam")
+                a = r.addAction("التشغيل عبر Steam")
                 a.setCheckable(True)
                 a.setChecked(it.get("launch") != "direct")
                 a.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), main.refresh_library()))
@@ -16582,29 +16591,95 @@ def qt_gui():
             if os.name != "nt" and os.path.exists(p) and how and how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "win") \
                     and (how.get("kind") != "win" or rpgm_app_dir(p) or renpy_native_plan(p)
                          or (sys.platform == "darwin" and is_rgss_folder(p))):
-                a = m.addAction("⚡  تشغيل أصلي بدون Wine (أسرع وأكثر استقراراً)")
+                a = r.addAction("⚡  تشغيل أصلي بدون Wine (أسرع وأكثر استقراراً)")
                 a.setCheckable(True)
                 a.setChecked(how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav"))
                 a.toggled.connect(lambda on: (lib_set(p, native=None, runner=None) if on else lib_set(p, native=False),
                                               main.refresh_library()))
             if how and how.get("kind") == "win":
-                m.addAction("🍷  اختيار تطبيق تشغيل لعبة ويندوز...", lambda *_: main.choose_runner(p, False))
-                found = detect_runners()
-                if "gamehub" in found:
-                    m.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
-            m.addAction("✏  إعادة التسمية", lambda *_: main.rename_game(p))
-            m.addAction("📂  فتح مجلد اللعبة", lambda *_: main.open_folder(p))
-            if it.get("engine") == "renpy" and os.path.exists(p):
-                st = renpy_script_enabled(p)
-                if st is True:
-                    m.addAction("⏸  إيقاف التعريب مؤقتاً", lambda *_: main.toggle_renpy_script(p, False))
-                elif st is False:
-                    m.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
-            m.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
+                r.addAction("🍷  اختيار تطبيق تشغيل لعبة ويندوز...", lambda *_: main.choose_runner(p, False))
+                if "gamehub" in detect_runners():
+                    r.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
+
+            # ─── أدوات ───
+            tl = m.addMenu("🛠  أدوات")
+            if os.path.isdir(p):
+                tl.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
+            tl.addAction("📂  فتح مجلد اللعبة", lambda *_: main.open_folder(p))
+            tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
+            if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
+                ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
+                try:
+                    dbg_on = "EnableSilentMode=False" in open(ucfg, encoding="utf-8", errors="replace").read()
+                except OSError:
+                    dbg_on = False
+                a = tl.addAction("🩺  وضع التشخيص لإضافة الترجمة (يسجّل كل نص تراه)")
+                a.setCheckable(True)
+                a.setChecked(dbg_on)
+                a.toggled.connect(lambda on, p=p: main.unity_debug_toggle(p, on))
+
             m.addSeparator()
-            m.addAction("↩  إزالة / استعادة التعريب…", lambda *_: main.restore(p))
             m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
             return m
+
+        def hover_open(self, btn, opener, delay=220):
+            """يفتح قائمة الزر بمجرد مرور الماوس عليه، ويغلقها إذا ابتعد الماوس عنها وعن الزر."""
+            main = self
+
+            class _Hover(QtCore.QObject):
+                def __init__(s):
+                    super().__init__(btn)
+                    s.t = QtCore.QTimer(s, singleShot=True, interval=delay)
+                    s.t.timeout.connect(s.fire)
+
+                def eventFilter(s, obj, ev):
+                    k = ev.type()
+                    if k == QtCore.QEvent.Type.Enter:
+                        s.t.start()
+                    elif k in (QtCore.QEvent.Type.Leave, QtCore.QEvent.Type.MouseButtonPress):
+                        s.t.stop()
+                    return False
+
+                def fire(s):
+                    try:
+                        if not btn.isVisible() or not btn.isEnabled() or not btn.underMouse():
+                            return
+                    except RuntimeError:
+                        return
+                    if QtWidgets.QApplication.activePopupWidget() is not None or not main.isActiveWindow():
+                        return
+                    guard = QtCore.QTimer(btn, interval=150)
+                    miss = [0]
+
+                    def check():
+                        pop = QtWidgets.QApplication.activePopupWidget()
+                        if pop is None:
+                            guard.stop()
+                            guard.deleteLater()
+                            return
+                        cur = QtGui.QCursor.pos()
+                        try:
+                            inside = btn.rect().contains(btn.mapFromGlobal(cur))
+                        except RuntimeError:
+                            inside = False
+                        for w in QtWidgets.QApplication.topLevelWidgets():
+                            if isinstance(w, QtWidgets.QMenu) and w.isVisible() \
+                                    and w.frameGeometry().adjusted(-24, -24, 24, 24).contains(cur):
+                                inside = True
+                                break
+                        miss[0] = 0 if inside else miss[0] + 1
+                        if miss[0] >= 4:  # ~0.6 ثانية بعيد عن القائمة والزر
+                            guard.stop()
+                            while QtWidgets.QApplication.activePopupWidget() is not None:
+                                QtWidgets.QApplication.activePopupWidget().close()
+                    guard.timeout.connect(check)
+                    guard.start()
+                    opener()
+
+            h = _Hover()
+            btn.installEventFilter(h)
+            btn._hover_open = h
+            return h
 
         def verify_ui(self, p):
             try:
@@ -19447,7 +19522,7 @@ def qt_gui():
         def open_folder(self, p):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
 
-        def restore(self, p):
+        def restore(self, p, anchor=None):
             """قائمة: إزالة (مع حفظ الترجمات) / استعادة التعريب المحفوظ / إزالة كاملة بلا تعريب تلقائي."""
             e = lib_get(p) or {}
             mpath = tr_memory_path(p)
@@ -19461,7 +19536,11 @@ def qt_gui():
             m.addSeparator()
             a_full = m.addAction("🗑  إزالة كاملة — وحذف الترجمات المحفوظة")
             a_full.setEnabled(arabized or saved > 0)
-            pick = m.exec(QtGui.QCursor.pos())
+            try:
+                pos = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height() + 4)) if anchor is not None else QtGui.QCursor.pos()
+            except RuntimeError:
+                pos = QtGui.QCursor.pos()
+            pick = m.exec(pos)
             if pick is None:
                 return
             if pick is a_back:
