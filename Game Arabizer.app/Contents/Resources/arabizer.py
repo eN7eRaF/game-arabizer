@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.4"
+VERSION = "5.39.5"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -1148,7 +1148,7 @@ _QSP_BUILTIN = {"args", "result", "usercom", "counter", "ongload", "ongsave", "o
                 "qspver", "user_text", "curacts", "lastobj", "rand", "rnd", "func", "input", "iif", "mid", "len", "instr",
                 "replace", "str", "val", "trim", "ucase", "lcase", "max", "min", "arrsize", "arrpos", "arrcomp",
                 "countobj", "getobj", "isnum", "isplay", "msecscount", "strcomp", "strfind", "strpos", "desc"}
-_QSP_NAME = r"[A-Za-z_\u0400-\u04ff][\w\u0400-\u04ff.#]*"
+_QSP_NAME = r"[^\W\d][\w.#]*"
 
 
 def qsp57_split_vars(g):
@@ -1224,7 +1224,7 @@ def qsp57_compat_file(src, dst):
     return dst
 
 
-_QSP_ASSIGN = re.compile(r"^\$[a-z_\u0400-\u04ff][\w\u0400-\u04ff.]*(?:\[[^\]]*\])?\s*=$", re.I)
+_QSP_ASSIGN = re.compile(r"^\$[^\W\d][\w.]*(?:\[[^\]]*\])?\s*=$", re.I)
 
 
 def _qsp_prose(t):
