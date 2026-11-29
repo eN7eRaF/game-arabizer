@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.7"
+VERSION = "5.39.8"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10424,8 +10424,9 @@ QNAV_HOST_JS = r'''
     var src = el.getAttribute('src') || '';
     var dec = src;
     try { dec = decodeURI(src); } catch (x) { /* */ }
-    if (!/[؀-ۿ]/.test(dec)) return;
-    var fixed = revPath(dec);
+    var fixed = /[\u0600-\u06ff]/.test(dec) ? revPath(dec) : dec;
+    // أخطاء في اللعبة الأصلية: «Empire s daughter» والملف «Empire's daughter»
+    if (fixed === dec && /[A-Za-z] s\b/.test(dec)) fixed = dec.replace(/([A-Za-z]) s\b/g, "$1's");
     if (fixed !== dec) { el.__arRev = 1; el.setAttribute('src', fixed); }
   }, true);
   var dmapOn = !!(nameRx || Object.keys(DMAP.exact || {}).length || (DMAP.pat || []).length);
