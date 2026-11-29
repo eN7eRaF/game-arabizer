@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.37.5"
+VERSION = "5.38.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -16549,6 +16549,9 @@ def qt_gui():
             m.addAction("🔄  البحث عن غلاف تلقائياً", lambda *_: main.refetch_cover(p))
             m.addAction("🔗  استيراد معلومات وصور من رابط صفحة اللعبة…", lambda *_: main.import_page_url_ask(p))
             m.addAction("🎯  تغيير ملف التشغيل...", lambda *_: main.change_exe(p))
+            m.addSeparator()
+            m.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
+            m.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
             if (it or {}).get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
                 ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
                 try:
@@ -17209,6 +17212,39 @@ def qt_gui():
                 if v:
                     self.bridge.ui.emit(self.check_new_version)
             threading.Thread(target=job, daemon=True).start()
+
+        def tr_export_ui(self, p):
+            nm = re.sub(r"[^\w\-]+", "_", game_name(p))[:50]
+            out, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "تصدير التعريب", os.path.join(os.path.expanduser("~/Desktop"), nm + ".arabizer.zip"),
+                "تعريب (*.arabizer.zip *.zip)")
+            if not out:
+                return
+            try:
+                n = tr_export_file(p, out)
+            except Exception as ex:  # noqa
+                QtWidgets.QMessageBox.warning(self, "تصدير التعريب", friendly_error(ex))
+                return
+            reveal_file(out)
+            QtWidgets.QMessageBox.information(
+                self, "تصدير التعريب", "صدّرت %d ترجمة ✔\n\nانقل الملف لجهازك الآخر، ثم من صفحة نفس اللعبة هناك: "
+                "⋮ ← «استيراد تعريب…» — يطبَّق فوراً بدون ترجمة من جديد." % n)
+
+        def tr_import_ui(self, p):
+            src, _ = QtWidgets.QFileDialog.getOpenFileName(self, "استيراد تعريب", os.path.expanduser("~"),
+                                                           "تعريب (*.arabizer.zip *.zip)")
+            if not src:
+                return
+            try:
+                n = tr_import_file(p, src)
+            except Exception as ex:  # noqa
+                QtWidgets.QMessageBox.warning(self, "استيراد تعريب", "الملف ليس تعريباً صالحاً: %s" % friendly_error(ex))
+                return
+            if not n:
+                QtWidgets.QMessageBox.information(self, "استيراد تعريب", "كل ترجمات هذا الملف موجودة عندك أصلاً.")
+                return
+            self.statusBar().showMessage("✔ استُوردت %d ترجمة — جاري تطبيقها على اللعبة…" % n, 10000)
+            self.start_job(p)
 
         def unity_debug_toggle(self, p, on):
             """يجعل XUnity يسجّل كل نص يمر عليه ومساره، لنعرف لماذا لا تُترجم الحوارات (ثم نرفع تقريراً)."""
@@ -18505,6 +18541,9 @@ def qt_gui():
             rep_tok.editingFinished.connect(
                 lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                          self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
+            sync_cb = QtWidgets.QCheckBox()
+            sync_cb.setChecked(cfg.get("tr_sync", True) is not False)
+            sync_cb.toggled.connect(lambda on: (cfg.__setitem__("tr_sync", bool(on)), save_cfg(cfg)))
             auto_cb = QtWidgets.QCheckBox()
             auto_cb.setChecked(cfg.get("auto_update", True) is not False)
             auto_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_update", bool(on)), save_cfg(cfg)))
@@ -18515,6 +18554,9 @@ def qt_gui():
                      button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
                 srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
                      button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+                srow("refresh", "مزامنة التعريبات بين أجهزتك",
+                     "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
+                     sync_cb),
                 srow("globe", "رفع التقارير إلى GitHub",
                      "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                      % REPORT_REPO, rep_tok),
@@ -19203,7 +19245,15 @@ def qt_gui():
 
             def job():
                 try:
-                    self.bridge.finished.emit(arabize_game(folder, snap, cb))
+                    try:
+                        tr_sync_pull(folder, snap, self.bridge.log.emit)
+                    except Exception:  # noqa
+                        pass
+                    res = arabize_game(folder, snap, cb)
+                    if not self.stop.is_set():
+                        threading.Thread(target=lambda: tr_sync_push(folder, snap, self.bridge.log.emit),
+                                         daemon=True).start()
+                    self.bridge.finished.emit(res)
                 except Exception as e:  # noqa
                     import traceback
                     self.bridge.log.emit(traceback.format_exc())
@@ -20450,6 +20500,162 @@ def github_upload_report(path, token, repo=None):
                404: "لم أجد المستودع %s (أو المفتاح لا يصل إليه)" % repo}.get(e.code, "خطأ %s" % e.code)
         raise RuntimeError(msg)
     return (res.get("content") or {}).get("html_url") or rel
+
+
+# ---------- مشاركة التعريبات بين الأجهزة (ملف أو GitHub) ----------
+def tr_game_key(root):
+    """هوية اللعبة بين الأجهزة: رقم ستيم إن وُجد، وإلا اسمها مبسّطاً (المسارات تختلف بين الماك والدك)."""
+    e = lib_get(root) or {}
+    if e.get("appid"):
+        return "steam-%s" % e["appid"]
+    try:
+        aid = gamehub_appid(root, e) if "gamehub_appid" in globals() else None
+    except Exception:  # noqa
+        aid = None
+    if aid:
+        return "steam-%s" % aid
+    nm = (e.get("name") or game_name(root) or "game").lower()
+    return re.sub(r"[^a-z0-9]+", "-", nm).strip("-")[:60] or "game"
+
+
+def tr_memory_path(root):
+    """ملف ذاكرة الترجمة الفعلي لهذه اللعبة (الموجود، أو المكان الذي سيُنشأ فيه)."""
+    have = [p for p in _memory_files(root) if p.endswith("memory.json")]
+    if have:
+        return max(have, key=lambda p: os.path.getsize(p))
+    try:
+        r = detect_game(root).get("root") or root
+    except Exception:  # noqa
+        r = root
+    return os.path.join(r, BACKUP_DIR, "memory.json")
+
+
+def tr_load(path):
+    try:
+        d = json.loads(_read_text(path)[0])
+        return d.get("memory", d) if isinstance(d, dict) else {}
+    except Exception:  # noqa
+        return {}
+
+
+def tr_merge_into(root, mem, prefer_local=True):
+    """يدمج ذاكرة واردة في ذاكرة اللعبة. يعيد عدد الترجمات الجديدة."""
+    path = tr_memory_path(root)
+    local = tr_load(path) if os.path.isfile(path) else {}
+    new = 0
+    for k, v in (mem or {}).items():
+        if not isinstance(v, str) or not v:
+            continue
+        if k not in local or (not prefer_local and local.get(k) != v):
+            local[k] = v
+            new += 1
+    if new:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _write_text(path, json.dumps({"app": "GameArabizer", "version": VERSION, "memory": local},
+                                     ensure_ascii=False, indent=1))
+    return new
+
+
+def tr_export_file(root, out):
+    import zipfile
+    path = tr_memory_path(root)
+    mem = tr_load(path) if os.path.isfile(path) else {}
+    if not mem:
+        raise RuntimeError("لا توجد ترجمات محفوظة لهذه اللعبة بعد.")
+    e = lib_get(root) or {}
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("meta.json", json.dumps({"app": "GameArabizer", "version": VERSION, "key": tr_game_key(root),
+                                            "name": e.get("name") or game_name(root), "engine": e.get("engine"),
+                                            "count": len(mem)}, ensure_ascii=False, indent=1))
+        z.writestr("memory.json", json.dumps({"memory": mem}, ensure_ascii=False))
+        try:
+            z.writestr("names.json", json.dumps(names_load(root), ensure_ascii=False))
+        except Exception:  # noqa
+            pass
+    return len(mem)
+
+
+def tr_import_file(root, src):
+    import zipfile
+    with zipfile.ZipFile(src) as z:
+        mem = json.loads(z.read("memory.json").decode("utf-8")).get("memory", {})
+        try:
+            nm = json.loads(z.read("names.json").decode("utf-8"))
+            if nm and not names_load(root):
+                names_save(root, nm)
+        except Exception:  # noqa
+            pass
+    return tr_merge_into(root, mem)
+
+
+def _gh_api(method, url, token, body=None, raw=False):
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8") if body is not None else None,
+                                 method=method, headers={
+                                     "Authorization": "Bearer " + token.strip(),
+                                     "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json",
+                                     "User-Agent": "GameArabizer/" + VERSION, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        data = r.read()
+    return data if raw else json.loads(data.decode("utf-8") or "{}")
+
+
+def tr_sync_pull(root, cfg_, log=print):
+    """قبل التعريب: نجلب ما عرّبه جهاز آخر لنفس اللعبة (من مستودع التقارير الخاص) فلا نترجمه من جديد."""
+    import gzip
+    tok = (cfg_.get("gh_report_token") or "").strip()
+    if not tok or cfg_.get("tr_sync", True) is False:
+        return 0
+    repo = cfg_.get("gh_report_repo") or REPORT_REPO
+    url = "https://api.github.com/repos/%s/contents/translations/%s.json.gz" % (repo, tr_game_key(root))
+    try:
+        data = _gh_api("GET", url, tok, raw=True)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            log("مزامنة التعريبات: تعذّر الجلب (%s)" % e.code)
+        return 0
+    except Exception as ex:  # noqa
+        log("مزامنة التعريبات: تعذّر الجلب (%s)" % ex)
+        return 0
+    try:
+        mem = json.loads(gzip.decompress(data).decode("utf-8")).get("memory", {})
+    except Exception:  # noqa
+        return 0
+    n = tr_merge_into(root, mem)
+    if n:
+        log("☁️ جُلبت %d ترجمة جاهزة من جهاز آخر — لن تُترجم من جديد" % n)
+    return n
+
+
+def tr_sync_push(root, cfg_, log=print):
+    """بعد التعريب: نرفع ذاكرة الترجمة لتستفيد منها أجهزتك الأخرى."""
+    import base64
+    import gzip
+    tok = (cfg_.get("gh_report_token") or "").strip()
+    if not tok or cfg_.get("tr_sync", True) is False:
+        return False
+    path = tr_memory_path(root)
+    mem = tr_load(path) if os.path.isfile(path) else {}
+    if not mem:
+        return False
+    repo = cfg_.get("gh_report_repo") or REPORT_REPO
+    url = "https://api.github.com/repos/%s/contents/translations/%s.json.gz" % (repo, tr_game_key(root))
+    sha = None
+    try:
+        sha = _gh_api("GET", url, tok).get("sha")
+    except Exception:  # noqa
+        pass
+    payload = gzip.compress(json.dumps({"name": game_name(root), "memory": mem}, ensure_ascii=False).encode("utf-8"))
+    body = {"message": "تعريب %s (%d)" % (game_name(root), len(mem)),
+            "content": base64.b64encode(payload).decode("ascii")}
+    if sha:
+        body["sha"] = sha
+    try:
+        _gh_api("PUT", url, tok, body)
+        log("☁️ رُفعت ترجمات اللعبة (%d) لأجهزتك الأخرى" % len(mem))
+        return True
+    except Exception as ex:  # noqa
+        log("مزامنة التعريبات: تعذّر الرفع (%s)" % ex)
+        return False
 
 
 def cfg_get_safe(key, default=None):
