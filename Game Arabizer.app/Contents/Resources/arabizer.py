@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.38.0"
+VERSION = "5.38.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -15768,7 +15768,7 @@ def qt_gui():
                     br.addWidget(button("إعادة تفعيل التعريب", "accentPill",
                                         lambda: (self.toggle_renpy_script(p, True), self.open_game(p))))
             br.addStretch(1)
-            rb = button("إزالة التعريب…", "dangerPill", lambda: self.restore(p))
+            rb = button("إزالة / استعادة…", "dangerPill", lambda: self.restore(p))
             rb.setEnabled(exists)
             br.addWidget(rb)
             al.addLayout(br)
@@ -16602,7 +16602,7 @@ def qt_gui():
                     m.addAction("▶  إعادة تفعيل التعريب", lambda *_: main.toggle_renpy_script(p, True))
             m.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
             m.addSeparator()
-            m.addAction("↩  إزالة التعريب (أو إزالة كاملة وتعريب من جديد)…", lambda *_: main.restore(p))
+            m.addAction("↩  إزالة / استعادة التعريب…", lambda *_: main.restore(p))
             m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
             return m
 
@@ -19448,19 +19448,41 @@ def qt_gui():
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
 
         def restore(self, p):
-            box = QtWidgets.QMessageBox(self)
-            box.setWindowTitle("إزالة التعريب")
-            box.setIcon(QtWidgets.QMessageBox.Icon.Question)
-            box.setText("ماذا تريد؟")
-            box.setInformativeText("• إزالة التعريب: ترجع ملفات اللعبة الأصلية، وتبقى ترجماتك محفوظة لإعادة التعريب بسرعة.\n"
-                                   "• إزالة كاملة وتعريب من جديد: ترجع الملفات الأصلية، وتُحذف كل الترجمات المحفوظة "
-                                   "لهذه اللعبة، ثم تُعرّب من الصفر بالخدمة والإعدادات الحالية.")
-            keep = box.addButton("إزالة التعريب فقط", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-            full = box.addButton("إزالة كاملة وتعريب من جديد", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
-            box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() not in (keep, full):
+            """قائمة: إزالة (مع حفظ الترجمات) / استعادة التعريب المحفوظ / إزالة كاملة بلا تعريب تلقائي."""
+            e = lib_get(p) or {}
+            mpath = tr_memory_path(p)
+            saved = len(tr_load(mpath)) if os.path.isfile(mpath) else 0
+            arabized = bool(find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) and not e.get("restored")
+            m = QtWidgets.QMenu(self)
+            a_keep = m.addAction("↩  إزالة التعريب — وأحتفظ بالترجمات")
+            a_keep.setEnabled(arabized)
+            a_back = m.addAction("🔁  استعادة التعريب المحفوظ" + ("  (%d ترجمة)" % saved if saved else ""))
+            a_back.setEnabled(saved > 0)
+            m.addSeparator()
+            a_full = m.addAction("🗑  إزالة كاملة — وحذف الترجمات المحفوظة")
+            a_full.setEnabled(arabized or saved > 0)
+            pick = m.exec(QtGui.QCursor.pos())
+            if pick is None:
                 return
+            if pick is a_back:
+                lib_set(p, restored=False)
+                self.statusBar().showMessage("🔁 أستعيد التعريب من الترجمات المحفوظة (بدون ترجمة جديدة)…", 8000)
+                self.start_job(p)
+                return
+            if pick is a_full:
+                if QtWidgets.QMessageBox.question(
+                        self, "إزالة كاملة",
+                        "ترجع ملفات «%s» الأصلية، وتُحذف كل ترجماتها المحفوظة (%d) من هذا الجهاز.\n\n"
+                        "لن يبدأ التعريب تلقائياً، وحين تعرّبها لاحقاً تُترجم من الصفر.\n\nمتابعة؟"
+                        % (game_name(p), saved)) != QtWidgets.QMessageBox.StandardButton.Yes:
+                    return
+
+            class _B:  # توافق مع بقية الدالة
+                def __init__(self, full):
+                    self.full = full
+            box = _B(pick is a_full)
+            keep, full = (None, box) if box.full else (box, None)
+            box.clickedButton = lambda: full if box.full else keep
             if self.busy:
                 QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعمل الآن.")
                 return
@@ -19487,10 +19509,13 @@ def qt_gui():
             n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
             if is_full:
                 forget_translations(p)
-                lib_set(p, done=0, total=0, restored=True, updated=None)
-                self.statusBar().showMessage("✔ أُزيل التعريب والترجمات المحفوظة (%d ملف أصلي). جاري التعريب من جديد..." % n, 10000)
+                # لا نجلب ترجمات أجهزتك الأخرى في التعريب القادم: أردتها من الصفر
+                lib_set(p, done=0, total=0, restored=True, updated=None, tr_fresh=True)
+                self.statusBar().showMessage("✔ أُزيل التعريب وحُذفت الترجمات المحفوظة (%d ملف أصلي)." % n, 10000)
                 self.refresh_library()
-                QtCore.QTimer.singleShot(300, lambda: self.start_job(p))
+                QtWidgets.QMessageBox.information(
+                    self, "إزالة كاملة", "رجعت اللعبة لأصلها (%d ملف) وحُذفت ترجماتها.\n\n"
+                    "اضغط «متابعة التعريب» متى أردت لتعريبها من الصفر." % n)
                 return
             lib_set(p, done=0, restored=True)
             if RESTORE_DIRTY:
@@ -20603,7 +20628,7 @@ def tr_sync_pull(root, cfg_, log=print):
     """قبل التعريب: نجلب ما عرّبه جهاز آخر لنفس اللعبة (من مستودع التقارير الخاص) فلا نترجمه من جديد."""
     import gzip
     tok = (cfg_.get("gh_report_token") or "").strip()
-    if not tok or cfg_.get("tr_sync", True) is False:
+    if not tok or cfg_.get("tr_sync", True) is False or (lib_get(root) or {}).get("tr_fresh"):
         return 0
     repo = cfg_.get("gh_report_repo") or REPORT_REPO
     url = "https://api.github.com/repos/%s/contents/translations/%s.json.gz" % (repo, tr_game_key(root))
@@ -20651,6 +20676,10 @@ def tr_sync_push(root, cfg_, log=print):
         body["sha"] = sha
     try:
         _gh_api("PUT", url, tok, body)
+        try:
+            lib_set(root, tr_fresh=None)
+        except Exception:  # noqa
+            pass
         log("☁️ رُفعت ترجمات اللعبة (%d) لأجهزتك الأخرى" % len(mem))
         return True
     except Exception as ex:  # noqa
