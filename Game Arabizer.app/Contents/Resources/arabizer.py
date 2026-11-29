@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.39.3"
+VERSION = "5.39.4"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -16355,7 +16355,7 @@ def qt_gui():
                 out.append(("done", ("done", i, p, t), p, kind))
             return out
 
-        def ops_section(self, title, n):
+        def ops_section(self, title, n, extra=None):
             h = QtWidgets.QHBoxLayout()
             h.setContentsMargins(0, 14, 0, 2)
             h.setSpacing(12)
@@ -16366,7 +16366,17 @@ def qt_gui():
             line.setObjectName("hline")
             line.setFixedHeight(1)
             h.addWidget(line, 1, Qt.AlignmentFlag.AlignVCenter)
+            if extra is not None:
+                h.addWidget(extra, 0, Qt.AlignmentFlag.AlignVCenter)
             return h
+
+        def ops_clear_done(self, i=None):
+            """مسح المكتملة: عنصر واحد أو الكل (مثل «مسح» في قائمة التنزيلات)."""
+            if i is None:
+                self.ops_done.clear()
+            elif 0 <= i < len(self.ops_done):
+                del self.ops_done[i]
+            self.ops_page_refresh(True)
 
         def ops_row(self, sect, key, root, kind):
             card_ = QtWidgets.QFrame()
@@ -16414,6 +16424,9 @@ def qt_gui():
                 btns.addWidget(button("إزالة", None, lambda k0=k0, root=root: self.ops_remove(k0, root)))
             else:
                 btns.addWidget(button("فتح", None, lambda root=root: self.open_game(root)))
+                x = button("✕", None, lambda i=key[1]: self.ops_clear_done(i), "إزالة من القائمة")
+                x.setFixedWidth(40)
+                btns.addWidget(x)
             h.addLayout(btns)
             card_._info, card_._bar, card_._key = info, bar, key
             return card_
@@ -16437,7 +16450,10 @@ def qt_gui():
                 names = {"run": "يعمل الآن", "queue": "قائمة الانتظار", "done": "المكتملة"}
                 for sect in ("run", "queue", "done"):
                     rows = [x for x in items if x[0] == sect]
-                    self.ops_v.addLayout(self.ops_section(names[sect], len(rows)))
+                    clr = None
+                    if sect == "done" and rows:
+                        clr = button("🧹  مسح المكتملة", "pillBtn", lambda: self.ops_clear_done(), "إزالة كل العمليات المكتملة من القائمة")
+                    self.ops_v.addLayout(self.ops_section(names[sect], len(rows), clr))
                     if not rows:
                         self.ops_v.addWidget(label({"run": "لا توجد عملية تعمل الآن.",
                                                     "queue": "القائمة فارغة.",
