@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.45.0"
+VERSION = "5.45.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10992,9 +10992,13 @@ QNAV_HOST_JS = r'''
       var k = LT.queue.shift();
       LT.busy++;
       (function (k) {
-        var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(k);
-        fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
-          var v = (j && j[0] || []).map(function (s) { return s && s[0] || ''; }).join('');
+        // أولاً خادم البرنامج (نفس المترجم المختار في الإعدادات وذاكرة الترجمة المباشرة)، وإن كان مغلقاً فـ Google مباشرة
+        var local = 'http://127.0.0.1:' + (CFG.livePort || 47811) + '/translate?mode=none&wait=60&text=' + encodeURIComponent(k);
+        var google = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(k);
+        fetch(local).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).catch(function () {
+          return fetch(google).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(function (j) { return (j && j[0] || []).map(function (s) { return s && s[0] || ''; }).join(''); });
+        }).then(function (v) {
           if (!v || v === k || !/[؀-ۿ]/.test(v)) { LT.fail[k] = 1; return; }
           // المترجم يحوّل “ ” إلى " — نعرضها « » حتى لا تختلط بالكود
           if (k.indexOf('"') < 0) { var o = true; v = v.replace(/"/g, function () { o = !o; return o ? '»' : '«'; }); }
@@ -11664,7 +11668,7 @@ def prepare_qnav(skin_html, qsp_path):
     except OSError:
         pass
     cfg = {"game": game_rel, "wasm": "_arabizer_qnav/qsp-engine.wasm", "slots": slots, "slotSep": sep,
-           "saves": saves, "title": title}
+           "saves": saves, "title": title, "livePort": LIVE_PORT}
     try:  # ترجمة احتياطية تلقائية للنصوص التي فاتت التعريب (تُطفأ من قائمة اللعبة)
         d = os.path.dirname(os.path.abspath(qsp_path))
         for _ in range(7):
