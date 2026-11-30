@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.49.0"
+VERSION = "5.49.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6230,10 +6230,8 @@ def _apply_tmp_choice(root, u, choice, log=print):
     return True
 
 
-def unity_tmp_font_cycle(root, log=print):
-    """يجرّب خيار خط TextMeshPro التالي: أولاً إضافة «الخط وقت التشغيل» (تعمل مع أي نسخة TMP 1.4+)،
-    ثم نسخ الخطوط الجاهزة (لكل نسخة نطاق إصدارات Unity) بالتناوب بين «أساسي» و«احتياطي».
-    يعيد وصفاً لما فُعّل الآن."""
+def unity_tmp_font_options(root, log=print):
+    """قائمة خيارات خط TextMeshPro: [(القيمة، الوصف)] مرتبة (الأنسب أولاً) + الخيار المفعّل الآن."""
     u = unity_info(root)
     runtime = _tmp_runtime_ok(u)
     fonts = []
@@ -6256,7 +6254,6 @@ def unity_tmp_font_cycle(root, log=print):
         except OSError:
             pass
     combos = ["OverrideFontTextMeshPro|" + f for f in fonts] + ["FallbackFontTextMeshPro|" + f for f in fonts]
-    # نبدأ بالأقرب لإصدار اللعبة
     y = u.get("year") or 2019
     def near(c):
         ys = [int(v) for v in re.findall(r"(20[12]\d|6000)", c)] or [2017]
@@ -6266,20 +6263,45 @@ def unity_tmp_font_cycle(root, log=print):
         combos.insert(0, TMP_RUNTIME)
     if not combos:
         raise RuntimeError("لا توجد خطوط TextMeshPro محفوظة — عرّب اللعبة مرة أولاً.")
-    nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
-    if not _apply_tmp_choice(root, u, nxt, log):
+    return [(c, _tmp_choice_label(c)) for c in combos], cur
+
+
+def _tmp_choice_label(c):
+    if c == TMP_RUNTIME:
+        return "خط عربي يُبنى داخل اللعبة من خط النظام (مستحسن)"
+    name = c.split("|", 1)[1]
+    ys = re.findall(r"(?:u|-)(20[12]\d|6000)", name)
+    rng = re.search(r"u(\d{2,4})to(\d{2,4})", name)
+    if rng:
+        lo, hi = rng.groups()
+        ver = "Unity %s–%s" % (lo[0] + "." + lo[1:] if len(lo) == 2 else lo, hi)
+    elif ys:
+        ver = "Unity %s" % ys[-1]
+    else:
+        ver = name
+    return "%s — %s" % (ver, "خط أساسي (يستبدل خط اللعبة)" if c.startswith("Override") else "خط احتياطي (يكمّل خط اللعبة)")
+
+
+def unity_tmp_font_set(root, choice, log=print):
+    """يفعّل خيار خط TextMeshPro المحدد ويحفظه ليبقى بعد إعادة التعريب."""
+    u = unity_info(root)
+    if not _apply_tmp_choice(root, u, choice, log):
         raise RuntimeError("تعذّر تطبيق خط TextMeshPro (تحقق من الاتصال بالإنترنت).")
     try:
-        lib_set(root, tmp_font=nxt)  # يبقى اختيار المستخدم بعد إعادة التعريب
+        lib_set(root, tmp_font=choice)
     except Exception:  # noqa
         pass
-    if nxt == TMP_RUNTIME:
-        desc = "خط عربي يُبنى داخل اللعبة من خط النظام (إضافة ArabizerTMPFont) (%d/%d)" % (1, len(combos))
-    else:
-        desc = "%s — %s (%d/%d)" % (nxt.split("|", 1)[1], "خط أساسي" if nxt.startswith("Override") else "خط احتياطي",
-                                     combos.index(nxt) + 1, len(combos))
-    log("خط TextMeshPro: " + desc)
-    return desc
+    d = _tmp_choice_label(choice)
+    log("خط TextMeshPro: " + d)
+    return d
+
+
+def unity_tmp_font_cycle(root, log=print):
+    """يجرّب خيار خط TextMeshPro التالي (للتوافق مع الاستدعاءات القديمة)."""
+    opts, cur = unity_tmp_font_options(root, log)
+    combos = [c for c, _ in opts]
+    nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
+    return unity_tmp_font_set(root, nxt, log)
 
 
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
@@ -18073,7 +18095,7 @@ def qt_gui():
                                                                     main.new_versions_bg()))
             tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
             if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
-                tl.addAction("🔤  مربعات بدل الحروف؟ جرّب خطاً آخر", lambda *_: main.tmp_font_cycle_ui(p))
+                tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
                 ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
                 try:
                     dbg_on = "EnableSilentMode=False" in open(ucfg, encoding="utf-8", errors="replace").read()
@@ -18090,14 +18112,52 @@ def qt_gui():
 
         def tmp_font_cycle_ui(self, p):
             try:
-                d = unity_tmp_font_cycle(p)
+                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+                try:
+                    opts, cur = unity_tmp_font_options(p)
+                finally:
+                    QtWidgets.QApplication.restoreOverrideCursor()
+            except Exception as ex:  # noqa
+                QtWidgets.QMessageBox.warning(self, "خط TextMeshPro", friendly_error(ex))
+                return
+            dlg = QtWidgets.QDialog(self)
+            dlg.setWindowTitle("اختيار خط TextMeshPro")
+            dlg.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
+            dlg.resize(520, 440)
+            v = QtWidgets.QVBoxLayout(dlg)
+            lab = QtWidgets.QLabel("إن ظهرت مربعات بدل الحروف العربية، اختر خطاً ثم اقفل اللعبة وشغّلها من جديد.\n"
+                                   "✓ = المفعّل الآن.")
+            lab.setWordWrap(True)
+            v.addWidget(lab)
+            lst = QtWidgets.QListWidget()
+            for i, (c, d) in enumerate(opts):
+                itw = QtWidgets.QListWidgetItem(("✓  " if c == cur else "     ") + "%d. %s" % (i + 1, d))
+                itw.setData(QtCore.Qt.ItemDataRole.UserRole, c)
+                itw.setToolTip(c)
+                lst.addItem(itw)
+                if c == cur:
+                    lst.setCurrentRow(i)
+            if lst.currentRow() < 0:
+                lst.setCurrentRow(0)
+            v.addWidget(lst, 1)
+            bb = QtWidgets.QDialogButtonBox()
+            ok = bb.addButton("تفعيل", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+            bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lst.itemDoubleClicked.connect(lambda *_: dlg.accept())
+            v.addWidget(bb)
+            if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted or not lst.currentItem():
+                return
+            choice = lst.currentItem().data(QtCore.Qt.ItemDataRole.UserRole)
+            try:
+                d = unity_tmp_font_set(p, choice)
             except Exception as ex:  # noqa
                 QtWidgets.QMessageBox.warning(self, "خط TextMeshPro", friendly_error(ex))
                 return
             QtWidgets.QMessageBox.information(
                 self, "خط TextMeshPro",
-                "فعّلت الآن:\n%s\n\nاقفل اللعبة إن كانت مفتوحة وشغّلها من جديد.\n"
-                "إن بقيت المربعات (أو اختفى النص)، اضغط الخيار نفسه مرة أخرى لتجربة التالي." % d)
+                "فعّلت الآن:\n%s\n\nاقفل اللعبة إن كانت مفتوحة وشغّلها من جديد من البرنامج." % d)
 
         def quit_app(self):
             msg = "إغلاق معرّب الألعاب؟"
