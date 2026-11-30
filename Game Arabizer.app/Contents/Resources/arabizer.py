@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.5"
+VERSION = "5.48.6"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -12763,6 +12763,51 @@ NO_RUNNER_MSG = ("هذه لعبة ويندوز، وتحتاج برنامجاً �
                  "أو اختر أي تطبيق آخر من الإعدادات ← «ألعاب ويندوز على ماك/لينكس».")
 
 
+def bepinex_launch(sh, entry):
+    """تشغيل لعبة Unity مع BepInEx على ماك/لينكس: إزالة حماية التوقيع، ووضع Intel على معالجات Apple
+    (BepInEx 5 يعمل بثبات تحت Rosetta)، وحفظ مخرجات المشغّل في سجل يُرفق بالتقارير."""
+    import subprocess
+    root = os.path.dirname(sh)
+    try:
+        t = open(sh, encoding="utf-8").read()
+    except OSError:
+        t = ""
+    if sys.platform == "darwin":
+        m = re.search(r'(?m)^executable_name="([^"]*)"', t)
+        app = os.path.join(root, m.group(1)) if m and m.group(1) else None
+        if app and app.endswith(".app"):
+            _mac_unharden(app, lambda x: None)
+            exe = None
+            try:
+                import plistlib
+                with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+                    exe = os.path.join(app, "Contents", "MacOS", plistlib.load(f).get("CFBundleExecutable", ""))
+            except Exception:  # noqa
+                pass
+            want = "arm64,x86_64"
+            import platform as _pf
+            head = open(exe, "rb").read(4096) if exe and os.path.isfile(exe) else b""
+            has_x64 = b"\x01\x00\x00\x07" in head[:200] or head[4:8] == b"\x07\x00\x00\x01"  # عام (fat) أو Intel فقط
+            if has_x64 and _pf.machine() == "arm64" and rosetta_ok():
+                want = "x86_64,arm64"
+            t2 = re.sub(r'export ARCHPREFERENCE="[^"]*"', 'export ARCHPREFERENCE="%s"' % want, t)
+            if t2 != t:
+                try:
+                    with open(sh, "w", encoding="utf-8") as f:
+                        f.write(t2)
+                except OSError:
+                    pass
+    logp = os.path.join(CACHE_DIR, "logs", "bepinex_%s.log" % re.sub(r"[^\w]+", "_", game_name(root))[:40])
+    try:
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        lf = open(logp, "w", encoding="utf-8", errors="replace")
+        lf.write("# %s\n" % sh)
+        lf.flush()
+    except OSError:
+        lf = None
+    return subprocess.Popen(["bash", sh], cwd=root, stdout=lf or subprocess.DEVNULL, stderr=subprocess.STDOUT)
+
+
 def launch_game(entry):
     """يشغّل اللعبة. يعيد (Popen أو None, رسالة خطأ أو None)."""
     import subprocess
@@ -12841,6 +12886,8 @@ def launch_game(entry):
                 os.chmod(t, os.stat(t).st_mode | 0o111)
             except OSError:
                 pass
+            if k == "sh" and os.path.basename(t) == "run_bepinex.sh":
+                return bepinex_launch(t, entry), None
             return subprocess.Popen(["bash", t] if k == "sh" else [t], cwd=cwd), None
     except OSError as e:
         if getattr(e, "errno", None) == 86 or "bad cpu" in str(e).lower():
