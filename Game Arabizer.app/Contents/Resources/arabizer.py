@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.6"
+VERSION = "5.48.7"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6164,6 +6164,7 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     # ---- الخطوط ----
     ugui_font = "Arial" if u["platform"] == "win" else ("Arial Unicode MS" if u["platform"] == "mac" else "Noto Sans Arabic")
     tmp_font = ""
+    tmp_bundle = False
     if u["tmp"]:
         if u["year"] >= 2023:
             tmp_font = ugui_font  # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة
@@ -6182,6 +6183,11 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                     shutil.copy2(pick, dst)
                     _record_installed(root, ["ArabizerFonts"])
                     tmp_font = "ArabizerFonts/" + os.path.basename(pick)
+                    if u["platform"] != "win":
+                        # على الماك/لينكس «مجلد اللعبة» عند الإضافة داخل التطبيق (‎.app/Contents/Resources‎)
+                        # فلا تجد المسار النسبي — نعطيها المسار الكامل
+                        tmp_font = dst
+                    tmp_bundle = True
                     log("خط TextMeshPro: " + os.path.basename(pick))
             except Exception as e:  # noqa
                 log("تعذر تجهيز خط TextMeshPro: %s" % e)
@@ -6195,8 +6201,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
         # الخط العربي كخط أساسي لنصوص TextMeshPro: «الخط الاحتياطي» لا يعمل في بعض الألعاب (مثل Digimon Survive)
         # فتظهر مربعات. ولا نضعه في الاثنين معاً: حزمة الخط لا تُحمَّل مرتين.
         "Behaviour": {"OverrideFont": ugui_font,
-                      "OverrideFontTextMeshPro": tmp_font if tmp_font.startswith("ArabizerFonts/") else "",
-                      "FallbackFontTextMeshPro": "" if tmp_font.startswith("ArabizerFonts/") else tmp_font,
+                      "OverrideFontTextMeshPro": tmp_font if tmp_bundle else "",
+                      "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
                       "MaxCharactersPerTranslation": "1000"},
     })
     _record_installed(root, [os.path.relpath(cfg, root)])
