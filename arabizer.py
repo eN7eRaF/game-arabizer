@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.7"
+VERSION = "5.48.8"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6128,6 +6128,50 @@ def _mac_unharden(app, log=print):
         return False
 
 
+def unity_tmp_font_cycle(root, log=print):
+    """يجرّب نسخة أخرى من خط TextMeshPro العربي (لكل نسخة نطاق إصدارات Unity، ولا يُعرف مسبقاً أيها يعمل
+    مع لعبة بعينها)، بالتناوب بين «أساسي» و«احتياطي». يعيد وصفاً لما فُعّل الآن."""
+    import shutil
+    ex = os.path.join(CACHE_DIR, "tmp_fonts")
+    fonts = sorted(n for n in (os.listdir(ex) if os.path.isdir(ex) else []) if "sdf" in n.lower())
+    if not fonts:
+        raise RuntimeError("لا توجد خطوط TextMeshPro محفوظة — عرّب اللعبة مرة أولاً.")
+    u = unity_info(root)
+    cfgp = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    cur = ""
+    try:
+        for line in open(cfgp, encoding="utf-8", errors="replace"):
+            m = re.match(r"\s*(OverrideFontTextMeshPro|FallbackFontTextMeshPro)\s*=\s*(.+?)\s*$", line)
+            if m and m.group(2):
+                cur = "%s|%s" % (m.group(1), os.path.basename(m.group(2)))
+    except OSError:
+        pass
+    combos = ["OverrideFontTextMeshPro|" + f for f in fonts] + ["FallbackFontTextMeshPro|" + f for f in fonts]
+    # نبدأ بالأقرب لإصدار اللعبة
+    y = u.get("year") or 2019
+    def near(c):
+        ys = [int(v) for v in re.findall(r"(20[12]\d|6000)", c)] or [2017]
+        return (0 if c.startswith("Override") else 1, abs((2024 if ys[0] == 6000 else ys[0]) - y))
+    combos.sort(key=near)
+    nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
+    key, name = nxt.split("|")
+    dst = os.path.join(root, "ArabizerFonts", name)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if not os.path.isfile(dst):
+        shutil.copy2(os.path.join(ex, name), dst)
+    val = dst if u.get("platform") != "win" else "ArabizerFonts/" + name
+    other = "FallbackFontTextMeshPro" if key == "OverrideFontTextMeshPro" else "OverrideFontTextMeshPro"
+    _set_ini(cfgp, {"Behaviour": {key: val, other: ""}})
+    try:
+        lib_set(root, tmp_font=nxt)  # يبقى اختيار المستخدم بعد إعادة التعريب
+    except Exception:  # noqa
+        pass
+    desc = "%s — %s (%d/%d)" % (name, "خط أساسي" if key.startswith("Override") else "خط احتياطي",
+                                 combos.index(nxt) + 1, len(combos))
+    log("خط TextMeshPro: " + desc)
+    return desc
+
+
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     """يثبّت BepInEx + XUnity.AutoTranslator ويضبطهما للعربية والخط العربي والترجمة المباشرة."""
     u = unity_info(root)
@@ -6205,6 +6249,19 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                       "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
                       "MaxCharactersPerTranslation": "1000"},
     })
+    choice = (lib_get(root) or {}).get("tmp_font")  # خط اختاره المستخدم من «جرّب خطاً آخر»
+    if choice and "|" in choice:
+        key, name = choice.split("|", 1)
+        src = os.path.join(CACHE_DIR, "tmp_fonts", name)
+        if os.path.isfile(src):
+            import shutil
+            dst = os.path.join(root, "ArabizerFonts", name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if not os.path.isfile(dst):
+                shutil.copy2(src, dst)
+            other = "FallbackFontTextMeshPro" if key == "OverrideFontTextMeshPro" else "OverrideFontTextMeshPro"
+            _set_ini(cfg, {"Behaviour": {key: dst if u["platform"] != "win" else "ArabizerFonts/" + name, other: ""}})
+            log("خط TextMeshPro (اختيارك): " + name)
     _record_installed(root, [os.path.relpath(cfg, root)])
     return u
 
@@ -17904,6 +17961,7 @@ def qt_gui():
                                                                     main.new_versions_bg()))
             tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
             if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
+                tl.addAction("🔤  مربعات بدل الحروف؟ جرّب خطاً آخر", lambda *_: main.tmp_font_cycle_ui(p))
                 ucfg = os.path.join(p, "BepInEx", "config", "AutoTranslatorConfig.ini")
                 try:
                     dbg_on = "EnableSilentMode=False" in open(ucfg, encoding="utf-8", errors="replace").read()
@@ -17917,6 +17975,17 @@ def qt_gui():
             m.addSeparator()
             m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
             return m
+
+        def tmp_font_cycle_ui(self, p):
+            try:
+                d = unity_tmp_font_cycle(p)
+            except Exception as ex:  # noqa
+                QtWidgets.QMessageBox.warning(self, "خط TextMeshPro", friendly_error(ex))
+                return
+            QtWidgets.QMessageBox.information(
+                self, "خط TextMeshPro",
+                "فعّلت الآن:\n%s\n\nاقفل اللعبة إن كانت مفتوحة وشغّلها من جديد.\n"
+                "إن بقيت المربعات (أو اختفى النص)، اضغط الخيار نفسه مرة أخرى لتجربة التالي." % d)
 
         def quit_app(self):
             msg = "إغلاق معرّب الألعاب؟"
