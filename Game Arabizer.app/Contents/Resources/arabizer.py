@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.4"
+VERSION = "5.48.5"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6101,6 +6101,33 @@ def _pick_tmp_bundle(folder, year):
     return best[1] if best else None
 
 
+def _mac_unharden(app, log=print):
+    """ألعاب الماك الموثّقة (Notarized) تمنع تحميل الإضافات (BepInEx عبر DYLD_INSERT_LIBRARIES).
+    نعيد توقيعها توقيعاً محلياً بلا «Hardened Runtime» — الطريقة المعتادة لتعديل ألعاب Unity على الماك.
+    (Steam «تحقق من الملفات» يعيدها كما كانت)."""
+    import subprocess
+    if sys.platform != "darwin" or not os.path.isdir(app):
+        return False
+    try:
+        out = subprocess.run(["codesign", "-dv", app], capture_output=True, text=True, timeout=30)
+        info = (out.stderr or "") + (out.stdout or "")
+    except Exception:  # noqa
+        return False
+    if "runtime" not in info.lower():
+        return False
+    log("اللعبة موثّقة بحماية تمنع الإضافات — أعيد توقيعها محلياً لتعمل إضافة الترجمة…")
+    try:
+        r = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            log("تعذر إعادة التوقيع: %s" % (r.stderr or "").strip()[:300])
+            return False
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", app], capture_output=True, timeout=60)
+        return True
+    except Exception as ex:  # noqa
+        log("تعذر إعادة التوقيع: %s" % ex)
+        return False
+
+
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     """يثبّت BepInEx + XUnity.AutoTranslator ويضبطهما للعربية والخط العربي والترجمة المباشرة."""
     u = unity_info(root)
@@ -6108,6 +6135,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
         raise RuntimeError("لم أتعرف على ملفات تشغيل لعبة Unity في هذا المجلد.")
     log("Unity %s — %s %s — %s%s" % (u["version"] or "?", u["platform"], u["arch"],
                                    "IL2CPP" if u["il2cpp"] else "Mono", " — TextMeshPro" if u["tmp"] else ""))
+    if xunity_installed(root) and u["platform"] == "mac":
+        _mac_unharden(os.path.join(root, u["exe"]), log)
     if not xunity_installed(root):
         if u["il2cpp"]:
             if u["platform"] != "win":
@@ -6123,6 +6152,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
             _extract_zip(bep, root, root)
         log("تثبيت XUnity.AutoTranslator ...")
         _extract_zip(xu, root, root)
+        if u["platform"] == "mac":
+            _mac_unharden(os.path.join(root, u["exe"]), log)
         if u["platform"] in ("mac", "linux"):
             sh = os.path.join(root, "run_bepinex.sh")
             if os.path.exists(sh):
@@ -10229,6 +10260,20 @@ def find_launch(entry):
         if custom.endswith(".sh"):
             return {"kind": "sh", "target": custom}
         return {"kind": "exe" if os.name == "nt" else "bin", "target": custom}
+    # Unity مع إضافة الترجمة (BepInEx) على ماك/لينكس: لا تعمل الإضافة إلا عبر run_bepinex.sh — لا عبر Steam ولا بفتح التطبيق
+    bep_sh = os.path.join(root, "run_bepinex.sh")
+    if os.name != "nt" and os.path.isfile(bep_sh) and os.path.isdir(os.path.join(root, "BepInEx", "core")) \
+            and entry.get("launch") != "steam_only":
+        appid0 = entry.get("appid") or steam_info(root)[0]
+        if appid0:  # حتى لا تعيد اللعبة تشغيل نفسها عبر Steam (فتضيع الإضافة)
+            try:
+                sa = os.path.join(root, "steam_appid.txt")
+                if not os.path.isfile(sa):
+                    with open(sa, "w") as f:
+                        f.write(str(appid0))
+            except OSError:
+                pass
+        return {"kind": "sh", "target": bep_sh}
     gid = gamehub_appid(root, entry) if sys.platform == "darwin" else None
     if gid:  # لعبة مثبتة من GameHub
         if gamehub_prefers(entry, root):
