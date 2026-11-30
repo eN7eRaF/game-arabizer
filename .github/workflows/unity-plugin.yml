@@ -1,0 +1,60 @@
+# يبني إضافة BepInEx «ArabizerTMPFont» (خط TextMeshPro عربي وقت التشغيل) ويحفظها في المستودع
+# في unity-plugin/build/ArabizerTMPFont.dll — ومن هناك ينزّلها معرّب الألعاب ويركّبها مع XUnity.
+name: Build Unity TMP Arabic font plugin
+
+on:
+  push:
+    paths:
+      - "unity-plugin/ArabizerTMPFont/**"
+      - ".github/workflows/unity-plugin.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unity-plugin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build
+        run: dotnet build unity-plugin/ArabizerTMPFont/ArabizerTMPFont.csproj -c Release -o out --nologo
+
+      - name: Check output
+        run: |
+          ls -la out
+          test -s out/ArabizerTMPFont.dll
+          # يجب ألا تُرفق مكتبات BepInEx/Unity مع الإضافة
+          test "$(ls out/*.dll | wc -l)" = "1"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArabizerTMPFont
+          path: out/ArabizerTMPFont.dll
+
+      - name: Commit built DLL
+        run: |
+          mkdir -p unity-plugin/build
+          cp out/ArabizerTMPFont.dll unity-plugin/build/ArabizerTMPFont.dll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add unity-plugin/build/ArabizerTMPFont.dll
+          if git diff --cached --quiet; then
+            echo "DLL unchanged"
+            exit 0
+          fi
+          git commit -m "build: ArabizerTMPFont.dll (${GITHUB_SHA::7})"
+          for i in 1 2 3; do
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep 5
+          done
+          exit 1

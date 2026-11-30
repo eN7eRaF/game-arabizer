@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    إضافة BepInEx 5 (Mono) لمعرّب الألعاب: تبني خط TextMeshPro عربياً وقت تشغيل اللعبة من خط النظام
+    وتضيفه خطاً احتياطياً لكل خطوط اللعبة. كل الوصول إلى TextMeshPro بالانعكاس (Reflection) فلا تعتمد
+    على نسخة بعينها: تعمل مع TMP 1.4 فما فوق (Unity 2018.3+).
+    تُبنى تلقائياً عبر GitHub Actions (.github/workflows/unity-plugin.yml) وتُحفظ في unity-plugin/build/.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net35</TargetFramework>
+    <AssemblyName>ArabizerTMPFont</AssemblyName>
+    <RootNamespace>Arabizer.TMPFont</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RestoreAdditionalProjectSources>
+      https://api.nuget.org/v3/index.json;
+      https://nuget.bepinex.dev/v3/index.json
+    </RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BepInEx.Core" Version="5.4.*" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="2018.4.*" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
