@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.2"
+VERSION = "5.48.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -4457,8 +4457,13 @@ class LambHandler(Handler):
                     edits.append((a, b, ", ".join('"' + _js_escape(p, '"') + '"' for p in parts) + ", "))
                 else:
                     edits.append((a, b, q + _js_escape(tr[k], q) + q))
-        for a, b, t in reversed(edits):
+        # من آخر الملف لأوله حتى لا يُزيح أي تعديل مواضع ما قبله، ونتخطى أي تداخل
+        last = len(txt) + 1
+        for a, b, t in sorted(edits, key=lambda e: e[0], reverse=True):
+            if b > last:
+                continue
             txt = txt[:a] + t + txt[b:]
+            last = a
         if html and "arabizer-rtl" not in txt:
             txt = re.sub(r"(?i)</head>", lambda m: _LAMB_RTL_CSS + m.group(0), txt, count=1)
         if html and "arabizer-exit" not in txt:
