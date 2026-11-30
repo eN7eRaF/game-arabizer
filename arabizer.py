@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.8"
+VERSION = "5.49.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6128,24 +6128,133 @@ def _mac_unharden(app, log=print):
         return False
 
 
-def unity_tmp_font_cycle(root, log=print):
-    """يجرّب نسخة أخرى من خط TextMeshPro العربي (لكل نسخة نطاق إصدارات Unity، ولا يُعرف مسبقاً أيها يعمل
-    مع لعبة بعينها)، بالتناوب بين «أساسي» و«احتياطي». يعيد وصفاً لما فُعّل الآن."""
+TMP_PLUGIN_URL = "https://raw.githubusercontent.com/eN7eRaF/game-arabizer/main/unity-plugin/build/ArabizerTMPFont.dll"
+TMP_PLUGIN_NAME = "ArabizerTMPFont"
+TMP_RUNTIME = "runtime|" + TMP_PLUGIN_NAME  # خيار «جرّب خطاً آخر» الخاص بالإضافة
+
+
+def _tmp_runtime_ok(u):
+    """إضافة الخط وقت التشغيل تحتاج TextMeshPro 1.4+ (Unity 2018.3+) ولعبة Mono (BepInEx 5)."""
+    if not u.get("tmp") or u.get("il2cpp"):
+        return False
+    m = re.match(r"(\d+)\.(\d+)", u.get("version") or "")
+    if not m:
+        return (u.get("year") or 0) >= 2019
+    major, minor = int(m.group(1)), int(m.group(2))
+    return major >= 2019 or (major == 2018 and minor >= 3)
+
+
+def _tmp_plugin_paths(root):
+    d = os.path.join(root, "BepInEx", "plugins", TMP_PLUGIN_NAME)
+    return d, os.path.join(d, TMP_PLUGIN_NAME + ".dll"), os.path.join(root, "BepInEx", "config", "com.arabizer.tmpfont.cfg")
+
+
+def _tmp_plugin_enabled(root):
+    _, dll, cfg = _tmp_plugin_paths(root)
+    if not os.path.isfile(dll):
+        return False
+    try:
+        return not re.search(r"(?mi)^\s*Enabled\s*=\s*false\s*$", open(cfg, encoding="utf-8-sig").read())
+    except OSError:
+        return True
+
+
+def install_tmp_plugin(root, enabled=True, log=print):
+    """يركّب إضافة ArabizerTMPFont (تبني خط TextMeshPro عربياً داخل اللعبة من خط النظام وتضيفه احتياطياً
+    لكل خطوط اللعبة)، مع خط Noto Sans Arabic بجانبها احتياطاً إن لم يوجد خط عربي في النظام."""
     import shutil
+    d, dll, cfg = _tmp_plugin_paths(root)
+    cache = os.path.join(CACHE_DIR, "downloads", TMP_PLUGIN_NAME + ".dll")
+    try:  # نحدّثها في كل تعريب (ملف صغير)، ونرجع للنسخة المحفوظة إن تعذّر الاتصال
+        data = _http_raw(TMP_PLUGIN_URL + "?t=%d" % int(time.time()), timeout=20)
+        if data[:2] != b"MZ" or len(data) < 4096:
+            raise RuntimeError("ملف غير صالح")
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(cache + ".tmp", cache)
+    except Exception as ex:  # noqa
+        if not os.path.isfile(cache):
+            log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
+            return False
+    os.makedirs(d, exist_ok=True)
+    shutil.copyfile(cache, dll)
+    try:
+        font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+        if not os.path.isfile(os.path.join(d, ARABIC_FONT_NAME)):
+            shutil.copyfile(font, os.path.join(d, ARABIC_FONT_NAME))
+    except Exception:  # noqa
+        pass  # الإضافة تبحث عن خطوط النظام أولاً
+    _set_ini(cfg, {"General": {"Enabled": "true" if enabled else "false"}})
+    _record_installed(root, [os.path.relpath(d, root), os.path.relpath(cfg, root),
+                             os.path.join("BepInEx", "ArabizerTMPFont.status.txt")])
+    return True
+
+
+def _tmp_bundle_fonts(log=print, progress=None):
+    """حزم خطوط TextMeshPro الجاهزة (تُحمَّل عند الحاجة فقط)."""
     ex = os.path.join(CACHE_DIR, "tmp_fonts")
-    fonts = sorted(n for n in (os.listdir(ex) if os.path.isdir(ex) else []) if "sdf" in n.lower())
-    if not fonts:
-        raise RuntimeError("لا توجد خطوط TextMeshPro محفوظة — عرّب اللعبة مرة أولاً.")
+    if not os.path.isdir(ex) or not os.listdir(ex):
+        arc = _cached(TMP_FONTS_URL, "TMP_Font_AssetBundles.7z", log, progress)
+        log("فك حزم خطوط TextMeshPro ...")
+        _extract_7z(arc, ex, log)
+    return ex
+
+
+def _apply_tmp_choice(root, u, choice, log=print):
+    """يطبّق خيار خط TextMeshPro: TMP_RUNTIME (الإضافة) أو «Override|ملف» / «Fallback|ملف» (حزمة جاهزة)."""
+    import shutil
+    cfgp = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    sys_font = "Arial" if u.get("platform") == "win" else ("Arial Unicode MS" if u.get("platform") == "mac" else "Noto Sans Arabic")
+    if choice == TMP_RUNTIME:
+        if not install_tmp_plugin(root, True, log):
+            return False
+        # لا نحمّل حزم XUnity معها (قد تتعارض أو تظهر مربعات)؛ Unity 2023+ يقبل اسم خط النظام أيضاً
+        _set_ini(cfgp, {"Behaviour": {"OverrideFontTextMeshPro": "",
+                                      "FallbackFontTextMeshPro": sys_font if (u.get("year") or 0) >= 2023 else ""}})
+        return True
+    key, name = choice.split("|", 1)
+    src = os.path.join(_tmp_bundle_fonts(log), name)
+    if not os.path.isfile(src):
+        return False
+    dst = os.path.join(root, "ArabizerFonts", name)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if not os.path.isfile(dst):
+        shutil.copy2(src, dst)
+    _record_installed(root, ["ArabizerFonts"])
+    other = "FallbackFontTextMeshPro" if key == "OverrideFontTextMeshPro" else "OverrideFontTextMeshPro"
+    # على الماك/لينكس «مجلد اللعبة» عند الإضافة داخل التطبيق (‎.app/Contents/Resources‎) فنعطيها المسار الكامل
+    _set_ini(cfgp, {"Behaviour": {key: dst if u.get("platform") != "win" else "ArabizerFonts/" + name, other: ""}})
+    if os.path.isfile(_tmp_plugin_paths(root)[1]):
+        _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
+    return True
+
+
+def unity_tmp_font_cycle(root, log=print):
+    """يجرّب خيار خط TextMeshPro التالي: أولاً إضافة «الخط وقت التشغيل» (تعمل مع أي نسخة TMP 1.4+)،
+    ثم نسخ الخطوط الجاهزة (لكل نسخة نطاق إصدارات Unity) بالتناوب بين «أساسي» و«احتياطي».
+    يعيد وصفاً لما فُعّل الآن."""
     u = unity_info(root)
+    runtime = _tmp_runtime_ok(u)
+    fonts = []
+    try:
+        ex = _tmp_bundle_fonts(log)
+        fonts = sorted(n for n in os.listdir(ex) if "sdf" in n.lower())
+    except Exception as e:  # noqa
+        if not runtime:
+            raise RuntimeError("تعذّر تجهيز خطوط TextMeshPro: %s" % e)
     cfgp = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
     cur = ""
-    try:
-        for line in open(cfgp, encoding="utf-8", errors="replace"):
-            m = re.match(r"\s*(OverrideFontTextMeshPro|FallbackFontTextMeshPro)\s*=\s*(.+?)\s*$", line)
-            if m and m.group(2):
-                cur = "%s|%s" % (m.group(1), os.path.basename(m.group(2)))
-    except OSError:
-        pass
+    if runtime and _tmp_plugin_enabled(root):
+        cur = TMP_RUNTIME
+    else:
+        try:
+            for line in open(cfgp, encoding="utf-8", errors="replace"):
+                m = re.match(r"\s*(OverrideFontTextMeshPro|FallbackFontTextMeshPro)\s*=\s*(.+?)\s*$", line)
+                if m and m.group(2):
+                    cur = "%s|%s" % (m.group(1), os.path.basename(m.group(2)))
+        except OSError:
+            pass
     combos = ["OverrideFontTextMeshPro|" + f for f in fonts] + ["FallbackFontTextMeshPro|" + f for f in fonts]
     # نبدأ بالأقرب لإصدار اللعبة
     y = u.get("year") or 2019
@@ -6153,21 +6262,22 @@ def unity_tmp_font_cycle(root, log=print):
         ys = [int(v) for v in re.findall(r"(20[12]\d|6000)", c)] or [2017]
         return (0 if c.startswith("Override") else 1, abs((2024 if ys[0] == 6000 else ys[0]) - y))
     combos.sort(key=near)
+    if runtime:
+        combos.insert(0, TMP_RUNTIME)
+    if not combos:
+        raise RuntimeError("لا توجد خطوط TextMeshPro محفوظة — عرّب اللعبة مرة أولاً.")
     nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
-    key, name = nxt.split("|")
-    dst = os.path.join(root, "ArabizerFonts", name)
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    if not os.path.isfile(dst):
-        shutil.copy2(os.path.join(ex, name), dst)
-    val = dst if u.get("platform") != "win" else "ArabizerFonts/" + name
-    other = "FallbackFontTextMeshPro" if key == "OverrideFontTextMeshPro" else "OverrideFontTextMeshPro"
-    _set_ini(cfgp, {"Behaviour": {key: val, other: ""}})
+    if not _apply_tmp_choice(root, u, nxt, log):
+        raise RuntimeError("تعذّر تطبيق خط TextMeshPro (تحقق من الاتصال بالإنترنت).")
     try:
         lib_set(root, tmp_font=nxt)  # يبقى اختيار المستخدم بعد إعادة التعريب
     except Exception:  # noqa
         pass
-    desc = "%s — %s (%d/%d)" % (name, "خط أساسي" if key.startswith("Override") else "خط احتياطي",
-                                 combos.index(nxt) + 1, len(combos))
+    if nxt == TMP_RUNTIME:
+        desc = "خط عربي يُبنى داخل اللعبة من خط النظام (إضافة ArabizerTMPFont) (%d/%d)" % (1, len(combos))
+    else:
+        desc = "%s — %s (%d/%d)" % (nxt.split("|", 1)[1], "خط أساسي" if nxt.startswith("Override") else "خط احتياطي",
+                                     combos.index(nxt) + 1, len(combos))
     log("خط TextMeshPro: " + desc)
     return desc
 
@@ -6207,18 +6317,26 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                 os.chmod(sh, 0o755)
     # ---- الخطوط ----
     ugui_font = "Arial" if u["platform"] == "win" else ("Arial Unicode MS" if u["platform"] == "mac" else "Noto Sans Arabic")
+    choice = (lib_get(root) or {}).get("tmp_font")  # خيار اختاره المستخدم من «جرّب خطاً آخر»
+    runtime = u["tmp"] and _tmp_runtime_ok(u) and (not choice or choice == TMP_RUNTIME)
     tmp_font = ""
     tmp_bundle = False
-    if u["tmp"]:
+    if runtime:
+        # الحل الأساسي: إضافة تبني خط TMP عربياً داخل اللعبة بنسخة TMP نفسها (لا مربعات بسبب اختلاف النسخ)
+        if install_tmp_plugin(root, True, log):
+            log("خط TextMeshPro: يُبنى داخل اللعبة من خط النظام (إضافة ArabizerTMPFont)")
+            if u["year"] >= 2023:
+                tmp_font = ugui_font
+        else:
+            runtime = False
+    elif os.path.isfile(_tmp_plugin_paths(root)[1]):
+        _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
+    if u["tmp"] and not runtime:
         if u["year"] >= 2023:
             tmp_font = ugui_font  # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة
         else:
             try:
-                arc = _cached(TMP_FONTS_URL, "TMP_Font_AssetBundles.7z", log, progress)
-                ex = os.path.join(CACHE_DIR, "tmp_fonts")
-                if not os.path.isdir(ex) or not os.listdir(ex):
-                    log("فك حزم خطوط TextMeshPro ...")
-                    _extract_7z(arc, ex, log)
+                ex = _tmp_bundle_fonts(log, progress)
                 pick = _pick_tmp_bundle(ex, u["year"])
                 if pick:
                     import shutil
@@ -6249,19 +6367,12 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                       "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
                       "MaxCharactersPerTranslation": "1000"},
     })
-    choice = (lib_get(root) or {}).get("tmp_font")  # خط اختاره المستخدم من «جرّب خطاً آخر»
-    if choice and "|" in choice:
-        key, name = choice.split("|", 1)
-        src = os.path.join(CACHE_DIR, "tmp_fonts", name)
-        if os.path.isfile(src):
-            import shutil
-            dst = os.path.join(root, "ArabizerFonts", name)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if not os.path.isfile(dst):
-                shutil.copy2(src, dst)
-            other = "FallbackFontTextMeshPro" if key == "OverrideFontTextMeshPro" else "OverrideFontTextMeshPro"
-            _set_ini(cfg, {"Behaviour": {key: dst if u["platform"] != "win" else "ArabizerFonts/" + name, other: ""}})
-            log("خط TextMeshPro (اختيارك): " + name)
+    if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"]:
+        try:
+            if _apply_tmp_choice(root, u, choice, log):
+                log("خط TextMeshPro (اختيارك): " + choice.split("|", 1)[1])
+        except Exception as e:  # noqa
+            log("تعذر تطبيق خط TextMeshPro المختار: %s" % e)
     _record_installed(root, [os.path.relpath(cfg, root)])
     return u
 
@@ -12441,6 +12552,7 @@ def make_report(entry=None):
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
             for rel in ("BepInEx/LogOutput.log", "BepInEx/config/AutoTranslatorConfig.ini",
+                        "BepInEx/ArabizerTMPFont.status.txt", "BepInEx/config/com.arabizer.tmpfont.cfg",
                         "BepInEx/Translation/ar/Text/_AutoGeneratedTranslations.txt", "doorstop_config.ini"):
                 d = tail(os.path.join(root, *rel.split("/")), 60000)  # Unity: سجل الإضافة وإعداداتها وعينة الترجمات
                 if d is not None:
