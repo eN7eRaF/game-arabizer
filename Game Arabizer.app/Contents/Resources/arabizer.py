@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.48.3"
+VERSION = "5.48.4"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -4259,7 +4259,9 @@ def detect_game(folder):
         return res("twine", tw)
     # --- Unity ---
     is_unity = (os.path.isfile(j("UnityPlayer.dll")) or any(n.endswith("_Data") and os.path.isdir(j(n)) for n in names)
-                or os.path.isdir(j("Contents", "Resources", "Data")) or os.path.isdir(j("BepInEx")))
+                or os.path.isdir(j("Contents", "Resources", "Data")) or os.path.isdir(j("BepInEx"))
+                or any(n.endswith(".app") and os.path.isfile(j(n, "Contents", "Frameworks", "UnityPlayer.dylib"))
+                       for n in names))
     if is_unity:
         tdir = j("BepInEx", "Translation")
         files = _walk_files(tdir, {".txt"}) if os.path.isdir(tdir) else []
