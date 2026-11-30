@@ -29,8 +29,8 @@ namespace Arabizer.TMPFont
         public const string Version = "1.0.0";
 
         // حروف يجب أن يحتويها الخط: أشكال العرض العربية (Presentation Forms-B) لأن معرّب الألعاب يربط الحروف
-        // قبل إرسالها للعبة (ﺑ ﻤ ﻻ)، وحرف عربي أساسي (ب).
-        const string RequiredChars = "\uFE91\uFEE4\uFEFB\u0628";
+        // قبل إرسالها للعبة (ﺍ ﺑ ﺤ ﺳ ﻟ ﻤ ﻫ ﻴ ﻻ)، وحرف عربي أساسي (ب). خط يغطي بعضها فقط (مثل Tahoma في Wine) يُرفض.
+        const string RequiredChars = "\uFE8D\uFE91\uFEA4\uFEB3\uFEDF\uFEE4\uFEEB\uFEF4\uFEFB\u0628";
 
         ConfigEntry<bool> _enabled;
         ConfigEntry<string> _fontPath;
