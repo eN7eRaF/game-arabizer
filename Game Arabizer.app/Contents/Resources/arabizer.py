@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.51.1"
+VERSION = "5.52.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -15697,6 +15697,24 @@ def qss(theme):
     QToolButton#nav { border: none; border-radius: 14px; background: transparent; padding: 0; }
     QToolButton#nav:hover { background: %(panel2)s; }
     QToolButton#nav:checked { background: %(panel3)s; }
+    QFrame#rail { border-radius: 22px; }
+    QToolButton#nav { border-radius: 12px; }
+    QFrame#navInd { background: %(accent)s; border-radius: 2px; }
+    QFrame#progCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %(panel)s, stop:1 %(panel2)s);
+                      border: 1px solid %(border2)s; border-radius: 16px; }
+    QLabel#progTitle { font-size: 15px; font-weight: bold; background: transparent; }
+    QLabel#progSub { font-size: 12px; color: %(muted)s; background: transparent; }
+    QLabel#progPct { font-size: 22px; font-weight: bold; color: %(accent)s; background: transparent; padding: 0 6px; }
+    QToolButton#progBtn, QToolButton#progBtnDanger { background: %(panel2)s; border: 1px solid %(border)s;
+                                                     border-radius: 16px; }
+    QToolButton#progBtn:hover { background: %(panel3)s; border-color: %(border2)s; }
+    QToolButton#progBtnDanger:hover { background: %(badbg)s; border-color: %(bad)s; }
+    QFrame#progCard QLabel#stage { padding: 3px 10px; border-radius: 10px; font-size: 11px; }
+    QFrame#stageLine { background: %(border2)s; border-radius: 1px; }
+    QPushButton#progLink { background: transparent; border: none; color: %(muted)s; font-size: 11px; padding: 0; }
+    QPushButton#progLink:hover { color: %(accent)s; }
+    QStatusBar { font-size: 11px; }
+    QStatusBar QLabel { padding: 0 4px; }
     QLabel#logo { border-radius: 13px; font-size: 19px; }
     QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 13px;
                           font-size: 19px; font-weight: bold; }
@@ -16096,6 +16114,9 @@ def qt_gui():
         "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/>',
         "bolt": '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
         "chart": '<path d="M5 20V11M10 20V5M15 20v-7M20 20v-4"/>',
+        "close": '<path d="M6 6l12 12M18 6L6 18"/>',
+        "list": '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+        "square": '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
         "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     }
 
@@ -16116,6 +16137,363 @@ def qt_gui():
         if tone:
             lb.setProperty("tone", tone)
         return lb
+
+    def _qc(k, d):
+        try:
+            return QtGui.QColor(colors.get(k, d))
+        except Exception:  # noqa
+            return QtGui.QColor(d)
+
+    class FancyProgress(QtWidgets.QProgressBar):
+        """شريط تقدم مرسوم: مسار دائري، تعبئة متدرجة تتحرك بنعومة، ولمعة تمر عليها أثناء العمل،
+        وشريحة منزلقة حين لا يُعرف العدد بعد."""
+        changed = Signal()
+
+        def __init__(self, h=8):
+            super().__init__()
+            self.setTextVisible(False)
+            self.setFixedHeight(h)
+            self._shown = 0.0   # النسبة المعروضة (تلحق بالحقيقية بنعومة)
+            self._phase = 0.0
+            self._tm = QtCore.QTimer(self)
+            self._tm.setInterval(16)
+            self._tm.timeout.connect(self._tick)
+
+        def ratio(self):
+            mx, mn = self.maximum(), self.minimum()
+            if mx <= mn:
+                return None
+            return max(0.0, min(1.0, (self.value() - mn) / float(mx - mn)))
+
+        def setRange(self, a, b):
+            super().setRange(a, b)
+            self._kick()
+
+        def setValue(self, v):
+            super().setValue(v)
+            self._kick()
+
+        def _kick(self):
+            self.changed.emit()
+            if not self._tm.isActive():
+                self._tm.start()
+            self.update()
+
+        def showEvent(self, e):
+            super().showEvent(e)
+            self._kick()
+
+        def hideEvent(self, e):
+            super().hideEvent(e)
+            self._tm.stop()
+
+        def _tick(self):
+            r = self.ratio()
+            self._phase = (self._phase + 0.012) % 1.0
+            if r is not None:
+                d = r - self._shown
+                self._shown = r if abs(d) < 0.002 else self._shown + d * 0.14
+                if r >= 1.0 and abs(d) < 0.002:  # اكتمل: لا حاجة للحركة
+                    self._tm.stop()
+                elif r <= 0.0 and abs(d) < 0.002 and self.value() <= self.minimum() and self.maximum() > 1:
+                    pass
+            if not self.isVisible():
+                self._tm.stop()
+            self.update()
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            rc = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            rad = rc.height() / 2
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(_qc("panel2", "#262628"))
+            p.drawRoundedRect(rc, rad, rad)
+            a1, a2 = _qc("accent", "#7FE3C9"), _qc("accent2", "#9BEBD6")
+            r = self.ratio()
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(rc, rad, rad)
+            p.setClipPath(path)
+            if r is None:  # غير محدد: شريحة تنزلق ذهاباً وإياباً
+                w = rc.width() * 0.28
+                t = self._phase
+                x = rc.left() + (rc.width() + w) * t - w
+                g = QtGui.QLinearGradient(x, 0, x + w, 0)
+                c0 = QtGui.QColor(a1)
+                c0.setAlpha(0)
+                g.setColorAt(0, c0)
+                g.setColorAt(0.5, a1)
+                g.setColorAt(1, c0)
+                p.setBrush(g)
+                p.drawRoundedRect(QtCore.QRectF(x, rc.top(), w, rc.height()), rad, rad)
+                if not self._tm.isActive() and self.isVisible():
+                    self._tm.start()
+                return
+            w = rc.width() * self._shown
+            if w <= 0.5:
+                return
+            rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            fr = QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height())
+            g = QtGui.QLinearGradient(fr.left(), 0, fr.right(), 0)
+            g.setColorAt(0, a2 if rtl else a1)
+            g.setColorAt(1, a1 if rtl else a2)
+            p.setBrush(g)
+            p.drawRoundedRect(fr, rad, rad)
+            if self._shown < 0.999:  # لمعة تمر على الجزء المعبّأ أثناء العمل
+                sw = max(30.0, fr.width() * 0.35)
+                t = self._phase
+                x = (fr.right() - (fr.width() + sw) * t) if rtl else (fr.left() + (fr.width() + sw) * t - sw)
+                sg = QtGui.QLinearGradient(x, 0, x + sw, 0)
+                cw = QtGui.QColor(255, 255, 255, 0)
+                sg.setColorAt(0, cw)
+                sg.setColorAt(0.5, QtGui.QColor(255, 255, 255, 90))
+                sg.setColorAt(1, cw)
+                p.save()
+                cp = QtGui.QPainterPath()
+                cp.addRoundedRect(fr, rad, rad)
+                p.setClipPath(cp)
+                p.setBrush(sg)
+                p.drawRect(QtCore.QRectF(x, fr.top(), sw, fr.height()))
+                p.restore()
+                if not self._tm.isActive() and self.isVisible():
+                    self._tm.start()
+
+    class SpinRing(QtWidgets.QWidget):
+        """مؤشر دائري: قوس يدور أثناء العمل، وعلامة صح متحركة عند الاكتمال."""
+        def __init__(self, bar, busy_fn, size=40):
+            super().__init__()
+            self.bar, self.busy_fn = bar, busy_fn
+            self.setFixedSize(size, size)
+            self._a = 0.0
+            self._done_t = 0.0
+            self._tm = QtCore.QTimer(self)
+            self._tm.setInterval(16)
+            self._tm.timeout.connect(self._tick)
+            self._tm.start()
+
+        def _state(self):
+            try:
+                busy = bool(self.busy_fn())
+            except Exception:  # noqa
+                busy = False
+            r = self.bar.ratio()
+            if busy:
+                return "busy"
+            return "done" if (r is not None and r >= 1.0) else "idle"
+
+        def _tick(self):
+            if not self.isVisible():
+                return
+            st = self._state()
+            if st == "busy":
+                self._a = (self._a + 6.0) % 360
+                self._done_t = 0.0
+            elif st == "done" and self._done_t < 1.0:
+                self._done_t = min(1.0, self._done_t + 0.06)
+            else:
+                return
+            self.update()
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            st = self._state()
+            rc = QtCore.QRectF(self.rect()).adjusted(4, 4, -4, -4)
+            acc = _qc("accent", "#7FE3C9")
+            track = _qc("panel2", "#262628")
+            pen = QtGui.QPen(track, 3.2)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if st == "done":
+                t = self._done_t
+                ease = 1 - (1 - t) ** 3
+                p.setPen(Qt.PenStyle.NoPen)
+                bg = QtGui.QColor(acc)
+                p.setBrush(bg)
+                c = rc.center()
+                rr = rc.width() / 2 * (0.6 + 0.4 * ease)
+                p.drawEllipse(c, rr, rr)
+                ck = QtGui.QPainterPath()
+                s_ = rc.width() / 24.0
+                pts = [QtCore.QPointF(rc.left() + 7 * s_, rc.top() + 12.5 * s_),
+                       QtCore.QPointF(rc.left() + 10.5 * s_, rc.top() + 16 * s_),
+                       QtCore.QPointF(rc.left() + 17 * s_, rc.top() + 8.5 * s_)]
+                ck.moveTo(pts[0])
+                ck.lineTo(pts[1])
+                ck.lineTo(pts[2])
+                cpen = QtGui.QPen(_qc("on_accent", "#121214"), 2.6)
+                cpen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                cpen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                p.setPen(cpen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                L = ck.length()
+                if L > 0 and ease < 1:
+                    cpen.setDashPattern([L * ease / 2.6, 1000])
+                    p.setPen(cpen)
+                p.drawPath(ck)
+                return
+            p.drawEllipse(rc)
+            if st == "busy":
+                g = QtGui.QConicalGradient(rc.center(), -self._a)
+                c0 = QtGui.QColor(acc)
+                c0.setAlpha(0)
+                g.setColorAt(0.0, acc)
+                g.setColorAt(0.75, c0)
+                g.setColorAt(1.0, c0)
+                pen = QtGui.QPen(QtGui.QBrush(g), 3.2)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawArc(rc, int(-self._a * 16), int(-270 * 16))
+
+    class NavFx(QtCore.QObject):
+        """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر،
+        ومؤشر جانبي ينزلق إلى الزر المختار."""
+        def __init__(self, rail, base=20, hover=24):
+            super().__init__(rail)
+            self.rail, self.base, self.hover = rail, base, hover
+            self.anims = {}
+            self.ind = QtWidgets.QFrame(rail)
+            self.ind.setObjectName("navInd")
+            self.ind.setFixedSize(4, 0)
+            self.ind.hide()
+            self.ind_anim = None
+            self.cur = None
+            rail.installEventFilter(self)
+
+        def add(self, b, checkable=False):
+            b.installEventFilter(self)
+            b.setIconSize(QtCore.QSize(self.base, self.base))
+            if checkable:
+                b.toggled.connect(lambda on, b=b: on and self.point(b))
+
+        def _size(self, b, to, ms=220, curve=QtCore.QEasingCurve.Type.OutBack):
+            old = self.anims.get(b)
+            if old is not None:
+                old.stop()
+            an = QtCore.QVariantAnimation(self)
+            an.setStartValue(float(b.iconSize().width()))
+            an.setEndValue(float(to))
+            an.setDuration(ms)
+            an.setEasingCurve(curve)
+            an.valueChanged.connect(lambda v, b=b: b.setIconSize(QtCore.QSize(int(round(v)), int(round(v)))))
+            self.anims[b] = an
+            an.start()
+
+        def point(self, b, animate=True):
+            self.cur = b
+            if not b.isVisible() or b.height() <= 0:
+                QtCore.QTimer.singleShot(50, lambda: self.cur is b and self.point(b, False))
+                return
+            h = 22
+            y = b.mapTo(self.rail, QtCore.QPoint(0, 0)).y() + (b.height() - h) // 2
+            x = self.rail.width() - 6
+            target = QtCore.QRect(x, y, 4, h)
+            self.ind.show()
+            self.ind.raise_()
+            if not animate or self.ind.height() == 0:
+                self.ind.setGeometry(target)
+                return
+            if self.ind_anim is not None:
+                self.ind_anim.stop()
+            an = QtCore.QPropertyAnimation(self.ind, b"geometry", self)
+            an.setDuration(320)
+            an.setStartValue(self.ind.geometry())
+            an.setEndValue(target)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.ind_anim = an
+            an.start()
+
+        def eventFilter(self, obj, ev):
+            t = ev.type()
+            if obj is self.rail:
+                if t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show, QtCore.QEvent.Type.LayoutRequest) \
+                        and self.cur is not None:
+                    QtCore.QTimer.singleShot(0, lambda: self.cur is not None and self.point(self.cur, False))
+                return False
+            if t == QtCore.QEvent.Type.Enter:
+                self._size(obj, self.hover)
+            elif t == QtCore.QEvent.Type.Leave:
+                self._size(obj, self.base, 260, QtCore.QEasingCurve.Type.OutCubic)
+            elif t == QtCore.QEvent.Type.MouseButtonPress:
+                self._size(obj, self.base - 3, 90, QtCore.QEasingCurve.Type.OutQuad)
+            elif t == QtCore.QEvent.Type.MouseButtonRelease:
+                self._size(obj, self.hover if obj.underMouse() else self.base, 260)
+            return False
+
+    class IconFx(QtCore.QObject):
+        """حركة عامة لكل أزرار الأيقونات في البرنامج: تكبر الأيقونة بارتداد ناعم عند مرور الماوس،
+        وتنضغط عند النقر ثم ترجع. (أزرار الشريط الجانبي لها NavFx خاص)."""
+        SKIP = {"nav", "logoBtn"}
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.anims = {}
+
+        def _ok(self, w):
+            if not isinstance(w, (QtWidgets.QToolButton, QtWidgets.QPushButton)):
+                return False
+            if w.objectName() in self.SKIP or w.icon().isNull() or not w.isEnabled():
+                return False
+            if isinstance(w, QtWidgets.QPushButton) and w.text().strip():
+                return False  # زر فيه نص: تكبير الأيقونة يحرّك النص
+            if isinstance(w, QtWidgets.QToolButton) and w.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonIconOnly \
+                    and w.text().strip():
+                return False
+            return True
+
+        def _base(self, w):
+            b = w.property("_fxBase")
+            if not b:
+                b = w.iconSize().width()
+                w.setProperty("_fxBase", b)
+            return int(b)
+
+        def _go(self, w, to, ms, curve):
+            key = id(w)
+            old = self.anims.get(key)
+            if old is not None:
+                try:
+                    old.stop()
+                except RuntimeError:
+                    pass
+            an = QtCore.QVariantAnimation(w)
+            an.setStartValue(float(w.iconSize().width()))
+            an.setEndValue(float(to))
+            an.setDuration(ms)
+            an.setEasingCurve(curve)
+
+            def step(v, w=w):
+                try:
+                    n = int(round(v))
+                    w.setIconSize(QtCore.QSize(n, n))
+                except RuntimeError:
+                    pass
+            an.valueChanged.connect(step)
+            an.finished.connect(lambda k=key: self.anims.pop(k, None))
+            self.anims[key] = an
+            an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+
+        def eventFilter(self, obj, ev):
+            t = ev.type()
+            if t not in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.Leave,
+                         QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease):
+                return False
+            try:
+                if not self._ok(obj):
+                    return False
+                b = self._base(obj)
+                up = max(b + 2, int(round(b * 1.18)))
+                if t == QtCore.QEvent.Type.Enter:
+                    self._go(obj, up, 220, QtCore.QEasingCurve.Type.OutBack)
+                elif t == QtCore.QEvent.Type.Leave:
+                    self._go(obj, b, 260, QtCore.QEasingCurve.Type.OutCubic)
+                elif t == QtCore.QEvent.Type.MouseButtonPress:
+                    self._go(obj, max(8, int(round(b * 0.82))), 90, QtCore.QEasingCurve.Type.OutQuad)
+                else:
+                    self._go(obj, up if obj.underMouse() else b, 300, QtCore.QEasingCurve.Type.OutBack)
+            except RuntimeError:
+                pass
+            return False
 
     class HeroArt(QtWidgets.QFrame):
         """خلفية عريضة: صورة اللعبة مقصوصة لتملأ المساحة مع تعتيم سفلي ليُقرأ النص فوقها."""
@@ -17401,26 +17779,27 @@ def qt_gui():
             # ---- الشريط الجانبي: عمود أيقونات عائم بحواف دائرية ----
             side = QtWidgets.QFrame()
             side.setObjectName("sideWrap")
-            side.setFixedWidth(84)
+            side.setFixedWidth(70)
             sw = QtWidgets.QVBoxLayout(side)
-            sw.setContentsMargins(12, 14, 10, 14)
+            sw.setContentsMargins(8, 12, 8, 12)
             rail = QtWidgets.QFrame()
             rail.setObjectName("rail")
             sw.addWidget(rail)
             sv = QtWidgets.QVBoxLayout(rail)
-            sv.setContentsMargins(8, 20, 8, 16)
-            sv.setSpacing(12)
+            sv.setContentsMargins(5, 14, 5, 12)
+            sv.setSpacing(6)
             logo = QtWidgets.QToolButton()  # شعار البرنامج، ويتحول لزر رجوع داخل صفحة اللعبة (مثل GameHub)
             logo.setObjectName("logoBtn")
             logo.setText("ع")
-            logo.setFixedSize(42, 42)
+            logo.setFixedSize(38, 38)
             logo.setIconSize(QtCore.QSize(22, 22))
             logo.setCursor(Qt.CursorShape.PointingHandCursor)
             logo.setToolTip("معرّب الألعاب — المكتبة")
             logo.clicked.connect(lambda *_: self.logo_clicked())
             self.logo_btn = logo
             sv.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
-            sv.addSpacing(26)
+            sv.addSpacing(18)
+            self.nav_fx = NavFx(rail)
             self.pages = QtWidgets.QStackedWidget()
             self.navs = []
             grp = QtWidgets.QButtonGroup(self)
@@ -17434,8 +17813,9 @@ def qt_gui():
                 b.setIconSize(QtCore.QSize(22, 22))
                 b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                 b.setCheckable(True)
-                b.setFixedSize(48, 48)
+                b.setFixedSize(44, 44)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.nav_fx.add(b, True)
                 b.clicked.connect(lambda _=False, i=i: self.pages.currentIndex() != self.nav_page[i]
                                   and self.go(self.nav_page[i]))
                 # التبديل من غير نقرة (لوحة المفاتيح / أدوات الوصول) يغيّر الصفحة أيضاً
@@ -17450,7 +17830,8 @@ def qt_gui():
             self.search_btn.setObjectName("nav")
             self.search_btn.setIcon(make_icon("search", "#C9CDD6", 24))
             self.search_btn.setIconSize(QtCore.QSize(22, 22))
-            self.search_btn.setFixedSize(48, 48)
+            self.search_btn.setFixedSize(44, 44)
+            self.nav_fx.add(self.search_btn)
             self.search_btn.setToolTip("بحث سريع (⌘K)")
             self.search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.search_btn.clicked.connect(lambda *_: self.open_spot())
@@ -17458,7 +17839,8 @@ def qt_gui():
             self.theme_btn.setObjectName("nav")
             self.theme_btn.setIcon(make_icon("theme", "#C9CDD6", 24))
             self.theme_btn.setIconSize(QtCore.QSize(22, 22))
-            self.theme_btn.setFixedSize(48, 48)
+            self.theme_btn.setFixedSize(44, 44)
+            self.nav_fx.add(self.theme_btn)
             self.theme_btn.setToolTip("التبديل بين الوضع الداكن والفاتح")
             self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.theme_btn.clicked.connect(lambda *_: self.toggle_theme())
@@ -17467,7 +17849,7 @@ def qt_gui():
             ver = QtWidgets.QPushButton("v" + VERSION)  # ضغطة على رقم الإصدار: فحص التحديث
             ver.setObjectName("verLbl")
             ver.setFlat(True)
-            ver.setStyleSheet("QPushButton#verLbl{background:transparent;border:none;padding:2px;}"
+            ver.setStyleSheet("QPushButton#verLbl{background:transparent;border:none;padding:2px;font-size:10px;}"
                               "QPushButton#verLbl:hover{text-decoration:underline;}")
             ver.setCursor(Qt.CursorShape.PointingHandCursor)
             ver.setToolTip("فحص التحديث الآن")
@@ -17477,7 +17859,8 @@ def qt_gui():
             quit_btn.setObjectName("nav")
             quit_btn.setIcon(make_icon("power", "#FF6B7D", 24))
             quit_btn.setIconSize(QtCore.QSize(22, 22))
-            quit_btn.setFixedSize(48, 48)
+            quit_btn.setFixedSize(44, 44)
+            self.nav_fx.add(quit_btn)
             quit_btn.setToolTip("إغلاق البرنامج")
             quit_btn.setAccessibleName("إغلاق البرنامج")
             quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -17667,39 +18050,69 @@ def qt_gui():
             hdr.addWidget(self.lib_search)
             left.addLayout(hdr)
 
-            # بطاقة التقدم
+            # بطاقة التقدم (تصميم مضغوط: مؤشر دائري، العنوان والحالة، النسبة، ثم المراحل والشريط)
             self.prog_card = card()
+            self.prog_card.setObjectName("progCard")
             pv = QtWidgets.QVBoxLayout(self.prog_card)
-            pv.setContentsMargins(20, 14, 20, 14)
+            pv.setContentsMargins(16, 12, 16, 12)
+            pv.setSpacing(8)
+            self.pbar = FancyProgress(8)
             top = QtWidgets.QHBoxLayout()
-            self.job_title = label("", "h2")
-            top.addWidget(self.job_title, 1)
-            top.addWidget(button("📋 العمليات", None, lambda: self.open_ops()))
-            self.cancel_btn = button("⏹ إيقاف", "danger", self.cancel)
+            top.setSpacing(12)
+            self.job_spin = SpinRing(self.pbar, lambda: getattr(main_, "busy", False), 40)
+            top.addWidget(self.job_spin, 0, Qt.AlignmentFlag.AlignVCenter)
+            tcol = QtWidgets.QVBoxLayout()
+            tcol.setSpacing(1)
+            self.job_title = label("", "progTitle")
+            tcol.addWidget(self.job_title)
+            self.status_lbl = label("", "progSub")
+            self.status_lbl.setMinimumWidth(10)
+            self.status_lbl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            tcol.addWidget(self.status_lbl)
+            top.addLayout(tcol, 1)
+            self.pct_lbl = label("", "progPct")
+            top.addWidget(self.pct_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+            def _ibtn(ic, tip, cb, danger=False):
+                b = QtWidgets.QToolButton()
+                b.setObjectName("progBtnDanger" if danger else "progBtn")
+                b.setIcon(make_icon(ic, "#FF8A8A" if danger else "#C9CDD6", 18))
+                b.setIconSize(QtCore.QSize(16, 16))
+                b.setFixedSize(32, 32)
+                b.setToolTip(tip)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda *_: cb())
+                return b
+            top.addWidget(_ibtn("list", "العمليات", lambda: self.open_ops()))
+            self.cancel_btn = _ibtn("square", "إيقاف", self.cancel, True)
             top.addWidget(self.cancel_btn)
-            self.close_prog = button("✕", None, lambda: self.prog_card.hide(), "إخفاء")
+            self.close_prog = _ibtn("close", "إخفاء", lambda: self.prog_card.hide())
             top.addWidget(self.close_prog)
             pv.addLayout(top)
+            pv.addWidget(self.pbar)
             st = QtWidgets.QHBoxLayout()
+            st.setSpacing(6)
             self.stage_lbls = []
-            for i, s in enumerate(STAGES):
-                lb = label("%d  %s" % (i + 1, s), "stage")
+            for i, s_ in enumerate(STAGES):
+                lb = label("%d  %s" % (i + 1, s_), "stage")
                 st.addWidget(lb)
                 self.stage_lbls.append(lb)
                 if i < len(STAGES) - 1:
-                    st.addWidget(label("←", "muted"))
+                    ln = QtWidgets.QFrame()
+                    ln.setObjectName("stageLine")
+                    ln.setFixedSize(14, 2)
+                    st.addWidget(ln, 0, Qt.AlignmentFlag.AlignVCenter)
             st.addStretch(1)
+            self.eta_lbl = label("", "progSub")
+            st.addWidget(self.eta_lbl)
             pv.addLayout(st)
-            self.pbar = QtWidgets.QProgressBar()
-            self.pbar.setTextVisible(False)
-            pv.addWidget(self.pbar)
-            sl = QtWidgets.QHBoxLayout()
-            self.status_lbl = label("", None, True)
-            sl.addWidget(self.status_lbl, 1)
-            self.eta_lbl = label("", "muted")
-            sl.addWidget(self.eta_lbl)
-            pv.addLayout(sl)
+
+            def _pct():
+                r = self.pbar.ratio()
+                self.pct_lbl.setText("" if r is None else "%d%%" % int(round(r * 100)))
+            self.pbar.changed.connect(_pct)
             self.log_toggle = button("عرض التفاصيل ▾", "link", self.toggle_log)
+            self.log_toggle.setObjectName("progLink")
             pv.addWidget(self.log_toggle, 0, Qt.AlignmentFlag.AlignRight)
             self.logw = QtWidgets.QPlainTextEdit()
             self.logw.setReadOnly(True)
@@ -23514,6 +23927,11 @@ def qt_gui():
     _wg = _WheelGuard(app)
     app.installEventFilter(_wg)
 
+    try:  # حركة الأيقونات في كل البرنامج
+        qt_gui.icon_fx = IconFx(app)
+        app.installEventFilter(qt_gui.icon_fx)
+    except Exception:  # noqa
+        pass
     w = qt_gui.main = Main()
     try:
         w.pad = PadNav(w)
