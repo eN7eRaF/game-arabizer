@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.49.1"
+VERSION = "5.49.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6186,6 +6186,11 @@ def install_tmp_plugin(root, enabled=True, log=print):
     except Exception:  # noqa
         pass  # الإضافة تبحث عن خطوط النظام أولاً
     _set_ini(cfg, {"General": {"Enabled": "true" if enabled else "false"}})
+    try:  # بعض الألعاب تحذف كائن BepInEx عند تحميل المشاهد فتتوقف الإضافات بصمت
+        _set_ini(os.path.join(root, "BepInEx", "config", "BepInEx.cfg"),
+                 {"Chainloader": {"HideManagerGameObject": "true"}})
+    except Exception:  # noqa
+        pass
     _record_installed(root, [os.path.relpath(d, root), os.path.relpath(cfg, root),
                              os.path.join("BepInEx", "ArabizerTMPFont.status.txt")])
     return True

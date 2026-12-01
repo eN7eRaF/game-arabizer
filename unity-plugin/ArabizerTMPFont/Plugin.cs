@@ -26,7 +26,7 @@ namespace Arabizer.TMPFont
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.arabizer.tmpfont";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         // حروف يجب أن يحتويها الخط: أشكال العرض العربية (Presentation Forms-B) لأن معرّب الألعاب يربط الحروف
         // قبل إرسالها للعبة (ﺍ ﺑ ﺤ ﺳ ﻟ ﻤ ﻫ ﻴ ﻻ)، وحرف عربي أساسي (ب). خط يغطي بعضها فقط (مثل Tahoma في Wine) يُرفض.
@@ -71,7 +71,21 @@ namespace Arabizer.TMPFont
                 return;
             }
             SceneManager.sceneLoaded += (s, m) => _sceneChanged = true;
-            StartCoroutine(Run());
+            WriteStatus("starting");
+            // بعض الألعاب تحذف كائن BepInEx (أو تعطّله) عند تحميل المشاهد فتتوقف الإضافة بصمت قبل بناء الخط؛
+            // نشغّل الحلقة على كائن خاص بنا مخفي ودائم.
+            try
+            {
+                var host = new GameObject("__ArabizerTMPFont");
+                host.hideFlags = HideFlags.HideAndDontSave;
+                Object.DontDestroyOnLoad(host);
+                host.AddComponent<Runner>().StartCoroutine(Run());
+            }
+            catch (Exception e)
+            {
+                Logger.LogWarning("تعذّر إنشاء كائن التشغيل الخاص: " + e.Message);
+                StartCoroutine(Run());
+            }
         }
 
         // ------------------------------------------------------------------ الحلقة الرئيسية
@@ -83,6 +97,7 @@ namespace Arabizer.TMPFont
             // 1) انتظار تحميل TextMeshPro (قد لا يُحمَّل قبل أول مشهد)
             while (!ResolveTypes())
             {
+                WriteStatus("waiting-tmp");
                 if (Time.realtimeSinceStartup - start > 90f)
                 {
                     Log("لم أجد TextMeshPro في هذه اللعبة — لا شيء أفعله.");
@@ -113,6 +128,7 @@ namespace Arabizer.TMPFont
                     WriteStatus("failed: " + why);
                     yield break;
                 }
+                WriteStatus("waiting: " + why);
                 yield return new WaitForSecondsRealtime(3f);
             }
             Log("الخط العربي جاهز: " + _assetSource);
@@ -630,4 +646,7 @@ namespace Arabizer.TMPFont
             catch { }
         }
     }
+
+    // كائن تشغيل مستقل للحلقة الرئيسية (لا يتأثر بحذف كائن BepInEx)
+    public class Runner : MonoBehaviour { }
 }
