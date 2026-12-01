@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.52.0"
+VERSION = "5.53.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -15700,6 +15700,23 @@ def qss(theme):
     QFrame#rail { border-radius: 22px; }
     QToolButton#nav { border-radius: 12px; }
     QFrame#navInd { background: %(accent)s; border-radius: 2px; }
+    QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
+    QFrame#toast[tone="warn"] { border-color: %(warn)s; }
+    QLabel#toastIcon { background: %(okbg)s; border-radius: 17px; }
+    QLabel#toastIcon[tone="warn"] { background: %(warnbg)s; }
+    QLabel#toastIcon[tone="bad"] { background: %(badbg)s; }
+    QLabel#toastTitle { font-size: 14px; font-weight: bold; background: transparent; }
+    QLabel#toastBody { font-size: 12px; color: %(muted)s; background: transparent; }
+    QPushButton#toastBtnMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 10px;
+                               padding: 5px 12px; font-weight: bold; }
+    QPushButton#toastBtnMain:hover { background: %(accent2)s; }
+    QPushButton#toastBtn { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 10px; padding: 5px 12px; }
+    QPushButton#toastBtn:hover { background: %(panel3)s; }
+    QToolButton#toastX { background: transparent; border: none; border-radius: 11px; }
+    QToolButton#toastX:hover { background: %(panel2)s; }
+    QLabel#agoPill { background: rgba(10,10,12,0.72); color: #FFFFFF; border-radius: 10px; padding: 4px 10px;
+                     font-size: 12px; font-weight: bold; }
+    QLabel#infoSub { color: %(muted)s; font-size: 12px; background: transparent; }
     QFrame#progCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %(panel)s, stop:1 %(panel2)s);
                       border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#progTitle { font-size: 15px; font-weight: bold; background: transparent; }
@@ -16495,6 +16512,228 @@ def qt_gui():
                 pass
             return False
 
+    class Toast(QtWidgets.QFrame):
+        """إشعار منبثق أنيق: أيقونة، عنوان ووصف، أزرار، ويختفي وحده (يتوقف العدّ عند مرور الماوس)."""
+        def __init__(self, host, title, body="", tone="ok", actions=(), ms=7000):
+            super().__init__(host)
+            self.host, self.ms, self.left = host, ms, float(ms)
+            self.setObjectName("toast")
+            self.setProperty("tone", tone)
+            self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            self.setFixedWidth(360)
+            h = QtWidgets.QHBoxLayout(self)
+            h.setContentsMargins(14, 12, 12, 14)
+            h.setSpacing(12)
+            ic = QtWidgets.QLabel()
+            ic.setFixedSize(34, 34)
+            ic.setObjectName("toastIcon")
+            ic.setProperty("tone", tone)
+            ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            col = {"ok": colors.get("accent", "#7FE3C9"), "warn": colors.get("warn", "#F2C94C"),
+                   "bad": colors.get("bad", "#F0A8A8")}.get(tone, colors.get("info", "#C9D6EA"))
+            ic.setPixmap(make_icon("check" if tone == "ok" else "bolt", col, 22).pixmap(22, 22))
+            h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+            v = QtWidgets.QVBoxLayout()
+            v.setSpacing(3)
+            t = QtWidgets.QLabel(title)
+            t.setObjectName("toastTitle")
+            t.setWordWrap(True)
+            v.addWidget(t)
+            if body:
+                b = QtWidgets.QLabel(body)
+                b.setObjectName("toastBody")
+                b.setWordWrap(True)
+                v.addWidget(b)
+            if actions:
+                ar = QtWidgets.QHBoxLayout()
+                ar.setSpacing(8)
+                ar.setContentsMargins(0, 6, 0, 0)
+                for i, (txt, cb) in enumerate(actions):
+                    btn = QtWidgets.QPushButton(txt)
+                    btn.setObjectName("toastBtnMain" if i == 0 else "toastBtn")
+                    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn.clicked.connect(lambda *_, cb=cb: (self.dismiss(), cb()))
+                    ar.addWidget(btn)
+                ar.addStretch(1)
+                v.addLayout(ar)
+            h.addLayout(v, 1)
+            x = QtWidgets.QToolButton()
+            x.setObjectName("toastX")
+            x.setIcon(make_icon("close", colors.get("muted", "#8E939A"), 14))
+            x.setIconSize(QtCore.QSize(12, 12))
+            x.setFixedSize(22, 22)
+            x.setCursor(Qt.CursorShape.PointingHandCursor)
+            x.clicked.connect(lambda *_: self.dismiss())
+            h.addWidget(x, 0, Qt.AlignmentFlag.AlignTop)
+            self.fx = QtWidgets.QGraphicsOpacityEffect(self)
+            self.fx.setOpacity(0.0)
+            self.setGraphicsEffect(self.fx)
+            self.tm = QtCore.QTimer(self)
+            self.tm.setInterval(40)
+            self.tm.timeout.connect(self._tick)
+            self.closing = False
+            self.adjustSize()
+
+        def _tick(self):
+            if self.underMouse():
+                return
+            self.left -= 40
+            self.update()
+            if self.left <= 0:
+                self.dismiss()
+
+        def paintEvent(self, e):
+            super().paintEvent(e)
+            if self.ms > 0:  # خط العدّ التنازلي أسفل الإشعار
+                p = QtGui.QPainter(self)
+                p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+                r = max(0.0, self.left / self.ms)
+                w = (self.width() - 28) * r
+                c = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+                c.setAlpha(150)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(c)
+                p.drawRoundedRect(QtCore.QRectF(self.width() - 14 - w, self.height() - 5, w, 2.5), 1.2, 1.2)
+
+        def show_at(self, pos):
+            self.move(pos.x(), pos.y() + 24)
+            self.show()
+            self.raise_()
+            g = QtCore.QParallelAnimationGroup(self)
+            a1 = QtCore.QPropertyAnimation(self, b"pos", self)
+            a1.setDuration(380)
+            a1.setStartValue(QtCore.QPoint(pos.x(), pos.y() + 24))
+            a1.setEndValue(pos)
+            a1.setEasingCurve(QtCore.QEasingCurve.Type.OutBack)
+            a2 = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
+            a2.setDuration(260)
+            a2.setStartValue(0.0)
+            a2.setEndValue(1.0)
+            g.addAnimation(a1)
+            g.addAnimation(a2)
+            g.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+            if self.ms > 0:
+                self.tm.start()
+
+        def glide(self, pos):
+            a = QtCore.QPropertyAnimation(self, b"pos", self)
+            a.setDuration(260)
+            a.setEndValue(pos)
+            a.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            a.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+
+        def dismiss(self):
+            if self.closing:
+                return
+            self.closing = True
+            self.tm.stop()
+            g = QtCore.QParallelAnimationGroup(self)
+            a1 = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
+            a1.setDuration(200)
+            a1.setEndValue(0.0)
+            a2 = QtCore.QPropertyAnimation(self, b"pos", self)
+            a2.setDuration(220)
+            a2.setEndValue(QtCore.QPoint(self.x() - 30, self.y()))
+            a2.setEasingCurve(QtCore.QEasingCurve.Type.InCubic)
+            g.addAnimation(a1)
+            g.addAnimation(a2)
+
+            def done():
+                try:
+                    self.hide()
+                    self.deleteLater()
+                    getattr(self.host.window(), "_toast_layout", lambda: None)()
+                except RuntimeError:
+                    pass
+            g.finished.connect(done)
+            g.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    class PctRing(QtWidgets.QWidget):
+        """حلقة نسبة التعريب: تمتلئ بحركة ناعمة عند فتح صفحة اللعبة، والنسبة في وسطها."""
+        def __init__(self, pct, size=64, tone="ok"):
+            super().__init__()
+            self.pct, self.tone = max(0.0, min(100.0, float(pct))), tone
+            self.v = 0.0
+            self.setFixedSize(size, size)
+            an = QtCore.QVariantAnimation(self)
+            an.setStartValue(0.0)
+            an.setEndValue(self.pct)
+            an.setDuration(900)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.valueChanged.connect(self._st)
+            QtCore.QTimer.singleShot(120, lambda: an.start())
+            self._an = an
+
+        def _st(self, v):
+            try:
+                self.v = float(v)
+                self.update()
+            except RuntimeError:
+                pass
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            m = 5.0
+            rc = QtCore.QRectF(self.rect()).adjusted(m, m, -m, -m)
+            pen = QtGui.QPen(QtGui.QColor(colors.get("panel3", "#303032")), 6.0)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawEllipse(rc)
+            col = QtGui.QColor(colors.get("accent" if self.tone in ("ok", "info") else "warn", "#7FE3C9"))
+            if self.v > 0.2:
+                g = QtGui.QConicalGradient(rc.center(), 90)
+                g.setColorAt(0, QtGui.QColor(colors.get("accent2", "#9BEBD6")) if self.tone in ("ok", "info") else col)
+                g.setColorAt(1, col)
+                pen = QtGui.QPen(QtGui.QBrush(g), 6.0)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawArc(rc, 90 * 16, int(-360 * 16 * self.v / 100.0))
+            p.setPen(QtGui.QColor(colors.get("text", "#EDEDEF")))
+            f = p.font()
+            f.setBold(True)
+            f.setPixelSize(max(11, int(self.height() * 0.24)))
+            p.setFont(f)
+            p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "%d%%" % int(round(self.v)))
+
+    class RecentRow(QtWidgets.QWidget):
+        """صف «كمّل اللعب»: آخر الألعاب التي لُعبت ببطاقات أعرض من بقية المكتبة."""
+        def __init__(self, tiles, avail):
+            super().__init__()
+            self.tiles, self.avail = tiles, avail
+            self.lay = QtWidgets.QHBoxLayout(self)
+            self.lay.setContentsMargins(0, 0, 0, 0)
+            self.lay.setSpacing(TileGrid.GAP)
+            for t in tiles:
+                self.lay.addWidget(t, 0, Qt.AlignmentFlag.AlignTop)
+            self.lay.addStretch(1)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            self._w = 0
+            QtCore.QTimer.singleShot(0, self.relayout)
+
+        def relayout(self):
+            try:
+                a = int(self.avail())
+            except Exception:  # noqa
+                a = self.width()
+            if a < 100:
+                return
+            n = 3 if a >= 760 else 2
+            w = min(560, (a - TileGrid.GAP * (n - 1)) // n)
+            if w == self._w:
+                return
+            self._w = w
+            for i, t in enumerate(self.tiles):
+                t.setVisible(i < n)
+                if i < n:
+                    t.set_width(w)
+                    if getattr(t, "ago_pill", None) is not None:
+                        t.ago_pill.move(12, t.art.height() - t.ago_pill.height() - 12)
+
+        def resizeEvent(self, e):
+            super().resizeEvent(e)
+            self.relayout()
+
     class HeroArt(QtWidgets.QFrame):
         """خلفية عريضة: صورة اللعبة مقصوصة لتملأ المساحة مع تعتيم سفلي ليُقرأ النص فوقها."""
         def __init__(self, height, radius=20):
@@ -16765,6 +17004,42 @@ def qt_gui():
             self._cache = None
             self.zoom = 0.0  # حركة التمرير مثل GameHub: تكبير ناعم للصورة وإطار فاتح
             self._zanim = None
+            self.skeleton_until = 0.0  # هيكل متلألئ أثناء انتظار الصورة
+            self._fade = 1.0
+            self._skt = None
+
+        def start_skeleton(self, secs=6.0):
+            self.skeleton_until = time.time() + secs
+            if self._skt is None:
+                self._skt = QtCore.QTimer(self)
+                self._skt.setInterval(33)
+                self._skt.timeout.connect(self._sk_tick)
+            self._skt.start()
+
+        def _sk_tick(self):
+            try:
+                if self.pm is not None or time.time() > self.skeleton_until:
+                    self._skt.stop()
+                if self.isVisible():
+                    self.update()
+            except RuntimeError:
+                pass
+
+        def _fade_in(self):
+            an = QtCore.QVariantAnimation(self)
+            an.setStartValue(0.0)
+            an.setEndValue(1.0)
+            an.setDuration(380)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+
+            def st(v):
+                try:
+                    self._fade = float(v)
+                    self.update()
+                except RuntimeError:
+                    pass
+            an.valueChanged.connect(st)
+            an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
         def animate_hover(self, on):
             if self._zanim is None:
@@ -16805,8 +17080,12 @@ def qt_gui():
                 pm = mv.currentPixmap()
             else:
                 pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+            had = self.pm is not None
             self.pm = None if pm.isNull() else pm
             self._cache = None
+            if self.pm is not None and not had and self.isVisible():
+                self._fade = 0.0
+                self._fade_in()  # ظهور تدريجي للصورة بدل القفزة
             self.update()
 
         def _movie_frame(self, *_):
@@ -16864,7 +17143,25 @@ def qt_gui():
                     z = 1.0 + 0.06 * self.zoom
                     cw, ch = src.width() / z, src.height() / z
                     src = QtCore.QRectF(src.center().x() - cw / 2, src.center().y() - ch / 2, cw, ch)
+                if self._fade < 0.999:
+                    p.fillRect(r, QtGui.QColor(colors.get("panel2", "#262628")))
+                    p.setOpacity(self._fade)
                 p.drawPixmap(r, s, src)
+                p.setOpacity(1.0)
+            elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
+                base = QtGui.QColor(colors.get("panel2", "#262628"))
+                p.fillRect(r, base)
+                t = (time.time() * 0.7) % 1.0
+                w = r.width() * 0.6
+                x = r.right() - (r.width() + w) * t  # يمرّ من اليمين لليسار (اتجاه العربية)
+                g = QtGui.QLinearGradient(x, 0, x + w, 0)
+                hi = QtGui.QColor(255, 255, 255, 22 if colors.get("bg", "#000").lower() < "#8" else 90)
+                c0 = QtGui.QColor(hi)
+                c0.setAlpha(0)
+                g.setColorAt(0, c0)
+                g.setColorAt(0.5, hi)
+                g.setColorAt(1, c0)
+                p.fillRect(r, g)
             else:
                 g = QtGui.QLinearGradient(0, 0, self.width(), self.height())
                 g.setColorAt(0, QtGui.QColor.fromHsv(self.hue, 120, 150))
@@ -17301,7 +17598,10 @@ def qt_gui():
                 self.nver_pill.setToolTip("نسخة جديدة متوفرة في صفحة اللعبة")
                 self.nver_pill.adjustSize()
             self.set_width(TileGrid.MINW)
-            self.set_cover(find_wide(it, allow_net=False))
+            c0 = find_wide(it, allow_net=False)
+            if not c0 and time.time() - (it.get("wide_tried2") or 0) > 86400:
+                self.art.start_skeleton()  # الصورة في الطريق: هيكل متلألئ بدل الفراغ
+            self.set_cover(c0)
             self.set_running(self.path in self.main.running)
 
         def set_width(self, w):
@@ -18687,6 +18987,36 @@ def qt_gui():
             groups = [("معرّبة", ("ok", "info")), ("قيد التعريب", ("warn",)), ("غير معرّبة", ("plain",)),
                       ("غير موجودة في مكانها", ("bad",))]
             pos = self.sections_box.indexOf(self.cont_card) + 1
+            recent = sorted([x for x in every if x.get("last_played") and os.path.exists(x.get("path", ""))],
+                            key=lambda x: -(x.get("last_played") or 0))[:3]
+            if not q and f == "all" and recent and len(every) > 3 and cfg.get("lib_recent", True):
+                sec = QtWidgets.QWidget()
+                sv = QtWidgets.QVBoxLayout(sec)
+                sv.setContentsMargins(0, 0, 0, 0)
+                sv.setSpacing(22)
+                hr = QtWidgets.QHBoxLayout()
+                hr.setSpacing(12)
+                hr.addWidget(label("كمّل اللعب", "secTitle"))
+                ln = QtWidgets.QFrame()
+                ln.setObjectName("hline")
+                ln.setFixedHeight(1)
+                hr.addWidget(ln, 1, Qt.AlignmentFlag.AlignVCenter)
+                sv.addLayout(hr)
+                rts = []
+                for e in recent:
+                    t = Tile(self, e)
+                    t.ago_pill = pill("▶  " + (fmt_ago(e.get("last_played")) or ""), None)
+                    t.ago_pill.setObjectName("agoPill")
+                    t.ago_pill.setParent(t.art)
+                    t.ago_pill.adjustSize()
+                    t.ago_pill.show()
+                    rts.append(t)
+                row = RecentRow(rts, lambda: self.lib_scroll.viewport().width() - 12)
+                sv.addWidget(row)
+                self.sections_box.insertWidget(pos, sec)
+                pos += 1
+                self.sections.append(sec)
+                self.recent_row = row
             for title, tones in groups:
                 part = [x for x in items if game_status(x)[1] in tones]
                 if not part:
@@ -19221,7 +19551,17 @@ def qt_gui():
             ipl.setContentsMargins(22, 20, 22, 14)
             ipl.setSpacing(0)
             head = label(st if st != "معرّبة" else "معرّبة بالكامل", "infoHead")
-            ipl.addWidget(head)
+            hrow = QtWidgets.QHBoxLayout()
+            hrow.setSpacing(14)
+            if total:
+                hrow.addWidget(PctRing(done * 100.0 / max(1, total), 64, tone), 0, Qt.AlignmentFlag.AlignVCenter)
+            hcol = QtWidgets.QVBoxLayout()
+            hcol.setSpacing(2)
+            hcol.addWidget(head)
+            if total:
+                hcol.addWidget(label("{:,} من {:,} نص".format(done, total), "infoSub"))
+            hrow.addLayout(hcol, 1)
+            ipl.addLayout(hrow)
             ipl.addSpacing(14)
             srcs = []
             if media and media.get("source"):
@@ -22417,6 +22757,8 @@ def qt_gui():
             sp = getattr(self, "spot", None)
             if sp is not None and sp.isVisible():
                 sp.setGeometry(self.centralWidget().rect())
+            if getattr(self, "_toasts", None):
+                QtCore.QTimer.singleShot(0, self._toast_layout)
 
         def go_back(self):
             target = self.page_hist.pop() if self.page_hist else 0
@@ -22931,6 +23273,36 @@ def qt_gui():
                 return "%d دقيقة" % (sec // 60 + 1)
             return "%d ساعة و %d دقيقة" % (sec // 3600, (sec % 3600) // 60)
 
+        def toast(self, title, body="", tone="ok", actions=(), ms=7000):
+            """إشعار منبثق أسفل يسار النافذة (بعيداً عن الشريط الجانبي)، وتتراص الإشعارات فوق بعضها."""
+            try:
+                host = self.centralWidget()
+                t = Toast(host, title, body, tone, actions, ms)
+                self._toasts = [x for x in getattr(self, "_toasts", []) if not getattr(x, "closing", True)]
+                self._toasts.append(t)
+                t.adjustSize()
+                QtWidgets.QApplication.alert(self)
+                self._toast_layout(new=t)
+            except Exception:  # noqa
+                self.statusBar().showMessage(title + ("  —  " + body if body else ""), 10000)
+
+        def _toast_layout(self, new=None):
+            host = self.centralWidget()
+            try:
+                live = [x for x in getattr(self, "_toasts", []) if not x.closing]
+            except RuntimeError:
+                live = []
+            self._toasts = live
+            y = host.height() - 20
+            for t in reversed(live):
+                y -= t.height()
+                pos = QtCore.QPoint(24, y)
+                if t is new:
+                    t.show_at(pos)
+                else:
+                    t.glide(pos)
+                y -= 10
+
         def on_finished(self, r):
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
@@ -22955,6 +23327,10 @@ def qt_gui():
                 self.status_lbl.setText(r["title"])
                 self.statusBar().showMessage(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]) + ": " +
                                              r["title"], 15000)
+                _rt = r["info"]["root"]
+                self.toast(("تم تعريب " if r.get("ok") else "تعذّر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
+                           r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn",
+                           [("▶  العب الآن", lambda rt=_rt: self.play(rt))] if r.get("ok") else [])
                 QtCore.QTimer.singleShot(1500, self.resume_refines)
                 self.ops_refresh()
                 return
@@ -22971,6 +23347,17 @@ def qt_gui():
             self.refresh_library()
             if r.get("proj") is not None:
                 self.load_into_editor(r["info"], r["proj"])
+            if r.get("ok"):  # نجاح: إشعار منبثق أنيق بدل النافذة (التفاصيل بزر)
+                _rt = r["info"]["root"]
+                acts = [("▶  العب الآن", lambda rt=_rt: self.play(rt))]
+                if r.get("total"):
+                    acts.append(("✏️ مراجعة", lambda: self.go(1)))
+                acts.append(("التفاصيل", lambda rr=dict(r): QtWidgets.QMessageBox.information(
+                    self, "معرّب الألعاب", "%s\n\n%s" % (rr.get("title", ""), rr.get("message", "")))))
+                nm = (lib_get(_rt) or {}).get("name") or game_name(_rt)
+                body = ("%s نص مترجم" % "{:,}".format(r["total"])) if r.get("total") else r.get("title", "")
+                self.toast("تم تعريب " + nm, body, "ok", acts, 9000)
+                return
             QtWidgets.QApplication.alert(self)
             box = QtWidgets.QMessageBox(self)
             box.setWindowTitle("معرّب الألعاب")
@@ -23940,6 +24327,12 @@ def qt_gui():
     if os.environ.get("SteamGamepadUI") or os.environ.get("SteamDeck") == "1":
         w.showFullScreen()  # وضع الألعاب في ستيم دك
     w.show()
+    if cfg.get("ui_seen") != "5.53":  # تعريف بالواجهة الجديدة (مرة واحدة)
+        cfg["ui_seen"] = "5.53"
+        save_cfg(cfg)
+        QtCore.QTimer.singleShot(1800, lambda: w.toast(
+            "واجهة جديدة ✨", "إشعارات منبثقة، صف «كمّل اللعب»، حلقة نسبة التعريب في صفحة اللعبة، وظهور ناعم للصور.",
+            "ok", [("جميل", lambda: None)], 9000))
     if PREV_CRASH[0]:
         def _report():
             QtWidgets.QApplication.clipboard().setText(PREV_CRASH[0])
