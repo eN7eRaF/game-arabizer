@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.51.0"
+VERSION = "5.51.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -5256,6 +5256,34 @@ def _ttf_rename(src, dst, family):
         o.write(out)
 
 
+def wolf_unshadow(root, log=print):
+    """WOLF يقرأ الأرشيف ‎Data/X.wolf‎ قبل المجلد ‎Data/X‎: إن وُجد الاثنان ننقل أرشيفي النصوص (BasicData و MapData)
+    إلى النسخة الاحتياطية لتقرأ اللعبة المجلدات المعرّبة («استرجاع الأصل» يعيدهما)."""
+    data = os.path.join(root, "Data")
+    n = 0
+    try:
+        names = os.listdir(data)
+    except OSError:
+        return 0
+    for nm in names:
+        stem, ext = os.path.splitext(nm)
+        if ext.lower() != ".wolf" or stem.lower() not in ("basicdata", "mapdata"):
+            continue
+        folder = os.path.join(data, stem)
+        if not os.path.isdir(folder) or not os.listdir(folder):
+            continue
+        src = os.path.join(data, nm)
+        dst = os.path.join(root, BACKUP_DIR, "Data", nm)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.exists(dst):
+            os.remove(src)  # نسخته الأصلية محفوظة من قبل
+        else:
+            os.replace(src, dst)
+        n += 1
+        log("WOLF: نُقل الأرشيف %s إلى النسخة الاحتياطية لتقرأ اللعبة المجلد المعرّب %s/" % (nm, stem))
+    return n
+
+
 def install_wolf_font(info, log=print):
     """يضع خطاً عربياً (باسم عائلة فريد) في مجلد اللعبة ومجلد Data، ويجعله كل خطوط Game.dat."""
     import struct
@@ -5689,6 +5717,10 @@ def engine_post_finish(info, log=print):
     if info.get("engine") == "rgss":
         install_rgss_font(info, log)
     if info.get("engine") == "wolf":
+        try:
+            wolf_unshadow(info["root"], log)
+        except OSError as ex:
+            log("WOLF: تعذر نقل أرشيفات البيانات: %s — احذف Data/BasicData.wolf و Data/MapData.wolf يدوياً" % ex)
         try:
             install_wolf_font(info, log)
         except Exception as ex:  # noqa
