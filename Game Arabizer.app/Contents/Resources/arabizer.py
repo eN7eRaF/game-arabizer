@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.2"
+VERSION = "5.56.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7449,6 +7449,44 @@ def _uf_other_lang_path(rel, src_lang="en"):
     return False
 
 
+def _uf_other_lang_name(name, src_lang="en"):
+    src = (src_lang or "en").lower()
+    toks = [x for x in re.split(r"[_\-.\s/]+", (name or "").lower()) if x]
+    for i, tk in enumerate(toks[1:], 1):
+        two = tk + "_" + toks[i + 1] if i + 1 < len(toks) else ""
+        for c in (two, tk):
+            if c and UF_LANG_SEG.match(c) and c.split("_")[0] != src:
+                return True
+    return False
+
+
+def unity_assets_revert(root, log=print):
+    """يعيد ملفات اللعبة التي كتبنا فيها (طبقة التعريب داخل الملفات) إلى أصلها ويحذف الفهرس."""
+    import shutil
+    idx = unity_assets_index(root)
+    if not idx:
+        return 0
+    u, data_dir = _uf_data_dir(root)
+    rels = list((idx.get("files") or {}).keys()) + list((idx.get("sqlite") or {}).keys())
+    for dp, _, fns in os.walk(data_dir or root):
+        rels += [os.path.relpath(os.path.join(dp, f), root) for f in fns if f.startswith("catalog") and f.endswith(".json")]
+    n = 0
+    for rel in rels:
+        b = os.path.join(root, BACKUP_DIR, rel)
+        if os.path.isfile(b):
+            shutil.copyfile(b, os.path.join(root, rel))
+            n += 1
+    try:
+        os.remove(os.path.join(root, BACKUP_DIR, UF_INDEX))
+    except OSError:
+        pass
+    if n and u.get("platform") == "mac":
+        _mac_resign(os.path.join(root, u["exe"]), log)
+    if n:
+        log("أُعيدت %d ملف من ملفات اللعبة لأصلها (التعريب داخل الملفات غير مفعّل لهذه اللعبة)." % n)
+    return n
+
+
 def _uf_wanted(s, liberal, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
@@ -7598,7 +7636,9 @@ def _uf_object_texts(sf, o, data, scripts, src_lang):
         return [(12, len(s.encode("utf-8")), s)] if _uf_wanted(s, True, src_lang) else []
     if cid == UF_CLASS_TEXTASSET:
         try:
-            _, p = _uf_str(data, 0)
+            nm, p = _uf_str(data, 0)
+            if _uf_other_lang_name(nm, src_lang):
+                return []  # system_de / story_ja ...: ملف لغة أخرى
             n = _st.unpack("<i", data[p:p + 4])[0]
             body = data[p + 4:p + 4 + n].decode("utf-8")
         except Exception:  # noqa
@@ -15763,24 +15803,28 @@ def arabize_game(folder, cfg, cb):
     if info["engine"] == "unity":
         cb.stage(1)
         src_lang = cfg.get("source_lang", "en")
-        # 1) الأساس: النصوص والخطوط داخل ملفات اللعبة نفسها (‎.assets / حزم Addressables) — بدون BepInEx
-        cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
-        offline = []
-        try:
-            offline = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress)
-        except Exception as e:  # noqa
-            cb.log("تعذرت قراءة ملفات Unity مباشرة: %s" % e)
-        # 2) فوقه: BepInEx + XUnity لترجمة ما تبقى أثناء اللعب، إن كانت اللعبة تدعمه
+        # الترجمة أثناء اللعب (BepInEx + XUnity) إن كانت اللعبة تدعمها
         cb.status("جاري تثبيت إضافة الترجمة أثناء اللعب...")
         live_err = None
         try:
             u = install_unity_mod(info["root"], cb.log, cb.progress, src_lang)
         except RuntimeError as e:
-            if not offline and not unity_assets_index(info["root"]):
-                raise
             live_err = str(e)
             u = unity_info(info["root"])
-            cb.log("الترجمة أثناء اللعب غير متاحة لهذه اللعبة (%s) — نكتفي بالتعريب داخل ملفاتها." % e)
+            cb.log("الترجمة أثناء اللعب غير متاحة لهذه اللعبة (%s) — نعرّب داخل ملفاتها." % e)
+        # التعريب داخل ملفات اللعبة نفسها: تلقائياً حين لا تعمل BepInEx (مثل IL2CPP على الماك)، أو إن فعّله
+        # المستخدم لهذه اللعبة. مع BepInEx شغالة يكفي XUnity: تعديل الملفات أخطر (جمّد FINAL FANTASY VI PR).
+        offline = []
+        if live_err or (lib_get(info["root"]) or {}).get("unity_infile"):
+            cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
+            try:
+                offline = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress)
+            except Exception as e:  # noqa
+                cb.log("تعذرت قراءة ملفات Unity مباشرة: %s" % e)
+            if live_err and not offline and not unity_assets_index(info["root"]):
+                raise RuntimeError(live_err)
+        elif unity_assets_index(info["root"]):
+            unity_assets_revert(info["root"], cb.log)
         keys, mem = unity_load(info)
         proj = Project()
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
@@ -21926,6 +21970,10 @@ def qt_gui():
                 a.setCheckable(True)
                 a.setChecked(dbg_on)
                 a.toggled.connect(lambda on, p=p: main.unity_debug_toggle(p, on))
+                b = tl.addAction("🧪  تعريب داخل ملفات اللعبة أيضاً (تجريبي — يطبَّق عند إعادة التعريب)")
+                b.setCheckable(True)
+                b.setChecked(bool(it.get("unity_infile")))
+                b.toggled.connect(lambda on, p=p: lib_set(p, unity_infile=bool(on)))
 
             m.addSeparator()
             m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
