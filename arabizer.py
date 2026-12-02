@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.8"
+VERSION = "5.56.9"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7159,6 +7159,85 @@ class UFBundle:
         return tmp
 
 
+UF_COMMON = ("AABB\0AnimationClip\0AnimationCurve\0AnimationState\0Array\0Base\0BitField\0bitset\0bool\0char\0ColorRGBA\0"
+             "Component\0data\0deque\0double\0dynamic_array\0FastPropertyName\0first\0float\0Font\0GameObject\0"
+             "Generic Mono\0GradientNEW\0GUID\0GUIStyle\0int\0list\0long long\0map\0Matrix4x4f\0MdFour\0MonoBehaviour\0"
+             "MonoScript\0m_ByteSize\0m_Curve\0m_EditorClassIdentifier\0m_EditorHideFlags\0m_Enabled\0m_ExtensionPtr\0"
+             "m_GameObject\0m_Index\0m_IsArray\0m_IsStatic\0m_MetaFlag\0m_Name\0m_ObjectHideFlags\0m_PrefabInternal\0"
+             "m_PrefabParentObject\0m_Script\0m_StaticEditorFlags\0m_Type\0m_Version\0Object\0pair\0PPtr<Component>\0"
+             "PPtr<GameObject>\0PPtr<Material>\0PPtr<MonoBehaviour>\0PPtr<MonoScript>\0PPtr<Object>\0PPtr<Prefab>\0"
+             "PPtr<Sprite>\0PPtr<TextAsset>\0PPtr<Texture>\0PPtr<Texture2D>\0PPtr<Transform>\0Prefab\0Quaternionf\0"
+             "Rectf\0RectInt\0RectOffset\0second\0set\0short\0size\0SInt16\0SInt32\0SInt64\0SInt8\0staticvector\0string\0"
+             "TextAsset\0TextMesh\0Texture\0Texture2D\0Transform\0TypelessData\0UInt16\0UInt32\0UInt64\0UInt8\0"
+             "unsigned int\0unsigned long long\0unsigned short\0vector\0Vector2f\0Vector3f\0Vector4f\0"
+             "m_ScriptingClassIdentifier\0Gradient\0Type*\0int2_storage\0int3_storage\0BoundsInt\0"
+             "m_CorrespondingSourceObject\0m_PrefabInstance\0m_PrefabAsset\0FileSize\0Hash128\0")
+
+
+def _uf_tt_str(buf, off):
+    if off & 0x80000000:
+        off &= 0x7FFFFFFF
+        src = UF_COMMON.encode()
+    else:
+        src = buf
+    e = src.find(b"\x00", off)
+    return src[off:e if e >= 0 else len(src)].decode("utf-8", "replace") if 0 <= off < len(src) else "?%d" % off
+
+
+def uf_tt_parse(meta, q, ver, e="<"):
+    """شجرة الأنواع (TypeTree) بصيغة blob: [(level, isArray, byteSize, metaFlag, type, name)]."""
+    nc, sb = _st.unpack(e + "ii", meta[q:q + 8])
+    q += 8
+    sz = 32 if ver >= 19 else 24
+    raw = meta[q:q + nc * sz]
+    buf = meta[q + nc * sz:q + nc * sz + sb]
+    nodes = []
+    for k in range(nc):
+        b = raw[k * sz:(k + 1) * sz]
+        _v, lvl, flags, toff, noff, bsz, _ix, mf = _st.unpack(e + "HBBIIiiI", b[:24])
+        nodes.append((lvl, flags & 1, bsz, mf, _uf_tt_str(buf, toff), _uf_tt_str(buf, noff)))
+    return nodes
+
+
+def uf_tt_fields(nodes, data):
+    """يقرأ كائناً بحسب شجرة أنواعه: {اسم الحقل في المستوى الأول: (موضع، طول، النوع)}."""
+    out = {}
+    n = len(nodes)
+    kids = [[] for _ in range(n)]
+    stack = []
+    for i, nd in enumerate(nodes):
+        while stack and nodes[stack[-1]][0] >= nd[0]:
+            stack.pop()
+        if stack:
+            kids[stack[-1]].append(i)
+        stack.append(i)
+
+    def rd(i, pos):
+        lvl, arr, bsz, mf, typ, name = nodes[i]
+        start = pos
+        if arr:
+            cnt = _st.unpack("<i", data[pos:pos + 4])[0]
+            pos += 4
+            el = kids[i][1]
+            if not kids[el] and nodes[el][2] > 0:
+                pos += cnt * nodes[el][2]
+            else:
+                for _ in range(cnt):
+                    pos = rd(el, pos)
+        elif not kids[i]:
+            pos += max(bsz, 0)
+        else:
+            for c in kids[i]:
+                pos = rd(c, pos)
+        if mf & 0x4000:
+            pos = (pos + 3) & ~3
+        if lvl == 1:
+            out[name] = (start, pos - start, typ)
+        return pos
+    rd(0, 0)
+    return out
+
+
 class UFSerialized:
     """ملف Unity (SerializedFile): نقرأ الترويسة وجدول الأنواع والكائنات والملفات الخارجية."""
 
@@ -7186,6 +7265,7 @@ class UFSerialized:
         nt = _st.unpack(e + "i", m[q:q + 4])[0]
         q += 4
         self.types = []
+        self.type_nodes = []  # شجرة الأنواع لكل نوع (إن وُجدت: الحزم غالباً)
         for _ in range(nt):
             cid, q = self._read_type(q, False)
             self.types.append(cid)
@@ -7206,7 +7286,7 @@ class UFSerialized:
             sz, tid = _st.unpack(e + "Ii", m[q:q + 8])
             q += 8
             cid = self.types[tid] if 0 <= tid < len(self.types) else tid
-            self.objects.append([pid, bs, sz, cid, at])
+            self.objects.append([pid, bs, sz, cid, at, tid])
         ns = _st.unpack(e + "i", m[q:q + 4])[0]
         q += 4
         for _ in range(ns):
@@ -7234,6 +7314,11 @@ class UFSerialized:
         q += 16
         if self.type_tree:
             nc, sb = _st.unpack(e + "ii", m[q:q + 8])
+            if not is_ref:
+                try:
+                    self.type_nodes.append(uf_tt_parse(m, q, ver, e))
+                except Exception:  # noqa
+                    self.type_nodes.append(None)
             q += 8 + nc * (32 if ver >= 19 else 24) + sb
             if ver >= 21:
                 if is_ref:
@@ -7243,6 +7328,16 @@ class UFSerialized:
                     nd = _st.unpack(e + "i", m[q:q + 4])[0]
                     q += 4 + 4 * nd
         return cid, q
+
+    def fields(self, o, data=None):
+        """حقول كائن بحسب شجرة أنواعه، أو None إن لم تكن في الملف."""
+        tn = self.type_nodes[o[5]] if self.type_tree and 0 <= o[5] < len(self.type_nodes) else None
+        if not tn:
+            return None
+        try:
+            return uf_tt_fields(tn, data if data is not None else self.obj_data(o))
+        except Exception:  # noqa
+            return None
 
     def obj_data(self, o):
         return self.read(self.data_offset + o[1], o[2])
@@ -7368,6 +7463,16 @@ def uf_font_add_names(data, fp, extra):
         _st.pack("<i", len(x.encode("utf-8"))) + x.encode("utf-8") + b"\x00" * ((-len(x.encode("utf-8"))) & 3)
         for x in names + add)
     return data[:a] + vec + data[b:]
+
+
+def _uf_dataless_font(cache, ar_font, extra_cps, ulog=lambda *_: None):
+    if "dataless" not in cache:
+        try:
+            cache["dataless"] = font_add_arabic(open(_uf_latin_base(), "rb").read(), ar_font, extra_cps)
+        except Exception as e:  # noqa
+            ulog("تعذر بناء خط عربي: %r" % e)
+            cache["dataless"] = None
+    return cache["dataless"]
 
 
 def _uf_latin_base():
@@ -8031,7 +8136,8 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                 if o[3] == UF_CLASS_FONT:
                     nd = data
                     fp = uf_font_parse(data)
-                    fb = uf_font_blob(data)
+                    # موضع بيانات الخط من بنية الكائن نفسه؛ البحث عن توقيع الخط قد يقع على بايتات داخل خط CFF
+                    fb = (fp["fd"], fp["len"]) if fp and fp["len"] else uf_font_blob(data)
                     nf = None
                     if ar_font and fb:
                         pos, L = fb
@@ -8046,19 +8152,18 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                                 ulog("تعذر دمج الخط العربي في %s: %r" % ((fp or {}).get("name"), e))
                                 font_cache[key] = None
                         nf = font_cache[key]
+                        if not nf and blob[:4] == b"OTTO" and src_lang not in ("zh", "ja", "ko") and _uf_latin_base():
+                            # خط CFF (مثل Source Han Sans) لا ندمج فيه: نستبدله بخط كامل (لاتيني من النظام + العربي)؛
+                            # الحروف الصينية/اليابانية إن ظهرت تأتي من خطوط النظام الاحتياطية (Arial Unicode MS)
+                            nf = _uf_dataless_font(font_cache, ar_font, extra_cps, ulog)
+                            if nf:
+                                ulog("خط %s (CFF): استُبدل بخط لاتيني + عربي" % (fp or {}).get("name"))
                         if nf:
                             nd = data[:pos] + _st.pack("<i", len(nf)) + nf + \
                                 b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4 + L + ((-(pos + 4 + L)) & 3):]
                     elif ar_font and fp and fp["len"] == 0 and _uf_latin_base():
                         # خط بلا بيانات (يرسم من خطوط النظام): نعطيه خطاً كاملاً = لاتيني من النظام + العربي
-                        if "dataless" not in font_cache:
-                            try:
-                                font_cache["dataless"] = font_add_arabic(open(_uf_latin_base(), "rb").read(), ar_font,
-                                                                         extra_cps)
-                            except Exception as e:  # noqa
-                                ulog("تعذر بناء خط عربي: %r" % e)
-                                font_cache["dataless"] = None
-                        nf = font_cache["dataless"]
+                        nf = _uf_dataless_font(font_cache, ar_font, extra_cps, ulog)
                         if nf:
                             pos = fp["fd"]
                             nd = data[:pos] + _st.pack("<i", len(nf)) + nf + \
