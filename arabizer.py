@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.4"
+VERSION = "5.56.5"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7792,8 +7792,10 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
         scale_upem(ar, base["head"].unitsPerEm)
     bc = base.getBestCmap() or {}
     extra = set(extra_cps or ())
+    # الحروف العربية نأخذها دائماً من الخط العربي حتى لو كان خط اللعبة «يحتويها»: بعض الخطوط تربط هذه المدى
+    # بمربع فارغ أو بأشكال ناقصة (ظهرت مربعات في ﺠ و ﻤ في ANNO). وبقية الحروف فقط إن كانت ناقصة.
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
-            if cp not in bc and (cp in extra or any(a <= cp <= b for a, b in UF_AR_RANGES))}
+            if any(a <= cp <= b for a, b in UF_AR_RANGES) or (cp in extra and cp not in bc)}
     if not want:
         return None
     order = list(base.getGlyphOrder())
