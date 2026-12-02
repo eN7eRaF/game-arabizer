@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.7"
+VERSION = "5.56.8"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -5880,7 +5880,7 @@ def _has_arabic_file(path):
 def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
-            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt")):
+            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log")):
                 yield nm
 
 
@@ -5922,7 +5922,7 @@ def _restore_one(root):
     for d in dirs:
         for r, _, names in os.walk(d):
             for nm in names:
-                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt"):
+                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()
@@ -7339,14 +7339,35 @@ def uf_font_parse(data):
             return None
         p += 4 + L + ((-(p + 4 + L)) & 3) + 12  # Ascent, Descent, DefaultStyle
         cnt = _st.unpack("<i", data[p:p + 4])[0]
+        if not 0 <= cnt <= 64:
+            return None
+        np0 = p
         p += 4
         names = []
-        for _ in range(min(max(cnt, 0), 64)):
+        for _ in range(cnt):
             nm, p = _uf_str(data, p)
             names.append(nm)
-        return {"name": name, "fd": fd, "len": L, "names": names}
+        return {"name": name, "fd": fd, "len": L, "names": names, "names_at": (np0, p)}
     except Exception:  # noqa
         return None
+
+
+UF_OS_ARABIC = {"mac": ["Arial Unicode MS", "Arial"], "win": ["Arial", "Tahoma", "Segoe UI"],
+                "linux": ["Noto Sans Arabic", "DejaVu Sans", "Arial"]}
+
+
+def uf_font_add_names(data, fp, extra):
+    """يضيف أسماء خطوط نظام فيها كل أشكال الحروف العربية لقائمة الخطوط الاحتياطية (m_FontNames):
+    حين ينقص خطَّ اللعبة حرفٌ يبحث Unity فيها أولاً بدل خط نظام عشوائي ينقصه بعض الأشكال."""
+    names = list(fp["names"])
+    add = [n for n in extra if n not in names]
+    if not add:
+        return None
+    a, b = fp["names_at"]
+    vec = _st.pack("<i", len(names) + len(add)) + b"".join(
+        _st.pack("<i", len(x.encode("utf-8"))) + x.encode("utf-8") + b"\x00" * ((-len(x.encode("utf-8"))) & 3)
+        for x in names + add)
+    return data[:a] + vec + data[b:]
 
 
 def _uf_latin_base():
@@ -7955,14 +7976,20 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
         return 0
     u, data_dir = _uf_data_dir(root)
     src_lang = idx.get("src_lang") or "en"
+    ulog_lines = ["%s  Game Arabizer %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION)]
+
+    def ulog(m):
+        ulog_lines.append(m)
     tr = {k: arabize(_uf_norm_ar(v), mode, wrap) for k, v in mem.items() if v and has_arabic(v)}
     extra_cps = {ord(c) for v in tr.values() for c in v if ord(c) > 0x7F}
     ar_font = None
     try:
         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
         if not _ensure_module("fontTools", "fonttools", log):
+            ulog("fontTools غير متاح (فشل التثبيت) — لا دمج للخطوط، فقط خطوط احتياطية من النظام")
             ar_font = None
     except Exception as e:  # noqa
+        ulog("تعذر تجهيز الخط العربي: %r" % e)
         log("تعذر تجهيز الخط العربي: %s" % e)
     _ensure_module("lz4", "lz4", lambda *_: None)
     font_cache = {}
@@ -8002,42 +8029,53 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                     continue
                 data = sf.obj_data(o)
                 if o[3] == UF_CLASS_FONT:
-                    fb = uf_font_blob(data) if ar_font else None
-                    if not fb and ar_font:
-                        # خط بلا بيانات (يرسم من خطوط النظام، وخط الماك ينقصه بعض أشكال الحروف المتصلة):
-                        # نعطيه خطاً كاملاً = خط لاتيني من النظام + الحروف العربية
-                        fp = uf_font_parse(data)
-                        base = _uf_latin_base()
-                        if fp and fp["len"] == 0 and base:
-                            if "dataless" not in font_cache:
-                                try:
-                                    font_cache["dataless"] = font_add_arabic(open(base, "rb").read(), ar_font, extra_cps)
-                                except Exception as e:  # noqa
-                                    log("تعذر بناء خط عربي: %s" % e)
-                                    font_cache["dataless"] = None
-                            nf = font_cache["dataless"]
-                            if nf:
-                                pos = fp["fd"]
-                                changed[o[0]] = data[:pos] + _st.pack("<i", len(nf)) + nf + \
-                                    b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4:]
-                                fonts_done += 1
-                        continue
-                    if not fb:
-                        continue
-                    pos, L = fb
-                    blob = data[pos + 4:pos + 4 + L]
-                    key = hash(blob)
-                    if key not in font_cache:
-                        try:
-                            font_cache[key] = font_add_arabic(blob, ar_font, extra_cps)
-                        except Exception as e:  # noqa
-                            log("تعذر دمج الخط العربي: %s" % e)
-                            font_cache[key] = None
-                    nf = font_cache[key]
-                    if nf:
-                        changed[o[0]] = data[:pos] + _st.pack("<i", len(nf)) + nf + \
-                            b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4 + L + ((-(pos + 4 + L)) & 3):]
+                    nd = data
+                    fp = uf_font_parse(data)
+                    fb = uf_font_blob(data)
+                    nf = None
+                    if ar_font and fb:
+                        pos, L = fb
+                        blob = data[pos + 4:pos + 4 + L]
+                        key = hash(blob)
+                        if key not in font_cache:
+                            try:
+                                font_cache[key] = font_add_arabic(blob, ar_font, extra_cps)
+                                if not font_cache[key]:
+                                    ulog("دمج الخط تخطّى %s (خط CFF أو بلا حروف ناقصة)" % (fp or {}).get("name"))
+                            except Exception as e:  # noqa
+                                ulog("تعذر دمج الخط العربي في %s: %r" % ((fp or {}).get("name"), e))
+                                font_cache[key] = None
+                        nf = font_cache[key]
+                        if nf:
+                            nd = data[:pos] + _st.pack("<i", len(nf)) + nf + \
+                                b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4 + L + ((-(pos + 4 + L)) & 3):]
+                    elif ar_font and fp and fp["len"] == 0 and _uf_latin_base():
+                        # خط بلا بيانات (يرسم من خطوط النظام): نعطيه خطاً كاملاً = لاتيني من النظام + العربي
+                        if "dataless" not in font_cache:
+                            try:
+                                font_cache["dataless"] = font_add_arabic(open(_uf_latin_base(), "rb").read(), ar_font,
+                                                                         extra_cps)
+                            except Exception as e:  # noqa
+                                ulog("تعذر بناء خط عربي: %r" % e)
+                                font_cache["dataless"] = None
+                        nf = font_cache["dataless"]
+                        if nf:
+                            pos = fp["fd"]
+                            nd = data[:pos] + _st.pack("<i", len(nf)) + nf + \
+                                b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4:]
+                    # وفي كل الأحوال: خطوط نظام عربية كاملة في قائمة الاحتياط (يعمل حتى بلا fontTools)
+                    fp2 = uf_font_parse(nd)
+                    if fp2:
+                        r = uf_font_add_names(nd, fp2, UF_OS_ARABIC.get(u.get("platform") or "", ["Arial"]))
+                        if r:
+                            nd = r
+                    else:
+                        ulog("تعذر قراءة بنية الخط %s" % (fp or {}).get("name"))
+                    if nd != data:
+                        changed[o[0]] = nd
                         fonts_done += 1
+                        ulog("خط %s: %s%s" % ((fp or {}).get("name"), "دُمجت الحروف العربية" if nf else "بلا دمج",
+                                              "، أضيفت خطوط احتياطية" if fp2 else ""))
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
                 if o[3] == UF_CLASS_TEXTASSET:
@@ -8084,6 +8122,7 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
         except Exception as e:  # noqa
             _uf_close(h)
             log("تعذر كتابة %s: %s" % (rel, e))
+            ulog("تعذر كتابة %s: %r" % (rel, e))
     for rel, cols in (idx.get("sqlite") or {}).items():
         target = os.path.join(root, rel)
         if not os.path.isfile(target):
@@ -8102,7 +8141,13 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
         _uf_catalog_no_crc(data_dir, root, log)
     if u.get("platform") == "mac" and changed_files:
         _mac_resign(os.path.join(root, u["exe"]), log)
-    log("Unity: كُتب %d نص عربي داخل %d ملف، وأضيفت الحروف العربية إلى %d خط" % (written, changed_files, fonts_done))
+    log("Unity: كُتب %d نص عربي داخل %d ملف، وعُدّل %d خط" % (written, changed_files, fonts_done))
+    ulog("النتيجة: %d نص، %d ملف، %d خط" % (written, changed_files, fonts_done))
+    try:
+        with open(os.path.join(root, BACKUP_DIR, "unity_assets_apply.log"), "w", encoding="utf-8") as f:
+            f.write("\n".join(ulog_lines) + "\n")
+    except OSError:
+        pass
     return written
 
 
@@ -15220,7 +15265,7 @@ def make_report(entry=None):
                 z.writestr("game/detect.txt", "error: %s" % ex)
             for rel in ("BepInEx/LogOutput.log", "BepInEx/config/AutoTranslatorConfig.ini",
                         "BepInEx/ArabizerTMPFont.status.txt", "BepInEx/config/com.arabizer.tmpfont.cfg",
-                        "_arabizer_backup/unity_assets_summary.txt",
+                        "_arabizer_backup/unity_assets_summary.txt", "_arabizer_backup/unity_assets_apply.log",
                         "BepInEx/Translation/ar/Text/_AutoGeneratedTranslations.txt", "doorstop_config.ini"):
                 d = tail(os.path.join(root, *rel.split("/")), 60000)  # Unity: سجل الإضافة وإعداداتها وعينة الترجمات
                 if d is not None:
