@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.3"
+VERSION = "5.56.4"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7768,7 +7768,17 @@ def _ensure_module(mod, pip_name, log=print):
 UF_AR_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
 
 
-def font_add_arabic(base_bytes, arabic_path):
+UF_NORM = {"«": '"', "»": '"', "“": '"', "”": '"', "„": '"', "‘": "'", "’": "'", "—": "-", "–": "-", "…": "...",
+           "\u00a0": " ", "\u202f": " "}
+
+
+def _uf_norm_ar(v):
+    """خطوط الألعاب كثيراً ما تخلو من «» و… و— وعلامات الاتجاه الخفية فتظهر مربعات: نستبدلها بمقابلات بسيطة."""
+    v = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", v)
+    return "".join(UF_NORM.get(c, c) for c in v)
+
+
+def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
     يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF)."""
     import copy
@@ -7781,8 +7791,9 @@ def font_add_arabic(base_bytes, arabic_path):
         from fontTools.ttLib.scaleUpem import scale_upem
         scale_upem(ar, base["head"].unitsPerEm)
     bc = base.getBestCmap() or {}
+    extra = set(extra_cps or ())
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
-            if cp not in bc and any(a <= cp <= b for a, b in UF_AR_RANGES)}
+            if cp not in bc and (cp in extra or any(a <= cp <= b for a, b in UF_AR_RANGES))}
     if not want:
         return None
     order = list(base.getGlyphOrder())
@@ -7881,7 +7892,8 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
         return 0
     u, data_dir = _uf_data_dir(root)
     src_lang = idx.get("src_lang") or "en"
-    tr = {k: arabize(v, mode, wrap) for k, v in mem.items() if v and has_arabic(v)}
+    tr = {k: arabize(_uf_norm_ar(v), mode, wrap) for k, v in mem.items() if v and has_arabic(v)}
+    extra_cps = {ord(c) for v in tr.values() for c in v if ord(c) > 0x7F}
     ar_font = None
     try:
         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
@@ -7935,7 +7947,7 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                     key = hash(blob)
                     if key not in font_cache:
                         try:
-                            font_cache[key] = font_add_arabic(blob, ar_font)
+                            font_cache[key] = font_add_arabic(blob, ar_font, extra_cps)
                         except Exception as e:  # noqa
                             log("تعذر دمج الخط العربي: %s" % e)
                             font_cache[key] = None
