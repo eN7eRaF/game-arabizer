@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.5"
+VERSION = "5.56.6"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7318,6 +7318,48 @@ def uf_replace_strings(data, repl):
     return bytes(out)
 
 
+def uf_font_parse(data):
+    """يقرأ كائن Font (Unity 2017+): الاسم، موضع m_FontData وطوله، وأسماء خطوط النظام. None إن لم يتطابق."""
+    try:
+        name, p = _uf_str(data, 0)
+        p += 4 + 12 + 4 + 12 + 4 + 4 + 4 + 4 + 4  # LineSpacing, DefaultMaterial, FontSize, Texture, ..., ConvertCase
+        n = _st.unpack("<i", data[p:p + 4])[0]
+        if not 0 <= n < 100000:
+            return None
+        p += 4 + n * 44  # m_CharacterRects
+        n = _st.unpack("<i", data[p:p + 4])[0]
+        if not 0 <= n < 1000000:
+            return None
+        p += 4 + n * 8 + 4  # m_KerningValues + m_PixelScale
+        fd = p
+        L = _st.unpack("<i", data[p:p + 4])[0]
+        if not 0 <= L <= len(data) - p - 4:
+            return None
+        if L and data[p + 4:p + 8] not in UF_SFNT:
+            return None
+        p += 4 + L + ((-(p + 4 + L)) & 3) + 12  # Ascent, Descent, DefaultStyle
+        cnt = _st.unpack("<i", data[p:p + 4])[0]
+        p += 4
+        names = []
+        for _ in range(min(max(cnt, 0), 64)):
+            nm, p = _uf_str(data, p)
+            names.append(nm)
+        return {"name": name, "fd": fd, "len": L, "names": names}
+    except Exception:  # noqa
+        return None
+
+
+def _uf_latin_base():
+    """خط لاتيني من النظام نبني عليه خطاً كاملاً لخطوط اللعبة التي بلا بيانات (تعتمد على خطوط النظام)."""
+    for f in ("/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf",
+              os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "arial.ttf"),
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+              "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"):
+        if os.path.isfile(f):
+            return f
+    return None
+
+
 def uf_font_blob(data):
     """موضع بيانات ملف الخط (TTF/OTF) داخل كائن Font: (موضع الطول، الطول) أو None."""
     for sig in UF_SFNT:
@@ -7686,7 +7728,12 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                 except Exception:  # noqa
                     continue
                 if o[3] == UF_CLASS_FONT:
-                    if uf_font_blob(data):
+                    fp = uf_font_parse(data)
+                    blob = uf_font_blob(data)
+                    diag.append("Font %s | %s | data %s | names %s" % (
+                        rel, fp["name"] if fp else "?", (fp or {}).get("len", "?") if fp else (blob[1] if blob else "?"),
+                        ",".join((fp or {}).get("names") or [])))
+                    if blob or fp:
                         index.setdefault(rel, {"kind": kind, "nodes": {}})["nodes"].setdefault(node, []).append(o[0])
                         fonts += 1
                     continue
@@ -7942,6 +7989,25 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                 data = sf.obj_data(o)
                 if o[3] == UF_CLASS_FONT:
                     fb = uf_font_blob(data) if ar_font else None
+                    if not fb and ar_font:
+                        # خط بلا بيانات (يرسم من خطوط النظام، وخط الماك ينقصه بعض أشكال الحروف المتصلة):
+                        # نعطيه خطاً كاملاً = خط لاتيني من النظام + الحروف العربية
+                        fp = uf_font_parse(data)
+                        base = _uf_latin_base()
+                        if fp and fp["len"] == 0 and base:
+                            if "dataless" not in font_cache:
+                                try:
+                                    font_cache["dataless"] = font_add_arabic(open(base, "rb").read(), ar_font, extra_cps)
+                                except Exception as e:  # noqa
+                                    log("تعذر بناء خط عربي: %s" % e)
+                                    font_cache["dataless"] = None
+                            nf = font_cache["dataless"]
+                            if nf:
+                                pos = fp["fd"]
+                                changed[o[0]] = data[:pos] + _st.pack("<i", len(nf)) + nf + \
+                                    b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4:]
+                                fonts_done += 1
+                        continue
                     if not fb:
                         continue
                     pos, L = fb
@@ -7955,8 +8021,8 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                             font_cache[key] = None
                     nf = font_cache[key]
                     if nf:
-                        changed[o[0]] = data[:pos] + _st.pack("<i", len(nf)) + nf + b"\x00" * ((-len(nf)) & 3) + \
-                            data[pos + 4 + L + ((-(pos + 4 + L)) & 3):]
+                        changed[o[0]] = data[:pos] + _st.pack("<i", len(nf)) + nf + \
+                            b"\x00" * ((-(pos + 4 + len(nf))) & 3) + data[pos + 4 + L + ((-(pos + 4 + L)) & 3):]
                         fonts_done += 1
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
