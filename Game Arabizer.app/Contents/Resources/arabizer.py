@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.55.1"
+VERSION = "5.56.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -5864,6 +5864,9 @@ def _has_arabic_file(path):
             return any(_AR_FILE_RE.search(asar_read(path, k)) for k in asar_files(path) if k.endswith(".ks"))
         except Exception:  # noqa
             return False
+    if low.endswith((".assets", ".bundle", ".unity3d", ".ress", ".resource")) or \
+            re.fullmatch(r"level\d+|globalgamemanagers|maindata", os.path.basename(low)):
+        return False  # ملفات Unity ثنائية: أي بايتات عشوائية قد تشبه العربي
     if low.endswith((".rgssad", ".rgss2a", ".rgss3a", ".png", ".jpg", ".ogg", ".m4a", ".mp3", ".wav", ".webm",
                      ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak")):
         return False
@@ -5877,7 +5880,7 @@ def _has_arabic_file(path):
 def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
-            if not (r == d and nm in ("memory.json", "installed.json")):
+            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json")):
                 yield nm
 
 
@@ -5919,7 +5922,7 @@ def _restore_one(root):
     for d in dirs:
         for r, _, names in os.walk(d):
             for nm in names:
-                if r == d and nm in ("memory.json", "installed.json"):
+                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()
@@ -5966,6 +5969,10 @@ def _restore_one(root):
         for nm in names:
             if nm in ("zz_arabic_rtl.rpy", "zz_arabic_rtl.rpyc"):
                 os.remove(os.path.join(r, nm))
+    # ملفات أُعيدت داخل تطبيق ماك (تعريب Unity داخل الملفات): نعيد توقيعه ليقبل النظام تشغيله
+    apps = {rel.split(".app" + os.sep, 1)[0] + ".app" for rel in rels if ".app" + os.sep + "Contents" in rel}
+    for a in apps:
+        _mac_resign(os.path.join(root, a), lambda *_: None)
     # نُبقي النسخة الأصلية في مكانها لكن نعلّمها كمستعادة
     if os.path.basename(bdir) == BACKUP_DIR:
         try:
@@ -6890,6 +6897,1032 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     _record_installed(root, [os.path.relpath(cfg, root)])
     return u
 
+
+# ---------------- Unity: تعريب داخل ملفات اللعبة نفسها (بدون BepInEx) ----------------
+# قارئ/كاتب مستقل لملفات Unity (SerializedFile و حزم UnityFS / Addressables) — لا يحتاج أي مكتبة خارجية.
+# طريقة الكتابة: لا نعيد بناء الملف؛ نُلحق الكائنات المعدّلة في آخره ونوجّه جدول الكائنات إليها
+# (القديمة تبقى بلا استخدام). في الحزم نعيد ضغط/نسخ الكتل كما هي إلا الكتل التي تغيّرت، فيبقى التعديل
+# سريعاً حتى مع حزم بمئات الميغابايت، ولا نفك إلا الكتل التي فيها نصوص أو خطوط.
+import struct as _st
+
+UF_CLASS_TEXTASSET, UF_CLASS_MONOBEHAVIOUR, UF_CLASS_MONOSCRIPT, UF_CLASS_FONT, UF_CLASS_TEXTMESH = 49, 114, 115, 128, 102
+UF_TEXT_CLASSES = re.compile(r"(^|\.)(SuperTextMesh|TextMeshProUGUI|TextMeshPro|TMP_Text|Text|UILabel|TextMesh|"
+                             r"LanguageSource\w*|Localiz\w*|I2\w*|\w*Dialog\w*|\w*Subtitle\w*|\w*Label\w*)$", re.I)
+UF_SFNT = (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")
+UF_CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯＀-￯]")
+UF_STR_RE = re.compile(rb"[\x20-\x7e\t\n\r\xc2-\xf4][\x20-\x7e\t\n\r\x80-\xbf\xc2-\xf4]+")
+
+
+def _lz4_decompress(src, usize):
+    try:
+        import lz4.block  # أسرع بكثير إن كانت مثبتة
+        return lz4.block.decompress(src, uncompressed_size=usize)
+    except ImportError:
+        pass
+    dst = bytearray()
+    i, n = 0, len(src)
+    while i < n:
+        tok = src[i]
+        i += 1
+        lit = tok >> 4
+        if lit == 15:
+            while True:
+                b = src[i]
+                i += 1
+                lit += b
+                if b != 255:
+                    break
+        if lit:
+            dst += src[i:i + lit]
+            i += lit
+        if i >= n:
+            break
+        off = src[i] | (src[i + 1] << 8)
+        i += 2
+        ml = tok & 15
+        if ml == 15:
+            while True:
+                b = src[i]
+                i += 1
+                ml += b
+                if b != 255:
+                    break
+        ml += 4
+        start = len(dst) - off
+        if off >= ml:
+            dst += dst[start:start + ml]
+        else:
+            chunk = bytes(dst[start:])
+            q, r = divmod(ml, off)
+            dst += chunk * q + chunk[:r]
+    return bytes(dst)
+
+
+def _uf_decompress(data, ctype, usize):
+    if ctype == 0:
+        return bytes(data)
+    if ctype in (2, 3):
+        return _lz4_decompress(bytes(data), usize)
+    if ctype == 1:
+        import lzma
+        props = data[0]
+        pb, rem = divmod(props, 45)
+        lp, lc = divmod(rem, 9)
+        dict_size = _st.unpack("<I", data[1:5])[0]
+        dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA1, "dict_size": dict_size,
+                                                               "lc": lc, "lp": lp, "pb": pb}])
+        return dec.decompress(bytes(data[5:]), max_length=usize)
+    raise RuntimeError("ضغط غير مدعوم في الحزمة (%d)" % ctype)
+
+
+def _cstr(buf, pos):
+    e = buf.find(b"\x00", pos)
+    if e < 0:
+        raise ValueError("bad string")
+    return buf[pos:e].decode("utf-8", "replace"), e + 1
+
+
+class UFBundle:
+    """حزمة UnityFS: قراءة كسولة للكتل (نفك فقط ما نحتاجه)."""
+
+    def __init__(self, path):
+        import mmap
+        self.path = path
+        self._f = open(path, "rb")
+        self.mm = mmap.mmap(self._f.fileno(), 0, access=mmap.ACCESS_READ)
+        mm = self.mm
+        sig, p = _cstr(mm, 0)
+        if sig != "UnityFS":
+            raise ValueError("ليست حزمة UnityFS")
+        self.sig_end = p
+        self.version = _st.unpack(">I", mm[p:p + 4])[0]
+        p += 4
+        self.uver, p = _cstr(mm, p)
+        self.urev, p = _cstr(mm, p)
+        self.size, csz, usz, self.flags = _st.unpack(">qIII", mm[p:p + 20])
+        p += 20
+        if self.version >= 7:
+            p = (p + 15) & ~15
+        if self.flags & 0x80:
+            bi = mm[len(mm) - csz:]
+            data_off = p
+        else:
+            bi = mm[p:p + csz]
+            data_off = p + csz
+        if self.flags & 0x200:
+            data_off = (data_off + 15) & ~15
+        info = _uf_decompress(bi, self.flags & 0x3F, usz)
+        self.hash = info[:16]
+        q = 16
+        nb = _st.unpack(">i", info[q:q + 4])[0]
+        q += 4
+        self.blocks = []  # [usize, csize, flags, coff, uoff]
+        coff, uoff = data_off, 0
+        for _ in range(nb):
+            us, cs, fl = _st.unpack(">IIH", info[q:q + 10])
+            q += 10
+            self.blocks.append([us, cs, fl, coff, uoff])
+            coff += cs
+            uoff += us
+        nn = _st.unpack(">i", info[q:q + 4])[0]
+        q += 4
+        self.nodes = []  # [offset, size, flags, path]
+        for _ in range(nn):
+            o, s, fl = _st.unpack(">qqI", info[q:q + 20])
+            q += 20
+            name, q = _cstr(info, q)
+            self.nodes.append([o, s, fl, name])
+        self._cache = {}
+
+    def close(self):
+        try:
+            self.mm.close()
+            self._f.close()
+        except Exception:  # noqa
+            pass
+
+    def _block(self, i):
+        b = self._cache.get(i)
+        if b is None:
+            us, cs, fl, coff, _ = self.blocks[i]
+            b = _uf_decompress(self.mm[coff:coff + cs], fl & 0x3F, us)
+            if len(self._cache) > 64:
+                self._cache.clear()
+            self._cache[i] = b
+        return b
+
+    def _first_block(self, uoff):
+        lo, hi = 0, len(self.blocks) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self.blocks[mid][4] <= uoff:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo
+
+    def read(self, uoff, n):
+        out = bytearray()
+        i = self._first_block(uoff)
+        while n > 0 and i < len(self.blocks):
+            b = self._block(i)
+            s = uoff - self.blocks[i][4]
+            take = b[s:s + n]
+            out += take
+            n -= len(take)
+            uoff += len(take)
+            i += 1
+        return bytes(out)
+
+    def write(self, dest, edits):
+        """edits: {اسم العقدة: (patches [(offset داخل العقدة, bytes)], tail bytes)}. يكتب حزمة جديدة إلى dest."""
+        CH = 0x20000
+        ins = {}  # موضع الإدراج المطلق (نهاية العقدة) ← tail
+        pts = []  # (offset مطلق، bytes)
+        for nd in self.nodes:
+            e = edits.get(nd[3])
+            if not e:
+                continue
+            for off, b in e[0]:
+                pts.append((nd[0] + off, b))
+            if e[1]:
+                ins[nd[0] + nd[1]] = ins.get(nd[0] + nd[1], b"") + e[1]
+        new_blocks, chunks = [], []  # chunks: (أصل مضغوط من الملف (coff,cs) | bytes)
+
+        def emit_raw(data):
+            for k in range(0, len(data), CH):
+                part = data[k:k + CH]
+                new_blocks.append((len(part), len(part), 0))
+                chunks.append(part)
+
+        for i, (us, cs, fl, coff, uoff) in enumerate(self.blocks):
+            u1 = uoff + us
+            if uoff in ins:
+                emit_raw(ins.pop(uoff))
+            mine = [(o, b) for o, b in pts if o < u1 and o + len(b) > uoff]
+            inner = [o for o in ins if uoff < o < u1]
+            if not mine and not inner:
+                new_blocks.append((us, cs, fl))
+                chunks.append((coff, cs))
+                continue
+            data = bytearray(self._block(i))
+            for o, b in mine:
+                for k in range(len(b)):
+                    if uoff <= o + k < u1:
+                        data[o + k - uoff] = b[k]
+            cuts = sorted(inner)
+            last = 0
+            for o in cuts:
+                emit_raw(bytes(data[last:o - uoff]))
+                emit_raw(ins.pop(o))
+                last = o - uoff
+            emit_raw(bytes(data[last:]))
+        end = self.blocks[-1][4] + self.blocks[-1][0] if self.blocks else 0
+        if end in ins:
+            emit_raw(ins.pop(end))
+        # العقد بعد كل إدراج تُزاح
+        tails = sorted((nd[0] + nd[1], len(edits[nd[3]][1])) for nd in self.nodes if edits.get(nd[3]) and edits[nd[3]][1])
+        nodes = []
+        for o, s, fl, name in self.nodes:
+            shift = sum(L for at, L in tails if at <= o and not (at == o + s))
+            grow = len(edits[name][1]) if edits.get(name) else 0
+            nodes.append((o + shift, s + grow, fl, name))
+        info = bytearray(self.hash)
+        info += _st.pack(">i", len(new_blocks))
+        for us, cs, fl in new_blocks:
+            info += _st.pack(">IIH", us, cs, fl)
+        info += _st.pack(">i", len(nodes))
+        for o, s, fl, name in nodes:
+            info += _st.pack(">qqI", o, s, fl) + name.encode("utf-8") + b"\x00"
+        flags = (self.flags & ~0x3F & ~0x80)
+        head = bytearray(self.mm[:self.sig_end]) + _st.pack(">I", self.version)
+        head += self.uver.encode() + b"\x00" + self.urev.encode() + b"\x00"
+        size_pos = len(head)
+        head += _st.pack(">qIII", 0, len(info), len(info), flags)
+        if self.version >= 7:
+            head += b"\x00" * (((len(head) + 15) & ~15) - len(head))
+        head += info
+        if flags & 0x200:
+            head += b"\x00" * (((len(head) + 15) & ~15) - len(head))
+        total = len(head) + sum(cs for _, cs, _ in new_blocks)
+        head[size_pos:size_pos + 8] = _st.pack(">q", total)
+        tmp = dest + ".arabizer_tmp"
+        with open(tmp, "wb") as out:
+            out.write(head)
+            for c in chunks:
+                if isinstance(c, tuple):
+                    co, cs = c
+                    for k in range(co, co + cs, 1 << 24):
+                        out.write(self.mm[k:min(co + cs, k + (1 << 24))])
+                else:
+                    out.write(c)
+        return tmp
+
+
+class UFSerialized:
+    """ملف Unity (SerializedFile): نقرأ الترويسة وجدول الأنواع والكائنات والملفات الخارجية."""
+
+    def __init__(self, read, size, name=""):
+        self.read, self.size, self.name = read, size, name
+        h = read(0, 48)
+        ms, fs, ver, do = _st.unpack(">IIII", h[:16])
+        if ver < 17 or ver > 40:
+            raise ValueError("إصدار ملف Unity غير مدعوم (%d)" % ver)
+        self.version = ver
+        self.big_endian = bool(h[16])
+        pos = 20
+        if ver >= 22:
+            ms, fs, do = _st.unpack(">IQQ", h[20:40])
+            pos = 48
+        self.meta_size, self.file_size, self.data_offset, self.header_size = ms, fs, do, pos
+        self.meta = read(pos, ms)
+        e = ">" if self.big_endian else "<"
+        self.e = e
+        m, q = self.meta, 0
+        self.unity_version, q = _cstr(m, q)
+        q += 4  # platform
+        self.type_tree = bool(m[q])
+        q += 1
+        nt = _st.unpack(e + "i", m[q:q + 4])[0]
+        q += 4
+        self.types = []
+        for _ in range(nt):
+            cid, q = self._read_type(q, False)
+            self.types.append(cid)
+        no = _st.unpack(e + "i", m[q:q + 4])[0]
+        q += 4
+        self.objects = []  # [pathID, byteStart, byteSize, classID, موضع byteStart في الملف]
+        for _ in range(no):
+            q = (q + pos + 3 & ~3) - pos
+            pid = _st.unpack(e + "q", m[q:q + 8])[0]
+            q += 8
+            at = pos + q
+            if ver >= 22:
+                bs = _st.unpack(e + "q", m[q:q + 8])[0]
+                q += 8
+            else:
+                bs = _st.unpack(e + "I", m[q:q + 4])[0]
+                q += 4
+            sz, tid = _st.unpack(e + "Ii", m[q:q + 8])
+            q += 8
+            cid = self.types[tid] if 0 <= tid < len(self.types) else tid
+            self.objects.append([pid, bs, sz, cid, at])
+        ns = _st.unpack(e + "i", m[q:q + 4])[0]
+        q += 4
+        for _ in range(ns):
+            q += 4
+            q = (q + pos + 3 & ~3) - pos
+            q += 8
+        ne = _st.unpack(e + "i", m[q:q + 4])[0]
+        q += 4
+        self.externals = []
+        for _ in range(ne):
+            _, q = _cstr(m, q)
+            q += 20
+            path, q = _cstr(m, q)
+            self.externals.append(path)
+
+    def _read_type(self, q, is_ref):
+        m, e, ver = self.meta, self.e, self.version
+        cid = _st.unpack(e + "i", m[q:q + 4])[0]
+        q += 4
+        q += 1  # stripped
+        sti = _st.unpack(e + "h", m[q:q + 2])[0]
+        q += 2
+        if (is_ref and sti >= 0) or cid == 114:
+            q += 16
+        q += 16
+        if self.type_tree:
+            nc, sb = _st.unpack(e + "ii", m[q:q + 8])
+            q += 8 + nc * (32 if ver >= 19 else 24) + sb
+            if ver >= 21:
+                if is_ref:
+                    for _ in range(3):
+                        _, q = _cstr(m, q)
+                else:
+                    nd = _st.unpack(e + "i", m[q:q + 4])[0]
+                    q += 4 + 4 * nd
+        return cid, q
+
+    def obj_data(self, o):
+        return self.read(self.data_offset + o[1], o[2])
+
+    def edits(self, changed):
+        """changed: {pathID: bytes جديدة}. يعيد (تعديلات في أماكنها [(offset, bytes)], ذيل يُلحق)."""
+        e = self.e
+        end = self.size
+        tail = bytearray()
+        patches = []
+        for o in self.objects:
+            nb = changed.get(o[0])
+            if nb is None:
+                continue
+            pad = (-(end + len(tail))) & 7
+            tail += b"\x00" * pad
+            start = end + len(tail) - self.data_offset
+            tail += nb
+            if self.version >= 22:
+                patches.append((o[4], _st.pack(e + "qI", start, len(nb))))
+            else:
+                patches.append((o[4], _st.pack(e + "II", start, len(nb))))
+        new_size = end + len(tail)
+        if self.version >= 22:
+            patches.append((24, _st.pack(">Q", new_size)))
+        else:
+            patches.append((4, _st.pack(">I", new_size)))
+        return patches, bytes(tail)
+
+
+def _uf_str(data, p, e="<"):
+    n = _st.unpack(e + "i", data[p:p + 4])[0]
+    if n < 0 or p + 4 + n > len(data):
+        raise ValueError("bad string")
+    s = data[p + 4:p + 4 + n].decode("utf-8", "replace")
+    return s, (p + 4 + n + 3) & ~3
+
+
+def uf_scan_strings(data, start=0):
+    """يجد النصوص المخزّنة بصيغة Unity (طول 4 بايت ثم UTF-8 ثم حشو أصفار حتى مضاعف 4) داخل بيانات كائن.
+    يعيد [(موضع الطول، طول البايتات، النص)]."""
+    out = []
+    for m in UF_STR_RE.finditer(data, start + 4):
+        s0 = m.start()
+        L = _st.unpack("<i", data[s0 - 4:s0])[0]
+        if L < 2 or L > m.end() - s0 or L > 200000:
+            continue
+        end = s0 + L
+        pad = (-end) & 3
+        if end + pad > len(data) or any(data[end:end + pad]):
+            continue
+        try:
+            s = data[s0:end].decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        out.append((s0 - 4, L, s))
+    return out
+
+
+def uf_replace_strings(data, repl):
+    """repl: [(موضع الطول، طول البايتات القديم، نص جديد)] — يعيد بيانات الكائن بعد الاستبدال.
+    بعد كل نص تحاذي Unity إلى 4 بايت، فنعيد الحشو ليبدأ ما بعده محاذياً كما كان."""
+    out = bytearray()
+    last = 0
+    for pos, L, new in sorted(repl):
+        b = new.encode("utf-8")
+        old_end = pos + 4 + L
+        out += data[last:pos]
+        out += _st.pack("<i", len(b)) + b
+        out += b"\x00" * ((-len(out)) & 3)
+        last = old_end + ((-old_end) & 3)
+    out += data[last:]
+    return bytes(out)
+
+
+def uf_font_blob(data):
+    """موضع بيانات ملف الخط (TTF/OTF) داخل كائن Font: (موضع الطول، الطول) أو None."""
+    for sig in UF_SFNT:
+        k = data.find(sig, 4)
+        while k >= 4:
+            L = _st.unpack("<i", data[k - 4:k])[0]
+            if 1000 < L <= len(data) - k:
+                return k - 4, L
+            k = data.find(sig, k + 1)
+    return None
+
+
+# ---- طبقة التعريب فوق القارئ ----
+UF_INDEX = "unity_assets.json"
+
+
+def _uf_data_dir(root):
+    u = unity_info(root)
+    return u, u.get("data")
+
+
+def _uf_candidates(data_dir):
+    """ملفات Unity القابلة للتعريب: ‎.assets / level / ‎.bundle وأي ملف يبدأ بـ UnityFS."""
+    out = []
+    skip_ext = (".ress", ".resource", ".dll", ".dylib", ".so", ".json", ".xml", ".txt", ".usm", ".acb", ".awb",
+                ".png", ".jpg", ".mp4", ".bank", ".wem", ".bnk", ".pck", ".db", ".ini", ".dat", ".info", ".config",
+                ".h", ".playable", ".manifest", ".hash")
+    for dp, dns, fns in os.walk(data_dir):
+        dns[:] = [d for d in dns if d not in ("Managed", "il2cpp_data", "MonoBleedingEdge", "Plugins", "CRIVideo_PC",
+                                               "CRISound", BACKUP_DIR)]
+        for fn in fns:
+            low = fn.lower()
+            if low.endswith(skip_ext) or low.startswith("."):
+                continue
+            p = os.path.join(dp, fn)
+            try:
+                with open(p, "rb") as f:
+                    head = f.read(20)
+            except OSError:
+                continue
+            if head.startswith(b"UnityFS\x00"):
+                out.append((p, "bundle"))
+            elif low.endswith(".assets") or re.fullmatch(r"level\d+", low) or low in ("globalgamemanagers", "mainData"):
+                try:
+                    ver = _st.unpack(">I", head[8:12])[0]
+                except _st.error:
+                    continue
+                if 17 <= ver <= 40:
+                    out.append((p, "assets"))
+    return out
+
+
+def _uf_open(path, kind, log=print):
+    """يعيد [(اسم الملف الداخلي، UFSerialized)] و الحزمة (أو None)."""
+    if kind == "assets":
+        f = open(path, "rb")
+        size = os.path.getsize(path)
+
+        def rd(off, n, f=f):
+            f.seek(off)
+            return f.read(n)
+        return [(os.path.basename(path), UFSerialized(rd, size, os.path.basename(path)))], f
+    b = UFBundle(path)
+    out = []
+    for o, s, fl, name in b.nodes:
+        if name.lower().endswith((".ress", ".resource")) or s < 64:
+            continue
+        try:
+            out.append((name, UFSerialized(lambda off, n, o=o: b.read(o + off, n), s, name)))
+        except Exception:  # noqa
+            pass
+    return out, b
+
+
+def _uf_close(h):
+    try:
+        h.close()
+    except Exception:  # noqa
+        pass
+
+
+def _uf_mono_scripts(sf, scripts):
+    for o in sf.objects:
+        if o[3] != UF_CLASS_MONOSCRIPT:
+            continue
+        try:
+            d = sf.obj_data(o)
+            _, p = _uf_str(d, 0)
+            p += 4 + 16
+            cls, p = _uf_str(d, p)
+            ns, p = _uf_str(d, p)
+            scripts[(sf.name.lower(), o[0])] = (ns + "." + cls) if ns else cls
+        except Exception:  # noqa
+            pass
+
+
+def _uf_script_of(sf, data, scripts):
+    try:
+        fid, pid = _st.unpack("<iq", data[16:28])
+    except _st.error:
+        return ""
+    if fid == 0:
+        key = sf.name.lower()
+    elif 0 < fid <= len(sf.externals):
+        key = re.split(r"[\\/]", sf.externals[fid - 1])[-1].lower()
+    else:
+        return ""
+    return scripts.get((key, pid), "")
+
+
+def _uf_wanted(s, liberal, src_lang="en"):
+    if not looks_translatable(s) or len(s) > 20000:
+        return False
+    if src_lang in ("en", "", "auto") and UF_CJK.search(s):
+        return False
+    if liberal:
+        return True
+    w = s.split()
+    return len(w) >= 3 or (len(w) >= 2 and s.rstrip()[-1:] in ".!?…:")
+
+
+def _uf_object_texts(sf, o, data, scripts, src_lang):
+    """النصوص القابلة للترجمة في كائن: [(موضع، طول، نص)] أو للنصوص النصية JSON: [(None, None, نص)]."""
+    cid = o[3]
+    if cid == UF_CLASS_MONOBEHAVIOUR:
+        cls = _uf_script_of(sf, data, scripts)
+        liberal = bool(cls and UF_TEXT_CLASSES.search(cls))
+        return [(p, L, s) for p, L, s in uf_scan_strings(data, 28) if p >= 28 + 4 and _uf_wanted(s, liberal, src_lang)]
+    if cid == UF_CLASS_TEXTMESH:
+        try:
+            s, _ = _uf_str(data, 12)
+        except Exception:  # noqa
+            return []
+        return [(12, len(s.encode("utf-8")), s)] if _uf_wanted(s, True, src_lang) else []
+    if cid == UF_CLASS_TEXTASSET:
+        try:
+            _, p = _uf_str(data, 0)
+            body, _ = _uf_str(data, p)
+        except Exception:  # noqa
+            return []
+        t = body.strip()
+        if not (t[:1] in "{[" and t[-1:] in "}]"):
+            return []
+        try:
+            j = json.loads(body)
+        except ValueError:
+            return []
+        acc = []
+
+        def walk(v):
+            if isinstance(v, str):
+                if _uf_wanted(v, False, src_lang) or (_uf_wanted(v, True, src_lang) and " " in v):
+                    acc.append((None, None, v))
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+            elif isinstance(v, dict):
+                for x in v.values():
+                    walk(x)
+        walk(j)
+        return acc
+    return []
+
+
+def unity_assets_extract(root, log=print, src_lang="en", progress=None):
+    """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
+    u, data_dir = _uf_data_dir(root)
+    if not data_dir or not os.path.isdir(data_dir):
+        return []
+    files = _uf_candidates(data_dir)
+    log("Unity: فحص %d ملف بيانات داخل اللعبة..." % len(files))
+    if any(k == "bundle" for _, k in files):
+        _ensure_module("lz4", "lz4", lambda *_: None)  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة)
+    scripts = {}
+    opened = []
+    for i, (p, kind) in enumerate(files):
+        src = _clean_original(root, os.path.relpath(p, root), p)
+        try:
+            sfs, h = _uf_open(src, kind, log)
+        except Exception as e:  # noqa
+            log("تخطي %s: %s" % (os.path.basename(p), e))
+            continue
+        for _, sf in sfs:
+            _uf_mono_scripts(sf, scripts)
+        opened.append((p, kind, sfs, h))
+    texts, seen, index, fonts = [], set(), {}, 0
+    for i, (p, kind, sfs, h) in enumerate(opened):
+        if progress:
+            progress(i, len(opened))
+        rel = os.path.relpath(p, root)
+        for node, sf in sfs:
+            for o in sf.objects:
+                if o[3] not in (UF_CLASS_MONOBEHAVIOUR, UF_CLASS_TEXTASSET, UF_CLASS_TEXTMESH, UF_CLASS_FONT):
+                    continue
+                if o[2] > 64 << 20:
+                    continue
+                try:
+                    data = sf.obj_data(o)
+                except Exception:  # noqa
+                    continue
+                if o[3] == UF_CLASS_FONT:
+                    if uf_font_blob(data):
+                        index.setdefault(rel, {"kind": kind, "nodes": {}})["nodes"].setdefault(node, []).append(o[0])
+                        fonts += 1
+                    continue
+                found = _uf_object_texts(sf, o, data, scripts, src_lang)
+                if not found:
+                    continue
+                index.setdefault(rel, {"kind": kind, "nodes": {}})["nodes"].setdefault(node, []).append(o[0])
+                for _, _, s in found:
+                    if s not in seen:
+                        seen.add(s)
+                        texts.append(s)
+        _uf_close(h)
+    sql = {}
+    for p in _uf_sqlite_files(data_dir):
+        rel = os.path.relpath(p, root)
+        try:
+            cols, found = _uf_sqlite_scan(_clean_original(root, rel, p), src_lang)
+        except Exception as e:  # noqa
+            log("تخطي %s: %s" % (os.path.basename(p), e))
+            continue
+        if cols:
+            sql[rel] = cols
+            for s in found:
+                if s not in seen:
+                    seen.add(s)
+                    texts.append(s)
+            log("قاعدة بيانات %s: %d جدول فيه نصوص" % (os.path.basename(p), len(cols)))
+    os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
+    with open(os.path.join(root, BACKUP_DIR, UF_INDEX), "w", encoding="utf-8") as f:
+        json.dump({"version": VERSION, "files": index, "sqlite": sql, "texts": texts, "src_lang": src_lang}, f,
+                  ensure_ascii=False)
+    log("Unity: %d نص في %d ملف، و%d خط داخل ملفات اللعبة" % (len(texts), len(index), fonts))
+    return texts
+
+
+def unity_assets_index(root):
+    try:
+        return json.load(open(os.path.join(root, BACKUP_DIR, UF_INDEX), encoding="utf-8"))
+    except Exception:  # noqa
+        return None
+
+
+def _ensure_module(mod, pip_name, log=print):
+    import importlib
+    import subprocess
+    try:
+        return importlib.import_module(mod)
+    except ImportError:
+        pass
+    log("تثبيت %s ..." % pip_name)
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", pip_name],
+                   capture_output=True, creationflags=_NOWIN)
+    importlib.invalidate_caches()
+    try:
+        return importlib.import_module(mod)
+    except ImportError:
+        return None
+
+
+UF_AR_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def font_add_arabic(base_bytes, arabic_path):
+    """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
+    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF)."""
+    import copy
+    from fontTools.ttLib import TTFont
+    base = TTFont(io.BytesIO(base_bytes), lazy=False)
+    ar = TTFont(arabic_path, lazy=False)
+    if "glyf" not in base or "glyf" not in ar:
+        return None
+    if base["head"].unitsPerEm != ar["head"].unitsPerEm:
+        from fontTools.ttLib.scaleUpem import scale_upem
+        scale_upem(ar, base["head"].unitsPerEm)
+    bc = base.getBestCmap() or {}
+    want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
+            if cp not in bc and any(a <= cp <= b for a, b in UF_AR_RANGES)}
+    if not want:
+        return None
+    order = list(base.getGlyphOrder())
+    names = set(order)
+    glyf, hmtx = base["glyf"], base["hmtx"]
+    amap = {}
+
+    def add(g):
+        if g in amap:
+            return amap[g]
+        new = "ar." + g
+        while new in names:
+            new += "_"
+        amap[g] = new
+        names.add(new)
+        gl = copy.deepcopy(ar["glyf"][g])
+        if gl.isComposite():
+            for c in gl.components:
+                c.glyphName = add(c.glyphName)
+        order.append(new)
+        glyf.glyphs[new] = gl
+        hmtx.metrics[new] = ar["hmtx"].metrics[g]
+        return new
+    for cp, g in sorted(want.items()):
+        n = add(g)
+        for t in base["cmap"].tables:
+            if t.isUnicode() and (t.format != 4 or cp <= 0xFFFF):
+                t.cmap[cp] = n
+    base.setGlyphOrder(order)
+    glyf.glyphOrder = order
+    if "post" in base and base["post"].formatType == 3.0:
+        pass
+    out = io.BytesIO()
+    base.save(out)
+    return out.getvalue()
+
+
+def _uf_catalog_no_crc(data_dir, root, log=print):
+    """Addressables يتحقق من CRC للحزم المحلية: نصفّره في الكتالوج (بنفس الطول) لتقبل اللعبة الحزم المعدّلة."""
+    import base64
+    n = 0
+    for dp, _, fns in os.walk(data_dir):
+        for fn in fns:
+            if not (fn.startswith("catalog") and fn.endswith(".json")):
+                continue
+            p = os.path.join(dp, fn)
+            src = _clean_original(root, os.path.relpath(p, root), p)
+            try:
+                txt = open(src, encoding="utf-8").read()
+                m = re.search(r'"m_ExtraDataString"\s*:\s*"([A-Za-z0-9+/=]*)"', txt)
+                if not m:
+                    continue
+                raw = base64.b64decode(m.group(1))
+                pat = re.compile(re.escape('"m_Crc":'.encode("utf-16-le")) + rb"((?:[0-9]\x00)+)")
+
+                def z(mm):
+                    k = len(mm.group(1)) // 2
+                    return mm.group(0)[:-len(mm.group(1))] + ("0" + " " * (k - 1)).encode("utf-16-le")
+                new = pat.sub(z, raw)
+                if new == raw and src == p:
+                    continue
+                _backup_once(root, p)
+                txt = txt[:m.start(1)] + base64.b64encode(new).decode() + txt[m.end(1):]
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(txt)
+                n += 1
+            except Exception as e:  # noqa
+                log("تعذر تعديل %s: %s" % (fn, e))
+    return n
+
+
+def _mac_resign(app, log=print):
+    """بعد تعديل ملفات داخل تطبيق الماك ينكسر توقيعه فيرفض النظام تشغيله: نعيد توقيعه محلياً."""
+    import subprocess
+    if sys.platform != "darwin" or not os.path.isdir(app):
+        return False
+    try:
+        r = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], capture_output=True, text=True, timeout=600)
+        subprocess.run(["xattr", "-cr", app], capture_output=True, timeout=120)
+        if r.returncode != 0:
+            log("تعذر إعادة توقيع التطبيق: %s" % (r.stderr or "").strip()[:300])
+            return False
+        log("أُعيد توقيع تطبيق اللعبة محلياً (لازم بعد تعديل ملفاته).")
+        return True
+    except Exception as ex:  # noqa
+        log("تعذر إعادة توقيع التطبيق: %s" % ex)
+        return False
+
+
+def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, progress=None):
+    """يكتب الترجمات داخل ملفات اللعبة ويضيف الحروف العربية لخطوطها. يبدأ دائماً من الملفات الأصلية
+    (النسخة الاحتياطية) فيمكن إعادة التطبيق بأمان. يعيد عدد النصوص المكتوبة."""
+    import shutil
+    idx = unity_assets_index(root)
+    if not idx or not (idx.get("files") or idx.get("sqlite")):
+        return 0
+    u, data_dir = _uf_data_dir(root)
+    src_lang = idx.get("src_lang") or "en"
+    tr = {k: arabize(v, mode, wrap) for k, v in mem.items() if v and has_arabic(v)}
+    ar_font = None
+    try:
+        ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+        if not _ensure_module("fontTools", "fonttools", log):
+            ar_font = None
+    except Exception as e:  # noqa
+        log("تعذر تجهيز الخط العربي: %s" % e)
+    _ensure_module("lz4", "lz4", lambda *_: None)
+    font_cache = {}
+    # MonoScripts لمعرفة نوع كل مكوّن (نص أم غيره) كما في الاستخراج
+    scripts = {}
+    for p, kind in _uf_candidates(data_dir):
+        src = _clean_original(root, os.path.relpath(p, root), p)
+        try:
+            sfs, h = _uf_open(src, kind)
+            for _, sf in sfs:
+                _uf_mono_scripts(sf, scripts)
+            _uf_close(h)
+        except Exception:  # noqa
+            pass
+    written, changed_files, fonts_done = 0, 0, 0
+    items = list(idx["files"].items())
+    for i, (rel, ent) in enumerate(items):
+        if progress:
+            progress(i, len(items))
+        target = os.path.join(root, rel)
+        if not os.path.isfile(target):
+            continue
+        src = _clean_original(root, rel, target)
+        try:
+            sfs, h = _uf_open(src, ent["kind"])
+        except Exception as e:  # noqa
+            log("تخطي %s: %s" % (rel, e))
+            continue
+        edits = {}
+        for node, sf in sfs:
+            want = set(ent["nodes"].get(node) or [])
+            if not want:
+                continue
+            changed = {}
+            for o in sf.objects:
+                if o[0] not in want:
+                    continue
+                data = sf.obj_data(o)
+                if o[3] == UF_CLASS_FONT:
+                    fb = uf_font_blob(data) if ar_font else None
+                    if not fb:
+                        continue
+                    pos, L = fb
+                    blob = data[pos + 4:pos + 4 + L]
+                    key = hash(blob)
+                    if key not in font_cache:
+                        try:
+                            font_cache[key] = font_add_arabic(blob, ar_font)
+                        except Exception as e:  # noqa
+                            log("تعذر دمج الخط العربي: %s" % e)
+                            font_cache[key] = None
+                    nf = font_cache[key]
+                    if nf:
+                        changed[o[0]] = data[:pos] + _st.pack("<i", len(nf)) + nf + b"\x00" * ((-len(nf)) & 3) + \
+                            data[pos + 4 + L + ((-(pos + 4 + L)) & 3):]
+                        fonts_done += 1
+                    continue
+                found = _uf_object_texts(sf, o, data, scripts, src_lang)
+                if o[3] == UF_CLASS_TEXTASSET:
+                    if not any(s in tr for _, _, s in found):
+                        continue
+                    _, p = _uf_str(data, 0)
+                    body, pend = _uf_str(data, p)
+                    j = json.loads(body)
+
+                    def sub(v):
+                        if isinstance(v, str):
+                            return tr.get(v, v)
+                        if isinstance(v, list):
+                            return [sub(x) for x in v]
+                        if isinstance(v, dict):
+                            return {k: sub(x) for k, x in v.items()}
+                        return v
+                    nb = json.dumps(sub(j), ensure_ascii=False, indent=1 if "\n" in body[:200] else None)
+                    written += sum(1 for _, _, s in found if s in tr)
+                    changed[o[0]] = uf_replace_strings(data, [(p, len(body.encode("utf-8")), nb)])
+                    continue
+                repl = [(pp, L, tr[s]) for pp, L, s in found if s in tr]
+                if repl:
+                    written += len(repl)
+                    changed[o[0]] = uf_replace_strings(data, repl)
+            if changed:
+                edits[node] = sf.edits(changed)
+        if not edits:
+            _uf_close(h)
+            if src != target and os.path.isfile(src):
+                shutil.copy2(src, target)  # لم يعد فيه ما يُترجم: نعيده لأصله
+            continue
+        _backup_once(root, target)
+        try:
+            if ent["kind"] == "bundle":
+                tmp = h.write(target, edits)
+                _uf_close(h)
+            else:
+                _uf_close(h)
+                tmp = target + ".arabizer_tmp"
+                shutil.copyfile(src, tmp)
+                patches, tail = list(edits.values())[0]
+                with open(tmp, "r+b") as f:
+                    for off, b in patches:
+                        f.seek(off)
+                        f.write(b)
+                    f.seek(0, 2)
+                    f.write(tail)
+            os.replace(tmp, target)
+            changed_files += 1
+        except Exception as e:  # noqa
+            _uf_close(h)
+            log("تعذر كتابة %s: %s" % (rel, e))
+    for rel, cols in (idx.get("sqlite") or {}).items():
+        target = os.path.join(root, rel)
+        if not os.path.isfile(target):
+            continue
+        src = _clean_original(root, rel, target)
+        _backup_once(root, target)
+        if src == target:
+            src = _clean_original(root, rel, target)
+        try:
+            k = _uf_sqlite_apply(src, target, cols, tr)
+            written += k
+            changed_files += 1 if k else 0
+        except Exception as e:  # noqa
+            log("تعذر كتابة %s: %s" % (rel, e))
+    if changed_files and any(ent["kind"] == "bundle" for ent in idx["files"].values()):
+        _uf_catalog_no_crc(data_dir, root, log)
+    if u.get("platform") == "mac" and changed_files:
+        _mac_resign(os.path.join(root, u["exe"]), log)
+    log("Unity: كُتب %d نص عربي داخل %d ملف، وأضيفت الحروف العربية إلى %d خط" % (written, changed_files, fonts_done))
+    return written
+
+
+# ---- قواعد بيانات SQLite داخل StreamingAssets (بعض الألعاب تحفظ الحوارات والجداول فيها) ----
+UF_SQL_SKIP = re.compile(r"^(_?save|_auto|autosave|empty|savedata|preload|cache|user|player)", re.I)
+UF_SQL_EN_COL = re.compile(r"(^|_)(en|eng|english|en_?us)$|^text_?en|^en_?text", re.I)
+UF_SQL_LANG_COL = re.compile(r"(^|_)(cn|zh|chs|cht|tw|jp|ja|kr|ko|ru|de|fr|es|pt|it|tr|th|vi|ar)(_\w+)?$", re.I)
+UF_SQL_TEXT_COL = re.compile(r"(text|desc|content|name|title|dialog|msg|message|tips?|label|info|story|talk|line|"
+                             r"caption|hint|subtitle|quest|word)", re.I)
+
+
+def _uf_sqlite_files(data_dir):
+    out = []
+    for dp, dns, fns in os.walk(data_dir):
+        dns[:] = [d for d in dns if d not in ("CRIVideo_PC", "CRISound", BACKUP_DIR, "il2cpp_data", "Managed")]
+        for fn in fns:
+            if UF_SQL_SKIP.match(fn):
+                continue
+            p = os.path.join(dp, fn)
+            try:
+                if os.path.getsize(p) < 4096:
+                    continue
+                with open(p, "rb") as f:
+                    if f.read(16) != b"SQLite format 3\x00":
+                        continue
+            except OSError:
+                continue
+            out.append(p)
+    return out
+
+
+def _uf_sqlite_scan(path, src_lang="en"):
+    """يعيد ({جدول: [أعمدة]}, [نصوص]) للأعمدة التي فيها نصوص قابلة للترجمة."""
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro&immutable=1" % path.replace("?", "%3f"), uri=True)
+    try:
+        cols_out, texts = {}, []
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        for t in tables:
+            try:
+                cols = [(r[1], (r[2] or "").upper()) for r in con.execute('PRAGMA table_info("%s")' % t.replace('"', '""'))]
+            except Exception:  # noqa
+                continue
+            names = [c for c, _ in cols]
+            has_langs = any(UF_SQL_LANG_COL.search(c) for c in names)
+            for c, typ in cols:
+                if typ and not any(k in typ for k in ("TEXT", "CHAR", "CLOB", "VARCHAR")):
+                    continue
+                en_col = bool(UF_SQL_EN_COL.search(c))
+                if has_langs and not en_col:
+                    continue  # أعمدة لغات أخرى (صيني/ياباني...) نتركها
+                if not en_col and not UF_SQL_TEXT_COL.search(c):
+                    continue
+                try:
+                    vals = [r[0] for r in con.execute('SELECT "%s" FROM "%s"' % (c.replace('"', '""'), t.replace('"', '""')))
+                            if isinstance(r[0], str)]
+                except Exception:  # noqa
+                    continue
+                good = [v for v in vals if _uf_wanted(v, True, src_lang)]
+                if not good or (not en_col and len(good) < max(1, len(vals) // 5)):
+                    continue
+                cols_out.setdefault(t, []).append(c)
+                texts += good
+        return cols_out, texts
+    finally:
+        con.close()
+
+
+def _uf_sqlite_apply(src, target, cols, tr):
+    import sqlite3
+    import shutil
+    tmp = target + ".arabizer_tmp"
+    shutil.copyfile(src, tmp)
+    con = sqlite3.connect(tmp)
+    n = 0
+    try:
+        for t, cs in cols.items():
+            qt = '"%s"' % t.replace('"', '""')
+            for c in cs:
+                qc = '"%s"' % c.replace('"', '""')
+                try:
+                    rows = list(con.execute("SELECT rowid, %s FROM %s" % (qc, qt)))
+                except Exception:  # noqa
+                    continue  # جدول WITHOUT ROWID
+                for rid, v in rows:
+                    if isinstance(v, str) and v in tr:
+                        con.execute("UPDATE %s SET %s=? WHERE rowid=?" % (qt, qc), (tr[v], rid))
+                        n += 1
+        con.commit()
+    finally:
+        con.close()
+    os.replace(tmp, target)
+    return n
 
 # ---------------- RPG Maker: خط عربي ----------------
 def install_rpgmaker_font(data_dir, root, log=print):
@@ -13914,6 +14947,7 @@ def make_report(entry=None):
                 z.writestr("game/detect.txt", "error: %s" % ex)
             for rel in ("BepInEx/LogOutput.log", "BepInEx/config/AutoTranslatorConfig.ini",
                         "BepInEx/ArabizerTMPFont.status.txt", "BepInEx/config/com.arabizer.tmpfont.cfg",
+                        "_arabizer_backup/unity_assets.json",
                         "BepInEx/Translation/ar/Text/_AutoGeneratedTranslations.txt", "doorstop_config.ini"):
                 d = tail(os.path.join(root, *rel.split("/")), 60000)  # Unity: سجل الإضافة وإعداداتها وعينة الترجمات
                 if d is not None:
@@ -14459,17 +15493,28 @@ def _live_memory():
 
 
 def unity_load(info):
-    keys = []
+    keys, seen = [], set()
     for p in _xunity_files(info["root"]):
         txt, _ = _read_text(p)
         for line in txt.splitlines():
             kv = KvHandler._split(line)
             if kv:
                 k = kv[0].replace("\\=", "=").replace("\\n", "\n")
-                if looks_translatable(k) and k not in keys:
+                if looks_translatable(k) and k not in seen:
+                    seen.add(k)
                     keys.append(k)
+    idx = unity_assets_index(info["root"])  # نصوص داخل ملفات اللعبة نفسها (التعريب بدون BepInEx)
+    for k in (idx or {}).get("texts", []):
+        if k not in seen:
+            seen.add(k)
+            keys.append(k)
     live = _live_memory()
     mem = {k: live[k] for k in keys if live.get(k)}
+    try:
+        d = json.load(open(os.path.join(info["root"], BACKUP_DIR, "memory.json"), encoding="utf-8"))
+        mem.update({k: v for k, v in d.get("memory", d).items() if v and k in seen})
+    except Exception:  # noqa
+        pass
     return keys, mem
 
 
@@ -14493,17 +15538,34 @@ def unity_save(info, mem, wrap=0, log=print):
         json.dump(live, open(os.path.join(CACHE_DIR, "live_memory.json"), "w", encoding="utf-8"), ensure_ascii=False)
     except Exception:  # noqa
         pass
-    log("حُفظت %d ترجمة في ملفات XUnity (اضغط Alt+R داخل اللعبة لإعادة تحميلها)" % n)
+    if n:
+        log("حُفظت %d ترجمة في ملفات XUnity (اضغط Alt+R داخل اللعبة لإعادة تحميلها)" % n)
+    if unity_assets_index(info["root"]):
+        # الطبقة الأساسية: الترجمة مكتوبة داخل ملفات اللعبة نفسها
+        _write_text(os.path.join(info["root"], BACKUP_DIR, "memory.json"),
+                    json.dumps({"app": "GameArabizer", "version": VERSION,
+                                "memory": {k: v for k, v in mem.items() if v}}, ensure_ascii=False, indent=1))
+        n += unity_assets_apply(info["root"], mem, game_mode(info), wrap, log)
     return n
 
 
-def _unity_tips(u):
+def _unity_tips(u, offline=False, live=True):
+    if not live:
+        msg = ("كُتبت الترجمة العربية داخل ملفات اللعبة نفسها، وأضيفت الحروف العربية إلى خطوطها.\n"
+               "شغّل اللعبة بشكل عادي (من Steam أو من مكتبة البرنامج) — لا تحتاج هذا البرنامج مفتوحاً.\n\n"
+               "ملاحظة: الترجمة أثناء اللعب (BepInEx) غير مدعومة لهذه النسخة من اللعبة، فقد تبقى بعض\n"
+               "النصوص المبنية داخل كود اللعبة بالإنجليزي.")
+        if u.get("platform") == "mac":
+            msg += "\n\nأعيد توقيع تطبيق اللعبة محلياً بعد تعديله (ضروري ليقبل الماك تشغيله)."
+        return msg + "\n\nللتراجع اضغط «استرجاع الأصل» (أو «تحقق من سلامة الملفات» في Steam)."
     how = "شغّل اللعبة بشكل عادي"
     if u["platform"] in ("mac", "linux"):
         how = "شغّل اللعبة عبر الملف run_bepinex.sh الموجود في مجلدها"
     msg = ("1) %s.\n2) اترك هذا البرنامج مفتوحاً أثناء اللعب.\n\n"
            "ستتحول النصوص إلى العربية تلقائياً عند ظهورها، مع خط عربي.\n"
            "النصوص المترجمة تُحفظ داخل اللعبة، فلن تحتاج البرنامج لها مرة أخرى." % how)
+    if offline:
+        msg += "\n\nوكُتبت أيضاً الترجمة الموجودة في ملفات اللعبة داخلها مباشرة، مع خط عربي مدمج في خطوطها."
     if u["il2cpp"]:
         msg += "\n\nأول تشغيل للعبة سيكون أبطأ من المعتاد (دقيقة أو أكثر) لأن الإضافة تجهّز نفسها."
     if sys.platform == "darwin" and u["platform"] == "win":
@@ -14561,8 +15623,25 @@ def arabize_game(folder, cfg, cb):
     # ---------- Unity ----------
     if info["engine"] == "unity":
         cb.stage(1)
-        cb.status("جاري تثبيت إضافات التعريب والخط العربي في اللعبة...")
-        u = install_unity_mod(info["root"], cb.log, cb.progress, cfg.get("source_lang", "en"))
+        src_lang = cfg.get("source_lang", "en")
+        # 1) الأساس: النصوص والخطوط داخل ملفات اللعبة نفسها (‎.assets / حزم Addressables) — بدون BepInEx
+        cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
+        offline = []
+        try:
+            offline = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress)
+        except Exception as e:  # noqa
+            cb.log("تعذرت قراءة ملفات Unity مباشرة: %s" % e)
+        # 2) فوقه: BepInEx + XUnity لترجمة ما تبقى أثناء اللعب، إن كانت اللعبة تدعمه
+        cb.status("جاري تثبيت إضافة الترجمة أثناء اللعب...")
+        live_err = None
+        try:
+            u = install_unity_mod(info["root"], cb.log, cb.progress, src_lang)
+        except RuntimeError as e:
+            if not offline and not unity_assets_index(info["root"]):
+                raise
+            live_err = str(e)
+            u = unity_info(info["root"])
+            cb.log("الترجمة أثناء اللعب غير متاحة لهذه اللعبة (%s) — نكتفي بالتعريب داخل ملفاتها." % e)
         keys, mem = unity_load(info)
         proj = Project()
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
@@ -14571,9 +15650,11 @@ def arabize_game(folder, cfg, cb):
         if proj.missing():
             cb.stage(2)
             translate_project(proj, cfg, cb, draft_root=info["root"])
-            cb.stage(3)
-            unity_save(info, proj.memory, wrap, cb.log)
-        return done_result(proj, "✔ تم تجهيز اللعبة للتعريب!", _unity_tips(u))
+        cb.stage(3)
+        cb.status("جاري كتابة التعريب والخط العربي داخل ملفات اللعبة...")
+        unity_save(info, proj.memory, wrap, cb.log)
+        return done_result(proj, "✔ تم تعريب اللعبة!" if live_err else "✔ تم تجهيز اللعبة للتعريب!",
+                           _unity_tips(u, offline=bool(offline), live=live_err is None))
 
     # ---------- Ren'Py ----------
     if info["engine"] == "renpy":
@@ -14796,7 +15877,12 @@ def verify_game(root, proj=None):
     elif eng == "unity":
         r_ = info.get("root")
         has = os.path.isdir(os.path.join(r_, "BepInEx"))
-        add("ok" if has else "bad", "إضافة التعريب (BepInEx) مثبتة" if has else "إضافة التعريب غير مثبتة")
+        idx = unity_assets_index(r_)
+        if idx:
+            add("ok", "التعريب مكتوب داخل ملفات اللعبة (%d ملف)" % len(idx.get("files") or {}))
+        add("ok" if has else ("warn" if idx else "bad"),
+            "إضافة الترجمة أثناء اللعب (BepInEx) مثبتة" if has else
+            "الترجمة أثناء اللعب (BepInEx) غير مثبتة" + (" — يكفي التعريب داخل الملفات" if idx else ""))
         if has and os.name != "nt" and os.path.isfile(os.path.join(r_, "winhttp.dll")):
             add("ok", "إعداد تشغيل الإضافة عبر Wine موجود")
     if drafts_load(root):
