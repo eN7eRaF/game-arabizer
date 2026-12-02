@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.1"
+VERSION = "5.56.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7463,9 +7463,11 @@ def _uf_wanted(s, liberal, src_lang="en"):
         return False
     if any(UF_PASCAL.fullmatch(w.strip(".,:;!?'\"()")) for w in t.split()):
         return False  # أسماء برمجية: OtherBg / MapPosX / ScriptId
-    if re.search(r"[A-Za-z]:[A-Za-z]|:\s+$|[a-z][A-Z]\b|\b[A-Za-z]+\d+\b", s):
+    if re.search(r"[A-Za-z]:[A-Za-z]|:\s+$|[a-z][A-Z]\b|\b[A-Za-z]+\d+\b|\b\d+[A-Za-z]{2,}\b", s):
         return False  # CamDir:SW / «X : » / handsD / Equip1
     core = re.sub(r"[^A-Za-z]", "", t)
+    if src_lang in ("en", "", "auto") and (len(core) < 2 or (" " not in t and t.islower())):
+        return False  # D / U / topdown / walking / usiro: معرّفات لا نصوص
     if (len(core) >= 3 and len(set(core.lower())) <= 2) or (len(core) <= 2 and not core.isupper()):
         return False  # aaaa / ssss / Bg / v'
     if sum(1 for c in t if c.isalnum() or c in " .,!?'’-…:\"()") < 0.8 * len(t):
@@ -7474,6 +7476,33 @@ def _uf_wanted(s, liberal, src_lang="en"):
         return True
     w = t.split()
     return len(w) >= 3 and (t[-1:] in ".!?…" or len(w) >= 5) and t[:1].isupper()
+
+
+UF_JSON_TEXT_KEY = re.compile(r"(^|_)(text|texts|message|messages|msg|desc|description|caption|dialog|dialogue|line|lines|"
+                              r"talk|title|subtitle|tips?|hint|body|content|speech|sentence|display_?name|label_?text|"
+                              r"en|english|value)$", re.I)
+
+
+def _uf_json_ok(v, key, src_lang="en"):
+    """نصوص JSON: تحت مفاتيح نصية فقط (text/message/desc...)، أو جملة كاملة واضحة. ملفات الخرائط وسكربتات
+    الأحداث والذكاء الاصطناعي مليئة بمعرّفات (Main / Wait / tilelayer) ترجمتها تكسر اللعبة."""
+    k = re.sub(r"([a-z])([A-Z])", r"\1_\2", str(key or ""))
+    if UF_JSON_TEXT_KEY.search(k):
+        return _uf_wanted(v, True, src_lang)
+    return _uf_wanted(v, False, src_lang)
+
+
+def _uf_json_walk(v, fn, key=None, rebuild=False):
+    if isinstance(v, str):
+        r = fn(v, key)
+        return r if rebuild else None
+    if isinstance(v, list):
+        out = [_uf_json_walk(x, fn, key, rebuild) for x in v]
+        return out if rebuild else None
+    if isinstance(v, dict):
+        out = {k: _uf_json_walk(x, fn, k, rebuild) for k, x in v.items()}
+        return out if rebuild else None
+    return v if rebuild else None
 
 
 def _uf_ta_parse(body, src_lang="en"):
@@ -7487,18 +7516,7 @@ def _uf_ta_parse(body, src_lang="en"):
         except ValueError:
             return None, []
         acc = []
-
-        def walk(v):
-            if isinstance(v, str):
-                if _uf_wanted(v, True, src_lang):
-                    acc.append(v)
-            elif isinstance(v, list):
-                for x in v:
-                    walk(x)
-            elif isinstance(v, dict):
-                for x in v.values():
-                    walk(x)
-        walk(j)
+        _uf_json_walk(j, lambda v, key: acc.append(v) if _uf_json_ok(v, key, src_lang) else None)
         return "json", acc
     lines = [ln for ln in body.split("\n") if ln.strip()]
     if len(lines) < 2:
@@ -7510,7 +7528,8 @@ def _uf_ta_parse(body, src_lang="en"):
         if en_col is not None:
             return "tsv:%d" % en_col, [r[en_col] for r in rows if len(r) > en_col and _uf_wanted(r[en_col], True, src_lang)]
         # جدول بلا ترويسة: الحقل الأول معرّف غالباً، ونترجم الحقول النصية الأخرى
-        return "tsv", [f for r in rows for f in r[1:] if _uf_wanted(f, True, src_lang)]
+        kv2 = all(len(r) <= 2 for r in rows) and all(re.fullmatch(r"[\w.\-]+", r[0].strip()) for r in rows if r[0].strip())
+        return "tsv", [f for r in rows for f in r[1:] if _uf_wanted(f, kv2, src_lang)]
     if sum(1 for ln in lines if re.match(r"^\s*[\w.\-\[\]]+\s*=", ln)) >= 0.6 * len(lines):
         return "kv", [ln.split("=", 1)[1].strip().rstrip("\r") for ln in lines
                       if "=" in ln and _uf_wanted(ln.split("=", 1)[1].strip().rstrip("\r"), True, src_lang)]
@@ -7524,24 +7543,18 @@ def _uf_ta_parse(body, src_lang="en"):
 def _uf_ta_rebuild(body, fmt, tr):
     if fmt == "json":
         j = json.loads(body)
-
-        def sub(v):
-            if isinstance(v, str):
-                return tr.get(v, v)
-            if isinstance(v, list):
-                return [sub(x) for x in v]
-            if isinstance(v, dict):
-                return {k: sub(x) for k, x in v.items()}
-            return v
-        return json.dumps(sub(j), ensure_ascii=False, indent=1 if "\n" in body[:200] else None)
+        j = _uf_json_walk(j, lambda v, key: tr.get(v, v) if _uf_json_ok(v, key) else v, rebuild=True)
+        return json.dumps(j, ensure_ascii=False, indent=1 if "\n" in body[:200] else None)
     if fmt.startswith("tsv"):
         col = int(fmt.split(":")[1]) if ":" in fmt else None
+        rows = [ln.rstrip("\r").split("\t") for ln in body.split("\n") if ln.strip()]
+        kv2 = all(len(r) <= 2 for r in rows) and all(re.fullmatch(r"[\w.\-]+", r[0].strip()) for r in rows if r[0].strip())
         out = []
         for i, ln in enumerate(body.split("\n")):
             cr = "\r" if ln.endswith("\r") else ""
             fs = ln[:len(ln) - len(cr)].split("\t")
             for k in range(len(fs)):
-                if (col is None and k > 0) or k == col:
+                if (col is None and k > 0 and _uf_wanted(fs[k], kv2)) or k == col:
                     fs[k] = tr.get(fs[k], fs[k])
             out.append("\t".join(fs) + cr)
         return "\n".join(out)
@@ -7554,7 +7567,7 @@ def _uf_ta_rebuild(body, fmt, tr):
                 core = v[:len(v) - len(cr)]
                 lead = core[:len(core) - len(core.lstrip())]
                 val = core.strip()
-                ln = k + "=" + lead + tr.get(val, val) + cr
+                ln = k + "=" + lead + (tr.get(val, val) if _uf_wanted(val, True) else val) + cr
             out.append(ln)
         return "\n".join(out)
     if fmt.startswith("csv"):
@@ -7679,7 +7692,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                  "ملفات مفحوصة: %d | فيها نصوص: %d | نصوص: %d | خطوط: %d | SQLite: %s" % (
                      len(files), len(index), len(texts), fonts, ", ".join(sql) or "-"), ""]
         lines += ["%s: %d كائن" % (r, sum(len(v) for v in e["nodes"].values())) for r, e in index.items()]
-        lines += [""] + diag + ["", "عينة النصوص:"] + [repr(t[:120]) for t in texts[:400]]
+        # التقرير يأخذ آخر الملف: الملخص في الآخر
+        lines = diag[:150] + ["", "عينة النصوص:"] + [repr(t[:120]) for t in texts[:300]] + [""] + lines
         _write_text(os.path.join(root, BACKUP_DIR, "unity_assets_summary.txt"), "\n".join(lines) + "\n")
     except Exception:  # noqa
         pass
