@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.9"
+VERSION = "5.56.10"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7999,6 +7999,10 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
         amap[g] = new
         names.add(new)
         gl = copy.deepcopy(ar["glyf"][g])
+        gl.expand(ar["glyf"])
+        # تعليمات التلميح (hinting) في الخط العربي تستدعي دوال وجداول خاصة به (fpgm / cvt) غير موجودة في خط
+        # اللعبة، فيفشل رسم بعض الحروف ويظهر مربع (ﺠ ﻤ في ANNO): نحذفها من الحروف المنقولة
+        gl.removeHinting()
         if gl.isComposite():
             for c in gl.components:
                 c.glyphName = add(c.glyphName)
