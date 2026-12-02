@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.0"
+VERSION = "5.56.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -5880,7 +5880,7 @@ def _has_arabic_file(path):
 def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
-            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json")):
+            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt")):
                 yield nm
 
 
@@ -5922,7 +5922,7 @@ def _restore_one(root):
     for d in dirs:
         for r, _, names in os.walk(d):
             for nm in names:
-                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json"):
+                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()
@@ -7428,15 +7428,146 @@ def _uf_script_of(sf, data, scripts):
     return scripts.get((key, pid), "")
 
 
+UF_PLACEHOLDER = {"new text", "enter text...", "option a", "option b", "option c", "button", "toggle", "text", "label",
+                  "sample text", "placeholder", "abc", "aaa", "test", "debug", "todo", "dummy", "sample", "hoge", "fuga",
+                  "new", "none", "null", "empty", "temp", "tmp", "lorem ipsum", "item", "object", "platform"}
+UF_CODE = re.compile(r"\w\s*\(.*\)|==|!=|<-|->|\bgoto\b|;\s*$|[{}\[\]=|\\@#$^~`]|\.(json|txt|png|jpe?g|asset|prefab|bundle|"
+                     r"cs|lua|unity|mat|anim|controller|wav|ogg|mp3|csv|xml)\b|^[\w ]{1,24}\s:\s*$|/\s*$|^\s*/|\w_\w|"
+                     r"\b[A-Za-z]{1,3}\d+[A-Za-z]*\b(?![.,])|^\r|\r(?!\n)", re.I)
+UF_PASCAL = re.compile(r"[A-Z][a-z]+(?:[A-Z][a-z0-9]*)+|[a-z]+(?:[A-Z][a-z0-9]*)+")
+UF_LANG_SEG = re.compile(r"^(de|fr|it|es|es_n|es_la|pt|pt_br|br|ko|kr|ja|jp|zh|zh_tw|zh_cn|zh_hans|zh_hant|cn|tw|chs|cht|"
+                         r"ru|pl|tr|th|vi|id|nl|sv|fi|da|no|cs|hu|uk|ar)$", re.I)
+
+
+def _uf_other_lang_path(rel, src_lang="en"):
+    """ملفات لغات أخرى (‎.../text/de، ‎.../ko/...) لا نترجمها: نعرّب نسخة لغة المصدر فقط."""
+    src = (src_lang or "en").lower()
+    for seg in re.split(r"[\\/]", rel.lower()):
+        seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", seg)
+        if UF_LANG_SEG.match(seg) and seg.split("_")[0] != src:
+            return True
+    return False
+
+
 def _uf_wanted(s, liberal, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
-    if src_lang in ("en", "", "auto") and UF_CJK.search(s):
+    t = s.strip()
+    if src_lang in ("en", "", "auto"):
+        if UF_CJK.search(s):
+            return False
+        letters = [c for c in t if c.isalpha()]
+        if not letters or sum(1 for c in letters if c.isascii()) < 0.9 * len(letters):
+            return False  # بايتات عشوائية تشبه النص (^ͨX)
+    if t.lower() in UF_PLACEHOLDER or UF_CODE.search(s) or "  " in t.replace(".  ", ". "):
+        return False
+    if any(UF_PASCAL.fullmatch(w.strip(".,:;!?'\"()")) for w in t.split()):
+        return False  # أسماء برمجية: OtherBg / MapPosX / ScriptId
+    if re.search(r"[A-Za-z]:[A-Za-z]|:\s+$|[a-z][A-Z]\b|\b[A-Za-z]+\d+\b", s):
+        return False  # CamDir:SW / «X : » / handsD / Equip1
+    core = re.sub(r"[^A-Za-z]", "", t)
+    if (len(core) >= 3 and len(set(core.lower())) <= 2) or (len(core) <= 2 and not core.isupper()):
+        return False  # aaaa / ssss / Bg / v'
+    if sum(1 for c in t if c.isalnum() or c in " .,!?'’-…:\"()") < 0.8 * len(t):
         return False
     if liberal:
         return True
-    w = s.split()
-    return len(w) >= 3 or (len(w) >= 2 and s.rstrip()[-1:] in ".!?…:")
+    w = t.split()
+    return len(w) >= 3 and (t[-1:] in ".!?…" or len(w) >= 5) and t[:1].isupper()
+
+
+def _uf_ta_parse(body, src_lang="en"):
+    """صيغة ملف TextAsset ونصوصه: json / tsv / kv (مفتاح=قيمة) / csv (عمود الإنجليزي). يعيد (الصيغة، النصوص)."""
+    t = body.strip()
+    if not t:
+        return None, []
+    if t[:1] in "{[" and t[-1:] in "}]":
+        try:
+            j = json.loads(body)
+        except ValueError:
+            return None, []
+        acc = []
+
+        def walk(v):
+            if isinstance(v, str):
+                if _uf_wanted(v, True, src_lang):
+                    acc.append(v)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+            elif isinstance(v, dict):
+                for x in v.values():
+                    walk(x)
+        walk(j)
+        return "json", acc
+    lines = [ln for ln in body.split("\n") if ln.strip()]
+    if len(lines) < 2:
+        return None, []
+    head = [c.strip().lower() for c in re.split(r"[\t,]", lines[0])]
+    en_col = next((i for i, c in enumerate(head) if c in ("en", "english", "en_us", "en-us", "eng", "text_en")), None)
+    if sum(1 for ln in lines if "\t" in ln) >= 0.6 * len(lines):
+        rows = [ln.rstrip("\r").split("\t") for ln in lines[1 if en_col is not None else 0:]]
+        if en_col is not None:
+            return "tsv:%d" % en_col, [r[en_col] for r in rows if len(r) > en_col and _uf_wanted(r[en_col], True, src_lang)]
+        # جدول بلا ترويسة: الحقل الأول معرّف غالباً، ونترجم الحقول النصية الأخرى
+        return "tsv", [f for r in rows for f in r[1:] if _uf_wanted(f, True, src_lang)]
+    if sum(1 for ln in lines if re.match(r"^\s*[\w.\-\[\]]+\s*=", ln)) >= 0.6 * len(lines):
+        return "kv", [ln.split("=", 1)[1].strip().rstrip("\r") for ln in lines
+                      if "=" in ln and _uf_wanted(ln.split("=", 1)[1].strip().rstrip("\r"), True, src_lang)]
+    if en_col is not None and "," in lines[0]:
+        import csv
+        rows = list(csv.reader(io.StringIO(body)))
+        return "csv:%d" % en_col, [r[en_col] for r in rows[1:] if len(r) > en_col and _uf_wanted(r[en_col], True, src_lang)]
+    return None, []
+
+
+def _uf_ta_rebuild(body, fmt, tr):
+    if fmt == "json":
+        j = json.loads(body)
+
+        def sub(v):
+            if isinstance(v, str):
+                return tr.get(v, v)
+            if isinstance(v, list):
+                return [sub(x) for x in v]
+            if isinstance(v, dict):
+                return {k: sub(x) for k, x in v.items()}
+            return v
+        return json.dumps(sub(j), ensure_ascii=False, indent=1 if "\n" in body[:200] else None)
+    if fmt.startswith("tsv"):
+        col = int(fmt.split(":")[1]) if ":" in fmt else None
+        out = []
+        for i, ln in enumerate(body.split("\n")):
+            cr = "\r" if ln.endswith("\r") else ""
+            fs = ln[:len(ln) - len(cr)].split("\t")
+            for k in range(len(fs)):
+                if (col is None and k > 0) or k == col:
+                    fs[k] = tr.get(fs[k], fs[k])
+            out.append("\t".join(fs) + cr)
+        return "\n".join(out)
+    if fmt == "kv":
+        out = []
+        for ln in body.split("\n"):
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                cr = "\r" if v.endswith("\r") else ""
+                core = v[:len(v) - len(cr)]
+                lead = core[:len(core) - len(core.lstrip())]
+                val = core.strip()
+                ln = k + "=" + lead + tr.get(val, val) + cr
+            out.append(ln)
+        return "\n".join(out)
+    if fmt.startswith("csv"):
+        import csv
+        col = int(fmt.split(":")[1])
+        rows = list(csv.reader(io.StringIO(body)))
+        for r in rows[1:]:
+            if len(r) > col:
+                r[col] = tr.get(r[col], r[col])
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\r\n" if "\r\n" in body else "\n").writerows(rows)
+        return buf.getvalue()
+    return body
 
 
 def _uf_object_texts(sf, o, data, scripts, src_lang):
@@ -7455,30 +7586,12 @@ def _uf_object_texts(sf, o, data, scripts, src_lang):
     if cid == UF_CLASS_TEXTASSET:
         try:
             _, p = _uf_str(data, 0)
-            body, _ = _uf_str(data, p)
+            n = _st.unpack("<i", data[p:p + 4])[0]
+            body = data[p + 4:p + 4 + n].decode("utf-8")
         except Exception:  # noqa
             return []
-        t = body.strip()
-        if not (t[:1] in "{[" and t[-1:] in "}]"):
-            return []
-        try:
-            j = json.loads(body)
-        except ValueError:
-            return []
-        acc = []
-
-        def walk(v):
-            if isinstance(v, str):
-                if _uf_wanted(v, False, src_lang) or (_uf_wanted(v, True, src_lang) and " " in v):
-                    acc.append((None, None, v))
-            elif isinstance(v, list):
-                for x in v:
-                    walk(x)
-            elif isinstance(v, dict):
-                for x in v.values():
-                    walk(x)
-        walk(j)
-        return acc
+        fmt, found = _uf_ta_parse(body.lstrip("\ufeff"), src_lang)
+        return [(None, fmt, x) for x in found]
     return []
 
 
@@ -7487,8 +7600,9 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
     u, data_dir = _uf_data_dir(root)
     if not data_dir or not os.path.isdir(data_dir):
         return []
-    files = _uf_candidates(data_dir)
+    files = [(p, k) for p, k in _uf_candidates(data_dir) if not _uf_other_lang_path(os.path.relpath(p, data_dir), src_lang)]
     log("Unity: فحص %d ملف بيانات داخل اللعبة..." % len(files))
+    diag = []  # ملخص تشخيصي يدخل في تقرير المشكلة
     if any(k == "bundle" for _, k in files):
         _ensure_module("lz4", "lz4", lambda *_: None)  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة)
     scripts = {}
@@ -7524,6 +7638,15 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                         fonts += 1
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
+                if o[3] == UF_CLASS_TEXTASSET and len(diag) < 400:
+                    try:
+                        nm, q = _uf_str(data, 0)
+                        n = _st.unpack("<i", data[q:q + 4])[0]
+                        pv = data[q + 4:q + 4 + min(n, 160)]
+                    except Exception:  # noqa
+                        nm, n, pv = "?", 0, b""
+                    diag.append("TextAsset %s | %s | %d bytes | %s | %d نص | %r" % (
+                        rel, nm, n, (found[0][1] if found else "-"), len(found), pv))
                 if not found:
                     continue
                 index.setdefault(rel, {"kind": kind, "nodes": {}})["nodes"].setdefault(node, []).append(o[0])
@@ -7551,6 +7674,15 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
     with open(os.path.join(root, BACKUP_DIR, UF_INDEX), "w", encoding="utf-8") as f:
         json.dump({"version": VERSION, "files": index, "sqlite": sql, "texts": texts, "src_lang": src_lang}, f,
                   ensure_ascii=False)
+    try:
+        lines = ["Game Arabizer %s — Unity %s %s" % (VERSION, u.get("version"), "IL2CPP" if u.get("il2cpp") else "Mono"),
+                 "ملفات مفحوصة: %d | فيها نصوص: %d | نصوص: %d | خطوط: %d | SQLite: %s" % (
+                     len(files), len(index), len(texts), fonts, ", ".join(sql) or "-"), ""]
+        lines += ["%s: %d كائن" % (r, sum(len(v) for v in e["nodes"].values())) for r, e in index.items()]
+        lines += [""] + diag + ["", "عينة النصوص:"] + [repr(t[:120]) for t in texts[:400]]
+        _write_text(os.path.join(root, BACKUP_DIR, "unity_assets_summary.txt"), "\n".join(lines) + "\n")
+    except Exception:  # noqa
+        pass
     log("Unity: %d نص في %d ملف، و%d خط داخل ملفات اللعبة" % (len(texts), len(index), fonts))
     return texts
 
@@ -7761,23 +7893,16 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
                 if o[3] == UF_CLASS_TEXTASSET:
-                    if not any(s in tr for _, _, s in found):
+                    hits = sum(1 for _, _, s in found if s in tr)
+                    if not hits:
                         continue
                     _, p = _uf_str(data, 0)
-                    body, pend = _uf_str(data, p)
-                    j = json.loads(body)
-
-                    def sub(v):
-                        if isinstance(v, str):
-                            return tr.get(v, v)
-                        if isinstance(v, list):
-                            return [sub(x) for x in v]
-                        if isinstance(v, dict):
-                            return {k: sub(x) for k, x in v.items()}
-                        return v
-                    nb = json.dumps(sub(j), ensure_ascii=False, indent=1 if "\n" in body[:200] else None)
-                    written += sum(1 for _, _, s in found if s in tr)
-                    changed[o[0]] = uf_replace_strings(data, [(p, len(body.encode("utf-8")), nb)])
+                    n = _st.unpack("<i", data[p:p + 4])[0]
+                    raw = data[p + 4:p + 4 + n].decode("utf-8")
+                    bom = "\ufeff" if raw.startswith("\ufeff") else ""
+                    nb = bom + _uf_ta_rebuild(raw[len(bom):], found[0][1], tr)
+                    written += hits
+                    changed[o[0]] = uf_replace_strings(data, [(p, n, nb)])
                     continue
                 repl = [(pp, L, tr[s]) for pp, L, s in found if s in tr]
                 if repl:
@@ -14947,7 +15072,7 @@ def make_report(entry=None):
                 z.writestr("game/detect.txt", "error: %s" % ex)
             for rel in ("BepInEx/LogOutput.log", "BepInEx/config/AutoTranslatorConfig.ini",
                         "BepInEx/ArabizerTMPFont.status.txt", "BepInEx/config/com.arabizer.tmpfont.cfg",
-                        "_arabizer_backup/unity_assets.json",
+                        "_arabizer_backup/unity_assets_summary.txt",
                         "BepInEx/Translation/ar/Text/_AutoGeneratedTranslations.txt", "doorstop_config.ini"):
                 d = tail(os.path.join(root, *rel.split("/")), 60000)  # Unity: سجل الإضافة وإعداداتها وعينة الترجمات
                 if d is not None:
