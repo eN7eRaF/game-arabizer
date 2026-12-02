@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.6"
+VERSION = "5.56.7"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -7529,6 +7529,19 @@ def unity_assets_revert(root, log=print):
     return n
 
 
+def _uf_text_ok(s, src_lang="en"):
+    """نص من ملف بيانات نصي معروف (عمود الإنجليزي في قاعدة بيانات، جدول ترجمة، مفتاح text في JSON):
+    نقبل الوسوم و\\n والمتغيرات {0}، ونرفض فقط المعرّفات البرمجية الواضحة."""
+    if not looks_translatable(s) or len(s) > 20000:
+        return False
+    if src_lang in ("en", "", "auto") and UF_CJK.search(s):
+        return False
+    t = s.strip()
+    if " " not in t and ("_" in t or UF_PASCAL.fullmatch(t) or re.search(r"[A-Za-z]\d|\d[A-Za-z]", t)):
+        return False
+    return True
+
+
 def _uf_wanted(s, liberal, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
@@ -7568,7 +7581,7 @@ def _uf_json_ok(v, key, src_lang="en"):
     الأحداث والذكاء الاصطناعي مليئة بمعرّفات (Main / Wait / tilelayer) ترجمتها تكسر اللعبة."""
     k = re.sub(r"([a-z])([A-Z])", r"\1_\2", str(key or ""))
     if UF_JSON_TEXT_KEY.search(k):
-        return _uf_wanted(v, True, src_lang)
+        return _uf_text_ok(v, src_lang)
     return _uf_wanted(v, False, src_lang)
 
 
@@ -7606,17 +7619,17 @@ def _uf_ta_parse(body, src_lang="en"):
     if sum(1 for ln in lines if "\t" in ln) >= 0.6 * len(lines):
         rows = [ln.rstrip("\r").split("\t") for ln in lines[1 if en_col is not None else 0:]]
         if en_col is not None:
-            return "tsv:%d" % en_col, [r[en_col] for r in rows if len(r) > en_col and _uf_wanted(r[en_col], True, src_lang)]
+            return "tsv:%d" % en_col, [r[en_col] for r in rows if len(r) > en_col and _uf_text_ok(r[en_col], src_lang)]
         # جدول بلا ترويسة: الحقل الأول معرّف غالباً، ونترجم الحقول النصية الأخرى
         kv2 = all(len(r) <= 2 for r in rows) and all(re.fullmatch(r"[\w.\-]+", r[0].strip()) for r in rows if r[0].strip())
-        return "tsv", [f for r in rows for f in r[1:] if _uf_wanted(f, kv2, src_lang)]
+        return "tsv", [f for r in rows for f in r[1:] if (_uf_text_ok(f, src_lang) if kv2 else _uf_wanted(f, False, src_lang))]
     if sum(1 for ln in lines if re.match(r"^\s*[\w.\-\[\]]+\s*=", ln)) >= 0.6 * len(lines):
         return "kv", [ln.split("=", 1)[1].strip().rstrip("\r") for ln in lines
-                      if "=" in ln and _uf_wanted(ln.split("=", 1)[1].strip().rstrip("\r"), True, src_lang)]
+                      if "=" in ln and _uf_text_ok(ln.split("=", 1)[1].strip().rstrip("\r"), src_lang)]
     if en_col is not None and "," in lines[0]:
         import csv
         rows = list(csv.reader(io.StringIO(body)))
-        return "csv:%d" % en_col, [r[en_col] for r in rows[1:] if len(r) > en_col and _uf_wanted(r[en_col], True, src_lang)]
+        return "csv:%d" % en_col, [r[en_col] for r in rows[1:] if len(r) > en_col and _uf_text_ok(r[en_col], src_lang)]
     return None, []
 
 
@@ -7634,7 +7647,7 @@ def _uf_ta_rebuild(body, fmt, tr):
             cr = "\r" if ln.endswith("\r") else ""
             fs = ln[:len(ln) - len(cr)].split("\t")
             for k in range(len(fs)):
-                if (col is None and k > 0 and _uf_wanted(fs[k], kv2)) or k == col:
+                if (col is None and k > 0 and (_uf_text_ok(fs[k]) if kv2 else _uf_wanted(fs[k], False))) or k == col:
                     fs[k] = tr.get(fs[k], fs[k])
             out.append("\t".join(fs) + cr)
         return "\n".join(out)
@@ -7647,7 +7660,7 @@ def _uf_ta_rebuild(body, fmt, tr):
                 core = v[:len(v) - len(cr)]
                 lead = core[:len(core) - len(core.lstrip())]
                 val = core.strip()
-                ln = k + "=" + lead + (tr.get(val, val) if _uf_wanted(val, True) else val) + cr
+                ln = k + "=" + lead + (tr.get(val, val) if _uf_text_ok(val) else val) + cr
             out.append(ln)
         return "\n".join(out)
     if fmt.startswith("csv"):
@@ -7698,6 +7711,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
     files = [(p, k) for p, k in _uf_candidates(data_dir) if not _uf_other_lang_path(os.path.relpath(p, data_dir), src_lang)]
     log("Unity: فحص %d ملف بيانات داخل اللعبة..." % len(files))
     diag = []  # ملخص تشخيصي يدخل في تقرير المشكلة
+    fdiag = []
     if any(k == "bundle" for _, k in files):
         _ensure_module("lz4", "lz4", lambda *_: None)  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة)
     scripts = {}
@@ -7730,7 +7744,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                 if o[3] == UF_CLASS_FONT:
                     fp = uf_font_parse(data)
                     blob = uf_font_blob(data)
-                    diag.append("Font %s | %s | data %s | names %s" % (
+                    fdiag.append("Font %s | %s | data %s | names %s" % (
                         rel, fp["name"] if fp else "?", (fp or {}).get("len", "?") if fp else (blob[1] if blob else "?"),
                         ",".join((fp or {}).get("names") or [])))
                     if blob or fp:
@@ -7780,7 +7794,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                      len(files), len(index), len(texts), fonts, ", ".join(sql) or "-"), ""]
         lines += ["%s: %d كائن" % (r, sum(len(v) for v in e["nodes"].values())) for r, e in index.items()]
         # التقرير يأخذ آخر الملف: الملخص في الآخر
-        lines = diag[:150] + ["", "عينة النصوص:"] + [repr(t[:120]) for t in texts[:300]] + [""] + lines
+        lines = diag[:120] + ["", "عينة النصوص:"] + [repr(t[:120]) for t in texts[:250]] + [""] + fdiag[:80] + [""] + lines
         _write_text(os.path.join(root, BACKUP_DIR, "unity_assets_summary.txt"), "\n".join(lines) + "\n")
     except Exception:  # noqa
         pass
@@ -8147,7 +8161,7 @@ def _uf_sqlite_scan(path, src_lang="en"):
                             if isinstance(r[0], str)]
                 except Exception:  # noqa
                     continue
-                good = [v for v in vals if _uf_wanted(v, True, src_lang)]
+                good = [v for v in vals if _uf_text_ok(v, src_lang)]
                 if not good or (not en_col and len(good) < max(1, len(vals) // 5)):
                     continue
                 cols_out.setdefault(t, []).append(c)
