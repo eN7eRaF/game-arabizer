@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.57.1"
+VERSION = "5.57.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3418,8 +3418,9 @@ PROVIDER_SPECS = {
                        url="https://aistudio.google.com/apikey",
                        desc="جودة ممتازة، وفيه حصة استخدام مجانية يومية."),
     "openrouter": dict(name="OpenRouter (مئات النماذج)", group="ذكاء اصطناعي", kind="oai", key=True,
-                       base="https://openrouter.ai/api/v1", model="openrouter/auto", url="https://openrouter.ai/keys",
-                       desc="مفتاح واحد لمئات النماذج، ومنها نماذج مجانية."),
+                       base="https://openrouter.ai/api/v1", model="openrouter/free", url="https://openrouter.ai/keys",
+                       desc="مفتاح واحد لمئات النماذج. الافتراضي «openrouter/free» يوزّع الطلبات على النماذج المجانية "
+                            "تلقائياً (حوالي 50 طلباً يومياً مجاناً، كل طلب 40 جملة)."),
     "groq":       dict(name="Groq", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.groq.com/openai/v1", url="https://console.groq.com/keys",
                        desc="سريع جداً، وفيه حصة مجانية."),
