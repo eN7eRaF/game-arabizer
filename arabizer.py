@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.57.3"
+VERSION = "5.57.4"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10394,6 +10394,37 @@ _RPY_INTERP = re.compile(r"(?<!\[)\[(?!\[)[^\[\]\n]+\]")  # [[ حرفية في R
 _RPY_TAG = re.compile(r"(?<!\{)\{(?!\{)[^{}\n]*\}")
 
 
+def match_lines(src, tr):
+    """إذا كان النص الأصلي مقسوماً على أسطر (\\n) والترجمة جاءت سطراً واحداً، نقسم الترجمة على نفس عدد الأسطر
+    بأطوال متقاربة — وإلا خرج النص العربي عن صندوقه (اللعبة لا تلفّ النص بنفسها)."""
+    if not src or not tr or not isinstance(tr, str):
+        return tr
+    sep = "\n" if "\n" in src else ("\\n" if "\\n" in src else None)
+    if not sep:
+        return tr
+    k = src.count(sep) + 1
+    if tr.count(sep) + 1 >= k or k > 8:
+        return tr
+    words = tr.replace(sep, " ").split()
+    if len(words) < k:
+        return tr
+    total = sum(len(w) for w in words) + len(words) - 1
+    target = total / float(k)
+    lines, cur, done_len = [], [], 0
+    for i, w in enumerate(words):
+        cur.append(w)
+        left_words = len(words) - i - 1
+        left_lines = k - len(lines) - 1
+        ln = len(" ".join(cur))
+        if left_lines > 0 and (ln >= target * 0.95 or left_words <= left_lines - 1 + 1 and left_words == left_lines):
+            if left_words >= left_lines:
+                lines.append(" ".join(cur))
+                cur = []
+    if cur:
+        lines.append(" ".join(cur))
+    return sep.join(lines)
+
+
 def repair_interp(src, tr):
     """Ren'Py: ما بين [ ] كود يُنفَّذ و{ } وسوم؛ إن غيّرها المترجم نعيدها كما في الأصل، أو نرفض الترجمة."""
     if not tr:
@@ -10558,6 +10589,7 @@ class LiveServer:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
         t = known_ui(text) or t
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
+        t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
@@ -10918,6 +10950,7 @@ def unity_clean_autotr(root):
     except OSError:
         return 0
     out, ch = [], 0
+    live = None
     for ln in lines:
         if "=" in ln and not ln.startswith("//"):
             k = ln.split("=", 1)[0]
@@ -10925,6 +10958,21 @@ def unity_clean_autotr(root):
             if is_button_token(kk):
                 ch += 1
                 continue
+            if "\\n" in kk:  # الأصل على عدة أسطر: نعيد بناء الترجمة بنفس عدد الأسطر
+                if live is None:
+                    try:
+                        live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+                    except Exception:  # noqa
+                        live = {}
+                src = kk.replace("\\n", "\n")
+                lt = live.get(src)
+                cur_v = ln.split("=", 1)[1] if "=" in ln else ""
+                if lt and cur_v.count("\\n") < src.count("\n"):
+                    nv = arabize(match_lines(src, lt), "reshape_reverse", 0).replace("\n", "\\n").replace("=", "\\=")
+                    ln = k + "=" + nv
+                    ch += 1
+                    out.append(ln)
+                    continue
             kv = KNOWN_UI.get(kk.strip())
             if kv:
                 nv = arabize(kv, "reshape_reverse", 0).replace("=", "\\=")
@@ -16005,7 +16053,7 @@ def unity_save(info, mem, wrap=0, log=print):
                 continue
             k = kv[0].replace("\\=", "=").replace("\\n", "\n")
             if mem.get(k):
-                lines[i] = kv[0] + "=" + arabize(mem[k], "reshape_reverse", wrap).replace("\n", "\\n")
+                lines[i] = kv[0] + "=" + arabize(match_lines(k, mem[k]), "reshape_reverse", wrap).replace("\n", "\\n")
                 n += 1
         _write_text(p, "\n".join(lines) + "\n", bom)
     live = _live_memory()
