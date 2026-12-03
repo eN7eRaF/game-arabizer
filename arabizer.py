@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.59.1"
+VERSION = "5.59.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -4005,7 +4005,7 @@ class Translator:
             learn_name(t.strip())
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
-        out = {k: fix_name_tr(k, self._unglos(v)) for k, v in res.items()}
+        out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
         out.update({k: v for k, v in names.items() if v})
         return out, errs
 
@@ -10418,7 +10418,12 @@ _ROMAJI_ENGLISH = set("""data name note time game home make take tone rope ride 
 nine wine dine pine kite site bite more sore core bore tore wore zone done gone bone none cone hope rose nose pose
 dose rate gate late date mate fate save wave cave gave have move rude tube cute mute use fame same came lame tame
 safe sane cane mane pane wane bane yoke joke poke woke sumo tuna area idea yoga karate menu tofu sake sushi banana
-umami emoji anime manga ninja samurai tokyo osaka japan hawaii""".split())
+umami emoji anime manga ninja samurai tokyo osaka japan hawaii fire hero zero pure sure cure tire wire hire dire
+mire sire tune rune dune june nuke duke puke fume dome pope mope nope cope robe lobe tube cube nude dude mule rule
+yule fuse muse ruse hone wake bake fake lake rake kate sale tale bale male pale dare care fare hare mare rare ware
+bare lane mite tide bide rice dice mice nice vote tote rote mote hose tome bore gore pore yore mere here were
+tomato potato karaoke kimono bonus genre minute music humane obese ozone opera mama papa nana baby bare
+homemade remote resume retire refine define demise derive desire domino hurricane hyena kimono""".split())
 
 _RJ_CONS = [("sh", "ش"), ("ch", "تش"), ("ts", "تس"), ("ky", "كي"), ("gy", "غي"), ("ny", "ني"), ("hy", "هي"),
             ("my", "مي"), ("ry", "ري"), ("by", "بي"), ("py", "بي"), ("j", "ج"), ("k", "ك"), ("g", "غ"), ("s", "س"),
@@ -10517,6 +10522,23 @@ def names_wrong(src, tr):
         if en in src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", src) and ar not in tr:
             return True
     return False
+
+
+_LATIN_WORD = re.compile(r"(?<![\w⟦])[A-Z][A-Za-z]{2,11}(?![\w⟧])")
+
+
+def fix_latin_names(tr):
+    """ترجمة عربية بقي فيها اسم ياباني بالحروف اللاتينية (… أن Shuuji هو …): نكتبه بالعربية ونحفظه."""
+    if not tr or not has_arabic(tr) or not re.search(r"[A-Za-z]", tr):
+        return tr
+
+    def rep(m):
+        w = m.group(0)
+        if len(w) >= 4 and (_name_candidate(w) or (w.isupper() and looks_like_name(w))):
+            learn_name(w)
+            return name_translit(w)
+        return w
+    return _LATIN_WORD.sub(rep, tr)
 
 
 def fix_name_tr(src, tr):
@@ -10761,7 +10783,7 @@ class LiveServer:
                 t = self.memory.get(text)
             if not t:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
-        t = known_ui(text) or fix_name_tr(text, t)
+        t = known_ui(text) or fix_latin_names(fix_name_tr(text, t))
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
         t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":
@@ -11164,6 +11186,8 @@ def unity_clean_autotr(root, wrap=None):
                             and arabize(ar, "reshape_reverse", 0) not in _v:
                         bad = True
                         break
+                if not bad and has_arabic(_v):
+                    bad = any(_name_candidate(w) for w in _LATIN_WORD.findall(_v))
                 if bad:  # الاسم مكتوب خطأ في هذه الترجمة المحفوظة: نحذفها لتُترجم من جديد بالاسم الصحيح
                     ch += 1
                     continue
