@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.57.7"
+VERSION = "5.57.8"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10635,12 +10635,28 @@ class LiveServer:
                     pass
             texts = list(dict.fromkeys(batch))
             err = None
+            tr0 = None
             try:
-                res, errs = self.get_translator().translate(texts)
+                tr0 = self.get_translator()
+                res, errs = tr0.translate(texts)
                 if errs and not res:
                     err = errs[0][1]
             except Exception as e:  # noqa
                 res, err = {}, str(e)
+            left = [t for t in texts if not res.get(t)]
+            if left and getattr(tr0, "provider", "") not in ("google", "ms_free"):
+                # الخدمة المختارة فشلت (مفتاح منتهٍ/حصة/شبكة): نكمل بـ Google المجاني بدل ترك اللعبة بلا ترجمة؛
+                # XUnity يوقف الترجمة كلياً بعد 5 أخطاء متتالية
+                try:
+                    alt = Translator("google", source_lang=getattr(tr0, "source_lang", "auto") or "auto",
+                                     glossary=list(getattr(tr0, "glossary", []) or []))
+                    r2, _e2 = alt.translate(left)
+                    res = dict(res)
+                    res.update({k: v for k, v in r2.items() if v})
+                    if r2 and err:
+                        err = "الخدمة المختارة فشلت (%s) — أكملت بـ Google" % str(err)[:120]
+                except Exception:  # noqa
+                    pass
             with self.lock:
                 for t, v in res.items():
                     if v:
@@ -10656,9 +10672,9 @@ class LiveServer:
                     ev.set()
 
     def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
-        if looks_like_name(text):
+        if looks_like_name(text) or known_ui(text):
             with self.lock:
-                self.memory[text] = name_translit(text)
+                self.memory[text] = known_ui(text) or name_translit(text)
         with self.lock:
             t = self.memory.get(text)
             if not t:
