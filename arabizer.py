@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.57.8"
+VERSION = "5.58.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -6878,7 +6878,9 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     _set_ini(cfg, {
         "Service": {"Endpoint": "CustomTranslate", "FallbackEndpoint": ""},
         "General": {"Language": "ar", "FromLanguage": source_lang if source_lang and source_lang != "auto" else "en"},
-        "Custom": {"Url": "http://127.0.0.1:%d/translate" % LIVE_PORT},
+        # الخادم محلي على نفس الجهاز: لا داعي لتأخير XUnity بين الطلبات ولا لحماية الإغراق (كانت تبطئ كل جملة)
+        "Custom": {"Url": "http://127.0.0.1:%d/translate" % LIVE_PORT, "EnableShortDelay": "True",
+                   "DisableSpamChecks": "True"},
         # الخط العربي كخط أساسي لنصوص TextMeshPro: «الخط الاحتياطي» لا يعمل في بعض الألعاب (مثل Digimon Survive)
         # فتظهر مربعات. ولا نضعه في الاثنين معاً: حزمة الخط لا تُحمَّل مرتين.
         "Behaviour": {"OverrideFont": ugui_font,
@@ -10628,23 +10630,30 @@ class LiveServer:
         while True:
             batch = [self.q.get()]
             t0 = time.time()
+            # نجمع ما يصل متتابعاً فقط: XUnity يرسل جملة جملة، فانتظار ثابت 0.35 ثانية كان يبطئ كل سطر
             while len(batch) < 30 and time.time() - t0 < 0.35:
                 try:
-                    batch.append(self.q.get(timeout=0.05))
+                    batch.append(self.q.get(timeout=0.04))
                 except queue.Empty:
-                    pass
+                    break
             texts = list(dict.fromkeys(batch))
             err = None
             tr0 = None
-            try:
-                tr0 = self.get_translator()
-                res, errs = tr0.translate(texts)
-                if errs and not res:
-                    err = errs[0][1]
-            except Exception as e:  # noqa
-                res, err = {}, str(e)
+            res = {}
+            # الخدمة المختارة فشلت قبل قليل؟ لا ننتظر محاولاتها البطيئة مع كل جملة: Google مباشرة لـ 10 دقائق
+            skip_primary = time.time() < getattr(self, "_bad_until", 0)
+            if not skip_primary:
+                try:
+                    tr0 = self.get_translator()
+                    res, errs = tr0.translate(texts)
+                    if errs and not res:
+                        err = errs[0][1]
+                except Exception as e:  # noqa
+                    res, err = {}, str(e)
+                if texts and not res and getattr(tr0, "provider", "") not in ("google", "ms_free", ""):
+                    self._bad_until = time.time() + 600
             left = [t for t in texts if not res.get(t)]
-            if left and getattr(tr0, "provider", "") not in ("google", "ms_free"):
+            if left and (skip_primary or getattr(tr0, "provider", "") not in ("google", "ms_free")):
                 # الخدمة المختارة فشلت (مفتاح منتهٍ/حصة/شبكة): نكمل بـ Google المجاني بدل ترك اللعبة بلا ترجمة؛
                 # XUnity يوقف الترجمة كلياً بعد 5 أخطاء متتالية
                 try:
@@ -22955,6 +22964,14 @@ def qt_gui():
             if e.get("engine") == "unity":
                 try:
                     unity_clean_autotr(p)
+                except Exception:  # noqa
+                    pass
+                try:  # تسريع الترجمة أثناء اللعب للألعاب المعرّبة سابقاً
+                    _r = detect_game(p).get("root") or p
+                    _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
+                    if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
+                                                                              errors="replace").read():
+                        _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"}})
                 except Exception:  # noqa
                     pass
             proc, err = launch_game(e)
