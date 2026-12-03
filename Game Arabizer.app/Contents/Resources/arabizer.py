@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.57.4"
+VERSION = "5.57.6"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3993,8 +3993,12 @@ class Translator:
 
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
-        res, errs = self._translate(texts, progress, stop)
-        return {k: self._unglos(v) for k, v in res.items()}, errs
+        names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
+        res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
+            else ({}, [])
+        out = {k: self._unglos(v) for k, v in res.items()}
+        out.update({k: v for k, v in names.items() if v})
+        return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
         result, errors = {}, []
@@ -10394,6 +10398,65 @@ _RPY_INTERP = re.compile(r"(?<!\[)\[(?!\[)[^\[\]\n]+\]")  # [[ حرفية في R
 _RPY_TAG = re.compile(r"(?<!\{)\{(?!\{)[^{}\n]*\}")
 
 
+# ---------------- أسماء الشخصيات اليابانية (romaji): تُكتب بالحروف العربية بدل ترجمتها ----------------
+# مثال: «AOI» كانت تُترجم «الهيئة العربية للتصنيع»، و«Takuma Momozuka» إلى كلام لا معنى له
+_ROMAJI_RE = re.compile(r"^(?:(?:sh|ch|ts|[kgsztdnhbpmyrwfj]y?)?[aiueo]|n(?![aiueoy]))+$", re.I)
+_NAME_ACRONYMS = set("HP MP SP TP AP BP EP XP EXP ATK DEF INT AGI DEX LUK LUC STR VIT MND SPD ACC EVA CRT LV LVL "
+                     "NPC OK NEW BGM SE UI PC CPU GPU AI ID KO TV DLC FAQ".split())
+_ROMAJI_ENGLISH = set("""data name note time game home make take tone rope ride side wide hide bike mine fine line
+nine wine dine pine kite site bite more sore core bore tore wore zone done gone bone none cone hope rose nose pose
+dose rate gate late date mate fate save wave cave gave have move rude tube cute mute use fame same came lame tame
+safe sane cane mane pane wane bane yoke joke poke woke sumo tuna area idea yoga karate menu tofu sake sushi banana
+umami emoji anime manga ninja samurai tokyo osaka japan hawaii""".split())
+
+_RJ_CONS = [("sh", "ش"), ("ch", "تش"), ("ts", "تس"), ("ky", "كي"), ("gy", "غي"), ("ny", "ني"), ("hy", "هي"),
+            ("my", "مي"), ("ry", "ري"), ("by", "بي"), ("py", "بي"), ("j", "ج"), ("k", "ك"), ("g", "غ"), ("s", "س"),
+            ("z", "ز"), ("t", "ت"), ("d", "د"), ("n", "ن"), ("h", "ه"), ("b", "ب"), ("p", "ب"), ("m", "م"), ("y", "ي"),
+            ("r", "ر"), ("w", "و"), ("f", "ف")]
+_RJ_VOW = {"a": "ا", "i": "ي", "u": "و", "e": "ي", "o": "و"}
+_RJ_VOW0 = {"a": "آ", "i": "إي", "u": "أو", "e": "إي", "o": "أو"}
+
+
+def _romaji_word(w):
+    w = re.sub(r"([aiueo])\1", r"\1", w.lower()).replace("ou", "o").replace("uu", "u")
+    out, i, first = [], 0, True
+    while i < len(w):
+        for a, b in _RJ_CONS:
+            if w.startswith(a, i):
+                out.append(b)
+                i += len(a)
+                first = False
+                break
+        else:
+            c = w[i]
+            if c in _RJ_VOW:
+                out.append(_RJ_VOW0[c] if first else ("ئ" + _RJ_VOW[c][1:] if False else _RJ_VOW[c]))
+                first = False
+            i += 1
+    return "".join(out)
+
+
+def looks_like_name(s):
+    """اسم ياباني مكتوب بالحروف اللاتينية: كلمة بأحرف كبيرة مثل AOI/TAKUMA، أو كلمتان/ثلاث كل منها بحرف كبير."""
+    t = (s or "").strip()
+    if not t or len(t) > 32 or KNOWN_UI.get(t):
+        return False
+    words = t.split()
+    if not 1 <= len(words) <= 3 or not all(w.isalpha() and w.isascii() for w in words):
+        return False
+    if any(w.upper() in _NAME_ACRONYMS or w.lower() in _ROMAJI_ENGLISH or len(w) < 3 for w in words):
+        return False
+    if not all(_ROMAJI_RE.match(w) for w in words):
+        return False
+    if len(words) == 1:
+        return t.isupper()  # كلمة واحدة: فقط إن كانت بأحرف كبيرة (لوحة اسم المتحدث)
+    return all(w[0].isupper() for w in words)
+
+
+def name_translit(s):
+    return " ".join(_romaji_word(w) for w in (s or "").split())
+
+
 def match_lines(src, tr):
     """إذا كان النص الأصلي مقسوماً على أسطر (\\n) والترجمة جاءت سطراً واحداً، نقسم الترجمة على نفس عدد الأسطر
     بأطوال متقاربة — وإلا خرج النص العربي عن صندوقه (اللعبة لا تلفّ النص بنفسها)."""
@@ -10574,6 +10637,9 @@ class LiveServer:
                     ev.set()
 
     def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
+        if looks_like_name(text):
+            with self.lock:
+                self.memory[text] = name_translit(text)
         with self.lock:
             t = self.memory.get(text)
             if not t:
@@ -10935,7 +11001,7 @@ def is_button_token(s):
 _KNOWN_UI_LOW = {k.lower(): v for k, v in KNOWN_UI.items()}
 
 
-def unity_clean_autotr(root):
+def unity_clean_autotr(root, wrap=None):
     """ينظّف ملف ترجمات XUnity التلقائية قبل التشغيل: يحذف ترجمات أسماء الأزرار (تُفسد أيقوناتها)،
     ويصحّح عبارات القوائم الشائعة بترجمتها الثابتة."""
     try:
@@ -10951,6 +11017,17 @@ def unity_clean_autotr(root):
         return 0
     out, ch = [], 0
     live = None
+    if wrap is None:
+        try:
+            wrap = int((lib_get(root) or {}).get("wrap") or 0)
+        except (TypeError, ValueError):
+            wrap = 0
+    wrap = wrap if wrap >= 12 else 0
+    if wrap:
+        try:
+            live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+        except Exception:  # noqa
+            live = {}
     for ln in lines:
         if "=" in ln and not ln.startswith("//"):
             k = ln.split("=", 1)[0]
@@ -10958,6 +11035,17 @@ def unity_clean_autotr(root):
             if is_button_token(kk):
                 ch += 1
                 continue
+            if wrap and live:  # طول سطر محدد لهذه اللعبة: نعيد تقسيم كل ترجمة معروفة
+                src = kk.replace("\\n", "\n")
+                lt = live.get(src)
+                if lt and not is_button_token(src):
+                    nv = arabize(match_lines(src, known_ui(src) or (name_translit(src) if looks_like_name(src) else lt)),
+                                 "reshape_reverse", wrap).replace("\n", "\\n").replace("=", "\\=")
+                    nl = k + "=" + nv
+                    if nl != ln:
+                        ch += 1
+                    out.append(nl)
+                    continue
             if "\\n" in kk:  # الأصل على عدة أسطر: نعيد بناء الترجمة بنفس عدد الأسطر
                 if live is None:
                     try:
@@ -10973,7 +11061,7 @@ def unity_clean_autotr(root):
                     ch += 1
                     out.append(ln)
                     continue
-            kv = KNOWN_UI.get(kk.strip())
+            kv = KNOWN_UI.get(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
             if kv:
                 nv = arabize(kv, "reshape_reverse", 0).replace("=", "\\=")
                 nl = k + "=" + nv
@@ -20188,7 +20276,7 @@ def qt_gui():
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+K"), self).activated.connect(lambda *_: self.open_spot())
 
             # ---- الترجمة المباشرة ----
-            self.live = LiveServer(lambda: make_live_translator(cfg), lambda: cfg_wrap(cfg),
+            self.live = LiveServer(lambda: make_live_translator(cfg), lambda: self._live_wrap(),
                                    lambda k, t: self.bridge.live.emit(k, t))
             threading.Thread(target=rgss_ui_live_loop, args=(self.live,), daemon=True).start()
             threading.Thread(target=ue_live_loop, args=(self.live,), daemon=True).start()
@@ -21498,6 +21586,31 @@ def qt_gui():
                 wr.addStretch(1)
                 mcl.addLayout(wr)
                 mainc.addWidget(mc)
+            if e.get("engine") == "unity" and exists:
+                uc = QtWidgets.QFrame()
+                uc.setObjectName("bigCard")
+                ucl = QtWidgets.QVBoxLayout(uc)
+                ucl.setContentsMargins(26, 20, 26, 20)
+                ucl.setSpacing(8)
+                ucl.addWidget(label("طول السطر", "cardTitle"))
+                ucl.addWidget(label("إذا خرج النص العربي عن نافذة الحوار، حدد عدد الأحرف في السطر (جرّب 50 ثم عدّل). "
+                                    "يُطبَّق على الترجمات المحفوظة وعلى الجديدة أثناء اللعب.", "muted", True))
+                ur = QtWidgets.QHBoxLayout()
+                usp = QtWidgets.QSpinBox()
+                usp.setRange(0, 200)
+                usp.setSpecialValueText("بدون تقسيم (حسب أسطر النص الأصلي)")
+                usp.setValue(max(0, int(e.get("wrap") or 0)))
+                ur.addWidget(usp)
+
+                def _uw(usp=usp, p=p):
+                    lib_set(p, wrap=usp.value())
+                    n_ = unity_clean_autotr(p, usp.value())
+                    self.toast("طول السطر: " + (("%d حرف" % usp.value()) if usp.value() >= 12 else "بدون تقسيم"),
+                               "أُعيد تقسيم %d ترجمة. أعد تشغيل اللعبة لترى التغيير." % n_, "ok", (), 6000)
+                ur.addWidget(button("تطبيق", "pillBtn", _uw))
+                ur.addStretch(1)
+                ucl.addLayout(ur)
+                mainc.addWidget(uc)
             # ---- أسماء الشخصيات ----
             nc = QtWidgets.QFrame()
             nc.setObjectName("bigCard")
@@ -25437,6 +25550,19 @@ def qt_gui():
             if sec < 3600:
                 return "%d دقيقة" % (sec // 60 + 1)
             return "%d ساعة و %d دقيقة" % (sec // 3600, (sec % 3600) // 60)
+
+        def _live_wrap(self):
+            """طول السطر للترجمة أثناء اللعب: إعداد آخر لعبة شُغّلت من البرنامج، وإلا الإعداد العام."""
+            try:
+                la = getattr(self, "launches", {}) or {}
+                if la:
+                    p = max(la, key=lambda k: la[k])
+                    w = int((lib_get(p) or {}).get("wrap") or 0)
+                    if w >= 12:
+                        return w
+            except Exception:  # noqa
+                pass
+            return cfg_wrap(cfg)
 
         def ambient(self, pm):
             """لون غلاف اللعبة تحت الماوس ينعكس بخفة على خلفية المكتبة (مثل Apple TV)."""
