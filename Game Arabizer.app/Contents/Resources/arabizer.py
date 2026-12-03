@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.58.0"
+VERSION = "5.59.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10847,11 +10847,22 @@ class Callbacks:
 
 
 SLOW_PROVIDERS = ("ollama", "lmstudio", "custom")
+BASE_PROVIDERS = ("google", "ms_free")  # الترجمة الأساسية دائماً بهما (سريعة ومجانية)؛ الذكاء الاصطناعي للتحسين
+
+
+def is_ai_provider(p):
+    """خدمة ذكاء اصطناعي (بطيئة/بحصة): تُستخدم لتحسين الترجمة في الخلفية لا للترجمة الأساسية."""
+    return p in SLOW_PROVIDERS or (PROVIDER_SPECS.get(p) or {}).get("group") == "ذكاء اصطناعي"
+
+
+def refine_enabled(root):
+    """تحسين الترجمة بالذكاء الاصطناعي مفعّل لهذه اللعبة؟ (يُطفأ من قائمة اللعبة)."""
+    return (lib_get(root) or {}).get("refine_on", True) is not False
 
 
 def make_live_translator(cfg, root=None):
     """للترجمة أثناء اللعب: النماذج المحلية بطيئة جداً، فنستخدم خدمة سريعة إلا إذا اختار المستخدم غير ذلك."""
-    if cfg.get("provider") in SLOW_PROVIDERS and cfg.get("live_fast", True):
+    if is_ai_provider(cfg.get("provider")) and cfg.get("live_fast", True):
         return Translator(cfg.get("live_fast_provider", "google"), source_lang=(cfg.get("source_lang") or "auto"),
                           glossary=list(cfg.get("glossary") or []) + names_glossary(root))
     return make_translator(cfg, root)
@@ -10994,7 +11005,8 @@ def collect_flags(root, info, proj):
 
 
 def fast_first_enabled(cfg):
-    return cfg.get("provider") in SLOW_PROVIDERS and cfg.get("fast_first", True)
+    """الترجمة الأساسية بـ Google/Microsoft أولاً (لتلعب فوراً) ثم يحسّنها الذكاء الاصطناعي المختار في الخلفية."""
+    return is_ai_provider(cfg.get("provider")) and cfg.get("fast_first", True)
 
 
 # عبارات قوائم الألعاب الشائعة: ترجمتها ثابتة (المترجم الآلي يخطئ فيها، مثل Quit = «الإقلاع عن التدخين»)
@@ -11154,15 +11166,16 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
     if not todo:
         return 0, 0
     cb.stop.clear()
-    if draft_root and fast_first_enabled(cfg) and len(todo) >= 20:
-        # النموذج المحلي قد يحتاج ساعات: نترجم بسرعة الآن لتلعب فوراً، ثم يحسّنها النموذج في الخلفية
-        cb.status("ترجمة سريعة لـ %d نص لتلعب الآن، ثم يحسّنها نموذجك المحلي في الخلفية..." % len(todo))
+    if draft_root and fast_first_enabled(cfg):
+        # الترجمة الأساسية بـ Google/Microsoft الآن لتلعب فوراً، ثم يحسّنها الذكاء الاصطناعي في الخلفية (إن كان مفعّلاً للعبة)
+        cb.status(("ترجمة %d نص بـ Google، ثم يحسّنها الذكاء الاصطناعي في الخلفية..." if refine_enabled(draft_root)
+                   else "ترجمة %d نص بـ Google (التحسين بالذكاء الاصطناعي معطّل لهذه اللعبة)...") % len(todo))
         res, errs = make_live_translator(dict(cfg, live_fast=True), draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
         if res:
             d = drafts_load(draft_root)
             d.update(res)
             drafts_save(draft_root, d)
-        if errs and not cb.stop.is_set():  # ما فشل سريعاً يترجمه النموذج المحلي مباشرة
+        if errs and not cb.stop.is_set() and refine_enabled(draft_root):  # ما فشل سريعاً يترجمه الذكاء الاصطناعي مباشرة
             cb.status("إكمال %d نص بالنموذج المحلي..." % len(errs))
             res2, errs = make_translator(cfg, draft_root).translate([s for s, _ in errs], progress=None, stop=cb.stop)
             res.update(res2)
@@ -22328,7 +22341,7 @@ def qt_gui():
                 return
             for e in lib_load():
                 r = e.get("path")
-                if e.get("restored"):
+                if e.get("restored") or e.get("refine_on") is False:
                     continue
                 if not fast_first_enabled(cfg) and not e.get("refine_provider"):
                     continue
@@ -22399,7 +22412,12 @@ def qt_gui():
             t.addAction("🌐  متابعة التعريب / تحديث", lambda *_: main.start_job(p))
             t.addAction("✏️  مراجعة الترجمة", lambda *_: main.open_editor(p))
             t.addAction("🚩  الجمل المُبلّغ عنها (F8 داخل اللعبة)", lambda *_: main.open_flags(p))
-            t.addAction("✨  تحسين الترجمة بالذكاء الاصطناعي…", lambda *_: main.ai_refine_ask(p))
+            ra = t.addAction("✨  تحسين الترجمة بالذكاء الاصطناعي في الخلفية")
+            ra.setCheckable(True)
+            ra.setChecked(it.get("refine_on", True) is not False)
+            ra.setToolTip("الترجمة الأساسية دائماً بـ Google وMicrosoft؛ هذا يحسّنها بالذكاء الاصطناعي المختار في الإعدادات")
+            ra.toggled.connect(lambda on, p=p: main.refine_toggle(p, on))
+            t.addAction("✨  حسّن الآن بخدمة أخرى…", lambda *_: main.ai_refine_ask(p))
             if it.get("engine") == "renpy" and os.path.exists(p):
                 st = renpy_script_enabled(p)
                 if st is True:
@@ -22544,6 +22562,26 @@ def qt_gui():
             if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes:
                 self.close()
                 QtWidgets.QApplication.quit()
+
+        def refine_toggle(self, p, on):
+            lib_set(p, refine_on=bool(on))
+            nm = (lib_get(p) or {}).get("name") or game_name(p)
+            if not on:
+                if p in self.refine_queue:
+                    self.refine_queue.remove(p)
+                if self.refine_root == p:
+                    self.refine_stop.set()
+                self.toast("أوقفت تحسين الترجمة لـ " + nm, "تبقى ترجمة Google الحالية كما هي.", "ok", (), 5000)
+            else:
+                ai = is_ai_provider(cfg.get("provider"))
+                self.toast("فعّلت تحسين الترجمة لـ " + nm,
+                           ("يبدأ في الخلفية بـ " + provider_spec(cfg.get("provider"))["name"]) if ai else
+                           "اختر خدمة ذكاء اصطناعي من الإعدادات ← الترجمة ليبدأ التحسين.", "ok", (), 6000)
+                QtCore.QTimer.singleShot(500, self.resume_refines)
+            try:
+                self.ops_refresh()
+            except Exception:  # noqa
+                pass
 
         def live_tr_toggle(self, p, on):
             lib_set(p, live_tr=bool(on))
@@ -25262,7 +25300,7 @@ def qt_gui():
             if r != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             drafts_save(p, drafts_load(p) | set(srcs))
-            lib_set(p, refine_provider=prov)
+            lib_set(p, refine_provider=prov, refine_on=True)
             if p != self.refine_root:
                 if p in self.refine_queue:
                     self.refine_queue.remove(p)
