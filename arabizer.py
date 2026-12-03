@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.57.6"
+VERSION = "5.57.7"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3996,7 +3996,7 @@ class Translator:
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
-        out = {k: self._unglos(v) for k, v in res.items()}
+        out = {k: fix_name_tr(k, self._unglos(v)) for k, v in res.items()}
         out.update({k: v for k, v in names.items() if v})
         return out, errs
 
@@ -10453,6 +10453,25 @@ def looks_like_name(s):
     return all(w[0].isupper() for w in words)
 
 
+def _name_candidate(s):
+    """كلمة مفردة شكلها اسم ياباني (Aoi، Saki) لكنها ليست مؤكدة: نحكم بعد رؤية الترجمة."""
+    t = (s or "").strip()
+    return (t.isalpha() and t.isascii() and 3 <= len(t) <= 12 and t[0].isupper() and not KNOWN_UI.get(t)
+            and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)))
+
+
+def fix_name_tr(src, tr):
+    """يعيد كتابة الاسم بالحروف العربية إذا كان اسماً: مؤكداً (AOI، Takuma Momozuka)، أو كلمة مفردة شكلها اسم
+    ياباني ترجمها المترجم إلى عدة كلمات (Aoi ← «الهيئة العربية للتصنيع») أو أبقاها لاتينية."""
+    if looks_like_name(src):
+        return name_translit(src)
+    if tr and _name_candidate(src):
+        w = tr.split()
+        if len(w) >= 2 or not has_arabic(tr):
+            return name_translit(src)
+    return tr
+
+
 def name_translit(s):
     return " ".join(_romaji_word(w) for w in (s or "").split())
 
@@ -10653,7 +10672,7 @@ class LiveServer:
                 t = self.memory.get(text)
             if not t:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
-        t = known_ui(text) or t
+        t = known_ui(text) or fix_name_tr(text, t)
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
         t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":
@@ -11039,7 +11058,7 @@ def unity_clean_autotr(root, wrap=None):
                 src = kk.replace("\\n", "\n")
                 lt = live.get(src)
                 if lt and not is_button_token(src):
-                    nv = arabize(match_lines(src, known_ui(src) or (name_translit(src) if looks_like_name(src) else lt)),
+                    nv = arabize(match_lines(src, known_ui(src) or fix_name_tr(src, lt)),
                                  "reshape_reverse", wrap).replace("\n", "\\n").replace("=", "\\=")
                     nl = k + "=" + nv
                     if nl != ln:
@@ -11062,6 +11081,10 @@ def unity_clean_autotr(root, wrap=None):
                     out.append(ln)
                     continue
             kv = KNOWN_UI.get(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
+            if not kv and _name_candidate(kk.strip()) and "=" in ln:
+                v0 = ln.split("=", 1)[1]
+                if len(v0.split()) >= 2 or not has_arabic(v0):
+                    kv = name_translit(kk.strip())
             if kv:
                 nv = arabize(kv, "reshape_reverse", 0).replace("=", "\\=")
                 nl = k + "=" + nv
