@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.56.10"
+VERSION = "5.57.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3423,10 +3423,6 @@ PROVIDER_SPECS = {
     "groq":       dict(name="Groq", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.groq.com/openai/v1", url="https://console.groq.com/keys",
                        desc="سريع جداً، وفيه حصة مجانية."),
-    "github":     dict(name="GitHub Models (مع اشتراك Copilot)", group="ذكاء اصطناعي", kind="oai", key=True,
-                       base="https://models.github.ai/inference", model="openai/gpt-4.1-mini",
-                       url="https://github.com/settings/personal-access-tokens/new",
-                       desc="نماذج GPT وغيرها بمفتاح GitHub (صلاحية models:read). مجاني بحدود يومية، وتزيد مع اشتراك Copilot."),
     "cerebras":   dict(name="Cerebras", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.cerebras.ai/v1", model="gpt-oss-120b", url="https://cloud.cerebras.ai/",
                        desc="سريع جداً، وفيه حصة مجانية يومية كبيرة."),
@@ -3468,9 +3464,6 @@ def list_models(provider, api_key="", base_url=""):
         return []
     base = (base_url or sp.get("base") or "").rstrip("/")
     h = {"Authorization": "Bearer " + api_key} if api_key else {}
-    if provider == "github":
-        r = _http("https://models.github.ai/catalog/models", None, h, timeout=20)
-        return [m.get("id") for m in (r if isinstance(r, list) else []) if isinstance(m, dict) and m.get("id")]
     r = _http(base + "/models", None, h, timeout=20)
     ids = [m.get("id") for m in (r.get("data") or r.get("models") or []) if isinstance(m, dict) and m.get("id")]
     return [i[len("models/"):] if i.startswith("models/") else i for i in ids]
@@ -17056,9 +17049,12 @@ ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔
 
 def load_cfg():
     try:
-        return json.load(open(CFG_PATH, encoding="utf-8"))
+        c = json.load(open(CFG_PATH, encoding="utf-8"))
     except Exception:  # noqa
         return {}
+    if isinstance(c, dict) and c.get("provider") and c["provider"] not in PROVIDER_SPECS:
+        c["provider"] = "google"  # خدمة أُوقفت (مثل GitHub Models التي أغلقتها GitHub في 30 يوليو 2026)
+    return c
 
 
 def save_cfg(cfg):
@@ -24954,7 +24950,7 @@ def qt_gui():
                 box.setText("يحتاج مفتاح خدمة ذكاء اصطناعي")
                 box.setInformativeText("الذكاء الاصطناعي يترجم المشهد كاملاً: يعرف المتكلم ويطابق المذكر والمؤنث "
                                        "ويثبّت الأسماء، فتطلع الجمل طبيعية أكثر من Google.\n\n"
-                                       "فيه خدمات بحصة مجانية يومية: Google Gemini وCerebras وGroq وGitHub Models. "
+                                       "فيه خدمات بحصة مجانية يومية: Google Gemini وCerebras وGroq وOpenRouter. "
                                        "أضف مفتاح أي منها في الإعدادات (بدون تغيير خدمة الترجمة الأساسية) ثم ارجع هنا.")
                 go = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
                 box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
