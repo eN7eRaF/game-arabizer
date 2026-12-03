@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.59.0"
+VERSION = "5.59.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -3719,6 +3719,13 @@ class Translator:
         for x in glossary or []:
             if x and x[0] and str(x[0]).strip():
                 g.append((str(x[0]).strip(), str(x[1] or "").strip(), bool(x[2]) if len(x) > 2 else False))
+        have = set(x[0] for x in g)
+        try:
+            for en, ar in learned_names().items():
+                if en not in have:
+                    g.append((en, ar, True))
+        except Exception:  # noqa
+            pass
         self.glossary = sorted(g, key=lambda x: -len(x[0]))
         self._gre = [re.compile(r"(?<!\w)" + re.escape(t) + r"(?!\w)", 0 if cs else re.I) for t, _, cs in self.glossary]
         self.provider = provider if provider in PROVIDER_SPECS else "google"
@@ -3994,6 +4001,8 @@ class Translator:
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
+        for t in names:
+            learn_name(t.strip())
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
         out = {k: fix_name_tr(k, self._unglos(v)) for k, v in res.items()}
@@ -10462,14 +10471,64 @@ def _name_candidate(s):
             and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)))
 
 
+_LEARNED = [None]  # الأسماء التي اكتُشفت (Aoi → آوي): تثبت في كل جملة تذكرها لاحقاً (Aoi's، Aoi!، AOI)
+
+
+def _learned_path():
+    return os.path.join(CACHE_DIR, "names", "_learned.json")
+
+
+def learned_names():
+    if _LEARNED[0] is None:
+        try:
+            _LEARNED[0] = dict(json.load(open(_learned_path(), encoding="utf-8")))
+        except Exception:  # noqa
+            _LEARNED[0] = {}
+    return _LEARNED[0]
+
+
+def learn_name(src):
+    """يحفظ الاسم بأشكاله (Aoi / AOI) وكل كلمة منه، ليُكتب بالعربية داخل الجمل أيضاً."""
+    d = learned_names()
+    new = False
+    words = (src or "").split()
+    forms = [" ".join(words)] + (words if len(words) > 1 else [])
+    for f in forms:
+        if len(f) < 3:
+            continue
+        ar = name_translit(f)
+        for v in {f, f.upper(), " ".join(w.capitalize() for w in f.split())}:
+            if d.get(v) != ar:
+                d[v] = ar
+                new = True
+    if new:
+        try:
+            os.makedirs(os.path.dirname(_learned_path()), exist_ok=True)
+            json.dump(d, open(_learned_path(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+
+def names_wrong(src, tr):
+    """هل في الجملة اسم معروف لم يُكتب بالعربية الصحيحة في ترجمتها؟ (فتُعاد ترجمتها)."""
+    if not src or not tr:
+        return False
+    for en, ar in learned_names().items():
+        if en in src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", src) and ar not in tr:
+            return True
+    return False
+
+
 def fix_name_tr(src, tr):
     """يعيد كتابة الاسم بالحروف العربية إذا كان اسماً: مؤكداً (AOI، Takuma Momozuka)، أو كلمة مفردة شكلها اسم
     ياباني ترجمها المترجم إلى عدة كلمات (Aoi ← «الهيئة العربية للتصنيع») أو أبقاها لاتينية."""
     if looks_like_name(src):
+        learn_name(src.strip())
         return name_translit(src)
     if tr and _name_candidate(src):
         w = tr.split()
         if len(w) >= 2 or not has_arabic(tr):
+            learn_name(src.strip())
             return name_translit(src)
     return tr
 
@@ -10682,10 +10741,15 @@ class LiveServer:
 
     def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
         if looks_like_name(text) or known_ui(text):
+            if looks_like_name(text):
+                learn_name(text.strip())
             with self.lock:
                 self.memory[text] = known_ui(text) or name_translit(text)
         with self.lock:
             t = self.memory.get(text)
+            if t and names_wrong(text, t):  # ترجمة قديمة كُتب فيها الاسم خطأً: نعيد ترجمتها بالاسم الصحيح
+                self.memory.pop(text, None)
+                t = None
             if not t:
                 ev = self.inflight.get(text)
                 if ev is None:
@@ -11091,6 +11155,20 @@ def unity_clean_autotr(root, wrap=None):
             if is_button_token(kk):
                 ch += 1
                 continue
+            try:
+                _src = kk.replace("\\n", "\n")
+                _v = ln.split("=", 1)[1]
+                bad = False
+                for en, ar in learned_names().items():
+                    if en in _src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", _src) \
+                            and arabize(ar, "reshape_reverse", 0) not in _v:
+                        bad = True
+                        break
+                if bad:  # الاسم مكتوب خطأ في هذه الترجمة المحفوظة: نحذفها لتُترجم من جديد بالاسم الصحيح
+                    ch += 1
+                    continue
+            except Exception:  # noqa
+                pass
             if wrap and live:  # طول سطر محدد لهذه اللعبة: نعيد تقسيم كل ترجمة معروفة
                 src = kk.replace("\\n", "\n")
                 lt = live.get(src)
@@ -20337,7 +20415,7 @@ def qt_gui():
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+K"), self).activated.connect(lambda *_: self.open_spot())
 
             # ---- الترجمة المباشرة ----
-            self.live = LiveServer(lambda: make_live_translator(cfg), lambda: self._live_wrap(),
+            self.live = LiveServer(lambda: make_live_translator(cfg, self._live_root()), lambda: self._live_wrap(),
                                    lambda k, t: self.bridge.live.emit(k, t))
             threading.Thread(target=rgss_ui_live_loop, args=(self.live,), daemon=True).start()
             threading.Thread(target=ue_live_loop, args=(self.live,), daemon=True).start()
@@ -25644,6 +25722,13 @@ def qt_gui():
             if sec < 3600:
                 return "%d دقيقة" % (sec // 60 + 1)
             return "%d ساعة و %d دقيقة" % (sec // 3600, (sec % 3600) // 60)
+
+        def _live_root(self):
+            try:
+                la = getattr(self, "launches", {}) or {}
+                return max(la, key=lambda k: la[k]) if la else None
+            except Exception:  # noqa
+                return None
 
         def _live_wrap(self):
             """طول السطر للترجمة أثناء اللعب: إعداد آخر لعبة شُغّلت من البرنامج، وإلا الإعداد العام."""
