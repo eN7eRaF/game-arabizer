@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.60.0"
+VERSION = "5.60.1"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -20568,7 +20568,7 @@ def qt_gui():
                 grp.addButton(b)
                 hl.addWidget(b)
                 self.big_tabs.append((b, i))
-            hint = QtWidgets.QLabel("L1 ‹ › R1 الأقسام")
+            hint = QtWidgets.QLabel("L1 ‹ › R1")
             hint.setObjectName("bigHint")
             hl.addWidget(hint)
             hl.addStretch(1)
@@ -20630,6 +20630,9 @@ def qt_gui():
             app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
             self.big_bar.setVisible(on)
             self.side_wrap.setVisible(not on and self.pages.currentIndex() != 3)
+            hs = getattr(self, "home_side", None)  # عمود الحسابات بعرض ثابت: يُقطع بالخط الكبير، فنخفيه
+            if hs is not None:
+                hs.setVisible(not on and self.pages.width() >= 1020)
             self.big_sync()
             if on:
                 self.showFullScreen()
@@ -20675,7 +20678,7 @@ def qt_gui():
                     main_.align_side()
                     side = getattr(main_, "home_side", None)
                     if side is not None:
-                        side.setVisible(self.width() >= 1020)
+                        side.setVisible(self.width() >= 1020 and not big["on"])  # الشاشة الكبيرة: الألعاب فقط
                     for g in getattr(main_, "grids", []):
                         try:
                             g.relayout()
@@ -27314,7 +27317,8 @@ def qt_gui():
                         self.main.go(3)
                 else:
                     snd("nav")
-                    self.main.big_section(-1 if num == self.LB else 1)
+                    # الأقسام مرتبة من اليمين لليسار: R1 يذهب يميناً (السابق) و L1 يساراً (التالي)
+                    self.main.big_section(1 if num == self.LB else -1)
                 QtCore.QTimer.singleShot(260, lambda: self._set(self._first()))
                 return
             if num == self.A:
