@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.59.2"
+VERSION = "5.60.0"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -17796,6 +17796,62 @@ def qt_gui():
     colors, sheet = qss(cfg["theme"], cfg.get("accent"))
     app.setStyleSheet(sheet)
 
+    # ---- وضع الشاشة الكبيرة (مثل Big Picture في Steam): ستيم دك وشاشات التلفاز ويد التحكم ----
+    big = {"on": False}
+    BIG_QSS = """
+    QStackedWidget#pages QPushButton, QDialog QPushButton, QMessageBox QPushButton {
+        min-height: 46px; padding: 6px 22px; border-radius: 12px; }
+    QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
+    QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
+    QCheckBox { spacing: 14px; }
+    QCheckBox::indicator { width: 28px; height: 28px; }
+    QMenu { padding: 10px; }
+    QMenu::item { padding: 14px 34px 14px 26px; border-radius: 10px; }
+    QScrollBar:vertical { width: 14px; }
+    QToolTip { font-size: 18px; padding: 8px 12px; }
+    QFrame#bigBar { background: %(side)s; border: none; border-bottom: 1px solid %(border)s; }
+    QLabel#bigLogo { font-size: 26px; font-weight: 800; color: %(accent)s; padding: 0 6px; }
+    QLabel#bigClock { font-size: 22px; font-weight: 600; color: %(text)s; padding: 0 10px; }
+    QLabel#bigHint { font-size: 17px; color: %(muted)s; padding: 0 8px; }
+    QPushButton#bigTab { background: transparent; border: 2px solid transparent; border-radius: 22px;
+        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 700; color: %(muted)s; }
+    QPushButton#bigTab:hover { color: %(text)s; background: %(panel2)s; }
+    QPushButton#bigTab:checked { color: %(on_accent)s; background: %(accent)s; }
+    QPushButton#bigQuit { background: %(badbg)s; color: %(bad)s; border: none; border-radius: 22px;
+        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 700; }
+    QPushButton#bigQuit:hover { background: %(bad)s; color: %(bg)s; }
+    QPushButton#bigBack { background: %(panel2)s; border: none; border-radius: 22px;
+        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 700; }
+    QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
+        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 800; }
+    QPushButton#bigAct:hover { background: %(panel3)s; }
+    QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
+        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 800; }
+    QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
+    QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
+    QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
+        min-height: 54px; min-width: 54px; font-size: 24px; font-weight: 600; padding: 0 6px; }
+    QPushButton#oskKey[cur="true"] { background: %(accent)s; color: %(on_accent)s; border-color: %(accent2)s; }
+    QPushButton#oskKey:hover { background: %(panel3)s; }
+    QPushButton#oskKey[cur="true"]:hover { background: %(accent)s; }
+    """
+
+    def big_sheet(sh):
+        """في الشاشة الكبيرة: كل أحجام الخطوط في ورقة الأنماط ×1.3، مع أزرار وحقول أكبر تناسب 1280×800."""
+        if not big["on"]:
+            return sh
+        sh = re.sub(r"font-size:\s*(\d+)px", lambda m: "font-size: %dpx" % round(int(m.group(1)) * 1.3), sh)
+        return sh + BIG_QSS % colors
+
+    def game_mode_session():
+        """البرنامج يعمل داخل وضع الألعاب في ستيم دك (Gamescope / واجهة Steam للتحكم)."""
+        return bool(os.environ.get("SteamGamepadUI") or os.environ.get("SteamDeck") == "1"
+                    or "gamescope" in (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower())
+
+    def big_wanted():
+        m = cfg.get("big_mode", "auto")
+        return m == "on" or (m == "auto" and game_mode_session())
+
     # ---------------------------------------------------------------
     class Bridge(QtCore.QObject):
         log = Signal(str)
@@ -18671,6 +18727,10 @@ def qt_gui():
             try:
                 make("click", [(1900, 0.0)], 0.04, 0.12)
                 make("chime", [(880, 0.0), (1318.5, 0.09), (1760, 0.18)], 0.75, 0.30)
+                make("nav", [(1480, 0.0)], 0.03, 0.07)              # تنقّل التحديد بيد التحكم
+                make("open", [(1175, 0.0), (1760, 0.035)], 0.09, 0.10)  # اختيار / فتح
+                make("back", [(1175, 0.0), (784, 0.035)], 0.09, 0.09)   # رجوع
+                make("key", [(2350, 0.0)], 0.025, 0.06)             # مفتاح في لوحة المفاتيح
             except Exception:  # noqa
                 self.fx = {}
 
@@ -19709,8 +19769,12 @@ def qt_gui():
                 avail = 0
             if avail > 50:
                 # مثل GameHub: 4 أعمدة ثابتة في الأحجام المعتادة، والبطاقات تكبر مع النافذة
-                cols = 2 if avail < 360 else 3 if avail < 500 else 4 if avail < 1150 else 5 if avail < 1450 else 6
-                tw = min(self.MAXW, max(120, (avail - self.GAP * (cols - 1)) // cols))
+                if big["on"]:  # الشاشة الكبيرة: بطاقات أكبر (3 أعمدة على 1280×800)
+                    cols = 2 if avail < 700 else 3 if avail < 1300 else 4 if avail < 1800 else 5
+                    tw = min(460, max(160, (avail - self.GAP * (cols - 1)) // cols))
+                else:
+                    cols = 2 if avail < 360 else 3 if avail < 500 else 4 if avail < 1150 else 5 if avail < 1450 else 6
+                    tw = min(self.MAXW, max(120, (avail - self.GAP * (cols - 1)) // cols))
             else:
                 cols, tw = 3, self.MINW
             if cols == self.cols and tw == self.tw and self.lay.count() == len(self.items):
@@ -20365,7 +20429,16 @@ def qt_gui():
             quit_btn.clicked.connect(lambda *_: self.quit_app())
             sv.addWidget(quit_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             h.addWidget(side)
-            h.addWidget(self.pages, 1)
+            self.pages.setObjectName("pages")
+            col_ = QtWidgets.QWidget()
+            cv_ = QtWidgets.QVBoxLayout(col_)
+            cv_.setContentsMargins(0, 0, 0, 0)
+            cv_.setSpacing(0)
+            self.big_bar = self.build_big_bar()
+            self.big_bar.hide()
+            cv_.addWidget(self.big_bar)
+            cv_.addWidget(self.pages, 1)
+            h.addWidget(col_, 1)
             self.side_wrap = side
             self.page_hist = []
             self._cur_page = 0
@@ -20437,6 +20510,7 @@ def qt_gui():
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+F"), self).activated.connect(lambda *_: self.focus_search())
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+O"), self).activated.connect(lambda *_: self.pick_folder())
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+K"), self).activated.connect(lambda *_: self.open_spot())
+            QtGui.QShortcut(QtGui.QKeySequence("F11"), self).activated.connect(lambda *_: self.set_big(not big["on"], True))
 
             # ---- الترجمة المباشرة ----
             self.live = LiveServer(lambda: make_live_translator(cfg, self._live_root()), lambda: self._live_wrap(),
@@ -20461,6 +20535,115 @@ def qt_gui():
             threading.Thread(target=_upgrade, daemon=True).start()
             QtCore.QTimer.singleShot(4000, self.resume_refines)
             QtCore.QTimer.singleShot(2500, self.track_moved_games)
+
+        # ================= وضع الشاشة الكبيرة =================
+        BIG_TABS = [("المكتبة", 0), ("العمليات", 5), ("الإعدادات", 3)]
+
+        def build_big_bar(self):
+            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، العمليات، الإعدادات + الساعة + زر الخروج."""
+            bar = QtWidgets.QFrame()
+            bar.setObjectName("bigBar")
+            bar.setFixedHeight(78)
+            hl = QtWidgets.QHBoxLayout(bar)
+            hl.setContentsMargins(26, 10, 26, 10)
+            hl.setSpacing(12)
+            lg = QtWidgets.QLabel("ع  معرّب الألعاب")
+            lg.setObjectName("bigLogo")
+            hl.addWidget(lg)
+            hl.addSpacing(18)
+            self.big_back = QtWidgets.QPushButton("→  رجوع")
+            self.big_back.setObjectName("bigBack")
+            self.big_back.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.big_back.clicked.connect(lambda *_: self.big_go_back())
+            self.big_back.hide()
+            hl.addWidget(self.big_back)
+            self.big_tabs = []
+            grp = QtWidgets.QButtonGroup(bar)
+            for t, i in self.BIG_TABS:
+                b = QtWidgets.QPushButton(t)
+                b.setObjectName("bigTab")
+                b.setCheckable(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda _=False, i=i: self.pages.currentIndex() != i and self.go(i))
+                grp.addButton(b)
+                hl.addWidget(b)
+                self.big_tabs.append((b, i))
+            hint = QtWidgets.QLabel("L1 ‹ › R1 الأقسام")
+            hint.setObjectName("bigHint")
+            hl.addWidget(hint)
+            hl.addStretch(1)
+            self.big_clock = QtWidgets.QLabel()
+            self.big_clock.setObjectName("bigClock")
+            hl.addWidget(self.big_clock)
+            q = QtWidgets.QPushButton("⏻  خروج")
+            q.setObjectName("bigQuit")
+            q.setCursor(Qt.CursorShape.PointingHandCursor)
+            q.setToolTip("إغلاق البرنامج")
+            q.clicked.connect(lambda *_: self.quit_app())
+            hl.addWidget(q)
+            self.big_quit = q
+            t_ = QtCore.QTimer(bar)
+            t_.timeout.connect(lambda: self.big_clock.setText(time.strftime("%H:%M")))
+            t_.start(10000)
+            self.big_clock.setText(time.strftime("%H:%M"))
+            return bar
+
+        def big_sync(self, i=None):
+            if not hasattr(self, "big_tabs"):
+                return
+            i = self.pages.currentIndex() if i is None else i
+            sec = 0 if i in (0, 1, 2, 4) else i
+            for b, k in self.big_tabs:
+                b.setChecked(k == sec)
+            self.big_back.setVisible(i in (1, 2, 4))
+
+        def big_go_back(self):
+            if self.pages.currentIndex() in (3, 4):
+                self.go_back()
+            else:
+                self.go(0)
+
+        def big_section(self, d):
+            """L1/R1: القسم السابق/التالي."""
+            secs = [k for _, k in self.BIG_TABS]
+            i = self.pages.currentIndex()
+            cur = secs.index(i) if i in secs else 0
+            self.go(secs[(cur + d) % len(secs)])
+
+        def set_big(self, on, remember=False):
+            """تشغيل/إيقاف وضع الشاشة الكبيرة (مع ملء الشاشة)."""
+            on = bool(on)
+            if remember:
+                cfg["big_mode"] = "on" if on else "off"
+                save_cfg(cfg)
+                cb = getattr(self, "big_combo", None)
+                if cb is not None:
+                    cb.blockSignals(True)
+                    cb.setCurrentIndex({"auto": 0, "on": 1, "off": 2}.get(cfg["big_mode"], 0))
+                    cb.blockSignals(False)
+            if on == big["on"]:
+                return
+            big["on"] = on
+            f = app.font()
+            f.setPointSize(14 if on else 11)
+            app.setFont(f)
+            app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
+            self.big_bar.setVisible(on)
+            self.side_wrap.setVisible(not on and self.pages.currentIndex() != 3)
+            self.big_sync()
+            if on:
+                self.showFullScreen()
+            elif not game_mode_session():
+                self.showNormal()
+            for g in self.findChildren(TileGrid):
+                g.cols = 0
+                g.relayout()
+            if self.pages.currentIndex() == 4 and getattr(self, "game_path", None):
+                self.open_game(self.game_path)
+            pad = getattr(self, "pad", None)
+            if pad is not None:
+                pad.restyle()
+                QtCore.QTimer.singleShot(250, lambda: pad._set(pad._first()))
 
         # ================= الصفحة الرئيسية: مكتبة الألعاب =================
         def build_home(self):
@@ -21354,6 +21537,34 @@ def qt_gui():
                 pills.addWidget(pill(("تشغيل أصلي بدون Wine" if rl == "أصلي" else "عبر " + rl), "info"))
             tr.addLayout(pills)
             v.addLayout(tr)
+            self.big_play = None
+            if big["on"]:  # الشاشة الكبيرة: أربعة أزرار كبيرة أعلى الصفحة (العب، عرّب، حسّن، الإعدادات)
+                act = QtWidgets.QHBoxLayout()
+                act.setSpacing(16)
+                running_ = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
+                bp = QtWidgets.QPushButton("■  إنهاء اللعبة" if running_ else "▶  العب")
+                bp.setObjectName("bigActMain")
+                bp.setEnabled(exists)
+                bp.clicked.connect(lambda *_: self.play_or_end(p))
+                act.addWidget(bp)
+                self.big_play = bp
+                ba = QtWidgets.QPushButton("🌐  عرّب" if tone == "plain" else "🌐  تحديث التعريب")
+                ba.setObjectName("bigAct")
+                ba.setEnabled(exists)
+                ba.clicked.connect(lambda *_: self.start_job(p))
+                act.addWidget(ba)
+                br = QtWidgets.QPushButton("✨  حسّن الترجمة")
+                br.setObjectName("bigAct")
+                br.setEnabled(exists and tone != "plain")
+                br.clicked.connect(lambda *_: self.ai_refine_ask(p))
+                act.addWidget(br)
+                bs = QtWidgets.QPushButton("⚙  الإعدادات")
+                bs.setObjectName("bigAct")
+                bs.clicked.connect(lambda *_, bs=bs: self.build_game_menu(p, lib_get(p) or e).popup(
+                    bs.mapToGlobal(QtCore.QPoint(0, bs.height()))))
+                act.addWidget(bs)
+                act.addStretch(1)
+                v.addLayout(act)
             if not exists:
                 mrow = QtWidgets.QHBoxLayout()
                 mrow.addWidget(label("⚠ مجلد اللعبة غير موجود في مكانه. إن نقلتها، حدّد مكانها الجديد وينتقل معها "
@@ -22787,6 +22998,13 @@ def qt_gui():
 
         def set_play_state(self, p, state):
             """زر التشغيل بأسلوب GameHub: تشغيل ← جاري التشغيل… ← إنهاء اللعبة."""
+            bb = getattr(self, "big_play", None)  # الزر الكبير في وضع الشاشة الكبيرة
+            if bb is not None:
+                try:
+                    bb.setText({"running": "■  إنهاء اللعبة", "starting": "…  جاري التشغيل"}.get(state, "▶  العب"))
+                    bb.setEnabled(state != "starting" and os.path.exists(p))
+                except RuntimeError:
+                    self.big_play = None
             b = getattr(self, "game_play", None)
             if b is None:
                 return
@@ -24802,6 +25020,15 @@ def qt_gui():
                 b_.clicked.connect(lambda *_, k_=k_: self.set_accent(k_))
                 swl.addWidget(b_)
                 self.accent_btns[k_] = b_
+            self.big_combo = QtWidgets.QComboBox()
+            self.big_combo.addItems(["تلقائي (وضع الألعاب في ستيم دك)", "مفعّل دائماً", "متوقف"])
+            self.big_combo.setCurrentIndex({"auto": 0, "on": 1, "off": 2}.get(cfg.get("big_mode", "auto"), 0))
+
+            def _big_pick(i):
+                cfg["big_mode"] = ("auto", "on", "off")[i]
+                save_cfg(cfg)
+                self.set_big(big_wanted())
+            self.big_combo.currentIndexChanged.connect(_big_pick)
             snd_cb = QtWidgets.QCheckBox()
             snd_cb.setChecked(cfg.get("ui_sounds", True) is not False)
             snd_cb.toggled.connect(lambda on: (cfg.__setitem__("ui_sounds", bool(on)), save_cfg(cfg),
@@ -24816,6 +25043,8 @@ def qt_gui():
                 srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
                 srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
                 srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
+                srow("library", "وضع الشاشة الكبيرة",
+                     "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture). F11 للتبديل", self.big_combo),
                 srow("library", "إضاءة الغلاف", "خلفية المكتبة تأخذ لون غلاف اللعبة التي تمرّ عليها", amb_cb),
                 srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
                 srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
@@ -25196,7 +25425,8 @@ def qt_gui():
                 b.setToolTip("معرّب الألعاب — المكتبة")
             repolish(b)
             # الإعدادات لها قائمتها الجانبية الخاصة بزر «رجوع» (مثل GameHub)
-            self.side_wrap.setVisible(i != 3)
+            self.side_wrap.setVisible(i != 3 and not big["on"])
+            self.big_sync(i)
 
         def open_spot(self):
             if getattr(self, "spot", None) is None:
@@ -25237,7 +25467,7 @@ def qt_gui():
             cfg["accent"] = k
             save_cfg(cfg)
             colors, sh = qss(cfg["theme"], cfg.get("accent"))
-            app.setStyleSheet(sh)
+            app.setStyleSheet(big_sheet(sh))
             for k_, b_ in getattr(self, "accent_btns", {}).items():
                 try:
                     b_.setChecked(k_ == k)
@@ -25251,7 +25481,7 @@ def qt_gui():
             cfg["theme"] = "light" if cfg.get("theme") == "dark" else "dark"
             save_cfg(cfg)
             colors, sh = qss(cfg["theme"], cfg.get("accent"))
-            app.setStyleSheet(sh)
+            app.setStyleSheet(big_sheet(sh))
             self.model.refresh()
 
         def focus_search(self):
@@ -26514,6 +26744,221 @@ def qt_gui():
                     self.state["ax_" + nm] = v
                     self.axis.emit(nm, v)
 
+    class Osk(QtWidgets.QWidget):
+        """لوحة مفاتيح على الشاشة (عربي/إنجليزي/أرقام) تعمل بيد التحكم واللمس والفأرة.
+        يد التحكم: الأسهم تنقّل، A يكتب، B يحذف، X مسافة، Y تبديل اللغة، Start/☰ تم، Back إغلاق."""
+        AR = ["١٢٣٤٥٦٧٨٩٠", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذ"]
+        EN = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_."]
+
+        def __init__(self, main):
+            super().__init__(main.centralWidget())
+            self.main = main
+            self.target = None
+            self.lang = "ar" if not cfg.get("osk_lang") else cfg.get("osk_lang")
+            self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            self.setStyleSheet("Osk{background:rgba(0,0,0,0.45);}")
+            self.panel = QtWidgets.QFrame(self)
+            self.panel.setObjectName("oskPanel")
+            self.pl = QtWidgets.QVBoxLayout(self.panel)
+            self.pl.setContentsMargins(22, 18, 22, 18)
+            self.pl.setSpacing(10)
+            self.echo = QtWidgets.QLineEdit()
+            self.echo.setObjectName("oskEcho")
+            self.echo.setReadOnly(True)
+            self.echo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.pl.addWidget(self.echo)
+            self.grid = QtWidgets.QWidget()
+            self.gl = QtWidgets.QVBoxLayout(self.grid)
+            self.gl.setContentsMargins(0, 0, 0, 0)
+            self.gl.setSpacing(8)
+            self.pl.addWidget(self.grid)
+            hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓑ حذف   Ⓧ مسافة   Ⓨ عربي/English   ☰ تم")
+            hint.setObjectName("muted")
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.pl.addWidget(hint)
+            self.rows, self.r, self.c = [], 1, 0
+            self.build()
+            self.hide()
+
+        def build(self):
+            while self.gl.count():
+                it = self.gl.takeAt(0)
+                w = it.widget()
+                if it.layout() is not None:
+                    while it.layout().count():
+                        x = it.layout().takeAt(0).widget()
+                        if x is not None:
+                            x.deleteLater()
+                if w is not None:
+                    w.deleteLater()
+            self.rows = []
+            keys = self.AR if self.lang == "ar" else self.EN
+            for row in keys:
+                hl = QtWidgets.QHBoxLayout()
+                hl.setSpacing(8)
+                hl.addStretch(1)
+                btns = []
+                for ch in row:
+                    btns.append(self._key(ch, lambda _=False, ch=ch: self.type_(ch)))
+                    hl.addWidget(btns[-1])
+                hl.addStretch(1)
+                self.gl.addLayout(hl)
+                self.rows.append(btns)
+            hl = QtWidgets.QHBoxLayout()
+            hl.setSpacing(8)
+            bottom = [self._key("English" if self.lang == "ar" else "عربي", lambda *_: self.toggle_lang(), 150),
+                      self._key("مسافة", lambda *_: self.type_(" "), 380),
+                      self._key("⌫ حذف", lambda *_: self.backspace(), 150),
+                      self._key("↵ إدخال", lambda *_: self.enter(), 150),
+                      self._key("✔ تم", lambda *_: self.close_(), 150)]
+            import shutil as _sh
+            if sys.platform.startswith("linux") and _sh.which("xdg-open"):
+                bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
+            hl.addStretch(1)
+            for b in bottom:
+                hl.addWidget(b)
+            hl.addStretch(1)
+            self.gl.addLayout(hl)
+            self.rows.append(bottom)
+            self.r = min(self.r, len(self.rows) - 1)
+            self.c = min(self.c, len(self.rows[self.r]) - 1)
+            self.paint_cur()
+
+        def _key(self, t, fn, w=None):
+            b = QtWidgets.QPushButton(t)
+            b.setObjectName("oskKey")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            if w:
+                b.setMinimumWidth(w)
+            b.clicked.connect(fn)
+            return b
+
+        def paint_cur(self):
+            for ri, row in enumerate(self.rows):
+                for ci, b in enumerate(row):
+                    on = "true" if (ri, ci) == (self.r, self.c) else "false"
+                    if b.property("cur") != on:
+                        b.setProperty("cur", on)
+                        repolish(b)
+
+        # ---------- فتح / إغلاق ----------
+        def open_for(self, target):
+            self.target = target
+            self.setGeometry(self.parentWidget().rect())
+            self.echo.setText(target.text())
+            self.echo.setPlaceholderText(target.placeholderText())
+            self.place()
+            self.show()
+            self.raise_()
+            snd("open")
+
+        def place(self):
+            r = self.rect()
+            w = min(r.width() - 40, 1180)
+            self.panel.setFixedWidth(w)
+            self.panel.adjustSize()
+            h = self.panel.sizeHint().height()
+            self.panel.setGeometry((r.width() - w) // 2, r.height() - h - 20, w, h)
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            self.place()
+
+        def mousePressEvent(self, ev):
+            if not self.panel.geometry().contains(ev.position().toPoint()):
+                self.close_()
+
+        def close_(self):
+            self.hide()
+            snd("back")
+            t = self.target
+            self.target = None
+            if t is not None:
+                try:
+                    t.setFocus()
+                except RuntimeError:
+                    pass
+
+        # ---------- الكتابة ----------
+        def _ok(self):
+            try:
+                return self.target is not None and self.target.isVisible()
+            except RuntimeError:
+                return False
+
+        def type_(self, ch):
+            if self._ok():
+                self.target.insert(ch)
+                self.echo.setText(self.target.text())
+                snd("key")
+
+        def backspace(self):
+            if self._ok():
+                self.target.backspace()
+                self.echo.setText(self.target.text())
+                snd("key")
+
+        def enter(self):
+            t = self.target
+            self.close_()
+            if t is not None:
+                try:
+                    t.returnPressed.emit()
+                except RuntimeError:
+                    pass
+
+        def toggle_lang(self):
+            self.lang = "en" if self.lang == "ar" else "ar"
+            cfg["osk_lang"] = self.lang
+            save_cfg(cfg)
+            self.build()
+            self.place()
+
+        def steam_kb(self):
+            """لوحة مفاتيح Steam نفسها (في وضع الألعاب على الدك)."""
+            import subprocess
+            try:
+                subprocess.Popen(["xdg-open", "steam://open/keyboard"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+            t = self.target
+            self.hide()
+            if t is not None:
+                t.setFocus()
+
+        # ---------- يد التحكم ----------
+        def pad_dir(self, dx, dy):
+            if dy:
+                old = self.rows[self.r]
+                frac = (self.c + 0.5) / max(len(old), 1)
+                self.r = (self.r + dy) % len(self.rows)
+                self.c = min(len(self.rows[self.r]) - 1, int(frac * len(self.rows[self.r])))
+            else:  # الواجهة من اليمين لليسار: السهم الأيمن يرجع للخلف في الصف
+                self.c = (self.c - dx) % len(self.rows[self.r])
+            self.paint_cur()
+            snd("nav")
+
+        def pad_button(self, k):
+            if k == "a":
+                self.rows[self.r][self.c].animateClick()
+            elif k == "b":
+                self.backspace()
+            elif k == "x":
+                self.type_(" ")
+            elif k == "y":
+                self.toggle_lang()
+            elif k == "start":
+                self.close_()
+            elif k == "back":
+                self.close_()
+
+    def snd(name):
+        s_ = getattr(qt_gui, "snd", None)
+        if s_ is not None:
+            s_.play(name)
+
     class PadNav(QtCore.QObject):
         """تنقل مكاني: الأسهم تنقل التحديد لأقرب عنصر في الاتجاه، A يفتح/يضغط، B رجوع، X قائمة اللعبة،
         Y بحث، Start تشغيل/إنهاء اللعبة، LB/RB تمرير الصفحة، والعصا اليمنى تمرير."""
@@ -26526,10 +26971,24 @@ def qt_gui():
             self.ring = QtWidgets.QFrame(main)
             self.ring.setObjectName("padRing")
             self.ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self.ring.setStyleSheet("#padRing{border:3px solid %s;border-radius:14px;background:transparent;}"
-                                    % colors.get("accent", "#7FE3C9"))
             self.ring.hide()
-            self.hint = QtWidgets.QLabel("Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
+            self.ring_an = QtCore.QPropertyAnimation(self.ring, b"geometry", self)
+            self.ring_an.setDuration(170)
+            self.ring_an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.glow = QtWidgets.QGraphicsDropShadowEffect(self.ring)
+            self.glow.setOffset(0, 0)
+            self.ring.setGraphicsEffect(self.glow)
+            self.pulse = QtCore.QVariantAnimation(self)  # نبض خفيف للإطار المضيء
+            self.pulse.setDuration(1400)
+            self.pulse.setStartValue(14.0)
+            self.pulse.setKeyValueAt(0.5, 34.0)
+            self.pulse.setEndValue(14.0)
+            self.pulse.setLoopCount(-1)
+            self.pulse.setEasingCurve(QtCore.QEasingCurve.Type.InOutSine)
+            self.pulse.valueChanged.connect(lambda v: self.glow.setBlurRadius(float(v)))
+            self.osk = None
+            self.restyle()
+            self.hint = QtWidgets.QLabel()
             self.hint.setObjectName("muted")
             self.hint.hide()
             main.statusBar().addPermanentWidget(self.hint)
@@ -26540,17 +26999,51 @@ def qt_gui():
             self.scroll_t = QtCore.QTimer(self)
             self.scroll_t.setInterval(30)
             self.scroll_t.timeout.connect(self._scroll_tick)
+            self.restyle()
             self.reader = PadReader()
             self.reader.button.connect(self.on_button)
             self.reader.axis.connect(self.on_axis)
             QtWidgets.QApplication.instance().installEventFilter(self)
 
+        def restyle(self):
+            """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
+            acc = colors.get("accent", "#7FE3C9")
+            wide = 4 if big["on"] else 3
+            self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
+                                    % (wide, acc, 18 if big["on"] else 14))
+            self.glow.setColor(QtGui.QColor(acc))
+            self.glow.setBlurRadius(24)
+            if big["on"]:
+                if self.pulse.state() != QtCore.QAbstractAnimation.State.Running:
+                    self.pulse.start()
+            else:
+                self.pulse.stop()
+            if hasattr(self, "hint"):
+                self.hint.setText("Ⓐ اختيار   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   L1/R1 الأقسام   ☰ الإعدادات"
+                                  if big["on"] else "Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
+                self.hint.setVisible(big["on"] or self.ring.isVisible())
+
         # ---------- إظهار وإخفاء مؤشر التحديد ----------
         def eventFilter(self, obj, ev):
-            if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible():
+            if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not big["on"]:
                 self.ring.hide()
                 self.hint.hide()
+            elif ev.type() == QtCore.QEvent.Type.MouseButtonPress and big["on"] \
+                    and isinstance(obj, QtWidgets.QLineEdit) and not obj.isReadOnly() and obj.window() is self.main:
+                QtCore.QTimer.singleShot(0, lambda o=obj: self.keyboard(o))  # لمس حقل نص: لوحة المفاتيح
             return False
+
+        def keyboard(self, target):
+            if self.osk is None:
+                self.osk = Osk(self.main)
+            try:
+                if target.isVisible() and not self.osk.isVisible():
+                    self.osk.open_for(target)
+            except RuntimeError:
+                pass
+
+        def _osk_on(self):
+            return self.osk is not None and self.osk.isVisible()
 
         def _alive(self, w):
             try:
@@ -26564,7 +27057,15 @@ def qt_gui():
                 self.ring.hide()
                 return
             tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
-            self.ring.setGeometry(tl.x() - 5, tl.y() - 5, w.width() + 10, w.height() + 10)
+            pad_ = 7 if big["on"] else 5
+            g = QtCore.QRect(tl.x() - pad_, tl.y() - pad_, w.width() + 2 * pad_, w.height() + 2 * pad_)
+            if self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
+                self.ring_an.stop()
+                self.ring_an.setStartValue(self.ring.geometry())
+                self.ring_an.setEndValue(g)
+                self.ring_an.start()
+            else:
+                self.ring.setGeometry(g)
             self.ring.show()
             self.ring.raise_()
             self.hint.show()
@@ -26580,7 +27081,7 @@ def qt_gui():
             p = w.parentWidget()
             while p is not None:
                 if isinstance(p, QtWidgets.QScrollArea):
-                    p.ensureWidgetVisible(w, 40, 60)
+                    self._follow(p, w)
                     break
                 p = p.parentWidget()
             if isinstance(w, Tile):
@@ -26588,6 +27089,28 @@ def qt_gui():
             if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
                 w.setFocus()
             QtCore.QTimer.singleShot(0, self._place)
+
+        def _follow(self, area, w):
+            """التمرير يتبع التحديد بحركة ناعمة (والمؤشر يتحرك معه)."""
+            sb = area.verticalScrollBar()
+            top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
+            vh = area.viewport().height()
+            m = 90 if big["on"] else 60
+            tgt = sb.value()
+            if top - m < sb.value():
+                tgt = top - m
+            elif top + w.height() + m > sb.value() + vh:
+                tgt = top + w.height() + m - vh
+            tgt = max(sb.minimum(), min(sb.maximum(), tgt))
+            if tgt == sb.value():
+                return
+            an = QtCore.QPropertyAnimation(sb, b"value", sb)
+            an.setDuration(220)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.setStartValue(sb.value())
+            an.setEndValue(tgt)
+            an.valueChanged.connect(lambda *_: self._place())
+            an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
         # ---------- العناصر القابلة للتحديد ----------
         def _cands(self):
@@ -26648,6 +27171,7 @@ def qt_gui():
                     best, bs = w, score
             if best is not None:
                 self._set(best)
+                snd("nav")
 
         # ---------- الأزرار ----------
         def _key(self, target, key, mods=Qt.KeyboardModifier.NoModifier):
@@ -26663,6 +27187,9 @@ def qt_gui():
                 (self.main.spot if getattr(self.main, "spot", None) is not None and self.main.spot.isVisible() else None)
 
         def direction(self, dx, dy):
+            if self._osk_on():
+                self.osk.pad_dir(dx, dy)
+                return
             ov = self._overlay()
             if ov is not None:
                 self.ring.hide()
@@ -26691,6 +27218,10 @@ def qt_gui():
             if not self._alive(w):
                 self._set(self._first())
                 return
+            snd("open")
+            if isinstance(w, QtWidgets.QLineEdit) and big["on"] and not w.isReadOnly():
+                self.keyboard(w)
+                return
             if isinstance(w, Tile):
                 self.main.open_game(w.path)
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
@@ -26704,6 +27235,9 @@ def qt_gui():
 
         def _first_on_page(self):
             """بعد فتح صفحة لعبة: التحديد على زر التشغيل."""
+            pb = getattr(self.main, "big_play", None) if big["on"] else None
+            if self._alive(pb):
+                return pb
             pb = getattr(self.main, "game_play", None)
             if self._alive(pb):
                 return pb
@@ -26727,8 +27261,13 @@ def qt_gui():
             if isinstance(fw, QtWidgets.QLineEdit) and fw.hasFocus() and fw.text():
                 fw.clearFocus()
                 return
-            if self.main.pages.currentIndex() in (3, 4):
-                self.main.go_back()
+            i = self.main.pages.currentIndex()
+            if i in (3, 4) or (big["on"] and i != 0):
+                snd("back")
+                if big["on"]:
+                    self.main.big_go_back()
+                else:
+                    self.main.go_back()
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first()))
 
         def menu(self):
@@ -26757,6 +27296,26 @@ def qt_gui():
 
         def on_button(self, num, down):
             if not down or not self._active():
+                return
+            if self._osk_on():
+                self.osk.pad_button(num)
+                return
+            if big["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
+                if num == self.Y:
+                    self.main.open_spot()
+                    sp = getattr(self.main, "spot", None)
+                    if sp is not None and sp.isVisible():
+                        QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+                elif num == self.START:  # الإعدادات (ضغطة ثانية ترجع)
+                    snd("open")
+                    if self.main.pages.currentIndex() == 3:
+                        self.main.big_go_back()
+                    else:
+                        self.main.go(3)
+                else:
+                    snd("nav")
+                    self.main.big_section(-1 if num == self.LB else 1)
+                QtCore.QTimer.singleShot(260, lambda: self._set(self._first()))
                 return
             if num == self.A:
                 self.activate()
@@ -26865,8 +27424,10 @@ def qt_gui():
         w.pad = PadNav(w)
     except Exception as _ex:  # noqa — يد التحكم ميزة إضافية: لا تمنع تشغيل البرنامج
         print("pad init:", _ex)
-    if os.environ.get("SteamGamepadUI") or os.environ.get("SteamDeck") == "1":
-        w.showFullScreen()  # وضع الألعاب في ستيم دك
+    if big_wanted():
+        w.set_big(True)  # وضع الشاشة الكبيرة: تلقائياً في وضع الألعاب على ستيم دك، أو من الإعدادات
+    elif game_mode_session():
+        w.showFullScreen()
     w.show()
     if not cfg.get("onboarded"):
         def _onb():
