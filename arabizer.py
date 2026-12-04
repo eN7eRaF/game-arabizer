@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.60.1"
+VERSION = "5.60.2"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -17797,7 +17797,7 @@ def qt_gui():
     app.setStyleSheet(sheet)
 
     # ---- وضع الشاشة الكبيرة (مثل Big Picture في Steam): ستيم دك وشاشات التلفاز ويد التحكم ----
-    big = {"on": False}
+    BIGMODE = {"on": False}  # اسم فريد: «big» مستخدم كمتغير محلي في دوال كثيرة
     BIG_QSS = """
     QStackedWidget#pages QPushButton, QDialog QPushButton, QMessageBox QPushButton {
         min-height: 46px; padding: 6px 22px; border-radius: 12px; }
@@ -17838,7 +17838,7 @@ def qt_gui():
 
     def big_sheet(sh):
         """في الشاشة الكبيرة: كل أحجام الخطوط في ورقة الأنماط ×1.3، مع أزرار وحقول أكبر تناسب 1280×800."""
-        if not big["on"]:
+        if not BIGMODE["on"]:
             return sh
         sh = re.sub(r"font-size:\s*(\d+)px", lambda m: "font-size: %dpx" % round(int(m.group(1)) * 1.3), sh)
         return sh + BIG_QSS % colors
@@ -19769,7 +19769,7 @@ def qt_gui():
                 avail = 0
             if avail > 50:
                 # مثل GameHub: 4 أعمدة ثابتة في الأحجام المعتادة، والبطاقات تكبر مع النافذة
-                if big["on"]:  # الشاشة الكبيرة: بطاقات أكبر (3 أعمدة على 1280×800)
+                if BIGMODE["on"]:  # الشاشة الكبيرة: بطاقات أكبر (3 أعمدة على 1280×800)
                     cols = 2 if avail < 700 else 3 if avail < 1300 else 4 if avail < 1800 else 5
                     tw = min(460, max(160, (avail - self.GAP * (cols - 1)) // cols))
                 else:
@@ -20510,7 +20510,7 @@ def qt_gui():
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+F"), self).activated.connect(lambda *_: self.focus_search())
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+O"), self).activated.connect(lambda *_: self.pick_folder())
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+K"), self).activated.connect(lambda *_: self.open_spot())
-            QtGui.QShortcut(QtGui.QKeySequence("F11"), self).activated.connect(lambda *_: self.set_big(not big["on"], True))
+            QtGui.QShortcut(QtGui.QKeySequence("F11"), self).activated.connect(lambda *_: self.set_big(not BIGMODE["on"], True))
 
             # ---- الترجمة المباشرة ----
             self.live = LiveServer(lambda: make_live_translator(cfg, self._live_root()), lambda: self._live_wrap(),
@@ -20621,9 +20621,9 @@ def qt_gui():
                     cb.blockSignals(True)
                     cb.setCurrentIndex({"auto": 0, "on": 1, "off": 2}.get(cfg["big_mode"], 0))
                     cb.blockSignals(False)
-            if on == big["on"]:
+            if on == BIGMODE["on"]:
                 return
-            big["on"] = on
+            BIGMODE["on"] = on
             f = app.font()
             f.setPointSize(14 if on else 11)
             app.setFont(f)
@@ -20678,7 +20678,7 @@ def qt_gui():
                     main_.align_side()
                     side = getattr(main_, "home_side", None)
                     if side is not None:
-                        side.setVisible(self.width() >= 1020 and not big["on"])  # الشاشة الكبيرة: الألعاب فقط
+                        side.setVisible(self.width() >= 1020 and not BIGMODE["on"])  # الشاشة الكبيرة: الألعاب فقط
                     for g in getattr(main_, "grids", []):
                         try:
                             g.relayout()
@@ -21541,7 +21541,7 @@ def qt_gui():
             tr.addLayout(pills)
             v.addLayout(tr)
             self.big_play = None
-            if big["on"]:  # الشاشة الكبيرة: أربعة أزرار كبيرة أعلى الصفحة (العب، عرّب، حسّن، الإعدادات)
+            if BIGMODE["on"]:  # الشاشة الكبيرة: أربعة أزرار كبيرة أعلى الصفحة (العب، عرّب، حسّن، الإعدادات)
                 act = QtWidgets.QHBoxLayout()
                 act.setSpacing(16)
                 running_ = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
@@ -25428,7 +25428,7 @@ def qt_gui():
                 b.setToolTip("معرّب الألعاب — المكتبة")
             repolish(b)
             # الإعدادات لها قائمتها الجانبية الخاصة بزر «رجوع» (مثل GameHub)
-            self.side_wrap.setVisible(i != 3 and not big["on"])
+            self.side_wrap.setVisible(i != 3 and not BIGMODE["on"])
             self.big_sync(i)
 
         def open_spot(self):
@@ -27011,27 +27011,27 @@ def qt_gui():
         def restyle(self):
             """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
             acc = colors.get("accent", "#7FE3C9")
-            wide = 4 if big["on"] else 3
+            wide = 4 if BIGMODE["on"] else 3
             self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
-                                    % (wide, acc, 18 if big["on"] else 14))
+                                    % (wide, acc, 18 if BIGMODE["on"] else 14))
             self.glow.setColor(QtGui.QColor(acc))
             self.glow.setBlurRadius(24)
-            if big["on"]:
+            if BIGMODE["on"]:
                 if self.pulse.state() != QtCore.QAbstractAnimation.State.Running:
                     self.pulse.start()
             else:
                 self.pulse.stop()
             if hasattr(self, "hint"):
                 self.hint.setText("Ⓐ اختيار   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   L1/R1 الأقسام   ☰ الإعدادات"
-                                  if big["on"] else "Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
-                self.hint.setVisible(big["on"] or self.ring.isVisible())
+                                  if BIGMODE["on"] else "Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
+                self.hint.setVisible(BIGMODE["on"] or self.ring.isVisible())
 
         # ---------- إظهار وإخفاء مؤشر التحديد ----------
         def eventFilter(self, obj, ev):
-            if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not big["on"]:
+            if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not BIGMODE["on"]:
                 self.ring.hide()
                 self.hint.hide()
-            elif ev.type() == QtCore.QEvent.Type.MouseButtonPress and big["on"] \
+            elif ev.type() == QtCore.QEvent.Type.MouseButtonPress and BIGMODE["on"] \
                     and isinstance(obj, QtWidgets.QLineEdit) and not obj.isReadOnly() and obj.window() is self.main:
                 QtCore.QTimer.singleShot(0, lambda o=obj: self.keyboard(o))  # لمس حقل نص: لوحة المفاتيح
             return False
@@ -27060,7 +27060,7 @@ def qt_gui():
                 self.ring.hide()
                 return
             tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
-            pad_ = 7 if big["on"] else 5
+            pad_ = 7 if BIGMODE["on"] else 5
             g = QtCore.QRect(tl.x() - pad_, tl.y() - pad_, w.width() + 2 * pad_, w.height() + 2 * pad_)
             if self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
                 self.ring_an.stop()
@@ -27098,7 +27098,7 @@ def qt_gui():
             sb = area.verticalScrollBar()
             top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
             vh = area.viewport().height()
-            m = 90 if big["on"] else 60
+            m = 90 if BIGMODE["on"] else 60
             tgt = sb.value()
             if top - m < sb.value():
                 tgt = top - m
@@ -27222,7 +27222,7 @@ def qt_gui():
                 self._set(self._first())
                 return
             snd("open")
-            if isinstance(w, QtWidgets.QLineEdit) and big["on"] and not w.isReadOnly():
+            if isinstance(w, QtWidgets.QLineEdit) and BIGMODE["on"] and not w.isReadOnly():
                 self.keyboard(w)
                 return
             if isinstance(w, Tile):
@@ -27238,7 +27238,7 @@ def qt_gui():
 
         def _first_on_page(self):
             """بعد فتح صفحة لعبة: التحديد على زر التشغيل."""
-            pb = getattr(self.main, "big_play", None) if big["on"] else None
+            pb = getattr(self.main, "big_play", None) if BIGMODE["on"] else None
             if self._alive(pb):
                 return pb
             pb = getattr(self.main, "game_play", None)
@@ -27265,9 +27265,9 @@ def qt_gui():
                 fw.clearFocus()
                 return
             i = self.main.pages.currentIndex()
-            if i in (3, 4) or (big["on"] and i != 0):
+            if i in (3, 4) or (BIGMODE["on"] and i != 0):
                 snd("back")
-                if big["on"]:
+                if BIGMODE["on"]:
                     self.main.big_go_back()
                 else:
                     self.main.go_back()
@@ -27303,7 +27303,7 @@ def qt_gui():
             if self._osk_on():
                 self.osk.pad_button(num)
                 return
-            if big["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
+            if BIGMODE["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
                 if num == self.Y:
                     self.main.open_spot()
                     sp = getattr(self.main, "spot", None)
