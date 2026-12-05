@@ -524,6 +524,79 @@ def locres_build(b, new_strs):
     return out
 
 
+def locres_keys(b):
+    """المفاتيح: [(تجزئة النطاق، النطاق، [(تجزئة المفتاح، المفتاح، تجزئة المصدر، رقم النص)])]."""
+    import struct
+    ver = b[16]
+    p = 25 + (4 if ver >= 2 else 0)
+    nns = struct.unpack_from("<I", b, p)[0]
+    p += 4
+    out = []
+    for _ in range(nns):
+        nsh = 0
+        if ver >= 2:
+            nsh = struct.unpack_from("<I", b, p)[0]
+            p += 4
+        ns, p = _ue_fstring(b, p)
+        nk = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        keys = []
+        for _ in range(nk):
+            kh = 0
+            if ver >= 2:
+                kh = struct.unpack_from("<I", b, p)[0]
+                p += 4
+            k, p = _ue_fstring(b, p)
+            sh, idx = struct.unpack_from("<Ii", b, p)
+            p += 8
+            keys.append((kh, k, sh, idx))
+        out.append((nsh, ns, keys))
+    return out
+
+
+def locres_build_keyed(b, new_strs, per_key):
+    """يبني الملف من جديد ليُعطى كل مفتاح نصه الخاص: per_key(النطاق، المفتاح، النص) ← النص النهائي.
+    (النص الواحد قد يشترك فيه مفتاحان يحتاجان شكلين مختلفين، مثل «Continue» في القائمة والحوار)."""
+    import struct
+    ver = b[16]
+    nss = locres_keys(b)
+    table, refs, index = [], [], {}
+    body = b""
+    total = 0
+    for nsh, ns, keys in nss:
+        body += (struct.pack("<I", nsh) if ver >= 2 else b"") + _ue_wstring(ns) + struct.pack("<I", len(keys))
+        for kh, k, sh, idx in keys:
+            t = per_key(ns, k, new_strs[idx] if 0 <= idx < len(new_strs) else "")
+            j = index.get(t)
+            if j is None:
+                j = index[t] = len(table)
+                table.append(t)
+                refs.append(0)
+            refs[j] += 1
+            total += 1
+            body += (struct.pack("<I", kh) if ver >= 2 else b"") + _ue_wstring(k) + struct.pack("<Ii", sh, j)
+    head = b[:17]
+    pre = (struct.pack("<I", total) if ver >= 2 else b"") + struct.pack("<I", len(nss))
+    off = len(head) + 8 + len(pre) + len(body)
+    out = head + struct.pack("<q", off) + pre + body + struct.pack("<i", len(table))
+    for j, t in enumerate(table):
+        out += _ue_wstring(t) + (struct.pack("<i", refs[j]) if ver >= 3 else b"")
+    return out
+
+
+_GTA_LOC = re.compile(r"(?i)[\\/]Gameface[\\/]Content[\\/]Localization[\\/](Common|GTA\w*)[\\/]")
+
+
+def gta_de_visual(path):
+    """GTA الثلاثية DE: واجهاتها (القوائم والإعدادات) لا تشكّل العربية ولا تعكس اتجاهها، والحوارات تفعل.
+    يعيد دالة تحدد المفاتيح التي تحتاج نصاً معكوساً مشكّلاً مسبقاً، أو None لغير هذه اللعبة."""
+    m = _GTA_LOC.search(path)
+    if not m:
+        return None
+    common = m.group(1).lower() == "common"
+    return lambda ns, k: common or k.upper().startswith("FE")
+
+
 class LocresHandler(Handler):
     name = "Unreal .locres"
 
@@ -535,13 +608,68 @@ class LocresHandler(Handler):
         b = open(path, "rb").read()
         _, _, strs, _ = locres_parse(b)
         new = [tr.get(str(i), s) for i, s in enumerate(strs)]
-        data = locres_build(b, new)
+        vis = gta_de_visual(path)
+        if vis:
+            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k) else t)
+        else:
+            data = locres_build(b, new)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
         with open(out_path, "wb") as o:
             o.write(data)
 
 
 UE_PATCH = "zz_arabizer_P.pak"
+_UE_FONT_SKIP = re.compile(r"(?i)(^|/)(ko-|zh-|ja-|ru-)|msgothic|gothic|bengali|thai|devanagari|hangul|cjk|chinese|"
+                           r"japan|korean|simp|trad|mhei|droid|emoji")
+
+
+def _ue_full_name(mount, name):
+    """اسم الملف كما يُكتب في أرشيف الترقيع (نقطة التحميل ‎../../../‎): نقطة تحميل الأرشيف الأصلي + اسمه."""
+    m = (mount or "").replace("\\", "/")
+    while m.startswith("../"):
+        m = m[3:]
+    return (m.strip("/") + "/" + name.lstrip("/")).lstrip("/") if m.strip("/") else name.lstrip("/")
+
+
+def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
+    """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
+    القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
+    paks_dir = os.path.dirname(info["ue_pak"])
+    cache = os.path.join(info["work"], "fonts")
+    out, ar_font = {}, None
+    for r, ds, fs in os.walk(paks_dir):
+        for fn in sorted(fs):
+            if not fn.lower().endswith(".pak") or fn == UE_PATCH:
+                continue
+            pak = os.path.join(r, fn)
+            try:
+                pinfo = pak_open(pak)
+            except Exception:  # noqa
+                continue
+            for name, e in pinfo["files"].items():
+                full = _ue_full_name(pinfo.get("mount"), name)
+                if not full.lower().endswith(".ufont") or full.startswith("Engine/") or e["usize"] > max_size \
+                        or _UE_FONT_SKIP.search(full) or full in out:
+                    continue
+                cp = os.path.join(cache, *full.split("/"))
+                if os.path.isfile(cp):
+                    if os.path.getsize(cp):
+                        out[full] = open(cp, "rb").read()
+                    continue
+                try:
+                    if ar_font is None:
+                        ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
+                except Exception as ex:  # noqa — خط واحد لا يوقف التعريب
+                    log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
+                    nf = None
+                os.makedirs(os.path.dirname(cp), exist_ok=True)
+                with open(cp, "wb") as o:
+                    o.write(nf or b"")  # ملف فارغ = لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                if nf:
+                    out[full] = nf
+                    log("Unreal: أضيفت الحروف العربية إلى خط اللعبة %s" % os.path.basename(full))
+    return out
 
 
 def detect_unreal_pak(f, names):

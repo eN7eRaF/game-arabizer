@@ -403,10 +403,14 @@ def engine_post_finish(info, log=print):
             if os.path.isfile(fp):
                 files[n] = open(fp, "rb").read()
         if files:
+            try:  # خطوط اللعبة بلا عربية (القوائم تظهر فارغة) ← نسخ منها فيها العربية داخل أرشيف الترقيع نفسه
+                files.update(ue_font_patches(info, log))
+            except Exception as ex:  # noqa
+                log("Unreal: تعذر تجهيز الخطوط العربية: %s" % friendly_error(ex))
             target = os.path.join(os.path.dirname(info["ue_pak"]), UE_PATCH)
             pak_write(target, info.get("ue_mount") or "../../../", files)
             _record_installed(info["root"], [os.path.relpath(target, info["root"])])
-            log("Unreal: كُتب أرشيف الترقيع %s (%d ملف ترجمة)" % (UE_PATCH, len(files)))
+            log("Unreal: كُتب أرشيف الترقيع %s (%d ملف)" % (UE_PATCH, len(files)))
     if info.get("pck") and os.path.isfile(info["pck"]):
         repl = {}
         for p in info["pck_files"]:
