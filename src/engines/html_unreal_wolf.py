@@ -636,7 +636,7 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
     cache = os.path.join(info["work"], "fonts")
-    out, ar_font = {}, None
+    out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
             if not fn.lower().endswith(".pak") or fn == UE_PATCH:
@@ -652,20 +652,32 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                         or _UE_FONT_SKIP.search(full) or full in out:
                     continue
                 cp = os.path.join(cache, *full.split("/"))
-                if os.path.isfile(cp):
-                    if os.path.getsize(cp):
-                        out[full] = open(cp, "rb").read()
+                if os.path.isfile(cp) and os.path.getsize(cp):
+                    with open(cp, "rb") as f:
+                        out[full] = f.read()
                     continue
+                if os.path.isfile(cp + ".none"):  # لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                    continue
+                if ready is None:  # أداة دمج الخطوط تُثبَّت مرة واحدة (غير مرفقة في نسخة ويندوز)
+                    ready = bool(_ensure_module("fontTools", "fonttools", log))
+                    if not ready:
+                        log("Unreal: أداة دمج الخطوط (fontTools) غير متاحة — القوائم قد تظهر بلا عربية")
+                if not ready:
+                    return out
                 try:
                     if ar_font is None:
                         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
                     nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
-                except Exception as ex:  # noqa — خط واحد لا يوقف التعريب
+                except Exception as ex:  # noqa — خط واحد لا يوقف التعريب، ويُعاد في المرة القادمة
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
-                    nf = None
+                    continue
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
+                if not nf:
+                    with open(cp + ".none", "wb"):
+                        pass
+                    continue
                 with open(cp, "wb") as o:
-                    o.write(nf or b"")  # ملف فارغ = لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                    o.write(nf)
                 if nf:
                     out[full] = nf
                     log("Unreal: أضيفت الحروف العربية إلى خط اللعبة %s" % os.path.basename(full))
