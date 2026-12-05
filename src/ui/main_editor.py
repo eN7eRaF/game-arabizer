@@ -342,6 +342,14 @@ def closeEvent(self, e):
             self.save_to_game()
     self.stop.set()
     try:
+        if getattr(self, "screen", None) is not None:
+            self.screen.stop()
+            self.screen = None
+        if getattr(self, "screen_hk", None) is not None:
+            self.screen_hk.stop()
+    except Exception:  # noqa
+        pass
+    try:
         self.live.stop()
         ollama_stop()
     except Exception:  # noqa

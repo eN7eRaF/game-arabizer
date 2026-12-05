@@ -1,0 +1,412 @@
+# @arabizer-part indent=8
+# ================= ترجمة الشاشة (OCR) لأي لعبة =================
+def screen_init(self):
+    self.screen = None          # الجلسة الحالية (ScreenSession)
+    self.screen_hk = None       # الاختصار العام
+    self.screen_hk_err = ""
+    self.screen_sc = None       # الاختصار داخل البرنامج
+    self.screen_wait = None     # لعبة شُغّلت وننتظر ظهور نافذتها
+    self._screen_wait_busy = False
+    self._pad_held = set()
+    self.screen_wait_t = QtCore.QTimer(self)
+    self.screen_wait_t.timeout.connect(self._screen_wait_tick)
+    self.screen_hotkey_apply()
+    QtCore.QTimer.singleShot(2000, self._screen_pad_hook)  # يد التحكم تُنشأ بعد النافذة
+
+def screen_hotkey_apply(self):
+    if self.screen_hk is not None:
+        self.screen_hk.stop()
+        self.screen_hk = None
+    seq = cfg.get("screen_hotkey") or SCREEN_HOTKEY_DEFAULT
+    if self.screen_sc is None:
+        self.screen_sc = QtGui.QShortcut(self)
+        self.screen_sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.screen_sc.activated.connect(lambda *_: self.screen_toggle())
+    self.screen_sc.setKey(QtGui.QKeySequence(seq))
+    self.screen_hk_err = ""
+    if cfg.get("screen_global", True) is False or os.environ.get("ARABIZER_NO_GLOBAL_HOTKEY"):
+        return
+    hk = GlobalHotkey(seq, lambda: self.bridge.ui.emit(lambda: self.screen_toggle(from_hotkey=True)))
+    if hk.start():
+        self.screen_hk = hk
+    else:
+        self.screen_hk_err = hk.error
+
+def _screen_pad_hook(self):
+    rd = getattr(getattr(self, "pad", None), "reader", None)
+    if rd is not None:
+        try:
+            rd.button.connect(self._screen_pad_btn)
+        except Exception:  # noqa
+            pass
+
+def _screen_pad_btn(self, name, down):
+    if down:
+        self._pad_held.add(name)
+    else:
+        self._pad_held.discard(name)
+        return
+    if cfg.get("screen_pad", True) is False or not set(SCREEN_PAD_COMBO) <= self._pad_held:
+        return
+    # داخل البرنامج نفسه هذان الزران للتنقل؛ الاختصار للعبة في المقدمة (أو لإيقاف ترجمة تعمل)
+    if self.screen is not None or QtWidgets.QApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
+        self._pad_held.clear()
+        self.screen_toggle(from_hotkey=True)
+
+def screen_toggle(self, p=None, from_hotkey=False):
+    now = time.time()
+    if now - getattr(self, "_screen_last_toggle", 0) < 0.5:  # ضغطة واحدة وصلت من طريقين
+        return
+    self._screen_last_toggle = now
+    if self.screen is not None:
+        self.screen_stop()
+    else:
+        self.screen_start(p, from_hotkey)
+
+def screen_stop(self, msg="⏸ أوقفت ترجمة الشاشة"):
+    s, self.screen = self.screen, None
+    if s is not None:
+        s.stop()
+        if s.n_tr:
+            msg += " — حُفظت %d ترجمة جديدة للمرات القادمة" % s.n_tr
+    self.statusBar().showMessage(msg, 8000)
+
+def _screen_ended(self, s, msg):
+    if self.screen is s:
+        self.screen = None
+    if msg == "NEED_TESSERACT":
+        self.screen_install_tesseract(lambda: self.screen_start(s.root, win=s.win))
+        return
+    self.statusBar().showMessage(msg, 12000)
+
+def screen_ready(self, then=None):
+    """محرك القراءة وأذونات النظام جاهزة؟ (وإلا نعرض الحل) — يعيد اسم المحرك أو None."""
+    be, why = screen_backend()
+    if not be:
+        if why == "NEED_TESSERACT":
+            self.screen_install_tesseract(then)
+        else:
+            QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة", why)
+        return None
+    if QtGui.QGuiApplication.platformName() == "wayland":
+        QtWidgets.QMessageBox.warning(
+            self, "ترجمة الشاشة",
+            "الطبقة الشفافة تحتاج جلسة X11 (جلسة Wayland لا تسمح للبرامج بمعرفة مكان نافذة اللعبة).\n"
+            "في ستيم دك: وضع سطح المكتب يعمل بـ X11 تلقائياً.")
+        return None
+    if sys.platform == "darwin" and mac_screen_access() is False:
+        mac_screen_access(request=True)
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("إذن تسجيل الشاشة")
+        box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+        box.setText("ترجمة الشاشة تحتاج إذن «تسجيل الشاشة» من الماك لتقرأ نافذة اللعبة.")
+        box.setInformativeText("إعدادات النظام ← الخصوصية والأمن ← تسجيل الشاشة والصوت ← فعّل «معرّب الألعاب»، "
+                               "ثم أغلق البرنامج وافتحه مرة أخرى. الصور تُقرأ على جهازك ولا تُرسل لأي مكان.")
+        op = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is op:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))
+        return None
+    return be
+
+def screen_install_tesseract(self, then=None):
+    if not sys.platform.startswith("linux"):
+        QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة",
+                                      "قراءة الشاشة هنا تحتاج Tesseract.\nثبّته من github.com/UB-Mannheim/tesseract/wiki "
+                                      "ثم أعد المحاولة.")
+        return
+    if QtWidgets.QMessageBox.question(
+            self, "ترجمة الشاشة",
+            "قراءة نصوص الشاشة تحتاج أداة Tesseract (مجانية، تعمل على جهازك بلا إنترنت).\n"
+            "تنزيلها الآن داخل مجلد البرنامج؟ (حوالي 40 ميغابايت، مرة واحدة — لا تحتاج كلمة مرور ولا تغيّر النظام)") \
+            != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    self.install_runtime_ui(lambda pr, st: tesseract_install(pr, st), "Tesseract",
+                            "⏳ تجهيز قراءة الشاشة (مرة واحدة)...", then, title="ترجمة الشاشة")
+
+def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
+    """grab: دالة تصوير بديلة (للفحص التلقائي بلا شاشة)."""
+    be = self.screen_ready(lambda: self.screen_start(p, from_hotkey, win))
+    if not be:
+        return
+    if be == "tesseract":
+        lang = tess_lang(cfg.get("source_lang"))
+        if lang != "eng":  # لغة اللعبة ليست الإنجليزية: نتأكد من ملف قراءتها (يُنزّل مرة واحدة)
+            def _lang_job():
+                try:
+                    ok_ = tess_ensure_lang(lang, lambda m: None)
+                except Exception:  # noqa
+                    ok_ = False
+                if not ok_:
+                    self.bridge.ui.emit(lambda: self.statusBar().showMessage(
+                        "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s) — ستُقرأ بالإنجليزية" % lang, 10000))
+            threading.Thread(target=_lang_job, daemon=True).start()
+    if win is None:
+        try:
+            wins = list_windows()
+        except Exception as e:  # noqa
+            QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة", "تعذّرت قراءة نوافذ النظام:\n%s" % e)
+            return
+        win = self._screen_pick_auto(wins, p, from_hotkey)
+        if win is None:
+            win = self.screen_pick_dialog(wins, p)
+            if not win:
+                return
+    root = p or self._screen_root_for(win)
+    s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended)
+    self.screen = s
+    s.start()
+    name = (lib_get(root) or {}).get("name") if root else None
+    self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
+                                 % (name or window_label(win), screen_hotkey_text()), 12000)
+    return s
+
+def _screen_running_games(self):
+    out = []
+    for g, (proc, t0) in list(getattr(self, "running", {}).items()):
+        out.append((t0, g, getattr(proc, "pid", None)))
+    for g, pids in list(getattr(self, "ext_running", {}).items()):
+        for pid in pids or []:
+            out.append((0, g, pid))
+    out.sort(key=lambda x: -x[0])
+    return out
+
+def _screen_hints(self, g):
+    e = lib_get(g) or {}
+    hints = [e.get("name") or "", game_name(g), os.path.basename(g.rstrip("/\\"))]
+    try:
+        how = find_launch(e) or {}
+        if how.get("target"):
+            hints.append(os.path.splitext(os.path.basename(str(how["target"])))[0])
+    except Exception:  # noqa
+        pass
+    return [h for h in hints if h]
+
+def _screen_pick_auto(self, wins, p, from_hotkey):
+    if not wins:
+        return None
+    if from_hotkey and QtWidgets.QApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
+        return wins[0]  # الاختصار ضُغط داخل اللعبة: النافذة الأمامية هي اللعبة
+    games = [(0, p, None)] if p else self._screen_running_games()
+    for _t, g, pid in games:
+        pids = set()
+        if pid:
+            pids = descendant_pids(pid)
+        elif g in getattr(self, "running", {}):
+            pids = descendant_pids(self.running[g][0].pid)
+        w = guess_game_window(wins, self._screen_hints(g), pids)
+        if w:
+            return w
+    return None
+
+def _screen_root_for(self, win):
+    for _t, g, pid in self._screen_running_games():
+        if pid and win.get("pid") in descendant_pids(pid):
+            return g
+    return None
+
+def screen_pick_dialog(self, wins, p=None):
+    dlg = QtWidgets.QDialog(self)
+    dlg.setWindowTitle("ترجمة الشاشة — اختر نافذة اللعبة")
+    dlg.setMinimumWidth(520)
+    v = QtWidgets.QVBoxLayout(dlg)
+    v.addWidget(label("اختر النافذة التي تريد ترجمة نصوصها:" if wins else
+                      "لا أرى أي نافذة مفتوحة. شغّل اللعبة أولاً ثم أعد المحاولة.", "muted", True))
+    lst = QtWidgets.QListWidget()
+    for w in wins:
+        lst.addItem(window_label(w))
+    if wins:
+        lst.setCurrentRow(0)
+    lst.itemDoubleClicked.connect(lambda *_: dlg.accept())
+    v.addWidget(lst, 1)
+    v.addWidget(label("نصيحة: شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود» (Borderless)، ثم اضغط %s "
+                      "وأنت داخل اللعبة." % screen_hotkey_text(), "muted", True))
+    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+    bb.accepted.connect(dlg.accept)
+    bb.rejected.connect(dlg.reject)
+    v.addWidget(bb)
+    if not dlg.exec() or not wins or lst.currentRow() < 0:
+        return None
+    return wins[lst.currentRow()]
+
+def screen_game_toggle(self, p, on):
+    """من قائمة اللعبة: ترجمة الشاشة تبدأ تلقائياً كلما شُغّلت هذه اللعبة."""
+    lib_set(p, screen_tr=bool(on))
+    if on:
+        if self.screen is None and any(g == p for _t, g, _pid in self._screen_running_games()):
+            self.screen_start(p)
+        else:
+            self.statusBar().showMessage("🖥 ترجمة الشاشة ستعمل تلقائياً عند تشغيل «%s» — %s للتشغيل والإيقاف"
+                                         % ((lib_get(p) or {}).get("name") or game_name(p), screen_hotkey_text()),
+                                         12000)
+    elif self.screen is not None and self.screen.root == p:
+        self.screen_stop()
+    if self.game_path == p:
+        self.open_game(p)
+
+def screen_after_play(self, p, proc):
+    """بعد تشغيل لعبة فُعّلت لها ترجمة الشاشة: ننتظر نافذتها ثم نبدأ."""
+    if not (lib_get(p) or {}).get("screen_tr") or self.screen is not None:
+        return
+    self.screen_wait = {"p": p, "pid": getattr(proc, "pid", None), "t0": time.time(), "until": time.time() + 180}
+    self.screen_wait_t.start(2500)
+
+def _screen_wait_tick(self):
+    w = self.screen_wait
+    if not w or self.screen is not None:
+        self.screen_wait_t.stop()
+        self.screen_wait = None
+        return
+    if time.time() > w["until"]:
+        self.screen_wait_t.stop()
+        self.screen_wait = None
+        self.statusBar().showMessage("لم أتعرف على نافذة اللعبة تلقائياً — اضغط %s داخل اللعبة لتشغيل ترجمة الشاشة"
+                                     % screen_hotkey_text(), 15000)
+        return
+    if time.time() - w["t0"] < 5 or self._screen_wait_busy:  # نترك اللعبة تفتح نافذتها الحقيقية أولاً
+        return
+    self._screen_wait_busy = True
+    hints = self._screen_hints(w["p"])
+
+    def job():
+        win = None
+        try:
+            pids = descendant_pids(w["pid"]) if w.get("pid") else set()
+            win = guess_game_window(list_windows(), hints, pids)
+        except Exception:  # noqa
+            pass
+
+        def done():
+            self._screen_wait_busy = False
+            if win and self.screen_wait is w and self.screen is None:
+                self.screen_wait_t.stop()
+                self.screen_wait = None
+                self.screen_start(w["p"], win=win)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+def screen_offer_unsupported(self, p):
+    """لعبة لم نجد نصوصها: ترجمة الشاشة هي الحل الآن."""
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("ترجمة الشاشة")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+    box.setText("يمكنك لعب «%s» مترجمة الآن عبر ترجمة الشاشة." % game_name(p))
+    box.setInformativeText("يقرأ البرنامج نص اللعبة من الشاشة ويعرض العربية فوقه مباشرة، ويحفظ كل ترجمة "
+                           "فتظهر فوراً في المرات القادمة. الاختصار: %s (تشغيل/إيقاف)." % screen_hotkey_text())
+    go = box.addButton("▶ شغّلها مع ترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is go:
+        lib_set(p, screen_tr=True)
+        self.play(p)
+
+def build_screen_settings(self, srow, rows_card):
+    """قسم «ترجمة الشاشة» في الإعدادات."""
+    be, why = screen_backend()
+    if be == "vision":
+        eng = "Vision المدمج في الماك (بلا تنزيل)"
+    elif be == "tesseract":
+        eng = "Tesseract — %s" % (tesseract_binary() or "")
+    else:
+        eng = "غير جاهز: " + ("يحتاج Tesseract" if why == "NEED_TESSERACT" else why)
+    eng_btn = None
+    if why == "NEED_TESSERACT":
+        eng_btn = button("تنزيل Tesseract", "accentPill",
+                         lambda: self.screen_install_tesseract(lambda: self.show_settings("screen")))
+    elif sys.platform == "darwin":
+        eng_btn = button("إذن تسجيل الشاشة", "pillBtn", lambda: (mac_screen_access(request=True), QtGui.QDesktopServices.openUrl(
+            QtCore.QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))))
+    key = QtWidgets.QKeySequenceEdit(QtGui.QKeySequence(cfg.get("screen_hotkey") or SCREEN_HOTKEY_DEFAULT))
+    key.setMinimumWidth(170)
+    try:
+        key.setMaximumSequenceLength(1)
+    except AttributeError:
+        pass
+    hk_note = label("", "setDesc", True)
+
+    def _hk_status():
+        if cfg.get("screen_global", True) is False:
+            hk_note.setText("يعمل داخل البرنامج فقط (الاختصار العام متوقف)")
+        elif self.screen_hk is not None:
+            hk_note.setText("✔ يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+        else:
+            hk_note.setText("⚠ " + (self.screen_hk_err or "لم يُسجَّل") + " — يبقى يعمل داخل البرنامج")
+
+    def _hk_save():
+        s_ = key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
+        if not s_:
+            return
+        cfg["screen_hotkey"] = s_
+        save_cfg(cfg)
+        self.screen_hotkey_apply()
+        _hk_status()
+    key.editingFinished.connect(_hk_save)
+    _hk_status()
+    kw = QtWidgets.QWidget()
+    kl = QtWidgets.QVBoxLayout(kw)
+    kl.setContentsMargins(0, 0, 0, 0)
+    kl.setSpacing(4)
+    kl.addWidget(key)
+    kl.addWidget(hk_note)
+    glob_cb = QtWidgets.QCheckBox()
+    glob_cb.setChecked(cfg.get("screen_global", True) is not False)
+    glob_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_global", bool(on)), save_cfg(cfg),
+                                        self.screen_hotkey_apply(), _hk_status()))
+    pad_cb = QtWidgets.QCheckBox()
+    pad_cb.setChecked(cfg.get("screen_pad", True) is not False)
+    pad_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_pad", bool(on)), save_cfg(cfg)))
+    spd = QtWidgets.QComboBox()
+    spd_vals = [(700, "سريع (كل 0.7 ثانية)"), (1200, "عادي (كل 1.2 ثانية)"), (2500, "موفّر للبطارية (كل 2.5 ثانية)")]
+    for _v, t_ in spd_vals:
+        spd.addItem(t_)
+    cur = int(cfg.get("screen_interval") or 1200)
+    spd.setCurrentIndex(min(range(3), key=lambda i: abs(spd_vals[i][0] - cur)))
+
+    def _spd(i):
+        cfg["screen_interval"] = spd_vals[i][0]
+        save_cfg(cfg)
+        if self.screen is not None:
+            self.screen.timer.setInterval(spd_vals[i][0])
+    spd.currentIndexChanged.connect(_spd)
+    bgc = QtWidgets.QComboBox()
+    bg_vals = [(1.0, "معتمة (تخفي النص الأصلي كلياً)"), (0.9, "شبه معتمة"), (0.7, "شفافة قليلاً")]
+    for _v, t_ in bg_vals:
+        bgc.addItem(t_)
+    cur_a = float(cfg.get("screen_alpha", 0.9))
+    bgc.setCurrentIndex(min(range(3), key=lambda i: abs(bg_vals[i][0] - cur_a)))
+
+    def _bg(i):
+        cfg["screen_alpha"] = bg_vals[i][0]
+        save_cfg(cfg)
+        if self.screen is not None:
+            self.screen.overlay.alpha = bg_vals[i][0]
+            self.screen.overlay.update()
+    bgc.currentIndexChanged.connect(_bg)
+    nfiles, nmem = screen_memory_stats()
+    mem_lbl = "%d ترجمة محفوظة في %d لعبة" % (nmem, nfiles) if nmem else "لا توجد ترجمات محفوظة بعد"
+
+    def _clear():
+        if QtWidgets.QMessageBox.question(self, "ترجمة الشاشة", "حذف كل ترجمات الشاشة المحفوظة؟ "
+                                          "ستُترجم النصوص من جديد عند ظهورها.") != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        import shutil
+        shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
+        self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
+    return rows_card([
+        srow("translate", "ترجمة الشاشة",
+             "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
+             "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
+             button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
+        srow("search", "محرك القراءة", eng, eng_btn),
+        srow("bolt", "اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
+             "التحكم في Steam", kw),
+        srow("bolt", "الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
+        srow("library", "زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
+        srow("refresh", "سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
+        srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي", bgc),
+        srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
+             button("حذف", "pillBtn", _clear)),
+    ])
