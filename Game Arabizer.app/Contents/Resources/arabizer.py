@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.65.2"
+VERSION = "5.66.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5149,6 +5149,79 @@ def locres_build(b, new_strs):
     return out
 
 
+def locres_keys(b):
+    """المفاتيح: [(تجزئة النطاق، النطاق، [(تجزئة المفتاح، المفتاح، تجزئة المصدر، رقم النص)])]."""
+    import struct
+    ver = b[16]
+    p = 25 + (4 if ver >= 2 else 0)
+    nns = struct.unpack_from("<I", b, p)[0]
+    p += 4
+    out = []
+    for _ in range(nns):
+        nsh = 0
+        if ver >= 2:
+            nsh = struct.unpack_from("<I", b, p)[0]
+            p += 4
+        ns, p = _ue_fstring(b, p)
+        nk = struct.unpack_from("<I", b, p)[0]
+        p += 4
+        keys = []
+        for _ in range(nk):
+            kh = 0
+            if ver >= 2:
+                kh = struct.unpack_from("<I", b, p)[0]
+                p += 4
+            k, p = _ue_fstring(b, p)
+            sh, idx = struct.unpack_from("<Ii", b, p)
+            p += 8
+            keys.append((kh, k, sh, idx))
+        out.append((nsh, ns, keys))
+    return out
+
+
+def locres_build_keyed(b, new_strs, per_key):
+    """يبني الملف من جديد ليُعطى كل مفتاح نصه الخاص: per_key(النطاق، المفتاح، النص) ← النص النهائي.
+    (النص الواحد قد يشترك فيه مفتاحان يحتاجان شكلين مختلفين، مثل «Continue» في القائمة والحوار)."""
+    import struct
+    ver = b[16]
+    nss = locres_keys(b)
+    table, refs, index = [], [], {}
+    body = b""
+    total = 0
+    for nsh, ns, keys in nss:
+        body += (struct.pack("<I", nsh) if ver >= 2 else b"") + _ue_wstring(ns) + struct.pack("<I", len(keys))
+        for kh, k, sh, idx in keys:
+            t = per_key(ns, k, new_strs[idx] if 0 <= idx < len(new_strs) else "")
+            j = index.get(t)
+            if j is None:
+                j = index[t] = len(table)
+                table.append(t)
+                refs.append(0)
+            refs[j] += 1
+            total += 1
+            body += (struct.pack("<I", kh) if ver >= 2 else b"") + _ue_wstring(k) + struct.pack("<Ii", sh, j)
+    head = b[:17]
+    pre = (struct.pack("<I", total) if ver >= 2 else b"") + struct.pack("<I", len(nss))
+    off = len(head) + 8 + len(pre) + len(body)
+    out = head + struct.pack("<q", off) + pre + body + struct.pack("<i", len(table))
+    for j, t in enumerate(table):
+        out += _ue_wstring(t) + (struct.pack("<i", refs[j]) if ver >= 3 else b"")
+    return out
+
+
+_GTA_LOC = re.compile(r"(?i)[\\/]Gameface[\\/]Content[\\/]Localization[\\/](Common|GTA\w*)[\\/]")
+
+
+def gta_de_visual(path):
+    """GTA الثلاثية DE: واجهاتها (القوائم والإعدادات) لا تشكّل العربية ولا تعكس اتجاهها، والحوارات تفعل.
+    يعيد دالة تحدد المفاتيح التي تحتاج نصاً معكوساً مشكّلاً مسبقاً، أو None لغير هذه اللعبة."""
+    m = _GTA_LOC.search(path)
+    if not m:
+        return None
+    common = m.group(1).lower() == "common"
+    return lambda ns, k: common or k.upper().startswith("FE")
+
+
 class LocresHandler(Handler):
     name = "Unreal .locres"
 
@@ -5160,13 +5233,68 @@ class LocresHandler(Handler):
         b = open(path, "rb").read()
         _, _, strs, _ = locres_parse(b)
         new = [tr.get(str(i), s) for i, s in enumerate(strs)]
-        data = locres_build(b, new)
+        vis = gta_de_visual(path)
+        if vis:
+            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k) else t)
+        else:
+            data = locres_build(b, new)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
         with open(out_path, "wb") as o:
             o.write(data)
 
 
 UE_PATCH = "zz_arabizer_P.pak"
+_UE_FONT_SKIP = re.compile(r"(?i)(^|/)(ko-|zh-|ja-|ru-)|msgothic|gothic|bengali|thai|devanagari|hangul|cjk|chinese|"
+                           r"japan|korean|simp|trad|mhei|droid|emoji")
+
+
+def _ue_full_name(mount, name):
+    """اسم الملف كما يُكتب في أرشيف الترقيع (نقطة التحميل ‎../../../‎): نقطة تحميل الأرشيف الأصلي + اسمه."""
+    m = (mount or "").replace("\\", "/")
+    while m.startswith("../"):
+        m = m[3:]
+    return (m.strip("/") + "/" + name.lstrip("/")).lstrip("/") if m.strip("/") else name.lstrip("/")
+
+
+def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
+    """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
+    القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
+    paks_dir = os.path.dirname(info["ue_pak"])
+    cache = os.path.join(info["work"], "fonts")
+    out, ar_font = {}, None
+    for r, ds, fs in os.walk(paks_dir):
+        for fn in sorted(fs):
+            if not fn.lower().endswith(".pak") or fn == UE_PATCH:
+                continue
+            pak = os.path.join(r, fn)
+            try:
+                pinfo = pak_open(pak)
+            except Exception:  # noqa
+                continue
+            for name, e in pinfo["files"].items():
+                full = _ue_full_name(pinfo.get("mount"), name)
+                if not full.lower().endswith(".ufont") or full.startswith("Engine/") or e["usize"] > max_size \
+                        or _UE_FONT_SKIP.search(full) or full in out:
+                    continue
+                cp = os.path.join(cache, *full.split("/"))
+                if os.path.isfile(cp):
+                    if os.path.getsize(cp):
+                        out[full] = open(cp, "rb").read()
+                    continue
+                try:
+                    if ar_font is None:
+                        ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
+                except Exception as ex:  # noqa — خط واحد لا يوقف التعريب
+                    log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
+                    nf = None
+                os.makedirs(os.path.dirname(cp), exist_ok=True)
+                with open(cp, "wb") as o:
+                    o.write(nf or b"")  # ملف فارغ = لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                if nf:
+                    out[full] = nf
+                    log("Unreal: أضيفت الحروف العربية إلى خط اللعبة %s" % os.path.basename(full))
+    return out
 
 
 def detect_unreal_pak(f, names):
@@ -6078,10 +6206,14 @@ def engine_post_finish(info, log=print):
             if os.path.isfile(fp):
                 files[n] = open(fp, "rb").read()
         if files:
+            try:  # خطوط اللعبة بلا عربية (القوائم تظهر فارغة) ← نسخ منها فيها العربية داخل أرشيف الترقيع نفسه
+                files.update(ue_font_patches(info, log))
+            except Exception as ex:  # noqa
+                log("Unreal: تعذر تجهيز الخطوط العربية: %s" % friendly_error(ex))
             target = os.path.join(os.path.dirname(info["ue_pak"]), UE_PATCH)
             pak_write(target, info.get("ue_mount") or "../../../", files)
             _record_installed(info["root"], [os.path.relpath(target, info["root"])])
-            log("Unreal: كُتب أرشيف الترقيع %s (%d ملف ترجمة)" % (UE_PATCH, len(files)))
+            log("Unreal: كُتب أرشيف الترقيع %s (%d ملف)" % (UE_PATCH, len(files)))
     if info.get("pck") and os.path.isfile(info["pck"]):
         repl = {}
         for p in info["pck_files"]:
@@ -11902,8 +12034,49 @@ def transliterate_names(names, cfg):
     return out
 
 
+# أسماء ألعاب معروفة (رقم Steam): أسماء الشخصيات والأماكن التي تُترجم حرفياً خطأً (Smoke ← دخان)
+_GTA_SA_NAMES = [
+    ("Carl Johnson", "كارل جونسون"), ("Carl", "كارل"), ("CJ", "سي جي"), ("Big Smoke", "بيغ سموك"),
+    ("Smoke", "سموك"), ("Sweet", "سويت"), ("Ryder", "رايدر"), ("Kendl", "كيندل"), ("OG Loc", "أو جي لوك"),
+    ("Jeffrey", "جيفري"), ("Cesar Vialpando", "سيزار فيالباندو"), ("Cesar", "سيزار"), ("Tenpenny", "تينبيني"),
+    ("Pulaski", "بولاسكي"), ("Hernandez", "هيرنانديز"), ("Catalina", "كاتالينا"), ("The Truth", "ذا تروث"),
+    ("Truth", "تروث"), ("Zero", "زيرو"), ("Woozie", "ووزي"), ("Wu Zi Mu", "وو زي مو"), ("Mike Toreno", "مايك تورينو"),
+    ("Toreno", "تورينو"), ("Madd Dogg", "ماد دوغ"), ("Kent Paul", "كينت بول"), ("Maccer", "ماكر"),
+    ("Rosenberg", "روزنبرغ"), ("Salvatore", "سالفاتوري"), ("Big Bear", "بيغ بير"), ("Emmet", "إيميت"),
+    ("Jizzy", "جيزي"), ("T-Bone Mendez", "تي بون مينديز"), ("Jethro", "جيثرو"), ("Dwaine", "دواين"),
+    ("Denise", "دينيس"), ("Millie", "ميلي"), ("Grove Street", "غروف ستريت"), ("Los Santos", "لوس سانتوس"),
+    ("San Fierro", "سان فييرو"), ("Las Venturas", "لاس فينتوراس"), ("Ballas", "بالاس"), ("Vagos", "فاغوس"),
+    ("Grove Street Families", "عائلات غروف ستريت"), ("San Andreas", "سان أندرياس"), ("Liberty City", "ليبرتي سيتي"),
+    ("Vice City", "فايس سيتي"), ("Tommy Vercetti", "تومي فيرسيتي"), ("Tommy", "تومي"), ("Lance", "لانس"),
+    ("Ken Rosenberg", "كين روزنبرغ"), ("Claude", "كلود"), ("Catalina", "كاتالينا"), ("8-Ball", "إيت بول"),
+    ("Luigi", "لويجي"), ("Joey", "جوي"), ("Toni", "توني"), ("Salvatore Leone", "سالفاتوري ليوني"),
+]
+KNOWN_GAME_NAMES = {"1547000": _GTA_SA_NAMES, "12120": _GTA_SA_NAMES,   # San Andreas: DE والأصلية
+                    "1546990": _GTA_SA_NAMES, "12110": _GTA_SA_NAMES,   # Vice City
+                    "1546970": _GTA_SA_NAMES, "12100": _GTA_SA_NAMES}   # GTA III
+
+
+def known_names_for(root):
+    e = lib_get(root) or {}
+    aid = str(e.get("appid") or "")
+    if not aid:
+        try:
+            aid = steam_appid_for(root) or ""
+        except Exception:  # noqa
+            aid = ""
+    return list(dict(KNOWN_GAME_NAMES.get(aid) or []).items())
+
+
 def ensure_names(info, proj, cfg, cb=None):
     """يكتشف الأسماء الجديدة ويكتبها بالعربية ويحفظها لهذه اللعبة. يعيد الأزواج [الاسم، بالعربي]."""
+    known = [(a, b) for a, b in known_names_for(info["root"])]
+    if known:  # أسماء لعبة معروفة: تُضاف مرة واحدة، وما تُرجم حرفياً قبلها يُعاد ترجمته بالاسم الصحيح
+        pairs = names_load(info["root"])
+        have = {a for a, _ in pairs}
+        add = [[a, b] for a, b in known if a not in have]
+        if add:
+            names_save(info["root"], pairs + add)
+            names_retranslate(info["root"], proj, [a for a, _ in add], cb)
     if not cfg.get("auto_names", True):
         return names_load(info["root"])
     pairs = names_load(info["root"])
@@ -11921,6 +12094,24 @@ def ensure_names(info, proj, cfg, cb=None):
         if cb and tr:
             cb.log("أسماء الشخصيات: " + "، ".join("%s ← %s" % (n, tr[n]) for n in new if tr.get(n))[:400])
     return pairs
+
+
+def names_retranslate(root, proj, names, cb=None):
+    """الترجمات المحفوظة التي فيها هذه الأسماء (كُتبت قبل معرفتها) تُحذف لتُترجم من جديد بالاسم الصحيح.
+    التصحيحات اليدوية تبقى كما هي."""
+    if not proj or not getattr(proj, "memory", None) or not names:
+        return 0
+    try:
+        mine = manual_load(root)
+    except Exception:  # noqa
+        mine = {}
+    rx = re.compile(r"(?<![\w])(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")(?![\w])")
+    drop = [s for s in list(proj.memory) if rx.search(s) and s not in mine]
+    for s in drop:
+        proj.memory.pop(s, None)
+    if drop and cb:
+        cb.log("أسماء الشخصيات: %d ترجمة فيها أسماء (مثل Smoke) تُعاد بالاسم الصحيح" % len(drop))
+    return len(drop)
 
 
 def _names_applied_path(root):
