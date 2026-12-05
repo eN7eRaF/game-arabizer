@@ -690,7 +690,7 @@ class GtaDefinitive(unittest.TestCase):
         self.assertFalse(c("", "C55587D443058C4800D7D8BE2F0070B1", q))
         self.assertTrue(v("GTASA", "RATNG2", "مربع"))
         self.assertTrue(v("GTASA", "FEP_BRI", "ملخصات"))
-        self.assertFalse(v("GTASA", "STAT021", "الدهون"))
+        self.assertTrue(v("GTASA", "STAT021", "الدهون"))  # شاشة الإحصائيات بلا عكس
         self.assertTrue(c("", "B7FC2F5F45A09D8E3AA36C9633BCF87A", "تحميل اللعبة"))
         self.assertTrue(c("GTASA", "GTA3_WhereTo", "إلى أين تذهب؟"))
 
@@ -832,20 +832,21 @@ class GtaDefinitive(unittest.TestCase):
         return {k[:8]: strs[i] for _, ns, ks in APP.locres_keys(nb) for _, k, _, i in ks}
 
     def test_mapbar_stats_rows_and_fixed(self):
-        """شريط الخريطة (يعكس بنفسه) منطقي؛ صفوف الإحصائيات STAT* بكلمات معكوسة الترتيب؛ «out of» = «من»."""
+        """شريط الخريطة (يعكس بنفسه) منطقي؛ صفوف الإحصائيات STAT* معكوسة مشكّلة؛ «out of» = «من»."""
         got = self._write_get("Common", [("", "7F4EDA0B444EF44CD0946B867BD08EE3", "Zoom"),
-                                         ("", "3950D25847A50FF4D43FCEAED2E70C78", "Back"),
+                                         ("", "3950D25847A50FF4D43FCEAED2E70C78", "Back"), ("", "D8AAC71043E15749D1A5418E6A7C7E06", "Move"),
                                          ("", "B7FC2F5F45A09D8E3AA36C9633BCF87A", "load game"),
                                          ("GTACommon", "FEST_OO", "out of")],
-                              {"Zoom": "تكبير", "Back": "رجوع", "load game": "تحميل اللعبة", "out of": "خارج"})
+                              {"Zoom": "تكبير", "Back": "رجوع", "Move": "تحرك", "load game": "تحميل اللعبة", "out of": "خارج"})
         self.assertEqual(got["7F4EDA0B"], "تكبير")
         self.assertEqual(got["3950D258"], "رجوع")
+        self.assertEqual(got["D8AAC710"], "تحرك")
         self.assertEqual(got["B7FC2F5F"], APP.arabize("تحميل اللعبة", "reshape_reverse"))  # التبويبات كما كانت
         self.assertEqual(got["FEST_OO"], APP.arabize("من", "reshape_reverse"))
         got = self._write_get("GTASA", [("GTASA", "STAT243", "Oysters collected"),
                                         ("GTASA", "CONTINUE", "Continue")],
                               {"Oysters collected": "تم جمع المحار", "Continue": "متابعة"})
-        self.assertEqual(got["STAT243"], "المحار جمع تم")
+        self.assertEqual(got["STAT243"], APP.arabize("تم جمع المحار", "reshape_reverse"))
         self.assertEqual(got["CONTINUE"], "متابعة")
 
     def test_known_names_retranslated(self):
