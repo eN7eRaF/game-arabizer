@@ -668,6 +668,74 @@ class GtaDefinitive(unittest.TestCase):
         tail = struct.pack("<i", len(strs)) + b"".join(APP._ue_wstring(t) + struct.pack("<i", 1) for t in strs)
         return head + struct.pack("<q", off) + pre + body + tail
 
+    def test_font_skip_keeps_bankgothic(self):
+        """BankGothic خط قوائم GTA وليس خطاً يابانياً: كان «gothic» يتخطّاه فتبقى نصوصه رموزاً."""
+        sk = APP._UE_FONT_SKIP.search
+        self.assertIsNone(sk("Gameface/Content/Common/Fonts/BankGothicMdBT.ufont"))
+        self.assertTrue(sk("Gameface/Content/Common/Fonts/msgothic.ufont"))
+        self.assertTrue(sk("Gameface/Content/Common/Fonts/YuGothic.ufont"))
+
+    def test_cff_font_gets_arabic(self):
+        """خطوط CFF ‏(TwCen-Bold في GTA SA DE) تُحوَّل إلى TrueType وتُضاف لها العربية بدل تركها بلا عربية."""
+        try:
+            from fontTools.fontBuilder import FontBuilder
+            from fontTools.pens.t2CharStringPen import T2CharStringPen
+            from fontTools.pens.ttGlyphPen import TTGlyphPen
+            from fontTools.ttLib import TTFont
+        except ImportError:
+            self.skipTest("fontTools غير متاح")
+        import io
+
+        def shape(pen):
+            pen.moveTo((50, 0))
+            pen.lineTo((300, 700))
+            pen.lineTo((550, 0))
+            pen.closePath()
+        fb = FontBuilder(1000, isTTF=False)
+        fb.setupGlyphOrder([".notdef", "A"])
+        fb.setupCharacterMap({65: "A"})
+        cs = {}
+        for g in (".notdef", "A"):
+            p = T2CharStringPen(600, None)
+            shape(p)
+            cs[g] = p.getCharString()
+        fb.setupCFF("TwCenTest", {"FullName": "TwCenTest"}, cs, {})
+        fb.setupHorizontalMetrics({".notdef": (600, 50), "A": (600, 50)})
+        fb.setupHorizontalHeader(ascent=800, descent=-200)
+        fb.setupNameTable({"familyName": "TwCenTest", "styleName": "Bold"})
+        fb.setupOS2()
+        fb.setupPost()
+        buf = io.BytesIO()
+        fb.save(buf)
+        self.assertEqual(buf.getvalue()[:4], b"OTTO")
+        # خط عربي صغير (TrueType) بدل تنزيل Noto
+        ab = FontBuilder(1000, isTTF=True)
+        names = [".notdef", "beh", "behInit"]
+        ab.setupGlyphOrder(names)
+        ab.setupCharacterMap({0x628: "beh", 0xFE91: "behInit"})
+        gl = {}
+        for g in names:
+            p = TTGlyphPen(None)
+            shape(p)
+            gl[g] = p.glyph()
+        ab.setupGlyf(gl)
+        ab.setupHorizontalMetrics({g: (600, 50) for g in names})
+        ab.setupHorizontalHeader(ascent=800, descent=-200)
+        ab.setupNameTable({"familyName": "ArTest", "styleName": "Regular"})
+        ab.setupOS2()
+        ab.setupPost()
+        ar = os.path.join(HOME, "ar_test.ttf")
+        ab.save(ar)
+        out = APP.font_add_arabic(buf.getvalue(), ar, keep_existing=True)
+        self.assertTrue(out)
+        f = TTFont(io.BytesIO(out))
+        self.assertIn("glyf", f)
+        self.assertNotIn("CFF ", f)
+        cm = f.getBestCmap()
+        self.assertEqual(cm[65], "A")
+        self.assertIn(0x628, cm)
+        self.assertIn(0xFE91, cm)
+
     def test_menu_keys_visual_dialogue_logical(self):
         b = self._locres([("GTASA", "FEP_STG", "Continue"), ("GTASA", "CONTINUE", "Continue"),
                           ("GTASA", "DGS1_58:SMOKE4", "Smoke")])

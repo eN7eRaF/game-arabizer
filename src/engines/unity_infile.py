@@ -1066,16 +1066,56 @@ def _uf_norm_ar(v):
     return "".join(UF_NORM.get(c, c) for c in v)
 
 
+def _uf_cff_to_glyf(font):
+    """يحوّل خطاً بمنحنيات CFF ‏(OpenType ‏«OTTO») إلى منحنيات TrueType ‏(glyf) حتى يمكن دمج الحروف العربية فيه.
+    خطوط GTA SA DE ‏(TwCen-Bold و Arial-BlackItalic: أزرار الخريطة) من هذا النوع، فكانت تُترك بلا عربية."""
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import newTable
+    order = font.getGlyphOrder()
+    gs = font.getGlyphSet()
+    glyphs = {}
+    for name in order:
+        pen = TTGlyphPen(None)
+        gs[name].draw(Cu2QuPen(pen, 1.0, reverse_direction=True))
+        glyphs[name] = pen.glyph()
+    for t in ("CFF ", "CFF2", "VORG"):
+        if t in font:
+            del font[t]
+    glyf = font["glyf"] = newTable("glyf")
+    glyf.glyphOrder = order
+    glyf.glyphs = glyphs
+    font["loca"] = newTable("loca")
+    maxp = font["maxp"]
+    maxp.tableVersion = 0x00010000
+    for a in ("maxZones", "maxTwilightPoints", "maxStorage", "maxFunctionDefs", "maxInstructionDefs",
+              "maxStackElements", "maxSizeOfInstructions", "maxComponentElements", "maxComponentDepth"):
+        setattr(maxp, a, 0)
+    maxp.maxZones = 1
+    post = font["post"]
+    post.formatType = 2.0
+    post.extraNames = []
+    post.mapping = {}
+    post.glyphOrder = None
+    font["head"].glyphDataFormat = 0
+    font.sfntVersion = "\x00\x01\x00\x00"
+
+
 def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
     keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
     استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
-    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF) أو لم ينقص شيء."""
+    يعيد بيانات الخط الجديد أو None إن لم ينقص شيء (أو كان الخط العربي نفسه بلا glyf).
+    خطوط CFF تُحوَّل أولاً إلى TrueType."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
     ar = TTFont(arabic_path, lazy=False)
-    if "glyf" not in base or "glyf" not in ar:
+    if "glyf" not in ar:
+        return None
+    if "glyf" not in base and ("CFF " in base or "CFF2" in base):
+        _uf_cff_to_glyf(base)
+    if "glyf" not in base:
         return None
     if base["head"].unitsPerEm != ar["head"].unitsPerEm:
         from fontTools.ttLib.scaleUpem import scale_upem
