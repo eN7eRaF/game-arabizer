@@ -182,13 +182,27 @@ class StartupGuard(unittest.TestCase):
     def test_qt_override_error_rolls_back(self):
         """أخطاء دوال الواجهة (resizeEvent…) يبلّغ عنها PySide6 عبر unraisablehook — مثل توقف 5.60.1."""
         inst = self._install(_make_version(self.src, "99.0.0"))
-        code = ("import importlib.util,sys,types;s=importlib.util.spec_from_file_location('m',%r);"
+        self._set_state({"healthy": ["1.0.0"], "bad": {}})  # الإصدار السابق فتح سليماً على هذا الجهاز
+        self._assert_rolled_back(_run(["-c", self._ui_error_code(inst)], self.home))
+
+    def _ui_error_code(self, inst):
+        return ("import importlib.util,sys,types;s=importlib.util.spec_from_file_location('m',%r);"
                 "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m._guard_begin()\n"
                 "try:\n m.reshape(None)\nexcept TypeError as e:\n"
                 " sys.unraisablehook(types.SimpleNamespace(exc_type=type(e),exc_value=e,exc_traceback=e.__traceback__,"
                 "err_msg='Error calling Python override of QWidget::resizeEvent()',object=None))\n"
-                "print('CONTINUED')" % inst)
-        self._assert_rolled_back(_run(["-c", code], self.home))
+                "m._guard_mark_healthy(True)\nprint('CONTINUED', m._GUARD['healthy'])" % inst)
+
+    def test_ui_error_with_unknown_prev_is_reported_not_rolled_back(self):
+        """الإصدار السابق لم يُعرف سليماً على هذا الجهاز (مثل أول إصدار فيه الحارس): نحفظ التقرير ولا نرجع."""
+        inst = self._install(_make_version(self.src, "99.0.0"))
+        r = _run(["-c", self._ui_error_code(inst)], self.home)
+        self.assertIn("CONTINUED False", r.stdout, r.stdout + r.stderr)
+        st = self._state()
+        self.assertNotIn("99.0.0", st["bad"])
+        self.assertNotIn("pending", st)  # لا يُحسب «تشغيلاً لم يكتمل» فلا يرجع لاحقاً بسببه
+        self.assertTrue(os.path.isfile(st["warn"]["report"]))
+        self.assertEqual(APP._guard_file_version(inst), "99.0.0")
 
     def test_foreign_unraisable_is_ignored(self):
         inst = self._install(_make_version(self.src, "99.0.0"))

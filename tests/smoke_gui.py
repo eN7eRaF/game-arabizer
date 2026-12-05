@@ -115,6 +115,8 @@ def rollback():
         f.write(broken)  # «التحديث» الذي نزل للتو
     with open(os.path.join(appdir, "arabizer_prev.py"), "w", encoding="utf-8") as f:
         f.write(src)  # الإصدار السابق السليم (كما يحفظه التحديث التلقائي)
+    with open(os.path.join(appdir, "startup.json"), "w", encoding="utf-8") as f:
+        json.dump({"healthy": [cur], "bad": {}}, f)  # الإصدار السابق سبق أن فتح سليماً على هذا الجهاز
     env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen",
                ARABIZER_EXIT_AFTER_HEALTHY="1", ARABIZER_HEALTHY_MS="5000", PYTHONDONTWRITEBYTECODE="1")
     for k in ("ARABIZER_NO_REDIRECT", "ARABIZER_ROLLED_BACK"):

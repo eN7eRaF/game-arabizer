@@ -114,18 +114,28 @@ def _guard_excepthook(tp, val, tb):
         hook0(tp, val, tb)
     except Exception:  # noqa
         pass
-    _guard_on_error(tp, val, tb)
+    _guard_on_error(tp, val, tb, fatal=True)  # خطأ لم يعالجه أحد: البرنامج لا يعمل
 
 
-def _guard_on_error(tp, val, tb):
-    """خطأ غير معالج: إن كان الإصدار ما زال «جديداً» (لم تكتمل مهلة الفتح) نرجع للسابق.
+def _guard_prev_known_good():
+    """هل الإصدار السابق فتح سليماً على هذا الجهاز من قبل؟"""
+    pv = _guard_file_version(os.path.join(_GUARD_APP, "arabizer_prev.py"))
+    return bool(pv) and pv != VERSION and pv in _guard_load()["healthy"]
+
+
+def _guard_on_error(tp, val, tb, fatal=False):
+    """خطأ غير معالج والإصدار ما زال «جديداً» (لم تكتمل مهلة الفتح).
+    fatal: البرنامج لم يستطع الفتح أصلاً ← نرجع للسابق دائماً.
+    غير ذلك (خطأ داخل الواجهة والنافذة مفتوحة، مثل توقف 5.60.1): نرجع فقط إن كان الإصدار السابق فتح سليماً
+    على هذا الجهاز — أي أن الخطأ جديد في هذا الإصدار وليس مشكلة قديمة في جهاز المستخدم أو مكتبته.
     تستدعيه أيضاً معالجة الأخطاء الخاصة بالواجهة (qt_gui تستبدل sys.excepthook بنافذة رسالة)."""
     if not _GUARD["active"] or _GUARD["healthy"] or issubclass(tp, (KeyboardInterrupt, SystemExit)):
         return
     import traceback
     det = "".join(traceback.format_exception(tp, val, tb))
     _GUARD["errors"].append(det)
-    _guard_rollback("خطأ أثناء فتح البرنامج: %s: %s" % (tp.__name__, val), det)
+    if fatal or _guard_prev_known_good():
+        _guard_rollback("خطأ أثناء فتح البرنامج: %s: %s" % (tp.__name__, val), det)
 
 
 def _guard_unraisablehook(u):
@@ -146,7 +156,8 @@ def _guard_unraisablehook(u):
         return  # خطأ من مكتبة أخرى أثناء التنظيف: ليس من البرنامج
     det = "%s\n%s" % (u.err_msg or "", "".join(traceback.format_exception(u.exc_type, u.exc_value, u.exc_traceback)))
     _GUARD["errors"].append(det)
-    _guard_rollback("خطأ في الواجهة أثناء الفتح: %s: %s" % (u.exc_type.__name__, u.exc_value), det)
+    if _guard_prev_known_good():
+        _guard_rollback("خطأ في الواجهة أثناء الفتح: %s: %s" % (u.exc_type.__name__, u.exc_value), det)
 
 
 def _guard_install_hooks():
@@ -183,6 +194,7 @@ def _guard_begin():
     st = _guard_load()
     if VERSION in st["healthy"]:
         _GUARD["active"] = False
+        _GUARD["healthy"] = True  # سبق أن فتح سليماً على هذا الجهاز
         return
     pend = st.get("pending") or {}
     tries = int(pend.get("tries") or 0) if pend.get("version") == VERSION else 0
@@ -202,14 +214,21 @@ def _guard_mark_healthy(ok=True):
     """النافذة فُتحت وبقيت سليمة (أو أُغلق البرنامج طبيعياً): هذا الإصدار صالح على هذا الجهاز."""
     if not _GUARD["active"] or _GUARD["healthy"]:
         return
-    if not ok or _GUARD["errors"]:
-        return
-    _GUARD["healthy"] = True
-    _GUARD["active"] = False
+    if not ok:
+        return  # النافذة لم تظهر: يبقى «قيد التجربة»، وتشغيلتان كهذه = رجوع للسابق
     st = _guard_load()
-    st["healthy"] = ([v for v in st["healthy"] if v != VERSION] + [VERSION])[-30:]
     st.pop("pending", None)
-    st["bad"].pop(VERSION, None)
+    if _GUARD["errors"]:
+        # فتح مع أخطاء في الواجهة لكن لا إصدار سابق سليم نقارن به: لا نرجع، ونحفظ التقرير للتشخيص (مرة لكل إصدار)
+        if (st.get("warn") or {}).get("version") != VERSION:
+            st["warn"] = {"version": VERSION, "time": time.strftime("%Y-%m-%d %H:%M"),
+                          "report": _guard_write_report("فتح مع أخطاء في الواجهة",
+                                                        "\n\n".join(_GUARD["errors"])[-20000:])}
+    else:
+        _GUARD["healthy"] = True
+        st["healthy"] = ([v for v in st["healthy"] if v != VERSION] + [VERSION])[-30:]
+        st["bad"].pop(VERSION, None)
+    _GUARD["active"] = False
     _guard_save(st)
     _guard_restore_hooks()
 
