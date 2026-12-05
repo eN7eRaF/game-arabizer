@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.9"
+VERSION = "5.67.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5241,6 +5241,16 @@ def _gta_menu_key(ns, k, src):
         and src == src.lower()
 
 
+# شريط أزرار الخريطة (مفاتيح بلا اسم في Common): واجهة تعكس الاتجاه وتشكّل بنفسها، فالنص المعكوس يُعكس مرتين
+_GTA_BIDI_SRC = {"key", "back", "zoom", "place waypoint", "remove waypoint"}
+# ترجمات قصيرة تخطئ فيها الترجمة الآلية لغياب السياق
+_GTA_FIXED = {"FEST_OO": "من"}  # «0 out of 50» في الإحصائيات: «خارج» ← «من»
+
+
+def _gta_bidi_key(ns, k, src):
+    return not ns and bool(re.fullmatch(r"[0-9A-Fa-f]{32}", k)) and (src or "").strip().lower() in _GTA_BIDI_SRC
+
+
 def _gta_question(t):
     t = (t or "").rstrip()
     return t.endswith(("؟", "?")) and len(t.split()) >= 3
@@ -5304,10 +5314,18 @@ class LocresHandler(Handler):
         vis = gta_de_visual(path)
         if vis:
             new = [gta_fix_tokens(s, n) if n is not s else n for s, n in zip(strs, new)]
-            menu = {(ns, k) for _, ns, keys in locres_keys(b) for _, k, _, i in keys
-                    if 0 <= i < len(strs) and _gta_menu_key(ns, k, strs[i])}
-            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse")
-                                      if (ns, k) in menu or vis(ns, k, t) else t)
+            keyed = [(ns, k, strs[i]) for _, ns, keys in locres_keys(b) for _, k, _, i in keys if 0 <= i < len(strs)]
+            menu = {(ns, k) for ns, k, src in keyed if _gta_menu_key(ns, k, src)}
+            bidi = {(ns, k) for ns, k, src in keyed if _gta_bidi_key(ns, k, src)}
+
+            def per_key(ns, k, t):
+                t = _GTA_FIXED.get(k, t)
+                if (ns, k) in bidi:  # واجهة تعكس الاتجاه وتشكّل بنفسها
+                    return t
+                if k.upper().startswith("STAT") and ns == "GTASA":  # صفوف الإحصائيات: كلمات بترتيب يسار←يمين
+                    return " ".join(reversed(t.split(" ")))
+                return arabize(t, "reshape_reverse") if (ns, k) in menu or vis(ns, k, t) else t
+            data = locres_build_keyed(b, new, per_key)
         else:
             data = locres_build(b, new)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
