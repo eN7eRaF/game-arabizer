@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.65.0"
+VERSION = "5.65.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15959,6 +15959,56 @@ def _scrub_cfg(c):
     return c
 
 
+_UE_TEXT_FILE = re.compile(r"(?i)(\.gxt\d?$|\.locres$|\.ufont$|/text/|/texts?/|localization/|subtitle|dialog|"
+                           r"/fonts?/.*\.(uasset|uexp|ttf|otf)$|stringtable|\.csv$|\.json$)")
+
+
+def _report_ue_paks(z, root, max_files=80, max_total=30 * 1024 * 1024, max_one=8 * 1024 * 1024):
+    """ألعاب Unreal: فهرس كل أرشيف ‎.pak‎ + نسخ ملفات النصوص والخطوط الصغيرة منه، لبناء دعم صيغتها
+    (مثل GXT في GTA الثلاثية). يفك Oodle بمكتبة اللعبة على ويندوز."""
+    paks = []
+    for r, ds, fs in os.walk(root):
+        ds[:] = [d for d in ds if d not in (BACKUP_DIR, "_arabizer_work") and not d.startswith(".")]
+        if os.path.relpath(r, root).count(os.sep) > 6:
+            ds[:] = []
+        for fn in fs:
+            if fn.lower().endswith(".pak"):
+                fp = os.path.join(r, fn)
+                paks.append((os.path.getsize(fp), fp))
+    if not paks:
+        return
+    total, taken, notes = 0, 0, []
+    for _sz, pak in sorted(paks, reverse=True)[:6]:
+        rel = os.path.relpath(pak, root)
+        try:
+            info = pak_open(pak)
+        except Exception as ex:  # noqa
+            notes.append("%s: %s" % (rel, ex))
+            continue
+        rows = []
+        for name, e in sorted(info["files"].items()):
+            cm = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else e["cm"]
+            rows.append("%s\t%d\t%s%s" % (name, e["usize"], cm or "None", "\tENC" if e["enc"] else ""))
+        z.writestr("game/pak/%s.txt" % os.path.basename(pak),
+                   "ver=%s mount=%s files=%d comp=%s\n" % (info["ver"], info.get("mount"), len(rows), info["comp"])
+                   + "\n".join(rows[:60000]))
+        cands = [(n, e) for n, e in info["files"].items() if _UE_TEXT_FILE.search("/" + n) and 0 < e["usize"] <= max_one]
+        cands.sort(key=lambda x: (0 if re.search(r"(?i)\.gxt|text/|\.locres|subtitle", x[0]) else 1, x[1]["usize"]))
+        for n, e in cands:
+            if taken >= max_files or total + e["usize"] > max_total:
+                break
+            try:
+                data = pak_read(pak, info, e)
+            except Exception as ex:  # noqa
+                notes.append("%s: %s: %s" % (rel, n, ex))
+                continue
+            z.writestr("game/pak_files/" + re.sub(r"[^\w./-]+", "_", n.lstrip("./")), data)
+            total += len(data)
+            taken += 1
+    z.writestr("game/pak/summary.txt", "paks=%d extracted=%d bytes=%d\n%s" % (len(paks), taken, total,
+                                                                            "\n".join(notes[:200])))
+
+
 def _renpy_base(root):
     g = find_renpy_game_dir(root) if root else None
     return (g, os.path.dirname(g)) if g else (None, None)
@@ -16082,6 +16132,10 @@ def make_report(entry=None):
                 z.writestr("game/tree.txt", "\n".join(listing))
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
+            try:
+                _report_ue_paks(z, root)
+            except Exception as ex:  # noqa
+                z.writestr("game/pak/error.txt", "%s" % ex)
             for rel in ("BepInEx/LogOutput.log", "BepInEx/config/AutoTranslatorConfig.ini",
                         "BepInEx/ArabizerTMPFont.status.txt", "BepInEx/config/com.arabizer.tmpfont.cfg",
                         "_arabizer_backup/unity_assets_summary.txt", "_arabizer_backup/unity_assets_apply.log",
