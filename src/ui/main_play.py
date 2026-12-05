@@ -23,6 +23,11 @@ def play(self, p, skip_upd=False):
                 self.start_job(p)
                 return
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+    if e.get("engine") == "unreal":  # إعداد UE4SS الآمن لتثبيتات قبل 5.66.4 (منع توقف اللعبة عند التشغيل)
+        try:
+            ue_live_profile_existing(detect_game(p).get("root") or p)
+        except Exception:  # noqa
+            pass
     if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
         try:
             _dl = proton_overrides_for(detect_game(p).get("root") or p)

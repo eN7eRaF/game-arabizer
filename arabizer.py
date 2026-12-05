@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.2"
+VERSION = "5.66.4"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5256,11 +5256,24 @@ def _ue_full_name(mount, name):
     return (m.strip("/") + "/" + name.lstrip("/")).lstrip("/") if m.strip("/") else name.lstrip("/")
 
 
+def _ue_font_log(msg):
+    try:
+        d = os.path.join(CACHE_DIR, "logs")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "unreal_fonts.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+UE_FONT_CACHE_VER = "2"  # يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
+
+
 def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
-    cache = os.path.join(info["work"], "fonts")
+    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)  # 5.66.2 استبدلت حروف خط الحوار العربية
     out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
@@ -5292,10 +5305,12 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                 try:
                     if ar_font is None:
                         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
-                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
+                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font, keep_existing=True)
                 except Exception as ex:  # noqa — خط واحد لا يوقف التعريب، ويُعاد في المرة القادمة
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
+                    _ue_font_log("%s: خطأ %r" % (full, ex))
                     continue
+                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية أو CFF)"))
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
                 if not nf:
                     with open(cp + ".none", "wb"):
@@ -8457,9 +8472,11 @@ def _uf_norm_ar(v):
     return "".join(UF_NORM.get(c, c) for c in v)
 
 
-def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
+def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
-    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF)."""
+    keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
+    استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
+    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF) أو لم ينقص شيء."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
@@ -8474,7 +8491,8 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
     # الحروف العربية نأخذها دائماً من الخط العربي حتى لو كان خط اللعبة «يحتويها»: بعض الخطوط تربط هذه المدى
     # بمربع فارغ أو بأشكال ناقصة (ظهرت مربعات في ﺠ و ﻤ في ANNO). وبقية الحروف فقط إن كانت ناقصة.
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
-            if any(a <= cp <= b for a, b in UF_AR_RANGES) or (cp in extra and cp not in bc)}
+            if (any(a <= cp <= b for a, b in UF_AR_RANGES) and not (keep_existing and cp in bc))
+            or (cp in extra and cp not in bc)}
     if not want:
         return None
     order = list(base.getGlyphOrder())
@@ -9950,12 +9968,85 @@ def proton_ensure_library(log=lambda m: None):
         if e.get("engine") not in ("unreal", "unity") or not os.path.isdir(r):
             continue
         try:
+            if e.get("engine") == "unreal":
+                ue_live_profile_existing(r, log)  # قبل أن يُفعَّل UE4SS في Proton: إعداد آمن
             dl = proton_overrides_for(r)
             if dl and proton_dll_override(r, dl, log):
                 n += 1
         except Exception:  # noqa
             pass
     return n
+
+
+# إضافات UE4SS الافتراضية (تأتي في حزمته): لا نحتاج أياً منها، وبعضها يوقف ألعاباً عند التشغيل
+UE4SS_STOCK_MODS = ("CheatManagerEnablerMod", "ActorDumperMod", "ConsoleCommandsMod", "ConsoleEnablerMod",
+                    "SplitScreenMod", "LineTraceMod", "BPModLoaderMod", "BPML_GenericFunctions", "jsbLuaProfilerMod",
+                    "Keybinds")
+
+
+def ue4ss_safe_profile(root, dll_dir, mods, log=print):
+    """أقل ما يلزم لإضافة الترجمة: الإضافات الافتراضية موقوفة، وذاكرة الكائنات المؤقتة (سبب توقف معروف)
+    مطفأة، والخطافات التي لا نستخدمها مطفأة. Dragon Quest III HD-2D توقفت عند التشغيل بالإعداد الافتراضي.
+    إضافات Blueprint التي ثبّتها المستخدم بنفسه (LogicMods) تبقى تعمل."""
+    changed = False
+    ini = os.path.join(dll_dir, "UE4SS-settings.ini")
+    try:
+        with open(ini, encoding="utf-8", errors="replace") as f:
+            t = f.read()
+        n = t
+        for k, v in (("bUseUObjectArrayCache", "false"), ("HookProcessLocalScriptFunction", "0"),
+                     ("HookInitGameState", "0"), ("HookBeginPlay", "0"),
+                     ("HookCallFunctionByNameWithArguments", "0"), ("EnableHotReloadSystem", "0"),
+                     ("ConsoleEnabled", "0"), ("GuiConsoleEnabled", "0"), ("GuiConsoleVisible", "0")):
+            n = re.sub(r"(?mi)^(\s*%s\s*=\s*)\S+" % k, r"\g<1>" + v, n)
+        if n != t:
+            _backup_once(root, ini)
+            _write_text(ini, n)
+            changed = True
+    except OSError:
+        pass
+    import glob
+    logic = bool(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", "LogicMods")))
+    keep = {"BPModLoaderMod", "BPML_GenericFunctions"} if logic else set()
+    mt = os.path.join(mods, "mods.txt")
+    try:
+        with open(mt, encoding="utf-8-sig", errors="replace") as f:
+            t = f.read()
+        n = t
+        for m in UE4SS_STOCK_MODS:
+            if m not in keep:
+                n = re.sub(r"(?m)^(\s*%s\s*:\s*)1\b" % re.escape(m), r"\g<1>0", n)
+        if n != t:
+            _backup_once(root, mt)
+            _write_text(mt, n)
+            changed = True
+    except OSError:
+        pass
+    for m in UE4SS_STOCK_MODS:  # enabled.txt يشغّل الإضافة حتى لو أُوقفت في mods.txt
+        if m in keep:
+            continue
+        en = os.path.join(mods, m, "enabled.txt")
+        if os.path.isfile(en):
+            try:
+                os.replace(en, en + ".off")
+                changed = True
+            except OSError:
+                pass
+    if changed:
+        log("Unreal: ضُبط UE4SS على أقل ما يلزم للترجمة (إضافاته الافتراضية موقوفة)")
+    return changed
+
+
+def ue_live_profile_existing(root, log=lambda m: None):
+    """التثبيتات السابقة (قبل 5.66.4): نطبّق الإعداد الآمن على لعبة فيها إضافة الترجمة."""
+    for b in _ue_bin_dirs(root):
+        d = _ue4ss_dll_dir(b)
+        if not d:
+            continue
+        mods = os.path.join(d, "Mods") if os.path.isdir(os.path.join(d, "Mods")) else os.path.join(b, "Mods")
+        if os.path.isdir(os.path.join(mods, UE_LIVE_MOD)):
+            return ue4ss_safe_profile(root, d, mods, log)
+    return False
 
 
 def install_unreal_live(info, log=print):
@@ -10004,6 +10095,7 @@ def install_unreal_live(info, log=print):
                 _write_text(mt, t)
     except OSError:
         pass
+    ue4ss_safe_profile(root, dll_dir, mods, log)
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
     if IS_LINUX:
         r = proton_dll_override(root, ["dwmapi"], log)
@@ -26093,6 +26185,11 @@ def qt_gui():
                         self.start_job(p)
                         return
                     self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+            if e.get("engine") == "unreal":  # إعداد UE4SS الآمن لتثبيتات قبل 5.66.4 (منع توقف اللعبة عند التشغيل)
+                try:
+                    ue_live_profile_existing(detect_game(p).get("root") or p)
+                except Exception:  # noqa
+                    pass
             if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
                 try:
                     _dl = proton_overrides_for(detect_game(p).get("root") or p)
