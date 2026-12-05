@@ -41,6 +41,8 @@ t1 = time.time()
 paras2 = APP.ocr_image(png, be, "en")
 t2 = time.time()
 texts = [x["text"] for x in paras]
+raw = APP._WinOcr.call({"cmd": "ocr", "path": os.path.abspath(png), "lang": "en-US"})
+print("لغات القارئ في هذا الجهاز:", APP._WinOcr._inst.langs, "| الرد الخام:", str(raw)[:600])
 print("Windows OCR: أول قراءة %.2fث (مع تشغيل الأداة)، الثانية %.2fث ← %s" % (t1 - t0, t2 - t1, texts))
 joined = " | ".join(texts).lower()
 assert "village" in joined and "options" in joined, texts
