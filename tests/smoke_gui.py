@@ -21,6 +21,12 @@ import harness as H  # noqa: E402
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def ok(msg):
+    print(msg, flush=True)
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("::notice::" + msg, flush=True)
+
+
 def fail(msg):
     print(msg, flush=True)
     print("::error::" + msg.replace("%", "%25").replace("\n", "%0A")[:3500], flush=True)
@@ -63,7 +69,7 @@ def startup():
         fail("حارس بدء التشغيل لم يسجّل الإصدار سليماً: %s" % st)
     if not os.path.isfile(os.path.join(home, ".game_arabizer", "app", "arabizer.py")):
         fail("البرنامج لم يثبّت نسخته (مطلوبة للتحديث التلقائي)")
-    print("✔ البرنامج يفتح ويبقى سليماً ويُغلق طبيعياً (%.1f ث)" % (time.time() - t0))
+    ok("✔ البرنامج %s يفتح ويبقى سليماً ويُغلق طبيعياً (%.1f ث)" % (m.group(1), time.time() - t0))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -136,6 +142,7 @@ def drive():
         yield 800
         shown = [p for p in w.tiles if p]
         assert len(shown) >= 4, "المكتبة التجريبية لم تظهر كاملة: %s" % shown
+        ok("✔ المكتبة التجريبية ظهرت: %d ألعاب" % len(shown))
         for size in ((1280, 800), (960, 640), (1600, 1000), (1240, 820)):  # تغيير الحجم (سبب توقف 5.60.1)
             w.resize(*size)
             yield 150
@@ -164,7 +171,7 @@ def drive():
             yield 1600  # إشعار النجاح + إعادة بناء المكتبة
             e = app_mod.lib_get(root) or {}
             assert e.get("done") == r["total"], "المكتبة لم تُحدَّث بعد تعريب %s: %s" % (label, e)
-            print("✔ عُرّبت %s: %d نص" % (label, r["total"]), flush=True)
+            ok("✔ عُرّبت %s من الواجهة: %d نص" % (label, r["total"]))
 
         state["step"] = "game page"
         w.open_game(renpy)
@@ -200,7 +207,7 @@ def drive():
         w.set_big(False)
         yield 600
         assert not w.big_bar.isVisible(), "الخروج من الشاشة الكبيرة لم يعمل"
-        print("✔ الشاشة الكبيرة تفتح وتُغلق، والتنقل بيد التحكم يعمل", flush=True)
+        ok("✔ الشاشة الكبيرة تفتح وتُغلق، والتنقل بيد التحكم يعمل")
         state["step"] = "done"
 
     gen = steps()
