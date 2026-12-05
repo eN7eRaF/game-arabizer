@@ -383,6 +383,30 @@ class ScreenTranslate(unittest.TestCase):
         self.assertGreater(dlg["y"], 400)
 
     @unittest.skipUnless(sys.platform == "darwin", "ماك فقط")
+    def test_mac_fullscreen_overlay_panel(self):
+        """لوحة Cocoa حقيقية: بعد الضبط تكون بلا تنشيط، في كل المساحات وفوق ملء الشاشة، والبرنامج مساعد مؤقتاً."""
+        import ctypes as C
+        o = APP._ObjC.get()
+        app = C.c_void_p(o.send(o.cls("NSApplication"), "sharedApplication", C.c_void_p))
+        self.assertTrue(app.value, "NSApplication")
+        raw = o.send(o.cls("NSPanel"), "new", C.c_void_p)
+        self.assertTrue(raw, "تعذّر إنشاء NSPanel")
+        panel = C.c_void_p(raw)
+        view = o.send(panel, "contentView", C.c_void_p)
+        self.assertTrue(view, "NSPanel بلا contentView")
+        self.assertTrue(APP.mac_overlay_window(view))
+        beh = o.send(panel, "collectionBehavior", C.c_ulong)
+        for bit in (1, 256, 1 << 18):  # كل المساحات + ملء الشاشة + كل التطبيقات
+            self.assertTrue(beh & bit, "collectionBehavior=%x" % beh)
+        self.assertEqual(o.send(panel, "level", C.c_long), 1000)
+        self.assertTrue(o.send(panel, "styleMask", C.c_ulong) & 128, "اللوحة ما زالت تنشّط البرنامج")
+        self.assertTrue(APP.mac_accessory_mode(True))
+        self.assertEqual(o.send(app, "activationPolicy", C.c_long), 1)
+        self.assertTrue(APP.mac_accessory_mode(False))
+        self.assertEqual(o.send(app, "activationPolicy", C.c_long), 0)
+        o.send(panel, "close", None)
+
+    @unittest.skipUnless(sys.platform == "darwin", "ماك فقط")
     def test_mac_window_list(self):
         wins = APP._mac_windows()  # JavaScript for Automation + CoreGraphics بلا مكتبات
         self.assertIsInstance(wins, list)
