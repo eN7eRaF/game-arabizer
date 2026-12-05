@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.3"
+VERSION = "5.66.4"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -9968,12 +9968,85 @@ def proton_ensure_library(log=lambda m: None):
         if e.get("engine") not in ("unreal", "unity") or not os.path.isdir(r):
             continue
         try:
+            if e.get("engine") == "unreal":
+                ue_live_profile_existing(r, log)  # قبل أن يُفعَّل UE4SS في Proton: إعداد آمن
             dl = proton_overrides_for(r)
             if dl and proton_dll_override(r, dl, log):
                 n += 1
         except Exception:  # noqa
             pass
     return n
+
+
+# إضافات UE4SS الافتراضية (تأتي في حزمته): لا نحتاج أياً منها، وبعضها يوقف ألعاباً عند التشغيل
+UE4SS_STOCK_MODS = ("CheatManagerEnablerMod", "ActorDumperMod", "ConsoleCommandsMod", "ConsoleEnablerMod",
+                    "SplitScreenMod", "LineTraceMod", "BPModLoaderMod", "BPML_GenericFunctions", "jsbLuaProfilerMod",
+                    "Keybinds")
+
+
+def ue4ss_safe_profile(root, dll_dir, mods, log=print):
+    """أقل ما يلزم لإضافة الترجمة: الإضافات الافتراضية موقوفة، وذاكرة الكائنات المؤقتة (سبب توقف معروف)
+    مطفأة، والخطافات التي لا نستخدمها مطفأة. Dragon Quest III HD-2D توقفت عند التشغيل بالإعداد الافتراضي.
+    إضافات Blueprint التي ثبّتها المستخدم بنفسه (LogicMods) تبقى تعمل."""
+    changed = False
+    ini = os.path.join(dll_dir, "UE4SS-settings.ini")
+    try:
+        with open(ini, encoding="utf-8", errors="replace") as f:
+            t = f.read()
+        n = t
+        for k, v in (("bUseUObjectArrayCache", "false"), ("HookProcessLocalScriptFunction", "0"),
+                     ("HookInitGameState", "0"), ("HookBeginPlay", "0"),
+                     ("HookCallFunctionByNameWithArguments", "0"), ("EnableHotReloadSystem", "0"),
+                     ("ConsoleEnabled", "0"), ("GuiConsoleEnabled", "0"), ("GuiConsoleVisible", "0")):
+            n = re.sub(r"(?mi)^(\s*%s\s*=\s*)\S+" % k, r"\g<1>" + v, n)
+        if n != t:
+            _backup_once(root, ini)
+            _write_text(ini, n)
+            changed = True
+    except OSError:
+        pass
+    import glob
+    logic = bool(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", "LogicMods")))
+    keep = {"BPModLoaderMod", "BPML_GenericFunctions"} if logic else set()
+    mt = os.path.join(mods, "mods.txt")
+    try:
+        with open(mt, encoding="utf-8-sig", errors="replace") as f:
+            t = f.read()
+        n = t
+        for m in UE4SS_STOCK_MODS:
+            if m not in keep:
+                n = re.sub(r"(?m)^(\s*%s\s*:\s*)1\b" % re.escape(m), r"\g<1>0", n)
+        if n != t:
+            _backup_once(root, mt)
+            _write_text(mt, n)
+            changed = True
+    except OSError:
+        pass
+    for m in UE4SS_STOCK_MODS:  # enabled.txt يشغّل الإضافة حتى لو أُوقفت في mods.txt
+        if m in keep:
+            continue
+        en = os.path.join(mods, m, "enabled.txt")
+        if os.path.isfile(en):
+            try:
+                os.replace(en, en + ".off")
+                changed = True
+            except OSError:
+                pass
+    if changed:
+        log("Unreal: ضُبط UE4SS على أقل ما يلزم للترجمة (إضافاته الافتراضية موقوفة)")
+    return changed
+
+
+def ue_live_profile_existing(root, log=lambda m: None):
+    """التثبيتات السابقة (قبل 5.66.4): نطبّق الإعداد الآمن على لعبة فيها إضافة الترجمة."""
+    for b in _ue_bin_dirs(root):
+        d = _ue4ss_dll_dir(b)
+        if not d:
+            continue
+        mods = os.path.join(d, "Mods") if os.path.isdir(os.path.join(d, "Mods")) else os.path.join(b, "Mods")
+        if os.path.isdir(os.path.join(mods, UE_LIVE_MOD)):
+            return ue4ss_safe_profile(root, d, mods, log)
+    return False
 
 
 def install_unreal_live(info, log=print):
@@ -10022,6 +10095,7 @@ def install_unreal_live(info, log=print):
                 _write_text(mt, t)
     except OSError:
         pass
+    ue4ss_safe_profile(root, dll_dir, mods, log)
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
     if IS_LINUX:
         r = proton_dll_override(root, ["dwmapi"], log)
@@ -26111,6 +26185,11 @@ def qt_gui():
                         self.start_job(p)
                         return
                     self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+            if e.get("engine") == "unreal":  # إعداد UE4SS الآمن لتثبيتات قبل 5.66.4 (منع توقف اللعبة عند التشغيل)
+                try:
+                    ue_live_profile_existing(detect_game(p).get("root") or p)
+                except Exception:  # noqa
+                    pass
             if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
                 try:
                     _dl = proton_overrides_for(detect_game(p).get("root") or p)

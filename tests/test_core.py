@@ -528,6 +528,33 @@ class UnrealOodle(unittest.TestCase):
 class ProtonOverride(unittest.TestCase):
     """ستيم دك: إضافة UE4SS/BepInEx تُحمَّل عبر إعداد داخل مجلد Proton للعبة (بلا خيارات إطلاق يدوية)."""
 
+    def test_ue4ss_safe_profile(self):
+        game = os.path.join(HOME, "ue4ss-safe")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        mods = os.path.join(b, "Mods")
+        os.makedirs(os.path.join(mods, "ArabizerLive", "Scripts"), exist_ok=True)
+        os.makedirs(os.path.join(mods, "ConsoleEnablerMod"), exist_ok=True)
+        _write(os.path.join(b, "DQ-Win64-Shipping.exe"), "x")
+        _write(os.path.join(b, "UE4SS.dll"), "x")
+        _write(os.path.join(mods, "ConsoleEnablerMod", "enabled.txt"), "")
+        _write(os.path.join(b, "UE4SS-settings.ini"), "[General]\nbUseUObjectArrayCache = true\n"
+               "[Hooks]\nHookProcessInternal = 1\nHookBeginPlay  = 1\nHookInitGameState = 1\n")
+        _write(os.path.join(mods, "mods.txt"), "\ufeffCheatManagerEnablerMod : 1\nConsoleEnablerMod : 1\n"
+               "BPModLoaderMod : 1\nArabizerLive : 1\n; Built-in keybinds, do not move up!\nKeybinds : 1\n")
+        self.assertTrue(APP.ue_live_profile_existing(game))
+        with open(os.path.join(mods, "mods.txt"), encoding="utf-8-sig") as f:
+            t = f.read()
+        self.assertIn("ArabizerLive : 1", t)
+        for m in ("CheatManagerEnablerMod", "ConsoleEnablerMod", "BPModLoaderMod", "Keybinds"):
+            self.assertIn("%s : 0" % m, t)
+        with open(os.path.join(b, "UE4SS-settings.ini"), encoding="utf-8") as f:
+            ini = f.read()
+        self.assertIn("bUseUObjectArrayCache = false", ini)
+        self.assertIn("HookBeginPlay  = 0", ini)
+        self.assertIn("HookProcessInternal = 1", ini)  # تحتاجه خطافات SetText
+        self.assertFalse(os.path.isfile(os.path.join(mods, "ConsoleEnablerMod", "enabled.txt")))
+        self.assertFalse(APP.ue_live_profile_existing(game))  # مرة ثانية: لا تغيير
+
     def test_reg_text(self):
         reg = ('WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n#arch=win64\n\n'
                '[Control Panel\\\\Desktop] 1733400000\n"FontSmoothing"="2"\n\n'
