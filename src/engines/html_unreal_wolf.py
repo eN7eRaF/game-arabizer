@@ -604,8 +604,8 @@ def gta_de_visual(path):
         # أسئلة النوافذ المنبثقة (بدء لعبة جديدة، الخروج...) تعرضها نافذة تعكس الاتجاه بنفسها: تبقى منطقية
         if (ns in ("", "GTACommon") or ku.startswith("FE")) and _gta_question(t):
             return False
-        # رتب التصنيف الجنائي (RATNG*) تُلصق في عنوان الإحصائيات الذي لا يعكس الاتجاه
-        return common or ku.startswith("FE") or ku.startswith("RATNG")
+        # رتب التصنيف الجنائي (RATNG*) وصفوف الإحصائيات (STAT*): شاشة الإحصائيات ترسم يساراً←يميناً بلا عكس ولا تشكيل
+        return common or ku.startswith(("FE", "RATNG", "STAT"))
     return vis
 
 
@@ -617,7 +617,7 @@ def _gta_menu_key(ns, k, src):
 
 
 # شريط أزرار الخريطة (مفاتيح بلا اسم في Common): واجهة تعكس الاتجاه وتشكّل بنفسها، فالنص المعكوس يُعكس مرتين
-_GTA_BIDI_SRC = {"key", "back", "zoom", "place waypoint", "remove waypoint"}
+_GTA_BIDI_SRC = {"key", "back", "zoom", "move", "place waypoint", "remove waypoint"}
 # ترجمات قصيرة تخطئ فيها الترجمة الآلية لغياب السياق
 _GTA_FIXED = {"FEST_OO": "من"}  # «0 out of 50» في الإحصائيات: «خارج» ← «من»
 
@@ -697,8 +697,6 @@ class LocresHandler(Handler):
                 t = _GTA_FIXED.get(k, t)
                 if (ns, k) in bidi:  # واجهة تعكس الاتجاه وتشكّل بنفسها
                     return t
-                if k.upper().startswith("STAT") and ns == "GTASA":  # صفوف الإحصائيات: كلمات بترتيب يسار←يمين
-                    return " ".join(reversed(t.split(" ")))
                 return arabize(t, "reshape_reverse") if (ns, k) in menu or vis(ns, k, t) else t
             data = locres_build_keyed(b, new, per_key)
         else:
