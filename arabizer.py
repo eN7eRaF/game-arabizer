@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.1"
+VERSION = "5.66.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5261,7 +5261,7 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
     cache = os.path.join(info["work"], "fonts")
-    out, ar_font = {}, None
+    out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
             if not fn.lower().endswith(".pak") or fn == UE_PATCH:
@@ -5277,20 +5277,32 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                         or _UE_FONT_SKIP.search(full) or full in out:
                     continue
                 cp = os.path.join(cache, *full.split("/"))
-                if os.path.isfile(cp):
-                    if os.path.getsize(cp):
-                        out[full] = open(cp, "rb").read()
+                if os.path.isfile(cp) and os.path.getsize(cp):
+                    with open(cp, "rb") as f:
+                        out[full] = f.read()
                     continue
+                if os.path.isfile(cp + ".none"):  # لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                    continue
+                if ready is None:  # أداة دمج الخطوط تُثبَّت مرة واحدة (غير مرفقة في نسخة ويندوز)
+                    ready = bool(_ensure_module("fontTools", "fonttools", log))
+                    if not ready:
+                        log("Unreal: أداة دمج الخطوط (fontTools) غير متاحة — القوائم قد تظهر بلا عربية")
+                if not ready:
+                    return out
                 try:
                     if ar_font is None:
                         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
                     nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
-                except Exception as ex:  # noqa — خط واحد لا يوقف التعريب
+                except Exception as ex:  # noqa — خط واحد لا يوقف التعريب، ويُعاد في المرة القادمة
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
-                    nf = None
+                    continue
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
+                if not nf:
+                    with open(cp + ".none", "wb"):
+                        pass
+                    continue
                 with open(cp, "wb") as o:
-                    o.write(nf or b"")  # ملف فارغ = لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                    o.write(nf)
                 if nf:
                     out[full] = nf
                     log("Unreal: أضيفت الحروف العربية إلى خط اللعبة %s" % os.path.basename(full))
@@ -17570,6 +17582,8 @@ def ocr_worth(s):
     vis = sum(1 for c in t if not c.isspace())
     if letters < 0.5 * vis:
         return False
+    if sum(1 for c in t if not (c.isalnum() or c.isspace() or c in ".,!?'\"-:;()…")) > 0.2 * vis:
+        return False  # رموز كثيرة (tA/•A/Fo): قراءة خاطئة لشعار أو صورة
     if not re.search(r"[aeiouyAEIOUY]", t) and re.fullmatch(r"[A-Za-z\s]+", t) and len(t) > 3:
         return False  # «Ttrrnn» ومثلها: ضجيج قراءة لا كلمات
     try:
@@ -22687,7 +22701,8 @@ def qt_gui():
             self.last_err = ""
             self.tmp = os.path.join(SCREEN_DIR, "shot_%d.png" % os.getpid())
             import concurrent.futures
-            self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+            # كل نصوص اللقطة تدخل دفعة الترجمة نفسها (لا تنتظر في طابور: كان النص الأخير يتأخر 15 ثانية)
+            self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=12)
             self.timer = QtCore.QTimer(self)
             self.timer.setInterval(max(400, int(cfg.get("screen_interval") or 1200)))
             self.timer.timeout.connect(self.tick)

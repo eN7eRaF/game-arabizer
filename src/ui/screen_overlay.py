@@ -166,7 +166,8 @@ class ScreenSession(QtCore.QObject):
         self.last_err = ""
         self.tmp = os.path.join(SCREEN_DIR, "shot_%d.png" % os.getpid())
         import concurrent.futures
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        # كل نصوص اللقطة تدخل دفعة الترجمة نفسها (لا تنتظر في طابور: كان النص الأخير يتأخر 15 ثانية)
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=12)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(max(400, int(cfg.get("screen_interval") or 1200)))
         self.timer.timeout.connect(self.tick)

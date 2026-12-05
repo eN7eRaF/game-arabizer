@@ -326,7 +326,7 @@ class ScreenTranslate(unittest.TestCase):
     def test_worth(self):
         for t in ("Start", "New Game", "Where are you going?", "冒険を始める"):
             self.assertTrue(APP.ocr_worth(t), t)
-        for t in ("HP 23/40", "12:30", "|", "مرحبا بك", "Ttrrnn", "Save_2024-05-01-133616", ""):
+        for t in ("HP 23/40", "12:30", "|", "مرحبا بك", "Ttrrnn", "Save_2024-05-01-133616", "", "tA/•A/Fo"):
             self.assertFalse(APP.ocr_worth(t), t)
 
     def test_tsv(self):

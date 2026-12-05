@@ -51,6 +51,8 @@ def ocr_worth(s):
     vis = sum(1 for c in t if not c.isspace())
     if letters < 0.5 * vis:
         return False
+    if sum(1 for c in t if not (c.isalnum() or c.isspace() or c in ".,!?'\"-:;()…")) > 0.2 * vis:
+        return False  # رموز كثيرة (tA/•A/Fo): قراءة خاطئة لشعار أو صورة
     if not re.search(r"[aeiouyAEIOUY]", t) and re.fullmatch(r"[A-Za-z\s]+", t) and len(t) > 3:
         return False  # «Ttrrnn» ومثلها: ضجيج قراءة لا كلمات
     try:
