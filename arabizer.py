@@ -25841,10 +25841,12 @@ def qt_gui():
             def _hk_status():
                 if cfg.get("screen_global", True) is False:
                     hk_note.setText("يعمل داخل البرنامج فقط (الاختصار العام متوقف)")
-                elif self.screen_hk is not None:
+                elif getattr(self, "screen_hk", None) is not None:
                     hk_note.setText("✔ يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+                elif not hasattr(self, "screen_hk"):  # الإعدادات تُبنى قبل تسجيل الاختصار عند الفتح
+                    hk_note.setText("يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
                 else:
-                    hk_note.setText("⚠ " + (self.screen_hk_err or "لم يُسجَّل") + " — يبقى يعمل داخل البرنامج")
+                    hk_note.setText("⚠ " + (getattr(self, "screen_hk_err", "") or "لم يُسجَّل") + " — يبقى يعمل داخل البرنامج")
 
             def _hk_save():
                 s_ = key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
@@ -25879,7 +25881,7 @@ def qt_gui():
             def _spd(i):
                 cfg["screen_interval"] = spd_vals[i][0]
                 save_cfg(cfg)
-                if self.screen is not None:
+                if getattr(self, "screen", None) is not None:
                     self.screen.timer.setInterval(spd_vals[i][0])
             spd.currentIndexChanged.connect(_spd)
             bgc = QtWidgets.QComboBox()
@@ -25892,7 +25894,7 @@ def qt_gui():
             def _bg(i):
                 cfg["screen_alpha"] = bg_vals[i][0]
                 save_cfg(cfg)
-                if self.screen is not None:
+                if getattr(self, "screen", None) is not None:
                     self.screen.overlay.alpha = bg_vals[i][0]
                     self.screen.overlay.update()
             bgc.currentIndexChanged.connect(_bg)
