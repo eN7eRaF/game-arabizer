@@ -61,6 +61,22 @@ if cfg.get("ui_seen") != "5.54":  # تعريف بالواجهة الجديدة (
     QtCore.QTimer.singleShot(1800, lambda: w.toast(
         "واجهة جديدة ✨", "ألوان تمييز تختارها من الإعدادات، أصوات خفيفة، إضاءة الغلاف، وتجميع المكتبة حسب المحرك أو المصدر.",
         "ok", [("جميل", lambda: None)], 9000))
+_rb = _guard_rolled_back_info()
+if _rb:
+    # رجعنا تلقائياً من إصدار توقف عند التشغيل: إشعار واضح بدل «أُغلق فجأة»
+    PREV_CRASH[0] = None
+
+    def _rb_copy(rp=_rb.get("report")):
+        try:
+            QtWidgets.QApplication.clipboard().setText(open(rp, encoding="utf-8", errors="replace").read()[-15000:])
+            w.statusBar().showMessage("✔ نُسخ تقرير الخطأ — الصقه في المحادثة", 8000)
+        except Exception:  # noqa
+            pass
+    QtCore.QTimer.singleShot(900, lambda: w.toast(
+        "رجعتُ للإصدار %s تلقائياً" % _rb.get("to", VERSION),
+        "الإصدار %s توقف عند التشغيل، فلن يُثبَّت مرة أخرى (يصلك الإصدار الذي بعده). حُفظ تقرير الخطأ%s."
+        % (_rb.get("from", "?"), (" في: " + _rb["report"]) if _rb.get("report") else ""),
+        "warn", [("نسخ التقرير", _rb_copy)] if _rb.get("report") else [], 15000))
 if PREV_CRASH[0]:
     def _report():
         QtWidgets.QApplication.clipboard().setText(PREV_CRASH[0])
@@ -70,6 +86,15 @@ if PREV_CRASH[0]:
             "نسخت لك تقرير الخطأ إلى الحافظة — الصقه في المحادثة لأعرف السبب بالضبط.\n"
             "(محفوظ أيضاً في: %s)" % os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"))
     QtCore.QTimer.singleShot(800, _report)
+
+
+def _healthy_check():
+    # النافذة فُتحت وبقيت سليمة: الإصدار صالح على هذا الجهاز (حارس بدء التشغيل)
+    _guard_mark_healthy(w.isVisible())
+    if os.environ.get("ARABIZER_EXIT_AFTER_HEALTHY"):  # فحص تلقائي: يفتح ثم يُغلق نفسه
+        print("ARABIZER_HEALTHY %s %s" % (VERSION, "ok" if _GUARD["healthy"] else "fail"), flush=True)
+        app.quit()
+QtCore.QTimer.singleShot(_guard_delay_ms(), _healthy_check)
 rc = app.exec()
 _mark_clean_exit()
 return rc

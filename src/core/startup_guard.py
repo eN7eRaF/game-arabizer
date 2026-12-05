@@ -1,0 +1,211 @@
+# @arabizer-part indent=0
+# =====================================================================
+# 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
+# =====================================================================
+# كل إصدار يُعتبر «جديداً على هذا الجهاز» حتى يفتح نافذته ويبقى سليماً بضع ثوانٍ (أو يُغلق بشكل طبيعي).
+# وهو جديد، أي خطأ غير معالج في الواجهة، أو انهيار (Fatal Python error) في الجلسة السابقة، أو تشغيلتان
+# متتاليتان لم تكتملا (تجمّد / إغلاق قسري) = توقف عند التشغيل: نعيد arabizer_prev.py مكانه، نسجّل الإصدار
+# «معطوباً» فلا يُنزَّل مرة أخرى (يُنزَّل الإصدار الذي بعده فقط)، ونحفظ التقرير في logs/rollback-*.log.
+# هذا الجزء في أول الملف ولا يعتمد إلا على مكتبات Python الأساسية، ليعمل حتى لو تعطّل ما بعده.
+_GUARD_HOME = os.path.join(os.path.expanduser("~"), ".game_arabizer")
+_GUARD_APP = os.path.join(_GUARD_HOME, "app")
+_GUARD_FILE = os.path.join(_GUARD_APP, "startup.json")
+_GUARD_LOGS = os.path.join(_GUARD_HOME, "logs")
+_GUARD = {"active": False, "healthy": False, "errors": [], "hook0": None}
+
+
+def _guard_load():
+    try:
+        with open(_GUARD_FILE, encoding="utf-8") as f:
+            st = json.load(f)
+        if isinstance(st, dict):
+            st.setdefault("healthy", [])
+            st.setdefault("bad", {})
+            return st
+    except Exception:  # noqa
+        pass
+    return {"healthy": [], "bad": {}}
+
+
+def _guard_save(st):
+    try:
+        os.makedirs(_GUARD_APP, exist_ok=True)
+        with open(_GUARD_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False, indent=1)
+        os.replace(_GUARD_FILE + ".tmp", _GUARD_FILE)
+    except Exception:  # noqa
+        pass
+
+
+def _guard_file_version(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            m = re.search(r'^VERSION = "([0-9.]+)"', f.read(4000), re.M)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def _guard_is_bad(v):
+    """إصدار توقف عند التشغيل على هذا الجهاز ورجعنا عنه: لا نثبّته ولا نشغّله مرة أخرى."""
+    return bool(v) and v in _guard_load().get("bad", {})
+
+
+def _guard_write_report(reason, details=""):
+    """يحفظ تقرير التوقف (السبب + التفاصيل + سجل الجلسة) ويعيد مساره."""
+    try:
+        os.makedirs(_GUARD_LOGS, exist_ok=True)
+        path = os.path.join(_GUARD_LOGS, "rollback-%s-%s.log" % (VERSION, time.strftime("%Y%m%d-%H%M%S")))
+        sess = ""
+        try:
+            with open(os.path.join(_GUARD_LOGS, "session.log"), encoding="utf-8", errors="replace") as f:
+                sess = f.read()[-20000:]
+        except OSError:
+            pass
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("Game Arabizer %s | %s | Python %s\n" % (VERSION, sys.platform, sys.version.split()[0]))
+            f.write("توقف عند التشغيل: %s\n\n%s\n" % (reason, details or ""))
+            if sess:
+                f.write("\n----- session.log -----\n" + sess)
+        return path
+    except Exception:  # noqa
+        return None
+
+
+def _guard_rollback(reason, details=""):
+    """يرجع للإصدار السابق ويشغّله بدل هذا الإصدار. لا يعود إن نجح؛ يعيد False إن لم يوجد إصدار سابق صالح."""
+    import shutil
+    report = _guard_write_report(reason, details)
+    inst = os.path.join(_GUARD_APP, "arabizer.py")
+    prev = os.path.join(_GUARD_APP, "arabizer_prev.py")
+    pv = _guard_file_version(prev)
+    st = _guard_load()
+    st["bad"][VERSION] = {"time": time.strftime("%Y-%m-%d %H:%M"), "reason": reason, "report": report}
+    st.pop("pending", None)
+    if not pv or pv == VERSION or pv in st["bad"]:
+        st["bad"].pop(VERSION, None)  # لا بديل نرجع إليه: لا نحظر الإصدار الوحيد الموجود
+        _guard_save(st)
+        return False
+    try:
+        if os.path.isfile(inst) and _guard_file_version(inst) == VERSION:
+            shutil.copyfile(inst, os.path.join(_GUARD_APP, "arabizer_bad.py"))  # للتشخيص
+        shutil.copyfile(prev, inst + ".tmp")
+        os.replace(inst + ".tmp", inst)
+    except Exception:  # noqa
+        st["bad"].pop(VERSION, None)
+        _guard_save(st)
+        return False
+    _guard_save(st)
+    _GUARD["active"] = False
+    try:
+        sys.stderr.write("\nROLLBACK %s -> %s: %s\n" % (VERSION, pv, reason))
+        sys.stderr.flush()
+    except Exception:  # noqa
+        pass
+    os.environ["ARABIZER_NO_REDIRECT"] = "1"
+    os.environ["ARABIZER_ROLLED_BACK"] = json.dumps({"from": VERSION, "to": pv, "report": report or ""})
+    os.execv(sys.executable, [sys.executable, inst])
+    return False  # لا نصل هنا
+
+
+def _guard_excepthook(tp, val, tb):
+    hook0 = _GUARD["hook0"] or sys.__excepthook__
+    try:
+        hook0(tp, val, tb)
+    except Exception:  # noqa
+        pass
+    if not _GUARD["active"] or _GUARD["healthy"] or issubclass(tp, (KeyboardInterrupt, SystemExit)):
+        return
+    import traceback
+    det = "".join(traceback.format_exception(tp, val, tb))
+    _GUARD["errors"].append(det)
+    _guard_rollback("خطأ أثناء فتح البرنامج: %s: %s" % (tp.__name__, val), det)
+
+
+def _guard_session_crashed():
+    try:
+        with open(os.path.join(_GUARD_LOGS, "session.log"), encoding="utf-8", errors="replace") as f:
+            old = f.read()
+    except OSError:
+        return None
+    if "CLEAN_EXIT" in old:
+        return None
+    if "Fatal Python error" in old or "Segmentation" in old or "Traceback" in old:
+        return old[-20000:]
+    return None
+
+
+def _guard_begin():
+    """يُستدعى قبل فتح الواجهة. إصدار لم يثبت سلامته بعد: نتابعه، ونرجع عنه إن كانت محاولاته السابقة فشلت."""
+    st = _guard_load()
+    if VERSION in st["healthy"]:
+        _GUARD["active"] = False
+        return
+    pend = st.get("pending") or {}
+    tries = int(pend.get("tries") or 0) if pend.get("version") == VERSION else 0
+    if tries:
+        crash = _guard_session_crashed()
+        if crash or tries >= 2:
+            why = "انهار في التشغيل السابق" if crash else "لم يكتمل فتحه %d مرات متتالية (تجمّد أو أُغلق قسراً)" % tries
+            _guard_rollback(why, crash or "")
+            st = _guard_load()  # لم يوجد إصدار سابق: نكمل بهذا
+    st["pending"] = {"version": VERSION, "tries": tries + 1, "time": time.time()}
+    _guard_save(st)
+    _GUARD["active"] = True
+    if sys.excepthook is not _guard_excepthook:
+        _GUARD["hook0"] = sys.excepthook
+        sys.excepthook = _guard_excepthook
+
+
+def _guard_mark_healthy(ok=True):
+    """النافذة فُتحت وبقيت سليمة (أو أُغلق البرنامج طبيعياً): هذا الإصدار صالح على هذا الجهاز."""
+    if not _GUARD["active"] or _GUARD["healthy"]:
+        return
+    if not ok or _GUARD["errors"]:
+        return
+    _GUARD["healthy"] = True
+    _GUARD["active"] = False
+    st = _guard_load()
+    st["healthy"] = ([v for v in st["healthy"] if v != VERSION] + [VERSION])[-30:]
+    st.pop("pending", None)
+    st["bad"].pop(VERSION, None)
+    _guard_save(st)
+    if _GUARD["hook0"] is not None and sys.excepthook is _guard_excepthook:
+        sys.excepthook = _GUARD["hook0"]
+
+
+def _guard_cancel():
+    """إيقاف المتابعة لهذه الجلسة (مثلاً حين تُستخدم الواجهة البديلة)."""
+    _GUARD["active"] = False
+    if _GUARD["hook0"] is not None and sys.excepthook is _guard_excepthook:
+        sys.excepthook = _GUARD["hook0"]
+    st = _guard_load()
+    if (st.get("pending") or {}).get("version") == VERSION:
+        st.pop("pending", None)
+        _guard_save(st)
+
+
+def _guard_delay_ms():
+    try:
+        return max(500, int(os.environ.get("ARABIZER_HEALTHY_MS") or 8000))
+    except ValueError:
+        return 8000
+
+
+def _guard_rolled_back_info():
+    """بعد الرجوع التلقائي: معلومات الإصدار الذي توقف (لإظهار إشعار للمستخدم)، مرة واحدة."""
+    raw = os.environ.pop("ARABIZER_ROLLED_BACK", None)
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+if __name__ == "__main__" and len(sys.argv) == 1:
+    # تشغيل الواجهة: أي خطأ يوقف تحميل الملف نفسه (قبل أن تُفتح النافذة) يرجع للإصدار السابق أيضاً
+    _GUARD["active"] = VERSION not in _guard_load()["healthy"]
+    _GUARD["hook0"] = sys.excepthook
+    sys.excepthook = _guard_excepthook
+

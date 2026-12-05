@@ -1,5 +1,6 @@
 # ترتيب وحدات arabizer.py — tools/build.py يجمعها بهذا الترتيب في ملف واحد
 core/header.py
+core/startup_guard.py
 core/arabic_text.py
 engines/formats_basic.py
 engines/renpy_qsp_formats.py

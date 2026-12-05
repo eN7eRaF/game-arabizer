@@ -113,6 +113,8 @@ def github_update_fetch(manual=False):
         return ret("error", "رد غير متوقع من GitHub")
     inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
     have = _file_version(inst) or VERSION
+    if _guard_is_bad(rv):  # هذا الإصدار توقف عند التشغيل على هذا الجهاز ورجعنا عنه: ننتظر الذي بعده
+        return ret("latest", have)
     if _ver_tuple(rv) <= max(_ver_tuple(have), _ver_tuple(VERSION)):
         return ret("ready" if _ver_tuple(have) > _ver_tuple(VERSION) else "latest", have)
     try:

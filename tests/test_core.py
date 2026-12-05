@@ -1,0 +1,229 @@
+# -*- coding: utf-8 -*-
+"""فحوص أساسية بلا واجهة: البناء، التحميل، تعريب لعبتين صغيرتين، وحارس بدء التشغيل (الرجوع التلقائي).
+
+    python3 tests/test_core.py
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness as H  # noqa: E402
+
+HOME = H.fresh_home()
+APP = H.load_app()
+H.patch_offline_translation(APP)
+
+
+def _write(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _run(args, env_home, timeout=120, extra_env=None):
+    env = dict(os.environ, HOME=env_home, USERPROFILE=env_home, PYTHONDONTWRITEBYTECODE="1")
+    env.pop("ARABIZER_NO_REDIRECT", None)
+    env.pop("ARABIZER_ROLLED_BACK", None)
+    env.update(extra_env or {})
+    return subprocess.run([sys.executable] + args, capture_output=True, text=True, timeout=timeout, env=env)
+
+
+class Build(unittest.TestCase):
+    def test_build_matches_src(self):
+        r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "build.py"), "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_version_readable_by_updater(self):
+        txt = _read(H.APP)
+        m = re.search(r'^VERSION = "([0-9.]+)"', txt[:4000], re.M)
+        self.assertTrue(m, "VERSION يجب أن يكون في أول 4000 حرف")
+        self.assertEqual(m.group(1), APP.VERSION)
+        published = _read(os.path.join(H.REPO, "version.txt")).strip()
+        self.assertGreaterEqual(APP._ver_tuple(APP.VERSION), APP._ver_tuple(published),
+                                "VERSION أقدم من version.txt المنشور")
+
+    def test_launchers_point_at_arabizer_py(self):
+        for p in ("Start-Linux.sh", "Start-Windows.bat", os.path.join("Game Arabizer.app", "Contents", "MacOS", "GameArabizer")):
+            self.assertIn("arabizer.py", _read(os.path.join(H.REPO, p)), p)
+
+
+class Arabize(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="games-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _arabize(self, name):
+        root = H.copy_fixture(name, self.tmp)
+        logs = []
+        cb = APP.Callbacks(log=logs.append, status=logs.append)
+        res = APP.arabize_game(root, dict(APP.load_cfg(), provider="google"), cb)
+        self.assertTrue(res.get("ok"), "%s\n%s" % (res, "\n".join(map(str, logs))[-3000:]))
+        return root, res
+
+    def test_renpy(self):
+        root, res = self._arabize("renpy_mini")
+        self.assertGreaterEqual(res["total"], 5)
+        self.assertEqual(res["done"], res["total"])
+        g = os.path.join(root, "game")
+        self.assertTrue(os.path.isfile(os.path.join(g, "zz_arabizer.rpy")))
+        # ملفات اللعبة الأصلية لم تُعدّل
+        self.assertEqual(_read(os.path.join(g, "script.rpy")),
+                         _read(os.path.join(H.FIXTURES, "renpy_mini", "game", "script.rpy")))
+        mem = res["proj"].memory
+        self.assertTrue(all(H.has_arabic(v) for v in mem.values()), mem)
+        # الوسوم والمتغيرات محفوظة
+        k = [s for s in mem if "{b}" in s][0]
+        self.assertIn("{b}", mem[k])
+        self.assertIn("[name]", mem[k])
+        lib = [x for x in APP.lib_load() if os.path.abspath(x["path"]) == os.path.abspath(root)]
+        self.assertTrue(lib, "اللعبة لم تُضف للمكتبة")
+
+    def test_rpgmaker_mv(self):
+        root, res = self._arabize("rpgmv_mini")
+        self.assertGreater(res["total"], 5)
+        m = json.loads(_read(os.path.join(root, "www", "data", "Map001.json")))
+        lines = [c["parameters"][0] for c in m["events"][1]["pages"][0]["list"] if c["code"] == 401]
+        self.assertTrue(all(H.has_arabic(s) for s in lines), lines)
+        self.assertTrue(any("\\N[1]" in s for s in lines), lines)  # رمز المحرك محفوظ
+        sysj = json.loads(_read(os.path.join(root, "www", "data", "System.json")))
+        self.assertTrue(H.has_arabic(sysj["gameTitle"]))
+        # النسخة الأصلية محفوظة للاسترجاع
+        self.assertTrue(os.path.isdir(os.path.join(root, APP.BACKUP_DIR)))
+
+
+def _make_version(text, version, broken=None):
+    t = re.sub(r'^VERSION = "[0-9.]+"', 'VERSION = "%s"' % version, text, count=1, flags=re.M)
+    if broken == "import":
+        # خطأ أثناء تحميل الملف نفسه (بعد حارس بدء التشغيل)
+        t = t.replace("\n# 1) تشكيل الحروف العربية", "\nraise RuntimeError('broken at import')\n# 1) تشكيل الحروف العربية", 1)
+    return t
+
+
+FAKE_PREV = '''# -*- coding: utf-8 -*-
+VERSION = "%s"
+import os, sys
+print("PREV_RAN", VERSION, os.environ.get("ARABIZER_ROLLED_BACK", ""), flush=True)
+'''
+
+
+class StartupGuard(unittest.TestCase):
+    """الرجوع التلقائي للإصدار السابق إن توقف إصدار جديد عند التشغيل."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="guard-")
+        self.appdir = os.path.join(self.home, ".game_arabizer", "app")
+        os.makedirs(self.appdir)
+        self.src = _read(H.APP)
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def _set_state(self, st):
+        _write(os.path.join(self.appdir, "startup.json"), json.dumps(st))
+
+    def _state(self):
+        return json.loads(_read(os.path.join(self.appdir, "startup.json")))
+
+    def _install(self, new_text, prev_version="1.0.0"):
+        inst = os.path.join(self.appdir, "arabizer.py")
+        _write(inst, new_text)
+        _write(os.path.join(self.appdir, "arabizer_prev.py"), FAKE_PREV % prev_version)
+        return inst
+
+    def _assert_rolled_back(self, r, bad="99.0.0", prev="1.0.0"):
+        out = r.stdout + r.stderr
+        self.assertIn("PREV_RAN %s" % prev, r.stdout, out[-3000:])
+        info = json.loads(r.stdout.split("PREV_RAN %s " % prev, 1)[1].strip().splitlines()[0])
+        self.assertEqual(info["from"], bad)
+        self.assertEqual(info["to"], prev)
+        self.assertTrue(os.path.isfile(info["report"]), info)
+        st = self._state()
+        self.assertIn(bad, st["bad"])
+        self.assertEqual(APP._guard_file_version(os.path.join(self.appdir, "arabizer.py")), prev)
+        self.assertTrue(os.path.isfile(os.path.join(self.appdir, "arabizer_bad.py")))
+
+    def test_crash_while_loading_rolls_back(self):
+        inst = self._install(_make_version(self.src, "99.0.0", broken="import"))
+        r = _run([inst], self.home)
+        self._assert_rolled_back(r)
+        self.assertIn("broken at import", _read(self._state()["bad"]["99.0.0"]["report"]))
+
+    def _begin_in_subprocess(self, inst):
+        code = ("import importlib.util,sys;s=importlib.util.spec_from_file_location('m',%r);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m._guard_begin();print('CONTINUED')" % inst)
+        return _run(["-c", code], self.home)
+
+    def test_crash_in_previous_session_rolls_back(self):
+        inst = self._install(_make_version(self.src, "99.0.0"))
+        self._set_state({"healthy": [], "bad": {}, "pending": {"version": "99.0.0", "tries": 1}})
+        os.makedirs(os.path.join(self.home, ".game_arabizer", "logs"))
+        _write(os.path.join(self.home, ".game_arabizer", "logs", "session.log"),
+            "Game Arabizer 99.0.0\nFatal Python error: Segmentation fault\n")
+        self._assert_rolled_back(self._begin_in_subprocess(inst))
+
+    def test_two_unfinished_starts_roll_back(self):
+        inst = self._install(_make_version(self.src, "99.0.0"))
+        self._set_state({"healthy": [], "bad": {}, "pending": {"version": "99.0.0", "tries": 2}})
+        self._assert_rolled_back(self._begin_in_subprocess(inst))
+
+    def test_first_start_is_not_rolled_back(self):
+        inst = self._install(_make_version(self.src, "99.0.0"))
+        r = self._begin_in_subprocess(inst)
+        self.assertIn("CONTINUED", r.stdout, r.stdout + r.stderr)
+        pend = self._state()["pending"]
+        self.assertEqual((pend["version"], pend["tries"]), ("99.0.0", 1))
+
+    def test_healthy_version_never_rolled_back(self):
+        inst = self._install(_make_version(self.src, "99.0.0", broken="import"))
+        self._set_state({"healthy": ["99.0.0"], "bad": {}})
+        r = _run([inst], self.home)
+        self.assertNotIn("PREV_RAN", r.stdout)
+        self.assertIn("broken at import", r.stderr)
+        self.assertEqual(APP._guard_file_version(inst), "99.0.0")
+
+    def test_no_previous_version_keeps_running(self):
+        inst = os.path.join(self.appdir, "arabizer.py")
+        _write(inst, _make_version(self.src, "99.0.0"))
+        self._set_state({"healthy": [], "bad": {}, "pending": {"version": "99.0.0", "tries": 3}})
+        r = self._begin_in_subprocess(inst)
+        self.assertIn("CONTINUED", r.stdout, r.stdout + r.stderr)
+        self.assertNotIn("99.0.0", self._state()["bad"])
+
+    def test_bad_bundle_copy_runs_good_installed_copy(self):
+        """فتح المستخدم مجلداً فيه الإصدار المعطوب نفسه: يُشغَّل المثبت السليم بدله ولا يُستبدل."""
+        _write(os.path.join(self.appdir, "arabizer.py"), FAKE_PREV % "1.0.0")
+        self._set_state({"healthy": [], "bad": {"99.0.0": {}}})
+        bundle = os.path.join(self.home, "bundle", "arabizer.py")
+        os.makedirs(os.path.dirname(bundle))
+        _write(bundle, _make_version(self.src, "99.0.0"))
+        code = ("import importlib.util,sys;s=importlib.util.spec_from_file_location('m',%r);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m._use_newest_copy();print('NOT_REDIRECTED')" % bundle)
+        r = _run(["-c", code], self.home)
+        self.assertIn("PREV_RAN 1.0.0", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(APP._guard_file_version(os.path.join(self.appdir, "arabizer.py")), "1.0.0")
+
+    def test_updater_skips_bad_version(self):
+        code = ("import importlib.util,sys;s=importlib.util.spec_from_file_location('m',%r);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
+                "m._http_raw=lambda *a,**k: b'99.0.0';m.cfg_get_safe=lambda k,d=None:d;"
+                "print('RESULT', m.github_update_fetch(manual=True))" % H.APP)
+        self._set_state({"healthy": [], "bad": {"99.0.0": {}}})
+        r = _run(["-c", code], self.home)
+        self.assertIn("RESULT ('latest'", r.stdout, r.stdout + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

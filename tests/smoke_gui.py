@@ -1,0 +1,250 @@
+# -*- coding: utf-8 -*-
+"""فحص الواجهة بدون شاشة (QT_QPA_PLATFORM=offscreen). يحتاج PySide6.
+
+    python3 tests/smoke_gui.py startup   يشغّل arabizer.py كما يشغّله المستخدم ويتأكد أنه يفتح ويبقى سليماً
+    python3 tests/smoke_gui.py drive     يفتح الواجهة ويحمّل مكتبة تجريبية ويعرّب لعبتين صغيرتين
+                                         (Ren'Py و RPG Maker MV) ويفتح الشاشة الكبيرة ويتنقل فيها بيد التحكم
+
+أي خطأ غير معالج في الواجهة، أو نافذة خطأ، أو تجاوز المهلة = فشل (رمز خروج غير صفري).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness as H  # noqa: E402
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def fail(msg):
+    print(msg, flush=True)
+    print("::error::" + msg.replace("%", "%25").replace("\n", "%0A")[:3500], flush=True)
+    sys.stdout.flush()
+    os._exit(1)
+
+
+# ---------------------------------------------------------------------------------------------
+def startup():
+    """يشغّل البرنامج كعملية مستقلة (نفس مسار المستخدم: gui ← نسخ نفسه للمثبت ← حارس التشغيل ← Qt)."""
+    home = H.fresh_home("arabizer-startup-")
+    env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen",
+               ARABIZER_EXIT_AFTER_HEALTHY="1", ARABIZER_HEALTHY_MS="5000", PYTHONDONTWRITEBYTECODE="1")
+    for k in ("ARABIZER_NO_REDIRECT", "ARABIZER_ROLLED_BACK"):
+        env.pop(k, None)
+    t0 = time.time()
+    try:
+        r = subprocess.run([sys.executable, H.APP], capture_output=True, text=True, timeout=180, env=env)
+    except subprocess.TimeoutExpired:
+        fail("البرنامج لم يفتح أو لم يُغلق خلال 180 ثانية (تجمّد عند التشغيل)")
+    logd = os.path.join(home, ".game_arabizer", "logs")
+    sess = ""
+    try:
+        sess = open(os.path.join(logd, "session.log"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        pass
+    print(r.stdout[-3000:])
+    print("----- session.log -----\n" + sess[-6000:])
+    if r.returncode != 0:
+        fail("رمز الخروج %s\n%s\n%s" % (r.returncode, r.stderr[-3000:], sess[-3000:]))
+    m = re.search(r"ARABIZER_HEALTHY (\S+) (\w+)", r.stdout)
+    if not m or m.group(2) != "ok":
+        fail("لم تصل الواجهة لحالة «سليم» (النافذة لم تظهر أو حدث خطأ أثناء الفتح)\n" + sess[-3000:])
+    if "Traceback" in sess or "Fatal Python error" in sess:
+        fail("خطأ غير معالج أثناء التشغيل:\n" + sess[-4000:])
+    if "CLEAN_EXIT" not in sess:
+        fail("البرنامج لم يُغلق بشكل طبيعي")
+    st = json.load(open(os.path.join(home, ".game_arabizer", "app", "startup.json"), encoding="utf-8"))
+    if m.group(1) not in st.get("healthy", []):
+        fail("حارس بدء التشغيل لم يسجّل الإصدار سليماً: %s" % st)
+    if not os.path.isfile(os.path.join(home, ".game_arabizer", "app", "arabizer.py")):
+        fail("البرنامج لم يثبّت نسخته (مطلوبة للتحديث التلقائي)")
+    print("✔ البرنامج يفتح ويبقى سليماً ويُغلق طبيعياً (%.1f ث)" % (time.time() - t0))
+
+
+# ---------------------------------------------------------------------------------------------
+def drive():
+    home = H.fresh_home("arabizer-drive-")
+    games = os.path.join(home, "Games")
+    os.makedirs(games)
+    renpy = H.copy_fixture("renpy_mini", games)
+    rpgm = H.copy_fixture("rpgmv_mini", games)
+    lib = [
+        {"path": renpy, "name": "Ren'Py Mini", "engine": "renpy", "label": "Ren'Py", "total": 0, "done": 0,
+         "added": time.time() - 100},
+        {"path": rpgm, "name": "Tiny Test Quest", "engine": "rpgmaker", "label": "RPG Maker MV/MZ", "total": 0,
+         "done": 0, "added": time.time() - 90},
+        {"path": os.path.join(games, "Moved Away Game"), "name": "Moved Away Game", "engine": "unity",
+         "label": "Unity", "total": 120, "done": 60, "added": time.time() - 80},
+        {"path": os.path.join(games, "Half Done"), "name": "Half Done", "engine": "rpgmaker",
+         "label": "RPG Maker MV/MZ", "total": 50, "done": 25, "added": time.time() - 70, "playtime": 3600},
+    ]
+    os.makedirs(os.path.join(games, "Half Done"))
+    os.makedirs(os.path.join(home, ".game_arabizer"), exist_ok=True)
+    with open(os.path.join(home, ".game_arabizer", "library.json"), "w", encoding="utf-8") as f:
+        json.dump(lib, f, ensure_ascii=False)
+
+    app_mod = H.load_app()
+    H.patch_offline_translation(app_mod)
+    from PySide6 import QtCore, QtWidgets
+
+    errors, boxes = [], []
+
+    def hook(tp, val, tb):
+        txt = "".join(traceback.format_exception(tp, val, tb))
+        sys.__stderr__.write(txt)
+        errors.append(txt)
+    sys.excepthook = hook
+
+    # النوافذ المنبثقة لا تنتظر ضغطة: نسجّلها ونكمل (نافذة «خطأ» = فشل)
+    MB = QtWidgets.QMessageBox
+
+    def _rec(kind):
+        def f(*a, **k):
+            txt = " | ".join(str(x) for x in a[1:3] if isinstance(x, str))
+            boxes.append((kind, txt))
+            print("[%s] %s" % (kind, txt), flush=True)
+            return MB.StandardButton.Yes if kind == "question" else MB.StandardButton.Ok
+        return staticmethod(f)
+    for kind in ("information", "warning", "critical", "question"):
+        setattr(MB, kind, _rec(kind))
+    MB.exec = lambda self: (boxes.append(("box", self.text())), print("[box] " + self.text(), flush=True), 0)[2]
+    QtWidgets.QDialog.exec = lambda self: (boxes.append(("dialog", self.windowTitle())), 0)[1]
+
+    results = {}
+    state = {"step": "init", "t": time.time()}
+
+    def steps():
+        w = None
+        t_end = time.time() + 30
+        while w is None or not w.isVisible():
+            w = getattr(app_mod.qt_gui, "main", None)
+            if time.time() > t_end:
+                raise AssertionError("النافذة الرئيسية لم تظهر")
+            yield 100
+        app = QtWidgets.QApplication.instance()
+        w.bridge.finished.connect(lambda r: results.__setitem__(os.path.abspath(r["info"]["root"]), r))
+        w.bridge.failed.connect(lambda m: results.__setitem__("failed", m))
+
+        state["step"] = "library"
+        w.go(0)
+        w.refresh_library()
+        yield 800
+        shown = [p for p in w.tiles if p]
+        assert len(shown) >= 4, "المكتبة التجريبية لم تظهر كاملة: %s" % shown
+        for size in ((1280, 800), (960, 640), (1600, 1000), (1240, 820)):  # تغيير الحجم (سبب توقف 5.60.1)
+            w.resize(*size)
+            yield 150
+
+        for label, root, check in (("Ren'Py", renpy, "zz_arabizer.rpy"), ("RPG Maker", rpgm, None)):
+            state["step"] = "arabize " + label
+            w.start_job(root)
+            t_end = time.time() + 240
+            while os.path.abspath(root) not in results and "failed" not in results:
+                if time.time() > t_end:
+                    raise AssertionError("تعريب %s لم ينتهِ خلال 4 دقائق" % label)
+                yield 200
+            assert "failed" not in results, "فشل تعريب %s: %s" % (label, results.get("failed"))
+            r = results[os.path.abspath(root)]
+            assert r.get("ok"), "تعريب %s لم ينجح: %s — %s" % (label, r.get("title"), r.get("message"))
+            assert r.get("total", 0) > 3 and r.get("done") == r.get("total"), \
+                "تعريب %s ناقص: %s/%s" % (label, r.get("done"), r.get("total"))
+            mem = r["proj"].memory
+            assert mem and all(H.has_arabic(v) for v in mem.values()), "ترجمات %s ليست عربية" % label
+            if check:
+                assert os.path.isfile(os.path.join(root, "game", check)), "ملف التعريب لم يُضف لـ %s" % label
+            t_end = time.time() + 20
+            while w.busy:
+                assert time.time() < t_end, "الواجهة بقيت مشغولة بعد انتهاء التعريب"
+                yield 100
+            yield 1600  # إشعار النجاح + إعادة بناء المكتبة
+            e = app_mod.lib_get(root) or {}
+            assert e.get("done") == r["total"], "المكتبة لم تُحدَّث بعد تعريب %s: %s" % (label, e)
+            print("✔ عُرّبت %s: %d نص" % (label, r["total"]), flush=True)
+
+        state["step"] = "game page"
+        w.open_game(renpy)
+        yield 800
+        assert w.pages.currentIndex() == 4, "صفحة اللعبة لم تُفتح"
+
+        state["step"] = "pages"
+        for i in (1, 2, 5, 3, 0):
+            w.go(i)
+            yield 300
+
+        state["step"] = "big screen"
+        w.set_big(True)
+        yield 800
+        assert w.big_bar.isVisible(), "شريط الشاشة الكبيرة لم يظهر"
+        assert app.font().pointSize() == 14, "خط الشاشة الكبيرة لم يُطبّق"
+        for size in ((1280, 800), (1920, 1080), (1280, 800)):
+            w.resize(*size)
+            yield 200
+        pad = getattr(w, "pad", None)
+        assert pad is not None, "يد التحكم (PadNav) لم تُجهّز"
+        for dx, dy in ((1, 0), (1, 0), (0, 1), (-1, 0), (0, -1)):  # تنقل بيد التحكم بين البطاقات
+            pad.direction(dx, dy)
+            yield 150
+        w.open_game(rpgm)  # صفحة لعبة داخل الشاشة الكبيرة (سبب توقف 5.60.0)
+        yield 800
+        pad.direction(0, 1)
+        yield 150
+        pad.back()
+        yield 500
+        w.go(0)
+        yield 500
+        w.set_big(False)
+        yield 600
+        assert not w.big_bar.isVisible(), "الخروج من الشاشة الكبيرة لم يعمل"
+        print("✔ الشاشة الكبيرة تفتح وتُغلق، والتنقل بيد التحكم يعمل", flush=True)
+        state["step"] = "done"
+
+    gen = steps()
+    out = {"rc": None}
+
+    def tick():
+        try:
+            ms = next(gen)
+        except StopIteration:
+            out["rc"] = 0
+            QtWidgets.QApplication.instance().quit()
+            return
+        except Exception:  # noqa
+            out["rc"] = 1
+            errors.append("الخطوة «%s»:\n%s" % (state["step"], traceback.format_exc()))
+            QtWidgets.QApplication.instance().quit()
+            return
+        if errors:
+            out["rc"] = 1
+            QtWidgets.QApplication.instance().quit()
+            return
+        QtCore.QTimer.singleShot(ms, tick)
+
+    # نبدأ خطوات الفحص حين يدخل البرنامج حلقة الأحداث
+    orig_exec = QtWidgets.QApplication.exec
+
+    def exec_with_driver(*a, **k):
+        QtCore.QTimer.singleShot(500, tick)
+        QtCore.QTimer.singleShot(12 * 60 * 1000, lambda: (errors.append("انتهت المهلة الكلية عند: " + state["step"]),
+                                                         QtWidgets.QApplication.instance().quit()))
+        return orig_exec()
+    QtWidgets.QApplication.exec = exec_with_driver
+
+    app_mod.qt_gui()
+    crit = [b for b in boxes if b[0] == "critical"]
+    if errors or crit or out["rc"] != 0:
+        fail("فشل فحص الواجهة عند «%s»:\n%s\n%s" % (state["step"], "\n".join(errors)[-6000:], crit))
+    print("✔ فحص الواجهة كاملاً نجح (%.0f ث)" % (time.time() - state["t"]))
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if mode in ("startup", "all"):
+        startup()
+    if mode in ("drive", "all"):
+        drive()
+    os._exit(0)  # خيوط الخلفية (أغلفة، شبكة) لا تؤخر انتهاء الفحص

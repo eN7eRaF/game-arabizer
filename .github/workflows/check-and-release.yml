@@ -1,0 +1,128 @@
+# فحص تلقائي مع كل رفع، والإصدار للمستخدمين فقط بعد نجاحه.
+#
+# المستخدمون يتحدّثون حين يتغير version.txt على main. هذا الملف هو الوحيد الذي يغيّره:
+# بعد أن تنجح كل الفحوص على main، وإذا كان VERSION في arabizer.py أحدث من version.txt،
+# ينسخ arabizer.py إلى تطبيق الماك، ويعيد بناء GameArabizer.zip، ثم يكتب version.txt.
+# إن فشل أي فحص لا يتغير version.txt فلا يصل الإصدار لأحد.
+name: فحص وإصدار
+
+on:
+  push:
+    paths-ignore:
+      - "unity-plugin/**"
+      - "steam-art/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  core:
+    name: فحص أساسي (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # نفس إصدار Python الذي ينزّله البرنامج للمستخدمين
+      - name: arabizer.py مطابق لوحدات src/
+        run: python tools/build.py --check
+      - name: البناء + التعريب + الرجوع التلقائي
+        run: python tests/test_core.py
+
+  gui:
+    name: الواجهة بدون شاشة (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: مكتبات Qt على لينكس
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0 >/dev/null
+      - name: تثبيت PySide6 (نفس ما يثبّته البرنامج للمستخدمين)
+        run: python -m pip install -q PySide6-Essentials
+      - name: البرنامج يفتح ويبقى سليماً ويُغلق طبيعياً
+        run: python tests/smoke_gui.py startup
+      - name: مكتبة تجريبية + تعريب Ren'Py و RPG Maker + الشاشة الكبيرة
+        run: python tests/smoke_gui.py drive
+
+  release:
+    name: نشر الإصدار للمستخدمين
+    needs: [core, gui]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: نشر (version.txt + تطبيق الماك + الملف المضغوط)
+        run: |
+          set -e
+          VER=$(python -c "import re;print(re.search(r'^VERSION = \"([0-9.]+)\"', open('arabizer.py',encoding='utf-8').read(4000), re.M).group(1))")
+          PUB=$(tr -d ' \r\n' < version.txt)
+          echo "VERSION=$VER  version.txt=$PUB"
+          NEWER=$(python -c "import sys;t=lambda v: tuple(int(x) for x in v.split('.'));print(int(t('$VER')>t('$PUB')))")
+          if [ "$NEWER" != "1" ]; then
+            echo "لا إصدار جديد للنشر (VERSION ليس أحدث من version.txt)"
+            exit 0
+          fi
+          git fetch -q origin main
+          # إن تغيّر البرنامج على main بعد هذا الفحص، فالفحص الأحدث هو من ينشر
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- arabizer.py src tools; then
+            echo "::warning::main تغيّر بعد هذا الفحص؛ سينشر الفحص الأحدث"
+            exit 0
+          fi
+          git checkout -q -B main origin/main
+          cp arabizer.py "Game Arabizer.app/Contents/Resources/arabizer.py"
+          python tools/make_zip.py
+          printf '%s\n' "$VER" > version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.txt GameArabizer.zip "Game Arabizer.app/Contents/Resources/arabizer.py"
+          git commit -q -m "نشر الإصدار $VER بعد نجاح الفحص التلقائي (${GITHUB_SHA::7})"
+          for i in 1 2 3; do
+            if git push -q origin HEAD:main; then
+              echo "✔ نُشر الإصدار $VER — يصل للمستخدمين الآن"
+              echo "### ✔ نُشر الإصدار $VER" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+            git fetch -q origin main
+            if ! git diff --quiet "$GITHUB_SHA" origin/main -- arabizer.py src tools; then
+              echo "::warning::main تغيّر أثناء النشر؛ سينشر الفحص الأحدث"
+              exit 0
+            fi
+            git rebase -q origin/main
+          done
+          exit 1

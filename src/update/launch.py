@@ -22,14 +22,16 @@ def _use_newest_copy():
     if os.path.abspath(inst) == me:
         return
     iv = _file_version(inst)
+    # إصدار «معطوب» (توقف عند التشغيل ورجعنا عنه) لا يُشغَّل ولا يُثبَّت، حتى لو فتحه المستخدم من مجلد قديم
+    bad_me, bad_inst = _guard_is_bad(VERSION), _guard_is_bad(iv)
     try:
-        if iv and _ver_tuple(iv) > _ver_tuple(VERSION):
+        if iv and not bad_inst and (_ver_tuple(iv) > _ver_tuple(VERSION) or bad_me):
             os.environ["ARABIZER_NO_REDIRECT"] = "1"
             os.execv(sys.executable, [sys.executable, inst] + sys.argv[1:])
-        if not iv or _ver_tuple(VERSION) > _ver_tuple(iv):
+        if not bad_me and (not iv or bad_inst or _ver_tuple(VERSION) > _ver_tuple(iv)):
             import shutil
             os.makedirs(os.path.dirname(inst), exist_ok=True)
-            if iv:  # نحتفظ بالإصدار السابق للرجوع إليه إن تعطل الجديد
+            if iv and not bad_inst:  # نحتفظ بالإصدار السابق للرجوع إليه إن تعطل الجديد
                 shutil.copyfile(inst, os.path.join(os.path.dirname(inst), "arabizer_prev.py"))
             shutil.copyfile(me, inst + ".tmp")
             os.replace(inst + ".tmp", inst)
@@ -39,13 +41,20 @@ def _use_newest_copy():
 
 def gui():
     _use_newest_copy()
+    if os.environ.get("ARABIZER_UI") != "tk":
+        _guard_begin()  # قبل _setup_crash_log: يقرأ سجل الجلسة السابقة ليعرف إن انهار هذا الإصدار فيها
     _setup_crash_log()
     if os.environ.get("ARABIZER_UI") != "tk" and _ensure_pyside6():
         try:
-            return qt_gui()
+            rc = qt_gui()
+            _guard_mark_healthy()  # أُغلق طبيعياً قبل مهلة الفحص: الإصدار سليم
+            return rc
         except Exception as e:  # noqa
             import traceback
             traceback.print_exc()
+            if _GUARD["active"] and not _GUARD["healthy"]:
+                # إصدار جديد توقف عند التشغيل: نرجع للسابق تلقائياً (لا يعود إن نجح)
+                _guard_rollback("خطأ أثناء فتح البرنامج: %s" % e, traceback.format_exc())
             from PySide6 import QtWidgets
             if QtWidgets.QApplication.instance() is not None:
                 # لا نشغّل Tk بعد Qt: الجمع بينهما يسبب انهياراً على الماك
@@ -66,6 +75,7 @@ def gui():
                     _mark_clean_exit()
                     os.execv(sys.executable, [sys.executable, prev])
                 return 1
+    _guard_cancel()  # الواجهة البديلة (Tk) لا تُتابَع
     return tk_gui()
 
 
