@@ -80,6 +80,9 @@ jobs:
         run: python tests/smoke_gui.py rollback
       - name: مكتبة تجريبية + تعريب Ren'Py و RPG Maker + الشاشة الكبيرة
         run: python tests/smoke_gui.py drive
+      - name: ترجمة الشاشة على ويندوز — قارئ النصوص المدمج يقرأ صورة حقيقية
+        if: runner.os == 'Windows'
+        run: python tests/test_screen_win.py
 
   release:
     name: نشر الإصدار للمستخدمين

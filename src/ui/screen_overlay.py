@@ -354,7 +354,7 @@ class ScreenSession(QtCore.QObject):
                 self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))  # لم يتغير شيء
                 return
             src = img
-            if self.backend == "tesseract" and img.height() < 900:  # Tesseract يقرأ الخط الصغير أفضل مكبّراً
+            if self.backend in ("tesseract", "winocr") and img.height() < 900:  # Tesseract يقرأ الخط الصغير أفضل مكبّراً
                 src = img.scaled(img.width() * 2, img.height() * 2, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
                 saved = False
@@ -461,6 +461,9 @@ class ScreenSession(QtCore.QObject):
         msg = str(e)
         if "NEED_TESSERACT" in msg:
             self.end("NEED_TESSERACT")
+            return
+        if "NO_WIN_LANG" in msg:
+            self.end("NO_WIN_LANG")
             return
         self.errors += 1
         self.last_err = msg

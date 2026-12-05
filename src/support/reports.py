@@ -5,7 +5,7 @@ def _scrub_cfg(c):
     if isinstance(c, dict):
         out = {}
         for k, v in c.items():
-            if re.search(r"key|token|secret|password", str(k), re.I):
+            if re.search(r"key|token|secret|password", str(k), re.I) and k not in ("screen_hotkey", "keys"):
                 out[k] = "***" if v else v
             else:
                 out[k] = _scrub_cfg(v)

@@ -361,6 +361,186 @@ def ocr_vision(png, src_lang="auto", fast=False):
     return out
 
 
+# ---------------- Windows OCR (المدمج في ويندوز 10 و11) عبر PowerShell دائمة — بلا تنزيل ----------------
+WIN_OCR_PS = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime]
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+$null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($op, [Type]$t) {
+    $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op))
+    $null = $task.Wait(-1)
+    $task.Result
+}
+$avail = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag })
+$engines = @{}
+function Get-Engine([string]$lang) {
+    if ($engines.ContainsKey($lang)) { return $engines[$lang] }
+    $e = $null
+    $base = ($lang -split '-')[0]
+    foreach ($tag in @($lang) + @($avail | Where-Object { $_ -like "$base*" })) {
+        if (-not $tag) { continue }
+        $l = New-Object Windows.Globalization.Language $tag
+        if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($l)) {
+            $e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($l)
+            if ($e) { break }
+        }
+    }
+    $engines[$lang] = $e
+    return $e
+}
+[Console]::Out.WriteLine((ConvertTo-Json -Compress @{ready = $true; langs = $avail}))
+[Console]::Out.Flush()
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) { break }
+    if (-not $line) { continue }
+    try {
+        $q = $line | ConvertFrom-Json
+        $eng = Get-Engine $q.lang
+        if (-not $eng) {
+            $json = ConvertTo-Json -Compress @{error = 'NO_LANG'; have = $avail}
+        } else {
+            $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($q.path)) ([Windows.Storage.StorageFile])
+            $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+            $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+            $bmp = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+            $res = Await ($eng.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+            $out = New-Object System.Collections.ArrayList
+            foreach ($ln in $res.Lines) {
+                $x1 = 1e9; $y1 = 1e9; $x2 = 0; $y2 = 0
+                foreach ($w in $ln.Words) {
+                    $r = $w.BoundingRect
+                    if ($r.X -lt $x1) { $x1 = $r.X }
+                    if ($r.Y -lt $y1) { $y1 = $r.Y }
+                    if ($r.X + $r.Width -gt $x2) { $x2 = $r.X + $r.Width }
+                    if ($r.Y + $r.Height -gt $y2) { $y2 = $r.Y + $r.Height }
+                }
+                $null = $out.Add(@{t = $ln.Text; x = [int]$x1; y = [int]$y1; w = [int]($x2 - $x1); h = [int]($y2 - $y1)})
+            }
+            $bmp.Dispose(); $stream.Dispose()
+            $json = ConvertTo-Json -Compress -Depth 4 @{lines = @($out.ToArray()); lang = $eng.RecognizerLanguage.LanguageTag}
+        }
+    } catch {
+        $json = ConvertTo-Json -Compress @{error = $_.Exception.Message}
+    }
+    [Console]::Out.WriteLine($json)
+    [Console]::Out.Flush()
+}
+"""
+
+_WIN_LANG = {"auto": "en-US", "en": "en-US", "ja": "ja", "zh": "zh-Hans", "zh-CN": "zh-Hans", "zh-TW": "zh-Hant",
+             "ko": "ko", "ru": "ru", "fr": "fr", "de": "de", "es": "es", "it": "it", "pt": "pt", "pl": "pl",
+             "tr": "tr", "nl": "nl"}
+
+
+class _WinOcr(object):
+    """عملية PowerShell واحدة تبقى تعمل: محرك Windows OCR يُحمَّل مرة واحدة لا مع كل لقطة."""
+    _inst = None
+    _lock = threading.Lock()
+
+    @classmethod
+    def call(cls, req, timeout=30):
+        with cls._lock:
+            if cls._inst is None or cls._inst.p.poll() is not None or cls._inst.n >= 500:
+                if cls._inst is not None:
+                    cls._inst.close()
+                cls._inst = cls()
+            h = cls._inst
+            try:
+                return h._call(req, timeout)
+            except Exception:
+                h.close()
+                cls._inst = None
+                raise
+
+    def __init__(self):
+        import subprocess
+        import queue
+        os.makedirs(SCREEN_DIR, exist_ok=True)
+        fp = os.path.join(SCREEN_DIR, "win_ocr.ps1")
+        with open(fp, "w", encoding="utf-8-sig") as f:
+            f.write(WIN_OCR_PS)
+        self.errf = os.path.join(SCREEN_DIR, "win_ocr.err")
+        with open(self.errf, "wb") as ef:
+            self.p = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                       "-File", fp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef,
+                                      creationflags=_NOWIN)
+        self.q = queue.Queue()
+        self.n = 0
+        threading.Thread(target=self._read, daemon=True).start()
+        try:
+            first = self.q.get(timeout=40)
+        except queue.Empty:
+            first = None
+        if not first or not first.get("ready"):
+            self.close()
+            raise RuntimeError("قارئ النصوص المدمج في ويندوز لم يبدأ: " + self._err())
+        self.langs = first.get("langs") or []
+
+    def _err(self):
+        try:
+            with open(self.errf, encoding="utf-8", errors="replace") as f:
+                return f.read().strip()[-300:]
+        except OSError:
+            return ""
+
+    def _read(self):
+        for ln in iter(self.p.stdout.readline, b""):
+            try:
+                self.q.put(json.loads(ln.decode("utf-8-sig", "replace")))
+            except ValueError:
+                pass
+        self.q.put(None)
+
+    def _call(self, req, timeout):
+        import queue
+        self.n += 1
+        self.p.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+        self.p.stdin.flush()
+        try:
+            r = self.q.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError("قارئ النصوص في ويندوز لم يستجب")
+        if r is None:
+            err = self._err()
+            screen_log("Windows OCR توقف: " + err)
+            raise RuntimeError("قارئ النصوص في ويندوز توقف: " + err)
+        return r
+
+    def close(self):
+        try:
+            self.p.kill()
+        except Exception:  # noqa
+            pass
+
+
+def ocr_windows(png, src_lang="auto"):
+    src = (src_lang or "auto").strip()
+    lang = _WIN_LANG.get(src) or _WIN_LANG.get(src.split("-")[0]) or src
+    r = _WinOcr.call({"cmd": "ocr", "path": os.path.abspath(png), "lang": lang})
+    if r.get("error") == "NO_LANG":
+        raise RuntimeError("NO_WIN_LANG:%s:%s" % (lang, ",".join(r.get("have") or [])))
+    if r.get("error"):
+        raise RuntimeError("Windows OCR: %s" % r["error"])
+    out = []
+    cjk = lang.split("-")[0] in ("ja", "zh", "ko")
+    for o in r.get("lines") or []:
+        t = o.get("t") or ""
+        if cjk:  # ويندوز يضع مسافة بين كل حرفين في الصينية واليابانية
+            t = re.sub(r"(?<=[　-鿿가-힯＀-￯]) (?=[　-鿿가-힯＀-￯])",
+                       "", t)
+        out.append({"text": t, "x": int(o["x"]), "y": int(o["y"]), "w": int(o["w"]), "h": int(o["h"])})
+    return out
+
+
 def screen_backend():
     """(محرك القراءة، سبب عدم التوفر). vision على الماك، tesseract على لينكس/ستيم دك (وويندوز إن ثُبّت)."""
     if sys.platform == "darwin":
@@ -371,6 +551,8 @@ def screen_backend():
         if ver >= (10, 15):
             return "vision", ""
         return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
+    if os.name == "nt" and not cfg_get_safe("screen_tesseract"):
+        return "winocr", ""  # ويندوز 10/11: قارئ مدمج سريع بلا تنزيل
     if tesseract_binary():
         return "tesseract", ""
     if sys.platform.startswith("linux"):
@@ -387,6 +569,14 @@ def ocr_image(png, backend, src_lang="auto"):
     """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
     if backend == "vision":
         lines = ocr_vision(png, src_lang)
+    elif backend == "winocr":
+        try:
+            lines = ocr_windows(png, src_lang)
+        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: Tesseract إن وُجد
+            if not tesseract_binary():
+                raise
+            screen_log("Windows OCR ← Tesseract: %s" % e)
+            lines = ocr_tesseract(png, tess_lang(src_lang))
     elif backend == "tesseract":
         lines = ocr_tesseract(png, tess_lang(src_lang))
     else:
