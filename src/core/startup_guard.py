@@ -11,7 +11,7 @@ _GUARD_HOME = os.path.join(os.path.expanduser("~"), ".game_arabizer")
 _GUARD_APP = os.path.join(_GUARD_HOME, "app")
 _GUARD_FILE = os.path.join(_GUARD_APP, "startup.json")
 _GUARD_LOGS = os.path.join(_GUARD_HOME, "logs")
-_GUARD = {"active": False, "healthy": False, "errors": [], "hook0": None}
+_GUARD = {"active": False, "healthy": False, "errors": [], "hook0": None, "uhook0": None}
 
 
 def _guard_load():
@@ -122,6 +122,43 @@ def _guard_excepthook(tp, val, tb):
     _guard_rollback("خطأ أثناء فتح البرنامج: %s: %s" % (tp.__name__, val), det)
 
 
+def _guard_unraisablehook(u):
+    """PySide6 يبلّغ عن أخطاء دوال الواجهة (مثل resizeEvent — سبب توقف 5.60.1) عبر unraisablehook لا excepthook."""
+    hook0 = _GUARD.get("uhook0") or sys.__unraisablehook__
+    try:
+        hook0(u)
+    except Exception:  # noqa
+        pass
+    if not _GUARD["active"] or _GUARD["healthy"] or u.exc_type is None:
+        return
+    if issubclass(u.exc_type, (KeyboardInterrupt, SystemExit)):
+        return
+    import traceback
+    me = os.path.abspath(__file__)
+    frames = traceback.extract_tb(u.exc_traceback) if u.exc_traceback else []
+    if not any(os.path.abspath(f.filename) == me for f in frames):
+        return  # خطأ من مكتبة أخرى أثناء التنظيف: ليس من البرنامج
+    det = "%s\n%s" % (u.err_msg or "", "".join(traceback.format_exception(u.exc_type, u.exc_value, u.exc_traceback)))
+    _GUARD["errors"].append(det)
+    _guard_rollback("خطأ في الواجهة أثناء الفتح: %s: %s" % (u.exc_type.__name__, u.exc_value), det)
+
+
+def _guard_install_hooks():
+    if sys.excepthook is not _guard_excepthook:
+        _GUARD["hook0"] = sys.excepthook
+        sys.excepthook = _guard_excepthook
+    if getattr(sys, "unraisablehook", None) is not None and sys.unraisablehook is not _guard_unraisablehook:
+        _GUARD["uhook0"] = sys.unraisablehook
+        sys.unraisablehook = _guard_unraisablehook
+
+
+def _guard_restore_hooks():
+    if _GUARD["hook0"] is not None and sys.excepthook is _guard_excepthook:
+        sys.excepthook = _GUARD["hook0"]
+    if _GUARD.get("uhook0") is not None and getattr(sys, "unraisablehook", None) is _guard_unraisablehook:
+        sys.unraisablehook = _GUARD["uhook0"]
+
+
 def _guard_session_crashed():
     try:
         with open(os.path.join(_GUARD_LOGS, "session.log"), encoding="utf-8", errors="replace") as f:
@@ -152,9 +189,7 @@ def _guard_begin():
     st["pending"] = {"version": VERSION, "tries": tries + 1, "time": time.time()}
     _guard_save(st)
     _GUARD["active"] = True
-    if sys.excepthook is not _guard_excepthook:
-        _GUARD["hook0"] = sys.excepthook
-        sys.excepthook = _guard_excepthook
+    _guard_install_hooks()
 
 
 def _guard_mark_healthy(ok=True):
@@ -170,15 +205,13 @@ def _guard_mark_healthy(ok=True):
     st.pop("pending", None)
     st["bad"].pop(VERSION, None)
     _guard_save(st)
-    if _GUARD["hook0"] is not None and sys.excepthook is _guard_excepthook:
-        sys.excepthook = _GUARD["hook0"]
+    _guard_restore_hooks()
 
 
 def _guard_cancel():
     """إيقاف المتابعة لهذه الجلسة (مثلاً حين تُستخدم الواجهة البديلة)."""
     _GUARD["active"] = False
-    if _GUARD["hook0"] is not None and sys.excepthook is _guard_excepthook:
-        sys.excepthook = _GUARD["hook0"]
+    _guard_restore_hooks()
     st = _guard_load()
     if (st.get("pending") or {}).get("version") == VERSION:
         st.pop("pending", None)
@@ -206,6 +239,5 @@ def _guard_rolled_back_info():
 if __name__ == "__main__" and len(sys.argv) == 1:
     # تشغيل الواجهة: أي خطأ يوقف تحميل الملف نفسه (قبل أن تُفتح النافذة) يرجع للإصدار السابق أيضاً
     _GUARD["active"] = VERSION not in _guard_load()["healthy"]
-    _GUARD["hook0"] = sys.excepthook
-    sys.excepthook = _guard_excepthook
+    _guard_install_hooks()
 

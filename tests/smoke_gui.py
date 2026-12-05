@@ -35,9 +35,33 @@ def fail(msg):
 
 
 # ---------------------------------------------------------------------------------------------
+def sample_library(home):
+    """مكتبة تجريبية: لعبتان حقيقيتان صغيرتان + لعبة نُقلت من مكانها + لعبة معرّبة جزئياً."""
+    games = os.path.join(home, "Games")
+    os.makedirs(games)
+    renpy = H.copy_fixture("renpy_mini", games)
+    rpgm = H.copy_fixture("rpgmv_mini", games)
+    lib = [
+        {"path": renpy, "name": "Ren'Py Mini", "engine": "renpy", "label": "Ren'Py", "total": 0, "done": 0,
+         "added": time.time() - 100},
+        {"path": rpgm, "name": "Tiny Test Quest", "engine": "rpgmaker", "label": "RPG Maker MV/MZ", "total": 0,
+         "done": 0, "added": time.time() - 90},
+        {"path": os.path.join(games, "Moved Away Game"), "name": "Moved Away Game", "engine": "unity",
+         "label": "Unity", "total": 120, "done": 60, "added": time.time() - 80},
+        {"path": os.path.join(games, "Half Done"), "name": "Half Done", "engine": "rpgmaker",
+         "label": "RPG Maker MV/MZ", "total": 50, "done": 25, "added": time.time() - 70, "playtime": 3600},
+    ]
+    os.makedirs(os.path.join(games, "Half Done"))
+    os.makedirs(os.path.join(home, ".game_arabizer"), exist_ok=True)
+    with open(os.path.join(home, ".game_arabizer", "library.json"), "w", encoding="utf-8") as f:
+        json.dump(lib, f, ensure_ascii=False)
+    return renpy, rpgm
+
+
 def startup():
     """يشغّل البرنامج كعملية مستقلة (نفس مسار المستخدم: gui ← نسخ نفسه للمثبت ← حارس التشغيل ← Qt)."""
     home = H.fresh_home("arabizer-startup-")
+    sample_library(home)
     env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen",
                ARABIZER_EXIT_AFTER_HEALTHY="1", ARABIZER_HEALTHY_MS="5000", PYTHONDONTWRITEBYTECODE="1")
     for k in ("ARABIZER_NO_REDIRECT", "ARABIZER_ROLLED_BACK"):
@@ -75,24 +99,7 @@ def startup():
 # ---------------------------------------------------------------------------------------------
 def drive():
     home = H.fresh_home("arabizer-drive-")
-    games = os.path.join(home, "Games")
-    os.makedirs(games)
-    renpy = H.copy_fixture("renpy_mini", games)
-    rpgm = H.copy_fixture("rpgmv_mini", games)
-    lib = [
-        {"path": renpy, "name": "Ren'Py Mini", "engine": "renpy", "label": "Ren'Py", "total": 0, "done": 0,
-         "added": time.time() - 100},
-        {"path": rpgm, "name": "Tiny Test Quest", "engine": "rpgmaker", "label": "RPG Maker MV/MZ", "total": 0,
-         "done": 0, "added": time.time() - 90},
-        {"path": os.path.join(games, "Moved Away Game"), "name": "Moved Away Game", "engine": "unity",
-         "label": "Unity", "total": 120, "done": 60, "added": time.time() - 80},
-        {"path": os.path.join(games, "Half Done"), "name": "Half Done", "engine": "rpgmaker",
-         "label": "RPG Maker MV/MZ", "total": 50, "done": 25, "added": time.time() - 70, "playtime": 3600},
-    ]
-    os.makedirs(os.path.join(games, "Half Done"))
-    os.makedirs(os.path.join(home, ".game_arabizer"), exist_ok=True)
-    with open(os.path.join(home, ".game_arabizer", "library.json"), "w", encoding="utf-8") as f:
-        json.dump(lib, f, ensure_ascii=False)
+    renpy, rpgm = sample_library(home)
 
     app_mod = H.load_app()
     H.patch_offline_translation(app_mod)
@@ -105,6 +112,16 @@ def drive():
         sys.__stderr__.write(txt)
         errors.append(txt)
     sys.excepthook = hook
+
+    def uhook(u):  # PySide6 يبلّغ عن أخطاء دوال الواجهة (resizeEvent…) من هنا
+        if u.exc_type is None:
+            return
+        frames = traceback.extract_tb(u.exc_traceback) if u.exc_traceback else []
+        txt = "%s\n%s" % (u.err_msg, "".join(traceback.format_exception(u.exc_type, u.exc_value, u.exc_traceback)))
+        sys.__stderr__.write(txt)
+        if any(os.path.abspath(f.filename) == os.path.abspath(H.APP) for f in frames):
+            errors.append(txt)
+    sys.unraisablehook = uhook
 
     # النوافذ المنبثقة لا تنتظر ضغطة: نسجّلها ونكمل (نافذة «خطأ» = فشل)
     MB = QtWidgets.QMessageBox

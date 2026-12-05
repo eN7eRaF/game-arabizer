@@ -179,6 +179,28 @@ class StartupGuard(unittest.TestCase):
         self._set_state({"healthy": [], "bad": {}, "pending": {"version": "99.0.0", "tries": 2}})
         self._assert_rolled_back(self._begin_in_subprocess(inst))
 
+    def test_qt_override_error_rolls_back(self):
+        """أخطاء دوال الواجهة (resizeEvent…) يبلّغ عنها PySide6 عبر unraisablehook — مثل توقف 5.60.1."""
+        inst = self._install(_make_version(self.src, "99.0.0"))
+        code = ("import importlib.util,sys,types;s=importlib.util.spec_from_file_location('m',%r);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m._guard_begin()\n"
+                "try:\n m.reshape(None)\nexcept TypeError as e:\n"
+                " sys.unraisablehook(types.SimpleNamespace(exc_type=type(e),exc_value=e,exc_traceback=e.__traceback__,"
+                "err_msg='Error calling Python override of QWidget::resizeEvent()',object=None))\n"
+                "print('CONTINUED')" % inst)
+        self._assert_rolled_back(_run(["-c", code], self.home))
+
+    def test_foreign_unraisable_is_ignored(self):
+        inst = self._install(_make_version(self.src, "99.0.0"))
+        code = ("import importlib.util,sys,types;s=importlib.util.spec_from_file_location('m',%r);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m._guard_begin()\n"
+                "try:\n int('x')\nexcept ValueError as e:\n"
+                " sys.unraisablehook(types.SimpleNamespace(exc_type=type(e),exc_value=e,exc_traceback=e.__traceback__,"
+                "err_msg='Exception ignored in some library',object=None))\n"
+                "print('CONTINUED')" % inst)
+        r = _run(["-c", code], self.home)
+        self.assertIn("CONTINUED", r.stdout, r.stdout + r.stderr)
+
     def test_first_start_is_not_rolled_back(self):
         inst = self._install(_make_version(self.src, "99.0.0"))
         r = self._begin_in_subprocess(inst)
