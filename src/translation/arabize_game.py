@@ -60,6 +60,13 @@ def arabize_game(folder, cfg, cb):
         cb.stage(3)
         cb.status("جاري كتابة التعريب والخط العربي داخل ملفات اللعبة...")
         unity_save(info, proj.memory, wrap, cb.log)
+        if IS_LINUX and live_err is None:  # Proton يحمّل BepInEx (winhttp) بلا خيارات إطلاق يدوية
+            try:
+                _dl = proton_overrides_for(info["root"])
+                if _dl:
+                    proton_dll_override(info["root"], _dl, cb.log)
+            except Exception:  # noqa
+                pass
         return done_result(proj, "✔ تم تعريب اللعبة!" if live_err else "✔ تم تجهيز اللعبة للتعريب!",
                            _unity_tips(u, offline=bool(offline), live=live_err is None))
 

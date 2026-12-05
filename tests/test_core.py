@@ -509,6 +509,56 @@ class UnrealOodle(unittest.TestCase):
             self.assertIn("car.uasset", z.read("game/pak/pakchunk0-WindowsNoEditor.pak.txt").decode())
 
 
+class ProtonOverride(unittest.TestCase):
+    """ستيم دك: إضافة UE4SS/BepInEx تُحمَّل عبر إعداد داخل مجلد Proton للعبة (بلا خيارات إطلاق يدوية)."""
+
+    def test_reg_text(self):
+        reg = ('WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n#arch=win64\n\n'
+               '[Control Panel\\\\Desktop] 1733400000\n"FontSmoothing"="2"\n\n'
+               '[Software\\\\Wine\\\\DllOverrides] 1733400000\n#time=1db4\n"atl"="native,builtin"\n'
+               '"dwmapi"="builtin"\n\n[Software\\\\Wine\\\\Fonts] 1733400000\n"x"="y"\n')
+        t, ch = APP.reg_add_dll_overrides(reg, ["dwmapi", "winhttp"])
+        self.assertTrue(ch)
+        sec = t.split("[Software\\\\Wine\\\\DllOverrides]")[1].split("\n[")[0]
+        self.assertIn('"dwmapi"="native,builtin"', sec)
+        self.assertIn('"winhttp"="native,builtin"', sec)
+        self.assertIn('"atl"="native,builtin"', sec)
+        self.assertNotIn('"dwmapi"="builtin"', t)
+        self.assertIn('[Software\\\\Wine\\\\Fonts] 1733400000\n"x"="y"', t)
+        t2, ch2 = APP.reg_add_dll_overrides(t, ["dwmapi"])
+        self.assertFalse(ch2)
+        self.assertEqual(t2, t)
+        t3, ch3 = APP.reg_add_dll_overrides('WINE REGISTRY Version 2\n\n[A] 1\n"k"="v"\n', ["dwmapi"])
+        self.assertTrue(ch3)
+        self.assertIn('[Software\\\\Wine\\\\DllOverrides]', t3)
+        self.assertTrue(t3.rstrip().endswith('"dwmapi"="native,builtin"'))
+
+    def test_prefix_on_sd_card_library(self):
+        lib = os.path.join(HOME, "sdcard", "steamapps")
+        game = os.path.join(lib, "common", "DRAGON QUEST III HD-2D Remake")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(b, exist_ok=True)
+        _write(os.path.join(b, "DQIIIHD2DR-Win64-Shipping.exe"), "x")
+        _write(os.path.join(b, "UE4SS.dll"), "x")
+        _write(os.path.join(b, "dwmapi.dll"), "x")
+        _write(os.path.join(lib, "appmanifest_2701660.acf"),
+               '"AppState"\n{\n\t"appid"\t\t"2701660"\n\t"installdir"\t\t"DRAGON QUEST III HD-2D Remake"\n}\n')
+        self.assertEqual(APP.steam_appid_for(game), "2701660")
+        self.assertEqual(APP.proton_overrides_for(game), ["dwmapi"])
+        old = APP.IS_LINUX
+        APP.IS_LINUX = True
+        try:
+            self.assertIsNone(APP.proton_dll_override(game, ["dwmapi"], lambda m: None))  # لم تُشغَّل بعد
+            pfx = os.path.join(lib, "compatdata", "2701660", "pfx")
+            os.makedirs(pfx, exist_ok=True)
+            _write(os.path.join(pfx, "user.reg"), "WINE REGISTRY Version 2\n\n[Software\\\\Wine\\\\DllOverrides] 1\n")
+            self.assertTrue(APP.proton_dll_override(game, ["dwmapi"], lambda m: None))
+            with open(os.path.join(pfx, "user.reg"), encoding="utf-8") as f:
+                self.assertIn('"dwmapi"="native,builtin"', f.read())
+        finally:
+            APP.IS_LINUX = old
+
+
 class StartupGuard(unittest.TestCase):
     """الرجوع التلقائي للإصدار السابق إن توقف إصدار جديد عند التشغيل."""
 

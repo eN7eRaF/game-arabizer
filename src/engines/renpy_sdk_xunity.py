@@ -423,8 +423,8 @@ def _unity_tips(u, offline=False, live=True):
                 "مع CrossOver وWine يضبط البرنامج تشغيل إضافة التعريب تلقائياً. أما GameHub فإن لم يظهر التعريب فيه،\n"
                 "فعّل في إعدادات اللعبة داخل GameHub خيار DLL override لـ winhttp (n,b) أو جرّب CrossOver/Wine.")
     if IS_LINUX and u["platform"] == "win":
-        msg += ("\n\nأنت على لينكس / Steam Deck (Proton): في Steam افتح خصائص اللعبة ← خيارات الإطلاق، والصق:\n"
-                'WINEDLLOVERRIDES="winhttp=n,b" %command%')
+        msg += ("\n\nلينكس / Steam Deck (Proton): البرنامج يضبط تحميل الإضافة داخل إعدادات Proton للعبة تلقائياً.\n"
+                "إن كانت اللعبة لم تُشغَّل من قبل: شغّلها مرة من البرنامج (أو Steam) ثم مرة ثانية ليظهر التعريب.")
     return msg
 
 
@@ -439,8 +439,8 @@ def live_tips(info):
     if info.get("engine") == "unreal":
         msg += "\n\nUnreal: تعمل مع نسخة ويندوز من اللعبة عبر UE4SS."
         if IS_LINUX:
-            msg += ("\nعلى Steam Deck / لينكس (Proton): في Steam افتح خصائص اللعبة ← خيارات الإطلاق، والصق:\n"
-                    'WINEDLLOVERRIDES="dwmapi=n,b" %command%')
+            msg += ("\nعلى Steam Deck / لينكس (Proton): البرنامج يضبط تحميل UE4SS داخل إعدادات Proton للعبة تلقائياً.\n"
+                    "إن كانت اللعبة لم تُشغَّل من قبل: شغّلها مرة ثم مرة ثانية ليبدأ التعريب.")
         elif sys.platform == "darwin":
             msg += "\nعلى الماك: شغّلها من المكتبة عبر CrossOver أو Wine ويُضبط التشغيل تلقائياً."
     return msg
