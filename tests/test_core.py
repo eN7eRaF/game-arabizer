@@ -489,6 +489,25 @@ class UnrealOodle(unittest.TestCase):
                 APP.oodle_decompressor(pak)
             self.assertIn("ويندوز", str(cm.exception))
 
+    def test_report_includes_pak_text(self):
+        """التقرير يحمل فهرس الأرشيف وملفات النصوص/الخطوط منه (لبناء دعم صيغ مثل GXT)."""
+        import zipfile
+        g = os.path.join(HOME, "ue-report-game")
+        d = os.path.join(g, "Gameface", "Content", "Paks")
+        os.makedirs(d, exist_ok=True)
+        APP.pak_write(os.path.join(d, "pakchunk0-WindowsNoEditor.pak"), "../../../", {
+            "Gameface/Content/Text/american.gxt": b"GXT-SAMPLE",
+            "Gameface/Content/Fonts/Main.ufont": b"FONT",
+            "Gameface/Content/Meshes/car.uasset": b"x" * 100})
+        out = APP.make_report({"name": "UE Report Game", "path": g, "engine": "unreal"})
+        with zipfile.ZipFile(out) as z:
+            names = z.namelist()
+            self.assertIn("game/pak/pakchunk0-WindowsNoEditor.pak.txt", names)
+            self.assertEqual(z.read("game/pak_files/Gameface/Content/Text/american.gxt"), b"GXT-SAMPLE")
+            self.assertIn("game/pak_files/Gameface/Content/Fonts/Main.ufont", names)
+            self.assertNotIn("game/pak_files/Gameface/Content/Meshes/car.uasset", names)
+            self.assertIn("car.uasset", z.read("game/pak/pakchunk0-WindowsNoEditor.pak.txt").decode())
+
 
 class StartupGuard(unittest.TestCase):
     """الرجوع التلقائي للإصدار السابق إن توقف إصدار جديد عند التشغيل."""
