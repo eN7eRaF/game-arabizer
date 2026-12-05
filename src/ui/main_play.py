@@ -23,6 +23,13 @@ def play(self, p, skip_upd=False):
                 self.start_job(p)
                 return
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+    if IS_LINUX:  # ستيم دك: Proton يحمّل ملفات الإضافات (UE4SS / BepInEx) — يُعاد كل تشغيل (أول تشغيل يُنشئ مجلده)
+        try:
+            _dl = proton_overrides_for(detect_game(p).get("root") or p)
+            if _dl:
+                proton_dll_override(detect_game(p).get("root") or p, _dl, lambda m: None)
+        except Exception:  # noqa
+            pass
     if e.get("engine") == "unity":
         try:
             unity_clean_autotr(p)

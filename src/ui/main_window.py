@@ -234,6 +234,8 @@ class Main(QtWidgets.QMainWindow):
             self.screen_init()
         except Exception as _ex:  # noqa
             print("screen init:", _ex)
+        if IS_LINUX:  # ستيم دك: إضافات الترجمة (UE4SS / BepInEx) تُحمَّل في Proton حتى من وضع الألعاب
+            threading.Thread(target=proton_ensure_library, daemon=True).start()
 
         def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
             for g_ in lib_load():

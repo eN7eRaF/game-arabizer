@@ -982,6 +982,138 @@ def _ue4ss_dll_dir(bindir):
     return None
 
 
+# ---------------- Proton (ستيم دك / لينكس): تشغيل ملفات الإضافات بدل نسخ Wine الداخلية ----------------
+def _steamapps_of(root):
+    """…/steamapps/common/<اللعبة> ← (…/steamapps، اسم مجلد اللعبة) أو (None, None)."""
+    p = os.path.abspath(root)
+    parts = p.split(os.sep)
+    for i in range(len(parts) - 2, 0, -1):
+        if parts[i].lower() == "common" and parts[i - 1].lower() == "steamapps":
+            return os.sep.join(parts[:i]), parts[i + 1]
+    return None, None
+
+
+def steam_appid_for(root):
+    """رقم Steam للعبة من ملفات appmanifest في مكتبتها (أو من مكتبة البرنامج)."""
+    sa, folder = _steamapps_of(root)
+    if sa:
+        try:
+            for fn in os.listdir(sa):
+                if fn.startswith("appmanifest_") and fn.endswith(".acf"):
+                    with open(os.path.join(sa, fn), encoding="utf-8", errors="replace") as f:
+                        t = f.read()
+                    m = re.search(r'"installdir"\s+"([^"]*)"', t)
+                    if m and m.group(1).lower() == (folder or "").lower():
+                        return fn[len("appmanifest_"):-4]
+        except OSError:
+            pass
+    try:
+        return str((lib_get(root) or {}).get("appid") or "") or None
+    except Exception:  # noqa
+        return None
+
+
+def proton_prefix(root):
+    """مجلد Wine الخاص باللعبة في Proton: …/steamapps/compatdata/<appid>/pfx (أو None إن لم تُشغَّل بعد)."""
+    appid = steam_appid_for(root)
+    if not appid:
+        return None
+    sa, _ = _steamapps_of(root)
+    cands = [os.path.join(sa, "compatdata", appid, "pfx")] if sa else []
+    for base in ("~/.local/share/Steam", "~/.steam/steam", "~/.var/app/com.valvesoftware.Steam/data/Steam"):
+        cands.append(os.path.join(os.path.expanduser(base), "steamapps", "compatdata", appid, "pfx"))
+    for c in cands:
+        if os.path.isfile(os.path.join(c, "user.reg")):
+            return c
+    return None
+
+
+def reg_add_dll_overrides(text, dlls):
+    """يضيف "dll"="native,builtin" تحت [Software\\Wine\\DllOverrides] في نص user.reg. يعيد (النص، تغيّر؟)."""
+    head = "[Software\\\\Wine\\\\DllOverrides]"
+    lines = text.split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.startswith(head)), None)
+    changed = False
+    if start is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", "%s %d" % (head, int(time.time()))] + ['"%s"="native,builtin"' % d for d in dlls] + [""]
+        return "\n".join(lines), True
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    for d in dlls:
+        key = '"%s"=' % d
+        found = None
+        for i in range(start + 1, end):
+            if lines[i].lower().startswith(key.lower()):
+                found = i
+        want = '"%s"="native,builtin"' % d
+        if found is None:
+            lines.insert(end, want)
+            end += 1
+            changed = True
+        elif lines[found] != want:
+            lines[found] = want
+            changed = True
+    return "\n".join(lines), changed
+
+
+def proton_dll_override(root, dlls, log=print):
+    """ستيم دك / لينكس: يجعل Proton يحمّل ملف الإضافة (dwmapi لـ UE4SS، winhttp لـ BepInEx) بدل نسخته،
+    بإعداد داخل مجلد Wine الخاص باللعبة — بلا «خيارات إطلاق» يدوية في Steam. يعيد True/False/None (لم تُشغَّل بعد)."""
+    if not IS_LINUX:
+        return False
+    pfx = proton_prefix(root)
+    if not pfx:
+        return None
+    reg = os.path.join(pfx, "user.reg")
+    try:
+        with open(reg, encoding="utf-8", errors="surrogateescape") as f:
+            t = f.read()
+        nt, changed = reg_add_dll_overrides(t, dlls)
+        if changed:
+            with open(reg + ".arabizer.tmp", "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(nt)
+            os.replace(reg + ".arabizer.tmp", reg)
+            log("Proton: ضُبط تحميل %s من مجلد اللعبة (بلا خيارات إطلاق يدوية)" % ", ".join(dlls))
+        return True
+    except OSError as e:
+        log("Proton: تعذّر ضبط %s: %s" % (", ".join(dlls), e))
+        return False
+
+
+def proton_overrides_for(root):
+    """ملفات الإضافات الموجودة في اللعبة التي تحتاج إعداد Proton."""
+    out = []
+    if os.path.isfile(os.path.join(root, "winhttp.dll")) and os.path.isdir(os.path.join(root, "BepInEx")):
+        out.append("winhttp")
+    for b in _ue_bin_dirs(root):
+        if os.path.isfile(os.path.join(b, "dwmapi.dll")) and _ue4ss_dll_dir(b):
+            out.append("dwmapi")
+            break
+    return out
+
+
+def proton_ensure_library(log=lambda m: None):
+    """عند فتح البرنامج على ستيم دك: كل لعبة فيها UE4SS/BepInEx يُضبط لها Proton، فتعمل حتى لو شُغّلت
+    من Steam مباشرة (وضع الألعاب) بعد أول تشغيل أنشأ مجلدها."""
+    if not IS_LINUX:
+        return 0
+    n = 0
+    for e in lib_load():
+        r = e.get("path") or ""
+        if e.get("engine") not in ("unreal", "unity") or not os.path.isdir(r):
+            continue
+        try:
+            dl = proton_overrides_for(r)
+            if dl and proton_dll_override(r, dl, log):
+                n += 1
+        except Exception:  # noqa
+            pass
+    return n
+
+
 def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
@@ -1029,6 +1161,10 @@ def install_unreal_live(info, log=print):
     except OSError:
         pass
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
+    if IS_LINUX:
+        r = proton_dll_override(root, ["dwmapi"], log)
+        if r is None:
+            log("Proton: شغّل اللعبة مرة واحدة من Steam ثم أعد فتح البرنامج — يُضبط تحميل الإضافة تلقائياً بعدها")
     return True
 
 
