@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.8"
+VERSION = "5.66.9"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5234,6 +5234,13 @@ def gta_de_visual(path):
     return vis
 
 
+def _gta_menu_key(ns, k, src):
+    """القائمة الرئيسية الجديدة في DE (استئناف، خريطة، لعبة...): مفاتيح بلا اسم (رمز ست عشري) نصها الإنجليزي
+    بحروف صغيرة كله، تكبّره الواجهة وتعرضه بخط Pricedown بلا تشكيل ولا عكس، فيحتاج نصاً معكوساً مشكّلاً."""
+    return not ns and bool(re.fullmatch(r"[0-9A-Fa-f]{32}", k)) and any(c.isalpha() for c in src) \
+        and src == src.lower()
+
+
 def _gta_question(t):
     t = (t or "").rstrip()
     return t.endswith(("؟", "?")) and len(t.split()) >= 3
@@ -5297,7 +5304,10 @@ class LocresHandler(Handler):
         vis = gta_de_visual(path)
         if vis:
             new = [gta_fix_tokens(s, n) if n is not s else n for s, n in zip(strs, new)]
-            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k, t) else t)
+            menu = {(ns, k) for _, ns, keys in locres_keys(b) for _, k, _, i in keys
+                    if 0 <= i < len(strs) and _gta_menu_key(ns, k, strs[i])}
+            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse")
+                                      if (ns, k) in menu or vis(ns, k, t) else t)
         else:
             data = locres_build(b, new)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)

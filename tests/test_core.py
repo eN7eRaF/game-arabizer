@@ -794,6 +794,27 @@ class GtaDefinitive(unittest.TestCase):
         other = APP.gta_de_visual(os.path.join(HOME, "Other", "Content", "Localization", "Game", "en", "Game.locres"))
         self.assertIsNone(other)  # الألعاب الأخرى لا تتغير
 
+    def test_main_menu_hashed_keys_visual(self):
+        """القائمة الرئيسية الجديدة (مفاتيح ست عشرية نصها بحروف صغيرة: resume، map...) تُعكس وتُشكّل؛
+        والمفاتيح الست عشرية الأخرى ("Area") تبقى كما هي."""
+        b = self._locres([("", "0CEFB9204AE6164B186EEAA334DC30CA", "resume"),
+                          ("", "85B40C184AE6164B186EEAA334DC30CA", "Area")])
+        d = os.path.join(HOME, "gta2", "Gameface", "Content", "Localization", "GTASA", "en")
+        os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, "GTASA.locres")
+        with open(src, "wb") as f:
+            f.write(b)
+        h = APP.LocresHandler()
+        tr = {i: {"resume": "استئناف", "Area": "المنطقة"}[t] for i, t in h.extract(src)}
+        out = os.path.join(HOME, "gta2-out.locres")
+        h.write(src, out, tr)
+        with open(out, "rb") as f:
+            nb = f.read()
+        strs = APP.locres_parse(nb)[2]
+        got = {k[:8]: strs[i] for _, ns, ks in APP.locres_keys(nb) for _, k, _, i in ks}
+        self.assertEqual(got["0CEFB920"], APP.arabize("استئناف", "reshape_reverse"))
+        self.assertEqual(got["85B40C18"], "المنطقة")
+
     def test_known_names_retranslated(self):
         root = os.path.join(HOME, "gta-names")
         os.makedirs(root, exist_ok=True)
