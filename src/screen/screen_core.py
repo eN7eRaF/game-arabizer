@@ -343,7 +343,12 @@ def png_size(path):
 
 def ocr_vision(png, src_lang="auto", fast=False):
     W, H = png_size(png)
-    r = _jxa("vision_ocr.js", VISION_JS, [png, ",".join(vision_langs(src_lang)), "fast" if fast else "accurate"])
+    langs = ",".join(vision_langs(src_lang))
+    level = "fast" if fast else "accurate"
+    try:
+        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level})
+    except Exception:  # noqa — احتياط: الطريقة القديمة
+        r = _jxa("vision_ocr.js", VISION_JS, [png, langs, level])
     if not isinstance(r, dict) or r.get("error"):
         raise RuntimeError("Vision: %s" % ((r or {}).get("error") if isinstance(r, dict) else r))
     out = []
@@ -406,9 +411,149 @@ function run(argv) {
 """
 
 
+# أداة JavaScript دائمة على الماك: تبقى تعمل طوال الجلسة بدل تشغيل osascript وتحميل Vision مع كل لقطة
+MAC_HELPER_JS = _JXA_ESC + r"""
+ObjC.import('Foundation');
+ObjC.import('Vision');
+ObjC.import('CoreGraphics');
+var OUT = $.NSFileHandle.fileHandleWithStandardOutput;
+function emit(o) { OUT.writeData($(esc(JSON.stringify(o)) + "\n").dataUsingEncoding($.NSUTF8StringEncoding)); }
+function windows() {
+    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0))) || [];
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+        var w = arr[i], b = w.kCGWindowBounds || {};
+        out.push({id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, owner: w.kCGWindowOwnerName || '',
+                  title: w.kCGWindowName || '', layer: w.kCGWindowLayer || 0, alpha: w.kCGWindowAlpha,
+                  x: b.X || 0, y: b.Y || 0, w: b.Width || 0, h: b.Height || 0});
+    }
+    return out;
+}
+function ocr(q) {
+    var req = $.VNRecognizeTextRequest.alloc.init;
+    req.recognitionLevel = (q.level === 'fast') ? 1 : 0;
+    req.usesLanguageCorrection = true;
+    try { req.recognitionLanguages = $(q.langs.split(',')); } catch (e) {}
+    var h = $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(q.path), $({}));
+    if (!h.performRequestsError($([req]), $())) { return {error: 'vision failed'}; }
+    var res = req.results, out = [];
+    for (var i = 0; i < res.count; i++) {
+        var o = res.objectAtIndex(i), c = o.topCandidates(1);
+        if (!c.count) continue;
+        var cand = c.objectAtIndex(0), b = o.boundingBox;
+        out.push({t: cand.string.js, c: cand.confidence, x: b.origin.x, y: b.origin.y,
+                  w: b.size.width, h: b.size.height});
+    }
+    return {lines: out};
+}
+function run(argv) {
+    var IN = $.NSFileHandle.fileHandleWithStandardInput, buf = '';
+    emit({ready: true});
+    while (true) {
+        var d = IN.availableData;
+        if (!d || d.length == 0) return '';
+        buf += $.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding).js;
+        var k;
+        while ((k = buf.indexOf("\n")) >= 0) {
+            var line = buf.slice(0, k);
+            buf = buf.slice(k + 1);
+            if (!line) continue;
+            try {
+                var q = JSON.parse(line);
+                emit(q.cmd === 'windows' ? {windows: windows()} : ocr(q));
+            } catch (e) { emit({error: String(e)}); }
+        }
+    }
+}
+"""
+
+
+class _MacHelper:
+    """عملية osascript واحدة تبقى تعمل: قائمة النوافذ والقراءة بلا تكلفة تشغيل أداة جديدة في كل لقطة."""
+    _inst = None
+    _lock = threading.Lock()
+
+    @classmethod
+    def call(cls, req, timeout=25):
+        with cls._lock:
+            if cls._inst is None or cls._inst.dead():
+                cls._inst = cls()
+            h = cls._inst
+            try:
+                return h._call(req, timeout)
+            except Exception:
+                h.close()
+                cls._inst = None
+                raise
+
+    def __init__(self):
+        import subprocess
+        import queue
+        os.makedirs(SCREEN_DIR, exist_ok=True)
+        fp = os.path.join(SCREEN_DIR, "mac_helper.js")
+        with open(fp, "w", encoding="utf-8") as f:
+            f.write(MAC_HELPER_JS)
+        self.errf = os.path.join(SCREEN_DIR, "mac_helper.err")
+        with open(self.errf, "wb") as ef:  # أخطاء الأداة تُحفظ للتشخيص (تُرفق في التقارير عبر السجلات)
+            self.p = subprocess.Popen(["osascript", "-l", "JavaScript", fp], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=ef)
+        self.q = queue.Queue()
+        self.n = 0
+        threading.Thread(target=self._read, daemon=True).start()
+        first = self.q.get(timeout=20)
+        if not first or not first.get("ready"):
+            self.close()
+            raise RuntimeError("أداة القراءة على الماك لم تبدأ")
+
+    def _read(self):
+        for ln in iter(self.p.stdout.readline, b""):
+            try:
+                self.q.put(json.loads(ln.decode("utf-8", "replace")))
+            except ValueError:
+                pass
+        self.q.put(None)
+
+    def dead(self):
+        return self.p.poll() is not None or self.n >= 400  # نعيد تشغيلها دورياً احتياطاً من تراكم الذاكرة
+
+    def _call(self, req, timeout):
+        import queue
+        self.n += 1
+        self.p.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+        self.p.stdin.flush()
+        try:
+            r = self.q.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError("أداة القراءة على الماك لم تستجب")
+        if r is None:
+            err = ""
+            try:
+                with open(self.errf, encoding="utf-8", errors="replace") as f:
+                    err = f.read().strip()[-300:]
+            except OSError:
+                pass
+            screen_log("أداة الماك توقفت: " + err)
+            raise RuntimeError("أداة القراءة على الماك توقفت: " + err)
+        if r.get("error") and "windows" not in r and "lines" not in r:
+            screen_log("أداة الماك: " + str(r["error"])[:300])
+        return r
+
+    def close(self):
+        try:
+            self.p.kill()
+        except Exception:  # noqa
+            pass
+
+
 def _mac_windows():
     out = []
-    for w in _jxa("windows.js", MAC_WINDOWS_JS, [], timeout=15) or []:
+    try:
+        raw = _MacHelper.call({"cmd": "windows"}, timeout=15).get("windows")
+        if raw is None:
+            raise RuntimeError
+    except Exception:  # noqa — احتياط: الطريقة القديمة (تشغيل لكل طلب)
+        raw = _jxa("windows.js", MAC_WINDOWS_JS, [], timeout=15)
+    for w in raw or []:
         if w.get("layer") or (w.get("alpha") is not None and w["alpha"] < 0.05):
             continue
         out.append({"id": int(w["id"]), "pid": int(w.get("pid") or 0), "owner": w.get("owner") or "",
@@ -1106,3 +1251,17 @@ def x11_overlay_window(wid):
         return True
     except Exception:  # noqa
         return False
+
+
+def screen_log(msg):
+    """سجل توقيتات ترجمة الشاشة (يُرفق في التقارير): أين يذهب الوقت؟ القراءة أم الترجمة."""
+    try:
+        d = os.path.join(CACHE_DIR, "logs")
+        os.makedirs(d, exist_ok=True)
+        fp = os.path.join(d, "screen.log")
+        if os.path.isfile(fp) and os.path.getsize(fp) > 300000:
+            os.replace(fp, fp + ".old")
+        with open(fp, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except Exception:  # noqa
+        pass
