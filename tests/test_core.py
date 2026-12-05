@@ -489,6 +489,22 @@ class UnrealOodle(unittest.TestCase):
                 APP.oodle_decompressor(pak)
             self.assertIn("ويندوز", str(cm.exception))
 
+    def test_report_includes_plugin_logs(self):
+        import zipfile
+        g = os.path.join(HOME, "ue4ss-report-game")
+        b = os.path.join(g, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+        _write(os.path.join(b, "UE4SS.log"), "[Lua] ArabizerLive: error near line 3")
+        _write(os.path.join(b, "Mods", "mods.txt"), "ArabizerLive : 1")
+        _write(os.path.join(b, "Mods", "ArabizerLive", "missing.txt"), "Hello\n")
+        out = APP.make_report({"name": "UE4SS Game", "path": g, "engine": "unreal"})
+        with zipfile.ZipFile(out) as z:
+            names = z.namelist()
+            self.assertIn("game/plugin_logs/Game__Binaries__Win64__UE4SS.log", names)
+            self.assertIn(b"error near line 3", z.read("game/plugin_logs/Game__Binaries__Win64__UE4SS.log"))
+            self.assertIn("game/plugin_logs/Game__Binaries__Win64__Mods__ArabizerLive__missing.txt", names)
+            self.assertIn("game/plugin_logs/Game__Binaries__Win64__Mods__mods.txt", names)
+
     def test_report_includes_pak_text(self):
         """التقرير يحمل فهرس الأرشيف وملفات النصوص/الخطوط منه (لبناء دعم صيغ مثل GXT)."""
         import zipfile

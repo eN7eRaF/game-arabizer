@@ -186,6 +186,17 @@ def make_report(entry=None):
                     except Exception:  # noqa
                         pass
                 z.writestr("game/tree.txt", "\n".join(listing))
+                # سجلات إضافات الترجمة داخل اللعبة (هل حمّلتها اللعبة؟ وأين توقفت؟)
+                for line in listing:
+                    rel = line.rpartition("\t")[0]
+                    low = rel.replace("\\", "/").lower()
+                    base = low.rsplit("/", 1)[-1]
+                    if base in ("ue4ss.log", "logoutput.log", "mods.txt", "ue4ss-settings.ini", "missing.txt") or \
+                            ("/arabizerlive/" in low and base.endswith((".txt", ".tsv", ".log"))) or \
+                            (base.endswith(".log") and "/bepinex/" in low):
+                        d = tail(os.path.join(root, rel), 150000)
+                        if d is not None:
+                            z.writestr("game/plugin_logs/" + rel.replace("\\", "/").replace("/", "__"), d)
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
             try:
