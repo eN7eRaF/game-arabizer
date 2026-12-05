@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.61.0"
+VERSION = "5.62.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -28576,7 +28576,7 @@ def cfg_get_safe(key, default=None):
 #   * المراجعة: المشرف يضع وسم «مراجع» (أو «مرفوض» فيُحذف من المكتبة).
 SHARED_REPO = "eN7eRaF/game-arabizer"
 SHARED_TAG = "shared-library"
-SHARED_GH_CLIENT_ID = ""  # معرّف تطبيق GitHub (Device Flow) — انظر .github/shared-library/README.md
+SHARED_GH_CLIENT_ID = "Iv23liKnDNeTrz6nWS2Y"  # تطبيق GitHub «Game Arabizer Shared Library» (Device Flow) — انظر .github/shared-library/README.md
 SHARED_FORMAT = 1
 SHARED_INDEX_TTL = 6 * 3600
 SHARED_MAX_GZ = 4 * 1024 * 1024  # أقصى حجم مضغوط للرفع
