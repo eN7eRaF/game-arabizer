@@ -694,6 +694,14 @@ class GtaDefinitive(unittest.TestCase):
         self.assertTrue(c("", "B7FC2F5F45A09D8E3AA36C9633BCF87A", "تحميل اللعبة"))
         self.assertTrue(c("GTASA", "GTA3_WhereTo", "إلى أين تذهب؟"))
 
+    def test_engine_roboto_fonts_included(self):
+        """خط المحرك Roboto (الخط الافتراضي لواجهات بلا خط محدد، مثل شريط الخريطة) يُدمج، وبقية خطوط المحرك لا."""
+        m = APP._UE_ENGINE_FONTS.match
+        self.assertTrue(m("Engine/Content/EngineFonts/Faces/RobotoRegular.ufont"))
+        self.assertTrue(m("Engine/Content/EngineFonts/Faces/RobotoBold.ufont"))
+        self.assertFalse(m("Engine/Content/EngineFonts/Faces/DroidSansFallback.ufont"))
+        self.assertFalse(m("Engine/Content/SlateDebug/Fonts/LastResort.ufont"))
+
     def test_font_skip_keeps_bankgothic(self):
         """BankGothic خط قوائم GTA وليس خطاً يابانياً: كان «gothic» يتخطّاه فتبقى نصوصه رموزاً."""
         sk = APP._UE_FONT_SKIP.search

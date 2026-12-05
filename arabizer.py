@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.7"
+VERSION = "5.66.8"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5328,6 +5328,9 @@ def _ue_font_log(msg):
         pass
 
 
+# خط المحرك الافتراضي (Roboto) تستعمله كل واجهة لم يحدد مصممها خطاً — مثل شريط أزرار الخريطة في GTA SA DE
+_UE_ENGINE_FONTS = re.compile(r"(?i)^Engine/Content/EngineFonts/Faces/Roboto\w*\.ufont$")
+
 UE_FONT_CACHE_VER = "3"  # 3: خطوط CFF ‏(TwCen-Bold) كانت تُعلَّم «لا يحتاج» وBankGothic كان يُتخطّى. يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
 
 
@@ -5348,7 +5351,8 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                 continue
             for name, e in pinfo["files"].items():
                 full = _ue_full_name(pinfo.get("mount"), name)
-                if not full.lower().endswith(".ufont") or full.startswith("Engine/") or e["usize"] > max_size \
+                if not full.lower().endswith(".ufont") or (full.startswith("Engine/") and not _UE_ENGINE_FONTS.match(full)) \
+                        or e["usize"] > max_size \
                         or _UE_FONT_SKIP.search(full) or full in out:
                     continue
                 cp = os.path.join(cache, *full.split("/"))
