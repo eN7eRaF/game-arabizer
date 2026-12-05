@@ -668,6 +668,32 @@ class GtaDefinitive(unittest.TestCase):
         tail = struct.pack("<i", len(strs)) + b"".join(APP._ue_wstring(t) + struct.pack("<i", 1) for t in strs)
         return head + struct.pack("<q", off) + pre + body + tail
 
+    def test_gta_tokens_repaired(self):
+        """رموز GTA المفسودة في الترجمة (‎~ن~‎، مدّة ناقصة، رمزان ملتصقان، «~» شاردة) تعود كما في الأصل."""
+        f = APP.gta_fix_tokens
+        self.assertEqual(f("Aim with ~m~~widget_enter_targeting~, then press ~m~~widget_attack~.",
+                           "صوّب باستخدام ~m~widget_enter_targeting~، ثم اضغط ~m~widget_attack~."),
+                         "صوّب باستخدام ~m~~widget_enter_targeting~، ثم اضغط ~m~~widget_attack~.")
+        self.assertEqual(f("- Hey man.~n~- Dude.", "- يا رجل.~ن~- يا صاح."), "- يا رجل.~n~- يا صاح.")
+        self.assertEqual(f("AK47 ~n~Round 1", "AK47 ~ ن ~ الجولة 1"), "AK47 ~n~ الجولة 1")
+        self.assertEqual(f("MISSION PASSED!~n~~w~$~1~", "تمت المهمة!~n~w~$~1~"), "تمت المهمة!~n~~w~$~1~")
+        self.assertEqual(f("~s~~1~ cars parked.", "~s~1 سيارات متوقفة."), "~s~~1~ سيارات متوقفة.")
+        self.assertNotIn("~", f("When you are ~h~'wasted'~w~ you go to hospital.", "عندما ~ تموت تذهب للمستشفى."))
+        self.assertEqual(f("Hello", "مرحبا"), "مرحبا")
+
+    def test_gta_direction_exceptions(self):
+        """أسئلة النوافذ المنبثقة تبقى منطقية (النافذة تعكسها)، ورتب التصنيف الجنائي تُعكس (عنوان بلا عكس)."""
+        v = APP.gta_de_visual(os.path.join("g", "Gameface", "Content", "Localization", "GTASA", "en", "GTASA.locres"))
+        c = APP.gta_de_visual(os.path.join("g", "Gameface", "Content", "Localization", "Common", "en", "Common.locres"))
+        q = "هل أنت متأكد أنك تريد بدء لعبة جديدة؟"
+        self.assertFalse(v("GTASA", "FESZ_QQ", q))
+        self.assertFalse(c("", "C55587D443058C4800D7D8BE2F0070B1", q))
+        self.assertTrue(v("GTASA", "RATNG2", "مربع"))
+        self.assertTrue(v("GTASA", "FEP_BRI", "ملخصات"))
+        self.assertFalse(v("GTASA", "STAT021", "الدهون"))
+        self.assertTrue(c("", "B7FC2F5F45A09D8E3AA36C9633BCF87A", "تحميل اللعبة"))
+        self.assertTrue(c("GTASA", "GTA3_WhereTo", "إلى أين تذهب؟"))
+
     def test_font_skip_keeps_bankgothic(self):
         """BankGothic خط قوائم GTA وليس خطاً يابانياً: كان «gothic» يتخطّاه فتبقى نصوصه رموزاً."""
         sk = APP._UE_FONT_SKIP.search

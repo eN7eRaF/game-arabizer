@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.6"
+VERSION = "5.66.7"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5223,7 +5223,64 @@ def gta_de_visual(path):
     if not m:
         return None
     common = m.group(1).lower() == "common"
-    return lambda ns, k: common or k.upper().startswith("FE")
+
+    def vis(ns, k, t=""):
+        ku = k.upper()
+        # أسئلة النوافذ المنبثقة (بدء لعبة جديدة، الخروج...) تعرضها نافذة تعكس الاتجاه بنفسها: تبقى منطقية
+        if (ns in ("", "GTACommon") or ku.startswith("FE")) and _gta_question(t):
+            return False
+        # رتب التصنيف الجنائي (RATNG*) تُلصق في عنوان الإحصائيات الذي لا يعكس الاتجاه
+        return common or ku.startswith("FE") or ku.startswith("RATNG")
+    return vis
+
+
+def _gta_question(t):
+    t = (t or "").rstrip()
+    return t.endswith(("؟", "?")) and len(t.split()) >= 3
+
+
+# رموز GTA داخل النصوص: ‎~n~‎ سطر جديد، ‎~s~ ~r~ ~y~‎... ألوان، ‎~1~‎ رقم، ‎~m~~widget_attack~‎ زر التحكم.
+# المترجم يفسدها أحياناً (‎~ن~‎ و ‎~ n ~‎ و ‎~m~widget_x~‎ بلا مدّة) فتظهر في اللعبة كما هي.
+_GTA_TOK = re.compile(r"~[a-zA-Z]~~[A-Za-z]+_\w*~|~[a-zA-Z0-9<>]~")
+_GTA_TOK_BAD = re.compile(r"~\s*[a-zA-Z]\s*~\s*~?\s*[A-Za-z]+_\w*\s*~|~\s*[^\s~]{1,2}\s*~")
+
+
+def gta_fix_tokens(src, tr):
+    """يعيد رموز GTA في الترجمة كما هي في الأصل: يصحّح المفسود منها، ويحذف أي «~» شاردة."""
+    if not tr or "~" not in tr:
+        return tr
+    # رمزان متلاصقان في الأصل (‎~n~~w~‎) يصيران في الترجمة ‎~n~w~‎: نعيد المدّة الناقصة
+    for x, y in re.findall(r"(~[a-zA-Z0-9]~)(?=(~[a-zA-Z0-9<>]~))", src or ""):
+        if x + y not in tr and x + y[1:] in tr:
+            tr = tr.replace(x + y[1:], x + y, 1)
+    want = _GTA_TOK.findall(src or "")
+    left = list(want)
+    out, pos, pend = [], 0, []
+    for mm in _GTA_TOK_BAD.finditer(tr):
+        out.append(tr[pos:mm.start()])
+        pos = mm.end()
+        raw = re.sub(r"\s+", "", mm.group(0))
+        if "_" in raw and not raw.startswith("~", 1) and raw.count("~") == 3:
+            raw = raw[:3] + "~" + raw[3:]  # ‎~m~widget_x~‎ ← ‎~m~~widget_x~‎
+        hit = next((w for w in left if w == raw), None) or next((w for w in left if w.lower() == raw.lower()), None)
+        if hit:
+            left.remove(hit)
+            out.append(hit)
+        else:
+            pend.append(len(out))
+            out.append(None)
+    out.append(tr[pos:])
+    for i in pend:  # رموز لم تُعرف (حرف عربي بدل اللاتيني): تأخذ الرموز الباقية من الأصل بالترتيب، أو تُحذف
+        out[i] = left.pop(0) if left else ""
+    res = "".join(out)
+    for w in [w for w in left if w[1].isdigit()]:  # ‎~1~‎ صار «1» مجرداً: لا يظهر الرقم الحقيقي
+        res, n = re.subn(r"(?<!\d)%s(?![\d~])" % w[1], w, res, count=1)
+        if n:
+            left.remove(w)
+    parts = _GTA_TOK.split(res)
+    toks = _GTA_TOK.findall(res)
+    res = "".join(p.replace("~", "") + (toks[i] if i < len(toks) else "") for i, p in enumerate(parts))
+    return re.sub(r"  +", " ", res)
 
 
 class LocresHandler(Handler):
@@ -5239,7 +5296,8 @@ class LocresHandler(Handler):
         new = [tr.get(str(i), s) for i, s in enumerate(strs)]
         vis = gta_de_visual(path)
         if vis:
-            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k) else t)
+            new = [gta_fix_tokens(s, n) if n is not s else n for s, n in zip(strs, new)]
+            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k, t) else t)
         else:
             data = locres_build(b, new)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
