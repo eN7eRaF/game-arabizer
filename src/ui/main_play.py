@@ -113,6 +113,10 @@ def play(self, p, skip_upd=False):
         self.sync_running(p)
         if not self.run_timer.isActive():
             self.run_timer.start(2000)
+    try:
+        self.screen_after_play(p, proc)  # ترجمة الشاشة مفعّلة لهذه اللعبة: تبدأ حين تظهر نافذتها
+    except Exception:  # noqa
+        pass
 
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):

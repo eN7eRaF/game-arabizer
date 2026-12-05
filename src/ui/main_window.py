@@ -230,6 +230,10 @@ class Main(QtWidgets.QMainWindow):
                                lambda k, t: self.bridge.live.emit(k, t))
         threading.Thread(target=rgss_ui_live_loop, args=(self.live,), daemon=True).start()
         threading.Thread(target=ue_live_loop, args=(self.live,), daemon=True).start()
+        try:  # ترجمة الشاشة (OCR) لأي لعبة + اختصارها العام — ميزة إضافية لا تمنع فتح البرنامج
+            self.screen_init()
+        except Exception as _ex:  # noqa
+            print("screen init:", _ex)
 
         def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
             for g_ in lib_load():

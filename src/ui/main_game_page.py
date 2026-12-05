@@ -188,6 +188,12 @@ def open_game(self, p):
     gi.setPixmap(make_icon("globe", "#8A90A0", 20).pixmap(20, 20))
     ah.addWidget(gi)
     ah.addStretch(1)
+    _scr_on = bool(e.get("screen_tr"))
+    _sb = button("🖥 ترجمة الشاشة: تعمل" if _scr_on else "🖥 ترجمة الشاشة", "accentPill" if _scr_on else "pillBtn",
+                 lambda: self.screen_game_toggle(p, not bool((lib_get(p) or {}).get("screen_tr"))))
+    _sb.setToolTip("يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
+                   "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
+    ah.addWidget(_sb)
     ah.addWidget(button("🩺 فحص التعريب", "pillBtn", lambda: self.verify_ui(p)))
     al.addLayout(ah)
     cnt = QtWidgets.QHBoxLayout()

@@ -1,0 +1,1059 @@
+# @arabizer-part indent=0
+# =====================================================================
+# ترجمة الشاشة (OCR) — لأي لعبة لا يدعم البرنامج محركها
+#   نصوّر نافذة اللعبة ← نقرأ النص (Vision المدمج في الماك / Tesseract على لينكس وستيم دك)
+#   ← نترجم (مع ذاكرة لكل لعبة) ← الواجهة تعرض العربية فوق النص في طبقة شفافة تتبع النافذة.
+# هذا الجزء بلا Qt (يُفحص في tests/test_core.py)؛ الطبقة نفسها في ui/screen_overlay.py.
+# =====================================================================
+SCREEN_DIR = os.path.join(CACHE_DIR, "screen")
+SCREEN_HOTKEY_DEFAULT = "Ctrl+Alt+A"  # على الماك تعني ⌘⌥A (Qt يسمّي ⌘ «Ctrl»)
+SCREEN_PAD_COMBO = ("back", "rb")     # يد التحكم: View/Select + R1 معاً
+
+# لغة اللعبة (من الإعدادات) ← لغة القراءة
+_TESS_LANG = {"auto": "eng", "en": "eng", "ja": "jpn", "zh": "chi_sim", "zh-CN": "chi_sim", "zh-TW": "chi_tra",
+              "ko": "kor", "ru": "rus", "fr": "fra", "de": "deu", "es": "spa", "it": "ita", "pt": "por",
+              "pl": "pol", "tr": "tur", "vi": "vie", "id": "ind", "nl": "nld", "th": "tha"}
+_VISION_LANG = {"auto": ["en-US"], "en": ["en-US"], "ja": ["ja-JP", "en-US"], "zh": ["zh-Hans", "en-US"],
+                "zh-CN": ["zh-Hans", "en-US"], "zh-TW": ["zh-Hant", "en-US"], "ko": ["ko-KR", "en-US"],
+                "ru": ["ru-RU", "en-US"], "fr": ["fr-FR"], "de": ["de-DE"], "es": ["es-ES"], "it": ["it-IT"],
+                "pt": ["pt-BR"], "uk": ["uk-UA"], "vi": ["vi-VT"]}
+
+
+def tess_lang(src):
+    src = (src or "auto").strip()
+    return _TESS_LANG.get(src) or _TESS_LANG.get(src.split("-")[0]) or "eng"
+
+
+def vision_langs(src):
+    src = (src or "auto").strip()
+    return _VISION_LANG.get(src) or _VISION_LANG.get(src.split("-")[0]) or ["en-US"]
+
+
+# ---------------- تنظيف ما قرأه OCR وتجميعه في فقرات ----------------
+_OCR_JUNK_EDGE = re.compile(r"^[\s|¦_~`•·°»«<>=\\/]+|[\s|¦_~`•°»«<>=\\/]+$")
+
+
+def clean_ocr(s):
+    s = (s or "").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
+    s = re.sub(r"(\w)-\s+(\w)", r"\1\2", s)  # كلمة قُسمت بين سطرين
+    s = re.sub(r"\s+", " ", s)
+    return _OCR_JUNK_EDGE.sub("", s).strip()
+
+
+def ocr_worth(s):
+    """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
+    t = (s or "").strip()
+    if not t or has_arabic(t):
+        return False
+    letters = sum(1 for c in t if c.isalpha())
+    if letters < 2:
+        return False
+    vis = sum(1 for c in t if not c.isspace())
+    if letters < 0.5 * vis:
+        return False
+    if not re.search(r"[aeiouyAEIOUY]", t) and re.fullmatch(r"[A-Za-z\s]+", t) and len(t) > 3:
+        return False  # «Ttrrnn» ومثلها: ضجيج قراءة لا كلمات
+    try:
+        if is_data_text(t):
+            return False
+    except Exception:  # noqa
+        pass
+    return True
+
+
+def screen_norm(s):
+    """مفتاح الذاكرة: يتجاهل حالة الحروف والترقيم والمسافات (OCR يختلف قليلاً بين لقطة وأخرى)."""
+    return re.sub(r"[\W_]+", " ", (s or "").lower(), flags=re.UNICODE).strip()
+
+
+def _continues(prev, nxt):
+    """السطر التالي تكملة لجملة السطر السابق؟ (نص التفّ) أم عنصر مستقل (قائمة: New Game / Options)."""
+    a, b = (prev or "").strip(), (nxt or "").strip()
+    if not a or not b:
+        return False
+    if b[0].islower() or a.endswith(("-", ",", "،", "、")):
+        return True
+    if a.endswith((".", "!", "?", ":", "…", "。", "！", "？", '"', "」")) and not a.endswith(("...", "…")):
+        return False
+    if len(a.split()) >= 4:
+        return True
+    return " " not in a and len(a) >= 12 and not a.isascii()  # الصينية/اليابانية بلا مسافات
+
+
+def merge_lines(lines):
+    """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
+    lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn."""
+    ls = sorted((dict(l) for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
+    paras = []
+    for ln in ls:
+        best = None
+        for p in paras:
+            last = p["_last"]
+            lh = max(last["h"], ln["h"])
+            gap = ln["y"] - (last["y"] + last["h"])
+            if gap < -0.5 * lh or gap > 0.8 * lh:
+                continue
+            if not _continues(last["text"], ln["text"]):  # عناصر قائمة متتالية لا تُدمج
+                continue
+            if abs(ln["h"] - last["h"]) > 0.45 * lh:  # خط مختلف الحجم = عنصر آخر
+                continue
+            ov = min(p["x"] + p["w"], ln["x"] + ln["w"]) - max(p["x"], ln["x"])
+            left = abs(ln["x"] - last["x"]) < 1.5 * lh
+            mid = abs((ln["x"] + ln["w"] / 2.0) - (last["x"] + last["w"] / 2.0)) < 1.5 * lh
+            if ov >= 0.3 * min(p["w"], ln["w"]) or left or mid:
+                best = p
+                break
+        if best is None:
+            paras.append({"x": ln["x"], "y": ln["y"], "w": ln["w"], "h": ln["h"], "lines": [ln], "_last": ln})
+            continue
+        x2 = max(best["x"] + best["w"], ln["x"] + ln["w"])
+        y2 = max(best["y"] + best["h"], ln["y"] + ln["h"])
+        best["x"], best["y"] = min(best["x"], ln["x"]), min(best["y"], ln["y"])
+        best["w"], best["h"] = x2 - best["x"], y2 - best["y"]
+        best["lines"].append(ln)
+        best["_last"] = ln
+    out = []
+    for p in paras:
+        txt = ""
+        for ln in p["lines"]:
+            t = ln["text"].strip()
+            if txt.endswith("-") and t[:1].isalpha():
+                txt = txt[:-1] + t
+            else:
+                txt = (txt + " " + t) if txt else t
+        out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
+                    "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"])})
+    return out
+
+
+# ---------------- Tesseract (لينكس / ستيم دك، واحتياط على ويندوز) ----------------
+def parse_tesseract_tsv(tsv, min_conf=45):
+    """مخرجات tesseract بصيغة tsv ← أسطر {"text","x","y","w","h","conf"}."""
+    rows = {}
+    order = []
+    for ln in (tsv or "").splitlines()[1:]:
+        c = ln.split("\t")
+        if len(c) < 12 or c[0] != "5":
+            continue
+        try:
+            conf = float(c[10])
+            x, y, w, h = int(c[6]), int(c[7]), int(c[8]), int(c[9])
+        except ValueError:
+            continue
+        word = c[11].strip()
+        if not word or conf < 0:
+            continue
+        k = (c[1], c[2], c[3], c[4])
+        if k not in rows:
+            rows[k] = []
+            order.append(k)
+        rows[k].append((x, y, w, h, conf, word))
+    out = []
+    for k in order:
+        ws = [w for w in rows[k] if w[4] >= min_conf * 0.6]  # كلمة ضعيفة داخل سطر قوي تبقى
+        if not ws:
+            continue
+        conf = sum(w[4] for w in ws) / len(ws)
+        if conf < min_conf:
+            continue
+        x1 = min(w[0] for w in ws)
+        y1 = min(w[1] for w in ws)
+        x2 = max(w[0] + w[2] for w in ws)
+        y2 = max(w[1] + w[3] for w in ws)
+        out.append({"text": " ".join(w[5] for w in ws), "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1, "conf": conf})
+    return out
+
+
+def _tess_dir():
+    return os.path.join(CACHE_DIR, "tesseract")
+
+
+def tesseract_binary():
+    import shutil
+    own = os.path.join(_tess_dir(), "tesseract.AppImage")
+    run = os.path.join(_tess_dir(), "squashfs-root", "AppRun")  # النسخة المفكوكة: أسرع بلا FUSE
+    cands = [shutil.which("tesseract"), "/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract",
+             os.path.expanduser("~/.local/bin/tesseract")]
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("LOCALAPPDATA", "")):
+            if base:
+                cands.append(os.path.join(base, "Tesseract-OCR", "tesseract.exe"))
+                cands.append(os.path.join(base, "Programs", "Tesseract-OCR", "tesseract.exe"))
+    cands += [run, own]
+    for c in cands:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def _tess_env(binary):
+    env = dict(os.environ)
+    env["OMP_THREAD_LIMIT"] = "2"  # لا يأخذ كل المعالج من اللعبة
+    if binary and binary.endswith(".AppImage"):
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"  # بلا FUSE (ستيم دك)
+        env["NO_CLEANUP"] = "1"
+    return env
+
+
+def _tess_data_args():
+    """ملفات اللغات التي نزّلها البرنامج (--tessdata-dir يغلب أي إعداد داخل AppImage)."""
+    td = os.path.join(_tess_dir(), "tessdata")
+    try:
+        if any(n.endswith(".traineddata") for n in os.listdir(td)):
+            return ["--tessdata-dir", td]
+    except OSError:
+        pass
+    return []
+
+
+def tesseract_langs(binary=None):
+    import subprocess
+    b = binary or tesseract_binary()
+    if not b:
+        return set()
+    try:
+        r = subprocess.run([b, "--list-langs"] + _tess_data_args(), capture_output=True, timeout=60, env=_tess_env(b),
+                           creationflags=_NOWIN)
+        txt = (r.stdout + r.stderr).decode("utf-8", "replace")
+        return set(x.strip() for x in txt.splitlines()[1:] if x.strip() and " " not in x.strip())
+    except Exception:  # noqa
+        return set()
+
+
+def tess_ensure_lang(lang, log=print):
+    """ملف لغة القراءة غير موجود؟ ننزّله (tessdata_fast) إلى مجلد البرنامج مع الإنجليزية."""
+    b = tesseract_binary()
+    have = tesseract_langs(b)
+    if lang in have:
+        return True
+    td = os.path.join(_tess_dir(), "tessdata")
+    os.makedirs(td, exist_ok=True)
+    need = [lang] + ([] if os.path.isfile(os.path.join(td, "eng.traineddata")) else ["eng"])
+    for lg in dict.fromkeys(need):
+        dest = os.path.join(td, lg + ".traineddata")
+        if os.path.isfile(dest) and os.path.getsize(dest) > 100000:
+            continue
+        log("⏳ تنزيل ملف قراءة اللغة %s (مرة واحدة)..." % lg)
+        download("https://github.com/tesseract-ocr/tessdata_fast/raw/main/%s.traineddata" % lg, dest, timeout=60)
+    return lang in tesseract_langs(b)
+
+
+def tesseract_install(progress=None, log=print):
+    """ستيم دك (النظام للقراءة فقط) ولينكس بلا Tesseract: نسخة AppImage مستقلة داخل مجلد البرنامج."""
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("على هذا النظام ثبّت Tesseract من موقعه (github.com/UB-Mannheim/tesseract/wiki لويندوز)")
+    rel = _http("https://api.github.com/repos/AlexanderP/tesseract-appimage/releases/latest", timeout=30)
+    assets = [a for a in rel.get("assets", []) if re.search(r"x86_64\.AppImage$", a.get("name", ""))]
+    if not assets:
+        raise RuntimeError("لم أجد نسخة Tesseract المناسبة لجهازك")
+    assets.sort(key=lambda a: (0 if "lept6" in a["name"] else 1, a["name"]))
+    dest = os.path.join(_tess_dir(), "tesseract.AppImage")
+    log("⏳ تنزيل %s..." % assets[0]["name"])
+    download(assets[0]["browser_download_url"], dest, progress, timeout=60)
+    os.chmod(dest, 0o755)
+    try:  # نفكّها مرة واحدة: كل قراءة بعدها تعمل مباشرة (لا FUSE ولا فكّ مع كل لقطة)
+        import subprocess
+        import shutil
+        shutil.rmtree(os.path.join(_tess_dir(), "squashfs-root"), ignore_errors=True)
+        subprocess.run([dest, "--appimage-extract"], cwd=_tess_dir(), capture_output=True, timeout=300)
+    except Exception as e:  # noqa
+        log("تنبيه: %s" % e)
+    try:
+        tess_ensure_lang("eng", log)
+    except Exception as e:  # noqa — الإنجليزية غالباً مرفقة داخل AppImage
+        log("تنبيه: %s" % e)
+    b = tesseract_binary()
+    if not b or not tesseract_langs(b):
+        raise RuntimeError("نُزّل Tesseract لكنه لم يعمل على هذا الجهاز")
+    return b
+
+
+def ocr_tesseract(png, lang="eng"):
+    import subprocess
+    b = tesseract_binary()
+    if not b:
+        raise RuntimeError("NEED_TESSERACT")
+    r = subprocess.run([b, png, "stdout"] + _tess_data_args() + ["-l", lang, "--psm", "11", "--oem", "1",
+                                                         "-c", "tessedit_create_tsv=1"],
+                       capture_output=True,
+                       timeout=60, env=_tess_env(b), creationflags=_NOWIN)
+    out = r.stdout.decode("utf-8", "replace")
+    if r.returncode != 0 and not out.strip():
+        raise RuntimeError("Tesseract: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+    return parse_tesseract_tsv(out)
+
+
+# ---------------- Vision (المدمج في الماك 10.15+) عبر JavaScript for Automation — بلا مكتبات ----------------
+_JXA_ESC = r"""
+function esc(s) { return s.replace(/[\u007f-\uffff]/g, function (c) {
+    return "\\u" + ("0000" + c.charCodeAt(0).toString(16)).slice(-4); }); }
+"""
+VISION_JS = _JXA_ESC + r"""
+ObjC.import('Foundation');
+ObjC.import('Vision');
+function run(argv) {
+    var url = $.NSURL.fileURLWithPath(argv[0]);
+    var req = $.VNRecognizeTextRequest.alloc.init;
+    req.recognitionLevel = (argv[2] === 'fast') ? 1 : 0;
+    req.usesLanguageCorrection = true;
+    try { req.recognitionLanguages = $(argv[1].split(',')); } catch (e) {}
+    var h = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $({}));
+    var err = $();
+    if (!h.performRequestsError($([req]), err)) { return esc(JSON.stringify({error: 'vision failed'})); }
+    var res = req.results, out = [];
+    for (var i = 0; i < res.count; i++) {
+        var o = res.objectAtIndex(i);
+        var c = o.topCandidates(1);
+        if (!c.count) continue;
+        var cand = c.objectAtIndex(0), b = o.boundingBox;
+        out.push({t: cand.string.js, c: cand.confidence, x: b.origin.x, y: b.origin.y,
+                  w: b.size.width, h: b.size.height});
+    }
+    return esc(JSON.stringify({lines: out}));
+}
+"""
+
+
+def _jxa(name, code, args, timeout=30):
+    import subprocess
+    os.makedirs(SCREEN_DIR, exist_ok=True)
+    fp = os.path.join(SCREEN_DIR, name)
+    try:
+        with open(fp, encoding="utf-8") as f:
+            if f.read() != code:
+                raise IOError
+    except Exception:  # noqa
+        with open(fp, "w", encoding="utf-8") as f:
+            f.write(code)
+    r = subprocess.run(["osascript", "-l", "JavaScript", fp] + [str(a) for a in args], capture_output=True,
+                       timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-300:] or "osascript failed")
+    return json.loads(r.stdout.decode("utf-8", "replace").strip() or "null")
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("ليست صورة PNG")
+    import struct
+    return struct.unpack(">II", head[16:24])
+
+
+def ocr_vision(png, src_lang="auto", fast=False):
+    W, H = png_size(png)
+    r = _jxa("vision_ocr.js", VISION_JS, [png, ",".join(vision_langs(src_lang)), "fast" if fast else "accurate"])
+    if not isinstance(r, dict) or r.get("error"):
+        raise RuntimeError("Vision: %s" % ((r or {}).get("error") if isinstance(r, dict) else r))
+    out = []
+    for o in r.get("lines") or []:
+        if (o.get("c") or 0) < 0.3:
+            continue
+        x, w, h = o["x"] * W, o["w"] * W, o["h"] * H
+        y = (1.0 - o["y"] - o["h"]) * H  # Vision: الأصل أسفل اليسار
+        out.append({"text": o.get("t") or "", "x": int(x), "y": int(y), "w": int(w), "h": int(h), "conf": o.get("c")})
+    return out
+
+
+def screen_backend():
+    """(محرك القراءة، سبب عدم التوفر). vision على الماك، tesseract على لينكس/ستيم دك (وويندوز إن ثُبّت)."""
+    if sys.platform == "darwin":
+        try:
+            ver = tuple(int(x) for x in (platform_mac_ver().split(".") + ["0"])[:2])
+        except ValueError:
+            ver = (99, 0)
+        if ver >= (10, 15):
+            return "vision", ""
+        return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
+    if tesseract_binary():
+        return "tesseract", ""
+    if sys.platform.startswith("linux"):
+        return None, "NEED_TESSERACT"
+    return None, "ثبّت Tesseract لويندوز (github.com/UB-Mannheim/tesseract/wiki) ثم أعد المحاولة"
+
+
+def platform_mac_ver():
+    import platform
+    return platform.mac_ver()[0] or "0"
+
+
+def ocr_image(png, backend, src_lang="auto"):
+    """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
+    if backend == "vision":
+        lines = ocr_vision(png, src_lang)
+    elif backend == "tesseract":
+        lines = ocr_tesseract(png, tess_lang(src_lang))
+    else:
+        raise RuntimeError("لا يوجد محرك قراءة للشاشة")
+    return [p for p in merge_lines(lines) if ocr_worth(p["text"])]
+
+
+# ---------------- نوافذ النظام: قائمتها ومكانها ----------------
+MAC_WINDOWS_JS = _JXA_ESC + r"""
+ObjC.import('CoreGraphics');
+function run(argv) {
+    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0))) || [];
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+        var w = arr[i], b = w.kCGWindowBounds || {};
+        out.push({id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, owner: w.kCGWindowOwnerName || '',
+                  title: w.kCGWindowName || '', layer: w.kCGWindowLayer || 0, alpha: w.kCGWindowAlpha,
+                  x: b.X || 0, y: b.Y || 0, w: b.Width || 0, h: b.Height || 0});
+    }
+    return esc(JSON.stringify(out));
+}
+"""
+
+
+def _mac_windows():
+    out = []
+    for w in _jxa("windows.js", MAC_WINDOWS_JS, [], timeout=15) or []:
+        if w.get("layer") or (w.get("alpha") is not None and w["alpha"] < 0.05):
+            continue
+        out.append({"id": int(w["id"]), "pid": int(w.get("pid") or 0), "owner": w.get("owner") or "",
+                    "title": w.get("title") or "", "x": int(w["x"]), "y": int(w["y"]), "w": int(w["w"]),
+                    "h": int(w["h"]), "scale": 1.0})
+    return out  # من الأمام للخلف: أول نافذة هي النشطة
+
+
+class _X11:
+    """قراءة نوافذ X11 (ستيم دك ولينكس) عبر libX11 مباشرة — بلا xdotool ولا wmctrl."""
+    _inst = None
+    _err_cb = None
+
+    @classmethod
+    def get(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst
+
+    def __init__(self):
+        import ctypes
+        import ctypes.util
+        C = ctypes
+        x = C.cdll.LoadLibrary(C.util.find_library("X11") or "libX11.so.6")
+        self.C, self.x = C, x
+        x.XOpenDisplay.restype = C.c_void_p
+        x.XOpenDisplay.argtypes = [C.c_char_p]
+        x.XDefaultRootWindow.restype = C.c_ulong
+        x.XDefaultRootWindow.argtypes = [C.c_void_p]
+        x.XInternAtom.restype = C.c_ulong
+        x.XInternAtom.argtypes = [C.c_void_p, C.c_char_p, C.c_int]
+        x.XGetWindowProperty.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_long, C.c_long, C.c_int, C.c_ulong,
+                                         C.POINTER(C.c_ulong), C.POINTER(C.c_int), C.POINTER(C.c_ulong),
+                                         C.POINTER(C.c_ulong), C.POINTER(C.c_void_p)]
+        x.XFree.argtypes = [C.c_void_p]
+        x.XGetGeometry.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(C.c_ulong), C.POINTER(C.c_int),
+                                   C.POINTER(C.c_int), C.POINTER(C.c_uint), C.POINTER(C.c_uint),
+                                   C.POINTER(C.c_uint), C.POINTER(C.c_uint)]
+        x.XTranslateCoordinates.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_int, C.c_int, C.POINTER(C.c_int),
+                                            C.POINTER(C.c_int), C.POINTER(C.c_ulong)]
+        x.XChangeProperty.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_ulong, C.c_int, C.c_int, C.c_void_p,
+                                      C.c_int]
+        x.XFlush.argtypes = [C.c_void_p]
+        _X11.ignore_errors(x)
+        self.d = x.XOpenDisplay(None)
+        if not self.d:
+            raise RuntimeError("لا يوجد عرض X11 (جلسة Wayland؟)")
+        self.root = x.XDefaultRootWindow(self.d)
+        self._atoms = {}
+        self.lock = threading.RLock()  # اتصال واحد يُستخدم من الواجهة ومن خيوط الخلفية
+
+    @classmethod
+    def ignore_errors(cls, x):
+        """أخطاء X (نافذة أُغلقت لحظة القراءة) تُنهي البرنامج كله افتراضياً: نتجاهلها."""
+        import ctypes
+        if cls._err_cb is None:
+            cls._err_cb = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
+            x.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+            x.XSetErrorHandler(ctypes.cast(cls._err_cb, ctypes.c_void_p))
+
+    def atom(self, name):
+        a = self._atoms.get(name)
+        if a is None:
+            a = self._atoms[name] = self.x.XInternAtom(self.d, name.encode(), 0)
+        return a
+
+    def prop(self, win, name, kind="long"):
+        C = self.C
+        at, af, n, after, data = C.c_ulong(), C.c_int(), C.c_ulong(), C.c_ulong(), C.c_void_p()
+        if self.x.XGetWindowProperty(self.d, win, self.atom(name), 0, 65536, 0, 0, C.byref(at), C.byref(af),
+                                     C.byref(n), C.byref(after), C.byref(data)) != 0 or not data.value:
+            return None
+        try:
+            if af.value == 32:
+                arr = C.cast(data, C.POINTER(C.c_ulong))
+                return [arr[i] for i in range(n.value)]
+            raw = C.string_at(data, n.value * (af.value // 8))
+            return raw.decode("utf-8", "replace") if kind == "str" else raw
+        finally:
+            self.x.XFree(data)
+
+    def geometry(self, win):
+        with self.lock:
+            return self._geometry(win)
+
+    def _geometry(self, win):
+        C = self.C
+        r, x, y, w, h, b, dp = C.c_ulong(), C.c_int(), C.c_int(), C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+        if not self.x.XGetGeometry(self.d, win, C.byref(r), C.byref(x), C.byref(y), C.byref(w), C.byref(h),
+                                   C.byref(b), C.byref(dp)):
+            return None
+        rx, ry, ch = C.c_int(), C.c_int(), C.c_ulong()
+        self.x.XTranslateCoordinates(self.d, win, self.root, 0, 0, C.byref(rx), C.byref(ry), C.byref(ch))
+        return rx.value, ry.value, w.value, h.value
+
+    def windows(self):
+        with self.lock:
+            return self._windows()
+
+    def _windows(self):
+        ids = self.prop(self.root, "_NET_CLIENT_LIST_STACKING") or self.prop(self.root, "_NET_CLIENT_LIST") or []
+        active = (self.prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+        hidden = self.atom("_NET_WM_STATE_HIDDEN")
+        out = []
+        for wid in reversed(ids):  # من الأمام للخلف
+            if hidden in (self.prop(wid, "_NET_WM_STATE") or []):
+                continue
+            g = self.geometry(wid)
+            if not g:
+                continue
+            title = self.prop(wid, "_NET_WM_NAME", "str") or self.prop(wid, "WM_NAME", "str") or ""
+            cls = (self.prop(wid, "WM_CLASS", "str") or "").split("\x00")
+            out.append({"id": int(wid), "pid": int((self.prop(wid, "_NET_WM_PID") or [0])[0]),
+                        "owner": (cls[1] if len(cls) > 1 and cls[1] else cls[0]) or "", "title": title,
+                        "x": g[0], "y": g[1], "w": g[2], "h": g[3], "scale": 1.0})
+        out.sort(key=lambda w: 0 if w["id"] == active else 1)
+        return out
+
+    def set_cardinal(self, win, name, value):
+        """خاصية رقمية على نافذتنا (مثل GAMESCOPE_EXTERNAL_OVERLAY كي يعرضها وضع الألعاب في ستيم دك)."""
+        C = self.C
+        v = (C.c_ulong * 1)(value)
+        with self.lock:
+            self.x.XChangeProperty(self.d, win, self.atom(name), self.atom("CARDINAL"), 32, 0, C.cast(v, C.c_void_p),
+                                   1)
+            self.x.XFlush(self.d)
+
+
+def _win32_windows():
+    import ctypes
+    from ctypes import wintypes as W
+    C_PDWORD = ctypes.POINTER(W.DWORD)
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = W.HANDLE
+    k.CloseHandle.argtypes = [W.HANDLE]
+    k.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, C_PDWORD]
+    out = []
+    names = {}
+
+    def exe_of(pid):
+        if pid in names:
+            return names[pid]
+        n = ""
+        h = k.OpenProcess(0x1000, False, pid)
+        if h:
+            buf = ctypes.create_unicode_buffer(520)
+            size = W.DWORD(520)
+            if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                n = os.path.splitext(os.path.basename(buf.value))[0]
+            k.CloseHandle(h)
+        names[pid] = n
+        return n
+
+    def cb(hwnd, _l):
+        if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
+            return True
+        ln = u.GetWindowTextLengthW(hwnd)
+        if ln <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(ln + 1)
+        u.GetWindowTextW(hwnd, buf, ln + 1)
+        rc = W.RECT()
+        u.GetClientRect(hwnd, ctypes.byref(rc))
+        pt = W.POINT(0, 0)
+        u.ClientToScreen(hwnd, ctypes.byref(pt))
+        pid = W.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        out.append({"id": int(hwnd), "pid": int(pid.value), "owner": exe_of(pid.value), "title": buf.value,
+                    "x": pt.x, "y": pt.y, "w": rc.right, "h": rc.bottom, "scale": 1.0})
+        return True
+    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, W.HWND, W.LPARAM)(cb)
+    u.EnumWindows(proc, 0)
+    fg = u.GetForegroundWindow()
+    out.sort(key=lambda w: 0 if w["id"] == fg else 1)
+    return out
+
+
+def list_windows():
+    """نوافذ التطبيقات الظاهرة من الأمام للخلف (أولها النشطة)، بلا نوافذ هذا البرنامج ولا الصغيرة جداً.
+    كل نافذة: id pid owner title x y w h (منطقة المحتوى بإحداثيات الشاشة)."""
+    if sys.platform == "darwin":
+        wins = _mac_windows()
+    elif os.name == "nt":
+        wins = _win32_windows()
+    else:
+        wins = _X11.get().windows()
+    me = os.getpid()
+    return [w for w in wins if w["pid"] != me and w["w"] >= 200 and w["h"] >= 150]
+
+
+def window_by_id(wid, wins=None):
+    if sys.platform.startswith("linux") and wins is None:
+        try:
+            g = _X11.get().geometry(wid)
+            return {"id": wid, "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g and g[2] > 0 else None
+        except Exception:  # noqa
+            return None
+    for w in (list_windows() if wins is None else wins):
+        if w["id"] == wid:
+            return w
+    return None
+
+
+def descendant_pids(pid):
+    """العمليات المتفرعة من عملية التشغيل (Wine / Steam / سكربت التشغيل يفتح اللعبة كعملية ابنة)."""
+    import subprocess
+    kids = {}
+    try:
+        if sys.platform.startswith("linux"):
+            for d in os.listdir("/proc"):
+                if d.isdigit():
+                    try:
+                        st = open("/proc/%s/stat" % d).read()
+                        ppid = int(st[st.rfind(")") + 2:].split()[1])
+                        kids.setdefault(ppid, []).append(int(d))
+                    except Exception:  # noqa
+                        pass
+        elif os.name != "nt":
+            r = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, timeout=10)
+            for ln in r.stdout.decode().splitlines():
+                a = ln.split()
+                if len(a) == 2:
+                    kids.setdefault(int(a[1]), []).append(int(a[0]))
+    except Exception:  # noqa
+        pass
+    out, todo = {pid}, [pid]
+    while todo:
+        for c in kids.get(todo.pop(), []):
+            if c not in out:
+                out.add(c)
+                todo.append(c)
+    return out
+
+
+_WIN_SKIP = re.compile(r"(?i)^(steam|steamwebhelper|finder|dock|plasmashell|krunner|kwin|gnome-shell|explorer|"
+                       r"game arabizer|python\d?(\.\d+)?|terminal|iterm2|konsole|discord|firefox|chrome|safari|"
+                       r"systemsettings|code|gamehub|crossover|whisky)$")
+
+
+def guess_game_window(wins, hints=(), pids=()):
+    """أنسب نافذة للعبة: من عملية التشغيل نفسها، أو اسمها يشبه اسم اللعبة/ملفها، والأكبر والأمامية أولاً."""
+    def words(s):
+        return set(w for w in re.findall(r"[a-z0-9]{3,}", (s or "").lower()))
+    hw = set()
+    for h in hints:
+        hw |= words(h)
+    best, score_best = None, 0
+    for i, w in enumerate(wins):
+        s = 0
+        if pids and w.get("pid") in pids:
+            s += 100
+        ww = words(w.get("title")) | words(w.get("owner"))
+        s += 25 * len(hw & ww)
+        if _WIN_SKIP.match((w.get("owner") or "").strip()):
+            s -= 60
+        s += min(w["w"] * w["h"], 4000000) / 400000.0  # الأكبر أرجح
+        s += max(0, 6 - i)  # الأمامية أرجح
+        if s > score_best:
+            best, score_best = w, s
+    return best if score_best >= 20 else None
+
+
+def window_label(w):
+    t = (w.get("title") or "").strip()
+    o = (w.get("owner") or "").strip()
+    name = "%s — %s" % (o, t) if o and t and o.lower() not in t.lower() else (t or o or "نافذة %s" % w.get("id"))
+    return "%s  (%d×%d)" % (name, w.get("w", 0), w.get("h", 0))
+
+
+def mac_capture(wid, dest):
+    """صورة نافذة واحدة فقط على الماك (لا تظهر فيها طبقتنا فوقها)."""
+    import subprocess
+    try:
+        os.remove(dest)
+    except OSError:
+        pass
+    r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l%d" % int(wid), dest], capture_output=True,
+                       timeout=20)
+    if r.returncode != 0 or not os.path.isfile(dest):
+        raise RuntimeError("تعذّر تصوير النافذة: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
+    return dest
+
+
+def mac_screen_access(request=False):
+    """إذن «تسجيل الشاشة» على الماك (10.15+). None = لم نستطع المعرفة."""
+    try:
+        import ctypes
+        cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        f = cg.CGRequestScreenCaptureAccess if request else cg.CGPreflightScreenCaptureAccess
+        f.restype = ctypes.c_bool
+        return bool(f())
+    except Exception:  # noqa
+        return None
+
+
+# ---------------- ذاكرة ترجمات الشاشة (لكل لعبة) ----------------
+def screen_mem_key(root=None, win=None):
+    if root:
+        e = lib_get(root) or {}
+        base = e.get("name") or game_name(root)
+    else:
+        base = (win or {}).get("owner") or (win or {}).get("title") or "screen"
+    k = re.sub(r"[^\w\-]+", "_", base.lower(), flags=re.UNICODE).strip("_")[:60] or "screen"
+    return k
+
+
+class ScreenMemory:
+    """النص المقروء ← ترجمته، محفوظ على الجهاز. يطابق القراءات المتقاربة (OCR يخطئ حرفاً أحياناً)."""
+
+    def __init__(self, key, path=None):
+        self.path = path or os.path.join(SCREEN_DIR, "memory", key + ".json")
+        self.mem = {}
+        self.lock = threading.Lock()
+        self.dirty = 0
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                self.mem = {k: v for k, v in d.items() if isinstance(v, str) and v}
+        except Exception:  # noqa
+            pass
+        self._buckets = {}
+        for k in self.mem:
+            self._buckets.setdefault(len(k) // 6, []).append(k)
+
+    def __len__(self):
+        return len(self.mem)
+
+    def get(self, text):
+        k = screen_norm(text)
+        if not k:
+            return None
+        with self.lock:
+            v = self.mem.get(k)
+            if v or len(k) < 12:
+                return v
+            import difflib
+            best, br = None, 0.0
+            b = len(k) // 6
+            for kk in self._buckets.get(b - 1, []) + self._buckets.get(b, []) + self._buckets.get(b + 1, []):
+                sm = difflib.SequenceMatcher(None, k, kk)
+                if sm.real_quick_ratio() < 0.9 or sm.quick_ratio() < 0.9:
+                    continue
+                r = sm.ratio()
+                if r > br:
+                    best, br = kk, r
+            if best and br >= 0.9:
+                v = self.mem[best]
+                self._put(k, v)  # القراءة المختلفة قليلاً تُحفظ أيضاً: المرة القادمة مطابقة مباشرة
+                return v
+        return None
+
+    def _put(self, k, v):
+        if k not in self.mem:
+            self._buckets.setdefault(len(k) // 6, []).append(k)
+        self.mem[k] = v
+        self.dirty += 1
+
+    def put(self, text, tr):
+        k = screen_norm(text)
+        if k and tr:
+            with self.lock:
+                self._put(k, tr)
+            if self.dirty >= 10:
+                self.save()
+
+    def save(self):
+        with self.lock:
+            if not self.dirty:
+                return
+            data = json.dumps(self.mem, ensure_ascii=False)
+            self.dirty = 0
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(data)
+            os.replace(tmp, self.path)
+        except Exception:  # noqa
+            pass
+
+
+def screen_memory_stats():
+    d = os.path.join(SCREEN_DIR, "memory")
+    n = files = 0
+    try:
+        for f in os.listdir(d):
+            if f.endswith(".json"):
+                files += 1
+                try:
+                    with open(os.path.join(d, f), encoding="utf-8") as fh:
+                        n += len(json.load(fh))
+                except Exception:  # noqa
+                    pass
+    except OSError:
+        pass
+    return files, n
+
+
+# ---------------- الاختصار العام (يعمل واللعبة في المقدمة) ----------------
+def parse_hotkey(seq):
+    """«Ctrl+Alt+A» ← ({"ctrl","alt"}, "A"). أسماء Qt: Ctrl Alt Shift Meta."""
+    parts = [p.strip() for p in re.split(r"\+(?!$)", (seq or "").strip()) if p.strip()]
+    if not parts:
+        return set(), ""
+    mods = set()
+    for p in parts[:-1]:
+        q = p.lower()
+        mods.add({"control": "ctrl", "option": "alt", "cmd": "ctrl", "command": "ctrl", "win": "meta",
+                  "super": "meta"}.get(q, q))
+    return mods, parts[-1]
+
+
+_MAC_VK = {"A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11, "Q": 12,
+           "W": 13, "E": 14, "R": 15, "Y": 16, "T": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+           "9": 25, "7": 26, "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "L": 37, "J": 38, "K": 40,
+           "N": 45, "M": 46, "SPACE": 49, "F1": 122, "F2": 120, "F3": 99, "F4": 118, "F5": 96, "F6": 97, "F7": 98,
+           "F8": 100, "F9": 101, "F10": 109, "F11": 103, "F12": 111}
+
+
+class GlobalHotkey:
+    """اختصار على مستوى النظام: Carbon على الماك، XGrabKey على لينكس (X11)، RegisterHotKey على ويندوز.
+    callback يُستدعى بلا وسائط (قد يكون من خيط آخر — الواجهة تمرّره لخيطها)."""
+    _mac_handler = None
+    _mac_cb = [None]
+
+    def __init__(self, seq, callback):
+        self.seq = seq
+        self.cb = callback
+        self.ok = False
+        self.error = ""
+        self._stop = threading.Event()
+        self._ref = None
+        self._tid = None
+
+    def start(self):
+        mods, key = parse_hotkey(self.seq)
+        if not key:
+            self.error = "لم يُحدَّد اختصار"
+            return False
+        try:
+            if sys.platform == "darwin":
+                self._start_mac(mods, key)
+            elif os.name == "nt":
+                self._start_win(mods, key)
+            else:
+                self._start_x11(mods, key)
+            self.ok = True
+        except Exception as e:  # noqa
+            self.error = str(e) or e.__class__.__name__
+            self.ok = False
+        return self.ok
+
+    def stop(self):
+        self._stop.set()
+        try:
+            if sys.platform == "darwin" and self._ref:
+                import ctypes
+                ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon") \
+                    .UnregisterEventHotKey(ctypes.c_void_p(self._ref))
+                GlobalHotkey._mac_cb[0] = None
+            elif os.name == "nt" and self._tid:
+                import ctypes
+                ctypes.windll.user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
+        except Exception:  # noqa
+            pass
+
+    # ---- ماك: Carbon RegisterEventHotKey (لا يحتاج إذن «تسهيلات الاستخدام») ----
+    def _start_mac(self, mods, key):
+        import ctypes
+        C = ctypes
+        vk = _MAC_VK.get(key.upper())
+        if vk is None:
+            raise RuntimeError("المفتاح «%s» غير مدعوم في الاختصار" % key)
+        m = (256 if "ctrl" in mods else 0) | (512 if "shift" in mods else 0) | (2048 if "alt" in mods else 0) \
+            | (4096 if "meta" in mods else 0)
+        if not m & (256 | 4096):
+            raise RuntimeError("الاختصار على الماك يحتاج ⌘ أو ⌃")
+        carbon = C.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon")
+
+        class EventTypeSpec(C.Structure):
+            _fields_ = [("eventClass", C.c_uint32), ("eventKind", C.c_uint32)]
+
+        class EventHotKeyID(C.Structure):
+            _fields_ = [("signature", C.c_uint32), ("id", C.c_uint32)]
+
+        def fourcc(s):
+            return (ord(s[0]) << 24) | (ord(s[1]) << 16) | (ord(s[2]) << 8) | ord(s[3])
+        carbon.GetApplicationEventTarget.restype = C.c_void_p
+        target = carbon.GetApplicationEventTarget()
+        if GlobalHotkey._mac_handler is None:
+            HANDLER = C.CFUNCTYPE(C.c_int32, C.c_void_p, C.c_void_p, C.c_void_p)
+
+            def _h(_call, _ev, _ud):
+                f = GlobalHotkey._mac_cb[0]
+                if f:
+                    try:
+                        f()
+                    except Exception:  # noqa
+                        pass
+                return 0
+            GlobalHotkey._mac_handler = HANDLER(_h)
+            spec = EventTypeSpec(fourcc("keyb"), 5)  # kEventHotKeyPressed
+            carbon.InstallEventHandler.argtypes = [C.c_void_p, HANDLER, C.c_uint32, C.POINTER(EventTypeSpec),
+                                                   C.c_void_p, C.c_void_p]
+            st = carbon.InstallEventHandler(target, GlobalHotkey._mac_handler, 1, C.byref(spec), None, None)
+            if st != 0:
+                GlobalHotkey._mac_handler = None
+                raise RuntimeError("تعذّر تسجيل الاختصار (%d)" % st)
+        carbon.RegisterEventHotKey.argtypes = [C.c_uint32, C.c_uint32, EventHotKeyID, C.c_void_p, C.c_uint32,
+                                               C.POINTER(C.c_void_p)]
+        ref = C.c_void_p()
+        st = carbon.RegisterEventHotKey(vk, m, EventHotKeyID(fourcc("GAar"), 1), target, 0, C.byref(ref))
+        if st != 0:
+            raise RuntimeError("الاختصار مستخدم في برنامج آخر (%d)" % st)
+        self._ref = ref.value
+        GlobalHotkey._mac_cb[0] = self.cb
+
+    # ---- ويندوز: RegisterHotKey في خيط له حلقة رسائله ----
+    def _start_win(self, mods, key):
+        import ctypes
+        from ctypes import wintypes as W
+        k = key.upper()
+        if len(k) == 1 and k.isalnum():
+            vk = ord(k)
+        elif re.fullmatch(r"F([1-9]|1[0-9]|2[0-4])", k):
+            vk = 0x6F + int(k[1:])
+        elif k == "SPACE":
+            vk = 0x20
+        else:
+            raise RuntimeError("المفتاح «%s» غير مدعوم في الاختصار" % key)
+        m = (2 if "ctrl" in mods else 0) | (1 if "alt" in mods else 0) | (4 if "shift" in mods else 0) \
+            | (8 if "meta" in mods else 0) | 0x4000
+        res = {}
+        ready = threading.Event()
+
+        def loop():
+            u = ctypes.windll.user32
+            self._tid = ctypes.windll.kernel32.GetCurrentThreadId()
+            res["ok"] = bool(u.RegisterHotKey(None, 0xA7A7, m, vk))
+            ready.set()
+            if not res["ok"]:
+                return
+            msg = W.MSG()
+            while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    self.cb()
+            u.UnregisterHotKey(None, 0xA7A7)
+        threading.Thread(target=loop, daemon=True).start()
+        ready.wait(3)
+        if not res.get("ok"):
+            raise RuntimeError("الاختصار مستخدم في برنامج آخر")
+
+    # ---- لينكس X11: XGrabKey على اتصال خاص في خيط ----
+    def _start_x11(self, mods, key):
+        import ctypes
+        import ctypes.util
+        C = ctypes
+        x = C.cdll.LoadLibrary(C.util.find_library("X11") or "libX11.so.6")
+        x.XOpenDisplay.restype = C.c_void_p
+        x.XOpenDisplay.argtypes = [C.c_char_p]
+        x.XDefaultRootWindow.restype = C.c_ulong
+        x.XDefaultRootWindow.argtypes = [C.c_void_p]
+        x.XStringToKeysym.restype = C.c_ulong
+        x.XStringToKeysym.argtypes = [C.c_char_p]
+        x.XKeysymToKeycode.restype = C.c_ubyte
+        x.XKeysymToKeycode.argtypes = [C.c_void_p, C.c_ulong]
+        x.XGrabKey.argtypes = [C.c_void_p, C.c_int, C.c_uint, C.c_ulong, C.c_int, C.c_int, C.c_int]
+        x.XUngrabKey.argtypes = [C.c_void_p, C.c_int, C.c_uint, C.c_ulong]
+        x.XPending.argtypes = [C.c_void_p]
+        x.XNextEvent.argtypes = [C.c_void_p, C.c_void_p]
+        x.XSync.argtypes = [C.c_void_p, C.c_int]
+        x.XCloseDisplay.argtypes = [C.c_void_p]
+        _X11.ignore_errors(x)
+        d = x.XOpenDisplay(None)
+        if not d:
+            raise RuntimeError("الاختصار العام يحتاج جلسة X11 (استخدم زر يد التحكم أو الزر داخل البرنامج)")
+        name = key if len(key) > 1 else key.lower()
+        ks = x.XStringToKeysym({"SPACE": "space"}.get(key.upper(), name).encode())
+        kc = x.XKeysymToKeycode(d, ks) if ks else 0
+        if not kc:
+            x.XCloseDisplay(d)
+            raise RuntimeError("المفتاح «%s» غير مدعوم في الاختصار" % key)
+        root = x.XDefaultRootWindow(d)
+        m = (4 if "ctrl" in mods else 0) | (8 if "alt" in mods else 0) | (1 if "shift" in mods else 0) \
+            | (64 if "meta" in mods else 0)
+        variants = [m, m | 2, m | 16, m | 2 | 16]  # مع Caps Lock / Num Lock
+        for v in variants:
+            x.XGrabKey(d, kc, v, root, 1, 1, 1)
+        x.XSync(d, 0)
+
+        def loop():
+            ev = C.create_string_buffer(256)
+            while not self._stop.is_set():
+                while x.XPending(d):
+                    x.XNextEvent(d, ev)
+                    if C.cast(ev, C.POINTER(C.c_int))[0] == 2:  # KeyPress
+                        self.cb()
+                time.sleep(0.03)
+            for v in variants:
+                x.XUngrabKey(d, kc, v, root)
+            x.XCloseDisplay(d)
+        threading.Thread(target=loop, daemon=True).start()
+
+
+# ---------------- ضبط نافذة الطبقة على مستوى النظام ----------------
+def mac_overlay_window(nsview):
+    """الماك: الطبقة تظهر فوق الألعاب بملء الشاشة وفي كل المساحات، ولا تختفي حين تكون اللعبة في المقدمة."""
+    import ctypes
+    C = ctypes
+    objc = C.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+    objc.sel_registerName.restype = C.c_void_p
+    objc.sel_registerName.argtypes = [C.c_char_p]
+    addr = C.cast(objc.objc_msgSend, C.c_void_p).value
+
+    def send(obj, sel, restype=C.c_void_p, argtypes=(), *args):
+        f = C.CFUNCTYPE(restype, C.c_void_p, C.c_void_p, *argtypes)(addr)
+        return f(obj, objc.sel_registerName(sel.encode()), *args)
+    win = send(C.c_void_p(int(nsview)), "window")
+    if not win:
+        return False
+    win = C.c_void_p(win)
+    # CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary
+    send(win, "setCollectionBehavior:", None, (C.c_ulong,), 1 | 16 | 64 | 256)
+    send(win, "setLevel:", None, (C.c_long,), 25)  # NSStatusWindowLevel: فوق نوافذ الألعاب
+    send(win, "setHidesOnDeactivate:", None, (C.c_bool,), False)
+    send(win, "setIgnoresMouseEvents:", None, (C.c_bool,), True)
+    send(win, "setHasShadow:", None, (C.c_bool,), False)
+    return True
+
+
+def win_exclude_capture(hwnd):
+    """ويندوز 10 (2004+): الطبقة لا تظهر في لقطات الشاشة، فنصوّر النافذة والطبقة ظاهرة بلا وميض."""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(int(hwnd), 0x11))  # WDA_EXCLUDEFROMCAPTURE
+    except Exception:  # noqa
+        return False
+
+
+def x11_overlay_window(wid):
+    """وضع الألعاب في ستيم دك (gamescope) يعرض النافذة التي تحمل هذه الخاصية فوق اللعبة."""
+    try:
+        _X11.get().set_cardinal(int(wid), "GAMESCOPE_EXTERNAL_OVERLAY", 1)
+        return True
+    except Exception:  # noqa
+        return False

@@ -41,7 +41,13 @@ jobs:
           python-version: "3.12"   # نفس إصدار Python الذي ينزّله البرنامج للمستخدمين
       - name: arabizer.py مطابق لوحدات src/
         run: python tools/build.py --check
-      - name: البناء + التعريب + الرجوع التلقائي
+      - name: تجهيز قراءة الشاشة الحقيقية (Tesseract على لينكس؛ الماك يستخدم Vision المدمج)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr fonts-dejavu-core >/dev/null
+          python -m pip install -q pillow
+      - name: البناء + التعريب + الرجوع التلقائي + ترجمة الشاشة
         run: python tests/test_core.py
 
   gui:

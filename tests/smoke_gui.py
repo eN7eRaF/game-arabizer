@@ -287,6 +287,54 @@ def drive():
                 yield 40
         yield 600
 
+        state["step"] = "screen translation"
+        from PySide6 import QtGui
+        w.show_settings("screen")  # قسم «ترجمة الشاشة» في الإعدادات
+        yield 300
+        assert "screen" in w.set_secs, "قسم ترجمة الشاشة لم يظهر في الإعدادات"
+        fake_paras = [{"text": "Welcome to the village, traveler.", "x": 40, "y": 300, "w": 500, "h": 60, "lh": 30,
+                       "n": 2},
+                      {"text": "New Game", "x": 600, "y": 40, "w": 120, "h": 26, "lh": 26, "n": 1}]
+        ocr_calls = []
+        app_mod.ocr_image = lambda png, be, lang="auto": (ocr_calls.append(png), [dict(p) for p in fake_paras])[1]
+        app_mod.screen_backend = lambda: ("test", "")
+        app_mod.mac_screen_access = lambda request=False: True
+
+        def fake_grab(win, n=[0]):
+            n[0] += 1
+            img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor(20, 30 + (n[0] % 2) * 40, 40))  # صورة تتغير: كل لقطة تُقرأ
+            return img
+        fwin = {"id": -1, "pid": 0, "owner": "Test", "title": "Test Game", "x": 120, "y": 120, "w": 800, "h": 450}
+        for rnd in (1, 2):
+            s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
+            assert s_ is not None and w.screen is s_, "ترجمة الشاشة لم تبدأ"
+            t_end = time.time() + 30
+            while len(s_.overlay.items) < 2:
+                assert time.time() < t_end, "الترجمة لم تظهر في الطبقة (%d عنصر، قراءات %d، خطأ: %s)" % (
+                    len(s_.overlay.items), len(ocr_calls), s_.last_err)
+                yield 150
+            assert all(H.has_arabic(it["text"]) for it in s_.overlay.items), "نص الطبقة ليس عربياً"
+            assert s_.overlay.isVisible() and s_.overlay.geometry().width() == 800, "الطبقة ليست فوق النافذة"
+            if rnd == 2:
+                assert s_.n_tr == 0, "المرة الثانية يجب أن تأتي الترجمات من الذاكرة المحفوظة"
+            yield 300
+            w.screen_toggle()  # الاختصار: إيقاف
+            yield 200
+            assert w.screen is None and not s_.alive, "إيقاف ترجمة الشاشة لم يعمل"
+        memf = os.path.join(home, ".game_arabizer", "screen", "memory")
+        assert os.path.isdir(memf) and os.listdir(memf), "ترجمات الشاشة لم تُحفظ"
+        w.screen_game_toggle(renpy, True)
+        yield 300
+        assert (app_mod.lib_get(renpy) or {}).get("screen_tr"), "تفعيل ترجمة الشاشة للعبة لم يُحفظ"
+        w.screen_game_toggle(renpy, False)
+        yield 300
+        w.unsupported_offer(rpgm)
+        yield 200
+        w.go(0)
+        yield 300
+        ok("✔ ترجمة الشاشة: الطبقة تعرض العربية، الإيقاف يعمل، والترجمات تُحفظ وتُستخدم في المرة الثانية")
+
         state["step"] = "big screen"
         w.set_big(True)
         yield 800

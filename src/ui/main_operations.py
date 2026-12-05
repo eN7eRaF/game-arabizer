@@ -403,6 +403,12 @@ def build_game_menu(self, p, it):
         a.setChecked(it.get("live_tr", True) is not False)
         a.setToolTip("أي نص فات التعريب يُترجم عند ظهوره ويُحفظ للمرات القادمة")
         a.toggled.connect(lambda on, p=p: main.live_tr_toggle(p, on))
+    sa = t.addAction("🖥  ترجمة الشاشة أثناء اللعب (%s)" % screen_hotkey_text())
+    sa.setCheckable(True)
+    sa.setChecked(bool(it.get("screen_tr")))
+    sa.setToolTip("لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من الشاشة ويعرض العربية فوقه، "
+                  "ويحفظ الترجمات للمرات القادمة")
+    sa.toggled.connect(lambda on, p=p: main.screen_game_toggle(p, on))
     t.addSeparator()
     t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
     t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
@@ -775,11 +781,17 @@ def unsupported_offer(self, p):
     box.setWindowTitle("لم يُعثر على نصوص")
     box.setIcon(QtWidgets.QMessageBox.Icon.Information)
     box.setText("ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
-    box.setInformativeText("أرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) لنضيف دعمها.")
-    send = box.addButton("📤 أرسل تقرير", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.setInformativeText("العبها مترجمة الآن بـ«ترجمة الشاشة»: يقرأ البرنامج النص من الشاشة ويعرض العربية "
+                           "فوقه (%s للتشغيل والإيقاف).\nوأرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) "
+                           "لنضيف دعم محركها." % screen_hotkey_text())
+    scr = box.addButton("🖥 العب بترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    send = box.addButton("📤 أرسل تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
     box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
     box.exec()
-    if box.clickedButton() is send:
+    if box.clickedButton() is scr:
+        lib_set(p, screen_tr=True)
+        self.play(p)
+    elif box.clickedButton() is send:
         self.report_ui(p)
 
 def patch_copy_offer(self, p):

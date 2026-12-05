@@ -530,6 +530,10 @@ def build_settings_shell(self, cards):
                 ("translate", "الترجمة", "translate", [c1]),
                 ("display", "عرض النص", "book", [c2]),
                 ("accounts", "الحسابات", "globe", [c5])]
+    try:
+        sections.insert(3, ("screen", "ترجمة الشاشة", "translate", [self.build_screen_settings(srow, rows_card)]))
+    except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
+        print("screen settings:", _ex)
     if c4 is not None:
         sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
     if c3 is not None:

@@ -261,6 +261,133 @@ print("PREV_RAN", VERSION, os.environ.get("ARABIZER_ROLLED_BACK", ""), flush=Tru
 '''
 
 
+def _text_png(path, lines, size=(1280, 720)):
+    """صورة «شاشة لعبة» فيها نص: Pillow إن وُجد، وعلى الماك AppKit عبر JavaScript (بلا مكتبات)."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        img = Image.new("RGB", size, (30, 60, 40))
+        d = ImageDraw.Draw(img)
+        d.rectangle([40, 440, size[0] - 40, size[1] - 30], fill=(10, 10, 25))
+        font = None
+        for name in ("DejaVuSans.ttf", "Arial.ttf", "arial.ttf", "LiberationSans-Regular.ttf"):
+            try:
+                font = ImageFont.truetype(name, 30)
+                break
+            except OSError:
+                pass
+        if font is None:
+            import glob
+            for f in glob.glob("/usr/share/fonts/**/*.ttf", recursive=True):
+                font = ImageFont.truetype(f, 30)
+                break
+        if font is None:
+            return False
+        for (x, y, t) in lines:
+            d.text((x, y), t, font=font, fill=(255, 255, 255))
+        img.save(path)
+        return True
+    except ImportError:
+        pass
+    if sys.platform != "darwin":
+        return False
+    js = ("ObjC.import('AppKit');function run(a){var W=%d,H=%d;"
+          "var img=$.NSImage.alloc.initWithSize($.NSMakeSize(W,H));img.lockFocus;"
+          "$.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.04,0.04,0.1,1).set;$.NSRectFill($.NSMakeRect(0,0,W,H));"
+          "var at=$({NSFont:$.NSFont.systemFontOfSize(30),NSColor:$.NSColor.whiteColor});"
+          "var L=JSON.parse(a[1]);for(var i=0;i<L.length;i++){$(L[i][2]).drawAtPointWithAttributes("
+          "$.NSMakePoint(L[i][0],H-L[i][1]-36),at);}"
+          "img.unlockFocus;var rep=$.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);"
+          "rep.representationUsingTypeProperties(4,$({})).writeToFileAtomically(a[0],true);return 'ok';}") % size
+    jf = path + ".js"
+    _write(jf, js)
+    r = subprocess.run(["osascript", "-l", "JavaScript", jf, path, json.dumps(lines)], capture_output=True)
+    return r.returncode == 0 and os.path.isfile(path)
+
+
+class ScreenTranslate(unittest.TestCase):
+    """ترجمة الشاشة: تجميع الأسطر، التصفية، الذاكرة، اختيار النافذة، والقراءة الحقيقية (Tesseract / Vision)."""
+
+    def L(self, t, x, y, w, h=28):
+        return {"text": t, "x": x, "y": y, "w": w, "h": h}
+
+    def test_merge_dialogue_and_menu(self):
+        paras = APP.merge_lines([
+            self.L("Welcome to the village, traveler. The elder has", 90, 510, 690),
+            self.L("been waiting for you since the morning.", 90, 550, 560),
+            self.L("New Game", 1000, 40, 130, 22), self.L("Options", 1000, 80, 100, 22),
+            self.L("Load", 1000, 120, 60, 22),
+        ])
+        texts = sorted(p["text"] for p in paras)
+        self.assertIn("Welcome to the village, traveler. The elder has been waiting for you since the morning.", texts)
+        for t in ("New Game", "Options", "Load"):
+            self.assertIn(t, texts)  # عناصر القائمة تبقى منفصلة
+        self.assertEqual(len(paras), 4)
+
+    def test_worth(self):
+        for t in ("Start", "New Game", "Where are you going?", "冒険を始める"):
+            self.assertTrue(APP.ocr_worth(t), t)
+        for t in ("HP 23/40", "12:30", "|", "مرحبا بك", "Ttrrnn", "Save_2024-05-01-133616", ""):
+            self.assertFalse(APP.ocr_worth(t), t)
+
+    def test_tsv(self):
+        head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+        rows = [head,
+                "5\t1\t1\t1\t1\t1\t100\t200\t80\t30\t96\tHello",
+                "5\t1\t1\t1\t1\t2\t190\t202\t90\t28\t91\tthere!",
+                "5\t1\t2\t1\t1\t1\t500\t40\t60\t20\t12\t~~",
+                "4\t1\t1\t1\t1\t0\t100\t200\t180\t30\t-1\t"]
+        out = APP.parse_tesseract_tsv("\n".join(rows))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["text"], "Hello there!")
+        self.assertEqual((out[0]["x"], out[0]["y"], out[0]["w"]), (100, 200, 180))
+
+    def test_memory_fuzzy_and_saved(self):
+        path = os.path.join(HOME, "screen-mem-test.json")
+        m = APP.ScreenMemory("x", path=path)
+        m.put("The elder has been waiting for you.", "الشيخ ينتظرك.")
+        self.assertEqual(m.get("the elder has been waiting for you"), "الشيخ ينتظرك.")
+        self.assertEqual(m.get("The eIder has been waitinq for you."), "الشيخ ينتظرك.")  # خطأ قراءة بسيط
+        self.assertIsNone(m.get("Options"))
+        m.save()
+        m2 = APP.ScreenMemory("x", path=path)
+        self.assertEqual(m2.get("The elder has been waiting for you."), "الشيخ ينتظرك.")
+        self.assertGreaterEqual(len(m2), 2)  # القراءة المختلفة حُفظت أيضاً
+
+    def test_guess_window_and_hotkey(self):
+        wins = [{"id": 1, "pid": 5, "owner": "Finder", "title": "", "w": 1400, "h": 900},
+                {"id": 2, "pid": 9, "owner": "wine64-preloader", "title": "Eternal Quest v1.2", "w": 1280, "h": 720},
+                {"id": 3, "pid": 11, "owner": "Steam", "title": "Steam", "w": 1600, "h": 1000}]
+        self.assertEqual(APP.guess_game_window(wins, ["Eternal Quest"], set())["id"], 2)
+        self.assertEqual(APP.guess_game_window(wins, ["Other"], {11})["id"], 3)
+        self.assertEqual(APP.parse_hotkey("Ctrl+Alt+A"), ({"ctrl", "alt"}, "A"))
+        self.assertEqual(APP.parse_hotkey("F9"), (set(), "F9"))
+        self.assertEqual(APP.tess_lang("ja"), "jpn")
+        self.assertEqual(APP.vision_langs("auto"), ["en-US"])
+
+    def test_real_ocr(self):
+        be, why = APP.screen_backend()
+        if not be:
+            self.skipTest("لا يوجد محرك قراءة هنا: %s" % why)
+        png = os.path.join(HOME, "screen-ocr.png")
+        if not _text_png(png, [[70, 470, "Welcome to the village, traveler. The elder has"],
+                               [70, 512, "been waiting for you since the morning."],
+                               [960, 40, "New Game"], [960, 90, "Options"]]):
+            self.skipTest("تعذّر إنشاء صورة الفحص")
+        paras = APP.ocr_image(png, be, "en")
+        print("\n    %s ← %s" % (be, [p["text"] for p in paras]))
+        texts = " | ".join(p["text"] for p in paras).lower()
+        self.assertIn("village", texts)
+        self.assertIn("options", texts)
+        dlg = [p for p in paras if "village" in p["text"].lower()][0]
+        self.assertIn("morning", dlg["text"].lower())  # السطران فقرة واحدة
+        self.assertGreater(dlg["y"], 400)
+
+    @unittest.skipUnless(sys.platform == "darwin", "ماك فقط")
+    def test_mac_window_list(self):
+        wins = APP._mac_windows()  # JavaScript for Automation + CoreGraphics بلا مكتبات
+        self.assertIsInstance(wins, list)
+
+
 class StartupGuard(unittest.TestCase):
     """الرجوع التلقائي للإصدار السابق إن توقف إصدار جديد عند التشغيل."""
 
