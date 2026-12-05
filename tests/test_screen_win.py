@@ -13,7 +13,7 @@ if os.name != "nt":
 
 home = H.fresh_home()
 APP = H.load_app()
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.pop("QT_QPA_PLATFORM", None)  # الوضع «بلا شاشة» على ويندوز قد لا يحمّل الخطوط فتخرج الصورة بلا نص
 from PySide6 import QtCore, QtGui  # noqa: E402
 
 app = QtGui.QGuiApplication([])
@@ -32,6 +32,9 @@ p.drawText(QtCore.QPoint(960, 70), "New Game")
 p.drawText(QtCore.QPoint(960, 120), "Options")
 p.end()
 assert img.save(png), "تعذّر حفظ صورة الفحص"
+white = sum(1 for x in range(70, 700, 3) for y in range(470, 550, 3) if QtGui.QColor(img.pixel(x, y)).red() > 200)
+print("بكسلات النص في الصورة:", white)
+assert white > 50, "الصورة خرجت بلا نص (مشكلة خطوط في الفحص لا في القارئ)"
 
 be, why = APP.screen_backend()
 assert be == "winocr", "محرك القراءة على ويندوز يجب أن يكون المدمج: %s %s" % (be, why)
