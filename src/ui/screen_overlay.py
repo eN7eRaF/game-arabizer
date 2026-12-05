@@ -49,6 +49,14 @@ class ScreenOverlay(QtWidgets.QWidget):
             print("overlay native:", e)
         return self.excluded
 
+    def mac_front(self):
+        """الماك: نعيد الطبقة للأمام (اللعبة بملء الشاشة قد تغطيها بعد تبديل المساحات)."""
+        if self.native_done and QtGui.QGuiApplication.platformName() == "cocoa":
+            try:
+                mac_overlay_window(int(self.winId()), front_only=True)
+            except Exception:  # noqa
+                pass
+
     def flash(self, text, ms=3500):
         self.status = text or ""
         self.status_until = time.time() + ms / 1000.0
@@ -170,6 +178,10 @@ class ScreenSession(QtCore.QObject):
     def start(self):
         os.makedirs(SCREEN_DIR, exist_ok=True)
         self.place(self.win)
+        self.accessory = False
+        if QtGui.QGuiApplication.platformName() == "cocoa":
+            # قبل عرض الطبقة: تطبيق مساعد يُسمح له بالظهور فوق لعبة بملء الشاشة
+            self.accessory = mac_accessory_mode(True)
         self.overlay.show()
         self.overlay.native_setup()
         self.overlay.raise_()
@@ -195,6 +207,9 @@ class ScreenSession(QtCore.QObject):
             self.overlay.deleteLater()
         except RuntimeError:
             pass
+        if getattr(self, "accessory", False):
+            self.accessory = False
+            mac_accessory_mode(False)  # تعود أيقونة البرنامج إلى الـ Dock
         try:
             os.remove(self.tmp)
         except OSError:
@@ -355,6 +370,7 @@ class ScreenSession(QtCore.QObject):
         if self.mac:
             self.misses = 0
             self.place(geom)
+            self.overlay.mac_front()
         elif any(geom[k] != self.win[k] for k in ("w", "h")):
             return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
         self.errors = 0

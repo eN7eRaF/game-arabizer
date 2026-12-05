@@ -1016,29 +1016,74 @@ class GlobalHotkey:
 
 
 # ---------------- ضبط نافذة الطبقة على مستوى النظام ----------------
-def mac_overlay_window(nsview):
-    """الماك: الطبقة تظهر فوق الألعاب بملء الشاشة وفي كل المساحات، ولا تختفي حين تكون اللعبة في المقدمة."""
-    import ctypes
-    C = ctypes
-    objc = C.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
-    objc.sel_registerName.restype = C.c_void_p
-    objc.sel_registerName.argtypes = [C.c_char_p]
-    addr = C.cast(objc.objc_msgSend, C.c_void_p).value
+class _ObjC:
+    """استدعاء Cocoa من بايثون عبر libobjc مباشرة (بلا pyobjc)."""
+    _inst = None
 
-    def send(obj, sel, restype=C.c_void_p, argtypes=(), *args):
-        f = C.CFUNCTYPE(restype, C.c_void_p, C.c_void_p, *argtypes)(addr)
-        return f(obj, objc.sel_registerName(sel.encode()), *args)
-    win = send(C.c_void_p(int(nsview)), "window")
+    @classmethod
+    def get(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst
+
+    def __init__(self):
+        import ctypes
+        C = self.C = ctypes
+        self.lib = C.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+        self.lib.sel_registerName.restype = C.c_void_p
+        self.lib.sel_registerName.argtypes = [C.c_char_p]
+        self.lib.objc_getClass.restype = C.c_void_p
+        self.lib.objc_getClass.argtypes = [C.c_char_p]
+        self.addr = C.cast(self.lib.objc_msgSend, C.c_void_p).value
+
+    def cls(self, name):
+        return self.C.c_void_p(self.lib.objc_getClass(name.encode()))
+
+    def send(self, obj, sel, restype=None, argtypes=(), *args):
+        """restype=None: الدالة لا تعيد شيئاً (void)."""
+        C = self.C
+        f = C.CFUNCTYPE(restype, C.c_void_p, C.c_void_p, *argtypes)(self.addr)
+        return f(obj, self.lib.sel_registerName(sel.encode()), *args)
+
+
+def mac_overlay_window(nsview, front_only=False):
+    """الماك: الطبقة لوحة لا تنشّط البرنامج، في كل المساحات وفوق الألعاب بملء الشاشة.
+    front_only: يعيدها للأمام فقط (تُستدعى مع كل لقطة كي لا تختفي خلف اللعبة)."""
+    o = _ObjC.get()
+    C = o.C
+    win = o.send(C.c_void_p(int(nsview)), "window", C.c_void_p)
     if not win:
         return False
     win = C.c_void_p(win)
-    # CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary
-    send(win, "setCollectionBehavior:", None, (C.c_ulong,), 1 | 16 | 64 | 256)
-    send(win, "setLevel:", None, (C.c_long,), 25)  # NSStatusWindowLevel: فوق نوافذ الألعاب
-    send(win, "setHidesOnDeactivate:", None, (C.c_bool,), False)
-    send(win, "setIgnoresMouseEvents:", None, (C.c_bool,), True)
-    send(win, "setHasShadow:", None, (C.c_bool,), False)
+    if not front_only:
+        # NSPanel بلا تنشيط: عرضها لا يُخرج اللعبة من مساحة ملء الشاشة
+        if o.send(win, "isKindOfClass:", C.c_bool, (C.c_void_p,), o.cls("NSPanel")):
+            mask = o.send(win, "styleMask", C.c_ulong)
+            o.send(win, "setStyleMask:", None, (C.c_ulong,), mask | 128)  # NSWindowStyleMaskNonactivatingPanel
+            o.send(win, "setFloatingPanel:", None, (C.c_bool,), True)
+            o.send(win, "setBecomesKeyOnlyIfNeeded:", None, (C.c_bool,), True)
+        # CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary | CanJoinAllApplications (13+)
+        o.send(win, "setCollectionBehavior:", None, (C.c_ulong,), 1 | 16 | 64 | 256 | (1 << 18))
+        o.send(win, "setLevel:", None, (C.c_long,), 1000)  # NSScreenSaverWindowLevel: فوق اللعبة بملء الشاشة
+        o.send(win, "setHidesOnDeactivate:", None, (C.c_bool,), False)
+        o.send(win, "setIgnoresMouseEvents:", None, (C.c_bool,), True)
+        o.send(win, "setHasShadow:", None, (C.c_bool,), False)
+    o.send(win, "orderFrontRegardless", None)
     return True
+
+
+def mac_accessory_mode(on):
+    """الماك لا يضع نوافذ تطبيق عادي فوق مساحة ملء الشاشة لتطبيق آخر؛ أثناء ترجمة الشاشة يصير البرنامج
+    «تطبيقاً مساعداً» (بلا أيقونة في الـ Dock) ثم يعود عادياً عند الإيقاف."""
+    try:
+        o = _ObjC.get()
+        app = o.send(o.cls("NSApplication"), "sharedApplication", o.C.c_void_p)
+        if not app:
+            return False
+        app = o.C.c_void_p(app)
+        return bool(o.send(app, "setActivationPolicy:", o.C.c_bool, (o.C.c_long,), 1 if on else 0))
+    except Exception:  # noqa
+        return False
 
 
 def win_exclude_capture(hwnd):
