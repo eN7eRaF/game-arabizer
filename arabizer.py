@@ -17514,12 +17514,10 @@ function run(argv) {
             var line = buf.slice(0, k);
             buf = buf.slice(k + 1);
             if (!line) continue;
-            var pool = $.NSAutoreleasePool.alloc.init;
             try {
                 var q = JSON.parse(line);
                 emit(q.cmd === 'windows' ? {windows: windows()} : ocr(q));
             } catch (e) { emit({error: String(e)}); }
-            pool.drain;
         }
     }
 }
@@ -17551,8 +17549,10 @@ class _MacHelper:
         fp = os.path.join(SCREEN_DIR, "mac_helper.js")
         with open(fp, "w", encoding="utf-8") as f:
             f.write(MAC_HELPER_JS)
-        self.p = subprocess.Popen(["osascript", "-l", "JavaScript", fp], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL)
+        self.errf = os.path.join(SCREEN_DIR, "mac_helper.err")
+        with open(self.errf, "wb") as ef:  # أخطاء الأداة تُحفظ للتشخيص (تُرفق في التقارير عبر السجلات)
+            self.p = subprocess.Popen(["osascript", "-l", "JavaScript", fp], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=ef)
         self.q = queue.Queue()
         self.n = 0
         threading.Thread(target=self._read, daemon=True).start()
@@ -17582,7 +17582,16 @@ class _MacHelper:
         except queue.Empty:
             raise RuntimeError("أداة القراءة على الماك لم تستجب")
         if r is None:
-            raise RuntimeError("أداة القراءة على الماك توقفت")
+            err = ""
+            try:
+                with open(self.errf, encoding="utf-8", errors="replace") as f:
+                    err = f.read().strip()[-300:]
+            except OSError:
+                pass
+            screen_log("أداة الماك توقفت: " + err)
+            raise RuntimeError("أداة القراءة على الماك توقفت: " + err)
+        if r.get("error") and "windows" not in r and "lines" not in r:
+            screen_log("أداة الماك: " + str(r["error"])[:300])
         return r
 
     def close(self):
