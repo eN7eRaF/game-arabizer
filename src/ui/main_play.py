@@ -1,0 +1,350 @@
+# @arabizer-part indent=8
+# ================= تشغيل الألعاب =================
+def play(self, p, skip_upd=False):
+    e = lib_get(p)
+    if not e:
+        return
+    skipped = getattr(self, "_upd_skip", set())
+    if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") \
+            and p != getattr(self, "job_root", None):
+        r = game_update_check(p)
+        if r:
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle("اللعبة تحدّثت")
+            box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            box.setText("«%s» تحدّثت بعد تعريبها، فبعض نصوصها رجعت إنجليزي." % e.get("name", game_name(p)))
+            box.setInformativeText("أعيد تعريبها الآن؟ تُستخدم الترجمات المحفوظة ويُترجم الجديد فقط (عادةً ثوانٍ).")
+            re_ = box.addButton("⟳ أعد التعريب", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("شغّل كما هي", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is re_:
+                game_update_adopt(p, r["files"])
+                lib_set(p, outdated=time.time())
+                self.start_job(p)
+                return
+            self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+    if e.get("engine") == "unity":
+        try:
+            unity_clean_autotr(p)
+        except Exception:  # noqa
+            pass
+        try:  # تسريع الترجمة أثناء اللعب للألعاب المعرّبة سابقاً
+            _r = detect_game(p).get("root") or p
+            _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
+            if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
+                                                                      errors="replace").read():
+                _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"}})
+        except Exception:  # noqa
+            pass
+    proc, err = launch_game(e)
+    if err == NEED_RUNNER:
+        if self.choose_runner(p, True):
+            self.play(p)
+        return
+    if err == "NEED_NWJS":
+        self.install_nwjs_ui(lambda: self.play(p))
+        return
+    if err == "NEED_QSPIDER":
+        self.install_runtime_ui(install_qspider, "qSpider",
+                                "⏳ تجهيز تشغيل ألعاب QSP على الماك بدون Wine (مرة واحدة)...",
+                                lambda: self.play(p), title="تشغيل بدون Wine")
+        return
+    if err == "NEED_MKXPZ":
+        self.install_runtime_ui(install_mkxpz, "mkxp-z",
+                                "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)...",
+                                lambda: self.play(p), title="تشغيل بدون Wine")
+        return
+    if err == "NEED_RTP":
+        if QtWidgets.QMessageBox.question(
+                self, "حزمة RTP",
+                "هذه اللعبة تعتمد على صور وأصوات RPG Maker الأساسية (حزمة RTP) غير المرفقة معها.\n"
+                "تنزيلها الآن؟ (حوالي 250 ميغابايت، مرة واحدة لكل الألعاب)") \
+                == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.install_runtime_ui(install_rtp, "RTP", "⏳ تحميل حزمة RTP...", lambda: self.play(p),
+                                    title="تشغيل بدون Wine")
+        return
+    if err == "NEED_ROSETTA":
+        if QtWidgets.QMessageBox.question(
+                self, "Rosetta 2", "هذه اللعبة مبنية بإصدار Ren'Py قديم يحتاج Rosetta 2 من Apple ليعمل على معالجك.\n"
+                                   "تثبيته الآن؟ (مجاني، سيطلب النظام كلمة المرور مرة واحدة)") \
+                == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.install_runtime_ui(install_rosetta, "Rosetta 2", "⏳ تثبيت Rosetta 2...", lambda: self.play(p))
+        return
+    if err and err.startswith("NEED_RENPY_SDK:"):
+        ver = err.split(":", 1)[1]
+        self.install_runtime_ui(lambda pr, st: install_renpy_sdk(ver, pr, st), "Ren'Py %s" % ver,
+                                "⏳ تجهيز تشغيل ألعاب Ren'Py %s بدون Wine (مرة واحدة لهذا الإصدار)..." % ver,
+                                lambda: self.play(p))
+        return
+    if err == "WINE_ROSETTA":
+        if QtWidgets.QMessageBox.question(
+                self, "Wine يحتاج Rosetta 2",
+                "Wine على جهازك يحتاج Rosetta 2 ليعمل على معالجات Apple.\nتثبيته وإصلاح Wine الآن؟") \
+                == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.wine_doctor_ui()
+        return
+    if err:
+        QtWidgets.QMessageBox.warning(self, "تشغيل اللعبة", err)
+        return
+    lib_set(p, last_played=time.time())
+    self.launches[p] = time.time()
+    live = e.get("engine") in ("unity", "renpy")
+    how = find_launch(e) or {}
+    via = ""
+    if how.get("kind") == "steam":
+        via = " عبر Steam"
+    elif how.get("kind") == "gamehub":
+        via = " عبر GameHub"
+        QtCore.QTimer.singleShot(90000, lambda p=p: self.gamehub_bepinex_hint(p))  # بعد دقيقة ونصف: هل عمل ملف الترجمة؟
+    elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav"):
+        via = " (تشغيل أصلي بدون Wine)"
+    elif how.get("kind") == "win":
+        rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"))
+        via = " عبر " + dict(WIN_RUNNERS).get(rk, "").split(" (")[0]
+        if rk in ("gamehub", "custom"):
+            via += " (إن فُتح GameHub دون بدء اللعبة: قائمة ⋯ ← «إضافة اللعبة إلى GameHub»)"
+    msg = "▶ تم تشغيل %s%s" % (e.get("name"), via)
+    if live:
+        msg += " — اترك البرنامج مفتوحاً لترجمة أي نص جديد مباشرة"
+    self.statusBar().showMessage(msg, 15000)
+    if proc is not None:
+        self.running[p] = (proc, time.time())
+        self.run_logs[p] = getattr(proc, "arabizer_log", None)
+        self.sync_running(p)
+        if not self.run_timer.isActive():
+            self.run_timer.start(2000)
+
+def poll_running(self):
+    for p, (proc, t0) in list(self.running.items()):
+        if proc.poll() is not None:
+            del self.running[p]
+            self.sync_running(p)
+            logp = self.run_logs.pop(p, None)
+            if logp and proc.returncode not in (0, None) and time.time() - t0 < 25:
+                QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
+            e = lib_get(p) or {}
+            lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
+            if e.get("engine") == "renpy":
+                QtCore.QTimer.singleShot(300, lambda pp=p: self.check_game_errors(pp))
+            self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
+            if self.pages.currentIndex() == 0:
+                self.refresh_library()
+    if not self.running:
+        self.run_timer.stop()
+
+def change_cover(self, p):
+    f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر صورة الغلاف", "",
+                                                 "الصور (*.png *.jpg *.jpeg *.webp *.bmp)")
+    if not f:
+        return
+    import hashlib
+    import shutil
+    os.makedirs(COVER_DIR, exist_ok=True)
+    dst = os.path.join(COVER_DIR, "custom_" + hashlib.md5(p.encode("utf-8")).hexdigest()[:12]
+                       + os.path.splitext(f)[1].lower())
+    shutil.copyfile(f, dst)
+    lib_set(p, cover=dst)
+    self.refresh_library()
+
+def refetch_cover(self, p):
+    import hashlib
+    auto = os.path.join(COVER_DIR, hashlib.md5(os.path.abspath(p).encode("utf-8")).hexdigest()[:12] + ".jpg")
+    if os.path.exists(auto):
+        os.remove(auto)
+    lib_set(p, cover=None, cover_tried=0)
+    self.refresh_library()
+    e = lib_get(p)
+    if e:
+        self.fetch_cover(e)
+
+def refetch_all_covers(self):
+    if not cfg.get("sgdb_key") and not self.ask_sgdb_key():
+        return
+    import hashlib
+    n = 0
+    for e in lib_load():
+        if e.get("cover"):
+            continue  # غلاف اختاره المستخدم يبقى
+        auto = os.path.join(COVER_DIR, hashlib.md5(os.path.abspath(e["path"]).encode("utf-8")).hexdigest()[:12] + ".jpg")
+        if os.path.exists(auto):
+            os.remove(auto)
+        lib_set(e["path"], cover_tried=0)
+        n += 1
+    self.go(0)
+    self.refresh_library()
+    QtCore.QTimer.singleShot(300, lambda: [self.fetch_cover(x) for x in lib_load() if not x.get("cover")])
+    self.statusBar().showMessage("⏳ جاري جلب الأغلفة لـ %d لعبة من SteamGridDB..." % n, 8000)
+
+def change_exe(self, p):
+    f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر ملف تشغيل اللعبة", p,
+                                                 "ملفات التشغيل (*.exe *.app *.sh *.x86_64 *.x86);;كل الملفات (*)")
+    if f:
+        lib_set(p, exe=f, launch="direct")
+        self.statusBar().showMessage("✔ سيتم تشغيل اللعبة من: " + os.path.basename(f), 6000)
+
+def add_to_gamehub(self, p, exe):
+    import subprocess
+    gh = detect_runners().get("gamehub")
+    if not gh:
+        return
+    subprocess.Popen(["open", "-a", gh])
+    subprocess.Popen(["open", "-R", exe])  # إظهار ملف اللعبة في Finder
+    QtWidgets.QMessageBox.information(
+        self, "إضافة إلى GameHub",
+        "فتحت لك GameHub، وأظهرت ملف اللعبة في Finder:\n%s\n\n"
+        "في GameHub اختر استيراد لعبة محلية (Import local game)، أو اسحب الملف إليه.\n"
+        "بعدها يعمل زر «تشغيل» هنا مباشرة." % os.path.basename(exe))
+
+def changeEvent(self, ev):
+    super().changeEvent(ev)
+    try:
+        if ev.type() == QtCore.QEvent.Type.ActivationChange and self.isActiveWindow():
+            # ألعاب شُغّلت عبر Steam أو open لا نتتبع عمليتها: نفحص أخطاءها عند العودة للبرنامج
+            for p in list(self.launches):
+                if p not in self.running:
+                    QtCore.QTimer.singleShot(200, lambda pp=p: self.check_game_errors(pp))
+    except Exception:  # noqa
+        pass
+
+def check_game_errors(self, p):
+    t0 = self.launches.get(p)
+    e = lib_get(p) or {}
+    if not t0 or e.get("engine") != "renpy" or getattr(self, "_err_box_open", False):
+        return
+    r = renpy_crash_info(p, t0)
+    if not r:
+        return
+    path, text = r
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return
+    if e.get("tb_seen") and abs(e.get("tb_seen") - mt) < 1:
+        return
+    lib_set(p, tb_seen=mt)
+    self.launches.pop(p, None)
+    ours, why = explain_renpy_error(text)
+    self._err_box_open = True
+    try:
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("حدث خطأ داخل اللعبة")
+        box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        box.setText("«%s» توقفت بسبب خطأ.\n\n%s" % (e.get("name", ""), why))
+        box.setDetailedText(text[-4000:])
+        off = None
+        if ours is not False and renpy_script_enabled(p):
+            off = box.addButton("⏸ إيقاف التعريب مؤقتاً وتشغيل اللعبة", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        rep = box.addButton("📤 إنشاء تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        box.addButton("إغلاق", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if off is not None and box.clickedButton() is off:
+            if renpy_set_script(p, False):
+                self.statusBar().showMessage("⏸ أُوقف التعريب مؤقتاً. أعد تفعيله من قائمة ⋯ للعبة.", 10000)
+                self.play(p)
+        elif box.clickedButton() is rep:
+            self.report_ui(p)
+    finally:
+        self._err_box_open = False
+
+def toggle_renpy_script(self, p, enable):
+    if renpy_set_script(p, enable):
+        self.statusBar().showMessage("▶ أُعيد تفعيل التعريب" if enable else
+                                     "⏸ أُوقف التعريب مؤقتاً (الترجمات محفوظة)", 8000)
+    else:
+        QtWidgets.QMessageBox.warning(self, "التعريب", "تعذر تغيير حالة التعريب في هذه اللعبة.")
+    self.refresh_library()
+
+def report_ui(self, p):
+    try:
+        out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None)
+    except Exception as ex:  # noqa
+        QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
+        return
+    tok = (cfg.get("gh_report_token") or "").strip()
+    if tok:  # رفع تلقائي إلى مستودع التقارير الخاص على GitHub
+        self.statusBar().showMessage("⏳ أرفع التقرير إلى GitHub…")
+
+        def job():
+            try:
+                url = github_upload_report(out, tok, cfg.get("gh_report_repo") or REPORT_REPO)
+                res = (True, url)
+            except Exception as ex:  # noqa
+                res = (False, str(ex))
+
+            def done():
+                ok, info = res
+                if ok:
+                    self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
+                    QtWidgets.QMessageBox.information(
+                        self, "تقرير المشكلة",
+                        "رفعت التقرير إلى مستودع التقارير الخاص على GitHub ✔\n\n%s\n\n"
+                        "قل في المحادثة «رفعت تقرير» وأطّلع عليه مباشرة." % os.path.basename(out))
+                else:
+                    self.statusBar().clearMessage()
+                    reveal_file(out)
+                    QtWidgets.QMessageBox.warning(
+                        self, "تقرير المشكلة",
+                        "تعذّر الرفع إلى GitHub: %s\n\nفتحت لك مكان الملف، أرفقه في المحادثة يدوياً." % info)
+            self.bridge.ui.emit(done)
+        threading.Thread(target=job, daemon=True).start()
+        return
+    reveal_file(out)
+    QtWidgets.QApplication.clipboard().setText(out)
+    QtWidgets.QMessageBox.information(
+        self, "تقرير المشكلة",
+        "جهّزت ملف التقرير وفتحت مكانه:\n%s\n\nأرفقه في المحادثة كما هو. "
+        "لا يحتوي مفاتيحك السرية (API).\n\n"
+        "تقدر تخلي التقارير ترتفع تلقائياً إلى GitHub من: الإعدادات ← عام ← رفع التقارير." % os.path.basename(out))
+
+def show_diag(self, p):
+    info = detect_game(p)
+    f = os.path.join(info.get("game_dir") or p, "arabizer_debug.txt")
+    if not os.path.exists(f):
+        QtWidgets.QMessageBox.information(self, "سجل التشخيص",
+                                          "لا يوجد سجل بعد. شغّل اللعبة مرة واحدة ثم أعد المحاولة.")
+        return
+    txt = open(f, encoding="utf-8", errors="replace").read()
+    QtWidgets.QApplication.clipboard().setText(txt)
+    QtWidgets.QMessageBox.information(self, "سجل التشخيص (نُسخ إلى الحافظة)", txt[:3000])
+
+def show_launch_failure(self, logp, rc, p=None):
+    try:
+        tail = open(logp, encoding="utf-8", errors="replace").read()[-2500:]
+    except OSError:
+        tail = ""
+    if os.path.basename(logp or "").startswith(("nwjs_", "renpysdk_")):
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("أُغلقت اللعبة فوراً")
+        box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        box.setText("لم تعمل اللعبة بالتشغيل الأصلي (رمز %s).\nبعض الألعاب تحتاج إضافات ويندوز خاصة، "
+                    "جرّب تشغيلها عبر تطبيق ويندوز بدلاً من ذلك." % rc)
+        box.setDetailedText(tail)
+        alt = box.addButton("🍷 تشغيلها عبر تطبيق ويندوز", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        cp = box.addButton("نسخ السجل", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        box.addButton("إغلاق", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is alt and p:
+            lib_set(p, native=False)
+            self.play(p)
+        elif box.clickedButton() is cp:
+            QtWidgets.QApplication.clipboard().setText(tail)
+        return
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("أُغلقت اللعبة فوراً")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+    box.setText("أُغلقت اللعبة بعد التشغيل مباشرة (رمز %s).\nغالباً المشكلة في Wine نفسه." % rc)
+    box.setDetailedText(tail)
+    fix = box.addButton("🔧 إصلاح Wine", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    cp = box.addButton("نسخ السجل", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    box.addButton("إغلاق", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is fix:
+        self.wine_doctor_ui()
+    elif box.clickedButton() is cp:
+        QtWidgets.QApplication.clipboard().setText(tail)
+
+def install_nwjs_ui(self, then=None):
+    """تحميل مشغّل ألعاب RPG Maker الأصلي (مرة واحدة) ثم المتابعة."""
+    self.install_runtime_ui(install_nwjs, "مشغّل ألعاب RPG Maker",
+                            "⏳ تجهيز التشغيل الأصلي لألعاب RPG Maker (مرة واحدة فقط)...", then)
+

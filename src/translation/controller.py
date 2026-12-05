@@ -1,0 +1,668 @@
+# @arabizer-part indent=0
+# =====================================================================
+# 8c) وحدة التحكم المشتركة بين الواجهات: التعريب بضغطة + مكتبة الألعاب + الحفظ
+# =====================================================================
+def rgss_ui_live_loop(live, stop=None):
+    """ترجمة مباشرة لواجهات ألعاب RPG Maker XP/VX/Ace: اللعبة تكتب النصوص الإنجليزية التي ترسمها سكربتاتها
+    في arabizer_ui_missing.txt، فنترجمها ونكتبها في arabizer_ui.tsv لتقرأها اللعبة وهي تعمل."""
+    offs = {}
+    while not (stop and stop.is_set()):
+        try:
+            for g in lib_load():
+                if g.get("engine") != "rgss" or not g.get("path"):
+                    continue
+                miss = os.path.join(g["path"], "arabizer_ui_missing.txt")
+                try:
+                    size = os.path.getsize(miss)
+                except OSError:
+                    continue
+                off = offs.get(miss)
+                tsv = os.path.join(g["path"], "arabizer_ui.tsv")
+                if off is None:
+                    off = 0
+                if size <= off:
+                    offs[miss] = min(off, size)
+                    continue
+                with open(miss, "rb") as f:
+                    f.seek(off)
+                    chunk = f.read()
+                cut = chunk.rfind(b"\n") + 1
+                offs[miss] = off + cut
+                have = set()
+                try:
+                    with open(tsv, encoding="utf-8", errors="replace") as f:
+                        have = {ln.split("\t", 1)[0] for ln in f}
+                except OSError:
+                    pass
+                todo = []
+                for ln in chunk[:cut].decode("utf-8", "replace").split("\n"):
+                    ln = ln.strip("\r")
+                    if ln and ln not in have and ln not in todo and looks_translatable(ln) and len(ln) < 300:
+                        todo.append(ln)
+                rows = []
+                for t in todo:
+                    try:
+                        out = live.translate(t, "reshape_reverse", wait=60, wrap=0)
+                    except Exception:  # noqa
+                        continue
+                    if out and out != t:
+                        rows.append("%s\t%s\n" % (t, out.replace("\t", " ").replace("\n", " ")))
+                if rows:
+                    with open(tsv, "a", encoding="utf-8") as f:
+                        f.writelines(rows)
+                try:
+                    with open(os.path.join(CACHE_DIR, "logs", "rgss_ui.txt"), "a", encoding="utf-8") as f:
+                        f.write("%s %s: %d new, %d translated\n" % (time.strftime("%H:%M:%S"), g.get("name"), len(todo), len(rows)))
+                except OSError:
+                    pass
+        except Exception:  # noqa
+            pass
+        time.sleep(2)
+
+
+LIB_PATH = os.path.join(CACHE_DIR, "library.json")
+
+
+class Callbacks:
+    """قنوات التواصل بين المحرك والواجهة (أي واجهة)."""
+
+    def __init__(self, log=print, status=print, progress=None, stage=None, stop=None):
+        self.log = log
+        self.status = status
+        self.progress = progress or (lambda d, n: None)
+        self.stage = stage or (lambda i: None)
+        self.stop = stop or threading.Event()
+
+
+SLOW_PROVIDERS = ("ollama", "lmstudio", "custom")
+BASE_PROVIDERS = ("google", "ms_free")  # الترجمة الأساسية دائماً بهما (سريعة ومجانية)؛ الذكاء الاصطناعي للتحسين
+
+
+def is_ai_provider(p):
+    """خدمة ذكاء اصطناعي (بطيئة/بحصة): تُستخدم لتحسين الترجمة في الخلفية لا للترجمة الأساسية."""
+    return p in SLOW_PROVIDERS or (PROVIDER_SPECS.get(p) or {}).get("group") == "ذكاء اصطناعي"
+
+
+def refine_enabled(root):
+    """تحسين الترجمة بالذكاء الاصطناعي مفعّل لهذه اللعبة؟ (يُطفأ من قائمة اللعبة)."""
+    return (lib_get(root) or {}).get("refine_on", True) is not False
+
+
+def make_live_translator(cfg, root=None):
+    """للترجمة أثناء اللعب: النماذج المحلية بطيئة جداً، فنستخدم خدمة سريعة إلا إذا اختار المستخدم غير ذلك."""
+    if is_ai_provider(cfg.get("provider")) and cfg.get("live_fast", True):
+        return Translator(cfg.get("live_fast_provider", "google"), source_lang=(cfg.get("source_lang") or "auto"),
+                          glossary=list(cfg.get("glossary") or []) + names_glossary(root))
+    return make_translator(cfg, root)
+
+
+def make_translator(cfg, root=None):
+    notes = cfg.get("notes", "")
+    e = lib_get(root) if root else None
+    if e and e.get("name"):
+        notes = ("Game title: %s\n" % e["name"]) + notes
+    return Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
+                      cfg.get("base_url", "").strip(), (cfg.get("source_lang") or "auto").strip(),
+                      notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""))
+
+
+# ---------------- ترجمة سريعة أولاً ثم تحسين بالنموذج المحلي في الخلفية ----------------
+def _draft_path(root):
+    import hashlib
+    return os.path.join(CACHE_DIR, "drafts", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12] + ".json")
+
+
+def drafts_load(root):
+    try:
+        return set(json.load(open(_draft_path(root), encoding="utf-8")))
+    except Exception:  # noqa
+        return set()
+
+
+def drafts_save(root, drafts):
+    p = _draft_path(root)
+    try:
+        if not drafts:
+            if os.path.exists(p):
+                os.remove(p)
+            return
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(sorted(drafts), f, ensure_ascii=False)
+        os.replace(p + ".tmp", p)
+    except OSError:
+        pass
+
+
+# ---------------- «هذه الجملة غلط»: F8 داخل اللعبة ----------------
+def _flags_path(root):
+    import hashlib
+    return os.path.join(CACHE_DIR, "flags", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12] + ".json")
+
+
+def flags_load(root):
+    try:
+        return list(json.load(open(_flags_path(root), encoding="utf-8")))
+    except Exception:  # noqa
+        return []
+
+
+def flags_save(root, flags):
+    p = _flags_path(root)
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(list(dict.fromkeys(flags)), f, ensure_ascii=False)
+        os.replace(p + ".tmp", p)
+    except OSError:
+        pass
+
+
+def _flag_words(t):
+    """كلمات النص العربي بترتيبها المنطقي، سواء كان النص مكتوباً عادياً أو مجهّزاً للعرض (أشكال الحروف + معكوس)."""
+    import unicodedata
+    t = t or ""
+    vis = bool(re.search("[\uFB50-\uFDFF\uFE70-\uFEFF\u202d\u202e]", t))
+    if vis:  # لام-ألف المركّبة: نفكّها بالعكس كي تعود صحيحة بعد قلب الكلمة
+        t = re.sub("[\uFEF5-\uFEFC]", lambda m: unicodedata.normalize("NFKC", m.group())[::-1], t)
+    t = unicodedata.normalize("NFKC", t)
+    t = re.sub(r"\x1b\S*|\\[A-Za-z]+(\[[^\]]*\]|<[^>]*>)?|<[^>]*>|\{[^}]*\}|\[[^\]]*\]", " ", t)
+    t = re.sub("[\u064B-\u065F\u0670\u0640]", "", t)
+    words = re.findall("[\u0621-\u064A]+", t)
+    return {w[::-1] if vis else w for w in words}
+
+
+def collect_flags(root, info, proj):
+    """يقرأ ما أبلغت عنه داخل اللعبة (F8) ويطابقه مع نصوص المشروع. يعيد قائمة النصوص الأصلية المُبلّغ عنها."""
+    flags = flags_load(root)
+    dirs = {root, os.path.join(root, "www"), os.path.join(root, "game")}
+    for k in ("game_dir", "data_dir"):
+        if info and info.get(k):
+            dirs.add(info[k])
+            dirs.add(os.path.dirname(info[k]))
+    entries = []
+    for d in dirs:
+        fp = os.path.join(d, "arabizer_flags.txt")
+        if not os.path.isfile(fp):
+            continue
+        try:
+            raw = open(fp, encoding="utf-8", errors="replace").read()
+            os.replace(fp, fp + ".read")
+        except OSError:
+            continue
+        for ln in raw.splitlines():
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                if e.get("hex"):
+                    try:
+                        e["text"] = bytes.fromhex(e["hex"]).decode("utf-8", "replace")
+                    except ValueError:
+                        pass
+                entries.append(e)
+    if not entries:
+        return flags
+    srcs = list(dict.fromkeys(proj.sources()))
+    have = set(srcs)
+    words = None
+    for e in entries:
+        s = e.get("src")
+        if s and s in have:
+            flags.append(s)
+            continue
+        text = e.get("text") or ""
+        if text in have:
+            flags.append(text)
+            continue
+        W = _flag_words(text)
+        if not W:
+            continue
+        if words is None:
+            words = [(x, _flag_words(proj.memory.get(x, ""))) for x in srcs if proj.memory.get(x)]
+        scored = []
+        for x, T in words:
+            if T and len(T & W) >= max(1, int(len(T) * 0.8 + 0.5)):
+                scored.append((len(T & W), x))
+        scored.sort(key=lambda a: -a[0])
+        flags.extend(x for _, x in scored[:6])
+    flags = list(dict.fromkeys(flags))
+    flags_save(root, flags)
+    return flags
+
+
+def fast_first_enabled(cfg):
+    """الترجمة الأساسية بـ Google/Microsoft أولاً (لتلعب فوراً) ثم يحسّنها الذكاء الاصطناعي المختار في الخلفية."""
+    return is_ai_provider(cfg.get("provider")) and cfg.get("fast_first", True)
+
+
+# عبارات قوائم الألعاب الشائعة: ترجمتها ثابتة (المترجم الآلي يخطئ فيها، مثل Quit = «الإقلاع عن التدخين»)
+KNOWN_UI = {
+    "Are you sure you want to quit?": "هل أنت متأكد أنك تريد الخروج؟",
+    "Are you sure you want to quit the game?": "هل أنت متأكد أنك تريد الخروج من اللعبة؟",
+    "Are you sure you want to return to the main menu?\nThis will lose unsaved progress.":
+        "هل أنت متأكد أنك تريد العودة إلى القائمة الرئيسية؟\nسيضيع التقدم غير المحفوظ.",
+    "Are you sure you want to return to the main menu?": "هل أنت متأكد أنك تريد العودة إلى القائمة الرئيسية؟",
+    "Are you sure you want to overwrite your save?": "هل أنت متأكد أنك تريد الحفظ فوق هذا الحفظ؟",
+    "Are you sure you want to delete this save?": "هل أنت متأكد أنك تريد حذف هذا الحفظ؟",
+    "Loading will lose unsaved progress.\nAre you sure you want to do this?":
+        "التحميل سيُضيّع التقدم غير المحفوظ.\nهل أنت متأكد؟",
+    "Are you sure you want to skip unseen dialogue to the next choice?":
+        "هل تريد تخطي الحوار غير المقروء حتى الخيار التالي؟",
+    "Are you sure you want to skip to the next choice?": "هل تريد التخطي إلى الخيار التالي؟",
+    "Are you sure you want to end the replay?": "هل تريد إنهاء الإعادة؟",
+    "Are you sure you want to begin skipping?": "هل تريد بدء التخطي؟",
+    "Yes": "نعم", "No": "لا", "Quit": "خروج", "Exit": "خروج", "Shutdown": "خروج", "Exit Game": "الخروج من اللعبة",
+    "Start": "ابدأ", "Load": "تحميل", "Save": "حفظ", "Preferences": "الإعدادات", "Prefs": "الإعدادات",
+    "Options": "الخيارات", "Settings": "الإعدادات", "About": "حول اللعبة", "Help": "مساعدة", "Return": "رجوع",
+    "Back": "رجوع", "History": "السجل", "Skip": "تخطي", "Auto": "تلقائي", "Q.Save": "حفظ سريع",
+    "Q.Load": "تحميل سريع", "Quick Save": "حفظ سريع", "Quick Load": "تحميل سريع", "Main Menu": "القائمة الرئيسية",
+    "New Game": "لعبة جديدة", "Continue": "متابعة", "To Title": "إلى الشاشة الرئيسية", "Title": "الشاشة الرئيسية",
+    "Display": "العرض", "Window": "نافذة", "Fullscreen": "ملء الشاشة", "Rollback Side": "جهة الرجوع",
+    "Disable": "تعطيل", "Left": "يسار", "Right": "يمين", "Unseen Text": "النص غير المقروء",
+    "After Choices": "بعد الخيارات", "Transitions": "الانتقالات", "Text Speed": "سرعة النص",
+    "Auto-Forward Time": "وقت التقدم التلقائي", "Music Volume": "مستوى الموسيقى", "Sound Volume": "مستوى المؤثرات",
+    "Voice Volume": "مستوى الأصوات", "Mute All": "كتم الكل", "Automatic saves": "حفظ تلقائي",
+    "Quick saves": "حفظات سريعة", "Empty Slot": "خانة فارغة", "Language": "اللغة", "Gallery": "المعرض",
+    "Extras": "إضافات", "Credits": "الشكر", "Replay": "إعادة", "Patreon": "Patreon", "Discord": "Discord",
+    "On": "تشغيل", "Off": "إيقاف", "OK": "موافق", "Ok": "موافق", "Confirm": "تأكيد", "Cancel": "إلغاء",
+    "Close": "إغلاق", "Apply": "تطبيق", "Default": "افتراضي", "Reset": "إعادة ضبط", "Select": "اختيار",
+    "Next": "التالي", "Previous": "السابق", "Up": "أعلى", "Down": "أسفل", "Keyboard": "لوحة المفاتيح",
+    "Gamepad": "يد التحكم", "Controller": "يد التحكم", "Mouse": "الماوس", "Sound": "الصوت", "Graphics": "الرسوميات",
+    "Steam Settings": "إعدادات Steam", "Normal": "عادي", "Slow": "بطيء", "Fast": "سريع", "Medium": "متوسط",
+    "High": "عالٍ", "Low": "منخفض", "Read": "المقروء", "Battle": "المعركة", "Vibration": "الاهتزاز",
+    "Press Any Button": "اضغط أي زر", "Press any button": "اضغط أي زر", "Press Any Key": "اضغط أي مفتاح",
+    "Loading": "جارٍ التحميل", "Loading...": "جارٍ التحميل...", "Saving": "جارٍ الحفظ", "Saving...": "جارٍ الحفظ...",
+}
+# أسماء أزرار يد التحكم ولوحة المفاتيح: تبقى كما هي (ترجمة «Y» إلى «ي» أو «R1» إلى «1ر» تُفسد أيقونات الأزرار)
+BUTTON_TOKEN_RE = re.compile(r"^(?:[A-Z]|[LR][1-3]|[LR][BTS]|Z[LR]|SL|SR|LSB|RSB|Esc|Tab|Enter|Space|Shift|Ctrl|Alt|"
+                             r"F\d{1,2}|PgUp|PgDn|Del|Ins|Home|End|[↑↓←→]|D-?Pad)$")
+
+
+_DATA_IDENT_RE = re.compile(r"^[\w.\-:/\\]+$")
+_DATA_DATE_RE = re.compile(r"^\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[ T,]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?)?$")
+_DATA_TIME_RE = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?$")
+
+
+def is_data_text(s):
+    """نص بيانات لا يُترجم أثناء اللعب: أسماء ملفات الحفظ والمعرّفات والتواريخ والأوقات والأرقام الطويلة.
+    بعض الألعاب تقرأ هذه النصوص من الواجهة نفسها (مثل اسم الحفظ في قائمة التحميل)، فترجمتها تُفسد
+    التحميل: في Third Crisis ظهرت الشخصيات بلا ملابس ولا شعر بعد ترجمة ‎Autosave-133616…‎."""
+    t = (s or "").strip()
+    if not t:
+        return False
+    if _DATA_DATE_RE.match(t) or _DATA_TIME_RE.match(t):
+        return True
+    if re.search(r"\d{6,}", t):  # معرّفات وطوابع زمنية طويلة
+        return True
+    return " " not in t and bool(_DATA_IDENT_RE.match(t)) and bool(re.search(r"\d", t)) \
+        and bool(re.search(r"[_\-.]", t))
+
+
+def is_button_token(s):
+    return bool(BUTTON_TOKEN_RE.match((s or "").strip()))
+_KNOWN_UI_LOW = {k.lower(): v for k, v in KNOWN_UI.items()}
+
+
+def unity_clean_autotr(root, wrap=None):
+    """ينظّف ملف ترجمات XUnity التلقائية قبل التشغيل: يحذف ترجمات أسماء الأزرار (تُفسد أيقوناتها)،
+    ويصحّح عبارات القوائم الشائعة بترجمتها الثابتة."""
+    try:
+        r = detect_game(root).get("root") or root
+    except Exception:  # noqa
+        r = root
+    path = os.path.join(r, "BepInEx", "Translation", "ar", "Text", "_AutoGeneratedTranslations.txt")
+    if not os.path.isfile(path):
+        return 0
+    try:
+        lines = open(path, encoding="utf-8-sig").read().split("\n")
+    except OSError:
+        return 0
+    out, ch = [], 0
+    live = None
+    if wrap is None:
+        try:
+            wrap = int((lib_get(root) or {}).get("wrap") or 0)
+        except (TypeError, ValueError):
+            wrap = 0
+    wrap = wrap if wrap >= 12 else 0
+    if wrap:
+        try:
+            live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+        except Exception:  # noqa
+            live = {}
+    for ln in lines:
+        if "=" in ln and not ln.startswith("//"):
+            k = ln.split("=", 1)[0]
+            kk = k.replace("\\=", "=")
+            if is_button_token(kk) or is_data_text(kk.replace("\\n", "\n")):
+                ch += 1
+                continue
+            try:
+                _src = kk.replace("\\n", "\n")
+                _v = ln.split("=", 1)[1]
+                bad = False
+                for en, ar in learned_names().items():
+                    if en in _src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", _src) \
+                            and arabize(ar, "reshape_reverse", 0) not in _v:
+                        bad = True
+                        break
+                if not bad and has_arabic(_v):
+                    bad = any(_name_candidate(w) for w in _LATIN_WORD.findall(_v))
+                if bad:  # الاسم مكتوب خطأ في هذه الترجمة المحفوظة: نحذفها لتُترجم من جديد بالاسم الصحيح
+                    ch += 1
+                    continue
+            except Exception:  # noqa
+                pass
+            if wrap and live:  # طول سطر محدد لهذه اللعبة: نعيد تقسيم كل ترجمة معروفة
+                src = kk.replace("\\n", "\n")
+                lt = live.get(src)
+                if lt and not is_button_token(src):
+                    nv = arabize(match_lines(src, known_ui(src) or fix_name_tr(src, lt)),
+                                 "reshape_reverse", wrap).replace("\n", "\\n").replace("=", "\\=")
+                    nl = k + "=" + nv
+                    if nl != ln:
+                        ch += 1
+                    out.append(nl)
+                    continue
+            if "\\n" in kk:  # الأصل على عدة أسطر: نعيد بناء الترجمة بنفس عدد الأسطر
+                if live is None:
+                    try:
+                        live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+                    except Exception:  # noqa
+                        live = {}
+                src = kk.replace("\\n", "\n")
+                lt = live.get(src)
+                cur_v = ln.split("=", 1)[1] if "=" in ln else ""
+                if lt and cur_v.count("\\n") < src.count("\n"):
+                    nv = arabize(match_lines(src, lt), "reshape_reverse", 0).replace("\n", "\\n").replace("=", "\\=")
+                    ln = k + "=" + nv
+                    ch += 1
+                    out.append(ln)
+                    continue
+            kv = KNOWN_UI.get(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
+            if not kv and _name_candidate(kk.strip()) and "=" in ln:
+                v0 = ln.split("=", 1)[1]
+                if len(v0.split()) >= 2 or not has_arabic(v0):
+                    kv = name_translit(kk.strip())
+            if kv:
+                nv = arabize(kv, "reshape_reverse", 0).replace("=", "\\=")
+                nl = k + "=" + nv
+                if nl != ln:
+                    ln = nl
+                    ch += 1
+        out.append(ln)
+    if ch:
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8-sig") as f:
+                f.write("\n".join(out))
+            os.replace(path + ".tmp", path)
+        except OSError:
+            return 0
+    return ch
+
+
+def known_ui(s):
+    """ترجمة ثابتة لعبارة قائمة شائعة (مع الإبقاء على المسافات حولها)، أو None."""
+    if not s:
+        return None
+    core = s.strip()
+    v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower())
+    if v is None:
+        return None
+    return s[:len(s) - len(s.lstrip())] + v + s[len(s.rstrip()):]
+
+
+def translate_project(proj, cfg, cb, todo=None, draft_root=None):
+    for _s in list(proj.sources()):  # العبارات الشائعة بترجمتها الصحيحة دائماً (وتصحيح أي ترجمة خاطئة سابقة)
+        _k = known_ui(_s)
+        if _k:
+            proj.memory[_s] = _k
+    if todo is None:  # ما تُرجم أثناء اللعب (الترجمة المباشرة) لا نترجمه مرة أخرى
+        live = _live_memory()
+        if live:
+            for _s in proj.missing():
+                _t = live.get(_s)
+                if _t and has_arabic(_t) and code_intact(_s, _t):
+                    proj.memory[_s] = _t
+    todo = proj.missing() if todo is None else list(todo)
+    if not todo:
+        return 0, 0
+    cb.stop.clear()
+    if draft_root and fast_first_enabled(cfg):
+        # الترجمة الأساسية بـ Google/Microsoft الآن لتلعب فوراً، ثم يحسّنها الذكاء الاصطناعي في الخلفية (إن كان مفعّلاً للعبة)
+        cb.status(("ترجمة %d نص بـ Google، ثم يحسّنها الذكاء الاصطناعي في الخلفية..." if refine_enabled(draft_root)
+                   else "ترجمة %d نص بـ Google (التحسين بالذكاء الاصطناعي معطّل لهذه اللعبة)...") % len(todo))
+        res, errs = make_live_translator(dict(cfg, live_fast=True), draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
+        if res:
+            d = drafts_load(draft_root)
+            d.update(res)
+            drafts_save(draft_root, d)
+        if errs and not cb.stop.is_set() and refine_enabled(draft_root):  # ما فشل سريعاً يترجمه الذكاء الاصطناعي مباشرة
+            cb.status("إكمال %d نص بالنموذج المحلي..." % len(errs))
+            res2, errs = make_translator(cfg, draft_root).translate([s for s, _ in errs], progress=None, stop=cb.stop)
+            res.update(res2)
+    else:
+        cb.status("جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
+        res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
+    proj.memory.update(res)
+    for s, e in errs[:10]:
+        cb.log("  ✘ %s → %s" % (s[:50], friendly_error(e)))
+    if len(errs) > 10:
+        cb.log("  ... و %d أخطاء أخرى" % (len(errs) - 10))
+    return len(res), len(errs)
+
+
+# ---------------- أسماء الشخصيات: تُستخرج وتُكتب بالعربية مرة واحدة وتثبت في كل الترجمات ----------------
+NAME_STOP = set("""i you he she it we they me him her us them my your his our their mom dad mother father sister
+brother son daughter wife husband uncle aunt grandma grandpa granny master mistress lady lord sir madam king queen
+prince princess guard soldier man woman girl boy kid child teacher student doctor nurse boss maid butler narrator
+voice unknown stranger everyone all both player hero heroine villain monster demon angel god goddess will may rose
+hope grace faith joy mark bill sky summer april june august art fox wolf cat dog bear lion tiger crow raven dawn
+night day morning evening rain snow storm star moon sun river wood stone ash ivy holly lily daisy violet ruby
+amber jade pearl crystal honey candy sugar sweet cookie""".split())
+
+
+def names_path(root):
+    import hashlib
+    return os.path.join(CACHE_DIR, "names", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12] + ".json")
+
+
+def names_load(root):
+    try:
+        return [list(x) for x in json.load(open(names_path(root), encoding="utf-8")) if len(x) >= 2]
+    except Exception:  # noqa
+        return []
+
+
+def names_save(root, pairs):
+    p = names_path(root)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    json.dump([[a, b] for a, b in pairs if a], open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
+def _name_ok(n):
+    n = (n or "").strip()
+    if not (2 <= len(n) <= 30) or has_arabic(n) or TOKEN_RE.search(n):
+        return False
+    words = n.split()
+    if not (1 <= len(words) <= 3):
+        return False
+    if not all(re.fullmatch(r"[A-Z][A-Za-z'\-\.]*", w) for w in words):
+        return False
+    return not (len(words) == 1 and n.lower() in NAME_STOP)
+
+
+def find_names(info, proj=None):
+    """أسماء الشخصيات حسب المحرك (الممثلون، أسماء المتحدثين، Character في Ren'Py...)."""
+    eng, out = info.get("engine"), []
+    try:
+        if eng == "rpgmaker":
+            for d in info.get("data_dirs") or [info.get("data_dir")]:
+                fp = os.path.join(d or "", "Actors.json")
+                if os.path.isfile(fp):
+                    out += [a.get("name", "") for a in json.load(open(fp, encoding="utf-8")) if isinstance(a, dict)]
+            for f in (proj.files if proj else []):
+                for eid, t in f.get("entries") or []:
+                    if eid.endswith('"parameters", 4]'):  # اسم المتحدث في MZ
+                        out.append(t)
+        elif eng == "rgss":
+            for f in info.get("files") or []:
+                if re.match(r"Actors\.", os.path.basename(f)) and os.path.isfile(f):
+                    assets = rgss_assets(f)
+                    for a in marshal_load(open(f, "rb").read()):
+                        if isinstance(a, RObj) and isinstance(a.ivars.get("@name"), RStr) and \
+                                a.ivars["@name"].text().strip().lower() not in assets:
+                            out.append(a.ivars["@name"].text())
+        elif eng == "renpy":
+            rx = re.compile(r"""Character\(\s*(?:_\(\s*)?u?["']([^"'\[\]{}\n]{1,30})["']""")
+            for fp in _walk_files(info.get("game_dir") or "", {".rpy"}):
+                try:
+                    out += rx.findall(open(fp, encoding="utf-8", errors="replace").read())
+                except OSError:
+                    pass
+        elif eng == "tyrano":
+            for fp in info.get("files") or []:
+                if fp.endswith(".ks") and os.path.isfile(fp):
+                    out += re.findall(r'jname\s*=\s*"([^"]+)"', open(fp, encoding="utf-8", errors="replace").read())
+    except Exception:  # noqa
+        pass
+    seen, res = set(), []
+    for n in out:
+        n = (n or "").strip()
+        if _name_ok(n) and n not in seen:
+            seen.add(n)
+            res.append(n)
+    return res[:80]
+
+
+def transliterate_names(names, cfg):
+    """يكتب الأسماء بحروف عربية (نقل صوتي لا ترجمة معنى). يعيد {الاسم: بالعربي}."""
+    if not names:
+        return {}
+    t = Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
+                   cfg.get("base_url", "").strip(), "en", "", glossary=[], region=cfg.get("region", ""))
+    out = {}
+    if t.kind in ("oai", "anthropic"):
+        t._prompt = lambda: ("Transliterate each character name in the JSON array into Arabic script phonetically "
+                             "(how it sounds, never translate its meaning). Return ONLY a JSON array of the same length.")
+        try:
+            for i in range(0, len(names), 40):
+                part = names[i:i + 40]
+                for n, a in zip(part, t._llm(part)):
+                    if has_arabic(a):
+                        out[n] = a.strip()
+            return out
+        except Exception:  # noqa
+            pass
+        t = Translator("google", source_lang="en")
+    sent = {"My name is %s." % n: n for n in names}
+    res, _errs = t.translate(list(sent))
+    for s, tr in res.items():
+        m = re.search(r"(?:اسمي|إسمي)\s+(.+?)\s*[.۔!]?\s*$", tr or "")
+        if m and has_arabic(m.group(1)) and len(m.group(1).split()) <= len(sent[s].split()) + 1:
+            out[sent[s]] = m.group(1).strip()
+    return out
+
+
+def ensure_names(info, proj, cfg, cb=None):
+    """يكتشف الأسماء الجديدة ويكتبها بالعربية ويحفظها لهذه اللعبة. يعيد الأزواج [الاسم، بالعربي]."""
+    if not cfg.get("auto_names", True):
+        return names_load(info["root"])
+    pairs = names_load(info["root"])
+    have = {a for a, _ in pairs}
+    new = [n for n in find_names(info, proj) if n not in have]
+    if new:
+        if cb:
+            cb.status("كتابة أسماء الشخصيات بالعربية (%d اسم) لتثبت في كل الترجمة..." % len(new))
+        try:
+            tr = transliterate_names(new, cfg)
+        except Exception:  # noqa
+            tr = {}
+        pairs += [[n, tr[n]] for n in new if tr.get(n)]
+        names_save(info["root"], pairs)
+        if cb and tr:
+            cb.log("أسماء الشخصيات: " + "، ".join("%s ← %s" % (n, tr[n]) for n in new if tr.get(n))[:400])
+    return pairs
+
+
+def _names_applied_path(root):
+    return names_path(root)[:-5] + "_applied.json"
+
+
+def names_applied(root):
+    """الأسماء كما طُبّقت آخر مرة على الترجمات المحفوظة (لنعرف الكتابة القديمة التي نستبدلها)."""
+    try:
+        return dict(json.load(open(_names_applied_path(root), encoding="utf-8")))
+    except Exception:  # noqa
+        return None
+
+
+def _memory_files(root):
+    import glob
+    paths = []
+    for c in [root] + find_backups(root):
+        paths += glob.glob(os.path.join(c, BACKUP_DIR + "*", "memory.json"))
+    try:
+        info = detect_game(root)
+        g = info.get("game_dir")
+        if g:
+            paths += [_game_cache_path(g), os.path.join(g, "arabizer_ar.json")]
+    except Exception:  # noqa
+        pass
+    paths.append(_draft_path(root))
+    return [p for p in dict.fromkeys(paths) if os.path.isfile(p)]
+
+
+def names_apply(root, old=None):
+    """يطبّق أسماء الشخصيات الحالية على كل الترجمات المحفوظة دون ترجمة جديدة:
+    الكتابة العربية القديمة للاسم تُستبدل بالجديدة، والاسم الذي بقي بالإنجليزي في الترجمة يُكتب بالعربي.
+    يعيد عدد الترجمات التي تغيّرت."""
+    pairs = [(a, b) for a, b in ((x[0], x[1]) for x in names_load(root)) if a and b]
+    old = names_applied(root) if old is None else old
+    old = old or {}
+    rules = []
+    for en, ar in sorted(pairs, key=lambda x: -len(x[0])):
+        rx_en = re.compile(r"(?<![\w])" + re.escape(en) + r"(?![\w])")
+        o = old.get(en)
+        rx_old = re.compile(r"(?<![\w])" + re.escape(o) + r"(?![\w])") if o and o != ar else None
+        rules.append((rx_en, rx_old, ar))
+    changed = 0
+    for fp in _memory_files(root):
+        try:
+            d = json.load(open(fp, encoding="utf-8"))
+        except Exception:  # noqa
+            continue
+        mem = d.get("memory", d) if isinstance(d, dict) else None
+        if not isinstance(mem, dict):
+            continue
+        n = 0
+        for src, tr in list(mem.items()):
+            if not isinstance(tr, str) or not tr:
+                continue
+            new = tr
+            for rx_en, rx_old, ar in rules:
+                if not rx_en.search(src):
+                    continue
+                if rx_old is not None:
+                    new = rx_old.sub(ar, new)
+                if has_arabic(new):
+                    new = rx_en.sub(ar, new)
+            if new != tr:
+                mem[src] = new
+                n += 1
+        if n:
+            _write_text(fp, json.dumps(d, ensure_ascii=False, indent=1))
+            changed += n
+    p = _names_applied_path(root)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    json.dump(dict(pairs), open(p, "w", encoding="utf-8"), ensure_ascii=False)
+    return changed
+
+
+def names_glossary(root):
+    """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية)."""
+    return [(a, b, True) for a, b in names_load(root) if a and b] if root else []
+
+

@@ -1,0 +1,873 @@
+# @arabizer-part indent=4
+# ---------------------------------------------------------------
+# يد التحكم (ستيم دك / إكس بوكس / بلايستيشن على لينكس): التنقل بالأزرار بدل الفأرة
+# نقرأ /dev/input/js* مباشرة (بدون مكتبات)، ونحوّل الأزرار إلى تنقل مكاني بين عناصر الواجهة.
+# ---------------------------------------------------------------
+class PadReader(QtCore.QObject):
+    """يد التحكم على كل المنصات بأسماء موحّدة (a b x y lb rb back start، والمحاور lx ly rx ry dx dy):
+        1) SDL2 (ماك/ويندوز/لينكس) من حزمة pysdl2-dll — تُثبَّت تلقائياً أول مرة.
+        2) احتياط بلا مكتبات: لينكس /dev/input/js* (ستيم دك)، ويندوز XInput."""
+    button = Signal(str, bool)
+    axis = Signal(str, float)
+    JS_BTN = {0: "a", 1: "b", 2: "x", 3: "y", 4: "lb", 5: "rb", 6: "back", 7: "start"}
+    JS_AX = {0: "lx", 1: "ly", 3: "rx", 4: "ry", 6: "dx", 7: "dy"}
+    SDL_BTN = {0: "a", 1: "b", 2: "x", 3: "y", 4: "back", 6: "start", 9: "lb", 10: "rb"}
+    SDL_DPAD = {11: ("dy", -1), 12: ("dy", 1), 13: ("dx", -1), 14: ("dx", 1)}
+    SDL_AX = {0: "lx", 1: "ly", 2: "rx", 3: "ry"}
+
+    def __init__(self):
+        super().__init__()
+        self.sdl = None
+        self.ctrls = {}
+        self.state = {}
+        self.js_open = {}
+        self.xi = None
+        self.poll = QtCore.QTimer(self)
+        self.poll.setInterval(16)
+        self.poll.timeout.connect(self._poll)
+        if not self._sdl_init():
+            threading.Thread(target=self._sdl_install, daemon=True).start()
+            self._fallback()
+
+    # ---------- SDL2 ----------
+    def _sdl_lib(self):
+        import ctypes
+        try:
+            import sdl2dll  # noqa
+            d = sdl2dll.get_dllpath()
+            for n in os.listdir(d):
+                if re.match(r"(lib)?SDL2(-2\.0)?\.(dll|dylib|so)", n) or n.startswith("libSDL2-2.0.so"):
+                    return ctypes.CDLL(os.path.join(d, n))
+        except Exception:  # noqa
+            pass
+        import ctypes.util
+        for n in ("SDL2", "SDL2-2.0"):
+            p = ctypes.util.find_library(n)
+            if p:
+                try:
+                    return ctypes.CDLL(p)
+                except OSError:
+                    pass
+        for p in ("libSDL2-2.0.so.0", "/usr/lib/libSDL2-2.0.so.0", "/usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0"):
+            try:
+                return ctypes.CDLL(p)
+            except OSError:
+                pass
+        return None
+
+    def _sdl_init(self):
+        import ctypes
+        lib = self._sdl_lib()
+        if lib is None:
+            return False
+        try:
+            lib.SDL_SetHint(b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", b"1")
+            if lib.SDL_Init(0x2000 | 0x200) != 0:  # GAMECONTROLLER | JOYSTICK
+                return False
+            lib.SDL_GameControllerOpen.restype = ctypes.c_void_p
+            lib.SDL_GameControllerGetAxis.restype = ctypes.c_int16
+            lib.SDL_GameControllerGetAxis.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.SDL_GameControllerGetButton.restype = ctypes.c_uint8
+            lib.SDL_GameControllerGetButton.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.SDL_GameControllerGetAttached.argtypes = [ctypes.c_void_p]
+            lib.SDL_GameControllerClose.argtypes = [ctypes.c_void_p]
+        except Exception:  # noqa
+            return False
+        self.sdl = lib
+        self.n_scan = 0
+        self.poll.start()
+        return True
+
+    def _sdl_install(self):
+        """تثبيت مكتبة يد التحكم مرة واحدة في الخلفية، ثم تفعيلها دون إعادة تشغيل."""
+        import subprocess
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check",
+                                "pysdl2-dll"], capture_output=True, timeout=600)
+            if r.returncode == 0:
+                QtCore.QTimer.singleShot(0, self._after_install)
+        except Exception:  # noqa
+            pass
+
+    def _after_install(self):
+        if self.sdl is None and self._sdl_init():
+            self.xi = None  # SDL أشمل من الاحتياط
+
+    def _sdl_poll(self):
+        lib = self.sdl
+        self.n_scan = (self.n_scan + 1) % 60
+        if self.n_scan == 0 or not self.ctrls:  # يد جديدة أو انفصلت
+            lib.SDL_GameControllerUpdate()
+            for k, c in list(self.ctrls.items()):
+                if not lib.SDL_GameControllerGetAttached(c):
+                    lib.SDL_GameControllerClose(c)
+                    del self.ctrls[k]
+            if not self.ctrls:
+                for i in range(lib.SDL_NumJoysticks()):
+                    if lib.SDL_IsGameController(i):
+                        c = lib.SDL_GameControllerOpen(i)
+                        if c:
+                            self.ctrls[i] = c
+        lib.SDL_GameControllerUpdate()
+        btn, ax = {}, {"dx": 0.0, "dy": 0.0}
+        for c in self.ctrls.values():
+            for i, nm in self.SDL_BTN.items():
+                btn[nm] = btn.get(nm) or bool(lib.SDL_GameControllerGetButton(c, i))
+            for i, (nm, d) in self.SDL_DPAD.items():
+                if lib.SDL_GameControllerGetButton(c, i):
+                    ax[nm] = float(d)
+            for i, nm in self.SDL_AX.items():
+                v = lib.SDL_GameControllerGetAxis(c, i) / 32767.0
+                if abs(v) > abs(ax.get(nm, 0.0)):
+                    ax[nm] = v
+        self._emit(btn, ax)
+
+    # ---------- الاحتياط ----------
+    def _fallback(self):
+        if sys.platform.startswith("linux"):
+            threading.Thread(target=self._js_scan, daemon=True).start()
+        elif os.name == "nt":
+            import ctypes
+            for n in ("xinput1_4", "xinput1_3", "xinput9_1_0"):
+                try:
+                    self.xi = getattr(ctypes.windll, n)
+                    break
+                except OSError:
+                    pass
+            if self.xi is not None:
+                self.poll.start()
+
+    def _xi_poll(self):
+        import ctypes
+
+        class GP(ctypes.Structure):
+            _fields_ = [("wButtons", ctypes.c_ushort), ("bLT", ctypes.c_ubyte), ("bRT", ctypes.c_ubyte),
+                        ("lx", ctypes.c_short), ("ly", ctypes.c_short), ("rx", ctypes.c_short), ("ry", ctypes.c_short)]
+
+        class ST(ctypes.Structure):
+            _fields_ = [("dwPacketNumber", ctypes.c_uint), ("gp", GP)]
+        btn, ax = {}, {"dx": 0.0, "dy": 0.0}
+        for i in range(4):
+            st = ST()
+            if self.xi.XInputGetState(i, ctypes.byref(st)) != 0:
+                continue
+            b = st.gp.wButtons
+            for bit, nm in ((0x1000, "a"), (0x2000, "b"), (0x4000, "x"), (0x8000, "y"), (0x100, "lb"),
+                            (0x200, "rb"), (0x20, "back"), (0x10, "start")):
+                btn[nm] = btn.get(nm) or bool(b & bit)
+            if b & 0x1:
+                ax["dy"] = -1.0
+            if b & 0x2:
+                ax["dy"] = 1.0
+            if b & 0x4:
+                ax["dx"] = -1.0
+            if b & 0x8:
+                ax["dx"] = 1.0
+            for nm, v, inv in (("lx", st.gp.lx, 1), ("ly", st.gp.ly, -1), ("rx", st.gp.rx, 1), ("ry", st.gp.ry, -1)):
+                v = inv * v / 32767.0
+                if abs(v) > abs(ax.get(nm, 0.0)):
+                    ax[nm] = v
+        self._emit(btn, ax)
+
+    def _js_scan(self):
+        import glob
+        while self.sdl is None:
+            for dev in glob.glob("/dev/input/js*"):
+                if dev not in self.js_open:
+                    try:
+                        fd = os.open(dev, os.O_RDONLY)
+                    except OSError:
+                        continue
+                    self.js_open[dev] = fd
+                    threading.Thread(target=self._js_read, args=(dev, fd), daemon=True).start()
+            time.sleep(3)
+
+    def _js_read(self, dev, fd):
+        import struct
+        try:
+            while self.sdl is None:
+                ev = os.read(fd, 8)
+                if len(ev) < 8:
+                    break
+                _t, val, typ, num = struct.unpack("IhBB", ev)
+                if typ & 0x80:
+                    continue
+                if typ & 0x01 and num in self.JS_BTN:
+                    self.button.emit(self.JS_BTN[num], bool(val))
+                elif typ & 0x02 and num in self.JS_AX:
+                    self.axis.emit(self.JS_AX[num], val / 32767.0)
+        except OSError:
+            pass
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            self.js_open.pop(dev, None)
+
+    # ---------- إرسال التغييرات فقط ----------
+    def _poll(self):
+        try:
+            if self.sdl is not None:
+                self._sdl_poll()
+            elif self.xi is not None:
+                self._xi_poll()
+        except Exception as ex:  # noqa
+            print("pad:", ex)
+            self.poll.stop()
+
+    def _emit(self, btn, ax):
+        for nm, v in btn.items():
+            if self.state.get(nm, False) != v:
+                self.state[nm] = v
+                self.button.emit(nm, v)
+        for nm, v in ax.items():
+            old = self.state.get("ax_" + nm, 0.0)
+            if abs(old - v) > 0.08 or (v == 0.0 and old != 0.0):
+                self.state["ax_" + nm] = v
+                self.axis.emit(nm, v)
+
+class Osk(QtWidgets.QWidget):
+    """لوحة مفاتيح على الشاشة (عربي/إنجليزي/أرقام) تعمل بيد التحكم واللمس والفأرة.
+        يد التحكم: الأسهم تنقّل، A يكتب، B يحذف، X مسافة، Y تبديل اللغة، Start/☰ تم، Back إغلاق."""
+    AR = ["١٢٣٤٥٦٧٨٩٠", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذ"]
+    EN = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_."]
+
+    def __init__(self, main):
+        super().__init__(main.centralWidget())
+        self.main = main
+        self.target = None
+        self.lang = "ar" if not cfg.get("osk_lang") else cfg.get("osk_lang")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setStyleSheet("Osk{background:rgba(0,0,0,0.45);}")
+        self.panel = QtWidgets.QFrame(self)
+        self.panel.setObjectName("oskPanel")
+        self.pl = QtWidgets.QVBoxLayout(self.panel)
+        self.pl.setContentsMargins(22, 18, 22, 18)
+        self.pl.setSpacing(10)
+        self.echo = QtWidgets.QLineEdit()
+        self.echo.setObjectName("oskEcho")
+        self.echo.setReadOnly(True)
+        self.echo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pl.addWidget(self.echo)
+        self.grid = QtWidgets.QWidget()
+        self.gl = QtWidgets.QVBoxLayout(self.grid)
+        self.gl.setContentsMargins(0, 0, 0, 0)
+        self.gl.setSpacing(8)
+        self.pl.addWidget(self.grid)
+        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓑ حذف   Ⓧ مسافة   Ⓨ عربي/English   ☰ تم")
+        hint.setObjectName("muted")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pl.addWidget(hint)
+        self.rows, self.r, self.c = [], 1, 0
+        self.build()
+        self.hide()
+
+    def build(self):
+        while self.gl.count():
+            it = self.gl.takeAt(0)
+            w = it.widget()
+            if it.layout() is not None:
+                while it.layout().count():
+                    x = it.layout().takeAt(0).widget()
+                    if x is not None:
+                        x.deleteLater()
+            if w is not None:
+                w.deleteLater()
+        self.rows = []
+        keys = self.AR if self.lang == "ar" else self.EN
+        for row in keys:
+            hl = QtWidgets.QHBoxLayout()
+            hl.setSpacing(8)
+            hl.addStretch(1)
+            btns = []
+            for ch in row:
+                btns.append(self._key(ch, lambda _=False, ch=ch: self.type_(ch)))
+                hl.addWidget(btns[-1])
+            hl.addStretch(1)
+            self.gl.addLayout(hl)
+            self.rows.append(btns)
+        hl = QtWidgets.QHBoxLayout()
+        hl.setSpacing(8)
+        bottom = [self._key("English" if self.lang == "ar" else "عربي", lambda *_: self.toggle_lang(), 150),
+                  self._key("مسافة", lambda *_: self.type_(" "), 380),
+                  self._key("⌫ حذف", lambda *_: self.backspace(), 150),
+                  self._key("↵ إدخال", lambda *_: self.enter(), 150),
+                  self._key("✔ تم", lambda *_: self.close_(), 150)]
+        import shutil as _sh
+        if sys.platform.startswith("linux") and _sh.which("xdg-open"):
+            bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
+        hl.addStretch(1)
+        for b in bottom:
+            hl.addWidget(b)
+        hl.addStretch(1)
+        self.gl.addLayout(hl)
+        self.rows.append(bottom)
+        self.r = min(self.r, len(self.rows) - 1)
+        self.c = min(self.c, len(self.rows[self.r]) - 1)
+        self.paint_cur()
+
+    def _key(self, t, fn, w=None):
+        b = QtWidgets.QPushButton(t)
+        b.setObjectName("oskKey")
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        if w:
+            b.setMinimumWidth(w)
+        b.clicked.connect(fn)
+        return b
+
+    def paint_cur(self):
+        for ri, row in enumerate(self.rows):
+            for ci, b in enumerate(row):
+                on = "true" if (ri, ci) == (self.r, self.c) else "false"
+                if b.property("cur") != on:
+                    b.setProperty("cur", on)
+                    repolish(b)
+
+    # ---------- فتح / إغلاق ----------
+    def open_for(self, target):
+        self.target = target
+        self.setGeometry(self.parentWidget().rect())
+        self.echo.setText(target.text())
+        self.echo.setPlaceholderText(target.placeholderText())
+        self.place()
+        self.show()
+        self.raise_()
+        snd("open")
+
+    def place(self):
+        r = self.rect()
+        w = min(r.width() - 40, 1180)
+        self.panel.setFixedWidth(w)
+        self.panel.adjustSize()
+        h = self.panel.sizeHint().height()
+        self.panel.setGeometry((r.width() - w) // 2, r.height() - h - 20, w, h)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.place()
+
+    def mousePressEvent(self, ev):
+        if not self.panel.geometry().contains(ev.position().toPoint()):
+            self.close_()
+
+    def close_(self):
+        self.hide()
+        snd("back")
+        t = self.target
+        self.target = None
+        if t is not None:
+            try:
+                t.setFocus()
+            except RuntimeError:
+                pass
+
+    # ---------- الكتابة ----------
+    def _ok(self):
+        try:
+            return self.target is not None and self.target.isVisible()
+        except RuntimeError:
+            return False
+
+    def type_(self, ch):
+        if self._ok():
+            self.target.insert(ch)
+            self.echo.setText(self.target.text())
+            snd("key")
+
+    def backspace(self):
+        if self._ok():
+            self.target.backspace()
+            self.echo.setText(self.target.text())
+            snd("key")
+
+    def enter(self):
+        t = self.target
+        self.close_()
+        if t is not None:
+            try:
+                t.returnPressed.emit()
+            except RuntimeError:
+                pass
+
+    def toggle_lang(self):
+        self.lang = "en" if self.lang == "ar" else "ar"
+        cfg["osk_lang"] = self.lang
+        save_cfg(cfg)
+        self.build()
+        self.place()
+
+    def steam_kb(self):
+        """لوحة مفاتيح Steam نفسها (في وضع الألعاب على الدك)."""
+        import subprocess
+        try:
+            subprocess.Popen(["xdg-open", "steam://open/keyboard"], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+        t = self.target
+        self.hide()
+        if t is not None:
+            t.setFocus()
+
+    # ---------- يد التحكم ----------
+    def pad_dir(self, dx, dy):
+        if dy:
+            old = self.rows[self.r]
+            frac = (self.c + 0.5) / max(len(old), 1)
+            self.r = (self.r + dy) % len(self.rows)
+            self.c = min(len(self.rows[self.r]) - 1, int(frac * len(self.rows[self.r])))
+        else:  # الواجهة من اليمين لليسار: السهم الأيمن يرجع للخلف في الصف
+            self.c = (self.c - dx) % len(self.rows[self.r])
+        self.paint_cur()
+        snd("nav")
+
+    def pad_button(self, k):
+        if k == "a":
+            self.rows[self.r][self.c].animateClick()
+        elif k == "b":
+            self.backspace()
+        elif k == "x":
+            self.type_(" ")
+        elif k == "y":
+            self.toggle_lang()
+        elif k == "start":
+            self.close_()
+        elif k == "back":
+            self.close_()
+
+def snd(name):
+    s_ = getattr(qt_gui, "snd", None)
+    if s_ is not None:
+        s_.play(name)
+
+class PadNav(QtCore.QObject):
+    """تنقل مكاني: الأسهم تنقل التحديد لأقرب عنصر في الاتجاه، A يفتح/يضغط، B رجوع، X قائمة اللعبة،
+        Y بحث، Start تشغيل/إنهاء اللعبة، LB/RB تمرير الصفحة، والعصا اليمنى تمرير."""
+    A, B, X, Y, LB, RB, BACK, START = "a", "b", "x", "y", "lb", "rb", "back", "start"
+
+    def __init__(self, main):
+        super().__init__(main)
+        self.main = main
+        self.cur = None
+        self.ring = QtWidgets.QFrame(main)
+        self.ring.setObjectName("padRing")
+        self.ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.ring.hide()
+        self.ring_an = QtCore.QPropertyAnimation(self.ring, b"geometry", self)
+        self.ring_an.setDuration(170)
+        self.ring_an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.glow = QtWidgets.QGraphicsDropShadowEffect(self.ring)
+        self.glow.setOffset(0, 0)
+        self.ring.setGraphicsEffect(self.glow)
+        self.pulse = QtCore.QVariantAnimation(self)  # نبض خفيف للإطار المضيء
+        self.pulse.setDuration(1400)
+        self.pulse.setStartValue(14.0)
+        self.pulse.setKeyValueAt(0.5, 34.0)
+        self.pulse.setEndValue(14.0)
+        self.pulse.setLoopCount(-1)
+        self.pulse.setEasingCurve(QtCore.QEasingCurve.Type.InOutSine)
+        self.pulse.valueChanged.connect(lambda v: self.glow.setBlurRadius(float(v)))
+        self.osk = None
+        self.restyle()
+        self.hint = QtWidgets.QLabel()
+        self.hint.setObjectName("muted")
+        self.hint.hide()
+        main.statusBar().addPermanentWidget(self.hint)
+        self.held = None
+        self.rep = QtCore.QTimer(self)
+        self.rep.timeout.connect(self._repeat)
+        self.axes = {}
+        self.scroll_t = QtCore.QTimer(self)
+        self.scroll_t.setInterval(30)
+        self.scroll_t.timeout.connect(self._scroll_tick)
+        self.restyle()
+        self.reader = PadReader()
+        self.reader.button.connect(self.on_button)
+        self.reader.axis.connect(self.on_axis)
+        QtWidgets.QApplication.instance().installEventFilter(self)
+
+    def restyle(self):
+        """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
+        acc = colors.get("accent", "#7FE3C9")
+        wide = 4 if BIGMODE["on"] else 3
+        self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
+                                % (wide, acc, 18 if BIGMODE["on"] else 14))
+        self.glow.setColor(QtGui.QColor(acc))
+        self.glow.setBlurRadius(24)
+        if BIGMODE["on"]:
+            if self.pulse.state() != QtCore.QAbstractAnimation.State.Running:
+                self.pulse.start()
+        else:
+            self.pulse.stop()
+        if hasattr(self, "hint"):
+            self.hint.setText("Ⓐ اختيار   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   L1/R1 الأقسام   ☰ الإعدادات"
+                              if BIGMODE["on"] else "Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
+            self.hint.setVisible(BIGMODE["on"] or self.ring.isVisible())
+
+    # ---------- إظهار وإخفاء مؤشر التحديد ----------
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not BIGMODE["on"]:
+            self.ring.hide()
+            self.hint.hide()
+        elif ev.type() == QtCore.QEvent.Type.MouseButtonPress and BIGMODE["on"] \
+                and isinstance(obj, QtWidgets.QLineEdit) and not obj.isReadOnly() and obj.window() is self.main:
+            QtCore.QTimer.singleShot(0, lambda o=obj: self.keyboard(o))  # لمس حقل نص: لوحة المفاتيح
+        return False
+
+    def keyboard(self, target):
+        if self.osk is None:
+            self.osk = Osk(self.main)
+        try:
+            if target.isVisible() and not self.osk.isVisible():
+                self.osk.open_for(target)
+        except RuntimeError:
+            pass
+
+    def _osk_on(self):
+        return self.osk is not None and self.osk.isVisible()
+
+    def _alive(self, w):
+        try:
+            return w is not None and w.isVisible() and w.window() is self.main
+        except RuntimeError:
+            return False
+
+    def _place(self):
+        w = self.cur
+        if not self._alive(w):
+            self.ring.hide()
+            return
+        tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
+        pad_ = 7 if BIGMODE["on"] else 5
+        g = QtCore.QRect(tl.x() - pad_, tl.y() - pad_, w.width() + 2 * pad_, w.height() + 2 * pad_)
+        if self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
+            self.ring_an.stop()
+            self.ring_an.setStartValue(self.ring.geometry())
+            self.ring_an.setEndValue(g)
+            self.ring_an.start()
+        else:
+            self.ring.setGeometry(g)
+        self.ring.show()
+        self.ring.raise_()
+        self.hint.show()
+
+    def _set(self, w):
+        old = self.cur
+        if old is not w and self._alive(old) and isinstance(old, Tile):
+            old.leaveEvent(None)
+        self.cur = w
+        if w is None:
+            self.ring.hide()
+            return
+        p = w.parentWidget()
+        while p is not None:
+            if isinstance(p, QtWidgets.QScrollArea):
+                self._follow(p, w)
+                break
+            p = p.parentWidget()
+        if isinstance(w, Tile):
+            w.enterEvent(None)
+        if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
+            w.setFocus()
+        QtCore.QTimer.singleShot(0, self._place)
+
+    def _follow(self, area, w):
+        """التمرير يتبع التحديد بحركة ناعمة (والمؤشر يتحرك معه)."""
+        sb = area.verticalScrollBar()
+        top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
+        vh = area.viewport().height()
+        m = 90 if BIGMODE["on"] else 60
+        tgt = sb.value()
+        if top - m < sb.value():
+            tgt = top - m
+        elif top + w.height() + m > sb.value() + vh:
+            tgt = top + w.height() + m - vh
+        tgt = max(sb.minimum(), min(sb.maximum(), tgt))
+        if tgt == sb.value():
+            return
+        an = QtCore.QPropertyAnimation(sb, b"value", sb)
+        an.setDuration(220)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.setStartValue(sb.value())
+        an.setEndValue(tgt)
+        an.valueChanged.connect(lambda *_: self._place())
+        an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    # ---------- العناصر القابلة للتحديد ----------
+    def _cands(self):
+        out = []
+        kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
+                 QtWidgets.QAbstractSpinBox)
+        for w in self.main.findChildren(QtWidgets.QWidget):
+            if not isinstance(w, kinds) or w is self.ring:
+                continue
+            try:
+                if not w.isVisibleTo(self.main) or not w.isEnabled() or w.width() < 8 or w.height() < 8:
+                    continue
+            except RuntimeError:
+                continue
+            par, inside_tile = w.parentWidget(), False
+            while par is not None and par is not self.main:
+                if isinstance(par, Tile) or not par.isVisible():
+                    inside_tile = True
+                    break
+                par = par.parentWidget()
+            if inside_tile:
+                continue
+            if isinstance(w, QtWidgets.QAbstractButton) and isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox):
+                continue
+            out.append(w)
+        return out
+
+    def _rect(self, w):
+        tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
+        return QtCore.QRect(tl, w.size())
+
+    def _first(self):
+        c = self._cands()
+        if not c:
+            return None
+        tiles = [w for w in c if isinstance(w, Tile)]
+        pool = tiles or c
+        # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
+        return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
+
+    def move(self, dx, dy):
+        if not self._alive(self.cur):
+            self._set(self._first())
+            return
+        c = self._rect(self.cur).center()
+        best, bs = None, None
+        for w in self._cands():
+            if w is self.cur:
+                continue
+            r = self._rect(w).center()
+            ddx, ddy = r.x() - c.x(), r.y() - c.y()
+            main_d = ddx * dx + ddy * dy
+            if main_d <= 4:
+                continue
+            side = abs(ddy) if dx else abs(ddx)
+            score = main_d + side * 2.2
+            if bs is None or score < bs:
+                best, bs = w, score
+        if best is not None:
+            self._set(best)
+            snd("nav")
+
+    # ---------- الأزرار ----------
+    def _key(self, target, key, mods=Qt.KeyboardModifier.NoModifier):
+        if target is None:
+            return
+        for t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
+            QtWidgets.QApplication.sendEvent(target, QtGui.QKeyEvent(t, key, mods))
+
+    def _overlay(self):
+        """قائمة أو نافذة حوار مفتوحة فوق البرنامج: نرسل لها مفاتيح عادية."""
+        app_ = QtWidgets.QApplication.instance()
+        return app_.activePopupWidget() or app_.activeModalWidget() or \
+            (self.main.spot if getattr(self.main, "spot", None) is not None and self.main.spot.isVisible() else None)
+
+    def direction(self, dx, dy):
+        if self._osk_on():
+            self.osk.pad_dir(dx, dy)
+            return
+        ov = self._overlay()
+        if ov is not None:
+            self.ring.hide()
+            tgt = QtWidgets.QApplication.focusWidget() or ov
+            if isinstance(ov, QtWidgets.QMenu) or isinstance(tgt, (QtWidgets.QAbstractItemView, QtWidgets.QLineEdit)):
+                key = {(0, -1): Qt.Key.Key_Up, (0, 1): Qt.Key.Key_Down,
+                       (-1, 0): Qt.Key.Key_Left, (1, 0): Qt.Key.Key_Right}[(dx, dy)]
+                self._key(ov if isinstance(ov, QtWidgets.QMenu) else tgt, key)
+            else:  # نافذة حوار: التنقل بين أزرارها
+                back = dx < 0 or dy < 0
+                self._key(tgt, Qt.Key.Key_Backtab if back else Qt.Key.Key_Tab,
+                          Qt.KeyboardModifier.ShiftModifier if back else Qt.KeyboardModifier.NoModifier)
+            return
+        self.move(dx, dy)
+
+    def activate(self):
+        ov = self._overlay()
+        if ov is not None:
+            fw = QtWidgets.QApplication.focusWidget()
+            if isinstance(fw, QtWidgets.QAbstractButton) and fw.window() is ov.window():
+                fw.animateClick()
+            else:
+                self._key(ov if isinstance(ov, QtWidgets.QMenu) else (fw or ov), Qt.Key.Key_Return)
+            return
+        w = self.cur
+        if not self._alive(w):
+            self._set(self._first())
+            return
+        snd("open")
+        if isinstance(w, QtWidgets.QLineEdit) and BIGMODE["on"] and not w.isReadOnly():
+            self.keyboard(w)
+            return
+        if isinstance(w, Tile):
+            self.main.open_game(w.path)
+            QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
+        elif isinstance(w, QtWidgets.QComboBox):
+            w.showPopup()
+        elif isinstance(w, QtWidgets.QAbstractButton):
+            w.animateClick()
+            QtCore.QTimer.singleShot(300, self._recheck)
+        else:
+            w.setFocus()
+
+    def _first_on_page(self):
+        """بعد فتح صفحة لعبة: التحديد على زر التشغيل."""
+        pb = getattr(self.main, "big_play", None) if BIGMODE["on"] else None
+        if self._alive(pb):
+            return pb
+        pb = getattr(self.main, "game_play", None)
+        if self._alive(pb):
+            return pb
+        return self._first()
+
+    def _recheck(self):
+        if not self._alive(self.cur):
+            self._set(self._first())
+        else:
+            self._place()
+
+    def back(self):
+        ov = self._overlay()
+        if ov is not None:
+            self._key(ov if not isinstance(ov, QtWidgets.QWidget) else (QtWidgets.QApplication.focusWidget() or ov),
+                      Qt.Key.Key_Escape)
+            if isinstance(ov, QtWidgets.QMenu):
+                ov.close()
+            return
+        fw = QtWidgets.QApplication.focusWidget()
+        if isinstance(fw, QtWidgets.QLineEdit) and fw.hasFocus() and fw.text():
+            fw.clearFocus()
+            return
+        i = self.main.pages.currentIndex()
+        if i in (3, 4) or (BIGMODE["on"] and i != 0):
+            snd("back")
+            if BIGMODE["on"]:
+                self.main.big_go_back()
+            else:
+                self.main.go_back()
+            QtCore.QTimer.singleShot(250, lambda: self._set(self._first()))
+
+    def menu(self):
+        p = None
+        if isinstance(self.cur, Tile) and self._alive(self.cur):
+            p, it = self.cur.path, self.cur.it
+            at = self.cur.mapToGlobal(self.cur.rect().center())
+        elif self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
+            p = self.main.game_path
+            it = lib_get(p) or {"path": p}
+            at = self.main.mapToGlobal(self.main.rect().center())
+        if p:
+            m = self.main.build_game_menu(p, it)
+            m.popup(at)
+            QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
+
+    def start(self):
+        if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
+            self.main.play_or_end(self.main.game_path)
+        elif isinstance(self.cur, Tile) and self._alive(self.cur):
+            self.main.play(self.cur.path)
+
+    def _active(self):
+        # أثناء اللعب لا نتدخل: الأزرار للعبة، والبرنامج يستجيب فقط إذا كانت نافذته هي النشطة
+        return QtWidgets.QApplication.applicationState() == Qt.ApplicationState.ApplicationActive
+
+    def on_button(self, num, down):
+        if not down or not self._active():
+            return
+        if self._osk_on():
+            self.osk.pad_button(num)
+            return
+        if BIGMODE["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
+            if num == self.Y:
+                self.main.open_spot()
+                sp = getattr(self.main, "spot", None)
+                if sp is not None and sp.isVisible():
+                    QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+            elif num == self.START:  # الإعدادات (ضغطة ثانية ترجع)
+                snd("open")
+                if self.main.pages.currentIndex() == 3:
+                    self.main.big_go_back()
+                else:
+                    self.main.go(3)
+            else:
+                snd("nav")
+                # الأقسام مرتبة من اليمين لليسار: R1 يذهب يميناً (السابق) و L1 يساراً (التالي)
+                self.main.big_section(1 if num == self.LB else -1)
+            QtCore.QTimer.singleShot(260, lambda: self._set(self._first()))
+            return
+        if num == self.A:
+            self.activate()
+        elif num == self.B:
+            self.back()
+        elif num == self.X:
+            self.menu()
+        elif num == self.Y:
+            self.main.open_spot()
+        elif num == self.START:
+            self.start()
+        elif num in (self.LB, self.RB):
+            self._page_scroll(-1 if num == self.LB else 1)
+        if self.ring.isVisible() or self.cur is not None:
+            QtCore.QTimer.singleShot(60, self._recheck)
+
+    # ---------- العصا والأسهم مع التكرار عند الإمساك ----------
+    def on_axis(self, num, v):
+        self.axes[num] = v
+        if num in ("rx", "ry"):  # العصا اليمنى: تمرير
+            if abs(v) > 0.25 and not self.scroll_t.isActive():
+                self.scroll_t.start()
+            return
+        if num not in ("lx", "ly", "dx", "dy"):
+            return
+        sx = self.axes.get("dx", 0) or self.axes.get("lx", 0)
+        sy = self.axes.get("dy", 0) or self.axes.get("ly", 0)
+        dx = 1 if sx > 0.6 else -1 if sx < -0.6 else 0
+        dy = 1 if sy > 0.6 else -1 if sy < -0.6 else 0
+        d = (dx, 0) if dx and abs(sx) >= abs(sy) else (0, dy) if dy else (dx, 0) if dx else None
+        if d == self.held:
+            return
+        self.held = d
+        self.rep.stop()
+        if d and self._active():
+            self.direction(*d)
+            self.rep.start(380)
+
+    def _repeat(self):
+        if self.held and self._active():
+            self.direction(*self.held)
+            self.rep.start(130)
+
+    def _scroll_area(self):
+        w = self.cur if self._alive(self.cur) else None
+        p = w.parentWidget() if w else None
+        while p is not None:
+            if isinstance(p, QtWidgets.QScrollArea):
+                return p
+            p = p.parentWidget()
+        areas = [a for a in self.main.findChildren(QtWidgets.QScrollArea) if a.isVisible()]
+        return max(areas, key=lambda a: a.width() * a.height()) if areas else None
+
+    def _scroll_tick(self):
+        v = self.axes.get("ry", 0)
+        if abs(v) < 0.25:
+            self.scroll_t.stop()
+            return
+        a = self._scroll_area()
+        if a is not None:
+            sb = a.verticalScrollBar()
+            sb.setValue(sb.value() + int(v * 28))
+            self._place()
+
+    def _page_scroll(self, d):
+        a = self._scroll_area()
+        if a is not None:
+            sb = a.verticalScrollBar()
+            sb.setValue(sb.value() + d * int(a.viewport().height() * 0.85))
+            QtCore.QTimer.singleShot(30, self._place)
+

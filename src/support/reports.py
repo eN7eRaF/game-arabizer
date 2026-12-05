@@ -1,0 +1,344 @@
+# @arabizer-part indent=0
+# ---------------- تقارير المشاكل واكتشاف أخطاء الألعاب ----------------
+def _scrub_cfg(c):
+    """يحذف المفاتيح السرية من الإعدادات قبل وضعها في التقرير."""
+    if isinstance(c, dict):
+        out = {}
+        for k, v in c.items():
+            if re.search(r"key|token|secret|password", str(k), re.I):
+                out[k] = "***" if v else v
+            else:
+                out[k] = _scrub_cfg(v)
+        return out
+    if isinstance(c, list):
+        return [_scrub_cfg(x) for x in c]
+    return c
+
+
+def _renpy_base(root):
+    g = find_renpy_game_dir(root) if root else None
+    return (g, os.path.dirname(g)) if g else (None, None)
+
+
+def make_report(entry=None):
+    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره."""
+    import platform
+    import zipfile
+    os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
+    name = re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "general")[:40]
+    out = os.path.join(CACHE_DIR, "reports", "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
+
+    def tail(p, n=200000):
+        try:
+            with open(p, "rb") as f:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size - n))
+                return f.read()
+        except OSError:
+            return None
+    sysinfo = ["Game Arabizer %s" % VERSION, "Platform: %s %s" % (platform.platform(), platform.machine()),
+               "Python: %s" % sys.version.split()[0]]
+    if sys.platform == "darwin":
+        sysinfo.append("macOS: %s" % platform.mac_ver()[0])
+    try:
+        sysinfo.append("Runners: %s" % detect_runners())
+        sysinfo.append("Wine: %s" % (find_wine()[0],))
+        sysinfo.append("NW.js: %s" % find_nwjs())
+    except Exception as e:  # noqa
+        sysinfo.append("runner check failed: %s" % e)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("system.txt", "\n".join(sysinfo))
+        try:
+            z.writestr("settings.json", json.dumps(_scrub_cfg(load_cfg()), ensure_ascii=False, indent=1, default=str))
+        except Exception:  # noqa
+            pass
+        logs = os.path.join(CACHE_DIR, "logs")
+        try:
+            for n in sorted(os.listdir(logs)):
+                p = os.path.join(logs, n)
+                if os.path.isfile(p) and time.time() - os.path.getmtime(p) < 7 * 86400:
+                    d = tail(p)
+                    if d is not None:
+                        z.writestr("logs/" + n, d)
+        except OSError:
+            pass
+        if not entry:  # تقرير عام: محتوى مجلد كل لعبة وطريقة تشغيلها، لتشخيص الاكتشاف
+            rows = []
+            for e in lib_load():
+                r = e.get("path", "")
+                try:
+                    how = find_launch(e) if os.path.exists(r) else None
+                    top = sorted(os.listdir(r))[:60] if os.path.isdir(r) else []
+                    www = sorted(os.listdir(os.path.join(r, "www")))[:30] if os.path.isdir(os.path.join(r, "www")) else []
+                except Exception as ex:  # noqa
+                    how, top, www = str(ex), [], []
+                rows.append({"name": e.get("name"), "engine": e.get("engine"), "path": r,
+                             "launch": how, "native": e.get("native"), "runner": e.get("runner"),
+                             "files": top, "www": www})
+            z.writestr("library.json", json.dumps(rows, ensure_ascii=False, indent=1, default=str))
+        if entry:
+            z.writestr("game/library_entry.json", json.dumps(entry, ensure_ascii=False, indent=1, default=str))
+            root = entry.get("path", "")
+            try:
+                how = find_launch(entry)
+                z.writestr("game/launch.txt", json.dumps(how, ensure_ascii=False, default=str))
+            except Exception:  # noqa
+                pass
+            try:  # ما يراه البرنامج في اللعبة: المحرك وسبب عدم وجود نصوص (مثل أرشيف مشفّر)
+                di = detect_game(root)
+                z.writestr("game/detect.txt", json.dumps({k: v for k, v in di.items() if k in (
+                    "engine", "label", "note", "root", "ue_pak", "pck", "asar", "archive")} | {
+                    "n_files": len(di.get("files") or [])}, ensure_ascii=False, indent=1, default=str))
+                listing = []
+                samples = []
+                for r, ds, fs in os.walk(root):  # شجرة الملفات (عمق 8) لمعرفة شكل اللعبة
+                    ds[:] = [d for d in ds if d not in (BACKUP_DIR, "locales", "swiftshader", "save", "saves")
+                             and not d.startswith(".") and not d.endswith(".framework")][:80]
+                    depth = os.path.relpath(r, root).count(os.sep) + (0 if r == root else 1)
+                    if depth > 8:
+                        ds[:] = []
+                        continue
+                    for fn in fs:  # ملفات تعرّف المحرك (لألعاب HTML / Electron / NW.js)
+                        if fn in ("package.json", "main.js", "index.html", "game.js", "config.json") and len(samples) < 12:
+                            samples.append(os.path.join(r, fn))
+                    for fn in fs[:80]:
+                        try:
+                            sz = os.path.getsize(os.path.join(r, fn))
+                        except OSError:
+                            sz = -1
+                        listing.append("%s\t%d" % (os.path.relpath(os.path.join(r, fn), root), sz))
+                    if len(listing) > 6000:
+                        break
+                # عيّنة من بداية أكبر ملفات النصوص/السكربت (لمعرفة صيغة الحوارات في المحركات غير المدعومة)
+                big = []
+                for line in listing:
+                    rel, _, sz = line.rpartition("\t")
+                    low = rel.lower()
+                    if low.endswith((".js", ".json", ".txt", ".csv", ".xml", ".ks", ".lua", ".yaml", ".yml", ".dat", ".lang")) \
+                            and "node_modules" not in low and "/lib/" not in low and not low.startswith("save"):
+                        try:
+                            big.append((int(sz), rel))
+                        except ValueError:
+                            pass
+                for _sz, rel in sorted(big, reverse=True)[:4]:
+                    samples.append(os.path.join(root, rel))
+                for sp in samples:
+                    try:
+                        nm = "game/samples/" + os.path.relpath(sp, root).replace(os.sep, "__")
+                        with open(sp, "rb") as fh:
+                            data = fh.read()
+                        z.writestr(nm, data[:40000])
+                        if len(data) > 200000:  # مقاطع من وسط الملفات الكبيرة (الحوارات غالباً بعد التعريفات)
+                            for pct in (25, 50, 75):
+                                a = len(data) * pct // 100
+                                z.writestr("%s.at%d" % (nm, pct), data[a:a + 25000])
+                    except Exception:  # noqa
+                        pass
+                z.writestr("game/tree.txt", "\n".join(listing))
+            except Exception as ex:  # noqa
+                z.writestr("game/detect.txt", "error: %s" % ex)
+            for rel in ("BepInEx/LogOutput.log", "BepInEx/config/AutoTranslatorConfig.ini",
+                        "BepInEx/ArabizerTMPFont.status.txt", "BepInEx/config/com.arabizer.tmpfont.cfg",
+                        "_arabizer_backup/unity_assets_summary.txt", "_arabizer_backup/unity_assets_apply.log",
+                        "BepInEx/Translation/ar/Text/_AutoGeneratedTranslations.txt", "doorstop_config.ini"):
+                d = tail(os.path.join(root, *rel.split("/")), 60000)  # Unity: سجل الإضافة وإعداداتها وعينة الترجمات
+                if d is not None:
+                    z.writestr("game/" + rel.replace("/", "__"), d)
+            g, base = _renpy_base(root)
+            files = []
+            if g:
+                files += [os.path.join(g, "arabizer_debug.txt")]
+            if base:
+                files += [os.path.join(base, n) for n in ("traceback.txt", "errors.txt", "log.txt")]
+            for p in files:
+                d = tail(p, 100000)
+                if d is not None:
+                    z.writestr("game/" + os.path.basename(p), d)
+            if g and entry.get("engine") == "renpy":
+                try:  # شاشة الحوار وأنماطها: لفهم مشاكل الاتجاه والمواضع
+                    out_l = []
+                    for fp in _walk_files(g, {".rpy"})[:400]:
+                        if os.path.basename(fp).startswith("zz_arabizer"):
+                            continue
+                        try:
+                            lines = open(fp, encoding="utf-8", errors="replace").read().split("\n")
+                        except OSError:
+                            continue
+                        for i, ln in enumerate(lines):
+                            if re.match(r"\s*screen\s+(say|nvl|choice)\b", ln):
+                                out_l.append("=== %s:%d" % (os.path.relpath(fp, g), i + 1))
+                                out_l += lines[i:i + 45]
+                            elif re.search(r"say_dialogue|say_label|namebox|dialogue_(xpos|ypos|width|text_xalign)|"
+                                           r"text_align|textalign|config\.rtl|character_id_prefixes", ln):
+                                out_l.append("%s:%d: %s" % (os.path.relpath(fp, g), i + 1, ln.strip()[:200]))
+                    rpyc = len(_walk_files(g, {".rpyc"}))
+                    out_l.insert(0, "rpy files: %d, rpyc files: %d" % (len(_walk_files(g, {".rpy"})), rpyc))
+                    z.writestr("game/renpy_screens.txt", "\n".join(out_l)[:400000])
+                except Exception as ex:  # noqa
+                    z.writestr("game/renpy_screens_error.txt", str(ex))
+            if entry.get("engine") == "rpgmaker":
+                try:
+                    _rpgm_report(z, root)
+                except Exception as ex:  # noqa
+                    z.writestr("game/rpgm_report_error.txt", str(ex))
+            try:
+                listing = []
+                for n in sorted(os.listdir(root))[:200]:
+                    listing.append(n + ("/" if os.path.isdir(os.path.join(root, n)) else ""))
+                z.writestr("game/folder_listing.txt", "\n".join(listing))
+            except OSError:
+                pass
+    return out
+
+
+def _rpgm_report(z, root):
+    """لألعاب RPG Maker: قائمة الإضافات وعينات من النصوص التي بقيت بالإنجليزية ومكانها."""
+    info = detect_game(root)
+    lines = ["detect: engine=%s data_dir=%s" % (info.get("engine"), info.get("data_dir")),
+             "run dir (nwjs): %s" % rpgm_app_dir(root)]
+    # كل نسخ بيانات اللعبة داخل المجلد (قد توجد أكثر من نسخة: www ونسخة داخل تطبيق الماك)
+    datas = []
+    for r, dirs, files in os.walk(root):
+        depth = r[len(root):].count(os.sep)
+        dirs[:] = [d for d in dirs if d not in ("img", "audio", "movies", "fonts", "_arabizer_backup", "save", "icon")] if depth < 7 else []
+        if depth <= 3 or "app.nw" in r:
+            lines.append("  " * depth + os.path.basename(r) + "/  [" + ", ".join(sorted(files)[:12]) + "]")
+        if "System.json" in files:
+            datas.append(r)
+    for d in datas:
+        try:
+            sysj = json.load(open(os.path.join(d, "System.json"), encoding="utf-8-sig"))
+            lines.append("DATA %s | title=%r | Arabic=%s" % (d, sysj.get("gameTitle"), has_arabic(json.dumps(sysj, ensure_ascii=False))))
+        except Exception as ex:  # noqa
+            lines.append("DATA %s | error %s" % (d, ex))
+        for pjn in ("package.json", os.path.join("..", "package.json"), os.path.join("..", "..", "package.json")):
+            pj_ = os.path.normpath(os.path.join(d, pjn))
+            if os.path.isfile(pj_):
+                lines.append("  package.json %s: %s" % (pj_, open(pj_, encoding="utf-8", errors="replace").read()[:600]))
+    z.writestr("game/structure.txt", "\n".join(lines))
+    dd = info.get("data_dir") or (datas[0] if datas else None)
+    if not dd:
+        return
+    base = os.path.dirname(dd)
+    pj = os.path.join(base, "js", "plugins.js")
+    if os.path.isfile(pj):
+        t = open(pj, encoding="utf-8", errors="replace").read()
+        z.writestr("game/plugins.js", t[:400000])
+    # إضافات العرض والحوار (لمعرفة كيف ترسم اللعبة النص)
+    pdir = os.path.join(base, "js", "plugins")
+    total = 0
+    try:
+        for n in sorted(os.listdir(pdir)):
+            if n.endswith(".js") and re.search(r"convo|choice|message|text|gui|window|title|font|core|menu|dialog|lamb", n, re.I):
+                p = os.path.join(pdir, n)
+                sz = os.path.getsize(p)
+                if total + sz > 4000000:
+                    break
+                total += sz
+                z.write(p, "game/plugins/" + n)
+    except OSError:
+        pass
+    found = []
+    latin = re.compile(r"[A-Za-z]{3,}")
+
+    def walk(x, path):
+        if len(found) >= 1500:
+            return
+        if isinstance(x, dict):
+            code = x.get("code")
+            for k, v in x.items():
+                walk(v, path + ("/code%s" % code if code is not None and k == "parameters" else "/" + str(k)))
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, path + "[%d]" % i if len(path) < 120 else path)
+        elif isinstance(x, str):
+            if latin.search(x) and not has_arabic(x) and len(x.strip()) > 3 and not re.match(r"^[\w./-]+$", x):
+                found.append("%s\t%s" % (path, x[:200].replace("\n", "\\n")))
+    for d in (datas or [dd]):
+        tag = os.path.relpath(d, root)
+        for n in sorted(os.listdir(d)):
+            if n.endswith(".json"):
+                try:
+                    walk(json.load(open(os.path.join(d, n), encoding="utf-8-sig")), tag + "/" + n)
+                except Exception:  # noqa
+                    pass
+    z.writestr("game/untranslated_samples.txt", "\n".join(found))
+    try:
+        z.writestr("game/data_files.txt", "\n".join(sorted(os.listdir(dd))))
+        pics = os.path.join(base, "img", "pictures")
+        if os.path.isdir(pics):
+            z.writestr("game/pictures.txt", "\n".join(sorted(os.listdir(pics))[:800]))
+    except OSError:
+        pass
+
+
+def reveal_file(path):
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path])
+        elif os.name == "nt":
+            subprocess.Popen(["explorer", "/select,", path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    except Exception:  # noqa
+        pass
+
+
+def renpy_crash_info(root, since):
+    """إن كتبت لعبة Ren'Py تقرير خطأ بعد وقت التشغيل، يعيد (المسار، النص)."""
+    _g, base = _renpy_base(root)
+    if not base:
+        return None
+    for n in ("traceback.txt", "errors.txt"):
+        p = os.path.join(base, n)
+        try:
+            if os.path.getmtime(p) >= since - 2:
+                return p, open(p, encoding="utf-8", errors="replace").read()
+        except OSError:
+            pass
+    return None
+
+
+def explain_renpy_error(text):
+    """شرح مختصر بالعربية لسبب خطأ Ren'Py. يعيد (من_التعريب؟، الشرح)."""
+    lines = [l for l in text.splitlines() if l.strip()]
+    last = next((l.strip() for l in reversed(lines) if re.match(r"\s*\w*(Error|Exception)\b", l.strip())), "")
+    where = next((l.strip() for l in lines if 'File "game/' in l), "")
+    if "zz_arabizer" in text:
+        return True, ("الخطأ من ملف التعريب الذي أضافه البرنامج داخل اللعبة.\n"
+                      "أوقف التعريب مؤقتاً لتعمل اللعبة، وأرسل التقرير لإصلاحه.")
+    if re.search(r"text tag|TextTag|interpolat|KeyError|format|unclosed|Unknown text", text, re.I):
+        return None, ("قد يكون السبب جملة مترجمة كسرت رمزاً داخل النص (مثل {b} أو [name]).\n"
+                      "جرّب إيقاف التعريب مؤقتاً: إن عملت اللعبة فالمشكلة من الترجمة.\n\n%s\n%s" % (where, last))
+    return False, ("يبدو أن الخطأ من اللعبة نفسها وليس من التعريب.\n"
+                   "للتأكد: أوقف التعريب مؤقتاً وشغّلها، فإن ظهر نفس الخطأ فهو من اللعبة.\n\n%s\n%s" % (where, last))
+
+
+def renpy_script_enabled(root):
+    g, _b = _renpy_base(root)
+    if not g:
+        return None
+    if os.path.exists(os.path.join(g, "zz_arabizer.rpy")):
+        return True
+    if os.path.exists(os.path.join(g, "zz_arabizer.rpy.off")):
+        return False
+    return None
+
+
+def renpy_set_script(root, enable):
+    """إيقاف/إعادة تفعيل ملف التعريب داخل لعبة Ren'Py دون حذف أي ترجمة."""
+    g, _b = _renpy_base(root)
+    if not g:
+        return False
+    for ext in (".rpy", ".rpyc"):
+        on, off = os.path.join(g, "zz_arabizer" + ext), os.path.join(g, "zz_arabizer" + ext + ".off")
+        src, dst = (off, on) if enable else (on, off)
+        if os.path.exists(src):
+            if os.path.exists(dst):
+                os.remove(dst)
+            os.replace(src, dst)
+    return renpy_script_enabled(root) is bool(enable)
+
+

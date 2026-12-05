@@ -1,0 +1,939 @@
+# @arabizer-part indent=0
+# ---------------- Ren'Py: استبدال الخطوط بخط يدعم العربية ----------------
+def renpy_setup_script(game_dir):
+    fonts = set()
+    for r, dirs, names in os.walk(game_dir):
+        dirs[:] = [d for d in dirs if d not in ("cache", "saves", "tl")]
+        for n in names:
+            if n.lower().endswith((".ttf", ".otf", ".ttc")):
+                fonts.add(os.path.relpath(os.path.join(r, n), game_dir).replace("\\", "/"))
+            elif n.endswith(".rpy"):
+                try:
+                    for m in re.finditer(r'["\']([^"\']+\.(?:ttf|otf|ttc))["\']', open(os.path.join(r, n), encoding="utf-8", errors="ignore").read()):
+                        fonts.add(m.group(1))
+                except Exception:  # noqa
+                    pass
+    fonts.add("DejaVuSans.ttf")
+    fonts.discard("DejaVuSans-Bold.ttf")
+    lst = ",\n        ".join(repr(f) for f in sorted(fonts))
+    return RENPY_SETUP_TMPL % lst
+
+
+RENPY_SETUP_TMPL = """# أضافه معرّب الألعاب — يفعّل العربية (الاتجاه + ربط الحروف + خط يدعم العربية)
+init -10 python:
+    config.rtl = True
+
+init 999 python:
+    for _ar_f in [
+        %s
+    ]:
+        for _ar_i in (False, True):
+            config.font_replacement_map[_ar_f, False, _ar_i] = ("DejaVuSans.ttf", False, _ar_i)
+            config.font_replacement_map[_ar_f, True, _ar_i] = ("DejaVuSans-Bold.ttf", False, _ar_i)
+"""
+
+
+# ---------------- Ren'Py: تعريب بدون تعديل ملفات اللعبة ----------------
+def _is_renpy_game_dir(g):
+    if not os.path.isdir(g):
+        return False
+    try:
+        names = os.listdir(g)
+    except OSError:
+        return False
+    if os.path.isdir(os.path.join(os.path.dirname(g), "renpy")):
+        return True
+    if any(n.endswith((".rpy", ".rpa", ".rpyc")) for n in names):
+        return True
+    for n in names:  # سكربتات داخل مجلدات فرعية (مثل game/rpy)
+        sub = os.path.join(g, n)
+        if os.path.isdir(sub):
+            try:
+                if any(x.endswith((".rpy", ".rpyc")) for x in os.listdir(sub)):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def find_renpy_game_dir(f):
+    """يجد مجلد game الخاص بـ Ren'Py، بما فيه داخل تطبيقات ماك (.app)."""
+    if not os.path.isdir(f):
+        return None
+    cands = [f] if os.path.basename(f) == "game" else []
+    cands += [os.path.join(f, "game"), os.path.join(f, "Contents", "Resources", "autorun", "game")]
+    try:
+        for n in os.listdir(f):
+            if n.endswith(".app"):
+                cands.append(os.path.join(f, n, "Contents", "Resources", "autorun", "game"))
+    except OSError:
+        pass
+    for g in cands:
+        if _is_renpy_game_dir(g):
+            parent = os.path.dirname(g)
+            if os.path.basename(g) != "game" and not os.path.isdir(os.path.join(parent, "renpy")):
+                continue
+            return g
+    return None
+
+
+def _renpy_unescape(s):
+    s = re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), s)
+    return re.sub(r"[ \t]+", " ", s)
+
+
+RENPY_UI_LINE = re.compile(r'^\s*(?:textbutton|text|label|tooltip)\s+(?:_\()?"((?:[^"\\]|\\.)*)"')
+RENPY_CHARNAME = re.compile(r'Character\(\s*(?:_\(\s*)?"((?:[^"\\]|\\.)+)"')
+RENPY_UNDERSCORE = re.compile(r'_\(\s*"((?:[^"\\]|\\.)*)"\s*\)')
+
+
+def _renpy_scan_text(txt, add):
+    in_python = 0
+    for line in txt.splitlines():
+        s = line.strip()
+        ind = len(line) - len(line.lstrip())
+        if in_python and s and ind <= in_python - 1:
+            in_python = 0
+        if re.match(r"^(init\s.*)?python\b.*:$|^\$?\s*python\s*:", s) or s.startswith("init python"):
+            in_python = ind + 1
+        for m in RENPY_UNDERSCORE.finditer(line):
+            add(m.group(1))
+        for m in RENPY_CHARNAME.finditer(line):  # أسماء الشخصيات
+            add(m.group(1))
+        if in_python or s.startswith("#") or '"""' in s:
+            continue
+        m = RENPY_UI_LINE.match(line)
+        if m:
+            add(m.group(1))
+            continue
+        m = RENPY_LINE.match(line)
+        if not m:
+            continue
+        words = m.group(2).split()
+        if words and (words[0] in RENPY_SKIP or "=" in m.group(2)):
+            continue
+        text = m.group(3)
+        if words and " " not in text.strip() and text.strip().islower() and not m.group(4).strip().endswith(":"):
+            continue
+        add(text)
+
+
+def renpy_extract(game_dir, log=None):
+    """يستخرج نصوص الحوار والخيارات والواجهة من .rpy و .rpyc وأرشيفات .rpa — دون تعديل أي ملف."""
+    out, seen = [], set()
+    stats = {"rpy": 0, "rpyc": 0, "rpa": 0, "fail": 0}
+
+    def add_raw(s):
+        s = _renpy_unescape(s)
+        if s.strip() and s not in seen and looks_translatable(s):
+            seen.add(s)
+            out.append(s)
+
+    def add_exact(s):  # من .rpyc: النص كما يراه Ren'Py تماماً
+        if isinstance(s, str) and s.strip() and s not in seen and looks_translatable(s):
+            seen.add(s)
+            out.append(s)
+    skipdirs = ("tl", "cache", "saves", "renpy", "python-packages")
+    loose_rpy = set()
+    for p in _walk_files(game_dir, {".rpy"}, skip=skipdirs):
+        if os.path.basename(p).startswith(("zz_arabizer", "zz_arabic_rtl")):
+            continue
+        try:
+            txt, _ = _read_text(p)
+        except Exception:  # noqa
+            continue
+        loose_rpy.add(os.path.relpath(p, game_dir).replace("\\", "/"))
+        _renpy_scan_text(txt, add_raw)
+        stats["rpy"] += 1
+    for p in _walk_files(game_dir, {".rpyc"}, skip=skipdirs):
+        rel = os.path.relpath(p, game_dir).replace("\\", "/")
+        if rel[:-1] in loose_rpy or os.path.basename(p).startswith(("zz_arabizer", "zz_arabic_rtl")):
+            continue
+        try:
+            rpyc_strings(rpyc_load(open(p, "rb").read()), add_exact)
+            stats["rpyc"] += 1
+        except Exception:  # noqa
+            stats["fail"] += 1
+    for p in _walk_files(game_dir, {".rpa"}, skip=skipdirs):
+        try:
+            idx = rpa_index(p)
+        except Exception:  # noqa
+            idx = None
+        if not idx:
+            stats["fail"] += 1
+            continue
+        stats["rpa"] += 1
+        names = set(idx)
+        for name, ent in idx.items():
+            low = name.lower()
+            try:
+                if low.endswith(".rpy") and not low.startswith(("renpy/", "tl/")):
+                    _renpy_scan_text(rpa_read(p, ent).decode("utf-8", "replace"), add_raw)
+                    stats["rpy"] += 1
+                elif low.endswith(".rpyc") and name[:-1] not in names and name[:-1] not in loose_rpy \
+                        and not low.startswith(("renpy/", "tl/")):
+                    rpyc_strings(rpyc_load(rpa_read(p, ent)), add_exact)
+                    stats["rpyc"] += 1
+            except Exception:  # noqa
+                stats["fail"] += 1
+    if log:
+        log("Ren'Py: قُرئ %(rpy)d سكربت نصي و %(rpyc)d سكربت مُجهّز و %(rpa)d أرشيف (تعذر %(fail)d)" % stats)
+    return out
+
+
+# ---------------- Ren'Py: قراءة الأرشيفات .rpa والسكربتات المُجهّزة .rpyc (قراءة فقط، بدون تنفيذ أي كود) ----------------
+class _PDummy(object):
+    """بديل آمن لأي صنف داخل ملفات Ren'Py: يحفظ البيانات فقط ولا ينفّذ شيئاً."""
+    def __new__(cls, *args, **kw):
+        o = object.__new__(cls)
+        o.__dict__.update(_args=args, _items=[], _d={})
+        return o
+
+    def __init__(self, *a, **k):
+        pass
+
+    def __setstate__(self, state):
+        if isinstance(state, tuple) and len(state) == 2:
+            for part in state:
+                if isinstance(part, dict):
+                    self.__dict__.update({k: v for k, v in part.items() if isinstance(k, str)})
+        elif isinstance(state, dict):
+            self.__dict__.update({k: v for k, v in state.items() if isinstance(k, str)})
+        else:
+            self.__dict__["_state"] = state
+
+    def append(self, x):
+        self._items.append(x)
+
+    def extend(self, xs):
+        self._items.extend(xs)
+
+    def add(self, x):
+        self._items.append(x)
+
+    def __setitem__(self, k, v):
+        self._d[k] = v
+
+
+_PDUMMY_TYPES = {}
+_SAFE_BUILTINS = {"set", "frozenset", "list", "dict", "tuple", "str", "int", "float", "bytes", "bytearray",
+                  "complex", "bool", "slice", "range", "unicode", "long", "object"}
+
+
+def _safe_reconstructor(cls, base=None, state=None):
+    if isinstance(cls, type) and issubclass(cls, _PDummy):
+        o = cls.__new__(cls)
+        if state is not None:
+            o._args = (state,)
+        return o
+    return _PDummy()
+
+
+import pickle as _pickle
+
+
+class _SafeUnpickler(_pickle.Unpickler):
+    def find_class(self, module, name):
+        if module in ("builtins", "__builtin__") and name in _SAFE_BUILTINS:
+            import builtins
+            return getattr(builtins, {"unicode": "str", "long": "int"}.get(name, name))
+        if module in ("copyreg", "copy_reg") and name == "_reconstructor":
+            return _safe_reconstructor
+        key = (module, name)
+        t = _PDUMMY_TYPES.get(key)
+        if t is None:
+            t = _PDUMMY_TYPES[key] = type(str(name), (_PDummy,), {"__module__": str(module)})
+        return t
+
+
+def _safe_loads(raw):
+    return _SafeUnpickler(io.BytesIO(raw), encoding="utf-8", errors="replace").load()
+
+
+def rpa_index(path):
+    """يقرأ فهرس أرشيف Ren'Py. يعيد dict: الاسم -> (الإزاحة، الطول، البادئة) أو None."""
+    import zlib
+    with open(path, "rb") as f:
+        header = f.readline()
+        parts = header.split()
+        try:
+            if header.startswith(b"RPA-3.0"):
+                off, key = int(parts[1], 16), int(parts[2], 16)
+            elif header.startswith(b"RPA-3.2"):
+                off, key = int(parts[1], 16), int(parts[3], 16)
+            elif header.startswith(b"RPA-2.0"):
+                off, key = int(parts[1], 16), 0
+            else:
+                return None
+        except (IndexError, ValueError):
+            return None
+        f.seek(off)
+        idx = _safe_loads(zlib.decompress(f.read()))
+    out = {}
+    for name, entries in (idx.items() if isinstance(idx, dict) else []):
+        if isinstance(name, bytes):
+            name = name.decode("utf-8", "replace")
+        try:
+            e = entries[0]
+            prefix = e[2] if len(e) > 2 else b""
+            if isinstance(prefix, str):
+                prefix = prefix.encode("latin-1", "replace")
+            out[name] = (e[0] ^ key, e[1] ^ key, prefix)
+        except Exception:  # noqa
+            continue
+    return out
+
+
+def rpa_read(path, entry):
+    o, l, prefix = entry
+    with open(path, "rb") as f:
+        f.seek(o)
+        return prefix + f.read(l - len(prefix))
+
+
+def rpyc_load(data):
+    """يفك سكربت Ren'Py المُجهّز إلى بيانات (شجرة العبارات) دون تنفيذ أي كود."""
+    import struct
+    import zlib
+    raw = data
+    if data.startswith(b"RENPY RPC2"):
+        pos, raw = 10, None
+        while pos + 12 <= len(data):
+            slot, start, length = struct.unpack("<III", data[pos:pos + 12])
+            if slot == 0:
+                break
+            if slot == 1:
+                raw = data[start:start + length]
+                break
+            pos += 12
+        if raw is None:
+            raise ValueError("no slot 1")
+    return _safe_loads(zlib.decompress(raw))
+
+
+_LIT_RE = re.compile(r'^\s*(?:_{1,2}\(\s*)?[ruRU]?(["\'])((?:\\.|(?!\1).)*)\1\s*\)?\s*$', re.S)
+_CHAR_RE = re.compile(r'Character\(\s*(?:_\(\s*)?[ruRU]?(["\'])((?:\\.|(?!\1).)+)\1')
+
+
+def rpyc_strings(tree, add):
+    """يجمع نصوص العرض من شجرة Ren'Py: الحوارات، الخيارات، أسماء الشخصيات، نصوص الشاشات."""
+    seen, stack, n = set(), [tree], 0
+
+    def code_of(o):
+        if isinstance(o, str):
+            return o
+        if isinstance(o, _PDummy):
+            if o._args and isinstance(o._args[0], str):
+                return o._args[0]
+            src = o.__dict__.get("source")
+            if src is not None and src is not o:
+                return code_of(src)
+        return None
+
+    while stack and n < 3000000:
+        o = stack.pop()
+        n += 1
+        if isinstance(o, (list, tuple, set, frozenset)):
+            stack.extend(o)
+            continue
+        if isinstance(o, dict):
+            stack.extend(o.values())
+            continue
+        if not isinstance(o, _PDummy) or id(o) in seen:
+            continue
+        seen.add(id(o))
+        cls = type(o).__name__
+        d = o.__dict__
+        if cls in ("Say", "TranslateSay") and isinstance(d.get("what"), str):
+            add(d["what"])
+        elif cls == "Menu":
+            for it in d.get("items") or []:
+                if isinstance(it, (list, tuple)) and it and isinstance(it[0], str):
+                    add(it[0])
+        if cls in ("PyExpr", "PyCode"):
+            code = code_of(o)
+            if code:
+                m = _LIT_RE.match(code)
+                if m:
+                    add(m.group(2).replace('\\"', '"').replace("\\'", "'"))
+                for m in _CHAR_RE.finditer(code):
+                    add(m.group(2))
+        stack.extend(v for k, v in d.items() if k not in ("_d",))
+        stack.extend(d.get("_d", {}).values())
+
+
+def find_backups(folder):
+    """يبحث عن نسخ احتياطية في المجلد وما حوله (لإصلاح تعريبات سابقة)."""
+    f = os.path.abspath(folder)
+    cands = [f, os.path.dirname(f), os.path.dirname(os.path.dirname(f))]
+    try:
+        cands += [os.path.join(f, n) for n in os.listdir(f) if os.path.isdir(os.path.join(f, n))]
+    except OSError:
+        pass
+    return [c for c in dict.fromkeys(cands) if os.path.isdir(os.path.join(c, BACKUP_DIR)) or
+            (c == f and _old_backup(c))]
+
+
+RENPY_SCRIPT = r'''# أضافه معرّب الألعاب — لا يعدّل ملفات اللعبة، بل يستبدل النص عند عرضه.
+# للإزالة: احذف zz_arabizer.rpy و zz_arabizer.rpyc و arabizer_ar.json أو اضغط «استرجاع الأصل».
+init -10 python:
+    config.rtl = True
+
+init 999 python:
+    import json as _ar_json, os as _ar_os, time as _ar_time, re as _ar_re
+    # يعمل مع Ren'Py 8 (Python 3) و Ren'Py 7 والأقدم (Python 2)
+    try:
+        _ar_text = basestring  # Python 2
+    except NameError:
+        _ar_text = str
+    try:
+        import urllib.request as _ar_req, urllib.error as _ar_err
+        from urllib.parse import quote as _ar_quote
+    except ImportError:
+        try:
+            import urllib2 as _ar_req
+            _ar_err = _ar_req
+            from urllib import quote as _ar_quote
+        except Exception:
+            _ar_req = None
+    _ar_path = _ar_os.path.join(config.gamedir, "arabizer_ar.json")
+    try:
+        with open(_ar_path, "rb") as _ar_f:
+            _ar_map = _ar_json.loads(_ar_f.read().decode("utf-8"))
+    except Exception:
+        _ar_map = {}
+    _ar_state = {"down": 0.0, "errs": set()}
+    import threading as _ar_th
+
+    def _ar_spawn(fn, *args):
+        _t = _ar_th.Thread(target=fn, args=args)
+        _t.daemon = True  # Python 2 لا يقبل daemon= في الإنشاء
+        _t.start()
+    _ar_lock = _ar_th.Lock()
+    _ar_slots = _ar_th.Semaphore(6)
+    _ar_pending = set()
+
+    def _ar_save():
+        try:
+            with _ar_lock:
+                data = _ar_json.dumps(_ar_map, ensure_ascii=False)
+            if not isinstance(data, bytes):
+                data = data.encode("utf-8")
+            with open(_ar_path, "wb") as _f:
+                _f.write(data)
+        except Exception:
+            pass
+
+    def _ar_is_ar(s):
+        return any(u"\u0600" <= ch <= u"\u06ff" or u"\ufb50" <= ch <= u"\ufeff" for ch in s)
+
+    def _ar_ui_ok(s):
+        # نصوص الواجهة والأسماء: نتجاهل الأرقام والرموز والمسارات والعربي
+        t = s.strip()
+        if len(t) < 2 or len(t) > 400 or _ar_is_ar(t):
+            return False
+        if not any(ch.isalpha() for ch in t):
+            return False
+        if ("/" in t or "\\" in t) and " " not in t:
+            return False
+        return True
+
+    def _ar_bg(s):
+        try:
+            with _ar_slots:
+                r = _ar_live(s)
+            if r:
+                try:
+                    renpy.invoke_in_main_thread(renpy.restart_interaction)
+                except Exception:
+                    pass
+        finally:
+            _ar_pending.discard(s)
+
+    def _ar_live(s, timeout=120):
+        # ترجمة مباشرة عبر برنامج معرّب الألعاب إن كان مفتوحاً
+        if _ar_req is None or _ar_time.time() < _ar_state["down"]:
+            return None
+        try:
+            u = "http://127.0.0.1:@PORT@/translate?mode=none&wait=%d&text=%s" % (int(timeout), _ar_quote(s.encode("utf-8")))
+            r = _ar_req.urlopen(u, timeout=timeout + 2).read().decode("utf-8")
+            if r and r != s:
+                with _ar_lock:
+                    _ar_map[s] = r
+                _ar_save()
+                return r
+        except _ar_err.HTTPError:
+            return None
+        except Exception as e:
+            # فقط «البرنامج مغلق» يوقف المحاولات قليلاً؛ البطء لا يوقف شيئاً
+            if "refused" in str(e).lower() or "errno 61" in str(e).lower() or "errno 111" in str(e).lower():
+                _ar_state["down"] = _ar_time.time() + 15
+        return None
+
+    def _ar_tr(s, live):
+        if not isinstance(s, _ar_text) or not s.strip():
+            return s
+        t = _ar_map.get(s)
+        if t is None:
+            t = _ar_map.get(" ".join(s.split()))
+        if t is None and live:
+            t = _ar_live(s, 6)  # ننتظر الحوار 6 ثوانٍ كحد أقصى
+            if t is None and s not in _ar_pending and _ar_ui_ok(s):
+                _ar_pending.add(s)  # يكمل في الخلفية ويُحفظ للمرة القادمة
+                _ar_spawn(_ar_bg, s)
+        if t:
+            # التشكيل (التنوين والحركات) يُرسم في غير مكانه مع RTL في Ren'Py، فنحذفه
+            t = _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
+        return t or s
+
+    _ar_old_say = config.say_menu_text_filter
+    def _ar_fail(where, ex):
+        # أي خطأ في التعريب لا يوقف اللعبة أبداً: يظهر النص الأصلي ويُسجَّل الخطأ مرة واحدة
+        try:
+            if where not in _ar_state["errs"]:
+                _ar_state["errs"].add(where)
+                _ar_diag("ERROR %s: %r" % (where, ex))
+        except Exception:
+            pass
+
+    _ar_wrap_n = [0]  # عدد الأحرف في السطر (تقدير احتياطي)
+    _ar_wrap_w = [0]  # عرض صندوق الحوار بالبكسل (للقياس الفعلي)
+
+    def _ar_measure(t):
+        # قياس عرض السطر فعلياً بخط اللعبة دون تقسيم
+        try:
+            _t = renpy.text.text.Text(t, style="say_dialogue", layout="nobreak")
+            return _t.size()[0]
+        except Exception:
+            return None
+
+    def _ar_wrap(t, n):
+        # نقسم السطر بأنفسنا: Ren'Py يعكس ترتيب الأسطر عند تقسيم النص العربي الطويل
+        W = _ar_wrap_w[0] * 0.95 if _ar_wrap_w[0] > 0 else 0
+        out = []
+        for para in t.split("\n"):
+            words, line, ln = para.split(" "), [], 0
+            for w in words:
+                wl = len(w) - sum(len(x) for x in _ar_re.findall(r"\{[^{}]*\}", w))
+                if line:
+                    fits = None
+                    if W:
+                        m = _ar_measure(" ".join(line + [w]))
+                        if m is not None:
+                            fits = m <= W
+                    if fits is None:
+                        fits = ln + 1 + wl <= n
+                    if not fits:
+                        out.append(" ".join(line))
+                        line, ln = [w], wl
+                        continue
+                line.append(w)
+                ln += (1 if len(line) > 1 else 0) + wl
+            out.append(" ".join(line))
+        return "\n".join(out)
+
+    _AR_AR = _ar_re.compile(u"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
+    _AR_TAG = _ar_re.compile(r"(?<!\{)\{(?!\{)[^{}]*\}")
+    _AR_EDGE = _ar_re.compile(r"^([^\w\[\]]*)(.*?)([^\w\[\]]*)$", _ar_re.S | _ar_re.U)
+    _AR_MIR = {u"(": u")", u")": u"(", u"\u00ab": u"\u00bb", u"\u00bb": u"\u00ab", u"<": u">", u">": u"<"}
+
+    def _ar_vis(line):
+        # Ren'Py هنا يرصّ الكلمات من اليسار لليمين حتى مع العربية، فنرتّبها نحن ترتيباً مرئياً
+        if not _AR_AR.search(line):
+            return line
+        tags = _AR_TAG.findall(line)
+        pre = u"{fast}" if u"{fast}" in tags else u""
+        post = u"".join(x for x in (u"{nw}", u"{done}") if x in tags)
+        line = _AR_TAG.sub(u"", line)
+        out = []
+        for tok in line.split(u" "):
+            if u"[" in tok or not tok:
+                m = _ar_re.match(r"^(.*\])([^\w\[\]]+)$", tok, _ar_re.S | _ar_re.U)
+                out.append(m.group(2)[::-1] + m.group(1) if m else tok)
+                continue
+            m = _AR_EDGE.match(tok)
+            a, core, b = m.group(1), m.group(2), m.group(3)
+            mir = lambda x: u"".join(_AR_MIR.get(ch, ch) for ch in x[::-1])
+            # ما يأتي بعد الحروف العربية تعكسه اللعبة بنفسها (الأقواس)، فلا نعكسه نحن
+            out.append(mir(b) + core + a[::-1])
+        return pre + u" ".join(reversed(out)) + post
+
+    _ar_need_rev = [None]
+
+    def _ar_probe(style_name):
+        # نرسم «ا ــــــــــ» بخط الحوار ونرى أين وقعت الألف:
+        # يمين = اللعبة ترتّب العربية بنفسها، يسار = ترصّ الكلمات بالمقلوب
+        _t = renpy.text.text.Text(u"\u0627 " + u"\u0640" * 14, style=style_name, layout="nobreak", color="#ffffff")
+        _sf = renpy.render_to_surface(_t)
+        _w, _h = _sf.get_size()
+        _xs = []
+        for _x in range(_w):
+            for _y in range(0, int(_h * 0.55)):
+                if _sf.get_at((_x, _y))[3] > 128:
+                    _xs.append(_x)
+                    break
+        if not _xs or _w < 10:
+            return None
+        return (sum(_xs) / float(len(_xs))) < _w / 2.0
+
+    def _ar_need_reorder():
+        if _ar_need_rev[0] is None:
+            _res, _info = None, ""
+            for _sn in ("say_dialogue", "default"):
+                try:
+                    _r = _ar_probe(_sn)
+                    _info += " %s=%r" % (_sn, _r)
+                    if _res is None:
+                        _res = _r
+                except Exception as _e:
+                    _info += " %s=ERR(%r)" % (_sn, _e)
+            _ar_need_rev[0] = True if _res is None else _res
+            _ar_diag("word order probe:%s -> reorder=%r" % (_info, _ar_need_rev[0]))
+        return _ar_need_rev[0]
+
+    def _ar_in_menu():
+        # الحوار فقط يحتاج إعادة ترتيب الكلمات؛ نصوص القوائم تعرضها اللعبة صحيحة بنفسها
+        try:
+            import sys as _s
+            f = _s._getframe(2)
+            for _i in range(14):
+                if f is None:
+                    break
+                if f.f_code.co_name in ("display_menu", "menu"):
+                    return True
+                _self = f.f_locals.get("self")
+                if _self is not None and type(_self).__name__ == "Menu":
+                    return True
+                f = f.f_back
+        except Exception:
+            pass
+        return False
+
+    _ar_last_src = [None]
+
+    def _ar_flag():
+        # F8: «هذه الجملة غلط» تُحفظ للمراجعة في معرّب الألعاب
+        try:
+            import io as _io, json as _j, os as _o
+            s = _ar_last_src[0]
+            if not s:
+                return
+            with _io.open(_o.path.join(config.gamedir, "arabizer_flags.txt"), "a", encoding="utf-8") as _f:
+                _f.write(u"" + _j.dumps({"src": s}) + u"\n")
+            renpy.notify(u"حُفظت الجملة للمراجعة في معرّب الألعاب")
+        except Exception as _e:
+            _ar_fail("flag", _e)
+    try:
+        config.keymap["arabizer_flag"] = ["K_F8"]
+        config.underlay.append(renpy.Keymap(arabizer_flag=_ar_flag))
+    except Exception as _e:
+        _ar_fail("flag keymap", _e)
+
+    def _ar_say(s):
+        if _ar_old_say is not None:
+            s = _ar_old_say(s)
+        try:
+            r = _ar_tr(s, True)
+            if r is not s and not _ar_in_menu():
+                _ar_last_src[0] = s
+            if r is not s and (_ar_wrap_w[0] > 0 or _ar_wrap_n[0] > 10) and len(r) > 20:
+                r = _ar_wrap(r, _ar_wrap_n[0] or 9999)
+            if r is not s and not _ar_in_menu() and _ar_need_reorder():
+                r = u"\n".join(_ar_vis(_l) for _l in r.split(u"\n"))
+            return r
+        except Exception as _e:
+            _ar_fail("say", _e)
+            return s
+    config.say_menu_text_filter = _ar_say
+
+    _ar_old_rep = config.replace_text
+    def _ar_rep(s):
+        # أسماء الشخصيات ونصوص القوائم: تُترجم في الخلفية ثم تُحدَّث الشاشة
+        if _ar_old_rep is not None:
+            s = _ar_old_rep(s)
+        try:
+            t = _ar_tr(s, False)
+        except Exception as _e:
+            _ar_fail("replace", _e)
+            return s
+        try:
+            if t is s and isinstance(s, _ar_text) and s not in _ar_pending and _ar_ui_ok(s) \
+                    and _ar_req is not None and _ar_time.time() >= _ar_state["down"]:
+                _ar_pending.add(s)
+                _ar_spawn(_ar_bg, s)
+        except Exception as _e:
+            _ar_fail("background", _e)
+        return t
+    config.replace_text = _ar_rep
+
+    # خط يدعم العربية بدلاً من أي خط تستخدمه اللعبة (حتى لو كانت ملفاتها مضغوطة .rpa)
+    _AR_FONT, _AR_FONT_B = "@FONT@", "@FONTB@"
+    _ar_seen = set()
+
+    def _ar_diag(line):
+        # سجل تشخيص صغير: game/arabizer_debug.txt
+        if line in _ar_seen or len(_ar_seen) > 60:
+            return
+        _ar_seen.add(line)
+        try:
+            _b = line + "\n"
+            if not isinstance(_b, bytes):
+                _b = _b.encode("utf-8")
+            with open(_ar_os.path.join(config.gamedir, "arabizer_debug.txt"), "ab") as _f:
+                _f.write(_b)
+        except Exception:
+            pass
+
+    try:
+        _ar_os.remove(_ar_os.path.join(config.gamedir, "arabizer_debug.txt"))
+    except Exception:
+        pass
+    import sys as _ar_sys
+    _ar_diag("Arabizer @VER@ | Ren'Py %s | Python %s | font=%s | rtl=%s | translations=%d" % (
+        getattr(renpy, "version_string", "?"), _ar_sys.version.split()[0], _AR_FONT, config.rtl, len(_ar_map)))
+
+    class _ArFontMap(dict):
+        _skip = ("icon", "awesome", "symbol", "emoji", "material", "glyph", "dingbat", "webding", "wingding")
+
+        def _map(self, key):
+            if dict.__contains__(self, key):
+                return dict.__getitem__(self, key)
+            try:
+                fn, bold, italics = key
+            except Exception:
+                return None
+            try:
+                low = (fn if isinstance(fn, _ar_text) else repr(fn)).lower()
+            except Exception:
+                return None
+            if "arabizer_font" in low or any(x in low for x in self._skip):
+                return None
+            if "dejavu" in low and _AR_FONT.startswith("DejaVu"):
+                return None
+            _ar_diag("font: %r bold=%r -> %s" % (fn, bold, _AR_FONT_B if bold else _AR_FONT))
+            return (_AR_FONT_B if bold else _AR_FONT, False, italics)
+
+        def get(self, key, default=None):
+            v = self._map(key)
+            return default if v is None else v
+
+        def __contains__(self, key):
+            return self._map(key) is not None
+
+        def __getitem__(self, key):
+            v = self._map(key)
+            if v is None:
+                raise KeyError(key)
+            return v
+
+    config.font_replacement_map = _ArFontMap(config.font_replacement_map)
+    # @FONTS@ (لم يعد مطلوباً؛ يبقى للتوافق)
+
+init 1000 python:
+    # معرّب الألعاب: اتجاه من اليمين لليسار — يبدأ الحوار من اليمين، ومربع الاسم على اليمين
+    def _ar_rtl_layout():
+        _sw = config.screen_width
+        try:
+            _st = style.say_dialogue
+            _st.text_align = 1.0
+            try:
+                _st.textalign = 1.0
+            except Exception:
+                pass
+            _dx, _dw = getattr(gui, "dialogue_xpos", None), getattr(gui, "dialogue_width", None)
+            if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
+                _st.xminimum = _dw  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
+        except Exception:
+            pass
+        try:
+            _nx = getattr(gui, "name_xpos", None)
+            if isinstance(_nx, int) and 0 <= _nx < _sw:
+                style.namebox.xpos = _sw - _nx
+                style.namebox.xanchor = 1.0 - float(getattr(gui, "name_xalign", 0.0) or 0.0)
+        except Exception:
+            pass
+        for _n in ("nvl_dialogue", "history_text"):
+            try:
+                getattr(style, _n).text_align = 1.0
+            except Exception:
+                pass
+    def _ar_rtl_chars():
+        # خصائص النص تُمرَّر لكل شخصية مباشرة: تعمل حتى لو حدّدت شاشة الحوار موضع النص بنفسها
+        _g = globals()
+        _dx, _dw = getattr(gui, "dialogue_xpos", None), getattr(gui, "dialogue_width", None)
+        _n = 0
+        for _k, _c in list(_g.items()):
+            if _k in ("centered", "vcentered", "style", "gui", "config", "persistent", "store") or _k.startswith("_"):
+                continue
+            try:  # بعض كائنات Ren'Py (مثل style) ترمي أخطاء غريبة عند السؤال عن خاصية غير موجودة
+                _wa = _c.__dict__.get("what_args") if hasattr(type(_c), "__mro__") and hasattr(_c, "__dict__") else None
+            except Exception:
+                _wa = None
+            if not isinstance(_wa, dict):
+                continue
+            try:
+                _c.what_args["text_align"] = 1.0
+                if isinstance(_dw, int) and _dw > 0 and isinstance(_dx, int) and 0 <= _dx and \
+                        _dx + _dw <= config.screen_width:
+                    _c.what_args["xminimum"] = _dw
+                    _c.what_args["xmaximum"] = _dw
+                _n += 1
+            except Exception:
+                pass
+        _ar_diag("rtl layout: %d characters, dialogue_xpos=%r width=%r name_xpos=%r screen=%r" % (
+            _n, _dx, _dw, getattr(gui, "name_xpos", None), config.screen_width))
+    try:
+        _ar_rtl_layout()
+    except Exception:
+        pass
+    def _ar_install_say_cb():
+        # عند كل جملة حوار: نمرر خصائص الاتجاه مع الجملة نفسها (تعمل مهما كانت طريقة تعريف الشخصيات)
+        _sw = config.screen_width
+        _dx, _dw = getattr(gui, "dialogue_xpos", None), getattr(gui, "dialogue_width", None)
+        _nx = getattr(gui, "name_xpos", None)
+        _extra = {"what_text_align": 1.0}
+        try:  # Ren'Py 8.1+ سمّاها textalign (والاسم القديم قد لا يغلب نمط اللعبة)
+            style.default.textalign
+            _extra["what_textalign"] = 1.0
+            del _extra["what_text_align"]
+        except Exception:
+            pass
+        if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
+            # نبقي صندوق النص في مكانه الأصلي بعرضه كاملاً، ونحاذي النص لليمين داخله:
+            # لا يخرج النص عن الشاشة مهما كان تصميم نافذة الحوار
+            _extra["what_xpos"] = _dx
+            _extra["what_xanchor"] = 0.0
+            _extra["what_xminimum"] = _dw
+            _extra["what_xmaximum"] = _dw
+        if isinstance(_nx, int) and 0 <= _nx < _sw and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
+            _extra["namebox_xpos"] = _sw - _nx
+            _extra["namebox_xanchor"] = 1.0 - float(getattr(gui, "name_xalign", 0.0) or 0.0)
+        _prev = config.say_arguments_callback
+
+        def _ar_say_args(who, *args, **kwargs):
+            if _prev is not None:
+                args, kwargs = _prev(who, *args, **kwargs)
+                args = tuple(args)
+            if who is not None and getattr(who, "name", None) in ("centered", "vcentered"):
+                return args, kwargs
+            for _kk, _vv in _extra.items():
+                kwargs.setdefault(_kk, _vv)
+            return args, kwargs
+        config.say_arguments_callback = _ar_say_args
+        try:
+            _sz = None
+            try:
+                _sz = style.say_dialogue.size
+            except Exception:
+                pass
+            if not isinstance(_sz, int):
+                _sz = getattr(gui, "text_size", 22)
+            if isinstance(_dw, int) and _dw > 0 and isinstance(_sz, int) and _sz > 0:
+                _ar_wrap_n[0] = int(_dw / (_sz * 0.6))
+            if isinstance(_dw, int) and _dw > 0:
+                _ar_wrap_w[0] = _dw
+        except Exception:
+            pass
+        _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
+    try:
+        _ar_install_say_cb()
+    except Exception as _e:
+        try:
+            _ar_diag("rtl say callback error: %r" % (_e,))
+        except Exception:
+            pass
+    try:
+        _ar_rtl_chars()
+    except Exception as _e:
+        try:
+            _ar_diag("rtl layout error: %r" % (_e,))
+        except Exception:
+            pass
+'''
+
+
+def renpy_fonts(game_dir):
+    fonts = {"DejaVuSans.ttf"}
+    for r, dirs, names in os.walk(game_dir):
+        dirs[:] = [d for d in dirs if d not in ("cache", "saves", "tl")]
+        for n in names:
+            if n.lower().endswith((".ttf", ".otf", ".ttc")):
+                fonts.add(os.path.relpath(os.path.join(r, n), game_dir).replace("\\", "/"))
+            elif n.endswith(".rpy"):
+                try:
+                    t = open(os.path.join(r, n), encoding="utf-8", errors="ignore").read()
+                    fonts.update(m.group(1) for m in re.finditer(r'["\']([^"\'\n]+\.(?:ttf|otf|ttc))["\']', t))
+                except Exception:  # noqa
+                    pass
+    fonts.discard("DejaVuSans-Bold.ttf")
+    return sorted(fonts)
+
+
+def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
+    return (RENPY_SCRIPT.replace("@PORT@", str(LIVE_PORT)).replace("@FONTB@", bold).replace("@FONT@", font)
+            .replace("@VER@", VERSION).replace("@FONTS@", ""))
+
+
+def live_tr_on(root):
+    """الترجمة الاحتياطية أثناء اللعب مفعّلة لهذه اللعبة؟ (تُطفأ من قائمة اللعبة)."""
+    return (lib_get(root) or {}).get("live_tr", True) is not False
+
+
+def live_apply_flag(root, log=print):
+    """يطبّق تشغيل/إيقاف الترجمة أثناء اللعب على ملفات الربط داخل اللعبة (Unity / Ren'Py / RPG Maker MV-MZ):
+    الإيقاف = توجيهها لمنفذ مغلق فتبقى الترجمات المحفوظة وتُعرض النصوص الجديدة كما هي."""
+    port = LIVE_PORT if live_tr_on(root) else 1
+    root = os.path.abspath(root)
+    n = 0
+    targets = {"Arabizer_Live.js": r"(var PORT = )\d+", "zz_arabizer.rpy": r"(127\.0\.0\.1:)\d+",
+               "AutoTranslatorConfig.ini": r"(127\.0\.0\.1:)\d+", "arabizer_live.gd": r"(const PORT = )\d+",
+               "main.lua": r"(local PORT = )\d+"}
+    for dp, dns, fns in os.walk(root):
+        if os.path.relpath(dp, root).count(os.sep) >= 8:
+            dns[:] = []
+        dns[:] = [d for d in dns if d not in (BACKUP_DIR, "__pycache__", "saves", "cache", "Translation")]
+        for fn in fns:
+            rx = targets.get(fn)
+            if not rx or (fn == "main.lua" and os.path.basename(os.path.dirname(dp)) != "ArabizerLive"):
+                continue
+            fp = os.path.join(dp, fn)
+            try:
+                t = open(fp, encoding="utf-8", errors="replace").read()
+                t2 = re.sub(rx, lambda m: m.group(1) + str(port), t)
+                if t2 != t:
+                    with open(fp, "w", encoding="utf-8") as f:
+                        f.write(t2)
+                    n += 1
+            except OSError as ex:
+                log("تعذر تعديل %s: %s" % (fn, ex))
+    return n
+
+
+def renpy_upgrade_all(log=print):
+    """يحدّث ملف التفعيل داخل كل ألعاب Ren'Py في المكتبة إن كان قديماً."""
+    n = 0
+    for e in lib_load():
+        if e.get("engine") != "renpy" or not os.path.exists(e.get("path", "")):
+            continue
+        try:
+            info = detect_game(e["path"])
+            g = info.get("game_dir")
+            sp = os.path.join(g, "zz_arabizer.rpy") if g else None
+            if not sp or not os.path.exists(sp):
+                continue
+            cur = open(sp, encoding="utf-8").read()
+            if ("Arabizer %s |" % VERSION) in cur and os.path.exists(os.path.join(g, "arabizer_font.ttf")):
+                continue
+            renpy_install(info, renpy_load_memory(info), log)
+            if not live_tr_on(e["path"]):
+                live_apply_flag(e["path"], log)
+            n += 1
+        except Exception as ex:  # noqa
+            log("تعذر تحديث %s: %s" % (e.get("name"), ex))
+    return n
+
+
+_RPY_INTERP = re.compile(r"(?<!\[)\[(?!\[)[^\[\]\n]+\]")  # [[ حرفية في Ren'Py وليست كوداً
+_RPY_TAG = re.compile(r"(?<!\{)\{(?!\{)[^{}\n]*\}")
+
+

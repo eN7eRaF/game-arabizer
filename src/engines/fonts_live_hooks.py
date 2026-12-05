@@ -1,0 +1,1112 @@
+# @arabizer-part indent=0
+# ---------------- RPG Maker: خط عربي ----------------
+def install_rpgmaker_font(data_dir, root, log=print):
+    import shutil
+    base = os.path.dirname(data_dir)  # www (MV) أو مجلد اللعبة (MZ)
+    try:
+        font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+    except Exception as e:  # noqa
+        log("تعذر تحميل الخط العربي (سيُستخدم خط النظام): %s" % e)
+        install_mz_no_autortl(base, root, log)
+        return
+    fdir = os.path.join(base, "fonts")
+    os.makedirs(fdir, exist_ok=True)
+    dst = os.path.join(fdir, ARABIC_FONT_NAME)
+    if not os.path.exists(dst):
+        shutil.copy2(font, dst)
+        _record_installed(root, [os.path.relpath(dst, root)])
+    face = ('\n/* Arabizer */\n@font-face { font-family: %s; src: url("%s"); unicode-range: ' + AR_RANGES + '; }\n')
+    targets = [(os.path.join(fdir, "gamefont.css"), "GameFont", ARABIC_FONT_NAME),  # MV
+               (os.path.join(base, "css", "game.css"), '"rmmz-mainfont"', "../fonts/" + ARABIC_FONT_NAME)]  # MZ
+    for css, fam, url in targets:
+        if os.path.exists(css):
+            t = open(css, encoding="utf-8", errors="replace").read()
+            if "Arabizer" not in t:
+                _backup_once(root, css)
+                # الخط العربي يُضاف لكل خطوط اللعبة المعرّفة (لا الخط الرئيسي فقط) فلا تظهر مربعات
+                fams = [fam] + [f_ for f_ in re.findall(r"font-family\s*:\s*([^;}{]+?)\s*;", t)
+                                if f_.strip().strip("'\"").lower() not in (fam.strip('"').lower(), "inherit")]
+                seen_ = []
+                for f_ in fams:
+                    if f_ not in seen_:
+                        seen_.append(f_)
+                with open(css, "a", encoding="utf-8") as f:
+                    for f_ in seen_:
+                        f.write(face % (f_, url))
+                log("أُضيف الخط العربي إلى " + os.path.basename(css))
+    install_mz_no_autortl(base, root, log)
+
+
+MZ_NO_RTL_JS = """// أضافه معرّب الألعاب: النص العربي مُجهَّز مسبقاً بالاتجاه الصحيح،
+// فنوقف العكس التلقائي في RPG Maker MZ حتى لا يُعكس مرتين.
+(function () {
+    if (typeof Utils !== "undefined") {
+        Utils.containsArabic = function () { return false; };
+    }
+})();
+"""
+
+
+def install_mz_no_autortl(base, root, log=print):
+    """RPG Maker MZ يعكس النص العربي تلقائياً؛ نوقف ذلك لأن نصوصنا مجهزة مسبقاً."""
+    js = os.path.join(base, "js")
+    pj = os.path.join(js, "plugins.js")
+    if not (os.path.isfile(os.path.join(js, "rmmz_core.js")) and os.path.isfile(pj)):
+        return False
+    plug = os.path.join(js, "plugins", "Arabizer_NoAutoRTL.js")
+    try:
+        os.makedirs(os.path.dirname(plug), exist_ok=True)
+        new_file = not os.path.exists(plug)
+        with open(plug, "w", encoding="utf-8") as f:
+            f.write(MZ_NO_RTL_JS)
+        if new_file:
+            _record_installed(root, [os.path.relpath(plug, root)])
+        t = open(pj, encoding="utf-8", errors="replace").read()
+        if "Arabizer_NoAutoRTL" not in t:
+            m = re.search(r"\$plugins\s*=\s*\[", t)
+            if not m:
+                return False
+            _backup_once(root, pj)
+            entry = '\n{"name":"Arabizer_NoAutoRTL","status":true,"description":"Arabizer","parameters":{}},'
+            t = t[:m.end()] + entry + t[m.end():]
+            with open(pj, "w", encoding="utf-8") as f:
+                f.write(t)
+            log("أُوقف العكس التلقائي للعربية في RPG Maker MZ")
+        return True
+    except OSError as e:
+        log("تعذر تجهيز اتجاه النص في MZ: %s" % e)
+        return False
+
+
+RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب: ترجمة حية للنصوص التي لم تُترجم في ملفات اللعبة
+// (نصوص الإضافات والقوائم المكتوبة داخل الكود). يعمل فقط وبرنامج المعرّب مفتوح، ويُتجاهل بهدوء غير ذلك.
+(function () {
+    var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__;
+    var cache = {}, pending = {}, dirty = false, lastFail = 0;
+    var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
+    var WORD = /[A-Za-z]{2,}/;
+    function bare(s) {
+        return s.replace(/\\[A-Za-z]+\[[^\]]*\]|\\[A-Za-z]+<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
+    }
+    function want(s) {
+        return typeof s === "string" && s.length > 1 && s.length < 3000 && !AR.test(s) && WORD.test(bare(s))
+            && !/^[\w\-\/\.]+\.(png|ogg|m4a|json|js|webm)$/i.test(s);
+    }
+    function up() { return Date.now() - lastFail > 30000; }
+    function url(s, wait) {
+        return "http://127.0.0.1:" + PORT + "/?mode=" + MODE + "&wrap=" + WRAP + "&wait=" + wait +
+            "&text=" + encodeURIComponent(s);
+    }
+    function getSync(s) {
+        try {
+            var x = new XMLHttpRequest();
+            x.open("GET", url(s, 10), false);
+            x.send();
+            if (x.status === 200 && x.responseText) { return x.responseText; }
+        } catch (e) { lastFail = Date.now(); }
+        return null;
+    }
+    function getAsync(s) {
+        if (pending[s]) { return; }
+        pending[s] = 1;
+        try {
+            var x = new XMLHttpRequest();
+            x.open("GET", url(s, 60), true);
+            x.timeout = 65000;
+            x.onload = function () {
+                if (x.status === 200 && x.responseText) { cache[s] = x.responseText; dirty = true; }
+                delete pending[s];
+            };
+            x.onerror = x.ontimeout = function () { delete pending[s]; lastFail = Date.now(); };
+            x.send();
+        } catch (e) { delete pending[s]; }
+    }
+    function tr(s, sync) {
+        if (!want(s)) { return s; }
+        if (cache[s]) { return cache[s]; }
+        if (!up()) { return s; }
+        if (sync) {
+            var r = getSync(s);
+            if (r) { cache[s] = r; return r; }
+            return s;
+        }
+        getAsync(s);
+        return s;
+    }
+    window.Arabizer_tr = tr;
+
+    // النص العربي مُجهّز مسبقاً بالاتجاه الصحيح: نوقف العكس التلقائي في MZ
+    if (typeof Utils !== "undefined" && Utils.containsArabic) {
+        Utils.containsArabic = function () { return false; };
+    }
+
+    // F8: «هذه الجملة غلط» — تُحفظ الرسالة الحالية للمراجعة في معرّب الألعاب
+    var lastMsg = null;
+    if (typeof document !== "undefined") {
+        document.addEventListener("keydown", function (ev) {
+            if (ev.keyCode !== 119 || !lastMsg) return;
+            try {
+                var fs = require("fs"), path = require("path");
+                var base = path.dirname(process.mainModule.filename);
+                fs.appendFileSync(path.join(base, "arabizer_flags.txt"), JSON.stringify(lastMsg) + "\n");
+                if (typeof SoundManager !== "undefined") SoundManager.playOk();
+            } catch (e) {}
+        });
+    }
+    // الرسائل: تُترجم الرسالة كاملة (كل أسطرها معاً) قبل عرضها
+    if (typeof Window_Message !== "undefined") {
+        var _start = Window_Message.prototype.startMessage;
+        Window_Message.prototype.startMessage = function () {
+            try {
+                var t = $gameMessage._texts;
+                if (t && t.length) {
+                    var whole = t.join("\n");
+                    lastMsg = { text: whole };
+                    if (want(whole)) {
+                        var r = tr(whole, true);
+                        if (r !== whole) { $gameMessage._texts = r.split("\n"); lastMsg = { src: whole, text: r }; }
+                    }
+                }
+                if ($gameMessage._speakerName && want($gameMessage._speakerName)) {
+                    $gameMessage._speakerName = tr($gameMessage._speakerName, true);
+                }
+            } catch (e) {}
+            return _start.apply(this, arguments);
+        };
+    }
+    // إضافات الرسائل (Yanfly Message Core) تدمج أسطر الرسالة حين يكون «التفاف الكلمات» مفعلاً ثم تعيد تقسيمها،
+    // فيختلط ترتيب الجمل العربية المجهّزة سطراً سطراً. نوقفه للنص العربي فقط (أسطره مقسّمة مسبقاً).
+    if (typeof Window_Base !== "undefined" && Window_Base.prototype.setWordWrap) {
+        var _sww = Window_Base.prototype.setWordWrap;
+        Window_Base.prototype.setWordWrap = function (text) {
+            if (/[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(String(text))) {
+                var r = _sww.call(this, String(text).replace(/<(?:WordWrap)>/gi, ""));
+                this._wordWrap = false;
+                return r;
+            }
+            return _sww.apply(this, arguments);
+        };
+    }
+    // الخيارات
+    if (typeof Game_Message !== "undefined") {
+        var _setChoices = Game_Message.prototype.setChoices;
+        Game_Message.prototype.setChoices = function (choices) {
+            try {
+                if (choices && choices.map) {
+                    arguments[0] = choices.map(function (c) { return tr(c, true); });
+                }
+            } catch (e) {}
+            return _setChoices.apply(this, arguments);
+        };
+    }
+    // كل نص يُرسم (القوائم ونصوص الإضافات): يُترجم في الخلفية ثم تُحدَّث النوافذ
+    if (typeof Bitmap !== "undefined") {
+        var _draw = Bitmap.prototype.drawText;
+        Bitmap.prototype.drawText = function (text) {
+            if (typeof text === "string" && text.length > 1) { arguments[0] = tr(text, false); }
+            return _draw.apply(this, arguments);
+        };
+    }
+    if (typeof Window_Base !== "undefined") {
+        var _dte = Window_Base.prototype.drawTextEx;
+        Window_Base.prototype.drawTextEx = function (text) {
+            if (typeof text === "string") { arguments[0] = tr(text, false); }
+            return _dte.apply(this, arguments);
+        };
+    }
+    setInterval(function () {
+        if (!dirty) { return; }
+        dirty = false;
+        try {
+            var sc = SceneManager._scene;
+            var layer = sc && sc._windowLayer;
+            (layer ? layer.children : []).forEach(function (w) {
+                if (w && w.refresh && !(typeof Window_Message !== "undefined" && w instanceof Window_Message)) {
+                    try { w.refresh(); } catch (e) {}
+                }
+            });
+        } catch (e) {}
+    }, 400);
+})();
+"""
+
+
+def install_rpgm_live(base, root, mode, wrap, log=print):
+    """يضيف إضافة الترجمة الحية آخر قائمة إضافات RPG Maker MV/MZ."""
+    js = os.path.join(base, "js")
+    pj = os.path.join(js, "plugins.js")
+    if not os.path.isfile(pj):
+        return False
+    plug = os.path.join(js, "plugins", "Arabizer_Live.js")
+    try:
+        os.makedirs(os.path.dirname(plug), exist_ok=True)
+        new_file = not os.path.exists(plug)
+        code = (RPGM_LIVE_JS.replace("__PORT__", str(LIVE_PORT)).replace("__MODE__", mode or "reshape_reverse_lro")
+                .replace("__WRAP__", str(int(wrap or 0))))
+        with open(plug, "w", encoding="utf-8") as f:
+            f.write(code)
+        if new_file:
+            _record_installed(root, [os.path.relpath(plug, root)])
+        t = open(pj, encoding="utf-8", errors="replace").read()
+        if "Arabizer_Live" not in t:
+            end = t.rfind("]")
+            if end < 0 or not re.search(r"\$plugins\s*=\s*\[", t):
+                return False
+            _backup_once(root, pj)
+            before = t[:end].rstrip()
+            sep = "" if before.endswith("[") else ","
+            entry = sep + '\n{"name":"Arabizer_Live","status":true,"description":"Arabizer live translation","parameters":{}}\n'
+            t = before + entry + t[end:]
+            with open(pj, "w", encoding="utf-8") as f:
+                f.write(t)
+            log("أُضيفت الترجمة الحية لنصوص اللعبة غير المترجمة")
+        return True
+    except OSError as e:
+        log("تعذر إضافة الترجمة الحية: %s" % e)
+        return False
+
+
+# ---------------- Godot 3 / 4: ترجمة احتياطية أثناء اللعب (سكربت autoload يُحقن عبر override.cfg) ----------------
+# Godot يقرأ override.cfg من مجلد ملف التشغيل حتى في الألعاب المصدّرة، فنضيف فيه سكربتاً يعمل مع بداية اللعبة
+# دون لمس أرشيف ‎.pck‎ (يعمل حتى مع الأرشيفات المشفّرة والنصوص الثنائية). السكربت يلتقط نصوص
+# Label / RichTextLabel / Button، ويرسل غير المترجم إلى LiveServer، ويحفظ الترجمات بجانبه.
+GODOT_LIVE_SCRIPT = "arabizer_live.gd"
+GODOT_LIVE_CACHE = "arabizer_live_ar.json"
+GODOT_LIVE_FONT = "arabizer_live_font.ttf"
+
+GODOT4_LIVE_GD = r"""# arabizer_live.gd — أضافه معرّب الألعاب @VER@: ترجمة احتياطية أثناء اللعب للنصوص التي لم تُترجم (Godot 4)
+# النص الجديد يُرسل لبرنامج المعرّب (يعمل وهو مفتوح فقط)، والترجمة تُحفظ بجانب هذا الملف فتظهر لاحقاً بدونه.
+# للإزالة: «استرجاع الأصل» في البرنامج، أو احذف سطر ArabizerLive من override.cfg بجانب ملف تشغيل اللعبة.
+extends Node
+
+const PORT = @PORT@
+const MODE = "@MODE@"
+const WRAP = @WRAP@
+const HERE = "@DIR@"
+const CACHE = "@CACHE@"
+const FONT = "@FONT@"
+const SLOTS = 4
+const MODE_KEY = "__arabizer_mode__"
+
+var cache = {}
+var pending = {}
+var waiting = []
+var idle = []
+var nodes = {}
+var seen = {}
+var fail_at = -100000
+var dirty = false
+var last_save = 0
+var font = null
+var patched = {}
+var re_ar = RegEx.new()
+var re_word = RegEx.new()
+var re_skip = RegEx.new()
+
+
+func _ready():
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	re_ar.compile("[\\x{0600}-\\x{06FF}\\x{FB50}-\\x{FDFF}\\x{FE70}-\\x{FEFF}]")
+	re_word.compile("[A-Za-z]{2,}")
+	re_skip.compile("^(res|user)://|^[A-Za-z0-9]+([_.][A-Za-z0-9]+)+$|\\.(png|jpe?g|webp|ogg|wav|mp3|tscn|tres|gd|json)$")
+	_load()
+	if FONT != "" and FileAccess.file_exists(HERE + "/" + FONT):
+		var f = FontFile.new()
+		if f.load_dynamic_font(HERE + "/" + FONT) == OK:
+			font = f
+	for i in range(SLOTS):
+		var h = HTTPRequest.new()
+		h.set("timeout", 65.0)
+		add_child(h)
+		h.request_completed.connect(_done.bind(h))
+		idle.append(h)
+	get_tree().node_added.connect(_added)
+	_walk(get_tree().root)
+	var t = Timer.new()
+	t.wait_time = 0.3
+	t.autostart = true
+	t.timeout.connect(_tick)
+	add_child(t)
+
+
+func _exit_tree():
+	if dirty:
+		_save()
+
+
+func _walk(n):
+	_added(n)
+	for c in n.get_children():
+		_walk(c)
+
+
+func _added(n):
+	if n is Label or n is RichTextLabel or n is Button or n is LinkButton or n is Label3D:
+		nodes[n.get_instance_id()] = weakref(n)
+		_apply(n)
+
+
+func _want(s):
+	if typeof(s) != TYPE_STRING or s.length() < 2 or s.length() > 3000:
+		return false
+	if re_ar.search(s) != null or re_word.search(s) == null:
+		return false
+	return re_skip.search(s.strip_edges()) == null
+
+
+func _apply(n):
+	var id = n.get_instance_id()
+	var s = n.text
+	if seen.has(id) and seen[id] == s:
+		return
+	seen[id] = s
+	if not _want(s):
+		return
+	if cache.has(s):
+		var t = cache[s]
+		if t != s:
+			_font(n)
+			n.text = t
+			seen[id] = t
+	else:
+		_ask(s)
+
+
+func _tick():
+	var gone = []
+	for id in nodes:
+		var n = nodes[id].get_ref()
+		if n == null:
+			gone.append(id)
+		elif n.is_inside_tree():
+			_apply(n)
+	for id in gone:
+		nodes.erase(id)
+		seen.erase(id)
+	while idle.size() > 0 and waiting.size() > 0:
+		_send(waiting.pop_front())
+	if dirty and Time.get_ticks_msec() - last_save > 3000:
+		_save()
+
+
+func _ask(s):
+	if pending.has(s) or Time.get_ticks_msec() - fail_at < 30000:
+		return
+	pending[s] = true
+	waiting.append(s)
+	if idle.size() > 0:
+		_send(waiting.pop_front())
+
+
+func _send(s):
+	var h = idle.pop_back()
+	h.set_meta("src", s)
+	var url = "http://127.0.0.1:%d/translate?mode=%s&wrap=%d&wait=60&text=%s" % [PORT, MODE, WRAP, s.uri_encode()]
+	if h.request(url) != OK:
+		pending.erase(s)
+		idle.append(h)
+
+
+func _done(result, code, _headers, body, h):
+	var s = h.get_meta("src")
+	idle.append(h)
+	pending.erase(s)
+	if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+		var t = body.get_string_from_utf8()
+		if t != "":
+			cache[s] = t
+			dirty = true
+			seen.clear()
+	elif result != HTTPRequest.RESULT_SUCCESS:
+		fail_at = Time.get_ticks_msec()
+		for w in waiting:
+			pending.erase(w)
+		waiting.clear()
+
+
+func _font(n):
+	if font == null:
+		return
+	var fonts = []
+	if n is Label3D:
+		fonts.append(n.font)
+	elif n is RichTextLabel:
+		for nm in ["normal_font", "bold_font", "italics_font", "bold_italics_font", "mono_font"]:
+			fonts.append(n.get_theme_font(nm))
+	else:
+		fonts.append(n.get_theme_font("font"))
+	for f in fonts:
+		if f == null or f == font or patched.has(f.get_instance_id()):
+			continue
+		patched[f.get_instance_id()] = true
+		var fb = f.fallbacks
+		if not fb.has(font):
+			fb.append(font)
+			f.fallbacks = fb
+
+
+func _load():
+	var p = HERE + "/" + CACHE
+	if not FileAccess.file_exists(p):
+		return
+	var f = FileAccess.open(p, FileAccess.READ)
+	if f == null:
+		return
+	var d = JSON.parse_string(f.get_as_text())
+	if typeof(d) == TYPE_DICTIONARY and str(d.get(MODE_KEY, "")) == MODE + ":" + str(WRAP):
+		cache = d
+
+
+func _save():
+	dirty = false
+	last_save = Time.get_ticks_msec()
+	cache[MODE_KEY] = MODE + ":" + str(WRAP)
+	var f = FileAccess.open(HERE + "/" + CACHE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(cache))
+		f.close()
+"""
+
+GODOT3_LIVE_GD = r"""# arabizer_live.gd — أضافه معرّب الألعاب @VER@: ترجمة احتياطية أثناء اللعب للنصوص التي لم تُترجم (Godot 3)
+# النص الجديد يُرسل لبرنامج المعرّب (يعمل وهو مفتوح فقط)، والترجمة تُحفظ بجانب هذا الملف فتظهر لاحقاً بدونه.
+# Godot 3 لا يربط الحروف العربية: البرنامج يرسلها مربوطة ومعكوسة، مقسّمة على عرض النص إن كان يلتف.
+# للإزالة: «استرجاع الأصل» في البرنامج، أو احذف سطر ArabizerLive من override.cfg بجانب ملف تشغيل اللعبة.
+extends Node
+
+const PORT = @PORT@
+const MODE = "@MODE@"
+const WRAP = @WRAP@
+const HERE = "@DIR@"
+const CACHE = "@CACHE@"
+const FONT = "@FONT@"
+const SLOTS = 4
+const MODE_KEY = "__arabizer_mode__"
+
+var cache = {}
+var pending = {}
+var waiting = []
+var idle = []
+var nodes = {}
+var seen = {}
+var fail_at = -100000
+var dirty = false
+var last_save = 0
+var fdata = null
+var patched = {}
+var re_ar = RegEx.new()
+var re_word = RegEx.new()
+var re_skip = RegEx.new()
+
+
+func _ready():
+	pause_mode = Node.PAUSE_MODE_PROCESS
+	re_ar.compile("[\\x{0600}-\\x{06FF}\\x{FB50}-\\x{FDFF}\\x{FE70}-\\x{FEFF}]")
+	re_word.compile("[A-Za-z]{2,}")
+	re_skip.compile("^(res|user)://|^[A-Za-z0-9]+([_.][A-Za-z0-9]+)+$|\\.(png|jpe?g|webp|ogg|wav|mp3|tscn|tres|gd|json)$")
+	_load()
+	var chk = File.new()
+	if FONT != "" and chk.file_exists(HERE + "/" + FONT):
+		fdata = DynamicFontData.new()
+		fdata.font_path = HERE + "/" + FONT
+	for i in range(SLOTS):
+		var h = HTTPRequest.new()
+		h.set("timeout", 65)
+		add_child(h)
+		h.connect("request_completed", self, "_done", [h])
+		idle.append(h)
+	get_tree().connect("node_added", self, "_added")
+	_walk(get_tree().root)
+	var t = Timer.new()
+	t.wait_time = 0.3
+	t.autostart = true
+	t.connect("timeout", self, "_tick")
+	add_child(t)
+
+
+func _exit_tree():
+	if dirty:
+		_save()
+
+
+func _walk(n):
+	_added(n)
+	for c in n.get_children():
+		_walk(c)
+
+
+func _added(n):
+	if n is Label or n is RichTextLabel or n is Button or n is LinkButton:
+		nodes[n.get_instance_id()] = weakref(n)
+		_apply(n)
+
+
+func _want(s):
+	if typeof(s) != TYPE_STRING or s.length() < 2 or s.length() > 3000:
+		return false
+	if re_ar.search(s) != null or re_word.search(s) == null:
+		return false
+	return re_skip.search(s.strip_edges()) == null
+
+
+func _txt(n):
+	if n is RichTextLabel and n.bbcode_enabled:
+		return n.bbcode_text
+	return n.text
+
+
+func _put(n, t):
+	if n is RichTextLabel and n.bbcode_enabled:
+		n.bbcode_text = t
+	else:
+		n.text = t
+
+
+func _wrap(n):
+	if WRAP != 0:
+		return WRAP
+	if not (n is RichTextLabel or (n is Label and n.autowrap)):
+		return 0
+	if n.rect_size.x < 60:
+		return 0
+	var f = n.get_font("normal_font" if n is RichTextLabel else "font")
+	var hgt = 16.0
+	if f != null:
+		hgt = max(8.0, f.get_height())
+	return int(clamp(n.rect_size.x / (hgt * 0.5), 12, 200))
+
+
+func _apply(n):
+	var id = n.get_instance_id()
+	var s = _txt(n)
+	if seen.has(id) and seen[id] == s:
+		return
+	seen[id] = s
+	if not _want(s):
+		return
+	var w = _wrap(n)
+	var key = s if w == 0 else s + "|w" + str(w)
+	if cache.has(key):
+		var t = cache[key]
+		if t != s:
+			_font(n)
+			_put(n, t)
+			seen[id] = t
+	else:
+		_ask(key, s, w)
+
+
+func _tick():
+	var gone = []
+	for id in nodes:
+		var n = nodes[id].get_ref()
+		if n == null:
+			gone.append(id)
+		elif n.is_inside_tree():
+			_apply(n)
+	for id in gone:
+		nodes.erase(id)
+		seen.erase(id)
+	while idle.size() > 0 and waiting.size() > 0:
+		_send(waiting.pop_front())
+	if dirty and OS.get_ticks_msec() - last_save > 3000:
+		_save()
+
+
+func _ask(key, s, w):
+	if pending.has(key) or OS.get_ticks_msec() - fail_at < 30000:
+		return
+	pending[key] = true
+	waiting.append([key, s, w])
+	if idle.size() > 0:
+		_send(waiting.pop_front())
+
+
+func _send(job):
+	var h = idle.pop_back()
+	h.set_meta("key", job[0])
+	var url = "http://127.0.0.1:%d/translate?mode=%s&wrap=%d&wait=60&text=%s" % [PORT, MODE, job[2], job[1].percent_encode()]
+	if h.request(url) != OK:
+		pending.erase(job[0])
+		idle.append(h)
+
+
+func _done(result, code, _headers, body, h):
+	var key = h.get_meta("key")
+	idle.append(h)
+	pending.erase(key)
+	if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+		var t = body.get_string_from_utf8()
+		if t != "":
+			cache[key] = t
+			dirty = true
+			seen.clear()
+	elif result != HTTPRequest.RESULT_SUCCESS:
+		fail_at = OS.get_ticks_msec()
+		for j in waiting:
+			pending.erase(j[0])
+		waiting.clear()
+
+
+func _font(n):
+	if fdata == null:
+		return
+	var names = ["font"]
+	if n is RichTextLabel:
+		names = ["normal_font", "bold_font", "italics_font", "bold_italics_font", "mono_font"]
+	for nm in names:
+		var f = n.get_font(nm)
+		if f == null:
+			continue
+		var id = f.get_instance_id()
+		if not patched.has(id):
+			patched[id] = null
+			if f is DynamicFont:
+				var has = false
+				for i in range(f.get_fallback_count()):
+					if f.get_fallback(i) == fdata:
+						has = true
+				if not has:
+					f.add_fallback(fdata)
+			else:
+				var df = DynamicFont.new()
+				df.font_data = fdata
+				df.size = int(max(10, f.get_height() * 0.8))
+				patched[id] = df
+		if patched[id] != null:
+			n.add_font_override(nm, patched[id])
+
+
+func _load():
+	var f = File.new()
+	var p = HERE + "/" + CACHE
+	if not f.file_exists(p) or f.open(p, File.READ) != OK:
+		return
+	var d = parse_json(f.get_as_text())
+	f.close()
+	if typeof(d) == TYPE_DICTIONARY and str(d.get(MODE_KEY, "")) == MODE + ":" + str(WRAP):
+		cache = d
+
+
+func _save():
+	dirty = false
+	last_save = OS.get_ticks_msec()
+	cache[MODE_KEY] = MODE + ":" + str(WRAP)
+	var f = File.new()
+	if f.open(HERE + "/" + CACHE, File.WRITE) == OK:
+		f.store_string(to_json(cache))
+		f.close()
+"""
+
+
+def _godot_major(info):
+    """3 أو 4: من رأس الأرشيف، أو من config_version في project.godot (5 = Godot 4)."""
+    pj = os.path.join(info.get("root", ""), "project.godot")
+    if os.path.isfile(pj):
+        try:
+            m = re.search(r"^config_version\s*=\s*(\d+)", open(pj, encoding="utf-8", errors="replace").read(), re.M)
+            if m:
+                return 4 if int(m.group(1)) >= 5 else 3
+        except OSError:
+            pass
+    return 3 if info.get("engine") == "godot3" else 4
+
+
+def _godot_bins(info):
+    """مجلدات ملف تشغيل لعبة Godot (حيث يُقرأ override.cfg): [(المجلد، نسخة ويندوز؟، تطبيق ماك أو None)]."""
+    root = info["root"]
+    if os.path.isfile(os.path.join(root, "project.godot")):
+        return [(root, False, None)]
+    pk = info.get("gd_pck") or info.get("pck")
+    out = []
+    if pk:
+        d = os.path.dirname(pk)
+        if pk.lower().endswith(".pck"):
+            if d.replace("\\", "/").endswith("Contents/Resources"):
+                app = os.path.dirname(os.path.dirname(d))
+                out.append((os.path.join(os.path.dirname(d), "MacOS"), False, app))
+            else:
+                stem = os.path.splitext(os.path.basename(pk))[0]
+                native = any(os.path.isfile(os.path.join(d, stem + x)) for x in ("", ".x86_64", ".x86_32", ".arm64", ".64"))
+                win = os.path.isfile(os.path.join(d, stem + ".exe")) or (
+                    not native and any(n.lower().endswith(".exe") for n in os.listdir(d)))
+                out.append((d, win and not native, None))
+        else:
+            out.append((d, pk.lower().endswith(".exe"), None))
+    if not out:
+        for n in os.listdir(root):
+            if n.endswith(".app") and os.path.isdir(os.path.join(root, n, "Contents", "MacOS")):
+                out.append((os.path.join(root, n, "Contents", "MacOS"), False, os.path.join(root, n)))
+    return out
+
+
+def _host_path(p, win):
+    """المسار كما تراه اللعبة: نسخ ويندوز على الماك/لينكس (Proton / Wine / CrossOver) ترى ‎/‎ في القرص Z."""
+    p = os.path.abspath(p).replace("\\", "/")
+    if win and os.name != "nt":
+        p = "Z:" + p
+    return p
+
+
+def _godot_override(bin_dir, root, script_path):
+    """يضيف سطر ArabizerLive إلى قسم [autoload] في override.cfg (مع حفظ نسخة إن كان للعبة ملف أصلاً)."""
+    p = os.path.join(bin_dir, "override.cfg")
+    old = ""
+    if os.path.isfile(p):
+        old = open(p, encoding="utf-8", errors="replace").read()
+        if "ArabizerLive=" not in old:
+            _backup_once(root, p)
+    else:
+        _record_installed(root, [os.path.relpath(p, root)])
+    lines = [ln for ln in old.splitlines() if not ln.startswith("ArabizerLive=")]
+    sec = next((i for i, ln in enumerate(lines) if ln.strip() == "[autoload]"), None)
+    if sec is None:
+        lines += ([""] if lines else []) + ["[autoload]"]
+        sec = len(lines) - 1
+    lines.insert(sec + 1, 'ArabizerLive="*%s"' % script_path.replace('"', '\\"'))
+    _write_text(p, "\n".join(lines).strip("\n") + "\n")
+
+
+def _mac_reseal(app, log=print):
+    """أضفنا ملفاً داخل تطبيق ماك: نعيد توقيعه محلياً إن لم يعد توقيعه سليماً (Steam «تحقق من الملفات» يعيده)."""
+    import subprocess
+    if sys.platform != "darwin" or not app or not os.path.isdir(app):
+        return
+    try:
+        if subprocess.run(["codesign", "--verify", app], capture_output=True, timeout=60).returncode == 0:
+            return
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], capture_output=True, timeout=300)
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", app], capture_output=True, timeout=60)
+    except Exception as ex:  # noqa
+        log("تعذر إعادة توقيع التطبيق: %s" % ex)
+
+
+def install_godot_live(info, log=print):
+    """يثبّت الترجمة الاحتياطية أثناء اللعب في لعبة Godot 3/4. يعيد True إن نجح."""
+    root = info["root"]
+    bins = _godot_bins(info)
+    if not bins:
+        log("Godot: لم أجد ملف تشغيل اللعبة لإضافة الترجمة أثناء اللعب")
+        return False
+    major = _godot_major(info)
+    win = any(w for _, w, _ in bins)
+    e = lib_get(root) or {}
+    mode = e.get("ar_mode") if e.get("ar_mode") in MODES else ("reshape_reverse" if major == 3 else "none")
+    wrap = 0
+    if major == 3:
+        try:
+            wrap = int(e.get("wrap") or 0)
+        except (TypeError, ValueError):
+            wrap = 0
+        wrap = wrap if wrap >= 12 else 0  # 0 = يُحسب من عرض كل نص داخل اللعبة
+    import shutil
+    font = ""
+    try:
+        src = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+        dst = os.path.join(root, GODOT_LIVE_FONT)
+        if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(src)):
+            shutil.copyfile(src, dst)
+        font = GODOT_LIVE_FONT
+    except Exception as ex:  # noqa
+        log("تعذر تجهيز الخط العربي للعبة (%s) — سيُستخدم خط النظام إن وُجد" % ex)
+    port = LIVE_PORT if live_tr_on(root) else 1
+    code = ((GODOT3_LIVE_GD if major == 3 else GODOT4_LIVE_GD)
+            .replace("@PORT@", str(port)).replace("@MODE@", mode).replace("@WRAP@", str(wrap))
+            .replace("@DIR@", _host_path(root, win).replace('"', '\\"')).replace("@CACHE@", GODOT_LIVE_CACHE)
+            .replace("@FONT@", font).replace("@VER@", VERSION))
+    sp = os.path.join(root, GODOT_LIVE_SCRIPT)
+    _write_text(sp, code)
+    _record_installed(root, [GODOT_LIVE_SCRIPT, GODOT_LIVE_CACHE] + ([GODOT_LIVE_FONT] if font else []))
+    for d, w, app in bins:
+        try:
+            _godot_override(d, root, _host_path(sp, w))
+            _mac_reseal(app, log)
+        except OSError as ex:
+            log("تعذر كتابة override.cfg في %s: %s" % (d, ex))
+            return False
+    log("Godot %d: أُضيفت الترجمة الاحتياطية أثناء اللعب (override.cfg + %s)" % (major, GODOT_LIVE_SCRIPT))
+    return True
+
+
+# ---------------- Unreal: ترجمة احتياطية أثناء اللعب عبر UE4SS (Lua) ----------------
+# Lua داخل UE4SS بلا شبكة، فالتواصل بملفين داخل مجلد الإضافة: اللعبة تكتب النص الجديد في missing.txt،
+# والبرنامج (وهو مفتوح) يترجمه عبر LiveServer نفسه ويكتبه في ar.tsv، واللعبة تقرأه وتعرضه.
+# يعمل مع نسخ ويندوز من اللعبة: على ويندوز مباشرة، وعلى Steam Deck / لينكس عبر Proton، وعلى الماك عبر CrossOver / Wine.
+UE4SS_URL = "https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v3.0.1/UE4SS_v3.0.1.zip"
+UE4SS_ZIP = "UE4SS_v3.0.1.zip"
+UE_LIVE_MOD = "ArabizerLive"
+
+UE_LIVE_LUA = r"""-- ArabizerLive — أضافه معرّب الألعاب @VER@: ترجمة احتياطية أثناء اللعب للنصوص التي لم تُترجم (Unreal عبر UE4SS)
+-- النص الجديد يُكتب في missing.txt، وبرنامج المعرّب (وهو مفتوح) يترجمه ويكتبه في ar.tsv،
+-- وما في ar.tsv يظهر دائماً حتى بدون البرنامج. للإزالة: «استرجاع الأصل» في البرنامج.
+local PORT = @PORT@ -- 1 = الترجمة الجديدة موقوفة من قائمة اللعبة (تبقى المحفوظة)
+local DIR = "@DIR@"
+do
+    local src = (debug and debug.getinfo and debug.getinfo(1, "S").source) or ""
+    local s1 = src:gsub("^@", "")
+    local d = s1:match("^(.*)[\\/][Ss]cripts[\\/][^\\/]+$")
+    if d and d ~= "" then DIR = d end
+end
+local MISS, TSV = DIR .. "/missing.txt", DIR .. "/ar.tsv"
+local cache, asked, seen, nseen, tsvLen = {}, {}, {}, 0, -1
+local UNESC = { n = "\n", t = "\t", ["\\"] = "\\" }
+local ESC = { ["\\"] = "\\\\", ["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "" }
+
+local function want(s)
+    if type(s) ~= "string" or #s < 2 or #s > 4000 then return false end
+    if s:find("[\216-\219][\128-\191]") or s:find("\239[\173-\187][\128-\191]") then return false end
+    if not s:find("%a%a") then return false end
+    if not s:find("%s") and s:find("[_/\\%.]") then return false end
+    return true
+end
+
+local function loadTsv()
+    local f = io.open(TSV, "rb")
+    if not f then return end
+    local n = f:seek("end")
+    if n == tsvLen then f:close() return end
+    f:seek("set", 0)
+    local data = f:read("*a") or ""
+    f:close()
+    tsvLen = n
+    for line in data:gmatch("[^\n]+") do
+        local a, b = line:match("^(.-)\t(.*)$")
+        if a and b then
+            cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
+        end
+    end
+    seen, nseen = {}, 0
+end
+
+local function ask(s)
+    if PORT == 1 or asked[s] then return end
+    asked[s] = true
+    local f = io.open(MISS, "ab")
+    if f then
+        f:write((s:gsub("[\\\n\t\r]", ESC)) .. "\n")
+        f:close()
+    end
+end
+
+local function tr(s)
+    local t = cache[s]
+    if t then return t end
+    ask(s)
+    return nil
+end
+
+local function fix(w)
+    if not w or not w:IsValid() then return end
+    local ok, s = pcall(function() return w:GetText():ToString() end)
+    if not ok or type(s) ~= "string" then return end
+    local k = w:GetAddress()
+    if seen[k] == s then return end
+    if seen[k] == nil then nseen = nseen + 1 end
+    seen[k] = s
+    if not want(s) then return end
+    local t = tr(s)
+    if t and t ~= s then
+        w:SetText(FText(t))
+        seen[k] = t
+    end
+end
+
+local CLASSES = { "TextBlock", "RichTextBlock" }
+local function scan()
+    loadTsv()
+    if nseen > 50000 then seen, nseen = {}, 0 end
+    for _, cls in ipairs(CLASSES) do
+        local all = FindAllOf(cls)
+        if all then
+            for _, w in ipairs(all) do pcall(fix, w) end
+        end
+    end
+end
+
+-- النصوص التي تضعها واجهات Blueprint تُلتقط لحظة وضعها
+for _, fn in ipairs({ "/Script/UMG.TextBlock:SetText", "/Script/UMG.RichTextBlock:SetText" }) do
+    pcall(RegisterHook, fn, function(self, txt)
+        pcall(function()
+            local s = txt:get():ToString()
+            if want(s) then
+                local t = tr(s)
+                if t and t ~= s then txt:set(FText(t)) end
+            end
+        end)
+    end)
+end
+
+-- وبقية النصوص (المكتوبة من C++ أو المترجمة لاحقاً) بفحص دوري على خيط اللعبة
+LoopAsync(1000, function()
+    ExecuteInGameThread(function() pcall(scan) end)
+    return false
+end)
+print("[ArabizerLive] ready: " .. DIR .. "\n")
+"""
+
+
+def _ue_bin_dirs(root):
+    """مجلدات ‎<اللعبة>/Binaries/Win64‎ التي فيها ملف تشغيل ويندوز (الأفضل ‎-Win64-Shipping.exe‎)."""
+    out = []
+    base = os.path.abspath(root).count(os.sep)
+    for r, ds, fs in os.walk(root):
+        ds[:] = [d for d in ds if d not in (BACKUP_DIR, "_arabizer_work", "Engine", "Content", "Saved")
+                 and not d.startswith(".")]
+        if r.count(os.sep) - base >= 4:
+            ds[:] = []
+        if os.path.basename(r) == "Win64" and os.path.basename(os.path.dirname(r)) == "Binaries":
+            exes = [f for f in fs if f.lower().endswith(".exe")]
+            if exes:
+                out.append((0 if any(f.lower().endswith("-shipping.exe") for f in exes) else 1, r))
+    return [r for _, r in sorted(out)]
+
+
+def ue_live_mod_dirs(root):
+    """مجلدات إضافة ArabizerLive المثبتة في اللعبة."""
+    out = []
+    for pat in (("*", "Binaries", "Win64", "ue4ss", "Mods"), ("*", "Binaries", "Win64", "Mods"),
+                ("Binaries", "Win64", "ue4ss", "Mods"), ("Binaries", "Win64", "Mods")):
+        out += glob.glob(os.path.join(glob.escape(root), *pat, UE_LIVE_MOD))
+    return [d for d in dict.fromkeys(out) if os.path.isfile(os.path.join(d, "Scripts", "main.lua"))]
+
+
+def ue4ss_present(root):
+    return bool(root) and bool(ue_live_mod_dirs(root))
+
+
+def _ue4ss_dll_dir(bindir):
+    for r, ds, fs in os.walk(bindir):
+        if "UE4SS.dll" in fs:
+            return r
+        if r.count(os.sep) - bindir.count(os.sep) >= 2:
+            ds[:] = []
+    return None
+
+
+def install_unreal_live(info, log=print):
+    """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
+    root = info["root"]
+    bins = _ue_bin_dirs(root)
+    if not bins:
+        log("Unreal: الترجمة أثناء اللعب تحتاج نسخة ويندوز من اللعبة (UE4SS) — لم أجد ‎Binaries/Win64/*.exe‎")
+        return False
+    b = bins[0]
+    dll_dir = _ue4ss_dll_dir(b)
+    if not dll_dir:
+        log("تثبيت UE4SS (لتشغيل إضافة الترجمة داخل اللعبة)…")
+        _extract_zip(_cached(UE4SS_URL, UE4SS_ZIP, log), b, root)
+        dll_dir = _ue4ss_dll_dir(b)
+        if not dll_dir:
+            log("تعذر تثبيت UE4SS: ملف UE4SS.dll غير موجود في الحزمة")
+            return False
+        ini = os.path.join(dll_dir, "UE4SS-settings.ini")
+        try:  # بلا نوافذ تصحيح فوق اللعبة
+            t = open(ini, encoding="utf-8", errors="replace").read()
+            t = re.sub(r"(?m)^(\s*(?:ConsoleEnabled|GuiConsoleEnabled|GuiConsoleVisible)\s*=\s*)\d", r"\g<1>0", t)
+            _write_text(ini, t)
+        except OSError:
+            pass
+    mods = os.path.join(dll_dir, "Mods")
+    if not os.path.isdir(mods) and os.path.isdir(os.path.join(b, "Mods")):
+        mods = os.path.join(b, "Mods")  # تخطيط UE4SS 2.x
+    mdir = os.path.join(mods, UE_LIVE_MOD)
+    if not os.path.isdir(mdir):
+        _record_installed(root, [os.path.relpath(mdir, root)])
+    port = LIVE_PORT if live_tr_on(root) else 1
+    code = (UE_LIVE_LUA.replace("@PORT@", str(port)).replace("@VER@", VERSION)
+            .replace("@DIR@", _host_path(mdir, True).replace("\\", "/").replace('"', '\\"')))
+    _write_text(os.path.join(mdir, "Scripts", "main.lua"), code)
+    _write_text(os.path.join(mdir, "enabled.txt"), "")
+    mt = os.path.join(mods, "mods.txt")
+    try:
+        if os.path.isfile(mt):
+            t = open(mt, encoding="utf-8", errors="replace").read()
+            if not re.search(r"(?m)^\s*%s\s*:" % UE_LIVE_MOD, t):
+                _backup_once(root, mt)
+                ln = "%s : 1\n" % UE_LIVE_MOD
+                k = t.find("; Built-in keybinds")
+                t = t[:k] + ln + t[k:] if k >= 0 else t.rstrip("\n") + "\n" + ln
+                _write_text(mt, t)
+    except OSError:
+        pass
+    log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
+    return True
+
+
+def install_engine_live(info, log=print):
+    """الترجمة الاحتياطية أثناء اللعب لمحركي Godot و Unreal (حسب إعداد live_godot / live_unreal)."""
+    eng = info.get("engine")
+    cfg = load_cfg()
+    try:
+        if eng in ("godot3", "godot4") and cfg.get("live_godot", True):
+            return install_godot_live(info, log)
+        if eng == "unreal" and cfg.get("live_unreal", True):
+            return install_unreal_live(info, log)
+    except Exception as ex:  # noqa
+        log("تعذر إضافة الترجمة أثناء اللعب: %s" % friendly_error(ex))
+    return False
+
+
+def _ue_esc(s):
+    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "")
+
+
+def _ue_unesc(s):
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), s)
+
+
+def ue_live_loop(live, stop=None):
+    """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(6)
+    offs, dirs = {}, {}
+    while not (stop and stop.is_set()):
+        try:
+            for g in lib_load():
+                root = g.get("path")
+                if g.get("engine") != "unreal" or not root or not live_tr_on(root):
+                    continue
+                if root not in dirs or not all(os.path.isdir(d) for d in dirs[root]):
+                    dirs[root] = ue_live_mod_dirs(root) if os.path.isdir(root) else []
+                mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
+                for md in dirs[root]:
+                    miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
+                    try:
+                        size = os.path.getsize(miss)
+                    except OSError:
+                        continue
+                    off = offs.get(miss, 0)
+                    if size <= off:
+                        offs[miss] = min(off, size)
+                        continue
+                    with open(miss, "rb") as f:
+                        f.seek(off)
+                        chunk = f.read()
+                    cut = chunk.rfind(b"\n") + 1
+                    offs[miss] = off + cut
+                    have = set()
+                    try:
+                        with open(tsv, encoding="utf-8", errors="replace") as f:
+                            have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
+                    except OSError:
+                        pass
+                    todo = []
+                    for ln in chunk[:cut].decode("utf-8", "replace").split("\n"):
+                        s = _ue_unesc(ln.rstrip("\r"))
+                        if s and s not in have and s not in todo and looks_translatable(s) and len(s) < 4000:
+                            todo.append(s)
+
+                    def one(s, mode=mode):
+                        try:
+                            return live.translate(s, mode, wait=60, wrap=0)
+                        except Exception:  # noqa
+                            return None
+                    rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in zip(todo, pool.map(one, todo))
+                            if out and out != s]
+                    if rows:
+                        with open(tsv, "a", encoding="utf-8", newline="") as f:
+                            f.writelines(rows)
+        except Exception:  # noqa
+            pass
+        time.sleep(1.5)
+
+

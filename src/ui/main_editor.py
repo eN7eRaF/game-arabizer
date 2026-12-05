@@ -1,0 +1,337 @@
+# @arabizer-part indent=8
+# ================= المكتبة: إجراءات =================
+def open_folder(self, p):
+    QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
+
+def restore(self, p, anchor=None):
+    """قائمة: إزالة (مع حفظ الترجمات) / استعادة التعريب المحفوظ / إزالة كاملة بلا تعريب تلقائي."""
+    e = lib_get(p) or {}
+    mpath = tr_memory_path(p)
+    saved = len(tr_load(mpath)) if os.path.isfile(mpath) else 0
+    arabized = bool(find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) and not e.get("restored")
+    m = QtWidgets.QMenu(self)
+    a_keep = m.addAction("↩  إزالة التعريب — وأحتفظ بالترجمات")
+    a_keep.setEnabled(arabized)
+    a_back = m.addAction("🔁  استعادة التعريب المحفوظ" + ("  (%d ترجمة)" % saved if saved else ""))
+    a_back.setEnabled(saved > 0)
+    m.addSeparator()
+    a_full = m.addAction("🗑  إزالة كاملة — وحذف الترجمات المحفوظة")
+    a_full.setEnabled(arabized or saved > 0)
+    try:
+        pos = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height() + 4)) if anchor is not None else QtGui.QCursor.pos()
+    except RuntimeError:
+        pos = QtGui.QCursor.pos()
+    pick = m.exec(pos)
+    if pick is None:
+        return
+    if pick is a_back:
+        lib_set(p, restored=False)
+        self.statusBar().showMessage("🔁 أستعيد التعريب من الترجمات المحفوظة (بدون ترجمة جديدة)…", 8000)
+        self.start_job(p)
+        return
+    if pick is a_full:
+        if QtWidgets.QMessageBox.question(
+                self, "إزالة كاملة",
+                "ترجع ملفات «%s» الأصلية، وتُحذف كل ترجماتها المحفوظة (%d) من هذا الجهاز.\n\n"
+                "لن يبدأ التعريب تلقائياً، وحين تعرّبها لاحقاً تُترجم من الصفر.\n\nمتابعة؟"
+                % (game_name(p), saved)) != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+
+    class _B:  # توافق مع بقية الدالة
+        def __init__(self, full):
+            self.full = full
+    box = _B(pick is a_full)
+    keep, full = (None, box) if box.full else (box, None)
+    box.clickedButton = lambda: full if box.full else keep
+    if self.busy:
+        QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعمل الآن.")
+        return
+    if not self.game_closed_ok(p):
+        return
+    if p in self.refine_queue:
+        self.refine_queue.remove(p)
+    lib_set(p, restored=True)  # يمنع التحسين في الخلفية من الكتابة فوق الأصل
+    if self.refine_root == p:
+        self.refine_stop.set()
+        self.statusBar().showMessage("جاري إيقاف تحسين الترجمة قبل الإزالة...", 5000)
+        which = "full" if box.clickedButton() is full else "keep"
+        QtCore.QTimer.singleShot(500, lambda: self._restore_after_refine(p, which, 0))
+        return
+    self._do_restore(p, box.clickedButton() is full)
+
+def _restore_after_refine(self, p, which, tries):
+    if self.refine_root == p and tries < 120:
+        QtCore.QTimer.singleShot(500, lambda: self._restore_after_refine(p, which, tries + 1))
+        return
+    self._do_restore(p, which == "full")
+
+def _do_restore(self, p, is_full):
+    n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
+    if is_full:
+        forget_translations(p)
+        # لا نجلب ترجمات أجهزتك الأخرى في التعريب القادم: أردتها من الصفر
+        lib_set(p, done=0, total=0, restored=True, updated=None, tr_fresh=True)
+        self.statusBar().showMessage("✔ أُزيل التعريب وحُذفت الترجمات المحفوظة (%d ملف أصلي)." % n, 10000)
+        self.refresh_library()
+        QtWidgets.QMessageBox.information(
+            self, "إزالة كاملة", "رجعت اللعبة لأصلها (%d ملف) وحُذفت ترجماتها.\n\n"
+            "اضغط «متابعة التعريب» متى أردت لتعريبها من الصفر." % n)
+        return
+    lib_set(p, done=0, restored=True)
+    if RESTORE_DIRTY:
+        e = lib_get(p) or {}
+        how = ("في Steam: كليك يمين على اللعبة ← الخصائص ← الملفات المثبتة ← «التحقق من سلامة ملفات اللعبة»."
+               if e.get("source") == "Steam" or "steamapps" in p else
+               "أعد تنزيل اللعبة أو انسخ ملفاتها الأصلية من جديد.")
+        QtWidgets.QMessageBox.warning(self, "الأصل غير سليم",
+                                      "أُرجعت %d ملف، لكن %d منها ما زال فيه نص عربي، لأن نسخته الاحتياطية "
+                                      "حُفظت بعد التعريب.\n\nلإرجاع الأصل الإنجليزي:\n%s\n\n"
+                                      "بعدها يمكنك تعريبها من جديد بأمان." % (n, len(RESTORE_DIRTY), how))
+    else:
+        QtWidgets.QMessageBox.information(self, "تم", "تم استرجاع اللعبة الأصلية (%d ملف).\n"
+                                          "بقيت اللعبة في مكتبتك؛ اضغط «متابعة التعريب» لإعادة تعريبها متى شئت." % n)
+    self.refresh_library()
+
+def open_flags(self, p):
+    self.open_editor(p)
+    if getattr(self, "info", None) and os.path.abspath(self.info["root"]) == os.path.abspath(p):
+        if not self.flags:
+            QtWidgets.QMessageBox.information(
+                self, "الجمل المُبلّغ عنها",
+                "ما فيه جمل مُبلّغ عنها في هذه اللعبة.\n\nأثناء اللعب، اضغط F8 على أي جملة ترجمتها غلط "
+                "(Ren'Py وRPG Maker)، وتظهر هنا لتعدّلها.")
+        self.filter_cb.setCurrentIndex(4)
+
+def open_editor(self, p):
+    try:
+        info, proj = load_project(p, self.callbacks())
+    except Exception as e:  # noqa
+        QtWidgets.QMessageBox.warning(self, "خطأ", str(e))
+        return
+    self.load_into_editor(info, proj)
+    self.go(1)
+
+# ================= المحرر: منطق =================
+def load_into_editor(self, info, proj):
+    self.info, self.proj = info, proj
+    try:
+        self.flags = set(collect_flags(info["root"], info, proj)) if info else set()
+    except Exception:  # noqa
+        self.flags = set()
+    self.fmodel.flag_set = self.flags
+    self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
+    self.model.load(proj.sources(), proj.memory)
+    self.ed_title.setText("مراجعة: " + game_name(info["root"]) if info else "مراجعة الترجمة")
+    self.empty_ed.setVisible(not proj.sources())
+    self.dirty = False
+    self.update_stats()
+
+def update_stats(self):
+    total, done, bad = self.model.counts()
+    shown = self.fmodel.rowCount()
+    t = "%d نص  •  مترجم %d (%d%%)" % (total, done, (done * 100 // total) if total else 0)
+    if bad:
+        t += "  •  ⚠ %d بوسوم ناقصة" % bad
+    if shown != total:
+        t += "  •  يُعرض %d" % shown
+    self.ed_stats.setText(t)
+
+def mark_dirty(self):
+    self.dirty = True
+    self.update_stats()
+
+def ask_save(self):
+    r = QtWidgets.QMessageBox.question(self, "تعديلات غير محفوظة", "حفظ تعديلاتك على اللعبة الآن؟")
+    if r == QtWidgets.QMessageBox.StandardButton.Yes:
+        self.save_to_game()
+    else:
+        self.dirty = False
+
+def selected_sources(self):
+    rows = {self.fmodel.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()}
+    return [self.model.rows[r] for r in sorted(rows)]
+
+def on_row(self, cur, prev):
+    if not cur.isValid():
+        return
+    s = self.model.rows[self.fmodel.mapToSource(cur).row()]
+    self.d_src.setPlainText(s)
+    self.d_tr.setPlainText(self.proj.memory.get(s, ""))
+    toks = self.model.tokens(s)
+    self.tok_lbl.setText(("الوسوم المطلوبة: " + "  ".join(toks)) if toks else "")
+    self._cur = s
+
+def detail_save(self):
+    s = getattr(self, "_cur", None)
+    if s is None:
+        return
+    v = self.d_tr.toPlainText()
+    if v.strip():
+        self.proj.memory[s] = v
+    else:
+        self.proj.memory.pop(s, None)
+    if s in getattr(self, "flags", ()) and self.info:
+        self.flags.discard(s)
+        flags_save(self.info["root"], [x for x in flags_load(self.info["root"]) if x != s])
+        self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
+    self.model.refresh()
+    self.mark_dirty()
+    r = self.table.currentIndex().row()
+    if r + 1 < self.fmodel.rowCount():
+        self.table.setCurrentIndex(self.fmodel.index(r + 1, 2))
+    self.d_tr.setFocus()
+
+def detail_auto(self):
+    s = getattr(self, "_cur", None)
+    if s is None or self.need_key():
+        return
+    self.d_tr.setPlainText("⏳ ...")
+
+    def job():
+        res, errs = make_translator(cfg).translate([s])
+        txt = res.get(s) or ("✘ " + (errs[0][1] if errs else "فشل"))
+        self.bridge.ui.emit(lambda: self.d_tr.setPlainText(txt))
+    threading.Thread(target=job, daemon=True).start()
+
+def run_translate(self, todo):
+    if not todo:
+        QtWidgets.QMessageBox.information(self, "ترجمة", "لا توجد نصوص للترجمة.")
+        return
+    if self.busy or self.need_key():
+        return
+    self.set_busy(True)
+    self.stop.clear()
+    self.prog_card.show()
+    self.job_title.setText("🌐 ترجمة %d نص" % len(todo))
+    self.on_stage(2)
+    cb = self.callbacks()
+    proj, snap = self.proj, dict(cfg)
+
+    def job():
+        try:
+            ok, bad = translate_project(proj, snap, cb, todo)
+            self.bridge.status.emit("✔ تُرجم %d نص%s — اضغط «حفظ على اللعبة» لتطبيقها" %
+                                    (ok, ("، وفشل %d" % bad) if bad else ""))
+        except Exception as e:  # noqa
+            self.bridge.status.emit("✘ " + str(e))
+        self.bridge.ui.emit(self._after_translate)
+    threading.Thread(target=job, daemon=True).start()
+
+def _after_translate(self):
+    self.set_busy(False)
+    self.pbar.setRange(0, 1)
+    self.pbar.setValue(1)
+    self.model.refresh()
+    self.mark_dirty()
+    self.statusBar().showMessage(self.status_lbl.text(), 8000)
+
+def translate_selected(self):
+    self.run_translate(self.selected_sources())
+
+def translate_missing(self):
+    self.run_translate(self.proj.missing())
+
+def clear_selected(self):
+    for s in self.selected_sources():
+        self.proj.memory.pop(s, None)
+    self.model.refresh()
+    self.mark_dirty()
+
+def find_replace(self):
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle("بحث واستبدال في الترجمات")
+    f = QtWidgets.QFormLayout(d)
+    a, b = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+    f.addRow("ابحث عن:", a)
+    f.addRow("استبدل بـ:", b)
+    only = QtWidgets.QCheckBox("في النصوص المعروضة حالياً فقط")
+    only.setChecked(True)
+    f.addRow(only)
+    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+    bb.accepted.connect(d.accept)
+    bb.rejected.connect(d.reject)
+    f.addRow(bb)
+    if d.exec() != QtWidgets.QDialog.DialogCode.Accepted or not a.text():
+        return
+    if only.isChecked():
+        srcs = [self.model.rows[self.fmodel.mapToSource(self.fmodel.index(r, 0)).row()]
+                for r in range(self.fmodel.rowCount())]
+    else:
+        srcs = self.model.rows
+    n = 0
+    for s in srcs:
+        t = self.proj.memory.get(s)
+        if t and a.text() in t:
+            self.proj.memory[s] = t.replace(a.text(), b.text())
+            n += 1
+    self.model.refresh()
+    if n:
+        self.mark_dirty()
+    QtWidgets.QMessageBox.information(self, "بحث واستبدال", "تم التعديل في %d نص." % n)
+
+def save_to_game(self):
+    if not self.info or not self.proj.sources():
+        QtWidgets.QMessageBox.information(self, "حفظ", "لا توجد لعبة مفتوحة للحفظ عليها.")
+        return
+    if self.busy:
+        return
+    try:
+        if self.proj.files and self.proj.files[0].get("handler") is not None and not self.proj.in_place():
+            out = QtWidgets.QFileDialog.getExistingDirectory(self, "اختر مجلد الإخراج")
+            if not out:
+                return
+            mode = ENGINE_PRESETS.get(self.info.get("engine"), (None, None))[1] or "reshape_reverse"
+            n = self.proj.export(out, mode, cfg_wrap(cfg), bool(cfg.get("strip")), log=self.on_log)
+            QtWidgets.QMessageBox.information(self, "تم", "صُدِّر %d ملف إلى:\n%s" % (n, out))
+        else:
+            save_project(self.info, self.proj, cfg, self.callbacks())
+            self.statusBar().showMessage("✔ حُفظت تعديلاتك على اللعبة", 6000)
+        self.dirty = False
+    except Exception as e:  # noqa
+        QtWidgets.QMessageBox.warning(self, "خطأ", str(e))
+
+def export_csv(self):
+    p, _ = QtWidgets.QFileDialog.getSaveFileName(self, "تصدير CSV", "translations.csv", "CSV (*.csv)")
+    if p:
+        self.proj.export_csv(p)
+        self.statusBar().showMessage("✔ صُدِّرت النصوص", 5000)
+
+def import_csv(self):
+    p, _ = QtWidgets.QFileDialog.getOpenFileName(self, "استيراد CSV", "", "CSV (*.csv)")
+    if p:
+        n = self.proj.import_csv(p)
+        self.model.refresh()
+        self.mark_dirty()
+        QtWidgets.QMessageBox.information(self, "استيراد", "استُورد %d ترجمة." % n)
+
+def open_manual(self):
+    ps, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "اختر ملفات النصوص", "",
+                                                   "ملفات النصوص (%s)" % " ".join("*" + e for e in sorted(SUPPORTED_EXT)))
+    if not ps:
+        return
+    proj = Project()
+    proj.add(ps, log=self.on_log)
+    info = {"engine": "custom", "label": "ملفات يدوية", "root": os.path.dirname(ps[0]), "files": ps}
+    self.load_into_editor(info, proj)
+    self.go(1)
+
+def closeEvent(self, e):
+    if self.dirty:
+        r = QtWidgets.QMessageBox.question(self, "تعديلات غير محفوظة", "حفظ تعديلاتك على اللعبة قبل الخروج؟",
+                                           QtWidgets.QMessageBox.StandardButton.Yes
+                                           | QtWidgets.QMessageBox.StandardButton.No
+                                           | QtWidgets.QMessageBox.StandardButton.Cancel)
+        if r == QtWidgets.QMessageBox.StandardButton.Cancel:
+            e.ignore()
+            return
+        if r == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.save_to_game()
+    self.stop.set()
+    try:
+        self.live.stop()
+        ollama_stop()
+    except Exception:  # noqa
+        pass
+    e.accept()
+

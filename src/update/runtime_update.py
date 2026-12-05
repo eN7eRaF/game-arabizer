@@ -1,0 +1,166 @@
+# @arabizer-part indent=0
+def install_video_addon(prog=None, step=None):
+    """يثبّت PySide6-Addons بنفس إصدار PySide6 (فيه QtMultimedia لتشغيل المقاطع)."""
+    import subprocess
+    import PySide6
+    if step:
+        step("⏳ تنزيل إضافة الفيديو وتثبيتها... (قد يستغرق دقائق)")
+    cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q",
+           "PySide6-Addons==%s" % PySide6.__version__]
+    r = subprocess.run(cmd, creationflags=_NOWIN, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("تعذر تثبيت إضافة الفيديو:\n" + (r.stderr or r.stdout or "")[-600:])
+
+
+def _ensure_pyside6():
+    """يثبّت مكتبة الواجهة تلقائياً إن لم تكن موجودة."""
+    try:
+        import PySide6  # noqa
+        return True
+    except ImportError:
+        pass
+    import subprocess
+    print("تثبيت مكونات الواجهة (مرة واحدة فقط)...")
+    for cmd in ([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "PySide6-Essentials"],):
+        try:
+            r = subprocess.run(cmd, creationflags=_NOWIN)
+            if r.returncode != 0:
+                subprocess.run([sys.executable, "-m", "ensurepip", "--default-pip"], creationflags=_NOWIN)
+                subprocess.run(cmd, creationflags=_NOWIN)
+        except Exception:  # noqa
+            pass
+    try:
+        import importlib
+        importlib.invalidate_caches()
+        import PySide6  # noqa
+        return True
+    except ImportError:
+        return False
+
+
+CRASH_LOG = os.path.join(CACHE_DIR, "logs", "session.log")
+PREV_CRASH = [None]
+
+
+def _setup_crash_log():
+    """يسجّل الانهيارات (faulthandler) وتحذيرات Qt، ويحتفظ بتقرير الانهيار السابق إن وُجد."""
+    import faulthandler
+    try:
+        os.makedirs(os.path.dirname(CRASH_LOG), exist_ok=True)
+        if os.path.exists(CRASH_LOG):
+            old = open(CRASH_LOG, encoding="utf-8", errors="replace").read()
+            if ("Fatal Python error" in old or "Segmentation" in old or "Traceback" in old) \
+                    and "CLEAN_EXIT" not in old:
+                PREV_CRASH[0] = old[-6000:]
+                with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
+                    f.write(old)
+        f = open(CRASH_LOG, "w", encoding="utf-8", buffering=1)
+        f.write("Game Arabizer %s | %s | Python %s\n" % (VERSION, sys.platform, sys.version.split()[0]))
+        faulthandler.enable(f, all_threads=True)
+        try:
+            os.dup2(f.fileno(), 2)  # تحذيرات Qt تذهب للسجل أيضاً
+        except OSError:
+            pass
+        sys.stderr = f
+        _setup_crash_log.f = f
+    except Exception:  # noqa
+        pass
+
+
+def _mark_clean_exit():
+    try:
+        _setup_crash_log.f.write("\nCLEAN_EXIT\n")
+        _setup_crash_log.f.flush()
+    except Exception:  # noqa
+        pass
+
+
+def _ver_tuple(v):
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def _file_version(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(4000)
+        m = re.search(r'^VERSION = "([0-9.]+)"', head, re.M)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+UPDATE_REPO = "eN7eRaF/game-arabizer"
+UPDATE_RAW = "https://raw.githubusercontent.com/%s/main/" % UPDATE_REPO
+UPDATE_PAGE = "https://github.com/%s" % UPDATE_REPO
+
+
+def github_update_fetch(manual=False):
+    """تحديث من GitHub: يقرأ رقم آخر إصدار (ملف صغير)، وإن كان أحدث ينزّل البرنامج ويتحقق منه
+    ثم يضعه مكان النسخة المثبتة (مع حفظ السابقة للرجوع).
+    يعيد رقم الإصدار الجديد أو None؛ ومع manual=True يعيد (الحالة، تفاصيل): new / latest / error."""
+    def ret(state, info=None):
+        return (state, info) if manual else (info if state == "new" else None)
+    if not manual and cfg_get_safe("auto_update", True) is False:
+        return ret("off")
+    try:
+        rv = _http_raw(UPDATE_RAW + "version.txt?t=%d" % int(time.time()), timeout=15).decode("utf-8").strip()
+    except Exception as ex:  # noqa
+        return ret("error", "تعذّر الاتصال بـ GitHub: %s" % ex)
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", rv or ""):
+        return ret("error", "رد غير متوقع من GitHub")
+    inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
+    have = _file_version(inst) or VERSION
+    if _ver_tuple(rv) <= max(_ver_tuple(have), _ver_tuple(VERSION)):
+        return ret("ready" if _ver_tuple(have) > _ver_tuple(VERSION) else "latest", have)
+    try:
+        data = _http_raw(UPDATE_RAW + "arabizer.py?t=%d" % int(time.time()), timeout=120)
+        txt = data.decode("utf-8")
+        m = re.search(r'^VERSION = "([0-9.]+)"', txt[:4000], re.M)
+        if not m or m.group(1) != rv:
+            return ret("error", "الملف المحمّل غير مكتمل، أعد المحاولة")
+        compile(txt, "arabizer.py", "exec")  # لا نثبّت ملفاً ناقصاً أو تالفاً
+    except Exception as ex:  # noqa
+        return ret("error", "تعذّر تحميل التحديث: %s" % ex)
+    import shutil
+    os.makedirs(os.path.dirname(inst), exist_ok=True)
+    if os.path.isfile(inst):
+        shutil.copyfile(inst, os.path.join(os.path.dirname(inst), "arabizer_prev.py"))
+    with open(inst + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(inst + ".tmp", inst)
+    return ret("new", rv)
+
+
+REPORT_REPO = "eN7eRaF/game-arabizer-reports"  # مستودع خاص للتقارير (لا تُرفع للمستودع العام)
+
+
+def github_upload_report(path, token, repo=None):
+    """يرفع ملف التقرير إلى مستودع التقارير الخاص عبر GitHub API. يعيد رابط الملف هناك."""
+    import base64
+    import platform
+    import socket
+    repo = repo or REPORT_REPO
+    dev = re.sub(r"[^A-Za-z0-9._-]+", "-", "%s-%s" % (socket.gethostname().split(".")[0] or "pc",
+                                                      platform.system().lower()))[:60]
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(path))
+    rel = "reports/%s/%s" % (dev, name)
+    body = json.dumps({"message": "تقرير: %s (%s)" % (name, VERSION),
+                       "content": base64.b64encode(open(path, "rb").read()).decode("ascii")}).encode("utf-8")
+    req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s" % (repo, rel), data=body, method="PUT",
+                                 headers={"Authorization": "Bearer " + token.strip(),
+                                          "Accept": "application/vnd.github+json",
+                                          "User-Agent": "GameArabizer/" + VERSION,
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        msg = {401: "المفتاح غير صحيح أو انتهت صلاحيته", 403: "المفتاح لا يملك صلاحية الكتابة على المستودع",
+               404: "لم أجد المستودع %s (أو المفتاح لا يصل إليه)" % repo}.get(e.code, "خطأ %s" % e.code)
+        raise RuntimeError(msg)
+    return (res.get("content") or {}).get("html_url") or rel
+
+

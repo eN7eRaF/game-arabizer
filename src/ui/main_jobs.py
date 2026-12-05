@@ -1,0 +1,659 @@
+# @arabizer-part indent=8
+# ================= تشغيل التعريب =================
+def pick_folder(self):
+    d = QtWidgets.QFileDialog.getExistingDirectory(self, "اختر مجلد اللعبة")
+    if d:
+        self.start_job(d)
+
+def pick_file(self):
+    f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر ملف تشغيل اللعبة", "",
+                                                 "ملفات الألعاب (*.exe *.app *.x86_64 *.sh);;كل الملفات (*)")
+    if f:
+        self.start_job(f if f.endswith(".app") else os.path.dirname(f))
+
+def need_key(self):
+    p = cfg.get("provider", "google")
+    sp = provider_spec(p)
+    if (sp["key"] and not cfg.get("api_key", "").strip()) or (p == "custom" and not cfg.get("base_url")):
+        QtWidgets.QMessageBox.warning(self, "إعداد مطلوب",
+                                      "أدخل مفتاح %s في الإعدادات، أو اختر خدمة مجانية مثل Google أو Microsoft." % sp["name"])
+        self.show_settings("translate")
+        return True
+    return False
+
+def callbacks(self):
+    b = self.bridge
+    return Callbacks(log=b.log.emit, status=b.status.emit, progress=b.progress.emit, stage=b.stage.emit,
+                     stop=self.stop)
+
+def set_busy(self, busy):
+    self.busy = busy
+    for w in (self.save_btn,):  # الإضافة تبقى متاحة: تدخل قائمة الانتظار
+        w.setEnabled(not busy)
+    self.cancel_btn.setVisible(busy)
+    QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # أزرار صفحة اللعبة (تعريب / قائمة الانتظار)
+
+def game_closed_ok(self, p):
+    """إن كانت اللعبة مفتوحة من البرنامج يعرض إغلاقها أولاً. يعيد True إن أمكن المتابعة."""
+    key = next((k for k in self.running if os.path.abspath(k) == os.path.abspath(p)), None)
+    if not key:
+        return True
+    proc = self.running[key][0]
+    try:
+        if proc.poll() is not None:
+            return True
+    except Exception:  # noqa
+        return True
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("اللعبة مفتوحة")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+    box.setText("اللعبة مفتوحة الآن.")
+    box.setInformativeText("اللعبة تحفظ نصوصها في الذاكرة، فلن يظهر التغيير وقد يختلط عليها. "
+                           "احفظ تقدمك داخل اللعبة ثم اضغط «أغلق اللعبة وتابع».")
+    close = box.addButton("أغلق اللعبة وتابع", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is not close:
+        return False
+    try:
+        proc.terminate()
+        proc.wait(timeout=5)
+    except Exception:  # noqa
+        try:
+            proc.kill()
+        except Exception:  # noqa
+            pass
+    return True
+
+# ================= تحسين ترجمة لعبة بالذكاء الاصطناعي =================
+def ai_refine_ask(self, p):
+    provs = ai_providers_ready(cfg)
+    if not provs:
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("تحسين الترجمة بالذكاء الاصطناعي")
+        box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+        box.setText("يحتاج مفتاح خدمة ذكاء اصطناعي")
+        box.setInformativeText("الذكاء الاصطناعي يترجم المشهد كاملاً: يعرف المتكلم ويطابق المذكر والمؤنث "
+                               "ويثبّت الأسماء، فتطلع الجمل طبيعية أكثر من Google.\n\n"
+                               "فيه خدمات بحصة مجانية يومية: Google Gemini وCerebras وGroq وOpenRouter. "
+                               "أضف مفتاح أي منها في الإعدادات (بدون تغيير خدمة الترجمة الأساسية) ثم ارجع هنا.")
+        go = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is go:
+            self.show_settings("translate")
+        return
+    prov = provs[0]
+    if len(provs) > 1:
+        names = [provider_spec(x)["name"] for x in provs]
+        pick, ok = QtWidgets.QInputDialog.getItem(self, "تحسين الترجمة", "الخدمة:", names, 0, False)
+        if not ok:
+            return
+        prov = provs[names.index(pick)]
+    quiet = Callbacks(log=lambda m: None, status=lambda m: None)
+    try:
+        info, proj = load_project(p, quiet)
+        srcs = [s for s in dict.fromkeys(proj.sources()) if proj.memory.get(s)]
+    except Exception as e:  # noqa
+        QtWidgets.QMessageBox.warning(self, "تعذر", friendly_error(str(e)))
+        return
+    if not srcs:
+        QtWidgets.QMessageBox.information(self, "تحسين الترجمة", "عرّب اللعبة أولاً، ثم حسّن ترجمتها.")
+        return
+    r = QtWidgets.QMessageBox.question(
+        self, "تحسين الترجمة بالذكاء الاصطناعي",
+        "سيعيد %s ترجمة %d نص من «%s» مشهداً مشهداً بالترتيب، في الخلفية وأنت تستخدم البرنامج أو تلعب.\n\n"
+        "• الترجمة الحالية تبقى شغالة، وتُستبدل بالأحسن أولاً بأول (تظهر بعد إعادة تشغيل اللعبة).\n"
+        "• تقدر توقفه وتكمله لاحقاً من نفس المكان.\n• يستهلك من حصة الخدمة اليومية.\n\nأبدأ؟"
+        % (provider_spec(prov)["name"], len(srcs), game_name(p)))
+    if r != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    drafts_save(p, drafts_load(p) | set(srcs))
+    lib_set(p, refine_provider=prov, refine_on=True)
+    if p != self.refine_root:
+        if p in self.refine_queue:
+            self.refine_queue.remove(p)
+        self.refine_queue.insert(0, p)
+    self.statusBar().showMessage("✨ بدأ تحسين ترجمة %s في الخلفية" % game_name(p), 8000)
+    self._next_refine()
+
+# ================= تعريب/تحديث عدة ألعاب ورا بعض =================
+def batch_ui(self):
+    if self.busy:
+        QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعمل الآن.")
+        return
+    games = [g for g in lib_load() if g.get("path") and os.path.isdir(g["path"])]
+    if not games:
+        QtWidgets.QMessageBox.information(self, "تحديث الكل", "مكتبتك فارغة.")
+        return
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle("تحديث / تعريب عدة ألعاب")
+    d.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
+    d.resize(520, 560)
+    lay = QtWidgets.QVBoxLayout(d)
+    info = QtWidgets.QLabel("اختر الألعاب، وسيمرّ عليها البرنامج واحدة واحدة: يطبّق آخر الإصلاحات على المعرّبة "
+                            "ويكمل تعريب غير المكتملة. ما تُرجم سابقاً لا يُعاد ترجمته، فتحديث لعبة معرّبة يأخذ ثواني.")
+    info.setWordWrap(True)
+    lay.addWidget(info)
+    lst = QtWidgets.QListWidget()
+    for g in games:
+        tot, done = int(g.get("total") or 0), int(g.get("done") or 0)
+        state = "معرّبة" if tot and done >= tot else ("%d%%" % (done * 100 // tot) if tot else "غير معرّبة")
+        it = QtWidgets.QListWidgetItem("%s   —   %s" % (g.get("name") or game_name(g["path"]), state))
+        it.setData(QtCore.Qt.ItemDataRole.UserRole, g["path"])
+        # النقر على أي مكان في السطر يبدّل الاختيار (نديره بأنفسنا كي لا يتبدل مرتين)
+        it.setFlags(it.flags() & ~QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+        # افتراضياً: الألعاب المعرّبة (90% فأكثر) فقط، فالتحديث سريع ولا يبدأ ترجمات طويلة
+        it.setCheckState(QtCore.Qt.CheckState.Checked if tot and done * 10 >= tot * 9
+                         else QtCore.Qt.CheckState.Unchecked)
+        lst.addItem(it)
+
+    def toggle(it):
+        it.setCheckState(QtCore.Qt.CheckState.Unchecked if it.checkState() == QtCore.Qt.CheckState.Checked
+                         else QtCore.Qt.CheckState.Checked)
+    lst.itemClicked.connect(toggle)
+    lay.addWidget(lst, 1)
+    row = QtWidgets.QHBoxLayout()
+
+    def set_all(state):
+        for i in range(lst.count()):
+            lst.item(i).setCheckState(state)
+    b1 = QtWidgets.QPushButton("تحديد الكل")
+    b1.clicked.connect(lambda: set_all(QtCore.Qt.CheckState.Checked))
+    b2 = QtWidgets.QPushButton("إلغاء التحديد")
+    b2.clicked.connect(lambda: set_all(QtCore.Qt.CheckState.Unchecked))
+    row.addWidget(b1)
+    row.addWidget(b2)
+    row.addStretch(1)
+    go = QtWidgets.QPushButton("ابدأ")
+    go.setObjectName("accentPill")
+    go.clicked.connect(d.accept)
+    cancel = QtWidgets.QPushButton("إلغاء")
+    cancel.clicked.connect(d.reject)
+    row.addWidget(cancel)
+    row.addWidget(go)
+    lay.addLayout(row)
+    if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+        return
+    picked = [lst.item(i).data(QtCore.Qt.ItemDataRole.UserRole) for i in range(lst.count())
+              if lst.item(i).checkState() == QtCore.Qt.CheckState.Checked]
+    if not picked:
+        return
+    # الألعاب المفتوحة: نسأل مرة واحدة الآن بدل التوقف في المنتصف
+    picked = [p for p in picked if self.game_closed_ok(p)]
+    if not picked:
+        return
+    if self.need_key():
+        return
+    self.batch = list(picked)
+    self.batch_total = len(picked)
+    self.batch_results = []
+    self.batch_next()
+
+def batch_next(self):
+    if not getattr(self, "batch", None):
+        self.batch_done()
+        return
+    if self.stop.is_set() and self.batch_results:
+        self.batch = []
+        self.batch_done()
+        return
+    folder = self.batch.pop(0)
+    n = self.batch_total - len(self.batch)
+    self.start_job(folder, batch_label="(%d من %d) " % (n, self.batch_total))
+
+def batch_done(self):
+    res = getattr(self, "batch_results", None)
+    self.batch = None
+    self.batch_results = None
+    QtCore.QTimer.singleShot(1500, self.resume_refines)
+    if not res:
+        return
+    ok = [r for r in res if r[1]]
+    bad = [r for r in res if not r[1]]
+    QtWidgets.QApplication.alert(self)
+    lines = ["✔ " + r[0] for r in ok] + ["⚠ %s — %s" % (r[0], r[2]) for r in bad]
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("معرّب الألعاب")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Information if not bad else QtWidgets.QMessageBox.Icon.Warning)
+    box.setText("<h3>انتهى: %d لعبة%s</h3>" % (len(ok), (" و%d بها مشكلة" % len(bad)) if bad else ""))
+    box.setInformativeText("\n".join(lines[:40]))
+    box.exec()
+
+def game_updates_bg(self, only=None):
+    """يفحص في الخلفية الألعاب المعرّبة: إن تحدّثت ملفاتها يعيد تعريبها من الذاكرة (بلا ترجمة من الصفر)."""
+    if getattr(self, "_gupd_busy", False):
+        return
+    self._gupd_busy = True
+    running = set(self.running) | set(getattr(self, "ext_running", {}) or {})
+    ents = [e for e in lib_load() if e.get("path") and (only is None or e.get("path") in only)
+            and (e.get("done") or e.get("updated")) and not e.get("restored")]
+
+    def job():
+        hits = []
+        try:
+            for e in ents:
+                p = e["path"]
+                if p in running or not os.path.isdir(p):
+                    continue
+                if not os.path.isfile(os.path.join(p, BACKUP_DIR, FP_NAME)):
+                    try:  # ألعاب عُرّبت قبل هذه الميزة: نأخذ بصمتها الآن كنقطة بداية
+                        update_fp_save(p)
+                    except Exception:  # noqa
+                        pass
+                    continue
+                r = game_update_check(p)
+                if r and not r["fresh"]:
+                    hits.append((p, r))
+        finally:
+            self.bridge.ui.emit(lambda: self._game_updates_found(hits))
+    threading.Thread(target=job, daemon=True).start()
+
+def new_versions_bg(self, force=False):
+    if getattr(self, "_nver_busy", False):
+        return
+    now = time.time()
+    ents = [e for e in lib_load() if e.get("page_url") and os.path.isdir(e.get("path") or "")
+            and ("f95zone.to" in e["page_url"] or ".itch.io/" in e["page_url"])
+            and (force or now - (e.get("ver_chk") or 0) > 20 * 3600)]
+    if not ents:
+        return
+    self._nver_busy = True
+
+    def job():
+        res = []
+        for e in ents[:40]:
+            try:
+                res.append((e["path"], check_new_version(e)))
+            except Exception:  # noqa
+                res.append((e["path"], None))
+            time.sleep(1.5)
+
+        def done():
+            self._nver_busy = False
+            changed = False
+            for p, v in res:
+                if v and v == (lib_get(p) or {}).get("ver_dismiss"):
+                    v = None
+                old = (lib_get(p) or {}).get("new_ver")
+                lib_set(p, ver_chk=time.time(), new_ver=v)
+                if v and v != old:
+                    changed = True
+                    self.statusBar().showMessage("⬆ نسخة جديدة من «%s»: v%s" % ((lib_get(p) or {}).get("name", game_name(p)), v), 10000)
+                elif old and not v:
+                    changed = True
+            if len(res) == 1 and not res[0][1]:
+                e1 = lib_get(res[0][0]) or {}
+                self.statusBar().showMessage(
+                    "✔ عندك آخر نسخة (v%s)" % installed_version(e1) if installed_version(e1)
+                    else "⚠ ما عرفت رقم نسختك من اسم المجلد — ما أقدر أقارن", 8000)
+            if changed:
+                self.refresh_library()
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+def _game_updates_found(self, hits):
+    self._gupd_busy = False
+    for p, r in hits:
+        if p in self.running or p == getattr(self, "job_root", None) or p in self.jq:
+            continue
+        n = game_update_adopt(p, r["files"])
+        lib_set(p, outdated=time.time())
+        self.statusBar().showMessage("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…"
+                                     % (lib_get(p) or {}).get("name", game_name(p)), 10000)
+        if cfg.get("auto_rearabize", True) is not False:
+            self.start_job(p, batch_label="⟳ تحديث: ")
+    if hits:
+        self.refresh_library()
+
+def start_job(self, folder, batch_label="", from_queue=False):
+    if self.busy:
+        if getattr(self, "job_root", None) and os.path.abspath(self.job_root) == os.path.abspath(folder):
+            self.statusBar().showMessage("هذه اللعبة تُعرّب الآن.", 5000)
+            return
+        if folder not in self.jq:
+            self.jq.append(folder)
+        self.jq_paused.discard(folder)
+        self.statusBar().showMessage("📋 أُضيفت %s إلى قائمة الانتظار (رقم %d)، وتبدأ بعد العملية الحالية."
+                                     % (game_name(folder), self.jq.index(folder) + 1), 8000)
+        self.ops_refresh()
+        self.gp_job_refresh()
+        return
+    if folder in self.jq:
+        self.jq.remove(folder)
+    self.jq_paused.discard(folder)
+    self.job_from_queue = from_queue
+    if not batch_label:
+        if not self.game_closed_ok(folder):
+            return
+        if self.need_key():
+            return
+    self.pause_refine()
+    self.stop.clear()
+    self.job_root, self.job_stage, self.job_prog, self.job_status = folder, 0, (0, 0), ""
+    self.prog_card.show()
+    self.job_title.setText("⏳ " + batch_label + game_name(folder))
+    self.logw.clear()
+    self.on_stage(0)
+    self.pbar.setRange(0, 0)
+    self.eta_lbl.setText("")
+    self.set_busy(True)
+    self.gp_job_refresh()
+    cb = self.callbacks()
+    snap = dict(cfg)
+
+    def job():
+        try:
+            try:
+                tr_local_carry(folder, self.bridge.log.emit)
+            except Exception:  # noqa
+                pass
+            try:
+                tr_sync_pull(folder, snap, self.bridge.log.emit)
+            except Exception:  # noqa
+                pass
+            res = arabize_game(folder, snap, cb)
+            if not self.stop.is_set():
+                threading.Thread(target=lambda: tr_sync_push(folder, snap, self.bridge.log.emit),
+                                 daemon=True).start()
+            self.bridge.finished.emit(res)
+        except Exception as e:  # noqa
+            import traceback
+            self.bridge.log.emit(traceback.format_exc())
+            self.bridge.failed.emit(str(e))
+    threading.Thread(target=job, daemon=True).start()
+
+def cancel(self):
+    self.stop.set()
+    self.status_lbl.setText("⏹ جاري الإيقاف بعد الدفعة الحالية... (ما تُرجم يُحفظ)")
+
+def on_log(self, m):
+    self.logw.appendPlainText(m)
+
+def gp_job_refresh(self):
+    """يعرض تقدم التعريب الجاري داخل صفحة اللعبة نفسها إذا كانت هي المفتوحة."""
+    g = getattr(self, "gp", None)
+    if not g:
+        return
+    try:
+        mine = self.busy and getattr(self, "job_root", None) and \
+            os.path.abspath(self.job_root) == os.path.abspath(g["root"])
+        bt = g.get("btns", [])
+        if bt:
+            tb = bt[0]  # زر التعريب: أثناء تعريب لعبة أخرى يضيف هذه لقائمة الانتظار بدل أن يتعطل
+            root = os.path.abspath(g["root"])
+            queued = [os.path.abspath(x) for x in self.jq]
+            if mine:
+                tb.setText("جاري التعريب…")
+                tb.setEnabled(False)
+            elif root in queued:
+                tb.setText("⌛ في قائمة الانتظار (رقم %d)" % (queued.index(root) + 1))
+                tb.setEnabled(False)
+            elif self.busy:
+                tb.setText("➕ أضف لقائمة الانتظار")
+                tb.setEnabled(os.path.exists(g["root"]))
+            else:
+                tb.setText("متابعة التعريب / تحديث")
+                tb.setEnabled(os.path.exists(g["root"]))
+            for bb in bt[1:]:
+                bb.setEnabled(not mine and os.path.exists(g["root"]))
+        if not mine:
+            g["box"].hide()
+            return
+        g["box"].show()
+        i = getattr(self, "job_stage", 0)
+        g["stage"].setText("⏳ %d / %d  %s" % (i + 1, len(STAGES), STAGES[min(i, len(STAGES) - 1)]))
+        g["status"].setText(getattr(self, "job_status", "") or "")
+        d, n = getattr(self, "job_prog", (0, 0))
+        if n > 0:
+            g["bar"].setRange(0, n)
+            g["bar"].setValue(d)
+            g["big"].setText("{:,}/{:,}".format(d, n))
+            g["pct"].setText("(%d%%)" % (d * 100 // n))
+        else:
+            g["bar"].setRange(0, 0)  # شريط متحرك حتى يُعرف العدد
+            g["big"].setText(STAGES[min(i, len(STAGES) - 1)] + "…")
+            g["pct"].setText("")
+    except RuntimeError:  # الصفحة أُغلقت
+        self.gp = None
+
+def on_status(self, m):
+    self.status_lbl.setText(m)
+    self.job_status = m
+    self.gp_job_refresh()
+
+def on_stage(self, i):
+    self.job_stage = i
+    self.job_prog = (0, 0)
+    self.gp_job_refresh()
+    for k, lb in enumerate(self.stage_lbls):
+        lb.setProperty("state", "done" if k < i else "active" if k == i else "")
+        lb.setText(("✔  " if k < i else "%d  " % (k + 1)) + STAGES[k])
+        repolish(lb)
+    if i == 2:
+        self.t0 = time.time()
+
+def on_progress(self, d, n):
+    if n <= 0:
+        return
+    self.pbar.setRange(0, n)
+    self.pbar.setValue(d)
+    self.job_prog = (d, n)
+    self.gp_job_refresh()
+    if self.pages.currentIndex() == 0 and 0 < d < n and time.time() - self.t0 > 3:
+        left = (time.time() - self.t0) / d * (n - d)
+        self.eta_lbl.setText("%d / %d  •  متبقٍ تقريباً %s" % (d, n, self.fmt_time(left)))
+    elif n > 1:
+        self.eta_lbl.setText("%d / %d" % (d, n))
+
+@staticmethod
+def fmt_time(sec):
+    if sec < 60:
+        return "%d ثانية" % sec
+    if sec < 3600:
+        return "%d دقيقة" % (sec // 60 + 1)
+    return "%d ساعة و %d دقيقة" % (sec // 3600, (sec % 3600) // 60)
+
+def _live_root(self):
+    try:
+        la = getattr(self, "launches", {}) or {}
+        return max(la, key=lambda k: la[k]) if la else None
+    except Exception:  # noqa
+        return None
+
+def _live_wrap(self):
+    """طول السطر للترجمة أثناء اللعب: إعداد آخر لعبة شُغّلت من البرنامج، وإلا الإعداد العام."""
+    try:
+        la = getattr(self, "launches", {}) or {}
+        if la:
+            p = max(la, key=lambda k: la[k])
+            w = int((lib_get(p) or {}).get("wrap") or 0)
+            if w >= 12:
+                return w
+    except Exception:  # noqa
+        pass
+    return cfg_wrap(cfg)
+
+def ambient(self, pm):
+    """لون غلاف اللعبة تحت الماوس ينعكس بخفة على خلفية المكتبة (مثل Apple TV)."""
+    if cfg.get("ambient", True) is False:
+        return
+    if pm is not None:
+        try:
+            k = pm.cacheKey()
+            cache = self.__dict__.setdefault("_amb_cache", {})
+            c = cache.get(k)
+            if c is None:
+                img = pm.scaled(8, 8, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                Qt.TransformationMode.SmoothTransformation).toImage()
+                best, bs = None, -1
+                for yy in range(8):
+                    for xx in range(8):
+                        cc = img.pixelColor(xx, yy)
+                        sc = cc.hsvSaturation() * (cc.value() / 255.0)
+                        if sc > bs:
+                            best, bs = cc, sc
+                c = QtGui.QColor.fromHsv(best.hsvHue(), min(200, max(90, best.hsvSaturation())), 230)
+                cache[k] = c
+            self._amb_c = c
+        except Exception:  # noqa
+            return
+    an = getattr(self, "_amb_an", None)
+    if an is None:
+        an = self._amb_an = QtCore.QVariantAnimation(self)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+
+        def st(v):
+            self._amb_v = float(v)
+            hp = getattr(self, "home_page", None)
+            hp is not None and hp.update()
+        an.valueChanged.connect(st)
+    an.stop()
+    an.setStartValue(float(getattr(self, "_amb_v", 0.0)))
+    an.setEndValue(1.0 if pm is not None else 0.0)
+    an.setDuration(450 if pm is not None else 700)
+    an.start()
+
+def toast(self, title, body="", tone="ok", actions=(), ms=7000):
+    """إشعار منبثق أسفل يسار النافذة (بعيداً عن الشريط الجانبي)، وتتراص الإشعارات فوق بعضها."""
+    try:
+        host = self.centralWidget()
+        t = Toast(host, title, body, tone, actions, ms)
+        self._toasts = [x for x in getattr(self, "_toasts", []) if not getattr(x, "closing", True)]
+        self._toasts.append(t)
+        t.adjustSize()
+        QtWidgets.QApplication.alert(self)
+        self._toast_layout(new=t)
+        snd = getattr(qt_gui, "snd", None)
+        if snd and tone == "ok" and ms:
+            snd.play("chime")
+    except Exception:  # noqa
+        self.statusBar().showMessage(title + ("  —  " + body if body else ""), 10000)
+
+def _toast_layout(self, new=None):
+    host = self.centralWidget()
+    try:
+        live = [x for x in getattr(self, "_toasts", []) if not x.closing]
+    except RuntimeError:
+        live = []
+    self._toasts = live
+    y = host.height() - 20
+    for t in reversed(live):
+        y -= t.height()
+        pos = QtCore.QPoint(24, y)
+        if t is new:
+            t.show_at(pos)
+        else:
+            t.glide(pos)
+        y -= 10
+
+def on_finished(self, r):
+    QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+    QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
+    if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
+        QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
+    if getattr(self, "batch_results", None) is not None:
+        self.set_busy(False)
+        _rt = r["info"]["root"]
+        self.batch_results.append(((lib_get(_rt) or {}).get("name") or game_name(_rt), bool(r.get("ok")), r.get("title", "")))
+        self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
+        self.refresh_library()
+        QtCore.QTimer.singleShot(400, self.batch_next)
+        return
+    self.set_busy(False)
+    self.ops_done.insert(0, (r["info"]["root"], "تعريب", ("✔ " if r.get("ok") else "⚠ ") + r.get("title", ""),
+                             time.time()))
+    QtCore.QTimer.singleShot(1200, self.jq_next)
+    if self.job_from_queue or (self.jq and not self.stop.is_set()):
+        # عملية من قائمة الانتظار: لا نوقف القائمة بنافذة، نكتفي برسالة
+        self.refresh_library()
+        self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
+        self.status_lbl.setText(r["title"])
+        self.statusBar().showMessage(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]) + ": " +
+                                     r["title"], 15000)
+        _rt = r["info"]["root"]
+        self.toast(("تم تعريب " if r.get("ok") else "تعذّر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
+                   r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn",
+                   [("▶  العب الآن", lambda rt=_rt: self.play(rt))] if r.get("ok") else [])
+        QtCore.QTimer.singleShot(1500, self.resume_refines)
+        self.ops_refresh()
+        return
+    if self.stop.is_set() and r.get("ok"):
+        r["title"] = "■ أُوقف التعريب وحُفظ ما تُرجم"
+        r["message"] = ("طُبّق على اللعبة ما تُرجم حتى الآن، والباقي يظهر بالإنجليزي.\n"
+                        "للإكمال اضغط «متابعة التعريب / تحديث»، ويكمل من حيث توقف.\n\n") + r.get("message", "")
+    QtCore.QTimer.singleShot(1500, self.resume_refines)
+    self.pbar.setRange(0, 1)
+    self.pbar.setValue(1)
+    self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
+    self.status_lbl.setText(r["title"])
+    self.eta_lbl.setText("")
+    self.refresh_library()
+    if r.get("proj") is not None:
+        self.load_into_editor(r["info"], r["proj"])
+    if r.get("ok"):  # نجاح: إشعار منبثق أنيق بدل النافذة (التفاصيل بزر)
+        _rt = r["info"]["root"]
+        acts = [("▶  العب الآن", lambda rt=_rt: self.play(rt))]
+        if r.get("total"):
+            acts.append(("✏️ مراجعة", lambda: self.go(1)))
+        acts.append(("التفاصيل", lambda rr=dict(r): QtWidgets.QMessageBox.information(
+            self, "معرّب الألعاب", "%s\n\n%s" % (rr.get("title", ""), rr.get("message", "")))))
+        nm = (lib_get(_rt) or {}).get("name") or game_name(_rt)
+        body = ("%s نص مترجم" % "{:,}".format(r["total"])) if r.get("total") else r.get("title", "")
+        self.toast("تم تعريب " + nm, body, "ok", acts, 9000)
+        return
+    QtWidgets.QApplication.alert(self)
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("معرّب الألعاب")
+    box.setText("<h3>%s</h3>" % r["title"])
+    box.setInformativeText(r["message"])
+    box.setIcon(QtWidgets.QMessageBox.Icon.Information if r.get("ok") else QtWidgets.QMessageBox.Icon.Warning)
+    rev = None
+    if r.get("ok") and r.get("total"):
+        rev = box.addButton("✏️ مراجعة الترجمات", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    box.addButton("حسناً", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.exec()
+    if rev is not None and box.clickedButton() is rev:
+        self.go(1)
+
+def _gp_reload_after_job(self):
+    g = getattr(self, "gp", None)
+    root = getattr(self, "job_root", None)
+    self.job_root = None
+    if g and root and getattr(self, "game_path", None) == g.get("root") and self.pages.currentIndex() == 4 and \
+            os.path.abspath(root) == os.path.abspath(g["root"]):
+        try:
+            self.open_game(g["root"])
+        except Exception:  # noqa
+            pass
+    else:
+        self.gp_job_refresh()
+
+def on_failed(self, msg):
+    QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+    if getattr(self, "batch_results", None) is not None:
+        self.set_busy(False)
+        self.batch_results.append((self.job_title.text().lstrip("⏳ "), False, msg[:120]))
+        QtCore.QTimer.singleShot(400, self.batch_next)
+        return
+    self.set_busy(False)
+    QtCore.QTimer.singleShot(1200, self.jq_next)
+    self.pbar.setRange(0, 1)
+    self.pbar.setValue(0)
+    self.job_title.setText("✘ حدث خطأ")
+    if self.job_from_queue or self.jq:
+        self.status_lbl.setText(msg)
+        self.statusBar().showMessage("✘ " + game_name(getattr(self, "job_root", "") or "") + ": " + msg[:150], 15000)
+        self.ops_refresh()
+        return
+    self.status_lbl.setText(msg)
+    self.logw.show()
+    QtWidgets.QMessageBox.critical(self, "خطأ", "حدث خطأ:\n%s\n\nانسخ «التفاصيل» وأرسلها لي إن تكرر." % msg)
+
+def on_live(self, kind, text):
+    if kind == "ok":
+        self.live_n += 1
+        self.live_lbl.setText("🟢 الترجمة المباشرة تعمل — عُرّب %d نص أثناء اللعب" % self.live_n)
+    else:
+        self.live_lbl.setText("🟠 الترجمة المباشرة: " + text[:80])
+

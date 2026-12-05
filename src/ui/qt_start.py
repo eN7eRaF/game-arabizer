@@ -1,0 +1,130 @@
+# @arabizer-part indent=0
+def qt_gui():
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtCore import Qt, Signal
+
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+
+    def _excepthook(t, v, tb):
+        import traceback
+        traceback.print_exception(t, v, tb)  # يذهب لسجل الجلسة
+        try:
+            QtWidgets.QMessageBox.warning(None, "خطأ", "حدث خطأ غير متوقع:\n%s\n\nلم يُغلق البرنامج، وسُجّل الخطأ." % v)
+        except Exception:  # noqa
+            pass
+    sys.excepthook = _excepthook
+    if os.name == "nt":  # شريط المهام يعرض أيقونة البرنامج لا أيقونة بايثون
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GameArabizer.App")
+        except Exception:  # noqa
+            pass
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("Game Arabizer")
+    try:  # أيقونة النافذة وشريط المهام / الـDock
+        _pm = QtGui.QPixmap()
+        _pm.loadFromData(app_icon_bytes())
+        app.setWindowIcon(QtGui.QIcon(_pm))
+    except Exception:  # noqa
+        pass
+    _icon_mark = os.path.join(CACHE_DIR, "icons", "installed.txt")
+    try:
+        _icon_done = open(_icon_mark).read().strip() == APP_ICON_VER
+    except OSError:
+        _icon_done = False
+    if not _icon_done:  # الأيقونة على الاختصار / تطبيق الماك / قائمة لينكس — مرة واحدة
+        def _icons_job():
+            try:
+                install_app_icons(lambda m: None)
+                open(_icon_mark, "w").write(APP_ICON_VER)
+            except Exception:  # noqa
+                pass
+        threading.Thread(target=_icons_job, daemon=True).start()
+    app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    try:
+        _qtr = QtCore.QTranslator(app)
+        if _qtr.load("qtbase_ar", QtCore.QLibraryInfo.path(QtCore.QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(_qtr)
+    except Exception:  # noqa
+        pass
+
+    # ---- الخط العربي للواجهة ----
+    fam = None
+    _fr = []
+    _t = threading.Thread(target=lambda: _fr.append(ensure_ui_font()), daemon=True)
+    _t.start()
+    _t.join(20)
+    fp = _fr[0] if _fr else None
+    if fp:
+        fid = QtGui.QFontDatabase.addApplicationFont(fp)
+        fams = QtGui.QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+        fam = fams[0] if fams else None
+    base_font = app.font()
+    if fam:
+        base_font.setFamilies([fam, base_font.family()])
+    base_font.setPointSize(11)
+    app.setFont(base_font)
+
+    cfg = load_cfg()
+    cfg.setdefault("provider", "google")
+    cfg.setdefault("theme", "dark")
+    cfg.setdefault("glossary", [])
+    colors, sheet = qss(cfg["theme"], cfg.get("accent"))
+    app.setStyleSheet(sheet)
+
+    # ---- وضع الشاشة الكبيرة (مثل Big Picture في Steam): ستيم دك وشاشات التلفاز ويد التحكم ----
+    BIGMODE = {"on": False}  # اسم فريد: «big» مستخدم كمتغير محلي في دوال كثيرة
+    BIG_QSS = """
+    QStackedWidget#pages QPushButton, QDialog QPushButton, QMessageBox QPushButton {
+        min-height: 46px; padding: 6px 22px; border-radius: 12px; }
+    QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
+    QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
+    QCheckBox { spacing: 14px; }
+    QCheckBox::indicator { width: 28px; height: 28px; }
+    QMenu { padding: 10px; }
+    QMenu::item { padding: 14px 34px 14px 26px; border-radius: 10px; }
+    QScrollBar:vertical { width: 14px; }
+    QToolTip { font-size: 18px; padding: 8px 12px; }
+    QFrame#bigBar { background: %(side)s; border: none; border-bottom: 1px solid %(border)s; }
+    QLabel#bigLogo { font-size: 26px; font-weight: 800; color: %(accent)s; padding: 0 6px; }
+    QLabel#bigClock { font-size: 22px; font-weight: 600; color: %(text)s; padding: 0 10px; }
+    QLabel#bigHint { font-size: 17px; color: %(muted)s; padding: 0 8px; }
+    QPushButton#bigTab { background: transparent; border: 2px solid transparent; border-radius: 22px;
+        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 700; color: %(muted)s; }
+    QPushButton#bigTab:hover { color: %(text)s; background: %(panel2)s; }
+    QPushButton#bigTab:checked { color: %(on_accent)s; background: %(accent)s; }
+    QPushButton#bigQuit { background: %(badbg)s; color: %(bad)s; border: none; border-radius: 22px;
+        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 700; }
+    QPushButton#bigQuit:hover { background: %(bad)s; color: %(bg)s; }
+    QPushButton#bigBack { background: %(panel2)s; border: none; border-radius: 22px;
+        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 700; }
+    QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
+        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 800; }
+    QPushButton#bigAct:hover { background: %(panel3)s; }
+    QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
+        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 800; }
+    QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
+    QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
+    QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
+        min-height: 54px; min-width: 54px; font-size: 24px; font-weight: 600; padding: 0 6px; }
+    QPushButton#oskKey[cur="true"] { background: %(accent)s; color: %(on_accent)s; border-color: %(accent2)s; }
+    QPushButton#oskKey:hover { background: %(panel3)s; }
+    QPushButton#oskKey[cur="true"]:hover { background: %(accent)s; }
+    """
+
+    def big_sheet(sh):
+        """في الشاشة الكبيرة: كل أحجام الخطوط في ورقة الأنماط ×1.3، مع أزرار وحقول أكبر تناسب 1280×800."""
+        if not BIGMODE["on"]:
+            return sh
+        sh = re.sub(r"font-size:\s*(\d+)px", lambda m: "font-size: %dpx" % round(int(m.group(1)) * 1.3), sh)
+        return sh + BIG_QSS % colors
+
+    def game_mode_session():
+        """البرنامج يعمل داخل وضع الألعاب في ستيم دك (Gamescope / واجهة Steam للتحكم)."""
+        return bool(os.environ.get("SteamGamepadUI") or os.environ.get("SteamDeck") == "1"
+                    or "gamescope" in (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower())
+
+    def big_wanted():
+        m = cfg.get("big_mode", "auto")
+        return m == "on" or (m == "auto" and game_mode_session())
+

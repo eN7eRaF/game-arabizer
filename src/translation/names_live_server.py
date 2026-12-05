@@ -1,0 +1,451 @@
+# @arabizer-part indent=0
+# ---------------- أسماء الشخصيات اليابانية (romaji): تُكتب بالحروف العربية بدل ترجمتها ----------------
+# مثال: «AOI» كانت تُترجم «الهيئة العربية للتصنيع»، و«Takuma Momozuka» إلى كلام لا معنى له
+_ROMAJI_RE = re.compile(r"^(?:(?:sh|ch|ts|[kgsztdnhbpmyrwfj]y?)?[aiueo]|n(?![aiueoy]))+$", re.I)
+_NAME_ACRONYMS = set("HP MP SP TP AP BP EP XP EXP ATK DEF INT AGI DEX LUK LUC STR VIT MND SPD ACC EVA CRT LV LVL "
+                     "NPC OK NEW BGM SE UI PC CPU GPU AI ID KO TV DLC FAQ".split())
+_ROMAJI_ENGLISH = set("""data name note time game home make take tone rope ride side wide hide bike mine fine line
+nine wine dine pine kite site bite more sore core bore tore wore zone done gone bone none cone hope rose nose pose
+dose rate gate late date mate fate save wave cave gave have move rude tube cute mute use fame same came lame tame
+safe sane cane mane pane wane bane yoke joke poke woke sumo tuna area idea yoga karate menu tofu sake sushi banana
+umami emoji anime manga ninja samurai tokyo osaka japan hawaii fire hero zero pure sure cure tire wire hire dire
+mire sire tune rune dune june nuke duke puke fume dome pope mope nope cope robe lobe tube cube nude dude mule rule
+yule fuse muse ruse hone wake bake fake lake rake kate sale tale bale male pale dare care fare hare mare rare ware
+bare lane mite tide bide rice dice mice nice vote tote rote mote hose tome bore gore pore yore mere here were
+tomato potato karaoke kimono bonus genre minute music humane obese ozone opera mama papa nana baby bare
+homemade remote resume retire refine define demise derive desire domino hurricane hyena kimono""".split())
+
+_RJ_CONS = [("sh", "ش"), ("ch", "تش"), ("ts", "تس"), ("ky", "كي"), ("gy", "غي"), ("ny", "ني"), ("hy", "هي"),
+            ("my", "مي"), ("ry", "ري"), ("by", "بي"), ("py", "بي"), ("j", "ج"), ("k", "ك"), ("g", "غ"), ("s", "س"),
+            ("z", "ز"), ("t", "ت"), ("d", "د"), ("n", "ن"), ("h", "ه"), ("b", "ب"), ("p", "ب"), ("m", "م"), ("y", "ي"),
+            ("r", "ر"), ("w", "و"), ("f", "ف")]
+_RJ_VOW = {"a": "ا", "i": "ي", "u": "و", "e": "ي", "o": "و"}
+_RJ_VOW0 = {"a": "آ", "i": "إي", "u": "أو", "e": "إي", "o": "أو"}
+
+
+def _romaji_word(w):
+    w = re.sub(r"([aiueo])\1", r"\1", w.lower()).replace("ou", "o").replace("uu", "u")
+    out, i, first = [], 0, True
+    while i < len(w):
+        for a, b in _RJ_CONS:
+            if w.startswith(a, i):
+                out.append(b)
+                i += len(a)
+                first = False
+                break
+        else:
+            c = w[i]
+            if c in _RJ_VOW:
+                out.append(_RJ_VOW0[c] if first else ("ئ" + _RJ_VOW[c][1:] if False else _RJ_VOW[c]))
+                first = False
+            i += 1
+    return "".join(out)
+
+
+def looks_like_name(s):
+    """اسم ياباني مكتوب بالحروف اللاتينية: كلمة بأحرف كبيرة مثل AOI/TAKUMA، أو كلمتان/ثلاث كل منها بحرف كبير."""
+    t = (s or "").strip()
+    if not t or len(t) > 32 or KNOWN_UI.get(t):
+        return False
+    words = t.split()
+    if not 1 <= len(words) <= 3 or not all(w.isalpha() and w.isascii() for w in words):
+        return False
+    if any(w.upper() in _NAME_ACRONYMS or w.lower() in _ROMAJI_ENGLISH or len(w) < 3 for w in words):
+        return False
+    if not all(_ROMAJI_RE.match(w) for w in words):
+        return False
+    if len(words) == 1:
+        return t.isupper()  # كلمة واحدة: فقط إن كانت بأحرف كبيرة (لوحة اسم المتحدث)
+    return all(w[0].isupper() for w in words)
+
+
+def _name_candidate(s):
+    """كلمة مفردة شكلها اسم ياباني (Aoi، Saki) لكنها ليست مؤكدة: نحكم بعد رؤية الترجمة."""
+    t = (s or "").strip()
+    return (t.isalpha() and t.isascii() and 3 <= len(t) <= 12 and t[0].isupper() and not KNOWN_UI.get(t)
+            and t.upper() not in _NAME_ACRONYMS and t.lower() not in _ROMAJI_ENGLISH and bool(_ROMAJI_RE.match(t)))
+
+
+_LEARNED = [None]  # الأسماء التي اكتُشفت (Aoi → آوي): تثبت في كل جملة تذكرها لاحقاً (Aoi's، Aoi!، AOI)
+
+
+def _learned_path():
+    return os.path.join(CACHE_DIR, "names", "_learned.json")
+
+
+def learned_names():
+    if _LEARNED[0] is None:
+        try:
+            _LEARNED[0] = dict(json.load(open(_learned_path(), encoding="utf-8")))
+        except Exception:  # noqa
+            _LEARNED[0] = {}
+    return _LEARNED[0]
+
+
+def learn_name(src):
+    """يحفظ الاسم بأشكاله (Aoi / AOI) وكل كلمة منه، ليُكتب بالعربية داخل الجمل أيضاً."""
+    d = learned_names()
+    new = False
+    words = (src or "").split()
+    forms = [" ".join(words)] + (words if len(words) > 1 else [])
+    for f in forms:
+        if len(f) < 3:
+            continue
+        ar = name_translit(f)
+        for v in {f, f.upper(), " ".join(w.capitalize() for w in f.split())}:
+            if d.get(v) != ar:
+                d[v] = ar
+                new = True
+    if new:
+        try:
+            os.makedirs(os.path.dirname(_learned_path()), exist_ok=True)
+            json.dump(d, open(_learned_path(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+
+def names_wrong(src, tr):
+    """هل في الجملة اسم معروف لم يُكتب بالعربية الصحيحة في ترجمتها؟ (فتُعاد ترجمتها)."""
+    if not src or not tr:
+        return False
+    for en, ar in learned_names().items():
+        if en in src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", src) and ar not in tr:
+            return True
+    return False
+
+
+_LATIN_WORD = re.compile(r"(?<![\w⟦])[A-Z][A-Za-z]{2,11}(?![\w⟧])")
+
+
+def fix_latin_names(tr):
+    """ترجمة عربية بقي فيها اسم ياباني بالحروف اللاتينية (… أن Shuuji هو …): نكتبه بالعربية ونحفظه."""
+    if not tr or not has_arabic(tr) or not re.search(r"[A-Za-z]", tr):
+        return tr
+
+    def rep(m):
+        w = m.group(0)
+        if len(w) >= 4 and (_name_candidate(w) or (w.isupper() and looks_like_name(w))):
+            learn_name(w)
+            return name_translit(w)
+        return w
+    return _LATIN_WORD.sub(rep, tr)
+
+
+def fix_name_tr(src, tr):
+    """يعيد كتابة الاسم بالحروف العربية إذا كان اسماً: مؤكداً (AOI، Takuma Momozuka)، أو كلمة مفردة شكلها اسم
+    ياباني ترجمها المترجم إلى عدة كلمات (Aoi ← «الهيئة العربية للتصنيع») أو أبقاها لاتينية."""
+    if looks_like_name(src):
+        learn_name(src.strip())
+        return name_translit(src)
+    if tr and _name_candidate(src):
+        w = tr.split()
+        if len(w) >= 2 or not has_arabic(tr):
+            learn_name(src.strip())
+            return name_translit(src)
+    return tr
+
+
+def name_translit(s):
+    return " ".join(_romaji_word(w) for w in (s or "").split())
+
+
+def match_lines(src, tr):
+    """إذا كان النص الأصلي مقسوماً على أسطر (\\n) والترجمة جاءت سطراً واحداً، نقسم الترجمة على نفس عدد الأسطر
+    بأطوال متقاربة — وإلا خرج النص العربي عن صندوقه (اللعبة لا تلفّ النص بنفسها)."""
+    if not src or not tr or not isinstance(tr, str):
+        return tr
+    sep = "\n" if "\n" in src else ("\\n" if "\\n" in src else None)
+    if not sep:
+        return tr
+    k = src.count(sep) + 1
+    if tr.count(sep) + 1 >= k or k > 8:
+        return tr
+    words = tr.replace(sep, " ").split()
+    if len(words) < k:
+        return tr
+    total = sum(len(w) for w in words) + len(words) - 1
+    target = total / float(k)
+    lines, cur, done_len = [], [], 0
+    for i, w in enumerate(words):
+        cur.append(w)
+        left_words = len(words) - i - 1
+        left_lines = k - len(lines) - 1
+        ln = len(" ".join(cur))
+        if left_lines > 0 and (ln >= target * 0.95 or left_words <= left_lines - 1 + 1 and left_words == left_lines):
+            if left_words >= left_lines:
+                lines.append(" ".join(cur))
+                cur = []
+    if cur:
+        lines.append(" ".join(cur))
+    return sep.join(lines)
+
+
+def repair_interp(src, tr):
+    """Ren'Py: ما بين [ ] كود يُنفَّذ و{ } وسوم؛ إن غيّرها المترجم نعيدها كما في الأصل، أو نرفض الترجمة."""
+    if not tr:
+        return tr
+    for rx in (_RPY_INTERP, _RPY_TAG):
+        a, b = rx.findall(src or ""), rx.findall(tr)
+        if sorted(a) == sorted(b):
+            continue
+        if len(a) != len(b):
+            return None
+        it = iter(a)
+        tr = rx.sub(lambda m: next(it), tr)
+    return tr
+
+
+def renpy_safe_memory(memory):
+    out = {}
+    for k, v in (memory or {}).items():
+        r = repair_interp(k, v)
+        if r:
+            out[k] = r
+    return out
+
+
+def renpy_install(info, memory, log=print):
+    """يكتب ملف الترجمات وسكربت التفعيل داخل مجلد game."""
+    g, root = info["game_dir"], info["root"]
+    n0 = len(memory or {})
+    memory = renpy_safe_memory(memory)
+    if len(memory) < n0:
+        log("أُعيدت %d ترجمة للإنجليزي لأن المترجم أفسد فيها كوداً بين [ ]؛ ستُترجم من جديد بحماية أفضل" % (n0 - len(memory)))
+    for _off in ("zz_arabizer.rpy.off", "zz_arabizer.rpyc.off"):
+        try:
+            os.remove(os.path.join(g, _off))
+        except OSError:
+            pass
+    mp = os.path.join(g, "arabizer_ar.json")
+    _write_text(mp, json.dumps(memory, ensure_ascii=False, indent=0))
+    import shutil
+    rel = lambda p: os.path.relpath(p, root)  # noqa
+    fonts = []
+    for url, cache_name, game_name_ in GAME_FONTS:
+        dst = os.path.join(g, game_name_)
+        try:
+            if not (os.path.isfile(dst) and os.path.getsize(dst) > 20000):
+                src = _cached(url, cache_name, log)
+                if os.path.getsize(src) < 20000:
+                    raise RuntimeError("ملف الخط غير صالح")
+                shutil.copyfile(src, dst)
+            fonts.append(game_name_)
+            _record_installed(root, [rel(dst)])
+        except Exception as e:  # noqa
+            log("تعذر تجهيز الخط العربي (%s) — سيُستخدم خط Ren'Py المدمج" % e)
+            break
+    reg = fonts[0] if fonts else "DejaVuSans.ttf"
+    bold = fonts[1] if len(fonts) > 1 else ("DejaVuSans-Bold.ttf" if not fonts else reg)
+    script = renpy_script_text(reg, bold)
+    sp = os.path.join(g, "zz_arabizer.rpy")
+    for stale in (sp + "c", os.path.join(g, "zz_arabic_rtl.rpy"), os.path.join(g, "zz_arabic_rtl.rpyc")):
+        try:
+            os.remove(stale)  # نجبر Ren'Py على قراءة النسخة الجديدة
+        except OSError:
+            pass
+    _write_text(sp, script)
+    _record_installed(root, [rel(mp), rel(sp), rel(sp + "c"), rel(os.path.join(g, "arabizer_debug.txt"))])
+    try:
+        cp = _game_cache_path(g)
+        os.makedirs(os.path.dirname(cp), exist_ok=True)
+        json.dump(memory, open(cp, "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception:  # noqa
+        pass
+    log("أُضيف تفعيل العربية والخط وملف الترجمات (%d نص)" % len(memory))
+
+
+def _game_cache_path(game_dir):
+    import hashlib
+    h = hashlib.md5(os.path.abspath(game_dir).encode("utf-8")).hexdigest()[:12]
+    return os.path.join(CACHE_DIR, "memories", h + ".json")
+
+
+def renpy_load_memory(info, extra_dirs=()):
+    """يجمع الترجمات السابقة: من ملف اللعبة، ونسخة البرنامج، والنسخ الاحتياطية القديمة."""
+    mem = {}
+    srcs = [_game_cache_path(info["game_dir"]), os.path.join(info["game_dir"], "arabizer_ar.json")]
+    for d in extra_dirs:
+        srcs.append(os.path.join(d, BACKUP_DIR, "memory.json"))
+    for p in srcs:
+        try:
+            d = json.load(open(p, encoding="utf-8"))
+            d = d.get("memory", d) if isinstance(d, dict) else {}
+            mem.update({k: v for k, v in d.items() if isinstance(v, str) and v.strip()})
+        except Exception:  # noqa
+            pass
+    # الترجمات القديمة قد تكون مُعالجة (حروف متصلة معكوسة)؛ Ren'Py يحتاج النص الطبيعي
+    return {k: v for k, v in mem.items() if not re.search(r"[\uFB50-\uFDFF\uFE70-\uFEFF]", v)}
+
+
+# ---------------- خادم الترجمة المباشرة (يستقبل نصوص اللعبة من XUnity) ----------------
+class LiveServer:
+    def __init__(self, get_translator, get_wrap=lambda: 0, on_event=None):
+        self.get_translator = get_translator
+        self.get_wrap = get_wrap
+        self.on_event = on_event or (lambda kind, text: None)
+        self.mem_path = os.path.join(CACHE_DIR, "live_memory.json")
+        self.memory = {}
+        try:
+            self.memory = json.load(open(self.mem_path, encoding="utf-8"))
+        except Exception:  # noqa
+            pass
+        self.lock = threading.Lock()
+        self.count = 0
+        self.httpd = None
+        self.q = queue.Queue()
+        self.inflight = {}  # نص -> حدث الانتظار (نص واحد لا يُترجم مرتين)
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def _worker(self):
+        """يجمع الطلبات التي تصل معاً (قوائم، رسائل هاتف) ويترجمها في طلب واحد."""
+        while True:
+            batch = [self.q.get()]
+            t0 = time.time()
+            # نجمع ما يصل متتابعاً فقط: XUnity يرسل جملة جملة، فانتظار ثابت 0.35 ثانية كان يبطئ كل سطر
+            while len(batch) < 30 and time.time() - t0 < 0.35:
+                try:
+                    batch.append(self.q.get(timeout=0.04))
+                except queue.Empty:
+                    break
+            texts = list(dict.fromkeys(batch))
+            err = None
+            tr0 = None
+            res = {}
+            # الخدمة المختارة فشلت قبل قليل؟ لا ننتظر محاولاتها البطيئة مع كل جملة: Google مباشرة لـ 10 دقائق
+            skip_primary = time.time() < getattr(self, "_bad_until", 0)
+            if not skip_primary:
+                try:
+                    tr0 = self.get_translator()
+                    res, errs = tr0.translate(texts)
+                    if errs and not res:
+                        err = errs[0][1]
+                except Exception as e:  # noqa
+                    res, err = {}, str(e)
+                if texts and not res and getattr(tr0, "provider", "") not in ("google", "ms_free", ""):
+                    self._bad_until = time.time() + 600
+            left = [t for t in texts if not res.get(t)]
+            if left and (skip_primary or getattr(tr0, "provider", "") not in ("google", "ms_free")):
+                # الخدمة المختارة فشلت (مفتاح منتهٍ/حصة/شبكة): نكمل بـ Google المجاني بدل ترك اللعبة بلا ترجمة؛
+                # XUnity يوقف الترجمة كلياً بعد 5 أخطاء متتالية
+                try:
+                    alt = Translator("google", source_lang=getattr(tr0, "source_lang", "auto") or "auto",
+                                     glossary=list(getattr(tr0, "glossary", []) or []))
+                    r2, _e2 = alt.translate(left)
+                    res = dict(res)
+                    res.update({k: v for k, v in r2.items() if v})
+                    if r2 and err:
+                        err = "الخدمة المختارة فشلت (%s) — أكملت بـ Google" % str(err)[:120]
+                except Exception:  # noqa
+                    pass
+            with self.lock:
+                for t, v in res.items():
+                    if v:
+                        self.memory[t] = v
+                        self.count += 1
+                evs = [self.inflight.pop(t, None) for t in texts]
+            if self.count and self.count % 10 < len(res):
+                self.save()
+            if err:
+                self.on_event("err", err)
+            for ev in evs:
+                if ev:
+                    ev.set()
+
+    def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
+        if is_data_text(text):  # أسماء حفظ/معرّفات/تواريخ: تبقى كما هي (اللعبة قد تقرأها من الواجهة)
+            return text
+        if looks_like_name(text) or known_ui(text):
+            if looks_like_name(text):
+                learn_name(text.strip())
+            with self.lock:
+                self.memory[text] = known_ui(text) or name_translit(text)
+        with self.lock:
+            t = self.memory.get(text)
+            if t and names_wrong(text, t):  # ترجمة قديمة كُتب فيها الاسم خطأً: نعيد ترجمتها بالاسم الصحيح
+                self.memory.pop(text, None)
+                t = None
+            if not t:
+                ev = self.inflight.get(text)
+                if ev is None:
+                    ev = self.inflight[text] = threading.Event()
+                    self.q.put(text)
+        if not t:
+            ev.wait(wait)
+            with self.lock:
+                t = self.memory.get(text)
+            if not t:
+                raise RuntimeError("لم تكتمل الترجمة بعد")
+        t = known_ui(text) or fix_latin_names(fix_name_tr(text, t))
+        t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
+        t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
+        if mode == "none":
+            return t
+        return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
+
+    def save(self):
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            json.dump(self.memory, open(self.mem_path, "w", encoding="utf-8"), ensure_ascii=False)
+        except Exception:  # noqa
+            pass
+
+    def start(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        srv = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(u.query)
+                text = (qs.get("text") or [""])[0]
+                if u.path == "/ping":
+                    body, code = b"ok", 200
+                elif not text.strip() or has_arabic(text) or is_button_token(text):
+                    body, code = text.encode("utf-8"), 200
+                else:
+                    try:
+                        wq = (qs.get("wrap") or [None])[0]
+                        out = srv.translate(text, (qs.get("mode") or ["reshape_reverse"])[0],
+                                            float((qs.get("wait") or ["120"])[0]),
+                                            int(wq) if wq not in (None, "") and wq.lstrip("-").isdigit() else None)
+                        body, code = out.encode("utf-8"), 200
+                        srv.on_event("ok", text)
+                    except Exception as e:  # noqa
+                        body, code = str(e).encode("utf-8"), 500
+                        srv.on_event("err", str(e))
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # اللعبة لم تعد تنتظر؛ الترجمة محفوظة للمرة القادمة
+        self.httpd = None
+        for _i in range(12):  # بعد إعادة التشغيل قد تحتاج النسخة السابقة لحظات حتى تُغلق
+            try:
+                self.httpd = ThreadingHTTPServer(("127.0.0.1", LIVE_PORT), H)
+                break
+            except OSError:
+                try:
+                    recent = time.time() - float(open(os.path.join(CACHE_DIR, "restart.flag")).read()) < 30
+                except Exception:  # noqa
+                    recent = False
+                if not recent:
+                    return False  # نسخة أخرى من البرنامج تعمل بالفعل
+                time.sleep(0.5)
+        if self.httpd is None:
+            return False
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return True
+
+    def stop(self):
+        self.save()
+        if self.httpd:
+            self.httpd.shutdown()
+
+

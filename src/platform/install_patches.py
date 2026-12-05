@@ -1,0 +1,882 @@
+# @arabizer-part indent=0
+# =====================================================================
+# 8b) التثبيت التلقائي للإضافات + الخطوط العربية + الترجمة المباشرة أثناء اللعب
+# =====================================================================
+CACHE_DIR = os.path.join(os.path.expanduser("~"), ".game_arabizer")
+LIVE_PORT = 47811
+
+BEPINEX5_URL = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.5/BepInEx_%s_5.4.23.5.zip"
+BEPINEX6_URL = ("https://builds.bepinex.dev/projects/bepinex_be/793/"
+                "BepInEx-Unity.IL2CPP-win-%s-6.0.0-be.793%%2Bdbc82f0.zip")
+XUNITY_URL = "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.3.1/XUnity.AutoTranslator-BepInEx-5.6.3.1.zip"
+XUNITY_IL2CPP_URL = ("https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.3.1/"
+                     "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.3.1.zip")
+TMP_FONTS_URL = "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.5.0/TMP_Font_AssetBundles_2025-12-08.7z"
+ARABIC_FONT_URL = "https://notofonts.github.io/arabic/fonts/NotoSansArabic/full/ttf/NotoSansArabic-Regular.ttf"
+ARABIC_FONT_NAME = "NotoSansArabic-Regular.ttf"
+# خط عربي + لاتيني كامل لداخل الألعاب (Ren'Py)
+GAME_FONTS = [
+    ("https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf",
+     "IBMPlexSansArabic-Regular.ttf", "arabizer_font.ttf"),
+    ("https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Bold.ttf",
+     "IBMPlexSansArabic-Bold.ttf", "arabizer_font_bold.ttf"),
+]
+AR_RANGES = "U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+202D"
+
+
+def _cached(url, name, log=print, progress=None):
+    p = os.path.join(CACHE_DIR, "downloads", name)
+    if os.path.exists(p) and os.path.getsize(p) > 0:
+        return p
+    log("تحميل %s ..." % name)
+    return download(url, p, progress)
+
+
+# ---------------- تركيب الباتشات (محتوى إضافي يأتي في ملف مضغوط مستقل) ----------------
+PATCH_EXTS = (".zip", ".7z", ".rar")
+PATCH_SKIP = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)(/|$)", re.I)
+
+
+def patch_store(root):
+    """نسخ الملفات التي استبدلها الباتش تُحفظ خارج مجلد اللعبة (لا تختلط بملفاتها ولا يقرأها المترجم)."""
+    import hashlib
+    h = hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12]
+    return os.path.join(CACHE_DIR, "patches", h)
+
+
+def patch_unpack(archive, log=print):
+    """يفك الباتش في مجلد مؤقت (مع حماية من المسارات الخارجة عن المجلد). يعيد مسار المجلد."""
+    import tempfile
+    import zipfile
+    import shutil
+    import subprocess
+    if os.path.isdir(archive):
+        return archive
+    tmp = tempfile.mkdtemp(prefix="arabizer_patch_")
+    low = archive.lower()
+    if low.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                n = info.filename.replace("\\", "/")
+                if info.is_dir() or PATCH_SKIP.search(n):
+                    continue
+                parts = [x for x in n.split("/") if x not in ("", ".")]
+                if not parts or ".." in parts:
+                    continue
+                dst = os.path.join(tmp, *parts)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with z.open(info) as src, open(dst, "wb") as out:
+                    shutil.copyfileobj(src, out)
+    elif low.endswith(".7z"):
+        _extract_7z(archive, tmp, log)
+    else:  # rar: أدوات الفك المتوفرة على الجهاز (tar في الماك يدعم rar)
+        ok = False
+        for cmd in (["unar", "-q", "-f", "-o", tmp, archive], ["7z", "x", "-y", "-o" + tmp, archive],
+                    ["7zz", "x", "-y", "-o" + tmp, archive], ["tar", "-xf", archive, "-C", tmp]):
+            if shutil.which(cmd[0]):
+                try:
+                    if subprocess.run(cmd, capture_output=True, timeout=1800).returncode == 0:
+                        ok = True
+                        break
+                except Exception:  # noqa
+                    pass
+        if not ok:
+            raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
+    return tmp
+
+
+def patch_dests(root):
+    """الأماكن المحتملة لملفات الباتش: مجلد اللعبة ومجلدات المحرك، وداخل تطبيق الماك (.app)
+    حيث تكون ملفات اللعبة فعلاً في نسخ ماك (app.nw لـ RPG Maker، autorun/game لـ Ren'Py، Data لـ Unity)."""
+    j = os.path.join
+    bases = [root]
+    try:
+        bases += [j(root, n) for n in sorted(os.listdir(root)) if n.endswith(".app")]
+    except OSError:
+        pass
+    if root.endswith(".app"):
+        bases = [root]
+    out = [root]
+    for b in bases:
+        res = j(b, "Contents", "Resources")
+        for sub in ([] if b == root and not root.endswith(".app") else [res]) + [
+                j(res, "app.nw"), j(res, "app.nw", "www"), j(res, "app.nw", "www", "data"), j(res, "app.nw", "data"),
+                j(res, "app"), j(res, "app", "www"), j(res, "autorun"), j(res, "autorun", "game"), j(res, "Data")]:
+            if os.path.isdir(sub) and sub not in out:
+                out.append(sub)
+    for sub in ("game", "www", "www/data", "data"):
+        d = j(root, sub)
+        if os.path.isdir(d) and d not in out:
+            out.append(d)
+    return out
+
+
+def patch_plan(root, src, engine=None, files=None, own=None):
+    """يحدد أين توضع ملفات الباتش داخل اللعبة: يجرب حذف المجلدات الزائدة في أول المسار ومجلدات المحرك
+    (game لـ Ren'Py، www لـ RPG Maker، وداخل تطبيق الماك)، ويختار الأكثر تطابقاً مع ملفات اللعبة الموجودة.
+    own: ملفات الباتش نفسه (عند فحص باتش مركّب) لا تُحسب تطابقاً."""
+    own = own or set()
+    if files is None:
+        files = []
+        for r, ds, ns in os.walk(src):
+            ds[:] = [d for d in ds if not PATCH_SKIP.search(d)]
+            for n in ns:
+                if not PATCH_SKIP.search(n):
+                    files.append(os.path.relpath(os.path.join(r, n), src).replace(os.sep, "/"))
+    if not files:
+        raise RuntimeError("الباتش فاضي.")
+    prefs = {""}
+    for f in files:
+        parts = f.split("/")[:-1]
+        for i in range(1, min(len(parts), 4) + 1):
+            prefs.add("/".join(parts[:i]) + "/")
+    dests = patch_dests(root)
+    inbundle = lambda d: ".app" + os.sep in d + os.sep and os.sep + "Contents" + os.sep in d + os.sep
+    best = None
+    for pr in prefs:
+        sel = [f for f in files if f.startswith(pr)]
+        if len(sel) < max(1, int(len(files) * 0.6)):
+            continue
+        for d in dests:
+            score = 0
+            for f in sel:
+                rel = f[len(pr):]
+                t = os.path.join(d, *rel.split("/"))
+                if t in own:
+                    continue
+                if os.path.isfile(t):
+                    score += 2
+                elif "/" in rel and os.path.isdir(os.path.join(d, rel.split("/")[0])) \
+                        and os.path.join(d, rel.split("/")[0]) not in own:
+                    score += 1
+            # بلا تطابق: نسخة ماك ملفاتها داخل التطبيق، فالتطبيق أولى من مجلد اللعبة الخارجي
+            key = (score, len(sel), inbundle(d) if score == 0 else 0, -len(pr), d == root)
+            if best is None or key > best[0]:
+                best = (key, pr, d)
+    score, pr, d = best[0][0], best[1], best[2]
+    if score == 0:  # لا تطابق: ملفات سكربت Ren'Py مثلاً بدون مجلد game
+        exts = {os.path.splitext(f)[1].lower() for f in files}
+        if (engine == "renpy" or exts & {".rpy", ".rpyc", ".rpa"}) and os.path.isdir(os.path.join(root, "game")):
+            d = os.path.join(root, "game")
+            dirs = [f.split("/")[:-1] for f in files]
+            common = []
+            for parts in zip(*dirs) if dirs and all(dirs) else []:
+                if len(set(parts)) == 1:
+                    common.append(parts[0])
+                else:
+                    break
+            pr = ("/".join(common) + "/") if common else ""
+    mapping, ignored = [], []
+    for f in files:
+        if f.startswith(pr):
+            mapping.append((os.path.join(src, *f.split("/")), os.path.join(d, *f[len(pr):].split("/"))))
+        else:
+            ignored.append(f)
+    new = [m for m in mapping if not os.path.exists(m[1])]
+    return {"src": src, "dest": d, "strip": pr, "files": mapping, "new": len(new),
+            "replace": len(mapping) - len(new), "ignored": ignored, "score": score}
+
+
+def patch_list(root):
+    out = []
+    base = patch_store(root)
+    try:
+        for pid in sorted(os.listdir(base)):
+            try:
+                out.append(json.load(open(os.path.join(base, pid, "manifest.json"), encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+    return out
+
+
+# ---------------- نسخ محفوظة من الباتشات (لإعادة تركيبها إن أُعيد تنزيل اللعبة) ----------------
+_PATCH_TEXT_EXT = (".json", ".txt", ".rpy", ".rpyc", ".qsp", ".gam", ".js", ".csv", ".tsv", ".xml", ".ks", ".po",
+                   ".ini", ".cfg", ".yml", ".yaml", ".lua", ".rxdata", ".rvdata", ".rvdata2", ".tjs", ".html", ".css")
+
+
+def patch_copy_dir(root):
+    return os.path.join(CACHE_DIR, "patch_copies", tr_game_key(root))
+
+
+def patch_save_copy(root, plan, name, pid, log=print):
+    """يحفظ نسخة مضغوطة من الباتش في مجلد البرنامج + عيّنة ملفات نعرف منها هل هو مركّب في اللعبة."""
+    import zipfile
+    src = plan["src"]
+    total = 0
+    for dp, _, fns in os.walk(src):
+        for fn in fns:
+            try:
+                total += os.path.getsize(os.path.join(dp, fn))
+            except OSError:
+                pass
+    if total > 3 * 1024 ** 3:
+        log("الباتش كبير جداً (%.1f GB) — لم أحفظ نسخة منه" % (total / 1024 ** 3))
+        return None
+    d = patch_copy_dir(root)
+    os.makedirs(d, exist_ok=True)
+    zp = os.path.join(d, pid + ".zip")
+    with zipfile.ZipFile(zp + ".tmp", "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for dp, _, fns in os.walk(src):
+            for fn in fns:
+                fp = os.path.join(dp, fn)
+                z.write(fp, os.path.relpath(fp, src))
+    os.replace(zp + ".tmp", zp)
+    sample = []
+    files = sorted(plan["files"], key=lambda sd: sd[1].lower().endswith(_PATCH_TEXT_EXT))  # الصور والأصوات أولاً
+    for s_, d_ in files[:30]:
+        try:
+            sample.append([os.path.relpath(d_, root), os.path.getsize(s_), d_.lower().endswith(_PATCH_TEXT_EXT)])
+        except OSError:
+            pass
+    meta = {"pid": pid, "name": name, "time": time.time(), "zip": os.path.basename(zp), "size": total,
+            "game": (lib_get(root) or {}).get("name") or game_name(root), "sample": sample}
+    _write_text(os.path.join(d, pid + ".json"), json.dumps(meta, ensure_ascii=False))
+    return meta
+
+
+def patch_copy_installed(root, meta):
+    """هل هذا الباتش مركّب فعلاً في ملفات اللعبة الحالية؟ (نقارن الملفات نفسها لا السجل)."""
+    sample = meta.get("sample") or []
+    if not sample:
+        return True
+    ok = 0
+    for rel, size, is_text in sample:
+        fp = os.path.join(root, rel)
+        if not os.path.isfile(fp):
+            continue
+        if is_text or os.path.getsize(fp) == size:  # الملفات النصية يغيّرها التعريب فنكتفي بوجودها
+            ok += 1
+    return ok >= max(1, int(len(sample) * 0.8))
+
+
+def patch_copies(root):
+    """الباتشات المحفوظة لهذه اللعبة: [(meta, مركّب؟)]."""
+    d = patch_copy_dir(root)
+    out = []
+    try:
+        for n in sorted(os.listdir(d)):
+            if n.endswith(".json"):
+                try:
+                    m = json.load(open(os.path.join(d, n), encoding="utf-8"))
+                    if os.path.isfile(os.path.join(d, m.get("zip", ""))):
+                        out.append((m, patch_copy_installed(root, m)))
+                except Exception:  # noqa
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def patch_backfill_copy(root, man, log=print):
+    """باتش رُكّب قبل ميزة النسخ المحفوظة: نبني نسخته من ملفاته الموجودة في اللعبة
+    (والنسخة غير المعرّبة من نسخة الأصل الاحتياطية إن وُجدت)."""
+    import tempfile
+    import shutil
+    tmp = tempfile.mkdtemp(prefix="arabizer_pcopy_")
+    files = []
+    try:
+        for it in man.get("files") or []:
+            rel = it["rel"]
+            src = os.path.join(root, BACKUP_DIR, rel) if it.get("had_orig") else os.path.join(root, rel)
+            if not os.path.isfile(src):
+                return None  # ناقص: لا نحفظ نسخة غير كاملة
+            dst = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            files.append((dst, os.path.join(root, rel)))
+        if not files:
+            return None
+        return patch_save_copy(root, {"src": tmp, "files": files}, man.get("name") or man.get("id"), man["id"], log)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def patch_install(root, plan, name, log=print):
+    """يركّب الباتش: يحفظ كل ملف سيستبدله (ونسخته الأصلية المستخدمة للتعريب)، ثم ينسخ الملفات.
+    الملف الذي له نسخة أصلية للتعريب: نسخة الباتش تصير هي الأصل الجديد، فالتعريب القادم يترجمها هي."""
+    import shutil
+    pid = time.strftime("%Y%m%d-%H%M%S")
+    bak = os.path.join(patch_store(root), pid)
+    items = []
+    for src, dst in plan["files"]:
+        rel = os.path.relpath(dst, root)
+        it = {"rel": rel, "had_game": os.path.isfile(dst), "had_orig": False}
+        if it["had_game"]:
+            g = os.path.join(bak, "game", rel)
+            os.makedirs(os.path.dirname(g), exist_ok=True)
+            shutil.copy2(dst, g)
+        b = os.path.join(root, BACKUP_DIR, rel)
+        if os.path.isfile(b):
+            o = os.path.join(bak, "orig", rel)
+            os.makedirs(os.path.dirname(o), exist_ok=True)
+            shutil.copy2(b, o)
+            shutil.copy2(src, b)
+            it["had_orig"] = True
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+        items.append(it)
+    man = {"id": pid, "name": name, "time": time.time(), "files": items,
+           "new": plan["new"], "replace": plan["replace"]}
+    os.makedirs(bak, exist_ok=True)
+    json.dump(man, open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    log("ركّبت %d ملف (%d جديد، %d مستبدل)" % (len(items), plan["new"], plan["replace"]))
+    return man
+
+
+def patch_uninstall(root, pid, log=print):
+    """يزيل الباتش ويعيد الملفات كما كانت قبله."""
+    import shutil
+    bak = os.path.join(patch_store(root), pid)
+    man = json.load(open(os.path.join(bak, "manifest.json"), encoding="utf-8"))
+    for it in reversed(man["files"]):
+        dst = os.path.join(root, it["rel"])
+        if it["had_game"]:
+            shutil.copy2(os.path.join(bak, "game", it["rel"]), dst)
+        else:
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+        if it.get("had_orig"):
+            shutil.copy2(os.path.join(bak, "orig", it["rel"]), os.path.join(root, BACKUP_DIR, it["rel"]))
+    shutil.rmtree(bak, ignore_errors=True)
+    log("أزلت الباتش «%s»" % man.get("name"))
+    return man
+
+
+def patch_misplaced(root, man, engine=None):
+    """باتش رُكّب في مكان لا تقرأه اللعبة (مثلاً www خارج تطبيق الماك): يعيد المكان الصحيح أو None."""
+    its = man.get("files") or []
+    if not its or any(it.get("had_game") or it.get("had_orig") for it in its):
+        return None
+    rels = [it["rel"].replace(os.sep, "/") for it in its if os.path.isfile(os.path.join(root, it["rel"]))]
+    if not rels:
+        return None
+    own = {os.path.join(root, *r.split("/")) for r in rels}
+    own |= {os.path.dirname(x) for x in own}
+    try:
+        plan = patch_plan(root, root, engine, files=rels, own=own)
+    except Exception:  # noqa
+        return None
+    if plan["score"] <= 0 or plan["replace"] <= 0:
+        return None
+    return plan
+
+
+def patch_relocate(root, pid, engine=None, log=print):
+    """ينقل باتش مركّب في المكان الخطأ إلى المكان الصحيح (بنسخ احتياطية للملفات التي سيستبدلها)."""
+    import shutil
+    import tempfile
+    bak = os.path.join(patch_store(root), pid)
+    man = json.load(open(os.path.join(bak, "manifest.json"), encoding="utf-8"))
+    if not patch_misplaced(root, man, engine):
+        raise RuntimeError("الباتش في مكانه الصحيح.")
+    tmp = tempfile.mkdtemp(prefix="arabizer_patch_")
+    dirs = set()
+    for it in man["files"]:
+        a = os.path.join(root, it["rel"])
+        if os.path.isfile(a):
+            b = os.path.join(tmp, it["rel"])
+            os.makedirs(os.path.dirname(b), exist_ok=True)
+            shutil.move(a, b)
+            dirs.add(os.path.dirname(a))
+    for d in sorted(dirs, key=len, reverse=True):  # المجلدات التي أنشأها الباتش وصارت فاضية
+        while d.startswith(root + os.sep) and d != root:
+            try:
+                os.rmdir(d)
+            except OSError:
+                break
+            d = os.path.dirname(d)
+    shutil.rmtree(bak, ignore_errors=True)
+    plan = patch_plan(root, tmp, engine)
+    try:
+        return patch_install(root, plan, man.get("name") or pid, log)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _backup_once(root, path):
+    """ينسخ الملف الأصلي إلى مجلد النسخ الاحتياطي قبل أول تعديل."""
+    import shutil
+    if not os.path.exists(path):
+        return
+    b = os.path.join(root, BACKUP_DIR, os.path.relpath(path, root))
+    if not os.path.exists(b):
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        shutil.copy2(path, b)
+
+
+def _record_installed(root, names):
+    p = os.path.join(root, BACKUP_DIR, "installed.json")
+    old = []
+    if os.path.exists(p):
+        try:
+            old = json.load(open(p, encoding="utf-8"))
+        except Exception:  # noqa
+            old = []
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    json.dump(sorted(set(old) | set(names)), open(p, "w", encoding="utf-8"), ensure_ascii=False)
+
+
+def _extract_zip(zpath, dest, root):
+    """يفك الضغط ويسجّل الملفات الجديدة (لإزالتها عند الاسترجاع)."""
+    import zipfile
+    new = []
+    with zipfile.ZipFile(zpath) as z:
+        for n in z.namelist():
+            target = os.path.join(dest, n)
+            top = os.path.relpath(os.path.join(dest, n.split("/")[0]), root)
+            if not os.path.exists(target) and top not in new:
+                new.append(top)
+        z.extractall(dest)
+        for info in z.infolist():  # صلاحيات التشغيل على ماك/لينكس
+            mode = info.external_attr >> 16
+            if mode & 0o111 and os.name != "nt":
+                os.chmod(os.path.join(dest, info.filename), mode & 0o777)
+    _record_installed(root, [n for n in new if n != BACKUP_DIR])
+
+
+def _pe_arch(path):
+    try:
+        with open(path, "rb") as f:
+            d = f.read(4096)
+        off = int.from_bytes(d[0x3C:0x40], "little")
+        m = int.from_bytes(d[off + 4:off + 6], "little")
+        return {0x8664: "x64", 0x14C: "x86", 0xAA64: "x64"}.get(m, "x64")
+    except Exception:  # noqa
+        return "x64"
+
+
+def unity_info(root):
+    """يجمع معلومات لعبة Unity: النظام، المعمارية، Mono/IL2CPP، الإصدار، TextMeshPro."""
+    names = os.listdir(root)
+    info = {"root": root, "platform": None, "arch": "x64", "il2cpp": False, "version": "", "year": 0,
+            "tmp": False, "exe": None, "data": None}
+    for n in names:
+        if n.endswith("_Data") and os.path.isdir(os.path.join(root, n)):
+            info["data"] = os.path.join(root, n)
+            base = n[:-5]
+            for cand in (base + ".exe", base + ".x86_64", base + ".x86", base):
+                if os.path.isfile(os.path.join(root, cand)):
+                    info["exe"] = cand
+                    break
+    apps = [n for n in names if n.endswith(".app") and os.path.isdir(os.path.join(root, n, "Contents", "Resources", "Data"))]
+    if info["data"] and info["exe"] and info["exe"].endswith(".exe"):
+        info["platform"] = "win"
+        dll = os.path.join(root, "UnityPlayer.dll")
+        info["arch"] = _pe_arch(dll if os.path.exists(dll) else os.path.join(root, info["exe"]))
+        info["il2cpp"] = os.path.exists(os.path.join(root, "GameAssembly.dll"))
+    elif apps:
+        info["platform"] = "mac"
+        info["exe"] = apps[0]
+        info["data"] = os.path.join(root, apps[0], "Contents", "Resources", "Data")
+        info["il2cpp"] = os.path.exists(os.path.join(root, apps[0], "Contents", "Frameworks", "GameAssembly.dylib"))
+    elif info["data"]:
+        info["platform"] = "linux"
+        info["arch"] = "x86" if (info["exe"] or "").endswith(".x86") else "x64"
+        info["il2cpp"] = os.path.exists(os.path.join(root, "GameAssembly.so"))
+    d = info["data"]
+    if d:
+        for fn in ("globalgamemanagers", "data.unity3d", "mainData"):
+            p = os.path.join(d, fn)
+            if os.path.exists(p):
+                with open(p, "rb") as f:
+                    head = f.read(1 << 16)
+                m = re.search(rb"((?:20\d\d|5|6000)\.\d+\.\d+[abfp]\d+)", head)
+                if m:
+                    info["version"] = m.group(1).decode()
+                    y = int(info["version"].split(".")[0])
+                    info["year"] = 2024 if y >= 6000 else (2016 if y == 5 else y)
+                    break
+        if os.path.exists(os.path.join(d, "Managed", "Unity.TextMeshPro.dll")):
+            info["tmp"] = True
+        else:
+            meta = os.path.join(d, "il2cpp_data", "Metadata", "global-metadata.dat")
+            if os.path.exists(meta):
+                with open(meta, "rb") as f:
+                    info["tmp"] = b"TMPro" in f.read()
+    return info
+
+
+def xunity_installed(root):
+    pl = os.path.join(root, "BepInEx", "plugins")
+    return os.path.isdir(pl) and any("XUnity" in n for n in os.listdir(pl))
+
+
+def _set_ini(path, values):
+    """يعدّل مفاتيح ملف INI مع الإبقاء على بقية الإعدادات."""
+    lines = open(path, encoding="utf-8-sig").read().splitlines() if os.path.exists(path) else []
+    for sec, kv in values.items():
+        start = None
+        for i, l in enumerate(lines):
+            if l.strip().lower() == "[%s]" % sec.lower():
+                start = i
+                break
+        if start is None:
+            lines += ["", "[%s]" % sec]
+            start = len(lines) - 1
+        end = start + 1
+        while end < len(lines) and not lines[end].strip().startswith("["):
+            end += 1
+        for k, v in kv.items():
+            for i in range(start + 1, end):
+                if lines[i].split("=", 1)[0].strip().lower() == k.lower():
+                    lines[i] = "%s=%s" % (k, v)
+                    break
+            else:
+                lines.insert(end, "%s=%s" % (k, v))
+                end += 1
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def _extract_7z(archive, dest, log=print):
+    import shutil
+    import subprocess
+    os.makedirs(dest, exist_ok=True)
+    tries = [["7z", "x", "-y", "-o" + dest, archive], ["7za", "x", "-y", "-o" + dest, archive],
+             ["7zz", "x", "-y", "-o" + dest, archive], ["bsdtar", "-xf", archive, "-C", dest]]
+    if sys.platform in ("win32", "darwin"):
+        tries.append(["tar", "-xf", archive, "-C", dest])  # tar في ويندوز وماك يدعم 7z
+    for cmd in tries:
+        if shutil.which(cmd[0]):
+            r = subprocess.run(cmd, capture_output=True, creationflags=_NOWIN)
+            if r.returncode == 0 and os.listdir(dest):
+                return True
+    try:
+        import py7zr  # noqa
+    except ImportError:
+        log("تثبيت أداة فك 7z ...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "py7zr"],
+                       capture_output=True, creationflags=_NOWIN)
+        import py7zr  # noqa
+    with py7zr.SevenZipFile(archive) as z:
+        z.extractall(dest)
+    return True
+
+
+def _pick_tmp_bundle(folder, year):
+    """يختار حزمة خط TextMeshPro الأقرب لإصدار Unity، مع تفضيل الخطوط الشاملة (Arial Unicode / Noto)."""
+    best = None
+    for r, _, names in os.walk(folder):
+        for n in names:
+            low = n.lower()
+            if low.endswith((".txt", ".md", ".png", ".jpg", ".manifest")):
+                continue
+            years = [int(y) for y in re.findall(r"(20[12]\d)", low)] or ([2017] if "u5" in low else [])
+            by = max([y for y in years if y <= (year or 2019)] or [0])
+            pref = 3 if ("arialuni" in low or "arial_uni" in low) else 2 if "noto" in low and "cjk" not in low else 1 if "arial" in low else 0
+            score = (by, pref)
+            if by and (best is None or score > best[0]):
+                best = (score, os.path.join(r, n))
+    return best[1] if best else None
+
+
+def _mac_unharden(app, log=print):
+    """ألعاب الماك الموثّقة (Notarized) تمنع تحميل الإضافات (BepInEx عبر DYLD_INSERT_LIBRARIES).
+    نعيد توقيعها توقيعاً محلياً بلا «Hardened Runtime» — الطريقة المعتادة لتعديل ألعاب Unity على الماك.
+    (Steam «تحقق من الملفات» يعيدها كما كانت)."""
+    import subprocess
+    if sys.platform != "darwin" or not os.path.isdir(app):
+        return False
+    try:
+        out = subprocess.run(["codesign", "-dv", app], capture_output=True, text=True, timeout=30)
+        info = (out.stderr or "") + (out.stdout or "")
+    except Exception:  # noqa
+        return False
+    if "runtime" not in info.lower():
+        return False
+    log("اللعبة موثّقة بحماية تمنع الإضافات — أعيد توقيعها محلياً لتعمل إضافة الترجمة…")
+    try:
+        r = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            log("تعذر إعادة التوقيع: %s" % (r.stderr or "").strip()[:300])
+            return False
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", app], capture_output=True, timeout=60)
+        return True
+    except Exception as ex:  # noqa
+        log("تعذر إعادة التوقيع: %s" % ex)
+        return False
+
+
+TMP_PLUGIN_URL = "https://raw.githubusercontent.com/eN7eRaF/game-arabizer/main/unity-plugin/build/ArabizerTMPFont.dll"
+TMP_PLUGIN_NAME = "ArabizerTMPFont"
+TMP_RUNTIME = "runtime|" + TMP_PLUGIN_NAME  # خيار «جرّب خطاً آخر» الخاص بالإضافة
+
+
+def _tmp_runtime_ok(u):
+    """إضافة الخط وقت التشغيل تحتاج TextMeshPro 1.4+ (Unity 2018.3+) ولعبة Mono (BepInEx 5)."""
+    if not u.get("tmp") or u.get("il2cpp"):
+        return False
+    m = re.match(r"(\d+)\.(\d+)", u.get("version") or "")
+    if not m:
+        return (u.get("year") or 0) >= 2019
+    major, minor = int(m.group(1)), int(m.group(2))
+    return major >= 2019 or (major == 2018 and minor >= 3)
+
+
+def _tmp_plugin_paths(root):
+    d = os.path.join(root, "BepInEx", "plugins", TMP_PLUGIN_NAME)
+    return d, os.path.join(d, TMP_PLUGIN_NAME + ".dll"), os.path.join(root, "BepInEx", "config", "com.arabizer.tmpfont.cfg")
+
+
+def _tmp_plugin_enabled(root):
+    _, dll, cfg = _tmp_plugin_paths(root)
+    if not os.path.isfile(dll):
+        return False
+    try:
+        return not re.search(r"(?mi)^\s*Enabled\s*=\s*false\s*$", open(cfg, encoding="utf-8-sig").read())
+    except OSError:
+        return True
+
+
+def install_tmp_plugin(root, enabled=True, log=print):
+    """يركّب إضافة ArabizerTMPFont (تبني خط TextMeshPro عربياً داخل اللعبة من خط النظام وتضيفه احتياطياً
+    لكل خطوط اللعبة)، مع خط Noto Sans Arabic بجانبها احتياطاً إن لم يوجد خط عربي في النظام."""
+    import shutil
+    d, dll, cfg = _tmp_plugin_paths(root)
+    cache = os.path.join(CACHE_DIR, "downloads", TMP_PLUGIN_NAME + ".dll")
+    try:  # نحدّثها في كل تعريب (ملف صغير)، ونرجع للنسخة المحفوظة إن تعذّر الاتصال
+        data = _http_raw(TMP_PLUGIN_URL + "?t=%d" % int(time.time()), timeout=20)
+        if data[:2] != b"MZ" or len(data) < 4096:
+            raise RuntimeError("ملف غير صالح")
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(cache + ".tmp", cache)
+    except Exception as ex:  # noqa
+        if not os.path.isfile(cache):
+            log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
+            return False
+    os.makedirs(d, exist_ok=True)
+    shutil.copyfile(cache, dll)
+    try:
+        font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+        if not os.path.isfile(os.path.join(d, ARABIC_FONT_NAME)):
+            shutil.copyfile(font, os.path.join(d, ARABIC_FONT_NAME))
+    except Exception:  # noqa
+        pass  # الإضافة تبحث عن خطوط النظام أولاً
+    _set_ini(cfg, {"General": {"Enabled": "true" if enabled else "false"}})
+    try:  # بعض الألعاب تحذف كائن BepInEx عند تحميل المشاهد فتتوقف الإضافات بصمت
+        _set_ini(os.path.join(root, "BepInEx", "config", "BepInEx.cfg"),
+                 {"Chainloader": {"HideManagerGameObject": "true"}})
+    except Exception:  # noqa
+        pass
+    _record_installed(root, [os.path.relpath(d, root), os.path.relpath(cfg, root),
+                             os.path.join("BepInEx", "ArabizerTMPFont.status.txt")])
+    return True
+
+
+def _tmp_bundle_fonts(log=print, progress=None):
+    """حزم خطوط TextMeshPro الجاهزة (تُحمَّل عند الحاجة فقط)."""
+    ex = os.path.join(CACHE_DIR, "tmp_fonts")
+    if not os.path.isdir(ex) or not os.listdir(ex):
+        arc = _cached(TMP_FONTS_URL, "TMP_Font_AssetBundles.7z", log, progress)
+        log("فك حزم خطوط TextMeshPro ...")
+        _extract_7z(arc, ex, log)
+    return ex
+
+
+def _apply_tmp_choice(root, u, choice, log=print):
+    """يطبّق خيار خط TextMeshPro: TMP_RUNTIME (الإضافة) أو «Override|ملف» / «Fallback|ملف» (حزمة جاهزة)."""
+    import shutil
+    cfgp = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    sys_font = "Arial" if u.get("platform") == "win" else ("Arial Unicode MS" if u.get("platform") == "mac" else "Noto Sans Arabic")
+    if choice == TMP_RUNTIME:
+        if not install_tmp_plugin(root, True, log):
+            return False
+        # لا نحمّل حزم XUnity معها (قد تتعارض أو تظهر مربعات)؛ Unity 2023+ يقبل اسم خط النظام أيضاً
+        _set_ini(cfgp, {"Behaviour": {"OverrideFontTextMeshPro": "",
+                                      "FallbackFontTextMeshPro": sys_font if (u.get("year") or 0) >= 2023 else ""}})
+        return True
+    key, name = choice.split("|", 1)
+    src = os.path.join(_tmp_bundle_fonts(log), name)
+    if not os.path.isfile(src):
+        return False
+    dst = os.path.join(root, "ArabizerFonts", name)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if not os.path.isfile(dst):
+        shutil.copy2(src, dst)
+    _record_installed(root, ["ArabizerFonts"])
+    other = "FallbackFontTextMeshPro" if key == "OverrideFontTextMeshPro" else "OverrideFontTextMeshPro"
+    # على الماك/لينكس «مجلد اللعبة» عند الإضافة داخل التطبيق (‎.app/Contents/Resources‎) فنعطيها المسار الكامل
+    _set_ini(cfgp, {"Behaviour": {key: dst if u.get("platform") != "win" else "ArabizerFonts/" + name, other: ""}})
+    if os.path.isfile(_tmp_plugin_paths(root)[1]):
+        _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
+    return True
+
+
+def unity_tmp_font_options(root, log=print):
+    """قائمة خيارات خط TextMeshPro: [(القيمة، الوصف)] مرتبة (الأنسب أولاً) + الخيار المفعّل الآن."""
+    u = unity_info(root)
+    runtime = _tmp_runtime_ok(u)
+    fonts = []
+    try:
+        ex = _tmp_bundle_fonts(log)
+        fonts = sorted(n for n in os.listdir(ex) if "sdf" in n.lower())
+    except Exception as e:  # noqa
+        if not runtime:
+            raise RuntimeError("تعذّر تجهيز خطوط TextMeshPro: %s" % e)
+    cfgp = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    cur = ""
+    if runtime and _tmp_plugin_enabled(root):
+        cur = TMP_RUNTIME
+    else:
+        try:
+            for line in open(cfgp, encoding="utf-8", errors="replace"):
+                m = re.match(r"\s*(OverrideFontTextMeshPro|FallbackFontTextMeshPro)\s*=\s*(.+?)\s*$", line)
+                if m and m.group(2):
+                    cur = "%s|%s" % (m.group(1), os.path.basename(m.group(2)))
+        except OSError:
+            pass
+    combos = ["OverrideFontTextMeshPro|" + f for f in fonts] + ["FallbackFontTextMeshPro|" + f for f in fonts]
+    y = u.get("year") or 2019
+    def near(c):
+        ys = [int(v) for v in re.findall(r"(20[12]\d|6000)", c)] or [2017]
+        return (0 if c.startswith("Override") else 1, abs((2024 if ys[0] == 6000 else ys[0]) - y))
+    combos.sort(key=near)
+    if runtime:
+        combos.insert(0, TMP_RUNTIME)
+    if not combos:
+        raise RuntimeError("لا توجد خطوط TextMeshPro محفوظة — عرّب اللعبة مرة أولاً.")
+    return [(c, _tmp_choice_label(c)) for c in combos], cur
+
+
+def _tmp_choice_label(c):
+    if c == TMP_RUNTIME:
+        return "خط عربي يُبنى داخل اللعبة من خط النظام (مستحسن)"
+    name = c.split("|", 1)[1]
+    ys = re.findall(r"(?:u|-)(20[12]\d|6000)", name)
+    rng = re.search(r"u(\d{2,4})to(\d{2,4})", name)
+    if rng:
+        lo, hi = rng.groups()
+        ver = "Unity %s–%s" % (lo[0] + "." + lo[1:] if len(lo) == 2 else lo, hi)
+    elif ys:
+        ver = "Unity %s" % ys[-1]
+    else:
+        ver = name
+    return "%s — %s" % (ver, "خط أساسي (يستبدل خط اللعبة)" if c.startswith("Override") else "خط احتياطي (يكمّل خط اللعبة)")
+
+
+def unity_tmp_font_set(root, choice, log=print):
+    """يفعّل خيار خط TextMeshPro المحدد ويحفظه ليبقى بعد إعادة التعريب."""
+    u = unity_info(root)
+    if not _apply_tmp_choice(root, u, choice, log):
+        raise RuntimeError("تعذّر تطبيق خط TextMeshPro (تحقق من الاتصال بالإنترنت).")
+    try:
+        lib_set(root, tmp_font=choice)
+    except Exception:  # noqa
+        pass
+    d = _tmp_choice_label(choice)
+    log("خط TextMeshPro: " + d)
+    return d
+
+
+def unity_tmp_font_cycle(root, log=print):
+    """يجرّب خيار خط TextMeshPro التالي (للتوافق مع الاستدعاءات القديمة)."""
+    opts, cur = unity_tmp_font_options(root, log)
+    combos = [c for c, _ in opts]
+    nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
+    return unity_tmp_font_set(root, nxt, log)
+
+
+def install_unity_mod(root, log=print, progress=None, source_lang="en"):
+    """يثبّت BepInEx + XUnity.AutoTranslator ويضبطهما للعربية والخط العربي والترجمة المباشرة."""
+    u = unity_info(root)
+    if not u["platform"]:
+        raise RuntimeError("لم أتعرف على ملفات تشغيل لعبة Unity في هذا المجلد.")
+    log("Unity %s — %s %s — %s%s" % (u["version"] or "?", u["platform"], u["arch"],
+                                   "IL2CPP" if u["il2cpp"] else "Mono", " — TextMeshPro" if u["tmp"] else ""))
+    if xunity_installed(root) and u["platform"] == "mac":
+        _mac_unharden(os.path.join(root, u["exe"]), log)
+    if not xunity_installed(root):
+        if u["il2cpp"]:
+            if u["platform"] != "win":
+                raise RuntimeError("ألعاب Unity بنظام IL2CPP مدعومة تلقائياً لنسخ ويندوز فقط.")
+            bep = _cached(BEPINEX6_URL % u["arch"], "BepInEx6_il2cpp_%s.zip" % u["arch"], log, progress)
+            xu = _cached(XUNITY_IL2CPP_URL, "XUnity_IL2CPP.zip", log, progress)
+        else:
+            plat = {"win": "win_" + u["arch"], "linux": "linux_" + u["arch"], "mac": "macos_universal"}[u["platform"]]
+            bep = _cached(BEPINEX5_URL % plat, "BepInEx5_%s.zip" % plat, log, progress)
+            xu = _cached(XUNITY_URL, "XUnity_BepInEx5.zip", log, progress)
+        if not os.path.isdir(os.path.join(root, "BepInEx", "core")):
+            log("تثبيت BepInEx ...")
+            _extract_zip(bep, root, root)
+        log("تثبيت XUnity.AutoTranslator ...")
+        _extract_zip(xu, root, root)
+        if u["platform"] == "mac":
+            _mac_unharden(os.path.join(root, u["exe"]), log)
+        if u["platform"] in ("mac", "linux"):
+            sh = os.path.join(root, "run_bepinex.sh")
+            if os.path.exists(sh):
+                t = open(sh, encoding="utf-8").read()
+                t = re.sub(r'(?m)^executable_name=".*"', 'executable_name="%s"' % u["exe"], t)
+                open(sh, "w", encoding="utf-8").write(t)
+                os.chmod(sh, 0o755)
+    # ---- الخطوط ----
+    ugui_font = "Arial" if u["platform"] == "win" else ("Arial Unicode MS" if u["platform"] == "mac" else "Noto Sans Arabic")
+    choice = (lib_get(root) or {}).get("tmp_font")  # خيار اختاره المستخدم من «جرّب خطاً آخر»
+    runtime = u["tmp"] and _tmp_runtime_ok(u) and (not choice or choice == TMP_RUNTIME)
+    tmp_font = ""
+    tmp_bundle = False
+    if runtime:
+        # الحل الأساسي: إضافة تبني خط TMP عربياً داخل اللعبة بنسخة TMP نفسها (لا مربعات بسبب اختلاف النسخ)
+        if install_tmp_plugin(root, True, log):
+            log("خط TextMeshPro: يُبنى داخل اللعبة من خط النظام (إضافة ArabizerTMPFont)")
+            if u["year"] >= 2023:
+                tmp_font = ugui_font
+        else:
+            runtime = False
+    elif os.path.isfile(_tmp_plugin_paths(root)[1]):
+        _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
+    if u["tmp"] and not runtime:
+        if u["year"] >= 2023:
+            tmp_font = ugui_font  # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة
+        else:
+            try:
+                ex = _tmp_bundle_fonts(log, progress)
+                pick = _pick_tmp_bundle(ex, u["year"])
+                if pick:
+                    import shutil
+                    dst = os.path.join(root, "ArabizerFonts", os.path.basename(pick))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(pick, dst)
+                    _record_installed(root, ["ArabizerFonts"])
+                    tmp_font = "ArabizerFonts/" + os.path.basename(pick)
+                    if u["platform"] != "win":
+                        # على الماك/لينكس «مجلد اللعبة» عند الإضافة داخل التطبيق (‎.app/Contents/Resources‎)
+                        # فلا تجد المسار النسبي — نعطيها المسار الكامل
+                        tmp_font = dst
+                    tmp_bundle = True
+                    log("خط TextMeshPro: " + os.path.basename(pick))
+            except Exception as e:  # noqa
+                log("تعذر تجهيز خط TextMeshPro: %s" % e)
+            if not tmp_font:
+                tmp_font = ugui_font
+    cfg = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    _set_ini(cfg, {
+        "Service": {"Endpoint": "CustomTranslate", "FallbackEndpoint": ""},
+        "General": {"Language": "ar", "FromLanguage": source_lang if source_lang and source_lang != "auto" else "en"},
+        # الخادم محلي على نفس الجهاز: لا داعي لتأخير XUnity بين الطلبات ولا لحماية الإغراق (كانت تبطئ كل جملة)
+        "Custom": {"Url": "http://127.0.0.1:%d/translate" % LIVE_PORT, "EnableShortDelay": "True",
+                   "DisableSpamChecks": "True"},
+        # الخط العربي كخط أساسي لنصوص TextMeshPro: «الخط الاحتياطي» لا يعمل في بعض الألعاب (مثل Digimon Survive)
+        # فتظهر مربعات. ولا نضعه في الاثنين معاً: حزمة الخط لا تُحمَّل مرتين.
+        "Behaviour": {"OverrideFont": ugui_font,
+                      "OverrideFontTextMeshPro": tmp_font if tmp_bundle else "",
+                      "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
+                      "MaxCharactersPerTranslation": "1000"},
+    })
+    if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"]:
+        try:
+            if _apply_tmp_choice(root, u, choice, log):
+                log("خط TextMeshPro (اختيارك): " + choice.split("|", 1)[1])
+        except Exception as e:  # noqa
+            log("تعذر تطبيق خط TextMeshPro المختار: %s" % e)
+    _record_installed(root, [os.path.relpath(cfg, root)])
+    return u
+
+

@@ -1,0 +1,524 @@
+# @arabizer-part indent=0
+# ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
+WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
+               ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
+# على الماك: Wine العادي لا يعمل جيداً مع الألعاب (ولا نستخدمه)، فنخفيه — GameHub والتشغيل الأصلي يغنيان عنه
+WINE_HIDDEN = sys.platform == "darwin"
+if WINE_HIDDEN:
+    WIN_RUNNERS = [x for x in WIN_RUNNERS if x[0] != "wine"]
+NEED_RUNNER = "NEED_RUNNER"
+CX_BOTTLE = "GameArabizer"
+
+
+def _find_app(keys):
+    for base in ("/Applications", os.path.expanduser("~/Applications")):
+        try:
+            for n in sorted(os.listdir(base)):
+                if n.endswith(".app") and any(k.lower() in n.lower() for k in keys):
+                    return os.path.join(base, n)
+        except OSError:
+            pass
+    return None
+
+
+def detect_runners():
+    """يكتشف برامج تشغيل ألعاب ويندوز المثبتة على الجهاز."""
+    import shutil
+    r = {}
+    if os.name == "nt":
+        return r
+    if sys.platform == "darwin":
+        gh = _find_app(["GameHub"])
+        if gh:
+            r["gamehub"] = gh
+        for base in ("/Applications", os.path.expanduser("~/Applications")):
+            cx = os.path.join(base, "CrossOver.app", "Contents", "SharedSupport", "CrossOver", "bin", "wine")
+            if os.path.isfile(cx):
+                r["crossover"] = cx
+                break
+    else:
+        for cx in (os.path.expanduser("~/cxoffice/bin/wine"), "/opt/cxoffice/bin/wine"):
+            if os.path.isfile(cx):
+                r["crossover"] = cx
+                break
+    w, _app = (None, None) if WINE_HIDDEN else find_wine()
+    if w:
+        r["wine"] = w
+    return r
+
+
+def pick_runner(pref="", custom_app=None):
+    """يعيد التطبيق الذي اختاره المستخدم فقط — لا اختيار تلقائي."""
+    if pref == "custom":
+        return ("custom", custom_app) if custom_app and os.path.exists(custom_app) else (None, None)
+    found = detect_runners()
+    if pref in found:
+        return pref, found[pref]
+    return None, None
+
+
+def _crossover_bottle(cx_wine):
+    """يجهّز قنينة CrossOver خاصة بالبرنامج (مرة واحدة)."""
+    import subprocess
+    dirs = [os.path.expanduser("~/Library/Application Support/CrossOver/Bottles"), os.path.expanduser("~/.cxoffice")]
+    if any(os.path.isdir(os.path.join(d, CX_BOTTLE)) for d in dirs):
+        return CX_BOTTLE
+    cxb = os.path.join(os.path.dirname(cx_wine), "cxbottle")
+    if os.path.isfile(cxb):
+        for tmpl in ("win10_64", "win10", "win7_64"):
+            try:
+                r = subprocess.run([cxb, "--create", "--bottle", CX_BOTTLE, "--template", tmpl],
+                                   capture_output=True, timeout=300)
+                if r.returncode == 0:
+                    return CX_BOTTLE
+            except Exception:  # noqa
+                break
+    return None  # نستخدم القنينة الافتراضية
+
+
+# ---------------- Wine: اكتشاف وتثبيت وإصلاح (ماك ولينكس) ----------------
+WINE_TAG = "11.18"
+WINE_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-staging-%s-osx64.tar.xz" % (WINE_TAG, WINE_TAG)
+GST_PKG_URL = "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.5/gstreamer-1.0-1.28.5-universal.pkg"
+
+
+def wine_prefix():
+    return os.path.join(CACHE_DIR, "wineprefix")
+
+
+def find_wine():
+    """يعيد (مسار wine، مسار تطبيق .app أو None)."""
+    import shutil
+    if sys.platform == "darwin":
+        for base in ("/Applications", os.path.expanduser("~/Applications")):
+            try:
+                apps = sorted(n for n in os.listdir(base) if n.lower().startswith("wine") and n.endswith(".app"))
+            except OSError:
+                apps = []
+            # نفضّل Staging ثم Stable ثم Devel
+            apps.sort(key=lambda n: (0 if "staging" in n.lower() else 1 if "stable" in n.lower() else 2))
+            for n in apps:
+                for b in ("wine", "wine64"):
+                    w = os.path.join(base, n, "Contents", "Resources", "wine", "bin", b)
+                    if os.path.isfile(w):
+                        return w, os.path.join(base, n)
+    for w in (shutil.which("wine"), shutil.which("wine64"), "/opt/homebrew/bin/wine", "/usr/local/bin/wine"):
+        if w and os.path.isfile(w):
+            return w, None
+    return None, None
+
+
+def _run(cmd, timeout=60, env=None):
+    import subprocess
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env, creationflags=_NOWIN)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return -9, "timeout"
+    except OSError as e:
+        return -1, "%s" % e
+
+
+def _admin_sh(cmd):
+    """ينفّذ أمراً بصلاحيات المدير على ماك (يظهر طلب كلمة المرور من النظام)."""
+    esc = cmd.replace("\\", "\\\\").replace('"', '\\"')
+    return _run(["/usr/bin/osascript", "-e", 'do shell script "%s" with administrator privileges' % esc], timeout=1800)
+
+
+def _wine_env():
+    env = os.environ.copy()
+    env["WINEPREFIX"] = wine_prefix()
+    env.setdefault("WINEDEBUG", "-all")
+    return env
+
+
+def wine_doctor(step=print, log=print, install_wine=True, install_gst=False, progress=None):
+    """يفحص Wine ويصلحه خطوة بخطوة. يعيد قائمة (الخطوة، ناجح؟، التفاصيل)."""
+    import platform
+    rep = []
+    mac = sys.platform == "darwin"
+
+    def add(name, ok, detail=""):
+        rep.append((name, ok, detail))
+        step("%s %s%s" % ("✔" if ok else "✘", name, (" — " + detail) if detail else ""))
+        log("[%s] %s: %s" % ("OK" if ok else "FAIL", name, detail))
+    # 1) Rosetta 2
+    if mac and platform.machine() == "arm64":
+        ok = _run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], 20)[0] == 0
+        if not ok:
+            step("⏳ تثبيت Rosetta 2 (سيطلب النظام كلمة المرور)...")
+            _admin_sh("/usr/sbin/softwareupdate --install-rosetta --agree-to-license")
+            ok = _run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], 20)[0] == 0
+        add("Rosetta 2", ok, "مثبت" if ok else "تعذر التثبيت — ثبّته من: softwareupdate --install-rosetta")
+        if not ok:
+            return rep
+    # 2) Wine موجود؟
+    wine, app = find_wine()
+    if not wine and mac and install_wine:
+        step("⏳ تحميل Wine Staging %s (حوالي 200 ميغابايت)..." % WINE_TAG)
+        import tarfile
+        arc = download(WINE_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_URL)), progress)
+        dest = os.path.expanduser("~/Applications")
+        os.makedirs(dest, exist_ok=True)
+        step("⏳ فك الضغط إلى %s ..." % dest)
+        with tarfile.open(arc) as t:
+            t.extractall(dest)
+        try:
+            os.remove(arc)
+        except OSError:
+            pass
+        wine, app = find_wine()
+    if not wine:
+        add("Wine", False, "غير مثبت" + ("" if mac else " — ثبّته من مدير الحزم في توزيعتك (مثلاً: sudo apt install wine)"))
+        return rep
+    add("Wine", True, (os.path.basename(app) if app else wine))
+    # 3) حجر macOS (quarantine)
+    if mac and app:
+        q = _run(["/usr/bin/xattr", "-p", "com.apple.quarantine", app], 10)[0] == 0
+        if q:
+            step("⏳ إزالة حظر macOS عن Wine...")
+            rc, _ = _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", app], 120)
+            if rc != 0 or _run(["/usr/bin/xattr", "-p", "com.apple.quarantine", app], 10)[0] == 0:
+                _admin_sh("/usr/bin/xattr -dr com.apple.quarantine '%s'" % app.replace("'", "'\\''"))
+            q = _run(["/usr/bin/xattr", "-p", "com.apple.quarantine", app], 10)[0] == 0
+        add("حظر macOS (Gatekeeper)", not q, "أزيل" if not q else "تعذرت الإزالة")
+    # 4) هل يعمل Wine؟
+    rc, out = _run([wine, "--version"], 60)
+    ok = rc == 0 and "wine" in out.lower()
+    hint = ""
+    if not ok:
+        low = out.lower()
+        hint = ("يحتاج Rosetta 2" if "bad cpu" in low or "errno 86" in low else
+                "محظور من macOS — افتح إعدادات النظام ← الخصوصية والأمان ← «فتح على أي حال»" if "killed" in low or rc == -9 else out.strip()[-200:])
+    add("تشغيل Wine", ok, out.strip().splitlines()[0] if ok and out.strip() else hint)
+    if not ok:
+        return rep
+    # 5) GStreamer (ماك)
+    if mac:
+        has = os.path.isdir("/Library/Frameworks/GStreamer.framework")
+        if not has and install_gst:
+            step("⏳ تحميل GStreamer (للفيديو والصوت في الألعاب)...")
+            pkg = download(GST_PKG_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(GST_PKG_URL)), progress)
+            step("⏳ تثبيت GStreamer (سيطلب النظام كلمة المرور)...")
+            _admin_sh("/usr/sbin/installer -pkg '%s' -target /" % pkg)
+            has = os.path.isdir("/Library/Frameworks/GStreamer.framework")
+        add("GStreamer", has, "مثبت" if has else "غير مثبت (بعض الألعاب لن تعرض الفيديو أو تتعطل)")
+    # 6) تجهيز بيئة الألعاب
+    step("⏳ تجهيز بيئة Wine للألعاب (أول مرة قد تأخذ دقيقة أو دقيقتين)...")
+    env = _wine_env()
+    os.makedirs(os.path.dirname(wine_prefix()), exist_ok=True)
+    rc, out = _run([wine, "wineboot", "--init"], 600, env)
+    ready = os.path.exists(os.path.join(wine_prefix(), "system.reg"))
+    add("بيئة الألعاب", ready, wine_prefix() if ready else out.strip()[-200:])
+    if not ready:
+        return rep
+    # 7) اختبار فعلي
+    rc, out = _run([wine, "cmd", "/c", "echo", "ARABIZER_OK"], 180, env)
+    add("اختبار تشغيل برنامج ويندوز", "ARABIZER_OK" in out, "" if "ARABIZER_OK" in out else out.strip()[-200:])
+    return rep
+
+
+def wine_needs_gst():
+    return sys.platform == "darwin" and not os.path.isdir("/Library/Frameworks/GStreamer.framework")
+
+
+def run_windows_exe(exe, kind, tool, root=None):
+    """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية)."""
+    import subprocess
+    env = os.environ.copy()
+    overrides = []
+    if root and os.path.exists(os.path.join(root, "winhttp.dll")):
+        overrides.append("winhttp=n,b")  # ليعمل BepInEx / XUnity (تعريب Unity)
+    if root and ue4ss_present(root):
+        overrides.append("dwmapi=n,b")  # ليعمل UE4SS (ترجمة Unreal أثناء اللعب)
+    if overrides:
+        env["WINEDLLOVERRIDES"] = ";".join(overrides + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
+    cwd = os.path.dirname(exe)
+    if kind in ("gamehub", "custom"):
+        cmd = ["open", "-a", tool]
+        if env.get("WINEDLLOVERRIDES"):
+            cmd += ["--env", "WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"]]
+        subprocess.Popen(cmd + [exe])
+        return None
+    if kind in ("wine", "crossover"):
+        logp = os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        lf = open(logp, "w", encoding="utf-8", errors="replace")
+        lf.write("$ %s %s\n" % (tool, exe))
+        lf.flush()
+        if kind == "wine":
+            env.setdefault("WINEPREFIX", wine_prefix())
+            wine_kill_stale(tool)
+            env.setdefault("WINEDEBUG", "err+all,fixme-all")
+            p = subprocess.Popen([tool, exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        else:
+            b = _crossover_bottle(tool)
+            p = subprocess.Popen([tool] + (["--bottle", b] if b else []) + ["--cx-app", exe], cwd=cwd, env=env,
+                                 stdout=lf, stderr=subprocess.STDOUT)
+        p.arabizer_log = logp
+        return p
+    raise RuntimeError("أداة غير معروفة")
+
+
+# ---------------- تشغيل ألعاب RPG Maker MV/MZ أصلياً عبر NW.js (بدون Wine) ----------------
+NWJS_VER = "0.120.0"
+NWJS_FALLBACK = "0.119.2"
+
+
+def _nw_arch():
+    import platform
+    m = platform.machine().lower()
+    if sys.platform == "darwin":
+        try:  # حتى لو كان Python يعمل تحت Rosetta نختار نسخة المعالج الحقيقي
+            import subprocess
+            if subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True,
+                              timeout=5).stdout.strip() == b"1":
+                return "osx-arm64"
+        except Exception:  # noqa
+            pass
+        return "osx-arm64" if m in ("arm64", "aarch64") else "osx-x64"
+    return "linux-arm64" if m in ("arm64", "aarch64") else "linux-x64"
+
+
+def nwjs_url(ver=NWJS_VER):
+    a = _nw_arch()
+    ext = "zip" if a.startswith("osx") else "tar.gz"
+    return "https://dl.nwjs.io/v%s/nwjs-v%s-%s.%s" % (ver, ver, a, ext)
+
+
+def _nwjs_home():
+    return os.path.join(CACHE_DIR, "nwjs")
+
+
+def find_nwjs():
+    """مسار ملف تشغيل NW.js المحمّل، أو None."""
+    base = _nwjs_home()
+    if not os.path.isdir(base):
+        return None
+    for d in sorted(os.listdir(base), reverse=True):
+        for sub, _dirs, files in os.walk(os.path.join(base, d)):
+            if sys.platform == "darwin":
+                if sub.endswith(os.path.join("nwjs.app", "Contents", "MacOS")) and "nwjs" in files:
+                    return os.path.join(sub, "nwjs")
+            elif "nw" in files and os.access(os.path.join(sub, "nw"), os.X_OK):
+                return os.path.join(sub, "nw")
+            if sub.count(os.sep) - base.count(os.sep) > 5:
+                break
+    return None
+
+
+def install_nwjs(progress=None, step=print):
+    """يحمّل NW.js الرسمي (مرة واحدة، حوالي 100 ميغابايت)."""
+    import subprocess
+    import tarfile
+    err = None
+    vers = []
+    try:  # أحدث نسخة مستقرة رسمية، ثم النسخ المجرَّبة
+        req = urllib.request.Request("https://nwjs.io/versions.json", headers={"User-Agent": "GameArabizer/" + VERSION})
+        st = str(json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8")).get("stable", "")).lstrip("v")
+        if re.match(r"^\d+\.\d+\.\d+$", st):
+            vers.append(st)
+    except Exception:  # noqa
+        pass
+    vers += [v for v in (NWJS_VER, NWJS_FALLBACK) if v not in vers]
+    for ver in vers:
+        url = nwjs_url(ver)
+        try:
+            step("⏳ تحميل مشغّل ألعاب RPG Maker (NW.js %s)..." % ver)
+            arc = download(url, os.path.join(CACHE_DIR, "downloads", os.path.basename(url)), progress)
+            dest = os.path.join(_nwjs_home(), "%s-%s" % (ver, _nw_arch()))
+            tmp = dest + ".tmp"
+            if os.path.isdir(tmp):
+                import shutil
+                shutil.rmtree(tmp, ignore_errors=True)
+            os.makedirs(tmp, exist_ok=True)
+            step("⏳ فك الضغط...")
+            if arc.endswith(".zip"):
+                # ditto يحفظ الروابط الرمزية داخل nwjs.app (zipfile في Python يكسرها)
+                r = subprocess.run(["/usr/bin/ditto", "-x", "-k", arc, tmp], capture_output=True, timeout=600)
+                if r.returncode != 0:
+                    raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
+                subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", tmp], capture_output=True, timeout=120)
+            else:
+                with tarfile.open(arc) as t:
+                    try:
+                        t.extractall(tmp, filter="tar")
+                    except TypeError:
+                        t.extractall(tmp)
+            if os.path.isdir(dest):
+                import shutil
+                shutil.rmtree(dest, ignore_errors=True)
+            os.replace(tmp, dest)
+            b = find_nwjs()
+            if b:
+                try:
+                    os.chmod(b, os.stat(b).st_mode | 0o111)
+                except OSError:
+                    pass
+                return b
+            err = "لم أجد ملف التشغيل بعد فك الضغط"
+        except Exception as e:  # noqa
+            err = str(e)
+    raise RuntimeError("تعذر تحميل NW.js: %s" % err)
+
+
+def rpgm_app_dir(root):
+    """يعيد مجلد لعبة RPG Maker MV/MZ القابل للتشغيل بـ NW.js (فيه package.json)، أو None."""
+    if not root or not os.path.isdir(root):
+        return None
+    # نسخ ماك من ألعاب RPG Maker: ملفات اللعبة داخل Game.app/Contents/Resources/app.nw
+    cands = [root, os.path.join(root, "Contents", "Resources", "app.nw")]
+    try:
+        cands += [os.path.join(root, n, "Contents", "Resources", "app.nw") for n in sorted(os.listdir(root)) if n.endswith(".app")]
+    except OSError:
+        pass
+    for c in cands:
+        if c != root and _rpgm_dir_ok(c):
+            return c
+    return root if _rpgm_dir_ok(root) else None
+
+
+def _rpgm_dir_ok(root):
+    if not os.path.isfile(os.path.join(root, "package.json")):
+        return False
+    for web in ("www", ""):
+        w = os.path.join(root, web) if web else root
+        if os.path.isfile(os.path.join(w, "index.html")) and (
+                os.path.isdir(os.path.join(w, "tyrano")) or os.path.isfile(os.path.join(w, "js", "rpg_core.js")) or os.path.isfile(os.path.join(w, "js", "rmmz_core.js"))
+                or os.path.isfile(os.path.join(w, "js", "rpg_managers.js")) or os.path.isfile(os.path.join(w, "js", "rmmz_managers.js"))):
+            return True
+    return False
+
+
+def _nwjs_fix_manifest(root):
+    """NW.js الحديث يرفض package.json بدون اسم (كثير من ألعاب MZ تتركه فارغاً). نصلحه مع نسخة احتياطية."""
+    pj = os.path.join(root, "package.json")
+    try:
+        raw = open(pj, "rb").read()
+        data = json.loads(raw.decode("utf-8-sig"))
+    except Exception:  # noqa
+        return
+    if not isinstance(data, dict):
+        return
+    changed = False
+    if not str(data.get("name") or "").strip():
+        data["name"] = "arabizer-" + re.sub(r"[^a-z0-9]+", "-", os.path.basename(root.rstrip("/")).lower()).strip("-")[:40] or "game"
+        changed = True
+    if not data.get("main"):
+        data["main"] = "www/index.html" if os.path.isfile(os.path.join(root, "www", "index.html")) else "index.html"
+        changed = True
+    # إعدادات قديمة في بعض الألعاب لا يدعمها المحرك الحديث وتسبب شاشة سوداء
+    ca = data.get("chromium-args")
+    if isinstance(ca, str) and ca.strip():
+        kept = [f for f in ca.split() if f.split("=")[0] not in NWJS_BAD_FLAGS]
+        if len(kept) != len(ca.split()):
+            data["chromium-args"] = " ".join(kept)
+            changed = True
+    if changed:
+        bak = pj + ".arabizer_orig"
+        try:
+            if not os.path.exists(bak):
+                open(bak, "wb").write(raw)
+            tmp = pj + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, pj)
+        except OSError:
+            pass
+
+
+RPGM_COMPAT_JS = r"""// أضافه معرّب الألعاب: توافق التشغيل المباشر بدون Wine.
+// إضافات Steam (Greenworks) تحتاج ملفات خاصة بمحرك اللعبة القديم؛ عند تعذر تحميلها
+// نعطي اللعبة بديلاً صامتاً فتكمل كأن Steam غير مشغّل، بدل أن تتوقف بخطأ.
+(function () {
+    if (typeof window === "undefined" || typeof window.require !== "function" || window.__arabizerCompat) return;
+    window.__arabizerCompat = true;
+    var realRequire = window.require;
+    var stub = new Proxy(function () {}, {
+        get: function (t, k) {
+            if (k === "then" || typeof k === "symbol") return undefined;
+            if (/^(init|initAPI|isSteamRunning|isCloudEnabled|isCloudEnabledForUser|activateAchievement)$/.test(k)) {
+                return function () { return false; };
+            }
+            if (k === "getSteamId") return function () { return { screenName: "", accountId: 0, staticAccountId: "0" }; };
+            return stub;
+        },
+        set: function () { return true; },
+        apply: function () { return undefined; }
+    });
+    var wrapped = function (name) {
+        try {
+            return realRequire.apply(this, arguments);
+        } catch (e) {
+            if (/greenworks|steamworks|steam_api/i.test(String(name))) {
+                console.log("[Arabizer] Steam API unavailable, using a silent stand-in: " + name);
+                return stub;
+            }
+            throw e;
+        }
+    };
+    for (var k in realRequire) { try { wrapped[k] = realRequire[k]; } catch (e2) {} }
+    window.require = wrapped;
+})();
+"""
+
+
+def install_rpgm_compat(js_dir):
+    """يضيف إضافة التوافق أول قائمة إضافات RPG Maker (MV وMZ) مع نسخة من الأصل بجانبها."""
+    pj = os.path.join(js_dir, "plugins.js")
+    if not os.path.isfile(pj):
+        return False
+    try:
+        plug = os.path.join(js_dir, "plugins", "Arabizer_Compat.js")
+        os.makedirs(os.path.dirname(plug), exist_ok=True)
+        if not os.path.isfile(plug) or open(plug, encoding="utf-8").read() != RPGM_COMPAT_JS:
+            with open(plug, "w", encoding="utf-8") as f:
+                f.write(RPGM_COMPAT_JS)
+        t = open(pj, encoding="utf-8", errors="replace").read()
+        if "Arabizer_Compat" in t:
+            return True
+        m = re.search(r"\$plugins\s*=\s*\[", t)
+        if not m:
+            return False
+        bak = pj + ".arabizer_orig"
+        if not os.path.exists(bak):
+            with open(bak, "w", encoding="utf-8") as f:
+                f.write(t)
+        t = t[:m.end()] + '\n{"name":"Arabizer_Compat","status":true,"description":"Arabizer","parameters":{}},' + t[m.end():]
+        with open(pj, "w", encoding="utf-8") as f:
+            f.write(t)
+        return True
+    except OSError:
+        return False
+
+
+NWJS_BAD_FLAGS = ("--single-process", "--in-process-gpu", "--disable-gpu-compositing", "--use-gl")
+
+
+def run_nwjs(root, nw):
+    import subprocess
+    import hashlib
+    _nwjs_fix_manifest(root)
+    for jd in (os.path.join(root, "www", "js"), os.path.join(root, "js")):
+        if install_rpgm_compat(jd):
+            break
+    prof = os.path.join(CACHE_DIR, "nwjs_profiles", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12])
+    os.makedirs(prof, exist_ok=True)
+    nm = os.path.basename(root.rstrip("/"))
+    if nm == "app.nw":  # داخل تطبيق ماك: نسمّي السجل باسم اللعبة
+        nm = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(root.rstrip("/")))))) or nm
+    logp = os.path.join(CACHE_DIR, "logs", "nwjs_%s.log" % re.sub(r"\W+", "_", nm)[:60])
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+    qnav_harvest_livetr(logp)
+    lf = open(logp, "w", encoding="utf-8", errors="replace")
+    lf.write("# qsp %s\n" % os.path.abspath(qsp_path))
+    cmd = [nw, "--user-data-dir=" + prof, "--autoplay-policy=no-user-gesture-required",
+           "--enable-logging=stderr", root]  # أخطاء JavaScript في اللعبة تظهر في السجل والتقرير
+    lf.write("$ %s\n" % " ".join(cmd))
+    lf.flush()
+    p = subprocess.Popen(cmd, cwd=root, stdout=lf, stderr=subprocess.STDOUT)
+    p.arabizer_log = logp
+    p.arabizer_native = True
+    return p
+
+

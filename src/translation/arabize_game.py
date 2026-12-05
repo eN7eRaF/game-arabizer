@@ -1,0 +1,387 @@
+# @arabizer-part indent=0
+# ---------------- التعريب بضغطة واحدة ----------------
+def arabize_game(folder, cfg, cb):
+    """ينفّذ التعريب الكامل ويعيد dict: ok, title, message, info, proj."""
+    wrap, strip = cfg_wrap(cfg), bool(cfg.get("strip"))
+    cb.stage(0)
+    cb.status("جاري فحص اللعبة...")
+    info = detect_game(folder)
+    cb.log("المحرك المكتشف: %s" % info["label"])
+
+    def done_result(proj, title, message):
+        total = len(proj.sources()) if proj else 0
+        done = sum(1 for s in proj.sources() if proj.memory.get(s)) if proj else 0
+        lib_update(info, total, done)
+        try:
+            chk = verify_game(info["root"], proj)
+            if chk:
+                message = message + "\n\n🩺 فحص السلامة:\n" + verify_summary(chk)
+        except Exception as e:  # noqa
+            cb.log("تعذر فحص السلامة: %s" % e)
+        cb.stage(4)
+        cb.progress(1, 1)
+        return {"ok": True, "title": title, "message": message, "info": info, "proj": proj,
+                "total": total, "done": done}
+
+    # ---------- Unity ----------
+    if info["engine"] == "unity":
+        cb.stage(1)
+        src_lang = cfg.get("source_lang", "en")
+        # الترجمة أثناء اللعب (BepInEx + XUnity) إن كانت اللعبة تدعمها
+        cb.status("جاري تثبيت إضافة الترجمة أثناء اللعب...")
+        live_err = None
+        try:
+            u = install_unity_mod(info["root"], cb.log, cb.progress, src_lang)
+        except RuntimeError as e:
+            live_err = str(e)
+            u = unity_info(info["root"])
+            cb.log("الترجمة أثناء اللعب غير متاحة لهذه اللعبة (%s) — نعرّب داخل ملفاتها." % e)
+        # التعريب داخل ملفات اللعبة نفسها: تلقائياً حين لا تعمل BepInEx (مثل IL2CPP على الماك)، أو إن فعّله
+        # المستخدم لهذه اللعبة. مع BepInEx شغالة يكفي XUnity: تعديل الملفات أخطر (جمّد FINAL FANTASY VI PR).
+        offline = []
+        if live_err or (lib_get(info["root"]) or {}).get("unity_infile"):
+            cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
+            try:
+                offline = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress)
+            except Exception as e:  # noqa
+                cb.log("تعذرت قراءة ملفات Unity مباشرة: %s" % e)
+            if live_err and not offline and not unity_assets_index(info["root"]):
+                raise RuntimeError(live_err)
+        elif unity_assets_index(info["root"]):
+            unity_assets_revert(info["root"], cb.log)
+        keys, mem = unity_load(info)
+        proj = Project()
+        proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
+                       "entries": [(str(i), k) for i, k in enumerate(keys)]}]
+        proj.memory = mem
+        if proj.missing():
+            cb.stage(2)
+            translate_project(proj, cfg, cb, draft_root=info["root"])
+        cb.stage(3)
+        cb.status("جاري كتابة التعريب والخط العربي داخل ملفات اللعبة...")
+        unity_save(info, proj.memory, wrap, cb.log)
+        return done_result(proj, "✔ تم تعريب اللعبة!" if live_err else "✔ تم تجهيز اللعبة للتعريب!",
+                           _unity_tips(u, offline=bool(offline), live=live_err is None))
+
+    # ---------- Ren'Py ----------
+    if info["engine"] == "renpy":
+        cb.stage(1)
+        old = find_backups(info["root"])
+        mem = renpy_load_memory(info, old)
+        if old:
+            cb.status("إصلاح تعريب سابق: استرجاع ملفات اللعبة الأصلية...")
+            cb.log("استُرجع %d ملف أصلي من تعريب سابق" % restore_original(info["root"]))
+        cb.status("جاري استخراج نصوص اللعبة (بدون تعديل أي ملف)...")
+        texts = renpy_extract(info["game_dir"], cb.log)
+        cb.log("Ren'Py — %d نص للحوار والواجهة" % len(texts))
+        proj = Project()
+        proj.files = [{"path": info["game_dir"], "root": info["root"], "handler": None,
+                       "entries": [(str(i), t) for i, t in enumerate(texts)]}]
+        proj.memory = mem
+        cb.stage(2)
+        ensure_names(info, proj, cfg, cb)
+        translate_project(proj, cfg, cb, draft_root=info["root"])
+        cb.stage(3)
+        renpy_install(info, proj.memory, cb.log)
+        if not texts:
+            return done_result(proj, "✔ تم تجهيز اللعبة!",
+                               "نصوص هذه اللعبة مضغوطة، لذلك ستُترجم أثناء اللعب:\n"
+                               "شغّل اللعبة واترك هذا البرنامج مفتوحاً، وكل جملة تظهر ستتحول للعربية وتُحفظ.")
+        done = sum(1 for t in texts if proj.memory.get(t))
+        return done_result(proj, "✔ تم تعريب اللعبة!",
+                           "النصوص المترجمة: %d من %d\n\n"
+                           "لم يُعدَّل أي ملف من ملفات اللعبة؛ أُضيف ملفان صغيران فقط داخل مجلد game.\n"
+                           "اترك هذا البرنامج مفتوحاً أثناء اللعب لتُترجم أي نصوص إضافية تلقائياً." % (done, len(texts)))
+
+    # ---------- Godot / Unreal بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
+    if not info["files"] and info["engine"] in LIVE_ENGINES:
+        cb.stage(1)
+        cb.status("جاري إضافة الترجمة أثناء اللعب إلى اللعبة...")
+        if install_engine_live(info, cb.log):
+            return done_result(None, "✔ تم تجهيز اللعبة للتعريب أثناء اللعب!", live_tips(info))
+
+    # ---------- بقية المحركات (تعديل مع نسخة احتياطية) ----------
+    if not info["files"]:
+        return {"ok": False, "title": "لم يُعثر على نصوص قابلة للتعريب", "info": info, "proj": None,
+                "message": info["note"] or "لم أجد ملفات نصوص في هذا المجلد. تأكد أنك اخترت مجلد اللعبة الرئيسي."}
+    cb.stage(1)
+    cb.status("تم اكتشاف %s — جاري استخراج النصوص..." % info["label"])
+    proj = prepare_in_place(info, cb.log)
+    if not proj.files:
+        return {"ok": False, "title": "لا توجد نصوص", "info": info, "proj": None,
+                "message": "الملفات موجودة لكن لا تحتوي نصوصاً قابلة للترجمة."}
+    cb.stage(2)
+    ensure_names(info, proj, cfg, cb)
+    translate_project(proj, cfg, cb, draft_root=info["root"])
+    cb.stage(3)
+    cb.status("جاري تطبيق التعريب على اللعبة...")
+    mode = game_mode(info)
+    wrap = game_wrap(info, cfg)
+    n = finish_in_place(info, proj, mode, wrap, strip, cb.log)
+    total = len(proj.sources())
+    done = sum(1 for s in proj.sources() if proj.memory.get(s))
+    msg = ("المحرك: %s\nالملفات المعدّلة: %d\nالنصوص المترجمة: %d من %d\n\n"
+           "شغّل اللعبة الآن. الأصل محفوظ، وللتراجع اضغط «استرجاع الأصل»." % (info["label"], n, done, total))
+    if done < total:
+        msg += "\n\nبعض النصوص لم تُترجم. اضغط «متابعة» على اللعبة في المكتبة لإكمالها."
+    if info["engine"] in LIVE_ENGINES:
+        msg += "\n\n" + live_tips(info)
+    return done_result(proj, "✔ تم تعريب اللعبة!", msg)
+
+
+def load_project(folder, cb=None):
+    """يحمّل نصوص وترجمات لعبة سبق تعريبها لعرضها في المحرر (بدون ترجمة)."""
+    cb = cb or Callbacks()
+    info = detect_game(folder)
+    proj = Project()
+    if info["engine"] == "unity":
+        keys, mem = unity_load(info)
+        proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
+                       "entries": [(str(i), k) for i, k in enumerate(keys)]}]
+        proj.memory = mem
+    elif info["engine"] == "renpy":
+        texts = renpy_extract(info["game_dir"])
+        proj.files = [{"path": info["game_dir"], "root": info["root"], "handler": None,
+                       "entries": [(str(i), t) for i, t in enumerate(texts)]}]
+        proj.memory = renpy_load_memory(info)
+    elif info["files"]:
+        proj = prepare_in_place(info, cb.log)
+    return info, proj
+
+
+AUTO_WRAP = {"rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
+
+
+def cfg_wrap(cfg):
+    """طول السطر العام: أقل من 12 حرفاً يعني قيمة تغيّرت بالخطأ، فنعاملها كـ «تلقائي»."""
+    try:
+        w = int(cfg.get("wrap") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return w if w >= 12 else 0
+
+
+def game_wrap(info, cfg):
+    """طول السطر لتقسيم النص العربي: اختيار اللعبة (‎-1‎ = بلا تقسيم) ← الإعداد العام ← تلقائي حسب المحرك."""
+    e = lib_get(info.get("root", "")) or {}
+    try:
+        w = int(e.get("wrap") or 0)
+    except (TypeError, ValueError):
+        w = 0
+    # أقل من 12 حرفاً ليس طول سطر حقيقياً (غالباً تغيّر بالخطأ بتمرير العجلة فوق الخانة): يقطع كل كلمة في سطر
+    if w >= 12:
+        return w
+    if w < 0:
+        return 0
+    if int(cfg.get("wrap") or 0) >= 12:
+        return int(cfg["wrap"])
+    return AUTO_WRAP.get(info.get("engine"), 0) if cfg.get("auto_wrap", True) else 0
+
+
+def game_mode(info):
+    """طريقة معالجة العربي لهذه اللعبة: اختيار المستخدم إن وُجد، وإلا الافتراضي للمحرك."""
+    e = lib_get(info.get("root", "")) or {}
+    m = e.get("ar_mode")
+    return m if m in MODES else (ENGINE_PRESETS[info["engine"]][1] or "reshape_reverse")
+
+
+def save_project(info, proj, cfg, cb=None):
+    """يحفظ تعديلات المحرر على اللعبة حسب نوع المحرك."""
+    cb = cb or Callbacks()
+    wrap, strip = game_wrap(info, cfg), bool(cfg.get("strip"))
+    if info["engine"] == "renpy":
+        renpy_install(info, proj.memory, cb.log)
+    elif info["engine"] == "unity":
+        unity_save(info, proj.memory, wrap, cb.log)
+    elif proj.in_place():
+        finish_in_place(info, proj, game_mode(info), game_wrap(info, cfg), strip, cb.log)
+    else:
+        raise RuntimeError("لا توجد لعبة محددة للحفظ عليها")
+    total = len(proj.sources())
+    lib_update(info, total, sum(1 for s in proj.sources() if proj.memory.get(s)))
+
+
+# ---------------- فحص سلامة التعريب ----------------
+def _codes(s):
+    return sorted(m.group(0).lower() for m in TOKEN_RE.finditer(s or ""))
+
+
+def verify_game(root, proj=None):
+    """يفحص التعريب دون تشغيل اللعبة. يعيد قائمة (الحالة ok|warn|bad، الرسالة)."""
+    out = []
+    add = lambda st, msg: out.append((st, msg))  # noqa
+    try:
+        info = detect_game(root)
+    except Exception as e:  # noqa
+        return [("bad", "تعذر فحص مجلد اللعبة: %s" % e)]
+    eng = info.get("engine")
+    if proj is not None:
+        srcs = proj.sources()
+        miss = [x for x in srcs if not proj.memory.get(x)]
+        if srcs:
+            add("ok" if not miss else "warn",
+                "كل النصوص مترجمة (%d)" % len(srcs) if not miss else
+                "%d نص من %d لم يُترجم بعد (اضغط «متابعة التعريب»)" % (len(miss), len(srcs)))
+        lost = [x for x in srcs if proj.memory.get(x) and _codes(x) != _codes(proj.memory[x])]
+        if lost:
+            add("warn", "%d ترجمة تختلف رموزها عن الأصل (ألوان أو متغيرات)، مثل: «%s»" % (len(lost), lost[0][:60]))
+        elif srcs:
+            add("ok", "رموز الألوان والمتغيرات سليمة في كل الترجمات")
+    if eng == "rpgmaker":
+        bad = []
+        for p in info.get("files", []):
+            try:
+                json.load(open(p, encoding="utf-8-sig"))
+            except Exception:  # noqa
+                bad.append(os.path.basename(p))
+        add("bad" if bad else "ok", ("ملفات بيانات تالفة: " + "، ".join(bad[:5])) if bad else
+            "ملفات بيانات اللعبة سليمة (عددها %d)" % len(info.get("files", [])))
+        bases = [os.path.dirname(d) for d in (info.get("data_dirs") or [info.get("data_dir") or ""])]
+        fonts_ok = all(os.path.isfile(os.path.join(b, "fonts", ARABIC_FONT_NAME)) for b in bases)
+        add("ok" if fonts_ok else "warn", "الخط العربي مثبت في اللعبة" if fonts_ok else
+            "الخط العربي غير مثبت: قد تظهر مربعات بدل الحروف (أعد التعريب مع اتصال بالإنترنت)")
+        if len(bases) > 1:
+            add("ok", "عُرّبت كل نسخ بيانات اللعبة (%d نسخ)" % len(bases))
+        for base in bases:
+            if os.path.isfile(os.path.join(base, "js", "rmmz_core.js")):
+                try:
+                    reg = "Arabizer_NoAutoRTL" in open(os.path.join(base, "js", "plugins.js"), encoding="utf-8").read()
+                except OSError:
+                    reg = False
+                ok = reg and os.path.isfile(os.path.join(base, "js", "plugins", "Arabizer_NoAutoRTL.js"))
+                add("ok" if ok else "bad", "RPG Maker MZ: منع العكس المزدوج للعربية مفعّل" if ok else
+                    "RPG Maker MZ: إضافة منع العكس غير مثبتة، سيظهر النص معكوساً (اضغط «متابعة التعريب / تحديث»)")
+    elif eng == "renpy":
+        g = info.get("game_dir")
+        sp = os.path.join(g, "zz_arabizer.rpy") if g else ""
+        if not sp or not os.path.isfile(sp):
+            add("warn" if os.path.isfile(sp + ".off") else "bad",
+                "التعريب موقوف مؤقتاً في هذه اللعبة" if os.path.isfile(sp + ".off") else "ملف التعريب غير موجود داخل اللعبة")
+        else:
+            t = open(sp, encoding="utf-8").read()
+            add("ok" if ("Arabizer %s |" % VERSION) in t else "warn",
+                "ملف التعريب داخل اللعبة محدَّث" if ("Arabizer %s |" % VERSION) in t else
+                "ملف التعريب داخل اللعبة قديم (يتحدث تلقائياً عند فتح البرنامج)")
+            errs = []
+            for bl in re.findall(r"init -?\d+ python:\n((?:    .*\n|\n)+)", t):
+                try:
+                    import textwrap
+                    compile(textwrap.dedent(bl), "zz_arabizer.rpy", "exec")
+                except SyntaxError as e:
+                    errs.append(str(e))
+            add("bad" if errs else "ok", ("خطأ في ملف التعريب: " + errs[0]) if errs else "ملف التعريب سليم برمجياً")
+            try:
+                n = len(json.load(open(os.path.join(g, "arabizer_ar.json"), encoding="utf-8")))
+                add("ok", "ملف الترجمات سليم (%d جملة)" % n)
+            except Exception:  # noqa
+                add("bad", "ملف الترجمات داخل اللعبة تالف أو مفقود")
+            fonts = [f for f in ("arabizer_font.ttf", "arabizer_font_bold.ttf") if os.path.isfile(os.path.join(g, f))]
+            add("ok" if fonts else "bad", "الخط العربي موجود داخل اللعبة" if fonts else "الخط العربي مفقود: ستظهر مربعات")
+            r = renpy_crash_info(root, os.path.getmtime(sp))
+            if r:
+                ours, why = explain_renpy_error(r[1])
+                add("bad" if ours else "warn", "آخر تشغيل انتهى بخطأ: " + why.split("\n")[0])
+    elif eng == "unity":
+        r_ = info.get("root")
+        has = os.path.isdir(os.path.join(r_, "BepInEx"))
+        idx = unity_assets_index(r_)
+        if idx:
+            add("ok", "التعريب مكتوب داخل ملفات اللعبة (%d ملف)" % len(idx.get("files") or {}))
+        add("ok" if has else ("warn" if idx else "bad"),
+            "إضافة الترجمة أثناء اللعب (BepInEx) مثبتة" if has else
+            "الترجمة أثناء اللعب (BepInEx) غير مثبتة" + (" — يكفي التعريب داخل الملفات" if idx else ""))
+        if has and os.name != "nt" and os.path.isfile(os.path.join(r_, "winhttp.dll")):
+            add("ok", "إعداد تشغيل الإضافة عبر Wine موجود")
+    if drafts_load(root):
+        add("warn", "%d نص بترجمة سريعة، ونموذجك المحلي يحسّنها في الخلفية" % len(drafts_load(root)))
+    return out
+
+
+def verify_summary(items):
+    icon = {"ok": "✔", "warn": "⚠", "bad": "✘"}
+    return "\n".join("%s %s" % (icon.get(st, "•"), msg) for st, msg in items)
+
+
+AI_KINDS = ("anthropic", "oai")
+
+
+def cfg_for_provider(cfg, p):
+    """نسخة من الإعدادات تستخدم خدمة p بمفتاحها ونموذجها المحفوظين."""
+    snap = dict(cfg)
+    snap["provider"] = p
+    snap["api_key"] = ((cfg.get("keys") or {}).get(p) or "").strip()
+    snap["model"] = ((cfg.get("models") or {}).get(p) or provider_spec(p).get("model", "") or "").strip()
+    snap["base_url"] = ((cfg.get("bases") or {}).get(p) or provider_spec(p).get("base", "") or "").strip()
+    return snap
+
+
+def ai_providers_ready(cfg):
+    """خدمات الذكاء الاصطناعي التي لها مفتاح محفوظ (أو محلية مفعّلة)، الحالية أولاً."""
+    out = []
+    keys = cfg.get("keys") or {}
+    for p, sp in PROVIDER_SPECS.items():
+        if sp["kind"] not in AI_KINDS:
+            continue
+        if sp["key"] and not (keys.get(p) or "").strip():
+            continue
+        if not sp["key"] and p not in ("ollama", "lmstudio"):
+            continue
+        if not sp["key"] and cfg.get("provider") != p:
+            continue  # المحلية فقط إن كانت هي المختارة (أي أنها مثبتة ومجرّبة)
+        out.append(p)
+    cur = cfg.get("provider")
+    out.sort(key=lambda p: p != cur)
+    return out
+
+
+def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
+    """يحسّن الترجمات السريعة بالنموذج المحلي على دفعات، ويحفظها في اللعبة كل فترة. يعيد عدد ما حُسّن."""
+    drafts = drafts_load(root)
+    if not drafts:
+        return 0
+    quiet = Callbacks(log=lambda m: None, status=lambda m: None)
+    info, proj = load_project(root, quiet)
+    have = set(proj.sources())
+    # بترتيب ظهورها في اللعبة (لا أبجدياً): كل دفعة مقطع متصل، فيفهم النموذج السياق والمتكلم
+    todo = [s for s in dict.fromkeys(proj.sources()) if s in drafts]
+    drafts &= have
+    ep = (lib_get(root) or {}).get("refine_provider")
+    if ep:
+        cfg = cfg_for_provider(cfg, ep)
+    tr = make_translator(cfg, root)
+    done, since, improved = 0, 0, 0
+    for i in range(0, len(todo), chunk):
+        if stop.is_set():
+            break
+        batch = todo[i:i + chunk]
+        res, errs = tr.translate(batch, stop=stop)
+        if stop.is_set() and not res:
+            break
+        if stop.is_set() or _refine_blocked(root):
+            break  # أُوقف أو أُزيل التعريب: لا نكتب شيئاً في ملفات اللعبة
+        proj.memory.update(res)
+        drafts -= set(res)
+        drafts -= set(s for s, _ in errs)  # ما فشل يبقى بالترجمة السريعة
+        done += len(batch)
+        since += len(res)
+        improved += len(res)
+        cb.progress(done, len(todo))
+        if since >= save_every and not _refine_blocked(root):
+            save_project(info, proj, cfg, quiet)
+            drafts_save(root, drafts)
+            since = 0
+    if since and not stop.is_set() and not _refine_blocked(root):
+        save_project(info, proj, cfg, quiet)
+    if not _refine_blocked(root):
+        drafts_save(root, drafts)
+        if not drafts and ep:
+            lib_set(root, refine_provider=None)
+    return improved
+
+
+def _refine_blocked(root):
+    """لا يُحسَّن ولا يُكتب في لعبة أُزيل تعريبها."""
+    e = lib_get(root) or {}
+    return bool(e.get("restored"))
+
+
