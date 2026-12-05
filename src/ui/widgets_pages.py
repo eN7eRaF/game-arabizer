@@ -893,7 +893,7 @@ class TileGrid(QtWidgets.QWidget):
             avail = 0
         if avail > 50:
             # مثل GameHub: 4 أعمدة ثابتة في الأحجام المعتادة، والبطاقات تكبر مع النافذة
-            if BIGMODE["on"]:  # الشاشة الكبيرة: بطاقات أكبر (3 أعمدة على 1280×800)
+            if big["on"]:  # الشاشة الكبيرة: بطاقات أكبر (3 أعمدة على 1280×800)
                 cols = 2 if avail < 700 else 3 if avail < 1300 else 4 if avail < 1800 else 5
                 tw = min(460, max(160, (avail - self.GAP * (cols - 1)) // cols))
             else:
