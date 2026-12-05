@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.64.0"
+VERSION = "5.65.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5010,8 +5010,63 @@ def pak_open(path):
     return {"ver": ver, "mount": mount, "files": files, "comp": comp}
 
 
+_OODLE = {}
+
+
+def oodle_dll(pak_path):
+    """أداة فك Oodle التي تأتي مع اللعبة نفسها (oo2core_*_win64.dll) — نبحث صعوداً من مجلد الأرشيف."""
+    d = os.path.dirname(os.path.abspath(pak_path))
+    for _ in range(6):
+        for sub in ("", os.path.join("Engine", "Binaries", "ThirdParty", "Oodle", "Win64")):
+            base = os.path.join(d, sub) if sub else d
+            try:
+                names = sorted((n for n in os.listdir(base) if re.match(r"(?i)oo2core_\d+_win64\.dll$", n)),
+                               reverse=True)
+            except OSError:
+                continue
+            if names:
+                return os.path.join(base, names[0])
+        for root_, _dirs, fs in os.walk(os.path.join(d, "Engine", "Binaries")):  # لا شيء إن لم يوجد المجلد
+            for n in fs:
+                if re.match(r"(?i)oo2core_\d+_win64\.dll$", n):
+                    return os.path.join(root_, n)
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    return None
+
+
+def oodle_decompressor(pak_path):
+    """دالة (بيانات مضغوطة، الحجم الأصلي) ← بيانات، عبر مكتبة اللعبة نفسها. ويندوز فقط."""
+    if os.name != "nt":
+        raise ValueError("ضغط Oodle: فكّه يحتاج ويندوز (أداته مرفقة مع اللعبة كملف ويندوز). "
+                         "على هذا الجهاز استخدم «ترجمة الشاشة»")
+    dll = oodle_dll(pak_path)
+    if not dll:
+        raise ValueError("ضغط Oodle: لم أجد أداة فكّه (oo2core) في مجلد اللعبة")
+    if dll not in _OODLE:
+        import ctypes
+        lib = ctypes.WinDLL(dll)
+        f = lib.OodleLZ_Decompress
+        f.restype = ctypes.c_int64
+        f.argtypes = [ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int, ctypes.c_int,
+                      ctypes.c_int, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p,
+                      ctypes.c_void_p, ctypes.c_int64, ctypes.c_int]
+
+        def dec(data, raw_len, _f=f, _c=ctypes):
+            src = _c.create_string_buffer(bytes(data), len(data))
+            dst = _c.create_string_buffer(raw_len)
+            n = _f(src, len(data), dst, raw_len, 1, 0, 0, None, 0, None, None, None, 0, 3)
+            if n != raw_len:
+                raise ValueError("فشل فك ضغط Oodle (%d من %d)" % (n, raw_len))
+            return dst.raw
+        _OODLE[dll] = dec
+    return _OODLE[dll]
+
+
 def pak_read(path, info, e):
-    """يقرأ ملفاً من الأرشيف (غير مضغوط أو مضغوط بـ zlib). Oodle غير مدعوم."""
+    """يقرأ ملفاً من الأرشيف: غير مضغوط، أو zlib/gzip، أو Oodle (بمكتبة اللعبة نفسها على ويندوز)."""
     import zlib
     if e["enc"]:
         raise ValueError("الملف مشفّر داخل الأرشيف")
@@ -5025,14 +5080,21 @@ def pak_read(path, info, e):
         name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
         if ver < 8:
             name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
-        if name.lower() not in ("zlib", "gzip"):
+        kind = name.lower()
+        if kind not in ("zlib", "gzip", "oodle"):
             raise ValueError("ضغط %s غير مدعوم" % name)
+        oodle = oodle_decompressor(path) if kind == "oodle" else None
+        bsz = e.get("bsz") or e["usize"]
         out = b""
         for a, b in e["blocks"]:
             fh.seek(a if ver >= 5 else a)  # الإزاحات نسبية للملف منذ الإصدار 5
             if ver >= 5 and a < e["off"]:
                 fh.seek(e["off"] + a)
-            out += zlib.decompress(fh.read(b - a), 47 if name.lower() == "gzip" else 15)
+            chunk = fh.read(b - a)
+            if oodle:
+                out += oodle(chunk, min(bsz, e["usize"] - len(out)))
+            else:
+                out += zlib.decompress(chunk, 47 if kind == "gzip" else 15)
         return out
 
 
@@ -5953,10 +6015,12 @@ def engine_pre_prepare(info, log=print):
         pinfo = pak_open(info["ue_pak"])
         for n in info["ue_locres"]:
             dst = os.path.join(work, *n.split("/"))
-            if not os.path.exists(dst):
+            if not os.path.exists(dst) or os.path.getsize(dst) == 0:  # ملف فارغ من محاولة فشلت سابقاً
+                data = pak_read(info["ue_pak"], pinfo, pinfo["files"][n])  # نقرأ أولاً: لا نترك ملفاً فارغاً
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as o:
-                    o.write(pak_read(info["ue_pak"], pinfo, pinfo["files"][n]))
+                with open(dst + ".tmp", "wb") as o:
+                    o.write(data)
+                os.replace(dst + ".tmp", dst)
     if info.get("pck") and os.path.isfile(info["pck"]):  # Godot: نستخرج ملفات النصوص من الأرشيف
         work = info["work"]
         if not os.path.isdir(work):
@@ -25396,12 +25460,13 @@ def qt_gui():
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
-        def unsupported_offer(self, p):
-            """لعبة لم يُعثر فيها على نصوص: نعرض إرسال تقرير بملفاتها لنضيف دعم محركها."""
+        def unsupported_offer(self, p, reason=None):
+            """لعبة لم يُعثر فيها على نصوص (أو نصوصها في صيغة/ضغط غير مدعوم): ترجمة الشاشة الآن + تقرير لدعمها."""
             box = QtWidgets.QMessageBox(self)
-            box.setWindowTitle("لم يُعثر على نصوص")
+            box.setWindowTitle("تعذّر التعريب العادي" if reason else "لم يُعثر على نصوص")
             box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-            box.setText("ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
+            box.setText(("تعذّر تعريب «%s» بالطريقة العادية: %s" % (game_name(p), reason)) if reason else
+                        "ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
             box.setInformativeText("العبها مترجمة الآن بـ«ترجمة الشاشة»: يقرأ البرنامج النص من الشاشة ويعرض العربية "
                                    "فوقه (%s للتشغيل والإيقاف).\nوأرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) "
                                    "لنضيف دعم محركها." % screen_hotkey_text())
@@ -28812,6 +28877,12 @@ def qt_gui():
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
             if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
                 QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
+            elif not r.get("ok") and not r.get("proj"):
+                _why = re.search(r"(ضغط \S+[^\n]*?(غير مدعوم|يحتاج ويندوز)|مشفّر[^\n]*)", "%s\n%s" % (
+                    r.get("title") or "", r.get("message") or ""))
+                if _why:  # النصوص موجودة لكن في أرشيف لا نستطيع فتحه هنا: ترجمة الشاشة تعمل الآن
+                    QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"], w=_why.group(0)[:160]:
+                                             self.unsupported_offer(rt, w))
             if getattr(self, "batch_results", None) is not None:
                 self.set_busy(False)
                 _rt = r["info"]["root"]
