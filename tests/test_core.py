@@ -559,6 +559,105 @@ class ProtonOverride(unittest.TestCase):
             APP.IS_LINUX = old
 
 
+class GtaDefinitive(unittest.TestCase):
+    """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
+
+    def _locres(self, keys):
+        """ملف locres (الإصدار 3) من [(النطاق، المفتاح، النص)]."""
+        import struct
+        strs, idx = [], {}
+        nss = {}
+        for ns, k, t in keys:
+            nss.setdefault(ns, []).append((k, t))
+        body = b""
+        for ns, ks in nss.items():
+            body += struct.pack("<I", 1) + APP._ue_wstring(ns) + struct.pack("<I", len(ks))
+            for k, t in ks:
+                if t not in idx:
+                    idx[t] = len(strs)
+                    strs.append(t)
+                body += struct.pack("<I", 2) + APP._ue_wstring(k) + struct.pack("<Ii", 3, idx[t])
+        pre = struct.pack("<I", len(keys)) + struct.pack("<I", len(nss))
+        head = APP.LOCRES_MAGIC + bytes([3])
+        off = len(head) + 8 + len(pre) + len(body)
+        tail = struct.pack("<i", len(strs)) + b"".join(APP._ue_wstring(t) + struct.pack("<i", 1) for t in strs)
+        return head + struct.pack("<q", off) + pre + body + tail
+
+    def test_menu_keys_visual_dialogue_logical(self):
+        b = self._locres([("GTASA", "FEP_STG", "Continue"), ("GTASA", "CONTINUE", "Continue"),
+                          ("GTASA", "DGS1_58:SMOKE4", "Smoke")])
+        d = os.path.join(HOME, "gta", "Gameface", "Content", "Localization", "GTASA", "en")
+        os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, "GTASA.locres")
+        with open(src, "wb") as f:
+            f.write(b)
+        h = APP.LocresHandler()
+        ents = dict(h.extract(src))
+        tr = {i: {"Continue": "متابعة", "Smoke": "سموك"}[t] for i, t in ents.items()}
+        out = os.path.join(HOME, "gta-out.locres")
+        h.write(src, out, tr)
+        with open(out, "rb") as f:
+            nb = f.read()
+        strs = APP.locres_parse(nb)[2]
+        got = {k: strs[i] for _, ns, ks in APP.locres_keys(nb) for _, k, _, i in ks}
+        self.assertEqual(got["CONTINUE"], "متابعة")                      # الحوار: كما هو (اللعبة تشكّله)
+        self.assertEqual(got["FEP_STG"], APP.arabize("متابعة", "reshape_reverse"))  # القائمة: مشكّل ومعكوس
+        self.assertNotEqual(got["FEP_STG"], got["CONTINUE"])
+        self.assertEqual(got["DGS1_58:SMOKE4"], "سموك")
+        other = APP.gta_de_visual(os.path.join(HOME, "Other", "Content", "Localization", "Game", "en", "Game.locres"))
+        self.assertIsNone(other)  # الألعاب الأخرى لا تتغير
+
+    def test_known_names_retranslated(self):
+        root = os.path.join(HOME, "gta-names")
+        os.makedirs(root, exist_ok=True)
+        orig = APP.known_names_for
+        APP.known_names_for = lambda r: list(dict(APP.KNOWN_GAME_NAMES["1547000"]).items())
+        try:
+            proj = APP.Project()
+            proj.memory = {"Smoke": "دخان", "Smoke, let's go!": "دخان، لنذهب!", "Brightness": "السطوع",
+                           "Smokey air": "هواء دخاني"}
+            pairs = APP.ensure_names({"root": root, "engine": "unreal"}, proj, {"auto_names": False})
+        finally:
+            APP.known_names_for = orig
+        self.assertIn(["Smoke", "سموك"], [list(x) for x in pairs])
+        self.assertNotIn("Smoke", proj.memory)            # تُعاد ترجمته بالاسم
+        self.assertNotIn("Smoke, let's go!", proj.memory)
+        self.assertEqual(proj.memory["Brightness"], "السطوع")
+        self.assertEqual(proj.memory["Smokey air"], "هواء دخاني")  # كلمة أخرى، لا الاسم
+
+    def test_fonts_get_arabic(self):
+        try:
+            import fontTools  # noqa
+        except ImportError:
+            self.skipTest("fontTools غير موجود")
+        lat = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
+        ar = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        if not (os.path.isfile(lat) and os.path.isfile(ar)):
+            self.skipTest("خطوط الفحص غير موجودة")
+        g = os.path.join(HOME, "gta-fonts")
+        d = os.path.join(g, "Gameface", "Content", "Paks")
+        os.makedirs(d, exist_ok=True)
+        APP.pak_write(os.path.join(d, "pakchunk1-WindowsNoEditor.pak"), "../../../Gameface/Content/", {
+            "Common/Fonts/PRICEDOWN.ufont": open(lat, "rb").read(),
+            "Common/Fonts/zh-hans-SIMPCHINESE.ufont": b"skip"})
+        APP.pak_write(os.path.join(d, "pakchunk0-WindowsNoEditor.pak"), "../../../", {"Engine/x.locres": b"x"})
+        orig = APP._cached
+        APP._cached = lambda url, name, log=print: ar
+        try:
+            info = {"ue_pak": os.path.join(d, "pakchunk0-WindowsNoEditor.pak"),
+                    "work": os.path.join(g, "_arabizer_work", "unreal")}
+            fonts = APP.ue_font_patches(info, lambda m: None)
+        finally:
+            APP._cached = orig
+        self.assertEqual(list(fonts), ["Gameface/Content/Common/Fonts/PRICEDOWN.ufont"])
+        from fontTools.ttLib import TTFont
+        import io as _io
+        cmap = TTFont(_io.BytesIO(fonts["Gameface/Content/Common/Fonts/PRICEDOWN.ufont"])).getBestCmap()
+        self.assertIn(0x0627, cmap)   # ا
+        self.assertIn(0xFE8E, cmap)   # ـا (شكل مربوط: للنص المعكوس المشكّل في القوائم)
+        self.assertIn(0x0041, cmap)   # A: الحروف اللاتينية الأصلية باقية
+
+
 class StartupGuard(unittest.TestCase):
     """الرجوع التلقائي للإصدار السابق إن توقف إصدار جديد عند التشغيل."""
 

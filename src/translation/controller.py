@@ -567,8 +567,49 @@ def transliterate_names(names, cfg):
     return out
 
 
+# أسماء ألعاب معروفة (رقم Steam): أسماء الشخصيات والأماكن التي تُترجم حرفياً خطأً (Smoke ← دخان)
+_GTA_SA_NAMES = [
+    ("Carl Johnson", "كارل جونسون"), ("Carl", "كارل"), ("CJ", "سي جي"), ("Big Smoke", "بيغ سموك"),
+    ("Smoke", "سموك"), ("Sweet", "سويت"), ("Ryder", "رايدر"), ("Kendl", "كيندل"), ("OG Loc", "أو جي لوك"),
+    ("Jeffrey", "جيفري"), ("Cesar Vialpando", "سيزار فيالباندو"), ("Cesar", "سيزار"), ("Tenpenny", "تينبيني"),
+    ("Pulaski", "بولاسكي"), ("Hernandez", "هيرنانديز"), ("Catalina", "كاتالينا"), ("The Truth", "ذا تروث"),
+    ("Truth", "تروث"), ("Zero", "زيرو"), ("Woozie", "ووزي"), ("Wu Zi Mu", "وو زي مو"), ("Mike Toreno", "مايك تورينو"),
+    ("Toreno", "تورينو"), ("Madd Dogg", "ماد دوغ"), ("Kent Paul", "كينت بول"), ("Maccer", "ماكر"),
+    ("Rosenberg", "روزنبرغ"), ("Salvatore", "سالفاتوري"), ("Big Bear", "بيغ بير"), ("Emmet", "إيميت"),
+    ("Jizzy", "جيزي"), ("T-Bone Mendez", "تي بون مينديز"), ("Jethro", "جيثرو"), ("Dwaine", "دواين"),
+    ("Denise", "دينيس"), ("Millie", "ميلي"), ("Grove Street", "غروف ستريت"), ("Los Santos", "لوس سانتوس"),
+    ("San Fierro", "سان فييرو"), ("Las Venturas", "لاس فينتوراس"), ("Ballas", "بالاس"), ("Vagos", "فاغوس"),
+    ("Grove Street Families", "عائلات غروف ستريت"), ("San Andreas", "سان أندرياس"), ("Liberty City", "ليبرتي سيتي"),
+    ("Vice City", "فايس سيتي"), ("Tommy Vercetti", "تومي فيرسيتي"), ("Tommy", "تومي"), ("Lance", "لانس"),
+    ("Ken Rosenberg", "كين روزنبرغ"), ("Claude", "كلود"), ("Catalina", "كاتالينا"), ("8-Ball", "إيت بول"),
+    ("Luigi", "لويجي"), ("Joey", "جوي"), ("Toni", "توني"), ("Salvatore Leone", "سالفاتوري ليوني"),
+]
+KNOWN_GAME_NAMES = {"1547000": _GTA_SA_NAMES, "12120": _GTA_SA_NAMES,   # San Andreas: DE والأصلية
+                    "1546990": _GTA_SA_NAMES, "12110": _GTA_SA_NAMES,   # Vice City
+                    "1546970": _GTA_SA_NAMES, "12100": _GTA_SA_NAMES}   # GTA III
+
+
+def known_names_for(root):
+    e = lib_get(root) or {}
+    aid = str(e.get("appid") or "")
+    if not aid:
+        try:
+            aid = steam_appid_for(root) or ""
+        except Exception:  # noqa
+            aid = ""
+    return list(dict(KNOWN_GAME_NAMES.get(aid) or []).items())
+
+
 def ensure_names(info, proj, cfg, cb=None):
     """يكتشف الأسماء الجديدة ويكتبها بالعربية ويحفظها لهذه اللعبة. يعيد الأزواج [الاسم، بالعربي]."""
+    known = [(a, b) for a, b in known_names_for(info["root"])]
+    if known:  # أسماء لعبة معروفة: تُضاف مرة واحدة، وما تُرجم حرفياً قبلها يُعاد ترجمته بالاسم الصحيح
+        pairs = names_load(info["root"])
+        have = {a for a, _ in pairs}
+        add = [[a, b] for a, b in known if a not in have]
+        if add:
+            names_save(info["root"], pairs + add)
+            names_retranslate(info["root"], proj, [a for a, _ in add], cb)
     if not cfg.get("auto_names", True):
         return names_load(info["root"])
     pairs = names_load(info["root"])
@@ -586,6 +627,24 @@ def ensure_names(info, proj, cfg, cb=None):
         if cb and tr:
             cb.log("أسماء الشخصيات: " + "، ".join("%s ← %s" % (n, tr[n]) for n in new if tr.get(n))[:400])
     return pairs
+
+
+def names_retranslate(root, proj, names, cb=None):
+    """الترجمات المحفوظة التي فيها هذه الأسماء (كُتبت قبل معرفتها) تُحذف لتُترجم من جديد بالاسم الصحيح.
+    التصحيحات اليدوية تبقى كما هي."""
+    if not proj or not getattr(proj, "memory", None) or not names:
+        return 0
+    try:
+        mine = manual_load(root)
+    except Exception:  # noqa
+        mine = {}
+    rx = re.compile(r"(?<![\w])(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")(?![\w])")
+    drop = [s for s in list(proj.memory) if rx.search(s) and s not in mine]
+    for s in drop:
+        proj.memory.pop(s, None)
+    if drop and cb:
+        cb.log("أسماء الشخصيات: %d ترجمة فيها أسماء (مثل Smoke) تُعاد بالاسم الصحيح" % len(drop))
+    return len(drop)
 
 
 def _names_applied_path(root):
