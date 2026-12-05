@@ -1095,6 +1095,9 @@ def proton_overrides_for(root):
     return out
 
 
+PROTON_GUARD_HITS = []  # ألعاب أُوقفت فيها UE4SS عند فتح البرنامج (تُعرض للمستخدم)
+
+
 def proton_ensure_library(log=lambda m: None):
     """عند فتح البرنامج على ستيم دك: كل لعبة فيها UE4SS/BepInEx يُضبط لها Proton، فتعمل حتى لو شُغّلت
     من Steam مباشرة (وضع الألعاب) بعد أول تشغيل أنشأ مجلدها."""
@@ -1107,6 +1110,8 @@ def proton_ensure_library(log=lambda m: None):
             continue
         try:
             if e.get("engine") == "unreal":
+                if ue_live_crash_guard(r, log):
+                    PROTON_GUARD_HITS.append(e.get("name") or r)
                 ue_live_profile_existing(r, log)  # قبل أن يُفعَّل UE4SS في Proton: إعداد آمن
             dl = proton_overrides_for(r)
             if dl and proton_dll_override(r, dl, log):
@@ -1175,6 +1180,64 @@ def ue4ss_safe_profile(root, dll_dir, mods, log=print):
     return changed
 
 
+def _ue_crash_dirs(root):
+    """أماكن تقارير توقف Unreal (Saved/Crashes) لهذه اللعبة: داخل مجلدها، وفي AppData (ويندوز أو Proton)."""
+    projects = []
+    try:
+        for d in os.listdir(root):
+            if os.path.isdir(os.path.join(root, d, "Binaries")):
+                projects.append(d)
+    except OSError:
+        pass
+    bases = [root]
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        bases.append(os.environ["LOCALAPPDATA"])
+    if IS_LINUX:
+        pfx = proton_prefix(root)
+        if pfx:
+            bases.append(os.path.join(pfx, "drive_c", "users", "steamuser", "AppData", "Local"))
+    return [os.path.join(b, p, "Saved", "Crashes") for b in bases for p in projects]
+
+
+def ue_live_crash_guard(root, log=lambda m: None):
+    """اللعبة توقفت بعد تثبيت إضافة الترجمة (UE4SS)؟ نوقف الإضافة لهذه اللعبة فتعمل من جديد،
+    ونقترح «ترجمة الشاشة» بدلها. يعيد True إن أُوقفت الآن."""
+    for b in _ue_bin_dirs(root):
+        d = _ue4ss_dll_dir(b)
+        if not d:
+            continue
+        lua = os.path.join(d, "Mods", UE_LIVE_MOD, "Scripts", "main.lua")
+        if not os.path.isfile(lua):
+            lua = os.path.join(b, "Mods", UE_LIVE_MOD, "Scripts", "main.lua")
+        proxy = os.path.join(b, "dwmapi.dll")
+        if not (os.path.isfile(lua) and os.path.isfile(proxy)):
+            continue
+        since = os.path.getmtime(lua) - 5
+        crashed = []
+        for cd in _ue_crash_dirs(root):
+            try:
+                for n in os.listdir(cd):
+                    fp = os.path.join(cd, n)
+                    if os.path.isdir(fp) and os.path.getmtime(fp) > since:
+                        crashed.append(fp)
+            except OSError:
+                pass
+        if not crashed:
+            return False
+        try:
+            os.replace(proxy, proxy + ".arabizer-off")  # بلا هذا الملف لا يُحمَّل UE4SS (يُعاد بإعادة التعريب)
+        except OSError as e:
+            log("تعذّر إيقاف UE4SS: %s" % e)
+            return False
+        try:
+            lib_set(root, ue4ss_crash=time.time(), screen_tr=True)
+        except Exception:  # noqa
+            pass
+        log("Unreal: اللعبة توقفت مع إضافة الترجمة (UE4SS) — أُوقفت لهذه اللعبة، وفُعّلت «ترجمة الشاشة» بدلها")
+        return True
+    return False
+
+
 def ue_live_profile_existing(root, log=lambda m: None):
     """التثبيتات السابقة (قبل 5.66.4): نطبّق الإعداد الآمن على لعبة فيها إضافة الترجمة."""
     for b in _ue_bin_dirs(root):
@@ -1190,6 +1253,10 @@ def ue_live_profile_existing(root, log=lambda m: None):
 def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
+    if (lib_get(root) or {}).get("ue4ss_crash"):
+        log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
+            "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")
+        return False
     bins = _ue_bin_dirs(root)
     if not bins:
         log("Unreal: الترجمة أثناء اللعب تحتاج نسخة ويندوز من اللعبة (UE4SS) — لم أجد ‎Binaries/Win64/*.exe‎")

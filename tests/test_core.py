@@ -489,6 +489,29 @@ class UnrealOodle(unittest.TestCase):
                 APP.oodle_decompressor(pak)
             self.assertIn("ويندوز", str(cm.exception))
 
+    def test_oodle_single_block_size(self):
+        """ملف من كتلة واحدة حجمه ليس من مضاعفات 2048 (الفهرس المضغوط يقرّب حجم الكتلة): تُفك بالحجم كاملاً."""
+        import zlib
+        data = b"P" * 45120
+        e = {"off": 0, "size": 0, "usize": len(data), "cm": 1, "enc": False, "bsz": 45056, "blocks": []}
+        d = os.path.join(HOME, "oodle-single")
+        os.makedirs(d, exist_ok=True)
+        pak = os.path.join(d, "x.pak")
+        comp = zlib.compress(data)
+        hdr = 8 + 8 + 8 + 4 + 20 + 4 + 16 + 1 + 4
+        with open(pak, "wb") as f:
+            f.write(b"\0" * hdr + comp)
+        e["blocks"] = [(hdr, hdr + len(comp))]
+        info = {"ver": 11, "comp": ["None", "Oodle"]}
+        asked = []
+        orig = APP.oodle_decompressor
+        APP.oodle_decompressor = lambda path: (lambda c, n: (asked.append(n), zlib.decompress(c))[1])
+        try:
+            self.assertEqual(APP.pak_read(pak, info, e), data)
+        finally:
+            APP.oodle_decompressor = orig
+        self.assertEqual(asked, [45120])
+
     def test_report_includes_plugin_logs(self):
         import zipfile
         g = os.path.join(HOME, "ue4ss-report-game")
@@ -554,6 +577,25 @@ class ProtonOverride(unittest.TestCase):
         self.assertIn("HookProcessInternal = 1", ini)  # تحتاجه خطافات SetText
         self.assertFalse(os.path.isfile(os.path.join(mods, "ConsoleEnablerMod", "enabled.txt")))
         self.assertFalse(APP.ue_live_profile_existing(game))  # مرة ثانية: لا تغيير
+
+    def test_ue4ss_crash_guard(self):
+        """اللعبة توقفت بعد تثبيت إضافة الترجمة: تُوقف الإضافة لها (فتعمل اللعبة) ولا تُثبَّت ثانية."""
+        import time as _t
+        game = os.path.join(HOME, "ue4ss-crash")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+        _write(os.path.join(b, "DQ-Win64-Shipping.exe"), "x")
+        _write(os.path.join(b, "UE4SS.dll"), "x")
+        _write(os.path.join(b, "dwmapi.dll"), "x")
+        _write(os.path.join(b, "Mods", "ArabizerLive", "Scripts", "main.lua"), "--")
+        self.assertFalse(APP.ue_live_crash_guard(game))  # لا توقف: لا تغيير
+        cd = os.path.join(game, "Game", "Saved", "Crashes", "UECC-Windows-ABC")
+        os.makedirs(cd, exist_ok=True)
+        os.utime(cd, (_t.time() + 10, _t.time() + 10))
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        self.assertFalse(os.path.isfile(os.path.join(b, "dwmapi.dll")))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
+        self.assertFalse(APP.ue_live_crash_guard(game))  # مرة واحدة فقط
 
     def test_reg_text(self):
         reg = ('WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n#arch=win64\n\n'

@@ -235,7 +235,15 @@ class Main(QtWidgets.QMainWindow):
         except Exception as _ex:  # noqa
             print("screen init:", _ex)
         if IS_LINUX:  # ستيم دك: إضافات الترجمة (UE4SS / BepInEx) تُحمَّل في Proton حتى من وضع الألعاب
-            threading.Thread(target=proton_ensure_library, daemon=True).start()
+            def _pe():
+                proton_ensure_library()
+                for _n in list(PROTON_GUARD_HITS):
+                    self.bridge.ui.emit(lambda _n=_n: self.toast(
+                        "أُوقفت إضافة الترجمة أثناء اللعب لـ «%s»" % _n,
+                        "اللعبة توقفت معها. ستعمل الآن كما كانت، وتترجمها «ترجمة الشاشة» (%s)."
+                        % screen_hotkey_text(), "warn"))
+                del PROTON_GUARD_HITS[:]
+            threading.Thread(target=_pe, daemon=True).start()
 
         def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
             for g_ in lib_load():
