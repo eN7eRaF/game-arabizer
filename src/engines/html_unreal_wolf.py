@@ -631,11 +631,24 @@ def _ue_full_name(mount, name):
     return (m.strip("/") + "/" + name.lstrip("/")).lstrip("/") if m.strip("/") else name.lstrip("/")
 
 
+def _ue_font_log(msg):
+    try:
+        d = os.path.join(CACHE_DIR, "logs")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "unreal_fonts.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+UE_FONT_CACHE_VER = "2"  # يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
+
+
 def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
-    cache = os.path.join(info["work"], "fonts")
+    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)  # 5.66.2 استبدلت حروف خط الحوار العربية
     out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
@@ -667,10 +680,12 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                 try:
                     if ar_font is None:
                         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
-                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
+                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font, keep_existing=True)
                 except Exception as ex:  # noqa — خط واحد لا يوقف التعريب، ويُعاد في المرة القادمة
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
+                    _ue_font_log("%s: خطأ %r" % (full, ex))
                     continue
+                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية أو CFF)"))
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
                 if not nf:
                     with open(cp + ".none", "wb"):

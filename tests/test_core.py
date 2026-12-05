@@ -655,6 +655,7 @@ class GtaDefinitive(unittest.TestCase):
         os.makedirs(d, exist_ok=True)
         APP.pak_write(os.path.join(d, "pakchunk1-WindowsNoEditor.pak"), "../../../Gameface/Content/", {
             "Common/Fonts/PRICEDOWN.ufont": open(lat, "rb").read(),
+            "Common/Fonts/arialbd.ufont": open(ar, "rb").read(),  # خط الحوار: فيه العربية وقواعد ربطها
             "Common/Fonts/zh-hans-SIMPCHINESE.ufont": b"skip"})
         APP.pak_write(os.path.join(d, "pakchunk0-WindowsNoEditor.pak"), "../../../", {"Engine/x.locres": b"x"})
         orig = APP._cached
@@ -672,6 +673,8 @@ class GtaDefinitive(unittest.TestCase):
         self.assertIn(0x0627, cmap)   # ا
         self.assertIn(0xFE8E, cmap)   # ـا (شكل مربوط: للنص المعكوس المشكّل في القوائم)
         self.assertIn(0x0041, cmap)   # A: الحروف اللاتينية الأصلية باقية
+        # خط فيه العربية لا يُلمس: استبدال حروفه يفصلها (قواعد الربط في الخط تعرف حروفه الأصلية فقط)
+        self.assertNotIn("Gameface/Content/Common/Fonts/arialbd.ufont", fonts)
 
 
 class StartupGuard(unittest.TestCase):

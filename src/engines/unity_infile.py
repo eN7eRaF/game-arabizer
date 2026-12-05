@@ -1066,9 +1066,11 @@ def _uf_norm_ar(v):
     return "".join(UF_NORM.get(c, c) for c in v)
 
 
-def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
+def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
-    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF)."""
+    keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
+    استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
+    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF) أو لم ينقص شيء."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
@@ -1083,7 +1085,8 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
     # الحروف العربية نأخذها دائماً من الخط العربي حتى لو كان خط اللعبة «يحتويها»: بعض الخطوط تربط هذه المدى
     # بمربع فارغ أو بأشكال ناقصة (ظهرت مربعات في ﺠ و ﻤ في ANNO). وبقية الحروف فقط إن كانت ناقصة.
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
-            if any(a <= cp <= b for a, b in UF_AR_RANGES) or (cp in extra and cp not in bc)}
+            if (any(a <= cp <= b for a, b in UF_AR_RANGES) and not (keep_existing and cp in bc))
+            or (cp in extra and cp not in bc)}
     if not want:
         return None
     order = list(base.getGlyphOrder())

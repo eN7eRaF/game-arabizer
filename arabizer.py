@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.2"
+VERSION = "5.66.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5256,11 +5256,24 @@ def _ue_full_name(mount, name):
     return (m.strip("/") + "/" + name.lstrip("/")).lstrip("/") if m.strip("/") else name.lstrip("/")
 
 
+def _ue_font_log(msg):
+    try:
+        d = os.path.join(CACHE_DIR, "logs")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "unreal_fonts.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+UE_FONT_CACHE_VER = "2"  # يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
+
+
 def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
-    cache = os.path.join(info["work"], "fonts")
+    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)  # 5.66.2 استبدلت حروف خط الحوار العربية
     out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
@@ -5292,10 +5305,12 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                 try:
                     if ar_font is None:
                         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
-                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font)
+                    nf = font_add_arabic(pak_read(pak, pinfo, e), ar_font, keep_existing=True)
                 except Exception as ex:  # noqa — خط واحد لا يوقف التعريب، ويُعاد في المرة القادمة
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
+                    _ue_font_log("%s: خطأ %r" % (full, ex))
                     continue
+                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية أو CFF)"))
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
                 if not nf:
                     with open(cp + ".none", "wb"):
@@ -8457,9 +8472,11 @@ def _uf_norm_ar(v):
     return "".join(UF_NORM.get(c, c) for c in v)
 
 
-def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
+def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
-    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF)."""
+    keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
+    استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
+    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF) أو لم ينقص شيء."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
@@ -8474,7 +8491,8 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=()):
     # الحروف العربية نأخذها دائماً من الخط العربي حتى لو كان خط اللعبة «يحتويها»: بعض الخطوط تربط هذه المدى
     # بمربع فارغ أو بأشكال ناقصة (ظهرت مربعات في ﺠ و ﻤ في ANNO). وبقية الحروف فقط إن كانت ناقصة.
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
-            if any(a <= cp <= b for a, b in UF_AR_RANGES) or (cp in extra and cp not in bc)}
+            if (any(a <= cp <= b for a, b in UF_AR_RANGES) and not (keep_existing and cp in bc))
+            or (cp in extra and cp not in bc)}
     if not want:
         return None
     order = list(base.getGlyphOrder())
