@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.62.0"
+VERSION = "5.63.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -17056,6 +17056,1064 @@ def _refine_blocked(root):
 
 
 # =====================================================================
+# ترجمة الشاشة (OCR) — لأي لعبة لا يدعم البرنامج محركها
+#   نصوّر نافذة اللعبة ← نقرأ النص (Vision المدمج في الماك / Tesseract على لينكس وستيم دك)
+#   ← نترجم (مع ذاكرة لكل لعبة) ← الواجهة تعرض العربية فوق النص في طبقة شفافة تتبع النافذة.
+# هذا الجزء بلا Qt (يُفحص في tests/test_core.py)؛ الطبقة نفسها في ui/screen_overlay.py.
+# =====================================================================
+SCREEN_DIR = os.path.join(CACHE_DIR, "screen")
+SCREEN_HOTKEY_DEFAULT = "Ctrl+Alt+A"  # على الماك تعني ⌘⌥A (Qt يسمّي ⌘ «Ctrl»)
+SCREEN_PAD_COMBO = ("back", "rb")     # يد التحكم: View/Select + R1 معاً
+
+# لغة اللعبة (من الإعدادات) ← لغة القراءة
+_TESS_LANG = {"auto": "eng", "en": "eng", "ja": "jpn", "zh": "chi_sim", "zh-CN": "chi_sim", "zh-TW": "chi_tra",
+              "ko": "kor", "ru": "rus", "fr": "fra", "de": "deu", "es": "spa", "it": "ita", "pt": "por",
+              "pl": "pol", "tr": "tur", "vi": "vie", "id": "ind", "nl": "nld", "th": "tha"}
+_VISION_LANG = {"auto": ["en-US"], "en": ["en-US"], "ja": ["ja-JP", "en-US"], "zh": ["zh-Hans", "en-US"],
+                "zh-CN": ["zh-Hans", "en-US"], "zh-TW": ["zh-Hant", "en-US"], "ko": ["ko-KR", "en-US"],
+                "ru": ["ru-RU", "en-US"], "fr": ["fr-FR"], "de": ["de-DE"], "es": ["es-ES"], "it": ["it-IT"],
+                "pt": ["pt-BR"], "uk": ["uk-UA"], "vi": ["vi-VT"]}
+
+
+def tess_lang(src):
+    src = (src or "auto").strip()
+    return _TESS_LANG.get(src) or _TESS_LANG.get(src.split("-")[0]) or "eng"
+
+
+def vision_langs(src):
+    src = (src or "auto").strip()
+    return _VISION_LANG.get(src) or _VISION_LANG.get(src.split("-")[0]) or ["en-US"]
+
+
+# ---------------- تنظيف ما قرأه OCR وتجميعه في فقرات ----------------
+_OCR_JUNK_EDGE = re.compile(r"^[\s|¦_~`•·°»«<>=\\/]+|[\s|¦_~`•°»«<>=\\/]+$")
+
+
+def clean_ocr(s):
+    s = (s or "").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
+    s = re.sub(r"(\w)-\s+(\w)", r"\1\2", s)  # كلمة قُسمت بين سطرين
+    s = re.sub(r"\s+", " ", s)
+    return _OCR_JUNK_EDGE.sub("", s).strip()
+
+
+def ocr_worth(s):
+    """نص يستحق الترجمة؟ (لا أرقام ولا رموز ولا نص عربي أصلاً ولا معرّفات/تواريخ)."""
+    t = (s or "").strip()
+    if not t or has_arabic(t):
+        return False
+    letters = sum(1 for c in t if c.isalpha())
+    if letters < 2:
+        return False
+    vis = sum(1 for c in t if not c.isspace())
+    if letters < 0.5 * vis:
+        return False
+    if not re.search(r"[aeiouyAEIOUY]", t) and re.fullmatch(r"[A-Za-z\s]+", t) and len(t) > 3:
+        return False  # «Ttrrnn» ومثلها: ضجيج قراءة لا كلمات
+    try:
+        if is_data_text(t):
+            return False
+    except Exception:  # noqa
+        pass
+    return True
+
+
+def screen_norm(s):
+    """مفتاح الذاكرة: يتجاهل حالة الحروف والترقيم والمسافات (OCR يختلف قليلاً بين لقطة وأخرى)."""
+    return re.sub(r"[\W_]+", " ", (s or "").lower(), flags=re.UNICODE).strip()
+
+
+def _continues(prev, nxt):
+    """السطر التالي تكملة لجملة السطر السابق؟ (نص التفّ) أم عنصر مستقل (قائمة: New Game / Options)."""
+    a, b = (prev or "").strip(), (nxt or "").strip()
+    if not a or not b:
+        return False
+    if b[0].islower() or a.endswith(("-", ",", "،", "、")):
+        return True
+    if a.endswith((".", "!", "?", ":", "…", "。", "！", "？", '"', "」")) and not a.endswith(("...", "…")):
+        return False
+    if len(a.split()) >= 4:
+        return True
+    return " " not in a and len(a) >= 12 and not a.isascii()  # الصينية/اليابانية بلا مسافات
+
+
+def merge_lines(lines):
+    """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
+    lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn."""
+    ls = sorted((dict(l) for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
+    paras = []
+    for ln in ls:
+        best = None
+        for p in paras:
+            last = p["_last"]
+            lh = max(last["h"], ln["h"])
+            gap = ln["y"] - (last["y"] + last["h"])
+            if gap < -0.5 * lh or gap > 0.8 * lh:
+                continue
+            if not _continues(last["text"], ln["text"]):  # عناصر قائمة متتالية لا تُدمج
+                continue
+            if abs(ln["h"] - last["h"]) > 0.45 * lh:  # خط مختلف الحجم = عنصر آخر
+                continue
+            ov = min(p["x"] + p["w"], ln["x"] + ln["w"]) - max(p["x"], ln["x"])
+            left = abs(ln["x"] - last["x"]) < 1.5 * lh
+            mid = abs((ln["x"] + ln["w"] / 2.0) - (last["x"] + last["w"] / 2.0)) < 1.5 * lh
+            if ov >= 0.3 * min(p["w"], ln["w"]) or left or mid:
+                best = p
+                break
+        if best is None:
+            paras.append({"x": ln["x"], "y": ln["y"], "w": ln["w"], "h": ln["h"], "lines": [ln], "_last": ln})
+            continue
+        x2 = max(best["x"] + best["w"], ln["x"] + ln["w"])
+        y2 = max(best["y"] + best["h"], ln["y"] + ln["h"])
+        best["x"], best["y"] = min(best["x"], ln["x"]), min(best["y"], ln["y"])
+        best["w"], best["h"] = x2 - best["x"], y2 - best["y"]
+        best["lines"].append(ln)
+        best["_last"] = ln
+    out = []
+    for p in paras:
+        txt = ""
+        for ln in p["lines"]:
+            t = ln["text"].strip()
+            if txt.endswith("-") and t[:1].isalpha():
+                txt = txt[:-1] + t
+            else:
+                txt = (txt + " " + t) if txt else t
+        out.append({"text": clean_ocr(txt), "x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"],
+                    "lh": sum(l["h"] for l in p["lines"]) / float(len(p["lines"])), "n": len(p["lines"])})
+    return out
+
+
+# ---------------- Tesseract (لينكس / ستيم دك، واحتياط على ويندوز) ----------------
+def parse_tesseract_tsv(tsv, min_conf=45):
+    """مخرجات tesseract بصيغة tsv ← أسطر {"text","x","y","w","h","conf"}."""
+    rows = {}
+    order = []
+    for ln in (tsv or "").splitlines()[1:]:
+        c = ln.split("\t")
+        if len(c) < 12 or c[0] != "5":
+            continue
+        try:
+            conf = float(c[10])
+            x, y, w, h = int(c[6]), int(c[7]), int(c[8]), int(c[9])
+        except ValueError:
+            continue
+        word = c[11].strip()
+        if not word or conf < 0:
+            continue
+        k = (c[1], c[2], c[3], c[4])
+        if k not in rows:
+            rows[k] = []
+            order.append(k)
+        rows[k].append((x, y, w, h, conf, word))
+    out = []
+    for k in order:
+        ws = [w for w in rows[k] if w[4] >= min_conf * 0.6]  # كلمة ضعيفة داخل سطر قوي تبقى
+        if not ws:
+            continue
+        conf = sum(w[4] for w in ws) / len(ws)
+        if conf < min_conf:
+            continue
+        x1 = min(w[0] for w in ws)
+        y1 = min(w[1] for w in ws)
+        x2 = max(w[0] + w[2] for w in ws)
+        y2 = max(w[1] + w[3] for w in ws)
+        out.append({"text": " ".join(w[5] for w in ws), "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1, "conf": conf})
+    return out
+
+
+def _tess_dir():
+    return os.path.join(CACHE_DIR, "tesseract")
+
+
+def tesseract_binary():
+    import shutil
+    own = os.path.join(_tess_dir(), "tesseract.AppImage")
+    run = os.path.join(_tess_dir(), "squashfs-root", "AppRun")  # النسخة المفكوكة: أسرع بلا FUSE
+    cands = [shutil.which("tesseract"), "/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract",
+             os.path.expanduser("~/.local/bin/tesseract")]
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("LOCALAPPDATA", "")):
+            if base:
+                cands.append(os.path.join(base, "Tesseract-OCR", "tesseract.exe"))
+                cands.append(os.path.join(base, "Programs", "Tesseract-OCR", "tesseract.exe"))
+    cands += [run, own]
+    for c in cands:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def _tess_env(binary):
+    env = dict(os.environ)
+    env["OMP_THREAD_LIMIT"] = "2"  # لا يأخذ كل المعالج من اللعبة
+    if binary and binary.endswith(".AppImage"):
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"  # بلا FUSE (ستيم دك)
+        env["NO_CLEANUP"] = "1"
+    return env
+
+
+def _tess_data_args():
+    """ملفات اللغات التي نزّلها البرنامج (--tessdata-dir يغلب أي إعداد داخل AppImage)."""
+    td = os.path.join(_tess_dir(), "tessdata")
+    try:
+        if any(n.endswith(".traineddata") for n in os.listdir(td)):
+            return ["--tessdata-dir", td]
+    except OSError:
+        pass
+    return []
+
+
+def tesseract_langs(binary=None):
+    import subprocess
+    b = binary or tesseract_binary()
+    if not b:
+        return set()
+    try:
+        r = subprocess.run([b, "--list-langs"] + _tess_data_args(), capture_output=True, timeout=60, env=_tess_env(b),
+                           creationflags=_NOWIN)
+        txt = (r.stdout + r.stderr).decode("utf-8", "replace")
+        return set(x.strip() for x in txt.splitlines()[1:] if x.strip() and " " not in x.strip())
+    except Exception:  # noqa
+        return set()
+
+
+def tess_ensure_lang(lang, log=print):
+    """ملف لغة القراءة غير موجود؟ ننزّله (tessdata_fast) إلى مجلد البرنامج مع الإنجليزية."""
+    b = tesseract_binary()
+    have = tesseract_langs(b)
+    if lang in have:
+        return True
+    td = os.path.join(_tess_dir(), "tessdata")
+    os.makedirs(td, exist_ok=True)
+    need = [lang] + ([] if os.path.isfile(os.path.join(td, "eng.traineddata")) else ["eng"])
+    for lg in dict.fromkeys(need):
+        dest = os.path.join(td, lg + ".traineddata")
+        if os.path.isfile(dest) and os.path.getsize(dest) > 100000:
+            continue
+        log("⏳ تنزيل ملف قراءة اللغة %s (مرة واحدة)..." % lg)
+        download("https://github.com/tesseract-ocr/tessdata_fast/raw/main/%s.traineddata" % lg, dest, timeout=60)
+    return lang in tesseract_langs(b)
+
+
+def tesseract_install(progress=None, log=print):
+    """ستيم دك (النظام للقراءة فقط) ولينكس بلا Tesseract: نسخة AppImage مستقلة داخل مجلد البرنامج."""
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("على هذا النظام ثبّت Tesseract من موقعه (github.com/UB-Mannheim/tesseract/wiki لويندوز)")
+    rel = _http("https://api.github.com/repos/AlexanderP/tesseract-appimage/releases/latest", timeout=30)
+    assets = [a for a in rel.get("assets", []) if re.search(r"x86_64\.AppImage$", a.get("name", ""))]
+    if not assets:
+        raise RuntimeError("لم أجد نسخة Tesseract المناسبة لجهازك")
+    assets.sort(key=lambda a: (0 if "lept6" in a["name"] else 1, a["name"]))
+    dest = os.path.join(_tess_dir(), "tesseract.AppImage")
+    log("⏳ تنزيل %s..." % assets[0]["name"])
+    download(assets[0]["browser_download_url"], dest, progress, timeout=60)
+    os.chmod(dest, 0o755)
+    try:  # نفكّها مرة واحدة: كل قراءة بعدها تعمل مباشرة (لا FUSE ولا فكّ مع كل لقطة)
+        import subprocess
+        import shutil
+        shutil.rmtree(os.path.join(_tess_dir(), "squashfs-root"), ignore_errors=True)
+        subprocess.run([dest, "--appimage-extract"], cwd=_tess_dir(), capture_output=True, timeout=300)
+    except Exception as e:  # noqa
+        log("تنبيه: %s" % e)
+    try:
+        tess_ensure_lang("eng", log)
+    except Exception as e:  # noqa — الإنجليزية غالباً مرفقة داخل AppImage
+        log("تنبيه: %s" % e)
+    b = tesseract_binary()
+    if not b or not tesseract_langs(b):
+        raise RuntimeError("نُزّل Tesseract لكنه لم يعمل على هذا الجهاز")
+    return b
+
+
+def ocr_tesseract(png, lang="eng"):
+    import subprocess
+    b = tesseract_binary()
+    if not b:
+        raise RuntimeError("NEED_TESSERACT")
+    r = subprocess.run([b, png, "stdout"] + _tess_data_args() + ["-l", lang, "--psm", "11", "--oem", "1",
+                                                         "-c", "tessedit_create_tsv=1"],
+                       capture_output=True,
+                       timeout=60, env=_tess_env(b), creationflags=_NOWIN)
+    out = r.stdout.decode("utf-8", "replace")
+    if r.returncode != 0 and not out.strip():
+        raise RuntimeError("Tesseract: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+    return parse_tesseract_tsv(out)
+
+
+# ---------------- Vision (المدمج في الماك 10.15+) عبر JavaScript for Automation — بلا مكتبات ----------------
+_JXA_ESC = r"""
+function esc(s) { return s.replace(/[\u007f-\uffff]/g, function (c) {
+    return "\\u" + ("0000" + c.charCodeAt(0).toString(16)).slice(-4); }); }
+"""
+VISION_JS = _JXA_ESC + r"""
+ObjC.import('Foundation');
+ObjC.import('Vision');
+function run(argv) {
+    var url = $.NSURL.fileURLWithPath(argv[0]);
+    var req = $.VNRecognizeTextRequest.alloc.init;
+    req.recognitionLevel = (argv[2] === 'fast') ? 1 : 0;
+    req.usesLanguageCorrection = true;
+    try { req.recognitionLanguages = $(argv[1].split(',')); } catch (e) {}
+    var h = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $({}));
+    var err = $();
+    if (!h.performRequestsError($([req]), err)) { return esc(JSON.stringify({error: 'vision failed'})); }
+    var res = req.results, out = [];
+    for (var i = 0; i < res.count; i++) {
+        var o = res.objectAtIndex(i);
+        var c = o.topCandidates(1);
+        if (!c.count) continue;
+        var cand = c.objectAtIndex(0), b = o.boundingBox;
+        out.push({t: cand.string.js, c: cand.confidence, x: b.origin.x, y: b.origin.y,
+                  w: b.size.width, h: b.size.height});
+    }
+    return esc(JSON.stringify({lines: out}));
+}
+"""
+
+
+def _jxa(name, code, args, timeout=30):
+    import subprocess
+    os.makedirs(SCREEN_DIR, exist_ok=True)
+    fp = os.path.join(SCREEN_DIR, name)
+    try:
+        with open(fp, encoding="utf-8") as f:
+            if f.read() != code:
+                raise IOError
+    except Exception:  # noqa
+        with open(fp, "w", encoding="utf-8") as f:
+            f.write(code)
+    r = subprocess.run(["osascript", "-l", "JavaScript", fp] + [str(a) for a in args], capture_output=True,
+                       timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-300:] or "osascript failed")
+    return json.loads(r.stdout.decode("utf-8", "replace").strip() or "null")
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("ليست صورة PNG")
+    import struct
+    return struct.unpack(">II", head[16:24])
+
+
+def ocr_vision(png, src_lang="auto", fast=False):
+    W, H = png_size(png)
+    r = _jxa("vision_ocr.js", VISION_JS, [png, ",".join(vision_langs(src_lang)), "fast" if fast else "accurate"])
+    if not isinstance(r, dict) or r.get("error"):
+        raise RuntimeError("Vision: %s" % ((r or {}).get("error") if isinstance(r, dict) else r))
+    out = []
+    for o in r.get("lines") or []:
+        if (o.get("c") or 0) < 0.3:
+            continue
+        x, w, h = o["x"] * W, o["w"] * W, o["h"] * H
+        y = (1.0 - o["y"] - o["h"]) * H  # Vision: الأصل أسفل اليسار
+        out.append({"text": o.get("t") or "", "x": int(x), "y": int(y), "w": int(w), "h": int(h), "conf": o.get("c")})
+    return out
+
+
+def screen_backend():
+    """(محرك القراءة، سبب عدم التوفر). vision على الماك، tesseract على لينكس/ستيم دك (وويندوز إن ثُبّت)."""
+    if sys.platform == "darwin":
+        try:
+            ver = tuple(int(x) for x in (platform_mac_ver().split(".") + ["0"])[:2])
+        except ValueError:
+            ver = (99, 0)
+        if ver >= (10, 15):
+            return "vision", ""
+        return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
+    if tesseract_binary():
+        return "tesseract", ""
+    if sys.platform.startswith("linux"):
+        return None, "NEED_TESSERACT"
+    return None, "ثبّت Tesseract لويندوز (github.com/UB-Mannheim/tesseract/wiki) ثم أعد المحاولة"
+
+
+def platform_mac_ver():
+    import platform
+    return platform.mac_ver()[0] or "0"
+
+
+def ocr_image(png, backend, src_lang="auto"):
+    """يقرأ صورة ويعيد الفقرات [{"text","x","y","w","h","lh","n"}] بإحداثيات الصورة."""
+    if backend == "vision":
+        lines = ocr_vision(png, src_lang)
+    elif backend == "tesseract":
+        lines = ocr_tesseract(png, tess_lang(src_lang))
+    else:
+        raise RuntimeError("لا يوجد محرك قراءة للشاشة")
+    return [p for p in merge_lines(lines) if ocr_worth(p["text"])]
+
+
+# ---------------- نوافذ النظام: قائمتها ومكانها ----------------
+MAC_WINDOWS_JS = _JXA_ESC + r"""
+ObjC.import('CoreGraphics');
+function run(argv) {
+    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0))) || [];
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+        var w = arr[i], b = w.kCGWindowBounds || {};
+        out.push({id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, owner: w.kCGWindowOwnerName || '',
+                  title: w.kCGWindowName || '', layer: w.kCGWindowLayer || 0, alpha: w.kCGWindowAlpha,
+                  x: b.X || 0, y: b.Y || 0, w: b.Width || 0, h: b.Height || 0});
+    }
+    return esc(JSON.stringify(out));
+}
+"""
+
+
+def _mac_windows():
+    out = []
+    for w in _jxa("windows.js", MAC_WINDOWS_JS, [], timeout=15) or []:
+        if w.get("layer") or (w.get("alpha") is not None and w["alpha"] < 0.05):
+            continue
+        out.append({"id": int(w["id"]), "pid": int(w.get("pid") or 0), "owner": w.get("owner") or "",
+                    "title": w.get("title") or "", "x": int(w["x"]), "y": int(w["y"]), "w": int(w["w"]),
+                    "h": int(w["h"]), "scale": 1.0})
+    return out  # من الأمام للخلف: أول نافذة هي النشطة
+
+
+class _X11:
+    """قراءة نوافذ X11 (ستيم دك ولينكس) عبر libX11 مباشرة — بلا xdotool ولا wmctrl."""
+    _inst = None
+    _err_cb = None
+
+    @classmethod
+    def get(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst
+
+    def __init__(self):
+        import ctypes
+        import ctypes.util
+        C = ctypes
+        x = C.cdll.LoadLibrary(C.util.find_library("X11") or "libX11.so.6")
+        self.C, self.x = C, x
+        x.XOpenDisplay.restype = C.c_void_p
+        x.XOpenDisplay.argtypes = [C.c_char_p]
+        x.XDefaultRootWindow.restype = C.c_ulong
+        x.XDefaultRootWindow.argtypes = [C.c_void_p]
+        x.XInternAtom.restype = C.c_ulong
+        x.XInternAtom.argtypes = [C.c_void_p, C.c_char_p, C.c_int]
+        x.XGetWindowProperty.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_long, C.c_long, C.c_int, C.c_ulong,
+                                         C.POINTER(C.c_ulong), C.POINTER(C.c_int), C.POINTER(C.c_ulong),
+                                         C.POINTER(C.c_ulong), C.POINTER(C.c_void_p)]
+        x.XFree.argtypes = [C.c_void_p]
+        x.XGetGeometry.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(C.c_ulong), C.POINTER(C.c_int),
+                                   C.POINTER(C.c_int), C.POINTER(C.c_uint), C.POINTER(C.c_uint),
+                                   C.POINTER(C.c_uint), C.POINTER(C.c_uint)]
+        x.XTranslateCoordinates.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_int, C.c_int, C.POINTER(C.c_int),
+                                            C.POINTER(C.c_int), C.POINTER(C.c_ulong)]
+        x.XChangeProperty.argtypes = [C.c_void_p, C.c_ulong, C.c_ulong, C.c_ulong, C.c_int, C.c_int, C.c_void_p,
+                                      C.c_int]
+        x.XFlush.argtypes = [C.c_void_p]
+        _X11.ignore_errors(x)
+        self.d = x.XOpenDisplay(None)
+        if not self.d:
+            raise RuntimeError("لا يوجد عرض X11 (جلسة Wayland؟)")
+        self.root = x.XDefaultRootWindow(self.d)
+        self._atoms = {}
+        self.lock = threading.RLock()  # اتصال واحد يُستخدم من الواجهة ومن خيوط الخلفية
+
+    @classmethod
+    def ignore_errors(cls, x):
+        """أخطاء X (نافذة أُغلقت لحظة القراءة) تُنهي البرنامج كله افتراضياً: نتجاهلها."""
+        import ctypes
+        if cls._err_cb is None:
+            cls._err_cb = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
+            x.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+            x.XSetErrorHandler(ctypes.cast(cls._err_cb, ctypes.c_void_p))
+
+    def atom(self, name):
+        a = self._atoms.get(name)
+        if a is None:
+            a = self._atoms[name] = self.x.XInternAtom(self.d, name.encode(), 0)
+        return a
+
+    def prop(self, win, name, kind="long"):
+        C = self.C
+        at, af, n, after, data = C.c_ulong(), C.c_int(), C.c_ulong(), C.c_ulong(), C.c_void_p()
+        if self.x.XGetWindowProperty(self.d, win, self.atom(name), 0, 65536, 0, 0, C.byref(at), C.byref(af),
+                                     C.byref(n), C.byref(after), C.byref(data)) != 0 or not data.value:
+            return None
+        try:
+            if af.value == 32:
+                arr = C.cast(data, C.POINTER(C.c_ulong))
+                return [arr[i] for i in range(n.value)]
+            raw = C.string_at(data, n.value * (af.value // 8))
+            return raw.decode("utf-8", "replace") if kind == "str" else raw
+        finally:
+            self.x.XFree(data)
+
+    def geometry(self, win):
+        with self.lock:
+            return self._geometry(win)
+
+    def _geometry(self, win):
+        C = self.C
+        r, x, y, w, h, b, dp = C.c_ulong(), C.c_int(), C.c_int(), C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+        if not self.x.XGetGeometry(self.d, win, C.byref(r), C.byref(x), C.byref(y), C.byref(w), C.byref(h),
+                                   C.byref(b), C.byref(dp)):
+            return None
+        rx, ry, ch = C.c_int(), C.c_int(), C.c_ulong()
+        self.x.XTranslateCoordinates(self.d, win, self.root, 0, 0, C.byref(rx), C.byref(ry), C.byref(ch))
+        return rx.value, ry.value, w.value, h.value
+
+    def windows(self):
+        with self.lock:
+            return self._windows()
+
+    def _windows(self):
+        ids = self.prop(self.root, "_NET_CLIENT_LIST_STACKING") or self.prop(self.root, "_NET_CLIENT_LIST") or []
+        active = (self.prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+        hidden = self.atom("_NET_WM_STATE_HIDDEN")
+        out = []
+        for wid in reversed(ids):  # من الأمام للخلف
+            if hidden in (self.prop(wid, "_NET_WM_STATE") or []):
+                continue
+            g = self.geometry(wid)
+            if not g:
+                continue
+            title = self.prop(wid, "_NET_WM_NAME", "str") or self.prop(wid, "WM_NAME", "str") or ""
+            cls = (self.prop(wid, "WM_CLASS", "str") or "").split("\x00")
+            out.append({"id": int(wid), "pid": int((self.prop(wid, "_NET_WM_PID") or [0])[0]),
+                        "owner": (cls[1] if len(cls) > 1 and cls[1] else cls[0]) or "", "title": title,
+                        "x": g[0], "y": g[1], "w": g[2], "h": g[3], "scale": 1.0})
+        out.sort(key=lambda w: 0 if w["id"] == active else 1)
+        return out
+
+    def set_cardinal(self, win, name, value):
+        """خاصية رقمية على نافذتنا (مثل GAMESCOPE_EXTERNAL_OVERLAY كي يعرضها وضع الألعاب في ستيم دك)."""
+        C = self.C
+        v = (C.c_ulong * 1)(value)
+        with self.lock:
+            self.x.XChangeProperty(self.d, win, self.atom(name), self.atom("CARDINAL"), 32, 0, C.cast(v, C.c_void_p),
+                                   1)
+            self.x.XFlush(self.d)
+
+
+def _win32_windows():
+    import ctypes
+    from ctypes import wintypes as W
+    C_PDWORD = ctypes.POINTER(W.DWORD)
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = W.HANDLE
+    k.CloseHandle.argtypes = [W.HANDLE]
+    k.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, C_PDWORD]
+    out = []
+    names = {}
+
+    def exe_of(pid):
+        if pid in names:
+            return names[pid]
+        n = ""
+        h = k.OpenProcess(0x1000, False, pid)
+        if h:
+            buf = ctypes.create_unicode_buffer(520)
+            size = W.DWORD(520)
+            if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                n = os.path.splitext(os.path.basename(buf.value))[0]
+            k.CloseHandle(h)
+        names[pid] = n
+        return n
+
+    def cb(hwnd, _l):
+        if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
+            return True
+        ln = u.GetWindowTextLengthW(hwnd)
+        if ln <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(ln + 1)
+        u.GetWindowTextW(hwnd, buf, ln + 1)
+        rc = W.RECT()
+        u.GetClientRect(hwnd, ctypes.byref(rc))
+        pt = W.POINT(0, 0)
+        u.ClientToScreen(hwnd, ctypes.byref(pt))
+        pid = W.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        out.append({"id": int(hwnd), "pid": int(pid.value), "owner": exe_of(pid.value), "title": buf.value,
+                    "x": pt.x, "y": pt.y, "w": rc.right, "h": rc.bottom, "scale": 1.0})
+        return True
+    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, W.HWND, W.LPARAM)(cb)
+    u.EnumWindows(proc, 0)
+    fg = u.GetForegroundWindow()
+    out.sort(key=lambda w: 0 if w["id"] == fg else 1)
+    return out
+
+
+def list_windows():
+    """نوافذ التطبيقات الظاهرة من الأمام للخلف (أولها النشطة)، بلا نوافذ هذا البرنامج ولا الصغيرة جداً.
+    كل نافذة: id pid owner title x y w h (منطقة المحتوى بإحداثيات الشاشة)."""
+    if sys.platform == "darwin":
+        wins = _mac_windows()
+    elif os.name == "nt":
+        wins = _win32_windows()
+    else:
+        wins = _X11.get().windows()
+    me = os.getpid()
+    return [w for w in wins if w["pid"] != me and w["w"] >= 200 and w["h"] >= 150]
+
+
+def window_by_id(wid, wins=None):
+    if sys.platform.startswith("linux") and wins is None:
+        try:
+            g = _X11.get().geometry(wid)
+            return {"id": wid, "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g and g[2] > 0 else None
+        except Exception:  # noqa
+            return None
+    for w in (list_windows() if wins is None else wins):
+        if w["id"] == wid:
+            return w
+    return None
+
+
+def descendant_pids(pid):
+    """العمليات المتفرعة من عملية التشغيل (Wine / Steam / سكربت التشغيل يفتح اللعبة كعملية ابنة)."""
+    import subprocess
+    kids = {}
+    try:
+        if sys.platform.startswith("linux"):
+            for d in os.listdir("/proc"):
+                if d.isdigit():
+                    try:
+                        st = open("/proc/%s/stat" % d).read()
+                        ppid = int(st[st.rfind(")") + 2:].split()[1])
+                        kids.setdefault(ppid, []).append(int(d))
+                    except Exception:  # noqa
+                        pass
+        elif os.name != "nt":
+            r = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, timeout=10)
+            for ln in r.stdout.decode().splitlines():
+                a = ln.split()
+                if len(a) == 2:
+                    kids.setdefault(int(a[1]), []).append(int(a[0]))
+    except Exception:  # noqa
+        pass
+    out, todo = {pid}, [pid]
+    while todo:
+        for c in kids.get(todo.pop(), []):
+            if c not in out:
+                out.add(c)
+                todo.append(c)
+    return out
+
+
+_WIN_SKIP = re.compile(r"(?i)^(steam|steamwebhelper|finder|dock|plasmashell|krunner|kwin|gnome-shell|explorer|"
+                       r"game arabizer|python\d?(\.\d+)?|terminal|iterm2|konsole|discord|firefox|chrome|safari|"
+                       r"systemsettings|code|gamehub|crossover|whisky)$")
+
+
+def guess_game_window(wins, hints=(), pids=()):
+    """أنسب نافذة للعبة: من عملية التشغيل نفسها، أو اسمها يشبه اسم اللعبة/ملفها، والأكبر والأمامية أولاً."""
+    def words(s):
+        return set(w for w in re.findall(r"[a-z0-9]{3,}", (s or "").lower()))
+    hw = set()
+    for h in hints:
+        hw |= words(h)
+    best, score_best = None, 0
+    for i, w in enumerate(wins):
+        s = 0
+        if pids and w.get("pid") in pids:
+            s += 100
+        ww = words(w.get("title")) | words(w.get("owner"))
+        s += 25 * len(hw & ww)
+        if _WIN_SKIP.match((w.get("owner") or "").strip()):
+            s -= 60
+        s += min(w["w"] * w["h"], 4000000) / 400000.0  # الأكبر أرجح
+        s += max(0, 6 - i)  # الأمامية أرجح
+        if s > score_best:
+            best, score_best = w, s
+    return best if score_best >= 20 else None
+
+
+def window_label(w):
+    t = (w.get("title") or "").strip()
+    o = (w.get("owner") or "").strip()
+    name = "%s — %s" % (o, t) if o and t and o.lower() not in t.lower() else (t or o or "نافذة %s" % w.get("id"))
+    return "%s  (%d×%d)" % (name, w.get("w", 0), w.get("h", 0))
+
+
+def mac_capture(wid, dest):
+    """صورة نافذة واحدة فقط على الماك (لا تظهر فيها طبقتنا فوقها)."""
+    import subprocess
+    try:
+        os.remove(dest)
+    except OSError:
+        pass
+    r = subprocess.run(["screencapture", "-x", "-o", "-t", "png", "-l%d" % int(wid), dest], capture_output=True,
+                       timeout=20)
+    if r.returncode != 0 or not os.path.isfile(dest):
+        raise RuntimeError("تعذّر تصوير النافذة: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
+    return dest
+
+
+def mac_screen_access(request=False):
+    """إذن «تسجيل الشاشة» على الماك (10.15+). None = لم نستطع المعرفة."""
+    try:
+        import ctypes
+        cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        f = cg.CGRequestScreenCaptureAccess if request else cg.CGPreflightScreenCaptureAccess
+        f.restype = ctypes.c_bool
+        return bool(f())
+    except Exception:  # noqa
+        return None
+
+
+# ---------------- ذاكرة ترجمات الشاشة (لكل لعبة) ----------------
+def screen_mem_key(root=None, win=None):
+    if root:
+        e = lib_get(root) or {}
+        base = e.get("name") or game_name(root)
+    else:
+        base = (win or {}).get("owner") or (win or {}).get("title") or "screen"
+    k = re.sub(r"[^\w\-]+", "_", base.lower(), flags=re.UNICODE).strip("_")[:60] or "screen"
+    return k
+
+
+class ScreenMemory:
+    """النص المقروء ← ترجمته، محفوظ على الجهاز. يطابق القراءات المتقاربة (OCR يخطئ حرفاً أحياناً)."""
+
+    def __init__(self, key, path=None):
+        self.path = path or os.path.join(SCREEN_DIR, "memory", key + ".json")
+        self.mem = {}
+        self.lock = threading.Lock()
+        self.dirty = 0
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                self.mem = {k: v for k, v in d.items() if isinstance(v, str) and v}
+        except Exception:  # noqa
+            pass
+        self._buckets = {}
+        for k in self.mem:
+            self._buckets.setdefault(len(k) // 6, []).append(k)
+
+    def __len__(self):
+        return len(self.mem)
+
+    def get(self, text):
+        k = screen_norm(text)
+        if not k:
+            return None
+        with self.lock:
+            v = self.mem.get(k)
+            if v or len(k) < 12:
+                return v
+            import difflib
+            best, br = None, 0.0
+            b = len(k) // 6
+            for kk in self._buckets.get(b - 1, []) + self._buckets.get(b, []) + self._buckets.get(b + 1, []):
+                sm = difflib.SequenceMatcher(None, k, kk)
+                if sm.real_quick_ratio() < 0.9 or sm.quick_ratio() < 0.9:
+                    continue
+                r = sm.ratio()
+                if r > br:
+                    best, br = kk, r
+            if best and br >= 0.9:
+                v = self.mem[best]
+                self._put(k, v)  # القراءة المختلفة قليلاً تُحفظ أيضاً: المرة القادمة مطابقة مباشرة
+                return v
+        return None
+
+    def _put(self, k, v):
+        if k not in self.mem:
+            self._buckets.setdefault(len(k) // 6, []).append(k)
+        self.mem[k] = v
+        self.dirty += 1
+
+    def put(self, text, tr):
+        k = screen_norm(text)
+        if k and tr:
+            with self.lock:
+                self._put(k, tr)
+            if self.dirty >= 10:
+                self.save()
+
+    def save(self):
+        with self.lock:
+            if not self.dirty:
+                return
+            data = json.dumps(self.mem, ensure_ascii=False)
+            self.dirty = 0
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(data)
+            os.replace(tmp, self.path)
+        except Exception:  # noqa
+            pass
+
+
+def screen_memory_stats():
+    d = os.path.join(SCREEN_DIR, "memory")
+    n = files = 0
+    try:
+        for f in os.listdir(d):
+            if f.endswith(".json"):
+                files += 1
+                try:
+                    with open(os.path.join(d, f), encoding="utf-8") as fh:
+                        n += len(json.load(fh))
+                except Exception:  # noqa
+                    pass
+    except OSError:
+        pass
+    return files, n
+
+
+# ---------------- الاختصار العام (يعمل واللعبة في المقدمة) ----------------
+def parse_hotkey(seq):
+    """«Ctrl+Alt+A» ← ({"ctrl","alt"}, "A"). أسماء Qt: Ctrl Alt Shift Meta."""
+    parts = [p.strip() for p in re.split(r"\+(?!$)", (seq or "").strip()) if p.strip()]
+    if not parts:
+        return set(), ""
+    mods = set()
+    for p in parts[:-1]:
+        q = p.lower()
+        mods.add({"control": "ctrl", "option": "alt", "cmd": "ctrl", "command": "ctrl", "win": "meta",
+                  "super": "meta"}.get(q, q))
+    return mods, parts[-1]
+
+
+_MAC_VK = {"A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11, "Q": 12,
+           "W": 13, "E": 14, "R": 15, "Y": 16, "T": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+           "9": 25, "7": 26, "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "L": 37, "J": 38, "K": 40,
+           "N": 45, "M": 46, "SPACE": 49, "F1": 122, "F2": 120, "F3": 99, "F4": 118, "F5": 96, "F6": 97, "F7": 98,
+           "F8": 100, "F9": 101, "F10": 109, "F11": 103, "F12": 111}
+
+
+class GlobalHotkey:
+    """اختصار على مستوى النظام: Carbon على الماك، XGrabKey على لينكس (X11)، RegisterHotKey على ويندوز.
+    callback يُستدعى بلا وسائط (قد يكون من خيط آخر — الواجهة تمرّره لخيطها)."""
+    _mac_handler = None
+    _mac_cb = [None]
+
+    def __init__(self, seq, callback):
+        self.seq = seq
+        self.cb = callback
+        self.ok = False
+        self.error = ""
+        self._stop = threading.Event()
+        self._ref = None
+        self._tid = None
+
+    def start(self):
+        mods, key = parse_hotkey(self.seq)
+        if not key:
+            self.error = "لم يُحدَّد اختصار"
+            return False
+        try:
+            if sys.platform == "darwin":
+                self._start_mac(mods, key)
+            elif os.name == "nt":
+                self._start_win(mods, key)
+            else:
+                self._start_x11(mods, key)
+            self.ok = True
+        except Exception as e:  # noqa
+            self.error = str(e) or e.__class__.__name__
+            self.ok = False
+        return self.ok
+
+    def stop(self):
+        self._stop.set()
+        try:
+            if sys.platform == "darwin" and self._ref:
+                import ctypes
+                ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon") \
+                    .UnregisterEventHotKey(ctypes.c_void_p(self._ref))
+                GlobalHotkey._mac_cb[0] = None
+            elif os.name == "nt" and self._tid:
+                import ctypes
+                ctypes.windll.user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
+        except Exception:  # noqa
+            pass
+
+    # ---- ماك: Carbon RegisterEventHotKey (لا يحتاج إذن «تسهيلات الاستخدام») ----
+    def _start_mac(self, mods, key):
+        import ctypes
+        C = ctypes
+        vk = _MAC_VK.get(key.upper())
+        if vk is None:
+            raise RuntimeError("المفتاح «%s» غير مدعوم في الاختصار" % key)
+        m = (256 if "ctrl" in mods else 0) | (512 if "shift" in mods else 0) | (2048 if "alt" in mods else 0) \
+            | (4096 if "meta" in mods else 0)
+        if not m & (256 | 4096):
+            raise RuntimeError("الاختصار على الماك يحتاج ⌘ أو ⌃")
+        carbon = C.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon")
+
+        class EventTypeSpec(C.Structure):
+            _fields_ = [("eventClass", C.c_uint32), ("eventKind", C.c_uint32)]
+
+        class EventHotKeyID(C.Structure):
+            _fields_ = [("signature", C.c_uint32), ("id", C.c_uint32)]
+
+        def fourcc(s):
+            return (ord(s[0]) << 24) | (ord(s[1]) << 16) | (ord(s[2]) << 8) | ord(s[3])
+        carbon.GetApplicationEventTarget.restype = C.c_void_p
+        target = carbon.GetApplicationEventTarget()
+        if GlobalHotkey._mac_handler is None:
+            HANDLER = C.CFUNCTYPE(C.c_int32, C.c_void_p, C.c_void_p, C.c_void_p)
+
+            def _h(_call, _ev, _ud):
+                f = GlobalHotkey._mac_cb[0]
+                if f:
+                    try:
+                        f()
+                    except Exception:  # noqa
+                        pass
+                return 0
+            GlobalHotkey._mac_handler = HANDLER(_h)
+            spec = EventTypeSpec(fourcc("keyb"), 5)  # kEventHotKeyPressed
+            carbon.InstallEventHandler.argtypes = [C.c_void_p, HANDLER, C.c_uint32, C.POINTER(EventTypeSpec),
+                                                   C.c_void_p, C.c_void_p]
+            st = carbon.InstallEventHandler(target, GlobalHotkey._mac_handler, 1, C.byref(spec), None, None)
+            if st != 0:
+                GlobalHotkey._mac_handler = None
+                raise RuntimeError("تعذّر تسجيل الاختصار (%d)" % st)
+        carbon.RegisterEventHotKey.argtypes = [C.c_uint32, C.c_uint32, EventHotKeyID, C.c_void_p, C.c_uint32,
+                                               C.POINTER(C.c_void_p)]
+        ref = C.c_void_p()
+        st = carbon.RegisterEventHotKey(vk, m, EventHotKeyID(fourcc("GAar"), 1), target, 0, C.byref(ref))
+        if st != 0:
+            raise RuntimeError("الاختصار مستخدم في برنامج آخر (%d)" % st)
+        self._ref = ref.value
+        GlobalHotkey._mac_cb[0] = self.cb
+
+    # ---- ويندوز: RegisterHotKey في خيط له حلقة رسائله ----
+    def _start_win(self, mods, key):
+        import ctypes
+        from ctypes import wintypes as W
+        k = key.upper()
+        if len(k) == 1 and k.isalnum():
+            vk = ord(k)
+        elif re.fullmatch(r"F([1-9]|1[0-9]|2[0-4])", k):
+            vk = 0x6F + int(k[1:])
+        elif k == "SPACE":
+            vk = 0x20
+        else:
+            raise RuntimeError("المفتاح «%s» غير مدعوم في الاختصار" % key)
+        m = (2 if "ctrl" in mods else 0) | (1 if "alt" in mods else 0) | (4 if "shift" in mods else 0) \
+            | (8 if "meta" in mods else 0) | 0x4000
+        res = {}
+        ready = threading.Event()
+
+        def loop():
+            u = ctypes.windll.user32
+            self._tid = ctypes.windll.kernel32.GetCurrentThreadId()
+            res["ok"] = bool(u.RegisterHotKey(None, 0xA7A7, m, vk))
+            ready.set()
+            if not res["ok"]:
+                return
+            msg = W.MSG()
+            while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    self.cb()
+            u.UnregisterHotKey(None, 0xA7A7)
+        threading.Thread(target=loop, daemon=True).start()
+        ready.wait(3)
+        if not res.get("ok"):
+            raise RuntimeError("الاختصار مستخدم في برنامج آخر")
+
+    # ---- لينكس X11: XGrabKey على اتصال خاص في خيط ----
+    def _start_x11(self, mods, key):
+        import ctypes
+        import ctypes.util
+        C = ctypes
+        x = C.cdll.LoadLibrary(C.util.find_library("X11") or "libX11.so.6")
+        x.XOpenDisplay.restype = C.c_void_p
+        x.XOpenDisplay.argtypes = [C.c_char_p]
+        x.XDefaultRootWindow.restype = C.c_ulong
+        x.XDefaultRootWindow.argtypes = [C.c_void_p]
+        x.XStringToKeysym.restype = C.c_ulong
+        x.XStringToKeysym.argtypes = [C.c_char_p]
+        x.XKeysymToKeycode.restype = C.c_ubyte
+        x.XKeysymToKeycode.argtypes = [C.c_void_p, C.c_ulong]
+        x.XGrabKey.argtypes = [C.c_void_p, C.c_int, C.c_uint, C.c_ulong, C.c_int, C.c_int, C.c_int]
+        x.XUngrabKey.argtypes = [C.c_void_p, C.c_int, C.c_uint, C.c_ulong]
+        x.XPending.argtypes = [C.c_void_p]
+        x.XNextEvent.argtypes = [C.c_void_p, C.c_void_p]
+        x.XSync.argtypes = [C.c_void_p, C.c_int]
+        x.XCloseDisplay.argtypes = [C.c_void_p]
+        _X11.ignore_errors(x)
+        d = x.XOpenDisplay(None)
+        if not d:
+            raise RuntimeError("الاختصار العام يحتاج جلسة X11 (استخدم زر يد التحكم أو الزر داخل البرنامج)")
+        name = key if len(key) > 1 else key.lower()
+        ks = x.XStringToKeysym({"SPACE": "space"}.get(key.upper(), name).encode())
+        kc = x.XKeysymToKeycode(d, ks) if ks else 0
+        if not kc:
+            x.XCloseDisplay(d)
+            raise RuntimeError("المفتاح «%s» غير مدعوم في الاختصار" % key)
+        root = x.XDefaultRootWindow(d)
+        m = (4 if "ctrl" in mods else 0) | (8 if "alt" in mods else 0) | (1 if "shift" in mods else 0) \
+            | (64 if "meta" in mods else 0)
+        variants = [m, m | 2, m | 16, m | 2 | 16]  # مع Caps Lock / Num Lock
+        for v in variants:
+            x.XGrabKey(d, kc, v, root, 1, 1, 1)
+        x.XSync(d, 0)
+
+        def loop():
+            ev = C.create_string_buffer(256)
+            while not self._stop.is_set():
+                while x.XPending(d):
+                    x.XNextEvent(d, ev)
+                    if C.cast(ev, C.POINTER(C.c_int))[0] == 2:  # KeyPress
+                        self.cb()
+                time.sleep(0.03)
+            for v in variants:
+                x.XUngrabKey(d, kc, v, root)
+            x.XCloseDisplay(d)
+        threading.Thread(target=loop, daemon=True).start()
+
+
+# ---------------- ضبط نافذة الطبقة على مستوى النظام ----------------
+def mac_overlay_window(nsview):
+    """الماك: الطبقة تظهر فوق الألعاب بملء الشاشة وفي كل المساحات، ولا تختفي حين تكون اللعبة في المقدمة."""
+    import ctypes
+    C = ctypes
+    objc = C.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+    objc.sel_registerName.restype = C.c_void_p
+    objc.sel_registerName.argtypes = [C.c_char_p]
+    addr = C.cast(objc.objc_msgSend, C.c_void_p).value
+
+    def send(obj, sel, restype=C.c_void_p, argtypes=(), *args):
+        f = C.CFUNCTYPE(restype, C.c_void_p, C.c_void_p, *argtypes)(addr)
+        return f(obj, objc.sel_registerName(sel.encode()), *args)
+    win = send(C.c_void_p(int(nsview)), "window")
+    if not win:
+        return False
+    win = C.c_void_p(win)
+    # CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary
+    send(win, "setCollectionBehavior:", None, (C.c_ulong,), 1 | 16 | 64 | 256)
+    send(win, "setLevel:", None, (C.c_long,), 25)  # NSStatusWindowLevel: فوق نوافذ الألعاب
+    send(win, "setHidesOnDeactivate:", None, (C.c_bool,), False)
+    send(win, "setIgnoresMouseEvents:", None, (C.c_bool,), True)
+    send(win, "setHasShadow:", None, (C.c_bool,), False)
+    return True
+
+
+def win_exclude_capture(hwnd):
+    """ويندوز 10 (2004+): الطبقة لا تظهر في لقطات الشاشة، فنصوّر النافذة والطبقة ظاهرة بلا وميض."""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(int(hwnd), 0x11))  # WDA_EXCLUDEFROMCAPTURE
+    except Exception:  # noqa
+        return False
+
+
+def x11_overlay_window(wid):
+    """وضع الألعاب في ستيم دك (gamescope) يعرض النافذة التي تحمل هذه الخاصية فوق اللعبة."""
+    try:
+        _X11.get().set_cardinal(int(wid), "GAMESCOPE_EXTERNAL_OVERLAY", 1)
+        return True
+    except Exception:  # noqa
+        return False
+# =====================================================================
 # 8) سطر الأوامر
 # =====================================================================
 def cli(argv):
@@ -20601,6 +21659,452 @@ def qt_gui():
                 pass
         return sorted(set(pids))
 
+    # ---------------------------------------------------------------
+    # ترجمة الشاشة: طبقة شفافة فوق نافذة اللعبة تعرض العربية مكان النص الأصلي
+    # (القراءة والذاكرة والنوافذ في screen/screen_core.py)
+    # ---------------------------------------------------------------
+    class ScreenOverlay(QtWidgets.QWidget):
+        """نافذة بلا إطار، شفافة، لا تستقبل الفأرة ولا التركيز، فوق كل النوافذ."""
+
+        def __init__(self):
+            super().__init__(None)
+            fl = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool
+                  | Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus
+                  | Qt.WindowType.NoDropShadowWindowHint)
+            if sys.platform.startswith("linux"):
+                fl |= Qt.WindowType.X11BypassWindowManagerHint  # فوق الألعاب بملء الشاشة في KWin
+            self.setWindowFlags(fl)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            _aw = getattr(Qt.WidgetAttribute, "WA_MacAlwaysShowToolWindow", None)
+            if _aw is not None:
+                self.setAttribute(_aw)  # الماك يخفي نوافذ الأدوات حين تكون اللعبة في المقدمة
+            self.setWindowTitle("Game Arabizer Overlay")
+            self.items = []
+            self.alpha = 0.9
+            self.status = ""
+            self.status_until = 0.0
+            self.native_done = False
+            self.excluded = False
+            self._st = QtCore.QTimer(self)
+            self._st.setSingleShot(True)
+            self._st.timeout.connect(self.update)
+
+        def native_setup(self):
+            """ضبط خاص بكل نظام بعد أن تُنشأ النافذة فعلاً. يعيد True إن كانت الطبقة مستثناة من التصوير."""
+            if self.native_done:
+                return self.excluded
+            self.native_done = True
+            try:
+                wid = int(self.winId())
+                plat = QtGui.QGuiApplication.platformName()  # offscreen (الفحص): المعرّف ليس نافذة نظام حقيقية
+                if plat == "cocoa":
+                    mac_overlay_window(wid)
+                elif plat == "windows":
+                    self.excluded = win_exclude_capture(wid)
+                elif plat == "xcb":
+                    x11_overlay_window(wid)
+            except Exception as e:  # noqa — الطبقة تعمل بدونه، فقط قد لا تظهر فوق ملء الشاشة
+                print("overlay native:", e)
+            return self.excluded
+
+        def flash(self, text, ms=3500):
+            self.status = text or ""
+            self.status_until = time.time() + ms / 1000.0
+            self._st.start(ms + 50)
+            self.update()
+
+        def set_items(self, items):
+            """items: [(x, y, w, h, lh, n, text)] بإحداثيات الطبقة."""
+            out = []
+            W, H = max(1, self.width()), max(1, self.height())
+            base = QtGui.QFont(QtWidgets.QApplication.font())
+            base.setBold(True)
+            for x, y, w, h, lh, n, text in items:
+                pad = max(3.0, lh * 0.16)
+                r = QtCore.QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
+                short = n == 1 and len(text) < 40
+                flags = int((Qt.AlignmentFlag.AlignHCenter if short else Qt.AlignmentFlag.AlignRight)
+                            | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap)
+                size = max(11, min(int(lh * 0.82), 44))
+                f = QtGui.QFont(base)
+                need = None
+                while True:
+                    f.setPixelSize(size)
+                    br = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, max(10.0, r.width() - 2 * pad), 1e5),
+                                                             flags, text)
+                    need = br.height() + 2 * pad
+                    if need <= r.height() + lh * 0.25 or size <= 11:
+                        break
+                    size -= 1
+                if need > r.height():
+                    r.setHeight(need)  # العربية أطول من المساحة: الصندوق يمتد للأسفل
+                if r.bottom() > H:
+                    r.moveBottom(H)
+                if r.top() < 0:
+                    r.moveTop(0)
+                if r.right() > W:
+                    r.moveRight(W)
+                if r.left() < 0:
+                    r.moveLeft(0)
+                out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text})
+            self.items = out
+            self.update()
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
+            bg = QtGui.QColor(12, 14, 20, int(255 * max(0.3, min(1.0, self.alpha))))
+            for it in self.items:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(bg)
+                p.drawRoundedRect(it["rect"], 6, 6)
+                p.setFont(it["font"])
+                p.setPen(QtGui.QColor(255, 255, 255))
+                pd = it["pad"]
+                p.drawText(it["rect"].adjusted(pd, pd * 0.5, -pd, -pd * 0.5), it["flags"], it["text"])
+            if self.status and time.time() < self.status_until:
+                f = QtGui.QFont(QtWidgets.QApplication.font())
+                f.setPixelSize(13)
+                f.setBold(True)
+                p.setFont(f)
+                fm = QtGui.QFontMetricsF(f)
+                t = "ع  " + self.status
+                tw = min(fm.horizontalAdvance(t) + 24, self.width() - 16)
+                r = QtCore.QRectF(self.width() - tw - 10, 10, tw, 28)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(20, 24, 32, 225))
+                p.drawRoundedRect(r, 14, 14)
+                p.setPen(QtGui.QColor(127, 227, 201))
+                p.drawText(r.adjusted(12, 0, -12, 0), int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
+                    t, Qt.TextElideMode.ElideLeft, r.width() - 24))
+            p.end()
+
+
+    class ScreenSession(QtCore.QObject):
+        """جلسة ترجمة شاشة لنافذة واحدة: تتبع مكانها، تصوّرها دورياً، تقرأ النص في الخلفية،
+    تترجم ما لم يُترجم من قبل (مع الذاكرة) وتعرضه في الطبقة."""
+
+        def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None):
+            super().__init__(main)
+            self.main = main
+            self.win = dict(win)
+            self.root = root
+            self.backend = backend or screen_backend()[0]
+            self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
+            self.memory = ScreenMemory(screen_mem_key(root, win))
+            self.tr_fn = tr_fn or (lambda t: main.live.translate(t, "none", 90))
+            self.grab = grab
+            self.on_end = on_end
+            self.mac = sys.platform == "darwin" and grab is None and int(win.get("id") or 0) > 0
+            self.overlay = ScreenOverlay()
+            try:
+                self.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
+            except (TypeError, ValueError):
+                pass
+            self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
+            self.prev_keys = set()
+            self.inflight = set()
+            self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
+            self.sig = None
+            self.busy = False
+            self.alive = True
+            self.misses = 0
+            self.errors = 0
+            self.n_ocr = 0
+            self.n_tr = 0
+            self.last_err = ""
+            self.tmp = os.path.join(SCREEN_DIR, "shot_%d.png" % os.getpid())
+            import concurrent.futures
+            self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+            self.timer = QtCore.QTimer(self)
+            self.timer.setInterval(max(400, int(cfg.get("screen_interval") or 1200)))
+            self.timer.timeout.connect(self.tick)
+            self.follow = QtCore.QTimer(self)
+            self.follow.setInterval(300)
+            self.follow.timeout.connect(self.follow_window)
+
+        # ---------- التشغيل والإيقاف ----------
+        def start(self):
+            os.makedirs(SCREEN_DIR, exist_ok=True)
+            self.place(self.win)
+            self.overlay.show()
+            self.overlay.native_setup()
+            self.overlay.raise_()
+            self.overlay.flash("ترجمة الشاشة تعمل — %s للإيقاف" % screen_hotkey_text(), 4000)
+            self.timer.start()
+            if not self.mac and self.grab is None:
+                self.follow.start()
+            QtCore.QTimer.singleShot(60, self.tick)
+
+        def stop(self):
+            if not self.alive:
+                return
+            self.alive = False
+            self.timer.stop()
+            self.follow.stop()
+            try:
+                self.pool.shutdown(wait=False)
+            except Exception:  # noqa
+                pass
+            self.memory.save()
+            try:
+                self.overlay.hide()
+                self.overlay.deleteLater()
+            except RuntimeError:
+                pass
+            try:
+                os.remove(self.tmp)
+            except OSError:
+                pass
+
+        def end(self, msg):
+            """انتهت الجلسة من تلقاء نفسها (أُغلقت اللعبة / خطأ متكرر)."""
+            if not self.alive:
+                return
+            self.stop()
+            if self.on_end:
+                self.on_end(self, msg)
+
+        # ---------- مكان النافذة ----------
+        def _dpr(self):
+            if self.mac:
+                return 1.0  # الماك يعطي النقاط مباشرة
+            try:
+                scr = QtGui.QGuiApplication.primaryScreen()
+                return float(scr.devicePixelRatio()) or 1.0
+            except Exception:  # noqa
+                return 1.0
+
+        def geom_rect(self, w):
+            d = self._dpr()
+            return QtCore.QRect(int(round(w["x"] / d)), int(round(w["y"] / d)), max(1, int(round(w["w"] / d))),
+                                max(1, int(round(w["h"] / d))))
+
+        def place(self, w):
+            r = self.geom_rect(w)
+            if r != self.overlay.geometry():
+                same_size = r.size() == self.overlay.size()
+                self.overlay.setGeometry(r)
+                if not same_size:
+                    self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
+                    self.sig = None
+                    self.overlay.set_items([])
+            for k in ("x", "y", "w", "h"):
+                self.win[k] = w[k]
+
+        def follow_window(self):
+            if not self.alive:
+                return
+            try:
+                w = window_by_id(self.win["id"])
+            except Exception:  # noqa
+                w = None
+            if not w or w["w"] < 50:
+                self.misses += 1
+                if self.misses >= 6:
+                    self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
+                return
+            self.misses = 0
+            self.place(w)
+            if sys.platform.startswith("linux"):
+                self.overlay.raise_()
+
+        # ---------- التصوير ----------
+        @staticmethod
+        def _blank(img):
+            s = img.scaled(16, 16, Qt.AspectRatioMode.IgnoreAspectRatio).convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+            b = bytes(s.constBits())[:s.sizeInBytes()]
+            return not b or max(b) - min(b) < 4
+
+        def _grab_qt(self):
+            if self.grab is not None:
+                return self.grab(self.win)
+            r = self.geom_rect(self.win)
+            scr = QtGui.QGuiApplication.screenAt(r.center()) or QtGui.QGuiApplication.primaryScreen()
+            if sys.platform.startswith("linux"):
+                img = scr.grabWindow(int(self.win["id"])).toImage()  # النافذة وحدها: طبقتنا ليست فيها
+                if not img.isNull() and not self._blank(img):
+                    return img
+            sg = scr.geometry()
+            hide = not self.overlay.excluded
+            if hide:  # التصوير من الشاشة نفسها: نخفي الطبقة لحظة كي لا نقرأ ترجمتنا
+                self.overlay.setWindowOpacity(0.0)
+                QtWidgets.QApplication.processEvents()
+            try:
+                return scr.grabWindow(0, r.x() - sg.x(), r.y() - sg.y(), r.width(), r.height()).toImage()
+            finally:
+                if hide:
+                    self.overlay.setWindowOpacity(1.0)
+
+        def tick(self):
+            if not self.alive or self.busy:
+                return
+            self.busy = True
+            geom = dict(self.win)
+            if self.mac:
+                threading.Thread(target=self._work_mac, daemon=True).start()
+                return
+            try:
+                img = self._grab_qt()
+            except Exception as e:  # noqa
+                self.busy = False
+                self.fail(e)
+                return
+            if img is None or img.isNull():
+                self.busy = False
+                return
+            threading.Thread(target=self._work, args=(img, geom), daemon=True).start()
+
+        def _work_mac(self):
+            try:
+                w = window_by_id(self.win["id"])
+                if not w:
+                    self.main.bridge.ui.emit(lambda: self._mac_missing())
+                    return
+                mac_capture(w["id"], self.tmp)
+                img = QtGui.QImage(self.tmp)
+                if img.isNull():
+                    raise RuntimeError("صورة النافذة فارغة")
+                self._work(img, w, saved=True)
+            except Exception as e:  # noqa
+                self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+        def _mac_missing(self):
+            self.busy = False
+            self.misses += 1
+            if self.misses >= 3:
+                self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
+
+        def _work(self, img, geom, saved=False):
+            """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة."""
+            try:
+                small = img.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation).convertToFormat(
+                    QtGui.QImage.Format.Format_Grayscale8)
+                sig = bytes(small.constBits())[:small.sizeInBytes()]
+                old = self.sig
+                if old is not None and len(old) == len(sig) and \
+                        sum(abs(a - b) for a, b in zip(old, sig)) / float(len(sig)) < 1.2:
+                    self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))  # لم يتغير شيء
+                    return
+                src = img
+                if self.backend == "tesseract" and img.height() < 900:  # Tesseract يقرأ الخط الصغير أفضل مكبّراً
+                    src = img.scaled(img.width() * 2, img.height() * 2, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+                    saved = False
+                if not saved:
+                    src.save(self.tmp, "PNG")
+                paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                d = 1.0 if self.mac else self._dpr()
+                sx = (geom["w"] / d) / float(max(1, src.width()))
+                sy = (geom["h"] / d) / float(max(1, src.height()))
+                out = [{"src": p["text"], "x": p["x"] * sx, "y": p["y"] * sy, "w": p["w"] * sx, "h": p["h"] * sy,
+                        "lh": p["lh"] * sy, "n": p["n"]} for p in paras]
+                self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
+            except Exception as e:  # noqa
+                self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+        # ---------- العرض والترجمة ----------
+        def apply(self, geom, paras, sig):
+            self.busy = False
+            if not self.alive:
+                return
+            if self.mac:
+                self.misses = 0
+                self.place(geom)
+            elif any(geom[k] != self.win[k] for k in ("w", "h")):
+                return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
+            self.errors = 0
+            self.sig = sig
+            if paras is None:
+                return
+            self.n_ocr += 1
+            keys = set()
+            for p in paras:
+                k = screen_norm(p["src"])
+                keys.add(k)
+                if self.memory.get(p["src"]) is None and k not in self.inflight and not self._skipped(k) and \
+                        (k in self.prev_keys or self.grab is not None):
+                    # يُترجم النص حين يثبت لقطتين متتاليتين (نص يُكتب حرفاً حرفاً لا يستهلك الترجمة)
+                    self.request(p["src"])
+            self.prev_keys = keys
+            self.paras = paras
+            self.render()
+            if any(screen_norm(p["src"]) not in self.inflight and not self._skipped(screen_norm(p["src"]))
+                   and self.memory.get(p["src"]) is None for p in paras):
+                self.sig = None  # نص ظهر مرة واحدة: نقرأ ثانية في اللقطة القادمة حتى لو لم تتغير الصورة، ثم نترجمه
+
+        def _skipped(self, k):
+            t = self.skip.get(k)
+            return t is not None and time.time() < t
+
+        def request(self, src):
+            k = screen_norm(src)
+            self.inflight.add(k)
+
+            def job():
+                tr, err = None, None
+                try:
+                    tr = self.tr_fn(src)
+                except Exception as e:  # noqa
+                    err = friendly_error(e)
+                self.main.bridge.ui.emit(lambda: self._translated(src, k, tr, err))
+            try:
+                self.pool.submit(job)
+            except RuntimeError:  # الجلسة أُغلقت
+                self.inflight.discard(k)
+
+        def _translated(self, src, k, tr, err):
+            self.inflight.discard(k)
+            if not self.alive:
+                return
+            if tr and tr.strip() and tr.strip() != src.strip():
+                self.memory.put(src, tr.strip())
+                self.n_tr += 1
+                self.render()
+                return
+            # لم تُترجم (خطأ شبكة، أو بقي النص كما هو مثل اسم): لا نعيد طلبها مع كل لقطة
+            self.skip[k] = time.time() + (60 if err else 3600)
+            if err:
+                self.last_err = err
+                self.overlay.flash("⚠ " + err[:120], 5000)
+
+        def render(self):
+            items = []
+            pending = 0
+            for p in self.paras:
+                tr = self.memory.get(p["src"])
+                if tr:
+                    items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr))
+                else:
+                    pending += 1
+            self.overlay.set_items(items)
+            if pending and self.inflight:
+                self.overlay.flash("يترجم %d…" % pending, 1500)
+
+        def fail(self, e):
+            if not self.alive:
+                return
+            msg = str(e)
+            if "NEED_TESSERACT" in msg:
+                self.end("NEED_TESSERACT")
+                return
+            self.errors += 1
+            self.last_err = msg
+            self.overlay.flash("⚠ " + msg[:140], 5000)
+            if self.errors >= 6:
+                self.end("توقفت ترجمة الشاشة بعد أخطاء متكررة: " + msg[:200])
+
+
+    def screen_hotkey_text(seq=None):
+        s = seq or cfg.get("screen_hotkey") or SCREEN_HOTKEY_DEFAULT
+        try:
+            return QtGui.QKeySequence(s).toString(QtGui.QKeySequence.SequenceFormat.NativeText) or s
+        except Exception:  # noqa
+            return s
     class Main(QtWidgets.QMainWindow):
         def __init__(self):
             super().__init__()
@@ -20832,6 +22336,10 @@ def qt_gui():
                                    lambda k, t: self.bridge.live.emit(k, t))
             threading.Thread(target=rgss_ui_live_loop, args=(self.live,), daemon=True).start()
             threading.Thread(target=ue_live_loop, args=(self.live,), daemon=True).start()
+            try:  # ترجمة الشاشة (OCR) لأي لعبة + اختصارها العام — ميزة إضافية لا تمنع فتح البرنامج
+                self.screen_init()
+            except Exception as _ex:  # noqa
+                print("screen init:", _ex)
 
             def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
                 for g_ in lib_load():
@@ -21996,6 +23504,12 @@ def qt_gui():
             gi.setPixmap(make_icon("globe", "#8A90A0", 20).pixmap(20, 20))
             ah.addWidget(gi)
             ah.addStretch(1)
+            _scr_on = bool(e.get("screen_tr"))
+            _sb = button("🖥 ترجمة الشاشة: تعمل" if _scr_on else "🖥 ترجمة الشاشة", "accentPill" if _scr_on else "pillBtn",
+                         lambda: self.screen_game_toggle(p, not bool((lib_get(p) or {}).get("screen_tr"))))
+            _sb.setToolTip("يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
+                           "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
+            ah.addWidget(_sb)
             ah.addWidget(button("🩺 فحص التعريب", "pillBtn", lambda: self.verify_ui(p)))
             al.addLayout(ah)
             cnt = QtWidgets.QHBoxLayout()
@@ -23079,6 +24593,12 @@ def qt_gui():
                 a.setChecked(it.get("live_tr", True) is not False)
                 a.setToolTip("أي نص فات التعريب يُترجم عند ظهوره ويُحفظ للمرات القادمة")
                 a.toggled.connect(lambda on, p=p: main.live_tr_toggle(p, on))
+            sa = t.addAction("🖥  ترجمة الشاشة أثناء اللعب (%s)" % screen_hotkey_text())
+            sa.setCheckable(True)
+            sa.setChecked(bool(it.get("screen_tr")))
+            sa.setToolTip("لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من الشاشة ويعرض العربية فوقه، "
+                          "ويحفظ الترجمات للمرات القادمة")
+            sa.toggled.connect(lambda on, p=p: main.screen_game_toggle(p, on))
             t.addSeparator()
             t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
             t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
@@ -23451,11 +24971,17 @@ def qt_gui():
             box.setWindowTitle("لم يُعثر على نصوص")
             box.setIcon(QtWidgets.QMessageBox.Icon.Information)
             box.setText("ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
-            box.setInformativeText("أرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) لنضيف دعمها.")
-            send = box.addButton("📤 أرسل تقرير", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.setInformativeText("العبها مترجمة الآن بـ«ترجمة الشاشة»: يقرأ البرنامج النص من الشاشة ويعرض العربية "
+                                   "فوقه (%s للتشغيل والإيقاف).\nوأرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) "
+                                   "لنضيف دعم محركها." % screen_hotkey_text())
+            scr = box.addButton("🖥 العب بترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            send = box.addButton("📤 أرسل تقرير", QtWidgets.QMessageBox.ButtonRole.ActionRole)
             box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
             box.exec()
-            if box.clickedButton() is send:
+            if box.clickedButton() is scr:
+                lib_set(p, screen_tr=True)
+                self.play(p)
+            elif box.clickedButton() is send:
                 self.report_ui(p)
 
         def patch_copy_offer(self, p):
@@ -23745,6 +25271,10 @@ def qt_gui():
                 self.sync_running(p)
                 if not self.run_timer.isActive():
                     self.run_timer.start(2000)
+            try:
+                self.screen_after_play(p, proc)  # ترجمة الشاشة مفعّلة لهذه اللعبة: تبدأ حين تظهر نافذتها
+            except Exception:  # noqa
+                pass
 
         def poll_running(self):
             for p, (proc, t0) in list(self.running.items()):
@@ -23980,6 +25510,419 @@ def qt_gui():
             self.install_runtime_ui(install_nwjs, "مشغّل ألعاب RPG Maker",
                                     "⏳ تجهيز التشغيل الأصلي لألعاب RPG Maker (مرة واحدة فقط)...", then)
 
+        # ================= ترجمة الشاشة (OCR) لأي لعبة =================
+        def screen_init(self):
+            self.screen = None          # الجلسة الحالية (ScreenSession)
+            self.screen_hk = None       # الاختصار العام
+            self.screen_hk_err = ""
+            self.screen_sc = None       # الاختصار داخل البرنامج
+            self.screen_wait = None     # لعبة شُغّلت وننتظر ظهور نافذتها
+            self._screen_wait_busy = False
+            self._pad_held = set()
+            self.screen_wait_t = QtCore.QTimer(self)
+            self.screen_wait_t.timeout.connect(self._screen_wait_tick)
+            self.screen_hotkey_apply()
+            QtCore.QTimer.singleShot(2000, self._screen_pad_hook)  # يد التحكم تُنشأ بعد النافذة
+
+        def screen_hotkey_apply(self):
+            if self.screen_hk is not None:
+                self.screen_hk.stop()
+                self.screen_hk = None
+            seq = cfg.get("screen_hotkey") or SCREEN_HOTKEY_DEFAULT
+            if self.screen_sc is None:
+                self.screen_sc = QtGui.QShortcut(self)
+                self.screen_sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+                self.screen_sc.activated.connect(lambda *_: self.screen_toggle())
+            self.screen_sc.setKey(QtGui.QKeySequence(seq))
+            self.screen_hk_err = ""
+            if cfg.get("screen_global", True) is False or os.environ.get("ARABIZER_NO_GLOBAL_HOTKEY"):
+                return
+            hk = GlobalHotkey(seq, lambda: self.bridge.ui.emit(lambda: self.screen_toggle(from_hotkey=True)))
+            if hk.start():
+                self.screen_hk = hk
+            else:
+                self.screen_hk_err = hk.error
+
+        def _screen_pad_hook(self):
+            rd = getattr(getattr(self, "pad", None), "reader", None)
+            if rd is not None:
+                try:
+                    rd.button.connect(self._screen_pad_btn)
+                except Exception:  # noqa
+                    pass
+
+        def _screen_pad_btn(self, name, down):
+            if down:
+                self._pad_held.add(name)
+            else:
+                self._pad_held.discard(name)
+                return
+            if cfg.get("screen_pad", True) is False or not set(SCREEN_PAD_COMBO) <= self._pad_held:
+                return
+            # داخل البرنامج نفسه هذان الزران للتنقل؛ الاختصار للعبة في المقدمة (أو لإيقاف ترجمة تعمل)
+            if self.screen is not None or QtWidgets.QApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
+                self._pad_held.clear()
+                self.screen_toggle(from_hotkey=True)
+
+        def screen_toggle(self, p=None, from_hotkey=False):
+            now = time.time()
+            if now - getattr(self, "_screen_last_toggle", 0) < 0.5:  # ضغطة واحدة وصلت من طريقين
+                return
+            self._screen_last_toggle = now
+            if self.screen is not None:
+                self.screen_stop()
+            else:
+                self.screen_start(p, from_hotkey)
+
+        def screen_stop(self, msg="⏸ أوقفت ترجمة الشاشة"):
+            s, self.screen = self.screen, None
+            if s is not None:
+                s.stop()
+                if s.n_tr:
+                    msg += " — حُفظت %d ترجمة جديدة للمرات القادمة" % s.n_tr
+            self.statusBar().showMessage(msg, 8000)
+
+        def _screen_ended(self, s, msg):
+            if self.screen is s:
+                self.screen = None
+            if msg == "NEED_TESSERACT":
+                self.screen_install_tesseract(lambda: self.screen_start(s.root, win=s.win))
+                return
+            self.statusBar().showMessage(msg, 12000)
+
+        def screen_ready(self, then=None):
+            """محرك القراءة وأذونات النظام جاهزة؟ (وإلا نعرض الحل) — يعيد اسم المحرك أو None."""
+            be, why = screen_backend()
+            if not be:
+                if why == "NEED_TESSERACT":
+                    self.screen_install_tesseract(then)
+                else:
+                    QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة", why)
+                return None
+            if QtGui.QGuiApplication.platformName() == "wayland":
+                QtWidgets.QMessageBox.warning(
+                    self, "ترجمة الشاشة",
+                    "الطبقة الشفافة تحتاج جلسة X11 (جلسة Wayland لا تسمح للبرامج بمعرفة مكان نافذة اللعبة).\n"
+                    "في ستيم دك: وضع سطح المكتب يعمل بـ X11 تلقائياً.")
+                return None
+            if sys.platform == "darwin" and mac_screen_access() is False:
+                mac_screen_access(request=True)
+                box = QtWidgets.QMessageBox(self)
+                box.setWindowTitle("إذن تسجيل الشاشة")
+                box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+                box.setText("ترجمة الشاشة تحتاج إذن «تسجيل الشاشة» من الماك لتقرأ نافذة اللعبة.")
+                box.setInformativeText("إعدادات النظام ← الخصوصية والأمن ← تسجيل الشاشة والصوت ← فعّل «معرّب الألعاب»، "
+                                       "ثم أغلق البرنامج وافتحه مرة أخرى. الصور تُقرأ على جهازك ولا تُرسل لأي مكان.")
+                op = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+                box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+                box.exec()
+                if box.clickedButton() is op:
+                    QtGui.QDesktopServices.openUrl(QtCore.QUrl(
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))
+                return None
+            return be
+
+        def screen_install_tesseract(self, then=None):
+            if not sys.platform.startswith("linux"):
+                QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة",
+                                              "قراءة الشاشة هنا تحتاج Tesseract.\nثبّته من github.com/UB-Mannheim/tesseract/wiki "
+                                              "ثم أعد المحاولة.")
+                return
+            if QtWidgets.QMessageBox.question(
+                    self, "ترجمة الشاشة",
+                    "قراءة نصوص الشاشة تحتاج أداة Tesseract (مجانية، تعمل على جهازك بلا إنترنت).\n"
+                    "تنزيلها الآن داخل مجلد البرنامج؟ (حوالي 40 ميغابايت، مرة واحدة — لا تحتاج كلمة مرور ولا تغيّر النظام)") \
+                    != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            self.install_runtime_ui(lambda pr, st: tesseract_install(pr, st), "Tesseract",
+                                    "⏳ تجهيز قراءة الشاشة (مرة واحدة)...", then, title="ترجمة الشاشة")
+
+        def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
+            """grab: دالة تصوير بديلة (للفحص التلقائي بلا شاشة)."""
+            be = self.screen_ready(lambda: self.screen_start(p, from_hotkey, win))
+            if not be:
+                return
+            if be == "tesseract":
+                lang = tess_lang(cfg.get("source_lang"))
+                if lang != "eng":  # لغة اللعبة ليست الإنجليزية: نتأكد من ملف قراءتها (يُنزّل مرة واحدة)
+                    def _lang_job():
+                        try:
+                            ok_ = tess_ensure_lang(lang, lambda m: None)
+                        except Exception:  # noqa
+                            ok_ = False
+                        if not ok_:
+                            self.bridge.ui.emit(lambda: self.statusBar().showMessage(
+                                "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s) — ستُقرأ بالإنجليزية" % lang, 10000))
+                    threading.Thread(target=_lang_job, daemon=True).start()
+            if win is None:
+                try:
+                    wins = list_windows()
+                except Exception as e:  # noqa
+                    QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة", "تعذّرت قراءة نوافذ النظام:\n%s" % e)
+                    return
+                win = self._screen_pick_auto(wins, p, from_hotkey)
+                if win is None:
+                    win = self.screen_pick_dialog(wins, p)
+                    if not win:
+                        return
+            root = p or self._screen_root_for(win)
+            s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended)
+            self.screen = s
+            s.start()
+            name = (lib_get(root) or {}).get("name") if root else None
+            self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
+                                         % (name or window_label(win), screen_hotkey_text()), 12000)
+            return s
+
+        def _screen_running_games(self):
+            out = []
+            for g, (proc, t0) in list(getattr(self, "running", {}).items()):
+                out.append((t0, g, getattr(proc, "pid", None)))
+            for g, pids in list(getattr(self, "ext_running", {}).items()):
+                for pid in pids or []:
+                    out.append((0, g, pid))
+            out.sort(key=lambda x: -x[0])
+            return out
+
+        def _screen_hints(self, g):
+            e = lib_get(g) or {}
+            hints = [e.get("name") or "", game_name(g), os.path.basename(g.rstrip("/\\"))]
+            try:
+                how = find_launch(e) or {}
+                if how.get("target"):
+                    hints.append(os.path.splitext(os.path.basename(str(how["target"])))[0])
+            except Exception:  # noqa
+                pass
+            return [h for h in hints if h]
+
+        def _screen_pick_auto(self, wins, p, from_hotkey):
+            if not wins:
+                return None
+            if from_hotkey and QtWidgets.QApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
+                return wins[0]  # الاختصار ضُغط داخل اللعبة: النافذة الأمامية هي اللعبة
+            games = [(0, p, None)] if p else self._screen_running_games()
+            for _t, g, pid in games:
+                pids = set()
+                if pid:
+                    pids = descendant_pids(pid)
+                elif g in getattr(self, "running", {}):
+                    pids = descendant_pids(self.running[g][0].pid)
+                w = guess_game_window(wins, self._screen_hints(g), pids)
+                if w:
+                    return w
+            return None
+
+        def _screen_root_for(self, win):
+            for _t, g, pid in self._screen_running_games():
+                if pid and win.get("pid") in descendant_pids(pid):
+                    return g
+            return None
+
+        def screen_pick_dialog(self, wins, p=None):
+            dlg = QtWidgets.QDialog(self)
+            dlg.setWindowTitle("ترجمة الشاشة — اختر نافذة اللعبة")
+            dlg.setMinimumWidth(520)
+            v = QtWidgets.QVBoxLayout(dlg)
+            v.addWidget(label("اختر النافذة التي تريد ترجمة نصوصها:" if wins else
+                              "لا أرى أي نافذة مفتوحة. شغّل اللعبة أولاً ثم أعد المحاولة.", "muted", True))
+            lst = QtWidgets.QListWidget()
+            for w in wins:
+                lst.addItem(window_label(w))
+            if wins:
+                lst.setCurrentRow(0)
+            lst.itemDoubleClicked.connect(lambda *_: dlg.accept())
+            v.addWidget(lst, 1)
+            v.addWidget(label("نصيحة: شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود» (Borderless)، ثم اضغط %s "
+                              "وأنت داخل اللعبة." % screen_hotkey_text(), "muted", True))
+            bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                            | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            v.addWidget(bb)
+            if not dlg.exec() or not wins or lst.currentRow() < 0:
+                return None
+            return wins[lst.currentRow()]
+
+        def screen_game_toggle(self, p, on):
+            """من قائمة اللعبة: ترجمة الشاشة تبدأ تلقائياً كلما شُغّلت هذه اللعبة."""
+            lib_set(p, screen_tr=bool(on))
+            if on:
+                if self.screen is None and any(g == p for _t, g, _pid in self._screen_running_games()):
+                    self.screen_start(p)
+                else:
+                    self.statusBar().showMessage("🖥 ترجمة الشاشة ستعمل تلقائياً عند تشغيل «%s» — %s للتشغيل والإيقاف"
+                                                 % ((lib_get(p) or {}).get("name") or game_name(p), screen_hotkey_text()),
+                                                 12000)
+            elif self.screen is not None and self.screen.root == p:
+                self.screen_stop()
+            if self.game_path == p:
+                self.open_game(p)
+
+        def screen_after_play(self, p, proc):
+            """بعد تشغيل لعبة فُعّلت لها ترجمة الشاشة: ننتظر نافذتها ثم نبدأ."""
+            if not (lib_get(p) or {}).get("screen_tr") or self.screen is not None:
+                return
+            self.screen_wait = {"p": p, "pid": getattr(proc, "pid", None), "t0": time.time(), "until": time.time() + 180}
+            self.screen_wait_t.start(2500)
+
+        def _screen_wait_tick(self):
+            w = self.screen_wait
+            if not w or self.screen is not None:
+                self.screen_wait_t.stop()
+                self.screen_wait = None
+                return
+            if time.time() > w["until"]:
+                self.screen_wait_t.stop()
+                self.screen_wait = None
+                self.statusBar().showMessage("لم أتعرف على نافذة اللعبة تلقائياً — اضغط %s داخل اللعبة لتشغيل ترجمة الشاشة"
+                                             % screen_hotkey_text(), 15000)
+                return
+            if time.time() - w["t0"] < 5 or self._screen_wait_busy:  # نترك اللعبة تفتح نافذتها الحقيقية أولاً
+                return
+            self._screen_wait_busy = True
+            hints = self._screen_hints(w["p"])
+
+            def job():
+                win = None
+                try:
+                    pids = descendant_pids(w["pid"]) if w.get("pid") else set()
+                    win = guess_game_window(list_windows(), hints, pids)
+                except Exception:  # noqa
+                    pass
+
+                def done():
+                    self._screen_wait_busy = False
+                    if win and self.screen_wait is w and self.screen is None:
+                        self.screen_wait_t.stop()
+                        self.screen_wait = None
+                        self.screen_start(w["p"], win=win)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def screen_offer_unsupported(self, p):
+            """لعبة لم نجد نصوصها: ترجمة الشاشة هي الحل الآن."""
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle("ترجمة الشاشة")
+            box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            box.setText("يمكنك لعب «%s» مترجمة الآن عبر ترجمة الشاشة." % game_name(p))
+            box.setInformativeText("يقرأ البرنامج نص اللعبة من الشاشة ويعرض العربية فوقه مباشرة، ويحفظ كل ترجمة "
+                                   "فتظهر فوراً في المرات القادمة. الاختصار: %s (تشغيل/إيقاف)." % screen_hotkey_text())
+            go = box.addButton("▶ شغّلها مع ترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is go:
+                lib_set(p, screen_tr=True)
+                self.play(p)
+
+        def build_screen_settings(self, srow, rows_card):
+            """قسم «ترجمة الشاشة» في الإعدادات."""
+            be, why = screen_backend()
+            if be == "vision":
+                eng = "Vision المدمج في الماك (بلا تنزيل)"
+            elif be == "tesseract":
+                eng = "Tesseract — %s" % (tesseract_binary() or "")
+            else:
+                eng = "غير جاهز: " + ("يحتاج Tesseract" if why == "NEED_TESSERACT" else why)
+            eng_btn = None
+            if why == "NEED_TESSERACT":
+                eng_btn = button("تنزيل Tesseract", "accentPill",
+                                 lambda: self.screen_install_tesseract(lambda: self.show_settings("screen")))
+            elif sys.platform == "darwin":
+                eng_btn = button("إذن تسجيل الشاشة", "pillBtn", lambda: (mac_screen_access(request=True), QtGui.QDesktopServices.openUrl(
+                    QtCore.QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))))
+            key = QtWidgets.QKeySequenceEdit(QtGui.QKeySequence(cfg.get("screen_hotkey") or SCREEN_HOTKEY_DEFAULT))
+            key.setMinimumWidth(170)
+            try:
+                key.setMaximumSequenceLength(1)
+            except AttributeError:
+                pass
+            hk_note = label("", "setDesc", True)
+
+            def _hk_status():
+                if cfg.get("screen_global", True) is False:
+                    hk_note.setText("يعمل داخل البرنامج فقط (الاختصار العام متوقف)")
+                elif getattr(self, "screen_hk", None) is not None:
+                    hk_note.setText("✔ يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+                elif not hasattr(self, "screen_hk"):  # الإعدادات تُبنى قبل تسجيل الاختصار عند الفتح
+                    hk_note.setText("يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+                else:
+                    hk_note.setText("⚠ " + (getattr(self, "screen_hk_err", "") or "لم يُسجَّل") + " — يبقى يعمل داخل البرنامج")
+
+            def _hk_save():
+                s_ = key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
+                if not s_:
+                    return
+                cfg["screen_hotkey"] = s_
+                save_cfg(cfg)
+                self.screen_hotkey_apply()
+                _hk_status()
+            key.editingFinished.connect(_hk_save)
+            _hk_status()
+            kw = QtWidgets.QWidget()
+            kl = QtWidgets.QVBoxLayout(kw)
+            kl.setContentsMargins(0, 0, 0, 0)
+            kl.setSpacing(4)
+            kl.addWidget(key)
+            kl.addWidget(hk_note)
+            glob_cb = QtWidgets.QCheckBox()
+            glob_cb.setChecked(cfg.get("screen_global", True) is not False)
+            glob_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_global", bool(on)), save_cfg(cfg),
+                                                self.screen_hotkey_apply(), _hk_status()))
+            pad_cb = QtWidgets.QCheckBox()
+            pad_cb.setChecked(cfg.get("screen_pad", True) is not False)
+            pad_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_pad", bool(on)), save_cfg(cfg)))
+            spd = QtWidgets.QComboBox()
+            spd_vals = [(700, "سريع (كل 0.7 ثانية)"), (1200, "عادي (كل 1.2 ثانية)"), (2500, "موفّر للبطارية (كل 2.5 ثانية)")]
+            for _v, t_ in spd_vals:
+                spd.addItem(t_)
+            cur = int(cfg.get("screen_interval") or 1200)
+            spd.setCurrentIndex(min(range(3), key=lambda i: abs(spd_vals[i][0] - cur)))
+
+            def _spd(i):
+                cfg["screen_interval"] = spd_vals[i][0]
+                save_cfg(cfg)
+                if getattr(self, "screen", None) is not None:
+                    self.screen.timer.setInterval(spd_vals[i][0])
+            spd.currentIndexChanged.connect(_spd)
+            bgc = QtWidgets.QComboBox()
+            bg_vals = [(1.0, "معتمة (تخفي النص الأصلي كلياً)"), (0.9, "شبه معتمة"), (0.7, "شفافة قليلاً")]
+            for _v, t_ in bg_vals:
+                bgc.addItem(t_)
+            cur_a = float(cfg.get("screen_alpha", 0.9))
+            bgc.setCurrentIndex(min(range(3), key=lambda i: abs(bg_vals[i][0] - cur_a)))
+
+            def _bg(i):
+                cfg["screen_alpha"] = bg_vals[i][0]
+                save_cfg(cfg)
+                if getattr(self, "screen", None) is not None:
+                    self.screen.overlay.alpha = bg_vals[i][0]
+                    self.screen.overlay.update()
+            bgc.currentIndexChanged.connect(_bg)
+            nfiles, nmem = screen_memory_stats()
+            mem_lbl = "%d ترجمة محفوظة في %d لعبة" % (nmem, nfiles) if nmem else "لا توجد ترجمات محفوظة بعد"
+
+            def _clear():
+                if QtWidgets.QMessageBox.question(self, "ترجمة الشاشة", "حذف كل ترجمات الشاشة المحفوظة؟ "
+                                                  "ستُترجم النصوص من جديد عند ظهورها.") != QtWidgets.QMessageBox.StandardButton.Yes:
+                    return
+                import shutil
+                shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
+                self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
+            return rows_card([
+                srow("translate", "ترجمة الشاشة",
+                     "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
+                     "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
+                     button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
+                srow("search", "محرك القراءة", eng, eng_btn),
+                srow("bolt", "اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
+                     "التحكم في Steam", kw),
+                srow("bolt", "الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
+                srow("library", "زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
+                srow("refresh", "سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
+                srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي", bgc),
+                srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
+                     button("حذف", "pillBtn", _clear)),
+            ])
         # ---------- تحديث إلى إصدار أحدث وصل للجهاز ----------
         def check_new_version(self):
             try:
@@ -25408,6 +27351,10 @@ def qt_gui():
                         ("translate", "الترجمة", "translate", [c1]),
                         ("display", "عرض النص", "book", [c2]),
                         ("accounts", "الحسابات", "globe", [c5])]
+            try:
+                sections.insert(3, ("screen", "ترجمة الشاشة", "translate", [self.build_screen_settings(srow, rows_card)]))
+            except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
+                print("screen settings:", _ex)
             if c4 is not None:
                 sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
             if c3 is not None:
@@ -26872,6 +28819,14 @@ def qt_gui():
                 if r == QtWidgets.QMessageBox.StandardButton.Yes:
                     self.save_to_game()
             self.stop.set()
+            try:
+                if getattr(self, "screen", None) is not None:
+                    self.screen.stop()
+                    self.screen = None
+                if getattr(self, "screen_hk", None) is not None:
+                    self.screen_hk.stop()
+            except Exception:  # noqa
+                pass
             try:
                 self.live.stop()
                 ollama_stop()
