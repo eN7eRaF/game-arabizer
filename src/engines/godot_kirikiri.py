@@ -340,10 +340,12 @@ def engine_pre_prepare(info, log=print):
         pinfo = pak_open(info["ue_pak"])
         for n in info["ue_locres"]:
             dst = os.path.join(work, *n.split("/"))
-            if not os.path.exists(dst):
+            if not os.path.exists(dst) or os.path.getsize(dst) == 0:  # ملف فارغ من محاولة فشلت سابقاً
+                data = pak_read(info["ue_pak"], pinfo, pinfo["files"][n])  # نقرأ أولاً: لا نترك ملفاً فارغاً
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as o:
-                    o.write(pak_read(info["ue_pak"], pinfo, pinfo["files"][n]))
+                with open(dst + ".tmp", "wb") as o:
+                    o.write(data)
+                os.replace(dst + ".tmp", dst)
     if info.get("pck") and os.path.isfile(info["pck"]):  # Godot: نستخرج ملفات النصوص من الأرشيف
         work = info["work"]
         if not os.path.isdir(work):

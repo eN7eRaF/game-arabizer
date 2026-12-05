@@ -775,12 +775,13 @@ def _patch_confirm(self, p, name, plan, err, from_copy=False):
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
-def unsupported_offer(self, p):
-    """لعبة لم يُعثر فيها على نصوص: نعرض إرسال تقرير بملفاتها لنضيف دعم محركها."""
+def unsupported_offer(self, p, reason=None):
+    """لعبة لم يُعثر فيها على نصوص (أو نصوصها في صيغة/ضغط غير مدعوم): ترجمة الشاشة الآن + تقرير لدعمها."""
     box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle("لم يُعثر على نصوص")
+    box.setWindowTitle("تعذّر التعريب العادي" if reason else "لم يُعثر على نصوص")
     box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-    box.setText("ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
+    box.setText(("تعذّر تعريب «%s» بالطريقة العادية: %s" % (game_name(p), reason)) if reason else
+                "ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
     box.setInformativeText("العبها مترجمة الآن بـ«ترجمة الشاشة»: يقرأ البرنامج النص من الشاشة ويعرض العربية "
                            "فوقه (%s للتشغيل والإيقاف).\nوأرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) "
                            "لنضيف دعم محركها." % screen_hotkey_text())

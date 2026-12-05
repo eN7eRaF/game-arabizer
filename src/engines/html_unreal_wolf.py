@@ -385,8 +385,63 @@ def pak_open(path):
     return {"ver": ver, "mount": mount, "files": files, "comp": comp}
 
 
+_OODLE = {}
+
+
+def oodle_dll(pak_path):
+    """أداة فك Oodle التي تأتي مع اللعبة نفسها (oo2core_*_win64.dll) — نبحث صعوداً من مجلد الأرشيف."""
+    d = os.path.dirname(os.path.abspath(pak_path))
+    for _ in range(6):
+        for sub in ("", os.path.join("Engine", "Binaries", "ThirdParty", "Oodle", "Win64")):
+            base = os.path.join(d, sub) if sub else d
+            try:
+                names = sorted((n for n in os.listdir(base) if re.match(r"(?i)oo2core_\d+_win64\.dll$", n)),
+                               reverse=True)
+            except OSError:
+                continue
+            if names:
+                return os.path.join(base, names[0])
+        for root_, _dirs, fs in os.walk(os.path.join(d, "Engine", "Binaries")):  # لا شيء إن لم يوجد المجلد
+            for n in fs:
+                if re.match(r"(?i)oo2core_\d+_win64\.dll$", n):
+                    return os.path.join(root_, n)
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    return None
+
+
+def oodle_decompressor(pak_path):
+    """دالة (بيانات مضغوطة، الحجم الأصلي) ← بيانات، عبر مكتبة اللعبة نفسها. ويندوز فقط."""
+    if os.name != "nt":
+        raise ValueError("ضغط Oodle: فكّه يحتاج ويندوز (أداته مرفقة مع اللعبة كملف ويندوز). "
+                         "على هذا الجهاز استخدم «ترجمة الشاشة»")
+    dll = oodle_dll(pak_path)
+    if not dll:
+        raise ValueError("ضغط Oodle: لم أجد أداة فكّه (oo2core) في مجلد اللعبة")
+    if dll not in _OODLE:
+        import ctypes
+        lib = ctypes.WinDLL(dll)
+        f = lib.OodleLZ_Decompress
+        f.restype = ctypes.c_int64
+        f.argtypes = [ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int, ctypes.c_int,
+                      ctypes.c_int, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p,
+                      ctypes.c_void_p, ctypes.c_int64, ctypes.c_int]
+
+        def dec(data, raw_len, _f=f, _c=ctypes):
+            src = _c.create_string_buffer(bytes(data), len(data))
+            dst = _c.create_string_buffer(raw_len)
+            n = _f(src, len(data), dst, raw_len, 1, 0, 0, None, 0, None, None, None, 0, 3)
+            if n != raw_len:
+                raise ValueError("فشل فك ضغط Oodle (%d من %d)" % (n, raw_len))
+            return dst.raw
+        _OODLE[dll] = dec
+    return _OODLE[dll]
+
+
 def pak_read(path, info, e):
-    """يقرأ ملفاً من الأرشيف (غير مضغوط أو مضغوط بـ zlib). Oodle غير مدعوم."""
+    """يقرأ ملفاً من الأرشيف: غير مضغوط، أو zlib/gzip، أو Oodle (بمكتبة اللعبة نفسها على ويندوز)."""
     import zlib
     if e["enc"]:
         raise ValueError("الملف مشفّر داخل الأرشيف")
@@ -400,14 +455,21 @@ def pak_read(path, info, e):
         name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
         if ver < 8:
             name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
-        if name.lower() not in ("zlib", "gzip"):
+        kind = name.lower()
+        if kind not in ("zlib", "gzip", "oodle"):
             raise ValueError("ضغط %s غير مدعوم" % name)
+        oodle = oodle_decompressor(path) if kind == "oodle" else None
+        bsz = e.get("bsz") or e["usize"]
         out = b""
         for a, b in e["blocks"]:
             fh.seek(a if ver >= 5 else a)  # الإزاحات نسبية للملف منذ الإصدار 5
             if ver >= 5 and a < e["off"]:
                 fh.seek(e["off"] + a)
-            out += zlib.decompress(fh.read(b - a), 47 if name.lower() == "gzip" else 15)
+            chunk = fh.read(b - a)
+            if oodle:
+                out += oodle(chunk, min(bsz, e["usize"] - len(out)))
+            else:
+                out += zlib.decompress(chunk, 47 if kind == "gzip" else 15)
         return out
 
 

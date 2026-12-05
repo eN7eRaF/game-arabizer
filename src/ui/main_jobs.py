@@ -566,6 +566,12 @@ def on_finished(self, r):
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
     if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
         QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
+    elif not r.get("ok") and not r.get("proj"):
+        _why = re.search(r"(ضغط \S+[^\n]*?(غير مدعوم|يحتاج ويندوز)|مشفّر[^\n]*)", "%s\n%s" % (
+            r.get("title") or "", r.get("message") or ""))
+        if _why:  # النصوص موجودة لكن في أرشيف لا نستطيع فتحه هنا: ترجمة الشاشة تعمل الآن
+            QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"], w=_why.group(0)[:160]:
+                                     self.unsupported_offer(rt, w))
     if getattr(self, "batch_results", None) is not None:
         self.set_busy(False)
         _rt = r["info"]["root"]
