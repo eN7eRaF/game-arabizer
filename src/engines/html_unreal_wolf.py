@@ -623,7 +623,7 @@ class LocresHandler(Handler):
 
 
 UE_PATCH = "zz_arabizer_P.pak"
-_UE_FONT_SKIP = re.compile(r"(?i)(^|/)(ko-|zh-|ja-|ru-)|msgothic|gothic|bengali|thai|devanagari|hangul|cjk|chinese|"
+_UE_FONT_SKIP = re.compile(r"(?i)(^|/)(ko-|zh-|ja-|ru-)|msgothic|(?<!bank)gothic|bengali|thai|devanagari|hangul|cjk|chinese|"
                            r"japan|korean|simp|trad|mhei|droid|emoji")
 
 
@@ -645,14 +645,14 @@ def _ue_font_log(msg):
         pass
 
 
-UE_FONT_CACHE_VER = "2"  # يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
+UE_FONT_CACHE_VER = "3"  # 3: خطوط CFF ‏(TwCen-Bold) كانت تُعلَّم «لا يحتاج» وBankGothic كان يُتخطّى. يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
 
 
 def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
-    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)  # 5.66.2 استبدلت حروف خط الحوار العربية
+    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)
     out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
@@ -673,7 +673,7 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                     with open(cp, "rb") as f:
                         out[full] = f.read()
                     continue
-                if os.path.isfile(cp + ".none"):  # لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                if os.path.isfile(cp + ".none"):  # لا يحتاج دمجاً (فيه العربية أصلاً)
                     continue
                 if ready is None:  # أداة دمج الخطوط تُثبَّت مرة واحدة (غير مرفقة في نسخة ويندوز)
                     ready = bool(_ensure_module("fontTools", "fonttools", log))
@@ -689,7 +689,7 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
                     _ue_font_log("%s: خطأ %r" % (full, ex))
                     continue
-                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية أو CFF)"))
+                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية)"))
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
                 if not nf:
                     with open(cp + ".none", "wb"):
