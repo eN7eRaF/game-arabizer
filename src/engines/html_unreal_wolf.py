@@ -461,13 +461,17 @@ def pak_read(path, info, e):
         oodle = oodle_decompressor(path) if kind == "oodle" else None
         bsz = e.get("bsz") or e["usize"]
         out = b""
-        for a, b in e["blocks"]:
+        nb = len(e["blocks"])
+        for bi, (a, b) in enumerate(e["blocks"]):
             fh.seek(a if ver >= 5 else a)  # الإزاحات نسبية للملف منذ الإصدار 5
             if ver >= 5 and a < e["off"]:
                 fh.seek(e["off"] + a)
             chunk = fh.read(b - a)
             if oodle:
-                out += oodle(chunk, min(bsz, e["usize"] - len(out)))
+                # الكتلة الأخيرة (أو الوحيدة) = ما بقي من الحجم: حجم الكتلة المخزّن في الفهرس مقرّب لمضاعفات 2048،
+                # فملف من كتلة واحدة (خط Pricedown: ‏45120 بايت) كان يُطلب فكّه بحجم 45056 فيفشل Oodle
+                left = e["usize"] - len(out)
+                out += oodle(chunk, left if bi == nb - 1 else min(bsz, left))
             else:
                 out += zlib.decompress(chunk, 47 if kind == "gzip" else 15)
         return out
