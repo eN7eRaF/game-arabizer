@@ -815,6 +815,39 @@ class GtaDefinitive(unittest.TestCase):
         self.assertEqual(got["0CEFB920"], APP.arabize("استئناف", "reshape_reverse"))
         self.assertEqual(got["85B40C18"], "المنطقة")
 
+    def _write_get(self, folder, keys, tr_map):
+        name = folder
+        d = os.path.join(HOME, "gta-" + name, "Gameface", "Content", "Localization", name, "en")
+        os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, name + ".locres")
+        with open(src, "wb") as f:
+            f.write(self._locres(keys))
+        h = APP.LocresHandler()
+        tr = {i: tr_map[t] for i, t in h.extract(src)}
+        out = os.path.join(HOME, "gta-%s-out.locres" % name)
+        h.write(src, out, tr)
+        with open(out, "rb") as f:
+            nb = f.read()
+        strs = APP.locres_parse(nb)[2]
+        return {k[:8]: strs[i] for _, ns, ks in APP.locres_keys(nb) for _, k, _, i in ks}
+
+    def test_mapbar_stats_rows_and_fixed(self):
+        """شريط الخريطة (يعكس بنفسه) منطقي؛ صفوف الإحصائيات STAT* بكلمات معكوسة الترتيب؛ «out of» = «من»."""
+        got = self._write_get("Common", [("", "7F4EDA0B444EF44CD0946B867BD08EE3", "Zoom"),
+                                         ("", "3950D25847A50FF4D43FCEAED2E70C78", "Back"),
+                                         ("", "B7FC2F5F45A09D8E3AA36C9633BCF87A", "load game"),
+                                         ("GTACommon", "FEST_OO", "out of")],
+                              {"Zoom": "تكبير", "Back": "رجوع", "load game": "تحميل اللعبة", "out of": "خارج"})
+        self.assertEqual(got["7F4EDA0B"], "تكبير")
+        self.assertEqual(got["3950D258"], "رجوع")
+        self.assertEqual(got["B7FC2F5F"], APP.arabize("تحميل اللعبة", "reshape_reverse"))  # التبويبات كما كانت
+        self.assertEqual(got["FEST_OO"], APP.arabize("من", "reshape_reverse"))
+        got = self._write_get("GTASA", [("GTASA", "STAT243", "Oysters collected"),
+                                        ("GTASA", "CONTINUE", "Continue")],
+                              {"Oysters collected": "تم جمع المحار", "Continue": "متابعة"})
+        self.assertEqual(got["STAT243"], "المحار جمع تم")
+        self.assertEqual(got["CONTINUE"], "متابعة")
+
     def test_known_names_retranslated(self):
         root = os.path.join(HOME, "gta-names")
         os.makedirs(root, exist_ok=True)
