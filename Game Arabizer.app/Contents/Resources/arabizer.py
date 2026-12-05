@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.60.2"
+VERSION = "5.60.3"
 
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
@@ -10762,6 +10762,8 @@ class LiveServer:
                     ev.set()
 
     def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
+        if is_data_text(text):  # أسماء حفظ/معرّفات/تواريخ: تبقى كما هي (اللعبة قد تقرأها من الواجهة)
+            return text
         if looks_like_name(text) or known_ui(text):
             if looks_like_name(text):
                 learn_name(text.strip())
@@ -11138,6 +11140,26 @@ BUTTON_TOKEN_RE = re.compile(r"^(?:[A-Z]|[LR][1-3]|[LR][BTS]|Z[LR]|SL|SR|LSB|RSB
                              r"F\d{1,2}|PgUp|PgDn|Del|Ins|Home|End|[↑↓←→]|D-?Pad)$")
 
 
+_DATA_IDENT_RE = re.compile(r"^[\w.\-:/\\]+$")
+_DATA_DATE_RE = re.compile(r"^\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[ T,]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?)?$")
+_DATA_TIME_RE = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?$")
+
+
+def is_data_text(s):
+    """نص بيانات لا يُترجم أثناء اللعب: أسماء ملفات الحفظ والمعرّفات والتواريخ والأوقات والأرقام الطويلة.
+    بعض الألعاب تقرأ هذه النصوص من الواجهة نفسها (مثل اسم الحفظ في قائمة التحميل)، فترجمتها تُفسد
+    التحميل: في Third Crisis ظهرت الشخصيات بلا ملابس ولا شعر بعد ترجمة ‎Autosave-133616…‎."""
+    t = (s or "").strip()
+    if not t:
+        return False
+    if _DATA_DATE_RE.match(t) or _DATA_TIME_RE.match(t):
+        return True
+    if re.search(r"\d{6,}", t):  # معرّفات وطوابع زمنية طويلة
+        return True
+    return " " not in t and bool(_DATA_IDENT_RE.match(t)) and bool(re.search(r"\d", t)) \
+        and bool(re.search(r"[_\-.]", t))
+
+
 def is_button_token(s):
     return bool(BUTTON_TOKEN_RE.match((s or "").strip()))
 _KNOWN_UI_LOW = {k.lower(): v for k, v in KNOWN_UI.items()}
@@ -11174,7 +11196,7 @@ def unity_clean_autotr(root, wrap=None):
         if "=" in ln and not ln.startswith("//"):
             k = ln.split("=", 1)[0]
             kk = k.replace("\\=", "=")
-            if is_button_token(kk):
+            if is_button_token(kk) or is_data_text(kk.replace("\\n", "\n")):
                 ch += 1
                 continue
             try:
@@ -20517,6 +20539,15 @@ def qt_gui():
                                    lambda k, t: self.bridge.live.emit(k, t))
             threading.Thread(target=rgss_ui_live_loop, args=(self.live,), daemon=True).start()
             threading.Thread(target=ue_live_loop, args=(self.live,), daemon=True).start()
+
+            def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
+                for g_ in lib_load():
+                    if g_.get("engine") == "unity" and g_.get("path") and os.path.isdir(g_["path"]):
+                        try:
+                            unity_clean_autotr(g_["path"])
+                        except Exception:  # noqa
+                            pass
+            threading.Thread(target=_clean_unity_all, daemon=True).start()
             if self.live.start():
                 self.live_lbl.setText("🟢 الترجمة المباشرة جاهزة (Unity و Ren'Py و RPG Maker و Godot و Unreal أثناء اللعب)")
             else:
