@@ -2,6 +2,7 @@
 """فحص الواجهة بدون شاشة (QT_QPA_PLATFORM=offscreen). يحتاج PySide6.
 
     python3 tests/smoke_gui.py startup   يشغّل arabizer.py كما يشغّله المستخدم ويتأكد أنه يفتح ويبقى سليماً
+    python3 tests/smoke_gui.py rollback  تحديث معطوب يتوقف عند الفتح ← يرجع وحده للإصدار السابق
     python3 tests/smoke_gui.py drive     يفتح الواجهة ويحمّل مكتبة تجريبية ويعرّب لعبتين صغيرتين
                                          (Ren'Py و RPG Maker MV) ويفتح الشاشة الكبيرة ويتنقل فيها بيد التحكم
 
@@ -97,6 +98,51 @@ def startup():
 
 
 # ---------------------------------------------------------------------------------------------
+def rollback():
+    """رجوع تلقائي حقيقي: تحديث وصل للجهاز (99.0.0) يتوقف عند الفتح بخطأ مثل 5.60.1،
+    فيرجع البرنامج وحده للإصدار السابق (الحالي) ويفتح سليماً ويُظهر إشعاراً ويحفظ التقرير."""
+    home = H.fresh_home("arabizer-rollback-")
+    sample_library(home)
+    appdir = os.path.join(home, ".game_arabizer", "app")
+    os.makedirs(appdir, exist_ok=True)
+    src = open(H.APP, encoding="utf-8").read()
+    cur = re.search(r'^VERSION = "([0-9.]+)"', src, re.M).group(1)
+    marker = 'if BIGMODE["on"]:  # الشاشة الكبيرة: بطاقات أكبر'
+    assert marker in src, "تغيّر السطر الذي يحاكي خطأ 5.60.1 — حدّث هذا الفحص"
+    broken = re.sub(r'^VERSION = "[0-9.]+"', 'VERSION = "99.0.0"', src, count=1, flags=re.M)
+    broken = broken.replace(marker, 'if big["on"]:  # الشاشة الكبيرة: بطاقات أكبر', 1)
+    with open(os.path.join(appdir, "arabizer.py"), "w", encoding="utf-8") as f:
+        f.write(broken)  # «التحديث» الذي نزل للتو
+    with open(os.path.join(appdir, "arabizer_prev.py"), "w", encoding="utf-8") as f:
+        f.write(src)  # الإصدار السابق السليم (كما يحفظه التحديث التلقائي)
+    env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen",
+               ARABIZER_EXIT_AFTER_HEALTHY="1", ARABIZER_HEALTHY_MS="5000", PYTHONDONTWRITEBYTECODE="1")
+    for k in ("ARABIZER_NO_REDIRECT", "ARABIZER_ROLLED_BACK"):
+        env.pop(k, None)
+    try:  # المستخدم يفتح البرنامج من مكانه المعتاد؛ البرنامج ينتقل للنسخة المثبتة الأحدث (99.0.0)
+        r = subprocess.run([sys.executable, H.APP], capture_output=True, text=True, timeout=240, env=env)
+    except subprocess.TimeoutExpired:
+        fail("الرجوع التلقائي: البرنامج لم يُغلق خلال 240 ثانية")
+    print(r.stdout[-3000:])
+    st = json.load(open(os.path.join(appdir, "startup.json"), encoding="utf-8"))
+    print(json.dumps(st, ensure_ascii=False, indent=1)[:2000])
+    m = re.search(r"ARABIZER_HEALTHY (\S+) (\w+)", r.stdout)
+    if not m or m.group(1) != cur or m.group(2) != "ok":
+        fail("بعد التوقف لم يفتح الإصدار السابق %s سليماً:\n%s\n%s" % (cur, r.stdout[-2000:], r.stderr[-2000:]))
+    if "99.0.0" not in st.get("bad", {}):
+        fail("الإصدار المعطوب لم يُسجَّل فلا شيء يمنع تنزيله ثانية: %s" % st)
+    if cur not in st.get("healthy", []):
+        fail("الإصدار السابق لم يُسجَّل سليماً: %s" % st)
+    v_inst = re.search(r'^VERSION = "([0-9.]+)"', open(os.path.join(appdir, "arabizer.py"), encoding="utf-8").read(4000), re.M)
+    if not v_inst or v_inst.group(1) != cur:
+        fail("النسخة المثبتة لم ترجع للإصدار السابق")
+    rep = st["bad"]["99.0.0"].get("report") or ""
+    if not os.path.isfile(rep) or "NameError" not in open(rep, encoding="utf-8").read():
+        fail("تقرير الخطأ لم يُحفظ أو لا يحتوي سبب التوقف: %s" % rep)
+    ok("✔ الرجوع التلقائي يعمل: 99.0.0 توقف عند الفتح ← رجع وحده إلى %s، وحُفظ التقرير" % cur)
+
+
+# ---------------------------------------------------------------------------------------------
 def drive():
     home = H.fresh_home("arabizer-drive-")
     renpy, rpgm = sample_library(home)
@@ -111,7 +157,6 @@ def drive():
         txt = "".join(traceback.format_exception(tp, val, tb))
         sys.__stderr__.write(txt)
         errors.append(txt)
-    sys.excepthook = hook
 
     def uhook(u):  # PySide6 يبلّغ عن أخطاء دوال الواجهة (resizeEvent…) من هنا
         if u.exc_type is None:
@@ -252,6 +297,12 @@ def drive():
     orig_exec = QtWidgets.QApplication.exec
 
     def exec_with_driver(*a, **k):
+        app_hook = sys.excepthook  # qt_gui تضع معالجها الخاص؛ نسجّل الأخطاء فوقه
+
+        def chained(tp, val, tb):
+            hook(tp, val, tb)
+            app_hook(tp, val, tb)
+        sys.excepthook = chained
         QtCore.QTimer.singleShot(500, tick)
         QtCore.QTimer.singleShot(12 * 60 * 1000, lambda: (errors.append("انتهت المهلة الكلية عند: " + state["step"]),
                                                          QtWidgets.QApplication.instance().quit()))
@@ -269,6 +320,8 @@ if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
     if mode in ("startup", "all"):
         startup()
+    if mode in ("rollback", "all"):
+        rollback()
     if mode in ("drive", "all"):
         drive()
     os._exit(0)  # خيوط الخلفية (أغلفة، شبكة) لا تؤخر انتهاء الفحص

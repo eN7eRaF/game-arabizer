@@ -146,6 +146,12 @@ def _guard_excepthook(tp, val, tb):
         hook0(tp, val, tb)
     except Exception:  # noqa
         pass
+    _guard_on_error(tp, val, tb)
+
+
+def _guard_on_error(tp, val, tb):
+    """خطأ غير معالج: إن كان الإصدار ما زال «جديداً» (لم تكتمل مهلة الفتح) نرجع للسابق.
+    تستدعيه أيضاً معالجة الأخطاء الخاصة بالواجهة (qt_gui تستبدل sys.excepthook بنافذة رسالة)."""
     if not _GUARD["active"] or _GUARD["healthy"] or issubclass(tp, (KeyboardInterrupt, SystemExit)):
         return
     import traceback
@@ -17996,6 +18002,7 @@ def qt_gui():
     def _excepthook(t, v, tb):
         import traceback
         traceback.print_exception(t, v, tb)  # يذهب لسجل الجلسة
+        _guard_on_error(t, v, tb)  # إصدار جديد يتعطل أثناء الفتح: رجوع تلقائي للسابق (لا يعود إن نجح)
         try:
             QtWidgets.QMessageBox.warning(None, "خطأ", "حدث خطأ غير متوقع:\n%s\n\nلم يُغلق البرنامج، وسُجّل الخطأ." % v)
         except Exception:  # noqa
