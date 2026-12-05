@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.66.5"
+VERSION = "5.66.7"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5223,7 +5223,64 @@ def gta_de_visual(path):
     if not m:
         return None
     common = m.group(1).lower() == "common"
-    return lambda ns, k: common or k.upper().startswith("FE")
+
+    def vis(ns, k, t=""):
+        ku = k.upper()
+        # أسئلة النوافذ المنبثقة (بدء لعبة جديدة، الخروج...) تعرضها نافذة تعكس الاتجاه بنفسها: تبقى منطقية
+        if (ns in ("", "GTACommon") or ku.startswith("FE")) and _gta_question(t):
+            return False
+        # رتب التصنيف الجنائي (RATNG*) تُلصق في عنوان الإحصائيات الذي لا يعكس الاتجاه
+        return common or ku.startswith("FE") or ku.startswith("RATNG")
+    return vis
+
+
+def _gta_question(t):
+    t = (t or "").rstrip()
+    return t.endswith(("؟", "?")) and len(t.split()) >= 3
+
+
+# رموز GTA داخل النصوص: ‎~n~‎ سطر جديد، ‎~s~ ~r~ ~y~‎... ألوان، ‎~1~‎ رقم، ‎~m~~widget_attack~‎ زر التحكم.
+# المترجم يفسدها أحياناً (‎~ن~‎ و ‎~ n ~‎ و ‎~m~widget_x~‎ بلا مدّة) فتظهر في اللعبة كما هي.
+_GTA_TOK = re.compile(r"~[a-zA-Z]~~[A-Za-z]+_\w*~|~[a-zA-Z0-9<>]~")
+_GTA_TOK_BAD = re.compile(r"~\s*[a-zA-Z]\s*~\s*~?\s*[A-Za-z]+_\w*\s*~|~\s*[^\s~]{1,2}\s*~")
+
+
+def gta_fix_tokens(src, tr):
+    """يعيد رموز GTA في الترجمة كما هي في الأصل: يصحّح المفسود منها، ويحذف أي «~» شاردة."""
+    if not tr or "~" not in tr:
+        return tr
+    # رمزان متلاصقان في الأصل (‎~n~~w~‎) يصيران في الترجمة ‎~n~w~‎: نعيد المدّة الناقصة
+    for x, y in re.findall(r"(~[a-zA-Z0-9]~)(?=(~[a-zA-Z0-9<>]~))", src or ""):
+        if x + y not in tr and x + y[1:] in tr:
+            tr = tr.replace(x + y[1:], x + y, 1)
+    want = _GTA_TOK.findall(src or "")
+    left = list(want)
+    out, pos, pend = [], 0, []
+    for mm in _GTA_TOK_BAD.finditer(tr):
+        out.append(tr[pos:mm.start()])
+        pos = mm.end()
+        raw = re.sub(r"\s+", "", mm.group(0))
+        if "_" in raw and not raw.startswith("~", 1) and raw.count("~") == 3:
+            raw = raw[:3] + "~" + raw[3:]  # ‎~m~widget_x~‎ ← ‎~m~~widget_x~‎
+        hit = next((w for w in left if w == raw), None) or next((w for w in left if w.lower() == raw.lower()), None)
+        if hit:
+            left.remove(hit)
+            out.append(hit)
+        else:
+            pend.append(len(out))
+            out.append(None)
+    out.append(tr[pos:])
+    for i in pend:  # رموز لم تُعرف (حرف عربي بدل اللاتيني): تأخذ الرموز الباقية من الأصل بالترتيب، أو تُحذف
+        out[i] = left.pop(0) if left else ""
+    res = "".join(out)
+    for w in [w for w in left if w[1].isdigit()]:  # ‎~1~‎ صار «1» مجرداً: لا يظهر الرقم الحقيقي
+        res, n = re.subn(r"(?<!\d)%s(?![\d~])" % w[1], w, res, count=1)
+        if n:
+            left.remove(w)
+    parts = _GTA_TOK.split(res)
+    toks = _GTA_TOK.findall(res)
+    res = "".join(p.replace("~", "") + (toks[i] if i < len(toks) else "") for i, p in enumerate(parts))
+    return re.sub(r"  +", " ", res)
 
 
 class LocresHandler(Handler):
@@ -5239,7 +5296,8 @@ class LocresHandler(Handler):
         new = [tr.get(str(i), s) for i, s in enumerate(strs)]
         vis = gta_de_visual(path)
         if vis:
-            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k) else t)
+            new = [gta_fix_tokens(s, n) if n is not s else n for s, n in zip(strs, new)]
+            data = locres_build_keyed(b, new, lambda ns, k, t: arabize(t, "reshape_reverse") if vis(ns, k, t) else t)
         else:
             data = locres_build(b, new)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -5248,7 +5306,7 @@ class LocresHandler(Handler):
 
 
 UE_PATCH = "zz_arabizer_P.pak"
-_UE_FONT_SKIP = re.compile(r"(?i)(^|/)(ko-|zh-|ja-|ru-)|msgothic|gothic|bengali|thai|devanagari|hangul|cjk|chinese|"
+_UE_FONT_SKIP = re.compile(r"(?i)(^|/)(ko-|zh-|ja-|ru-)|msgothic|(?<!bank)gothic|bengali|thai|devanagari|hangul|cjk|chinese|"
                            r"japan|korean|simp|trad|mhei|droid|emoji")
 
 
@@ -5270,14 +5328,14 @@ def _ue_font_log(msg):
         pass
 
 
-UE_FONT_CACHE_VER = "2"  # يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
+UE_FONT_CACHE_VER = "3"  # 3: خطوط CFF ‏(TwCen-Bold) كانت تُعلَّم «لا يحتاج» وBankGothic كان يُتخطّى. يتغير حين تتغير طريقة الدمج: النسخ القديمة تُعاد
 
 
 def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     """خطوط اللعبة (‎.ufont‎ = ملف الخط نفسه) تُضاف لها الحروف العربية وأشكالها المربوطة، فتظهر العربية في
     القوائم التي لا يحتوي خطها عربياً (مثل Pricedown في GTA). النتيجة تُحفظ وتُعاد في المرات القادمة."""
     paks_dir = os.path.dirname(info["ue_pak"])
-    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)  # 5.66.2 استبدلت حروف خط الحوار العربية
+    cache = os.path.join(info["work"], "fonts" + UE_FONT_CACHE_VER)
     out, ar_font, ready = {}, None, None
     for r, ds, fs in os.walk(paks_dir):
         for fn in sorted(fs):
@@ -5298,7 +5356,7 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                     with open(cp, "rb") as f:
                         out[full] = f.read()
                     continue
-                if os.path.isfile(cp + ".none"):  # لا يحتاج دمجاً (فيه العربية أصلاً أو خط CFF)
+                if os.path.isfile(cp + ".none"):  # لا يحتاج دمجاً (فيه العربية أصلاً)
                     continue
                 if ready is None:  # أداة دمج الخطوط تُثبَّت مرة واحدة (غير مرفقة في نسخة ويندوز)
                     ready = bool(_ensure_module("fontTools", "fonttools", log))
@@ -5314,7 +5372,7 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
                     log("Unreal: تعذر دمج العربية في الخط %s: %s" % (os.path.basename(full), ex))
                     _ue_font_log("%s: خطأ %r" % (full, ex))
                     continue
-                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية أو CFF)"))
+                _ue_font_log("%s: %s" % (full, "دُمجت (%d بايت)" % len(nf) if nf else "لا يحتاج (فيه العربية)"))
                 os.makedirs(os.path.dirname(cp), exist_ok=True)
                 if not nf:
                     with open(cp + ".none", "wb"):
@@ -8476,16 +8534,56 @@ def _uf_norm_ar(v):
     return "".join(UF_NORM.get(c, c) for c in v)
 
 
+def _uf_cff_to_glyf(font):
+    """يحوّل خطاً بمنحنيات CFF ‏(OpenType ‏«OTTO») إلى منحنيات TrueType ‏(glyf) حتى يمكن دمج الحروف العربية فيه.
+    خطوط GTA SA DE ‏(TwCen-Bold و Arial-BlackItalic: أزرار الخريطة) من هذا النوع، فكانت تُترك بلا عربية."""
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import newTable
+    order = font.getGlyphOrder()
+    gs = font.getGlyphSet()
+    glyphs = {}
+    for name in order:
+        pen = TTGlyphPen(None)
+        gs[name].draw(Cu2QuPen(pen, 1.0, reverse_direction=True))
+        glyphs[name] = pen.glyph()
+    for t in ("CFF ", "CFF2", "VORG"):
+        if t in font:
+            del font[t]
+    glyf = font["glyf"] = newTable("glyf")
+    glyf.glyphOrder = order
+    glyf.glyphs = glyphs
+    font["loca"] = newTable("loca")
+    maxp = font["maxp"]
+    maxp.tableVersion = 0x00010000
+    for a in ("maxZones", "maxTwilightPoints", "maxStorage", "maxFunctionDefs", "maxInstructionDefs",
+              "maxStackElements", "maxSizeOfInstructions", "maxComponentElements", "maxComponentDepth"):
+        setattr(maxp, a, 0)
+    maxp.maxZones = 1
+    post = font["post"]
+    post.formatType = 2.0
+    post.extraNames = []
+    post.mapping = {}
+    post.glyphOrder = None
+    font["head"].glyphDataFormat = 0
+    font.sfntVersion = "\x00\x01\x00\x00"
+
+
 def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
     keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
     استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
-    يعيد بيانات الخط الجديد أو None إن تعذّر (مثل خطوط CFF) أو لم ينقص شيء."""
+    يعيد بيانات الخط الجديد أو None إن لم ينقص شيء (أو كان الخط العربي نفسه بلا glyf).
+    خطوط CFF تُحوَّل أولاً إلى TrueType."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
     ar = TTFont(arabic_path, lazy=False)
-    if "glyf" not in base or "glyf" not in ar:
+    if "glyf" not in ar:
+        return None
+    if "glyf" not in base and ("CFF " in base or "CFF2" in base):
+        _uf_cff_to_glyf(base)
+    if "glyf" not in base:
         return None
     if base["head"].unitsPerEm != ar["head"].unitsPerEm:
         from fontTools.ttLib.scaleUpem import scale_upem
