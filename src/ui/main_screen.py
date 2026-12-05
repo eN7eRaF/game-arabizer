@@ -77,6 +77,13 @@ def _screen_ended(self, s, msg):
     if msg == "NEED_TESSERACT":
         self.screen_install_tesseract(lambda: self.screen_start(s.root, win=s.win))
         return
+    if msg == "NO_WIN_LANG":
+        QtWidgets.QMessageBox.warning(
+            self, "ترجمة الشاشة",
+            "قارئ النصوص المدمج في ويندوز لا يعرف لغة هذه اللعبة بعد.\n\n"
+            "أضفها مرة واحدة: إعدادات ويندوز ← الوقت واللغة ← اللغة والمنطقة ← «إضافة لغة» ← English (United States) "
+            "(أو لغة اللعبة) ثم أعد تشغيل ترجمة الشاشة.")
+        return
     self.statusBar().showMessage(msg, 12000)
 
 def screen_ready(self, then=None):
@@ -308,6 +315,8 @@ def build_screen_settings(self, srow, rows_card):
     be, why = screen_backend()
     if be == "vision":
         eng = "Vision المدمج في الماك (بلا تنزيل)"
+    elif be == "winocr":
+        eng = "قارئ النصوص المدمج في ويندوز (بلا تنزيل)"
     elif be == "tesseract":
         eng = "Tesseract — %s" % (tesseract_binary() or "")
     else:
