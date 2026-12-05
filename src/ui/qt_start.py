@@ -8,6 +8,8 @@ def qt_gui():
     def _excepthook(t, v, tb):
         import traceback
         traceback.print_exception(t, v, tb)  # يذهب لسجل الجلسة
+        if _qt_deleted_error(t, v):
+            return  # عنصر أُغلق قبل أن يصله مؤقّته (تنقّل سريع): غير ضار، لا نزعج المستخدم بنافذة
         _guard_on_error(t, v, tb)  # إصدار جديد يتعطل أثناء الفتح: رجوع تلقائي للسابق (لا يعود إن نجح)
         try:
             QtWidgets.QMessageBox.warning(None, "خطأ", "حدث خطأ غير متوقع:\n%s\n\nلم يُغلق البرنامج، وسُجّل الخطأ." % v)

@@ -155,6 +155,12 @@ def _guard_prev_known_good():
     return bool(pv) and pv != VERSION and pv in _guard_load()["healthy"]
 
 
+def _qt_deleted_error(tp, val):
+    """«Internal C++ object … already deleted»: مؤقت أو حركة وصلت بعد إغلاق عنصرها (تنقّل سريع).
+    غير ضار: لا نافذة خطأ للمستخدم ولا يُحسب توقفاً."""
+    return tp is not None and issubclass(tp, RuntimeError) and "already deleted" in str(val)
+
+
 def _guard_on_error(tp, val, tb, fatal=False):
     """خطأ غير معالج والإصدار ما زال «جديداً» (لم تكتمل مهلة الفتح).
     fatal: البرنامج لم يستطع الفتح أصلاً ← نرجع للسابق دائماً.
@@ -162,6 +168,8 @@ def _guard_on_error(tp, val, tb, fatal=False):
     على هذا الجهاز — أي أن الخطأ جديد في هذا الإصدار وليس مشكلة قديمة في جهاز المستخدم أو مكتبته.
     تستدعيه أيضاً معالجة الأخطاء الخاصة بالواجهة (qt_gui تستبدل sys.excepthook بنافذة رسالة)."""
     if not _GUARD["active"] or _GUARD["healthy"] or issubclass(tp, (KeyboardInterrupt, SystemExit)):
+        return
+    if not fatal and _qt_deleted_error(tp, val):
         return
     import traceback
     det = "".join(traceback.format_exception(tp, val, tb))
@@ -179,7 +187,7 @@ def _guard_unraisablehook(u):
         pass
     if not _GUARD["active"] or _GUARD["healthy"] or u.exc_type is None:
         return
-    if issubclass(u.exc_type, (KeyboardInterrupt, SystemExit)):
+    if issubclass(u.exc_type, (KeyboardInterrupt, SystemExit)) or _qt_deleted_error(u.exc_type, u.exc_value):
         return
     import traceback
     me = os.path.abspath(__file__)
@@ -18021,6 +18029,8 @@ def qt_gui():
     def _excepthook(t, v, tb):
         import traceback
         traceback.print_exception(t, v, tb)  # يذهب لسجل الجلسة
+        if _qt_deleted_error(t, v):
+            return  # عنصر أُغلق قبل أن يصله مؤقّته (تنقّل سريع): غير ضار، لا نزعج المستخدم بنافذة
         _guard_on_error(t, v, tb)  # إصدار جديد يتعطل أثناء الفتح: رجوع تلقائي للسابق (لا يعود إن نجح)
         try:
             QtWidgets.QMessageBox.warning(None, "خطأ", "حدث خطأ غير متوقع:\n%s\n\nلم يُغلق البرنامج، وسُجّل الخطأ." % v)
@@ -19064,11 +19074,14 @@ def qt_gui():
                 pass
 
         def sweep(self):
-            self._an.stop()
-            self._an.setDuration(1100)
-            self._an.setStartValue(1.0)
-            self._an.setEndValue(0.5)
-            self._an.start()
+            try:
+                self._an.stop()
+                self._an.setDuration(1100)
+                self._an.setStartValue(1.0)
+                self._an.setEndValue(0.5)
+                self._an.start()
+            except RuntimeError:  # أُغلقت الصفحة قبل الحركة
+                pass
 
         def next_sample(self):
             if self.samples:

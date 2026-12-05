@@ -921,11 +921,14 @@ class CompareSlider(QtWidgets.QWidget):
             pass
 
     def sweep(self):
-        self._an.stop()
-        self._an.setDuration(1100)
-        self._an.setStartValue(1.0)
-        self._an.setEndValue(0.5)
-        self._an.start()
+        try:
+            self._an.stop()
+            self._an.setDuration(1100)
+            self._an.setStartValue(1.0)
+            self._an.setEndValue(0.5)
+            self._an.start()
+        except RuntimeError:  # أُغلقت الصفحة قبل الحركة
+            pass
 
     def next_sample(self):
         if self.samples:

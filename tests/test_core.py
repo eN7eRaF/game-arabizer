@@ -53,6 +53,11 @@ class Build(unittest.TestCase):
         self.assertGreaterEqual(APP._ver_tuple(APP.VERSION), APP._ver_tuple(published),
                                 "VERSION أقدم من version.txt المنشور")
 
+    def test_deleted_qt_object_is_benign(self):
+        e = RuntimeError("libshiboken: Internal C++ object (PySide6.QtCore.QVariantAnimation) already deleted.")
+        self.assertTrue(APP._qt_deleted_error(RuntimeError, e))
+        self.assertFalse(APP._qt_deleted_error(NameError, NameError("name 'big' is not defined")))
+
     def test_launchers_point_at_arabizer_py(self):
         for p in ("Start-Linux.sh", "Start-Windows.bat", os.path.join("Game Arabizer.app", "Contents", "MacOS", "GameArabizer")):
             self.assertIn("arabizer.py", _read(os.path.join(H.REPO, p)), p)

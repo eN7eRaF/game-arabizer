@@ -155,9 +155,14 @@ def drive():
 
     errors, boxes = [], []
 
+    deleted = []
+
     def hook(tp, val, tb):
         txt = "".join(traceback.format_exception(tp, val, tb))
         sys.__stderr__.write(txt)
+        if app_mod._qt_deleted_error(tp, val):
+            deleted.append(txt)  # البرنامج يتجاهلها عمداً (عنصر أُغلق قبل مؤقّته)؛ نعرضها فقط
+            return
         errors.append(txt)
 
     def uhook(u):  # PySide6 يبلّغ عن أخطاء دوال الواجهة (resizeEvent…) من هنا
@@ -167,7 +172,7 @@ def drive():
         txt = "%s\n%s" % (u.err_msg, "".join(traceback.format_exception(u.exc_type, u.exc_value, u.exc_traceback)))
         sys.__stderr__.write(txt)
         if any(os.path.abspath(f.filename) == os.path.abspath(H.APP) for f in frames):
-            errors.append(txt)
+            (deleted if app_mod._qt_deleted_error(u.exc_type, u.exc_value) else errors).append(txt)
     sys.unraisablehook = uhook
 
     # النوافذ المنبثقة لا تنتظر ضغطة: نسجّلها ونكمل (نافذة «خطأ» = فشل)
@@ -322,6 +327,9 @@ def drive():
     crit = [b for b in boxes if b[0] == "critical"]
     if errors or crit or out["rc"] != 0:
         fail("فشل فحص الواجهة عند «%s»:\n%s\n%s" % (state["step"], "\n".join(errors)[-6000:], crit))
+    if deleted:
+        print("::warning::%d خطأ «عنصر أُغلق قبل مؤقّته» (يتجاهلها البرنامج):%%0A%s"
+              % (len(deleted), deleted[0].replace("\n", "%0A")[:1500]), flush=True)
     print("✔ فحص الواجهة كاملاً نجح (%.0f ث)" % (time.time() - state["t"]))
 
 
