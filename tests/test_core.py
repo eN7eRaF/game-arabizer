@@ -410,6 +410,20 @@ class ScreenTranslate(unittest.TestCase):
     def test_mac_window_list(self):
         wins = APP._mac_windows()  # JavaScript for Automation + CoreGraphics بلا مكتبات
         self.assertIsInstance(wins, list)
+        # الأداة الدائمة نفسها (لا الطريقة الاحتياطية): طلبان متتاليان على العملية ذاتها
+        r1 = APP._MacHelper.call({"cmd": "windows"})
+        pid = APP._MacHelper._inst.p.pid
+        r2 = APP._MacHelper.call({"cmd": "windows"})
+        self.assertIsInstance(r1.get("windows"), list, r1)
+        self.assertIsInstance(r2.get("windows"), list, r2)
+        self.assertEqual(APP._MacHelper._inst.p.pid, pid, "الأداة أُعيد تشغيلها بين طلبين")
+        png = os.path.join(HOME, "screen-ocr-helper.png")
+        if _text_png(png, [[70, 470, "The elder has been waiting for you."]]):
+            import time as _t
+            t0 = _t.time()
+            r = APP._MacHelper.call({"cmd": "ocr", "path": png, "langs": "en-US", "level": "accurate"})
+            print("\n    Vision عبر الأداة الدائمة: %.2fث ← %s" % (_t.time() - t0, [l["t"] for l in r.get("lines", [])]))
+            self.assertIn("elder", " ".join(l["t"] for l in r.get("lines", [])).lower(), r)
 
 
 class StartupGuard(unittest.TestCase):
