@@ -1,0 +1,44 @@
+# مكتبة التعريبات المشتركة: فحص التعريبات المرفوعة ونشرها، وحساب التقييمات.
+# الشرح والإعداد: .github/shared-library/README.md
+name: مكتبة التعريبات المشتركة
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [labeled, unlabeled, closed, reopened]
+  schedule:
+    - cron: "17 * * * *"   # كل ساعة: يلتقط ما فات ويعيد حساب التقييمات
+  workflow_dispatch:
+
+permissions:
+  contents: write   # ملفات الإصدار shared-library
+  issues: write     # التعليقات والوسوم
+
+# تشغيل واحد في كل مرة (الفهرس ملف واحد). ما يُلغى بسبب الزحام يلتقطه المسح الدوري.
+concurrency:
+  group: shared-library
+  cancel-in-progress: false
+
+jobs:
+  process:
+    # طلبات التعريب المشترك فقط (علامة في نص الطلب) — بقية الطلبات لا تشغّل شيئاً
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.issue.body, '<!-- arabizer-pack -->') && !github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/shared-library
+      - name: معالجة
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONUTF8: "1"
+          # إعدادات تُغيَّر من Settings ← Secrets and variables ← Actions ← Variables (بلا تعديل كود):
+          SHARED_REQUIRE_REVIEW: ${{ vars.SHARED_REQUIRE_REVIEW }}      # true = لا يظهر تعريب قبل وسم «مراجع»
+          SHARED_MIN_ACCOUNT_DAYS: ${{ vars.SHARED_MIN_ACCOUNT_DAYS }}  # أقل عمر لحساب GitHub (افتراضي 7 أيام)
+          SHARED_DAILY_LIMIT: ${{ vars.SHARED_DAILY_LIMIT }}            # مشاركات لكل حساب في 24 ساعة (افتراضي 5)
+          SHARED_BLOCKED: ${{ vars.SHARED_BLOCKED }}                    # حسابات ممنوعة، مفصولة بفواصل
+        run: python3 .github/shared-library/process.py

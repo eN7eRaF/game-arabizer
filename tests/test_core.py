@@ -109,6 +109,143 @@ class Arabize(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(root, APP.BACKUP_DIR)))
 
 
+def _load_validator():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("shared_process", os.path.join(H.REPO, ".github", "shared-library", "process.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class SharedLibrary(unittest.TestCase):
+    """مكتبة التعريبات المشتركة: هوية اللعبة، المشاركة، التطبيق (مع حفظ التصحيحات اليدوية)، الإصدار، والفحص الآلي."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="shared-")
+        self.V = _load_validator()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _arabize(self, root):
+        res = APP.arabize_game(root, dict(APP.load_cfg(), provider="google"), APP.Callbacks(log=lambda m: None))
+        self.assertTrue(res.get("ok"), res)
+        return res
+
+    def test_ids_from_links(self):
+        f = APP.shared_id_from_url
+        self.assertEqual(f("https://f95zone.to/threads/my-game-v0-7-dev.123456/"), "f95-123456")
+        self.assertEqual(f("https://Some-Dev.itch.io/Cool-Game"), "itch-some-dev/cool-game")
+        self.assertEqual(f("https://store.steampowered.com/app/1234/X/"), "steam-1234")
+        self.assertIsNone(f("https://example.com/game"))
+
+    def test_version_state(self):
+        s = APP.shared_version_state
+        self.assertEqual(s("0.7", "v0.7"), "same")
+        self.assertEqual(s("0.7", "0.8"), "older")
+        self.assertEqual(s("0.9", "0.8"), "newer")
+        self.assertEqual(s("0.7", None), "unknown")
+        self.assertIn("أقدم", APP.shared_version_note({"version": "0.7"}, "0.8"))
+        self.assertEqual(APP.shared_version_note({"version": "0.8"}, "0.8"), "")
+
+    def test_share_then_apply_on_another_install(self):
+        # اللاعب الأول: يعرّب، يصحّح جملة بيده، ويشارك
+        a = os.path.join(self.tmp, "a")
+        os.makedirs(a)
+        ra = H.copy_fixture("rpgmv_mini", a)
+        res = self._arabize(ra)
+        APP.lib_set(ra, page_url="https://f95zone.to/threads/tiny-test-quest.99001/", inst_ver="0.7")
+        src = sorted(res["proj"].memory)[0]
+        APP.manual_mark(ra, {src: "تصحيح يدوي من اللاعب"})
+        payload, gz = APP.shared_build(ra, None, "0.7")
+        self.assertEqual(payload["game"]["key"], "f95-99001")
+        self.assertEqual(payload["memory"][src], "تصحيح يدوي من اللاعب")
+        self.assertEqual(payload["manual"], [src])
+        errs, stats = self.V.validate(payload)
+        self.assertEqual(errs, [], errs)
+        self.assertEqual(stats["manual"], 1)
+        got = APP.shared_parse(gz, __import__("hashlib").sha256(gz).hexdigest())
+        self.assertEqual(got["memory"], payload["memory"])
+        # اللاعب الثاني: نفس اللعبة (إصدار أحدث)، يجدها الفهرس بالمعرّف، ويطبّقها قبل التعريب
+        b = os.path.join(self.tmp, "b")
+        os.makedirs(b)
+        rb = H.copy_fixture("rpgmv_mini", b)
+        APP.lib_update({"root": rb, "engine": "rpgmaker", "label": "RPG Maker MV/MZ"}, 0, 0)
+        APP.lib_set(rb, page_url="https://f95zone.to/threads/tiny-test-quest.99001/", inst_ver="0.8")
+        pack = {"id": 7, "key": "f95-99001", "keys": ["f95-99001"], "name_key": "tiny-test-quest", "version": "0.7",
+                "count": len(payload["memory"]), "sha256": "x"}
+        hit = APP.shared_lookup(rb, allow_net=False, packs=[pack])
+        self.assertEqual(hit["match"], "id")
+        self.assertIn("أقدم", hit["note"])
+        self.assertTrue(APP.shared_should_offer(rb))
+        mine = sorted(payload["memory"])[1]
+        APP.tr_merge_into(rb, {mine: "تصحيحي أنا"})  # تصحيح يدوي سابق عند اللاعب الثاني لا يُستبدل
+        APP.manual_mark(rb, {mine: "تصحيحي أنا"})
+        shared = dict(payload, memory={k: "مشترك " + v for k, v in payload["memory"].items()})
+        n = APP.shared_apply(rb, shared, pack)
+        self.assertGreater(n, 5)
+        self.assertFalse(APP.shared_should_offer(rb))
+        mem = APP.tr_load(APP.tr_memory_path(rb))
+        self.assertNotEqual(mem.get(mine), "مشترك " + payload["memory"][mine])
+        calls = []
+        orig = APP.Translator.translate
+        APP.Translator.translate = lambda self, texts, *a, **k: (calls.append(list(texts)), orig(self, texts, *a, **k))[1]
+        try:
+            res2 = self._arabize(rb)
+        finally:
+            APP.Translator.translate = orig
+        m2 = res2["proj"].memory
+        fixed = {s for s in shared["memory"] if APP.known_ui(s)} - set(shared["manual"])  # عبارات القوائم الثابتة
+        want = {s: v for s, v in shared["memory"].items() if s != mine and s not in fixed}
+        self.assertEqual({s: m2.get(s) for s in want}, want, "التعريب المشترك لم يُستخدم كما هو")
+        self.assertEqual(m2[src], "مشترك تصحيح يدوي من اللاعب")
+        self.assertEqual(m2[mine], "تصحيحي أنا")
+        self.assertIn(src, APP.manual_load(rb))  # تصحيح صاحب التعريب صار محمياً هنا
+        self.assertFalse([x for c in calls for x in c if x in shared["memory"]], "تُرجم من جديد ما في التعريب المشترك")
+        self.assertEqual((APP.lib_get(rb) or {}).get("shared_pack", {}).get("id"), 7)
+
+    def test_lookup_by_name_only_when_no_id(self):
+        r = os.path.join(self.tmp, "Some Game v0.3")
+        os.makedirs(r)
+        APP.lib_update({"root": r, "engine": "renpy", "label": "Ren'Py"}, 0, 0)
+        p1 = {"id": 1, "key": "f95-1", "keys": ["f95-1"], "name_key": "some-game", "version": "0.3"}
+        hit = APP.shared_lookup(r, allow_net=False, packs=[p1])  # لعبتنا بلا معرّف: نعرض بالاسم مع تنبيه
+        self.assertEqual(hit["match"], "name")
+        p2 = dict(p1, id=2, keys=[], key=None)
+        APP.lib_set(r, page_url="https://f95zone.to/threads/x.1/")
+        hit = APP.shared_lookup(r, allow_net=False, packs=[p1, p2])
+        self.assertEqual((hit["pack"]["id"], hit["match"]), (1, "id"))
+        APP.lib_set(r, page_url="https://f95zone.to/threads/x.999/")  # لعبة أخرى بنفس الاسم: لا نخلط
+        hit = APP.shared_lookup(r, allow_net=False, packs=[p1, p2])
+        self.assertEqual((hit["pack"]["id"], hit["match"]), (2, "name"))
+
+    def _good(self, **over):
+        mem = {"Hello there %d {name}" % i: "مرحباً %d {name}" % i for i in range(30)}
+        p = {"format": 1, "game": {"key": "steam-10", "keys": ["steam-10"], "name": "G", "version": "1.0"},
+             "memory": mem, "manual": [], "names": [["Eileen", "آيلين"]], "note": ""}
+        p.update(over)
+        return p
+
+    def test_validator_rejects_spam(self):
+        V = self.V
+        self.assertEqual(V.validate(self._good())[0], [])
+        self.assertTrue(V.validate(self._good(game={"key": "my-site", "keys": ["my-site"]}))[0])
+        eng = {"Hello there %d" % i: "Hello there %d" % i for i in range(30)}
+        self.assertTrue(V.validate(self._good(memory=eng))[0])
+        spam = {"Hello there %d" % i: "مرحباً http://spam.example/%d" % i for i in range(30)}
+        self.assertTrue(V.validate(self._good(memory=spam))[0])
+        broken = {"Hello there %d {name}" % i: "مرحباً %d" % i for i in range(30)}
+        self.assertTrue(V.validate(self._good(memory=broken))[0])
+        self.assertTrue(V.validate(self._good(memory={"Hi a": "مرحبا"}))[0])  # قليل جداً
+        self.assertTrue(V.validate(self._good(manual=["not in memory"]))[0])
+        import gzip
+        bomb = gzip.compress(b"0" * (V.MAX_RAW + 10))
+        with self.assertRaises(ValueError):
+            V.gunzip_limited(bomb)
+        with self.assertRaises(RuntimeError):
+            APP._gunzip_limited(bomb)
+
+
 def _make_version(text, version, broken=None):
     t = re.sub(r'^VERSION = "[0-9.]+"', 'VERSION = "%s"' % version, text, count=1, flags=re.M)
     if broken == "import":

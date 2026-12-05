@@ -111,7 +111,7 @@ def migrate_game_path(old, new):
         pass
     hmap = {_hash12(a): _hash12(b) for a, b in pairs}
     moved = 0
-    for sub in ("memories", "drafts", "flags", "names", "nwjs_profiles"):
+    for sub in ("memories", "drafts", "flags", "names", "nwjs_profiles", "manual"):
         d = os.path.join(CACHE_DIR, sub)
         try:
             names = os.listdir(d)

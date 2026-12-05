@@ -191,6 +191,11 @@ class Main(QtWidgets.QMainWindow):
         self.nver_timer.timeout.connect(lambda: self.new_versions_bg())
         self.nver_timer.start(3 * 3600 * 1000)
         QtCore.QTimer.singleShot(60000, lambda: self.new_versions_bg())
+        # فهرس مكتبة التعريبات المشتركة (يتجدد كل 6 ساعات)
+        self.shared_timer = QtCore.QTimer(self)
+        self.shared_timer.timeout.connect(lambda: self.shared_bg_refresh())
+        self.shared_timer.start(3 * 3600 * 1000)
+        QtCore.QTimer.singleShot(8000, lambda: self.shared_bg_refresh())
         if os.name != "nt":  # أُضيف البرنامج إلى Steam (الدك)؟ نضع غلافه وصوره تلقائياً
             def _self_art():
                 try:

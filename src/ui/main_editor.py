@@ -121,6 +121,7 @@ def load_into_editor(self, info, proj):
     self.fmodel.flag_set = self.flags
     self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
     self.model.load(proj.sources(), proj.memory)
+    self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
     self.ed_title.setText("مراجعة: " + game_name(info["root"]) if info else "مراجعة الترجمة")
     self.empty_ed.setVisible(not proj.sources())
     self.dirty = False
@@ -206,6 +207,7 @@ def run_translate(self, todo):
     self.on_stage(2)
     cb = self.callbacks()
     proj, snap = self.proj, dict(cfg)
+    self._tr_todo = list(todo)
 
     def job():
         try:
@@ -218,6 +220,10 @@ def run_translate(self, todo):
     threading.Thread(target=job, daemon=True).start()
 
 def _after_translate(self):
+    m0 = getattr(self, "_mem0", None)
+    if m0 is not None:  # ترجمة آلية: ليست تصحيحاً يدوياً
+        for s in getattr(self, "_tr_todo", ()):
+            m0[s] = self.proj.memory.get(s)
     self.set_busy(False)
     self.pbar.setRange(0, 1)
     self.pbar.setValue(1)
@@ -286,6 +292,13 @@ def save_to_game(self):
             QtWidgets.QMessageBox.information(self, "تم", "صُدِّر %d ملف إلى:\n%s" % (n, out))
         else:
             save_project(self.info, self.proj, cfg, self.callbacks())
+            m0, mem = getattr(self, "_mem0", None), self.proj.memory
+            if m0 is not None:
+                try:
+                    manual_mark(self.info["root"], {s: mem.get(s) for s in set(m0) | set(mem) if m0.get(s) != mem.get(s)})
+                except Exception:  # noqa
+                    pass
+                self._mem0 = dict(mem)
             self.statusBar().showMessage("✔ حُفظت تعديلاتك على اللعبة", 6000)
         self.dirty = False
     except Exception as e:  # noqa

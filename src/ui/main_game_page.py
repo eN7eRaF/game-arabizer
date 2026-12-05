@@ -223,6 +223,11 @@ def open_game(self, p):
         al.addLayout(nv)
         al.addWidget(label("بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
                            "muted", True))
+    # ---- المكتبة المشتركة: تعريب جاهز من لاعبين آخرين / المطبّق وتقييمه ----
+    try:
+        self.shared_section(p, e, al, exists)
+    except Exception as ex:  # noqa
+        print("shared_section:", ex)
     # ---- تقدّم التعريب الجاري لهذه اللعبة (نفس عدّاد المكتبة، يتحدث لحظياً) ----
     jb = QtWidgets.QFrame()
     jl = QtWidgets.QVBoxLayout(jb)
@@ -262,6 +267,10 @@ def open_game(self, p):
         elif stt is False:
             br.addWidget(button("إعادة تفعيل التعريب", "accentPill",
                                 lambda: (self.toggle_renpy_script(p, True), self.open_game(p))))
+    shb = button("🌍 مشاركة التعريب", "pillBtn", lambda: self.shared_share_ui(p),
+                 "شارك ترجمتك وتصحيحاتك وأسماء الشخصيات مع لاعبين آخرين")
+    shb.setEnabled(exists and done > 0)
+    br.addWidget(shb)
     br.addStretch(1)
     rb = button("إزالة / استعادة…", "dangerPill", lambda: self.restore(p, rb))
     rb.setEnabled(exists)

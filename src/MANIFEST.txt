@@ -42,9 +42,11 @@ ui/main_pages.py
 ui/main_nav.py
 ui/main_jobs.py
 ui/main_editor.py
+ui/main_shared.py
 bigscreen/gamepad.py
 ui/qt_run.py
 update/runtime_update.py
 update/sync.py
+library/shared_library.py
 update/icons.py
 update/launch.py

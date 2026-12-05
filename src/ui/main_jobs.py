@@ -319,6 +319,20 @@ def start_job(self, folder, batch_label="", from_queue=False):
         self.ops_refresh()
         self.gp_job_refresh()
         return
+    if not batch_label and not from_queue:  # أول تعريب للعبة: هل في المكتبة المشتركة تعريب جاهز لها؟
+        asked = getattr(self, "_shared_asked", None)
+        if asked is None:
+            asked = self._shared_asked = set()
+        k_ = os.path.abspath(folder)
+        if k_ not in asked:
+            asked.add(k_)
+            try:
+                offer = shared_should_offer(folder)
+            except Exception:  # noqa
+                offer = False
+            if offer:
+                self.shared_offer_then(folder, lambda: self.start_job(folder))
+                return
     if folder in self.jq:
         self.jq.remove(folder)
     self.jq_paused.discard(folder)

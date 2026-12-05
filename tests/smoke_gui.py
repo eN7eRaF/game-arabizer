@@ -4,7 +4,8 @@
     python3 tests/smoke_gui.py startup   يشغّل arabizer.py كما يشغّله المستخدم ويتأكد أنه يفتح ويبقى سليماً
     python3 tests/smoke_gui.py rollback  تحديث معطوب يتوقف عند الفتح ← يرجع وحده للإصدار السابق
     python3 tests/smoke_gui.py drive     يفتح الواجهة ويحمّل مكتبة تجريبية ويعرّب لعبتين صغيرتين
-                                         (Ren'Py و RPG Maker MV) ويفتح الشاشة الكبيرة ويتنقل فيها بيد التحكم
+                                         (Ren'Py و RPG Maker MV — الثانية من المكتبة المشتركة) ويفتح
+                                         الشاشة الكبيرة ويتنقل فيها بيد التحكم
 
 أي خطأ غير معالج في الواجهة، أو نافذة خطأ، أو تجاوز المهلة = فشل (رمز خروج غير صفري).
 """
@@ -151,6 +152,18 @@ def drive():
 
     app_mod = H.load_app()
     H.patch_offline_translation(app_mod)
+    # مكتبة التعريبات المشتركة بلا إنترنت: فهرس محلي فيه تعريب لـ «Tiny Test Quest»، والتنزيل وهمي
+    shared_src = "A young hero from a small village."
+    shared_tr = "مشترك: بطل شاب من قرية صغيرة."
+    sdir = os.path.join(home, ".game_arabizer", "shared")
+    os.makedirs(sdir, exist_ok=True)
+    with open(os.path.join(sdir, "index.json"), "w", encoding="utf-8") as f:
+        json.dump({"format": 1, "packs": [{"id": 42, "key": "f95-424242", "keys": ["f95-424242"],
+                                           "name_key": "tiny-test-quest", "name": "Tiny Test Quest", "version": "1.0",
+                                           "count": 1, "manual": 1, "author": "tester", "rating": 4.5, "votes": 2,
+                                           "reviewed": True, "sha256": "abc"}]}, f)
+    app_mod.shared_download = lambda pack, timeout=120: {"memory": {shared_src: shared_tr}, "manual": [shared_src],
+                                                          "names": []}
     from PySide6 import QtCore, QtWidgets
 
     errors, boxes = [], []
@@ -240,12 +253,27 @@ def drive():
             yield 1600  # إشعار النجاح + إعادة بناء المكتبة
             e = app_mod.lib_get(root) or {}
             assert e.get("done") == r["total"], "المكتبة لم تُحدَّث بعد تعريب %s: %s" % (label, e)
+            if root == rpgm:  # عُرض التعريب المشترك («تبي تنزّله؟» ← نعم) وطُبّق قبل الترجمة الآلية
+                assert any(k == "question" and "تعريب جاهز" in txt for k, txt in boxes), "لم يُعرض التعريب المشترك"
+                assert mem.get(shared_src) == shared_tr, "التعريب المشترك لم يُطبّق: %r" % mem.get(shared_src)
+                assert (e.get("shared_pack") or {}).get("id") == 42, "لم يُسجَّل التعريب المشترك المطبّق"
+                ok("✔ المكتبة المشتركة: عُرض التعريب الجاهز ونُزّل وطُبّق")
             ok("✔ عُرّبت %s من الواجهة: %d نص" % (label, r["total"]))
 
         state["step"] = "game page"
         w.open_game(renpy)
         yield 800
         assert w.pages.currentIndex() == 4, "صفحة اللعبة لم تُفتح"
+
+        state["step"] = "shared library ui"
+        w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم
+        yield 600
+        w.shared_share_ui(rpgm)  # نافذة المشاركة (تُلغى تلقائياً في الفحص)
+        yield 200
+        w.shared_rate_ui(rpgm)
+        yield 200
+        assert ("dialog", "🌍 مشاركة التعريب") in boxes, "نافذة مشاركة التعريب لم تُفتح"
+        ok("✔ نافذتا المشاركة والتقييم تفتحان")
 
         state["step"] = "pages"
         for i in (1, 2, 5, 3, 0):
