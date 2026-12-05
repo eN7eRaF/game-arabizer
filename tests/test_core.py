@@ -387,14 +387,13 @@ class ScreenTranslate(unittest.TestCase):
         """لوحة Cocoa حقيقية: بعد الضبط تكون بلا تنشيط، في كل المساحات وفوق ملء الشاشة، والبرنامج مساعد مؤقتاً."""
         import ctypes as C
         o = APP._ObjC.get()
-
-        class Rect(C.Structure):
-            _fields_ = [("x", C.c_double), ("y", C.c_double), ("w", C.c_double), ("h", C.c_double)]
         app = C.c_void_p(o.send(o.cls("NSApplication"), "sharedApplication", C.c_void_p))
-        panel = C.c_void_p(o.send(o.cls("NSPanel"), "alloc", C.c_void_p))
-        panel = C.c_void_p(o.send(panel, "initWithContentRect:styleMask:backing:defer:", C.c_void_p,
-                                  (Rect, C.c_ulong, C.c_ulong, C.c_bool), Rect(100, 100, 400, 300), 0, 2, True))
+        self.assertTrue(app.value, "NSApplication")
+        raw = o.send(o.cls("NSPanel"), "new", C.c_void_p)
+        self.assertTrue(raw, "تعذّر إنشاء NSPanel")
+        panel = C.c_void_p(raw)
         view = o.send(panel, "contentView", C.c_void_p)
+        self.assertTrue(view, "NSPanel بلا contentView")
         self.assertTrue(APP.mac_overlay_window(view))
         beh = o.send(panel, "collectionBehavior", C.c_ulong)
         for bit in (1, 256, 1 << 18):  # كل المساحات + ملء الشاشة + كل التطبيقات
