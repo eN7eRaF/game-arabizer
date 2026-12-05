@@ -426,6 +426,70 @@ class ScreenTranslate(unittest.TestCase):
             self.assertIn("elder", " ".join(l["t"] for l in r.get("lines", [])).lower(), r)
 
 
+class UnrealOodle(unittest.TestCase):
+    """أرشيف Unreal مضغوط بـ Oodle (مثل GTA الثلاثية): الكتل تُفك بأداة اللعبة نفسها وبأحجامها الصحيحة."""
+
+    def _pak(self, path, name, data, bsz):
+        import hashlib
+        import struct
+        import zlib
+        blocks_raw = [data[i:i + bsz] for i in range(0, len(data), bsz)]
+        comp = [zlib.compress(b) for b in blocks_raw]
+        hdr_len = 8 + 8 + 8 + 4 + 20 + 4 + 16 * len(comp) + 1 + 4
+        off = 0
+        start = off + hdr_len
+        blocks, pos = [], start
+        for c in comp:
+            blocks.append((pos, pos + len(c)))
+            pos += len(c)
+
+        def entry():
+            e = struct.pack("<qqqI", off, sum(len(c) for c in comp), len(data), 1) + hashlib.sha1(data).digest()
+            e += struct.pack("<I", len(blocks)) + b"".join(struct.pack("<qq", a, b) for a, b in blocks)
+            return e + b"\x00" + struct.pack("<I", bsz)
+        body = entry() + b"".join(comp)
+        idx = APP._ue_wstring("../../../") + struct.pack("<i", 1) + APP._ue_wstring(name) + entry()
+        foot = b"\x00" * 16 + b"\x00" + struct.pack("<Iiqq", APP.PAK_MAGIC, 8, len(body), len(idx)) + \
+            hashlib.sha1(idx).digest() + b"Oodle".ljust(32, b"\x00") + b"\x00" * 32 * 4
+        with open(path, "wb") as f:
+            f.write(body + idx + foot)
+
+    def test_oodle_blocks(self):
+        import zlib
+        d = os.path.join(HOME, "oodle-game", "Gameface", "Content", "Paks")
+        os.makedirs(d, exist_ok=True)
+        pak = os.path.join(d, "pakchunk0-WindowsNoEditor.pak")
+        data = ("Mission passed! Respect + " * 40).encode()
+        self._pak(pak, "Gameface/Content/Localization/Game/en/Game.locres", data, 64)
+        info = APP.pak_open(pak)
+        e = info["files"]["Gameface/Content/Localization/Game/en/Game.locres"]
+        self.assertEqual(info["comp"][e["cm"]], "Oodle")
+        sizes = []
+
+        def fake(chunk, n):  # بدل مكتبة اللعبة: يتأكد من الحجم المطلوب لكل كتلة
+            sizes.append(n)
+            out = zlib.decompress(chunk)
+            self.assertEqual(len(out), n)
+            return out
+        orig = APP.oodle_decompressor
+        APP.oodle_decompressor = lambda path: fake
+        try:
+            self.assertEqual(APP.pak_read(pak, info, e), data)
+        finally:
+            APP.oodle_decompressor = orig
+        self.assertEqual(sizes[:-1], [64] * (len(sizes) - 1))
+        self.assertEqual(sum(sizes), len(data))
+        # أداة اللعبة تُكتشف صعوداً من مجلد الأرشيف
+        od = os.path.join(HOME, "oodle-game", "Engine", "Binaries", "ThirdParty", "Oodle", "Win64")
+        os.makedirs(od, exist_ok=True)
+        _write(os.path.join(od, "oo2core_8_win64.dll"), "x")
+        self.assertTrue(APP.oodle_dll(pak).endswith("oo2core_8_win64.dll"))
+        if os.name != "nt":
+            with self.assertRaises(ValueError) as cm:
+                APP.oodle_decompressor(pak)
+            self.assertIn("ويندوز", str(cm.exception))
+
+
 class StartupGuard(unittest.TestCase):
     """الرجوع التلقائي للإصدار السابق إن توقف إصدار جديد عند التشغيل."""
 
