@@ -1030,6 +1030,10 @@ class _ObjC:
         import ctypes
         C = self.C = ctypes
         self.lib = C.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+        try:  # Qt يحمّلها عادةً؛ نتأكد كي لا تعود الأصناف فارغة (NSApplication / NSPanel)
+            C.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+        except OSError:
+            pass
         self.lib.sel_registerName.restype = C.c_void_p
         self.lib.sel_registerName.argtypes = [C.c_char_p]
         self.lib.objc_getClass.restype = C.c_void_p
