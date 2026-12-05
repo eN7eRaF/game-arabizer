@@ -246,6 +246,13 @@ def drive():
         for i in (1, 2, 5, 3, 0):
             w.go(i)
             yield 300
+        for _ in range(3):  # تنقّل سريع بين صفحات الألعاب والمكتبة (كما يفعل المستخدم بيد التحكم)
+            for root in (renpy, rpgm):
+                w.open_game(root)
+                yield 60
+                w.go(0)
+                yield 40
+        yield 600
 
         state["step"] = "big screen"
         w.set_big(True)

@@ -18903,7 +18903,13 @@ def qt_gui():
             an.setDuration(900)
             an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
             an.valueChanged.connect(self._st)
-            QtCore.QTimer.singleShot(120, lambda: an.start())
+
+            def _go():
+                try:
+                    an.start()
+                except RuntimeError:  # أُغلقت صفحة اللعبة قبل بدء الحركة (تنقّل سريع)
+                    pass
+            QtCore.QTimer.singleShot(120, _go)
             self._an = an
 
         def _st(self, v):
