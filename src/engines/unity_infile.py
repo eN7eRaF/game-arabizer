@@ -8,7 +8,10 @@ import struct as _st
 
 UF_CLASS_TEXTASSET, UF_CLASS_MONOBEHAVIOUR, UF_CLASS_MONOSCRIPT, UF_CLASS_FONT, UF_CLASS_TEXTMESH = 49, 114, 115, 128, 102
 UF_TEXT_CLASSES = re.compile(r"(^|\.)(SuperTextMesh|TextMeshProUGUI|TextMeshPro|TMP_Text|Text|UILabel|TextMesh|"
-                             r"LanguageSource\w*|Localiz\w*|I2\w*|\w*Dialog\w*|\w*Subtitle\w*|\w*Label\w*)$", re.I)
+                             r"LanguageSource\w*|Localiz\w*|I2\w*|\w*Dialog\w*|\w*Subtitle\w*|\w*Label\w*|"
+                             # جداول ترجمة شائعة: GoogleSpreadsheetLoader.SheetContent (Smash Girls)، StringTable...
+                             r"\w*Sheet(Content|Data)?|\w*StringTable\w*|\w*TextTable\w*|\w*TextData|\w*Language\w*|"
+                             r"\w*Translation\w*|\w*Messages?(Data|Table|Master)?)$", re.I)
 UF_SFNT = (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")
 UF_CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯＀-￯]")
 UF_STR_RE = re.compile(rb"[\x20-\x7e\t\n\r\xc2-\xf4][\x20-\x7e\t\n\r\x80-\xbf\xc2-\xf4]+")
@@ -930,6 +933,58 @@ def _uf_object_texts(sf, o, data, scripts, src_lang):
     return []
 
 
+UF_MEDIA_EXT = (".mp4", ".webm", ".mov", ".avi", ".ogv", ".usm", ".acb", ".awb", ".bank", ".wem", ".bnk", ".pck",
+                ".wav", ".ogg", ".mp3", ".png", ".jpg", ".jpeg", ".json", ".xml", ".txt", ".csv", ".hash", ".manifest",
+                ".db", ".sqlite", ".bytes", ".dat", ".ini", ".cfg", ".srt", ".vtt", ".ttf", ".otf")
+
+
+def unity_encrypted_bundles(root):
+    """حزم في StreamingAssets ليست UnityFS ولا ملف وسائط معروف (مثل game_bin في SiNiSistar 2): أصول اللعبة
+    مشفّرة بطريقة المطوّر. لا نفك تشفيرها؛ نكتشفها لنقترح ترجمة الشاشة. يعيد (عدد الملفات، الحجم)."""
+    try:
+        _, data_dir = _uf_data_dir(root)
+    except Exception:  # noqa
+        return 0, 0
+    sa = os.path.join(data_dir or "", "StreamingAssets")
+    n = size = 0
+    if not os.path.isdir(sa):
+        return 0, 0
+    for dp, dns, fns in os.walk(sa):
+        dns[:] = [d for d in dns if d != BACKUP_DIR]
+        for fn in fns:
+            if fn.startswith(".") or fn.lower().endswith(UF_MEDIA_EXT):
+                continue
+            p = os.path.join(dp, fn)
+            try:
+                sz = os.path.getsize(p)
+                if sz < 4096:
+                    continue
+                with open(p, "rb") as f:
+                    head = f.read(16)
+            except OSError:
+                continue
+            if head.startswith((b"UnityFS", b"UnityWeb", b"UnityRaw", b"SQLite format", b"PK\x03\x04", b"\x1f\x8b",
+                                b"RIFF", b"OggS", b"ID3", b"CRID", b"AKPK", b"BKHD", b"FSB5")):
+                continue
+            n += 1
+            size += sz
+    return n, size
+
+
+UF_WEAK_TEXTS = 150
+
+
+def unity_weak_reason(root, n_texts):
+    """تعريب ملفات Unity وجد نصوصاً قليلة (قوائم فقط) والترجمة أثناء اللعب غير متاحة: سبب مختصر للمستخدم، أو None."""
+    if n_texts >= UF_WEAK_TEXTS:
+        return None
+    n, size = unity_encrypted_bundles(root)
+    if n and size > 1 << 20:
+        return ("وُجد %d نص فقط؛ بقية نصوص اللعبة داخل حزم مشفّرة (%d ملف) لا يقرؤها البرنامج" % (n_texts, n))
+    return ("وُجد %d نص فقط في ملفات اللعبة؛ غالباً بقية النصوص مبنية داخل كود اللعبة (IL2CPP) "
+            "ولا تصلها الترجمة أثناء اللعب على هذا الجهاز" % n_texts)
+
+
 def unity_assets_extract(root, log=print, src_lang="en", progress=None):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
@@ -954,6 +1009,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
             _uf_mono_scripts(sf, scripts)
         opened.append((p, kind, sfs, h))
     texts, seen, index, fonts = [], set(), {}, 0
+    mb_diag = {}
     for i, (p, kind, sfs, h) in enumerate(opened):
         if progress:
             progress(i, len(opened))
@@ -979,6 +1035,17 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                         fonts += 1
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
+                if o[3] == UF_CLASS_MONOBEHAVIOUR:
+                    try:  # تشخيص: أي أصناف فيها نصوص قصيرة لم نأخذها؟ (جداول ترجمة بأسماء غير معروفة)
+                        cls = _uf_script_of(sf, data, scripts) or "?"
+                        n_lib = sum(1 for q, _, x in uf_scan_strings(data, 28) if q >= 32 and _uf_wanted(x, True, src_lang))
+                        if n_lib:
+                            c = mb_diag.setdefault(cls, [0, 0, 0])
+                            c[0] += 1
+                            c[1] += n_lib
+                            c[2] += len(found)
+                    except Exception:  # noqa
+                        pass
                 if o[3] == UF_CLASS_TEXTASSET and len(diag) < 400:
                     try:
                         nm, q = _uf_str(data, 0)
@@ -1020,6 +1087,13 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                  "ملفات مفحوصة: %d | فيها نصوص: %d | نصوص: %d | خطوط: %d | SQLite: %s" % (
                      len(files), len(index), len(texts), fonts, ", ".join(sql) or "-"), ""]
         lines += ["%s: %d كائن" % (r, sum(len(v) for v in e["nodes"].values())) for r, e in index.items()]
+        top = sorted(mb_diag.items(), key=lambda kv: -kv[1][1])[:40]
+        if top:
+            lines += ["", "MonoBehaviour (صنف | كائنات | نصوص محتملة | مأخوذة):"]
+            lines += ["  %s | %d | %d | %d" % (k, v[0], v[1], v[2]) for k, v in top]
+        enc = unity_encrypted_bundles(root)
+        if enc[0]:
+            lines += ["", "حزم غير مقروءة (مشفّرة أو بصيغة خاصة): %d ملف، %.1f MB" % (enc[0], enc[1] / 1e6)]
         # التقرير يأخذ آخر الملف: الملخص في الآخر
         lines = diag[:120] + ["", "عينة النصوص:"] + [repr(t[:120]) for t in texts[:250]] + [""] + fdiag[:80] + [""] + lines
         _write_text(os.path.join(root, BACKUP_DIR, "unity_assets_summary.txt"), "\n".join(lines) + "\n")

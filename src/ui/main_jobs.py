@@ -566,6 +566,9 @@ def on_finished(self, r):
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
     if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
         QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
+    elif r.get("ok") and r.get("screen_offer") and not (lib_get(r["info"]["root"]) or {}).get("screen_tr"):
+        QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], w=r["screen_offer"][:200]:
+                                 self.unsupported_offer(rt, w, partial=True))
     elif not r.get("ok") and not r.get("proj"):
         _why = re.search(r"(ضغط \S+[^\n]*?(غير مدعوم|يحتاج ويندوز)|مشفّر[^\n]*)", "%s\n%s" % (
             r.get("title") or "", r.get("message") or ""))
