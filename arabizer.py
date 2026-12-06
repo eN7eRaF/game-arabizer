@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.67.1"
+VERSION = "5.67.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -10186,11 +10186,43 @@ def _ue_crash_dirs(root):
     bases = [root]
     if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
         bases.append(os.environ["LOCALAPPDATA"])
+    out = [os.path.join(b, p, "Saved", "Crashes") for b in bases for p in projects]
     if IS_LINUX:
+        # مجلد Proton خاص بهذه اللعبة: كل ما فيه AppData/Local يخصها، واسم المشروع قد يختلف عن مجلدها
+        # (Dragon Quest III: الملف في Game/Binaries) — نفحص كل المجلدات هناك
         pfx = proton_prefix(root)
         if pfx:
-            bases.append(os.path.join(pfx, "drive_c", "users", "steamuser", "AppData", "Local"))
-    return [os.path.join(b, p, "Saved", "Crashes") for b in bases for p in projects]
+            loc = os.path.join(pfx, "drive_c", "users", "steamuser", "AppData", "Local")
+            try:
+                out += [os.path.join(loc, d, "Saved", "Crashes") for d in os.listdir(loc)]
+            except OSError:
+                pass
+    return out
+
+
+def ue_live_active(root):
+    """هل إضافة الترجمة أثناء اللعب (UE4SS) مثبتة ومفعّلة لهذه اللعبة؟"""
+    for b in _ue_bin_dirs(root):
+        if os.path.isfile(os.path.join(b, "dwmapi.dll")) and _ue4ss_dll_dir(b):
+            return True
+    return False
+
+
+def ue_live_disable(root, why="manual", log=lambda m: None):
+    """يوقف UE4SS لهذه اللعبة (dwmapi.dll ← ‎.arabizer-off‎) فتعمل كما كانت، ولا يُثبَّت لها ثانية تلقائياً."""
+    done = False
+    for b in _ue_bin_dirs(root):
+        proxy = os.path.join(b, "dwmapi.dll")
+        if os.path.isfile(proxy) and _ue4ss_dll_dir(b):
+            os.replace(proxy, proxy + ".arabizer-off")
+            done = True
+    if done:
+        try:
+            lib_set(root, ue4ss_crash=time.time(), ue4ss_off=why, screen_tr=True)
+        except Exception:  # noqa
+            pass
+        log("Unreal: أُوقفت إضافة الترجمة أثناء اللعب لهذه اللعبة، وفُعّلت «ترجمة الشاشة» بدلها")
+    return done
 
 
 def ue_live_crash_guard(root, log=lambda m: None):
@@ -25813,6 +25845,9 @@ def qt_gui():
             t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
             t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
             t.addSeparator()
+            if it.get("engine") == "unreal" and ue_live_active(p):
+                t.addAction("⛔  إيقاف إضافة الترجمة أثناء اللعب (إن كانت اللعبة تتوقف)",
+                            lambda *_: main.ue_live_off_ui(p))
             t.addAction("↩  إزالة / استعادة التعريب…", lambda *_: main.restore(p))
 
             # ─── الغلاف والمعلومات ───
@@ -27160,6 +27195,19 @@ def qt_gui():
                 srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
                      button("حذف", "pillBtn", _clear)),
             ])
+
+        def ue_live_off_ui(self, p):
+            """اللعبة تتوقف مع إضافة الترجمة أثناء اللعب (UE4SS): نوقفها بضغطة، وتبقى «ترجمة الشاشة»."""
+            try:
+                ok = ue_live_disable(p, "manual")
+            except OSError as ex:
+                QtWidgets.QMessageBox.warning(self, "إيقاف الإضافة", friendly_error(ex))
+                return
+            if ok:
+                self.toast("أُوقفت إضافة الترجمة أثناء اللعب", "شغّل اللعبة الآن، واضغط %s داخلها لترجمة الشاشة."
+                           % screen_hotkey_text(), "ok")
+                if self.game_path == p:
+                    self.open_game(p)
         # ---------- تحديث إلى إصدار أحدث وصل للجهاز ----------
         def check_new_version(self):
             try:

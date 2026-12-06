@@ -331,6 +331,8 @@ def drive():
         yield 300
         w.unsupported_offer(rpgm)
         yield 200
+        w.ue_live_off_ui(renpy)  # لعبة بلا UE4SS: لا شيء يحدث ولا خطأ
+        yield 100
         w.go(0)
         yield 300
         ok("✔ ترجمة الشاشة: الطبقة تعرض العربية، الإيقاف يعمل، والترجمات تُحفظ وتُستخدم في المرة الثانية")
