@@ -778,12 +778,14 @@ def _patch_confirm(self, p, name, plan, err, from_copy=False):
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
-def unsupported_offer(self, p, reason=None):
-    """لعبة لم يُعثر فيها على نصوص (أو نصوصها في صيغة/ضغط غير مدعوم): ترجمة الشاشة الآن + تقرير لدعمها."""
+def unsupported_offer(self, p, reason=None, partial=False):
+    """لعبة لم يُعثر فيها على نصوص (أو نصوصها في صيغة/ضغط غير مدعوم): ترجمة الشاشة الآن + تقرير لدعمها.
+    partial: عُرّب جزء (القوائم) وبقية النصوص لا نصلها — ترجمة الشاشة تكمل الباقي."""
     box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle("تعذّر التعريب العادي" if reason else "لم يُعثر على نصوص")
+    box.setWindowTitle("تعريب جزئي" if partial else "تعذّر التعريب العادي" if reason else "لم يُعثر على نصوص")
     box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-    box.setText(("تعذّر تعريب «%s» بالطريقة العادية: %s" % (game_name(p), reason)) if reason else
+    box.setText(("عُرّب جزء من «%s»: %s." % (game_name(p), reason)) if partial else
+                ("تعذّر تعريب «%s» بالطريقة العادية: %s" % (game_name(p), reason)) if reason else
                 "ما عرفت مكان نصوص «%s» — غالباً محركها غير مدعوم بعد." % game_name(p))
     box.setInformativeText("العبها مترجمة الآن بـ«ترجمة الشاشة»: يقرأ البرنامج النص من الشاشة ويعرض العربية "
                            "فوقه (%s للتشغيل والإيقاف).\nوأرسل تقريراً بقائمة ملفاتها (بدون ملفات اللعبة نفسها) "

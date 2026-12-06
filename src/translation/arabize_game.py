@@ -67,8 +67,15 @@ def arabize_game(folder, cfg, cb):
                     proton_dll_override(info["root"], _dl, cb.log)
             except Exception:  # noqa
                 pass
-        return done_result(proj, "✔ تم تعريب اللعبة!" if live_err else "✔ تم تجهيز اللعبة للتعريب!",
-                           _unity_tips(u, offline=bool(offline), live=live_err is None))
+        res = done_result(proj, "✔ تم تعريب اللعبة!" if live_err else "✔ تم تجهيز اللعبة للتعريب!",
+                          _unity_tips(u, offline=bool(offline), live=live_err is None))
+        if live_err:
+            why = unity_weak_reason(info["root"], len(keys))
+            if why:  # عُرّبت القوائم فقط: حوار اللعبة مشفّر أو داخل كودها — ترجمة الشاشة تكمله
+                cb.log(why)
+                res["screen_offer"] = why
+                res["message"] += "\n\n⚠ " + why + "\nلبقية النصوص شغّل «ترجمة الشاشة» من صفحة اللعبة."
+        return res
 
     # ---------- Ren'Py ----------
     if info["engine"] == "renpy":

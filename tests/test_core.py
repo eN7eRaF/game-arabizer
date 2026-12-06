@@ -670,6 +670,44 @@ class ProtonOverride(unittest.TestCase):
             APP.IS_LINUX = old
 
 
+class UnityMacWeak(unittest.TestCase):
+    """تقارير SiNiSistar 2 وSmash Girls (ماك، IL2CPP): عُرّبت القوائم فقط. الحزم المشفّرة تُكتشف وتُقترح ترجمة الشاشة."""
+
+    def _game(self, name, enc):
+        g = os.path.join(HOME, name)
+        app = os.path.join(g, name + ".app", "Contents")
+        d = os.path.join(app, "Resources", "Data")
+        os.makedirs(os.path.join(app, "Frameworks"), exist_ok=True)
+        _write(os.path.join(app, "Frameworks", "GameAssembly.dylib"), "x")
+        sa = os.path.join(d, "StreamingAssets", "game_bin" if enc else "aa")
+        os.makedirs(sa, exist_ok=True)
+        with open(os.path.join(sa, "8ee0a15e982e0f7db58fe36291224"), "wb") as f:
+            f.write((b"UnityFS\x00" if not enc else b"\x01\xf7\x92MJ\x1b") + os.urandom(2 << 20))
+        with open(os.path.join(d, "StreamingAssets", "intro.mp4"), "wb") as f:
+            f.write(os.urandom(1 << 20))
+        return g
+
+    def test_encrypted_bundles(self):
+        g = self._game("SiNiSistar2", True)
+        n, size = APP.unity_encrypted_bundles(g)
+        self.assertEqual(n, 1)
+        self.assertGreater(size, 1 << 20)
+        self.assertIn("مشفّرة", APP.unity_weak_reason(g, 38))
+        self.assertIsNone(APP.unity_weak_reason(g, 900))
+
+    def test_plain_bundles(self):
+        g = self._game("SmashGirls", False)
+        self.assertEqual(APP.unity_encrypted_bundles(g)[0], 0)
+        self.assertIn("IL2CPP", APP.unity_weak_reason(g, 33))
+
+    def test_sheet_classes_liberal(self):
+        for cls in ("GoogleSpreadsheetLoader.SheetContent", "SheetContent", "UnityEngine.Localization.Tables.StringTable",
+                    "LanguageSourceAsset", "MessageData", "TextTable"):
+            self.assertTrue(APP.UF_TEXT_CLASSES.search(cls), cls)
+        for cls in ("PlayerController", "CubismModel", "AudioPlayerConfig"):
+            self.assertFalse(APP.UF_TEXT_CLASSES.search(cls), cls)
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 
