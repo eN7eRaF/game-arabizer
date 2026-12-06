@@ -1192,11 +1192,43 @@ def _ue_crash_dirs(root):
     bases = [root]
     if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
         bases.append(os.environ["LOCALAPPDATA"])
+    out = [os.path.join(b, p, "Saved", "Crashes") for b in bases for p in projects]
     if IS_LINUX:
+        # مجلد Proton خاص بهذه اللعبة: كل ما فيه AppData/Local يخصها، واسم المشروع قد يختلف عن مجلدها
+        # (Dragon Quest III: الملف في Game/Binaries) — نفحص كل المجلدات هناك
         pfx = proton_prefix(root)
         if pfx:
-            bases.append(os.path.join(pfx, "drive_c", "users", "steamuser", "AppData", "Local"))
-    return [os.path.join(b, p, "Saved", "Crashes") for b in bases for p in projects]
+            loc = os.path.join(pfx, "drive_c", "users", "steamuser", "AppData", "Local")
+            try:
+                out += [os.path.join(loc, d, "Saved", "Crashes") for d in os.listdir(loc)]
+            except OSError:
+                pass
+    return out
+
+
+def ue_live_active(root):
+    """هل إضافة الترجمة أثناء اللعب (UE4SS) مثبتة ومفعّلة لهذه اللعبة؟"""
+    for b in _ue_bin_dirs(root):
+        if os.path.isfile(os.path.join(b, "dwmapi.dll")) and _ue4ss_dll_dir(b):
+            return True
+    return False
+
+
+def ue_live_disable(root, why="manual", log=lambda m: None):
+    """يوقف UE4SS لهذه اللعبة (dwmapi.dll ← ‎.arabizer-off‎) فتعمل كما كانت، ولا يُثبَّت لها ثانية تلقائياً."""
+    done = False
+    for b in _ue_bin_dirs(root):
+        proxy = os.path.join(b, "dwmapi.dll")
+        if os.path.isfile(proxy) and _ue4ss_dll_dir(b):
+            os.replace(proxy, proxy + ".arabizer-off")
+            done = True
+    if done:
+        try:
+            lib_set(root, ue4ss_crash=time.time(), ue4ss_off=why, screen_tr=True)
+        except Exception:  # noqa
+            pass
+        log("Unreal: أُوقفت إضافة الترجمة أثناء اللعب لهذه اللعبة، وفُعّلت «ترجمة الشاشة» بدلها")
+    return done
 
 
 def ue_live_crash_guard(root, log=lambda m: None):

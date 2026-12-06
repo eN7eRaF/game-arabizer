@@ -413,6 +413,9 @@ def build_game_menu(self, p, it):
     t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
     t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
     t.addSeparator()
+    if it.get("engine") == "unreal" and ue_live_active(p):
+        t.addAction("⛔  إيقاف إضافة الترجمة أثناء اللعب (إن كانت اللعبة تتوقف)",
+                    lambda *_: main.ue_live_off_ui(p))
     t.addAction("↩  إزالة / استعادة التعريب…", lambda *_: main.restore(p))
 
     # ─── الغلاف والمعلومات ───

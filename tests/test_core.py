@@ -597,6 +597,32 @@ class ProtonOverride(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
         self.assertFalse(APP.ue_live_crash_guard(game))  # مرة واحدة فقط
 
+    def test_ue4ss_crash_in_proton_appdata(self):
+        """ستيم دك: تقرير التوقف داخل مجلد Proton باسم مشروع مختلف عن مجلد اللعبة."""
+        import time as _t
+        lib = os.path.join(HOME, "sd2", "steamapps")
+        game = os.path.join(lib, "common", "DQ3")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+        for f in ("DQIIIHD2DRemake.exe", "UE4SS.dll", "dwmapi.dll"):
+            _write(os.path.join(b, f), "x")
+        _write(os.path.join(b, "Mods", "ArabizerLive", "Scripts", "main.lua"), "--")
+        _write(os.path.join(lib, "appmanifest_2701660.acf"), '"AppState"\n{\n\t"installdir"\t\t"DQ3"\n}\n')
+        pfx = os.path.join(lib, "compatdata", "2701660", "pfx")
+        cd = os.path.join(pfx, "drive_c", "users", "steamuser", "AppData", "Local", "DQIIIHD2DRemake",
+                          "Saved", "Crashes", "UECC-Windows-1")
+        os.makedirs(cd, exist_ok=True)
+        _write(os.path.join(pfx, "user.reg"), "WINE REGISTRY Version 2\n")
+        os.utime(cd, (_t.time() + 10, _t.time() + 10))
+        old = APP.IS_LINUX
+        APP.IS_LINUX = True
+        try:
+            self.assertTrue(APP.ue_live_active(game))
+            self.assertTrue(APP.ue_live_crash_guard(game))
+            self.assertFalse(APP.ue_live_active(game))
+        finally:
+            APP.IS_LINUX = old
+
     def test_reg_text(self):
         reg = ('WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n#arch=win64\n\n'
                '[Control Panel\\\\Desktop] 1733400000\n"FontSmoothing"="2"\n\n'

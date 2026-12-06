@@ -421,3 +421,16 @@ def build_screen_settings(self, srow, rows_card):
         srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
              button("حذف", "pillBtn", _clear)),
     ])
+
+def ue_live_off_ui(self, p):
+    """اللعبة تتوقف مع إضافة الترجمة أثناء اللعب (UE4SS): نوقفها بضغطة، وتبقى «ترجمة الشاشة»."""
+    try:
+        ok = ue_live_disable(p, "manual")
+    except OSError as ex:
+        QtWidgets.QMessageBox.warning(self, "إيقاف الإضافة", friendly_error(ex))
+        return
+    if ok:
+        self.toast("أُوقفت إضافة الترجمة أثناء اللعب", "شغّل اللعبة الآن، واضغط %s داخلها لترجمة الشاشة."
+                   % screen_hotkey_text(), "ok")
+        if self.game_path == p:
+            self.open_game(p)
