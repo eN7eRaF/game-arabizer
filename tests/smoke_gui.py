@@ -339,6 +339,32 @@ def drive():
         yield 300
         ok("✔ ترجمة الشاشة: الطبقة تعرض العربية، الإيقاف يعمل، والترجمات تُحفظ وتُستخدم في المرة الثانية")
 
+        state["step"] = "stores"
+        # ألعابي في المنصات: حساب Steam محفوظ وقائمة ألعاب محفوظة (بلا إنترنت)، ولعبة مثبتة من المكتبة
+        app_mod.stores_save({"steam": {"id": "76561198000000002", "name": "Tester", "key": ""}})
+        with open(app_mod._owned_cache("steam"), "w", encoding="utf-8") as f:
+            json.dump([{"key": "steam:999001", "store": "steam", "id": "999001", "title": "Not Installed Game", "image": ""}], f)
+        w.stores_open("steam")
+        yield 500
+        assert w.pages.currentIndex() == 6, "صفحة «ألعابي في المنصات» لم تُفتح"
+        assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
+        w.stores_list.setCurrentRow(0)
+        yield 100
+        assert "Steam" in w.stores_act.text(), "زر التثبيت لم يظهر: %r" % w.stores_act.text()
+        w.stores_search.setText("zzz")
+        yield 100
+        assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"
+        w.stores_search.setText("")
+        w.accounts_side_update()
+        assert not w.acct_ui["steam"]["card"].isHidden(), "بطاقة حساب Steam لم تظهر في اللوحة الجانبية"
+        app_mod.store_logout("steam")
+        w.accounts_after_link()
+        yield 200
+        assert w.stores_list.count() == 0, "تسجيل الخروج لم يُخفِ ألعاب Steam"
+        w.go(0)
+        yield 300
+        ok("✔ ألعابي في المنصات: الربط المحفوظ، القائمة، البحث، وتسجيل الخروج")
+
         state["step"] = "big screen"
         w.set_big(True)
         yield 800

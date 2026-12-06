@@ -1,0 +1,752 @@
+# @arabizer-part indent=0
+# =====================================================================
+# ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io، عرض كل ألعابك، وتثبيتها بضغطة
+# =====================================================================
+# الدخول دائماً من صفحة المنصة الرسمية في متصفحك؛ البرنامج لا يرى كلمة المرور ولا يحفظها.
+# نحفظ رمز الدخول فقط في ~/.game_arabizer/stores.json (صلاحية القراءة لك وحدك).
+STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
+STORE_ORDER = ("steam", "epic", "gog", "itch")
+ACCT_KINDS = STORE_ORDER + ("f95",)
+STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
+STORE_COLORS = {"steam": "#1B2838", "epic": "#2A2A2A", "gog": "#86328A", "itch": "#FA5C5C", "f95": "#C0392B"}
+STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
+
+EPIC_CLIENT = ("34a02cf8f4414e29b15921876da36f9a", "daafbccc737745039dffe53d94fc76cf")  # عميل Epic Launcher العام
+EPIC_UA = "UELauncher/11.0.1-14907503+++Portal+Release-Live Windows/10.0.19041.1.256.64bit"
+EPIC_OAUTH = "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/token"
+EPIC_LOGIN_URL = ("https://www.epicgames.com/id/login?redirectUrl=" + urllib.parse.quote(
+    "https://www.epicgames.com/id/api/redirect?clientId=%s&responseType=code" % EPIC_CLIENT[0], safe=""))
+GOG_CLIENT = ("46899977096215655", "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9")  # عميل GOG Galaxy العام
+GOG_REDIRECT = "https://embed.gog.com/on_login_success?origin=client"
+GOG_LOGIN_URL = ("https://auth.gog.com/auth?client_id=%s&redirect_uri=%s&response_type=code&layout=client2"
+                 % (GOG_CLIENT[0], urllib.parse.quote(GOG_REDIRECT, safe="")))
+STEAM_KEY_URL = "https://steamcommunity.com/dev/apikey"
+
+
+class StoreError(RuntimeError):
+    pass
+
+
+# ---------- التخزين ----------
+def stores_load():
+    try:
+        with open(STORES_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def stores_save(d):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    tmp = STORES_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, STORES_FILE)
+
+
+def store_account(kind):
+    """حساب منصة مرتبط: {"name": ...} أو None. itch.io وF95zone محفوظان في الإعدادات القديمة."""
+    if kind == "itch":
+        c = load_cfg()
+        return {"name": c.get("itch_user") or "", "key": c["itch_key"]} if c.get("itch_key") else None
+    if kind == "f95":
+        c = load_cfg()
+        return {"name": c.get("f95_user") or ""} if c.get("f95_cookie") else None
+    a = stores_load().get(kind)
+    return a if isinstance(a, dict) and a else None
+
+
+def _store_set(kind, acc):
+    d = stores_load()
+    if acc is None:
+        d.pop(kind, None)
+    else:
+        d[kind] = acc
+    stores_save(d)
+
+
+def store_logout(kind):
+    if kind == "itch":
+        c = load_cfg()
+        c.pop("itch_key", None)
+        c.pop("itch_user", None)
+        save_cfg(c)
+    elif kind == "f95":
+        f95_logout()
+    else:
+        _store_set(kind, None)
+    for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
+        try:
+            if f:
+                os.remove(f)
+        except OSError:
+            pass
+
+
+def _owned_cache(kind):
+    return os.path.join(CACHE_DIR, "store_owned_%s.json" % kind)
+
+
+# ---------- الاتصال ----------
+def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=False):
+    """طلب HTTP للمنصات (نموذج form أو GET) مع curl بديلاً عند مشاكل شهادات SSL في بايثون الماك."""
+    import base64
+    import urllib.error
+    hd = {"User-Agent": ua or ("GameArabizer/" + VERSION), "Accept": "application/json, text/html;q=0.8"}
+    hd.update(headers or {})
+    if auth:
+        hd["Authorization"] = "Basic " + base64.b64encode(("%s:%s" % auth).encode()).decode()
+    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    if data is not None:
+        hd["Content-Type"] = "application/x-www-form-urlencoded"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hd), timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")
+        msg = ""
+        try:
+            j = json.loads(body)
+            msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
+        except ValueError:
+            pass
+        raise StoreError("HTTP %d %s" % (e.code, msg or e.reason))
+    except urllib.error.URLError as e:
+        if not re.search(r"SSL|CERTIFICATE|certificate", str(e)):
+            raise StoreError(friendly_error(e))
+        args = []
+        for k, v in hd.items():
+            args += ["-H", "%s: %s" % (k, v)]
+        if data is not None:
+            args += ["--data-binary", data.decode()]
+        raw = _curl(args + [url], timeout)
+    s = raw.decode("utf-8", "replace")
+    return s if text else json.loads(s)
+
+
+def store_code_from(text, kind):
+    """يستخرج رمز الدخول مما لصقه المستخدم: صفحة JSON من Epic، أو رابط صفحة النجاح من GOG، أو الرمز وحده."""
+    t = (text or "").strip()
+    if kind == "epic":
+        m = re.search(r'"authorizationCode"\s*:\s*"([0-9a-fA-F]{32})"', t) or re.fullmatch(r"\s*([0-9a-fA-F]{32})\s*", t)
+        return m.group(1) if m else None
+    if kind == "gog":
+        m = re.search(r"[?&]code=([\w\-.~]+)", t)
+        if m:
+            return m.group(1)
+        return t if re.fullmatch(r"[\w\-.~]{20,}", t) else None
+    return None
+
+
+# ---------- Steam ----------
+def _st_text(p):
+    with open(p, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _st_json(p):
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _vdf_blocks(text):
+    """كتل المستوى الثاني في VDF نصي: {"76561...": {"AccountName": ..., ...}}."""
+    out, cur, depth = {}, None, 0
+    key = None
+    for tok in re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text):
+        s, br = tok
+        if br == "{":
+            depth += 1
+            if depth == 2 and key is not None:
+                cur = out.setdefault(key, {})
+            key = None
+        elif br == "}":
+            depth -= 1
+            if depth < 2:
+                cur = None
+        elif key is None:
+            key = s
+        else:
+            if cur is not None and depth == 2:
+                cur[key] = s
+            key = None
+    return out
+
+
+def steam_local_users():
+    """حسابات Steam المسجّلة في برنامج Steam على هذا الجهاز: [(steamid64, الاسم)] الأحدث أولاً."""
+    out = []
+    for sr in steam_roots():
+        try:
+            t = _st_text(os.path.join(sr, "config", "loginusers.vdf"))
+        except OSError:
+            continue
+        for sid, v in _vdf_blocks(t).items():
+            if re.fullmatch(r"7656\d{13}", sid) and all(sid != x[0] for x in out):
+                out.append((sid, v.get("PersonaName") or v.get("AccountName") or sid, v.get("MostRecent") == "1"))
+    out.sort(key=lambda x: not x[2])
+    return [(a, b) for a, b, _ in out]
+
+
+def steam_resolve(text):
+    """SteamID64 من رابط الملف الشخصي أو الرقم نفسه أو الاسم المخصص (steamcommunity.com/id/xxx)."""
+    t = (text or "").strip()
+    m = re.search(r"(7656\d{13})", t)
+    if m:
+        return m.group(1)
+    m = re.search(r"steamcommunity\.com/id/([\w\-]+)", t) or re.fullmatch(r"([\w\-]{2,32})", t)
+    if not m:
+        return None
+    x = _sreq("https://steamcommunity.com/id/%s/?xml=1" % m.group(1), text=True)
+    m2 = re.search(r"<steamID64>(\d+)</steamID64>", x)
+    return m2.group(1) if m2 else None
+
+
+def steam_parse_games_page(html_text):
+    """ألعاب ملف Steam العام من صفحة games (بلا مفتاح): [{appid, name}]."""
+    import html as _h
+    m = re.search(r'data-profile-gameslist="([^"]+)"', html_text)
+    if m:
+        try:
+            return [{"appid": g.get("appid"), "name": g.get("name")} for g in json.loads(_h.unescape(m.group(1))).get("rgGames") or []]
+        except ValueError:
+            pass
+    xs = re.findall(r"<appID>(\d+)</appID>\s*<name>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</name>", html_text, re.S)
+    if xs:  # صيغة ?xml=1
+        return [{"appid": int(a), "name": _h.unescape(n)} for a, n in xs]
+    m = re.search(r"var\s+rgGames\s*=\s*(\[.*?\]);\s*\n", html_text, re.S)
+    if m:
+        try:
+            return [{"appid": g.get("appid"), "name": g.get("name")} for g in json.loads(m.group(1))]
+        except ValueError:
+            pass
+    return None
+
+
+def steam_link(steamid, key=""):
+    sid = steam_resolve(steamid)
+    if not sid:
+        raise StoreError("لم أتعرف على حساب Steam هذا. الصق رابط ملفك الشخصي في Steam.")
+    acc = {"id": sid, "key": (key or "").strip(), "name": ""}
+    for s, n in steam_local_users():
+        if s == sid:
+            acc["name"] = n
+    _store_set("steam", acc)
+    try:
+        games = store_owned("steam", refresh=True)
+    except StoreError:
+        _store_set("steam", None)
+        raise
+    if not acc["name"]:
+        try:
+            x = _sreq("https://steamcommunity.com/profiles/%s/?xml=1" % sid, text=True)
+            m = re.search(r"<steamID><!\[CDATA\[(.*?)\]\]></steamID>", x)
+            if m:
+                acc["name"] = m.group(1)
+                _store_set("steam", acc)
+        except Exception:  # noqa
+            pass
+    return acc, len(games)
+
+
+def _steam_owned(acc):
+    sid = acc["id"]
+    if acc.get("key"):
+        d = _sreq("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(
+            {"key": acc["key"], "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1}))
+        games = (d.get("response") or {}).get("games")
+        if games is None:
+            raise StoreError("Steam لم يُرجع ألعابك: تأكد أن المفتاح صحيح.")
+    else:
+        games = None
+        for u in ("https://steamcommunity.com/profiles/%s/games/?tab=all&xml=1", "https://steamcommunity.com/profiles/%s/games/?tab=all"):
+            try:
+                games = steam_parse_games_page(_sreq(u % sid, text=True, ua=BROWSER_UA))
+            except StoreError:
+                games = None
+            if games:
+                break
+        if not games:
+            raise StoreError("قائمة ألعابك في Steam خاصة. اجعل «تفاصيل الألعاب» عامة في إعدادات الخصوصية، "
+                             "أو أضف مفتاح Steam Web API المجاني.")
+    out = []
+    for g in games:
+        a = str(g.get("appid") or "")
+        if a and g.get("name"):
+            out.append({"key": "steam:" + a, "store": "steam", "id": a, "title": g["name"],
+                        "image": "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/header.jpg" % a,
+                        "url": "https://store.steampowered.com/app/%s" % a,
+                        "playtime": int(g.get("playtime_forever") or 0) * 60})
+    return out
+
+
+# ---------- Epic ----------
+def _epic_keep(r, old=None):
+    acc = dict(old or {})
+    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
+                "expires": time.time() + int(r.get("expires_in") or 7200) - 120,
+                "name": r.get("displayName") or acc.get("name") or "", "id": r.get("account_id") or acc.get("id")})
+    _store_set("epic", acc)
+    return acc
+
+
+def epic_login(pasted):
+    code = store_code_from(pasted, "epic")
+    if not code:
+        raise StoreError("الصق كل ما ظهر في الصفحة بعد تسجيل الدخول (فيه authorizationCode).")
+    r = _sreq(EPIC_OAUTH, form={"grant_type": "authorization_code", "code": code, "token_type": "eg1"},
+              auth=EPIC_CLIENT, ua=EPIC_UA)
+    return _epic_keep(r)
+
+
+def _epic_token():
+    a = store_account("epic")
+    if not a:
+        raise StoreError("حساب Epic غير مرتبط")
+    if time.time() < float(a.get("expires") or 0):
+        return a["access"]
+    try:
+        r = _sreq(EPIC_OAUTH, form={"grant_type": "refresh_token", "refresh_token": a.get("refresh") or "",
+                                    "token_type": "eg1"}, auth=EPIC_CLIENT, ua=EPIC_UA)
+    except StoreError:
+        raise StoreError("انتهت جلسة Epic. اربط الحساب من جديد.")
+    return _epic_keep(r, a)["access"]
+
+
+def _epic_owned(acc):
+    tok = _epic_token()
+    hd = {"Authorization": "bearer " + tok}
+    recs, cursor = [], None
+    for _ in range(60):
+        u = "https://library-service.live.use1a.on.epicgames.com/library/api/public/items?includeMetadata=true"
+        d = _sreq(u + ("&cursor=" + urllib.parse.quote(cursor) if cursor else ""), headers=hd, ua=EPIC_UA)
+        recs += d.get("records") or []
+        cursor = (d.get("responseMetadata") or {}).get("nextCursor")
+        if not cursor:
+            break
+    recs = [r for r in recs if r.get("appName") and r.get("namespace") not in ("ue", None)
+            and r.get("sandboxType") != "PRIVATE"]
+
+    def one(r):
+        try:
+            d = _sreq("https://catalog-public-service-prod06.ol.epicgames.com/catalog/api/shared/namespace/%s/bulk/items?"
+                      "id=%s&includeDLCDetails=true&includeMainGameDetails=true&country=US&locale=en"
+                      % (r["namespace"], r["catalogItemId"]), headers=hd, ua=EPIC_UA)
+            it = d.get(r["catalogItemId"]) or {}
+        except Exception:  # noqa
+            it = {}
+        if it.get("mainGameItem") or any((c.get("path") or "").startswith("addons") for c in it.get("categories") or []):
+            return None  # محتوى إضافي (DLC) لا لعبة
+        imgs = {k.get("type"): k.get("url") for k in it.get("keyImages") or []}
+        return {"key": "epic:" + r["appName"], "store": "epic", "id": r["appName"], "title": it.get("title") or r["appName"],
+                "image": imgs.get("DieselGameBox") or imgs.get("OfferImageWide") or imgs.get("DieselGameBoxTall") or "",
+                "ns": r["namespace"], "catalog": r["catalogItemId"],
+                "url": "https://store.epicgames.com/browse?q=" + urllib.parse.quote(it.get("title") or r["appName"])}
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        out = [g for g in ex.map(one, recs) if g]
+    return out
+
+
+# ---------- GOG ----------
+def _gog_keep(r, old=None):
+    acc = dict(old or {})
+    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
+                "expires": time.time() + int(r.get("expires_in") or 3600) - 120, "id": r.get("user_id") or acc.get("id")})
+    _store_set("gog", acc)
+    return acc
+
+
+def gog_login(pasted):
+    code = store_code_from(pasted, "gog")
+    if not code:
+        raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
+    r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
+        {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "authorization_code",
+         "code": code, "redirect_uri": GOG_REDIRECT}))
+    acc = _gog_keep(r)
+    try:
+        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + acc["access"]})
+        acc["name"] = u.get("username") or ""
+        _store_set("gog", acc)
+    except Exception:  # noqa
+        pass
+    return acc
+
+
+def _gog_token():
+    a = store_account("gog")
+    if not a:
+        raise StoreError("حساب GOG غير مرتبط")
+    if time.time() < float(a.get("expires") or 0):
+        return a["access"]
+    try:
+        r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
+            {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "refresh_token",
+             "refresh_token": a.get("refresh") or ""}))
+    except StoreError:
+        raise StoreError("انتهت جلسة GOG. اربط الحساب من جديد.")
+    return _gog_keep(r, a)["access"]
+
+
+def _gog_owned(acc):
+    hd = {"Authorization": "Bearer " + _gog_token()}
+    out, page, pages = [], 1, 1
+    while page <= pages and page <= 100:
+        d = _sreq("https://embed.gog.com/account/getFilteredProducts?mediaType=1&page=%d" % page, headers=hd)
+        pages = int(d.get("totalPages") or 1)
+        for p in d.get("products") or []:
+            img = p.get("image") or ""
+            out.append({"key": "gog:%s" % p.get("id"), "store": "gog", "id": str(p.get("id")), "title": p.get("title") or "",
+                        "image": ("https:" + img + "_392.jpg") if img.startswith("//") else img,
+                        "url": "https://www.gog.com" + (p.get("url") or ""),
+                        "works": [k for k, v in (p.get("worksOn") or {}).items() if v]})
+        page += 1
+    return out
+
+
+def gog_pick_installer(installers, plat=None, lang="en"):
+    """أنسب مثبّت للعبة GOG: نسخة النظام نفسه أولاً، ثم ويندوز. يعيد (المثبّت، نظامه) أو (None, None)."""
+    plat = plat or ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+    for want in (plat, "windows"):
+        cand = [i for i in installers or [] if i.get("os") == want and i.get("files")]
+        if cand:
+            cand.sort(key=lambda i: (i.get("language") != lang, i.get("language") != "en"))
+            return cand[0], want
+    return None, None
+
+
+# ---------- itch.io ----------
+def _itch_owned(acc):
+    keys, page = [], 1
+    while page <= 40:
+        d = itch_api("profile/owned-keys?page=%d" % page) or {}
+        ks = d.get("owned_keys") or []
+        keys += ks
+        if len(ks) < int(d.get("per_page") or 50):
+            break
+        page += 1
+    out, seen = [], set()
+    for k in keys:
+        g = k.get("game") or {}
+        if not g.get("id") or g["id"] in seen:
+            continue
+        seen.add(g["id"])
+        out.append({"key": "itch:%s" % g["id"], "store": "itch", "id": str(g["id"]), "title": g.get("title") or "",
+                    "image": g.get("cover_url") or g.get("still_cover_url") or "", "url": g.get("url") or "",
+                    "dl_key": k.get("id"),
+                    "works": [n for n, f in (("windows", "p_windows"), ("mac", "p_osx"), ("linux", "p_linux")) if g.get(f)]})
+    return out
+
+
+def itch_pick_upload(uploads, plat=None):
+    plat = plat or ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+    flag = {"mac": "p_osx", "windows": "p_windows", "linux": "p_linux"}
+    ups = [u for u in uploads or [] if (u.get("type") or "default") == "default"]
+    for want in (plat, "windows"):
+        c = [u for u in ups if u.get(flag[want])]
+        if c:
+            c.sort(key=lambda u: -(u.get("size") or 0))
+            return c[0], want
+    return None, None
+
+
+# ---------- مكتبة كل المنصات ----------
+def store_owned(kind, refresh=False):
+    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]."""
+    acc = store_account(kind)
+    if not acc:
+        return []
+    cache = _owned_cache(kind)
+    if not refresh:
+        try:
+            if time.time() - os.path.getmtime(cache) < 12 * 3600:
+                with open(cache, encoding="utf-8") as f:
+                    return json.load(f)
+        except (OSError, ValueError):
+            pass
+    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](acc)
+    games.sort(key=lambda g: g["title"].lower())
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump(games, f, ensure_ascii=False)
+    except OSError:
+        pass
+    return games
+
+
+def store_owned_cached(kind):
+    try:
+        with open(_owned_cache(kind), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _epic_installed():
+    """تطبيقات Epic المثبتة: {appName: مجلدها} (مشغّل Epic على ويندوز والماك، وLegendary/Heroic)."""
+    import glob
+    h = os.path.expanduser("~")
+    out = {}
+    for m in glob.glob(r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item") + glob.glob(
+            os.path.join(h, "Library", "Application Support", "Epic", "EpicGamesLauncher", "Data", "Manifests", "*.item")):
+        try:
+            j = _st_json(m)
+            if j.get("AppName") and os.path.isdir(j.get("InstallLocation") or ""):
+                out[j["AppName"]] = j["InstallLocation"]
+        except Exception:  # noqa
+            pass
+    for cfgdir in (os.path.join(h, ".config"), os.path.join(h, "Library", "Application Support")):
+        for f in (os.path.join(cfgdir, "legendary", "installed.json"),
+                  os.path.join(cfgdir, "heroic", "legendaryConfig", "legendary", "installed.json")):
+            try:
+                for k, v in _st_json(f).items():
+                    if os.path.isdir((v or {}).get("install_path") or ""):
+                        out[k] = v["install_path"]
+            except Exception:  # noqa
+                pass
+    return out
+
+
+def _gog_installed():
+    h = os.path.expanduser("~")
+    out = {}
+    for cfgdir in (os.path.join(h, ".config"), os.path.join(h, "Library", "Application Support")):
+        try:
+            d = _st_json(os.path.join(cfgdir, "heroic", "gog_store", "installed.json"))
+            for v in d.get("installed") or []:
+                if os.path.isdir(v.get("install_path") or ""):
+                    out[str(v.get("appName"))] = v["install_path"]
+        except Exception:  # noqa
+            pass
+    return out
+
+
+def store_installed_map():
+    """مفتاح اللعبة (steam:appid / epic:app / gog:id / itch:id) ← مجلدها على هذا الجهاز."""
+    out = {}
+    try:
+        for g in _steam_games():
+            if g.get("appid"):
+                out["steam:%s" % g["appid"]] = g["path"]
+    except Exception:  # noqa
+        pass
+    for k, p in _epic_installed().items():
+        out["epic:" + k] = p
+    for k, p in _gog_installed().items():
+        out["gog:" + k] = p
+    for k, p in (stores_load().get("installs") or {}).items():  # ما ثبّته البرنامج بنفسه
+        if os.path.isdir(p):
+            out.setdefault(k, p)
+    for e in lib_load():
+        if e.get("appid") and os.path.isdir(e.get("path") or ""):
+            out.setdefault("steam:%s" % e["appid"], e["path"])
+    return out
+
+
+def store_all(kinds=None):
+    """كل ألعابك من المنصات المرتبطة (من الذاكرة المحفوظة) مع حالتها على هذا الجهاز."""
+    inst = store_installed_map()
+    lib = {os.path.abspath(e.get("path") or ""): e for e in lib_load()}
+    lib_names = {re.sub(r"[^a-z0-9]", "", (e.get("name") or "").lower()): e for e in lib.values()}
+    out = []
+    for kind in kinds or STORE_ORDER:
+        if not store_account(kind):
+            continue
+        for g in store_owned_cached(kind):
+            g = dict(g)
+            p = inst.get(g["key"])
+            if not p and kind in ("gog", "itch"):  # بلا ملف تثبيت معروف: نطابق بالاسم مع مكتبتك
+                e = lib_names.get(re.sub(r"[^a-z0-9]", "", g["title"].lower()))
+                p = e.get("path") if e else None
+            g["path"] = p
+            g["in_lib"] = bool(p and (os.path.abspath(p) in lib or any(
+                os.path.abspath(x).startswith(os.path.abspath(p) + os.sep) for x in lib)))
+            out.append(g)
+    return out
+
+
+def store_lib_path(g):
+    """مسار اللعبة في المكتبة (قد يكون مجلداً داخل مجلد التثبيت)."""
+    p = os.path.abspath(g.get("path") or "")
+    for e in lib_load():
+        q = os.path.abspath(e.get("path") or "")
+        if q == p or q.startswith(p + os.sep):
+            return e["path"]
+    return None
+
+
+def store_add_to_library(g):
+    """يضيف لعبة مثبتة من منصة إلى المكتبة (دون تعديل ملفاتها). يعيد مسارها في المكتبة أو None."""
+    p = g.get("path")
+    if not p or not os.path.isdir(p):
+        return None
+    have = store_lib_path(g)
+    if have:
+        return have
+    info = detect_game(p)
+    if info.get("engine") == "custom":
+        try:  # المجلد الرئيسي فيه مجلد اللعبة الحقيقي (تثبيت itch/GOG)
+            for d in sorted(os.listdir(p)):
+                q = os.path.join(p, d)
+                if os.path.isdir(q) and not d.startswith((".", "_")):
+                    i2 = detect_game(q)
+                    if i2.get("engine") != "custom":
+                        info, p = i2, q
+                        break
+        except OSError:
+            pass
+    root = os.path.abspath(info.get("root") or p)
+    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io"}.get(g.get("store"), g.get("store"))
+    ent = {"name": g.get("title") or game_name(root), "path": root, "engine": info.get("engine"),
+           "label": info.get("label", ""), "source": src}
+    if g.get("store") == "steam":
+        ent["appid"] = g["id"]
+    lib_add_discovered(ent)
+    if g.get("store") == "itch" and g.get("url"):
+        lib_set(root, page_url=g["url"])
+    return root
+
+
+def store_install_uri(g):
+    """رابط يفتح نافذة التثبيت في برنامج المنصة نفسها (Steam / Epic / GOG Galaxy)."""
+    if g["store"] == "steam":
+        return "steam://install/%s" % g["id"]
+    if g["store"] == "epic" and g.get("ns") and g.get("catalog"):
+        return "com.epicgames.launcher://apps/%s%%3A%s%%3A%s?action=install" % (g["ns"], g["catalog"], g["id"])
+    return None
+
+
+def store_launcher_present(kind):
+    h = os.path.expanduser("~")
+    if kind == "steam":
+        return bool(steam_roots())
+    if kind == "epic":
+        return any(os.path.exists(p) for p in ("/Applications/Epic Games Launcher.app", r"C:\Program Files (x86)\Epic Games",
+                                                r"C:\Program Files\Epic Games"))
+    if kind == "gog":
+        return any(os.path.exists(p) for p in ("/Applications/GOG Galaxy.app", r"C:\Program Files (x86)\GOG Galaxy"))
+    return False
+
+
+def store_games_dir(kind):
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch"}.get(kind, kind))
+
+
+def _safe_dirname(t):
+    return re.sub(r"[^\w .\-]+", "", t or "game").strip()[:80] or "game"
+
+
+def _dl_no_redirect_location(url, headers):
+    """طلب بلا متابعة التحويل: يعيد عنوان الملف الحقيقي (لا نرسل مفتاحك إلى خادم الملفات)."""
+    class _NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    op = urllib.request.build_opener(_NoRedir)
+    try:
+        with op.open(urllib.request.Request(url, headers=headers), timeout=40) as r:
+            body = r.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(body)
+                return j.get("downlink") or j.get("url")
+            except ValueError:
+                return r.geturl()
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308):
+            return e.headers.get("Location")
+        raise StoreError("HTTP %d" % e.code)
+
+
+def store_download(g, log=print, progress=None):
+    """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها. يعيد (مجلد اللعبة، رسالة)."""
+    kind = g["store"]
+    dest = os.path.join(store_games_dir(kind), _safe_dirname(g["title"]))
+    dl = os.path.join(dest, "_download")
+    os.makedirs(dl, exist_ok=True)
+    files = []
+    if kind == "gog":
+        hd = {"Authorization": "Bearer " + _gog_token()}
+        d = _sreq("https://api.gog.com/products/%s?expand=downloads" % g["id"], headers=hd)
+        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"))
+        if not inst:
+            raise StoreError("لا يوجد مثبّت متاح لهذه اللعبة في GOG.")
+        for i, f in enumerate(inst["files"]):
+            real = _dl_no_redirect_location(f["downlink"], hd)
+            if not real:
+                raise StoreError("GOG لم يُرجع رابط التحميل.")
+            name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(real).path)) or "setup_%d" % i
+            log("تحميل %s ..." % name)
+            files.append(download(real, os.path.join(dl, name), progress))
+    elif kind == "itch":
+        q = ("?download_key_id=%s" % g["dl_key"]) if g.get("dl_key") else ""
+        ups = (itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads") or []
+        up, plat = itch_pick_upload(ups)
+        if not up:
+            raise StoreError("لا يوجد ملف تحميل لهذه اللعبة في itch.io.")
+        real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
+                                        {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
+        name = up.get("filename") or "game.zip"
+        log("تحميل %s ..." % name)
+        files.append(download(real, os.path.join(dl, name), progress))
+    else:
+        raise StoreError("التحميل المباشر غير متاح لهذه المنصة")
+    msg = store_unpack(files, dest, plat, log)
+    d = stores_load()
+    d.setdefault("installs", {})[g["key"]] = dest
+    stores_save(d)
+    return dest, msg
+
+
+def store_unpack(files, dest, plat, log=print):
+    """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
+    import zipfile
+    import tarfile
+    import subprocess
+    native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+    for f in files:
+        low = f.lower()
+        if low.endswith(".zip"):
+            with zipfile.ZipFile(f) as z:
+                z.extractall(dest)
+            os.remove(f)
+        elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+            with tarfile.open(f) as t:
+                t.extractall(dest)
+            os.remove(f)
+        elif low.endswith(".sh") and sys.platform.startswith("linux"):
+            os.chmod(f, 0o755)
+            subprocess.run(["sh", f, "--", "--i-agree-to-all-licenses", "--noreadme", "--nooptions", "--noprompt",
+                            "--destination", dest], timeout=3600, capture_output=True)
+        elif low.endswith(".exe") and os.name == "nt" and "setup" in os.path.basename(low):
+            subprocess.run([f, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + dest], timeout=7200)
+    left = [f for f in files if os.path.exists(f) and not f.lower().endswith(".bin")]
+    if any(f.lower().endswith((".pkg", ".dmg")) for f in left):
+        return "اكتمل التحميل. سيفتح مثبّت الماك: أكمل التثبيت، ثم تظهر اللعبة في مكتبتك."
+    if left and not native:
+        return ("اكتمل التحميل. هذه نسخة ويندوز: شغّل المثبّت الموجود في مجلدها عبر GameHub أو CrossOver، "
+                "ثم أضف مجلد اللعبة إلى المكتبة.")
+    if left:
+        return "اكتمل التحميل. شغّل المثبّت الموجود في مجلد اللعبة لإكمال التثبيت."
+    return "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+
+
+def store_art_path(g):
+    return os.path.join(STORE_ART_DIR, re.sub(r"[^\w\-]", "_", g["key"]) + ".jpg")
+
+
+def store_art_fetch(g):
+    p = store_art_path(g)
+    if os.path.exists(p) or not g.get("image"):
+        return p if os.path.exists(p) else None
+    try:
+        download(g["image"], p, timeout=20, curl_timeout=40)
+        return p
+    except Exception:  # noqa
+        return None

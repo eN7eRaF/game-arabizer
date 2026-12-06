@@ -318,22 +318,18 @@ def build_home(self):
     box, self.stat_vals = stats_box(STATS)
     ll.addWidget(box)
 
-    # بطاقات الحسابات: F95zone و itch.io
+    # بطاقات الحسابات: كل منصة مرتبطة لها بطاقة، وغير المرتبطة في بطاقة «اربط منصاتك»
     self.acct_ui = {}
-    for kind, title, ic in (("f95", "F95zone", "globe"), ("itch", "itch.io", "globe")):
-        f, lv = side_card(title, ic)
+    for kind in ACCT_KINDS:
+        f, lv = side_card(STORE_NAMES[kind], "globe")
         st = pill("", None)
         f._hdr.addWidget(st)
         rb = button("", "pillIcon", lambda: self.accounts_check(force=True), "التحقق من الحساب الآن")
         rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
         f._hdr.addWidget(rb)
-        on = QtWidgets.QWidget()
-        ov = QtWidgets.QVBoxLayout(on)
-        ov.setContentsMargins(0, 0, 0, 0)
-        ov.setSpacing(12)
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(12)
-        av = avatar("?", 20 if kind == "f95" else 350)
+        av = avatar("?", QtGui.QColor(STORE_COLORS.get(kind, "#555")).hue() % 360 if kind != "f95" else 20)
         row.addWidget(av)
         nv = QtWidgets.QVBoxLayout()
         nv.setSpacing(2)
@@ -344,21 +340,25 @@ def build_home(self):
         nv.addWidget(nm)
         nv.addWidget(sub)
         row.addLayout(nv, 1)
-        ov.addLayout(row)
+        lv.addLayout(row)
         sbox, svals = stats_box(STATS)
-        ov.addWidget(sbox)
-        lv.addWidget(on)
-        off = QtWidgets.QFrame()
-        off.setObjectName("innerCard")
-        fv = QtWidgets.QHBoxLayout(off)
-        fv.setContentsMargins(12, 12, 12, 12)
-        if kind == "f95":
-            lb = button("تسجيل الدخول إلى F95zone", "pillBtn", lambda: (self.f95_login_dialog(), self.accounts_check(True)))
-        else:
-            lb = button("ربط حساب itch.io", "pillBtn", self.itch_link_dialog)
-        fv.addWidget(lb, 1)
-        lv.addWidget(off)
-        self.acct_ui[kind] = dict(state=st, on=on, off=off, av=av, name=nm, sub=sub, vals=svals)
+        lv.addWidget(sbox)
+        if kind in STORE_ORDER:
+            lv.addWidget(button("🎮 كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn",
+                                lambda k=kind: self.stores_open(k)))
+        self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
+    f, lv = side_card("اربط منصاتك", "plus")
+    lv.addWidget(label("اربط حساباتك لتظهر كل ألعابك هنا وتثبّتها بضغطة، ويجلب البرنامج صورها ومعلوماتها.",
+                       "muted", True))
+    grid = QtWidgets.QGridLayout()
+    grid.setSpacing(8)
+    self.acct_link_btns = {}
+    for i, kind in enumerate(ACCT_KINDS):
+        b_ = button("＋ " + STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
+        grid.addWidget(b_, i // 2, i % 2)
+        self.acct_link_btns[kind] = b_
+    lv.addLayout(grid)
+    self.acct_link_card = f
     self.acct_info = {}
     QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
     sd.addStretch(1)
@@ -385,6 +385,13 @@ def game_platform(e):
         return "f95"
     if "itch.io" in u:
         return "itch"
+    src = (e.get("source") or "").lower()
+    if e.get("appid") or src.startswith("steam"):
+        return "steam"
+    if src.startswith("epic"):
+        return "epic"
+    if src.startswith("gog"):
+        return "gog"
     return None
 
 def accounts_side_update(self, items=None):
@@ -393,17 +400,17 @@ def accounts_side_update(self, items=None):
         return
     if items is None:
         items = lib_load()
-    c = load_cfg()
-    linked = {"f95": bool(c.get("f95_cookie")), "itch": bool(c.get("itch_key"))}
-    names = {"f95": c.get("f95_user") or "", "itch": c.get("itch_user") or ""}
+    any_off = False
     for kind, ui in self.acct_ui.items():
+        acc = store_account(kind)
         info = self.acct_info.get(kind)  # None = لم نتحقق بعد، أو ("ok"|"bad"|"net", الاسم)
-        on = linked[kind]
-        ui["on"].setVisible(on)
-        ui["off"].setVisible(not on)
+        on = bool(acc)
+        ui["card"].setVisible(on)
+        self.acct_link_btns[kind].setVisible(not on)
+        any_off = any_off or not on
         if not on:
-            tone, txt = None, "غير مرتبط"
-        elif info is None:
+            continue
+        if info is None:
             tone, txt = None, "جاري التحقق"
         elif info[0] == "ok":
             tone, txt = "ok", "متصل"
@@ -414,15 +421,18 @@ def accounts_side_update(self, items=None):
         ui["state"].setText(txt)
         ui["state"].setProperty("tone", tone or "")
         repolish(ui["state"])
-        nm = (info[1] if info and info[1] else names[kind]) or "حسابك"
+        nm = (info[1] if info and info[1] else (acc.get("name") or "")) or "حسابك"
         ui["name"].setText(nm)
         ui["av"].setText((nm[:1] or "?").upper())
         mine = [x for x in items if self.game_platform(x) == kind]
-        ui["sub"].setText("%d لعبة من %s في مكتبتك" % (len(mine), "F95zone" if kind == "f95" else "itch.io"))
+        owned = len(store_owned_cached(kind)) if kind in STORE_ORDER else 0
+        ui["sub"].setText(("%d لعبة في حسابك، %d في مكتبتك" % (owned, len(mine))) if owned else
+                          "%d لعبة من %s في مكتبتك" % (len(mine), STORE_NAMES[kind]))
         secs = sum(x.get("playtime") or 0 for x in mine)
-        ui["vals"]["games"].setText(str(len(mine)))
+        ui["vals"]["games"].setText(str(owned or len(mine)))
         ui["vals"]["done"].setText(str(sum(1 for x in mine if game_status(x)[1] in ("ok", "info"))))
         ui["vals"]["time"].setText(("%.0f س" % (secs / 3600)) if secs >= 3600 else ("%d د" % (secs // 60)))
+    self.acct_link_card.setVisible(any_off)
 
 def accounts_check(self, force=False):
     """يتحقق من الحسابات في الخلفية (مرة عند التشغيل، أو عند الضغط على زر التحديث)."""
@@ -452,33 +462,32 @@ def accounts_check(self, force=False):
                         save_cfg(cc)
             except Exception as ex:  # noqa
                 res["itch"] = ("bad" if re.search(r"401|403|invalid", str(ex), re.I) else "net", None)
+        for k in ("steam", "epic", "gog"):  # يتحقق ويجدد قائمة ألعابك (محفوظة 12 ساعة)
+            acc = store_account(k)
+            if not acc:
+                continue
+            try:
+                store_owned(k, refresh=force)
+                res[k] = ("ok", (store_account(k) or acc).get("name"))
+            except StoreError as ex:
+                res[k] = ("bad" if re.search(r"انتهت|401|403|invalid", str(ex), re.I) else "net", None)
+            except Exception:  # noqa
+                res[k] = ("net", None)
 
         def done():
             self._acct_checking = False
             self.acct_info = res
             try:
                 self.accounts_side_update()
-            except RuntimeError:
+                if self.pages.currentIndex() == 6:
+                    self.stores_populate()
+            except (RuntimeError, AttributeError):
                 pass
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
 def itch_link_dialog(self):
-    k, ok = QtWidgets.QInputDialog.getText(
-        self, "ربط حساب itch.io",
-        "الصق مفتاح API من صفحة إعدادات حسابك في itch.io:\n" + ITCH_KEYS_URL)
-    k = (k or "").strip()
-    if not ok or not k:
-        return
-    c = load_cfg()
-    c["itch_key"] = k
-    c.pop("itch_user", None)
-    save_cfg(c)
-    try:
-        os.remove(os.path.join(CACHE_DIR, "itch_owned.json"))
-    except OSError:
-        pass
-    self.accounts_check(force=True)
+    self.store_link_dialog("itch")
 
 def build_lib_hero(self):
     """لافتة كبيرة أعلى المكتبة لآخر لعبة لعبتها (مثل الصفحة الرئيسية في GameHub)."""

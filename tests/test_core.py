@@ -708,6 +708,86 @@ class UnityMacWeak(unittest.TestCase):
             self.assertFalse(APP.UF_TEXT_CLASSES.search(cls), cls)
 
 
+class Stores(unittest.TestCase):
+    """ألعابي في المنصات: ربط Steam/Epic/GOG/itch.io، حالة التثبيت، وإضافة اللعبة المثبتة للمكتبة (بلا إنترنت)."""
+
+    def test_codes_from_paste(self):
+        self.assertEqual(APP.store_code_from('{"redirectUrl":"https://x","authorizationCode":"0123456789abcdef0123456789abcdef",'
+                                             '"sid":null}', "epic"), "0123456789abcdef0123456789abcdef")
+        self.assertIsNone(APP.store_code_from("hello", "epic"))
+        self.assertEqual(APP.store_code_from("https://embed.gog.com/on_login_success?origin=client&code=AbC-123_xyz",
+                                             "gog"), "AbC-123_xyz")
+
+    def test_steam_local_users_and_pages(self):
+        cfg = os.path.join(HOME, ".steam", "steam", "config")
+        os.makedirs(cfg, exist_ok=True)
+        _write(os.path.join(cfg, "loginusers.vdf"), '"users"\n{\n\t"76561198000000001"\n\t{\n\t\t"AccountName"\t\t"old"\n'
+               '\t\t"PersonaName"\t\t"Old"\n\t\t"MostRecent"\t\t"0"\n\t}\n\t"76561198000000002"\n\t{\n'
+               '\t\t"AccountName"\t\t"moayad"\n\t\t"PersonaName"\t\t"Moayad"\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n')
+        self.assertEqual(APP.steam_local_users()[0], ("76561198000000002", "Moayad"))
+        self.assertEqual(APP.steam_resolve("https://steamcommunity.com/profiles/76561198000000002/"), "76561198000000002")
+        xml = ("<gamesList><games><game><appID>2822030</appID><name><![CDATA[Smash Girls]]></name></game>"
+               "<game><appID>4466620</appID><name><![CDATA[SiNiSistar 2]]></name></game></games></gamesList>")
+        self.assertEqual([g["name"] for g in APP.steam_parse_games_page(xml)], ["Smash Girls", "SiNiSistar 2"])
+        html = '<div data-profile-gameslist="{&quot;rgGames&quot;:[{&quot;appid&quot;:10,&quot;name&quot;:&quot;Counter-Strike&quot;}]}">'
+        self.assertEqual(APP.steam_parse_games_page(html), [{"appid": 10, "name": "Counter-Strike"}])
+        self.assertIsNone(APP.steam_parse_games_page("<html>private</html>"))
+
+    def test_pick_installer_and_upload(self):
+        inst = [{"os": "windows", "language": "en", "files": [{"downlink": "w"}]},
+                {"os": "linux", "language": "de", "files": [{"downlink": "l-de"}]},
+                {"os": "linux", "language": "en", "files": [{"downlink": "l-en"}]}]
+        self.assertEqual(APP.gog_pick_installer(inst, "linux")[0]["files"][0]["downlink"], "l-en")
+        self.assertEqual(APP.gog_pick_installer(inst, "mac")[1], "windows")  # بلا نسخة ماك: نسخة ويندوز
+        ups = [{"id": 1, "type": "soundtrack", "p_osx": True}, {"id": 2, "p_windows": True, "size": 5},
+               {"id": 3, "p_osx": True, "size": 9}]
+        self.assertEqual(APP.itch_pick_upload(ups, "mac")[0]["id"], 3)
+        self.assertEqual(APP.itch_pick_upload(ups, "linux")[0]["id"], 2)
+
+    def test_owned_installed_and_add_to_library(self):
+        APP.stores_save({"steam": {"id": "76561198000000002", "name": "Moayad", "key": ""}})
+        sa = os.path.join(HOME, ".steam", "steam", "steamapps")
+        game = H.copy_fixture("renpy_mini", os.path.join(sa, "common"))
+        _write(os.path.join(sa, "appmanifest_111.acf"), '"AppState"\n{\n\t"appid"\t\t"111"\n\t"name"\t\t"Mini"\n'
+               '\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"renpy_mini"\n}\n')
+        with open(APP._owned_cache("steam"), "w", encoding="utf-8") as f:
+            json.dump([{"key": "steam:111", "store": "steam", "id": "111", "title": "Mini", "image": ""},
+                       {"key": "steam:222", "store": "steam", "id": "222", "title": "Not Here", "image": ""}], f)
+        games = {g["key"]: g for g in APP.store_all()}
+        self.assertEqual(os.path.abspath(games["steam:111"]["path"]), os.path.abspath(game))
+        self.assertFalse(games["steam:111"]["in_lib"])
+        self.assertIsNone(games["steam:222"]["path"])
+        self.assertEqual(APP.store_install_uri(games["steam:222"]), "steam://install/222")
+        root = APP.store_add_to_library(games["steam:111"])
+        self.assertTrue(root and APP.lib_get(root))
+        self.assertEqual(APP.lib_get(root).get("appid"), "111")
+        self.assertTrue({g["key"]: g for g in APP.store_all()}["steam:111"]["in_lib"])
+        self.assertTrue(oct(os.stat(APP.STORES_FILE).st_mode).endswith("600"))
+        APP.store_logout("steam")
+        self.assertEqual(APP.store_all(), [])
+
+    def test_epic_installed_manifest(self):
+        d = os.path.join(HOME, "Library", "Application Support", "Epic", "EpicGamesLauncher", "Data", "Manifests")
+        os.makedirs(d, exist_ok=True)
+        inst = os.path.join(HOME, "EpicGame")
+        os.makedirs(inst, exist_ok=True)
+        _write(os.path.join(d, "x.item"), json.dumps({"AppName": "Fennec", "InstallLocation": inst}))
+        self.assertEqual(APP.store_installed_map().get("epic:Fennec"), inst)
+
+    def test_unpack_zip(self):
+        import zipfile
+        dest = os.path.join(HOME, "Games", "itch", "Zipped")
+        os.makedirs(os.path.join(dest, "_download"), exist_ok=True)
+        z = os.path.join(dest, "_download", "game.zip")
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("Game/readme.txt", "hi")
+        msg = APP.store_unpack([z], dest, "linux" if sys.platform.startswith("linux") else
+                               ("mac" if sys.platform == "darwin" else "windows"))
+        self.assertTrue(os.path.exists(os.path.join(dest, "Game", "readme.txt")))
+        self.assertFalse(os.path.exists(z))
+        self.assertIn("ثُبّتت", msg)
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

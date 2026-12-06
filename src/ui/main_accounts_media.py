@@ -53,73 +53,68 @@ def import_page_url(self, p, url):
 # ---------------- الحسابات ----------------
 def accounts_refresh(self):
     """يحدّث حالة الحسابات في الإعدادات (يتحقق من الإنترنت في الخلفية)."""
+    rows = getattr(self, "acct_rows", None) or {}
+    for kind, (st, b) in rows.items():
+        acc = store_account(kind)
+        try:
+            st.setText(("⏳ جاري التحقق..." if kind in ("f95", "itch") else
+                        "✔ متصل" + (" باسم: %s" % acc["name"] if acc.get("name") else "")) if acc else "غير مرتبط")
+            b.setText("تسجيل الخروج" if acc else "ربط الحساب")
+        except RuntimeError:
+            return
     c = load_cfg()
-    if c.get("f95_cookie"):
-        self.f95_status.setText("⏳ جاري التحقق...")
-        self.f95_btn.setText("تسجيل الخروج")
-    else:
-        self.f95_status.setText("غير مرتبط")
-        self.f95_btn.setText("تسجيل الدخول")
-    if c.get("itch_key"):
-        self.itch_status.setText("⏳ جاري التحقق...")
-    else:
-        self.itch_status.setText("غير مرتبط")
 
     def job():
-        f95 = itch = None
-        f95_err = itch_err = None
+        res = {}
         if c.get("f95_cookie"):
             try:
-                f95 = f95_whoami()
+                n = f95_whoami()
+                res["f95"] = "✔ متصل باسم: %s" % n if n else "⚠ انتهت الجلسة، سجّل الدخول من جديد"
             except Exception as ex:  # noqa
                 _diag("F95 whoami: %r" % ex)
-                f95_err = ("لا يمكن الوصول إلى f95zone.to من شبكتك الآن (قد يكون محجوباً لديك، "
-                           "جرّب مع VPN). جلسة الدخول ما زالت محفوظة.") \
-                    if re.search(r"nodename|servname|getaddrinfo|Name or service|reset by peer", str(ex)) \
-                    else friendly_error(ex)
+                res["f95"] = "⚠ " + (("لا يمكن الوصول إلى f95zone.to من شبكتك الآن (قد يكون محجوباً لديك، "
+                                      "جرّب مع VPN). جلسة الدخول ما زالت محفوظة.")
+                                     if re.search(r"nodename|servname|getaddrinfo|Name or service|reset by peer", str(ex))
+                                     else friendly_error(ex))
         if c.get("itch_key"):
             try:
-                itch = itch_whoami()
+                n = itch_whoami()
+                res["itch"] = "✔ متصل باسم: %s" % n if n else "⚠ المفتاح غير صالح"
             except Exception as ex:  # noqa
-                itch_err = friendly_error(ex)
+                res["itch"] = "⚠ المفتاح غير صالح أو تعذر الاتصال: %s" % friendly_error(ex)
 
         def apply():
-            try:
-                if c.get("f95_cookie"):
-                    self.f95_status.setText("✔ متصل باسم: %s" % f95 if f95 else
-                                            ("⚠ %s" % f95_err if f95_err else
-                                             "⚠ انتهت الجلسة، سجّل الدخول من جديد"))
-                if c.get("itch_key"):
-                    self.itch_status.setText("✔ متصل باسم: %s" % itch if itch else
-                                             ("⚠ المفتاح غير صالح أو تعذر الاتصال: %s" % (itch_err or "")))
-            except RuntimeError:
-                pass  # أُغلقت الصفحة
+            for k, t in res.items():
+                try:
+                    rows[k][0].setText(t)
+                except (RuntimeError, KeyError):
+                    pass
         self.bridge.ui.emit(apply)
-    threading.Thread(target=job, daemon=True).start()
+    if c.get("f95_cookie") or c.get("itch_key"):
+        threading.Thread(target=job, daemon=True).start()
 
-def account_f95_toggle(self):
-    if load_cfg().get("f95_cookie"):
-        if QtWidgets.QMessageBox.question(self, "F95zone", "تسجيل الخروج من F95zone في البرنامج؟") != \
+def account_toggle(self, kind):
+    """زر الحساب في الإعدادات: ربط أو تسجيل خروج."""
+    if store_account(kind):
+        if QtWidgets.QMessageBox.question(self, STORE_NAMES[kind], "تسجيل الخروج من %s في البرنامج؟\n"
+                                          "ألعابك المثبتة تبقى كما هي." % STORE_NAMES[kind]) != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return
-        f95_logout()
+        store_logout(kind)
+        self.acct_info.pop(kind, None)
+        self.accounts_after_link()
     else:
-        self.f95_login_dialog()
-    self.accounts_refresh()
-    self.accounts_check(force=True)
+        self.store_link_dialog(kind)
 
-def account_itch_save(self):
-    k = self.itch_e.text().strip()
-    c = load_cfg()
-    if c.get("itch_key", "") != k:
-        c["itch_key"] = k
-        save_cfg(c)
-        try:
-            os.remove(os.path.join(CACHE_DIR, "itch_owned.json"))
-        except OSError:
-            pass
-    self.accounts_refresh()
+def accounts_after_link(self):
+    try:
+        self.accounts_refresh()
+    except (RuntimeError, AttributeError):
+        pass
     self.accounts_check(force=True)
+    if getattr(self, "stores_list", None) is not None:
+        self.stores_build_chips()
+        self.stores_populate()
 
 def f95_login_dialog(self, why=""):
     """نافذة تسجيل الدخول إلى F95zone. يكتب المستخدم بياناته بنفسه، ونحفظ كوكي الجلسة فقط."""

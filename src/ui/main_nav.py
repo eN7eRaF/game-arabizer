@@ -23,6 +23,8 @@ def go(self, i):
         self._nav_sync = False
     if i == 5:
         self.ops_refresh()
+    if i == 6 and changed:
+        self.stores_shown()
     if i == 0:
         self.refresh_library()
 
