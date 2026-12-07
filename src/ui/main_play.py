@@ -137,6 +137,17 @@ def play(self, p, skip_upd=False):
 
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):
+        logp = self.run_logs.get(p)
+        if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
+                and not getattr(proc, "arabizer_fatal_seen", False):
+            try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
+                with open(logp, encoding="utf-8", errors="replace") as f:
+                    fatal = nwjs_fatal_error(f.read())
+            except OSError:
+                fatal = None
+            if fatal:
+                proc.arabizer_fatal_seen = True
+                QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
         if proc.poll() is not None:
             del self.running[p]
             self.sync_running(p)
@@ -327,6 +338,26 @@ def show_diag(self, p):
     txt = open(f, encoding="utf-8", errors="replace").read()
     QtWidgets.QApplication.clipboard().setText(txt)
     QtWidgets.QMessageBox.information(self, "سجل التشخيص (نُسخ إلى الحافظة)", txt[:3000])
+
+def native_js_failure(self, p, proc, fatal, logp):
+    msg, plugin = fatal
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("توقفت اللعبة في التشغيل الأصلي")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+    box.setText("توقفت «%s» بخطأ%s لا يعمل مع المشغّل الأصلي.\nالحل: تشغيلها عبر تطبيق ويندوز "
+                "(بمشغّلها الأصلي المرفق باللعبة) — وسيتذكر البرنامج ذلك لهذه اللعبة."
+                % ((lib_get(p) or {}).get("name") or game_name(p), (" في إضافة %s" % plugin) if plugin else ""))
+    box.setDetailedText(msg)
+    alt = box.addButton("🍷 تشغيلها عبر تطبيق ويندوز", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("إبقاء التشغيل الأصلي", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is alt:
+        try:
+            proc.terminate()
+        except Exception:  # noqa
+            pass
+        lib_set(p, native=False)
+        QtCore.QTimer.singleShot(1500, lambda: self.play(p))
 
 def show_launch_failure(self, logp, rc, p=None):
     try:

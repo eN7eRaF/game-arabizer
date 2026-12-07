@@ -333,6 +333,8 @@ def drive():
         yield 200
         w.unsupported_offer(rpgm, "وُجد 33 نص فقط في ملفات اللعبة", partial=True)  # تعريب جزئي (Unity على الماك)
         yield 200
+        w.native_js_failure(rpgm, None, ("TypeError: x", "enc_lv2d.js"), None)  # خطأ إضافة في التشغيل الأصلي
+        yield 200
         w.ue_live_off_ui(renpy)  # لعبة بلا UE4SS: لا شيء يحدث ولا خطأ
         yield 100
         w.go(0)
