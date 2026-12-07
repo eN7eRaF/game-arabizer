@@ -228,6 +228,23 @@ def bepinex_launch(sh, entry):
     return subprocess.Popen(["bash", sh], cwd=root, stdout=lf or subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
+def mac_unquarantine_app(app):
+    """لعبة نزّلها المستخدم من المتصفح: macOS يضع عليها «الحجر» فيشغّلها من مسار مؤقت للقراءة فقط
+    (App Translocation)، فلا تجد ألعاب Ren'Py مجلد game وتُغلق فوراً دون أي سجل (Unveiling the Unknown).
+    نزيل الحجر عن تطبيق اللعبة نفسه فقط قبل تشغيله."""
+    if sys.platform != "darwin" or not str(app).endswith(".app") or not os.path.isdir(app):
+        return False
+    import subprocess
+    try:
+        if subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", app], capture_output=True,
+                          timeout=10).returncode != 0:
+            return False
+        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", app], capture_output=True, timeout=120)
+        return True
+    except Exception:  # noqa
+        return False
+
+
 def launch_game(entry):
     """يشغّل اللعبة. يعيد (Popen أو None, رسالة خطأ أو None)."""
     import subprocess
@@ -256,6 +273,7 @@ def launch_game(entry):
                 subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", t])
             return None, None
         if k == "app":
+            mac_unquarantine_app(t)
             return subprocess.Popen(["open", "-W", t]), None
         if k == "exe":
             return subprocess.Popen([t], cwd=cwd), None

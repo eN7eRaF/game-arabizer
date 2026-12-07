@@ -1020,6 +1020,28 @@ class RenpyOldGui(unittest.TestCase):
         self.assertFalse([d for d in diag if "error" in d], diag)
 
 
+class MacQuarantine(unittest.TestCase):
+    """Unveiling the Unknown: تطبيق Ren'Py محجور يُغلق فوراً (App Translocation). نزيل الحجر قبل التشغيل."""
+
+    def test_unquarantine_calls_xattr(self):
+        import subprocess
+        app = os.path.join(HOME, "Game.app")
+        os.makedirs(os.path.join(app, "Contents", "MacOS"), exist_ok=True)
+        calls = []
+
+        class R(object):
+            returncode = 0
+        old_run, old_plat = subprocess.run, APP.sys.platform
+        subprocess.run = lambda cmd, **k: (calls.append(cmd), R())[1]
+        APP.sys.platform = "darwin"
+        try:
+            self.assertTrue(APP.mac_unquarantine_app(app))
+        finally:
+            subprocess.run, APP.sys.platform = old_run, old_plat
+        self.assertEqual(calls[-1], ["/usr/bin/xattr", "-dr", "com.apple.quarantine", app])
+        self.assertFalse(APP.mac_unquarantine_app(os.path.join(HOME, "game.exe")))
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 
