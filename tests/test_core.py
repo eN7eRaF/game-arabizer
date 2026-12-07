@@ -888,6 +888,72 @@ class StaticNames(unittest.TestCase):
         os.chmod(nw, 0o755)
         p = APP.run_nwjs(g, nw)
         self.assertEqual(p.wait(20), 0)
+class Il2cppLiterals(unittest.TestCase):
+    """Smash Girls وألعاب Unity على الماك: نصوص مكتوبة داخل الكود (global-metadata.dat) تُعرّب في مكانها."""
+
+    LITS = ["New Game", "Idle", "Press any key to continue.", "Prefabs/Player", "Health: {0}", "OnClickStart",
+            "Load Game", "Are you sure you want to quit?", "Main Menu"]
+
+    def _meta(self, lits, ver=29):
+        import struct
+        hdr = bytearray(256)
+        data = b"".join(x.encode() for x in lits)
+        lo, do = 256, 256 + 8 * len(lits)
+        struct.pack_into("<Iiiiii", hdr, 0, 0xFAB11BAF, ver, lo, 8 * len(lits), do, len(data))
+        tbl = bytearray()
+        off = 0
+        for x in lits:
+            b = x.encode()
+            tbl += struct.pack("<Ii", len(b), off)
+            off += len(b)
+        return bytes(hdr) + bytes(tbl) + data + b"TAIL-SECTIONS"
+
+    def test_read_filter_write(self):
+        m = self._meta(self.LITS)
+        ver, lits = APP.il2cpp_literals(m)
+        self.assertEqual((ver, lits), (29, self.LITS))
+        got = [x for x in lits if APP._uf_code_wanted(x)]
+        self.assertEqual(got, ["New Game", "Press any key to continue.", "Load Game", "Are you sure you want to quit?",
+                               "Main Menu"])
+        nd, k = APP.il2cpp_literals_write(m, {"New Game": "لعبة جديدة", "Main Menu": "القائمة الرئيسية"})
+        self.assertEqual(k, 2)
+        self.assertEqual(APP.il2cpp_literals(nd)[1], ["لعبة جديدة"] + self.LITS[1:-1] + ["القائمة الرئيسية"])
+        self.assertEqual(nd[:16], m[:16])  # الرأس: يتغير فقط مكان وطول بيانات النصوص
+        self.assertIn(b"TAIL-SECTIONS", nd)
+        self.assertEqual(APP.il2cpp_literals_write(m, {}), (m, 0))
+
+    def test_refuses_encrypted_or_unknown(self):
+        bad = bytearray(self._meta(self.LITS))
+        bad[0] ^= 0x55
+        self.assertRaises(ValueError, APP.il2cpp_literals, bytes(bad))
+        self.assertRaises(ValueError, APP.il2cpp_literals, self._meta(self.LITS, ver=39))
+
+    def test_mac_game_extract_apply_revert(self):
+        g = os.path.join(HOME, "CodeTextGame")
+        app = os.path.join(g, "CodeTextGame.app", "Contents")
+        d = os.path.join(app, "Resources", "Data")
+        md = os.path.join(d, "il2cpp_data", "Metadata")
+        os.makedirs(md, exist_ok=True)
+        os.makedirs(os.path.join(app, "Frameworks"), exist_ok=True)
+        _write(os.path.join(app, "Frameworks", "GameAssembly.dylib"), "x")
+        orig = self._meta(self.LITS)
+        mp = os.path.join(md, "global-metadata.dat")
+        with open(mp, "wb") as f:
+            f.write(orig)
+        texts = APP.unity_assets_extract(g, log=lambda *_: None)
+        self.assertIn("Load Game", texts)
+        self.assertNotIn("Idle", texts)
+        n = APP.unity_assets_apply(g, {"Load Game": "تحميل اللعبة"}, mode="logical", log=lambda *_: None)
+        self.assertEqual(n, 1)
+        with open(mp, "rb") as f:
+            self.assertIn(APP.arabize("تحميل اللعبة", "logical", 0), APP.il2cpp_literals(f.read())[1])
+        n = APP.unity_assets_apply(g, {"Load Game": "تحميل", "Main Menu": "القائمة"}, mode="logical", log=lambda *_: None)
+        with open(mp, "rb") as f:
+            lits = APP.il2cpp_literals(f.read())[1]
+        self.assertEqual((n, lits[6], lits[-1]), (2, APP.arabize("تحميل", "logical", 0), APP.arabize("القائمة", "logical", 0)))
+        APP.unity_assets_revert(g, log=lambda *_: None)
+        with open(mp, "rb") as f:
+            self.assertEqual(f.read(), orig)
 
 
 class GtaDefinitive(unittest.TestCase):

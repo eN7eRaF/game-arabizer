@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.69.1"
+VERSION = "5.70.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -8237,7 +8237,8 @@ def unity_assets_revert(root, log=print):
     if not idx:
         return 0
     u, data_dir = _uf_data_dir(root)
-    rels = list((idx.get("files") or {}).keys()) + list((idx.get("sqlite") or {}).keys())
+    rels = list((idx.get("files") or {}).keys()) + list((idx.get("sqlite") or {}).keys()) + \
+        ([idx["il2cpp"]] if idx.get("il2cpp") else [])
     for dp, _, fns in os.walk(data_dir or root):
         rels += [os.path.relpath(os.path.join(dp, f), root) for f in fns if f.startswith("catalog") and f.endswith(".json")]
     n = 0
@@ -8469,6 +8470,73 @@ def unity_encrypted_bundles(root):
     return n, size
 
 
+# ---- نصوص مكتوبة داخل كود اللعبة (IL2CPP): جدول String Literals في global-metadata.dat ----
+IL2CPP_SANITY = 0xFAB11BAF
+
+
+def il2cpp_metadata_path(data_dir):
+    p = os.path.join(data_dir or "", "il2cpp_data", "Metadata", "global-metadata.dat")
+    return p if os.path.isfile(p) else None
+
+
+def il2cpp_literals(data):
+    """يقرأ نصوص الكود من global-metadata.dat (الإصدارات 24–31: Unity 2018–2022).
+    يعيد (الإصدار، [النصوص]) أو يرفع ValueError إن كان الملف مشفّراً أو بصيغة لا نعرفها (لا نفك التشفير)."""
+    if len(data) < 64:
+        raise ValueError("ملف قصير")
+    sanity, ver, lo, ls, do, ds = _st.unpack_from("<Iiiiii", data, 0)
+    if sanity != IL2CPP_SANITY:
+        raise ValueError("global-metadata.dat مشفّر أو معدّل من المطوّر")
+    if not 24 <= ver <= 31:
+        raise ValueError("إصدار metadata %d غير مدعوم بعد" % ver)
+    if ls % 8 or lo < 0 or do < 0 or lo + ls > len(data) or do + ds > len(data):
+        raise ValueError("جدول النصوص غير متوقع")
+    out = []
+    for i in range(ls // 8):
+        n, di = _st.unpack_from("<Ii", data, lo + 8 * i)
+        if di < 0 or di + n > ds:
+            raise ValueError("جدول النصوص غير متوقع (%d)" % i)
+        out.append(data[do + di:do + di + n].decode("utf-8", "replace"))
+    return ver, out
+
+
+def il2cpp_literals_write(data, tr):
+    """يعيد بناء بيانات النصوص مع الترجمات (tr: نص أصلي ← نص جديد) ويضعها في آخر الملف.
+    بقية الملف كما هو؛ يتغير فقط مكان وطول بيانات النصوص في الرأس وجدول الأطوال. يعيد (البيانات، عدد المكتوب)."""
+    _, lits = il2cpp_literals(data)
+    _, _, lo, ls, _, _ = _st.unpack_from("<Iiiiii", data, 0)
+    out = bytearray(data)
+    pad = (-len(out)) & 7
+    out += b"\x00" * pad
+    base = len(out)
+    blob = bytearray()
+    k = 0
+    for i, s in enumerate(lits):
+        t = tr.get(s)
+        if t is not None and t != s:
+            k += 1
+            s = t
+        b = s.encode("utf-8")
+        _st.pack_into("<Ii", out, lo + 8 * i, len(b), len(blob))
+        blob += b
+    if not k:
+        return data, 0
+    out += blob
+    _st.pack_into("<ii", out, 16, base, len(blob))
+    return bytes(out), k
+
+
+def _uf_code_wanted(s, src_lang="en"):
+    """نص من كود اللعبة: الجمل كاملة، وعبارات الواجهة القصيرة (كلمتان فأكثر تبدأ بحرف كبير: «New Game»).
+    الكلمة الواحدة لا نلمسها: قد تكون اسم حالة أو مفتاحاً يقارن به الكود."""
+    if _uf_wanted(s, False, src_lang):
+        return True
+    t = s.strip()
+    w = t.split()
+    return (2 <= len(w) <= 12 and t[:1].isupper() and "\n" not in t and _uf_wanted(s, True, src_lang)
+            and all(re.fullmatch(r"[A-Za-z][A-Za-z'’\-]*[.,!?:…]?|[\d.,%]+|&", x) for x in w))
+
+
 UF_WEAK_TEXTS = 150
 
 
@@ -8576,10 +8644,29 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                     seen.add(s)
                     texts.append(s)
             log("قاعدة بيانات %s: %d جدول فيه نصوص" % (os.path.basename(p), len(cols)))
+    il2 = None
+    mp = il2cpp_metadata_path(data_dir)
+    if mp:
+        rel = os.path.relpath(mp, root)
+        try:
+            with open(_clean_original(root, rel, mp), "rb") as f:
+                ver, lits = il2cpp_literals(f.read())
+            got = [x for x in dict.fromkeys(lits) if _uf_code_wanted(x, src_lang)]
+            for x in got:
+                if x not in seen:
+                    seen.add(x)
+                    texts.append(x)
+            if got:
+                il2 = rel
+            fdiag.append("IL2CPP metadata v%d: %d نص في الكود، المأخوذ %d" % (ver, len(lits), len(got)))
+            log("نصوص داخل كود اللعبة (IL2CPP): %d" % len(got))
+        except Exception as e:  # noqa
+            fdiag.append("IL2CPP metadata: %s" % e)
+            log("نصوص كود اللعبة (IL2CPP): %s" % e)
     os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
     with open(os.path.join(root, BACKUP_DIR, UF_INDEX), "w", encoding="utf-8") as f:
-        json.dump({"version": VERSION, "files": index, "sqlite": sql, "texts": texts, "src_lang": src_lang}, f,
-                  ensure_ascii=False)
+        json.dump({"version": VERSION, "files": index, "sqlite": sql, "il2cpp": il2, "texts": texts, "src_lang": src_lang},
+                  f, ensure_ascii=False)
     try:
         lines = ["Game Arabizer %s — Unity %s %s" % (VERSION, u.get("version"), "IL2CPP" if u.get("il2cpp") else "Mono"),
                  "ملفات مفحوصة: %d | فيها نصوص: %d | نصوص: %d | خطوط: %d | SQLite: %s" % (
@@ -8603,7 +8690,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
 
 def unity_assets_index(root):
     try:
-        return json.load(open(os.path.join(root, BACKUP_DIR, UF_INDEX), encoding="utf-8"))
+        with open(os.path.join(root, BACKUP_DIR, UF_INDEX), encoding="utf-8") as f:
+            return json.load(f)
     except Exception:  # noqa
         return None
 
@@ -8797,7 +8885,7 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
     (النسخة الاحتياطية) فيمكن إعادة التطبيق بأمان. يعيد عدد النصوص المكتوبة."""
     import shutil
     idx = unity_assets_index(root)
-    if not idx or not (idx.get("files") or idx.get("sqlite")):
+    if not idx or not (idx.get("files") or idx.get("sqlite") or idx.get("il2cpp")):
         return 0
     u, data_dir = _uf_data_dir(root)
     src_lang = idx.get("src_lang") or "en"
@@ -8962,6 +9050,24 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
             changed_files += 1 if k else 0
         except Exception as e:  # noqa
             log("تعذر كتابة %s: %s" % (rel, e))
+    rel = idx.get("il2cpp")
+    if rel and os.path.isfile(os.path.join(root, rel)):
+        target = os.path.join(root, rel)
+        src = _clean_original(root, rel, target)
+        try:
+            with open(src, "rb") as f:
+                nd, k = il2cpp_literals_write(f.read(), tr)
+            _backup_once(root, target)
+            tmp = target + ".arabizer_tmp"
+            with open(tmp, "wb") as f:
+                f.write(nd)
+            os.replace(tmp, target)
+            written += k
+            changed_files += 1 if k else 0
+            ulog("IL2CPP: كُتب %d نص داخل global-metadata.dat" % k)
+        except Exception as e:  # noqa
+            log("تعذر كتابة نصوص كود اللعبة: %s" % e)
+            ulog("IL2CPP: %r" % e)
     if changed_files and any(ent["kind"] == "bundle" for ent in idx["files"].values()):
         _uf_catalog_no_crc(data_dir, root, log)
     if u.get("platform") == "mac" and changed_files:
