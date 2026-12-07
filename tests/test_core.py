@@ -956,6 +956,32 @@ class Il2cppLiterals(unittest.TestCase):
             self.assertEqual(f.read(), orig)
 
 
+class ReportsDec7(unittest.TestCase):
+    """تقارير 7 ديسمبر: My Secret Summer Vacation 2 تتوقف بخطأ إضافة Live2D في NW.js الأصلي، وحوار Smash Girls في Scenario."""
+
+    LOG = ('[21420:3472360:1207/213359.175617:INFO:CONSOLE:27679] "\n'
+           '[21420:3472360:1207/213359.426733:INFO:CONSOLE:1949] "TypeError: Cannot read properties of null '
+           "(reading 'unvisibleAllModel')\n"
+           "    at SceneManager.<computed> (chrome-extension://lhcf/www/js/plugins/enc_lv2d.js:185:80589)\n"
+           "    at SceneManager.changeScene (chrome-extension://lhcf/www/js/plugins/TRP_Particle.js:1157:28)\n"
+           "    at SceneManager.update (chrome-extension://lhcf/www/js/rpg_managers.js:1907:14)\", source: "
+           "chrome-extension://lhcf/www/js/rpg_managers.js (1949)\n")
+
+    def test_nwjs_fatal_detected(self):
+        msg, plugin = APP.nwjs_fatal_error(self.LOG)
+        self.assertTrue(msg.startswith("TypeError: Cannot read properties of null"))
+        self.assertEqual(plugin, "enc_lv2d.js")
+        self.assertIsNone(APP.nwjs_fatal_error('[1:2:INFO:CONSOLE:759] "overwriteWarning/キー上書き警告", source: x/js/plugins/a.js (759)'))
+
+    def test_story_classes(self):
+        self.assertTrue(APP.UF_STORY_CLASSES.search("CizaNovel.Implement.Scenario"))
+        self.assertFalse(APP.UF_STORY_CLASSES.search("SmashEngine.Implement.MoveInfo"))
+        self.assertTrue(APP._uf_story_ok("Hey, wait for me"))
+        self.assertTrue(APP._uf_story_ok("Really?"))
+        self.assertFalse(APP._uf_story_ok("Alice"))  # اسم متحدث / مفتاح
+        self.assertFalse(APP._uf_story_ok("bg_school_day"))
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

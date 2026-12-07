@@ -362,6 +362,20 @@ def install_nwjs(progress=None, step=print):
     raise RuntimeError("تعذر تحميل NW.js: %s" % err)
 
 
+NWJS_FATAL = re.compile(r'CONSOLE:\d+\] "(?:Uncaught )?((?:TypeError|ReferenceError|SyntaxError|RangeError)[^\n"]*)'
+                        r'(.*?)", source: [^\n]*?/js/(?:rpg|rmmz)_managers\.js', re.S)
+
+
+def nwjs_fatal_error(log_text):
+    """خطأ أوقف لعبة RPG Maker في التشغيل الأصلي (SceneManager يطبعه ثم يعرض شاشة الخطأ وتتوقف اللعبة):
+    (الرسالة، اسم الإضافة المسببة أو "") أو None. مثال: enc_lv2d.js (Live2D مشفّر) مع NW.js الحديث."""
+    m = NWJS_FATAL.search(log_text or "")
+    if not m:
+        return None
+    pl = re.search(r"/js/plugins/([\w.\-]+\.js)", m.group(2))
+    return m.group(1).strip(), (pl.group(1) if pl else "")
+
+
 def rpgm_app_dir(root):
     """يعيد مجلد لعبة RPG Maker MV/MZ القابل للتشغيل بـ NW.js (فيه package.json)، أو None."""
     if not root or not os.path.isdir(root):
