@@ -152,7 +152,17 @@ def poll_running(self):
             del self.running[p]
             self.sync_running(p)
             logp = self.run_logs.pop(p, None)
-            if logp and proc.returncode not in (0, None) and time.time() - t0 < 25:
+            fatal = None
+            if logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
+                    and not getattr(proc, "arabizer_fatal_seen", False):
+                try:  # أُغلقت بسرعة بعد خطأ إضافة (My Secret Summer Vacation 2): نفس عرض Wine
+                    with open(logp, encoding="utf-8", errors="replace") as f:
+                        fatal = nwjs_fatal_error(f.read())
+                except OSError:
+                    pass
+            if fatal:
+                QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
+            elif logp and proc.returncode not in (0, None) and time.time() - t0 < 25:
                 QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
             e = lib_get(p) or {}
             lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())

@@ -740,16 +740,16 @@ init 1000 python:
                 _st.textalign = 1.0
             except Exception:
                 pass
-            _dx, _dw = getattr(gui, "dialogue_xpos", None), getattr(gui, "dialogue_width", None)
+            _dx, _dw = getattr(globals().get("gui"), "dialogue_xpos", None), getattr(globals().get("gui"), "dialogue_width", None)
             if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
                 _st.xminimum = _dw  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
         except Exception:
             pass
         try:
-            _nx = getattr(gui, "name_xpos", None)
+            _nx = getattr(globals().get("gui"), "name_xpos", None)
             if isinstance(_nx, int) and 0 <= _nx < _sw:
                 style.namebox.xpos = _sw - _nx
-                style.namebox.xanchor = 1.0 - float(getattr(gui, "name_xalign", 0.0) or 0.0)
+                style.namebox.xanchor = 1.0 - float(getattr(globals().get("gui"), "name_xalign", 0.0) or 0.0)
         except Exception:
             pass
         for _n in ("nvl_dialogue", "history_text"):
@@ -760,7 +760,7 @@ init 1000 python:
     def _ar_rtl_chars():
         # خصائص النص تُمرَّر لكل شخصية مباشرة: تعمل حتى لو حدّدت شاشة الحوار موضع النص بنفسها
         _g = globals()
-        _dx, _dw = getattr(gui, "dialogue_xpos", None), getattr(gui, "dialogue_width", None)
+        _dx, _dw = getattr(globals().get("gui"), "dialogue_xpos", None), getattr(globals().get("gui"), "dialogue_width", None)
         _n = 0
         for _k, _c in list(_g.items()):
             if _k in ("centered", "vcentered", "style", "gui", "config", "persistent", "store") or _k.startswith("_"):
@@ -781,7 +781,7 @@ init 1000 python:
             except Exception:
                 pass
         _ar_diag("rtl layout: %d characters, dialogue_xpos=%r width=%r name_xpos=%r screen=%r" % (
-            _n, _dx, _dw, getattr(gui, "name_xpos", None), config.screen_width))
+            _n, _dx, _dw, getattr(globals().get("gui"), "name_xpos", None), config.screen_width))
     try:
         _ar_rtl_layout()
     except Exception:
@@ -789,8 +789,12 @@ init 1000 python:
     def _ar_install_say_cb():
         # عند كل جملة حوار: نمرر خصائص الاتجاه مع الجملة نفسها (تعمل مهما كانت طريقة تعريف الشخصيات)
         _sw = config.screen_width
-        _dx, _dw = getattr(gui, "dialogue_xpos", None), getattr(gui, "dialogue_width", None)
-        _nx = getattr(gui, "name_xpos", None)
+        try:
+            _gui = gui
+        except NameError:  # Ren'Py قبل 6.99.12 (مثل Loren) بلا كائن gui: نحسب عرض الحوار من النمط نفسه
+            _gui = None
+        _dx, _dw = getattr(_gui, "dialogue_xpos", None), getattr(_gui, "dialogue_width", None)
+        _nx = getattr(_gui, "name_xpos", None)
         _extra = {"what_text_align": 1.0}
         try:  # Ren'Py 8.1+ سمّاها textalign (والاسم القديم قد لا يغلب نمط اللعبة)
             style.default.textalign
@@ -807,7 +811,7 @@ init 1000 python:
             _extra["what_xmaximum"] = _dw
         if isinstance(_nx, int) and 0 <= _nx < _sw and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
-            _extra["namebox_xanchor"] = 1.0 - float(getattr(gui, "name_xalign", 0.0) or 0.0)
+            _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
         _prev = config.say_arguments_callback
 
         def _ar_say_args(who, *args, **kwargs):
@@ -827,11 +831,20 @@ init 1000 python:
             except Exception:
                 pass
             if not isinstance(_sz, int):
-                _sz = getattr(gui, "text_size", 22)
-            if isinstance(_dw, int) and _dw > 0 and isinstance(_sz, int) and _sz > 0:
-                _ar_wrap_n[0] = int(_dw / (_sz * 0.6))
-            if isinstance(_dw, int) and _dw > 0:
-                _ar_wrap_w[0] = _dw
+                _sz = getattr(_gui, "text_size", 22)
+            _ww = _dw
+            if not (isinstance(_ww, int) and _ww > 0):
+                # بلا gui: أقصى عرض للحوار من النمط، وإلا 80% من الشاشة (التقسيم المبكر قليلاً لا يضر،
+                # أما ترك Ren'Py يقسم النص العربي فيقلب ترتيب الأسطر)
+                _xm = None
+                try:
+                    _xm = style.say_dialogue.xmaximum
+                except Exception:
+                    pass
+                _ww = _xm if isinstance(_xm, int) and 0 < _xm <= _sw else int(_sw * 0.8)
+            if isinstance(_sz, int) and _sz > 0:
+                _ar_wrap_n[0] = int(_ww / (_sz * 0.6))
+            _ar_wrap_w[0] = _ww
         except Exception:
             pass
         _ar_diag("rtl say callback: %r wrap=%d w=%d m=%r" % (_extra, _ar_wrap_n[0], _ar_wrap_w[0], _ar_measure(u"\u0645\u0631\u062d\u0628\u0627 test")))
