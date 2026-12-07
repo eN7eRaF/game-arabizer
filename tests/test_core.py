@@ -982,6 +982,44 @@ class ReportsDec7(unittest.TestCase):
         self.assertFalse(APP._uf_story_ok("bg_school_day"))
 
 
+class RenpyOldGui(unittest.TestCase):
+    """Loren (Ren'Py 6.99.10، بلا كائن gui): ترتيب الأسطر انقلب لأن عرض الحوار لم يُحسب فلم نقسم النص بأنفسنا."""
+
+    def _run(self, with_gui):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        block = textwrap.dedent(src[src.index("init 1000 python:") + len("init 1000 python:\n"):].split("\n\'\'\'")[0])
+
+        class O(object):
+            pass
+        cfg, st = O(), O()
+        cfg.screen_width, cfg.say_arguments_callback, cfg.character_id_prefixes = 1024, None, []
+        for n in ("say_dialogue", "namebox", "nvl_dialogue", "history_text", "default"):
+            setattr(st, n, O())
+        st.say_dialogue.size = 22
+        diag = []
+        g = {"config": cfg, "style": st, "_ar_wrap_n": [0], "_ar_wrap_w": [0], "_ar_measure": lambda t: 10,
+             "_ar_diag": diag.append}
+        if with_gui:
+            gui = O()
+            gui.dialogue_xpos, gui.dialogue_width, gui.name_xpos, gui.text_size = 100, 700, 200, 22
+            g["gui"] = gui
+        exec(block, g)
+        return g, diag
+
+    def test_no_gui_still_wraps(self):
+        g, diag = self._run(False)
+        self.assertEqual(g["_ar_wrap_w"][0], int(1024 * 0.8))
+        self.assertGreater(g["_ar_wrap_n"][0], 10)
+        self.assertFalse([d for d in diag if "error" in d], diag)
+        self.assertEqual(g["style"].say_dialogue.text_align, 1.0)
+
+    def test_new_gui_unchanged(self):
+        g, diag = self._run(True)
+        self.assertEqual(g["_ar_wrap_w"][0], 700)
+        self.assertFalse([d for d in diag if "error" in d], diag)
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 
