@@ -324,39 +324,22 @@ def build_settings(self):
     f5 = QtWidgets.QFormLayout(c5)
     f5.setContentsMargins(20, 16, 20, 16)
     f5.setSpacing(10)
-    f5.addRow(label("الحسابات", "h2"))
-    f5.addRow(label("اربط حساباتك في المنصات ليجلب البرنامج صور ألعابك ومعلوماتها، حتى ما يظهر للأعضاء فقط. "
-                    "لا يحفظ البرنامج كلمات المرور: يحفظ جلسة الدخول أو المفتاح فقط، على جهازك.", "muted", True))
-
-    # F95zone
-    f5.addRow(label("F95zone", "h3"))
-    fr = QtWidgets.QHBoxLayout()
-    self.f95_status = label("", "muted")
-    fr.addWidget(self.f95_status)
-    fr.addSpacing(12)
-    self.f95_btn = button("", None, self.account_f95_toggle)
-    fr.addWidget(self.f95_btn)
-    fr.addStretch(1)
-    f5.addRow(fr)
-
-    # itch.io
-    f5.addRow(label("itch.io", "h3"))
-    ir = QtWidgets.QHBoxLayout()
-    self.itch_e = QtWidgets.QLineEdit(cfg.get("itch_key", ""))
-    self.itch_e.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-    self.itch_e.setPlaceholderText("مفتاح API من إعدادات حسابك في itch.io")
-    self.itch_e.editingFinished.connect(self.account_itch_save)
-    self.itch_e.setMinimumWidth(340)
-    ir.addWidget(self.itch_e, 1)
-    ir.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(ITCH_KEYS_URL)))
-    f5.addRow("المفتاح:", ir)
-    ir2 = QtWidgets.QHBoxLayout()
-    self.itch_status = label("", "muted")
-    ir2.addWidget(self.itch_status)
-    ir2.addSpacing(12)
-    ir2.addWidget(button("تحقق", None, self.account_itch_save))
-    ir2.addStretch(1)
-    f5.addRow(ir2)
+    f5.addRow(label("الحسابات والمنصات", "h2"))
+    f5.addRow(label("اربط حساباتك لتظهر كل ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة، ويجلب البرنامج صورها "
+                    "ومعلوماتها. الدخول يكون من صفحة المنصة الرسمية؛ البرنامج لا يرى كلمة المرور ولا يحفظها، "
+                    "يحفظ رمز الدخول فقط على جهازك.", "muted", True))
+    self.acct_rows = {}
+    for kind in ACCT_KINDS:
+        r_ = QtWidgets.QHBoxLayout()
+        nm_ = label(STORE_NAMES[kind], "h3")
+        nm_.setMinimumWidth(110)
+        r_.addWidget(nm_)
+        st_ = label("", "muted")
+        r_.addWidget(st_, 1)
+        b_ = button("", None, lambda k=kind: self.account_toggle(k))
+        r_.addWidget(b_)
+        f5.addRow(r_)
+        self.acct_rows[kind] = (st_, b_)
 
     # SteamGridDB
     f5.addRow(label("SteamGridDB (أغلفة الألعاب)", "h3"))

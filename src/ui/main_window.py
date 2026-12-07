@@ -73,9 +73,10 @@ class Main(QtWidgets.QMainWindow):
         self.pages = QtWidgets.QStackedWidget()
         self.navs = []
         grp = QtWidgets.QButtonGroup(self)
-        self.nav_page = [0, 1, 2, 5, 3]  # زر الشريط ← رقم الصفحة (صفحة اللعبة 4 بلا زر)
+        self.nav_page = [0, 1, 2, 5, 3, 6]  # زر الشريط ← رقم الصفحة (صفحة اللعبة 4 بلا زر)
         for i, (ic, t) in enumerate([("library", "المكتبة"), ("translate", "مراجعة الترجمة"), ("book", "المسرد"),
-                                     ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات")]):
+                                     ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات"),
+                                     ("store", "ألعابي في المنصات (Steam / Epic / GOG / itch.io)")]):
             b = QtWidgets.QToolButton()
             b.setObjectName("nav")
             b.setToolTip(t)
@@ -94,7 +95,10 @@ class Main(QtWidgets.QMainWindow):
             grp.addButton(b)
             if i == 4:
                 sv.addStretch(1)
-            sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            if i == 5:  # بعد زر المكتبة مباشرة
+                sv.insertWidget(sv.indexOf(self.navs[0]) + 1, b, 0, Qt.AlignmentFlag.AlignHCenter)
+            else:
+                sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
             self.navs.append(b)
         self.search_btn = QtWidgets.QToolButton()
         self.search_btn.setObjectName("nav")
@@ -215,6 +219,7 @@ class Main(QtWidgets.QMainWindow):
         self.pages.addWidget(self.build_settings())
         self.pages.addWidget(self.build_game_page())
         self.pages.addWidget(self.build_ops_page())
+        self.pages.addWidget(self.build_stores_page())
 
         self.update_prov_label()
 
