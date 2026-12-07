@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.70.0"
+VERSION = "5.70.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -8405,12 +8405,27 @@ def _uf_ta_rebuild(body, fmt, tr):
     return body
 
 
+UF_STORY_CLASSES = re.compile(r"(^|\.)\w*(Scenario|Story|Novel|Dialog(ue)?Data|Conversation|Script(Data|Asset)|Chapter|"
+                              r"Episode|Talk(Data)?|Event(Text|Message)s?)\w*$", re.I)
+
+
+def _uf_story_ok(s, src_lang="en"):
+    if not _uf_wanted(s, True, src_lang):
+        return False
+    t = s.strip()
+    return len(t.split()) >= 2 or t[-1:] in ".!?…"
+
+
 def _uf_object_texts(sf, o, data, scripts, src_lang):
     """النصوص القابلة للترجمة في كائن: [(موضع، طول، نص)] أو للنصوص النصية JSON: [(None, None, نص)]."""
     cid = o[3]
     if cid == UF_CLASS_MONOBEHAVIOUR:
         cls = _uf_script_of(sf, data, scripts)
         liberal = bool(cls and UF_TEXT_CLASSES.search(cls))
+        if not liberal and cls and UF_STORY_CLASSES.search(cls):
+            # سيناريو قصة (CizaNovel.Implement.Scenario في Smash Girls): الحوار قد يكون قصيراً بلا علامة ترقيم،
+            # لكن الكلمة الواحدة بلا ترقيم قد تكون اسم متحدث أو أمراً يقارن به الكود فلا نلمسها
+            return [(p, L, s) for p, L, s in uf_scan_strings(data, 28) if p >= 28 + 4 and _uf_story_ok(s, src_lang)]
         return [(p, L, s) for p, L, s in uf_scan_strings(data, 28) if p >= 28 + 4 and _uf_wanted(s, liberal, src_lang)]
     if cid == UF_CLASS_TEXTMESH:
         try:
@@ -8604,12 +8619,14 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                 if o[3] == UF_CLASS_MONOBEHAVIOUR:
                     try:  # تشخيص: أي أصناف فيها نصوص قصيرة لم نأخذها؟ (جداول ترجمة بأسماء غير معروفة)
                         cls = _uf_script_of(sf, data, scripts) or "?"
-                        n_lib = sum(1 for q, _, x in uf_scan_strings(data, 28) if q >= 32 and _uf_wanted(x, True, src_lang))
-                        if n_lib:
-                            c = mb_diag.setdefault(cls, [0, 0, 0])
+                        lib_s = [x for q, _, x in uf_scan_strings(data, 28) if q >= 32 and _uf_wanted(x, True, src_lang)]
+                        if lib_s:
+                            c = mb_diag.setdefault(cls, [0, 0, 0, []])
                             c[0] += 1
-                            c[1] += n_lib
+                            c[1] += len(lib_s)
                             c[2] += len(found)
+                            taken = {x for _, _, x in found}
+                            c[3].extend(x for x in lib_s[:40] if x not in taken and len(c[3]) < 6)
                     except Exception:  # noqa
                         pass
                 if o[3] == UF_CLASS_TEXTASSET and len(diag) < 400:
@@ -8675,7 +8692,10 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
         top = sorted(mb_diag.items(), key=lambda kv: -kv[1][1])[:40]
         if top:
             lines += ["", "MonoBehaviour (صنف | كائنات | نصوص محتملة | مأخوذة):"]
-            lines += ["  %s | %d | %d | %d" % (k, v[0], v[1], v[2]) for k, v in top]
+            for k, v in top:
+                lines.append("  %s | %d | %d | %d" % (k, v[0], v[1], v[2]))
+                if v[1] - v[2] >= 20 and v[3]:  # أمثلة لما لم نأخذه: يكفي التقرير القادم لمعرفة السبب
+                    lines += ["      ✗ %r" % x[:100] for x in v[3]]
         enc = unity_encrypted_bundles(root)
         if enc[0]:
             lines += ["", "حزم غير مقروءة (مشفّرة أو بصيغة خاصة): %d ملف، %.1f MB" % (enc[0], enc[1] / 1e6)]
@@ -16143,6 +16163,20 @@ def install_nwjs(progress=None, step=print):
         except Exception as e:  # noqa
             err = str(e)
     raise RuntimeError("تعذر تحميل NW.js: %s" % err)
+
+
+NWJS_FATAL = re.compile(r'CONSOLE:\d+\] "(?:Uncaught )?((?:TypeError|ReferenceError|SyntaxError|RangeError)[^\n"]*)'
+                        r'(.*?)", source: [^\n]*?/js/(?:rpg|rmmz)_managers\.js', re.S)
+
+
+def nwjs_fatal_error(log_text):
+    """خطأ أوقف لعبة RPG Maker في التشغيل الأصلي (SceneManager يطبعه ثم يعرض شاشة الخطأ وتتوقف اللعبة):
+    (الرسالة، اسم الإضافة المسببة أو "") أو None. مثال: enc_lv2d.js (Live2D مشفّر) مع NW.js الحديث."""
+    m = NWJS_FATAL.search(log_text or "")
+    if not m:
+        return None
+    pl = re.search(r"/js/plugins/([\w.\-]+\.js)", m.group(2))
+    return m.group(1).strip(), (pl.group(1) if pl else "")
 
 
 def rpgm_app_dir(root):
@@ -27620,6 +27654,17 @@ def qt_gui():
 
         def poll_running(self):
             for p, (proc, t0) in list(self.running.items()):
+                logp = self.run_logs.get(p)
+                if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
+                        and not getattr(proc, "arabizer_fatal_seen", False):
+                    try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
+                        with open(logp, encoding="utf-8", errors="replace") as f:
+                            fatal = nwjs_fatal_error(f.read())
+                    except OSError:
+                        fatal = None
+                    if fatal:
+                        proc.arabizer_fatal_seen = True
+                        QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
                 if proc.poll() is not None:
                     del self.running[p]
                     self.sync_running(p)
@@ -27810,6 +27855,26 @@ def qt_gui():
             txt = open(f, encoding="utf-8", errors="replace").read()
             QtWidgets.QApplication.clipboard().setText(txt)
             QtWidgets.QMessageBox.information(self, "سجل التشخيص (نُسخ إلى الحافظة)", txt[:3000])
+
+        def native_js_failure(self, p, proc, fatal, logp):
+            msg, plugin = fatal
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle("توقفت اللعبة في التشغيل الأصلي")
+            box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+            box.setText("توقفت «%s» بخطأ%s لا يعمل مع المشغّل الأصلي.\nالحل: تشغيلها عبر تطبيق ويندوز "
+                        "(بمشغّلها الأصلي المرفق باللعبة) — وسيتذكر البرنامج ذلك لهذه اللعبة."
+                        % ((lib_get(p) or {}).get("name") or game_name(p), (" في إضافة %s" % plugin) if plugin else ""))
+            box.setDetailedText(msg)
+            alt = box.addButton("🍷 تشغيلها عبر تطبيق ويندوز", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("إبقاء التشغيل الأصلي", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is alt:
+                try:
+                    proc.terminate()
+                except Exception:  # noqa
+                    pass
+                lib_set(p, native=False)
+                QtCore.QTimer.singleShot(1500, lambda: self.play(p))
 
         def show_launch_failure(self, logp, rc, p=None):
             try:
