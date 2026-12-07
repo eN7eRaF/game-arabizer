@@ -419,11 +419,21 @@ def _exe_score(path, root):
     return s
 
 
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")
+
+
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
     import shutil
     root = os.path.abspath(entry.get("path", ""))
     custom = entry.get("exe")
+    if custom and os.path.exists(custom) and custom.lower().endswith(".exe") and os.name != "nt" \
+            and entry.get("native") is not False:
+        # ملف ويندوز مختار يدوياً للعبة لها تشغيل أصلي (RPG Maker MV/MZ، Ren'Py، RGSS، QSP): الأصلي أولاً بلا Wine.
+        # من يريد Wine فعلاً يطفئ «التشغيل الأصلي» من قائمة اللعبة (native=False) فيُحترم اختياره.
+        nat = find_launch(dict(entry, exe=None))
+        if nat and nat.get("kind") in NATIVE_LAUNCH_KINDS:
+            return nat
     if custom and os.path.exists(custom):
         if custom.endswith(".app"):
             return {"kind": "app", "target": custom}

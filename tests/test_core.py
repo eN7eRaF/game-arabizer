@@ -838,6 +838,58 @@ class Stores(unittest.TestCase):
         self.assertIn("ثُبّتت", msg)
 
 
+class NativeOverExe(unittest.TestCase):
+    """تقرير My Secret Summer Vacation 2 (ماك): Game.exe مختار يدوياً جعل لعبة RPG Maker MV تعمل عبر Wine بدل التشغيل الأصلي."""
+
+    def test_rpgm_chosen_exe_runs_native(self):
+        if os.name == "nt":
+            self.skipTest("ويندوز يشغّل exe مباشرة")
+        g = H.copy_fixture("rpgmv_mini", os.path.join(HOME, "nat"))
+        exe = os.path.join(g, "Game.exe")
+        _write(exe, "MZ")
+        os.makedirs(os.path.join(g, "www", "js"), exist_ok=True)
+        _write(os.path.join(g, "www", "index.html"), "<html></html>")
+        _write(os.path.join(g, "www", "js", "rpg_core.js"), "//")
+        how = APP.find_launch({"path": g, "engine": "rpgmaker", "exe": exe, "launch": "direct", "native": None})
+        self.assertEqual(how["kind"], "nwjs")
+        how = APP.find_launch({"path": g, "engine": "rpgmaker", "exe": exe, "launch": "direct", "native": False})
+        self.assertEqual(how["kind"], "win")  # أطفأ التشغيل الأصلي بنفسه: نحترم Wine
+
+
+class StaticNames(unittest.TestCase):
+    """كل اسم تستعمله دالة معرّف في مكان ما (خطأ qsp_path في run_nwjs أوقف كل ألعاب RPG Maker الأصلية)."""
+
+    def test_no_undefined_globals(self):
+        import symtable
+        import builtins
+        with open(H.APP, encoding="utf-8") as f:
+            src = f.read()
+        top = symtable.symtable(src, "arabizer.py", "exec")
+        mod = {x.get_name() for x in top.get_symbols() if x.is_assigned() or x.is_imported() or x.is_namespace()}
+        mod |= set(dir(builtins)) | {"__file__", "__name__"}
+        bad = []
+
+        def walk(t, path):
+            for ch in t.get_children():
+                if ch.get_type() == "function":
+                    bad.extend("%s (سطر %d): %s" % (path + ch.get_name(), ch.get_lineno(), x.get_name())
+                               for x in ch.get_symbols() if x.is_referenced() and x.is_global()
+                               and not x.is_declared_global() and x.get_name() not in mod)
+                walk(ch, path + ch.get_name() + ".")
+        walk(top, "")
+        self.assertEqual(bad, [], "أسماء غير معرّفة")
+
+    def test_run_nwjs_starts(self):
+        if os.name == "nt":
+            self.skipTest("لا نحتاج NW.js الأصلي على ويندوز")
+        g = H.copy_fixture("rpgmv_mini", os.path.join(HOME, "nwrun"))
+        nw = os.path.join(HOME, "fake_nw.sh")
+        _write(nw, "#!/bin/sh\nexit 0\n")
+        os.chmod(nw, 0o755)
+        p = APP.run_nwjs(g, nw)
+        self.assertEqual(p.wait(20), 0)
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

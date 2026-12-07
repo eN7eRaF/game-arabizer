@@ -511,7 +511,6 @@ def run_nwjs(root, nw):
     os.makedirs(os.path.dirname(logp), exist_ok=True)
     qnav_harvest_livetr(logp)
     lf = open(logp, "w", encoding="utf-8", errors="replace")
-    lf.write("# qsp %s\n" % os.path.abspath(qsp_path))
     cmd = [nw, "--user-data-dir=" + prof, "--autoplay-policy=no-user-gesture-required",
            "--enable-logging=stderr", root]  # أخطاء JavaScript في اللعبة تظهر في السجل والتقرير
     lf.write("$ %s\n" % " ".join(cmd))
