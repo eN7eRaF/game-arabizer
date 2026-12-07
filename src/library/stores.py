@@ -10,6 +10,38 @@ ACCT_KINDS = STORE_ORDER + ("f95",)
 STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
 STORE_COLORS = {"steam": "#1B2838", "epic": "#2A2A2A", "gog": "#86328A", "itch": "#FA5C5C", "f95": "#C0392B"}
 STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
+STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}
+
+
+def store_filter(games, store="all", os_="all", state="all", query="", sort="name"):
+    """تصفية ألعاب المنصات وترتيبها. os_: all/windows/mac/linux/deck/here. state: all/inst/not/lib/ar/notar."""
+    here = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
+    q = (query or "").strip().lower()
+    out = []
+    for g in games:
+        w = g.get("works") or []
+        if store != "all" and g["store"] != store:
+            continue
+        if q and q not in g["title"].lower():
+            continue
+        if os_ == "deck" and (g.get("deck") or 0) < 2:
+            continue
+        if os_ == "here" and w and here not in w and not (here in ("mac", "linux") and "windows" in w):
+            continue  # «تعمل على جهازي»: نسخة لنظامك، أو ويندوز عبر مشغّل (GameHub / Proton)
+        if os_ in STORE_OS and os_ not in w:
+            continue
+        inst = bool(g.get("path"))
+        if (state == "inst" and not inst) or (state == "not" and inst) or (state == "lib" and not g.get("in_lib")) \
+                or (state == "ar" and not g.get("arabized")) or (state == "notar" and (g.get("arabized") or not inst)):
+            continue
+        out.append(g)
+    if sort == "time":
+        out.sort(key=lambda g: (-(g.get("playtime") or 0), g["title"].lower()))
+    elif sort == "store":
+        out.sort(key=lambda g: (STORE_ORDER.index(g["store"]) if g["store"] in STORE_ORDER else 9, g["title"].lower()))
+    else:
+        out.sort(key=lambda g: (not g.get("in_lib"), not g.get("path"), g["title"].lower()))
+    return out
 
 EPIC_CLIENT = ("34a02cf8f4414e29b15921876da36f9a", "daafbccc737745039dffe53d94fc76cf")  # عميل Epic Launcher العام
 EPIC_UA = "UELauncher/11.0.1-14907503+++Portal+Release-Live Windows/10.0.19041.1.256.64bit"
@@ -90,7 +122,7 @@ def store_logout(kind):
 
 
 def _owned_cache(kind):
-    return os.path.join(CACHE_DIR, "store_owned_%s.json" % kind)
+    return os.path.join(CACHE_DIR, "store_owned_%s.v2.json" % kind)  # v2: الأنظمة وتوافق Steam Deck
 
 
 # ---------- الاتصال ----------
@@ -255,6 +287,27 @@ def steam_link(steamid, key=""):
     return acc, len(games)
 
 
+def steam_platforms(appids):
+    """الأنظمة وتوافق Steam Deck لألعاب Steam دفعة واحدة (IStoreBrowseService، بلا مفتاح):
+    {appid: (["windows","mac","linux"], deck)} — deck: 3 موثّقة، 2 تعمل، 1 لا تعمل، 0 غير معروفة."""
+    out = {}
+    ids = [int(a) for a in appids if str(a).isdigit()]
+    for i in range(0, len(ids), 200):
+        q = {"ids": [{"appid": a} for a in ids[i:i + 200]], "context": {"language": "english", "country_code": "US"},
+             "data_request": {"include_platforms": True}}
+        try:
+            d = _sreq("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
+                      urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
+        except Exception as ex:  # noqa
+            _diag("steam platforms: %r" % ex)
+            break
+        for it in (d.get("response") or {}).get("store_items") or []:
+            pl = it.get("platforms") or {}
+            works = [w for w in ("windows", "mac", "linux") if pl.get(w) or (w == "linux" and pl.get("steamos_linux"))]
+            out[str(it.get("appid"))] = (works, int(pl.get("steam_deck_compat_category") or 0))
+    return out
+
+
 def _steam_owned(acc):
     sid = acc["id"]
     if acc.get("key"):
@@ -283,6 +336,9 @@ def _steam_owned(acc):
                         "image": "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/header.jpg" % a,
                         "url": "https://store.steampowered.com/app/%s" % a,
                         "playtime": int(g.get("playtime_forever") or 0) * 60})
+    pl = steam_platforms([g["id"] for g in out])
+    for g in out:
+        g["works"], g["deck"] = pl.get(g["id"], ([], 0))
     return out
 
 
@@ -344,9 +400,11 @@ def _epic_owned(acc):
         if it.get("mainGameItem") or any((c.get("path") or "").startswith("addons") for c in it.get("categories") or []):
             return None  # محتوى إضافي (DLC) لا لعبة
         imgs = {k.get("type"): k.get("url") for k in it.get("keyImages") or []}
+        plats = {x.lower() for ri in it.get("releaseInfo") or [] for x in ri.get("platform") or []}
         return {"key": "epic:" + r["appName"], "store": "epic", "id": r["appName"], "title": it.get("title") or r["appName"],
                 "image": imgs.get("DieselGameBox") or imgs.get("OfferImageWide") or imgs.get("DieselGameBoxTall") or "",
                 "ns": r["namespace"], "catalog": r["catalogItemId"],
+                "works": [w for w in ("windows", "mac", "linux") if w in plats or (w == "windows" and "win32" in plats)],
                 "url": "https://store.epicgames.com/browse?q=" + urllib.parse.quote(it.get("title") or r["appName"])}
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(8) as ex:
@@ -406,7 +464,7 @@ def _gog_owned(acc):
             out.append({"key": "gog:%s" % p.get("id"), "store": "gog", "id": str(p.get("id")), "title": p.get("title") or "",
                         "image": ("https:" + img + "_392.jpg") if img.startswith("//") else img,
                         "url": "https://www.gog.com" + (p.get("url") or ""),
-                        "works": [k for k, v in (p.get("worksOn") or {}).items() if v]})
+                        "works": [k.lower() for k, v in (p.get("worksOn") or {}).items() if v]})
         page += 1
     return out
 
@@ -619,8 +677,13 @@ def store_all(kinds=None):
                 e = lib_names.get(re.sub(r"[^a-z0-9]", "", g["title"].lower()))
                 p = e.get("path") if e else None
             g["path"] = p
-            g["in_lib"] = bool(p and (os.path.abspath(p) in lib or any(
-                os.path.abspath(x).startswith(os.path.abspath(p) + os.sep) for x in lib)))
+            le = None
+            if p:
+                ap = os.path.abspath(p)
+                le = lib.get(ap) or next((e for x, e in lib.items() if x.startswith(ap + os.sep)), None)
+            g["in_lib"] = bool(le)
+            g["arabized"] = bool(le and le.get("done"))
+            g.setdefault("works", [])
             out.append(g)
     return out
 

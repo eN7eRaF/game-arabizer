@@ -14,11 +14,23 @@ def build_stores_page(self):
     self.stores_search.setMinimumWidth(240)
     self.stores_search.textChanged.connect(lambda *_: self.stores_populate())
     head.addWidget(self.stores_search)
+    self.stores_os = QtWidgets.QComboBox()
+    self.stores_os.setToolTip("النظام")
+    for t, k in (("كل الأنظمة", "all"), ("تعمل على جهازي", "here"), ("🪟 Windows", "windows"), ("🍎 macOS", "mac"),
+                 ("🐧 Linux", "linux"), ("🎮 Steam Deck (موثّقة / تعمل)", "deck")):
+        self.stores_os.addItem(t, k)
     self.stores_show = QtWidgets.QComboBox()
-    for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not")):
+    self.stores_show.setToolTip("الحالة")
+    for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not"), ("في مكتبتي", "lib"),
+                 ("المعرّبة", "ar"), ("مثبتة ولم تُعرّب", "notar")):
         self.stores_show.addItem(t, k)
-    self.stores_show.currentIndexChanged.connect(lambda *_: self.stores_populate())
-    head.addWidget(self.stores_show)
+    self.stores_sort = QtWidgets.QComboBox()
+    self.stores_sort.setToolTip("الترتيب")
+    for t, k in (("ترتيب: المثبتة أولاً", "name"), ("ترتيب: الأكثر لعباً", "time"), ("ترتيب: حسب المنصة", "store")):
+        self.stores_sort.addItem(t, k)
+    for cb in (self.stores_os, self.stores_show, self.stores_sort):
+        cb.currentIndexChanged.connect(lambda *_: self.stores_populate())
+        head.addWidget(cb)
     rb = button("", "pillIcon", lambda: self.stores_refresh(True), "تحديث قوائم ألعابك من المنصات")
     rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
     head.addWidget(rb)
@@ -153,8 +165,6 @@ def stores_populate(self, games=None):
     if games is None:
         games = store_all()
     self.stores_games = {g["key"]: g for g in games}
-    q = self.stores_search.text().strip().lower()
-    show = self.stores_show.currentData()
     flt = self.stores_filter
     if flt != "all" and not store_account(flt):
         flt = self.stores_filter = "all"
@@ -163,15 +173,10 @@ def stores_populate(self, games=None):
     lw.clear()
     self.stores_items = {}
     n = 0
-    for g in sorted(games, key=lambda g: (not g.get("in_lib"), not g.get("path"), g["title"].lower())):
-        if flt != "all" and g["store"] != flt:
-            continue
-        if q and q not in g["title"].lower():
-            continue
-        inst = bool(g.get("path"))
-        if (show == "inst" and not inst) or (show == "not" and inst):
-            continue
-        it = QtWidgets.QListWidgetItem("%s\n%s · %s" % (g["title"], STORE_NAMES[g["store"]], self.stores_status(g)))
+    shown = store_filter(games, flt, self.stores_os.currentData(), self.stores_show.currentData(),
+                         self.stores_search.text(), self.stores_sort.currentData())
+    for g in shown:
+        it = QtWidgets.QListWidgetItem(self.stores_item_text(g))
         it.setData(Qt.ItemDataRole.UserRole, g["key"])
         it.setToolTip(g["title"])
         p = store_art_path(g)
@@ -191,10 +196,18 @@ def stores_populate(self, games=None):
         self.stores_msg.setText("⚠ " + "\n".join(errs) if errs else "لا توجد ألعاب بعد — اضغط 🔄 للتحديث.")
     elif not getattr(self, "_stores_loading", False):
         inst = sum(1 for g in games if g.get("path"))
-        self.stores_msg.setText("%d لعبة في حساباتك، %d منها مثبتة على هذا الجهاز. اضغط مرتين على لعبة لتثبيتها أو فتحها."
-                                % (len(games), inst) + ("\n⚠ " + "\n".join(errs) if errs else ""))
+        self.stores_msg.setText("%d لعبة في حساباتك، %d منها مثبتة على هذا الجهاز%s. اضغط مرتين على لعبة لتثبيتها أو فتحها."
+                                % (len(games), inst, ("، المعروض %d" % n) if n != len(games) else "") +
+                                ("\n⚠ " + "\n".join(errs) if errs else ""))
     self.stores_sel_changed()
     self.stores_load_art()
+
+def stores_item_text(self, g):
+    ic = "".join({"windows": "🪟", "mac": "🍎", "linux": "🐧"}[w] for w in g.get("works") or [] if w in STORE_OS)
+    if (g.get("deck") or 0) == 3:
+        ic += " ✅Deck"
+    st = self.stores_status(g) + (" · معرّبة" if g.get("arabized") else "")
+    return "%s\n%s%s · %s" % (g["title"], STORE_NAMES[g["store"]], (" " + ic) if ic else "", st)
 
 def stores_load_art(self):
     want = [g for k, g in self.stores_games.items() if k in self.stores_items and k not in self.stores_art_req
@@ -276,7 +289,7 @@ def stores_update_item(self, key):
     it = self.stores_items.get(key)
     if g and it is not None:
         try:
-            it.setText("%s\n%s · %s" % (g["title"], STORE_NAMES[g["store"]], self.stores_status(g)))
+            it.setText(self.stores_item_text(g))
         except RuntimeError:
             pass
     self.stores_sel_changed()

@@ -787,6 +787,35 @@ class Stores(unittest.TestCase):
         self.assertEqual([g["dl_key"] for g in games if g["title"] == "Bought"], [9])
         self.assertEqual(APP.store_installed_map().get("itch:30"), app_dir)
 
+    def test_filters_os_deck_state(self):
+        gs = [{"key": "steam:1", "store": "steam", "title": "B Win", "works": ["windows"], "deck": 3, "playtime": 50},
+              {"key": "gog:2", "store": "gog", "title": "A Mac", "works": ["windows", "mac"], "path": "/x", "in_lib": True,
+               "arabized": True},
+              {"key": "itch:3", "store": "itch", "title": "C Linux", "works": ["linux"], "path": "/y", "playtime": 900}]
+        t = lambda **k: [g["title"] for g in APP.store_filter(gs, **k)]  # noqa: E731
+        self.assertEqual(t(os_="mac"), ["A Mac"])
+        self.assertEqual(t(os_="linux"), ["C Linux"])
+        self.assertEqual(t(os_="deck"), ["B Win"])
+        self.assertEqual(t(state="ar"), ["A Mac"])
+        self.assertEqual(t(state="notar"), ["C Linux"])
+        self.assertEqual(t(state="not"), ["B Win"])
+        self.assertEqual(t(store="gog"), ["A Mac"])
+        self.assertEqual(t(query="lin"), ["C Linux"])
+        self.assertEqual(t(sort="time"), ["C Linux", "B Win", "A Mac"])
+        self.assertEqual(t(), ["A Mac", "C Linux", "B Win"])  # في المكتبة، ثم المثبتة، ثم البقية
+
+    def test_steam_platforms_batch(self):
+        old = APP._sreq
+        APP._sreq = lambda url, **k: {"response": {"store_items": [
+            {"appid": 10, "platforms": {"windows": True, "mac": True, "steam_deck_compat_category": 3}},
+            {"appid": 20, "platforms": {"windows": True, "steamos_linux": True}}]}}
+        try:
+            pl = APP.steam_platforms(["10", "20"])
+        finally:
+            APP._sreq = old
+        self.assertEqual(pl["10"], (["windows", "mac"], 3))
+        self.assertEqual(pl["20"], (["windows", "linux"], 0))
+
     def test_epic_installed_manifest(self):
         d = os.path.join(HOME, "Library", "Application Support", "Epic", "EpicGamesLauncher", "Data", "Manifests")
         os.makedirs(d, exist_ok=True)

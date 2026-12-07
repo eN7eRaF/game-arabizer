@@ -355,6 +355,12 @@ def drive():
         yield 100
         assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"
         w.stores_search.setText("")
+        w.stores_os.setCurrentIndex(w.stores_os.findData("mac"))  # فلتر النظام: اللعبة بلا نظام معروف تختفي
+        yield 100
+        assert w.stores_list.count() == 0, "فلتر النظام لا يعمل"
+        w.stores_os.setCurrentIndex(0)
+        yield 100
+        assert w.stores_list.count() == 1
         w.accounts_side_update()
         assert not w.acct_ui["steam"]["card"].isHidden(), "بطاقة حساب Steam لم تظهر في اللوحة الجانبية"
         app_mod.store_logout("steam")
