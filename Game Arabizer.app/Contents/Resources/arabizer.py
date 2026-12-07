@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.67.3"
+VERSION = "5.68.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -14800,6 +14800,757 @@ def find_launch(entry):
     return None
 
 
+# =====================================================================
+# ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io، عرض كل ألعابك، وتثبيتها بضغطة
+# =====================================================================
+# الدخول دائماً من صفحة المنصة الرسمية في متصفحك؛ البرنامج لا يرى كلمة المرور ولا يحفظها.
+# نحفظ رمز الدخول فقط في ~/.game_arabizer/stores.json (صلاحية القراءة لك وحدك).
+STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
+STORE_ORDER = ("steam", "epic", "gog", "itch")
+ACCT_KINDS = STORE_ORDER + ("f95",)
+STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
+STORE_COLORS = {"steam": "#1B2838", "epic": "#2A2A2A", "gog": "#86328A", "itch": "#FA5C5C", "f95": "#C0392B"}
+STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
+
+EPIC_CLIENT = ("34a02cf8f4414e29b15921876da36f9a", "daafbccc737745039dffe53d94fc76cf")  # عميل Epic Launcher العام
+EPIC_UA = "UELauncher/11.0.1-14907503+++Portal+Release-Live Windows/10.0.19041.1.256.64bit"
+EPIC_OAUTH = "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/token"
+EPIC_LOGIN_URL = ("https://www.epicgames.com/id/login?redirectUrl=" + urllib.parse.quote(
+    "https://www.epicgames.com/id/api/redirect?clientId=%s&responseType=code" % EPIC_CLIENT[0], safe=""))
+GOG_CLIENT = ("46899977096215655", "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9")  # عميل GOG Galaxy العام
+GOG_REDIRECT = "https://embed.gog.com/on_login_success?origin=client"
+GOG_LOGIN_URL = ("https://auth.gog.com/auth?client_id=%s&redirect_uri=%s&response_type=code&layout=client2"
+                 % (GOG_CLIENT[0], urllib.parse.quote(GOG_REDIRECT, safe="")))
+STEAM_KEY_URL = "https://steamcommunity.com/dev/apikey"
+
+
+class StoreError(RuntimeError):
+    pass
+
+
+# ---------- التخزين ----------
+def stores_load():
+    try:
+        with open(STORES_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def stores_save(d):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    tmp = STORES_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, STORES_FILE)
+
+
+def store_account(kind):
+    """حساب منصة مرتبط: {"name": ...} أو None. itch.io وF95zone محفوظان في الإعدادات القديمة."""
+    if kind == "itch":
+        c = load_cfg()
+        return {"name": c.get("itch_user") or "", "key": c["itch_key"]} if c.get("itch_key") else None
+    if kind == "f95":
+        c = load_cfg()
+        return {"name": c.get("f95_user") or ""} if c.get("f95_cookie") else None
+    a = stores_load().get(kind)
+    return a if isinstance(a, dict) and a else None
+
+
+def _store_set(kind, acc):
+    d = stores_load()
+    if acc is None:
+        d.pop(kind, None)
+    else:
+        d[kind] = acc
+    stores_save(d)
+
+
+def store_logout(kind):
+    if kind == "itch":
+        c = load_cfg()
+        c.pop("itch_key", None)
+        c.pop("itch_user", None)
+        save_cfg(c)
+    elif kind == "f95":
+        f95_logout()
+    else:
+        _store_set(kind, None)
+    for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
+        try:
+            if f:
+                os.remove(f)
+        except OSError:
+            pass
+
+
+def _owned_cache(kind):
+    return os.path.join(CACHE_DIR, "store_owned_%s.json" % kind)
+
+
+# ---------- الاتصال ----------
+def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=False):
+    """طلب HTTP للمنصات (نموذج form أو GET) مع curl بديلاً عند مشاكل شهادات SSL في بايثون الماك."""
+    import base64
+    import urllib.error
+    hd = {"User-Agent": ua or ("GameArabizer/" + VERSION), "Accept": "application/json, text/html;q=0.8"}
+    hd.update(headers or {})
+    if auth:
+        hd["Authorization"] = "Basic " + base64.b64encode(("%s:%s" % auth).encode()).decode()
+    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    if data is not None:
+        hd["Content-Type"] = "application/x-www-form-urlencoded"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hd), timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")
+        msg = ""
+        try:
+            j = json.loads(body)
+            msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
+        except ValueError:
+            pass
+        raise StoreError("HTTP %d %s" % (e.code, msg or e.reason))
+    except urllib.error.URLError as e:
+        if not re.search(r"SSL|CERTIFICATE|certificate", str(e)):
+            raise StoreError(friendly_error(e))
+        args = []
+        for k, v in hd.items():
+            args += ["-H", "%s: %s" % (k, v)]
+        if data is not None:
+            args += ["--data-binary", data.decode()]
+        raw = _curl(args + [url], timeout)
+    s = raw.decode("utf-8", "replace")
+    return s if text else json.loads(s)
+
+
+def store_code_from(text, kind):
+    """يستخرج رمز الدخول مما لصقه المستخدم: صفحة JSON من Epic، أو رابط صفحة النجاح من GOG، أو الرمز وحده."""
+    t = (text or "").strip()
+    if kind == "epic":
+        m = re.search(r'"authorizationCode"\s*:\s*"([0-9a-fA-F]{32})"', t) or re.fullmatch(r"\s*([0-9a-fA-F]{32})\s*", t)
+        return m.group(1) if m else None
+    if kind == "gog":
+        m = re.search(r"[?&]code=([\w\-.~]+)", t)
+        if m:
+            return m.group(1)
+        return t if re.fullmatch(r"[\w\-.~]{20,}", t) else None
+    return None
+
+
+# ---------- Steam ----------
+def _st_text(p):
+    with open(p, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _st_json(p):
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _vdf_blocks(text):
+    """كتل المستوى الثاني في VDF نصي: {"76561...": {"AccountName": ..., ...}}."""
+    out, cur, depth = {}, None, 0
+    key = None
+    for tok in re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text):
+        s, br = tok
+        if br == "{":
+            depth += 1
+            if depth == 2 and key is not None:
+                cur = out.setdefault(key, {})
+            key = None
+        elif br == "}":
+            depth -= 1
+            if depth < 2:
+                cur = None
+        elif key is None:
+            key = s
+        else:
+            if cur is not None and depth == 2:
+                cur[key] = s
+            key = None
+    return out
+
+
+def steam_local_users():
+    """حسابات Steam المسجّلة في برنامج Steam على هذا الجهاز: [(steamid64, الاسم)] الأحدث أولاً."""
+    out = []
+    for sr in steam_roots():
+        try:
+            t = _st_text(os.path.join(sr, "config", "loginusers.vdf"))
+        except OSError:
+            continue
+        for sid, v in _vdf_blocks(t).items():
+            if re.fullmatch(r"7656\d{13}", sid) and all(sid != x[0] for x in out):
+                out.append((sid, v.get("PersonaName") or v.get("AccountName") or sid, v.get("MostRecent") == "1"))
+    out.sort(key=lambda x: not x[2])
+    return [(a, b) for a, b, _ in out]
+
+
+def steam_resolve(text):
+    """SteamID64 من رابط الملف الشخصي أو الرقم نفسه أو الاسم المخصص (steamcommunity.com/id/xxx)."""
+    t = (text or "").strip()
+    m = re.search(r"(7656\d{13})", t)
+    if m:
+        return m.group(1)
+    m = re.search(r"steamcommunity\.com/id/([\w\-]+)", t) or re.fullmatch(r"([\w\-]{2,32})", t)
+    if not m:
+        return None
+    x = _sreq("https://steamcommunity.com/id/%s/?xml=1" % m.group(1), text=True)
+    m2 = re.search(r"<steamID64>(\d+)</steamID64>", x)
+    return m2.group(1) if m2 else None
+
+
+def steam_parse_games_page(html_text):
+    """ألعاب ملف Steam العام من صفحة games (بلا مفتاح): [{appid, name}]."""
+    import html as _h
+    m = re.search(r'data-profile-gameslist="([^"]+)"', html_text)
+    if m:
+        try:
+            return [{"appid": g.get("appid"), "name": g.get("name")} for g in json.loads(_h.unescape(m.group(1))).get("rgGames") or []]
+        except ValueError:
+            pass
+    xs = re.findall(r"<appID>(\d+)</appID>\s*<name>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</name>", html_text, re.S)
+    if xs:  # صيغة ?xml=1
+        return [{"appid": int(a), "name": _h.unescape(n)} for a, n in xs]
+    m = re.search(r"var\s+rgGames\s*=\s*(\[.*?\]);\s*\n", html_text, re.S)
+    if m:
+        try:
+            return [{"appid": g.get("appid"), "name": g.get("name")} for g in json.loads(m.group(1))]
+        except ValueError:
+            pass
+    return None
+
+
+def steam_link(steamid, key=""):
+    sid = steam_resolve(steamid)
+    if not sid:
+        raise StoreError("لم أتعرف على حساب Steam هذا. الصق رابط ملفك الشخصي في Steam.")
+    acc = {"id": sid, "key": (key or "").strip(), "name": ""}
+    for s, n in steam_local_users():
+        if s == sid:
+            acc["name"] = n
+    _store_set("steam", acc)
+    try:
+        games = store_owned("steam", refresh=True)
+    except StoreError:
+        _store_set("steam", None)
+        raise
+    if not acc["name"]:
+        try:
+            x = _sreq("https://steamcommunity.com/profiles/%s/?xml=1" % sid, text=True)
+            m = re.search(r"<steamID><!\[CDATA\[(.*?)\]\]></steamID>", x)
+            if m:
+                acc["name"] = m.group(1)
+                _store_set("steam", acc)
+        except Exception:  # noqa
+            pass
+    return acc, len(games)
+
+
+def _steam_owned(acc):
+    sid = acc["id"]
+    if acc.get("key"):
+        d = _sreq("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(
+            {"key": acc["key"], "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1}))
+        games = (d.get("response") or {}).get("games")
+        if games is None:
+            raise StoreError("Steam لم يُرجع ألعابك: تأكد أن المفتاح صحيح.")
+    else:
+        games = None
+        for u in ("https://steamcommunity.com/profiles/%s/games/?tab=all&xml=1", "https://steamcommunity.com/profiles/%s/games/?tab=all"):
+            try:
+                games = steam_parse_games_page(_sreq(u % sid, text=True, ua=BROWSER_UA))
+            except StoreError:
+                games = None
+            if games:
+                break
+        if not games:
+            raise StoreError("قائمة ألعابك في Steam خاصة. اجعل «تفاصيل الألعاب» عامة في إعدادات الخصوصية، "
+                             "أو أضف مفتاح Steam Web API المجاني.")
+    out = []
+    for g in games:
+        a = str(g.get("appid") or "")
+        if a and g.get("name"):
+            out.append({"key": "steam:" + a, "store": "steam", "id": a, "title": g["name"],
+                        "image": "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/header.jpg" % a,
+                        "url": "https://store.steampowered.com/app/%s" % a,
+                        "playtime": int(g.get("playtime_forever") or 0) * 60})
+    return out
+
+
+# ---------- Epic ----------
+def _epic_keep(r, old=None):
+    acc = dict(old or {})
+    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
+                "expires": time.time() + int(r.get("expires_in") or 7200) - 120,
+                "name": r.get("displayName") or acc.get("name") or "", "id": r.get("account_id") or acc.get("id")})
+    _store_set("epic", acc)
+    return acc
+
+
+def epic_login(pasted):
+    code = store_code_from(pasted, "epic")
+    if not code:
+        raise StoreError("الصق كل ما ظهر في الصفحة بعد تسجيل الدخول (فيه authorizationCode).")
+    r = _sreq(EPIC_OAUTH, form={"grant_type": "authorization_code", "code": code, "token_type": "eg1"},
+              auth=EPIC_CLIENT, ua=EPIC_UA)
+    return _epic_keep(r)
+
+
+def _epic_token():
+    a = store_account("epic")
+    if not a:
+        raise StoreError("حساب Epic غير مرتبط")
+    if time.time() < float(a.get("expires") or 0):
+        return a["access"]
+    try:
+        r = _sreq(EPIC_OAUTH, form={"grant_type": "refresh_token", "refresh_token": a.get("refresh") or "",
+                                    "token_type": "eg1"}, auth=EPIC_CLIENT, ua=EPIC_UA)
+    except StoreError:
+        raise StoreError("انتهت جلسة Epic. اربط الحساب من جديد.")
+    return _epic_keep(r, a)["access"]
+
+
+def _epic_owned(acc):
+    tok = _epic_token()
+    hd = {"Authorization": "bearer " + tok}
+    recs, cursor = [], None
+    for _ in range(60):
+        u = "https://library-service.live.use1a.on.epicgames.com/library/api/public/items?includeMetadata=true"
+        d = _sreq(u + ("&cursor=" + urllib.parse.quote(cursor) if cursor else ""), headers=hd, ua=EPIC_UA)
+        recs += d.get("records") or []
+        cursor = (d.get("responseMetadata") or {}).get("nextCursor")
+        if not cursor:
+            break
+    recs = [r for r in recs if r.get("appName") and r.get("namespace") not in ("ue", None)
+            and r.get("sandboxType") != "PRIVATE"]
+
+    def one(r):
+        try:
+            d = _sreq("https://catalog-public-service-prod06.ol.epicgames.com/catalog/api/shared/namespace/%s/bulk/items?"
+                      "id=%s&includeDLCDetails=true&includeMainGameDetails=true&country=US&locale=en"
+                      % (r["namespace"], r["catalogItemId"]), headers=hd, ua=EPIC_UA)
+            it = d.get(r["catalogItemId"]) or {}
+        except Exception:  # noqa
+            it = {}
+        if it.get("mainGameItem") or any((c.get("path") or "").startswith("addons") for c in it.get("categories") or []):
+            return None  # محتوى إضافي (DLC) لا لعبة
+        imgs = {k.get("type"): k.get("url") for k in it.get("keyImages") or []}
+        return {"key": "epic:" + r["appName"], "store": "epic", "id": r["appName"], "title": it.get("title") or r["appName"],
+                "image": imgs.get("DieselGameBox") or imgs.get("OfferImageWide") or imgs.get("DieselGameBoxTall") or "",
+                "ns": r["namespace"], "catalog": r["catalogItemId"],
+                "url": "https://store.epicgames.com/browse?q=" + urllib.parse.quote(it.get("title") or r["appName"])}
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        out = [g for g in ex.map(one, recs) if g]
+    return out
+
+
+# ---------- GOG ----------
+def _gog_keep(r, old=None):
+    acc = dict(old or {})
+    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
+                "expires": time.time() + int(r.get("expires_in") or 3600) - 120, "id": r.get("user_id") or acc.get("id")})
+    _store_set("gog", acc)
+    return acc
+
+
+def gog_login(pasted):
+    code = store_code_from(pasted, "gog")
+    if not code:
+        raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
+    r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
+        {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "authorization_code",
+         "code": code, "redirect_uri": GOG_REDIRECT}))
+    acc = _gog_keep(r)
+    try:
+        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + acc["access"]})
+        acc["name"] = u.get("username") or ""
+        _store_set("gog", acc)
+    except Exception:  # noqa
+        pass
+    return acc
+
+
+def _gog_token():
+    a = store_account("gog")
+    if not a:
+        raise StoreError("حساب GOG غير مرتبط")
+    if time.time() < float(a.get("expires") or 0):
+        return a["access"]
+    try:
+        r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
+            {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "refresh_token",
+             "refresh_token": a.get("refresh") or ""}))
+    except StoreError:
+        raise StoreError("انتهت جلسة GOG. اربط الحساب من جديد.")
+    return _gog_keep(r, a)["access"]
+
+
+def _gog_owned(acc):
+    hd = {"Authorization": "Bearer " + _gog_token()}
+    out, page, pages = [], 1, 1
+    while page <= pages and page <= 100:
+        d = _sreq("https://embed.gog.com/account/getFilteredProducts?mediaType=1&page=%d" % page, headers=hd)
+        pages = int(d.get("totalPages") or 1)
+        for p in d.get("products") or []:
+            img = p.get("image") or ""
+            out.append({"key": "gog:%s" % p.get("id"), "store": "gog", "id": str(p.get("id")), "title": p.get("title") or "",
+                        "image": ("https:" + img + "_392.jpg") if img.startswith("//") else img,
+                        "url": "https://www.gog.com" + (p.get("url") or ""),
+                        "works": [k for k, v in (p.get("worksOn") or {}).items() if v]})
+        page += 1
+    return out
+
+
+def gog_pick_installer(installers, plat=None, lang="en"):
+    """أنسب مثبّت للعبة GOG: نسخة النظام نفسه أولاً، ثم ويندوز. يعيد (المثبّت، نظامه) أو (None, None)."""
+    plat = plat or ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+    for want in (plat, "windows"):
+        cand = [i for i in installers or [] if i.get("os") == want and i.get("files")]
+        if cand:
+            cand.sort(key=lambda i: (i.get("language") != lang, i.get("language") != "en"))
+            return cand[0], want
+    return None, None
+
+
+# ---------- itch.io ----------
+def _itch_owned(acc):
+    keys, page = [], 1
+    while page <= 40:
+        d = itch_api("profile/owned-keys?page=%d" % page) or {}
+        ks = d.get("owned_keys") or []
+        keys += ks
+        if len(ks) < int(d.get("per_page") or 50):
+            break
+        page += 1
+    out, seen = [], set()
+    for k in keys:
+        g = k.get("game") or {}
+        if not g.get("id") or g["id"] in seen:
+            continue
+        seen.add(g["id"])
+        out.append({"key": "itch:%s" % g["id"], "store": "itch", "id": str(g["id"]), "title": g.get("title") or "",
+                    "image": g.get("cover_url") or g.get("still_cover_url") or "", "url": g.get("url") or "",
+                    "dl_key": k.get("id"),
+                    "works": [n for n, f in (("windows", "p_windows"), ("mac", "p_osx"), ("linux", "p_linux")) if g.get(f)]})
+    return out
+
+
+def itch_pick_upload(uploads, plat=None):
+    plat = plat or ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+    flag = {"mac": "p_osx", "windows": "p_windows", "linux": "p_linux"}
+    ups = [u for u in uploads or [] if (u.get("type") or "default") == "default"]
+    for want in (plat, "windows"):
+        c = [u for u in ups if u.get(flag[want])]
+        if c:
+            c.sort(key=lambda u: -(u.get("size") or 0))
+            return c[0], want
+    return None, None
+
+
+# ---------- مكتبة كل المنصات ----------
+def store_owned(kind, refresh=False):
+    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]."""
+    acc = store_account(kind)
+    if not acc:
+        return []
+    cache = _owned_cache(kind)
+    if not refresh:
+        try:
+            if time.time() - os.path.getmtime(cache) < 12 * 3600:
+                with open(cache, encoding="utf-8") as f:
+                    return json.load(f)
+        except (OSError, ValueError):
+            pass
+    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](acc)
+    games.sort(key=lambda g: g["title"].lower())
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump(games, f, ensure_ascii=False)
+    except OSError:
+        pass
+    return games
+
+
+def store_owned_cached(kind):
+    try:
+        with open(_owned_cache(kind), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _epic_installed():
+    """تطبيقات Epic المثبتة: {appName: مجلدها} (مشغّل Epic على ويندوز والماك، وLegendary/Heroic)."""
+    import glob
+    h = os.path.expanduser("~")
+    out = {}
+    for m in glob.glob(r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item") + glob.glob(
+            os.path.join(h, "Library", "Application Support", "Epic", "EpicGamesLauncher", "Data", "Manifests", "*.item")):
+        try:
+            j = _st_json(m)
+            if j.get("AppName") and os.path.isdir(j.get("InstallLocation") or ""):
+                out[j["AppName"]] = j["InstallLocation"]
+        except Exception:  # noqa
+            pass
+    for cfgdir in (os.path.join(h, ".config"), os.path.join(h, "Library", "Application Support")):
+        for f in (os.path.join(cfgdir, "legendary", "installed.json"),
+                  os.path.join(cfgdir, "heroic", "legendaryConfig", "legendary", "installed.json")):
+            try:
+                for k, v in _st_json(f).items():
+                    if os.path.isdir((v or {}).get("install_path") or ""):
+                        out[k] = v["install_path"]
+            except Exception:  # noqa
+                pass
+    return out
+
+
+def _gog_installed():
+    h = os.path.expanduser("~")
+    out = {}
+    for cfgdir in (os.path.join(h, ".config"), os.path.join(h, "Library", "Application Support")):
+        try:
+            d = _st_json(os.path.join(cfgdir, "heroic", "gog_store", "installed.json"))
+            for v in d.get("installed") or []:
+                if os.path.isdir(v.get("install_path") or ""):
+                    out[str(v.get("appName"))] = v["install_path"]
+        except Exception:  # noqa
+            pass
+    return out
+
+
+def store_installed_map():
+    """مفتاح اللعبة (steam:appid / epic:app / gog:id / itch:id) ← مجلدها على هذا الجهاز."""
+    out = {}
+    try:
+        for g in _steam_games():
+            if g.get("appid"):
+                out["steam:%s" % g["appid"]] = g["path"]
+    except Exception:  # noqa
+        pass
+    for k, p in _epic_installed().items():
+        out["epic:" + k] = p
+    for k, p in _gog_installed().items():
+        out["gog:" + k] = p
+    for k, p in (stores_load().get("installs") or {}).items():  # ما ثبّته البرنامج بنفسه
+        if os.path.isdir(p):
+            out.setdefault(k, p)
+    for e in lib_load():
+        if e.get("appid") and os.path.isdir(e.get("path") or ""):
+            out.setdefault("steam:%s" % e["appid"], e["path"])
+    return out
+
+
+def store_all(kinds=None):
+    """كل ألعابك من المنصات المرتبطة (من الذاكرة المحفوظة) مع حالتها على هذا الجهاز."""
+    inst = store_installed_map()
+    lib = {os.path.abspath(e.get("path") or ""): e for e in lib_load()}
+    lib_names = {re.sub(r"[^a-z0-9]", "", (e.get("name") or "").lower()): e for e in lib.values()}
+    out = []
+    for kind in kinds or STORE_ORDER:
+        if not store_account(kind):
+            continue
+        for g in store_owned_cached(kind):
+            g = dict(g)
+            p = inst.get(g["key"])
+            if not p and kind in ("gog", "itch"):  # بلا ملف تثبيت معروف: نطابق بالاسم مع مكتبتك
+                e = lib_names.get(re.sub(r"[^a-z0-9]", "", g["title"].lower()))
+                p = e.get("path") if e else None
+            g["path"] = p
+            g["in_lib"] = bool(p and (os.path.abspath(p) in lib or any(
+                os.path.abspath(x).startswith(os.path.abspath(p) + os.sep) for x in lib)))
+            out.append(g)
+    return out
+
+
+def store_lib_path(g):
+    """مسار اللعبة في المكتبة (قد يكون مجلداً داخل مجلد التثبيت)."""
+    p = os.path.abspath(g.get("path") or "")
+    for e in lib_load():
+        q = os.path.abspath(e.get("path") or "")
+        if q == p or q.startswith(p + os.sep):
+            return e["path"]
+    return None
+
+
+def store_add_to_library(g):
+    """يضيف لعبة مثبتة من منصة إلى المكتبة (دون تعديل ملفاتها). يعيد مسارها في المكتبة أو None."""
+    p = g.get("path")
+    if not p or not os.path.isdir(p):
+        return None
+    have = store_lib_path(g)
+    if have:
+        return have
+    info = detect_game(p)
+    if info.get("engine") == "custom":
+        try:  # المجلد الرئيسي فيه مجلد اللعبة الحقيقي (تثبيت itch/GOG)
+            for d in sorted(os.listdir(p)):
+                q = os.path.join(p, d)
+                if os.path.isdir(q) and not d.startswith((".", "_")):
+                    i2 = detect_game(q)
+                    if i2.get("engine") != "custom":
+                        info, p = i2, q
+                        break
+        except OSError:
+            pass
+    root = os.path.abspath(info.get("root") or p)
+    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io"}.get(g.get("store"), g.get("store"))
+    ent = {"name": g.get("title") or game_name(root), "path": root, "engine": info.get("engine"),
+           "label": info.get("label", ""), "source": src}
+    if g.get("store") == "steam":
+        ent["appid"] = g["id"]
+    lib_add_discovered(ent)
+    if g.get("store") == "itch" and g.get("url"):
+        lib_set(root, page_url=g["url"])
+    return root
+
+
+def store_install_uri(g):
+    """رابط يفتح نافذة التثبيت في برنامج المنصة نفسها (Steam / Epic / GOG Galaxy)."""
+    if g["store"] == "steam":
+        return "steam://install/%s" % g["id"]
+    if g["store"] == "epic" and g.get("ns") and g.get("catalog"):
+        return "com.epicgames.launcher://apps/%s%%3A%s%%3A%s?action=install" % (g["ns"], g["catalog"], g["id"])
+    return None
+
+
+def store_launcher_present(kind):
+    h = os.path.expanduser("~")
+    if kind == "steam":
+        return bool(steam_roots())
+    if kind == "epic":
+        return any(os.path.exists(p) for p in ("/Applications/Epic Games Launcher.app", r"C:\Program Files (x86)\Epic Games",
+                                                r"C:\Program Files\Epic Games"))
+    if kind == "gog":
+        return any(os.path.exists(p) for p in ("/Applications/GOG Galaxy.app", r"C:\Program Files (x86)\GOG Galaxy"))
+    return False
+
+
+def store_games_dir(kind):
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch"}.get(kind, kind))
+
+
+def _safe_dirname(t):
+    return re.sub(r"[^\w .\-]+", "", t or "game").strip()[:80] or "game"
+
+
+def _dl_no_redirect_location(url, headers):
+    """طلب بلا متابعة التحويل: يعيد عنوان الملف الحقيقي (لا نرسل مفتاحك إلى خادم الملفات)."""
+    class _NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    op = urllib.request.build_opener(_NoRedir)
+    try:
+        with op.open(urllib.request.Request(url, headers=headers), timeout=40) as r:
+            body = r.read().decode("utf-8", "replace")
+            try:
+                j = json.loads(body)
+                return j.get("downlink") or j.get("url")
+            except ValueError:
+                return r.geturl()
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308):
+            return e.headers.get("Location")
+        raise StoreError("HTTP %d" % e.code)
+
+
+def store_download(g, log=print, progress=None):
+    """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها. يعيد (مجلد اللعبة، رسالة)."""
+    kind = g["store"]
+    dest = os.path.join(store_games_dir(kind), _safe_dirname(g["title"]))
+    dl = os.path.join(dest, "_download")
+    os.makedirs(dl, exist_ok=True)
+    files = []
+    if kind == "gog":
+        hd = {"Authorization": "Bearer " + _gog_token()}
+        d = _sreq("https://api.gog.com/products/%s?expand=downloads" % g["id"], headers=hd)
+        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"))
+        if not inst:
+            raise StoreError("لا يوجد مثبّت متاح لهذه اللعبة في GOG.")
+        for i, f in enumerate(inst["files"]):
+            real = _dl_no_redirect_location(f["downlink"], hd)
+            if not real:
+                raise StoreError("GOG لم يُرجع رابط التحميل.")
+            name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(real).path)) or "setup_%d" % i
+            log("تحميل %s ..." % name)
+            files.append(download(real, os.path.join(dl, name), progress))
+    elif kind == "itch":
+        q = ("?download_key_id=%s" % g["dl_key"]) if g.get("dl_key") else ""
+        ups = (itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads") or []
+        up, plat = itch_pick_upload(ups)
+        if not up:
+            raise StoreError("لا يوجد ملف تحميل لهذه اللعبة في itch.io.")
+        real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
+                                        {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
+        name = up.get("filename") or "game.zip"
+        log("تحميل %s ..." % name)
+        files.append(download(real, os.path.join(dl, name), progress))
+    else:
+        raise StoreError("التحميل المباشر غير متاح لهذه المنصة")
+    msg = store_unpack(files, dest, plat, log)
+    d = stores_load()
+    d.setdefault("installs", {})[g["key"]] = dest
+    stores_save(d)
+    return dest, msg
+
+
+def store_unpack(files, dest, plat, log=print):
+    """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
+    import zipfile
+    import tarfile
+    import subprocess
+    native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+    for f in files:
+        low = f.lower()
+        if low.endswith(".zip"):
+            with zipfile.ZipFile(f) as z:
+                z.extractall(dest)
+            os.remove(f)
+        elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+            with tarfile.open(f) as t:
+                t.extractall(dest)
+            os.remove(f)
+        elif low.endswith(".sh") and sys.platform.startswith("linux"):
+            os.chmod(f, 0o755)
+            subprocess.run(["sh", f, "--", "--i-agree-to-all-licenses", "--noreadme", "--nooptions", "--noprompt",
+                            "--destination", dest], timeout=3600, capture_output=True)
+        elif low.endswith(".exe") and os.name == "nt" and "setup" in os.path.basename(low):
+            subprocess.run([f, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + dest], timeout=7200)
+    left = [f for f in files if os.path.exists(f) and not f.lower().endswith(".bin")]
+    if any(f.lower().endswith((".pkg", ".dmg")) for f in left):
+        return "اكتمل التحميل. سيفتح مثبّت الماك: أكمل التثبيت، ثم تظهر اللعبة في مكتبتك."
+    if left and not native:
+        return ("اكتمل التحميل. هذه نسخة ويندوز: شغّل المثبّت الموجود في مجلدها عبر GameHub أو CrossOver، "
+                "ثم أضف مجلد اللعبة إلى المكتبة.")
+    if left:
+        return "اكتمل التحميل. شغّل المثبّت الموجود في مجلد اللعبة لإكمال التثبيت."
+    return "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+
+
+def store_art_path(g):
+    return os.path.join(STORE_ART_DIR, re.sub(r"[^\w\-]", "_", g["key"]) + ".jpg")
+
+
+def store_art_fetch(g):
+    p = store_art_path(g)
+    if os.path.exists(p) or not g.get("image"):
+        return p if os.path.exists(p) else None
+    try:
+        download(g["image"], p, timeout=20, curl_timeout=40)
+        return p
+    except Exception:  # noqa
+        return None
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -20722,6 +21473,7 @@ def qt_gui():
         "close": '<path d="M6 6l12 12M18 6L6 18"/>',
         "list": '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
         "square": '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
+        "store": '<path d="M5 8h14l-1.2 12.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
         "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     }
 
@@ -23492,9 +24244,10 @@ def qt_gui():
             self.pages = QtWidgets.QStackedWidget()
             self.navs = []
             grp = QtWidgets.QButtonGroup(self)
-            self.nav_page = [0, 1, 2, 5, 3]  # زر الشريط ← رقم الصفحة (صفحة اللعبة 4 بلا زر)
+            self.nav_page = [0, 1, 2, 5, 3, 6]  # زر الشريط ← رقم الصفحة (صفحة اللعبة 4 بلا زر)
             for i, (ic, t) in enumerate([("library", "المكتبة"), ("translate", "مراجعة الترجمة"), ("book", "المسرد"),
-                                         ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات")]):
+                                         ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات"),
+                                         ("store", "ألعابي في المنصات (Steam / Epic / GOG / itch.io)")]):
                 b = QtWidgets.QToolButton()
                 b.setObjectName("nav")
                 b.setToolTip(t)
@@ -23513,7 +24266,10 @@ def qt_gui():
                 grp.addButton(b)
                 if i == 4:
                     sv.addStretch(1)
-                sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+                if i == 5:  # بعد زر المكتبة مباشرة
+                    sv.insertWidget(sv.indexOf(self.navs[0]) + 1, b, 0, Qt.AlignmentFlag.AlignHCenter)
+                else:
+                    sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
                 self.navs.append(b)
             self.search_btn = QtWidgets.QToolButton()
             self.search_btn.setObjectName("nav")
@@ -23634,6 +24390,7 @@ def qt_gui():
             self.pages.addWidget(self.build_settings())
             self.pages.addWidget(self.build_game_page())
             self.pages.addWidget(self.build_ops_page())
+            self.pages.addWidget(self.build_stores_page())
 
             self.update_prov_label()
 
@@ -24122,22 +24879,18 @@ def qt_gui():
             box, self.stat_vals = stats_box(STATS)
             ll.addWidget(box)
 
-            # بطاقات الحسابات: F95zone و itch.io
+            # بطاقات الحسابات: كل منصة مرتبطة لها بطاقة، وغير المرتبطة في بطاقة «اربط منصاتك»
             self.acct_ui = {}
-            for kind, title, ic in (("f95", "F95zone", "globe"), ("itch", "itch.io", "globe")):
-                f, lv = side_card(title, ic)
+            for kind in ACCT_KINDS:
+                f, lv = side_card(STORE_NAMES[kind], "globe")
                 st = pill("", None)
                 f._hdr.addWidget(st)
                 rb = button("", "pillIcon", lambda: self.accounts_check(force=True), "التحقق من الحساب الآن")
                 rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
                 f._hdr.addWidget(rb)
-                on = QtWidgets.QWidget()
-                ov = QtWidgets.QVBoxLayout(on)
-                ov.setContentsMargins(0, 0, 0, 0)
-                ov.setSpacing(12)
                 row = QtWidgets.QHBoxLayout()
                 row.setSpacing(12)
-                av = avatar("?", 20 if kind == "f95" else 350)
+                av = avatar("?", QtGui.QColor(STORE_COLORS.get(kind, "#555")).hue() % 360 if kind != "f95" else 20)
                 row.addWidget(av)
                 nv = QtWidgets.QVBoxLayout()
                 nv.setSpacing(2)
@@ -24148,21 +24901,25 @@ def qt_gui():
                 nv.addWidget(nm)
                 nv.addWidget(sub)
                 row.addLayout(nv, 1)
-                ov.addLayout(row)
+                lv.addLayout(row)
                 sbox, svals = stats_box(STATS)
-                ov.addWidget(sbox)
-                lv.addWidget(on)
-                off = QtWidgets.QFrame()
-                off.setObjectName("innerCard")
-                fv = QtWidgets.QHBoxLayout(off)
-                fv.setContentsMargins(12, 12, 12, 12)
-                if kind == "f95":
-                    lb = button("تسجيل الدخول إلى F95zone", "pillBtn", lambda: (self.f95_login_dialog(), self.accounts_check(True)))
-                else:
-                    lb = button("ربط حساب itch.io", "pillBtn", self.itch_link_dialog)
-                fv.addWidget(lb, 1)
-                lv.addWidget(off)
-                self.acct_ui[kind] = dict(state=st, on=on, off=off, av=av, name=nm, sub=sub, vals=svals)
+                lv.addWidget(sbox)
+                if kind in STORE_ORDER:
+                    lv.addWidget(button("🎮 كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn",
+                                        lambda k=kind: self.stores_open(k)))
+                self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
+            f, lv = side_card("اربط منصاتك", "plus")
+            lv.addWidget(label("اربط حساباتك لتظهر كل ألعابك هنا وتثبّتها بضغطة، ويجلب البرنامج صورها ومعلوماتها.",
+                               "muted", True))
+            grid = QtWidgets.QGridLayout()
+            grid.setSpacing(8)
+            self.acct_link_btns = {}
+            for i, kind in enumerate(ACCT_KINDS):
+                b_ = button("＋ " + STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
+                grid.addWidget(b_, i // 2, i % 2)
+                self.acct_link_btns[kind] = b_
+            lv.addLayout(grid)
+            self.acct_link_card = f
             self.acct_info = {}
             QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
             sd.addStretch(1)
@@ -24189,6 +24946,13 @@ def qt_gui():
                 return "f95"
             if "itch.io" in u:
                 return "itch"
+            src = (e.get("source") or "").lower()
+            if e.get("appid") or src.startswith("steam"):
+                return "steam"
+            if src.startswith("epic"):
+                return "epic"
+            if src.startswith("gog"):
+                return "gog"
             return None
 
         def accounts_side_update(self, items=None):
@@ -24197,17 +24961,17 @@ def qt_gui():
                 return
             if items is None:
                 items = lib_load()
-            c = load_cfg()
-            linked = {"f95": bool(c.get("f95_cookie")), "itch": bool(c.get("itch_key"))}
-            names = {"f95": c.get("f95_user") or "", "itch": c.get("itch_user") or ""}
+            any_off = False
             for kind, ui in self.acct_ui.items():
+                acc = store_account(kind)
                 info = self.acct_info.get(kind)  # None = لم نتحقق بعد، أو ("ok"|"bad"|"net", الاسم)
-                on = linked[kind]
-                ui["on"].setVisible(on)
-                ui["off"].setVisible(not on)
+                on = bool(acc)
+                ui["card"].setVisible(on)
+                self.acct_link_btns[kind].setVisible(not on)
+                any_off = any_off or not on
                 if not on:
-                    tone, txt = None, "غير مرتبط"
-                elif info is None:
+                    continue
+                if info is None:
                     tone, txt = None, "جاري التحقق"
                 elif info[0] == "ok":
                     tone, txt = "ok", "متصل"
@@ -24218,15 +24982,18 @@ def qt_gui():
                 ui["state"].setText(txt)
                 ui["state"].setProperty("tone", tone or "")
                 repolish(ui["state"])
-                nm = (info[1] if info and info[1] else names[kind]) or "حسابك"
+                nm = (info[1] if info and info[1] else (acc.get("name") or "")) or "حسابك"
                 ui["name"].setText(nm)
                 ui["av"].setText((nm[:1] or "?").upper())
                 mine = [x for x in items if self.game_platform(x) == kind]
-                ui["sub"].setText("%d لعبة من %s في مكتبتك" % (len(mine), "F95zone" if kind == "f95" else "itch.io"))
+                owned = len(store_owned_cached(kind)) if kind in STORE_ORDER else 0
+                ui["sub"].setText(("%d لعبة في حسابك، %d في مكتبتك" % (owned, len(mine))) if owned else
+                                  "%d لعبة من %s في مكتبتك" % (len(mine), STORE_NAMES[kind]))
                 secs = sum(x.get("playtime") or 0 for x in mine)
-                ui["vals"]["games"].setText(str(len(mine)))
+                ui["vals"]["games"].setText(str(owned or len(mine)))
                 ui["vals"]["done"].setText(str(sum(1 for x in mine if game_status(x)[1] in ("ok", "info"))))
                 ui["vals"]["time"].setText(("%.0f س" % (secs / 3600)) if secs >= 3600 else ("%d د" % (secs // 60)))
+            self.acct_link_card.setVisible(any_off)
 
         def accounts_check(self, force=False):
             """يتحقق من الحسابات في الخلفية (مرة عند التشغيل، أو عند الضغط على زر التحديث)."""
@@ -24256,33 +25023,32 @@ def qt_gui():
                                 save_cfg(cc)
                     except Exception as ex:  # noqa
                         res["itch"] = ("bad" if re.search(r"401|403|invalid", str(ex), re.I) else "net", None)
+                for k in ("steam", "epic", "gog"):  # يتحقق ويجدد قائمة ألعابك (محفوظة 12 ساعة)
+                    acc = store_account(k)
+                    if not acc:
+                        continue
+                    try:
+                        store_owned(k, refresh=force)
+                        res[k] = ("ok", (store_account(k) or acc).get("name"))
+                    except StoreError as ex:
+                        res[k] = ("bad" if re.search(r"انتهت|401|403|invalid", str(ex), re.I) else "net", None)
+                    except Exception:  # noqa
+                        res[k] = ("net", None)
 
                 def done():
                     self._acct_checking = False
                     self.acct_info = res
                     try:
                         self.accounts_side_update()
-                    except RuntimeError:
+                        if self.pages.currentIndex() == 6:
+                            self.stores_populate()
+                    except (RuntimeError, AttributeError):
                         pass
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
         def itch_link_dialog(self):
-            k, ok = QtWidgets.QInputDialog.getText(
-                self, "ربط حساب itch.io",
-                "الصق مفتاح API من صفحة إعدادات حسابك في itch.io:\n" + ITCH_KEYS_URL)
-            k = (k or "").strip()
-            if not ok or not k:
-                return
-            c = load_cfg()
-            c["itch_key"] = k
-            c.pop("itch_user", None)
-            save_cfg(c)
-            try:
-                os.remove(os.path.join(CACHE_DIR, "itch_owned.json"))
-            except OSError:
-                pass
-            self.accounts_check(force=True)
+            self.store_link_dialog("itch")
 
         def build_lib_hero(self):
             """لافتة كبيرة أعلى المكتبة لآخر لعبة لعبتها (مثل الصفحة الرئيسية في GameHub)."""
@@ -27483,73 +28249,68 @@ def qt_gui():
         # ---------------- الحسابات ----------------
         def accounts_refresh(self):
             """يحدّث حالة الحسابات في الإعدادات (يتحقق من الإنترنت في الخلفية)."""
+            rows = getattr(self, "acct_rows", None) or {}
+            for kind, (st, b) in rows.items():
+                acc = store_account(kind)
+                try:
+                    st.setText(("⏳ جاري التحقق..." if kind in ("f95", "itch") else
+                                "✔ متصل" + (" باسم: %s" % acc["name"] if acc.get("name") else "")) if acc else "غير مرتبط")
+                    b.setText("تسجيل الخروج" if acc else "ربط الحساب")
+                except RuntimeError:
+                    return
             c = load_cfg()
-            if c.get("f95_cookie"):
-                self.f95_status.setText("⏳ جاري التحقق...")
-                self.f95_btn.setText("تسجيل الخروج")
-            else:
-                self.f95_status.setText("غير مرتبط")
-                self.f95_btn.setText("تسجيل الدخول")
-            if c.get("itch_key"):
-                self.itch_status.setText("⏳ جاري التحقق...")
-            else:
-                self.itch_status.setText("غير مرتبط")
 
             def job():
-                f95 = itch = None
-                f95_err = itch_err = None
+                res = {}
                 if c.get("f95_cookie"):
                     try:
-                        f95 = f95_whoami()
+                        n = f95_whoami()
+                        res["f95"] = "✔ متصل باسم: %s" % n if n else "⚠ انتهت الجلسة، سجّل الدخول من جديد"
                     except Exception as ex:  # noqa
                         _diag("F95 whoami: %r" % ex)
-                        f95_err = ("لا يمكن الوصول إلى f95zone.to من شبكتك الآن (قد يكون محجوباً لديك، "
-                                   "جرّب مع VPN). جلسة الدخول ما زالت محفوظة.") \
-                            if re.search(r"nodename|servname|getaddrinfo|Name or service|reset by peer", str(ex)) \
-                            else friendly_error(ex)
+                        res["f95"] = "⚠ " + (("لا يمكن الوصول إلى f95zone.to من شبكتك الآن (قد يكون محجوباً لديك، "
+                                              "جرّب مع VPN). جلسة الدخول ما زالت محفوظة.")
+                                             if re.search(r"nodename|servname|getaddrinfo|Name or service|reset by peer", str(ex))
+                                             else friendly_error(ex))
                 if c.get("itch_key"):
                     try:
-                        itch = itch_whoami()
+                        n = itch_whoami()
+                        res["itch"] = "✔ متصل باسم: %s" % n if n else "⚠ المفتاح غير صالح"
                     except Exception as ex:  # noqa
-                        itch_err = friendly_error(ex)
+                        res["itch"] = "⚠ المفتاح غير صالح أو تعذر الاتصال: %s" % friendly_error(ex)
 
                 def apply():
-                    try:
-                        if c.get("f95_cookie"):
-                            self.f95_status.setText("✔ متصل باسم: %s" % f95 if f95 else
-                                                    ("⚠ %s" % f95_err if f95_err else
-                                                     "⚠ انتهت الجلسة، سجّل الدخول من جديد"))
-                        if c.get("itch_key"):
-                            self.itch_status.setText("✔ متصل باسم: %s" % itch if itch else
-                                                     ("⚠ المفتاح غير صالح أو تعذر الاتصال: %s" % (itch_err or "")))
-                    except RuntimeError:
-                        pass  # أُغلقت الصفحة
+                    for k, t in res.items():
+                        try:
+                            rows[k][0].setText(t)
+                        except (RuntimeError, KeyError):
+                            pass
                 self.bridge.ui.emit(apply)
-            threading.Thread(target=job, daemon=True).start()
+            if c.get("f95_cookie") or c.get("itch_key"):
+                threading.Thread(target=job, daemon=True).start()
 
-        def account_f95_toggle(self):
-            if load_cfg().get("f95_cookie"):
-                if QtWidgets.QMessageBox.question(self, "F95zone", "تسجيل الخروج من F95zone في البرنامج؟") != \
+        def account_toggle(self, kind):
+            """زر الحساب في الإعدادات: ربط أو تسجيل خروج."""
+            if store_account(kind):
+                if QtWidgets.QMessageBox.question(self, STORE_NAMES[kind], "تسجيل الخروج من %s في البرنامج؟\n"
+                                                  "ألعابك المثبتة تبقى كما هي." % STORE_NAMES[kind]) != \
                         QtWidgets.QMessageBox.StandardButton.Yes:
                     return
-                f95_logout()
+                store_logout(kind)
+                self.acct_info.pop(kind, None)
+                self.accounts_after_link()
             else:
-                self.f95_login_dialog()
-            self.accounts_refresh()
-            self.accounts_check(force=True)
+                self.store_link_dialog(kind)
 
-        def account_itch_save(self):
-            k = self.itch_e.text().strip()
-            c = load_cfg()
-            if c.get("itch_key", "") != k:
-                c["itch_key"] = k
-                save_cfg(c)
-                try:
-                    os.remove(os.path.join(CACHE_DIR, "itch_owned.json"))
-                except OSError:
-                    pass
-            self.accounts_refresh()
+        def accounts_after_link(self):
+            try:
+                self.accounts_refresh()
+            except (RuntimeError, AttributeError):
+                pass
             self.accounts_check(force=True)
+            if getattr(self, "stores_list", None) is not None:
+                self.stores_build_chips()
+                self.stores_populate()
 
         def f95_login_dialog(self, why=""):
             """نافذة تسجيل الدخول إلى F95zone. يكتب المستخدم بياناته بنفسه، ونحفظ كوكي الجلسة فقط."""
@@ -28188,6 +28949,527 @@ def qt_gui():
                 self.refresh_library()
 
 
+        # ================= ألعابي في المنصات (Steam / Epic / GOG / itch.io) =================
+        def build_stores_page(self):
+            w = QtWidgets.QWidget()
+            outer = QtWidgets.QVBoxLayout(w)
+            outer.setContentsMargins(28, 22, 28, 18)
+            outer.setSpacing(12)
+            head = QtWidgets.QHBoxLayout()
+            head.addWidget(label("ألعابي في المنصات", "h1"))
+            head.addStretch(1)
+            self.stores_search = QtWidgets.QLineEdit()
+            self.stores_search.setPlaceholderText("ابحث في ألعابك...")
+            self.stores_search.setClearButtonEnabled(True)
+            self.stores_search.setMinimumWidth(240)
+            self.stores_search.textChanged.connect(lambda *_: self.stores_populate())
+            head.addWidget(self.stores_search)
+            self.stores_show = QtWidgets.QComboBox()
+            for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not")):
+                self.stores_show.addItem(t, k)
+            self.stores_show.currentIndexChanged.connect(lambda *_: self.stores_populate())
+            head.addWidget(self.stores_show)
+            rb = button("", "pillIcon", lambda: self.stores_refresh(True), "تحديث قوائم ألعابك من المنصات")
+            rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
+            head.addWidget(rb)
+            outer.addLayout(head)
+            self.stores_chips_row = QtWidgets.QHBoxLayout()
+            self.stores_chips_row.setSpacing(8)
+            outer.addLayout(self.stores_chips_row)
+            self.stores_filter = "all"
+            self.stores_chips = {}
+            self.stores_msg = label("", "muted", True)
+            outer.addWidget(self.stores_msg)
+            lw = QtWidgets.QListWidget()
+            lw.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
+            lw.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
+            lw.setMovement(QtWidgets.QListView.Movement.Static)
+            lw.setIconSize(QtCore.QSize(230, 108))
+            lw.setGridSize(QtCore.QSize(250, 170))
+            lw.setWordWrap(True)
+            lw.setUniformItemSizes(True)
+            lw.setSpacing(6)
+            lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            lw.customContextMenuRequested.connect(self.stores_menu)
+            lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
+            lw.currentItemChanged.connect(lambda *_: self.stores_sel_changed())
+            outer.addWidget(lw, 1)
+            self.stores_list = lw
+            bar = QtWidgets.QHBoxLayout()
+            self.stores_sel = label("", "muted")
+            bar.addWidget(self.stores_sel, 1)
+            self.stores_page_btn = button("🔗 صفحة المتجر", None, lambda: self.open_url((self.stores_game() or {}).get("url")))
+            bar.addWidget(self.stores_page_btn)
+            self.stores_act = button("", "accent", lambda: self.store_action(self.stores_game()))
+            bar.addWidget(self.stores_act)
+            outer.addLayout(bar)
+            self.stores_games = {}
+            self.stores_items = {}
+            self.stores_art_req = set()
+            self.stores_pending = set()
+            self.stores_busy = set()
+            self.stores_blank = QtGui.QIcon(QtGui.QPixmap(230, 108))
+            t = QtCore.QTimer(w)  # ألعاب طلبنا تثبيتها من Steam/Epic: نضيفها للمكتبة حين يكتمل التثبيت
+            t.timeout.connect(lambda: self.stores_watch())
+            t.start(45000)
+            self.stores_build_chips()
+            self.stores_sel_changed()
+            return w
+
+        def stores_build_chips(self):
+            lay = self.stores_chips_row
+            while lay.count():
+                it = lay.takeAt(0)
+                if it.widget():
+                    it.widget().deleteLater()
+            self.stores_chips = {}
+            grp = QtWidgets.QButtonGroup(self.stores_list)
+            for k in ("all",) + STORE_ORDER:
+                acc = store_account(k) if k != "all" else True
+                if not acc:
+                    continue
+                b = button("الكل" if k == "all" else STORE_NAMES[k], "pillBtn")
+                b.setCheckable(True)
+                b.setChecked(self.stores_filter == k)
+                b.clicked.connect(lambda _=False, k=k: (setattr(self, "stores_filter", k), self.stores_populate()))
+                grp.addButton(b)
+                lay.addWidget(b)
+                self.stores_chips[k] = b
+            lay.addStretch(1)
+            for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
+                if k != "f95" and not store_account(k):
+                    lay.addWidget(button("＋ اربط " + STORE_NAMES[k], "link", lambda k=k: self.store_link_dialog(k)))
+            self._stores_grp = grp
+
+        def stores_open(self, kind="all"):
+            self.stores_filter = kind if store_account(kind) or kind == "all" else "all"
+            self.stores_build_chips()
+            self.go(6)
+
+        def stores_shown(self):
+            """عند فتح الصفحة: نعرض المحفوظ فوراً ونحدّث من الإنترنت إن كانت القوائم قديمة."""
+            self.stores_build_chips()
+            self.stores_populate()
+            stale = [k for k in STORE_ORDER if store_account(k) and not os.path.exists(_owned_cache(k))]
+            if stale:
+                self.stores_refresh(False)
+
+        def stores_refresh(self, force=False):
+            if getattr(self, "_stores_loading", False):
+                return
+            kinds = [k for k in STORE_ORDER if store_account(k)]
+            if not kinds:
+                self.stores_populate()
+                return
+            self._stores_loading = True
+            self.stores_msg.setText("⏳ جاري جلب ألعابك من %s..." % "، ".join(STORE_NAMES[k] for k in kinds))
+
+            def job():
+                errs = []
+                for k in kinds:
+                    try:
+                        store_owned(k, refresh=force)
+                    except Exception as ex:  # noqa
+                        errs.append("%s: %s" % (STORE_NAMES[k], ex if isinstance(ex, StoreError) else friendly_error(ex)))
+                all_ = store_all()
+
+                def done():
+                    self._stores_loading = False
+                    self.stores_errs = errs
+                    self.stores_populate(all_)
+                    try:
+                        self.accounts_side_update()
+                    except (RuntimeError, AttributeError):
+                        pass
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def stores_status(self, g):
+            if g["key"] in self.stores_busy:
+                return "⏳ جاري التحميل"
+            if g.get("in_lib"):
+                return "✔ في مكتبتك"
+            if g.get("path"):
+                return "مثبتة — أضفها للمكتبة"
+            if g["key"] in self.stores_pending:
+                return "⏳ بانتظار اكتمال التثبيت"
+            return "غير مثبتة"
+
+        def stores_populate(self, games=None):
+            lw = getattr(self, "stores_list", None)
+            if lw is None:
+                return
+            if games is None:
+                games = store_all()
+            self.stores_games = {g["key"]: g for g in games}
+            q = self.stores_search.text().strip().lower()
+            show = self.stores_show.currentData()
+            flt = self.stores_filter
+            if flt != "all" and not store_account(flt):
+                flt = self.stores_filter = "all"
+            sel = (self.stores_game() or {}).get("key")
+            lw.setUpdatesEnabled(False)
+            lw.clear()
+            self.stores_items = {}
+            n = 0
+            for g in sorted(games, key=lambda g: (not g.get("in_lib"), not g.get("path"), g["title"].lower())):
+                if flt != "all" and g["store"] != flt:
+                    continue
+                if q and q not in g["title"].lower():
+                    continue
+                inst = bool(g.get("path"))
+                if (show == "inst" and not inst) or (show == "not" and inst):
+                    continue
+                it = QtWidgets.QListWidgetItem("%s\n%s · %s" % (g["title"], STORE_NAMES[g["store"]], self.stores_status(g)))
+                it.setData(Qt.ItemDataRole.UserRole, g["key"])
+                it.setToolTip(g["title"])
+                p = store_art_path(g)
+                it.setIcon(QtGui.QIcon(p) if os.path.exists(p) else self.stores_blank)
+                lw.addItem(it)
+                self.stores_items[g["key"]] = it
+                if g["key"] == sel:
+                    lw.setCurrentItem(it)
+                n += 1
+            lw.setUpdatesEnabled(True)
+            linked = [k for k in STORE_ORDER if store_account(k)]
+            errs = getattr(self, "stores_errs", None) or []
+            if not linked:
+                self.stores_msg.setText("اربط حساباتك في Steam أو Epic أو GOG أو itch.io (الأزرار أعلاه) لتظهر كل ألعابك هنا، "
+                                        "وثبّت أي لعبة بضغطة واحدة ثم عرّبها.")
+            elif not games and not getattr(self, "_stores_loading", False):
+                self.stores_msg.setText("⚠ " + "\n".join(errs) if errs else "لا توجد ألعاب بعد — اضغط 🔄 للتحديث.")
+            elif not getattr(self, "_stores_loading", False):
+                inst = sum(1 for g in games if g.get("path"))
+                self.stores_msg.setText("%d لعبة في حساباتك، %d منها مثبتة على هذا الجهاز. اضغط مرتين على لعبة لتثبيتها أو فتحها."
+                                        % (len(games), inst) + ("\n⚠ " + "\n".join(errs) if errs else ""))
+            self.stores_sel_changed()
+            self.stores_load_art()
+
+        def stores_load_art(self):
+            want = [g for k, g in self.stores_games.items() if k in self.stores_items and k not in self.stores_art_req
+                    and g.get("image") and not os.path.exists(store_art_path(g))]
+            if not want:
+                return
+            for g in want:
+                self.stores_art_req.add(g["key"])
+
+            def job():
+                from concurrent.futures import ThreadPoolExecutor
+
+                def one(g):
+                    p = store_art_fetch(g)
+                    if p:
+                        self.bridge.ui.emit(lambda k=g["key"], p=p: self.stores_set_art(k, p))
+                with ThreadPoolExecutor(6) as ex:
+                    list(ex.map(one, want))
+            threading.Thread(target=job, daemon=True).start()
+
+        def stores_set_art(self, key, path):
+            it = self.stores_items.get(key)
+            if it is None:
+                return
+            try:
+                pm = QtGui.QPixmap(path)
+                if not pm.isNull():
+                    pm = pm.scaled(230, 108, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                   Qt.TransformationMode.SmoothTransformation)
+                    x = max(0, (pm.width() - 230) // 2)
+                    y = max(0, (pm.height() - 108) // 2)
+                    it.setIcon(QtGui.QIcon(pm.copy(x, y, 230, 108)))
+            except RuntimeError:
+                pass
+
+        def stores_game(self, it=None):
+            it = it or (self.stores_list.currentItem() if getattr(self, "stores_list", None) is not None else None)
+            if it is None:
+                return None
+            return self.stores_games.get(it.data(Qt.ItemDataRole.UserRole))
+
+        def stores_action_text(self, g):
+            if not g:
+                return ""
+            if g["key"] in self.stores_busy:
+                return "⏳ جاري التحميل"
+            if g.get("in_lib"):
+                return "▶ افتح في مكتبتك"
+            if g.get("path"):
+                return "➕ أضف إلى مكتبتك"
+            if g["store"] in ("gog", "itch"):
+                return "⬇ حمّل وثبّت"
+            return "⬇ ثبّت من %s" % STORE_NAMES[g["store"]]
+
+        def stores_sel_changed(self):
+            g = self.stores_game()
+            self.stores_act.setVisible(bool(g))
+            self.stores_page_btn.setVisible(bool(g and g.get("url")))
+            self.stores_act.setText(self.stores_action_text(g))
+            self.stores_act.setEnabled(bool(g) and g["key"] not in self.stores_busy)
+            self.stores_sel.setText(("%s — %s" % (g["title"], self.stores_status(g))) if g else "")
+
+        def stores_menu(self, pos):
+            g = self.stores_game(self.stores_list.itemAt(pos))
+            if not g:
+                return
+            m = QtWidgets.QMenu(self)
+            m.addAction(self.stores_action_text(g), lambda: self.store_action(g))
+            if g.get("url"):
+                m.addAction("🔗 صفحة المتجر", lambda: self.open_url(g["url"]))
+            if g.get("path"):
+                m.addAction("📂 افتح مجلد اللعبة", lambda: self.open_url(QtCore.QUrl.fromLocalFile(g["path"]).toString()))
+            m.addSeparator()
+            m.addAction("🔄 تحديث القائمة", lambda: self.stores_refresh(True))
+            m.exec(self.stores_list.viewport().mapToGlobal(pos))
+
+        def stores_update_item(self, key):
+            g = self.stores_games.get(key)
+            it = self.stores_items.get(key)
+            if g and it is not None:
+                try:
+                    it.setText("%s\n%s · %s" % (g["title"], STORE_NAMES[g["store"]], self.stores_status(g)))
+                except RuntimeError:
+                    pass
+            self.stores_sel_changed()
+
+        def store_action(self, g):
+            """الضغطة الواحدة: مثبتة ← افتحها في المكتبة (أو أضفها)، غير مثبتة ← ثبّتها."""
+            if not g or g["key"] in self.stores_busy:
+                return
+            if g.get("path"):
+                p = store_add_to_library(g) if not g.get("in_lib") else store_lib_path(g)
+                if not p:
+                    QtWidgets.QMessageBox.information(self, g["title"], "لم أجد ملفات اللعبة في مجلدها:\n%s" % g["path"])
+                    return
+                self.refresh_library()
+                self.open_game(p)
+                return
+            if g["store"] in ("steam", "epic"):
+                uri = store_install_uri(g)
+                if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
+                    QtWidgets.QMessageBox.information(
+                        self, g["title"], "تثبيت ألعاب Epic يحتاج برنامج Epic Games Launcher" +
+                        (" — وعلى لينكس / Steam Deck استخدم برنامج Heroic (ادخل فيه بحساب Epic نفسه)." if IS_LINUX else
+                         ".\nثبّته من epicgames.com ثم أعد المحاولة."))
+                    if IS_LINUX:
+                        return
+                if not uri:
+                    self.open_url(g.get("url"))
+                    return
+                self.open_url(uri)
+                self.stores_pending.add(g["key"])
+                self.stores_update_item(g["key"])
+                self.toast("فُتح التثبيت في %s" % STORE_NAMES[g["store"]],
+                           "أكمل التثبيت هناك؛ ستظهر «%s» في مكتبتك تلقائياً عند اكتماله." % g["title"])
+                return
+            dest = store_games_dir(g["store"])
+            if QtWidgets.QMessageBox.question(
+                    self, g["title"], "تحميل «%s» من %s وتثبيتها في:\n%s" % (g["title"], STORE_NAMES[g["store"]], dest)) != \
+                    QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            self.stores_busy.add(g["key"])
+            self.stores_update_item(g["key"])
+            sb = self.statusBar()
+
+            def prog(a, b):
+                if b:
+                    self.bridge.ui.emit(lambda a=a, b=b: sb.showMessage("⬇ %s: %d%% (%.0f من %.0f MB)" % (
+                        g["title"], 100 * a / b, a / 1e6, b / 1e6), 3000))
+
+            def job():
+                err = msg = None
+                root = None
+                try:
+                    path, msg = store_download(g, lambda t: self.bridge.ui.emit(lambda t=t: sb.showMessage(t, 5000)), prog)
+                    g2 = dict(g, path=path)
+                    try:
+                        root = store_add_to_library(g2)
+                    except Exception:  # noqa
+                        root = None
+                except Exception as ex:  # noqa
+                    err = str(ex) if isinstance(ex, StoreError) else friendly_error(ex)
+
+                def done():
+                    self.stores_busy.discard(g["key"])
+                    if err:
+                        QtWidgets.QMessageBox.warning(self, g["title"], "تعذر التحميل:\n" + err)
+                    else:
+                        self.toast("✔ " + g["title"], msg)
+                        left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(store_games_dir(g["store"]),
+                                                                                         _safe_dirname(g["title"]), "_download"))
+                                for f in fs if f.lower().endswith((".pkg", ".dmg"))]
+                        if left:
+                            self.open_url(QtCore.QUrl.fromLocalFile(left[0]).toString())
+                            self.stores_pending.add(g["key"])
+                        self.refresh_library()
+                    self.stores_populate()
+                    if root and not err:
+                        self.open_game(root)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def stores_watch(self):
+            """يتحقق من الألعاب التي فُتح تثبيتها في Steam/Epic: عند اكتماله تُضاف للمكتبة ويظهر إشعار."""
+            if not self.stores_pending or getattr(self, "_stores_watching", False):
+                return
+            self._stores_watching = True
+            keys = set(self.stores_pending)
+
+            def job():
+                found = []
+                try:
+                    inst = store_installed_map()
+                    for k in keys:
+                        if inst.get(k):
+                            g = dict(self.stores_games.get(k) or {"key": k, "store": k.split(":")[0], "id": k.split(":", 1)[1],
+                                                                 "title": ""}, path=inst[k])
+                            root = store_add_to_library(g)
+                            if root:
+                                found.append((k, g.get("title") or game_name(root), root))
+                except Exception:  # noqa
+                    pass
+
+                def done():
+                    self._stores_watching = False
+                    for k, t, root in found:
+                        self.stores_pending.discard(k)
+                        self.toast("✔ ثُبّتت «%s»" % t, "أضيفت إلى مكتبتك وجاهزة للتعريب.",
+                                   actions=(("افتحها", lambda r=root: self.open_game(r)),))
+                    if found:
+                        self.refresh_library()
+                        if self.pages.currentIndex() == 6:
+                            self.stores_populate()
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        # ---------- نافذة ربط حساب ----------
+        def store_link_dialog(self, kind):
+            """ربط حساب منصة: الدخول من صفحتها الرسمية في متصفحك، ثم لصق ما يظهر لك. لا نرى كلمة المرور."""
+            if kind == "f95":
+                if self.f95_login_dialog():
+                    self.accounts_after_link()
+                return
+            d = QtWidgets.QDialog(self)
+            d.setWindowTitle("ربط حساب %s" % STORE_NAMES[kind])
+            d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            d.setMinimumWidth(520)
+            lay = QtWidgets.QVBoxLayout(d)
+            lay.setSpacing(10)
+            ltr = Qt.LayoutDirection.LeftToRight
+            fields = {}
+            if kind == "steam":
+                lay.addWidget(label("اختر حسابك في Steam، أو الصق رابط ملفك الشخصي. يقرأ البرنامج قائمة ألعابك فقط.", None, True))
+                users = steam_local_users()
+                combo = QtWidgets.QComboBox()
+                combo.setEditable(True)
+                combo.lineEdit().setLayoutDirection(ltr)
+                combo.lineEdit().setPlaceholderText("https://steamcommunity.com/id/اسمك")
+                for sid, nm in users:
+                    combo.addItem("%s  (%s)" % (nm, sid), sid)
+                fields["id"] = combo
+                lay.addWidget(combo)
+                lay.addWidget(label("إن كانت قائمة ألعابك خاصة: أضف مفتاح Steam Web API المجاني (اختياري):", "muted", True))
+                kr = QtWidgets.QHBoxLayout()
+                ke = QtWidgets.QLineEdit((store_account("steam") or {}).get("key", ""))
+                ke.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+                ke.setLayoutDirection(ltr)
+                ke.setPlaceholderText("مفتاح Web API")
+                kr.addWidget(ke, 1)
+                kr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(STEAM_KEY_URL)))
+                lay.addLayout(kr)
+                fields["key"] = ke
+            elif kind == "itch":
+                lay.addWidget(label("الصق مفتاح API من صفحة إعدادات حسابك في itch.io. يقرأ البرنامج ألعابك المشتراة "
+                                    "ويحمّلها مباشرة.", None, True))
+                kr = QtWidgets.QHBoxLayout()
+                ke = QtWidgets.QLineEdit()
+                ke.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+                ke.setLayoutDirection(ltr)
+                ke.setPlaceholderText("مفتاح API")
+                kr.addWidget(ke, 1)
+                kr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(ITCH_KEYS_URL)))
+                lay.addLayout(kr)
+                fields["key"] = ke
+            else:
+                url = EPIC_LOGIN_URL if kind == "epic" else GOG_LOGIN_URL
+                what = ("ستظهر صفحة فيها نص يبدأ بـ { ويحتوي authorizationCode — انسخه كله والصقه هنا."
+                        if kind == "epic" else
+                        "بعد الدخول تصل لصفحة فارغة: انسخ رابطها من شريط العنوان (فيه code=) والصقه هنا.")
+                lay.addWidget(label("1) افتح صفحة الدخول الرسمية وسجّل دخولك هناك (البرنامج لا يرى كلمة المرور):", None, True))
+                lay.addWidget(button("🌐 افتح صفحة دخول %s" % STORE_NAMES[kind], "accent", lambda: self.open_url(url)))
+                lay.addWidget(label("2) " + what, None, True))
+                pe = QtWidgets.QPlainTextEdit()
+                pe.setLayoutDirection(ltr)
+                pe.setFixedHeight(80)
+                lay.addWidget(pe)
+                fields["paste"] = pe
+            msg = label("", None, True)
+            msg.setStyleSheet("color:#ff7a7a")
+            lay.addWidget(msg)
+            bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
+                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+            ok = bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+            ok.setText("ربط")
+            bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText("إلغاء")
+            lay.addWidget(bb)
+            bb.rejected.connect(d.reject)
+            result = {}
+
+            def work():
+                if kind == "steam":
+                    c = fields["id"]
+                    sid = c.currentData() if c.currentIndex() >= 0 and c.currentText() == c.itemText(c.currentIndex()) else c.currentText()
+                    acc, n = steam_link(sid or "", fields["key"].text())
+                    return "✔ رُبط حساب Steam%s — %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
+                if kind == "itch":
+                    k = fields["key"].text().strip()
+                    if not k:
+                        raise StoreError("الصق المفتاح أولاً.")
+                    n = itch_whoami(k)
+                    if not n:
+                        raise StoreError("المفتاح غير صالح.")
+                    c = load_cfg()
+                    c["itch_key"] = k
+                    c["itch_user"] = n
+                    save_cfg(c)
+                    games = store_owned("itch", refresh=True)
+                    return "✔ رُبط itch.io باسم «%s» — %d لعبة" % (n, len(games))
+                txt = fields["paste"].toPlainText()
+                acc = epic_login(txt) if kind == "epic" else gog_login(txt)
+                games = store_owned(kind, refresh=True)
+                return "✔ رُبط %s%s — %d لعبة" % (STORE_NAMES[kind], (" باسم «%s»" % acc["name"]) if acc.get("name") else "",
+                                                   len(games))
+
+            def go():
+                ok.setEnabled(False)
+                msg.setStyleSheet("")
+                msg.setText("⏳ جاري الربط وجلب قائمة ألعابك...")
+
+                def job():
+                    try:
+                        result["ok"] = work()
+                    except Exception as ex:  # noqa
+                        result["err"] = str(ex) if isinstance(ex, StoreError) or re.search(r"[؀-ۿ]", str(ex)) \
+                            else friendly_error(ex)
+
+                    def done():
+                        try:
+                            if "err" in result:
+                                ok.setEnabled(True)
+                                msg.setStyleSheet("color:#ff7a7a")
+                                msg.setText(result.pop("err"))
+                            else:
+                                d.accept()
+                        except RuntimeError:
+                            pass
+                    self.bridge.ui.emit(done)
+                threading.Thread(target=job, daemon=True).start()
+            bb.accepted.connect(go)
+            if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                self.toast(result.get("ok", "✔ تم الربط"), "ألعابك الآن في «ألعابي في المنصات».",
+                           actions=(("اعرضها", lambda: self.stores_open(kind)),))
+                self.accounts_after_link()
+                return True
+            return False
         # ================= صفحة المراجعة =================
         def build_editor(self):
             page = QtWidgets.QWidget()
@@ -28513,39 +29795,22 @@ def qt_gui():
             f5 = QtWidgets.QFormLayout(c5)
             f5.setContentsMargins(20, 16, 20, 16)
             f5.setSpacing(10)
-            f5.addRow(label("الحسابات", "h2"))
-            f5.addRow(label("اربط حساباتك في المنصات ليجلب البرنامج صور ألعابك ومعلوماتها، حتى ما يظهر للأعضاء فقط. "
-                            "لا يحفظ البرنامج كلمات المرور: يحفظ جلسة الدخول أو المفتاح فقط، على جهازك.", "muted", True))
-
-            # F95zone
-            f5.addRow(label("F95zone", "h3"))
-            fr = QtWidgets.QHBoxLayout()
-            self.f95_status = label("", "muted")
-            fr.addWidget(self.f95_status)
-            fr.addSpacing(12)
-            self.f95_btn = button("", None, self.account_f95_toggle)
-            fr.addWidget(self.f95_btn)
-            fr.addStretch(1)
-            f5.addRow(fr)
-
-            # itch.io
-            f5.addRow(label("itch.io", "h3"))
-            ir = QtWidgets.QHBoxLayout()
-            self.itch_e = QtWidgets.QLineEdit(cfg.get("itch_key", ""))
-            self.itch_e.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-            self.itch_e.setPlaceholderText("مفتاح API من إعدادات حسابك في itch.io")
-            self.itch_e.editingFinished.connect(self.account_itch_save)
-            self.itch_e.setMinimumWidth(340)
-            ir.addWidget(self.itch_e, 1)
-            ir.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(ITCH_KEYS_URL)))
-            f5.addRow("المفتاح:", ir)
-            ir2 = QtWidgets.QHBoxLayout()
-            self.itch_status = label("", "muted")
-            ir2.addWidget(self.itch_status)
-            ir2.addSpacing(12)
-            ir2.addWidget(button("تحقق", None, self.account_itch_save))
-            ir2.addStretch(1)
-            f5.addRow(ir2)
+            f5.addRow(label("الحسابات والمنصات", "h2"))
+            f5.addRow(label("اربط حساباتك لتظهر كل ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة، ويجلب البرنامج صورها "
+                            "ومعلوماتها. الدخول يكون من صفحة المنصة الرسمية؛ البرنامج لا يرى كلمة المرور ولا يحفظها، "
+                            "يحفظ رمز الدخول فقط على جهازك.", "muted", True))
+            self.acct_rows = {}
+            for kind in ACCT_KINDS:
+                r_ = QtWidgets.QHBoxLayout()
+                nm_ = label(STORE_NAMES[kind], "h3")
+                nm_.setMinimumWidth(110)
+                r_.addWidget(nm_)
+                st_ = label("", "muted")
+                r_.addWidget(st_, 1)
+                b_ = button("", None, lambda k=kind: self.account_toggle(k))
+                r_.addWidget(b_)
+                f5.addRow(r_)
+                self.acct_rows[kind] = (st_, b_)
 
             # SteamGridDB
             f5.addRow(label("SteamGridDB (أغلفة الألعاب)", "h3"))
@@ -29016,6 +30281,8 @@ def qt_gui():
                 self._nav_sync = False
             if i == 5:
                 self.ops_refresh()
+            if i == 6 and changed:
+                self.stores_shown()
             if i == 0:
                 self.refresh_library()
 
