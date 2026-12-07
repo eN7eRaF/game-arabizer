@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.68.0"
+VERSION = "5.68.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15224,25 +15224,75 @@ def gog_pick_installer(installers, plat=None, lang="en"):
 
 
 # ---------- itch.io ----------
-def _itch_owned(acc):
-    keys, page = [], 1
-    while page <= 40:
-        d = itch_api("profile/owned-keys?page=%d" % page) or {}
-        ks = d.get("owned_keys") or []
-        keys += ks
-        if len(ks) < int(d.get("per_page") or 50):
+def _itch_game(g, dl_key=None):
+    return {"key": "itch:%s" % g["id"], "store": "itch", "id": str(g["id"]), "title": g.get("title") or "",
+            "image": g.get("cover_url") or g.get("still_cover_url") or "", "url": g.get("url") or "",
+            "dl_key": dl_key,
+            "works": [n for n, f in (("windows", "p_windows"), ("mac", "p_osx"), ("linux", "p_linux")) if g.get(f)]}
+
+
+def _itch_pages(path, field, per=200, limit=50):
+    out, page = [], 1
+    while page <= limit:
+        d = itch_api("%s%spage=%d&per_page=%d" % (path, "&" if "?" in path else "?", page, per)) or {}
+        xs = d.get(field) or []
+        out += xs
+        if len(xs) < int(d.get("per_page") or per) or not xs:
             break
         page += 1
-    out, seen = [], set()
-    for k in keys:
-        g = k.get("game") or {}
-        if not g.get("id") or g["id"] in seen:
+    return out
+
+
+def itch_app_dirs():
+    """مجلدات برنامج itch الرسمي (ما ثبّته منه)."""
+    h = os.path.expanduser("~")
+    return [d for d in (os.path.join(h, "Library", "Application Support", "itch", "apps"),
+                        os.path.join(h, ".config", "itch", "apps"),
+                        os.path.join(os.environ.get("APPDATA") or os.path.join(h, "AppData", "Roaming"), "itch", "apps"))
+            if os.path.isdir(d)]
+
+
+def itch_app_installed():
+    """ألعاب ثبّتها برنامج itch: {game_id: (مجلدها، بيانات اللعبة)} من .itch/receipt.json.gz."""
+    import gzip
+    out = {}
+    for base in itch_app_dirs():
+        try:
+            names = os.listdir(base)
+        except OSError:
             continue
-        seen.add(g["id"])
-        out.append({"key": "itch:%s" % g["id"], "store": "itch", "id": str(g["id"]), "title": g.get("title") or "",
-                    "image": g.get("cover_url") or g.get("still_cover_url") or "", "url": g.get("url") or "",
-                    "dl_key": k.get("id"),
-                    "works": [n for n, f in (("windows", "p_windows"), ("mac", "p_osx"), ("linux", "p_linux")) if g.get(f)]})
+        for n in names:
+            d = os.path.join(base, n)
+            rc = os.path.join(d, ".itch", "receipt.json.gz")
+            try:
+                with gzip.open(rc, "rt", encoding="utf-8") as f:
+                    g = (json.load(f) or {}).get("game") or {}
+            except (OSError, ValueError):
+                continue
+            if g.get("id"):
+                out[str(g["id"])] = (d, g)
+    return out
+
+
+def _itch_owned(acc):
+    """كل مكتبتك في itch.io: المشتراة والمجانية التي أخذتها (owned-keys)، وألعاب مجموعاتك (Collections)،
+    وما ثبّته برنامج itch على هذا الجهاز."""
+    out, seen = [], set()
+
+    def add(g, dl_key=None):
+        if g and g.get("id") and g["id"] not in seen:
+            seen.add(g["id"])
+            out.append(_itch_game(g, dl_key))
+    for k in _itch_pages("profile/owned-keys", "owned_keys"):
+        add(k.get("game"), k.get("id"))
+    try:  # المجموعات: ألعاب مجانية أضفتها لمكتبتك دون «شراء»
+        for c in _itch_pages("profile/collections", "collections", 50, 10):
+            for cg in _itch_pages("collections/%s/collection-games" % c.get("id"), "collection_games", 200, 20):
+                add(cg.get("game") or cg)
+    except Exception as ex:  # noqa — مفتاح بلا صلاحية المجموعات: نكمل بالمشتراة
+        _diag("itch collections: %r" % ex)
+    for gid, (d, g) in itch_app_installed().items():
+        add(dict(g, id=int(gid) if gid.isdigit() else gid))
     return out
 
 
@@ -15343,6 +15393,8 @@ def store_installed_map():
         out["epic:" + k] = p
     for k, p in _gog_installed().items():
         out["gog:" + k] = p
+    for k, (p, _) in itch_app_installed().items():
+        out["itch:" + k] = p
     for k, p in (stores_load().get("installs") or {}).items():  # ما ثبّته البرنامج بنفسه
         if os.path.isdir(p):
             out.setdefault(k, p)

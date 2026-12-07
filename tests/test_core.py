@@ -766,6 +766,27 @@ class Stores(unittest.TestCase):
         APP.store_logout("steam")
         self.assertEqual(APP.store_all(), [])
 
+    def test_itch_library_includes_free_and_collections(self):
+        """تقرير المستخدم: itch يعرض المشتراة فقط — المجانية في المجموعات وما ثبّته برنامج itch يجب أن تظهر."""
+        import gzip
+        app_dir = os.path.join(HOME, ".config", "itch", "apps", "free-installed")
+        os.makedirs(os.path.join(app_dir, ".itch"), exist_ok=True)
+        with gzip.open(os.path.join(app_dir, ".itch", "receipt.json.gz"), "wt", encoding="utf-8") as f:
+            json.dump({"game": {"id": 30, "title": "Installed Free", "p_linux": True}}, f)
+        pages = {"profile/owned-keys": {"owned_keys": [{"id": 9, "game": {"id": 10, "title": "Bought"}}]},
+                 "profile/collections": {"collections": [{"id": 5, "title": "Free stuff"}]},
+                 "collections/5/collection-games": {"collection_games": [{"game": {"id": 20, "title": "Free One"}},
+                                                                         {"game": {"id": 10, "title": "Bought"}}]}}
+        old_api = APP.itch_api
+        APP.itch_api = lambda path, key=None: pages.get(path.split("?")[0], {}) if "page=1&" in path else {}
+        try:
+            games = APP._itch_owned({})
+        finally:
+            APP.itch_api = old_api
+        self.assertEqual(sorted(g["title"] for g in games), ["Bought", "Free One", "Installed Free"])
+        self.assertEqual([g["dl_key"] for g in games if g["title"] == "Bought"], [9])
+        self.assertEqual(APP.store_installed_map().get("itch:30"), app_dir)
+
     def test_epic_installed_manifest(self):
         d = os.path.join(HOME, "Library", "Application Support", "Epic", "EpicGamesLauncher", "Data", "Manifests")
         os.makedirs(d, exist_ok=True)
