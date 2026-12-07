@@ -766,6 +766,56 @@ class Stores(unittest.TestCase):
         APP.store_logout("steam")
         self.assertEqual(APP.store_all(), [])
 
+    def test_itch_library_includes_free_and_collections(self):
+        """تقرير المستخدم: itch يعرض المشتراة فقط — المجانية في المجموعات وما ثبّته برنامج itch يجب أن تظهر."""
+        import gzip
+        app_dir = os.path.join(HOME, ".config", "itch", "apps", "free-installed")
+        os.makedirs(os.path.join(app_dir, ".itch"), exist_ok=True)
+        with gzip.open(os.path.join(app_dir, ".itch", "receipt.json.gz"), "wt", encoding="utf-8") as f:
+            json.dump({"game": {"id": 30, "title": "Installed Free", "p_linux": True}}, f)
+        pages = {"profile/owned-keys": {"owned_keys": [{"id": 9, "game": {"id": 10, "title": "Bought"}}]},
+                 "profile/collections": {"collections": [{"id": 5, "title": "Free stuff"}]},
+                 "collections/5/collection-games": {"collection_games": [{"game": {"id": 20, "title": "Free One"}},
+                                                                         {"game": {"id": 10, "title": "Bought"}}]}}
+        old_api = APP.itch_api
+        APP.itch_api = lambda path, key=None: pages.get(path.split("?")[0], {}) if "page=1&" in path else {}
+        try:
+            games = APP._itch_owned({})
+        finally:
+            APP.itch_api = old_api
+        self.assertEqual(sorted(g["title"] for g in games), ["Bought", "Free One", "Installed Free"])
+        self.assertEqual([g["dl_key"] for g in games if g["title"] == "Bought"], [9])
+        self.assertEqual(APP.store_installed_map().get("itch:30"), app_dir)
+
+    def test_filters_os_deck_state(self):
+        gs = [{"key": "steam:1", "store": "steam", "title": "B Win", "works": ["windows"], "deck": 3, "playtime": 50},
+              {"key": "gog:2", "store": "gog", "title": "A Mac", "works": ["windows", "mac"], "path": "/x", "in_lib": True,
+               "arabized": True},
+              {"key": "itch:3", "store": "itch", "title": "C Linux", "works": ["linux"], "path": "/y", "playtime": 900}]
+        t = lambda **k: [g["title"] for g in APP.store_filter(gs, **k)]  # noqa: E731
+        self.assertEqual(t(os_="mac"), ["A Mac"])
+        self.assertEqual(t(os_="linux"), ["C Linux"])
+        self.assertEqual(t(os_="deck"), ["B Win"])
+        self.assertEqual(t(state="ar"), ["A Mac"])
+        self.assertEqual(t(state="notar"), ["C Linux"])
+        self.assertEqual(t(state="not"), ["B Win"])
+        self.assertEqual(t(store="gog"), ["A Mac"])
+        self.assertEqual(t(query="lin"), ["C Linux"])
+        self.assertEqual(t(sort="time"), ["C Linux", "B Win", "A Mac"])
+        self.assertEqual(t(), ["A Mac", "C Linux", "B Win"])  # في المكتبة، ثم المثبتة، ثم البقية
+
+    def test_steam_platforms_batch(self):
+        old = APP._sreq
+        APP._sreq = lambda url, **k: {"response": {"store_items": [
+            {"appid": 10, "platforms": {"windows": True, "mac": True, "steam_deck_compat_category": 3}},
+            {"appid": 20, "platforms": {"windows": True, "steamos_linux": True}}]}}
+        try:
+            pl = APP.steam_platforms(["10", "20"])
+        finally:
+            APP._sreq = old
+        self.assertEqual(pl["10"], (["windows", "mac"], 3))
+        self.assertEqual(pl["20"], (["windows", "linux"], 0))
+
     def test_epic_installed_manifest(self):
         d = os.path.join(HOME, "Library", "Application Support", "Epic", "EpicGamesLauncher", "Data", "Manifests")
         os.makedirs(d, exist_ok=True)
