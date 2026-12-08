@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.70.3"
+VERSION = "5.71.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -19221,8 +19221,51 @@ def tess_ensure_lang(lang, log=print):
     return lang in tesseract_langs(b)
 
 
+_TESS_LOCK = threading.Lock()
+TESS_AUTO_RETRY = 6 * 3600
+
+
+def tesseract_auto_install(log=print):
+    """ستيم دك / لينكس: تُثبَّت أداة قراءة الشاشة مع البرنامج تلقائياً في الخلفية (مرة واحدة).
+    بلا إنترنت أو عند الفشل: نعيد المحاولة بعد 6 ساعات. يعيد المسار إن ثُبّتت الآن، وإلا None."""
+    if not sys.platform.startswith("linux") or tesseract_binary():
+        return None
+    mark = os.path.join(_tess_dir(), "auto_install.json")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY:
+        return None
+    os.makedirs(_tess_dir(), exist_ok=True)
+    st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
+    try:
+        b = tesseract_install(log=log)
+        st["ok"] = True
+        return b
+    except Exception as e:  # noqa
+        st["fails"] += 1
+        st["error"] = str(e)[:300]
+        log("تثبيت قراءة الشاشة تلقائياً: %s" % e)
+        return None
+    finally:
+        try:
+            with open(mark, "w", encoding="utf-8") as f:
+                json.dump(st, f)
+        except OSError:
+            pass
+
+
 def tesseract_install(progress=None, log=print):
     """ستيم دك (النظام للقراءة فقط) ولينكس بلا Tesseract: نسخة AppImage مستقلة داخل مجلد البرنامج."""
+    with _TESS_LOCK:  # التثبيت التلقائي والزر في الوقت نفسه: تنزيل واحد
+        if tesseract_binary():
+            return tesseract_binary()
+        return _tesseract_install(progress, log)
+
+
+def _tesseract_install(progress=None, log=print):
     if not sys.platform.startswith("linux"):
         raise RuntimeError("على هذا النظام ثبّت Tesseract من موقعه (github.com/UB-Mannheim/tesseract/wiki لويندوز)")
     rel = _http("https://api.github.com/repos/AlexanderP/tesseract-appimage/releases/latest", timeout=30)
@@ -24714,6 +24757,11 @@ def qt_gui():
                             "اللعبة توقفت معها. ستعمل الآن كما كانت، وتترجمها «ترجمة الشاشة» (%s)."
                             % screen_hotkey_text(), "warn"))
                     del PROTON_GUARD_HITS[:]
+                    # أداة قراءة الشاشة (Tesseract) تُثبَّت مع البرنامج: ترجمة الشاشة جاهزة من أول ضغطة
+                    if tesseract_auto_install(lambda m: None):
+                        self.bridge.ui.emit(lambda: self.toast(
+                            "✔ ترجمة الشاشة جاهزة", "ثُبّتت أداة قراءة الشاشة تلقائياً. اضغط %s أثناء أي لعبة."
+                            % screen_hotkey_text()))
                 threading.Thread(target=_pe, daemon=True).start()
 
             def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
