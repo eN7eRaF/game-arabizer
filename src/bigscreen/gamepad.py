@@ -599,7 +599,7 @@ class PadNav(QtCore.QObject):
     def _cands(self):
         out = []
         kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
-                 QtWidgets.QAbstractSpinBox)
+                 QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
         for w in self.main.findChildren(QtWidgets.QWidget):
             if not isinstance(w, kinds) or w is self.ring:
                 continue
@@ -634,9 +634,31 @@ class PadNav(QtCore.QObject):
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
+    def _list_step(self, lw, dx, dy):
+        """داخل شبكة قائمة (ألعابي في المنصات): الأسهم تنقل بين عناصرها، وعند حافتها يخرج التحديد منها."""
+        if lw.count() == 0:
+            return False
+        if lw.currentRow() < 0:
+            lw.setCurrentRow(0)
+            return True
+        before = lw.currentRow()
+        key = {(0, -1): Qt.Key.Key_Up, (0, 1): Qt.Key.Key_Down,
+               (-1, 0): Qt.Key.Key_Left, (1, 0): Qt.Key.Key_Right}[(dx, dy)]
+        lw.setFocus()
+        self._key(lw, key)
+        if lw.currentRow() == before:
+            return False
+        it = lw.currentItem()
+        if it is not None:
+            lw.scrollToItem(it)
+        return True
+
     def move(self, dx, dy):
         if not self._alive(self.cur):
             self._set(self._first())
+            return
+        if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
+            snd("nav")
             return
         c = self._rect(self.cur).center()
         best, bs = None, None
@@ -710,6 +732,11 @@ class PadNav(QtCore.QObject):
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
         elif isinstance(w, QtWidgets.QComboBox):
             w.showPopup()
+        elif isinstance(w, QtWidgets.QListWidget):
+            if w.currentItem() is None and w.count():
+                w.setCurrentRow(0)
+            elif w.currentItem() is not None:
+                w.itemActivated.emit(w.currentItem())
         elif isinstance(w, QtWidgets.QAbstractButton):
             w.animateClick()
             QtCore.QTimer.singleShot(300, self._recheck)

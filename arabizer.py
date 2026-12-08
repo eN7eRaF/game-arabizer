@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.71.1"
+VERSION = "5.72.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -24814,10 +24814,10 @@ def qt_gui():
             QtCore.QTimer.singleShot(2500, self.track_moved_games)
 
         # ================= وضع الشاشة الكبيرة =================
-        BIG_TABS = [("المكتبة", 0), ("العمليات", 5), ("الإعدادات", 3)]
+        BIG_TABS = [("المكتبة", 0), ("ألعابي في المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
 
         def build_big_bar(self):
-            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، العمليات، الإعدادات + الساعة + زر الخروج."""
+            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
             bar = QtWidgets.QFrame()
             bar.setObjectName("bigBar")
             bar.setFixedHeight(78)
@@ -29408,6 +29408,9 @@ def qt_gui():
             lw.setUniformItemSizes(True)
             lw.setSpacing(6)
             lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            lw.setObjectName("storesGrid")  # التحديد واضح من بعيد (ستيم دك / يد التحكم)
+            lw.setStyleSheet("#storesGrid::item{border-radius:12px;padding:6px;}"
+                             "#storesGrid::item:selected{background:rgba(127,227,201,0.22);border:2px solid #7FE3C9;}")
             lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             lw.customContextMenuRequested.connect(self.stores_menu)
             lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
@@ -32823,7 +32826,7 @@ def qt_gui():
         def _cands(self):
             out = []
             kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
-                     QtWidgets.QAbstractSpinBox)
+                     QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
             for w in self.main.findChildren(QtWidgets.QWidget):
                 if not isinstance(w, kinds) or w is self.ring:
                     continue
@@ -32858,9 +32861,31 @@ def qt_gui():
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
+        def _list_step(self, lw, dx, dy):
+            """داخل شبكة قائمة (ألعابي في المنصات): الأسهم تنقل بين عناصرها، وعند حافتها يخرج التحديد منها."""
+            if lw.count() == 0:
+                return False
+            if lw.currentRow() < 0:
+                lw.setCurrentRow(0)
+                return True
+            before = lw.currentRow()
+            key = {(0, -1): Qt.Key.Key_Up, (0, 1): Qt.Key.Key_Down,
+                   (-1, 0): Qt.Key.Key_Left, (1, 0): Qt.Key.Key_Right}[(dx, dy)]
+            lw.setFocus()
+            self._key(lw, key)
+            if lw.currentRow() == before:
+                return False
+            it = lw.currentItem()
+            if it is not None:
+                lw.scrollToItem(it)
+            return True
+
         def move(self, dx, dy):
             if not self._alive(self.cur):
                 self._set(self._first())
+                return
+            if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
+                snd("nav")
                 return
             c = self._rect(self.cur).center()
             best, bs = None, None
@@ -32934,6 +32959,11 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
             elif isinstance(w, QtWidgets.QComboBox):
                 w.showPopup()
+            elif isinstance(w, QtWidgets.QListWidget):
+                if w.currentItem() is None and w.count():
+                    w.setCurrentRow(0)
+                elif w.currentItem() is not None:
+                    w.itemActivated.emit(w.currentItem())
             elif isinstance(w, QtWidgets.QAbstractButton):
                 w.animateClick()
                 QtCore.QTimer.singleShot(300, self._recheck)

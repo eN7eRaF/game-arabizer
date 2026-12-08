@@ -392,6 +392,24 @@ def drive():
         yield 150
         pad.back()
         yield 500
+        # ألعابي في المنصات في الشاشة الكبيرة: تبويب في الشريط، والتنقل بين الألعاب بيد التحكم
+        app_mod.stores_save({"steam": {"id": "76561198000000002", "name": "Tester", "key": ""}})
+        with open(app_mod._owned_cache("steam"), "w", encoding="utf-8") as f:
+            json.dump([{"key": "steam:%d" % n, "store": "steam", "id": str(n), "title": "Game %d" % n, "image": ""}
+                       for n in range(1, 7)], f)
+        assert any(k == 6 for _, k in w.big_tabs), "تبويب «ألعابي في المنصات» غير موجود في الشاشة الكبيرة"
+        w.big_section(1)
+        yield 600
+        assert w.pages.currentIndex() == 6, "L1/R1 لم ينتقل إلى «ألعابي في المنصات»"
+        assert w.stores_list.count() == 6, w.stores_list.count()
+        pad._set(w.stores_list)
+        yield 100
+        pad.direction(0, 1)  # أول ضغطة: تحديد أول لعبة
+        pad.direction(-1, 0)
+        yield 150
+        assert w.stores_list.currentRow() >= 1, "يد التحكم لا تتنقل بين ألعاب المنصات: %d" % w.stores_list.currentRow()
+        assert w.stores_act.isVisible() and "Steam" in w.stores_act.text(), w.stores_act.text()
+        app_mod.store_logout("steam")
         w.go(0)
         yield 500
         w.set_big(False)
