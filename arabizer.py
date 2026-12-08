@@ -32862,22 +32862,35 @@ def qt_gui():
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
         def _list_step(self, lw, dx, dy):
-            """داخل شبكة قائمة (ألعابي في المنصات): الأسهم تنقل بين عناصرها، وعند حافتها يخرج التحديد منها."""
+            """داخل شبكة قائمة (ألعابي في المنصات): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
+        (يعمل مع العربية من اليمين لليسار)، وعند الحافة يخرج التحديد من الشبكة."""
             if lw.count() == 0:
                 return False
-            if lw.currentRow() < 0:
+            if lw.currentItem() is None:
                 lw.setCurrentRow(0)
                 return True
-            before = lw.currentRow()
-            key = {(0, -1): Qt.Key.Key_Up, (0, 1): Qt.Key.Key_Down,
-                   (-1, 0): Qt.Key.Key_Left, (1, 0): Qt.Key.Key_Right}[(dx, dy)]
-            lw.setFocus()
-            self._key(lw, key)
-            if lw.currentRow() == before:
+            try:
+                lw.doItemsLayout()
+            except Exception:  # noqa
+                pass
+            c = lw.visualItemRect(lw.currentItem()).center()
+            best, bs = None, None
+            for i in range(lw.count()):
+                it = lw.item(i)
+                if it is lw.currentItem() or it.isHidden():
+                    continue
+                r = lw.visualItemRect(it).center()
+                ddx, ddy = r.x() - c.x(), r.y() - c.y()
+                main_d = ddx * dx + ddy * dy
+                if main_d <= 4:
+                    continue
+                score = main_d + (abs(ddy) if dx else abs(ddx)) * 2.2
+                if bs is None or score < bs:
+                    best, bs = it, score
+            if best is None:
                 return False
-            it = lw.currentItem()
-            if it is not None:
-                lw.scrollToItem(it)
+            lw.setCurrentItem(best)
+            lw.scrollToItem(best)
             return True
 
         def move(self, dx, dy):
