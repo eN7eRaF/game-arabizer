@@ -1042,6 +1042,39 @@ class MacQuarantine(unittest.TestCase):
         self.assertFalse(APP.mac_unquarantine_app(os.path.join(HOME, "game.exe")))
 
 
+class TessAutoInstall(unittest.TestCase):
+    """ستيم دك: أداة قراءة الشاشة تُثبَّت مع البرنامج تلقائياً، ومرة كل 6 ساعات فقط عند الفشل."""
+
+    def test_auto_install_and_retry(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("لينكس فقط")
+        mark = os.path.join(APP._tess_dir(), "auto_install.json")
+        if os.path.exists(mark):
+            os.remove(mark)
+        calls = []
+        old_bin, old_inst = APP.tesseract_binary, APP._tesseract_install
+        APP.tesseract_binary = lambda: None
+
+        def boom(progress=None, log=print):
+            calls.append(1)
+            raise RuntimeError("no net")
+        APP._tesseract_install = boom
+        try:
+            self.assertIsNone(APP.tesseract_auto_install(lambda m: None))
+            self.assertIsNone(APP.tesseract_auto_install(lambda m: None))  # خلال 6 ساعات: لا محاولة ثانية
+            self.assertEqual(len(calls), 1)
+            with open(mark, encoding="utf-8") as f:
+                st = json.load(f)
+            self.assertEqual((st["fails"], st["error"]), (1, "no net"))
+            st["last"] -= APP.TESS_AUTO_RETRY + 1
+            with open(mark, "w", encoding="utf-8") as f:
+                json.dump(st, f)
+            APP._tesseract_install = lambda progress=None, log=print: "/x/tesseract"
+            self.assertEqual(APP.tesseract_auto_install(lambda m: None), "/x/tesseract")
+        finally:
+            APP.tesseract_binary, APP._tesseract_install = old_bin, old_inst
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

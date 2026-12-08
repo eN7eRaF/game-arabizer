@@ -248,6 +248,11 @@ class Main(QtWidgets.QMainWindow):
                         "اللعبة توقفت معها. ستعمل الآن كما كانت، وتترجمها «ترجمة الشاشة» (%s)."
                         % screen_hotkey_text(), "warn"))
                 del PROTON_GUARD_HITS[:]
+                # أداة قراءة الشاشة (Tesseract) تُثبَّت مع البرنامج: ترجمة الشاشة جاهزة من أول ضغطة
+                if tesseract_auto_install(lambda m: None):
+                    self.bridge.ui.emit(lambda: self.toast(
+                        "✔ ترجمة الشاشة جاهزة", "ثُبّتت أداة قراءة الشاشة تلقائياً. اضغط %s أثناء أي لعبة."
+                        % screen_hotkey_text()))
             threading.Thread(target=_pe, daemon=True).start()
 
         def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
