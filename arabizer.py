@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.71.0"
+VERSION = "5.71.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15072,7 +15072,7 @@ def store_logout(kind):
 
 
 def _owned_cache(kind):
-    return os.path.join(CACHE_DIR, "store_owned_%s.v2.json" % kind)  # v2: الأنظمة وتوافق Steam Deck
+    return os.path.join(CACHE_DIR, "store_owned_%s.v3.json" % kind)  # v3: أنظمة itch من traits
 
 
 # ---------- الاتصال ----------
@@ -15431,11 +15431,25 @@ def gog_pick_installer(installers, plat=None, lang="en"):
 
 
 # ---------- itch.io ----------
+def _itch_plats(o):
+    """أنظمة لعبة أو ملف في itch.io بأي صيغة يرجعها: traits (‏api.itch.io: "p_windows")، أو p_windows: true
+    (الصيغة القديمة)، أو platforms: {"windows": "all"}."""
+    o = o or {}
+    tr = set(o.get("traits") or [])
+    pl = o.get("platforms") or {}
+    out = set()
+    for name, keys in (("windows", ("p_windows", "windows")), ("mac", ("p_osx", "osx", "macos")),
+                       ("linux", ("p_linux", "linux")), ("android", ("p_android", "android"))):
+        if any(o.get(k) for k in keys if k.startswith("p_")) or any(k in tr for k in keys) or \
+                (isinstance(pl, dict) and any(pl.get(k) for k in keys)):
+            out.add(name)
+    return out
+
+
 def _itch_game(g, dl_key=None):
     return {"key": "itch:%s" % g["id"], "store": "itch", "id": str(g["id"]), "title": g.get("title") or "",
             "image": g.get("cover_url") or g.get("still_cover_url") or "", "url": g.get("url") or "",
-            "dl_key": dl_key,
-            "works": [n for n, f in (("windows", "p_windows"), ("mac", "p_osx"), ("linux", "p_linux")) if g.get(f)]}
+            "dl_key": dl_key, "works": [n for n in ("windows", "mac", "linux") if n in _itch_plats(g)]}
 
 
 def _itch_pages(path, field, per=200, limit=50):
@@ -15504,14 +15518,19 @@ def _itch_owned(acc):
 
 
 def itch_pick_upload(uploads, plat=None):
+    """أنسب ملف للتحميل: نسخة نظامك، ثم ويندوز، ثم أي ملف لعبة بلا نظام محدد (ألعاب HTML أو ملف غير موسوم).
+    نتجاهل الموسيقى والكتب وملفات المطوّرين، والملفات المستضافة خارج itch (storage=external)."""
     plat = plat or ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
-    flag = {"mac": "p_osx", "windows": "p_windows", "linux": "p_linux"}
-    ups = [u for u in uploads or [] if (u.get("type") or "default") == "default"]
+    ups = [u for u in uploads or [] if (u.get("type") or "default") in ("default", "executable", "html")
+           and u.get("storage", "hosted") != "external" and not u.get("demo") and "demo" not in (u.get("traits") or [])]
+    big = lambda c: sorted(c, key=lambda u: -(u.get("size") or 0))  # noqa: E731
     for want in (plat, "windows"):
-        c = [u for u in ups if u.get(flag[want])]
+        c = [u for u in ups if want in _itch_plats(u)]
         if c:
-            c.sort(key=lambda u: -(u.get("size") or 0))
-            return c[0], want
+            return big(c)[0], want
+    c = [u for u in ups if not (_itch_plats(u) - {"android"}) and not (u.get("filename") or "").lower().endswith(".apk")]
+    if c:
+        return big(c)[0], plat
     return None, None
 
 
@@ -15754,7 +15773,10 @@ def store_download(g, log=print, progress=None):
         ups = (itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads") or []
         up, plat = itch_pick_upload(ups)
         if not up:
-            raise StoreError("لا يوجد ملف تحميل لهذه اللعبة في itch.io.")
+            _diag("itch uploads %s: %s" % (g["id"], json.dumps(ups, ensure_ascii=False)[:1500]))
+            raise StoreError(("لا يوجد ملف تحميل لهذه اللعبة في itch.io (%d ملف: %s)." % (
+                len(ups), "، ".join((u.get("filename") or "?") for u in ups[:4]))) if ups else
+                "itch.io لم يُرجع أي ملف لهذه اللعبة: قد تحتاج شراءها أو المطالبة بها (Claim) من صفحتها.")
         real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
                                         {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
         name = up.get("filename") or "game.zip"

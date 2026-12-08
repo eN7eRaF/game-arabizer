@@ -743,6 +743,16 @@ class Stores(unittest.TestCase):
                {"id": 3, "p_osx": True, "size": 9}]
         self.assertEqual(APP.itch_pick_upload(ups, "mac")[0]["id"], 3)
         self.assertEqual(APP.itch_pick_upload(ups, "linux")[0]["id"], 2)
+        # صيغة api.itch.io الحالية: traits (سبب «لا يوجد ملف تحميل» دائماً — Milfs Plaza)
+        v2 = [{"id": 7, "type": "default", "traits": ["p_windows"], "filename": "Game-pc.zip", "size": 9, "storage": "hosted"},
+              {"id": 8, "type": "default", "traits": ["p_osx"], "filename": "Game-mac.zip", "size": 8, "storage": "hosted"},
+              {"id": 9, "type": "default", "traits": ["p_android"], "filename": "Game.apk", "size": 7, "storage": "hosted"},
+              {"id": 10, "type": "soundtrack", "traits": [], "filename": "ost.zip", "size": 99}]
+        self.assertEqual(APP.itch_pick_upload(v2, "mac")[0]["id"], 8)
+        self.assertEqual(APP.itch_pick_upload(v2, "linux")[0]["id"], 7)
+        self.assertEqual(APP.itch_pick_upload([{"id": 11, "type": "default", "filename": "web.zip"}], "mac")[0]["id"], 11)
+        self.assertEqual(APP.itch_pick_upload([v2[2], v2[3]], "mac"), (None, None))
+        self.assertEqual(APP._itch_plats({"platforms": {"windows": "all", "osx": "all"}}), {"windows", "mac"})
 
     def test_owned_installed_and_add_to_library(self):
         APP.stores_save({"steam": {"id": "76561198000000002", "name": "Moayad", "key": ""}})
