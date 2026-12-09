@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.74.0"
+VERSION = "5.75.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -16391,6 +16391,163 @@ def uninstall_game(entry, keep_files=False):
         d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
         stores_save(d)
     return "trashed", target
+# ================= التخزين: كم يأخذ البرنامج من القرص (مثل صفحة Storage في GameHub) =================
+STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط)
+    ("backup", "نسخ الملفات الأصلية", "#5B9BFF"),
+    ("work", "ملفات العمل", "#B58CFF"),
+    ("memory", "ذاكرة الترجمة", "#3DDC97"),
+    ("media", "الصور والمقاطع", "#FFB547"),
+    ("tools", "أدوات التشغيل", "#FF7A90"),
+    ("other", "بيانات أخرى", "#8A90A0"),
+]
+_STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
+_STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
+                "downloads", "app")
+_STORE_MEMORY = ("memories", "screen", "shared", "names", "manual", "patches", "patch_copies")
+# ما يُنظَّف بأمان: يُعاد تنزيله أو إنشاؤه عند الحاجة (الأغلفة التي اخترتها بنفسك لا تُمس)
+STORAGE_CLEAN = {
+    "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة"),
+    "downloads": ("ملفات التنزيل", "مثبّتات استُخدمت ولم تعد لازمة"),
+    "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
+}
+
+
+def dir_size(path, stop=None):
+    """حجم مجلد بالبايت (بدون تتبّع الاختصارات)."""
+    total = 0
+    if os.path.isfile(path):
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return 0
+    for dp, ds, fs in os.walk(path):
+        if stop is not None and stop():
+            break
+        ds[:] = [d for d in ds if not os.path.islink(os.path.join(dp, d))]
+        for f in fs:
+            try:
+                fp = os.path.join(dp, f)
+                if not os.path.islink(fp):
+                    total += os.path.getsize(fp)
+            except OSError:
+                pass
+    return total
+
+
+def fmt_size(n):
+    n = float(n or 0)
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return ("%d %s" % (n, u)) if u == "B" else ("%.1f %s" % (n, u)).replace(".0 ", " ")
+        n /= 1024.0
+    return "%.1f TB" % n
+
+
+def _game_arabizer_dirs(root, depth=4):
+    """مجلدات البرنامج داخل لعبة: النسخ الأصلية (_arabizer_backup) وملفات العمل (_arabizer_work)."""
+    out = {"backup": [], "work": []}
+    if not os.path.isdir(root):
+        return out
+    base = root.rstrip(os.sep).count(os.sep)
+    for dp, ds, _fs in os.walk(root):
+        if dp.count(os.sep) - base >= depth:
+            ds[:] = []
+        keep = []
+        for d in ds:
+            if d == BACKUP_DIR:
+                out["backup"].append(os.path.join(dp, d))
+            elif d == "_arabizer_work":
+                out["work"].append(os.path.join(dp, d))
+            elif not d.startswith(".") and not os.path.islink(os.path.join(dp, d)):
+                keep.append(d)
+        ds[:] = keep
+    return out
+
+
+def storage_game(entry, stop=None):
+    """ما يأخذه التعريب من لعبة واحدة: {backup, work, memory, total}."""
+    root = entry.get("path") or ""
+    dirs = _game_arabizer_dirs(root)
+    r = {k: sum(dir_size(x, stop) for x in v) for k, v in dirs.items()}
+    mem = 0
+    try:
+        for f in _memory_files(root):
+            if os.path.isfile(f) and BACKUP_DIR not in f and "_arabizer_work" not in f:
+                mem += os.path.getsize(f)
+    except Exception:  # noqa
+        pass
+    r["memory"] = mem
+    r["total"] = r["backup"] + r["work"] + mem
+    return r
+
+
+def storage_usage(stop=None):
+    """حساب المساحة كلها: {"kinds": {مفتاح: بايت}, "total", "games": [{path,name,backup,work,memory,total}]}."""
+    kinds = {k: 0 for k, _n, _c in STORAGE_KINDS}
+    games = []
+    for e in lib_load():
+        if stop is not None and stop():
+            break
+        if not e.get("path") or not os.path.isdir(e["path"]):
+            continue
+        g = storage_game(e, stop)
+        if g["total"] <= 0:
+            continue
+        g.update(path=e["path"], name=e.get("name") or os.path.basename(e["path"]))
+        games.append(g)
+        for k in ("backup", "work", "memory"):
+            kinds[k] += g[k]
+    games.sort(key=lambda g: -g["total"])
+    if os.path.isdir(CACHE_DIR):
+        for n in os.listdir(CACHE_DIR):
+            if stop is not None and stop():
+                break
+            sz = dir_size(os.path.join(CACHE_DIR, n), stop)
+            k = ("media" if n in _STORE_MEDIA else "tools" if n in _STORE_TOOLS else
+                 "memory" if n in _STORE_MEMORY or n.endswith("memory.json") else "other")
+            kinds[k] += sz
+    return {"kinds": kinds, "total": sum(kinds.values()), "games": games}
+
+
+def _clean_targets(kind):
+    if kind == "media":
+        return [os.path.join(COVER_DIR, "media"), os.path.join(CACHE_DIR, "sgdb_thumbs"),
+                os.path.join(CACHE_DIR, "store_art")]
+    if kind == "downloads":
+        return [os.path.join(CACHE_DIR, "downloads")]
+    if kind == "logs":
+        return [os.path.join(CACHE_DIR, "logs"), os.path.join(CACHE_DIR, "reports")]
+    return []
+
+
+def storage_clean(kind, now=None):
+    """ينظّف نوعاً آمناً من STORAGE_CLEAN ويرجع عدد البايتات المحررة. لا يمس ذاكرة الترجمة ولا الألعاب."""
+    if kind not in STORAGE_CLEAN:
+        return 0
+    now = now or time.time()
+    freed = 0
+    for d in _clean_targets(kind):
+        if not os.path.isdir(d):
+            continue
+        for dp, ds, fs in os.walk(d, topdown=False):
+            for f in fs:
+                fp = os.path.join(dp, f)
+                try:
+                    if os.path.islink(fp):
+                        continue
+                    if kind == "logs" and now - os.path.getmtime(fp) < 7 * 86400:
+                        continue
+                    sz = os.path.getsize(fp)
+                    os.remove(fp)
+                    freed += sz
+                except OSError:
+                    pass
+            if dp != d:
+                try:
+                    os.rmdir(dp)  # يُحذف المجلد الفرعي فقط إن صار فارغاً
+                except OSError:
+                    pass
+    return freed
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -21967,6 +22124,10 @@ def qss(theme, accent=None):
     QLabel#setTitle { font-size: 15px; font-weight: 600; }
     QLabel#setDesc { color: %(muted)s; font-size: 12px; }
     QLabel#setH1 { font-size: 30px; font-weight: 800; }
+    QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
+    QLabel#storTotal { font-size: 26px; font-weight: 800; }
+    QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QFrame#dangerCard { background: %(badbg)s; border: 1px solid %(bad)s; border-radius: 20px; }
     QLabel#verLbl { color: %(muted)s; font-size: 10px; }
     QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
                           padding: 7px 14px; font-size: 13px; min-height: 22px; }
@@ -22399,6 +22560,8 @@ def qt_gui():
         "file": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
         "radar": '<path d="M12 12l6-6"/><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/>',
         "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/>',
+        "disk": '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M3 13h18"/><circle cx="17" cy="15.5" r=".6"/>',
+        "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6"/>',
         "bolt": '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
         "chart": '<path d="M5 20V11M10 20V5M15 20v-7M20 20v-4"/>',
         "close": '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -24261,6 +24424,108 @@ def qt_gui():
             m.exec(e.globalPos())
             m.deleteLater()
 
+    def image_tone(img):
+        """اللون الغالب في صورة (QImage أو QPixmap) مشبّعاً قليلاً ليصلح توهّجاً خلف الصفحة، أو None."""
+        try:
+            if isinstance(img, QtGui.QPixmap):
+                img = img.toImage()
+            if img is None or img.isNull():
+                return None
+            c = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
+            h, s, v, _ = c.getHsv()
+            return QtGui.QColor.fromHsv(max(0, h), min(255, int(s * 1.25) + 20), min(255, max(120, v)))
+        except Exception:  # noqa
+            return None
+
+
+    class StorageBar(QtWidgets.QWidget):
+        """شريط المساحة المقسّم بالألوان (نسخ أصلية، ذاكرة الترجمة، الصور…)، ويتمدد بحركة ناعمة عند التحديث."""
+        def __init__(self):
+            super().__init__()
+            self.setFixedHeight(10)
+            self.segs, self.k = [], 1.0
+            self._an = None
+
+        def set_segments(self, segs):
+            self.segs = [(max(0, n), c) for n, c in segs if n]
+            if self._an is None:
+                self._an = QtCore.QVariantAnimation(self)
+                self._an.setDuration(600)
+                self._an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                self._an.valueChanged.connect(lambda v: (setattr(self, "k", float(v)), self.update()))
+            self._an.stop()
+            self._an.setStartValue(0.0)
+            self._an.setEndValue(1.0)
+            self._an.start()
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            r = QtCore.QRectF(self.rect())
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(r, r.height() / 2, r.height() / 2)
+            p.setClipPath(path)
+            p.fillRect(r, QtGui.QColor(128, 128, 128, 50))
+            tot = sum(n for n, _c in self.segs) or 1
+            rtl = self.isRightToLeft()
+            x = r.width() if rtl else 0.0
+            for n, c in self.segs:
+                w = r.width() * n / tot * self.k
+                x0 = x - w if rtl else x
+                p.fillRect(QtCore.QRectF(x0, 0, max(w - 2, 1), r.height()), QtGui.QColor(c))
+                x = x0 if rtl else x + w
+            p.end()
+
+
+    class AmbientBody(QtWidgets.QWidget):
+        """خلفية صفحة اللعبة: توهّج بلون المشهد الحالي (صورة أو فيديو) ينتقل بنعومة مع كل تغيير، مثل GameHub."""
+        def __init__(self):
+            super().__init__()
+            self.color = None
+            self._an = None
+
+        def set_tone(self, c, ms=900):
+            if c is None:
+                return
+            try:
+                if self.color is None or not self.isVisible():
+                    self.color = QtGui.QColor(c)
+                    self.update()
+                    return
+                if self._an is None:
+                    self._an = QtCore.QVariantAnimation(self)
+                    self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutQuad)
+                    self._an.valueChanged.connect(self._step)
+                self._an.stop()
+                self._an.setDuration(ms)
+                self._an.setStartValue(QtGui.QColor(self.color))
+                self._an.setEndValue(QtGui.QColor(c))
+                self._an.start()
+            except RuntimeError:
+                pass
+
+        def _step(self, v):
+            try:
+                self.color = QtGui.QColor(v)
+                self.update()
+            except RuntimeError:
+                pass
+
+        def paintEvent(self, ev):
+            if self.color is None or cfg.get("theme", "dark") == "light":
+                return
+            p = QtGui.QPainter(self)
+            w, h = self.width(), self.height()
+            g = QtGui.QRadialGradient(QtCore.QPointF(w * 0.42, 0), max(w, 600) * 0.75)
+            c = self.color
+            g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 74))
+            g.setColorAt(0.55, QtGui.QColor(c.red(), c.green(), c.blue(), 22))
+            g.setColorAt(1.0, QtGui.QColor(0, 0, 0, 0))
+            p.fillRect(QtCore.QRect(0, 0, w, min(h, int(max(w, 600) * 0.8))), QtGui.QBrush(g))
+            p.end()
+
+
     class MediaStage(QtWidgets.QWidget):
         """معرض صفحة اللعبة: صورة كبيرة، مصغّرات للصور والمقاطع، وشريط التشغيل العائم أسفلها."""
         def __init__(self, main, items, name, bar, path=None):
@@ -24400,7 +24665,20 @@ def qt_gui():
                 self.items[i]["full_local"] = path
                 if i == self.cur:
                     self.art.set_image(path)
+                    self.push_tone()
             except (RuntimeError, IndexError):
+                pass
+
+        def push_tone(self, img=None):
+            """لون المشهد الحالي إلى خلفية الصفحة (توهّج يتبع الصورة أو الفيديو)."""
+            try:
+                body = getattr(self.main, "game_body", None)
+                if body is None or not hasattr(body, "set_tone"):
+                    return
+                c = image_tone(img if img is not None else self.art.pm)
+                if c is not None:
+                    body.set_tone(c)
+            except RuntimeError:
                 pass
 
         def stop_video(self):
@@ -24436,6 +24714,7 @@ def qt_gui():
                 t.update()
             self.stop_video()
             self.art.set_image(it.get("full_local") or it.get("thumb_local"), self.name)
+            self.push_tone()
             if it.get("kind") == "video":
                 if it.get("external"):  # يوتيوب: يُفتح من مصدره مباشرة
                     self.main.video_fallback(it.get("url"), it.get("store"))
@@ -24537,6 +24816,10 @@ def qt_gui():
                 self.art.pm = QtGui.QPixmap.fromImage(img)
                 self.art._cache = None
                 self.art.update()
+                now = time.time()
+                if now - getattr(self, "_tone_t", 0) > 1.2:  # الخلفية تتلوّن مع مشاهد الفيديو (مرة كل ثانية تقريباً)
+                    self._tone_t = now
+                    self.push_tone(img)
             except RuntimeError:
                 pass
 
@@ -26370,7 +26653,8 @@ def qt_gui():
             ver = str(how.get("ver")) if how and how.get("kind") == "renpy_sdk" and how.get("ver") else None
             eng = (e.get("label") or "").split(" (")[0]
             media = game_media(e, allow_net=False)
-            body = QtWidgets.QWidget()
+            body = AmbientBody()
+            self.game_body = body
             v = QtWidgets.QVBoxLayout(body)
             v.setContentsMargins(26, 22, 34, 40)
             v.setSpacing(24)
@@ -27115,20 +27399,10 @@ def qt_gui():
                 old_body.hide()
                 old_body.deleteLater()
             body.setObjectName("scrollBody")
-            # خلفية الصفحة تأخذ لون غلاف اللعبة كتوهّج خافت من الأعلى (مثل GameHub)
+            # خلفية الصفحة تأخذ لون الغلاف أولاً، ثم تتبع الصورة أو الفيديو المعروض (مثل GameHub)
             try:
                 glow_src = hero or find_wide(e, allow_net=False)
-                img = QtGui.QImage(glow_src) if glow_src else QtGui.QImage()
-                if not img.isNull() and cfg.get("theme", "dark") != "light":
-                    gc = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
-                                    Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
-                    h, sat, val, _ = gc.getHsv()
-                    gc = QtGui.QColor.fromHsv(max(0, h), min(255, int(sat * 1.25) + 20), min(255, max(120, val)))
-                    body.setObjectName("gameBody")
-                    body.setStyleSheet(
-                        "QWidget#gameBody{background:qradialgradient(cx:0.42,cy:0.0,radius:0.75,fx:0.42,fy:0.0,"
-                        "stop:0 rgba(%d,%d,%d,70),stop:0.55 rgba(%d,%d,%d,22),stop:1 rgba(0,0,0,0));}"
-                        % (gc.red(), gc.green(), gc.blue(), gc.red(), gc.green(), gc.blue()))
+                body.set_tone(image_tone(QtGui.QImage(glow_src)) if glow_src else None)
             except Exception:  # noqa
                 pass
             self.game_scroll.setWidget(body)
@@ -31014,36 +31288,62 @@ def qt_gui():
             rec_cb = QtWidgets.QCheckBox()
             rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
             rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
-            gen = rows_card([
-                srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
-                srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
-                srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
-                srow("library", "وضع الشاشة الكبيرة",
-                     "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture). F11 للتبديل", self.big_combo),
-                srow("library", "إضاءة الغلاف", "خلفية المكتبة تأخذ لون غلاف اللعبة التي تمرّ عليها", amb_cb),
-                srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
-                srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
-                     button("عرض", "pillBtn", lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
-                srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
-                srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
-                     button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
-                srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-                     button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
-                srow("refresh", "مزامنة التعريبات بين أجهزتك",
-                     "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
-                     sync_cb),
-                srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
-                     "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
-                     rear_cb),
-                srow("globe", "رفع التقارير إلى GitHub",
-                     "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
-                     % REPORT_REPO, rep_tok),
-                srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
-                     button("فحص التحديث", "pillBtn", self.check_update_now)),
-                srow("refresh", "التحديث التلقائي", "يفحص GitHub عند الفتح وكل نصف ساعة، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث",
-                     auto_cb),
-            ])
-            sections = [("general", "عام", "settings", [gen]),
+            def group(title, rows):
+                """عنوان فرعي صغير فوق بطاقة (مثل «Discord» في GameHub)."""
+                box = QtWidgets.QWidget()
+                bl = QtWidgets.QVBoxLayout(box)
+                bl.setContentsMargins(0, 0, 0, 0)
+                bl.setSpacing(10)
+                if title:
+                    bl.addWidget(label(title, "setH2"))
+                bl.addWidget(rows_card(rows))
+                return box
+
+            gen_cards = [
+                group("", [
+                    srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
+                         button("فحص التحديث", "pillBtn", self.check_update_now)),
+                    srow("refresh", "التحديث التلقائي",
+                         "يفحص GitHub عند الفتح وكل 10 دقائق، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث", auto_cb),
+                    srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
+                         "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
+                         rear_cb),
+                ]),
+                group("المظهر", [
+                    srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
+                    srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
+                    srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
+                    srow("library", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
+                         amb_cb),
+                ]),
+                group("المكتبة والشاشة الكبيرة", [
+                    srow("library", "وضع الشاشة الكبيرة",
+                         "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
+                         self.big_combo),
+                    srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
+                    srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
+                    srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
+                         button("عرض", "pillBtn",
+                                lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
+                ]),
+                group("المزامنة والتقارير", [
+                    srow("refresh", "مزامنة التعريبات بين أجهزتك",
+                         "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
+                         sync_cb),
+                    srow("globe", "رفع التقارير إلى GitHub",
+                         "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
+                         % REPORT_REPO, rep_tok),
+                    srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+                         button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+                ]),
+                group("البيانات", [
+                    srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
+                         button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
+                    srow("file", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
+                         button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
+                ]),
+            ]
+            sections = [("general", "عام", "settings", gen_cards),
                         ("translate", "الترجمة", "translate", [c1]),
                         ("display", "عرض النص", "book", [c2]),
                         ("accounts", "الحسابات", "globe", [c5])]
@@ -31053,6 +31353,12 @@ def qt_gui():
                 print("screen settings:", _ex)
             if c4 is not None:
                 sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
+            for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
+                                             ("about", "حول", "info", self.build_about_section)):
+                try:
+                    sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
+                except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
+                    print("settings %s:" % key_, _ex)
             if c3 is not None:
                 c3.hide()  # محتواه صار في «عام»
 
@@ -31109,8 +31415,13 @@ def qt_gui():
 
                 def _show(_=False, i=i, b=b, key=key):
                     b.setChecked(True)
+                    changed = stack.currentIndex() != i
                     stack.setCurrentIndex(i)
                     cfg["settings_sec"] = key
+                    if changed and page.isVisible():  # انتقال ناعم بين الأقسام
+                        self.fade_in(stack.currentWidget().widget(), 200)
+                    if key == "storage":
+                        self.storage_refresh()
                 b.clicked.connect(_show)
                 self.set_secs[key] = _show
             nv.addStretch(1)
@@ -31320,6 +31631,197 @@ def qt_gui():
                 self.bridge.ui.emit(lambda: self.test_lbl.setText(msg[:160]))
             threading.Thread(target=job, daemon=True).start()
 
+        # ================= الإعدادات: «التخزين» و«حول» (بأسلوب GameHub) =================
+        def build_storage_section(self, srow, rows_card):
+            """ملخص المساحة بشريط ملوّن ودليل ألوان، ثم تنظيف المؤقت، ثم بطاقة لكل لعبة معرّبة."""
+            box = QtWidgets.QWidget()
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(18)
+            sumc = QtWidgets.QFrame()
+            sumc.setObjectName("setCard")
+            sl = QtWidgets.QVBoxLayout(sumc)
+            sl.setContentsMargins(24, 20, 24, 20)
+            sl.setSpacing(14)
+            top = QtWidgets.QHBoxLayout()
+            top.addWidget(label("إجمالي ما يأخذه البرنامج", "setDesc"))
+            top.addStretch(1)
+            total = label("…", "storTotal")
+            top.addWidget(total)
+            sl.addLayout(top)
+            bar = StorageBar()
+            sl.addWidget(bar)
+            legend = QtWidgets.QWidget()
+            lf = FlowLayout(legend, 16)
+            sl.addWidget(legend)
+            v.addWidget(sumc)
+
+            clean_rows = []
+            for k, (title, desc) in STORAGE_CLEAN.items():
+                clean_rows.append(srow("refresh", title, desc,
+                                       button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k))))
+            v.addWidget(label("تنظيف", "setH2"))
+            v.addWidget(rows_card(clean_rows))
+
+            gh = QtWidgets.QHBoxLayout()
+            gh.addWidget(label("الألعاب المعرّبة", "setH2"))
+            gh.addStretch(1)
+            gh.addWidget(button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True)))
+            v.addLayout(gh)
+            status = label("جارٍ حساب المساحة…", "muted")
+            status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            v.addWidget(status)
+            grid_w = QtWidgets.QWidget()
+            grid = QtWidgets.QGridLayout(grid_w)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(14)
+            v.addWidget(grid_w)
+            self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None)
+            return box
+
+
+        def storage_refresh(self, force=False):
+            ui = getattr(self, "stor_ui", None)
+            if not ui:
+                return
+            if ui.get("data") is not None and not force and time.time() - ui.get("t", 0) < 120:
+                return
+            ui["gen"] += 1
+            gen = ui["gen"]
+            try:
+                ui["status"].setText("جارٍ حساب المساحة…")
+                ui["status"].show()
+            except RuntimeError:
+                return
+
+            def job():
+                try:
+                    data = storage_usage(stop=lambda: ui.get("gen") != gen)
+                except Exception as ex:  # noqa
+                    data = {"error": str(ex)}
+                self.bridge.ui.emit(lambda: ui.get("gen") == gen and self.storage_render(data))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def storage_render(self, data):
+            ui = self.stor_ui
+            try:
+                if data.get("error"):
+                    ui["status"].setText("تعذّر حساب المساحة: " + data["error"])
+                    return
+                ui["data"], ui["t"] = data, time.time()
+                ui["total"].setText(fmt_size(data["total"]))
+                segs = [(data["kinds"].get(k, 0), col) for k, _n, col in STORAGE_KINDS]
+                ui["bar"].set_segments(segs)
+                lf = ui["lf"]
+                while lf.count():
+                    it = lf.takeAt(0)
+                    if it is not None and it.widget() is not None:
+                        it.widget().deleteLater()
+                for k, name, col in STORAGE_KINDS:
+                    n = data["kinds"].get(k, 0)
+                    if not n:
+                        continue
+                    lb = QtWidgets.QLabel('<span style="color:%s">●</span>&nbsp; %s&nbsp; <b>%s</b>' % (col, name, fmt_size(n)))
+                    lb.setObjectName("setDesc")
+                    lf.addWidget(lb)
+                grid = ui["grid"]
+                while grid.count():
+                    it = grid.takeAt(0)
+                    if it is not None and it.widget() is not None:
+                        it.widget().deleteLater()
+                games = data.get("games") or []
+                ui["status"].setVisible(not games)
+                ui["status"].setText("لا توجد ألعاب معرّبة تأخذ مساحة بعد.")
+                cols = 2
+                for n, g in enumerate(games[:40]):
+                    grid.addWidget(self.storage_game_card(g), n // cols, n % cols)
+            except RuntimeError:
+                pass
+
+
+        def storage_game_card(self, g):
+            c = QtWidgets.QFrame()
+            c.setObjectName("storCard")
+            hl = QtWidgets.QHBoxLayout(c)
+            hl.setContentsMargins(14, 12, 14, 12)
+            hl.setSpacing(14)
+            art = WideArt(10)
+            art.setFixedSize(112, 63)
+            e = lib_get(g["path"]) or {"path": g["path"], "name": g["name"]}
+            try:
+                art.set_image(find_wide(e, allow_net=False) or find_hero(e, allow_net=False), g["name"])
+            except Exception:  # noqa
+                art.set_image(None, g["name"])
+            hl.addWidget(art)
+            col = QtWidgets.QVBoxLayout()
+            col.setSpacing(4)
+            nm = label(g["name"], "setTitle")
+            nm.setWordWrap(False)
+            col.addWidget(nm)
+            for key, txt in (("backup", "نسخ أصلية"), ("work", "ملفات عمل"), ("memory", "ذاكرة الترجمة")):
+                if g.get(key):
+                    r = QtWidgets.QHBoxLayout()
+                    r.addWidget(label(txt, "setDesc"))
+                    r.addStretch(1)
+                    r.addWidget(label(fmt_size(g[key]), "setDesc"))
+                    col.addLayout(r)
+            hl.addLayout(col, 1)
+            fb = QtWidgets.QToolButton()
+            fb.setObjectName("progBtn")
+            fb.setIcon(make_icon("file", "#C9CDD6", 18))
+            fb.setFixedSize(34, 34)
+            fb.setToolTip("فتح مجلد اللعبة")
+            fb.setCursor(Qt.CursorShape.PointingHandCursor)
+            fb.clicked.connect(lambda *_, p=g["path"]: self.open_folder(p))
+            hl.addWidget(fb, 0, Qt.AlignmentFlag.AlignTop)
+            return c
+
+
+        def storage_clean_ui(self, kind):
+            title = STORAGE_CLEAN.get(kind, ("", ""))[0]
+
+            def job():
+                freed = storage_clean(kind)
+                self.bridge.ui.emit(lambda: (self.toast("✔ تنظيف: " + title, "حُرّرت %s" % fmt_size(freed)
+                                                        if freed else "لا شيء يحتاج تنظيفاً"),
+                                             self.storage_refresh(force=True)))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def build_about_section(self, srow, rows_card):
+            box = QtWidgets.QWidget()
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(16)
+            head = QtWidgets.QVBoxLayout()
+            head.setSpacing(6)
+            ic = QtWidgets.QLabel()
+            try:
+                ic.setPixmap(QtWidgets.QApplication.instance().windowIcon().pixmap(72, 72))
+            except Exception:  # noqa
+                pass
+            ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            head.addWidget(ic)
+            nm = label("معرّب الألعاب", "setH1")
+            nm.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            head.addWidget(nm)
+            vv = label("الإصدار %s" % VERSION, "setDesc")
+            vv.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            head.addWidget(vv)
+            v.addLayout(head)
+            repo = "https://github.com/%s" % SHARED_REPO
+            v.addWidget(rows_card([
+                srow("refresh", "فحص التحديث", "يتحدث البرنامج تلقائياً، وهذا يفحص الآن",
+                     button("فحص", "pillBtn", self.check_update_now)),
+                srow("globe", "صفحة المشروع", "الكود والإصدارات على GitHub",
+                     button("فتح", "pillBtn", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(repo)))),
+                srow("chart", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+                     button("إنشاء تقرير", "pillBtn", lambda: self.report_ui(None))),
+                srow("file", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
+                     button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
+            ]))
+            return box
         # ================= التنقل والسمات =================
         def go(self, i):
             if self.pages.currentIndex() == 1 and i != 1 and self.dirty:
