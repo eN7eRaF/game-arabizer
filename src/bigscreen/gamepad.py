@@ -599,7 +599,7 @@ class PadNav(QtCore.QObject):
     def _cands(self):
         out = []
         kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
-                 QtWidgets.QAbstractSpinBox)
+                 QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
         for w in self.main.findChildren(QtWidgets.QWidget):
             if not isinstance(w, kinds) or w is self.ring:
                 continue
@@ -634,9 +634,44 @@ class PadNav(QtCore.QObject):
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
+    def _list_step(self, lw, dx, dy):
+        """داخل شبكة قائمة (ألعابي في المنصات): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
+        (يعمل مع العربية من اليمين لليسار)، وعند الحافة يخرج التحديد من الشبكة."""
+        if lw.count() == 0:
+            return False
+        if lw.currentItem() is None:
+            lw.setCurrentRow(0)
+            return True
+        try:
+            lw.doItemsLayout()
+        except Exception:  # noqa
+            pass
+        c = lw.visualItemRect(lw.currentItem()).center()
+        best, bs = None, None
+        for i in range(lw.count()):
+            it = lw.item(i)
+            if it is lw.currentItem() or it.isHidden():
+                continue
+            r = lw.visualItemRect(it).center()
+            ddx, ddy = r.x() - c.x(), r.y() - c.y()
+            main_d = ddx * dx + ddy * dy
+            if main_d <= 4:
+                continue
+            score = main_d + (abs(ddy) if dx else abs(ddx)) * 2.2
+            if bs is None or score < bs:
+                best, bs = it, score
+        if best is None:
+            return False
+        lw.setCurrentItem(best)
+        lw.scrollToItem(best)
+        return True
+
     def move(self, dx, dy):
         if not self._alive(self.cur):
             self._set(self._first())
+            return
+        if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
+            snd("nav")
             return
         c = self._rect(self.cur).center()
         best, bs = None, None
@@ -710,6 +745,11 @@ class PadNav(QtCore.QObject):
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
         elif isinstance(w, QtWidgets.QComboBox):
             w.showPopup()
+        elif isinstance(w, QtWidgets.QListWidget):
+            if w.currentItem() is None and w.count():
+                w.setCurrentRow(0)
+            elif w.currentItem() is not None:
+                w.itemActivated.emit(w.currentItem())
         elif isinstance(w, QtWidgets.QAbstractButton):
             w.animateClick()
             QtCore.QTimer.singleShot(300, self._recheck)

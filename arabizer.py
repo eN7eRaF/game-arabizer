@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.71.1"
+VERSION = "5.72.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -24814,10 +24814,10 @@ def qt_gui():
             QtCore.QTimer.singleShot(2500, self.track_moved_games)
 
         # ================= وضع الشاشة الكبيرة =================
-        BIG_TABS = [("المكتبة", 0), ("العمليات", 5), ("الإعدادات", 3)]
+        BIG_TABS = [("المكتبة", 0), ("ألعابي في المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
 
         def build_big_bar(self):
-            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، العمليات، الإعدادات + الساعة + زر الخروج."""
+            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
             bar = QtWidgets.QFrame()
             bar.setObjectName("bigBar")
             bar.setFixedHeight(78)
@@ -29408,6 +29408,9 @@ def qt_gui():
             lw.setUniformItemSizes(True)
             lw.setSpacing(6)
             lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            lw.setObjectName("storesGrid")  # التحديد واضح من بعيد (ستيم دك / يد التحكم)
+            lw.setStyleSheet("#storesGrid::item{border-radius:12px;padding:6px;}"
+                             "#storesGrid::item:selected{background:rgba(127,227,201,0.22);border:2px solid #7FE3C9;}")
             lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             lw.customContextMenuRequested.connect(self.stores_menu)
             lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
@@ -32823,7 +32826,7 @@ def qt_gui():
         def _cands(self):
             out = []
             kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
-                     QtWidgets.QAbstractSpinBox)
+                     QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
             for w in self.main.findChildren(QtWidgets.QWidget):
                 if not isinstance(w, kinds) or w is self.ring:
                     continue
@@ -32858,9 +32861,44 @@ def qt_gui():
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
+        def _list_step(self, lw, dx, dy):
+            """داخل شبكة قائمة (ألعابي في المنصات): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
+        (يعمل مع العربية من اليمين لليسار)، وعند الحافة يخرج التحديد من الشبكة."""
+            if lw.count() == 0:
+                return False
+            if lw.currentItem() is None:
+                lw.setCurrentRow(0)
+                return True
+            try:
+                lw.doItemsLayout()
+            except Exception:  # noqa
+                pass
+            c = lw.visualItemRect(lw.currentItem()).center()
+            best, bs = None, None
+            for i in range(lw.count()):
+                it = lw.item(i)
+                if it is lw.currentItem() or it.isHidden():
+                    continue
+                r = lw.visualItemRect(it).center()
+                ddx, ddy = r.x() - c.x(), r.y() - c.y()
+                main_d = ddx * dx + ddy * dy
+                if main_d <= 4:
+                    continue
+                score = main_d + (abs(ddy) if dx else abs(ddx)) * 2.2
+                if bs is None or score < bs:
+                    best, bs = it, score
+            if best is None:
+                return False
+            lw.setCurrentItem(best)
+            lw.scrollToItem(best)
+            return True
+
         def move(self, dx, dy):
             if not self._alive(self.cur):
                 self._set(self._first())
+                return
+            if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
+                snd("nav")
                 return
             c = self._rect(self.cur).center()
             best, bs = None, None
@@ -32934,6 +32972,11 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
             elif isinstance(w, QtWidgets.QComboBox):
                 w.showPopup()
+            elif isinstance(w, QtWidgets.QListWidget):
+                if w.currentItem() is None and w.count():
+                    w.setCurrentRow(0)
+                elif w.currentItem() is not None:
+                    w.itemActivated.emit(w.currentItem())
             elif isinstance(w, QtWidgets.QAbstractButton):
                 w.animateClick()
                 QtCore.QTimer.singleShot(300, self._recheck)

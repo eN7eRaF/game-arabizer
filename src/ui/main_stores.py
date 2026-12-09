@@ -52,6 +52,9 @@ def build_stores_page(self):
     lw.setUniformItemSizes(True)
     lw.setSpacing(6)
     lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    lw.setObjectName("storesGrid")  # التحديد واضح من بعيد (ستيم دك / يد التحكم)
+    lw.setStyleSheet("#storesGrid::item{border-radius:12px;padding:6px;}"
+                     "#storesGrid::item:selected{background:rgba(127,227,201,0.22);border:2px solid #7FE3C9;}")
     lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     lw.customContextMenuRequested.connect(self.stores_menu)
     lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
