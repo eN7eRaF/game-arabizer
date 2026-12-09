@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.75.0"
+VERSION = "5.75.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -24519,8 +24519,8 @@ def qt_gui():
             w, h = self.width(), self.height()
             g = QtGui.QRadialGradient(QtCore.QPointF(w * 0.42, 0), max(w, 600) * 0.75)
             c = self.color
-            g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 74))
-            g.setColorAt(0.55, QtGui.QColor(c.red(), c.green(), c.blue(), 22))
+            g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 115))
+            g.setColorAt(0.55, QtGui.QColor(c.red(), c.green(), c.blue(), 36))
             g.setColorAt(1.0, QtGui.QColor(0, 0, 0, 0))
             p.fillRect(QtCore.QRect(0, 0, w, min(h, int(max(w, 600) * 0.8))), QtGui.QBrush(g))
             p.end()
@@ -31422,7 +31422,8 @@ def qt_gui():
                         self.fade_in(stack.currentWidget().widget(), 200)
                     if key == "storage":
                         self.storage_refresh()
-                b.clicked.connect(_show)
+                # toggled وليس clicked: يعمل بالفأرة ولوحة المفاتيح وأدوات الوصول (VoiceOver يبدّل الزر ولا «ينقره»)
+                b.toggled.connect(lambda on, f=_show: on and f())
                 self.set_secs[key] = _show
             nv.addStretch(1)
             hl.addWidget(nav)
