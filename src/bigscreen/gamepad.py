@@ -601,7 +601,7 @@ class PadNav(QtCore.QObject):
         kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
                  QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
         for w in self.main.findChildren(QtWidgets.QWidget):
-            if not isinstance(w, kinds) or w is self.ring:
+            if not isinstance(w, kinds) or w is self.ring or w.objectName() == "chipBrand":
                 continue
             try:
                 if not w.isVisibleTo(self.main) or not w.isEnabled() or w.width() < 8 or w.height() < 8:

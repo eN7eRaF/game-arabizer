@@ -330,6 +330,8 @@ def qss(theme, accent=None):
     QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 22px; }
     QLabel#infoHead { font-size: 17px; font-weight: bold; }
     QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 11px; font-size: 12px; }
+    QToolButton#chipBrand { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; font-size: 12px;
+        background: transparent; color: %(text)s; }
     QLabel#infoKey { color: %(muted)s; font-size: 13px; }
     QLabel#infoVal { font-size: 13px; font-weight: 600; }
     QFrame#infoSep { background: %(border)s; border: none; }
