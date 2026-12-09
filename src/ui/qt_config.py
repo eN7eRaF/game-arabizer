@@ -260,6 +260,10 @@ def qss(theme, accent=None):
     QLabel#setTitle { font-size: 15px; font-weight: 600; }
     QLabel#setDesc { color: %(muted)s; font-size: 12px; }
     QLabel#setH1 { font-size: 30px; font-weight: 800; }
+    QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
+    QLabel#storTotal { font-size: 26px; font-weight: 800; }
+    QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QFrame#dangerCard { background: %(badbg)s; border: 1px solid %(bad)s; border-radius: 20px; }
     QLabel#verLbl { color: %(muted)s; font-size: 10px; }
     QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
                           padding: 7px 14px; font-size: 13px; min-height: 22px; }

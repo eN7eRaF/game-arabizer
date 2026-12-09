@@ -29,7 +29,8 @@ def open_game(self, p):
     ver = str(how.get("ver")) if how and how.get("kind") == "renpy_sdk" and how.get("ver") else None
     eng = (e.get("label") or "").split(" (")[0]
     media = game_media(e, allow_net=False)
-    body = QtWidgets.QWidget()
+    body = AmbientBody()
+    self.game_body = body
     v = QtWidgets.QVBoxLayout(body)
     v.setContentsMargins(26, 22, 34, 40)
     v.setSpacing(24)
@@ -774,20 +775,10 @@ def open_game(self, p):
         old_body.hide()
         old_body.deleteLater()
     body.setObjectName("scrollBody")
-    # خلفية الصفحة تأخذ لون غلاف اللعبة كتوهّج خافت من الأعلى (مثل GameHub)
+    # خلفية الصفحة تأخذ لون الغلاف أولاً، ثم تتبع الصورة أو الفيديو المعروض (مثل GameHub)
     try:
         glow_src = hero or find_wide(e, allow_net=False)
-        img = QtGui.QImage(glow_src) if glow_src else QtGui.QImage()
-        if not img.isNull() and cfg.get("theme", "dark") != "light":
-            gc = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
-                            Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
-            h, sat, val, _ = gc.getHsv()
-            gc = QtGui.QColor.fromHsv(max(0, h), min(255, int(sat * 1.25) + 20), min(255, max(120, val)))
-            body.setObjectName("gameBody")
-            body.setStyleSheet(
-                "QWidget#gameBody{background:qradialgradient(cx:0.42,cy:0.0,radius:0.75,fx:0.42,fy:0.0,"
-                "stop:0 rgba(%d,%d,%d,70),stop:0.55 rgba(%d,%d,%d,22),stop:1 rgba(0,0,0,0));}"
-                % (gc.red(), gc.green(), gc.blue(), gc.red(), gc.green(), gc.blue()))
+        body.set_tone(image_tone(QtGui.QImage(glow_src)) if glow_src else None)
     except Exception:  # noqa
         pass
     self.game_scroll.setWidget(body)

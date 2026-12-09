@@ -480,36 +480,62 @@ def build_settings_shell(self, cards):
     rec_cb = QtWidgets.QCheckBox()
     rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
     rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
-    gen = rows_card([
-        srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
-        srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
-        srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
-        srow("library", "وضع الشاشة الكبيرة",
-             "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture). F11 للتبديل", self.big_combo),
-        srow("library", "إضاءة الغلاف", "خلفية المكتبة تأخذ لون غلاف اللعبة التي تمرّ عليها", amb_cb),
-        srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
-        srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
-             button("عرض", "pillBtn", lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
-        srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
-        srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
-             button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
-        srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-             button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
-        srow("refresh", "مزامنة التعريبات بين أجهزتك",
-             "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
-             sync_cb),
-        srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
-             "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
-             rear_cb),
-        srow("globe", "رفع التقارير إلى GitHub",
-             "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
-             % REPORT_REPO, rep_tok),
-        srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
-             button("فحص التحديث", "pillBtn", self.check_update_now)),
-        srow("refresh", "التحديث التلقائي", "يفحص GitHub عند الفتح وكل نصف ساعة، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث",
-             auto_cb),
-    ])
-    sections = [("general", "عام", "settings", [gen]),
+    def group(title, rows):
+        """عنوان فرعي صغير فوق بطاقة (مثل «Discord» في GameHub)."""
+        box = QtWidgets.QWidget()
+        bl = QtWidgets.QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        if title:
+            bl.addWidget(label(title, "setH2"))
+        bl.addWidget(rows_card(rows))
+        return box
+
+    gen_cards = [
+        group("", [
+            srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
+                 button("فحص التحديث", "pillBtn", self.check_update_now)),
+            srow("refresh", "التحديث التلقائي",
+                 "يفحص GitHub عند الفتح وكل 10 دقائق، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث", auto_cb),
+            srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
+                 "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
+                 rear_cb),
+        ]),
+        group("المظهر", [
+            srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
+            srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
+            srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
+            srow("library", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
+                 amb_cb),
+        ]),
+        group("المكتبة والشاشة الكبيرة", [
+            srow("library", "وضع الشاشة الكبيرة",
+                 "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
+                 self.big_combo),
+            srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
+            srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
+            srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
+                 button("عرض", "pillBtn",
+                        lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
+        ]),
+        group("المزامنة والتقارير", [
+            srow("refresh", "مزامنة التعريبات بين أجهزتك",
+                 "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
+                 sync_cb),
+            srow("globe", "رفع التقارير إلى GitHub",
+                 "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
+                 % REPORT_REPO, rep_tok),
+            srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+                 button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+        ]),
+        group("البيانات", [
+            srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
+                 button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
+            srow("file", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
+                 button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
+        ]),
+    ]
+    sections = [("general", "عام", "settings", gen_cards),
                 ("translate", "الترجمة", "translate", [c1]),
                 ("display", "عرض النص", "book", [c2]),
                 ("accounts", "الحسابات", "globe", [c5])]
@@ -519,6 +545,12 @@ def build_settings_shell(self, cards):
         print("screen settings:", _ex)
     if c4 is not None:
         sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
+    for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
+                                     ("about", "حول", "info", self.build_about_section)):
+        try:
+            sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
+        except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
+            print("settings %s:" % key_, _ex)
     if c3 is not None:
         c3.hide()  # محتواه صار في «عام»
 
@@ -575,8 +607,13 @@ def build_settings_shell(self, cards):
 
         def _show(_=False, i=i, b=b, key=key):
             b.setChecked(True)
+            changed = stack.currentIndex() != i
             stack.setCurrentIndex(i)
             cfg["settings_sec"] = key
+            if changed and page.isVisible():  # انتقال ناعم بين الأقسام
+                self.fade_in(stack.currentWidget().widget(), 200)
+            if key == "storage":
+                self.storage_refresh()
         b.clicked.connect(_show)
         self.set_secs[key] = _show
     nv.addStretch(1)
