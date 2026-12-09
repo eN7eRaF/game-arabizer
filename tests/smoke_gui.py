@@ -270,11 +270,30 @@ def drive():
         assert type(w.game_body).__name__ == "AmbientBody", "خلفية صفحة اللعبة ليست AmbientBody"
         red = _G.QImage(64, 36, _G.QImage.Format.Format_RGB32)
         red.fill(_G.QColor(200, 30, 30))
-        w.game_stage.art.pm = _G.QPixmap.fromImage(red)  # المشهد المعروض نفسه أحمر (فلا يعيده تحديث آخر للونه القديم)
-        w.game_stage.push_tone()  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
-        yield 1600
-        c_ = w.game_body.color
-        assert c_ is not None and c_.red() > c_.blue() + 60, "الخلفية لم تتبع لون المشهد: %s" % (c_ and c_.name())
+        # الصفحة قد تُبنى من جديد بعد ثوانٍ (وصل غلاف أو معلومات اللعبة): نعيد المحاولة على الصفحة الجديدة
+        # (وقد يغيّر المعرض صورته وحده بعد ذلك، فنكتفي بأن الخلفية وصلت للأحمر خلال الانتقال)
+        seen = []
+        for attempt in range(4):
+            body_, stage_ = w.game_body, w.game_stage
+            stage_.art.pm = _G.QPixmap.fromImage(red)  # المشهد المعروض نفسه أحمر
+            stage_.push_tone()  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
+            for _ in range(16):
+                yield 100
+                try:
+                    c_ = w.game_body.color
+                except RuntimeError:
+                    break
+                if c_ is not None:
+                    seen.append(c_.name())
+                    if c_.red() > c_.blue() + 60 and c_.red() > c_.green() + 60:
+                        break
+            else:
+                if w.game_body is body_:
+                    break
+                continue
+            break
+        assert seen and any(int(x[1:3], 16) > int(x[5:7], 16) + 60 and int(x[1:3], 16) > int(x[3:5], 16) + 60
+                            for x in seen), "الخلفية لم تتبع لون المشهد: %s" % seen[-5:]
         ok("✔ صفحة اللعبة: الخلفية تتلوّن بلون المشهد المعروض")
 
         state["step"] = "shared library ui"
