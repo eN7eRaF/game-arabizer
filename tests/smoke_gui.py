@@ -368,7 +368,8 @@ def drive():
         yield 200
         navb[0].toggle()
         yield 300
-        assert app_mod.cfg.get("settings_sec") == "about", "تبديل زر القسم لم يغيّر الصفحة"
+        h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
+        assert "حول" in h1, "تبديل زر القسم لم يغيّر الصفحة: %s" % h1
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
