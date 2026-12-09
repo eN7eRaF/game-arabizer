@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1203,6 +1204,43 @@ class LibgdxTranslationPack(unittest.TestCase):
         cmd = APP.java_launch_cmd(d, c, "/x/java")
         self.assertEqual(cmd[:2], ["/x/java", "-Xmx1G"])
         self.assertEqual(cmd[-3:], ["-cp", jar, "com.majalis.Desktop"])
+
+
+class Storage(unittest.TestCase):
+    """صفحة التخزين: حساب ما يأخذه التعريب لكل لعبة وللبرنامج، وتنظيف المؤقت فقط (لا ذاكرة الترجمة ولا الألعاب)."""
+
+    @staticmethod
+    def _put(path, txt):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _write(path, txt)
+
+    def test_usage_and_clean(self):
+        g = os.path.join(HOME, "Games", "StorGame")
+        self._put(os.path.join(g, "game.txt"), "x")
+        self._put(os.path.join(g, "www", APP.BACKUP_DIR, "data", "Map001.json"), "b" * 3000)
+        self._put(os.path.join(g, "_arabizer_work", "unreal", "a.bin"), "w" * 2000)
+        APP.lib_add_discovered({"name": "StorGame", "path": g, "engine": "custom", "label": ""})
+        r = APP.storage_game(APP.lib_get(g))
+        self.assertEqual((r["backup"], r["work"]), (3000, 2000))
+        media = os.path.join(APP.COVER_DIR, "media", "x.jpg")
+        mem = os.path.join(APP.CACHE_DIR, "memories", "keep.json")
+        old_log = os.path.join(APP.CACHE_DIR, "logs", "old.log")
+        new_log = os.path.join(APP.CACHE_DIR, "logs", "new.log")
+        for f_, n_ in ((media, 500), (mem, 700), (old_log, 50), (new_log, 60)):
+            self._put(f_, "m" * n_)
+        os.utime(old_log, (time.time() - 10 * 86400,) * 2)
+        u = APP.storage_usage()
+        self.assertIn(os.path.abspath(g), [os.path.abspath(x["path"]) for x in u["games"]])
+        self.assertGreaterEqual(u["kinds"]["media"], 500)
+        self.assertGreaterEqual(u["kinds"]["memory"], 700)
+        self.assertEqual(u["total"], sum(u["kinds"].values()))
+        self.assertGreaterEqual(APP.storage_clean("media"), 500)
+        self.assertFalse(os.path.exists(media))
+        self.assertGreaterEqual(APP.storage_clean("logs"), 50)
+        self.assertFalse(os.path.exists(old_log))
+        self.assertTrue(os.path.exists(new_log) and os.path.exists(mem))  # الحديث وذاكرة الترجمة يبقيان
+        self.assertEqual(APP.storage_clean("memory"), 0)  # نوع غير مسموح بتنظيفه
+        self.assertEqual(APP.fmt_size(1536), "1.5 KB")
 
 
 class Uninstall(unittest.TestCase):

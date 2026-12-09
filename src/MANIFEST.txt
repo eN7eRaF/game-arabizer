@@ -21,6 +21,7 @@ library/library.py
 library/covers_sgdb.py
 library/versions_discovery.py
 library/stores.py
+library/storage.py
 runners/wine_nwjs.py
 runners/qsp_mkxp.py
 support/reports.py
@@ -45,6 +46,7 @@ update/main_update.py
 ui/main_accounts_media.py
 ui/main_stores.py
 ui/main_pages.py
+ui/main_settings_extra.py
 ui/main_nav.py
 ui/main_jobs.py
 ui/main_editor.py

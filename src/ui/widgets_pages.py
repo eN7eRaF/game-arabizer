@@ -1055,6 +1055,108 @@ class Tile(QtWidgets.QFrame):
         m.exec(e.globalPos())
         m.deleteLater()
 
+def image_tone(img):
+    """اللون الغالب في صورة (QImage أو QPixmap) مشبّعاً قليلاً ليصلح توهّجاً خلف الصفحة، أو None."""
+    try:
+        if isinstance(img, QtGui.QPixmap):
+            img = img.toImage()
+        if img is None or img.isNull():
+            return None
+        c = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
+        h, s, v, _ = c.getHsv()
+        return QtGui.QColor.fromHsv(max(0, h), min(255, int(s * 1.25) + 20), min(255, max(120, v)))
+    except Exception:  # noqa
+        return None
+
+
+class StorageBar(QtWidgets.QWidget):
+    """شريط المساحة المقسّم بالألوان (نسخ أصلية، ذاكرة الترجمة، الصور…)، ويتمدد بحركة ناعمة عند التحديث."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(10)
+        self.segs, self.k = [], 1.0
+        self._an = None
+
+    def set_segments(self, segs):
+        self.segs = [(max(0, n), c) for n, c in segs if n]
+        if self._an is None:
+            self._an = QtCore.QVariantAnimation(self)
+            self._an.setDuration(600)
+            self._an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self._an.valueChanged.connect(lambda v: (setattr(self, "k", float(v)), self.update()))
+        self._an.stop()
+        self._an.setStartValue(0.0)
+        self._an.setEndValue(1.0)
+        self._an.start()
+
+    def paintEvent(self, ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect())
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setClipPath(path)
+        p.fillRect(r, QtGui.QColor(128, 128, 128, 50))
+        tot = sum(n for n, _c in self.segs) or 1
+        rtl = self.isRightToLeft()
+        x = r.width() if rtl else 0.0
+        for n, c in self.segs:
+            w = r.width() * n / tot * self.k
+            x0 = x - w if rtl else x
+            p.fillRect(QtCore.QRectF(x0, 0, max(w - 2, 1), r.height()), QtGui.QColor(c))
+            x = x0 if rtl else x + w
+        p.end()
+
+
+class AmbientBody(QtWidgets.QWidget):
+    """خلفية صفحة اللعبة: توهّج بلون المشهد الحالي (صورة أو فيديو) ينتقل بنعومة مع كل تغيير، مثل GameHub."""
+    def __init__(self):
+        super().__init__()
+        self.color = None
+        self._an = None
+
+    def set_tone(self, c, ms=900):
+        if c is None:
+            return
+        try:
+            if self.color is None or not self.isVisible():
+                self.color = QtGui.QColor(c)
+                self.update()
+                return
+            if self._an is None:
+                self._an = QtCore.QVariantAnimation(self)
+                self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutQuad)
+                self._an.valueChanged.connect(self._step)
+            self._an.stop()
+            self._an.setDuration(ms)
+            self._an.setStartValue(QtGui.QColor(self.color))
+            self._an.setEndValue(QtGui.QColor(c))
+            self._an.start()
+        except RuntimeError:
+            pass
+
+    def _step(self, v):
+        try:
+            self.color = QtGui.QColor(v)
+            self.update()
+        except RuntimeError:
+            pass
+
+    def paintEvent(self, ev):
+        if self.color is None or cfg.get("theme", "dark") == "light":
+            return
+        p = QtGui.QPainter(self)
+        w, h = self.width(), self.height()
+        g = QtGui.QRadialGradient(QtCore.QPointF(w * 0.42, 0), max(w, 600) * 0.75)
+        c = self.color
+        g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 74))
+        g.setColorAt(0.55, QtGui.QColor(c.red(), c.green(), c.blue(), 22))
+        g.setColorAt(1.0, QtGui.QColor(0, 0, 0, 0))
+        p.fillRect(QtCore.QRect(0, 0, w, min(h, int(max(w, 600) * 0.8))), QtGui.QBrush(g))
+        p.end()
+
+
 class MediaStage(QtWidgets.QWidget):
     """معرض صفحة اللعبة: صورة كبيرة، مصغّرات للصور والمقاطع، وشريط التشغيل العائم أسفلها."""
     def __init__(self, main, items, name, bar, path=None):
@@ -1194,7 +1296,20 @@ class MediaStage(QtWidgets.QWidget):
             self.items[i]["full_local"] = path
             if i == self.cur:
                 self.art.set_image(path)
+                self.push_tone()
         except (RuntimeError, IndexError):
+            pass
+
+    def push_tone(self, img=None):
+        """لون المشهد الحالي إلى خلفية الصفحة (توهّج يتبع الصورة أو الفيديو)."""
+        try:
+            body = getattr(self.main, "game_body", None)
+            if body is None or not hasattr(body, "set_tone"):
+                return
+            c = image_tone(img if img is not None else self.art.pm)
+            if c is not None:
+                body.set_tone(c)
+        except RuntimeError:
             pass
 
     def stop_video(self):
@@ -1230,6 +1345,7 @@ class MediaStage(QtWidgets.QWidget):
             t.update()
         self.stop_video()
         self.art.set_image(it.get("full_local") or it.get("thumb_local"), self.name)
+        self.push_tone()
         if it.get("kind") == "video":
             if it.get("external"):  # يوتيوب: يُفتح من مصدره مباشرة
                 self.main.video_fallback(it.get("url"), it.get("store"))
@@ -1331,6 +1447,10 @@ class MediaStage(QtWidgets.QWidget):
             self.art.pm = QtGui.QPixmap.fromImage(img)
             self.art._cache = None
             self.art.update()
+            now = time.time()
+            if now - getattr(self, "_tone_t", 0) > 1.2:  # الخلفية تتلوّن مع مشاهد الفيديو (مرة كل ثانية تقريباً)
+                self._tone_t = now
+                self.push_tone(img)
         except RuntimeError:
             pass
 
