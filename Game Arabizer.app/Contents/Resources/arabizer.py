@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.71.0"
+VERSION = "5.72.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15072,7 +15072,7 @@ def store_logout(kind):
 
 
 def _owned_cache(kind):
-    return os.path.join(CACHE_DIR, "store_owned_%s.v2.json" % kind)  # v2: الأنظمة وتوافق Steam Deck
+    return os.path.join(CACHE_DIR, "store_owned_%s.v3.json" % kind)  # v3: أنظمة itch من traits
 
 
 # ---------- الاتصال ----------
@@ -15431,11 +15431,25 @@ def gog_pick_installer(installers, plat=None, lang="en"):
 
 
 # ---------- itch.io ----------
+def _itch_plats(o):
+    """أنظمة لعبة أو ملف في itch.io بأي صيغة يرجعها: traits (‏api.itch.io: "p_windows")، أو p_windows: true
+    (الصيغة القديمة)، أو platforms: {"windows": "all"}."""
+    o = o or {}
+    tr = set(o.get("traits") or [])
+    pl = o.get("platforms") or {}
+    out = set()
+    for name, keys in (("windows", ("p_windows", "windows")), ("mac", ("p_osx", "osx", "macos")),
+                       ("linux", ("p_linux", "linux")), ("android", ("p_android", "android"))):
+        if any(o.get(k) for k in keys if k.startswith("p_")) or any(k in tr for k in keys) or \
+                (isinstance(pl, dict) and any(pl.get(k) for k in keys)):
+            out.add(name)
+    return out
+
+
 def _itch_game(g, dl_key=None):
     return {"key": "itch:%s" % g["id"], "store": "itch", "id": str(g["id"]), "title": g.get("title") or "",
             "image": g.get("cover_url") or g.get("still_cover_url") or "", "url": g.get("url") or "",
-            "dl_key": dl_key,
-            "works": [n for n, f in (("windows", "p_windows"), ("mac", "p_osx"), ("linux", "p_linux")) if g.get(f)]}
+            "dl_key": dl_key, "works": [n for n in ("windows", "mac", "linux") if n in _itch_plats(g)]}
 
 
 def _itch_pages(path, field, per=200, limit=50):
@@ -15504,14 +15518,19 @@ def _itch_owned(acc):
 
 
 def itch_pick_upload(uploads, plat=None):
+    """أنسب ملف للتحميل: نسخة نظامك، ثم ويندوز، ثم أي ملف لعبة بلا نظام محدد (ألعاب HTML أو ملف غير موسوم).
+    نتجاهل الموسيقى والكتب وملفات المطوّرين، والملفات المستضافة خارج itch (storage=external)."""
     plat = plat or ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
-    flag = {"mac": "p_osx", "windows": "p_windows", "linux": "p_linux"}
-    ups = [u for u in uploads or [] if (u.get("type") or "default") == "default"]
+    ups = [u for u in uploads or [] if (u.get("type") or "default") in ("default", "executable", "html")
+           and u.get("storage", "hosted") != "external" and not u.get("demo") and "demo" not in (u.get("traits") or [])]
+    big = lambda c: sorted(c, key=lambda u: -(u.get("size") or 0))  # noqa: E731
     for want in (plat, "windows"):
-        c = [u for u in ups if u.get(flag[want])]
+        c = [u for u in ups if want in _itch_plats(u)]
         if c:
-            c.sort(key=lambda u: -(u.get("size") or 0))
-            return c[0], want
+            return big(c)[0], want
+    c = [u for u in ups if not (_itch_plats(u) - {"android"}) and not (u.get("filename") or "").lower().endswith(".apk")]
+    if c:
+        return big(c)[0], plat
     return None, None
 
 
@@ -15754,7 +15773,10 @@ def store_download(g, log=print, progress=None):
         ups = (itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads") or []
         up, plat = itch_pick_upload(ups)
         if not up:
-            raise StoreError("لا يوجد ملف تحميل لهذه اللعبة في itch.io.")
+            _diag("itch uploads %s: %s" % (g["id"], json.dumps(ups, ensure_ascii=False)[:1500]))
+            raise StoreError(("لا يوجد ملف تحميل لهذه اللعبة في itch.io (%d ملف: %s)." % (
+                len(ups), "، ".join((u.get("filename") or "?") for u in ups[:4]))) if ups else
+                "itch.io لم يُرجع أي ملف لهذه اللعبة: قد تحتاج شراءها أو المطالبة بها (Claim) من صفحتها.")
         real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
                                         {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
         name = up.get("filename") or "game.zip"
@@ -24792,10 +24814,10 @@ def qt_gui():
             QtCore.QTimer.singleShot(2500, self.track_moved_games)
 
         # ================= وضع الشاشة الكبيرة =================
-        BIG_TABS = [("المكتبة", 0), ("العمليات", 5), ("الإعدادات", 3)]
+        BIG_TABS = [("المكتبة", 0), ("ألعابي في المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
 
         def build_big_bar(self):
-            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، العمليات، الإعدادات + الساعة + زر الخروج."""
+            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
             bar = QtWidgets.QFrame()
             bar.setObjectName("bigBar")
             bar.setFixedHeight(78)
@@ -29386,6 +29408,9 @@ def qt_gui():
             lw.setUniformItemSizes(True)
             lw.setSpacing(6)
             lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            lw.setObjectName("storesGrid")  # التحديد واضح من بعيد (ستيم دك / يد التحكم)
+            lw.setStyleSheet("#storesGrid::item{border-radius:12px;padding:6px;}"
+                             "#storesGrid::item:selected{background:rgba(127,227,201,0.22);border:2px solid #7FE3C9;}")
             lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             lw.customContextMenuRequested.connect(self.stores_menu)
             lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
@@ -32801,7 +32826,7 @@ def qt_gui():
         def _cands(self):
             out = []
             kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
-                     QtWidgets.QAbstractSpinBox)
+                     QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
             for w in self.main.findChildren(QtWidgets.QWidget):
                 if not isinstance(w, kinds) or w is self.ring:
                     continue
@@ -32836,9 +32861,44 @@ def qt_gui():
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
+        def _list_step(self, lw, dx, dy):
+            """داخل شبكة قائمة (ألعابي في المنصات): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
+        (يعمل مع العربية من اليمين لليسار)، وعند الحافة يخرج التحديد من الشبكة."""
+            if lw.count() == 0:
+                return False
+            if lw.currentItem() is None:
+                lw.setCurrentRow(0)
+                return True
+            try:
+                lw.doItemsLayout()
+            except Exception:  # noqa
+                pass
+            c = lw.visualItemRect(lw.currentItem()).center()
+            best, bs = None, None
+            for i in range(lw.count()):
+                it = lw.item(i)
+                if it is lw.currentItem() or it.isHidden():
+                    continue
+                r = lw.visualItemRect(it).center()
+                ddx, ddy = r.x() - c.x(), r.y() - c.y()
+                main_d = ddx * dx + ddy * dy
+                if main_d <= 4:
+                    continue
+                score = main_d + (abs(ddy) if dx else abs(ddx)) * 2.2
+                if bs is None or score < bs:
+                    best, bs = it, score
+            if best is None:
+                return False
+            lw.setCurrentItem(best)
+            lw.scrollToItem(best)
+            return True
+
         def move(self, dx, dy):
             if not self._alive(self.cur):
                 self._set(self._first())
+                return
+            if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
+                snd("nav")
                 return
             c = self._rect(self.cur).center()
             best, bs = None, None
@@ -32912,6 +32972,11 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
             elif isinstance(w, QtWidgets.QComboBox):
                 w.showPopup()
+            elif isinstance(w, QtWidgets.QListWidget):
+                if w.currentItem() is None and w.count():
+                    w.setCurrentRow(0)
+                elif w.currentItem() is not None:
+                    w.itemActivated.emit(w.currentItem())
             elif isinstance(w, QtWidgets.QAbstractButton):
                 w.animateClick()
                 QtCore.QTimer.singleShot(300, self._recheck)
