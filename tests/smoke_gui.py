@@ -270,8 +270,9 @@ def drive():
         assert type(w.game_body).__name__ == "AmbientBody", "خلفية صفحة اللعبة ليست AmbientBody"
         red = _G.QImage(64, 36, _G.QImage.Format.Format_RGB32)
         red.fill(_G.QColor(200, 30, 30))
-        w.game_stage.push_tone(red)  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
-        yield 1200
+        w.game_stage.art.pm = _G.QPixmap.fromImage(red)  # المشهد المعروض نفسه أحمر (فلا يعيده تحديث آخر للونه القديم)
+        w.game_stage.push_tone()  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
+        yield 1600
         c_ = w.game_body.color
         assert c_ is not None and c_.red() > c_.blue() + 60, "الخلفية لم تتبع لون المشهد: %s" % (c_ and c_.name())
         ok("✔ صفحة اللعبة: الخلفية تتلوّن بلون المشهد المعروض")
