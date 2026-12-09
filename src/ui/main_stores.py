@@ -105,8 +105,7 @@ def stores_build_chips(self):
             continue
         b = button("الكل" if k == "all" else STORE_NAMES[k], "pillBtn")
         if k != "all":
-            b.setIcon(brand_icon(k, "#E8EAF0", 16))
-            b.setIconSize(QtCore.QSize(16, 16))
+            brand_button(b, k)
         b.setCheckable(True)
         b.setChecked(self.stores_filter == k)
         b.clicked.connect(lambda _=False, k=k: (setattr(self, "stores_filter", k), self.stores_populate()))
@@ -117,7 +116,7 @@ def stores_build_chips(self):
     for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
         if k != "f95" and not store_account(k):
             lb_ = button("اربط " + STORE_NAMES[k], "link", lambda k=k: self.store_link_dialog(k))
-            lb_.setIcon(brand_icon(k, "#C9CDD6", 14))
+            brand_button(lb_, k, 14, "#C9CDD6")
             lay.addWidget(lb_)
     self._stores_grp = grp
 

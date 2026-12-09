@@ -349,7 +349,7 @@ def build_home(self):
         lv.addWidget(sbox)
         if kind in STORE_ORDER:
             ab_ = button("كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn", lambda k=kind: self.stores_open(k))
-            ab_.setIcon(brand_icon(kind, "#E8EAF0", 16))
+            brand_button(ab_, kind)
             lv.addWidget(ab_)
         self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
     f, lv = side_card("اربط منصاتك", "plus")
@@ -360,8 +360,7 @@ def build_home(self):
     self.acct_link_btns = {}
     for i, kind in enumerate(ACCT_KINDS):
         b_ = button(STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
-        b_.setIcon(brand_icon(kind, "#E8EAF0", 16))
-        b_.setIconSize(QtCore.QSize(16, 16))
+        brand_button(b_, kind)
         grid.addWidget(b_, i // 2, i % 2)
         self.acct_link_btns[kind] = b_
     lv.addLayout(grid)

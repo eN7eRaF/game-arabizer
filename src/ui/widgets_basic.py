@@ -280,6 +280,17 @@ def brand_icon(kind, color="#E8EAF0", size=20):
     return QtGui.QIcon(pm) if not pm.isNull() else make_icon("globe", color, size)
 
 
+def brand_button(b, kind, size=16, color="#E8EAF0"):
+    """زر بشعار منصة: مسافة بين الشعار والاسم، والأسماء اللاتينية (Steam، itch.io) يأتي شعارها يسارها كما تُكتب."""
+    b.setIcon(brand_icon(kind, color, size))
+    b.setIconSize(QtCore.QSize(size, size))
+    t = b.text().strip()
+    if t and not re.search(r"[\u0600-\u06FF]", t):
+        b.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    b.setText("  " + t)  # Qt لا يترك مسافة بين أيقونة الزر ونصه
+    return b
+
+
 def brand_chip(text, kind=None):
     """رقاقة باسم المنصة وشعارها الرسمي (مثل «Steam» في لوحة معلومات GameHub)؛ بلا شعار إن لم تكن منصة معروفة."""
     d = BRAND_KIND.get(str(kind or text or "").strip().lower())
@@ -291,6 +302,8 @@ def brand_chip(text, kind=None):
     w.setIcon(brand_icon(d, "#C9CDD6", 14))
     w.setIconSize(QtCore.QSize(14, 14))
     w.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    w.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # الشعار يسار الاسم اللاتيني
+    w.setText(" " + text)
     w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     return w

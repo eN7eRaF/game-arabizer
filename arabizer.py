@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.76.0"
+VERSION = "5.76.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -22616,6 +22616,17 @@ def qt_gui():
         return QtGui.QIcon(pm) if not pm.isNull() else make_icon("globe", color, size)
 
 
+    def brand_button(b, kind, size=16, color="#E8EAF0"):
+        """زر بشعار منصة: مسافة بين الشعار والاسم، والأسماء اللاتينية (Steam، itch.io) يأتي شعارها يسارها كما تُكتب."""
+        b.setIcon(brand_icon(kind, color, size))
+        b.setIconSize(QtCore.QSize(size, size))
+        t = b.text().strip()
+        if t and not re.search(r"[\u0600-\u06FF]", t):
+            b.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        b.setText("  " + t)  # Qt لا يترك مسافة بين أيقونة الزر ونصه
+        return b
+
+
     def brand_chip(text, kind=None):
         """رقاقة باسم المنصة وشعارها الرسمي (مثل «Steam» في لوحة معلومات GameHub)؛ بلا شعار إن لم تكن منصة معروفة."""
         d = BRAND_KIND.get(str(kind or text or "").strip().lower())
@@ -22627,6 +22638,8 @@ def qt_gui():
         w.setIcon(brand_icon(d, "#C9CDD6", 14))
         w.setIconSize(QtCore.QSize(14, 14))
         w.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        w.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # الشعار يسار الاسم اللاتيني
+        w.setText(" " + text)
         w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         return w
@@ -26179,7 +26192,7 @@ def qt_gui():
                 lv.addWidget(sbox)
                 if kind in STORE_ORDER:
                     ab_ = button("كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn", lambda k=kind: self.stores_open(k))
-                    ab_.setIcon(brand_icon(kind, "#E8EAF0", 16))
+                    brand_button(ab_, kind)
                     lv.addWidget(ab_)
                 self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
             f, lv = side_card("اربط منصاتك", "plus")
@@ -26190,8 +26203,7 @@ def qt_gui():
             self.acct_link_btns = {}
             for i, kind in enumerate(ACCT_KINDS):
                 b_ = button(STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
-                b_.setIcon(brand_icon(kind, "#E8EAF0", 16))
-                b_.setIconSize(QtCore.QSize(16, 16))
+                brand_button(b_, kind)
                 grid.addWidget(b_, i // 2, i % 2)
                 self.acct_link_btns[kind] = b_
             lv.addLayout(grid)
@@ -30433,8 +30445,7 @@ def qt_gui():
                     continue
                 b = button("الكل" if k == "all" else STORE_NAMES[k], "pillBtn")
                 if k != "all":
-                    b.setIcon(brand_icon(k, "#E8EAF0", 16))
-                    b.setIconSize(QtCore.QSize(16, 16))
+                    brand_button(b, k)
                 b.setCheckable(True)
                 b.setChecked(self.stores_filter == k)
                 b.clicked.connect(lambda _=False, k=k: (setattr(self, "stores_filter", k), self.stores_populate()))
@@ -30445,7 +30456,7 @@ def qt_gui():
             for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
                 if k != "f95" and not store_account(k):
                     lb_ = button("اربط " + STORE_NAMES[k], "link", lambda k=k: self.store_link_dialog(k))
-                    lb_.setIcon(brand_icon(k, "#C9CDD6", 14))
+                    brand_button(lb_, k, 14, "#C9CDD6")
                     lay.addWidget(lb_)
             self._stores_grp = grp
 
