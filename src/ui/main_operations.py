@@ -485,8 +485,68 @@ def build_game_menu(self, p, it):
         b.toggled.connect(lambda on, p=p: lib_set(p, unity_infile=bool(on)))
 
     m.addSeparator()
-    m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
+    a = m.addAction("🗑  إلغاء التثبيت…", lambda *_: main.uninstall_ui(p))
+    a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
     return m
+
+def uninstall_ui(self, p):
+    """مثل GameHub: «إلغاء تثبيت X؟» مع خيار الاحتفاظ بملفات اللعبة."""
+    e = lib_get(p) or {"path": p}
+    name = e.get("name") or game_name(p)
+    if p in self.running:
+        QtWidgets.QMessageBox.information(self, "إلغاء التثبيت", "«%s» تعمل الآن؛ أغلقها أولاً." % name)
+        return
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle("إلغاء التثبيت")
+    d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    d.setMinimumWidth(460)
+    lay = QtWidgets.QVBoxLayout(d)
+    lay.setSpacing(14)
+    t = label("إلغاء تثبيت «%s»؟" % name, "h2", True)
+    t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lay.addWidget(t)
+    keep = QtWidgets.QCheckBox("الاحتفاظ بملفات اللعبة (إزالتها من المكتبة فقط)")
+    lay.addWidget(keep, 0, Qt.AlignmentFlag.AlignHCenter)
+    steam = bool((e.get("appid") or steam_info(p)[0]) and "steamapps" in os.path.abspath(p).split(os.sep))
+    info = label("", "muted", True)
+    info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lay.addWidget(info)
+
+    def upd():
+        info.setText("تبقى ملفات اللعبة في مكانها، ويمكنك إضافتها للمكتبة مرة أخرى في أي وقت." if keep.isChecked() else
+                     ("سيفتح Steam نافذة إلغاء التثبيت ويحذف ملفات اللعبة بنفسه." if steam else
+                      "تُنقل ملفات اللعبة (ومعها التعريب) إلى سلة المهملات، ويمكنك استرجاعها منها."))
+    keep.toggled.connect(lambda *_: upd())
+    upd()
+    row = QtWidgets.QHBoxLayout()
+    cancel = button("إلغاء", None, d.reject)
+    ok = button("تأكيد", "danger", d.accept)
+    row.addWidget(cancel, 1)
+    row.addWidget(ok, 1)
+    lay.addLayout(row)
+    cancel.setDefault(True)
+    if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+        return
+    QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        st, msg = uninstall_game(e, keep_files=keep.isChecked())
+    finally:
+        QtWidgets.QApplication.restoreOverrideCursor()
+    if st == "error":
+        QtWidgets.QMessageBox.warning(self, "إلغاء التثبيت", msg)
+        return
+    if st == "steam":
+        self.open_url(msg)
+        self.toast("أُزيلت «%s» من المكتبة" % name, "أكمل إلغاء التثبيت في نافذة Steam.")
+    elif st == "trashed":
+        self.toast("🗑 أُلغي تثبيت «%s»" % name, "نُقلت ملفاتها إلى سلة المهملات.")
+    else:
+        self.toast("أُزيلت «%s» من المكتبة" % name, "ملفات اللعبة باقية في مكانها.")
+    if self.pages.currentIndex() == 4:
+        self.go(0)
+    self.refresh_library()
+    if getattr(self, "stores_list", None) is not None:
+        self.stores_populate()
 
 def tmp_font_cycle_ui(self, p):
     try:

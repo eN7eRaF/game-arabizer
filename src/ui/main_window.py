@@ -181,10 +181,10 @@ class Main(QtWidgets.QMainWindow):
         self.upd_timer = QtCore.QTimer(self)
         self.upd_timer.timeout.connect(self.check_new_version)
         self.upd_timer.start(15000)
-        # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل نصف ساعة (في الخلفية)
+        # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل 10 دقائق (ملف version.txt صغير؛ التنزيل فقط عند وجود جديد)
         self.gh_upd_timer = QtCore.QTimer(self)
         self.gh_upd_timer.timeout.connect(self.github_update_bg)
-        self.gh_upd_timer.start(30 * 60 * 1000)
+        self.gh_upd_timer.start(10 * 60 * 1000)
         # ألعاب حدّثها Steam / itch بعد تعريبها: نعيد تعريبها من الذاكرة تلقائياً
         self.gupd_timer = QtCore.QTimer(self)
         self.gupd_timer.timeout.connect(lambda: self.game_updates_bg())

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.73.0"
+VERSION = "5.74.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -16316,6 +16316,81 @@ def store_art_fetch(g):
         return p
     except Exception:  # noqa
         return None
+
+
+# ---------- إلغاء تثبيت لعبة ----------
+def uninstall_target(entry):
+    """المجلد الذي يُحذف عند إلغاء تثبيت اللعبة، أو (None, السبب) إن كان حذفه غير آمن."""
+    p = os.path.abspath(entry.get("path") or "")
+    if not os.path.isdir(p) and not (p.endswith(".app") and os.path.exists(p)):
+        return None, "مجلد اللعبة غير موجود (ربما حُذف من قبل)."
+    for k, d in (stores_load().get("installs") or {}).items():  # ثبّته البرنامج: نحذف مجلد التثبيت كله
+        d = os.path.abspath(d)
+        if p == d or p.startswith(d + os.sep):
+            p = d
+            break
+    h = os.path.abspath(os.path.expanduser("~"))
+    protected = {os.path.abspath(x) for x in (
+        "/", h, CACHE_DIR, os.path.join(h, "Games"), os.path.join(h, "Games", "itch"), os.path.join(h, "Games", "GOG"),
+        os.path.join(h, "Desktop"), os.path.join(h, "Documents"), os.path.join(h, "Downloads"), os.path.join(h, "Library"),
+        os.path.join(h, "Applications"), "/Applications", os.path.dirname(os.path.abspath(sys.argv[0] or ".")))}
+    if p in protected or len([x for x in p.split(os.sep) if x]) < 3 or os.path.basename(p).lower() in (
+            "common", "steamapps", "games", "gamehub", "steam"):
+        return None, "لن أحذف هذا المجلد لأنه ليس مجلد لعبة واحدة:\n%s" % p
+    if os.path.abspath(CACHE_DIR).startswith(p + os.sep):
+        return None, "هذا المجلد فيه بيانات البرنامج نفسه."
+    for e in lib_load():  # ألعاب أخرى داخل هذا المجلد: لا نحذفها معه
+        q = os.path.abspath(e.get("path") or "")
+        if q != os.path.abspath(entry.get("path") or "") and (q == p or q.startswith(p + os.sep)):
+            return None, "في هذا المجلد لعبة أخرى من مكتبتك (%s)، فلن أحذفه." % (e.get("name") or q)
+    return p, None
+
+
+def move_to_trash(path):
+    """ينقل المجلد إلى سلة المهملات (يمكن استرجاعه). يعيد None أو رسالة الخطأ. لا يحذف نهائياً أبداً."""
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            s = path.replace("\\", "\\\\").replace('"', '\\"')
+            r = subprocess.run(["/usr/bin/osascript", "-e", 'tell application "Finder" to delete (POSIX file "%s")' % s],
+                               capture_output=True, text=True, timeout=600)
+        elif os.name == "nt":
+            ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+                  "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:ARABIZER_TRASH, 'OnlyErrorDialogs', 'SendToRecycleBin')")
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, ARABIZER_TRASH=path))
+        else:
+            r = subprocess.run(["gio", "trash", path], capture_output=True, text=True, timeout=600)
+    except Exception as ex:  # noqa
+        return str(ex)
+    if os.path.exists(path):
+        return (r.stderr or r.stdout or "تعذّر النقل إلى سلة المهملات").strip()[:300]
+    return None
+
+
+def uninstall_game(entry, keep_files=False):
+    """إلغاء تثبيت لعبة: تُزال من المكتبة دائماً؛ ومع حذف الملفات: Steam يتولى ألعابه (steam://uninstall)،
+    وغيرها يُنقل مجلدها إلى سلة المهملات. يعيد (الحالة، رسالة): removed / steam / trashed / error."""
+    p = os.path.abspath(entry.get("path") or "")
+    if keep_files:
+        lib_remove(p)
+        return "removed", None
+    appid = entry.get("appid") or steam_info(p)[0]
+    if appid and "steamapps" in p.split(os.sep) and not gamehub_appid(p):
+        lib_remove(p)
+        return "steam", "steam://uninstall/%s" % appid
+    target, why = uninstall_target(entry)
+    if not target:
+        return "error", why
+    err = move_to_trash(target)
+    if err:
+        return "error", "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
+    lib_remove(p)
+    d = stores_load()
+    if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
+        d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
+        stores_save(d)
+    return "trashed", target
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -25208,10 +25283,10 @@ def qt_gui():
             self.upd_timer = QtCore.QTimer(self)
             self.upd_timer.timeout.connect(self.check_new_version)
             self.upd_timer.start(15000)
-            # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل نصف ساعة (في الخلفية)
+            # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل 10 دقائق (ملف version.txt صغير؛ التنزيل فقط عند وجود جديد)
             self.gh_upd_timer = QtCore.QTimer(self)
             self.gh_upd_timer.timeout.connect(self.github_update_bg)
-            self.gh_upd_timer.start(30 * 60 * 1000)
+            self.gh_upd_timer.start(10 * 60 * 1000)
             # ألعاب حدّثها Steam / itch بعد تعريبها: نعيد تعريبها من الذاكرة تلقائياً
             self.gupd_timer = QtCore.QTimer(self)
             self.gupd_timer.timeout.connect(lambda: self.game_updates_bg())
@@ -27028,7 +27103,7 @@ def qt_gui():
                             ("إعادة التسمية", lambda: (self.rename_game(p), self.open_game(p))),
                             ("فتح مجلد اللعبة", lambda: self.open_folder(p)),
                             ("إنشاء تقرير مشكلة", lambda: self.report_ui(p)),
-                            ("إزالة من المكتبة", lambda: (lib_remove(p), self.go(0)))):
+                            ("🗑 إلغاء التثبيت…", lambda: self.uninstall_ui(p))):
                 acl.addWidget(button(txt, "flat", cb))
             side.addWidget(acts)
             side.addStretch(1)
@@ -27625,8 +27700,68 @@ def qt_gui():
                 b.toggled.connect(lambda on, p=p: lib_set(p, unity_infile=bool(on)))
 
             m.addSeparator()
-            m.addAction("✕  إزالة من المكتبة", lambda *_: (lib_remove(p), main.refresh_library()))
+            a = m.addAction("🗑  إلغاء التثبيت…", lambda *_: main.uninstall_ui(p))
+            a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
             return m
+
+        def uninstall_ui(self, p):
+            """مثل GameHub: «إلغاء تثبيت X؟» مع خيار الاحتفاظ بملفات اللعبة."""
+            e = lib_get(p) or {"path": p}
+            name = e.get("name") or game_name(p)
+            if p in self.running:
+                QtWidgets.QMessageBox.information(self, "إلغاء التثبيت", "«%s» تعمل الآن؛ أغلقها أولاً." % name)
+                return
+            d = QtWidgets.QDialog(self)
+            d.setWindowTitle("إلغاء التثبيت")
+            d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            d.setMinimumWidth(460)
+            lay = QtWidgets.QVBoxLayout(d)
+            lay.setSpacing(14)
+            t = label("إلغاء تثبيت «%s»؟" % name, "h2", True)
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(t)
+            keep = QtWidgets.QCheckBox("الاحتفاظ بملفات اللعبة (إزالتها من المكتبة فقط)")
+            lay.addWidget(keep, 0, Qt.AlignmentFlag.AlignHCenter)
+            steam = bool((e.get("appid") or steam_info(p)[0]) and "steamapps" in os.path.abspath(p).split(os.sep))
+            info = label("", "muted", True)
+            info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(info)
+
+            def upd():
+                info.setText("تبقى ملفات اللعبة في مكانها، ويمكنك إضافتها للمكتبة مرة أخرى في أي وقت." if keep.isChecked() else
+                             ("سيفتح Steam نافذة إلغاء التثبيت ويحذف ملفات اللعبة بنفسه." if steam else
+                              "تُنقل ملفات اللعبة (ومعها التعريب) إلى سلة المهملات، ويمكنك استرجاعها منها."))
+            keep.toggled.connect(lambda *_: upd())
+            upd()
+            row = QtWidgets.QHBoxLayout()
+            cancel = button("إلغاء", None, d.reject)
+            ok = button("تأكيد", "danger", d.accept)
+            row.addWidget(cancel, 1)
+            row.addWidget(ok, 1)
+            lay.addLayout(row)
+            cancel.setDefault(True)
+            if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                return
+            QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                st, msg = uninstall_game(e, keep_files=keep.isChecked())
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
+            if st == "error":
+                QtWidgets.QMessageBox.warning(self, "إلغاء التثبيت", msg)
+                return
+            if st == "steam":
+                self.open_url(msg)
+                self.toast("أُزيلت «%s» من المكتبة" % name, "أكمل إلغاء التثبيت في نافذة Steam.")
+            elif st == "trashed":
+                self.toast("🗑 أُلغي تثبيت «%s»" % name, "نُقلت ملفاتها إلى سلة المهملات.")
+            else:
+                self.toast("أُزيلت «%s» من المكتبة" % name, "ملفات اللعبة باقية في مكانها.")
+            if self.pages.currentIndex() == 4:
+                self.go(0)
+            self.refresh_library()
+            if getattr(self, "stores_list", None) is not None:
+                self.stores_populate()
 
         def tmp_font_cycle_ui(self, p):
             try:
@@ -28973,6 +29108,11 @@ def qt_gui():
                     self.update_btn.setText("⟳  تحديث جاهز %s — إعادة التشغيل" % iv)
                     self.update_btn.setToolTip("يغلق البرنامج ويفتحه بالإصدار الجديد فوراً")
                     self.update_btn.show()
+                    if getattr(self, "_upd_toasted", None) != iv:  # إشعار مرة واحدة لكل إصدار، مع زر إعادة التشغيل
+                        self._upd_toasted = iv
+                        self.toast("⟳ تحديث جاهز %s" % iv,
+                                   "نُزّل في الخلفية. أعد التشغيل الآن، أو يُستخدم تلقائياً في المرة القادمة التي تفتح فيها البرنامج.",
+                                   actions=(("أعد التشغيل الآن", self.restart_new_version),))
             except Exception:  # noqa
                 pass
 
