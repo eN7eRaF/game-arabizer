@@ -8,6 +8,11 @@ def check_new_version(self):
             self.update_btn.setText("⟳  تحديث جاهز %s — إعادة التشغيل" % iv)
             self.update_btn.setToolTip("يغلق البرنامج ويفتحه بالإصدار الجديد فوراً")
             self.update_btn.show()
+            if getattr(self, "_upd_toasted", None) != iv:  # إشعار مرة واحدة لكل إصدار، مع زر إعادة التشغيل
+                self._upd_toasted = iv
+                self.toast("⟳ تحديث جاهز %s" % iv,
+                           "نُزّل في الخلفية. أعد التشغيل الآن، أو يُستخدم تلقائياً في المرة القادمة التي تفتح فيها البرنامج.",
+                           actions=(("أعد التشغيل الآن", self.restart_new_version),))
     except Exception:  # noqa
         pass
 

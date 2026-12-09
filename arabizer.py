@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.73.0"
+VERSION = "5.73.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -25208,10 +25208,10 @@ def qt_gui():
             self.upd_timer = QtCore.QTimer(self)
             self.upd_timer.timeout.connect(self.check_new_version)
             self.upd_timer.start(15000)
-            # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل نصف ساعة (في الخلفية)
+            # التحديث التلقائي من GitHub: بعد الفتح بقليل ثم كل 10 دقائق (ملف version.txt صغير؛ التنزيل فقط عند وجود جديد)
             self.gh_upd_timer = QtCore.QTimer(self)
             self.gh_upd_timer.timeout.connect(self.github_update_bg)
-            self.gh_upd_timer.start(30 * 60 * 1000)
+            self.gh_upd_timer.start(10 * 60 * 1000)
             # ألعاب حدّثها Steam / itch بعد تعريبها: نعيد تعريبها من الذاكرة تلقائياً
             self.gupd_timer = QtCore.QTimer(self)
             self.gupd_timer.timeout.connect(lambda: self.game_updates_bg())
@@ -28973,6 +28973,11 @@ def qt_gui():
                     self.update_btn.setText("⟳  تحديث جاهز %s — إعادة التشغيل" % iv)
                     self.update_btn.setToolTip("يغلق البرنامج ويفتحه بالإصدار الجديد فوراً")
                     self.update_btn.show()
+                    if getattr(self, "_upd_toasted", None) != iv:  # إشعار مرة واحدة لكل إصدار، مع زر إعادة التشغيل
+                        self._upd_toasted = iv
+                        self.toast("⟳ تحديث جاهز %s" % iv,
+                                   "نُزّل في الخلفية. أعد التشغيل الآن، أو يُستخدم تلقائياً في المرة القادمة التي تفتح فيها البرنامج.",
+                                   actions=(("أعد التشغيل الآن", self.restart_new_version),))
             except Exception:  # noqa
                 pass
 
