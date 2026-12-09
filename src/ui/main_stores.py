@@ -16,9 +16,12 @@ def build_stores_page(self):
     head.addWidget(self.stores_search)
     self.stores_os = QtWidgets.QComboBox()
     self.stores_os.setToolTip("النظام")
-    for t, k in (("كل الأنظمة", "all"), ("تعمل على جهازي", "here"), ("🪟 Windows", "windows"), ("🍎 macOS", "mac"),
-                 ("🐧 Linux", "linux"), ("🎮 Steam Deck (موثّقة / تعمل)", "deck")):
-        self.stores_os.addItem(t, k)
+    for t, k in (("كل الأنظمة", "all"), ("تعمل على جهازي", "here"), ("Windows", "windows"), ("macOS", "mac"),
+                 ("Linux", "linux"), ("Steam Deck: موثّقة أو تعمل", "deck")):
+        if k in ("all", "here"):
+            self.stores_os.addItem(t, k)
+        else:  # الشعارات الرسمية بدل الرموز التعبيرية
+            self.stores_os.addItem(brand_icon(k, "#E8EAF0", 16), t, k)
     self.stores_show = QtWidgets.QComboBox()
     self.stores_show.setToolTip("الحالة")
     for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not"), ("في مكتبتي", "lib"),
@@ -30,6 +33,12 @@ def build_stores_page(self):
         self.stores_sort.addItem(t, k)
     for cb in (self.stores_os, self.stores_show, self.stores_sort):
         cb.currentIndexChanged.connect(lambda *_: self.stores_populate())
+        cb.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        cb.setIconSize(QtCore.QSize(16, 16))
+        try:  # القائمة المنسدلة بعرض أطول عنصر فيها فلا يُقص النص
+            cb.view().setMinimumWidth(cb.view().sizeHintForColumn(0) + 48)
+        except Exception:  # noqa
+            pass
         head.addWidget(cb)
     rb = button("", "pillIcon", lambda: self.stores_refresh(True), "تحديث قوائم ألعابك من المنصات")
     rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
@@ -96,8 +105,7 @@ def stores_build_chips(self):
             continue
         b = button("الكل" if k == "all" else STORE_NAMES[k], "pillBtn")
         if k != "all":
-            b.setIcon(brand_icon(k, "#E8EAF0", 16))
-            b.setIconSize(QtCore.QSize(16, 16))
+            brand_button(b, k)
         b.setCheckable(True)
         b.setChecked(self.stores_filter == k)
         b.clicked.connect(lambda _=False, k=k: (setattr(self, "stores_filter", k), self.stores_populate()))
@@ -108,7 +116,7 @@ def stores_build_chips(self):
     for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
         if k != "f95" and not store_account(k):
             lb_ = button("اربط " + STORE_NAMES[k], "link", lambda k=k: self.store_link_dialog(k))
-            lb_.setIcon(brand_icon(k, "#C9CDD6", 14))
+            brand_button(lb_, k, 14, "#C9CDD6")
             lay.addWidget(lb_)
     self._stores_grp = grp
 
@@ -211,11 +219,11 @@ def stores_populate(self, games=None):
     self.stores_load_art()
 
 def stores_item_text(self, g):
-    ic = "".join({"windows": "🪟", "mac": "🍎", "linux": "🐧"}[w] for w in g.get("works") or [] if w in STORE_OS)
+    ic = " / ".join(STORE_OS[w] for w in g.get("works") or [] if w in STORE_OS)
     if (g.get("deck") or 0) == 3:
-        ic += " ✅Deck"
+        ic += (" · " if ic else "") + "Steam Deck ✓"
     st = self.stores_status(g) + (" · معرّبة" if g.get("arabized") else "")
-    return "%s\n%s%s · %s" % (g["title"], STORE_NAMES[g["store"]], (" " + ic) if ic else "", st)
+    return "%s\n%s%s · %s" % (g["title"], STORE_NAMES[g["store"]], (" · " + ic) if ic else "", st)
 
 def stores_load_art(self):
     want = [g for k, g in self.stores_games.items() if k in self.stores_items and k not in self.stores_art_req

@@ -411,6 +411,9 @@ def drive():
         assert w.pages.currentIndex() == 6, "صفحة «ألعابي في المنصات» لم تُفتح"
         ic_ = w.stores_chips["steam"].icon()
         assert not ic_.isNull() and not ic_.pixmap(16, 16).isNull(), "شعار Steam الرسمي لم يُرسم"
+        assert w.stores_chips["steam"].text().startswith(" ") and \
+            w.stores_chips["steam"].layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, \
+            "شعار Steam ملتصق بالاسم أو على يمينه"
         assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
         w.stores_list.setCurrentRow(0)
         yield 100
