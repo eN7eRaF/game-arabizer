@@ -1206,6 +1206,60 @@ class LibgdxTranslationPack(unittest.TestCase):
         self.assertEqual(cmd[-3:], ["-cp", jar, "com.majalis.Desktop"])
 
 
+class LibContentRoot(unittest.TestCase):
+    """تقرير Tales of Androgyny: التعريب تمّ في مجلد المحتوى («…/Tales Of Androgyny Win64») فأُنشئت لعبة ثانية
+    وبقيت اللعبة الأصلية في المكتبة «غير معرّبة». الآن تُحدَّث اللعبة الأصلية وتُدمج النسخة الزائدة."""
+
+    def test_update_goes_to_owner(self):
+        top = os.path.join(HOME, "Games", "itch", "ToA")
+        sub = os.path.join(top, "ToA Win64")
+        os.makedirs(sub, exist_ok=True)
+        _write(os.path.join(sub, "game.jar"), "x")
+        APP.lib_add_discovered({"name": "Tales of Androgyny", "path": top, "engine": "custom", "label": "مخصص"})
+        APP.lib_set(top, playtime=600)
+        items = APP.lib_load() + [{"name": "ToA Win64", "path": sub, "engine": "libgdx", "total": 5, "done": 1}]
+        APP.lib_save(items)
+        old = APP.detect_game
+        APP.detect_game = lambda p, *a, **k: dict(old(p, *a, **k), root=sub) if os.path.abspath(p) == top else old(p, *a, **k)
+        try:
+            APP.lib_update({"root": sub, "engine": "libgdx", "label": "Java / libGDX"}, 45076, 45076)
+        finally:
+            APP.detect_game = old
+        e = APP.lib_get(top)
+        self.assertEqual((e["total"], e["done"], e["engine"]), (45076, 45076, "libgdx"))
+        self.assertEqual((e["name"], e.get("playtime")), ("Tales of Androgyny", 600))
+        self.assertIsNone(APP.lib_get(sub))  # لا لعبة ثانية
+
+    def test_repair_existing(self):
+        top = os.path.join(HOME, "Games", "itch", "ToA2")
+        sub = os.path.join(top, "Win64")
+        os.makedirs(sub, exist_ok=True)
+        APP.lib_add_discovered({"name": "ToA2", "path": top, "engine": "custom", "label": "مخصص"})
+        mf = os.path.join(HOME, "mem_toa2.json")
+        with open(mf, "w", encoding="utf-8") as f:
+            json.dump({"Hello there": "مرحباً", "Bye": "وداعاً", "x": ""}, f)
+        old_d, old_m = APP.detect_game, APP.tr_memory_path
+        APP.detect_game = lambda p, *a, **k: ({"root": sub, "engine": "libgdx", "label": "Java"}
+                                              if os.path.abspath(p) in (top, sub) else old_d(p, *a, **k))
+        APP.tr_memory_path = lambda r: mf if os.path.abspath(r) == sub else old_m(r)
+        try:
+            self.assertGreaterEqual(APP.lib_repair_content_roots(), 1)
+        finally:
+            APP.detect_game, APP.tr_memory_path = old_d, old_m
+        e = APP.lib_get(top)
+        self.assertEqual((e["total"], e["done"], e["engine"]), (3, 2, "libgdx"))
+
+    def test_pack_folder_not_merged(self):
+        pack = os.path.join(HOME, "Games", "PackX")
+        inner = os.path.join(pack, "Inner")
+        os.makedirs(inner, exist_ok=True)
+        _write(os.path.join(inner, "game.txt"), "x")
+        APP.lib_add_discovered({"name": "PackX", "path": pack, "engine": "custom", "label": ""})
+        APP.lib_update({"root": inner, "engine": "renpy", "label": "Ren'Py"}, 10, 10)
+        self.assertEqual(APP.lib_get(inner)["total"], 10)
+        self.assertEqual(APP.lib_get(pack).get("total") or 0, 0)
+
+
 class Storage(unittest.TestCase):
     """صفحة التخزين: حساب ما يأخذه التعريب لكل لعبة وللبرنامج، وتنظيف المؤقت فقط (لا ذاكرة الترجمة ولا الألعاب)."""
 

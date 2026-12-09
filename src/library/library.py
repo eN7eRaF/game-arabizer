@@ -61,6 +61,32 @@ def game_mark(root, gid=None):
         return None
 
 
+def lib_repair_content_roots():
+    """إصلاح لمرة: ألعاب عُرّبت في مجلد محتوى أعمق (مثل Tales of Androgyny قبل 5.77) وبقيت في المكتبة «غير
+    معرّبة»: إن وُجدت ذاكرة ترجمة عربية في مجلد المحتوى نسجّل العدد على اللعبة الأصلية. يرجع عدد المُصلَح."""
+    fixed = 0
+    for e in lib_load():
+        p = e.get("path")
+        if (e.get("total") or 0) or e.get("restored") or not p or not os.path.isdir(p):
+            continue
+        try:
+            info = detect_game(p)
+            root = os.path.abspath(info.get("root") or p)
+            if root == os.path.abspath(p) or not info.get("engine"):
+                continue
+            mf = tr_memory_path(root)
+            if not mf or not os.path.isfile(mf):
+                continue
+            mem = tr_load(mf)
+            n = sum(1 for v in mem.values() if isinstance(v, str) and has_arabic(v))
+            if n:
+                lib_update(info, len(mem), n)
+                fixed += 1
+        except Exception:  # noqa
+            continue
+    return fixed
+
+
 def lib_ensure_marks():
     """يعطي كل لعبة موجودة في المكتبة بصمة (إن لم تكن لها)، كي نجدها إن نُقلت."""
     import uuid
@@ -217,15 +243,48 @@ def game_name(root):
     return n[:-4] if n.endswith(".app") else n
 
 
+def _lib_owner(root, items):
+    """اللعبة في المكتبة التي يقع «root» داخلها (مجلد المحتوى أعمق من مجلد اللعبة، مثل
+    «Tales of Androgyny/Tales Of Androgyny Win64»): مسارها، أو None. لا نأخذ مجلداً أعلى إلا إذا كان
+    فحصه يدلّ على نفس المجلد، فلا تختلط لعبة داخل مجلد حزمة بالحزمة نفسها."""
+    best = None
+    for x in items:
+        xp = os.path.abspath(x.get("path", "") or "")
+        if not xp or xp == root or not root.startswith(xp.rstrip(os.sep) + os.sep):
+            continue
+        if root[len(xp):].strip(os.sep).count(os.sep) > 2:
+            continue
+        try:
+            if os.path.abspath(detect_game(xp).get("root") or xp) != root:
+                continue
+        except Exception:  # noqa
+            continue
+        if best is None or len(xp) > len(best):
+            best = xp
+    return best
+
+
 def lib_update(info, total, done):
-    root = os.path.abspath(info["root"])
+    root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
     old = {}
     items = []
-    for x in lib_load():
-        if os.path.abspath(x.get("path", "")) == root:
+    loaded = lib_load()
+    owner = _lib_owner(root, loaded)  # المكتبة فيها مجلد اللعبة الأعلى: نحدّثه هو بدل إنشاء لعبة ثانية
+    child = {}
+    for x in loaded:
+        xp = os.path.abspath(x.get("path", ""))
+        if owner and xp == owner:
             old = x
+        elif xp == root:
+            if owner:
+                child = x  # نسخة قديمة أُنشئت لمجلد المحتوى: تُدمج في اللعبة الأصلية
+            else:
+                old = x
         else:
             items.append(x)
+    if owner:
+        old = dict(child, **old)
+        root = owner
     ent = dict(old)  # نحافظ على الغلاف وملف التشغيل ووقت اللعب
     if not ent.get("name"):
         appid, sname = steam_info(root)
@@ -246,11 +305,11 @@ def lib_update(info, total, done):
     lib_save(items[:300])
     if ent.get("live_tr") is False:
         try:
-            live_apply_flag(root)
+            live_apply_flag(croot)
         except Exception:  # noqa
             pass
     try:
-        update_fp_save(root)
+        update_fp_save(croot)
     except Exception:  # noqa
         pass
 
