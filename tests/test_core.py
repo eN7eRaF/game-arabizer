@@ -1085,6 +1085,46 @@ class TessAutoInstall(unittest.TestCase):
             APP.tesseract_binary, APP._tesseract_install = old_bin, old_inst
 
 
+class RenpyWordOrder(unittest.TestCase):
+    """Unveiling the Unknown (Ren'Py 8.2.2): «الكلمات معكوسة تبدأ من اليسار» — فحص الترتيب فشل (لا render_to_surface)
+    فعكسنا الكلمات فوق ترتيب Ren'Py نفسه. بلا فحص: نتبع config.rtl."""
+
+    def _run(self, rtl, has_render):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        a = src.index("    _ar_need_rev = [None]")
+        b = src.index("    def _ar_in_menu():")
+        code = textwrap.dedent(src[a:b])
+
+        class O(object):
+            pass
+        renpy = O()
+        renpy.text = O()
+        renpy.text.text = O()
+        renpy.text.text.Text = lambda *a, **k: None
+        if has_render:
+            class Sf(object):
+                def get_size(self):
+                    return (100, 20)
+
+                def get_at(self, xy):
+                    return (0, 0, 0, 255 if xy[0] > 80 else 0)  # الألف على اليمين: اللعبة ترتّب بنفسها
+            renpy.render_to_surface = lambda t: Sf()
+        cfg = O()
+        cfg.rtl = rtl
+        diag = []
+        g = {"renpy": renpy, "config": cfg, "_ar_diag": diag.append}
+        exec(code, g)
+        return g["_ar_need_reorder"](), diag
+
+    def test_fallback_follows_config_rtl(self):
+        self.assertEqual(self._run(True, False)[0], False)
+        self.assertEqual(self._run(False, False)[0], True)
+
+    def test_probe_still_used_when_available(self):
+        self.assertEqual(self._run(True, True)[0], False)
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 
