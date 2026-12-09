@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.76.1"
+VERSION = "5.77.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -22209,6 +22209,7 @@ def qss(theme, accent=None):
     QLabel#setDesc { color: %(muted)s; font-size: 12px; }
     QLabel#setH1 { font-size: 30px; font-weight: 800; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
+    QLabel#storeMark { background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 15px; }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
@@ -22648,6 +22649,7 @@ def qt_gui():
         "radar": '<path d="M12 12l6-6"/><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/>',
         "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/>',
         "disk": '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M3 13h18"/><circle cx="17" cy="15.5" r=".6"/>',
+        "monitor": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
         "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6"/>',
         "bolt": '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
         "chart": '<path d="M5 20V11M10 20V5M15 20v-7M20 20v-4"/>',
@@ -24453,7 +24455,27 @@ def qt_gui():
         elif tone == "bad":
             lb.setText("⚠")
             lb.setToolTip(st)
+        elif tone == "plain":  # لم تُعرّب: هل يدعم البرنامج محركها، أم ترجمة الشاشة هي الطريق؟
+            if (it.get("engine") or "custom") not in ("custom", "unknown", ""):
+                lb.setPixmap(make_icon("translate", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+                lb.setToolTip("قابلة للتعريب (%s) — افتحها واضغط «تعريب الآن»" % ((it.get("label") or "").split(" (")[0]
+                                                                              or it.get("engine")))
+            else:
+                lb.setPixmap(make_icon("monitor", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+                lb.setToolTip("محركها غير مدعوم بعد — ترجمة الشاشة تعمل معها")
         return lb
+
+
+    def game_store_kind(it):
+        """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic، أو None."""
+        src = str(it.get("source") or "").lower()
+        p = str(it.get("path") or "").lower().replace("\\", "/")
+        if it.get("appid") or "steamapps" in p:
+            return "steam"
+        for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary"))):
+            if any(x in src for x in keys) or any(("/%s" % x) in p for x in keys):
+                return k
+        return None
 
     class Tile(QtWidgets.QFrame):
         """بطاقة لعبة عريضة: الصورة ثم الاسم وحالة التعريب. ضغطة تفتح صفحتها، والزر الأيمن يفتح القائمة."""
@@ -24479,6 +24501,16 @@ def qt_gui():
             self.badge = status_badge(it)
             row.addWidget(self.badge)
             v.addLayout(row)
+            sk = game_store_kind(it)
+            self.store_mark = None
+            if sk:  # شعار المنصة في زاوية الغلاف (مثل بطاقات GameHub)
+                m_ = QtWidgets.QLabel(self.art)
+                m_.setObjectName("storeMark")
+                m_.setFixedSize(30, 30)
+                m_.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                m_.setPixmap(brand_icon(sk, "#FFFFFF", 16).pixmap(16, 16))
+                m_.setToolTip({"steam": "Steam", "itch": "itch.io", "gog": "GOG", "epic": "Epic Games"}[sk])
+                self.store_mark = m_
             self.run_pill = pill("●  قيد التشغيل", "run")
             self.run_pill.setParent(self.art)
             self.run_pill.adjustSize()
@@ -24504,6 +24536,8 @@ def qt_gui():
             self.setFixedSize(w, h + 34)
             if getattr(self, "nver_pill", None) is not None:
                 self.nver_pill.move(w - self.nver_pill.width() - 12, 12)
+            if getattr(self, "store_mark", None) is not None:
+                self.store_mark.move(w - 40, h - 40)
             fm = QtGui.QFontMetrics(self.nm.font())
             bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
             self.nm.setText(fm.elidedText(self.it.get("name", "?"), Qt.TextElideMode.ElideRight, w - bw - 16))

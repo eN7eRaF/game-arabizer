@@ -219,9 +219,12 @@ def drive():
         w.bridge.failed.connect(lambda m: results.__setitem__("failed", m))
 
         state["step"] = "library"
+        app_mod.lib_set(renpy, source="itch.io")  # شعار المنصة على الغلاف
         w.go(0)
         w.refresh_library()
         yield 800
+        assert any(l_.objectName() == "storeMark" for l_ in w.findChildren(QtWidgets.QLabel)), \
+            "شعار itch.io لم يظهر على الغلاف"
         shown = [p for p in w.tiles if p]
         assert len(shown) >= 4, "المكتبة التجريبية لم تظهر كاملة: %s" % shown
         ok("✔ المكتبة التجريبية ظهرت: %d ألعاب" % len(shown))

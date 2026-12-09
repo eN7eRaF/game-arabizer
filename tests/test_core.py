@@ -1281,6 +1281,25 @@ class ReportNote(unittest.TestCase):
         self.assertLess(r.stdout.index("وصف المستخدم"), r.stdout.index("الجهاز والإصدار"))
 
 
+class GameStoreKind(unittest.TestCase):
+    """شعار المنصة على غلاف اللعبة: من appid أو المصدر أو المسار."""
+
+    def test_kinds(self):
+        f = APP.qt_gui.__code__  # الدالة داخل qt_gui: نفحص منطقها بنسخة مطابقة من النص
+        src = open(H.APP, encoding="utf-8").read()
+        body = src[src.index("    def game_store_kind(it):"):src.index("    return None", src.index("    def game_store_kind(it):"))
+                   + len("    return None")]
+        ns = {}
+        exec(__import__("textwrap").dedent(body), ns)
+        g = ns["game_store_kind"]
+        self.assertEqual(g({"appid": "1"}), "steam")
+        self.assertEqual(g({"path": "/Users/a/Games/itch/ToA"}), "itch")
+        self.assertEqual(g({"source": "GOG", "path": "/x"}), "gog")
+        self.assertEqual(g({"path": "/Games/Legendary/Hades"}), "epic")
+        self.assertIsNone(g({"path": "/Users/a/Games/Adults/RenPy/X"}))
+        self.assertTrue(f is not None)
+
+
 class Storage(unittest.TestCase):
     """صفحة التخزين: حساب ما يأخذه التعريب لكل لعبة وللبرنامج، وتنظيف المؤقت فقط (لا ذاكرة الترجمة ولا الألعاب)."""
 
