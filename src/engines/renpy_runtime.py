@@ -587,7 +587,12 @@ init 999 python:
                         _res = _r
                 except Exception as _e:
                     _info += " %s=ERR(%r)" % (_sn, _e)
-            _ar_need_rev[0] = True if _res is None else _res
+            if _res is None:
+                # الفحص بالرسم غير متاح (renpy.render_to_surface أُضيفت في Ren'Py 8.3): Ren'Py يرتّب الكلمات العربية
+                # بنفسه متى كان config.rtl مفعّلاً، فعكسها نحن أيضاً يقلب الجملة (Unveiling the Unknown 8.2.2، Loren 6.99)
+                _res = not bool(getattr(config, "rtl", False))
+                _info += " fallback(config.rtl=%r)" % getattr(config, "rtl", None)
+            _ar_need_rev[0] = _res
             _ar_diag("word order probe:%s -> reorder=%r" % (_info, _ar_need_rev[0]))
         return _ar_need_rev[0]
 
