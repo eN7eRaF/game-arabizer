@@ -55,7 +55,10 @@ def build_home(self):
     self.lib_filter_cb.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
     for k, t in (("all", "الكل"), ("done", "معرّبة"), ("part", "قيد التعريب"), ("none", "غير معرّبة"),
                  ("win", "ألعاب ويندوز")):
-        self.lib_filter_cb.addItem(t, k)
+        if k == "win":
+            self.lib_filter_cb.addItem(brand_icon("windows", "#E8EAF0", 16), t, k)
+        else:
+            self.lib_filter_cb.addItem(t, k)
     self.lib_filter_cb.setCurrentIndex(max(0, self.lib_filter_cb.findData(self.lib_filter)))
 
     def _filter_changed(_i):
