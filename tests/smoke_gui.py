@@ -267,7 +267,7 @@ def drive():
 
         state["step"] = "ambient game page"
         from PySide6 import QtGui as _G
-        assert isinstance(w.game_body, app_mod.AmbientBody), "خلفية صفحة اللعبة ليست AmbientBody"
+        assert type(w.game_body).__name__ == "AmbientBody", "خلفية صفحة اللعبة ليست AmbientBody"
         red = _G.QImage(64, 36, _G.QImage.Format.Format_RGB32)
         red.fill(_G.QColor(200, 30, 30))
         w.game_stage.push_tone(red)  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
