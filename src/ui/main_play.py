@@ -301,9 +301,16 @@ def toggle_renpy_script(self, p, enable):
         QtWidgets.QMessageBox.warning(self, "التعريب", "تعذر تغيير حالة التعريب في هذه اللعبة.")
     self.refresh_library()
 
-def report_ui(self, p):
+def report_ui(self, p, note=None, after=None):
+    """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
+    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة."""
+    if note is None and not BIGMODE["on"] and "support" in getattr(self, "set_secs", {}) \
+            and getattr(self, "rep_ui", None):
+        self.show_settings("support")
+        self.report_form_game(p)
+        return
     try:
-        out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None)
+        out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None, note)
     except Exception as ex:  # noqa
         QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
         return
@@ -320,6 +327,8 @@ def report_ui(self, p):
 
             def done():
                 ok, info = res
+                if after:
+                    after(ok)
                 if ok:
                     self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
                     QtWidgets.QMessageBox.information(
@@ -335,6 +344,8 @@ def report_ui(self, p):
             self.bridge.ui.emit(done)
         threading.Thread(target=job, daemon=True).start()
         return
+    if after:
+        after(True)
     reveal_file(out)
     QtWidgets.QApplication.clipboard().setText(out)
     QtWidgets.QMessageBox.information(

@@ -529,8 +529,8 @@ def build_settings_shell(self, cards):
             srow("globe", "رفع التقارير إلى GitHub",
                  "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                  % REPORT_REPO, rep_tok),
-            srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-                 button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+            srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
+                 button("فتح", "pillBtn", lambda: self.show_settings("support"))),
         ]),
         group("البيانات", [
             srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
@@ -550,6 +550,7 @@ def build_settings_shell(self, cards):
     if c4 is not None:
         sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
     for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
+                                     ("support", "الإبلاغ عن مشكلة", "chart", self.build_support_section),
                                      ("about", "حول", "info", self.build_about_section)):
         try:
             sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
@@ -618,6 +619,9 @@ def build_settings_shell(self, cards):
                 self.fade_in(stack.currentWidget().widget(), 200)
             if key == "storage":
                 self.storage_refresh()
+            elif key == "support":
+                self.report_form_games()
+                self.report_history()
         # toggled وليس clicked: يعمل بالفأرة ولوحة المفاتيح وأدوات الوصول (VoiceOver يبدّل الزر ولا «ينقره»)
         b.toggled.connect(lambda on, f=_show: on and f())
         self.set_secs[key] = _show

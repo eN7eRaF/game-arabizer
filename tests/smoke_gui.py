@@ -397,6 +397,24 @@ def drive():
         assert w.stor_ui["total"].text() not in ("…", ""), "إجمالي المساحة لم يظهر"
         w.storage_clean_ui("downloads")
         yield 600
+        # «الإبلاغ عن مشكلة»: نموذج بوصف ونوع، والوصف يدخل ملف التقرير نفسه
+        app_mod.reveal_file = lambda path: None
+        w.report_ui(rpgm)  # من قائمة اللعبة: يفتح النموذج على هذه اللعبة
+        yield 300
+        assert w.rep_ui["game"].currentData() == rpgm, "النموذج لم يُفتح على اللعبة"
+        assert not w.rep_ui["send"].isEnabled(), "زر الإرسال مفعّل بلا وصف"
+        w.rep_ui["kind"].setCurrentIndex(w.rep_ui["kind"].findData("order"))
+        w.rep_ui["desc"].setPlainText("الكلمات معكوسة في الحوار فقط")
+        yield 100
+        assert w.rep_ui["send"].isEnabled(), "زر الإرسال لم يتفعّل"
+        w.report_form_send()
+        yield 1500
+        import zipfile as _zf
+        rdir = os.path.join(home, ".game_arabizer", "reports")
+        last = max((os.path.join(rdir, f) for f in os.listdir(rdir)), key=os.path.getmtime)
+        note_ = _zf.ZipFile(last).read("user_note.txt").decode("utf-8")
+        assert "معكوسة" in note_ and "الكلمات بترتيب" in note_, note_
+        assert w.rep_ui["hist"].count() >= 1, "سجل التقارير فارغ"
         w.go(0)
         yield 300
         ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % w.stor_ui["total"].text())

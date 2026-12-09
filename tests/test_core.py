@@ -1260,6 +1260,27 @@ class LibContentRoot(unittest.TestCase):
         self.assertEqual(APP.lib_get(pack).get("total") or 0, 0)
 
 
+class ReportNote(unittest.TestCase):
+    """وصف المستخدم ونوع المشكلة وصوره تدخل التقرير، ويعرضها report_summary أولاً."""
+
+    def test_note_in_zip_and_summary(self):
+        import zipfile
+        img = os.path.join(HOME, "shot.png")
+        with open(img, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\nfake")
+        out = APP.make_report({"name": "Note Game", "path": HOME}, {"kind": "boxes", "text": "مربعات في القائمة",
+                                                                   "images": [img]})
+        z = zipfile.ZipFile(out)
+        note = z.read("user_note.txt").decode("utf-8")
+        self.assertIn("مربعات أو حروف منفصلة", note)
+        self.assertIn("مربعات في القائمة", note)
+        self.assertTrue(any(n.startswith("user/1_shot") for n in z.namelist()))
+        r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out,
+                            "--out", os.path.join(HOME, "rs")], capture_output=True, text=True, timeout=60)
+        self.assertIn("وصف المستخدم", r.stdout)
+        self.assertLess(r.stdout.index("وصف المستخدم"), r.stdout.index("الجهاز والإصدار"))
+
+
 class Storage(unittest.TestCase):
     """صفحة التخزين: حساب ما يأخذه التعريب لكل لعبة وللبرنامج، وتنظيف المؤقت فقط (لا ذاكرة الترجمة ولا الألعاب)."""
 

@@ -18570,8 +18570,22 @@ def _renpy_base(root):
     return (g, os.path.dirname(g)) if g else (None, None)
 
 
-def make_report(entry=None):
-    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره."""
+REPORT_KINDS = [  # (المفتاح، النص في القائمة)
+    ("no_text", "لا تتعرّب / لم يجد نصوصاً"),
+    ("order", "النص معكوس أو الكلمات بترتيب خاطئ"),
+    ("boxes", "مربعات أو حروف منفصلة بدل العربية"),
+    ("crash", "اللعبة لا تفتح أو تتوقف"),
+    ("partial", "جزء من النص لم يُترجم"),
+    ("quality", "الترجمة نفسها ضعيفة"),
+    ("screen", "ترجمة الشاشة"),
+    ("app", "البرنامج نفسه (الواجهة، التحديث، المنصات)"),
+    ("other", "أخرى"),
+]
+
+
+def make_report(entry=None, note=None):
+    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
+    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
     import platform
     import zipfile
     os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
@@ -18599,6 +18613,17 @@ def make_report(entry=None):
         sysinfo.append("runner check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
+        if note:
+            kinds = dict(REPORT_KINDS)
+            z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
+                kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
+                time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
+            for i, img in enumerate((note.get("images") or [])[:4]):
+                try:
+                    if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
+                        z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
+                except OSError:
+                    pass
         try:
             z.writestr("settings.json", json.dumps(_scrub_cfg(load_cfg()), ensure_ascii=False, indent=1, default=str))
         except Exception:  # noqa
@@ -28955,9 +28980,16 @@ def qt_gui():
                 QtWidgets.QMessageBox.warning(self, "التعريب", "تعذر تغيير حالة التعريب في هذه اللعبة.")
             self.refresh_library()
 
-        def report_ui(self, p):
+        def report_ui(self, p, note=None, after=None):
+            """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
+    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة."""
+            if note is None and not BIGMODE["on"] and "support" in getattr(self, "set_secs", {}) \
+                    and getattr(self, "rep_ui", None):
+                self.show_settings("support")
+                self.report_form_game(p)
+                return
             try:
-                out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None)
+                out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None, note)
             except Exception as ex:  # noqa
                 QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
                 return
@@ -28974,6 +29006,8 @@ def qt_gui():
 
                     def done():
                         ok, info = res
+                        if after:
+                            after(ok)
                         if ok:
                             self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
                             QtWidgets.QMessageBox.information(
@@ -28989,6 +29023,8 @@ def qt_gui():
                     self.bridge.ui.emit(done)
                 threading.Thread(target=job, daemon=True).start()
                 return
+            if after:
+                after(True)
             reveal_file(out)
             QtWidgets.QApplication.clipboard().setText(out)
             QtWidgets.QMessageBox.information(
@@ -31481,8 +31517,8 @@ def qt_gui():
                     srow("globe", "رفع التقارير إلى GitHub",
                          "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                          % REPORT_REPO, rep_tok),
-                    srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-                         button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+                    srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
+                         button("فتح", "pillBtn", lambda: self.show_settings("support"))),
                 ]),
                 group("البيانات", [
                     srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
@@ -31502,6 +31538,7 @@ def qt_gui():
             if c4 is not None:
                 sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
             for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
+                                             ("support", "الإبلاغ عن مشكلة", "chart", self.build_support_section),
                                              ("about", "حول", "info", self.build_about_section)):
                 try:
                     sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
@@ -31570,6 +31607,9 @@ def qt_gui():
                         self.fade_in(stack.currentWidget().widget(), 200)
                     if key == "storage":
                         self.storage_refresh()
+                    elif key == "support":
+                        self.report_form_games()
+                        self.report_history()
                 # toggled وليس clicked: يعمل بالفأرة ولوحة المفاتيح وأدوات الوصول (VoiceOver يبدّل الزر ولا «ينقره»)
                 b.toggled.connect(lambda on, f=_show: on and f())
                 self.set_secs[key] = _show
@@ -31971,6 +32011,190 @@ def qt_gui():
                      button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
             ]))
             return box
+
+
+        def build_support_section(self, srow, rows_card):
+            """«الإبلاغ عن مشكلة» مثل Feedback في GameHub: اللعبة، نوع المشكلة، وصف بعدّاد، صور، ثم سجل التقارير.
+    الوصف والصور تدخل التقرير نفسه فأعرف المشكلة من أول قراءة."""
+            box = QtWidgets.QWidget()
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(18)
+            card = QtWidgets.QFrame()
+            card.setObjectName("setCard")
+            fl = QtWidgets.QVBoxLayout(card)
+            fl.setContentsMargins(24, 20, 24, 20)
+            fl.setSpacing(10)
+            fl.addWidget(label("اللعبة", "setTitle"))
+            game_cb = QtWidgets.QComboBox()
+            fl.addWidget(game_cb)
+            fl.addWidget(label("نوع المشكلة *", "setTitle"))
+            kind_cb = QtWidgets.QComboBox()
+            kind_cb.addItem("اختر…", "")
+            for k, t in REPORT_KINDS:
+                kind_cb.addItem(t, k)
+            fl.addWidget(kind_cb)
+            fl.addWidget(label("الوصف *", "setTitle"))
+            desc = QtWidgets.QPlainTextEdit()
+            desc.setPlaceholderText("صف المشكلة بالتفصيل:\n1. ماذا فعلت (مثلاً: عرّبت اللعبة ثم شغّلتها)\n"
+                                    "2. ماذا ظهر (مثلاً: الكلمات معكوسة في الحوار فقط)\n3. ماذا كنت تتوقع")
+            desc.setMinimumHeight(120)
+            desc.setMaximumHeight(200)
+            fl.addWidget(desc)
+            cnt = label("0/1000", "setDesc")
+            cnt.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+            fl.addWidget(cnt)
+            fl.addWidget(label("صور من اللعبة (اختياري، حتى 4)", "setTitle"))
+            irow = QtWidgets.QHBoxLayout()
+            imgs_lbl = label("لا توجد صور", "setDesc")
+            irow.addWidget(button("＋ إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
+            irow.addWidget(imgs_lbl, 1)
+            irow.addWidget(button("مسح", "link", lambda: self.report_form_clear_images()))
+            fl.addLayout(irow)
+            srow_ = QtWidgets.QHBoxLayout()
+            hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
+            srow_.addWidget(hint, 1)
+            send = button("إرسال التقرير", "accentPill", lambda: self.report_form_send())
+            send.setEnabled(False)
+            srow_.addWidget(send)
+            fl.addLayout(srow_)
+            v.addWidget(card)
+
+            hh = QtWidgets.QHBoxLayout()
+            hh.addWidget(label("التقارير السابقة", "setH2"))
+            hh.addStretch(1)
+            hh.addWidget(button("فتح المجلد", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "reports"))))
+            v.addLayout(hh)
+            hist = QtWidgets.QFrame()
+            hist.setObjectName("setCard")
+            hl = QtWidgets.QVBoxLayout(hist)
+            hl.setContentsMargins(0, 8, 0, 8)
+            hl.setSpacing(0)
+            v.addWidget(hist)
+
+            def _changed():
+                n = len(desc.toPlainText())
+                if n > 1000:
+                    c = desc.textCursor()
+                    desc.setPlainText(desc.toPlainText()[:1000])
+                    c.setPosition(1000)
+                    desc.setTextCursor(c)
+                    n = 1000
+                cnt.setText("%d/1000" % n)
+                send.setEnabled(bool(kind_cb.currentData()) and n >= 5)
+            desc.textChanged.connect(_changed)
+            kind_cb.currentIndexChanged.connect(lambda *_: _changed())
+            self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl)
+            self.report_form_games()
+            self.report_history()
+            return box
+
+
+        def report_form_games(self, select=None):
+            ui = getattr(self, "rep_ui", None)
+            if not ui:
+                return
+            cb = ui["game"]
+            cur = select if select is not None else cb.currentData()
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem("البرنامج نفسه (بدون لعبة)", "")
+            items = sorted(lib_load(), key=lambda e: -(e.get("last_played") or e.get("updated") or e.get("added") or 0))
+            for e in items[:80]:
+                if e.get("path"):
+                    cb.addItem(e.get("name") or game_name(e["path"]), e["path"])
+            i = cb.findData(cur or "")
+            cb.setCurrentIndex(max(0, i))
+            cb.blockSignals(False)
+
+
+        def report_form_game(self, p):
+            """فتح النموذج على لعبة معيّنة (من قائمة اللعبة أو بعد خطأ)."""
+            self.report_form_games(select=p or "")
+            try:
+                self.rep_ui["desc"].setFocus()
+            except (KeyError, RuntimeError):
+                pass
+
+
+        def report_form_add_image(self):
+            ui = self.rep_ui
+            fs, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "صور من اللعبة", os.path.expanduser("~"),
+                                                           "صور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
+            for f in fs:
+                if f not in ui["imgs"] and len(ui["imgs"]) < 4:
+                    ui["imgs"].append(f)
+            self.report_form_imgs_label()
+
+
+        def report_form_clear_images(self):
+            self.rep_ui["imgs"] = []
+            self.report_form_imgs_label()
+
+
+        def report_form_imgs_label(self):
+            ui = self.rep_ui
+            ui["imgs_lbl"].setText("، ".join(os.path.basename(x) for x in ui["imgs"]) or "لا توجد صور")
+
+
+        def report_form_send(self):
+            ui = self.rep_ui
+            p = ui["game"].currentData() or None
+            note = {"kind": ui["kind"].currentData(), "text": ui["desc"].toPlainText(), "images": list(ui["imgs"])}
+            ui["send"].setEnabled(False)
+            ui["send"].setText("جارٍ الإرسال…")
+
+            def after(ok):
+                try:
+                    ui["send"].setText("إرسال التقرير")
+                    if ok:
+                        ui["desc"].clear()
+                        ui["kind"].setCurrentIndex(0)
+                        self.report_form_clear_images()
+                        self.toast("✔ أُرسل التقرير", "قل في المحادثة «رفعت تقرير» وأطّلع عليه، ووصفك داخله.")
+                    else:
+                        ui["send"].setEnabled(True)
+                    self.report_history()
+                except RuntimeError:
+                    pass
+            self.report_ui(p, note, after)
+
+
+        def report_history(self):
+            ui = getattr(self, "rep_ui", None)
+            if not ui:
+                return
+            hl = ui["hist"]
+            while hl.count():
+                it = hl.takeAt(0)
+                if it is not None and it.widget() is not None:
+                    it.widget().deleteLater()
+            d = os.path.join(CACHE_DIR, "reports")
+            try:
+                fs = sorted((os.path.join(d, f) for f in os.listdir(d) if f.endswith(".zip")), key=os.path.getmtime,
+                            reverse=True)[:8]
+            except OSError:
+                fs = []
+            if not fs:
+                e_ = label("لم ترسل تقارير بعد.", "setDesc")
+                e_.setContentsMargins(22, 12, 22, 12)
+                hl.addWidget(e_)
+                return
+            for f in fs:
+                m = re.match(r"GameArabizer-report-(.+)-(\d{8})-(\d{6})\.zip$", os.path.basename(f))
+                nm = (m.group(1).replace("_", " ") if m else os.path.basename(f))
+                if nm == "general":
+                    nm = "البرنامج نفسه"
+                r = QtWidgets.QFrame()
+                rl = QtWidgets.QHBoxLayout(r)
+                rl.setContentsMargins(22, 10, 22, 10)
+                ic = QtWidgets.QLabel()
+                ic.setPixmap(make_icon("file", "#C9CDD6", 18).pixmap(18, 18))
+                rl.addWidget(ic)
+                rl.addWidget(label(nm, "setTitle"), 1)
+                rl.addWidget(label(fmt_ago(os.path.getmtime(f)) or "", "setDesc"))
+                rl.addWidget(button("إظهار", "link", lambda f=f: reveal_file(f)))
+                hl.addWidget(r)
         # ================= التنقل والسمات =================
         def go(self, i):
             if self.pages.currentIndex() == 1 and i != 1 and self.dirty:
