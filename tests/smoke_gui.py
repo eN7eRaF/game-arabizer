@@ -409,6 +409,8 @@ def drive():
         w.stores_open("steam")
         yield 500
         assert w.pages.currentIndex() == 6, "صفحة «ألعابي في المنصات» لم تُفتح"
+        ic_ = w.stores_chips["steam"].icon()
+        assert not ic_.isNull() and not ic_.pixmap(16, 16).isNull(), "شعار Steam الرسمي لم يُرسم"
         assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
         w.stores_list.setCurrentRow(0)
         yield 100

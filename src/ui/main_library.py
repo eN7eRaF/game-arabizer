@@ -257,7 +257,8 @@ def build_home(self):
         hr.setContentsMargins(18, 12, 14, 12)
         hr.setSpacing(10)
         ic = QtWidgets.QLabel()
-        ic.setPixmap(make_icon(icon_name, "#C9CDD6", 22).pixmap(22, 22))
+        ic.setPixmap((icon_name if isinstance(icon_name, QtGui.QIcon) else
+                      make_icon(icon_name, "#C9CDD6", 22)).pixmap(22, 22))
         hr.addWidget(ic)
         hr.addWidget(label(title, "sideTitle"), 1)
         fv.addLayout(hr)
@@ -321,7 +322,7 @@ def build_home(self):
     # بطاقات الحسابات: كل منصة مرتبطة لها بطاقة، وغير المرتبطة في بطاقة «اربط منصاتك»
     self.acct_ui = {}
     for kind in ACCT_KINDS:
-        f, lv = side_card(STORE_NAMES[kind], "globe")
+        f, lv = side_card(STORE_NAMES[kind], brand_icon(kind, "#E8EAF0", 22))  # شعار المنصة الرسمي
         st = pill("", None)
         f._hdr.addWidget(st)
         rb = button("", "pillIcon", lambda: self.accounts_check(force=True), "التحقق من الحساب الآن")
@@ -344,8 +345,9 @@ def build_home(self):
         sbox, svals = stats_box(STATS)
         lv.addWidget(sbox)
         if kind in STORE_ORDER:
-            lv.addWidget(button("🎮 كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn",
-                                lambda k=kind: self.stores_open(k)))
+            ab_ = button("كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn", lambda k=kind: self.stores_open(k))
+            ab_.setIcon(brand_icon(kind, "#E8EAF0", 16))
+            lv.addWidget(ab_)
         self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
     f, lv = side_card("اربط منصاتك", "plus")
     lv.addWidget(label("اربط حساباتك لتظهر كل ألعابك هنا وتثبّتها بضغطة، ويجلب البرنامج صورها ومعلوماتها.",
@@ -354,7 +356,9 @@ def build_home(self):
     grid.setSpacing(8)
     self.acct_link_btns = {}
     for i, kind in enumerate(ACCT_KINDS):
-        b_ = button("＋ " + STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
+        b_ = button(STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
+        b_.setIcon(brand_icon(kind, "#E8EAF0", 16))
+        b_.setIconSize(QtCore.QSize(16, 16))
         grid.addWidget(b_, i // 2, i % 2)
         self.acct_link_btns[kind] = b_
     lv.addLayout(grid)

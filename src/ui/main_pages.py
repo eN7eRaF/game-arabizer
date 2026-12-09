@@ -331,6 +331,10 @@ def build_settings(self):
     self.acct_rows = {}
     for kind in ACCT_KINDS:
         r_ = QtWidgets.QHBoxLayout()
+        bi_ = QtWidgets.QLabel()
+        bi_.setPixmap(brand_icon(kind, "#E8EAF0", 20).pixmap(20, 20))
+        bi_.setFixedWidth(26)
+        r_.addWidget(bi_)
         nm_ = label(STORE_NAMES[kind], "h3")
         nm_.setMinimumWidth(110)
         r_.addWidget(nm_)

@@ -641,7 +641,7 @@ def open_game(self, p):
     chips = QtWidgets.QHBoxLayout()
     chips.setSpacing(6)
     for c_ in srcs + ([eng] if eng else []):
-        chips.addWidget(label(c_, "chipOut"))
+        chips.addWidget(brand_chip(c_) if c_ in srcs else label(c_, "chipOut"))
     chips.addStretch(1)
     ipl.addLayout(chips)
     ipl.addSpacing(10)
