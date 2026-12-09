@@ -762,7 +762,7 @@ def open_game(self, p):
                     ("إعادة التسمية", lambda: (self.rename_game(p), self.open_game(p))),
                     ("فتح مجلد اللعبة", lambda: self.open_folder(p)),
                     ("إنشاء تقرير مشكلة", lambda: self.report_ui(p)),
-                    ("إزالة من المكتبة", lambda: (lib_remove(p), self.go(0)))):
+                    ("🗑 إلغاء التثبيت…", lambda: self.uninstall_ui(p))):
         acl.addWidget(button(txt, "flat", cb))
     side.addWidget(acts)
     side.addStretch(1)

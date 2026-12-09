@@ -1205,6 +1205,48 @@ class LibgdxTranslationPack(unittest.TestCase):
         self.assertEqual(cmd[-3:], ["-cp", jar, "com.majalis.Desktop"])
 
 
+class Uninstall(unittest.TestCase):
+    """إلغاء التثبيت مثل GameHub: مع خيار الاحتفاظ بالملفات، وحذف آمن (سلة المهملات، ولا مجلدات عامة أبداً)."""
+
+    def _add(self, path, **kw):
+        os.makedirs(path, exist_ok=True)
+        _write(os.path.join(path, "game.txt"), "x")
+        APP.lib_add_discovered(dict({"name": os.path.basename(path), "path": path, "engine": "custom", "label": ""}, **kw))
+        return APP.lib_get(path)
+
+    def test_keep_files_only_removes_from_library(self):
+        g = os.path.join(HOME, "Games", "KeepMe")
+        e = self._add(g)
+        self.assertEqual(APP.uninstall_game(e, keep_files=True), ("removed", None))
+        self.assertIsNone(APP.lib_get(g))
+        self.assertTrue(os.path.isdir(g))
+
+    def test_trash_and_safety(self):
+        g = os.path.join(HOME, "Games", "itch", "TrashMe")
+        e = self._add(g)
+        moved = []
+        old = APP.move_to_trash
+        APP.move_to_trash = lambda path: (moved.append(path), shutil.rmtree(path))[0]
+        try:
+            st, where = APP.uninstall_game(e)
+            self.assertEqual((st, where), ("trashed", os.path.abspath(g)))
+            self.assertIsNone(APP.lib_get(g))
+            for bad in (HOME, os.path.join(HOME, "Games"), os.path.join(HOME, "Games", "itch")):
+                self.assertIsNone(APP.uninstall_target({"path": bad})[0], bad)
+            outer = os.path.join(HOME, "Games", "Pack")
+            self._add(os.path.join(outer, "Inner"))
+            self.assertIsNone(APP.uninstall_target({"path": outer})[0])  # فيه لعبة أخرى من المكتبة
+        finally:
+            APP.move_to_trash = old
+        self.assertEqual(moved, [os.path.abspath(g)])
+
+    def test_steam_game_uses_steam(self):
+        g = os.path.join(HOME, ".steam", "steam", "steamapps", "common", "SteamGame")
+        e = self._add(g, appid="4466620")
+        self.assertEqual(APP.uninstall_game(e), ("steam", "steam://uninstall/4466620"))
+        self.assertTrue(os.path.isdir(g))  # Steam يحذفها بنفسه
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

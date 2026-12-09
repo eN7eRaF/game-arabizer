@@ -887,3 +887,78 @@ def store_art_fetch(g):
         return p
     except Exception:  # noqa
         return None
+
+
+# ---------- إلغاء تثبيت لعبة ----------
+def uninstall_target(entry):
+    """المجلد الذي يُحذف عند إلغاء تثبيت اللعبة، أو (None, السبب) إن كان حذفه غير آمن."""
+    p = os.path.abspath(entry.get("path") or "")
+    if not os.path.isdir(p) and not (p.endswith(".app") and os.path.exists(p)):
+        return None, "مجلد اللعبة غير موجود (ربما حُذف من قبل)."
+    for k, d in (stores_load().get("installs") or {}).items():  # ثبّته البرنامج: نحذف مجلد التثبيت كله
+        d = os.path.abspath(d)
+        if p == d or p.startswith(d + os.sep):
+            p = d
+            break
+    h = os.path.abspath(os.path.expanduser("~"))
+    protected = {os.path.abspath(x) for x in (
+        "/", h, CACHE_DIR, os.path.join(h, "Games"), os.path.join(h, "Games", "itch"), os.path.join(h, "Games", "GOG"),
+        os.path.join(h, "Desktop"), os.path.join(h, "Documents"), os.path.join(h, "Downloads"), os.path.join(h, "Library"),
+        os.path.join(h, "Applications"), "/Applications", os.path.dirname(os.path.abspath(sys.argv[0] or ".")))}
+    if p in protected or len([x for x in p.split(os.sep) if x]) < 3 or os.path.basename(p).lower() in (
+            "common", "steamapps", "games", "gamehub", "steam"):
+        return None, "لن أحذف هذا المجلد لأنه ليس مجلد لعبة واحدة:\n%s" % p
+    if os.path.abspath(CACHE_DIR).startswith(p + os.sep):
+        return None, "هذا المجلد فيه بيانات البرنامج نفسه."
+    for e in lib_load():  # ألعاب أخرى داخل هذا المجلد: لا نحذفها معه
+        q = os.path.abspath(e.get("path") or "")
+        if q != os.path.abspath(entry.get("path") or "") and (q == p or q.startswith(p + os.sep)):
+            return None, "في هذا المجلد لعبة أخرى من مكتبتك (%s)، فلن أحذفه." % (e.get("name") or q)
+    return p, None
+
+
+def move_to_trash(path):
+    """ينقل المجلد إلى سلة المهملات (يمكن استرجاعه). يعيد None أو رسالة الخطأ. لا يحذف نهائياً أبداً."""
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            s = path.replace("\\", "\\\\").replace('"', '\\"')
+            r = subprocess.run(["/usr/bin/osascript", "-e", 'tell application "Finder" to delete (POSIX file "%s")' % s],
+                               capture_output=True, text=True, timeout=600)
+        elif os.name == "nt":
+            ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+                  "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:ARABIZER_TRASH, 'OnlyErrorDialogs', 'SendToRecycleBin')")
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, ARABIZER_TRASH=path))
+        else:
+            r = subprocess.run(["gio", "trash", path], capture_output=True, text=True, timeout=600)
+    except Exception as ex:  # noqa
+        return str(ex)
+    if os.path.exists(path):
+        return (r.stderr or r.stdout or "تعذّر النقل إلى سلة المهملات").strip()[:300]
+    return None
+
+
+def uninstall_game(entry, keep_files=False):
+    """إلغاء تثبيت لعبة: تُزال من المكتبة دائماً؛ ومع حذف الملفات: Steam يتولى ألعابه (steam://uninstall)،
+    وغيرها يُنقل مجلدها إلى سلة المهملات. يعيد (الحالة، رسالة): removed / steam / trashed / error."""
+    p = os.path.abspath(entry.get("path") or "")
+    if keep_files:
+        lib_remove(p)
+        return "removed", None
+    appid = entry.get("appid") or steam_info(p)[0]
+    if appid and "steamapps" in p.split(os.sep) and not gamehub_appid(p):
+        lib_remove(p)
+        return "steam", "steam://uninstall/%s" % appid
+    target, why = uninstall_target(entry)
+    if not target:
+        return "error", why
+    err = move_to_trash(target)
+    if err:
+        return "error", "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
+    lib_remove(p)
+    d = stores_load()
+    if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
+        d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
+        stores_save(d)
+    return "trashed", target

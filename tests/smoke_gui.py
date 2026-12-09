@@ -335,6 +335,9 @@ def drive():
         yield 200
         w.native_js_failure(rpgm, None, ("TypeError: x", "enc_lv2d.js"), None)  # خطأ إضافة في التشغيل الأصلي
         yield 200
+        w.uninstall_ui(rpgm)  # نافذة إلغاء التثبيت (تُغلق بلا تأكيد: اللعبة تبقى)
+        yield 200
+        assert app_mod.lib_get(rpgm), "إلغاء التثبيت نفّذ بلا تأكيد"
         w.ue_live_off_ui(renpy)  # لعبة بلا UE4SS: لا شيء يحدث ولا خطأ
         yield 100
         w.go(0)
