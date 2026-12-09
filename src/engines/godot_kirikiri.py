@@ -372,6 +372,8 @@ def engine_pre_prepare(info, log=print):
                     o.write(_kag_decode(raw))
         info["files"] = files
         log("Kirikiri: استُخرج %d ملف نصوص" % len(files))
+    if info.get("jar") and info.get("jar_text"):  # Java / libGDX: النصوص من داخل ‎.jar‎ إلى مجلد عمل
+        java_tr_prepare(info, log)
     if info.get("asar") and os.path.isfile(info["asar"]):
         work = info["work"]
         if not os.path.isdir(work):
@@ -385,6 +387,8 @@ def engine_pre_prepare(info, log=print):
 
 
 def engine_post_finish(info, log=print):
+    if info.get("engine") == "libgdx" and info.get("jar"):
+        java_tr_finish(info, log)
     if info.get("engine") == "rgss":
         install_rgss_font(info, log)
     if info.get("engine") == "wolf":

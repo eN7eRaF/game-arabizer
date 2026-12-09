@@ -305,6 +305,23 @@ def launch_game(entry):
             if rgss_needs_rtp(t, v) and not find_rtp(v):
                 return None, "NEED_RTP"
             return run_mkxpz(t, v, exe), None
+        if k == "java":
+            pk = packr_config(t)
+            java = java_binary(pk[0] if pk else t)
+            if not pk:
+                return None, "تعذر قراءة إعداد تشغيل لعبة Java"
+            if not java:
+                return None, "NEED_JAVA"
+            logp = os.path.join(CACHE_DIR, "logs", "java_%s.log" % re.sub(r"\W+", "_", os.path.basename(pk[0]))[:60])
+            os.makedirs(os.path.dirname(logp), exist_ok=True)
+            lf = open(logp, "w", encoding="utf-8", errors="replace")
+            cmd = java_launch_cmd(pk[0], pk[1], java)
+            lf.write("$ %s\n" % " ".join(cmd))
+            lf.flush()
+            p = subprocess.Popen(cmd, cwd=pk[0], stdout=lf, stderr=subprocess.STDOUT)
+            p.arabizer_log = logp
+            p.arabizer_native = True
+            return p, None
         if k == "nwjs":
             nw = find_nwjs()
             if not nw:

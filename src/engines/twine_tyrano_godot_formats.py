@@ -284,6 +284,9 @@ class GodotTextHandler(Handler):
 
 
 def handler_for(path):
+    h = java_tr_handler(path)  # نصوص لعبة libGDX المستخرجة من ‎.jar‎ (لها صيغها الخاصة)
+    if h:
+        return h
     base = os.path.basename(path)
     ext = os.path.splitext(base)[1].lower()
     if ext in (".tscn", ".tres", ".dtl", ".dialogue"):

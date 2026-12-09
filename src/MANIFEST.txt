@@ -10,6 +10,7 @@ translation/translator.py
 engines/presets_detect.py
 engines/html_unreal_wolf.py
 engines/godot_kirikiri.py
+engines/libgdx_java.py
 platform/install_patches.py
 engines/unity_infile.py
 engines/fonts_live_hooks.py
