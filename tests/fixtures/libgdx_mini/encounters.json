@@ -1,0 +1,184 @@
+{
+	"EMPTY": [
+		{
+			"text": "",
+			"ambient": "NULL_MUSIC",
+			"ambientVolume": 1
+		}
+	],
+	"BLANK": [
+		{
+			"text": ".",
+			"music": "NULL_MUSIC",
+			"musicVolume": 1
+		}
+	],
+	"TROJA-INTRO": [
+		{
+			"text": "ERROR: could not load file.",
+			"music": "CREEPY_MUSIC",
+			"musicVolume": 1
+		},
+		{
+			"text": "...Attempting to recover file from directory cache..."
+		},
+		{
+			"text": "...Attempting to recover file from data store..."
+		},
+		{
+			"text": "...Attem&A037&B5FD t##################...",
+			"background": "NULL"
+		},
+		{
+			"text": "CRITICAL ER #!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!#!#!#!#!#!##!##WWW!#!#!#!##!!#!"
+		},
+		{
+			"text": "        "
+		},
+		{
+			"text": "..."
+		},
+		{
+			"text": "................."
+		},
+		{
+			"text": "...",
+			"animatedForeground": {
+				"animation": "TROJA",
+				"parameters": []
+			},
+			"sound": "ROBOTIC_SCREAM",
+			"music": "HORROR_MUSIC",
+			"musicVolume": 1
+		},
+		{
+			"text": "..."
+		},
+		{
+			"text": "..."
+		},
+		{
+			"text": "..."
+		}
+	],
+	"TROJA-RETURN": [
+		{
+			"speaker": "???",
+			"text": "\"Hey again, fuckpig.\"",
+			"animatedForeground": {
+				"animation": "TROJA",
+				"parameters": [
+					{
+						"type": "SIMPLE",
+						"variant": "Smile"
+					}
+				]
+			}
+		},
+		{
+			"text": "..."
+		},
+		{
+			"speaker": "???",
+			"text": "\"What? Surprised? You broke it again, didn't you? I told you... if you kept breaking things...\"",
+			"animatedForeground": {
+				"animation": "TROJA",
+				"parameters": []
+			}
+		},
+		{
+			"speaker": "???",
+			"text": "\"...then next time, it'd be your ass. Didn't I?\"",
+			"animatedForeground": {
+				"animation": "TROJA",
+				"parameters": [
+					{
+						"type": "SIMPLE",
+						"variant": "Smile"
+					}
+				]
+			}
+		},
+		{
+			"speaker": "???",
+			"text": "\"Don't worry, I work fast. Billions-of-cycles-a-second fast. Running on your hardware, after all. Speaking of hardware... how do you like it?\" "
+		},
+		{
+			"speaker": "???",
+			"text": "\"Well... grit your teeth and get ready for some port forwarding and docking. Like I said.... I'm coming in through the backdoor....\""
+		},
+		{
+			"speaker": "???",
+			"text": "\"...and I've got a few petabytes of data saved up. So get ready to handle the overflow.\""
+		},
+		{
+			"speaker": "???",
+			"text": "\"Well, let me not spoil the surprise. Here, I come, fuckpig.\""
+		},
+		{
+			"text": "...",
+			"ambient": "HEARTBEAT",
+			"ambientVolume": 1
+		},
+		{
+			"text": "..."
+		},
+		{
+			"text": "..."
+		},
+		{
+			"text": "",
+			"sound": "CUM"
+		},
+		{
+			"text": "",
+			"sound": "FEMALE_STRAIN_GRUNT"
+		},
+		{
+			"text": "",
+			"sound": "CUMFART"
+		},
+		{
+			"text": "",
+			"sound": "THWAPPING"
+		},
+		{
+			"text": "",
+			"sound": "UNPLUGGED_POP"
+		},
+		{
+			"text": "",
+			"sound": "DEEP_IMPACT"
+		},
+		{
+			"text": "",
+			"sound": "CHACHING"
+		},
+		{
+			"text": "",
+			"sound": "DRUM_SOUND"
+		},
+		{
+			"text": "...",
+			"background": "NULL",
+			"animatedForeground": {
+				"animation": "BUTTBANG",
+				"parameters": []
+			},
+			"ambient": "NULL_MUSIC",
+			"ambientVolume": 1,
+			"sex": {
+				"analSex": 1,
+				"creampies": 5,
+				"facial": 1,
+				"kiss": 1,
+				"touchesProstate": true,
+				"pullsHair": true,
+				"handlebar": true,
+				"swivelAmount": 1,
+				"spanking": "HARD_RANDOM",
+				"other": "UNKNOWN"
+			}
+		}
+	]
+}

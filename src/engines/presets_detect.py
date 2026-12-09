@@ -17,6 +17,7 @@ ENGINE_PRESETS = {
     "lamb": ("Rolling Crown (HTML / Electron)", "none"),
     "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
     "wolf": ("WOLF RPG Editor", "reshape_reverse"),
+    "libgdx": ("Java / libGDX (حزمة ترجمة)", "reshape_reverse"),
     "custom": ("مخصص", None),
 }
 
@@ -239,6 +240,10 @@ def detect_game(folder):
         if r:
             return r
         return res("unreal", [], "لعبة Unreal: لم أجد أرشيفات ‎.pak‎ فيها نصوص قابلة للتعريب.")
+    # --- Java / libGDX بنظام حزم الترجمة (Tales of Androgyny): ملف ‎.jar‎ في المجلد أو مجلد داخله ---
+    r = detect_java_tr(f)
+    if r:
+        return r
     # --- QSP (يشمل ألعاب Quest Navigator: assets/standalone_content/start.qsp) ---
     qsps = qsp_files(f)
     if qsps:

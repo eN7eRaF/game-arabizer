@@ -419,7 +419,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java")
 
 
 def find_launch(entry):
@@ -487,6 +487,10 @@ def find_launch(entry):
             return {"kind": "app", "target": apps[0]}
     if os.name != "nt" and "run_bepinex.sh" in names:
         return {"kind": "sh", "target": os.path.join(root, "run_bepinex.sh")}
+    if os.name != "nt" and entry.get("native") is not False:
+        pk = packr_config(root)  # لعبة Java (libGDX) بنسخة ويندوز: تعمل بـ Java مباشرة بلا Wine
+        if pk:
+            return {"kind": "java", "target": pk[0]}
     exes = [os.path.join(root, n) for n in names if n.lower().endswith(".exe") and not SKIP_EXE.search(n)]
     if entry.get("engine") == "twine":
         h = [os.path.join(root, n) for n in names if n.lower().endswith((".html", ".htm"))]

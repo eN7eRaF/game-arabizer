@@ -1125,6 +1125,86 @@ class RenpyWordOrder(unittest.TestCase):
         self.assertEqual(self._run(True, True)[0], False)
 
 
+class LibgdxTranslationPack(unittest.TestCase):
+    """Tales of Androgyny (Java / libGDX): النصوص داخل ‎.jar‎ بنظام حزم الترجمة الرسمي. نكتب حزمة translations/ar
+    (ملف اللعبة لا يتغير)، ونحافظ على صيغ ICU (select/plural والمتغيرات)."""
+
+    def _game(self):
+        import zipfile
+        top = tempfile.mkdtemp(prefix="toa-")
+        g = os.path.join(top, "Tales Of Androgyny Win64")
+        os.makedirs(g)
+        fx = os.path.join(H.FIXTURES, "libgdx_mini")
+        jar = os.path.join(g, "TalesOfAndrogyny.jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            z.write(os.path.join(fx, "strings.properties"), "translation/strings.properties")
+            z.write(os.path.join(fx, "encounters.json"), "script/encounters.json")
+            z.writestr("com/majalis/translation/TranslationManifest.class", b"\xca\xfe")
+        _write(os.path.join(g, "TalesOfAndrogyny.json"), json.dumps(
+            {"jrePath": "jre", "classPath": ["TalesOfAndrogyny.jar"], "mainClass": "com.majalis.Desktop", "vmArgs": ["-Xmx1G"]}))
+        return top, g, jar
+
+    def test_icu_units_and_rebuild(self):
+        msg = "{1, select, you{You are} other{{1} is}} spanked {2} on {poss0} {3} cheek!"
+        u = dict(APP.icu_units(msg))
+        self.assertEqual(u[""], "{#c0} spanked {2} on {poss0} {3} cheek!")
+        self.assertEqual(u["/c0:you"], "You are")
+        self.assertEqual(u["/c0:other"], "{1} is")
+        out = APP.icu_rebuild(msg, {"": "ضُرب {#c0} {2} على {3} {poss0}!", "/c0:you": "أنت", "/c0:other": "{1}"})
+        self.assertEqual(out, "ضُرب {1, select, you {أنت} other {{1}}} {2} على {3} {poss0}!")
+        pl = "{0, plural, =0{Never!} =1{1 time.} other{{0} times.}}"
+        self.assertEqual(sorted(dict(APP.icu_units(pl))), ["/c0:=0", "/c0:=1", "/c0:other"])
+        self.assertEqual(APP.icu_rebuild(pl, {}), "{0, plural, =0 {Never!} =1 {1 time.} other {{0} times.}}")
+
+    def test_properties_escape_roundtrip(self):
+        s = "مرحباً = {0}\nسطر"
+        self.assertEqual(APP._props_unescape(APP._props_escape(s)), s)
+        self.assertTrue(all(ord(c) < 128 for c in APP._props_escape(s)))
+
+    def test_detect_arabize_pack_and_restore(self):
+        top, g, jar = self._game()
+        before = open(jar, "rb").read()
+        info = APP.detect_game(top)
+        self.assertEqual((info["engine"], os.path.abspath(info["root"])), ("libgdx", os.path.abspath(g)))
+        old = APP._cached
+        APP._cached = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))  # الخطوط: بلا إنترنت في الفحص
+        try:
+            res = APP.arabize_game(top, dict(APP.load_cfg(), provider="google"), APP.Callbacks(log=lambda m: None))
+        finally:
+            APP._cached = old
+        self.assertTrue(res.get("ok"), res)
+        self.assertGreater(res["total"], 100)
+        pack = os.path.join(g, "translations", "ar")
+        man = json.loads(_read(os.path.join(pack, "manifest.json")))
+        self.assertTrue(H.has_arabic(man["languageName"]))
+        props = _read(os.path.join(pack, "assets", "translation", "strings.properties"))
+        line = [l for l in props.split("\n") if l.startswith("spanking.battle=")][0]
+        val = APP._props_unescape(line.split("=", 1)[1])
+        self.assertIn("{1, select, you {", val)
+        self.assertIn("{poss0}", val)
+        self.assertTrue(H.has_arabic(val))
+        self.assertTrue(props.startswith("empty="))  # اللعبة تتجاهل أول سطر في الملف: يبقى في مكانه
+        enc = json.loads(_read(os.path.join(pack, "assets", "script", "encounters.json")))
+        texts = [e["text"] for e in enc["TROJA-INTRO"][:3]]
+        self.assertTrue(texts and all(H.has_arabic(t) for t in texts), texts)
+        self.assertEqual(enc["TROJA-INTRO"][0]["music"], "CREEPY_MUSIC")
+        self.assertEqual(open(jar, "rb").read(), before)  # ملف اللعبة نفسه لم يتغير
+        APP.restore_original(top)
+        self.assertFalse(os.path.exists(os.path.join(g, "translations")))
+        self.assertFalse(os.path.exists(os.path.join(g, "_arabizer_work")))
+
+    def test_launch_with_java(self):
+        if os.name == "nt":
+            self.skipTest("ويندوز يشغّل ملف exe اللعبة")
+        top, g, jar = self._game()
+        how = APP.find_launch({"path": top, "engine": "libgdx", "launch": "direct"})
+        self.assertEqual(how, {"kind": "java", "target": g})
+        d, c = APP.packr_config(top)
+        cmd = APP.java_launch_cmd(d, c, "/x/java")
+        self.assertEqual(cmd[:2], ["/x/java", "-Xmx1G"])
+        self.assertEqual(cmd[-3:], ["-cp", jar, "com.majalis.Desktop"])
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

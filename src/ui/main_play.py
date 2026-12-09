@@ -61,6 +61,11 @@ def play(self, p, skip_upd=False):
     if err == "NEED_NWJS":
         self.install_nwjs_ui(lambda: self.play(p))
         return
+    if err == "NEED_JAVA":
+        self.install_runtime_ui(lambda pr, st: java_install(st or (lambda m: None), pr), "Java",
+                                "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)...",
+                                lambda: self.play(p), title="تشغيل بدون Wine")
+        return
     if err == "NEED_QSPIDER":
         self.install_runtime_ui(install_qspider, "qSpider",
                                 "⏳ تجهيز تشغيل ألعاب QSP على الماك بدون Wine (مرة واحدة)...",
