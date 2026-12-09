@@ -270,8 +270,9 @@ def drive():
         assert type(w.game_body).__name__ == "AmbientBody", "خلفية صفحة اللعبة ليست AmbientBody"
         red = _G.QImage(64, 36, _G.QImage.Format.Format_RGB32)
         red.fill(_G.QColor(200, 30, 30))
-        w.game_stage.push_tone(red)  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
-        yield 1200
+        w.game_stage.art.pm = _G.QPixmap.fromImage(red)  # المشهد المعروض نفسه أحمر (فلا يعيده تحديث آخر للونه القديم)
+        w.game_stage.push_tone()  # مشهد جديد (صورة أو إطار فيديو): الخلفية تتلوّن به بنعومة
+        yield 1600
         c_ = w.game_body.color
         assert c_ is not None and c_.red() > c_.blue() + 60, "الخلفية لم تتبع لون المشهد: %s" % (c_ and c_.name())
         ok("✔ صفحة اللعبة: الخلفية تتلوّن بلون المشهد المعروض")
@@ -360,6 +361,16 @@ def drive():
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)
             yield 300
+        # أدوات الوصول (VoiceOver) «تبدّل» زر القسم بدل نقره: يجب أن تتغير الصفحة أيضاً
+        navb = [b_ for b_ in w.findChildren(QtWidgets.QToolButton) if b_.objectName() == "setNavBtn"
+                and b_.text().strip() == "حول"]
+        assert navb, "زر «حول» غير موجود"
+        w.show_settings("general")
+        yield 200
+        navb[0].toggle()
+        yield 300
+        h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
+        assert "حول" in h1, "تبديل زر القسم لم يغيّر الصفحة: %s" % h1
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
