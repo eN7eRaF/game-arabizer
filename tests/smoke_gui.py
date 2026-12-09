@@ -390,6 +390,16 @@ def drive():
         yield 300
         h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
         assert "حول" in h1, "تبديل زر القسم لم يغيّر الصفحة: %s" % h1
+        # البحث في الإعدادات: يبقي الأقسام المطابقة وينتقل لأولها
+        w.set_find.setText("التحديث التلقائي")
+        yield 300
+        h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
+        assert "عام" in h1, "البحث لم ينتقل لقسم «عام»: %s" % h1
+        vis = [b_.text().strip() for b_ in w.findChildren(QtWidgets.QToolButton)
+               if b_.objectName() == "setNavBtn" and b_.isCheckable() and b_.isVisible()]
+        assert "عام" in vis and "التخزين" not in vis, "فلترة الأقسام لا تعمل: %s" % vis
+        w.set_find.setText("")
+        yield 200
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
