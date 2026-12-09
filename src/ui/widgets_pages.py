@@ -1150,8 +1150,8 @@ class AmbientBody(QtWidgets.QWidget):
         w, h = self.width(), self.height()
         g = QtGui.QRadialGradient(QtCore.QPointF(w * 0.42, 0), max(w, 600) * 0.75)
         c = self.color
-        g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 74))
-        g.setColorAt(0.55, QtGui.QColor(c.red(), c.green(), c.blue(), 22))
+        g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 115))
+        g.setColorAt(0.55, QtGui.QColor(c.red(), c.green(), c.blue(), 36))
         g.setColorAt(1.0, QtGui.QColor(0, 0, 0, 0))
         p.fillRect(QtCore.QRect(0, 0, w, min(h, int(max(w, 600) * 0.8))), QtGui.QBrush(g))
         p.end()

@@ -614,7 +614,8 @@ def build_settings_shell(self, cards):
                 self.fade_in(stack.currentWidget().widget(), 200)
             if key == "storage":
                 self.storage_refresh()
-        b.clicked.connect(_show)
+        # toggled وليس clicked: يعمل بالفأرة ولوحة المفاتيح وأدوات الوصول (VoiceOver يبدّل الزر ولا «ينقره»)
+        b.toggled.connect(lambda on, f=_show: on and f())
         self.set_secs[key] = _show
     nv.addStretch(1)
     hl.addWidget(nav)

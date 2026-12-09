@@ -360,6 +360,15 @@ def drive():
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)
             yield 300
+        # أدوات الوصول (VoiceOver) «تبدّل» زر القسم بدل نقره: يجب أن تتغير الصفحة أيضاً
+        navb = [b_ for b_ in w.findChildren(QtWidgets.QToolButton) if b_.objectName() == "setNavBtn"
+                and b_.text().strip() == "حول"]
+        assert navb, "زر «حول» غير موجود"
+        w.show_settings("general")
+        yield 200
+        navb[0].toggle()
+        yield 300
+        assert app_mod.cfg.get("settings_sec") == "about", "تبديل زر القسم لم يغيّر الصفحة"
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
