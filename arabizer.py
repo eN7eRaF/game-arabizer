@@ -6901,6 +6901,10 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
                 first = posixpath.normpath(posixpath.join(d, pfiles[0])) if pfiles else None
                 png0 = z.read(first) if first and first in names else b""
                 stem = posixpath.splitext(posixpath.basename(rel))[0]
+                if not pfiles or not all(posixpath.normpath(posixpath.join(d, pf)) in names for pf in pfiles):
+                    # صفحات الخط غير موجودة بأسمائها (مثل caligostro128_outline): نسخة منه في الحزمة تجعل
+                    # اللعبة تبحث عن صفحات غير موجودة فتتوقف، فنتركه كما هو
+                    continue
                 # أسماء لا تطابق منطقة في atlas ولا صورة باسم الخط: Skin يحمّل الخط حينها بكل صفحاته
                 # (وإلا يحمّله بصورة واحدة فيتوقف: «index can't be >= size: 1 >= 1»)
                 res = bmfont_add_arabic(txt, png0, chars, ttf_path, "%s_arpage.png" % stem)
@@ -6918,8 +6922,6 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
                     os.remove(os.path.join(dst_dir, "%s_ar.png" % stem))
                 except OSError:
                     pass
-                if not all(posixpath.normpath(posixpath.join(d, pf)) in names for pf in pfiles):
-                    continue  # صفحة أصلية داخل atlas فقط: يبقى للتحميل المباشر، ولا نوجّه إليه ملفات Skin
                 for pf in pfiles:  # الصفحات الأصلية بجانب ‎.fnt‎ الجديد (اللعبة تقرأها من مجلده)
                     src = posixpath.normpath(posixpath.join(d, pf))
                     if src in names:

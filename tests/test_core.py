@@ -1336,6 +1336,7 @@ class LibgdxBitmapFonts(unittest.TestCase):
             z.writestr("ui/cc/skin.atlas", "\nskin.png\nsize: 64,64\nformat: RGBA8888\nfilter: Nearest,Nearest\nrepeat: none\n"
                                          "Box\n  rotate: false\n  xy: 0, 0\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n  index: -1\n")
             z.writestr("ui/cc/skin.png", buf.getvalue())
+            z.writestr("ui/broken.fnt", fnt.replace("Toggle Selection.png", "broken page.png"))  # صفحته غير موجودة
             z.writestr("ui/other.json", "{ com.badlogic.gdx.graphics.g2d.BitmapFont: { t: { file: Missing.fnt } } }")
         assets = os.path.join(g, "translations", "ar", "assets")
         text = APP.arabize("الرجاء تحديد فئة!", "reshape_reverse")
@@ -1365,6 +1366,7 @@ class LibgdxBitmapFonts(unittest.TestCase):
         self.assertIn("file: Toggle Selection_ar.fnt", sk)
         self.assertTrue(os.path.isfile(os.path.join(d, "Toggle Selection_ar.fnt")))
         self.assertFalse(os.path.exists(os.path.join(d, "Toggle Selection_ar.png")))
+        self.assertFalse(os.path.exists(os.path.join(assets, "ui", "broken.fnt")))  # لا نسخة بصفحات مفقودة
         self.assertFalse(os.path.isfile(os.path.join(assets, "ui", "other.json")))
 
 
