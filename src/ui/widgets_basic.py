@@ -666,8 +666,11 @@ class GlassFilters(QtWidgets.QFrame):
                 self.chips.append((cb, i, c))
             v.addWidget(row)
         self.sync()
-        self.setFixedWidth(min(460, max(320, host.width() // 3)))
-        self.adjustSize()
+        w_ = min(460, max(320, host.width() // 3))
+        self.setFixedWidth(w_)
+        self.layout().activate()
+        h_ = self.layout().totalHeightForWidth(w_) if self.layout().hasHeightForWidth() else -1
+        self.setFixedHeight(max(h_, self.layout().totalSizeHint().height()))  # الشرائح داخل اللوحة لا تحتها
         self.bg = None
         self.place()
         QtWidgets.QApplication.instance().installEventFilter(self)
@@ -682,11 +685,17 @@ class GlassFilters(QtWidgets.QFrame):
         y = min(a.y(), max(8, self.host.height() - self.height() - 8))
         rect = QtCore.QRect(x, y, self.width(), self.height())
         try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
-            snap = self.host.grab(rect)
-            small = snap.scaled(max(1, rect.width() // 12), max(1, rect.height() // 12),
-                                Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            self.bg = small.scaled(rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
-                                   Qt.TransformationMode.SmoothTransformation)
+            snap = self.host.grab(rect)  # على Retina تأتي اللقطة بضعف الحجم: نصغّر بالبكسل ثم نعيدها بحجم منطقي
+            small = snap.toImage().scaled(max(1, rect.width() // 14), max(1, rect.height() // 14),
+                                          Qt.AspectRatioMode.IgnoreAspectRatio,
+                                          Qt.TransformationMode.SmoothTransformation)
+            small.setDevicePixelRatio(1.0)
+            mid = small.scaled(max(2, rect.width() // 4), max(2, rect.height() // 4),
+                               Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            big = mid.scaled(rect.width(), rect.height(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+            big.setDevicePixelRatio(1.0)
+            self.bg = QtGui.QPixmap.fromImage(big)
         except Exception:  # noqa
             self.bg = None
         self.setGeometry(rect)

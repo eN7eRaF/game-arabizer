@@ -249,6 +249,10 @@ def drive():
         yield 300
         gl = w._glass
         assert gl is not None and gl.isVisible() and gl.bg is not None, "لوحة الفلترة لم تظهر"
+        assert gl.bg.width() == gl.width() and abs(gl.bg.devicePixelRatio() - 1.0) < 0.01, "خلفية اللوحة بحجم خاطئ"
+        for _cb, _i, c_ in gl.chips:  # فحص 5.79: الشرائح كانت تخرج تحت حدود اللوحة
+            r_ = QtCore.QRect(c_.mapTo(gl, QtCore.QPoint(0, 0)), c_.size())
+            assert gl.rect().contains(r_), "شريحة «%s» خارج اللوحة" % c_.text()
         chip = [c for cb, i, c in gl.chips if c.text() == "معرّبة"][0]
         chip.click()
         yield 400
@@ -446,7 +450,10 @@ def drive():
         ok("✔ ترجمة الشاشة: الطبقة تعرض العربية، الإيقاف يعمل، والترجمات تُحفظ وتُستخدم في المرة الثانية")
 
         state["step"] = "settings sections"
-        assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerBtn"], \
+        tg_ = [c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.objectName() == "toggle"]
+        assert len(tg_) >= 3, "خيارات الإعدادات ليست مفاتيح تشغيل: %d" % len(tg_)
+        assert not w.rep_ui["send"].isEnabled()
+        assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerPill"], \
             "منطقة الخطر غير موجودة في «عام»"
         for key in ("general", "storage", "about"):
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
@@ -521,6 +528,8 @@ def drive():
             w.stores_chips["steam"].layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, \
             "شعار Steam ملتصق بالاسم أو على يمينه"
         assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
+        assert not w.stores_list.item(0).icon().pixmap(115, 54).isNull(), "لعبة بلا صورة بلا غلاف بديل"
+        assert "\n" in w.stores_list.item(0).text() and "Windows" not in w.stores_list.item(0).text()
         w.stores_list.setCurrentRow(0)
         yield 100
         assert "Steam" in w.stores_act.text(), "زر التثبيت لم يظهر: %r" % w.stores_act.text()

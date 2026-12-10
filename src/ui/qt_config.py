@@ -84,6 +84,21 @@ def qss(theme, accent=None):
         c["chev"] = chev.replace("\\", "/")
     except OSError:
         c["chev"] = ""
+    try:  # مفاتيح التشغيل (on/off) بلون التمييز الحالي
+        tg = {}
+        off_ = "#C4C8D2" if theme == "light" else "#4A4C52"
+        for st, track, knob, x in (("on", c["accent"], "#FFFFFF", 25), ("off", off_, "#FFFFFF", 11)):
+            fn = os.path.join(CACHE_DIR, "toggle_%s_%s.svg" % (st, track.lstrip("#")))
+            if not os.path.exists(fn):
+                os.makedirs(CACHE_DIR, exist_ok=True)
+                with open(fn, "w") as f:
+                    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="22" viewBox="0 0 36 22">'
+                            '<rect x="0" y="0" width="36" height="22" rx="11" fill="%s"/>'
+                            '<circle cx="%d" cy="11" r="8" fill="%s"/></svg>' % (track, x, knob))
+            tg[st] = fn.replace("\\", "/")
+        c["tog_on"], c["tog_off"] = tg["on"], tg["off"]
+    except (OSError, KeyError):
+        c["tog_on"] = c["tog_off"] = ""
     return c, """
     * { color: %(text)s; }
     QMainWindow, QWidget#root { background: %(bg)s; }
@@ -256,6 +271,7 @@ def qss(theme, accent=None):
                             font-size: 14px; color: %(muted)s; text-align: right; }
     QToolButton#setNavBtn:hover { background: %(panel2)s; color: %(text)s; }
     QToolButton#setNavBtn:checked { background: %(panel3)s; color: %(text)s; font-weight: bold; }
+    QToolButton#setNavBtn:focus:!checked:!hover { background: transparent; }
     QFrame#setCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 20px; }
     QLabel#setTitle { font-size: 15px; font-weight: 600; }
     QLabel#setDesc { color: %(muted)s; font-size: 12px; }
@@ -283,6 +299,10 @@ def qss(theme, accent=None):
     QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
         padding: 6px 16px; font-weight: 700; }
     QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
+    QCheckBox#toggle { spacing: 0px; background: transparent; }
+    QCheckBox#toggle::indicator { width: 36px; height: 22px; border: none; background: transparent;
+        image: url(%(tog_off)s); }
+    QCheckBox#toggle::indicator:checked { image: url(%(tog_on)s); }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
@@ -302,6 +322,7 @@ def qss(theme, accent=None):
     QPushButton#accentPill { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
                              padding: 8px 16px; font-size: 13px; font-weight: bold; min-height: 20px; }
     QPushButton#accentPill:hover { background: %(accent2)s; }
+    QPushButton#accentPill:disabled { background: %(panel2)s; color: %(muted)s; border: 1px solid %(border2)s; }
     QPushButton#dangerPill { background: transparent; color: %(bad)s; border: 1px solid %(border2)s; border-radius: 18px;
                              padding: 8px 14px; font-size: 13px; min-height: 20px; }
     QPushButton#dangerPill:hover { background: %(badbg)s; }

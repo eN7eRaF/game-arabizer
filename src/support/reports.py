@@ -132,6 +132,12 @@ def make_report(entry=None, note=None):
         try:
             for n in sorted(os.listdir(logs)):
                 p = os.path.join(logs, n)
+                if n == "last_crash.log":  # سجل انهيار إصدار أقدم يشوّش التشخيص
+                    try:
+                        if VERSION not in open(p, encoding="utf-8", errors="replace").readline():
+                            continue
+                    except OSError:
+                        continue
                 if os.path.isfile(p) and time.time() - os.path.getmtime(p) < 7 * 86400:
                     d = tail(p)
                     if d is not None:

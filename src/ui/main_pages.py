@@ -441,6 +441,9 @@ def build_settings_shell(self, cards):
             tv.addWidget(d)
         hl.addLayout(tv, 1)
         if control is not None:
+            if isinstance(control, QtWidgets.QCheckBox) and not control.text() and not control.objectName():
+                control.setObjectName("toggle")  # مفتاح تشغيل بدل مربع الاختيار (مثل GameHub)
+                control.setCursor(Qt.CursorShape.PointingHandCursor)
             hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         return f
 
@@ -622,6 +625,7 @@ def build_settings_shell(self, cards):
     for i, (key, title, icon, cards_) in enumerate(sections):
         b = QtWidgets.QToolButton()
         b.setObjectName("setNavBtn")
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # النقر لا يترك القسم السابق مظللاً
         b.setText("  " + title)
         b.setIcon(make_icon(icon, "#C9CDD6", 20))
         b.setIconSize(QtCore.QSize(20, 20))

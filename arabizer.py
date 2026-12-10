@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.79.0"
+VERSION = "5.79.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -16689,6 +16689,7 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
     ("backup", "نسخ الملفات الأصلية", "#5B9BFF"),
     ("work", "ملفات العمل", "#B58CFF"),
     ("memory", "ذاكرة الترجمة", "#3DDC97"),
+    ("patches", "نسخ الباتشات", "#4FD1E8"),
     ("media", "الصور والمقاطع", "#FFB547"),
     ("tools", "أدوات التشغيل", "#FF7A90"),
     ("other", "بيانات أخرى", "#8A90A0"),
@@ -16696,13 +16697,17 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
 _STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
 _STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
                 "downloads", "app")
-_STORE_MEMORY = ("memories", "screen", "shared", "names", "manual", "patches", "patch_copies")
+_STORE_MEMORY = ("memories", "screen", "shared", "names", "manual")
+_STORE_PATCHES = ("patches", "patch_copies")
 # ما يُنظَّف بأمان: يُعاد تنزيله أو إنشاؤه عند الحاجة (الأغلفة التي اخترتها بنفسك لا تُمس)
 STORAGE_CLEAN = {
     "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة"),
     "downloads": ("ملفات التنزيل", "مثبّتات استُخدمت ولم تعد لازمة"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
+    "orphans": ("نسخ باتشات ألعاب ليست في مكتبتك", "نسخ محفوظة لإعادة تركيب باتش لعبة حذفتها من المكتبة"),
 }
+if sys.platform == "darwin":  # Wine لا يعمل على كل أجهزة الماك (Apple Silicon بلا Rosetta/CrossOver)
+    STORAGE_CLEAN["wine"] = ("ملفات Wine", "بيئة ويندوز لتشغيل ألعابها؛ تُنشأ من جديد إن احتجتها")
 
 
 def dir_size(path, stop=None):
@@ -16797,6 +16802,7 @@ def storage_usage(stop=None):
                 break
             sz = dir_size(os.path.join(CACHE_DIR, n), stop)
             k = ("media" if n in _STORE_MEDIA else "tools" if n in _STORE_TOOLS else
+                 "patches" if n in _STORE_PATCHES else
                  "memory" if n in _STORE_MEMORY or n.endswith("memory.json") else "other")
             kinds[k] += sz
     return {"kinds": kinds, "total": sum(kinds.values()), "games": games}
@@ -16810,7 +16816,26 @@ def _clean_targets(kind):
         return [os.path.join(CACHE_DIR, "downloads")]
     if kind == "logs":
         return [os.path.join(CACHE_DIR, "logs"), os.path.join(CACHE_DIR, "reports")]
+    if kind == "wine":
+        return [os.path.join(CACHE_DIR, "wineprefix")]
+    if kind == "orphans":
+        return storage_orphan_patch_copies()
     return []
+
+
+def storage_orphan_patch_copies():
+    """مجلدات patch_copies لألعاب لم تعد في المكتبة (المفتاح tr_game_key: رقم ستيم أو الاسم المبسّط)."""
+    d = os.path.join(CACHE_DIR, "patch_copies")
+    if not os.path.isdir(d):
+        return []
+    keys = set()
+    for e in lib_load():
+        try:
+            if e.get("path"):
+                keys.add(tr_game_key(e["path"]))
+        except Exception:  # noqa
+            return []  # لا نعرف مفاتيح كل الألعاب: لا نحذف شيئاً
+    return [os.path.join(d, n) for n in os.listdir(d) if n not in keys and os.path.isdir(os.path.join(d, n))]
 
 
 def storage_clean(kind, now=None):
@@ -16835,7 +16860,7 @@ def storage_clean(kind, now=None):
                     freed += sz
                 except OSError:
                     pass
-            if dp != d:
+            if dp != d or kind in ("orphans", "wine"):
                 try:
                     os.rmdir(dp)  # يُحذف المجلد الفرعي فقط إن صار فارغاً
                 except OSError:
@@ -18866,6 +18891,12 @@ def make_report(entry=None, note=None):
         try:
             for n in sorted(os.listdir(logs)):
                 p = os.path.join(logs, n)
+                if n == "last_crash.log":  # سجل انهيار إصدار أقدم يشوّش التشخيص
+                    try:
+                        if VERSION not in open(p, encoding="utf-8", errors="replace").readline():
+                            continue
+                    except OSError:
+                        continue
                 if os.path.isfile(p) and time.time() - os.path.getmtime(p) < 7 * 86400:
                     d = tail(p)
                     if d is not None:
@@ -22266,6 +22297,21 @@ def qss(theme, accent=None):
         c["chev"] = chev.replace("\\", "/")
     except OSError:
         c["chev"] = ""
+    try:  # مفاتيح التشغيل (on/off) بلون التمييز الحالي
+        tg = {}
+        off_ = "#C4C8D2" if theme == "light" else "#4A4C52"
+        for st, track, knob, x in (("on", c["accent"], "#FFFFFF", 25), ("off", off_, "#FFFFFF", 11)):
+            fn = os.path.join(CACHE_DIR, "toggle_%s_%s.svg" % (st, track.lstrip("#")))
+            if not os.path.exists(fn):
+                os.makedirs(CACHE_DIR, exist_ok=True)
+                with open(fn, "w") as f:
+                    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="22" viewBox="0 0 36 22">'
+                            '<rect x="0" y="0" width="36" height="22" rx="11" fill="%s"/>'
+                            '<circle cx="%d" cy="11" r="8" fill="%s"/></svg>' % (track, x, knob))
+            tg[st] = fn.replace("\\", "/")
+        c["tog_on"], c["tog_off"] = tg["on"], tg["off"]
+    except (OSError, KeyError):
+        c["tog_on"] = c["tog_off"] = ""
     return c, """
     * { color: %(text)s; }
     QMainWindow, QWidget#root { background: %(bg)s; }
@@ -22438,6 +22484,7 @@ def qss(theme, accent=None):
                             font-size: 14px; color: %(muted)s; text-align: right; }
     QToolButton#setNavBtn:hover { background: %(panel2)s; color: %(text)s; }
     QToolButton#setNavBtn:checked { background: %(panel3)s; color: %(text)s; font-weight: bold; }
+    QToolButton#setNavBtn:focus:!checked:!hover { background: transparent; }
     QFrame#setCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 20px; }
     QLabel#setTitle { font-size: 15px; font-weight: 600; }
     QLabel#setDesc { color: %(muted)s; font-size: 12px; }
@@ -22465,6 +22512,10 @@ def qss(theme, accent=None):
     QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
         padding: 6px 16px; font-weight: 700; }
     QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
+    QCheckBox#toggle { spacing: 0px; background: transparent; }
+    QCheckBox#toggle::indicator { width: 36px; height: 22px; border: none; background: transparent;
+        image: url(%(tog_off)s); }
+    QCheckBox#toggle::indicator:checked { image: url(%(tog_on)s); }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
@@ -22484,6 +22535,7 @@ def qss(theme, accent=None):
     QPushButton#accentPill { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
                              padding: 8px 16px; font-size: 13px; font-weight: bold; min-height: 20px; }
     QPushButton#accentPill:hover { background: %(accent2)s; }
+    QPushButton#accentPill:disabled { background: %(panel2)s; color: %(muted)s; border: 1px solid %(border2)s; }
     QPushButton#dangerPill { background: transparent; color: %(bad)s; border: 1px solid %(border2)s; border-radius: 18px;
                              padding: 8px 14px; font-size: 13px; min-height: 20px; }
     QPushButton#dangerPill:hover { background: %(badbg)s; }
@@ -23343,8 +23395,11 @@ def qt_gui():
                     self.chips.append((cb, i, c))
                 v.addWidget(row)
             self.sync()
-            self.setFixedWidth(min(460, max(320, host.width() // 3)))
-            self.adjustSize()
+            w_ = min(460, max(320, host.width() // 3))
+            self.setFixedWidth(w_)
+            self.layout().activate()
+            h_ = self.layout().totalHeightForWidth(w_) if self.layout().hasHeightForWidth() else -1
+            self.setFixedHeight(max(h_, self.layout().totalSizeHint().height()))  # الشرائح داخل اللوحة لا تحتها
             self.bg = None
             self.place()
             QtWidgets.QApplication.instance().installEventFilter(self)
@@ -23359,11 +23414,17 @@ def qt_gui():
             y = min(a.y(), max(8, self.host.height() - self.height() - 8))
             rect = QtCore.QRect(x, y, self.width(), self.height())
             try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
-                snap = self.host.grab(rect)
-                small = snap.scaled(max(1, rect.width() // 12), max(1, rect.height() // 12),
-                                    Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                self.bg = small.scaled(rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
-                                       Qt.TransformationMode.SmoothTransformation)
+                snap = self.host.grab(rect)  # على Retina تأتي اللقطة بضعف الحجم: نصغّر بالبكسل ثم نعيدها بحجم منطقي
+                small = snap.toImage().scaled(max(1, rect.width() // 14), max(1, rect.height() // 14),
+                                              Qt.AspectRatioMode.IgnoreAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation)
+                small.setDevicePixelRatio(1.0)
+                mid = small.scaled(max(2, rect.width() // 4), max(2, rect.height() // 4),
+                                   Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                big = mid.scaled(rect.width(), rect.height(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+                big.setDevicePixelRatio(1.0)
+                self.bg = QtGui.QPixmap.fromImage(big)
             except Exception:  # noqa
                 self.bg = None
             self.setGeometry(rect)
@@ -27187,7 +27248,8 @@ def qt_gui():
             pt = fmt_playtime(e.get("playtime"))
             self.hero_meta.setText(" · ".join(x for x in ("آخر لعب " + fmt_ago(e.get("last_played")), pt) if x))
             running = self.hero_path in self.running
-            self.hero_play.setText("●  قيد التشغيل" if running else "▶  تشغيل")
+            arab_ = game_status(e)[1] in ("ok", "info")
+            self.hero_play.setText("●  قيد التشغيل" if running else ("▶  العب معرّبة" if arab_ else "▶  تشغيل"))
             self.hero_play.setEnabled(not running)
             self.cont_art.set_image(find_hero(e, allow_net=False) or find_wide(e, allow_net=False), e.get("name"))
             self.ensure_hero(e, lambda path, w=self.cont_art, n=e.get("name"), p=self.hero_path:
@@ -31467,9 +31529,12 @@ def qt_gui():
             for g in shown:
                 it = QtWidgets.QListWidgetItem(self.stores_item_text(g))
                 it.setData(Qt.ItemDataRole.UserRole, g["key"])
-                it.setToolTip(g["title"])
+                it.setToolTip(self.stores_item_tip(g))
                 p = store_art_path(g)
-                it.setIcon(QtGui.QIcon(p) if os.path.exists(p) else self.stores_blank)
+                if os.path.exists(p):
+                    it.setIcon(QtGui.QIcon(p))
+                else:  # بلا صورة (ولا رابط صورة): غلاف بديل باسمها بدل مربع رمادي
+                    it.setIcon(self.stores_placeholder(g))  # تُستبدل بالصورة حين تُنزّل
                 lw.addItem(it)
                 self.stores_items[g["key"]] = it
                 if g["key"] == sel:
@@ -31493,11 +31558,43 @@ def qt_gui():
             self.stores_load_art()
 
         def stores_item_text(self, g):
+            """سطران قصيران لا يُقصّان: الاسم، ثم المنصة والحالة (الأنظمة في التلميح). \u200f يثبّت الاتجاه العربي."""
+            st = self.stores_status(g) + (" · معرّبة" if g.get("arabized") else "")
+            return "%s\n\u200f%s · %s" % (g["title"], st, STORE_NAMES[g["store"]])
+
+
+        def stores_item_tip(self, g):
             ic = " / ".join(STORE_OS[w] for w in g.get("works") or [] if w in STORE_OS)
             if (g.get("deck") or 0) == 3:
                 ic += (" · " if ic else "") + "Steam Deck ✓"
-            st = self.stores_status(g) + (" · معرّبة" if g.get("arabized") else "")
-            return "%s\n%s%s · %s" % (g["title"], STORE_NAMES[g["store"]], (" · " + ic) if ic else "", st)
+            return "%s\n%s%s" % (g["title"], STORE_NAMES[g["store"]], ("\nيعمل على: " + ic) if ic else "")
+
+
+        def stores_placeholder(self, g):
+            """غلاف بديل للعبة بلا صورة: تدرّج بلون من اسمها، واسمها في الوسط، وشعار منصتها."""
+            import hashlib
+            w, h = 230, 108
+            pm = QtGui.QPixmap(w, h)
+            hue = int(hashlib.md5(g["title"].encode("utf-8")).hexdigest()[:2], 16) * 360 // 256
+            p = QtGui.QPainter(pm)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            gr = QtGui.QLinearGradient(0, 0, w, h)
+            gr.setColorAt(0, QtGui.QColor.fromHsv(hue, 120, 90))
+            gr.setColorAt(1, QtGui.QColor.fromHsv((hue + 40) % 360, 140, 40))
+            p.fillRect(0, 0, w, h, gr)
+            f = p.font()
+            f.setPixelSize(16)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QtGui.QColor(255, 255, 255, 230))
+            p.drawText(QtCore.QRect(12, 10, w - 24, h - 20),
+                       int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap), g["title"][:60])
+            try:
+                p.drawPixmap(w - 26, h - 26, brand_icon(g["store"], "#FFFFFF", 16).pixmap(16, 16))
+            except Exception:  # noqa
+                pass
+            p.end()
+            return QtGui.QIcon(pm)
 
         def stores_load_art(self):
             want = [g for k, g in self.stores_games.items() if k in self.stores_items and k not in self.stores_art_req
@@ -32265,6 +32362,9 @@ def qt_gui():
                     tv.addWidget(d)
                 hl.addLayout(tv, 1)
                 if control is not None:
+                    if isinstance(control, QtWidgets.QCheckBox) and not control.text() and not control.objectName():
+                        control.setObjectName("toggle")  # مفتاح تشغيل بدل مربع الاختيار (مثل GameHub)
+                        control.setCursor(Qt.CursorShape.PointingHandCursor)
                     hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
                 return f
 
@@ -32446,6 +32546,7 @@ def qt_gui():
             for i, (key, title, icon, cards_) in enumerate(sections):
                 b = QtWidgets.QToolButton()
                 b.setObjectName("setNavBtn")
+                b.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # النقر لا يترك القسم السابق مظللاً
                 b.setText("  " + title)
                 b.setIcon(make_icon(icon, "#C9CDD6", 20))
                 b.setIconSize(QtCore.QSize(20, 20))
@@ -32789,8 +32890,9 @@ def qt_gui():
             ui["gen"] += 1
             gen = ui["gen"]
             try:
-                ui["status"].setText("جارٍ حساب المساحة…")
-                ui["status"].show()
+                if ui.get("data") is None:  # أول حساب فقط؛ إعادة الحساب تبقي النتائج السابقة ظاهرة
+                    ui["status"].setText("جارٍ حساب المساحة…")
+                    ui["status"].show()
             except RuntimeError:
                 return
 
@@ -32831,7 +32933,7 @@ def qt_gui():
                     if it is not None and it.widget() is not None:
                         it.widget().deleteLater()
                 games = data.get("games") or []
-                ui["status"].setVisible(not games)
+                ui["status"].setVisible(not games)  # «جارٍ الحساب» يختفي مع النتائج
                 ui["status"].setText("لا توجد ألعاب معرّبة تأخذ مساحة بعد.")
                 cols = 2
                 for n, g in enumerate(games[:40]):
@@ -33217,7 +33319,7 @@ def qt_gui():
                      "مسح", self.cache_clear_ui),
                     ("settings", "إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
                      "إعادة ضبط", self.settings_reset_ui)):
-                cl.addWidget(srow(icon, t, d, button(bt, "dangerBtn", cb)))
+                cl.addWidget(srow(icon, t, d, button(bt, "dangerPill", cb)))
             bl.addWidget(c)
             return box
         # ================= التنقل والسمات =================
@@ -33975,6 +34077,8 @@ def qt_gui():
 
         def on_finished(self, r):
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+            if r.get("ok"):  # بطاقة التعريب المكتمل تختفي وحدها (التفاصيل باقية في «العمليات»)
+                QtCore.QTimer.singleShot(8000, self._prog_autohide)
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
             if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
                 QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
@@ -34092,6 +34196,14 @@ def qt_gui():
             else:
                 self.live_lbl.setText("🟠 الترجمة المباشرة: " + text[:80])
 
+
+
+        def _prog_autohide(self):
+            try:
+                if not self.busy and not self.jq and self.prog_card.isVisible():
+                    self.prog_card.hide()
+            except (AttributeError, RuntimeError):
+                pass
         # ================= المكتبة: إجراءات =================
         def open_folder(self, p):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
