@@ -505,6 +505,17 @@ def build_settings_shell(self, cards):
         save_cfg(cfg)
         self.set_big(big_wanted())
     self.big_combo.currentIndexChanged.connect(_big_pick)
+    rail_cb = QtWidgets.QCheckBox()
+    rail_cb.setChecked(bool(cfg.get("rail_hover", False)))
+
+    def _rail_hover(on):
+        cfg["rail_hover"] = bool(on)
+        save_cfg(cfg)
+        try:
+            self.rail_fx.hover = bool(on)
+        except AttributeError:
+            pass
+    rail_cb.toggled.connect(_rail_hover)
     snd_cb = QtWidgets.QCheckBox()
     snd_cb.setChecked(cfg.get("ui_sounds", True) is not False)
     snd_cb.toggled.connect(lambda on: (cfg.__setitem__("ui_sounds", bool(on)), save_cfg(cfg),
@@ -542,6 +553,8 @@ def build_settings_shell(self, cards):
             srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
             srow("library", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
                  amb_cb),
+            srow("library", "تمديد الشريط الجانبي عند الوقوف عليه",
+                 "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
         ]),
         group("المكتبة والشاشة الكبيرة", [
             srow("library", "وضع الشاشة الكبيرة",

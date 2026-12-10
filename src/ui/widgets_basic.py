@@ -221,6 +221,8 @@ ICON_SVG = {
     "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "panel_open": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M9 10l-2 2 2 2"/>',
+    "panel_close": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M7 10l2 2-2 2"/>',
     "filter": '<path d="M4 6h16M7 12h10M10 18h4"/>',
     "refresh": '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -765,6 +767,9 @@ class RailExpander(QtCore.QObject):
         self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
         self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
         self.anim = None
+        self.pinned = False  # ممدد بزر «توسيع الشريط»: يزيح الصفحة بدل أن يطفو فوقها
+        self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
+        self.on_pin = None
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -792,8 +797,8 @@ class RailExpander(QtCore.QObject):
             if t == QtCore.QEvent.Type.Hide and self.on:
                 self.set_expanded(False, animate=False)
             QtCore.QTimer.singleShot(0, self.sync)
-        elif obj is self.rail:
-            if t == QtCore.QEvent.Type.Enter:
+        elif obj is self.rail and not self.pinned:
+            if t == QtCore.QEvent.Type.Enter and self.hover:
                 self.timer.start()
             elif t == QtCore.QEvent.Type.Leave:
                 self.timer.stop()
@@ -817,12 +822,26 @@ class RailExpander(QtCore.QObject):
             except RuntimeError:
                 pass
 
+    def set_pinned(self, on, animate=True):
+        """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
+        self.pinned = bool(on)
+        self.timer.stop()
+        try:
+            self.ph.setFixedWidth(self.expanded if on else self.collapsed)
+        except RuntimeError:
+            return
+        self.set_expanded(on, animate=animate)
+        if on:
+            self.side.setGraphicsEffect(None)  # مثبت: لا ظل (ليس فوق الصفحة)
+        self.on_pin and self.on_pin(self.pinned)
+
     def set_expanded(self, on, animate=True):
         if on == self.on and (self.anim is None or self.anim.state() != QtCore.QAbstractAnimation.State.Running):
             return
         self.on = on
         if on:
             self._labels(True)
+        if on and not self.pinned:
             fx = QtWidgets.QGraphicsDropShadowEffect(self.side)
             fx.setBlurRadius(36)
             fx.setOffset(0, 6)

@@ -242,6 +242,15 @@ def drive():
         w.rail_fx.set_expanded(False)
         yield 450
         assert w.side_float.width() == 70 and not w.navs[0].text(), "الشريط لم يرجع لأيقونات"
+        # التمديد اختياري: زر «توسيع الشريط» يثبّته مفتوحاً ويزيح الصفحة، وضغطة ثانية تطويه
+        assert not w.rail_fx.hover, "التمدد بالوقوف يجب أن يكون مطفأً افتراضياً"
+        w.rail_btn.click()
+        yield 450
+        assert w.rail_fx.pinned and w.side_wrap.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
+            "زر توسيع الشريط لم يثبّته مفتوحاً"
+        w.rail_btn.click()
+        yield 450
+        assert not w.rail_fx.pinned and w.side_wrap.width() == 70 and not w.navs[0].text(), "زر طيّ الشريط لم يعمل"
         w.go(0)
         yield 300
         # لوحة الفلاتر الزجاجية
