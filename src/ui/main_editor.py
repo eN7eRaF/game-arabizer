@@ -123,7 +123,9 @@ def load_into_editor(self, info, proj):
     self.model.load(proj.sources(), proj.memory)
     self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
     self.ed_title.setText("مراجعة: " + game_name(info["root"]) if info else "مراجعة الترجمة")
-    self.empty_ed.setVisible(not proj.sources())
+    has = bool(proj.sources())
+    self.empty_ed.setVisible(not has)
+    self.ed_split.setVisible(has)
     self.dirty = False
     self.update_stats()
 
@@ -136,6 +138,10 @@ def update_stats(self):
     if shown != total:
         t += "  •  يُعرض %d" % shown
     self.ed_stats.setText(t)
+    try:  # البحث أو الفلتر لا يطابق شيئاً
+        self.empty_find.setVisible(bool(total) and shown == 0)
+    except (AttributeError, RuntimeError):
+        pass
 
 def mark_dirty(self):
     self.dirty = True

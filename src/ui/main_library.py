@@ -842,7 +842,14 @@ def _do_refresh_library(self):
         self.sections.append(sec)
         self.grids.append(g)
     if not self.sections and every:
-        sec = label("لا توجد ألعاب بهذا البحث أو التصفية.", "muted")
+        sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
+                          "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
+        self.sections_box.insertWidget(pos, sec)
+        self.sections.append(sec)
+    elif not every:
+        sec = empty_state("library", "مكتبتك فارغة",
+                          "أضف مجلد لعبة، أو اربط حساباتك في المنصات لتظهر ألعابك هنا وتعرّبها بضغطة.",
+                          "اكتشف ألعابي المثبتة", self.discover_ui)
         self.sections_box.insertWidget(pos, sec)
         self.sections.append(sec)
     if self.pages.currentIndex() == 4 and getattr(self, "game_path", None) and lib_get(self.game_path):
