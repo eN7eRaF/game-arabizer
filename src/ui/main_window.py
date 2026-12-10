@@ -118,6 +118,14 @@ class Main(QtWidgets.QMainWindow):
         self.theme_btn.setToolTip("التبديل بين الوضع الداكن والفاتح")
         self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.theme_btn.clicked.connect(lambda *_: self.toggle_theme())
+        self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (اختياري، يُحفظ)
+        self.rail_btn.setObjectName("nav")
+        self.rail_btn.setIconSize(QtCore.QSize(22, 22))
+        self.rail_btn.setFixedSize(44, 44)
+        self.nav_fx.add(self.rail_btn)
+        self.rail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rail_btn.clicked.connect(lambda *_: self.rail_fx.set_pinned(not self.rail_fx.pinned))
+        sv.insertWidget(sv.indexOf(self.navs[4]), self.rail_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         sv.insertWidget(sv.indexOf(self.navs[4]), self.search_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         sv.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         ver = QtWidgets.QPushButton("v" + VERSION)  # ضغطة على رقم الإصدار: فحص التحديث
@@ -150,8 +158,23 @@ class Main(QtWidgets.QMainWindow):
         short = ["المكتبة", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات", "ألعابي في المنصات"]
         self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                     [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                    [(self.search_btn, "بحث سريع"), (self.theme_btn, "المظهر"),
-                                     (quit_btn, "إغلاق البرنامج")])
+                                    [(self.rail_btn, "طيّ الشريط"), (self.search_btn, "بحث سريع"),
+                                     (self.theme_btn, "المظهر"), (quit_btn, "إغلاق البرنامج")])
+
+        def _pin_changed(on):
+            self.rail_fx.buttons = [(b_, ("طيّ الشريط" if on else "تثبيت الشريط مفتوحاً") if b_ is self.rail_btn
+                                     else t_) for b_, t_ in self.rail_fx.buttons]
+            if self.rail_fx.on:
+                self.rail_fx._labels(True)
+            self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#C9CDD6", 24))
+            self.rail_btn.setToolTip("طيّ الشريط الجانبي" if on else "توسيع الشريط الجانبي بالأسماء")
+            if cfg.get("rail_pinned", False) != on:
+                cfg["rail_pinned"] = on
+                save_cfg(cfg)
+        self.rail_fx.on_pin = _pin_changed
+        _pin_changed(bool(cfg.get("rail_pinned", False)))
+        if cfg.get("rail_pinned", False):
+            QtCore.QTimer.singleShot(0, lambda: self.rail_fx.set_pinned(True, animate=False))
         self.pages.setObjectName("pages")
         col_ = QtWidgets.QWidget()
         cv_ = QtWidgets.QVBoxLayout(col_)
