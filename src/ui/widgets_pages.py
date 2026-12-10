@@ -460,6 +460,46 @@ class WideArt(QtWidgets.QFrame):
             self._fade_in()  # ظهور تدريجي للصورة بدل القفزة
         self.update()
 
+    def _edge_mask(self, w, h):
+        """قناع شفافية: الوسط معتم والحواف تتلاشى (يُحفظ لكل حجم)."""
+        key = (w, h)
+        m = getattr(self, "_mask", None)
+        if m is not None and m[0] == key:
+            return m[1]
+        img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        q = QtGui.QPainter(img)
+        f = max(18.0, min(w, h) * 0.09)
+        gx = QtGui.QLinearGradient(0, 0, w, 0)
+        gx.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
+        gx.setColorAt(f / w, QtGui.QColor(0, 0, 0, 255))
+        gx.setColorAt(1 - f / w, QtGui.QColor(0, 0, 0, 255))
+        gx.setColorAt(1, QtGui.QColor(0, 0, 0, 0))
+        q.fillRect(0, 0, w, h, gx)
+        q.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+        gy = QtGui.QLinearGradient(0, 0, 0, h)
+        gy.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
+        gy.setColorAt(f / h, QtGui.QColor(0, 0, 0, 255))
+        gy.setColorAt(1 - f * 1.3 / h, QtGui.QColor(0, 0, 0, 255))
+        gy.setColorAt(1, QtGui.QColor(0, 0, 0, 0))
+        q.fillRect(0, 0, w, h, gy)
+        q.end()
+        self._mask = (key, img)
+        return img
+
+    def _feathered(self, s, src):
+        """الصورة بالحجم المعروض بعد تطبيق قناع الحواف."""
+        w, h = max(1, self.width()), max(1, self.height())
+        img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        q = QtGui.QPainter(img)
+        q.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        q.drawPixmap(QtCore.QRectF(0, 0, w, h), s, src)
+        q.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+        q.drawImage(0, 0, self._edge_mask(w, h))
+        q.end()
+        return img
+
     def _movie_frame(self, *_):
         try:
             mv = getattr(self, "movie", None)
@@ -515,11 +555,16 @@ class WideArt(QtWidgets.QFrame):
                 z = 1.0 + 0.06 * self.zoom
                 cw, ch = src.width() / z, src.height() / z
                 src = QtCore.QRectF(src.center().x() - cw / 2, src.center().y() - ch / 2, cw, ch)
-            if self._fade < 0.999:
-                p.fillRect(r, QtGui.QColor(colors.get("panel2", "#262628")))
+            if getattr(self, "feather", False):  # المعرض: حواف تذوب في توهّج ألوان المشهد (مثل GameHub)
                 p.setOpacity(self._fade)
-            p.drawPixmap(r, s, src)
-            p.setOpacity(1.0)
+                p.drawImage(r, self._feathered(s, src))
+                p.setOpacity(1.0)
+            else:
+                if self._fade < 0.999:
+                    p.fillRect(r, QtGui.QColor(colors.get("panel2", "#262628")))
+                    p.setOpacity(self._fade)
+                p.drawPixmap(r, s, src)
+                p.setOpacity(1.0)
         elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
             base = QtGui.QColor(colors.get("panel2", "#262628"))
             p.fillRect(r, base)
@@ -1198,6 +1243,7 @@ class MediaStage(QtWidgets.QWidget):
         self.cur = -1
         self.player = self.video = self.audio = None
         self.art = WideArt(26)
+        self.art.feather = True  # الحواف تذوب في توهّج المشهد (paintEvent أدناه)
         self.art.setParent(self)
         self.art.setCursor(Qt.CursorShape.PointingHandCursor)
         self.art.mousePressEvent = lambda e: self.toggle_video()  # ضغطة على الفيديو: إيقاف مؤقت / استئناف
@@ -1335,6 +1381,7 @@ class MediaStage(QtWidgets.QWidget):
     def push_tone(self, img=None):
         """لون المشهد الحالي إلى خلفية الصفحة (توهّج يتبع الصورة أو الفيديو)."""
         try:
+            self.update()  # توهّج الحواف يتبع المشهد الجديد
             body = getattr(self.main, "game_body", None)
             if body is None or not hasattr(body, "set_tone"):
                 return
@@ -1536,6 +1583,32 @@ class MediaStage(QtWidgets.QWidget):
         bw = self.bar.sizeHint().width()
         self.bar.setGeometry((w - bw) // 2, ah - bh - 22, bw, bh)
         self.bar.raise_()
+
+    def paintEvent(self, ev):
+        """توهّج ضبابي بألوان المشهد الحالي خلف الصورة: يظهر عند حوافها الذائبة."""
+        pm = self.art.pm
+        if pm is None:
+            return
+        try:
+            k = pm.cacheKey()
+            if getattr(self, "_glow_key", None) != k:
+                small = pm.scaled(24, 14, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
+                self._glow = small.scaled(96, 56, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                          Qt.TransformationMode.SmoothTransformation)
+                self._glow_key = k
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            r = QtCore.QRectF(self.art.geometry())
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(r, 26, 26)
+            p.setClipPath(path)
+            p.setOpacity(0.9)
+            p.drawPixmap(r, self._glow, QtCore.QRectF(self._glow.rect()))
+            p.end()
+        except RuntimeError:
+            pass
 
     def relayout_bar(self):
         """زر التشغيل تغيّر نصه (تشغيل / جاري التشغيل / إنهاء اللعبة): نعيد قياس الشريط حتى لا يُقص النص."""
