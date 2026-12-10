@@ -1300,6 +1300,59 @@ class GameStoreKind(unittest.TestCase):
         self.assertTrue(f is not None)
 
 
+class LibgdxBitmapFonts(unittest.TestCase):
+    """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
+    الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""
+
+    def test_bmfont_gets_arabic_page(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow غير مثبت")
+        import io
+        import zipfile
+        ar = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        if not os.path.isfile(ar):
+            self.skipTest("خط الفحص غير موجود")
+        page = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for x in range(2, 20):
+            for y in range(2, 26):
+                page.putpixel((x, y), (30, 30, 30, 255))  # حرف H داكن وعريض
+        buf = io.BytesIO()
+        page.save(buf, "PNG")
+        fnt = ('info face="Slab" size=36 bold=0 italic=0 padding=1,1,1,1 spacing=-2,-2\n'
+               'common lineHeight=37 base=29 scaleW=64 scaleH=64 pages=1 packed=0\n'
+               'page id=0 file="Toggle Selection.png"\nchars count=1\n'
+               'char id=72 x=2 y=2 width=18 height=24 xoffset=0 yoffset=5 xadvance=20 page=0 chnl=0\n'
+               'kernings count=0\n')
+        g = os.path.join(HOME, "bmf")
+        os.makedirs(g, exist_ok=True)
+        jar = os.path.join(g, "Game.jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            z.writestr("ui/cc/Toggle Selection.fnt", fnt)
+            z.writestr("ui/cc/Toggle Selection.png", buf.getvalue())
+            z.writestr("com/lib/skin.fnt", fnt)  # خطوط المكتبات لا تُمس
+        assets = os.path.join(g, "translations", "ar", "assets")
+        text = APP.arabize("الرجاء تحديد فئة!", "reshape_reverse")
+        with zipfile.ZipFile(jar) as z:
+            names = set(z.namelist())
+        n = APP.java_bmfonts_arabic(jar, names, assets, set(text), ar, lambda m: None)
+        self.assertEqual(n, 1)
+        d = os.path.join(assets, "ui", "cc")
+        out = open(os.path.join(d, "Toggle Selection.fnt"), encoding="utf-8").read()
+        self.assertIn('page id=1 file="Toggle Selection_ar.png"', out)
+        self.assertIn("pages=2", out)
+        self.assertTrue(os.path.isfile(os.path.join(d, "Toggle Selection.png")))  # الصفحة الأصلية بجانبه
+        ids = {int(APP._bm_kv(x)["id"]) for x in out.splitlines() if x.startswith("char ")}
+        need = {ord(c) for c in text if APP._is_ar_char(c)}
+        self.assertTrue(need and need <= ids, "حروف ناقصة: %s" % (need - ids))
+        self.assertLess(out.index("char id=%d " % max(need)), out.index("kernings"))
+        ar_page = Image.open(os.path.join(d, "Toggle Selection_ar.png")).convert("RGBA")
+        opaque = [p for p in ar_page.getdata() if p[3] > 200]
+        self.assertTrue(opaque and max(p[0] for p in opaque) < 90, "لون الحروف ليس لون الخط الأصلي الداكن")
+        self.assertFalse(os.path.exists(os.path.join(assets, "com")))
+
+
 class Storage(unittest.TestCase):
     """صفحة التخزين: حساب ما يأخذه التعريب لكل لعبة وللبرنامج، وتنظيف المؤقت فقط (لا ذاكرة الترجمة ولا الألعاب)."""
 
