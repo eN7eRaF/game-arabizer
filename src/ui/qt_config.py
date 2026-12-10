@@ -99,6 +99,9 @@ def qss(theme, accent=None):
         c["tog_on"], c["tog_off"] = tg["on"], tg["off"]
     except (OSError, KeyError):
         c["tog_on"] = c["tog_off"] = ""
+    light_ = theme == "light"
+    c["glass"] = "rgba(255,255,255,0.72)" if light_ else "rgba(30,30,33,0.62)"
+    c["glass_sel"] = "rgba(0,0,0,0.07)" if light_ else "rgba(255,255,255,0.10)"
     return c, """
     * { color: %(text)s; }
     QMainWindow, QWidget#root { background: %(bg)s; }
@@ -196,9 +199,14 @@ def qss(theme, accent=None):
     QToolButton#more { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 9px; padding: 6px 10px;
                        font-weight: bold; }
     QToolButton#more::menu-indicator { image: none; }
-    QMenu { background: %(panel)s; border: 1px solid %(border)s; padding: 6px; }
-    QMenu::item { padding: 8px 18px; border-radius: 6px; }
-    QMenu::item:selected { background: %(sel)s; }
+    QMenu { background: transparent; border: none; padding: 8px; }
+    QMenu::item { padding: 8px 18px; border-radius: 8px; background: transparent; }
+    QMenu::item:selected { background: %(glass_sel)s; }
+    QMenu::separator { height: 1px; background: rgba(255,255,255,0.08); margin: 6px 10px; }
+    QComboBoxPrivateContainer { background: transparent; border: none; }
+    QComboBoxPrivateContainer QAbstractItemView { background: transparent; border: none; padding: 6px; outline: 0; }
+    QComboBoxPrivateContainer QAbstractItemView::item { padding: 7px 12px; border-radius: 8px; min-height: 22px; }
+    QComboBoxPrivateContainer QAbstractItemView::item:selected { background: %(glass_sel)s; color: %(text)s; }
     /* ---- تصميم 5.2 (بأسلوب GameHub) ---- */
     QWidget#scrollBody, QWidget#qt_scrollarea_viewport { background: transparent; }
     QFrame#sideWrap { background: transparent; }
@@ -256,7 +264,7 @@ def qss(theme, accent=None):
                           font-size: 19px; font-weight: bold; }
     QToolButton#logoBtn[back="true"] { background: %(panel2)s; border: 1px solid %(border2)s; }
     QToolButton#logoBtn[back="true"]:hover { background: %(panel3)s; }
-    QFrame#spotPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
+    QFrame#spotPanel { background: %(glass)s; border: 1px solid rgba(255,255,255,0.10); border-radius: 22px; }
     QLineEdit#spotEdit { background: transparent; border: none; font-size: 20px; padding: 6px 4px; }
     QLabel#spotHdr { font-size: 16px; font-weight: bold; }
     QPushButton#spotChip { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 15px;
@@ -287,8 +295,8 @@ def qss(theme, accent=None):
     QLabel#glassTitle { font-size: 16px; font-weight: 800; background: transparent; }
     QLabel#glassH { font-size: 13px; font-weight: 700; color: %(muted)s; background: transparent; padding-top: 4px; }
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
-    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 14px;
-        padding: 5px 12px; font-size: 12px; }
+    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 15px;
+        padding: 5px 14px; font-size: 12px; min-height: 20px; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
     QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 700; }
     QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
@@ -297,7 +305,7 @@ def qss(theme, accent=None):
     QFrame#dangerCard QLabel { background: transparent; }
     QFrame#dangerCard QLabel#setTitle { color: %(bad)s; }
     QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
-        padding: 6px 16px; font-weight: 700; }
+        padding: 6px 16px; font-weight: 700; min-height: 20px; }
     QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
     QCheckBox#toggle { spacing: 0px; background: transparent; }
     QCheckBox#toggle::indicator { width: 36px; height: 22px; border: none; background: transparent;
