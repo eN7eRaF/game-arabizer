@@ -602,6 +602,37 @@ class NavFx(QtCore.QObject):
             self._size(obj, self.hover if obj.underMouse() else self.base, 260)
         return False
 
+def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
+    """حالة فارغة بأسلوب GameHub: أيقونة في دائرة، عنوان، جملة شرح، وزر يقود للخطوة التالية."""
+    w = QtWidgets.QFrame()
+    w.setObjectName("emptyState")
+    v = QtWidgets.QVBoxLayout(w)
+    v.setContentsMargins(20, 18 if compact else 40, 20, 18 if compact else 40)
+    v.setSpacing(10)
+    v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    ic = QtWidgets.QLabel()
+    ic.setObjectName("emptyIcon")
+    s = 44 if compact else 64
+    ic.setFixedSize(s, s)
+    ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    ic.setPixmap(make_icon(icon, colors.get("muted", "#8E939A"), s // 2).pixmap(s // 2, s // 2))
+    v.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
+    t = label(title, "emptyTitle")
+    t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    v.addWidget(t)
+    if desc:
+        d = label(desc, "muted", True)
+        d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        d.setMaximumWidth(460)
+        v.addWidget(d, 0, Qt.AlignmentFlag.AlignHCenter)
+    if btn_text and cb:
+        b = button(btn_text, "pillBtn", cb)
+        v.addSpacing(4)
+        v.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+        w.btn = b
+    return w
+
+
 class GlassFilters(QtWidgets.QFrame):
     """لوحة فلاتر زجاجية (مثل Filter في GameHub): ما خلفها يظهر ضبابياً، وكل مجموعة شرائح تختار عنصراً من
     قائمة منسدلة مخفية (فتبقى منطق الفلترة كما هو)، وزر «إعادة ضبط». تُغلق بالنقر خارجها أو Esc."""

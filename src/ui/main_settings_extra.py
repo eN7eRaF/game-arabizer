@@ -409,3 +409,82 @@ def lib_filter_label(self):
 
 def stores_filter_label(self):
     self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)])
+
+
+# ================= حالات فارغة ومنطقة الخطر (جولة GameHub) =================
+def lib_reset_view(self):
+    """«اعرض كل الألعاب»: يمسح البحث ويرجع الفلتر للكل."""
+    try:
+        if hasattr(self, "lib_search"):
+            self.lib_search.clear()
+        self.lib_filter_cb.setCurrentIndex(0)
+        self.lib_filter_label()
+    except RuntimeError:
+        pass
+    self.refresh_library()
+
+
+SETTINGS_KEEP = ("glossary", "notes", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
+                 "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app")
+
+
+def settings_reset_ui(self):
+    """إعادة ضبط الإعدادات: يرجع المظهر والترجمة والعرض لقيمها الأصلية، ويبقي مفاتيحك وحساباتك ومسردك ومكتبتك."""
+    r = QtWidgets.QMessageBox.question(
+        self, "إعادة ضبط الإعدادات",
+        "ترجع كل الإعدادات لقيمها الأصلية (المظهر، خدمة الترجمة، عرض النص، ترجمة الشاشة…).\n\n"
+        "لا يُمس: مكتبتك، ترجماتك المحفوظة، مسردك، مفاتيح الخدمات وحساباتك في المنصات.\n\nمتابعة؟")
+    if r != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    keep = {k: v for k, v in cfg.items()
+            if k in self.SETTINGS_KEEP or any(x in k for x in ("key", "token", "secret"))}
+    cfg.clear()
+    cfg.update(keep)
+    save_cfg(cfg)
+    m = QtWidgets.QMessageBox(self)
+    m.setWindowTitle("تمت إعادة الضبط")
+    m.setText("رجعت الإعدادات لقيمها الأصلية. أعد تشغيل البرنامج ليظهر كل شيء بالقيم الجديدة.")
+    later = m.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    now = m.addButton("أعد التشغيل الآن", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    m.exec()
+    if m.clickedButton() is now and later is not None:
+        if os.path.isfile(os.path.join(CACHE_DIR, "app", "arabizer.py")) or sys.platform == "darwin":
+            self.restart_new_version()
+
+
+def cache_clear_ui(self):
+    """مسح الذاكرة المؤقتة: الصور والمقاطع والتنزيلات والسجلات القديمة (تُعاد عند الحاجة)."""
+    r = QtWidgets.QMessageBox.question(
+        self, "مسح الذاكرة المؤقتة",
+        "يُحذف المؤقت فقط: صور ومقاطع صفحات الألعاب، ملفات التنزيل المستخدمة، والسجلات الأقدم من 7 أيام.\n\n"
+        "لا تُمس ترجماتك ولا ألعابك ولا الأغلفة التي اخترتها بنفسك. متابعة؟")
+    if r != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+
+    def job():
+        freed = sum(storage_clean(k) for k in ("media", "downloads", "logs"))
+        self.bridge.ui.emit(lambda: (self.toast("✔ مُسحت الذاكرة المؤقتة", "حُرّرت %s" % fmt_size(freed)),
+                                     self.storage_refresh(force=True)))
+    threading.Thread(target=job, daemon=True).start()
+
+
+def danger_card(self, srow):
+    """بطاقة حمراء منفصلة في آخر «عام» (مثل Reset App في GameHub)."""
+    box = QtWidgets.QWidget()
+    bl = QtWidgets.QVBoxLayout(box)
+    bl.setContentsMargins(0, 0, 0, 0)
+    bl.setSpacing(10)
+    bl.addWidget(label("منطقة الخطر", "setH2"))
+    c = QtWidgets.QFrame()
+    c.setObjectName("dangerCard")
+    cl = QtWidgets.QVBoxLayout(c)
+    cl.setContentsMargins(6, 4, 6, 4)
+    cl.setSpacing(0)
+    for icon, t, d, bt, cb in (
+            ("refresh", "مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
+             "مسح", self.cache_clear_ui),
+            ("settings", "إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
+             "إعادة ضبط", self.settings_reset_ui)):
+        cl.addWidget(srow(icon, t, d, button(bt, "dangerBtn", cb)))
+    bl.addWidget(c)
+    return box

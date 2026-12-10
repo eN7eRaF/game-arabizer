@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.78.3"
+VERSION = "5.79.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -22457,6 +22457,14 @@ def qss(theme, accent=None):
         padding: 5px 12px; font-size: 12px; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
     QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 700; }
+    QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
+    QLabel#emptyTitle { font-size: 17px; font-weight: 800; background: transparent; }
+    QFrame#emptyState { background: transparent; }
+    QFrame#dangerCard QLabel { background: transparent; }
+    QFrame#dangerCard QLabel#setTitle { color: %(bad)s; }
+    QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
+        padding: 6px 16px; font-weight: 700; }
+    QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
@@ -23270,6 +23278,37 @@ def qt_gui():
             elif t == QtCore.QEvent.Type.MouseButtonRelease:
                 self._size(obj, self.hover if obj.underMouse() else self.base, 260)
             return False
+
+    def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
+        """حالة فارغة بأسلوب GameHub: أيقونة في دائرة، عنوان، جملة شرح، وزر يقود للخطوة التالية."""
+        w = QtWidgets.QFrame()
+        w.setObjectName("emptyState")
+        v = QtWidgets.QVBoxLayout(w)
+        v.setContentsMargins(20, 18 if compact else 40, 20, 18 if compact else 40)
+        v.setSpacing(10)
+        v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ic = QtWidgets.QLabel()
+        ic.setObjectName("emptyIcon")
+        s = 44 if compact else 64
+        ic.setFixedSize(s, s)
+        ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ic.setPixmap(make_icon(icon, colors.get("muted", "#8E939A"), s // 2).pixmap(s // 2, s // 2))
+        v.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
+        t = label(title, "emptyTitle")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(t)
+        if desc:
+            d = label(desc, "muted", True)
+            d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            d.setMaximumWidth(460)
+            v.addWidget(d, 0, Qt.AlignmentFlag.AlignHCenter)
+        if btn_text and cb:
+            b = button(btn_text, "pillBtn", cb)
+            v.addSpacing(4)
+            v.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            w.btn = b
+        return w
+
 
     class GlassFilters(QtWidgets.QFrame):
         """لوحة فلاتر زجاجية (مثل Filter في GameHub): ما خلفها يظهر ضبابياً، وكل مجموعة شرائح تختار عنصراً من
@@ -27403,7 +27442,14 @@ def qt_gui():
                 self.sections.append(sec)
                 self.grids.append(g)
             if not self.sections and every:
-                sec = label("لا توجد ألعاب بهذا البحث أو التصفية.", "muted")
+                sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
+                                  "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
+                self.sections_box.insertWidget(pos, sec)
+                self.sections.append(sec)
+            elif not every:
+                sec = empty_state("library", "مكتبتك فارغة",
+                                  "أضف مجلد لعبة، أو اربط حساباتك في المنصات لتظهر ألعابك هنا وتعرّبها بضغطة.",
+                                  "اكتشف ألعابي المثبتة", self.discover_ui)
                 self.sections_box.insertWidget(pos, sec)
                 self.sections.append(sec)
             if self.pages.currentIndex() == 4 and getattr(self, "game_path", None) and lib_get(self.game_path):
@@ -31272,6 +31318,12 @@ def qt_gui():
             self.stores_chips = {}
             self.stores_msg = label("", "muted", True)
             outer.addWidget(self.stores_msg)
+            self.stores_empty = empty_state("globe", "اربط حساباتك في المنصات",
+                                            "سجّل دخولك في Steam أو Epic Games أو GOG أو itch.io لتظهر كل ألعابك هنا، "
+                                            "وثبّت أي لعبة بضغطة ثم عرّبها.", "اربط حساباتك",
+                                            lambda: self.show_settings("accounts"))
+            self.stores_empty.hide()
+            outer.addWidget(self.stores_empty, 1)
             lw = QtWidgets.QListWidget()
             lw.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
             lw.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
@@ -31426,9 +31478,10 @@ def qt_gui():
             lw.setUpdatesEnabled(True)
             linked = [k for k in STORE_ORDER if store_account(k)]
             errs = getattr(self, "stores_errs", None) or []
+            self.stores_empty.setVisible(not linked)
+            lw.setVisible(bool(linked))
             if not linked:
-                self.stores_msg.setText("اربط حساباتك في Steam أو Epic أو GOG أو itch.io (الأزرار أعلاه) لتظهر كل ألعابك هنا، "
-                                        "وثبّت أي لعبة بضغطة واحدة ثم عرّبها.")
+                self.stores_msg.setText("")
             elif not games and not getattr(self, "_stores_loading", False):
                 self.stores_msg.setText("⚠ " + "\n".join(errs) if errs else "لا توجد ألعاب بعد — اضغط 🔄 للتحديث.")
             elif not getattr(self, "_stores_loading", False):
@@ -31863,8 +31916,18 @@ def qt_gui():
             split.setStretchFactor(0, 4)
             split.setStretchFactor(1, 1)
             v.addWidget(split, 1)
-            self.empty_ed = label("افتح لعبة من «الرئيسية» (زر ✏️ مراجعة) لعرض نصوصها هنا.", "muted")
-            v.addWidget(self.empty_ed)
+            self.ed_split = split
+            # حالات فارغة: لا لعبة مفتوحة / البحث لا يطابق شيئاً
+            self.empty_ed = empty_state("book", "لا توجد لعبة مفتوحة للمراجعة",
+                                        "افتح صفحة لعبة معرّبة واختر «مراجعة الترجمة» لتعديل نصوصها هنا.",
+                                        "اذهب للمكتبة", lambda: self.go(0))
+            v.addWidget(self.empty_ed, 1)
+            self.empty_find = empty_state("search", "لا توجد نصوص تطابق البحث", "جرّب كلمة أخرى أو اعرض كل النصوص.",
+                                          "اعرض كل النصوص", lambda: (self.search.clear(), self.filter_cb.setCurrentIndex(0)),
+                                          compact=True)
+            self.empty_find.hide()
+            v.addWidget(self.empty_find)
+            split.hide()
             return page
 
         # ================= صفحة المسرد =================
@@ -31884,6 +31947,11 @@ def qt_gui():
                 self.add_gloss_row(term, tr)
             self.gloss.itemChanged.connect(self.save_gloss)
             v.addWidget(self.gloss, 1)
+            self.gloss_empty = empty_state("book", "المسرد فارغ",
+                                           "أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة في كل ألعابك.",
+                                           "أضف أول مصطلح", lambda: self.add_gloss_row("", "", True))
+            v.addWidget(self.gloss_empty, 1)
+            self.gloss_empty_sync()
             gb = QtWidgets.QHBoxLayout()
             gb.addWidget(button("➕ إضافة مصطلح", "accent", lambda: self.add_gloss_row("", "", True)))
             gb.addWidget(button("🗑 حذف المحدد", None, self.del_gloss))
@@ -31897,6 +31965,14 @@ def qt_gui():
             v.addWidget(self.notes)
             return page
 
+        def gloss_empty_sync(self):
+            e_ = getattr(self, "gloss_empty", None)
+            if e_ is not None:
+                empty = self.gloss.rowCount() == 0
+                e_.setVisible(empty)
+                self.gloss.setVisible(not empty)
+
+
         def add_gloss_row(self, term, tr, focus=False):
             self.gloss.blockSignals(True)
             r = self.gloss.rowCount()
@@ -31904,6 +31980,7 @@ def qt_gui():
             self.gloss.setItem(r, 0, QtWidgets.QTableWidgetItem(term))
             self.gloss.setItem(r, 1, QtWidgets.QTableWidgetItem(tr))
             self.gloss.blockSignals(False)
+            self.gloss_empty_sync()
             if focus:
                 self.gloss.setCurrentCell(r, 0)
                 self.gloss.editItem(self.gloss.item(r, 0))
@@ -31922,6 +31999,7 @@ def qt_gui():
             for r in sorted({i.row() for i in self.gloss.selectedIndexes()}, reverse=True):
                 self.gloss.removeRow(r)
             self.save_gloss()
+            self.gloss_empty_sync()
 
         # ================= صفحة الإعدادات =================
         def build_settings(self):
@@ -32312,6 +32390,7 @@ def qt_gui():
                     srow("file", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
                          button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
                 ]),
+                self.danger_card(srow),
             ]
             sections = [("general", "عام", "settings", gen_cards),
                         ("translate", "الترجمة", "translate", [c1]),
@@ -33062,6 +33141,85 @@ def qt_gui():
 
         def stores_filter_label(self):
             self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)])
+
+
+        # ================= حالات فارغة ومنطقة الخطر (جولة GameHub) =================
+        def lib_reset_view(self):
+            """«اعرض كل الألعاب»: يمسح البحث ويرجع الفلتر للكل."""
+            try:
+                if hasattr(self, "lib_search"):
+                    self.lib_search.clear()
+                self.lib_filter_cb.setCurrentIndex(0)
+                self.lib_filter_label()
+            except RuntimeError:
+                pass
+            self.refresh_library()
+
+
+        SETTINGS_KEEP = ("glossary", "notes", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
+                         "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app")
+
+
+        def settings_reset_ui(self):
+            """إعادة ضبط الإعدادات: يرجع المظهر والترجمة والعرض لقيمها الأصلية، ويبقي مفاتيحك وحساباتك ومسردك ومكتبتك."""
+            r = QtWidgets.QMessageBox.question(
+                self, "إعادة ضبط الإعدادات",
+                "ترجع كل الإعدادات لقيمها الأصلية (المظهر، خدمة الترجمة، عرض النص، ترجمة الشاشة…).\n\n"
+                "لا يُمس: مكتبتك، ترجماتك المحفوظة، مسردك، مفاتيح الخدمات وحساباتك في المنصات.\n\nمتابعة؟")
+            if r != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            keep = {k: v for k, v in cfg.items()
+                    if k in self.SETTINGS_KEEP or any(x in k for x in ("key", "token", "secret"))}
+            cfg.clear()
+            cfg.update(keep)
+            save_cfg(cfg)
+            m = QtWidgets.QMessageBox(self)
+            m.setWindowTitle("تمت إعادة الضبط")
+            m.setText("رجعت الإعدادات لقيمها الأصلية. أعد تشغيل البرنامج ليظهر كل شيء بالقيم الجديدة.")
+            later = m.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            now = m.addButton("أعد التشغيل الآن", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            m.exec()
+            if m.clickedButton() is now and later is not None:
+                if os.path.isfile(os.path.join(CACHE_DIR, "app", "arabizer.py")) or sys.platform == "darwin":
+                    self.restart_new_version()
+
+
+        def cache_clear_ui(self):
+            """مسح الذاكرة المؤقتة: الصور والمقاطع والتنزيلات والسجلات القديمة (تُعاد عند الحاجة)."""
+            r = QtWidgets.QMessageBox.question(
+                self, "مسح الذاكرة المؤقتة",
+                "يُحذف المؤقت فقط: صور ومقاطع صفحات الألعاب، ملفات التنزيل المستخدمة، والسجلات الأقدم من 7 أيام.\n\n"
+                "لا تُمس ترجماتك ولا ألعابك ولا الأغلفة التي اخترتها بنفسك. متابعة؟")
+            if r != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+
+            def job():
+                freed = sum(storage_clean(k) for k in ("media", "downloads", "logs"))
+                self.bridge.ui.emit(lambda: (self.toast("✔ مُسحت الذاكرة المؤقتة", "حُرّرت %s" % fmt_size(freed)),
+                                             self.storage_refresh(force=True)))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def danger_card(self, srow):
+            """بطاقة حمراء منفصلة في آخر «عام» (مثل Reset App في GameHub)."""
+            box = QtWidgets.QWidget()
+            bl = QtWidgets.QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(10)
+            bl.addWidget(label("منطقة الخطر", "setH2"))
+            c = QtWidgets.QFrame()
+            c.setObjectName("dangerCard")
+            cl = QtWidgets.QVBoxLayout(c)
+            cl.setContentsMargins(6, 4, 6, 4)
+            cl.setSpacing(0)
+            for icon, t, d, bt, cb in (
+                    ("refresh", "مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
+                     "مسح", self.cache_clear_ui),
+                    ("settings", "إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
+                     "إعادة ضبط", self.settings_reset_ui)):
+                cl.addWidget(srow(icon, t, d, button(bt, "dangerBtn", cb)))
+            bl.addWidget(c)
+            return box
         # ================= التنقل والسمات =================
         def go(self, i):
             if self.pages.currentIndex() == 1 and i != 1 and self.dirty:
@@ -34058,7 +34216,9 @@ def qt_gui():
             self.model.load(proj.sources(), proj.memory)
             self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
             self.ed_title.setText("مراجعة: " + game_name(info["root"]) if info else "مراجعة الترجمة")
-            self.empty_ed.setVisible(not proj.sources())
+            has = bool(proj.sources())
+            self.empty_ed.setVisible(not has)
+            self.ed_split.setVisible(has)
             self.dirty = False
             self.update_stats()
 
@@ -34071,6 +34231,10 @@ def qt_gui():
             if shown != total:
                 t += "  •  يُعرض %d" % shown
             self.ed_stats.setText(t)
+            try:  # البحث أو الفلتر لا يطابق شيئاً
+                self.empty_find.setVisible(bool(total) and shown == 0)
+            except (AttributeError, RuntimeError):
+                pass
 
         def mark_dirty(self):
             self.dirty = True

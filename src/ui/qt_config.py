@@ -275,6 +275,14 @@ def qss(theme, accent=None):
         padding: 5px 12px; font-size: 12px; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
     QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 700; }
+    QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
+    QLabel#emptyTitle { font-size: 17px; font-weight: 800; background: transparent; }
+    QFrame#emptyState { background: transparent; }
+    QFrame#dangerCard QLabel { background: transparent; }
+    QFrame#dangerCard QLabel#setTitle { color: %(bad)s; }
+    QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
+        padding: 6px 16px; font-weight: 700; }
+    QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }

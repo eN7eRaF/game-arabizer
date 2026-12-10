@@ -57,6 +57,12 @@ def build_stores_page(self):
     self.stores_chips = {}
     self.stores_msg = label("", "muted", True)
     outer.addWidget(self.stores_msg)
+    self.stores_empty = empty_state("globe", "اربط حساباتك في المنصات",
+                                    "سجّل دخولك في Steam أو Epic Games أو GOG أو itch.io لتظهر كل ألعابك هنا، "
+                                    "وثبّت أي لعبة بضغطة ثم عرّبها.", "اربط حساباتك",
+                                    lambda: self.show_settings("accounts"))
+    self.stores_empty.hide()
+    outer.addWidget(self.stores_empty, 1)
     lw = QtWidgets.QListWidget()
     lw.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
     lw.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
@@ -211,9 +217,10 @@ def stores_populate(self, games=None):
     lw.setUpdatesEnabled(True)
     linked = [k for k in STORE_ORDER if store_account(k)]
     errs = getattr(self, "stores_errs", None) or []
+    self.stores_empty.setVisible(not linked)
+    lw.setVisible(bool(linked))
     if not linked:
-        self.stores_msg.setText("اربط حساباتك في Steam أو Epic أو GOG أو itch.io (الأزرار أعلاه) لتظهر كل ألعابك هنا، "
-                                "وثبّت أي لعبة بضغطة واحدة ثم عرّبها.")
+        self.stores_msg.setText("")
     elif not games and not getattr(self, "_stores_loading", False):
         self.stores_msg.setText("⚠ " + "\n".join(errs) if errs else "لا توجد ألعاب بعد — اضغط 🔄 للتحديث.")
     elif not getattr(self, "_stores_loading", False):

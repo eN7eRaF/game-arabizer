@@ -260,6 +260,23 @@ def drive():
         w._glass = None
         yield 200
         ok("✔ الشريط الجانبي يتمدد بالأسماء، ولوحة الفلترة الزجاجية تعمل")
+        # الحالات الفارغة: بحث بلا نتائج ← «اعرض كل الألعاب»
+        w.lib_search.setText("zzzz-لا-توجد")
+        yield 700
+        es = [x for x in w.findChildren(QtWidgets.QFrame) if x.objectName() == "emptyState" and x.isVisible()]
+        assert es and hasattr(es[0], "btn"), "حالة «لا توجد ألعاب بهذا البحث» لم تظهر"
+        es[0].btn.click()
+        yield 700
+        assert not w.lib_search.text() and len([p for p in w.tiles if p]) >= 4, "زر «اعرض كل الألعاب» لم يعمل"
+        w.go(2)
+        yield 200
+        assert w.gloss_empty.isVisible() == (w.gloss.rowCount() == 0), "حالة المسرد الفارغ"
+        w.go(1)
+        yield 200
+        assert w.empty_ed.isVisible() or w.ed_split.isVisible(), "صفحة المراجعة فارغة بلا رسالة"
+        w.go(0)
+        yield 200
+        ok("✔ الحالات الفارغة: المكتبة والمسرد والمراجعة")
 
         for label, root, check in (("Ren'Py", renpy, "zz_arabizer.rpy"), ("RPG Maker", rpgm, None)):
             state["step"] = "arabize " + label
@@ -429,6 +446,8 @@ def drive():
         ok("✔ ترجمة الشاشة: الطبقة تعرض العربية، الإيقاف يعمل، والترجمات تُحفظ وتُستخدم في المرة الثانية")
 
         state["step"] = "settings sections"
+        assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerBtn"], \
+            "منطقة الخطر غير موجودة في «عام»"
         for key in ("general", "storage", "about"):
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)
@@ -483,6 +502,12 @@ def drive():
         ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % w.stor_ui["total"].text())
 
         state["step"] = "stores"
+        app_mod.stores_save({})
+        w.stores_open("all")
+        yield 400
+        assert w.stores_empty.isVisible(), "حالة «اربط حساباتك» لم تظهر بلا حسابات"
+        w.go(0)  # الرجوع للمكتبة: فتح الصفحة من جديد بعد ربط الحساب يعرض ألعابه
+        yield 300
         # ألعابي في المنصات: حساب Steam محفوظ وقائمة ألعاب محفوظة (بلا إنترنت)، ولعبة مثبتة من المكتبة
         app_mod.stores_save({"steam": {"id": "76561198000000002", "name": "Tester", "key": ""}})
         with open(app_mod._owned_cache("steam"), "w", encoding="utf-8") as f:

@@ -92,8 +92,18 @@ def build_editor(self):
     split.setStretchFactor(0, 4)
     split.setStretchFactor(1, 1)
     v.addWidget(split, 1)
-    self.empty_ed = label("افتح لعبة من «الرئيسية» (زر ✏️ مراجعة) لعرض نصوصها هنا.", "muted")
-    v.addWidget(self.empty_ed)
+    self.ed_split = split
+    # حالات فارغة: لا لعبة مفتوحة / البحث لا يطابق شيئاً
+    self.empty_ed = empty_state("book", "لا توجد لعبة مفتوحة للمراجعة",
+                                "افتح صفحة لعبة معرّبة واختر «مراجعة الترجمة» لتعديل نصوصها هنا.",
+                                "اذهب للمكتبة", lambda: self.go(0))
+    v.addWidget(self.empty_ed, 1)
+    self.empty_find = empty_state("search", "لا توجد نصوص تطابق البحث", "جرّب كلمة أخرى أو اعرض كل النصوص.",
+                                  "اعرض كل النصوص", lambda: (self.search.clear(), self.filter_cb.setCurrentIndex(0)),
+                                  compact=True)
+    self.empty_find.hide()
+    v.addWidget(self.empty_find)
+    split.hide()
     return page
 
 # ================= صفحة المسرد =================
@@ -113,6 +123,11 @@ def build_glossary(self):
         self.add_gloss_row(term, tr)
     self.gloss.itemChanged.connect(self.save_gloss)
     v.addWidget(self.gloss, 1)
+    self.gloss_empty = empty_state("book", "المسرد فارغ",
+                                   "أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة في كل ألعابك.",
+                                   "أضف أول مصطلح", lambda: self.add_gloss_row("", "", True))
+    v.addWidget(self.gloss_empty, 1)
+    self.gloss_empty_sync()
     gb = QtWidgets.QHBoxLayout()
     gb.addWidget(button("➕ إضافة مصطلح", "accent", lambda: self.add_gloss_row("", "", True)))
     gb.addWidget(button("🗑 حذف المحدد", None, self.del_gloss))
@@ -126,6 +141,14 @@ def build_glossary(self):
     v.addWidget(self.notes)
     return page
 
+def gloss_empty_sync(self):
+    e_ = getattr(self, "gloss_empty", None)
+    if e_ is not None:
+        empty = self.gloss.rowCount() == 0
+        e_.setVisible(empty)
+        self.gloss.setVisible(not empty)
+
+
 def add_gloss_row(self, term, tr, focus=False):
     self.gloss.blockSignals(True)
     r = self.gloss.rowCount()
@@ -133,6 +156,7 @@ def add_gloss_row(self, term, tr, focus=False):
     self.gloss.setItem(r, 0, QtWidgets.QTableWidgetItem(term))
     self.gloss.setItem(r, 1, QtWidgets.QTableWidgetItem(tr))
     self.gloss.blockSignals(False)
+    self.gloss_empty_sync()
     if focus:
         self.gloss.setCurrentCell(r, 0)
         self.gloss.editItem(self.gloss.item(r, 0))
@@ -151,6 +175,7 @@ def del_gloss(self):
     for r in sorted({i.row() for i in self.gloss.selectedIndexes()}, reverse=True):
         self.gloss.removeRow(r)
     self.save_gloss()
+    self.gloss_empty_sync()
 
 # ================= صفحة الإعدادات =================
 def build_settings(self):
@@ -541,6 +566,7 @@ def build_settings_shell(self, cards):
             srow("file", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
                  button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
         ]),
+        self.danger_card(srow),
     ]
     sections = [("general", "عام", "settings", gen_cards),
                 ("translate", "الترجمة", "translate", [c1]),
