@@ -601,6 +601,62 @@ class NavFx(QtCore.QObject):
             self._size(obj, self.hover if obj.underMouse() else self.base, 260)
         return False
 
+class ArabizeButton(QtWidgets.QPushButton):
+    """زر التعريب الواحد في كبسولة صفحة اللعبة: «عرّب الآن» ← «جارٍ التعريب 45%» (يمتلئ بالتقدم)
+    ← «أكمل التعريب» / «تحديث التعريب». يختفي حين تكون اللعبة معرّبة وسليمة (زر التشغيل يصير «العب معرّبة»)."""
+    def __init__(self, cb):
+        super().__init__("عرّب الآن")
+        self.setObjectName("arabizeBtn")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(lambda *_: cb())
+        self.state, self.pct = "plain", None  # pct: None بلا تقدم، ‎-1‎ غير معروف بعد، 0..1
+        self._t = QtCore.QTimer(self)
+        self._t.setInterval(40)
+        self._t.timeout.connect(self.update)
+
+    def set_state(self, state, text, pct=None, tip=""):
+        changed = (state, text) != (self.state, self.text())
+        self.state, self.pct = state, pct
+        self.setText(text)
+        self.setToolTip(tip)
+        self.setProperty("astate", state)
+        if changed:
+            self.style().unpolish(self)
+            self.style().polish(self)
+        if pct is not None and pct < 0:
+            self._t.start()
+        else:
+            self._t.stop()
+        self.update()
+        return changed
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self.pct is None:
+            return
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setClipPath(path)
+        rtl = self.isRightToLeft()
+        if self.pct >= 0:  # الجزء المنجز يمتلئ من بداية السطر (اليمين بالعربية)
+            w = r.width() * max(0.0, min(1.0, self.pct))
+            p.fillRect(QtCore.QRectF(r.right() - w if rtl else r.left(), r.top(), w, r.height()),
+                       QtGui.QColor(255, 255, 255, 70))
+        else:  # العدد لم يُعرف بعد: وميض يمر على الزر
+            t = (time.time() * 0.8) % 1.0
+            w = r.width() * 0.35
+            x = (r.right() - (r.width() + w) * t) if rtl else (r.left() - w + (r.width() + w) * t)
+            g = QtGui.QLinearGradient(x, 0, x + w, 0)
+            g.setColorAt(0, QtGui.QColor(255, 255, 255, 0))
+            g.setColorAt(0.5, QtGui.QColor(255, 255, 255, 80))
+            g.setColorAt(1, QtGui.QColor(255, 255, 255, 0))
+            p.fillRect(r, g)
+        p.end()
+
+
 class IconFx(QtCore.QObject):
     """حركة عامة لكل أزرار الأيقونات في البرنامج: تكبر الأيقونة بارتداد ناعم عند مرور الماوس،
         وتنضغط عند النقر ثم ترجع. (أزرار الشريط الجانبي لها NavFx خاص)."""

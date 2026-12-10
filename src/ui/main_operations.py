@@ -749,7 +749,11 @@ def set_play_state(self, p, state):
             b.setEnabled(False)
         else:
             b.setIcon(make_icon("play", "#1A1A1C", 18))
-            b.setText("  تشغيل")
+            try:  # لعبة معرّبة: «العب معرّبة» بدل «تشغيل» (زر التعريب يختفي)
+                arab = game_status(lib_get(p) or {})[1] in ("ok", "info")
+            except Exception:  # noqa
+                arab = False
+            b.setText("  العب معرّبة" if arab else "  تشغيل")
             b.setEnabled(os.path.exists(p))
         b.adjustSize()
         st = getattr(self, "game_stage", None)

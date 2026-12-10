@@ -39,6 +39,7 @@ ui/main_window.py
 bigscreen/main_bigscreen.py
 ui/main_library.py
 ui/main_game_page.py
+ui/main_game_quality.py
 ui/main_operations.py
 ui/main_play.py
 ui/main_screen.py
