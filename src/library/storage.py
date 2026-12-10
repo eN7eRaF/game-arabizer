@@ -4,6 +4,7 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
     ("backup", "نسخ الملفات الأصلية", "#5B9BFF"),
     ("work", "ملفات العمل", "#B58CFF"),
     ("memory", "ذاكرة الترجمة", "#3DDC97"),
+    ("patches", "نسخ الباتشات", "#4FD1E8"),
     ("media", "الصور والمقاطع", "#FFB547"),
     ("tools", "أدوات التشغيل", "#FF7A90"),
     ("other", "بيانات أخرى", "#8A90A0"),
@@ -11,13 +12,17 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
 _STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
 _STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
                 "downloads", "app")
-_STORE_MEMORY = ("memories", "screen", "shared", "names", "manual", "patches", "patch_copies")
+_STORE_MEMORY = ("memories", "screen", "shared", "names", "manual")
+_STORE_PATCHES = ("patches", "patch_copies")
 # ما يُنظَّف بأمان: يُعاد تنزيله أو إنشاؤه عند الحاجة (الأغلفة التي اخترتها بنفسك لا تُمس)
 STORAGE_CLEAN = {
     "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة"),
     "downloads": ("ملفات التنزيل", "مثبّتات استُخدمت ولم تعد لازمة"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
+    "orphans": ("نسخ باتشات ألعاب ليست في مكتبتك", "نسخ محفوظة لإعادة تركيب باتش لعبة حذفتها من المكتبة"),
 }
+if sys.platform == "darwin":  # Wine لا يعمل على كل أجهزة الماك (Apple Silicon بلا Rosetta/CrossOver)
+    STORAGE_CLEAN["wine"] = ("ملفات Wine", "بيئة ويندوز لتشغيل ألعابها؛ تُنشأ من جديد إن احتجتها")
 
 
 def dir_size(path, stop=None):
@@ -112,6 +117,7 @@ def storage_usage(stop=None):
                 break
             sz = dir_size(os.path.join(CACHE_DIR, n), stop)
             k = ("media" if n in _STORE_MEDIA else "tools" if n in _STORE_TOOLS else
+                 "patches" if n in _STORE_PATCHES else
                  "memory" if n in _STORE_MEMORY or n.endswith("memory.json") else "other")
             kinds[k] += sz
     return {"kinds": kinds, "total": sum(kinds.values()), "games": games}
@@ -125,7 +131,26 @@ def _clean_targets(kind):
         return [os.path.join(CACHE_DIR, "downloads")]
     if kind == "logs":
         return [os.path.join(CACHE_DIR, "logs"), os.path.join(CACHE_DIR, "reports")]
+    if kind == "wine":
+        return [os.path.join(CACHE_DIR, "wineprefix")]
+    if kind == "orphans":
+        return storage_orphan_patch_copies()
     return []
+
+
+def storage_orphan_patch_copies():
+    """مجلدات patch_copies لألعاب لم تعد في المكتبة (المفتاح tr_game_key: رقم ستيم أو الاسم المبسّط)."""
+    d = os.path.join(CACHE_DIR, "patch_copies")
+    if not os.path.isdir(d):
+        return []
+    keys = set()
+    for e in lib_load():
+        try:
+            if e.get("path"):
+                keys.add(tr_game_key(e["path"]))
+        except Exception:  # noqa
+            return []  # لا نعرف مفاتيح كل الألعاب: لا نحذف شيئاً
+    return [os.path.join(d, n) for n in os.listdir(d) if n not in keys and os.path.isdir(os.path.join(d, n))]
 
 
 def storage_clean(kind, now=None):
@@ -150,7 +175,7 @@ def storage_clean(kind, now=None):
                     freed += sz
                 except OSError:
                     pass
-            if dp != d:
+            if dp != d or kind in ("orphans", "wine"):
                 try:
                     os.rmdir(dp)  # يُحذف المجلد الفرعي فقط إن صار فارغاً
                 except OSError:

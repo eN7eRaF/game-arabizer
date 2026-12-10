@@ -206,9 +206,12 @@ def stores_populate(self, games=None):
     for g in shown:
         it = QtWidgets.QListWidgetItem(self.stores_item_text(g))
         it.setData(Qt.ItemDataRole.UserRole, g["key"])
-        it.setToolTip(g["title"])
+        it.setToolTip(self.stores_item_tip(g))
         p = store_art_path(g)
-        it.setIcon(QtGui.QIcon(p) if os.path.exists(p) else self.stores_blank)
+        if os.path.exists(p):
+            it.setIcon(QtGui.QIcon(p))
+        else:  # بلا صورة (ولا رابط صورة): غلاف بديل باسمها بدل مربع رمادي
+            it.setIcon(self.stores_placeholder(g))  # تُستبدل بالصورة حين تُنزّل
         lw.addItem(it)
         self.stores_items[g["key"]] = it
         if g["key"] == sel:
@@ -232,11 +235,43 @@ def stores_populate(self, games=None):
     self.stores_load_art()
 
 def stores_item_text(self, g):
+    """سطران قصيران لا يُقصّان: الاسم، ثم المنصة والحالة (الأنظمة في التلميح). \u200f يثبّت الاتجاه العربي."""
+    st = self.stores_status(g) + (" · معرّبة" if g.get("arabized") else "")
+    return "%s\n\u200f%s · %s" % (g["title"], st, STORE_NAMES[g["store"]])
+
+
+def stores_item_tip(self, g):
     ic = " / ".join(STORE_OS[w] for w in g.get("works") or [] if w in STORE_OS)
     if (g.get("deck") or 0) == 3:
         ic += (" · " if ic else "") + "Steam Deck ✓"
-    st = self.stores_status(g) + (" · معرّبة" if g.get("arabized") else "")
-    return "%s\n%s%s · %s" % (g["title"], STORE_NAMES[g["store"]], (" · " + ic) if ic else "", st)
+    return "%s\n%s%s" % (g["title"], STORE_NAMES[g["store"]], ("\nيعمل على: " + ic) if ic else "")
+
+
+def stores_placeholder(self, g):
+    """غلاف بديل للعبة بلا صورة: تدرّج بلون من اسمها، واسمها في الوسط، وشعار منصتها."""
+    import hashlib
+    w, h = 230, 108
+    pm = QtGui.QPixmap(w, h)
+    hue = int(hashlib.md5(g["title"].encode("utf-8")).hexdigest()[:2], 16) * 360 // 256
+    p = QtGui.QPainter(pm)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    gr = QtGui.QLinearGradient(0, 0, w, h)
+    gr.setColorAt(0, QtGui.QColor.fromHsv(hue, 120, 90))
+    gr.setColorAt(1, QtGui.QColor.fromHsv((hue + 40) % 360, 140, 40))
+    p.fillRect(0, 0, w, h, gr)
+    f = p.font()
+    f.setPixelSize(16)
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QtGui.QColor(255, 255, 255, 230))
+    p.drawText(QtCore.QRect(12, 10, w - 24, h - 20),
+               int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap), g["title"][:60])
+    try:
+        p.drawPixmap(w - 26, h - 26, brand_icon(g["store"], "#FFFFFF", 16).pixmap(16, 16))
+    except Exception:  # noqa
+        pass
+    p.end()
+    return QtGui.QIcon(pm)
 
 def stores_load_art(self):
     want = [g for k, g in self.stores_games.items() if k in self.stores_items and k not in self.stores_art_req

@@ -587,7 +587,8 @@ def update_home_hero(self, items):
     pt = fmt_playtime(e.get("playtime"))
     self.hero_meta.setText(" · ".join(x for x in ("آخر لعب " + fmt_ago(e.get("last_played")), pt) if x))
     running = self.hero_path in self.running
-    self.hero_play.setText("●  قيد التشغيل" if running else "▶  تشغيل")
+    arab_ = game_status(e)[1] in ("ok", "info")
+    self.hero_play.setText("●  قيد التشغيل" if running else ("▶  العب معرّبة" if arab_ else "▶  تشغيل"))
     self.hero_play.setEnabled(not running)
     self.cont_art.set_image(find_hero(e, allow_net=False) or find_wide(e, allow_net=False), e.get("name"))
     self.ensure_hero(e, lambda path, w=self.cont_art, n=e.get("name"), p=self.hero_path:

@@ -57,8 +57,9 @@ def storage_refresh(self, force=False):
     ui["gen"] += 1
     gen = ui["gen"]
     try:
-        ui["status"].setText("جارٍ حساب المساحة…")
-        ui["status"].show()
+        if ui.get("data") is None:  # أول حساب فقط؛ إعادة الحساب تبقي النتائج السابقة ظاهرة
+            ui["status"].setText("جارٍ حساب المساحة…")
+            ui["status"].show()
     except RuntimeError:
         return
 
@@ -99,7 +100,7 @@ def storage_render(self, data):
             if it is not None and it.widget() is not None:
                 it.widget().deleteLater()
         games = data.get("games") or []
-        ui["status"].setVisible(not games)
+        ui["status"].setVisible(not games)  # «جارٍ الحساب» يختفي مع النتائج
         ui["status"].setText("لا توجد ألعاب معرّبة تأخذ مساحة بعد.")
         cols = 2
         for n, g in enumerate(games[:40]):
@@ -485,6 +486,6 @@ def danger_card(self, srow):
              "مسح", self.cache_clear_ui),
             ("settings", "إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
              "إعادة ضبط", self.settings_reset_ui)):
-        cl.addWidget(srow(icon, t, d, button(bt, "dangerBtn", cb)))
+        cl.addWidget(srow(icon, t, d, button(bt, "dangerPill", cb)))
     bl.addWidget(c)
     return box

@@ -564,6 +564,8 @@ def _toast_layout(self, new=None):
 
 def on_finished(self, r):
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+    if r.get("ok"):  # بطاقة التعريب المكتمل تختفي وحدها (التفاصيل باقية في «العمليات»)
+        QtCore.QTimer.singleShot(8000, self._prog_autohide)
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
     if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
         QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
@@ -681,3 +683,11 @@ def on_live(self, kind, text):
     else:
         self.live_lbl.setText("🟠 الترجمة المباشرة: " + text[:80])
 
+
+
+def _prog_autohide(self):
+    try:
+        if not self.busy and not self.jq and self.prog_card.isVisible():
+            self.prog_card.hide()
+    except (AttributeError, RuntimeError):
+        pass

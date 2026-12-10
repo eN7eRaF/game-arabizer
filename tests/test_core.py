@@ -1404,6 +1404,29 @@ class Storage(unittest.TestCase):
         self.assertFalse(os.path.exists(old_log))
         self.assertTrue(os.path.exists(new_log) and os.path.exists(mem))  # الحديث وذاكرة الترجمة يبقيان
         self.assertEqual(APP.storage_clean("memory"), 0)  # نوع غير مسموح بتنظيفه
+        # فحص 5.79: نسخ الباتشات فئة مستقلة (لا «ذاكرة الترجمة»)، وتنظيف نسخ الألعاب التي ليست في المكتبة فقط
+        keep_key = APP.tr_game_key(g)
+        pc = os.path.join(APP.CACHE_DIR, "patch_copies")
+        self._put(os.path.join(pc, keep_key, "patch.zip"), "k" * 900)
+        self._put(os.path.join(pc, "steam-1794780", "patch.zip"), "o" * 1200)
+        u2 = APP.storage_usage()
+        self.assertGreaterEqual(u2["kinds"]["patches"], 2100)
+        self.assertGreaterEqual(APP.storage_clean("orphans"), 1200)
+        self.assertFalse(os.path.exists(os.path.join(pc, "steam-1794780")))
+        self.assertTrue(os.path.isfile(os.path.join(pc, keep_key, "patch.zip")))
+
+    def test_old_crash_log_not_in_report(self):
+        import zipfile
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        os.makedirs(logs, exist_ok=True)
+        with open(os.path.join(logs, "last_crash.log"), "w", encoding="utf-8") as f:
+            f.write("Game Arabizer 5.60.1 | darwin | Python 3.12\nTraceback ...\n")
+        names = zipfile.ZipFile(APP.make_report(None)).namelist()
+        self.assertNotIn("logs/last_crash.log", names)
+        with open(os.path.join(logs, "last_crash.log"), "w", encoding="utf-8") as f:
+            f.write("Game Arabizer %s | darwin | Python 3.12\nTraceback ...\n" % APP.VERSION)
+        names = zipfile.ZipFile(APP.make_report(None)).namelist()
+        self.assertIn("logs/last_crash.log", names)
         self.assertEqual(APP.fmt_size(1536), "1.5 KB")
 
 
