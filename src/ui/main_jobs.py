@@ -411,6 +411,7 @@ def gp_job_refresh(self):
                 tb.setEnabled(os.path.exists(g["root"]))
             for bb in bt[1:]:
                 bb.setEnabled(not mine and os.path.exists(g["root"]))
+        self.gp_abtn_refresh(g, mine)
         if not mine:
             g["box"].hide()
             return

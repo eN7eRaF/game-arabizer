@@ -221,6 +221,7 @@ ICON_SVG = {
     "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "filter": '<path d="M4 6h16M7 12h10M10 18h4"/>',
     "refresh": '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
     "file": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
@@ -600,6 +601,272 @@ class NavFx(QtCore.QObject):
         elif t == QtCore.QEvent.Type.MouseButtonRelease:
             self._size(obj, self.hover if obj.underMouse() else self.base, 260)
         return False
+
+class GlassFilters(QtWidgets.QFrame):
+    """لوحة فلاتر زجاجية (مثل Filter في GameHub): ما خلفها يظهر ضبابياً، وكل مجموعة شرائح تختار عنصراً من
+    قائمة منسدلة مخفية (فتبقى منطق الفلترة كما هو)، وزر «إعادة ضبط». تُغلق بالنقر خارجها أو Esc."""
+    def __init__(self, host, anchor, groups, on_change=None):
+        super().__init__(host)
+        self.setObjectName("glassPanel")
+        self.host, self.anchor, self.groups, self.on_change = host, anchor, groups, on_change
+        self.chips = []
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(20, 16, 20, 18)
+        v.setSpacing(10)
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(label("فلترة", "glassTitle"))
+        top.addStretch(1)
+        top.addWidget(button("إعادة ضبط", "link", self.reset))
+        v.addLayout(top)
+        for title, cb in groups:
+            v.addWidget(label(title, "glassH"))
+            row = QtWidgets.QWidget()
+            fl = FlowLayout(row, 8)
+            for i in range(cb.count()):
+                c = QtWidgets.QPushButton(cb.itemText(i))
+                c.setObjectName("fChip")
+                c.setCheckable(True)
+                c.setCursor(Qt.CursorShape.PointingHandCursor)
+                if not cb.itemIcon(i).isNull():
+                    c.setIcon(cb.itemIcon(i))
+                    c.setIconSize(QtCore.QSize(14, 14))
+                c.clicked.connect(lambda _=False, cb=cb, i=i: self.pick(cb, i))
+                fl.addWidget(c)
+                self.chips.append((cb, i, c))
+            v.addWidget(row)
+        self.sync()
+        self.setFixedWidth(min(460, max(320, host.width() // 3)))
+        self.adjustSize()
+        self.bg = None
+        self.place()
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def place(self):
+        a = self.anchor.mapTo(self.host, QtCore.QPoint(0, self.anchor.height() + 8))
+        x = a.x() + self.anchor.width() - self.width() if self.isRightToLeft() else a.x()
+        x = max(8, min(x, self.host.width() - self.width() - 8))
+        y = min(a.y(), max(8, self.host.height() - self.height() - 8))
+        rect = QtCore.QRect(x, y, self.width(), self.height())
+        try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
+            snap = self.host.grab(rect)
+            small = snap.scaled(max(1, rect.width() // 12), max(1, rect.height() // 12),
+                                Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.bg = small.scaled(rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+        except Exception:  # noqa
+            self.bg = None
+        self.setGeometry(rect)
+
+    def sync(self):
+        for cb, i, c in self.chips:
+            c.setChecked(cb.currentIndex() == i)
+
+    def pick(self, cb, i):
+        cb.setCurrentIndex(i)
+        self.sync()
+        self.on_change and self.on_change()
+
+    def reset(self):
+        for _t, cb in self.groups:
+            cb.setCurrentIndex(0)
+        self.sync()
+        self.on_change and self.on_change()
+
+    def close_panel(self):
+        try:
+            QtWidgets.QApplication.instance().removeEventFilter(self)
+            self.hide()
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        try:
+            if t == QtCore.QEvent.Type.MouseButtonPress and isinstance(obj, QtWidgets.QWidget) \
+                    and obj.window() is self.window() and not (obj is self or self.isAncestorOf(obj)) \
+                    and obj is not self.anchor:
+                self.close_panel()
+            elif t == QtCore.QEvent.Type.KeyPress and ev.key() == Qt.Key.Key_Escape and self.isVisible():
+                self.close_panel()
+                return True
+        except RuntimeError:
+            pass
+        return False
+
+    def paintEvent(self, ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, 18, 18)
+        p.setClipPath(path)
+        if self.bg is not None:
+            p.drawPixmap(0, 0, self.bg)
+        c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+        c.setAlpha(165)
+        p.fillPath(path, c)
+        p.setClipping(False)
+        pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 34))
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        p.drawPath(path)
+        p.end()
+
+
+class RailExpander(QtCore.QObject):
+    """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
+    بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""
+    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=224):
+        super().__init__(side)
+        self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
+        self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
+        self.anim = None
+        self.timer = QtCore.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
+        self.timer.timeout.connect(lambda: self.set_expanded(True))
+        ph.installEventFilter(self)
+        rail.installEventFilter(self)
+
+    def sync(self):
+        try:
+            if not self.ph.isVisible():
+                self.side.hide()
+                return
+            g = self.ph.geometry()
+            x = g.right() + 1 - self.w if self.ph.isRightToLeft() else g.x()
+            self.side.setGeometry(x, g.y(), self.w, g.height())
+            self.side.show()
+            self.side.raise_()
+        except RuntimeError:
+            pass
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if obj is self.ph and t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Show,
+                                    QtCore.QEvent.Type.Hide):
+            if t == QtCore.QEvent.Type.Hide and self.on:
+                self.set_expanded(False, animate=False)
+            QtCore.QTimer.singleShot(0, self.sync)
+        elif obj is self.rail:
+            if t == QtCore.QEvent.Type.Enter:
+                self.timer.start()
+            elif t == QtCore.QEvent.Type.Leave:
+                self.timer.stop()
+                if self.on:
+                    self.set_expanded(False)
+        return False
+
+    def _labels(self, on):
+        for b, txt in self.buttons:
+            try:
+                if on:
+                    b.setText("  " + txt)
+                    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                    b.setFixedSize(min(self.expanded - 26, max(44, b.sizeHint().width() + 14)), 44)
+                    self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
+                else:
+                    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+                    b.setText("")
+                    b.setFixedSize(44, 44)
+                    self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
+            except RuntimeError:
+                pass
+
+    def set_expanded(self, on, animate=True):
+        if on == self.on and (self.anim is None or self.anim.state() != QtCore.QAbstractAnimation.State.Running):
+            return
+        self.on = on
+        if on:
+            self._labels(True)
+            fx = QtWidgets.QGraphicsDropShadowEffect(self.side)
+            fx.setBlurRadius(36)
+            fx.setOffset(0, 6)
+            fx.setColor(QtGui.QColor(0, 0, 0, 140))
+            self.side.setGraphicsEffect(fx)
+        if self.anim is not None:
+            self.anim.stop()
+        target = self.expanded if on else self.collapsed
+        if not animate:
+            self.w = target
+            self._done(on)
+            return
+        an = QtCore.QVariantAnimation(self)
+        an.setStartValue(float(self.w))
+        an.setEndValue(float(target))
+        an.setDuration(200 if on else 170)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
+        an.finished.connect(lambda on=on: self._done(on))
+        self.anim = an
+        an.start()
+
+    def _done(self, on):
+        if not on and not self.on:
+            self._labels(False)
+            self.side.setGraphicsEffect(None)
+        self.sync()
+
+
+class ArabizeButton(QtWidgets.QPushButton):
+    """زر التعريب الواحد في كبسولة صفحة اللعبة: «عرّب الآن» ← «جارٍ التعريب 45%» (يمتلئ بالتقدم)
+    ← «أكمل التعريب» / «تحديث التعريب». يختفي حين تكون اللعبة معرّبة وسليمة (زر التشغيل يصير «العب معرّبة»)."""
+    def __init__(self, cb):
+        super().__init__("عرّب الآن")
+        self.setObjectName("arabizeBtn")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(lambda *_: cb())
+        self.state, self.pct = "plain", None  # pct: None بلا تقدم، ‎-1‎ غير معروف بعد، 0..1
+        self._t = QtCore.QTimer(self)
+        self._t.setInterval(40)
+        self._t.timeout.connect(self.update)
+
+    def set_state(self, state, text, pct=None, tip=""):
+        changed = (state, text) != (self.state, self.text())
+        self.state, self.pct = state, pct
+        self.setText(text)
+        self.setToolTip(tip)
+        self.setProperty("astate", state)
+        if changed:
+            self.style().unpolish(self)
+            self.style().polish(self)
+        if pct is not None and pct < 0:
+            self._t.start()
+        else:
+            self._t.stop()
+        self.update()
+        return changed
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self.pct is None:
+            return
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setClipPath(path)
+        rtl = self.isRightToLeft()
+        if self.pct >= 0:  # الجزء المنجز يمتلئ من بداية السطر (اليمين بالعربية)
+            w = r.width() * max(0.0, min(1.0, self.pct))
+            p.fillRect(QtCore.QRectF(r.right() - w if rtl else r.left(), r.top(), w, r.height()),
+                       QtGui.QColor(255, 255, 255, 70))
+        else:  # العدد لم يُعرف بعد: وميض يمر على الزر
+            t = (time.time() * 0.8) % 1.0
+            w = r.width() * 0.35
+            x = (r.right() - (r.width() + w) * t) if rtl else (r.left() - w + (r.width() + w) * t)
+            g = QtGui.QLinearGradient(x, 0, x + w, 0)
+            g.setColorAt(0, QtGui.QColor(255, 255, 255, 0))
+            g.setColorAt(0.5, QtGui.QColor(255, 255, 255, 80))
+            g.setColorAt(1, QtGui.QColor(255, 255, 255, 0))
+            p.fillRect(r, g)
+        p.end()
+
 
 class IconFx(QtCore.QObject):
     """حركة عامة لكل أزرار الأيقونات في البرنامج: تكبر الأيقونة بارتداد ناعم عند مرور الماوس،

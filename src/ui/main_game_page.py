@@ -128,8 +128,10 @@ def open_game(self, p):
     bl = QtWidgets.QHBoxLayout(bar)
     bl.setContentsMargins(12, 12, 12, 12)
     bl.setSpacing(10)
-    if tone == "plain" and exists:
-        bl.addWidget(button("تعريب الآن", "arabizeBtn", lambda: self.start_job(p)))
+    abtn = None
+    if exists:  # زر التعريب الواحد: يتغير حسب الحالة (gp_abtn_refresh)
+        abtn = ArabizeButton(lambda: self.arabize_btn_click(p))
+        bl.addWidget(abtn)
     running = p in self.running
     self.game_play = button("", "playWhite", lambda: self.play_or_end(p))
     self.game_play.setIconSize(QtCore.QSize(18, 18))
@@ -217,6 +219,13 @@ def open_game(self, p):
     pb.setMaximum(max(total, 1))
     pb.setValue(done if total else (1 if tone in ("ok", "info") else 0))
     al.addWidget(pb)
+    # ---- جودة التعريب: تنبيهات بأزرار إصلاح (مثل بطاقة الإنجازات في GameHub) ----
+    qbox = QtWidgets.QFrame()
+    qbox.setObjectName("qualityBox")
+    ql = QtWidgets.QVBoxLayout(qbox)
+    ql.setContentsMargins(0, 0, 0, 0)
+    ql.setSpacing(8)
+    al.addWidget(qbox)
     if e.get("new_ver"):
         nv = QtWidgets.QHBoxLayout()
         cur_v = installed_version(e)
@@ -252,7 +261,9 @@ def open_game(self, p):
     jb.hide()
     al.addWidget(jb)
     self.gp = dict(root=p, big=big, pct=pct, bar=pb, box=jb, stage=jstage, status=jstatus,
-                   total=total, done=done)
+                   total=total, done=done, abtn=abtn, qbox=ql, updated=False)
+    if exists and tone != "plain":
+        self.quality_start(p, e)
     QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # إن فُتحت الصفحة والتعريب جارٍ
     live = e.get("engine") in ("unity", "renpy")
     prov = PROVIDER_SPECS.get(cfg.get("provider", "google"), {}).get("name", "")

@@ -140,7 +140,18 @@ class Main(QtWidgets.QMainWindow):
         quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         quit_btn.clicked.connect(lambda *_: self.quit_app())
         sv.addWidget(quit_btn, 0, Qt.AlignmentFlag.AlignHCenter)
-        h.addWidget(side)
+        # الشريط يطفو فوق الصفحات ويتمدد بالأسماء عند الوقوف عليه؛ مكانه الثابت في التخطيط side_ph
+        side_ph = QtWidgets.QWidget()
+        side_ph.setFixedWidth(70)
+        h.addWidget(side_ph)
+        side.setParent(root)
+        side.setMinimumWidth(70)
+        side.setMaximumWidth(16777215)
+        short = ["المكتبة", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات", "ألعابي في المنصات"]
+        self.rail_fx = RailExpander(side_ph, side, rail, sv,
+                                    [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
+                                    [(self.search_btn, "بحث سريع"), (self.theme_btn, "المظهر"),
+                                     (quit_btn, "إغلاق البرنامج")])
         self.pages.setObjectName("pages")
         col_ = QtWidgets.QWidget()
         cv_ = QtWidgets.QVBoxLayout(col_)
@@ -151,7 +162,8 @@ class Main(QtWidgets.QMainWindow):
         cv_.addWidget(self.big_bar)
         cv_.addWidget(self.pages, 1)
         h.addWidget(col_, 1)
-        self.side_wrap = side
+        self.side_wrap = side_ph  # إظهاره وإخفاؤه (الإعدادات / الشاشة الكبيرة) يخفي الشريط العائم معه
+        self.side_float = side
         self.page_hist = []
         self._cur_page = 0
         self.pages.currentChanged.connect(self.on_page_changed)

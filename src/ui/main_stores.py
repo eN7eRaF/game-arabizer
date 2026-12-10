@@ -31,6 +31,11 @@ def build_stores_page(self):
     self.stores_sort.setToolTip("الترتيب")
     for t, k in (("ترتيب: المثبتة أولاً", "name"), ("ترتيب: الأكثر لعباً", "time"), ("ترتيب: حسب المنصة", "store")):
         self.stores_sort.addItem(t, k)
+    self.stores_filter_btn = button("فلترة", "pillBtn", lambda: self.open_glass_filters(
+        self.stores_filter_btn, [("النظام", self.stores_os), ("الحالة", self.stores_show)], self.stores_filter_label))
+    self.stores_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+    head.addWidget(self.stores_filter_btn)
+    QtCore.QTimer.singleShot(0, self.stores_filter_label)
     for cb in (self.stores_os, self.stores_show, self.stores_sort):
         cb.currentIndexChanged.connect(lambda *_: self.stores_populate())
         cb.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -40,6 +45,7 @@ def build_stores_page(self):
         except Exception:  # noqa
             pass
         head.addWidget(cb)
+        cb.setVisible(cb is self.stores_sort)  # النظام والحالة في لوحة «فلترة»
     rb = button("", "pillIcon", lambda: self.stores_refresh(True), "تحديث قوائم ألعابك من المنصات")
     rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
     head.addWidget(rb)
