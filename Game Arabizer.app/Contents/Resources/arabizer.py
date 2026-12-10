@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.79.1"
+VERSION = "5.79.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -22950,6 +22950,8 @@ def qt_gui():
         "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
         "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
         "plus": '<path d="M12 5v14M5 12h14"/>',
+        "panel_open": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M9 10l-2 2 2 2"/>',
+        "panel_close": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M7 10l2 2-2 2"/>',
         "filter": '<path d="M4 6h16M7 12h10M10 18h4"/>',
         "refresh": '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/>',
         "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -23494,6 +23496,9 @@ def qt_gui():
             self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
             self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
             self.anim = None
+            self.pinned = False  # ممدد بزر «توسيع الشريط»: يزيح الصفحة بدل أن يطفو فوقها
+            self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
+            self.on_pin = None
             self.timer = QtCore.QTimer(self)
             self.timer.setSingleShot(True)
             self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -23521,8 +23526,8 @@ def qt_gui():
                 if t == QtCore.QEvent.Type.Hide and self.on:
                     self.set_expanded(False, animate=False)
                 QtCore.QTimer.singleShot(0, self.sync)
-            elif obj is self.rail:
-                if t == QtCore.QEvent.Type.Enter:
+            elif obj is self.rail and not self.pinned:
+                if t == QtCore.QEvent.Type.Enter and self.hover:
                     self.timer.start()
                 elif t == QtCore.QEvent.Type.Leave:
                     self.timer.stop()
@@ -23546,12 +23551,26 @@ def qt_gui():
                 except RuntimeError:
                     pass
 
+        def set_pinned(self, on, animate=True):
+            """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
+            self.pinned = bool(on)
+            self.timer.stop()
+            try:
+                self.ph.setFixedWidth(self.expanded if on else self.collapsed)
+            except RuntimeError:
+                return
+            self.set_expanded(on, animate=animate)
+            if on:
+                self.side.setGraphicsEffect(None)  # مثبت: لا ظل (ليس فوق الصفحة)
+            self.on_pin and self.on_pin(self.pinned)
+
         def set_expanded(self, on, animate=True):
             if on == self.on and (self.anim is None or self.anim.state() != QtCore.QAbstractAnimation.State.Running):
                 return
             self.on = on
             if on:
                 self._labels(True)
+            if on and not self.pinned:
                 fx = QtWidgets.QGraphicsDropShadowEffect(self.side)
                 fx.setBlurRadius(36)
                 fx.setOffset(0, 6)
@@ -26372,6 +26391,14 @@ def qt_gui():
             self.theme_btn.setToolTip("التبديل بين الوضع الداكن والفاتح")
             self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.theme_btn.clicked.connect(lambda *_: self.toggle_theme())
+            self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (اختياري، يُحفظ)
+            self.rail_btn.setObjectName("nav")
+            self.rail_btn.setIconSize(QtCore.QSize(22, 22))
+            self.rail_btn.setFixedSize(44, 44)
+            self.nav_fx.add(self.rail_btn)
+            self.rail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.rail_btn.clicked.connect(lambda *_: self.rail_fx.set_pinned(not self.rail_fx.pinned))
+            sv.insertWidget(sv.indexOf(self.navs[4]), self.rail_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             sv.insertWidget(sv.indexOf(self.navs[4]), self.search_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             sv.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             ver = QtWidgets.QPushButton("v" + VERSION)  # ضغطة على رقم الإصدار: فحص التحديث
@@ -26404,8 +26431,23 @@ def qt_gui():
             short = ["المكتبة", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات", "ألعابي في المنصات"]
             self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                         [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                        [(self.search_btn, "بحث سريع"), (self.theme_btn, "المظهر"),
-                                         (quit_btn, "إغلاق البرنامج")])
+                                        [(self.rail_btn, "طيّ الشريط"), (self.search_btn, "بحث سريع"),
+                                         (self.theme_btn, "المظهر"), (quit_btn, "إغلاق البرنامج")])
+
+            def _pin_changed(on):
+                self.rail_fx.buttons = [(b_, ("طيّ الشريط" if on else "تثبيت الشريط مفتوحاً") if b_ is self.rail_btn
+                                         else t_) for b_, t_ in self.rail_fx.buttons]
+                if self.rail_fx.on:
+                    self.rail_fx._labels(True)
+                self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#C9CDD6", 24))
+                self.rail_btn.setToolTip("طيّ الشريط الجانبي" if on else "توسيع الشريط الجانبي بالأسماء")
+                if cfg.get("rail_pinned", False) != on:
+                    cfg["rail_pinned"] = on
+                    save_cfg(cfg)
+            self.rail_fx.on_pin = _pin_changed
+            _pin_changed(bool(cfg.get("rail_pinned", False)))
+            if cfg.get("rail_pinned", False):
+                QtCore.QTimer.singleShot(0, lambda: self.rail_fx.set_pinned(True, animate=False))
             self.pages.setObjectName("pages")
             col_ = QtWidgets.QWidget()
             cv_ = QtWidgets.QVBoxLayout(col_)
@@ -32426,6 +32468,17 @@ def qt_gui():
                 save_cfg(cfg)
                 self.set_big(big_wanted())
             self.big_combo.currentIndexChanged.connect(_big_pick)
+            rail_cb = QtWidgets.QCheckBox()
+            rail_cb.setChecked(bool(cfg.get("rail_hover", False)))
+
+            def _rail_hover(on):
+                cfg["rail_hover"] = bool(on)
+                save_cfg(cfg)
+                try:
+                    self.rail_fx.hover = bool(on)
+                except AttributeError:
+                    pass
+            rail_cb.toggled.connect(_rail_hover)
             snd_cb = QtWidgets.QCheckBox()
             snd_cb.setChecked(cfg.get("ui_sounds", True) is not False)
             snd_cb.toggled.connect(lambda on: (cfg.__setitem__("ui_sounds", bool(on)), save_cfg(cfg),
@@ -32463,6 +32516,8 @@ def qt_gui():
                     srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
                     srow("library", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
                          amb_cb),
+                    srow("library", "تمديد الشريط الجانبي عند الوقوف عليه",
+                         "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
                 ]),
                 group("المكتبة والشاشة الكبيرة", [
                     srow("library", "وضع الشاشة الكبيرة",
