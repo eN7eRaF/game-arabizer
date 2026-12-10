@@ -231,6 +231,35 @@ def drive():
         for size in ((1280, 800), (960, 640), (1600, 1000), (1240, 820)):  # تغيير الحجم (سبب توقف 5.60.1)
             w.resize(*size)
             yield 150
+        # الشريط الجانبي يطفو ويتمدد بالأسماء عند الوقوف عليه
+        w.rail_fx.set_expanded(True)
+        yield 450
+        assert w.side_float.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
+            "الشريط لم يتمدد: %d «%s»" % (w.side_float.width(), w.navs[0].text())
+        w.navs[2].click()  # التنقل يعمل والشريط ممدد
+        yield 300
+        assert w.pages.currentIndex() == 2, "زر الشريط الممدد لم ينقل للصفحة"
+        w.rail_fx.set_expanded(False)
+        yield 450
+        assert w.side_float.width() == 70 and not w.navs[0].text(), "الشريط لم يرجع لأيقونات"
+        w.go(0)
+        yield 300
+        # لوحة الفلاتر الزجاجية
+        w.lib_filter_btn.click()
+        yield 300
+        gl = w._glass
+        assert gl is not None and gl.isVisible() and gl.bg is not None, "لوحة الفلترة لم تظهر"
+        chip = [c for cb, i, c in gl.chips if c.text() == "معرّبة"][0]
+        chip.click()
+        yield 400
+        assert w.lib_filter == "done" and "معرّبة" in w.lib_filter_btn.text(), w.lib_filter_btn.text()
+        gl.reset()
+        yield 400
+        assert w.lib_filter == "all", "إعادة ضبط الفلاتر لم تعمل"
+        gl.close_panel()
+        w._glass = None
+        yield 200
+        ok("✔ الشريط الجانبي يتمدد بالأسماء، ولوحة الفلترة الزجاجية تعمل")
 
         for label, root, check in (("Ren'Py", renpy, "zz_arabizer.rpy"), ("RPG Maker", rpgm, None)):
             state["step"] = "arabize " + label
@@ -298,6 +327,27 @@ def drive():
         assert seen and any(int(x[1:3], 16) > int(x[5:7], 16) + 60 and int(x[1:3], 16) > int(x[3:5], 16) + 60
                             for x in seen), "الخلفية لم تتبع لون المشهد: %s" % seen[-5:]
         ok("✔ صفحة اللعبة: الخلفية تتلوّن بلون المشهد المعروض")
+        st_ = w.game_stage
+        assert st_.art.feather, "حواف المعرض ليست ذائبة"
+        assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
+        # زر التعريب بحالاته + «العب معرّبة» + بطاقة جودة التعريب
+        ab = w.gp["abtn"]
+        assert ab is not None, "زر التعريب غير موجود"
+        assert ab.state == "done" and not ab.isVisible(), "لعبة معرّبة وزر التعريب ظاهر: %s" % ab.state
+        assert "العب معرّبة" in w.game_play.text(), w.game_play.text()
+        ab.set_state("running", "جارٍ التعريب 45%", 0.45)
+        assert not ab.grab().isNull()
+        ab.set_state("running", "استخراج النصوص…", -1)
+        yield 120
+        assert not ab.grab().isNull()
+        w.gp_job_refresh()
+        assert ab.state == "done", "الحالة لم ترجع بعد التحديث: %s" % ab.state
+        t_end = time.time() + 15
+        while w.gp["qbox"].count() == 0:
+            assert time.time() < t_end, "بطاقة جودة التعريب لم تظهر"
+            yield 200
+        qtxt = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() in ("qText", "qOk")]
+        ok("✔ زر التعريب بحالاته، «العب معرّبة»، وجودة التعريب: %s" % (qtxt[:2],))
 
         state["step"] = "shared library ui"
         w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم

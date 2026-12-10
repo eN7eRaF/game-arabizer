@@ -67,6 +67,12 @@ def build_home(self):
         save_cfg(cfg)
         self.refresh_library()
     self.lib_filter_cb.currentIndexChanged.connect(_filter_changed)
+    self.lib_filter_cb.hide()  # تُختار من لوحة «فلترة» الزجاجية
+    self.lib_filter_btn = button("فلترة", "pillBtn", lambda: self.open_glass_filters(
+        self.lib_filter_btn, [("الحالة", self.lib_filter_cb)], self.lib_filter_label))
+    self.lib_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+    hdr.addWidget(self.lib_filter_btn)
+    self.lib_filter_label()
     hdr.addWidget(self.lib_filter_cb)
     self.lib_sort = QtWidgets.QComboBox()
     self.lib_sort.setObjectName("pillCombo")

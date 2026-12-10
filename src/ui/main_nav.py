@@ -64,6 +64,13 @@ def fade_in(self, w, ms=220):
 
 def on_page_changed(self, i):
     prev = getattr(self, "_cur_page", 0)
+    gl = getattr(self, "_glass", None)  # لوحة الفلاتر تخص الصفحة التي فُتحت فيها
+    if gl is not None:
+        try:
+            gl.close_panel()
+        except RuntimeError:
+            pass
+        self._glass = None
     if prev != i:
         if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
             if not self.page_hist or self.page_hist[-1] != prev:

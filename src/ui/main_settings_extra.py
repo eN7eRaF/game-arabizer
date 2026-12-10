@@ -374,3 +374,38 @@ def report_history(self):
         rl.addWidget(label(fmt_ago(os.path.getmtime(f)) or "", "setDesc"))
         rl.addWidget(button("إظهار", "link", lambda f=f: reveal_file(f)))
         hl.addWidget(r)
+
+
+# ================= لوحة الفلاتر الزجاجية (المكتبة و«ألعابي في المنصات») =================
+def open_glass_filters(self, anchor, groups, after=None):
+    old = getattr(self, "_glass", None)
+    if old is not None:
+        try:
+            if old.isVisible() and old.anchor is anchor:  # ضغطة ثانية على الزر تغلقها
+                old.close_panel()
+                self._glass = None
+                return
+            old.close_panel()
+        except RuntimeError:
+            pass
+    self._glass = GlassFilters(self.centralWidget(), anchor, groups, after)
+    after and after()
+
+
+def filter_btn_text(self, btn, groups):
+    on = [cb.currentText() for _t, cb in groups if cb.currentIndex() > 0]
+    try:
+        btn.setText("  فلترة" + (": " + "، ".join(on) if on else ""))
+        btn.setProperty("active", bool(on))
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+    except RuntimeError:
+        pass
+
+
+def lib_filter_label(self):
+    self.filter_btn_text(self.lib_filter_btn, [("", self.lib_filter_cb)])
+
+
+def stores_filter_label(self):
+    self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)])

@@ -268,6 +268,13 @@ def qss(theme, accent=None):
     QLabel#qIcon[tone="bad"] { color: %(bad)s; }
     QLabel#qText { font-size: 13px; }
     QLabel#qOk { color: %(accent)s; font-size: 13px; padding: 2px 4px; }
+    QLabel#glassTitle { font-size: 16px; font-weight: 800; background: transparent; }
+    QLabel#glassH { font-size: 13px; font-weight: 700; color: %(muted)s; background: transparent; padding-top: 4px; }
+    QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
+    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 14px;
+        padding: 5px 12px; font-size: 12px; }
+    QPushButton#fChip:hover { border-color: %(muted)s; }
+    QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 700; }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }

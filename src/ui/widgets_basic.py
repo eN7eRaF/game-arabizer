@@ -221,6 +221,7 @@ ICON_SVG = {
     "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "filter": '<path d="M4 6h16M7 12h10M10 18h4"/>',
     "refresh": '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
     "file": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
@@ -600,6 +601,121 @@ class NavFx(QtCore.QObject):
         elif t == QtCore.QEvent.Type.MouseButtonRelease:
             self._size(obj, self.hover if obj.underMouse() else self.base, 260)
         return False
+
+class GlassFilters(QtWidgets.QFrame):
+    """لوحة فلاتر زجاجية (مثل Filter في GameHub): ما خلفها يظهر ضبابياً، وكل مجموعة شرائح تختار عنصراً من
+    قائمة منسدلة مخفية (فتبقى منطق الفلترة كما هو)، وزر «إعادة ضبط». تُغلق بالنقر خارجها أو Esc."""
+    def __init__(self, host, anchor, groups, on_change=None):
+        super().__init__(host)
+        self.setObjectName("glassPanel")
+        self.host, self.anchor, self.groups, self.on_change = host, anchor, groups, on_change
+        self.chips = []
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(20, 16, 20, 18)
+        v.setSpacing(10)
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(label("فلترة", "glassTitle"))
+        top.addStretch(1)
+        top.addWidget(button("إعادة ضبط", "link", self.reset))
+        v.addLayout(top)
+        for title, cb in groups:
+            v.addWidget(label(title, "glassH"))
+            row = QtWidgets.QWidget()
+            fl = FlowLayout(row, 8)
+            for i in range(cb.count()):
+                c = QtWidgets.QPushButton(cb.itemText(i))
+                c.setObjectName("fChip")
+                c.setCheckable(True)
+                c.setCursor(Qt.CursorShape.PointingHandCursor)
+                if not cb.itemIcon(i).isNull():
+                    c.setIcon(cb.itemIcon(i))
+                    c.setIconSize(QtCore.QSize(14, 14))
+                c.clicked.connect(lambda _=False, cb=cb, i=i: self.pick(cb, i))
+                fl.addWidget(c)
+                self.chips.append((cb, i, c))
+            v.addWidget(row)
+        self.sync()
+        self.setFixedWidth(min(460, max(320, host.width() // 3)))
+        self.adjustSize()
+        self.bg = None
+        self.place()
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def place(self):
+        a = self.anchor.mapTo(self.host, QtCore.QPoint(0, self.anchor.height() + 8))
+        x = a.x() + self.anchor.width() - self.width() if self.isRightToLeft() else a.x()
+        x = max(8, min(x, self.host.width() - self.width() - 8))
+        y = min(a.y(), max(8, self.host.height() - self.height() - 8))
+        rect = QtCore.QRect(x, y, self.width(), self.height())
+        try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
+            snap = self.host.grab(rect)
+            small = snap.scaled(max(1, rect.width() // 12), max(1, rect.height() // 12),
+                                Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.bg = small.scaled(rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+        except Exception:  # noqa
+            self.bg = None
+        self.setGeometry(rect)
+
+    def sync(self):
+        for cb, i, c in self.chips:
+            c.setChecked(cb.currentIndex() == i)
+
+    def pick(self, cb, i):
+        cb.setCurrentIndex(i)
+        self.sync()
+        self.on_change and self.on_change()
+
+    def reset(self):
+        for _t, cb in self.groups:
+            cb.setCurrentIndex(0)
+        self.sync()
+        self.on_change and self.on_change()
+
+    def close_panel(self):
+        try:
+            QtWidgets.QApplication.instance().removeEventFilter(self)
+            self.hide()
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        try:
+            if t == QtCore.QEvent.Type.MouseButtonPress and isinstance(obj, QtWidgets.QWidget) \
+                    and obj.window() is self.window() and not (obj is self or self.isAncestorOf(obj)) \
+                    and obj is not self.anchor:
+                self.close_panel()
+            elif t == QtCore.QEvent.Type.KeyPress and ev.key() == Qt.Key.Key_Escape and self.isVisible():
+                self.close_panel()
+                return True
+        except RuntimeError:
+            pass
+        return False
+
+    def paintEvent(self, ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, 18, 18)
+        p.setClipPath(path)
+        if self.bg is not None:
+            p.drawPixmap(0, 0, self.bg)
+        c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+        c.setAlpha(165)
+        p.fillPath(path, c)
+        p.setClipping(False)
+        pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 34))
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        p.drawPath(path)
+        p.end()
+
 
 class RailExpander(QtCore.QObject):
     """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
