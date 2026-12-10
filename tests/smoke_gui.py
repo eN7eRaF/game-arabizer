@@ -506,6 +506,8 @@ def drive():
         w.stores_open("all")
         yield 400
         assert w.stores_empty.isVisible(), "حالة «اربط حساباتك» لم تظهر بلا حسابات"
+        w.go(0)  # الرجوع للمكتبة: فتح الصفحة من جديد بعد ربط الحساب يعرض ألعابه
+        yield 300
         # ألعابي في المنصات: حساب Steam محفوظ وقائمة ألعاب محفوظة (بلا إنترنت)، ولعبة مثبتة من المكتبة
         app_mod.stores_save({"steam": {"id": "76561198000000002", "name": "Tester", "key": ""}})
         with open(app_mod._owned_cache("steam"), "w", encoding="utf-8") as f:
