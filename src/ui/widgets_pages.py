@@ -726,11 +726,7 @@ class SearchOverlay(QtWidgets.QWidget):
         self.setGeometry(par.rect())
         # خلفية مغبّشة: لقطة للصفحة نصغّرها ثم نكبّرها بنعومة (أسرع وأثبت من تأثيرات Qt)
         try:
-            shot = par.grab()
-            w_, h_ = max(1, shot.width() // 14), max(1, shot.height() // 14)
-            small = shot.scaled(w_, h_, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            self.bg = small.scaled(shot.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
-                                   Qt.TransformationMode.SmoothTransformation)
+            self.bg = blur_pixmap(par.grab(), par.width(), par.height())
         except Exception:  # noqa
             self.bg = None
         self.ed.clear()

@@ -242,6 +242,25 @@ def drive():
         w.rail_fx.set_expanded(False)
         yield 450
         assert w.side_float.width() == 70 and not w.navs[0].text(), "الشريط لم يرجع لأيقونات"
+        # فقاعة اسم القسم عند الوقوف على أيقونة الشريط (مثل GameHub)
+        QtWidgets.QApplication.sendEvent(w.navs[0], QtCore.QEvent(QtCore.QEvent.Type.Enter))
+        yield 200
+        assert w.rail_fx.tip.isVisible() and w.rail_fx.tip.text == "المكتبة", "فقاعة اسم القسم لم تظهر"
+        assert not w.rail_fx.tip.grab().isNull()
+        QtWidgets.QApplication.sendEvent(w.navs[0], QtCore.QEvent(QtCore.QEvent.Type.Leave))
+        yield 100
+        assert not w.rail_fx.tip.isVisible(), "فقاعة اسم القسم لم تختفِ"
+        # القوائم المنبثقة زجاجية (شفافة بزوايا دائرية وخلفية ضبابية)
+        m_ = QtWidgets.QMenu(w)
+        m_.addAction("عنصر أول")
+        m_.addAction("عنصر ثانٍ")
+        m_.popup(w.mapToGlobal(QtCore.QPoint(300, 200)))
+        yield 300
+        assert m_.testAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground), "القائمة ليست زجاجية"
+        assert id(m_) in w.glass_popups.bgs, "لا خلفية ضبابية للقائمة"
+        assert not m_.grab().isNull()
+        m_.close()
+        yield 100
         # التمديد اختياري: زر «توسيع الشريط» يثبّته مفتوحاً ويزيح الصفحة، وضغطة ثانية تطويه
         assert not w.rail_fx.hover, "التمدد بالوقوف يجب أن يكون مطفأً افتراضياً"
         w.rail_btn.click()

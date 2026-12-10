@@ -604,6 +604,160 @@ class NavFx(QtCore.QObject):
             self._size(obj, self.hover if obj.underMouse() else self.base, 260)
         return False
 
+def blur_pixmap(pm, w, h, k=14):
+    """ضباب سريع لأي لقطة (مصغّرة بالبكسل ثم مكبّرة بنعومة) بحجم منطقي w×h، صحيح على شاشات Retina."""
+    img = pm.toImage() if isinstance(pm, QtGui.QPixmap) else pm
+    small = img.scaled(max(1, w // k), max(1, h // k), Qt.AspectRatioMode.IgnoreAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation)
+    small.setDevicePixelRatio(1.0)
+    mid = small.scaled(max(2, w // 4), max(2, h // 4), Qt.AspectRatioMode.IgnoreAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation)
+    big = mid.scaled(max(1, w), max(1, h), Qt.AspectRatioMode.IgnoreAspectRatio,
+                     Qt.TransformationMode.SmoothTransformation)
+    big.setDevicePixelRatio(1.0)
+    return QtGui.QPixmap.fromImage(big)
+
+
+class GlassPopups(QtCore.QObject):
+    """كل القوائم المنبثقة (قوائم الأزرار والنقر الأيمن والقوائم المنسدلة) زجاجية مثل بحث GameHub:
+    ما خلفها من نافذة البرنامج يظهر ضبابياً، بزوايا دائرية وحد خفيف."""
+    def __init__(self, main):
+        super().__init__(main)
+        self.main = main
+        self.bgs = {}
+        QtWidgets.QApplication.instance().installEventFilter(self)
+
+    @staticmethod
+    def _popup(w):
+        try:
+            return isinstance(w, QtWidgets.QMenu) or w.metaObject().className() == "QComboBoxPrivateContainer"
+        except RuntimeError:
+            return False
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t not in (QtCore.QEvent.Type.Polish, QtCore.QEvent.Type.Show, QtCore.QEvent.Type.Paint,
+                     QtCore.QEvent.Type.Hide):
+            return False
+        if not isinstance(obj, QtWidgets.QWidget) or not obj.isWindow() and t != QtCore.QEvent.Type.Polish \
+                or not self._popup(obj):
+            return False
+        try:
+            if t == QtCore.QEvent.Type.Polish:
+                if not obj.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+                    obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                    obj.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+                    obj.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
+            elif t == QtCore.QEvent.Type.Show:
+                self.bgs[id(obj)] = self._backdrop(obj)
+            elif t == QtCore.QEvent.Type.Hide:
+                self.bgs.pop(id(obj), None)
+            elif t == QtCore.QEvent.Type.Paint:
+                self._paint(obj)
+        except RuntimeError:
+            pass
+        return False
+
+    def _backdrop(self, w):
+        """لقطة ضبابية لما تحت القائمة من نافذة البرنامج (وما خارجها يبقى لون اللوحة)."""
+        m = self.main
+        g = w.geometry()
+        tl = m.mapFromGlobal(g.topLeft())
+        rect = QtCore.QRect(tl, g.size())
+        inter = rect.intersected(m.rect())
+        if inter.isEmpty():
+            return None
+        canvas = QtGui.QPixmap(g.size())
+        canvas.fill(QtGui.QColor(colors.get("panel", "#1E1E20")))
+        p = QtGui.QPainter(canvas)
+        p.drawPixmap(inter.topLeft() - rect.topLeft(), m.grab(inter))
+        p.end()
+        return blur_pixmap(canvas, g.width(), g.height(), 12)
+
+    def _paint(self, w):
+        p = QtGui.QPainter(w)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(w.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, 14, 14)
+        p.setClipPath(path)
+        bg = self.bgs.get(id(w))
+        if bg is not None:
+            p.drawPixmap(0, 0, bg)
+        c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+        c.setAlpha(150 if bg is not None else 245)
+        p.fillPath(path, c)
+        p.setClipping(False)
+        pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 36))
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        p.drawPath(path)
+        p.end()
+
+
+class RailTip(QtWidgets.QWidget):
+    """فقاعة اسم القسم بجانب أيقونة الشريط عند الوقوف عليها (مثل «Library» في GameHub)، بسهم يشير للأيقونة."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.text = ""
+        self.hide()
+        self.fx = QtWidgets.QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.fx)
+        self.an = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
+        self.an.setDuration(120)
+
+    def show_for(self, btn, text, side):
+        par = self.parentWidget()
+        self.text = text
+        f = self.font()
+        f.setPixelSize(14)
+        f.setBold(True)
+        self.setFont(f)
+        fm = QtGui.QFontMetrics(f)
+        w, h, arrow = fm.horizontalAdvance(text) + 32, 40, 8
+        self.resize(w + arrow, h)
+        c = btn.mapTo(par, btn.rect().center())
+        sg = side.geometry()
+        rtl = par.isRightToLeft()
+        x = sg.left() - self.width() - 2 if rtl else sg.right() + 3
+        self.rtl = rtl
+        self.move(x, c.y() - h // 2)
+        self.raise_()
+        self.show()
+        self.an.stop()
+        self.an.setStartValue(0.0)
+        self.an.setEndValue(1.0)
+        self.an.start()
+        self.update()
+
+    def paintEvent(self, ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        arrow = 8
+        h = self.height()
+        body = QtCore.QRectF(0 if self.rtl else arrow, 0, self.width() - arrow, h).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(body, 12, 12)
+        tri = QtGui.QPolygonF()
+        if self.rtl:  # السهم على اليمين نحو الشريط
+            tri << QtCore.QPointF(body.right() - 1, h / 2 - 7) << QtCore.QPointF(self.width(), h / 2) \
+                << QtCore.QPointF(body.right() - 1, h / 2 + 7)
+        else:
+            tri << QtCore.QPointF(body.left() + 1, h / 2 - 7) << QtCore.QPointF(0, h / 2) \
+                << QtCore.QPointF(body.left() + 1, h / 2 + 7)
+        path.addPolygon(tri)
+        path = path.simplified()
+        c = QtGui.QColor(colors.get("panel2", "#2A2A2D"))
+        c.setAlpha(240)
+        p.fillPath(path, c)
+        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 30), 1.0))
+        p.drawPath(path)
+        p.setPen(QtGui.QColor(colors.get("text", "#E8EAF0")))
+        p.drawText(body, int(Qt.AlignmentFlag.AlignCenter), self.text)
+        p.end()
+
+
 def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
     """حالة فارغة بأسلوب GameHub: أيقونة في دائرة، عنوان، جملة شرح، وزر يقود للخطوة التالية."""
     w = QtWidgets.QFrame()
@@ -667,12 +821,13 @@ class GlassFilters(QtWidgets.QFrame):
                 fl.addWidget(c)
                 self.chips.append((cb, i, c))
             v.addWidget(row)
+        v.addStretch(1)  # لا فراغات كبيرة بين العنوان والشرائح
         self.sync()
         w_ = min(460, max(320, host.width() // 3))
         self.setFixedWidth(w_)
         self.layout().activate()
         h_ = self.layout().totalHeightForWidth(w_) if self.layout().hasHeightForWidth() else -1
-        self.setFixedHeight(max(h_, self.layout().totalSizeHint().height()))  # الشرائح داخل اللوحة لا تحتها
+        self.setFixedHeight(h_ if h_ > 0 else self.layout().totalSizeHint().height())  # الشرائح داخل اللوحة
         self.bg = None
         self.place()
         QtWidgets.QApplication.instance().installEventFilter(self)
@@ -687,17 +842,7 @@ class GlassFilters(QtWidgets.QFrame):
         y = min(a.y(), max(8, self.host.height() - self.height() - 8))
         rect = QtCore.QRect(x, y, self.width(), self.height())
         try:  # لقطة لما خلف اللوحة، مصغّرة ثم مكبّرة = ضباب
-            snap = self.host.grab(rect)  # على Retina تأتي اللقطة بضعف الحجم: نصغّر بالبكسل ثم نعيدها بحجم منطقي
-            small = snap.toImage().scaled(max(1, rect.width() // 14), max(1, rect.height() // 14),
-                                          Qt.AspectRatioMode.IgnoreAspectRatio,
-                                          Qt.TransformationMode.SmoothTransformation)
-            small.setDevicePixelRatio(1.0)
-            mid = small.scaled(max(2, rect.width() // 4), max(2, rect.height() // 4),
-                               Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            big = mid.scaled(rect.width(), rect.height(), Qt.AspectRatioMode.IgnoreAspectRatio,
-                             Qt.TransformationMode.SmoothTransformation)
-            big.setDevicePixelRatio(1.0)
-            self.bg = QtGui.QPixmap.fromImage(big)
+            self.bg = blur_pixmap(self.host.grab(rect), rect.width(), rect.height())
         except Exception:  # noqa
             self.bg = None
         self.setGeometry(rect)
@@ -776,6 +921,16 @@ class RailExpander(QtCore.QObject):
         self.timer.timeout.connect(lambda: self.set_expanded(True))
         ph.installEventFilter(self)
         rail.installEventFilter(self)
+        self.tip = RailTip(side.parentWidget())  # اسم القسم في فقاعة عند الوقوف على أيقونته
+        for b, _t in buttons:
+            try:
+                b.setProperty("tipText", b.toolTip())
+                b.setToolTip("")  # الفقاعة بدل التلميح العادي (تبقى للقارئ الصوتي)
+                if not b.accessibleName():
+                    b.setAccessibleName(_t)
+                b.installEventFilter(self)
+            except RuntimeError:
+                pass
 
     def sync(self):
         try:
@@ -794,9 +949,19 @@ class RailExpander(QtCore.QObject):
         t = ev.type()
         if obj is self.ph and t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Show,
                                     QtCore.QEvent.Type.Hide):
+            if t == QtCore.QEvent.Type.Hide:
+                self.tip.hide()
             if t == QtCore.QEvent.Type.Hide and self.on:
                 self.set_expanded(False, animate=False)
             QtCore.QTimer.singleShot(0, self.sync)
+        elif t in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.Leave, QtCore.QEvent.Type.MouseButtonPress) \
+                and obj is not self.rail and obj is not self.ph:
+            if t == QtCore.QEvent.Type.Enter and not self.on:
+                txt = next((tt for bb, tt in self.buttons if bb is obj), "")
+                if txt:
+                    self.tip.show_for(obj, txt, self.side)
+            else:
+                self.tip.hide()
         elif obj is self.rail and not self.pinned:
             if t == QtCore.QEvent.Type.Enter and self.hover:
                 self.timer.start()
@@ -836,6 +1001,8 @@ class RailExpander(QtCore.QObject):
         self.on_pin and self.on_pin(self.pinned)
 
     def set_expanded(self, on, animate=True):
+        if on:
+            self.tip.hide()
         if on == self.on and (self.anim is None or self.anim.state() != QtCore.QAbstractAnimation.State.Running):
             return
         self.on = on
