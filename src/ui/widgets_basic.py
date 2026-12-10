@@ -601,6 +601,101 @@ class NavFx(QtCore.QObject):
             self._size(obj, self.hover if obj.underMouse() else self.base, 260)
         return False
 
+class RailExpander(QtCore.QObject):
+    """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
+    بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""
+    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=224):
+        super().__init__(side)
+        self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
+        self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
+        self.anim = None
+        self.timer = QtCore.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
+        self.timer.timeout.connect(lambda: self.set_expanded(True))
+        ph.installEventFilter(self)
+        rail.installEventFilter(self)
+
+    def sync(self):
+        try:
+            if not self.ph.isVisible():
+                self.side.hide()
+                return
+            g = self.ph.geometry()
+            x = g.right() + 1 - self.w if self.ph.isRightToLeft() else g.x()
+            self.side.setGeometry(x, g.y(), self.w, g.height())
+            self.side.show()
+            self.side.raise_()
+        except RuntimeError:
+            pass
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if obj is self.ph and t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Show,
+                                    QtCore.QEvent.Type.Hide):
+            if t == QtCore.QEvent.Type.Hide and self.on:
+                self.set_expanded(False, animate=False)
+            QtCore.QTimer.singleShot(0, self.sync)
+        elif obj is self.rail:
+            if t == QtCore.QEvent.Type.Enter:
+                self.timer.start()
+            elif t == QtCore.QEvent.Type.Leave:
+                self.timer.stop()
+                if self.on:
+                    self.set_expanded(False)
+        return False
+
+    def _labels(self, on):
+        for b, txt in self.buttons:
+            try:
+                if on:
+                    b.setText("  " + txt)
+                    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                    b.setFixedSize(min(self.expanded - 26, max(44, b.sizeHint().width() + 14)), 44)
+                    self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
+                else:
+                    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+                    b.setText("")
+                    b.setFixedSize(44, 44)
+                    self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
+            except RuntimeError:
+                pass
+
+    def set_expanded(self, on, animate=True):
+        if on == self.on and (self.anim is None or self.anim.state() != QtCore.QAbstractAnimation.State.Running):
+            return
+        self.on = on
+        if on:
+            self._labels(True)
+            fx = QtWidgets.QGraphicsDropShadowEffect(self.side)
+            fx.setBlurRadius(36)
+            fx.setOffset(0, 6)
+            fx.setColor(QtGui.QColor(0, 0, 0, 140))
+            self.side.setGraphicsEffect(fx)
+        if self.anim is not None:
+            self.anim.stop()
+        target = self.expanded if on else self.collapsed
+        if not animate:
+            self.w = target
+            self._done(on)
+            return
+        an = QtCore.QVariantAnimation(self)
+        an.setStartValue(float(self.w))
+        an.setEndValue(float(target))
+        an.setDuration(200 if on else 170)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
+        an.finished.connect(lambda on=on: self._done(on))
+        self.anim = an
+        an.start()
+
+    def _done(self, on):
+        if not on and not self.on:
+            self._labels(False)
+            self.side.setGraphicsEffect(None)
+        self.sync()
+
+
 class ArabizeButton(QtWidgets.QPushButton):
     """زر التعريب الواحد في كبسولة صفحة اللعبة: «عرّب الآن» ← «جارٍ التعريب 45%» (يمتلئ بالتقدم)
     ← «أكمل التعريب» / «تحديث التعريب». يختفي حين تكون اللعبة معرّبة وسليمة (زر التشغيل يصير «العب معرّبة»)."""
