@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.80.0"
+VERSION = "5.80.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -3990,14 +3990,39 @@ def friendly_error(e):
     return t
 
 
+_ACTOR_CODE = re.compile(r"\\[nN]\[(\d+)\]")
+_NAMEBOX = re.compile(r"(\\n[cr]?<[^>\n]*>)")
+
+
+def expand_actor_codes(text, words):
+    """RPG Maker: \\n[7] يُعرض اسم الممثل 7. إن كان اسمه كلمة قرابة (Sis) نكتبها مكانه قبل الترجمة، وإلا ترجم
+    Google «your older \\n[7]» إلى «ابنك \\n[7]» لأنه لا يعرف من هو. صندوق اسم المتكلم \\n<...> يبقى كما هو."""
+    if not words or "\\" not in (text or ""):
+        return text
+    parts = _NAMEBOX.split(text)
+    for i in range(0, len(parts), 2):
+        parts[i] = _ACTOR_CODE.sub(lambda m: words.get(int(m.group(1)), m.group(0)), parts[i])
+    return "".join(parts)
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
-                 region=""):
-        g = []
+                 region="", expand=None):
+        g, soft = [], {}
         for x in glossary or []:
             if x and x[0] and str(x[0]).strip():
-                g.append((str(x[0]).strip(), str(x[1] or "").strip(), bool(x[2]) if len(x) > 2 else False))
-        have = set(x[0] for x in g)
+                t, ar = str(x[0]).strip(), str(x[1] or "").strip()
+                if len(x) > 3 and x[3]:
+                    # كلمة قرابة يستخدمها النص كاسم (Sis، Mommy): تُترجم كمعنى داخل الجملة («أختك الكبرى»)
+                    # ولا تُجمَّد رمزاً ثابتاً، وتُستخدم كما هي فقط حين يكون النص هو الكلمة وحدها
+                    if ar:
+                        soft[t] = ar
+                    continue
+                g.append((t, ar, bool(x[2]) if len(x) > 2 else False))
+        self.exact = soft
+        # رموز أسماء الممثلين التي قيمتها كلمة قرابة (\n[7] = Sis): تُكتب كلمةً قبل الترجمة ليفهمها المترجم
+        self.expand = dict(expand or {})
+        have = set(x[0] for x in g) | set(soft)
         try:
             for en, ar in learned_names().items():
                 if en not in have:
@@ -4263,6 +4288,8 @@ class Translator:
         return result, errors
 
     def _mask(self, text):
+        if self.expand:
+            text = expand_actor_codes(text, self.expand)
         masked, toks = protect(text)
         for i, rx in enumerate(self._gre):
             masked = rx.sub("⟦G%d⟧" % i, masked)
@@ -4278,6 +4305,8 @@ class Translator:
 
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
+        exact = {t: self.exact[t.strip()] for t in texts if t.strip() in self.exact}
+        texts = [t for t in texts if t not in exact]
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
         for t in names:
             learn_name(t.strip())
@@ -4285,6 +4314,7 @@ class Translator:
             else ({}, [])
         out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
         out.update({k: v for k, v in names.items() if v})
+        out.update(exact)
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
@@ -4299,7 +4329,7 @@ class Translator:
                 # البديل التلقائي: Microsoft المجاني يكمل ما رفضه Google مؤقتاً
                 try:
                     alt = Translator("ms_free", source_lang=self.source_lang,
-                                     glossary=list(self.glossary))
+                                     glossary=list(self.glossary), expand=self.expand)
                     # نعرض تقدّم Microsoft أيضاً، وإلا بدا البرنامج متجمداً والشريط ممتلئ
                     alt_res, alt_errs = alt._translate(limited, progress, stop)
                     for src, tr in alt_res.items():
@@ -9979,7 +10009,7 @@ def install_mz_no_autortl(base, root, log=print):
 RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب: ترجمة حية للنصوص التي لم تُترجم في ملفات اللعبة
 // (نصوص الإضافات والقوائم المكتوبة داخل الكود). يعمل فقط وبرنامج المعرّب مفتوح، ويُتجاهل بهدوء غير ذلك.
 (function () {
-    var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__;
+    var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__, NAMES = __NAMES__;
     var cache = {}, pending = {}, dirty = false, lastFail = 0;
     var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
     var WORD = /[A-Za-z]{2,}/;
@@ -10050,6 +10080,19 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
                 if (typeof SoundManager !== "undefined") SoundManager.playOk();
             } catch (e) {}
         });
+    }
+    // أسماء الممثلين: ملف الحفظ يحمل الاسم الإنجليزي من قبل التعريب (\\n[7] يظهر «Sis»)، فنعرضه بالعربي
+    if (typeof Game_Actor !== "undefined") {
+        var _aname = Game_Actor.prototype.name;
+        Game_Actor.prototype.name = function () {
+            var n = _aname.apply(this, arguments);
+            try {
+                if (typeof n === "string" && n && !AR.test(n)) {
+                    if (NAMES.hasOwnProperty(n)) { return NAMES[n]; }
+                }
+            } catch (e) {}
+            return n;
+        };
     }
     // الرسائل: تُترجم الرسالة كاملة (كل أسطرها معاً) قبل عرضها
     if (typeof Window_Message !== "undefined") {
@@ -10129,6 +10172,18 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
 """
 
 
+def rpgm_live_names(root, mode):
+    """أسماء الشخصيات {بالإنجليزي: بالعربي مجهّزاً للعرض} لإضافة الترجمة الحية (أسماء ملفات الحفظ القديمة)."""
+    out = {}
+    try:
+        for a, b in names_load(root):
+            if a and b and not has_arabic(a) and has_arabic(b):
+                out[a] = arabize(b, mode)
+    except Exception:  # noqa
+        pass
+    return out
+
+
 def install_rpgm_live(base, root, mode, wrap, log=print):
     """يضيف إضافة الترجمة الحية آخر قائمة إضافات RPG Maker MV/MZ."""
     js = os.path.join(base, "js")
@@ -10140,7 +10195,8 @@ def install_rpgm_live(base, root, mode, wrap, log=print):
         os.makedirs(os.path.dirname(plug), exist_ok=True)
         new_file = not os.path.exists(plug)
         code = (RPGM_LIVE_JS.replace("__PORT__", str(LIVE_PORT)).replace("__MODE__", mode or "reshape_reverse_lro")
-                .replace("__WRAP__", str(int(wrap or 0))))
+                .replace("__WRAP__", str(int(wrap or 0)))
+                .replace("__NAMES__", json.dumps(rpgm_live_names(root, mode or "reshape_reverse_lro"), ensure_ascii=False)))
         with open(plug, "w", encoding="utf-8") as f:
             f.write(code)
         if new_file:
@@ -12816,7 +12872,7 @@ def make_live_translator(cfg, root=None):
     """للترجمة أثناء اللعب: النماذج المحلية بطيئة جداً، فنستخدم خدمة سريعة إلا إذا اختار المستخدم غير ذلك."""
     if is_ai_provider(cfg.get("provider")) and cfg.get("live_fast", True):
         return Translator(cfg.get("live_fast_provider", "google"), source_lang=(cfg.get("source_lang") or "auto"),
-                          glossary=list(cfg.get("glossary") or []) + names_glossary(root))
+                          glossary=list(cfg.get("glossary") or []) + names_glossary(root), expand=actor_words(root))
     return make_translator(cfg, root)
 
 
@@ -12825,9 +12881,14 @@ def make_translator(cfg, root=None):
     e = lib_get(root) if root else None
     if e and e.get("name"):
         notes = ("Game title: %s\n" % e["name"]) + notes
+    kin = [(a, b) for a, b, _cs, soft in names_glossary(root) if soft]
+    if kin:  # للذكاء الاصطناعي: كلمات القرابة تُترجم بمعناها مع الضمير الصحيح (your Sis ← أختك)
+        notes += ("\nFamily terms used as character names (translate by meaning with the right possessive, "
+                  "e.g. 'your Sis' = أختك): " + ", ".join("%s = %s" % (a, b) for a, b in kin[:20]))
     return Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
                       cfg.get("base_url", "").strip(), (cfg.get("source_lang") or "auto").strip(),
-                      notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""))
+                      notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""),
+                      expand=actor_words(root))
 
 
 # ---------------- ترجمة سريعة أولاً ثم تحسين بالنموذج المحلي في الخلفية ----------------
@@ -13326,6 +13387,16 @@ def known_names_for(root):
 
 def ensure_names(info, proj, cfg, cb=None):
     """يكتشف الأسماء الجديدة ويكتبها بالعربية ويحفظها لهذه اللعبة. يعيد الأزواج [الاسم، بالعربي]."""
+    try:
+        return _ensure_names(info, proj, cfg, cb)
+    finally:
+        try:
+            actor_words_sync(info, proj, cb)
+        except Exception:  # noqa
+            pass
+
+
+def _ensure_names(info, proj, cfg, cb=None):
     known = [(a, b) for a, b in known_names_for(info["root"])]
     if known:  # أسماء لعبة معروفة: تُضاف مرة واحدة، وما تُرجم حرفياً قبلها يُعاد ترجمته بالاسم الصحيح
         pairs = names_load(info["root"])
@@ -13446,8 +13517,158 @@ def names_apply(root, old=None):
 
 
 def names_glossary(root):
-    """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية)."""
-    return [(a, b, True) for a, b in names_load(root) if a and b] if root else []
+    """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية).
+    العنصر الرابع: كلمة قرابة (Sis، Mommy) تُترجم بمعناها داخل الجمل ولا تُجمَّد."""
+    return [(a, b, True, is_kin(a)) for a, b in names_load(root) if a and b] if root else []
+
+
+KIN_WORDS = set("""mom mommy mommie momma mama mum mummy mother dad daddy father papa sis sister sissy bro brother
+son daughter aunt auntie aunty uncle nephew niece cousin grandma grandpa granny grandmother grandfather nana
+stepmom stepmother stepdad stepfather stepsister stepbrother stepson stepdaughter wife husband landlady landlord
+roommate tenant""".split())
+
+
+def is_kin(word):
+    """كلمة قرابة تستخدمها اللعبة اسماً لشخصية (Sis، Big Sis، Mommy)؟"""
+    w = re.sub(r"\s+", " ", (word or "").strip().lower())
+    w = re.sub(r"^(?:big|little|lil|older|younger|elder|step|my|your) ", "", w)
+    return w.replace("-", "") in KIN_WORDS
+
+
+_ACTOR_WORDS = {}
+
+
+def actor_words(root):
+    """RPG Maker: {رقم الممثل: اسمه} للممثلين الذين اسمهم كلمة قرابة (Sis، Mommy)، من ملفات اللعبة الأصلية.
+    يُستثنى من يُكتب اسمه عند اللعب (إدخال الاسم) أو يتغيّر لاسم ليس قرابة."""
+    if not root:
+        return {}
+    try:
+        info = detect_game(root)
+    except Exception:  # noqa
+        return {}
+    if info.get("engine") != "rpgmaker":
+        return {}
+    out = {}
+    for d in info.get("data_dirs") or [info.get("data_dir")]:
+        if not d:
+            continue
+        src = rpgm_original_dir(info.get("root") or root, d)
+        fp = os.path.join(src, "Actors.json")
+        try:
+            sig = (fp, os.path.getmtime(fp))
+        except OSError:
+            continue
+        if sig in _ACTOR_WORDS:
+            out.update(_ACTOR_WORDS[sig])
+            continue
+        words = actor_words_from(src)
+        _ACTOR_WORDS[sig] = words
+        out.update(words)
+    return out
+
+
+def rpgm_original_dir(root, data_dir):
+    """مجلد بيانات RPG Maker الأصلي (النسخة الاحتياطية قبل التعريب إن وُجدت)."""
+    try:
+        bak = os.path.join(root, BACKUP_DIR, os.path.relpath(data_dir, root))
+    except ValueError:
+        return data_dir
+    return bak if os.path.isfile(os.path.join(bak, "Actors.json")) else data_dir
+
+
+_RX_RENAME = re.compile(r'"code":\s*(303|320)\s*,\s*"indent":\s*\d+\s*,\s*"parameters":\s*\[\s*(\d+)\s*,\s*'
+                        r'("(?:[^"\\]|\\.)*"|\d+)')
+_RX_SETNAME = re.compile(r"""actors?\(\s*(\d+)\s*\)\.setName\(\s*\\?["']([^"'\\]*)""")
+
+
+def actor_words_from(data_dir):
+    try:
+        actors = json.load(open(os.path.join(data_dir, "Actors.json"), encoding="utf-8-sig"))
+    except Exception:  # noqa
+        return {}
+    names = {}
+    for a in actors or []:
+        if isinstance(a, dict) and isinstance(a.get("id"), int) and isinstance(a.get("name"), str):
+            names[a["id"]] = a["name"].strip()
+    later, banned = {}, set()
+    try:
+        fs = [f for f in os.listdir(data_dir) if f.lower().endswith(".json")]
+    except OSError:
+        fs = []
+    for f in fs:
+        try:
+            t = open(os.path.join(data_dir, f), encoding="utf-8-sig", errors="replace").read()
+        except OSError:
+            continue
+        for code, aid, val in _RX_RENAME.findall(t):
+            aid = int(aid)
+            if code == "303":  # إدخال الاسم: اللاعب يكتب الاسم
+                banned.add(aid)
+                continue
+            try:
+                v = json.loads(val) if val.startswith('"') else ""
+            except ValueError:
+                v = ""
+            if is_kin(v) and not has_arabic(v):
+                later[aid] = v.strip()
+            else:
+                banned.add(aid)
+        for aid, v in _RX_SETNAME.findall(t):
+            aid = int(aid)
+            if is_kin(v):
+                later[aid] = v.strip()
+            else:
+                banned.add(aid)
+    out = {}
+    for aid in set(names) | set(later):
+        if aid in banned:
+            continue
+        w = later.get(aid) or names.get(aid) or ""
+        if w and is_kin(w) and not has_arabic(w):
+            out[aid] = w
+    return out
+
+
+def actor_words_sync(info, proj, cb=None):
+    """بعد تغيّر كلمات القرابة لممثلي اللعبة: الترجمات التي فيها رموزهم (\\n[7]) تُحذف لتُترجم من جديد بالمعنى،
+    والنصوص التي هي كلمة القرابة وحدها تأخذ ترجمتها من أسماء اللعبة. التصحيحات اليدوية تبقى."""
+    root = info.get("root")
+    if not root or not proj or not getattr(proj, "memory", None):
+        return 0
+    e = lib_get(root)
+    if not e:  # لعبة جديدة: تُترجم بالكلمات من البداية، ويحفظها lib_update
+        return 0
+    words = actor_words(root)
+    old = {int(k): v for k, v in (e.get("actor_words") or {}).items()}
+    try:
+        mine = manual_load(root)
+    except Exception:  # noqa
+        mine = {}
+    n = 0
+    for a, b in names_load(root):
+        if a and b and is_kin(a) and a in proj.memory and proj.memory.get(a) != b and a not in mine:
+            proj.memory[a] = b
+            n += 1
+    new_ids = {k for k, v in words.items() if old.get(k) != v}
+    if new_ids:
+        drop = []
+        for s in list(proj.memory):
+            if s in mine or "\\" not in s:
+                continue
+            for part in _NAMEBOX.split(s)[::2]:
+                if any(int(x) in new_ids for x in _ACTOR_CODE.findall(part)):
+                    drop.append(s)
+                    break
+        for s in drop:
+            proj.memory.pop(s, None)
+        n += len(drop)
+        if drop and cb:
+            cb.log("كلمات القرابة (%s): %d جملة تُترجم من جديد بالمعنى الصحيح"
+                   % ("، ".join(sorted(set(words.values())))[:120], len(drop)))
+    if words != old:
+        lib_set(root, actor_words={str(k): v for k, v in words.items()})
+    return n
 
 
 # ---------------- مكتبة الألعاب ----------------
@@ -13745,6 +13966,11 @@ def lib_update(info, total, done):
     ent.update({"path": root, "engine": info["engine"], "label": info["label"], "total": total, "done": done,
                 "date": time.strftime("%Y-%m-%d %H:%M"), "updated": time.time()})
     ent.setdefault("added", time.time())
+    if not old and info["engine"] == "rpgmaker":  # لعبة جديدة: تُرجمت بكلمات القرابة من البداية
+        try:
+            ent["actor_words"] = {str(k): v for k, v in actor_words(root).items()}
+        except Exception:  # noqa
+            pass
     ent.pop("restored", None)  # عُرّبت من جديد
     if not ent.get("gid"):
         import uuid
@@ -18764,7 +18990,9 @@ def _scrub_cfg(c):
     if isinstance(c, dict):
         out = {}
         for k, v in c.items():
-            if re.search(r"key|token|secret|password", str(k), re.I) and k not in ("screen_hotkey", "keys"):
+            if str(k) == "keys" and isinstance(v, dict):  # مفاتيح الخدمات: نذكر وجودها فقط
+                out[k] = {p: ("***" if x else x) for p, x in v.items()}
+            elif re.search(r"key|token|secret|password|auth|cookie", str(k), re.I) and k != "screen_hotkey":
                 out[k] = "***" if v else v
             else:
                 out[k] = _scrub_cfg(v)
@@ -18963,6 +19191,11 @@ def make_report(entry=None, note=None):
                             pass
                 for _sz, rel in sorted(big, reverse=True)[:4]:
                     samples.append(os.path.join(root, rel))
+                if di.get("engine") == "rpgmaker":  # أسماء الممثلين الأصلية (\\n[7] = Sis): لفهم أخطاء الترجمة
+                    for d in di.get("data_dirs") or [di.get("data_dir")]:
+                        c = os.path.join(rpgm_original_dir(di.get("root") or root, d), "Actors.json") if d else ""
+                        if c and os.path.isfile(c):
+                            samples.append(c)
                 for sp in samples:
                     try:
                         nm = "game/samples/" + os.path.relpath(sp, root).replace(os.sep, "__")
@@ -19897,7 +20130,9 @@ def save_project(info, proj, cfg, cb=None):
 
 # ---------------- فحص سلامة التعريب ----------------
 def _codes(s):
-    return sorted(m.group(0).lower() for m in TOKEN_RE.finditer(s or ""))
+    # \\n[7] اسم ممثل قد يُكتب كلمةً في الترجمة (كلمات القرابة): ليس رمزاً مفقوداً
+    return sorted(c for c in (m.group(0).lower() for m in TOKEN_RE.finditer(s or ""))
+                  if not re.fullmatch(r"\\n\[\d+\]", c))
 
 
 def verify_game(root, proj=None):

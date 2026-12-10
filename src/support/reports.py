@@ -5,7 +5,9 @@ def _scrub_cfg(c):
     if isinstance(c, dict):
         out = {}
         for k, v in c.items():
-            if re.search(r"key|token|secret|password", str(k), re.I) and k not in ("screen_hotkey", "keys"):
+            if str(k) == "keys" and isinstance(v, dict):  # مفاتيح الخدمات: نذكر وجودها فقط
+                out[k] = {p: ("***" if x else x) for p, x in v.items()}
+            elif re.search(r"key|token|secret|password|auth|cookie", str(k), re.I) and k != "screen_hotkey":
                 out[k] = "***" if v else v
             else:
                 out[k] = _scrub_cfg(v)
@@ -204,6 +206,11 @@ def make_report(entry=None, note=None):
                             pass
                 for _sz, rel in sorted(big, reverse=True)[:4]:
                     samples.append(os.path.join(root, rel))
+                if di.get("engine") == "rpgmaker":  # أسماء الممثلين الأصلية (\\n[7] = Sis): لفهم أخطاء الترجمة
+                    for d in di.get("data_dirs") or [di.get("data_dir")]:
+                        c = os.path.join(rpgm_original_dir(di.get("root") or root, d), "Actors.json") if d else ""
+                        if c and os.path.isfile(c):
+                            samples.append(c)
                 for sp in samples:
                     try:
                         nm = "game/samples/" + os.path.relpath(sp, root).replace(os.sep, "__")

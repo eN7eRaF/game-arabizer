@@ -81,7 +81,7 @@ def install_mz_no_autortl(base, root, log=print):
 RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب: ترجمة حية للنصوص التي لم تُترجم في ملفات اللعبة
 // (نصوص الإضافات والقوائم المكتوبة داخل الكود). يعمل فقط وبرنامج المعرّب مفتوح، ويُتجاهل بهدوء غير ذلك.
 (function () {
-    var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__;
+    var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__, NAMES = __NAMES__;
     var cache = {}, pending = {}, dirty = false, lastFail = 0;
     var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
     var WORD = /[A-Za-z]{2,}/;
@@ -152,6 +152,19 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
                 if (typeof SoundManager !== "undefined") SoundManager.playOk();
             } catch (e) {}
         });
+    }
+    // أسماء الممثلين: ملف الحفظ يحمل الاسم الإنجليزي من قبل التعريب (\\n[7] يظهر «Sis»)، فنعرضه بالعربي
+    if (typeof Game_Actor !== "undefined") {
+        var _aname = Game_Actor.prototype.name;
+        Game_Actor.prototype.name = function () {
+            var n = _aname.apply(this, arguments);
+            try {
+                if (typeof n === "string" && n && !AR.test(n)) {
+                    if (NAMES.hasOwnProperty(n)) { return NAMES[n]; }
+                }
+            } catch (e) {}
+            return n;
+        };
     }
     // الرسائل: تُترجم الرسالة كاملة (كل أسطرها معاً) قبل عرضها
     if (typeof Window_Message !== "undefined") {
@@ -231,6 +244,18 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
 """
 
 
+def rpgm_live_names(root, mode):
+    """أسماء الشخصيات {بالإنجليزي: بالعربي مجهّزاً للعرض} لإضافة الترجمة الحية (أسماء ملفات الحفظ القديمة)."""
+    out = {}
+    try:
+        for a, b in names_load(root):
+            if a and b and not has_arabic(a) and has_arabic(b):
+                out[a] = arabize(b, mode)
+    except Exception:  # noqa
+        pass
+    return out
+
+
 def install_rpgm_live(base, root, mode, wrap, log=print):
     """يضيف إضافة الترجمة الحية آخر قائمة إضافات RPG Maker MV/MZ."""
     js = os.path.join(base, "js")
@@ -242,7 +267,8 @@ def install_rpgm_live(base, root, mode, wrap, log=print):
         os.makedirs(os.path.dirname(plug), exist_ok=True)
         new_file = not os.path.exists(plug)
         code = (RPGM_LIVE_JS.replace("__PORT__", str(LIVE_PORT)).replace("__MODE__", mode or "reshape_reverse_lro")
-                .replace("__WRAP__", str(int(wrap or 0))))
+                .replace("__WRAP__", str(int(wrap or 0)))
+                .replace("__NAMES__", json.dumps(rpgm_live_names(root, mode or "reshape_reverse_lro"), ensure_ascii=False)))
         with open(plug, "w", encoding="utf-8") as f:
             f.write(code)
         if new_file:

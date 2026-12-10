@@ -1300,6 +1300,98 @@ class GameStoreKind(unittest.TestCase):
         self.assertTrue(f is not None)
 
 
+class KinshipActors(unittest.TestCase):
+    """تقرير House Chores: \\n[7] اسم ممثل قيمته «Sis»؛ Google ترجم «your older \\n[7]» إلى «ابنك \\n[7]»
+    وظهرت Sis بالإنجليزي من ملف الحفظ. الحل: كلمات القرابة تُكتب في الجملة قبل الترجمة ولا تُجمَّد رموزاً."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="kin-")
+        self.root = H.copy_fixture("rpgmv_mini", self.tmp)
+        d = os.path.join(self.root, "www", "data")
+        a = json.loads(_read(os.path.join(d, "Actors.json")))
+        for i, n in ((2, "Sis"), (3, "Mommy"), (4, "Bro"), (5, "Big Sis")):
+            a.append(dict(a[1], id=i, name=n))
+        _write(os.path.join(d, "Actors.json"), json.dumps(a))
+        m = json.loads(_read(os.path.join(d, "Map001.json")))
+        lst = m["events"][1]["pages"][0]["list"]
+        lst[0:0] = [{"code": 320, "indent": 0, "parameters": [4, "Roommate Guy"]},
+                    {"code": 303, "indent": 0, "parameters": [5, 8]},
+                    {"code": 401, "indent": 0, "parameters": ["\\n<\\N[3]>Did you miss having your older \\n[2] around?"]}]
+        _write(os.path.join(d, "Map001.json"), json.dumps(m))
+        self.line = "\\n<\\N[3]>Did you miss having your older \\n[2] around?"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_actor_words(self):
+        # Bro تغيّر لاسم ليس قرابة، وBig Sis يكتب اللاعب اسمه: لا يُكتبان
+        self.assertEqual(APP.actor_words(self.root), {2: "Sis", 3: "Mommy"})
+        self.assertTrue(APP.is_kin("Big Sis") and APP.is_kin("Step-Mom") and not APP.is_kin("Emily"))
+
+    def test_expand_keeps_namebox(self):
+        f = APP.expand_actor_codes
+        self.assertEqual(f(self.line, {2: "Sis", 3: "Mommy"}),
+                         "\\n<\\N[3]>Did you miss having your older Sis around?")
+
+    def test_translator_soft_glossary(self):
+        sent = []
+        g = APP.Translator._google
+        try:
+            APP.Translator._google = lambda self, s: (sent.append(s), g(self, s))[1]
+            t = APP.Translator("google", glossary=[("Sis", "أختي", True, True), ("Harold", "هارولد", True)],
+                               expand={2: "Sis"})
+            out, _ = t.translate(["Sis", "Hello Sis and Harold", self.line])
+        finally:
+            APP.Translator._google = g
+        self.assertEqual(out["Sis"], "أختي")  # الكلمة وحدها: من أسماء اللعبة
+        self.assertTrue(any("Hello Sis and ⟦G0⟧" in x for x in sent), sent)  # داخل الجملة: تُترجم بالمعنى
+        self.assertTrue(any("older Sis around" in x for x in sent), sent)
+        self.assertIn("\\n<\\N[3]>", out[self.line])
+
+    def test_arabize_and_resync_old_translation(self):
+        cfg = dict(APP.load_cfg(), provider="google")
+        res = APP.arabize_game(self.root, cfg, APP.Callbacks(log=lambda m: None, status=lambda m: None))
+        self.assertTrue(res.get("ok"), res)
+        self.assertNotIn("\\n[2]", res["proj"].memory[self.line])
+        self.assertEqual(APP.lib_get(self.root).get("actor_words"), {"2": "Sis", "3": "Mommy"})
+        # لعبة عُرّبت بإصدار قديم: الترجمة فيها الرمز، ولا actor_words في المكتبة ← تُعاد ترجمتها
+        APP.lib_set(self.root, actor_words=None)
+        info, proj = APP.load_project(self.root)
+        proj.memory[self.line] = "\\n<\\N[3]>هل اشتقت لوجود ابنك \\n[2] الأكبر سنًا؟"
+        n = APP.actor_words_sync(info, proj)
+        self.assertGreaterEqual(n, 1)
+        self.assertNotIn(self.line, proj.memory)
+        self.assertEqual(APP.actor_words_sync(info, proj), 0)  # مرة واحدة فقط
+
+    def test_live_plugin_names(self):
+        APP.names_save(self.root, [["Sis", "أختي"], ["Harold", "هارولد"]])
+        base = os.path.join(self.root, "www")
+        os.makedirs(os.path.join(base, "js"), exist_ok=True)
+        _write(os.path.join(base, "js", "plugins.js"), "var $plugins =\n[\n];\n")
+        self.assertTrue(APP.install_rpgm_live(base, self.root, "reshape_reverse_lro", 0, log=lambda m: None))
+        js = _read(os.path.join(base, "js", "plugins", "Arabizer_Live.js"))
+        self.assertIn("Game_Actor.prototype.name", js)
+        m = re.search(r"NAMES = (\{.*?\});", js)
+        self.assertTrue(m, js[:400])
+        names = json.loads(m.group(1))
+        self.assertIn("Sis", names)
+        self.assertTrue(H.has_arabic(names["Sis"]))
+
+
+class ReportSecrets(unittest.TestCase):
+    """تقرير House Chores حمل مفاتيح الخدمات (DeepSeek وغيرها) كاملة في settings.json."""
+
+    def test_keys_scrubbed(self):
+        c = {"keys": {"deepseek": "sk-abc", "openai": ""}, "api_key": "x", "gh_report_token": "t",
+             "screen_hotkey": "F9", "models": {"deepseek": "deepseek-flash"}}
+        out = APP._scrub_cfg(c)
+        self.assertEqual(out["keys"], {"deepseek": "***", "openai": ""})
+        self.assertEqual(out["api_key"], "***")
+        self.assertEqual(out["screen_hotkey"], "F9")
+        self.assertEqual(out["models"]["deepseek"], "deepseek-flash")
+        self.assertNotIn("sk-abc", json.dumps(out))
+
+
 class LibgdxBitmapFonts(unittest.TestCase):
     """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
     الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""
