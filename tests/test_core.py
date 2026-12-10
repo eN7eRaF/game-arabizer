@@ -1333,6 +1333,9 @@ class LibgdxBitmapFonts(unittest.TestCase):
             z.writestr("ui/cc/Toggle Selection.png", buf.getvalue())
             z.writestr("com/lib/skin.fnt", fnt)  # خطوط المكتبات لا تُمس
             z.writestr("ui/cc/skin.json", "{ com.badlogic.gdx.graphics.g2d.BitmapFont: { t: { file: Toggle Selection.fnt } } }")
+            z.writestr("ui/cc/skin.atlas", "\nskin.png\nsize: 64,64\nformat: RGBA8888\nfilter: Nearest,Nearest\nrepeat: none\n"
+                                         "Box\n  rotate: false\n  xy: 0, 0\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n  index: -1\n")
+            z.writestr("ui/cc/skin.png", buf.getvalue())
             z.writestr("ui/other.json", "{ com.badlogic.gdx.graphics.g2d.BitmapFont: { t: { file: Missing.fnt } } }")
         assets = os.path.join(g, "translations", "ar", "assets")
         text = APP.arabize("الرجاء تحديد فئة!", "reshape_reverse")
@@ -1355,6 +1358,8 @@ class LibgdxBitmapFonts(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(assets, "com")))
         # Skin يقرأ خطوطه من مجلده: نسخة منه في الحزمة بجانب الخط الجديد، والذي لا يستخدم خطاً معدّلاً لا يُنسخ
         self.assertTrue(os.path.isfile(os.path.join(d, "skin.json")))
+        # تقرير 5.78.1: اللعبة توقفت «File not found: translations/ar/assets/ui/battleui.atlas» — الـ atlas وصفحاته معه
+        self.assertTrue(os.path.isfile(os.path.join(d, "skin.atlas")) and os.path.isfile(os.path.join(d, "skin.png")))
         self.assertFalse(os.path.isfile(os.path.join(assets, "ui", "other.json")))
 
 

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.78.1"
+VERSION = "5.78.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6942,6 +6942,19 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with open(out, "w", encoding="utf-8") as f:
                 f.write(txt)
+            # اللعبة تأخذ مسار الـ atlas من مكان ملف Skin الجديد: ننسخه مع صفحاته وإلا تتوقف عند الفتح
+            atlas = rel[:-5] + ".atlas"
+            if atlas in names:
+                at = z.read(atlas)
+                with open(os.path.join(assets, *atlas.split("/")), "wb") as f:
+                    f.write(at)
+                for pg in re.findall(r"(?m)^([^\s:][^:\n]*\.(?:png|jpe?g))\s*$", at.decode("utf-8", "replace")):
+                    src = posixpath.normpath(posixpath.join(d, pg.strip()))
+                    if src in names:
+                        o = os.path.join(assets, *src.split("/"))
+                        if not os.path.exists(o):
+                            with open(o, "wb") as f:
+                                f.write(z.read(src))
     return done
 
 
