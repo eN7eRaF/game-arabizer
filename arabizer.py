@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.78.0"
+VERSION = "5.78.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6889,6 +6889,7 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
     import zipfile
     import posixpath
     done = 0
+    made = set()
     with zipfile.ZipFile(jar) as z:
         for rel in names:
             if not rel.lower().endswith(".fnt") or rel.startswith(("com/", "org/", "META-INF/")):
@@ -6918,8 +6919,29 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
                         with open(out, "wb") as f:
                             f.write(z.read(src))
                 done += 1
+                made.add(rel)
             except Exception as ex:  # noqa
                 log("libGDX: تعذر إضافة العربية إلى الخط النقطي %s: %s" % (rel, ex))
+        # ملفات Skin (‎.json‎) تقرأ خطوطها من مجلدها هي لا من مجلد الترجمة: ننسخها بجانب الخطوط الجديدة
+        # فتقرأها اللعبة من حزمة الترجمة ومعها الخطوط العربية (شاشة اختيار الفئة كانت فارغة بسبب هذا)
+        for rel in sorted(names):
+            if not rel.lower().endswith(".json") or rel.startswith(("com/", "org/", "META-INF/", "script/")):
+                continue
+            try:
+                txt = z.read(rel).decode("utf-8", "replace")
+            except Exception:  # noqa
+                continue
+            if "BitmapFont" not in txt:
+                continue
+            d = posixpath.dirname(rel)
+            refs = re.findall(r"file\s*:\s*\"?([^,}\"\n]+?\.fnt)", txt)
+            # كل خطوطه يجب أن تكون في الحزمة، وإلا تبحث اللعبة عن خط غير موجود بجانب النسخة فتتوقف
+            if not refs or not all(posixpath.normpath(posixpath.join(d, f.strip())) in made for f in refs):
+                continue
+            out = os.path.join(assets, *rel.split("/"))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(txt)
     return done
 
 

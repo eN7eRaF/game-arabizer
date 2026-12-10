@@ -1332,6 +1332,8 @@ class LibgdxBitmapFonts(unittest.TestCase):
             z.writestr("ui/cc/Toggle Selection.fnt", fnt)
             z.writestr("ui/cc/Toggle Selection.png", buf.getvalue())
             z.writestr("com/lib/skin.fnt", fnt)  # خطوط المكتبات لا تُمس
+            z.writestr("ui/cc/skin.json", "{ com.badlogic.gdx.graphics.g2d.BitmapFont: { t: { file: Toggle Selection.fnt } } }")
+            z.writestr("ui/other.json", "{ com.badlogic.gdx.graphics.g2d.BitmapFont: { t: { file: Missing.fnt } } }")
         assets = os.path.join(g, "translations", "ar", "assets")
         text = APP.arabize("الرجاء تحديد فئة!", "reshape_reverse")
         with zipfile.ZipFile(jar) as z:
@@ -1351,6 +1353,9 @@ class LibgdxBitmapFonts(unittest.TestCase):
         opaque = [p for p in ar_page.getdata() if p[3] > 200]
         self.assertTrue(opaque and max(p[0] for p in opaque) < 90, "لون الحروف ليس لون الخط الأصلي الداكن")
         self.assertFalse(os.path.exists(os.path.join(assets, "com")))
+        # Skin يقرأ خطوطه من مجلده: نسخة منه في الحزمة بجانب الخط الجديد، والذي لا يستخدم خطاً معدّلاً لا يُنسخ
+        self.assertTrue(os.path.isfile(os.path.join(d, "skin.json")))
+        self.assertFalse(os.path.isfile(os.path.join(assets, "ui", "other.json")))
 
 
 class Storage(unittest.TestCase):
