@@ -272,16 +272,27 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
                 first = posixpath.normpath(posixpath.join(d, pfiles[0])) if pfiles else None
                 png0 = z.read(first) if first and first in names else b""
                 stem = posixpath.splitext(posixpath.basename(rel))[0]
-                res = bmfont_add_arabic(txt, png0, chars, ttf_path, "%s_ar.png" % stem)
+                if not pfiles or not all(posixpath.normpath(posixpath.join(d, pf)) in names for pf in pfiles):
+                    # صفحات الخط غير موجودة بأسمائها (مثل caligostro128_outline): نسخة منه في الحزمة تجعل
+                    # اللعبة تبحث عن صفحات غير موجودة فتتوقف، فنتركه كما هو
+                    continue
+                # أسماء لا تطابق منطقة في atlas ولا صورة باسم الخط: Skin يحمّل الخط حينها بكل صفحاته
+                # (وإلا يحمّله بصورة واحدة فيتوقف: «index can't be >= size: 1 >= 1»)
+                res = bmfont_add_arabic(txt, png0, chars, ttf_path, "%s_arpage.png" % stem)
                 if not res:
                     continue
                 new_txt, new_png = res
                 dst_dir = os.path.join(assets, *d.split("/")) if d else assets
                 os.makedirs(dst_dir, exist_ok=True)
-                with open(os.path.join(dst_dir, posixpath.basename(rel)), "w", encoding="utf-8") as f:
-                    f.write(new_txt)
-                with open(os.path.join(dst_dir, "%s_ar.png" % stem), "wb") as f:
+                for nm in (posixpath.basename(rel), "%s_ar.fnt" % stem):  # الثاني لملفات Skin
+                    with open(os.path.join(dst_dir, nm), "w", encoding="utf-8") as f:
+                        f.write(new_txt)
+                with open(os.path.join(dst_dir, "%s_arpage.png" % stem), "wb") as f:
                     f.write(new_png)
+                try:  # صفحة 5.78.1 القديمة باسم «X_ar.png» تجعل Skin يحمّل «X_ar.fnt» بصورة واحدة
+                    os.remove(os.path.join(dst_dir, "%s_ar.png" % stem))
+                except OSError:
+                    pass
                 for pf in pfiles:  # الصفحات الأصلية بجانب ‎.fnt‎ الجديد (اللعبة تقرأها من مجلده)
                     src = posixpath.normpath(posixpath.join(d, pf))
                     if src in names:
@@ -311,6 +322,7 @@ def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
                 continue
             out = os.path.join(assets, *rel.split("/"))
             os.makedirs(os.path.dirname(out), exist_ok=True)
+            txt = re.sub(r"(file\s*:\s*\"?)([^,}\"\n]+?)\.fnt", lambda m: m.group(1) + m.group(2).rstrip() + "_ar.fnt", txt)
             with open(out, "w", encoding="utf-8") as f:
                 f.write(txt)
             # اللعبة تأخذ مسار الـ atlas من مكان ملف Skin الجديد: ننسخه مع صفحاته وإلا تتوقف عند الفتح

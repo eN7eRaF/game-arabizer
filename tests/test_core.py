@@ -1336,6 +1336,7 @@ class LibgdxBitmapFonts(unittest.TestCase):
             z.writestr("ui/cc/skin.atlas", "\nskin.png\nsize: 64,64\nformat: RGBA8888\nfilter: Nearest,Nearest\nrepeat: none\n"
                                          "Box\n  rotate: false\n  xy: 0, 0\n  size: 4, 4\n  orig: 4, 4\n  offset: 0, 0\n  index: -1\n")
             z.writestr("ui/cc/skin.png", buf.getvalue())
+            z.writestr("ui/broken.fnt", fnt.replace("Toggle Selection.png", "broken page.png"))  # صفحته غير موجودة
             z.writestr("ui/other.json", "{ com.badlogic.gdx.graphics.g2d.BitmapFont: { t: { file: Missing.fnt } } }")
         assets = os.path.join(g, "translations", "ar", "assets")
         text = APP.arabize("الرجاء تحديد فئة!", "reshape_reverse")
@@ -1345,14 +1346,14 @@ class LibgdxBitmapFonts(unittest.TestCase):
         self.assertEqual(n, 1)
         d = os.path.join(assets, "ui", "cc")
         out = open(os.path.join(d, "Toggle Selection.fnt"), encoding="utf-8").read()
-        self.assertIn('page id=1 file="Toggle Selection_ar.png"', out)
+        self.assertIn('page id=1 file="Toggle Selection_arpage.png"', out)
         self.assertIn("pages=2", out)
         self.assertTrue(os.path.isfile(os.path.join(d, "Toggle Selection.png")))  # الصفحة الأصلية بجانبه
         ids = {int(APP._bm_kv(x)["id"]) for x in out.splitlines() if x.startswith("char ")}
         need = {ord(c) for c in text if APP._is_ar_char(c)}
         self.assertTrue(need and need <= ids, "حروف ناقصة: %s" % (need - ids))
         self.assertLess(out.index("char id=%d " % max(need)), out.index("kernings"))
-        ar_page = Image.open(os.path.join(d, "Toggle Selection_ar.png")).convert("RGBA")
+        ar_page = Image.open(os.path.join(d, "Toggle Selection_arpage.png")).convert("RGBA")
         opaque = [p for p in ar_page.getdata() if p[3] > 200]
         self.assertTrue(opaque and max(p[0] for p in opaque) < 90, "لون الحروف ليس لون الخط الأصلي الداكن")
         self.assertFalse(os.path.exists(os.path.join(assets, "com")))
@@ -1360,6 +1361,12 @@ class LibgdxBitmapFonts(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(d, "skin.json")))
         # تقرير 5.78.1: اللعبة توقفت «File not found: translations/ar/assets/ui/battleui.atlas» — الـ atlas وصفحاته معه
         self.assertTrue(os.path.isfile(os.path.join(d, "skin.atlas")) and os.path.isfile(os.path.join(d, "skin.png")))
+        # تقرير 5.78.2: Skin يجد منطقة/صورة باسم الخط فيحمّله بصفحة واحدة ويتوقف — ملف Skin يشير لاسم آخر
+        sk = open(os.path.join(d, "skin.json"), encoding="utf-8").read()
+        self.assertIn("file: Toggle Selection_ar.fnt", sk)
+        self.assertTrue(os.path.isfile(os.path.join(d, "Toggle Selection_ar.fnt")))
+        self.assertFalse(os.path.exists(os.path.join(d, "Toggle Selection_ar.png")))
+        self.assertFalse(os.path.exists(os.path.join(assets, "ui", "broken.fnt")))  # لا نسخة بصفحات مفقودة
         self.assertFalse(os.path.isfile(os.path.join(assets, "ui", "other.json")))
 
 
