@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.76.1"
+VERSION = "5.77.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6746,10 +6746,197 @@ def java_tr_finish(info, log=print):
                     with open(dst, "wb") as o:
                         o.write(new)
                     fonts += 1
+        # الأزرار والقوائم بخطوط نقطية (‎.fnt‎) كانت تظهر فارغة: نضيف لها صفحة حروف عربية
+        _ensure_module("PIL", "pillow")
+        with zipfile.ZipFile(info["jar"]) as z:
+            all_names = set(z.namelist())
+        bm = java_bmfonts_arabic(info["jar"], all_names, assets, _pack_chars(assets), ar_font, log)
+        if bm:
+            log("libGDX: أُضيفت العربية إلى %d خطاً نقطياً (أزرار وقوائم)." % bm)
+            fonts += bm
     except Exception as ex:  # noqa
         log("libGDX: تعذر تجهيز الخطوط العربية: %s" % friendly_error(ex))
     log("libGDX: حزمة الترجمة العربية جاهزة في translations/%s (%d ملف نصوص، %d خط). "
         "اختر «%s» من خيارات اللغة داخل اللعبة." % (JAVA_TR_LANG, n, fonts, "العربية"))
+
+
+# ---------- الخطوط النقطية (BMFont ‎.fnt‎): أزرار وقوائم كثيرة لا تستخدم TTF ----------
+_AR_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def _is_ar_char(c):
+    o = ord(c)
+    return any(a <= o <= b for a, b in _AR_RANGES)
+
+
+def _bm_kv(line):
+    """«char id=65 x=1 …» أو «page id=0 file="a.png"» ← قاموس."""
+    return {k: (v[1:-1] if v.startswith('"') else v) for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', line)}
+
+
+def bmfont_add_arabic(fnt_text, page_png, chars, ttf_path, page_file):
+    """يضيف إلى خط BMFont (نصي) صفحة جديدة فيها الحروف العربية المطلوبة، بحجم الخط الأصلي وخط الأساس نفسه
+    ولون حروفه (وحدّها الداكن إن كان له حد)، فتظهر العربية في أزرار وقوائم الخطوط النقطية بدل الفراغ.
+    يرجع (نص ‎.fnt‎ الجديد، PNG الصفحة الجديدة) أو None إن لم يلزم شيء."""
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    lines = fnt_text.splitlines()
+    info = next((_bm_kv(x) for x in lines if x.startswith("info ")), {})
+    common = next((_bm_kv(x) for x in lines if x.startswith("common ")), {})
+    have = {int(_bm_kv(x).get("id", -1)) for x in lines if x.startswith("char ")}
+    need = sorted({c for c in chars if _is_ar_char(c) and ord(c) not in have})
+    if not need or not common:
+        return None
+    line_h, base = int(common.get("lineHeight", 32)), int(common.get("base", 26))
+    pages = [x for x in lines if x.startswith("page ")]
+    page_ids = [int(_bm_kv(x).get("id", 0)) for x in pages]
+    new_id = (max(page_ids) + 1) if page_ids else 0
+    # لون الحروف الأصلية: الأكثر تكراراً بين البكسلات المعتمة، والحد: الأغمق منها إن كان مختلفاً بوضوح
+    fill, edge = (255, 255, 255, 255), None
+    try:
+        img = Image.open(io.BytesIO(page_png)).convert("RGBA")
+        img.thumbnail((256, 256))
+        cols = [p for p in img.getdata() if p[3] > 200]
+        if cols:
+            from collections import Counter
+            q = Counter((r // 16 * 16, g // 16 * 16, b // 16 * 16) for r, g, b, _a in cols).most_common(6)
+            lum = lambda c: c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11  # noqa: E731
+            top = max(q[:3], key=lambda kv: lum(kv[0]))[0]
+            dark = min(q, key=lambda kv: lum(kv[0]))
+            fill = tuple(min(255, v + 8) for v in top) + (255,)
+            if lum(top) - lum(dark[0]) > 90 and dark[1] > len(cols) * 0.12:
+                edge = tuple(dark[0]) + (255,)
+    except Exception:  # noqa
+        pass
+    # الحجم: ارتفاع حرف كبير لاتيني في الخط الأصلي ← حجم الخط العربي، وسماكته (عريض؟) من تغطية حرف H
+    cap, heavy = None, False
+    byid = {}
+    for x in lines:
+        if x.startswith("char "):
+            d_ = _bm_kv(x)
+            byid[d_.get("id")] = x
+    for key in ("72", "69", "65"):  # H ثم E ثم A
+        x = byid.get(key)
+        if x:
+            d = _bm_kv(x)
+            if d:
+                cap = int(d.get("height", 0)) - 2 * int(info.get("outline", 0) or 0)
+                try:
+                    if d.get("id") == "72" and d.get("page", "0") == "0":
+                        im0 = Image.open(io.BytesIO(page_png)).convert("RGBA")
+                        bx = (int(d["x"]), int(d["y"]), int(d["x"]) + int(d["width"]), int(d["y"]) + int(d["height"]))
+                        a = [p[3] for p in im0.crop(bx).getdata()]
+                        heavy = bool(a) and sum(1 for v in a if v > 128) / len(a) > 0.5
+                except Exception:  # noqa
+                    pass
+                break
+    size = abs(int(info.get("size", line_h))) or line_h
+    font = ImageFont.truetype(ttf_path, size)
+    if cap and cap > 4:
+        probe = font.getbbox("\u0627", anchor="ls")  # ألف
+        h = probe[3] - probe[1]
+        if h > 0:
+            size = max(6, int(round(size * cap * 1.05 / h)))
+            font = ImageFont.truetype(ttf_path, size)
+    ow = max(1, size // 14) if edge else 0
+    if heavy and not edge:  # خط عريض (أزرار): نسمّك العربية بحدٍّ بلون الحرف نفسه
+        edge, ow = fill, max(1, size // 16)
+    pad = 2 + ow
+    cells, x, y, row_h, W = [], pad, pad, 0, 512
+    for c in need:
+        l, t, r, b = font.getbbox(c, anchor="ls")
+        w, h = max(1, r - l) + 2 * ow, max(1, b - t) + 2 * ow
+        if x + w + pad > W:
+            x, y, row_h = pad, y + row_h + pad, 0
+        cells.append((c, x, y, w, h, l, t))
+        x += w + pad
+        row_h = max(row_h, h)
+    H = 1
+    while H < y + row_h + pad:
+        H *= 2
+    H = max(H, min(int(common.get("scaleH", H) or H), 2048)) if H <= int(common.get("scaleH", 0) or 0) else H
+    page = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(page)
+    out_chars = []
+    for c, cx, cy, w, h, l, t in cells:
+        dr.text((cx + ow - l, cy + ow - t), c, font=font, fill=fill, anchor="ls",
+                stroke_width=ow, stroke_fill=edge if edge else None)
+        adv = int(round(font.getlength(c)))
+        out_chars.append("char id=%d x=%d y=%d width=%d height=%d xoffset=%d yoffset=%d xadvance=%d page=%d chnl=15"
+                         % (ord(c), cx, cy, w, h, l - ow, base + t - ow, adv, new_id))
+    buf = io.BytesIO()
+    page.save(buf, "PNG")
+    out, done_pages, last_char = [], False, -1
+    for i, ln in enumerate(lines):
+        if ln.startswith("common "):
+            ln = re.sub(r"\bpages=\d+", "pages=%d" % (len(pages) + 1), ln)
+        if ln.startswith("chars "):
+            ln = re.sub(r"count=\d+", "count=%d" % (len(have) + len(out_chars)), ln)
+        out.append(ln)
+        if ln.startswith("page ") and not done_pages and (i + 1 >= len(lines) or not lines[i + 1].startswith("page ")):
+            out.append('page id=%d file="%s"' % (new_id, page_file))
+            done_pages = True
+        if ln.startswith("char "):
+            last_char = len(out)
+    if last_char < 0:
+        last_char = len(out)
+    out[last_char:last_char] = out_chars
+    return "\n".join(out) + "\n", buf.getvalue()
+
+
+def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
+    """كل خطوط ‎.fnt‎ في اللعبة (عدا مكتبات com/) ← نسخ فيها العربية داخل حزمة الترجمة، مع صفحاتها الأصلية."""
+    import zipfile
+    import posixpath
+    done = 0
+    with zipfile.ZipFile(jar) as z:
+        for rel in names:
+            if not rel.lower().endswith(".fnt") or rel.startswith(("com/", "org/", "META-INF/")):
+                continue
+            try:
+                txt = z.read(rel).decode("utf-8", "replace")
+                d = posixpath.dirname(rel)
+                pfiles = [_bm_kv(x).get("file", "") for x in txt.splitlines() if x.startswith("page ")]
+                first = posixpath.normpath(posixpath.join(d, pfiles[0])) if pfiles else None
+                png0 = z.read(first) if first and first in names else b""
+                stem = posixpath.splitext(posixpath.basename(rel))[0]
+                res = bmfont_add_arabic(txt, png0, chars, ttf_path, "%s_ar.png" % stem)
+                if not res:
+                    continue
+                new_txt, new_png = res
+                dst_dir = os.path.join(assets, *d.split("/")) if d else assets
+                os.makedirs(dst_dir, exist_ok=True)
+                with open(os.path.join(dst_dir, posixpath.basename(rel)), "w", encoding="utf-8") as f:
+                    f.write(new_txt)
+                with open(os.path.join(dst_dir, "%s_ar.png" % stem), "wb") as f:
+                    f.write(new_png)
+                for pf in pfiles:  # الصفحات الأصلية بجانب ‎.fnt‎ الجديد (اللعبة تقرأها من مجلده)
+                    src = posixpath.normpath(posixpath.join(d, pf))
+                    if src in names:
+                        out = os.path.join(dst_dir, *pf.split("/"))
+                        os.makedirs(os.path.dirname(out), exist_ok=True)
+                        with open(out, "wb") as f:
+                            f.write(z.read(src))
+                done += 1
+            except Exception as ex:  # noqa
+                log("libGDX: تعذر إضافة العربية إلى الخط النقطي %s: %s" % (rel, ex))
+    return done
+
+
+def _pack_chars(assets):
+    """كل الحروف في نصوص حزمة الترجمة (properties بـ ‎\\uXXXX‎ و JSON)."""
+    chars = set()
+    for dp, _ds, fs in os.walk(assets):
+        for f in fs:
+            p = os.path.join(dp, f)
+            try:
+                if f.endswith(".properties"):
+                    chars.update(_props_unescape(open(p, encoding="latin-1").read()))
+                elif f.endswith(".json"):
+                    chars.update(open(p, encoding="utf-8").read())
+            except OSError:
+                pass
+    return chars
 
 
 # ---------- strings.properties بصيغة ICU MessageFormat ----------
@@ -13278,6 +13465,32 @@ def game_mark(root, gid=None):
         return None
 
 
+def lib_repair_content_roots():
+    """إصلاح لمرة: ألعاب عُرّبت في مجلد محتوى أعمق (مثل Tales of Androgyny قبل 5.77) وبقيت في المكتبة «غير
+    معرّبة»: إن وُجدت ذاكرة ترجمة عربية في مجلد المحتوى نسجّل العدد على اللعبة الأصلية. يرجع عدد المُصلَح."""
+    fixed = 0
+    for e in lib_load():
+        p = e.get("path")
+        if (e.get("total") or 0) or e.get("restored") or not p or not os.path.isdir(p):
+            continue
+        try:
+            info = detect_game(p)
+            root = os.path.abspath(info.get("root") or p)
+            if root == os.path.abspath(p) or not info.get("engine"):
+                continue
+            mf = tr_memory_path(root)
+            if not mf or not os.path.isfile(mf):
+                continue
+            mem = tr_load(mf)
+            n = sum(1 for v in mem.values() if isinstance(v, str) and has_arabic(v))
+            if n:
+                lib_update(info, len(mem), n)
+                fixed += 1
+        except Exception:  # noqa
+            continue
+    return fixed
+
+
 def lib_ensure_marks():
     """يعطي كل لعبة موجودة في المكتبة بصمة (إن لم تكن لها)، كي نجدها إن نُقلت."""
     import uuid
@@ -13434,15 +13647,48 @@ def game_name(root):
     return n[:-4] if n.endswith(".app") else n
 
 
+def _lib_owner(root, items):
+    """اللعبة في المكتبة التي يقع «root» داخلها (مجلد المحتوى أعمق من مجلد اللعبة، مثل
+    «Tales of Androgyny/Tales Of Androgyny Win64»): مسارها، أو None. لا نأخذ مجلداً أعلى إلا إذا كان
+    فحصه يدلّ على نفس المجلد، فلا تختلط لعبة داخل مجلد حزمة بالحزمة نفسها."""
+    best = None
+    for x in items:
+        xp = os.path.abspath(x.get("path", "") or "")
+        if not xp or xp == root or not root.startswith(xp.rstrip(os.sep) + os.sep):
+            continue
+        if root[len(xp):].strip(os.sep).count(os.sep) > 2:
+            continue
+        try:
+            if os.path.abspath(detect_game(xp).get("root") or xp) != root:
+                continue
+        except Exception:  # noqa
+            continue
+        if best is None or len(xp) > len(best):
+            best = xp
+    return best
+
+
 def lib_update(info, total, done):
-    root = os.path.abspath(info["root"])
+    root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
     old = {}
     items = []
-    for x in lib_load():
-        if os.path.abspath(x.get("path", "")) == root:
+    loaded = lib_load()
+    owner = _lib_owner(root, loaded)  # المكتبة فيها مجلد اللعبة الأعلى: نحدّثه هو بدل إنشاء لعبة ثانية
+    child = {}
+    for x in loaded:
+        xp = os.path.abspath(x.get("path", ""))
+        if owner and xp == owner:
             old = x
+        elif xp == root:
+            if owner:
+                child = x  # نسخة قديمة أُنشئت لمجلد المحتوى: تُدمج في اللعبة الأصلية
+            else:
+                old = x
         else:
             items.append(x)
+    if owner:
+        old = dict(child, **old)
+        root = owner
     ent = dict(old)  # نحافظ على الغلاف وملف التشغيل ووقت اللعب
     if not ent.get("name"):
         appid, sname = steam_info(root)
@@ -13463,11 +13709,11 @@ def lib_update(info, total, done):
     lib_save(items[:300])
     if ent.get("live_tr") is False:
         try:
-            live_apply_flag(root)
+            live_apply_flag(croot)
         except Exception:  # noqa
             pass
     try:
-        update_fp_save(root)
+        update_fp_save(croot)
     except Exception:  # noqa
         pass
 
@@ -18511,8 +18757,22 @@ def _renpy_base(root):
     return (g, os.path.dirname(g)) if g else (None, None)
 
 
-def make_report(entry=None):
-    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره."""
+REPORT_KINDS = [  # (المفتاح، النص في القائمة)
+    ("no_text", "لا تتعرّب / لم يجد نصوصاً"),
+    ("order", "النص معكوس أو الكلمات بترتيب خاطئ"),
+    ("boxes", "مربعات أو حروف منفصلة بدل العربية"),
+    ("crash", "اللعبة لا تفتح أو تتوقف"),
+    ("partial", "جزء من النص لم يُترجم"),
+    ("quality", "الترجمة نفسها ضعيفة"),
+    ("screen", "ترجمة الشاشة"),
+    ("app", "البرنامج نفسه (الواجهة، التحديث، المنصات)"),
+    ("other", "أخرى"),
+]
+
+
+def make_report(entry=None, note=None):
+    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
+    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
     import platform
     import zipfile
     os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
@@ -18540,6 +18800,17 @@ def make_report(entry=None):
         sysinfo.append("runner check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
+        if note:
+            kinds = dict(REPORT_KINDS)
+            z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
+                kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
+                time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
+            for i, img in enumerate((note.get("images") or [])[:4]):
+                try:
+                    if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
+                        z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
+                except OSError:
+                    pass
         try:
             z.writestr("settings.json", json.dumps(_scrub_cfg(load_cfg()), ensure_ascii=False, indent=1, default=str))
         except Exception:  # noqa
@@ -22124,6 +22395,8 @@ def qss(theme, accent=None):
     QLabel#setTitle { font-size: 15px; font-weight: 600; }
     QLabel#setDesc { color: %(muted)s; font-size: 12px; }
     QLabel#setH1 { font-size: 30px; font-weight: 800; }
+    QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
+    QLabel#storeMark { background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 15px; }
     QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
     QLabel#storTotal { font-size: 26px; font-weight: 800; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
@@ -22563,6 +22836,7 @@ def qt_gui():
         "radar": '<path d="M12 12l6-6"/><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/>',
         "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/>',
         "disk": '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M3 13h18"/><circle cx="17" cy="15.5" r=".6"/>',
+        "monitor": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
         "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6"/>',
         "bolt": '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
         "chart": '<path d="M5 20V11M10 20V5M15 20v-7M20 20v-4"/>',
@@ -24368,7 +24642,27 @@ def qt_gui():
         elif tone == "bad":
             lb.setText("⚠")
             lb.setToolTip(st)
+        elif tone == "plain":  # لم تُعرّب: هل يدعم البرنامج محركها، أم ترجمة الشاشة هي الطريق؟
+            if (it.get("engine") or "custom") not in ("custom", "unknown", ""):
+                lb.setPixmap(make_icon("translate", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+                lb.setToolTip("قابلة للتعريب (%s) — افتحها واضغط «تعريب الآن»" % ((it.get("label") or "").split(" (")[0]
+                                                                              or it.get("engine")))
+            else:
+                lb.setPixmap(make_icon("monitor", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+                lb.setToolTip("محركها غير مدعوم بعد — ترجمة الشاشة تعمل معها")
         return lb
+
+
+    def game_store_kind(it):
+        """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic، أو None."""
+        src = str(it.get("source") or "").lower()
+        p = str(it.get("path") or "").lower().replace("\\", "/")
+        if it.get("appid") or "steamapps" in p:
+            return "steam"
+        for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary"))):
+            if any(x in src for x in keys) or any(("/%s" % x) in p for x in keys):
+                return k
+        return None
 
     class Tile(QtWidgets.QFrame):
         """بطاقة لعبة عريضة: الصورة ثم الاسم وحالة التعريب. ضغطة تفتح صفحتها، والزر الأيمن يفتح القائمة."""
@@ -24394,6 +24688,16 @@ def qt_gui():
             self.badge = status_badge(it)
             row.addWidget(self.badge)
             v.addLayout(row)
+            sk = game_store_kind(it)
+            self.store_mark = None
+            if sk:  # شعار المنصة في زاوية الغلاف (مثل بطاقات GameHub)
+                m_ = QtWidgets.QLabel(self.art)
+                m_.setObjectName("storeMark")
+                m_.setFixedSize(30, 30)
+                m_.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                m_.setPixmap(brand_icon(sk, "#FFFFFF", 16).pixmap(16, 16))
+                m_.setToolTip({"steam": "Steam", "itch": "itch.io", "gog": "GOG", "epic": "Epic Games"}[sk])
+                self.store_mark = m_
             self.run_pill = pill("●  قيد التشغيل", "run")
             self.run_pill.setParent(self.art)
             self.run_pill.adjustSize()
@@ -24419,6 +24723,8 @@ def qt_gui():
             self.setFixedSize(w, h + 34)
             if getattr(self, "nver_pill", None) is not None:
                 self.nver_pill.move(w - self.nver_pill.width() - 12, 12)
+            if getattr(self, "store_mark", None) is not None:
+                self.store_mark.move(w - 40, h - 40)
             fm = QtGui.QFontMetrics(self.nm.font())
             bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
             self.nm.setText(fm.elidedText(self.it.get("name", "?"), Qt.TextElideMode.ElideRight, w - bw - 16))
@@ -26450,9 +26756,10 @@ def qt_gui():
             self._tracking = True
 
             def work():
-                moved = []
+                moved, repaired = [], [0]
                 try:
                     lib_ensure_marks()
+                    repaired[0] = lib_repair_content_roots()  # ألعاب عُرّبت في مجلد أعمق وبقيت «غير معرّبة»
                     for old, new in find_moved_games():
                         migrate_game_path(old, new)
                         moved.append((old, new))
@@ -26462,6 +26769,8 @@ def qt_gui():
 
                 def done():
                     self._tracking = False
+                    if repaired[0] and not moved:
+                        self.refresh_library()
                     if not moved:
                         return
                     self.refresh_library()
@@ -28893,9 +29202,16 @@ def qt_gui():
                 QtWidgets.QMessageBox.warning(self, "التعريب", "تعذر تغيير حالة التعريب في هذه اللعبة.")
             self.refresh_library()
 
-        def report_ui(self, p):
+        def report_ui(self, p, note=None, after=None):
+            """تقرير مشكلة: بدون وصف (من قائمة اللعبة) يفتح نموذج «الإبلاغ عن مشكلة» في الإعدادات بهذه اللعبة؛
+    في الشاشة الكبيرة (يد التحكم بلا لوحة مفاتيح) أو مع وصف جاهز يُنشأ التقرير ويُرفع مباشرة."""
+            if note is None and not BIGMODE["on"] and "support" in getattr(self, "set_secs", {}) \
+                    and getattr(self, "rep_ui", None):
+                self.show_settings("support")
+                self.report_form_game(p)
+                return
             try:
-                out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None)
+                out = make_report((lib_get(p) or {"path": p, "name": game_name(p)}) if p else None, note)
             except Exception as ex:  # noqa
                 QtWidgets.QMessageBox.warning(self, "تقرير المشكلة", "تعذر إنشاء التقرير: %s" % ex)
                 return
@@ -28912,6 +29228,8 @@ def qt_gui():
 
                     def done():
                         ok, info = res
+                        if after:
+                            after(ok)
                         if ok:
                             self.statusBar().showMessage("✔ رُفع التقرير إلى GitHub", 10000)
                             QtWidgets.QMessageBox.information(
@@ -28927,6 +29245,8 @@ def qt_gui():
                     self.bridge.ui.emit(done)
                 threading.Thread(target=job, daemon=True).start()
                 return
+            if after:
+                after(True)
             reveal_file(out)
             QtWidgets.QApplication.clipboard().setText(out)
             QtWidgets.QMessageBox.information(
@@ -31286,8 +31606,11 @@ def qt_gui():
                 if c is not None:
                     c.setObjectName("setCard")
 
+            set_rows = []  # (الصف، نصه) للبحث في الإعدادات
+
             def srow(icon, title, desc, control):
                 f = QtWidgets.QFrame()
+                set_rows.append((f, (title or "") + " " + (desc or "")))
                 hl = QtWidgets.QHBoxLayout(f)
                 hl.setContentsMargins(22, 16, 22, 16)
                 hl.setSpacing(16)
@@ -31419,8 +31742,8 @@ def qt_gui():
                     srow("globe", "رفع التقارير إلى GitHub",
                          "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                          % REPORT_REPO, rep_tok),
-                    srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-                         button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+                    srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
+                         button("فتح", "pillBtn", lambda: self.show_settings("support"))),
                 ]),
                 group("البيانات", [
                     srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
@@ -31440,6 +31763,7 @@ def qt_gui():
             if c4 is not None:
                 sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
             for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
+                                             ("support", "الإبلاغ عن مشكلة", "chart", self.build_support_section),
                                              ("about", "حول", "info", self.build_about_section)):
                 try:
                     sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
@@ -31467,10 +31791,18 @@ def qt_gui():
             back.setCursor(Qt.CursorShape.PointingHandCursor)
             back.clicked.connect(lambda *_: self.go_back())
             nv.addWidget(back)
-            nv.addSpacing(18)
+            nv.addSpacing(10)
+            sfind = QtWidgets.QLineEdit()
+            sfind.setObjectName("setFind")
+            sfind.setPlaceholderText("ابحث في الإعدادات…")
+            sfind.setClearButtonEnabled(True)
+            nv.addWidget(sfind)
+            self.set_find = sfind
+            nv.addSpacing(8)
             stack = QtWidgets.QStackedWidget()
             grp = QtWidgets.QButtonGroup(nav)
             self.set_secs = {}
+            nav_btns = []
             for i, (key, title, icon, cards_) in enumerate(sections):
                 b = QtWidgets.QToolButton()
                 b.setObjectName("setNavBtn")
@@ -31482,6 +31814,7 @@ def qt_gui():
                 b.setCheckable(True)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 grp.addButton(b)
+                nav_btns.append(b)
                 nv.addWidget(b)
                 sc = QtWidgets.QScrollArea()
                 sc.setWidgetResizable(True)
@@ -31508,12 +31841,52 @@ def qt_gui():
                         self.fade_in(stack.currentWidget().widget(), 200)
                     if key == "storage":
                         self.storage_refresh()
+                    elif key == "support":
+                        self.report_form_games()
+                        self.report_history()
                 # toggled وليس clicked: يعمل بالفأرة ولوحة المفاتيح وأدوات الوصول (VoiceOver يبدّل الزر ولا «ينقره»)
                 b.toggled.connect(lambda on, f=_show: on and f())
                 self.set_secs[key] = _show
             nv.addStretch(1)
             hl.addWidget(nav)
             hl.addWidget(stack, 1)
+            empty = label("لا يوجد إعداد بهذا الاسم.", "setDesc")
+            empty.hide()
+            nv.insertWidget(nv.indexOf(sfind) + 1, empty)
+
+            def _norm(t):
+                return re.sub(r"[\u064B-\u0652ـ]", "", (t or "").lower()).replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+
+            def _find(q):
+                """يبقي الأقسام والصفوف التي فيها الكلمة، وينتقل لأول قسم مطابق."""
+                q = _norm(q.strip())
+                first = None
+                for i, b_ in enumerate(nav_btns):
+                    body = stack.widget(i).widget()
+                    hit = not q
+                    if q:
+                        hit = any(q in _norm(l_.text()) for l_ in body.findChildren(QtWidgets.QLabel)) or \
+                            any(q in _norm(x_.text()) for x_ in body.findChildren(QtWidgets.QAbstractButton)) or \
+                            q in _norm(b_.text())
+                    b_.setVisible(hit)
+                    if hit and first is None:
+                        first = b_
+                for f_, t_ in set_rows:
+                    try:
+                        f_.setVisible(not q or q in _norm(t_))
+                    except RuntimeError:
+                        pass
+                if q:  # صف عام لا يطابق يختفي، لكن قسماً كاملاً طابق بعنوانه يبقى كاملاً
+                    for i, b_ in enumerate(nav_btns):
+                        if b_.isVisible() and q in _norm(b_.text()):
+                            for f_, _t in set_rows:
+                                if stack.widget(i).widget().isAncestorOf(f_):
+                                    f_.setVisible(True)
+                empty.setVisible(first is None)
+                cur = stack.currentIndex()
+                if first is not None and not nav_btns[cur].isVisible():
+                    first.setChecked(True)
+            sfind.textChanged.connect(_find)
             (self.set_secs.get(cfg.get("settings_sec")) or self.set_secs["general"])()
             return page
 
@@ -31909,6 +32282,190 @@ def qt_gui():
                      button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
             ]))
             return box
+
+
+        def build_support_section(self, srow, rows_card):
+            """«الإبلاغ عن مشكلة» مثل Feedback في GameHub: اللعبة، نوع المشكلة، وصف بعدّاد، صور، ثم سجل التقارير.
+    الوصف والصور تدخل التقرير نفسه فأعرف المشكلة من أول قراءة."""
+            box = QtWidgets.QWidget()
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(18)
+            card = QtWidgets.QFrame()
+            card.setObjectName("setCard")
+            fl = QtWidgets.QVBoxLayout(card)
+            fl.setContentsMargins(24, 20, 24, 20)
+            fl.setSpacing(10)
+            fl.addWidget(label("اللعبة", "setTitle"))
+            game_cb = QtWidgets.QComboBox()
+            fl.addWidget(game_cb)
+            fl.addWidget(label("نوع المشكلة *", "setTitle"))
+            kind_cb = QtWidgets.QComboBox()
+            kind_cb.addItem("اختر…", "")
+            for k, t in REPORT_KINDS:
+                kind_cb.addItem(t, k)
+            fl.addWidget(kind_cb)
+            fl.addWidget(label("الوصف *", "setTitle"))
+            desc = QtWidgets.QPlainTextEdit()
+            desc.setPlaceholderText("صف المشكلة بالتفصيل:\n1. ماذا فعلت (مثلاً: عرّبت اللعبة ثم شغّلتها)\n"
+                                    "2. ماذا ظهر (مثلاً: الكلمات معكوسة في الحوار فقط)\n3. ماذا كنت تتوقع")
+            desc.setMinimumHeight(120)
+            desc.setMaximumHeight(200)
+            fl.addWidget(desc)
+            cnt = label("0/1000", "setDesc")
+            cnt.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+            fl.addWidget(cnt)
+            fl.addWidget(label("صور من اللعبة (اختياري، حتى 4)", "setTitle"))
+            irow = QtWidgets.QHBoxLayout()
+            imgs_lbl = label("لا توجد صور", "setDesc")
+            irow.addWidget(button("＋ إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
+            irow.addWidget(imgs_lbl, 1)
+            irow.addWidget(button("مسح", "link", lambda: self.report_form_clear_images()))
+            fl.addLayout(irow)
+            srow_ = QtWidgets.QHBoxLayout()
+            hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
+            srow_.addWidget(hint, 1)
+            send = button("إرسال التقرير", "accentPill", lambda: self.report_form_send())
+            send.setEnabled(False)
+            srow_.addWidget(send)
+            fl.addLayout(srow_)
+            v.addWidget(card)
+
+            hh = QtWidgets.QHBoxLayout()
+            hh.addWidget(label("التقارير السابقة", "setH2"))
+            hh.addStretch(1)
+            hh.addWidget(button("فتح المجلد", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "reports"))))
+            v.addLayout(hh)
+            hist = QtWidgets.QFrame()
+            hist.setObjectName("setCard")
+            hl = QtWidgets.QVBoxLayout(hist)
+            hl.setContentsMargins(0, 8, 0, 8)
+            hl.setSpacing(0)
+            v.addWidget(hist)
+
+            def _changed():
+                n = len(desc.toPlainText())
+                if n > 1000:
+                    c = desc.textCursor()
+                    desc.setPlainText(desc.toPlainText()[:1000])
+                    c.setPosition(1000)
+                    desc.setTextCursor(c)
+                    n = 1000
+                cnt.setText("%d/1000" % n)
+                send.setEnabled(bool(kind_cb.currentData()) and n >= 5)
+            desc.textChanged.connect(_changed)
+            kind_cb.currentIndexChanged.connect(lambda *_: _changed())
+            self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl)
+            self.report_form_games()
+            self.report_history()
+            return box
+
+
+        def report_form_games(self, select=None):
+            ui = getattr(self, "rep_ui", None)
+            if not ui:
+                return
+            cb = ui["game"]
+            cur = select if select is not None else cb.currentData()
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem("البرنامج نفسه (بدون لعبة)", "")
+            items = sorted(lib_load(), key=lambda e: -(e.get("last_played") or e.get("updated") or e.get("added") or 0))
+            for e in items[:80]:
+                if e.get("path"):
+                    cb.addItem(e.get("name") or game_name(e["path"]), e["path"])
+            i = cb.findData(cur or "")
+            cb.setCurrentIndex(max(0, i))
+            cb.blockSignals(False)
+
+
+        def report_form_game(self, p):
+            """فتح النموذج على لعبة معيّنة (من قائمة اللعبة أو بعد خطأ)."""
+            self.report_form_games(select=p or "")
+            try:
+                self.rep_ui["desc"].setFocus()
+            except (KeyError, RuntimeError):
+                pass
+
+
+        def report_form_add_image(self):
+            ui = self.rep_ui
+            fs, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "صور من اللعبة", os.path.expanduser("~"),
+                                                           "صور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
+            for f in fs:
+                if f not in ui["imgs"] and len(ui["imgs"]) < 4:
+                    ui["imgs"].append(f)
+            self.report_form_imgs_label()
+
+
+        def report_form_clear_images(self):
+            self.rep_ui["imgs"] = []
+            self.report_form_imgs_label()
+
+
+        def report_form_imgs_label(self):
+            ui = self.rep_ui
+            ui["imgs_lbl"].setText("، ".join(os.path.basename(x) for x in ui["imgs"]) or "لا توجد صور")
+
+
+        def report_form_send(self):
+            ui = self.rep_ui
+            p = ui["game"].currentData() or None
+            note = {"kind": ui["kind"].currentData(), "text": ui["desc"].toPlainText(), "images": list(ui["imgs"])}
+            ui["send"].setEnabled(False)
+            ui["send"].setText("جارٍ الإرسال…")
+
+            def after(ok):
+                try:
+                    ui["send"].setText("إرسال التقرير")
+                    if ok:
+                        ui["desc"].clear()
+                        ui["kind"].setCurrentIndex(0)
+                        self.report_form_clear_images()
+                        self.toast("✔ أُرسل التقرير", "قل في المحادثة «رفعت تقرير» وأطّلع عليه، ووصفك داخله.")
+                    else:
+                        ui["send"].setEnabled(True)
+                    self.report_history()
+                except RuntimeError:
+                    pass
+            self.report_ui(p, note, after)
+
+
+        def report_history(self):
+            ui = getattr(self, "rep_ui", None)
+            if not ui:
+                return
+            hl = ui["hist"]
+            while hl.count():
+                it = hl.takeAt(0)
+                if it is not None and it.widget() is not None:
+                    it.widget().deleteLater()
+            d = os.path.join(CACHE_DIR, "reports")
+            try:
+                fs = sorted((os.path.join(d, f) for f in os.listdir(d) if f.endswith(".zip")), key=os.path.getmtime,
+                            reverse=True)[:8]
+            except OSError:
+                fs = []
+            if not fs:
+                e_ = label("لم ترسل تقارير بعد.", "setDesc")
+                e_.setContentsMargins(22, 12, 22, 12)
+                hl.addWidget(e_)
+                return
+            for f in fs:
+                m = re.match(r"GameArabizer-report-(.+)-(\d{8})-(\d{6})\.zip$", os.path.basename(f))
+                nm = (m.group(1).replace("_", " ") if m else os.path.basename(f))
+                if nm == "general":
+                    nm = "البرنامج نفسه"
+                r = QtWidgets.QFrame()
+                rl = QtWidgets.QHBoxLayout(r)
+                rl.setContentsMargins(22, 10, 22, 10)
+                ic = QtWidgets.QLabel()
+                ic.setPixmap(make_icon("file", "#C9CDD6", 18).pixmap(18, 18))
+                rl.addWidget(ic)
+                rl.addWidget(label(nm, "setTitle"), 1)
+                rl.addWidget(label(fmt_ago(os.path.getmtime(f)) or "", "setDesc"))
+                rl.addWidget(button("إظهار", "link", lambda f=f: reveal_file(f)))
+                hl.addWidget(r)
         # ================= التنقل والسمات =================
         def go(self, i):
             if self.pages.currentIndex() == 1 and i != 1 and self.dirty:
