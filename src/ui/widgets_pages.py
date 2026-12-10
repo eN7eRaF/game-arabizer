@@ -936,7 +936,27 @@ def status_badge(it):
     elif tone == "bad":
         lb.setText("⚠")
         lb.setToolTip(st)
+    elif tone == "plain":  # لم تُعرّب: هل يدعم البرنامج محركها، أم ترجمة الشاشة هي الطريق؟
+        if (it.get("engine") or "custom") not in ("custom", "unknown", ""):
+            lb.setPixmap(make_icon("translate", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+            lb.setToolTip("قابلة للتعريب (%s) — افتحها واضغط «تعريب الآن»" % ((it.get("label") or "").split(" (")[0]
+                                                                          or it.get("engine")))
+        else:
+            lb.setPixmap(make_icon("monitor", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+            lb.setToolTip("محركها غير مدعوم بعد — ترجمة الشاشة تعمل معها")
     return lb
+
+
+def game_store_kind(it):
+    """منصة اللعبة لشعار الغلاف: steam / itch / gog / epic، أو None."""
+    src = str(it.get("source") or "").lower()
+    p = str(it.get("path") or "").lower().replace("\\", "/")
+    if it.get("appid") or "steamapps" in p:
+        return "steam"
+    for k, keys in (("itch", ("itch",)), ("gog", ("gog",)), ("epic", ("epic", "legendary"))):
+        if any(x in src for x in keys) or any(("/%s" % x) in p for x in keys):
+            return k
+    return None
 
 class Tile(QtWidgets.QFrame):
     """بطاقة لعبة عريضة: الصورة ثم الاسم وحالة التعريب. ضغطة تفتح صفحتها، والزر الأيمن يفتح القائمة."""
@@ -962,6 +982,16 @@ class Tile(QtWidgets.QFrame):
         self.badge = status_badge(it)
         row.addWidget(self.badge)
         v.addLayout(row)
+        sk = game_store_kind(it)
+        self.store_mark = None
+        if sk:  # شعار المنصة في زاوية الغلاف (مثل بطاقات GameHub)
+            m_ = QtWidgets.QLabel(self.art)
+            m_.setObjectName("storeMark")
+            m_.setFixedSize(30, 30)
+            m_.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            m_.setPixmap(brand_icon(sk, "#FFFFFF", 16).pixmap(16, 16))
+            m_.setToolTip({"steam": "Steam", "itch": "itch.io", "gog": "GOG", "epic": "Epic Games"}[sk])
+            self.store_mark = m_
         self.run_pill = pill("●  قيد التشغيل", "run")
         self.run_pill.setParent(self.art)
         self.run_pill.adjustSize()
@@ -987,6 +1017,8 @@ class Tile(QtWidgets.QFrame):
         self.setFixedSize(w, h + 34)
         if getattr(self, "nver_pill", None) is not None:
             self.nver_pill.move(w - self.nver_pill.width() - 12, 12)
+        if getattr(self, "store_mark", None) is not None:
+            self.store_mark.move(w - 40, h - 40)
         fm = QtGui.QFontMetrics(self.nm.font())
         bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
         self.nm.setText(fm.elidedText(self.it.get("name", "?"), Qt.TextElideMode.ElideRight, w - bw - 16))

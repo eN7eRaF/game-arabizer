@@ -607,9 +607,10 @@ def track_moved_games(self):
     self._tracking = True
 
     def work():
-        moved = []
+        moved, repaired = [], [0]
         try:
             lib_ensure_marks()
+            repaired[0] = lib_repair_content_roots()  # ألعاب عُرّبت في مجلد أعمق وبقيت «غير معرّبة»
             for old, new in find_moved_games():
                 migrate_game_path(old, new)
                 moved.append((old, new))
@@ -619,6 +620,8 @@ def track_moved_games(self):
 
         def done():
             self._tracking = False
+            if repaired[0] and not moved:
+                self.refresh_library()
             if not moved:
                 return
             self.refresh_library()

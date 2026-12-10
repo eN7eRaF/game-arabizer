@@ -219,9 +219,12 @@ def drive():
         w.bridge.failed.connect(lambda m: results.__setitem__("failed", m))
 
         state["step"] = "library"
+        app_mod.lib_set(renpy, source="itch.io")  # شعار المنصة على الغلاف
         w.go(0)
         w.refresh_library()
         yield 800
+        assert any(l_.objectName() == "storeMark" for l_ in w.findChildren(QtWidgets.QLabel)), \
+            "شعار itch.io لم يظهر على الغلاف"
         shown = [p for p in w.tiles if p]
         assert len(shown) >= 4, "المكتبة التجريبية لم تظهر كاملة: %s" % shown
         ok("✔ المكتبة التجريبية ظهرت: %d ألعاب" % len(shown))
@@ -390,6 +393,16 @@ def drive():
         yield 300
         h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
         assert "حول" in h1, "تبديل زر القسم لم يغيّر الصفحة: %s" % h1
+        # البحث في الإعدادات: يبقي الأقسام المطابقة وينتقل لأولها
+        w.set_find.setText("التحديث التلقائي")
+        yield 300
+        h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
+        assert "عام" in h1, "البحث لم ينتقل لقسم «عام»: %s" % h1
+        vis = [b_.text().strip() for b_ in w.findChildren(QtWidgets.QToolButton)
+               if b_.objectName() == "setNavBtn" and b_.isCheckable() and b_.isVisible()]
+        assert "عام" in vis and "التخزين" not in vis, "فلترة الأقسام لا تعمل: %s" % vis
+        w.set_find.setText("")
+        yield 200
         t_end = time.time() + 30
         while w.stor_ui.get("data") is None:
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
@@ -397,6 +410,24 @@ def drive():
         assert w.stor_ui["total"].text() not in ("…", ""), "إجمالي المساحة لم يظهر"
         w.storage_clean_ui("downloads")
         yield 600
+        # «الإبلاغ عن مشكلة»: نموذج بوصف ونوع، والوصف يدخل ملف التقرير نفسه
+        app_mod.reveal_file = lambda path: None
+        w.report_ui(rpgm)  # من قائمة اللعبة: يفتح النموذج على هذه اللعبة
+        yield 300
+        assert w.rep_ui["game"].currentData() == rpgm, "النموذج لم يُفتح على اللعبة"
+        assert not w.rep_ui["send"].isEnabled(), "زر الإرسال مفعّل بلا وصف"
+        w.rep_ui["kind"].setCurrentIndex(w.rep_ui["kind"].findData("order"))
+        w.rep_ui["desc"].setPlainText("الكلمات معكوسة في الحوار فقط")
+        yield 100
+        assert w.rep_ui["send"].isEnabled(), "زر الإرسال لم يتفعّل"
+        w.report_form_send()
+        yield 1500
+        import zipfile as _zf
+        rdir = os.path.join(home, ".game_arabizer", "reports")
+        last = max((os.path.join(rdir, f) for f in os.listdir(rdir)), key=os.path.getmtime)
+        note_ = _zf.ZipFile(last).read("user_note.txt").decode("utf-8")
+        assert "معكوسة" in note_ and "الكلمات بترتيب" in note_, note_
+        assert w.rep_ui["hist"].count() >= 1, "سجل التقارير فارغ"
         w.go(0)
         yield 300
         ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % w.stor_ui["total"].text())

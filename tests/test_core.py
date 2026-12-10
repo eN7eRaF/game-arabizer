@@ -1206,6 +1206,153 @@ class LibgdxTranslationPack(unittest.TestCase):
         self.assertEqual(cmd[-3:], ["-cp", jar, "com.majalis.Desktop"])
 
 
+class LibContentRoot(unittest.TestCase):
+    """تقرير Tales of Androgyny: التعريب تمّ في مجلد المحتوى («…/Tales Of Androgyny Win64») فأُنشئت لعبة ثانية
+    وبقيت اللعبة الأصلية في المكتبة «غير معرّبة». الآن تُحدَّث اللعبة الأصلية وتُدمج النسخة الزائدة."""
+
+    def test_update_goes_to_owner(self):
+        top = os.path.join(HOME, "Games", "itch", "ToA")
+        sub = os.path.join(top, "ToA Win64")
+        os.makedirs(sub, exist_ok=True)
+        _write(os.path.join(sub, "game.jar"), "x")
+        APP.lib_add_discovered({"name": "Tales of Androgyny", "path": top, "engine": "custom", "label": "مخصص"})
+        APP.lib_set(top, playtime=600)
+        items = APP.lib_load() + [{"name": "ToA Win64", "path": sub, "engine": "libgdx", "total": 5, "done": 1}]
+        APP.lib_save(items)
+        old = APP.detect_game
+        APP.detect_game = lambda p, *a, **k: dict(old(p, *a, **k), root=sub) if os.path.abspath(p) == top else old(p, *a, **k)
+        try:
+            APP.lib_update({"root": sub, "engine": "libgdx", "label": "Java / libGDX"}, 45076, 45076)
+        finally:
+            APP.detect_game = old
+        e = APP.lib_get(top)
+        self.assertEqual((e["total"], e["done"], e["engine"]), (45076, 45076, "libgdx"))
+        self.assertEqual((e["name"], e.get("playtime")), ("Tales of Androgyny", 600))
+        self.assertIsNone(APP.lib_get(sub))  # لا لعبة ثانية
+
+    def test_repair_existing(self):
+        top = os.path.join(HOME, "Games", "itch", "ToA2")
+        sub = os.path.join(top, "Win64")
+        os.makedirs(sub, exist_ok=True)
+        APP.lib_add_discovered({"name": "ToA2", "path": top, "engine": "custom", "label": "مخصص"})
+        mf = os.path.join(HOME, "mem_toa2.json")
+        with open(mf, "w", encoding="utf-8") as f:
+            json.dump({"Hello there": "مرحباً", "Bye": "وداعاً", "x": ""}, f)
+        old_d, old_m = APP.detect_game, APP.tr_memory_path
+        APP.detect_game = lambda p, *a, **k: ({"root": sub, "engine": "libgdx", "label": "Java"}
+                                              if os.path.abspath(p) in (top, sub) else old_d(p, *a, **k))
+        APP.tr_memory_path = lambda r: mf if os.path.abspath(r) == sub else old_m(r)
+        try:
+            self.assertGreaterEqual(APP.lib_repair_content_roots(), 1)
+        finally:
+            APP.detect_game, APP.tr_memory_path = old_d, old_m
+        e = APP.lib_get(top)
+        self.assertEqual((e["total"], e["done"], e["engine"]), (3, 2, "libgdx"))
+
+    def test_pack_folder_not_merged(self):
+        pack = os.path.join(HOME, "Games", "PackX")
+        inner = os.path.join(pack, "Inner")
+        os.makedirs(inner, exist_ok=True)
+        _write(os.path.join(inner, "game.txt"), "x")
+        APP.lib_add_discovered({"name": "PackX", "path": pack, "engine": "custom", "label": ""})
+        APP.lib_update({"root": inner, "engine": "renpy", "label": "Ren'Py"}, 10, 10)
+        self.assertEqual(APP.lib_get(inner)["total"], 10)
+        self.assertEqual(APP.lib_get(pack).get("total") or 0, 0)
+
+
+class ReportNote(unittest.TestCase):
+    """وصف المستخدم ونوع المشكلة وصوره تدخل التقرير، ويعرضها report_summary أولاً."""
+
+    def test_note_in_zip_and_summary(self):
+        import zipfile
+        img = os.path.join(HOME, "shot.png")
+        with open(img, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\nfake")
+        out = APP.make_report({"name": "Note Game", "path": HOME}, {"kind": "boxes", "text": "مربعات في القائمة",
+                                                                   "images": [img]})
+        z = zipfile.ZipFile(out)
+        note = z.read("user_note.txt").decode("utf-8")
+        self.assertIn("مربعات أو حروف منفصلة", note)
+        self.assertIn("مربعات في القائمة", note)
+        self.assertTrue(any(n.startswith("user/1_shot") for n in z.namelist()))
+        r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out,
+                            "--out", os.path.join(HOME, "rs")], capture_output=True, text=True, timeout=60)
+        self.assertIn("وصف المستخدم", r.stdout)
+        self.assertLess(r.stdout.index("وصف المستخدم"), r.stdout.index("الجهاز والإصدار"))
+
+
+class GameStoreKind(unittest.TestCase):
+    """شعار المنصة على غلاف اللعبة: من appid أو المصدر أو المسار."""
+
+    def test_kinds(self):
+        f = APP.qt_gui.__code__  # الدالة داخل qt_gui: نفحص منطقها بنسخة مطابقة من النص
+        src = open(H.APP, encoding="utf-8").read()
+        body = src[src.index("    def game_store_kind(it):"):src.index("    return None", src.index("    def game_store_kind(it):"))
+                   + len("    return None")]
+        ns = {}
+        exec(__import__("textwrap").dedent(body), ns)
+        g = ns["game_store_kind"]
+        self.assertEqual(g({"appid": "1"}), "steam")
+        self.assertEqual(g({"path": "/Users/a/Games/itch/ToA"}), "itch")
+        self.assertEqual(g({"source": "GOG", "path": "/x"}), "gog")
+        self.assertEqual(g({"path": "/Games/Legendary/Hades"}), "epic")
+        self.assertIsNone(g({"path": "/Users/a/Games/Adults/RenPy/X"}))
+        self.assertTrue(f is not None)
+
+
+class LibgdxBitmapFonts(unittest.TestCase):
+    """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
+    الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""
+
+    def test_bmfont_gets_arabic_page(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow غير مثبت")
+        import io
+        import zipfile
+        ar = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        if not os.path.isfile(ar):
+            self.skipTest("خط الفحص غير موجود")
+        page = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for x in range(2, 20):
+            for y in range(2, 26):
+                page.putpixel((x, y), (30, 30, 30, 255))  # حرف H داكن وعريض
+        buf = io.BytesIO()
+        page.save(buf, "PNG")
+        fnt = ('info face="Slab" size=36 bold=0 italic=0 padding=1,1,1,1 spacing=-2,-2\n'
+               'common lineHeight=37 base=29 scaleW=64 scaleH=64 pages=1 packed=0\n'
+               'page id=0 file="Toggle Selection.png"\nchars count=1\n'
+               'char id=72 x=2 y=2 width=18 height=24 xoffset=0 yoffset=5 xadvance=20 page=0 chnl=0\n'
+               'kernings count=0\n')
+        g = os.path.join(HOME, "bmf")
+        os.makedirs(g, exist_ok=True)
+        jar = os.path.join(g, "Game.jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            z.writestr("ui/cc/Toggle Selection.fnt", fnt)
+            z.writestr("ui/cc/Toggle Selection.png", buf.getvalue())
+            z.writestr("com/lib/skin.fnt", fnt)  # خطوط المكتبات لا تُمس
+        assets = os.path.join(g, "translations", "ar", "assets")
+        text = APP.arabize("الرجاء تحديد فئة!", "reshape_reverse")
+        with zipfile.ZipFile(jar) as z:
+            names = set(z.namelist())
+        n = APP.java_bmfonts_arabic(jar, names, assets, set(text), ar, lambda m: None)
+        self.assertEqual(n, 1)
+        d = os.path.join(assets, "ui", "cc")
+        out = open(os.path.join(d, "Toggle Selection.fnt"), encoding="utf-8").read()
+        self.assertIn('page id=1 file="Toggle Selection_ar.png"', out)
+        self.assertIn("pages=2", out)
+        self.assertTrue(os.path.isfile(os.path.join(d, "Toggle Selection.png")))  # الصفحة الأصلية بجانبه
+        ids = {int(APP._bm_kv(x)["id"]) for x in out.splitlines() if x.startswith("char ")}
+        need = {ord(c) for c in text if APP._is_ar_char(c)}
+        self.assertTrue(need and need <= ids, "حروف ناقصة: %s" % (need - ids))
+        self.assertLess(out.index("char id=%d " % max(need)), out.index("kernings"))
+        ar_page = Image.open(os.path.join(d, "Toggle Selection_ar.png")).convert("RGBA")
+        opaque = [p for p in ar_page.getdata() if p[3] > 200]
+        self.assertTrue(opaque and max(p[0] for p in opaque) < 90, "لون الحروف ليس لون الخط الأصلي الداكن")
+        self.assertFalse(os.path.exists(os.path.join(assets, "com")))
+
+
 class Storage(unittest.TestCase):
     """صفحة التخزين: حساب ما يأخذه التعريب لكل لعبة وللبرنامج، وتنظيف المؤقت فقط (لا ذاكرة الترجمة ولا الألعاب)."""
 

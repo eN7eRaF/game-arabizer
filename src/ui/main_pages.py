@@ -396,8 +396,11 @@ def build_settings_shell(self, cards):
         if c is not None:
             c.setObjectName("setCard")
 
+    set_rows = []  # (الصف، نصه) للبحث في الإعدادات
+
     def srow(icon, title, desc, control):
         f = QtWidgets.QFrame()
+        set_rows.append((f, (title or "") + " " + (desc or "")))
         hl = QtWidgets.QHBoxLayout(f)
         hl.setContentsMargins(22, 16, 22, 16)
         hl.setSpacing(16)
@@ -529,8 +532,8 @@ def build_settings_shell(self, cards):
             srow("globe", "رفع التقارير إلى GitHub",
                  "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                  % REPORT_REPO, rep_tok),
-            srow("chart", "تقرير مشكلة", "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
-                 button("إنشاء", "pillBtn", lambda: self.report_ui(None))),
+            srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
+                 button("فتح", "pillBtn", lambda: self.show_settings("support"))),
         ]),
         group("البيانات", [
             srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
@@ -550,6 +553,7 @@ def build_settings_shell(self, cards):
     if c4 is not None:
         sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
     for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
+                                     ("support", "الإبلاغ عن مشكلة", "chart", self.build_support_section),
                                      ("about", "حول", "info", self.build_about_section)):
         try:
             sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
@@ -577,10 +581,18 @@ def build_settings_shell(self, cards):
     back.setCursor(Qt.CursorShape.PointingHandCursor)
     back.clicked.connect(lambda *_: self.go_back())
     nv.addWidget(back)
-    nv.addSpacing(18)
+    nv.addSpacing(10)
+    sfind = QtWidgets.QLineEdit()
+    sfind.setObjectName("setFind")
+    sfind.setPlaceholderText("ابحث في الإعدادات…")
+    sfind.setClearButtonEnabled(True)
+    nv.addWidget(sfind)
+    self.set_find = sfind
+    nv.addSpacing(8)
     stack = QtWidgets.QStackedWidget()
     grp = QtWidgets.QButtonGroup(nav)
     self.set_secs = {}
+    nav_btns = []
     for i, (key, title, icon, cards_) in enumerate(sections):
         b = QtWidgets.QToolButton()
         b.setObjectName("setNavBtn")
@@ -592,6 +604,7 @@ def build_settings_shell(self, cards):
         b.setCheckable(True)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         grp.addButton(b)
+        nav_btns.append(b)
         nv.addWidget(b)
         sc = QtWidgets.QScrollArea()
         sc.setWidgetResizable(True)
@@ -618,12 +631,52 @@ def build_settings_shell(self, cards):
                 self.fade_in(stack.currentWidget().widget(), 200)
             if key == "storage":
                 self.storage_refresh()
+            elif key == "support":
+                self.report_form_games()
+                self.report_history()
         # toggled وليس clicked: يعمل بالفأرة ولوحة المفاتيح وأدوات الوصول (VoiceOver يبدّل الزر ولا «ينقره»)
         b.toggled.connect(lambda on, f=_show: on and f())
         self.set_secs[key] = _show
     nv.addStretch(1)
     hl.addWidget(nav)
     hl.addWidget(stack, 1)
+    empty = label("لا يوجد إعداد بهذا الاسم.", "setDesc")
+    empty.hide()
+    nv.insertWidget(nv.indexOf(sfind) + 1, empty)
+
+    def _norm(t):
+        return re.sub(r"[\u064B-\u0652ـ]", "", (t or "").lower()).replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+
+    def _find(q):
+        """يبقي الأقسام والصفوف التي فيها الكلمة، وينتقل لأول قسم مطابق."""
+        q = _norm(q.strip())
+        first = None
+        for i, b_ in enumerate(nav_btns):
+            body = stack.widget(i).widget()
+            hit = not q
+            if q:
+                hit = any(q in _norm(l_.text()) for l_ in body.findChildren(QtWidgets.QLabel)) or \
+                    any(q in _norm(x_.text()) for x_ in body.findChildren(QtWidgets.QAbstractButton)) or \
+                    q in _norm(b_.text())
+            b_.setVisible(hit)
+            if hit and first is None:
+                first = b_
+        for f_, t_ in set_rows:
+            try:
+                f_.setVisible(not q or q in _norm(t_))
+            except RuntimeError:
+                pass
+        if q:  # صف عام لا يطابق يختفي، لكن قسماً كاملاً طابق بعنوانه يبقى كاملاً
+            for i, b_ in enumerate(nav_btns):
+                if b_.isVisible() and q in _norm(b_.text()):
+                    for f_, _t in set_rows:
+                        if stack.widget(i).widget().isAncestorOf(f_):
+                            f_.setVisible(True)
+        empty.setVisible(first is None)
+        cur = stack.currentIndex()
+        if first is not None and not nav_btns[cur].isVisible():
+            first.setChecked(True)
+    sfind.textChanged.connect(_find)
     (self.set_secs.get(cfg.get("settings_sec")) or self.set_secs["general"])()
     return page
 

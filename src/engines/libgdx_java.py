@@ -117,10 +117,197 @@ def java_tr_finish(info, log=print):
                     with open(dst, "wb") as o:
                         o.write(new)
                     fonts += 1
+        # الأزرار والقوائم بخطوط نقطية (‎.fnt‎) كانت تظهر فارغة: نضيف لها صفحة حروف عربية
+        _ensure_module("PIL", "pillow")
+        with zipfile.ZipFile(info["jar"]) as z:
+            all_names = set(z.namelist())
+        bm = java_bmfonts_arabic(info["jar"], all_names, assets, _pack_chars(assets), ar_font, log)
+        if bm:
+            log("libGDX: أُضيفت العربية إلى %d خطاً نقطياً (أزرار وقوائم)." % bm)
+            fonts += bm
     except Exception as ex:  # noqa
         log("libGDX: تعذر تجهيز الخطوط العربية: %s" % friendly_error(ex))
     log("libGDX: حزمة الترجمة العربية جاهزة في translations/%s (%d ملف نصوص، %d خط). "
         "اختر «%s» من خيارات اللغة داخل اللعبة." % (JAVA_TR_LANG, n, fonts, "العربية"))
+
+
+# ---------- الخطوط النقطية (BMFont ‎.fnt‎): أزرار وقوائم كثيرة لا تستخدم TTF ----------
+_AR_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def _is_ar_char(c):
+    o = ord(c)
+    return any(a <= o <= b for a, b in _AR_RANGES)
+
+
+def _bm_kv(line):
+    """«char id=65 x=1 …» أو «page id=0 file="a.png"» ← قاموس."""
+    return {k: (v[1:-1] if v.startswith('"') else v) for k, v in re.findall(r'(\w+)=("[^"]*"|\S+)', line)}
+
+
+def bmfont_add_arabic(fnt_text, page_png, chars, ttf_path, page_file):
+    """يضيف إلى خط BMFont (نصي) صفحة جديدة فيها الحروف العربية المطلوبة، بحجم الخط الأصلي وخط الأساس نفسه
+    ولون حروفه (وحدّها الداكن إن كان له حد)، فتظهر العربية في أزرار وقوائم الخطوط النقطية بدل الفراغ.
+    يرجع (نص ‎.fnt‎ الجديد، PNG الصفحة الجديدة) أو None إن لم يلزم شيء."""
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    lines = fnt_text.splitlines()
+    info = next((_bm_kv(x) for x in lines if x.startswith("info ")), {})
+    common = next((_bm_kv(x) for x in lines if x.startswith("common ")), {})
+    have = {int(_bm_kv(x).get("id", -1)) for x in lines if x.startswith("char ")}
+    need = sorted({c for c in chars if _is_ar_char(c) and ord(c) not in have})
+    if not need or not common:
+        return None
+    line_h, base = int(common.get("lineHeight", 32)), int(common.get("base", 26))
+    pages = [x for x in lines if x.startswith("page ")]
+    page_ids = [int(_bm_kv(x).get("id", 0)) for x in pages]
+    new_id = (max(page_ids) + 1) if page_ids else 0
+    # لون الحروف الأصلية: الأكثر تكراراً بين البكسلات المعتمة، والحد: الأغمق منها إن كان مختلفاً بوضوح
+    fill, edge = (255, 255, 255, 255), None
+    try:
+        img = Image.open(io.BytesIO(page_png)).convert("RGBA")
+        img.thumbnail((256, 256))
+        cols = [p for p in img.getdata() if p[3] > 200]
+        if cols:
+            from collections import Counter
+            q = Counter((r // 16 * 16, g // 16 * 16, b // 16 * 16) for r, g, b, _a in cols).most_common(6)
+            lum = lambda c: c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11  # noqa: E731
+            top = max(q[:3], key=lambda kv: lum(kv[0]))[0]
+            dark = min(q, key=lambda kv: lum(kv[0]))
+            fill = tuple(min(255, v + 8) for v in top) + (255,)
+            if lum(top) - lum(dark[0]) > 90 and dark[1] > len(cols) * 0.12:
+                edge = tuple(dark[0]) + (255,)
+    except Exception:  # noqa
+        pass
+    # الحجم: ارتفاع حرف كبير لاتيني في الخط الأصلي ← حجم الخط العربي، وسماكته (عريض؟) من تغطية حرف H
+    cap, heavy = None, False
+    byid = {}
+    for x in lines:
+        if x.startswith("char "):
+            d_ = _bm_kv(x)
+            byid[d_.get("id")] = x
+    for key in ("72", "69", "65"):  # H ثم E ثم A
+        x = byid.get(key)
+        if x:
+            d = _bm_kv(x)
+            if d:
+                cap = int(d.get("height", 0)) - 2 * int(info.get("outline", 0) or 0)
+                try:
+                    if d.get("id") == "72" and d.get("page", "0") == "0":
+                        im0 = Image.open(io.BytesIO(page_png)).convert("RGBA")
+                        bx = (int(d["x"]), int(d["y"]), int(d["x"]) + int(d["width"]), int(d["y"]) + int(d["height"]))
+                        a = [p[3] for p in im0.crop(bx).getdata()]
+                        heavy = bool(a) and sum(1 for v in a if v > 128) / len(a) > 0.5
+                except Exception:  # noqa
+                    pass
+                break
+    size = abs(int(info.get("size", line_h))) or line_h
+    font = ImageFont.truetype(ttf_path, size)
+    if cap and cap > 4:
+        probe = font.getbbox("\u0627", anchor="ls")  # ألف
+        h = probe[3] - probe[1]
+        if h > 0:
+            size = max(6, int(round(size * cap * 1.05 / h)))
+            font = ImageFont.truetype(ttf_path, size)
+    ow = max(1, size // 14) if edge else 0
+    if heavy and not edge:  # خط عريض (أزرار): نسمّك العربية بحدٍّ بلون الحرف نفسه
+        edge, ow = fill, max(1, size // 16)
+    pad = 2 + ow
+    cells, x, y, row_h, W = [], pad, pad, 0, 512
+    for c in need:
+        l, t, r, b = font.getbbox(c, anchor="ls")
+        w, h = max(1, r - l) + 2 * ow, max(1, b - t) + 2 * ow
+        if x + w + pad > W:
+            x, y, row_h = pad, y + row_h + pad, 0
+        cells.append((c, x, y, w, h, l, t))
+        x += w + pad
+        row_h = max(row_h, h)
+    H = 1
+    while H < y + row_h + pad:
+        H *= 2
+    H = max(H, min(int(common.get("scaleH", H) or H), 2048)) if H <= int(common.get("scaleH", 0) or 0) else H
+    page = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(page)
+    out_chars = []
+    for c, cx, cy, w, h, l, t in cells:
+        dr.text((cx + ow - l, cy + ow - t), c, font=font, fill=fill, anchor="ls",
+                stroke_width=ow, stroke_fill=edge if edge else None)
+        adv = int(round(font.getlength(c)))
+        out_chars.append("char id=%d x=%d y=%d width=%d height=%d xoffset=%d yoffset=%d xadvance=%d page=%d chnl=15"
+                         % (ord(c), cx, cy, w, h, l - ow, base + t - ow, adv, new_id))
+    buf = io.BytesIO()
+    page.save(buf, "PNG")
+    out, done_pages, last_char = [], False, -1
+    for i, ln in enumerate(lines):
+        if ln.startswith("common "):
+            ln = re.sub(r"\bpages=\d+", "pages=%d" % (len(pages) + 1), ln)
+        if ln.startswith("chars "):
+            ln = re.sub(r"count=\d+", "count=%d" % (len(have) + len(out_chars)), ln)
+        out.append(ln)
+        if ln.startswith("page ") and not done_pages and (i + 1 >= len(lines) or not lines[i + 1].startswith("page ")):
+            out.append('page id=%d file="%s"' % (new_id, page_file))
+            done_pages = True
+        if ln.startswith("char "):
+            last_char = len(out)
+    if last_char < 0:
+        last_char = len(out)
+    out[last_char:last_char] = out_chars
+    return "\n".join(out) + "\n", buf.getvalue()
+
+
+def java_bmfonts_arabic(jar, names, assets, chars, ttf_path, log=print):
+    """كل خطوط ‎.fnt‎ في اللعبة (عدا مكتبات com/) ← نسخ فيها العربية داخل حزمة الترجمة، مع صفحاتها الأصلية."""
+    import zipfile
+    import posixpath
+    done = 0
+    with zipfile.ZipFile(jar) as z:
+        for rel in names:
+            if not rel.lower().endswith(".fnt") or rel.startswith(("com/", "org/", "META-INF/")):
+                continue
+            try:
+                txt = z.read(rel).decode("utf-8", "replace")
+                d = posixpath.dirname(rel)
+                pfiles = [_bm_kv(x).get("file", "") for x in txt.splitlines() if x.startswith("page ")]
+                first = posixpath.normpath(posixpath.join(d, pfiles[0])) if pfiles else None
+                png0 = z.read(first) if first and first in names else b""
+                stem = posixpath.splitext(posixpath.basename(rel))[0]
+                res = bmfont_add_arabic(txt, png0, chars, ttf_path, "%s_ar.png" % stem)
+                if not res:
+                    continue
+                new_txt, new_png = res
+                dst_dir = os.path.join(assets, *d.split("/")) if d else assets
+                os.makedirs(dst_dir, exist_ok=True)
+                with open(os.path.join(dst_dir, posixpath.basename(rel)), "w", encoding="utf-8") as f:
+                    f.write(new_txt)
+                with open(os.path.join(dst_dir, "%s_ar.png" % stem), "wb") as f:
+                    f.write(new_png)
+                for pf in pfiles:  # الصفحات الأصلية بجانب ‎.fnt‎ الجديد (اللعبة تقرأها من مجلده)
+                    src = posixpath.normpath(posixpath.join(d, pf))
+                    if src in names:
+                        out = os.path.join(dst_dir, *pf.split("/"))
+                        os.makedirs(os.path.dirname(out), exist_ok=True)
+                        with open(out, "wb") as f:
+                            f.write(z.read(src))
+                done += 1
+            except Exception as ex:  # noqa
+                log("libGDX: تعذر إضافة العربية إلى الخط النقطي %s: %s" % (rel, ex))
+    return done
+
+
+def _pack_chars(assets):
+    """كل الحروف في نصوص حزمة الترجمة (properties بـ ‎\\uXXXX‎ و JSON)."""
+    chars = set()
+    for dp, _ds, fs in os.walk(assets):
+        for f in fs:
+            p = os.path.join(dp, f)
+            try:
+                if f.endswith(".properties"):
+                    chars.update(_props_unescape(open(p, encoding="latin-1").read()))
+                elif f.endswith(".json"):
+                    chars.update(open(p, encoding="utf-8").read())
+            except OSError:
+                pass
+    return chars
 
 
 # ---------- strings.properties بصيغة ICU MessageFormat ----------

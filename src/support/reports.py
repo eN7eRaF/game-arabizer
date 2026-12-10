@@ -70,8 +70,22 @@ def _renpy_base(root):
     return (g, os.path.dirname(g)) if g else (None, None)
 
 
-def make_report(entry=None):
-    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره."""
+REPORT_KINDS = [  # (المفتاح، النص في القائمة)
+    ("no_text", "لا تتعرّب / لم يجد نصوصاً"),
+    ("order", "النص معكوس أو الكلمات بترتيب خاطئ"),
+    ("boxes", "مربعات أو حروف منفصلة بدل العربية"),
+    ("crash", "اللعبة لا تفتح أو تتوقف"),
+    ("partial", "جزء من النص لم يُترجم"),
+    ("quality", "الترجمة نفسها ضعيفة"),
+    ("screen", "ترجمة الشاشة"),
+    ("app", "البرنامج نفسه (الواجهة، التحديث، المنصات)"),
+    ("other", "أخرى"),
+]
+
+
+def make_report(entry=None, note=None):
+    """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
+    note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
     import platform
     import zipfile
     os.makedirs(os.path.join(CACHE_DIR, "reports"), exist_ok=True)
@@ -99,6 +113,17 @@ def make_report(entry=None):
         sysinfo.append("runner check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
+        if note:
+            kinds = dict(REPORT_KINDS)
+            z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
+                kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
+                time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
+            for i, img in enumerate((note.get("images") or [])[:4]):
+                try:
+                    if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
+                        z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
+                except OSError:
+                    pass
         try:
             z.writestr("settings.json", json.dumps(_scrub_cfg(load_cfg()), ensure_ascii=False, indent=1, default=str))
         except Exception:  # noqa

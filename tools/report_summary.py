@@ -45,6 +45,14 @@ def main():
     with zipfile.ZipFile(src) as z:
         z.extractall(out)
     print("فُك في:", out)
+    un = os.path.join(out, "user_note.txt")
+    if os.path.isfile(un):  # وصف المستخدم أولاً: هو ما يقول ما المشكلة
+        section("وصف المستخدم")
+        for ln in head(un, 40, 400):
+            print(" ", ln)
+        imgs = sorted(os.listdir(os.path.join(out, "user"))) if os.path.isdir(os.path.join(out, "user")) else []
+        if imgs:
+            print("  صور مرفقة:", ", ".join(os.path.join(out, "user", x) for x in imgs))
     section("الجهاز والإصدار")
     for ln in head(os.path.join(out, "system.txt"), 6):
         print(" ", ln)
