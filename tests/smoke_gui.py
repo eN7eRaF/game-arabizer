@@ -398,6 +398,32 @@ def drive():
         qtxt = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() in ("qText", "qOk")]
         ok("✔ زر التعريب بحالاته، «العب معرّبة»، وجودة التعريب: %s" % (qtxt[:2],))
 
+        state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
+        assert app_mod.machine_translated(dict(done=5, tr_provider="google"), app_mod.cfg)
+        assert not app_mod.machine_translated(dict(done=5, tr_provider="google", refined_with="deepseek"), app_mod.cfg)
+        app_mod.lib_set(renpy, tr_provider="google", refined_with=None, refine_hint_off=None)
+        app_mod.drafts_save(renpy, set())
+        w.quality_start(renpy, app_mod.lib_get(renpy) or {})
+        t_end = time.time() + 15
+        while not [f_ for f_ in w.findChildren(QtWidgets.QFrame) if f_.property("aiHint") and f_.isVisible()]:
+            assert time.time() < t_end, "اقتراح تحسين الترجمة بالذكاء الاصطناعي لم يظهر"
+            yield 200
+        hint_ = [f_ for f_ in w.findChildren(QtWidgets.QFrame) if f_.property("aiHint") and f_.isVisible()][0]
+        assert any("حسّن الترجمة" in b_.text() for b_ in hint_.findChildren(QtWidgets.QPushButton))
+        [b_ for b_ in hint_.findChildren(QtWidgets.QPushButton) if b_.text() == "✕"][0].click()
+        yield 100
+        assert not hint_.isVisible() and (app_mod.lib_get(renpy) or {}).get("refine_hint_off"), "✕ لم يخفِ الاقتراح"
+        w.show_settings("translate")
+        yield 300
+        ar_ = w.findChild(QtWidgets.QCheckBox, "autoRefine")
+        assert ar_ is not None, "خيار «حسّن تلقائياً» غير موجود في الإعدادات"
+        ar_.setChecked(True)
+        assert app_mod.cfg.get("auto_refine")
+        ar_.setChecked(False)
+        w.go(0)
+        yield 200
+        ok("✔ تعريب آلي: اقتراح «حسّن الترجمة» يظهر ويُخفى، وخيار التحسين التلقائي في الإعدادات")
+
         state["step"] = "shared library ui"
         w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم
         yield 600

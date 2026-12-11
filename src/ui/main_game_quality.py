@@ -76,6 +76,29 @@ def quality_fix(self, p, msg):
     return "إصلاح", lambda: self.start_job(p)
 
 
+def quality_ai_row(self, p, e, ql):
+    prov = provider_spec(e.get("tr_provider") or cfg.get("provider") or "google")["name"]
+    f = QtWidgets.QFrame()
+    f.setObjectName("qRow")
+    f.setProperty("tone", "ai")
+    f.setProperty("aiHint", True)
+    hl = QtWidgets.QHBoxLayout(f)
+    hl.setContentsMargins(14, 10, 14, 10)
+    hl.setSpacing(10)
+    ic = QtWidgets.QLabel("✨")
+    ic.setObjectName("qIcon")
+    ic.setProperty("tone", "ai")
+    hl.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+    hl.addWidget(label("الترجمة الحالية آلية (%s): تترجم كل جملة وحدها فتخطئ أحياناً في المتكلم والمذكر والمؤنث. "
+                       "الذكاء الاصطناعي يترجم المشهد كاملاً فتطلع الحوارات طبيعية." % prov, "qText", True), 1)
+    hl.addWidget(button("✨ حسّن الترجمة", "accentPill", lambda: self.ai_refine_ask(p)), 0,
+                 Qt.AlignmentFlag.AlignVCenter)
+    hl.addWidget(button("✕", "pillBtn", lambda: (lib_set(p, refine_hint_off=True), f.hide()), "إخفاء هذا الاقتراح"),
+                 0, Qt.AlignmentFlag.AlignVCenter)
+    ql.addWidget(f)
+    return f
+
+
 def quality_render(self, p, e, items, upd):
     g = getattr(self, "gp", None)
     if not g or g.get("root") != p:
@@ -97,7 +120,12 @@ def quality_render(self, p, e, items, upd):
         for st, msg in items:
             if st != "ok" and not ("لم يُترجم" in msg and total):
                 rows.append((st, msg))
-        if not rows:
+        en = lib_get(p) or e
+        hint = (machine_translated(en, cfg) and not en.get("refine_hint_off") and p != self.refine_root
+                and p not in self.refine_queue and not drafts_load(p))
+        if hint:  # الترجمة آلية (Google): أهم تحسين ممكن، فيظهر أولاً بزر واحد
+            self.quality_ai_row(p, en, ql)
+        if not rows and not hint:
             ok_ = QtWidgets.QLabel()
             ok_.setObjectName("qOk")
             ok_.setText("✔  التعريب سليم: لا توجد ملاحظات")

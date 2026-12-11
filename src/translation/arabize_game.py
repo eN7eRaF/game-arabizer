@@ -331,6 +331,14 @@ def cfg_for_provider(cfg, p):
     return snap
 
 
+def machine_translated(e, cfg):
+    """تُرجمت اللعبة بخدمة ترجمة آلية (Google / Microsoft) ولم تُحسَّن بالذكاء الاصطناعي بعد؟"""
+    if not e or not (e.get("done") or 0) or e.get("refined_with") or e.get("restored"):
+        return False
+    prov = e.get("tr_provider") or cfg.get("provider") or "google"
+    return provider_spec(prov)["kind"] not in AI_KINDS
+
+
 def ai_providers_ready(cfg):
     """خدمات الذكاء الاصطناعي التي لها مفتاح محفوظ (أو محلية مفعّلة)، الحالية أولاً."""
     out = []
@@ -390,8 +398,8 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         save_project(info, proj, cfg, quiet)
     if not _refine_blocked(root):
         drafts_save(root, drafts)
-        if not drafts and ep:
-            lib_set(root, refine_provider=None)
+        if not drafts:
+            lib_set(root, refine_provider=None, refined_with=ep or cfg.get("provider") or "ai")
     return improved
 
 
