@@ -411,8 +411,20 @@ def drive():
         hint_ = [f_ for f_ in w.findChildren(QtWidgets.QFrame) if f_.property("aiHint") and f_.isVisible()][0]
         assert any("حسّن الترجمة" in b_.text() for b_ in hint_.findChildren(QtWidgets.QPushButton))
         [b_ for b_ in hint_.findChildren(QtWidgets.QPushButton) if b_.text() == "✕"][0].click()
-        yield 100
-        assert not hint_.isVisible() and (app_mod.lib_get(renpy) or {}).get("refine_hint_off"), "✕ لم يخفِ الاقتراح"
+        assert (app_mod.lib_get(renpy) or {}).get("refine_hint_off"), "✕ لم يُحفظ"
+        w.quality_start(renpy, app_mod.lib_get(renpy) or {})  # البطاقة قد تُرسم من جديد: الاقتراح لا يرجع
+        yield 1500
+
+        def _vis_hint():
+            out_ = []
+            for f_ in w.findChildren(QtWidgets.QFrame):
+                try:
+                    if f_.property("aiHint") and f_.isVisible():
+                        out_.append(f_)
+                except RuntimeError:
+                    pass
+            return out_
+        assert not _vis_hint(), "✕ لم يخفِ الاقتراح"
         w.show_settings("translate")
         yield 300
         ar_ = w.findChild(QtWidgets.QCheckBox, "autoRefine")
