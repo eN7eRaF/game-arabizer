@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.81.1"
+VERSION = "5.81.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -34333,6 +34333,9 @@ def qt_gui():
                 return
             ok = [r for r in res if r[1]]
             bad = [r for r in res if not r[1]]
+            if not bad:
+                self.job_title.setText("✔ " + self.job_title.text().lstrip("✔⚠⏳ "))
+                QtCore.QTimer.singleShot(3000, self._prog_autohide)
             QtWidgets.QApplication.alert(self)
             lines = ["✔ " + r[0] for r in ok] + ["⚠ %s — %s" % (r[0], r[2]) for r in bad]
             box = QtWidgets.QMessageBox(self)
@@ -34812,11 +34815,19 @@ def qt_gui():
 
 
 
-        def _prog_autohide(self):
+        def _prog_autohide(self, tries=0):
+            """بطاقة التعريب المكتمل تختفي وحدها. كانت تُفحص مرة واحدة: إن كان في قائمة الانتظار لعبة موقوفة
+    (أو بدأ شيء آخر لحظتها) بقيت البطاقة للأبد (الستيم دك). الآن تعيد المحاولة، وتتجاهل الألعاب الموقوفة."""
             try:
-                if not self.busy and not self.jq and self.prog_card.isVisible():
+                if not self.prog_card.isVisible() or self.busy:
+                    return  # عملية جديدة بدأت: نهايتها تخفي البطاقة
+                waiting = [q for q in (self.jq or []) if q not in getattr(self, "jq_paused", set())]
+                if (waiting or self.prog_card.underMouse()) and tries < 40:
+                    QtCore.QTimer.singleShot(4000, lambda: self._prog_autohide(tries + 1))
+                    return
+                if self.job_title.text().startswith(("✔", "■")):
                     self.prog_card.hide()
-            except (AttributeError, RuntimeError):
+            except (AttributeError, RuntimeError, TypeError):
                 pass
         # ================= المكتبة: إجراءات =================
         def open_folder(self, p):

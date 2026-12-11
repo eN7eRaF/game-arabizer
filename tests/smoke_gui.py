@@ -436,6 +436,27 @@ def drive():
         yield 200
         ok("✔ تعريب آلي: اقتراح «حسّن الترجمة» يظهر ويُخفى، وخيار التحسين التلقائي في الإعدادات")
 
+        state["step"] = "progress card autohide"  # الستيم دك: البطاقة بقيت مع لعبة موقوفة في قائمة الانتظار
+        w.go(0)
+        yield 200
+        jq0, jp0 = list(w.jq), set(w.jq_paused)
+        w.jq[:] = ["/tmp/paused-game"]
+        w.jq_paused.add("/tmp/paused-game")
+        w.prog_card.show()
+        w.job_title.setText("✔ لعبة تجريبية")
+        yield 100
+        w._prog_autohide()
+        assert not w.prog_card.isVisible(), "بطاقة التعريب المكتمل لم تختفِ (لعبة موقوفة في الانتظار)"
+        w.prog_card.show()
+        w.job_title.setText("⚠ لعبة تجريبية")
+        w._prog_autohide()
+        assert w.prog_card.isVisible(), "بطاقة الخطأ اختفت قبل أن يقرأها المستخدم"
+        w.prog_card.hide()
+        w.jq[:] = jq0
+        w.jq_paused.clear()
+        w.jq_paused.update(jp0)
+        ok("✔ بطاقة التعريب: تختفي بعد النجاح حتى مع لعبة موقوفة في الانتظار، وتبقى عند الخطأ")
+
         state["step"] = "shared library ui"
         w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم
         yield 600

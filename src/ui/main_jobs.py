@@ -248,6 +248,9 @@ def batch_done(self):
         return
     ok = [r for r in res if r[1]]
     bad = [r for r in res if not r[1]]
+    if not bad:
+        self.job_title.setText("✔ " + self.job_title.text().lstrip("✔⚠⏳ "))
+        QtCore.QTimer.singleShot(3000, self._prog_autohide)
     QtWidgets.QApplication.alert(self)
     lines = ["✔ " + r[0] for r in ok] + ["⚠ %s — %s" % (r[0], r[2]) for r in bad]
     box = QtWidgets.QMessageBox(self)
@@ -727,9 +730,17 @@ def on_live(self, kind, text):
 
 
 
-def _prog_autohide(self):
+def _prog_autohide(self, tries=0):
+    """بطاقة التعريب المكتمل تختفي وحدها. كانت تُفحص مرة واحدة: إن كان في قائمة الانتظار لعبة موقوفة
+    (أو بدأ شيء آخر لحظتها) بقيت البطاقة للأبد (الستيم دك). الآن تعيد المحاولة، وتتجاهل الألعاب الموقوفة."""
     try:
-        if not self.busy and not self.jq and self.prog_card.isVisible():
+        if not self.prog_card.isVisible() or self.busy:
+            return  # عملية جديدة بدأت: نهايتها تخفي البطاقة
+        waiting = [q for q in (self.jq or []) if q not in getattr(self, "jq_paused", set())]
+        if (waiting or self.prog_card.underMouse()) and tries < 40:
+            QtCore.QTimer.singleShot(4000, lambda: self._prog_autohide(tries + 1))
+            return
+        if self.job_title.text().startswith(("✔", "■")):
             self.prog_card.hide()
-    except (AttributeError, RuntimeError):
+    except (AttributeError, RuntimeError, TypeError):
         pass
