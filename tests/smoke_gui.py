@@ -399,8 +399,8 @@ def drive():
         ok("✔ زر التعريب بحالاته، «العب معرّبة»، وجودة التعريب: %s" % (qtxt[:2],))
 
         state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
-        assert app_mod.machine_translated(dict(done=5, tr_provider="google"), app_mod.cfg)
-        assert not app_mod.machine_translated(dict(done=5, tr_provider="google", refined_with="deepseek"), app_mod.cfg)
+        assert app_mod.machine_translated(dict(done=5, tr_provider="google"), {"provider": "google"})
+        assert not app_mod.machine_translated(dict(done=5, tr_provider="google", refined_with="deepseek"), {})
         app_mod.lib_set(renpy, tr_provider="google", refined_with=None, refine_hint_off=None)
         app_mod.drafts_save(renpy, set())
         w.quality_start(renpy, app_mod.lib_get(renpy) or {})
@@ -418,7 +418,7 @@ def drive():
         ar_ = w.findChild(QtWidgets.QCheckBox, "autoRefine")
         assert ar_ is not None, "خيار «حسّن تلقائياً» غير موجود في الإعدادات"
         ar_.setChecked(True)
-        assert app_mod.cfg.get("auto_refine")
+        assert app_mod.load_cfg().get("auto_refine"), "خيار «حسّن تلقائياً» لم يُحفظ"
         ar_.setChecked(False)
         w.go(0)
         yield 200
