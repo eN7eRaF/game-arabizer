@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.81.0"
+VERSION = "5.81.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6494,6 +6494,30 @@ def _old_backup(root):
 _AR_FILE_RE = re.compile(rb"[\xd8-\xdb][\x80-\xbf]|\xef(?:\xad[\x90-\xbf]|[\xae-\xb7][\x80-\xbf]|\xb9[\xb0-\xbf]|\xba[\x80-\xbf]|\xbb[\x80-\xbc])|\\u(?:06[0-9a-fA-F]{2}|[fF][bBcCdD][0-9a-fA-F]{2}|[fF][eE][7-9a-eA-E][0-9a-fA-F])")
 
 
+_AR_RUN_RE = re.compile(rb"(?:[\xd8-\xdb][\x80-\xbf]){4}|(?:\xef(?:\xad[\x90-\xbf]|[\xae-\xb7][\x80-\xbf]|"
+                        rb"\xb9[\xb0-\xbf]|\xba[\x80-\xbf]|\xbb[\x80-\xbc])){3}")
+
+
+def _unity_bundle_has_arabic(path):
+    """نص عربي داخل حزمة UnityFS بعد فك ضغطها (4 حروف متتالية على الأقل، لا بايتات عشوائية)."""
+    b = None
+    try:
+        b = UFBundle(path)
+        prev = b""
+        for i in range(len(b.blocks)):
+            data = b._block(i)
+            b._cache.clear()
+            if _AR_RUN_RE.search(prev + data[:64]) or _AR_RUN_RE.search(data):
+                return True
+            prev = data[-16:]
+        return False
+    except Exception:  # noqa
+        return False
+    finally:
+        if b is not None:
+            b.close()
+
+
 def _has_arabic_file(path):
     """هل في الملف نص عربي (حروف عادية أو أشكال العرض أو \\u06xx)؟"""
     low = path.lower()
@@ -6508,6 +6532,15 @@ def _has_arabic_file(path):
             return any(_AR_FILE_RE.search(asar_read(path, k)) for k in asar_files(path) if k.endswith(".ks"))
         except Exception:  # noqa
             return False
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8)
+    except OSError:
+        return False
+    if head.startswith(b"UnityFS"):
+        # حزمة Unity مضغوطة (بلا امتداد غالباً: battle، common في Digimon Survive): البايتات المضغوطة تشبه
+        # العربي صدفةً، فكانت كل النسخ الاحتياطية تُعدّ «معرّبة» ويُقرأ الملف المعرّب بدل الأصل
+        return _unity_bundle_has_arabic(path)
     if low.endswith((".assets", ".bundle", ".unity3d", ".ress", ".resource")) or \
             re.fullmatch(r"level\d+|globalgamemanagers|maindata", os.path.basename(low)):
         return False  # ملفات Unity ثنائية: أي بايتات عشوائية قد تشبه العربي
@@ -8948,9 +8981,16 @@ UF_LANG_SEG = re.compile(r"^(de|fr|it|es|es_n|es_la|pt|pt_br|br|ko|kr|ja|jp|zh|z
                          r"ru|pl|tr|th|vi|id|nl|sv|fi|da|no|cs|hu|uk|ar)$", re.I)
 
 
+def uf_src_lang(src_lang):
+    """لغة المصدر لاختيار ملفات اللغة: «تلقائي» = الإنجليزية (وإلا استُبعدت ‎.../text/en مع باقي اللغات
+    فلم تُستخرج قصة Digimon Survive)."""
+    s = (src_lang or "").strip().lower()
+    return "en" if s in ("", "auto") else s
+
+
 def _uf_other_lang_path(rel, src_lang="en"):
     """ملفات لغات أخرى (‎.../text/de، ‎.../ko/...) لا نترجمها: نعرّب نسخة لغة المصدر فقط."""
-    src = (src_lang or "en").lower()
+    src = uf_src_lang(src_lang)
     for seg in re.split(r"[\\/]", rel.lower()):
         seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", seg)
         if UF_LANG_SEG.match(seg) and seg.split("_")[0] != src:
@@ -8959,7 +8999,7 @@ def _uf_other_lang_path(rel, src_lang="en"):
 
 
 def _uf_other_lang_name(name, src_lang="en"):
-    src = (src_lang or "en").lower()
+    src = uf_src_lang(src_lang)
     toks = [x for x in re.split(r"[_\-.\s/]+", (name or "").lower()) if x]
     for i, tk in enumerate(toks[1:], 1):
         two = tk + "_" + toks[i + 1] if i + 1 < len(toks) else ""
