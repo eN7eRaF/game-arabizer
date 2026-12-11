@@ -92,7 +92,7 @@ def make_live_translator(cfg, root=None):
     """للترجمة أثناء اللعب: النماذج المحلية بطيئة جداً، فنستخدم خدمة سريعة إلا إذا اختار المستخدم غير ذلك."""
     if is_ai_provider(cfg.get("provider")) and cfg.get("live_fast", True):
         return Translator(cfg.get("live_fast_provider", "google"), source_lang=(cfg.get("source_lang") or "auto"),
-                          glossary=list(cfg.get("glossary") or []) + names_glossary(root))
+                          glossary=list(cfg.get("glossary") or []) + names_glossary(root), expand=actor_words(root))
     return make_translator(cfg, root)
 
 
@@ -101,9 +101,14 @@ def make_translator(cfg, root=None):
     e = lib_get(root) if root else None
     if e and e.get("name"):
         notes = ("Game title: %s\n" % e["name"]) + notes
+    kin = [(a, b) for a, b, _cs, soft in names_glossary(root) if soft]
+    if kin:  # للذكاء الاصطناعي: كلمات القرابة تُترجم بمعناها مع الضمير الصحيح (your Sis ← أختك)
+        notes += ("\nFamily terms used as character names (translate by meaning with the right possessive, "
+                  "e.g. 'your Sis' = أختك): " + ", ".join("%s = %s" % (a, b) for a, b in kin[:20]))
     return Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
                       cfg.get("base_url", "").strip(), (cfg.get("source_lang") or "auto").strip(),
-                      notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""))
+                      notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""),
+                      expand=actor_words(root))
 
 
 # ---------------- ترجمة سريعة أولاً ثم تحسين بالنموذج المحلي في الخلفية ----------------
@@ -602,6 +607,16 @@ def known_names_for(root):
 
 def ensure_names(info, proj, cfg, cb=None):
     """يكتشف الأسماء الجديدة ويكتبها بالعربية ويحفظها لهذه اللعبة. يعيد الأزواج [الاسم، بالعربي]."""
+    try:
+        return _ensure_names(info, proj, cfg, cb)
+    finally:
+        try:
+            actor_words_sync(info, proj, cb)
+        except Exception:  # noqa
+            pass
+
+
+def _ensure_names(info, proj, cfg, cb=None):
     known = [(a, b) for a, b in known_names_for(info["root"])]
     if known:  # أسماء لعبة معروفة: تُضاف مرة واحدة، وما تُرجم حرفياً قبلها يُعاد ترجمته بالاسم الصحيح
         pairs = names_load(info["root"])
@@ -722,7 +737,174 @@ def names_apply(root, old=None):
 
 
 def names_glossary(root):
-    """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية)."""
-    return [(a, b, True) for a, b in names_load(root) if a and b] if root else []
+    """أسماء اللعبة بصيغة المسرد (حساسة لحالة الأحرف حتى لا تُستبدل كلمات عادية).
+    العنصر الرابع: كلمة قرابة (Sis، Mommy) تُترجم بمعناها داخل الجمل ولا تُجمَّد."""
+    return [(a, b, True, is_kin(a)) for a, b in names_load(root) if a and b] if root else []
+
+
+KIN_WORDS = set("""mom mommy mommie momma mama mum mummy mother dad daddy father papa sis sister sissy bro brother
+son daughter aunt auntie aunty uncle nephew niece cousin grandma grandpa granny grandmother grandfather nana
+stepmom stepmother stepdad stepfather stepsister stepbrother stepson stepdaughter wife husband landlady landlord
+roommate tenant""".split())
+
+
+KIN_AR = {"mom": "ماما", "mommy": "ماما", "mommie": "ماما", "momma": "ماما", "mama": "ماما", "mum": "ماما",
+          "mummy": "ماما", "mother": "الأم", "dad": "بابا", "daddy": "بابا", "papa": "بابا", "father": "الأب",
+          "sis": "أختي", "sister": "الأخت", "sissy": "أختي", "big sis": "الأخت الكبرى", "little sis": "الأخت الصغرى",
+          "big sister": "الأخت الكبرى", "little sister": "الأخت الصغرى", "older sister": "الأخت الكبرى",
+          "younger sister": "الأخت الصغرى", "bro": "أخي", "brother": "الأخ", "big bro": "الأخ الأكبر",
+          "little bro": "الأخ الأصغر", "big brother": "الأخ الأكبر", "little brother": "الأخ الأصغر",
+          "son": "الابن", "daughter": "الابنة", "aunt": "العمة", "auntie": "العمة", "aunty": "العمة", "uncle": "العم",
+          "nephew": "ابن الأخ", "niece": "ابنة الأخ", "cousin": "ابن العم", "grandma": "الجدة", "granny": "الجدة",
+          "grandmother": "الجدة", "nana": "الجدة", "grandpa": "الجد", "grandfather": "الجد",
+          "stepmom": "زوجة الأب", "stepmother": "زوجة الأب", "stepdad": "زوج الأم", "stepfather": "زوج الأم",
+          "stepsister": "الأخت غير الشقيقة", "stepbrother": "الأخ غير الشقيق", "stepson": "ابن الزوج",
+          "stepdaughter": "ابنة الزوج", "wife": "الزوجة", "husband": "الزوج", "landlady": "صاحبة البيت",
+          "landlord": "صاحب البيت", "roommate": "شريك السكن", "tenant": "المستأجر"}
+
+
+def kin_ar(word):
+    """ترجمة ثابتة لكلمة قرابة وحدها (اسم شخصية في Actors.json أو صندوق المتكلم)."""
+    w = re.sub(r"\s+", " ", (word or "").strip().lower()).replace("-", "")
+    return KIN_AR.get(w) or KIN_AR.get(re.sub(r"^(?:my|your) ", "", w), "")
+
+
+def is_kin(word):
+    """كلمة قرابة تستخدمها اللعبة اسماً لشخصية (Sis، Big Sis، Mommy)؟"""
+    w = re.sub(r"\s+", " ", (word or "").strip().lower())
+    w = re.sub(r"^(?:big|little|lil|older|younger|elder|step|my|your) ", "", w)
+    return w.replace("-", "") in KIN_WORDS
+
+
+_ACTOR_WORDS = {}
+
+
+def actor_words(root):
+    """RPG Maker: {رقم الممثل: اسمه} للممثلين الذين اسمهم كلمة قرابة (Sis، Mommy)، من ملفات اللعبة الأصلية.
+    يُستثنى من يُكتب اسمه عند اللعب (إدخال الاسم) أو يتغيّر لاسم ليس قرابة."""
+    if not root:
+        return {}
+    try:
+        info = detect_game(root)
+    except Exception:  # noqa
+        return {}
+    if info.get("engine") != "rpgmaker":
+        return {}
+    out = {}
+    for d in info.get("data_dirs") or [info.get("data_dir")]:
+        if not d:
+            continue
+        src = rpgm_original_dir(info.get("root") or root, d)
+        fp = os.path.join(src, "Actors.json")
+        try:
+            sig = (fp, os.path.getmtime(fp))
+        except OSError:
+            continue
+        if sig in _ACTOR_WORDS:
+            out.update(_ACTOR_WORDS[sig])
+            continue
+        words = actor_words_from(src)
+        _ACTOR_WORDS[sig] = words
+        out.update(words)
+    return out
+
+
+def rpgm_original_dir(root, data_dir):
+    """مجلد بيانات RPG Maker الأصلي (النسخة الاحتياطية قبل التعريب إن وُجدت)."""
+    try:
+        bak = os.path.join(root, BACKUP_DIR, os.path.relpath(data_dir, root))
+    except ValueError:
+        return data_dir
+    return bak if os.path.isfile(os.path.join(bak, "Actors.json")) else data_dir
+
+
+_RX_RENAME = re.compile(r'"code":\s*(303|320)\s*,\s*"indent":\s*\d+\s*,\s*"parameters":\s*\[\s*(\d+)\s*,\s*'
+                        r'("(?:[^"\\]|\\.)*"|\d+)')
+_RX_SETNAME = re.compile(r"""actors?\(\s*(\d+)\s*\)\.setName\(\s*\\?["']([^"'\\]*)""")
+
+
+def actor_words_from(data_dir):
+    try:
+        actors = json.load(open(os.path.join(data_dir, "Actors.json"), encoding="utf-8-sig"))
+    except Exception:  # noqa
+        return {}
+    names = {}
+    for a in actors or []:
+        if isinstance(a, dict) and isinstance(a.get("id"), int) and isinstance(a.get("name"), str):
+            names[a["id"]] = a["name"].strip()
+    # كثير من الألعاب تدع اللاعب يكتب اسم القرابة (إدخال الاسم) أو تبدّله في «نسخة آمنة» (Sister ← Tutor).
+    # نكتب كلمة القرابة الافتراضية: هي ما يراه أغلب اللاعبين، والعربية تحتاج الكلمة لتصرّف الجملة
+    later = {}
+    try:
+        fs = [f for f in os.listdir(data_dir) if f.lower().endswith(".json")]
+    except OSError:
+        fs = []
+    for f in fs:
+        try:
+            t = open(os.path.join(data_dir, f), encoding="utf-8-sig", errors="replace").read()
+        except OSError:
+            continue
+        found = [(aid, val) for code, aid, val in _RX_RENAME.findall(t) if code == "320"]
+        found += [(aid, json.dumps(v)) for aid, v in _RX_SETNAME.findall(t)]
+        for aid, val in found:
+            try:
+                v = json.loads(val) if val.startswith('"') else ""
+            except ValueError:
+                v = ""
+            if is_kin(v) and not has_arabic(v):
+                later.setdefault(int(aid), v.strip())
+    out = {}
+    for aid in set(names) | set(later):
+        w = names.get(aid) or ""
+        if not (w and is_kin(w) and not has_arabic(w)):
+            w = later.get(aid) or ""
+        if w:
+            out[aid] = w
+    return out
+
+
+def actor_words_sync(info, proj, cb=None):
+    """بعد تغيّر كلمات القرابة لممثلي اللعبة: الترجمات التي فيها رموزهم (\\n[7]) تُحذف لتُترجم من جديد بالمعنى،
+    والنصوص التي هي كلمة القرابة وحدها تأخذ ترجمتها من أسماء اللعبة. التصحيحات اليدوية تبقى."""
+    root = info.get("root")
+    if not root or not proj or not getattr(proj, "memory", None):
+        return 0
+    e = lib_get(root)
+    if not e:  # لعبة جديدة: تُترجم بالكلمات من البداية، ويحفظها lib_update
+        return 0
+    words = actor_words(root)
+    old = {int(k): v for k, v in (e.get("actor_words") or {}).items()}
+    try:
+        mine = manual_load(root)
+    except Exception:  # noqa
+        mine = {}
+    n = 0
+    fixed = dict((a, b) for a, b in names_load(root) if a and b and is_kin(a))
+    for w in words.values():
+        fixed.setdefault(w, kin_ar(w))
+    for s in [x for x in proj.memory if x.strip() in fixed or (is_kin(x) and kin_ar(x))]:
+        b = fixed.get(s.strip()) or kin_ar(s)
+        if b and proj.memory.get(s) != b and s not in mine:
+            proj.memory[s] = b
+            n += 1
+    new_ids = {k for k, v in words.items() if old.get(k) != v}
+    if new_ids:
+        drop = []
+        for s in list(proj.memory):
+            if s in mine or "\\" not in s:
+                continue
+            for part in _NAMEBOX.split(s)[::2]:
+                if any(int(x) in new_ids for x in _ACTOR_CODE.findall(part)):
+                    drop.append(s)
+                    break
+        for s in drop:
+            proj.memory.pop(s, None)
+        n += len(drop)
+        if drop and cb:
+            cb.log("كلمات القرابة (%s): %d جملة تُترجم من جديد بالمعنى الصحيح"
+                   % ("، ".join(sorted(set(words.values())))[:120], len(drop)))
+    if words != old:
+        lib_set(root, actor_words={str(k): v for k, v in words.items()})
+    return n
 
 

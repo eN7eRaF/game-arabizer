@@ -468,14 +468,39 @@ def friendly_error(e):
     return t
 
 
+_ACTOR_CODE = re.compile(r"\\[nN]\[(\d+)\]")
+_NAMEBOX = re.compile(r"(\\n[cr]?<[^>\n]*>)")
+
+
+def expand_actor_codes(text, words):
+    """RPG Maker: \\n[7] يُعرض اسم الممثل 7. إن كان اسمه كلمة قرابة (Sis) نكتبها مكانه قبل الترجمة، وإلا ترجم
+    Google «your older \\n[7]» إلى «ابنك \\n[7]» لأنه لا يعرف من هو. صندوق اسم المتكلم \\n<...> يبقى كما هو."""
+    if not words or "\\" not in (text or ""):
+        return text
+    parts = _NAMEBOX.split(text)
+    for i in range(0, len(parts), 2):
+        parts[i] = _ACTOR_CODE.sub(lambda m: words.get(int(m.group(1)), m.group(0)), parts[i])
+    return "".join(parts)
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
-                 region=""):
-        g = []
+                 region="", expand=None):
+        g, soft = [], {}
         for x in glossary or []:
             if x and x[0] and str(x[0]).strip():
-                g.append((str(x[0]).strip(), str(x[1] or "").strip(), bool(x[2]) if len(x) > 2 else False))
-        have = set(x[0] for x in g)
+                t, ar = str(x[0]).strip(), str(x[1] or "").strip()
+                if len(x) > 3 and x[3]:
+                    # كلمة قرابة يستخدمها النص كاسم (Sis، Mommy): تُترجم كمعنى داخل الجملة («أختك الكبرى»)
+                    # ولا تُجمَّد رمزاً ثابتاً، وتُستخدم كما هي فقط حين يكون النص هو الكلمة وحدها
+                    if ar:
+                        soft[t] = ar
+                    continue
+                g.append((t, ar, bool(x[2]) if len(x) > 2 else False))
+        self.exact = soft
+        # رموز أسماء الممثلين التي قيمتها كلمة قرابة (\n[7] = Sis): تُكتب كلمةً قبل الترجمة ليفهمها المترجم
+        self.expand = dict(expand or {})
+        have = set(x[0] for x in g) | set(soft)
         try:
             for en, ar in learned_names().items():
                 if en not in have:
@@ -741,6 +766,8 @@ class Translator:
         return result, errors
 
     def _mask(self, text):
+        if self.expand:
+            text = expand_actor_codes(text, self.expand)
         masked, toks = protect(text)
         for i, rx in enumerate(self._gre):
             masked = rx.sub("⟦G%d⟧" % i, masked)
@@ -756,6 +783,13 @@ class Translator:
 
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
+        exact = {}
+        for t in texts:  # كلمة قرابة وحدها (Sister في Actors.json): ترجمة ثابتة بدل تخمين المترجم أو كتابتها بحروف عربية
+            k = t.strip()
+            v = self.exact.get(k) or (kin_ar(k) if is_kin(k) else "")
+            if v:
+                exact[t] = v
+        texts = [t for t in texts if t not in exact]
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
         for t in names:
             learn_name(t.strip())
@@ -763,6 +797,7 @@ class Translator:
             else ({}, [])
         out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
         out.update({k: v for k, v in names.items() if v})
+        out.update(exact)
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
@@ -777,7 +812,7 @@ class Translator:
                 # البديل التلقائي: Microsoft المجاني يكمل ما رفضه Google مؤقتاً
                 try:
                     alt = Translator("ms_free", source_lang=self.source_lang,
-                                     glossary=list(self.glossary))
+                                     glossary=list(self.glossary), expand=self.expand)
                     # نعرض تقدّم Microsoft أيضاً، وإلا بدا البرنامج متجمداً والشريط ممتلئ
                     alt_res, alt_errs = alt._translate(limited, progress, stop)
                     for src, tr in alt_res.items():

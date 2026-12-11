@@ -294,6 +294,11 @@ def lib_update(info, total, done):
     ent.update({"path": root, "engine": info["engine"], "label": info["label"], "total": total, "done": done,
                 "date": time.strftime("%Y-%m-%d %H:%M"), "updated": time.time()})
     ent.setdefault("added", time.time())
+    if not old and info["engine"] == "rpgmaker":  # لعبة جديدة: تُرجمت بكلمات القرابة من البداية
+        try:
+            ent["actor_words"] = {str(k): v for k, v in actor_words(root).items()}
+        except Exception:  # noqa
+            pass
     ent.pop("restored", None)  # عُرّبت من جديد
     if not ent.get("gid"):
         import uuid

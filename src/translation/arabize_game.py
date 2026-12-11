@@ -217,7 +217,9 @@ def save_project(info, proj, cfg, cb=None):
 
 # ---------------- فحص سلامة التعريب ----------------
 def _codes(s):
-    return sorted(m.group(0).lower() for m in TOKEN_RE.finditer(s or ""))
+    # \\n[7] اسم ممثل قد يُكتب كلمةً في الترجمة (كلمات القرابة): ليس رمزاً مفقوداً
+    return sorted(c for c in (m.group(0).lower() for m in TOKEN_RE.finditer(s or ""))
+                  if not re.fullmatch(r"\\n\[\d+\]", c))
 
 
 def verify_game(root, proj=None):
