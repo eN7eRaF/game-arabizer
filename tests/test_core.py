@@ -1410,6 +1410,41 @@ class MachineTranslated(unittest.TestCase):
         self.assertFalse(f({"done": 10, "restored": True}, c))
 
 
+class DigimonAutoLang(unittest.TestCase):
+    """Digimon Survive على الستيم دك: قصة اللعبة في ‎.../script/text/en لم تُستخرج لأن لغة المصدر «تلقائي»
+    استبعدت مجلد en مع باقي اللغات، والحزم المضغوطة عُدّت «معرّبة» فقُرئ الملف المعرّب بدل نسخته الأصلية."""
+
+    @staticmethod
+    def _bundle(payload):
+        import struct
+        info = b"\0" * 16 + struct.pack(">i", 1) + struct.pack(">IIH", len(payload), len(payload), 0)
+        info += struct.pack(">i", 1) + struct.pack(">qqI", 0, len(payload), 4) + b"CAB-test\0"
+        head = b"UnityFS\0" + struct.pack(">I", 6) + b"5.x.x\0" + b"2019.4.29f1\0"
+        head += struct.pack(">qIII", 0, len(info), len(info), 0)
+        return head + info + payload
+
+    def test_auto_source_keeps_english_files(self):
+        rel = "Game_Data/StreamingAssets/gamesystem/game/script/text/en"
+        for lang in ("auto", "", None, "en"):
+            self.assertFalse(APP._uf_other_lang_path(rel, lang), lang)
+        self.assertTrue(APP._uf_other_lang_path(rel.replace("/en", "/de"), "auto"))
+        self.assertFalse(APP._uf_other_lang_name("text_EP01_S0240", "auto"))
+
+    def test_compressed_bytes_are_not_arabic(self):
+        import random
+        rnd = random.Random(7)
+        noise = bytes(rnd.randrange(256) for _ in range(200000))
+        self.assertTrue(APP._AR_FILE_RE.search(noise))  # البايتات العشوائية تشبه العربي (سبب الخطأ)
+        p = os.path.join(HOME, "bundle_noise")
+        with open(p, "wb") as f:
+            f.write(self._bundle(noise))
+        self.assertFalse(APP._has_arabic_file(p))
+        q = os.path.join(HOME, "bundle_ar")
+        with open(q, "wb") as f:
+            f.write(self._bundle(noise[:5000] + "مرحبا بك في اللعبة".encode() + noise[:5000]))
+        self.assertTrue(APP._has_arabic_file(q))
+
+
 class LibgdxBitmapFonts(unittest.TestCase):
     """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
     الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""
