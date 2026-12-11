@@ -711,9 +711,16 @@ UF_LANG_SEG = re.compile(r"^(de|fr|it|es|es_n|es_la|pt|pt_br|br|ko|kr|ja|jp|zh|z
                          r"ru|pl|tr|th|vi|id|nl|sv|fi|da|no|cs|hu|uk|ar)$", re.I)
 
 
+def uf_src_lang(src_lang):
+    """لغة المصدر لاختيار ملفات اللغة: «تلقائي» = الإنجليزية (وإلا استُبعدت ‎.../text/en مع باقي اللغات
+    فلم تُستخرج قصة Digimon Survive)."""
+    s = (src_lang or "").strip().lower()
+    return "en" if s in ("", "auto") else s
+
+
 def _uf_other_lang_path(rel, src_lang="en"):
     """ملفات لغات أخرى (‎.../text/de، ‎.../ko/...) لا نترجمها: نعرّب نسخة لغة المصدر فقط."""
-    src = (src_lang or "en").lower()
+    src = uf_src_lang(src_lang)
     for seg in re.split(r"[\\/]", rel.lower()):
         seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", seg)
         if UF_LANG_SEG.match(seg) and seg.split("_")[0] != src:
@@ -722,7 +729,7 @@ def _uf_other_lang_path(rel, src_lang="en"):
 
 
 def _uf_other_lang_name(name, src_lang="en"):
-    src = (src_lang or "en").lower()
+    src = uf_src_lang(src_lang)
     toks = [x for x in re.split(r"[_\-.\s/]+", (name or "").lower()) if x]
     for i, tk in enumerate(toks[1:], 1):
         two = tk + "_" + toks[i + 1] if i + 1 < len(toks) else ""
