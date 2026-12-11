@@ -748,6 +748,27 @@ stepmom stepmother stepdad stepfather stepsister stepbrother stepson stepdaughte
 roommate tenant""".split())
 
 
+KIN_AR = {"mom": "ماما", "mommy": "ماما", "mommie": "ماما", "momma": "ماما", "mama": "ماما", "mum": "ماما",
+          "mummy": "ماما", "mother": "الأم", "dad": "بابا", "daddy": "بابا", "papa": "بابا", "father": "الأب",
+          "sis": "أختي", "sister": "الأخت", "sissy": "أختي", "big sis": "الأخت الكبرى", "little sis": "الأخت الصغرى",
+          "big sister": "الأخت الكبرى", "little sister": "الأخت الصغرى", "older sister": "الأخت الكبرى",
+          "younger sister": "الأخت الصغرى", "bro": "أخي", "brother": "الأخ", "big bro": "الأخ الأكبر",
+          "little bro": "الأخ الأصغر", "big brother": "الأخ الأكبر", "little brother": "الأخ الأصغر",
+          "son": "الابن", "daughter": "الابنة", "aunt": "العمة", "auntie": "العمة", "aunty": "العمة", "uncle": "العم",
+          "nephew": "ابن الأخ", "niece": "ابنة الأخ", "cousin": "ابن العم", "grandma": "الجدة", "granny": "الجدة",
+          "grandmother": "الجدة", "nana": "الجدة", "grandpa": "الجد", "grandfather": "الجد",
+          "stepmom": "زوجة الأب", "stepmother": "زوجة الأب", "stepdad": "زوج الأم", "stepfather": "زوج الأم",
+          "stepsister": "الأخت غير الشقيقة", "stepbrother": "الأخ غير الشقيق", "stepson": "ابن الزوج",
+          "stepdaughter": "ابنة الزوج", "wife": "الزوجة", "husband": "الزوج", "landlady": "صاحبة البيت",
+          "landlord": "صاحب البيت", "roommate": "شريك السكن", "tenant": "المستأجر"}
+
+
+def kin_ar(word):
+    """ترجمة ثابتة لكلمة قرابة وحدها (اسم شخصية في Actors.json أو صندوق المتكلم)."""
+    w = re.sub(r"\s+", " ", (word or "").strip().lower()).replace("-", "")
+    return KIN_AR.get(w) or KIN_AR.get(re.sub(r"^(?:my|your) ", "", w), "")
+
+
 def is_kin(word):
     """كلمة قرابة تستخدمها اللعبة اسماً لشخصية (Sis، Big Sis، Mommy)؟"""
     w = re.sub(r"\s+", " ", (word or "").strip().lower())
@@ -811,7 +832,9 @@ def actor_words_from(data_dir):
     for a in actors or []:
         if isinstance(a, dict) and isinstance(a.get("id"), int) and isinstance(a.get("name"), str):
             names[a["id"]] = a["name"].strip()
-    later, banned = {}, set()
+    # كثير من الألعاب تدع اللاعب يكتب اسم القرابة (إدخال الاسم) أو تبدّله في «نسخة آمنة» (Sister ← Tutor).
+    # نكتب كلمة القرابة الافتراضية: هي ما يراه أغلب اللاعبين، والعربية تحتاج الكلمة لتصرّف الجملة
+    later = {}
     try:
         fs = [f for f in os.listdir(data_dir) if f.lower().endswith(".json")]
     except OSError:
@@ -821,31 +844,21 @@ def actor_words_from(data_dir):
             t = open(os.path.join(data_dir, f), encoding="utf-8-sig", errors="replace").read()
         except OSError:
             continue
-        for code, aid, val in _RX_RENAME.findall(t):
-            aid = int(aid)
-            if code == "303":  # إدخال الاسم: اللاعب يكتب الاسم
-                banned.add(aid)
-                continue
+        found = [(aid, val) for code, aid, val in _RX_RENAME.findall(t) if code == "320"]
+        found += [(aid, json.dumps(v)) for aid, v in _RX_SETNAME.findall(t)]
+        for aid, val in found:
             try:
                 v = json.loads(val) if val.startswith('"') else ""
             except ValueError:
                 v = ""
             if is_kin(v) and not has_arabic(v):
-                later[aid] = v.strip()
-            else:
-                banned.add(aid)
-        for aid, v in _RX_SETNAME.findall(t):
-            aid = int(aid)
-            if is_kin(v):
-                later[aid] = v.strip()
-            else:
-                banned.add(aid)
+                later.setdefault(int(aid), v.strip())
     out = {}
     for aid in set(names) | set(later):
-        if aid in banned:
-            continue
-        w = later.get(aid) or names.get(aid) or ""
-        if w and is_kin(w) and not has_arabic(w):
+        w = names.get(aid) or ""
+        if not (w and is_kin(w) and not has_arabic(w)):
+            w = later.get(aid) or ""
+        if w:
             out[aid] = w
     return out
 
@@ -866,9 +879,13 @@ def actor_words_sync(info, proj, cb=None):
     except Exception:  # noqa
         mine = {}
     n = 0
-    for a, b in names_load(root):
-        if a and b and is_kin(a) and a in proj.memory and proj.memory.get(a) != b and a not in mine:
-            proj.memory[a] = b
+    fixed = dict((a, b) for a, b in names_load(root) if a and b and is_kin(a))
+    for w in words.values():
+        fixed.setdefault(w, kin_ar(w))
+    for s in [x for x in proj.memory if x.strip() in fixed or (is_kin(x) and kin_ar(x))]:
+        b = fixed.get(s.strip()) or kin_ar(s)
+        if b and proj.memory.get(s) != b and s not in mine:
+            proj.memory[s] = b
             n += 1
     new_ids = {k for k, v in words.items() if old.get(k) != v}
     if new_ids:

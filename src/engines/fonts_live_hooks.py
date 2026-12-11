@@ -248,8 +248,10 @@ def rpgm_live_names(root, mode):
     """أسماء الشخصيات {بالإنجليزي: بالعربي مجهّزاً للعرض} لإضافة الترجمة الحية (أسماء ملفات الحفظ القديمة)."""
     out = {}
     try:
-        for a, b in names_load(root):
-            if a and b and not has_arabic(a) and has_arabic(b):
+        pairs = list(names_load(root))
+        pairs += [(w, kin_ar(w)) for w in actor_words(root).values()]  # Sister الافتراضية في ملف الحفظ
+        for a, b in pairs:
+            if a and b and not has_arabic(a) and has_arabic(b) and a not in out:
                 out[a] = arabize(b, mode)
     except Exception:  # noqa
         pass

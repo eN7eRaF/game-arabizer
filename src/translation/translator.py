@@ -783,7 +783,12 @@ class Translator:
 
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
-        exact = {t: self.exact[t.strip()] for t in texts if t.strip() in self.exact}
+        exact = {}
+        for t in texts:  # كلمة قرابة وحدها (Sister في Actors.json): ترجمة ثابتة بدل تخمين المترجم أو كتابتها بحروف عربية
+            k = t.strip()
+            v = self.exact.get(k) or (kin_ar(k) if is_kin(k) else "")
+            if v:
+                exact[t] = v
         texts = [t for t in texts if t not in exact]
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
         for t in names:

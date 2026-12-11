@@ -1324,8 +1324,10 @@ class KinshipActors(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_actor_words(self):
-        # Bro تغيّر لاسم ليس قرابة، وBig Sis يكتب اللاعب اسمه: لا يُكتبان
-        self.assertEqual(APP.actor_words(self.root), {2: "Sis", 3: "Mommy"})
+        # House Chores: اللاعب يستطيع كتابة الاسم، و«النسخة الآمنة» تبدّله (Bro ← Roommate Guy):
+        # نكتب كلمة القرابة الافتراضية، فهي ما يراه أغلب اللاعبين
+        self.assertEqual(APP.actor_words(self.root), {2: "Sis", 3: "Mommy", 4: "Bro", 5: "Big Sis"})
+        self.assertEqual(APP.kin_ar("Sister"), "الأخت")
         self.assertTrue(APP.is_kin("Big Sis") and APP.is_kin("Step-Mom") and not APP.is_kin("Emily"))
 
     def test_expand_keeps_namebox(self):
@@ -1340,10 +1342,12 @@ class KinshipActors(unittest.TestCase):
             APP.Translator._google = lambda self, s: (sent.append(s), g(self, s))[1]
             t = APP.Translator("google", glossary=[("Sis", "أختي", True, True), ("Harold", "هارولد", True)],
                                expand={2: "Sis"})
-            out, _ = t.translate(["Sis", "Hello Sis and Harold", self.line])
+            out, _ = t.translate(["Sis", "Aunt", "Hello Sis and Harold", self.line])
         finally:
             APP.Translator._google = g
         self.assertEqual(out["Sis"], "أختي")  # الكلمة وحدها: من أسماء اللعبة
+        self.assertEqual(out["Aunt"], "العمة")  # Sister وAunt بقيتا بالإنجليزي في Actors.json
+        self.assertFalse(any(x.strip() == "Aunt" for x in sent))
         self.assertTrue(any("Hello Sis and ⟦G0⟧" in x for x in sent), sent)  # داخل الجملة: تُترجم بالمعنى
         self.assertTrue(any("older Sis around" in x for x in sent), sent)
         self.assertIn("\\n<\\N[3]>", out[self.line])
@@ -1353,7 +1357,7 @@ class KinshipActors(unittest.TestCase):
         res = APP.arabize_game(self.root, cfg, APP.Callbacks(log=lambda m: None, status=lambda m: None))
         self.assertTrue(res.get("ok"), res)
         self.assertNotIn("\\n[2]", res["proj"].memory[self.line])
-        self.assertEqual(APP.lib_get(self.root).get("actor_words"), {"2": "Sis", "3": "Mommy"})
+        self.assertEqual(APP.lib_get(self.root).get("actor_words"), {"2": "Sis", "3": "Mommy", "4": "Bro", "5": "Big Sis"})
         # لعبة عُرّبت بإصدار قديم: الترجمة فيها الرمز، ولا actor_words في المكتبة ← تُعاد ترجمتها
         APP.lib_set(self.root, actor_words=None)
         info, proj = APP.load_project(self.root)
@@ -1375,6 +1379,7 @@ class KinshipActors(unittest.TestCase):
         self.assertTrue(m, js[:400])
         names = json.loads(m.group(1))
         self.assertIn("Sis", names)
+        self.assertIn("Mommy", names)  # من كلمات الممثلين حتى لو لم تكن في أسماء اللعبة
         self.assertTrue(H.has_arabic(names["Sis"]))
 
 
