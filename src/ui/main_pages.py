@@ -308,6 +308,14 @@ def build_settings(self):
     self.fast_first.toggled.connect(lambda on: (cfg.__setitem__("fast_first", bool(on)), save_cfg(cfg),
                                                 self.resume_refines() if on else self.pause_refine()))
     f2.addRow(self.fast_first)
+    self.auto_refine = QtWidgets.QCheckBox("بعد تعريب أي لعبة بـ Google أو Microsoft: حسّن ترجمتها تلقائياً بالذكاء الاصطناعي "
+                                           "(إن كان عندك مفتاح)")
+    self.auto_refine.setObjectName("autoRefine")
+    self.auto_refine.setChecked(bool(cfg.get("auto_refine")))
+    self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
+                                "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
+    self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
+    f2.addRow(self.auto_refine)
     v.addWidget(c2)
 
     if os.name != "nt":

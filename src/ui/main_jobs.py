@@ -90,10 +90,8 @@ def ai_refine_ask(self, p):
         if not ok:
             return
         prov = provs[names.index(pick)]
-    quiet = Callbacks(log=lambda m: None, status=lambda m: None)
     try:
-        info, proj = load_project(p, quiet)
-        srcs = [s for s in dict.fromkeys(proj.sources()) if proj.memory.get(s)]
+        srcs = self._refine_sources(p)
     except Exception as e:  # noqa
         QtWidgets.QMessageBox.warning(self, "تعذر", friendly_error(str(e)))
         return
@@ -108,6 +106,24 @@ def ai_refine_ask(self, p):
         % (provider_spec(prov)["name"], len(srcs), game_name(p)))
     if r != QtWidgets.QMessageBox.StandardButton.Yes:
         return
+    self.ai_refine_start(p, prov, srcs)
+
+
+def _refine_sources(self, p):
+    info, proj = load_project(p, Callbacks(log=lambda m: None, status=lambda m: None))
+    return [s for s in dict.fromkeys(proj.sources()) if proj.memory.get(s)]
+
+
+def ai_refine_start(self, p, prov, srcs=None):
+    """يبدأ تحسين ترجمة اللعبة في الخلفية (بلا أسئلة)."""
+    if srcs is None:
+        try:
+            srcs = self._refine_sources(p)
+        except Exception:  # noqa
+            return False
+    if not srcs:
+        return False
+    lib_set(p, refine_hint_off=None)
     drafts_save(p, drafts_load(p) | set(srcs))
     lib_set(p, refine_provider=prov, refine_on=True)
     if p != self.refine_root:
@@ -116,6 +132,27 @@ def ai_refine_ask(self, p):
         self.refine_queue.insert(0, p)
     self.statusBar().showMessage("✨ بدأ تحسين ترجمة %s في الخلفية" % game_name(p), 8000)
     self._next_refine()
+    if getattr(self, "gp", None) and self.gp.get("root") == p:
+        QtCore.QTimer.singleShot(300, lambda: self.quality_start(p, lib_get(p) or {}))
+    return True
+
+
+def after_machine_tr(self, rt, r):
+    """بعد تعريب ناجح: سجّل خدمة الترجمة، وإن كانت آلية (Google) وعندك مفتاح ذكاء اصطناعي
+    وفعّلت «حسّن تلقائياً» يبدأ التحسين وحده. يعيد True إن كانت الترجمة آلية ولم تُحسَّن."""
+    try:
+        if r.get("ok") and r.get("total"):
+            lib_set(rt, tr_provider=cfg.get("provider") or "google")
+        e = lib_get(rt) or {}
+        if not machine_translated(e, cfg) or drafts_load(rt):
+            return False
+        provs = ai_providers_ready(cfg)
+        if cfg.get("auto_refine") and provs:
+            QtCore.QTimer.singleShot(1200, lambda: self.ai_refine_start(rt, provs[0]))
+            return False
+        return True
+    except Exception:  # noqa
+        return False
 
 # ================= تعريب/تحديث عدة ألعاب ورا بعض =================
 def batch_ui(self):
@@ -581,6 +618,7 @@ def on_finished(self, r):
     if getattr(self, "batch_results", None) is not None:
         self.set_busy(False)
         _rt = r["info"]["root"]
+        self.after_machine_tr(_rt, r)
         self.batch_results.append(((lib_get(_rt) or {}).get("name") or game_name(_rt), bool(r.get("ok")), r.get("title", "")))
         self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
         self.refresh_library()
@@ -598,9 +636,11 @@ def on_finished(self, r):
         self.statusBar().showMessage(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]) + ": " +
                                      r["title"], 15000)
         _rt = r["info"]["root"]
+        _acts = [("▶  العب الآن", lambda rt=_rt: self.play(rt))] if r.get("ok") else []
+        if r.get("ok") and self.after_machine_tr(_rt, r):
+            _acts.append(("✨ حسّن الترجمة", lambda rt=_rt: self.ai_refine_ask(rt)))
         self.toast(("تم تعريب " if r.get("ok") else "تعذّر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
-                   r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn",
-                   [("▶  العب الآن", lambda rt=_rt: self.play(rt))] if r.get("ok") else [])
+                   r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn", _acts)
         QtCore.QTimer.singleShot(1500, self.resume_refines)
         self.ops_refresh()
         return
@@ -620,7 +660,9 @@ def on_finished(self, r):
     if r.get("ok"):  # نجاح: إشعار منبثق أنيق بدل النافذة (التفاصيل بزر)
         _rt = r["info"]["root"]
         acts = [("▶  العب الآن", lambda rt=_rt: self.play(rt))]
-        if r.get("total"):
+        if self.after_machine_tr(_rt, r):  # ترجمة Google حرفية: أهم خطوة تالية هي تحسينها
+            acts.append(("✨ حسّن الترجمة", lambda rt=_rt: self.ai_refine_ask(rt)))
+        elif r.get("total"):
             acts.append(("✏️ مراجعة", lambda: self.go(1)))
         acts.append(("التفاصيل", lambda rr=dict(r): QtWidgets.QMessageBox.information(
             self, "معرّب الألعاب", "%s\n\n%s" % (rr.get("title", ""), rr.get("message", "")))))

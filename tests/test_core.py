@@ -1397,6 +1397,19 @@ class ReportSecrets(unittest.TestCase):
         self.assertNotIn("sk-abc", json.dumps(out))
 
 
+class MachineTranslated(unittest.TestCase):
+    """اقتراح «حسّن الترجمة» يظهر للألعاب المعرّبة بخدمة آلية فقط، ويختفي بعد التحسين."""
+
+    def test_rules(self):
+        f, c = APP.machine_translated, {"provider": "google"}
+        self.assertTrue(f({"done": 10}, c))
+        self.assertTrue(f({"done": 10, "tr_provider": "ms_free"}, {"provider": "deepseek"}))
+        self.assertFalse(f({"done": 10, "tr_provider": "deepseek"}, c))
+        self.assertFalse(f({"done": 10, "refined_with": "deepseek"}, c))
+        self.assertFalse(f({"done": 0}, c))
+        self.assertFalse(f({"done": 10, "restored": True}, c))
+
+
 class LibgdxBitmapFonts(unittest.TestCase):
     """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
     الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""

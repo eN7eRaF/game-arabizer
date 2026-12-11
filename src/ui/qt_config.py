@@ -290,6 +290,8 @@ def qss(theme, accent=None):
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
     QLabel#qIcon { font-size: 15px; color: %(warn)s; }
     QLabel#qIcon[tone="bad"] { color: %(bad)s; }
+    QFrame#qRow[tone="ai"] { border-color: %(accent)s; }
+    QLabel#qIcon[tone="ai"] { color: %(accent)s; }
     QLabel#qText { font-size: 13px; }
     QLabel#qOk { color: %(accent)s; font-size: 13px; padding: 2px 4px; }
     QLabel#glassTitle { font-size: 16px; font-weight: 800; background: transparent; }
