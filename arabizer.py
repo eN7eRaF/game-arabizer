@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.89.1"
+VERSION = "5.89.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -39832,11 +39832,16 @@ def f95_title_parse(title, tid=""):
 
 
 def web_helper_env(safe=False):
-    """بيئة عملية المتصفح. safe: عملية واحدة بلا عمليات فرعية (يتجنب خطأ MachPortRendezvous على الماك)."""
+    """بيئة عملية المتصفح.
+    على الماك: عمليات Chromium الفرعية داخل «صندوق الحماية» لا يُسمح لها بالبحث عن خدمة البرنامج (اسمها مبني على هوية
+    تطبيق غير هويتها: MachPortRendezvous … Permission denied) فتنهار؛ نشغّلها بلا صندوق الحماية. وضع العملية الواحدة
+    (safe) يتجنب ذلك أيضاً، لكن فحص Cloudflare (Turnstile) يفشل فيه — فهو احتياط فقط إن انهارت."""
     env = dict(os.environ)
     flags = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
-    if safe or sys.platform == "darwin":
+    if safe:
         flags += " --single-process"
+    if sys.platform == "darwin":
+        env["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
     env["QTWEBENGINE_CHROMIUM_FLAGS"] = flags.strip()
     return env
 
