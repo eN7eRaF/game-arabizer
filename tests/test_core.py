@@ -3,6 +3,7 @@
 
     python3 tests/test_core.py
 """
+import io
 import json
 import os
 import re
@@ -1550,6 +1551,185 @@ class UnityPrefill(unittest.TestCase):
                 setattr(APP, k, v)
         self.assertEqual(got, ["Story line one"])
         self.assertIsNone(APP.unity_assets_index(g))  # لا فهرس = لا كتابة داخل ملفات اللعبة
+
+
+class MoreEngines(unittest.TestCase):
+    """محركات جديدة: Construct 2/3، LÖVE (Lua)، RPG Maker 2000/2003 (ملفات ترجمة EasyRPG)."""
+
+    def setUp(self):
+        self.font = os.path.join(HOME, "fake_ar.ttf")
+        _write(self.font, "FONT")
+        self._cached = APP._cached
+        APP._cached = lambda *a, **k: self.font
+
+    def tearDown(self):
+        APP._cached = self._cached
+
+    def _run(self, g):
+        cfg = dict(APP.load_cfg(), provider="google")
+        return APP.arabize_game(g, cfg, APP.Callbacks(log=lambda m: None, status=lambda m: None))
+
+    def test_prose_filter(self):
+        self.assertTrue(APP._prose("Hello there, how are you?"))
+        self.assertTrue(APP._prose("Game over."))
+        self.assertFalse(APP._prose("Walk Left"))  # اسم حركة تقارن به الأحداث
+        self.assertFalse(APP._prose("Layer 0"))
+        self.assertFalse(APP._prose("images/player walk.png"))
+
+    def test_construct3(self):
+        g = os.path.join(HOME, "C3Game")
+        os.makedirs(os.path.join(g, "scripts"), exist_ok=True)
+        data = {"project": [None, "Layout 1", [["Text", "Welcome to the old mansion, traveler."],
+                                                ["Walk Left", "Layer 0", "images/bg.png"]]]}
+        _write(os.path.join(g, "data.json"), json.dumps(data))
+        js = ('self.C3_JsPropNameTable = [];\nself.C3_ExpressionFuncs = [\n () => "You found the key!",\n'
+              ' () => "Walk Left",\n () => \'It\\\'s locked, you need a key.\'\n];\nvar x = "Not inside the list at all";\n')
+        _write(os.path.join(g, "scripts", "c3runtime.js"), js)
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "construct")
+        r = self._run(g)
+        self.assertTrue(r.get("ok"), r)
+        d2 = json.loads(_read(os.path.join(g, "data.json")))
+        self.assertTrue(H.has_arabic(d2["project"][2][0][1]))
+        self.assertEqual(d2["project"][2][1], ["Walk Left", "Layer 0", "images/bg.png"])
+        js2 = _read(os.path.join(g, "scripts", "c3runtime.js"))
+        self.assertIn('"Walk Left"', js2)
+        self.assertNotIn("You found the key!", js2)
+        self.assertNotIn("It\\'s locked", js2)
+        self.assertIn('"Not inside the list at all"', js2)
+
+    def _love_zip(self, path, stub=b""):
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("main.lua", 'local img = love.graphics.newImage("gfx/the hero sprite.png")\n'
+                                   'function love.draw()\n  love.graphics.print("Press any key to start the game.", 10, 10)\n'
+                                   '  -- "A comment that should never change at all"\n'
+                                   '  local t = { ["Key with spaces in it"] = 1 }\nend\n')
+            z.writestr("dialog.lua", "return { 'Hello traveler, welcome!', [[This is a long bracket string here.]] }\n")
+        with open(path, "wb") as f:
+            f.write(stub + buf.getvalue())
+
+    def test_love_archive_and_fused_exe(self):
+        import zipfile
+        for name, stub in (("game.love", b""), ("Game.exe", b"MZ" + b"\0" * 300)):
+            g = os.path.join(HOME, "Love_" + name.replace(".", "_"))
+            os.makedirs(g, exist_ok=True)
+            if name.endswith(".exe"):
+                _write(os.path.join(g, "love.dll"), "x")
+            self._love_zip(os.path.join(g, name), stub)
+            self.assertEqual(APP.detect_game(g)["engine"], "love")
+            r = self._run(g)
+            self.assertTrue(r.get("ok"), r)
+            with open(os.path.join(g, name), "rb") as f:
+                raw = f.read()
+            self.assertTrue(raw.startswith(stub))
+            with zipfile.ZipFile(os.path.join(g, name)) as z:
+                main = z.read("main.lua").decode()
+                dlg = z.read("dialog.lua").decode()
+                self.assertIn("arabizer_font.lua", z.namelist())
+                self.assertIn(APP.LOVE_FONT_FILE, z.namelist())
+            self.assertTrue(main.startswith('pcall(require, "arabizer_font")'))
+            self.assertIn('newImage("gfx/the hero sprite.png")', main)
+            self.assertNotIn("Press any key", main)
+            self.assertIn('"A comment that should never change at all"', main)
+            self.assertIn('["Key with spaces in it"]', main)
+            self.assertNotIn("Hello traveler", dlg)
+            self.assertNotIn("long bracket", dlg)
+
+    def test_love_loose_folder(self):
+        g = os.path.join(HOME, "LoveLoose")
+        os.makedirs(g, exist_ok=True)
+        _write(os.path.join(g, "conf.lua"), "function love.conf(t) t.title = 'x' end\n")
+        _write(os.path.join(g, "main.lua"), 'function love.draw() love.graphics.print("Thanks for playing this game!") end\n')
+        self.assertEqual(APP.detect_game(g)["engine"], "love")
+        self.assertTrue(self._run(g).get("ok"))
+        main = _read(os.path.join(g, "main.lua"))
+        self.assertTrue(main.startswith('pcall(require, "arabizer_font")'))
+        self.assertNotIn("Thanks for playing", main)
+        self.assertTrue(os.path.isfile(os.path.join(g, APP.LOVE_FONT_FILE)))
+        APP.restore_original(g)
+        self.assertIn("Thanks for playing", _read(os.path.join(g, "main.lua")))
+        self.assertFalse(os.path.isfile(os.path.join(g, APP.LOVE_FONT_FILE)))
+
+    @staticmethod
+    def _ber(v):
+        out = [v & 0x7F]
+        v >>= 7
+        while v:
+            out.append((v & 0x7F) | 0x80)
+            v >>= 7
+        return bytes(reversed(out))
+
+    def _chunks(self, d, end=True):
+        b = b""
+        for cid, data in d.items():
+            b += self._ber(cid) + self._ber(len(data)) + data
+        return b + (b"\0" if end else b"")
+
+    def _arr(self, items):
+        b = self._ber(len(items))
+        for idx, d in items:
+            b += self._ber(idx) + self._chunks(d)
+        return b
+
+    def _cmds(self, cmds):
+        b = b""
+        for code, text in cmds:
+            t = text.encode()
+            b += self._ber(code) + self._ber(0) + self._ber(len(t)) + t + self._ber(0)
+        return b
+
+    def test_rm2k_easyrpg_po(self):
+        g = os.path.join(HOME, "RM2kGame")
+        os.makedirs(g, exist_ok=True)
+        cmds = self._cmds([(10110, "Hello there, friend."), (20110, "How are you today?"),
+                           (10140, "Yes, please/No thanks"), (0, "")])
+        ldb = self._ber(11) + b"LcfDataBase" + self._chunks({
+            0x0B: self._arr([(1, {1: b"Alex", 2: b"The brave hero"})]),
+            0x15: self._chunks({0x72: b"New Game", 0x73: b"Load Game"}),
+            0x19: self._arr([(1, {1: b"Intro", 0x16: cmds})]),
+        }, end=False)
+        with open(os.path.join(g, "RPG_RT.ldb"), "wb") as f:
+            f.write(ldb)
+        _write(os.path.join(g, "RPG_RT.lmt"), "x")
+        lmu = self._ber(10) + b"LcfMapUnit" + self._chunks({
+            0x51: self._arr([(1, {1: b"EV0001", 0x05: self._arr([(1, {0x34: self._cmds(
+                [(10110, "The door is locked tight."), (0, "")])})])})])}, end=False)
+        with open(os.path.join(g, "Map0001.lmu"), "wb") as f:
+            f.write(lmu)
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "rm2k")
+        ext = APP.rm2k_extract(g)
+        self.assertIn(("", ["Hello there, friend.", "How are you today?"], "msg"), ext["RPG_RT.ldb.common.po"])
+        self.assertIn(("", ["Yes, please", "No thanks"], "choice"), ext["RPG_RT.ldb.common.po"])
+        self.assertIn(("terms.new_game", ["New Game"], "db"), ext["RPG_RT.ldb.po"])
+        self.assertIn(("actors.title", ["The brave hero"], "db"), ext["RPG_RT.ldb.po"])
+        self.assertIn(("", ["The door is locked tight."], "msg"), ext["Map0001.po"])
+        r = self._run(g)
+        self.assertTrue(r.get("ok"), r)
+        ld = os.path.join(g, "Language", "Arabic")
+        self.assertIn("Name=العربية", _read(os.path.join(ld, "Meta.ini")))
+        common = _read(os.path.join(ld, "RPG_RT.ldb.common.po"))
+        self.assertIn('msgid ""\n"Hello there, friend.\\n"\n"How are you today?"\n', common)
+        self.assertIn('msgid ""\n"Yes, please\\n"\n"No thanks"\n', common)
+        dbpo = _read(os.path.join(ld, "RPG_RT.ldb.po"))
+        self.assertIn('msgctxt terms.new_game\nmsgid "New Game"\nmsgstr "', dbpo)
+        self.assertTrue(H.has_arabic(dbpo))
+        self.assertIn('msgid "The door is locked tight."', _read(os.path.join(ld, "Map0001.po")))
+        self.assertTrue(os.path.isfile(os.path.join(ld, "Font", "Font.ttf")))
+        with open(os.path.join(g, "RPG_RT.ldb"), "rb") as f:
+            self.assertEqual(f.read(), ldb)  # ملفات اللعبة نفسها لم تتغير
+        fe = APP.find_easyrpg
+        try:  # التشغيل: EasyRPG Player باللغة العربية بدل RPG_RT.exe
+            APP.find_easyrpg = lambda: "/opt/easyrpg-player"
+            how = APP.find_launch({"path": g, "engine": "rm2k"})
+            self.assertEqual((how["kind"], how["player"]), ("easyrpg", "/opt/easyrpg-player"))
+        finally:
+            APP.find_easyrpg = fe
+        APP.restore_original(g)  # «استرجاع الأصل» يحذف ملفات الترجمة والخط
+        self.assertFalse(os.path.isfile(os.path.join(ld, "RPG_RT.ldb.po")))
+        self.assertFalse(os.path.isfile(os.path.join(ld, "Font", "Font.ttf")))
 
 
 class LibgdxBitmapFonts(unittest.TestCase):

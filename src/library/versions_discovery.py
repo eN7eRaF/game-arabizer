@@ -456,6 +456,9 @@ def find_launch(entry):
             except OSError:
                 pass
         return {"kind": "sh", "target": bep_sh}
+    ez = find_easyrpg() if os.path.isdir(os.path.join(root, "Language", RM2K_LANG_DIR)) else None
+    if ez and entry.get("native") is not False:  # لعبة RPG Maker 2000/2003 معرّبة: RPG_RT.exe لا يعرض العربية
+        return {"kind": "easyrpg", "target": root, "player": ez}
     gid = gamehub_appid(root, entry) if sys.platform == "darwin" else None
     if gid:  # لعبة مثبتة من GameHub
         if gamehub_prefers(entry, root):

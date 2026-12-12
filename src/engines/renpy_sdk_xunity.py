@@ -322,6 +322,8 @@ def launch_game(entry):
             p.arabizer_log = logp
             p.arabizer_native = True
             return p, None
+        if k == "easyrpg":  # RPG Maker 2000/2003 بالعربية: EasyRPG Player مع ملفات الترجمة
+            return subprocess.Popen([how["player"], "--project-path", t, "--language", RM2K_LANG_DIR], cwd=t), None
         if k == "nwjs":
             nw = find_nwjs()
             if not nw:
