@@ -164,6 +164,12 @@ def dl_finished(self, key, path, msg, root):
 
 
 def dl_pause(self, key):
+    wr = getattr(self, "web_dls", {}).get(key)
+    if wr is not None:  # تنزيل من المتصفح المدمج (F95zone)
+        wr.pause()
+        dl_update(key, status="paused")
+        self.ops_refresh()
+        return
     if key == self.dl_active and self.dl_stop_ev is not None:
         self.dl_stop_ev.set()
     else:
@@ -175,6 +181,15 @@ def dl_pause(self, key):
 def dl_resume(self, key):
     """استئناف (يكمل من حيث توقف) أو إعادة المحاولة بعد خطأ."""
     self.dl_boot()
+    wr = getattr(self, "web_dls", {}).get(key)
+    if wr is not None:
+        wr.resume()
+        dl_update(key, status="downloading", err=None)
+        self.ops_page_refresh(True)
+        return
+    if (dl_load().get(key) or {}).get("store") == "f95":
+        self.dl_open_browser(key)
+        return
     dl_update(key, status="queued", err=None)
     self.stores_busy.add(dl_base_key(key))
     self.dl_kick()
@@ -186,7 +201,12 @@ def dl_cancel_ui(self, key):
     if QtWidgets.QMessageBox.question(
             self, j.get("title") or "", "إلغاء التحميل وحذف ما حُمّل منه؟") != QtWidgets.QMessageBox.StandardButton.Yes:
         return
-    if key == self.dl_active and self.dl_stop_ev is not None:
+    wr = getattr(self, "web_dls", {}).pop(key, None)
+    if wr is not None:
+        dl_update(key, status="cancelled")
+        wr.cancel()
+        dl_cancel(key)
+    elif key == self.dl_active and self.dl_stop_ev is not None:
         self.dl_cancel_after.add(key)
         dl_update(key, status="cancelled")
         self.dl_stop_ev.set()
@@ -426,6 +446,11 @@ def dl_row_tick(self, row):
 def dl_open_browser(self, key):
     j = dl_load().get(key) or {}
     if not j.get("ext_url"):
+        return
+    if j.get("store") == "f95":  # صفحة اللعبة في المتجر المدمج: التنزيل منها يُلتقط مباشرة
+        dl_update(key, status="browser", browser_t=time.time())
+        self.open_f95_store(j.get("url") or j["ext_url"])
+        self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
         return
     dl_update(key, browser_t=time.time(), status="browser")
     self.open_url(j["ext_url"])

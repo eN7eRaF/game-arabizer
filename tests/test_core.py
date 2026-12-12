@@ -2724,5 +2724,37 @@ class ExternalLinksAndParts(unittest.TestCase):
             APP._extract_any = orig
 
 
+class F95StoreAndWebLogin(unittest.TestCase):
+    """متجر F95zone داخل البرنامج والدخول من الصفحات الرسمية."""
+
+    def test_f95_job_goes_to_portal(self):
+        g = {"store": "f95", "id": "123", "key": "f95:123", "title": "My Game", "url": "https://f95zone.to/threads/my-game.123/"}
+        j = APP.dl_enqueue(g)
+        self.assertIn("F95zone", j["dest"])
+        path, msg = APP.dl_run("f95:123", lambda: False)
+        self.assertEqual(msg, "BROWSER")
+        j = APP.dl_load()["f95:123"]
+        self.assertEqual((j["status"], j["ext_url"]), ("browser", "https://f95zone.to/threads/my-game.123/"))
+        APP.dl_cancel("f95:123")
+
+    def test_steam_cookie_used_for_private_list(self):
+        seen = {}
+        orig = APP._sreq, APP.steam_platforms
+
+        def fake(url, form=None, headers=None, **k):
+            seen.setdefault("h", headers)
+            if "/games/" in url:
+                return 'data-profile-gameslist="{&quot;rgGames&quot;:[{&quot;appid&quot;:10,&quot;name&quot;:&quot;CS&quot;}]}"'
+            return ""
+        APP._sreq, APP.steam_platforms = fake, lambda ids: {}
+        try:
+            acc, n = APP.steam_link("76561198000000001", cookie="steamLoginSecure=abc")
+        finally:
+            APP._sreq, APP.steam_platforms = orig
+            APP.store_logout("steam")
+        self.assertEqual(acc["cookie"], "steamLoginSecure=abc")
+        self.assertEqual(seen["h"], {"Cookie": "steamLoginSecure=abc"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -38,6 +38,7 @@ ui/qt_start.py
 ui/widgets_basic.py
 ui/widgets_pages.py
 ui/screen_overlay.py
+ui/web_portal.py
 ui/main_window.py
 bigscreen/main_bigscreen.py
 ui/main_library.py
@@ -50,6 +51,7 @@ ui/main_screen.py
 update/main_update.py
 ui/main_accounts_media.py
 ui/main_stores.py
+ui/main_web.py
 ui/main_pages.py
 ui/main_settings_extra.py
 ui/main_nav.py

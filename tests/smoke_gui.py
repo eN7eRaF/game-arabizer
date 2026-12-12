@@ -206,6 +206,13 @@ def drive():
     results = {}
     state = {"step": "init", "t": time.time()}
 
+    def qt_web_ok():
+        try:
+            from PySide6 import QtWebEngineWidgets  # noqa
+            return True
+        except Exception:  # noqa
+            return False
+
     def steps():
         w = None
         t_end = time.time() + 30
@@ -538,6 +545,13 @@ def drive():
                                                        "host": "mega.nz"}]) == []
         w.dl_forget("itch:992")
         ok("✔ الروابط الخارجية: صف «من المتصفح» + اختيار الملف + نافذة اختيار الأجزاء")
+
+        state["step"] = "web login + f95 store"  # الدخول من الموقع الرسمي، ومتجر F95zone داخل البرنامج
+        assert w.findChild(QtWidgets.QPushButton, "f95StoreBtn") is not None, "زر متجر F95zone مفقود"
+        assert app_mod.load_cfg  # noqa
+        _wp = w.f95_game_title({"id": "1", "title": "Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone"})
+        assert _wp == ("My Game", "v1.2"), _wp
+        ok("✔ متجر F95zone وتسجيل الدخول الرسمي (المتصفح المدمج: %s)" % ("متاح" if qt_web_ok() else "غير مثبت"))
 
         state["step"] = "missing game menu"  # لعبة حُذفت من مكانها: «إزالة من المكتبة» أول القائمة
         _mm = w.build_game_menu("/no/such/game", {"name": "Gone"})

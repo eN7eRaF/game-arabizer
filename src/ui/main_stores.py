@@ -46,6 +46,10 @@ def build_stores_page(self):
             pass
         head.addWidget(cb)
         cb.setVisible(cb is self.stores_sort)  # النظام والحالة في لوحة «فلترة»
+    f95b = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
+                  "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
+    f95b.setObjectName("f95StoreBtn")
+    head.addWidget(f95b)
     rb = button("", "pillIcon", lambda: self.stores_refresh(True), "تحديث قوائم ألعابك من المنصات")
     rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
     head.addWidget(rb)
@@ -430,8 +434,15 @@ def stores_watch(self):
     threading.Thread(target=job, daemon=True).start()
 
 # ---------- نافذة ربط حساب ----------
-def store_link_dialog(self, kind):
-    """ربط حساب منصة: الدخول من صفحتها الرسمية في متصفحك، ثم لصق ما يظهر لك. لا نرى كلمة المرور."""
+def store_link_dialog(self, kind, manual=False):
+    """ربط حساب منصة: صفحة الدخول الرسمية داخل البرنامج (بالتحقق بخطوتين وباركود Steam)، يُربط الحساب وحده بعدها.
+    manual: الطريقة القديمة (مفتاح API / لصق الرمز من متصفحك)."""
+    if not manual and kind in WEB_LOGIN:
+        r = self.web_login(kind)
+        if r is not None:
+            return r
+        if web_engine() is None:
+            return False
     if kind == "f95":
         if self.f95_login_dialog():
             self.accounts_after_link()
