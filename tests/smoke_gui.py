@@ -400,6 +400,8 @@ def drive():
         t_end = time.time() + 30
         while True:
             w.gp_job_refresh()
+            # الصفحة قد يُعاد بناؤها في الخلفية (فحص الجودة/الصور): الزر القديم يُحذف فنأخذ الجديد
+            ab = (w.gp or {}).get("abtn") or ab
             if ab.state == "done" or time.time() > t_end:
                 break
             yield 300
@@ -568,6 +570,25 @@ def drive():
         _wp = w.f95_game_title({"id": "1", "title": "Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone"})
         assert _wp == ("My Game", "v1.2"), _wp
         ok("✔ متجر F95zone وتسجيل الدخول الرسمي (المتصفح المدمج: %s)" % ("متاح" if qt_web_ok() else "غير مثبت"))
+
+        state["step"] = "multi-part game"  # أجزاء لعبة واحدة: بطاقة واحدة + قائمة اختيار الجزء + محدد في صفحة اللعبة
+        _l0 = app_mod.lib_load()
+        _pp = [os.path.join(os.path.expanduser("~"), "MP", n) for n in ("A", "B")]
+        for _q in _pp:
+            os.makedirs(_q, exist_ok=True)
+        app_mod.lib_save(_l0 + [{"name": "MP — Part I", "path": _pp[0], "group": "itch:77", "group_name": "MP"},
+                                {"name": "MP — Part II", "path": _pp[1], "group": "itch:77", "group_name": "MP"}])
+        w.refresh_library()
+        yield 400
+        assert sum(1 for _p in w.tiles if _p in _pp) == 1, "أجزاء اللعبة ظهرت أكثر من بطاقة"
+        w.open_game(_pp[0])
+        yield 400
+        assert w.findChild(QtWidgets.QComboBox, "partCombo") is not None, "محدد الأجزاء مفقود في صفحة اللعبة"
+        app_mod.lib_save(_l0)
+        w.go(0)
+        w.refresh_library()
+        yield 200
+        ok("✔ لعبة بأجزاء: بطاقة واحدة ومحدد للأجزاء")
 
         state["step"] = "missing game menu"  # لعبة حُذفت من مكانها: «إزالة من المكتبة» أول القائمة
         _mm = w.build_game_menu("/no/such/game", {"name": "Gone"})

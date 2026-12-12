@@ -664,3 +664,73 @@ def lib_fix_names():
     if ch:
         lib_save(items)
     return ch
+
+
+# ---------- ألعاب بأجزاء (Futa Quest: Part I / II / III من صفحة itch واحدة) ----------
+def lib_groups_sync():
+    """يربط أجزاء اللعبة الواحدة (تنزيلات «itch:123#456» من صفحة واحدة) بحقل group، فتظهر في المكتبة لعبةً واحدة
+    ويُختار الجزء عند التشغيل. يعيد عدد ما تغيّر."""
+    try:
+        jobs = dl_load()
+    except Exception:  # noqa
+        return 0
+    by_dest = {}
+    bases = {k.split("#")[0] for k in jobs if "#" in k}
+    for k, j in jobs.items():
+        if ("#" in k or k in bases) and j.get("dest"):
+            by_dest[os.path.abspath(j["dest"])] = (j.get("base_key") or k.split("#")[0], j.get("title") or "")
+    items = lib_load()
+    ch = 0
+    for x in items:
+        p = os.path.abspath(x.get("path") or "")
+        hit = None
+        for d, v in by_dest.items():
+            if p == d or p.startswith(d + os.sep):
+                hit = v
+                break
+        if hit and x.get("group") != hit[0]:
+            x["group"] = hit[0]
+            if " — " in (hit[1] or "") and not x.get("group_name"):
+                x["group_name"] = hit[1].split(" — ")[0].strip()
+            ch += 1
+    if ch:
+        lib_save(items)
+    return ch
+
+
+def lib_group_members(e, items=None):
+    """أجزاء نفس اللعبة (بما فيها e نفسها) مرتبة بالاسم."""
+    g = (e or {}).get("group")
+    if not g:
+        return [e] if e else []
+    items = items if items is not None else lib_load()
+    return sorted([x for x in items if x.get("group") == g], key=lambda x: (x.get("name") or "").lower())
+
+
+def lib_part_label(e):
+    """اسم الجزء وحده: «[18+] Futa Quest — Part I» ← «Part I»."""
+    n = (e or {}).get("name") or ""
+    return n.split(" — ", 1)[1] if " — " in n else n
+
+
+def lib_collapse_groups(items):
+    """للعرض: جزء واحد لكل مجموعة (آخر ما لُعب، وإلا آخر ما أضيف) يحمل _parts = عدد الأجزاء."""
+    out, seen = [], {}
+    for x in items:
+        g = x.get("group")
+        if not g:
+            out.append(x)
+            continue
+        if g in seen:
+            cur = out[seen[g]]
+            cur["_parts"] = cur.get("_parts", 1) + 1
+            if (x.get("last_played") or x.get("added") or 0) > (cur.get("last_played") or cur.get("added") or 0):
+                y = dict(x, _parts=cur["_parts"])
+                out[seen[g]] = y
+            continue
+        seen[g] = len(out)
+        out.append(dict(x, _parts=1))
+    for x in out:
+        if x.get("_parts", 1) > 1 and x.get("group_name"):
+            x["_display"] = x["group_name"]
+    return out

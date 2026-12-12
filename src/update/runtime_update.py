@@ -23,17 +23,31 @@ def install_web_engine(prog=None, step=None):
         out.append("import check rc=%s: %s" % (r.returncode, ((r.stdout or "") + (r.stderr or ""))[-1500:]))
         return r.returncode == 0 and "ok" in (r.stdout or "")
     ok = False
-    for force in (False, True):
+    if check():
+        ok = True
+    # من PySide6 6.12 صار QtWebEngine حزمة مستقلة: PySide6-WebEngine (إصدارها 6.12.0.140 = PySide6 + Chromium)؛
+    # وقبلها كان داخل PySide6-Addons
+    base = ".".join(ver.split(".")[:3])
+    plans = []
+    try:
+        new = tuple(int(x) for x in base.split(".")[:2]) >= (6, 12)
+    except ValueError:
+        new = True
+    if new:
+        plans += [["PySide6-WebEngine==%s.*" % base], ["PySide6-WebEngine==%s.*" % base, "--no-cache-dir", "--force-reinstall",
+                                                       "--no-deps"]]
+    plans += [["PySide6-Addons==%s" % ver], ["PySide6-Addons==%s" % ver, "--force-reinstall", "--no-deps", "--no-cache-dir"]]
+    for i, extra in enumerate(plans):
+        if ok:
+            break
         if step:
-            step("⏳ تنزيل المتصفح المدمج وتثبيته... (حوالي 300 ميغابايت، قد يستغرق دقائق)" if not force else
-                 "⏳ إعادة تثبيت المتصفح المدمج (ملفاته ناقصة)...")
-        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-               "PySide6-Addons==%s" % ver] + (["--force-reinstall", "--no-deps", "--no-cache-dir"] if force else [])
+            step("⏳ تنزيل المتصفح المدمج وتثبيته... (قد يستغرق دقائق)" if i == 0 else
+                 "⏳ محاولة أخرى لتثبيت المتصفح المدمج (%d)..." % (i + 1))
+        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check"] + extra
         r = subprocess.run(cmd, creationflags=_NOWIN, capture_output=True, text=True)
         out.append("$ %s\nrc=%s\n%s" % (" ".join(cmd[2:]), r.returncode, ((r.stdout or "") + (r.stderr or ""))[-3000:]))
         if r.returncode == 0 and check():
             ok = True
-            break
     try:
         with open(logp, "w", encoding="utf-8") as f:
             f.write("\n".join(out) + "\n")

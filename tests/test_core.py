@@ -1026,6 +1026,22 @@ class RenpyOldGui(unittest.TestCase):
         self.assertFalse([d for d in diag if "error" in d], diag)
         self.assertEqual(g["style"].say_dialogue.text_align, 1.0)
 
+    def test_nvl_phone_text_not_moved(self):
+        """Edgefield: رسائل الهاتف (NVL) ظهرت فقاعات فارغة: موضع/عرض صندوق الحوار دُفع على نصها."""
+        g, diag = self._run(True)
+        cb = g["config"].say_arguments_callback
+
+        class Ch(object):
+            name, mode, screen = "val", "say", "say"
+        _, kw = cb(Ch(), "hi")
+        self.assertEqual(kw.get("what_xminimum"), 700)
+        nv = Ch()
+        nv.mode, nv.screen = "nvl", "nvl"
+        _, kw = cb(nv, "hi")
+        self.assertNotIn("what_xminimum", kw)
+        self.assertNotIn("what_xpos", kw)
+        self.assertTrue(kw.get("what_text_align") == 1.0 or kw.get("what_textalign") == 1.0)
+
     def test_new_gui_unchanged(self):
         g, diag = self._run(True)
         self.assertEqual(g["_ar_wrap_w"][0], 700)
@@ -2778,6 +2794,33 @@ class GameNamesFromUploads(unittest.TestCase):
             self.assertEqual([x["name"] for x in APP.lib_load()], ["Edgefield", "Futa Quest — Part II", "Keep — Me"])
         finally:
             APP.lib_save(old)
+
+
+class MultiPartGames(unittest.TestCase):
+    """Futa Quest: أجزاء من صفحة itch واحدة تظهر لعبة واحدة، ويُختار الجزء عند التشغيل."""
+
+    def test_group_and_collapse(self):
+        old_l, old_d = APP.lib_load(), APP.dl_load()
+        base = os.path.join(HOME, "Games", "itch")
+        p1, p2 = os.path.join(base, "FQ  Part I"), os.path.join(base, "FQ  Part II")
+        for q in (p1, p2):
+            os.makedirs(q, exist_ok=True)
+        APP.dl_save({"itch:5#1": {"key": "itch:5#1", "base_key": "itch:5", "dest": p1, "title": "FQ — Part I"},
+                     "itch:5#2": {"key": "itch:5#2", "base_key": "itch:5", "dest": p2, "title": "FQ — Part II"}})
+        APP.lib_save([{"name": "FQ — Part I", "path": p1, "last_played": 5},
+                      {"name": "FQ — Part II", "path": p2, "added": 9}, {"name": "Other", "path": base}])
+        try:
+            self.assertEqual(APP.lib_groups_sync(), 2)
+            items = APP.lib_load()
+            self.assertEqual({x.get("group") for x in items[:2]}, {"itch:5"})
+            shown = APP.lib_collapse_groups(items)
+            self.assertEqual(len(shown), 2)
+            fq = [x for x in shown if x.get("group")][0]
+            self.assertEqual((fq["_parts"], fq["_display"]), (2, "FQ"))
+            self.assertEqual([APP.lib_part_label(x) for x in APP.lib_group_members(items[0])], ["Part I", "Part II"])
+        finally:
+            APP.lib_save(old_l)
+            APP.dl_save(old_d)
 
 
 if __name__ == "__main__":

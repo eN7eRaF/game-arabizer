@@ -1,8 +1,22 @@
 # @arabizer-part indent=8
 # ================= تشغيل الألعاب =================
-def play(self, p, skip_upd=False):
+def play(self, p, skip_upd=False, part_ok=False):
     e = lib_get(p)
     if not e:
+        return
+    parts = lib_group_members(e) if e.get("group") and not part_ok else []
+    if len(parts) > 1:  # لعبة بأجزاء: قائمة تختار منها الجزء (آخر جزء لُعب معلَّم)
+        last = max(parts, key=lambda x: x.get("last_played") or 0)
+        m = QtWidgets.QMenu(self)
+        m.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        hdr = m.addAction("أي جزء تريد أن تلعب؟")
+        hdr.setEnabled(False)
+        m.addSeparator()
+        for x in parts:
+            a = m.addAction(("▶  " if x is last and x.get("last_played") else "     ") + lib_part_label(x))
+            a.setEnabled(os.path.exists(x.get("path") or ""))
+            a.triggered.connect(lambda *_, q=x["path"]: self.play(q, skip_upd, part_ok=True))
+        m.exec(QtGui.QCursor.pos())
         return
     skipped = getattr(self, "_upd_skip", set())
     if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") \

@@ -733,10 +733,11 @@ def _do_refresh_library(self):
         try:
             lib_prune_missing()
             lib_fix_names()
+            lib_groups_sync()
         except Exception:  # noqa
             pass
     every = lib_load()
-    items = list(every)
+    items = lib_collapse_groups(every)  # الأجزاء المتعددة للعبة واحدة تظهر لعبةً واحدة
     q = str(self.lib_search.text()).strip().lower() if hasattr(self, "lib_search") else ""
     q = "" if q.startswith("<") else q
     if q:
