@@ -349,6 +349,7 @@ func _ready():
 		h.request_completed.connect(_done.bind(h))
 		idle.append(h)
 	get_tree().node_added.connect(_added)
+	_prefill.call_deferred()
 	_walk(get_tree().root)
 	var t = Timer.new()
 	t.wait_time = 0.3
@@ -388,6 +389,8 @@ func _apply(n):
 	if seen.has(id) and seen[id] == s:
 		return
 	seen[id] = s
+	# نص العنصر قد يكون مفتاح ترجمة (MENU_NEW_GAME) واللاعب يرى tr(المفتاح): نترجم ما يظهر فعلاً
+	s = _shown(n, s)
 	if not _want(s):
 		return
 	if cache.has(s):
@@ -398,6 +401,43 @@ func _apply(n):
 			seen[id] = t
 	else:
 		_ask(s)
+
+
+func _shown(n, s):
+	var auto = true
+	if n.has_method("can_auto_translate"):
+		auto = n.can_auto_translate()
+	elif "auto_translate" in n:
+		auto = n.auto_translate
+	if not auto or typeof(s) != TYPE_STRING or s == "":
+		return s
+	return str(n.tr(s))
+
+
+func _prefill():
+	# كل نصوص ملف ترجمة اللعبة (الحوارات والقوائم) تُرسل مرة واحدة فتُترجم في الخلفية قبل أن تظهر
+	if PORT <= 1 or not TranslationServer.has_method("get_translation_object"):
+		return
+	var loc = TranslationServer.get_locale()
+	var msgs = []
+	for lc in [loc, loc.substr(0, 2), "en"]:
+		var t = TranslationServer.get_translation_object(lc)
+		if t != null and t.has_method("get_translated_message_list"):
+			msgs = t.get_translated_message_list()
+			if msgs.size() > 0:
+				break
+	var out = []
+	for m in msgs:
+		var s = str(m)
+		if _want(s) and not cache.has(s):
+			out.append(s)
+	if out.is_empty():
+		return
+	var h = HTTPRequest.new()
+	h.set("timeout", 30.0)
+	add_child(h)
+	h.request_completed.connect(func(_r, _c, _hd, _b): h.queue_free())
+	h.request("http://127.0.0.1:%d/prefill" % PORT, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(out))
 
 
 func _tick():

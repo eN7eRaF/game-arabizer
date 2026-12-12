@@ -146,8 +146,12 @@ def detect_godot_pck(f, names):
                and not e["path"].startswith(("res://.godot/", "res://addons/", ".godot/", "addons/"))]
         eng = "godot3" if info["gv"][0] == 3 else "godot4"
         if not txt:
+            has_tr = any(e["path"].lower().endswith(".translation") for e in info["files"])
             return {"engine": eng, "label": ENGINE_PRESETS[eng][0], "root": f, "files": [], "gd_pck": pk,
-                    "note": "لم أجد نصوصاً قابلة للتعريب داخل أرشيف اللعبة (نصوصها مخزنة بصيغة ثنائية مضغوطة)."}
+                    "note": ("نصوص اللعبة في ملف ترجمة Godot مضغوط (‎.translation‎): تُعرَّب أثناء اللعب — "
+                             "شغّلها والبرنامج مفتوح، فتُترجم حواراتها وقوائمها كلها في الخلفية من أول تشغيل."
+                             if has_tr else
+                             "لم أجد نصوصاً قابلة للتعريب داخل أرشيف اللعبة (نصوصها مخزنة بصيغة ثنائية مضغوطة).")}
         work = os.path.join(f, "_arabizer_work", "godot")
         rels = {e["path"]: e for e in txt}
 

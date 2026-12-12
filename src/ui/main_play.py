@@ -40,6 +40,14 @@ def play(self, p, skip_upd=False):
                 proton_dll_override(detect_game(p).get("root") or p, _dl, lambda m: None)
         except Exception:  # noqa
             pass
+    if e.get("engine") in ("godot3", "godot4"):
+        try:  # إضافة الترجمة أثناء اللعب من إصدار أقدم: نحدّثها قبل التشغيل (مثل مفاتيح الترجمة في Godot 4)
+            _gi = detect_game(p)
+            _gs = os.path.join(_gi.get("root") or p, GODOT_LIVE_SCRIPT)
+            if os.path.isfile(_gs) and VERSION not in open(_gs, encoding="utf-8", errors="replace").read(400):
+                install_godot_live(_gi, lambda m: None)
+        except Exception:  # noqa
+            pass
     if e.get("engine") == "unity":
         try:
             unity_clean_autotr(p)

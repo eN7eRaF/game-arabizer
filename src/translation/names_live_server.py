@@ -293,21 +293,40 @@ class LiveServer:
         self.count = 0
         self.httpd = None
         self.q = queue.Queue()
+        self.pre = set()  # نصوص في صف الترجمة المسبقة لم تُطلب بعد
+        self.pq = queue.Queue()  # ترجمة مسبقة لكل نصوص اللعبة (Godot: ملف الترجمة الإنجليزي كاملاً)
         self.inflight = {}  # نص -> حدث الانتظار (نص واحد لا يُترجم مرتين)
         threading.Thread(target=self._worker, daemon=True).start()
 
     def _worker(self):
         """يجمع الطلبات التي تصل معاً (قوائم، رسائل هاتف) ويترجمها في طلب واحد."""
         while True:
-            batch = [self.q.get()]
+            try:  # ما تعرضه اللعبة الآن أولاً، ثم الترجمة المسبقة (/prefill) في الخلفية
+                batch = [self.q.get(timeout=0.25)]
+                src = self.q
+            except queue.Empty:
+                try:
+                    batch = [self.pq.get_nowait()]
+                    src = self.pq
+                except queue.Empty:
+                    continue
             t0 = time.time()
             # نجمع ما يصل متتابعاً فقط: XUnity يرسل جملة جملة، فانتظار ثابت 0.35 ثانية كان يبطئ كل سطر
             while len(batch) < 30 and time.time() - t0 < 0.35:
                 try:
-                    batch.append(self.q.get(timeout=0.04))
+                    batch.append(src.get(timeout=0.04) if src is self.q else src.get_nowait())
                 except queue.Empty:
                     break
             texts = list(dict.fromkeys(batch))
+            if src is self.pq:  # ما طلبته اللعبة أثناء الانتظار نُقل للصف الأول وقد تُرجم
+                with self.lock:
+                    texts = [t for t in texts if t in self.pre and t not in self.memory]
+                    self.pre.difference_update(texts)
+                if not texts:
+                    continue
+            else:
+                with self.lock:
+                    self.pre.difference_update(texts)
             err = None
             tr0 = None
             res = {}
@@ -369,6 +388,9 @@ class LiveServer:
                 if ev is None:
                     ev = self.inflight[text] = threading.Event()
                     self.q.put(text)
+                elif text in self.pre:  # في صف الترجمة المسبقة: اللعبة تعرضه الآن فيتقدّم
+                    self.pre.discard(text)
+                    self.q.put(text)
         if not t:
             ev.wait(wait)
             with self.lock:
@@ -381,6 +403,22 @@ class LiveServer:
         if mode == "none":
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
+
+    def prefill(self, texts):
+        """يضع نصوص اللعبة كلها في الانتظار لتُترجم في الخلفية قبل أن تظهر. يعيد عدد ما أُضيف."""
+        n = 0
+        with self.lock:
+            for t in texts:
+                if not isinstance(t, str) or not t.strip() or has_arabic(t) or is_button_token(t) or is_data_text(t):
+                    continue
+                if t in self.memory or t in self.inflight or looks_like_name(t) or known_ui(t) or \
+                        re.fullmatch(r"[A-Za-z0-9]+([_.][A-Za-z0-9]+)+", t.strip()):
+                    continue
+                self.inflight[t] = threading.Event()
+                self.pre.add(t)
+                self.pq.put(t)
+                n += 1
+        return n
 
     def save(self):
         try:
@@ -396,6 +434,27 @@ class LiveServer:
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
+
+            def do_POST(self):
+                u = urllib.parse.urlparse(self.path)
+                body, code = b"0", 200
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    data = json.loads(self.rfile.read(min(n, 8 << 20)).decode("utf-8", "replace") or "[]")
+                    if u.path == "/prefill" and isinstance(data, list):
+                        body = str(srv.prefill(data[:20000])).encode()
+                    else:
+                        code = 404
+                except Exception as e:  # noqa
+                    body, code = str(e).encode("utf-8"), 400
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
             def do_GET(self):
                 u = urllib.parse.urlparse(self.path)

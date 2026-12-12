@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.85.2"
+VERSION = "5.85.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6835,8 +6835,12 @@ def detect_godot_pck(f, names):
                and not e["path"].startswith(("res://.godot/", "res://addons/", ".godot/", "addons/"))]
         eng = "godot3" if info["gv"][0] == 3 else "godot4"
         if not txt:
+            has_tr = any(e["path"].lower().endswith(".translation") for e in info["files"])
             return {"engine": eng, "label": ENGINE_PRESETS[eng][0], "root": f, "files": [], "gd_pck": pk,
-                    "note": "لم أجد نصوصاً قابلة للتعريب داخل أرشيف اللعبة (نصوصها مخزنة بصيغة ثنائية مضغوطة)."}
+                    "note": ("نصوص اللعبة في ملف ترجمة Godot مضغوط (‎.translation‎): تُعرَّب أثناء اللعب — "
+                             "شغّلها والبرنامج مفتوح، فتُترجم حواراتها وقوائمها كلها في الخلفية من أول تشغيل."
+                             if has_tr else
+                             "لم أجد نصوصاً قابلة للتعريب داخل أرشيف اللعبة (نصوصها مخزنة بصيغة ثنائية مضغوطة).")}
         work = os.path.join(f, "_arabizer_work", "godot")
         rels = {e["path"]: e for e in txt}
 
@@ -11166,6 +11170,7 @@ func _ready():
 		h.request_completed.connect(_done.bind(h))
 		idle.append(h)
 	get_tree().node_added.connect(_added)
+	_prefill.call_deferred()
 	_walk(get_tree().root)
 	var t = Timer.new()
 	t.wait_time = 0.3
@@ -11205,6 +11210,8 @@ func _apply(n):
 	if seen.has(id) and seen[id] == s:
 		return
 	seen[id] = s
+	# نص العنصر قد يكون مفتاح ترجمة (MENU_NEW_GAME) واللاعب يرى tr(المفتاح): نترجم ما يظهر فعلاً
+	s = _shown(n, s)
 	if not _want(s):
 		return
 	if cache.has(s):
@@ -11215,6 +11222,43 @@ func _apply(n):
 			seen[id] = t
 	else:
 		_ask(s)
+
+
+func _shown(n, s):
+	var auto = true
+	if n.has_method("can_auto_translate"):
+		auto = n.can_auto_translate()
+	elif "auto_translate" in n:
+		auto = n.auto_translate
+	if not auto or typeof(s) != TYPE_STRING or s == "":
+		return s
+	return str(n.tr(s))
+
+
+func _prefill():
+	# كل نصوص ملف ترجمة اللعبة (الحوارات والقوائم) تُرسل مرة واحدة فتُترجم في الخلفية قبل أن تظهر
+	if PORT <= 1 or not TranslationServer.has_method("get_translation_object"):
+		return
+	var loc = TranslationServer.get_locale()
+	var msgs = []
+	for lc in [loc, loc.substr(0, 2), "en"]:
+		var t = TranslationServer.get_translation_object(lc)
+		if t != null and t.has_method("get_translated_message_list"):
+			msgs = t.get_translated_message_list()
+			if msgs.size() > 0:
+				break
+	var out = []
+	for m in msgs:
+		var s = str(m)
+		if _want(s) and not cache.has(s):
+			out.append(s)
+	if out.is_empty():
+		return
+	var h = HTTPRequest.new()
+	h.set("timeout", 30.0)
+	add_child(h)
+	h.request_completed.connect(func(_r, _c, _hd, _b): h.queue_free())
+	h.request("http://127.0.0.1:%d/prefill" % PORT, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(out))
 
 
 func _tick():
@@ -13516,21 +13560,40 @@ class LiveServer:
         self.count = 0
         self.httpd = None
         self.q = queue.Queue()
+        self.pre = set()  # نصوص في صف الترجمة المسبقة لم تُطلب بعد
+        self.pq = queue.Queue()  # ترجمة مسبقة لكل نصوص اللعبة (Godot: ملف الترجمة الإنجليزي كاملاً)
         self.inflight = {}  # نص -> حدث الانتظار (نص واحد لا يُترجم مرتين)
         threading.Thread(target=self._worker, daemon=True).start()
 
     def _worker(self):
         """يجمع الطلبات التي تصل معاً (قوائم، رسائل هاتف) ويترجمها في طلب واحد."""
         while True:
-            batch = [self.q.get()]
+            try:  # ما تعرضه اللعبة الآن أولاً، ثم الترجمة المسبقة (/prefill) في الخلفية
+                batch = [self.q.get(timeout=0.25)]
+                src = self.q
+            except queue.Empty:
+                try:
+                    batch = [self.pq.get_nowait()]
+                    src = self.pq
+                except queue.Empty:
+                    continue
             t0 = time.time()
             # نجمع ما يصل متتابعاً فقط: XUnity يرسل جملة جملة، فانتظار ثابت 0.35 ثانية كان يبطئ كل سطر
             while len(batch) < 30 and time.time() - t0 < 0.35:
                 try:
-                    batch.append(self.q.get(timeout=0.04))
+                    batch.append(src.get(timeout=0.04) if src is self.q else src.get_nowait())
                 except queue.Empty:
                     break
             texts = list(dict.fromkeys(batch))
+            if src is self.pq:  # ما طلبته اللعبة أثناء الانتظار نُقل للصف الأول وقد تُرجم
+                with self.lock:
+                    texts = [t for t in texts if t in self.pre and t not in self.memory]
+                    self.pre.difference_update(texts)
+                if not texts:
+                    continue
+            else:
+                with self.lock:
+                    self.pre.difference_update(texts)
             err = None
             tr0 = None
             res = {}
@@ -13592,6 +13655,9 @@ class LiveServer:
                 if ev is None:
                     ev = self.inflight[text] = threading.Event()
                     self.q.put(text)
+                elif text in self.pre:  # في صف الترجمة المسبقة: اللعبة تعرضه الآن فيتقدّم
+                    self.pre.discard(text)
+                    self.q.put(text)
         if not t:
             ev.wait(wait)
             with self.lock:
@@ -13604,6 +13670,22 @@ class LiveServer:
         if mode == "none":
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
+
+    def prefill(self, texts):
+        """يضع نصوص اللعبة كلها في الانتظار لتُترجم في الخلفية قبل أن تظهر. يعيد عدد ما أُضيف."""
+        n = 0
+        with self.lock:
+            for t in texts:
+                if not isinstance(t, str) or not t.strip() or has_arabic(t) or is_button_token(t) or is_data_text(t):
+                    continue
+                if t in self.memory or t in self.inflight or looks_like_name(t) or known_ui(t) or \
+                        re.fullmatch(r"[A-Za-z0-9]+([_.][A-Za-z0-9]+)+", t.strip()):
+                    continue
+                self.inflight[t] = threading.Event()
+                self.pre.add(t)
+                self.pq.put(t)
+                n += 1
+        return n
 
     def save(self):
         try:
@@ -13619,6 +13701,27 @@ class LiveServer:
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
+
+            def do_POST(self):
+                u = urllib.parse.urlparse(self.path)
+                body, code = b"0", 200
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    data = json.loads(self.rfile.read(min(n, 8 << 20)).decode("utf-8", "replace") or "[]")
+                    if u.path == "/prefill" and isinstance(data, list):
+                        body = str(srv.prefill(data[:20000])).encode()
+                    else:
+                        code = 404
+                except Exception as e:  # noqa
+                    body, code = str(e).encode("utf-8"), 400
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
             def do_GET(self):
                 u = urllib.parse.urlparse(self.path)
@@ -32098,6 +32201,14 @@ def qt_gui():
                     _dl = proton_overrides_for(detect_game(p).get("root") or p)
                     if _dl:
                         proton_dll_override(detect_game(p).get("root") or p, _dl, lambda m: None)
+                except Exception:  # noqa
+                    pass
+            if e.get("engine") in ("godot3", "godot4"):
+                try:  # إضافة الترجمة أثناء اللعب من إصدار أقدم: نحدّثها قبل التشغيل (مثل مفاتيح الترجمة في Godot 4)
+                    _gi = detect_game(p)
+                    _gs = os.path.join(_gi.get("root") or p, GODOT_LIVE_SCRIPT)
+                    if os.path.isfile(_gs) and VERSION not in open(_gs, encoding="utf-8", errors="replace").read(400):
+                        install_godot_live(_gi, lambda m: None)
                 except Exception:  # noqa
                     pass
             if e.get("engine") == "unity":
