@@ -2566,5 +2566,42 @@ class LibPruneMissing(unittest.TestCase):
             APP.lib_save(old)
 
 
+class GodotTranslationKeys(unittest.TestCase):
+    """Village of Boobs (Godot 4): نصوصها مفاتيح في Localisation.en.translation؛ الإضافة كانت تتخطى المفاتيح
+    (MENU_NEW_GAME تشبه معرّفاً) فلا يتعرّب إلا القليل. الآن تترجم ما يظهر (tr) وترسل الملف كاملاً للترجمة المسبقة."""
+
+    def test_script_uses_tr_and_prefill(self):
+        g = APP.GODOT4_LIVE_GD
+        self.assertIn("s = _shown(n, s)", g)
+        self.assertIn("get_translated_message_list", g)
+        self.assertIn("/prefill", g)
+
+    def test_prefill_queue_low_priority(self):
+        import threading
+        seen = []
+        gate = threading.Event()
+
+        class T:
+            provider = "google"
+
+            def translate(self, texts):
+                seen.append(list(texts))
+                return {t: "ع " + t for t in texts}, []
+        srv = APP.LiveServer(lambda: T())
+        srv.mem_path = os.path.join(HOME, "live_mem_test.json")
+        srv.memory = {}
+        n = srv.prefill(["Hello there friend", "Go away now", "MENU_X", "Hello there friend", "\u0645\u0631\u062d\u0628\u0627"])
+        self.assertEqual(n, 2)
+        out = srv.translate("Go away now", "none", 10)  # اللعبة تعرضه: يتقدّم ولا ينتظر الصف
+        self.assertEqual(out, "ع Go away now")
+        for _ in range(100):
+            if "Hello there friend" in srv.memory:
+                break
+            time.sleep(0.05)
+        self.assertEqual(srv.memory.get("Hello there friend"), "ع Hello there friend")
+        self.assertEqual(sum(b.count("Go away now") for b in seen), 1)  # لم يُترجم مرتين
+        gate.set()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
