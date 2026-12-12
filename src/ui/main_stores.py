@@ -414,6 +414,7 @@ def store_action(self, g):
                 root = None
         except Exception as ex:  # noqa
             err = str(ex) if isinstance(ex, StoreError) else friendly_error(ex)
+            _store_rm_empty(os.path.join(store_games_dir(g["store"]), _safe_dirname(g["title"])))
 
         def done():
             self.stores_busy.discard(g["key"])

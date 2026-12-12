@@ -1732,6 +1732,56 @@ class MoreEngines(unittest.TestCase):
         self.assertFalse(os.path.isfile(os.path.join(ld, "Font", "Font.ttf")))
 
 
+class StoreUnzipModes(unittest.TestCase):
+    """ألعاب itch المنزّلة من البرنامج لا تعمل على الماك: zipfile يسقط صلاحية التشغيل والروابط الرمزية."""
+
+    def test_unzip_keeps_exec_and_symlinks(self):
+        import stat
+        import zipfile
+        zp = os.path.join(HOME, "game_mac.zip")
+        with zipfile.ZipFile(zp, "w") as z:
+            zi = zipfile.ZipInfo("Game.app/Contents/MacOS/Game")
+            zi.external_attr = (stat.S_IFREG | 0o755) << 16
+            z.writestr(zi, b"\xcf\xfa\xed\xfe" + b"\0" * 32)
+            zl = zipfile.ZipInfo("Game.app/Contents/Frameworks/X.framework/Versions/Current")
+            zl.external_attr = (stat.S_IFLNK | 0o777) << 16
+            z.writestr(zl, "A")
+            z.writestr("Game.app/Contents/Resources/data.pck", b"PCK")
+            z.writestr("../escape.txt", b"no")
+        dest = os.path.join(HOME, "unz")
+        APP.unzip_keep_modes(zp, dest)
+        exe = os.path.join(dest, "Game.app", "Contents", "MacOS", "Game")
+        self.assertTrue(os.stat(exe).st_mode & stat.S_IXUSR)
+        cur = os.path.join(dest, "Game.app", "Contents", "Frameworks", "X.framework", "Versions", "Current")
+        self.assertTrue(os.path.islink(cur))
+        self.assertEqual(os.readlink(cur), "A")
+        self.assertFalse(os.path.exists(os.path.join(HOME, "escape.txt")))
+
+    def test_fix_exec_bits_repairs_old_installs(self):
+        import stat
+        g = os.path.join(HOME, "oldinstall")
+        os.makedirs(os.path.join(g, "G.app", "Contents", "MacOS"), exist_ok=True)
+        os.makedirs(os.path.join(g, "lib"), exist_ok=True)
+        files = {os.path.join(g, "G.app", "Contents", "MacOS", "G"): b"\xca\xfe\xba\xbe" + b"\0" * 8,
+                 os.path.join(g, "game.sh"): b"#!/bin/sh\necho\n",
+                 os.path.join(g, "lib", "engine"): b"\x7fELF" + b"\0" * 8,
+                 os.path.join(g, "notes.txt"): b"#!/not really"}
+        for p_, b_ in files.items():
+            with open(p_, "wb") as f:
+                f.write(b_)
+            os.chmod(p_, 0o644)
+        self.assertEqual(APP.fix_exec_bits(g), 3)
+        for p_ in list(files)[:3]:
+            self.assertTrue(os.stat(p_).st_mode & stat.S_IXUSR, p_)
+        self.assertFalse(os.stat(os.path.join(g, "notes.txt")).st_mode & stat.S_IXUSR)
+
+    def test_failed_download_leaves_no_empty_folder(self):
+        d = os.path.join(HOME, "Games", "itch", "Edgefield")
+        os.makedirs(os.path.join(d, "_download"), exist_ok=True)
+        APP._store_rm_empty(d)
+        self.assertFalse(os.path.exists(d))
+
+
 class LibgdxBitmapFonts(unittest.TestCase):
     """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
     الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""

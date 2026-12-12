@@ -798,6 +798,18 @@ def _dl_no_redirect_location(url, headers):
         raise StoreError("HTTP %d" % e.code)
 
 
+def _store_rm_empty(dest):
+    """تحميل فشل قبل أن يبدأ: لا نترك مجلداً فارغاً (فيه _download فقط) في ~/Games."""
+    try:
+        dl = os.path.join(dest, "_download")
+        if os.path.isdir(dl) and not os.listdir(dl):
+            os.rmdir(dl)
+        if os.path.isdir(dest) and not os.listdir(dest):
+            os.rmdir(dest)
+    except OSError:
+        pass
+
+
 def store_download(g, log=print, progress=None):
     """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها. يعيد (مجلد اللعبة، رسالة)."""
     kind = g["store"]
@@ -824,6 +836,13 @@ def store_download(g, log=print, progress=None):
         up, plat = itch_pick_upload(ups)
         if not up:
             _diag("itch uploads %s: %s" % (g["id"], json.dumps(ups, ensure_ascii=False)[:1500]))
+            _store_rm_empty(dest)
+            ext_ = [u for u in ups if u.get("storage") == "external"]
+            if ext_ and len(ext_) == len(ups):
+                hosts = sorted({(u.get("host") or "").replace("www.", "") for u in ext_ if u.get("host")})
+                raise StoreError("ملفات هذه اللعبة مستضافة خارج itch.io (%s)، فلا يمكن تنزيلها من البرنامج. "
+                                 "افتح صفحتها ونزّلها من هناك، ثم أضف مجلدها إلى المكتبة."
+                                 % ("، ".join(hosts) or "موقع خارجي"))
             raise StoreError(("لا يوجد ملف تحميل لهذه اللعبة في itch.io (%d ملف: %s)." % (
                 len(ups), "، ".join((u.get("filename") or "?") for u in ups[:4]))) if ups else
                 "itch.io لم يُرجع أي ملف لهذه اللعبة: قد تحتاج شراءها أو المطالبة بها (Claim) من صفحتها.")
@@ -841,6 +860,72 @@ def store_download(g, log=print, progress=None):
     return dest, msg
 
 
+def unzip_keep_modes(zpath, dest):
+    """يفك zip مع صلاحيات التشغيل والروابط الرمزية: zipfile.extractall يسقطها، فكانت ألعاب الماك ولينكس
+    المنزّلة من itch لا تعمل (Launch failed: الملف التنفيذي داخل ‎.app‎ بلا صلاحية تشغيل، وأطر العمل بلا روابطها)."""
+    import zipfile
+    import stat
+    dest_abs = os.path.abspath(dest)
+    with zipfile.ZipFile(zpath) as z:
+        for info in z.infolist():
+            mode = info.external_attr >> 16
+            target = os.path.abspath(os.path.join(dest, info.filename))
+            if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
+                continue  # مسار يخرج من مجلد اللعبة
+            if stat.S_ISLNK(mode):
+                link = z.read(info).decode("utf-8", "replace")
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                try:
+                    if os.path.lexists(target):
+                        os.remove(target)
+                    os.symlink(link, target)
+                except OSError:
+                    pass
+                continue
+            z.extract(info, dest)
+            if mode and not info.is_dir():
+                try:
+                    os.chmod(target, stat.S_IMODE(mode) | 0o600)
+                except OSError:
+                    pass
+    fix_exec_bits(dest)
+
+
+_EXEC_MAGIC = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\x7fELF", b"#!")
+
+
+def fix_exec_bits(root, limit=30000):
+    """يعطي صلاحية التشغيل لملفات الماك/لينكس التنفيذية التي فقدتها (برامج Mach-O / ELF وسكربتات #!).
+    يعيد عدد الملفات التي أُصلحت."""
+    import stat
+    if os.name == "nt" or not os.path.isdir(root):
+        return 0
+    fixed, seen = 0, 0
+    for d, dns, fns in os.walk(root):
+        dns[:] = [x for x in dns if x not in (BACKUP_DIR, "_download", ".git", "__pycache__")]
+        for n in fns:
+            seen += 1
+            if seen > limit:
+                return fixed
+            ext = os.path.splitext(n)[1].lower()
+            in_macos = os.path.basename(d) == "MacOS"
+            if not in_macos and ext not in ("", ".sh", ".x86_64", ".x86", ".bin", ".so", ".dylib", ".command", ".run"):
+                continue
+            p = os.path.join(d, n)
+            try:
+                st = os.lstat(p)
+                if not stat.S_ISREG(st.st_mode) or st.st_mode & stat.S_IXUSR or st.st_size < 4:
+                    continue
+                with open(p, "rb") as fh:
+                    head = fh.read(4)
+                if in_macos or head.startswith(_EXEC_MAGIC):
+                    os.chmod(p, stat.S_IMODE(st.st_mode) | 0o755)
+                    fixed += 1
+            except OSError:
+                continue
+    return fixed
+
+
 def store_unpack(files, dest, plat, log=print):
     """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
     import zipfile
@@ -850,12 +935,14 @@ def store_unpack(files, dest, plat, log=print):
     for f in files:
         low = f.lower()
         if low.endswith(".zip"):
-            with zipfile.ZipFile(f) as z:
-                z.extractall(dest)
+            unzip_keep_modes(f, dest)
             os.remove(f)
         elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
             with tarfile.open(f) as t:
-                t.extractall(dest)
+                try:
+                    t.extractall(dest, filter="tar")  # يحفظ الصلاحيات ويرفض المسارات الخارجة
+                except TypeError:
+                    t.extractall(dest)
             os.remove(f)
         elif low.endswith(".sh") and sys.platform.startswith("linux"):
             os.chmod(f, 0o755)
