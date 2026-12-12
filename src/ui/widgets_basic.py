@@ -140,6 +140,35 @@ def label(text, name=None, wrap=False):
     lb.setWordWrap(wrap)
     return lb
 
+class ElideLabel(QtWidgets.QLabel):
+    """سطر واحد يُختصر بـ «…» بدل أن يفرض عرضه على الصفحة (اسم لعبة طويل كان يمدّ صفحة التخزين خارج النافذة)."""
+
+    def __init__(self, text="", name=None):
+        super().__init__(text)
+        if name:
+            self.setObjectName(name)
+        self._full = text
+        self.setToolTip(text)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(10)
+
+    def setText(self, text):
+        self._full = text
+        self.setToolTip(text)
+        super().setText(text)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(10, super().minimumSizeHint().height())
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        r = self.contentsRect()
+        t = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, r.width())
+        p.setPen(self.palette().color(QtGui.QPalette.ColorRole.WindowText))
+        p.drawText(r, int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), t)
+        p.end()
+
+
 def button(text, name=None, cb=None, tip=None):
     b = QtWidgets.QPushButton(text)
     if name:

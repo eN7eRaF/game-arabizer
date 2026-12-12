@@ -571,6 +571,20 @@ def drive():
             assert time.time() < t_end, "حساب المساحة لم ينتهِ: %s" % w.stor_ui["status"].text()
             yield 200
         assert w.stor_ui["total"].text() not in ("…", ""), "إجمالي المساحة لم يظهر"
+        # اسم لعبة طويل كان يمدّ صفحة التخزين خارج النافذة فتختفي أزرار «تنظيف» (جولة الماك)
+        w.show_settings("storage")
+        long_ = dict(path=rpgm, name="Avelis Burger - Femboy Story Game With A Very Long Title " * 3,
+                     backup=10 << 20, work=1 << 20, memory=1 << 20, total=12 << 20)
+        data_ = dict(w.stor_ui["data"])
+        data_["games"] = [long_, long_] + list(data_.get("games") or [])
+        w.storage_render(data_)
+        yield 400
+        sc_ = w.stor_ui["grid"].parentWidget()
+        while sc_ is not None and not isinstance(sc_, QtWidgets.QScrollArea):
+            sc_ = sc_.parentWidget()
+        assert sc_ is not None
+        assert sc_.widget().width() <= sc_.viewport().width() + 2, \
+            "صفحة التخزين أعرض من النافذة: %d > %d" % (sc_.widget().width(), sc_.viewport().width())
         w.storage_clean_ui("downloads")
         yield 600
         # «الإبلاغ عن مشكلة»: نموذج بوصف ونوع، والوصف يدخل ملف التقرير نفسه
