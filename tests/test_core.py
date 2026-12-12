@@ -2548,5 +2548,23 @@ class XUnityRichTextOrder(unittest.TestCase):
         self.assertTrue(out[1].startswith("Skip="))
 
 
+class LibPruneMissing(unittest.TestCase):
+    """لعبة حُذفت من تطبيق itch بقيت في المكتبة بعلامة ⚠."""
+
+    def test_prune(self):
+        base = os.path.join(HOME, "itchapps")
+        os.makedirs(os.path.join(base, "alive"), exist_ok=True)
+        old = APP.lib_load()
+        APP.lib_save([{"name": "gone", "path": os.path.join(base, "gone")},
+                      {"name": "gone-arabized", "path": os.path.join(base, "gone2"), "total": 10, "done": 10},
+                      {"name": "usb", "path": os.path.join(HOME, "NoSuchVolume", "Game")},
+                      {"name": "alive", "path": os.path.join(base, "alive")}])
+        try:
+            self.assertEqual(APP.lib_prune_missing(), 1)
+            self.assertEqual([x["name"] for x in APP.lib_load()], ["gone-arabized", "usb", "alive"])
+        finally:
+            APP.lib_save(old)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

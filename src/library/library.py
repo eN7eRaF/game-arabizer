@@ -632,3 +632,19 @@ def game_art(root):
     return None
 
 
+
+
+def lib_prune_missing():
+    """يزيل تلقائياً ألعاباً حُذفت من مكانها ولم تُعرَّب قط (أضافها الاكتشاف التلقائي من itch و Steam و GameHub).
+    لا يمس ما عُرّب، ولا ما على قرص خارجي غير موصول (مجلدها الأب غير موجود). يعيد عدد المحذوفات."""
+    items = lib_load()
+    keep = []
+    for x in items:
+        p = x.get("path") or ""
+        gone = p and not os.path.exists(p) and os.path.isdir(os.path.dirname(os.path.abspath(p)))
+        if gone and not (x.get("total") or x.get("done") or x.get("updated") or x.get("playtime")):
+            continue
+        keep.append(x)
+    if len(keep) != len(items):
+        lib_save(keep)
+    return len(items) - len(keep)

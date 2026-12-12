@@ -394,6 +394,12 @@ def build_game_menu(self, p, it):
     m = QtWidgets.QMenu(self)  # أب ثابت: لا تُحذف القائمة مع البطاقة
     main = self
     it = it or {}
+    if p and not os.path.exists(p):  # حُذفت من مكانها (من itch أو Steam أو يدوياً): الإزالة أولاً
+        m.addAction("🗑  إزالة من المكتبة", lambda *_: main.lib_forget_missing([p]))
+        n_miss = sum(1 for x in lib_load() if x.get("path") and not os.path.exists(x["path"]))
+        if n_miss > 1:
+            m.addAction("🧹  إزالة كل الألعاب غير الموجودة (%d)" % n_miss, lambda *_: main.lib_forget_missing())
+        m.addSeparator()
 
     # ─── التعريب ───
     t = m.addMenu("🌐  التعريب")
@@ -1052,3 +1058,15 @@ def fetch_cover(self, e):
             self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(find_wide(e, allow_net=False) or c))
     threading.Thread(target=job, daemon=True).start()
 
+
+def lib_forget_missing(self, paths=None):
+    """يزيل من المكتبة ألعاباً لم تعد مجلداتها موجودة (ذاكرة الترجمة تبقى فتعود لو أعدت تثبيتها)."""
+    paths = paths or [x["path"] for x in lib_load() if x.get("path") and not os.path.exists(x["path"])]
+    for q in paths:
+        lib_remove(q)
+    if paths:
+        self.toast("أُزيلت %s من المكتبة" % ("«%s»" % game_name(paths[0]) if len(paths) == 1 else "%d ألعاب" % len(paths)),
+                   "ترجمتها محفوظة: لو أعدت تثبيتها تعود معرّبة.")
+    if self.pages.currentIndex() == 4:
+        self.go(0)
+    self.refresh_library()
