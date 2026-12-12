@@ -310,6 +310,9 @@ def is_button_token(s):
 _KNOWN_UI_LOW = {k.lower(): v for k, v in KNOWN_UI.items()}
 
 
+_RICH_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:=[^<>]*)?>")
+
+
 def unity_clean_autotr(root, wrap=None):
     """ينظّف ملف ترجمات XUnity التلقائية قبل التشغيل: يحذف ترجمات أسماء الأزرار (تُفسد أيقوناتها)،
     ويصحّح عبارات القوائم الشائعة بترجمتها الثابتة."""
@@ -338,15 +341,16 @@ def unity_clean_autotr(root, wrap=None):
         except Exception:  # noqa
             live = {}
     for ln in lines:
-        if "=" in ln and not ln.startswith("//"):
-            k = ln.split("=", 1)[0]
+        _m = re.search(r"(?<!\\)=", ln)
+        if _m and not ln.startswith("//"):
+            k = ln[:_m.start()]  # المفتاح قد يحوي «\=» (وسوم <color\=#…>)
             kk = k.replace("\\=", "=")
             if is_button_token(kk) or is_data_text(kk.replace("\\n", "\n")):
                 ch += 1
                 continue
             try:
                 _src = kk.replace("\\n", "\n")
-                _v = ln.split("=", 1)[1]
+                _v = ln[_m.end():]
                 bad = False
                 for en, ar in learned_names().items():
                     if en in _src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", _src) \
@@ -360,6 +364,25 @@ def unity_clean_autotr(root, wrap=None):
                     continue
             except Exception:  # noqa
                 pass
+            if _RICH_TAG.search(kk):
+                # نص فيه وسوم (<color>…): XUnity كان يترجم ما بين الوسوم قطعاً ويعيد جمعها بترتيبها الإنجليزي، فتنقلب
+                # الجملة العربية («؟» في أول السطر في Digimon Survive). نعيد بناءها من ترجمة الجملة كاملة، أو نحذفها
+                # لتُترجم كاملة (HandleRichText=False)
+                if live is None:
+                    try:
+                        live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+                    except Exception:  # noqa
+                        live = {}
+                src = kk.replace("\\n", "\n")
+                lt = live.get(src)
+                if not (lt and has_arabic(lt)):
+                    ch += 1
+                    continue
+                nl = k + "=" + arabize(match_lines(src, lt), "reshape_reverse", wrap).replace("\n", "\\n").replace("=", "\\=")
+                if nl != ln:
+                    ch += 1
+                out.append(nl)
+                continue
             if wrap and live:  # طول سطر محدد لهذه اللعبة: نعيد تقسيم كل ترجمة معروفة
                 src = kk.replace("\\n", "\n")
                 lt = live.get(src)
@@ -379,7 +402,7 @@ def unity_clean_autotr(root, wrap=None):
                         live = {}
                 src = kk.replace("\\n", "\n")
                 lt = live.get(src)
-                cur_v = ln.split("=", 1)[1] if "=" in ln else ""
+                cur_v = ln[_m.end():]
                 if lt and cur_v.count("\\n") < src.count("\n"):
                     nv = arabize(match_lines(src, lt), "reshape_reverse", 0).replace("\n", "\\n").replace("=", "\\=")
                     ln = k + "=" + nv
@@ -388,7 +411,7 @@ def unity_clean_autotr(root, wrap=None):
                     continue
             kv = KNOWN_UI.get(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
             if not kv and _name_candidate(kk.strip()) and "=" in ln:
-                v0 = ln.split("=", 1)[1]
+                v0 = ln[_m.end():]
                 if len(v0.split()) >= 2 or not has_arabic(v0):
                     kv = name_translit(kk.strip())
             if kv:

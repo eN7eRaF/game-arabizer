@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.85.0"
+VERSION = "5.85.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -8998,7 +8998,9 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
         "Behaviour": {"OverrideFont": ugui_font,
                       "OverrideFontTextMeshPro": tmp_font if tmp_bundle else "",
                       "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
-                      "MaxCharactersPerTranslation": "1000"},
+                      "MaxCharactersPerTranslation": "1000",
+                      # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
+                      "HandleRichText": "False"},
     })
     if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"]:
         try:
@@ -11572,6 +11574,8 @@ def _godot_bins(info):
                 native = any(os.path.isfile(os.path.join(d, stem + x)) for x in ("", ".x86_64", ".x86_32", ".arm64", ".64"))
                 win = os.path.isfile(os.path.join(d, stem + ".exe")) or (
                     not native and any(n.lower().endswith(".exe") for n in os.listdir(d)))
+                if win and not native and (lib_get(root) or {}).get("native") is not False and godot_native_plan(d):
+                    win = False  # تعمل على الماك/لينكس بمحرك Godot الرسمي (override.cfg بجانب الأرشيف)
                 out.append((d, win and not native, None))
         else:
             out.append((d, pk.lower().endswith(".exe"), None))
@@ -13979,6 +13983,9 @@ def is_button_token(s):
 _KNOWN_UI_LOW = {k.lower(): v for k, v in KNOWN_UI.items()}
 
 
+_RICH_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:=[^<>]*)?>")
+
+
 def unity_clean_autotr(root, wrap=None):
     """ينظّف ملف ترجمات XUnity التلقائية قبل التشغيل: يحذف ترجمات أسماء الأزرار (تُفسد أيقوناتها)،
     ويصحّح عبارات القوائم الشائعة بترجمتها الثابتة."""
@@ -14007,15 +14014,16 @@ def unity_clean_autotr(root, wrap=None):
         except Exception:  # noqa
             live = {}
     for ln in lines:
-        if "=" in ln and not ln.startswith("//"):
-            k = ln.split("=", 1)[0]
+        _m = re.search(r"(?<!\\)=", ln)
+        if _m and not ln.startswith("//"):
+            k = ln[:_m.start()]  # المفتاح قد يحوي «\=» (وسوم <color\=#…>)
             kk = k.replace("\\=", "=")
             if is_button_token(kk) or is_data_text(kk.replace("\\n", "\n")):
                 ch += 1
                 continue
             try:
                 _src = kk.replace("\\n", "\n")
-                _v = ln.split("=", 1)[1]
+                _v = ln[_m.end():]
                 bad = False
                 for en, ar in learned_names().items():
                     if en in _src and re.search(r"(?<!\w)" + re.escape(en) + r"(?!\w)", _src) \
@@ -14029,6 +14037,25 @@ def unity_clean_autotr(root, wrap=None):
                     continue
             except Exception:  # noqa
                 pass
+            if _RICH_TAG.search(kk):
+                # نص فيه وسوم (<color>…): XUnity كان يترجم ما بين الوسوم قطعاً ويعيد جمعها بترتيبها الإنجليزي، فتنقلب
+                # الجملة العربية («؟» في أول السطر في Digimon Survive). نعيد بناءها من ترجمة الجملة كاملة، أو نحذفها
+                # لتُترجم كاملة (HandleRichText=False)
+                if live is None:
+                    try:
+                        live = json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+                    except Exception:  # noqa
+                        live = {}
+                src = kk.replace("\\n", "\n")
+                lt = live.get(src)
+                if not (lt and has_arabic(lt)):
+                    ch += 1
+                    continue
+                nl = k + "=" + arabize(match_lines(src, lt), "reshape_reverse", wrap).replace("\n", "\\n").replace("=", "\\=")
+                if nl != ln:
+                    ch += 1
+                out.append(nl)
+                continue
             if wrap and live:  # طول سطر محدد لهذه اللعبة: نعيد تقسيم كل ترجمة معروفة
                 src = kk.replace("\\n", "\n")
                 lt = live.get(src)
@@ -14048,7 +14075,7 @@ def unity_clean_autotr(root, wrap=None):
                         live = {}
                 src = kk.replace("\\n", "\n")
                 lt = live.get(src)
-                cur_v = ln.split("=", 1)[1] if "=" in ln else ""
+                cur_v = ln[_m.end():]
                 if lt and cur_v.count("\\n") < src.count("\n"):
                     nv = arabize(match_lines(src, lt), "reshape_reverse", 0).replace("\n", "\\n").replace("=", "\\=")
                     ln = k + "=" + nv
@@ -14057,7 +14084,7 @@ def unity_clean_autotr(root, wrap=None):
                     continue
             kv = KNOWN_UI.get(kk.strip()) or (name_translit(kk) if looks_like_name(kk) else None)
             if not kv and _name_candidate(kk.strip()) and "=" in ln:
-                v0 = ln.split("=", 1)[1]
+                v0 = ln[_m.end():]
                 if len(v0.split()) >= 2 or not has_arabic(v0):
                     kv = name_translit(kk.strip())
             if kv:
@@ -16725,7 +16752,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot")
 
 
 def find_launch(entry):
@@ -16847,6 +16874,9 @@ def find_launch(entry):
         return {"kind": "sh" if best.endswith(".sh") else "bin", "target": best}
     # التشغيل الأصلي مقدَّم حتى لو اختير تطبيق ويندوز سابقاً؛ يُلغى فقط إن أوقفه المستخدم لهذه اللعبة
     if exes and entry.get("native") is not False:
+        gp = godot_native_plan(root, exes)  # لعبة Godot بنسخة ويندوز: محرك Godot الرسمي للماك/لينكس يشغّل أرشيفها
+        if gp:
+            return {"kind": "godot", "target": gp[0], "ver": gp[1]}
         rp = renpy_native_plan(root)
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],
@@ -20247,6 +20277,148 @@ def wine_kill_stale(wine):
         time.sleep(0.5)
 
 
+# ================= تشغيل ألعاب Godot (نسخة ويندوز) على الماك ولينكس بلا Wine =================
+# لعبة Godot = محرك عام + أرشيف ‎.pck‎ للعبة. نسخة المحرك الرسمية للماك/لينكس من نفس الإصدار تشغّل الأرشيف
+# نفسه (--main-pack)، وتقرأ override.cfg بجانبه فتعمل الترجمة أثناء اللعب أيضاً.
+# لا نشغّل الأرشيفات المشفّرة ولا ألعاب C# (تحتاج نسخة ‎.NET‎ من المحرك).
+GODOT_RELEASES = "https://github.com/godotengine/godot/releases/download/"
+
+
+def godot_pck_header(path):
+    """(الإصدار الكبير، الصغير، الفرعي، مشفّر؟) من رأس الأرشيف — ملف ‎.pck‎ أو مدمج في آخر ‎.exe‎. أو None."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            off = 0
+            if f.read(4) != b"GDPC":
+                f.seek(-12, 2)
+                tail = f.read(12)
+                if tail[8:] != b"GDPC":
+                    return None
+                size = struct.unpack("<q", tail[:8])[0]
+                end = f.seek(0, 2)
+                off = end - 12 - size
+                if off < 0:
+                    return None
+                f.seek(off)
+                if f.read(4) != b"GDPC":
+                    return None
+            fmt, ma, mi, pa = struct.unpack("<4I", f.read(16))
+            flags = struct.unpack("<I", f.read(4))[0] if fmt >= 2 else 0
+    except (OSError, struct.error):
+        return None
+    if ma not in (3, 4) or mi > 20 or pa > 20:
+        return None
+    return ma, mi, pa, bool(flags & 1)
+
+
+def godot_ver_name(h):
+    """«4.3» أو «4.2.2» كما في أسماء إصدارات Godot."""
+    return "%d.%d" % h[:2] + (".%d" % h[2] if h[2] else "")
+
+
+def godot_native_plan(root, exes=None):
+    """(الأرشيف، الإصدار) إن أمكن تشغيل لعبة Godot هذه بمحرك الماك/لينكس الرسمي، وإلا None."""
+    if os.name == "nt" or not os.path.isdir(root):
+        return None
+    if sys.platform.startswith("linux") and platform_machine() not in ("x86_64", "amd64", "aarch64", "arm64"):
+        return None
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    if any(n.startswith("data_") and os.path.isdir(os.path.join(root, n)) for n in names):
+        return None  # Godot ‎.NET (C#): المحرك العادي لا يشغّلها
+    if any(n.lower().endswith(".dll") for n in names):
+        return None  # إضافات مبنية لويندوز (GDExtension / GodotSteam): لا تعمل مع محرك الماك/لينكس
+    exes = exes if exes is not None else [os.path.join(root, n) for n in names if n.lower().endswith(".exe")]
+    cands = []
+    for e in exes:
+        stem = os.path.splitext(e)[0]
+        if os.path.isfile(stem + ".pck"):
+            cands.append(stem + ".pck")
+    cands += [os.path.join(root, n) for n in names if n.lower().endswith(".pck")
+              and os.path.join(root, n) not in cands]
+    cands += exes  # الأرشيف مدمج في ملف التشغيل
+    for c in cands:
+        h = godot_pck_header(c)
+        if h and not h[3]:
+            return c, godot_ver_name(h)
+    return None
+
+
+def platform_machine():
+    import platform
+    return platform.machine().lower()
+
+
+def godot_home():
+    return os.path.join(CACHE_DIR, "godot")
+
+
+def godot_asset(ver):
+    """اسم ملف المحرك الرسمي لهذا النظام في صفحة إصدارات Godot."""
+    major = int(ver.split(".")[0])
+    if sys.platform == "darwin":
+        return "Godot_v%s-stable_%s.universal.zip" % (ver, "macos" if major >= 4 else "osx")
+    arm = platform_machine() in ("aarch64", "arm64")
+    if major >= 4:
+        return "Godot_v%s-stable_linux.%s.zip" % (ver, "arm64" if arm else "x86_64")
+    return "Godot_v%s-stable_x11.64.zip" % ver
+
+
+def find_godot(ver):
+    d = os.path.join(godot_home(), ver)
+    if not os.path.isdir(d):
+        return None
+    for dp, ds, fs in os.walk(d):
+        if sys.platform == "darwin":
+            if dp.endswith(os.path.join("Contents", "MacOS")):
+                for f in fs:
+                    p = os.path.join(dp, f)
+                    if os.access(p, os.X_OK):
+                        return p
+        else:
+            for f in fs:
+                if f.startswith("Godot_v") and not f.endswith(".zip"):
+                    return os.path.join(dp, f)
+    return None
+
+
+def install_godot(ver, progress=None, step=print):
+    """يحمّل محرك Godot الرسمي بالإصدار الذي بُنيت به اللعبة (مرة واحدة لكل إصدار، حوالي 70 ميغابايت)."""
+    import shutil
+    name = godot_asset(ver)
+    step("⏳ تحميل محرك Godot %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    arc = download(GODOT_RELEASES + "%s-stable/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
+    step("⏳ فك الضغط...")
+    d = os.path.join(godot_home(), ver)
+    shutil.rmtree(d, ignore_errors=True)
+    _unzip_to(arc, d)
+    exe = find_godot(ver)
+    if not exe:
+        raise RuntimeError("لم أجد محرك Godot بعد فك الضغط")
+    os.chmod(exe, os.stat(exe).st_mode | 0o111)
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    return exe
+
+
+def run_godot(pck, exe):
+    import subprocess
+    root = os.path.dirname(pck)
+    logp = os.path.join(CACHE_DIR, "logs", "godot_%s.log" % re.sub(r"\W+", "_", os.path.basename(root))[:60])
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+    lf = open(logp, "w", encoding="utf-8", errors="replace")
+    cmd = [exe, "--main-pack", pck]
+    lf.write("$ %s\n" % " ".join(cmd))
+    lf.flush()
+    p = subprocess.Popen(cmd, cwd=root, stdout=lf, stderr=subprocess.STDOUT)
+    p.arabizer_log = logp
+    p.arabizer_native = True
+    return p
 # ---------------- تقارير المشاكل واكتشاف أخطاء الألعاب ----------------
 def _scrub_cfg(c):
     """يحذف المفاتيح السرية من الإعدادات قبل وضعها في التقرير."""
@@ -21017,6 +21189,11 @@ def launch_game(entry):
             p.arabizer_log = logp
             p.arabizer_native = True
             return p, None
+        if k == "godot":
+            exe = find_godot(how["ver"])
+            if not exe:
+                return None, "NEED_GODOT:" + how["ver"]
+            return run_godot(t, exe), None
         if k == "easyrpg":  # RPG Maker 2000/2003 بالعربية: EasyRPG Player مع ملفات الترجمة
             return subprocess.Popen([how["player"], "--project-path", t, "--language", RM2K_LANG_DIR], cwd=t), None
         if k == "nwjs":
@@ -31893,7 +32070,8 @@ def qt_gui():
                     _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
                     if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                               errors="replace").read():
-                        _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"}})
+                        _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"},
+                                      "Behaviour": {"HandleRichText": "False"}})
                 except Exception:  # noqa
                     pass
             proc, err = launch_game(e)
@@ -31917,6 +32095,12 @@ def qt_gui():
             if err == "NEED_MKXPZ":
                 self.install_runtime_ui(install_mkxpz, "mkxp-z",
                                         "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)...",
+                                        lambda: self.play(p), title="تشغيل بدون Wine")
+                return
+            if err and err.startswith("NEED_GODOT:"):
+                gv = err.split(":", 1)[1]
+                self.install_runtime_ui(lambda pr, st, gv=gv: install_godot(gv, pr, st), "Godot %s" % gv,
+                                        "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
                                         lambda: self.play(p), title="تشغيل بدون Wine")
                 return
             if err == "NEED_RTP":

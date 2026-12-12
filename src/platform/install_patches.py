@@ -868,7 +868,9 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
         "Behaviour": {"OverrideFont": ugui_font,
                       "OverrideFontTextMeshPro": tmp_font if tmp_bundle else "",
                       "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
-                      "MaxCharactersPerTranslation": "1000"},
+                      "MaxCharactersPerTranslation": "1000",
+                      # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
+                      "HandleRichText": "False"},
     })
     if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"]:
         try:

@@ -419,7 +419,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot")
 
 
 def find_launch(entry):
@@ -541,6 +541,9 @@ def find_launch(entry):
         return {"kind": "sh" if best.endswith(".sh") else "bin", "target": best}
     # التشغيل الأصلي مقدَّم حتى لو اختير تطبيق ويندوز سابقاً؛ يُلغى فقط إن أوقفه المستخدم لهذه اللعبة
     if exes and entry.get("native") is not False:
+        gp = godot_native_plan(root, exes)  # لعبة Godot بنسخة ويندوز: محرك Godot الرسمي للماك/لينكس يشغّل أرشيفها
+        if gp:
+            return {"kind": "godot", "target": gp[0], "ver": gp[1]}
         rp = renpy_native_plan(root)
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],

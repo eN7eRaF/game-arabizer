@@ -757,6 +757,8 @@ def _godot_bins(info):
                 native = any(os.path.isfile(os.path.join(d, stem + x)) for x in ("", ".x86_64", ".x86_32", ".arm64", ".64"))
                 win = os.path.isfile(os.path.join(d, stem + ".exe")) or (
                     not native and any(n.lower().endswith(".exe") for n in os.listdir(d)))
+                if win and not native and (lib_get(root) or {}).get("native") is not False and godot_native_plan(d):
+                    win = False  # تعمل على الماك/لينكس بمحرك Godot الرسمي (override.cfg بجانب الأرشيف)
                 out.append((d, win and not native, None))
         else:
             out.append((d, pk.lower().endswith(".exe"), None))
