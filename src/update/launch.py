@@ -80,4 +80,6 @@ def gui():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--web":  # نافذة المتصفح المدمج (عملية مستقلة يشغّلها البرنامج)
+        sys.exit(web_helper_main(sys.argv[2:]))
     sys.exit(cli(sys.argv[1:]) if len(sys.argv) > 1 else gui())

@@ -19,6 +19,7 @@ ENGINE_PRESETS = {
     "wolf": ("WOLF RPG Editor", "reshape_reverse"),
     "libgdx": ("Java / libGDX (حزمة ترجمة)", "reshape_reverse"),
     "construct": ("Construct 2 / 3 (HTML5)", "none"),
+    "vnjson": ("قصة HTML (vn-project / JSON)", "none"),
     "love": ("LÖVE / Love2D (Lua)", "reshape_reverse"),
     "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
     "custom": ("مخصص", None),
@@ -215,6 +216,10 @@ def detect_game(folder):
         return res("wolf", wf or [], why)
     # --- Kirikiri / KAG ---
     r = detect_kirikiri(f, names)
+    if r:
+        return r
+    # --- قصة HTML بملفات JSON (vn-project) ---
+    r = detect_vnjson(f, names)
     if r:
         return r
     # --- Construct 2 / 3 ---

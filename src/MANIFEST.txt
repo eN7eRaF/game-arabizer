@@ -61,6 +61,7 @@ ui/main_shared.py
 bigscreen/gamepad.py
 ui/qt_run.py
 update/runtime_update.py
+update/web_helper.py
 update/sync.py
 library/shared_library.py
 update/icons.py

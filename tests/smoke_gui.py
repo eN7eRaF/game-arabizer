@@ -557,16 +557,6 @@ def drive():
         state["step"] = "web login + f95 store"  # الدخول من الموقع الرسمي، ومتجر F95zone داخل البرنامج
         assert w.findChild(QtWidgets.QPushButton, "f95StoreBtn") is not None, "زر متجر F95zone مفقود"
         assert app_mod.load_cfg  # noqa
-        # المتصفح المدمج مثبت؟ يجب أن يُحمَّل بعد فتح البرنامج (كان يُرفض فيطلب التثبيت بلا نهاية)
-        _web_installed = bool(w.web_ready.__func__.__globals__.get("web_engine_installed", lambda: False)()) \
-            if hasattr(w.web_ready, "__func__") else False
-        try:
-            import importlib.util as _iu
-            _web_installed = _iu.find_spec("PySide6.QtWebEngineWidgets") is not None
-        except Exception:  # noqa
-            pass
-        if _web_installed:
-            from PySide6 import QtWebEngineWidgets  # noqa: F401 — يفشل إن لم يُضبط AA_ShareOpenGLContexts قبل التطبيق
         _wp = w.f95_game_title({"id": "1", "title": "Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone"})
         assert _wp == ("My Game", "v1.2"), _wp
         ok("✔ متجر F95zone وتسجيل الدخول الرسمي (المتصفح المدمج: %s)" % ("متاح" if qt_web_ok() else "غير مثبت"))

@@ -495,6 +495,9 @@ def find_launch(entry):
         if pk:
             return {"kind": "java", "target": pk[0]}
     exes = [os.path.join(root, n) for n in names if n.lower().endswith(".exe") and not SKIP_EXE.search(n)]
+    if entry.get("engine") == "vnjson" or _vnjson_root(os.path.join(root, "data", "x.json")):
+        if os.path.isfile(os.path.join(root, "index.html")) and entry.get("native") is not False:
+            return {"kind": "nwjs", "target": root, "html_app": True}
     if entry.get("engine") == "twine":
         h = [os.path.join(root, n) for n in names if n.lower().endswith((".html", ".htm"))]
         h = [x for x in h if is_twine_html(x)]

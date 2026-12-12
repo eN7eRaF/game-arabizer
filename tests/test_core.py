@@ -2823,5 +2823,49 @@ class MultiPartGames(unittest.TestCase):
             APP.dl_save(old_d)
 
 
+class WebHelperProcess(unittest.TestCase):
+    """5.88.0: فتح صفحة الدخول أسقط البرنامج كله على الماك (Segmentation fault، MachPortRendezvous).
+    المتصفح صار عملية مستقلة (--web)، وعلى الماك بوضع العملية الواحدة."""
+
+    def test_env_and_title(self):
+        env = APP.web_helper_env(safe=True)
+        self.assertIn("--single-process", env["QTWEBENGINE_CHROMIUM_FLAGS"])
+        self.assertEqual(APP.f95_title_parse("Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone", "7"), ("My Game", "v1.2"))
+        src = open(os.path.join(H.ROOT, "arabizer.py"), encoding="utf-8").read() if hasattr(H, "ROOT") else \
+            open(APP.__file__, encoding="utf-8").read()
+        self.assertIn('sys.argv[1] == "--web"', src)
+        self.assertNotIn("QtWebEngineWidgets.QWebEngineView", src.split("def web_helper_main")[0])
+class VnJsonEngine(unittest.TestCase):
+    """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
+
+    def test_detect_extract_write_launch(self):
+        g = os.path.join(HOME, "PV")
+        os.makedirs(os.path.join(g, "data", "scenes"), exist_ok=True)
+        os.makedirs(os.path.join(g, "assets"), exist_ok=True)
+        open(os.path.join(g, "index.html"), "w").write('<meta name="vn-project" content="x"><script src="./assets/a.js"></script>')
+        scene = {"id": "s1", "title": "Demo — Car ride", "steps": [
+            {"type": "dialogue", "character_id": "c1", "text": "Did you eat on the train?"},
+            {"type": "choice", "prompt": "Pick one", "options": [{"text": "\"Not really.\"", "steps": []}]},
+            {"type": "show_background", "background_id": "bg1"}]}
+        json.dump(scene, open(os.path.join(g, "data", "scenes", "s1.json"), "w"))
+        json.dump([{"id": "c1", "name": "Selene", "slug": "selene", "label": "door:Room"}],
+                  open(os.path.join(g, "data", "characters.json"), "w"))
+        json.dump([{"id": "a", "file_path": "/x.ogg"}], open(os.path.join(g, "data", "audio.json"), "w"))
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "vnjson")
+        self.assertFalse(any(f.endswith("audio.json") for f in info["files"]))
+        sf = os.path.join(g, "data", "scenes", "s1.json")
+        h = APP.handler_for(sf)
+        got = [v for _, v in h.extract(sf)]
+        self.assertEqual(got, ["Did you eat on the train?", "Pick one", '"Not really."'])
+        cf = os.path.join(g, "data", "characters.json")
+        self.assertEqual([v for _, v in APP.handler_for(cf).extract(cf)], ["Selene"])
+        h.write(sf, sf, {k: "ع" for k, _ in h.extract(sf)})
+        d = json.load(open(sf, encoding="utf-8"))
+        self.assertEqual((d["steps"][0]["text"], d["title"], d["steps"][2]["background_id"]), ("ع", "Demo — Car ride", "bg1"))
+        how = APP.find_launch({"path": g, "engine": "vnjson"})
+        self.assertEqual((how["kind"], how.get("html_app")), ("nwjs", True))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -700,3 +700,64 @@ def rm2k_save(info, mem, wrap=36, log=print, ext=None):
                 json.dumps({"app": "GameArabizer", "version": VERSION, "memory": {k: v for k, v in mem.items() if v}},
                            ensure_ascii=False, indent=1))
     return rm2k_write(root, ext, mem, wrap or 36, log)
+
+
+# ---------- محرك قصص HTML بملفات JSON (index.html فيه <meta name="vn-project">، مثل Project Ville) ----------
+VNJSON_KEYS = {"text", "prompt", "hint", "description", "waiting_hint", "ask", "credits", "tagline", "caption",
+               "placeholder", "button_text", "subtitle"}
+_VNJSON_ROOTS = {}
+
+
+def _vnjson_root(path):
+    """مجلد اللعبة إن كان الملف من لعبة «vn-project» (يُحفظ الجواب لكل مجلد)."""
+    d = os.path.dirname(os.path.abspath(path))
+    for _ in range(4):
+        if d in _VNJSON_ROOTS:
+            return _VNJSON_ROOTS[d]
+        ix = os.path.join(d, "index.html")
+        if os.path.isfile(ix):
+            try:
+                with open(ix, encoding="utf-8", errors="replace") as fh:
+                    ok = 'name="vn-project"' in fh.read(4000)
+            except OSError:
+                ok = False
+            _VNJSON_ROOTS[d] = d if ok else None
+            return _VNJSON_ROOTS[d]
+        d2 = os.path.dirname(d)
+        if d2 == d:
+            break
+        d = d2
+    return None
+
+
+def detect_vnjson(f, names):
+    ix = os.path.join(f, "index.html")
+    if "index.html" not in names or not os.path.isdir(os.path.join(f, "data")):
+        return None
+    try:
+        with open(ix, encoding="utf-8", errors="replace") as fh:
+            if 'name="vn-project"' not in fh.read(4000):
+                return None
+    except OSError:
+        return None
+    files = []
+    for dp, ds, fs in os.walk(os.path.join(f, "data")):
+        ds[:] = [x for x in ds if x not in ("backgrounds", "spine")]
+        files += [os.path.join(dp, x) for x in sorted(fs) if x.endswith(".json") and x not in (
+            "audio.json", "fonts.json", "videos.json", "variables.json")]
+    return {"engine": "vnjson", "label": ENGINE_PRESETS["vnjson"][0], "root": f, "files": sorted(files), "note": ""}
+
+
+class VnJsonHandler(JsonHandler):
+    """نصوص الحوار والخيارات والتلميحات في ملفات data/*.json؛ أسماء الشخصيات والعناصر من characters/items."""
+    name = "HTML VN (JSON)"
+
+    def __init__(self, names=False):
+        self.names = names
+
+    def want(self, parent, key, value, path):
+        if not isinstance(key, str) or not isinstance(value, str) or not value.strip():
+            return False
+        if key in VNJSON_KEYS or (self.names and key == "name"):
+            return bool(re.search(r"[A-Za-z]{2,}", value)) and not re.match(r"^[\w-]+:[\w-]", value)
+        return False
