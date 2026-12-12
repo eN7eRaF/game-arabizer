@@ -13090,7 +13090,8 @@ init 1000 python:
             try:
                 _c.what_args["text_align"] = 1.0
                 if isinstance(_dw, int) and _dw > 0 and isinstance(_dx, int) and 0 <= _dx and \
-                        _dx + _dw <= config.screen_width:
+                        _dx + _dw <= config.screen_width and getattr(_c, "mode", None) != "nvl" and \
+                        type(_c).__name__ != "NVLCharacter":
                     _c.what_args["xminimum"] = _dw
                     _c.what_args["xmaximum"] = _dw
                 _n += 1
@@ -13136,7 +13137,16 @@ init 1000 python:
                 args = tuple(args)
             if who is not None and getattr(who, "name", None) in ("centered", "vcentered"):
                 return args, kwargs
+            _nvl = False
+            try:  # شخصيات NVL (ومنها رسائل الهاتف في إطار Nighten PhoneTexting): موضع صندوق الحوار وعرضه
+                # لا يخصّانها — كانا يدفعان النص خارج فقاعة الرسالة فتظهر فارغة
+                _nvl = getattr(who, "mode", None) == "nvl" or getattr(who, "screen", "say") not in ("say", None) or \
+                    type(who).__name__ == "NVLCharacter"
+            except Exception:
+                pass
             for _kk, _vv in _extra.items():
+                if _nvl and _kk in ("what_xpos", "what_xanchor", "what_xminimum", "what_xmaximum"):
+                    continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
         config.say_arguments_callback = _ar_say_args

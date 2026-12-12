@@ -1026,6 +1026,22 @@ class RenpyOldGui(unittest.TestCase):
         self.assertFalse([d for d in diag if "error" in d], diag)
         self.assertEqual(g["style"].say_dialogue.text_align, 1.0)
 
+    def test_nvl_phone_text_not_moved(self):
+        """Edgefield: رسائل الهاتف (NVL) ظهرت فقاعات فارغة: موضع/عرض صندوق الحوار دُفع على نصها."""
+        g, diag = self._run(True)
+        cb = g["config"].say_arguments_callback
+
+        class Ch(object):
+            name, mode, screen = "val", "say", "say"
+        _, kw = cb(Ch(), "hi")
+        self.assertEqual(kw.get("what_xminimum"), 700)
+        nv = Ch()
+        nv.mode, nv.screen = "nvl", "nvl"
+        _, kw = cb(nv, "hi")
+        self.assertNotIn("what_xminimum", kw)
+        self.assertNotIn("what_xpos", kw)
+        self.assertTrue(kw.get("what_text_align") == 1.0 or kw.get("what_textalign") == 1.0)
+
     def test_new_gui_unchanged(self):
         g, diag = self._run(True)
         self.assertEqual(g["_ar_wrap_w"][0], 700)
