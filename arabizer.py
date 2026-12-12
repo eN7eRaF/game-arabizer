@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.89.2"
+VERSION = "5.89.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -39831,6 +39831,17 @@ def github_upload_report(path, token, repo=None):
 # QtWebEngine (Chromium) داخل عملية البرنامج نفسه كان يُسقط البرنامج كله على الماك (Segmentation fault عند فتح صفحة
 # الدخول: MachPortRendezvous … Permission denied). الآن يعمل في عملية منفصلة: `arabizer.py --web '<json>'`،
 # تتواصل مع البرنامج بأسطر JSON (stdout) وأوامر (stdin). إن انهارت لا يتأثر البرنامج، ويُعاد فتحها بوضع آمن.
+WEB_AD_HOSTS = (
+    "exoclick.com", "exosrv.com", "exdynsrv.com", "realsrv.com", "magsrv.com", "tsyndicate.com", "trafficjunky.net",
+    "trafficjunky.com", "juicyads.com", "jads.co", "adsterra.com", "adsterratech.com", "popads.net", "popcash.net",
+    "propellerads.com", "onclickads.net", "onclckmn.com", "clickadu.com", "hilltopads.net", "adtng.com", "a-ads.com",
+    "crakrevenue.com", "trafficstars.com", "tsyndicate.com", "adspyglass.com", "ad-maven.com", "admaven.com",
+    "pemsrv.com", "mnaspm.com", "doubleclick.net", "googlesyndication.com", "adnxs.com", "taboola.com",
+    "outbrain.com", "trafficfactory.biz", "plugrush.com", "adxpansion.com", "eroadvertising.com", "ero-advertising.com",
+    "twinrdsrv.com", "tsyndicate.com", "aucdn.net", "highperformanceformat.com", "profitablecpmrate.com",
+    "dolohen.com", "bobabillydirect.org", "awempire.com", "livejasmin.com", "stripchat.com", "chaturbate.com")
+
+
 def f95_title_parse(title, tid=""):
     """«Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone» ← («My Game», «v1.2»)."""
     t = re.sub(r"\s*\|\s*F95zone.*$", "", title or "")
@@ -39914,18 +39925,114 @@ def web_helper_main(argv):
     bar.setContentsMargins(8, 4, 8, 4)
     page = C.QWebEnginePage(prof, w)
 
+    # حجب الإعلانات: شبكات الإعلانات المنبثقة والتحويلات التي تخطف الصفحة فلا يعمل «رجوع»
+    class Blocker(C.QWebEngineUrlRequestInterceptor):
+        def interceptRequest(self, info):
+            try:
+                h = info.requestUrl().host().lower()
+            except Exception:  # noqa
+                return
+            if any(h == d or h.endswith("." + d) for d in WEB_AD_HOSTS):
+                info.block(True)
+    blocker = Blocker(app)
+    try:
+        prof.setUrlRequestInterceptor(blocker)
+    except Exception:  # noqa
+        pass
+    popups = []
+
+    class Popup(QtWidgets.QWidget):
+        """النوافذ الجديدة (روابط التحميل، Mega، الإعلانات) في نافذة منفصلة: الصفحة الأساسية لا تُخطف."""
+
+        def __init__(self):
+            super().__init__(None)
+            self.setWindowTitle("نافذة مؤقتة — أغلقها للعودة")
+            self.resize(1000, 720)
+            lv = QtWidgets.QVBoxLayout(self)
+            lv.setContentsMargins(0, 0, 0, 0)
+            hb = QtWidgets.QHBoxLayout()
+            hb.setContentsMargins(8, 4, 8, 4)
+            self.lbl = QtWidgets.QLabel("")
+            hb.addWidget(self.lbl, 1)
+            cb_ = QtWidgets.QPushButton("✕ إغلاق والعودة")
+            cb_.clicked.connect(self.close)
+            hb.addWidget(cb_)
+            lv.addLayout(hb)
+            self.view = PopView(self)
+            self.view.setPage(C.QWebEnginePage(prof, self.view))
+            self.view.urlChanged.connect(lambda u: self.lbl.setText(u.toString()[:110]))
+            lv.addWidget(self.view, 1)
+            popups.append(self)
+
+        def closeEvent(self, ev):
+            if self in popups:
+                popups.remove(self)
+            self.view.setUrl(QtCore.QUrl("about:blank"))
+            ev.accept()
+            w.raise_()
+            w.activateWindow()
+
+    class PopView(W.QWebEngineView):
+        def createWindow(self, _t):
+            return self  # داخل النافذة المؤقتة نفسها
+
     class View(W.QWebEngineView):
-        def createWindow(self, _t):  # روابط النوافذ الجديدة (Mega، روابط التحميل) تُفتح هنا
-            return view
+        def createWindow(self, _t):
+            pw = Popup()
+            pw.show()
+            return pw.view
     view = View(w)
     view.setPage(page)
     home = args.get("home") or args.get("url")
-    for txt, cb in (("←", view.back), ("→", view.forward), ("⟳", view.reload),
-                    ("⌂", lambda: view.load(QtCore.QUrl(home)))):
+    good = []  # آخر صفحات الموقع الأساسي (لزر «↩» حين تعلق «رجوع» بصفحات التحويل)
+
+    def smart_back():
+        h = view.history()
+        if h.canGoBack():
+            cur = view.url().toString()
+            items = h.backItems(50)
+            for it in reversed(items):  # أقرب صفحة سابقة ليست الصفحة نفسها ولا تحويلاً
+                u = it.url().toString()
+                if u and u != cur and not u.startswith("about:"):
+                    h.goToItem(it)
+                    return
+            view.back()
+        elif good:
+            view.load(QtCore.QUrl(good[-1]))
+
+    def to_site():
+        cur = view.url().toString()
+        for u in reversed(good):
+            if u != cur:
+                view.load(QtCore.QUrl(u))
+                return
+        view.load(QtCore.QUrl(home))
+    for txt, tip, cb in (("←", "رجوع", smart_back), ("→", "تقدّم", view.forward), ("⟳", "تحديث", view.reload),
+                         ("⌂", "الصفحة الرئيسية", lambda: view.load(QtCore.QUrl(home))),
+                         ("↩", "العودة لآخر صفحة في الموقع (تتخطى الإعلانات والتحويلات)", to_site)):
         b = QtWidgets.QToolButton()
         b.setText(txt)
+        b.setToolTip(tip)
         b.clicked.connect(cb)
         bar.addWidget(b)
+    from PySide6 import QtGui
+    for seq in ("Ctrl+[", "Alt+Left", "Meta+["):
+        QtGui.QShortcut(QtGui.QKeySequence(seq), w, smart_back)
+    for seq in ("Ctrl+]", "Alt+Right"):
+        QtGui.QShortcut(QtGui.QKeySequence(seq), w, view.forward)
+
+    class MouseNav(QtCore.QObject):  # زرا الرجوع والتقدم في الماوس
+        def eventFilter(self, obj, ev):
+            if ev.type() == QtCore.QEvent.Type.MouseButtonPress:
+                if ev.button() == Qt.MouseButton.BackButton:
+                    smart_back()
+                    return True
+                if ev.button() == Qt.MouseButton.ForwardButton:
+                    view.forward()
+                    return True
+            return False
+    mnav = MouseNav(app)
+    app.installEventFilter(mnav)
     addr = QtWidgets.QLabel("")
     bar.addWidget(addr, 1)
     note = QtWidgets.QLabel(args.get("note") or "")
@@ -40002,9 +40109,14 @@ def web_helper_main(argv):
     prof.cookieStore().cookieAdded.connect(added)
     prof.cookieStore().loadAllCookies()
 
+    site = urllib.parse.urlparse(home or "").netloc.replace("www.", "")
+
     def url_changed(qu):
         u = qu.toString()
         addr.setText(u[:110])
+        if site and urllib.parse.urlparse(u).netloc.replace("www.", "").endswith(site) and (not good or good[-1] != u):
+            good.append(u)
+            del good[:-30]
         m = re.search(r"f95zone\.to/threads/(?:[^/]*\.)?(\d+)/?", u)
         if m and mode == "store":
             state["thread"] = {"id": m.group(1), "url": u.split("#")[0], "title": ""}
@@ -40062,6 +40174,13 @@ def web_helper_main(argv):
         tmr.start(700)
         req.stateChanged.connect(st)
         req.accept()
+        try:
+            src_page = req.page()
+        except Exception:  # noqa
+            src_page = None
+        for pw in list(popups):  # التنزيل بدأ: النافذة المؤقتة لم تعد لازمة
+            if src_page is not None and pw.view.page() is src_page:
+                QtCore.QTimer.singleShot(800, pw.close)
     prof.downloadRequested.connect(on_download)
 
     # أوامر البرنامج عبر stdin: إيقاف/استئناف/إلغاء تنزيل، فتح رابط، إظهار النافذة
