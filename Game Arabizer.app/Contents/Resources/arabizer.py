@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.89.1"
+VERSION = "5.89.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -34027,7 +34027,9 @@ def qt_gui():
             """نافذة تسجيل الدخول إلى F95zone. يكتب المستخدم بياناته بنفسه، ونحفظ كوكي الجلسة فقط.
     إن توفّر المتصفح المدمج: صفحة الدخول الرسمية (تتجاوز الكابتشا والتحقق بخطوتين لأنك من يحلّها)."""
             if not manual and web_engine() is not None:
-                return bool(self.web_login("f95"))
+                # دخول واحد فقط: نافذة متجر F95zone نفسها تفتح صفحة الدخول، وبعد الدخول تبقى مفتوحة على المتجر
+                self.open_f95_store("https://f95zone.to/login/?_xfRedirect=" + urllib.parse.quote(F95_STORE, safe=""))
+                return False
             d = QtWidgets.QDialog(self)
             d.setWindowTitle("تسجيل الدخول إلى F95zone")
             d.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
@@ -34796,8 +34798,8 @@ def qt_gui():
                 f95b.setObjectName("f95StoreBtn")
                 lay.addWidget(f95b)
             else:
-                lb_ = button("اربط F95zone", "link", lambda: self.f95_login_dialog() and self.accounts_after_link(),
-                             "سجّل دخولك إلى F95zone ليظهر متجره داخل البرنامج")
+                lb_ = button("اربط F95zone", "link", lambda: self.f95_login_dialog(),
+                             "سجّل دخولك إلى F95zone في نافذته (مرة واحدة)، فيظهر متجره داخل البرنامج")
                 lb_.setObjectName("f95LinkBtn")
                 lay.addWidget(lb_)
             for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
@@ -35108,6 +35110,8 @@ def qt_gui():
         def store_link_dialog(self, kind, manual=False):
             """ربط حساب منصة: صفحة الدخول الرسمية داخل البرنامج (بالتحقق بخطوتين وباركود Steam)، يُربط الحساب وحده بعدها.
     manual: الطريقة القديمة (مفتاح API / لصق الرمز من متصفحك)."""
+            if not manual and kind == "f95" and web_engine() is not None:
+                return self.f95_login_dialog()
             if not manual and kind in WEB_LOGIN:
                 r = self.web_login(kind)
                 if r is not None:
@@ -35371,16 +35375,12 @@ def qt_gui():
                     state["pr"] = self.web_spawn(args, on_event, on_exit, safe=True)
                     return
                 if crashed:
-                    state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log). استخدم «إدخال يدوي»."
+                    state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log) — أرسل «تقرير مشكلة»."
                 loop.quit()
             args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": [980, 760],
                     "note": "🔒 الصفحة الرسمية — البرنامج لا يرى كلمة المرور"}
             state["pr"] = self.web_spawn(args, on_event, on_exit)
-            mb = QtWidgets.QPushButton("إدخال يدوي")
-            mb.setToolTip("الطريقة القديمة: مفتاح API / لصق الرمز")
-            mb.clicked.connect(lambda: (state.update(manual=True), loop.quit()))
-            dlg.setCancelButton(mb)  # زر واحد: يغلق نافذة المتصفح ويفتح الطريقة اليدوية
-            dlg.canceled.connect(lambda: (state.update(manual=True), loop.quit()))
+            dlg.canceled.connect(loop.quit)  # الدخول من المتصفح فقط: «إلغاء» يغلق نافذة الدخول
             dlg.show()
             loop.exec()
             dlg.close()
@@ -35419,6 +35419,16 @@ def qt_gui():
             st = {"safe": False}
 
             def on_event(ev):
+                if ev.get("f95_cookie"):  # سجّل دخوله في نافذة المتجر: نحفظ الجلسة ويظهر زر المتجر
+                    c = load_cfg()
+                    first = not c.get("f95_cookie")
+                    if c.get("f95_cookie") != ev["f95_cookie"]:
+                        c["f95_cookie"] = ev["f95_cookie"]
+                        save_cfg(c)
+                        if first:
+                            self.toast("✔ تم الدخول إلى F95zone", "صار متجر F95zone في «ألعابي في المنصات».")
+                            self.accounts_after_link()
+                    return
                 d = ev.get("dl")
                 if not d:
                     return
@@ -39832,11 +39842,16 @@ def f95_title_parse(title, tid=""):
 
 
 def web_helper_env(safe=False):
-    """بيئة عملية المتصفح. safe: عملية واحدة بلا عمليات فرعية (يتجنب خطأ MachPortRendezvous على الماك)."""
+    """بيئة عملية المتصفح.
+    على الماك: عمليات Chromium الفرعية داخل «صندوق الحماية» لا يُسمح لها بالبحث عن خدمة البرنامج (اسمها مبني على هوية
+    تطبيق غير هويتها: MachPortRendezvous … Permission denied) فتنهار؛ نشغّلها بلا صندوق الحماية. وضع العملية الواحدة
+    (safe) يتجنب ذلك أيضاً، لكن فحص Cloudflare (Turnstile) يفشل فيه — فهو احتياط فقط إن انهارت."""
     env = dict(os.environ)
     flags = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
-    if safe or sys.platform == "darwin":
+    if safe:
         flags += " --single-process"
+    if sys.platform == "darwin":
+        env["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
     env["QTWEBENGINE_CHROMIUM_FLAGS"] = flags.strip()
     return env
 
@@ -39969,12 +39984,21 @@ def web_helper_main(argv):
                     cookies.get(("itch.io", "itchio_token")) or re.search(r"itch\.io/(my-feed|dashboard|my-purchases)", u)):
                 view.load(QtCore.QUrl(ITCH_KEYS_URL))
 
+    sent = {"f95": None}
+
     def added(c):
         try:
             cookies[(_s(c.domain()).lstrip("."), _s(c.name()))] = _s(c.value())
         except Exception:  # noqa
             return
         check_login()
+        if mode == "store" and cookies.get(("f95zone.to", "xf_user")):
+            # الدخول من نافذة المتجر نفسها: البرنامج يحفظ الجلسة (لا يُطلب الدخول مرة ثانية)
+            ck = "; ".join("%s=%s" % (n, val) for (d, n), val in cookies.items()
+                           if d.endswith("f95zone.to") and n.startswith("xf_"))
+            if ck != sent["f95"]:
+                sent["f95"] = ck
+                emit(f95_cookie=ck)
     prof.cookieStore().cookieAdded.connect(added)
     prof.cookieStore().loadAllCookies()
 
