@@ -39866,7 +39866,12 @@ def web_helper_main(argv):
         prof.setPersistentCookiesPolicy(C.QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
     except Exception:  # noqa
         pass
-    prof.setHttpUserAgent(BROWSER_UA)
+    # هوية المتصفح: نسخة Chrome الحقيقية التي يعمل بها (بلا كلمة QtWebEngine). كنا نضع هوية Safari/Chrome ثابتة لا
+    # تطابق المحرك الفعلي، فيرفض فحص Cloudflare (Turnstile) في صفحة دخول F95zone: «Verification failed»
+    ua = prof.httpUserAgent() or ""
+    ua = re.sub(r"\s*QtWebEngine/[\d.]+", "", ua).strip()
+    if "Chrome/" in ua:
+        prof.setHttpUserAgent(ua)
     cookies = {}
 
     def _s(x):
