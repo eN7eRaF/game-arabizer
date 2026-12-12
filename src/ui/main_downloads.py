@@ -13,12 +13,70 @@ def dl_boot(self):
     for j in dl_jobs():
         if j.get("status") in ("downloading", "installing", "queued"):
             dl_update(j["key"], status="paused")
+    self.dlw_timer = QtCore.QTimer(self)
+    self.dlw_timer.timeout.connect(self.dl_watch_browser)
+    self.dlw_timer.start(3000)
 
 
 def store_dl_start(self, g):
-    """زر «تحميل» في صفحة المنصات: يضيف للقائمة ويبدأ إن لم يكن تنزيل آخر يعمل."""
+    """زر «تحميل» في صفحة المنصات: يضيف للقائمة ويبدأ إن لم يكن تنزيل آخر يعمل. لعبة itch فيها أكثر من ملف
+    (أجزاء I / II / III أو نسخ متعددة): تختار ما تريد، وكل جزء يُثبَّت في مجلده."""
     self.dl_boot()
-    dl_enqueue(g)
+    ups = []
+    if g.get("store") == "itch":
+        QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            q = ("?download_key_id=%s" % g["dl_key"]) if g.get("dl_key") else ""
+            ups = itch_upload_choices((itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads"))
+        except Exception:  # noqa
+            ups = []
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+    picks = [None]
+    if len(ups) > 1:
+        picks = self.dl_pick_uploads(g, ups)
+        if not picks:
+            return
+    for up in picks:
+        dl_enqueue(g, up)
+    self._dl_after_enqueue(g)
+
+
+def dl_pick_uploads(self, g, ups):
+    """نافذة اختيار ملفات اللعبة (الأجزاء / النسخ). يعيد قائمة الملفات المختارة."""
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle(g["title"])
+    d.setMinimumWidth(520)
+    v = QtWidgets.QVBoxLayout(d)
+    v.addWidget(label("لهذه اللعبة أكثر من ملف — اختر ما تريد تنزيله (كل جزء يُثبَّت في مجلده):", None, True))
+    boxes = []
+    for i, u in enumerate(ups):
+        pl = sorted(_itch_plats(u))
+        sz = u.get("size") or 0
+        ext = u.get("storage") == "external"
+        txt = "%s   •   %s%s" % (u.get("display_name") or u.get("filename") or u["id"],
+                                 "/".join({"windows": "ويندوز", "mac": "ماك", "linux": "لينكس"}.get(x, x) for x in pl) or "—",
+                                 ("   •   %s" % fmt_size(sz)) if sz else "")
+        if ext:
+            txt += "   •   🔗 %s" % (u.get("host") or "رابط خارجي").replace("www.", "")
+        cb = QtWidgets.QCheckBox(txt)
+        cb.setChecked(i == 0)
+        v.addWidget(cb)
+        boxes.append((cb, u))
+    if any(u.get("storage") == "external" for u in ups):
+        v.addWidget(label("🔗 الملفات الخارجية: تُنزَّل مباشرة من Google Drive و MediaFire و Pixeldrain و Dropbox؛ "
+                          "وغيرها (مثل Mega) يُفتح في المتصفح ويلتقطه البرنامج من مجلد التنزيلات تلقائياً.", "muted", True))
+    row = QtWidgets.QHBoxLayout()
+    row.addStretch(1)
+    row.addWidget(button("إلغاء", None, d.reject))
+    row.addWidget(button("⬇ تحميل المختار", "pillBtn", d.accept))
+    v.addLayout(row)
+    if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+        return []
+    return [u for cb, u in boxes if cb.isChecked()]
+
+
+def _dl_after_enqueue(self, g):
     self.stores_busy.add(g["key"])
     self.stores_update_item(g["key"])
     self.dl_kick()
@@ -39,7 +97,7 @@ def dl_kick(self):
     self.dl_active = key
     ev = threading.Event()
     self.dl_stop_ev = ev
-    self.stores_busy.add(key)
+    self.stores_busy.add(dl_base_key(key))
     last = [0.0, 0, 0.0]  # وقت آخر قياس، المحمّل حينها، السرعة
 
     def prog(a, b):
@@ -80,7 +138,7 @@ def dl_finished(self, key, path, msg, root):
     self.dl_active = None
     self.dl_stop_ev = None
     self.dl_prog.pop(key, None)
-    self.stores_busy.discard(key)
+    self.stores_busy.discard(dl_base_key(key))
     j = dl_load().get(key) or {}
     title = j.get("title") or ""
     if path:
@@ -92,6 +150,8 @@ def dl_finished(self, key, path, msg, root):
             self.stores_pending.add(key)
         self.refresh_library()
         self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
+    elif msg == "BROWSER":
+        self.dl_open_browser(key)
     elif j.get("status") == "error":
         self.toast("تعذر تحميل " + title, j.get("err") or msg or "", tone="warn",
                    actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
@@ -108,7 +168,7 @@ def dl_pause(self, key):
         self.dl_stop_ev.set()
     else:
         dl_update(key, status="paused")
-        self.stores_busy.discard(key)
+        self.stores_busy.discard(dl_base_key(key))
     self.ops_refresh()
 
 
@@ -116,7 +176,7 @@ def dl_resume(self, key):
     """استئناف (يكمل من حيث توقف) أو إعادة المحاولة بعد خطأ."""
     self.dl_boot()
     dl_update(key, status="queued", err=None)
-    self.stores_busy.add(key)
+    self.stores_busy.add(dl_base_key(key))
     self.dl_kick()
     self.ops_page_refresh(True)
 
@@ -132,7 +192,7 @@ def dl_cancel_ui(self, key):
         self.dl_stop_ev.set()
     else:
         dl_cancel(key)
-        self.stores_busy.discard(key)
+        self.stores_busy.discard(dl_base_key(key))
     self.ops_page_refresh(True)
 
 
@@ -243,6 +303,9 @@ def dl_status_text(self, j):
         return "⌛ في الانتظار"
     if st == "cancelled":
         return "⏹ يُلغى…"
+    if st == "browser":
+        return ("🔗 على %s: نزّله من المتصفح وسألتقطه من مجلد التنزيلات تلقائياً — أو اختر الملف بنفسك"
+                % (j.get("ext_host") or "موقع خارجي").replace("www.", ""))
     if st == "paused":
         part = sum(os.path.getsize(os.path.join(dl_archive_dir(j["store"], j["title"]), n))
                    for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
@@ -294,8 +357,16 @@ def dl_row(self, j):
     elif st == "paused":
         btns.addWidget(button("▶ استئناف", "pillBtn", lambda: self.dl_resume(key)))
         btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
+    elif st == "browser":
+        btns.addWidget(button("🔗 فتح الرابط", "pillBtn", lambda: self.dl_open_browser(key)))
+        b = button("📂 اختيار الملف…", None, lambda: self.dl_import_ui(key), "ملف نزّلته بنفسك من الرابط")
+        b.setObjectName("dlImport")
+        btns.addWidget(b)
+        btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
     elif st == "error":
         btns.addWidget(button("↻ إعادة المحاولة", "pillBtn", lambda: self.dl_resume(key)))
+        if j.get("ext_url"):
+            btns.addWidget(button("📂 اختيار الملف…", None, lambda: self.dl_import_ui(key)))
         btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
     elif st == "done" and not busy:
         ok, _ = dl_archive_info(j)
@@ -349,3 +420,96 @@ def dl_row_tick(self, row):
         part = sum(os.path.getsize(os.path.join(adir, n)) for n in os.listdir(adir)) if os.path.isdir(adir) else 0
         row._bar.setRange(0, 1000)
         row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)
+
+
+# ---------- الروابط الخارجية: المتصفح + الالتقاط التلقائي من مجلد التنزيلات ----------
+def dl_open_browser(self, key):
+    j = dl_load().get(key) or {}
+    if not j.get("ext_url"):
+        return
+    dl_update(key, browser_t=time.time(), status="browser")
+    self.open_url(j["ext_url"])
+    self.toast("🔗 " + (j.get("title") or ""),
+               "ملفها على %s: نزّله من المتصفح الذي فُتح — سألتقطه من مجلد التنزيلات وأثبّته تلقائياً."
+               % ((j.get("ext_host") or "موقع خارجي").replace("www.", "")), tone="info", ms=12000)
+    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+
+
+def dl_watch_browser(self):
+    """كل بضع ثوانٍ: هل اكتمل في مجلد التنزيلات ملف لتنزيل ينتظر المتصفح؟ (الملف يثبت حجمه مرتين متتاليتين)"""
+    if getattr(self, "_dlw_busy", False):
+        return
+    jobs = [j for j in dl_jobs() if j.get("status") == "browser"]
+    if not jobs:
+        return
+    self._dlw_busy = True
+    sizes = getattr(self, "_dlw_sizes", {})
+    self._dlw_sizes = sizes
+
+    def job():
+        found = []
+        try:
+            used = set()
+            for j in jobs:
+                cands, _partial = dl_browser_candidates(j)
+                for p in cands:
+                    if p in used:
+                        continue
+                    try:
+                        sz = os.path.getsize(p)
+                    except OSError:
+                        continue
+                    if sizes.get(p) == sz:
+                        found.append((j["key"], p))
+                        used.add(p)
+                        break
+                    sizes[p] = sz
+        except Exception:  # noqa
+            pass
+
+        def done():
+            self._dlw_busy = False
+            for key, p in found:
+                self.dl_import_ui(key, p, ask=False)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def dl_import_ui(self, key, path=None, ask=True):
+    """تثبيت لعبة من ملف نزّلته بنفسك (يُنقل إلى ملفاتها المحفوظة)."""
+    j = dl_load().get(key) or {}
+    if path is None:
+        path, _f = QtWidgets.QFileDialog.getOpenFileName(
+            self, "اختر ملف «%s» الذي نزّلته" % (j.get("title") or ""), downloads_dir(),
+            "ملفات الألعاب (*.zip *.rar *.7z *.exe *.dmg *.pkg *.tar.gz *.tgz *.tar.xz *.001);;كل الملفات (*)")
+        if not path:
+            return
+    self.dl_busy_ops.add(key)
+    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    title = j.get("title") or ""
+
+    def job():
+        err = msg = None
+        root = None
+        try:
+            dest, msg = dl_import_file(key, path)
+            root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key, "title": title,
+                                         "url": j.get("url"), "path": dest})
+        except Exception as ex:  # noqa
+            err = str(ex) if isinstance(ex, StoreError) else friendly_error(ex)
+
+        def done():
+            self.dl_busy_ops.discard(key)
+            self.stores_busy.discard(j.get("base_key") or key)
+            if err:
+                self.toast("تعذر تثبيت " + title, err, tone="warn")
+            else:
+                self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
+                self.refresh_library()
+            try:
+                self.stores_populate()
+            except Exception:  # noqa
+                pass
+            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()

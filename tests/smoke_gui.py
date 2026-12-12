@@ -523,6 +523,22 @@ def drive():
         assert ("dl", "itch:991") not in w.ops_rows
         ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
 
+        state["step"] = "external link download"  # ملف على Mega: يُفتح في المتصفح ويُلتقط من مجلد التنزيلات
+        app_mod.dl_save({"itch:992": {"key": "itch:992", "store": "itch", "id": 992, "title": "Smoke Ext",
+                                      "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Ext"),
+                                      "status": "browser", "ext_url": "https://mega.nz/file/x#y", "ext_host": "mega.nz",
+                                      "browser_t": time.time(), "files": [], "t": time.time()}})
+        w.ops_page_refresh(True)
+        yield 200
+        assert w.ops_rows[("dl", "itch:992")].findChild(QtWidgets.QPushButton, "dlImport") is not None, "زر اختيار الملف مفقود"
+        w.dl_watch_browser()
+        yield 300
+        assert w.dl_pick_uploads({"title": "Parts"}, [{"id": 1, "display_name": "Part I", "traits": ["p_windows"]},
+                                                      {"id": 2, "display_name": "Part II", "storage": "external",
+                                                       "host": "mega.nz"}]) == []
+        w.dl_forget("itch:992")
+        ok("✔ الروابط الخارجية: صف «من المتصفح» + اختيار الملف + نافذة اختيار الأجزاء")
+
         state["step"] = "missing game menu"  # لعبة حُذفت من مكانها: «إزالة من المكتبة» أول القائمة
         _mm = w.build_game_menu("/no/such/game", {"name": "Gone"})
         assert any("إزالة من المكتبة" in a.text() for a in _mm.actions()), [a.text() for a in _mm.actions()]
