@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.81.2"
+VERSION = "5.81.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -23186,6 +23186,35 @@ def qt_gui():
         lb.setWordWrap(wrap)
         return lb
 
+    class ElideLabel(QtWidgets.QLabel):
+        """سطر واحد يُختصر بـ «…» بدل أن يفرض عرضه على الصفحة (اسم لعبة طويل كان يمدّ صفحة التخزين خارج النافذة)."""
+
+        def __init__(self, text="", name=None):
+            super().__init__(text)
+            if name:
+                self.setObjectName(name)
+            self._full = text
+            self.setToolTip(text)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            self.setMinimumWidth(10)
+
+        def setText(self, text):
+            self._full = text
+            self.setToolTip(text)
+            super().setText(text)
+
+        def minimumSizeHint(self):
+            return QtCore.QSize(10, super().minimumSizeHint().height())
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            r = self.contentsRect()
+            t = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, r.width())
+            p.setPen(self.palette().color(QtGui.QPalette.ColorRole.WindowText))
+            p.drawText(r, int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), t)
+            p.end()
+
+
     def button(text, name=None, cb=None, tip=None):
         b = QtWidgets.QPushButton(text)
         if name:
@@ -33448,6 +33477,8 @@ def qt_gui():
             grid = QtWidgets.QGridLayout(grid_w)
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setSpacing(14)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
             v.addWidget(grid_w)
             self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None)
             return box
@@ -33517,6 +33548,8 @@ def qt_gui():
         def storage_game_card(self, g):
             c = QtWidgets.QFrame()
             c.setObjectName("storCard")
+            c.setMinimumWidth(0)
+            c.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
             hl = QtWidgets.QHBoxLayout(c)
             hl.setContentsMargins(14, 12, 14, 12)
             hl.setSpacing(14)
@@ -33530,8 +33563,7 @@ def qt_gui():
             hl.addWidget(art)
             col = QtWidgets.QVBoxLayout()
             col.setSpacing(4)
-            nm = label(g["name"], "setTitle")
-            nm.setWordWrap(False)
+            nm = ElideLabel(g["name"], "setTitle")  # اسم طويل لا يمدّ الصفحة خارج النافذة
             col.addWidget(nm)
             for key, txt in (("backup", "نسخ أصلية"), ("work", "ملفات عمل"), ("memory", "ذاكرة الترجمة")):
                 if g.get(key):

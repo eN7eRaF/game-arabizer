@@ -43,6 +43,8 @@ def build_storage_section(self, srow, rows_card):
     grid = QtWidgets.QGridLayout(grid_w)
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setSpacing(14)
+    grid.setColumnStretch(0, 1)
+    grid.setColumnStretch(1, 1)
     v.addWidget(grid_w)
     self.stor_ui = dict(total=total, bar=bar, legend=legend, lf=lf, status=status, grid=grid, gen=0, data=None)
     return box
@@ -112,6 +114,8 @@ def storage_render(self, data):
 def storage_game_card(self, g):
     c = QtWidgets.QFrame()
     c.setObjectName("storCard")
+    c.setMinimumWidth(0)
+    c.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
     hl = QtWidgets.QHBoxLayout(c)
     hl.setContentsMargins(14, 12, 14, 12)
     hl.setSpacing(14)
@@ -125,8 +129,7 @@ def storage_game_card(self, g):
     hl.addWidget(art)
     col = QtWidgets.QVBoxLayout()
     col.setSpacing(4)
-    nm = label(g["name"], "setTitle")
-    nm.setWordWrap(False)
+    nm = ElideLabel(g["name"], "setTitle")  # اسم طويل لا يمدّ الصفحة خارج النافذة
     col.addWidget(nm)
     for key, txt in (("backup", "نسخ أصلية"), ("work", "ملفات عمل"), ("memory", "ذاكرة الترجمة")):
         if g.get(key):
