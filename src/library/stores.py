@@ -810,54 +810,14 @@ def _store_rm_empty(dest):
         pass
 
 
-def store_download(g, log=print, progress=None):
-    """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها. يعيد (مجلد اللعبة، رسالة)."""
-    kind = g["store"]
-    dest = os.path.join(store_games_dir(kind), _safe_dirname(g["title"]))
-    dl = os.path.join(dest, "_download")
-    os.makedirs(dl, exist_ok=True)
-    files = []
-    if kind == "gog":
-        hd = {"Authorization": "Bearer " + _gog_token()}
-        d = _sreq("https://api.gog.com/products/%s?expand=downloads" % g["id"], headers=hd)
-        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"))
-        if not inst:
-            raise StoreError("لا يوجد مثبّت متاح لهذه اللعبة في GOG.")
-        for i, f in enumerate(inst["files"]):
-            real = _dl_no_redirect_location(f["downlink"], hd)
-            if not real:
-                raise StoreError("GOG لم يُرجع رابط التحميل.")
-            name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(real).path)) or "setup_%d" % i
-            log("تحميل %s ..." % name)
-            files.append(download(real, os.path.join(dl, name), progress))
-    elif kind == "itch":
-        q = ("?download_key_id=%s" % g["dl_key"]) if g.get("dl_key") else ""
-        ups = (itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads") or []
-        up, plat = itch_pick_upload(ups)
-        if not up:
-            _diag("itch uploads %s: %s" % (g["id"], json.dumps(ups, ensure_ascii=False)[:1500]))
-            _store_rm_empty(dest)
-            ext_ = [u for u in ups if u.get("storage") == "external"]
-            if ext_ and len(ext_) == len(ups):
-                hosts = sorted({(u.get("host") or "").replace("www.", "") for u in ext_ if u.get("host")})
-                raise StoreError("ملفات هذه اللعبة مستضافة خارج itch.io (%s)، فلا يمكن تنزيلها من البرنامج. "
-                                 "افتح صفحتها ونزّلها من هناك، ثم أضف مجلدها إلى المكتبة."
-                                 % ("، ".join(hosts) or "موقع خارجي"))
-            raise StoreError(("لا يوجد ملف تحميل لهذه اللعبة في itch.io (%d ملف: %s)." % (
-                len(ups), "، ".join((u.get("filename") or "?") for u in ups[:4]))) if ups else
-                "itch.io لم يُرجع أي ملف لهذه اللعبة: قد تحتاج شراءها أو المطالبة بها (Claim) من صفحتها.")
-        real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
-                                        {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
-        name = up.get("filename") or "game.zip"
-        log("تحميل %s ..." % name)
-        files.append(download(real, os.path.join(dl, name), progress))
-    else:
-        raise StoreError("التحميل المباشر غير متاح لهذه المنصة")
-    msg = store_unpack(files, dest, plat, log)
-    d = stores_load()
-    d.setdefault("installs", {})[g["key"]] = dest
-    stores_save(d)
-    return dest, msg
+def store_download(g, log=print, progress=None, stop=None):
+    """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها عبر مدير التنزيلات (قابل للإيقاف والاستئناف،
+    ويُبقي الملف المحمّل لإعادة التثبيت). يعيد (مجلد اللعبة، رسالة)."""
+    dl_enqueue(g)
+    path, msg = dl_run(g["key"], stop or (lambda: False), progress, log)
+    if not path:
+        raise StoreError(msg or "أُوقف التحميل")
+    return path, msg
 
 
 def unzip_keep_modes(zpath, dest):

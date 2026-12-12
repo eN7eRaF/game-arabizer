@@ -18,6 +18,7 @@ _STORE_PATCHES = ("patches", "patch_copies")
 STORAGE_CLEAN = {
     "media": ("الصور والمقاطع المؤقتة", "تُنزَّل من جديد عند فتح صفحة اللعبة"),
     "downloads": ("ملفات التنزيل", "مثبّتات استُخدمت ولم تعد لازمة"),
+    "archives": ("ملفات الألعاب المحمّلة", "محفوظة لإعادة التثبيت دون تحميل؛ بعد حذفها تحتاج إعادة التثبيت تحميلاً جديداً"),
     "logs": ("السجلات والتقارير القديمة", "ما مضى عليه أكثر من 7 أيام"),
     "orphans": ("نسخ باتشات ألعاب ليست في مكتبتك", "نسخ محفوظة لإعادة تركيب باتش لعبة حذفتها من المكتبة"),
 }
@@ -159,6 +160,14 @@ def storage_clean(kind, now=None):
         return 0
     now = now or time.time()
     freed = 0
+    if kind == "archives":  # ملفات الألعاب المثبتة فقط؛ التنزيلات الموقوفة تبقى لتُستأنف
+        import shutil
+        for j in dl_jobs():
+            adir = dl_archive_dir(j["store"], j["title"])
+            if j.get("status") == "done" and os.path.isdir(adir):
+                freed += dir_size(adir)
+                shutil.rmtree(adir, ignore_errors=True)
+        return freed
     for d in _clean_targets(kind):
         if not os.path.isdir(d):
             continue
