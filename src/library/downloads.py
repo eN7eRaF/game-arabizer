@@ -124,6 +124,8 @@ def dl_resolve(j):
                 raise DlNeedsBrowser(real, up.get("host") or urllib.parse.urlparse(real).netloc)
             return [{"name": "%s.download" % up["id"], "url": direct, "size": 0, "sniff": True}], plat, ver
         return [{"name": up.get("filename") or "game.zip", "url": real, "size": up.get("size") or 0}], plat, ver
+    if kind == "f95":  # روابط F95 (Mega / Gofile …) تُنزَّل من صفحة اللعبة في المتجر المدمج
+        raise DlNeedsBrowser(j.get("url") or F95, "f95zone.to")
     raise StoreError("التحميل المباشر غير متاح لهذه المنصة")
 
 

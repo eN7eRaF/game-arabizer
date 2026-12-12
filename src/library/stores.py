@@ -261,11 +261,14 @@ def steam_parse_games_page(html_text):
     return None
 
 
-def steam_link(steamid, key=""):
-    sid = steam_resolve(steamid)
+def steam_link(steamid, key="", cookie=None):
+    """cookie: جلسة الدخول من صفحة Steam الرسمية (فتظهر ألعابك حتى لو كانت قائمتك خاصة)."""
+    sid = steam_resolve(steamid) if not str(steamid).isdigit() or len(str(steamid)) != 17 else str(steamid)
     if not sid:
         raise StoreError("لم أتعرف على حساب Steam هذا. الصق رابط ملفك الشخصي في Steam.")
     acc = {"id": sid, "key": (key or "").strip(), "name": ""}
+    if cookie:
+        acc["cookie"] = cookie
     for s, n in steam_local_users():
         if s == sid:
             acc["name"] = n
@@ -320,7 +323,8 @@ def _steam_owned(acc):
         games = None
         for u in ("https://steamcommunity.com/profiles/%s/games/?tab=all&xml=1", "https://steamcommunity.com/profiles/%s/games/?tab=all"):
             try:
-                games = steam_parse_games_page(_sreq(u % sid, text=True, ua=BROWSER_UA))
+                games = steam_parse_games_page(_sreq(u % sid, text=True, ua=BROWSER_UA,
+                                                     headers={"Cookie": acc["cookie"]} if acc.get("cookie") else None))
             except StoreError:
                 games = None
             if games:
@@ -738,13 +742,13 @@ def store_add_to_library(g):
         except OSError:
             pass
     root = os.path.abspath(info.get("root") or p)
-    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io"}.get(g.get("store"), g.get("store"))
+    src = {"steam": "Steam", "epic": "Epic", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}.get(g.get("store"), g.get("store"))
     ent = {"name": g.get("title") or game_name(root), "path": root, "engine": info.get("engine"),
            "label": info.get("label", ""), "source": src}
     if g.get("store") == "steam":
         ent["appid"] = g["id"]
     lib_add_discovered(ent)
-    if g.get("store") == "itch" and g.get("url"):
+    if g.get("store") in ("itch", "f95") and g.get("url"):
         lib_set(root, page_url=g["url"])
     return root
 
@@ -771,7 +775,7 @@ def store_launcher_present(kind):
 
 
 def store_games_dir(kind):
-    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch"}.get(kind, kind))
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch", "f95": "F95zone"}.get(kind, kind))
 
 
 def _safe_dirname(t):
