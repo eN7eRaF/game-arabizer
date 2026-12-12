@@ -4,6 +4,13 @@ def web_ready(self):
     """المتصفح المدمج متاح؟ إن لم يكن: يعرض تثبيت إضافة PySide6 (مرة واحدة) ثم إعادة التشغيل."""
     if web_engine() is not None:
         return True
+    if web_engine_installed():  # مثبتة لكن لم تُحمَّل: لا نعيد تثبيتها (كان ذلك يدور بلا نهاية)
+        _diag("web engine: " + str(getattr(web_engine, "err", "")))
+        QtWidgets.QMessageBox.warning(
+            self, "المتصفح المدمج",
+            "المتصفح المدمج مثبت لكنه لم يعمل على جهازك:\n%s\n\nأعد تشغيل البرنامج؛ وإن تكرر أرسل «تقرير مشكلة»."
+            % (getattr(web_engine, "err", "") or "")[:300])
+        return False
     if QtWidgets.QMessageBox.question(
             self, "المتصفح المدمج",
             "صفحات الدخول الرسمية ومتجر F95zone تُفتح داخل البرنامج بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
