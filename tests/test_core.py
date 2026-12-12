@@ -1445,6 +1445,64 @@ class DigimonAutoLang(unittest.TestCase):
         self.assertTrue(APP._has_arabic_file(q))
 
 
+class UnityScanCache(unittest.TestCase):
+    """Digimon Survive: «تحديث التعريب» كان يفك 6 آلاف حزمة (6.7 GB) في كل مرة. الملفات التي لم تتغير تُؤخذ
+    من ذاكرة الفحص، والتطبيق لا يفتح كل الحزم من جديد لمعرفة السكربتات."""
+
+    def test_unchanged_files_not_reopened(self):
+        g = os.path.join(HOME, "ScanCacheGame")
+        d = os.path.join(g, "Game_Data")
+        os.makedirs(d, exist_ok=True)
+        for n in ("a.bundle", "b.bundle"):
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b"UnityFS\0" + n.encode())
+
+        class SF:
+            name = "cab"
+            externals = []
+
+            def __init__(self, tag):
+                self.tag = tag
+                self.objects = [(1, 0, 10, APP.UF_CLASS_TEXTASSET)]
+
+            def obj_data(self, o):
+                return self.tag
+
+        opened = []
+
+        def fake_open(src, kind, log=None):
+            opened.append(os.path.basename(src))
+            with open(src, "rb") as f:
+                return [("n", SF(f.read()))], None
+
+        saved = {k: getattr(APP, k) for k in ("_uf_open", "_uf_object_texts", "_uf_data_dir", "_uf_candidates",
+                                               "_ensure_module")}
+        try:
+            APP._uf_open = fake_open
+            APP._uf_object_texts = lambda sf, o, data, scripts, lang: [(0, "x", "Text of " + data.decode("latin-1"))]
+            APP._uf_data_dir = lambda root: ({}, d)
+            APP._uf_candidates = lambda dd: [(os.path.join(dd, n), "bundle") for n in ("a.bundle", "b.bundle")]
+            APP._ensure_module = lambda *a, **k: True
+            first = APP.unity_assets_extract(g, log=lambda *_: None)
+            self.assertEqual(sorted(opened), ["a.bundle", "b.bundle"])
+            opened.clear()
+            logs = []
+            again = APP.unity_assets_extract(g, log=logs.append)
+            self.assertEqual(again, first)
+            self.assertEqual(opened, [])
+            self.assertTrue(any("لم يتغير" in x for x in logs), logs)
+            time.sleep(0.01)
+            with open(os.path.join(d, "b.bundle"), "wb") as f:
+                f.write(b"UnityFS\0b2")
+            third = APP.unity_assets_extract(g, log=lambda *_: None)
+            self.assertEqual(opened, ["b.bundle"])  # فقط الملف الذي تغيّر
+            self.assertIn("Text of UnityFS\0b2", third)
+            self.assertNotIn("Text of UnityFS\0b.bundle", third)
+        finally:
+            for k, v in saved.items():
+                setattr(APP, k, v)
+
+
 class LibgdxBitmapFonts(unittest.TestCase):
     """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
     الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""
