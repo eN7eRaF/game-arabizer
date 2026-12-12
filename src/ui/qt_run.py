@@ -11,7 +11,37 @@ class _WheelGuard(QtCore.QObject):
             if p is not None:  # نمرّر العجلة للصفحة نفسها فتتحرك كالمعتاد
                 QtWidgets.QApplication.sendEvent(p.viewport(), ev)
             return True
+        if ev.type() == QtCore.QEvent.Type.Wheel:
+            return self._page_wheel(obj, ev)
         return False
+
+    @staticmethod
+    def _page_wheel(obj, ev):
+        """تمرير صفحات البرنامج: عجلة الفأرة كانت تحرّك الصفحة قليلاً جداً (أبطأ من GameHub بست مرات تقريباً).
+        نقرة العجلة = 100 نقطة، ولوحة اللمس تتبع إصبعك كما هي."""
+        try:
+            sa = obj.parentWidget() if isinstance(obj, QtWidgets.QWidget) else None
+            if not isinstance(sa, QtWidgets.QScrollArea) or obj is not sa.viewport():
+                return False
+            if ev.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                                 | Qt.KeyboardModifier.MetaModifier | Qt.KeyboardModifier.ShiftModifier):
+                return False
+            ad, pd = ev.angleDelta(), ev.pixelDelta()
+            if abs(ad.x()) > abs(ad.y()) or abs(pd.x()) > abs(pd.y()):
+                return False  # تمرير أفقي: كما هو
+            bar = sa.verticalScrollBar()
+            if bar.maximum() <= bar.minimum():
+                return False
+            if ev.phase() != Qt.ScrollPhase.NoScrollPhase and not pd.isNull():
+                dy = pd.y()  # لوحة اللمس
+            else:
+                dy = ad.y() / 120.0 * 100
+            if not dy:
+                return False
+            bar.setValue(int(round(bar.value() - dy)))
+            return True
+        except Exception:  # noqa
+            return False
 try:  # تصحيح قيمة كسر السطر إن تغيّرت بالخطأ (مثل 3)
     _c = load_cfg()
     if 0 < int(_c.get("wrap") or 0) < 12:
@@ -41,6 +71,14 @@ if big_wanted():
 elif game_mode_session():
     w.showFullScreen()
 w.show()
+if cfg.get("start_page") == "last" and not big_wanted():  # الصفحة عند الفتح: آخر لعبة لعبتها
+    try:
+        _last = max((e for e in lib_load() if e.get("last_played") and e.get("path")
+                     and os.path.exists(e["path"])), key=lambda e: e["last_played"], default=None)
+        if _last:
+            QtCore.QTimer.singleShot(350, lambda p=_last["path"]: w.open_game(p))
+    except Exception:  # noqa
+        pass
 if not cfg.get("onboarded"):
     def _onb():
         cfg["onboarded"] = True

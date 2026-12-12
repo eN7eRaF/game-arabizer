@@ -531,6 +531,15 @@ def build_settings_shell(self, cards):
     amb_cb = QtWidgets.QCheckBox()
     amb_cb.setChecked(cfg.get("ambient", True) is not False)
     amb_cb.toggled.connect(lambda on: (cfg.__setitem__("ambient", bool(on)), save_cfg(cfg)))
+    vid_cb = QtWidgets.QCheckBox()
+    vid_cb.setChecked(cfg.get("media_autoplay", True) is not False)
+    vid_cb.toggled.connect(lambda on: (cfg.__setitem__("media_autoplay", bool(on)), save_cfg(cfg)))
+    self.start_combo = QtWidgets.QComboBox()
+    self.start_combo.setObjectName("startPage")
+    self.start_combo.addItems(["المكتبة", "آخر لعبة لعبتها"])
+    self.start_combo.setCurrentIndex(1 if cfg.get("start_page") == "last" else 0)
+    self.start_combo.currentIndexChanged.connect(
+        lambda i: (cfg.__setitem__("start_page", "last" if i == 1 else "library"), save_cfg(cfg)))
     rec_cb = QtWidgets.QCheckBox()
     rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
     rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
@@ -565,6 +574,10 @@ def build_settings_shell(self, cards):
                  "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
         ]),
         group("المكتبة والشاشة الكبيرة", [
+            srow("library", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
+                 self.start_combo),
+            srow("monitor", "تشغيل المقطع تلقائياً", "في صفحة اللعبة يبدأ المقطع وحده بلا صوت بعد ثانيتين، "
+                 "وضغطة عليه تشغّل الصوت", vid_cb),
             srow("library", "وضع الشاشة الكبيرة",
                  "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
                  self.big_combo),
