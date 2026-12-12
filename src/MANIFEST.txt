@@ -26,6 +26,7 @@ library/storage.py
 library/downloads.py
 runners/wine_nwjs.py
 runners/qsp_mkxp.py
+runners/godot_runner.py
 support/reports.py
 engines/renpy_sdk_xunity.py
 translation/arabize_game.py

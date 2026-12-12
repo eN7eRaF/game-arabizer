@@ -50,7 +50,8 @@ def play(self, p, skip_upd=False):
             _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
             if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                       errors="replace").read():
-                _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"}})
+                _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"},
+                              "Behaviour": {"HandleRichText": "False"}})
         except Exception:  # noqa
             pass
     proc, err = launch_game(e)
@@ -74,6 +75,12 @@ def play(self, p, skip_upd=False):
     if err == "NEED_MKXPZ":
         self.install_runtime_ui(install_mkxpz, "mkxp-z",
                                 "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)...",
+                                lambda: self.play(p), title="تشغيل بدون Wine")
+        return
+    if err and err.startswith("NEED_GODOT:"):
+        gv = err.split(":", 1)[1]
+        self.install_runtime_ui(lambda pr, st, gv=gv: install_godot(gv, pr, st), "Godot %s" % gv,
+                                "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
                                 lambda: self.play(p), title="تشغيل بدون Wine")
         return
     if err == "NEED_RTP":
