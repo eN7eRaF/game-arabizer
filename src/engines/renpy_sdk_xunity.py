@@ -273,6 +273,7 @@ def launch_game(entry):
                 subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", t])
             return None, None
         if k == "app":
+            fix_exec_bits(os.path.join(t, "Contents"))  # ألعاب نُزّلت قبل 5.84.1 فقدت صلاحية التشغيل
             mac_unquarantine_app(t)
             return subprocess.Popen(["open", "-W", t]), None
         if k == "exe":
@@ -343,6 +344,7 @@ def launch_game(entry):
                 os.chmod(t, os.stat(t).st_mode | 0o111)
             except OSError:
                 pass
+            fix_exec_bits(entry.get("path") or cwd)  # المحرك الذي يشغّله السكربت (Ren'Py lib/…) أيضاً
             if k == "sh" and os.path.basename(t) == "run_bepinex.sh":
                 return bepinex_launch(t, entry), None
             return subprocess.Popen(["bash", t] if k == "sh" else [t], cwd=cwd), None
