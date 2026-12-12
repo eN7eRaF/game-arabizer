@@ -400,6 +400,8 @@ def drive():
         t_end = time.time() + 30
         while True:
             w.gp_job_refresh()
+            # الصفحة قد يُعاد بناؤها في الخلفية (فحص الجودة/الصور): الزر القديم يُحذف فنأخذ الجديد
+            ab = (w.gp or {}).get("abtn") or ab
             if ab.state == "done" or time.time() > t_end:
                 break
             yield 300
