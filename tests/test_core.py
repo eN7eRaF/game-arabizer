@@ -2823,5 +2823,19 @@ class MultiPartGames(unittest.TestCase):
             APP.dl_save(old_d)
 
 
+class WebHelperProcess(unittest.TestCase):
+    """5.88.0: فتح صفحة الدخول أسقط البرنامج كله على الماك (Segmentation fault، MachPortRendezvous).
+    المتصفح صار عملية مستقلة (--web)، وعلى الماك بوضع العملية الواحدة."""
+
+    def test_env_and_title(self):
+        env = APP.web_helper_env(safe=True)
+        self.assertIn("--single-process", env["QTWEBENGINE_CHROMIUM_FLAGS"])
+        self.assertEqual(APP.f95_title_parse("Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone", "7"), ("My Game", "v1.2"))
+        src = open(os.path.join(H.ROOT, "arabizer.py"), encoding="utf-8").read() if hasattr(H, "ROOT") else \
+            open(APP.__file__, encoding="utf-8").read()
+        self.assertIn('sys.argv[1] == "--web"', src)
+        self.assertNotIn("QtWebEngineWidgets.QWebEngineView", src.split("def web_helper_main")[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

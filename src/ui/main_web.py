@@ -1,19 +1,12 @@
 # @arabizer-part indent=8
-# ================= الدخول من الموقع الرسمي + متجر F95zone داخل البرنامج =================
+# ================= الدخول من الموقع الرسمي + متجر F95zone (المتصفح في عملية مستقلة) =================
 def web_ready(self):
-    """المتصفح المدمج متاح؟ إن لم يكن: يعرض تثبيت إضافة PySide6 (مرة واحدة) ثم إعادة التشغيل."""
-    if web_engine() is not None:
+    """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل."""
+    if web_engine_installed():
         return True
-    if web_engine_installed():  # مثبتة لكن لم تُحمَّل: لا نعيد تثبيتها (كان ذلك يدور بلا نهاية)
-        _diag("web engine: " + str(getattr(web_engine, "err", "")))
-        QtWidgets.QMessageBox.warning(
-            self, "المتصفح المدمج",
-            "المتصفح المدمج مثبت لكنه لم يعمل على جهازك:\n%s\n\nأعد تشغيل البرنامج؛ وإن تكرر أرسل «تقرير مشكلة»."
-            % (getattr(web_engine, "err", "") or "")[:300])
-        return False
     if QtWidgets.QMessageBox.question(
             self, "المتصفح المدمج",
-            "صفحات الدخول الرسمية ومتجر F95zone تُفتح داخل البرنامج بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
+            "صفحات الدخول الرسمية ومتجر F95zone تُفتح بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
             "تثبيتها الآن؟ سيُعاد تشغيل البرنامج بعدها.") != QtWidgets.QMessageBox.StandardButton.Yes:
         return False
     self.install_runtime_ui(lambda pr, st: install_web_engine(pr, st), "المتصفح المدمج",
@@ -21,124 +14,148 @@ def web_ready(self):
     return False
 
 
+def web_spawn(self, args, on_event, on_exit, safe=False):
+    """يشغّل نافذة المتصفح في عملية مستقلة (انهيارها لا يُسقط البرنامج). on_event(dict) لكل سطر JSON."""
+    pr = QtCore.QProcess(self)
+    env = QtCore.QProcessEnvironment()
+    for k_, v_ in web_helper_env(safe).items():
+        env.insert(k_, v_)
+    env.insert("ARABIZER_NO_REDIRECT", "1")
+    pr.setProcessEnvironment(env)
+    buf = {"b": b"", "events": 0, "err": b""}
+
+    def out():
+        buf["b"] += bytes(pr.readAllStandardOutput().data())
+        while b"\n" in buf["b"]:
+            ln, buf["b"] = buf["b"].split(b"\n", 1)
+            try:
+                ev = json.loads(ln.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            buf["events"] += 1
+            try:
+                on_event(ev)
+            except Exception as ex:  # noqa
+                _diag("web event: %r" % ex)
+
+    def err():
+        buf["err"] = (buf["err"] + bytes(pr.readAllStandardError().data()))[-6000:]
+
+    def fin(code, status):
+        out()
+        crashed = status == QtCore.QProcess.ExitStatus.CrashExit or code not in (0,)
+        if crashed:
+            try:
+                os.makedirs(os.path.join(CACHE_DIR, "logs"), exist_ok=True)
+                with open(os.path.join(CACHE_DIR, "logs", "web_helper.log"), "w", encoding="utf-8") as f:
+                    f.write("exit=%s status=%s safe=%s\n%s" % (code, status, safe, buf["err"].decode("utf-8", "replace")))
+            except OSError:
+                pass
+        on_exit(crashed, buf["events"])
+    pr.readyReadStandardOutput.connect(out)
+    pr.readyReadStandardError.connect(err)
+    pr.finished.connect(fin)
+    script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
+    pr.start(sys.executable, [script, "--web", json.dumps(args, ensure_ascii=False)])
+    return pr
+
+
+def web_send(self, pr, **cmd):
+    try:
+        if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
+            pr.write((json.dumps(cmd) + "\n").encode("utf-8"))
+    except RuntimeError:
+        pass
+
+
 def web_login(self, kind):
-    """يفتح صفحة الدخول الرسمية للمنصة داخل البرنامج، ويربط الحساب تلقائياً بعد الدخول (والتحقق). يعيد True إن رُبط."""
+    """صفحة الدخول الرسمية في نافذة مستقلة؛ بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
     if not self.web_ready():
         return None
     url, title = WEB_LOGIN[kind]
-    d = WebPortal(self, title, url, size=(980, 760))
-    d.note.setText("🔒 الصفحة الرسمية — البرنامج لا يرى كلمة المرور")
-    man = QtWidgets.QToolButton()
-    man.setText("إدخال يدوي")
-    man.setToolTip("الطريقة القديمة: مفتاح API / لصق الرمز")
-    man.clicked.connect(lambda: (state.update(manual=True), d.reject()))
-    d.bar_layout.addWidget(man)
-    state = {"busy": False, "done": None}
+    dlg = QtWidgets.QProgressDialog("🔒 سجّل دخولك في نافذة %s التي فُتحت (صفحة المنصة الرسمية — البرنامج لا يرى كلمة المرور).\n"
+                                    "تُغلق وحدها بعد الدخول." % STORE_NAMES.get(kind, kind), "إلغاء", 0, 0, self)
+    dlg.setWindowTitle("ربط %s" % STORE_NAMES.get(kind, kind))
+    dlg.setMinimumWidth(480)
+    dlg.setWindowModality(Qt.WindowModality.WindowModal)
+    state = {"res": None, "done": None, "err": None, "manual": False, "pr": None, "safe": False}
+    loop = QtCore.QEventLoop()
 
-    def finish(fn):
-        """fn تعمل في الخلفية (تجلب قائمة ألعابك) ثم تُغلق النافذة."""
-        if state["busy"]:
-            return
-        state["busy"] = True
-        d.note.setText("⏳ تم الدخول — جاري ربط الحساب وجلب ألعابك...")
-
+    def link(res):
         def job():
             try:
-                state["done"] = fn()
+                k = res.get("kind")
+                if k == "steam":
+                    acc, n = steam_link(res["steamid"], (store_account("steam") or {}).get("key", ""), cookie=res["cookie"])
+                    state["done"] = "✔ رُبط Steam%s — %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
+                elif k == "f95":
+                    c = load_cfg()
+                    c["f95_cookie"] = res["cookie"]
+                    save_cfg(c)
+                    state["done"] = "✔ تم الدخول إلى F95zone"
+                elif k == "gog":
+                    gog_login(res["url"])
+                    state["done"] = "✔ رُبط GOG — %d لعبة" % len(store_owned("gog", refresh=True))
+                elif k == "epic":
+                    epic_login(res["text"])
+                    state["done"] = "✔ رُبط Epic — %d لعبة" % len(store_owned("epic", refresh=True))
+                elif k == "itch":
+                    nm = itch_whoami(res["key"])
+                    if not nm:
+                        raise StoreError("لم أستطع التحقق من مفتاح itch.io.")
+                    c = load_cfg()
+                    c["itch_key"], c["itch_user"] = res["key"], nm
+                    save_cfg(c)
+                    state["done"] = "✔ رُبط itch.io باسم «%s» — %d لعبة" % (nm, len(store_owned("itch", refresh=True)))
             except Exception as ex:  # noqa
-                state["err"] = str(ex) if isinstance(ex, StoreError) or re.search(r"[؀-ۿ]", str(ex)) \
-                    else friendly_error(ex)
-
-            def ui():
-                try:
-                    if state.get("err"):
-                        state["busy"] = False
-                        d.note.setText("⚠ " + state.pop("err"))
-                    else:
-                        d.accept()
-                except RuntimeError:
-                    pass
-            self.bridge.ui.emit(ui)
+                state["err"] = str(ex) if isinstance(ex, StoreError) or re.search(r"[؀-ۿ]", str(ex)) else friendly_error(ex)
+            self.bridge.ui.emit(loop.quit)
+        dlg.setLabelText("⏳ تم الدخول — جاري ربط الحساب وجلب ألعابك...")
         threading.Thread(target=job, daemon=True).start()
 
-    if kind == "gog":
-        def on_url(u):
-            if u.startswith(GOG_REDIRECT) and "code=" in u:
-                finish(lambda: (gog_login(u), "✔ رُبط GOG — %d لعبة" % len(store_owned("gog", refresh=True)))[1])
-        d.on_url = on_url
-    elif kind == "epic":
-        def on_load(u):
-            if "/id/api/redirect" in u:
-                d.text(lambda t: "authorizationCode" in (t or "") and finish(
-                    lambda: (epic_login(t), "✔ رُبط Epic — %d لعبة" % len(store_owned("epic", refresh=True)))[1]))
-        d.on_load = on_load
-    elif kind == "f95":
-        def on_cookie():
-            v = web_cookie(d.prof, "f95zone.to", "xf_user")
-            if v:
-                ck = "; ".join("%s=%s" % kv for kv in web_cookies_for(d.prof, "f95zone.to", "xf_").items())
+    def on_event(ev):
+        if ev.get("result") is not None:
+            r = ev["result"]
+            if r.get("cancel"):
+                loop.quit()
+            else:
+                state["res"] = r
+                link(r)
 
-                def fn():
-                    c = load_cfg()
-                    c["f95_cookie"] = ck
-                    save_cfg(c)
-                    return "✔ تم الدخول إلى F95zone"
-                finish(fn)
-        d.on_cookie = on_cookie
-    elif kind == "steam":
-        def on_cookie():
-            v = web_cookie(d.prof, "steamcommunity.com", "steamLoginSecure")
-            if v:
-                sid = urllib.parse.unquote(v).split("||")[0].split("|")[0]
-                if not sid.isdigit():
-                    return
-                ck = "steamLoginSecure=" + v
-                sess = web_cookie(d.prof, "steamcommunity.com", "sessionid")
-                if sess:
-                    ck += "; sessionid=" + sess
-
-                def fn():
-                    acc, n = steam_link(sid, (store_account("steam") or {}).get("key", ""), cookie=ck)
-                    return "✔ رُبط Steam%s — %d لعبة" % ((" «%s»" % acc["name"]) if acc.get("name") else "", n)
-                finish(fn)
-        d.on_cookie = on_cookie
-    elif kind == "itch":
-        # بعد الدخول نفتح صفحة مفاتيح API الرسمية: نقرأ مفتاحك، أو ننشئ واحداً إن لم يكن لديك
-        tried = {"gen": False}
-        key_js = ("(function(){var t=[];document.querySelectorAll('input,code,pre,td,span,div').forEach(function(e){"
-                  "var v=(e.value||e.textContent||'').trim();if(/^[A-Za-z0-9]{40}$/.test(v))t.push(v);});return t[0]||'';})()")
-        gen_js = ("(function(){var f=[].slice.call(document.forms).filter(function(f){return /api.keys/.test(f.action)})[0];"
-                  "if(f){f.submit();return 1}var b=[].slice.call(document.querySelectorAll('button,input[type=submit]'))"
-                  ".filter(function(b){return /generate|create/i.test(b.textContent||b.value)})[0];if(b){b.click();return 1}return 0})()")
-
-        def on_load(u):
-            if "itch.io" not in u:
-                return
-            if "/user/settings/api-keys" in u:
-                def got(k):
-                    if k:
-                        def fn():
-                            n = itch_whoami(k)
-                            if not n:
-                                raise StoreError("لم أستطع التحقق من مفتاح itch.io.")
-                            c = load_cfg()
-                            c["itch_key"], c["itch_user"] = k, n
-                            save_cfg(c)
-                            return "✔ رُبط itch.io باسم «%s» — %d لعبة" % (n, len(store_owned("itch", refresh=True)))
-                        finish(fn)
-                    elif not tried["gen"]:
-                        tried["gen"] = True
-                        d.js(gen_js)
-                d.js(key_js, got)
-            elif "/login" not in u and "/register" not in u and (
-                    web_cookie(d.prof, "itch.io", "itchio_token") is not None or
-                    re.search(r"itch\.io/(my-feed|dashboard|my-purchases|my-collections)", u)):
-                d.view.load(QtCore.QUrl(ITCH_KEYS_URL))
-        d.on_load = on_load
-    d.exec()
-    if state.get("manual"):
+    def on_exit(crashed, n):
+        if state["res"]:
+            return
+        if crashed and not state["safe"]:  # انهارت النافذة: مرة أخرى بوضع العملية الواحدة
+            state["safe"] = True
+            state["pr"] = self.web_spawn(args, on_event, on_exit, safe=True)
+            return
+        if crashed:
+            state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log). استخدم «إدخال يدوي»."
+        loop.quit()
+    args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": [980, 760],
+            "note": "🔒 الصفحة الرسمية — البرنامج لا يرى كلمة المرور"}
+    state["pr"] = self.web_spawn(args, on_event, on_exit)
+    mb = QtWidgets.QPushButton("إدخال يدوي")
+    mb.setToolTip("الطريقة القديمة: مفتاح API / لصق الرمز")
+    mb.clicked.connect(lambda: (state.update(manual=True), loop.quit()))
+    dlg.setCancelButton(mb)  # زر واحد: يغلق نافذة المتصفح ويفتح الطريقة اليدوية
+    dlg.canceled.connect(lambda: (state.update(manual=True), loop.quit()))
+    dlg.show()
+    loop.exec()
+    dlg.close()
+    if state["res"] is None:
+        self.web_send(state["pr"], cmd="quit")
+        try:
+            if state["pr"] is not None and state["pr"].state() == QtCore.QProcess.ProcessState.Running:
+                state["pr"].kill()
+        except RuntimeError:
+            pass
+    if state["manual"]:
         return self.f95_login_dialog(manual=True) if kind == "f95" else self.store_link_dialog(kind, manual=True)
-    if state.get("done"):
+    if state["err"]:
+        QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
+        return False
+    if state["done"]:
         self.toast(state["done"], "ألعابك الآن في «ألعابي في المنصات»." if kind != "f95" else "",
                    actions=(("اعرضها", lambda: self.stores_open(kind)),) if kind != "f95" else ())
         self.accounts_after_link()
@@ -146,116 +163,67 @@ def web_login(self, kind):
     return False
 
 
-# ---------- متجر F95zone داخل البرنامج ----------
+# ---------- متجر F95zone ----------
 def open_f95_store(self, url=None):
-    """صفحة «آخر التحديثات» الرسمية في F95zone بكل فلاترها داخل البرنامج: ما تنزّله منها يُحفظ ويُثبَّت
-    ويُضاف لمكتبتك تلقائياً (Mega و Pixeldrain و Gofile… كلها تعمل لأنها داخل المتصفح نفسه)."""
+    """صفحة «آخر التحديثات» الرسمية في F95zone بكل فلاترها في نافذة مستقلة: ما تنزّله من صفحة لعبة يُحفظ
+    ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً."""
     if not self.web_ready():
         return
-    w = getattr(self, "f95_portal", None)
-    if w is not None:
-        try:
-            if url:
-                w.view.load(QtCore.QUrl(url))
-            w.show()
-            w.raise_()
-            w.activateWindow()
-            return
-        except RuntimeError:
-            self.f95_portal = None
-    w = WebPortal(self, "متجر F95zone", url or F95_STORE, home=F95_STORE, size=(1280, 860))
-    w.setModal(False)
-    w.note.setText("⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً")
-    w.thread = None  # آخر صفحة لعبة فُتحت: التنزيل التالي يُنسب لها
-
-    def on_url(u):
-        m = re.search(r"f95zone\.to/threads/(?:[^/]*\.)?(\d+)/?", u)
-        if m:
-            w.thread = {"id": m.group(1), "url": u.split("#")[0], "title": None}
-
-            def t(_ok=None):
-                tt = re.sub(r"\s*\|\s*F95zone.*$", "", w.view.title() or "").strip()
-                if w.thread and w.thread["id"] == m.group(1) and tt:
-                    w.thread["title"] = tt
-            QtCore.QTimer.singleShot(1500, t)
-    w.on_url = on_url
-    w.on_load = lambda u: w.thread and re.search(r"/threads/", u) and w.thread.update(
-        title=re.sub(r"\s*\|\s*F95zone.*$", "", w.view.title() or "").strip() or w.thread.get("title"))
-    if not getattr(w.prof, "_dl_hooked", False):
-        w.prof.downloadRequested.connect(lambda req: self.web_download(req))
-        w.prof._dl_hooked = True
-    self.f95_portal = w
-    w.show()
-
-
-def f95_game_title(self, thread):
-    """اسم اللعبة من عنوان الصفحة: «Game Name [v0.5] [Dev]» ← (الاسم، الإصدار)."""
-    t = re.sub(r"\s*\|\s*F95zone.*$", "", (thread or {}).get("title") or "")
-    t = re.sub(r"^(\s*(VN|Ren'Py|RPGM|Unity|Unreal Engine|HTML|Others|Completed|Onhold|Abandoned|Godot|Flash|QSP|"
-               r"Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod|Cheat Mod|Tool|Unchecked)\s*-?\s*)+", "", t, flags=re.I)
-    ver = re.search(r"\[(v?[\d][^\]]*|Final[^\]]*|Ep[^\]]*|Ch[^\]]*)\]", t, re.I)
-    name = re.sub(r"\s*\[[^\]]*\]", "", t).strip(" -")
-    return name or ("F95 %s" % (thread or {}).get("id", "game")), (ver.group(1) if ver else "")
-
-
-def web_download(self, req):
-    """تنزيل من المتصفح المدمج: يُحفظ في ملفات اللعبة، ويظهر في التنزيلات (إيقاف/استئناف/إلغاء)، ثم يُثبَّت."""
-    self.dl_boot()
-    w = getattr(self, "f95_portal", None)
-    th = getattr(w, "thread", None) if w is not None else None
-    name = req.downloadFileName() or "download.bin"
-    if not th:  # تنزيل ليس من صفحة لعبة: نسأل أين يُحفظ كأي متصفح
-        p, _f = QtWidgets.QFileDialog.getSaveFileName(self, "حفظ", os.path.join(downloads_dir(), name))
-        if not p:
-            req.cancel()
-            return
-        req.setDownloadDirectory(os.path.dirname(p))
-        req.setDownloadFileName(os.path.basename(p))
-        req.accept()
+    pr = getattr(self, "f95_proc", None)
+    if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
+        self.web_send(pr, cmd="open", url=url or F95_STORE)
         return
-    title, ver = self.f95_game_title(th)
-    g = {"store": "f95", "id": th["id"], "key": "f95:%s" % th["id"], "title": title, "url": th["url"]}
-    j = dl_enqueue(g)
-    key = j["key"]
-    adir = dl_archive_dir("f95", title)
-    os.makedirs(adir, exist_ok=True)
-    req.setDownloadDirectory(adir)
-    req.setDownloadFileName(name)
-    dl_update(key, status="downloading", ver=ver or None, ext_url=th["url"], ext_host="f95zone.to", web=True)
+    self.dl_boot()
     self.web_dls = getattr(self, "web_dls", {})
-    self.web_dls[key] = req
-    t0 = [time.time(), 0, 0.0]
+    st = {"safe": False}
 
-    def prog(*_a):
-        a, b = req.receivedBytes(), req.totalBytes()
-        now = time.time()
-        if now - t0[0] >= 0.7:
-            sp = (a - t0[1]) / max(now - t0[0], 1e-3)
-            t0[2] = sp if not t0[2] else 0.6 * t0[2] + 0.4 * sp
-            t0[0], t0[1] = now, a
-        self.dl_prog[key] = (a, b if b > 0 else 0, t0[2])
-
-    def state(*_a):
-        st = req.state()
-        S = type(st)
-        try:
-            done_, bad = S.DownloadCompleted, (S.DownloadCancelled, S.DownloadInterrupted)
-        except AttributeError:
+    def on_event(ev):
+        d = ev.get("dl")
+        if not d:
             return
-        if st == done_:
+        key = ev.get("key")
+        if d == "start":
+            g = {"store": "f95", "id": ev["id"], "key": key, "title": ev["title"], "url": ev["url"]}
+            dl_enqueue(g)
+            dl_update(key, status="downloading", ver=ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to", web=True)
+            self.web_dls[key] = True
+            self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
+                       actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+            self.ops_refresh()
+        elif d == "prog":
+            old = self.dl_prog.get(key, (0, 0, 0.0))
+            tt = getattr(self, "_web_prog_t", {})
+            self._web_prog_t = tt
+            now = time.time()
+            dt = max(now - tt.get(key, now - 1), 1e-3)
+            tt[key] = now
+            sp = (ev["a"] - old[0]) / dt if old[0] else 0.0
+            self.dl_prog[key] = (ev["a"], ev["b"], (0.6 * old[2] + 0.4 * sp) if old[2] else sp)
+        elif d == "done":
             self.web_dls.pop(key, None)
             self.dl_prog.pop(key, None)
-            path = os.path.join(req.downloadDirectory(), req.downloadFileName())
-            self.dl_import_ui(key, path)
-        elif st in bad:
+            self.dl_import_ui(key, ev["path"])
+        elif d == "fail":
             self.web_dls.pop(key, None)
             self.dl_prog.pop(key, None)
             if (dl_load().get(key) or {}).get("status") != "cancelled":
                 dl_update(key, status="error", err="انقطع التنزيل — افتح صفحة اللعبة ونزّلها من جديد")
             self.ops_refresh()
-    req.receivedBytesChanged.connect(prog)
-    req.stateChanged.connect(state)
-    req.accept()
-    self.toast("⬇ " + title, "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
-               actions=(("عرض التنزيلات", lambda: self.open_ops()),))
-    self.ops_refresh()
+
+    def on_exit(crashed, n):
+        for k in list(self.web_dls):
+            dl_update(k, status="error", err="أُغلقت نافذة F95zone قبل اكتمال التنزيل")
+            self.web_dls.pop(k, None)
+        self.ops_refresh()
+        if crashed and not st["safe"] and n <= 1:
+            st["safe"] = True
+            self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
+        elif crashed:
+            self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — أرسل «تقرير مشكلة».", tone="warn")
+    args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "متجر F95zone", "size": [1280, 860],
+            "note": "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
+    self.f95_proc = self.web_spawn(args, on_event, on_exit)
+
+
+def f95_game_title(self, thread):
+    return f95_title_parse((thread or {}).get("title") or "", (thread or {}).get("id", ""))
