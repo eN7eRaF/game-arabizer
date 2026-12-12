@@ -436,6 +436,27 @@ def drive():
         yield 200
         ok("✔ تعريب آلي: اقتراح «حسّن الترجمة» يظهر ويُخفى، وخيار التحسين التلقائي في الإعدادات")
 
+        state["step"] = "page wheel speed"  # جولة الماك: عجلة الفأرة كانت تحرّك الصفحة قليلاً جداً
+        from PySide6 import QtGui as _QG
+        from PySide6.QtCore import Qt as _Qt
+        w.go(0)
+        yield 300
+        sa_ = w.lib_scroll
+        vb_ = sa_.verticalScrollBar()
+        if vb_.maximum() > 300:
+            vb_.setValue(0)
+            vp_ = sa_.viewport()
+            pos_ = QtCore.QPointF(vp_.width() / 2, vp_.height() / 2)
+            ev_ = _QG.QWheelEvent(pos_, vp_.mapToGlobal(pos_), QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+                                  _Qt.MouseButton.NoButton, _Qt.KeyboardModifier.NoModifier,
+                                  _Qt.ScrollPhase.NoScrollPhase, False)
+            QtWidgets.QApplication.sendEvent(vp_, ev_)
+            yield 100
+            assert vb_.value() >= 90, "نقرة عجلة حرّكت المكتبة %d نقطة فقط" % vb_.value()
+            vb_.setValue(0)
+        assert w.findChild(QtWidgets.QComboBox, "startPage") is not None, "خيار «الصفحة عند فتح البرنامج» غير موجود"
+        ok("✔ عجلة الفأرة تحرّك الصفحة 100 نقطة، وخيار صفحة البداية في الإعدادات")
+
         state["step"] = "progress card autohide"  # الستيم دك: البطاقة بقيت مع لعبة موقوفة في قائمة الانتظار
         w.go(0)
         yield 200

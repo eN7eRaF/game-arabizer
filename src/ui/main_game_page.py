@@ -276,6 +276,8 @@ def open_game(self, p):
         bb = button(txt, nm_, cb)
         bb.setEnabled(en)
         br.addWidget(bb)
+        if nm_ == "accentPill" and abtn is not None:
+            bb.hide()  # زر «تحديث التعريب» فوق الصورة يقوم بالعمل نفسه: لا نكرره
         self.gp.setdefault("btns", []).append(bb)
     if e.get("engine") == "renpy" and exists:
         stt = renpy_script_enabled(p)

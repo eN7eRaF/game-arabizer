@@ -1088,6 +1088,7 @@ class Tile(QtWidgets.QFrame):
 
     def enterEvent(self, e):
         self.art.hover = True
+        self._enter_t = time.time()
         try:
             self.art.pm is not None and self.main.ambient(self.art.pm)
         except Exception:  # noqa
@@ -1112,7 +1113,9 @@ class Tile(QtWidgets.QFrame):
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
             pt = e.position().toPoint()
-            if self._on_play_mark(pt) and self._can_quick_play():
+            # التشغيل السريع فقط بعد ظهور زره بوضوح (لا ضغطة عابرة تمر على منتصف البطاقة فتشغّل اللعبة)
+            if self._on_play_mark(pt) and self._can_quick_play() and \
+                    time.time() - getattr(self, "_enter_t", 0) >= 0.45:
                 self.art.play_mark = False
                 self.art.dim = 0
                 self.art.update()
@@ -1304,11 +1307,29 @@ class MediaStage(QtWidgets.QWidget):
         self.auto.timeout.connect(self.auto_next)
         if sum(1 for it in self.items if it.get("kind") != "video") > 1:
             self.auto.start()
+        # المقطع الأول يبدأ وحده بلا صوت بعد ثانيتين (مثل GameHub)، وضغطة عليه تشغّل الصوت
+        self._muted_auto = False
+        vids = [i for i, it in enumerate(self.items)
+                if it.get("kind") == "video" and it.get("url") and not it.get("external")]
+        if vids and cfg.get("media_autoplay", True) is not False:
+            QtCore.QTimer.singleShot(2200, lambda i=vids[0]: self._autoplay(i))
+
+    def _autoplay(self, i):
+        try:
+            if not self.isVisible() or getattr(self, "playing_video", False) or time.time() < self.hold_until:
+                return  # اخترت شيئاً بنفسك، أو تركت الصفحة
+            self._muted_auto = True
+            self.select(i, user=False)
+            self.art.setToolTip("اضغط لتشغيل الصوت")
+        except RuntimeError:
+            pass
 
     def auto_next(self):
         try:
             if not self.isVisible() or self.underMouse() or time.time() < self.hold_until:
                 return
+            if self._near_strip(self.mapFromGlobal(QtGui.QCursor.pos())):
+                return  # الفأرة قرب المصغّرات: لا نحرّكها تحتها فتضغط صورة غير التي قصدتها
             if getattr(self, "playing_video", False):
                 return
             n = len(self.items)
@@ -1412,6 +1433,7 @@ class MediaStage(QtWidgets.QWidget):
         it = self.items[i]
         if user:  # اخترت صورة بنفسك: نوقف العرض التلقائي قليلاً لتتأملها
             self.hold_until = time.time() + 20
+            self._muted_auto = False
         if it.get("kind") == "video":
             self.hold_until = float("inf")
         for j, t in enumerate(self.thumbs):
@@ -1500,6 +1522,8 @@ class MediaStage(QtWidgets.QWidget):
                 self.sink.videoFrameChanged.connect(self._video_frame)
                 self.player.positionChanged.connect(self._video_pos)
                 self.player.playbackStateChanged.connect(self._video_state)
+                self.player.mediaStatusChanged.connect(self._video_status)
+            self.audio.setMuted(bool(getattr(self, "_muted_auto", False)))
             self.playing_video = True
             QtCore.QTimer.singleShot(1200, lambda: getattr(self, "playing_video", False)
                                      and not self._near_strip(self.mapFromGlobal(QtGui.QCursor.pos()))
@@ -1529,6 +1553,23 @@ class MediaStage(QtWidgets.QWidget):
         except RuntimeError:
             pass
 
+    def _video_status(self, st):
+        """انتهى المقطع: نرجع للصور ويكمل عرضها التلقائي."""
+        try:
+            from PySide6 import QtMultimedia
+            if st != QtMultimedia.QMediaPlayer.MediaStatus.EndOfMedia or not getattr(self, "playing_video", False):
+                return
+            self._muted_auto = False
+            self.art.setToolTip("")
+            self.hold_until = 0.0
+            nxt = next((j for j, it in enumerate(self.items) if it.get("kind") != "video"), None)
+            if nxt is not None:
+                self.select(nxt, user=False)
+            else:
+                self.stop_video()
+        except Exception:  # noqa
+            pass
+
     def _video_pos(self, pos):
         try:
             d = self.player.duration()
@@ -1551,6 +1592,12 @@ class MediaStage(QtWidgets.QWidget):
         from PySide6 import QtMultimedia
         if self.player is None or not getattr(self, "playing_video", False):
             return False
+        if getattr(self, "_muted_auto", False):  # بدأ وحده بلا صوت: الضغطة الأولى تشغّل الصوت
+            self._muted_auto = False
+            self.hold_until = float("inf")
+            self.art.setToolTip("")
+            self.audio.setMuted(False)
+            return True
         if self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
         else:

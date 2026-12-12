@@ -1386,7 +1386,8 @@ class PctRing(QtWidgets.QWidget):
         f.setBold(True)
         f.setPixelSize(max(11, int(self.height() * 0.24)))
         p.setFont(f)
-        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "%d%%" % int(round(self.v)))
+        # الرقم نهائي من البداية (كان يظهر «18%» بجانب «معرّبة بالكامل»)، والحلقة وحدها تمتلئ بحركة
+        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "%d%%" % int(round(self.pct)))
 
 class RecentRow(QtWidgets.QWidget):
     """صف «كمّل اللعب»: آخر الألعاب التي لُعبت ببطاقات أعرض من بقية المكتبة."""
