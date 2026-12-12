@@ -16,7 +16,7 @@ def web_ready(self):
             "صفحات الدخول الرسمية ومتجر F95zone تُفتح داخل البرنامج بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
             "تثبيتها الآن؟ سيُعاد تشغيل البرنامج بعدها.") != QtWidgets.QMessageBox.StandardButton.Yes:
         return False
-    self.install_runtime_ui(lambda pr, st: install_video_addon(pr, st), "المتصفح المدمج",
+    self.install_runtime_ui(lambda pr, st: install_web_engine(pr, st), "المتصفح المدمج",
                             "⏳ تثبيت المتصفح المدمج...", lambda: self.restart_new_version(), title="المتصفح المدمج")
     return False
 
