@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.87.0"
+VERSION = "5.87.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15356,6 +15356,22 @@ def lib_prune_missing():
     if len(keep) != len(items):
         lib_save(keep)
     return len(items) - len(keep)
+
+
+def lib_fix_names():
+    """أسماء أُعطيت للألعاب من اسم الملف المضغوط (5.86: «Edgefield — edgefield_v0.4.0_mac.zip»): نعيد الاسم الرسمي."""
+    items = lib_load()
+    ch = 0
+    for x in items:
+        n = x.get("name") or ""
+        m = re.match(r"^(.+?) — (.+)$", n)
+        if m and re.search(r"(?i)\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz)$", m.group(2)):
+            part = upload_part_label(m.group(1), {"display_name": m.group(2)})
+            x["name"] = m.group(1) + (" — " + part if part else "")
+            ch += 1
+    if ch:
+        lib_save(items)
+    return ch
 # ---------------- SteamGridDB: أغلفة وأيقونات لكل الألعاب ----------------
 SGDB_API = "https://www.steamgriddb.com/api/v2"
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
@@ -18280,6 +18296,29 @@ def dl_archive_dir(store, title):
     return os.path.join(store_games_dir(store), "_archives", _safe_dirname(title))
 
 
+_ARC_EXT = r"\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz|tar\.xz|tar|app)$"
+
+
+def upload_part_label(title, up):
+    """ما يميّز ملفاً من ملفات اللعبة (Part I، Scene test…) — أو "" إن كان مجرد اسم ملف/نسخة/نظام
+    (edgefield_v0.4.0_mac.zip) فتبقى اللعبة باسمها الرسمي."""
+    lbl = re.sub(_ARC_EXT, "", (up.get("display_name") or up.get("filename") or "").strip(), flags=re.I)
+    words = [w for w in re.split(r"[^a-z0-9]+", (title or "").lower()) if w]
+    rest = lbl
+    for w in words:
+        rest = re.sub(r"(?i)(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), " ", rest)
+    rest = re.sub(r"(?i)(?<![a-z0-9])(v?\d+([._]\d+)*[a-z]?|mac|osx|macos|win(dows)?|pc|linux|x64|x86|64bit|32bit|"
+                  r"android|eng?|english|full|public|release|version|ver|build|game|final|steam|itch)(?![a-z0-9])", " ", rest)
+    rest = re.sub(r"[\s\-_.,:()\[\]{}|+]+", " ", rest).strip()
+    if len(re.sub(r"[^\w]", "", rest)) < 2:
+        return ""
+    clean = lbl
+    for w in words:
+        clean = re.sub(r"(?i)(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), "", clean)
+    clean = re.sub(r"\s*[-_]\s*$|^\s*[-_:]\s*", "", re.sub(r"\s{2,}", " ", clean)).strip(" -_")
+    return clean or lbl
+
+
 def dl_base_key(key):
     """مفتاح اللعبة في المنصة (التنزيل قد يكون لجزء منها: itch:123#456)."""
     return str(key).split("#", 1)[0]
@@ -18333,7 +18372,8 @@ def dl_enqueue(g, upload=None):
         key, title = g["key"], g["title"]
         if upload:
             key = "%s#%s" % (g["key"], upload["id"])
-            title = "%s — %s" % (g["title"], upload.get("display_name") or upload.get("filename") or upload["id"])
+            part = upload_part_label(g["title"], upload)
+            title = "%s — %s" % (g["title"], part) if part else g["title"]
         j = d.get(key) or {}
         dest = j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))
         j.update(key=key, base_key=g["key"], store=g["store"], id=g["id"], title=title, url=g.get("url"),
@@ -24786,6 +24826,13 @@ def qt_gui():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GameArabizer.App")
         except Exception:  # noqa
             pass
+    if QtWidgets.QApplication.instance() is None:
+        # المتصفح المدمج (QtWebEngine) لا يُحمَّل بعد إنشاء التطبيق إلا بهذا الإعداد قبله — وإلا رُفض استيراده
+        # فظل البرنامج يطلب تثبيته بعد كل إعادة تشغيل
+        try:
+            QtCore.QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+        except Exception:  # noqa
+            pass
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setApplicationName("Game Arabizer")
     try:  # أيقونة النافذة وشريط المهام / الـDock
@@ -28693,12 +28740,23 @@ def qt_gui():
 
 
     def web_engine():
-        """(QtWebEngineWidgets, QtWebEngineCore) أو None إن لم تكن الإضافة مثبتة."""
+        """(QtWebEngineWidgets, QtWebEngineCore) أو None إن لم تكن الإضافة مثبتة أو تعذّر تحميلها (السبب في web_engine.err)."""
         try:
             from PySide6 import QtWebEngineCore, QtWebEngineWidgets
+            web_engine.err = None
             return QtWebEngineWidgets, QtWebEngineCore
-        except Exception:  # noqa
+        except Exception as ex:  # noqa
+            web_engine.err = "%s: %s" % (type(ex).__name__, ex)
             return None
+
+
+    def web_engine_installed():
+        """الإضافة مثبتة (حتى لو تعذّر تحميلها) — حتى لا نطلب تثبيتها مرة بعد مرة."""
+        import importlib.util
+        try:
+            return importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
+        except Exception:  # noqa
+            return False
 
 
     def web_profile():
@@ -30002,6 +30060,7 @@ def qt_gui():
                 self._pruned_t = time.time()
                 try:
                     lib_prune_missing()
+                    lib_fix_names()
                 except Exception:  # noqa
                     pass
             every = lib_load()
@@ -35132,6 +35191,13 @@ def qt_gui():
             """المتصفح المدمج متاح؟ إن لم يكن: يعرض تثبيت إضافة PySide6 (مرة واحدة) ثم إعادة التشغيل."""
             if web_engine() is not None:
                 return True
+            if web_engine_installed():  # مثبتة لكن لم تُحمَّل: لا نعيد تثبيتها (كان ذلك يدور بلا نهاية)
+                _diag("web engine: " + str(getattr(web_engine, "err", "")))
+                QtWidgets.QMessageBox.warning(
+                    self, "المتصفح المدمج",
+                    "المتصفح المدمج مثبت لكنه لم يعمل على جهازك:\n%s\n\nأعد تشغيل البرنامج؛ وإن تكرر أرسل «تقرير مشكلة»."
+                    % (getattr(web_engine, "err", "") or "")[:300])
+                return False
             if QtWidgets.QMessageBox.question(
                     self, "المتصفح المدمج",
                     "صفحات الدخول الرسمية ومتجر F95zone تُفتح داخل البرنامج بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
