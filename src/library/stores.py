@@ -894,6 +894,9 @@ def store_unpack(files, dest, plat, log=print):
     native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
     for f in files:
         low = f.lower()
+        _pn = re.search(r"\.part(\d+)\.rar$|\.7z\.(\d+)$", low)
+        if not os.path.exists(f) or (_pn and int(_pn.group(1) or _pn.group(2)) != 1):
+            continue  # جزء ثانٍ من أرشيف مقسّم: يُفك مع الجزء الأول
         if low.endswith(".zip"):
             unzip_keep_modes(f, dest)
             os.remove(f)
@@ -904,6 +907,15 @@ def store_unpack(files, dest, plat, log=print):
                 except TypeError:
                     t.extractall(dest)
             os.remove(f)
+        elif low.endswith((".rar", ".7z")) or re.search(r"\.7z\.0*1$", low):
+            # RAR و 7z: tar في الماك وويندوز 10+ (libarchive) يفكها؛ وإلا unar / 7z / unrar إن وُجدت
+            if _extract_any(f, dest):
+                for x in _archive_parts(f):
+                    os.remove(x)
+            else:
+                raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) "
+                                 "أو 7-Zip ثم اضغط «إعادة التثبيت» في التنزيلات — الملف محفوظ فلا يُنزَّل من جديد."
+                                 % os.path.basename(f))
         elif low.endswith(".sh") and sys.platform.startswith("linux"):
             os.chmod(f, 0o755)
             subprocess.run(["sh", f, "--", "--i-agree-to-all-licenses", "--noreadme", "--nooptions", "--noprompt",
@@ -919,6 +931,50 @@ def store_unpack(files, dest, plat, log=print):
     if left:
         return "اكتمل التحميل. شغّل المثبّت الموجود في مجلد اللعبة لإكمال التثبيت."
     return "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+
+
+def _archive_parts(f):
+    """الأرشيف وأجزاؤه (name.part2.rar / name.7z.002) الموجودة بجانبه."""
+    d, n = os.path.split(f)
+    m = re.match(r"(?i)(.*)\.part0*1\.rar$", n) or re.match(r"(?i)(.*\.7z)\.0*1$", n)
+    if not m:
+        return [f]
+    base = m.group(1).lower()
+    return [os.path.join(d, x) for x in os.listdir(d) if x.lower().startswith(base + (".part" if n.lower().endswith(".rar") else "."))]
+
+
+def _extract_any(f, dest):
+    """يفك RAR / 7z بأول أداة متاحة. يعيد True إن نجح."""
+    import shutil
+    import subprocess
+    os.makedirs(dest, exist_ok=True)
+    cands = []
+    for t in ("bsdtar", "tar"):
+        p = shutil.which(t)
+        if p:
+            cands.append([p, "-xf", f, "-C", dest])
+    for t, args in (("unar", ["-q", "-f", "-o", dest, f]), ("7z", ["x", "-y", "-o" + dest, f]),
+                    ("7zz", ["x", "-y", "-o" + dest, f]), ("unrar", ["x", "-o+", "-y", f, dest + os.sep])):
+        p = shutil.which(t)
+        if p:
+            cands.append([p] + args)
+    if sys.platform == "darwin":
+        for app in ("/Applications/The Unarchiver.app/Contents/MacOS/unar", "/opt/homebrew/bin/unar",
+                    "/opt/homebrew/bin/7zz", "/opt/homebrew/bin/unrar"):
+            if os.path.isfile(app):
+                cands.append([app] + (["-q", "-f", "-o", dest, f] if app.endswith("unar") else
+                                      ["x", "-y", "-o" + dest, f] if app.endswith("7zz") else
+                                      ["x", "-o+", "-y", f, dest + os.sep]))
+    before = set(os.listdir(dest))
+    for cmd in cands:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=7200)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0 and set(os.listdir(dest)) - before - {"_download"}:
+            fix_exec_bits(dest)
+            return True
+    return False
 
 
 def store_art_path(g):

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.85.3"
+VERSION = "5.86.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -17900,6 +17900,9 @@ def store_unpack(files, dest, plat, log=print):
     native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
     for f in files:
         low = f.lower()
+        _pn = re.search(r"\.part(\d+)\.rar$|\.7z\.(\d+)$", low)
+        if not os.path.exists(f) or (_pn and int(_pn.group(1) or _pn.group(2)) != 1):
+            continue  # جزء ثانٍ من أرشيف مقسّم: يُفك مع الجزء الأول
         if low.endswith(".zip"):
             unzip_keep_modes(f, dest)
             os.remove(f)
@@ -17910,6 +17913,15 @@ def store_unpack(files, dest, plat, log=print):
                 except TypeError:
                     t.extractall(dest)
             os.remove(f)
+        elif low.endswith((".rar", ".7z")) or re.search(r"\.7z\.0*1$", low):
+            # RAR و 7z: tar في الماك وويندوز 10+ (libarchive) يفكها؛ وإلا unar / 7z / unrar إن وُجدت
+            if _extract_any(f, dest):
+                for x in _archive_parts(f):
+                    os.remove(x)
+            else:
+                raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) "
+                                 "أو 7-Zip ثم اضغط «إعادة التثبيت» في التنزيلات — الملف محفوظ فلا يُنزَّل من جديد."
+                                 % os.path.basename(f))
         elif low.endswith(".sh") and sys.platform.startswith("linux"):
             os.chmod(f, 0o755)
             subprocess.run(["sh", f, "--", "--i-agree-to-all-licenses", "--noreadme", "--nooptions", "--noprompt",
@@ -17925,6 +17937,50 @@ def store_unpack(files, dest, plat, log=print):
     if left:
         return "اكتمل التحميل. شغّل المثبّت الموجود في مجلد اللعبة لإكمال التثبيت."
     return "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+
+
+def _archive_parts(f):
+    """الأرشيف وأجزاؤه (name.part2.rar / name.7z.002) الموجودة بجانبه."""
+    d, n = os.path.split(f)
+    m = re.match(r"(?i)(.*)\.part0*1\.rar$", n) or re.match(r"(?i)(.*\.7z)\.0*1$", n)
+    if not m:
+        return [f]
+    base = m.group(1).lower()
+    return [os.path.join(d, x) for x in os.listdir(d) if x.lower().startswith(base + (".part" if n.lower().endswith(".rar") else "."))]
+
+
+def _extract_any(f, dest):
+    """يفك RAR / 7z بأول أداة متاحة. يعيد True إن نجح."""
+    import shutil
+    import subprocess
+    os.makedirs(dest, exist_ok=True)
+    cands = []
+    for t in ("bsdtar", "tar"):
+        p = shutil.which(t)
+        if p:
+            cands.append([p, "-xf", f, "-C", dest])
+    for t, args in (("unar", ["-q", "-f", "-o", dest, f]), ("7z", ["x", "-y", "-o" + dest, f]),
+                    ("7zz", ["x", "-y", "-o" + dest, f]), ("unrar", ["x", "-o+", "-y", f, dest + os.sep])):
+        p = shutil.which(t)
+        if p:
+            cands.append([p] + args)
+    if sys.platform == "darwin":
+        for app in ("/Applications/The Unarchiver.app/Contents/MacOS/unar", "/opt/homebrew/bin/unar",
+                    "/opt/homebrew/bin/7zz", "/opt/homebrew/bin/unrar"):
+            if os.path.isfile(app):
+                cands.append([app] + (["-q", "-f", "-o", dest, f] if app.endswith("unar") else
+                                      ["x", "-y", "-o" + dest, f] if app.endswith("7zz") else
+                                      ["x", "-o+", "-y", f, dest + os.sep]))
+    before = set(os.listdir(dest))
+    for cmd in cands:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=7200)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0 and set(os.listdir(dest)) - before - {"_download"}:
+            fix_exec_bits(dest)
+            return True
+    return False
 
 
 def store_art_path(g):
@@ -18220,6 +18276,11 @@ def dl_archive_dir(store, title):
     return os.path.join(store_games_dir(store), "_archives", _safe_dirname(title))
 
 
+def dl_base_key(key):
+    """مفتاح اللعبة في المنصة (التنزيل قد يكون لجزء منها: itch:123#456)."""
+    return str(key).split("#", 1)[0]
+
+
 def dl_archive_roots():
     return [os.path.join(store_games_dir(k), "_archives") for k in ("itch", "gog")]
 
@@ -18256,20 +18317,27 @@ def dl_update(key, **kw):
 
 def dl_jobs():
     """كل التنزيلات بالترتيب: الجارية ثم المنتظرة ثم الموقوفة ثم المكتملة (الأحدث أولاً)."""
-    order = {"downloading": 0, "installing": 0, "queued": 1, "paused": 2, "error": 2, "done": 3}
+    order = {"downloading": 0, "installing": 0, "browser": 1, "queued": 1, "paused": 2, "error": 2, "done": 3}
     return sorted(dl_load().values(), key=lambda j: (order.get(j.get("status"), 4), -(j.get("t") or 0)))
 
 
-def dl_enqueue(g):
-    """يضيف لعبة من المنصة لقائمة التنزيل. يعيد سجلها."""
+def dl_enqueue(g, upload=None):
+    """يضيف لعبة من المنصة لقائمة التنزيل. upload: ملف محدد من ملفاتها (جزء أو نسخة) حين يكون لها أكثر من ملف؛
+    يصير تنزيلاً مستقلاً بمجلد خاص. يعيد سجله."""
     with DL_LOCK:
         d = dl_load()
-        j = d.get(g["key"]) or {}
-        dest = j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(g["title"]))
-        j.update(key=g["key"], store=g["store"], id=g["id"], title=g["title"], url=g.get("url"),
+        key, title = g["key"], g["title"]
+        if upload:
+            key = "%s#%s" % (g["key"], upload["id"])
+            title = "%s — %s" % (g["title"], upload.get("display_name") or upload.get("filename") or upload["id"])
+        j = d.get(key) or {}
+        dest = j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))
+        j.update(key=key, base_key=g["key"], store=g["store"], id=g["id"], title=title, url=g.get("url"),
                  image=g.get("image"), dl_key=g.get("dl_key"), dest=dest, status="queued", err=None, t=time.time())
+        if upload:
+            j.update(upload_id=upload["id"], ext_host=upload.get("host") if upload.get("storage") == "external" else None)
         j.setdefault("files", [])
-        d[g["key"]] = j
+        d[key] = j
         dl_save(d)
         return j
 
@@ -18295,21 +18363,192 @@ def dl_resolve(j):
     if kind == "itch":
         q = ("?download_key_id=%s" % j["dl_key"]) if j.get("dl_key") else ""
         ups = (itch_api("games/%s/uploads%s" % (j["id"], q)) or {}).get("uploads") or []
-        up, plat = itch_pick_upload(ups)
+        up = next((u for u in ups if str(u.get("id")) == str(j.get("upload_id"))), None) if j.get("upload_id") else None
+        plat = None
+        if up is not None:
+            plat = _upload_plat(up)
+        else:
+            up, plat = itch_pick_upload(ups)
+            if not up:  # كل الملفات مستضافة خارج itch (MediaFire / Google Drive / Mega): نأخذ أنسبها
+                ch = itch_upload_choices(ups)
+                up = ch[0] if ch else None
+                plat = _upload_plat(up) if up else None
         if not up:
-            ext_ = [u for u in ups if u.get("storage") == "external"]
-            if ext_ and len(ext_) == len(ups):
-                hosts = sorted({(u.get("host") or "").replace("www.", "") for u in ext_ if u.get("host")})
-                raise StoreError("ملفات هذه اللعبة مستضافة خارج itch.io (%s)، فلا يمكن تنزيلها من البرنامج. "
-                                 "افتح صفحتها ونزّلها من هناك، ثم أضف مجلدها إلى المكتبة."
-                                 % ("، ".join(hosts) or "موقع خارجي"))
             raise StoreError("لا يوجد ملف تحميل لهذه اللعبة في itch.io." if ups else
                              "itch.io لم يُرجع أي ملف لهذه اللعبة: قد تحتاج شراءها أو المطالبة بها (Claim) من صفحتها.")
         real = _dl_no_redirect_location("https://api.itch.io/uploads/%s/download%s" % (up["id"], q),
                                         {"Authorization": "Bearer " + _itch_key(), "User-Agent": "GameArabizer/" + VERSION})
         ver = "%s|%s|%s" % (up.get("id"), up.get("build_id") or "", up.get("updated_at") or up.get("md5_hash") or "")
+        if up.get("storage") == "external":
+            if not real:
+                raise StoreError("itch.io لم يُرجع رابط الملف الخارجي.")
+            direct = ext_direct_url(real)
+            if not direct:
+                raise DlNeedsBrowser(real, up.get("host") or urllib.parse.urlparse(real).netloc)
+            return [{"name": "%s.download" % up["id"], "url": direct, "size": 0, "sniff": True}], plat, ver
         return [{"name": up.get("filename") or "game.zip", "url": real, "size": up.get("size") or 0}], plat, ver
     raise StoreError("التحميل المباشر غير متاح لهذه المنصة")
+
+
+class DlNeedsBrowser(Exception):
+    """الملف على موقع خارجي لا يُنزَّل مباشرة (Mega، صفحة فيها تحقق…): يُفتح في المتصفح ويُلتقط من مجلد التنزيلات."""
+
+    def __init__(self, url, host=""):
+        super().__init__(url)
+        self.url, self.host = url, host
+
+
+def _upload_plat(up):
+    pl = _itch_plats(up)
+    me = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
+    return me if me in pl or not pl else ("windows" if "windows" in pl else sorted(pl)[0])
+
+
+def itch_upload_choices(ups):
+    """ملفات اللعبة التي يمكن تثبيتها (بلا أندرويد ولا موسيقى ولا كتب)، الأنسب لنظامك أولاً — المستضافة في itch
+    والخارجية (MediaFire / Google Drive / Mega). لكل لعبة فيها أجزاء أو نسخ متعددة يختار المستخدم منها."""
+    me = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
+    out = []
+    for u in ups or []:
+        if (u.get("type") or "default") not in ("default", "executable", "html") or u.get("demo"):
+            continue
+        pl = _itch_plats(u)
+        fn = (u.get("filename") or "").lower()
+        if (pl and pl <= {"android"}) or fn.endswith(".apk") or re.search(r"\bandroid\b", u.get("display_name") or "", re.I):
+            continue
+        out.append(u)
+    out.sort(key=lambda u: (me not in _itch_plats(u) and bool(_itch_plats(u)),
+                            "windows" not in _itch_plats(u) and bool(_itch_plats(u)),
+                            u.get("storage") == "external", u.get("position") or 0))
+    return out
+
+
+def ext_direct_url(url):
+    """رابط تنزيل مباشر من رابط موقع خارجي معروف، أو None (يُفتح في المتصفح)."""
+    u = urllib.parse.urlparse(url)
+    host = u.netloc.lower().replace("www.", "")
+    ua = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"}
+    try:
+        if host in ("drive.google.com", "docs.google.com", "drive.usercontent.google.com"):
+            m = re.search(r"/file/d/([\w-]{10,})", u.path) or re.search(r"[?&]id=([\w-]{10,})", url)
+            if not m:
+                return None  # مجلد Drive: من المتصفح
+            dl = "https://drive.usercontent.google.com/download?id=%s&export=download&confirm=t" % m.group(1)
+            req = urllib.request.Request(dl, headers=ua)
+            with urllib.request.urlopen(req, timeout=40) as r:
+                if "text/html" not in (r.headers.get("Content-Type") or ""):
+                    return dl
+                page = r.read(400000).decode("utf-8", "replace")
+            # ملف كبير: صفحة «لا يمكن فحصه من الفيروسات» فيها نموذج بالرابط الحقيقي
+            act = re.search(r'<form[^>]+action="([^"]+)"', page)
+            fields = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"', page))
+            if act and fields.get("id"):
+                return act.group(1).replace("&amp;", "&") + "?" + urllib.parse.urlencode(fields)
+            return None
+        if host.endswith("mediafire.com"):
+            req = urllib.request.Request(url, headers=ua)
+            with urllib.request.urlopen(req, timeout=40) as r:
+                page = r.read(800000).decode("utf-8", "replace")
+            m = re.search(r'href="(https?://download\d*\.mediafire\.com/[^"]+)"', page)
+            if m:
+                return m.group(1).replace("&amp;", "&")
+            m = re.search(r'data-scrambled-url="([^"]+)"', page)
+            if m:
+                import base64
+                return base64.b64decode(m.group(1)).decode("utf-8", "replace")
+            return None
+        if host == "pixeldrain.com":
+            m = re.search(r"/u/(\w+)", u.path)
+            return "https://pixeldrain.com/api/file/%s?download" % m.group(1) if m else None
+        if host in ("dropbox.com", "dl.dropboxusercontent.com"):
+            q = dict(urllib.parse.parse_qsl(u.query))
+            q["dl"] = "1"
+            return urllib.parse.urlunparse(u._replace(query=urllib.parse.urlencode(q)))
+    except Exception:  # noqa — نرجع للمتصفح
+        return None
+    return None
+
+
+_SNIFF = ((b"PK\x03\x04", ".zip"), (b"Rar!", ".rar"), (b"7z\xbc\xaf\x27\x1c", ".7z"), (b"\x1f\x8b", ".tar.gz"),
+          (b"MZ", ".exe"), (b"\xfd7zXZ", ".tar.xz"))
+
+
+def _sniff_ext(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return ""
+    for sig, ext in _SNIFF:
+        if head.startswith(sig):
+            return ext
+    if head[:5].lower() in (b"<!doc", b"<html"):
+        return ".html"
+    return ""
+
+
+DL_PARTIAL = (".crdownload", ".part", ".download", ".partial", ".opdownload", ".tmp")
+DL_GAME_EXT = (".zip", ".rar", ".7z", ".exe", ".dmg", ".pkg", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".apk")
+
+
+def downloads_dir():
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
+def dl_browser_candidates(j, folder=None):
+    """ملفات لعبة اكتملت في مجلد التنزيلات بعد فتح الرابط في المتصفح (الأحدث أولاً)."""
+    folder = folder or downloads_dir()
+    t0 = (j.get("browser_t") or 0) - 10
+    out = []
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    partial = any(n.lower().endswith(DL_PARTIAL) for n in names)
+    for n in names:
+        p = os.path.join(folder, n)
+        low = n.lower()
+        if not os.path.isfile(p) or low.endswith(DL_PARTIAL) or not low.endswith(DL_GAME_EXT) or low.endswith(".apk"):
+            continue
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        if max(st.st_mtime, getattr(st, "st_birthtime", 0)) < t0 or st.st_size < 1 << 20:
+            continue
+        if os.path.exists(p + ".crdownload") or os.path.exists(p + ".download"):
+            continue
+        out.append((st.st_mtime, p))
+    out.sort(reverse=True)
+    return [p for _, p in out], partial
+
+
+def dl_import_file(key, path, move=True, log=print):
+    """يعتمد ملفاً نزّلته بنفسك (من المتصفح أو موقع خارجي) لهذه اللعبة: يُحفظ مع ملفاتها ويُثبَّت. يعيد (المجلد، رسالة)."""
+    import shutil
+    j = dl_load().get(key)
+    if not j:
+        raise StoreError("التنزيل غير موجود")
+    adir = dl_archive_dir(j["store"], j["title"])
+    os.makedirs(adir, exist_ok=True)
+    name = os.path.basename(path)
+    dst = os.path.join(adir, name)
+    parts = _archive_parts(path) if re.search(r"(?i)\.(part0*1\.rar|7z\.0*1)$", name) else [path]
+    for x in parts:
+        d2 = os.path.join(adir, os.path.basename(x))
+        if os.path.abspath(x) != os.path.abspath(d2):
+            (shutil.move if move else shutil.copy2)(x, d2)
+    files = [{"name": os.path.basename(x), "size": os.path.getsize(os.path.join(adir, os.path.basename(x)))}
+             for x in parts]
+    dl_update(key, files=files, status="installing", err=None, ext_url=j.get("ext_url"))
+    j = dl_load()[key]
+    try:
+        dest, msg = dl_install(j, [os.path.join(adir, f["name"]) for f in files], False, log)
+    except Exception as e:  # noqa
+        dl_update(key, status="error", err=friendly_error(e))
+        raise
+    dl_update(key, status="done", installed_ver=j.get("ver") or "manual", done_t=time.time())
+    return dest, msg
 
 
 def dl_fetch(url, dest, progress=None, stop=None, timeout=60):
@@ -18371,11 +18610,13 @@ def dl_install(j, files, update=False, log=print):
         copies.append(c)
     msg = store_unpack(copies, dest, plat, log)
     for c in copies:
-        if os.path.exists(c) and c.lower().endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+        if os.path.exists(c) and c.lower().endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".rar", ".7z")):
             os.remove(c)
     _store_rm_empty(work)
     d = stores_load()
     d.setdefault("installs", {})[j["key"]] = dest
+    if j.get("base_key"):
+        d["installs"].setdefault(j["base_key"], dest)
     stores_save(d)
     return dest, ("✔ حُدّثت اللعبة." if update and msg.startswith("✔") else msg)
 
@@ -18402,6 +18643,13 @@ def dl_run(key, stop, progress=None, log=print):
                         pass
         paths, base = [], 0
         for f in files_:
+            if f.get("sniff"):  # ملف من موقع خارجي: اسمه الحقيقي يُعرف بعد تنزيله (من أول بايتاته)
+                stem = f["name"].rsplit(".", 1)[0] + "."
+                done_ = [n for n in (os.listdir(adir) if os.path.isdir(adir) else [])
+                         if n.startswith(stem) and not n.endswith((".part", ".download"))]
+                if done_:
+                    paths.append(os.path.join(adir, done_[0]))
+                    continue
             dst = os.path.join(adir, f["name"])
             if os.path.isfile(dst) and (not f.get("size") or os.path.getsize(dst) == f["size"]):
                 base += os.path.getsize(dst)
@@ -18412,8 +18660,19 @@ def dl_run(key, stop, progress=None, log=print):
             def prog(a, b, base=base):
                 if progress:
                     progress(base + a, max(tot, base + b))
-            paths.append(dl_fetch(f["url"], dst, prog, stop))
-            base += os.path.getsize(dst)
+            got = dl_fetch(f["url"], dst, prog, stop)
+            if f.get("sniff"):
+                ext = _sniff_ext(got)
+                if ext in ("", ".html"):
+                    os.remove(got)
+                    raise DlNeedsBrowser(j.get("ext_url") or f["url"], j.get("ext_host") or "")
+                nm = f["name"].rsplit(".", 1)[0] + ext
+                os.replace(got, os.path.join(adir, nm))
+                got = os.path.join(adir, nm)
+                f["name"], f["size"] = nm, os.path.getsize(got)
+                dl_update(key, files=[{"name": x["name"], "size": x.get("size") or 0} for x in files_])
+            paths.append(got)
+            base += os.path.getsize(got)
         dl_update(key, status="installing")
         dest, msg = dl_install(j, paths, update, log)
         dl_update(key, status="done", installed_ver=ver, done_t=time.time(), err=None, update_ver=None)
@@ -18422,6 +18681,11 @@ def dl_run(key, stop, progress=None, log=print):
         if (dl_load().get(key) or {}).get("status") != "cancelled":
             dl_update(key, status="paused")
         return None, None
+    except DlNeedsBrowser as e:
+        # لا يُنزَّل مباشرة: يُفتح في المتصفح، ويُلتقط الملف من مجلد التنزيلات حين يكتمل
+        dl_update(key, status="browser", ext_url=e.url, ext_host=e.host or j.get("ext_host"), browser_t=time.time(),
+                  err=None)
+        return None, "BROWSER"
     except Exception as e:  # noqa
         dl_update(key, status="error", err=str(e) if isinstance(e, StoreError) else friendly_error(e))
         _store_rm_empty(j.get("dest") or "")
@@ -31826,12 +32090,70 @@ def qt_gui():
             for j in dl_jobs():
                 if j.get("status") in ("downloading", "installing", "queued"):
                     dl_update(j["key"], status="paused")
+            self.dlw_timer = QtCore.QTimer(self)
+            self.dlw_timer.timeout.connect(self.dl_watch_browser)
+            self.dlw_timer.start(3000)
 
 
         def store_dl_start(self, g):
-            """زر «تحميل» في صفحة المنصات: يضيف للقائمة ويبدأ إن لم يكن تنزيل آخر يعمل."""
+            """زر «تحميل» في صفحة المنصات: يضيف للقائمة ويبدأ إن لم يكن تنزيل آخر يعمل. لعبة itch فيها أكثر من ملف
+    (أجزاء I / II / III أو نسخ متعددة): تختار ما تريد، وكل جزء يُثبَّت في مجلده."""
             self.dl_boot()
-            dl_enqueue(g)
+            ups = []
+            if g.get("store") == "itch":
+                QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    q = ("?download_key_id=%s" % g["dl_key"]) if g.get("dl_key") else ""
+                    ups = itch_upload_choices((itch_api("games/%s/uploads%s" % (g["id"], q)) or {}).get("uploads"))
+                except Exception:  # noqa
+                    ups = []
+                finally:
+                    QtWidgets.QApplication.restoreOverrideCursor()
+            picks = [None]
+            if len(ups) > 1:
+                picks = self.dl_pick_uploads(g, ups)
+                if not picks:
+                    return
+            for up in picks:
+                dl_enqueue(g, up)
+            self._dl_after_enqueue(g)
+
+
+        def dl_pick_uploads(self, g, ups):
+            """نافذة اختيار ملفات اللعبة (الأجزاء / النسخ). يعيد قائمة الملفات المختارة."""
+            d = QtWidgets.QDialog(self)
+            d.setWindowTitle(g["title"])
+            d.setMinimumWidth(520)
+            v = QtWidgets.QVBoxLayout(d)
+            v.addWidget(label("لهذه اللعبة أكثر من ملف — اختر ما تريد تنزيله (كل جزء يُثبَّت في مجلده):", None, True))
+            boxes = []
+            for i, u in enumerate(ups):
+                pl = sorted(_itch_plats(u))
+                sz = u.get("size") or 0
+                ext = u.get("storage") == "external"
+                txt = "%s   •   %s%s" % (u.get("display_name") or u.get("filename") or u["id"],
+                                         "/".join({"windows": "ويندوز", "mac": "ماك", "linux": "لينكس"}.get(x, x) for x in pl) or "—",
+                                         ("   •   %s" % fmt_size(sz)) if sz else "")
+                if ext:
+                    txt += "   •   🔗 %s" % (u.get("host") or "رابط خارجي").replace("www.", "")
+                cb = QtWidgets.QCheckBox(txt)
+                cb.setChecked(i == 0)
+                v.addWidget(cb)
+                boxes.append((cb, u))
+            if any(u.get("storage") == "external" for u in ups):
+                v.addWidget(label("🔗 الملفات الخارجية: تُنزَّل مباشرة من Google Drive و MediaFire و Pixeldrain و Dropbox؛ "
+                                  "وغيرها (مثل Mega) يُفتح في المتصفح ويلتقطه البرنامج من مجلد التنزيلات تلقائياً.", "muted", True))
+            row = QtWidgets.QHBoxLayout()
+            row.addStretch(1)
+            row.addWidget(button("إلغاء", None, d.reject))
+            row.addWidget(button("⬇ تحميل المختار", "pillBtn", d.accept))
+            v.addLayout(row)
+            if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                return []
+            return [u for cb, u in boxes if cb.isChecked()]
+
+
+        def _dl_after_enqueue(self, g):
             self.stores_busy.add(g["key"])
             self.stores_update_item(g["key"])
             self.dl_kick()
@@ -31852,7 +32174,7 @@ def qt_gui():
             self.dl_active = key
             ev = threading.Event()
             self.dl_stop_ev = ev
-            self.stores_busy.add(key)
+            self.stores_busy.add(dl_base_key(key))
             last = [0.0, 0, 0.0]  # وقت آخر قياس، المحمّل حينها، السرعة
 
             def prog(a, b):
@@ -31893,7 +32215,7 @@ def qt_gui():
             self.dl_active = None
             self.dl_stop_ev = None
             self.dl_prog.pop(key, None)
-            self.stores_busy.discard(key)
+            self.stores_busy.discard(dl_base_key(key))
             j = dl_load().get(key) or {}
             title = j.get("title") or ""
             if path:
@@ -31905,6 +32227,8 @@ def qt_gui():
                     self.stores_pending.add(key)
                 self.refresh_library()
                 self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
+            elif msg == "BROWSER":
+                self.dl_open_browser(key)
             elif j.get("status") == "error":
                 self.toast("تعذر تحميل " + title, j.get("err") or msg or "", tone="warn",
                            actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
@@ -31921,7 +32245,7 @@ def qt_gui():
                 self.dl_stop_ev.set()
             else:
                 dl_update(key, status="paused")
-                self.stores_busy.discard(key)
+                self.stores_busy.discard(dl_base_key(key))
             self.ops_refresh()
 
 
@@ -31929,7 +32253,7 @@ def qt_gui():
             """استئناف (يكمل من حيث توقف) أو إعادة المحاولة بعد خطأ."""
             self.dl_boot()
             dl_update(key, status="queued", err=None)
-            self.stores_busy.add(key)
+            self.stores_busy.add(dl_base_key(key))
             self.dl_kick()
             self.ops_page_refresh(True)
 
@@ -31945,7 +32269,7 @@ def qt_gui():
                 self.dl_stop_ev.set()
             else:
                 dl_cancel(key)
-                self.stores_busy.discard(key)
+                self.stores_busy.discard(dl_base_key(key))
             self.ops_page_refresh(True)
 
 
@@ -32056,6 +32380,9 @@ def qt_gui():
                 return "⌛ في الانتظار"
             if st == "cancelled":
                 return "⏹ يُلغى…"
+            if st == "browser":
+                return ("🔗 على %s: نزّله من المتصفح وسألتقطه من مجلد التنزيلات تلقائياً — أو اختر الملف بنفسك"
+                        % (j.get("ext_host") or "موقع خارجي").replace("www.", ""))
             if st == "paused":
                 part = sum(os.path.getsize(os.path.join(dl_archive_dir(j["store"], j["title"]), n))
                            for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
@@ -32107,8 +32434,16 @@ def qt_gui():
             elif st == "paused":
                 btns.addWidget(button("▶ استئناف", "pillBtn", lambda: self.dl_resume(key)))
                 btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
+            elif st == "browser":
+                btns.addWidget(button("🔗 فتح الرابط", "pillBtn", lambda: self.dl_open_browser(key)))
+                b = button("📂 اختيار الملف…", None, lambda: self.dl_import_ui(key), "ملف نزّلته بنفسك من الرابط")
+                b.setObjectName("dlImport")
+                btns.addWidget(b)
+                btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
             elif st == "error":
                 btns.addWidget(button("↻ إعادة المحاولة", "pillBtn", lambda: self.dl_resume(key)))
+                if j.get("ext_url"):
+                    btns.addWidget(button("📂 اختيار الملف…", None, lambda: self.dl_import_ui(key)))
                 btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
             elif st == "done" and not busy:
                 ok, _ = dl_archive_info(j)
@@ -32162,6 +32497,99 @@ def qt_gui():
                 part = sum(os.path.getsize(os.path.join(adir, n)) for n in os.listdir(adir)) if os.path.isdir(adir) else 0
                 row._bar.setRange(0, 1000)
                 row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)
+
+
+        # ---------- الروابط الخارجية: المتصفح + الالتقاط التلقائي من مجلد التنزيلات ----------
+        def dl_open_browser(self, key):
+            j = dl_load().get(key) or {}
+            if not j.get("ext_url"):
+                return
+            dl_update(key, browser_t=time.time(), status="browser")
+            self.open_url(j["ext_url"])
+            self.toast("🔗 " + (j.get("title") or ""),
+                       "ملفها على %s: نزّله من المتصفح الذي فُتح — سألتقطه من مجلد التنزيلات وأثبّته تلقائياً."
+                       % ((j.get("ext_host") or "موقع خارجي").replace("www.", "")), tone="info", ms=12000)
+            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+
+
+        def dl_watch_browser(self):
+            """كل بضع ثوانٍ: هل اكتمل في مجلد التنزيلات ملف لتنزيل ينتظر المتصفح؟ (الملف يثبت حجمه مرتين متتاليتين)"""
+            if getattr(self, "_dlw_busy", False):
+                return
+            jobs = [j for j in dl_jobs() if j.get("status") == "browser"]
+            if not jobs:
+                return
+            self._dlw_busy = True
+            sizes = getattr(self, "_dlw_sizes", {})
+            self._dlw_sizes = sizes
+
+            def job():
+                found = []
+                try:
+                    used = set()
+                    for j in jobs:
+                        cands, _partial = dl_browser_candidates(j)
+                        for p in cands:
+                            if p in used:
+                                continue
+                            try:
+                                sz = os.path.getsize(p)
+                            except OSError:
+                                continue
+                            if sizes.get(p) == sz:
+                                found.append((j["key"], p))
+                                used.add(p)
+                                break
+                            sizes[p] = sz
+                except Exception:  # noqa
+                    pass
+
+                def done():
+                    self._dlw_busy = False
+                    for key, p in found:
+                        self.dl_import_ui(key, p, ask=False)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def dl_import_ui(self, key, path=None, ask=True):
+            """تثبيت لعبة من ملف نزّلته بنفسك (يُنقل إلى ملفاتها المحفوظة)."""
+            j = dl_load().get(key) or {}
+            if path is None:
+                path, _f = QtWidgets.QFileDialog.getOpenFileName(
+                    self, "اختر ملف «%s» الذي نزّلته" % (j.get("title") or ""), downloads_dir(),
+                    "ملفات الألعاب (*.zip *.rar *.7z *.exe *.dmg *.pkg *.tar.gz *.tgz *.tar.xz *.001);;كل الملفات (*)")
+                if not path:
+                    return
+            self.dl_busy_ops.add(key)
+            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            title = j.get("title") or ""
+
+            def job():
+                err = msg = None
+                root = None
+                try:
+                    dest, msg = dl_import_file(key, path)
+                    root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key, "title": title,
+                                                 "url": j.get("url"), "path": dest})
+                except Exception as ex:  # noqa
+                    err = str(ex) if isinstance(ex, StoreError) else friendly_error(ex)
+
+                def done():
+                    self.dl_busy_ops.discard(key)
+                    self.stores_busy.discard(j.get("base_key") or key)
+                    if err:
+                        self.toast("تعذر تثبيت " + title, err, tone="warn")
+                    else:
+                        self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
+                        self.refresh_library()
+                    try:
+                        self.stores_populate()
+                    except Exception:  # noqa
+                        pass
+                    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
         # ================= تشغيل الألعاب =================
         def play(self, p, skip_upd=False):
             e = lib_get(p)

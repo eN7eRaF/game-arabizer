@@ -2603,5 +2603,126 @@ class GodotTranslationKeys(unittest.TestCase):
         gate.set()
 
 
+class ExternalLinksAndParts(unittest.TestCase):
+    """Futa Quest: ثلاثة أجزاء في لعبة itch واحدة، والملف RAR لم يُفك. وألعاب ملفاتها على MediaFire / Drive / Mega."""
+
+    UPS = [{"id": 1, "display_name": "Scene test 2.35 Eng(4)", "traits": ["p_windows"], "position": 0},
+           {"id": 2, "display_name": "FutaQuest(3) 2.25 Eng", "traits": ["p_windows"], "position": 1},
+           {"id": 3, "display_name": "Part I - Futa Quest 0.65", "traits": ["p_windows"], "position": 4},
+           {"id": 4, "display_name": "Part III - FutaQuest 2.15 android", "traits": [], "filename": "fq.apk"},
+           {"id": 5, "display_name": "Camp (MAC)", "traits": ["p_osx"], "storage": "external", "host": "www.mediafire.com"},
+           {"id": 6, "display_name": "OST", "type": "soundtrack"}]
+
+    def test_choices(self):
+        ids = [u["id"] for u in APP.itch_upload_choices(self.UPS)]
+        self.assertNotIn(4, ids)
+        self.assertNotIn(6, ids)
+        self.assertEqual(sorted(ids), [1, 2, 3, 5])
+        if sys.platform == "darwin":
+            self.assertEqual(ids[0], 5)
+
+    def test_part_keys_and_sniff(self):
+        g = {"store": "itch", "id": 77, "key": "itch:77", "title": "Futa Quest"}
+        j = APP.dl_enqueue(g, {"id": 3, "display_name": "Part I"})
+        self.assertEqual(j["key"], "itch:77#3")
+        self.assertEqual(APP.dl_base_key(j["key"]), "itch:77")
+        self.assertTrue(j["dest"].endswith("Futa Quest  Part I") or "Part I" in j["dest"])
+        p = os.path.join(HOME, "sniff.bin")
+        for head, ext in ((b"Rar!\x1a\x07\x01\x00", ".rar"), (b"PK\x03\x04", ".zip"), (b"<!DOCTYPE html>", ".html")):
+            open(p, "wb").write(head + b"\0" * 20)
+            self.assertEqual(APP._sniff_ext(p), ext)
+        APP.dl_cancel("itch:77#3")
+
+    def test_gdrive_and_mediafire_links(self):
+        import urllib.request as ur
+
+        class R:
+            def __init__(self, body, ct):
+                self.b, self.headers = body, {"Content-Type": ct}
+
+            def read(self, n=-1):
+                return self.b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+        pages = {"drive": (b'<form id="d" action="https://drive.usercontent.google.com/download" method="get">'
+                           b'<input type="hidden" name="id" value="ABCDEFGHIJKL"><input type="hidden" name="confirm" value="t">'
+                           b'<input type="hidden" name="uuid" value="u-1"></form>', "text/html"),
+                 "mediafire": (b'<a class="input popsok" aria-label="Download file" '
+                               b'href="https://download1234.mediafire.com/abc/x/Game.zip" id="downloadButton">', "text/html")}
+        orig = ur.urlopen
+        ur.urlopen = lambda req, timeout=0: R(*pages["drive" if "google" in req.full_url else "mediafire"])
+        try:
+            u = APP.ext_direct_url("https://drive.google.com/file/d/ABCDEFGHIJKL/view?usp=sharing")
+            self.assertIn("uuid=u-1", u)
+            self.assertIn("id=ABCDEFGHIJKL", u)
+            self.assertEqual(APP.ext_direct_url("https://www.mediafire.com/file/abc/Game.zip/file"),
+                             "https://download1234.mediafire.com/abc/x/Game.zip")
+            self.assertIsNone(APP.ext_direct_url("https://mega.nz/file/XYZ#key"))
+            self.assertIn("/api/file/abc?download", APP.ext_direct_url("https://pixeldrain.com/u/abc"))
+        finally:
+            ur.urlopen = orig
+
+    def test_browser_capture_and_import(self):
+        import zipfile
+        g = {"store": "itch", "id": 88, "key": "itch:88", "title": "Mega Game"}
+        APP.dl_enqueue(g)
+        orig = APP.dl_resolve
+
+        def need(j):
+            raise APP.DlNeedsBrowser("https://mega.nz/file/X#k", "mega.nz")
+        APP.dl_resolve = need
+        try:
+            path, msg = APP.dl_run("itch:88", lambda: False)
+        finally:
+            APP.dl_resolve = orig
+        self.assertEqual(msg, "BROWSER")
+        j = APP.dl_load()["itch:88"]
+        self.assertEqual((j["status"], j["ext_url"]), ("browser", "https://mega.nz/file/X#k"))
+        dd = os.path.join(HOME, "Downloads")
+        os.makedirs(dd, exist_ok=True)
+        open(os.path.join(dd, "Other.zip.crdownload"), "wb").write(b"x" * 10)
+        zp = os.path.join(dd, "MegaGame.zip")
+        with zipfile.ZipFile(zp, "w") as z:
+            z.writestr("MegaGame/index.html", "<html></html>")
+            z.writestr("MegaGame/data.bin", os.urandom(1 << 20))
+        cands, partial = APP.dl_browser_candidates(j, dd)
+        self.assertEqual(cands, [zp])
+        self.assertTrue(partial)
+        dest, msg = APP.dl_import_file("itch:88", zp)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "MegaGame", "index.html")), msg)
+        self.assertFalse(os.path.exists(zp))  # نُقل إلى ملفات اللعبة المحفوظة
+        j = APP.dl_load()["itch:88"]
+        self.assertEqual(j["status"], "done")
+        self.assertTrue(APP.dl_archive_info(j)[0])  # إعادة التثبيت ممكنة بلا تنزيل
+
+    def test_rar_parts_and_missing_tool(self):
+        d = os.path.join(HOME, "rarparts")
+        os.makedirs(d, exist_ok=True)
+        for n in ("G.part1.rar", "G.part2.rar", "G.part3.rar", "Other.rar"):
+            open(os.path.join(d, n), "wb").write(b"Rar!")
+        self.assertEqual(sorted(os.path.basename(x) for x in APP._archive_parts(os.path.join(d, "G.part1.rar"))),
+                         ["G.part1.rar", "G.part2.rar", "G.part3.rar"])
+        calls = []
+        orig = APP._extract_any
+        APP._extract_any = lambda f, dest: calls.append(os.path.basename(f)) or True
+        try:
+            APP.store_unpack([os.path.join(d, n) for n in ("G.part1.rar", "G.part2.rar", "G.part3.rar")],
+                             os.path.join(HOME, "rar_dest"), "windows", lambda m: None)
+        finally:
+            APP._extract_any = orig
+        self.assertEqual(calls, ["G.part1.rar"])  # الأجزاء الأخرى تُفك معه
+        self.assertFalse(os.path.exists(os.path.join(d, "G.part2.rar")))
+        APP._extract_any = lambda f, dest: False
+        try:
+            with self.assertRaises(APP.StoreError):
+                APP.store_unpack([os.path.join(d, "Other.rar")], os.path.join(HOME, "rar_dest2"), "windows", lambda m: None)
+        finally:
+            APP._extract_any = orig
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
