@@ -479,6 +479,50 @@ def drive():
         w.jq_paused.update(jp0)
         ok("✔ بطاقة التعريب: تختفي بعد النجاح حتى مع لعبة موقوفة في الانتظار، وتبقى عند الخطأ")
 
+        state["step"] = "downloads manager"  # قسم التنزيلات: إيقاف/استئناف/إعادة تثبيت من الملف المحمّل
+        import zipfile as _zf
+        _src = os.path.join(os.path.expanduser("~"), "dl_src.zip")
+        with _zf.ZipFile(_src, "w") as z:
+            z.writestr("Game/index.html", "<html>v1</html>")
+        _url = QtCore.QUrl.fromLocalFile(_src).toString()
+        _orig_res = app_mod.dl_resolve
+        app_mod.dl_resolve = lambda j: ([{"name": "dl_game.zip", "url": _url, "size": os.path.getsize(_src)}],
+                                        "linux", "v1")
+        app_mod.dl_save({"itch:991": {"key": "itch:991", "store": "itch", "id": 991, "title": "Smoke DL",
+                                      "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke DL"),
+                                      "status": "paused", "files": [], "t": time.time()}})
+        w.dl_ready = False
+        w.go(5)
+        w.ops_page_refresh(True)
+        yield 300
+        assert ("dl", "itch:991") in w.ops_rows, "التنزيل لم يظهر في صفحة العمليات"
+        names = [b.text() for b in w.ops_rows[("dl", "itch:991")].findChildren(QtWidgets.QPushButton)]
+        assert any("استئناف" in n for n in names), names
+        w.dl_resume("itch:991")
+        for _ in range(60):
+            yield 100
+            if (app_mod.dl_load().get("itch:991") or {}).get("status") == "done" and not w.dl_active:
+                break
+        j = app_mod.dl_load()["itch:991"]
+        assert j["status"] == "done", j
+        assert os.path.isfile(os.path.join(j["dest"], "Game", "index.html")), "لم تُثبَّت اللعبة بعد التحميل"
+        w.ops_page_refresh(True)
+        yield 200
+        row = w.ops_rows[("dl", "itch:991")]
+        assert row.findChild(QtWidgets.QPushButton, "dlReinstall") is not None, "زر إعادة التثبيت مفقود"
+        os.remove(os.path.join(j["dest"], "Game", "index.html"))
+        w.dl_reinstall_ui("itch:991")
+        for _ in range(50):
+            yield 100
+            if "itch:991" not in w.dl_busy_ops:
+                break
+        assert os.path.isfile(os.path.join(j["dest"], "Game", "index.html")), "إعادة التثبيت من الملف المحمّل فشلت"
+        app_mod.dl_resolve = _orig_res
+        w.dl_forget("itch:991")
+        yield 100
+        assert ("dl", "itch:991") not in w.ops_rows
+        ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
+
         state["step"] = "shared library ui"
         w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم
         yield 600

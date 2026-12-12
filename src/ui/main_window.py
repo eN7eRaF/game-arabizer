@@ -203,7 +203,7 @@ class Main(QtWidgets.QMainWindow):
         self.ops_btn = QtWidgets.QPushButton("📋 العمليات")
         self.ops_btn.setObjectName("link")
         self.ops_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.ops_btn.setToolTip("التعريب والتحسين الجاري وقائمة الانتظار: إيقاف مؤقت، استئناف، ترتيب")
+        self.ops_btn.setToolTip("التنزيلات والتعريب والتحسين الجاري وقائمة الانتظار: إيقاف مؤقت، استئناف، ترتيب")
         self.ops_btn.clicked.connect(lambda *_: self.open_ops())
         sb.addPermanentWidget(self.ops_btn)
         # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً

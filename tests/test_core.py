@@ -2355,5 +2355,116 @@ class StartupGuard(unittest.TestCase):
         self.assertIn("RESULT ('latest'", r.stdout, r.stdout + r.stderr)
 
 
+class DownloadManager(unittest.TestCase):
+    """قسم التنزيلات: إيقاف مؤقت واستئناف من حيث توقف، تحديث، وإعادة تثبيت من الملف المحمّل دون تحميل."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+        import zipfile
+        cls.files = {}
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("Game/game.sh", "#!/bin/sh\necho v1\n")
+            z.writestr("Game/data.bin", os.urandom(600 * 1024))
+        cls.files["/v1.zip"] = buf.getvalue()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("Game/game.sh", "#!/bin/sh\necho v2\n")
+        cls.files["/v2.zip"] = buf.getvalue()
+        cls.ranges = []
+        files, ranges = cls.files, cls.ranges
+
+        class H_(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                data = files.get(self.path)
+                if data is None:
+                    self.send_error(404)
+                    return
+                rg = self.headers.get("Range")
+                ranges.append(rg)
+                start = int(rg.split("=")[1].split("-")[0]) if rg else 0
+                if start >= len(data):
+                    self.send_response(416)
+                    self.end_headers()
+                    return
+                self.send_response(206 if rg else 200)
+                self.send_header("Content-Length", str(len(data) - start))
+                self.end_headers()
+                self.wfile.write(data[start:])
+
+            def log_message(self, *a):
+                pass
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H_)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.srv.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def setUp(self):
+        self.ver = ["v1"]
+        self._orig = APP.dl_resolve
+        APP.dl_resolve = lambda j: ([{"name": "game-%s.zip" % self.ver[0], "url": self.base + "/%s.zip" % self.ver[0],
+                                      "size": len(self.files["/%s.zip" % self.ver[0]])}], "linux", self.ver[0])
+
+    def tearDown(self):
+        APP.dl_resolve = self._orig
+
+    def test_pause_resume_update_reinstall(self):
+        g = {"store": "itch", "id": 7, "key": "itch:7", "title": "Tiny Game", "url": "https://x.itch.io/tiny"}
+        APP.dl_enqueue(g)
+        seen = []
+        path, msg = APP.dl_run("itch:7", lambda: len(seen) > 1, lambda a, b: seen.append(a))
+        self.assertIsNone(path)  # أُوقف مؤقتاً
+        j = APP.dl_load()["itch:7"]
+        self.assertEqual(j["status"], "paused")
+        adir = APP.dl_archive_dir("itch", "Tiny Game")
+        part = os.path.join(adir, "game-v1.zip.part")
+        self.assertTrue(os.path.isfile(part))
+        have = os.path.getsize(part)
+        self.assertGreater(have, 0)
+        del self.ranges[:]
+        path, msg = APP.dl_run("itch:7", lambda: False)
+        self.assertEqual(self.ranges, ["bytes=%d-" % have])  # استُؤنف من حيث توقف
+        self.assertTrue(os.path.isfile(os.path.join(path, "Game", "game.sh")), msg)
+        with open(os.path.join(adir, "game-v1.zip"), "rb") as f:
+            self.assertEqual(f.read(), self.files["/v1.zip"])  # الملف المحمّل باقٍ وسليم
+        self.assertEqual(APP.dl_load()["itch:7"]["status"], "done")
+        self.assertEqual(APP.dl_archive_info(APP.dl_load()["itch:7"])[0], True)
+        # إعادة التثبيت دون تحميل
+        os.remove(os.path.join(path, "Game", "game.sh"))
+        del self.ranges[:]
+        p2, _ = APP.dl_reinstall("itch:7")
+        self.assertEqual(self.ranges, [])
+        self.assertTrue(os.path.isfile(os.path.join(p2, "Game", "game.sh")))
+        # تحديث: نسخة جديدة في المنصة
+        self.assertEqual(APP.dl_check_updates(), [])
+        self.ver[0] = "v2"
+        self.assertEqual(APP.dl_check_updates(), ["itch:7"])
+        APP.dl_update("itch:7", status="queued")
+        p3, msg = APP.dl_run("itch:7", lambda: False)
+        with open(os.path.join(p3, "Game", "game.sh")) as f:
+            self.assertIn("v2", f.read())
+        self.assertFalse(os.path.exists(os.path.join(adir, "game-v1.zip")))  # الملف القديم لا يصلح
+        self.assertTrue(os.path.isfile(os.path.join(adir, "game-v2.zip")))
+        self.assertIsNone(APP.dl_load()["itch:7"].get("update_ver"))
+        # تنظيف المساحة يحذف ملفات المثبتة فقط
+        self.assertGreater(APP.storage_clean("archives"), 0)
+        self.assertFalse(os.path.isdir(adir))
+
+    def test_cancel_removes_partial(self):
+        g = {"store": "itch", "id": 8, "key": "itch:8", "title": "Other Game"}
+        APP.dl_enqueue(g)
+        APP.dl_run("itch:8", lambda: True)
+        self.assertEqual(APP.dl_load()["itch:8"]["status"], "paused")
+        APP.dl_cancel("itch:8")
+        self.assertNotIn("itch:8", APP.dl_load())
+        self.assertFalse(os.path.isdir(APP.dl_archive_dir("itch", "Other Game")))
+        self.assertFalse(os.path.isdir(os.path.join(HOME, "Games", "itch", "Other Game")))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

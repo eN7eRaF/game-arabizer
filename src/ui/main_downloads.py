@@ -1,0 +1,351 @@
+# @arabizer-part indent=8
+# ================= التنزيلات في صفحة العمليات: إيقاف مؤقت، استئناف، إلغاء، تحديث، إعادة تثبيت =================
+def dl_boot(self):
+    """عند فتح البرنامج: ما كان يتنزّل حين أُغلق يصير «موقوفاً» (الملف الجزئي باقٍ ويُستأنف من حيث توقف)."""
+    if getattr(self, "dl_ready", False):
+        return
+    self.dl_ready = True
+    self.dl_active = None      # مفتاح التنزيل الجاري
+    self.dl_stop_ev = None
+    self.dl_cancel_after = set()
+    self.dl_prog = {}          # مفتاح ← (المحمّل، الكل، السرعة بايت/ث)
+    self.dl_busy_ops = set()   # إعادة تثبيت أو فحص تحديث يعمل الآن
+    for j in dl_jobs():
+        if j.get("status") in ("downloading", "installing", "queued"):
+            dl_update(j["key"], status="paused")
+
+
+def store_dl_start(self, g):
+    """زر «تحميل» في صفحة المنصات: يضيف للقائمة ويبدأ إن لم يكن تنزيل آخر يعمل."""
+    self.dl_boot()
+    dl_enqueue(g)
+    self.stores_busy.add(g["key"])
+    self.stores_update_item(g["key"])
+    self.dl_kick()
+    self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة العمليات.",
+               actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+    self.ops_refresh()
+
+
+def dl_kick(self):
+    """يبدأ أول تنزيل منتظر (واحد في كل مرة حتى لا تتقاسم الألعاب سرعة الإنترنت)."""
+    self.dl_boot()
+    if self.dl_active:
+        return
+    nxt = next((j for j in dl_jobs() if j.get("status") == "queued"), None)
+    if not nxt:
+        return
+    key = nxt["key"]
+    self.dl_active = key
+    ev = threading.Event()
+    self.dl_stop_ev = ev
+    self.stores_busy.add(key)
+    last = [0.0, 0, 0.0]  # وقت آخر قياس، المحمّل حينها، السرعة
+
+    def prog(a, b):
+        now = time.time()
+        if now - last[0] >= 0.7:
+            if last[0]:
+                sp = (a - last[1]) / max(now - last[0], 1e-3)
+                last[2] = sp if not last[2] else 0.6 * last[2] + 0.4 * sp
+            last[0], last[1] = now, a
+        self.dl_prog[key] = (a, b, last[2])
+
+    def log(t):
+        self.bridge.ui.emit(lambda t=t: self.statusBar().showMessage(t, 4000))
+
+    def job():
+        path = msg = None
+        root = None
+        try:
+            path, msg = dl_run(key, ev.is_set, prog, log)
+            if path:
+                j = dl_load().get(key) or {}
+                try:
+                    root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key,
+                                                 "title": j.get("title"), "url": j.get("url"), "path": path})
+                except Exception:  # noqa
+                    root = None
+        except Exception as ex:  # noqa
+            msg = friendly_error(ex)
+        if key in self.dl_cancel_after:
+            self.dl_cancel_after.discard(key)
+            dl_cancel(key)
+        self.bridge.ui.emit(lambda: self.dl_finished(key, path, msg, root))
+    threading.Thread(target=job, daemon=True).start()
+    self.ops_refresh()
+
+
+def dl_finished(self, key, path, msg, root):
+    self.dl_active = None
+    self.dl_stop_ev = None
+    self.dl_prog.pop(key, None)
+    self.stores_busy.discard(key)
+    j = dl_load().get(key) or {}
+    title = j.get("title") or ""
+    if path:
+        self.toast("✔ " + title, msg or "")
+        left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
+                for f in fs if f.lower().endswith((".pkg", ".dmg"))]
+        if left:
+            self.open_url(QtCore.QUrl.fromLocalFile(left[0]).toString())
+            self.stores_pending.add(key)
+        self.refresh_library()
+        self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
+    elif j.get("status") == "error":
+        self.toast("تعذر تحميل " + title, j.get("err") or msg or "", tone="warn",
+                   actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
+    try:
+        self.stores_populate()
+    except Exception:  # noqa
+        pass
+    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    QtCore.QTimer.singleShot(300, self.dl_kick)
+
+
+def dl_pause(self, key):
+    if key == self.dl_active and self.dl_stop_ev is not None:
+        self.dl_stop_ev.set()
+    else:
+        dl_update(key, status="paused")
+        self.stores_busy.discard(key)
+    self.ops_refresh()
+
+
+def dl_resume(self, key):
+    """استئناف (يكمل من حيث توقف) أو إعادة المحاولة بعد خطأ."""
+    self.dl_boot()
+    dl_update(key, status="queued", err=None)
+    self.stores_busy.add(key)
+    self.dl_kick()
+    self.ops_page_refresh(True)
+
+
+def dl_cancel_ui(self, key):
+    j = dl_load().get(key) or {}
+    if QtWidgets.QMessageBox.question(
+            self, j.get("title") or "", "إلغاء التحميل وحذف ما حُمّل منه؟") != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    if key == self.dl_active and self.dl_stop_ev is not None:
+        self.dl_cancel_after.add(key)
+        dl_update(key, status="cancelled")
+        self.dl_stop_ev.set()
+    else:
+        dl_cancel(key)
+        self.stores_busy.discard(key)
+    self.ops_page_refresh(True)
+
+
+def dl_update_game(self, key):
+    """تحميل النسخة الأحدث وتثبيتها فوق الحالية (حفظات اللعبة تبقى)."""
+    self.dl_resume(key)
+
+
+def dl_check_updates_ui(self, keys=None):
+    self.dl_boot()
+    if "check" in self.dl_busy_ops:
+        return
+    self.dl_busy_ops.add("check")
+    self.ops_page_refresh(True)
+
+    def job():
+        try:
+            found = dl_check_updates(keys)
+        except Exception:  # noqa
+            found = []
+
+        def done():
+            self.dl_busy_ops.discard("check")
+            names = [(dl_load().get(k) or {}).get("title") for k in found]
+            self.toast("تحديثات الألعاب", ("نسخة أحدث متوفرة: " + "، ".join(n for n in names if n)) if found else
+                       "كل الألعاب المحمّلة بآخر نسخة.", tone="ok" if not found else "info")
+            self.ops_page_refresh(True)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def dl_reinstall_ui(self, key):
+    j = dl_load().get(key) or {}
+    if QtWidgets.QMessageBox.question(
+            self, j.get("title") or "",
+            "إعادة تثبيت «%s» من الملف المحمّل دون تحميل؟\n\nسيُحذف مجلد اللعبة الحالي ويُفك من جديد "
+            "(احفظ حفظاتك إن كانت داخل مجلد اللعبة). ستحتاج إعادة التعريب بعدها — الترجمة محفوظة في الذاكرة "
+            "فتكون سريعة." % (j.get("title") or "")) != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    self.dl_busy_ops.add(key)
+    self.ops_page_refresh(True)
+
+    def job():
+        err = msg = None
+        root = None
+        try:
+            path, msg = dl_reinstall(key)
+            root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key,
+                                         "title": j.get("title"), "url": j.get("url"), "path": path})
+        except Exception as ex:  # noqa
+            err = str(ex) if isinstance(ex, StoreError) else friendly_error(ex)
+
+        def done():
+            self.dl_busy_ops.discard(key)
+            if err:
+                QtWidgets.QMessageBox.warning(self, j.get("title") or "", "تعذرت إعادة التثبيت:\n" + err)
+            else:
+                self.toast("✔ أُعيد تثبيت " + (j.get("title") or ""), msg or "",
+                           actions=(("فتح", lambda: root and self.open_game(root)),))
+                self.refresh_library()
+            self.ops_page_refresh(True)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def dl_delete_archive(self, key):
+    j = dl_load().get(key) or {}
+    ok, sz = dl_archive_info(j)
+    if QtWidgets.QMessageBox.question(
+            self, j.get("title") or "", "حذف الملف المحمّل (%s)؟\nاللعبة المثبتة تبقى، لكن إعادة تثبيتها "
+            "ستحتاج تحميلاً جديداً." % fmt_size(sz)) != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    import shutil
+    shutil.rmtree(dl_archive_dir(j["store"], j["title"]), ignore_errors=True)
+    self.ops_page_refresh(True)
+
+
+def dl_forget(self, key):
+    """إزالة من القائمة (الملف المحمّل يُحذف، واللعبة المثبتة لا تُمس)."""
+    import shutil
+    j = dl_load().get(key) or {}
+    if j:
+        shutil.rmtree(dl_archive_dir(j["store"], j["title"]), ignore_errors=True)
+        with DL_LOCK:
+            d = dl_load()
+            d.pop(key, None)
+            dl_save(d)
+    self.ops_page_refresh(True)
+
+
+def dl_status_text(self, j):
+    st = j.get("status")
+    key = j["key"]
+    if key in self.dl_busy_ops:
+        return "⏳ إعادة التثبيت من الملف المحمّل…"
+    if st == "downloading":
+        a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
+        t = "⬇ %s / %s" % (fmt_size(a), fmt_size(b)) if b else "⬇ %s" % fmt_size(a)
+        if sp > 1:
+            t += "   •   %s/ث" % fmt_size(sp)
+            if b > a:
+                left = (b - a) / sp
+                t += "   •   باقٍ %s" % ("%d د" % (left // 60 + 1) if left >= 60 else "%d ث" % left)
+        return t
+    if st == "installing":
+        return "📦 فك الملفات وتثبيت اللعبة…"
+    if st == "queued":
+        return "⌛ في الانتظار"
+    if st == "cancelled":
+        return "⏹ يُلغى…"
+    if st == "paused":
+        part = sum(os.path.getsize(os.path.join(dl_archive_dir(j["store"], j["title"]), n))
+                   for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
+                             if os.path.isdir(dl_archive_dir(j["store"], j["title"])) else []))
+        tot = j.get("size") or 0
+        return "⏸ موقوف" + ("   •   %s من %s" % (fmt_size(part), fmt_size(tot)) if tot else
+                            ("   •   %s" % fmt_size(part) if part else ""))
+    if st == "error":
+        return "⚠ " + (j.get("err") or "فشل التحميل")[:120]
+    ok, sz = dl_archive_info(j)
+    t = "✔ مثبتة"
+    if j.get("update_ver"):
+        t = "⬆ نسخة أحدث متوفرة"
+    t += "   •   " + ("الملف المحمّل محفوظ (%s)" % fmt_size(sz) if ok else "بلا ملف محفوظ")
+    return t
+
+
+def dl_row(self, j):
+    card_ = QtWidgets.QFrame()
+    card_.setObjectName("bigCard")
+    h = QtWidgets.QHBoxLayout(card_)
+    h.setContentsMargins(14, 10, 14, 10)
+    h.setSpacing(14)
+    key, st = j["key"], j.get("status")
+    mid = QtWidgets.QVBoxLayout()
+    mid.setSpacing(4)
+    top = QtWidgets.QHBoxLayout()
+    top.addWidget(label(j.get("title") or key, "cardTitle"))
+    top.addWidget(pill(STORE_NAMES.get(j.get("store"), j.get("store") or "")))
+    if j.get("update_ver") and st == "done":
+        top.addWidget(pill("تحديث", "ok"))
+    top.addStretch(1)
+    mid.addLayout(top)
+    info = ElideLabel("")
+    info.setObjectName("muted")
+    mid.addWidget(info)
+    bar = QtWidgets.QProgressBar()
+    bar.setTextVisible(False)
+    bar.setFixedHeight(6)
+    bar.setVisible(st in ("downloading", "paused", "installing"))
+    mid.addWidget(bar)
+    h.addLayout(mid, 1)
+    btns = QtWidgets.QHBoxLayout()
+    btns.setSpacing(6)
+    busy = key in self.dl_busy_ops
+    if st in ("downloading", "queued"):
+        btns.addWidget(button("⏸ إيقاف مؤقت", None, lambda: self.dl_pause(key)))
+        btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
+    elif st == "paused":
+        btns.addWidget(button("▶ استئناف", "pillBtn", lambda: self.dl_resume(key)))
+        btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
+    elif st == "error":
+        btns.addWidget(button("↻ إعادة المحاولة", "pillBtn", lambda: self.dl_resume(key)))
+        btns.addWidget(button("⏹ إلغاء", "danger", lambda: self.dl_cancel_ui(key)))
+    elif st == "done" and not busy:
+        ok, _ = dl_archive_info(j)
+        if j.get("update_ver"):
+            btns.addWidget(button("⬆ تحديث", "pillBtn", lambda: self.dl_update_game(key),
+                                  "تحميل النسخة الأحدث وتثبيتها فوق الحالية"))
+        if ok:
+            b = button("↺ إعادة التثبيت", None, lambda: self.dl_reinstall_ui(key),
+                       "من الملف المحمّل، دون تحميل")
+            b.setObjectName("dlReinstall")
+            btns.addWidget(b)
+        else:
+            btns.addWidget(button("⬇ تحميل من جديد", None, lambda: self.dl_resume(key)))
+        if os.path.isdir(j.get("dest") or ""):
+            btns.addWidget(button("📁", None, lambda: self.open_folder(j["dest"]), "فتح مجلد اللعبة"))
+        menu_b = QtWidgets.QToolButton()
+        menu_b.setText("⋯")
+        menu_b.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        m = QtWidgets.QMenu(menu_b)
+        m.addAction("فحص وجود نسخة أحدث", lambda: self.dl_check_updates_ui([key]))
+        if ok:
+            m.addAction("حذف الملف المحمّل (توفير المساحة)", lambda: self.dl_delete_archive(key))
+            m.addAction("إظهار الملف المحمّل", lambda: self.open_folder(dl_archive_dir(j["store"], j["title"])))
+        m.addAction("إزالة من القائمة", lambda: self.dl_forget(key))
+        menu_b.setMenu(m)
+        btns.addWidget(menu_b)
+    h.addLayout(btns)
+    card_._info, card_._bar, card_._key, card_._job = info, bar, ("dl", key), j
+    return card_
+
+
+def dl_section_items(self):
+    self.dl_boot()
+    return dl_jobs()
+
+
+def dl_row_tick(self, row):
+    j = dl_load().get(row._key[1]) or row._job
+    row._info.setText(self.dl_status_text(j))
+    st = j.get("status")
+    if st == "downloading":
+        a, b, _ = self.dl_prog.get(j["key"], (0, j.get("size") or 0, 0))
+        row._bar.setRange(0, 1000)
+        row._bar.setValue(int(1000 * a / b) if b else 0)
+    elif st == "installing" or j["key"] in self.dl_busy_ops:
+        row._bar.setVisible(True)
+        row._bar.setRange(0, 0)
+    elif st == "paused":
+        tot = j.get("size") or 0
+        adir = dl_archive_dir(j["store"], j["title"])
+        part = sum(os.path.getsize(os.path.join(adir, n)) for n in os.listdir(adir)) if os.path.isdir(adir) else 0
+        row._bar.setRange(0, 1000)
+        row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)

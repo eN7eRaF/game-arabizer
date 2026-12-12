@@ -126,7 +126,11 @@ def ops_row(self, sect, key, root, kind):
 
 def ops_page_refresh(self, force=False):
     items = self.ops_items()
-    sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))]
+    dls = self.dl_section_items()
+    sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))] + \
+        [("dl", j["key"], j.get("status"), bool(j.get("update_ver")), j["key"] in self.dl_busy_ops,
+          dl_archive_info(j)[0] if j.get("status") == "done" else None) for j in dls] + \
+        [("chk", "check" in self.dl_busy_ops)]
     if force or sig != self.ops_sig:
         self.ops_sig = sig
         while self.ops_v.count():
@@ -140,6 +144,15 @@ def ops_page_refresh(self, force=False):
                     if x.widget():
                         x.widget().deleteLater()
         self.ops_rows = {}
+        if dls:  # التنزيلات أولاً (تظهر فقط إن حمّلت ألعاباً من المنصات)
+            chk = button("⏳ جارٍ الفحص…" if "check" in self.dl_busy_ops else "⬆ فحص التحديثات", "pillBtn",
+                         lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
+            chk.setEnabled("check" not in self.dl_busy_ops)
+            self.ops_v.addLayout(self.ops_section("التنزيلات", len(dls), chk))
+            for j in dls:
+                row = self.dl_row(j)
+                self.ops_rows[("dl", j["key"])] = row
+                self.ops_v.addWidget(row)
         names = {"run": "يعمل الآن", "queue": "قائمة الانتظار", "done": "المكتملة"}
         for sect in ("run", "queue", "done"):
             rows = [x for x in items if x[0] == sect]
@@ -162,7 +175,9 @@ def ops_page_refresh(self, force=False):
     # تحديث النصوص والتقدم دون إعادة البناء
     for k, row in self.ops_rows.items():
         try:
-            if k[0] == "job":
+            if k[0] == "dl":
+                self.dl_row_tick(row)
+            elif k[0] == "job":
                 d, n = getattr(self, "job_prog", (0, 0))
                 st = STAGES[min(getattr(self, "job_stage", 0), len(STAGES) - 1)]
                 row._info.setText("%s%s" % (st, ("   %s / %s" % ("{:,}".format(d), "{:,}".format(n))) if n else ""))
@@ -187,7 +202,7 @@ def ops_page_refresh(self, force=False):
             else:
                 _, _, msg, t = self.ops_done[k[1]]
                 row._info.setText("%s   •   %s" % (msg[:90], time.strftime("%H:%M", time.localtime(t))))
-        except (RuntimeError, IndexError, ValueError):
+        except (RuntimeError, IndexError, ValueError, OSError, KeyError):
             pass
 
 def ops_toggle(self, k0, root):

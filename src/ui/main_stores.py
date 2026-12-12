@@ -393,47 +393,7 @@ def store_action(self, g):
             self, g["title"], "تحميل «%s» من %s وتثبيتها في:\n%s" % (g["title"], STORE_NAMES[g["store"]], dest)) != \
             QtWidgets.QMessageBox.StandardButton.Yes:
         return
-    self.stores_busy.add(g["key"])
-    self.stores_update_item(g["key"])
-    sb = self.statusBar()
-
-    def prog(a, b):
-        if b:
-            self.bridge.ui.emit(lambda a=a, b=b: sb.showMessage("⬇ %s: %d%% (%.0f من %.0f MB)" % (
-                g["title"], 100 * a / b, a / 1e6, b / 1e6), 3000))
-
-    def job():
-        err = msg = None
-        root = None
-        try:
-            path, msg = store_download(g, lambda t: self.bridge.ui.emit(lambda t=t: sb.showMessage(t, 5000)), prog)
-            g2 = dict(g, path=path)
-            try:
-                root = store_add_to_library(g2)
-            except Exception:  # noqa
-                root = None
-        except Exception as ex:  # noqa
-            err = str(ex) if isinstance(ex, StoreError) else friendly_error(ex)
-            _store_rm_empty(os.path.join(store_games_dir(g["store"]), _safe_dirname(g["title"])))
-
-        def done():
-            self.stores_busy.discard(g["key"])
-            if err:
-                QtWidgets.QMessageBox.warning(self, g["title"], "تعذر التحميل:\n" + err)
-            else:
-                self.toast("✔ " + g["title"], msg)
-                left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(store_games_dir(g["store"]),
-                                                                                 _safe_dirname(g["title"]), "_download"))
-                        for f in fs if f.lower().endswith((".pkg", ".dmg"))]
-                if left:
-                    self.open_url(QtCore.QUrl.fromLocalFile(left[0]).toString())
-                    self.stores_pending.add(g["key"])
-                self.refresh_library()
-            self.stores_populate()
-            if root and not err:
-                self.open_game(root)
-        self.bridge.ui.emit(done)
-    threading.Thread(target=job, daemon=True).start()
+    self.store_dl_start(g)
 
 def stores_watch(self):
     """يتحقق من الألعاب التي فُتح تثبيتها في Steam/Epic: عند اكتماله تُضاف للمكتبة ويظهر إشعار."""
