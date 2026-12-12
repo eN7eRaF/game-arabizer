@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.85.1"
+VERSION = "5.85.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15237,6 +15237,22 @@ def game_art(root):
     return None
 
 
+
+
+def lib_prune_missing():
+    """يزيل تلقائياً ألعاباً حُذفت من مكانها ولم تُعرَّب قط (أضافها الاكتشاف التلقائي من itch و Steam و GameHub).
+    لا يمس ما عُرّب، ولا ما على قرص خارجي غير موصول (مجلدها الأب غير موجود). يعيد عدد المحذوفات."""
+    items = lib_load()
+    keep = []
+    for x in items:
+        p = x.get("path") or ""
+        gone = p and not os.path.exists(p) and os.path.isdir(os.path.dirname(os.path.abspath(p)))
+        if gone and not (x.get("total") or x.get("done") or x.get("updated") or x.get("playtime")):
+            continue
+        keep.append(x)
+    if len(keep) != len(items):
+        lib_save(keep)
+    return len(items) - len(keep)
 # ---------------- SteamGridDB: أغلفة وأيقونات لكل الألعاب ----------------
 SGDB_API = "https://www.steamgriddb.com/api/v2"
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
@@ -29450,6 +29466,12 @@ def qt_gui():
 
         def _do_refresh_library(self):
             self._refresh_pending = False
+            if time.time() - getattr(self, "_pruned_t", 0) > 60:  # ألعاب حُذفت من itch أو Steam ولم تُعرَّب: تختفي وحدها
+                self._pruned_t = time.time()
+                try:
+                    lib_prune_missing()
+                except Exception:  # noqa
+                    pass
             every = lib_load()
             items = list(every)
             q = str(self.lib_search.text()).strip().lower() if hasattr(self, "lib_search") else ""
@@ -31011,6 +31033,12 @@ def qt_gui():
             m = QtWidgets.QMenu(self)  # أب ثابت: لا تُحذف القائمة مع البطاقة
             main = self
             it = it or {}
+            if p and not os.path.exists(p):  # حُذفت من مكانها (من itch أو Steam أو يدوياً): الإزالة أولاً
+                m.addAction("🗑  إزالة من المكتبة", lambda *_: main.lib_forget_missing([p]))
+                n_miss = sum(1 for x in lib_load() if x.get("path") and not os.path.exists(x["path"]))
+                if n_miss > 1:
+                    m.addAction("🧹  إزالة كل الألعاب غير الموجودة (%d)" % n_miss, lambda *_: main.lib_forget_missing())
+                m.addSeparator()
 
             # ─── التعريب ───
             t = m.addMenu("🌐  التعريب")
@@ -31669,6 +31697,18 @@ def qt_gui():
                     self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(find_wide(e, allow_net=False) or c))
             threading.Thread(target=job, daemon=True).start()
 
+
+        def lib_forget_missing(self, paths=None):
+            """يزيل من المكتبة ألعاباً لم تعد مجلداتها موجودة (ذاكرة الترجمة تبقى فتعود لو أعدت تثبيتها)."""
+            paths = paths or [x["path"] for x in lib_load() if x.get("path") and not os.path.exists(x["path"])]
+            for q in paths:
+                lib_remove(q)
+            if paths:
+                self.toast("أُزيلت %s من المكتبة" % ("«%s»" % game_name(paths[0]) if len(paths) == 1 else "%d ألعاب" % len(paths)),
+                           "ترجمتها محفوظة: لو أعدت تثبيتها تعود معرّبة.")
+            if self.pages.currentIndex() == 4:
+                self.go(0)
+            self.refresh_library()
         # ================= التنزيلات في صفحة العمليات: إيقاف مؤقت، استئناف، إلغاء، تحديث، إعادة تثبيت =================
         def dl_boot(self):
             """عند فتح البرنامج: ما كان يتنزّل حين أُغلق يصير «موقوفاً» (الملف الجزئي باقٍ ويُستأنف من حيث توقف)."""

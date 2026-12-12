@@ -728,6 +728,12 @@ def refresh_library(self):
 
 def _do_refresh_library(self):
     self._refresh_pending = False
+    if time.time() - getattr(self, "_pruned_t", 0) > 60:  # ألعاب حُذفت من itch أو Steam ولم تُعرَّب: تختفي وحدها
+        self._pruned_t = time.time()
+        try:
+            lib_prune_missing()
+        except Exception:  # noqa
+            pass
     every = lib_load()
     items = list(every)
     q = str(self.lib_search.text()).strip().lower() if hasattr(self, "lib_search") else ""

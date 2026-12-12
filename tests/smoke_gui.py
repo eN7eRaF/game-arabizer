@@ -523,6 +523,12 @@ def drive():
         assert ("dl", "itch:991") not in w.ops_rows
         ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
 
+        state["step"] = "missing game menu"  # لعبة حُذفت من مكانها: «إزالة من المكتبة» أول القائمة
+        _mm = w.build_game_menu("/no/such/game", {"name": "Gone"})
+        assert any("إزالة من المكتبة" in a.text() for a in _mm.actions()), [a.text() for a in _mm.actions()]
+        _mm.deleteLater()
+        ok("✔ قائمة لعبة غير موجودة: إزالة من المكتبة")
+
         state["step"] = "shared library ui"
         w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم
         yield 600
