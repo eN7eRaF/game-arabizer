@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.81.3"
+VERSION = "5.82.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -24432,7 +24432,8 @@ def qt_gui():
             f.setBold(True)
             f.setPixelSize(max(11, int(self.height() * 0.24)))
             p.setFont(f)
-            p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "%d%%" % int(round(self.v)))
+            # الرقم نهائي من البداية (كان يظهر «18%» بجانب «معرّبة بالكامل»)، والحلقة وحدها تمتلئ بحركة
+            p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "%d%%" % int(round(self.pct)))
 
     class RecentRow(QtWidgets.QWidget):
         """صف «كمّل اللعب»: آخر الألعاب التي لُعبت ببطاقات أعرض من بقية المكتبة."""
@@ -25753,6 +25754,7 @@ def qt_gui():
 
         def enterEvent(self, e):
             self.art.hover = True
+            self._enter_t = time.time()
             try:
                 self.art.pm is not None and self.main.ambient(self.art.pm)
             except Exception:  # noqa
@@ -25777,7 +25779,9 @@ def qt_gui():
         def mouseReleaseEvent(self, e):
             if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
                 pt = e.position().toPoint()
-                if self._on_play_mark(pt) and self._can_quick_play():
+                # التشغيل السريع فقط بعد ظهور زره بوضوح (لا ضغطة عابرة تمر على منتصف البطاقة فتشغّل اللعبة)
+                if self._on_play_mark(pt) and self._can_quick_play() and \
+                        time.time() - getattr(self, "_enter_t", 0) >= 0.45:
                     self.art.play_mark = False
                     self.art.dim = 0
                     self.art.update()
@@ -25969,11 +25973,29 @@ def qt_gui():
             self.auto.timeout.connect(self.auto_next)
             if sum(1 for it in self.items if it.get("kind") != "video") > 1:
                 self.auto.start()
+            # المقطع الأول يبدأ وحده بلا صوت بعد ثانيتين (مثل GameHub)، وضغطة عليه تشغّل الصوت
+            self._muted_auto = False
+            vids = [i for i, it in enumerate(self.items)
+                    if it.get("kind") == "video" and it.get("url") and not it.get("external")]
+            if vids and cfg.get("media_autoplay", True) is not False:
+                QtCore.QTimer.singleShot(2200, lambda i=vids[0]: self._autoplay(i))
+
+        def _autoplay(self, i):
+            try:
+                if not self.isVisible() or getattr(self, "playing_video", False) or time.time() < self.hold_until:
+                    return  # اخترت شيئاً بنفسك، أو تركت الصفحة
+                self._muted_auto = True
+                self.select(i, user=False)
+                self.art.setToolTip("اضغط لتشغيل الصوت")
+            except RuntimeError:
+                pass
 
         def auto_next(self):
             try:
                 if not self.isVisible() or self.underMouse() or time.time() < self.hold_until:
                     return
+                if self._near_strip(self.mapFromGlobal(QtGui.QCursor.pos())):
+                    return  # الفأرة قرب المصغّرات: لا نحرّكها تحتها فتضغط صورة غير التي قصدتها
                 if getattr(self, "playing_video", False):
                     return
                 n = len(self.items)
@@ -26077,6 +26099,7 @@ def qt_gui():
             it = self.items[i]
             if user:  # اخترت صورة بنفسك: نوقف العرض التلقائي قليلاً لتتأملها
                 self.hold_until = time.time() + 20
+                self._muted_auto = False
             if it.get("kind") == "video":
                 self.hold_until = float("inf")
             for j, t in enumerate(self.thumbs):
@@ -26165,6 +26188,8 @@ def qt_gui():
                     self.sink.videoFrameChanged.connect(self._video_frame)
                     self.player.positionChanged.connect(self._video_pos)
                     self.player.playbackStateChanged.connect(self._video_state)
+                    self.player.mediaStatusChanged.connect(self._video_status)
+                self.audio.setMuted(bool(getattr(self, "_muted_auto", False)))
                 self.playing_video = True
                 QtCore.QTimer.singleShot(1200, lambda: getattr(self, "playing_video", False)
                                          and not self._near_strip(self.mapFromGlobal(QtGui.QCursor.pos()))
@@ -26194,6 +26219,23 @@ def qt_gui():
             except RuntimeError:
                 pass
 
+        def _video_status(self, st):
+            """انتهى المقطع: نرجع للصور ويكمل عرضها التلقائي."""
+            try:
+                from PySide6 import QtMultimedia
+                if st != QtMultimedia.QMediaPlayer.MediaStatus.EndOfMedia or not getattr(self, "playing_video", False):
+                    return
+                self._muted_auto = False
+                self.art.setToolTip("")
+                self.hold_until = 0.0
+                nxt = next((j for j, it in enumerate(self.items) if it.get("kind") != "video"), None)
+                if nxt is not None:
+                    self.select(nxt, user=False)
+                else:
+                    self.stop_video()
+            except Exception:  # noqa
+                pass
+
         def _video_pos(self, pos):
             try:
                 d = self.player.duration()
@@ -26216,6 +26258,12 @@ def qt_gui():
             from PySide6 import QtMultimedia
             if self.player is None or not getattr(self, "playing_video", False):
                 return False
+            if getattr(self, "_muted_auto", False):  # بدأ وحده بلا صوت: الضغطة الأولى تشغّل الصوت
+                self._muted_auto = False
+                self.hold_until = float("inf")
+                self.art.setToolTip("")
+                self.audio.setMuted(False)
+                return True
             if self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
                 self.player.pause()
             else:
@@ -28356,6 +28404,8 @@ def qt_gui():
                 bb = button(txt, nm_, cb)
                 bb.setEnabled(en)
                 br.addWidget(bb)
+                if nm_ == "accentPill" and abtn is not None:
+                    bb.hide()  # زر «تحديث التعريب» فوق الصورة يقوم بالعمل نفسه: لا نكرره
                 self.gp.setdefault("btns", []).append(bb)
             if e.get("engine") == "renpy" and exists:
                 stt = renpy_script_enabled(p)
@@ -33032,6 +33082,15 @@ def qt_gui():
             amb_cb = QtWidgets.QCheckBox()
             amb_cb.setChecked(cfg.get("ambient", True) is not False)
             amb_cb.toggled.connect(lambda on: (cfg.__setitem__("ambient", bool(on)), save_cfg(cfg)))
+            vid_cb = QtWidgets.QCheckBox()
+            vid_cb.setChecked(cfg.get("media_autoplay", True) is not False)
+            vid_cb.toggled.connect(lambda on: (cfg.__setitem__("media_autoplay", bool(on)), save_cfg(cfg)))
+            self.start_combo = QtWidgets.QComboBox()
+            self.start_combo.setObjectName("startPage")
+            self.start_combo.addItems(["المكتبة", "آخر لعبة لعبتها"])
+            self.start_combo.setCurrentIndex(1 if cfg.get("start_page") == "last" else 0)
+            self.start_combo.currentIndexChanged.connect(
+                lambda i: (cfg.__setitem__("start_page", "last" if i == 1 else "library"), save_cfg(cfg)))
             rec_cb = QtWidgets.QCheckBox()
             rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
             rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
@@ -33066,6 +33125,10 @@ def qt_gui():
                          "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
                 ]),
                 group("المكتبة والشاشة الكبيرة", [
+                    srow("library", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
+                         self.start_combo),
+                    srow("monitor", "تشغيل المقطع تلقائياً", "في صفحة اللعبة يبدأ المقطع وحده بلا صوت بعد ثانيتين، "
+                         "وضغطة عليه تشغّل الصوت", vid_cb),
                     srow("library", "وضع الشاشة الكبيرة",
                          "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
                          self.big_combo),
@@ -36474,7 +36537,37 @@ def qt_gui():
                 if p is not None:  # نمرّر العجلة للصفحة نفسها فتتحرك كالمعتاد
                     QtWidgets.QApplication.sendEvent(p.viewport(), ev)
                 return True
+            if ev.type() == QtCore.QEvent.Type.Wheel:
+                return self._page_wheel(obj, ev)
             return False
+
+        @staticmethod
+        def _page_wheel(obj, ev):
+            """تمرير صفحات البرنامج: عجلة الفأرة كانت تحرّك الصفحة قليلاً جداً (أبطأ من GameHub بست مرات تقريباً).
+        نقرة العجلة = 100 نقطة، ولوحة اللمس تتبع إصبعك كما هي."""
+            try:
+                sa = obj.parentWidget() if isinstance(obj, QtWidgets.QWidget) else None
+                if not isinstance(sa, QtWidgets.QScrollArea) or obj is not sa.viewport():
+                    return False
+                if ev.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                                     | Qt.KeyboardModifier.MetaModifier | Qt.KeyboardModifier.ShiftModifier):
+                    return False
+                ad, pd = ev.angleDelta(), ev.pixelDelta()
+                if abs(ad.x()) > abs(ad.y()) or abs(pd.x()) > abs(pd.y()):
+                    return False  # تمرير أفقي: كما هو
+                bar = sa.verticalScrollBar()
+                if bar.maximum() <= bar.minimum():
+                    return False
+                if ev.phase() != Qt.ScrollPhase.NoScrollPhase and not pd.isNull():
+                    dy = pd.y()  # لوحة اللمس
+                else:
+                    dy = ad.y() / 120.0 * 100
+                if not dy:
+                    return False
+                bar.setValue(int(round(bar.value() - dy)))
+                return True
+            except Exception:  # noqa
+                return False
     try:  # تصحيح قيمة كسر السطر إن تغيّرت بالخطأ (مثل 3)
         _c = load_cfg()
         if 0 < int(_c.get("wrap") or 0) < 12:
@@ -36504,6 +36597,14 @@ def qt_gui():
     elif game_mode_session():
         w.showFullScreen()
     w.show()
+    if cfg.get("start_page") == "last" and not big_wanted():  # الصفحة عند الفتح: آخر لعبة لعبتها
+        try:
+            _last = max((e for e in lib_load() if e.get("last_played") and e.get("path")
+                         and os.path.exists(e["path"])), key=lambda e: e["last_played"], default=None)
+            if _last:
+                QtCore.QTimer.singleShot(350, lambda p=_last["path"]: w.open_game(p))
+        except Exception:  # noqa
+            pass
     if not cfg.get("onboarded"):
         def _onb():
             cfg["onboarded"] = True
