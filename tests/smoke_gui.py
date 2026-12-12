@@ -396,8 +396,14 @@ def drive():
         ab.set_state("running", "استخراج النصوص…", -1)
         yield 120
         assert not ab.grab().isNull()
-        w.gp_job_refresh()
-        assert ab.state == "done", "الحالة لم ترجع بعد التحديث: %s" % ab.state
+        # على أجهزة الفحص البطيئة (ويندوز) قد يكون تعريب سابق لم ينتهِ بعد: ننتظره بدل الفشل
+        t_end = time.time() + 30
+        while True:
+            w.gp_job_refresh()
+            if ab.state == "done" or time.time() > t_end:
+                break
+            yield 300
+        assert ab.state == "done", "الحالة لم ترجع بعد التحديث: %s (busy=%s)" % (ab.state, w.busy)
         t_end = time.time() + 15
         while w.gp["qbox"].count() == 0:
             assert time.time() < t_end, "بطاقة جودة التعريب لم تظهر"
