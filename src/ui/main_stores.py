@@ -132,8 +132,8 @@ def stores_build_chips(self):
         f95b.setObjectName("f95StoreBtn")
         lay.addWidget(f95b)
     else:
-        lb_ = button("اربط F95zone", "link", lambda: self.f95_login_dialog() and self.accounts_after_link(),
-                     "سجّل دخولك إلى F95zone ليظهر متجره داخل البرنامج")
+        lb_ = button("اربط F95zone", "link", lambda: self.f95_login_dialog(),
+                     "سجّل دخولك إلى F95zone في نافذته (مرة واحدة)، فيظهر متجره داخل البرنامج")
         lb_.setObjectName("f95LinkBtn")
         lay.addWidget(lb_)
     for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
@@ -444,6 +444,8 @@ def stores_watch(self):
 def store_link_dialog(self, kind, manual=False):
     """ربط حساب منصة: صفحة الدخول الرسمية داخل البرنامج (بالتحقق بخطوتين وباركود Steam)، يُربط الحساب وحده بعدها.
     manual: الطريقة القديمة (مفتاح API / لصق الرمز من متصفحك)."""
+    if not manual and kind == "f95" and web_engine() is not None:
+        return self.f95_login_dialog()
     if not manual and kind in WEB_LOGIN:
         r = self.web_login(kind)
         if r is not None:

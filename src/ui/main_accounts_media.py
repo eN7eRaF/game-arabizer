@@ -120,7 +120,9 @@ def f95_login_dialog(self, why="", manual=False):
     """نافذة تسجيل الدخول إلى F95zone. يكتب المستخدم بياناته بنفسه، ونحفظ كوكي الجلسة فقط.
     إن توفّر المتصفح المدمج: صفحة الدخول الرسمية (تتجاوز الكابتشا والتحقق بخطوتين لأنك من يحلّها)."""
     if not manual and web_engine() is not None:
-        return bool(self.web_login("f95"))
+        # دخول واحد فقط: نافذة متجر F95zone نفسها تفتح صفحة الدخول، وبعد الدخول تبقى مفتوحة على المتجر
+        self.open_f95_store("https://f95zone.to/login/?_xfRedirect=" + urllib.parse.quote(F95_STORE, safe=""))
+        return False
     d = QtWidgets.QDialog(self)
     d.setWindowTitle("تسجيل الدخول إلى F95zone")
     d.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)

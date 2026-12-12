@@ -130,16 +130,12 @@ def web_login(self, kind):
             state["pr"] = self.web_spawn(args, on_event, on_exit, safe=True)
             return
         if crashed:
-            state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log). استخدم «إدخال يدوي»."
+            state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log) — أرسل «تقرير مشكلة»."
         loop.quit()
     args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": [980, 760],
             "note": "🔒 الصفحة الرسمية — البرنامج لا يرى كلمة المرور"}
     state["pr"] = self.web_spawn(args, on_event, on_exit)
-    mb = QtWidgets.QPushButton("إدخال يدوي")
-    mb.setToolTip("الطريقة القديمة: مفتاح API / لصق الرمز")
-    mb.clicked.connect(lambda: (state.update(manual=True), loop.quit()))
-    dlg.setCancelButton(mb)  # زر واحد: يغلق نافذة المتصفح ويفتح الطريقة اليدوية
-    dlg.canceled.connect(lambda: (state.update(manual=True), loop.quit()))
+    dlg.canceled.connect(loop.quit)  # الدخول من المتصفح فقط: «إلغاء» يغلق نافذة الدخول
     dlg.show()
     loop.exec()
     dlg.close()
@@ -178,6 +174,16 @@ def open_f95_store(self, url=None):
     st = {"safe": False}
 
     def on_event(ev):
+        if ev.get("f95_cookie"):  # سجّل دخوله في نافذة المتجر: نحفظ الجلسة ويظهر زر المتجر
+            c = load_cfg()
+            first = not c.get("f95_cookie")
+            if c.get("f95_cookie") != ev["f95_cookie"]:
+                c["f95_cookie"] = ev["f95_cookie"]
+                save_cfg(c)
+                if first:
+                    self.toast("✔ تم الدخول إلى F95zone", "صار متجر F95zone في «ألعابي في المنصات».")
+                    self.accounts_after_link()
+            return
         d = ev.get("dl")
         if not d:
             return

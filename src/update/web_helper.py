@@ -14,11 +14,16 @@ def f95_title_parse(title, tid=""):
 
 
 def web_helper_env(safe=False):
-    """بيئة عملية المتصفح. safe: عملية واحدة بلا عمليات فرعية (يتجنب خطأ MachPortRendezvous على الماك)."""
+    """بيئة عملية المتصفح.
+    على الماك: عمليات Chromium الفرعية داخل «صندوق الحماية» لا يُسمح لها بالبحث عن خدمة البرنامج (اسمها مبني على هوية
+    تطبيق غير هويتها: MachPortRendezvous … Permission denied) فتنهار؛ نشغّلها بلا صندوق الحماية. وضع العملية الواحدة
+    (safe) يتجنب ذلك أيضاً، لكن فحص Cloudflare (Turnstile) يفشل فيه — فهو احتياط فقط إن انهارت."""
     env = dict(os.environ)
     flags = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
-    if safe or sys.platform == "darwin":
+    if safe:
         flags += " --single-process"
+    if sys.platform == "darwin":
+        env["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
     env["QTWEBENGINE_CHROMIUM_FLAGS"] = flags.strip()
     return env
 
@@ -151,12 +156,21 @@ def web_helper_main(argv):
                     cookies.get(("itch.io", "itchio_token")) or re.search(r"itch\.io/(my-feed|dashboard|my-purchases)", u)):
                 view.load(QtCore.QUrl(ITCH_KEYS_URL))
 
+    sent = {"f95": None}
+
     def added(c):
         try:
             cookies[(_s(c.domain()).lstrip("."), _s(c.name()))] = _s(c.value())
         except Exception:  # noqa
             return
         check_login()
+        if mode == "store" and cookies.get(("f95zone.to", "xf_user")):
+            # الدخول من نافذة المتجر نفسها: البرنامج يحفظ الجلسة (لا يُطلب الدخول مرة ثانية)
+            ck = "; ".join("%s=%s" % (n, val) for (d, n), val in cookies.items()
+                           if d.endswith("f95zone.to") and n.startswith("xf_"))
+            if ck != sent["f95"]:
+                sent["f95"] = ck
+                emit(f95_cookie=ck)
     prof.cookieStore().cookieAdded.connect(added)
     prof.cookieStore().loadAllCookies()
 

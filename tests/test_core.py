@@ -2830,6 +2830,7 @@ class WebHelperProcess(unittest.TestCase):
     def test_env_and_title(self):
         env = APP.web_helper_env(safe=True)
         self.assertIn("--single-process", env["QTWEBENGINE_CHROMIUM_FLAGS"])
+        self.assertNotIn("--single-process", APP.web_helper_env()["QTWEBENGINE_CHROMIUM_FLAGS"])  # Turnstile يفشل فيه
         self.assertEqual(APP.f95_title_parse("Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone", "7"), ("My Game", "v1.2"))
         src = open(os.path.join(H.ROOT, "arabizer.py"), encoding="utf-8").read() if hasattr(H, "ROOT") else \
             open(APP.__file__, encoding="utf-8").read()
