@@ -334,6 +334,16 @@ def launch_game(entry):
             nw = find_nwjs()
             if not nw:
                 return None, "NEED_NWJS"
+            if how.get("html_app"):  # لعبة HTML بلا package.json: NW.js يشغّلها كتطبيق (يسمح بالوحدات وقراءة ملفات data)
+                pj = os.path.join(t, "package.json")
+                if not os.path.isfile(pj):
+                    _write_text(pj, json.dumps({"name": "arabizer-" + re.sub(r"[^a-z0-9]+", "-", os.path.basename(t).lower())
+                                                .strip("-")[:40], "main": "index.html",
+                                                "window": {"width": 1280, "height": 720, "title": os.path.basename(t)}}))
+                    try:
+                        _record_installed(t, ["package.json"])
+                    except Exception:  # noqa
+                        pass
             return run_nwjs(t, nw), None
         if k == "win":
             c = load_cfg()
