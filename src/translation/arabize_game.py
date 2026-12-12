@@ -120,6 +120,36 @@ def arabize_game(folder, cfg, cb):
                            "لم يُعدَّل أي ملف من ملفات اللعبة؛ أُضيف ملفان صغيران فقط داخل مجلد game.\n"
                            "اترك هذا البرنامج مفتوحاً أثناء اللعب لتُترجم أي نصوص إضافية تلقائياً." % (done, len(texts)))
 
+    # ---------- RPG Maker 2000 / 2003: ملفات ترجمة EasyRPG Player (لا نعدّل ملفات اللعبة) ----------
+    if info["engine"] == "rm2k":
+        cb.stage(1)
+        cb.status("تم اكتشاف %s — جاري استخراج النصوص..." % info["label"])
+        try:
+            ext, keys, mem = rm2k_load(info)
+        except Exception as e:  # noqa
+            return {"ok": False, "title": "تعذرت قراءة ملفات اللعبة", "info": info, "proj": None,
+                    "message": "RPG Maker 2000/2003: %s" % e}
+        if not keys:
+            return {"ok": False, "title": "لا توجد نصوص", "info": info, "proj": None,
+                    "message": "لم أجد رسائل أو أسماء قابلة للترجمة في قاعدة البيانات والخرائط."}
+        proj = Project()
+        proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
+                       "entries": [(str(i), k) for i, k in enumerate(keys)]}]
+        proj.memory = mem
+        cb.log("RPG Maker 2000/2003: %d نص (رسائل وخيارات وقاعدة البيانات)" % len(keys))
+        cb.stage(2)
+        ensure_names(info, proj, cfg, cb)
+        translate_project(proj, cfg, cb, draft_root=info["root"])
+        cb.stage(3)
+        cb.status("جاري كتابة ملفات الترجمة والخط العربي...")
+        rm2k_save(info, proj.memory, game_wrap(info, cfg), cb.log, ext)
+        done = sum(1 for s in proj.sources() if proj.memory.get(s))
+        msg = ("المحرك: %s\nالنصوص المترجمة: %d من %d\n\n"
+               "الترجمة في مجلد Language/%s داخل اللعبة، وملفات اللعبة نفسها لم تتغير.\n"
+               "شغّل اللعبة بـ EasyRPG Player (مجاني، للماك وويندوز ولينكس وستيم دك) واختر «العربية» من شاشة "
+               "البداية. RPG_RT.exe الأصلي لا يعرض العربية." % (info["label"], done, len(keys), RM2K_LANG_DIR))
+        return done_result(proj, "✔ تم تعريب اللعبة!", msg)
+
     # ---------- Godot / Unreal بلا ملفات نصوص قابلة للتعريب: تُترجم أثناء اللعب ----------
     if not info["files"] and info["engine"] in LIVE_ENGINES:
         cb.stage(1)
@@ -166,6 +196,11 @@ def load_project(folder, cb=None):
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
                        "entries": [(str(i), k) for i, k in enumerate(keys)]}]
         proj.memory = mem
+    elif info["engine"] == "rm2k":
+        _ext, keys, mem = rm2k_load(info)
+        proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
+                       "entries": [(str(i), k) for i, k in enumerate(keys)]}]
+        proj.memory = mem
     elif info["engine"] == "renpy":
         texts = renpy_extract(info["game_dir"])
         proj.files = [{"path": info["game_dir"], "root": info["root"], "handler": None,
@@ -176,7 +211,7 @@ def load_project(folder, cb=None):
     return info, proj
 
 
-AUTO_WRAP = {"rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF, "libgdx": 60}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
+AUTO_WRAP = {"rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF, "libgdx": 60, "love": 45, "rm2k": 36}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
 
 
 def cfg_wrap(cfg):
@@ -220,6 +255,8 @@ def save_project(info, proj, cfg, cb=None):
         renpy_install(info, proj.memory, cb.log)
     elif info["engine"] == "unity":
         unity_save(info, proj.memory, wrap, cb.log)
+    elif info["engine"] == "rm2k":
+        rm2k_save(info, proj.memory, wrap, cb.log)
     elif proj.in_place():
         finish_in_place(info, proj, game_mode(info), game_wrap(info, cfg), strip, cb.log)
     else:

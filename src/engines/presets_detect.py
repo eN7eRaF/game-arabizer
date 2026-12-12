@@ -18,6 +18,9 @@ ENGINE_PRESETS = {
     "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
     "wolf": ("WOLF RPG Editor", "reshape_reverse"),
     "libgdx": ("Java / libGDX (حزمة ترجمة)", "reshape_reverse"),
+    "construct": ("Construct 2 / 3 (HTML5)", "none"),
+    "love": ("LÖVE / Love2D (Lua)", "reshape_reverse"),
+    "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
     "custom": ("مخصص", None),
 }
 
@@ -193,6 +196,10 @@ def detect_game(folder):
     r = detect_rgss(f, names)
     if r:
         return r
+    # --- RPG Maker 2000 / 2003 ---
+    r = detect_rm2k(f, names)
+    if r:
+        return r
     # --- TyranoScript ---
     r = detect_tyrano(f, names)
     if r:
@@ -208,6 +215,14 @@ def detect_game(folder):
         return res("wolf", wf or [], why)
     # --- Kirikiri / KAG ---
     r = detect_kirikiri(f, names)
+    if r:
+        return r
+    # --- Construct 2 / 3 ---
+    r = detect_construct(f, names)
+    if r:
+        return r
+    # --- LÖVE (Love2D) ---
+    r = detect_love(f, names)
     if r:
         return r
     # --- Twine (ملف HTML واحد) ---

@@ -302,6 +302,14 @@ def handler_for(path):
         if head[:6] == WOLF_MAGIC or head[10:16] == b"WOLFM\0":
             return WolfHandler()
         return None
+    if base in ("data.json", "data.js") and _construct_data(path):
+        return ConstructDataHandler()
+    if base == "c3runtime.js":
+        return ConstructJsHandler()
+    if ext in (".love", ".exe") and _love_archive(path):
+        return LoveHandler()
+    if ext == ".lua":
+        return LuaHandler()
     if ext == ".json":
         return RpgMakerHandler() if RPGM_FILES.match(base) else JsonHandler()
     if ext in (".csv", ".tsv"):
