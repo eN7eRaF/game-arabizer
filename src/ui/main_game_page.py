@@ -47,9 +47,20 @@ def open_game(self, p):
     back.setCursor(Qt.CursorShape.PointingHandCursor)
     back.clicked.connect(lambda *_: self.go(0))
     back.hide()  # الرجوع صار من شعار الشريط الجانبي (مثل GameHub)، فلا نكرره هنا
-    t = label(e.get("name", ""), "pageTitle")
+    _parts = lib_group_members(e) if e.get("group") else []
+    t = label((e.get("group_name") or e.get("name", "")) if len(_parts) > 1 else e.get("name", ""), "pageTitle")
     t.setWordWrap(True)
     tr.addWidget(t, 1)
+    if len(_parts) > 1:  # لعبة بأجزاء: التبديل بين الأجزاء (كل جزء تعريبه وتشغيله مستقلان)
+        pc = QtWidgets.QComboBox()
+        pc.setObjectName("partCombo")
+        pc.setToolTip("أجزاء هذه اللعبة")
+        for x in _parts:
+            pc.addItem(lib_part_label(x), x["path"])
+        pc.setCurrentIndex(max(0, [x["path"] for x in _parts].index(p) if p in [x["path"] for x in _parts] else 0))
+        pc.currentIndexChanged.connect(lambda i, c=pc: c.itemData(i) != p and QtCore.QTimer.singleShot(
+            0, lambda q=c.itemData(i): self.open_game(q)))
+        tr.addWidget(pc)
     pills = QtWidgets.QHBoxLayout()
     pills.setSpacing(6)
     pills.addWidget(pill(st if st != "معرّبة" else "معرّبة 100%", tone))

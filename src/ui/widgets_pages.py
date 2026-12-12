@@ -1007,7 +1007,8 @@ class Tile(QtWidgets.QFrame):
         self.path = it.get("path", "")
         self.setObjectName("gcard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(it.get("name", ""))
+        self.setToolTip(it.get("name", "") + ("\n%d أجزاء — تختار الجزء عند التشغيل" % it["_parts"]
+                                              if it.get("_parts", 1) > 1 else ""))
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(9)
@@ -1062,7 +1063,10 @@ class Tile(QtWidgets.QFrame):
             self.store_mark.move(w - 40, h - 40)
         fm = QtGui.QFontMetrics(self.nm.font())
         bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
-        self.nm.setText(fm.elidedText(self.it.get("name", "?"), Qt.TextElideMode.ElideRight, w - bw - 16))
+        nm = self.it.get("_display") or self.it.get("name", "?")
+        if self.it.get("_parts", 1) > 1:
+            nm = "%s  ·  %d أجزاء" % (nm, self.it["_parts"])
+        self.nm.setText(fm.elidedText(nm, Qt.TextElideMode.ElideRight, w - bw - 16))
 
     def set_cover(self, path):
         try:
