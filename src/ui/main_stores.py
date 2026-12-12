@@ -46,10 +46,6 @@ def build_stores_page(self):
             pass
         head.addWidget(cb)
         cb.setVisible(cb is self.stores_sort)  # النظام والحالة في لوحة «فلترة»
-    f95b = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
-                  "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
-    f95b.setObjectName("f95StoreBtn")
-    head.addWidget(f95b)
     rb = button("", "pillIcon", lambda: self.stores_refresh(True), "تحديث قوائم ألعابك من المنصات")
     rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
     head.addWidget(rb)
@@ -129,6 +125,17 @@ def stores_build_chips(self):
         lay.addWidget(b)
         self.stores_chips[k] = b
     lay.addStretch(1)
+    # متجر F95zone: يظهر بعد تسجيل الدخول إلى F95zone فقط (قبلها زر «اربط F95zone» يفتح صفحة الدخول)
+    if store_account("f95"):
+        f95b = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
+                      "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
+        f95b.setObjectName("f95StoreBtn")
+        lay.addWidget(f95b)
+    else:
+        lb_ = button("اربط F95zone", "link", lambda: self.f95_login_dialog() and self.accounts_after_link(),
+                     "سجّل دخولك إلى F95zone ليظهر متجره داخل البرنامج")
+        lb_.setObjectName("f95LinkBtn")
+        lay.addWidget(lb_)
     for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
         if k != "f95" and not store_account(k):
             lb_ = button("اربط " + STORE_NAMES[k], "link", lambda k=k: self.store_link_dialog(k))
