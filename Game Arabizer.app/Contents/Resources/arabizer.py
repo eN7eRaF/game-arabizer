@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.87.3"
+VERSION = "5.88.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -13090,7 +13090,8 @@ init 1000 python:
             try:
                 _c.what_args["text_align"] = 1.0
                 if isinstance(_dw, int) and _dw > 0 and isinstance(_dx, int) and 0 <= _dx and \
-                        _dx + _dw <= config.screen_width:
+                        _dx + _dw <= config.screen_width and getattr(_c, "mode", None) != "nvl" and \
+                        type(_c).__name__ != "NVLCharacter":
                     _c.what_args["xminimum"] = _dw
                     _c.what_args["xmaximum"] = _dw
                 _n += 1
@@ -13136,7 +13137,16 @@ init 1000 python:
                 args = tuple(args)
             if who is not None and getattr(who, "name", None) in ("centered", "vcentered"):
                 return args, kwargs
+            _nvl = False
+            try:  # شخصيات NVL (ومنها رسائل الهاتف في إطار Nighten PhoneTexting): موضع صندوق الحوار وعرضه
+                # لا يخصّانها — كانا يدفعان النص خارج فقاعة الرسالة فتظهر فارغة
+                _nvl = getattr(who, "mode", None) == "nvl" or getattr(who, "screen", "say") not in ("say", None) or \
+                    type(who).__name__ == "NVLCharacter"
+            except Exception:
+                pass
             for _kk, _vv in _extra.items():
+                if _nvl and _kk in ("what_xpos", "what_xanchor", "what_xminimum", "what_xmaximum"):
+                    continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
         config.say_arguments_callback = _ar_say_args
@@ -15372,6 +15382,76 @@ def lib_fix_names():
     if ch:
         lib_save(items)
     return ch
+
+
+# ---------- ألعاب بأجزاء (Futa Quest: Part I / II / III من صفحة itch واحدة) ----------
+def lib_groups_sync():
+    """يربط أجزاء اللعبة الواحدة (تنزيلات «itch:123#456» من صفحة واحدة) بحقل group، فتظهر في المكتبة لعبةً واحدة
+    ويُختار الجزء عند التشغيل. يعيد عدد ما تغيّر."""
+    try:
+        jobs = dl_load()
+    except Exception:  # noqa
+        return 0
+    by_dest = {}
+    bases = {k.split("#")[0] for k in jobs if "#" in k}
+    for k, j in jobs.items():
+        if ("#" in k or k in bases) and j.get("dest"):
+            by_dest[os.path.abspath(j["dest"])] = (j.get("base_key") or k.split("#")[0], j.get("title") or "")
+    items = lib_load()
+    ch = 0
+    for x in items:
+        p = os.path.abspath(x.get("path") or "")
+        hit = None
+        for d, v in by_dest.items():
+            if p == d or p.startswith(d + os.sep):
+                hit = v
+                break
+        if hit and x.get("group") != hit[0]:
+            x["group"] = hit[0]
+            if " — " in (hit[1] or "") and not x.get("group_name"):
+                x["group_name"] = hit[1].split(" — ")[0].strip()
+            ch += 1
+    if ch:
+        lib_save(items)
+    return ch
+
+
+def lib_group_members(e, items=None):
+    """أجزاء نفس اللعبة (بما فيها e نفسها) مرتبة بالاسم."""
+    g = (e or {}).get("group")
+    if not g:
+        return [e] if e else []
+    items = items if items is not None else lib_load()
+    return sorted([x for x in items if x.get("group") == g], key=lambda x: (x.get("name") or "").lower())
+
+
+def lib_part_label(e):
+    """اسم الجزء وحده: «[18+] Futa Quest — Part I» ← «Part I»."""
+    n = (e or {}).get("name") or ""
+    return n.split(" — ", 1)[1] if " — " in n else n
+
+
+def lib_collapse_groups(items):
+    """للعرض: جزء واحد لكل مجموعة (آخر ما لُعب، وإلا آخر ما أضيف) يحمل _parts = عدد الأجزاء."""
+    out, seen = [], {}
+    for x in items:
+        g = x.get("group")
+        if not g:
+            out.append(x)
+            continue
+        if g in seen:
+            cur = out[seen[g]]
+            cur["_parts"] = cur.get("_parts", 1) + 1
+            if (x.get("last_played") or x.get("added") or 0) > (cur.get("last_played") or cur.get("added") or 0):
+                y = dict(x, _parts=cur["_parts"])
+                out[seen[g]] = y
+            continue
+        seen[g] = len(out)
+        out.append(dict(x, _parts=1))
+    for x in out:
+        if x.get("_parts", 1) > 1 and x.get("group_name"):
+            x["_display"] = x["group_name"]
+    return out
 # ---------------- SteamGridDB: أغلفة وأيقونات لكل الألعاب ----------------
 SGDB_API = "https://www.steamgriddb.com/api/v2"
 SGDB_KEY_URL = "https://www.steamgriddb.com/profile/preferences/api"
@@ -27570,7 +27650,8 @@ def qt_gui():
             self.path = it.get("path", "")
             self.setObjectName("gcard")
             self.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.setToolTip(it.get("name", ""))
+            self.setToolTip(it.get("name", "") + ("\n%d أجزاء — تختار الجزء عند التشغيل" % it["_parts"]
+                                                  if it.get("_parts", 1) > 1 else ""))
             v = QtWidgets.QVBoxLayout(self)
             v.setContentsMargins(0, 0, 0, 0)
             v.setSpacing(9)
@@ -27625,7 +27706,10 @@ def qt_gui():
                 self.store_mark.move(w - 40, h - 40)
             fm = QtGui.QFontMetrics(self.nm.font())
             bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
-            self.nm.setText(fm.elidedText(self.it.get("name", "?"), Qt.TextElideMode.ElideRight, w - bw - 16))
+            nm = self.it.get("_display") or self.it.get("name", "?")
+            if self.it.get("_parts", 1) > 1:
+                nm = "%s  ·  %d أجزاء" % (nm, self.it["_parts"])
+            self.nm.setText(fm.elidedText(nm, Qt.TextElideMode.ElideRight, w - bw - 16))
 
         def set_cover(self, path):
             try:
@@ -30061,10 +30145,11 @@ def qt_gui():
                 try:
                     lib_prune_missing()
                     lib_fix_names()
+                    lib_groups_sync()
                 except Exception:  # noqa
                     pass
             every = lib_load()
-            items = list(every)
+            items = lib_collapse_groups(every)  # الأجزاء المتعددة للعبة واحدة تظهر لعبةً واحدة
             q = str(self.lib_search.text()).strip().lower() if hasattr(self, "lib_search") else ""
             q = "" if q.startswith("<") else q
             if q:
@@ -30249,9 +30334,20 @@ def qt_gui():
             back.setCursor(Qt.CursorShape.PointingHandCursor)
             back.clicked.connect(lambda *_: self.go(0))
             back.hide()  # الرجوع صار من شعار الشريط الجانبي (مثل GameHub)، فلا نكرره هنا
-            t = label(e.get("name", ""), "pageTitle")
+            _parts = lib_group_members(e) if e.get("group") else []
+            t = label((e.get("group_name") or e.get("name", "")) if len(_parts) > 1 else e.get("name", ""), "pageTitle")
             t.setWordWrap(True)
             tr.addWidget(t, 1)
+            if len(_parts) > 1:  # لعبة بأجزاء: التبديل بين الأجزاء (كل جزء تعريبه وتشغيله مستقلان)
+                pc = QtWidgets.QComboBox()
+                pc.setObjectName("partCombo")
+                pc.setToolTip("أجزاء هذه اللعبة")
+                for x in _parts:
+                    pc.addItem(lib_part_label(x), x["path"])
+                pc.setCurrentIndex(max(0, [x["path"] for x in _parts].index(p) if p in [x["path"] for x in _parts] else 0))
+                pc.currentIndexChanged.connect(lambda i, c=pc: c.itemData(i) != p and QtCore.QTimer.singleShot(
+                    0, lambda q=c.itemData(i): self.open_game(q)))
+                tr.addWidget(pc)
             pills = QtWidgets.QHBoxLayout()
             pills.setSpacing(6)
             pills.addWidget(pill(st if st != "معرّبة" else "معرّبة 100%", tone))
@@ -32840,9 +32936,23 @@ def qt_gui():
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
         # ================= تشغيل الألعاب =================
-        def play(self, p, skip_upd=False):
+        def play(self, p, skip_upd=False, part_ok=False):
             e = lib_get(p)
             if not e:
+                return
+            parts = lib_group_members(e) if e.get("group") and not part_ok else []
+            if len(parts) > 1:  # لعبة بأجزاء: قائمة تختار منها الجزء (آخر جزء لُعب معلَّم)
+                last = max(parts, key=lambda x: x.get("last_played") or 0)
+                m = QtWidgets.QMenu(self)
+                m.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+                hdr = m.addAction("أي جزء تريد أن تلعب؟")
+                hdr.setEnabled(False)
+                m.addSeparator()
+                for x in parts:
+                    a = m.addAction(("▶  " if x is last and x.get("last_played") else "     ") + lib_part_label(x))
+                    a.setEnabled(os.path.exists(x.get("path") or ""))
+                    a.triggered.connect(lambda *_, q=x["path"]: self.play(q, skip_upd, part_ok=True))
+                m.exec(QtGui.QCursor.pos())
                 return
             skipped = getattr(self, "_upd_skip", set())
             if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") \
@@ -39592,17 +39702,31 @@ def install_web_engine(prog=None, step=None):
         out.append("import check rc=%s: %s" % (r.returncode, ((r.stdout or "") + (r.stderr or ""))[-1500:]))
         return r.returncode == 0 and "ok" in (r.stdout or "")
     ok = False
-    for force in (False, True):
+    if check():
+        ok = True
+    # من PySide6 6.12 صار QtWebEngine حزمة مستقلة: PySide6-WebEngine (إصدارها 6.12.0.140 = PySide6 + Chromium)؛
+    # وقبلها كان داخل PySide6-Addons
+    base = ".".join(ver.split(".")[:3])
+    plans = []
+    try:
+        new = tuple(int(x) for x in base.split(".")[:2]) >= (6, 12)
+    except ValueError:
+        new = True
+    if new:
+        plans += [["PySide6-WebEngine==%s.*" % base], ["PySide6-WebEngine==%s.*" % base, "--no-cache-dir", "--force-reinstall",
+                                                       "--no-deps"]]
+    plans += [["PySide6-Addons==%s" % ver], ["PySide6-Addons==%s" % ver, "--force-reinstall", "--no-deps", "--no-cache-dir"]]
+    for i, extra in enumerate(plans):
+        if ok:
+            break
         if step:
-            step("⏳ تنزيل المتصفح المدمج وتثبيته... (حوالي 300 ميغابايت، قد يستغرق دقائق)" if not force else
-                 "⏳ إعادة تثبيت المتصفح المدمج (ملفاته ناقصة)...")
-        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-               "PySide6-Addons==%s" % ver] + (["--force-reinstall", "--no-deps", "--no-cache-dir"] if force else [])
+            step("⏳ تنزيل المتصفح المدمج وتثبيته... (قد يستغرق دقائق)" if i == 0 else
+                 "⏳ محاولة أخرى لتثبيت المتصفح المدمج (%d)..." % (i + 1))
+        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check"] + extra
         r = subprocess.run(cmd, creationflags=_NOWIN, capture_output=True, text=True)
         out.append("$ %s\nrc=%s\n%s" % (" ".join(cmd[2:]), r.returncode, ((r.stdout or "") + (r.stderr or ""))[-3000:]))
         if r.returncode == 0 and check():
             ok = True
-            break
     try:
         with open(logp, "w", encoding="utf-8") as f:
             f.write("\n".join(out) + "\n")
