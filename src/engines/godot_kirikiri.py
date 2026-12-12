@@ -553,7 +553,21 @@ def _unity_bundle_has_arabic(path):
             b.close()
 
 
+_AR_FILE_MEMO = {}
+
+
 def _has_arabic_file(path):
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return False
+    if key not in _AR_FILE_MEMO:
+        _AR_FILE_MEMO[key] = _has_arabic_file_scan(path)
+    return _AR_FILE_MEMO[key]
+
+
+def _has_arabic_file_scan(path):
     """هل في الملف نص عربي (حروف عادية أو أشكال العرض أو \\u06xx)؟"""
     low = path.lower()
     if low.endswith((".rxdata", ".rvdata", ".rvdata2")):
@@ -592,7 +606,8 @@ def _has_arabic_file(path):
 def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
-            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log")):
+            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
+                                  "unity_scan_cache.json")):
                 yield nm
 
 
@@ -616,7 +631,8 @@ def _clean_original(root, rel, fallback=None):
         cands.append(fallback)
     if not cands:
         return None
-    for c in cands:
+    # الأخير يُعاد على أي حال: لا داعي لفحصه (كان يفك كل حزم Unity مرتين في كل تحديث: Digimon 6 آلاف ملف)
+    for c in cands[:-1]:
         if not _has_arabic_file(c):
             return c
     return cands[-1]
@@ -634,7 +650,8 @@ def _restore_one(root):
     for d in dirs:
         for r, _, names in os.walk(d):
             for nm in names:
-                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log"):
+                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
+                                  "unity_scan_cache.json"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()

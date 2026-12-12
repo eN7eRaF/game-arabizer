@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.82.0"
+VERSION = "5.82.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6518,7 +6518,21 @@ def _unity_bundle_has_arabic(path):
             b.close()
 
 
+_AR_FILE_MEMO = {}
+
+
 def _has_arabic_file(path):
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return False
+    if key not in _AR_FILE_MEMO:
+        _AR_FILE_MEMO[key] = _has_arabic_file_scan(path)
+    return _AR_FILE_MEMO[key]
+
+
+def _has_arabic_file_scan(path):
     """هل في الملف نص عربي (حروف عادية أو أشكال العرض أو \\u06xx)؟"""
     low = path.lower()
     if low.endswith((".rxdata", ".rvdata", ".rvdata2")):
@@ -6557,7 +6571,8 @@ def _has_arabic_file(path):
 def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
-            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log")):
+            if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
+                                  "unity_scan_cache.json")):
                 yield nm
 
 
@@ -6581,7 +6596,8 @@ def _clean_original(root, rel, fallback=None):
         cands.append(fallback)
     if not cands:
         return None
-    for c in cands:
+    # الأخير يُعاد على أي حال: لا داعي لفحصه (كان يفك كل حزم Unity مرتين في كل تحديث: Digimon 6 آلاف ملف)
+    for c in cands[:-1]:
         if not _has_arabic_file(c):
             return c
     return cands[-1]
@@ -6599,7 +6615,8 @@ def _restore_one(root):
     for d in dirs:
         for r, _, names in os.walk(d):
             for nm in names:
-                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log"):
+                if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
+                                  "unity_scan_cache.json"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()
@@ -9345,7 +9362,10 @@ def unity_weak_reason(root, n_texts):
             "ولا تصلها الترجمة أثناء اللعب على هذا الجهاز" % n_texts)
 
 
-def unity_assets_extract(root, log=print, src_lang="en", progress=None):
+UF_SCAN_CACHE = "unity_scan_cache.json"
+
+
+def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
     if not data_dir or not os.path.isdir(data_dir):
@@ -9354,26 +9374,93 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
     log("Unity: فحص %d ملف بيانات داخل اللعبة..." % len(files))
     diag = []  # ملخص تشخيصي يدخل في تقرير المشكلة
     fdiag = []
-    if any(k == "bundle" for _, k in files):
-        _ensure_module("lz4", "lz4", lambda *_: None)  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة)
-    scripts = {}
-    opened = []
+    # ذاكرة الفحص: الملفات التي لم تتغير منذ آخر فحص لا تُفتح من جديد (Digimon Survive: 6 آلاف حزمة، 6.7 GB
+    # كانت تُفك كلها في كل «تحديث التعريب»). تُبطل مع كل إصدار جديد من البرنامج أو تغيّر أصناف السكربتات.
+    cache_p = os.path.join(root, BACKUP_DIR, UF_SCAN_CACHE)
+    cache = {}
+    if not _nocache:
+        try:
+            with open(cache_p, encoding="utf-8") as f:
+                cache = json.load(f)
+            if cache.get("v") != VERSION or cache.get("src_lang") != src_lang:
+                cache = {}
+        except (OSError, ValueError):
+            cache = {}
+    cfiles = cache.get("files") or {}
+    scripts, plan, reused = {}, [], 0
     for i, (p, kind) in enumerate(files):
-        src = _clean_original(root, os.path.relpath(p, root), p)
+        rel = os.path.relpath(p, root)
+        src = _clean_original(root, rel, p)
+        try:
+            st = os.stat(src)
+            sig = [os.path.relpath(src, root), st.st_size, st.st_mtime_ns]
+        except (OSError, TypeError, ValueError):
+            sig = None
+        ce = cfiles.get(rel)
+        if ce and sig and ce.get("sig") == sig:
+            for k0, k1, nm in ce.get("scripts") or []:
+                scripts[(k0, k1)] = nm
+            plan.append((p, kind, rel, None, None, ce))
+            reused += 1
+            continue
+        if kind == "bundle" and not getattr(unity_assets_extract, "_lz4", False):
+            unity_assets_extract._lz4 = True  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة): مرة واحدة فقط
+            _ensure_module("lz4", "lz4", lambda *_: None)
         try:
             sfs, h = _uf_open(src, kind, log)
         except Exception as e:  # noqa
             log("تخطي %s: %s" % (os.path.basename(p), e))
             continue
+        fs_ = {}
         for _, sf in sfs:
-            _uf_mono_scripts(sf, scripts)
-        opened.append((p, kind, sfs, h))
+            _uf_mono_scripts(sf, fs_)
+        scripts.update(fs_)
+        plan.append((p, kind, rel, sfs, h, {"sig": sig, "scripts": [[k[0], k[1], v] for k, v in fs_.items()]}))
+    import hashlib
+    sh = hashlib.md5(json.dumps(sorted([list(k) + [v] for k, v in scripts.items()]),
+                                ensure_ascii=False).encode()).hexdigest()
+    if reused and cache.get("sh") != sh:  # أصناف السكربتات تغيّرت: نتائج الملفات المحفوظة قد لا تصح
+        for _p, _k, _r, _sfs, h, _ce in plan:
+            if h is not None:
+                _uf_close(h)
+        return unity_assets_extract(root, log, src_lang, progress, _nocache=True)
+    if reused:
+        log("Unity: %d ملف لم يتغير منذ آخر فحص (لا يُفتح من جديد)" % reused)
     texts, seen, index, fonts = [], set(), {}, 0
     mb_diag = {}
-    for i, (p, kind, sfs, h) in enumerate(opened):
+    new_cache = {}
+
+    def _take(strs):
+        for s_ in strs:
+            if s_ not in seen:
+                seen.add(s_)
+                texts.append(s_)
+
+    def _mb_merge(dst, src_):
+        for cls, v in src_.items():
+            c = dst.setdefault(cls, [0, 0, 0, []])
+            c[0] += v[0]
+            c[1] += v[1]
+            c[2] += v[2]
+            c[3].extend(x for x in v[3] if len(c[3]) < 6)
+
+    for i, (p, kind, rel, sfs, h, ce) in enumerate(plan):
         if progress:
-            progress(i, len(opened))
-        rel = os.path.relpath(p, root)
+            progress(i, len(plan))
+        if sfs is None:  # من ذاكرة الفحص
+            if ce.get("index"):
+                index[rel] = ce["index"]
+            _take(ce.get("texts") or [])
+            fonts += ce.get("fonts") or 0
+            fdiag.extend(ce.get("fdiag") or [])
+            if len(diag) < 400:
+                diag.extend(ce.get("diag") or [])
+            _mb_merge(mb_diag, ce.get("mb") or {})
+            new_cache[rel] = ce
+            continue
+        fi = {"kind": kind, "nodes": {}}
+        f_texts, f_fonts, f_fdiag, f_diag, f_mb = [], 0, [], [], {}
+        f_seen = set()
         for node, sf in sfs:
             for o in sf.objects:
                 if o[3] not in (UF_CLASS_MONOBEHAVIOUR, UF_CLASS_TEXTASSET, UF_CLASS_TEXTMESH, UF_CLASS_FONT):
@@ -9387,12 +9474,12 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                 if o[3] == UF_CLASS_FONT:
                     fp = uf_font_parse(data)
                     blob = uf_font_blob(data)
-                    fdiag.append("Font %s | %s | data %s | names %s" % (
+                    f_fdiag.append("Font %s | %s | data %s | names %s" % (
                         rel, fp["name"] if fp else "?", (fp or {}).get("len", "?") if fp else (blob[1] if blob else "?"),
                         ",".join((fp or {}).get("names") or [])))
                     if blob or fp:
-                        index.setdefault(rel, {"kind": kind, "nodes": {}})["nodes"].setdefault(node, []).append(o[0])
-                        fonts += 1
+                        fi["nodes"].setdefault(node, []).append(o[0])
+                        f_fonts += 1
                     continue
                 found = _uf_object_texts(sf, o, data, scripts, src_lang)
                 if o[3] == UF_CLASS_MONOBEHAVIOUR:
@@ -9400,7 +9487,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                         cls = _uf_script_of(sf, data, scripts) or "?"
                         lib_s = [x for q, _, x in uf_scan_strings(data, 28) if q >= 32 and _uf_wanted(x, True, src_lang)]
                         if lib_s:
-                            c = mb_diag.setdefault(cls, [0, 0, 0, []])
+                            c = f_mb.setdefault(cls, [0, 0, 0, []])
                             c[0] += 1
                             c[1] += len(lib_s)
                             c[2] += len(found)
@@ -9408,23 +9495,41 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None):
                             c[3].extend(x for x in lib_s[:40] if x not in taken and len(c[3]) < 6)
                     except Exception:  # noqa
                         pass
-                if o[3] == UF_CLASS_TEXTASSET and len(diag) < 400:
+                if o[3] == UF_CLASS_TEXTASSET and len(f_diag) < 60:
                     try:
                         nm, q = _uf_str(data, 0)
                         n = _st.unpack("<i", data[q:q + 4])[0]
                         pv = data[q + 4:q + 4 + min(n, 160)]
                     except Exception:  # noqa
                         nm, n, pv = "?", 0, b""
-                    diag.append("TextAsset %s | %s | %d bytes | %s | %d نص | %r" % (
+                    f_diag.append("TextAsset %s | %s | %d bytes | %s | %d نص | %r" % (
                         rel, nm, n, (found[0][1] if found else "-"), len(found), pv))
                 if not found:
                     continue
-                index.setdefault(rel, {"kind": kind, "nodes": {}})["nodes"].setdefault(node, []).append(o[0])
-                for _, _, s in found:
-                    if s not in seen:
-                        seen.add(s)
-                        texts.append(s)
+                fi["nodes"].setdefault(node, []).append(o[0])
+                for _, _, s_ in found:
+                    if s_ not in f_seen:
+                        f_seen.add(s_)
+                        f_texts.append(s_)
         _uf_close(h)
+        if fi["nodes"]:
+            index[rel] = fi
+        _take(f_texts)
+        fonts += f_fonts
+        fdiag.extend(f_fdiag)
+        if len(diag) < 400:
+            diag.extend(f_diag)
+        _mb_merge(mb_diag, f_mb)
+        ce.update(index=fi if fi["nodes"] else None, texts=f_texts, fonts=f_fonts, fdiag=f_fdiag[:20],
+                  diag=f_diag, mb=f_mb)
+        if ce.get("sig"):
+            new_cache[rel] = ce
+    try:
+        os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
+        _write_text(cache_p, json.dumps({"v": VERSION, "src_lang": src_lang, "sh": sh, "files": new_cache},
+                                        ensure_ascii=False))
+    except Exception:  # noqa
+        pass
     sql = {}
     for p in _uf_sqlite_files(data_dir):
         rel = os.path.relpath(p, root)
@@ -9707,15 +9812,25 @@ def unity_assets_apply(root, mem, mode="reshape_reverse", wrap=0, log=print, pro
     font_cache = {}
     # MonoScripts لمعرفة نوع كل مكوّن (نص أم غيره) كما في الاستخراج
     scripts = {}
-    for p, kind in _uf_candidates(data_dir):
-        src = _clean_original(root, os.path.relpath(p, root), p)
-        try:
-            sfs, h = _uf_open(src, kind)
-            for _, sf in sfs:
-                _uf_mono_scripts(sf, scripts)
-            _uf_close(h)
-        except Exception:  # noqa
-            pass
+    try:  # من ذاكرة الفحص (الاستخراج قبل قليل): بدل فتح آلاف الحزم مرة ثانية
+        with open(os.path.join(root, BACKUP_DIR, UF_SCAN_CACHE), encoding="utf-8") as f:
+            sc_ = json.load(f)
+        if sc_.get("v") == VERSION and sc_.get("files"):
+            for ce in sc_["files"].values():
+                for k0, k1, nm in ce.get("scripts") or []:
+                    scripts[(k0, k1)] = nm
+    except (OSError, ValueError, TypeError):
+        scripts = {}
+    if not scripts:
+        for p, kind in _uf_candidates(data_dir):
+            src = _clean_original(root, os.path.relpath(p, root), p)
+            try:
+                sfs, h = _uf_open(src, kind)
+                for _, sf in sfs:
+                    _uf_mono_scripts(sf, scripts)
+                _uf_close(h)
+            except Exception:  # noqa
+                pass
     written, changed_files, fonts_done = 0, 0, 0
     items = list(idx["files"].items())
     for i, (rel, ent) in enumerate(items):
