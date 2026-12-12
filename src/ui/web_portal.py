@@ -13,12 +13,23 @@ F95_STORE = "https://f95zone.to/sam/latest_alpha/"
 
 
 def web_engine():
-    """(QtWebEngineWidgets, QtWebEngineCore) أو None إن لم تكن الإضافة مثبتة."""
+    """(QtWebEngineWidgets, QtWebEngineCore) أو None إن لم تكن الإضافة مثبتة أو تعذّر تحميلها (السبب في web_engine.err)."""
     try:
         from PySide6 import QtWebEngineCore, QtWebEngineWidgets
+        web_engine.err = None
         return QtWebEngineWidgets, QtWebEngineCore
-    except Exception:  # noqa
+    except Exception as ex:  # noqa
+        web_engine.err = "%s: %s" % (type(ex).__name__, ex)
         return None
+
+
+def web_engine_installed():
+    """الإضافة مثبتة (حتى لو تعذّر تحميلها) — حتى لا نطلب تثبيتها مرة بعد مرة."""
+    import importlib.util
+    try:
+        return importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
+    except Exception:  # noqa
+        return False
 
 
 def web_profile():

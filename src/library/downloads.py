@@ -13,6 +13,29 @@ def dl_archive_dir(store, title):
     return os.path.join(store_games_dir(store), "_archives", _safe_dirname(title))
 
 
+_ARC_EXT = r"\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz|tar\.xz|tar|app)$"
+
+
+def upload_part_label(title, up):
+    """ما يميّز ملفاً من ملفات اللعبة (Part I، Scene test…) — أو "" إن كان مجرد اسم ملف/نسخة/نظام
+    (edgefield_v0.4.0_mac.zip) فتبقى اللعبة باسمها الرسمي."""
+    lbl = re.sub(_ARC_EXT, "", (up.get("display_name") or up.get("filename") or "").strip(), flags=re.I)
+    words = [w for w in re.split(r"[^a-z0-9]+", (title or "").lower()) if w]
+    rest = lbl
+    for w in words:
+        rest = re.sub(r"(?i)(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), " ", rest)
+    rest = re.sub(r"(?i)(?<![a-z0-9])(v?\d+([._]\d+)*[a-z]?|mac|osx|macos|win(dows)?|pc|linux|x64|x86|64bit|32bit|"
+                  r"android|eng?|english|full|public|release|version|ver|build|game|final|steam|itch)(?![a-z0-9])", " ", rest)
+    rest = re.sub(r"[\s\-_.,:()\[\]{}|+]+", " ", rest).strip()
+    if len(re.sub(r"[^\w]", "", rest)) < 2:
+        return ""
+    clean = lbl
+    for w in words:
+        clean = re.sub(r"(?i)(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), "", clean)
+    clean = re.sub(r"\s*[-_]\s*$|^\s*[-_:]\s*", "", re.sub(r"\s{2,}", " ", clean)).strip(" -_")
+    return clean or lbl
+
+
 def dl_base_key(key):
     """مفتاح اللعبة في المنصة (التنزيل قد يكون لجزء منها: itch:123#456)."""
     return str(key).split("#", 1)[0]
@@ -66,7 +89,8 @@ def dl_enqueue(g, upload=None):
         key, title = g["key"], g["title"]
         if upload:
             key = "%s#%s" % (g["key"], upload["id"])
-            title = "%s — %s" % (g["title"], upload.get("display_name") or upload.get("filename") or upload["id"])
+            part = upload_part_label(g["title"], upload)
+            title = "%s — %s" % (g["title"], part) if part else g["title"]
         j = d.get(key) or {}
         dest = j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))
         j.update(key=key, base_key=g["key"], store=g["store"], id=g["id"], title=title, url=g.get("url"),

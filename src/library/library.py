@@ -648,3 +648,19 @@ def lib_prune_missing():
     if len(keep) != len(items):
         lib_save(keep)
     return len(items) - len(keep)
+
+
+def lib_fix_names():
+    """أسماء أُعطيت للألعاب من اسم الملف المضغوط (5.86: «Edgefield — edgefield_v0.4.0_mac.zip»): نعيد الاسم الرسمي."""
+    items = lib_load()
+    ch = 0
+    for x in items:
+        n = x.get("name") or ""
+        m = re.match(r"^(.+?) — (.+)$", n)
+        if m and re.search(r"(?i)\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz)$", m.group(2)):
+            part = upload_part_label(m.group(1), {"display_name": m.group(2)})
+            x["name"] = m.group(1) + (" — " + part if part else "")
+            ch += 1
+    if ch:
+        lib_save(items)
+    return ch

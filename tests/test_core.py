@@ -2756,5 +2756,29 @@ class F95StoreAndWebLogin(unittest.TestCase):
         self.assertEqual(seen["h"], {"Cookie": "steamLoginSecure=abc"})
 
 
+class GameNamesFromUploads(unittest.TestCase):
+    """5.86: «Edgefield — edgefield_v0.4.0_mac.zip» بدل اسم اللعبة الرسمي."""
+
+    def test_part_label(self):
+        f = APP.upload_part_label
+        self.assertEqual(f("Edgefield", {"display_name": "edgefield_v0.4.0_mac.zip"}), "")
+        self.assertEqual(f("Camp Hill Range", {"display_name": "Camp Hill Range v0.1.1 (MAC)"}), "")
+        self.assertIn("Part I", f("[18+] Futa Quest", {"display_name": "Part I - Futa Quest 0.65"}))
+        g = {"store": "itch", "id": 5, "key": "itch:5", "title": "Edgefield"}
+        j = APP.dl_enqueue(g, {"id": 9, "display_name": "edgefield_v0.4.0_mac.zip"})
+        self.assertEqual(j["title"], "Edgefield")
+        APP.dl_cancel(j["key"])
+
+    def test_fix_existing_names(self):
+        old = APP.lib_load()
+        APP.lib_save([{"name": "Edgefield — edgefield_v0.4.0_mac.zip", "path": "/x/a"},
+                      {"name": "Futa Quest — Part II.rar", "path": "/x/b"}, {"name": "Keep — Me", "path": "/x/c"}])
+        try:
+            self.assertEqual(APP.lib_fix_names(), 2)
+            self.assertEqual([x["name"] for x in APP.lib_load()], ["Edgefield", "Futa Quest — Part II", "Keep — Me"])
+        finally:
+            APP.lib_save(old)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

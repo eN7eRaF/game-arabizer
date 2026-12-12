@@ -732,6 +732,7 @@ def _do_refresh_library(self):
         self._pruned_t = time.time()
         try:
             lib_prune_missing()
+            lib_fix_names()
         except Exception:  # noqa
             pass
     every = lib_load()

@@ -22,6 +22,13 @@ def qt_gui():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GameArabizer.App")
         except Exception:  # noqa
             pass
+    if QtWidgets.QApplication.instance() is None:
+        # المتصفح المدمج (QtWebEngine) لا يُحمَّل بعد إنشاء التطبيق إلا بهذا الإعداد قبله — وإلا رُفض استيراده
+        # فظل البرنامج يطلب تثبيته بعد كل إعادة تشغيل
+        try:
+            QtCore.QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+        except Exception:  # noqa
+            pass
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setApplicationName("Game Arabizer")
     try:  # أيقونة النافذة وشريط المهام / الـDock
