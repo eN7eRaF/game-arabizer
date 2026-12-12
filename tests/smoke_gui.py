@@ -432,6 +432,7 @@ def drive():
         ar_.setChecked(True)
         assert app_mod.load_cfg().get("auto_refine"), "خيار «حسّن تلقائياً» لم يُحفظ"
         ar_.setChecked(False)
+        assert w.findChild(QtWidgets.QCheckBox, "unityPrefill") is not None, "خيار الترجمة المسبقة لألعاب Unity غير موجود"
         w.go(0)
         yield 200
         ok("✔ تعريب آلي: اقتراح «حسّن الترجمة» يظهر ويُخفى، وخيار التحسين التلقائي في الإعدادات")

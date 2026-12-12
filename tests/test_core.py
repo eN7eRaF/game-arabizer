@@ -1503,6 +1503,55 @@ class UnityScanCache(unittest.TestCase):
                 setattr(APP, k, v)
 
 
+class UnityPrefill(unittest.TestCase):
+    """الترجمة المباشرة تترجم النص أول ما يظهر: نكتب ترجمة نصوص الملفات مقدماً لإضافة XUnity."""
+
+    def test_prefill_file_and_reload(self):
+        g = os.path.join(HOME, "PrefillGame")
+        os.makedirs(os.path.join(g, "BepInEx", "Translation", "ar", "Text"), exist_ok=True)
+        texts = ["Hello there, Kaito.", "a=b\nsecond line", "// not a key", "No translation yet"]
+        mem = {"Hello there, Kaito.": "مرحباً يا كايتو.", "a=b\nsecond line": "أ=ب\nسطر ثانٍ",
+               "// not a key": "تعليق"}
+        n = APP.unity_prefill_write(g, texts, mem, log=lambda *_: None)
+        self.assertEqual(n, 2)
+        fp = os.path.join(g, "BepInEx", "Translation", "ar", "Text", APP.XUNITY_PREFILL)
+        body = _read(fp)
+        self.assertIn("a\\=b\\nsecond line=", body)
+        self.assertNotIn("No translation yet", body)
+        self.assertNotIn("// not a key=", body)
+        keys, _mem = APP.unity_load({"root": g})
+        self.assertIn("Hello there, Kaito.", keys)
+        self.assertIn("a=b\nsecond line", keys)
+
+    def test_read_only_scan_writes_no_index(self):
+        g = os.path.join(HOME, "PrefillScan")
+        d = os.path.join(g, "Game_Data")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "a.bundle"), "wb") as f:
+            f.write(b"UnityFS\0a")
+
+        class SF:
+            name, externals = "cab", []
+            objects = [(1, 0, 10, APP.UF_CLASS_TEXTASSET)]
+
+            def obj_data(self, o):
+                return b"x"
+        saved = {k: getattr(APP, k) for k in ("_uf_open", "_uf_object_texts", "_uf_data_dir", "_uf_candidates",
+                                               "_ensure_module")}
+        try:
+            APP._uf_open = lambda src, kind, log=None: ([("n", SF())], None)
+            APP._uf_object_texts = lambda sf, o, data, scripts, lang: [(0, "x", "Story line one")]
+            APP._uf_data_dir = lambda root: ({}, d)
+            APP._uf_candidates = lambda dd: [(os.path.join(dd, "a.bundle"), "bundle")]
+            APP._ensure_module = lambda *a, **k: True
+            got = APP.unity_assets_extract(g, log=lambda *_: None, write_index=False)
+        finally:
+            for k, v in saved.items():
+                setattr(APP, k, v)
+        self.assertEqual(got, ["Story line one"])
+        self.assertIsNone(APP.unity_assets_index(g))  # لا فهرس = لا كتابة داخل ملفات اللعبة
+
+
 class LibgdxBitmapFonts(unittest.TestCase):
     """صورة Tales of Androgyny: شاشة اختيار الفئة فارغة — أزرارها بخطوط نقطية (‎.fnt‎) بلا حروف عربية.
     الآن تُضاف صفحة حروف عربية بحجم الخط الأصلي وخط أساسه ولونه، وتوضع في حزمة الترجمة مع صفحاته."""

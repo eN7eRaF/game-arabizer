@@ -1078,7 +1078,7 @@ def unity_weak_reason(root, n_texts):
 UF_SCAN_CACHE = "unity_scan_cache.json"
 
 
-def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False):
+def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
     if not data_dir or not os.path.isdir(data_dir):
@@ -1136,7 +1136,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         for _p, _k, _r, _sfs, h, _ce in plan:
             if h is not None:
                 _uf_close(h)
-        return unity_assets_extract(root, log, src_lang, progress, _nocache=True)
+        return unity_assets_extract(root, log, src_lang, progress, _nocache=True, write_index=write_index)
     if reused:
         log("Unity: %d ملف لم يتغير منذ آخر فحص (لا يُفتح من جديد)" % reused)
     texts, seen, index, fonts = [], set(), {}, 0
@@ -1277,6 +1277,9 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         except Exception as e:  # noqa
             fdiag.append("IL2CPP metadata: %s" % e)
             log("نصوص كود اللعبة (IL2CPP): %s" % e)
+    if not write_index:  # قراءة فقط (ترجمة مسبقة لإضافة XUnity): لا فهرس، فلا يُكتب شيء داخل ملفات اللعبة
+        log("Unity: %d نص في ملفات اللعبة (قراءة فقط)" % len(texts))
+        return texts
     os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
     with open(os.path.join(root, BACKUP_DIR, UF_INDEX), "w", encoding="utf-8") as f:
         json.dump({"version": VERSION, "files": index, "sqlite": sql, "il2cpp": il2, "texts": texts, "src_lang": src_lang},

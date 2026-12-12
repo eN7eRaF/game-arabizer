@@ -49,7 +49,18 @@ def arabize_game(folder, cfg, cb):
                 raise RuntimeError(live_err)
         elif unity_assets_index(info["root"]):
             unity_assets_revert(info["root"], cb.log)
+        prefill = []
+        if not live_err and not offline and cfg.get("unity_prefill", True) is not False:
+            # الترجمة المباشرة تعمل: نقرأ نصوص الملفات (بلا تعديلها) ونترجمها مقدماً لإضافة XUnity
+            cb.status("جاري قراءة نصوص اللعبة لترجمتها مقدماً...")
+            try:
+                prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
+            except Exception as e:  # noqa
+                cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
         keys, mem = unity_load(info)
+        if prefill:
+            ks = set(keys)
+            keys += [k for k in prefill if k not in ks]
         proj = Project()
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
                        "entries": [(str(i), k) for i, k in enumerate(keys)]}]
@@ -60,6 +71,8 @@ def arabize_game(folder, cfg, cb):
         cb.stage(3)
         cb.status("جاري كتابة التعريب والخط العربي داخل ملفات اللعبة...")
         unity_save(info, proj.memory, wrap, cb.log)
+        if prefill:
+            unity_prefill_write(info["root"], prefill, proj.memory, wrap, cb.log)
         if IS_LINUX and live_err is None:  # Proton يحمّل BepInEx (winhttp) بلا خيارات إطلاق يدوية
             try:
                 _dl = proton_overrides_for(info["root"])

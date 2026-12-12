@@ -316,6 +316,14 @@ def build_settings(self):
                                 "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
     self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
     f2.addRow(self.auto_refine)
+    self.unity_prefill = QtWidgets.QCheckBox("ألعاب Unity بالترجمة المباشرة: ترجم نصوص ملفاتها كلها مقدماً "
+                                             "(القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة)")
+    self.unity_prefill.setObjectName("unityPrefill")
+    self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
+    self.unity_prefill.setToolTip("يقرأ ملفات اللعبة دون تعديلها ويترجم ما فيها مع التعريب. "
+                                  "أول مرة أبطأ لكثرة النصوص، وبعدها تُترجم الجديدة فقط.")
+    self.unity_prefill.toggled.connect(lambda on: (cfg.__setitem__("unity_prefill", bool(on)), save_cfg(cfg)))
+    f2.addRow(self.unity_prefill)
     v.addWidget(c2)
 
     if os.name != "nt":
