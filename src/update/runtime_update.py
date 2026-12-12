@@ -1,4 +1,50 @@
 # @arabizer-part indent=0
+def install_web_engine(prog=None, step=None):
+    """يثبّت المتصفح المدمج (QtWebEngine من PySide6-Addons) ويتحقق أنه يعمل فعلاً قبل إعادة التشغيل.
+    كانت «pip install» ترجع نجاحاً لأن الحزمة مسجلة مثبتة بينما ملفات QtWebEngine ناقصة، فيدور البرنامج:
+    تثبيت ← إعادة تشغيل ← تثبيت. الآن: إعادة تثبيت قسرية للحزمة نفسها، ثم فحص الاستيراد في عملية منفصلة،
+    وكل المخرجات في logs/webengine_install.log."""
+    import subprocess
+    import PySide6
+    ver = PySide6.__version__
+    logp = os.path.join(CACHE_DIR, "logs", "webengine_install.log")
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+    out = ["Python %s | PySide6 %s | %s" % (sys.version.split()[0], ver, sys.executable)]
+    try:
+        pdir = os.path.dirname(PySide6.__file__)
+        out.append("PySide6 dir: %s" % pdir)
+        out.append("QtWeb*: %s" % sorted(n for n in os.listdir(pdir) if n.startswith("QtWeb"))[:20])
+    except Exception as ex:  # noqa
+        out.append("listdir: %s" % ex)
+
+    def check():
+        r = subprocess.run([sys.executable, "-c", "from PySide6 import QtWebEngineWidgets, QtWebEngineCore; print('ok')"],
+                           creationflags=_NOWIN, capture_output=True, text=True, timeout=120)
+        out.append("import check rc=%s: %s" % (r.returncode, ((r.stdout or "") + (r.stderr or ""))[-1500:]))
+        return r.returncode == 0 and "ok" in (r.stdout or "")
+    ok = False
+    for force in (False, True):
+        if step:
+            step("⏳ تنزيل المتصفح المدمج وتثبيته... (حوالي 300 ميغابايت، قد يستغرق دقائق)" if not force else
+                 "⏳ إعادة تثبيت المتصفح المدمج (ملفاته ناقصة)...")
+        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+               "PySide6-Addons==%s" % ver] + (["--force-reinstall", "--no-deps", "--no-cache-dir"] if force else [])
+        r = subprocess.run(cmd, creationflags=_NOWIN, capture_output=True, text=True)
+        out.append("$ %s\nrc=%s\n%s" % (" ".join(cmd[2:]), r.returncode, ((r.stdout or "") + (r.stderr or ""))[-3000:]))
+        if r.returncode == 0 and check():
+            ok = True
+            break
+    try:
+        with open(logp, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+    except OSError:
+        pass
+    if not ok:
+        tail = out[-1].splitlines()[-1] if out else ""
+        raise RuntimeError("تعذر تشغيل المتصفح المدمج بعد تثبيته.\n%s\n(التفاصيل في logs/webengine_install.log — أرسل «تقرير مشكلة»)"
+                           % tail[:300])
+
+
 def install_video_addon(prog=None, step=None):
     """يثبّت PySide6-Addons بنفس إصدار PySide6 (فيه QtMultimedia لتشغيل المقاطع)."""
     import subprocess
