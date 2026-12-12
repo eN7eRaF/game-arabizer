@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.82.1"
+VERSION = "5.83.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -9365,7 +9365,7 @@ def unity_weak_reason(root, n_texts):
 UF_SCAN_CACHE = "unity_scan_cache.json"
 
 
-def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False):
+def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
     if not data_dir or not os.path.isdir(data_dir):
@@ -9423,7 +9423,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         for _p, _k, _r, _sfs, h, _ce in plan:
             if h is not None:
                 _uf_close(h)
-        return unity_assets_extract(root, log, src_lang, progress, _nocache=True)
+        return unity_assets_extract(root, log, src_lang, progress, _nocache=True, write_index=write_index)
     if reused:
         log("Unity: %d ملف لم يتغير منذ آخر فحص (لا يُفتح من جديد)" % reused)
     texts, seen, index, fonts = [], set(), {}, 0
@@ -9564,6 +9564,9 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         except Exception as e:  # noqa
             fdiag.append("IL2CPP metadata: %s" % e)
             log("نصوص كود اللعبة (IL2CPP): %s" % e)
+    if not write_index:  # قراءة فقط (ترجمة مسبقة لإضافة XUnity): لا فهرس، فلا يُكتب شيء داخل ملفات اللعبة
+        log("Unity: %d نص في ملفات اللعبة (قراءة فقط)" % len(texts))
+        return texts
     os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
     with open(os.path.join(root, BACKUP_DIR, UF_INDEX), "w", encoding="utf-8") as f:
         json.dump({"version": VERSION, "files": index, "sqlite": sql, "il2cpp": il2, "texts": texts, "src_lang": src_lang},
@@ -20013,6 +20016,37 @@ def unity_load(info):
     return keys, mem
 
 
+XUNITY_PREFILL = "_ArabizerPrefill.txt"
+
+
+def unity_prefill_write(root, texts, mem, wrap=0, log=print):
+    """الترجمة المباشرة (XUnity) تترجم النص أول مرة يظهر فقط. نكتب ترجمة نصوص ملفات اللعبة كلها مقدماً
+    في ملف تقرؤه الإضافة، فتظهر القصة معرّبة من أول سطر بلا تعديل ملفات اللعبة."""
+    tdir = os.path.join(root, "BepInEx", "Translation", "ar", "Text")
+    lines, n = [], 0
+    for k in texts:
+        v = mem.get(k)
+        if not v or not has_arabic(v) or k.lstrip().startswith("//") or "\\" in k or "\r" in k:
+            continue
+        key = k.replace("\n", "\\n").replace("=", "\\=")
+        val = arabize(match_lines(k, v), "reshape_reverse", wrap).replace("\n", "\\n")
+        lines.append(key + "=" + val)
+        n += 1
+    p = os.path.join(tdir, XUNITY_PREFILL)
+    if not lines:
+        if os.path.isfile(p):
+            os.remove(p)
+        return 0
+    os.makedirs(tdir, exist_ok=True)
+    _write_text(p, "// Game Arabizer: ترجمة مسبقة لنصوص ملفات اللعبة\n" + "\n".join(lines) + "\n")
+    try:
+        _record_installed(root, [os.path.relpath(p, root)])
+    except Exception:  # noqa
+        pass
+    log("ترجمة مسبقة: %d نص جاهز قبل أن يظهر في اللعبة" % n)
+    return n
+
+
 def unity_save(info, mem, wrap=0, log=print):
     n = 0
     for p in _xunity_files(info["root"]):
@@ -20141,7 +20175,18 @@ def arabize_game(folder, cfg, cb):
                 raise RuntimeError(live_err)
         elif unity_assets_index(info["root"]):
             unity_assets_revert(info["root"], cb.log)
+        prefill = []
+        if not live_err and not offline and cfg.get("unity_prefill", True) is not False:
+            # الترجمة المباشرة تعمل: نقرأ نصوص الملفات (بلا تعديلها) ونترجمها مقدماً لإضافة XUnity
+            cb.status("جاري قراءة نصوص اللعبة لترجمتها مقدماً...")
+            try:
+                prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
+            except Exception as e:  # noqa
+                cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
         keys, mem = unity_load(info)
+        if prefill:
+            ks = set(keys)
+            keys += [k for k in prefill if k not in ks]
         proj = Project()
         proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
                        "entries": [(str(i), k) for i, k in enumerate(keys)]}]
@@ -20152,6 +20197,8 @@ def arabize_game(folder, cfg, cb):
         cb.stage(3)
         cb.status("جاري كتابة التعريب والخط العربي داخل ملفات اللعبة...")
         unity_save(info, proj.memory, wrap, cb.log)
+        if prefill:
+            unity_prefill_write(info["root"], prefill, proj.memory, wrap, cb.log)
         if IS_LINUX and live_err is None:  # Proton يحمّل BepInEx (winhttp) بلا خيارات إطلاق يدوية
             try:
                 _dl = proton_overrides_for(info["root"])
@@ -32982,6 +33029,14 @@ def qt_gui():
                                         "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
             self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
             f2.addRow(self.auto_refine)
+            self.unity_prefill = QtWidgets.QCheckBox("ألعاب Unity بالترجمة المباشرة: ترجم نصوص ملفاتها كلها مقدماً "
+                                                     "(القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة)")
+            self.unity_prefill.setObjectName("unityPrefill")
+            self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
+            self.unity_prefill.setToolTip("يقرأ ملفات اللعبة دون تعديلها ويترجم ما فيها مع التعريب. "
+                                          "أول مرة أبطأ لكثرة النصوص، وبعدها تُترجم الجديدة فقط.")
+            self.unity_prefill.toggled.connect(lambda on: (cfg.__setitem__("unity_prefill", bool(on)), save_cfg(cfg)))
+            f2.addRow(self.unity_prefill)
             v.addWidget(c2)
 
             if os.name != "nt":

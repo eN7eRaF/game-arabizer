@@ -403,6 +403,37 @@ def unity_load(info):
     return keys, mem
 
 
+XUNITY_PREFILL = "_ArabizerPrefill.txt"
+
+
+def unity_prefill_write(root, texts, mem, wrap=0, log=print):
+    """الترجمة المباشرة (XUnity) تترجم النص أول مرة يظهر فقط. نكتب ترجمة نصوص ملفات اللعبة كلها مقدماً
+    في ملف تقرؤه الإضافة، فتظهر القصة معرّبة من أول سطر بلا تعديل ملفات اللعبة."""
+    tdir = os.path.join(root, "BepInEx", "Translation", "ar", "Text")
+    lines, n = [], 0
+    for k in texts:
+        v = mem.get(k)
+        if not v or not has_arabic(v) or k.lstrip().startswith("//") or "\\" in k or "\r" in k:
+            continue
+        key = k.replace("\n", "\\n").replace("=", "\\=")
+        val = arabize(match_lines(k, v), "reshape_reverse", wrap).replace("\n", "\\n")
+        lines.append(key + "=" + val)
+        n += 1
+    p = os.path.join(tdir, XUNITY_PREFILL)
+    if not lines:
+        if os.path.isfile(p):
+            os.remove(p)
+        return 0
+    os.makedirs(tdir, exist_ok=True)
+    _write_text(p, "// Game Arabizer: ترجمة مسبقة لنصوص ملفات اللعبة\n" + "\n".join(lines) + "\n")
+    try:
+        _record_installed(root, [os.path.relpath(p, root)])
+    except Exception:  # noqa
+        pass
+    log("ترجمة مسبقة: %d نص جاهز قبل أن يظهر في اللعبة" % n)
+    return n
+
+
 def unity_save(info, mem, wrap=0, log=print):
     n = 0
     for p in _xunity_files(info["root"]):
