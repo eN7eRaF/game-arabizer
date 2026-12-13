@@ -117,48 +117,11 @@ def web_helper_main(argv):
             return super().acceptNavigationRequest(url, _type, is_main)
     page = Page(prof, w) if not _web_skip("page") else C.QWebEnginePage(prof, w)
 
-    popups = []
-
-    class Popup(QtWidgets.QWidget):
-        """النوافذ الجديدة (روابط التحميل، Mega، الإعلانات) في نافذة منفصلة: الصفحة الأساسية لا تُخطف."""
-
-        def __init__(self):
-            super().__init__(None)
-            self.setWindowTitle("نافذة مؤقتة — أغلقها للعودة")
-            self.resize(1000, 720)
-            lv = QtWidgets.QVBoxLayout(self)
-            lv.setContentsMargins(0, 0, 0, 0)
-            hb = QtWidgets.QHBoxLayout()
-            hb.setContentsMargins(8, 4, 8, 4)
-            self.lbl = QtWidgets.QLabel("")
-            hb.addWidget(self.lbl, 1)
-            cb_ = QtWidgets.QPushButton("✕ إغلاق والعودة")
-            cb_.clicked.connect(self.close)
-            hb.addWidget(cb_)
-            lv.addLayout(hb)
-            self.view = PopView(self)
-            self.view.setPage(Page(prof, self.view))
-            self.view.urlChanged.connect(lambda u: self.lbl.setText(u.toString()[:110]))
-            lv.addWidget(self.view, 1)
-            popups.append(self)
-
-        def closeEvent(self, ev):
-            if self in popups:
-                popups.remove(self)
-            self.view.setUrl(QtCore.QUrl("about:blank"))
-            ev.accept()
-            w.raise_()
-            w.activateWindow()
-
-    class PopView(W.QWebEngineView):
-        def createWindow(self, _t):
-            return self  # داخل النافذة المؤقتة نفسها
-
     class View(W.QWebEngineView):
         def createWindow(self, _t):
-            pw = Popup()
-            pw.show()
-            return pw.view
+            # روابط النوافذ الجديدة (روابط التحميل، Mega، Gofile…) تُفتح في الصفحة نفسها: في نافذة منفصلة لم تعد
+            # التنزيلات تصل للبرنامج (5.89.3–5.89.5). صفحات الإعلانات محجوبة، و«↩» يعيدك لآخر صفحة في الموقع.
+            return view
     view = View(w)
     view.setPage(page)
     home = args.get("home") or args.get("url")
@@ -207,7 +170,7 @@ def web_helper_main(argv):
     bar.addWidget(note)
     v.addLayout(bar)
     v.addWidget(view, 1)
-    state = {"done": False, "thread": None, "gen": False}
+    state = {"done": False, "thread": args.get("thread"), "gen": False}  # thread: للفحص التلقائي
 
     def finish(**kw):
         if state["done"]:
@@ -343,13 +306,6 @@ def web_helper_main(argv):
         tmr.start(700)
         req.stateChanged.connect(st)
         req.accept()
-        try:
-            src_page = req.page()
-        except Exception:  # noqa
-            src_page = None
-        for pw in list(popups):  # التنزيل بدأ: النافذة المؤقتة لم تعد لازمة
-            if src_page is not None and pw.view.page() is src_page:
-                QtCore.QTimer.singleShot(800, pw.close)
     if not _web_skip("downloads"):
         prof.downloadRequested.connect(on_download)
 
