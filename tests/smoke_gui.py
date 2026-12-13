@@ -538,6 +538,21 @@ def drive():
         yield 100
         assert ("dl", "itch:991") not in w.ops_rows
         ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
+        # صف التنزيل: صورة مصغرة (أو أيقونة)، وسطر الحالة بقيم إنجليزية محصورة الاتجاه
+        app_mod.dl_save({"itch:993": {"key": "itch:993", "store": "itch", "id": 993, "title": "Smoke Thumb",
+                                      "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Thumb"),
+                                      "status": "downloading", "files": [], "t": time.time()}})
+        w.dl_prog["itch:993"] = (94 * 1024 * 1024, 78 * 1024 ** 3, 2 * 1024 * 1024)
+        w.open_ops()
+        w.ops_page_refresh(True)
+        yield 300
+        th_ = [l_ for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "dlThumb" and l_.isVisible()]
+        assert th_, "صف التنزيل بلا صورة مصغرة"
+        stx = w.dl_status_text(app_mod.dl_load()["itch:993"])
+        assert "\u202a" in stx and "/s" in stx and "باقٍ" in stx, repr(stx)
+        w.dl_prog.pop("itch:993", None)
+        w.dl_forget("itch:993")
+        yield 100
 
         state["step"] = "f95 browser download controls"  # Sentry APP-1: «إلغاء» تنزيل F95 كان يرمي AttributeError
         _sent, _cb = [], {}

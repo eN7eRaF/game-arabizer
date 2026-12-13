@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.91.2"
+VERSION = "5.91.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -19745,6 +19745,37 @@ def fmt_eta(secs):
     if m:
         return "%d د %d ث" % (m, s) if s else "%d د" % m
     return "%d ث" % s
+
+
+def _ltr(s):
+    """نص إنجليزي/أرقام داخل سطر عربي: تضمين يسار←يمين ثم علامة يمين←يسار بعده."""
+    return "\u202a%s\u202c\u200f" % s
+
+
+def dl_thumb_path(j, allow_net=False):
+    """صورة مصغرة لتنزيل: غلاف المنصة المحفوظ (أو يُنزَّل)، وإلا غلاف اللعبة المثبتة في المكتبة."""
+    base = j.get("base_key") or (j.get("key") or "").split("#")[0]
+    if base:
+        g = {"key": base, "image": j.get("image")}
+        p = store_art_path(g)
+        if os.path.isfile(p):
+            return p
+        if allow_net and j.get("image"):
+            p = store_art_fetch(g)
+            if p:
+                return p
+    dest = os.path.abspath(j.get("dest") or "")
+    if dest and os.path.isdir(dest):
+        for e in lib_load():
+            ep = os.path.abspath(e.get("path") or "")
+            if ep == dest or ep.startswith(dest + os.sep):
+                try:
+                    c = find_cover(e, allow_net=False)
+                except Exception:  # noqa
+                    c = None
+                if c:
+                    return c
+    return None
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -29699,6 +29730,9 @@ def qt_gui():
         return True if web_engine_installed() else None
 
 
+    DL_THUMB_W, DL_THUMB_H = 112, 63  # صورة صف التنزيل (16:9)
+
+
     class _WebDl:
         """تنزيل يجري داخل نافذة F95zone (عملية منفصلة): أوامر صفحة التنزيلات تُرسل لها عبر stdin."""
 
@@ -33450,12 +33484,13 @@ def qt_gui():
                 return "⏳ إعادة التثبيت من الملف المحمّل…"
             if st == "downloading":
                 a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
-                t = "⬇ %s / %s" % (fmt_size(a), fmt_size(b)) if b else "⬇ %s" % fmt_size(a)
+                # كل قيمة إنجليزية (94.1 MB) محصورة باتجاه يسار←يمين داخل سطر عربي، وإلا تتداخل الأرقام والوحدات
+                # في العرض («1.9 MB 94.1 • …MB / 78.2 GB») — سؤال المستخدم «ليش فيه رقمين بين الوحدة»
+                t = "\u200f⬇ %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a))
                 if sp > 1:
-                    t += "   •   %s/ث" % fmt_size(sp)
+                    t += "   •   %s" % _ltr(fmt_size(sp) + "/s")
                     if b > a:
-                        left = (b - a) / sp
-                        t += "   •   باقٍ %s" % fmt_eta(left)
+                        t += "   •   باقٍ %s" % fmt_eta((b - a) / sp)
                 return t
             if st == "installing":
                 return "📦 فك الملفات وتثبيت اللعبة…"
@@ -33471,7 +33506,7 @@ def qt_gui():
                            for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
                                      if os.path.isdir(dl_archive_dir(j["store"], j["title"])) else []))
                 tot = j.get("size") or 0
-                return "⏸ موقوف" + ("   •   %s من %s" % (fmt_size(part), fmt_size(tot)) if tot else
+                return "⏸ موقوف" + ("   •   %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                                     ("   •   %s" % fmt_size(part) if part else ""))
             if st == "error":
                 return "⚠ " + (j.get("err") or "فشل التحميل")[:120]
@@ -33490,6 +33525,15 @@ def qt_gui():
             h.setContentsMargins(14, 10, 14, 10)
             h.setSpacing(14)
             key, st = j["key"], j.get("status")
+            # صورة مصغرة للعبة (غلاف المنصة، أو غلافها في المكتبة)، وأيقونة رمادية إن لم توجد — اعتمدها المستخدم
+            thumb = QtWidgets.QLabel("🖼")
+            thumb.setObjectName("dlThumb")
+            thumb.setFixedSize(DL_THUMB_W, DL_THUMB_H)
+            thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            thumb.setStyleSheet("QLabel#dlThumb{background:rgba(127,127,127,0.14);border-radius:10px;color:rgba(127,127,127,0.7);"
+                                "font-size:18px;}")
+            h.addWidget(thumb)
+            self.dl_thumb_load(thumb, j)
             mid = QtWidgets.QVBoxLayout()
             mid.setSpacing(4)
             top = QtWidgets.QHBoxLayout()
@@ -33556,6 +33600,28 @@ def qt_gui():
             h.addLayout(btns)
             card_._info, card_._bar, card_._key, card_._job = info, bar, ("dl", key), j
             return card_
+
+
+        def dl_thumb_load(self, lbl, j):
+            def show(path):
+                try:
+                    if path and lbl is not None:
+                        pm = make_cover(path, DL_THUMB_W, DL_THUMB_H, j.get("title") or "", "")
+                        lbl.setPixmap(pm)
+                        lbl.setText("")
+                        lbl.setStyleSheet("")
+                except RuntimeError:  # الصف أُعيد بناؤه قبل وصول الصورة
+                    pass
+            p = dl_thumb_path(j, allow_net=False)
+            if p:
+                show(p)
+                return
+            if j.get("image"):
+                def job():
+                    pth = dl_thumb_path(j, allow_net=True)
+                    if pth:
+                        self.bridge.ui.emit(lambda: show(pth))
+                threading.Thread(target=job, daemon=True).start()
 
 
         def dl_section_items(self):
@@ -36244,6 +36310,9 @@ def qt_gui():
                     self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                                actions=(("عرض التنزيلات", lambda: self.open_ops()),))
                     self.ops_refresh()
+                elif d == "img":
+                    dl_update(key, image=ev["url"])
+                    self.ops_page_refresh(True)
                 elif d == "prog":
                     spd = getattr(self, "_web_spd", {})
                     self._web_spd = spd
@@ -40927,6 +40996,12 @@ def web_helper_main(argv):
         req.setDownloadFileName(name)
         reqs[key] = req
         emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
+        # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
+        view.page().runJavaScript(
+            "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
+            "var i=document.querySelector('.message-threadStarterPost .bbWrapper img, .bbWrapper img');"
+            "return i?(i.getAttribute('data-src')||i.src||''):'';})()",
+            lambda u, key=key: emit(dl="img", key=key, url=u) if u and str(u).startswith("http") else None)
 
         def prog(*_a):
             emit(dl="prog", key=key, a=req.receivedBytes(), b=max(0, req.totalBytes()))
@@ -42295,7 +42370,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2171), ('engines/twine_tyrano_godot_formats.py', 3398), ('engines/more_engines.py', 3765), ('engines/system4.py', 4527), ('translation/translator.py', 4918), ('engines/presets_detect.py', 5769), ('engines/html_unreal_wolf.py', 6089), ('engines/godot_kirikiri.py', 7386), ('engines/libgdx_java.py', 8141), ('platform/install_patches.py', 8833), ('engines/unity_infile.py', 9716), ('engines/fonts_live_hooks.py', 11520), ('engines/renpy_runtime.py', 13010), ('translation/names_live_server.py', 13976), ('translation/controller.py', 14485), ('library/library.py', 15417), ('library/covers_sgdb.py', 16244), ('library/versions_discovery.py', 17365), ('library/stores.py', 17922), ('library/storage.py', 18992), ('library/downloads.py', 19183), ('runners/wine_nwjs.py', 19748), ('runners/qsp_mkxp.py', 20284), ('runners/godot_runner.py', 21640), ('support/reports.py', 21782), ('engines/renpy_sdk_xunity.py', 22228), ('translation/arabize_game.py', 22760), ('screen/screen_core.py', 23220), ('ui/cli.py', 24721), ('ui/tk_gui.py', 24786), ('ui/qt_config.py', 25353), ('ui/qt_start.py', 25747), ('ui/widgets_basic.py', 25887), ('ui/widgets_pages.py', 27507), ('ui/screen_overlay.py', 29195), ('ui/web_portal.py', 29675), ('ui/main_window.py', 29723), ('bigscreen/main_bigscreen.py', 30042), ('ui/main_library.py', 30154), ('ui/main_game_page.py', 31034), ('ui/main_game_quality.py', 31923), ('ui/main_operations.py', 32073), ('ui/main_downloads.py', 33144), ('ui/main_play.py', 33681), ('ui/main_screen.py', 34137), ('update/main_update.py', 34572), ('ui/main_accounts_media.py', 34715), ('ui/main_stores.py', 35475), ('ui/main_web.py', 36043), ('ui/main_pages.py', 36279), ('ui/main_settings_extra.py', 37241), ('ui/main_nav.py', 37734), ('ui/main_jobs.py', 37924), ('ui/main_editor.py', 38675), ('ui/main_shared.py', 39038), ('bigscreen/gamepad.py', 39364), ('ui/qt_run.py', 40276), ('update/runtime_update.py', 40415), ('update/web_helper.py', 40644), ('update/sync.py', 41001), ('library/shared_library.py', 41222), ('update/icons.py', 41638), ('update/launch.py', 42299)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2171), ('engines/twine_tyrano_godot_formats.py', 3398), ('engines/more_engines.py', 3765), ('engines/system4.py', 4527), ('translation/translator.py', 4918), ('engines/presets_detect.py', 5769), ('engines/html_unreal_wolf.py', 6089), ('engines/godot_kirikiri.py', 7386), ('engines/libgdx_java.py', 8141), ('platform/install_patches.py', 8833), ('engines/unity_infile.py', 9716), ('engines/fonts_live_hooks.py', 11520), ('engines/renpy_runtime.py', 13010), ('translation/names_live_server.py', 13976), ('translation/controller.py', 14485), ('library/library.py', 15417), ('library/covers_sgdb.py', 16244), ('library/versions_discovery.py', 17365), ('library/stores.py', 17922), ('library/storage.py', 18992), ('library/downloads.py', 19183), ('runners/wine_nwjs.py', 19779), ('runners/qsp_mkxp.py', 20315), ('runners/godot_runner.py', 21671), ('support/reports.py', 21813), ('engines/renpy_sdk_xunity.py', 22259), ('translation/arabize_game.py', 22791), ('screen/screen_core.py', 23251), ('ui/cli.py', 24752), ('ui/tk_gui.py', 24817), ('ui/qt_config.py', 25384), ('ui/qt_start.py', 25778), ('ui/widgets_basic.py', 25918), ('ui/widgets_pages.py', 27538), ('ui/screen_overlay.py', 29226), ('ui/web_portal.py', 29706), ('ui/main_window.py', 29757), ('bigscreen/main_bigscreen.py', 30076), ('ui/main_library.py', 30188), ('ui/main_game_page.py', 31068), ('ui/main_game_quality.py', 31957), ('ui/main_operations.py', 32107), ('ui/main_downloads.py', 33178), ('ui/main_play.py', 33747), ('ui/main_screen.py', 34203), ('update/main_update.py', 34638), ('ui/main_accounts_media.py', 34781), ('ui/main_stores.py', 35541), ('ui/main_web.py', 36109), ('ui/main_pages.py', 36348), ('ui/main_settings_extra.py', 37310), ('ui/main_nav.py', 37803), ('ui/main_jobs.py', 37993), ('ui/main_editor.py', 38744), ('ui/main_shared.py', 39107), ('bigscreen/gamepad.py', 39433), ('ui/qt_run.py', 40345), ('update/runtime_update.py', 40484), ('update/web_helper.py', 40713), ('update/sync.py', 41076), ('library/shared_library.py', 41297), ('update/icons.py', 41713), ('update/launch.py', 42374)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

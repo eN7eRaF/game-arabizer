@@ -26,6 +26,9 @@ def web_engine():
     return True if web_engine_installed() else None
 
 
+DL_THUMB_W, DL_THUMB_H = 112, 63  # صورة صف التنزيل (16:9)
+
+
 class _WebDl:
     """تنزيل يجري داخل نافذة F95zone (عملية منفصلة): أوامر صفحة التنزيلات تُرسل لها عبر stdin."""
 
