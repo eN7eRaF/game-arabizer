@@ -2869,5 +2869,122 @@ class VnJsonEngine(unittest.TestCase):
         self.assertEqual((how["kind"], how.get("html_app")), ("nwjs", True))
 
 
+class AliceSoftSystem4(unittest.TestCase):
+    """Dohna Dohna: «لا يتعرف على اللعبة» — AliceSoft System 4: رسائل ‎.ain‎ (MSG1) + خط ‎.fnl‎ بلا عربية."""
+
+    def _game(self):
+        import struct
+        import zlib
+        g = os.path.join(HOME, "Dohna")
+        os.makedirs(g, exist_ok=True)
+        open(os.path.join(g, "AliceStart.ini"), "w").write('GameName\t= "Dohna"\nCodeName\t= "game.ain"\n')
+        lines = [b'"...Hey there, Lieutenant. You wander off', b'from your buddies and get lost?"',
+                 b'"Tell that sniper to cease fire." ', b"\x81\xa5"]
+        msg = b"MSG1" + struct.pack("<II", len(lines), 0)
+        for m in lines:
+            msg += struct.pack("<I", len(m)) + bytes((x + 0x60 + k) & 0xFF for k, x in enumerate(m))
+        data = b"VERS" + struct.pack("<I", 14) + b"CODE" + struct.pack("<I", 4) + b"\0" * 4 + msg + \
+            b"MAIN" + struct.pack("<i", -1) + b"STR0" + struct.pack("<I", 1) + b"m_name\0"
+        z = zlib.compress(data)
+        open(os.path.join(g, "game.ain"), "wb").write(b"AI2\0" + struct.pack("<III", 0, len(data), len(z)) + z)
+        # خط FNA: وجه واحد بارتفاع 32، كل الحروف فارغة عدا H
+        h, ng = 32, 8994
+        blank = zlib.compress(b"\0" * 4 * h)
+        hb = bytearray(4 * h)
+        for y in range(8, 26):
+            hb[(h - 1 - y) * 4] = 0b11000000
+            hb[(h - 1 - y) * 4 + 1] = 0b00110000
+        hz = zlib.compress(bytes(hb))
+        tbl_end = 20 + 4 + 12 + 10 * ng
+        tab = bytearray()
+        for i in range(ng):
+            if i == ord("H") - 0x20:
+                tab += struct.pack("<HII", 14, tbl_end + len(blank), len(hz))
+            else:
+                tab += struct.pack("<HII", 10, tbl_end, len(blank))
+        body = struct.pack("<I", 1) + struct.pack("<III", h, 5, ng) + bytes(tab) + blank + hz
+        head = b"FNA\0" + struct.pack("<III", 0, 20 + len(body), tbl_end - 16) + struct.pack("<I", 1)
+        open(os.path.join(g, "game.fnl"), "wb").write(head[:16] + struct.pack("<I", 1) + body)
+        return g
+
+    def test_detect_extract_write_font(self):
+        g = self._game()
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "system4")
+        ain = os.path.join(g, "game.ain")
+        self.assertIn(ain, info["files"])
+        h = APP.handler_for(ain)
+        ents = h.extract(ain)
+        self.assertEqual([v for _, v in ents], ['"...Hey there, Lieutenant. You wander off from your buddies and get lost?"',
+                                                '"Tell that sniper to cease fire."'])
+        out = os.path.join(HOME, "out.ain")
+        h.write(ain, out, {ents[0][0]: "مرحباً أيها الملازم، هل ضللت طريقك عن رفاقك؟", ents[1][0]: "أوقف القناص."})
+        d0, _ = APP.s4_ain_load(ain)
+        d1, _ = APP.s4_ain_load(out)
+        a0, a1 = APP.s4_messages(d0), APP.s4_messages(d1)
+        self.assertEqual(len(a1[2]), 4)  # عدد الرسائل نفسه (الكود يشير إليها برقمها)
+        self.assertEqual(d0[:a0[0]], d1[:a1[0]])
+        self.assertEqual(d0[a0[1]:], d1[a1[1]:])  # بقية الأقسام كما هي
+        self.assertTrue(a1[2][2].endswith(b" "))  # علامة نهاية الفقرة باقية
+        self.assertEqual(a1[2][3], b"\x81\xa5")
+        codes = set(APP.S4_MAP.values())
+        b = a1[2][2]
+        self.assertTrue(any(((b[i] << 8) | b[i + 1]) in codes for i in range(len(b) - 1)))
+        self.assertEqual(APP.s4_glyph_index(0x82A0), 441)  # あ
+        try:
+            from PIL import ImageFont
+        except ImportError:
+            self.skipTest("Pillow غير مثبت")
+        ttf = None
+        for name in ("DejaVuSans.ttf", "Arial Unicode.ttf", "arial.ttf", "Arial.ttf"):
+            try:
+                ImageFont.truetype(name, 20)
+                ttf = name
+                break
+            except OSError:
+                pass
+        if not ttf:
+            self.skipTest("لا خط بحروف عربية")
+        fnl = os.path.join(g, "game.fnl")
+        dst = os.path.join(HOME, "out.fnl")
+        n = APP.fnl_add_arabic(fnl, dst, [ttf], log=lambda *_: None)
+        self.assertEqual(n, len(APP.S4_MAP))
+        fonts, _e = APP.fnl_read_table(dst)
+        g_alef = fonts[0][0]["glyphs"][APP.s4_glyph_index(APP.S4_MAP["\uFE8D"])]
+        with open(dst, "rb") as fh:
+            bm = APP._fnl_bitmap(fh, g_alef, 32)
+        self.assertTrue(any(any(r) for r in bm))
+        self.assertEqual(os.path.getsize(dst), __import__("struct").unpack_from("<I", open(dst, "rb").read(12), 8)[0])
+
+    def test_f95_title_with_alert_count(self):
+        self.assertEqual(APP.f95_title_parse("(7) Wolf RPG - Completed - Living With Sister: Monochrome Fantasy "
+                                             "[v2.0.0 + DLC] [Inusuku] | F95zone")[0],
+                         "Living With Sister: Monochrome Fantasy")
+
+
+class ImportBlockedSite(unittest.TestCase):
+    """«استيراد» من متجر Kagura Games: الموقع يرد 403 فظهر «المفتاح (API) غير صحيح» — نبحث في Steam باسم الرابط."""
+
+    def test_403_falls_back_to_steam(self):
+        import urllib.error
+        old = (APP._http_page, APP._http, APP._media_steam)
+
+        def blocked(url, **kw):
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        try:
+            APP._http_page = blocked
+            APP._http = lambda u, **kw: {"items": [{"id": 2370150, "name": "Living with Sister: Monochrome Fantasy"}]}
+            APP._media_steam = lambda appid: {"source": "Steam", "appid": appid}
+            r = APP.media_from_url("https://kaguragames.com/product/living-with-sister-monochrome-fantasy/")
+            self.assertEqual(r["appid"], "2370150")
+            APP._http = lambda u, **kw: {"items": []}
+            with self.assertRaises(RuntimeError) as cm:
+                APP.media_from_url("https://kaguragames.com/product/living-with-sister-monochrome-fantasy/")
+            self.assertIn("kaguragames.com", str(cm.exception))
+            self.assertNotIn("API", str(cm.exception))
+        finally:
+            APP._http_page, APP._http, APP._media_steam = old
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

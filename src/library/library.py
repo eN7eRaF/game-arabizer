@@ -650,12 +650,23 @@ def lib_prune_missing():
     return len(items) - len(keep)
 
 
+F95_PREFIX_RE = r"^\(\d+\)\s+(VN|Ren'Py|RPGM|Unity|Unreal Engine|HTML|Others|Completed|Onhold|Abandoned|Godot|Flash|QSP|" \
+                r"Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod)\s+-\s"
+
+
 def lib_fix_names():
     """أسماء أُعطيت للألعاب من اسم الملف المضغوط (5.86: «Edgefield — edgefield_v0.4.0_mac.zip»): نعيد الاسم الرسمي."""
     items = lib_load()
     ch = 0
     for x in items:
         n = x.get("name") or ""
+        if re.match(r"^\(\d+\)\s+\S", n) and re.search(F95_PREFIX_RE, n):
+            # 5.89.x: عنوان صفحة F95 مع عدد التنبيهات «(7) Wolf RPG - Completed - Game» ← «Game»
+            new = f95_title_parse(n)[0]
+            if new and new != n and not new.startswith("F95 "):
+                x["name"] = new
+                ch += 1
+                continue
         m = re.match(r"^(.+?) — (.+)$", n)
         if m and re.search(r"(?i)\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz)$", m.group(2)):
             part = upload_part_label(m.group(1), {"display_name": m.group(2)})
@@ -663,6 +674,17 @@ def lib_fix_names():
             ch += 1
     if ch:
         lib_save(items)
+    try:  # وفي سجل التنزيلات أيضاً
+        jobs, dch = dl_load(), 0
+        for j in jobs.values():
+            t = j.get("title") or ""
+            if re.match(r"^\(\d+\)\s+\S", t) and re.search(F95_PREFIX_RE, t):
+                j["title"] = f95_title_parse(t)[0]
+                dch += 1
+        if dch:
+            dl_save(jobs)
+    except Exception:  # noqa
+        pass
     return ch
 
 

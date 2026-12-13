@@ -17,6 +17,7 @@ WEB_AD_HOSTS = (
 def f95_title_parse(title, tid=""):
     """«Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone» ← («My Game», «v1.2»)."""
     t = re.sub(r"\s*\|\s*F95zone.*$", "", title or "")
+    t = re.sub(r"^\s*\(\d+\)\s*", "", t)  # «(7) …»: عدد التنبيهات غير المقروءة في عنوان الصفحة
     t = re.sub(r"^(\s*(VN|Ren'Py|RPGM|Unity|Unreal Engine|HTML|Others|Completed|Onhold|Abandoned|Godot|Flash|QSP|"
                r"Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod|Cheat Mod|Tool|Unchecked)\s*-?\s*)+", "", t, flags=re.I)
     ver = re.search(r"\[(v?[\d][^\]]*|Final[^\]]*|Ep[^\]]*|Ch[^\]]*)\]", t, re.I)

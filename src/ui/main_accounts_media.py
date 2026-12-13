@@ -30,7 +30,8 @@ def import_page_url(self, p, url):
             if url and not m:
                 err = "لم أستطع قراءة معلومات من هذه الصفحة."
                 if ent.get("_page_err"):
-                    err += "\n\nالسبب: " + friendly_error(Exception(ent["_page_err"]))
+                    pe = ent["_page_err"]  # رسالتنا العربية كما هي (friendly_error يحوّل أي 403 إلى «مفتاح API»)
+                    err += "\n\nالسبب: " + (pe if has_arabic(pe) else friendly_error(Exception(pe)))
                 ent.pop("_page_err", None)
             find_wide(ent, allow_net=True)
             find_hero(ent, allow_net=True)

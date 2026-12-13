@@ -313,6 +313,8 @@ def handler_for(path):
         return LoveHandler()
     if ext == ".lua":
         return LuaHandler()
+    if ext == ".ain":
+        return System4Handler()
     if ext == ".json":
         return RpgMakerHandler() if RPGM_FILES.match(base) else JsonHandler()
     if ext in (".csv", ".tsv"):

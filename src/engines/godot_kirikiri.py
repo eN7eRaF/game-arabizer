@@ -395,6 +395,8 @@ def engine_post_finish(info, log=print):
         java_tr_finish(info, log)
     if info.get("engine") == "rgss":
         install_rgss_font(info, log)
+    if info.get("engine") == "system4" and info.get("s4_fonts"):
+        install_system4_font(info, log)
     if info.get("engine") == "wolf":
         try:
             wolf_unshadow(info["root"], log)
@@ -598,7 +600,7 @@ def _has_arabic_file_scan(path):
             re.fullmatch(r"level\d+|globalgamemanagers|maindata", os.path.basename(low)):
         return False  # ملفات Unity ثنائية: أي بايتات عشوائية قد تشبه العربي
     if low.endswith((".rgssad", ".rgss2a", ".rgss3a", ".png", ".jpg", ".ogg", ".m4a", ".mp3", ".wav", ".webm",
-                     ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak")):
+                     ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak", ".ain", ".fnl", ".afa")):
         return False
     try:
         with open(path, "rb") as fh:
@@ -655,7 +657,7 @@ def _restore_one(root):
         for r, _, names in os.walk(d):
             for nm in names:
                 if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
-                                  "unity_scan_cache.json"):
+                                  "unity_scan_cache.json", "system4_fonts.json"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()
