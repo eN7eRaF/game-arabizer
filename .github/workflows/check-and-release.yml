@@ -125,6 +125,11 @@ jobs:
         run: python tests/smoke_gui.py rollback
       - name: مكتبة تجريبية + تعريب + الشاشة الكبيرة
         run: python tests/smoke_gui.py drive
+      - name: المتصفح المدمج (متجر F95zone والدخول الرسمي) يفتح بلا انهيار
+        run: |
+          V=$(python -c "import PySide6; print('.'.join(PySide6.__version__.split('.')[:3]))")
+          python -m pip install -q "PySide6-WebEngine==$V.*" || python -m pip install -q "PySide6-Addons==$V" || true
+          python tests/test_web_helper.py
       - name: تنبيه — فشل فحص الماك بعد النشر
         if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |

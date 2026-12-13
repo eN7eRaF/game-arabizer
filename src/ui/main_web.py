@@ -47,8 +47,10 @@ def web_spawn(self, args, on_event, on_exit, safe=False):
         if crashed:
             try:
                 os.makedirs(os.path.join(CACHE_DIR, "logs"), exist_ok=True)
-                with open(os.path.join(CACHE_DIR, "logs", "web_helper.log"), "w", encoding="utf-8") as f:
-                    f.write("exit=%s status=%s safe=%s\n%s" % (code, status, safe, buf["err"].decode("utf-8", "replace")))
+                with open(os.path.join(CACHE_DIR, "logs", "web_helper.log"), "w" if not safe else "a",
+                          encoding="utf-8") as f:  # المحاولتان معاً (العادية ثم الآمنة)
+                    f.write("=== %s exit=%s status=%s safe=%s\n%s\n" % (VERSION, code, status, safe,
+                                                                      buf["err"].decode("utf-8", "replace")))
             except OSError:
                 pass
         on_exit(crashed, buf["events"])
