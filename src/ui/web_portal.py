@@ -24,3 +24,26 @@ def web_engine_installed():
 def web_engine():
     """True إن كان المتصفح المدمج مثبتاً، وإلا None (للتوافق مع الاستدعاءات القديمة)."""
     return True if web_engine_installed() else None
+
+
+class _WebDl:
+    """تنزيل يجري داخل نافذة F95zone (عملية منفصلة): أوامر صفحة التنزيلات تُرسل لها عبر stdin."""
+
+    def __init__(self, win, key):
+        self.win, self.key = win, key
+
+    def _send(self, cmd):
+        pr = getattr(self.win, "f95_proc", None)
+        if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
+            self.win.web_send(pr, cmd=cmd, key=self.key)
+            return True
+        return False  # النافذة أُغلقت: المتصل يتصرف (مراجعة Graphify لـ #86)
+
+    def pause(self):
+        return self._send("pause")
+
+    def resume(self):
+        return self._send("resume")
+
+    def cancel(self):
+        return self._send("cancel")

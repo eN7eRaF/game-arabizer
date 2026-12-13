@@ -198,7 +198,8 @@ def open_f95_store(self, url=None):
             g = {"store": "f95", "id": ev["id"], "key": key, "title": ev["title"], "url": ev["url"]}
             dl_enqueue(g)
             dl_update(key, status="downloading", ver=ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to", web=True)
-            self.web_dls[key] = True
+            # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
+            self.web_dls[key] = _WebDl(self, key)
             self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                        actions=(("عرض التنزيلات", lambda: self.open_ops()),))
             self.ops_refresh()

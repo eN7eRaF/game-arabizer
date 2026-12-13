@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.91.0"
+VERSION = "5.91.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -29663,6 +29663,29 @@ def qt_gui():
     def web_engine():
         """True إن كان المتصفح المدمج مثبتاً، وإلا None (للتوافق مع الاستدعاءات القديمة)."""
         return True if web_engine_installed() else None
+
+
+    class _WebDl:
+        """تنزيل يجري داخل نافذة F95zone (عملية منفصلة): أوامر صفحة التنزيلات تُرسل لها عبر stdin."""
+
+        def __init__(self, win, key):
+            self.win, self.key = win, key
+
+        def _send(self, cmd):
+            pr = getattr(self.win, "f95_proc", None)
+            if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
+                self.win.web_send(pr, cmd=cmd, key=self.key)
+                return True
+            return False  # النافذة أُغلقت: المتصل يتصرف (مراجعة Graphify لـ #86)
+
+        def pause(self):
+            return self._send("pause")
+
+        def resume(self):
+            return self._send("resume")
+
+        def cancel(self):
+            return self._send("cancel")
     class Main(QtWidgets.QMainWindow):
         def __init__(self):
             super().__init__()
@@ -33251,8 +33274,11 @@ def qt_gui():
         def dl_pause(self, key):
             wr = getattr(self, "web_dls", {}).get(key)
             if wr is not None:  # تنزيل من المتصفح المدمج (F95zone)
-                wr.pause()
-                dl_update(key, status="paused")
+                if wr.pause() is False:  # النافذة لم تعد تعمل: التنزيل انقطع فعلاً
+                    self.web_dls.pop(key, None)
+                    dl_update(key, status="error", err="أُغلقت نافذة F95zone — افتح صفحة اللعبة ونزّلها من جديد")
+                else:
+                    dl_update(key, status="paused")
                 self.ops_refresh()
                 return
             if key == self.dl_active and self.dl_stop_ev is not None:
@@ -33268,10 +33294,11 @@ def qt_gui():
             self.dl_boot()
             wr = getattr(self, "web_dls", {}).get(key)
             if wr is not None:
-                wr.resume()
-                dl_update(key, status="downloading", err=None)
-                self.ops_page_refresh(True)
-                return
+                if wr.resume() is not False:
+                    dl_update(key, status="downloading", err=None)
+                    self.ops_page_refresh(True)
+                    return
+                self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
             if (dl_load().get(key) or {}).get("store") == "f95":
                 self.dl_open_browser(key)
                 return
@@ -36184,7 +36211,8 @@ def qt_gui():
                     g = {"store": "f95", "id": ev["id"], "key": key, "title": ev["title"], "url": ev["url"]}
                     dl_enqueue(g)
                     dl_update(key, status="downloading", ver=ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to", web=True)
-                    self.web_dls[key] = True
+                    # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
+                    self.web_dls[key] = _WebDl(self, key)
                     self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                                actions=(("عرض التنزيلات", lambda: self.open_ops()),))
                     self.ops_refresh()
@@ -42244,7 +42272,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 536), ('engines/formats_basic.py', 997), ('engines/renpy_qsp_formats.py', 1425), ('engines/rgss_formats.py', 2170), ('engines/twine_tyrano_godot_formats.py', 3397), ('engines/more_engines.py', 3764), ('engines/system4.py', 4526), ('translation/translator.py', 4917), ('engines/presets_detect.py', 5768), ('engines/html_unreal_wolf.py', 6088), ('engines/godot_kirikiri.py', 7385), ('engines/libgdx_java.py', 8140), ('platform/install_patches.py', 8832), ('engines/unity_infile.py', 9715), ('engines/fonts_live_hooks.py', 11519), ('engines/renpy_runtime.py', 13009), ('translation/names_live_server.py', 13975), ('translation/controller.py', 14484), ('library/library.py', 15416), ('library/covers_sgdb.py', 16243), ('library/versions_discovery.py', 17364), ('library/stores.py', 17921), ('library/storage.py', 18991), ('library/downloads.py', 19182), ('runners/wine_nwjs.py', 19714), ('runners/qsp_mkxp.py', 20250), ('runners/godot_runner.py', 21606), ('support/reports.py', 21748), ('engines/renpy_sdk_xunity.py', 22194), ('translation/arabize_game.py', 22726), ('screen/screen_core.py', 23186), ('ui/cli.py', 24687), ('ui/tk_gui.py', 24752), ('ui/qt_config.py', 25319), ('ui/qt_start.py', 25713), ('ui/widgets_basic.py', 25853), ('ui/widgets_pages.py', 27473), ('ui/screen_overlay.py', 29161), ('ui/web_portal.py', 29641), ('ui/main_window.py', 29666), ('bigscreen/main_bigscreen.py', 29985), ('ui/main_library.py', 30097), ('ui/main_game_page.py', 30977), ('ui/main_game_quality.py', 31866), ('ui/main_operations.py', 32016), ('ui/main_downloads.py', 33087), ('ui/main_play.py', 33626), ('ui/main_screen.py', 34082), ('update/main_update.py', 34517), ('ui/main_accounts_media.py', 34660), ('ui/main_stores.py', 35420), ('ui/main_web.py', 35988), ('ui/main_pages.py', 36228), ('ui/main_settings_extra.py', 37190), ('ui/main_nav.py', 37683), ('ui/main_jobs.py', 37873), ('ui/main_editor.py', 38624), ('ui/main_shared.py', 38987), ('bigscreen/gamepad.py', 39313), ('ui/qt_run.py', 40225), ('update/runtime_update.py', 40364), ('update/web_helper.py', 40593), ('update/sync.py', 40950), ('library/shared_library.py', 41171), ('update/icons.py', 41587), ('update/launch.py', 42248)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 536), ('engines/formats_basic.py', 997), ('engines/renpy_qsp_formats.py', 1425), ('engines/rgss_formats.py', 2170), ('engines/twine_tyrano_godot_formats.py', 3397), ('engines/more_engines.py', 3764), ('engines/system4.py', 4526), ('translation/translator.py', 4917), ('engines/presets_detect.py', 5768), ('engines/html_unreal_wolf.py', 6088), ('engines/godot_kirikiri.py', 7385), ('engines/libgdx_java.py', 8140), ('platform/install_patches.py', 8832), ('engines/unity_infile.py', 9715), ('engines/fonts_live_hooks.py', 11519), ('engines/renpy_runtime.py', 13009), ('translation/names_live_server.py', 13975), ('translation/controller.py', 14484), ('library/library.py', 15416), ('library/covers_sgdb.py', 16243), ('library/versions_discovery.py', 17364), ('library/stores.py', 17921), ('library/storage.py', 18991), ('library/downloads.py', 19182), ('runners/wine_nwjs.py', 19714), ('runners/qsp_mkxp.py', 20250), ('runners/godot_runner.py', 21606), ('support/reports.py', 21748), ('engines/renpy_sdk_xunity.py', 22194), ('translation/arabize_game.py', 22726), ('screen/screen_core.py', 23186), ('ui/cli.py', 24687), ('ui/tk_gui.py', 24752), ('ui/qt_config.py', 25319), ('ui/qt_start.py', 25713), ('ui/widgets_basic.py', 25853), ('ui/widgets_pages.py', 27473), ('ui/screen_overlay.py', 29161), ('ui/web_portal.py', 29641), ('ui/main_window.py', 29689), ('bigscreen/main_bigscreen.py', 30008), ('ui/main_library.py', 30120), ('ui/main_game_page.py', 31000), ('ui/main_game_quality.py', 31889), ('ui/main_operations.py', 32039), ('ui/main_downloads.py', 33110), ('ui/main_play.py', 33653), ('ui/main_screen.py', 34109), ('update/main_update.py', 34544), ('ui/main_accounts_media.py', 34687), ('ui/main_stores.py', 35447), ('ui/main_web.py', 36015), ('ui/main_pages.py', 36256), ('ui/main_settings_extra.py', 37218), ('ui/main_nav.py', 37711), ('ui/main_jobs.py', 37901), ('ui/main_editor.py', 38652), ('ui/main_shared.py', 39015), ('bigscreen/gamepad.py', 39341), ('ui/qt_run.py', 40253), ('update/runtime_update.py', 40392), ('update/web_helper.py', 40621), ('update/sync.py', 40978), ('library/shared_library.py', 41199), ('update/icons.py', 41615), ('update/launch.py', 42276)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

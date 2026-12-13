@@ -395,7 +395,8 @@ def drive():
         assert not ab.grab().isNull()
         ab.set_state("running", "استخراج النصوص…", -1)
         yield 120
-        assert not ab.grab().isNull()
+        ab = w.gp["abtn"]  # قد تُعاد بناء الصفحة خلال الانتظار (ويندوز): الزر القديم حُذف
+        assert ab is not None and not ab.grab().isNull()
         # على أجهزة الفحص البطيئة (ويندوز) قد يكون تعريب سابق لم ينتهِ بعد: ننتظره بدل الفشل
         t_end = time.time() + 30
         while True:
@@ -537,6 +538,48 @@ def drive():
         yield 100
         assert ("dl", "itch:991") not in w.ops_rows
         ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
+
+        state["step"] = "f95 browser download controls"  # Sentry APP-1: «إلغاء» تنزيل F95 كان يرمي AttributeError
+        _sent, _cb = [], {}
+
+        class _FakeProc:
+            running = True
+
+            def state(self):
+                return QtCore.QProcess.ProcessState.Running if self.running else QtCore.QProcess.ProcessState.NotRunning
+
+            def write(self, b):
+                _sent.append(json.loads(bytes(b).decode("utf-8")))
+        _ws, _wr = w.web_spawn, w.web_ready
+        w.web_ready = lambda: True
+        w.web_spawn = lambda args, on_event, on_exit, safe=False: (_cb.update(ev=on_event, ex=on_exit), _FakeProc())[1]
+        _qq = QtWidgets.QMessageBox.question
+        QtWidgets.QMessageBox.question = staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+        try:
+            w.open_f95_store()
+            _cb["ev"]({"key": "f95:777", "dl": "start", "id": 777, "title": "Smoke F95", "url": "https://x/y.zip"})
+            yield 100
+            w.dl_pause("f95:777")
+            w.dl_resume("f95:777")
+            w.dl_cancel_ui("f95:777")
+            yield 100
+            got = [(c_.get("cmd"), c_.get("key")) for c_ in _sent]
+            assert got == [("pause", "f95:777"), ("resume", "f95:777"), ("cancel", "f95:777")], got
+            assert (app_mod.dl_load().get("f95:777") or {}).get("status") in (None, "cancelled")
+            # النافذة أُغلقت: «إيقاف» لا يترك التنزيل معلّقاً بلا رسالة (مراجعة Graphify)
+            _cb["ev"]({"key": "f95:778", "dl": "start", "id": 778, "title": "Smoke F95 2", "url": "https://x/z.zip"})
+            w.f95_proc.running = False
+            w.dl_pause("f95:778")
+            yield 100
+            assert app_mod.dl_load()["f95:778"]["status"] == "error", app_mod.dl_load()["f95:778"]
+            assert "f95:778" not in w.web_dls
+            app_mod.dl_cancel("f95:778")
+        finally:
+            QtWidgets.QMessageBox.question = _qq
+            w.web_spawn, w.web_ready = _ws, _wr
+            w.f95_proc = None
+            w.web_dls.clear()
+        ok("✔ تنزيل F95: إيقاف واستئناف وإلغاء تصل لنافذة المتصفح")
 
         state["step"] = "external link download"  # ملف على Mega: يُفتح في المتصفح ويُلتقط من مجلد التنزيلات
         app_mod.dl_save({"itch:992": {"key": "itch:992", "store": "itch", "id": 992, "title": "Smoke Ext",
