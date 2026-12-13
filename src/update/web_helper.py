@@ -39,6 +39,11 @@ def web_helper_env(safe=False):
     return env
 
 
+def _web_skip(name):
+    """تعطيل جزء من نافذة المتصفح لتحديد سبب انهيار (ARABIZER_WEB_SKIP=mousenav,page,…) — للفحص."""
+    return name in (os.environ.get("ARABIZER_WEB_SKIP") or "").split(",")
+
+
 def web_helper_main(argv):
     """نافذة المتصفح: argv[0] = JSON {mode: login|store, kind, url, title, home}. تطبع أحداثاً JSON سطراً سطراً."""
     import queue as _q
@@ -69,7 +74,8 @@ def web_helper_main(argv):
     ua = prof.httpUserAgent() or ""
     ua = re.sub(r"\s*QtWebEngine/[\d.]+", "", ua).strip()
     if "Chrome/" in ua:
-        prof.setHttpUserAgent(ua)
+        if not _web_skip("ua"):
+            prof.setHttpUserAgent(ua)
     cookies = {}
 
     def _s(x):
@@ -109,7 +115,7 @@ def web_helper_main(argv):
             if is_main and _ad(url):
                 return False
             return super().acceptNavigationRequest(url, _type, is_main)
-    page = Page(prof, w)
+    page = Page(prof, w) if not _web_skip("page") else C.QWebEnginePage(prof, w)
 
     popups = []
 
@@ -188,7 +194,7 @@ def web_helper_main(argv):
         b.clicked.connect(cb)
         bar.addWidget(b)
     from PySide6 import QtGui
-    for seq in ("Ctrl+[", "Alt+Left", "Meta+["):
+    for seq in (() if _web_skip("shortcuts") else ("Ctrl+[", "Alt+Left", "Meta+[")):
         QtGui.QShortcut(QtGui.QKeySequence(seq), w, smart_back)
     for seq in ("Ctrl+]", "Alt+Right"):
         QtGui.QShortcut(QtGui.QKeySequence(seq), w, view.forward)
@@ -204,7 +210,8 @@ def web_helper_main(argv):
                     return True
             return False
     mnav = MouseNav(app)
-    app.installEventFilter(mnav)
+    if not _web_skip("mousenav"):
+        app.installEventFilter(mnav)
     addr = QtWidgets.QLabel("")
     bar.addWidget(addr, 1)
     note = QtWidgets.QLabel(args.get("note") or "")
@@ -278,8 +285,9 @@ def web_helper_main(argv):
             if ck != sent["f95"]:
                 sent["f95"] = ck
                 emit(f95_cookie=ck)
-    prof.cookieStore().cookieAdded.connect(added)
-    prof.cookieStore().loadAllCookies()
+    if not _web_skip("cookies"):
+        prof.cookieStore().cookieAdded.connect(added)
+        prof.cookieStore().loadAllCookies()
 
     site = urllib.parse.urlparse(home or "").netloc.replace("www.", "")
 
@@ -353,7 +361,8 @@ def web_helper_main(argv):
         for pw in list(popups):  # التنزيل بدأ: النافذة المؤقتة لم تعد لازمة
             if src_page is not None and pw.view.page() is src_page:
                 QtCore.QTimer.singleShot(800, pw.close)
-    prof.downloadRequested.connect(on_download)
+    if not _web_skip("downloads"):
+        prof.downloadRequested.connect(on_download)
 
     # أوامر البرنامج عبر stdin: إيقاف/استئناف/إلغاء تنزيل، فتح رابط، إظهار النافذة
     cmds = _q.Queue()

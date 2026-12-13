@@ -50,11 +50,15 @@ sys.exit(app.exec())
         r = subprocess.run([sys.executable, "-c", bare], env=e2, capture_output=True, text=True, timeout=90)
         print("INFO %s rc=%s %s" % (name, r.returncode, r.stderr[-800:] if r.returncode else ""))
     bad = 0
-    for (pname, page), safe in [(pg, False) for pg in pages] + [(pages[0], True)]:
+    runs = [(pages[0], False, "")] + [(pages[0], False, k) for k in (
+        "mousenav", "page", "cookies", "ua", "downloads", "shortcuts", "mousenav,page,cookies,ua,downloads,shortcuts")]
+    for (pname, page), safe, skip in runs:
         env = m.web_helper_env(safe)
         env["HOME"] = env["USERPROFILE"] = home
         env["ARABIZER_NO_REDIRECT"] = "1"
         env["PYTHONFAULTHANDLER"] = "1"  # مكان الانهيار في بايثون إن حدث
+        env["ARABIZER_WEB_SKIP"] = skip
+        pname = pname + ("[-%s]" % skip if skip else "")
         args = {"mode": "store", "url": page, "home": page, "title": "t"}
         p = subprocess.Popen([sys.executable, SCRIPT, "--web", json.dumps(args)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
