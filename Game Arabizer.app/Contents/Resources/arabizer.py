@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.90.1"
+VERSION = "5.91.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -129,6 +129,12 @@ def _guard_rollback(reason, details=""):
         return False
     _guard_save(st)
     _GUARD["active"] = False
+    try:  # يصلنا أن هذا الإصدار تعطّل على جهاز ما، قبل أن يُبلّغ أحد
+        tel_capture_msg("رجوع تلقائي من %s إلى %s: %s" % (VERSION, pv, reason), level="fatal",
+                        tags={"kind": "rollback", "rolled_to": pv}, extra={"details": (details or "")[-8000:]},
+                        wait=True, fingerprint="rollback:%s:%s" % (VERSION, reason[:60]))
+    except Exception:  # noqa
+        pass
     try:
         sys.stderr.write("\nROLLBACK %s -> %s: %s\n" % (VERSION, pv, reason))
         sys.stderr.flush()
@@ -306,6 +312,227 @@ if __name__ == "__main__" and len(sys.argv) == 1:
     _GUARD["active"] = VERSION not in _guard_load()["healthy"]
     _guard_install_hooks()
 
+# =====================================================================
+# 0b) تقارير الأخطاء التلقائية (Sentry) — بلا مكتبات خارجية
+# =====================================================================
+# كل خطأ غير معالج، أو انهيار في الجلسة السابقة، أو رجوع تلقائي لإصدار سابق، أو تعريب فشل، يُرسل إلى Sentry
+# مع رقم الإصدار والنظام ومحركات اللعبة، فتصل أخطاء كل المستخدمين لا من يرفع تقريراً فقط.
+# بلا أسماء ملفات شخصية: مسار البيت ← ~ واسم المستخدم يُحذف، والمفاتيح والكوكيز تُمسح قبل الإرسال.
+# يُعطَّل من الإعدادات («إرسال تقارير الأخطاء تلقائياً») أو بالمتغير ARABIZER_NO_TELEMETRY=1، ولا يعمل في الفحوص.
+SENTRY_DSN = "https://27613ebfbb6b2e1a1cb4b0ab26016c64@o4512595589726208.ingest.de.sentry.io/4512595592675408"
+_TEL = {"sent": 0, "seen": set(), "max": 25}
+_TEL_SECRET_RE = re.compile(
+    r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|"
+    r"(?i:(?:token|key|password|passwd|secret|cookie|authorization|session|xf_user|xf_session)[\"']?\s*[:=]\s*)"
+    r"[\"']?[^\s\"',;]{6,})")
+
+
+def telemetry_enabled():
+    if os.environ.get("ARABIZER_NO_TELEMETRY") or os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+        return False
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".game_arabizer.json"), encoding="utf-8") as f:
+            return json.load(f).get("telemetry", True) is not False
+    except Exception:  # noqa
+        return True
+
+
+def _tel_scrub(s):
+    if not isinstance(s, str):
+        return s
+    home = os.path.expanduser("~")
+    if home and len(home) > 3:
+        s = s.replace(home, "~")
+    try:
+        import getpass
+        u = getpass.getuser()
+        if u and len(u) > 2:
+            s = re.sub(r"(?i)(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(u), "<user>", s)
+    except Exception:  # noqa
+        pass
+    return _TEL_SECRET_RE.sub(lambda m: m.group(0)[:4] + "…[مخفي]", s)
+
+
+def _tel_install_id():
+    p = os.path.join(os.path.expanduser("~"), ".game_arabizer", "app", "install_id")
+    try:
+        with open(p, encoding="utf-8") as f:
+            v = f.read().strip()
+            if v:
+                return v
+    except OSError:
+        pass
+    import uuid
+    v = uuid.uuid4().hex
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(v)
+    except OSError:
+        pass
+    return v
+
+
+def _tel_src(lineno):
+    """سطر في arabizer.py ← (الوحدة في src/، رقم السطر فيها)، من الجدول الذي يكتبه tools/build.py في آخر الملف."""
+    parts = globals().get("_SRC_PARTS") or []
+    best = None
+    for name, start in parts:
+        if start <= lineno:
+            best = (name, start)
+        else:
+            break
+    if not best:
+        return None, lineno
+    return "src/" + best[0], lineno - best[1] + 2  # +2: سطر الترويسة «@arabizer-part» لا يُنسخ
+
+
+def _tel_frames(tb):
+    import traceback
+    me = os.path.abspath(__file__)
+    frames = []
+    for fs in traceback.extract_tb(tb) if tb else []:
+        mine = os.path.abspath(fs.filename) == me
+        fr = {"function": fs.name, "lineno": fs.lineno, "context_line": _tel_scrub(fs.line or ""),
+              "in_app": mine, "filename": _tel_scrub(fs.filename)}
+        if mine:
+            mod, ln = _tel_src(fs.lineno)
+            if mod:
+                fr.update(filename=mod, abs_path=mod, module=mod[4:-3].replace("/", "."), lineno=ln)
+        frames.append(fr)
+    return frames
+
+
+def _tel_log_tail(n=60):
+    for name in ("session.log",):
+        try:
+            with open(os.path.join(os.path.expanduser("~"), ".game_arabizer", "logs", name),
+                      encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()[-n:]
+            return [{"category": "log", "message": _tel_scrub(x)[:400], "level": "info"} for x in lines if x.strip()]
+        except OSError:
+            pass
+    return []
+
+
+def _tel_send(event, wait=False, timeout=4):
+    import urllib.request
+    import uuid
+    m = re.match(r"https://([^@]+)@([^/]+)/(\d+)", SENTRY_DSN)
+    if not m:
+        return False
+    key, host, pid = m.groups()
+    event.setdefault("event_id", uuid.uuid4().hex)
+    env = json.dumps({"event_id": event["event_id"], "dsn": SENTRY_DSN}) + "\n" + \
+        json.dumps({"type": "event"}) + "\n" + json.dumps(event, ensure_ascii=False, default=str) + "\n"
+    req = urllib.request.Request(
+        "https://%s/api/%s/envelope/" % (host, pid), data=env.encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/x-sentry-envelope",
+                 "X-Sentry-Auth": "Sentry sentry_version=7, sentry_client=game-arabizer/%s, sentry_key=%s"
+                                  % (VERSION, key)})
+
+    def go():
+        try:
+            urllib.request.urlopen(req, timeout=timeout).read()
+            return True
+        except Exception:  # noqa — لا نزعج المستخدم أبداً بسبب التقارير
+            return False
+    if wait:
+        return go()
+    import threading
+    threading.Thread(target=go, daemon=True).start()
+    return True
+
+
+def _tel_base(level, tags, extra):
+    import platform
+    osname = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, platform.system() or sys.platform)
+    osver = platform.mac_ver()[0] if sys.platform == "darwin" else platform.release()
+    t = {"os": osname, "arch": platform.machine(), "python": sys.version.split()[0]}
+    t.update({k: str(v)[:190] for k, v in (tags or {}).items() if v is not None})
+    return {"platform": "python", "level": level, "timestamp": time.time(), "logger": "arabizer",
+            "release": "game-arabizer@%s" % VERSION, "environment": "production",
+            "user": {"id": _tel_install_id()}, "tags": t,
+            "contexts": {"os": {"name": osname, "version": osver},
+                         "runtime": {"name": "CPython", "version": sys.version.split()[0]}},
+            "extra": {k: _tel_scrub(v) if isinstance(v, str) else v for k, v in (extra or {}).items()},
+            "breadcrumbs": {"values": _tel_log_tail()}}
+
+
+def tel_capture_exc(tp, val, tb, level="error", tags=None, extra=None, wait=False):
+    """يرسل خطأً (نوعه ورسالته ومكانه في src/) إلى Sentry. لا يرمي استثناءً أبداً."""
+    try:
+        if not telemetry_enabled() or _TEL["sent"] >= _TEL["max"] or tp is None:
+            return False
+        if issubclass(tp, (KeyboardInterrupt, SystemExit)):
+            return False
+        frames = _tel_frames(tb)
+        top = next((f for f in reversed(frames) if f.get("in_app")), frames[-1] if frames else {})
+        sig = (tp.__name__, top.get("filename"), top.get("lineno"))
+        if sig in _TEL["seen"]:
+            return False
+        _TEL["seen"].add(sig)
+        _TEL["sent"] += 1
+        ev = _tel_base(level, tags, extra)
+        ev["exception"] = {"values": [{"type": tp.__name__, "value": _tel_scrub(str(val))[:2000],
+                                       "module": getattr(tp, "__module__", None),
+                                       "stacktrace": {"frames": frames}}]}
+        return _tel_send(ev, wait=wait)
+    except Exception:  # noqa
+        return False
+
+
+def tel_capture_msg(msg, level="error", tags=None, extra=None, wait=False, fingerprint=None):
+    """رسالة بلا استثناء (انهيار الجلسة السابقة، رجوع لإصدار سابق، انهيار المتصفح المدمج)."""
+    try:
+        if not telemetry_enabled() or _TEL["sent"] >= _TEL["max"]:
+            return False
+        key = ("msg", fingerprint or msg)
+        if key in _TEL["seen"]:
+            return False
+        _TEL["seen"].add(key)
+        _TEL["sent"] += 1
+        ev = _tel_base(level, tags, extra)
+        ev["message"] = {"formatted": _tel_scrub(msg)[:4000]}
+        if fingerprint:
+            ev["fingerprint"] = [fingerprint]
+        return _tel_send(ev, wait=wait)
+    except Exception:  # noqa
+        return False
+
+
+def tel_report_prev_crash(log_text):
+    """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ): نرسل أهم سطر منه."""
+    if not log_text:
+        return False
+    first = log_text.splitlines()[0] if log_text else ""
+    ver = re.search(r"Game Arabizer ([0-9.]+)", first)
+    m = re.search(r"Fatal Python error: ([^\n]+)", log_text) or \
+        re.search(r"\n(\w+(?:Error|Exception)[^\n]*)\n(?!.*\n\w+(?:Error|Exception))", log_text, re.S)
+    head = m.group(1).strip() if m else "انهيار بلا رسالة"
+    where = re.findall(r'File "[^"]*", line (\d+) in (\w+)', log_text)
+    fn = where[0][1] if where else ""
+    return tel_capture_msg("انهيار في الجلسة السابقة: %s%s" % (head, (" (في %s)" % fn) if fn else ""), level="fatal",
+                           tags={"kind": "crash", "crashed_version": ver.group(1) if ver else None},
+                           extra={"session_log": log_text[-6000:]},
+                           fingerprint="crash:%s:%s" % (re.sub(r"0x[0-9a-f]+|\d+", "N", head)[:80], fn))
+
+
+def tel_install_thread_hook():
+    """أخطاء الخيوط الخلفية (التعريب، التنزيلات، الجلب) لا تمر على sys.excepthook."""
+    import threading
+    old = getattr(threading, "excepthook", None)
+    if old is None or getattr(old, "_arabizer", False):
+        return
+
+    def hook(a):
+        try:
+            tel_capture_exc(a.exc_type, a.exc_value, a.exc_traceback, tags={"kind": "thread",
+                                                                            "thread": getattr(a.thread, "name", "")})
+        finally:
+            old(a)
+    hook._arabizer = True
+    threading.excepthook = hook
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
 # =====================================================================
@@ -25494,6 +25721,7 @@ def qt_gui():
         traceback.print_exception(t, v, tb)  # يذهب لسجل الجلسة
         if _qt_deleted_error(t, v):
             return  # عنصر أُغلق قبل أن يصله مؤقّته (تنقّل سريع): غير ضار، لا نزعج المستخدم بنافذة
+        tel_capture_exc(t, v, tb, tags={"kind": "ui"})
         _guard_on_error(t, v, tb)  # إصدار جديد يتعطل أثناء الفتح: رجوع تلقائي للسابق (لا يعود إن نجح)
         try:
             QtWidgets.QMessageBox.warning(None, "خطأ", "حدث خطأ غير متوقع:\n%s\n\nلم يُغلق البرنامج، وسُجّل الخطأ." % v)
@@ -35811,6 +36039,10 @@ def qt_gui():
                                                                               buf["err"].decode("utf-8", "replace")))
                     except OSError:
                         pass
+                    tel_capture_msg("انهيار المتصفح المدمج (exit=%s%s)" % (code, ", safe" if safe else ""), level="error",
+                                    tags={"kind": "web_helper", "safe": safe},
+                                    extra={"stderr": buf["err"].decode("utf-8", "replace")[-5000:]},
+                                    fingerprint="web:%s:%s" % (status, safe))
                 on_exit(crashed, buf["events"])
             pr.readyReadStandardOutput.connect(out)
             pr.readyReadStandardError.connect(err)
@@ -36479,6 +36711,10 @@ def qt_gui():
             rep_tok.editingFinished.connect(
                 lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                          self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
+            tel_cb = QtWidgets.QCheckBox()
+            self.tel_cb = tel_cb
+            tel_cb.setChecked(cfg.get("telemetry", True) is not False)
+            tel_cb.toggled.connect(lambda on: (cfg.__setitem__("telemetry", bool(on)), save_cfg(cfg)))
             sync_cb = QtWidgets.QCheckBox()
             sync_cb.setChecked(cfg.get("tr_sync", True) is not False)
             sync_cb.toggled.connect(lambda on: (cfg.__setitem__("tr_sync", bool(on)), save_cfg(cfg)))
@@ -36596,6 +36832,10 @@ def qt_gui():
                     srow("globe", "رفع التقارير إلى GitHub",
                          "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                          % REPORT_REPO, rep_tok),
+                    srow("chart", "إرسال تقارير الأخطاء تلقائياً",
+                         "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر فوراً ليُصلَح: نوع الخطأ ومكانه، والإصدار والنظام "
+                         "واسم اللعبة. بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى",
+                         tel_cb),
                     srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
                          button("فتح", "pillBtn", lambda: self.show_settings("support"))),
                 ]),
@@ -38045,6 +38285,12 @@ def qt_gui():
                 except Exception as e:  # noqa
                     import traceback
                     self.bridge.log.emit(traceback.format_exc())
+                    try:
+                        _inf = detect_game(folder)
+                    except Exception:  # noqa
+                        _inf = {}
+                    tel_capture_exc(*sys.exc_info(), tags={"kind": "arabize", "engine": _inf.get("engine"),
+                                                           "game": os.path.basename(os.path.abspath(folder))})
                     self.bridge.failed.emit(str(e))
             threading.Thread(target=job, daemon=True).start()
 
@@ -40228,6 +40474,7 @@ def _setup_crash_log():
             if ("Fatal Python error" in old or "Segmentation" in old or "Traceback" in old) \
                     and "CLEAN_EXIT" not in old:
                 PREV_CRASH[0] = old[-6000:]
+                tel_report_prev_crash(old[-20000:])  # في الخلفية: لا يؤخر الفتح
                 with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
                     f.write(old)
         f = open(CRASH_LOG, "w", encoding="utf-8", buffering=1)
@@ -40239,6 +40486,7 @@ def _setup_crash_log():
             pass
         sys.stderr = f
         _setup_crash_log.f = f
+        tel_install_thread_hook()
     except Exception:  # noqa
         pass
 
@@ -41994,6 +42242,9 @@ def install_app_icons(log=print):
     return done
 
 
+
+# جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 536), ('engines/formats_basic.py', 997), ('engines/renpy_qsp_formats.py', 1425), ('engines/rgss_formats.py', 2170), ('engines/twine_tyrano_godot_formats.py', 3397), ('engines/more_engines.py', 3764), ('engines/system4.py', 4526), ('translation/translator.py', 4917), ('engines/presets_detect.py', 5768), ('engines/html_unreal_wolf.py', 6088), ('engines/godot_kirikiri.py', 7385), ('engines/libgdx_java.py', 8140), ('platform/install_patches.py', 8832), ('engines/unity_infile.py', 9715), ('engines/fonts_live_hooks.py', 11519), ('engines/renpy_runtime.py', 13009), ('translation/names_live_server.py', 13975), ('translation/controller.py', 14484), ('library/library.py', 15416), ('library/covers_sgdb.py', 16243), ('library/versions_discovery.py', 17364), ('library/stores.py', 17921), ('library/storage.py', 18991), ('library/downloads.py', 19182), ('runners/wine_nwjs.py', 19714), ('runners/qsp_mkxp.py', 20250), ('runners/godot_runner.py', 21606), ('support/reports.py', 21748), ('engines/renpy_sdk_xunity.py', 22194), ('translation/arabize_game.py', 22726), ('screen/screen_core.py', 23186), ('ui/cli.py', 24687), ('ui/tk_gui.py', 24752), ('ui/qt_config.py', 25319), ('ui/qt_start.py', 25713), ('ui/widgets_basic.py', 25853), ('ui/widgets_pages.py', 27473), ('ui/screen_overlay.py', 29161), ('ui/web_portal.py', 29641), ('ui/main_window.py', 29666), ('bigscreen/main_bigscreen.py', 29985), ('ui/main_library.py', 30097), ('ui/main_game_page.py', 30977), ('ui/main_game_quality.py', 31866), ('ui/main_operations.py', 32016), ('ui/main_downloads.py', 33087), ('ui/main_play.py', 33626), ('ui/main_screen.py', 34082), ('update/main_update.py', 34517), ('ui/main_accounts_media.py', 34660), ('ui/main_stores.py', 35420), ('ui/main_web.py', 35988), ('ui/main_pages.py', 36228), ('ui/main_settings_extra.py', 37190), ('ui/main_nav.py', 37683), ('ui/main_jobs.py', 37873), ('ui/main_editor.py', 38624), ('ui/main_shared.py', 38987), ('bigscreen/gamepad.py', 39313), ('ui/qt_run.py', 40225), ('update/runtime_update.py', 40364), ('update/web_helper.py', 40593), ('update/sync.py', 40950), ('library/shared_library.py', 41171), ('update/icons.py', 41587), ('update/launch.py', 42248)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
