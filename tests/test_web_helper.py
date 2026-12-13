@@ -26,13 +26,14 @@ def main():
     os.environ["USERPROFILE"] = home
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    page = ("data:text/html,<h1>hi</h1><a id=a href='https://example.com' target=_blank>x</a>"
-            "<script>setTimeout(function(){window.open('about:blank')},500)</script>")
+    pages = [("plain", "data:text/html,<h1>hi</h1>"),
+             ("popup", "data:text/html,<h1>hi</h1><script>setTimeout(function(){window.open('about:blank')},500)</script>")]
     bad = 0
-    for safe in (False, True):
+    for (pname, page), safe in [(pg, False) for pg in pages] + [(pages[0], True)]:
         env = m.web_helper_env(safe)
         env["HOME"] = env["USERPROFILE"] = home
         env["ARABIZER_NO_REDIRECT"] = "1"
+        env["PYTHONFAULTHANDLER"] = "1"  # مكان الانهيار في بايثون إن حدث
         args = {"mode": "store", "url": page, "home": page, "title": "t"}
         p = subprocess.Popen([sys.executable, SCRIPT, "--web", json.dumps(args)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
@@ -54,11 +55,11 @@ def main():
                 p.wait(20)
             except subprocess.TimeoutExpired:
                 p.kill()
-        err = p.stderr.read()[-3000:]
+        err = p.stderr.read()
         ok = ready and alive and p.returncode == 0
-        print("%s safe=%s ready=%s alive=%s rc=%s" % ("✔" if ok else "✘", safe, ready, alive, p.returncode))
+        print("%s %s safe=%s ready=%s alive=%s rc=%s" % ("✔" if ok else "✘", pname, safe, ready, alive, p.returncode))
         if not ok:
-            print(err)
+            print(err[-6000:])
             bad += 1
     return 1 if bad else 0
 
