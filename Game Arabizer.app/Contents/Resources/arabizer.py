@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.89.3"
+VERSION = "5.89.4"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -29706,6 +29706,11 @@ def qt_gui():
                     ab_ = button("كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn", lambda k=kind: self.stores_open(k))
                     brand_button(ab_, kind)
                     lv.addWidget(ab_)
+                elif kind == "f95":  # متجر F95zone أسفل بطاقة الحساب (البطاقة نفسها تظهر بعد تسجيل الدخول فقط)
+                    ab_ = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
+                                 "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
+                    ab_.setObjectName("f95StoreBtn")
+                    lv.addWidget(ab_)
                 self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
             f, lv = side_card("اربط منصاتك", "plus")
             lv.addWidget(label("اربط حساباتك لتظهر كل ألعابك هنا وتثبّتها بضغطة، ويجلب البرنامج صورها ومعلوماتها.",
@@ -34791,17 +34796,6 @@ def qt_gui():
                 lay.addWidget(b)
                 self.stores_chips[k] = b
             lay.addStretch(1)
-            # متجر F95zone: يظهر بعد تسجيل الدخول إلى F95zone فقط (قبلها زر «اربط F95zone» يفتح صفحة الدخول)
-            if store_account("f95"):
-                f95b = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
-                              "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
-                f95b.setObjectName("f95StoreBtn")
-                lay.addWidget(f95b)
-            else:
-                lb_ = button("اربط F95zone", "link", lambda: self.f95_login_dialog(),
-                             "سجّل دخولك إلى F95zone في نافذته (مرة واحدة)، فيظهر متجره داخل البرنامج")
-                lb_.setObjectName("f95LinkBtn")
-                lay.addWidget(lb_)
             for k in ACCT_KINDS:  # المنصات غير المرتبطة: زر ربط صغير
                 if k != "f95" and not store_account(k):
                     lb_ = button("اربط " + STORE_NAMES[k], "link", lambda k=k: self.store_link_dialog(k))
