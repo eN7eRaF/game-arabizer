@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.91.1"
+VERSION = "5.91.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -503,7 +503,8 @@ def tel_capture_msg(msg, level="error", tags=None, extra=None, wait=False, finge
 
 def tel_report_prev_crash(log_text):
     """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ): نرسل أهم سطر منه."""
-    if not log_text:
+    if not log_text or "Fatal Python error" not in log_text:
+        # خطأ عادي (Traceback) في جلسة أُغلقت بلا CLEAN_EXIT وصلنا وقت حدوثه: لا نعيده كانهيار (Sentry APP-2)
         return False
     first = log_text.splitlines()[0] if log_text else ""
     ver = re.search(r"Game Arabizer ([0-9.]+)", first)
@@ -19711,6 +19712,39 @@ def dl_check_updates(keys=None):
         else:
             dl_update(key, update_ver=None)
     return out
+
+
+def dl_speed_update(st, a, now=None, window=6.0):
+    """سرعة التنزيل الحقيقية: الفرق بين أول وآخر قياس خلال آخر 6 ثوانٍ (ثانية واحدة على الأقل).
+    كانت تُحسب بين حدثين متتاليين، وأحداث المتصفح تصل أحياناً دفعة واحدة بفارق جزء من الألف من الثانية
+    فتظهر سرعات خيالية (78 GB/ث، باقٍ 7 ث). st: قاموس يحفظه المتصل لكل تنزيل."""
+    now = time.time() if now is None else now
+    win = st.setdefault("win", [])
+    if win and a < win[-1][1]:  # بدأ من جديد (استئناف/إعادة)
+        win.clear()
+        st["sp"] = 0.0
+    win.append((now, a))
+    while len(win) > 2 and now - win[0][0] > window:
+        win.pop(0)
+    span = win[-1][0] - win[0][0]
+    if span >= 1.0:
+        st["sp"] = (win[-1][1] - win[0][1]) / span
+    return st.get("sp", 0.0)
+
+
+def fmt_eta(secs):
+    """الوقت الباقي بالثواني والدقائق والساعات (والأيام): «45 ث»، «3 د 20 ث»، «2 س 15 د»، «1 ي 4 س»."""
+    s = max(0, int(round(secs)))
+    d, s = divmod(s, 86400)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    if d:
+        return "%d ي %d س" % (d, h) if h else "%d ي" % d
+    if h:
+        return "%d س %d د" % (h, m) if m else "%d س" % h
+    if m:
+        return "%d د %d ث" % (m, s) if s else "%d د" % m
+    return "%d ث" % s
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -33206,16 +33240,10 @@ def qt_gui():
             ev = threading.Event()
             self.dl_stop_ev = ev
             self.stores_busy.add(dl_base_key(key))
-            last = [0.0, 0, 0.0]  # وقت آخر قياس، المحمّل حينها، السرعة
+            spd = {}
 
             def prog(a, b):
-                now = time.time()
-                if now - last[0] >= 0.7:
-                    if last[0]:
-                        sp = (a - last[1]) / max(now - last[0], 1e-3)
-                        last[2] = sp if not last[2] else 0.6 * last[2] + 0.4 * sp
-                    last[0], last[1] = now, a
-                self.dl_prog[key] = (a, b, last[2])
+                self.dl_prog[key] = (a, b, dl_speed_update(spd, a))
 
             def log(t):
                 self.bridge.ui.emit(lambda t=t: self.statusBar().showMessage(t, 4000))
@@ -33427,7 +33455,7 @@ def qt_gui():
                     t += "   •   %s/ث" % fmt_size(sp)
                     if b > a:
                         left = (b - a) / sp
-                        t += "   •   باقٍ %s" % ("%d د" % (left // 60 + 1) if left >= 60 else "%d ث" % left)
+                        t += "   •   باقٍ %s" % fmt_eta(left)
                 return t
             if st == "installing":
                 return "📦 فك الملفات وتثبيت اللعبة…"
@@ -36217,14 +36245,9 @@ def qt_gui():
                                actions=(("عرض التنزيلات", lambda: self.open_ops()),))
                     self.ops_refresh()
                 elif d == "prog":
-                    old = self.dl_prog.get(key, (0, 0, 0.0))
-                    tt = getattr(self, "_web_prog_t", {})
-                    self._web_prog_t = tt
-                    now = time.time()
-                    dt = max(now - tt.get(key, now - 1), 1e-3)
-                    tt[key] = now
-                    sp = (ev["a"] - old[0]) / dt if old[0] else 0.0
-                    self.dl_prog[key] = (ev["a"], ev["b"], (0.6 * old[2] + 0.4 * sp) if old[2] else sp)
+                    spd = getattr(self, "_web_spd", {})
+                    self._web_spd = spd
+                    self.dl_prog[key] = (ev["a"], ev["b"], dl_speed_update(spd.setdefault(key, {}), ev["a"]))
                 elif d == "done":
                     self.web_dls.pop(key, None)
                     self.dl_prog.pop(key, None)
@@ -42272,7 +42295,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 536), ('engines/formats_basic.py', 997), ('engines/renpy_qsp_formats.py', 1425), ('engines/rgss_formats.py', 2170), ('engines/twine_tyrano_godot_formats.py', 3397), ('engines/more_engines.py', 3764), ('engines/system4.py', 4526), ('translation/translator.py', 4917), ('engines/presets_detect.py', 5768), ('engines/html_unreal_wolf.py', 6088), ('engines/godot_kirikiri.py', 7385), ('engines/libgdx_java.py', 8140), ('platform/install_patches.py', 8832), ('engines/unity_infile.py', 9715), ('engines/fonts_live_hooks.py', 11519), ('engines/renpy_runtime.py', 13009), ('translation/names_live_server.py', 13975), ('translation/controller.py', 14484), ('library/library.py', 15416), ('library/covers_sgdb.py', 16243), ('library/versions_discovery.py', 17364), ('library/stores.py', 17921), ('library/storage.py', 18991), ('library/downloads.py', 19182), ('runners/wine_nwjs.py', 19714), ('runners/qsp_mkxp.py', 20250), ('runners/godot_runner.py', 21606), ('support/reports.py', 21748), ('engines/renpy_sdk_xunity.py', 22194), ('translation/arabize_game.py', 22726), ('screen/screen_core.py', 23186), ('ui/cli.py', 24687), ('ui/tk_gui.py', 24752), ('ui/qt_config.py', 25319), ('ui/qt_start.py', 25713), ('ui/widgets_basic.py', 25853), ('ui/widgets_pages.py', 27473), ('ui/screen_overlay.py', 29161), ('ui/web_portal.py', 29641), ('ui/main_window.py', 29689), ('bigscreen/main_bigscreen.py', 30008), ('ui/main_library.py', 30120), ('ui/main_game_page.py', 31000), ('ui/main_game_quality.py', 31889), ('ui/main_operations.py', 32039), ('ui/main_downloads.py', 33110), ('ui/main_play.py', 33653), ('ui/main_screen.py', 34109), ('update/main_update.py', 34544), ('ui/main_accounts_media.py', 34687), ('ui/main_stores.py', 35447), ('ui/main_web.py', 36015), ('ui/main_pages.py', 36256), ('ui/main_settings_extra.py', 37218), ('ui/main_nav.py', 37711), ('ui/main_jobs.py', 37901), ('ui/main_editor.py', 38652), ('ui/main_shared.py', 39015), ('bigscreen/gamepad.py', 39341), ('ui/qt_run.py', 40253), ('update/runtime_update.py', 40392), ('update/web_helper.py', 40621), ('update/sync.py', 40978), ('library/shared_library.py', 41199), ('update/icons.py', 41615), ('update/launch.py', 42276)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2171), ('engines/twine_tyrano_godot_formats.py', 3398), ('engines/more_engines.py', 3765), ('engines/system4.py', 4527), ('translation/translator.py', 4918), ('engines/presets_detect.py', 5769), ('engines/html_unreal_wolf.py', 6089), ('engines/godot_kirikiri.py', 7386), ('engines/libgdx_java.py', 8141), ('platform/install_patches.py', 8833), ('engines/unity_infile.py', 9716), ('engines/fonts_live_hooks.py', 11520), ('engines/renpy_runtime.py', 13010), ('translation/names_live_server.py', 13976), ('translation/controller.py', 14485), ('library/library.py', 15417), ('library/covers_sgdb.py', 16244), ('library/versions_discovery.py', 17365), ('library/stores.py', 17922), ('library/storage.py', 18992), ('library/downloads.py', 19183), ('runners/wine_nwjs.py', 19748), ('runners/qsp_mkxp.py', 20284), ('runners/godot_runner.py', 21640), ('support/reports.py', 21782), ('engines/renpy_sdk_xunity.py', 22228), ('translation/arabize_game.py', 22760), ('screen/screen_core.py', 23220), ('ui/cli.py', 24721), ('ui/tk_gui.py', 24786), ('ui/qt_config.py', 25353), ('ui/qt_start.py', 25747), ('ui/widgets_basic.py', 25887), ('ui/widgets_pages.py', 27507), ('ui/screen_overlay.py', 29195), ('ui/web_portal.py', 29675), ('ui/main_window.py', 29723), ('bigscreen/main_bigscreen.py', 30042), ('ui/main_library.py', 30154), ('ui/main_game_page.py', 31034), ('ui/main_game_quality.py', 31923), ('ui/main_operations.py', 32073), ('ui/main_downloads.py', 33144), ('ui/main_play.py', 33681), ('ui/main_screen.py', 34137), ('update/main_update.py', 34572), ('ui/main_accounts_media.py', 34715), ('ui/main_stores.py', 35475), ('ui/main_web.py', 36043), ('ui/main_pages.py', 36279), ('ui/main_settings_extra.py', 37241), ('ui/main_nav.py', 37734), ('ui/main_jobs.py', 37924), ('ui/main_editor.py', 38675), ('ui/main_shared.py', 39038), ('bigscreen/gamepad.py', 39364), ('ui/qt_run.py', 40276), ('update/runtime_update.py', 40415), ('update/web_helper.py', 40644), ('update/sync.py', 41001), ('library/shared_library.py', 41222), ('update/icons.py', 41638), ('update/launch.py', 42299)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
