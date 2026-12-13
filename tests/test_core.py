@@ -2835,6 +2835,8 @@ class WebHelperProcess(unittest.TestCase):
         src = open(os.path.join(H.ROOT, "arabizer.py"), encoding="utf-8").read() if hasattr(H, "ROOT") else \
             open(APP.__file__, encoding="utf-8").read()
         self.assertIn('sys.argv[1] == "--web"', src)
+        self.assertIn("exoclick.com", APP.WEB_AD_HOSTS)
+        self.assertIn("class Popup", src)  # النوافذ الجديدة لا تخطف الصفحة الأساسية
         self.assertNotIn("QtWebEngineWidgets.QWebEngineView", src.split("def web_helper_main")[0])
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
