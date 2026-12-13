@@ -755,7 +755,7 @@ def rename_game(self, p):
     e = lib_get(p) or {}
     name, ok = QtWidgets.QInputDialog.getText(self, "إعادة التسمية", "اسم اللعبة:", text=e.get("name", ""))
     if ok and name.strip():
-        lib_set(p, name=name.strip())
+        lib_set(p, name=name.strip(), name_user=True)  # لا يغيّره التنظيف التلقائي
         self.refresh_library()
 
 

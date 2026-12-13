@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.90.0"
+VERSION = "5.90.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15427,7 +15427,7 @@ def find_moved_games(stop=None):
 
 def game_name(root):
     n = os.path.basename(os.path.abspath(root).rstrip("/\\"))
-    return n[:-4] if n.endswith(".app") else n
+    return clean_game_name(n[:-4] if n.endswith(".app") else n)
 
 
 def _lib_owner(root, items):
@@ -15839,25 +15839,94 @@ def lib_prune_missing():
 
 F95_PREFIX_RE = r"^\(\d+\)\s+(VN|Ren'Py|RPGM|Unity|Unreal Engine|HTML|Others|Completed|Onhold|Abandoned|Godot|Flash|QSP|" \
                 r"Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod)\s+-\s"
+_NAME_TAGS = (r"VN|Ren'?Py|RPGM|RPG Maker|Unity|Unreal Engine|HTML|Others|Completed|Onhold|On hold|Abandoned|Godot|Flash|"
+              r"QSP|Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod|Cheat Mod|Tool")
+_NAME_JUNK = r"v?\d+(?:[._]\d+)+[a-z]?|v\d+[a-z]?|mac|macos|osx|win(?:dows)?|win64|pc|linux|x64|x86|eng(?:lish)?|full|public|final"
+
+
+def _clean_part(base, part):
+    """اسم جزء من لعبة بأجزاء: «Part III - Futa Quest 2.15» ← «Part III 2.15»، «FutaQuest(3) 2.25 Eng» ← «v2.25»."""
+    t = part
+    for w in (base, base.replace(" ", "")):
+        if len(w) > 2:
+            t = re.sub(r"(?i)" + re.escape(w), " ", t)
+    t = re.sub(r"(?i)\(\d+\)|(?<![a-z])(eng(lish)?|mac|win(dows)?|pc)(?![a-z])", " ", t)
+    t = re.sub(r"\s*[-_]\s*(?=\d)|\s{2,}", " ", t).strip(" -_.")
+    t = re.sub(r"\s{2,}", " ", t)
+    if re.fullmatch(r"\d+(\.\d+)+[a-z]?", t):
+        t = "v" + t
+    return t or part
+
+
+def clean_game_name(n, keep_part=False):
+    """اسم معروض نظيف من عنوان F95 أو اسم مجلد أو ملف: يحذف عدد التنبيهات «(7)»، وبادئات F95
+    («Wolf RPG - Completed - »)، والوسوم [18+] [v1.2]، وما بعد « | »، واسم الملف بعد « — »، والإصدار والنظام في آخره."""
+    s = (n or "").strip()
+    if not s:
+        return s
+    orig = s
+    s = re.sub(r"^\(?\d{1,3}\)?\s+(?=(%s)\s*-)" % _NAME_TAGS, "", s, flags=re.I)  # «(7) RPGM - …» أو «7 QSP - …»
+    s = re.sub(r"^\(\d{1,3}\)\s+", "", s)
+    s = re.sub(r"^(\s*(%s)\s+-\s+)+" % _NAME_TAGS, "", s, flags=re.I)
+    s = re.sub(r"(?i)\s*\[(18\+|v?\d[^\]]*|pc|mac|win[^\]]*|completed|final|eng[^\]]*|[^\]]*update[^\]]*)\]", "", s).strip()
+    s = re.sub(r"(?i)\s{2,}\S+\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz)$", "", s)  # «Game  game-mac.zip» (اسم مجلد)
+    part = ""
+    if " — " in s:
+        s, part = [x.strip() for x in s.split(" — ", 1)]
+    if " | " in s:
+        s = s.split(" | ")[0].strip()
+    if "_" in s or (" " not in s and "-" in s):  # اسم ملف/مجلد: ntr_isekai-006-windows
+        for _ in range(4):
+            s2 = re.sub(r"(?i)[\s_-]+(%s|\d+)$" % _NAME_JUNK, "", s)
+            if s2 == s or len(s2) < 2:
+                break
+            s = s2
+        s = re.sub(r"[_]+|(?<=[a-z])-(?=[a-z])", " ", s, flags=re.I).strip()
+    else:
+        for _ in range(3):
+            s2 = re.sub(r"(?i)[\s_-]+(%s)$" % _NAME_JUNK, "", s)
+            if s2 == s or len(s2) < 2:
+                break
+            s = s2
+    s = s.strip(" -_|")
+    if s.islower() and orig.islower():  # ntr isekai ← Ntr Isekai
+        s = s.title()
+    if len(s) < 2:
+        return orig
+    if keep_part and part:
+        return s + " — " + _clean_part(s, part)
+    if part:  # جزء له معنى (Part II، Scene test) يبقى؛ اسم ملف أو نسخة أو اختصار الاسم (RnM 4_4 MAC) يُحذف
+        lbl = _clean_part(s, re.sub(r"(?i)\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz)$", "", part))
+        rest = re.sub(r"(?i)(?<![a-z])(%s|\d+)(?![a-z])" % _NAME_JUNK, " ", lbl)
+        words = re.findall(r"[A-Za-z]{2,}", rest)
+        ini = "".join(w[0] for w in re.findall(r"[A-Za-z]+", s)).upper()
+
+        def abbrev(w):  # RnM ← Rick and Morty
+            caps = re.sub(r"[^A-Z]", "", w)
+            it = iter(ini)
+            return len(caps) >= 2 and len(w) - len(caps) <= 1 and all(c in it for c in caps)
+        if words and not all(abbrev(w) for w in words):
+            return s + " — " + lbl
+    return s
 
 
 def lib_fix_names():
-    """أسماء أُعطيت للألعاب من اسم الملف المضغوط (5.86: «Edgefield — edgefield_v0.4.0_mac.zip»): نعيد الاسم الرسمي."""
+    """أسماء أُعطيت للألعاب من عنوان صفحة أو اسم ملف أو مجلد («(7) Wolf RPG - Completed - Game»،
+    «Honey Kingdom — HoneyKingdom-0.2.5b-mac»، «Futa Family | free | Update»): نعرضها باسمها النظيف.
+    الاسم الذي كتبه المستخدم بنفسه (إعادة التسمية) لا يُمس."""
     items = lib_load()
     ch = 0
     for x in items:
+        if x.get("name_user"):
+            continue
         n = x.get("name") or ""
-        if re.match(r"^\(\d+\)\s+\S", n) and re.search(F95_PREFIX_RE, n):
-            # 5.89.x: عنوان صفحة F95 مع عدد التنبيهات «(7) Wolf RPG - Completed - Game» ← «Game»
-            new = f95_title_parse(n)[0]
-            if new and new != n and not new.startswith("F95 "):
-                x["name"] = new
-                ch += 1
-                continue
-        m = re.match(r"^(.+?) — (.+)$", n)
-        if m and re.search(r"(?i)\.(zip|rar|7z|exe|dmg|pkg|apk|tar\.gz|tgz)$", m.group(2)):
-            part = upload_part_label(m.group(1), {"display_name": m.group(2)})
-            x["name"] = m.group(1) + (" — " + part if part else "")
+        new = clean_game_name(n, keep_part=bool(x.get("group")))
+        if new and new != n:
+            x["name"] = new
+            ch += 1
+        gn = x.get("group_name")
+        if gn and clean_game_name(gn) != gn:
+            x["group_name"] = clean_game_name(gn)
             ch += 1
     if ch:
         lib_save(items)
@@ -15865,8 +15934,9 @@ def lib_fix_names():
         jobs, dch = dl_load(), 0
         for j in jobs.values():
             t = j.get("title") or ""
-            if re.match(r"^\(\d+\)\s+\S", t) and re.search(F95_PREFIX_RE, t):
-                j["title"] = f95_title_parse(t)[0]
+            nt = clean_game_name(t, keep_part=True)
+            if nt and nt != t:
+                j["title"] = nt
                 dch += 1
         if dch:
             dl_save(jobs)
@@ -35115,7 +35185,7 @@ def qt_gui():
             e = lib_get(p) or {}
             name, ok = QtWidgets.QInputDialog.getText(self, "إعادة التسمية", "اسم اللعبة:", text=e.get("name", ""))
             if ok and name.strip():
-                lib_set(p, name=name.strip())
+                lib_set(p, name=name.strip(), name_user=True)  # لا يغيّره التنظيف التلقائي
                 self.refresh_library()
 
 

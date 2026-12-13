@@ -2986,5 +2986,41 @@ class ImportBlockedSite(unittest.TestCase):
             APP._http_page, APP._http, APP._media_steam = old
 
 
+class CleanGameNames(unittest.TestCase):
+    """«صلّح موضوع الاسم بشكل عام»: أسماء من عناوين F95 وأسماء الملفات والمجلدات تُعرض نظيفة."""
+
+    def test_names(self):
+        cases = {
+            "(7) Wolf RPG - Completed - Living With Sister: Monochrome Fantasy": "Living With Sister: Monochrome Fantasy",
+            "Honey Kingdom — HoneyKingdom-0.2.5b-mac": "Honey Kingdom",
+            "Edgefield — edgefield_v0.4.0_mac.zip": "Edgefield",
+            "7 RPGM - Completed - Zombies Retreat": "Zombies Retreat",
+            "Futa Family | free | 17.02.2025 Update": "Futa Family",
+            "Family Taboobs-0.0.2-win": "Family Taboobs",
+            "ntr-isekai-006-windows": "Ntr Isekai",
+            "House Chores [PC] v1.3.1": "House Chores",
+            "FutaDomWorld  futadomworld-mac.zip": "FutaDomWorld",
+            "Rick and Morty - A way back home — RnM 4_4 MAC": "Rick and Morty - A way back home",
+            "Project Ville - by FraMe": "Project Ville - by FraMe",
+            "Fallout 76": "Fallout 76", "Unity of Command": "Unity of Command", "ANNO:Mutationem": "ANNO:Mutationem",
+        }
+        for a, b in cases.items():
+            self.assertEqual(APP.clean_game_name(a), b, a)
+        self.assertEqual(APP.clean_game_name("[18+] Futa Quest — Part III - Futa Quest 2.15", keep_part=True),
+                         "Futa Quest — Part III 2.15")
+        self.assertEqual(APP.clean_game_name("[18+] Futa Quest — FutaQuest(3) 2.25 Eng", keep_part=True), "Futa Quest — v2.25")
+
+    def test_fix_library_keeps_user_names(self):
+        items = APP.lib_load()
+        try:
+            APP.lib_save([{"path": "/x/a", "name": "(7) Wolf RPG - Completed - Game One"},
+                          {"path": "/x/b", "name": "my_game-1.0-mac", "name_user": True}])
+            APP.lib_fix_names()
+            got = [x["name"] for x in APP.lib_load()]
+            self.assertEqual(got, ["Game One", "my_game-1.0-mac"])
+        finally:
+            APP.lib_save(items)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
