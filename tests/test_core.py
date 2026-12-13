@@ -2962,5 +2962,29 @@ class AliceSoftSystem4(unittest.TestCase):
                          "Living With Sister: Monochrome Fantasy")
 
 
+class ImportBlockedSite(unittest.TestCase):
+    """«استيراد» من متجر Kagura Games: الموقع يرد 403 فظهر «المفتاح (API) غير صحيح» — نبحث في Steam باسم الرابط."""
+
+    def test_403_falls_back_to_steam(self):
+        import urllib.error
+        old = (APP._http_page, APP._http, APP._media_steam)
+
+        def blocked(url, **kw):
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        try:
+            APP._http_page = blocked
+            APP._http = lambda u, **kw: {"items": [{"id": 2370150, "name": "Living with Sister: Monochrome Fantasy"}]}
+            APP._media_steam = lambda appid: {"source": "Steam", "appid": appid}
+            r = APP.media_from_url("https://kaguragames.com/product/living-with-sister-monochrome-fantasy/")
+            self.assertEqual(r["appid"], "2370150")
+            APP._http = lambda u, **kw: {"items": []}
+            with self.assertRaises(RuntimeError) as cm:
+                APP.media_from_url("https://kaguragames.com/product/living-with-sister-monochrome-fantasy/")
+            self.assertIn("kaguragames.com", str(cm.exception))
+            self.assertNotIn("API", str(cm.exception))
+        finally:
+            APP._http_page, APP._http, APP._media_steam = old
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

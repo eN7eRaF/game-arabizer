@@ -16500,10 +16500,36 @@ def _page_imgs(page, url):
     return out
 
 
+def _steam_find(name):
+    """رقم اللعبة في Steam بالبحث عن اسمها (تطابق الاسم أو بدايته)، أو None."""
+    q = urllib.parse.quote(name)
+    r = _http("https://store.steampowered.com/api/storesearch/?term=%s&l=english&cc=US" % q, timeout=15)
+    want = _norm_name(name)
+    for item in (r.get("items") or [])[:8]:
+        got = _norm_name(item.get("name"))
+        if got and (got == want or (len(want) > 4 and (got.startswith(want) or want.startswith(got))
+                                    and min(len(got), len(want)) / max(len(got), len(want)) > 0.6)):
+            return str(item["id"])
+    return None
+
+
 def _media_generic(url):
     """أي موقع آخر: العنوان والصورة والوصف من وسوم المشاركة (Open Graph) وأكبر الصور في الصفحة."""
     import html
-    page = _http_page(url, timeout=25).decode("utf-8", "replace")
+    try:
+        page = _http_page(url, timeout=25).decode("utf-8", "replace")
+    except Exception as ex:  # noqa
+        if not re.search(r"\b(401|403|429|503)\b|Forbidden|Too Many", str(ex)):
+            raise
+        # مواقع تحجب البرامج (Cloudflare — متجر Kagura Games): نبحث في Steam باسم اللعبة من الرابط نفسه
+        slug = re.sub(r"[-_]+", " ", urllib.parse.unquote(urllib.parse.urlparse(url).path.rstrip("/").split("/")[-1]))
+        slug = re.sub(r"\.\w{2,5}$|\b(v?\d+(\.\d+)+)\b", "", slug).strip()
+        appid = _steam_find(slug) if len(slug) > 3 else None
+        if appid:
+            return _media_steam(appid)
+        host = urllib.parse.urlparse(url).netloc.replace("www.", "")
+        raise RuntimeError("موقع %s يرفض طلبات البرامج (حماية من الروبوتات)، فلم أستطع قراءة الصفحة، ولم أجد اللعبة "
+                           "في Steam باسمها. الصق رابطها في Steam أو itch.io أو F95zone بدلاً منه." % host)
     _save_last_page(page)
 
     def meta(*names):
@@ -34364,7 +34390,8 @@ def qt_gui():
                     if url and not m:
                         err = "لم أستطع قراءة معلومات من هذه الصفحة."
                         if ent.get("_page_err"):
-                            err += "\n\nالسبب: " + friendly_error(Exception(ent["_page_err"]))
+                            pe = ent["_page_err"]  # رسالتنا العربية كما هي (friendly_error يحوّل أي 403 إلى «مفتاح API»)
+                            err += "\n\nالسبب: " + (pe if has_arabic(pe) else friendly_error(Exception(pe)))
                         ent.pop("_page_err", None)
                     find_wide(ent, allow_net=True)
                     find_hero(ent, allow_net=True)
