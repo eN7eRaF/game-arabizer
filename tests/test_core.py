@@ -3108,6 +3108,29 @@ class DownloadSpeed(unittest.TestCase):
         self.assertEqual(APP.fmt_eta(3600), "1 س")
         self.assertEqual(APP.fmt_eta(100800), "1 ي 4 س")
 
+    def test_ltr_wrap(self):
+        self.assertEqual(APP._ltr("94.1 MB"), "\u202a94.1 MB\u202c\u200f")
+
+    def test_thumb_from_store_art_and_library(self):
+        j = {"key": "itch:5#9", "base_key": "itch:5", "dest": os.path.join(HOME, "thumbgame")}
+        self.assertIsNone(APP.dl_thumb_path(j))
+        art = APP.store_art_path({"key": "itch:5"})
+        os.makedirs(os.path.dirname(art), exist_ok=True)
+        open(art, "wb").write(b"x" * 2000)
+        try:
+            self.assertEqual(APP.dl_thumb_path(j), art)
+        finally:
+            os.remove(art)
+        os.makedirs(os.path.join(j["dest"], "Game"), exist_ok=True)
+        cov = os.path.join(HOME, "cov.jpg")
+        open(cov, "wb").write(b"y" * 2000)
+        items = APP.lib_load()
+        try:
+            APP.lib_save(items + [{"path": os.path.join(j["dest"], "Game"), "name": "T", "cover": cov}])
+            self.assertEqual(APP.dl_thumb_path(j), cov)
+        finally:
+            APP.lib_save(items)
+
     def test_restart_resets(self):
         st = {}
         APP.dl_speed_update(st, 500, now=0)

@@ -308,12 +308,13 @@ def dl_status_text(self, j):
         return "⏳ إعادة التثبيت من الملف المحمّل…"
     if st == "downloading":
         a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
-        t = "⬇ %s / %s" % (fmt_size(a), fmt_size(b)) if b else "⬇ %s" % fmt_size(a)
+        # كل قيمة إنجليزية (94.1 MB) محصورة باتجاه يسار←يمين داخل سطر عربي، وإلا تتداخل الأرقام والوحدات
+        # في العرض («1.9 MB 94.1 • …MB / 78.2 GB») — سؤال المستخدم «ليش فيه رقمين بين الوحدة»
+        t = "\u200f⬇ %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a))
         if sp > 1:
-            t += "   •   %s/ث" % fmt_size(sp)
+            t += "   •   %s" % _ltr(fmt_size(sp) + "/s")
             if b > a:
-                left = (b - a) / sp
-                t += "   •   باقٍ %s" % fmt_eta(left)
+                t += "   •   باقٍ %s" % fmt_eta((b - a) / sp)
         return t
     if st == "installing":
         return "📦 فك الملفات وتثبيت اللعبة…"
@@ -329,7 +330,7 @@ def dl_status_text(self, j):
                    for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
                              if os.path.isdir(dl_archive_dir(j["store"], j["title"])) else []))
         tot = j.get("size") or 0
-        return "⏸ موقوف" + ("   •   %s من %s" % (fmt_size(part), fmt_size(tot)) if tot else
+        return "⏸ موقوف" + ("   •   %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                             ("   •   %s" % fmt_size(part) if part else ""))
     if st == "error":
         return "⚠ " + (j.get("err") or "فشل التحميل")[:120]
@@ -348,6 +349,15 @@ def dl_row(self, j):
     h.setContentsMargins(14, 10, 14, 10)
     h.setSpacing(14)
     key, st = j["key"], j.get("status")
+    # صورة مصغرة للعبة (غلاف المنصة، أو غلافها في المكتبة)، وأيقونة رمادية إن لم توجد — اعتمدها المستخدم
+    thumb = QtWidgets.QLabel("🖼")
+    thumb.setObjectName("dlThumb")
+    thumb.setFixedSize(DL_THUMB_W, DL_THUMB_H)
+    thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    thumb.setStyleSheet("QLabel#dlThumb{background:rgba(127,127,127,0.14);border-radius:10px;color:rgba(127,127,127,0.7);"
+                        "font-size:18px;}")
+    h.addWidget(thumb)
+    self.dl_thumb_load(thumb, j)
     mid = QtWidgets.QVBoxLayout()
     mid.setSpacing(4)
     top = QtWidgets.QHBoxLayout()
@@ -414,6 +424,28 @@ def dl_row(self, j):
     h.addLayout(btns)
     card_._info, card_._bar, card_._key, card_._job = info, bar, ("dl", key), j
     return card_
+
+
+def dl_thumb_load(self, lbl, j):
+    def show(path):
+        try:
+            if path and lbl is not None:
+                pm = make_cover(path, DL_THUMB_W, DL_THUMB_H, j.get("title") or "", "")
+                lbl.setPixmap(pm)
+                lbl.setText("")
+                lbl.setStyleSheet("")
+        except RuntimeError:  # الصف أُعيد بناؤه قبل وصول الصورة
+            pass
+    p = dl_thumb_path(j, allow_net=False)
+    if p:
+        show(p)
+        return
+    if j.get("image"):
+        def job():
+            pth = dl_thumb_path(j, allow_net=True)
+            if pth:
+                self.bridge.ui.emit(lambda: show(pth))
+        threading.Thread(target=job, daemon=True).start()
 
 
 def dl_section_items(self):

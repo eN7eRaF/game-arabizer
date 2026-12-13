@@ -146,6 +146,18 @@ def rollback():
 
 
 # ---------------------------------------------------------------------------------------------
+def shot(w, name):
+    """صورة للنافذة في مجلد SMOKE_SHOTS (يرفعها فحص الماك لتراجعها قبل الدمج)."""
+    d = os.environ.get("SMOKE_SHOTS")
+    if not d:
+        return
+    try:
+        os.makedirs(d, exist_ok=True)
+        w.grab().save(os.path.join(d, name + ".png"))
+    except Exception as e:  # noqa
+        print("shot %s: %r" % (name, e))
+
+
 def drive():
     home = H.fresh_home("arabizer-drive-")
     renpy, rpgm = sample_library(home)
@@ -385,6 +397,17 @@ def drive():
         ok("✔ صفحة اللعبة: الخلفية تتلوّن بلون المشهد المعروض")
         st_ = w.game_stage
         assert st_.art.feather, "حواف المعرض ليست ذائبة"
+        # المعرض الجديد: المصغّرات عمود مستقل لا يغطي الصورة، والأزرار تحت الصورة، والسهمان يتنقلان
+        if st_.strip.isVisible():
+            assert not st_.strip.geometry().intersects(st_.art.geometry()), "المصغّرات تغطي الصورة"
+        assert st_.bar.geometry().top() >= st_.art.geometry().bottom(), "شريط الأزرار فوق الصورة"
+        if len(st_.items) > 1:
+            c0 = st_.cur
+            st_.nav_btns[1].click()
+            yield 100
+            assert st_.cur == (c0 + 1) % len(st_.items), "سهم «التالي» لا يعمل"
+            assert st_.counter.text() == "%d / %d" % (st_.cur + 1, len(st_.items)), st_.counter.text()
+        shot(w, "game_page")
         assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
         # زر التعريب بحالاته + «العب معرّبة» + بطاقة جودة التعريب
         ab = w.gp["abtn"]
@@ -538,6 +561,24 @@ def drive():
         yield 100
         assert ("dl", "itch:991") not in w.ops_rows
         ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
+        # صف التنزيل: صورة مصغرة (أو أيقونة)، وسطر الحالة بقيم إنجليزية محصورة الاتجاه
+        app_mod.dl_save({"itch:993": {"key": "itch:993", "store": "itch", "id": 993, "title": "Smoke Thumb",
+                                      "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Thumb"),
+                                      "status": "downloading", "files": [], "t": time.time()}})
+        w.dl_prog["itch:993"] = (94 * 1024 * 1024, 78 * 1024 ** 3, 2 * 1024 * 1024)
+        w.open_ops()
+        w.ops_page_refresh(True)
+        yield 300
+        th_ = [l_ for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "dlThumb" and l_.isVisible()]
+        assert th_, "صف التنزيل بلا صورة مصغرة"
+        stx = w.dl_status_text(app_mod.dl_load()["itch:993"])
+        assert "\u202a" in stx and "/s" in stx and "باقٍ" in stx, repr(stx)
+        for _ in range(3):
+            yield 400  # تحديث سطر الحالة
+        shot(w, "downloads")
+        w.dl_prog.pop("itch:993", None)
+        w.dl_forget("itch:993")
+        yield 100
 
         state["step"] = "f95 browser download controls"  # Sentry APP-1: «إلغاء» تنزيل F95 كان يرمي AttributeError
         _sent, _cb = [], {}

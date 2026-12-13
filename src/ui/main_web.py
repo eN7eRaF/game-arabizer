@@ -203,6 +203,9 @@ def open_f95_store(self, url=None):
             self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                        actions=(("عرض التنزيلات", lambda: self.open_ops()),))
             self.ops_refresh()
+        elif d == "img":
+            dl_update(key, image=ev["url"])
+            self.ops_page_refresh(True)
         elif d == "prog":
             spd = getattr(self, "_web_spd", {})
             self._web_spd = spd

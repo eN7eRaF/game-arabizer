@@ -285,6 +285,12 @@ def web_helper_main(argv):
         req.setDownloadFileName(name)
         reqs[key] = req
         emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
+        # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
+        view.page().runJavaScript(
+            "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
+            "var i=document.querySelector('.message-threadStarterPost .bbWrapper img, .bbWrapper img');"
+            "return i?(i.getAttribute('data-src')||i.src||''):'';})()",
+            lambda u, key=key: emit(dl="img", key=key, url=u) if u and str(u).startswith("http") else None)
 
         def prog(*_a):
             emit(dl="prog", key=key, a=req.receivedBytes(), b=max(0, req.totalBytes()))

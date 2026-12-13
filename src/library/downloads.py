@@ -564,3 +564,34 @@ def fmt_eta(secs):
     if m:
         return "%d د %d ث" % (m, s) if s else "%d د" % m
     return "%d ث" % s
+
+
+def _ltr(s):
+    """نص إنجليزي/أرقام داخل سطر عربي: تضمين يسار←يمين ثم علامة يمين←يسار بعده."""
+    return "\u202a%s\u202c\u200f" % s
+
+
+def dl_thumb_path(j, allow_net=False):
+    """صورة مصغرة لتنزيل: غلاف المنصة المحفوظ (أو يُنزَّل)، وإلا غلاف اللعبة المثبتة في المكتبة."""
+    base = j.get("base_key") or (j.get("key") or "").split("#")[0]
+    if base:
+        g = {"key": base, "image": j.get("image")}
+        p = store_art_path(g)
+        if os.path.isfile(p):
+            return p
+        if allow_net and j.get("image"):
+            p = store_art_fetch(g)
+            if p:
+                return p
+    dest = os.path.abspath(j.get("dest") or "")
+    if dest and os.path.isdir(dest):
+        for e in lib_load():
+            ep = os.path.abspath(e.get("path") or "")
+            if ep == dest or ep.startswith(dest + os.sep):
+                try:
+                    c = find_cover(e, allow_net=False)
+                except Exception:  # noqa
+                    c = None
+                if c:
+                    return c
+    return None
