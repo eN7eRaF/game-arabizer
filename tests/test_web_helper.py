@@ -28,6 +28,27 @@ def main():
     spec.loader.exec_module(m)
     pages = [("plain", "data:text/html,<h1>hi</h1>"),
              ("popup", "data:text/html,<h1>hi</h1><script>setTimeout(function(){window.open('about:blank')},500)</script>")]
+    bare = r"""
+import sys, os
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtCore import Qt
+QtCore.QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+from PySide6 import QtWebEngineWidgets as W, QtWebEngineCore as C
+app = QtWidgets.QApplication(sys.argv)
+v = W.QWebEngineView()
+if os.environ.get("BARE_PROFILE"):
+    prof = C.QWebEngineProfile("t", app)
+    v.setPage(C.QWebEnginePage(prof, v))
+v.setHtml("<h1>hi</h1>")
+v.show()
+QtCore.QTimer.singleShot(5000, app.quit)
+sys.exit(app.exec())
+"""
+    for name, extra in (("bare", {}), ("bare-nosandbox", {"QTWEBENGINE_DISABLE_SANDBOX": "1"}),
+                        ("bare-profile-nosandbox", {"QTWEBENGINE_DISABLE_SANDBOX": "1", "BARE_PROFILE": "1"})):
+        e2 = dict(os.environ, PYTHONFAULTHANDLER="1", **extra)
+        r = subprocess.run([sys.executable, "-c", bare], env=e2, capture_output=True, text=True, timeout=90)
+        print("INFO %s rc=%s %s" % (name, r.returncode, r.stderr[-800:] if r.returncode else ""))
     bad = 0
     for (pname, page), safe in [(pg, False) for pg in pages] + [(pages[0], True)]:
         env = m.web_helper_env(safe)
