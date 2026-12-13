@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.91.2"
+VERSION = "5.92.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -19745,6 +19745,37 @@ def fmt_eta(secs):
     if m:
         return "%d د %d ث" % (m, s) if s else "%d د" % m
     return "%d ث" % s
+
+
+def _ltr(s):
+    """نص إنجليزي/أرقام داخل سطر عربي: تضمين يسار←يمين ثم علامة يمين←يسار بعده."""
+    return "\u202a%s\u202c\u200f" % s
+
+
+def dl_thumb_path(j, allow_net=False):
+    """صورة مصغرة لتنزيل: غلاف المنصة المحفوظ (أو يُنزَّل)، وإلا غلاف اللعبة المثبتة في المكتبة."""
+    base = j.get("base_key") or (j.get("key") or "").split("#")[0]
+    if base:
+        g = {"key": base, "image": j.get("image")}
+        p = store_art_path(g)
+        if os.path.isfile(p):
+            return p
+        if allow_net and j.get("image"):
+            p = store_art_fetch(g)
+            if p:
+                return p
+    dest = os.path.abspath(j.get("dest") or "")
+    if dest and os.path.isdir(dest):
+        for e in lib_load():
+            ep = os.path.abspath(e.get("path") or "")
+            if ep == dest or ep.startswith(dest + os.sep):
+                try:
+                    c = find_cover(e, allow_net=False)
+                except Exception:  # noqa
+                    c = None
+                if c:
+                    return c
+    return None
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
                ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -27965,16 +27996,16 @@ def qt_gui():
                 self._fade_in()  # ظهور تدريجي للصورة بدل القفزة
             self.update()
 
-        def _edge_mask(self, w, h):
+        def _edge_mask(self, w, h, frac=0.09):
             """قناع شفافية: الوسط معتم والحواف تتلاشى (يُحفظ لكل حجم)."""
-            key = (w, h)
+            key = (w, h, frac)
             m = getattr(self, "_mask", None)
             if m is not None and m[0] == key:
                 return m[1]
             img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
             img.fill(Qt.GlobalColor.transparent)
             q = QtGui.QPainter(img)
-            f = max(18.0, min(w, h) * 0.09)
+            f = max(18.0, min(w, h) * frac)
             gx = QtGui.QLinearGradient(0, 0, w, 0)
             gx.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
             gx.setColorAt(f / w, QtGui.QColor(0, 0, 0, 255))
@@ -28002,6 +28033,18 @@ def qt_gui():
             q.drawPixmap(QtCore.QRectF(0, 0, w, h), s, src)
             q.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
             q.drawImage(0, 0, self._edge_mask(w, h))
+            q.end()
+            return img
+
+        def _feathered_fit(self, s):
+            """المعرض: الصورة كاملة (بلا قص) وحوافها تذوب بعرض واسع في خلفية الصفحة (مثل GameHub)."""
+            w, h = max(1, s.width()), max(1, s.height())
+            img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(Qt.GlobalColor.transparent)
+            q = QtGui.QPainter(img)
+            q.drawPixmap(0, 0, s)
+            q.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+            q.drawImage(0, 0, self._edge_mask(w, h, 0.17))
             q.end()
             return img
 
@@ -28047,7 +28090,20 @@ def qt_gui():
             clip = QtGui.QPainterPath()
             clip.addRoundedRect(r, self.radius, self.radius)
             p.setClipPath(clip)
-            if self.pm is not None:
+            if self.pm is not None and getattr(self, "feather", False):
+                key = (self.width(), self.height(), "fit")
+                if not self._cache or self._cache[0] != key:
+                    mode = Qt.TransformationMode.FastTransformation if getattr(self, "fast", False) \
+                        else Qt.TransformationMode.SmoothTransformation
+                    self._cache = (key, self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, mode))
+                s = self._cache[1]
+                tr = QtCore.QRectF((self.width() - s.width()) / 2, (self.height() - s.height()) / 2, s.width(), s.height())
+                p.setClipping(False)  # لا إطار مدوّر: الحواف نفسها تذوب
+                p.setOpacity(self._fade)
+                p.drawImage(tr, self._feathered_fit(s))
+                p.setOpacity(1.0)
+                p.setClipPath(clip)
+            elif self.pm is not None:
                 key = (self.width(), self.height())
                 if not self._cache or self._cache[0] != key:
                     mode = Qt.TransformationMode.FastTransformation if getattr(self, "fast", False) \
@@ -28768,6 +28824,7 @@ def qt_gui():
             self.strip_anim = QtCore.QPropertyAnimation(self.strip_fx, b"opacity", self)
             self.strip_anim.setDuration(220)
             self.strip_shown = True
+            self.strip_fixed = True  # عمود مستقل بجانب الصورة (لا يغطيها): يبقى ظاهراً دائماً
             # الصور أيضاً: بعد ثوانٍ بلا حركة قرب الشريط يختفي، ويعود عند اقتراب الفأرة
             self.strip_idle = QtCore.QTimer(self)
             self.strip_idle.setSingleShot(True)
@@ -28808,6 +28865,24 @@ def qt_gui():
             self.art.contextMenuEvent = lambda e: self.item_menu(self.cur, e.globalPos())
             self.bar = bar
             bar.setParent(self)
+            # سهما التنقل وعدّاد «2 / 9» فوق الصورة
+            self.nav_btns = []
+            for d, txt in ((-1, "›"), (1, "‹")):  # في العربية: السابق يميناً والتالي يساراً
+                b = QtWidgets.QToolButton(self)
+                b.setObjectName("galNav")
+                b.setText(txt)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setFixedSize(34, 34)
+                b.setStyleSheet("QToolButton#galNav{background:rgba(0,0,0,0.38);color:white;border:none;border-radius:17px;"
+                                "font-size:20px;}QToolButton#galNav:hover{background:rgba(0,0,0,0.6);}")
+                b.clicked.connect(lambda *_, d=d: self.step(d))
+                b.setVisible(len(self.items) > 1)
+                self.nav_btns.append(b)
+            self.counter = QtWidgets.QLabel(self)
+            self.counter.setObjectName("galCount")
+            self.counter.setStyleSheet("QLabel#galCount{background:rgba(0,0,0,0.38);color:white;border-radius:9px;"
+                                       "padding:1px 8px;font-size:11px;}")
+            self.counter.setVisible(len(self.items) > 1)
             self.hold_until = 0.0
             self.select(0, user=False)
             # عرض الصور تلقائياً واحدة تلو الأخرى (يتوقف عند مرور الفأرة، أو بعد اختيارك صورة، أو أثناء مقطع)
@@ -28933,6 +29008,15 @@ def qt_gui():
             except RuntimeError:
                 pass
 
+        def step(self, d):
+            if self.items:
+                j = (self.cur + d) % len(self.items)
+                self.select(j)
+                try:
+                    self.strip.ensureWidgetVisible(self.thumbs[j], 0, 12)
+                except (RuntimeError, IndexError):
+                    pass
+
         def select(self, i, user=True):
             if not self.items:
                 self.art.set_image(None, self.name)
@@ -28940,6 +29024,9 @@ def qt_gui():
             i = max(0, min(i, len(self.items) - 1))
             self.cur = i
             it = self.items[i]
+            if getattr(self, "counter", None) is not None:
+                self.counter.setText("%d / %d" % (i + 1, len(self.items)))
+                self.counter.adjustSize()
             if user:  # اخترت صورة بنفسك: نوقف العرض التلقائي قليلاً لتتأملها
                 self.hold_until = time.time() + 20
                 self._muted_auto = False
@@ -28967,6 +29054,8 @@ def qt_gui():
                 threading.Thread(target=job, daemon=True).start()
 
         def show_strip(self, on):
+            if not on and getattr(self, "strip_fixed", False):
+                return
             if on == self.strip_shown:
                 return
             self.strip_shown = on
@@ -29115,31 +29204,43 @@ def qt_gui():
 
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
+            # عمود المصغّرات مستقل بجانب الصورة، والصورة كاملة بلا قص، وشريط الأزرار تحتها (لا يغطيها)
             w = self.width()
-            ah = max(240, min(520, int(w * 0.48)))
+            ah = max(240, min(520, int(w * 0.46)))
             bh = self.bar.sizeHint().height()
-            want = ah + 6
+            want = ah + bh + 18
             if self.minimumHeight() != want or self.maximumHeight() != want:
                 self.setMinimumHeight(want)
                 self.setMaximumHeight(want)
-            self.art.setGeometry(0, 0, w, ah)
-            tw = max(110, min(180, int(w * 0.15)))
-            th = int(tw * 0.56)
+            side = not self.strip.isHidden()
+            tw = max(110, min(170, int(w * 0.14))) if side else 0
+            th = int(tw * 0.5625)
             for t in self.thumbs:
                 t.setFixedSize(tw, th)
             if self.add_btn is not None:
                 self.add_btn.setFixedSize(tw, max(40, th // 2))
-            x = w - tw - 22 if self.isRightToLeft() else 22
-            self.strip.setGeometry(x, 22, tw, max(th, ah - 44))
-            self.strip.raise_()
+            gap = 16 if side else 0
+            rtl = self.isRightToLeft()
+            ax = 0 if rtl else tw + gap
+            aw = w - tw - gap
+            self.art.setGeometry(ax, 0, aw, ah)
+            if side:
+                self.strip.setGeometry(w - tw if rtl else 0, 0, tw, ah)
+                self.strip.raise_()
+            for b, x in zip(self.nav_btns, (ax + aw - 46, ax + 12) if rtl else (ax + 12, ax + aw - 46)):
+                b.move(int(x), int((ah - 34) / 2))
+                b.raise_()
+            self.counter.adjustSize()
+            self.counter.move(int(ax + (aw - self.counter.width()) / 2), ah - self.counter.height() - 10)
+            self.counter.raise_()
             bw = self.bar.sizeHint().width()
-            self.bar.setGeometry((w - bw) // 2, ah - bh - 22, bw, bh)
+            self.bar.setGeometry(int(ax + (aw - bw) / 2), ah + 12, bw, bh)
             self.bar.raise_()
 
         def paintEvent(self, ev):
-            """توهّج ضبابي بألوان المشهد الحالي خلف الصورة: يظهر عند حوافها الذائبة."""
+            """لا صندوق خلف الصورة: حوافها تذوب في خلفية الصفحة (المتلوّنة بلون المشهد عبر set_tone)."""
             pm = self.art.pm
-            if pm is None:
+            if pm is None or getattr(self.art, "feather", False):
                 return
             try:
                 k = pm.cacheKey()
@@ -29166,9 +29267,9 @@ def qt_gui():
             """زر التشغيل تغيّر نصه (تشغيل / جاري التشغيل / إنهاء اللعبة): نعيد قياس الشريط حتى لا يُقص النص."""
             try:
                 self.bar.adjustSize()
-                ah = self.art.height()
+                ag = self.art.geometry()
                 bw, bh = self.bar.sizeHint().width(), self.bar.sizeHint().height()
-                self.bar.setGeometry((self.width() - bw) // 2, ah - bh - 22, bw, bh)
+                self.bar.setGeometry(int(ag.x() + (ag.width() - bw) / 2), ag.height() + 12, bw, bh)
                 self.bar.raise_()
             except RuntimeError:
                 pass
@@ -29697,6 +29798,9 @@ def qt_gui():
     def web_engine():
         """True إن كان المتصفح المدمج مثبتاً، وإلا None (للتوافق مع الاستدعاءات القديمة)."""
         return True if web_engine_installed() else None
+
+
+    DL_THUMB_W, DL_THUMB_H = 112, 63  # صورة صف التنزيل (16:9)
 
 
     class _WebDl:
@@ -33450,12 +33554,13 @@ def qt_gui():
                 return "⏳ إعادة التثبيت من الملف المحمّل…"
             if st == "downloading":
                 a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
-                t = "⬇ %s / %s" % (fmt_size(a), fmt_size(b)) if b else "⬇ %s" % fmt_size(a)
+                # كل قيمة إنجليزية (94.1 MB) محصورة باتجاه يسار←يمين داخل سطر عربي، وإلا تتداخل الأرقام والوحدات
+                # في العرض («1.9 MB 94.1 • …MB / 78.2 GB») — سؤال المستخدم «ليش فيه رقمين بين الوحدة»
+                t = "\u200f⬇ %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a))
                 if sp > 1:
-                    t += "   •   %s/ث" % fmt_size(sp)
+                    t += "   •   %s" % _ltr(fmt_size(sp) + "/s")
                     if b > a:
-                        left = (b - a) / sp
-                        t += "   •   باقٍ %s" % fmt_eta(left)
+                        t += "   •   باقٍ %s" % fmt_eta((b - a) / sp)
                 return t
             if st == "installing":
                 return "📦 فك الملفات وتثبيت اللعبة…"
@@ -33471,7 +33576,7 @@ def qt_gui():
                            for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
                                      if os.path.isdir(dl_archive_dir(j["store"], j["title"])) else []))
                 tot = j.get("size") or 0
-                return "⏸ موقوف" + ("   •   %s من %s" % (fmt_size(part), fmt_size(tot)) if tot else
+                return "⏸ موقوف" + ("   •   %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                                     ("   •   %s" % fmt_size(part) if part else ""))
             if st == "error":
                 return "⚠ " + (j.get("err") or "فشل التحميل")[:120]
@@ -33490,6 +33595,15 @@ def qt_gui():
             h.setContentsMargins(14, 10, 14, 10)
             h.setSpacing(14)
             key, st = j["key"], j.get("status")
+            # صورة مصغرة للعبة (غلاف المنصة، أو غلافها في المكتبة)، وأيقونة رمادية إن لم توجد — اعتمدها المستخدم
+            thumb = QtWidgets.QLabel("🖼")
+            thumb.setObjectName("dlThumb")
+            thumb.setFixedSize(DL_THUMB_W, DL_THUMB_H)
+            thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            thumb.setStyleSheet("QLabel#dlThumb{background:rgba(127,127,127,0.14);border-radius:10px;color:rgba(127,127,127,0.7);"
+                                "font-size:18px;}")
+            h.addWidget(thumb)
+            self.dl_thumb_load(thumb, j)
             mid = QtWidgets.QVBoxLayout()
             mid.setSpacing(4)
             top = QtWidgets.QHBoxLayout()
@@ -33556,6 +33670,28 @@ def qt_gui():
             h.addLayout(btns)
             card_._info, card_._bar, card_._key, card_._job = info, bar, ("dl", key), j
             return card_
+
+
+        def dl_thumb_load(self, lbl, j):
+            def show(path):
+                try:
+                    if path and lbl is not None:
+                        pm = make_cover(path, DL_THUMB_W, DL_THUMB_H, j.get("title") or "", "")
+                        lbl.setPixmap(pm)
+                        lbl.setText("")
+                        lbl.setStyleSheet("")
+                except RuntimeError:  # الصف أُعيد بناؤه قبل وصول الصورة
+                    pass
+            p = dl_thumb_path(j, allow_net=False)
+            if p:
+                show(p)
+                return
+            if j.get("image"):
+                def job():
+                    pth = dl_thumb_path(j, allow_net=True)
+                    if pth:
+                        self.bridge.ui.emit(lambda: show(pth))
+                threading.Thread(target=job, daemon=True).start()
 
 
         def dl_section_items(self):
@@ -36244,6 +36380,9 @@ def qt_gui():
                     self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                                actions=(("عرض التنزيلات", lambda: self.open_ops()),))
                     self.ops_refresh()
+                elif d == "img":
+                    dl_update(key, image=ev["url"])
+                    self.ops_page_refresh(True)
                 elif d == "prog":
                     spd = getattr(self, "_web_spd", {})
                     self._web_spd = spd
@@ -40927,6 +41066,12 @@ def web_helper_main(argv):
         req.setDownloadFileName(name)
         reqs[key] = req
         emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
+        # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
+        view.page().runJavaScript(
+            "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
+            "var i=document.querySelector('.message-threadStarterPost .bbWrapper img, .bbWrapper img');"
+            "return i?(i.getAttribute('data-src')||i.src||''):'';})()",
+            lambda u, key=key: emit(dl="img", key=key, url=u) if u and str(u).startswith("http") else None)
 
         def prog(*_a):
             emit(dl="prog", key=key, a=req.receivedBytes(), b=max(0, req.totalBytes()))
@@ -42295,7 +42440,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2171), ('engines/twine_tyrano_godot_formats.py', 3398), ('engines/more_engines.py', 3765), ('engines/system4.py', 4527), ('translation/translator.py', 4918), ('engines/presets_detect.py', 5769), ('engines/html_unreal_wolf.py', 6089), ('engines/godot_kirikiri.py', 7386), ('engines/libgdx_java.py', 8141), ('platform/install_patches.py', 8833), ('engines/unity_infile.py', 9716), ('engines/fonts_live_hooks.py', 11520), ('engines/renpy_runtime.py', 13010), ('translation/names_live_server.py', 13976), ('translation/controller.py', 14485), ('library/library.py', 15417), ('library/covers_sgdb.py', 16244), ('library/versions_discovery.py', 17365), ('library/stores.py', 17922), ('library/storage.py', 18992), ('library/downloads.py', 19183), ('runners/wine_nwjs.py', 19748), ('runners/qsp_mkxp.py', 20284), ('runners/godot_runner.py', 21640), ('support/reports.py', 21782), ('engines/renpy_sdk_xunity.py', 22228), ('translation/arabize_game.py', 22760), ('screen/screen_core.py', 23220), ('ui/cli.py', 24721), ('ui/tk_gui.py', 24786), ('ui/qt_config.py', 25353), ('ui/qt_start.py', 25747), ('ui/widgets_basic.py', 25887), ('ui/widgets_pages.py', 27507), ('ui/screen_overlay.py', 29195), ('ui/web_portal.py', 29675), ('ui/main_window.py', 29723), ('bigscreen/main_bigscreen.py', 30042), ('ui/main_library.py', 30154), ('ui/main_game_page.py', 31034), ('ui/main_game_quality.py', 31923), ('ui/main_operations.py', 32073), ('ui/main_downloads.py', 33144), ('ui/main_play.py', 33681), ('ui/main_screen.py', 34137), ('update/main_update.py', 34572), ('ui/main_accounts_media.py', 34715), ('ui/main_stores.py', 35475), ('ui/main_web.py', 36043), ('ui/main_pages.py', 36279), ('ui/main_settings_extra.py', 37241), ('ui/main_nav.py', 37734), ('ui/main_jobs.py', 37924), ('ui/main_editor.py', 38675), ('ui/main_shared.py', 39038), ('bigscreen/gamepad.py', 39364), ('ui/qt_run.py', 40276), ('update/runtime_update.py', 40415), ('update/web_helper.py', 40644), ('update/sync.py', 41001), ('library/shared_library.py', 41222), ('update/icons.py', 41638), ('update/launch.py', 42299)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2171), ('engines/twine_tyrano_godot_formats.py', 3398), ('engines/more_engines.py', 3765), ('engines/system4.py', 4527), ('translation/translator.py', 4918), ('engines/presets_detect.py', 5769), ('engines/html_unreal_wolf.py', 6089), ('engines/godot_kirikiri.py', 7386), ('engines/libgdx_java.py', 8141), ('platform/install_patches.py', 8833), ('engines/unity_infile.py', 9716), ('engines/fonts_live_hooks.py', 11520), ('engines/renpy_runtime.py', 13010), ('translation/names_live_server.py', 13976), ('translation/controller.py', 14485), ('library/library.py', 15417), ('library/covers_sgdb.py', 16244), ('library/versions_discovery.py', 17365), ('library/stores.py', 17922), ('library/storage.py', 18992), ('library/downloads.py', 19183), ('runners/wine_nwjs.py', 19779), ('runners/qsp_mkxp.py', 20315), ('runners/godot_runner.py', 21671), ('support/reports.py', 21813), ('engines/renpy_sdk_xunity.py', 22259), ('translation/arabize_game.py', 22791), ('screen/screen_core.py', 23251), ('ui/cli.py', 24752), ('ui/tk_gui.py', 24817), ('ui/qt_config.py', 25384), ('ui/qt_start.py', 25778), ('ui/widgets_basic.py', 25918), ('ui/widgets_pages.py', 27538), ('ui/screen_overlay.py', 29296), ('ui/web_portal.py', 29776), ('ui/main_window.py', 29827), ('bigscreen/main_bigscreen.py', 30146), ('ui/main_library.py', 30258), ('ui/main_game_page.py', 31138), ('ui/main_game_quality.py', 32027), ('ui/main_operations.py', 32177), ('ui/main_downloads.py', 33248), ('ui/main_play.py', 33817), ('ui/main_screen.py', 34273), ('update/main_update.py', 34708), ('ui/main_accounts_media.py', 34851), ('ui/main_stores.py', 35611), ('ui/main_web.py', 36179), ('ui/main_pages.py', 36418), ('ui/main_settings_extra.py', 37380), ('ui/main_nav.py', 37873), ('ui/main_jobs.py', 38063), ('ui/main_editor.py', 38814), ('ui/main_shared.py', 39177), ('bigscreen/gamepad.py', 39503), ('ui/qt_run.py', 40415), ('update/runtime_update.py', 40554), ('update/web_helper.py', 40783), ('update/sync.py', 41146), ('library/shared_library.py', 41367), ('update/icons.py', 41783), ('update/launch.py', 42444)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
