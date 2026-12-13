@@ -313,7 +313,7 @@ def dl_status_text(self, j):
             t += "   •   %s/ث" % fmt_size(sp)
             if b > a:
                 left = (b - a) / sp
-                t += "   •   باقٍ %s" % ("%d د" % (left // 60 + 1) if left >= 60 else "%d ث" % left)
+                t += "   •   باقٍ %s" % fmt_eta(left)
         return t
     if st == "installing":
         return "📦 فك الملفات وتثبيت اللعبة…"

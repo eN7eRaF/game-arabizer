@@ -190,7 +190,8 @@ def tel_capture_msg(msg, level="error", tags=None, extra=None, wait=False, finge
 
 def tel_report_prev_crash(log_text):
     """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ): نرسل أهم سطر منه."""
-    if not log_text:
+    if not log_text or "Fatal Python error" not in log_text:
+        # خطأ عادي (Traceback) في جلسة أُغلقت بلا CLEAN_EXIT وصلنا وقت حدوثه: لا نعيده كانهيار (Sentry APP-2)
         return False
     first = log_text.splitlines()[0] if log_text else ""
     ver = re.search(r"Game Arabizer ([0-9.]+)", first)
