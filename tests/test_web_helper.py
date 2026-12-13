@@ -77,16 +77,22 @@ sys.exit(app.exec())
         time.sleep(4)  # الصفحة تُحمَّل وتفتح نافذة منبثقة / تبدأ تنزيلاً
         got_dl = []
         if pname.startswith("download"):
-            import select
+            import queue
+            import threading
+            q = queue.Queue()
+
+            def rd():
+                for ln in p.stdout:
+                    q.put(ln)
+            threading.Thread(target=rd, daemon=True).start()
             t1 = time.time()
-            while time.time() - t1 < 20 and p.poll() is None:
-                r_, _, _ = select.select([p.stdout], [], [], 1)
-                if r_:
-                    ln = p.stdout.readline()
-                    if '"dl"' in ln:
-                        got_dl.append(json.loads(ln)["dl"])
-                        if "done" in got_dl:
-                            break
+            while time.time() - t1 < 20 and "done" not in got_dl:
+                try:
+                    ln = q.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if '"dl"' in ln:
+                    got_dl.append(json.loads(ln)["dl"])
         alive = p.poll() is None
         if alive:
             p.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
