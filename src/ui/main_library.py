@@ -357,6 +357,11 @@ def build_home(self):
             ab_ = button("كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn", lambda k=kind: self.stores_open(k))
             brand_button(ab_, kind)
             lv.addWidget(ab_)
+        elif kind == "f95":  # متجر F95zone أسفل بطاقة الحساب (البطاقة نفسها تظهر بعد تسجيل الدخول فقط)
+            ab_ = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
+                         "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
+            ab_.setObjectName("f95StoreBtn")
+            lv.addWidget(ab_)
         self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
     f, lv = side_card("اربط منصاتك", "plus")
     lv.addWidget(label("اربط حساباتك لتظهر كل ألعابك هنا وتثبّتها بضغطة، ويجلب البرنامج صورها ومعلوماتها.",
