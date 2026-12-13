@@ -7,6 +7,7 @@ engines/renpy_qsp_formats.py
 engines/rgss_formats.py
 engines/twine_tyrano_godot_formats.py
 engines/more_engines.py
+engines/system4.py
 translation/translator.py
 engines/presets_detect.py
 engines/html_unreal_wolf.py
