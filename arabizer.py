@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.89.4"
+VERSION = "5.89.5"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -35286,8 +35286,10 @@ def qt_gui():
                 if crashed:
                     try:
                         os.makedirs(os.path.join(CACHE_DIR, "logs"), exist_ok=True)
-                        with open(os.path.join(CACHE_DIR, "logs", "web_helper.log"), "w", encoding="utf-8") as f:
-                            f.write("exit=%s status=%s safe=%s\n%s" % (code, status, safe, buf["err"].decode("utf-8", "replace")))
+                        with open(os.path.join(CACHE_DIR, "logs", "web_helper.log"), "w" if not safe else "a",
+                                  encoding="utf-8") as f:  # المحاولتان معاً (العادية ثم الآمنة)
+                            f.write("=== %s exit=%s status=%s safe=%s\n%s\n" % (VERSION, code, status, safe,
+                                                                              buf["err"].decode("utf-8", "replace")))
                     except OSError:
                         pass
                 on_exit(crashed, buf["events"])
@@ -39917,22 +39919,22 @@ def web_helper_main(argv):
     v.setSpacing(0)
     bar = QtWidgets.QHBoxLayout()
     bar.setContentsMargins(8, 4, 8, 4)
-    page = C.QWebEnginePage(prof, w)
+    def _ad(u):
+        try:
+            h = u.host().lower()
+        except Exception:  # noqa
+            return False
+        return any(h == d or h.endswith("." + d) for d in WEB_AD_HOSTS)
 
-    # حجب الإعلانات: شبكات الإعلانات المنبثقة والتحويلات التي تخطف الصفحة فلا يعمل «رجوع»
-    class Blocker(C.QWebEngineUrlRequestInterceptor):
-        def interceptRequest(self, info):
-            try:
-                h = info.requestUrl().host().lower()
-            except Exception:  # noqa
-                return
-            if any(h == d or h.endswith("." + d) for d in WEB_AD_HOSTS):
-                info.block(True)
-    blocker = Blocker(app)
-    try:
-        prof.setUrlRequestInterceptor(blocker)
-    except Exception:  # noqa
-        pass
+    class Page(C.QWebEnginePage):
+        """حجب الانتقال إلى صفحات شبكات الإعلانات (في خيط الواجهة؛ اعتراض الطلبات في خيط الشبكة كان يُسقط النافذة)."""
+
+        def acceptNavigationRequest(self, url, _type, is_main):
+            if is_main and _ad(url):
+                return False
+            return super().acceptNavigationRequest(url, _type, is_main)
+    page = Page(prof, w)
+
     popups = []
 
     class Popup(QtWidgets.QWidget):
@@ -39953,7 +39955,7 @@ def web_helper_main(argv):
             hb.addWidget(cb_)
             lv.addLayout(hb)
             self.view = PopView(self)
-            self.view.setPage(C.QWebEnginePage(prof, self.view))
+            self.view.setPage(Page(prof, self.view))
             self.view.urlChanged.connect(lambda u: self.lbl.setText(u.toString()[:110]))
             lv.addWidget(self.view, 1)
             popups.append(self)
