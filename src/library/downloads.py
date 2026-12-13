@@ -531,3 +531,21 @@ def dl_check_updates(keys=None):
         else:
             dl_update(key, update_ver=None)
     return out
+
+
+def dl_speed_update(st, a, now=None, window=6.0):
+    """سرعة التنزيل الحقيقية: الفرق بين أول وآخر قياس خلال آخر 6 ثوانٍ (ثانية واحدة على الأقل).
+    كانت تُحسب بين حدثين متتاليين، وأحداث المتصفح تصل أحياناً دفعة واحدة بفارق جزء من الألف من الثانية
+    فتظهر سرعات خيالية (78 GB/ث، باقٍ 7 ث). st: قاموس يحفظه المتصل لكل تنزيل."""
+    now = time.time() if now is None else now
+    win = st.setdefault("win", [])
+    if win and a < win[-1][1]:  # بدأ من جديد (استئناف/إعادة)
+        win.clear()
+        st["sp"] = 0.0
+    win.append((now, a))
+    while len(win) > 2 and now - win[0][0] > window:
+        win.pop(0)
+    span = win[-1][0] - win[0][0]
+    if span >= 1.0:
+        st["sp"] = (win[-1][1] - win[0][1]) / span
+    return st.get("sp", 0.0)

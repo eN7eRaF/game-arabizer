@@ -204,14 +204,9 @@ def open_f95_store(self, url=None):
                        actions=(("عرض التنزيلات", lambda: self.open_ops()),))
             self.ops_refresh()
         elif d == "prog":
-            old = self.dl_prog.get(key, (0, 0, 0.0))
-            tt = getattr(self, "_web_prog_t", {})
-            self._web_prog_t = tt
-            now = time.time()
-            dt = max(now - tt.get(key, now - 1), 1e-3)
-            tt[key] = now
-            sp = (ev["a"] - old[0]) / dt if old[0] else 0.0
-            self.dl_prog[key] = (ev["a"], ev["b"], (0.6 * old[2] + 0.4 * sp) if old[2] else sp)
+            spd = getattr(self, "_web_spd", {})
+            self._web_spd = spd
+            self.dl_prog[key] = (ev["a"], ev["b"], dl_speed_update(spd.setdefault(key, {}), ev["a"]))
         elif d == "done":
             self.web_dls.pop(key, None)
             self.dl_prog.pop(key, None)
