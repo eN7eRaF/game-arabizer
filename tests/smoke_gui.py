@@ -395,7 +395,8 @@ def drive():
         assert not ab.grab().isNull()
         ab.set_state("running", "استخراج النصوص…", -1)
         yield 120
-        assert not ab.grab().isNull()
+        ab = w.gp["abtn"]  # قد تُعاد بناء الصفحة خلال الانتظار (ويندوز): الزر القديم حُذف
+        assert ab is not None and not ab.grab().isNull()
         # على أجهزة الفحص البطيئة (ويندوز) قد يكون تعريب سابق لم ينتهِ بعد: ننتظره بدل الفشل
         t_end = time.time() + 30
         while True:
