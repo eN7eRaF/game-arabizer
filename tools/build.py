@@ -94,6 +94,15 @@ def build_text():
         if not body.endswith("\n"):
             raise SystemExit("%s: يجب أن ينتهي الملف بسطر جديد" % name)
         chunks.append(indent_part(body[:-1], int(m.group(1))) + "\n")
+    # جدول الوحدات (أول سطر لكل وحدة في الملف المبني): تقارير الأخطاء تعرض مكان الخطأ في src/ لا في arabizer.py
+    # يوضع قبل آخر وحدة (launch.py فيها تشغيل البرنامج) ليكون معرّفاً أثناء عمله؛ طوله 3 أسطر دائماً
+    names, starts, line = manifest(), [], 1
+    for i, (name, ch) in enumerate(zip(names, chunks)):
+        if i == len(chunks) - 1:
+            line += 3
+        starts.append((name, line))
+        line += ch.count("\n")
+    chunks.insert(len(chunks) - 1, "\n# جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)\n_SRC_PARTS = %r\n" % (starts,))
     text = "".join(chunks)
     compile(text, "arabizer.py", "exec")
     if not re.search(r'^VERSION = "[0-9.]+"', text[:4000], re.M):

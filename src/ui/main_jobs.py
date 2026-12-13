@@ -414,6 +414,12 @@ def start_job(self, folder, batch_label="", from_queue=False):
         except Exception as e:  # noqa
             import traceback
             self.bridge.log.emit(traceback.format_exc())
+            try:
+                _inf = detect_game(folder)
+            except Exception:  # noqa
+                _inf = {}
+            tel_capture_exc(*sys.exc_info(), tags={"kind": "arabize", "engine": _inf.get("engine"),
+                                                   "game": os.path.basename(os.path.abspath(folder))})
             self.bridge.failed.emit(str(e))
     threading.Thread(target=job, daemon=True).start()
 

@@ -687,6 +687,20 @@ def drive():
         assert not w.rep_ui["send"].isEnabled()
         assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerPill"], \
             "منطقة الخطر غير موجودة في «عام»"
+        # مفتاح «إرسال تقارير الأخطاء تلقائياً»: مفعّل افتراضياً، وإيقافه يوقف الإرسال فعلاً
+        assert w.tel_cb.isChecked(), "تقارير الأخطاء يجب أن تكون مفعّلة افتراضياً"
+        w.tel_cb.setChecked(False)
+        yield 100
+        _ne = os.environ.pop("ARABIZER_NO_TELEMETRY", None)
+        _ci = {k_: os.environ.pop(k_, None) for k_ in ("CI", "GITHUB_ACTIONS")}
+        try:
+            assert not app_mod.telemetry_enabled(), "إيقاف تقارير الأخطاء من الإعدادات لم يوقفها"
+        finally:
+            os.environ.update({k_: v_ for k_, v_ in _ci.items() if v_ is not None})
+            if _ne is not None:
+                os.environ["ARABIZER_NO_TELEMETRY"] = _ne
+        w.tel_cb.setChecked(True)
+        yield 100
         for key in ("general", "storage", "about"):
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)

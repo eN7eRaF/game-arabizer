@@ -485,6 +485,10 @@ def build_settings_shell(self, cards):
     rep_tok.editingFinished.connect(
         lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                  self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
+    tel_cb = QtWidgets.QCheckBox()
+    self.tel_cb = tel_cb
+    tel_cb.setChecked(cfg.get("telemetry", True) is not False)
+    tel_cb.toggled.connect(lambda on: (cfg.__setitem__("telemetry", bool(on)), save_cfg(cfg)))
     sync_cb = QtWidgets.QCheckBox()
     sync_cb.setChecked(cfg.get("tr_sync", True) is not False)
     sync_cb.toggled.connect(lambda on: (cfg.__setitem__("tr_sync", bool(on)), save_cfg(cfg)))
@@ -602,6 +606,10 @@ def build_settings_shell(self, cards):
             srow("globe", "رفع التقارير إلى GitHub",
                  "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                  % REPORT_REPO, rep_tok),
+            srow("chart", "إرسال تقارير الأخطاء تلقائياً",
+                 "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر فوراً ليُصلَح: نوع الخطأ ومكانه، والإصدار والنظام "
+                 "واسم اللعبة. بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى",
+                 tel_cb),
             srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
                  button("فتح", "pillBtn", lambda: self.show_settings("support"))),
         ]),

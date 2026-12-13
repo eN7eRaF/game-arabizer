@@ -27,6 +27,7 @@ def fresh_home(prefix="arabizer-test-"):
     home = tempfile.mkdtemp(prefix=prefix)
     os.environ["HOME"] = home
     os.environ["USERPROFILE"] = home
+    os.environ["ARABIZER_NO_TELEMETRY"] = "1"  # الفحوص لا ترسل شيئاً إلى Sentry
     os.environ.setdefault("XDG_RUNTIME_DIR", tempfile.mkdtemp(prefix="xdg-"))
     # لا نريد أن يحدّث البرنامج نفسه من GitHub أثناء الفحص
     with open(os.path.join(home, ".game_arabizer.json"), "w", encoding="utf-8") as f:
