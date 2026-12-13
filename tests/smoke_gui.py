@@ -542,8 +542,10 @@ def drive():
         _sent, _cb = [], {}
 
         class _FakeProc:
+            running = True
+
             def state(self):
-                return QtCore.QProcess.ProcessState.Running
+                return QtCore.QProcess.ProcessState.Running if self.running else QtCore.QProcess.ProcessState.NotRunning
 
             def write(self, b):
                 _sent.append(json.loads(bytes(b).decode("utf-8")))
@@ -563,6 +565,14 @@ def drive():
             got = [(c_.get("cmd"), c_.get("key")) for c_ in _sent]
             assert got == [("pause", "f95:777"), ("resume", "f95:777"), ("cancel", "f95:777")], got
             assert (app_mod.dl_load().get("f95:777") or {}).get("status") in (None, "cancelled")
+            # النافذة أُغلقت: «إيقاف» لا يترك التنزيل معلّقاً بلا رسالة (مراجعة Graphify)
+            _cb["ev"]({"key": "f95:778", "dl": "start", "id": 778, "title": "Smoke F95 2", "url": "https://x/z.zip"})
+            w.f95_proc.running = False
+            w.dl_pause("f95:778")
+            yield 100
+            assert app_mod.dl_load()["f95:778"]["status"] == "error", app_mod.dl_load()["f95:778"]
+            assert "f95:778" not in w.web_dls
+            app_mod.dl_cancel("f95:778")
         finally:
             QtWidgets.QMessageBox.question = _qq
             w.web_spawn, w.web_ready = _ws, _wr

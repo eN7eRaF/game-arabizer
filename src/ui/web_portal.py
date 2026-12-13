@@ -36,12 +36,14 @@ class _WebDl:
         pr = getattr(self.win, "f95_proc", None)
         if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
             self.win.web_send(pr, cmd=cmd, key=self.key)
+            return True
+        return False  # النافذة أُغلقت: المتصل يتصرف (مراجعة Graphify لـ #86)
 
     def pause(self):
-        self._send("pause")
+        return self._send("pause")
 
     def resume(self):
-        self._send("resume")
+        return self._send("resume")
 
     def cancel(self):
-        self._send("cancel")
+        return self._send("cancel")

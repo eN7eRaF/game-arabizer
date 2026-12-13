@@ -166,8 +166,11 @@ def dl_finished(self, key, path, msg, root):
 def dl_pause(self, key):
     wr = getattr(self, "web_dls", {}).get(key)
     if wr is not None:  # تنزيل من المتصفح المدمج (F95zone)
-        wr.pause()
-        dl_update(key, status="paused")
+        if wr.pause() is False:  # النافذة لم تعد تعمل: التنزيل انقطع فعلاً
+            self.web_dls.pop(key, None)
+            dl_update(key, status="error", err="أُغلقت نافذة F95zone — افتح صفحة اللعبة ونزّلها من جديد")
+        else:
+            dl_update(key, status="paused")
         self.ops_refresh()
         return
     if key == self.dl_active and self.dl_stop_ev is not None:
@@ -183,10 +186,11 @@ def dl_resume(self, key):
     self.dl_boot()
     wr = getattr(self, "web_dls", {}).get(key)
     if wr is not None:
-        wr.resume()
-        dl_update(key, status="downloading", err=None)
-        self.ops_page_refresh(True)
-        return
+        if wr.resume() is not False:
+            dl_update(key, status="downloading", err=None)
+            self.ops_page_refresh(True)
+            return
+        self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
     if (dl_load().get(key) or {}).get("store") == "f95":
         self.dl_open_browser(key)
         return
