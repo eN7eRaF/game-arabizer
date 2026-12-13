@@ -112,6 +112,7 @@ def _setup_crash_log():
             if ("Fatal Python error" in old or "Segmentation" in old or "Traceback" in old) \
                     and "CLEAN_EXIT" not in old:
                 PREV_CRASH[0] = old[-6000:]
+                tel_report_prev_crash(old[-20000:])  # في الخلفية: لا يؤخر الفتح
                 with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
                     f.write(old)
         f = open(CRASH_LOG, "w", encoding="utf-8", buffering=1)
@@ -123,6 +124,7 @@ def _setup_crash_log():
             pass
         sys.stderr = f
         _setup_crash_log.f = f
+        tel_install_thread_hook()
     except Exception:  # noqa
         pass
 

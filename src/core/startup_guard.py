@@ -97,6 +97,12 @@ def _guard_rollback(reason, details=""):
         return False
     _guard_save(st)
     _GUARD["active"] = False
+    try:  # يصلنا أن هذا الإصدار تعطّل على جهاز ما، قبل أن يُبلّغ أحد
+        tel_capture_msg("رجوع تلقائي من %s إلى %s: %s" % (VERSION, pv, reason), level="fatal",
+                        tags={"kind": "rollback", "rolled_to": pv}, extra={"details": (details or "")[-8000:]},
+                        wait=True, fingerprint="rollback:%s:%s" % (VERSION, reason[:60]))
+    except Exception:  # noqa
+        pass
     try:
         sys.stderr.write("\nROLLBACK %s -> %s: %s\n" % (VERSION, pv, reason))
         sys.stderr.flush()

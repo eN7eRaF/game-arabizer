@@ -53,6 +53,10 @@ def web_spawn(self, args, on_event, on_exit, safe=False):
                                                                       buf["err"].decode("utf-8", "replace")))
             except OSError:
                 pass
+            tel_capture_msg("انهيار المتصفح المدمج (exit=%s%s)" % (code, ", safe" if safe else ""), level="error",
+                            tags={"kind": "web_helper", "safe": safe},
+                            extra={"stderr": buf["err"].decode("utf-8", "replace")[-5000:]},
+                            fingerprint="web:%s:%s" % (status, safe))
         on_exit(crashed, buf["events"])
     pr.readyReadStandardOutput.connect(out)
     pr.readyReadStandardError.connect(err)

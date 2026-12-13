@@ -9,6 +9,9 @@ cd ../game-arabizer-reports && git pull -q && git log -15 --format='%ci %s' -- r
 python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<التقرير>.zip
 ```
 - اقرأ «وصف المستخدم» وصوره أولاً (مهارة `analyze-report`)، وقارن إصدار التقرير بآخر إصدار: ما أُصلح بعده لا يُعاد.
+- وراجع أخطاء Sentry الجديدة (تصل تلقائياً من كل المستخدمين منذ 5.91.0): أداة Sentry `search_issues`
+  (المنظمة `game-arabizer`، المشروع `game-arabizer-app`، `is:unresolved`). مكان الخطأ فيها بمسار `src/` ورقم السطر فيه.
+  بعد الإصلاح: `update_issue` بالحالة resolved مع رقم الإصدار.
 - إن لم يوجد تقرير جديد قل ذلك في سطر واحد وتابع الطلب.
 - في الرد: سطر لكل تقرير (اللعبة ← السبب ← ما أصلحته أو ما ينقص).
 

@@ -3022,5 +3022,66 @@ class CleanGameNames(unittest.TestCase):
             APP.lib_save(items)
 
 
+class Telemetry(unittest.TestCase):
+    """تقارير الأخطاء التلقائية (Sentry): المكان في src/، وإخفاء المسارات والمفاتيح، والإيقاف من الإعدادات."""
+
+    def setUp(self):
+        self.sent = []
+        self.old = (APP._tel_send, dict(APP._TEL), set(APP._TEL["seen"]))
+        APP._tel_send = lambda ev, wait=False, timeout=4: self.sent.append(ev) or True
+        APP._TEL["seen"] = set()
+        APP._TEL["sent"] = 0
+        os.environ.pop("ARABIZER_NO_TELEMETRY", None)
+        self.ci = {k: os.environ.pop(k, None) for k in ("CI", "GITHUB_ACTIONS")}
+
+    def tearDown(self):
+        APP._tel_send = self.old[0]
+        APP._TEL.update(self.old[1])
+        APP._TEL["seen"] = self.old[2]
+        os.environ["ARABIZER_NO_TELEMETRY"] = "1"
+        os.environ.update({k: v for k, v in self.ci.items() if v is not None})
+
+    def test_exception_frames_map_to_src_and_scrub(self):
+        home = os.path.expanduser("~")
+        try:
+            APP.s4_ain_load(os.path.join(home, "nope", "missing.ain"))
+        except OSError:
+            tp, val, tb = sys.exc_info()
+        self.assertTrue(APP.tel_capture_exc(tp, val, tb, tags={"kind": "test"}))
+        ev = self.sent[-1]
+        fr = [f for f in ev["exception"]["values"][0]["stacktrace"]["frames"] if f["in_app"]][-1]
+        self.assertEqual(fr["filename"], "src/engines/system4.py")
+        src = open(os.path.join(H.REPO, "src", "engines", "system4.py"), encoding="utf-8").read().splitlines()
+        self.assertIn("open(path", src[fr["lineno"] - 1])
+        self.assertNotIn(home, json.dumps(ev, ensure_ascii=False))
+        self.assertTrue(ev["release"].startswith("game-arabizer@"))
+        self.assertFalse(APP.tel_capture_exc(tp, val, tb))  # نفس الخطأ لا يُرسل مرتين في الجلسة
+
+    def test_secrets_hidden_and_disable(self):
+        s = APP._tel_scrub("token=ghp_abcdefghijklmnopqrstuvwxyz12 cookie: xf_user=12345abcdef sk-ant-abcdefghijklmnopqrstu")
+        for bad in ("ghp_abcdefghijklmnop", "12345abcdef", "sk-ant-abcdefghijklmn"):
+            self.assertNotIn(bad, s)
+        self.assertTrue(APP.tel_capture_msg("x", fingerprint="t1"))
+        cfgp = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
+        old = open(cfgp, encoding="utf-8").read()
+        try:
+            d = json.loads(old)
+            d["telemetry"] = False
+            open(cfgp, "w", encoding="utf-8").write(json.dumps(d))
+            self.assertFalse(APP.telemetry_enabled())
+            self.assertFalse(APP.tel_capture_msg("y", fingerprint="t2"))
+        finally:
+            open(cfgp, "w", encoding="utf-8").write(old)
+
+    def test_prev_crash_summary(self):
+        log = ("Game Arabizer 5.89.3 | darwin | Python 3.12\nFatal Python error: Segmentation fault\n\n"
+               'Current thread 0x1 (most recent call first):\n  File "/x/arabizer.py", line 10 in web_login\n')
+        self.assertTrue(APP.tel_report_prev_crash(log))
+        ev = self.sent[-1]
+        self.assertIn("Segmentation fault", ev["message"]["formatted"])
+        self.assertEqual(ev["tags"]["crashed_version"], "5.89.3")
+        self.assertEqual(ev["level"], "fatal")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
