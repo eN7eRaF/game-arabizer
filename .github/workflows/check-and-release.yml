@@ -125,6 +125,15 @@ jobs:
         run: python tests/smoke_gui.py rollback
       - name: مكتبة تجريبية + تعريب + الشاشة الكبيرة
         run: python tests/smoke_gui.py drive
+        env:
+          SMOKE_SHOTS: smoke-shots
+      - name: صور الواجهة من الفحص (للمراجعة قبل الدمج)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-shots-mac
+          path: smoke-shots/
+          if-no-files-found: ignore
       - name: المتصفح المدمج (متجر F95zone والدخول الرسمي) يفتح بلا انهيار
         run: |
           V=$(python -c "import PySide6; print('.'.join(PySide6.__version__.split('.')[:3]))")

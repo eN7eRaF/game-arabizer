@@ -460,16 +460,16 @@ class WideArt(QtWidgets.QFrame):
             self._fade_in()  # ظهور تدريجي للصورة بدل القفزة
         self.update()
 
-    def _edge_mask(self, w, h):
+    def _edge_mask(self, w, h, frac=0.09):
         """قناع شفافية: الوسط معتم والحواف تتلاشى (يُحفظ لكل حجم)."""
-        key = (w, h)
+        key = (w, h, frac)
         m = getattr(self, "_mask", None)
         if m is not None and m[0] == key:
             return m[1]
         img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
         img.fill(Qt.GlobalColor.transparent)
         q = QtGui.QPainter(img)
-        f = max(18.0, min(w, h) * 0.09)
+        f = max(18.0, min(w, h) * frac)
         gx = QtGui.QLinearGradient(0, 0, w, 0)
         gx.setColorAt(0, QtGui.QColor(0, 0, 0, 0))
         gx.setColorAt(f / w, QtGui.QColor(0, 0, 0, 255))
@@ -497,6 +497,18 @@ class WideArt(QtWidgets.QFrame):
         q.drawPixmap(QtCore.QRectF(0, 0, w, h), s, src)
         q.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
         q.drawImage(0, 0, self._edge_mask(w, h))
+        q.end()
+        return img
+
+    def _feathered_fit(self, s):
+        """المعرض: الصورة كاملة (بلا قص) وحوافها تذوب بعرض واسع في خلفية الصفحة (مثل GameHub)."""
+        w, h = max(1, s.width()), max(1, s.height())
+        img = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        q = QtGui.QPainter(img)
+        q.drawPixmap(0, 0, s)
+        q.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+        q.drawImage(0, 0, self._edge_mask(w, h, 0.17))
         q.end()
         return img
 
@@ -542,7 +554,20 @@ class WideArt(QtWidgets.QFrame):
         clip = QtGui.QPainterPath()
         clip.addRoundedRect(r, self.radius, self.radius)
         p.setClipPath(clip)
-        if self.pm is not None:
+        if self.pm is not None and getattr(self, "feather", False):
+            key = (self.width(), self.height(), "fit")
+            if not self._cache or self._cache[0] != key:
+                mode = Qt.TransformationMode.FastTransformation if getattr(self, "fast", False) \
+                    else Qt.TransformationMode.SmoothTransformation
+                self._cache = (key, self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, mode))
+            s = self._cache[1]
+            tr = QtCore.QRectF((self.width() - s.width()) / 2, (self.height() - s.height()) / 2, s.width(), s.height())
+            p.setClipping(False)  # لا إطار مدوّر: الحواف نفسها تذوب
+            p.setOpacity(self._fade)
+            p.drawImage(tr, self._feathered_fit(s))
+            p.setOpacity(1.0)
+            p.setClipPath(clip)
+        elif self.pm is not None:
             key = (self.width(), self.height())
             if not self._cache or self._cache[0] != key:
                 mode = Qt.TransformationMode.FastTransformation if getattr(self, "fast", False) \
@@ -1263,6 +1288,7 @@ class MediaStage(QtWidgets.QWidget):
         self.strip_anim = QtCore.QPropertyAnimation(self.strip_fx, b"opacity", self)
         self.strip_anim.setDuration(220)
         self.strip_shown = True
+        self.strip_fixed = True  # عمود مستقل بجانب الصورة (لا يغطيها): يبقى ظاهراً دائماً
         # الصور أيضاً: بعد ثوانٍ بلا حركة قرب الشريط يختفي، ويعود عند اقتراب الفأرة
         self.strip_idle = QtCore.QTimer(self)
         self.strip_idle.setSingleShot(True)
@@ -1303,6 +1329,24 @@ class MediaStage(QtWidgets.QWidget):
         self.art.contextMenuEvent = lambda e: self.item_menu(self.cur, e.globalPos())
         self.bar = bar
         bar.setParent(self)
+        # سهما التنقل وعدّاد «2 / 9» فوق الصورة
+        self.nav_btns = []
+        for d, txt in ((-1, "›"), (1, "‹")):  # في العربية: السابق يميناً والتالي يساراً
+            b = QtWidgets.QToolButton(self)
+            b.setObjectName("galNav")
+            b.setText(txt)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedSize(34, 34)
+            b.setStyleSheet("QToolButton#galNav{background:rgba(0,0,0,0.38);color:white;border:none;border-radius:17px;"
+                            "font-size:20px;}QToolButton#galNav:hover{background:rgba(0,0,0,0.6);}")
+            b.clicked.connect(lambda *_, d=d: self.step(d))
+            b.setVisible(len(self.items) > 1)
+            self.nav_btns.append(b)
+        self.counter = QtWidgets.QLabel(self)
+        self.counter.setObjectName("galCount")
+        self.counter.setStyleSheet("QLabel#galCount{background:rgba(0,0,0,0.38);color:white;border-radius:9px;"
+                                   "padding:1px 8px;font-size:11px;}")
+        self.counter.setVisible(len(self.items) > 1)
         self.hold_until = 0.0
         self.select(0, user=False)
         # عرض الصور تلقائياً واحدة تلو الأخرى (يتوقف عند مرور الفأرة، أو بعد اختيارك صورة، أو أثناء مقطع)
@@ -1428,6 +1472,15 @@ class MediaStage(QtWidgets.QWidget):
         except RuntimeError:
             pass
 
+    def step(self, d):
+        if self.items:
+            j = (self.cur + d) % len(self.items)
+            self.select(j)
+            try:
+                self.strip.ensureWidgetVisible(self.thumbs[j], 0, 12)
+            except (RuntimeError, IndexError):
+                pass
+
     def select(self, i, user=True):
         if not self.items:
             self.art.set_image(None, self.name)
@@ -1435,6 +1488,9 @@ class MediaStage(QtWidgets.QWidget):
         i = max(0, min(i, len(self.items) - 1))
         self.cur = i
         it = self.items[i]
+        if getattr(self, "counter", None) is not None:
+            self.counter.setText("%d / %d" % (i + 1, len(self.items)))
+            self.counter.adjustSize()
         if user:  # اخترت صورة بنفسك: نوقف العرض التلقائي قليلاً لتتأملها
             self.hold_until = time.time() + 20
             self._muted_auto = False
@@ -1462,6 +1518,8 @@ class MediaStage(QtWidgets.QWidget):
             threading.Thread(target=job, daemon=True).start()
 
     def show_strip(self, on):
+        if not on and getattr(self, "strip_fixed", False):
+            return
         if on == self.strip_shown:
             return
         self.strip_shown = on
@@ -1610,31 +1668,43 @@ class MediaStage(QtWidgets.QWidget):
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
+        # عمود المصغّرات مستقل بجانب الصورة، والصورة كاملة بلا قص، وشريط الأزرار تحتها (لا يغطيها)
         w = self.width()
-        ah = max(240, min(520, int(w * 0.48)))
+        ah = max(240, min(520, int(w * 0.46)))
         bh = self.bar.sizeHint().height()
-        want = ah + 6
+        want = ah + bh + 18
         if self.minimumHeight() != want or self.maximumHeight() != want:
             self.setMinimumHeight(want)
             self.setMaximumHeight(want)
-        self.art.setGeometry(0, 0, w, ah)
-        tw = max(110, min(180, int(w * 0.15)))
-        th = int(tw * 0.56)
+        side = not self.strip.isHidden()
+        tw = max(110, min(170, int(w * 0.14))) if side else 0
+        th = int(tw * 0.5625)
         for t in self.thumbs:
             t.setFixedSize(tw, th)
         if self.add_btn is not None:
             self.add_btn.setFixedSize(tw, max(40, th // 2))
-        x = w - tw - 22 if self.isRightToLeft() else 22
-        self.strip.setGeometry(x, 22, tw, max(th, ah - 44))
-        self.strip.raise_()
+        gap = 16 if side else 0
+        rtl = self.isRightToLeft()
+        ax = 0 if rtl else tw + gap
+        aw = w - tw - gap
+        self.art.setGeometry(ax, 0, aw, ah)
+        if side:
+            self.strip.setGeometry(w - tw if rtl else 0, 0, tw, ah)
+            self.strip.raise_()
+        for b, x in zip(self.nav_btns, (ax + aw - 46, ax + 12) if rtl else (ax + 12, ax + aw - 46)):
+            b.move(int(x), int((ah - 34) / 2))
+            b.raise_()
+        self.counter.adjustSize()
+        self.counter.move(int(ax + (aw - self.counter.width()) / 2), ah - self.counter.height() - 10)
+        self.counter.raise_()
         bw = self.bar.sizeHint().width()
-        self.bar.setGeometry((w - bw) // 2, ah - bh - 22, bw, bh)
+        self.bar.setGeometry(int(ax + (aw - bw) / 2), ah + 12, bw, bh)
         self.bar.raise_()
 
     def paintEvent(self, ev):
-        """توهّج ضبابي بألوان المشهد الحالي خلف الصورة: يظهر عند حوافها الذائبة."""
+        """لا صندوق خلف الصورة: حوافها تذوب في خلفية الصفحة (المتلوّنة بلون المشهد عبر set_tone)."""
         pm = self.art.pm
-        if pm is None:
+        if pm is None or getattr(self.art, "feather", False):
             return
         try:
             k = pm.cacheKey()
@@ -1661,9 +1731,9 @@ class MediaStage(QtWidgets.QWidget):
         """زر التشغيل تغيّر نصه (تشغيل / جاري التشغيل / إنهاء اللعبة): نعيد قياس الشريط حتى لا يُقص النص."""
         try:
             self.bar.adjustSize()
-            ah = self.art.height()
+            ag = self.art.geometry()
             bw, bh = self.bar.sizeHint().width(), self.bar.sizeHint().height()
-            self.bar.setGeometry((self.width() - bw) // 2, ah - bh - 22, bw, bh)
+            self.bar.setGeometry(int(ag.x() + (ag.width() - bw) / 2), ag.height() + 12, bw, bh)
             self.bar.raise_()
         except RuntimeError:
             pass
