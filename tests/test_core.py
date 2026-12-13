@@ -3081,6 +3081,38 @@ class Telemetry(unittest.TestCase):
         self.assertIn("Segmentation fault", ev["message"]["formatted"])
         self.assertEqual(ev["tags"]["crashed_version"], "5.89.3")
         self.assertEqual(ev["level"], "fatal")
+        # Traceback عادي (أُرسل وقت حدوثه) في جلسة بلا CLEAN_EXIT ليس انهياراً
+        self.assertFalse(APP.tel_report_prev_crash("Game Arabizer 5.91.0\nTraceback (most recent call last):\n"
+                                                   "AttributeError: 'bool' object has no attribute 'cancel'\n"))
+
+
+class DownloadSpeed(unittest.TestCase):
+    """«قيم التحميل غير واقعية»: 78.2 GB/ث وباقٍ 7 ث لتنزيل F95 — أحداث تصل دفعة واحدة."""
+
+    def test_burst_events_do_not_explode(self):
+        st = {}
+        t0 = 1000.0
+        MB = 1024 * 1024
+        # 10 MB/ث حقيقية، لكن الأحداث تصل كل ثانيتين دفعة واحدة بفارق 1ms
+        for i in range(1, 11):
+            for k in range(5):
+                sp = APP.dl_speed_update(st, int((i * 2 + k * 0.4) * 10 * MB), now=t0 + i * 2 + k * 0.001)
+        self.assertLess(sp, 15 * MB)
+        self.assertGreater(sp, 5 * MB)
+
+    def test_eta_units(self):
+        self.assertEqual(APP.fmt_eta(7), "7 ث")
+        self.assertEqual(APP.fmt_eta(200), "3 د 20 ث")
+        self.assertEqual(APP.fmt_eta(120), "2 د")
+        self.assertEqual(APP.fmt_eta(8100), "2 س 15 د")
+        self.assertEqual(APP.fmt_eta(3600), "1 س")
+        self.assertEqual(APP.fmt_eta(100800), "1 ي 4 س")
+
+    def test_restart_resets(self):
+        st = {}
+        APP.dl_speed_update(st, 500, now=0)
+        APP.dl_speed_update(st, 900, now=2)
+        self.assertEqual(APP.dl_speed_update(st, 10, now=3), 0.0)  # استئناف من البداية: لا سرعة سالبة
 
 
 if __name__ == "__main__":

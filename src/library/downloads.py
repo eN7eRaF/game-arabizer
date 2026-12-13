@@ -531,3 +531,36 @@ def dl_check_updates(keys=None):
         else:
             dl_update(key, update_ver=None)
     return out
+
+
+def dl_speed_update(st, a, now=None, window=6.0):
+    """سرعة التنزيل الحقيقية: الفرق بين أول وآخر قياس خلال آخر 6 ثوانٍ (ثانية واحدة على الأقل).
+    كانت تُحسب بين حدثين متتاليين، وأحداث المتصفح تصل أحياناً دفعة واحدة بفارق جزء من الألف من الثانية
+    فتظهر سرعات خيالية (78 GB/ث، باقٍ 7 ث). st: قاموس يحفظه المتصل لكل تنزيل."""
+    now = time.time() if now is None else now
+    win = st.setdefault("win", [])
+    if win and a < win[-1][1]:  # بدأ من جديد (استئناف/إعادة)
+        win.clear()
+        st["sp"] = 0.0
+    win.append((now, a))
+    while len(win) > 2 and now - win[0][0] > window:
+        win.pop(0)
+    span = win[-1][0] - win[0][0]
+    if span >= 1.0:
+        st["sp"] = (win[-1][1] - win[0][1]) / span
+    return st.get("sp", 0.0)
+
+
+def fmt_eta(secs):
+    """الوقت الباقي بالثواني والدقائق والساعات (والأيام): «45 ث»، «3 د 20 ث»، «2 س 15 د»، «1 ي 4 س»."""
+    s = max(0, int(round(secs)))
+    d, s = divmod(s, 86400)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    if d:
+        return "%d ي %d س" % (d, h) if h else "%d ي" % d
+    if h:
+        return "%d س %d د" % (h, m) if m else "%d س" % h
+    if m:
+        return "%d د %d ث" % (m, s) if s else "%d د" % m
+    return "%d ث" % s

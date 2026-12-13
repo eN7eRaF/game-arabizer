@@ -98,16 +98,10 @@ def dl_kick(self):
     ev = threading.Event()
     self.dl_stop_ev = ev
     self.stores_busy.add(dl_base_key(key))
-    last = [0.0, 0, 0.0]  # وقت آخر قياس، المحمّل حينها، السرعة
+    spd = {}
 
     def prog(a, b):
-        now = time.time()
-        if now - last[0] >= 0.7:
-            if last[0]:
-                sp = (a - last[1]) / max(now - last[0], 1e-3)
-                last[2] = sp if not last[2] else 0.6 * last[2] + 0.4 * sp
-            last[0], last[1] = now, a
-        self.dl_prog[key] = (a, b, last[2])
+        self.dl_prog[key] = (a, b, dl_speed_update(spd, a))
 
     def log(t):
         self.bridge.ui.emit(lambda t=t: self.statusBar().showMessage(t, 4000))
@@ -319,7 +313,7 @@ def dl_status_text(self, j):
             t += "   •   %s/ث" % fmt_size(sp)
             if b > a:
                 left = (b - a) / sp
-                t += "   •   باقٍ %s" % ("%d د" % (left // 60 + 1) if left >= 60 else "%d ث" % left)
+                t += "   •   باقٍ %s" % fmt_eta(left)
         return t
     if st == "installing":
         return "📦 فك الملفات وتثبيت اللعبة…"
