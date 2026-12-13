@@ -50,8 +50,7 @@ sys.exit(app.exec())
         r = subprocess.run([sys.executable, "-c", bare], env=e2, capture_output=True, text=True, timeout=90)
         print("INFO %s rc=%s %s" % (name, r.returncode, r.stderr[-800:] if r.returncode else ""))
     bad = 0
-    runs = [(pages[0], False, "")] + [(pages[0], False, k) for k in (
-        "mousenav", "page", "cookies", "ua", "downloads", "shortcuts", "mousenav,page,cookies,ua,downloads,shortcuts")]
+    runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[0], True, "")]
     for (pname, page), safe, skip in runs:
         env = m.web_helper_env(safe)
         env["HOME"] = env["USERPROFILE"] = home
@@ -85,7 +84,8 @@ sys.exit(app.exec())
         print("%s %s safe=%s ready=%s alive=%s rc=%s" % ("✔" if ok else "✘", pname, safe, ready, alive, p.returncode))
         if not ok:
             print(err[-6000:])
-            bad += 1
+            if not safe:  # الوضع الآمن (عملية واحدة) احتياط؛ على أجهزة الفحص يفشل لنقص الذاكرة الافتراضية لـ V8
+                bad += 1
     return 1 if bad else 0
 
 

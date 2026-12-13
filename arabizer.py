@@ -40023,19 +40023,8 @@ def web_helper_main(argv):
     for seq in ("Ctrl+]", "Alt+Right"):
         QtGui.QShortcut(QtGui.QKeySequence(seq), w, view.forward)
 
-    class MouseNav(QtCore.QObject):  # زرا الرجوع والتقدم في الماوس
-        def eventFilter(self, obj, ev):
-            if ev.type() == QtCore.QEvent.Type.MouseButtonPress:
-                if ev.button() == Qt.MouseButton.BackButton:
-                    smart_back()
-                    return True
-                if ev.button() == Qt.MouseButton.ForwardButton:
-                    view.forward()
-                    return True
-            return False
-    mnav = MouseNav(app)
-    if not _web_skip("mousenav"):
-        app.installEventFilter(mnav)
+    # زرا الرجوع/التقدم في الماوس يتعامل معهما المتصفح نفسه. (مرشّح أحداث على مستوى التطبيق كان يُسقط النافذة
+    # على الماك: Segmentation fault في كل صفحة — كشفه فحص tests/test_web_helper.py)
     addr = QtWidgets.QLabel("")
     bar.addWidget(addr, 1)
     note = QtWidgets.QLabel(args.get("note") or "")
