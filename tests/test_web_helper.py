@@ -50,7 +50,10 @@ sys.exit(app.exec())
         r = subprocess.run([sys.executable, "-c", bare], env=e2, capture_output=True, text=True, timeout=90)
         print("INFO %s rc=%s %s" % (name, r.returncode, r.stderr[-800:] if r.returncode else ""))
     bad = 0
-    runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[0], True, "")]
+    pages.append(("download", "data:text/html,<a id=d target=_blank href='data:application/octet-stream;base64,"
+                              "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==' download='game.zip'>dl</a>"
+                              "<script>setTimeout(function(){document.getElementById('d').click()},800)</script>"))
+    runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[2], False, ""), (pages[0], True, "")]
     for (pname, page), safe, skip in runs:
         env = m.web_helper_env(safe)
         env["HOME"] = env["USERPROFILE"] = home
@@ -58,7 +61,8 @@ sys.exit(app.exec())
         env["PYTHONFAULTHANDLER"] = "1"  # مكان الانهيار في بايثون إن حدث
         env["ARABIZER_WEB_SKIP"] = skip
         pname = pname + ("[-%s]" % skip if skip else "")
-        args = {"mode": "store", "url": page, "home": page, "title": "t"}
+        args = {"mode": "store", "url": page, "home": page, "title": "t",
+                "thread": {"id": "1", "url": "https://f95zone.to/threads/t.1/", "title": "Test Game [v1.0] [Dev]"}}
         p = subprocess.Popen([sys.executable, SCRIPT, "--web", json.dumps(args)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
         t0 = time.time()
@@ -70,7 +74,25 @@ sys.exit(app.exec())
             if '"ready"' in ln:
                 ready = True
                 break
-        time.sleep(4)  # الصفحة تُحمَّل وتفتح نافذة منبثقة
+        time.sleep(4)  # الصفحة تُحمَّل وتفتح نافذة منبثقة / تبدأ تنزيلاً
+        got_dl = []
+        if pname.startswith("download"):
+            import queue
+            import threading
+            q = queue.Queue()
+
+            def rd():
+                for ln in p.stdout:
+                    q.put(ln)
+            threading.Thread(target=rd, daemon=True).start()
+            t1 = time.time()
+            while time.time() - t1 < 20 and "done" not in got_dl:
+                try:
+                    ln = q.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if '"dl"' in ln:
+                    got_dl.append(json.loads(ln)["dl"])
         alive = p.poll() is None
         if alive:
             p.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
@@ -80,7 +102,10 @@ sys.exit(app.exec())
             except subprocess.TimeoutExpired:
                 p.kill()
         err = p.stderr.read()
-        ok = ready and alive and p.returncode == 0
+        ok = ready and alive and p.returncode == 0 and (not pname.startswith("download") or got_dl[:1] == ["start"]
+                                                         and "done" in got_dl)
+        if pname.startswith("download"):
+            print("download events:", got_dl)
         print("%s %s safe=%s ready=%s alive=%s rc=%s" % ("✔" if ok else "✘", pname, safe, ready, alive, p.returncode))
         if not ok:
             print(err[-6000:])
