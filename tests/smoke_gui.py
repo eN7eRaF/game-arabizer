@@ -557,18 +557,21 @@ def drive():
         state["step"] = "web login + f95 store"  # الدخول من الموقع الرسمي، ومتجر F95zone داخل البرنامج
         _c = app_mod.load_cfg()
         _had = _c.get("f95_cookie")
-        w.stores_build_chips()
         if not _had:
-            assert w.findChild(QtWidgets.QPushButton, "f95LinkBtn") is not None, "زر ربط F95zone مفقود"
             _c["f95_cookie"] = "xf_user=test"
             app_mod.save_cfg(_c)
-            w.stores_build_chips()
-        yield 100
-        assert w.findChild(QtWidgets.QPushButton, "f95StoreBtn") is not None, "زر متجر F95zone لم يظهر بعد الدخول"
+        w.go(0)
+        w.accounts_side_update()
+        yield 200
+        _fb = w.findChild(QtWidgets.QPushButton, "f95StoreBtn")
+        assert _fb is not None, "زر متجر F95zone مفقود في بطاقة الحساب"
+        assert not w.acct_ui["f95"]["card"].isHidden(), "بطاقة F95zone (وزر المتجر) مخفية بعد الدخول"
         if not _had:
             _c.pop("f95_cookie", None)
             app_mod.save_cfg(_c)
-            w.stores_build_chips()
+            w.accounts_side_update()
+            yield 100
+            assert w.acct_ui["f95"]["card"].isHidden(), "بطاقة F95zone ظاهرة بلا دخول"
         assert app_mod.load_cfg  # noqa
         _wp = w.f95_game_title({"id": "1", "title": "Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone"})
         assert _wp == ("My Game", "v1.2"), _wp
