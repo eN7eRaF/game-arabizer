@@ -227,6 +227,26 @@ def batch_ui(self):
     self.batch_results = []
     self.batch_next()
 
+def arabize_all_parts(self, p):
+    """لعبة بأجزاء (Futa Quest Part I/II/III): يعرّب كل الأجزاء الموجودة واحداً تلو الآخر.
+    النصوص المشتركة بين الأجزاء تُترجم مرة واحدة (ذاكرة الترجمة)، فالأجزاء التالية أسرع."""
+    parts = [x["path"] for x in lib_group_members(lib_get(p) or {}) if os.path.isdir(x.get("path") or "")]
+    if len(parts) < 2:
+        self.start_job(p)
+        return
+    parts = [q for q in parts if self.game_closed_ok(q)]
+    if not parts or self.need_key():
+        return
+    if self.busy or getattr(self, "batch", None):  # عملية جارية: تنضم الأجزاء لقائمة الانتظار
+        for q in parts:
+            self.start_job(q)
+        return
+    self.batch = list(parts)
+    self.batch_total = len(parts)
+    self.batch_results = []
+    self.statusBar().showMessage("🌐 تعريب كل الأجزاء (%d)…" % len(parts), 6000)
+    self.batch_next()
+
 def batch_next(self):
     if not getattr(self, "batch", None):
         self.batch_done()

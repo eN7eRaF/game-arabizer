@@ -31018,6 +31018,11 @@ def qt_gui():
                 pc.currentIndexChanged.connect(lambda i, c=pc: c.itemData(i) != p and QtCore.QTimer.singleShot(
                     0, lambda q=c.itemData(i): self.open_game(q)))
                 tr.addWidget(pc)
+                allb = button("🌐 عرّب كل الأجزاء", "flat", lambda: self.arabize_all_parts(p))
+                allb.setObjectName("allPartsBtn")
+                allb.setToolTip("يعرّب الأجزاء الـ%d واحداً تلو الآخر؛ النصوص المشتركة تُترجم مرة واحدة" % len(_parts))
+                allb.setEnabled(exists)
+                tr.addWidget(allb)
             pills = QtWidgets.QHBoxLayout()
             pills.setSpacing(6)
             pills.addWidget(pill(st if st != "معرّبة" else "معرّبة 100%", tone))
@@ -32400,6 +32405,9 @@ def qt_gui():
             # ─── التعريب ───
             t = m.addMenu("🌐  التعريب")
             t.addAction("🌐  متابعة التعريب / تحديث", lambda *_: main.start_job(p))
+            _np = len(lib_group_members(it)) if it.get("group") else 1
+            if _np > 1:
+                t.addAction("🌐  عرّب كل الأجزاء (%d)" % _np, lambda *_: main.arabize_all_parts(p))
             t.addAction("✏️  مراجعة الترجمة", lambda *_: main.open_editor(p))
             t.addAction("🚩  الجمل المُبلّغ عنها (F8 داخل اللعبة)", lambda *_: main.open_flags(p))
             ra = t.addAction("✨  تحسين الترجمة بالذكاء الاصطناعي في الخلفية")
@@ -38085,6 +38093,26 @@ def qt_gui():
             self.batch_results = []
             self.batch_next()
 
+        def arabize_all_parts(self, p):
+            """لعبة بأجزاء (Futa Quest Part I/II/III): يعرّب كل الأجزاء الموجودة واحداً تلو الآخر.
+    النصوص المشتركة بين الأجزاء تُترجم مرة واحدة (ذاكرة الترجمة)، فالأجزاء التالية أسرع."""
+            parts = [x["path"] for x in lib_group_members(lib_get(p) or {}) if os.path.isdir(x.get("path") or "")]
+            if len(parts) < 2:
+                self.start_job(p)
+                return
+            parts = [q for q in parts if self.game_closed_ok(q)]
+            if not parts or self.need_key():
+                return
+            if self.busy or getattr(self, "batch", None):  # عملية جارية: تنضم الأجزاء لقائمة الانتظار
+                for q in parts:
+                    self.start_job(q)
+                return
+            self.batch = list(parts)
+            self.batch_total = len(parts)
+            self.batch_results = []
+            self.statusBar().showMessage("🌐 تعريب كل الأجزاء (%d)…" % len(parts), 6000)
+            self.batch_next()
+
         def batch_next(self):
             if not getattr(self, "batch", None):
                 self.batch_done()
@@ -42223,7 +42251,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3739), ('engines/system4.py', 4501), ('translation/translator.py', 4892), ('engines/presets_detect.py', 5739), ('engines/html_unreal_wolf.py', 6059), ('engines/godot_kirikiri.py', 7356), ('engines/libgdx_java.py', 8110), ('platform/install_patches.py', 8802), ('engines/unity_infile.py', 9677), ('engines/fonts_live_hooks.py', 11481), ('engines/renpy_runtime.py', 12971), ('translation/names_live_server.py', 13886), ('translation/controller.py', 14395), ('library/library.py', 15326), ('library/covers_sgdb.py', 16149), ('library/versions_discovery.py', 17266), ('library/stores.py', 17822), ('library/storage.py', 18880), ('library/downloads.py', 19071), ('runners/wine_nwjs.py', 19662), ('runners/qsp_mkxp.py', 20197), ('runners/godot_runner.py', 21553), ('support/reports.py', 21695), ('engines/renpy_sdk_xunity.py', 22141), ('translation/arabize_game.py', 22666), ('screen/screen_core.py', 23126), ('ui/cli.py', 24627), ('ui/tk_gui.py', 24692), ('ui/qt_config.py', 25259), ('ui/qt_start.py', 25651), ('ui/widgets_basic.py', 25791), ('ui/widgets_pages.py', 27411), ('ui/screen_overlay.py', 29119), ('ui/web_portal.py', 29599), ('ui/main_window.py', 29650), ('bigscreen/main_bigscreen.py', 29969), ('ui/main_library.py', 30081), ('ui/main_game_page.py', 30959), ('ui/main_game_quality.py', 31848), ('ui/main_operations.py', 31998), ('ui/main_downloads.py', 33069), ('ui/main_play.py', 33638), ('ui/main_screen.py', 34084), ('update/main_update.py', 34505), ('ui/main_accounts_media.py', 34648), ('ui/main_stores.py', 35408), ('ui/main_web.py', 35976), ('ui/main_pages.py', 36215), ('ui/main_settings_extra.py', 37177), ('ui/main_nav.py', 37670), ('ui/main_jobs.py', 37860), ('ui/main_editor.py', 38611), ('ui/main_shared.py', 38974), ('bigscreen/gamepad.py', 39300), ('ui/qt_run.py', 40212), ('update/runtime_update.py', 40351), ('update/web_helper.py', 40566), ('update/sync.py', 40929), ('library/shared_library.py', 41150), ('update/icons.py', 41566), ('update/launch.py', 42227)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3739), ('engines/system4.py', 4501), ('translation/translator.py', 4892), ('engines/presets_detect.py', 5739), ('engines/html_unreal_wolf.py', 6059), ('engines/godot_kirikiri.py', 7356), ('engines/libgdx_java.py', 8110), ('platform/install_patches.py', 8802), ('engines/unity_infile.py', 9677), ('engines/fonts_live_hooks.py', 11481), ('engines/renpy_runtime.py', 12971), ('translation/names_live_server.py', 13886), ('translation/controller.py', 14395), ('library/library.py', 15326), ('library/covers_sgdb.py', 16149), ('library/versions_discovery.py', 17266), ('library/stores.py', 17822), ('library/storage.py', 18880), ('library/downloads.py', 19071), ('runners/wine_nwjs.py', 19662), ('runners/qsp_mkxp.py', 20197), ('runners/godot_runner.py', 21553), ('support/reports.py', 21695), ('engines/renpy_sdk_xunity.py', 22141), ('translation/arabize_game.py', 22666), ('screen/screen_core.py', 23126), ('ui/cli.py', 24627), ('ui/tk_gui.py', 24692), ('ui/qt_config.py', 25259), ('ui/qt_start.py', 25651), ('ui/widgets_basic.py', 25791), ('ui/widgets_pages.py', 27411), ('ui/screen_overlay.py', 29119), ('ui/web_portal.py', 29599), ('ui/main_window.py', 29650), ('bigscreen/main_bigscreen.py', 29969), ('ui/main_library.py', 30081), ('ui/main_game_page.py', 30959), ('ui/main_game_quality.py', 31853), ('ui/main_operations.py', 32003), ('ui/main_downloads.py', 33077), ('ui/main_play.py', 33646), ('ui/main_screen.py', 34092), ('update/main_update.py', 34513), ('ui/main_accounts_media.py', 34656), ('ui/main_stores.py', 35416), ('ui/main_web.py', 35984), ('ui/main_pages.py', 36223), ('ui/main_settings_extra.py', 37185), ('ui/main_nav.py', 37678), ('ui/main_jobs.py', 37868), ('ui/main_editor.py', 38639), ('ui/main_shared.py', 39002), ('bigscreen/gamepad.py', 39328), ('ui/qt_run.py', 40240), ('update/runtime_update.py', 40379), ('update/web_helper.py', 40594), ('update/sync.py', 40957), ('library/shared_library.py', 41178), ('update/icons.py', 41594), ('update/launch.py', 42255)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
