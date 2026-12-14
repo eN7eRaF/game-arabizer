@@ -805,7 +805,7 @@ def _f95_img(u):
     u = (u or "").strip()
     if u.startswith("//"):
         u = "https:" + u
-    return re.sub(r"^https?://preview\.f95zone\.to/", "https://attachments.f95zone.to/", u)
+    return re.sub(r"^https?://preview\.f95zone\.(to|com)/", r"https://attachments.f95zone.\1/", u)
 
 
 def _media_f95_thread(url, hint=None):
@@ -825,7 +825,7 @@ def _media_f95_thread(url, hint=None):
 
     def add(u):
         u = _f95_img(html.unescape(u)).replace("/thumb/", "/")
-        if "attachments.f95zone.to/" in u and re.search(r"(?i)\.(png|jpe?g|webp|gif)(\?|$)", u) and u not in imgs:
+        if re.search(r"attachments\.f95zone\.(?:to|com)/", u) and re.search(r"(?i)\.(png|jpe?g|webp|gif)(\?|$)", u) and u not in imgs:
             imgs.append(u)
     for m in re.finditer(r'(?is)<a[^>]*href=["\']([^"\']+)["\'][^>]*>\s*<img|<img[^>]*?(?:data-src|data-url|src)=["\']([^"\']+)', body):
         add(m.group(1) or m.group(2))
