@@ -547,18 +547,18 @@ def dl_speed_update(st, a, now=None, window=6.0):
 
 
 def fmt_eta(secs):
-    """الوقت الباقي بالثواني والدقائق والساعات (والأيام): «45 ث»، «3 د 20 ث»، «2 س 15 د»، «1 ي 4 س»."""
+    """الوقت الباقي بالإنجليزي مثل باقي سطر التنزيل (طلب المستخدم): «45s»، «3m 20s»، «2h 15m»، «1d 4h»."""
     s = max(0, int(round(secs)))
     d, s = divmod(s, 86400)
     h, s = divmod(s, 3600)
     m, s = divmod(s, 60)
     if d:
-        return "%d ي %d س" % (d, h) if h else "%d ي" % d
+        return "%dd %dh" % (d, h) if h else "%dd" % d
     if h:
-        return "%d س %d د" % (h, m) if m else "%d س" % h
+        return "%dh %dm" % (h, m) if m else "%dh" % h
     if m:
-        return "%d د %d ث" % (m, s) if s else "%d د" % m
-    return "%d ث" % s
+        return "%dm %ds" % (m, s) if s else "%dm" % m
+    return "%ds" % s
 
 
 def _ltr(s):

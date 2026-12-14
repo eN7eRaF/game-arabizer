@@ -61,6 +61,11 @@ def open_game(self, p):
         pc.currentIndexChanged.connect(lambda i, c=pc: c.itemData(i) != p and QtCore.QTimer.singleShot(
             0, lambda q=c.itemData(i): self.open_game(q)))
         tr.addWidget(pc)
+        allb = button("🌐 عرّب كل الأجزاء", "flat", lambda: self.arabize_all_parts(p))
+        allb.setObjectName("allPartsBtn")
+        allb.setToolTip("يعرّب الأجزاء الـ%d واحداً تلو الآخر؛ النصوص المشتركة تُترجم مرة واحدة" % len(_parts))
+        allb.setEnabled(exists)
+        tr.addWidget(allb)
     pills = QtWidgets.QHBoxLayout()
     pills.setSpacing(6)
     pills.addWidget(pill(st if st != "معرّبة" else "معرّبة 100%", tone))

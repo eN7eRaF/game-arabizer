@@ -572,13 +572,37 @@ def drive():
         th_ = [l_ for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "dlThumb" and l_.isVisible()]
         assert th_, "صف التنزيل بلا صورة مصغرة"
         stx = w.dl_status_text(app_mod.dl_load()["itch:993"])
-        assert "\u202a" in stx and "/s" in stx and "باقٍ" in stx, repr(stx)
+        assert "\u202a" in stx and "/s" in stx and " left" in stx and "باقٍ" not in stx, repr(stx)
         for _ in range(3):
             yield 400  # تحديث سطر الحالة
         shot(w, "downloads")
         w.dl_prog.pop("itch:993", None)
         w.dl_forget("itch:993")
         yield 100
+
+        state["step"] = "arabize all parts"  # تقرير Futa Quest: «هل تعربت الجزء الأول فقط أم كل الأجزاء»
+        _pd = [os.path.join(home, "PartsGame", n_) for n_ in ("Part I", "Part II", "Part III")]
+        for d_ in _pd:
+            os.makedirs(d_, exist_ok=True)
+        _items0 = app_mod.lib_load()
+        app_mod.lib_save(_items0 + [{"path": d_, "name": "Parts — " + os.path.basename(d_), "group": "g-parts",
+                                     "group_name": "Parts"} for d_ in _pd])
+        _bn, _jq = w.batch_next, list(w.jq)
+        _got = []
+        w.batch_next = lambda: _got.append(list(w.batch or []))
+        try:
+            w.open_game(_pd[1])
+            yield 300
+            _ab = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "allPartsBtn"]
+            assert _ab and _ab[0].isVisible(), "زر «عرّب كل الأجزاء» غير ظاهر في صفحة لعبة بأجزاء"
+            w.arabize_all_parts(_pd[1])
+            assert _got and sorted(_got[0]) == sorted(_pd), _got
+        finally:
+            w.batch_next = _bn
+            w.batch = None
+            w.jq[:] = _jq
+            app_mod.lib_save(_items0)
+        ok("✔ عرّب كل الأجزاء: الأجزاء الثلاثة في دفعة واحدة")
 
         state["step"] = "f95 browser download controls"  # Sentry APP-1: «إلغاء» تنزيل F95 كان يرمي AttributeError
         _sent, _cb = [], {}

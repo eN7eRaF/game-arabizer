@@ -3101,12 +3101,12 @@ class DownloadSpeed(unittest.TestCase):
         self.assertGreater(sp, 5 * MB)
 
     def test_eta_units(self):
-        self.assertEqual(APP.fmt_eta(7), "7 ث")
-        self.assertEqual(APP.fmt_eta(200), "3 د 20 ث")
-        self.assertEqual(APP.fmt_eta(120), "2 د")
-        self.assertEqual(APP.fmt_eta(8100), "2 س 15 د")
-        self.assertEqual(APP.fmt_eta(3600), "1 س")
-        self.assertEqual(APP.fmt_eta(100800), "1 ي 4 س")
+        self.assertEqual(APP.fmt_eta(7), "7s")
+        self.assertEqual(APP.fmt_eta(200), "3m 20s")
+        self.assertEqual(APP.fmt_eta(120), "2m")
+        self.assertEqual(APP.fmt_eta(8100), "2h 15m")
+        self.assertEqual(APP.fmt_eta(3600), "1h")
+        self.assertEqual(APP.fmt_eta(100800), "1d 4h")
 
     def test_ltr_wrap(self):
         self.assertEqual(APP._ltr("94.1 MB"), "\u202a94.1 MB\u202c\u200f")

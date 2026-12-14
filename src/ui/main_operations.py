@@ -404,6 +404,9 @@ def build_game_menu(self, p, it):
     # ─── التعريب ───
     t = m.addMenu("🌐  التعريب")
     t.addAction("🌐  متابعة التعريب / تحديث", lambda *_: main.start_job(p))
+    _np = len(lib_group_members(it)) if it.get("group") else 1
+    if _np > 1:
+        t.addAction("🌐  عرّب كل الأجزاء (%d)" % _np, lambda *_: main.arabize_all_parts(p))
     t.addAction("✏️  مراجعة الترجمة", lambda *_: main.open_editor(p))
     t.addAction("🚩  الجمل المُبلّغ عنها (F8 داخل اللعبة)", lambda *_: main.open_flags(p))
     ra = t.addAction("✨  تحسين الترجمة بالذكاء الاصطناعي في الخلفية")
