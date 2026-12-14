@@ -22,7 +22,8 @@ ENGINE_PRESETS = {
     "vnjson": ("قصة HTML (vn-project / JSON)", "none"),
     "love": ("LÖVE / Love2D (Lua)", "reshape_reverse"),
     "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
-    "system4": ("AliceSoft System 4", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
+    "system4": ("AliceSoft System 4", "none"),
+    "electron": ("Electron (HTML/JS)", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
     "custom": ("مخصص", None),
 }
 
@@ -285,6 +286,13 @@ def detect_game(folder):
         r = res("qsp", qsps, root=os.path.abspath(groot))
         r["qsp_main"] = main
         return r
+    # --- Electron (HTML/JS بمشغّل Chromium): تعمل على الماك بلا Wine؛ نصوصها في كود JavaScript ---
+    ed = electron_dir(f)
+    if ed:
+        return {"engine": "electron", "label": ENGINE_PRESETS["electron"][0], "root": f, "files": [],
+                "note": "لعبة Electron: تعمل على جهازك بدون Wine (يُجهَّز مشغّلها عند أول تشغيل).\n"
+                        "تعريب نصوصها مباشرة غير مدعوم بعد لأنها داخل كود JavaScript؛ "
+                        "استخدم «ترجمة الشاشة» من صفحة اللعبة."}
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     return res("custom", [], "لم أتعرف على محرك هذه اللعبة، لذلك لم أعدّل أي ملف حفاظاً عليها.\n"
                          "تأكد أنك اخترت مجلد اللعبة الرئيسي (أو ملف ‎.app‎ على ماك).\n"

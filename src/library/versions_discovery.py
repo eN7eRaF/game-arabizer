@@ -419,7 +419,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron")
 
 
 def find_launch(entry):
@@ -487,6 +487,10 @@ def find_launch(entry):
             apps = []
         if apps:
             return {"kind": "app", "target": apps[0]}
+    if os.name != "nt" and entry.get("native") is not False:
+        ep = electron_plan(root)  # لعبة Electron بنسخة ويندوز: كودها JavaScript يعمل بـ Electron الرسمي للنظام
+        if ep:
+            return {"kind": "electron", "target": ep[0], "ver": ep[1]}
     if os.name != "nt" and "run_bepinex.sh" in names:
         return {"kind": "sh", "target": os.path.join(root, "run_bepinex.sh")}
     if os.name != "nt" and entry.get("native") is not False:

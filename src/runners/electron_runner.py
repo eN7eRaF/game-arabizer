@@ -1,0 +1,118 @@
+# @arabizer-part indent=0
+# =====================================================================
+# ألعاب Electron (HTML/JS بنسخة ويندوز) — تشغيل أصلي على الماك/لينكس بلا Wine
+# =====================================================================
+# لعبة Electron = مشغّل Chromium (‎.exe‎) + مجلد resources/app (أو app.asar) فيه كود اللعبة بـ JavaScript.
+# الكود نفسه يعمل على كل الأنظمة: نشغّله بـ Electron الرسمي للنظام وبنفس الإصدار المكتوب في ملف «version».
+# مثال: Son of Asia (SOA-electron-V89، Electron 41.0.3) — تقرير «اللعبة لا تفتح».
+ELECTRON_RELEASES = "https://github.com/electron/electron/releases/download/"
+
+
+def electron_home():
+    return os.path.join(CACHE_DIR, "electron")
+
+
+def electron_dir(root):
+    """مجلد مشغّل Electron داخل اللعبة (هي نفسها أو مجلد فرعي واحد)، أو None."""
+    cands = [root]
+    try:
+        cands += [os.path.join(root, n) for n in sorted(os.listdir(root))
+                  if os.path.isdir(os.path.join(root, n)) and not n.startswith(".")]
+    except OSError:
+        return None
+    for d in cands:
+        res = os.path.join(d, "resources")
+        app = os.path.join(res, "app")
+        has_app = os.path.isfile(os.path.join(app, "package.json")) or os.path.isfile(os.path.join(res, "app.asar"))
+        chromium = os.path.isfile(os.path.join(d, "LICENSES.chromium.html")) or \
+            os.path.isfile(os.path.join(d, "chrome_100_percent.pak"))
+        if has_app and chromium:
+            return d
+    return None
+
+
+def electron_version(d):
+    """إصدار Electron الذي بُنيت به اللعبة (ملف «version» بجانب المشغّل)، أو None."""
+    try:
+        with open(os.path.join(d, "version"), encoding="utf-8", errors="replace") as f:
+            v = f.read().strip().lstrip("v")
+        return v if re.fullmatch(r"\d+\.\d+\.\d+", v) else None
+    except OSError:
+        return None
+
+
+def electron_plan(root):
+    """(مجلد كود اللعبة أو app.asar، الإصدار) للتشغيل الأصلي، أو None."""
+    d = electron_dir(root)
+    if not d:
+        return None
+    ver = electron_version(d)
+    if not ver:
+        return None
+    app = os.path.join(d, "resources", "app")
+    if not os.path.isfile(os.path.join(app, "package.json")):
+        app = os.path.join(d, "resources", "app.asar")
+    return app, ver
+
+
+def electron_asset(ver):
+    arm = platform_machine() in ("aarch64", "arm64")
+    if sys.platform == "darwin":
+        return "electron-v%s-darwin-%s.zip" % (ver, "arm64" if arm else "x64")
+    return "electron-v%s-linux-%s.zip" % (ver, "arm64" if arm else "x64")
+
+
+def find_electron(ver):
+    d = os.path.join(electron_home(), ver)
+    if sys.platform == "darwin":
+        p = os.path.join(d, "Electron.app", "Contents", "MacOS", "Electron")
+    else:
+        p = os.path.join(d, "electron")
+    return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+
+
+def install_electron(ver, progress=None, step=print):
+    """يحمّل Electron الرسمي بالإصدار الذي بُنيت به اللعبة (مرة واحدة لكل إصدار، حوالي 100 ميغابايت)."""
+    import shutil
+    import subprocess
+    name = electron_asset(ver)
+    step("⏳ تحميل Electron %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    arc = download(ELECTRON_RELEASES + "v%s/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
+    step("⏳ فك الضغط...")
+    d = os.path.join(electron_home(), ver)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    if sys.platform == "darwin":
+        # ditto يحفظ الروابط الرمزية داخل Electron Framework (فك zip العادي يكسرها فلا يفتح التطبيق)
+        r = subprocess.run(["ditto", "-x", "-k", arc, d], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError("تعذر فك Electron: %s" % (r.stderr or "")[-300:])
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", d], capture_output=True)
+    else:
+        _unzip_to(arc, d)
+    exe = find_electron(ver)
+    if not exe:
+        raise RuntimeError("لم أجد Electron بعد فك الضغط")
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    return exe
+
+
+def run_electron(app, exe):
+    """يشغّل كود اللعبة بـ Electron؛ مسارات اللعبة (الحفظ، الإضافات) نسبية لمجلدها فتبقى كما هي."""
+    import subprocess
+    root = os.path.dirname(os.path.dirname(app))  # مجلد المشغّل الأصلي (فيه save و mods)
+    logp = os.path.join(CACHE_DIR, "logs", "electron_%s.log" % re.sub(r"\W+", "_", os.path.basename(root))[:60])
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+    lf = open(logp, "w", encoding="utf-8", errors="replace")
+    cmd = [exe, app]
+    lf.write("$ %s\n" % " ".join(cmd))
+    lf.flush()
+    env = dict(os.environ, ELECTRON_ENABLE_LOGGING="1")
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    p = subprocess.Popen(cmd, cwd=root, stdout=lf, stderr=subprocess.STDOUT, env=env)
+    p.arabizer_log = logp
+    p.arabizer_native = True
+    return p
