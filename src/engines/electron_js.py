@@ -141,16 +141,38 @@ def _ej_split_template(t, s, e):
     return "".join(out), exprs, hard
 
 
-def _ej_ternary_else(t, s):
-    """النص بعد «:» في «شرط ? "أ" : "ب"» (لا قيمة في كائن {"مفتاح": "ب"})."""
-    pre = t[max(0, s - 400):s].rstrip()
-    if not pre.endswith(":"):
-        return False
-    pre = pre[:-1].rstrip()
-    if not pre or pre[-1] not in "\"'`":
-        return False
-    k = pre.rfind(pre[-1], 0, len(pre) - 1)
-    return k > 0 and pre[:k].rstrip().endswith("?")
+_EJ_NAME = re.compile(r"[A-Z][\w'’-]*(?: [A-Z][\w'’-]*){0,3}(?: ?\([^()]{1,40}\))?$")  # Kaede Karen (Stepmother)
+
+
+def _ej_logic_literal(t, s, e):
+    """نص يُقارَن به أو مفتاح كائن أو فهرس: جزء من منطق اللعبة لا من كلامها."""
+    before, after = t[max(0, s - 8):s].rstrip(), t[e:e + 8].lstrip()
+    key = after.startswith(":") and before.endswith(("{", ","))  # {"مفتاح": …} لا «شرط ? `أ` : `ب`»
+    index = before.endswith("[") and re.search(r"[\w$\])]\s*\[$", t[max(0, s - 40):s])  # obj["…"] لا ["…", …]
+    return bool(key or index or before.endswith(("==", "!=", "case")) or after.startswith(("==", "!=")) or
+                re.search(r"\.(?:get|has|includes|indexOf|startsWith|endsWith)\($", before))
+
+
+def electron_logic_values(paths):
+    """كل نص يُقارَن به أو يُستخدم مفتاحاً في ملفات اللعبة: لا يُترجم في أي ملف (يُسنَد هنا ويُقارَن هناك)."""
+    vals = set()
+    for p in paths:
+        try:
+            t, _ = _read_text(p)
+        except (OSError, UnicodeError):
+            continue
+
+        every = os.path.basename(p) in ELECTRON_SKIP  # ملف مفاتيح (أسماء ← صور): كل نصوصه منطق
+
+        def visit(a, b):
+            for s, e in _ej_literals(t, a, b):
+                if every or _ej_logic_literal(t, s, e):
+                    vals.add(t[s + 1:e - 1])
+                if t[s] == "`":
+                    for (x, y), h in zip(*_ej_split_template(t, s, e)[1:]):
+                        visit(x + 2, y - 1)
+        visit(0, len(t))
+    return vals
 
 
 def _ej_unescape(s, q):
@@ -179,10 +201,9 @@ class ElectronJsHandler(Handler):
     def _segs(self, t, s, e):
         """مقاطع نص ثابت واحد [s, e): قائمة قواميس، والنطاقات الداخلية (${…} الصعبة) لمعالجتها مستقلة."""
         q = t[s]
-        before, after = t[max(0, s - 8):s].rstrip(), t[e:e + 8].lstrip()
-        key = after.startswith(":") and before.endswith(("{", ","))  # {"مفتاح": …} لا «شرط ? `أ` : `ب`»
-        if key or before.endswith(("==", "!=", "case", "[")) or after.startswith(("==", "!=", "]")):
-            return q, t[s + 1:e - 1], [], [], []  # نص يُقارَن أو مفتاح: ترجمته تغيّر منطق اللعبة
+        if _ej_logic_literal(t, s, e) or t[s + 1:e - 1] in getattr(self, "logic_values", ()):
+            return q, t[s + 1:e - 1], [], [], []  # نص يُقارَن أو مفتاح (هنا أو في ملف آخر): ترجمته تغيّر منطق اللعبة
+        before = t[max(0, s - 8):s].rstrip()
         if q == "`":
             masked, exprs, hard = _ej_split_template(t, s, e)
         else:
@@ -190,16 +211,25 @@ class ElectronJsHandler(Handler):
         inner = [(x + 2, y - 1) for (x, y), h in zip(exprs, hard) if h]
         if "<" in masked or ">" in masked or "\x03" in masked:
             spans = [(m.start(1), m.end(1)) for m in _EJ_SEG.finditer(masked)]
-        elif re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", masked) and \
-                (re.search(r"(\+=?|\(|\?|\breturn)$", before) or _ej_ternary_else(t, s)):
-            # جملة بلا وسوم تُعرض مباشرة (تُضاف للصفحة، أو تُمرَّر لدالة، أو تُعاد) — لا ما يُسنَد لمتغير:
-            # $JBZS.name = "Eikawa Noa (Bar Deacon)" يُقارَن بعدها ويُحفظ في ملفات الحفظ وتُربط به الصور
+        elif re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", masked) and not _EJ_NAME.match(masked) and \
+                not re.search(r"\.(?:name|id|key|type)\s*=$", before):
+            # جملة بلا وسوم: حوار يُسند لمتغير أو في قائمة أو يُعاد (5.93.1 — كانت تُستثنى فبقي نحو ألف سطر).
+            # الأسماء («Eikawa Noa (Bar Deacon)») و .name = … لا تُترجم: تُقارَن وتُحفظ في الحفظ وتُربط بها الصور
             spans = [(0, len(masked))]
         else:
             spans = []
         out = []
         for k, (a, b) in enumerate(spans):
             seg = masked[a:b]
+            # «${$XJ.name}: …» و«…❤${$SC.love}»: المتغير في أول المقطع أو آخره يبقى خارج الترجمة (لا يضيع منها)
+            pm = re.match(r"\s*(?:\x00\d+\x00\s*)+[:：]?\s*", seg)
+            if pm and pm.end() < len(seg):
+                a += pm.end()
+                seg = seg[pm.end():]
+            sm = re.search(r"\s*(?:\x00\d+\x00\s*)+$", seg)
+            if sm and sm.start() > 0:
+                b -= len(seg) - sm.start()
+                seg = seg[:sm.start()]
             core = seg.strip()
             if not _ej_prose(re.sub(r"\x00\d+\x00", "", core)):
                 continue
@@ -210,11 +240,33 @@ class ElectronJsHandler(Handler):
                         "ids": ids})
         return q, masked, exprs, out, inner
 
+    def _prepare(self, path):
+        """قيم المنطق من كل ملفات اللعبة (مرة لكل مجلد): ما يُقارَن في ملف لا يُترجم في غيره."""
+        norm = path.replace(os.sep, "/")
+        i = norm.rfind("/resources/app/")
+        if i < 0:
+            self.logic_values = set()
+            return
+        app = path[:i + len("/resources/app")]
+        cache = ElectronJsHandler.__dict__.get("_logic_cache")
+        if cache is None:
+            cache = {}
+            ElectronJsHandler._logic_cache = cache
+        if app not in cache:
+            files = []
+            for sub in ("js", "game"):
+                d = os.path.join(app, sub)
+                if os.path.isdir(d):
+                    files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith((".js", ".cjs"))]
+            cache[app] = electron_logic_values(files)
+        self.logic_values = cache[app]
+
     def _walk(self, t, a, b, fn):
         for s, e in _ej_literals(t, a, b):
             fn(s, e)
 
     def extract(self, path):
+        self._prepare(path)
         t, _ = _read_text(path)
         res = []
 
@@ -258,16 +310,25 @@ class ElectronJsHandler(Handler):
         return "".join(parts)
 
     def write(self, path, out_path, tr):
+        self._prepare(path)
         t, bom = _read_text(path)
         _write_text(out_path, self._render_code(t, 0, len(t), tr), bom)
 
 
+ELECTRON_SKIP = ("npc-portrait-key.cjs", "bundled-save-english.cjs")  # أسماء مفاتيح للصور / قراءة ملفات الحفظ
+ELECTRON_GAME_TEXT = ("english-display.cjs", "item-display.cjs", "missing-person-cases.cjs",
+                      "police-call-transcripts.cjs")  # نصوص العرض: الأماكن، الأدلة، الأغراض، القضايا
+
+
 def electron_text_files(app):
-    """ملفات مشاهد اللعبة (js/*.js بجانب مجلد game)، مرتبة."""
+    """ملفات نصوص اللعبة: مشاهد js/*.js و js/*.cjs، وملفات العرض في game/، مرتبة."""
+    out = []
     d = os.path.join(app, "js")
-    if not os.path.isdir(d):
-        return []
-    return sorted(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".js"))
+    if os.path.isdir(d):
+        out += [os.path.join(d, n) for n in os.listdir(d) if n.endswith((".js", ".cjs")) and n not in ELECTRON_SKIP]
+    g = os.path.join(app, "game")
+    out += [os.path.join(g, n) for n in ELECTRON_GAME_TEXT if os.path.isfile(os.path.join(g, n))]
+    return sorted(out)
 
 
 def install_electron_css(info, log=print):
