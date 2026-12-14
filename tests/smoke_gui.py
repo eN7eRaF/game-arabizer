@@ -572,7 +572,7 @@ def drive():
         th_ = [l_ for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "dlThumb" and l_.isVisible()]
         assert th_, "صف التنزيل بلا صورة مصغرة"
         stx = w.dl_status_text(app_mod.dl_load()["itch:993"])
-        assert "\u202a" in stx and "/s" in stx and "باقٍ" in stx, repr(stx)
+        assert "\u202a" in stx and "/s" in stx and " left" in stx and "باقٍ" not in stx, repr(stx)
         for _ in range(3):
             yield 400  # تحديث سطر الحالة
         shot(w, "downloads")
