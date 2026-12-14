@@ -23,7 +23,6 @@ def _find_app(keys):
 
 def detect_runners():
     """يكتشف برامج تشغيل ألعاب ويندوز المثبتة على الجهاز."""
-    import shutil
     r = {}
     if os.name == "nt":
         return r

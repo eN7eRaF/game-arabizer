@@ -521,27 +521,6 @@ def rgss_extract(path, dest, only_missing=True, log=print):
     return written
 
 
-def rgss_pack_v3(files, path, key_seed=0):
-    """ينشئ أرشيف ‎.rgss3a‎ (للاختبارات). files: [(الاسم، البايتات)]."""
-    import struct
-    key = (key_seed * 9 + 3) & 0xFFFFFFFF
-    head = b"RGSSAD\x00\x03" + struct.pack("<I", key_seed)
-    tsize = sum(16 + len(n.encode("utf-8")) for n, _ in files) + 16
-    off = len(head) + tsize
-    table, blobs = bytearray(), bytearray()
-    kb = key.to_bytes(4, "little")
-    for i, (n, data) in enumerate(files):
-        nb = n.replace("/", "\\").encode("utf-8")
-        fkey = (0x1234567 + i) & 0xFFFFFFFF
-        table += struct.pack("<4I", off ^ key, len(data) ^ key, fkey ^ key, len(nb) ^ key)
-        table += bytes(b ^ kb[j % 4] for j, b in enumerate(nb))
-        blobs += _rgss_xor_data(data, fkey)
-        off += len(data)
-    table += struct.pack("<4I", 0 ^ key, 0, 0, 0)
-    with open(path, "wb") as o:
-        o.write(head + table + blobs)
-
-
 # ---------- نصوص RPG Maker XP / VX / VX Ace ----------
 RGSS_FILES = re.compile(r"^(Actors|Armors|Classes|CommonEvents|Enemies|Items|Map\d{3}|Skills|States|System|Troops|Weapons)"
                         r"\.(rxdata|rvdata|rvdata2)$", re.I)

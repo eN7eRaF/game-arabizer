@@ -424,7 +424,6 @@ NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", 
 
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
-    import shutil
     root = os.path.abspath(entry.get("path", ""))
     custom = entry.get("exe")
     if custom and os.path.exists(custom) and custom.lower().endswith(".exe") and os.name != "nt" \

@@ -75,7 +75,6 @@ class Callbacks:
 
 
 SLOW_PROVIDERS = ("ollama", "lmstudio", "custom")
-BASE_PROVIDERS = ("google", "ms_free")  # الترجمة الأساسية دائماً بهما (سريعة ومجانية)؛ الذكاء الاصطناعي للتحسين
 
 
 def is_ai_provider(p):

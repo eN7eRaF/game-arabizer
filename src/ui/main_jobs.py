@@ -337,7 +337,7 @@ def _game_updates_found(self, hits):
     for p, r in hits:
         if p in self.running or p == getattr(self, "job_root", None) or p in self.jq:
             continue
-        n = game_update_adopt(p, r["files"])
+        game_update_adopt(p, r["files"])
         lib_set(p, outdated=time.time())
         self.statusBar().showMessage("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…"
                                      % (lib_get(p) or {}).get("name", game_name(p)), 10000)

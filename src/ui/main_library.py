@@ -503,8 +503,6 @@ def accounts_check(self, force=False):
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
-def itch_link_dialog(self):
-    self.store_link_dialog("itch")
 
 def build_lib_hero(self):
     """لافتة كبيرة أعلى المكتبة لآخر لعبة لعبتها (مثل الصفحة الرئيسية في GameHub)."""

@@ -320,7 +320,6 @@ def detect_kirikiri(f, names):
 
 def engine_pre_prepare(info, log=print):
     """تجهيز خاص قبل النسخ الاحتياطي: فك أرشيف RGSS، واستخراج نصوص Tyrano من app.asar."""
-    import shutil
     root = info["root"]
     arch = info.get("archive")
     if arch and os.path.isfile(arch):

@@ -5,7 +5,6 @@ def renpy_game_version(base):
     if not base:
         return None
     rd = os.path.join(base, "renpy")
-    pat3 = re.compile(r"(\d+)\.(\d+)\.(\d+)")
     # 1) vc_version.py في الإصدارات الحديثة: version = '8.3.7.25031702'
     try:
         t = open(os.path.join(rd, "vc_version.py"), encoding="utf-8", errors="replace").read()
@@ -175,12 +174,6 @@ def run_renpy_sdk(base, sh):
     p.arabizer_log = logp
     p.arabizer_native = True
     return p
-
-
-NO_RUNNER_MSG = ("هذه لعبة ويندوز، وتحتاج برنامجاً يشغّل ألعاب ويندوز على هذا الجهاز.\n\n"
-                 "ثبّت واحداً من هذه ثم اضغط «تشغيل» مرة أخرى، والبرنامج سيستخدمه تلقائياً:\n"
-                 "• GameHub (مجاني)\n• CrossOver (مدفوع، الأكثر توافقاً)\n• Wine\n\n"
-                 "أو اختر أي تطبيق آخر من الإعدادات ← «ألعاب ويندوز على ماك/لينكس».")
 
 
 def bepinex_launch(sh, entry):

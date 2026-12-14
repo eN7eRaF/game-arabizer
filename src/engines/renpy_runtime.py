@@ -1,38 +1,4 @@
 # @arabizer-part indent=0
-# ---------------- Ren'Py: استبدال الخطوط بخط يدعم العربية ----------------
-def renpy_setup_script(game_dir):
-    fonts = set()
-    for r, dirs, names in os.walk(game_dir):
-        dirs[:] = [d for d in dirs if d not in ("cache", "saves", "tl")]
-        for n in names:
-            if n.lower().endswith((".ttf", ".otf", ".ttc")):
-                fonts.add(os.path.relpath(os.path.join(r, n), game_dir).replace("\\", "/"))
-            elif n.endswith(".rpy"):
-                try:
-                    for m in re.finditer(r'["\']([^"\']+\.(?:ttf|otf|ttc))["\']', open(os.path.join(r, n), encoding="utf-8", errors="ignore").read()):
-                        fonts.add(m.group(1))
-                except Exception:  # noqa
-                    pass
-    fonts.add("DejaVuSans.ttf")
-    fonts.discard("DejaVuSans-Bold.ttf")
-    lst = ",\n        ".join(repr(f) for f in sorted(fonts))
-    return RENPY_SETUP_TMPL % lst
-
-
-RENPY_SETUP_TMPL = """# أضافه معرّب الألعاب — يفعّل العربية (الاتجاه + ربط الحروف + خط يدعم العربية)
-init -10 python:
-    config.rtl = True
-
-init 999 python:
-    for _ar_f in [
-        %s
-    ]:
-        for _ar_i in (False, True):
-            config.font_replacement_map[_ar_f, False, _ar_i] = ("DejaVuSans.ttf", False, _ar_i)
-            config.font_replacement_map[_ar_f, True, _ar_i] = ("DejaVuSans-Bold.ttf", False, _ar_i)
-"""
-
-
 # ---------------- Ren'Py: تعريب بدون تعديل ملفات اللعبة ----------------
 def _is_renpy_game_dir(g):
     if not os.path.isdir(g):
@@ -878,23 +844,6 @@ init 1000 python:
         except Exception:
             pass
 '''
-
-
-def renpy_fonts(game_dir):
-    fonts = {"DejaVuSans.ttf"}
-    for r, dirs, names in os.walk(game_dir):
-        dirs[:] = [d for d in dirs if d not in ("cache", "saves", "tl")]
-        for n in names:
-            if n.lower().endswith((".ttf", ".otf", ".ttc")):
-                fonts.add(os.path.relpath(os.path.join(r, n), game_dir).replace("\\", "/"))
-            elif n.endswith(".rpy"):
-                try:
-                    t = open(os.path.join(r, n), encoding="utf-8", errors="ignore").read()
-                    fonts.update(m.group(1) for m in re.finditer(r'["\']([^"\'\n]+\.(?:ttf|otf|ttc))["\']', t))
-                except Exception:  # noqa
-                    pass
-    fonts.discard("DejaVuSans-Bold.ttf")
-    return sorted(fonts)
 
 
 def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):

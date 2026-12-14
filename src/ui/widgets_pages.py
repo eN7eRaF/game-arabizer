@@ -106,56 +106,6 @@ class Onboarding(QtWidgets.QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
 
-class HeroArt(QtWidgets.QFrame):
-    """خلفية عريضة: صورة اللعبة مقصوصة لتملأ المساحة مع تعتيم سفلي ليُقرأ النص فوقها."""
-    def __init__(self, height, radius=20):
-        super().__init__()
-        self.setObjectName("hero")
-        self.setMinimumHeight(height)
-        self.radius = radius
-        self.pm = None
-        self.hue = 280
-
-    def set_image(self, path, name=""):
-        import hashlib
-        self.hue = int(hashlib.md5((name or "?").encode("utf-8")).hexdigest()[:4], 16) % 360
-        pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
-        self.pm = None if pm.isNull() else pm
-        self.update()
-
-    def paintEvent(self, ev):
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-        # بطاقات المكتبة: الإطار كله (لا الصورة وحدها) يكبر عند التمرير/التحديد مثل GameHub
-        gp = float(getattr(self, "grow_pad", 0) or 0)
-        ins = gp * (1.0 - self.zoom)
-        r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
-        if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
-            p.setPen(Qt.PenStyle.NoPen)
-            for k in range(3):
-                p.setBrush(QtGui.QColor(0, 0, 0, int(28 * self.zoom)))
-                p.drawRoundedRect(r.adjusted(-k - 1, -k + 1, k + 1, k + 3), self.radius + k, self.radius + k)
-        clip = QtGui.QPainterPath()
-        clip.addRoundedRect(r, self.radius, self.radius)
-        p.setClipPath(clip)
-        if self.pm is not None:
-            s = self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                               Qt.TransformationMode.SmoothTransformation)
-            p.drawPixmap(int((self.width() - s.width()) / 2), int((self.height() - s.height()) / 3), s)
-        else:
-            p.fillRect(r, QtGui.QColor.fromHsv(self.hue, 90, 42))
-            pen = QtGui.QPen(QtGui.QColor.fromHsv(self.hue, 90, 52))
-            pen.setWidth(22)
-            p.setPen(pen)
-            for x in range(-self.height(), self.width() + self.height(), 44):
-                p.drawLine(x, self.height(), x + self.height(), 0)
-        g = QtGui.QLinearGradient(0, self.height() * 0.25, 0, self.height())
-        g.setColorAt(0, QtGui.QColor(11, 12, 16, 0))
-        g.setColorAt(0.55, QtGui.QColor(11, 12, 16, 170))
-        g.setColorAt(1, QtGui.QColor(11, 12, 16, 240))
-        p.fillRect(r, g)
-        p.end()
 
 class OpsDialog(QtWidgets.QDialog):
     """لوحة العمليات: التعريب الجاري، قائمة الانتظار، والتحسين بالذكاء الاصطناعي — إيقاف واستئناف وترتيب."""

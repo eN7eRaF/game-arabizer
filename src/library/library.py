@@ -632,8 +632,6 @@ def game_art(root):
     return None
 
 
-
-
 def lib_prune_missing():
     """يزيل تلقائياً ألعاباً حُذفت من مكانها ولم تُعرَّب قط (أضافها الاكتشاف التلقائي من itch و Steam و GameHub).
     لا يمس ما عُرّب، ولا ما على قرص خارجي غير موصول (مجلدها الأب غير موجود). يعيد عدد المحذوفات."""
@@ -650,8 +648,6 @@ def lib_prune_missing():
     return len(items) - len(keep)
 
 
-F95_PREFIX_RE = r"^\(\d+\)\s+(VN|Ren'Py|RPGM|Unity|Unreal Engine|HTML|Others|Completed|Onhold|Abandoned|Godot|Flash|QSP|" \
-                r"Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod)\s+-\s"
 _NAME_TAGS = (r"VN|Ren'?Py|RPGM|RPG Maker|Unity|Unreal Engine|HTML|Others|Completed|Onhold|On hold|Abandoned|Godot|Flash|"
               r"QSP|Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod|Cheat Mod|Tool")
 _NAME_JUNK = r"v?\d+(?:[._]\d+)+[a-z]?|v\d+[a-z]?|mac|macos|osx|win(?:dows)?|win64|pc|linux|x64|x86|eng(?:lish)?|full|public|final"

@@ -5,8 +5,6 @@
 CFG_PATH = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
 UI_FONT_PATH = os.path.join(CACHE_DIR, "fonts", ARABIC_FONT_NAME)
 
-PROVIDERS = [("google", "Google — مجاني بدون مفتاح"), ("anthropic", "Claude — أفضل جودة (يحتاج مفتاح)"),
-             ("openai", "OpenAI / DeepSeek / OpenRouter / Ollama")]
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
 ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔️", "godot4": "🤖", "godot3": "🤖",
                "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭", "kirikiri": "🌸", "wolf": "🐺"}

@@ -284,16 +284,11 @@ def qsp57_compat_file(src, dst):
         pass
     g = qsp_read(src)
     qsp57_split_vars(g)
-    n = 0
     for loc in g["locs"]:
         loc["desc"] = qsp57_compound_code(loc["desc"])
-        c = qsp57_compat_code(qsp57_compound_code(loc["code"]))
-        n += c != loc["code"]
-        loc["code"] = c
+        loc["code"] = qsp57_compat_code(qsp57_compound_code(loc["code"]))
         for a in loc["acts"]:
-            c = qsp57_compat_code(qsp57_compound_code(a["code"]))
-            n += c != a["code"]
-            a["code"] = c
+            a["code"] = qsp57_compat_code(qsp57_compound_code(a["code"]))
     qsp_write(g, dst + ".tmp")
     os.replace(dst + ".tmp", dst)
     try:

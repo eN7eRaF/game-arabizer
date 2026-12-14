@@ -600,7 +600,7 @@ def tmp_font_cycle_ui(self, p):
         lst.setCurrentRow(0)
     v.addWidget(lst, 1)
     bb = QtWidgets.QDialogButtonBox()
-    ok = bb.addButton("تفعيل", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+    bb.addButton("تفعيل", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
     bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
     bb.accepted.connect(dlg.accept)
     bb.rejected.connect(dlg.reject)
@@ -649,9 +649,9 @@ def refine_toggle(self, p, on):
 def live_tr_toggle(self, p, on):
     lib_set(p, live_tr=bool(on))
     try:
-        n = live_apply_flag(p)
+        live_apply_flag(p)
     except Exception:  # noqa
-        n = 0
+        pass
     running = p in self.running or p in (getattr(self, "ext_running", {}) or {})
     self.statusBar().showMessage(("🪄 فعّلت" if on else "⏸ أوقفت") + " الترجمة الاحتياطية أثناء اللعب لهذه اللعبة"
                                  + (" — تسري من التشغيل القادم" if running else ""), 8000)

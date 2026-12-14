@@ -1024,10 +1024,6 @@ def game_media(entry, allow_net=True):
     return info
 
 
-def steam_media(entry, allow_net=True):  # للتوافق مع النسخ السابقة
-    return game_media(entry, allow_net)
-
-
 def media_image(entry, kind, out):
     """ينزّل صورة (cover / wide / hero) من بيانات منصة اللعبة إلى out. يعيد المسار أو None."""
     m = game_media(entry, allow_net=True) or {}

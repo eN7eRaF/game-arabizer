@@ -1,8 +1,4 @@
 # @arabizer-part indent=0
-# =====================================================================
-# 6) الترجمة الآلية
-# =====================================================================
-DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-4o-mini"}
 
 
 _NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW

@@ -295,20 +295,6 @@ def _screen_wait_tick(self):
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
-def screen_offer_unsupported(self, p):
-    """لعبة لم نجد نصوصها: ترجمة الشاشة هي الحل الآن."""
-    box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle("ترجمة الشاشة")
-    box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-    box.setText("يمكنك لعب «%s» مترجمة الآن عبر ترجمة الشاشة." % game_name(p))
-    box.setInformativeText("يقرأ البرنامج نص اللعبة من الشاشة ويعرض العربية فوقه مباشرة، ويحفظ كل ترجمة "
-                           "فتظهر فوراً في المرات القادمة. الاختصار: %s (تشغيل/إيقاف)." % screen_hotkey_text())
-    go = box.addButton("▶ شغّلها مع ترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    box.exec()
-    if box.clickedButton() is go:
-        lib_set(p, screen_tr=True)
-        self.play(p)
 
 def build_screen_settings(self, srow, rows_card):
     """قسم «ترجمة الشاشة» في الإعدادات."""
