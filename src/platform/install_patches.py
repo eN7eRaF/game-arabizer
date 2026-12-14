@@ -775,14 +775,6 @@ def unity_tmp_font_set(root, choice, log=print):
     return d
 
 
-def unity_tmp_font_cycle(root, log=print):
-    """يجرّب خيار خط TextMeshPro التالي (للتوافق مع الاستدعاءات القديمة)."""
-    opts, cur = unity_tmp_font_options(root, log)
-    combos = [c for c, _ in opts]
-    nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
-    return unity_tmp_font_set(root, nxt, log)
-
-
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     """يثبّت BepInEx + XUnity.AutoTranslator ويضبطهما للعربية والخط العربي والترجمة المباشرة."""
     u = unity_info(root)

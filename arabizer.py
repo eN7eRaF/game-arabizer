@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.92.0"
+VERSION = "5.92.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -1708,16 +1708,11 @@ def qsp57_compat_file(src, dst):
         pass
     g = qsp_read(src)
     qsp57_split_vars(g)
-    n = 0
     for loc in g["locs"]:
         loc["desc"] = qsp57_compound_code(loc["desc"])
-        c = qsp57_compat_code(qsp57_compound_code(loc["code"]))
-        n += c != loc["code"]
-        loc["code"] = c
+        loc["code"] = qsp57_compat_code(qsp57_compound_code(loc["code"]))
         for a in loc["acts"]:
-            c = qsp57_compat_code(qsp57_compound_code(a["code"]))
-            n += c != a["code"]
-            a["code"] = c
+            a["code"] = qsp57_compat_code(qsp57_compound_code(a["code"]))
     qsp_write(g, dst + ".tmp")
     os.replace(dst + ".tmp", dst)
     try:
@@ -2688,27 +2683,6 @@ def rgss_extract(path, dest, only_missing=True, log=print):
             written.append(rel)
     log("فُك أرشيف %s (%d ملف)" % (os.path.basename(path), len(written)))
     return written
-
-
-def rgss_pack_v3(files, path, key_seed=0):
-    """ينشئ أرشيف ‎.rgss3a‎ (للاختبارات). files: [(الاسم، البايتات)]."""
-    import struct
-    key = (key_seed * 9 + 3) & 0xFFFFFFFF
-    head = b"RGSSAD\x00\x03" + struct.pack("<I", key_seed)
-    tsize = sum(16 + len(n.encode("utf-8")) for n, _ in files) + 16
-    off = len(head) + tsize
-    table, blobs = bytearray(), bytearray()
-    kb = key.to_bytes(4, "little")
-    for i, (n, data) in enumerate(files):
-        nb = n.replace("/", "\\").encode("utf-8")
-        fkey = (0x1234567 + i) & 0xFFFFFFFF
-        table += struct.pack("<4I", off ^ key, len(data) ^ key, fkey ^ key, len(nb) ^ key)
-        table += bytes(b ^ kb[j % 4] for j, b in enumerate(nb))
-        blobs += _rgss_xor_data(data, fkey)
-        off += len(data)
-    table += struct.pack("<4I", 0 ^ key, 0, 0, 0)
-    with open(path, "wb") as o:
-        o.write(head + table + blobs)
 
 
 # ---------- نصوص RPG Maker XP / VX / VX Ace ----------
@@ -4915,10 +4889,6 @@ def install_system4_font(info, log=print):
         marks[rel] = stamp
         with open(mpath, "w", encoding="utf-8") as o:
             json.dump(marks, o)
-# =====================================================================
-# 6) الترجمة الآلية
-# =====================================================================
-DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-4o-mini"}
 
 
 _NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
@@ -7704,7 +7674,6 @@ def detect_kirikiri(f, names):
 
 def engine_pre_prepare(info, log=print):
     """تجهيز خاص قبل النسخ الاحتياطي: فك أرشيف RGSS، واستخراج نصوص Tyrano من app.asar."""
-    import shutil
     root = info["root"]
     arch = info.get("archive")
     if arch and os.path.isfile(arch):
@@ -9604,14 +9573,6 @@ def unity_tmp_font_set(root, choice, log=print):
     d = _tmp_choice_label(choice)
     log("خط TextMeshPro: " + d)
     return d
-
-
-def unity_tmp_font_cycle(root, log=print):
-    """يجرّب خيار خط TextMeshPro التالي (للتوافق مع الاستدعاءات القديمة)."""
-    opts, cur = unity_tmp_font_options(root, log)
-    combos = [c for c, _ in opts]
-    nxt = combos[(combos.index(cur) + 1) % len(combos)] if cur in combos else combos[0]
-    return unity_tmp_font_set(root, nxt, log)
 
 
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
@@ -13007,40 +12968,6 @@ def ue_live_loop(live, stop=None):
         time.sleep(1.5)
 
 
-# ---------------- Ren'Py: استبدال الخطوط بخط يدعم العربية ----------------
-def renpy_setup_script(game_dir):
-    fonts = set()
-    for r, dirs, names in os.walk(game_dir):
-        dirs[:] = [d for d in dirs if d not in ("cache", "saves", "tl")]
-        for n in names:
-            if n.lower().endswith((".ttf", ".otf", ".ttc")):
-                fonts.add(os.path.relpath(os.path.join(r, n), game_dir).replace("\\", "/"))
-            elif n.endswith(".rpy"):
-                try:
-                    for m in re.finditer(r'["\']([^"\']+\.(?:ttf|otf|ttc))["\']', open(os.path.join(r, n), encoding="utf-8", errors="ignore").read()):
-                        fonts.add(m.group(1))
-                except Exception:  # noqa
-                    pass
-    fonts.add("DejaVuSans.ttf")
-    fonts.discard("DejaVuSans-Bold.ttf")
-    lst = ",\n        ".join(repr(f) for f in sorted(fonts))
-    return RENPY_SETUP_TMPL % lst
-
-
-RENPY_SETUP_TMPL = """# أضافه معرّب الألعاب — يفعّل العربية (الاتجاه + ربط الحروف + خط يدعم العربية)
-init -10 python:
-    config.rtl = True
-
-init 999 python:
-    for _ar_f in [
-        %s
-    ]:
-        for _ar_i in (False, True):
-            config.font_replacement_map[_ar_f, False, _ar_i] = ("DejaVuSans.ttf", False, _ar_i)
-            config.font_replacement_map[_ar_f, True, _ar_i] = ("DejaVuSans-Bold.ttf", False, _ar_i)
-"""
-
-
 # ---------------- Ren'Py: تعريب بدون تعديل ملفات اللعبة ----------------
 def _is_renpy_game_dir(g):
     if not os.path.isdir(g):
@@ -13888,23 +13815,6 @@ init 1000 python:
 '''
 
 
-def renpy_fonts(game_dir):
-    fonts = {"DejaVuSans.ttf"}
-    for r, dirs, names in os.walk(game_dir):
-        dirs[:] = [d for d in dirs if d not in ("cache", "saves", "tl")]
-        for n in names:
-            if n.lower().endswith((".ttf", ".otf", ".ttc")):
-                fonts.add(os.path.relpath(os.path.join(r, n), game_dir).replace("\\", "/"))
-            elif n.endswith(".rpy"):
-                try:
-                    t = open(os.path.join(r, n), encoding="utf-8", errors="ignore").read()
-                    fonts.update(m.group(1) for m in re.finditer(r'["\']([^"\'\n]+\.(?:ttf|otf|ttc))["\']', t))
-                except Exception:  # noqa
-                    pass
-    fonts.discard("DejaVuSans-Bold.ttf")
-    return sorted(fonts)
-
-
 def renpy_script_text(font="DejaVuSans.ttf", bold="DejaVuSans-Bold.ttf"):
     return (RENPY_SCRIPT.replace("@PORT@", str(LIVE_PORT)).replace("@FONTB@", bold).replace("@FONT@", font)
             .replace("@VER@", VERSION).replace("@FONTS@", ""))
@@ -14558,7 +14468,6 @@ class Callbacks:
 
 
 SLOW_PROVIDERS = ("ollama", "lmstudio", "custom")
-BASE_PROVIDERS = ("google", "ms_free")  # الترجمة الأساسية دائماً بهما (سريعة ومجانية)؛ الذكاء الاصطناعي للتحسين
 
 
 def is_ai_provider(p):
@@ -16047,8 +15956,6 @@ def game_art(root):
     return None
 
 
-
-
 def lib_prune_missing():
     """يزيل تلقائياً ألعاباً حُذفت من مكانها ولم تُعرَّب قط (أضافها الاكتشاف التلقائي من itch و Steam و GameHub).
     لا يمس ما عُرّب، ولا ما على قرص خارجي غير موصول (مجلدها الأب غير موجود). يعيد عدد المحذوفات."""
@@ -16065,8 +15972,6 @@ def lib_prune_missing():
     return len(items) - len(keep)
 
 
-F95_PREFIX_RE = r"^\(\d+\)\s+(VN|Ren'Py|RPGM|Unity|Unreal Engine|HTML|Others|Completed|Onhold|Abandoned|Godot|Flash|QSP|" \
-                r"Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod)\s+-\s"
 _NAME_TAGS = (r"VN|Ren'?Py|RPGM|RPG Maker|Unity|Unreal Engine|HTML|Others|Completed|Onhold|On hold|Abandoned|Godot|Flash|"
               r"QSP|Java|Wolf RPG|ADRIFT|Tads|WebGL|RAGS|Collection|Mod|Cheat Mod|Tool")
 _NAME_JUNK = r"v?\d+(?:[._]\d+)+[a-z]?|v\d+[a-z]?|mac|macos|osx|win(?:dows)?|win64|pc|linux|x64|x86|eng(?:lish)?|full|public|final"
@@ -17266,10 +17171,6 @@ def game_media(entry, allow_net=True):
     return info
 
 
-def steam_media(entry, allow_net=True):  # للتوافق مع النسخ السابقة
-    return game_media(entry, allow_net)
-
-
 def media_image(entry, kind, out):
     """ينزّل صورة (cover / wide / hero) من بيانات منصة اللعبة إلى out. يعيد المسار أو None."""
     m = game_media(entry, allow_net=True) or {}
@@ -17787,7 +17688,6 @@ NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", 
 
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
-    import shutil
     root = os.path.abspath(entry.get("path", ""))
     custom = entry.get("exe")
     if custom and os.path.exists(custom) and custom.lower().endswith(".exe") and os.name != "nt" \
@@ -18683,7 +18583,6 @@ def store_install_uri(g):
 
 
 def store_launcher_present(kind):
-    h = os.path.expanduser("~")
     if kind == "steam":
         return bool(steam_roots())
     if kind == "epic":
@@ -18732,16 +18631,6 @@ def _store_rm_empty(dest):
             os.rmdir(dest)
     except OSError:
         pass
-
-
-def store_download(g, log=print, progress=None, stop=None):
-    """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها عبر مدير التنزيلات (قابل للإيقاف والاستئناف،
-    ويُبقي الملف المحمّل لإعادة التثبيت). يعيد (مجلد اللعبة، رسالة)."""
-    dl_enqueue(g)
-    path, msg = dl_run(g["key"], stop or (lambda: False), progress, log)
-    if not path:
-        raise StoreError(msg or "أُوقف التحميل")
-    return path, msg
 
 
 def unzip_keep_modes(zpath, dest):
@@ -18812,7 +18701,6 @@ def fix_exec_bits(root, limit=30000):
 
 def store_unpack(files, dest, plat, log=print):
     """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
-    import zipfile
     import tarfile
     import subprocess
     native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
@@ -18833,7 +18721,7 @@ def store_unpack(files, dest, plat, log=print):
             os.remove(f)
         elif low.endswith((".rar", ".7z")) or re.search(r"\.7z\.0*1$", low):
             # RAR و 7z: tar في الماك وويندوز 10+ (libarchive) يفكها؛ وإلا unar / 7z / unrar إن وُجدت
-            if _extract_any(f, dest):
+            if _extract_rar_7z(f, dest):
                 for x in _archive_parts(f):
                     os.remove(x)
             else:
@@ -18867,7 +18755,7 @@ def _archive_parts(f):
     return [os.path.join(d, x) for x in os.listdir(d) if x.lower().startswith(base + (".part" if n.lower().endswith(".rar") else "."))]
 
 
-def _extract_any(f, dest):
+def _extract_rar_7z(f, dest):
     """يفك RAR / 7z بأول أداة متاحة. يعيد True إن نجح."""
     import shutil
     import subprocess
@@ -19222,10 +19110,6 @@ def dl_base_key(key):
     return str(key).split("#", 1)[0]
 
 
-def dl_archive_roots():
-    return [os.path.join(store_games_dir(k), "_archives") for k in ("itch", "gog")]
-
-
 def dl_load():
     with DL_LOCK:
         try:
@@ -19476,7 +19360,6 @@ def dl_import_file(key, path, move=True, log=print):
     adir = dl_archive_dir(j["store"], j["title"])
     os.makedirs(adir, exist_ok=True)
     name = os.path.basename(path)
-    dst = os.path.join(adir, name)
     parts = _archive_parts(path) if re.search(r"(?i)\.(part0*1\.rar|7z\.0*1)$", name) else [path]
     for x in parts:
         d2 = os.path.join(adir, os.path.basename(x))
@@ -19800,7 +19683,6 @@ def _find_app(keys):
 
 def detect_runners():
     """يكتشف برامج تشغيل ألعاب ويندوز المثبتة على الجهاز."""
-    import shutil
     r = {}
     if os.name == "nt":
         return r
@@ -22262,7 +22144,6 @@ def renpy_game_version(base):
     if not base:
         return None
     rd = os.path.join(base, "renpy")
-    pat3 = re.compile(r"(\d+)\.(\d+)\.(\d+)")
     # 1) vc_version.py في الإصدارات الحديثة: version = '8.3.7.25031702'
     try:
         t = open(os.path.join(rd, "vc_version.py"), encoding="utf-8", errors="replace").read()
@@ -22432,12 +22313,6 @@ def run_renpy_sdk(base, sh):
     p.arabizer_log = logp
     p.arabizer_native = True
     return p
-
-
-NO_RUNNER_MSG = ("هذه لعبة ويندوز، وتحتاج برنامجاً يشغّل ألعاب ويندوز على هذا الجهاز.\n\n"
-                 "ثبّت واحداً من هذه ثم اضغط «تشغيل» مرة أخرى، والبرنامج سيستخدمه تلقائياً:\n"
-                 "• GameHub (مجاني)\n• CrossOver (مدفوع، الأكثر توافقاً)\n• Wine\n\n"
-                 "أو اختر أي تطبيق آخر من الإعدادات ← «ألعاب ويندوز على ماك/لينكس».")
 
 
 def bepinex_launch(sh, entry):
@@ -25387,8 +25262,6 @@ def tk_gui():
 CFG_PATH = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
 UI_FONT_PATH = os.path.join(CACHE_DIR, "fonts", ARABIC_FONT_NAME)
 
-PROVIDERS = [("google", "Google — مجاني بدون مفتاح"), ("anthropic", "Claude — أفضل جودة (يحتاج مفتاح)"),
-             ("openai", "OpenAI / DeepSeek / OpenRouter / Ollama")]
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
 ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔️", "godot4": "🤖", "godot3": "🤖",
                "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭", "kirikiri": "🌸", "wolf": "🐺"}
@@ -27642,56 +27515,6 @@ def qt_gui():
         def resizeEvent(self, e):
             super().resizeEvent(e)
 
-    class HeroArt(QtWidgets.QFrame):
-        """خلفية عريضة: صورة اللعبة مقصوصة لتملأ المساحة مع تعتيم سفلي ليُقرأ النص فوقها."""
-        def __init__(self, height, radius=20):
-            super().__init__()
-            self.setObjectName("hero")
-            self.setMinimumHeight(height)
-            self.radius = radius
-            self.pm = None
-            self.hue = 280
-
-        def set_image(self, path, name=""):
-            import hashlib
-            self.hue = int(hashlib.md5((name or "?").encode("utf-8")).hexdigest()[:4], 16) % 360
-            pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
-            self.pm = None if pm.isNull() else pm
-            self.update()
-
-        def paintEvent(self, ev):
-            p = QtGui.QPainter(self)
-            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-            # بطاقات المكتبة: الإطار كله (لا الصورة وحدها) يكبر عند التمرير/التحديد مثل GameHub
-            gp = float(getattr(self, "grow_pad", 0) or 0)
-            ins = gp * (1.0 - self.zoom)
-            r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
-            if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
-                p.setPen(Qt.PenStyle.NoPen)
-                for k in range(3):
-                    p.setBrush(QtGui.QColor(0, 0, 0, int(28 * self.zoom)))
-                    p.drawRoundedRect(r.adjusted(-k - 1, -k + 1, k + 1, k + 3), self.radius + k, self.radius + k)
-            clip = QtGui.QPainterPath()
-            clip.addRoundedRect(r, self.radius, self.radius)
-            p.setClipPath(clip)
-            if self.pm is not None:
-                s = self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                   Qt.TransformationMode.SmoothTransformation)
-                p.drawPixmap(int((self.width() - s.width()) / 2), int((self.height() - s.height()) / 3), s)
-            else:
-                p.fillRect(r, QtGui.QColor.fromHsv(self.hue, 90, 42))
-                pen = QtGui.QPen(QtGui.QColor.fromHsv(self.hue, 90, 52))
-                pen.setWidth(22)
-                p.setPen(pen)
-                for x in range(-self.height(), self.width() + self.height(), 44):
-                    p.drawLine(x, self.height(), x + self.height(), 0)
-            g = QtGui.QLinearGradient(0, self.height() * 0.25, 0, self.height())
-            g.setColorAt(0, QtGui.QColor(11, 12, 16, 0))
-            g.setColorAt(0.55, QtGui.QColor(11, 12, 16, 170))
-            g.setColorAt(1, QtGui.QColor(11, 12, 16, 240))
-            p.fillRect(r, g)
-            p.end()
 
     class OpsDialog(QtWidgets.QDialog):
         """لوحة العمليات: التعريب الجاري، قائمة الانتظار، والتحسين بالذكاء الاصطناعي — إيقاف واستئناف وترتيب."""
@@ -30759,8 +30582,6 @@ def qt_gui():
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
-        def itch_link_dialog(self):
-            self.store_link_dialog("itch")
 
         def build_lib_hero(self):
             """لافتة كبيرة أعلى المكتبة لآخر لعبة لعبتها (مثل الصفحة الرئيسية في GameHub)."""
@@ -32775,7 +32596,7 @@ def qt_gui():
                 lst.setCurrentRow(0)
             v.addWidget(lst, 1)
             bb = QtWidgets.QDialogButtonBox()
-            ok = bb.addButton("تفعيل", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+            bb.addButton("تفعيل", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
             bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
             bb.accepted.connect(dlg.accept)
             bb.rejected.connect(dlg.reject)
@@ -32824,9 +32645,9 @@ def qt_gui():
         def live_tr_toggle(self, p, on):
             lib_set(p, live_tr=bool(on))
             try:
-                n = live_apply_flag(p)
+                live_apply_flag(p)
             except Exception:  # noqa
-                n = 0
+                pass
             running = p in self.running or p in (getattr(self, "ext_running", {}) or {})
             self.statusBar().showMessage(("🪄 فعّلت" if on else "⏸ أوقفت") + " الترجمة الاحتياطية أثناء اللعب لهذه اللعبة"
                                          + (" — تسري من التشغيل القادم" if running else ""), 8000)
@@ -34198,16 +34019,6 @@ def qt_gui():
                 "لا يحتوي مفاتيحك السرية (API).\n\n"
                 "تقدر تخلي التقارير ترتفع تلقائياً إلى GitHub من: الإعدادات ← عام ← رفع التقارير." % os.path.basename(out))
 
-        def show_diag(self, p):
-            info = detect_game(p)
-            f = os.path.join(info.get("game_dir") or p, "arabizer_debug.txt")
-            if not os.path.exists(f):
-                QtWidgets.QMessageBox.information(self, "سجل التشخيص",
-                                                  "لا يوجد سجل بعد. شغّل اللعبة مرة واحدة ثم أعد المحاولة.")
-                return
-            txt = open(f, encoding="utf-8", errors="replace").read()
-            QtWidgets.QApplication.clipboard().setText(txt)
-            QtWidgets.QMessageBox.information(self, "سجل التشخيص (نُسخ إلى الحافظة)", txt[:3000])
 
         def native_js_failure(self, p, proc, fatal, logp):
             msg, plugin = fatal
@@ -34566,20 +34377,6 @@ def qt_gui():
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
-        def screen_offer_unsupported(self, p):
-            """لعبة لم نجد نصوصها: ترجمة الشاشة هي الحل الآن."""
-            box = QtWidgets.QMessageBox(self)
-            box.setWindowTitle("ترجمة الشاشة")
-            box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-            box.setText("يمكنك لعب «%s» مترجمة الآن عبر ترجمة الشاشة." % game_name(p))
-            box.setInformativeText("يقرأ البرنامج نص اللعبة من الشاشة ويعرض العربية فوقه مباشرة، ويحفظ كل ترجمة "
-                                   "فتظهر فوراً في المرات القادمة. الاختصار: %s (تشغيل/إيقاف)." % screen_hotkey_text())
-            go = box.addButton("▶ شغّلها مع ترجمة الشاشة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() is go:
-                lib_set(p, screen_tr=True)
-                self.play(p)
 
         def build_screen_settings(self, srow, rows_card):
             """قسم «ترجمة الشاشة» في الإعدادات."""
@@ -38398,7 +38195,7 @@ def qt_gui():
             for p, r in hits:
                 if p in self.running or p == getattr(self, "job_root", None) or p in self.jq:
                     continue
-                n = game_update_adopt(p, r["files"])
+                game_update_adopt(p, r["files"])
                 lib_set(p, outdated=time.time())
                 self.statusBar().showMessage("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…"
                                              % (lib_get(p) or {}).get("name", game_name(p)), 10000)
@@ -40611,19 +40408,6 @@ def install_web_engine(prog=None, step=None):
                            % tail[:300])
 
 
-def install_video_addon(prog=None, step=None):
-    """يثبّت PySide6-Addons بنفس إصدار PySide6 (فيه QtMultimedia لتشغيل المقاطع)."""
-    import subprocess
-    import PySide6
-    if step:
-        step("⏳ تنزيل إضافة الفيديو وتثبيتها... (قد يستغرق دقائق)")
-    cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q",
-           "PySide6-Addons==%s" % PySide6.__version__]
-    r = subprocess.run(cmd, creationflags=_NOWIN, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError("تعذر تثبيت إضافة الفيديو:\n" + (r.stderr or r.stdout or "")[-600:])
-
-
 def _ensure_pyside6():
     """يثبّت مكتبة الواجهة تلقائياً إن لم تكن موجودة."""
     try:
@@ -40708,7 +40492,6 @@ def _file_version(path):
 
 UPDATE_REPO = "eN7eRaF/game-arabizer"
 UPDATE_RAW = "https://raw.githubusercontent.com/%s/main/" % UPDATE_REPO
-UPDATE_PAGE = "https://github.com/%s" % UPDATE_REPO
 
 
 def github_update_fetch(manual=False):
@@ -42440,7 +42223,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2171), ('engines/twine_tyrano_godot_formats.py', 3398), ('engines/more_engines.py', 3765), ('engines/system4.py', 4527), ('translation/translator.py', 4918), ('engines/presets_detect.py', 5769), ('engines/html_unreal_wolf.py', 6089), ('engines/godot_kirikiri.py', 7386), ('engines/libgdx_java.py', 8141), ('platform/install_patches.py', 8833), ('engines/unity_infile.py', 9716), ('engines/fonts_live_hooks.py', 11520), ('engines/renpy_runtime.py', 13010), ('translation/names_live_server.py', 13976), ('translation/controller.py', 14485), ('library/library.py', 15417), ('library/covers_sgdb.py', 16244), ('library/versions_discovery.py', 17365), ('library/stores.py', 17922), ('library/storage.py', 18992), ('library/downloads.py', 19183), ('runners/wine_nwjs.py', 19779), ('runners/qsp_mkxp.py', 20315), ('runners/godot_runner.py', 21671), ('support/reports.py', 21813), ('engines/renpy_sdk_xunity.py', 22259), ('translation/arabize_game.py', 22791), ('screen/screen_core.py', 23251), ('ui/cli.py', 24752), ('ui/tk_gui.py', 24817), ('ui/qt_config.py', 25384), ('ui/qt_start.py', 25778), ('ui/widgets_basic.py', 25918), ('ui/widgets_pages.py', 27538), ('ui/screen_overlay.py', 29296), ('ui/web_portal.py', 29776), ('ui/main_window.py', 29827), ('bigscreen/main_bigscreen.py', 30146), ('ui/main_library.py', 30258), ('ui/main_game_page.py', 31138), ('ui/main_game_quality.py', 32027), ('ui/main_operations.py', 32177), ('ui/main_downloads.py', 33248), ('ui/main_play.py', 33817), ('ui/main_screen.py', 34273), ('update/main_update.py', 34708), ('ui/main_accounts_media.py', 34851), ('ui/main_stores.py', 35611), ('ui/main_web.py', 36179), ('ui/main_pages.py', 36418), ('ui/main_settings_extra.py', 37380), ('ui/main_nav.py', 37873), ('ui/main_jobs.py', 38063), ('ui/main_editor.py', 38814), ('ui/main_shared.py', 39177), ('bigscreen/gamepad.py', 39503), ('ui/qt_run.py', 40415), ('update/runtime_update.py', 40554), ('update/web_helper.py', 40783), ('update/sync.py', 41146), ('library/shared_library.py', 41367), ('update/icons.py', 41783), ('update/launch.py', 42444)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3739), ('engines/system4.py', 4501), ('translation/translator.py', 4892), ('engines/presets_detect.py', 5739), ('engines/html_unreal_wolf.py', 6059), ('engines/godot_kirikiri.py', 7356), ('engines/libgdx_java.py', 8110), ('platform/install_patches.py', 8802), ('engines/unity_infile.py', 9677), ('engines/fonts_live_hooks.py', 11481), ('engines/renpy_runtime.py', 12971), ('translation/names_live_server.py', 13886), ('translation/controller.py', 14395), ('library/library.py', 15326), ('library/covers_sgdb.py', 16149), ('library/versions_discovery.py', 17266), ('library/stores.py', 17822), ('library/storage.py', 18880), ('library/downloads.py', 19071), ('runners/wine_nwjs.py', 19662), ('runners/qsp_mkxp.py', 20197), ('runners/godot_runner.py', 21553), ('support/reports.py', 21695), ('engines/renpy_sdk_xunity.py', 22141), ('translation/arabize_game.py', 22666), ('screen/screen_core.py', 23126), ('ui/cli.py', 24627), ('ui/tk_gui.py', 24692), ('ui/qt_config.py', 25259), ('ui/qt_start.py', 25651), ('ui/widgets_basic.py', 25791), ('ui/widgets_pages.py', 27411), ('ui/screen_overlay.py', 29119), ('ui/web_portal.py', 29599), ('ui/main_window.py', 29650), ('bigscreen/main_bigscreen.py', 29969), ('ui/main_library.py', 30081), ('ui/main_game_page.py', 30959), ('ui/main_game_quality.py', 31848), ('ui/main_operations.py', 31998), ('ui/main_downloads.py', 33069), ('ui/main_play.py', 33638), ('ui/main_screen.py', 34084), ('update/main_update.py', 34505), ('ui/main_accounts_media.py', 34648), ('ui/main_stores.py', 35408), ('ui/main_web.py', 35976), ('ui/main_pages.py', 36215), ('ui/main_settings_extra.py', 37177), ('ui/main_nav.py', 37670), ('ui/main_jobs.py', 37860), ('ui/main_editor.py', 38611), ('ui/main_shared.py', 38974), ('bigscreen/gamepad.py', 39300), ('ui/qt_run.py', 40212), ('update/runtime_update.py', 40351), ('update/web_helper.py', 40566), ('update/sync.py', 40929), ('library/shared_library.py', 41150), ('update/icons.py', 41566), ('update/launch.py', 42227)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

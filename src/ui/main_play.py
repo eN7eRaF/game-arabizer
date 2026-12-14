@@ -383,16 +383,6 @@ def report_ui(self, p, note=None, after=None):
         "لا يحتوي مفاتيحك السرية (API).\n\n"
         "تقدر تخلي التقارير ترتفع تلقائياً إلى GitHub من: الإعدادات ← عام ← رفع التقارير." % os.path.basename(out))
 
-def show_diag(self, p):
-    info = detect_game(p)
-    f = os.path.join(info.get("game_dir") or p, "arabizer_debug.txt")
-    if not os.path.exists(f):
-        QtWidgets.QMessageBox.information(self, "سجل التشخيص",
-                                          "لا يوجد سجل بعد. شغّل اللعبة مرة واحدة ثم أعد المحاولة.")
-        return
-    txt = open(f, encoding="utf-8", errors="replace").read()
-    QtWidgets.QApplication.clipboard().setText(txt)
-    QtWidgets.QMessageBox.information(self, "سجل التشخيص (نُسخ إلى الحافظة)", txt[:3000])
 
 def native_js_failure(self, p, proc, fatal, logp):
     msg, plugin = fatal

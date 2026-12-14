@@ -763,7 +763,6 @@ def store_install_uri(g):
 
 
 def store_launcher_present(kind):
-    h = os.path.expanduser("~")
     if kind == "steam":
         return bool(steam_roots())
     if kind == "epic":
@@ -812,16 +811,6 @@ def _store_rm_empty(dest):
             os.rmdir(dest)
     except OSError:
         pass
-
-
-def store_download(g, log=print, progress=None, stop=None):
-    """ينزّل لعبة GOG أو itch.io مباشرة إلى ~/Games ويجهّزها عبر مدير التنزيلات (قابل للإيقاف والاستئناف،
-    ويُبقي الملف المحمّل لإعادة التثبيت). يعيد (مجلد اللعبة، رسالة)."""
-    dl_enqueue(g)
-    path, msg = dl_run(g["key"], stop or (lambda: False), progress, log)
-    if not path:
-        raise StoreError(msg or "أُوقف التحميل")
-    return path, msg
 
 
 def unzip_keep_modes(zpath, dest):
@@ -892,7 +881,6 @@ def fix_exec_bits(root, limit=30000):
 
 def store_unpack(files, dest, plat, log=print):
     """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
-    import zipfile
     import tarfile
     import subprocess
     native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
@@ -913,7 +901,7 @@ def store_unpack(files, dest, plat, log=print):
             os.remove(f)
         elif low.endswith((".rar", ".7z")) or re.search(r"\.7z\.0*1$", low):
             # RAR و 7z: tar في الماك وويندوز 10+ (libarchive) يفكها؛ وإلا unar / 7z / unrar إن وُجدت
-            if _extract_any(f, dest):
+            if _extract_rar_7z(f, dest):
                 for x in _archive_parts(f):
                     os.remove(x)
             else:
@@ -947,7 +935,7 @@ def _archive_parts(f):
     return [os.path.join(d, x) for x in os.listdir(d) if x.lower().startswith(base + (".part" if n.lower().endswith(".rar") else "."))]
 
 
-def _extract_any(f, dest):
+def _extract_rar_7z(f, dest):
     """يفك RAR / 7z بأول أداة متاحة. يعيد True إن نجح."""
     import shutil
     import subprocess

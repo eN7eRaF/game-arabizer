@@ -2723,21 +2723,21 @@ class ExternalLinksAndParts(unittest.TestCase):
         self.assertEqual(sorted(os.path.basename(x) for x in APP._archive_parts(os.path.join(d, "G.part1.rar"))),
                          ["G.part1.rar", "G.part2.rar", "G.part3.rar"])
         calls = []
-        orig = APP._extract_any
-        APP._extract_any = lambda f, dest: calls.append(os.path.basename(f)) or True
+        orig = APP._extract_rar_7z
+        APP._extract_rar_7z = lambda f, dest: calls.append(os.path.basename(f)) or True
         try:
             APP.store_unpack([os.path.join(d, n) for n in ("G.part1.rar", "G.part2.rar", "G.part3.rar")],
                              os.path.join(HOME, "rar_dest"), "windows", lambda m: None)
         finally:
-            APP._extract_any = orig
+            APP._extract_rar_7z = orig
         self.assertEqual(calls, ["G.part1.rar"])  # الأجزاء الأخرى تُفك معه
         self.assertFalse(os.path.exists(os.path.join(d, "G.part2.rar")))
-        APP._extract_any = lambda f, dest: False
+        APP._extract_rar_7z = lambda f, dest: False
         try:
             with self.assertRaises(APP.StoreError):
                 APP.store_unpack([os.path.join(d, "Other.rar")], os.path.join(HOME, "rar_dest2"), "windows", lambda m: None)
         finally:
-            APP._extract_any = orig
+            APP._extract_rar_7z = orig
 
 
 class F95StoreAndWebLogin(unittest.TestCase):
@@ -3136,6 +3136,31 @@ class DownloadSpeed(unittest.TestCase):
         APP.dl_speed_update(st, 500, now=0)
         APP.dl_speed_update(st, 900, now=2)
         self.assertEqual(APP.dl_speed_update(st, 10, now=3), 0.0)  # استئناف من البداية: لا سرعة سالبة
+
+
+class NoNameCollisions(unittest.TestCase):
+    """الملف المبني مساحة أسماء واحدة: دالتان بنفس الاسم في وحدتين تُلغي الثانية الأولى بصمت.
+    هكذا تعطّل تثبيت Ollama: _extract_any (فك zip/tar.zst) طغت عليها _extract_any (فك RAR) في stores.py."""
+
+    def test_no_duplicate_definitions(self):
+        import ast
+        src = open(os.path.join(H.REPO, "arabizer.py"), encoding="utf-8").read()
+        dups = []
+
+        def walk(body, ctx):
+            seen = {}
+            for n in body:
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if n.name in seen:
+                        dups.append("%s.%s (%d, %d)" % (ctx, n.name, seen[n.name], n.lineno))
+                    seen[n.name] = n.lineno
+                    walk(n.body, ctx + "." + n.name)
+        walk(ast.parse(src).body, "")
+        self.assertEqual(dups, [], "تعريفات مكررة يطغى آخرها على أولها")
+
+    def test_ollama_extract_signature(self):
+        import inspect
+        self.assertIn("log", inspect.signature(APP._extract_any).parameters)
 
 
 if __name__ == "__main__":

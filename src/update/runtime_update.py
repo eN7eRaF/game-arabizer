@@ -59,19 +59,6 @@ def install_web_engine(prog=None, step=None):
                            % tail[:300])
 
 
-def install_video_addon(prog=None, step=None):
-    """يثبّت PySide6-Addons بنفس إصدار PySide6 (فيه QtMultimedia لتشغيل المقاطع)."""
-    import subprocess
-    import PySide6
-    if step:
-        step("⏳ تنزيل إضافة الفيديو وتثبيتها... (قد يستغرق دقائق)")
-    cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q",
-           "PySide6-Addons==%s" % PySide6.__version__]
-    r = subprocess.run(cmd, creationflags=_NOWIN, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError("تعذر تثبيت إضافة الفيديو:\n" + (r.stderr or r.stdout or "")[-600:])
-
-
 def _ensure_pyside6():
     """يثبّت مكتبة الواجهة تلقائياً إن لم تكن موجودة."""
     try:
@@ -156,7 +143,6 @@ def _file_version(path):
 
 UPDATE_REPO = "eN7eRaF/game-arabizer"
 UPDATE_RAW = "https://raw.githubusercontent.com/%s/main/" % UPDATE_REPO
-UPDATE_PAGE = "https://github.com/%s" % UPDATE_REPO
 
 
 def github_update_fetch(manual=False):

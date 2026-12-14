@@ -41,10 +41,6 @@ def dl_base_key(key):
     return str(key).split("#", 1)[0]
 
 
-def dl_archive_roots():
-    return [os.path.join(store_games_dir(k), "_archives") for k in ("itch", "gog")]
-
-
 def dl_load():
     with DL_LOCK:
         try:
@@ -295,7 +291,6 @@ def dl_import_file(key, path, move=True, log=print):
     adir = dl_archive_dir(j["store"], j["title"])
     os.makedirs(adir, exist_ok=True)
     name = os.path.basename(path)
-    dst = os.path.join(adir, name)
     parts = _archive_parts(path) if re.search(r"(?i)\.(part0*1\.rar|7z\.0*1)$", name) else [path]
     for x in parts:
         d2 = os.path.join(adir, os.path.basename(x))
