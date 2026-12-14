@@ -162,7 +162,9 @@ def electron_logic_values(paths):
         except (OSError, UnicodeError):
             continue
 
-        every = os.path.basename(p) in ELECTRON_SKIP  # ملف مفاتيح (أسماء ← صور): كل نصوصه منطق
+        # ملف مفاتيح (أسماء ← صور): كل نصوصه منطق. أما bundled-save-english فترجمات عرض لحفظ جاهز: لا يُلمس
+        # لكن نصوصه لا تمنع ترجمة النص نفسه في المشاهد (كانت تُبقي ~200 سطر بالإنجليزي بلا داعٍ)
+        every = os.path.basename(p) == "npc-portrait-key.cjs"
 
         def visit(a, b):
             for s, e in _ej_literals(t, a, b):

@@ -1,0 +1,51 @@
+---
+name: ship-pr
+description: دورة إرسال أي تعديل في «معرّب الألعاب» حتى يصبح طلب دمج جاهزاً بفحوص ناجحة — رقم الإصدار، البناء، الفحوص المحلية، الفرع، الالتزام، فتح الطلب، ومتابعة GitHub Actions على لينكس وويندوز والماك. استخدمها في نهاية كل مهمة فيها تعديل كود.
+---
+
+# من التعديل إلى طلب دمج جاهز
+
+المستخدم يضغط Merge بنفسه؛ أنت لا تدفع إلى main ولا تدمج، ولا تضيف التزامات لطلب دُمج.
+
+## 1. قبل البدء
+- `git checkout main && git pull` — وإن كان طلبك السابق مفتوحاً (`gh api repos/eN7eRaF/game-arabizer/pulls/<n> --jq .state`)
+  وفي نفس الموضوع، أضف عليه بدل طلب جديد (يتجنب تعارض رقم الإصدار).
+- راجع التقارير وأخطاء Sentry أولاً (CLAUDE.md) وأصلح ما يُصلح في نفس الطلب.
+
+## 2. الإصدار والبناء والفحص
+```
+sed -i 's/^VERSION = "X"/VERSION = "Y"/' src/core/header.py     # تصحيح: ‎+0.0.1‎، ميزة: ‎+0.1.0‎
+python3 tools/build.py && python3 tools/build.py --check
+python3 tools/code_health.py          # يجب «0 ملاحظة»: لا أسماء مكررة ولا كود ميت جديد
+python3 tests/test_core.py            # OK — أخطاء الشبكة (notofonts …) في المخرجات طبيعية هنا
+```
+- لا تعدّل `arabizer.py` ولا `version.txt` ولا نسخة التطبيق يدوياً.
+- ميزة واجهة = خطوة في `tests/smoke_gui.py` (لا يعمل محلياً: PySide6 غير مثبت؛ يعمل في CI).
+- إصلاح من تقرير = فحص في `test_core.py` يعيد الحالة نفسها، باسم صنف يذكر اللعبة والعَرَض.
+
+## 3. الالتزام والطلب
+- فرع باسم قصير بالإنجليزية. الرسالة بالعربي عبر ملف (`git commit -F /tmp/msg.txt`):
+  سطر عنوان + (الإصدار)، ثم «من التقرير/الطلب ← السبب ← الإصلاح ← ما جُرّب»، ثم:
+  ```
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  Claude-Session: <رابط الجلسة>
+  ```
+- الطلب: `gh api repos/eN7eRaF/game-arabizer/pulls -f title=… -f head=<الفرع> -f base=main -F body=@/tmp/body.md`
+  ونهاية الجسم: `🤖 Generated with [Claude Code](https://claude.com/claude-code)` ورابط الجلسة.
+
+## 4. متابعة الفحوص
+```
+h=$(git rev-parse HEAD); for i in $(seq 1 27); do r=$(gh api "repos/eN7eRaF/game-arabizer/actions/runs?head_sha=$h&per_page=1" \
+  --jq '.workflow_runs[0] | "\(.status) \(.conclusion) \(.id)"'); echo "$r" | grep -q "^completed" && break; sleep 20; done
+gh api repos/eN7eRaF/game-arabizer/actions/runs/<id>/jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
+```
+- المهلة القصوى لأمر واحد ~10 دقائق؛ الماك قد ينتظر أكثر: كرر الحلقة بدل `sleep` طويل.
+- **الماك «cancelled» بلا خطوات فاشلة** = انتظر جهاز GitHub طويلاً لا خطأ منك: `gh run rerun <id> --failed`.
+- فشل حقيقي: `gh run view <id> --log-failed | grep -E "✘|Error|assert"`. خطوة smoke متذبذبة (عنصر حُذف أثناء
+  الانتظار — «Internal C++ object already deleted») = أعد قراءة العنصر بعد `yield` بدل الاحتفاظ بمرجع قديم.
+- صور الواجهة من فحص الماك: Artifact «smoke-shots-mac» (لا يُنزَّل من هنا؛ أعطِ المستخدم رابط الفحص).
+
+## 5. الرد على المستخدم (بالعربي)
+رابط الطلب ورقم الإصدار، وأن الفحوص نجحت على الأنظمة الثلاثة وينتظر Merge؛ ما تغيّر بلغة المستخدم لا الكود؛
+ما جُرّب وما لم يُجرّب؛ سطر لكل تقرير؛ و«بعد التحديث» خطوة واحدة يفعلها. وبعد إصلاح خطأ Sentry:
+`update_issue` بالحالة `resolvedInNextRelease` مع سبب قصير.
