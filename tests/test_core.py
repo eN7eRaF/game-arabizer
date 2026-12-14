@@ -3203,11 +3203,11 @@ class ElectronGames(unittest.TestCase):
         h = APP.handler_for(js)
         self.assertIsInstance(h, APP.ElectronJsHandler)
         ents = dict((v, k) for k, v in h.extract(js))
-        self.assertEqual(sorted(ents), sorted(["Pass the time", "{0}: Want to join us, {1}? It's {2}.",
+        self.assertEqual(sorted(ents), sorted(["Pass the time", "Want to join us, {0}? It's {1}.",
                                                'She said "hello" to me.', "I don't know what to do now.",
                                                "Saturday", "Night club", "the parlor"]))
         tr = {ents["Pass the time"]: "مرّر الوقت",
-              ents["{0}: Want to join us, {1}? It's {2}."]: "{0}: تنضم إلينا يا {1}؟ الوقت {2}.",
+              ents["Want to join us, {0}? It's {1}."]: "تنضم إلينا يا {0}؟ الوقت {1}.",
               ents['She said "hello" to me.']: 'قالت لي "مرحباً".',
               ents["I don't know what to do now."]: "لا أعرف ماذا أفعل الآن's",
               ents["Night club"]: "ملهى `ليلي`", ents["Saturday"]: "السبت"}
@@ -3230,9 +3230,38 @@ class ElectronGames(unittest.TestCase):
             r = _sp.run(["node", "--check", out], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
         # ترجمة أضاعت متغيراً: يبقى الأصل
-        h.write(js, out, {ents["{0}: Want to join us, {1}? It's {2}."]: "تنضم إلينا؟"})
+        h.write(js, out, {ents["Want to join us, {0}? It's {1}."]: "تنضم إلينا؟"})
         with open(out, encoding="utf-8") as fh:
             self.assertIn("Want to join us", fh.read())
+
+    def test_assigned_dialogue_and_logic_values(self):
+        """5.93.1: «جزء من النص لم يُترجم» — حوار يُسند لمتغير أو في قائمة أو يُعاد من دالة صار يُترجم،
+        وما يُقارَن به في أي ملف آخر يبقى كما هو."""
+        g, d = self._game()
+        jd = os.path.join(d, "resources", "app", "js")
+        os.makedirs(jd, exist_ok=True)
+        a = os.path.join(jd, "a.js")
+        with open(a, "w", encoding="utf-8") as fh:
+            fh.write('text = "I finally get to stay at your place tonight.";\n'
+                     'opts = ["Touch her", "Drink them under the table"];\n'
+                     'const lines = { 6: () => "My period started, so no." };\n'
+                     '$X.status = "Go to the beach";\n'
+                     '$JM.name = "Kaede Karen (Stepmother)";\n'
+                     'who = "Tono Miho (Empire Inspector)";\n'
+                     'returnPage += `<p>${$XJ.name}: Nice to meet you!</p>`;\n')
+        with open(os.path.join(jd, "b.js"), "w", encoding="utf-8") as fh:
+            fh.write('if ($X.status == "Go to the beach") { gt("x"); }\n')
+        with open(os.path.join(jd, "npc-portrait-key.cjs"), "w", encoding="utf-8") as fh:
+            fh.write('const k = new Map([["Hebei Caihua (adopted daughter of a member of Parliament)", "x"]]);\n')
+        with open(a, "a", encoding="utf-8") as fh:
+            fh.write('const names = new Map([["河北彩花", "Hebei Caihua (adopted daughter of a member of Parliament)"]]);\n')
+        APP.ElectronJsHandler.__dict__.get("_logic_cache", {}).clear()
+        got = sorted(v for _, v in APP.handler_for(a).extract(a))
+        self.assertEqual(got, sorted(["I finally get to stay at your place tonight.", "Touch her",
+                                      "Drink them under the table", "My period started, so no.",
+                                      "Nice to meet you!"]))
+        info = APP.detect_game(g)
+        self.assertIn(a, info["files"])
 
     def test_detect_and_launch_plan(self):
         g, d = self._game()

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.93.0"
+VERSION = "5.93.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -3701,8 +3701,10 @@ def handler_for(path):
         if _is_lamb_html(path):
             return LambHandler()
         return TwineHandler() if is_twine_html(path) else None
-    if ext == ".js" and "/resources/app/js/" in path.replace(os.sep, "/"):  # مشاهد لعبة Electron
-        return ElectronJsHandler()
+    if ext in (".js", ".cjs") and os.path.basename(path) not in ELECTRON_SKIP and (
+            "/resources/app/js/" in path.replace(os.sep, "/") or
+            ("/resources/app/game/" in path.replace(os.sep, "/") and os.path.basename(path) in ELECTRON_GAME_TEXT)):
+        return ElectronJsHandler()  # نصوص لعبة Electron
     if ext == ".js" and (os.path.basename(path).startswith("merged_") or "/chapters/" in path.replace(os.sep, "/")):
         return LambHandler()
     if ext == ".ks":
@@ -5033,16 +5035,38 @@ def _ej_split_template(t, s, e):
     return "".join(out), exprs, hard
 
 
-def _ej_ternary_else(t, s):
-    """النص بعد «:» في «شرط ? "أ" : "ب"» (لا قيمة في كائن {"مفتاح": "ب"})."""
-    pre = t[max(0, s - 400):s].rstrip()
-    if not pre.endswith(":"):
-        return False
-    pre = pre[:-1].rstrip()
-    if not pre or pre[-1] not in "\"'`":
-        return False
-    k = pre.rfind(pre[-1], 0, len(pre) - 1)
-    return k > 0 and pre[:k].rstrip().endswith("?")
+_EJ_NAME = re.compile(r"[A-Z][\w'’-]*(?: [A-Z][\w'’-]*){0,3}(?: ?\([^()]{1,40}\))?$")  # Kaede Karen (Stepmother)
+
+
+def _ej_logic_literal(t, s, e):
+    """نص يُقارَن به أو مفتاح كائن أو فهرس: جزء من منطق اللعبة لا من كلامها."""
+    before, after = t[max(0, s - 8):s].rstrip(), t[e:e + 8].lstrip()
+    key = after.startswith(":") and before.endswith(("{", ","))  # {"مفتاح": …} لا «شرط ? `أ` : `ب`»
+    index = before.endswith("[") and re.search(r"[\w$\])]\s*\[$", t[max(0, s - 40):s])  # obj["…"] لا ["…", …]
+    return bool(key or index or before.endswith(("==", "!=", "case")) or after.startswith(("==", "!=")) or
+                re.search(r"\.(?:get|has|includes|indexOf|startsWith|endsWith)\($", before))
+
+
+def electron_logic_values(paths):
+    """كل نص يُقارَن به أو يُستخدم مفتاحاً في ملفات اللعبة: لا يُترجم في أي ملف (يُسنَد هنا ويُقارَن هناك)."""
+    vals = set()
+    for p in paths:
+        try:
+            t, _ = _read_text(p)
+        except (OSError, UnicodeError):
+            continue
+
+        every = os.path.basename(p) in ELECTRON_SKIP  # ملف مفاتيح (أسماء ← صور): كل نصوصه منطق
+
+        def visit(a, b):
+            for s, e in _ej_literals(t, a, b):
+                if every or _ej_logic_literal(t, s, e):
+                    vals.add(t[s + 1:e - 1])
+                if t[s] == "`":
+                    for (x, y), h in zip(*_ej_split_template(t, s, e)[1:]):
+                        visit(x + 2, y - 1)
+        visit(0, len(t))
+    return vals
 
 
 def _ej_unescape(s, q):
@@ -5071,10 +5095,9 @@ class ElectronJsHandler(Handler):
     def _segs(self, t, s, e):
         """مقاطع نص ثابت واحد [s, e): قائمة قواميس، والنطاقات الداخلية (${…} الصعبة) لمعالجتها مستقلة."""
         q = t[s]
-        before, after = t[max(0, s - 8):s].rstrip(), t[e:e + 8].lstrip()
-        key = after.startswith(":") and before.endswith(("{", ","))  # {"مفتاح": …} لا «شرط ? `أ` : `ب`»
-        if key or before.endswith(("==", "!=", "case", "[")) or after.startswith(("==", "!=", "]")):
-            return q, t[s + 1:e - 1], [], [], []  # نص يُقارَن أو مفتاح: ترجمته تغيّر منطق اللعبة
+        if _ej_logic_literal(t, s, e) or t[s + 1:e - 1] in getattr(self, "logic_values", ()):
+            return q, t[s + 1:e - 1], [], [], []  # نص يُقارَن أو مفتاح (هنا أو في ملف آخر): ترجمته تغيّر منطق اللعبة
+        before = t[max(0, s - 8):s].rstrip()
         if q == "`":
             masked, exprs, hard = _ej_split_template(t, s, e)
         else:
@@ -5082,16 +5105,25 @@ class ElectronJsHandler(Handler):
         inner = [(x + 2, y - 1) for (x, y), h in zip(exprs, hard) if h]
         if "<" in masked or ">" in masked or "\x03" in masked:
             spans = [(m.start(1), m.end(1)) for m in _EJ_SEG.finditer(masked)]
-        elif re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", masked) and \
-                (re.search(r"(\+=?|\(|\?|\breturn)$", before) or _ej_ternary_else(t, s)):
-            # جملة بلا وسوم تُعرض مباشرة (تُضاف للصفحة، أو تُمرَّر لدالة، أو تُعاد) — لا ما يُسنَد لمتغير:
-            # $JBZS.name = "Eikawa Noa (Bar Deacon)" يُقارَن بعدها ويُحفظ في ملفات الحفظ وتُربط به الصور
+        elif re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", masked) and not _EJ_NAME.match(masked) and \
+                not re.search(r"\.(?:name|id|key|type)\s*=$", before):
+            # جملة بلا وسوم: حوار يُسند لمتغير أو في قائمة أو يُعاد (5.93.1 — كانت تُستثنى فبقي نحو ألف سطر).
+            # الأسماء («Eikawa Noa (Bar Deacon)») و .name = … لا تُترجم: تُقارَن وتُحفظ في الحفظ وتُربط بها الصور
             spans = [(0, len(masked))]
         else:
             spans = []
         out = []
         for k, (a, b) in enumerate(spans):
             seg = masked[a:b]
+            # «${$XJ.name}: …» و«…❤${$SC.love}»: المتغير في أول المقطع أو آخره يبقى خارج الترجمة (لا يضيع منها)
+            pm = re.match(r"\s*(?:\x00\d+\x00\s*)+[:：]?\s*", seg)
+            if pm and pm.end() < len(seg):
+                a += pm.end()
+                seg = seg[pm.end():]
+            sm = re.search(r"\s*(?:\x00\d+\x00\s*)+$", seg)
+            if sm and sm.start() > 0:
+                b -= len(seg) - sm.start()
+                seg = seg[:sm.start()]
             core = seg.strip()
             if not _ej_prose(re.sub(r"\x00\d+\x00", "", core)):
                 continue
@@ -5102,11 +5134,33 @@ class ElectronJsHandler(Handler):
                         "ids": ids})
         return q, masked, exprs, out, inner
 
+    def _prepare(self, path):
+        """قيم المنطق من كل ملفات اللعبة (مرة لكل مجلد): ما يُقارَن في ملف لا يُترجم في غيره."""
+        norm = path.replace(os.sep, "/")
+        i = norm.rfind("/resources/app/")
+        if i < 0:
+            self.logic_values = set()
+            return
+        app = path[:i + len("/resources/app")]
+        cache = ElectronJsHandler.__dict__.get("_logic_cache")
+        if cache is None:
+            cache = {}
+            ElectronJsHandler._logic_cache = cache
+        if app not in cache:
+            files = []
+            for sub in ("js", "game"):
+                d = os.path.join(app, sub)
+                if os.path.isdir(d):
+                    files += [os.path.join(d, n) for n in os.listdir(d) if n.endswith((".js", ".cjs"))]
+            cache[app] = electron_logic_values(files)
+        self.logic_values = cache[app]
+
     def _walk(self, t, a, b, fn):
         for s, e in _ej_literals(t, a, b):
             fn(s, e)
 
     def extract(self, path):
+        self._prepare(path)
         t, _ = _read_text(path)
         res = []
 
@@ -5150,16 +5204,25 @@ class ElectronJsHandler(Handler):
         return "".join(parts)
 
     def write(self, path, out_path, tr):
+        self._prepare(path)
         t, bom = _read_text(path)
         _write_text(out_path, self._render_code(t, 0, len(t), tr), bom)
 
 
+ELECTRON_SKIP = ("npc-portrait-key.cjs", "bundled-save-english.cjs")  # أسماء مفاتيح للصور / قراءة ملفات الحفظ
+ELECTRON_GAME_TEXT = ("english-display.cjs", "item-display.cjs", "missing-person-cases.cjs",
+                      "police-call-transcripts.cjs")  # نصوص العرض: الأماكن، الأدلة، الأغراض، القضايا
+
+
 def electron_text_files(app):
-    """ملفات مشاهد اللعبة (js/*.js بجانب مجلد game)، مرتبة."""
+    """ملفات نصوص اللعبة: مشاهد js/*.js و js/*.cjs، وملفات العرض في game/، مرتبة."""
+    out = []
     d = os.path.join(app, "js")
-    if not os.path.isdir(d):
-        return []
-    return sorted(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".js"))
+    if os.path.isdir(d):
+        out += [os.path.join(d, n) for n in os.listdir(d) if n.endswith((".js", ".cjs")) and n not in ELECTRON_SKIP]
+    g = os.path.join(app, "game")
+    out += [os.path.join(g, n) for n in ELECTRON_GAME_TEXT if os.path.isfile(os.path.join(g, n))]
+    return sorted(out)
 
 
 def install_electron_css(info, log=print):
@@ -42683,7 +42746,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3741), ('engines/system4.py', 4503), ('engines/electron_js.py', 4894), ('translation/translator.py', 5177), ('engines/presets_detect.py', 6024), ('engines/html_unreal_wolf.py', 6357), ('engines/godot_kirikiri.py', 7654), ('engines/libgdx_java.py', 8410), ('platform/install_patches.py', 9102), ('engines/unity_infile.py', 9977), ('engines/fonts_live_hooks.py', 11781), ('engines/renpy_runtime.py', 13271), ('translation/names_live_server.py', 14186), ('translation/controller.py', 14695), ('library/library.py', 15626), ('library/covers_sgdb.py', 16449), ('library/versions_discovery.py', 17566), ('library/stores.py', 18126), ('library/storage.py', 19184), ('library/downloads.py', 19375), ('runners/wine_nwjs.py', 19966), ('runners/qsp_mkxp.py', 20501), ('runners/godot_runner.py', 21857), ('runners/electron_runner.py', 21999), ('support/reports.py', 22116), ('engines/renpy_sdk_xunity.py', 22562), ('translation/arabize_game.py', 23092), ('screen/screen_core.py', 23552), ('ui/cli.py', 25053), ('ui/tk_gui.py', 25118), ('ui/qt_config.py', 25685), ('ui/qt_start.py', 26077), ('ui/widgets_basic.py', 26217), ('ui/widgets_pages.py', 27837), ('ui/screen_overlay.py', 29545), ('ui/web_portal.py', 30025), ('ui/main_window.py', 30076), ('bigscreen/main_bigscreen.py', 30395), ('ui/main_library.py', 30507), ('ui/main_game_page.py', 31385), ('ui/main_game_quality.py', 32279), ('ui/main_operations.py', 32429), ('ui/main_downloads.py', 33503), ('ui/main_play.py', 34072), ('ui/main_screen.py', 34524), ('update/main_update.py', 34945), ('ui/main_accounts_media.py', 35088), ('ui/main_stores.py', 35848), ('ui/main_web.py', 36416), ('ui/main_pages.py', 36655), ('ui/main_settings_extra.py', 37617), ('ui/main_nav.py', 38110), ('ui/main_jobs.py', 38300), ('ui/main_editor.py', 39071), ('ui/main_shared.py', 39434), ('bigscreen/gamepad.py', 39760), ('ui/qt_run.py', 40672), ('update/runtime_update.py', 40811), ('update/web_helper.py', 41026), ('update/sync.py', 41389), ('library/shared_library.py', 41610), ('update/icons.py', 42026), ('update/launch.py', 42687)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5240), ('engines/presets_detect.py', 6087), ('engines/html_unreal_wolf.py', 6420), ('engines/godot_kirikiri.py', 7717), ('engines/libgdx_java.py', 8473), ('platform/install_patches.py', 9165), ('engines/unity_infile.py', 10040), ('engines/fonts_live_hooks.py', 11844), ('engines/renpy_runtime.py', 13334), ('translation/names_live_server.py', 14249), ('translation/controller.py', 14758), ('library/library.py', 15689), ('library/covers_sgdb.py', 16512), ('library/versions_discovery.py', 17629), ('library/stores.py', 18189), ('library/storage.py', 19247), ('library/downloads.py', 19438), ('runners/wine_nwjs.py', 20029), ('runners/qsp_mkxp.py', 20564), ('runners/godot_runner.py', 21920), ('runners/electron_runner.py', 22062), ('support/reports.py', 22179), ('engines/renpy_sdk_xunity.py', 22625), ('translation/arabize_game.py', 23155), ('screen/screen_core.py', 23615), ('ui/cli.py', 25116), ('ui/tk_gui.py', 25181), ('ui/qt_config.py', 25748), ('ui/qt_start.py', 26140), ('ui/widgets_basic.py', 26280), ('ui/widgets_pages.py', 27900), ('ui/screen_overlay.py', 29608), ('ui/web_portal.py', 30088), ('ui/main_window.py', 30139), ('bigscreen/main_bigscreen.py', 30458), ('ui/main_library.py', 30570), ('ui/main_game_page.py', 31448), ('ui/main_game_quality.py', 32342), ('ui/main_operations.py', 32492), ('ui/main_downloads.py', 33566), ('ui/main_play.py', 34135), ('ui/main_screen.py', 34587), ('update/main_update.py', 35008), ('ui/main_accounts_media.py', 35151), ('ui/main_stores.py', 35911), ('ui/main_web.py', 36479), ('ui/main_pages.py', 36718), ('ui/main_settings_extra.py', 37680), ('ui/main_nav.py', 38173), ('ui/main_jobs.py', 38363), ('ui/main_editor.py', 39134), ('ui/main_shared.py', 39497), ('bigscreen/gamepad.py', 39823), ('ui/qt_run.py', 40735), ('update/runtime_update.py', 40874), ('update/web_helper.py', 41089), ('update/sync.py', 41452), ('library/shared_library.py', 41673), ('update/icons.py', 42089), ('update/launch.py', 42750)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
