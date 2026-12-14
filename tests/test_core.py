@@ -3163,5 +3163,56 @@ class NoNameCollisions(unittest.TestCase):
         self.assertIn("log", inspect.signature(APP._extract_any).parameters)
 
 
+class ElectronGames(unittest.TestCase):
+    """Son of Asia: «اللعبة لا تفتح» — لعبة Electron بنسخة ويندوز (SOA-electron-V89/، Electron 41.0.3)."""
+
+    def _game(self):
+        g = os.path.join(HOME, "Son of Asia")
+        d = os.path.join(g, "SOA-electron-V89")
+        os.makedirs(os.path.join(d, "resources", "app", "game"), exist_ok=True)
+        os.makedirs(os.path.join(d, "assets", "standalone_content"), exist_ok=True)
+        for n, c in (("version", "41.0.3"), ("LICENSES.chromium.html", "x"), ("chrome_100_percent.pak", "x"),
+                     ("Son of Asia v89.exe", "MZ"), ("resources/app/package.json", '{"main": "game/index.js"}'),
+                     ("resources/app/game/index.js", "require('electron')")):
+            open(os.path.join(d, n), "w").write(c)
+        return g, d
+
+    def test_detect_and_launch_plan(self):
+        g, d = self._game()
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "electron")
+        self.assertEqual(info["files"], [])
+        plan = APP.electron_plan(g)
+        self.assertEqual(plan, (os.path.join(d, "resources", "app"), "41.0.3"))
+        if os.name != "nt":
+            how = APP.find_launch({"path": g})
+            self.assertEqual(how["kind"], "electron")
+            self.assertEqual(how["ver"], "41.0.3")
+            p, err = APP.launch_game({"path": g, "name": "Son of Asia"})
+            self.assertEqual(err, "NEED_ELECTRON:41.0.3")  # يُجهَّز Electron ثم تعمل
+        self.assertTrue(APP.electron_asset("41.0.3").startswith("electron-v41.0.3-"))
+
+    def test_run_uses_installed_electron(self):
+        if os.name == "nt":
+            self.skipTest("ويندوز يشغّل ملف ‎.exe‎ مباشرة")
+        g, d = self._game()
+        ver = "41.0.3"
+        exe_dir = os.path.join(APP.electron_home(), ver, "Electron.app", "Contents", "MacOS") \
+            if sys.platform == "darwin" else os.path.join(APP.electron_home(), ver)
+        os.makedirs(exe_dir, exist_ok=True)
+        exe = os.path.join(exe_dir, "Electron" if sys.platform == "darwin" else "electron")
+        open(exe, "w").write("#!/bin/sh\necho \"$@\" > \"$PWD/ran.txt\"\n")
+        os.chmod(exe, 0o755)
+        try:
+            p, err = APP.launch_game({"path": g, "name": "Son of Asia"})
+            self.assertIsNone(err)
+            p.wait(10)
+            with open(os.path.join(d, "ran.txt")) as fh:
+                ran = fh.read()
+            self.assertIn(os.path.join(d, "resources", "app"), ran)
+        finally:
+            __import__("shutil").rmtree(os.path.join(APP.electron_home(), ver), ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
