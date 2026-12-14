@@ -1,0 +1,284 @@
+# @arabizer-part indent=0
+# =====================================================================
+# ألعاب Electron بنصوص داخل JavaScript (Son of Asia: resources/app/js/*.js)
+# =====================================================================
+# كل مشهد دالة تبني صفحة HTML بنصوص ثابتة: returnPage += `<p>Me: Hello ${$XJ.name}</p>`;
+# نترجم النص بين الوسوم فقط داخل النصوص الثابتة (لا أسماء الملفات ولا المعرّفات في onclick وما شابه)،
+# ونحمي ${...} بعلامات {0} {1} فتعود كما هي. المتصفح (Chromium) يشكّل العربية بنفسه.
+_EJ_SEG = re.compile(r'(?:^|>|\x03)([^<>\x03]+)(?=<|\x03|$)')
+_EJ_CJK = re.compile(r"[぀-ヿ一-鿿]")
+ELECTRON_CSS = ("\n/* arabizer: كل فقرة باتجاه لغتها (العربية من اليمين) */\n"
+                "#main p, #main a, #main div, #main span, #main li, #main td, #extra p "
+                "{ unicode-bidi: plaintext; }\n")
+_EJ_REGEX_PREV = set("(,=:[!&|?{};+-*%<>~^")
+
+
+def _ej_skip_regex(t, i):
+    """/…/flags (تعبير منتظم): نتخطاه حتى لا تُقرأ علامات التنصيص بداخله بداية نص."""
+    j, n, cls = i + 1, len(t), False
+    while j < n and t[j] != "\n":
+        c = t[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            cls = True
+        elif c == "]":
+            cls = False
+        elif c == "/" and not cls:
+            j += 1
+            while j < n and (t[j].isalnum() or t[j] == "_"):
+                j += 1
+            return j
+        j += 1
+    return i + 1  # ليس تعبيراً منتظماً (قسمة)
+
+
+def _ej_code_end(t, i, n):
+    """من موضع داخل كود حتى «}» المطابقة (لـ ${…})؛ يتخطى النصوص والتعليقات. يعيد موضع «}»."""
+    depth = 0
+    prev = "("
+    while i < n:
+        c = t[i]
+        if c in "\"'`":
+            i = _ej_lit_end(t, i, n)
+            prev = "a"
+            continue
+        if c == "/" and i + 1 < n and t[i + 1] == "/":
+            k = t.find("\n", i)
+            i = n if k < 0 else k
+            continue
+        if c == "/" and i + 1 < n and t[i + 1] == "*":
+            k = t.find("*/", i + 2)
+            i = n if k < 0 else k + 2
+            continue
+        if c == "/" and prev in _EJ_REGEX_PREV:
+            i = _ej_skip_regex(t, i)
+            prev = "a"
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            if depth == 0:
+                return i
+            depth -= 1
+        if not c.isspace():
+            prev = c
+        i += 1
+    return n
+
+
+def _ej_lit_end(t, i, n):
+    """نهاية نص ثابت يبدأ عند i (بعد علامة الإغلاق)؛ قوالب `…${…}…` المتداخلة محسوبة."""
+    q = t[i]
+    j = i + 1
+    while j < n:
+        c = t[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == q:
+            return j + 1
+        if q != "`" and c == "\n":
+            return j + 1  # نص غير مغلق: لا نتجاوز السطر
+        if q == "`" and c == "$" and j + 1 < n and t[j + 1] == "{":
+            j = _ej_code_end(t, j + 2, n) + 1
+            continue
+        j += 1
+    return n
+
+
+def _ej_literals(t, a, b):
+    """النصوص الثابتة في نطاق كود [a, b) (الأعلى مستوى فقط): [(البداية، النهاية)]."""
+    out, i, prev = [], a, "("
+    while i < b:
+        c = t[i]
+        if c in "\"'`":
+            e = _ej_lit_end(t, i, b)
+            out.append((i, e))
+            i, prev = e, "a"
+            continue
+        if c == "/" and i + 1 < b and t[i + 1] == "/":
+            k = t.find("\n", i, b)
+            i = b if k < 0 else k
+            continue
+        if c == "/" and i + 1 < b and t[i + 1] == "*":
+            k = t.find("*/", i + 2, b)
+            i = b if k < 0 else k + 2
+            continue
+        if c == "/" and prev in _EJ_REGEX_PREV:
+            i = _ej_skip_regex(t, i)
+            prev = "a"
+            continue
+        if not c.isspace():
+            prev = c
+        i += 1
+    return out
+
+
+def _ej_split_template(t, s, e):
+    """قالب `…` ← (النص مع ${…} مقنّعة، [(بداية التعبير، نهايته) بمواضع الملف]، [أيها فيه نصوص]).
+    التعبير الذي بداخله نص ثابت يحوي كلاماً («صعب») يصير حدّاً للمقاطع، فتُترجم نصوصه الداخلية وحدها."""
+    out, exprs, hard, j = [], [], [], s + 1
+    while j < e - 1:
+        c = t[j]
+        if c == "\\":
+            out.append(t[j:j + 2])
+            j += 2
+            continue
+        if c == "$" and t[j + 1:j + 2] == "{":
+            k = _ej_code_end(t, j + 2, e - 1)
+            exprs.append((j, k + 1))
+            inner = any(("<" in t[x:y] and re.search(r"[A-Za-z]{2}", t[x:y])) or
+                        re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", t[x:y]) for x, y in _ej_literals(t, j + 2, k))
+            hard.append(inner)
+            idx = len(exprs) - 1
+            out.append(("\x03%d\x03" if inner else "\x00%d\x00") % idx)
+            j = k + 1
+            continue
+        out.append(c)
+        j += 1
+    return "".join(out), exprs, hard
+
+
+def _ej_ternary_else(t, s):
+    """النص بعد «:» في «شرط ? "أ" : "ب"» (لا قيمة في كائن {"مفتاح": "ب"})."""
+    pre = t[max(0, s - 400):s].rstrip()
+    if not pre.endswith(":"):
+        return False
+    pre = pre[:-1].rstrip()
+    if not pre or pre[-1] not in "\"'`":
+        return False
+    k = pre.rfind(pre[-1], 0, len(pre) - 1)
+    return k > 0 and pre[:k].rstrip().endswith("?")
+
+
+def _ej_unescape(s, q):
+    return s.replace("\\" + q, q).replace("\\\\", "\\") if q != "`" else s.replace("\\`", "`").replace("\\\\", "\\")
+
+
+def _ej_escape(s, q):
+    s = s.replace("\\", "\\\\")
+    if q == "`":
+        return s.replace("`", "\\`").replace("${", "\\${")
+    return s.replace(q, "\\" + q).replace("\n", "\\n")
+
+
+def _ej_prose(t):
+    t = t.strip()
+    return bool(t) and re.search(r"[A-Za-z]{2}", t) and not _EJ_CJK.search(t) and \
+        not re.fullmatch(r"[\w./\\-]+\.(?:js|png|jpe?g|gif|webp|mp4|mp3|ogg|wav|css|html)", t) and \
+        not re.fullmatch(r"[a-z_$][\w$]*(?:\.[\w$]+)*", t)  # معرّف أو اسم متغير
+
+
+class ElectronJsHandler(Handler):
+    """نصوص مشاهد لعبة Electron: النص بين الوسوم في النصوص الثابتة، وجمل كاملة بلا وسوم.
+    النصوص داخل ${…} (قوالب متداخلة) تُعالج كنصوص مستقلة بمواضعها في الملف."""
+    name = "Electron (JavaScript)"
+
+    def _segs(self, t, s, e):
+        """مقاطع نص ثابت واحد [s, e): قائمة قواميس، والنطاقات الداخلية (${…} الصعبة) لمعالجتها مستقلة."""
+        q = t[s]
+        before, after = t[max(0, s - 8):s].rstrip(), t[e:e + 8].lstrip()
+        key = after.startswith(":") and before.endswith(("{", ","))  # {"مفتاح": …} لا «شرط ? `أ` : `ب`»
+        if key or before.endswith(("==", "!=", "case", "[")) or after.startswith(("==", "!=", "]")):
+            return q, t[s + 1:e - 1], [], [], []  # نص يُقارَن أو مفتاح: ترجمته تغيّر منطق اللعبة
+        if q == "`":
+            masked, exprs, hard = _ej_split_template(t, s, e)
+        else:
+            masked, exprs, hard = t[s + 1:e - 1], [], []
+        inner = [(x + 2, y - 1) for (x, y), h in zip(exprs, hard) if h]
+        if "<" in masked or ">" in masked or "\x03" in masked:
+            spans = [(m.start(1), m.end(1)) for m in _EJ_SEG.finditer(masked)]
+        elif re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", masked) and \
+                (re.search(r"(\+=?|\(|\?|\breturn)$", before) or _ej_ternary_else(t, s)):
+            # جملة بلا وسوم تُعرض مباشرة (تُضاف للصفحة، أو تُمرَّر لدالة، أو تُعاد) — لا ما يُسنَد لمتغير:
+            # $JBZS.name = "Eikawa Noa (Bar Deacon)" يُقارَن بعدها ويُحفظ في ملفات الحفظ وتُربط به الصور
+            spans = [(0, len(masked))]
+        else:
+            spans = []
+        out = []
+        for k, (a, b) in enumerate(spans):
+            seg = masked[a:b]
+            core = seg.strip()
+            if not _ej_prose(re.sub(r"\x00\d+\x00", "", core)):
+                continue
+            ids = [int(x) for x in re.findall(r"\x00(\d+)\x00", core)]
+            txt_ = re.sub(r"\x00(\d+)\x00", lambda mm: "{%d}" % ids.index(int(mm.group(1))), core)
+            out.append({"id": "%d:%d" % (s, k), "k": k, "a": a, "b": b, "text": _ej_unescape(txt_, q),
+                        "lead": seg[:len(seg) - len(seg.lstrip())], "tail": seg[len(seg.rstrip()):],
+                        "ids": ids})
+        return q, masked, exprs, out, inner
+
+    def _walk(self, t, a, b, fn):
+        for s, e in _ej_literals(t, a, b):
+            fn(s, e)
+
+    def extract(self, path):
+        t, _ = _read_text(path)
+        res = []
+
+        def visit(s, e):
+            _q, _m, _ex, items, inner = self._segs(t, s, e)
+            res.extend((it["id"], it["text"]) for it in items)
+            for x, y in inner:
+                self._walk(t, x, y, visit)
+        self._walk(t, 0, len(t), visit)
+        return res
+
+    def _render(self, t, s, e, tr):
+        """النص الثابت [s, e) بعد الترجمة (مع النصوص الداخلية في ${…} الصعبة)."""
+        q, masked, exprs, items, _inner = self._segs(t, s, e)
+        for it in sorted(items, key=lambda x: -x["a"]):
+            tx = tr.get(it["id"])
+            if tx is None or any("{%d}" % i not in tx for i in range(len(it["ids"]))):
+                continue  # بلا ترجمة، أو أضاعت متغيراً: نبقي الأصل (وإلا يظهر نص ناقص أو يتعطل المشهد)
+            tx = _ej_escape(tx, q)
+            for i in range(len(it["ids"])):
+                tx = tx.replace("{%d}" % i, "\x01%d\x01" % i)
+            for i, orig in enumerate(it["ids"]):
+                tx = tx.replace("\x01%d\x01" % i, "\x00%d\x00" % orig)
+            masked = masked[:it["a"]] + it["lead"] + tx + it["tail"] + masked[it["b"]:]
+
+        def expr(mm):
+            x, y = exprs[int(mm.group(1))]
+            if mm.group(0)[0] == "\x03":  # تعبير فيه نصوص: نترجم نصوصه الداخلية
+                return "${" + self._render_code(t, x + 2, y - 1, tr) + "}"
+            return t[x:y]
+        body = re.sub(r"[\x00\x03](\d+)[\x00\x03]", expr, masked) if exprs else masked
+        return q + body + q
+
+    def _render_code(self, t, a, b, tr):
+        parts, last = [], a
+        for s, e in _ej_literals(t, a, b):
+            parts.append(t[last:s])
+            parts.append(self._render(t, s, e, tr))
+            last = e
+        parts.append(t[last:b])
+        return "".join(parts)
+
+    def write(self, path, out_path, tr):
+        t, bom = _read_text(path)
+        _write_text(out_path, self._render_code(t, 0, len(t), tr), bom)
+
+
+def electron_text_files(app):
+    """ملفات مشاهد اللعبة (js/*.js بجانب مجلد game)، مرتبة."""
+    d = os.path.join(app, "js")
+    if not os.path.isdir(d):
+        return []
+    return sorted(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".js"))
+
+
+def install_electron_css(info, log=print):
+    """فقرات عربية من اليمين: سطر CSS في ملف تنسيق اللعبة (الأصل في النسخة الاحتياطية)."""
+    for css in info.get("electron_css") or []:
+        try:
+            with open(css, encoding="utf-8", errors="replace") as f:
+                cur = f.read()
+            if "arabizer:" not in cur:
+                with open(css, "a", encoding="utf-8") as f:
+                    f.write(ELECTRON_CSS)
+                log("Electron: اتجاه الفقرات العربية من اليمين (%s)" % os.path.basename(css))
+        except OSError as e:
+            log("تعذر تعديل %s: %s" % (css, e))

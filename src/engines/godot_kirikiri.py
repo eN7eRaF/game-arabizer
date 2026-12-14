@@ -396,6 +396,8 @@ def engine_post_finish(info, log=print):
         install_rgss_font(info, log)
     if info.get("engine") == "system4" and info.get("s4_fonts"):
         install_system4_font(info, log)
+    if info.get("engine") == "electron" and info.get("electron_css"):
+        install_electron_css(info, log)
     if info.get("engine") == "wolf":
         try:
             wolf_unshadow(info["root"], log)

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.92.3"
+VERSION = "5.93.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -3701,6 +3701,8 @@ def handler_for(path):
         if _is_lamb_html(path):
             return LambHandler()
         return TwineHandler() if is_twine_html(path) else None
+    if ext == ".js" and "/resources/app/js/" in path.replace(os.sep, "/"):  # مشاهد لعبة Electron
+        return ElectronJsHandler()
     if ext == ".js" and (os.path.basename(path).startswith("merged_") or "/chapters/" in path.replace(os.sep, "/")):
         return LambHandler()
     if ext == ".ks":
@@ -4889,6 +4891,289 @@ def install_system4_font(info, log=print):
         marks[rel] = stamp
         with open(mpath, "w", encoding="utf-8") as o:
             json.dump(marks, o)
+# =====================================================================
+# ألعاب Electron بنصوص داخل JavaScript (Son of Asia: resources/app/js/*.js)
+# =====================================================================
+# كل مشهد دالة تبني صفحة HTML بنصوص ثابتة: returnPage += `<p>Me: Hello ${$XJ.name}</p>`;
+# نترجم النص بين الوسوم فقط داخل النصوص الثابتة (لا أسماء الملفات ولا المعرّفات في onclick وما شابه)،
+# ونحمي ${...} بعلامات {0} {1} فتعود كما هي. المتصفح (Chromium) يشكّل العربية بنفسه.
+_EJ_SEG = re.compile(r'(?:^|>|\x03)([^<>\x03]+)(?=<|\x03|$)')
+_EJ_CJK = re.compile(r"[぀-ヿ一-鿿]")
+ELECTRON_CSS = ("\n/* arabizer: كل فقرة باتجاه لغتها (العربية من اليمين) */\n"
+                "#main p, #main a, #main div, #main span, #main li, #main td, #extra p "
+                "{ unicode-bidi: plaintext; }\n")
+_EJ_REGEX_PREV = set("(,=:[!&|?{};+-*%<>~^")
+
+
+def _ej_skip_regex(t, i):
+    """/…/flags (تعبير منتظم): نتخطاه حتى لا تُقرأ علامات التنصيص بداخله بداية نص."""
+    j, n, cls = i + 1, len(t), False
+    while j < n and t[j] != "\n":
+        c = t[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            cls = True
+        elif c == "]":
+            cls = False
+        elif c == "/" and not cls:
+            j += 1
+            while j < n and (t[j].isalnum() or t[j] == "_"):
+                j += 1
+            return j
+        j += 1
+    return i + 1  # ليس تعبيراً منتظماً (قسمة)
+
+
+def _ej_code_end(t, i, n):
+    """من موضع داخل كود حتى «}» المطابقة (لـ ${…})؛ يتخطى النصوص والتعليقات. يعيد موضع «}»."""
+    depth = 0
+    prev = "("
+    while i < n:
+        c = t[i]
+        if c in "\"'`":
+            i = _ej_lit_end(t, i, n)
+            prev = "a"
+            continue
+        if c == "/" and i + 1 < n and t[i + 1] == "/":
+            k = t.find("\n", i)
+            i = n if k < 0 else k
+            continue
+        if c == "/" and i + 1 < n and t[i + 1] == "*":
+            k = t.find("*/", i + 2)
+            i = n if k < 0 else k + 2
+            continue
+        if c == "/" and prev in _EJ_REGEX_PREV:
+            i = _ej_skip_regex(t, i)
+            prev = "a"
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            if depth == 0:
+                return i
+            depth -= 1
+        if not c.isspace():
+            prev = c
+        i += 1
+    return n
+
+
+def _ej_lit_end(t, i, n):
+    """نهاية نص ثابت يبدأ عند i (بعد علامة الإغلاق)؛ قوالب `…${…}…` المتداخلة محسوبة."""
+    q = t[i]
+    j = i + 1
+    while j < n:
+        c = t[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == q:
+            return j + 1
+        if q != "`" and c == "\n":
+            return j + 1  # نص غير مغلق: لا نتجاوز السطر
+        if q == "`" and c == "$" and j + 1 < n and t[j + 1] == "{":
+            j = _ej_code_end(t, j + 2, n) + 1
+            continue
+        j += 1
+    return n
+
+
+def _ej_literals(t, a, b):
+    """النصوص الثابتة في نطاق كود [a, b) (الأعلى مستوى فقط): [(البداية، النهاية)]."""
+    out, i, prev = [], a, "("
+    while i < b:
+        c = t[i]
+        if c in "\"'`":
+            e = _ej_lit_end(t, i, b)
+            out.append((i, e))
+            i, prev = e, "a"
+            continue
+        if c == "/" and i + 1 < b and t[i + 1] == "/":
+            k = t.find("\n", i, b)
+            i = b if k < 0 else k
+            continue
+        if c == "/" and i + 1 < b and t[i + 1] == "*":
+            k = t.find("*/", i + 2, b)
+            i = b if k < 0 else k + 2
+            continue
+        if c == "/" and prev in _EJ_REGEX_PREV:
+            i = _ej_skip_regex(t, i)
+            prev = "a"
+            continue
+        if not c.isspace():
+            prev = c
+        i += 1
+    return out
+
+
+def _ej_split_template(t, s, e):
+    """قالب `…` ← (النص مع ${…} مقنّعة، [(بداية التعبير، نهايته) بمواضع الملف]، [أيها فيه نصوص]).
+    التعبير الذي بداخله نص ثابت يحوي كلاماً («صعب») يصير حدّاً للمقاطع، فتُترجم نصوصه الداخلية وحدها."""
+    out, exprs, hard, j = [], [], [], s + 1
+    while j < e - 1:
+        c = t[j]
+        if c == "\\":
+            out.append(t[j:j + 2])
+            j += 2
+            continue
+        if c == "$" and t[j + 1:j + 2] == "{":
+            k = _ej_code_end(t, j + 2, e - 1)
+            exprs.append((j, k + 1))
+            inner = any(("<" in t[x:y] and re.search(r"[A-Za-z]{2}", t[x:y])) or
+                        re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", t[x:y]) for x, y in _ej_literals(t, j + 2, k))
+            hard.append(inner)
+            idx = len(exprs) - 1
+            out.append(("\x03%d\x03" if inner else "\x00%d\x00") % idx)
+            j = k + 1
+            continue
+        out.append(c)
+        j += 1
+    return "".join(out), exprs, hard
+
+
+def _ej_ternary_else(t, s):
+    """النص بعد «:» في «شرط ? "أ" : "ب"» (لا قيمة في كائن {"مفتاح": "ب"})."""
+    pre = t[max(0, s - 400):s].rstrip()
+    if not pre.endswith(":"):
+        return False
+    pre = pre[:-1].rstrip()
+    if not pre or pre[-1] not in "\"'`":
+        return False
+    k = pre.rfind(pre[-1], 0, len(pre) - 1)
+    return k > 0 and pre[:k].rstrip().endswith("?")
+
+
+def _ej_unescape(s, q):
+    return s.replace("\\" + q, q).replace("\\\\", "\\") if q != "`" else s.replace("\\`", "`").replace("\\\\", "\\")
+
+
+def _ej_escape(s, q):
+    s = s.replace("\\", "\\\\")
+    if q == "`":
+        return s.replace("`", "\\`").replace("${", "\\${")
+    return s.replace(q, "\\" + q).replace("\n", "\\n")
+
+
+def _ej_prose(t):
+    t = t.strip()
+    return bool(t) and re.search(r"[A-Za-z]{2}", t) and not _EJ_CJK.search(t) and \
+        not re.fullmatch(r"[\w./\\-]+\.(?:js|png|jpe?g|gif|webp|mp4|mp3|ogg|wav|css|html)", t) and \
+        not re.fullmatch(r"[a-z_$][\w$]*(?:\.[\w$]+)*", t)  # معرّف أو اسم متغير
+
+
+class ElectronJsHandler(Handler):
+    """نصوص مشاهد لعبة Electron: النص بين الوسوم في النصوص الثابتة، وجمل كاملة بلا وسوم.
+    النصوص داخل ${…} (قوالب متداخلة) تُعالج كنصوص مستقلة بمواضعها في الملف."""
+    name = "Electron (JavaScript)"
+
+    def _segs(self, t, s, e):
+        """مقاطع نص ثابت واحد [s, e): قائمة قواميس، والنطاقات الداخلية (${…} الصعبة) لمعالجتها مستقلة."""
+        q = t[s]
+        before, after = t[max(0, s - 8):s].rstrip(), t[e:e + 8].lstrip()
+        key = after.startswith(":") and before.endswith(("{", ","))  # {"مفتاح": …} لا «شرط ? `أ` : `ب`»
+        if key or before.endswith(("==", "!=", "case", "[")) or after.startswith(("==", "!=", "]")):
+            return q, t[s + 1:e - 1], [], [], []  # نص يُقارَن أو مفتاح: ترجمته تغيّر منطق اللعبة
+        if q == "`":
+            masked, exprs, hard = _ej_split_template(t, s, e)
+        else:
+            masked, exprs, hard = t[s + 1:e - 1], [], []
+        inner = [(x + 2, y - 1) for (x, y), h in zip(exprs, hard) if h]
+        if "<" in masked or ">" in masked or "\x03" in masked:
+            spans = [(m.start(1), m.end(1)) for m in _EJ_SEG.finditer(masked)]
+        elif re.search(r"[A-Za-z]{2,}\s+[A-Za-z]{2,}", masked) and \
+                (re.search(r"(\+=?|\(|\?|\breturn)$", before) or _ej_ternary_else(t, s)):
+            # جملة بلا وسوم تُعرض مباشرة (تُضاف للصفحة، أو تُمرَّر لدالة، أو تُعاد) — لا ما يُسنَد لمتغير:
+            # $JBZS.name = "Eikawa Noa (Bar Deacon)" يُقارَن بعدها ويُحفظ في ملفات الحفظ وتُربط به الصور
+            spans = [(0, len(masked))]
+        else:
+            spans = []
+        out = []
+        for k, (a, b) in enumerate(spans):
+            seg = masked[a:b]
+            core = seg.strip()
+            if not _ej_prose(re.sub(r"\x00\d+\x00", "", core)):
+                continue
+            ids = [int(x) for x in re.findall(r"\x00(\d+)\x00", core)]
+            txt_ = re.sub(r"\x00(\d+)\x00", lambda mm: "{%d}" % ids.index(int(mm.group(1))), core)
+            out.append({"id": "%d:%d" % (s, k), "k": k, "a": a, "b": b, "text": _ej_unescape(txt_, q),
+                        "lead": seg[:len(seg) - len(seg.lstrip())], "tail": seg[len(seg.rstrip()):],
+                        "ids": ids})
+        return q, masked, exprs, out, inner
+
+    def _walk(self, t, a, b, fn):
+        for s, e in _ej_literals(t, a, b):
+            fn(s, e)
+
+    def extract(self, path):
+        t, _ = _read_text(path)
+        res = []
+
+        def visit(s, e):
+            _q, _m, _ex, items, inner = self._segs(t, s, e)
+            res.extend((it["id"], it["text"]) for it in items)
+            for x, y in inner:
+                self._walk(t, x, y, visit)
+        self._walk(t, 0, len(t), visit)
+        return res
+
+    def _render(self, t, s, e, tr):
+        """النص الثابت [s, e) بعد الترجمة (مع النصوص الداخلية في ${…} الصعبة)."""
+        q, masked, exprs, items, _inner = self._segs(t, s, e)
+        for it in sorted(items, key=lambda x: -x["a"]):
+            tx = tr.get(it["id"])
+            if tx is None or any("{%d}" % i not in tx for i in range(len(it["ids"]))):
+                continue  # بلا ترجمة، أو أضاعت متغيراً: نبقي الأصل (وإلا يظهر نص ناقص أو يتعطل المشهد)
+            tx = _ej_escape(tx, q)
+            for i in range(len(it["ids"])):
+                tx = tx.replace("{%d}" % i, "\x01%d\x01" % i)
+            for i, orig in enumerate(it["ids"]):
+                tx = tx.replace("\x01%d\x01" % i, "\x00%d\x00" % orig)
+            masked = masked[:it["a"]] + it["lead"] + tx + it["tail"] + masked[it["b"]:]
+
+        def expr(mm):
+            x, y = exprs[int(mm.group(1))]
+            if mm.group(0)[0] == "\x03":  # تعبير فيه نصوص: نترجم نصوصه الداخلية
+                return "${" + self._render_code(t, x + 2, y - 1, tr) + "}"
+            return t[x:y]
+        body = re.sub(r"[\x00\x03](\d+)[\x00\x03]", expr, masked) if exprs else masked
+        return q + body + q
+
+    def _render_code(self, t, a, b, tr):
+        parts, last = [], a
+        for s, e in _ej_literals(t, a, b):
+            parts.append(t[last:s])
+            parts.append(self._render(t, s, e, tr))
+            last = e
+        parts.append(t[last:b])
+        return "".join(parts)
+
+    def write(self, path, out_path, tr):
+        t, bom = _read_text(path)
+        _write_text(out_path, self._render_code(t, 0, len(t), tr), bom)
+
+
+def electron_text_files(app):
+    """ملفات مشاهد اللعبة (js/*.js بجانب مجلد game)، مرتبة."""
+    d = os.path.join(app, "js")
+    if not os.path.isdir(d):
+        return []
+    return sorted(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".js"))
+
+
+def install_electron_css(info, log=print):
+    """فقرات عربية من اليمين: سطر CSS في ملف تنسيق اللعبة (الأصل في النسخة الاحتياطية)."""
+    for css in info.get("electron_css") or []:
+        try:
+            with open(css, encoding="utf-8", errors="replace") as f:
+                cur = f.read()
+            if "arabizer:" not in cur:
+                with open(css, "a", encoding="utf-8") as f:
+                    f.write(ELECTRON_CSS)
+                log("Electron: اتجاه الفقرات العربية من اليمين (%s)" % os.path.basename(css))
+        except OSError as e:
+            log("تعذر تعديل %s: %s" % (css, e))
 
 
 _NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
@@ -6023,13 +6308,18 @@ def detect_game(folder):
         r = res("qsp", qsps, root=os.path.abspath(groot))
         r["qsp_main"] = main
         return r
-    # --- Electron (HTML/JS بمشغّل Chromium): تعمل على الماك بلا Wine؛ نصوصها في كود JavaScript ---
+    # --- Electron (HTML/JS بمشغّل Chromium): تعمل على الماك بلا Wine؛ نصوص المشاهد داخل js/*.js ---
     ed = electron_dir(f)
     if ed:
-        return {"engine": "electron", "label": ENGINE_PRESETS["electron"][0], "root": f, "files": [],
-                "note": "لعبة Electron: تعمل على جهازك بدون Wine (يُجهَّز مشغّلها عند أول تشغيل).\n"
-                        "تعريب نصوصها مباشرة غير مدعوم بعد لأنها داخل كود JavaScript؛ "
-                        "استخدم «ترجمة الشاشة» من صفحة اللعبة."}
+        ep = electron_plan(f)
+        app = ep[0] if ep else os.path.join(ed, "resources", "app")
+        files = electron_text_files(app) if os.path.isdir(app) else []
+        css = [c for c in (os.path.join(ed, "assets", "standalone_content", "UI", "game.css"),) if os.path.isfile(c)]
+        r = res("electron", files + css, "" if files else
+                "لعبة Electron: تعمل على جهازك بدون Wine، لكن لم أجد ملفات مشاهدها (resources/app/js).\n"
+                "استخدم «ترجمة الشاشة» من صفحة اللعبة.")
+        r["electron_css"] = css
+        return r
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     return res("custom", [], "لم أتعرف على محرك هذه اللعبة، لذلك لم أعدّل أي ملف حفاظاً عليها.\n"
                          "تأكد أنك اخترت مجلد اللعبة الرئيسي (أو ملف ‎.app‎ على ماك).\n"
@@ -7758,6 +8048,8 @@ def engine_post_finish(info, log=print):
         install_rgss_font(info, log)
     if info.get("engine") == "system4" and info.get("s4_fonts"):
         install_system4_font(info, log)
+    if info.get("engine") == "electron" and info.get("electron_css"):
+        install_electron_css(info, log)
     if info.get("engine") == "wolf":
         try:
             wolf_unshadow(info["root"], log)
@@ -16960,7 +17252,7 @@ def _f95_img(u):
     u = (u or "").strip()
     if u.startswith("//"):
         u = "https:" + u
-    return re.sub(r"^https?://preview\.f95zone\.to/", "https://attachments.f95zone.to/", u)
+    return re.sub(r"^https?://preview\.f95zone\.(to|com)/", r"https://attachments.f95zone.\1/", u)
 
 
 def _media_f95_thread(url, hint=None):
@@ -16980,7 +17272,7 @@ def _media_f95_thread(url, hint=None):
 
     def add(u):
         u = _f95_img(html.unescape(u)).replace("/thumb/", "/")
-        if "attachments.f95zone.to/" in u and re.search(r"(?i)\.(png|jpe?g|webp|gif)(\?|$)", u) and u not in imgs:
+        if re.search(r"attachments\.f95zone\.(?:to|com)/", u) and re.search(r"(?i)\.(png|jpe?g|webp|gif)(\?|$)", u) and u not in imgs:
             imgs.append(u)
     for m in re.finditer(r'(?is)<a[^>]*href=["\']([^"\']+)["\'][^>]*>\s*<img|<img[^>]*?(?:data-src|data-url|src)=["\']([^"\']+)', body):
         add(m.group(1) or m.group(2))
@@ -42391,7 +42683,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3739), ('engines/system4.py', 4501), ('translation/translator.py', 4892), ('engines/presets_detect.py', 5739), ('engines/html_unreal_wolf.py', 6067), ('engines/godot_kirikiri.py', 7364), ('engines/libgdx_java.py', 8118), ('platform/install_patches.py', 8810), ('engines/unity_infile.py', 9685), ('engines/fonts_live_hooks.py', 11489), ('engines/renpy_runtime.py', 12979), ('translation/names_live_server.py', 13894), ('translation/controller.py', 14403), ('library/library.py', 15334), ('library/covers_sgdb.py', 16157), ('library/versions_discovery.py', 17274), ('library/stores.py', 17834), ('library/storage.py', 18892), ('library/downloads.py', 19083), ('runners/wine_nwjs.py', 19674), ('runners/qsp_mkxp.py', 20209), ('runners/godot_runner.py', 21565), ('runners/electron_runner.py', 21707), ('support/reports.py', 21824), ('engines/renpy_sdk_xunity.py', 22270), ('translation/arabize_game.py', 22800), ('screen/screen_core.py', 23260), ('ui/cli.py', 24761), ('ui/tk_gui.py', 24826), ('ui/qt_config.py', 25393), ('ui/qt_start.py', 25785), ('ui/widgets_basic.py', 25925), ('ui/widgets_pages.py', 27545), ('ui/screen_overlay.py', 29253), ('ui/web_portal.py', 29733), ('ui/main_window.py', 29784), ('bigscreen/main_bigscreen.py', 30103), ('ui/main_library.py', 30215), ('ui/main_game_page.py', 31093), ('ui/main_game_quality.py', 31987), ('ui/main_operations.py', 32137), ('ui/main_downloads.py', 33211), ('ui/main_play.py', 33780), ('ui/main_screen.py', 34232), ('update/main_update.py', 34653), ('ui/main_accounts_media.py', 34796), ('ui/main_stores.py', 35556), ('ui/main_web.py', 36124), ('ui/main_pages.py', 36363), ('ui/main_settings_extra.py', 37325), ('ui/main_nav.py', 37818), ('ui/main_jobs.py', 38008), ('ui/main_editor.py', 38779), ('ui/main_shared.py', 39142), ('bigscreen/gamepad.py', 39468), ('ui/qt_run.py', 40380), ('update/runtime_update.py', 40519), ('update/web_helper.py', 40734), ('update/sync.py', 41097), ('library/shared_library.py', 41318), ('update/icons.py', 41734), ('update/launch.py', 42395)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3741), ('engines/system4.py', 4503), ('engines/electron_js.py', 4894), ('translation/translator.py', 5177), ('engines/presets_detect.py', 6024), ('engines/html_unreal_wolf.py', 6357), ('engines/godot_kirikiri.py', 7654), ('engines/libgdx_java.py', 8410), ('platform/install_patches.py', 9102), ('engines/unity_infile.py', 9977), ('engines/fonts_live_hooks.py', 11781), ('engines/renpy_runtime.py', 13271), ('translation/names_live_server.py', 14186), ('translation/controller.py', 14695), ('library/library.py', 15626), ('library/covers_sgdb.py', 16449), ('library/versions_discovery.py', 17566), ('library/stores.py', 18126), ('library/storage.py', 19184), ('library/downloads.py', 19375), ('runners/wine_nwjs.py', 19966), ('runners/qsp_mkxp.py', 20501), ('runners/godot_runner.py', 21857), ('runners/electron_runner.py', 21999), ('support/reports.py', 22116), ('engines/renpy_sdk_xunity.py', 22562), ('translation/arabize_game.py', 23092), ('screen/screen_core.py', 23552), ('ui/cli.py', 25053), ('ui/tk_gui.py', 25118), ('ui/qt_config.py', 25685), ('ui/qt_start.py', 26077), ('ui/widgets_basic.py', 26217), ('ui/widgets_pages.py', 27837), ('ui/screen_overlay.py', 29545), ('ui/web_portal.py', 30025), ('ui/main_window.py', 30076), ('bigscreen/main_bigscreen.py', 30395), ('ui/main_library.py', 30507), ('ui/main_game_page.py', 31385), ('ui/main_game_quality.py', 32279), ('ui/main_operations.py', 32429), ('ui/main_downloads.py', 33503), ('ui/main_play.py', 34072), ('ui/main_screen.py', 34524), ('update/main_update.py', 34945), ('ui/main_accounts_media.py', 35088), ('ui/main_stores.py', 35848), ('ui/main_web.py', 36416), ('ui/main_pages.py', 36655), ('ui/main_settings_extra.py', 37617), ('ui/main_nav.py', 38110), ('ui/main_jobs.py', 38300), ('ui/main_editor.py', 39071), ('ui/main_shared.py', 39434), ('bigscreen/gamepad.py', 39760), ('ui/qt_run.py', 40672), ('update/runtime_update.py', 40811), ('update/web_helper.py', 41026), ('update/sync.py', 41389), ('library/shared_library.py', 41610), ('update/icons.py', 42026), ('update/launch.py', 42687)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

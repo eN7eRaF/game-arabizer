@@ -331,6 +331,8 @@ def handler_for(path):
         if _is_lamb_html(path):
             return LambHandler()
         return TwineHandler() if is_twine_html(path) else None
+    if ext == ".js" and "/resources/app/js/" in path.replace(os.sep, "/"):  # مشاهد لعبة Electron
+        return ElectronJsHandler()
     if ext == ".js" and (os.path.basename(path).startswith("merged_") or "/chapters/" in path.replace(os.sep, "/")):
         return LambHandler()
     if ext == ".ks":

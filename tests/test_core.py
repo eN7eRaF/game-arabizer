@@ -3177,11 +3177,67 @@ class ElectronGames(unittest.TestCase):
             open(os.path.join(d, n), "w").write(c)
         return g, d
 
+    SCENE = (
+        'const { gt, gs } = require("../game/core");\n'
+        'module.exports = function ($args) {\n'
+        '  gs("menu_time");\n'
+        '  returnPage += `<div class="button"><a href="javascript:;" onclick="exe(\'minutes+=15\');gt(\'A302_客厅\')">Pass the time</a></div>`;\n'
+        '  returnPage += `<p>${$XJ.name}: Want to join us, ${my.name}? It\'s ${a > b ? "late" : "early"}.</p>`;\n'
+        '  returnPage += "<p>She said \\"hello\\" to me.</p>";\n'
+        '  lines.push(\'I don\\\'t know what to do now.\');\n'
+        '  if ($args[1] == "menu_option_show") { x = 1; }\n'
+        '  returnPage += `<p>Saturday ${go ? `<a href="javascript:gt(\'x\')">Night club</a>` : "the parlor"} trip</p>`;\n'
+        '  var r = /["\'`]/g; // comment with "quotes" and `ticks`\n'
+        '  if (who === "Eikawa Noa (Bar Deacon)") { x = { "Big key here": 1 }; }\n'
+        '  $JBZS.name = "Eikawa Noa (Bar Deacon)";\n'
+        '};\n')
+
+    def test_scene_texts_roundtrip(self):
+        g, d = self._game()
+        js = os.path.join(d, "resources", "app", "js", "A302_客厅.js")
+        os.makedirs(os.path.dirname(js), exist_ok=True)
+        with open(js, "w", encoding="utf-8") as fh:
+            fh.write(self.SCENE)
+        info = APP.detect_game(g)
+        self.assertIn(js, info["files"])
+        h = APP.handler_for(js)
+        self.assertIsInstance(h, APP.ElectronJsHandler)
+        ents = dict((v, k) for k, v in h.extract(js))
+        self.assertEqual(sorted(ents), sorted(["Pass the time", "{0}: Want to join us, {1}? It's {2}.",
+                                               'She said "hello" to me.', "I don't know what to do now.",
+                                               "Saturday", "Night club", "the parlor"]))
+        tr = {ents["Pass the time"]: "مرّر الوقت",
+              ents["{0}: Want to join us, {1}? It's {2}."]: "{0}: تنضم إلينا يا {1}؟ الوقت {2}.",
+              ents['She said "hello" to me.']: 'قالت لي "مرحباً".',
+              ents["I don't know what to do now."]: "لا أعرف ماذا أفعل الآن's",
+              ents["Night club"]: "ملهى `ليلي`", ents["Saturday"]: "السبت"}
+        out = os.path.join(HOME, "out.js")
+        h.write(js, out, tr)
+        with open(out, encoding="utf-8") as fh:
+            got = fh.read()
+        self.assertIn(">مرّر الوقت</a>", got)
+        self.assertIn("onclick=\"exe('minutes+=15');gt('A302_客厅')\"", got)
+        self.assertIn('<p>${$XJ.name}: تنضم إلينا يا ${my.name}؟ الوقت ${a > b ? "late" : "early"}.</p>', got)
+        self.assertIn('"<p>قالت لي \\"مرحباً\\".</p>"', got)
+        self.assertIn("'لا أعرف ماذا أفعل الآن\\'s'", got)
+        self.assertIn('"menu_option_show"', got)  # المعرّفات لا تُترجم
+        self.assertIn('<p>السبت ${go ? `<a href="javascript:gt(\'x\')">ملهى \\`ليلي\\`</a>` : "the parlor"} trip</p>', got)
+        self.assertIn('var r = /["\'`]/g;', got)
+        # الملف الناتج JavaScript صالح (إن وُجد node)
+        import shutil as _sh
+        if _sh.which("node"):
+            import subprocess as _sp
+            r = _sp.run(["node", "--check", out], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        # ترجمة أضاعت متغيراً: يبقى الأصل
+        h.write(js, out, {ents["{0}: Want to join us, {1}? It's {2}."]: "تنضم إلينا؟"})
+        with open(out, encoding="utf-8") as fh:
+            self.assertIn("Want to join us", fh.read())
+
     def test_detect_and_launch_plan(self):
         g, d = self._game()
         info = APP.detect_game(g)
         self.assertEqual(info["engine"], "electron")
-        self.assertEqual(info["files"], [])
         plan = APP.electron_plan(g)
         self.assertEqual(plan, (os.path.join(d, "resources", "app"), "41.0.3"))
         if os.name != "nt":
@@ -3212,6 +3268,15 @@ class ElectronGames(unittest.TestCase):
             self.assertIn(os.path.join(d, "resources", "app"), ran)
         finally:
             __import__("shutil").rmtree(os.path.join(APP.electron_home(), ver), ignore_errors=True)
+
+
+class F95ComAttachments(unittest.TestCase):
+    """Son of Asia: «لم يجد … الصور» — صور F95 صارت على attachments.f95zone.com (لا ‎.to‎ فقط)."""
+
+    def test_com_domain(self):
+        self.assertEqual(APP._f95_img("https://preview.f95zone.com/2024/01/1_a.png"),
+                         "https://attachments.f95zone.com/2024/01/1_a.png")
+        self.assertEqual(APP._f95_img("//preview.f95zone.to/x/y.jpg"), "https://attachments.f95zone.to/x/y.jpg")
 
 
 if __name__ == "__main__":
