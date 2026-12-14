@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.92.2"
+VERSION = "5.92.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5759,7 +5759,8 @@ ENGINE_PRESETS = {
     "vnjson": ("قصة HTML (vn-project / JSON)", "none"),
     "love": ("LÖVE / Love2D (Lua)", "reshape_reverse"),
     "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
-    "system4": ("AliceSoft System 4", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
+    "system4": ("AliceSoft System 4", "none"),
+    "electron": ("Electron (HTML/JS)", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
     "custom": ("مخصص", None),
 }
 
@@ -6022,6 +6023,13 @@ def detect_game(folder):
         r = res("qsp", qsps, root=os.path.abspath(groot))
         r["qsp_main"] = main
         return r
+    # --- Electron (HTML/JS بمشغّل Chromium): تعمل على الماك بلا Wine؛ نصوصها في كود JavaScript ---
+    ed = electron_dir(f)
+    if ed:
+        return {"engine": "electron", "label": ENGINE_PRESETS["electron"][0], "root": f, "files": [],
+                "note": "لعبة Electron: تعمل على جهازك بدون Wine (يُجهَّز مشغّلها عند أول تشغيل).\n"
+                        "تعريب نصوصها مباشرة غير مدعوم بعد لأنها داخل كود JavaScript؛ "
+                        "استخدم «ترجمة الشاشة» من صفحة اللعبة."}
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     return res("custom", [], "لم أتعرف على محرك هذه اللعبة، لذلك لم أعدّل أي ملف حفاظاً عليها.\n"
                          "تأكد أنك اخترت مجلد اللعبة الرئيسي (أو ملف ‎.app‎ على ماك).\n"
@@ -17683,7 +17691,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron")
 
 
 def find_launch(entry):
@@ -17751,6 +17759,10 @@ def find_launch(entry):
             apps = []
         if apps:
             return {"kind": "app", "target": apps[0]}
+    if os.name != "nt" and entry.get("native") is not False:
+        ep = electron_plan(root)  # لعبة Electron بنسخة ويندوز: كودها JavaScript يعمل بـ Electron الرسمي للنظام
+        if ep:
+            return {"kind": "electron", "target": ep[0], "ver": ep[1]}
     if os.name != "nt" and "run_bepinex.sh" in names:
         return {"kind": "sh", "target": os.path.join(root, "run_bepinex.sh")}
     if os.name != "nt" and entry.get("native") is not False:
@@ -21692,6 +21704,123 @@ def run_godot(pck, exe):
     p.arabizer_log = logp
     p.arabizer_native = True
     return p
+# =====================================================================
+# ألعاب Electron (HTML/JS بنسخة ويندوز) — تشغيل أصلي على الماك/لينكس بلا Wine
+# =====================================================================
+# لعبة Electron = مشغّل Chromium (‎.exe‎) + مجلد resources/app (أو app.asar) فيه كود اللعبة بـ JavaScript.
+# الكود نفسه يعمل على كل الأنظمة: نشغّله بـ Electron الرسمي للنظام وبنفس الإصدار المكتوب في ملف «version».
+# مثال: Son of Asia (SOA-electron-V89، Electron 41.0.3) — تقرير «اللعبة لا تفتح».
+ELECTRON_RELEASES = "https://github.com/electron/electron/releases/download/"
+
+
+def electron_home():
+    return os.path.join(CACHE_DIR, "electron")
+
+
+def electron_dir(root):
+    """مجلد مشغّل Electron داخل اللعبة (هي نفسها أو مجلد فرعي واحد)، أو None."""
+    cands = [root]
+    try:
+        cands += [os.path.join(root, n) for n in sorted(os.listdir(root))
+                  if os.path.isdir(os.path.join(root, n)) and not n.startswith(".")]
+    except OSError:
+        return None
+    for d in cands:
+        res = os.path.join(d, "resources")
+        app = os.path.join(res, "app")
+        has_app = os.path.isfile(os.path.join(app, "package.json")) or os.path.isfile(os.path.join(res, "app.asar"))
+        chromium = os.path.isfile(os.path.join(d, "LICENSES.chromium.html")) or \
+            os.path.isfile(os.path.join(d, "chrome_100_percent.pak"))
+        if has_app and chromium:
+            return d
+    return None
+
+
+def electron_version(d):
+    """إصدار Electron الذي بُنيت به اللعبة (ملف «version» بجانب المشغّل)، أو None."""
+    try:
+        with open(os.path.join(d, "version"), encoding="utf-8", errors="replace") as f:
+            v = f.read().strip().lstrip("v")
+        return v if re.fullmatch(r"\d+\.\d+\.\d+", v) else None
+    except OSError:
+        return None
+
+
+def electron_plan(root):
+    """(مجلد كود اللعبة أو app.asar، الإصدار) للتشغيل الأصلي، أو None."""
+    d = electron_dir(root)
+    if not d:
+        return None
+    ver = electron_version(d)
+    if not ver:
+        return None
+    app = os.path.join(d, "resources", "app")
+    if not os.path.isfile(os.path.join(app, "package.json")):
+        app = os.path.join(d, "resources", "app.asar")
+    return app, ver
+
+
+def electron_asset(ver):
+    arm = platform_machine() in ("aarch64", "arm64")
+    if sys.platform == "darwin":
+        return "electron-v%s-darwin-%s.zip" % (ver, "arm64" if arm else "x64")
+    return "electron-v%s-linux-%s.zip" % (ver, "arm64" if arm else "x64")
+
+
+def find_electron(ver):
+    d = os.path.join(electron_home(), ver)
+    if sys.platform == "darwin":
+        p = os.path.join(d, "Electron.app", "Contents", "MacOS", "Electron")
+    else:
+        p = os.path.join(d, "electron")
+    return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+
+
+def install_electron(ver, progress=None, step=print):
+    """يحمّل Electron الرسمي بالإصدار الذي بُنيت به اللعبة (مرة واحدة لكل إصدار، حوالي 100 ميغابايت)."""
+    import shutil
+    import subprocess
+    name = electron_asset(ver)
+    step("⏳ تحميل Electron %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    arc = download(ELECTRON_RELEASES + "v%s/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
+    step("⏳ فك الضغط...")
+    d = os.path.join(electron_home(), ver)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    if sys.platform == "darwin":
+        # ditto يحفظ الروابط الرمزية داخل Electron Framework (فك zip العادي يكسرها فلا يفتح التطبيق)
+        r = subprocess.run(["ditto", "-x", "-k", arc, d], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError("تعذر فك Electron: %s" % (r.stderr or "")[-300:])
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", d], capture_output=True)
+    else:
+        _unzip_to(arc, d)
+    exe = find_electron(ver)
+    if not exe:
+        raise RuntimeError("لم أجد Electron بعد فك الضغط")
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    return exe
+
+
+def run_electron(app, exe):
+    """يشغّل كود اللعبة بـ Electron؛ مسارات اللعبة (الحفظ، الإضافات) نسبية لمجلدها فتبقى كما هي."""
+    import subprocess
+    root = os.path.dirname(os.path.dirname(app))  # مجلد المشغّل الأصلي (فيه save و mods)
+    logp = os.path.join(CACHE_DIR, "logs", "electron_%s.log" % re.sub(r"\W+", "_", os.path.basename(root))[:60])
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+    lf = open(logp, "w", encoding="utf-8", errors="replace")
+    cmd = [exe, app]
+    lf.write("$ %s\n" % " ".join(cmd))
+    lf.flush()
+    env = dict(os.environ, ELECTRON_ENABLE_LOGGING="1")
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    p = subprocess.Popen(cmd, cwd=root, stdout=lf, stderr=subprocess.STDOUT, env=env)
+    p.arabizer_log = logp
+    p.arabizer_native = True
+    return p
 # ---------------- تقارير المشاكل واكتشاف أخطاء الألعاب ----------------
 def _scrub_cfg(c):
     """يحذف المفاتيح السرية من الإعدادات قبل وضعها في التقرير."""
@@ -22460,6 +22589,11 @@ def launch_game(entry):
             if not exe:
                 return None, "NEED_GODOT:" + how["ver"]
             return run_godot(t, exe), None
+        if k == "electron":
+            exe = find_electron(how["ver"])
+            if not exe:
+                return None, "NEED_ELECTRON:" + how["ver"]
+            return run_electron(t, exe), None
         if k == "easyrpg":  # RPG Maker 2000/2003 بالعربية: EasyRPG Player مع ملفات الترجمة
             return subprocess.Popen([how["player"], "--project-path", t, "--language", RM2K_LANG_DIR], cwd=t), None
         if k == "nwjs":
@@ -33749,6 +33883,12 @@ def qt_gui():
                                         "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
                                         lambda: self.play(p), title="تشغيل بدون Wine")
                 return
+            if err and err.startswith("NEED_ELECTRON:"):
+                ev = err.split(":", 1)[1]
+                self.install_runtime_ui(lambda pr, st, ev=ev: install_electron(ev, pr, st), "Electron %s" % ev,
+                                        "⏳ تجهيز تشغيل هذه اللعبة بدون Wine (Electron %s، مرة واحدة، حوالي 100 ميغابايت)..." % ev,
+                                        lambda: self.play(p), title="تشغيل بدون Wine")
+                return
             if err == "NEED_RTP":
                 if QtWidgets.QMessageBox.question(
                         self, "حزمة RTP",
@@ -33791,7 +33931,7 @@ def qt_gui():
             elif how.get("kind") == "gamehub":
                 via = " عبر GameHub"
                 QtCore.QTimer.singleShot(90000, lambda p=p: self.gamehub_bepinex_hint(p))  # بعد دقيقة ونصف: هل عمل ملف الترجمة؟
-            elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav"):
+            elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot"):
                 via = " (تشغيل أصلي بدون Wine)"
             elif how.get("kind") == "win":
                 rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"))
@@ -42251,7 +42391,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3739), ('engines/system4.py', 4501), ('translation/translator.py', 4892), ('engines/presets_detect.py', 5739), ('engines/html_unreal_wolf.py', 6059), ('engines/godot_kirikiri.py', 7356), ('engines/libgdx_java.py', 8110), ('platform/install_patches.py', 8802), ('engines/unity_infile.py', 9677), ('engines/fonts_live_hooks.py', 11481), ('engines/renpy_runtime.py', 12971), ('translation/names_live_server.py', 13886), ('translation/controller.py', 14395), ('library/library.py', 15326), ('library/covers_sgdb.py', 16149), ('library/versions_discovery.py', 17266), ('library/stores.py', 17822), ('library/storage.py', 18880), ('library/downloads.py', 19071), ('runners/wine_nwjs.py', 19662), ('runners/qsp_mkxp.py', 20197), ('runners/godot_runner.py', 21553), ('support/reports.py', 21695), ('engines/renpy_sdk_xunity.py', 22141), ('translation/arabize_game.py', 22666), ('screen/screen_core.py', 23126), ('ui/cli.py', 24627), ('ui/tk_gui.py', 24692), ('ui/qt_config.py', 25259), ('ui/qt_start.py', 25651), ('ui/widgets_basic.py', 25791), ('ui/widgets_pages.py', 27411), ('ui/screen_overlay.py', 29119), ('ui/web_portal.py', 29599), ('ui/main_window.py', 29650), ('bigscreen/main_bigscreen.py', 29969), ('ui/main_library.py', 30081), ('ui/main_game_page.py', 30959), ('ui/main_game_quality.py', 31853), ('ui/main_operations.py', 32003), ('ui/main_downloads.py', 33077), ('ui/main_play.py', 33646), ('ui/main_screen.py', 34092), ('update/main_update.py', 34513), ('ui/main_accounts_media.py', 34656), ('ui/main_stores.py', 35416), ('ui/main_web.py', 35984), ('ui/main_pages.py', 36223), ('ui/main_settings_extra.py', 37185), ('ui/main_nav.py', 37678), ('ui/main_jobs.py', 37868), ('ui/main_editor.py', 38639), ('ui/main_shared.py', 39002), ('bigscreen/gamepad.py', 39328), ('ui/qt_run.py', 40240), ('update/runtime_update.py', 40379), ('update/web_helper.py', 40594), ('update/sync.py', 40957), ('library/shared_library.py', 41178), ('update/icons.py', 41594), ('update/launch.py', 42255)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3739), ('engines/system4.py', 4501), ('translation/translator.py', 4892), ('engines/presets_detect.py', 5739), ('engines/html_unreal_wolf.py', 6067), ('engines/godot_kirikiri.py', 7364), ('engines/libgdx_java.py', 8118), ('platform/install_patches.py', 8810), ('engines/unity_infile.py', 9685), ('engines/fonts_live_hooks.py', 11489), ('engines/renpy_runtime.py', 12979), ('translation/names_live_server.py', 13894), ('translation/controller.py', 14403), ('library/library.py', 15334), ('library/covers_sgdb.py', 16157), ('library/versions_discovery.py', 17274), ('library/stores.py', 17834), ('library/storage.py', 18892), ('library/downloads.py', 19083), ('runners/wine_nwjs.py', 19674), ('runners/qsp_mkxp.py', 20209), ('runners/godot_runner.py', 21565), ('runners/electron_runner.py', 21707), ('support/reports.py', 21824), ('engines/renpy_sdk_xunity.py', 22270), ('translation/arabize_game.py', 22800), ('screen/screen_core.py', 23260), ('ui/cli.py', 24761), ('ui/tk_gui.py', 24826), ('ui/qt_config.py', 25393), ('ui/qt_start.py', 25785), ('ui/widgets_basic.py', 25925), ('ui/widgets_pages.py', 27545), ('ui/screen_overlay.py', 29253), ('ui/web_portal.py', 29733), ('ui/main_window.py', 29784), ('bigscreen/main_bigscreen.py', 30103), ('ui/main_library.py', 30215), ('ui/main_game_page.py', 31093), ('ui/main_game_quality.py', 31987), ('ui/main_operations.py', 32137), ('ui/main_downloads.py', 33211), ('ui/main_play.py', 33780), ('ui/main_screen.py', 34232), ('update/main_update.py', 34653), ('ui/main_accounts_media.py', 34796), ('ui/main_stores.py', 35556), ('ui/main_web.py', 36124), ('ui/main_pages.py', 36363), ('ui/main_settings_extra.py', 37325), ('ui/main_nav.py', 37818), ('ui/main_jobs.py', 38008), ('ui/main_editor.py', 38779), ('ui/main_shared.py', 39142), ('bigscreen/gamepad.py', 39468), ('ui/qt_run.py', 40380), ('update/runtime_update.py', 40519), ('update/web_helper.py', 40734), ('update/sync.py', 41097), ('library/shared_library.py', 41318), ('update/icons.py', 41734), ('update/launch.py', 42395)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
