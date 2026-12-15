@@ -415,6 +415,41 @@ def drive():
             for b_ in st_.nav_btns:
                 assert b_.layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, "السهم يُرسم معكوساً"
         shot(w, "game_page")
+        # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
+        from PySide6 import QtGui
+        from PySide6.QtCore import Qt
+        big_ = QtGui.QImage(1920, 1080, QtGui.QImage.Format.Format_RGB32)
+        big_.fill(QtGui.QColor(190, 60, 40))
+
+        class _Frame:  # مثل QVideoFrame: _video_frame لا يستخدم منه إلا toImage (الفحص بلا مكتبة الفيديو)
+            def toImage(self):
+                return big_.copy()
+        vf_ = _Frame()
+        if vf_ is not None:
+            art_ = st_.art
+            st_.playing_video, art_.fast = True, True
+            t0_ = time.perf_counter()
+            for _ in range(30):
+                st_._tone_t = 0  # نحسب لون المشهد مع كل إطار في الطريقتين (للمقارنة)
+                st_._video_frame(vf_)
+                for _ in range(3):  # 3 رسمات لكل إطار: الإطار نفسه + خطوتا انتقال لون الخلفية
+                    art_.repaint()
+            new_ = (time.perf_counter() - t0_) * 1000 / 30
+            t0_ = time.perf_counter()
+            for _ in range(30):  # الطريقة السابقة: الإطار بحجمه الكامل، والقناع يُعاد مع كل رسمة، واللون من الإطار الكامل
+                full_ = vf_.toImage()
+                art_.pm = QtGui.QPixmap.fromImage(full_)
+                art_._cache = None
+                art_.repaint()
+                for _ in range(2):
+                    art_._feathered_fit(art_._cache[1])
+                    art_.repaint()
+                full_.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            old_ = (time.perf_counter() - t0_) * 1000 / 30
+            st_.playing_video, art_.fast = False, False
+            ok("✔ إطار فيديو 1080p: %.1f ms (الطريقة السابقة %.1f ms)" % (new_, old_))
+            assert new_ < 60, "إطار الفيديو بطيء: %.1f ms" % new_
+            st_.select(st_.cur, user=False)
         assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
         # زر التعريب بحالاته + «العب معرّبة» + بطاقة جودة التعريب
         ab = w.gp["abtn"]

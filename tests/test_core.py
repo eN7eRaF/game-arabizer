@@ -150,6 +150,44 @@ class Arabize(unittest.TestCase):
             self.assertEqual(self._tree(root), orig, "%s: الإزالة بعد التبديل لم ترجع الأصل" % name)
 
 
+class YoutubeStreams(unittest.TestCase):
+    """مقاطع يوتيوب في المعرض: رابطا الصورة والصوت من yt-dlp، تُحفظ حتى تنتهي صلاحيتها، و None عند الفشل."""
+    def setUp(self):
+        self._run, self._fetch = APP._yt_run, APP.ytdlp_fetch
+        APP._YT_STREAMS.clear()
+        APP.ytdlp_fetch = lambda force=False: "/x/yt-dlp"
+
+    def tearDown(self):
+        APP._yt_run, APP.ytdlp_fetch = self._run, self._fetch
+
+    def test_streams_and_cache(self):
+        calls = []
+        exp = int(time.time()) + 6 * 3600
+
+        def run(tool, vid, timeout, deno=None):
+            calls.append(vid)
+            return ["https://rr1.googlevideo.com/videoplayback?expire=%d&itag=137" % exp,
+                    "https://rr1.googlevideo.com/videoplayback?expire=%d&itag=140" % exp], ""
+        APP._yt_run = run
+        st = APP.yt_streams("https://www.youtube.com/watch?v=abcDEF12345")
+        self.assertIn("itag=137", st["video"])
+        self.assertIn("itag=140", st["audio"])
+        self.assertEqual(st["exp"], exp)
+        APP.yt_streams("https://youtu.be/abcDEF12345")  # نفس المقطع: من الذاكرة بلا تشغيل الأداة
+        self.assertEqual(calls, ["abcDEF12345"])
+        self.assertIsNone(APP.yt_streams("https://example.com/video.mp4"))
+
+    def test_failure_falls_back(self):
+        APP._YT_REFRESHED.append(1)  # لا تحديث للأداة في الفحص
+        APP._yt_run = lambda *a, **k: ([], "ERROR: Sign in to confirm you're not a bot")
+        os.makedirs(os.path.dirname(APP.deno_path()), exist_ok=True)
+        open(APP.deno_path(), "w").close()  # لا تنزيل لـ Deno في الفحص
+        try:
+            self.assertIsNone(APP.yt_streams("https://www.youtube.com/watch?v=zzzZZZ00000"))
+        finally:
+            os.remove(APP.deno_path())
+
+
 def _load_validator():
     import importlib.util
     spec = importlib.util.spec_from_file_location("shared_process", os.path.join(H.REPO, ".github", "shared-library", "process.py"))

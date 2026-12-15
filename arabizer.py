@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.94.0"
+VERSION = "5.94.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -17779,6 +17779,148 @@ def runner_label(e, how=None):
     return "أصلي"
 
 
+# ================= مقاطع يوتيوب داخل معرض صفحة اللعبة =================
+# بعض الألعاب (itch.io و F95 وغيرها) مقاطعها على يوتيوب. نستخرج رابطَي الصورة والصوت المباشرين بأداة yt-dlp
+# (نسخة zipapp تعمل ببايثون البرنامج نفسه، تُنزَّل مرة من إصداراتها الرسمية على GitHub وتتحدّث تلقائياً)،
+# ثم يشغّلهما المعرض كمقاطع Steam: الحواف الذائبة وتلوّن الخلفية وكل شيء. إن تعذّر ذلك يُفتح المقطع في المتصفح.
+YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+YTDLP_MAX_AGE = 14 * 86400  # يوتيوب يتغير كثيراً: نسخة أقدم من أسبوعين تُحدَّث قبل الاستخدام
+_YT_STREAMS = {}
+_YT_REFRESHED = []
+
+
+def ytdlp_path():
+    return os.path.join(CACHE_DIR, "tools", "yt-dlp")
+
+
+def _ytdlp_ok(p):
+    try:
+        return os.path.getsize(p) > 200000
+    except OSError:
+        return False
+
+
+def ytdlp_fetch(force=False):
+    """أداة yt-dlp جاهزة (تُنزَّل أو تُحدَّث عند الحاجة). يرجع مسارها أو None."""
+    p = ytdlp_path()
+    old = _ytdlp_ok(p)
+    if old and not force and time.time() - os.path.getmtime(p) < YTDLP_MAX_AGE:
+        return p
+    tmp = p + ".new"
+    try:
+        download(YTDLP_URL, tmp, timeout=30, curl_timeout=300)
+        if _ytdlp_ok(tmp):
+            os.replace(tmp, p)
+    except Exception as ex:  # noqa — بلا إنترنت: نكمل بالنسخة الموجودة إن وُجدت
+        print("yt-dlp:", ex)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    if old and not force:
+        try:
+            os.utime(p)  # لا نعيد المحاولة مع كل مقطع إن تعذّر التحديث
+        except OSError:
+            pass
+    return p if _ytdlp_ok(p) else None
+
+
+def _deno_asset():
+    import platform
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    if sys.platform == "darwin":
+        return "deno-%s-apple-darwin.zip" % ("aarch64" if arm else "x86_64")
+    if os.name == "nt":
+        return "deno-x86_64-pc-windows-msvc.zip"
+    return "deno-%s-unknown-linux-gnu.zip" % ("aarch64" if arm else "x86_64")
+
+
+def deno_path():
+    return os.path.join(CACHE_DIR, "tools", "deno.exe" if os.name == "nt" else "deno")
+
+
+def deno_fetch():
+    """Deno: محرك JavaScript يحتاجه yt-dlp لقراءة يوتيوب (نحو 45 ميغا، مرة واحدة) إن لم يوجد Node."""
+    import shutil
+    import zipfile
+    p = deno_path()
+    if os.path.isfile(p):
+        return p
+    z = p + ".zip"
+    try:
+        download("https://github.com/denoland/deno/releases/latest/download/" + _deno_asset(), z,
+                 timeout=30, curl_timeout=900)
+        with zipfile.ZipFile(z) as zf:
+            nm = next(n for n in zf.namelist() if os.path.basename(n) in ("deno", "deno.exe"))
+            with zf.open(nm) as src, open(p + ".part", "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        os.chmod(p + ".part", 0o755)
+        os.replace(p + ".part", p)
+    except Exception as ex:  # noqa
+        print("deno:", ex)
+    finally:
+        for f in (z, p + ".part"):
+            if os.path.exists(f):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+    return p if os.path.isfile(p) else None
+
+
+def _yt_run(tool, vid, timeout, deno=None):
+    import shutil
+    import subprocess
+    fmt = "bv*[vcodec^=avc1][height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}  # بلا نافذة سطر أوامر على ويندوز
+    js = ["--remote-components", "ejs:github"]  # مكوّنات JavaScript الرسمية لـ yt-dlp (من GitHub)
+    deno = deno or (deno_path() if os.path.isfile(deno_path()) else shutil.which("deno"))
+    if deno:
+        js += ["--js-runtimes", "deno:" + deno]
+    elif shutil.which("node"):
+        js += ["--no-js-runtimes", "--js-runtimes", "node"]
+    r = subprocess.run([sys.executable, tool, "--no-playlist", "--no-warnings", "-q", "-f", fmt, "-g"] + js +
+                       ["https://www.youtube.com/watch?v=" + vid],
+                       capture_output=True, text=True, timeout=timeout, **kw)
+    urls = [x for x in (r.stdout or "").split() if x.startswith("http")]
+    return urls if r.returncode == 0 else [], (r.stderr or "").strip()[-300:]
+
+
+def yt_streams(url, timeout=45):
+    """{"video": رابط مباشر، "audio": رابط الصوت أو None} لمقطع يوتيوب، أو None إن تعذّر."""
+    import shutil
+    vid = _yt_id(url)
+    if not vid or sys.version_info < (3, 10):  # yt-dlp يحتاج بايثون 3.10 أو أحدث
+        return None
+    c = _YT_STREAMS.get(vid)
+    if c and c["exp"] > time.time() + 600:
+        return c
+    tool = ytdlp_fetch()
+    if not tool:
+        return None
+    try:
+        urls, err = _yt_run(tool, vid, timeout)
+        if not urls and not os.path.isfile(deno_path()) and not shutil.which("deno") \
+                and ("JavaScript" in err or "js" in err.lower() or not shutil.which("node")):
+            d = deno_fetch()  # بلا محرك JavaScript لا يقرأ yt-dlp مقاطع يوتيوب
+            if d:
+                urls, err = _yt_run(tool, vid, timeout, d)
+        if not urls and not _YT_REFRESHED:  # يوتيوب غيّر شيئاً: نحدّث الأداة مرة في الجلسة ونعيد
+            _YT_REFRESHED.append(1)
+            tool = ytdlp_fetch(force=True) or tool
+            urls, err = _yt_run(tool, vid, timeout)
+    except Exception as ex:  # noqa
+        urls, err = [], str(ex)
+    if not urls:
+        print("yt-dlp: %s" % err)
+        return None
+    m = re.search(r"[?&/]expire[=/](\d+)", urls[0])
+    c = {"video": urls[0], "audio": urls[1] if len(urls) > 1 else None,
+         "exp": int(m.group(1)) if m else time.time() + 3600}
+    _YT_STREAMS[vid] = c
+    return c
 # ---------------- «نسخة جديدة متوفرة»: F95zone و itch.io ----------------
 _VER_RX = re.compile(r"(?i)(?:\b(?:ver(?:sion)?\.?|v)\s*)?(\d+(?:\.\d+)+[a-z]?)\b")
 
@@ -28563,12 +28705,17 @@ def qt_gui():
                 if not self._cache or self._cache[0] != key:
                     mode = Qt.TransformationMode.FastTransformation if getattr(self, "fast", False) \
                         else Qt.TransformationMode.SmoothTransformation
-                    self._cache = (key, self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, mode))
-                s = self._cache[1]
+                    pm_ = self.pm
+                    if pm_.size() != pm_.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio):
+                        pm_ = pm_.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, mode)
+                    # الحواف الذائبة تُحسب مرة لكل صورة أو إطار فيديو، لا مع كل إعادة رسم للصفحة
+                    # (توهّج الخلفية يعيد رسم الصفحة 60 مرة في الثانية أثناء انتقال لونه)
+                    self._cache = (key, pm_, self._feathered_fit(pm_))
+                s, fimg = self._cache[1], self._cache[2]
                 tr = QtCore.QRectF((self.width() - s.width()) / 2, (self.height() - s.height()) / 2, s.width(), s.height())
                 p.setClipping(False)  # لا إطار مدوّر: الحواف نفسها تذوب
                 p.setOpacity(self._fade)
-                p.drawImage(tr, self._feathered_fit(s))
+                p.drawImage(tr, fimg)
                 p.setOpacity(1.0)
                 p.setClipPath(clip)
             elif self.pm is not None:
@@ -29171,8 +29318,9 @@ def qt_gui():
                 img = img.toImage()
             if img is None or img.isNull():
                 return None
-            c = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
-                           Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
+            # عينة صغيرة أولاً: تنعيم إطار 1080p كاملاً إلى نقطة واحدة كان يوقف الفيديو لحظة كل ثانية
+            c = img.scaled(48, 27, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation) \
+                .scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
             h, s, v, _ = c.getHsv()
             return QtGui.QColor.fromHsv(max(0, h), min(255, int(s * 1.25) + 20), min(255, max(120, v)))
         except Exception:  # noqa
@@ -29233,6 +29381,11 @@ def qt_gui():
                     self.color = QtGui.QColor(c)
                     self.update()
                     return
+                c = QtGui.QColor(c)
+                cur = self._an.endValue() if self._an is not None and \
+                    self._an.state() == QtCore.QAbstractAnimation.State.Running else self.color
+                if abs(cur.red() - c.red()) + abs(cur.green() - c.green()) + abs(cur.blue() - c.blue()) < 24:
+                    return  # لون قريب: لا نعيد رسم الصفحة كلها 60 مرة في الثانية بلا فرق يُرى (أثناء الفيديو)
                 if self._an is None:
                     self._an = QtCore.QVariantAnimation(self)
                     self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutQuad)
@@ -29365,7 +29518,7 @@ def qt_gui():
             # المقطع الأول يبدأ وحده بلا صوت بعد ثانيتين (مثل GameHub)، وضغطة عليه تشغّل الصوت
             self._muted_auto = False
             vids = [i for i, it in enumerate(self.items)
-                    if it.get("kind") == "video" and it.get("url") and not it.get("external")]
+                    if it.get("kind") == "video" and it.get("url") and (not it.get("external") or _yt_id(it.get("url")))]
             if vids and cfg.get("media_autoplay", True) is not False:
                 QtCore.QTimer.singleShot(2200, lambda i=vids[0]: self._autoplay(i))
 
@@ -29467,6 +29620,10 @@ def qt_gui():
             try:
                 if self.player is not None:
                     self.player.stop()
+                if getattr(self, "player_a", None) is not None:
+                    self.player_a.stop()
+                self.sep_audio = False
+                self._yt_token = None
                 was = getattr(self, "playing_video", False)
                 self.playing_video = False
                 if was:  # انتهى الفيديو: يعود الشريط، ثم يختفي بعد مهلة كالصور
@@ -29511,7 +29668,9 @@ def qt_gui():
             self.art.set_image(it.get("full_local") or it.get("thumb_local"), self.name)
             self.push_tone()
             if it.get("kind") == "video":
-                if it.get("external"):  # يوتيوب: يُفتح من مصدره مباشرة
+                if it.get("external") and _yt_id(it.get("url")):  # يوتيوب: داخل المعرض مثل Steam
+                    self.play_youtube(i, it)
+                elif it.get("external"):
                     self.main.video_fallback(it.get("url"), it.get("store"))
                 else:
                     self.play_video(it.get("url"))
@@ -29575,8 +29734,37 @@ def qt_gui():
                 pass
             return False
 
-        def play_video(self, url):
-            """يعرض الفيديو داخل إطار الصورة نفسه (يملأ الإطار بحوافه الدائرية، بلا أشرطة سوداء)."""
+        def play_youtube(self, i, it):
+            """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
+            import shutil
+            url = it.get("url")
+            first = not _ytdlp_ok(ytdlp_path()) or not (os.path.isfile(deno_path()) or shutil.which("deno")
+                                                        or shutil.which("node"))
+            self.main.statusBar().showMessage("⏳ تجهيز مشغّل مقاطع يوتيوب (مرة واحدة)…" if first
+                                              else "⏳ يُجهَّز مقطع يوتيوب…", 8000)
+            self._yt_token = tok = object()
+
+            def job():
+                st = yt_streams(url)
+
+                def ui():
+                    try:
+                        if getattr(self, "_yt_token", None) is not tok or self.cur != i:
+                            return  # انتقلت لصورة أخرى قبل أن يجهز
+                        if st:
+                            self.main.statusBar().clearMessage()
+                            self.play_video(st["video"], st.get("audio"))
+                        else:
+                            self.main.statusBar().showMessage("تعذّر تشغيل مقطع يوتيوب هنا — فُتح في المتصفح", 8000)
+                            self.main.video_fallback(url, it.get("store"))
+                    except RuntimeError:
+                        pass
+                self.main.bridge.ui.emit(ui)
+            threading.Thread(target=job, daemon=True).start()
+
+        def play_video(self, url, audio_url=None):
+            """يعرض الفيديو داخل إطار الصورة نفسه (يملأ الإطار بحوافه الدائرية، بلا أشرطة سوداء).
+        audio_url: صوت منفصل (يوتيوب بجودة عالية يأتي صورةً وصوتاً في رابطين) يُشغَّل متزامناً معه."""
             if not url:
                 return
             try:
@@ -29592,7 +29780,17 @@ def qt_gui():
                     self.player.positionChanged.connect(self._video_pos)
                     self.player.playbackStateChanged.connect(self._video_state)
                     self.player.mediaStatusChanged.connect(self._video_status)
-                self.audio.setMuted(bool(getattr(self, "_muted_auto", False)))
+                muted = bool(getattr(self, "_muted_auto", False))
+                self.audio.setMuted(muted)
+                if audio_url:
+                    if getattr(self, "player_a", None) is None:
+                        self.player_a = QtMultimedia.QMediaPlayer(self)
+                        self.audio_a = QtMultimedia.QAudioOutput(self)
+                        self.player_a.setAudioOutput(self.audio_a)
+                    self.audio_a.setVolume(self.audio.volume())
+                    self.audio_a.setMuted(muted)
+                    self.player_a.setSource(QtCore.QUrl(audio_url))
+                self.sep_audio = bool(audio_url)
                 self.playing_video = True
                 QtCore.QTimer.singleShot(1200, lambda: getattr(self, "playing_video", False)
                                          and not self._near_strip(self.mapFromGlobal(QtGui.QCursor.pos()))
@@ -29601,6 +29799,8 @@ def qt_gui():
                 self.art.progress = 0.0
                 self.player.setSource(QtCore.QUrl(url))
                 self.player.play()
+                if self.sep_audio:
+                    self.player_a.play()
             except Exception:  # noqa — بدون مكتبة الفيديو: نعرض تنزيلها أو نفتح المقطع خارج البرنامج
                 it = self.items[self.cur] if 0 <= self.cur < len(self.items) else {}
                 self.main.video_fallback(url, it.get("store"), lambda: self.cur >= 0 and self.select(self.cur))
@@ -29612,6 +29812,10 @@ def qt_gui():
                 img = frame.toImage()
                 if img.isNull():
                     return
+                aw, ah = self.art.width(), self.art.height()
+                if aw > 0 and ah > 0 and (img.width() > aw or img.height() > ah):
+                    # إطار 1080p يُصغَّر مرة واحدة لحجم العرض قبل أي نسخ (كان يُنسخ ويُصغَّر ويُقنَّع بحجمه الكامل)
+                    img = img.scaled(aw, ah, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
                 self.art.pm = QtGui.QPixmap.fromImage(img)
                 self.art._cache = None
                 self.art.update()
@@ -29641,6 +29845,10 @@ def qt_gui():
 
         def _video_pos(self, pos):
             try:
+                pa = getattr(self, "player_a", None)
+                if getattr(self, "sep_audio", False) and pa is not None and pa.isSeekable() \
+                        and abs(pa.position() - pos) > 250:
+                    pa.setPosition(pos)  # الصوت المنفصل ابتعد عن الصورة (تحميل أبطأ): نعيده لمكانها
                 d = self.player.duration()
                 if getattr(self, "playing_video", False) and d > 0:
                     self.art.progress = pos / d
@@ -29651,6 +29859,12 @@ def qt_gui():
             try:
                 from PySide6 import QtMultimedia
                 paused = st == QtMultimedia.QMediaPlayer.PlaybackState.PausedState
+                pa = getattr(self, "player_a", None)
+                if getattr(self, "sep_audio", False) and pa is not None:
+                    if st == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
+                        pa.play()
+                    elif paused:
+                        pa.pause()
                 self.art.play_mark = paused and getattr(self, "playing_video", False)
                 self.art.dim = 60 if self.art.play_mark else 0
                 self.art.update()
@@ -29666,6 +29880,8 @@ def qt_gui():
                 self.hold_until = float("inf")
                 self.art.setToolTip("")
                 self.audio.setMuted(False)
+                if getattr(self, "audio_a", None) is not None:
+                    self.audio_a.setMuted(False)
                 return True
             if self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
                 self.player.pause()
@@ -42948,7 +43164,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/versions_discovery.py', 17782), ('library/stores.py', 18342), ('library/storage.py', 19400), ('library/downloads.py', 19591), ('runners/wine_nwjs.py', 20182), ('runners/qsp_mkxp.py', 20717), ('runners/godot_runner.py', 22073), ('runners/electron_runner.py', 22215), ('support/reports.py', 22332), ('engines/renpy_sdk_xunity.py', 22778), ('translation/arabize_game.py', 23308), ('screen/screen_core.py', 23768), ('ui/cli.py', 25269), ('ui/tk_gui.py', 25334), ('ui/qt_config.py', 25901), ('ui/qt_start.py', 26296), ('ui/widgets_basic.py', 26436), ('ui/widgets_pages.py', 28056), ('ui/screen_overlay.py', 29767), ('ui/web_portal.py', 30247), ('ui/main_window.py', 30298), ('bigscreen/main_bigscreen.py', 30617), ('ui/main_library.py', 30729), ('ui/main_game_page.py', 31607), ('ui/main_game_quality.py', 32513), ('ui/main_operations.py', 32663), ('ui/main_downloads.py', 33738), ('ui/main_play.py', 34307), ('ui/main_screen.py', 34785), ('update/main_update.py', 35206), ('ui/main_accounts_media.py', 35349), ('ui/main_stores.py', 36109), ('ui/main_web.py', 36677), ('ui/main_pages.py', 36916), ('ui/main_settings_extra.py', 37878), ('ui/main_nav.py', 38371), ('ui/main_jobs.py', 38561), ('ui/main_editor.py', 39334), ('ui/main_shared.py', 39699), ('bigscreen/gamepad.py', 40025), ('ui/qt_run.py', 40937), ('update/runtime_update.py', 41076), ('update/web_helper.py', 41291), ('update/sync.py', 41654), ('library/shared_library.py', 41875), ('update/icons.py', 42291), ('update/launch.py', 42952)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26438), ('ui/widgets_basic.py', 26578), ('ui/widgets_pages.py', 28198), ('ui/screen_overlay.py', 29983), ('ui/web_portal.py', 30463), ('ui/main_window.py', 30514), ('bigscreen/main_bigscreen.py', 30833), ('ui/main_library.py', 30945), ('ui/main_game_page.py', 31823), ('ui/main_game_quality.py', 32729), ('ui/main_operations.py', 32879), ('ui/main_downloads.py', 33954), ('ui/main_play.py', 34523), ('ui/main_screen.py', 35001), ('update/main_update.py', 35422), ('ui/main_accounts_media.py', 35565), ('ui/main_stores.py', 36325), ('ui/main_web.py', 36893), ('ui/main_pages.py', 37132), ('ui/main_settings_extra.py', 38094), ('ui/main_nav.py', 38587), ('ui/main_jobs.py', 38777), ('ui/main_editor.py', 39550), ('ui/main_shared.py', 39915), ('bigscreen/gamepad.py', 40241), ('ui/qt_run.py', 41153), ('update/runtime_update.py', 41292), ('update/web_helper.py', 41507), ('update/sync.py', 41870), ('library/shared_library.py', 42091), ('update/icons.py', 42507), ('update/launch.py', 43168)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
