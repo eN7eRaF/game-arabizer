@@ -26811,6 +26811,8 @@ def qt_gui():
 
     # ---- أيقونات خطية بسيطة (SVG) ----
     ICON_SVG = {
+        "chev_l": '<path d="M15 5l-7 7 7 7"/>',  # سهما المعرض: رسم لا حرف (‹ › تقلبهما الواجهة العربية)
+        "chev_r": '<path d="M9 5l7 7-7 7"/>',
         "power": '<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>',
         "library": '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
                    '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
@@ -29488,18 +29490,15 @@ def qt_gui():
             bar.setParent(self)
             # سهما التنقل وعدّاد «2 / 9» فوق الصورة
             self.nav_btns = []
-            for d, txt in ((-1, "›"), (1, "‹")):  # في العربية: السابق يميناً والتالي يساراً
+            for _ in range(2):  # شكل كل سهم ووجهته من مكانه على الشاشة (resizeEvent و nav_dir)
                 b = QtWidgets.QToolButton(self)
                 b.setObjectName("galNav")
-                # ‹ › حرفان «معكوسان» في يونيكود: في واجهة من اليمين لليسار يُرسم كل منهما بعكس شكله،
-                # فيشير السهمان إلى الداخل. اتجاه الزر من اليسار لليمين يرسم الحرف كما هو (يشير للخارج).
-                b.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-                b.setText(txt)
+                b.setIconSize(QtCore.QSize(18, 18))
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setFixedSize(34, 34)
                 b.setStyleSheet("QToolButton#galNav{background:rgba(0,0,0,0.38);color:white;border:none;border-radius:17px;"
                                 "font-size:20px;}QToolButton#galNav:hover{background:rgba(0,0,0,0.6);}")
-                b.clicked.connect(lambda *_, d=d: self.step(d))
+                b.clicked.connect(lambda *_, b=b: self.step(self.nav_dir(b)))
                 b.setVisible(len(self.items) > 1)
                 self.nav_btns.append(b)
             self.counter = QtWidgets.QLabel(self)
@@ -29734,6 +29733,11 @@ def qt_gui():
                 pass
             return False
 
+        def nav_dir(self, b):
+            """السهم الأيسر ‹ «التالي» في العربية (والسابق في الإنجليزية)، والأيمن عكسه."""
+            left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
+            return (1 if left else -1) if self.isRightToLeft() else (-1 if left else 1)
+
         def play_youtube(self, i, it):
             """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
             import shutil
@@ -29917,6 +29921,10 @@ def qt_gui():
             for b, x in zip(self.nav_btns, (ax + aw - 46, ax + 12) if rtl else (ax + 12, ax + aw - 46)):
                 b.move(int(x), int((ah - 34) / 2))
                 b.raise_()
+                side = "l" if x < ax + aw / 2 else "r"  # كل سهم يشير لجهة طرفه: الأيسر ‹ والأيمن ›
+                if b.property("side") != side:
+                    b.setProperty("side", side)
+                    b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
             self.counter.adjustSize()
             self.counter.move(int(ax + (aw - self.counter.width()) / 2), ah - self.counter.height() - 10)
             self.counter.raise_()
@@ -43164,7 +43172,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26438), ('ui/widgets_basic.py', 26578), ('ui/widgets_pages.py', 28198), ('ui/screen_overlay.py', 29983), ('ui/web_portal.py', 30463), ('ui/main_window.py', 30514), ('bigscreen/main_bigscreen.py', 30833), ('ui/main_library.py', 30945), ('ui/main_game_page.py', 31823), ('ui/main_game_quality.py', 32729), ('ui/main_operations.py', 32879), ('ui/main_downloads.py', 33954), ('ui/main_play.py', 34523), ('ui/main_screen.py', 35001), ('update/main_update.py', 35422), ('ui/main_accounts_media.py', 35565), ('ui/main_stores.py', 36325), ('ui/main_web.py', 36893), ('ui/main_pages.py', 37132), ('ui/main_settings_extra.py', 38094), ('ui/main_nav.py', 38587), ('ui/main_jobs.py', 38777), ('ui/main_editor.py', 39550), ('ui/main_shared.py', 39915), ('bigscreen/gamepad.py', 40241), ('ui/qt_run.py', 41153), ('update/runtime_update.py', 41292), ('update/web_helper.py', 41507), ('update/sync.py', 41870), ('library/shared_library.py', 42091), ('update/icons.py', 42507), ('update/launch.py', 43168)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26438), ('ui/widgets_basic.py', 26578), ('ui/widgets_pages.py', 28200), ('ui/screen_overlay.py', 29991), ('ui/web_portal.py', 30471), ('ui/main_window.py', 30522), ('bigscreen/main_bigscreen.py', 30841), ('ui/main_library.py', 30953), ('ui/main_game_page.py', 31831), ('ui/main_game_quality.py', 32737), ('ui/main_operations.py', 32887), ('ui/main_downloads.py', 33962), ('ui/main_play.py', 34531), ('ui/main_screen.py', 35009), ('update/main_update.py', 35430), ('ui/main_accounts_media.py', 35573), ('ui/main_stores.py', 36333), ('ui/main_web.py', 36901), ('ui/main_pages.py', 37140), ('ui/main_settings_extra.py', 38102), ('ui/main_nav.py', 38595), ('ui/main_jobs.py', 38785), ('ui/main_editor.py', 39558), ('ui/main_shared.py', 39923), ('bigscreen/gamepad.py', 40249), ('ui/qt_run.py', 41161), ('update/runtime_update.py', 41300), ('update/web_helper.py', 41515), ('update/sync.py', 41878), ('library/shared_library.py', 42099), ('update/icons.py', 42515), ('update/launch.py', 43176)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

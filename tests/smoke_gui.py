@@ -402,18 +402,22 @@ def drive():
             assert not st_.strip.geometry().intersects(st_.art.geometry()), "المصغّرات تغطي الصورة"
         assert st_.bar.geometry().top() >= st_.art.geometry().bottom(), "شريط الأزرار فوق الصورة"
         if len(st_.items) > 1:
+            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ والأيمن ›، والأيسر «التالي» في العربية
+            lb_, rb_ = sorted(st_.nav_btns, key=lambda b_: b_.geometry().center().x())
+            assert (lb_.property("side"), rb_.property("side")) == ("l", "r"), \
+                (lb_.property("side"), rb_.property("side"))
+            assert not lb_.icon().isNull() and not rb_.icon().isNull(), "السهمان بلا رسم"
+            img_ = lb_.icon().pixmap(18, 18).toImage()
+            xs_ = [x for x in range(18) for y in (8, 9) if img_.pixelColor(x, y).alpha() > 100]
+            ys_ = [x for x in range(18) for y in (2, 3, 14, 15) if img_.pixelColor(x, y).alpha() > 100]
+            assert xs_ and ys_ and min(xs_) < min(ys_), "السهم الأيسر لا يشير لليسار"
             c0 = st_.cur
-            st_.nav_btns[1].click()
+            lb_.click()
             yield 100
-            assert st_.cur == (c0 + 1) % len(st_.items), "سهم «التالي» لا يعمل"
+            step_ = 1 if st_.isRightToLeft() else -1
+            assert st_.cur == (c0 + step_) % len(st_.items), "السهم الأيسر لا يتنقل في الاتجاه الصحيح"
             assert st_.counter.text() == "%d / %d" % (st_.cur + 1, len(st_.items)), st_.counter.text()
-            # كل سهم يشير لجهة طرفه: «التالي» يسار الصورة بـ ‹ و«السابق» يمينها بـ › (لا يعكسهما اتجاه الواجهة)
-            prv, nxt = st_.nav_btns
-            if st_.isRightToLeft():
-                assert nxt.geometry().center().x() < prv.geometry().center().x(), "«التالي» ليس يسار الصورة"
-                assert (nxt.text(), prv.text()) == ("‹", "›"), (nxt.text(), prv.text())
-            for b_ in st_.nav_btns:
-                assert b_.layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, "السهم يُرسم معكوساً"
+            ok("✔ سهما المعرض: الأيسر ‹ والأيمن › (رسم)، والتنقل باتجاه العربية")
         shot(w, "game_page")
         # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
         from PySide6 import QtGui

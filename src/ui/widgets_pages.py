@@ -1292,18 +1292,15 @@ class MediaStage(QtWidgets.QWidget):
         bar.setParent(self)
         # سهما التنقل وعدّاد «2 / 9» فوق الصورة
         self.nav_btns = []
-        for d, txt in ((-1, "›"), (1, "‹")):  # في العربية: السابق يميناً والتالي يساراً
+        for _ in range(2):  # شكل كل سهم ووجهته من مكانه على الشاشة (resizeEvent و nav_dir)
             b = QtWidgets.QToolButton(self)
             b.setObjectName("galNav")
-            # ‹ › حرفان «معكوسان» في يونيكود: في واجهة من اليمين لليسار يُرسم كل منهما بعكس شكله،
-            # فيشير السهمان إلى الداخل. اتجاه الزر من اليسار لليمين يرسم الحرف كما هو (يشير للخارج).
-            b.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-            b.setText(txt)
+            b.setIconSize(QtCore.QSize(18, 18))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedSize(34, 34)
             b.setStyleSheet("QToolButton#galNav{background:rgba(0,0,0,0.38);color:white;border:none;border-radius:17px;"
                             "font-size:20px;}QToolButton#galNav:hover{background:rgba(0,0,0,0.6);}")
-            b.clicked.connect(lambda *_, d=d: self.step(d))
+            b.clicked.connect(lambda *_, b=b: self.step(self.nav_dir(b)))
             b.setVisible(len(self.items) > 1)
             self.nav_btns.append(b)
         self.counter = QtWidgets.QLabel(self)
@@ -1538,6 +1535,11 @@ class MediaStage(QtWidgets.QWidget):
             pass
         return False
 
+    def nav_dir(self, b):
+        """السهم الأيسر ‹ «التالي» في العربية (والسابق في الإنجليزية)، والأيمن عكسه."""
+        left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
+        return (1 if left else -1) if self.isRightToLeft() else (-1 if left else 1)
+
     def play_youtube(self, i, it):
         """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
         import shutil
@@ -1721,6 +1723,10 @@ class MediaStage(QtWidgets.QWidget):
         for b, x in zip(self.nav_btns, (ax + aw - 46, ax + 12) if rtl else (ax + 12, ax + aw - 46)):
             b.move(int(x), int((ah - 34) / 2))
             b.raise_()
+            side = "l" if x < ax + aw / 2 else "r"  # كل سهم يشير لجهة طرفه: الأيسر ‹ والأيمن ›
+            if b.property("side") != side:
+                b.setProperty("side", side)
+                b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
         self.counter.adjustSize()
         self.counter.move(int(ax + (aw - self.counter.width()) / 2), ah - self.counter.height() - 10)
         self.counter.raise_()
