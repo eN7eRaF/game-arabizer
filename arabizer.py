@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.93.3"
+VERSION = "5.94.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -8331,7 +8331,7 @@ def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
             if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
-                                  "unity_scan_cache.json")):
+                                  "unity_scan_cache.json", "fingerprint.json")):
                 yield nm
 
 
@@ -8375,7 +8375,7 @@ def _restore_one(root):
         for r, _, names in os.walk(d):
             for nm in names:
                 if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
-                                  "unity_scan_cache.json", "system4_fonts.json"):
+                                  "unity_scan_cache.json", "system4_fonts.json", "fingerprint.json"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()
@@ -14248,6 +14248,155 @@ _RPY_INTERP = re.compile(r"(?<!\[)\[(?!\[)[^\[\]\n]+\]")  # [[ حرفية في R
 _RPY_TAG = re.compile(r"(?<!\{)\{(?!\{)[^{}\n]*\}")
 
 
+# ================= «العب بدون تعريب»: تبديل فوري بين ملفات اللعبة الأصلية والمعرّبة =================
+# لا نسخ ولا ترجمة: كل ملف معرّب يُنقل (rename) إلى مجلد مخفي بجانب النسخة الاحتياطية، وترجع النسخة
+# الأصلية مكانه؛ وما أضافه التعريب (إضافات، خطوط، أرشيفات ترقيع) يُنقل جانباً كذلك. الضغطة الثانية تعكس
+# كل ذلك. كل خطوة تتحمّل التكرار، فانقطاع في المنتصف يُكمَل بالضغطة التالية بلا فقد أي ملف.
+ORIG_STASH = ".arabizer_arabic"  # يبدأ بنقطة: تتخطاه عمليات البحث في الملفات والمحركات
+ORIG_STATE = "state.json"
+_ORIG_META = {"memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt",
+              "unity_assets_apply.log", "unity_scan_cache.json", "system4_fonts.json", "kag_patch.txt",
+              "qnav_overlay.css", "fingerprint.json"}
+
+
+def _orig_roots(folder):
+    """مجلدات اللعبة التي فيها تعريب مطبّق الآن (نسخة احتياطية حالية، لا «مستعادة» قديمة)."""
+    return [r for r in find_backups(folder) if os.path.isdir(os.path.join(r, BACKUP_DIR))]
+
+
+def _orig_backup_rels(root):
+    b = os.path.join(root, BACKUP_DIR)
+    out = []
+    for r, ds, names in os.walk(b):
+        ds.sort()
+        for nm in sorted(names):
+            if r == b and nm in _ORIG_META:
+                continue
+            out.append(os.path.relpath(os.path.join(r, nm), b))
+    return out
+
+
+def _orig_installed(root):
+    try:
+        with open(os.path.join(root, BACKUP_DIR, "installed.json"), encoding="utf-8") as fh:
+            return [x for x in json.load(fh) if isinstance(x, str) and x and not os.path.isabs(x)
+                    and ".." not in x.replace("\\", "/").split("/") and x.split("/")[0] != BACKUP_DIR]
+    except (OSError, ValueError):
+        return []
+
+
+def _orig_move(src, dst):
+    """ينقل ملفاً أو مجلداً، ولا يكتب فوق شيء موجود. يرجع True إن نُقل."""
+    if not os.path.lexists(src) or os.path.lexists(dst):
+        return False
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    try:
+        os.replace(src, dst)
+    except OSError:
+        import shutil
+        shutil.move(src, dst)  # قرص آخر (نادر): نسخ ثم حذف
+    return True
+
+
+def orig_mode_on(folder):
+    """هل اللعبة الآن بملفاتها الأصلية بالزر «العب بدون تعريب»؟"""
+    try:
+        return any(os.path.isfile(os.path.join(r, ORIG_STASH, ORIG_STATE)) for r in find_backups(folder))
+    except Exception:  # noqa
+        return False
+
+
+def orig_mode_available(folder):
+    """فيها تعريب مطبّق يمكن إيقافه مؤقتاً (أو هي الآن بدون تعريب)."""
+    if orig_mode_on(folder):
+        return True
+    for r in _orig_roots(folder):
+        try:
+            if any(n not in _ORIG_META for n in os.listdir(os.path.join(r, BACKUP_DIR))) or _orig_installed(r):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _orig_resign(root, rels):
+    for a in {rel.split(".app" + os.sep, 1)[0] + ".app" for rel in rels if ".app" + os.sep + "Contents" in rel}:
+        _mac_resign(os.path.join(root, a), lambda *_: None)
+
+
+def _orig_off_one(root):
+    """التعريب ← الأصل في مجلد واحد. يرجع عدد الملفات التي تبدّلت."""
+    st = os.path.join(root, ORIG_STASH)
+    bdir = os.path.join(root, BACKUP_DIR)
+    rels, inst = _orig_backup_rels(root), _orig_installed(root)
+    os.makedirs(st, exist_ok=True)
+    state = {"rels": rels, "installed": inst, "rpyc": [], "t": time.time()}
+    with open(os.path.join(st, ORIG_STATE), "w", encoding="utf-8") as fh:  # أولاً: علامة أن التبديل بدأ
+        json.dump(state, fh, ensure_ascii=False)
+    n = 0
+    have = set(rels)
+    for rel in rels:
+        dst = os.path.join(root, rel)
+        _orig_move(dst, os.path.join(st, "files", rel))
+        if rel.endswith(".rpy") and rel + "c" not in have and _orig_move(dst + "c", os.path.join(st, "files", rel + "c")):
+            state["rpyc"].append(rel + "c")  # Ren'Py يفضّل ‎.rpyc‎ الأحدث: نبعد المعرّب كي يُبنى من الأصل
+        n += _orig_move(os.path.join(bdir, rel), dst)
+    for rel in inst:
+        n += _orig_move(os.path.join(root, rel), os.path.join(st, "added", rel))
+    with open(os.path.join(st, ORIG_STATE), "w", encoding="utf-8") as fh:
+        json.dump(state, fh, ensure_ascii=False)
+    _orig_resign(root, rels)
+    return n
+
+
+def _orig_on_one(root):
+    """الأصل ← التعريب في مجلد واحد."""
+    import shutil
+    st = os.path.join(root, ORIG_STASH)
+    try:
+        with open(os.path.join(st, ORIG_STATE), encoding="utf-8") as fh:
+            state = json.load(fh)
+    except (OSError, ValueError):
+        state = {}
+    bdir = os.path.join(root, BACKUP_DIR)
+    rels = state.get("rels") or []
+    n = 0
+    for rel in rels:
+        dst = os.path.join(root, rel)
+        _orig_move(dst, os.path.join(bdir, rel))  # الأصل يرجع للنسخة الاحتياطية
+        n += _orig_move(os.path.join(st, "files", rel), dst)
+    have = set(rels)
+    for rel in [r_ + "c" for r_ in rels if r_.endswith(".rpy") and r_ + "c" not in have]:
+        p = os.path.join(root, rel)
+        if os.path.isfile(p):  # بناه Ren'Py من الأصل أثناء اللعب: يُبنى ثانية من المعرّب
+            os.remove(p)
+        _orig_move(os.path.join(st, "files", rel), p)
+    for rel in state.get("installed") or []:
+        n += _orig_move(os.path.join(st, "added", rel), os.path.join(root, rel))
+    left = [os.path.join(r_, f) for r_, _, fs in os.walk(st) for f in fs if f != ORIG_STATE]
+    if left:  # لا نحذف ملفاً لم يرجع لمكانه: نُبقي المجلد ونسجّل ذلك
+        print("orig_mode: بقيت %d ملفات في %s" % (len(left), st))
+        os.remove(os.path.join(st, ORIG_STATE))
+        os.replace(st, st + "_left_%d" % int(time.time()))
+    else:
+        shutil.rmtree(st, ignore_errors=True)
+    _orig_resign(root, rels)
+    return n
+
+
+def orig_mode_set(folder, off):
+    """off=True: العب بالملفات الأصلية (التعريب محفوظ جانباً). off=False: أرجع التعريب. يرجع عدد الملفات."""
+    n = 0
+    if off:
+        for r in _orig_roots(folder):
+            if not os.path.isfile(os.path.join(r, ORIG_STASH, ORIG_STATE)):
+                n += _orig_off_one(r)
+    else:
+        for r in find_backups(folder):
+            if os.path.isfile(os.path.join(r, ORIG_STASH, ORIG_STATE)):
+                n += _orig_on_one(r)
+    lib_set(folder, original=True if off else None)
+    return n
 # ---------------- أسماء الشخصيات اليابانية (romaji): تُكتب بالحروف العربية بدل ترجمتها ----------------
 # مثال: «AOI» كانت تُترجم «الهيئة العربية للتصنيع»، و«Takuma Momozuka» إلى كلام لا معنى له
 _ROMAJI_RE = re.compile(r"^(?:(?:sh|ch|ts|[kgsztdnhbpmyrwfj]y?)?[aiueo]|n(?![aiueoy]))+$", re.I)
@@ -17597,6 +17746,8 @@ def game_status(e):
     if not os.path.exists(e.get("path", "")):
         return "غير موجودة", "bad"
     total, done = e.get("total") or 0, e.get("done") or 0
+    if e.get("original") and (total or e.get("updated")):
+        return "بدون تعريب", "info"  # «العب بدون تعريب»: التعريب محفوظ جانباً
     if not total and not e.get("updated"):
         return "غير معرّبة", "plain"  # أُضيفت بالاكتشاف ولم تُعرّب بعد
     if total:
@@ -23611,7 +23762,7 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
 def _refine_blocked(root):
     """لا يُحسَّن ولا يُكتب في لعبة أُزيل تعريبها."""
     e = lib_get(root) or {}
-    return bool(e.get("restored"))
+    return bool(e.get("restored") or e.get("original"))
 
 
 # =====================================================================
@@ -26082,6 +26233,9 @@ def qss(theme, accent=None):
     QPushButton#dangerPill { background: transparent; color: %(bad)s; border: 1px solid %(border2)s; border-radius: 18px;
                              padding: 8px 14px; font-size: 13px; min-height: 20px; }
     QPushButton#dangerPill:hover { background: %(badbg)s; }
+    QPushButton#warnPill { background: transparent; color: %(warn)s; border: 1px solid %(warn)s; border-radius: 18px;
+                           padding: 8px 16px; font-size: 13px; font-weight: bold; min-height: 20px; }
+    QPushButton#warnPill:hover { background: %(panel2)s; }
     QLineEdit#searchBox { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
                           padding: 7px 10px; font-size: 13px; min-height: 22px; }
     QLineEdit#searchBox:focus { border-color: %(accent)s; }
@@ -31163,7 +31317,7 @@ def qt_gui():
             pt = fmt_playtime(e.get("playtime"))
             self.hero_meta.setText(" · ".join(x for x in ("آخر لعب " + fmt_ago(e.get("last_played")), pt) if x))
             running = self.hero_path in self.running
-            arab_ = game_status(e)[1] in ("ok", "info")
+            arab_ = game_status(e)[1] in ("ok", "info") and not e.get("original")
             self.hero_play.setText("●  قيد التشغيل" if running else ("▶  العب معرّبة" if arab_ else "▶  تشغيل"))
             self.hero_play.setEnabled(not running)
             self.cont_art.set_image(find_hero(e, allow_net=False) or find_wide(e, allow_net=False), e.get("name"))
@@ -31663,6 +31817,15 @@ def qt_gui():
                          lambda: self.screen_game_toggle(p, not bool((lib_get(p) or {}).get("screen_tr"))))
             _sb.setToolTip("يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
                            "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
+            _orig = bool(e.get("original")) and exists
+            self.game_orig_btn = None
+            if exists and (_orig or orig_mode_available(p)):
+                _ob = button("🔤 بدون تعريب: مفعّل" if _orig else "🔤 العب بدون تعريب", "warnPill" if _orig else "pillBtn",
+                             lambda: self.orig_mode_toggle(p))
+                _ob.setToolTip("ترجع ملفات اللعبة الأصلية فوراً، ويبقى التعريب محفوظاً جانباً.\n"
+                               "اضغط مرة ثانية لإرجاع التعريب كما كان، بلا ترجمة من جديد.")
+                self.game_orig_btn = _ob
+                ah.addWidget(_ob)
             ah.addWidget(_sb)
             ah.addWidget(button("🩺 فحص التعريب", "pillBtn", lambda: self.verify_ui(p)))
             al.addLayout(ah)
@@ -31675,6 +31838,9 @@ def qt_gui():
                 big = label("تُعرّب أثناء اللعب" if e.get("engine") in ("unity", "renpy") and e.get("updated")
                             else "لم تُعرّب بعد", "bigCount")
                 pct = label("", "muted")
+            if _orig:
+                big.setText("النسخة الأصلية")
+                pct.setText("التعريب محفوظ جانباً")
             cnt.addWidget(big)
             cnt.addWidget(pct, 0, Qt.AlignmentFlag.AlignBottom)
             cnt.addStretch(1)
@@ -31729,7 +31895,7 @@ def qt_gui():
             al.addWidget(jb)
             self.gp = dict(root=p, big=big, pct=pct, bar=pb, box=jb, stage=jstage, status=jstatus,
                            total=total, done=done, abtn=abtn, qbox=ql, updated=False)
-            if exists and tone != "plain":
+            if exists and tone != "plain" and not _orig:
                 self.quality_start(p, e)
             QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # إن فُتحت الصفحة والتعريب جارٍ
             live = e.get("engine") in ("unity", "renpy")
@@ -32824,7 +32990,7 @@ def qt_gui():
                 return
             for e in lib_load():
                 r = e.get("path")
-                if e.get("restored") or e.get("refine_on") is False:
+                if e.get("restored") or e.get("original") or e.get("refine_on") is False:
                     continue
                 if not fast_first_enabled(cfg) and not e.get("refine_provider"):
                     continue
@@ -33269,7 +33435,8 @@ def qt_gui():
                 else:
                     b.setIcon(make_icon("play", "#1A1A1C", 18))
                     try:  # لعبة معرّبة: «العب معرّبة» بدل «تشغيل» (زر التعريب يختفي)
-                        arab = game_status(lib_get(p) or {})[1] in ("ok", "info")
+                        e_ = lib_get(p) or {}
+                        arab = game_status(e_)[1] in ("ok", "info") and not e_.get("original")
                     except Exception:  # noqa
                         arab = False
                     b.setText("  العب معرّبة" if arab else "  تشغيل")
@@ -34157,7 +34324,7 @@ def qt_gui():
                 m.exec(QtGui.QCursor.pos())
                 return
             skipped = getattr(self, "_upd_skip", set())
-            if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") \
+            if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") and not e.get("original") \
                     and p != getattr(self, "job_root", None):
                 r = game_update_check(p)
                 if r:
@@ -34465,6 +34632,32 @@ def qt_gui():
                     self.report_ui(p)
             finally:
                 self._err_box_open = False
+
+        def orig_mode_toggle(self, p, then=None):
+            """«العب بدون تعريب»: يبدّل فوراً بين الملفات الأصلية والمعرّبة (التعريب يبقى محفوظاً جانباً)."""
+            off = not orig_mode_on(p)
+            if self.busy and getattr(self, "job_root", None) and os.path.abspath(self.job_root) == os.path.abspath(p):
+                QtWidgets.QMessageBox.information(self, "انتظر", "هذه اللعبة تُعرّب الآن؛ جرّب بعد انتهاء التعريب.")
+                return
+            if not self.game_closed_ok(p):
+                return
+            if off and self.refine_root == p:
+                self.refine_stop.set()  # تحسين الترجمة في الخلفية لا يكتب في الملفات الأصلية
+            self.statusBar().showMessage("…أرجع ملفات اللعبة الأصلية" if off else "…أرجع التعريب", 5000)
+            QtWidgets.QApplication.processEvents()
+            try:
+                n = orig_mode_set(p, off)
+            except Exception as ex:  # noqa
+                QtWidgets.QMessageBox.warning(self, "التعريب", "تعذّر التبديل:\n%s\n\nاضغط الزر مرة ثانية لإكمال ما بقي." % ex)
+                n = None
+            if n is not None:
+                self.statusBar().showMessage(("🔤 اللعبة الآن بنصها الأصلي (%d ملف). التعريب محفوظ جانباً." if off else
+                                              "✔ رجع التعريب (%d ملف).") % n, 8000)
+            self.refresh_library()
+            if then:
+                then()
+            elif getattr(self, "game_path", None) == p and self.pages.currentIndex() == 4:
+                self.open_game(p)
 
         def toggle_renpy_script(self, p, enable):
             if renpy_set_script(p, enable):
@@ -38653,7 +38846,7 @@ def qt_gui():
             self._gupd_busy = True
             running = set(self.running) | set(getattr(self, "ext_running", {}) or {})
             ents = [e for e in lib_load() if e.get("path") and (only is None or e.get("path") in only)
-                    and (e.get("done") or e.get("updated")) and not e.get("restored")]
+                    and (e.get("done") or e.get("updated")) and not e.get("restored") and not e.get("original")]
 
             def job():
                 hits = []
@@ -38759,6 +38952,8 @@ def qt_gui():
                     if offer:
                         self.shared_offer_then(folder, lambda: self.start_job(folder))
                         return
+            if orig_mode_on(folder):  # «بدون تعريب» مفعّل: نرجع التعريب أولاً ثم نكمل فوقه
+                orig_mode_set(folder, False)
             if folder in self.jq:
                 self.jq.remove(folder)
             self.jq_paused.discard(folder)
@@ -39203,6 +39398,8 @@ def qt_gui():
             self._do_restore(p, which == "full")
 
         def _do_restore(self, p, is_full):
+            if orig_mode_on(p):  # «بدون تعريب» مفعّل: نرجع الملفات لمكانها أولاً ثم نزيل التعريب كالعادة
+                orig_mode_set(p, False)
             n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
             if is_full:
                 forget_translations(p)
@@ -42751,7 +42948,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/names_live_server.py', 14251), ('translation/controller.py', 14760), ('library/library.py', 15691), ('library/covers_sgdb.py', 16514), ('library/versions_discovery.py', 17631), ('library/stores.py', 18191), ('library/storage.py', 19249), ('library/downloads.py', 19440), ('runners/wine_nwjs.py', 20031), ('runners/qsp_mkxp.py', 20566), ('runners/godot_runner.py', 21922), ('runners/electron_runner.py', 22064), ('support/reports.py', 22181), ('engines/renpy_sdk_xunity.py', 22627), ('translation/arabize_game.py', 23157), ('screen/screen_core.py', 23617), ('ui/cli.py', 25118), ('ui/tk_gui.py', 25183), ('ui/qt_config.py', 25750), ('ui/qt_start.py', 26142), ('ui/widgets_basic.py', 26282), ('ui/widgets_pages.py', 27902), ('ui/screen_overlay.py', 29613), ('ui/web_portal.py', 30093), ('ui/main_window.py', 30144), ('bigscreen/main_bigscreen.py', 30463), ('ui/main_library.py', 30575), ('ui/main_game_page.py', 31453), ('ui/main_game_quality.py', 32347), ('ui/main_operations.py', 32497), ('ui/main_downloads.py', 33571), ('ui/main_play.py', 34140), ('ui/main_screen.py', 34592), ('update/main_update.py', 35013), ('ui/main_accounts_media.py', 35156), ('ui/main_stores.py', 35916), ('ui/main_web.py', 36484), ('ui/main_pages.py', 36723), ('ui/main_settings_extra.py', 37685), ('ui/main_nav.py', 38178), ('ui/main_jobs.py', 38368), ('ui/main_editor.py', 39139), ('ui/main_shared.py', 39502), ('bigscreen/gamepad.py', 39828), ('ui/qt_run.py', 40740), ('update/runtime_update.py', 40879), ('update/web_helper.py', 41094), ('update/sync.py', 41457), ('library/shared_library.py', 41678), ('update/icons.py', 42094), ('update/launch.py', 42755)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/versions_discovery.py', 17782), ('library/stores.py', 18342), ('library/storage.py', 19400), ('library/downloads.py', 19591), ('runners/wine_nwjs.py', 20182), ('runners/qsp_mkxp.py', 20717), ('runners/godot_runner.py', 22073), ('runners/electron_runner.py', 22215), ('support/reports.py', 22332), ('engines/renpy_sdk_xunity.py', 22778), ('translation/arabize_game.py', 23308), ('screen/screen_core.py', 23768), ('ui/cli.py', 25269), ('ui/tk_gui.py', 25334), ('ui/qt_config.py', 25901), ('ui/qt_start.py', 26296), ('ui/widgets_basic.py', 26436), ('ui/widgets_pages.py', 28056), ('ui/screen_overlay.py', 29767), ('ui/web_portal.py', 30247), ('ui/main_window.py', 30298), ('bigscreen/main_bigscreen.py', 30617), ('ui/main_library.py', 30729), ('ui/main_game_page.py', 31607), ('ui/main_game_quality.py', 32513), ('ui/main_operations.py', 32663), ('ui/main_downloads.py', 33738), ('ui/main_play.py', 34307), ('ui/main_screen.py', 34785), ('update/main_update.py', 35206), ('ui/main_accounts_media.py', 35349), ('ui/main_stores.py', 36109), ('ui/main_web.py', 36677), ('ui/main_pages.py', 36916), ('ui/main_settings_extra.py', 37878), ('ui/main_nav.py', 38371), ('ui/main_jobs.py', 38561), ('ui/main_editor.py', 39334), ('ui/main_shared.py', 39699), ('bigscreen/gamepad.py', 40025), ('ui/qt_run.py', 40937), ('update/runtime_update.py', 41076), ('update/web_helper.py', 41291), ('update/sync.py', 41654), ('library/shared_library.py', 41875), ('update/icons.py', 42291), ('update/launch.py', 42952)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -212,6 +212,15 @@ def open_game(self, p):
                  lambda: self.screen_game_toggle(p, not bool((lib_get(p) or {}).get("screen_tr"))))
     _sb.setToolTip("يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
                    "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
+    _orig = bool(e.get("original")) and exists
+    self.game_orig_btn = None
+    if exists and (_orig or orig_mode_available(p)):
+        _ob = button("🔤 بدون تعريب: مفعّل" if _orig else "🔤 العب بدون تعريب", "warnPill" if _orig else "pillBtn",
+                     lambda: self.orig_mode_toggle(p))
+        _ob.setToolTip("ترجع ملفات اللعبة الأصلية فوراً، ويبقى التعريب محفوظاً جانباً.\n"
+                       "اضغط مرة ثانية لإرجاع التعريب كما كان، بلا ترجمة من جديد.")
+        self.game_orig_btn = _ob
+        ah.addWidget(_ob)
     ah.addWidget(_sb)
     ah.addWidget(button("🩺 فحص التعريب", "pillBtn", lambda: self.verify_ui(p)))
     al.addLayout(ah)
@@ -224,6 +233,9 @@ def open_game(self, p):
         big = label("تُعرّب أثناء اللعب" if e.get("engine") in ("unity", "renpy") and e.get("updated")
                     else "لم تُعرّب بعد", "bigCount")
         pct = label("", "muted")
+    if _orig:
+        big.setText("النسخة الأصلية")
+        pct.setText("التعريب محفوظ جانباً")
     cnt.addWidget(big)
     cnt.addWidget(pct, 0, Qt.AlignmentFlag.AlignBottom)
     cnt.addStretch(1)
@@ -278,7 +290,7 @@ def open_game(self, p):
     al.addWidget(jb)
     self.gp = dict(root=p, big=big, pct=pct, bar=pb, box=jb, stage=jstage, status=jstatus,
                    total=total, done=done, abtn=abtn, qbox=ql, updated=False)
-    if exists and tone != "plain":
+    if exists and tone != "plain" and not _orig:
         self.quality_start(p, e)
     QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # إن فُتحت الصفحة والتعريب جارٍ
     live = e.get("engine") in ("unity", "renpy")

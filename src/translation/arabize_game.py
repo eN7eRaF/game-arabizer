@@ -456,6 +456,6 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
 def _refine_blocked(root):
     """لا يُحسَّن ولا يُكتب في لعبة أُزيل تعريبها."""
     e = lib_get(root) or {}
-    return bool(e.get("restored"))
+    return bool(e.get("restored") or e.get("original"))
 
 

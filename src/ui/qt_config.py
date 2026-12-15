@@ -334,6 +334,9 @@ def qss(theme, accent=None):
     QPushButton#dangerPill { background: transparent; color: %(bad)s; border: 1px solid %(border2)s; border-radius: 18px;
                              padding: 8px 14px; font-size: 13px; min-height: 20px; }
     QPushButton#dangerPill:hover { background: %(badbg)s; }
+    QPushButton#warnPill { background: transparent; color: %(warn)s; border: 1px solid %(warn)s; border-radius: 18px;
+                           padding: 8px 16px; font-size: 13px; font-weight: bold; min-height: 20px; }
+    QPushButton#warnPill:hover { background: %(panel2)s; }
     QLineEdit#searchBox { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
                           padding: 7px 10px; font-size: 13px; min-height: 22px; }
     QLineEdit#searchBox:focus { border-color: %(accent)s; }

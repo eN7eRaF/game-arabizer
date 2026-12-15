@@ -614,7 +614,7 @@ def _walk_backup_files(d):
     for r, _, names in os.walk(d):
         for nm in names:
             if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
-                                  "unity_scan_cache.json")):
+                                  "unity_scan_cache.json", "fingerprint.json")):
                 yield nm
 
 
@@ -658,7 +658,7 @@ def _restore_one(root):
         for r, _, names in os.walk(d):
             for nm in names:
                 if r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
-                                  "unity_scan_cache.json", "system4_fonts.json"):
+                                  "unity_scan_cache.json", "system4_fonts.json", "fingerprint.json"):
                     continue
                 rels.append(os.path.relpath(os.path.join(r, nm), d))
     first = set()

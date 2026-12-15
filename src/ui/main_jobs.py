@@ -287,7 +287,7 @@ def game_updates_bg(self, only=None):
     self._gupd_busy = True
     running = set(self.running) | set(getattr(self, "ext_running", {}) or {})
     ents = [e for e in lib_load() if e.get("path") and (only is None or e.get("path") in only)
-            and (e.get("done") or e.get("updated")) and not e.get("restored")]
+            and (e.get("done") or e.get("updated")) and not e.get("restored") and not e.get("original")]
 
     def job():
         hits = []
@@ -393,6 +393,8 @@ def start_job(self, folder, batch_label="", from_queue=False):
             if offer:
                 self.shared_offer_then(folder, lambda: self.start_job(folder))
                 return
+    if orig_mode_on(folder):  # «بدون تعريب» مفعّل: نرجع التعريب أولاً ثم نكمل فوقه
+        orig_mode_set(folder, False)
     if folder in self.jq:
         self.jq.remove(folder)
     self.jq_paused.discard(folder)

@@ -19,7 +19,7 @@ def play(self, p, skip_upd=False, part_ok=False):
         m.exec(QtGui.QCursor.pos())
         return
     skipped = getattr(self, "_upd_skip", set())
-    if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") \
+    if not skip_upd and p not in skipped and (e.get("done") or e.get("updated")) and not e.get("restored") and not e.get("original") \
             and p != getattr(self, "job_root", None):
         r = game_update_check(p)
         if r:
@@ -327,6 +327,32 @@ def check_game_errors(self, p):
             self.report_ui(p)
     finally:
         self._err_box_open = False
+
+def orig_mode_toggle(self, p, then=None):
+    """«العب بدون تعريب»: يبدّل فوراً بين الملفات الأصلية والمعرّبة (التعريب يبقى محفوظاً جانباً)."""
+    off = not orig_mode_on(p)
+    if self.busy and getattr(self, "job_root", None) and os.path.abspath(self.job_root) == os.path.abspath(p):
+        QtWidgets.QMessageBox.information(self, "انتظر", "هذه اللعبة تُعرّب الآن؛ جرّب بعد انتهاء التعريب.")
+        return
+    if not self.game_closed_ok(p):
+        return
+    if off and self.refine_root == p:
+        self.refine_stop.set()  # تحسين الترجمة في الخلفية لا يكتب في الملفات الأصلية
+    self.statusBar().showMessage("…أرجع ملفات اللعبة الأصلية" if off else "…أرجع التعريب", 5000)
+    QtWidgets.QApplication.processEvents()
+    try:
+        n = orig_mode_set(p, off)
+    except Exception as ex:  # noqa
+        QtWidgets.QMessageBox.warning(self, "التعريب", "تعذّر التبديل:\n%s\n\nاضغط الزر مرة ثانية لإكمال ما بقي." % ex)
+        n = None
+    if n is not None:
+        self.statusBar().showMessage(("🔤 اللعبة الآن بنصها الأصلي (%d ملف). التعريب محفوظ جانباً." if off else
+                                      "✔ رجع التعريب (%d ملف).") % n, 8000)
+    self.refresh_library()
+    if then:
+        then()
+    elif getattr(self, "game_path", None) == p and self.pages.currentIndex() == 4:
+        self.open_game(p)
 
 def toggle_renpy_script(self, p, enable):
     if renpy_set_script(p, enable):

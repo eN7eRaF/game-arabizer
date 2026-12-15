@@ -110,6 +110,45 @@ class Arabize(unittest.TestCase):
         # النسخة الأصلية محفوظة للاسترجاع
         self.assertTrue(os.path.isdir(os.path.join(root, APP.BACKUP_DIR)))
 
+    def _tree(self, root):
+        out = {}
+        for r, ds, fs in os.walk(root):
+            ds[:] = [d for d in ds if not d.startswith(APP.BACKUP_DIR) and not d.startswith(".arabizer")]
+            for f in fs:
+                if not f.endswith(".rpyc") and f != ".arabizer_id":
+                    with open(os.path.join(r, f), "rb") as fh:
+                        out[os.path.relpath(os.path.join(r, f), root)] = fh.read()
+        return out
+
+    def test_play_without_arabization(self):
+        """«العب بدون تعريب»: الأصل يرجع فوراً بلا فقد، والضغطة الثانية ترجع التعريب كما كان بالضبط."""
+        for name in ("rpgmv_mini", "renpy_mini"):
+            root, _res = self._arabize(name)
+            orig = self._tree(os.path.join(H.FIXTURES, name))
+            arab = self._tree(root)
+            backup = self._tree(os.path.join(root, APP.BACKUP_DIR))
+            self.assertNotEqual(orig, arab, name)
+            self.assertTrue(APP.orig_mode_available(root))
+            self.assertFalse(APP.orig_mode_on(root))
+            APP.orig_mode_set(root, True)
+            self.assertTrue(APP.orig_mode_on(root))
+            self.assertTrue((APP.lib_get(root) or {}).get("original"))
+            self.assertEqual(self._tree(root), orig, "%s: ملفات اللعبة لم ترجع لأصلها" % name)
+            self.assertEqual(APP.game_status(APP.lib_get(root))[0], "بدون تعريب")
+            APP.orig_mode_set(root, True)  # ضغطة مكررة لا تغيّر شيئاً
+            self.assertEqual(self._tree(root), orig)
+            APP.orig_mode_set(root, False)
+            self.assertFalse(APP.orig_mode_on(root))
+            self.assertFalse((APP.lib_get(root) or {}).get("original"))
+            self.assertEqual(self._tree(root), arab, "%s: التعريب لم يرجع كما كان" % name)
+            self.assertEqual(self._tree(os.path.join(root, APP.BACKUP_DIR)), backup, "%s: النسخة الاحتياطية تغيّرت" % name)
+            self.assertFalse([d for d in os.listdir(root) if d.startswith(APP.ORIG_STASH)], "بقي مجلد التبديل")
+            # الإزالة الكاملة وهي «بدون تعريب» تبقى تعمل: نرجع التعريب أولاً ثم نزيله
+            APP.orig_mode_set(root, True)
+            APP.orig_mode_set(root, False)
+            APP.restore_original(root)
+            self.assertEqual(self._tree(root), orig, "%s: الإزالة بعد التبديل لم ترجع الأصل" % name)
+
 
 def _load_validator():
     import importlib.util
