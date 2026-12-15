@@ -1536,9 +1536,9 @@ class MediaStage(QtWidgets.QWidget):
         return False
 
     def nav_dir(self, b):
-        """السهم الأيسر ‹ «التالي» في العربية (والسابق في الإنجليزية)، والأيمن عكسه."""
+        """السهم الأيسر ‹ «السابق» والأيمن › «التالي» (اختيار المستخدم، كما يشير كل سهم)."""
         left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
-        return (1 if left else -1) if self.isRightToLeft() else (-1 if left else 1)
+        return -1 if left else 1
 
     def play_youtube(self, i, it):
         """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""

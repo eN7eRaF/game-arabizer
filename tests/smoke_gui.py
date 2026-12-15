@@ -402,7 +402,7 @@ def drive():
             assert not st_.strip.geometry().intersects(st_.art.geometry()), "المصغّرات تغطي الصورة"
         assert st_.bar.geometry().top() >= st_.art.geometry().bottom(), "شريط الأزرار فوق الصورة"
         if len(st_.items) > 1:
-            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ والأيمن ›، والأيسر «التالي» في العربية
+            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ السابق والأيمن › التالي
             lb_, rb_ = sorted(st_.nav_btns, key=lambda b_: b_.geometry().center().x())
             assert (lb_.property("side"), rb_.property("side")) == ("l", "r"), \
                 (lb_.property("side"), rb_.property("side"))
@@ -414,10 +414,12 @@ def drive():
             c0 = st_.cur
             lb_.click()
             yield 100
-            step_ = 1 if st_.isRightToLeft() else -1
-            assert st_.cur == (c0 + step_) % len(st_.items), "السهم الأيسر لا يتنقل في الاتجاه الصحيح"
+            assert st_.cur == (c0 - 1) % len(st_.items), "السهم الأيسر لا يرجع للصورة السابقة"
+            rb_.click()
+            yield 100
+            assert st_.cur == c0, "السهم الأيمن لا ينتقل للصورة التالية"
             assert st_.counter.text() == "%d / %d" % (st_.cur + 1, len(st_.items)), st_.counter.text()
-            ok("✔ سهما المعرض: الأيسر ‹ والأيمن › (رسم)، والتنقل باتجاه العربية")
+            ok("✔ سهما المعرض: الأيسر ‹ السابق والأيمن › التالي")
         shot(w, "game_page")
         # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
         from PySide6 import QtGui
