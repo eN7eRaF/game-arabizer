@@ -298,8 +298,12 @@ def drive():
         dpr_ = img_.width() / max(1, w.navs[1].width())
         box_ = [x for x in range(img_.width()) for y in range(int(img_.height() * 0.3), int(img_.height() * 0.7))
                 if img_.pixelColor(x, y).lightness() > 140 and img_.pixelColor(x, y).alpha() > 120]
-        assert box_ and (max(box_) > img_.width() - 40 * dpr_ if w.isRightToLeft() else min(box_) < 40 * dpr_), \
-            "الأيقونة ليست في بداية السطر"
+        b1_ = w.navs[1]
+        assert box_ and (max(box_) > img_.width() - 40 * dpr_ if b1_.isRightToLeft() else min(box_) < 40 * dpr_), \
+            "الأيقونة ليست في بداية السطر: rtl=%s/%s style=%s text=%r size=%s img=%dx%d xs=%s..%s icon=%s" % (
+                b1_.isRightToLeft(), w.isRightToLeft(), b1_.toolButtonStyle(), b1_.text(), b1_.size(),
+                img_.width(), img_.height(), min(box_) if box_ else None, max(box_) if box_ else None,
+                b1_.iconSize())
         _hn = w.rail_head[2]
         assert _hn.isVisible() and abs(w.rail_btn.geometry().center().y() - w.logo_btn.geometry().center().y()) < 6, \
             "اسم البرنامج وزر الطي ليسا بجانب الشعار"
