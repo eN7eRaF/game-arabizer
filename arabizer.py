@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.95.0"
+VERSION = "5.95.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26849,6 +26849,26 @@ def qt_gui():
         "store": '<path d="M5 8h14l-1.2 12.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
         "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     }
+    ICON_SVG.update({  # أيقونات بأسلوب واحد (Tabler، MIT) بدل الرموز التعبيرية والأيقونات المكررة
+        "screen": '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>'
+                  '<path d="M8 10h8M8 14h5"/>',
+        "lang_off": ICON_SVG["translate"] + '<path d="M3 3l18 18"/>',
+        "shield_check": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+        "share": '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/>'
+                 '<path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>',
+        "bug": '<path d="M9 9V7a3 3 0 0 1 6 0v2"/><rect x="7" y="9" width="10" height="11" rx="5"/>'
+               '<path d="M3 13h4M17 13h4M4 7l3 3M20 7l-3 3M4 19l3-2M20 19l-3-2M12 13v4"/>',
+        "palette": '<path d="M12 21a9 9 0 1 1 9-9c0 1.7-1.3 3-3 3h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.7 1.7 0 0 1-1.2 2.9z"/>'
+                   '<circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>',
+        "sparkle": '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/>',
+        "home": '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>',
+        "gamepad": '<rect x="2" y="7" width="20" height="10" rx="5"/><path d="M7 10v4M5 12h4M15 11h.01M18 13h.01"/>',
+        "history": '<path d="M12 8v4l3 2"/><path d="M3.05 11a9 9 0 1 1 .5 4M3 5v6h6"/>',
+        "image": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 8"/>',
+        "flag": '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+        "folder": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+        "app_window": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
+    })
 
     def make_icon(name, color="#C9CDD6", size=24):
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 24 24" fill="none" '
@@ -28164,7 +28184,13 @@ def qt_gui():
             self._an = QtCore.QVariantAnimation(self)
             self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutCubic)
             self._an.valueChanged.connect(self._st)
-            QtCore.QTimer.singleShot(500, lambda: self.sweep())
+            self._swept = False
+
+        def showEvent(self, e):
+            super().showEvent(e)
+            if not self._swept:  # الحركة تبدأ حين يظهر فعلاً (كانت تبدأ مخفياً فيُرى الفاصل عالقاً قرب الحافة)
+                self._swept = True
+                QtCore.QTimer.singleShot(400, lambda: self.sweep())
 
         def _st(self, v):
             try:
@@ -32022,7 +32048,10 @@ def qt_gui():
                 tr.addWidget(allb)
             pills = QtWidgets.QHBoxLayout()
             pills.setSpacing(6)
-            pills.addWidget(pill(st if st != "معرّبة" else "معرّبة 100%", tone))
+            total, done = e.get("total") or 0, e.get("done") or 0
+            full_ = bool(total) and done >= total
+            pills.addWidget(pill(st if st != "معرّبة" else ("معرّبة 100%" if full_ or not total
+                                                           else "معرّبة %d%%" % (done * 100 // total)), tone))
             if rl:
                 pills.addWidget(pill(("تشغيل أصلي بدون Wine" if rl == "أصلي" else "عبر " + rl), "info"))
             tr.addLayout(pills)
@@ -32162,21 +32191,29 @@ def qt_gui():
             ah.addWidget(gi)
             ah.addStretch(1)
             _scr_on = bool(e.get("screen_tr"))
-            _sb = button("🖥 ترجمة الشاشة: تعمل" if _scr_on else "🖥 ترجمة الشاشة", "accentPill" if _scr_on else "pillBtn",
+            _sb = button("ترجمة الشاشة: تعمل" if _scr_on else "ترجمة الشاشة", "accentPill" if _scr_on else "pillBtn",
                          lambda: self.screen_game_toggle(p, not bool((lib_get(p) or {}).get("screen_tr"))))
             _sb.setToolTip("يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
                            "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
             _orig = bool(e.get("original")) and exists
             self.game_orig_btn = None
             if exists and (_orig or orig_mode_available(p)):
-                _ob = button("🔤 بدون تعريب: مفعّل" if _orig else "🔤 العب بدون تعريب", "warnPill" if _orig else "pillBtn",
+                _ob = button("بدون تعريب: مفعّل" if _orig else "العب بدون تعريب", "warnPill" if _orig else "pillBtn",
                              lambda: self.orig_mode_toggle(p))
                 _ob.setToolTip("ترجع ملفات اللعبة الأصلية فوراً، ويبقى التعريب محفوظاً جانباً.\n"
                                "اضغط مرة ثانية لإرجاع التعريب كما كان، بلا ترجمة من جديد.")
                 self.game_orig_btn = _ob
                 ah.addWidget(_ob)
             ah.addWidget(_sb)
-            ah.addWidget(button("🩺 فحص التعريب", "pillBtn", lambda: self.verify_ui(p)))
+            _vb = button("فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
+            ah.addWidget(_vb)
+            # أيقونات مرسومة بأسلوب البرنامج بدل الرموز التعبيرية (🖥 🔤 🩺 🌍)
+            for b_, ic_, on_ in ((_sb, "screen", _scr_on), (_vb, "shield_check", False),
+                                 (getattr(self, "game_orig_btn", None), "lang_off", _orig)):
+                if b_ is not None:
+                    b_.setIcon(make_icon(ic_, colors.get("on_accent" if on_ and b_ is _sb else "warn" if on_ else "text",
+                                                         "#E8EAF0"), 16))
+                    b_.setIconSize(QtCore.QSize(16, 16))
             al.addLayout(ah)
             cnt = QtWidgets.QHBoxLayout()
             cnt.setSpacing(8)
@@ -32269,8 +32306,10 @@ def qt_gui():
                 elif stt is False:
                     br.addWidget(button("إعادة تفعيل التعريب", "accentPill",
                                         lambda: (self.toggle_renpy_script(p, True), self.open_game(p))))
-            shb = button("🌍 مشاركة التعريب", "pillBtn", lambda: self.shared_share_ui(p),
+            shb = button("مشاركة التعريب", "pillBtn", lambda: self.shared_share_ui(p),
                          "شارك ترجمتك وتصحيحاتك وأسماء الشخصيات مع لاعبين آخرين")
+            shb.setIcon(make_icon("share", colors.get("text", "#E8EAF0"), 16))
+            shb.setIconSize(QtCore.QSize(16, 16))
             shb.setEnabled(exists and done > 0)
             br.addWidget(shb)
             br.addStretch(1)
@@ -32611,7 +32650,8 @@ def qt_gui():
             ipl = QtWidgets.QVBoxLayout(ip)
             ipl.setContentsMargins(22, 20, 22, 14)
             ipl.setSpacing(0)
-            head = label(st if st != "معرّبة" else "معرّبة بالكامل", "infoHead")
+            # «معرّبة» تعني 99% فأكثر: لا نقول «بالكامل» و«100%» وما زالت نصوص لم تُترجم (كانت الصفحة تعرض 100% و99% معاً)
+            head = label(st if st != "معرّبة" else ("معرّبة بالكامل" if full_ or not total else "معرّبة تقريباً"), "infoHead")
             hrow = QtWidgets.QHBoxLayout()
             hrow.setSpacing(14)
             if total:
@@ -32776,10 +32816,17 @@ def qt_gui():
                 body.set_tone(image_tone(QtGui.QImage(glow_src)) if glow_src else None)
             except Exception:  # noqa
                 pass
-            self.game_scroll.setWidget(body)
-            self.fade_in(body, 260)
+            # الصفحة الظاهرة أولاً ثم المحتوى: كان يُرتَّب بعرض صفحة مخفية قديم، ويُرسم لحظةً مقصوصاً ومنزاحاً
+            # (العنوان مقطوع وعمود فارغ) قبل أن يُعاد ترتيبه. ولا انزلاق بالموضع: يثبّت الموضع القديم إن تغيّر العرض.
             if self.pages.currentIndex() != 4:
                 self.go(4)
+            self.game_scroll.setWidget(body)
+            try:
+                body.resize(self.game_scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
+                body.layout().activate()
+            except RuntimeError:
+                pass
+            self.fade_in(body, 260, slide=False)
 
         def discover_ui(self):
             """نافذة اكتشاف الألعاب المثبتة واختيار ما يُضاف إلى المكتبة."""
@@ -35525,7 +35572,7 @@ def qt_gui():
                 shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
                 self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
             return rows_card([
-                srow("translate", "ترجمة الشاشة",
+                srow("screen", "ترجمة الشاشة",
                      "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
                      "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
                      button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
@@ -37833,32 +37880,32 @@ def qt_gui():
                 group("", [
                     srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
                          button("فحص التحديث", "pillBtn", self.check_update_now)),
-                    srow("refresh", "التحديث التلقائي",
+                    srow("ops", "التحديث التلقائي",
                          "يفحص GitHub عند الفتح وكل 10 دقائق، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث", auto_cb),
-                    srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
+                    srow("translate", "إعادة التعريب بعد تحديث اللعبة",
                          "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
                          rear_cb),
                 ]),
                 group("المظهر", [
                     srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
-                    srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
+                    srow("palette", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
                     srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
-                    srow("library", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
+                    srow("sparkle", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
                          amb_cb),
-                    srow("library", "تمديد الشريط الجانبي عند الوقوف عليه",
+                    srow("panel_open", "تمديد الشريط الجانبي عند الوقوف عليه",
                          "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
                 ]),
                 group("المكتبة والشاشة الكبيرة", [
-                    srow("library", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
+                    srow("home", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
                          self.start_combo),
                     srow("monitor", "تشغيل المقطع تلقائياً", "في صفحة اللعبة يبدأ المقطع وحده بلا صوت بعد ثانيتين، "
                          "وضغطة عليه تشغّل الصوت", vid_cb),
-                    srow("library", "وضع الشاشة الكبيرة",
+                    srow("gamepad", "وضع الشاشة الكبيرة",
                          "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
                          self.big_combo),
-                    srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
-                    srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
-                    srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
+                    srow("history", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
+                    srow("image", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
+                    srow("flag", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
                          button("عرض", "pillBtn",
                                 lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
                 ]),
@@ -37869,17 +37916,17 @@ def qt_gui():
                     srow("globe", "رفع التقارير إلى GitHub",
                          "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                          % REPORT_REPO, rep_tok),
-                    srow("chart", "إرسال تقارير الأخطاء تلقائياً",
+                    srow("bug", "إرسال تقارير الأخطاء تلقائياً",
                          "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر فوراً ليُصلَح: نوع الخطأ ومكانه، والإصدار والنظام "
                          "واسم اللعبة. بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى",
                          tel_cb),
-                    srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
+                    srow("bug", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
                          button("فتح", "pillBtn", lambda: self.show_settings("support"))),
                 ]),
                 group("البيانات", [
-                    srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
+                    srow("folder", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
                          button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
-                    srow("file", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
+                    srow("disk", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
                          button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
                 ]),
                 self.danger_card(srow),
@@ -37889,13 +37936,13 @@ def qt_gui():
                         ("display", "عرض النص", "book", [c2]),
                         ("accounts", "الحسابات", "globe", [c5])]
             try:
-                sections.insert(3, ("screen", "ترجمة الشاشة", "translate", [self.build_screen_settings(srow, rows_card)]))
+                sections.insert(3, ("screen", "ترجمة الشاشة", "screen", [self.build_screen_settings(srow, rows_card)]))
             except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
                 print("screen settings:", _ex)
             if c4 is not None:
-                sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
+                sections.append(("windows", "ألعاب ويندوز", "app_window", [c4]))
             for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
-                                             ("support", "الإبلاغ عن مشكلة", "chart", self.build_support_section),
+                                             ("support", "الإبلاغ عن مشكلة", "bug", self.build_support_section),
                                              ("about", "حول", "info", self.build_about_section)):
                 try:
                     sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
@@ -38413,9 +38460,9 @@ def qt_gui():
                      button("فحص", "pillBtn", self.check_update_now)),
                 srow("globe", "صفحة المشروع", "الكود والإصدارات على GitHub",
                      button("فتح", "pillBtn", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(repo)))),
-                srow("chart", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+                srow("bug", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
                      button("إنشاء تقرير", "pillBtn", lambda: self.report_ui(None))),
-                srow("file", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
+                srow("folder", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
                      button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
             ]))
             return box
@@ -38746,8 +38793,8 @@ def qt_gui():
             if i == 0:
                 self.refresh_library()
 
-        def fade_in(self, w, ms=220):
-            """انتقال الصفحات مثل GameHub: ظهور تدريجي سريع."""
+        def fade_in(self, w, ms=220, slide=True):
+            """انتقال الصفحات مثل GameHub: ظهور تدريجي سريع (وانزلاق خفيف للأعلى إن slide)."""
             if w is None:
                 return
             try:
@@ -38760,6 +38807,8 @@ def qt_gui():
                 an.setEndValue(1.0)
                 an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
                 try:  # انزلاق خفيف للأعلى مع الظهور
+                    if not slide:
+                        raise RuntimeError
                     p0 = w.pos()
                     sl = QtCore.QPropertyAnimation(w, b"pos", w)
                     sl.setDuration(ms + 80)
@@ -38789,6 +38838,13 @@ def qt_gui():
                 except RuntimeError:
                     pass
                 self._glass = None
+            if prev != i and i == 3:  # الإعدادات تفتح على «عام» (كانت على آخر قسم زرته، مثل «الإبلاغ عن مشكلة»)
+                f_ = getattr(self, "set_secs", {}).get("general")  # show_settings(قسم) يختار قسمه بعد هذا
+                if f_:
+                    try:
+                        f_()
+                    except RuntimeError:
+                        pass
             if prev != i:
                 if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
                     if not self.page_hist or self.page_hist[-1] != prev:
@@ -39505,12 +39561,36 @@ def qt_gui():
             an.setDuration(450 if pm is not None else 700)
             an.start()
 
-        def toast(self, title, body="", tone="ok", actions=(), ms=7000):
-            """إشعار منبثق أسفل يسار النافذة (بعيداً عن الشريط الجانبي)، وتتراص الإشعارات فوق بعضها."""
+        TOAST_MAX = 2  # أكثر من إشعارين متراصّين يغطي المحتوى (التعريب الجماعي كان يكدّس إشعاراً لكل لعبة)
+
+
+        def toast(self, title, body="", tone="ok", actions=(), ms=7000, group=None):
+            """إشعار منبثق أسفل يسار النافذة (بعيداً عن الشريط الجانبي)، ويتراص إشعاران على الأكثر.
+    group: إشعارات من نوع واحد (مثل «تم تعريب» في التعريب الجماعي) تُجمع في إشعار ملخّص واحد."""
             try:
                 host = self.centralWidget()
-                t = Toast(host, title, body, tone, actions, ms)
                 self._toasts = [x for x in getattr(self, "_toasts", []) if not getattr(x, "closing", True)]
+                if group:
+                    prev = [x for x in self._toasts if getattr(x, "group", None) == group]
+                    names = []
+                    for x in prev:
+                        names += getattr(x, "names", [x.property("titleText") or ""])
+                        x.dismiss()
+                    if prev:
+                        names.append(title)
+                        n = len(names)
+                        title = {"arabized": "تم تعريب %d ألعاب" % n}.get(group, "%d إشعارات" % n)
+                        body = "، ".join(nm.replace("تم تعريب ", "") for nm in names[-3:]) + ("…" if n > 3 else "")
+                        actions = (("العمليات", self.open_ops),)
+                        ms = max(ms, 9000)
+                    self._toasts = [x for x in self._toasts if not x.closing]
+                while len(self._toasts) >= self.TOAST_MAX:  # الأقدم يُغلق (تفاصيله باقية في «العمليات»)
+                    self._toasts.pop(0).dismiss()
+                t = Toast(host, title, body, tone, actions, ms)
+                t.group = group
+                t.setProperty("titleText", title)
+                if group and prev:
+                    t.names = names
                 self._toasts.append(t)
                 t.adjustSize()
                 QtWidgets.QApplication.alert(self)
@@ -39579,7 +39659,8 @@ def qt_gui():
                 if r.get("ok") and self.after_machine_tr(_rt, r):
                     _acts.append(("✨ حسّن الترجمة", lambda rt=_rt: self.ai_refine_ask(rt)))
                 self.toast(("تم تعريب " if r.get("ok") else "تعذّر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
-                           r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn", _acts)
+                           r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn", _acts,
+                           group="arabized" if r.get("ok") else None)
                 QtCore.QTimer.singleShot(1500, self.resume_refines)
                 self.ops_refresh()
                 return
@@ -39607,7 +39688,7 @@ def qt_gui():
                     self, "معرّب الألعاب", "%s\n\n%s" % (rr.get("title", ""), rr.get("message", "")))))
                 nm = (lib_get(_rt) or {}).get("name") or game_name(_rt)
                 body = ("%s نص مترجم" % "{:,}".format(r["total"])) if r.get("total") else r.get("title", "")
-                self.toast("تم تعريب " + nm, body, "ok", acts, 9000)
+                self.toast("تم تعريب " + nm, body, "ok", acts, 9000, group="arabized")
                 return
             QtWidgets.QApplication.alert(self)
             box = QtWidgets.QMessageBox(self)
@@ -43297,7 +43378,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28287), ('ui/screen_overlay.py', 30078), ('ui/web_portal.py', 30558), ('ui/main_window.py', 30609), ('bigscreen/main_bigscreen.py', 30966), ('ui/main_library.py', 31078), ('ui/main_game_page.py', 31956), ('ui/main_game_quality.py', 32862), ('ui/main_operations.py', 33012), ('ui/main_downloads.py', 34087), ('ui/main_play.py', 34656), ('ui/main_screen.py', 35134), ('update/main_update.py', 35555), ('ui/main_accounts_media.py', 35698), ('ui/main_stores.py', 36458), ('ui/main_web.py', 37026), ('ui/main_pages.py', 37265), ('ui/main_settings_extra.py', 38227), ('ui/main_nav.py', 38720), ('ui/main_jobs.py', 38910), ('ui/main_editor.py', 39683), ('ui/main_shared.py', 40048), ('bigscreen/gamepad.py', 40374), ('ui/qt_run.py', 41286), ('update/runtime_update.py', 41425), ('update/web_helper.py', 41640), ('update/sync.py', 42003), ('library/shared_library.py', 42224), ('update/icons.py', 42640), ('update/launch.py', 43301)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28313), ('ui/screen_overlay.py', 30104), ('ui/web_portal.py', 30584), ('ui/main_window.py', 30635), ('bigscreen/main_bigscreen.py', 30992), ('ui/main_library.py', 31104), ('ui/main_game_page.py', 31982), ('ui/main_game_quality.py', 32909), ('ui/main_operations.py', 33059), ('ui/main_downloads.py', 34134), ('ui/main_play.py', 34703), ('ui/main_screen.py', 35181), ('update/main_update.py', 35602), ('ui/main_accounts_media.py', 35745), ('ui/main_stores.py', 36505), ('ui/main_web.py', 37073), ('ui/main_pages.py', 37312), ('ui/main_settings_extra.py', 38274), ('ui/main_nav.py', 38767), ('ui/main_jobs.py', 38966), ('ui/main_editor.py', 39764), ('ui/main_shared.py', 40129), ('bigscreen/gamepad.py', 40455), ('ui/qt_run.py', 41367), ('update/runtime_update.py', 41506), ('update/web_helper.py', 41721), ('update/sync.py', 42084), ('library/shared_library.py', 42305), ('update/icons.py', 42721), ('update/launch.py', 43382)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

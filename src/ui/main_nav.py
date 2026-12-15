@@ -28,8 +28,8 @@ def go(self, i):
     if i == 0:
         self.refresh_library()
 
-def fade_in(self, w, ms=220):
-    """انتقال الصفحات مثل GameHub: ظهور تدريجي سريع."""
+def fade_in(self, w, ms=220, slide=True):
+    """انتقال الصفحات مثل GameHub: ظهور تدريجي سريع (وانزلاق خفيف للأعلى إن slide)."""
     if w is None:
         return
     try:
@@ -42,6 +42,8 @@ def fade_in(self, w, ms=220):
         an.setEndValue(1.0)
         an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
         try:  # انزلاق خفيف للأعلى مع الظهور
+            if not slide:
+                raise RuntimeError
             p0 = w.pos()
             sl = QtCore.QPropertyAnimation(w, b"pos", w)
             sl.setDuration(ms + 80)
@@ -71,6 +73,13 @@ def on_page_changed(self, i):
         except RuntimeError:
             pass
         self._glass = None
+    if prev != i and i == 3:  # الإعدادات تفتح على «عام» (كانت على آخر قسم زرته، مثل «الإبلاغ عن مشكلة»)
+        f_ = getattr(self, "set_secs", {}).get("general")  # show_settings(قسم) يختار قسمه بعد هذا
+        if f_:
+            try:
+                f_()
+            except RuntimeError:
+                pass
     if prev != i:
         if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
             if not self.page_hist or self.page_hist[-1] != prev:

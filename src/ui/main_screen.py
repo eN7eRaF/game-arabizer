@@ -393,7 +393,7 @@ def build_screen_settings(self, srow, rows_card):
         shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
         self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
     return rows_card([
-        srow("translate", "ترجمة الشاشة",
+        srow("screen", "ترجمة الشاشة",
              "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
              "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
              button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
