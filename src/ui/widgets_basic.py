@@ -235,6 +235,8 @@ def make_cover(path, w, h, name, engine):
 
 # ---- أيقونات خطية بسيطة (SVG) ----
 ICON_SVG = {
+    "chev_l": '<path d="M15 5l-7 7 7 7"/>',  # سهما المعرض: رسم لا حرف (‹ › تقلبهما الواجهة العربية)
+    "chev_r": '<path d="M9 5l7 7-7 7"/>',
     "power": '<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>',
     "library": '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
                '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',

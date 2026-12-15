@@ -509,12 +509,17 @@ class WideArt(QtWidgets.QFrame):
             if not self._cache or self._cache[0] != key:
                 mode = Qt.TransformationMode.FastTransformation if getattr(self, "fast", False) \
                     else Qt.TransformationMode.SmoothTransformation
-                self._cache = (key, self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, mode))
-            s = self._cache[1]
+                pm_ = self.pm
+                if pm_.size() != pm_.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio):
+                    pm_ = pm_.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, mode)
+                # الحواف الذائبة تُحسب مرة لكل صورة أو إطار فيديو، لا مع كل إعادة رسم للصفحة
+                # (توهّج الخلفية يعيد رسم الصفحة 60 مرة في الثانية أثناء انتقال لونه)
+                self._cache = (key, pm_, self._feathered_fit(pm_))
+            s, fimg = self._cache[1], self._cache[2]
             tr = QtCore.QRectF((self.width() - s.width()) / 2, (self.height() - s.height()) / 2, s.width(), s.height())
             p.setClipping(False)  # لا إطار مدوّر: الحواف نفسها تذوب
             p.setOpacity(self._fade)
-            p.drawImage(tr, self._feathered_fit(s))
+            p.drawImage(tr, fimg)
             p.setOpacity(1.0)
             p.setClipPath(clip)
         elif self.pm is not None:
@@ -1117,8 +1122,9 @@ def image_tone(img):
             img = img.toImage()
         if img is None or img.isNull():
             return None
-        c = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
-                       Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
+        # عينة صغيرة أولاً: تنعيم إطار 1080p كاملاً إلى نقطة واحدة كان يوقف الفيديو لحظة كل ثانية
+        c = img.scaled(48, 27, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation) \
+            .scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
         h, s, v, _ = c.getHsv()
         return QtGui.QColor.fromHsv(max(0, h), min(255, int(s * 1.25) + 20), min(255, max(120, v)))
     except Exception:  # noqa
@@ -1179,6 +1185,11 @@ class AmbientBody(QtWidgets.QWidget):
                 self.color = QtGui.QColor(c)
                 self.update()
                 return
+            c = QtGui.QColor(c)
+            cur = self._an.endValue() if self._an is not None and \
+                self._an.state() == QtCore.QAbstractAnimation.State.Running else self.color
+            if abs(cur.red() - c.red()) + abs(cur.green() - c.green()) + abs(cur.blue() - c.blue()) < 24:
+                return  # لون قريب: لا نعيد رسم الصفحة كلها 60 مرة في الثانية بلا فرق يُرى (أثناء الفيديو)
             if self._an is None:
                 self._an = QtCore.QVariantAnimation(self)
                 self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutQuad)
@@ -1281,18 +1292,15 @@ class MediaStage(QtWidgets.QWidget):
         bar.setParent(self)
         # سهما التنقل وعدّاد «2 / 9» فوق الصورة
         self.nav_btns = []
-        for d, txt in ((-1, "›"), (1, "‹")):  # في العربية: السابق يميناً والتالي يساراً
+        for _ in range(2):  # شكل كل سهم ووجهته من مكانه على الشاشة (resizeEvent و nav_dir)
             b = QtWidgets.QToolButton(self)
             b.setObjectName("galNav")
-            # ‹ › حرفان «معكوسان» في يونيكود: في واجهة من اليمين لليسار يُرسم كل منهما بعكس شكله،
-            # فيشير السهمان إلى الداخل. اتجاه الزر من اليسار لليمين يرسم الحرف كما هو (يشير للخارج).
-            b.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-            b.setText(txt)
+            b.setIconSize(QtCore.QSize(18, 18))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedSize(34, 34)
             b.setStyleSheet("QToolButton#galNav{background:rgba(0,0,0,0.38);color:white;border:none;border-radius:17px;"
                             "font-size:20px;}QToolButton#galNav:hover{background:rgba(0,0,0,0.6);}")
-            b.clicked.connect(lambda *_, d=d: self.step(d))
+            b.clicked.connect(lambda *_, b=b: self.step(self.nav_dir(b)))
             b.setVisible(len(self.items) > 1)
             self.nav_btns.append(b)
         self.counter = QtWidgets.QLabel(self)
@@ -1311,7 +1319,7 @@ class MediaStage(QtWidgets.QWidget):
         # المقطع الأول يبدأ وحده بلا صوت بعد ثانيتين (مثل GameHub)، وضغطة عليه تشغّل الصوت
         self._muted_auto = False
         vids = [i for i, it in enumerate(self.items)
-                if it.get("kind") == "video" and it.get("url") and not it.get("external")]
+                if it.get("kind") == "video" and it.get("url") and (not it.get("external") or _yt_id(it.get("url")))]
         if vids and cfg.get("media_autoplay", True) is not False:
             QtCore.QTimer.singleShot(2200, lambda i=vids[0]: self._autoplay(i))
 
@@ -1413,6 +1421,10 @@ class MediaStage(QtWidgets.QWidget):
         try:
             if self.player is not None:
                 self.player.stop()
+            if getattr(self, "player_a", None) is not None:
+                self.player_a.stop()
+            self.sep_audio = False
+            self._yt_token = None
             was = getattr(self, "playing_video", False)
             self.playing_video = False
             if was:  # انتهى الفيديو: يعود الشريط، ثم يختفي بعد مهلة كالصور
@@ -1457,7 +1469,9 @@ class MediaStage(QtWidgets.QWidget):
         self.art.set_image(it.get("full_local") or it.get("thumb_local"), self.name)
         self.push_tone()
         if it.get("kind") == "video":
-            if it.get("external"):  # يوتيوب: يُفتح من مصدره مباشرة
+            if it.get("external") and _yt_id(it.get("url")):  # يوتيوب: داخل المعرض مثل Steam
+                self.play_youtube(i, it)
+            elif it.get("external"):
                 self.main.video_fallback(it.get("url"), it.get("store"))
             else:
                 self.play_video(it.get("url"))
@@ -1521,8 +1535,42 @@ class MediaStage(QtWidgets.QWidget):
             pass
         return False
 
-    def play_video(self, url):
-        """يعرض الفيديو داخل إطار الصورة نفسه (يملأ الإطار بحوافه الدائرية، بلا أشرطة سوداء)."""
+    def nav_dir(self, b):
+        """السهم الأيسر ‹ «التالي» في العربية (والسابق في الإنجليزية)، والأيمن عكسه."""
+        left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
+        return (1 if left else -1) if self.isRightToLeft() else (-1 if left else 1)
+
+    def play_youtube(self, i, it):
+        """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
+        import shutil
+        url = it.get("url")
+        first = not _ytdlp_ok(ytdlp_path()) or not (os.path.isfile(deno_path()) or shutil.which("deno")
+                                                    or shutil.which("node"))
+        self.main.statusBar().showMessage("⏳ تجهيز مشغّل مقاطع يوتيوب (مرة واحدة)…" if first
+                                          else "⏳ يُجهَّز مقطع يوتيوب…", 8000)
+        self._yt_token = tok = object()
+
+        def job():
+            st = yt_streams(url)
+
+            def ui():
+                try:
+                    if getattr(self, "_yt_token", None) is not tok or self.cur != i:
+                        return  # انتقلت لصورة أخرى قبل أن يجهز
+                    if st:
+                        self.main.statusBar().clearMessage()
+                        self.play_video(st["video"], st.get("audio"))
+                    else:
+                        self.main.statusBar().showMessage("تعذّر تشغيل مقطع يوتيوب هنا — فُتح في المتصفح", 8000)
+                        self.main.video_fallback(url, it.get("store"))
+                except RuntimeError:
+                    pass
+            self.main.bridge.ui.emit(ui)
+        threading.Thread(target=job, daemon=True).start()
+
+    def play_video(self, url, audio_url=None):
+        """يعرض الفيديو داخل إطار الصورة نفسه (يملأ الإطار بحوافه الدائرية، بلا أشرطة سوداء).
+        audio_url: صوت منفصل (يوتيوب بجودة عالية يأتي صورةً وصوتاً في رابطين) يُشغَّل متزامناً معه."""
         if not url:
             return
         try:
@@ -1538,7 +1586,17 @@ class MediaStage(QtWidgets.QWidget):
                 self.player.positionChanged.connect(self._video_pos)
                 self.player.playbackStateChanged.connect(self._video_state)
                 self.player.mediaStatusChanged.connect(self._video_status)
-            self.audio.setMuted(bool(getattr(self, "_muted_auto", False)))
+            muted = bool(getattr(self, "_muted_auto", False))
+            self.audio.setMuted(muted)
+            if audio_url:
+                if getattr(self, "player_a", None) is None:
+                    self.player_a = QtMultimedia.QMediaPlayer(self)
+                    self.audio_a = QtMultimedia.QAudioOutput(self)
+                    self.player_a.setAudioOutput(self.audio_a)
+                self.audio_a.setVolume(self.audio.volume())
+                self.audio_a.setMuted(muted)
+                self.player_a.setSource(QtCore.QUrl(audio_url))
+            self.sep_audio = bool(audio_url)
             self.playing_video = True
             QtCore.QTimer.singleShot(1200, lambda: getattr(self, "playing_video", False)
                                      and not self._near_strip(self.mapFromGlobal(QtGui.QCursor.pos()))
@@ -1547,6 +1605,8 @@ class MediaStage(QtWidgets.QWidget):
             self.art.progress = 0.0
             self.player.setSource(QtCore.QUrl(url))
             self.player.play()
+            if self.sep_audio:
+                self.player_a.play()
         except Exception:  # noqa — بدون مكتبة الفيديو: نعرض تنزيلها أو نفتح المقطع خارج البرنامج
             it = self.items[self.cur] if 0 <= self.cur < len(self.items) else {}
             self.main.video_fallback(url, it.get("store"), lambda: self.cur >= 0 and self.select(self.cur))
@@ -1558,6 +1618,10 @@ class MediaStage(QtWidgets.QWidget):
             img = frame.toImage()
             if img.isNull():
                 return
+            aw, ah = self.art.width(), self.art.height()
+            if aw > 0 and ah > 0 and (img.width() > aw or img.height() > ah):
+                # إطار 1080p يُصغَّر مرة واحدة لحجم العرض قبل أي نسخ (كان يُنسخ ويُصغَّر ويُقنَّع بحجمه الكامل)
+                img = img.scaled(aw, ah, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
             self.art.pm = QtGui.QPixmap.fromImage(img)
             self.art._cache = None
             self.art.update()
@@ -1587,6 +1651,10 @@ class MediaStage(QtWidgets.QWidget):
 
     def _video_pos(self, pos):
         try:
+            pa = getattr(self, "player_a", None)
+            if getattr(self, "sep_audio", False) and pa is not None and pa.isSeekable() \
+                    and abs(pa.position() - pos) > 250:
+                pa.setPosition(pos)  # الصوت المنفصل ابتعد عن الصورة (تحميل أبطأ): نعيده لمكانها
             d = self.player.duration()
             if getattr(self, "playing_video", False) and d > 0:
                 self.art.progress = pos / d
@@ -1597,6 +1665,12 @@ class MediaStage(QtWidgets.QWidget):
         try:
             from PySide6 import QtMultimedia
             paused = st == QtMultimedia.QMediaPlayer.PlaybackState.PausedState
+            pa = getattr(self, "player_a", None)
+            if getattr(self, "sep_audio", False) and pa is not None:
+                if st == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
+                    pa.play()
+                elif paused:
+                    pa.pause()
             self.art.play_mark = paused and getattr(self, "playing_video", False)
             self.art.dim = 60 if self.art.play_mark else 0
             self.art.update()
@@ -1612,6 +1686,8 @@ class MediaStage(QtWidgets.QWidget):
             self.hold_until = float("inf")
             self.art.setToolTip("")
             self.audio.setMuted(False)
+            if getattr(self, "audio_a", None) is not None:
+                self.audio_a.setMuted(False)
             return True
         if self.player.playbackState() == QtMultimedia.QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
@@ -1647,6 +1723,10 @@ class MediaStage(QtWidgets.QWidget):
         for b, x in zip(self.nav_btns, (ax + aw - 46, ax + 12) if rtl else (ax + 12, ax + aw - 46)):
             b.move(int(x), int((ah - 34) / 2))
             b.raise_()
+            side = "l" if x < ax + aw / 2 else "r"  # كل سهم يشير لجهة طرفه: الأيسر ‹ والأيمن ›
+            if b.property("side") != side:
+                b.setProperty("side", side)
+                b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
         self.counter.adjustSize()
         self.counter.move(int(ax + (aw - self.counter.width()) / 2), ah - self.counter.height() - 10)
         self.counter.raise_()

@@ -24,6 +24,7 @@ translation/names_live_server.py
 translation/controller.py
 library/library.py
 library/covers_sgdb.py
+library/youtube.py
 library/versions_discovery.py
 library/stores.py
 library/storage.py

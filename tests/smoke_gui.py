@@ -402,19 +402,58 @@ def drive():
             assert not st_.strip.geometry().intersects(st_.art.geometry()), "المصغّرات تغطي الصورة"
         assert st_.bar.geometry().top() >= st_.art.geometry().bottom(), "شريط الأزرار فوق الصورة"
         if len(st_.items) > 1:
+            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ والأيمن ›، والأيسر «التالي» في العربية
+            lb_, rb_ = sorted(st_.nav_btns, key=lambda b_: b_.geometry().center().x())
+            assert (lb_.property("side"), rb_.property("side")) == ("l", "r"), \
+                (lb_.property("side"), rb_.property("side"))
+            assert not lb_.icon().isNull() and not rb_.icon().isNull(), "السهمان بلا رسم"
+            img_ = lb_.icon().pixmap(18, 18).toImage()
+            xs_ = [x for x in range(18) for y in (8, 9) if img_.pixelColor(x, y).alpha() > 100]
+            ys_ = [x for x in range(18) for y in (2, 3, 14, 15) if img_.pixelColor(x, y).alpha() > 100]
+            assert xs_ and ys_ and min(xs_) < min(ys_), "السهم الأيسر لا يشير لليسار"
             c0 = st_.cur
-            st_.nav_btns[1].click()
+            lb_.click()
             yield 100
-            assert st_.cur == (c0 + 1) % len(st_.items), "سهم «التالي» لا يعمل"
+            step_ = 1 if st_.isRightToLeft() else -1
+            assert st_.cur == (c0 + step_) % len(st_.items), "السهم الأيسر لا يتنقل في الاتجاه الصحيح"
             assert st_.counter.text() == "%d / %d" % (st_.cur + 1, len(st_.items)), st_.counter.text()
-            # كل سهم يشير لجهة طرفه: «التالي» يسار الصورة بـ ‹ و«السابق» يمينها بـ › (لا يعكسهما اتجاه الواجهة)
-            prv, nxt = st_.nav_btns
-            if st_.isRightToLeft():
-                assert nxt.geometry().center().x() < prv.geometry().center().x(), "«التالي» ليس يسار الصورة"
-                assert (nxt.text(), prv.text()) == ("‹", "›"), (nxt.text(), prv.text())
-            for b_ in st_.nav_btns:
-                assert b_.layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, "السهم يُرسم معكوساً"
+            ok("✔ سهما المعرض: الأيسر ‹ والأيمن › (رسم)، والتنقل باتجاه العربية")
         shot(w, "game_page")
+        # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
+        from PySide6 import QtGui
+        from PySide6.QtCore import Qt
+        big_ = QtGui.QImage(1920, 1080, QtGui.QImage.Format.Format_RGB32)
+        big_.fill(QtGui.QColor(190, 60, 40))
+
+        class _Frame:  # مثل QVideoFrame: _video_frame لا يستخدم منه إلا toImage (الفحص بلا مكتبة الفيديو)
+            def toImage(self):
+                return big_.copy()
+        vf_ = _Frame()
+        if vf_ is not None:
+            art_ = st_.art
+            st_.playing_video, art_.fast = True, True
+            t0_ = time.perf_counter()
+            for _ in range(30):
+                st_._tone_t = 0  # نحسب لون المشهد مع كل إطار في الطريقتين (للمقارنة)
+                st_._video_frame(vf_)
+                for _ in range(3):  # 3 رسمات لكل إطار: الإطار نفسه + خطوتا انتقال لون الخلفية
+                    art_.repaint()
+            new_ = (time.perf_counter() - t0_) * 1000 / 30
+            t0_ = time.perf_counter()
+            for _ in range(30):  # الطريقة السابقة: الإطار بحجمه الكامل، والقناع يُعاد مع كل رسمة، واللون من الإطار الكامل
+                full_ = vf_.toImage()
+                art_.pm = QtGui.QPixmap.fromImage(full_)
+                art_._cache = None
+                art_.repaint()
+                for _ in range(2):
+                    art_._feathered_fit(art_._cache[1])
+                    art_.repaint()
+                full_.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            old_ = (time.perf_counter() - t0_) * 1000 / 30
+            st_.playing_video, art_.fast = False, False
+            ok("✔ إطار فيديو 1080p: %.1f ms (الطريقة السابقة %.1f ms)" % (new_, old_))
+            assert new_ < 60, "إطار الفيديو بطيء: %.1f ms" % new_
+            st_.select(st_.cur, user=False)
         assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
         # زر التعريب بحالاته + «العب معرّبة» + بطاقة جودة التعريب
         ab = w.gp["abtn"]
