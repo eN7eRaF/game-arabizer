@@ -242,8 +242,7 @@ ICON_SVG = {
                '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
     "translate": '<path d="M4 5h9M8.5 3v2M6 5c0 4 3 7 6 8M11 5c0 4-3 7-6 8"/><path d="M13 21l4-9 4 9M14.5 18h5"/>',
     "book": '<path d="M4 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4z"/><path d="M20 4h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7z"/>',
-    "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1'
-                'M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+    "settings": '<path d="M10.3 4.3c.4-1.8 2.9-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.4 1.8 2.9 0 3.4a1.7 1.7 0 0 0-1 2.6c.9 1.5-.8 3.3-2.4 2.4a1.7 1.7 0 0 0-2.6 1c-.4 1.8-2.9 1.8-3.4 0a1.7 1.7 0 0 0-2.6-1c-1.5.9-3.3-.8-2.4-2.4a1.7 1.7 0 0 0-1-2.6c-1.8-.4-1.8-2.9 0-3.4a1.7 1.7 0 0 0 1-2.5c-.9-1.6.8-3.3 2.4-2.4c1 .6 2.3.1 2.6-1.1z"/><circle cx="12" cy="12" r="3"/>',  # ترس (Tabler، MIT)
     "theme": '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
     "ops": '<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
     "back": '<path d="M9 5l7 7-7 7"/>',
@@ -726,6 +725,73 @@ class GlassPopups(QtCore.QObject):
         p.end()
 
 
+class RailButton(QtWidgets.QToolButton):
+    """زر الشريط الجانبي. ممدداً بالأسماء: الأيقونة في بداية السطر والاسم بعدها، وكل الصفوف بعرض واحد
+    (QToolButton يوسّط المحتوى فتتبعثر الأيقونات)، ونص ثانوي خافت في آخر السطر (suffix: نص أو دالة)."""
+    suffixClicked = QtCore.Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.suffix = None
+
+    def _suffix(self):
+        s = self.suffix() if callable(self.suffix) else self.suffix
+        return s or ""
+
+    def _suffix_rect(self):
+        fm = QtGui.QFontMetrics(self.font())
+        w = fm.horizontalAdvance(self._suffix()) + 4
+        r = self.rect().adjusted(12, 0, -12, 0)
+        return QtCore.QRect(r.left(), 0, w, self.height()) if self.isRightToLeft() \
+            else QtCore.QRect(r.right() - w + 1, 0, w, self.height())
+
+    def mouseReleaseEvent(self, e):
+        if self._suffix() and self.text().strip() and getattr(self, "suffix_clickable", False) \
+                and self._suffix_rect().contains(e.position().toPoint()):
+            self.setDown(False)
+            self.suffixClicked.emit()
+            return
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, ev):
+        if self.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonTextBesideIcon or not self.text().strip():
+            return super().paintEvent(ev)
+        try:
+            p = QtWidgets.QStylePainter(self)
+            opt = QtWidgets.QStyleOptionToolButton()
+            self.initStyleOption(opt)
+            icon, txt = QtGui.QIcon(self.icon()), self.text().strip()  # نسخة: opt.icon في PySide مرجع يُمسح بعد سطر
+            opt.text, opt.icon = "", QtGui.QIcon()
+            p.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, opt)  # الخلفية من الأنماط
+            rtl = self.isRightToLeft()
+            r = self.rect().adjusted(12, 0, -12, 0)
+            box = 24  # الأيقونة في مربع ثابت: تكبر عند التمرير دون أن يتحرك النص
+            isz = self.iconSize()
+            bx = r.right() - box + 1 if rtl else r.left()
+            p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
+            hot = self.isChecked() or self.underMouse()
+            f = QtGui.QFont(self.font())
+            f.setBold(self.isChecked())
+            p.setFont(f)
+            suf = self._suffix()
+            sw = QtGui.QFontMetrics(self.font()).horizontalAdvance(suf) + 10 if suf else 0
+            tw = r.width() - box - 12 - sw
+            tr = QtCore.QRect(r.left() + sw, 0, tw, self.height()) if rtl \
+                else QtCore.QRect(r.left() + box + 12, 0, tw, self.height())
+            p.setPen(QtGui.QColor(colors.get(self.property("textColor") or ("text" if hot else "muted"), "#C9CDD6")))
+            # AlignAbsolute: بدونه يعكس Qt «يمين» إلى يسار في واجهة من اليمين لليسار
+            al = (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter \
+                | Qt.AlignmentFlag.AlignAbsolute
+            p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
+            if suf:
+                p.setFont(self.font())
+                p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
+                p.drawText(self._suffix_rect(), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter), suf)
+            p.end()
+        except RuntimeError:
+            pass
+
+
 class RailTip(QtWidgets.QWidget):
     """فقاعة اسم القسم بجانب أيقونة الشريط عند الوقوف عليها (مثل «Library» في GameHub)، بسهم يشير للأيقونة."""
     def __init__(self, parent):
@@ -946,6 +1012,7 @@ class RailExpander(QtCore.QObject):
         self.pinned = False  # ممدد بزر «توسيع الشريط»: يزيح الصفحة بدل أن يطفو فوقها
         self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
         self.on_pin = None
+        self.on_labels = None  # (ممدد؟) ← رأس الشريط: اسم البرنامج وزر الطي بجانب الشعار أو تحته
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -1002,14 +1069,27 @@ class RailExpander(QtCore.QObject):
                     self.set_expanded(False)
         return False
 
+    def row_width(self):
+        """عرض صفوف الشريط الممدد: كلها بعرض واحد، وبينها وبين حافة الشريط مسافة (لا تلتصق الخلفية بالحافة)."""
+        m = self.lay.contentsMargins()
+        return self.expanded - 16 - 2 - m.left() - m.right()
+
     def _labels(self, on):
+        if on:
+            self.lay.setContentsMargins(12, 14, 12, 12)
         for b, txt in self.buttons:
             try:
+                if b.property("noLabel"):
+                    continue
                 if on:
                     b.setText("  " + txt)
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                    b.setFixedSize(min(self.expanded - 26, max(44, b.sizeHint().width() + 14)), 44)
-                    self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
+                    if isinstance(b, RailButton):
+                        b.setFixedSize(self.row_width(), 44)
+                        self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
+                    else:
+                        b.setFixedSize(min(self.row_width(), max(44, b.sizeHint().width() + 14)), 44)
+                        self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
                 else:
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                     b.setText("")
@@ -1017,6 +1097,10 @@ class RailExpander(QtCore.QObject):
                     self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
             except RuntimeError:
                 pass
+        if not on:
+            self.lay.setContentsMargins(5, 14, 5, 12)
+        if self.on_labels:
+            self.on_labels(on)
 
     def set_pinned(self, on, animate=True):
         """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""

@@ -215,6 +215,9 @@ def qss(theme, accent=None):
     QFrame#rail { border-radius: 22px; }
     QToolButton#nav { border-radius: 12px; }
     QFrame#navInd { background: %(accent)s; border-radius: 2px; }
+    QFrame#railSep { background: %(border)s; margin: 0 8px; }
+    QLabel#railName { color: %(text)s; font-size: 14px; font-weight: bold; }
+    QPushButton#verLbl { color: %(muted)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
     QLabel#toastIcon { background: %(okbg)s; border-radius: 17px; }

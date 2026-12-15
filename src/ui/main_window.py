@@ -67,7 +67,18 @@ class Main(QtWidgets.QMainWindow):
         logo.setToolTip("معرّب الألعاب — المكتبة")
         logo.clicked.connect(lambda *_: self.logo_clicked())
         self.logo_btn = logo
-        sv.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+        # رأس الشريط: الشعار، واسم البرنامج وزر الطي بجانبه حين يتمدد (وزر التوسيع تحته حين يُطوى)
+        head = QtWidgets.QWidget()
+        hl = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.TopToBottom, head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(10)
+        hl.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+        app_name = QtWidgets.QLabel("معرّب الألعاب")
+        app_name.setObjectName("railName")
+        app_name.hide()
+        hl.addWidget(app_name, 1)
+        self.rail_head = (head, hl, app_name)
+        sv.addWidget(head)
         sv.addSpacing(18)
         self.nav_fx = NavFx(rail)
         self.pages = QtWidgets.QStackedWidget()
@@ -77,7 +88,7 @@ class Main(QtWidgets.QMainWindow):
         for i, (ic, t) in enumerate([("library", "المكتبة"), ("translate", "مراجعة الترجمة"), ("book", "المسرد"),
                                      ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات"),
                                      ("store", "ألعابي في المنصات (Steam / Epic / GOG / itch.io)")]):
-            b = QtWidgets.QToolButton()
+            b = RailButton()
             b.setObjectName("nav")
             b.setToolTip(t)
             b.setIcon(make_icon(ic, "#C9CDD6", 26))
@@ -100,7 +111,8 @@ class Main(QtWidgets.QMainWindow):
             else:
                 sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
             self.navs.append(b)
-        self.search_btn = QtWidgets.QToolButton()
+        self.search_btn = RailButton()
+        self.search_btn.suffix = QtGui.QKeySequence("Ctrl+K").toString(QtGui.QKeySequence.SequenceFormat.NativeText)
         self.search_btn.setObjectName("nav")
         self.search_btn.setIcon(make_icon("search", "#C9CDD6", 24))
         self.search_btn.setIconSize(QtCore.QSize(22, 22))
@@ -109,7 +121,8 @@ class Main(QtWidgets.QMainWindow):
         self.search_btn.setToolTip("بحث سريع (⌘K)")
         self.search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.search_btn.clicked.connect(lambda *_: self.open_spot())
-        self.theme_btn = QtWidgets.QToolButton()
+        self.theme_btn = RailButton()
+        self.theme_btn.suffix = lambda: "فاتح" if cfg.get("theme") == "light" else "داكن"
         self.theme_btn.setObjectName("nav")
         self.theme_btn.setIcon(make_icon("theme", "#C9CDD6", 24))
         self.theme_btn.setIconSize(QtCore.QSize(22, 22))
@@ -118,26 +131,36 @@ class Main(QtWidgets.QMainWindow):
         self.theme_btn.setToolTip("التبديل بين الوضع الداكن والفاتح")
         self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.theme_btn.clicked.connect(lambda *_: self.toggle_theme())
-        self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (اختياري، يُحفظ)
+        self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (اختياري، يُحفظ) — في رأس الشريط
+        self.rail_btn.setProperty("noLabel", True)
         self.rail_btn.setObjectName("nav")
         self.rail_btn.setIconSize(QtCore.QSize(22, 22))
         self.rail_btn.setFixedSize(44, 44)
         self.nav_fx.add(self.rail_btn)
         self.rail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.rail_btn.clicked.connect(lambda *_: self.rail_fx.set_pinned(not self.rail_fx.pinned))
-        sv.insertWidget(sv.indexOf(self.navs[4]), self.rail_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        hl.addWidget(self.rail_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         sv.insertWidget(sv.indexOf(self.navs[4]), self.search_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         sv.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         ver = QtWidgets.QPushButton("v" + VERSION)  # ضغطة على رقم الإصدار: فحص التحديث
         ver.setObjectName("verLbl")
         ver.setFlat(True)
         ver.setStyleSheet("QPushButton#verLbl{background:transparent;border:none;padding:2px;font-size:10px;}"
-                          "QPushButton#verLbl:hover{text-decoration:underline;}")
+                          "QPushButton#verLbl:hover{text-decoration:underline;}")  # اللون الخافت من الأنماط
         ver.setCursor(Qt.CursorShape.PointingHandCursor)
         ver.setToolTip("فحص التحديث الآن")
         ver.clicked.connect(lambda *_: self.check_update_now())
-        sv.addWidget(ver)
-        quit_btn = QtWidgets.QToolButton()  # إغلاق البرنامج (على الدك: النافذة بملء الشاشة بلا زر إغلاق)
+        self.ver_lbl = ver
+        sep = QtWidgets.QFrame()  # فاصل قبل «إغلاق البرنامج» (لا يُضغط بالخطأ مع الأدوات فوقه)
+        sep.setObjectName("railSep")
+        sep.setFixedHeight(1)
+        sv.addSpacing(4)
+        sv.addWidget(sep)
+        sv.addSpacing(4)
+        quit_btn = RailButton()  # إغلاق البرنامج (على الدك: النافذة بملء الشاشة بلا زر إغلاق)
+        quit_btn.suffix = "v" + VERSION  # ممدداً: رقم الإصدار خافتاً في آخر السطر، وضغطه يفحص التحديث
+        quit_btn.suffix_clickable = True
+        quit_btn.suffixClicked.connect(lambda *_: self.check_update_now())
         quit_btn.setObjectName("nav")
         quit_btn.setIcon(make_icon("power", "#FF6B7D", 24))
         quit_btn.setIconSize(QtCore.QSize(22, 22))
@@ -148,6 +171,7 @@ class Main(QtWidgets.QMainWindow):
         quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         quit_btn.clicked.connect(lambda *_: self.quit_app())
         sv.addWidget(quit_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        sv.addWidget(ver, 0, Qt.AlignmentFlag.AlignHCenter)  # مطوياً: تحت زر الإغلاق
         # الشريط يطفو فوق الصفحات ويتمدد بالأسماء عند الوقوف عليه؛ مكانه الثابت في التخطيط side_ph
         side_ph = QtWidgets.QWidget()
         side_ph.setFixedWidth(70)
@@ -173,6 +197,20 @@ class Main(QtWidgets.QMainWindow):
                 cfg["rail_pinned"] = on
                 save_cfg(cfg)
         self.rail_fx.on_pin = _pin_changed
+
+        def _head(on):
+            try:
+                hl.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight if on
+                                else QtWidgets.QBoxLayout.Direction.TopToBottom)
+                al = Qt.AlignmentFlag.AlignVCenter if on else Qt.AlignmentFlag.AlignHCenter
+                hl.setAlignment(logo, al)
+                hl.setAlignment(self.rail_btn, al)
+                app_name.setVisible(on)
+                head.setContentsMargins(6 if on else 0, 0, 6 if on else 0, 0)
+                ver.setVisible(not on)
+            except RuntimeError:
+                pass
+        self.rail_fx.on_labels = _head
         _pin_changed(bool(cfg.get("rail_pinned", False)))
         if cfg.get("rail_pinned", False):
             QtCore.QTimer.singleShot(0, lambda: self.rail_fx.set_pinned(True, animate=False))
