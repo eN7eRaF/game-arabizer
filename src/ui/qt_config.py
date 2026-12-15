@@ -198,7 +198,7 @@ def qss(theme, accent=None):
                        font-weight: bold; }
     QToolButton#more::menu-indicator { image: none; }
     QMenu { background: transparent; border: none; padding: 8px; }
-    QMenu::item { padding: 8px 18px; border-radius: 8px; background: transparent; }
+    QMenu::item { padding: 8px 30px; border-radius: 8px; background: transparent; }
     QMenu::item:selected { background: %(glass_sel)s; }
     QMenu::separator { height: 1px; background: rgba(255,255,255,0.08); margin: 6px 10px; }
     QComboBoxPrivateContainer { background: transparent; border: none; }

@@ -840,6 +840,29 @@ def drive():
         _mm.deleteLater()
         ok("✔ قائمة لعبة غير موجودة: إزالة من المكتبة")
 
+        state["step"] = "menu icons"  # القوائم بأيقونات مرسومة: لا رمز تعبيري في أول أي عنصر (ومنها الفرعية)
+        import unicodedata as _ud
+        _gm = w.build_game_menu(renpy, app_mod.lib_get(renpy) or {"name": "renpy"})
+        _left, _n = [], [0]
+
+        def _walk(m_):
+            app_mod_iconize(m_)
+            for a_ in m_.actions():
+                if a_.isSeparator():
+                    continue
+                t_ = a_.text().strip()
+                if t_ and _ud.category(t_[0])[0] == "S":  # رمز (So/Sm…) في أول النص
+                    _left.append(t_[:30])
+                if not a_.icon().isNull():
+                    _n[0] += 1
+                if a_.menu() is not None:
+                    _walk(a_.menu())
+        app_mod_iconize = w._menu_icons and (lambda m_: m_.show() or m_.hide())
+        _walk(_gm)
+        _gm.deleteLater()
+        assert not _left and _n[0] >= 5, "رموز تعبيرية باقية في قائمة اللعبة: %s (أيقونات: %d)" % (_left, _n[0])
+        ok("✔ قائمة اللعبة: %d عنصراً بأيقونات مرسومة ولا رمز تعبيري" % _n[0])
+
         state["step"] = "shared library ui"
         w.open_game(rpgm)  # بطاقة «تعريب مشترك مطبّق» + زر المشاركة والتقييم
         yield 600
