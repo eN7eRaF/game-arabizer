@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.94.1"
+VERSION = "5.94.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -29734,9 +29734,9 @@ def qt_gui():
             return False
 
         def nav_dir(self, b):
-            """السهم الأيسر ‹ «التالي» في العربية (والسابق في الإنجليزية)، والأيمن عكسه."""
+            """السهم الأيسر ‹ «السابق» والأيمن › «التالي» (اختيار المستخدم، كما يشير كل سهم)."""
             left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
-            return (1 if left else -1) if self.isRightToLeft() else (-1 if left else 1)
+            return -1 if left else 1
 
         def play_youtube(self, i, it):
             """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
