@@ -311,6 +311,8 @@ def drive():
         assert _hn.isVisible() and abs(w.rail_btn.geometry().center().y() - w.logo_btn.geometry().center().y()) < 6, \
             "اسم البرنامج وزر الطي ليسا بجانب الشعار"
         assert not w.ver_lbl.isVisible(), "رقم الإصدار يجب أن يكون في سطر الإغلاق حين يتمدد الشريط"
+        assert _hn.width() >= _hn.sizeHint().width(), "اسم البرنامج مقصوص في رأس الشريط: %d < %d" % (
+            _hn.width(), _hn.sizeHint().width())
         shot(w, "rail_expanded")
         ok("✔ الشريط الممدد: صفوف بعرض واحد داخل الحافة، الأيقونات يميناً، الاسم وزر الطي بجانب الشعار")
         w.rail_btn.click()

@@ -78,6 +78,8 @@ def on_page_changed(self, i):
         if f_:
             try:
                 f_()
+                for sa_ in self.pages.widget(3).findChildren(QtWidgets.QScrollArea):
+                    sa_.verticalScrollBar().setValue(0)  # من أعلى القسم (كان يبقى حيث تركته آخر مرة)
             except RuntimeError:
                 pass
     if prev != i:
