@@ -329,7 +329,7 @@ def resume_refines(self):
         return
     for e in lib_load():
         r = e.get("path")
-        if e.get("restored") or e.get("refine_on") is False:
+        if e.get("restored") or e.get("original") or e.get("refine_on") is False:
             continue
         if not fast_first_enabled(cfg) and not e.get("refine_provider"):
             continue
@@ -774,7 +774,8 @@ def set_play_state(self, p, state):
         else:
             b.setIcon(make_icon("play", "#1A1A1C", 18))
             try:  # لعبة معرّبة: «العب معرّبة» بدل «تشغيل» (زر التعريب يختفي)
-                arab = game_status(lib_get(p) or {})[1] in ("ok", "info")
+                e_ = lib_get(p) or {}
+                arab = game_status(e_)[1] in ("ok", "info") and not e_.get("original")
             except Exception:  # noqa
                 arab = False
             b.setText("  العب معرّبة" if arab else "  تشغيل")

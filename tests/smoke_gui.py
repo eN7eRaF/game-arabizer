@@ -444,6 +444,26 @@ def drive():
         qtxt = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() in ("qText", "qOk")]
         ok("✔ زر التعريب بحالاته، «العب معرّبة»، وجودة التعريب: %s" % (qtxt[:2],))
 
+        state["step"] = "play without arabization"  # زر «العب بدون تعريب» بجانب «ترجمة الشاشة»: يبدّل ثم يرجع
+        w.open_game(renpy)
+        yield 300
+        ob_ = w.game_orig_btn
+        assert ob_ is not None and ob_.isVisible(), "زر «العب بدون تعريب» غير ظاهر في لعبة معرّبة"
+        assert "بدون تعريب" in ob_.text(), ob_.text()
+        zz_ = os.path.join(renpy, "game", "zz_arabizer.rpy")
+        assert os.path.isfile(zz_)
+        ob_.click()
+        yield 300
+        assert app_mod.orig_mode_on(renpy) and not os.path.isfile(zz_), "الملفات الأصلية لم ترجع"
+        assert w.game_orig_btn is not None and "مفعّل" in w.game_orig_btn.text(), w.game_orig_btn.text()
+        assert "معرّبة" not in w.game_play.text(), w.game_play.text()
+        shot(w, "game_page_original")
+        w.game_orig_btn.click()
+        yield 300
+        assert not app_mod.orig_mode_on(renpy) and os.path.isfile(zz_), "التعريب لم يرجع"
+        assert "معرّبة" in w.game_play.text(), w.game_play.text()
+        ok("✔ «العب بدون تعريب»: الأصل يرجع والتعريب يرجع كما كان")
+
         state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
         assert app_mod.machine_translated(dict(done=5, tr_provider="google"), {"provider": "google"})
         assert not app_mod.machine_translated(dict(done=5, tr_provider="google", refined_with="deepseek"), {})

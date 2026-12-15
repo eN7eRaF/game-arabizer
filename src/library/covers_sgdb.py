@@ -1085,6 +1085,8 @@ def game_status(e):
     if not os.path.exists(e.get("path", "")):
         return "غير موجودة", "bad"
     total, done = e.get("total") or 0, e.get("done") or 0
+    if e.get("original") and (total or e.get("updated")):
+        return "بدون تعريب", "info"  # «العب بدون تعريب»: التعريب محفوظ جانباً
     if not total and not e.get("updated"):
         return "غير معرّبة", "plain"  # أُضيفت بالاكتشاف ولم تُعرّب بعد
     if total:
