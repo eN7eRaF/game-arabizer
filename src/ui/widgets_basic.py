@@ -811,8 +811,15 @@ class RailButton(QtWidgets.QToolButton):
         s = self.suffix() if callable(self.suffix) else self.suffix
         return s or ""
 
+    def _font(self, px, bold=False):
+        """خط الشريط الممدد: الأسماء 14 والنص الثانوي 12 (خط الأزرار 11 مقاس الأسماء القصيرة تحت الأيقونات)."""
+        f = QtGui.QFont(self.font())
+        f.setPixelSize(px)
+        f.setBold(bold)
+        return f
+
     def _suffix_rect(self):
-        fm = QtGui.QFontMetrics(self.font())
+        fm = QtGui.QFontMetrics(self._font(12))
         w = fm.horizontalAdvance(self._suffix()) + 4
         r = self.rect().adjusted(12, 0, -12, 0)
         return QtCore.QRect(r.left(), 0, w, self.height()) if self.isRightToLeft() \
@@ -843,11 +850,10 @@ class RailButton(QtWidgets.QToolButton):
             bx = r.right() - box + 1 if rtl else r.left()
             p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
             hot = self.isChecked() or self.underMouse()
-            f = QtGui.QFont(self.font())
-            f.setBold(self.isChecked())
+            f = self._font(14, self.isChecked())
             p.setFont(f)
             suf = self._suffix()
-            sw = QtGui.QFontMetrics(self.font()).horizontalAdvance(suf) + 10 if suf else 0
+            sw = QtGui.QFontMetrics(self._font(12)).horizontalAdvance(suf) + 10 if suf else 0
             tw = r.width() - box - 12 - sw
             tr = QtCore.QRect(r.left() + sw, 0, tw, self.height()) if rtl \
                 else QtCore.QRect(r.left() + box + 12, 0, tw, self.height())
@@ -857,7 +863,7 @@ class RailButton(QtWidgets.QToolButton):
                 | Qt.AlignmentFlag.AlignAbsolute
             p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
             if suf:
-                p.setFont(self.font())
+                p.setFont(self._font(12))
                 p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
                 so = QtGui.QTextOption(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
                 so.setTextDirection(Qt.LayoutDirection.LeftToRight)  # ⌘K و v5.95 بترتيبهما (كان يظهر K⌘)

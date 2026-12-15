@@ -26257,7 +26257,7 @@ def qss(theme, accent=None):
     QToolButton#nav { border-radius: 12px; }
     QFrame#navInd { background: %(accent)s; border-radius: 2px; }
     QFrame#railSep { background: %(border)s; margin: 0 8px; }
-    QLabel#railName { color: %(text)s; font-size: 14px; font-weight: bold; }
+    QLabel#railName { color: %(text)s; font-size: 15px; font-weight: bold; }
     QPushButton#verLbl { color: %(muted)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
@@ -27390,8 +27390,15 @@ def qt_gui():
             s = self.suffix() if callable(self.suffix) else self.suffix
             return s or ""
 
+        def _font(self, px, bold=False):
+            """خط الشريط الممدد: الأسماء 14 والنص الثانوي 12 (خط الأزرار 11 مقاس الأسماء القصيرة تحت الأيقونات)."""
+            f = QtGui.QFont(self.font())
+            f.setPixelSize(px)
+            f.setBold(bold)
+            return f
+
         def _suffix_rect(self):
-            fm = QtGui.QFontMetrics(self.font())
+            fm = QtGui.QFontMetrics(self._font(12))
             w = fm.horizontalAdvance(self._suffix()) + 4
             r = self.rect().adjusted(12, 0, -12, 0)
             return QtCore.QRect(r.left(), 0, w, self.height()) if self.isRightToLeft() \
@@ -27422,11 +27429,10 @@ def qt_gui():
                 bx = r.right() - box + 1 if rtl else r.left()
                 p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
                 hot = self.isChecked() or self.underMouse()
-                f = QtGui.QFont(self.font())
-                f.setBold(self.isChecked())
+                f = self._font(14, self.isChecked())
                 p.setFont(f)
                 suf = self._suffix()
-                sw = QtGui.QFontMetrics(self.font()).horizontalAdvance(suf) + 10 if suf else 0
+                sw = QtGui.QFontMetrics(self._font(12)).horizontalAdvance(suf) + 10 if suf else 0
                 tw = r.width() - box - 12 - sw
                 tr = QtCore.QRect(r.left() + sw, 0, tw, self.height()) if rtl \
                     else QtCore.QRect(r.left() + box + 12, 0, tw, self.height())
@@ -27436,7 +27442,7 @@ def qt_gui():
                     | Qt.AlignmentFlag.AlignAbsolute
                 p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
                 if suf:
-                    p.setFont(self.font())
+                    p.setFont(self._font(12))
                     p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
                     so = QtGui.QTextOption(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
                     so.setTextDirection(Qt.LayoutDirection.LeftToRight)  # ⌘K و v5.95 بترتيبهما (كان يظهر K⌘)
@@ -43442,7 +43448,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28368), ('ui/screen_overlay.py', 30160), ('ui/web_portal.py', 30640), ('ui/main_window.py', 30691), ('bigscreen/main_bigscreen.py', 31052), ('ui/main_library.py', 31164), ('ui/main_game_page.py', 32042), ('ui/main_game_quality.py', 32971), ('ui/main_operations.py', 33121), ('ui/main_downloads.py', 34196), ('ui/main_play.py', 34765), ('ui/main_screen.py', 35243), ('update/main_update.py', 35664), ('ui/main_accounts_media.py', 35807), ('ui/main_stores.py', 36567), ('ui/main_web.py', 37135), ('ui/main_pages.py', 37374), ('ui/main_settings_extra.py', 38336), ('ui/main_nav.py', 38829), ('ui/main_jobs.py', 39030), ('ui/main_editor.py', 39828), ('ui/main_shared.py', 40193), ('bigscreen/gamepad.py', 40519), ('ui/qt_run.py', 41431), ('update/runtime_update.py', 41570), ('update/web_helper.py', 41785), ('update/sync.py', 42148), ('library/shared_library.py', 42369), ('update/icons.py', 42785), ('update/launch.py', 43446)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28374), ('ui/screen_overlay.py', 30166), ('ui/web_portal.py', 30646), ('ui/main_window.py', 30697), ('bigscreen/main_bigscreen.py', 31058), ('ui/main_library.py', 31170), ('ui/main_game_page.py', 32048), ('ui/main_game_quality.py', 32977), ('ui/main_operations.py', 33127), ('ui/main_downloads.py', 34202), ('ui/main_play.py', 34771), ('ui/main_screen.py', 35249), ('update/main_update.py', 35670), ('ui/main_accounts_media.py', 35813), ('ui/main_stores.py', 36573), ('ui/main_web.py', 37141), ('ui/main_pages.py', 37380), ('ui/main_settings_extra.py', 38342), ('ui/main_nav.py', 38835), ('ui/main_jobs.py', 39036), ('ui/main_editor.py', 39834), ('ui/main_shared.py', 40199), ('bigscreen/gamepad.py', 40525), ('ui/qt_run.py', 41437), ('update/runtime_update.py', 41576), ('update/web_helper.py', 41791), ('update/sync.py', 42154), ('library/shared_library.py', 42375), ('update/icons.py', 42791), ('update/launch.py', 43452)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
