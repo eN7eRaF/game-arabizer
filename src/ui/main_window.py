@@ -181,6 +181,8 @@ class Main(QtWidgets.QMainWindow):
         side.setMaximumWidth(16777215)
         short = ["المكتبة", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات", "ألعابي في المنصات"]
         self.glass_popups = GlassPopups(self)  # القوائم المنبثقة والمنسدلة زجاجية
+        self._menu_icons = MenuIconizer(self)  # أيقونات مرسومة في كل القوائم بدل الرموز التعبيرية
+        QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
         self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                     [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
                                     [(self.rail_btn, "طيّ الشريط"), (self.search_btn, "بحث سريع"),
