@@ -68,7 +68,10 @@ def open_game(self, p):
         tr.addWidget(allb)
     pills = QtWidgets.QHBoxLayout()
     pills.setSpacing(6)
-    pills.addWidget(pill(st if st != "معرّبة" else "معرّبة 100%", tone))
+    total, done = e.get("total") or 0, e.get("done") or 0
+    full_ = bool(total) and done >= total
+    pills.addWidget(pill(st if st != "معرّبة" else ("معرّبة 100%" if full_ or not total
+                                                   else "معرّبة %d%%" % (done * 100 // total)), tone))
     if rl:
         pills.addWidget(pill(("تشغيل أصلي بدون Wine" if rl == "أصلي" else "عبر " + rl), "info"))
     tr.addLayout(pills)
@@ -208,21 +211,29 @@ def open_game(self, p):
     ah.addWidget(gi)
     ah.addStretch(1)
     _scr_on = bool(e.get("screen_tr"))
-    _sb = button("🖥 ترجمة الشاشة: تعمل" if _scr_on else "🖥 ترجمة الشاشة", "accentPill" if _scr_on else "pillBtn",
+    _sb = button("ترجمة الشاشة: تعمل" if _scr_on else "ترجمة الشاشة", "accentPill" if _scr_on else "pillBtn",
                  lambda: self.screen_game_toggle(p, not bool((lib_get(p) or {}).get("screen_tr"))))
     _sb.setToolTip("يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
                    "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
     _orig = bool(e.get("original")) and exists
     self.game_orig_btn = None
     if exists and (_orig or orig_mode_available(p)):
-        _ob = button("🔤 بدون تعريب: مفعّل" if _orig else "🔤 العب بدون تعريب", "warnPill" if _orig else "pillBtn",
+        _ob = button("بدون تعريب: مفعّل" if _orig else "العب بدون تعريب", "warnPill" if _orig else "pillBtn",
                      lambda: self.orig_mode_toggle(p))
         _ob.setToolTip("ترجع ملفات اللعبة الأصلية فوراً، ويبقى التعريب محفوظاً جانباً.\n"
                        "اضغط مرة ثانية لإرجاع التعريب كما كان، بلا ترجمة من جديد.")
         self.game_orig_btn = _ob
         ah.addWidget(_ob)
     ah.addWidget(_sb)
-    ah.addWidget(button("🩺 فحص التعريب", "pillBtn", lambda: self.verify_ui(p)))
+    _vb = button("فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
+    ah.addWidget(_vb)
+    # أيقونات مرسومة بأسلوب البرنامج بدل الرموز التعبيرية (🖥 🔤 🩺 🌍)
+    for b_, ic_, on_ in ((_sb, "screen", _scr_on), (_vb, "shield_check", False),
+                         (getattr(self, "game_orig_btn", None), "lang_off", _orig)):
+        if b_ is not None:
+            b_.setIcon(make_icon(ic_, colors.get("on_accent" if on_ and b_ is _sb else "warn" if on_ else "text",
+                                                 "#E8EAF0"), 16))
+            b_.setIconSize(QtCore.QSize(16, 16))
     al.addLayout(ah)
     cnt = QtWidgets.QHBoxLayout()
     cnt.setSpacing(8)
@@ -315,8 +326,10 @@ def open_game(self, p):
         elif stt is False:
             br.addWidget(button("إعادة تفعيل التعريب", "accentPill",
                                 lambda: (self.toggle_renpy_script(p, True), self.open_game(p))))
-    shb = button("🌍 مشاركة التعريب", "pillBtn", lambda: self.shared_share_ui(p),
+    shb = button("مشاركة التعريب", "pillBtn", lambda: self.shared_share_ui(p),
                  "شارك ترجمتك وتصحيحاتك وأسماء الشخصيات مع لاعبين آخرين")
+    shb.setIcon(make_icon("share", colors.get("text", "#E8EAF0"), 16))
+    shb.setIconSize(QtCore.QSize(16, 16))
     shb.setEnabled(exists and done > 0)
     br.addWidget(shb)
     br.addStretch(1)
@@ -657,7 +670,8 @@ def open_game(self, p):
     ipl = QtWidgets.QVBoxLayout(ip)
     ipl.setContentsMargins(22, 20, 22, 14)
     ipl.setSpacing(0)
-    head = label(st if st != "معرّبة" else "معرّبة بالكامل", "infoHead")
+    # «معرّبة» تعني 99% فأكثر: لا نقول «بالكامل» و«100%» وما زالت نصوص لم تُترجم (كانت الصفحة تعرض 100% و99% معاً)
+    head = label(st if st != "معرّبة" else ("معرّبة بالكامل" if full_ or not total else "معرّبة تقريباً"), "infoHead")
     hrow = QtWidgets.QHBoxLayout()
     hrow.setSpacing(14)
     if total:
@@ -822,10 +836,17 @@ def open_game(self, p):
         body.set_tone(image_tone(QtGui.QImage(glow_src)) if glow_src else None)
     except Exception:  # noqa
         pass
-    self.game_scroll.setWidget(body)
-    self.fade_in(body, 260)
+    # الصفحة الظاهرة أولاً ثم المحتوى: كان يُرتَّب بعرض صفحة مخفية قديم، ويُرسم لحظةً مقصوصاً ومنزاحاً
+    # (العنوان مقطوع وعمود فارغ) قبل أن يُعاد ترتيبه. ولا انزلاق بالموضع: يثبّت الموضع القديم إن تغيّر العرض.
     if self.pages.currentIndex() != 4:
         self.go(4)
+    self.game_scroll.setWidget(body)
+    try:
+        body.resize(self.game_scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
+        body.layout().activate()
+    except RuntimeError:
+        pass
+    self.fade_in(body, 260, slide=False)
 
 def discover_ui(self):
     """نافذة اكتشاف الألعاب المثبتة واختيار ما يُضاف إلى المكتبة."""

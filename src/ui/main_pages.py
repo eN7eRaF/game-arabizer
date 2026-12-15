@@ -570,32 +570,32 @@ def build_settings_shell(self, cards):
         group("", [
             srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
                  button("فحص التحديث", "pillBtn", self.check_update_now)),
-            srow("refresh", "التحديث التلقائي",
+            srow("ops", "التحديث التلقائي",
                  "يفحص GitHub عند الفتح وكل 10 دقائق، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث", auto_cb),
-            srow("refresh", "إعادة التعريب بعد تحديث اللعبة",
+            srow("translate", "إعادة التعريب بعد تحديث اللعبة",
                  "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
                  rear_cb),
         ]),
         group("المظهر", [
             srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
-            srow("theme", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
+            srow("palette", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
             srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
-            srow("library", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
+            srow("sparkle", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
                  amb_cb),
-            srow("library", "تمديد الشريط الجانبي عند الوقوف عليه",
+            srow("panel_open", "تمديد الشريط الجانبي عند الوقوف عليه",
                  "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
         ]),
         group("المكتبة والشاشة الكبيرة", [
-            srow("library", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
+            srow("home", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
                  self.start_combo),
             srow("monitor", "تشغيل المقطع تلقائياً", "في صفحة اللعبة يبدأ المقطع وحده بلا صوت بعد ثانيتين، "
                  "وضغطة عليه تشغّل الصوت", vid_cb),
-            srow("library", "وضع الشاشة الكبيرة",
+            srow("gamepad", "وضع الشاشة الكبيرة",
                  "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
                  self.big_combo),
-            srow("library", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
-            srow("library", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
-            srow("bolt", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
+            srow("history", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
+            srow("image", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
+            srow("flag", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
                  button("عرض", "pillBtn",
                         lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
         ]),
@@ -606,17 +606,17 @@ def build_settings_shell(self, cards):
             srow("globe", "رفع التقارير إلى GitHub",
                  "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
                  % REPORT_REPO, rep_tok),
-            srow("chart", "إرسال تقارير الأخطاء تلقائياً",
+            srow("bug", "إرسال تقارير الأخطاء تلقائياً",
                  "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر فوراً ليُصلَح: نوع الخطأ ومكانه، والإصدار والنظام "
                  "واسم اللعبة. بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى",
                  tel_cb),
-            srow("chart", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
+            srow("bug", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
                  button("فتح", "pillBtn", lambda: self.show_settings("support"))),
         ]),
         group("البيانات", [
-            srow("file", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
+            srow("folder", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
                  button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
-            srow("file", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
+            srow("disk", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
                  button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
         ]),
         self.danger_card(srow),
@@ -626,13 +626,13 @@ def build_settings_shell(self, cards):
                 ("display", "عرض النص", "book", [c2]),
                 ("accounts", "الحسابات", "globe", [c5])]
     try:
-        sections.insert(3, ("screen", "ترجمة الشاشة", "translate", [self.build_screen_settings(srow, rows_card)]))
+        sections.insert(3, ("screen", "ترجمة الشاشة", "screen", [self.build_screen_settings(srow, rows_card)]))
     except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
         print("screen settings:", _ex)
     if c4 is not None:
-        sections.append(("windows", "ألعاب ويندوز", "file", [c4]))
+        sections.append(("windows", "ألعاب ويندوز", "app_window", [c4]))
     for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
-                                     ("support", "الإبلاغ عن مشكلة", "chart", self.build_support_section),
+                                     ("support", "الإبلاغ عن مشكلة", "bug", self.build_support_section),
                                      ("about", "حول", "info", self.build_about_section)):
         try:
             sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))

@@ -597,12 +597,36 @@ def ambient(self, pm):
     an.setDuration(450 if pm is not None else 700)
     an.start()
 
-def toast(self, title, body="", tone="ok", actions=(), ms=7000):
-    """إشعار منبثق أسفل يسار النافذة (بعيداً عن الشريط الجانبي)، وتتراص الإشعارات فوق بعضها."""
+TOAST_MAX = 2  # أكثر من إشعارين متراصّين يغطي المحتوى (التعريب الجماعي كان يكدّس إشعاراً لكل لعبة)
+
+
+def toast(self, title, body="", tone="ok", actions=(), ms=7000, group=None):
+    """إشعار منبثق أسفل يسار النافذة (بعيداً عن الشريط الجانبي)، ويتراص إشعاران على الأكثر.
+    group: إشعارات من نوع واحد (مثل «تم تعريب» في التعريب الجماعي) تُجمع في إشعار ملخّص واحد."""
     try:
         host = self.centralWidget()
-        t = Toast(host, title, body, tone, actions, ms)
         self._toasts = [x for x in getattr(self, "_toasts", []) if not getattr(x, "closing", True)]
+        if group:
+            prev = [x for x in self._toasts if getattr(x, "group", None) == group]
+            names = []
+            for x in prev:
+                names += getattr(x, "names", [x.property("titleText") or ""])
+                x.dismiss()
+            if prev:
+                names.append(title)
+                n = len(names)
+                title = {"arabized": "تم تعريب %d ألعاب" % n}.get(group, "%d إشعارات" % n)
+                body = "، ".join(nm.replace("تم تعريب ", "") for nm in names[-3:]) + ("…" if n > 3 else "")
+                actions = (("العمليات", self.open_ops),)
+                ms = max(ms, 9000)
+            self._toasts = [x for x in self._toasts if not x.closing]
+        while len(self._toasts) >= self.TOAST_MAX:  # الأقدم يُغلق (تفاصيله باقية في «العمليات»)
+            self._toasts.pop(0).dismiss()
+        t = Toast(host, title, body, tone, actions, ms)
+        t.group = group
+        t.setProperty("titleText", title)
+        if group and prev:
+            t.names = names
         self._toasts.append(t)
         t.adjustSize()
         QtWidgets.QApplication.alert(self)
@@ -671,7 +695,8 @@ def on_finished(self, r):
         if r.get("ok") and self.after_machine_tr(_rt, r):
             _acts.append(("✨ حسّن الترجمة", lambda rt=_rt: self.ai_refine_ask(rt)))
         self.toast(("تم تعريب " if r.get("ok") else "تعذّر تعريب ") + ((lib_get(_rt) or {}).get("name") or game_name(_rt)),
-                   r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn", _acts)
+                   r.get("title", "").lstrip("✔ ").strip(), "ok" if r.get("ok") else "warn", _acts,
+                   group="arabized" if r.get("ok") else None)
         QtCore.QTimer.singleShot(1500, self.resume_refines)
         self.ops_refresh()
         return
@@ -699,7 +724,7 @@ def on_finished(self, r):
             self, "معرّب الألعاب", "%s\n\n%s" % (rr.get("title", ""), rr.get("message", "")))))
         nm = (lib_get(_rt) or {}).get("name") or game_name(_rt)
         body = ("%s نص مترجم" % "{:,}".format(r["total"])) if r.get("total") else r.get("title", "")
-        self.toast("تم تعريب " + nm, body, "ok", acts, 9000)
+        self.toast("تم تعريب " + nm, body, "ok", acts, 9000, group="arabized")
         return
     QtWidgets.QApplication.alert(self)
     box = QtWidgets.QMessageBox(self)

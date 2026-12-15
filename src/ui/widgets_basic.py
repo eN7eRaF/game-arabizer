@@ -270,6 +270,26 @@ ICON_SVG = {
     "store": '<path d="M5 8h14l-1.2 12.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
     "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 }
+ICON_SVG.update({  # أيقونات بأسلوب واحد (Tabler، MIT) بدل الرموز التعبيرية والأيقونات المكررة
+    "screen": '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>'
+              '<path d="M8 10h8M8 14h5"/>',
+    "lang_off": ICON_SVG["translate"] + '<path d="M3 3l18 18"/>',
+    "shield_check": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+    "share": '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/>'
+             '<path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>',
+    "bug": '<path d="M9 9V7a3 3 0 0 1 6 0v2"/><rect x="7" y="9" width="10" height="11" rx="5"/>'
+           '<path d="M3 13h4M17 13h4M4 7l3 3M20 7l-3 3M4 19l3-2M20 19l-3-2M12 13v4"/>',
+    "palette": '<path d="M12 21a9 9 0 1 1 9-9c0 1.7-1.3 3-3 3h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.7 1.7 0 0 1-1.2 2.9z"/>'
+               '<circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>',
+    "sparkle": '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/>',
+    "home": '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>',
+    "gamepad": '<rect x="2" y="7" width="20" height="10" rx="5"/><path d="M7 10v4M5 12h4M15 11h.01M18 13h.01"/>',
+    "history": '<path d="M12 8v4l3 2"/><path d="M3.05 11a9 9 0 1 1 .5 4M3 5v6h6"/>',
+    "image": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 8"/>',
+    "flag": '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    "folder": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    "app_window": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
+})
 
 def make_icon(name, color="#C9CDD6", size=24):
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 24 24" fill="none" '
@@ -1585,7 +1605,13 @@ class CompareSlider(QtWidgets.QWidget):
         self._an = QtCore.QVariantAnimation(self)
         self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutCubic)
         self._an.valueChanged.connect(self._st)
-        QtCore.QTimer.singleShot(500, lambda: self.sweep())
+        self._swept = False
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self._swept:  # الحركة تبدأ حين يظهر فعلاً (كانت تبدأ مخفياً فيُرى الفاصل عالقاً قرب الحافة)
+            self._swept = True
+            QtCore.QTimer.singleShot(400, lambda: self.sweep())
 
     def _st(self, v):
         try:

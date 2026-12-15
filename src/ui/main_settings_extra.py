@@ -188,9 +188,9 @@ def build_about_section(self, srow, rows_card):
              button("فحص", "pillBtn", self.check_update_now)),
         srow("globe", "صفحة المشروع", "الكود والإصدارات على GitHub",
              button("فتح", "pillBtn", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(repo)))),
-        srow("chart", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+        srow("bug", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
              button("إنشاء تقرير", "pillBtn", lambda: self.report_ui(None))),
-        srow("file", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
+        srow("folder", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
              button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
     ]))
     return box

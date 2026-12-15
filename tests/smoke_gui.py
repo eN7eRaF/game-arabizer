@@ -321,6 +321,31 @@ def drive():
         assert w.ver_lbl.isVisible()
         w.go(0)
         yield 300
+        # الإشعارات: إشعاران على الأكثر، و«تم تعريب» المتتالية تُجمع في إشعار واحد (كانت تتكدس فوق المحتوى)
+        for n_ in ("لعبة 1", "لعبة 2", "لعبة 3", "لعبة 4"):
+            w.toast("تم تعريب " + n_, "", "ok", (), 9000, group="arabized")
+            yield 60
+        live_ = [t_ for t_ in w._toasts if not t_.closing and getattr(t_, "group", None) == "arabized"]
+        assert len(live_) == 1 and live_[0].property("titleText") == "تم تعريب 4 ألعاب", \
+            [t_.property("titleText") for t_ in w._toasts if not t_.closing]
+        for n_ in range(3):
+            w.toast("إشعار %d" % n_, "", "ok", (), 9000)
+            yield 60
+        assert len([t_ for t_ in w._toasts if not t_.closing]) <= w.TOAST_MAX, "تجاوزت الإشعارات الحد"
+        for t_ in list(w._toasts):
+            t_.dismiss()
+        # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
+        w.show_settings("support")
+        yield 300
+        assert w.rep_ui["desc"].isVisible(), "show_settings لم يفتح قسم «الإبلاغ عن مشكلة»"
+        w.go(0)
+        yield 200
+        w.go(3)
+        yield 300
+        assert not w.rep_ui["desc"].isVisible(), "الإعدادات فتحت على آخر قسم بدل «عام»"
+        w.go(0)
+        yield 200
+        ok("✔ الإشعارات محدودة ومجمّعة، والإعدادات تفتح على «عام»")
         # لوحة الفلاتر الزجاجية
         w.lib_filter_btn.click()
         yield 300
@@ -516,7 +541,12 @@ def drive():
         ok("✔ زر التعريب بحالاته، «العب معرّبة»، وجودة التعريب: %s" % (qtxt[:2],))
 
         state["step"] = "play without arabization"  # زر «العب بدون تعريب» بجانب «ترجمة الشاشة»: يبدّل ثم يرجع
+        w.go(0)
+        yield 200
         w.open_game(renpy)
+        # من المكتبة إلى صفحة اللعبة: المحتوى مرتّب بعرض الصفحة الظاهرة فوراً (كان يُرسم لحظةً مقصوصاً ومنزاحاً)
+        assert w.game_scroll.widget().width() == w.game_scroll.viewport().width(), \
+            (w.game_scroll.widget().width(), w.game_scroll.viewport().width())
         yield 300
         ob_ = w.game_orig_btn
         assert ob_ is not None and ob_.isVisible(), "زر «العب بدون تعريب» غير ظاهر في لعبة معرّبة"
