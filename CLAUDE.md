@@ -29,6 +29,9 @@ python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<الت�
 - مهارات المشروع (`.claude/skills/`): `analyze-report` (تقرير)، `game-fonts` (خطوط)، `new-engine` (محرك/صيغة)،
   `html-js-games` (Electron/NW.js ونصوص JavaScript)، `test-on-device` (التجربة على ملفات لعبة المستخدم قبل الإرسال)،
   `ship-pr` (الإصدار والفحوص وطلب الدمج ومتابعة GitHub Actions).
+  ومن obra/superpowers (رخصة MIT، مثبتة بـ `npx skills add`، الإصدار في `skills-lock.json`):
+  `systematic-debugging` (السبب الجذري قبل أي إصلاح — لكل تقرير وخطأ Sentry وفحص فاشل)،
+  و`verification-before-completion` (لا «تم/نجح/أصلحت» قبل تشغيل الأمر الذي يثبته وقراءة نتيجته).
 - نظافة الكود: `python3 tools/code_health.py` (بعد البناء) يسرد التعريفات التي لا يذكرها أي مكان، والتكرار،
   و`import` والمتغيرات غير المستخدمة، بمكانها في `src/`. راجع كل سطر قبل الحذف.
 - وحدات الواجهة التي تقع داخل `qt_gui()` أو داخل الصنف `Main` مكتوبة بلا إزاحة، وأول سطر فيها
