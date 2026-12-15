@@ -234,6 +234,7 @@ def open_game(self, p):
             b_.setIcon(make_icon(ic_, colors.get("on_accent" if on_ and b_ is _sb else "warn" if on_ else "text",
                                                  "#E8EAF0"), 16))
             b_.setIconSize(QtCore.QSize(16, 16))
+            b_.setText(" " + b_.text().strip())  # مسافة بين الأيقونة والنص
     al.addLayout(ah)
     cnt = QtWidgets.QHBoxLayout()
     cnt.setSpacing(8)
@@ -330,6 +331,7 @@ def open_game(self, p):
                  "شارك ترجمتك وتصحيحاتك وأسماء الشخصيات مع لاعبين آخرين")
     shb.setIcon(make_icon("share", colors.get("text", "#E8EAF0"), 16))
     shb.setIconSize(QtCore.QSize(16, 16))
+    shb.setText(" " + shb.text().strip())
     shb.setEnabled(exists and done > 0)
     br.addWidget(shb)
     br.addStretch(1)

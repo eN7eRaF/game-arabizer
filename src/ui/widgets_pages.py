@@ -1041,7 +1041,8 @@ class Tile(QtWidgets.QFrame):
             self.nver_pill.move(w - self.nver_pill.width() - 12, 12)
         if getattr(self, "store_mark", None) is not None:
             self.store_mark.move(w - 40, h - 40)
-        fm = QtGui.QFontMetrics(self.nm.font())
+        self.nm.ensurePolished()  # خط الاسم من الأنماط (أعرض): بدونه يُقصّ بعرض خط أصغر فيُقطع أول الاسم
+        fm = self.nm.fontMetrics()
         bw = self.badge.sizeHint().width() if (self.badge.text() or not self.badge.pixmap().isNull()) else 0
         nm = self.it.get("_display") or self.it.get("name", "?")
         if self.it.get("_parts", 1) > 1:

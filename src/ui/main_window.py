@@ -205,6 +205,8 @@ class Main(QtWidgets.QMainWindow):
                 al = Qt.AlignmentFlag.AlignVCenter if on else Qt.AlignmentFlag.AlignHCenter
                 hl.setAlignment(logo, al)
                 hl.setAlignment(self.rail_btn, al)
+                hl.setSpacing(8 if on else 10)
+                self.rail_btn.setFixedSize(32 if on else 44, 32 if on else 44)  # يترك لاسم البرنامج مكانه كاملاً
                 app_name.setVisible(on)
                 head.setContentsMargins(6 if on else 0, 0, 6 if on else 0, 0)
                 ver.setVisible(not on)

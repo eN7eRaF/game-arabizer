@@ -806,7 +806,9 @@ class RailButton(QtWidgets.QToolButton):
             if suf:
                 p.setFont(self.font())
                 p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
-                p.drawText(self._suffix_rect(), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter), suf)
+                so = QtGui.QTextOption(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
+                so.setTextDirection(Qt.LayoutDirection.LeftToRight)  # ⌘K و v5.95 بترتيبهما (كان يظهر K⌘)
+                p.drawText(QtCore.QRectF(self._suffix_rect()), suf, so)
             p.end()
         except RuntimeError:
             pass
@@ -1024,7 +1026,7 @@ class GlassFilters(QtWidgets.QFrame):
 class RailExpander(QtCore.QObject):
     """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
     بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""
-    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=224):
+    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=240):
         super().__init__(side)
         self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
         self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
