@@ -286,9 +286,32 @@ def drive():
         yield 450
         assert w.rail_fx.pinned and w.side_wrap.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
             "زر توسيع الشريط لم يثبّته مفتوحاً"
+        # الشريط الممدد: الصفوف بعرض واحد داخل الشريط (لا تلتصق بحافته)، والأيقونات في عمود واحد،
+        # واسم البرنامج وزر الطي بجانب الشعار، ورقم الإصدار في سطر الإغلاق
+        rail_ = w.navs[0].parentWidget()
+        rows_ = [b_ for b_ in w.navs + [w.search_btn, w.theme_btn] if b_.isVisible()]
+        assert len({b_.width() for b_ in rows_}) == 1, "صفوف الشريط بعروض مختلفة: %s" % [b_.width() for b_ in rows_]
+        for b_ in rows_:
+            g_ = b_.geometry()
+            assert g_.left() >= 8 and rail_.width() - g_.right() >= 8, "الصف ملتصق بحافة الشريط: %s" % g_
+        img_ = w.navs[1].grab().toImage()
+        dpr_ = img_.width() / max(1, w.navs[1].width())
+        box_ = [x for x in range(img_.width()) for y in range(int(img_.height() * 0.3), int(img_.height() * 0.7))
+                if img_.pixelColor(x, y).lightness() > 140 and img_.pixelColor(x, y).alpha() > 120]
+        assert box_ and (max(box_) > img_.width() - 40 * dpr_ if w.isRightToLeft() else min(box_) < 40 * dpr_), \
+            "الأيقونة ليست في بداية السطر"
+        _hn = w.rail_head[2]
+        assert _hn.isVisible() and abs(w.rail_btn.geometry().center().y() - w.logo_btn.geometry().center().y()) < 6, \
+            "اسم البرنامج وزر الطي ليسا بجانب الشعار"
+        assert not w.ver_lbl.isVisible(), "رقم الإصدار يجب أن يكون في سطر الإغلاق حين يتمدد الشريط"
+        shot(w, "rail_expanded")
+        ok("✔ الشريط الممدد: صفوف بعرض واحد داخل الحافة، الأيقونات يميناً، الاسم وزر الطي بجانب الشعار")
         w.rail_btn.click()
         yield 450
         assert not w.rail_fx.pinned and w.side_wrap.width() == 70 and not w.navs[0].text(), "زر طيّ الشريط لم يعمل"
+        assert not w.rail_head[2].isVisible() and w.rail_btn.geometry().top() > w.logo_btn.geometry().bottom(), \
+            "زر التوسيع ليس تحت الشعار حين يُطوى"
+        assert w.ver_lbl.isVisible()
         w.go(0)
         yield 300
         # لوحة الفلاتر الزجاجية

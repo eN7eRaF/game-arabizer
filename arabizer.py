@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.94.2"
+VERSION = "5.95.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26256,6 +26256,9 @@ def qss(theme, accent=None):
     QFrame#rail { border-radius: 22px; }
     QToolButton#nav { border-radius: 12px; }
     QFrame#navInd { background: %(accent)s; border-radius: 2px; }
+    QFrame#railSep { background: %(border)s; margin: 0 8px; }
+    QLabel#railName { color: %(text)s; font-size: 14px; font-weight: bold; }
+    QPushButton#verLbl { color: %(muted)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
     QLabel#toastIcon { background: %(okbg)s; border-radius: 17px; }
@@ -26818,8 +26821,7 @@ def qt_gui():
                    '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
         "translate": '<path d="M4 5h9M8.5 3v2M6 5c0 4 3 7 6 8M11 5c0 4-3 7-6 8"/><path d="M13 21l4-9 4 9M14.5 18h5"/>',
         "book": '<path d="M4 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4z"/><path d="M20 4h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7z"/>',
-        "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1'
-                    'M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+        "settings": '<path d="M10.3 4.3c.4-1.8 2.9-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.4 1.8 2.9 0 3.4a1.7 1.7 0 0 0-1 2.6c.9 1.5-.8 3.3-2.4 2.4a1.7 1.7 0 0 0-2.6 1c-.4 1.8-2.9 1.8-3.4 0a1.7 1.7 0 0 0-2.6-1c-1.5.9-3.3-.8-2.4-2.4a1.7 1.7 0 0 0-1-2.6c-1.8-.4-1.8-2.9 0-3.4a1.7 1.7 0 0 0 1-2.5c-.9-1.6.8-3.3 2.4-2.4c1 .6 2.3.1 2.6-1.1z"/><circle cx="12" cy="12" r="3"/>',  # ترس (Tabler، MIT)
         "theme": '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
         "ops": '<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
         "back": '<path d="M9 5l7 7-7 7"/>',
@@ -27302,6 +27304,71 @@ def qt_gui():
             p.end()
 
 
+    class RailButton(QtWidgets.QToolButton):
+        """زر الشريط الجانبي. ممدداً بالأسماء: الأيقونة في بداية السطر والاسم بعدها، وكل الصفوف بعرض واحد
+    (QToolButton يوسّط المحتوى فتتبعثر الأيقونات)، ونص ثانوي خافت في آخر السطر (suffix: نص أو دالة)."""
+        suffixClicked = QtCore.Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.suffix = None
+
+        def _suffix(self):
+            s = self.suffix() if callable(self.suffix) else self.suffix
+            return s or ""
+
+        def _suffix_rect(self):
+            fm = QtGui.QFontMetrics(self.font())
+            w = fm.horizontalAdvance(self._suffix()) + 4
+            r = self.rect().adjusted(12, 0, -12, 0)
+            return QtCore.QRect(r.left(), 0, w, self.height()) if self.isRightToLeft() \
+                else QtCore.QRect(r.right() - w + 1, 0, w, self.height())
+
+        def mouseReleaseEvent(self, e):
+            if self._suffix() and self.text().strip() and getattr(self, "suffix_clickable", False) \
+                    and self._suffix_rect().contains(e.position().toPoint()):
+                self.setDown(False)
+                self.suffixClicked.emit()
+                return
+            super().mouseReleaseEvent(e)
+
+        def paintEvent(self, ev):
+            if self.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonTextBesideIcon or not self.text().strip():
+                return super().paintEvent(ev)
+            try:
+                p = QtWidgets.QStylePainter(self)
+                opt = QtWidgets.QStyleOptionToolButton()
+                self.initStyleOption(opt)
+                icon, txt = opt.icon, opt.text.strip()
+                opt.text, opt.icon = "", QtGui.QIcon()
+                p.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, opt)  # الخلفية من الأنماط
+                rtl = self.isRightToLeft()
+                r = self.rect().adjusted(12, 0, -12, 0)
+                box = 24  # الأيقونة في مربع ثابت: تكبر عند التمرير دون أن يتحرك النص
+                isz = self.iconSize()
+                bx = r.right() - box + 1 if rtl else r.left()
+                p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
+                hot = self.isChecked() or self.underMouse()
+                f = QtGui.QFont(self.font())
+                f.setBold(self.isChecked())
+                p.setFont(f)
+                suf = self._suffix()
+                sw = QtGui.QFontMetrics(self.font()).horizontalAdvance(suf) + 10 if suf else 0
+                tw = r.width() - box - 12 - sw
+                tr = QtCore.QRect(r.left() + sw, 0, tw, self.height()) if rtl \
+                    else QtCore.QRect(r.left() + box + 12, 0, tw, self.height())
+                p.setPen(QtGui.QColor(colors.get(self.property("textColor") or ("text" if hot else "muted"), "#C9CDD6")))
+                al = (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter
+                p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
+                if suf:
+                    p.setFont(self.font())
+                    p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
+                    p.drawText(self._suffix_rect(), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter), suf)
+                p.end()
+            except RuntimeError:
+                pass
+
+
     class RailTip(QtWidgets.QWidget):
         """فقاعة اسم القسم بجانب أيقونة الشريط عند الوقوف عليها (مثل «Library» في GameHub)، بسهم يشير للأيقونة."""
         def __init__(self, parent):
@@ -27522,6 +27589,7 @@ def qt_gui():
             self.pinned = False  # ممدد بزر «توسيع الشريط»: يزيح الصفحة بدل أن يطفو فوقها
             self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
             self.on_pin = None
+            self.on_labels = None  # (ممدد؟) ← رأس الشريط: اسم البرنامج وزر الطي بجانب الشعار أو تحته
             self.timer = QtCore.QTimer(self)
             self.timer.setSingleShot(True)
             self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -27578,14 +27646,27 @@ def qt_gui():
                         self.set_expanded(False)
             return False
 
+        def row_width(self):
+            """عرض صفوف الشريط الممدد: كلها بعرض واحد، وبينها وبين حافة الشريط مسافة (لا تلتصق الخلفية بالحافة)."""
+            m = self.lay.contentsMargins()
+            return self.expanded - 16 - 2 - m.left() - m.right()
+
         def _labels(self, on):
+            if on:
+                self.lay.setContentsMargins(12, 14, 12, 12)
             for b, txt in self.buttons:
                 try:
+                    if b.property("noLabel"):
+                        continue
                     if on:
                         b.setText("  " + txt)
                         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                        b.setFixedSize(min(self.expanded - 26, max(44, b.sizeHint().width() + 14)), 44)
-                        self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
+                        if isinstance(b, RailButton):
+                            b.setFixedSize(self.row_width(), 44)
+                            self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
+                        else:
+                            b.setFixedSize(min(self.row_width(), max(44, b.sizeHint().width() + 14)), 44)
+                            self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
                     else:
                         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                         b.setText("")
@@ -27593,6 +27674,10 @@ def qt_gui():
                         self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
                 except RuntimeError:
                     pass
+            if not on:
+                self.lay.setContentsMargins(5, 14, 5, 12)
+            if self.on_labels:
+                self.on_labels(on)
 
         def set_pinned(self, on, animate=True):
             """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
@@ -30587,7 +30672,18 @@ def qt_gui():
             logo.setToolTip("معرّب الألعاب — المكتبة")
             logo.clicked.connect(lambda *_: self.logo_clicked())
             self.logo_btn = logo
-            sv.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+            # رأس الشريط: الشعار، واسم البرنامج وزر الطي بجانبه حين يتمدد (وزر التوسيع تحته حين يُطوى)
+            head = QtWidgets.QWidget()
+            hl = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.TopToBottom, head)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(10)
+            hl.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+            app_name = QtWidgets.QLabel("معرّب الألعاب")
+            app_name.setObjectName("railName")
+            app_name.hide()
+            hl.addWidget(app_name, 1)
+            self.rail_head = (head, hl, app_name)
+            sv.addWidget(head)
             sv.addSpacing(18)
             self.nav_fx = NavFx(rail)
             self.pages = QtWidgets.QStackedWidget()
@@ -30597,7 +30693,7 @@ def qt_gui():
             for i, (ic, t) in enumerate([("library", "المكتبة"), ("translate", "مراجعة الترجمة"), ("book", "المسرد"),
                                          ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات"),
                                          ("store", "ألعابي في المنصات (Steam / Epic / GOG / itch.io)")]):
-                b = QtWidgets.QToolButton()
+                b = RailButton()
                 b.setObjectName("nav")
                 b.setToolTip(t)
                 b.setIcon(make_icon(ic, "#C9CDD6", 26))
@@ -30620,7 +30716,8 @@ def qt_gui():
                 else:
                     sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
                 self.navs.append(b)
-            self.search_btn = QtWidgets.QToolButton()
+            self.search_btn = RailButton()
+            self.search_btn.suffix = QtGui.QKeySequence("Ctrl+K").toString(QtGui.QKeySequence.SequenceFormat.NativeText)
             self.search_btn.setObjectName("nav")
             self.search_btn.setIcon(make_icon("search", "#C9CDD6", 24))
             self.search_btn.setIconSize(QtCore.QSize(22, 22))
@@ -30629,7 +30726,8 @@ def qt_gui():
             self.search_btn.setToolTip("بحث سريع (⌘K)")
             self.search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.search_btn.clicked.connect(lambda *_: self.open_spot())
-            self.theme_btn = QtWidgets.QToolButton()
+            self.theme_btn = RailButton()
+            self.theme_btn.suffix = lambda: "فاتح" if cfg.get("theme") == "light" else "داكن"
             self.theme_btn.setObjectName("nav")
             self.theme_btn.setIcon(make_icon("theme", "#C9CDD6", 24))
             self.theme_btn.setIconSize(QtCore.QSize(22, 22))
@@ -30638,26 +30736,36 @@ def qt_gui():
             self.theme_btn.setToolTip("التبديل بين الوضع الداكن والفاتح")
             self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.theme_btn.clicked.connect(lambda *_: self.toggle_theme())
-            self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (اختياري، يُحفظ)
+            self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (اختياري، يُحفظ) — في رأس الشريط
+            self.rail_btn.setProperty("noLabel", True)
             self.rail_btn.setObjectName("nav")
             self.rail_btn.setIconSize(QtCore.QSize(22, 22))
             self.rail_btn.setFixedSize(44, 44)
             self.nav_fx.add(self.rail_btn)
             self.rail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.rail_btn.clicked.connect(lambda *_: self.rail_fx.set_pinned(not self.rail_fx.pinned))
-            sv.insertWidget(sv.indexOf(self.navs[4]), self.rail_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            hl.addWidget(self.rail_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             sv.insertWidget(sv.indexOf(self.navs[4]), self.search_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             sv.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignHCenter)
             ver = QtWidgets.QPushButton("v" + VERSION)  # ضغطة على رقم الإصدار: فحص التحديث
             ver.setObjectName("verLbl")
             ver.setFlat(True)
             ver.setStyleSheet("QPushButton#verLbl{background:transparent;border:none;padding:2px;font-size:10px;}"
-                              "QPushButton#verLbl:hover{text-decoration:underline;}")
+                              "QPushButton#verLbl:hover{text-decoration:underline;}")  # اللون الخافت من الأنماط
             ver.setCursor(Qt.CursorShape.PointingHandCursor)
             ver.setToolTip("فحص التحديث الآن")
             ver.clicked.connect(lambda *_: self.check_update_now())
-            sv.addWidget(ver)
-            quit_btn = QtWidgets.QToolButton()  # إغلاق البرنامج (على الدك: النافذة بملء الشاشة بلا زر إغلاق)
+            self.ver_lbl = ver
+            sep = QtWidgets.QFrame()  # فاصل قبل «إغلاق البرنامج» (لا يُضغط بالخطأ مع الأدوات فوقه)
+            sep.setObjectName("railSep")
+            sep.setFixedHeight(1)
+            sv.addSpacing(4)
+            sv.addWidget(sep)
+            sv.addSpacing(4)
+            quit_btn = RailButton()  # إغلاق البرنامج (على الدك: النافذة بملء الشاشة بلا زر إغلاق)
+            quit_btn.suffix = "v" + VERSION  # ممدداً: رقم الإصدار خافتاً في آخر السطر، وضغطه يفحص التحديث
+            quit_btn.suffix_clickable = True
+            quit_btn.suffixClicked.connect(lambda *_: self.check_update_now())
             quit_btn.setObjectName("nav")
             quit_btn.setIcon(make_icon("power", "#FF6B7D", 24))
             quit_btn.setIconSize(QtCore.QSize(22, 22))
@@ -30668,6 +30776,7 @@ def qt_gui():
             quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             quit_btn.clicked.connect(lambda *_: self.quit_app())
             sv.addWidget(quit_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            sv.addWidget(ver, 0, Qt.AlignmentFlag.AlignHCenter)  # مطوياً: تحت زر الإغلاق
             # الشريط يطفو فوق الصفحات ويتمدد بالأسماء عند الوقوف عليه؛ مكانه الثابت في التخطيط side_ph
             side_ph = QtWidgets.QWidget()
             side_ph.setFixedWidth(70)
@@ -30693,6 +30802,20 @@ def qt_gui():
                     cfg["rail_pinned"] = on
                     save_cfg(cfg)
             self.rail_fx.on_pin = _pin_changed
+
+            def _head(on):
+                try:
+                    hl.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight if on
+                                    else QtWidgets.QBoxLayout.Direction.TopToBottom)
+                    al = Qt.AlignmentFlag.AlignVCenter if on else Qt.AlignmentFlag.AlignHCenter
+                    hl.setAlignment(logo, al)
+                    hl.setAlignment(self.rail_btn, al)
+                    app_name.setVisible(on)
+                    head.setContentsMargins(6 if on else 0, 0, 6 if on else 0, 0)
+                    ver.setVisible(not on)
+                except RuntimeError:
+                    pass
+            self.rail_fx.on_labels = _head
             _pin_changed(bool(cfg.get("rail_pinned", False)))
             if cfg.get("rail_pinned", False):
                 QtCore.QTimer.singleShot(0, lambda: self.rail_fx.set_pinned(True, animate=False))
@@ -43172,7 +43295,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26438), ('ui/widgets_basic.py', 26578), ('ui/widgets_pages.py', 28200), ('ui/screen_overlay.py', 29991), ('ui/web_portal.py', 30471), ('ui/main_window.py', 30522), ('bigscreen/main_bigscreen.py', 30841), ('ui/main_library.py', 30953), ('ui/main_game_page.py', 31831), ('ui/main_game_quality.py', 32737), ('ui/main_operations.py', 32887), ('ui/main_downloads.py', 33962), ('ui/main_play.py', 34531), ('ui/main_screen.py', 35009), ('update/main_update.py', 35430), ('ui/main_accounts_media.py', 35573), ('ui/main_stores.py', 36333), ('ui/main_web.py', 36901), ('ui/main_pages.py', 37140), ('ui/main_settings_extra.py', 38102), ('ui/main_nav.py', 38595), ('ui/main_jobs.py', 38785), ('ui/main_editor.py', 39558), ('ui/main_shared.py', 39923), ('bigscreen/gamepad.py', 40249), ('ui/qt_run.py', 41161), ('update/runtime_update.py', 41300), ('update/web_helper.py', 41515), ('update/sync.py', 41878), ('library/shared_library.py', 42099), ('update/icons.py', 42515), ('update/launch.py', 43176)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28285), ('ui/screen_overlay.py', 30076), ('ui/web_portal.py', 30556), ('ui/main_window.py', 30607), ('bigscreen/main_bigscreen.py', 30964), ('ui/main_library.py', 31076), ('ui/main_game_page.py', 31954), ('ui/main_game_quality.py', 32860), ('ui/main_operations.py', 33010), ('ui/main_downloads.py', 34085), ('ui/main_play.py', 34654), ('ui/main_screen.py', 35132), ('update/main_update.py', 35553), ('ui/main_accounts_media.py', 35696), ('ui/main_stores.py', 36456), ('ui/main_web.py', 37024), ('ui/main_pages.py', 37263), ('ui/main_settings_extra.py', 38225), ('ui/main_nav.py', 38718), ('ui/main_jobs.py', 38908), ('ui/main_editor.py', 39681), ('ui/main_shared.py', 40046), ('bigscreen/gamepad.py', 40372), ('ui/qt_run.py', 41284), ('update/runtime_update.py', 41423), ('update/web_helper.py', 41638), ('update/sync.py', 42001), ('library/shared_library.py', 42222), ('update/icons.py', 42638), ('update/launch.py', 43299)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
