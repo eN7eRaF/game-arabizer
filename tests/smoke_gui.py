@@ -407,6 +407,13 @@ def drive():
             yield 100
             assert st_.cur == (c0 + 1) % len(st_.items), "سهم «التالي» لا يعمل"
             assert st_.counter.text() == "%d / %d" % (st_.cur + 1, len(st_.items)), st_.counter.text()
+            # كل سهم يشير لجهة طرفه: «التالي» يسار الصورة بـ ‹ و«السابق» يمينها بـ › (لا يعكسهما اتجاه الواجهة)
+            prv, nxt = st_.nav_btns
+            if st_.isRightToLeft():
+                assert nxt.geometry().center().x() < prv.geometry().center().x(), "«التالي» ليس يسار الصورة"
+                assert (nxt.text(), prv.text()) == ("‹", "›"), (nxt.text(), prv.text())
+            for b_ in st_.nav_btns:
+                assert b_.layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, "السهم يُرسم معكوساً"
         shot(w, "game_page")
         assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
         # زر التعريب بحالاته + «العب معرّبة» + بطاقة جودة التعريب

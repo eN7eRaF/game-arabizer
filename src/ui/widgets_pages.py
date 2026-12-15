@@ -1284,6 +1284,9 @@ class MediaStage(QtWidgets.QWidget):
         for d, txt in ((-1, "›"), (1, "‹")):  # في العربية: السابق يميناً والتالي يساراً
             b = QtWidgets.QToolButton(self)
             b.setObjectName("galNav")
+            # ‹ › حرفان «معكوسان» في يونيكود: في واجهة من اليمين لليسار يُرسم كل منهما بعكس شكله،
+            # فيشير السهمان إلى الداخل. اتجاه الزر من اليسار لليمين يرسم الحرف كما هو (يشير للخارج).
+            b.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             b.setText(txt)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedSize(34, 34)
