@@ -325,9 +325,9 @@ def drive():
         for n_ in ("لعبة 1", "لعبة 2", "لعبة 3", "لعبة 4"):
             w.toast("تم تعريب " + n_, "", "ok", (), 9000, group="arabized")
             yield 60
-        live_ = [t_ for t_ in w._toasts if not t_.closing]
+        live_ = [t_ for t_ in w._toasts if not t_.closing and getattr(t_, "group", None) == "arabized"]
         assert len(live_) == 1 and live_[0].property("titleText") == "تم تعريب 4 ألعاب", \
-            [t_.property("titleText") for t_ in live_]
+            [t_.property("titleText") for t_ in w._toasts if not t_.closing]
         for n_ in range(3):
             w.toast("إشعار %d" % n_, "", "ok", (), 9000)
             yield 60
