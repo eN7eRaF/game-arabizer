@@ -760,7 +760,7 @@ class RailButton(QtWidgets.QToolButton):
             p = QtWidgets.QStylePainter(self)
             opt = QtWidgets.QStyleOptionToolButton()
             self.initStyleOption(opt)
-            icon, txt = opt.icon, opt.text.strip()
+            icon, txt = QtGui.QIcon(self.icon()), self.text().strip()  # نسخة: opt.icon في PySide مرجع يُمسح بعد سطر
             opt.text, opt.icon = "", QtGui.QIcon()
             p.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, opt)  # الخلفية من الأنماط
             rtl = self.isRightToLeft()
@@ -779,7 +779,9 @@ class RailButton(QtWidgets.QToolButton):
             tr = QtCore.QRect(r.left() + sw, 0, tw, self.height()) if rtl \
                 else QtCore.QRect(r.left() + box + 12, 0, tw, self.height())
             p.setPen(QtGui.QColor(colors.get(self.property("textColor") or ("text" if hot else "muted"), "#C9CDD6")))
-            al = (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter
+            # AlignAbsolute: بدونه يعكس Qt «يمين» إلى يسار في واجهة من اليمين لليسار
+            al = (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter \
+                | Qt.AlignmentFlag.AlignAbsolute
             p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
             if suf:
                 p.setFont(self.font())

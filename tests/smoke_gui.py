@@ -299,8 +299,11 @@ def drive():
         box_ = [x for x in range(img_.width()) for y in range(int(img_.height() * 0.3), int(img_.height() * 0.7))
                 if img_.pixelColor(x, y).lightness() > 140 and img_.pixelColor(x, y).alpha() > 120]
         b1_ = w.navs[1]
-        assert box_ and (max(box_) > img_.width() - 40 * dpr_ if b1_.isRightToLeft() else min(box_) < 40 * dpr_), \
-            "الأيقونة ليست في بداية السطر: rtl=%s/%s style=%s text=%r size=%s img=%dx%d xs=%s..%s icon=%s" % (
+        icon_ = [x for x in box_ if (x > img_.width() - 40 * dpr_ if b1_.isRightToLeft() else x < 40 * dpr_)]
+        text_ = [x for x in box_ if 40 * dpr_ <= x <= img_.width() - 40 * dpr_]
+        near_ = (max(text_) > img_.width() - 80 * dpr_) if b1_.isRightToLeft() else (min(text_ or [999]) < 80 * dpr_)
+        assert icon_ and text_ and near_, \
+            "الأيقونة أو الاسم ليسا في بداية السطر: rtl=%s/%s style=%s text=%r size=%s img=%dx%d xs=%s..%s icon=%s" % (
                 b1_.isRightToLeft(), w.isRightToLeft(), b1_.toolButtonStyle(), b1_.text(), b1_.size(),
                 img_.width(), img_.height(), min(box_) if box_ else None, max(box_) if box_ else None,
                 b1_.iconSize())
