@@ -656,8 +656,6 @@ def java_binary(game_dir=None, log=print, install=False):
 
 
 def java_install(log=print, progress=None):
-    import tarfile
-    import zipfile
     import platform
     import subprocess
     osn = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
@@ -667,13 +665,10 @@ def java_install(log=print, progress=None):
     arc = os.path.join(_java_home(), "jre.zip" if osn == "windows" else "jre.tar.gz")
     log("تنزيل Java لتشغيل اللعبة (مرة واحدة، حوالي 50 ميغابايت)...")
     download(url, arc, progress)
-    if arc.endswith(".zip"):
-        with zipfile.ZipFile(arc) as z:
-            z.extractall(_java_home())
-    else:
-        with tarfile.open(arc) as t:
-            t.extractall(_java_home())
-    os.remove(arc)
+    try:
+        safe_extract(arc, _java_home())
+    finally:
+        os.remove(arc)
     p = java_binary(None, log, install=False)
     if not p:
         raise RuntimeError("تعذر تجهيز Java")

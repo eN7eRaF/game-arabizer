@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.95.4"
+VERSION = "5.95.5"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -534,6 +534,153 @@ def tel_install_thread_hook():
             old(a)
     hook._arabizer = True
     threading.excepthook = hook
+# =====================================================================
+# 0c) فك الأرشيفات بأمان (zip / tar / 7z) — ضد Zip-Slip
+# =====================================================================
+# البرنامج يفك أرشيفات منزّلة من الإنترنت (ألعاب، إضافات، أدوات). أرشيف خبيث قد يحمل مسارات مثل ‎../../x‎
+# أو مساراً مطلقاً أو رابطاً رمزياً يشير خارج المجلد، فيكتب ملفات خارج الوجهة. safe_extract هي الطريق الوحيد
+# للفك داخل البرنامج: ترفض الأرشيف كله بخطأ واضح (لا تتخطى الملف بصمت)، وتحفظ صلاحيات التشغيل والروابط
+# الرمزية التي تبقى داخل المجلد (ألعاب الماك ولينكس تحتاجها).
+
+
+class UnsafeArchiveError(Exception):
+    """أرشيف فيه مسار أو رابط يخرج من مجلد الوجهة."""
+
+
+def _arc_norm(p):
+    return os.path.normcase(os.path.abspath(p))
+
+
+def _arc_within(root, path):
+    root, path = _arc_norm(root), _arc_norm(path)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _arc_refuse(archive, name, why):
+    raise UnsafeArchiveError("أرشيف غير آمن (%s): «%s» %s — أوقفت الفك" % (os.path.basename(str(archive)), name, why))
+
+
+def _arc_check_name(archive, name):
+    """يرفض المسار المطلق (/x أو C:\\x) وأي جزء ‎..‎ — بالفاصلين / و \\ على كل الأنظمة."""
+    parts = re.split(r"[/\\]", name)
+    if name.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", name):
+        _arc_refuse(archive, name, "مسار مطلق")
+    if ".." in parts:
+        _arc_refuse(archive, name, "يخرج من المجلد بـ ..")
+
+
+def _arc_check_link(archive, dest, name, link, hard=False):
+    """رابط رمزي: هدفه نسبةً لمجلده يجب أن يبقى داخل الوجهة. رابط صلب: هدفه نسبةً لجذر الأرشيف."""
+    if os.path.isabs(link) or link.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", link):
+        _arc_refuse(archive, name, "رابط إلى مسار مطلق")
+    base = dest if hard else os.path.dirname(os.path.join(dest, name))
+    if not _arc_within(dest, os.path.normpath(os.path.join(base, link))):
+        _arc_refuse(archive, name, "رابط يشير خارج المجلد")
+
+
+def _arc_check_real(archive, dest_real, name, target):
+    """قبل الكتابة: المسار الحقيقي (بعد اتباع الروابط الموجودة) يجب أن يبقى داخل الوجهة."""
+    if not _arc_within(dest_real, os.path.realpath(target)):
+        _arc_refuse(archive, name, "يمر عبر رابط يخرج من المجلد")
+
+
+def _safe_unzip(archive, dest_real):
+    import zipfile
+    import stat
+    with zipfile.ZipFile(archive) as z:
+        infos = z.infolist()
+        links = {}
+        for info in infos:  # فحص كامل قبل كتابة أي ملف
+            _arc_check_name(archive, info.filename)
+            if stat.S_ISLNK(info.external_attr >> 16):
+                links[info.filename] = z.read(info).decode("utf-8", "replace")
+                _arc_check_link(archive, dest_real, info.filename, links[info.filename])
+        for info in infos:
+            mode = info.external_attr >> 16
+            target = os.path.join(dest_real, info.filename)
+            _arc_check_real(archive, dest_real, info.filename, os.path.dirname(target.rstrip("/\\")))
+            if info.filename in links:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                try:
+                    if os.path.lexists(target):
+                        os.remove(target)
+                    os.symlink(links[info.filename], target)
+                except OSError:
+                    pass  # ويندوز بلا صلاحية الروابط
+                continue
+            if not info.is_dir() and os.path.islink(target):
+                os.remove(target)  # لا نكتب عبر رابط موجود
+            out = z.extract(info, dest_real)
+            if mode and not info.is_dir() and os.name != "nt":
+                try:
+                    os.chmod(out, (stat.S_IMODE(mode) & 0o777) | 0o600)
+                except OSError:
+                    pass
+
+
+def _arc_check_tar_member(archive, dest_real, m):
+    _arc_check_name(archive, m.name)
+    if m.issym():
+        _arc_check_link(archive, dest_real, m.name, m.linkname)
+    elif m.islnk():
+        _arc_check_name(archive, m.linkname)
+        _arc_check_link(archive, dest_real, m.name, m.linkname, hard=True)
+    elif not (m.isfile() or m.isdir()):
+        _arc_refuse(archive, m.name, "ملف جهاز أو نوع خاص")
+
+
+def _safe_untar(archive, t, dest_real):
+    import tarfile
+    if hasattr(tarfile, "data_filter"):  # بايثون 3.12+ والإصدارات المحدّثة: مرشّح «data» الرسمي
+        def _filt(m, path):
+            _arc_check_tar_member(archive, dest_real, m)  # نفس رسائل الرفض في كل الإصدارات
+            return tarfile.data_filter(m, path)
+        try:
+            t.extractall(dest_real, filter=_filt)
+        except tarfile.FilterError as e:
+            _arc_refuse(archive, getattr(getattr(e, "tarinfo", None), "name", "?"), str(e))
+        return
+    # بايثون أقدم (مثل 3.9 المرفق مع الماك): نفس قواعد «data» يدوياً، ملفاً بعد ملف
+    for m in t:
+        _arc_check_tar_member(archive, dest_real, m)
+        target = os.path.join(dest_real, m.name)
+        _arc_check_real(archive, dest_real, m.name, os.path.dirname(target.rstrip("/\\")))
+        if not m.isdir() and os.path.islink(target):
+            os.remove(target)
+        m.mode = (m.mode & 0o755) | (0o700 if m.isdir() else 0o600)  # بلا setuid ولا كتابة للآخرين
+        m.uid = m.gid = 0
+        m.uname = m.gname = ""
+        t.extract(m, dest_real, set_attrs=not m.isdir())
+
+
+def _safe_un7z(archive, dest_real):
+    import py7zr
+    with py7zr.SevenZipFile(archive) as z:
+        for n in z.getnames():
+            _arc_check_name(archive, n)
+    with py7zr.SevenZipFile(archive) as z:
+        z.extractall(dest_real)
+
+
+def safe_extract(archive, dest, kind=None):
+    """يفك zip / tar (gz, bz2, xz) / 7z إلى dest بأمان. archive مسار ملف، أو TarFile مفتوح (مثل تدفق zstd).
+    kind="7z" يفرض النوع حين لا يدل عليه الاسم. يرفع UnsafeArchiveError عند أي مسار أو رابط يخرج من dest."""
+    import tarfile
+    os.makedirs(dest, exist_ok=True)
+    dest_real = os.path.realpath(dest)
+    if isinstance(archive, tarfile.TarFile):
+        _safe_untar(archive.name or "tar", archive, dest_real)
+        return
+    low = str(archive).lower()
+    if kind == "7z" or low.endswith(".7z"):
+        _safe_un7z(archive, dest_real)
+        return
+    import zipfile
+    if low.endswith(".zip") or zipfile.is_zipfile(archive):
+        _safe_unzip(archive, dest_real)
+        return
+    with tarfile.open(archive) as t:  # مرور واحد: فحص الأعضاء مسبقاً يعيد فك الضغط مرتين (أرشيفات الألعاب كبيرة)
+        _safe_untar(archive, t, dest_real)
 # =====================================================================
 # 1) تشكيل الحروف العربية (Reshaper)
 # =====================================================================
@@ -5565,14 +5712,9 @@ def _extract_any(arc, dest, log=print):
     import subprocess
     import shutil
     import tarfile
-    import zipfile
     os.makedirs(dest, exist_ok=True)
-    if arc.endswith(".zip"):
-        zipfile.ZipFile(arc).extractall(dest)
-        return
-    if arc.endswith((".tgz", ".tar.gz")):
-        with tarfile.open(arc) as t:
-            t.extractall(dest)
+    if arc.endswith((".zip", ".tgz", ".tar.gz")):
+        safe_extract(arc, dest)
         return
     # tar.zst
     for cmd in (["tar", "--zstd", "-xf", arc, "-C", dest], ["tar", "-I", "zstd", "-xf", arc, "-C", dest]):
@@ -5584,9 +5726,10 @@ def _extract_any(arc, dest, log=print):
     if shutil.which("zstd"):
         tmp = arc[:-4]
         if subprocess.run(["zstd", "-d", "-f", arc, "-o", tmp], capture_output=True).returncode == 0:
-            with tarfile.open(tmp) as t:
-                t.extractall(dest)
-            os.remove(tmp)
+            try:
+                safe_extract(tmp, dest)
+            finally:
+                os.remove(tmp)
             return
     log("تثبيت أداة فك zstd ...")
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "zstandard"],
@@ -5594,7 +5737,7 @@ def _extract_any(arc, dest, log=print):
     import zstandard
     with open(arc, "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as rd:
         with tarfile.open(fileobj=rd, mode="r|") as t:
-            t.extractall(dest)
+            safe_extract(t, dest)
 
 
 def ollama_install(progress=None, log=print):
@@ -9129,8 +9272,6 @@ def java_binary(game_dir=None, log=print, install=False):
 
 
 def java_install(log=print, progress=None):
-    import tarfile
-    import zipfile
     import platform
     import subprocess
     osn = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
@@ -9140,13 +9281,10 @@ def java_install(log=print, progress=None):
     arc = os.path.join(_java_home(), "jre.zip" if osn == "windows" else "jre.tar.gz")
     log("تنزيل Java لتشغيل اللعبة (مرة واحدة، حوالي 50 ميغابايت)...")
     download(url, arc, progress)
-    if arc.endswith(".zip"):
-        with zipfile.ZipFile(arc) as z:
-            z.extractall(_java_home())
-    else:
-        with tarfile.open(arc) as t:
-            t.extractall(_java_home())
-    os.remove(arc)
+    try:
+        safe_extract(arc, _java_home())
+    finally:
+        os.remove(arc)
     p = java_binary(None, log, install=False)
     if not p:
         raise RuntimeError("تعذر تجهيز Java")
@@ -9595,11 +9733,7 @@ def _extract_zip(zpath, dest, root):
             top = os.path.relpath(os.path.join(dest, n.split("/")[0]), root)
             if not os.path.exists(target) and top not in new:
                 new.append(top)
-        z.extractall(dest)
-        for info in z.infolist():  # صلاحيات التشغيل على ماك/لينكس
-            mode = info.external_attr >> 16
-            if mode & 0o111 and os.name != "nt":
-                os.chmod(os.path.join(dest, info.filename), mode & 0o777)
+    safe_extract(zpath, dest)  # يرفض المسارات الخارجة ويحفظ صلاحيات التشغيل
     _record_installed(root, [n for n in new if n != BACKUP_DIR])
 
 
@@ -9711,15 +9845,13 @@ def _extract_7z(archive, dest, log=print):
             r = subprocess.run(cmd, capture_output=True, creationflags=_NOWIN)
             if r.returncode == 0 and os.listdir(dest):
                 return True
-    try:
-        import py7zr  # noqa
-    except ImportError:
+    import importlib.util
+    if importlib.util.find_spec("py7zr") is None:
         log("تثبيت أداة فك 7z ...")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "py7zr"],
                        capture_output=True, creationflags=_NOWIN)
-        import py7zr  # noqa
-    with py7zr.SevenZipFile(archive) as z:
-        z.extractall(dest)
+        importlib.invalidate_caches()
+    safe_extract(archive, dest, kind="7z")
     return True
 
 
@@ -19297,32 +19429,9 @@ def _store_rm_empty(dest):
 
 def unzip_keep_modes(zpath, dest):
     """يفك zip مع صلاحيات التشغيل والروابط الرمزية: zipfile.extractall يسقطها، فكانت ألعاب الماك ولينكس
-    المنزّلة من itch لا تعمل (Launch failed: الملف التنفيذي داخل ‎.app‎ بلا صلاحية تشغيل، وأطر العمل بلا روابطها)."""
-    import zipfile
-    import stat
-    dest_abs = os.path.abspath(dest)
-    with zipfile.ZipFile(zpath) as z:
-        for info in z.infolist():
-            mode = info.external_attr >> 16
-            target = os.path.abspath(os.path.join(dest, info.filename))
-            if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
-                continue  # مسار يخرج من مجلد اللعبة
-            if stat.S_ISLNK(mode):
-                link = z.read(info).decode("utf-8", "replace")
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                try:
-                    if os.path.lexists(target):
-                        os.remove(target)
-                    os.symlink(link, target)
-                except OSError:
-                    pass
-                continue
-            z.extract(info, dest)
-            if mode and not info.is_dir():
-                try:
-                    os.chmod(target, stat.S_IMODE(mode) | 0o600)
-                except OSError:
-                    pass
+    المنزّلة من itch لا تعمل (Launch failed: الملف التنفيذي داخل ‎.app‎ بلا صلاحية تشغيل، وأطر العمل بلا روابطها).
+    safe_extract يحفظهما ويرفض الأرشيف إن خرج مسار أو رابط من مجلد اللعبة."""
+    safe_extract(zpath, dest)
     fix_exec_bits(dest)
 
 
@@ -19363,7 +19472,6 @@ def fix_exec_bits(root, limit=30000):
 
 def store_unpack(files, dest, plat, log=print):
     """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
-    import tarfile
     import subprocess
     native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
     for f in files:
@@ -19375,11 +19483,7 @@ def store_unpack(files, dest, plat, log=print):
             unzip_keep_modes(f, dest)
             os.remove(f)
         elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
-            with tarfile.open(f) as t:
-                try:
-                    t.extractall(dest, filter="tar")  # يحفظ الصلاحيات ويرفض المسارات الخارجة
-                except TypeError:
-                    t.extractall(dest)
+            safe_extract(f, dest)  # يحفظ الصلاحيات ويرفض المسارات والروابط الخارجة
             os.remove(f)
         elif low.endswith((".rar", ".7z")) or re.search(r"\.7z\.0*1$", low):
             # RAR و 7z: tar في الماك وويندوز 10+ (libarchive) يفكها؛ وإلا unar / 7z / unrar إن وُجدت
@@ -20477,13 +20581,11 @@ def wine_doctor(step=print, log=print, install_wine=True, install_gst=False, pro
     wine, app = find_wine()
     if not wine and mac and install_wine:
         step("⏳ تحميل Wine Staging %s (حوالي 200 ميغابايت)..." % WINE_TAG)
-        import tarfile
         arc = download(WINE_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_URL)), progress)
         dest = os.path.expanduser("~/Applications")
         os.makedirs(dest, exist_ok=True)
         step("⏳ فك الضغط إلى %s ..." % dest)
-        with tarfile.open(arc) as t:
-            t.extractall(dest)
+        safe_extract(arc, dest)
         try:
             os.remove(arc)
         except OSError:
@@ -20631,7 +20733,6 @@ def find_nwjs():
 def install_nwjs(progress=None, step=print):
     """يحمّل NW.js الرسمي (مرة واحدة، حوالي 100 ميغابايت)."""
     import subprocess
-    import tarfile
     err = None
     vers = []
     try:  # أحدث نسخة مستقرة رسمية، ثم النسخ المجرَّبة
@@ -20661,11 +20762,7 @@ def install_nwjs(progress=None, step=print):
                     raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
                 subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", tmp], capture_output=True, timeout=120)
             else:
-                with tarfile.open(arc) as t:
-                    try:
-                        t.extractall(tmp, filter="tar")
-                    except TypeError:
-                        t.extractall(tmp)
+                safe_extract(arc, tmp)
             if os.path.isdir(dest):
                 import shutil
                 shutil.rmtree(dest, ignore_errors=True)
@@ -22054,16 +22151,7 @@ def _unzip_to(arc, dest):
             raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
         subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", dest], capture_output=True, timeout=600)
     else:
-        import zipfile
-        with zipfile.ZipFile(arc) as z:
-            for zi in z.infolist():
-                z.extract(zi, dest)
-                mode = (zi.external_attr >> 16) & 0o777
-                if mode:
-                    try:
-                        os.chmod(os.path.join(dest, zi.filename), mode)
-                    except OSError:
-                        pass
+        safe_extract(arc, dest)
     shutil.rmtree(os.path.join(dest, "__MACOSX"), ignore_errors=True)
 
 
@@ -22991,7 +23079,6 @@ def install_renpy_sdk(ver, progress=None, step=print):
     """يحمّل Ren'Py SDK الرسمي لهذا الإصدار (مرة واحدة لكل إصدار، 110 إلى 150 ميغابايت)."""
     import subprocess
     import shutil
-    import tarfile
     exts = ["zip", "tar.bz2"] if sys.platform == "darwin" else ["tar.bz2", "zip"]
     err = None
     for ext in exts:
@@ -23010,22 +23097,9 @@ def install_renpy_sdk(ver, progress=None, step=print):
                     if r.returncode != 0:
                         raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
                 else:
-                    import zipfile
-                    with zipfile.ZipFile(arc) as z:
-                        for zi in z.infolist():
-                            z.extract(zi, tmp)
-                            mode = (zi.external_attr >> 16) & 0o777
-                            if mode:
-                                try:
-                                    os.chmod(os.path.join(tmp, zi.filename), mode)
-                                except OSError:
-                                    pass
+                    safe_extract(arc, tmp)
             else:
-                with tarfile.open(arc) as t:
-                    try:
-                        t.extractall(tmp, filter="tar")
-                    except TypeError:
-                        t.extractall(tmp)
+                safe_extract(arc, tmp)
             if sys.platform == "darwin":
                 subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", tmp], capture_output=True, timeout=300)
             shutil.rmtree(dest, ignore_errors=True)
@@ -43501,7 +43575,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28415), ('ui/screen_overlay.py', 30207), ('ui/web_portal.py', 30687), ('ui/main_window.py', 30738), ('bigscreen/main_bigscreen.py', 31111), ('ui/main_library.py', 31223), ('ui/main_game_page.py', 32101), ('ui/main_game_quality.py', 33030), ('ui/main_operations.py', 33180), ('ui/main_downloads.py', 34255), ('ui/main_play.py', 34824), ('ui/main_screen.py', 35302), ('update/main_update.py', 35723), ('ui/main_accounts_media.py', 35866), ('ui/main_stores.py', 36626), ('ui/main_web.py', 37194), ('ui/main_pages.py', 37433), ('ui/main_settings_extra.py', 38395), ('ui/main_nav.py', 38888), ('ui/main_jobs.py', 39089), ('ui/main_editor.py', 39887), ('ui/main_shared.py', 40252), ('bigscreen/gamepad.py', 40578), ('ui/qt_run.py', 41490), ('update/runtime_update.py', 41629), ('update/web_helper.py', 41844), ('update/sync.py', 42207), ('library/shared_library.py', 42428), ('update/icons.py', 42844), ('update/launch.py', 43505)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17914), ('library/versions_discovery.py', 18056), ('library/stores.py', 18616), ('library/storage.py', 19646), ('library/downloads.py', 19837), ('runners/wine_nwjs.py', 20428), ('runners/qsp_mkxp.py', 20956), ('runners/godot_runner.py', 22303), ('runners/electron_runner.py', 22445), ('support/reports.py', 22562), ('engines/renpy_sdk_xunity.py', 23008), ('translation/arabize_game.py', 23524), ('screen/screen_core.py', 23984), ('ui/cli.py', 25485), ('ui/tk_gui.py', 25550), ('ui/qt_config.py', 26117), ('ui/qt_start.py', 26515), ('ui/widgets_basic.py', 26655), ('ui/widgets_pages.py', 28489), ('ui/screen_overlay.py', 30281), ('ui/web_portal.py', 30761), ('ui/main_window.py', 30812), ('bigscreen/main_bigscreen.py', 31185), ('ui/main_library.py', 31297), ('ui/main_game_page.py', 32175), ('ui/main_game_quality.py', 33104), ('ui/main_operations.py', 33254), ('ui/main_downloads.py', 34329), ('ui/main_play.py', 34898), ('ui/main_screen.py', 35376), ('update/main_update.py', 35797), ('ui/main_accounts_media.py', 35940), ('ui/main_stores.py', 36700), ('ui/main_web.py', 37268), ('ui/main_pages.py', 37507), ('ui/main_settings_extra.py', 38469), ('ui/main_nav.py', 38962), ('ui/main_jobs.py', 39163), ('ui/main_editor.py', 39961), ('ui/main_shared.py', 40326), ('bigscreen/gamepad.py', 40652), ('ui/qt_run.py', 41564), ('update/runtime_update.py', 41703), ('update/web_helper.py', 41918), ('update/sync.py', 42281), ('library/shared_library.py', 42502), ('update/icons.py', 42918), ('update/launch.py', 43579)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

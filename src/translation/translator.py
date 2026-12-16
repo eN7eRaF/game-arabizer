@@ -325,14 +325,9 @@ def _extract_any(arc, dest, log=print):
     import subprocess
     import shutil
     import tarfile
-    import zipfile
     os.makedirs(dest, exist_ok=True)
-    if arc.endswith(".zip"):
-        zipfile.ZipFile(arc).extractall(dest)
-        return
-    if arc.endswith((".tgz", ".tar.gz")):
-        with tarfile.open(arc) as t:
-            t.extractall(dest)
+    if arc.endswith((".zip", ".tgz", ".tar.gz")):
+        safe_extract(arc, dest)
         return
     # tar.zst
     for cmd in (["tar", "--zstd", "-xf", arc, "-C", dest], ["tar", "-I", "zstd", "-xf", arc, "-C", dest]):
@@ -344,9 +339,10 @@ def _extract_any(arc, dest, log=print):
     if shutil.which("zstd"):
         tmp = arc[:-4]
         if subprocess.run(["zstd", "-d", "-f", arc, "-o", tmp], capture_output=True).returncode == 0:
-            with tarfile.open(tmp) as t:
-                t.extractall(dest)
-            os.remove(tmp)
+            try:
+                safe_extract(tmp, dest)
+            finally:
+                os.remove(tmp)
             return
     log("تثبيت أداة فك zstd ...")
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "zstandard"],
@@ -354,7 +350,7 @@ def _extract_any(arc, dest, log=print):
     import zstandard
     with open(arc, "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as rd:
         with tarfile.open(fileobj=rd, mode="r|") as t:
-            t.extractall(dest)
+            safe_extract(t, dest)
 
 
 def ollama_install(progress=None, log=print):

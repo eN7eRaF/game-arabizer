@@ -73,7 +73,6 @@ def install_renpy_sdk(ver, progress=None, step=print):
     """يحمّل Ren'Py SDK الرسمي لهذا الإصدار (مرة واحدة لكل إصدار، 110 إلى 150 ميغابايت)."""
     import subprocess
     import shutil
-    import tarfile
     exts = ["zip", "tar.bz2"] if sys.platform == "darwin" else ["tar.bz2", "zip"]
     err = None
     for ext in exts:
@@ -92,22 +91,9 @@ def install_renpy_sdk(ver, progress=None, step=print):
                     if r.returncode != 0:
                         raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
                 else:
-                    import zipfile
-                    with zipfile.ZipFile(arc) as z:
-                        for zi in z.infolist():
-                            z.extract(zi, tmp)
-                            mode = (zi.external_attr >> 16) & 0o777
-                            if mode:
-                                try:
-                                    os.chmod(os.path.join(tmp, zi.filename), mode)
-                                except OSError:
-                                    pass
+                    safe_extract(arc, tmp)
             else:
-                with tarfile.open(arc) as t:
-                    try:
-                        t.extractall(tmp, filter="tar")
-                    except TypeError:
-                        t.extractall(tmp)
+                safe_extract(arc, tmp)
             if sys.platform == "darwin":
                 subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", tmp], capture_output=True, timeout=300)
             shutil.rmtree(dest, ignore_errors=True)

@@ -815,32 +815,9 @@ def _store_rm_empty(dest):
 
 def unzip_keep_modes(zpath, dest):
     """يفك zip مع صلاحيات التشغيل والروابط الرمزية: zipfile.extractall يسقطها، فكانت ألعاب الماك ولينكس
-    المنزّلة من itch لا تعمل (Launch failed: الملف التنفيذي داخل ‎.app‎ بلا صلاحية تشغيل، وأطر العمل بلا روابطها)."""
-    import zipfile
-    import stat
-    dest_abs = os.path.abspath(dest)
-    with zipfile.ZipFile(zpath) as z:
-        for info in z.infolist():
-            mode = info.external_attr >> 16
-            target = os.path.abspath(os.path.join(dest, info.filename))
-            if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
-                continue  # مسار يخرج من مجلد اللعبة
-            if stat.S_ISLNK(mode):
-                link = z.read(info).decode("utf-8", "replace")
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                try:
-                    if os.path.lexists(target):
-                        os.remove(target)
-                    os.symlink(link, target)
-                except OSError:
-                    pass
-                continue
-            z.extract(info, dest)
-            if mode and not info.is_dir():
-                try:
-                    os.chmod(target, stat.S_IMODE(mode) | 0o600)
-                except OSError:
-                    pass
+    المنزّلة من itch لا تعمل (Launch failed: الملف التنفيذي داخل ‎.app‎ بلا صلاحية تشغيل، وأطر العمل بلا روابطها).
+    safe_extract يحفظهما ويرفض الأرشيف إن خرج مسار أو رابط من مجلد اللعبة."""
+    safe_extract(zpath, dest)
     fix_exec_bits(dest)
 
 
@@ -881,7 +858,6 @@ def fix_exec_bits(root, limit=30000):
 
 def store_unpack(files, dest, plat, log=print):
     """يفك المحمّل: zip/7z/tar مباشرة، مثبّت لينكس (GOG .sh) بصمت، وغيرها يُفتح للمستخدم."""
-    import tarfile
     import subprocess
     native = plat == ("mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
     for f in files:
@@ -893,11 +869,7 @@ def store_unpack(files, dest, plat, log=print):
             unzip_keep_modes(f, dest)
             os.remove(f)
         elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
-            with tarfile.open(f) as t:
-                try:
-                    t.extractall(dest, filter="tar")  # يحفظ الصلاحيات ويرفض المسارات الخارجة
-                except TypeError:
-                    t.extractall(dest)
+            safe_extract(f, dest)  # يحفظ الصلاحيات ويرفض المسارات والروابط الخارجة
             os.remove(f)
         elif low.endswith((".rar", ".7z")) or re.search(r"\.7z\.0*1$", low):
             # RAR و 7z: tar في الماك وويندوز 10+ (libarchive) يفكها؛ وإلا unar / 7z / unrar إن وُجدت

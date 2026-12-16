@@ -430,11 +430,7 @@ def _extract_zip(zpath, dest, root):
             top = os.path.relpath(os.path.join(dest, n.split("/")[0]), root)
             if not os.path.exists(target) and top not in new:
                 new.append(top)
-        z.extractall(dest)
-        for info in z.infolist():  # صلاحيات التشغيل على ماك/لينكس
-            mode = info.external_attr >> 16
-            if mode & 0o111 and os.name != "nt":
-                os.chmod(os.path.join(dest, info.filename), mode & 0o777)
+    safe_extract(zpath, dest)  # يرفض المسارات الخارجة ويحفظ صلاحيات التشغيل
     _record_installed(root, [n for n in new if n != BACKUP_DIR])
 
 
@@ -546,15 +542,13 @@ def _extract_7z(archive, dest, log=print):
             r = subprocess.run(cmd, capture_output=True, creationflags=_NOWIN)
             if r.returncode == 0 and os.listdir(dest):
                 return True
-    try:
-        import py7zr  # noqa
-    except ImportError:
+    import importlib.util
+    if importlib.util.find_spec("py7zr") is None:
         log("تثبيت أداة فك 7z ...")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "py7zr"],
                        capture_output=True, creationflags=_NOWIN)
-        import py7zr  # noqa
-    with py7zr.SevenZipFile(archive) as z:
-        z.extractall(dest)
+        importlib.invalidate_caches()
+    safe_extract(archive, dest, kind="7z")
     return True
 
 
