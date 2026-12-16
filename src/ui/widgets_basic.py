@@ -1090,10 +1090,12 @@ class RailExpander(QtCore.QObject):
         self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
         self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
         self.anim = None
+        self.rail_btn_ref = None  # زر الطي (في رأس الشريط): يصغر مع الأزرار حين يضيق الطول
         self.pinned = False  # ممدد بزر «توسيع الشريط»: يزيح الصفحة بدل أن يطفو فوقها
         self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
         self.on_pin = None
         self.on_labels = None  # (ممدد؟) ← رأس الشريط: اسم البرنامج وزر الطي بجانب الشعار أو تحته
+        self.on_fit = None  # (عرض المحتوى، مضغوط طولاً؟) ← رأس الشريط ورقم الإصدار يتكيّفان مع المساحة
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -1124,8 +1126,46 @@ class RailExpander(QtCore.QObject):
         except RuntimeError:
             pass
 
+    def fit(self):
+        """يكيّف الشريط مع مساحته الفعلية: النافذة الصغيرة (960×640) تعطيه أقل من عرضه وطوله المفترضين،
+        فكانت الصفوف تتجاوز حافته (الأيقونات مقصوصة) وزر الطي يختبئ تحت الشعار."""
+        try:
+            m = self.lay.contentsMargins()
+            avail_w = self.rail.width() - 2 - m.left() - m.right()
+            rows = [b for b, _t in self.buttons if isinstance(b, RailButton) and b.isVisible()]
+            if self.on and avail_w > 60:
+                w = min(self.row_width(), avail_w)
+                for b in rows:
+                    if b.width() != w:
+                        b.setFixedWidth(w)
+            # الطول: الأزرار تصغر (حتى 34) إلى أن يتسع كل شيء
+            for b in rows:
+                b.setFixedHeight(44)
+            if not self.on and self.rail_btn_ref is not None:
+                self.rail_btn_ref.setFixedHeight(44)
+            self.on_fit and self.on_fit(avail_w, False)
+            need = self.lay.minimumSize().height()
+            have = self.rail.height() - 2
+            tight = False
+            if have > 100 and need > have and rows:
+                tight = True
+                self.on_fit and self.on_fit(avail_w, True)  # يخفي رقم الإصدار المنفصل أولاً
+                need = self.lay.minimumSize().height()
+                if need > have:
+                    n = len(rows) + (0 if self.on or self.rail_btn_ref is None else 1)
+                    h = max(34, 44 - -(-(need - have) // n))
+                    for b in rows:
+                        b.setFixedHeight(h)
+                    if not self.on and self.rail_btn_ref is not None:
+                        self.rail_btn_ref.setFixedHeight(h)
+            return tight
+        except RuntimeError:
+            return False
+
     def eventFilter(self, obj, ev):
         t = ev.type()
+        if obj is self.rail and t == QtCore.QEvent.Type.Resize:
+            QtCore.QTimer.singleShot(0, self.fit)
         if obj is self.ph and t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Show,
                                     QtCore.QEvent.Type.Hide):
             if t == QtCore.QEvent.Type.Hide:
@@ -1182,6 +1222,7 @@ class RailExpander(QtCore.QObject):
             self.lay.setContentsMargins(5, 14, 5, 12)
         if self.on_labels:
             self.on_labels(on)
+        QtCore.QTimer.singleShot(0, self.fit)
 
     def set_pinned(self, on, animate=True):
         """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.95.3"
+VERSION = "5.95.4"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -27669,10 +27669,12 @@ def qt_gui():
             self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
             self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
             self.anim = None
+            self.rail_btn_ref = None  # زر الطي (في رأس الشريط): يصغر مع الأزرار حين يضيق الطول
             self.pinned = False  # ممدد بزر «توسيع الشريط»: يزيح الصفحة بدل أن يطفو فوقها
             self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
             self.on_pin = None
             self.on_labels = None  # (ممدد؟) ← رأس الشريط: اسم البرنامج وزر الطي بجانب الشعار أو تحته
+            self.on_fit = None  # (عرض المحتوى، مضغوط طولاً؟) ← رأس الشريط ورقم الإصدار يتكيّفان مع المساحة
             self.timer = QtCore.QTimer(self)
             self.timer.setSingleShot(True)
             self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -27703,8 +27705,46 @@ def qt_gui():
             except RuntimeError:
                 pass
 
+        def fit(self):
+            """يكيّف الشريط مع مساحته الفعلية: النافذة الصغيرة (960×640) تعطيه أقل من عرضه وطوله المفترضين،
+        فكانت الصفوف تتجاوز حافته (الأيقونات مقصوصة) وزر الطي يختبئ تحت الشعار."""
+            try:
+                m = self.lay.contentsMargins()
+                avail_w = self.rail.width() - 2 - m.left() - m.right()
+                rows = [b for b, _t in self.buttons if isinstance(b, RailButton) and b.isVisible()]
+                if self.on and avail_w > 60:
+                    w = min(self.row_width(), avail_w)
+                    for b in rows:
+                        if b.width() != w:
+                            b.setFixedWidth(w)
+                # الطول: الأزرار تصغر (حتى 34) إلى أن يتسع كل شيء
+                for b in rows:
+                    b.setFixedHeight(44)
+                if not self.on and self.rail_btn_ref is not None:
+                    self.rail_btn_ref.setFixedHeight(44)
+                self.on_fit and self.on_fit(avail_w, False)
+                need = self.lay.minimumSize().height()
+                have = self.rail.height() - 2
+                tight = False
+                if have > 100 and need > have and rows:
+                    tight = True
+                    self.on_fit and self.on_fit(avail_w, True)  # يخفي رقم الإصدار المنفصل أولاً
+                    need = self.lay.minimumSize().height()
+                    if need > have:
+                        n = len(rows) + (0 if self.on or self.rail_btn_ref is None else 1)
+                        h = max(34, 44 - -(-(need - have) // n))
+                        for b in rows:
+                            b.setFixedHeight(h)
+                        if not self.on and self.rail_btn_ref is not None:
+                            self.rail_btn_ref.setFixedHeight(h)
+                return tight
+            except RuntimeError:
+                return False
+
         def eventFilter(self, obj, ev):
             t = ev.type()
+            if obj is self.rail and t == QtCore.QEvent.Type.Resize:
+                QtCore.QTimer.singleShot(0, self.fit)
             if obj is self.ph and t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Show,
                                         QtCore.QEvent.Type.Hide):
                 if t == QtCore.QEvent.Type.Hide:
@@ -27761,6 +27801,7 @@ def qt_gui():
                 self.lay.setContentsMargins(5, 14, 5, 12)
             if self.on_labels:
                 self.on_labels(on)
+            QtCore.QTimer.singleShot(0, self.fit)
 
         def set_pinned(self, on, animate=True):
             """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
@@ -30910,6 +30951,18 @@ def qt_gui():
                 except RuntimeError:
                     pass
             self.rail_fx.on_labels = _head
+            self.rail_fx.rail_btn_ref = self.rail_btn
+
+            def _fit(avail_w, tight):
+                try:
+                    if self.rail_fx.on:  # الاسم يظهر فقط إن اتسع بجانب الشعار وزر الطي (لا يُقص)
+                        need_ = logo.width() + self.rail_btn.width() + app_name.sizeHint().width() + 16 + 12
+                        app_name.setVisible(avail_w >= need_)
+                    else:
+                        ver.setVisible(not tight)  # الطول ضيق: رقم الإصدار أولاً (في سطر الإغلاق حين يتمدد)
+                except RuntimeError:
+                    pass
+            self.rail_fx.on_fit = _fit
             _pin_changed(bool(cfg.get("rail_pinned", False)))
             if cfg.get("rail_pinned", False):
                 QtCore.QTimer.singleShot(0, lambda: self.rail_fx.set_pinned(True, animate=False))
@@ -43448,7 +43501,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28374), ('ui/screen_overlay.py', 30166), ('ui/web_portal.py', 30646), ('ui/main_window.py', 30697), ('bigscreen/main_bigscreen.py', 31058), ('ui/main_library.py', 31170), ('ui/main_game_page.py', 32048), ('ui/main_game_quality.py', 32977), ('ui/main_operations.py', 33127), ('ui/main_downloads.py', 34202), ('ui/main_play.py', 34771), ('ui/main_screen.py', 35249), ('update/main_update.py', 35670), ('ui/main_accounts_media.py', 35813), ('ui/main_stores.py', 36573), ('ui/main_web.py', 37141), ('ui/main_pages.py', 37380), ('ui/main_settings_extra.py', 38342), ('ui/main_nav.py', 38835), ('ui/main_jobs.py', 39036), ('ui/main_editor.py', 39834), ('ui/main_shared.py', 40199), ('bigscreen/gamepad.py', 40525), ('ui/qt_run.py', 41437), ('update/runtime_update.py', 41576), ('update/web_helper.py', 41791), ('update/sync.py', 42154), ('library/shared_library.py', 42375), ('update/icons.py', 42791), ('update/launch.py', 43452)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/arabic_text.py', 537), ('engines/formats_basic.py', 998), ('engines/renpy_qsp_formats.py', 1426), ('engines/rgss_formats.py', 2166), ('engines/twine_tyrano_godot_formats.py', 3372), ('engines/more_engines.py', 3743), ('engines/system4.py', 4505), ('engines/electron_js.py', 4896), ('translation/translator.py', 5242), ('engines/presets_detect.py', 6089), ('engines/html_unreal_wolf.py', 6422), ('engines/godot_kirikiri.py', 7719), ('engines/libgdx_java.py', 8475), ('platform/install_patches.py', 9167), ('engines/unity_infile.py', 10042), ('engines/fonts_live_hooks.py', 11846), ('engines/renpy_runtime.py', 13336), ('translation/original_mode.py', 14251), ('translation/names_live_server.py', 14400), ('translation/controller.py', 14909), ('library/library.py', 15840), ('library/covers_sgdb.py', 16663), ('library/youtube.py', 17782), ('library/versions_discovery.py', 17924), ('library/stores.py', 18484), ('library/storage.py', 19542), ('library/downloads.py', 19733), ('runners/wine_nwjs.py', 20324), ('runners/qsp_mkxp.py', 20859), ('runners/godot_runner.py', 22215), ('runners/electron_runner.py', 22357), ('support/reports.py', 22474), ('engines/renpy_sdk_xunity.py', 22920), ('translation/arabize_game.py', 23450), ('screen/screen_core.py', 23910), ('ui/cli.py', 25411), ('ui/tk_gui.py', 25476), ('ui/qt_config.py', 26043), ('ui/qt_start.py', 26441), ('ui/widgets_basic.py', 26581), ('ui/widgets_pages.py', 28415), ('ui/screen_overlay.py', 30207), ('ui/web_portal.py', 30687), ('ui/main_window.py', 30738), ('bigscreen/main_bigscreen.py', 31111), ('ui/main_library.py', 31223), ('ui/main_game_page.py', 32101), ('ui/main_game_quality.py', 33030), ('ui/main_operations.py', 33180), ('ui/main_downloads.py', 34255), ('ui/main_play.py', 34824), ('ui/main_screen.py', 35302), ('update/main_update.py', 35723), ('ui/main_accounts_media.py', 35866), ('ui/main_stores.py', 36626), ('ui/main_web.py', 37194), ('ui/main_pages.py', 37433), ('ui/main_settings_extra.py', 38395), ('ui/main_nav.py', 38888), ('ui/main_jobs.py', 39089), ('ui/main_editor.py', 39887), ('ui/main_shared.py', 40252), ('bigscreen/gamepad.py', 40578), ('ui/qt_run.py', 41490), ('update/runtime_update.py', 41629), ('update/web_helper.py', 41844), ('update/sync.py', 42207), ('library/shared_library.py', 42428), ('update/icons.py', 42844), ('update/launch.py', 43505)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

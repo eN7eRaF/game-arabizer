@@ -215,6 +215,18 @@ class Main(QtWidgets.QMainWindow):
             except RuntimeError:
                 pass
         self.rail_fx.on_labels = _head
+        self.rail_fx.rail_btn_ref = self.rail_btn
+
+        def _fit(avail_w, tight):
+            try:
+                if self.rail_fx.on:  # الاسم يظهر فقط إن اتسع بجانب الشعار وزر الطي (لا يُقص)
+                    need_ = logo.width() + self.rail_btn.width() + app_name.sizeHint().width() + 16 + 12
+                    app_name.setVisible(avail_w >= need_)
+                else:
+                    ver.setVisible(not tight)  # الطول ضيق: رقم الإصدار أولاً (في سطر الإغلاق حين يتمدد)
+            except RuntimeError:
+                pass
+        self.rail_fx.on_fit = _fit
         _pin_changed(bool(cfg.get("rail_pinned", False)))
         if cfg.get("rail_pinned", False):
             QtCore.QTimer.singleShot(0, lambda: self.rail_fx.set_pinned(True, animate=False))

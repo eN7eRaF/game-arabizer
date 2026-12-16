@@ -321,6 +321,37 @@ def drive():
         assert not w.rail_head[2].isVisible() and w.rail_btn.geometry().top() > w.logo_btn.geometry().bottom(), \
             "زر التوسيع ليس تحت الشعار حين يُطوى"
         assert w.ver_lbl.isVisible()
+        # أصغر نافذة (960×640): الشريط يتكيّف مع مساحته الفعلية — مطوياً لا يختبئ زر الطي تحت الشعار ولا يتراكب
+        # شيء، وممدداً لا تتجاوز الصفوف حافته (كانت الأيقونات مقصوصة عند المستخدم)
+        _sz = w.size()
+        w.resize(960, 640)
+        yield 500
+        rail_ = w.navs[0].parentWidget()
+        _vis = [b_ for b_ in w.navs + [w.search_btn, w.theme_btn] if b_.isVisible()]
+
+        def _inside(tag_):
+            r_ = rail_.rect()
+            for b_ in _vis + [w.rail_btn]:
+                g_ = b_.geometry() if b_.parentWidget() is rail_ else \
+                    QtCore.QRect(b_.mapTo(rail_, QtCore.QPoint(0, 0)), b_.size())
+                assert r_.contains(g_), "%s: «%s» خارج الشريط %s ⊄ %s" % (tag_, b_.accessibleName(), g_, r_)
+            ys_ = sorted((b_.mapTo(rail_, QtCore.QPoint(0, 0)).y(), b_.height()) for b_ in _vis)
+            for (y1, h1), (y2, _h2) in zip(ys_, ys_[1:]):
+                assert y1 + h1 <= y2, "%s: أزرار الشريط متراكبة" % tag_
+        _inside("مطوي")
+        lg_ = w.logo_btn.mapTo(rail_, QtCore.QPoint(0, 0)).y() + w.logo_btn.height()
+        assert w.rail_btn.mapTo(rail_, QtCore.QPoint(0, 0)).y() >= lg_, "زر الطي تحت الشعار في النافذة الصغيرة"
+        w.rail_btn.click()
+        yield 500
+        _inside("ممدد")
+        _hn2 = w.rail_head[2]
+        assert not _hn2.isVisible() or _hn2.width() >= _hn2.sizeHint().width(), "اسم البرنامج مقصوص"
+        shot(w, "rail_expanded_small")
+        w.rail_btn.click()
+        yield 450
+        w.resize(_sz)
+        yield 300
+        ok("✔ الشريط في أصغر نافذة: لا تراكب ولا قصّ، مطوياً وممدداً")
         w.go(0)
         yield 300
         # الإشعارات: إشعاران على الأكثر، و«تم تعريب» المتتالية تُجمع في إشعار واحد (كانت تتكدس فوق المحتوى)
