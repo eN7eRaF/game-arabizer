@@ -1197,16 +1197,7 @@ def _unzip_to(arc, dest):
             raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
         subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", dest], capture_output=True, timeout=600)
     else:
-        import zipfile
-        with zipfile.ZipFile(arc) as z:
-            for zi in z.infolist():
-                z.extract(zi, dest)
-                mode = (zi.external_attr >> 16) & 0o777
-                if mode:
-                    try:
-                        os.chmod(os.path.join(dest, zi.filename), mode)
-                    except OSError:
-                        pass
+        safe_extract(arc, dest)
     shutil.rmtree(os.path.join(dest, "__MACOSX"), ignore_errors=True)
 
 

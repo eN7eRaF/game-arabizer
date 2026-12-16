@@ -2,6 +2,7 @@
 core/header.py
 core/startup_guard.py
 core/telemetry.py
+core/safe_archive.py
 core/arabic_text.py
 engines/formats_basic.py
 engines/renpy_qsp_formats.py

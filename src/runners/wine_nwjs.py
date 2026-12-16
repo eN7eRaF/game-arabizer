@@ -155,13 +155,11 @@ def wine_doctor(step=print, log=print, install_wine=True, install_gst=False, pro
     wine, app = find_wine()
     if not wine and mac and install_wine:
         step("⏳ تحميل Wine Staging %s (حوالي 200 ميغابايت)..." % WINE_TAG)
-        import tarfile
         arc = download(WINE_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_URL)), progress)
         dest = os.path.expanduser("~/Applications")
         os.makedirs(dest, exist_ok=True)
         step("⏳ فك الضغط إلى %s ..." % dest)
-        with tarfile.open(arc) as t:
-            t.extractall(dest)
+        safe_extract(arc, dest)
         try:
             os.remove(arc)
         except OSError:
@@ -309,7 +307,6 @@ def find_nwjs():
 def install_nwjs(progress=None, step=print):
     """يحمّل NW.js الرسمي (مرة واحدة، حوالي 100 ميغابايت)."""
     import subprocess
-    import tarfile
     err = None
     vers = []
     try:  # أحدث نسخة مستقرة رسمية، ثم النسخ المجرَّبة
@@ -339,11 +336,7 @@ def install_nwjs(progress=None, step=print):
                     raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
                 subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", tmp], capture_output=True, timeout=120)
             else:
-                with tarfile.open(arc) as t:
-                    try:
-                        t.extractall(tmp, filter="tar")
-                    except TypeError:
-                        t.extractall(tmp)
+                safe_extract(arc, tmp)
             if os.path.isdir(dest):
                 import shutil
                 shutil.rmtree(dest, ignore_errors=True)

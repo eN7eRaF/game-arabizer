@@ -1840,7 +1840,6 @@ class StoreUnzipModes(unittest.TestCase):
             zl.external_attr = (stat.S_IFLNK | 0o777) << 16
             z.writestr(zl, "A")
             z.writestr("Game.app/Contents/Resources/data.pck", b"PCK")
-            z.writestr("../escape.txt", b"no")
         dest = os.path.join(HOME, "unz")
         APP.unzip_keep_modes(zp, dest)
         exe = os.path.join(dest, "Game.app", "Contents", "MacOS", "Game")
@@ -1848,6 +1847,11 @@ class StoreUnzipModes(unittest.TestCase):
         cur = os.path.join(dest, "Game.app", "Contents", "Frameworks", "X.framework", "Versions", "Current")
         self.assertTrue(os.path.islink(cur))
         self.assertEqual(os.readlink(cur), "A")
+        # مسار يخرج من مجلد اللعبة: يُرفض الأرشيف كله بخطأ واضح (كان يُتخطى بصمت) — تفاصيله في SafeExtract
+        with zipfile.ZipFile(zp, "w") as z:
+            z.writestr("../escape.txt", b"no")
+        with self.assertRaises(APP.UnsafeArchiveError):
+            APP.unzip_keep_modes(zp, dest)
         self.assertFalse(os.path.exists(os.path.join(HOME, "escape.txt")))
 
     def test_fix_exec_bits_repairs_old_installs(self):
@@ -3383,6 +3387,172 @@ class F95ComAttachments(unittest.TestCase):
         self.assertEqual(APP._f95_img("https://preview.f95zone.com/2024/01/1_a.png"),
                          "https://attachments.f95zone.com/2024/01/1_a.png")
         self.assertEqual(APP._f95_img("//preview.f95zone.to/x/y.jpg"), "https://attachments.f95zone.to/x/y.jpg")
+
+
+class SafeExtract(unittest.TestCase):
+    """Zip-Slip: أرشيف منزّل لا يكتب خارج مجلد الوجهة، بلا رجوع صامت للفك غير الآمن؛ والأرشيف السليم يُفك
+    كاملاً بصلاحيات التشغيل وروابطه الداخلية. الفحص يمر بمرشّح tar الرسمي وبالفحص اليدوي (بايثون الماك 3.9)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="arc-")
+        self.dest = os.path.join(self.tmp, "out", "dest")
+        self.outside = os.path.join(self.tmp, "out")
+        os.makedirs(self.dest)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _zip(self, entries):
+        import stat
+        import zipfile
+        p = os.path.join(self.tmp, "a.zip")
+        with zipfile.ZipFile(p, "w") as z:
+            for name, data, mode in entries:
+                zi = zipfile.ZipInfo(name)
+                zi.external_attr = mode << 16
+                z.writestr(zi, data)
+        return p
+
+    def _tar(self, entries):
+        import tarfile
+        p = os.path.join(self.tmp, "a.tar.gz")
+        with tarfile.open(p, "w:gz") as t:
+            for name, kind, val, mode in entries:
+                ti = tarfile.TarInfo(name)
+                ti.mode = mode
+                if kind == "sym":
+                    ti.type, ti.linkname = tarfile.SYMTYPE, val
+                    t.addfile(ti)
+                elif kind == "hard":
+                    ti.type, ti.linkname = tarfile.LNKTYPE, val
+                    t.addfile(ti)
+                else:
+                    ti.size = len(val)
+                    t.addfile(ti, io.BytesIO(val))
+        return p
+
+    def _both_tar_paths(self):
+        """مرة بمرشّح data الرسمي (إن وُجد)، ومرة بالفحص اليدوي كأن بايثون قديم بلا filter."""
+        import tarfile
+        yield "data" if hasattr(tarfile, "data_filter") else "manual"
+        saved = getattr(tarfile, "data_filter", None)
+        if saved is None:
+            return
+        del tarfile.data_filter
+        try:
+            yield "manual"
+        finally:
+            tarfile.data_filter = saved
+
+    def _assert_nothing_outside(self):
+        self.assertEqual(sorted(os.listdir(self.outside)), ["dest"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil")))
+
+    def test_zip_dotdot_rejected(self):
+        p = self._zip([("ok.txt", b"1", 0o644), ("../evil.txt", b"x", 0o644)])
+        with self.assertRaises(APP.UnsafeArchiveError):
+            APP.safe_extract(p, self.dest)
+        self._assert_nothing_outside()
+        self.assertEqual(os.listdir(self.dest), [], "الفحص قبل كتابة أي ملف")
+
+    def test_zip_absolute_rejected(self):
+        for name in ("/tmp/arabizer-evil.txt", "C:\\evil.txt", "..\\evil.txt"):
+            p = self._zip([(name, b"x", 0o644)])
+            with self.assertRaises(APP.UnsafeArchiveError, msg=name):
+                APP.safe_extract(p, self.dest)
+        self.assertFalse(os.path.exists("/tmp/arabizer-evil.txt"))
+        self._assert_nothing_outside()
+
+    @unittest.skipIf(os.name == "nt", "الروابط الرمزية")
+    def test_zip_symlink_outside_rejected(self):
+        import stat
+        for entries in ([("lnk", b"../..", stat.S_IFLNK | 0o777)],
+                        [("lnk", b"/etc", stat.S_IFLNK | 0o777)],
+                        [("lnk", b"../../..", stat.S_IFLNK | 0o777), ("lnk/evil.txt", b"x", 0o644)]):
+            p = self._zip(entries)
+            with self.assertRaises(APP.UnsafeArchiveError):
+                APP.safe_extract(p, self.dest)
+        self._assert_nothing_outside()
+
+    @unittest.skipIf(os.name == "nt", "الروابط الرمزية")
+    def test_existing_symlink_not_followed(self):
+        os.symlink(self.outside, os.path.join(self.dest, "lnk"))
+        p = self._zip([("lnk/evil.txt", b"x", 0o644)])
+        with self.assertRaises(APP.UnsafeArchiveError):
+            APP.safe_extract(p, self.dest)
+        self._assert_nothing_outside()
+
+    @unittest.skipIf(os.name == "nt", "الروابط الرمزية")
+    def test_tar_symlink_outside_rejected(self):
+        for how in self._both_tar_paths():
+            for entries in ([("lnk", "sym", "../../x", 0o777)],
+                            [("lnk", "sym", "/etc", 0o777)],
+                            [("d/lnk", "sym", "../..", 0o777), ("d/lnk/evil", "file", b"x", 0o644)],
+                            [("hl", "hard", "../evil", 0o644)],
+                            [("../evil", "file", b"x", 0o644)],
+                            [("/tmp/arabizer-evil", "file", b"x", 0o644)]):
+                p = self._tar(entries)
+                with self.assertRaises(APP.UnsafeArchiveError, msg="%s %s" % (how, entries)):
+                    APP.safe_extract(p, self.dest)
+                self._assert_nothing_outside()
+                shutil.rmtree(self.dest)
+                os.makedirs(self.dest)
+        self.assertFalse(os.path.exists("/tmp/arabizer-evil"))
+
+    def _check_good(self):
+        self.assertEqual(_read(os.path.join(self.dest, "Game.app/Contents/MacOS/game")), "#!/bin/sh\n")
+        self.assertEqual(_read(os.path.join(self.dest, "data/a.txt")), "hello")
+        if os.name != "nt":
+            self.assertTrue(os.stat(os.path.join(self.dest, "Game.app/Contents/MacOS/game")).st_mode & 0o100)
+            lnk = os.path.join(self.dest, "Game.app/Contents/Current")
+            self.assertTrue(os.path.islink(lnk))
+            self.assertEqual(os.readlink(lnk), "MacOS")
+
+    def test_good_zip_keeps_modes_and_links(self):
+        import stat
+        p = self._zip([("Game.app/Contents/MacOS/game", b"#!/bin/sh\n", stat.S_IFREG | 0o755),
+                       ("Game.app/Contents/Current", b"MacOS", stat.S_IFLNK | 0o777),
+                       ("data/", b"", stat.S_IFDIR | 0o755), ("data/a.txt", b"hello", stat.S_IFREG | 0o644)])
+        APP.safe_extract(p, self.dest)
+        self._check_good()
+        APP.unzip_keep_modes(p, self.dest)  # فوق ملفات موجودة: يستبدلها
+        self._check_good()
+
+    def test_good_tar_keeps_modes_and_links(self):
+        for how in self._both_tar_paths():
+            p = self._tar([("Game.app/Contents/MacOS/game", "file", b"#!/bin/sh\n", 0o755),
+                           ("Game.app/Contents/Current", "sym", "MacOS", 0o777),
+                           ("data/a.txt", "file", b"hello", 0o644)])
+            APP.safe_extract(p, self.dest)
+            self._check_good()
+            shutil.rmtree(self.dest)
+            os.makedirs(self.dest)
+
+    def test_tar_stream(self):
+        import tarfile
+        p = self._tar([("data/a.txt", "file", b"hello", 0o644), ("Game.app/Contents/MacOS/game", "file", b"#!/bin/sh\n", 0o755),
+                       ("Game.app/Contents/Current", "sym", "MacOS", 0o777)])
+        with open(p, "rb") as f, tarfile.open(fileobj=f, mode="r|gz") as t:
+            APP.safe_extract(t, self.dest)
+        self._check_good()
+        p = self._tar([("../evil", "file", b"x", 0o644)])
+        with open(p, "rb") as f, tarfile.open(fileobj=f, mode="r|gz") as t:
+            with self.assertRaises(APP.UnsafeArchiveError):
+                APP.safe_extract(t, self.dest)
+        self._assert_nothing_outside()
+
+    def test_no_raw_extractall_left(self):
+        """كل فك أرشيف يمر بـ safe_extract: لا extractall خارج src/core/safe_archive.py."""
+        src = os.path.join(H.REPO, "src")
+        bad = []
+        for d, _, fns in os.walk(src):
+            for n in fns:
+                if n.endswith(".py") and n != "safe_archive.py":
+                    for i, ln in enumerate(_read(os.path.join(d, n)).splitlines(), 1):
+                        code = ln.split("#")[0]
+                        if re.search(r"\.extractall\(|\bz\.extract\(|\bt\.extract\(", code):
+                            bad.append("%s:%d" % (os.path.relpath(os.path.join(d, n), src), i))
+        self.assertEqual(bad, [])
 
 
 if __name__ == "__main__":
