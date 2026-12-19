@@ -1394,6 +1394,46 @@ class GameStoreKind(unittest.TestCase):
         self.assertTrue(f is not None)
 
 
+class PluginCodesIntact(unittest.TestCase):
+    """تقرير Island Saga: خيار «\\picture[fasttravel_1]» (SRD_PictureChoices) ظهر «صورة[fasttravel_1]»
+    بدل الصورة. ترجمة فقدت رمز إضافة لا تُكتب في اللعبة، وتُعاد ترجمتها."""
+
+    def test_lost_plugin_code_rejected(self):
+        src = "\\picture[fasttravel_1]"
+        self.assertFalse(APP.code_intact(src, "\\صورة[fasttravel_1]"))
+        self.assertFalse(APP.code_intact(src, "صورة[fasttravel_1]"))
+        self.assertTrue(APP.code_intact(src, src))
+        self.assertTrue(APP.code_intact("\\picture[town] Go", "\\picture[town] اذهب"))
+        # \\n[2] يُكتب كلمة قبل الترجمة عمداً (أسماء القرابة): لا يُرفض
+        self.assertTrue(APP.code_intact("Hi \\n[2]", "مرحباً أختي"))
+
+    def test_bad_memory_not_written(self):
+        tmp = tempfile.mkdtemp(prefix="pic-")
+        try:
+            root = H.copy_fixture("rpgmv_mini", tmp)
+            d = os.path.join(root, "www", "data")
+            m = json.loads(_read(os.path.join(d, "Map001.json")))
+            ch = ["\\picture[fasttravel_1]", "\\picture[fasttravel_2] Town"]
+            m["events"][1]["pages"][0]["list"][0:0] = [{"code": 102, "indent": 0, "parameters": [ch, -1, 0, 2, 0]}]
+            _write(os.path.join(d, "Map001.json"), json.dumps(m))
+            res = APP.arabize_game(root, dict(APP.load_cfg(), provider="google"),
+                                   APP.Callbacks(log=lambda x: None, status=lambda x: None))
+            self.assertTrue(res.get("ok"), res)
+            proj = res["proj"]
+            self.assertNotIn(ch[1], proj.missing())
+            proj.memory[ch[1]] = "صورة[fasttravel_2] مدينة"  # ترجمة قديمة/مشتركة فقدت الرمز
+            self.assertIn(ch[1], proj.missing())  # تُعاد ترجمتها
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class WineDownloadName(unittest.TestCase):
+    """Gcenx أعاد تسمية ملفات Wine للماك (osx64 ← macos-x64) فصار رابط التنزيل القديم 404."""
+
+    def test_url(self):
+        self.assertTrue(APP.WINE_URL.endswith("/wine-staging-%s-macos-x64.tar.xz" % APP.WINE_TAG), APP.WINE_URL)
+
+
 class KinshipActors(unittest.TestCase):
     """تقرير House Chores: \\n[7] اسم ممثل قيمته «Sis»؛ Google ترجم «your older \\n[7]» إلى «ابنك \\n[7]»
     وظهرت Sis بالإنجليزي من ملف الحفظ. الحل: كلمات القرابة تُكتب في الجملة قبل الترجمة ولا تُجمَّد رموزاً."""
