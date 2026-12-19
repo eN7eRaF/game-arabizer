@@ -897,6 +897,19 @@ def store_unpack(files, dest, plat, log=print):
     return "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
 
 
+def game_unpack(root, arc):
+    """يفك أرشيف لعبة داخل مجلدها (زر «فك الضغط هنا»). الأرشيف يبقى؛ حذفه يسأل عنه المستخدم."""
+    low = arc.lower()
+    if low.endswith(".zip"):
+        unzip_keep_modes(arc, root)
+    elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+        safe_extract(arc, root)
+    elif not _extract_rar_7z(arc, root):
+        raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) أو 7-Zip "
+                         "ثم حاول مرة أخرى." % os.path.basename(arc))
+    fix_exec_bits(root)
+
+
 def _archive_parts(f):
     """الأرشيف وأجزاؤه (name.part2.rar / name.7z.002) الموجودة بجانبه."""
     d, n = os.path.split(f)

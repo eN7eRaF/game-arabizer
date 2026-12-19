@@ -1257,6 +1257,39 @@ def drive():
             yield 200
             ok("✔ المشغّل المدمج: يظهر في نافذة الاختيار ويُحفظ")
 
+        state["step"] = "unpack archive"  # مجلد لعبة فيه ملف مضغوط فقط (Futa Concoction): «فك الضغط هنا»
+        import zipfile as _zf
+        _ud = os.path.join(home, "Games", "Zipped Game")
+        os.makedirs(_ud)
+        _arc = os.path.join(_ud, "ZippedGame_Win.zip")
+        with _zf.ZipFile(_arc, "w") as z_:
+            for dp_, _dn, fn_ in os.walk(rpgm):
+                for n_ in fn_:
+                    fp_ = os.path.join(dp_, n_)
+                    z_.write(fp_, os.path.join("Zipped Game", os.path.relpath(fp_, rpgm)))
+        _l1 = app_mod.lib_load()
+        app_mod.lib_save(_l1 + [{"path": _ud, "name": "Zipped Game", "engine": "custom", "label": "مخصص",
+                                 "total": 0, "done": 0, "added": time.time()}])
+        w.refresh_library()
+        w.open_game(_ud)
+        yield 300
+        _ub = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "gameUnpackBtn"]
+        assert _ub, "بطاقة «اللعبة لم تُفك بعد» لم تظهر"
+        shot(w, "unpack_card")
+        n_box = len(boxes)
+        _ub[0].click()
+        t_end = time.time() + 30
+        while (app_mod.lib_get(_ud) or {}).get("engine") != "rpgmaker":
+            assert time.time() < t_end, "اللعبة لم تُفك أو لم يُعد فحصها: %s" % (app_mod.lib_get(_ud),)
+            yield 200
+        yield 300
+        assert any(b_[0] == "box" and "فُكّت اللعبة" in b_[1] for b_ in boxes[n_box:]), boxes[n_box:]
+        assert os.path.isfile(_arc), "حُذف الملف المضغوط بلا موافقة"
+        assert not [b_ for b_ in w.findChildren(QtWidgets.QPushButton)
+                    if b_.accessibleName() == "gameUnpackBtn" and b_.isVisible()], "البطاقة بقيت بعد الفك"
+        app_mod.lib_save(_l1)
+        ok("✔ «فك الضغط هنا»: تُفك اللعبة، يُعاد فحصها (RPG Maker)، والأرشيف لا يُحذف إلا بموافقة")
+
         state["step"] = "big screen"
         w.set_big(True)
         yield 800
