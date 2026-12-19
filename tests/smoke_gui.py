@@ -676,11 +676,17 @@ def drive():
         w.job_title.setText("✔ لعبة تجريبية")
         yield 100
         w._prog_autohide()
-        assert not w.prog_card.isVisible(), "بطاقة التعريب المكتمل لم تختفِ (لعبة موقوفة في الانتظار)"
+        assert w.prog_card.isHidden(), "بطاقة التعريب المكتمل لم تختفِ (لعبة موقوفة في الانتظار)"
         w.prog_card.show()
         w.job_title.setText("⚠ لعبة تجريبية")
         w._prog_autohide()
-        assert w.prog_card.isVisible(), "بطاقة الخطأ اختفت قبل أن يقرأها المستخدم"
+        assert not w.prog_card.isHidden(), "بطاقة الخطأ اختفت قبل أن يقرأها المستخدم"
+        w.go(3)  # المستخدم في صفحة أخرى حين انتهى التعريب: البطاقة (في صفحة المكتبة) تختفي أيضاً
+        yield 100
+        w.job_title.setText("✔ لعبة تجريبية")
+        w._prog_autohide()
+        assert w.prog_card.isHidden(), "بطاقة التعريب بقيت لأن المستخدم كان في صفحة أخرى"
+        w.go(0)
         w.prog_card.hide()
         w.jq[:] = jq0
         w.jq_paused.clear()
