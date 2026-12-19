@@ -1494,6 +1494,27 @@ class GameInSubfolder(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class RpgmRewrapLro(unittest.TestCase):
+    """تقرير Futa Concoction (VisuMZ MessageCore): السطر الثاني من رسالة ظهر بكلمات مقلوبة. العربي مجهّز بترتيب العرض
+    وكل سطر يبدأ بـ LRO، والإضافة تعيد لفّ الأسطر فيبدأ سطر جديد بلا LRO ويقلبه المتصفح. كل جزء يُرسم يأخذ LRO."""
+
+    def test_drawtext_prefixes_lro(self):
+        import shutil as _sh
+        import subprocess as _sp
+        if not _sh.which("node"):
+            self.skipTest("node غير متاح")
+        js = APP.RPGM_LIVE_JS.replace("__PORT__", "1").replace("__MODE__", "reshape_reverse_lro") \
+            .replace("__WRAP__", "0").replace("__NAMES__", "{}")
+        prog = ("var window={};var drawn=[];function Bitmap(){};Bitmap.prototype.drawText=function(t){drawn.push(t)};"
+                "var XMLHttpRequest=function(){this.open=function(){};this.send=function(){throw 1}};\n" + js +
+                "\nvar b=new Bitmap();b.drawText('\\uFEE6\\uFEDC\\uFEDF\\uFEED');b.drawText('\\u202D\\uFEE6\\uFEDC');"
+                "b.drawText('Hello');console.log(JSON.stringify(drawn));process.exit(0);")
+        r = _sp.run(["node", "-e", prog], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out, ["\u202d\ufee6\ufedc\ufedf\ufeed", "\u202d\ufee6\ufedc", "Hello"])
+
+
 class UiFreezeWatch(unittest.TestCase):
     """ستيم دك: «بمجرد ما أفتح البرنامج شوي يتجمد». المراقب يسجّل مكان توقف الواجهة (يدخل التقرير)."""
 

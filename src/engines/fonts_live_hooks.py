@@ -218,8 +218,13 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     // كل نص يُرسم (القوائم ونصوص الإضافات): يُترجم في الخلفية ثم تُحدَّث النوافذ
     if (typeof Bitmap !== "undefined") {
         var _draw = Bitmap.prototype.drawText;
+        var PF = /[\uFB50-\uFDFF\uFE70-\uFEFF]/;
         Bitmap.prototype.drawText = function (text) {
             if (typeof text === "string" && text.length > 1) { arguments[0] = tr(text, false); }
+            // العربي مجهّز مسبقاً بترتيب العرض ويبدأ كل سطر بـ LRO. إضافات الرسائل التي تعيد لفّ الأسطر
+            // (VisuMZ MessageCore في Futa Concoction) تبدأ سطراً جديداً بلا LRO فيقلبه المتصفح ثانية: نضيفه لكل جزء يُرسم
+            var t = arguments[0];
+            if (typeof t === "string" && t.charAt(0) !== "\u202D" && PF.test(t)) { arguments[0] = "\u202D" + t; }
             return _draw.apply(this, arguments);
         };
     }
