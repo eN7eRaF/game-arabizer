@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.100.1"
+VERSION = "5.100.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -5397,6 +5397,43 @@ def install_electron_css(info, log=print):
                 log("Electron: اتجاه الفقرات العربية من اليمين (%s)" % os.path.basename(css))
         except OSError as e:
             log("تعذر تعديل %s: %s" % (css, e))
+
+
+# ---------------- Cocos Creator (داخل Electron/NW.js): ملفات assets/*/import/*.json ----------------
+# بعض الألعاب (Village Rhapsody / 乡村狂想曲) تخفي ملفات JSON بـ XOR: يبدأ الملف بالمفتاح نفسه نصاً
+# («qingyoo0316») ثم البيانات بعده مشفّرة به. ليست حماية نسخ: المفتاح مكتوب في رأس كل ملف.
+def cocos_xor_decode(data):
+    """يعيد (المفتاح، النص) لملف JSON مخفي بمفتاح في رأسه، أو (None، data) إن كان عادياً."""
+    if not data or data[:1] in (b"[", b"{"):
+        return None, data
+    n = 0
+    while n < min(len(data), 40) and 0x21 <= data[n] < 0x7f:
+        n += 1
+    for k in range(n, 3, -1):
+        key = data[:k]
+        body = data[k:]
+        head = bytes(b ^ key[i % k] for i, b in enumerate(body[:64]))
+        if head[:1] in (b"[", b"{") and all(c in b"\t\n\r" or 0x20 <= c < 0x7f or c >= 0x80 for c in head[:32]):
+            out = bytes(b ^ key[i % k] for i, b in enumerate(body))
+            try:
+                json.loads(out.decode("utf-8"))
+            except Exception:  # noqa
+                continue
+            return key, out
+    return None, data
+
+
+def is_cocos_game(root):
+    """لعبة Cocos Creator: cocos2d-js*.js مع مجلد assets فيه config*.json."""
+    for d in (root, os.path.join(root, "resources", "app"), os.path.join(root, "resources", "app", "game"),
+              os.path.join(root, "www"), os.path.join(root, "game")):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        if any(n.startswith("cocos2d-js") and n.endswith(".js") for n in names) and os.path.isdir(os.path.join(d, "assets")):
+            return d
+    return None
 
 
 _NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
@@ -23590,6 +23627,73 @@ def _report_wolf_archives(z, root, max_one=4 * 1024 * 1024):
     z.writestr("game/wolf/game_dir.txt", "\n".join(top))
 
 
+_TEXTY_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]|[A-Za-z]{2,}[ ,.!?'][A-Za-z]")
+
+
+def _report_cocos(z, base, max_total=60 * 1024 * 1024):
+    """ألعاب Cocos Creator: أين النصوص؟ يفك ملفات import/*.json (ومنها المخفية بـ XOR بمفتاح في رأسها)، ويعد النصوص
+    المقروءة في كل ملف، ويحفظ عينات منها ومن أكثر الملفات نصاً، ونصوص الكود (main/index.js). لبناء دعم المحرك."""
+    rows, samples, total = [], {}, 0
+    keys = set()
+
+    def strings(o, path=""):
+        if isinstance(o, str):
+            if _TEXTY_RE.search(o) and len(o) < 2000 and "\nsize:" not in o:
+                yield path, o
+        elif isinstance(o, list):
+            for i, x in enumerate(o):
+                yield from strings(x, "%s[%d]" % (path, i))
+        elif isinstance(o, dict):
+            for k, x in o.items():
+                yield from strings(x, "%s.%s" % (path, k))
+    for dp, _dn, fn in os.walk(os.path.join(base, "assets")):
+        for n in fn:
+            if not n.endswith(".json") or n.startswith("config"):
+                continue
+            fp = os.path.join(dp, n)
+            try:
+                sz = os.path.getsize(fp)
+                if total + sz > max_total:
+                    continue
+                total += sz
+                with open(fp, "rb") as fh:
+                    key, data = cocos_xor_decode(fh.read())
+                if key:
+                    keys.add(key.decode("ascii", "replace"))
+                found = list(strings(json.loads(data.decode("utf-8", "replace"))))
+            except Exception as ex:  # noqa
+                rows.append((0, os.path.relpath(fp, base), "error: %s" % ex))
+                continue
+            if found:
+                rel = os.path.relpath(fp, base)
+                rows.append((len(found), rel, "xor" if key else "plain"))
+                samples[rel] = (found, data)
+    rows.sort(key=lambda r: -r[0])
+    z.writestr("game/cocos/summary.txt", "keys: %s\nfiles with text: %d\n\n" % (sorted(keys), len(samples)) +
+               "\n".join("%d\t%s\t%s" % r for r in rows[:400]))
+    out = []
+    for _c, rel, _k in rows[:25]:
+        if rel in samples:
+            out.append("== %s" % rel)
+            out += ["  %s\t%s" % (p, s[:200].replace("\n", "\\n")) for p, s in samples[rel][0][:60]]
+    z.writestr("game/cocos/strings.txt", "\n".join(out))
+    for _c, rel, _k in rows[:4]:
+        if rel in samples:
+            z.writestr("game/cocos/decoded__" + rel.replace("/", "__"), samples[rel][1][:300000])
+    lits = []
+    for js in glob.glob(os.path.join(glob.escape(base), "assets", "*", "index*.js")) + \
+            glob.glob(os.path.join(glob.escape(base), "src", "*.js")):
+        try:
+            t = open(js, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        hits = [m for m in re.findall(r'"((?:[^"\\\n]|\\.){2,300})"|\'((?:[^\'\\\n]|\\.){2,300})\'', t)
+                if _TEXTY_RE.search(m[0] or m[1])]
+        lits.append("== %s (%d)" % (os.path.relpath(js, base), len(hits)))
+        lits += ["  " + (a or b)[:200] for a, b in hits[:150]]
+    z.writestr("game/cocos/js_strings.txt", "\n".join(lits))
+
+
 def _renpy_base(root):
     g = find_renpy_game_dir(root) if root else None
     return (g, os.path.dirname(g)) if g else (None, None)
@@ -23749,6 +23853,12 @@ def make_report(entry=None, note=None):
                 z.writestr("game/tree.txt", "\n".join(listing))
                 if di.get("engine") == "wolf":
                     _report_wolf_archives(z, di.get("root") or root)
+                _cc = is_cocos_game(di.get("root") or root)
+                if _cc:
+                    try:
+                        _report_cocos(z, _cc)
+                    except Exception as ex:  # noqa
+                        z.writestr("game/cocos/error.txt", "%s" % ex)
                 # سجلات إضافات الترجمة داخل اللعبة (هل حمّلتها اللعبة؟ وأين توقفت؟)
                 for line in listing:
                     rel = line.rpartition("\t")[0]
@@ -44982,7 +45092,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3901), ('engines/system4.py', 4663), ('engines/electron_js.py', 5054), ('translation/translator.py', 5400), ('engines/presets_detect.py', 6243), ('engines/html_unreal_wolf.py', 6577), ('engines/godot_kirikiri.py', 7921), ('engines/libgdx_java.py', 8677), ('platform/install_patches.py', 9364), ('engines/unity_infile.py', 10388), ('engines/fonts_live_hooks.py', 12192), ('engines/renpy_runtime.py', 13682), ('translation/original_mode.py', 14597), ('translation/names_live_server.py', 14746), ('translation/controller.py', 15337), ('library/library.py', 16270), ('library/covers_sgdb.py', 17102), ('library/youtube.py', 18222), ('library/versions_discovery.py', 18364), ('library/stores.py', 18931), ('library/storage.py', 19961), ('library/downloads.py', 20153), ('library/game_versions.py', 20744), ('runners/wine_nwjs.py', 20896), ('runners/qsp_mkxp.py', 21710), ('runners/godot_runner.py', 23057), ('runners/love_nw_runner.py', 23199), ('runners/electron_runner.py', 23380), ('support/reports.py', 23497), ('engines/renpy_sdk_xunity.py', 23973), ('translation/arabize_game.py', 24503), ('screen/screen_core.py', 24963), ('ui/cli.py', 26464), ('ui/tk_gui.py', 26529), ('ui/qt_config.py', 27094), ('ui/qt_start.py', 27498), ('ui/widgets_basic.py', 27653), ('ui/widgets_pages.py', 29487), ('ui/screen_overlay.py', 31281), ('ui/web_portal.py', 31761), ('ui/main_window.py', 31812), ('bigscreen/main_bigscreen.py', 32185), ('ui/main_library.py', 32297), ('ui/main_game_page.py', 33175), ('ui/main_game_quality.py', 34129), ('ui/main_operations.py', 34279), ('ui/main_downloads.py', 35468), ('ui/main_game_update.py', 36041), ('ui/main_play.py', 36239), ('ui/main_screen.py', 36730), ('update/main_update.py', 37151), ('ui/main_accounts_media.py', 37294), ('ui/main_stores.py', 38088), ('ui/main_web.py', 38656), ('ui/main_pages.py', 38901), ('ui/main_settings_extra.py', 39869), ('ui/main_nav.py', 40362), ('ui/main_jobs.py', 40566), ('ui/main_editor.py', 41368), ('ui/main_shared.py', 41733), ('bigscreen/gamepad.py', 42059), ('ui/qt_run.py', 42971), ('update/runtime_update.py', 43110), ('update/web_helper.py', 43325), ('update/sync.py', 43688), ('library/shared_library.py', 43909), ('update/icons.py', 44325), ('update/launch.py', 44986)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3901), ('engines/system4.py', 4663), ('engines/electron_js.py', 5054), ('translation/translator.py', 5437), ('engines/presets_detect.py', 6280), ('engines/html_unreal_wolf.py', 6614), ('engines/godot_kirikiri.py', 7958), ('engines/libgdx_java.py', 8714), ('platform/install_patches.py', 9401), ('engines/unity_infile.py', 10425), ('engines/fonts_live_hooks.py', 12229), ('engines/renpy_runtime.py', 13719), ('translation/original_mode.py', 14634), ('translation/names_live_server.py', 14783), ('translation/controller.py', 15374), ('library/library.py', 16307), ('library/covers_sgdb.py', 17139), ('library/youtube.py', 18259), ('library/versions_discovery.py', 18401), ('library/stores.py', 18968), ('library/storage.py', 19998), ('library/downloads.py', 20190), ('library/game_versions.py', 20781), ('runners/wine_nwjs.py', 20933), ('runners/qsp_mkxp.py', 21747), ('runners/godot_runner.py', 23094), ('runners/love_nw_runner.py', 23236), ('runners/electron_runner.py', 23417), ('support/reports.py', 23534), ('engines/renpy_sdk_xunity.py', 24083), ('translation/arabize_game.py', 24613), ('screen/screen_core.py', 25073), ('ui/cli.py', 26574), ('ui/tk_gui.py', 26639), ('ui/qt_config.py', 27204), ('ui/qt_start.py', 27608), ('ui/widgets_basic.py', 27763), ('ui/widgets_pages.py', 29597), ('ui/screen_overlay.py', 31391), ('ui/web_portal.py', 31871), ('ui/main_window.py', 31922), ('bigscreen/main_bigscreen.py', 32295), ('ui/main_library.py', 32407), ('ui/main_game_page.py', 33285), ('ui/main_game_quality.py', 34239), ('ui/main_operations.py', 34389), ('ui/main_downloads.py', 35578), ('ui/main_game_update.py', 36151), ('ui/main_play.py', 36349), ('ui/main_screen.py', 36840), ('update/main_update.py', 37261), ('ui/main_accounts_media.py', 37404), ('ui/main_stores.py', 38198), ('ui/main_web.py', 38766), ('ui/main_pages.py', 39011), ('ui/main_settings_extra.py', 39979), ('ui/main_nav.py', 40472), ('ui/main_jobs.py', 40676), ('ui/main_editor.py', 41478), ('ui/main_shared.py', 41843), ('bigscreen/gamepad.py', 42169), ('ui/qt_run.py', 43081), ('update/runtime_update.py', 43220), ('update/web_helper.py', 43435), ('update/sync.py', 43798), ('library/shared_library.py', 44019), ('update/icons.py', 44435), ('update/launch.py', 45096)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

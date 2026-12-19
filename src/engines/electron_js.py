@@ -345,3 +345,40 @@ def install_electron_css(info, log=print):
                 log("Electron: اتجاه الفقرات العربية من اليمين (%s)" % os.path.basename(css))
         except OSError as e:
             log("تعذر تعديل %s: %s" % (css, e))
+
+
+# ---------------- Cocos Creator (داخل Electron/NW.js): ملفات assets/*/import/*.json ----------------
+# بعض الألعاب (Village Rhapsody / 乡村狂想曲) تخفي ملفات JSON بـ XOR: يبدأ الملف بالمفتاح نفسه نصاً
+# («qingyoo0316») ثم البيانات بعده مشفّرة به. ليست حماية نسخ: المفتاح مكتوب في رأس كل ملف.
+def cocos_xor_decode(data):
+    """يعيد (المفتاح، النص) لملف JSON مخفي بمفتاح في رأسه، أو (None، data) إن كان عادياً."""
+    if not data or data[:1] in (b"[", b"{"):
+        return None, data
+    n = 0
+    while n < min(len(data), 40) and 0x21 <= data[n] < 0x7f:
+        n += 1
+    for k in range(n, 3, -1):
+        key = data[:k]
+        body = data[k:]
+        head = bytes(b ^ key[i % k] for i, b in enumerate(body[:64]))
+        if head[:1] in (b"[", b"{") and all(c in b"\t\n\r" or 0x20 <= c < 0x7f or c >= 0x80 for c in head[:32]):
+            out = bytes(b ^ key[i % k] for i, b in enumerate(body))
+            try:
+                json.loads(out.decode("utf-8"))
+            except Exception:  # noqa
+                continue
+            return key, out
+    return None, data
+
+
+def is_cocos_game(root):
+    """لعبة Cocos Creator: cocos2d-js*.js مع مجلد assets فيه config*.json."""
+    for d in (root, os.path.join(root, "resources", "app"), os.path.join(root, "resources", "app", "game"),
+              os.path.join(root, "www"), os.path.join(root, "game")):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        if any(n.startswith("cocos2d-js") and n.endswith(".js") for n in names) and os.path.isdir(os.path.join(d, "assets")):
+            return d
+    return None
