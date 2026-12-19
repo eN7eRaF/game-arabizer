@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.97.0"
+VERSION = "5.97.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -7718,12 +7718,59 @@ class WolfHandler(Handler):
             o.write(nb)
 
 
+# مفاتيح أرشيفات WOLF 2.x الثابتة (محرك DXLib، كما في أداة WolfDec مفتوحة المصدر): للتعرّف على الإصدار فقط
+_DXA_V2_KEYS = (bytes([0x0f, 0x53, 0xe1, 0x3e, 0x04, 0x37, 0x12, 0x17, 0x60, 0x0f, 0x53, 0xe1]),  # 2.01
+                bytes([0x4c, 0xd9, 0x2a, 0xb7, 0x28, 0x9b, 0xac, 0x07, 0x3e, 0x77, 0xec, 0x4c]),  # 2.10
+                bytes([0x38, 0x50, 0x40, 0x28, 0x72, 0x4f, 0x21, 0x70, 0x3b, 0x73, 0x35, 0x38]))  # 2.20
+
+
+def _dxa_key(src):
+    """مفتاح XOR من نص المفتاح (KeyCreate في أرشيف DXLib الإصدار 5 و 6)."""
+    k = bytearray((src * 12)[:12])
+
+    def rot(b, n):
+        return ((b >> n) | (b << (8 - n))) & 0xff
+    k[0] = ~k[0] & 0xff
+    k[1] = rot(k[1], 4)
+    k[2] ^= 0x8a
+    k[3] = ~rot(k[3], 4) & 0xff
+    k[4] = ~k[4] & 0xff
+    k[5] ^= 0xac
+    k[6] = ~k[6] & 0xff
+    k[7] = ~rot(k[7], 3) & 0xff
+    k[8] = rot(k[8], 5)
+    k[9] ^= 0x7f
+    k[10] = rot(k[10], 4) ^ 0xd6
+    k[11] ^= 0xcc
+    return bytes(k)
+
+
+def wolf_v2_archive(path):
+    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+    except OSError:
+        return False
+    for src in _DXA_V2_KEYS:
+        k = _dxa_key(src)
+        h = bytes(head[i] ^ k[i] for i in range(len(head)))
+        if h[:2] == b"DX" and h[2] in (5, 6) and h[3] == 0:
+            return True
+    return False
+
+
 def wolf_files(f):
     """ملفات النصوص في لعبة WOLF مفكوكة، أو (None، سبب)."""
     bd = os.path.join(f, "Data", "BasicData")
     gd = os.path.join(bd, "Game.dat")
     if not os.path.isfile(gd):
-        if glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf")):
+        arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
+        if arcs and any(wolf_v2_archive(a) for a in arcs if os.path.basename(a).lower() == "basicdata.wolf"):
+            # Sister Travel (ستيم دك): WOLF 2.20 — فكّ الأرشيف لا يفيد، نصوصها بترميز لا يتسع للعربية
+            return None, ("هذه لعبة WOLF RPG Editor 2.x: نصوصها بترميز Shift-JIS الياباني الذي لا يتسع للحروف العربية، "
+                          "فتعريب ملفاتها غير ممكن. استخدم «ترجمة الشاشة» لقراءة نصوصها بالعربي أثناء اللعب.")
+        if arcs:
             return None, ("بيانات هذه اللعبة مضغوطة في أرشيفات ‎.wolf‎؛ فكّها أولاً بأداة مثل WolfDec "
                           "ثم اختر مجلد اللعبة من جديد.")
         return None, "لم أجد Data/BasicData/Game.dat."
@@ -20580,6 +20627,33 @@ def runner_name(k, entry=None, c=None):
     return dict(WIN_RUNNERS).get(k, k or "").split(" (")[0]
 
 
+def _vdf_value(path, key):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            m = re.search(r'"%s"\s+"([^"]*)"' % re.escape(key), f.read())
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def proton_command(tool, exe):
+    """أمر تشغيل Proton كما يفعل Steam: نسخ Proton الحديثة تعمل داخل «Steam Linux Runtime» (sniper) الذي
+    يطلبه toolmanifest.vdf. تشغيل proton مباشرة بدونه يفتح Wine بلا اللعبة (تقرير ستيم دك، Proton 11).
+    يعيد (الأمر، مجلدات الأدوات لـ STEAM_COMPAT_TOOL_PATHS)."""
+    pdir = os.path.dirname(tool)
+    need = _vdf_value(os.path.join(pdir, "toolmanifest.vdf"), "require_tool_appid")
+    if need:
+        for root in _steam_roots():
+            for lib in _steam_libraries(root):
+                inst = _vdf_value(os.path.join(lib, "steamapps", "appmanifest_%s.acf" % need), "installdir")
+                rt = os.path.join(lib, "steamapps", "common", inst) if inst else ""
+                entry = os.path.join(rt, "_v2-entry-point")
+                if inst and os.path.isfile(entry):
+                    return ([entry, "--verb=waitforexitandrun", "--", tool, "waitforexitandrun", exe],
+                            [pdir, rt])
+    return [tool, "run", exe], [pdir]  # Proton قديم لا يطلب بيئة تشغيل، أو البيئة غير مثبتة
+
+
 def proton_game_prefix(root):
     """مجلد Proton خاص بكل لعبة (حفظها وإعداداتها) في ~/.game_arabizer/proton/."""
     import hashlib
@@ -20779,10 +20853,14 @@ def run_windows_exe(exe, kind, tool, root=None):
         env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root or cwd)
         env["STEAM_COMPAT_INSTALL_PATH"] = root or cwd
         env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
+        cmd, tools = proton_command(tool, exe)
+        env["STEAM_COMPAT_TOOL_PATHS"] = ":".join(tools)
+        for k_ in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):  # لعبة من خارج Steam
+            env.setdefault(k_, "0")
         lf = open(logp, "w", encoding="utf-8", errors="replace")
-        lf.write("$ %s run %s\n" % (tool, exe))
+        lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
-        p = subprocess.Popen([tool, "run", exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
     if kind in ("wine", "crossover"):
@@ -43988,7 +44066,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17915), ('library/versions_discovery.py', 18057), ('library/stores.py', 18624), ('library/storage.py', 19654), ('library/downloads.py', 19846), ('runners/wine_nwjs.py', 20437), ('runners/qsp_mkxp.py', 21078), ('runners/godot_runner.py', 22425), ('runners/love_nw_runner.py', 22567), ('runners/electron_runner.py', 22748), ('support/reports.py', 22865), ('engines/renpy_sdk_xunity.py', 23341), ('translation/arabize_game.py', 23865), ('screen/screen_core.py', 24325), ('ui/cli.py', 25826), ('ui/tk_gui.py', 25891), ('ui/qt_config.py', 26456), ('ui/qt_start.py', 26860), ('ui/widgets_basic.py', 27015), ('ui/widgets_pages.py', 28849), ('ui/screen_overlay.py', 30643), ('ui/web_portal.py', 31123), ('ui/main_window.py', 31174), ('bigscreen/main_bigscreen.py', 31547), ('ui/main_library.py', 31659), ('ui/main_game_page.py', 32537), ('ui/main_game_quality.py', 33474), ('ui/main_operations.py', 33624), ('ui/main_downloads.py', 34699), ('ui/main_play.py', 35268), ('ui/main_screen.py', 35753), ('update/main_update.py', 36174), ('ui/main_accounts_media.py', 36317), ('ui/main_stores.py', 37105), ('ui/main_web.py', 37673), ('ui/main_pages.py', 37912), ('ui/main_settings_extra.py', 38880), ('ui/main_nav.py', 39373), ('ui/main_jobs.py', 39576), ('ui/main_editor.py', 40374), ('ui/main_shared.py', 40739), ('bigscreen/gamepad.py', 41065), ('ui/qt_run.py', 41977), ('update/runtime_update.py', 42116), ('update/web_helper.py', 42331), ('update/sync.py', 42694), ('library/shared_library.py', 42915), ('update/icons.py', 43331), ('update/launch.py', 43992)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10221), ('engines/fonts_live_hooks.py', 12025), ('engines/renpy_runtime.py', 13515), ('translation/original_mode.py', 14430), ('translation/names_live_server.py', 14579), ('translation/controller.py', 15088), ('library/library.py', 16019), ('library/covers_sgdb.py', 16842), ('library/youtube.py', 17962), ('library/versions_discovery.py', 18104), ('library/stores.py', 18671), ('library/storage.py', 19701), ('library/downloads.py', 19893), ('runners/wine_nwjs.py', 20484), ('runners/qsp_mkxp.py', 21156), ('runners/godot_runner.py', 22503), ('runners/love_nw_runner.py', 22645), ('runners/electron_runner.py', 22826), ('support/reports.py', 22943), ('engines/renpy_sdk_xunity.py', 23419), ('translation/arabize_game.py', 23943), ('screen/screen_core.py', 24403), ('ui/cli.py', 25904), ('ui/tk_gui.py', 25969), ('ui/qt_config.py', 26534), ('ui/qt_start.py', 26938), ('ui/widgets_basic.py', 27093), ('ui/widgets_pages.py', 28927), ('ui/screen_overlay.py', 30721), ('ui/web_portal.py', 31201), ('ui/main_window.py', 31252), ('bigscreen/main_bigscreen.py', 31625), ('ui/main_library.py', 31737), ('ui/main_game_page.py', 32615), ('ui/main_game_quality.py', 33552), ('ui/main_operations.py', 33702), ('ui/main_downloads.py', 34777), ('ui/main_play.py', 35346), ('ui/main_screen.py', 35831), ('update/main_update.py', 36252), ('ui/main_accounts_media.py', 36395), ('ui/main_stores.py', 37183), ('ui/main_web.py', 37751), ('ui/main_pages.py', 37990), ('ui/main_settings_extra.py', 38958), ('ui/main_nav.py', 39451), ('ui/main_jobs.py', 39654), ('ui/main_editor.py', 40452), ('ui/main_shared.py', 40817), ('bigscreen/gamepad.py', 41143), ('ui/qt_run.py', 42055), ('update/runtime_update.py', 42194), ('update/web_helper.py', 42409), ('update/sync.py', 42772), ('library/shared_library.py', 42993), ('update/icons.py', 43409), ('update/launch.py', 44070)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
