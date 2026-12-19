@@ -792,11 +792,16 @@ def lib_group_members(e, items=None):
     if not g:
         return [e] if e else []
     items = items if items is not None else lib_load()
-    return sorted([x for x in items if x.get("group") == g], key=lambda x: (x.get("name") or "").lower())
+    mem = [x for x in items if x.get("group") == g]
+    if (e or {}).get("group_kind") == "versions":  # إصدارات لعبة واحدة: الأحدث أولاً
+        return sorted(mem, key=lambda x: _gver_tuple(x.get("ver_label") or "0") or (), reverse=True)
+    return sorted(mem, key=lambda x: (x.get("name") or "").lower())
 
 
 def lib_part_label(e):
-    """اسم الجزء وحده: «[18+] Futa Quest — Part I» ← «Part I»."""
+    """اسم الجزء وحده: «[18+] Futa Quest — Part I» ← «Part I». ولإصدارات لعبة واحدة: رقم الإصدار."""
+    if (e or {}).get("group_kind") == "versions":
+        return "v" + (e.get("ver_label") or "?")
     n = (e or {}).get("name") or ""
     return n.split(" — ", 1)[1] if " — " in n else n
 
@@ -812,7 +817,11 @@ def lib_collapse_groups(items):
         if g in seen:
             cur = out[seen[g]]
             cur["_parts"] = cur.get("_parts", 1) + 1
-            if (x.get("last_played") or x.get("added") or 0) > (cur.get("last_played") or cur.get("added") or 0):
+            if x.get("group_kind") == "versions":  # إصدارات لعبة واحدة: البطاقة للإصدار المختار للعب
+                newer = bool(x.get("ver_current")) and not cur.get("ver_current")
+            else:
+                newer = (x.get("last_played") or x.get("added") or 0) > (cur.get("last_played") or cur.get("added") or 0)
+            if newer:
                 y = dict(x, _parts=cur["_parts"])
                 out[seen[g]] = y
             continue

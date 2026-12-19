@@ -193,13 +193,19 @@ def open_f95_store(self, url=None):
         d = ev.get("dl")
         if not d:
             return
-        key = ev.get("key")
+        kmap = self.__dict__.setdefault("_upd_keymap", {})  # مفتاح نافذة F95 ← مفتاح تحديث لعبة في المكتبة
+        key = kmap.get(ev.get("key"), ev.get("key"))
         if d == "start":
-            g = {"store": "f95", "id": ev["id"], "key": key, "title": ev["title"], "url": ev["url"]}
+            upd = next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"]) and j.get("update_of")
+                        and j.get("status") == "browser"), None)
+            if upd:  # زر «تحديث» في صفحة اللعبة: النسخة الجديدة إلى مجلدها الخاص (لا فوق القديمة)
+                kmap[ev["key"]] = key = upd["key"]
+            g = {"store": "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
             dl_enqueue(g)
-            dl_update(key, status="downloading", ver=ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to", web=True)
+            dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
+                      ext_host="f95zone.to", web=True)
             # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
-            self.web_dls[key] = _WebDl(self, key)
+            self.web_dls[key] = _WebDl(self, ev["key"])
             self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                        actions=(("عرض التنزيلات", lambda: self.open_ops()),))
             self.ops_refresh()

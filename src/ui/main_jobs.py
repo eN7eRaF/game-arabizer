@@ -655,6 +655,10 @@ def _toast_layout(self, new=None):
         y -= 10
 
 def on_finished(self, r):
+    _upd_old = (lib_get(r["info"]["root"]) or {}).get("upd_ask_old")
+    if _upd_old:  # تحديث لعبة: بعد تعريب النسخة الجديدة نسأل عن القديمة
+        lib_set(r["info"]["root"], upd_ask_old=None)
+        QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
     if r.get("ok"):  # بطاقة التعريب المكتمل تختفي وحدها (التفاصيل باقية في «العمليات»)
         QtCore.QTimer.singleShot(8000, self._prog_autohide)

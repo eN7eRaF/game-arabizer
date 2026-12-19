@@ -3829,5 +3829,57 @@ class WolfV2Archive(unittest.TestCase):
         self.assertIn("WolfDec", APP.wolf_files(g2)[1])
 
 
+class GameVersionsUpdate(unittest.TestCase):
+    """تحديث لعبة: النسخة الجديدة بجانب القديمة، وكلاهما إصدار لبطاقة واحدة، مع نقل الحفظ والإعدادات."""
+
+    def test_adopt_select_and_saves(self):
+        old = os.path.join(HOME, "VerGame v0.65")
+        new = os.path.join(HOME, "VerGame v0.66")
+        os.makedirs(os.path.join(old, "www", "save"), exist_ok=True)
+        os.makedirs(os.path.join(new, "www", "save"), exist_ok=True)
+        open(os.path.join(old, "www", "save", "file1.rpgsave"), "w").write("old1")
+        open(os.path.join(old, "www", "save", "global.rpgsave"), "w").write("old-global")
+        open(os.path.join(new, "www", "save", "global.rpgsave"), "w").write("new-global")  # لا يُكتب فوقه
+        url = "https://f95zone.to/threads/vergame-v0-66-dev.123456/"
+        items = APP.lib_load()
+        items.insert(0, {"path": old, "name": "VerGame [v0.65]", "page_url": url, "new_ver": "0.66", "cover": "/c.png",
+                         "runner": "proton", "proton": "GE-Proton9-20", "playtime": 300, "total": 10, "done": 10})
+        items.insert(0, {"path": new, "name": "VerGame", "total": 0, "done": 0})
+        APP.lib_save(items)
+        self.assertEqual(APP.upd_f95_thread(url), "123456")
+        self.assertEqual(APP.game_update_source(APP.lib_get(old)), "f95")
+        self.assertEqual(APP.game_update_key(APP.lib_get(old), "0.66"), "f95:123456@0.66")
+        self.assertEqual(APP.game_versions_base_name(APP.lib_get(old)), "VerGame")
+        n, got = APP.game_version_adopt(old, new, "0.66")
+        self.assertEqual((n, got), (1, new))
+        self.assertEqual(open(os.path.join(new, "www", "save", "file1.rpgsave")).read(), "old1")
+        self.assertEqual(open(os.path.join(new, "www", "save", "global.rpgsave")).read(), "new-global")
+        eo, en = APP.lib_get(old), APP.lib_get(new)
+        self.assertEqual(eo["group"], en["group"])
+        self.assertEqual((eo["group_kind"], eo["ver_label"], en["ver_label"]), ("versions", "0.65", "0.66"))
+        self.assertTrue(en["ver_current"] and not eo["ver_current"])
+        self.assertEqual((en["cover"], en["page_url"], en["runner"], en["proton"], en["playtime"]),
+                         ("/c.png", url, "proton", "GE-Proton9-20", 300))
+        self.assertIsNone(eo.get("new_ver"))
+        mem = APP.lib_group_members(en)
+        self.assertEqual([APP.lib_part_label(x) for x in mem], ["v0.66", "v0.65"])  # الأحدث أولاً
+        card = [x for x in APP.lib_collapse_groups(APP.lib_load()) if x.get("group") == en["group"]]
+        self.assertEqual([c["path"] for c in card], [new])
+        self.assertEqual([x["path"] for x in APP.game_versions_old(en)], [old])
+        APP.game_version_select(old)  # تشغيل الإصدار القديم: يصير هو البطاقة
+        card = [x for x in APP.lib_collapse_groups(APP.lib_load()) if x.get("group") == en["group"]]
+        self.assertEqual([c["path"] for c in card], [old])
+        self.assertEqual([x["path"] for x in APP.game_versions_old(APP.lib_get(old))], [new])
+        # تحديث ثانٍ لنفس اللعبة: ينضم لنفس المجموعة
+        # تحديث ثانٍ لنفس اللعبة: مجلد التنزيل ليس في المكتبة بعد (يُضاف بمجلد محتواه) وينضم لنفس المجموعة
+        newer_dl = os.path.join(HOME, "VerGame v0.67 dl")
+        newer = H.copy_fixture("rpgmv_mini", newer_dl)
+        _n, got = APP.game_version_adopt(new, newer_dl, "0.67")
+        self.assertEqual(os.path.abspath(got), os.path.abspath(newer))
+        self.assertEqual([APP.lib_part_label(x) for x in APP.lib_group_members(APP.lib_get(newer))], ["v0.67", "v0.66", "v0.65"])
+        for q in (old, new, newer):
+            APP.lib_remove(q)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

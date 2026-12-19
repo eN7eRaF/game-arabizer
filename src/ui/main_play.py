@@ -4,7 +4,8 @@ def play(self, p, skip_upd=False, part_ok=False):
     e = lib_get(p)
     if not e:
         return
-    parts = lib_group_members(e) if e.get("group") and not part_ok else []
+    # الأجزاء: قائمة اختيار؛ أما الإصدارات فيُشغَّل المختار (من صفحة اللعبة) مباشرة
+    parts = lib_group_members(e) if e.get("group") and not part_ok and e.get("group_kind") != "versions" else []
     if len(parts) > 1:  # لعبة بأجزاء: قائمة تختار منها الجزء (آخر جزء لُعب معلَّم)
         last = max(parts, key=lambda x: x.get("last_played") or 0)
         m = QtWidgets.QMenu(self)
