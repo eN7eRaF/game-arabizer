@@ -475,7 +475,7 @@ def find_launch(entry):
     if os.name != "nt" and entry.get("native") is not False:
         # ألعاب RPG Maker تعمل دائماً بمحرك NW.js الحديث، حتى لو جاءت بنسخة ماك أو لينكس:
         # المحركات القديمة المرفقة بها تعكس النص العربي ولا تعمل على الأنظمة الحديثة
-        rd = rpgm_app_dir(root) or rpgm_app_dir(game_subdir(root))
+        rd = rpgm_app_dir(root) or next((x for x in map(rpgm_app_dir, game_subdirs(root)) if x), None)
         if rd:
             return {"kind": "nwjs", "target": rd}
         if sys.platform == "darwin" and (entry.get("engine") == "rgss" or is_rgss_folder(root, names)):

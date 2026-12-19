@@ -350,6 +350,15 @@ def install_electron_css(info, log=print):
 # ---------------- Cocos Creator (داخل Electron/NW.js): ملفات assets/*/import/*.json ----------------
 # بعض الألعاب (Village Rhapsody / 乡村狂想曲) تخفي ملفات JSON بـ XOR: يبدأ الملف بالمفتاح نفسه نصاً
 # («qingyoo0316») ثم البيانات بعده مشفّرة به. ليست حماية نسخ: المفتاح مكتوب في رأس كل ملف.
+def _xor_key(body, key):
+    """XOR سريع بمفتاح متكرر (تحويل لعدد كبير بدل حلقة بايت بايت: ملفات بالميغابايت)."""
+    if not body:
+        return b""
+    k = len(key)
+    stream = (key * (len(body) // k + 1))[:len(body)]
+    return (int.from_bytes(body, "big") ^ int.from_bytes(stream, "big")).to_bytes(len(body), "big")
+
+
 def cocos_xor_decode(data):
     """يعيد (المفتاح، النص) لملف JSON مخفي بمفتاح في رأسه، أو (None، data) إن كان عادياً."""
     if not data or data[:1] in (b"[", b"{"):
@@ -362,7 +371,7 @@ def cocos_xor_decode(data):
         body = data[k:]
         head = bytes(b ^ key[i % k] for i, b in enumerate(body[:64]))
         if head[:1] in (b"[", b"{") and all(c in b"\t\n\r" or 0x20 <= c < 0x7f or c >= 0x80 for c in head[:32]):
-            out = bytes(b ^ key[i % k] for i, b in enumerate(body))
+            out = _xor_key(body, key)
             try:
                 json.loads(out.decode("utf-8"))
             except Exception:  # noqa
@@ -382,3 +391,69 @@ def is_cocos_game(root):
         if any(n.startswith("cocos2d-js") and n.endswith(".js") for n in names) and os.path.isdir(os.path.join(d, "assets")):
             return d
     return None
+
+
+_CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]")
+_EN_KEYS = {"en", "en_us", "en-us", "english", "eng"}
+
+
+def _latin_prose(s):
+    return isinstance(s, str) and not _CJK.search(s) and len(re.findall(r"[A-Za-z]", s)) >= 2
+
+
+class CocosJsonHandler(JsonHandler):
+    """Cocos Creator: ملفات cc.JsonAsset (مخفية بـ XOR أو عادية). النص فيها قوائم لغات [صيني، صيني تقليدي،
+    إنجليزي، ياباني] أو {cn، en}: نترجم الخانة الإنجليزية ونكتب العربية مكانها (اختر English داخل اللعبة).
+    لا نلمس أسماء الهياكل والحركات والملفات (sp.SkeletonData) ولا أي نص بلا مقابل صيني/ياباني بجانبه."""
+    name = "Cocos Creator"
+
+    def want(self, parent, key, value, path):
+        if not _latin_prose(value):
+            return False
+        if isinstance(parent, list):
+            return 2 <= len(parent) <= 8 and any(isinstance(x, str) and _CJK.search(x) for x in parent) \
+                and sum(1 for x in parent if _latin_prose(x)) == 1
+        if isinstance(parent, dict):
+            return str(key).lower() in _EN_KEYS and any(isinstance(x, str) and _CJK.search(x) for x in parent.values())
+        return False
+
+    def _load(self, path):
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        key, data = cocos_xor_decode(raw)
+        txt = data.decode("utf-8")
+        d = json.loads(txt)
+        self._key = key
+        # الملف كله ليس جدول نصوص (هياكل حركة، مشاهد): لا نستخرج منه شيئاً
+        if not (isinstance(d, list) and len(d) > 3 and "cc.JsonAsset" in json.dumps(d[3])):
+            d = []
+        return d, txt, ""
+
+    def write(self, path, out_path, tr):
+        data, _, _ = self._load(path)
+        key = self._key
+        for p, _ in list(self._walk(data, [])):
+            pid = json.dumps(p, ensure_ascii=False)
+            if pid in tr:
+                node = data
+                for k in p[:-1]:
+                    node = node[k]
+                node[p[-1]] = tr[pid]
+        out = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with open(out_path, "wb") as fh:
+            fh.write(key + _xor_key(out, key) if key else out)
+
+
+def cocos_text_files(base):
+    """ملفات import/*.json في مجلد assets (المحتوى يُفحص عند الاستخراج)."""
+    out = []
+    for dp, _dn, fn in os.walk(os.path.join(base, "assets")):
+        if os.path.basename(dp) == "native" or "/native/" in dp.replace("\\", "/"):
+            continue
+        out += [os.path.join(dp, n) for n in fn if n.endswith(".json") and not n.startswith("config")]
+    return sorted(out)
+
+
+def is_cocos_json(path):
+    p = path.replace("\\", "/")
+    return p.endswith(".json") and "/assets/" in p and "/import/" in p
