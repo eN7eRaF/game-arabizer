@@ -540,11 +540,9 @@ def tk_gui():
             pass
         c = {k: v.get() for k, v in V.items() if k != "filter"}
         c.update(wrap=wrap_var.get(), strip=strip_var.get(), notes=notes.get("1.0", "end-1c"))
-        try:
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(c, f, ensure_ascii=False)
-        except Exception:  # noqa
-            pass
+        # نفس الحفظ الذري بصلاحيات 0600 الذي تستخدمه الواجهة الحديثة، ومع بقية الإعدادات كما هي
+        # (كان يكتب مفاتيح هذه النافذة وحدها فوق الملف، فتضيع إعدادات الواجهة الحديثة ومفاتيحها)
+        save_cfg({**cfg, **c}, cfg_path)
         root.destroy()
     root.protocol("WM_DELETE_WINDOW", on_close)
     live_count = [0]

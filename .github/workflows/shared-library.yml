@@ -11,9 +11,9 @@ on:
     - cron: "17 * * * *"   # كل ساعة: يلتقط ما فات ويعيد حساب التقييمات
   workflow_dispatch:
 
+# قراءة فقط افتراضياً؛ صلاحيات الكتابة داخل الوظيفة التي تحتاجها وحدها (process).
 permissions:
-  contents: write   # ملفات الإصدار shared-library
-  issues: write     # التعليقات والوسوم
+  contents: read
 
 # تشغيل واحد في كل مرة (الفهرس ملف واحد). ما يُلغى بسبب الزحام يلتقطه المسح الدوري.
 concurrency:
@@ -28,6 +28,9 @@ jobs:
       (contains(github.event.issue.body, '<!-- arabizer-pack -->') && !github.event.issue.pull_request)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write   # ملفات الإصدار shared-library
+      issues: write     # التعليقات والوسوم
     steps:
       - uses: actions/checkout@v4
         with:

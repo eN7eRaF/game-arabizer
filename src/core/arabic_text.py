@@ -198,7 +198,7 @@ def code_intact(src, tr):
     return True
 
 
-def restore(text, toks):
+def restore_tokens(text, toks):
     found = set()
 
     def rep(m):

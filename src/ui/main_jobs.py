@@ -324,7 +324,7 @@ def new_versions_bg(self, force=False):
         res = []
         for e in ents[:40]:
             try:
-                res.append((e["path"], check_new_version(e)))
+                res.append((e["path"], game_newer_version(e)))
             except Exception:  # noqa
                 res.append((e["path"], None))
             time.sleep(1.5)

@@ -1679,9 +1679,11 @@ class MediaStage(QtWidgets.QWidget):
             pass
 
     def toggle_video(self):
-        from PySide6 import QtMultimedia
+        # الفحص قبل الاستيراد: بلا مكتبة الفيديو (PySide6 بلا QtMultimedia كما في بعض أجهزة ستيم دك)
+        # لا يُنشأ مشغّل أصلاً، وكانت كل ضغطة على الصورة ترمي ImportError (Sentry GAME-ARABIZER-APP-3)
         if self.player is None or not getattr(self, "playing_video", False):
             return False
+        from PySide6 import QtMultimedia
         if getattr(self, "_muted_auto", False):  # بدأ وحده بلا صوت: الضغطة الأولى تشغّل الصوت
             self._muted_auto = False
             self.hold_until = float("inf")

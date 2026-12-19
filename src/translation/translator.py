@@ -575,7 +575,7 @@ class Translator:
         m = masked.replace("\r\n", "\n").replace("\n", " ⟦L⟧ ")
         out = self._google(m)
         out = re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", out)
-        return restore(out, toks)
+        return restore_tokens(out, toks)
 
     def _google_seg(self, masked, toks):
         """ترجمة مجزأة: نقسم النص عند الوسوم وفواصل الأسطر، نترجم القطع النصية فقط (على دفعات)
@@ -583,7 +583,7 @@ class Translator:
         parts = re.split(r"(⟦[^⟧]*⟧|\r?\n)", masked)
         idx = [i for i, p in enumerate(parts) if re.search(r"[^\W\d_]", p)]
         if not idx:
-            return restore(masked, toks)
+            return restore_tokens(masked, toks)
         out = list(parts)
         groups, cur, size = [], [], 0
         for i in idx:
@@ -613,7 +613,7 @@ class Translator:
                 lead = p[:len(p) - len(p.lstrip())]
                 trail = p[len(p.rstrip()):]
                 out[i] = lead + t.strip() + trail
-        return restore("".join(out), toks)
+        return restore_tokens("".join(out), toks)
 
     def _google_all(self, items, progress, stop):
         """ترجمة Google على دفعات (عدة نصوص في طلب واحد) مع 4 خيوط متوازية."""
@@ -658,7 +658,7 @@ class Translator:
                     if len(lines) == len(batch):
                         outs = []
                         for (src, _, toks), l in zip(batch, lines):
-                            tr = restore(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
+                            tr = restore_tokens(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
                             outs.append((src, tr, None) if tr is not None else single(src, _m(batch, src), toks))
                 except Exception:  # noqa
                     outs = None
@@ -745,7 +745,7 @@ class Translator:
                     if outs is None or k >= len(outs):
                         errors.append((src, err or "فشل"))
                         continue
-                    tr = restore(outs[k], toks)
+                    tr = restore_tokens(outs[k], toks)
                     if tr is None:
                         errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                     else:
@@ -827,7 +827,7 @@ class Translator:
                 try:
                     outs = self._llm([m for _, m, _ in batch])
                     for (src, _, toks), o in zip(batch, outs):
-                        tr = restore(o, toks)
+                        tr = restore_tokens(o, toks)
                         if tr is None:
                             errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                         else:

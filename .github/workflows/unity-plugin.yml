@@ -9,8 +9,9 @@ on:
       - ".github/workflows/unity-plugin.yml"
   workflow_dispatch:
 
+# قراءة فقط افتراضياً؛ الكتابة لوظيفة البناء وحدها (ترفع الإضافة المبنية).
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: unity-plugin-${{ github.ref }}
@@ -19,6 +20,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # يرفع unity-plugin/build/ArabizerTMPFont.dll
     steps:
       - uses: actions/checkout@v4
 
