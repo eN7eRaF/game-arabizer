@@ -3601,5 +3601,30 @@ class GalleryVideoNoMultimedia(unittest.TestCase):
             self.assertFalse(ns["toggle_video"](me))
 
 
+class WolfReportArchives(unittest.TestCase):
+    """Sister Travel و Leanna's Slice of Life (ستيم دك): بياناتهما في أرشيفات ‎.wolf‎ والتقرير لم يكن يحمل منها
+    شيئاً. التقرير يحمل الآن رأس كل أرشيف وأرشيفي النصوص الصغيرين وأسماء ملفات مجلد اللعبة، لبناء فكها."""
+
+    def test_report_has_wolf_headers_and_text_archives(self):
+        import zipfile
+        g = os.path.join(HOME, "WolfGame")
+        data = os.path.join(g, "Data")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(g, "Game.exe"), "wb") as f:
+            f.write(b"MZ")
+        with open(os.path.join(data, "BasicData.wolf"), "wb") as f:
+            f.write(b"\x11\x22" * 300)
+        with open(os.path.join(data, "BGM.wolf"), "wb") as f:
+            f.write(b"\x33" * 5000)
+        out = APP.make_report({"name": "Wolf Game", "path": data, "engine": "wolf"})
+        z = zipfile.ZipFile(out)
+        heads = z.read("game/wolf/headers.txt").decode()
+        self.assertIn("BasicData.wolf\t600\t" + ("1122" * 128), heads)
+        self.assertIn("BGM.wolf\t5000\t", heads)
+        self.assertEqual(z.read("game/wolf/BasicData.wolf"), b"\x11\x22" * 300)
+        self.assertNotIn("game/wolf/BGM.wolf", z.namelist())  # أرشيفات الصور والصوت: الرأس فقط
+        self.assertIn("Game.exe\t2", z.read("game/wolf/game_dir.txt").decode())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

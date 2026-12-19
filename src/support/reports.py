@@ -67,6 +67,34 @@ def _report_ue_paks(z, root, max_files=80, max_total=30 * 1024 * 1024, max_one=8
                                                                             "\n".join(notes[:200])))
 
 
+def _report_wolf_archives(z, root, max_one=4 * 1024 * 1024):
+    """ألعاب WOLF RPG بأرشيفات ‎.wolf‎: أول 256 بايت من كل أرشيف (تحدد نسخة المحرك وصيغة الأرشيف)،
+    وأرشيفا النصوص BasicData و MapData كاملين إن كانا صغيرين، وأسماء ملفات مجلد اللعبة فوق Data
+    (Game.exe / GamePro.exe: النسخة الاحترافية لها حماية خاصة لا يفكها البرنامج). لبناء فك الأرشيفات العادية."""
+    rows = []
+    for d in (root, os.path.join(root, "Data")):
+        for fp in sorted(glob.glob(os.path.join(glob.escape(d), "*.wolf"))):
+            try:
+                sz = os.path.getsize(fp)
+                with open(fp, "rb") as fh:
+                    head = fh.read(256)
+                rows.append("%s\t%d\t%s" % (os.path.relpath(fp, root), sz, head.hex()))
+                if os.path.basename(fp).lower() in ("basicdata.wolf", "mapdata.wolf") and sz <= max_one:
+                    with open(fp, "rb") as fh:
+                        z.writestr("game/wolf/" + os.path.basename(fp), fh.read())
+            except OSError as ex:
+                rows.append("%s\terror\t%s" % (os.path.relpath(fp, root), ex))
+    up = os.path.dirname(os.path.abspath(root)) if os.path.basename(os.path.abspath(root)).lower() == "data" \
+        else os.path.abspath(root)
+    try:
+        top = ["%s\t%d" % (n, os.path.getsize(os.path.join(up, n))) for n in sorted(os.listdir(up))
+               if os.path.isfile(os.path.join(up, n))][:200]
+    except OSError:
+        top = []
+    z.writestr("game/wolf/headers.txt", "\n".join(rows))
+    z.writestr("game/wolf/game_dir.txt", "\n".join(top))
+
+
 def _renpy_base(root):
     g = find_renpy_game_dir(root) if root else None
     return (g, os.path.dirname(g)) if g else (None, None)
@@ -224,6 +252,8 @@ def make_report(entry=None, note=None):
                     except Exception:  # noqa
                         pass
                 z.writestr("game/tree.txt", "\n".join(listing))
+                if di.get("engine") == "wolf":
+                    _report_wolf_archives(z, di.get("root") or root)
                 # سجلات إضافات الترجمة داخل اللعبة (هل حمّلتها اللعبة؟ وأين توقفت؟)
                 for line in listing:
                     rel = line.rpartition("\t")[0]
