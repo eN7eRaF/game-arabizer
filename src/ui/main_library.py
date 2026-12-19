@@ -754,7 +754,7 @@ def _do_refresh_library(self):
         items = [x for x in items if game_status(x)[1] == "plain"]
     elif f == "win":
         items = [x for x in items if os.path.exists(x.get("path", "")) and
-                 (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")]
+                 (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")]
     mode = int(self.lib_sort.currentIndex()) if hasattr(self, "lib_sort") else 0
     if mode == 1:
         items.sort(key=lambda x: x.get("name", "").lower())

@@ -307,6 +307,11 @@ def launch_game(entry):
             if not exe:
                 return None, "NEED_GODOT:" + how["ver"]
             return run_godot(t, exe), None
+        if k == "love":
+            exe = find_love(how["ver"])
+            if not exe:
+                return None, "NEED_LOVE:" + how["ver"]
+            return run_love(t, exe), None
         if k == "electron":
             exe = find_electron(how["ver"])
             if not exe:
@@ -318,6 +323,8 @@ def launch_game(entry):
             nw = find_nwjs()
             if not nw:
                 return None, "NEED_NWJS"
+            if how.get("nw_pack"):  # تطبيق NW.js مضغوط في أرشيف: نسخة مفكوكة في ~/.game_arabizer/nw_apps
+                t = nw_unpacked(t)
             if how.get("html_app"):  # لعبة HTML بلا package.json: NW.js يشغّلها كتطبيق (يسمح بالوحدات وقراءة ملفات data)
                 pj = os.path.join(t, "package.json")
                 if not os.path.isfile(pj):

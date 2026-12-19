@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.96.1"
+VERSION = "5.97.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -18474,7 +18474,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron", "love")
 
 
 def find_launch(entry):
@@ -18605,6 +18605,13 @@ def find_launch(entry):
         gp = godot_native_plan(root, exes)  # لعبة Godot بنسخة ويندوز: محرك Godot الرسمي للماك/لينكس يشغّل أرشيفها
         if gp:
             return {"kind": "godot", "target": gp[0], "ver": gp[1]}
+        if sys.platform == "darwin":  # LÖVE بنسخة ويندوز: LÖVE الرسمي للماك يشغّل أرشيفها
+            lp = love_native_plan(root, exes)
+            if lp:
+                return {"kind": "love", "target": lp[0], "ver": lp[1]}
+        nwa = nw_native_plan(root, exes, unpack=False)  # Construct / Tyrano / HTML5 بـ NW.js لويندوز: NW.js للنظام
+        if nwa:  # أرشيف (package.nw أو ملصق بملف التشغيل): يُفك عند التشغيل فقط، لا عند عرض المكتبة
+            return {"kind": "nwjs", "target": nwa, "nw_pack": os.path.isfile(nwa)}
         rp = renpy_native_plan(root)
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],
@@ -19656,6 +19663,7 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
 ]
 _STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
 _STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
+                "love", "love_games", "nw_apps", "proton",
                 "downloads", "app")
 _STORE_MEMORY = ("memories", "screen", "shared", "names", "manual")
 _STORE_PATCHES = ("patches", "patch_copies")
@@ -22556,6 +22564,187 @@ def run_godot(pck, exe):
     p.arabizer_log = logp
     p.arabizer_native = True
     return p
+# ================= ألعاب ويندوز بلا نسخة ماك: LÖVE وتطبيقات NW.js (Construct / Tyrano / HTML5) بلا Wine =================
+# LÖVE: اللعبة أرشيف zip (‎.love‎) ملصق بآخر love.exe؛ نسخة LÖVE الرسمية للماك تشغّل الأرشيف نفسه.
+# NW.js: كود اللعبة HTML/JavaScript داخل package.nw أو ملصق بآخر ملف التشغيل؛ NW.js للماك (الموجود أصلاً
+# لألعاب RPG Maker) يشغّله. يُستخرج الأرشيف لنسخة في ~/.game_arabizer، وتُجدَّد كلما تغيّر الملف الأصلي
+# (بعد التعريب مثلاً)، فلا يُكتب شيء في مجلد اللعبة.
+LOVE_RELEASES = "https://github.com/love2d/love/releases/download/"
+# الإصدار ← (اسم الملف، بصمة SHA-256): لا نشغّل محركاً نُزّل إن لم تطابق بصمته
+LOVE_MAC_BUILDS = {
+    "11.5": ("love-11.5-macos.zip", "6795bb3a1656af6a2fdfe741e150787b481886d3a280327a261a3fdded586913"),
+    "0.10.2": ("love-0.10.2-macosx-x64.zip", "88c6f96791978e72100122949c71d60fabd072aa86b43be11aa3b6d50c791561"),
+    "0.9.2": ("love-0.9.2-macosx-x64.zip", "a1c76e0bdafbfc596c0001dae9009a683a7e4a0a042c25cb29d95c11e051c4e4"),
+}
+
+
+def _zip_names(path):
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.namelist()
+    except (OSError, zipfile.BadZipFile, ValueError):
+        return []
+
+
+def love_version(src):
+    """إصدار LÖVE الذي بُنيت به اللعبة (من t.version في conf.lua) مقرّباً لنسخة ماك متاحة."""
+    import zipfile
+    txt = ""
+    try:
+        if os.path.isdir(src):
+            with open(os.path.join(src, "conf.lua"), encoding="utf-8", errors="replace") as f:
+                txt = f.read()
+        else:
+            with zipfile.ZipFile(src) as z:
+                if "conf.lua" in z.namelist():
+                    txt = z.read("conf.lua").decode("utf-8", "replace")
+    except (OSError, zipfile.BadZipFile, ValueError, KeyError):
+        pass
+    m = re.search(r"""\.version\s*=\s*["']([\d.]+)""", txt)
+    v = m.group(1) if m else "11"
+    if v.startswith("0.9"):
+        return "0.9.2"
+    if v.startswith("0.10"):
+        return "0.10.2"
+    return "11.5"
+
+
+def love_native_plan(root, exes=None):
+    """(مصدر اللعبة، إصدار LÖVE) للعبة LÖVE بنسخة ويندوز: ‎.love‎ بجانبها، أو مدمجة في ‎.exe‎ مع love.dll."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    for n in sorted(names):
+        p = os.path.join(root, n)
+        if n.lower().endswith(".love") and "main.lua" in _zip_names(p):
+            return p, love_version(p)
+    if "love.dll" not in [n.lower() for n in names]:
+        return None
+    for e in exes if exes is not None else [os.path.join(root, n) for n in names if n.lower().endswith(".exe")]:
+        if "main.lua" in _zip_names(e):
+            return e, love_version(e)
+    return None
+
+
+def _cache_copy(src, kind):
+    """مجلد/ملف في ~/.game_arabizer/<kind>/ خاص بهذا الأصل، ومعه وقت تعديل الأصل لمعرفة هل تغيّر."""
+    import hashlib
+    key = os.path.abspath(src)
+    slug = re.sub(r"[^\w.-]+", "_", os.path.basename(os.path.dirname(key)) or "game")[:40]
+    return os.path.join(CACHE_DIR, kind, "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
+
+
+def love_game_file(src):
+    """ما يُعطى لـ LÖVE: ‎.love‎ أو المجلد كما هو، أما ‎.exe‎ فنعيد كتابة أرشيفه إلى ‎.love‎ مستقل (يُجدَّد إن تغيّر)."""
+    import zipfile
+    if not src.lower().endswith(".exe"):
+        return src
+    out = _cache_copy(src, "love_games") + ".love"
+    if os.path.isfile(out) and os.path.getmtime(out) >= os.path.getmtime(src):
+        return out
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = out + ".tmp"
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for i in zin.infolist():
+            if not i.is_dir():
+                zout.writestr(i.filename, zin.read(i))
+    os.replace(tmp, out)
+    return out
+
+
+def love_home():
+    return os.path.join(CACHE_DIR, "love")
+
+
+def find_love(ver):
+    exe = os.path.join(love_home(), ver, "love.app", "Contents", "MacOS", "love")
+    return exe if os.path.isfile(exe) else None
+
+
+def install_love(ver, progress=None, step=print):
+    """يحمّل LÖVE الرسمي للماك بالإصدار الذي تحتاجه اللعبة (مرة واحدة، 5 إلى 11 ميغابايت) ويتحقق من بصمته."""
+    import hashlib
+    import shutil
+    name, sha = LOVE_MAC_BUILDS[ver]
+    step("⏳ تحميل LÖVE %s (مرة واحدة لكل الألعاب بهذا الإصدار)..." % ver)
+    arc = download(LOVE_RELEASES + "%s/%s" % (ver, name), os.path.join(CACHE_DIR, "downloads", name), progress)
+    h = hashlib.sha256()
+    with open(arc, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    if h.hexdigest() != sha:
+        os.remove(arc)
+        raise RuntimeError("ملف LÖVE المحمّل لا يطابق النسخة الرسمية؛ لم يُشغَّل")
+    step("⏳ فك الضغط...")
+    d = os.path.join(love_home(), ver)
+    shutil.rmtree(d, ignore_errors=True)
+    _unzip_to(arc, d)
+    exe = find_love(ver)
+    if not exe:
+        raise RuntimeError("لم أجد LÖVE بعد فك الضغط")
+    os.chmod(exe, os.stat(exe).st_mode | 0o111)
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    return exe
+
+
+def run_love(src, exe):
+    import subprocess
+    root = os.path.dirname(os.path.abspath(src))
+    game = love_game_file(src)
+    logp = os.path.join(CACHE_DIR, "logs", "love_%s.log" % re.sub(r"\W+", "_", os.path.basename(root))[:60])
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+    lf = open(logp, "w", encoding="utf-8", errors="replace")
+    lf.write("$ %s %s\n" % (exe, game))
+    lf.flush()
+    p = subprocess.Popen([exe, game], cwd=root, stdout=lf, stderr=subprocess.STDOUT)
+    p.arabizer_log = logp
+    p.arabizer_native = True
+    return p
+
+
+def nw_native_plan(root, exes=None, unpack=True):
+    """تطبيق NW.js لويندوز (Construct / Tyrano / HTML5): مجلد فيه package.json يشغّله NW.js للماك.
+    المصدر: مجلد package.nw، أو أرشيف package.nw، أو أرشيف ملصق بآخر ملف التشغيل. يعيد مجلد التشغيل أو None.
+    unpack=False للفحص فقط (الواجهة): يعيد مسار الأرشيف بلا فك."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    low = [n.lower() for n in names]
+    if "nw.dll" not in low and "nw_elf.dll" not in low:
+        return None  # ليست لعبة NW.js
+    pnw = os.path.join(root, "package.nw")
+    if os.path.isdir(pnw) and os.path.isfile(os.path.join(pnw, "package.json")):
+        return pnw
+    srcs = [pnw] if os.path.isfile(pnw) else []
+    srcs += exes if exes is not None else [os.path.join(root, n) for n in names if n.lower().endswith(".exe")]
+    for s in srcs:
+        if "package.json" in _zip_names(s):
+            return nw_unpacked(s) if unpack else s
+    return None
+
+
+def nw_unpacked(src):
+    """يفك أرشيف التطبيق إلى نسخة في ~/.game_arabizer/nw_apps/ (من جديد إن تغيّر الأصل بعد آخر فك)."""
+    import shutil
+    d = _cache_copy(src, "nw_apps")
+    stamp = os.path.join(d, ".arabizer_src_mtime")
+    try:
+        with open(stamp, encoding="utf-8") as f:
+            if float(f.read().strip()) >= os.path.getmtime(src):
+                return d
+    except (OSError, ValueError):
+        pass
+    shutil.rmtree(d, ignore_errors=True)
+    safe_extract(src, d)
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write(repr(os.path.getmtime(src)))
+    return d
 # =====================================================================
 # ألعاب Electron (HTML/JS بنسخة ويندوز) — تشغيل أصلي على الماك/لينكس بلا Wine
 # =====================================================================
@@ -23457,6 +23646,11 @@ def launch_game(entry):
             if not exe:
                 return None, "NEED_GODOT:" + how["ver"]
             return run_godot(t, exe), None
+        if k == "love":
+            exe = find_love(how["ver"])
+            if not exe:
+                return None, "NEED_LOVE:" + how["ver"]
+            return run_love(t, exe), None
         if k == "electron":
             exe = find_electron(how["ver"])
             if not exe:
@@ -23468,6 +23662,8 @@ def launch_game(entry):
             nw = find_nwjs()
             if not nw:
                 return None, "NEED_NWJS"
+            if how.get("nw_pack"):  # تطبيق NW.js مضغوط في أرشيف: نسخة مفكوكة في ~/.game_arabizer/nw_apps
+                t = nw_unpacked(t)
             if how.get("html_app"):  # لعبة HTML بلا package.json: NW.js يشغّلها كتطبيق (يسمح بالوحدات وقراءة ملفات data)
                 pj = os.path.join(t, "package.json")
                 if not os.path.isfile(pj):
@@ -32215,7 +32411,7 @@ def qt_gui():
                 items = [x for x in items if game_status(x)[1] == "plain"]
             elif f == "win":
                 items = [x for x in items if os.path.exists(x.get("path", "")) and
-                         (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")]
+                         (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")]
             mode = int(self.lib_sort.currentIndex()) if hasattr(self, "lib_sort") else 0
             if mode == 1:
                 items.sort(key=lambda x: x.get("name", "").lower())
@@ -32965,7 +33161,7 @@ def qt_gui():
                 self.open_game(p))))
             ncl.addLayout(add_r)
             mainc.addWidget(nc)
-            win_game = os.name != "nt" and how and how.get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")
+            win_game = os.name != "nt" and how and how.get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")
             if win_game:
                 rc = QtWidgets.QFrame()
                 rc.setObjectName("bigCard")
@@ -32974,9 +33170,10 @@ def qt_gui():
                 rcl.setSpacing(10)
                 rcl.addWidget(label("طريقة تشغيل هذه اللعبة على جهازك", "cardTitle"))
                 rgrp = QtWidgets.QButtonGroup(rc)
-                native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or (sys.platform == "darwin" and is_rgss_folder(p)))
+                native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)
+                                 or (sys.platform == "darwin" and (is_rgss_folder(p) or love_native_plan(p))))
                 found = detect_runners()
-                cur_native = how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")
+                cur_native = how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")
                 cur = e.get("runner") or ""
                 opts = []
                 if native_ok:
@@ -33894,12 +34091,12 @@ def qt_gui():
                 a.setChecked(it.get("launch") != "direct")
                 a.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), main.refresh_library()))
             how = find_launch(it) if os.path.exists(p) else None
-            if os.name != "nt" and os.path.exists(p) and how and how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "win") \
-                    and (how.get("kind") != "win" or rpgm_app_dir(p) or renpy_native_plan(p)
-                         or (sys.platform == "darwin" and is_rgss_folder(p))):
+            if os.name != "nt" and os.path.exists(p) and how and how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "love", "win") \
+                    and (how.get("kind") != "win" or rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)
+                         or (sys.platform == "darwin" and (is_rgss_folder(p) or love_native_plan(p)))):
                 a = r.addAction("⚡  تشغيل أصلي بدون Wine (أسرع وأكثر استقراراً)")
                 a.setCheckable(True)
-                a.setChecked(how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav"))
+                a.setChecked(how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love"))
                 a.toggled.connect(lambda on: (lib_set(p, native=None, runner=None) if on else lib_set(p, native=False),
                                               main.refresh_library()))
             if how and how.get("kind") == "win":
@@ -35174,6 +35371,12 @@ def qt_gui():
                                         "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
                                         lambda: self.play(p), title="تشغيل بدون Wine")
                 return
+            if err and err.startswith("NEED_LOVE:"):
+                lv = err.split(":", 1)[1]
+                self.install_runtime_ui(lambda pr, st, lv=lv: install_love(lv, pr, st), "LÖVE %s" % lv,
+                                        "⏳ تجهيز تشغيل ألعاب LÖVE بدون Wine (مرة واحدة، حوالي 10 ميغابايت)...",
+                                        lambda: self.play(p), title="تشغيل بدون Wine")
+                return
             if err and err.startswith("NEED_ELECTRON:"):
                 ev = err.split(":", 1)[1]
                 self.install_runtime_ui(lambda pr, st, ev=ev: install_electron(ev, pr, st), "Electron %s" % ev,
@@ -35222,7 +35425,7 @@ def qt_gui():
             elif how.get("kind") == "gamehub":
                 via = " عبر GameHub"
                 QtCore.QTimer.singleShot(90000, lambda p=p: self.gamehub_bepinex_hint(p))  # بعد دقيقة ونصف: هل عمل ملف الترجمة؟
-            elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot"):
+            elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot", "love"):
                 via = " (تشغيل أصلي بدون Wine)"
             elif how.get("kind") == "win":
                 rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"),
@@ -43785,7 +43988,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17915), ('library/versions_discovery.py', 18057), ('library/stores.py', 18617), ('library/storage.py', 19647), ('library/downloads.py', 19838), ('runners/wine_nwjs.py', 20429), ('runners/qsp_mkxp.py', 21070), ('runners/godot_runner.py', 22417), ('runners/electron_runner.py', 22559), ('support/reports.py', 22676), ('engines/renpy_sdk_xunity.py', 23152), ('translation/arabize_game.py', 23669), ('screen/screen_core.py', 24129), ('ui/cli.py', 25630), ('ui/tk_gui.py', 25695), ('ui/qt_config.py', 26260), ('ui/qt_start.py', 26664), ('ui/widgets_basic.py', 26819), ('ui/widgets_pages.py', 28653), ('ui/screen_overlay.py', 30447), ('ui/web_portal.py', 30927), ('ui/main_window.py', 30978), ('bigscreen/main_bigscreen.py', 31351), ('ui/main_library.py', 31463), ('ui/main_game_page.py', 32341), ('ui/main_game_quality.py', 33277), ('ui/main_operations.py', 33427), ('ui/main_downloads.py', 34502), ('ui/main_play.py', 35071), ('ui/main_screen.py', 35550), ('update/main_update.py', 35971), ('ui/main_accounts_media.py', 36114), ('ui/main_stores.py', 36902), ('ui/main_web.py', 37470), ('ui/main_pages.py', 37709), ('ui/main_settings_extra.py', 38677), ('ui/main_nav.py', 39170), ('ui/main_jobs.py', 39373), ('ui/main_editor.py', 40171), ('ui/main_shared.py', 40536), ('bigscreen/gamepad.py', 40862), ('ui/qt_run.py', 41774), ('update/runtime_update.py', 41913), ('update/web_helper.py', 42128), ('update/sync.py', 42491), ('library/shared_library.py', 42712), ('update/icons.py', 43128), ('update/launch.py', 43789)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17915), ('library/versions_discovery.py', 18057), ('library/stores.py', 18624), ('library/storage.py', 19654), ('library/downloads.py', 19846), ('runners/wine_nwjs.py', 20437), ('runners/qsp_mkxp.py', 21078), ('runners/godot_runner.py', 22425), ('runners/love_nw_runner.py', 22567), ('runners/electron_runner.py', 22748), ('support/reports.py', 22865), ('engines/renpy_sdk_xunity.py', 23341), ('translation/arabize_game.py', 23865), ('screen/screen_core.py', 24325), ('ui/cli.py', 25826), ('ui/tk_gui.py', 25891), ('ui/qt_config.py', 26456), ('ui/qt_start.py', 26860), ('ui/widgets_basic.py', 27015), ('ui/widgets_pages.py', 28849), ('ui/screen_overlay.py', 30643), ('ui/web_portal.py', 31123), ('ui/main_window.py', 31174), ('bigscreen/main_bigscreen.py', 31547), ('ui/main_library.py', 31659), ('ui/main_game_page.py', 32537), ('ui/main_game_quality.py', 33474), ('ui/main_operations.py', 33624), ('ui/main_downloads.py', 34699), ('ui/main_play.py', 35268), ('ui/main_screen.py', 35753), ('update/main_update.py', 36174), ('ui/main_accounts_media.py', 36317), ('ui/main_stores.py', 37105), ('ui/main_web.py', 37673), ('ui/main_pages.py', 37912), ('ui/main_settings_extra.py', 38880), ('ui/main_nav.py', 39373), ('ui/main_jobs.py', 39576), ('ui/main_editor.py', 40374), ('ui/main_shared.py', 40739), ('bigscreen/gamepad.py', 41065), ('ui/qt_run.py', 41977), ('update/runtime_update.py', 42116), ('update/web_helper.py', 42331), ('update/sync.py', 42694), ('library/shared_library.py', 42915), ('update/icons.py', 43331), ('update/launch.py', 43992)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -419,7 +419,7 @@ def _exe_score(path, root):
     return s
 
 
-NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron")
+NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron", "love")
 
 
 def find_launch(entry):
@@ -550,6 +550,13 @@ def find_launch(entry):
         gp = godot_native_plan(root, exes)  # لعبة Godot بنسخة ويندوز: محرك Godot الرسمي للماك/لينكس يشغّل أرشيفها
         if gp:
             return {"kind": "godot", "target": gp[0], "ver": gp[1]}
+        if sys.platform == "darwin":  # LÖVE بنسخة ويندوز: LÖVE الرسمي للماك يشغّل أرشيفها
+            lp = love_native_plan(root, exes)
+            if lp:
+                return {"kind": "love", "target": lp[0], "ver": lp[1]}
+        nwa = nw_native_plan(root, exes, unpack=False)  # Construct / Tyrano / HTML5 بـ NW.js لويندوز: NW.js للنظام
+        if nwa:  # أرشيف (package.nw أو ملصق بملف التشغيل): يُفك عند التشغيل فقط، لا عند عرض المكتبة
+            return {"kind": "nwjs", "target": nwa, "nw_pack": os.path.isfile(nwa)}
         rp = renpy_native_plan(root)
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],

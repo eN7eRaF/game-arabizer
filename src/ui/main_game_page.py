@@ -626,7 +626,7 @@ def open_game(self, p):
         self.open_game(p))))
     ncl.addLayout(add_r)
     mainc.addWidget(nc)
-    win_game = os.name != "nt" and how and how.get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")
+    win_game = os.name != "nt" and how and how.get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")
     if win_game:
         rc = QtWidgets.QFrame()
         rc.setObjectName("bigCard")
@@ -635,9 +635,10 @@ def open_game(self, p):
         rcl.setSpacing(10)
         rcl.addWidget(label("طريقة تشغيل هذه اللعبة على جهازك", "cardTitle"))
         rgrp = QtWidgets.QButtonGroup(rc)
-        native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or (sys.platform == "darwin" and is_rgss_folder(p)))
+        native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)
+                         or (sys.platform == "darwin" and (is_rgss_folder(p) or love_native_plan(p))))
         found = detect_runners()
-        cur_native = how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav")
+        cur_native = how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")
         cur = e.get("runner") or ""
         opts = []
         if native_ok:

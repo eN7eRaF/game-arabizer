@@ -3690,5 +3690,101 @@ class ProtonRunner(unittest.TestCase):
             self.assertEqual(APP.find_protons(), [])
 
 
+class NativeLoveNw(unittest.TestCase):
+    """ألعاب ويندوز بلا نسخة ماك: LÖVE (أرشيف ملصق بـ love.exe) و NW.js (Construct / Tyrano / HTML5) بلا Wine."""
+
+    @staticmethod
+    def _fused(path, files, prefix=b"MZ\x90\x00fake-windows-exe" * 50):
+        import zipfile
+        import io
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, data in files.items():
+                z.writestr(n, data)
+        with open(path, "wb") as f:
+            f.write(prefix + buf.getvalue())
+
+    def test_love_fused_exe(self):
+        import zipfile
+        g = os.path.join(HOME, "LoveWinGame")
+        os.makedirs(g, exist_ok=True)
+        open(os.path.join(g, "love.dll"), "wb").close()
+        exe = os.path.join(g, "MyGame.exe")
+        self._fused(exe, {"main.lua": "print('hi')", "conf.lua": "function love.conf(t) t.version = \"0.10.2\" end"})
+        self.assertEqual(APP.love_native_plan(g), (exe, "0.10.2"))
+        lf = APP.love_game_file(exe)
+        self.assertTrue(lf.endswith(".love") and lf.startswith(APP.CACHE_DIR))
+        self.assertIn("main.lua", zipfile.ZipFile(lf).namelist())
+        self.assertEqual(APP.love_game_file(exe), lf)  # بلا تغيير: نفس النسخة
+        self._fused(exe, {"main.lua": "print('مرحبا')", "conf.lua": ""})  # بعد التعريب يتغيّر الملف
+        t = os.path.getmtime(lf) + 5
+        os.utime(exe, (t, t))
+        self.assertIn("مرحبا", zipfile.ZipFile(APP.love_game_file(exe)).read("main.lua").decode())
+        self.assertEqual(APP.love_version(exe), "11.5")  # بلا إصدار في conf.lua: الأحدث
+        real_plat = APP.sys.platform
+        APP.sys.platform = "darwin"
+        try:
+            how = APP.find_launch({"path": g, "name": "LoveWinGame"})
+        finally:
+            APP.sys.platform = real_plat
+        self.assertEqual((how or {}).get("kind"), "love", how)
+        # LÖVE المحمّل يجب أن يطابق البصمة الرسمية
+        old = APP.download
+
+        def fake_dl(url, dest, progress=None, **k):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            open(dest, "wb").write(b"not love")
+            return dest
+        APP.download = fake_dl
+        try:
+            with self.assertRaises(RuntimeError):
+                APP.install_love("11.5", step=lambda m: None)
+        finally:
+            APP.download = old
+        self.assertIsNone(APP.find_love("11.5"))
+
+    @unittest.skipIf(os.name == "nt", "سكربت تشغيل وهمي (يونكس)")
+    def test_run_love_passes_love_file(self):
+        g = os.path.join(HOME, "LoveRun")
+        os.makedirs(g, exist_ok=True)
+        open(os.path.join(g, "love.dll"), "wb").close()
+        exe = os.path.join(g, "Run.exe")
+        self._fused(exe, {"main.lua": "x=1"})
+        fake = os.path.join(HOME, "fake_love.sh")
+        out = os.path.join(HOME, "love_args.txt")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho \"$@\" > '%s'\n" % out)
+        os.chmod(fake, 0o755)
+        APP.run_love(exe, fake).wait(20)
+        self.assertEqual(open(out).read().strip(), APP.love_game_file(exe))
+
+    def test_nw_packed_exe(self):
+        g = os.path.join(HOME, "ConstructWinGame")
+        os.makedirs(g, exist_ok=True)
+        for n in ("nw.dll", "nw_elf.dll"):
+            open(os.path.join(g, n), "wb").close()
+        exe = os.path.join(g, "Game.exe")
+        self._fused(exe, {"package.json": '{"main": "index.html", "name": "c2game"}', "index.html": "<html></html>",
+                          "c2runtime.js": "//", "data.js": "{}"})
+        how = APP.find_launch({"path": g, "name": "ConstructWinGame"})
+        if os.name != "nt":
+            self.assertEqual(how, {"kind": "nwjs", "target": exe, "nw_pack": True})
+        d = APP.nw_unpacked(exe)
+        self.assertTrue(d.startswith(APP.CACHE_DIR) and os.path.isfile(os.path.join(d, "index.html")))
+        self.assertFalse(os.path.exists(os.path.join(g, "index.html")))  # مجلد اللعبة لا يُكتب فيه
+        self.assertEqual(APP.nw_unpacked(exe), d)
+        # مجلد package.nw مفكوك: يُشغَّل كما هو
+        g2 = os.path.join(HOME, "TyranoWin")
+        os.makedirs(os.path.join(g2, "package.nw"), exist_ok=True)
+        open(os.path.join(g2, "nw.dll"), "wb").close()
+        open(os.path.join(g2, "package.nw", "package.json"), "w").write('{"main": "index.html"}')
+        self.assertEqual(APP.nw_native_plan(g2, unpack=False), os.path.join(g2, "package.nw"))
+        # بلا NW.js (لا nw.dll): ليست من شأنها
+        g3 = os.path.join(HOME, "PlainExe")
+        os.makedirs(g3, exist_ok=True)
+        self._fused(os.path.join(g3, "x.exe"), {"package.json": "{}"})
+        self.assertIsNone(APP.nw_native_plan(g3, unpack=False))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
