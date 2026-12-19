@@ -185,9 +185,20 @@ def protect(text):
     return TOKEN_RE.sub(rep, text), toks
 
 
+# رموز إضافات RPG Maker بقوس معاملها اسم ملف أو رقم: \picture[fasttravel_1] (SRD_PictureChoices)، \cself[8] ...
+# (3 أحرف فأكثر: \N[2] و\C[3] قد تُكتب كلمةً قبل الترجمة عمداً — expand_actor_codes)
+_PLUGIN_CODE_RE = re.compile(r"\\[A-Za-z]{3,8}\[[^\]\n]*\]")
+
+
 def code_intact(src, tr):
-    """هل بقيت أجزاء الكود في الترجمة كما هي؟ (<<...>> وروابط href) — وإلا فالترجمة قد تعطل اللعبة."""
-    if not src or not tr or ("<<" not in src and "href=" not in src):
+    """هل بقيت أجزاء الكود في الترجمة كما هي؟ (<<...>> وروابط href ورموز الإضافات) — وإلا فالترجمة قد تعطل اللعبة."""
+    if not src or not tr:
+        return True
+    if "\\" in src:  # تقرير Island Saga: «\picture[fasttravel_1]» صار «صورة[fasttravel_1]» فظهر النص بدل صورة الخيار
+        for c in set(_PLUGIN_CODE_RE.findall(src)):
+            if tr.count(c) < src.count(c):
+                return False
+    if "<<" not in src and "href=" not in src:
         return True
     for a, b in _qsp_subst_spans(src):
         if tr.count(src[a:b]) < src.count(src[a:b]):
