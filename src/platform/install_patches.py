@@ -921,6 +921,21 @@ def unity_tmp_font_set(root, choice, log=print):
     return d
 
 
+_NO_BUNDLE_MARKS = ("AssetBundle does not have a corresponding IL2CPP class pointer",
+                    "AssetBundle::LoadFromFile_Internal(System.String,System.UInt32,System.UInt64) was not resolved")
+
+
+def xunity_no_bundles(root):
+    """لعبة IL2CPP حذف منها Unity وحدة AssetBundle (لا تستخدمها): XUnity لا يحمّل أي حزمة خط، فكل خيارات
+    «اختر الخط» تبقى مربعات (تقرير NTR Isekai، Unity 6000.2). يُعرف من سجل BepInEx بعد أول تشغيل."""
+    try:
+        with open(os.path.join(root, "BepInEx", "LogOutput.log"), encoding="utf-8", errors="replace") as f:
+            t = f.read(2_000_000)
+    except OSError:
+        return False
+    return any(m in t for m in _NO_BUNDLE_MARKS)
+
+
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     """يثبّت BepInEx + XUnity.AutoTranslator ويضبطهما للعربية والخط العربي والترجمة المباشرة."""
     u = unity_info(root)
@@ -970,7 +985,12 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
             runtime = False
     elif os.path.isfile(_tmp_plugin_paths(root)[1]):
         _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
-    if u["tmp"] and not runtime:
+    no_bundles = u["tmp"] and u["il2cpp"] and xunity_no_bundles(root)
+    if no_bundles:
+        # لا حزم خطوط في هذه اللعبة: العربية تُدمج في خطوط اللعبة نفسها (التعريب داخل الملفات)، ولا نطلب من XUnity
+        # خطاً لا يستطيع تحميله
+        log("خط TextMeshPro: اللعبة بلا AssetBundle — تُدمج الحروف العربية في خطوط اللعبة نفسها")
+    if u["tmp"] and not runtime and not no_bundles:
         # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة — إلا في ألعاب IL2CPP: XUnity لا يبني فيها خطاً من اسم
         # خط النظام (تقرير NTR Isekai: «Could not find the TextMeshPro font asset: Arial» ← كل النص مربعات)،
         # فتأخذ حزمة الخط الجاهزة لإصدار Unity نفسه.

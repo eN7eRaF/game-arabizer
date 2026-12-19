@@ -300,9 +300,26 @@ def detect_game(folder):
         r["electron_css"] = css
         return r
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
+    arcs = game_dir_archives(f)
+    if arcs:  # تقرير Futa Concoction: المجلد فيه ملف rar فقط (اللعبة لم تُفك بعد)
+        return res("custom", [], "هذا المجلد فيه ملف مضغوط فقط (%s)، واللعبة لم تُفك منه بعد.\n"
+                                 "فكّه أولاً (انقر عليه مرتين في Finder، أو بـ The Unarchiver لملفات rar)، "
+                                 "ثم أعد فحص اللعبة." % os.path.basename(arcs[0]))
     return res("custom", [], "لم أتعرف على محرك هذه اللعبة، لذلك لم أعدّل أي ملف حفاظاً عليها.\n"
                          "تأكد أنك اخترت مجلد اللعبة الرئيسي (أو ملف ‎.app‎ على ماك).\n"
                          "ويمكنك تعريب ملفات نصوص محددة يدوياً من «إعدادات متقدمة ← فتح ملفات يدوياً».")
+
+
+def game_dir_archives(f):
+    """ملفات مضغوطة في مجلد ليس فيه غيرها تقريباً (لا ملفات لعبة): اللعبة لم تُفك بعد."""
+    try:
+        names = [n for n in os.listdir(f) if not n.startswith(".") and n not in (BACKUP_DIR, "__MACOSX")]
+    except OSError:
+        return []
+    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)]
+    if not arcs or len(names) - len(arcs) > 2:
+        return []
+    return sorted(arcs, key=lambda p: -os.path.getsize(p))
 
 
 def detect_rgss(f, names):

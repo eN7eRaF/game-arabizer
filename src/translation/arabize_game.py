@@ -39,6 +39,11 @@ def arabize_game(folder, cfg, cb):
         # التعريب داخل ملفات اللعبة نفسها: تلقائياً حين لا تعمل BepInEx (مثل IL2CPP على الماك)، أو إن فعّله
         # المستخدم لهذه اللعبة. مع BepInEx شغالة يكفي XUnity: تعديل الملفات أخطر (جمّد FINAL FANTASY VI PR).
         offline = []
+        if not live_err and u.get("il2cpp") and u.get("tmp") and xunity_no_bundles(info["root"]) \
+                and not (lib_get(info["root"]) or {}).get("unity_infile"):
+            cb.log("XUnity لا يستطيع تحميل خط عربي في هذه اللعبة (بلا AssetBundle): نعرّب داخل ملفاتها أيضاً "
+                   "وندمج الحروف العربية في خطوطها")
+            lib_set(info["root"], unity_infile=True)
         if live_err or (lib_get(info["root"]) or {}).get("unity_infile"):
             cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
             try:
