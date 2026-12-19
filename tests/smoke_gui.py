@@ -1257,6 +1257,27 @@ def drive():
             yield 200
             ok("✔ المشغّل المدمج: يظهر في نافذة الاختيار ويُحفظ")
 
+        state["step"] = "share after refine"  # اكتمل تحسين الترجمة: إشعار يقترح مشاركة التعريب
+        app_mod.lib_set(rpgm, shared_shared=None, share_ask_off=None)
+        app_mod.drafts_save(rpgm, set())
+        assert w.refine_share_ask(rpgm, "Tiny Test Quest"), "إشعار مشاركة التعريب لم يظهر بعد اكتمال التحسين"
+        yield 900  # بعد انتهاء حركة الظهور (للصورة)
+        _ts = [t_ for t_ in w.findChildren(QtWidgets.QFrame, "toast") if t_.isVisible()
+               and any("اكتمل تحسين الترجمة" in l_.text() for l_ in t_.findChildren(QtWidgets.QLabel))]
+        assert _ts, "الإشعار غير ظاهر"
+        shot(w, "share_after_refine")
+        _bs = {b_.text().strip(): b_ for b_ in _ts[-1].findChildren(QtWidgets.QPushButton)}
+        assert any("مشاركة" in k for k in _bs), list(_bs)
+        next(b_ for k, b_ in _bs.items() if "لا تسألني" in k).click()
+        yield 200
+        assert (app_mod.lib_get(rpgm) or {}).get("share_ask_off"), "«لا تسألني لهذه اللعبة» لم يُحفظ"
+        assert not w.refine_share_ask(rpgm, "Tiny Test Quest"), "سأل مرة أخرى بعد «لا تسألني»"
+        app_mod.lib_set(rpgm, share_ask_off=None)
+        app_mod.drafts_save(rpgm, {"Hello"})
+        assert not w.refine_share_ask(rpgm, "Tiny Test Quest"), "سأل والتحسين لم يكتمل"
+        app_mod.drafts_save(rpgm, set())
+        ok("✔ بعد اكتمال تحسين الترجمة: إشعار «مشاركة»، و«لا تسألني عنها» يُحفظ")
+
         state["step"] = "unpack archive"  # مجلد لعبة فيه ملف مضغوط فقط (Futa Concoction): «فك الضغط هنا»
         import zipfile as _zf
         _ud = os.path.join(home, "Games", "Zipped Game")

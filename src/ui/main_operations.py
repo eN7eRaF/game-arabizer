@@ -384,10 +384,24 @@ def _next_refine(self):
                 self.ops_done.insert(0, (root, "تحسين", "✔ حُسّن %d نص %s" % (n, how), time.time()))
                 self.statusBar().showMessage("✔ حُسّنت ترجمة %s %s (%d نص). أعد تشغيل اللعبة لترى التحسين." % (name, how, n), 15000)
                 self.refresh_library()
+                self.refine_share_ask(root, name)
             if not stop.is_set():
                 QtCore.QTimer.singleShot(2000, self._next_refine)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
+
+def refine_share_ask(self, root, name):
+    """اكتمل تحسين الترجمة كله: إشعار يقترح مشاركة التعريب (نافذة المشاركة نفسها، لا يُرفع شيء بلا موافقة).
+    لا يظهر إن بقيت ترجمات سريعة، أو شاركها من قبل، أو اختار «لا تسألني لهذه اللعبة»."""
+    e = lib_get(root) or {}
+    if drafts_load(root) or e.get("shared_shared") or e.get("share_ask_off"):
+        return False
+    # عنوان بسطر واحد وأزرار قصيرة: عرض الإشعار ثابت (360)، والعنوان الطويل يُقص
+    self.toast("✨ اكتمل تحسين الترجمة",
+               "شارك تعريب «%s» مع اللاعبين؟ يصلهم جاهزاً بدل الترجمة الآلية." % name, "ok",
+               [("🌍 مشاركة", lambda r=root: self.shared_share_ui(r)),
+                ("لا تسألني عنها", lambda r=root: lib_set(r, share_ask_off=True))], 15000)
+    return True
 
 def build_game_menu(self, p, it):
     """قائمة اللعبة (على الغلاف بالزر الأيمن، وزر ⋮ في صفحة اللعبة) مرتّبة في أقسام فرعية."""

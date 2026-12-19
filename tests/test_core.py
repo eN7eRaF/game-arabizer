@@ -1517,8 +1517,13 @@ class UiFreezeWatch(unittest.TestCase):
             bw.start()
             APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp)
             time.sleep(2.0)  # لا نبضة: «الواجهة» متوقفة
-            hb[0] = time.monotonic()
-            time.sleep(1.2)
+            # «الواجهة» عادت: نبضات منتظمة حتى يسجّل المراقب نهاية التجمّد (جهاز الماك في CI بطيء مع خيط مشغول)
+            t_end = time.monotonic() + 15
+            while time.monotonic() < t_end:
+                hb[0] = time.monotonic()
+                if os.path.isfile(logp) and "انتهى التجمّد" in _read(logp):
+                    break
+                time.sleep(0.1)
             ev.set()
             stop_busy.set()
             t.join()
