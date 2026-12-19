@@ -1113,6 +1113,47 @@ def drive():
         yield 300
         ok("✔ ألعابي في المنصات: الربط المحفوظ، القائمة، البحث، وتسجيل الخروج")
 
+        state["step"] = "game update versions"  # زر «تحديث»: النسخة الجديدة إصدار ثانٍ للبطاقة نفسها، ثم سؤال القديمة
+        app_mod.lib_set(rpgm, page_url="https://f95zone.to/threads/tiny-test-quest.424242/", new_ver="2.0")
+        w.open_game(rpgm)
+        yield 600
+        assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "gameUpdateBtn"
+                and b_.isVisible()], "زر «تحديث» لم يظهر في صفحة لعبة لها نسخة جديدة"
+        upd_dl = os.path.join(home, "Games", "Tiny Test Quest v2.0")  # كما يتركه مدير التنزيلات: اللعبة داخل مجلد
+        new_root = os.path.abspath(H.copy_fixture("rpgmv_mini", upd_dl))
+        os.makedirs(os.path.join(rpgm, "www", "save"), exist_ok=True)
+        with open(os.path.join(rpgm, "www", "save", "file1.rpgsave"), "w") as f:
+            f.write("save")
+        n_box = len(boxes)
+        w.game_update_installed(rpgm, upd_dl, "2.0")
+        t_end = time.time() + 240
+        while new_root not in results and "failed" not in results:
+            assert time.time() < t_end, "تعريب النسخة الجديدة لم ينتهِ"
+            yield 200
+        assert results.get(new_root, {}).get("ok"), "تعريب النسخة الجديدة لم ينجح"
+        t_end = time.time() + 20
+        while w.busy or ("dialog", "تحديث اللعبة") not in boxes[n_box:]:
+            assert time.time() < t_end, "سؤال «حذف النسخة القديمة؟» لم يظهر بعد التحديث"
+            yield 200
+        en = app_mod.lib_get(new_root) or {}
+        assert en.get("group_kind") == "versions" and en.get("ver_current"), en
+        assert os.path.isfile(os.path.join(new_root, "www", "save", "file1.rpgsave")), "الحفظ لم ينتقل للنسخة الجديدة"
+        w.open_game(new_root)
+        yield 600
+        pcs = [c for c in w.findChildren(QtWidgets.QComboBox) if c.objectName() == "partCombo" and c.isVisible()]
+        assert pcs and pcs[0].count() == 2 and pcs[0].itemText(0).startswith("v2.0"), \
+            [pcs[0].itemText(i) for i in range(pcs[0].count())] if pcs else "لا قائمة إصدارات"
+        acts = [a_.text() for a_ in w.build_game_menu(new_root, en).actions()]
+        assert any("حذف إصدار v" in t_ for t_ in acts), acts
+        shot(w, "game_versions")
+        app_mod.lib_remove(new_root)  # المكتبة كما كانت لبقية الخطوات
+        app_mod.lib_set(rpgm, group=None, group_kind=None, group_name=None, ver_current=None, ver_label=None,
+                        page_url=None, new_ver=None)
+        w.refresh_library()
+        w.go(0)
+        yield 400
+        ok("✔ تحديث لعبة: زر «تحديث»، إصدار ثانٍ بالحفظ والتعريب، قائمة الإصدارات، وسؤال النسخة القديمة")
+
         state["step"] = "dialog palette"  # ستيم دك: النوافذ الصغيرة ظهرت بيضاء ونصها الفاتح لا يُقرأ
         qapp = QtWidgets.QApplication.instance()
         for _ in range(2):  # المظهر الحالي ثم الآخر (التبديل يحدّث اللوحة أيضاً)

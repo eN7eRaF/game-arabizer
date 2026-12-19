@@ -483,6 +483,9 @@ def build_game_menu(self, p, it):
             r.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
 
     # ─── أدوات ───
+    _ue = lib_get(p) or {}
+    if _ue.get("new_ver") and game_update_source(_ue) and os.path.isdir(p) and not _ue.get("upd_key"):
+        m.addAction("⬆  تحديث إلى v%s" % _ue["new_ver"], lambda *_: main.game_update_start(p))
     tl = m.addMenu("🛠  أدوات")
     if os.path.isdir(p):
         tl.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
@@ -509,6 +512,12 @@ def build_game_menu(self, p, it):
         b.toggled.connect(lambda on, p=p: lib_set(p, unity_infile=bool(on)))
 
     m.addSeparator()
+    _old = [x for x in game_versions_old(_ue) if os.path.isdir(x.get("path") or "")]
+    for x in _old:  # إصدارات أخرى من اللعبة: فتحها أو حذفها في أي وقت
+        m.addAction("📂  فتح مجلد v%s" % (x.get("ver_label") or "?"), lambda *_, q=x["path"]: main.open_folder(q))
+        m.addAction("🗑  حذف إصدار v%s…" % (x.get("ver_label") or "?"), lambda *_, q=x["path"]: main.game_version_delete(q))
+    if len(_old) > 1:
+        m.addAction("🗑  حذف كل الإصدارات الأخرى…", lambda *_: main.game_versions_delete_all(p))
     a = m.addAction("🗑  إلغاء التثبيت…", lambda *_: main.uninstall_ui(p))
     a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
     return m

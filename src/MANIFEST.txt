@@ -30,6 +30,7 @@ library/versions_discovery.py
 library/stores.py
 library/storage.py
 library/downloads.py
+library/game_versions.py
 runners/wine_nwjs.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
@@ -54,6 +55,7 @@ ui/main_game_page.py
 ui/main_game_quality.py
 ui/main_operations.py
 ui/main_downloads.py
+ui/main_game_update.py
 ui/main_play.py
 ui/main_screen.py
 update/main_update.py

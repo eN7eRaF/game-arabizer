@@ -51,16 +51,24 @@ def open_game(self, p):
     t = label((e.get("group_name") or e.get("name", "")) if len(_parts) > 1 else e.get("name", ""), "pageTitle")
     t.setWordWrap(True)
     tr.addWidget(t, 1)
-    if len(_parts) > 1:  # لعبة بأجزاء: التبديل بين الأجزاء (كل جزء تعريبه وتشغيله مستقلان)
+    _vers = e.get("group_kind") == "versions"
+    if len(_parts) > 1:  # لعبة بأجزاء أو بإصدارات: التبديل بينها (كل واحد تعريبه وحفظه وتشغيله مستقلة)
         pc = QtWidgets.QComboBox()
         pc.setObjectName("partCombo")
-        pc.setToolTip("أجزاء هذه اللعبة")
-        for x in _parts:
-            pc.addItem(lib_part_label(x), x["path"])
+        pc.setToolTip("إصدارات هذه اللعبة: «العب» يشغّل المختار" if _vers else "أجزاء هذه اللعبة")
+        for i_, x in enumerate(_parts):
+            lab_ = lib_part_label(x)
+            if _vers:
+                pct_ = int(100 * (x.get("done") or 0) / x["total"]) if x.get("total") else 0
+                lab_ += ("   ·   الأحدث" if i_ == 0 else "") + ("   ·   معرّبة %d%%" % pct_ if pct_ else "")
+            pc.addItem(lab_, x["path"])
         pc.setCurrentIndex(max(0, [x["path"] for x in _parts].index(p) if p in [x["path"] for x in _parts] else 0))
         pc.currentIndexChanged.connect(lambda i, c=pc: c.itemData(i) != p and QtCore.QTimer.singleShot(
-            0, lambda q=c.itemData(i): self.open_game(q)))
+            0, lambda q=c.itemData(i): (_vers and game_version_select(q), self.open_game(q))))
         tr.addWidget(pc)
+        if _vers:  # حجم كل إصدار في الخلفية (مجلدات الألعاب كبيرة)
+            self.game_versions_sizes(pc)
+    if len(_parts) > 1 and not _vers:
         allb = button("🌐 عرّب كل الأجزاء", "flat", lambda: self.arabize_all_parts(p))
         allb.setObjectName("allPartsBtn")
         allb.setToolTip("يعرّب الأجزاء الـ%d واحداً تلو الآخر؛ النصوص المشتركة تُترجم مرة واحدة" % len(_parts))
@@ -266,18 +274,27 @@ def open_game(self, p):
     ql.setContentsMargins(0, 0, 0, 0)
     ql.setSpacing(8)
     al.addWidget(qbox)
-    if e.get("new_ver"):
+    if e.get("upd_key") and (dl_load().get(e["upd_key"]) or {}).get("status") not in (None, "done", "cancelled"):
+        al.addWidget(self.game_update_progress_card(p, e))  # التحديث جارٍ: التقدّم في مكان الإشعار نفسه
+    elif e.get("new_ver"):
         nv = QtWidgets.QHBoxLayout()
         cur_v = installed_version(e)
         nv.addWidget(label("⬆  نسخة جديدة متوفرة: v%s%s" % (e["new_ver"], ("   (عندك v%s)" % cur_v) if cur_v else ""),
                            "cardTitle"))
         nv.addStretch(1)
-        nv.addWidget(button("فتح صفحة اللعبة", "accentPill",
+        can_upd = bool(game_update_source(e)) and exists
+        if can_upd:
+            ub = button("⬇  تحديث", "accentPill", lambda: self.game_update_start(p))
+            ub.setAccessibleName("gameUpdateBtn")
+            nv.addWidget(ub)
+        nv.addWidget(button("فتح صفحة اللعبة", "pillBtn" if can_upd else "accentPill",
                             lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(e.get("page_url") or ""))))
         nv.addWidget(button("✕", "pillBtn", lambda: (lib_set(p, new_ver=None, ver_dismiss=e.get("new_ver")),
                                                      self.refresh_library(), self.open_game(p)), "تجاهل هذه النسخة"))
         al.addLayout(nv)
-        al.addWidget(label("بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
+        al.addWidget(label("التحديث يُثبَّت بجانب نسختك، وتنتقل إليه ترجماتك وحفظك، ولا يُترجم إلا الجديد."
+                           if can_upd else
+                           "بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
                            "muted", True))
     # ---- المكتبة المشتركة: تعريب جاهز من لاعبين آخرين / المطبّق وتقييمه ----
     try:

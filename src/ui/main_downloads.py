@@ -135,7 +135,9 @@ def dl_finished(self, key, path, msg, root):
     self.stores_busy.discard(dl_base_key(key))
     j = dl_load().get(key) or {}
     title = j.get("title") or ""
-    if path:
+    if path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
+        self.game_update_installed(j["update_of"], root, j.get("ver") or "")
+    elif path:
         self.toast("✔ " + title, msg or "")
         left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
                 for f in fs if f.lower().endswith((".pkg", ".dmg"))]
@@ -558,6 +560,8 @@ def dl_import_ui(self, key, path=None, ask=True):
             self.stores_busy.discard(j.get("base_key") or key)
             if err:
                 self.toast("تعذر تثبيت " + title, err, tone="warn")
+            elif j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
+                self.game_update_installed(j["update_of"], root, j.get("ver") or "")
             else:
                 self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
                 self.refresh_library()
