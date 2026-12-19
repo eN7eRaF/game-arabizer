@@ -184,7 +184,7 @@ def drive():
                                            "reviewed": True, "sha256": "abc"}]}, f)
     app_mod.shared_download = lambda pack, timeout=120: {"memory": {shared_src: shared_tr}, "manual": [shared_src],
                                                           "names": []}
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
 
     errors, boxes = [], []
 
@@ -1112,6 +1112,24 @@ def drive():
         w.go(0)
         yield 300
         ok("✔ ألعابي في المنصات: الربط المحفوظ، القائمة، البحث، وتسجيل الخروج")
+
+        state["step"] = "dialog palette"  # ستيم دك: النوافذ الصغيرة ظهرت بيضاء ونصها الفاتح لا يُقرأ
+        qapp = QtWidgets.QApplication.instance()
+        for _ in range(2):  # المظهر الحالي ثم الآخر (التبديل يحدّث اللوحة أيضاً)
+            theme = app_mod.load_cfg().get("theme", "dark")
+            c_, _qss = app_mod.qss(theme, app_mod.load_cfg().get("accent"))
+            assert qapp.palette().color(QtGui.QPalette.ColorRole.Window).name() == c_["panel"].lower(), theme
+            dl = QtWidgets.QDialog(w)
+            QtWidgets.QVBoxLayout(dl).addWidget(QtWidgets.QLabel("نص للقراءة"))
+            dl.resize(240, 120)
+            dl.show()
+            yield 150
+            px = dl.grab().toImage().pixelColor(3, 3).name()
+            dl.close()
+            assert px == c_["panel"].lower(), "خلفية النافذة %s بدل %s (%s)" % (px, c_["panel"], theme)
+            w.toggle_theme()
+            yield 200
+        ok("✔ النوافذ الصغيرة بخلفية المظهر (الداكن والفاتح) لا بلون النظام")
 
         if sys.platform.startswith("linux"):
             state["step"] = "proton runner"  # لينكس وستيم دك: اختيار نسخة Proton من قائمة منسدلة لتشغيل ألعاب ويندوز

@@ -83,6 +83,21 @@ def qt_gui():
     colors, sheet = qss(cfg["theme"], cfg.get("accent"))
     app.setStyleSheet(sheet)
 
+    def theme_palette(c):
+        """النوافذ الصغيرة (اختيار التشغيل، الرسائل، منتقي الملفات) تأخذ خلفيتها من لوحة ألوان النظام لا من QSS:
+        على ستيم دك (لوحة فاتحة) ظهرت بيضاء ونصها الفاتح لا يُقرأ. لوحة البرنامج بألوان المظهر المختار."""
+        pal = QtGui.QPalette()
+        role = QtGui.QPalette.ColorRole
+        for r_, k_ in ((role.Window, "panel"), (role.WindowText, "text"), (role.Base, "bg"), (role.AlternateBase, "panel2"),
+                       (role.Text, "text"), (role.Button, "panel2"), (role.ButtonText, "text"),
+                       (role.ToolTipBase, "panel2"), (role.ToolTipText, "text"), (role.Highlight, "accent"),
+                       (role.HighlightedText, "on_accent"), (role.PlaceholderText, "muted"), (role.Link, "accent")):
+            pal.setColor(r_, QtGui.QColor(c[k_]))
+        for r_ in (role.WindowText, role.Text, role.ButtonText):
+            pal.setColor(QtGui.QPalette.ColorGroup.Disabled, r_, QtGui.QColor(c["muted"]))
+        app.setPalette(pal)
+    theme_palette(colors)
+
     # ---- وضع الشاشة الكبيرة (مثل Big Picture في Steam): ستيم دك وشاشات التلفاز ويد التحكم ----
     BIGMODE = {"on": False}  # اسم فريد: «big» مستخدم كمتغير محلي في دوال كثيرة
     BIG_QSS = """
