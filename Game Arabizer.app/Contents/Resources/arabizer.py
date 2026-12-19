@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.95.7"
+VERSION = "5.96.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -17906,8 +17906,9 @@ def runner_label(e, how=None):
     if k == "gamehub":
         return "GameHub"
     if k == "win":
-        pref = e.get("runner") or load_cfg().get("win_runner", "")
-        return dict(WIN_RUNNERS).get(pref, "").split(" (")[0] if pref else "تطبيق ويندوز"
+        c = load_cfg()
+        pref = e.get("runner") or c.get("win_runner", "")
+        return runner_name(pref, e, c) if pref else "تطبيق ويندوز"
     return "أصلي"
 
 
@@ -20425,9 +20426,12 @@ def dl_thumb_path(j, allow_net=False):
                 if c:
                     return c
     return None
-# ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
-WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
-               ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
+# ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (Proton / GameHub / CrossOver / Wine / تطبيق آخر) ----------------
+WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("proton", "Proton (من Steam)"), ("gamehub", "GameHub"),
+               ("crossover", "CrossOver"), ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
+# Proton لينكس وستيم دك فقط (نسخ Steam المثبتة)
+if not sys.platform.startswith("linux"):
+    WIN_RUNNERS = [x for x in WIN_RUNNERS if x[0] != "proton"]
 # على الماك: Wine العادي لا يعمل جيداً مع الألعاب (ولا نستخدمه)، فنخفيه — GameHub والتشغيل الأصلي يغنيان عنه
 WINE_HIDDEN = sys.platform == "darwin"
 if WINE_HIDDEN:
@@ -20462,6 +20466,9 @@ def detect_runners():
                 r["crossover"] = cx
                 break
     else:
+        ps = find_protons()
+        if ps:
+            r["proton"] = ps[0]["path"]
         for cx in (os.path.expanduser("~/cxoffice/bin/wine"), "/opt/cxoffice/bin/wine"):
             if os.path.isfile(cx):
                 r["crossover"] = cx
@@ -20472,14 +20479,107 @@ def detect_runners():
     return r
 
 
-def pick_runner(pref="", custom_app=None):
-    """يعيد التطبيق الذي اختاره المستخدم فقط — لا اختيار تلقائي."""
+def pick_runner(pref="", custom_app=None, proton=None):
+    """يعيد التطبيق الذي اختاره المستخدم فقط — لا اختيار تلقائي. proton: اسم نسخة Proton المختارة."""
     if pref == "custom":
         return ("custom", custom_app) if custom_app and os.path.exists(custom_app) else (None, None)
+    if pref == "proton":
+        pv = proton_find(proton)
+        return ("proton", pv["path"]) if pv else (None, None)
     found = detect_runners()
     if pref in found:
         return pref, found[pref]
     return None, None
+
+
+# ---------------- Proton (لينكس وستيم دك): ألعاب ويندوز من خارج Steam بنسخة Proton مثبتة ----------------
+def _steam_roots():
+    """مجلدات Steam على الجهاز (العادي و Flatpak)، بلا تكرار."""
+    h = os.path.expanduser("~")
+    out, seen = [], set()
+    for c in (os.path.join(h, ".steam", "root"), os.path.join(h, ".steam", "steam"),
+              os.path.join(h, ".local", "share", "Steam"),
+              os.path.join(h, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam")):
+        r = os.path.realpath(c)
+        if os.path.isdir(c) and r not in seen:
+            seen.add(r)
+            out.append(c)
+    return out
+
+
+def _steam_libraries(root):
+    """مكتبات Steam: المجلد الرئيسي + ما في libraryfolders.vdf (مثل بطاقة SD في ستيم دك)."""
+    libs = [root]
+    try:
+        with open(os.path.join(root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+            libs += re.findall(r'"path"\s+"([^"]+)"', f.read())
+    except OSError:
+        pass
+    return libs
+
+
+def _proton_rank(pv):
+    """الترتيب: نسخ Steam المرقّمة (الأحدث أولاً = الافتراضية)، ثم Experimental وغيرها، ثم المثبتة يدوياً."""
+    nums = tuple(-int(x) for x in re.findall(r"\d+", pv["name"])[:3])
+    numbered = bool(re.match(r"(?i)proton \d", pv["name"]))
+    return (0 if pv["kind"] == "steam" and numbered else 1 if pv["kind"] == "steam" else 2, nums, pv["name"].lower())
+
+
+def find_protons():
+    """نسخ Proton المثبتة: [{name, path (ملف proton), kind: steam|custom, sd}] — الافتراضية أولاً."""
+    if not sys.platform.startswith("linux"):
+        return []
+    found, seen = [], set()
+
+    def add(d, kind):
+        sc = os.path.join(d, "proton")
+        rp = os.path.realpath(sc)
+        if os.path.isfile(sc) and rp not in seen:
+            seen.add(rp)
+            found.append({"name": os.path.basename(d.rstrip("/")), "path": sc, "kind": kind,
+                          "sd": os.path.realpath(d).startswith(("/run/media/", "/media/"))})
+
+    def scan(base, kind, prefix=""):
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            return
+        for n in names:
+            if n.lower().startswith(prefix):
+                add(os.path.join(base, n), kind)
+    for root in _steam_roots():
+        for lib in _steam_libraries(root):
+            scan(os.path.join(lib, "steamapps", "common"), "steam", "proton")
+        scan(os.path.join(root, "compatibilitytools.d"), "custom")
+    for base in ("/usr/share/steam/compatibilitytools.d", "/usr/local/share/steam/compatibilitytools.d"):
+        scan(base, "custom")
+    found.sort(key=_proton_rank)
+    return found
+
+
+def proton_find(name=None):
+    """النسخة المختارة بالاسم، أو الافتراضية (أحدث نسخة مستقرة) إن لم تُحدد أو حُذفت."""
+    ps = find_protons()
+    return next((x for x in ps if x["name"] == name), None) or (ps[0] if ps else None)
+
+
+def runner_name(k, entry=None, c=None):
+    """اسم التطبيق للعرض؛ Proton باسم نسخته (مثل «Proton 9.0»)."""
+    if k == "proton":
+        pv = proton_find((entry or {}).get("proton") or (c or {}).get("win_proton"))
+        if pv:
+            return pv["name"]
+    return dict(WIN_RUNNERS).get(k, k or "").split(" (")[0]
+
+
+def proton_game_prefix(root):
+    """مجلد Proton خاص بكل لعبة (حفظها وإعداداتها) في ~/.game_arabizer/proton/."""
+    import hashlib
+    key = os.path.abspath(root)
+    slug = re.sub(r"[^\w.-]+", "_", os.path.basename(key.rstrip("/")))[:40] or "game"
+    d = os.path.join(CACHE_DIR, "proton", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
+    os.makedirs(d, exist_ok=True)
+    return d
 
 
 def _crossover_bottle(cx_wine):
@@ -20663,6 +20763,20 @@ def run_windows_exe(exe, kind, tool, root=None):
             cmd += ["--env", "WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"]]
         subprocess.Popen(cmd + [exe])
         return None
+    if kind == "proton":  # من خارج Steam: مجلد Proton خاص باللعبة، والإضافات عبر WINEDLLOVERRIDES أعلاه
+        logp = os.path.join(CACHE_DIR, "logs", "proton_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        for k_ in ("PYTHONHOME", "PYTHONPATH"):  # بايثون البرنامج المرفق لا يخص سكربت proton
+            env.pop(k_, None)
+        env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root or cwd)
+        env["STEAM_COMPAT_INSTALL_PATH"] = root or cwd
+        env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
+        lf = open(logp, "w", encoding="utf-8", errors="replace")
+        lf.write("$ %s run %s\n" % (tool, exe))
+        lf.flush()
+        p = subprocess.Popen([tool, "run", exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p.arabizer_log = logp
+        return p
     if kind in ("wine", "crossover"):
         logp = os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
@@ -23370,7 +23484,8 @@ def launch_game(entry):
             pref = entry.get("runner") or c.get("win_runner", "")
             if pref == "auto":  # إعداد قديم
                 pref = ""
-            rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"))
+            rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"),
+                                   entry.get("proton") or c.get("win_proton"))
             if not rk:
                 return None, NEED_RUNNER
             return run_windows_exe(t, rk, tool, entry.get("path")), None
@@ -32866,6 +32981,13 @@ def qt_gui():
                     r_.toggled.connect(lambda on, k=k: on and self.set_game_runner(p, k))
                     rgrp.addButton(r_)
                     rcl.addWidget(r_)
+                    if k == "proton" and ok:  # نسخة Proton لهذه اللعبة
+                        pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
+                        pcb.setEnabled(r_.isChecked())
+                        r_.toggled.connect(pcb.setEnabled)
+                        pcb.activated.connect(lambda *_, cb=pcb: (lib_set(p, proton=cb.currentData()),
+                                                                  self.set_game_runner(p, "proton")))
+                        rcl.addWidget(pcb)
                 rcl.addWidget(button("📂 اختيار تطبيق آخر لتشغيلها...", "link", lambda: (self.choose_runner(p, False), self.open_game(p))))
                 if not WINE_HIDDEN:
                     rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))
@@ -34033,7 +34155,7 @@ def qt_gui():
                 msg = "✔ ستعمل اللعبة أصلياً بدون Wine"
             else:
                 lib_set(p, native=False, runner=k)
-                msg = "✔ ستعمل اللعبة عبر " + dict(WIN_RUNNERS).get(k, k).split(" (")[0]
+                msg = "✔ ستعمل اللعبة عبر " + runner_name(k, lib_get(p), cfg)
             self.statusBar().showMessage(msg, 6000)
             QtCore.QTimer.singleShot(0, lambda: self.game_path == p and self.open_game(p))
 
@@ -35088,8 +35210,9 @@ def qt_gui():
             elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot"):
                 via = " (تشغيل أصلي بدون Wine)"
             elif how.get("kind") == "win":
-                rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"))
-                via = " عبر " + dict(WIN_RUNNERS).get(rk, "").split(" (")[0]
+                rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"),
+                                     e.get("proton") or cfg.get("win_proton"))
+                via = " عبر " + runner_name(rk, e, cfg)
                 if rk in ("gamehub", "custom"):
                     via += " (إن فُتح GameHub دون بدء اللعبة: قائمة ⋯ ← «إضافة اللعبة إلى GameHub»)"
             msg = "▶ تم تشغيل %s%s" % (e.get("name"), via)
@@ -36456,6 +36579,20 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
             d.exec()
 
+        def proton_combo(self, cur=None):
+            """قائمة منسدلة بنسخ Proton المثبتة (لينكس وستيم دك)؛ القيمة = اسم النسخة. الافتراضية أحدث نسخة مستقرة."""
+            cb = QtWidgets.QComboBox()
+            cb.setObjectName("protonVer")
+            for pv in find_protons():
+                where = "Steam" if pv["kind"] == "steam" else "مثبّت يدوياً"
+                if pv["sd"]:
+                    where += " · بطاقة SD"
+                cb.addItem("%s   —   %s" % (pv["name"], where), pv["name"])
+            if cb.count():
+                cb.setItemText(0, cb.itemText(0) + " · الافتراضية")
+            cb.setCurrentIndex(max(0, cb.findData(cur)))
+            return cb
+
         def choose_runner(self, p, for_launch):
             """نافذة اختيار التطبيق الذي يشغّل ألعاب ويندوز. يعيد True إذا اختار المستخدم."""
             e = lib_get(p) or {}
@@ -36472,12 +36609,19 @@ def qt_gui():
             for k, t in WIN_RUNNERS[1:]:
                 if k == "custom":
                     continue
-                rb = QtWidgets.QRadioButton(t + ("" if k in found else "   (غير مثبت)"))
+                rb = QtWidgets.QRadioButton(t + ("" if k in found else (
+                    "   (غير مثبت — ثبّته من Steam)" if k == "proton" else "   (غير مثبت)")))
                 rb.setEnabled(k in found)
                 rb.setChecked(k == cur and k in found)
                 grp.addButton(rb)
                 v.addWidget(rb)
                 opts.append((rb, k, None))
+                if k == "proton" and k in found:  # نسخة Proton: قائمة منسدلة تحت الخيار، تعمل حين يُختار
+                    pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
+                    pcb.setEnabled(rb.isChecked())
+                    rb.toggled.connect(pcb.setEnabled)
+                    v.addWidget(pcb)
+                    v.addWidget(label("لكل لعبة مجلد Proton خاص بها (حفظها وإعداداتها).", "muted", True))
             app_path = [e.get("runner_app") or cfg.get("win_runner_app") or ""]
             rc = QtWidgets.QRadioButton("تطبيق آخر: " + (os.path.basename(app_path[0]) or "اختر..."))
             rc.setChecked(cur == "custom")
@@ -36505,7 +36649,8 @@ def qt_gui():
             v.addWidget(scope_all)
             v.addWidget(scope_one)
             if not found:
-                v.addWidget(label("لم أجد GameHub أو CrossOver أو Wine على جهازك. ثبّت أحدها أو اختر تطبيقاً آخر.",
+                v.addWidget(label("لم أجد Proton أو CrossOver أو Wine على جهازك. ثبّت أحدها أو اختر تطبيقاً آخر."
+                                  if IS_LINUX else "لم أجد GameHub أو CrossOver أو Wine على جهازك. ثبّت أحدها أو اختر تطبيقاً آخر.",
                                   "muted", True))
             bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
                                             | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -36525,18 +36670,24 @@ def qt_gui():
                 choice = "custom"
             if not choice:
                 return False
+            pver = d.findChild(QtWidgets.QComboBox, "protonVer")
+            pver = pver.currentData() if (pver is not None and choice == "proton") else None
             if scope_all.isChecked():
                 cfg["win_runner"] = choice
                 if choice == "custom":
                     cfg["win_runner_app"] = app_path[0]
+                if pver:
+                    cfg["win_proton"] = pver
                 save_cfg(cfg)
-                lib_set(p, runner=None, runner_app=None)
+                lib_set(p, runner=None, runner_app=None, proton=None)
                 if hasattr(self, "runner"):
                     self.runner.setCurrentIndex(max(0, self.runner.findData(choice)))
+                    if pver and getattr(self, "proton_ver", None) is not None:
+                        self.proton_ver.setCurrentIndex(max(0, self.proton_ver.findData(pver)))
                     self.update_runner_status()
             else:
-                lib_set(p, runner=choice, runner_app=app_path[0] if choice == "custom" else None)
-            self.statusBar().showMessage("✔ ستُشغَّل ألعاب ويندوز عبر " + dict(WIN_RUNNERS)[choice].split(" (")[0], 6000)
+                lib_set(p, runner=choice, runner_app=app_path[0] if choice == "custom" else None, proton=pver)
+            self.statusBar().showMessage("✔ ستُشغَّل ألعاب ويندوز عبر " + runner_name(choice, lib_get(p), cfg), 6000)
             return True
 
         # ---------- SteamGridDB ----------
@@ -37884,6 +38035,11 @@ def qt_gui():
                 _wr = cfg.get("win_runner", "")
                 self.runner.setCurrentIndex(max(0, self.runner.findData("" if _wr == "auto" else _wr)))
                 f4.addRow("التشغيل عبر:", self.runner)
+                if IS_LINUX and find_protons():  # نسخة Proton لكل ألعاب ويندوز (ولكل لعبة نسختها من صفحتها)
+                    self.proton_ver = self.proton_combo(cfg.get("win_proton"))
+                    self.proton_ver.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_proton", self.proton_ver.currentData()),
+                                                                             save_cfg(cfg), self.update_runner_status()))
+                    f4.addRow("نسخة Proton:", self.proton_ver)
                 rr = QtWidgets.QHBoxLayout()
                 self.runner_app_lbl = label(os.path.basename(cfg.get("win_runner_app") or "") or "لم يُختر", "muted")
                 rr.addWidget(button("اختيار تطبيق...", None, self.pick_runner_app))
@@ -38311,9 +38467,10 @@ def qt_gui():
             found = detect_runners()
             names = dict(WIN_RUNNERS)
             parts = [("✔ " if k in found else "✘ ") + names[k].split(" (")[0]
-                     for k in (["gamehub"] if sys.platform == "darwin" else []) + ["crossover"] + ([] if WINE_HIDDEN else ["wine"])]
-            k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"))
-            self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + names[k].split(" (")[0] if k else
+                     for k in (["gamehub"] if sys.platform == "darwin" else ["proton"] if IS_LINUX else []) + ["crossover"]
+                     + ([] if WINE_HIDDEN else ["wine"])]
+            k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"), cfg.get("win_proton"))
+            self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + runner_name(k, None, cfg) if k else
                                                            "   ←  لم تختر بعد؛ سيسألك البرنامج عند أول تشغيل"))
 
         def pick_runner_app(self):
@@ -38932,7 +39089,7 @@ def qt_gui():
 
 
         SETTINGS_KEEP = ("glossary", "notes", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
-                         "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app")
+                         "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app", "win_proton")
 
 
         def settings_reset_ui(self):
@@ -43611,7 +43768,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17914), ('library/versions_discovery.py', 18056), ('library/stores.py', 18616), ('library/storage.py', 19646), ('library/downloads.py', 19837), ('runners/wine_nwjs.py', 20428), ('runners/qsp_mkxp.py', 20956), ('runners/godot_runner.py', 22303), ('runners/electron_runner.py', 22445), ('support/reports.py', 22562), ('engines/renpy_sdk_xunity.py', 23038), ('translation/arabize_game.py', 23554), ('screen/screen_core.py', 24014), ('ui/cli.py', 25515), ('ui/tk_gui.py', 25580), ('ui/qt_config.py', 26145), ('ui/qt_start.py', 26549), ('ui/widgets_basic.py', 26689), ('ui/widgets_pages.py', 28523), ('ui/screen_overlay.py', 30317), ('ui/web_portal.py', 30797), ('ui/main_window.py', 30848), ('bigscreen/main_bigscreen.py', 31221), ('ui/main_library.py', 31333), ('ui/main_game_page.py', 32211), ('ui/main_game_quality.py', 33140), ('ui/main_operations.py', 33290), ('ui/main_downloads.py', 34365), ('ui/main_play.py', 34934), ('ui/main_screen.py', 35412), ('update/main_update.py', 35833), ('ui/main_accounts_media.py', 35976), ('ui/main_stores.py', 36736), ('ui/main_web.py', 37304), ('ui/main_pages.py', 37543), ('ui/main_settings_extra.py', 38505), ('ui/main_nav.py', 38998), ('ui/main_jobs.py', 39199), ('ui/main_editor.py', 39997), ('ui/main_shared.py', 40362), ('bigscreen/gamepad.py', 40688), ('ui/qt_run.py', 41600), ('update/runtime_update.py', 41739), ('update/web_helper.py', 41954), ('update/sync.py', 42317), ('library/shared_library.py', 42538), ('update/icons.py', 42954), ('update/launch.py', 43615)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17915), ('library/versions_discovery.py', 18057), ('library/stores.py', 18617), ('library/storage.py', 19647), ('library/downloads.py', 19838), ('runners/wine_nwjs.py', 20429), ('runners/qsp_mkxp.py', 21070), ('runners/godot_runner.py', 22417), ('runners/electron_runner.py', 22559), ('support/reports.py', 22676), ('engines/renpy_sdk_xunity.py', 23152), ('translation/arabize_game.py', 23669), ('screen/screen_core.py', 24129), ('ui/cli.py', 25630), ('ui/tk_gui.py', 25695), ('ui/qt_config.py', 26260), ('ui/qt_start.py', 26664), ('ui/widgets_basic.py', 26804), ('ui/widgets_pages.py', 28638), ('ui/screen_overlay.py', 30432), ('ui/web_portal.py', 30912), ('ui/main_window.py', 30963), ('bigscreen/main_bigscreen.py', 31336), ('ui/main_library.py', 31448), ('ui/main_game_page.py', 32326), ('ui/main_game_quality.py', 33262), ('ui/main_operations.py', 33412), ('ui/main_downloads.py', 34487), ('ui/main_play.py', 35056), ('ui/main_screen.py', 35535), ('update/main_update.py', 35956), ('ui/main_accounts_media.py', 36099), ('ui/main_stores.py', 36887), ('ui/main_web.py', 37455), ('ui/main_pages.py', 37694), ('ui/main_settings_extra.py', 38662), ('ui/main_nav.py', 39155), ('ui/main_jobs.py', 39356), ('ui/main_editor.py', 40154), ('ui/main_shared.py', 40519), ('bigscreen/gamepad.py', 40845), ('ui/qt_run.py', 41757), ('update/runtime_update.py', 41896), ('update/web_helper.py', 42111), ('update/sync.py', 42474), ('library/shared_library.py', 42695), ('update/icons.py', 43111), ('update/launch.py', 43772)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
