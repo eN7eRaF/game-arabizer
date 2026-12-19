@@ -73,7 +73,8 @@ class Project:
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
         return [s for s in self.sources()
                 if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s))
-                or not code_intact(s, self.memory[s])]  # ترجمة غيّرت الكود: تُعاد
+                or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
+                or english_as_name(s, self.memory[s])]  # You ← «يو»: تُعاد
 
     def save_memory(self, path):
         _write_text(path, json.dumps({"app": "GameArabizer", "version": VERSION, "memory": self.memory},

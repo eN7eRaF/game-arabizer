@@ -358,6 +358,8 @@ def unity_clean_autotr(root, wrap=None):
                         break
                 if not bad and has_arabic(_v):
                     bad = any(_name_candidate(w) for w in _LATIN_WORD.findall(_v))
+                if not bad:
+                    bad = english_as_name(_src, _v, lambda a: arabize(a, "reshape_reverse", 0))
                 if bad:  # الاسم مكتوب خطأ في هذه الترجمة المحفوظة: نحذفها لتُترجم من جديد بالاسم الصحيح
                     ch += 1
                     continue
