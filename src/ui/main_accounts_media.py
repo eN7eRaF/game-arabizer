@@ -512,10 +512,13 @@ def choose_runner(self, p, for_launch):
     for k, t in WIN_RUNNERS[1:]:
         if k == "custom":
             continue
+        ok = k in found or k == "builtin"  # المدمج يُجهَّز تلقائياً عند أول تشغيل
         rb = QtWidgets.QRadioButton(t + ("" if k in found else (
-            "   (غير مثبت — ثبّته من Steam)" if k == "proton" else "   (غير مثبت)")))
-        rb.setEnabled(k in found)
-        rb.setChecked(k == cur and k in found)
+            "   (غير مثبت — ثبّته من Steam)" if k == "proton" else
+            "   (يُجهَّز تلقائياً أول مرة)" if k == "builtin" else "   (غير مثبت)")))
+        rb.setObjectName("runner_" + k)
+        rb.setEnabled(ok)
+        rb.setChecked(k == cur and ok)
         grp.addButton(rb)
         v.addWidget(rb)
         opts.append((rb, k, None))
@@ -525,6 +528,9 @@ def choose_runner(self, p, for_launch):
             rb.toggled.connect(pcb.setEnabled)
             v.addWidget(pcb)
             v.addWidget(label("لكل لعبة مجلد Proton خاص بها (حفظها وإعداداتها).", "muted", True))
+        if k == "builtin":
+            v.addWidget(label("مجاني ومدمج: DirectX 9 و10 و11، وكل لعبة لها بيئة خاصة. "
+                              "ألعاب DirectX 12 تحتاج GameHub أو CrossOver.", "muted", True))
     app_path = [e.get("runner_app") or cfg.get("win_runner_app") or ""]
     rc = QtWidgets.QRadioButton("تطبيق آخر: " + (os.path.basename(app_path[0]) or "اختر..."))
     rc.setChecked(cur == "custom")

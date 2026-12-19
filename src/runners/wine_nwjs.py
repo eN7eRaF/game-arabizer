@@ -9,6 +9,8 @@ if not sys.platform.startswith("linux"):
 WINE_HIDDEN = sys.platform == "darwin"
 if WINE_HIDDEN:
     WIN_RUNNERS = [x for x in WIN_RUNNERS if x[0] != "wine"]
+    # بدل Wine العادي: Wine مع طبقة رسم DirectX 10/11 (DXVK-macOS)، يُجهَّز تلقائياً أول مرة
+    WIN_RUNNERS.insert(3, ("builtin", "المشغّل المدمج (Wine + DXVK)"))
 NEED_RUNNER = "NEED_RUNNER"
 CX_BOTTLE = "GameArabizer"
 
@@ -33,6 +35,9 @@ def detect_runners():
         gh = _find_app(["GameHub"])
         if gh:
             r["gamehub"] = gh
+        b = builtin_ready()
+        if b:
+            r["builtin"] = b[0]
         for base in ("/Applications", os.path.expanduser("~/Applications")):
             cx = os.path.join(base, "CrossOver.app", "Contents", "SharedSupport", "CrossOver", "bin", "wine")
             if os.path.isfile(cx):
@@ -346,6 +351,118 @@ def wine_needs_gst():
     return sys.platform == "darwin" and not os.path.isdir("/Library/Frameworks/GStreamer.framework")
 
 
+# ---------------- المشغّل المدمج (ماك): Wine + DXVK-macOS، بلا GameHub ولا CrossOver ----------------
+# DXVK-macOS يحوّل DirectX 10/11 إلى Vulkan، وMoltenVK (مضمّن في Wine من Gcenx) يحوّله إلى Metal.
+# DirectX 9 والألعاب ثنائية الأبعاد: رسم Wine الداخلي يكفيها. DirectX 12 غير مدعوم (يحتاج D3DMetal من Apple).
+DXVK_TAG = "v1.10.3-20230507"
+DXVK_NAME = "dxvk-macOS-async-%s" % DXVK_TAG
+DXVK_URL = "https://github.com/Gcenx/DXVK-macOS/releases/download/%s/%s.tar.gz" % (DXVK_TAG, DXVK_NAME)
+DXVK_SHA256 = "f67d99d0a8eeedd7d406b283a3df9f939b5965acb00efcb33d0c6235c195a516"
+DXVK_DLLS = ("dxgi", "d3d11", "d3d10core")  # d3d9 يبقى من Wine: DXVK فوق MoltenVK ضعيف معه
+NEED_BUILTIN = "NEED_BUILTIN"
+
+
+def dxvk_dir():
+    return os.path.join(CACHE_DIR, "dxvk", DXVK_NAME)
+
+
+def builtin_ready():
+    """(wine، مجلد DXVK) إن كان المشغّل المدمج جاهزاً، وإلا None."""
+    wine, _app = find_wine()
+    d = dxvk_dir()
+    if wine and all(os.path.isfile(os.path.join(d, a, n + ".dll")) for a in ("x64", "x32") for n in DXVK_DLLS):
+        return wine, d
+    return None
+
+
+def install_dxvk(progress=None, step=print):
+    """يحمّل DXVK-macOS (7 ميغابايت، مرة واحدة) ويتحقق من بصمته."""
+    import hashlib
+    import shutil
+    step("⏳ تحميل DXVK-macOS (طبقة رسم DirectX 10/11، حوالي 7 ميغابايت)...")
+    arc = download(DXVK_URL, os.path.join(CACHE_DIR, "downloads", DXVK_NAME + ".tar.gz"), progress)
+    h = hashlib.sha256()
+    with open(arc, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    if h.hexdigest() != DXVK_SHA256:
+        os.remove(arc)
+        raise RuntimeError("ملف DXVK المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم")
+    base = os.path.dirname(dxvk_dir())
+    shutil.rmtree(dxvk_dir(), ignore_errors=True)
+    os.makedirs(base, exist_ok=True)
+    safe_extract(arc, base)
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    if not all(os.path.isfile(os.path.join(dxvk_dir(), a, n + ".dll")) for a in ("x64", "x32") for n in DXVK_DLLS):
+        raise RuntimeError("لم أجد ملفات DXVK بعد فك الضغط")
+
+
+def install_builtin(progress=None, step=print):
+    """يجهّز المشغّل المدمج: Wine (من «فحص Wine») ثم DXVK-macOS."""
+    rep = wine_doctor(step, lambda m: None, install_wine=True, install_gst=False, progress=progress)
+    bad = [r for r in rep if not r[1] and r[0] != "GStreamer"]
+    if bad or not rep:
+        raise RuntimeError("تعذر تجهيز Wine: %s" % ("، ".join("%s (%s)" % (r[0], r[2]) for r in bad) or "لم يكتمل الفحص"))
+    if not builtin_ready():
+        install_dxvk(progress, step)
+    if not builtin_ready():
+        raise RuntimeError("المشغّل المدمج لم يكتمل")
+
+
+def game_dx_api(root, exe):
+    """إصدار DirectX الذي تستخدمه اللعبة («12» أو «11» أو «9» أو «»)، من أسماء المكتبات داخل exe وملفات dll بجانبه."""
+    files = [exe]
+    for d in {os.path.dirname(exe), root or ""}:
+        try:
+            files += [os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".dll")]
+        except OSError:
+            pass
+    seen = set()
+    for f in files[:40]:
+        try:
+            if os.path.getsize(f) > 200 * 1024 * 1024:
+                continue
+            with open(f, "rb") as fh:
+                data = fh.read().lower()
+        except OSError:
+            continue
+        for v in (b"d3d12.dll", b"d3d11.dll", b"d3d10.dll", b"d3d9.dll"):
+            if v in data:
+                seen.add(v)
+    if b"d3d11.dll" in seen or b"d3d10.dll" in seen:
+        return "11"  # Unity وUnreal تحمل اسم d3d12 أيضاً لكنها تعمل بـ DX11 افتراضياً
+    if b"d3d12.dll" in seen:
+        return "12"
+    return "9" if b"d3d9.dll" in seen else ""
+
+
+def builtin_game_prefix(root):
+    """بيئة Wine خاصة بكل لعبة (حفظها وإعداداتها) في ~/.game_arabizer/wine-games/."""
+    import hashlib
+    key = os.path.abspath(root)
+    slug = re.sub(r"[^\w.-]+", "_", os.path.basename(key.rstrip("/")))[:40] or "game"
+    return os.path.join(CACHE_DIR, "wine-games", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
+
+
+def builtin_command(wine, dxvk, exe, prefix, dx):
+    """أمر sh: يجهّز البيئة أول مرة، ينسخ DXVK إليها (لـ DirectX 10/11)، ثم يشغّل اللعبة.
+    لا يُكتب شيء في مجلد اللعبة."""
+    q = lambda s: "'" + s.replace("'", "'\\''") + "'"  # noqa: E731
+    lines = ["set -e", "if [ ! -f %s ]; then %s wineboot -i; %s/wineserver -w || true; fi"
+             % (q(os.path.join(prefix, "system.reg")), q(wine), q(os.path.dirname(wine)))]
+    if dx == "11":
+        win = os.path.join(prefix, "drive_c", "windows")
+        for arch, sub in (("x64", "system32"), ("x32", "syswow64")):
+            for n in DXVK_DLLS:
+                lines.append("[ -d %s ] && cp -f %s %s/" % (q(os.path.join(win, sub)), q(os.path.join(dxvk, arch, n + ".dll")),
+                                                         q(os.path.join(win, sub))) + " || true")
+    lines.append("exec %s %s" % (q(wine), q(exe)))
+    return ["/bin/sh", "-c", "\n".join(lines)]
+
+
 def run_windows_exe(exe, kind, tool, root=None):
     """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية)."""
     import subprocess
@@ -382,8 +499,32 @@ def run_windows_exe(exe, kind, tool, root=None):
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
+    if kind == "builtin":
+        ready = builtin_ready()
+        if not ready:
+            raise RuntimeError("المشغّل المدمج غير مجهّز")
+        wine, dxvk = ready
+        dx = game_dx_api(root or cwd, exe)
+        prefix = builtin_game_prefix(root or cwd)
+        os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        env["WINEPREFIX"] = prefix
+        env.setdefault("WINEDEBUG", "err+all,fixme-all")
+        if dx == "11":
+            env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
+                                               + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
+            env.setdefault("DXVK_ASYNC", "1")  # أقل تقطيعاً أثناء بناء المظللات أول مرة
+        logp = os.path.join(CACHE_DIR, "logs", "builtin_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        cmd = builtin_command(wine, dxvk, exe, prefix, dx)
+        lf = open(logp, "w", encoding="utf-8", errors="replace")
+        lf.write("DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s\n$ %s\n" % (dx or "?", DXVK_TAG if dx == "11" else "-",
+                                                                         env.get("WINEDLLOVERRIDES", ""), cmd[-1]))
+        lf.flush()
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p.arabizer_log = logp
+        return p
     if kind in ("wine", "crossover"):
-        logp = os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        logp =os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s %s\n" % (tool, exe))

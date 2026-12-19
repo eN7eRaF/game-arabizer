@@ -1226,6 +1226,31 @@ def drive():
             assert app_mod.patch_list(rpgm) == [], "رُكّب باتش مع أن المستخدم لم يوافق"
             ok("✔ باتش exe: يُعرف أنه برنامج، ويُسأل عن النسخة الاحتياطية قبل تشغيله عبر Proton")
 
+        if sys.platform == "darwin":
+            state["step"] = "builtin runner"  # الماك: المشغّل المدمج (Wine + DXVK) متاح قبل تجهيزه، ويُحفظ اختياره
+            seen = {}
+
+            def pick_builtin(dlg):
+                rb = dlg.findChild(QtWidgets.QRadioButton, "runner_builtin")
+                seen["enabled"] = bool(rb and rb.isEnabled())
+                if rb:
+                    rb.setChecked(True)
+                dlg.show()
+                QtWidgets.QApplication.processEvents()
+                shot(dlg, "builtin_runner")
+                dlg.hide()
+                return QtWidgets.QDialog.DialogCode.Accepted
+            old_exec = QtWidgets.QDialog.exec
+            QtWidgets.QDialog.exec = pick_builtin
+            try:
+                assert w.choose_runner(renpy, False), "نافذة اختيار التشغيل لم تحفظ المشغّل المدمج"
+            finally:
+                QtWidgets.QDialog.exec = old_exec
+            assert seen["enabled"], "خيار المشغّل المدمج معطّل قبل تجهيزه"
+            assert app_mod.load_cfg().get("win_runner") == "builtin", app_mod.load_cfg().get("win_runner")
+            yield 200
+            ok("✔ المشغّل المدمج: يظهر في نافذة الاختيار ويُحفظ")
+
         state["step"] = "big screen"
         w.set_big(True)
         yield 800

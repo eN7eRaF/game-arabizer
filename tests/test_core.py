@@ -1432,6 +1432,92 @@ class WineDownloadName(unittest.TestCase):
 
     def test_url(self):
         self.assertTrue(APP.WINE_URL.endswith("/wine-staging-%s-macos-x64.tar.xz" % APP.WINE_TAG), APP.WINE_URL)
+class BuiltinRunner(unittest.TestCase):
+    """المشغّل المدمج على الماك: Wine + DXVK-macOS لألعاب DirectX 10/11، بيئة لكل لعبة، ولا كتابة في مجلدها."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="bi-")
+        self.game = os.path.join(self.tmp, "My Game")
+        os.makedirs(self.game)
+        self.exe = os.path.join(self.game, "Game.exe")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _put(self, name, data):
+        with open(os.path.join(self.game, name), "wb") as f:
+            f.write(b"MZ" + b"\0" * 64 + data)
+
+    def test_dx_api(self):
+        self._put("Game.exe", b"KERNEL32.dll\0d3d9.dll\0")
+        self.assertEqual(APP.game_dx_api(self.game, self.exe), "9")
+        self._put("UnityPlayer.dll", b"D3D11.dll\0d3d12.dll\0")  # Unity: المحرك في dll بجانب exe
+        self.assertEqual(APP.game_dx_api(self.game, self.exe), "11")
+        os.remove(os.path.join(self.game, "UnityPlayer.dll"))
+        self._put("Game.exe", b"d3d12.dll\0dxgi.dll\0")
+        self.assertEqual(APP.game_dx_api(self.game, self.exe), "12")
+
+    def test_command_and_env(self):
+        self._put("Game.exe", b"d3d11.dll\0")
+        wine = os.path.join(self.tmp, "Wine Staging.app", "Contents", "Resources", "wine", "bin", "wine")
+        dx = os.path.join(self.tmp, "dxvk")
+        calls = []
+
+        class P:
+            def __init__(self, cmd, cwd=None, env=None, **k):
+                calls.append((cmd, cwd, env))
+        old = (APP.builtin_ready,)
+        import subprocess as sp
+        real = sp.Popen
+        APP.builtin_ready = lambda: (wine, dx)
+        sp.Popen = P
+        try:
+            APP.run_windows_exe(self.exe, "builtin", wine, self.game)
+        finally:
+            APP.builtin_ready = old[0]
+            sp.Popen = real
+        cmd, cwd, env = calls[0]
+        script = cmd[-1]
+        pre = env["WINEPREFIX"]
+        self.assertFalse(os.path.abspath(pre).startswith(os.path.abspath(self.game)), pre)  # لا كتابة في مجلد اللعبة
+        self.assertIn("dxgi,d3d11,d3d10core=n,b", env["WINEDLLOVERRIDES"])
+        self.assertIn("system32", script)
+        self.assertIn("syswow64", script)
+        self.assertTrue(script.rstrip().endswith("'%s'" % self.exe), script)
+        self.assertNotIn("cp -f %s" % self.game, script)
+        # DirectX 9: بلا DXVK
+        s9 = APP.builtin_command(wine, dx, self.exe, pre, "9")[-1]
+        self.assertNotIn("cp -f", s9)
+        # اسم فيه علامة اقتباس لا يكسر الأمر
+        s = APP.builtin_command(wine, dx, "/g/it's/G.exe", pre, "11")[-1]
+        self.assertIn("'/g/it'\\''s/G.exe'", s)
+
+    def test_install_dxvk_checks_hash(self):
+        import tarfile
+        src = os.path.join(self.tmp, "src", APP.DXVK_NAME)
+        for a in ("x64", "x32"):
+            os.makedirs(os.path.join(src, a))
+            for n in APP.DXVK_DLLS:
+                _write(os.path.join(src, a, n + ".dll"), "MZ")
+        arc = os.path.join(self.tmp, "d.tar.gz")
+        with tarfile.open(arc, "w:gz") as t:
+            t.add(src, APP.DXVK_NAME)
+
+        def fake_dl(url, dest, progress=None, **k):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy(arc, dest)
+            return dest
+        old = (APP.download, APP.DXVK_SHA256)
+        APP.download = fake_dl
+        try:
+            with self.assertRaises(RuntimeError):  # بصمة مختلفة: يُرفض
+                APP.install_dxvk(step=lambda m: None)
+            import hashlib
+            APP.DXVK_SHA256 = hashlib.sha256(open(arc, "rb").read()).hexdigest()
+            APP.install_dxvk(step=lambda m: None)
+        finally:
+            APP.download, APP.DXVK_SHA256 = old
+        self.assertTrue(os.path.isfile(os.path.join(APP.dxvk_dir(), "x32", "d3d11.dll")))
 
 
 class KinshipActors(unittest.TestCase):

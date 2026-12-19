@@ -341,6 +341,12 @@ def launch_game(entry):
             pref = entry.get("runner") or c.get("win_runner", "")
             if pref == "auto":  # إعداد قديم
                 pref = ""
+            if pref == "builtin" and sys.platform == "darwin":
+                if not builtin_ready():
+                    return None, NEED_BUILTIN
+                if game_dx_api(entry.get("path") or cwd, t) == "12":
+                    return None, "هذه اللعبة تعمل بـ DirectX 12، والمشغّل المدمج يدعم حتى DirectX 11.\n" \
+                                 "شغّلها عبر GameHub أو CrossOver (من «طريقة التشغيل» في صفحة اللعبة)."
             rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"),
                                    entry.get("proton") or c.get("win_proton"))
             if not rk:
