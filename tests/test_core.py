@@ -1508,18 +1508,51 @@ class UiFreezeWatch(unittest.TestCase):
                 ev.wait(4)
             t = threading.Thread(target=freeze_here_for_test)
             t.start()
+            stop_busy = threading.Event()
+
+            def busy_worker_for_test():  # خيط تعريب يعمل: يظهر في السجل بجانب الواجهة
+                while not stop_busy.is_set():
+                    sum(range(2000))
+            bw = threading.Thread(target=busy_worker_for_test, name="job")
+            bw.start()
             APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp)
             time.sleep(2.0)  # لا نبضة: «الواجهة» متوقفة
             hb[0] = time.monotonic()
             time.sleep(1.2)
             ev.set()
+            stop_busy.set()
             t.join()
+            bw.join()
             txt = _read(logp)
+            self.assertIn("[خيط job]", txt)
+            self.assertIn("busy_worker_for_test", txt)
             self.assertIn("الواجهة لا تستجيب", txt)
             self.assertIn("freeze_here_for_test", txt)
             self.assertIn("انتهى التجمّد", txt)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class LibLoadCache(unittest.TestCase):
+    """Futa Concoction: الواجهة توقفت 7 ثوانٍ في lib_load (تُطلب مع كل تقدّم في التعريب). تُقرأ مرة لكل تعديل."""
+
+    def test_cache_and_copies(self):
+        items0 = APP.lib_load()
+        try:
+            APP.lib_save([{"path": "/g/a", "name": "A", "tags": ["x"]}])
+            a = APP.lib_load()
+            a[0]["name"] = "changed"
+            a[0]["tags"].append("y")
+            self.assertEqual(APP.lib_load()[0]["name"], "A")  # نسخة: التعديل في الذاكرة لا يغيّر المخزّن
+            self.assertEqual(APP.lib_load()[0]["tags"], ["x"])
+            APP.lib_set("/g/a", name="B")
+            self.assertEqual(APP.lib_get("/g/a")["name"], "B")
+            with open(APP.LIB_PATH, "w", encoding="utf-8") as f:  # تعديل من خارج البرنامج
+                json.dump([{"path": "/g/a", "name": "External"}, {"path": "/g/b", "name": "Bee"}], f)
+            os.utime(APP.LIB_PATH, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))
+            self.assertEqual([x["name"] for x in APP.lib_load()], ["External", "Bee"])
+        finally:
+            APP.lib_save(items0)
 
 
 class CocosEngine(unittest.TestCase):

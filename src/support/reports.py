@@ -574,8 +574,19 @@ def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None):
             pass
 
     def stack():
-        fr = sys._current_frames().get(main_ident)
-        return "".join(traceback.format_stack(fr)[-14:]) if fr is not None else "(لا يوجد)\n"
+        frames = sys._current_frames()
+        fr = frames.get(main_ident)
+        out = "".join(traceback.format_stack(fr)[-14:]) if fr is not None else "(لا يوجد)\n"
+        # والخيوط الأخرى: الواجهة قد تنتظر خيطاً يمسك بايثون (تعريب يحفظ ملفاً ضخماً، فك أرشيف...)
+        names = {t.ident: t.name for t in threading.enumerate()}
+        for tid, f2 in frames.items():
+            if tid == main_ident or names.get(tid) == "ui-freeze-watch":
+                continue
+            st = traceback.format_stack(f2)[-4:]
+            if any(("/threading.py" in x and "wait" in x) or "selectors.py" in x or "queue.py" in x for x in st[-2:]):
+                continue  # خيط ينتظر فقط
+            out += "  [خيط %s]\n" % names.get(tid, tid) + "".join(st)
+        return out
 
     def loop():
         state = None  # (بداية التجمّد، آخر عيّنة)
