@@ -203,7 +203,8 @@ def _crossover_bottle(cx_wine):
 
 # ---------------- Wine: اكتشاف وتثبيت وإصلاح (ماك ولينكس) ----------------
 WINE_TAG = "11.18"
-WINE_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-staging-%s-osx64.tar.xz" % (WINE_TAG, WINE_TAG)
+# Gcenx غيّر أسماء الملفات في 2026-11-30 (osx64 ← macos-x64): الاسم القديم يعيد 404 فتعطل تنزيل Wine
+WINE_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-staging-%s-macos-x64.tar.xz" % (WINE_TAG, WINE_TAG)
 GST_PKG_URL = "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.5/gstreamer-1.0-1.28.5-universal.pkg"
 
 

@@ -1427,6 +1427,13 @@ class PluginCodesIntact(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class WineDownloadName(unittest.TestCase):
+    """Gcenx أعاد تسمية ملفات Wine للماك (osx64 ← macos-x64) فصار رابط التنزيل القديم 404."""
+
+    def test_url(self):
+        self.assertTrue(APP.WINE_URL.endswith("/wine-staging-%s-macos-x64.tar.xz" % APP.WINE_TAG), APP.WINE_URL)
+
+
 class KinshipActors(unittest.TestCase):
     """تقرير House Chores: \\n[7] اسم ممثل قيمته «Sis»؛ Google ترجم «your older \\n[7]» إلى «ابنك \\n[7]»
     وظهرت Sis بالإنجليزي من ملف الحفظ. الحل: كلمات القرابة تُكتب في الجملة قبل الترجمة ولا تُجمَّد رموزاً."""
