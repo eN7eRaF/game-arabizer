@@ -1432,6 +1432,25 @@ class WineDownloadName(unittest.TestCase):
 
     def test_url(self):
         self.assertTrue(APP.WINE_URL.endswith("/wine-staging-%s-macos-x64.tar.xz" % APP.WINE_TAG), APP.WINE_URL)
+class ArchiveOnlyFolder(unittest.TestCase):
+    """تقرير Futa Concoction: مجلد اللعبة فيه FutaConcoctionCh5P3Win_Public.rar فقط ← «لم أتعرف على محرك».
+    الرسالة الآن تقول إن اللعبة لم تُفك بعد."""
+
+    def test_note(self):
+        tmp = tempfile.mkdtemp(prefix="arc-")
+        try:
+            open(os.path.join(tmp, "FutaConcoctionCh5P3Win_Public.rar"), "wb").write(b"Rar!\x1a\x07\x00")
+            open(os.path.join(tmp, ".arabizer_id"), "w").write("x")
+            d = APP.detect_game(tmp)
+            self.assertEqual(d["engine"], "custom")
+            self.assertIn("FutaConcoctionCh5P3Win_Public.rar", d["note"])
+            for i in range(4):
+                open(os.path.join(tmp, "f%d.txt" % i), "w").write("x")
+            self.assertNotIn(".rar", APP.detect_game(tmp)["note"])  # مجلد لعبة فيه ملفات أخرى: الرسالة العادية
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class CocosReport(unittest.TestCase):
     """تقرير Village Rhapsody (乡村狂想曲، Cocos Creator داخل Electron): لم يجد نصوصاً. ملفات import/*.json
     مخفية بـ XOR والمفتاح «qingyoo0316» في رأس كل ملف. التقرير يفكها ويعرض أين النصوص قبل بناء الدعم."""
@@ -4167,6 +4186,21 @@ class Il2cppTmpFontBundle(unittest.TestCase):
         self.assertIn("OverrideFontTextMeshPro=ArabizerFonts/arialuni_sdf_u6000", ini)
         self.assertTrue(os.path.isfile(os.path.join(g, "ArabizerFonts", "arialuni_sdf_u6000")))
         self.assertNotIn("FallbackFontTextMeshPro=Arial", ini)
+        # تقرير ثانٍ (5.100.0): حتى حزمة u6000 مربعات — اللعبة بلا وحدة AssetBundle أصلاً. سجل BepInEx يقول ذلك،
+        # فلا نطلب حزمة من XUnity، وتُدمج العربية في خطوط اللعبة نفسها (التعريب داخل الملفات يُفعَّل تلقائياً)
+        self.assertFalse(APP.xunity_no_bundles(g))
+        _write(os.path.join(g, "BepInEx", "LogOutput.log"),
+               "[Warning:XUnity.AutoTranslator] An error occurred while resolving type: UnityEngine.AssetBundle\n"
+               "System.ArgumentException: AssetBundle does not have a corresponding IL2CPP class pointer\n")
+        self.assertTrue(APP.xunity_no_bundles(g))
+        APP._tmp_bundle_fonts = lambda log=print, progress=None: pack
+        try:
+            APP.install_unity_mod(g, log=lambda m: None)
+        finally:
+            APP._tmp_bundle_fonts = old
+        ini = open(os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini"), encoding="utf-8").read()
+        self.assertIn("OverrideFontTextMeshPro=\n", ini)
+        self.assertIn("FallbackFontTextMeshPro=\n", ini)
 
 
 if __name__ == "__main__":

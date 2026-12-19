@@ -791,7 +791,8 @@ def _prog_autohide(self, tries=0):
     """بطاقة التعريب المكتمل تختفي وحدها. كانت تُفحص مرة واحدة: إن كان في قائمة الانتظار لعبة موقوفة
     (أو بدأ شيء آخر لحظتها) بقيت البطاقة للأبد (الستيم دك). الآن تعيد المحاولة، وتتجاهل الألعاب الموقوفة."""
     try:
-        if not self.prog_card.isVisible() or self.busy:
+        # isHidden لا isVisible: البطاقة في صفحة المكتبة، ومن كان في صفحة أخرى لحظتها بقيت بطاقته للأبد
+        if self.prog_card.isHidden() or self.busy:
             return  # عملية جديدة بدأت: نهايتها تخفي البطاقة
         waiting = [q for q in (self.jq or []) if q not in getattr(self, "jq_paused", set())]
         if (waiting or self.prog_card.underMouse()) and tries < 40:
