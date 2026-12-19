@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.96.0"
+VERSION = "5.96.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26745,6 +26745,21 @@ def qt_gui():
     colors, sheet = qss(cfg["theme"], cfg.get("accent"))
     app.setStyleSheet(sheet)
 
+    def theme_palette(c):
+        """النوافذ الصغيرة (اختيار التشغيل، الرسائل، منتقي الملفات) تأخذ خلفيتها من لوحة ألوان النظام لا من QSS:
+        على ستيم دك (لوحة فاتحة) ظهرت بيضاء ونصها الفاتح لا يُقرأ. لوحة البرنامج بألوان المظهر المختار."""
+        pal = QtGui.QPalette()
+        role = QtGui.QPalette.ColorRole
+        for r_, k_ in ((role.Window, "panel"), (role.WindowText, "text"), (role.Base, "bg"), (role.AlternateBase, "panel2"),
+                       (role.Text, "text"), (role.Button, "panel2"), (role.ButtonText, "text"),
+                       (role.ToolTipBase, "panel2"), (role.ToolTipText, "text"), (role.Highlight, "accent"),
+                       (role.HighlightedText, "on_accent"), (role.PlaceholderText, "muted"), (role.Link, "accent")):
+            pal.setColor(r_, QtGui.QColor(c[k_]))
+        for r_ in (role.WindowText, role.Text, role.ButtonText):
+            pal.setColor(QtGui.QPalette.ColorGroup.Disabled, r_, QtGui.QColor(c["muted"]))
+        app.setPalette(pal)
+    theme_palette(colors)
+
     # ---- وضع الشاشة الكبيرة (مثل Big Picture في Steam): ستيم دك وشاشات التلفاز ويد التحكم ----
     BIGMODE = {"on": False}  # اسم فريد: «big» مستخدم كمتغير محلي في دوال كثيرة
     BIG_QSS = """
@@ -39298,6 +39313,7 @@ def qt_gui():
             cfg["accent"] = k
             save_cfg(cfg)
             colors, sh = qss(cfg["theme"], cfg.get("accent"))
+            theme_palette(colors)
             app.setStyleSheet(big_sheet(sh))
             for k_, b_ in getattr(self, "accent_btns", {}).items():
                 try:
@@ -39312,6 +39328,7 @@ def qt_gui():
             cfg["theme"] = "light" if cfg.get("theme") == "dark" else "dark"
             save_cfg(cfg)
             colors, sh = qss(cfg["theme"], cfg.get("accent"))
+            theme_palette(colors)
             app.setStyleSheet(big_sheet(sh))
             self.model.refresh()
 
@@ -43768,7 +43785,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17915), ('library/versions_discovery.py', 18057), ('library/stores.py', 18617), ('library/storage.py', 19647), ('library/downloads.py', 19838), ('runners/wine_nwjs.py', 20429), ('runners/qsp_mkxp.py', 21070), ('runners/godot_runner.py', 22417), ('runners/electron_runner.py', 22559), ('support/reports.py', 22676), ('engines/renpy_sdk_xunity.py', 23152), ('translation/arabize_game.py', 23669), ('screen/screen_core.py', 24129), ('ui/cli.py', 25630), ('ui/tk_gui.py', 25695), ('ui/qt_config.py', 26260), ('ui/qt_start.py', 26664), ('ui/widgets_basic.py', 26804), ('ui/widgets_pages.py', 28638), ('ui/screen_overlay.py', 30432), ('ui/web_portal.py', 30912), ('ui/main_window.py', 30963), ('bigscreen/main_bigscreen.py', 31336), ('ui/main_library.py', 31448), ('ui/main_game_page.py', 32326), ('ui/main_game_quality.py', 33262), ('ui/main_operations.py', 33412), ('ui/main_downloads.py', 34487), ('ui/main_play.py', 35056), ('ui/main_screen.py', 35535), ('update/main_update.py', 35956), ('ui/main_accounts_media.py', 36099), ('ui/main_stores.py', 36887), ('ui/main_web.py', 37455), ('ui/main_pages.py', 37694), ('ui/main_settings_extra.py', 38662), ('ui/main_nav.py', 39155), ('ui/main_jobs.py', 39356), ('ui/main_editor.py', 40154), ('ui/main_shared.py', 40519), ('bigscreen/gamepad.py', 40845), ('ui/qt_run.py', 41757), ('update/runtime_update.py', 41896), ('update/web_helper.py', 42111), ('update/sync.py', 42474), ('library/shared_library.py', 42695), ('update/icons.py', 43111), ('update/launch.py', 43772)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17915), ('library/versions_discovery.py', 18057), ('library/stores.py', 18617), ('library/storage.py', 19647), ('library/downloads.py', 19838), ('runners/wine_nwjs.py', 20429), ('runners/qsp_mkxp.py', 21070), ('runners/godot_runner.py', 22417), ('runners/electron_runner.py', 22559), ('support/reports.py', 22676), ('engines/renpy_sdk_xunity.py', 23152), ('translation/arabize_game.py', 23669), ('screen/screen_core.py', 24129), ('ui/cli.py', 25630), ('ui/tk_gui.py', 25695), ('ui/qt_config.py', 26260), ('ui/qt_start.py', 26664), ('ui/widgets_basic.py', 26819), ('ui/widgets_pages.py', 28653), ('ui/screen_overlay.py', 30447), ('ui/web_portal.py', 30927), ('ui/main_window.py', 30978), ('bigscreen/main_bigscreen.py', 31351), ('ui/main_library.py', 31463), ('ui/main_game_page.py', 32341), ('ui/main_game_quality.py', 33277), ('ui/main_operations.py', 33427), ('ui/main_downloads.py', 34502), ('ui/main_play.py', 35071), ('ui/main_screen.py', 35550), ('update/main_update.py', 35971), ('ui/main_accounts_media.py', 36114), ('ui/main_stores.py', 36902), ('ui/main_web.py', 37470), ('ui/main_pages.py', 37709), ('ui/main_settings_extra.py', 38677), ('ui/main_nav.py', 39170), ('ui/main_jobs.py', 39373), ('ui/main_editor.py', 40171), ('ui/main_shared.py', 40536), ('bigscreen/gamepad.py', 40862), ('ui/qt_run.py', 41774), ('update/runtime_update.py', 41913), ('update/web_helper.py', 42128), ('update/sync.py', 42491), ('library/shared_library.py', 42712), ('update/icons.py', 43128), ('update/launch.py', 43789)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

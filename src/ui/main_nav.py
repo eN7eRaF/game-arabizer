@@ -145,6 +145,7 @@ def set_accent(self, k):
     cfg["accent"] = k
     save_cfg(cfg)
     colors, sh = qss(cfg["theme"], cfg.get("accent"))
+    theme_palette(colors)
     app.setStyleSheet(big_sheet(sh))
     for k_, b_ in getattr(self, "accent_btns", {}).items():
         try:
@@ -159,6 +160,7 @@ def toggle_theme(self):
     cfg["theme"] = "light" if cfg.get("theme") == "dark" else "dark"
     save_cfg(cfg)
     colors, sh = qss(cfg["theme"], cfg.get("accent"))
+    theme_palette(colors)
     app.setStyleSheet(big_sheet(sh))
     self.model.refresh()
 
