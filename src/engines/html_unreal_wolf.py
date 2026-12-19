@@ -1155,12 +1155,59 @@ class WolfHandler(Handler):
             o.write(nb)
 
 
+# مفاتيح أرشيفات WOLF 2.x الثابتة (محرك DXLib، كما في أداة WolfDec مفتوحة المصدر): للتعرّف على الإصدار فقط
+_DXA_V2_KEYS = (bytes([0x0f, 0x53, 0xe1, 0x3e, 0x04, 0x37, 0x12, 0x17, 0x60, 0x0f, 0x53, 0xe1]),  # 2.01
+                bytes([0x4c, 0xd9, 0x2a, 0xb7, 0x28, 0x9b, 0xac, 0x07, 0x3e, 0x77, 0xec, 0x4c]),  # 2.10
+                bytes([0x38, 0x50, 0x40, 0x28, 0x72, 0x4f, 0x21, 0x70, 0x3b, 0x73, 0x35, 0x38]))  # 2.20
+
+
+def _dxa_key(src):
+    """مفتاح XOR من نص المفتاح (KeyCreate في أرشيف DXLib الإصدار 5 و 6)."""
+    k = bytearray((src * 12)[:12])
+
+    def rot(b, n):
+        return ((b >> n) | (b << (8 - n))) & 0xff
+    k[0] = ~k[0] & 0xff
+    k[1] = rot(k[1], 4)
+    k[2] ^= 0x8a
+    k[3] = ~rot(k[3], 4) & 0xff
+    k[4] = ~k[4] & 0xff
+    k[5] ^= 0xac
+    k[6] = ~k[6] & 0xff
+    k[7] = ~rot(k[7], 3) & 0xff
+    k[8] = rot(k[8], 5)
+    k[9] ^= 0x7f
+    k[10] = rot(k[10], 4) ^ 0xd6
+    k[11] ^= 0xcc
+    return bytes(k)
+
+
+def wolf_v2_archive(path):
+    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+    except OSError:
+        return False
+    for src in _DXA_V2_KEYS:
+        k = _dxa_key(src)
+        h = bytes(head[i] ^ k[i] for i in range(len(head)))
+        if h[:2] == b"DX" and h[2] in (5, 6) and h[3] == 0:
+            return True
+    return False
+
+
 def wolf_files(f):
     """ملفات النصوص في لعبة WOLF مفكوكة، أو (None، سبب)."""
     bd = os.path.join(f, "Data", "BasicData")
     gd = os.path.join(bd, "Game.dat")
     if not os.path.isfile(gd):
-        if glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf")):
+        arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
+        if arcs and any(wolf_v2_archive(a) for a in arcs if os.path.basename(a).lower() == "basicdata.wolf"):
+            # Sister Travel (ستيم دك): WOLF 2.20 — فكّ الأرشيف لا يفيد، نصوصها بترميز لا يتسع للعربية
+            return None, ("هذه لعبة WOLF RPG Editor 2.x: نصوصها بترميز Shift-JIS الياباني الذي لا يتسع للحروف العربية، "
+                          "فتعريب ملفاتها غير ممكن. استخدم «ترجمة الشاشة» لقراءة نصوصها بالعربي أثناء اللعب.")
+        if arcs:
             return None, ("بيانات هذه اللعبة مضغوطة في أرشيفات ‎.wolf‎؛ فكّها أولاً بأداة مثل WolfDec "
                           "ثم اختر مجلد اللعبة من جديد.")
         return None, "لم أجد Data/BasicData/Game.dat."

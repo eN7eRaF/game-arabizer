@@ -3681,6 +3681,27 @@ class ProtonRunner(unittest.TestCase):
         self.assertIn("winhttp=n,b", env["WINEDLLOVERRIDES"])
         self.assertNotIn("PYTHONHOME", env)
         self.assertTrue(os.path.isfile(proc.arabizer_log))
+        # تقرير ستيم دك (Proton 11): Proton الحديث يطلب Steam Linux Runtime (sniper)؛ بدونها يفتح Wine بلا اللعبة
+        pdir = os.path.join(steam, "steamapps", "common", "Proton 9.0 (Beta)")
+        with open(os.path.join(pdir, "toolmanifest.vdf"), "w") as f:
+            f.write('"manifest"\n{\n  "commandline" "/proton %verb%"\n  "require_tool_appid" "1628350"\n}\n')
+        self.assertEqual(APP.proton_command(os.path.join(pdir, "proton"), exe),
+                         ([os.path.join(pdir, "proton"), "run", exe], [pdir]))  # البيئة غير مثبتة: المباشر
+        rt = os.path.join(steam, "steamapps", "common", "SteamLinuxRuntime_sniper")
+        os.makedirs(rt, exist_ok=True)
+        with open(os.path.join(steam, "steamapps", "appmanifest_1628350.acf"), "w") as f:
+            f.write('"AppState"\n{\n  "appid" "1628350"\n  "installdir" "SteamLinuxRuntime_sniper"\n}\n')
+        entry = os.path.join(rt, "_v2-entry-point")
+        with open(entry, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport json, os, sys\njson.dump({'argv': sys.argv[1:], 'env': dict(os.environ)}, "
+                    "open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ran.json'), 'w'))\n")
+        os.chmod(entry, 0o755)
+        APP.run_windows_exe(exe, "proton", os.path.join(pdir, "proton"), g).wait(30)
+        ran = json.load(open(os.path.join(rt, "ran.json")))
+        self.assertEqual(ran["argv"], ["--verb=waitforexitandrun", "--", os.path.join(pdir, "proton"),
+                                       "waitforexitandrun", exe])
+        self.assertEqual(ran["env"]["STEAM_COMPAT_TOOL_PATHS"], pdir + ":" + rt)
+        self.assertEqual(ran["env"]["SteamAppId"], "0")
 
     def test_no_proton_off_linux(self):
         if sys.platform.startswith("linux"):
@@ -3784,6 +3805,28 @@ class NativeLoveNw(unittest.TestCase):
         os.makedirs(g3, exist_ok=True)
         self._fused(os.path.join(g3, "x.exe"), {"package.json": "{}"})
         self.assertIsNone(APP.nw_native_plan(g3, unpack=False))
+
+
+class WolfV2Archive(unittest.TestCase):
+    """Sister Travel (ستيم دك، 5.97.0): أرشيفها WOLF 2.20 — كان البرنامج يقول «فكّها بـ WolfDec» مع أن نصوصها بعد
+    الفك بترميز Shift-JIS لا يتسع للعربية. الرأس الحقيقي (أول 4 بايت من BasicData.wolf في التقرير) يُعرف الآن."""
+
+    def test_v2_header(self):
+        g = os.path.join(HOME, "SisterTravelData")
+        os.makedirs(g, exist_ok=True)
+        with open(os.path.join(g, "BasicData.wolf"), "wb") as f:
+            f.write(bytes.fromhex("835dcc7d") + b"\x00" * 60)
+        self.assertTrue(APP.wolf_v2_archive(os.path.join(g, "BasicData.wolf")))
+        files, why = APP.wolf_files(g)
+        self.assertIsNone(files)
+        self.assertIn("2.x", why)
+        self.assertIn("ترجمة الشاشة", why)
+        g2 = os.path.join(HOME, "OtherWolf")
+        os.makedirs(g2, exist_ok=True)
+        with open(os.path.join(g2, "BasicData.wolf"), "wb") as f:
+            f.write(b"\x11\x22\x33\x44" + b"\x00" * 60)
+        self.assertFalse(APP.wolf_v2_archive(os.path.join(g2, "BasicData.wolf")))
+        self.assertIn("WolfDec", APP.wolf_files(g2)[1])
 
 
 if __name__ == "__main__":
