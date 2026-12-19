@@ -469,12 +469,12 @@ def build_game_menu(self, p, it):
         a.setChecked(it.get("launch") != "direct")
         a.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), main.refresh_library()))
     how = find_launch(it) if os.path.exists(p) else None
-    if os.name != "nt" and os.path.exists(p) and how and how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "win") \
-            and (how.get("kind") != "win" or rpgm_app_dir(p) or renpy_native_plan(p)
-                 or (sys.platform == "darwin" and is_rgss_folder(p))):
+    if os.name != "nt" and os.path.exists(p) and how and how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "love", "win") \
+            and (how.get("kind") != "win" or rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)
+                 or (sys.platform == "darwin" and (is_rgss_folder(p) or love_native_plan(p)))):
         a = r.addAction("⚡  تشغيل أصلي بدون Wine (أسرع وأكثر استقراراً)")
         a.setCheckable(True)
-        a.setChecked(how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav"))
+        a.setChecked(how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love"))
         a.toggled.connect(lambda on: (lib_set(p, native=None, runner=None) if on else lib_set(p, native=False),
                                       main.refresh_library()))
     if how and how.get("kind") == "win":

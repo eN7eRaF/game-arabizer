@@ -11,6 +11,7 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
 ]
 _STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
 _STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
+                "love", "love_games", "nw_apps", "proton",
                 "downloads", "app")
 _STORE_MEMORY = ("memories", "screen", "shared", "names", "manual")
 _STORE_PATCHES = ("patches", "patch_copies")

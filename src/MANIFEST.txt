@@ -33,6 +33,7 @@ library/downloads.py
 runners/wine_nwjs.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
+runners/love_nw_runner.py
 runners/electron_runner.py
 support/reports.py
 engines/renpy_sdk_xunity.py

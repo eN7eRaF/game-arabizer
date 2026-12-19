@@ -105,6 +105,12 @@ def play(self, p, skip_upd=False, part_ok=False):
                                 "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
                                 lambda: self.play(p), title="تشغيل بدون Wine")
         return
+    if err and err.startswith("NEED_LOVE:"):
+        lv = err.split(":", 1)[1]
+        self.install_runtime_ui(lambda pr, st, lv=lv: install_love(lv, pr, st), "LÖVE %s" % lv,
+                                "⏳ تجهيز تشغيل ألعاب LÖVE بدون Wine (مرة واحدة، حوالي 10 ميغابايت)...",
+                                lambda: self.play(p), title="تشغيل بدون Wine")
+        return
     if err and err.startswith("NEED_ELECTRON:"):
         ev = err.split(":", 1)[1]
         self.install_runtime_ui(lambda pr, st, ev=ev: install_electron(ev, pr, st), "Electron %s" % ev,
@@ -153,7 +159,7 @@ def play(self, p, skip_upd=False, part_ok=False):
     elif how.get("kind") == "gamehub":
         via = " عبر GameHub"
         QtCore.QTimer.singleShot(90000, lambda p=p: self.gamehub_bepinex_hint(p))  # بعد دقيقة ونصف: هل عمل ملف الترجمة؟
-    elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot"):
+    elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot", "love"):
         via = " (تشغيل أصلي بدون Wine)"
     elif how.get("kind") == "win":
         rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"),
