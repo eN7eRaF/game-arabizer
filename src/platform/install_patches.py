@@ -33,7 +33,7 @@ def _cached(url, name, log=print, progress=None):
 
 
 # ---------------- تركيب الباتشات (محتوى إضافي يأتي في ملف مضغوط مستقل) ----------------
-PATCH_EXTS = (".zip", ".7z", ".rar")
+PATCH_EXTS = (".zip", ".7z", ".rar", ".exe")
 PATCH_SKIP = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)(/|$)", re.I)
 
 
@@ -44,17 +44,114 @@ def patch_store(root):
     return os.path.join(CACHE_DIR, "patches", h)
 
 
+# ---------------- باتشات بصيغة ‎.exe‎ ----------------
+# ثلاثة أنواع: أرشيف يفك نفسه (zip / 7z / rar)، برنامج تثبيت (NSIS / Inno Setup)، أو برنامج يعدّل ملفات اللعبة بنفسه.
+# الأولان تُستخرج ملفاتهما وتُركّب كأي باتش (تمكن إزالتها)، والثالث يُشغَّل (Proton / Wine / CrossOver …).
+_EXE_SIGS = ((b"7z\xbc\xaf\x27\x1c", "7z"), (b"Rar!\x1a\x07\x01\x00", "rar"), (b"Rar!\x1a\x07\x00", "rar"),
+             (b"\xef\xbe\xad\xdeNullsoftInst", "nsis"), (b"Inno Setup Setup Data", "inno"), (b"Inno Setup", "inno"))
+
+
+class PatchNeedsRun(Exception):
+    """الباتش برنامج لا أرشيف: لا يُستخرج، بل يُشغَّل على مجلد اللعبة."""
+
+    def __init__(self, path, kind):
+        super().__init__(kind)
+        self.path, self.kind = path, kind
+
+
+def exe_patch_kind(path):
+    """نوع باتش ‎.exe‎: (النوع، موضع بداية الأرشيف داخله). النوع: zip / 7z / rar / nsis / inno / program."""
+    import zipfile
+    try:
+        if zipfile.is_zipfile(path):
+            return "zip", 0
+        with open(path, "rb") as f:
+            head = f.read(16 << 20)  # أرشيف الفك الذاتي يأتي بعد برنامج صغير في بداية الملف
+    except OSError:
+        return "program", 0
+    if head[:2] != b"MZ":
+        return "program", 0
+    hits = [(head.find(sig, 2), kind) for sig, kind in _EXE_SIGS]
+    hits = [h for h in hits if h[0] > 0]
+    return (min(hits)[1], min(hits)[0]) if hits else ("program", 0)
+
+
+def _run_tools(cmds):
+    import shutil
+    import subprocess
+    for cmd in cmds:
+        if shutil.which(cmd[0]):
+            try:
+                if subprocess.run(cmd, capture_output=True, timeout=1800).returncode == 0:
+                    return True
+            except Exception:  # noqa
+                pass
+    return False
+
+
+def _exe_slice(path, off, ext):
+    """الأرشيف المضمّن في ملف التشغيل كملف مستقل (من موضع توقيعه إلى النهاية)."""
+    import shutil
+    import tempfile
+    fd, out = tempfile.mkstemp(prefix="arabizer_sfx_", suffix=ext)
+    with os.fdopen(fd, "wb") as o, open(path, "rb") as f:
+        f.seek(off)
+        shutil.copyfileobj(f, o, 1 << 20)
+    return out
+
+
+def _unpack_exe(path, tmp, log=print):
+    kind, off = exe_patch_kind(path)
+    log("باتش exe: %s" % kind)
+    if kind == "zip":
+        return "zip"
+    if kind in ("7z", "rar"):
+        part = _exe_slice(path, off, "." + kind)
+        try:
+            if kind == "7z":
+                _extract_7z(part, tmp, log)
+            elif not _unrar(part, tmp):
+                raise RuntimeError("تعذر فك أرشيف rar داخل الباتش على هذا الجهاز.")
+        except Exception as ex:  # noqa — توقيع عارض داخل برنامج عادي: يُشغَّل بدل أن يُفك
+            log("لم يُفك كأرشيف (%s): يُعامل كبرنامج" % ex)
+            raise PatchNeedsRun(path, "program")
+        finally:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        return kind
+    if kind == "nsis" and _run_tools((["7z", "x", "-y", "-o" + tmp, path], ["7zz", "x", "-y", "-o" + tmp, path],
+                                      ["unar", "-q", "-f", "-o", tmp, path])):
+        return kind
+    if kind == "inno" and _run_tools((["innoextract", "-s", "-d", tmp, path], ["unar", "-q", "-f", "-o", tmp, path])):
+        return kind
+    raise PatchNeedsRun(path, kind)
+
+
+def _unrar(archive, tmp):
+    """rar: أدوات الفك المتوفرة على الجهاز (tar في الماك يدعم rar)."""
+    return _run_tools((["unar", "-q", "-f", "-o", tmp, archive], ["7z", "x", "-y", "-o" + tmp, archive],
+                       ["7zz", "x", "-y", "-o" + tmp, archive], ["tar", "-xf", archive, "-C", tmp]))
+
+
 def patch_unpack(archive, log=print):
     """يفك الباتش في مجلد مؤقت (مع حماية من المسارات الخارجة عن المجلد). يعيد مسار المجلد."""
     import tempfile
     import zipfile
     import shutil
-    import subprocess
     if os.path.isdir(archive):
         return archive
     tmp = tempfile.mkdtemp(prefix="arabizer_patch_")
     low = archive.lower()
-    if low.endswith(".zip"):
+    if low.endswith(".exe"):
+        try:
+            if _unpack_exe(archive, tmp, log) != "zip":
+                return tmp
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    if low.endswith((".zip", ".exe")):
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
                 n = info.filename.replace("\\", "/")
@@ -69,19 +166,8 @@ def patch_unpack(archive, log=print):
                     shutil.copyfileobj(src, out)
     elif low.endswith(".7z"):
         _extract_7z(archive, tmp, log)
-    else:  # rar: أدوات الفك المتوفرة على الجهاز (tar في الماك يدعم rar)
-        ok = False
-        for cmd in (["unar", "-q", "-f", "-o", tmp, archive], ["7z", "x", "-y", "-o" + tmp, archive],
-                    ["7zz", "x", "-y", "-o" + tmp, archive], ["tar", "-xf", archive, "-C", tmp]):
-            if shutil.which(cmd[0]):
-                try:
-                    if subprocess.run(cmd, capture_output=True, timeout=1800).returncode == 0:
-                        ok = True
-                        break
-                except Exception:  # noqa
-                    pass
-        if not ok:
-            raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
+    elif not _unrar(archive, tmp):
+        raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
     return tmp
 
 
@@ -325,11 +411,75 @@ def patch_install(root, plan, name, log=print):
     return man
 
 
+def _patch_skip_rel(rel):
+    top = rel.replace("\\", "/").split("/", 1)[0]
+    return top in (BACKUP_DIR, "_arabizer_work", "_download") or top.startswith(".arabizer")
+
+
+def patch_snapshot(root):
+    """حالة ملفات اللعبة قبل تشغيل باتش برنامج: {المسار النسبي: (الحجم، وقت التعديل)}."""
+    out = {}
+    for dp, ds, fs in os.walk(root):
+        rd = os.path.relpath(dp, root)
+        ds[:] = [d for d in ds if not _patch_skip_rel(os.path.normpath(os.path.join(rd, d)))]
+        for f in fs:
+            p = os.path.join(dp, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            out[os.path.normpath(os.path.join(rd, f))] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
+def patch_full_backup(root, log=print):
+    """نسخة كاملة من ملفات اللعبة قبل تشغيل باتش برنامج (تُختصر بعده إلى ما تغيّر فقط). يعيد مجلدها."""
+    import shutil
+    dst = os.path.join(patch_store(root), "_full_" + time.strftime("%Y%m%d-%H%M%S"))
+    shutil.copytree(root, dst, symlinks=True,
+                    ignore=lambda d, names: [n for n in names if os.path.abspath(d) == os.path.abspath(root)
+                                             and _patch_skip_rel(n)])
+    log("نسخة احتياطية كاملة: %s" % dst)
+    return dst
+
+
+def patch_exe_finalize(root, before, name, full=None, log=print):
+    """بعد انتهاء باتش برنامج: يقارن الملفات بما قبله ويسجّله كباتش. مع النسخة الكاملة تُحفظ أصول ما تغيّر
+    أو حُذف فقط (فتمكن إزالته كأي باتش) ثم تُحذف بقيتها؛ وبدونها يُسجَّل بلا إمكانية إزالة."""
+    import shutil
+    after = patch_snapshot(root)
+    changed = sorted(r for r in after if r in before and after[r] != before[r])
+    added = sorted(r for r in after if r not in before)
+    removed = sorted(r for r in before if r not in after)
+    pid = time.strftime("%Y%m%d-%H%M%S")
+    bak = os.path.join(patch_store(root), pid)
+    items = []
+    for rel in changed + removed:
+        it = {"rel": rel, "had_game": bool(full), "had_orig": False}
+        if full:
+            g = os.path.join(bak, "game", rel)
+            os.makedirs(os.path.dirname(g), exist_ok=True)
+            shutil.copy2(os.path.join(full, rel), g)
+        items.append(it)
+    items += [{"rel": rel, "had_game": False, "had_orig": False} for rel in added]
+    man = {"id": pid, "name": name, "time": time.time(), "files": items, "new": len(added),
+           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full}
+    os.makedirs(bak, exist_ok=True)
+    with open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(man, f, ensure_ascii=False)
+    if full:
+        shutil.rmtree(full, ignore_errors=True)
+    log("باتش برنامج: %d ملف تغيّر، %d جديد، %d حُذف" % (len(changed), len(added), len(removed)))
+    return man
+
+
 def patch_uninstall(root, pid, log=print):
     """يزيل الباتش ويعيد الملفات كما كانت قبله."""
     import shutil
     bak = os.path.join(patch_store(root), pid)
     man = json.load(open(os.path.join(bak, "manifest.json"), encoding="utf-8"))
+    if man.get("no_undo"):
+        raise RuntimeError("هذا الباتش شُغّل بلا نسخة احتياطية، فلا يمكن إزالته. لإرجاع اللعبة: احذفها وأعد تثبيتها.")
     for it in reversed(man["files"]):
         dst = os.path.join(root, it["rel"])
         if it["had_game"]:

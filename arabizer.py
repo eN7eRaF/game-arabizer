@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.98.0"
+VERSION = "5.99.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -9383,7 +9383,7 @@ def _cached(url, name, log=print, progress=None):
 
 
 # ---------------- تركيب الباتشات (محتوى إضافي يأتي في ملف مضغوط مستقل) ----------------
-PATCH_EXTS = (".zip", ".7z", ".rar")
+PATCH_EXTS = (".zip", ".7z", ".rar", ".exe")
 PATCH_SKIP = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)(/|$)", re.I)
 
 
@@ -9394,17 +9394,114 @@ def patch_store(root):
     return os.path.join(CACHE_DIR, "patches", h)
 
 
+# ---------------- باتشات بصيغة ‎.exe‎ ----------------
+# ثلاثة أنواع: أرشيف يفك نفسه (zip / 7z / rar)، برنامج تثبيت (NSIS / Inno Setup)، أو برنامج يعدّل ملفات اللعبة بنفسه.
+# الأولان تُستخرج ملفاتهما وتُركّب كأي باتش (تمكن إزالتها)، والثالث يُشغَّل (Proton / Wine / CrossOver …).
+_EXE_SIGS = ((b"7z\xbc\xaf\x27\x1c", "7z"), (b"Rar!\x1a\x07\x01\x00", "rar"), (b"Rar!\x1a\x07\x00", "rar"),
+             (b"\xef\xbe\xad\xdeNullsoftInst", "nsis"), (b"Inno Setup Setup Data", "inno"), (b"Inno Setup", "inno"))
+
+
+class PatchNeedsRun(Exception):
+    """الباتش برنامج لا أرشيف: لا يُستخرج، بل يُشغَّل على مجلد اللعبة."""
+
+    def __init__(self, path, kind):
+        super().__init__(kind)
+        self.path, self.kind = path, kind
+
+
+def exe_patch_kind(path):
+    """نوع باتش ‎.exe‎: (النوع، موضع بداية الأرشيف داخله). النوع: zip / 7z / rar / nsis / inno / program."""
+    import zipfile
+    try:
+        if zipfile.is_zipfile(path):
+            return "zip", 0
+        with open(path, "rb") as f:
+            head = f.read(16 << 20)  # أرشيف الفك الذاتي يأتي بعد برنامج صغير في بداية الملف
+    except OSError:
+        return "program", 0
+    if head[:2] != b"MZ":
+        return "program", 0
+    hits = [(head.find(sig, 2), kind) for sig, kind in _EXE_SIGS]
+    hits = [h for h in hits if h[0] > 0]
+    return (min(hits)[1], min(hits)[0]) if hits else ("program", 0)
+
+
+def _run_tools(cmds):
+    import shutil
+    import subprocess
+    for cmd in cmds:
+        if shutil.which(cmd[0]):
+            try:
+                if subprocess.run(cmd, capture_output=True, timeout=1800).returncode == 0:
+                    return True
+            except Exception:  # noqa
+                pass
+    return False
+
+
+def _exe_slice(path, off, ext):
+    """الأرشيف المضمّن في ملف التشغيل كملف مستقل (من موضع توقيعه إلى النهاية)."""
+    import shutil
+    import tempfile
+    fd, out = tempfile.mkstemp(prefix="arabizer_sfx_", suffix=ext)
+    with os.fdopen(fd, "wb") as o, open(path, "rb") as f:
+        f.seek(off)
+        shutil.copyfileobj(f, o, 1 << 20)
+    return out
+
+
+def _unpack_exe(path, tmp, log=print):
+    kind, off = exe_patch_kind(path)
+    log("باتش exe: %s" % kind)
+    if kind == "zip":
+        return "zip"
+    if kind in ("7z", "rar"):
+        part = _exe_slice(path, off, "." + kind)
+        try:
+            if kind == "7z":
+                _extract_7z(part, tmp, log)
+            elif not _unrar(part, tmp):
+                raise RuntimeError("تعذر فك أرشيف rar داخل الباتش على هذا الجهاز.")
+        except Exception as ex:  # noqa — توقيع عارض داخل برنامج عادي: يُشغَّل بدل أن يُفك
+            log("لم يُفك كأرشيف (%s): يُعامل كبرنامج" % ex)
+            raise PatchNeedsRun(path, "program")
+        finally:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        return kind
+    if kind == "nsis" and _run_tools((["7z", "x", "-y", "-o" + tmp, path], ["7zz", "x", "-y", "-o" + tmp, path],
+                                      ["unar", "-q", "-f", "-o", tmp, path])):
+        return kind
+    if kind == "inno" and _run_tools((["innoextract", "-s", "-d", tmp, path], ["unar", "-q", "-f", "-o", tmp, path])):
+        return kind
+    raise PatchNeedsRun(path, kind)
+
+
+def _unrar(archive, tmp):
+    """rar: أدوات الفك المتوفرة على الجهاز (tar في الماك يدعم rar)."""
+    return _run_tools((["unar", "-q", "-f", "-o", tmp, archive], ["7z", "x", "-y", "-o" + tmp, archive],
+                       ["7zz", "x", "-y", "-o" + tmp, archive], ["tar", "-xf", archive, "-C", tmp]))
+
+
 def patch_unpack(archive, log=print):
     """يفك الباتش في مجلد مؤقت (مع حماية من المسارات الخارجة عن المجلد). يعيد مسار المجلد."""
     import tempfile
     import zipfile
     import shutil
-    import subprocess
     if os.path.isdir(archive):
         return archive
     tmp = tempfile.mkdtemp(prefix="arabizer_patch_")
     low = archive.lower()
-    if low.endswith(".zip"):
+    if low.endswith(".exe"):
+        try:
+            if _unpack_exe(archive, tmp, log) != "zip":
+                return tmp
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    if low.endswith((".zip", ".exe")):
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
                 n = info.filename.replace("\\", "/")
@@ -9419,19 +9516,8 @@ def patch_unpack(archive, log=print):
                     shutil.copyfileobj(src, out)
     elif low.endswith(".7z"):
         _extract_7z(archive, tmp, log)
-    else:  # rar: أدوات الفك المتوفرة على الجهاز (tar في الماك يدعم rar)
-        ok = False
-        for cmd in (["unar", "-q", "-f", "-o", tmp, archive], ["7z", "x", "-y", "-o" + tmp, archive],
-                    ["7zz", "x", "-y", "-o" + tmp, archive], ["tar", "-xf", archive, "-C", tmp]):
-            if shutil.which(cmd[0]):
-                try:
-                    if subprocess.run(cmd, capture_output=True, timeout=1800).returncode == 0:
-                        ok = True
-                        break
-                except Exception:  # noqa
-                    pass
-        if not ok:
-            raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
+    elif not _unrar(archive, tmp):
+        raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
     return tmp
 
 
@@ -9675,11 +9761,75 @@ def patch_install(root, plan, name, log=print):
     return man
 
 
+def _patch_skip_rel(rel):
+    top = rel.replace("\\", "/").split("/", 1)[0]
+    return top in (BACKUP_DIR, "_arabizer_work", "_download") or top.startswith(".arabizer")
+
+
+def patch_snapshot(root):
+    """حالة ملفات اللعبة قبل تشغيل باتش برنامج: {المسار النسبي: (الحجم، وقت التعديل)}."""
+    out = {}
+    for dp, ds, fs in os.walk(root):
+        rd = os.path.relpath(dp, root)
+        ds[:] = [d for d in ds if not _patch_skip_rel(os.path.normpath(os.path.join(rd, d)))]
+        for f in fs:
+            p = os.path.join(dp, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            out[os.path.normpath(os.path.join(rd, f))] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
+def patch_full_backup(root, log=print):
+    """نسخة كاملة من ملفات اللعبة قبل تشغيل باتش برنامج (تُختصر بعده إلى ما تغيّر فقط). يعيد مجلدها."""
+    import shutil
+    dst = os.path.join(patch_store(root), "_full_" + time.strftime("%Y%m%d-%H%M%S"))
+    shutil.copytree(root, dst, symlinks=True,
+                    ignore=lambda d, names: [n for n in names if os.path.abspath(d) == os.path.abspath(root)
+                                             and _patch_skip_rel(n)])
+    log("نسخة احتياطية كاملة: %s" % dst)
+    return dst
+
+
+def patch_exe_finalize(root, before, name, full=None, log=print):
+    """بعد انتهاء باتش برنامج: يقارن الملفات بما قبله ويسجّله كباتش. مع النسخة الكاملة تُحفظ أصول ما تغيّر
+    أو حُذف فقط (فتمكن إزالته كأي باتش) ثم تُحذف بقيتها؛ وبدونها يُسجَّل بلا إمكانية إزالة."""
+    import shutil
+    after = patch_snapshot(root)
+    changed = sorted(r for r in after if r in before and after[r] != before[r])
+    added = sorted(r for r in after if r not in before)
+    removed = sorted(r for r in before if r not in after)
+    pid = time.strftime("%Y%m%d-%H%M%S")
+    bak = os.path.join(patch_store(root), pid)
+    items = []
+    for rel in changed + removed:
+        it = {"rel": rel, "had_game": bool(full), "had_orig": False}
+        if full:
+            g = os.path.join(bak, "game", rel)
+            os.makedirs(os.path.dirname(g), exist_ok=True)
+            shutil.copy2(os.path.join(full, rel), g)
+        items.append(it)
+    items += [{"rel": rel, "had_game": False, "had_orig": False} for rel in added]
+    man = {"id": pid, "name": name, "time": time.time(), "files": items, "new": len(added),
+           "replace": len(changed) + len(removed), "exe": True, "no_undo": not full}
+    os.makedirs(bak, exist_ok=True)
+    with open(os.path.join(bak, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(man, f, ensure_ascii=False)
+    if full:
+        shutil.rmtree(full, ignore_errors=True)
+    log("باتش برنامج: %d ملف تغيّر، %d جديد، %d حُذف" % (len(changed), len(added), len(removed)))
+    return man
+
+
 def patch_uninstall(root, pid, log=print):
     """يزيل الباتش ويعيد الملفات كما كانت قبله."""
     import shutil
     bak = os.path.join(patch_store(root), pid)
     man = json.load(open(os.path.join(bak, "manifest.json"), encoding="utf-8"))
+    if man.get("no_undo"):
+        raise RuntimeError("هذا الباتش شُغّل بلا نسخة احتياطية، فلا يمكن إزالته. لإرجاع اللعبة: احذفها وأعد تثبيتها.")
     for it in reversed(man["files"]):
         dst = os.path.join(root, it["rel"])
         if it["had_game"]:
@@ -34678,13 +34828,13 @@ def qt_gui():
             """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
             if not archive:
                 m = QtWidgets.QMenu(self)
-                a_file = m.addAction("🗜  ملف مضغوط (zip / 7z / rar)…")
+                a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe)…")
                 a_dir = m.addAction("📂  مجلد مفكوك…")
                 pick = m.exec(QtGui.QCursor.pos())
                 if pick is a_file:
                     archive, _ = QtWidgets.QFileDialog.getOpenFileName(
                         self, "اختر ملف الباتش", os.path.expanduser("~/Downloads"),
-                        "ملفات مضغوطة (*.zip *.7z *.rar);;كل الملفات (*)")
+                        "ملفات الباتش (*.zip *.7z *.rar *.exe);;كل الملفات (*)")
                 elif pick is a_dir:
                     archive = QtWidgets.QFileDialog.getExistingDirectory(
                         self, "اختر مجلد الباتش", os.path.expanduser("~/Downloads"))
@@ -34702,6 +34852,10 @@ def qt_gui():
                     src = patch_unpack(archive)
                     plan = patch_plan(p, src, e.get("engine"))
                     res = (plan, None)
+                except PatchNeedsRun as nr:  # الباتش برنامج يعدّل اللعبة بنفسه: يُشغَّل بدل أن يُفك
+                    self.bridge.ui.emit(lambda k=nr.kind: (self.statusBar().clearMessage(),  # nr يُمحى بعد except
+                                                           self._patch_exe_run(p, archive, name, k)))
+                    return
                 except Exception as ex:  # noqa
                     res = (None, ex)
                 self.bridge.ui.emit(lambda: self._patch_confirm(p, name, *res, from_copy=bool(saved_name)))
@@ -34839,6 +34993,107 @@ def qt_gui():
                     e = lib_get(p) or {}
                     if engine != "unity" and (e.get("done") or 0) > 0:
                         self.start_job(p)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def _patch_exe_run(self, p, exe, name, kind, size=None):
+            """باتش ‎.exe‎ يعدّل ملفات اللعبة بنفسه: نشغّله على مجلدها (مباشرة على ويندوز، وعبر Proton / Wine / CrossOver
+    على غيره)، بعد سؤال المستخدم عن نسخة احتياطية كاملة (تُختصر بعد انتهائه إلى أصول ما تغيّر فقط)."""
+            if size is None:  # حجم اللعبة في الخلفية (مجلدات كبيرة)
+                threading.Thread(target=lambda: self.bridge.ui.emit(
+                    lambda s=dir_size(p): self._patch_exe_run(p, exe, name, kind, s)), daemon=True).start()
+                return
+            e = lib_get(p) or {}
+            rk = tool = None
+            if os.name != "nt":
+                rk, tool = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"),
+                                       e.get("proton") or cfg.get("win_proton"))
+                if not rk:
+                    if not self.choose_runner(p, False):
+                        return
+                    e = lib_get(p) or {}
+                    rk, tool = pick_runner(e.get("runner") or cfg.get("win_runner", ""),
+                                           e.get("runner_app") or cfg.get("win_runner_app"), e.get("proton") or cfg.get("win_proton"))
+                    if not rk:
+                        return
+            what = "برنامج تثبيت" if kind in ("inno", "nsis") else "برنامج باتش"
+            via = "" if os.name == "nt" else " عبر " + runner_name(rk, e, cfg)
+            box = QtWidgets.QMessageBox(self)
+            box.setWindowTitle("تركيب باتش")
+            box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+            box.setText("«%s» %s يعدّل ملفات اللعبة بنفسه، فلا يُفك كأرشيف. سأشغّله%s على مجلد اللعبة." % (name, what, via))
+            box.setInformativeText(
+                "إن سألك عن مكان اللعبة فاختر:\n%s\n\nنسخة احتياطية كاملة من اللعبة (%s) تمكّنك من إزالة الباتش لاحقاً؛ "
+                "بعد انتهائه أحتفظ فقط بأصول الملفات التي غيّرها. بدونها لا يمكن إزالته إلا بإعادة تثبيت اللعبة."
+                % (p, fmt_size(size)))
+            b_bak = box.addButton("نسخة احتياطية ثم تشغيل", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            b_run = box.addButton("تشغيل بلا نسخة", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+            box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            backup = box.clickedButton() is b_bak
+            if box.clickedButton() not in (b_bak, b_run) or not self.game_closed_ok(p):
+                return
+            if backup:
+                import shutil
+                try:
+                    free = shutil.disk_usage(CACHE_DIR if os.path.isdir(CACHE_DIR) else os.path.expanduser("~")).free
+                except OSError:
+                    free = None
+                if free is not None and free < size * 1.1:
+                    QtWidgets.QMessageBox.warning(self, "تركيب باتش", "لا توجد مساحة كافية للنسخة الاحتياطية (تحتاج %s، المتاح %s)."
+                                                  % (fmt_size(size), fmt_size(free)))
+                    return
+            self.statusBar().showMessage("⏳ " + ("نسخة احتياطية ثم " if backup else "") + "تشغيل الباتش «%s»…" % name)
+            finished = threading.Event()
+
+            def job():
+                import shutil
+                import subprocess
+                full = staged = None
+                try:
+                    before = patch_snapshot(p)
+                    full = patch_full_backup(p) if backup else None
+                    staged = os.path.join(p, os.path.basename(exe))  # بجانب ملفات اللعبة: أغلب الباتشات تبحث عنها حولها
+                    if os.path.exists(staged):
+                        staged = os.path.join(p, "_arabizer_patch_" + os.path.basename(exe))
+                    shutil.copy2(exe, staged)
+                    proc = subprocess.Popen([staged], cwd=p) if os.name == "nt" else run_windows_exe(staged, rk, tool, p)
+                    if proc is not None:
+                        proc.wait()
+                    else:  # يفتحه تطبيق آخر (GameHub / تطبيق مخصص): لا نعرف متى ينتهي فنسأل المستخدم
+                        self.bridge.ui.emit(lambda: (QtWidgets.QMessageBox.information(
+                            self, "تركيب باتش", "اضغط «حسناً» بعد أن ينتهي الباتش «%s»." % name), finished.set()))
+                        finished.wait()
+                    os.remove(staged)
+                    staged = None
+                    man = patch_exe_finalize(p, before, name, full)
+                    full = None
+                    res = (man, None)
+                except Exception as ex:  # noqa
+                    res = (None, ex)
+                finally:
+                    if staged:
+                        try:
+                            os.remove(staged)
+                        except OSError:
+                            pass
+                    if full:
+                        shutil.rmtree(full, ignore_errors=True)
+
+                def done():
+                    self.statusBar().clearMessage()
+                    man, ex = res
+                    if ex is not None:
+                        QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر تشغيل الباتش:\n" + friendly_error(ex))
+                        return
+                    n = len(man["files"])
+                    self.statusBar().showMessage("✔ انتهى الباتش «%s»: %d ملف تغيّر%s" % (
+                        name, n, "" if backup else " (بلا نسخة احتياطية)"), 10000)
+                    if self.game_path == p:
+                        self.open_game(p)
+                    en = lib_get(p) or {}
+                    if n and en.get("engine") != "unity" and (en.get("done") or 0) > 0:
+                        self.start_job(p)  # يكمل التعريب: الجديد فقط يُترجم
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
@@ -40035,7 +40290,8 @@ def qt_gui():
                 p = urls[0].toLocalFile()
                 gp = getattr(self, "game_path", None)
                 if self.pages.currentIndex() == 4 and gp and (
-                        (os.path.isfile(p) and p.lower().endswith(PATCH_EXTS)) or
+                        (os.path.isfile(p) and p.lower().endswith(PATCH_EXTS)
+                         and not os.path.abspath(p).startswith(os.path.abspath(gp) + os.sep)) or  # ملف تشغيل اللعبة نفسها ليس باتش
                         (os.path.isdir(p) and os.path.abspath(p) != os.path.abspath(gp))):
                     self.install_patch_ui(gp, p)  # ملف مضغوط أو مجلد مفكوك على صفحة لعبة = باتش لها
                     return
@@ -44463,7 +44719,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10221), ('engines/fonts_live_hooks.py', 12025), ('engines/renpy_runtime.py', 13515), ('translation/original_mode.py', 14430), ('translation/names_live_server.py', 14579), ('translation/controller.py', 15088), ('library/library.py', 16019), ('library/covers_sgdb.py', 16851), ('library/youtube.py', 17971), ('library/versions_discovery.py', 18113), ('library/stores.py', 18680), ('library/storage.py', 19710), ('library/downloads.py', 19902), ('library/game_versions.py', 20493), ('runners/wine_nwjs.py', 20645), ('runners/qsp_mkxp.py', 21317), ('runners/godot_runner.py', 22664), ('runners/love_nw_runner.py', 22806), ('runners/electron_runner.py', 22987), ('support/reports.py', 23104), ('engines/renpy_sdk_xunity.py', 23580), ('translation/arabize_game.py', 24104), ('screen/screen_core.py', 24564), ('ui/cli.py', 26065), ('ui/tk_gui.py', 26130), ('ui/qt_config.py', 26695), ('ui/qt_start.py', 27099), ('ui/widgets_basic.py', 27254), ('ui/widgets_pages.py', 29088), ('ui/screen_overlay.py', 30882), ('ui/web_portal.py', 31362), ('ui/main_window.py', 31413), ('bigscreen/main_bigscreen.py', 31786), ('ui/main_library.py', 31898), ('ui/main_game_page.py', 32776), ('ui/main_game_quality.py', 33730), ('ui/main_operations.py', 33880), ('ui/main_downloads.py', 34964), ('ui/main_game_update.py', 35537), ('ui/main_play.py', 35732), ('ui/main_screen.py', 36218), ('update/main_update.py', 36639), ('ui/main_accounts_media.py', 36782), ('ui/main_stores.py', 37570), ('ui/main_web.py', 38138), ('ui/main_pages.py', 38383), ('ui/main_settings_extra.py', 39351), ('ui/main_nav.py', 39844), ('ui/main_jobs.py', 40047), ('ui/main_editor.py', 40849), ('ui/main_shared.py', 41214), ('bigscreen/gamepad.py', 41540), ('ui/qt_run.py', 42452), ('update/runtime_update.py', 42591), ('update/web_helper.py', 42806), ('update/sync.py', 43169), ('library/shared_library.py', 43390), ('update/icons.py', 43806), ('update/launch.py', 44467)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10371), ('engines/fonts_live_hooks.py', 12175), ('engines/renpy_runtime.py', 13665), ('translation/original_mode.py', 14580), ('translation/names_live_server.py', 14729), ('translation/controller.py', 15238), ('library/library.py', 16169), ('library/covers_sgdb.py', 17001), ('library/youtube.py', 18121), ('library/versions_discovery.py', 18263), ('library/stores.py', 18830), ('library/storage.py', 19860), ('library/downloads.py', 20052), ('library/game_versions.py', 20643), ('runners/wine_nwjs.py', 20795), ('runners/qsp_mkxp.py', 21467), ('runners/godot_runner.py', 22814), ('runners/love_nw_runner.py', 22956), ('runners/electron_runner.py', 23137), ('support/reports.py', 23254), ('engines/renpy_sdk_xunity.py', 23730), ('translation/arabize_game.py', 24254), ('screen/screen_core.py', 24714), ('ui/cli.py', 26215), ('ui/tk_gui.py', 26280), ('ui/qt_config.py', 26845), ('ui/qt_start.py', 27249), ('ui/widgets_basic.py', 27404), ('ui/widgets_pages.py', 29238), ('ui/screen_overlay.py', 31032), ('ui/web_portal.py', 31512), ('ui/main_window.py', 31563), ('bigscreen/main_bigscreen.py', 31936), ('ui/main_library.py', 32048), ('ui/main_game_page.py', 32926), ('ui/main_game_quality.py', 33880), ('ui/main_operations.py', 34030), ('ui/main_downloads.py', 35219), ('ui/main_game_update.py', 35792), ('ui/main_play.py', 35987), ('ui/main_screen.py', 36473), ('update/main_update.py', 36894), ('ui/main_accounts_media.py', 37037), ('ui/main_stores.py', 37825), ('ui/main_web.py', 38393), ('ui/main_pages.py', 38638), ('ui/main_settings_extra.py', 39606), ('ui/main_nav.py', 40099), ('ui/main_jobs.py', 40303), ('ui/main_editor.py', 41105), ('ui/main_shared.py', 41470), ('bigscreen/gamepad.py', 41796), ('ui/qt_run.py', 42708), ('update/runtime_update.py', 42847), ('update/web_helper.py', 43062), ('update/sync.py', 43425), ('library/shared_library.py', 43646), ('update/icons.py', 44062), ('update/launch.py', 44723)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

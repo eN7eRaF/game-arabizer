@@ -193,7 +193,8 @@ def dropEvent(self, e):
         p = urls[0].toLocalFile()
         gp = getattr(self, "game_path", None)
         if self.pages.currentIndex() == 4 and gp and (
-                (os.path.isfile(p) and p.lower().endswith(PATCH_EXTS)) or
+                (os.path.isfile(p) and p.lower().endswith(PATCH_EXTS)
+                 and not os.path.abspath(p).startswith(os.path.abspath(gp) + os.sep)) or  # ملف تشغيل اللعبة نفسها ليس باتش
                 (os.path.isdir(p) and os.path.abspath(p) != os.path.abspath(gp))):
             self.install_patch_ui(gp, p)  # ملف مضغوط أو مجلد مفكوك على صفحة لعبة = باتش لها
             return
