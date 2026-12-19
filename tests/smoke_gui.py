@@ -1202,6 +1202,19 @@ def drive():
             yield 200
             ok("✔ Proton: قائمة النسخ المثبتة، الاختيار يُحفظ، والإعدادات تعرضها")
 
+            state["step"] = "exe patch"  # باتش exe برنامج (Sister-Travel-EN-Patch-v1.exe): سؤال النسخة الاحتياطية
+            prog = os.path.join(home, "Sister-Travel-EN-Patch-v1.exe")
+            with open(prog, "wb") as f:
+                f.write(b"MZ" + b"\x90" * 4000 + b"patcher program")
+            n_box = len(boxes)
+            w.install_patch_ui(rpgm, prog)
+            t_end = time.time() + 20
+            while not any(b_[0] == "box" and "برنامج باتش" in b_[1] for b_ in boxes[n_box:]):
+                assert time.time() < t_end, "سؤال تشغيل باتش البرنامج لم يظهر: %s" % boxes[n_box:]
+                yield 200
+            assert app_mod.patch_list(rpgm) == [], "رُكّب باتش مع أن المستخدم لم يوافق"
+            ok("✔ باتش exe: يُعرف أنه برنامج، ويُسأل عن النسخة الاحتياطية قبل تشغيله عبر Proton")
+
         state["step"] = "big screen"
         w.set_big(True)
         yield 800

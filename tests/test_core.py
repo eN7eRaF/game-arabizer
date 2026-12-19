@@ -3881,5 +3881,66 @@ class GameVersionsUpdate(unittest.TestCase):
             APP.lib_remove(q)
 
 
+class ExePatches(unittest.TestCase):
+    """باتشات ‎.exe‎ (مثل Sister-Travel-EN-Patch-v1.exe): أرشيف يفك نفسه يُركّب كأي باتش، وبرنامج الباتش يُشغَّل
+    على اللعبة بنسخة احتياطية تُختصر بعده إلى أصول ما تغيّر فقط، فتمكن إزالته."""
+
+    def test_kind_and_unpack(self):
+        import zipfile
+        import io
+        d = os.path.join(HOME, "exe_patches")
+        os.makedirs(d, exist_ok=True)
+
+        def mk(name, body):
+            p = os.path.join(d, name)
+            with open(p, "wb") as f:
+                f.write(b"MZ" + b"\x90" * 3000 + body)
+            return p
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("www/data/Map001.json", '{"en": 1}')
+        sfx = mk("zip-sfx.exe", buf.getvalue())
+        self.assertEqual(APP.exe_patch_kind(sfx)[0], "zip")
+        out = APP.patch_unpack(sfx)
+        self.assertTrue(os.path.isfile(os.path.join(out, "www", "data", "Map001.json")))
+        self.assertEqual(APP.exe_patch_kind(mk("7z.exe", b"junk7z\xbc\xaf\x27\x1cdata")), ("7z", 3006))
+        self.assertEqual(APP.exe_patch_kind(mk("rar.exe", b"Rar!\x1a\x07\x01\x00x"))[0], "rar")
+        self.assertEqual(APP.exe_patch_kind(mk("nsis.exe", b"\xef\xbe\xad\xdeNullsoftInst"))[0], "nsis")
+        self.assertEqual(APP.exe_patch_kind(mk("inno.exe", b"Inno Setup Setup Data (6.2.0)"))[0], "inno")
+        prog = mk("Sister-Travel-EN-Patch-v1.exe", b"plain patcher program")
+        self.assertEqual(APP.exe_patch_kind(prog)[0], "program")
+        with self.assertRaises(APP.PatchNeedsRun) as cm:
+            APP.patch_unpack(prog)
+        self.assertEqual(cm.exception.kind, "program")
+
+    def test_program_patch_backup_and_undo(self):
+        g = os.path.join(HOME, "ExePatchGame")
+        os.makedirs(os.path.join(g, "Data"), exist_ok=True)
+        open(os.path.join(g, "Data", "a.dat"), "w").write("old-a")
+        open(os.path.join(g, "Data", "gone.dat"), "w").write("old-gone")
+        open(os.path.join(g, "keep.txt"), "w").write("same")
+        before = APP.patch_snapshot(g)
+        full = APP.patch_full_backup(g, log=lambda m: None)
+        time.sleep(0.01)
+        open(os.path.join(g, "Data", "a.dat"), "w").write("patched-a!")  # ما يفعله برنامج الباتش
+        open(os.path.join(g, "Data", "new.dat"), "w").write("new")
+        os.remove(os.path.join(g, "Data", "gone.dat"))
+        man = APP.patch_exe_finalize(g, before, "Sister-Travel-EN-Patch-v1", full, log=lambda m: None)
+        self.assertEqual((man["new"], man["replace"], man["no_undo"]), (1, 2, False))
+        self.assertFalse(os.path.exists(full))  # النسخة الكاملة اختُصرت لأصول ما تغيّر
+        self.assertIn(man["id"], [x["id"] for x in APP.patch_list(g)])
+        APP.patch_uninstall(g, man["id"], log=lambda m: None)
+        self.assertEqual(open(os.path.join(g, "Data", "a.dat")).read(), "old-a")
+        self.assertEqual(open(os.path.join(g, "Data", "gone.dat")).read(), "old-gone")
+        self.assertFalse(os.path.exists(os.path.join(g, "Data", "new.dat")))
+        # بلا نسخة احتياطية: يُسجَّل ولا تمكن إزالته
+        before = APP.patch_snapshot(g)
+        open(os.path.join(g, "keep.txt"), "w").write("changed")
+        man = APP.patch_exe_finalize(g, before, "p2", None, log=lambda m: None)
+        self.assertTrue(man["no_undo"])
+        with self.assertRaises(RuntimeError):
+            APP.patch_uninstall(g, man["id"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

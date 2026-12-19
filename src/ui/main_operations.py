@@ -800,13 +800,13 @@ def install_patch_ui(self, p, archive=None, saved_name=None):
     """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
     if not archive:
         m = QtWidgets.QMenu(self)
-        a_file = m.addAction("🗜  ملف مضغوط (zip / 7z / rar)…")
+        a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe)…")
         a_dir = m.addAction("📂  مجلد مفكوك…")
         pick = m.exec(QtGui.QCursor.pos())
         if pick is a_file:
             archive, _ = QtWidgets.QFileDialog.getOpenFileName(
                 self, "اختر ملف الباتش", os.path.expanduser("~/Downloads"),
-                "ملفات مضغوطة (*.zip *.7z *.rar);;كل الملفات (*)")
+                "ملفات الباتش (*.zip *.7z *.rar *.exe);;كل الملفات (*)")
         elif pick is a_dir:
             archive = QtWidgets.QFileDialog.getExistingDirectory(
                 self, "اختر مجلد الباتش", os.path.expanduser("~/Downloads"))
@@ -824,6 +824,10 @@ def install_patch_ui(self, p, archive=None, saved_name=None):
             src = patch_unpack(archive)
             plan = patch_plan(p, src, e.get("engine"))
             res = (plan, None)
+        except PatchNeedsRun as nr:  # الباتش برنامج يعدّل اللعبة بنفسه: يُشغَّل بدل أن يُفك
+            self.bridge.ui.emit(lambda k=nr.kind: (self.statusBar().clearMessage(),  # nr يُمحى بعد except
+                                                   self._patch_exe_run(p, archive, name, k)))
+            return
         except Exception as ex:  # noqa
             res = (None, ex)
         self.bridge.ui.emit(lambda: self._patch_confirm(p, name, *res, from_copy=bool(saved_name)))
@@ -961,6 +965,107 @@ def patch_autofix(self, p, pats, engine):
             e = lib_get(p) or {}
             if engine != "unity" and (e.get("done") or 0) > 0:
                 self.start_job(p)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+def _patch_exe_run(self, p, exe, name, kind, size=None):
+    """باتش ‎.exe‎ يعدّل ملفات اللعبة بنفسه: نشغّله على مجلدها (مباشرة على ويندوز، وعبر Proton / Wine / CrossOver
+    على غيره)، بعد سؤال المستخدم عن نسخة احتياطية كاملة (تُختصر بعد انتهائه إلى أصول ما تغيّر فقط)."""
+    if size is None:  # حجم اللعبة في الخلفية (مجلدات كبيرة)
+        threading.Thread(target=lambda: self.bridge.ui.emit(
+            lambda s=dir_size(p): self._patch_exe_run(p, exe, name, kind, s)), daemon=True).start()
+        return
+    e = lib_get(p) or {}
+    rk = tool = None
+    if os.name != "nt":
+        rk, tool = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"),
+                               e.get("proton") or cfg.get("win_proton"))
+        if not rk:
+            if not self.choose_runner(p, False):
+                return
+            e = lib_get(p) or {}
+            rk, tool = pick_runner(e.get("runner") or cfg.get("win_runner", ""),
+                                   e.get("runner_app") or cfg.get("win_runner_app"), e.get("proton") or cfg.get("win_proton"))
+            if not rk:
+                return
+    what = "برنامج تثبيت" if kind in ("inno", "nsis") else "برنامج باتش"
+    via = "" if os.name == "nt" else " عبر " + runner_name(rk, e, cfg)
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("تركيب باتش")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+    box.setText("«%s» %s يعدّل ملفات اللعبة بنفسه، فلا يُفك كأرشيف. سأشغّله%s على مجلد اللعبة." % (name, what, via))
+    box.setInformativeText(
+        "إن سألك عن مكان اللعبة فاختر:\n%s\n\nنسخة احتياطية كاملة من اللعبة (%s) تمكّنك من إزالة الباتش لاحقاً؛ "
+        "بعد انتهائه أحتفظ فقط بأصول الملفات التي غيّرها. بدونها لا يمكن إزالته إلا بإعادة تثبيت اللعبة."
+        % (p, fmt_size(size)))
+    b_bak = box.addButton("نسخة احتياطية ثم تشغيل", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    b_run = box.addButton("تشغيل بلا نسخة", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    backup = box.clickedButton() is b_bak
+    if box.clickedButton() not in (b_bak, b_run) or not self.game_closed_ok(p):
+        return
+    if backup:
+        import shutil
+        try:
+            free = shutil.disk_usage(CACHE_DIR if os.path.isdir(CACHE_DIR) else os.path.expanduser("~")).free
+        except OSError:
+            free = None
+        if free is not None and free < size * 1.1:
+            QtWidgets.QMessageBox.warning(self, "تركيب باتش", "لا توجد مساحة كافية للنسخة الاحتياطية (تحتاج %s، المتاح %s)."
+                                          % (fmt_size(size), fmt_size(free)))
+            return
+    self.statusBar().showMessage("⏳ " + ("نسخة احتياطية ثم " if backup else "") + "تشغيل الباتش «%s»…" % name)
+    finished = threading.Event()
+
+    def job():
+        import shutil
+        import subprocess
+        full = staged = None
+        try:
+            before = patch_snapshot(p)
+            full = patch_full_backup(p) if backup else None
+            staged = os.path.join(p, os.path.basename(exe))  # بجانب ملفات اللعبة: أغلب الباتشات تبحث عنها حولها
+            if os.path.exists(staged):
+                staged = os.path.join(p, "_arabizer_patch_" + os.path.basename(exe))
+            shutil.copy2(exe, staged)
+            proc = subprocess.Popen([staged], cwd=p) if os.name == "nt" else run_windows_exe(staged, rk, tool, p)
+            if proc is not None:
+                proc.wait()
+            else:  # يفتحه تطبيق آخر (GameHub / تطبيق مخصص): لا نعرف متى ينتهي فنسأل المستخدم
+                self.bridge.ui.emit(lambda: (QtWidgets.QMessageBox.information(
+                    self, "تركيب باتش", "اضغط «حسناً» بعد أن ينتهي الباتش «%s»." % name), finished.set()))
+                finished.wait()
+            os.remove(staged)
+            staged = None
+            man = patch_exe_finalize(p, before, name, full)
+            full = None
+            res = (man, None)
+        except Exception as ex:  # noqa
+            res = (None, ex)
+        finally:
+            if staged:
+                try:
+                    os.remove(staged)
+                except OSError:
+                    pass
+            if full:
+                shutil.rmtree(full, ignore_errors=True)
+
+        def done():
+            self.statusBar().clearMessage()
+            man, ex = res
+            if ex is not None:
+                QtWidgets.QMessageBox.warning(self, "تركيب باتش", "تعذر تشغيل الباتش:\n" + friendly_error(ex))
+                return
+            n = len(man["files"])
+            self.statusBar().showMessage("✔ انتهى الباتش «%s»: %d ملف تغيّر%s" % (
+                name, n, "" if backup else " (بلا نسخة احتياطية)"), 10000)
+            if self.game_path == p:
+                self.open_game(p)
+            en = lib_get(p) or {}
+            if n and en.get("engine") != "unity" and (en.get("done") or 0) > 0:
+                self.start_job(p)  # يكمل التعريب: الجديد فقط يُترجم
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
