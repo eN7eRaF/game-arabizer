@@ -299,6 +299,16 @@ def detect_game(folder):
                 "استخدم «ترجمة الشاشة» من صفحة اللعبة.")
         r["electron_css"] = css
         return r
+    # --- اللعبة في مجلد فرعي وحيد (فُك الأرشيف داخل المجلد: «Futa Concoction/Futa Concoction/...») ---
+    sub = game_subdir(f)
+    if sub:
+        r = detect_game(sub)
+        if r.get("engine") != "custom":
+            return r
+    if "renpy.wasm" in names and "game.zip" in names:  # تقرير MILFs In Your Area: نسخة الويب من Ren'Py
+        return res("custom", [], "هذه نسخة الويب من لعبة Ren'Py (تعمل في المتصفح: renpy.wasm و game.zip)، "
+                                 "والبرنامج لا يعرّبها بعد.\nنزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، "
+                                 "أو استخدم «ترجمة الشاشة».")
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     arcs = game_dir_archives(f)
     if arcs:  # تقرير Futa Concoction: المجلد فيه ملف rar فقط (اللعبة لم تُفك بعد)
@@ -308,6 +318,23 @@ def detect_game(folder):
     return res("custom", [], "لم أتعرف على محرك هذه اللعبة، لذلك لم أعدّل أي ملف حفاظاً عليها.\n"
                          "تأكد أنك اخترت مجلد اللعبة الرئيسي (أو ملف ‎.app‎ على ماك).\n"
                          "ويمكنك تعريب ملفات نصوص محددة يدوياً من «إعدادات متقدمة ← فتح ملفات يدوياً».")
+
+
+_SIDE_FILES = re.compile(r"(?i)\.(txt|md|pdf|rtf|url|webloc|nfo|ini|zip|rar|7z|tar\.gz|tgz|tar\.xz|jpg|png|ico)$|"
+                         r"\.7z\.\d+$|\.part\d+\.rar$")
+
+
+def game_subdir(f):
+    """المجلد الفرعي الوحيد الذي فيه اللعبة، حين لا يكون بجانبه إلا ملفات تعليمات أو أرشيفات أو صور
+    (تقرير Futa Concoction: فُك الـ rar فصار فيه «Futa Concoction/» مع SaveInstructions.txt والأرشيف)."""
+    try:
+        names = [n for n in os.listdir(f) if not n.startswith(".") and n not in (BACKUP_DIR, "__MACOSX")]
+    except OSError:
+        return None
+    dirs = [n for n in names if os.path.isdir(os.path.join(f, n))]
+    if len(dirs) != 1 or any(not _SIDE_FILES.search(n) for n in names if n not in dirs):
+        return None
+    return os.path.join(f, dirs[0])
 
 
 def game_dir_archives(f):

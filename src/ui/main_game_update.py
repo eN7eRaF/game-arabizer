@@ -197,3 +197,56 @@ def game_versions_delete_all(self, p):
         return
     for x in old:
         self.game_version_delete(x["path"], ask=False)
+
+# ---------- لعبة لم تُفك بعد: مجلدها فيه ملف مضغوط فقط (تقرير Futa Concoction) ----------
+def game_unpack_card(self, p, arc):
+    box = QtWidgets.QFrame()
+    box.setAccessibleName("gameUnpackCard")
+    v = QtWidgets.QVBoxLayout(box)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(4)
+    v.addWidget(label("📦  اللعبة لم تُفك بعد", "cardTitle"))
+    try:
+        sz = fmt_size(os.path.getsize(arc))
+    except OSError:
+        sz = ""
+    v.addWidget(label(os.path.basename(arc) + ("   ·   " + sz if sz else ""), "muted", True))
+    row = QtWidgets.QHBoxLayout()
+    ub = button("📦  فك الضغط هنا", "accentPill", lambda: self.game_unpack_ui(p, arc))
+    ub.setAccessibleName("gameUnpackBtn")
+    row.addWidget(ub)
+    row.addWidget(button("فتح المجلد", "pillBtn", lambda: self.open_folder(p)))
+    row.addStretch(1)
+    v.addLayout(row)
+    return box
+
+def game_unpack_ui(self, p, arc):
+    """يفك الأرشيف داخل مجلد اللعبة، يعيد فحصها، ثم يسأل: حذف الملف المضغوط أم إبقاؤه؟"""
+    def installer(prog, step):
+        step("⏳ فك %s ... (الملفات الكبيرة تأخذ دقائق)" % os.path.basename(arc))
+        game_unpack(p, arc)
+
+    def then():
+        info = detect_game(p)
+        lib_set(p, engine=info.get("engine"), label=info.get("label"))
+        self.refresh_library()
+        self.open_game(p)
+        eng = info.get("label") if info.get("engine") != "custom" else "لم أتعرف على محركها"
+        try:
+            sz = fmt_size(os.path.getsize(arc))
+        except OSError:
+            return
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("فُكّت اللعبة")
+        box.setText("✔ فُكّت اللعبة — %s\n\nحذف الملف المضغوط (%s)؟" % (eng, sz))
+        b_del = box.addButton("حذف", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("إبقاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_del:
+            for x in _archive_parts(arc):
+                try:
+                    os.remove(x)
+                except OSError:
+                    pass
+            self.open_game(p)
+    self.install_runtime_ui(installer, "فك الضغط", "⏳ فك ضغط اللعبة...", then, title="فك الضغط")

@@ -296,6 +296,9 @@ def open_game(self, p):
                            if can_upd else
                            "بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
                            "muted", True))
+    _arcs = game_dir_archives(p) if exists and e.get("engine") in (None, "", "custom") else []
+    if _arcs:  # مجلد اللعبة فيه ملف مضغوط فقط (تقرير Futa Concoction)
+        al.addWidget(self.game_unpack_card(p, _arcs[0]))
     # ---- المكتبة المشتركة: تعريب جاهز من لاعبين آخرين / المطبّق وتقييمه ----
     try:
         self.shared_section(p, e, al, exists)

@@ -1451,6 +1451,37 @@ class ArchiveOnlyFolder(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class GameInSubfolder(unittest.TestCase):
+    """تقرير Futa Concoction الثاني: بعد فك الـ rar صار المجلد «Futa Concoction/» (RPG Maker MZ) مع ملفات txt والأرشيف.
+    كان «لم أتعرف على محرك»، وتُشغَّل Game.exe عبر Wine فتظهر شاشة بيضاء. الآن تُعرف من المجلد الفرعي وتعمل بـ NW.js."""
+
+    def test_detect_and_launch(self):
+        tmp = tempfile.mkdtemp(prefix="sub-")
+        try:
+            top = os.path.join(tmp, "Futa Concoction")
+            os.makedirs(top)
+            H.copy_fixture("rpgmv_mini", top)
+            game = os.path.join(top, "rpgmv_mini")
+            _write(os.path.join(game, "www", "js", "rpg_core.js"), "//")
+            for n in ("SaveInstructions.txt", "HowToSetupSound.txt", "FutaConcoctionCh5P3Win_Public.rar"):
+                open(os.path.join(top, n), "w").write("x")
+            d = APP.detect_game(top)
+            self.assertEqual(d["engine"], "rpgmaker", d.get("note"))
+            self.assertTrue(os.path.abspath(d["root"]).startswith(os.path.abspath(game)), d["root"])
+            self.assertEqual(APP.rpgm_app_dir(game), game)
+            if os.name != "nt":
+                self.assertEqual((APP.find_launch({"path": top}) or {}).get("kind"), "nwjs")
+            open(os.path.join(top, "Game.exe"), "w").write("MZ")  # ملف لعبة بجانب المجلد: ليس مجلداً فرعياً وحيداً
+            self.assertIsNone(APP.game_subdir(top))
+            web = os.path.join(tmp, "web")  # تقرير MILFs In Your Area: نسخة ويب من Ren'Py
+            os.makedirs(os.path.join(web, "game", "images"))
+            for n in ("renpy.wasm", "game.zip", "index.html", "renpy.data"):
+                open(os.path.join(web, n), "w").write("x")
+            self.assertIn("نسخة الويب", APP.detect_game(web)["note"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class CocosReport(unittest.TestCase):
     """تقرير Village Rhapsody (乡村狂想曲، Cocos Creator داخل Electron): لم يجد نصوصاً. ملفات import/*.json
     مخفية بـ XOR والمفتاح «qingyoo0316» في رأس كل ملف. التقرير يفكها ويعرض أين النصوص قبل بناء الدعم."""
