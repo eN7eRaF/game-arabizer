@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.97.1"
+VERSION = "5.98.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -16809,11 +16809,16 @@ def lib_group_members(e, items=None):
     if not g:
         return [e] if e else []
     items = items if items is not None else lib_load()
-    return sorted([x for x in items if x.get("group") == g], key=lambda x: (x.get("name") or "").lower())
+    mem = [x for x in items if x.get("group") == g]
+    if (e or {}).get("group_kind") == "versions":  # إصدارات لعبة واحدة: الأحدث أولاً
+        return sorted(mem, key=lambda x: _gver_tuple(x.get("ver_label") or "0") or (), reverse=True)
+    return sorted(mem, key=lambda x: (x.get("name") or "").lower())
 
 
 def lib_part_label(e):
-    """اسم الجزء وحده: «[18+] Futa Quest — Part I» ← «Part I»."""
+    """اسم الجزء وحده: «[18+] Futa Quest — Part I» ← «Part I». ولإصدارات لعبة واحدة: رقم الإصدار."""
+    if (e or {}).get("group_kind") == "versions":
+        return "v" + (e.get("ver_label") or "?")
     n = (e or {}).get("name") or ""
     return n.split(" — ", 1)[1] if " — " in n else n
 
@@ -16829,7 +16834,11 @@ def lib_collapse_groups(items):
         if g in seen:
             cur = out[seen[g]]
             cur["_parts"] = cur.get("_parts", 1) + 1
-            if (x.get("last_played") or x.get("added") or 0) > (cur.get("last_played") or cur.get("added") or 0):
+            if x.get("group_kind") == "versions":  # إصدارات لعبة واحدة: البطاقة للإصدار المختار للعب
+                newer = bool(x.get("ver_current")) and not cur.get("ver_current")
+            else:
+                newer = (x.get("last_played") or x.get("added") or 0) > (cur.get("last_played") or cur.get("added") or 0)
+            if newer:
                 y = dict(x, _parts=cur["_parts"])
                 out[seen[g]] = y
             continue
@@ -20481,6 +20490,158 @@ def dl_thumb_path(j, allow_net=False):
                 if c:
                     return c
     return None
+# ---------------- تحديث الألعاب: النسخة الجديدة بجانب القديمة، وكلاهما إصدار لبطاقة واحدة ----------------
+# زر «تحديث» في صفحة اللعبة ينزّل النسخة الجديدة إلى مجلد جديد (لا تُلمس القديمة)، ثم يجعل المجلدين إصدارين
+# لبطاقة واحدة في المكتبة (مثل الألعاب ذات الأجزاء)، وينقل الحفظ وإعدادات التشغيل، ويعرّب الجديد فقط
+# (الترجمات السابقة تنتقل بـ tr_local_carry)، ثم يسأل المستخدم: حذف القديمة أم إبقاؤها.
+
+# مجلدات الحفظ داخل مجلد اللعبة (RPG Maker، Ren'Py، WOLF، Unity، …): تُنسخ للنسخة الجديدة دون الكتابة فوق شيء
+GAME_SAVE_DIRS = ("save", "Save", "saves", "Saves", "www/save", "game/saves", "SaveData", "UserData")
+# إعدادات تخص اللعبة لا النسخة: تنتقل للنسخة الجديدة
+GAME_VERSION_KEEP = ("cover", "page_url", "source", "runner", "runner_app", "proton", "native", "launch", "live_tr",
+                     "screen_tr", "tr_provider", "refine_on", "refine_provider", "ar_mode", "wrap", "name_user",
+                     "actor_words", "media_extra", "media_hidden", "tmp_font", "store_id")
+
+
+def upd_f95_thread(url):
+    """رقم موضوع F95zone من رابط صفحة اللعبة (threads/name.12345/) أو None."""
+    m = re.search(r"f95zone\.to/threads/(?:[^/]*\.)?(\d+)", url or "")
+    return m.group(1) if m else None
+
+
+def game_update_source(entry):
+    """من أين تُنزَّل النسخة الجديدة: "f95" (المتجر المدمج)، "itch" (المتصفح ثم يُلتقط الملف)، أو None."""
+    url = (entry or {}).get("page_url") or ""
+    if upd_f95_thread(url):
+        return "f95"
+    if ".itch.io/" in url:
+        return "itch"
+    return None
+
+
+def game_update_key(entry, ver):
+    """مفتاح تنزيل خاص بهذه النسخة (مجلد جديد بجانب القديم، لا فوقه)."""
+    import hashlib
+    tid = upd_f95_thread(entry.get("page_url"))
+    base = ("f95:" + tid) if tid else "itchupd:" + hashlib.md5(os.path.abspath(entry["path"]).encode("utf-8")).hexdigest()[:10]
+    return "%s@%s" % (base, ver)
+
+
+def game_versions_base_name(entry):
+    """اسم اللعبة بلا رقم الإصدار (عنوان البطاقة التي تجمع الإصدارات)."""
+    n = (entry or {}).get("group_name") or (entry or {}).get("name") or game_name(entry["path"])
+    n = re.sub(r"(?i)[\s_\-—]*[\[(]?\s*(?:ver(?:sion)?\.?|v)\s*\d+(?:\.\d+)+[a-z]?\s*[\])]?", " ", n)
+    return re.sub(r"\s{2,}", " ", n).strip(" -—_") or n
+
+
+def copy_game_saves(old, new, log=print):
+    """ينسخ ملفات الحفظ من مجلد النسخة القديمة للجديدة؛ لا يكتب فوق ملف موجود. يعيد عدد الملفات."""
+    import shutil
+    n = 0
+    for rel in GAME_SAVE_DIRS:
+        src = os.path.join(old, *rel.split("/"))
+        if not os.path.isdir(src):
+            continue
+        dst = os.path.join(new, *rel.split("/"))
+        for dp, _ds, fs in os.walk(src):
+            for f in fs:
+                s = os.path.join(dp, f)
+                d = os.path.join(dst, os.path.relpath(s, src))
+                if os.path.islink(s) or os.path.exists(d):
+                    continue
+                try:
+                    os.makedirs(os.path.dirname(d), exist_ok=True)
+                    shutil.copy2(s, d)
+                    n += 1
+                except OSError as ex:
+                    log("تعذّر نسخ الحفظ %s: %s" % (f, ex))
+    # ألعاب RPG Maker بـ NW.js: بعضها يحفظ في ملف تعريف NW.js الخاص بمجلدها
+    try:
+        import hashlib
+        o_rd, n_rd = rpgm_app_dir(old), rpgm_app_dir(new)
+        if o_rd and n_rd:
+            prof = os.path.join(CACHE_DIR, "nwjs_profiles")
+            po = os.path.join(prof, hashlib.md5(os.path.abspath(o_rd).encode("utf-8")).hexdigest()[:12])
+            pn = os.path.join(prof, hashlib.md5(os.path.abspath(n_rd).encode("utf-8")).hexdigest()[:12])
+            if os.path.isdir(po) and not os.path.exists(pn):
+                shutil.copytree(po, pn, symlinks=True)
+                n += 1
+    except Exception as ex:  # noqa
+        log("تعذّر نسخ ملف تعريف NW.js: %s" % ex)
+    return n
+
+
+def game_version_adopt(old, new, ver, log=print):
+    """النسخة الجديدة (new) صارت مثبتة: المجلدان إصداران لبطاقة واحدة، والجديد هو المختار للعب.
+    مجلد التنزيل الجديد يُضاف للمكتبة إن لم يكن فيها (بمجلد محتوى اللعبة الذي يكتشفه المحرك).
+    يعيد (عدد ملفات الحفظ المنسوخة، مسار الإصدار الجديد في المكتبة)."""
+    import hashlib
+    items = lib_load()
+    eo = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(old)), None)
+    if eo is None:
+        raise RuntimeError("النسخة القديمة ليست في المكتبة")
+    info = {}
+    known = any(os.path.abspath(x.get("path", "")) == os.path.abspath(new) for x in items)
+    for _ in range(0 if known else 3):  # الأرشيف قد يحوي مجلد اللعبة داخل مجلد: ننزل ما دام فيه مجلد واحد فقط
+        if not os.path.isdir(new):
+            break
+        try:
+            info = detect_game(new)
+        except Exception:  # noqa
+            info = {}
+        if info.get("engine") and info.get("engine") != "custom":
+            new = os.path.abspath(info.get("root") or new)
+            break
+        subs = [d for d in os.listdir(new) if os.path.isdir(os.path.join(new, d))
+                and not d.startswith((".", "_download", "__MACOSX"))]
+        files = [f for f in os.listdir(new) if os.path.isfile(os.path.join(new, f)) and not f.startswith(".")]
+        if len(subs) != 1 or files:
+            break
+        new = os.path.join(new, subs[0])
+    en = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(new)), None)
+    if en is None:
+        if not os.path.isdir(new):
+            raise RuntimeError("لم أجد مجلد النسخة الجديدة")
+        en = {"path": os.path.abspath(new), "engine": info.get("engine") or eo.get("engine"),
+              "label": info.get("label") or eo.get("label", ""), "total": 0, "done": 0, "added": time.time(),
+              "source": eo.get("source")}
+        items.insert(0, en)
+    if eo.get("group_kind") == "versions" and eo.get("group"):
+        gid = eo["group"]
+    else:
+        gid = "ver:" + hashlib.md5(os.path.abspath(old).encode("utf-8")).hexdigest()[:10]
+    gname = game_versions_base_name(eo)
+    for x in items:
+        if x.get("group") == gid or x is eo or x is en:
+            x.update(group=gid, group_kind="versions", group_name=gname, ver_current=False)
+    eo.setdefault("ver_label", installed_version(eo) or "?")
+    eo.update(new_ver=None, upd_key=None, upd_to=None)
+    for k in GAME_VERSION_KEEP:
+        if eo.get(k) is not None and en.get(k) is None:
+            en[k] = eo[k]
+    en.update(ver_label=ver, inst_ver=ver, ver_current=True, new_ver=None, ver_chk=time.time(),
+              name=eo.get("name") or gname, playtime=eo.get("playtime") or 0, last_played=eo.get("last_played"))
+    lib_save(items)
+    return copy_game_saves(old, new, log), en["path"]
+
+
+def game_version_select(path):
+    """يجعل هذا الإصدار هو المختار للعب (والظاهر في بطاقة المكتبة)."""
+    items = lib_load()
+    me = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(path)), None)
+    if not me or me.get("group_kind") != "versions":
+        return
+    for x in items:
+        if x.get("group") == me.get("group"):
+            x["ver_current"] = x is me
+    lib_save(items)
+
+
+def game_versions_old(entry):
+    """إصدارات اللعبة غير المختارة للعب (يمكن حذفها)."""
+    if (entry or {}).get("group_kind") != "versions":
+        return []
+    return [x for x in lib_group_members(entry) if not x.get("ver_current")]
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (Proton / GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("proton", "Proton (من Steam)"), ("gamehub", "GameHub"),
                ("crossover", "CrossOver"), ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -32664,16 +32825,24 @@ def qt_gui():
             t = label((e.get("group_name") or e.get("name", "")) if len(_parts) > 1 else e.get("name", ""), "pageTitle")
             t.setWordWrap(True)
             tr.addWidget(t, 1)
-            if len(_parts) > 1:  # لعبة بأجزاء: التبديل بين الأجزاء (كل جزء تعريبه وتشغيله مستقلان)
+            _vers = e.get("group_kind") == "versions"
+            if len(_parts) > 1:  # لعبة بأجزاء أو بإصدارات: التبديل بينها (كل واحد تعريبه وحفظه وتشغيله مستقلة)
                 pc = QtWidgets.QComboBox()
                 pc.setObjectName("partCombo")
-                pc.setToolTip("أجزاء هذه اللعبة")
-                for x in _parts:
-                    pc.addItem(lib_part_label(x), x["path"])
+                pc.setToolTip("إصدارات هذه اللعبة: «العب» يشغّل المختار" if _vers else "أجزاء هذه اللعبة")
+                for i_, x in enumerate(_parts):
+                    lab_ = lib_part_label(x)
+                    if _vers:
+                        pct_ = int(100 * (x.get("done") or 0) / x["total"]) if x.get("total") else 0
+                        lab_ += ("   ·   الأحدث" if i_ == 0 else "") + ("   ·   معرّبة %d%%" % pct_ if pct_ else "")
+                    pc.addItem(lab_, x["path"])
                 pc.setCurrentIndex(max(0, [x["path"] for x in _parts].index(p) if p in [x["path"] for x in _parts] else 0))
                 pc.currentIndexChanged.connect(lambda i, c=pc: c.itemData(i) != p and QtCore.QTimer.singleShot(
-                    0, lambda q=c.itemData(i): self.open_game(q)))
+                    0, lambda q=c.itemData(i): (_vers and game_version_select(q), self.open_game(q))))
                 tr.addWidget(pc)
+                if _vers:  # حجم كل إصدار في الخلفية (مجلدات الألعاب كبيرة)
+                    self.game_versions_sizes(pc)
+            if len(_parts) > 1 and not _vers:
                 allb = button("🌐 عرّب كل الأجزاء", "flat", lambda: self.arabize_all_parts(p))
                 allb.setObjectName("allPartsBtn")
                 allb.setToolTip("يعرّب الأجزاء الـ%d واحداً تلو الآخر؛ النصوص المشتركة تُترجم مرة واحدة" % len(_parts))
@@ -32879,18 +33048,27 @@ def qt_gui():
             ql.setContentsMargins(0, 0, 0, 0)
             ql.setSpacing(8)
             al.addWidget(qbox)
-            if e.get("new_ver"):
+            if e.get("upd_key") and (dl_load().get(e["upd_key"]) or {}).get("status") not in (None, "done", "cancelled"):
+                al.addWidget(self.game_update_progress_card(p, e))  # التحديث جارٍ: التقدّم في مكان الإشعار نفسه
+            elif e.get("new_ver"):
                 nv = QtWidgets.QHBoxLayout()
                 cur_v = installed_version(e)
                 nv.addWidget(label("⬆  نسخة جديدة متوفرة: v%s%s" % (e["new_ver"], ("   (عندك v%s)" % cur_v) if cur_v else ""),
                                    "cardTitle"))
                 nv.addStretch(1)
-                nv.addWidget(button("فتح صفحة اللعبة", "accentPill",
+                can_upd = bool(game_update_source(e)) and exists
+                if can_upd:
+                    ub = button("⬇  تحديث", "accentPill", lambda: self.game_update_start(p))
+                    ub.setAccessibleName("gameUpdateBtn")
+                    nv.addWidget(ub)
+                nv.addWidget(button("فتح صفحة اللعبة", "pillBtn" if can_upd else "accentPill",
                                     lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(e.get("page_url") or ""))))
                 nv.addWidget(button("✕", "pillBtn", lambda: (lib_set(p, new_ver=None, ver_dismiss=e.get("new_ver")),
                                                              self.refresh_library(), self.open_game(p)), "تجاهل هذه النسخة"))
                 al.addLayout(nv)
-                al.addWidget(label("بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
+                al.addWidget(label("التحديث يُثبَّت بجانب نسختك، وتنتقل إليه ترجماتك وحفظك، ولا يُترجم إلا الجديد."
+                                   if can_upd else
+                                   "بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
                                    "muted", True))
             # ---- المكتبة المشتركة: تعريب جاهز من لاعبين آخرين / المطبّق وتقييمه ----
             try:
@@ -34183,6 +34361,9 @@ def qt_gui():
                     r.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
 
             # ─── أدوات ───
+            _ue = lib_get(p) or {}
+            if _ue.get("new_ver") and game_update_source(_ue) and os.path.isdir(p) and not _ue.get("upd_key"):
+                m.addAction("⬆  تحديث إلى v%s" % _ue["new_ver"], lambda *_: main.game_update_start(p))
             tl = m.addMenu("🛠  أدوات")
             if os.path.isdir(p):
                 tl.addAction("📦  تركيب باتش…", lambda *_: main.install_patch_ui(p))
@@ -34209,6 +34390,12 @@ def qt_gui():
                 b.toggled.connect(lambda on, p=p: lib_set(p, unity_infile=bool(on)))
 
             m.addSeparator()
+            _old = [x for x in game_versions_old(_ue) if os.path.isdir(x.get("path") or "")]
+            for x in _old:  # إصدارات أخرى من اللعبة: فتحها أو حذفها في أي وقت
+                m.addAction("📂  فتح مجلد v%s" % (x.get("ver_label") or "?"), lambda *_, q=x["path"]: main.open_folder(q))
+                m.addAction("🗑  حذف إصدار v%s…" % (x.get("ver_label") or "?"), lambda *_, q=x["path"]: main.game_version_delete(q))
+            if len(_old) > 1:
+                m.addAction("🗑  حذف كل الإصدارات الأخرى…", lambda *_: main.game_versions_delete_all(p))
             a = m.addAction("🗑  إلغاء التثبيت…", lambda *_: main.uninstall_ui(p))
             a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
             return m
@@ -34910,7 +35097,9 @@ def qt_gui():
             self.stores_busy.discard(dl_base_key(key))
             j = dl_load().get(key) or {}
             title = j.get("title") or ""
-            if path:
+            if path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
+                self.game_update_installed(j["update_of"], root, j.get("ver") or "")
+            elif path:
                 self.toast("✔ " + title, msg or "")
                 left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
                         for f in fs if f.lower().endswith((".pkg", ".dmg"))]
@@ -35333,6 +35522,8 @@ def qt_gui():
                     self.stores_busy.discard(j.get("base_key") or key)
                     if err:
                         self.toast("تعذر تثبيت " + title, err, tone="warn")
+                    elif j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
+                        self.game_update_installed(j["update_of"], root, j.get("ver") or "")
                     else:
                         self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
                         self.refresh_library()
@@ -35343,12 +35534,208 @@ def qt_gui():
                     self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
+        # ================= تحديث الألعاب وإصداراتها (زر «تحديث» في صفحة اللعبة) =================
+        def game_update_start(self, p):
+            """ينزّل النسخة الجديدة إلى مجلد جديد: F95zone من المتجر المدمج (تختار رابط التحميل)، و itch.io من المتصفح
+    (يُلتقط الملف من مجلد التنزيلات). بعد التثبيت: game_update_installed."""
+            e = lib_get(p) or {}
+            ver, src = e.get("new_ver"), game_update_source(e)
+            if not ver or not src:
+                return
+            key = game_update_key(e, ver)
+            title = "%s v%s" % (game_versions_base_name(e), ver)
+            self.dl_boot()
+            if src == "f95":
+                dl_enqueue({"store": "f95", "id": upd_f95_thread(e["page_url"]), "key": key, "title": title, "url": e["page_url"]})
+                dl_update(key, status="browser", update_of=p, ver=ver, ext_url=e["page_url"], ext_host="f95zone.to",
+                          browser_t=time.time())
+                self.open_f95_store(e["page_url"])
+                how = "اختر رابط التحميل من صفحة اللعبة في F95zone، ويكمل البرنامج الباقي وحده."
+            else:
+                dl_enqueue({"store": "itch", "id": "", "key": key, "title": title, "url": e["page_url"]})
+                dl_update(key, status="browser", update_of=p, ver=ver, ext_url=e["page_url"], ext_host="itch.io",
+                          browser_t=time.time())
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl(e["page_url"]))
+                how = "نزّل الملف من صفحة اللعبة في المتصفح، ويلتقطه البرنامج من مجلد التنزيلات ويكمل وحده."
+            lib_set(p, upd_key=key, upd_to=ver)
+            self.toast("⬇ تحديث %s إلى v%s" % (e.get("name") or game_name(p), ver), how)
+            self.ops_refresh()
+            if self.game_path == p:
+                self.open_game(p)
+
+
+        def game_update_progress_card(self, p, e):
+            """مكان إشعار «نسخة جديدة»: تقدّم التحديث (التنزيل ← التثبيت ← نقل الحفظ والترجمات ← تعريب الجديد)."""
+            box = QtWidgets.QFrame()
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(6)
+            row = QtWidgets.QHBoxLayout()
+            ttl = label("⬇  تحديث إلى v%s…" % (e.get("upd_to") or ""), "cardTitle")
+            row.addWidget(ttl)
+            row.addStretch(1)
+            amt = label("", "muted")
+            row.addWidget(amt)
+            key = e.get("upd_key")
+            row.addWidget(button("إلغاء", "pillBtn", lambda: (self.dl_cancel_ui(key) if hasattr(self, "dl_cancel_ui")
+                                                              else dl_cancel(key), lib_set(p, upd_key=None, upd_to=None),
+                                                              QtCore.QTimer.singleShot(300, lambda: self.open_game(p)))))
+            v.addLayout(row)
+            bar = QtWidgets.QProgressBar()
+            bar.setTextVisible(False)
+            bar.setMaximumHeight(8)
+            v.addWidget(bar)
+            steps = label("", "muted", True)
+            v.addWidget(steps)
+            names = ("التنزيل", "التثبيت", "نقل الحفظ والترجمات", "تعريب الجديد")
+
+            def tick():
+                try:
+                    j = dl_load().get(key) or {}
+                    st = j.get("status")
+                    a, b, _sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
+                    if st == "browser":
+                        amt.setText("بانتظار اختيارك رابط التحميل" if (j.get("ext_host") == "f95zone.to") else "بانتظار الملف في التنزيلات")
+                        bar.setRange(0, 0)
+                        cur = 0
+                    elif st in ("downloading", "queued", "paused"):
+                        amt.setText("%d / %d ميغابايت" % (a >> 20, b >> 20) if b else "")
+                        bar.setRange(0, 100)
+                        bar.setValue(int(100 * a / b) if b else 0)
+                        cur = 0
+                    elif st == "installing":
+                        amt.setText("")
+                        bar.setRange(0, 0)
+                        cur = 1
+                    elif st == "error":
+                        amt.setText(j.get("err") or "تعذّر التنزيل")
+                        bar.setRange(0, 100)
+                        bar.setValue(0)
+                        cur = 0
+                    else:
+                        cur = 2
+                    steps.setText("     ".join(("● " if i == cur else "✔ " if i < cur else "○ ") + n for i, n in enumerate(names)))
+                    if st in (None, "done", "cancelled"):
+                        tm.stop()
+                except RuntimeError:  # الصفحة أُغلقت
+                    tm.stop()
+            tm = QtCore.QTimer(box)
+            tm.timeout.connect(tick)
+            tm.start(1000)
+            tick()
+            return box
+
+
+        def game_update_installed(self, old, new, ver):
+            """ثُبّتت النسخة الجديدة: إصداران لبطاقة واحدة، ونقل الحفظ والإعدادات، ثم تعريب الجديد فقط."""
+            if not new or not os.path.isdir(new):
+                self.toast("تعذّر تثبيت التحديث", "لم أجد مجلد النسخة الجديدة.", tone="warn")
+                return
+            try:
+                n, new = game_version_adopt(old, new, ver)
+            except Exception as ex:  # noqa
+                self.toast("تعذّر ربط النسخة الجديدة", friendly_error(ex), tone="warn")
+                return
+            lib_set(new, upd_ask_old=old, upd_saves=n)
+            self.refresh_library()
+            self.open_game(new)
+            self.toast("✔ ثُبّتت v%s" % ver, "نُقل الحفظ (%d ملف) والإعدادات — يُعرَّب الجديد الآن." % n if n else
+                       "نُقلت الإعدادات — يُعرَّب الجديد الآن.")
+            self.start_job(new)
+
+
+        def game_update_ask_old(self, new, old, r):
+            """بعد تعريب النسخة الجديدة: حذف القديمة أم إبقاؤها (تبقى في قائمة الإصدارات وتُحذف لاحقاً من ⋯)."""
+            eo, en = lib_get(old), lib_get(new) or {}
+            if not eo or not os.path.isdir(old):
+                return
+
+            def job():
+                sz = dir_size(old)
+                self.bridge.ui.emit(lambda: show(sz))
+
+            def show(sz):
+                d = QtWidgets.QDialog(self)
+                d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+                d.setWindowTitle("تحديث اللعبة")
+                d.setMinimumWidth(480)
+                v = QtWidgets.QVBoxLayout(d)
+                v.addWidget(label("✔ حُدّثت «%s» إلى v%s" % (en.get("group_name") or en.get("name") or game_name(new),
+                                                            en.get("ver_label") or ""), "h2"))
+                v.addWidget(label("نُقل الحفظ والترجمات. " + (r.get("title") or "").lstrip("✔ ").strip(), None, True))
+                v.addWidget(label("النسخة القديمة (v%s، %s) ما زالت في مكانها." % (eo.get("ver_label") or "?", fmt_size(sz)),
+                                  "muted", True))
+                row = QtWidgets.QHBoxLayout()
+                dele = button("حذف النسخة القديمة", "accentPill", d.accept)
+                dele.setAccessibleName("updDeleteOld")
+                row.addWidget(dele)
+                row.addWidget(button("إبقاؤها", "pillBtn", d.reject))
+                row.addStretch(1)
+                v.addLayout(row)
+                if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                    self.game_version_delete(old, ask=False)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def game_version_delete(self, path, ask=True):
+            """حذف إصدار من إصدارات اللعبة: مجلده إلى سلة المهملات، ويبقى الإصدار المختار للعب كما هو."""
+            e = lib_get(path)
+            if not e:
+                return
+            if ask and QtWidgets.QMessageBox.question(
+                    self, "حذف إصدار", "حذف إصدار v%s؟ يُنقل مجلده إلى سلة المهملات (ومعه حفظه في مجلده)." % (
+                        e.get("ver_label") or "?")) != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            st, info = uninstall_game(e, keep_files=False)
+            if st == "error":
+                self.toast("تعذّر حذف الإصدار", info or "", tone="warn")
+            else:
+                self.toast("🗑 حُذف إصدار v%s" % (e.get("ver_label") or "?"), "نُقل مجلده إلى سلة المهملات.")
+            self.refresh_library()
+            if self.game_path == path:
+                rest = [x for x in lib_load() if x.get("group") == e.get("group")]
+                if rest:
+                    self.open_game(next((x for x in rest if x.get("ver_current")), rest[0])["path"])
+                else:
+                    self.go(0)
+            elif self.game_path:
+                self.open_game(self.game_path)
+
+
+        def game_versions_sizes(self, combo):
+            """يضيف حجم كل إصدار لقائمة الإصدارات في الخلفية."""
+            paths = [combo.itemData(i) for i in range(combo.count())]
+
+            def job():
+                out = [(i, fmt_size(dir_size(q))) for i, q in enumerate(paths) if q and os.path.isdir(q)]
+
+                def apply():
+                    try:
+                        for i, s in out:
+                            if combo.itemData(i) == paths[i] and s not in combo.itemText(i):
+                                combo.setItemText(i, combo.itemText(i) + "   ·   " + s)
+                    except RuntimeError:
+                        pass
+                self.bridge.ui.emit(apply)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def game_versions_delete_all(self, p):
+            """حذف كل إصدارات اللعبة عدا المختار للعب."""
+            old = [x for x in game_versions_old(lib_get(p) or {}) if os.path.isdir(x.get("path") or "")]
+            if not old or QtWidgets.QMessageBox.question(
+                    self, "حذف الإصدارات الأخرى", "حذف %d إصدار (%s)؟ تُنقل مجلداتها إلى سلة المهملات." % (
+                        len(old), "، ".join("v" + (x.get("ver_label") or "?") for x in old))) != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            for x in old:
+                self.game_version_delete(x["path"], ask=False)
         # ================= تشغيل الألعاب =================
         def play(self, p, skip_upd=False, part_ok=False):
             e = lib_get(p)
             if not e:
                 return
-            parts = lib_group_members(e) if e.get("group") and not part_ok else []
+            # الأجزاء: قائمة اختيار؛ أما الإصدارات فيُشغَّل المختار (من صفحة اللعبة) مباشرة
+            parts = lib_group_members(e) if e.get("group") and not part_ok and e.get("group_kind") != "versions" else []
             if len(parts) > 1:  # لعبة بأجزاء: قائمة تختار منها الجزء (آخر جزء لُعب معلَّم)
                 last = max(parts, key=lambda x: x.get("last_played") or 0)
                 m = QtWidgets.QMenu(self)
@@ -37942,13 +38329,19 @@ def qt_gui():
                 d = ev.get("dl")
                 if not d:
                     return
-                key = ev.get("key")
+                kmap = self.__dict__.setdefault("_upd_keymap", {})  # مفتاح نافذة F95 ← مفتاح تحديث لعبة في المكتبة
+                key = kmap.get(ev.get("key"), ev.get("key"))
                 if d == "start":
-                    g = {"store": "f95", "id": ev["id"], "key": key, "title": ev["title"], "url": ev["url"]}
+                    upd = next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"]) and j.get("update_of")
+                                and j.get("status") == "browser"), None)
+                    if upd:  # زر «تحديث» في صفحة اللعبة: النسخة الجديدة إلى مجلدها الخاص (لا فوق القديمة)
+                        kmap[ev["key"]] = key = upd["key"]
+                    g = {"store": "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
                     dl_enqueue(g)
-                    dl_update(key, status="downloading", ver=ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to", web=True)
+                    dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
+                              ext_host="f95zone.to", web=True)
                     # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
-                    self.web_dls[key] = _WebDl(self, key)
+                    self.web_dls[key] = _WebDl(self, ev["key"])
                     self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                                actions=(("عرض التنزيلات", lambda: self.open_ops()),))
                     self.ops_refresh()
@@ -40307,6 +40700,10 @@ def qt_gui():
                 y -= 10
 
         def on_finished(self, r):
+            _upd_old = (lib_get(r["info"]["root"]) or {}).get("upd_ask_old")
+            if _upd_old:  # تحديث لعبة: بعد تعريب النسخة الجديدة نسأل عن القديمة
+                lib_set(r["info"]["root"], upd_ask_old=None)
+                QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
             if r.get("ok"):  # بطاقة التعريب المكتمل تختفي وحدها (التفاصيل باقية في «العمليات»)
                 QtCore.QTimer.singleShot(8000, self._prog_autohide)
@@ -44066,7 +44463,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10221), ('engines/fonts_live_hooks.py', 12025), ('engines/renpy_runtime.py', 13515), ('translation/original_mode.py', 14430), ('translation/names_live_server.py', 14579), ('translation/controller.py', 15088), ('library/library.py', 16019), ('library/covers_sgdb.py', 16842), ('library/youtube.py', 17962), ('library/versions_discovery.py', 18104), ('library/stores.py', 18671), ('library/storage.py', 19701), ('library/downloads.py', 19893), ('runners/wine_nwjs.py', 20484), ('runners/qsp_mkxp.py', 21156), ('runners/godot_runner.py', 22503), ('runners/love_nw_runner.py', 22645), ('runners/electron_runner.py', 22826), ('support/reports.py', 22943), ('engines/renpy_sdk_xunity.py', 23419), ('translation/arabize_game.py', 23943), ('screen/screen_core.py', 24403), ('ui/cli.py', 25904), ('ui/tk_gui.py', 25969), ('ui/qt_config.py', 26534), ('ui/qt_start.py', 26938), ('ui/widgets_basic.py', 27093), ('ui/widgets_pages.py', 28927), ('ui/screen_overlay.py', 30721), ('ui/web_portal.py', 31201), ('ui/main_window.py', 31252), ('bigscreen/main_bigscreen.py', 31625), ('ui/main_library.py', 31737), ('ui/main_game_page.py', 32615), ('ui/main_game_quality.py', 33552), ('ui/main_operations.py', 33702), ('ui/main_downloads.py', 34777), ('ui/main_play.py', 35346), ('ui/main_screen.py', 35831), ('update/main_update.py', 36252), ('ui/main_accounts_media.py', 36395), ('ui/main_stores.py', 37183), ('ui/main_web.py', 37751), ('ui/main_pages.py', 37990), ('ui/main_settings_extra.py', 38958), ('ui/main_nav.py', 39451), ('ui/main_jobs.py', 39654), ('ui/main_editor.py', 40452), ('ui/main_shared.py', 40817), ('bigscreen/gamepad.py', 41143), ('ui/qt_run.py', 42055), ('update/runtime_update.py', 42194), ('update/web_helper.py', 42409), ('update/sync.py', 42772), ('library/shared_library.py', 42993), ('update/icons.py', 43409), ('update/launch.py', 44070)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10221), ('engines/fonts_live_hooks.py', 12025), ('engines/renpy_runtime.py', 13515), ('translation/original_mode.py', 14430), ('translation/names_live_server.py', 14579), ('translation/controller.py', 15088), ('library/library.py', 16019), ('library/covers_sgdb.py', 16851), ('library/youtube.py', 17971), ('library/versions_discovery.py', 18113), ('library/stores.py', 18680), ('library/storage.py', 19710), ('library/downloads.py', 19902), ('library/game_versions.py', 20493), ('runners/wine_nwjs.py', 20645), ('runners/qsp_mkxp.py', 21317), ('runners/godot_runner.py', 22664), ('runners/love_nw_runner.py', 22806), ('runners/electron_runner.py', 22987), ('support/reports.py', 23104), ('engines/renpy_sdk_xunity.py', 23580), ('translation/arabize_game.py', 24104), ('screen/screen_core.py', 24564), ('ui/cli.py', 26065), ('ui/tk_gui.py', 26130), ('ui/qt_config.py', 26695), ('ui/qt_start.py', 27099), ('ui/widgets_basic.py', 27254), ('ui/widgets_pages.py', 29088), ('ui/screen_overlay.py', 30882), ('ui/web_portal.py', 31362), ('ui/main_window.py', 31413), ('bigscreen/main_bigscreen.py', 31786), ('ui/main_library.py', 31898), ('ui/main_game_page.py', 32776), ('ui/main_game_quality.py', 33730), ('ui/main_operations.py', 33880), ('ui/main_downloads.py', 34964), ('ui/main_game_update.py', 35537), ('ui/main_play.py', 35732), ('ui/main_screen.py', 36218), ('update/main_update.py', 36639), ('ui/main_accounts_media.py', 36782), ('ui/main_stores.py', 37570), ('ui/main_web.py', 38138), ('ui/main_pages.py', 38383), ('ui/main_settings_extra.py', 39351), ('ui/main_nav.py', 39844), ('ui/main_jobs.py', 40047), ('ui/main_editor.py', 40849), ('ui/main_shared.py', 41214), ('bigscreen/gamepad.py', 41540), ('ui/qt_run.py', 42452), ('update/runtime_update.py', 42591), ('update/web_helper.py', 42806), ('update/sync.py', 43169), ('library/shared_library.py', 43390), ('update/icons.py', 43806), ('update/launch.py', 44467)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
