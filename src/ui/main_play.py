@@ -85,6 +85,11 @@ def play(self, p, skip_upd=False, part_ok=False):
     if err == "NEED_NWJS":
         self.install_nwjs_ui(lambda: self.play(p))
         return
+    if err == NEED_BUILTIN:
+        self.install_runtime_ui(install_builtin, "المشغّل المدمج",
+                                "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
+                                lambda: self.play(p), title="المشغّل المدمج")
+        return
     if err == "NEED_JAVA":
         self.install_runtime_ui(lambda pr, st: java_install(st or (lambda m: None), pr), "Java",
                                 "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)...",

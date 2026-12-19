@@ -775,7 +775,7 @@ def update_runner_status(self):
     found = detect_runners()
     names = dict(WIN_RUNNERS)
     parts = [("✔ " if k in found else "✘ ") + names[k].split(" (")[0]
-             for k in (["gamehub"] if sys.platform == "darwin" else ["proton"] if IS_LINUX else []) + ["crossover"]
+             for k in (["gamehub", "builtin"] if sys.platform == "darwin" else ["proton"] if IS_LINUX else []) + ["crossover"]
              + ([] if WINE_HIDDEN else ["wine"])]
     k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"), cfg.get("win_proton"))
     self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + runner_name(k, None, cfg) if k else
