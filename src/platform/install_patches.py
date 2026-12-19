@@ -710,7 +710,9 @@ def _pick_tmp_bundle(folder, year):
             low = n.lower()
             if low.endswith((".txt", ".md", ".png", ".jpg", ".manifest")):
                 continue
-            years = [int(y) for y in re.findall(r"(20[12]\d)", low)] or ([2017] if "u5" in low else [])
+            # Unity 6 (6000.x) يُعامل كـ 2024 كما في unity_info؛ حزمة u6000 كانت تُتخطى فلا تُختار أبداً
+            years = ([int(y) for y in re.findall(r"(20[12]\d)", low)] + [2024 for _ in re.findall(r"u6\d{3}", low)]) \
+                or ([2017] if "u5" in low else [])
             by = max([y for y in years if y <= (year or 2019)] or [0])
             pref = 3 if ("arialuni" in low or "arial_uni" in low) else 2 if "noto" in low and "cjk" not in low else 1 if "arial" in low else 0
             score = (by, pref)
@@ -969,8 +971,11 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     elif os.path.isfile(_tmp_plugin_paths(root)[1]):
         _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
     if u["tmp"] and not runtime:
-        if u["year"] >= 2023:
-            tmp_font = ugui_font  # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة
+        # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة — إلا في ألعاب IL2CPP: XUnity لا يبني فيها خطاً من اسم
+        # خط النظام (تقرير NTR Isekai: «Could not find the TextMeshPro font asset: Arial» ← كل النص مربعات)،
+        # فتأخذ حزمة الخط الجاهزة لإصدار Unity نفسه.
+        if u["year"] >= 2023 and not u["il2cpp"]:
+            tmp_font = ugui_font
         else:
             try:
                 ex = _tmp_bundle_fonts(log, progress)

@@ -3942,5 +3942,39 @@ class ExePatches(unittest.TestCase):
             APP.patch_uninstall(g, man["id"])
 
 
+class Il2cppTmpFontBundle(unittest.TestCase):
+    """NTR Isekai (ماك عبر GameHub، 5.98.0): Unity 6 IL2CPP بنص TextMeshPro — كل النص مربعات. البرنامج أعطى XUnity
+    اسم خط النظام (FallbackFontTextMeshPro=Arial) وهو لا يُبنى في IL2CPP («Could not find the TextMeshPro font
+    asset: Arial»)، وحزمة الخط u6000 كانت لا تُختار أبداً."""
+
+    def test_il2cpp_unity6_uses_u6000_bundle(self):
+        pack = os.path.join(HOME, "tmp_bundles")
+        os.makedirs(pack, exist_ok=True)
+        for n in ("arialuni_sdf-u55to2017", "arialuni_sdf_u2019", "arialuni_sdf_u2022", "arialuni_sdf_u6000"):
+            open(os.path.join(pack, n), "wb").write(b"UnityFS")
+        self.assertTrue(APP._pick_tmp_bundle(pack, 2024).endswith("arialuni_sdf_u6000"))
+        self.assertTrue(APP._pick_tmp_bundle(pack, 2022).endswith("arialuni_sdf_u2022"))
+        g = os.path.join(HOME, "NTR Isekai IL2CPP")
+        data = os.path.join(g, "NTR Isekai_Data")
+        os.makedirs(os.path.join(data, "il2cpp_data", "Metadata"), exist_ok=True)
+        os.makedirs(os.path.join(g, "BepInEx", "plugins", "XUnity.AutoTranslator"), exist_ok=True)
+        os.makedirs(os.path.join(g, "BepInEx", "config"), exist_ok=True)
+        for n in ("NTR Isekai.exe", "GameAssembly.dll"):
+            open(os.path.join(g, n), "wb").write(b"MZ")
+        open(os.path.join(data, "globalgamemanagers"), "wb").write(b"\0" * 20 + b"6000.2.8f1" + b"\0" * 20)
+        open(os.path.join(data, "il2cpp_data", "Metadata", "global-metadata.dat"), "wb").write(b"..TMPro..")
+        old = APP._tmp_bundle_fonts
+        APP._tmp_bundle_fonts = lambda log=print, progress=None: pack
+        try:
+            u = APP.install_unity_mod(g, log=lambda m: None)
+        finally:
+            APP._tmp_bundle_fonts = old
+        self.assertTrue(u["il2cpp"] and u["tmp"] and u["year"] == 2024, u)
+        ini = open(os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini"), encoding="utf-8").read()
+        self.assertIn("OverrideFontTextMeshPro=ArabizerFonts/arialuni_sdf_u6000", ini)
+        self.assertTrue(os.path.isfile(os.path.join(g, "ArabizerFonts", "arialuni_sdf_u6000")))
+        self.assertNotIn("FallbackFontTextMeshPro=Arial", ini)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
