@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -1489,6 +1490,34 @@ class GameInSubfolder(unittest.TestCase):
             for n in ("renpy.wasm", "game.zip", "index.html", "renpy.data"):
                 open(os.path.join(web, n), "w").write("x")
             self.assertIn("نسخة الويب", APP.detect_game(web)["note"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class UiFreezeWatch(unittest.TestCase):
+    """ستيم دك: «بمجرد ما أفتح البرنامج شوي يتجمد». المراقب يسجّل مكان توقف الواجهة (يدخل التقرير)."""
+
+    def test_logs_stack_of_stuck_thread(self):
+        tmp = tempfile.mkdtemp(prefix="frz-")
+        try:
+            logp = os.path.join(tmp, "ui_freeze.log")
+            hb = [time.monotonic()]
+            ev = threading.Event()
+
+            def freeze_here_for_test():
+                ev.wait(4)
+            t = threading.Thread(target=freeze_here_for_test)
+            t.start()
+            APP.ui_freeze_watch(hb, t.ident, limit=0.6, logp=logp)
+            time.sleep(2.0)  # لا نبضة: «الواجهة» متوقفة
+            hb[0] = time.monotonic()
+            time.sleep(1.2)
+            ev.set()
+            t.join()
+            txt = _read(logp)
+            self.assertIn("الواجهة لا تستجيب", txt)
+            self.assertIn("freeze_here_for_test", txt)
+            self.assertIn("انتهى التجمّد", txt)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

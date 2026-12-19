@@ -59,6 +59,24 @@ def qt_gui():
     except Exception:  # noqa
         pass
 
+    # تحذير Qt «Failed to compute left/right minimum bearings» يتكرر آلاف المرات على ستيم دك (2900 سطر في سجل
+    # واحد): كتابته كل مرة في سجل الجلسة على بطاقة SD تبطئ الواجهة. نكتبه 3 مرات فقط، وبقية رسائل Qt كما هي.
+    _qt_warned = {}
+
+    def _qt_msg(mode, ctx, msg):
+        if "minimum bearings" in msg:
+            _qt_warned[msg] = _qt_warned.get(msg, 0) + 1
+            if _qt_warned[msg] > 3:
+                return
+        try:
+            sys.stderr.write(msg + "\n")
+        except Exception:  # noqa
+            pass
+    try:
+        QtCore.qInstallMessageHandler(_qt_msg)
+    except Exception:  # noqa
+        pass
+
     # ---- الخط العربي للواجهة ----
     fam = None
     _fr = []

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.101.0"
+VERSION = "5.101.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -24251,6 +24251,53 @@ def renpy_set_script(root, enable):
     return renpy_script_enabled(root) is bool(enable)
 
 
+
+
+# ---------------- مراقب تجمّد الواجهة: أين يقف البرنامج حين لا يستجيب؟ ----------------
+# (المستخدم على ستيم دك: «بمجرد ما أفتح البرنامج شوي يتجمد»). مؤقت في الواجهة يكتب نبضة كل 200 مللي ثانية؛
+# إن تأخرت النبضة ثانيتين يُحفظ ما تنفّذه الواجهة لحظتها في logs/ui_freeze.log (يدخل التقرير).
+UI_FREEZE_LOG = os.path.join(CACHE_DIR, "logs", "ui_freeze.log")
+
+
+def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None):
+    import traceback
+    logp = logp or UI_FREEZE_LOG
+
+    def write(txt):
+        try:
+            os.makedirs(os.path.dirname(logp), exist_ok=True)
+            if os.path.isfile(logp) and os.path.getsize(logp) > 300000:
+                with open(logp, encoding="utf-8", errors="replace") as f:
+                    keep = f.read()[-100000:]
+                with open(logp, "w", encoding="utf-8") as f:
+                    f.write(keep)
+            with open(logp, "a", encoding="utf-8") as f:
+                f.write(txt)
+        except OSError:
+            pass
+
+    def stack():
+        fr = sys._current_frames().get(main_ident)
+        return "".join(traceback.format_stack(fr)[-14:]) if fr is not None else "(لا يوجد)\n"
+
+    def loop():
+        state = None  # (بداية التجمّد، آخر عيّنة)
+        while True:
+            time.sleep(0.5)
+            now = time.monotonic()
+            lag = now - hb[0]
+            if lag > limit:
+                if state is None:
+                    state = [hb[0], now]
+                    write("\n== %s  Game Arabizer %s — الواجهة لا تستجيب منذ %.1f ث:\n%s"
+                          % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION, lag, stack()))
+                elif now - state[1] > 6:  # تجمّد طويل: عيّنة ثانية (هل تغيّر المكان؟)
+                    state[1] = now
+                    write("-- بعد %.1f ث:\n%s" % (lag, stack()))
+            elif state is not None:
+                write("-- انتهى التجمّد بعد %.1f ث\n" % (hb[0] - state[0]))
+                state = None
+    threading.Thread(target=loop, daemon=True, name="ui-freeze-watch").start()
 # ---------------- تشغيل ألعاب Ren'Py الخاصة بالويندوز أصلياً عبر Ren'Py SDK المطابق ----------------
 def renpy_game_version(base):
     """يقرأ إصدار Ren'Py الذي بُنيت به اللعبة (مثل 8.3.7). يعيد None إن تعذر."""
@@ -27838,6 +27885,24 @@ def qt_gui():
         _qtr = QtCore.QTranslator(app)
         if _qtr.load("qtbase_ar", QtCore.QLibraryInfo.path(QtCore.QLibraryInfo.LibraryPath.TranslationsPath)):
             app.installTranslator(_qtr)
+    except Exception:  # noqa
+        pass
+
+    # تحذير Qt «Failed to compute left/right minimum bearings» يتكرر آلاف المرات على ستيم دك (2900 سطر في سجل
+    # واحد): كتابته كل مرة في سجل الجلسة على بطاقة SD تبطئ الواجهة. نكتبه 3 مرات فقط، وبقية رسائل Qt كما هي.
+    _qt_warned = {}
+
+    def _qt_msg(mode, ctx, msg):
+        if "minimum bearings" in msg:
+            _qt_warned[msg] = _qt_warned.get(msg, 0) + 1
+            if _qt_warned[msg] > 3:
+                return
+        try:
+            sys.stderr.write(msg + "\n")
+        except Exception:  # noqa
+            pass
+    try:
+        QtCore.qInstallMessageHandler(_qt_msg)
     except Exception:  # noqa
         pass
 
@@ -43445,6 +43510,14 @@ def qt_gui():
             print("ARABIZER_HEALTHY %s %s" % (VERSION, "ok" if _GUARD["healthy"] else "fail"), flush=True)
             app.quit()
     QtCore.QTimer.singleShot(_guard_delay_ms(), _healthy_check)
+    try:  # مراقب التجمّد: نبضة من الواجهة، وخيط يسجّل مكان التوقف إن تأخرت
+        _ui_hb = [time.monotonic()]
+        _ui_hb_t = QtCore.QTimer(app)
+        _ui_hb_t.timeout.connect(lambda: _ui_hb.__setitem__(0, time.monotonic()))
+        _ui_hb_t.start(200)
+        ui_freeze_watch(_ui_hb, threading.main_thread().ident)
+    except Exception:  # noqa
+        pass
     rc = app.exec()
     _mark_clean_exit()
     return rc
@@ -45325,7 +45398,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13877), ('translation/original_mode.py', 14792), ('translation/names_live_server.py', 14941), ('translation/controller.py', 15532), ('library/library.py', 16465), ('library/covers_sgdb.py', 17297), ('library/youtube.py', 18417), ('library/versions_discovery.py', 18559), ('library/stores.py', 19126), ('library/storage.py', 20169), ('library/downloads.py', 20361), ('library/game_versions.py', 20952), ('runners/wine_nwjs.py', 21104), ('runners/qsp_mkxp.py', 21918), ('runners/godot_runner.py', 23265), ('runners/love_nw_runner.py', 23407), ('runners/electron_runner.py', 23588), ('support/reports.py', 23705), ('engines/renpy_sdk_xunity.py', 24254), ('translation/arabize_game.py', 24784), ('screen/screen_core.py', 25249), ('ui/cli.py', 26750), ('ui/tk_gui.py', 26815), ('ui/qt_config.py', 27380), ('ui/qt_start.py', 27784), ('ui/widgets_basic.py', 27939), ('ui/widgets_pages.py', 29773), ('ui/screen_overlay.py', 31567), ('ui/web_portal.py', 32047), ('ui/main_window.py', 32098), ('bigscreen/main_bigscreen.py', 32471), ('ui/main_library.py', 32583), ('ui/main_game_page.py', 33461), ('ui/main_game_quality.py', 34418), ('ui/main_operations.py', 34568), ('ui/main_downloads.py', 35757), ('ui/main_game_update.py', 36330), ('ui/main_play.py', 36581), ('ui/main_screen.py', 37072), ('update/main_update.py', 37493), ('ui/main_accounts_media.py', 37636), ('ui/main_stores.py', 38430), ('ui/main_web.py', 38998), ('ui/main_pages.py', 39243), ('ui/main_settings_extra.py', 40211), ('ui/main_nav.py', 40704), ('ui/main_jobs.py', 40908), ('ui/main_editor.py', 41711), ('ui/main_shared.py', 42076), ('bigscreen/gamepad.py', 42402), ('ui/qt_run.py', 43314), ('update/runtime_update.py', 43453), ('update/web_helper.py', 43668), ('update/sync.py', 44031), ('library/shared_library.py', 44252), ('update/icons.py', 44668), ('update/launch.py', 45329)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13877), ('translation/original_mode.py', 14792), ('translation/names_live_server.py', 14941), ('translation/controller.py', 15532), ('library/library.py', 16465), ('library/covers_sgdb.py', 17297), ('library/youtube.py', 18417), ('library/versions_discovery.py', 18559), ('library/stores.py', 19126), ('library/storage.py', 20169), ('library/downloads.py', 20361), ('library/game_versions.py', 20952), ('runners/wine_nwjs.py', 21104), ('runners/qsp_mkxp.py', 21918), ('runners/godot_runner.py', 23265), ('runners/love_nw_runner.py', 23407), ('runners/electron_runner.py', 23588), ('support/reports.py', 23705), ('engines/renpy_sdk_xunity.py', 24301), ('translation/arabize_game.py', 24831), ('screen/screen_core.py', 25296), ('ui/cli.py', 26797), ('ui/tk_gui.py', 26862), ('ui/qt_config.py', 27427), ('ui/qt_start.py', 27831), ('ui/widgets_basic.py', 28004), ('ui/widgets_pages.py', 29838), ('ui/screen_overlay.py', 31632), ('ui/web_portal.py', 32112), ('ui/main_window.py', 32163), ('bigscreen/main_bigscreen.py', 32536), ('ui/main_library.py', 32648), ('ui/main_game_page.py', 33526), ('ui/main_game_quality.py', 34483), ('ui/main_operations.py', 34633), ('ui/main_downloads.py', 35822), ('ui/main_game_update.py', 36395), ('ui/main_play.py', 36646), ('ui/main_screen.py', 37137), ('update/main_update.py', 37558), ('ui/main_accounts_media.py', 37701), ('ui/main_stores.py', 38495), ('ui/main_web.py', 39063), ('ui/main_pages.py', 39308), ('ui/main_settings_extra.py', 40276), ('ui/main_nav.py', 40769), ('ui/main_jobs.py', 40973), ('ui/main_editor.py', 41776), ('ui/main_shared.py', 42141), ('bigscreen/gamepad.py', 42467), ('ui/qt_run.py', 43379), ('update/runtime_update.py', 43526), ('update/web_helper.py', 43741), ('update/sync.py', 44104), ('library/shared_library.py', 44325), ('update/icons.py', 44741), ('update/launch.py', 45402)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
