@@ -548,3 +548,50 @@ def renpy_set_script(root, enable):
     return renpy_script_enabled(root) is bool(enable)
 
 
+
+
+# ---------------- مراقب تجمّد الواجهة: أين يقف البرنامج حين لا يستجيب؟ ----------------
+# (المستخدم على ستيم دك: «بمجرد ما أفتح البرنامج شوي يتجمد»). مؤقت في الواجهة يكتب نبضة كل 200 مللي ثانية؛
+# إن تأخرت النبضة ثانيتين يُحفظ ما تنفّذه الواجهة لحظتها في logs/ui_freeze.log (يدخل التقرير).
+UI_FREEZE_LOG = os.path.join(CACHE_DIR, "logs", "ui_freeze.log")
+
+
+def ui_freeze_watch(hb, main_ident, limit=2.0, logp=None):
+    import traceback
+    logp = logp or UI_FREEZE_LOG
+
+    def write(txt):
+        try:
+            os.makedirs(os.path.dirname(logp), exist_ok=True)
+            if os.path.isfile(logp) and os.path.getsize(logp) > 300000:
+                with open(logp, encoding="utf-8", errors="replace") as f:
+                    keep = f.read()[-100000:]
+                with open(logp, "w", encoding="utf-8") as f:
+                    f.write(keep)
+            with open(logp, "a", encoding="utf-8") as f:
+                f.write(txt)
+        except OSError:
+            pass
+
+    def stack():
+        fr = sys._current_frames().get(main_ident)
+        return "".join(traceback.format_stack(fr)[-14:]) if fr is not None else "(لا يوجد)\n"
+
+    def loop():
+        state = None  # (بداية التجمّد، آخر عيّنة)
+        while True:
+            time.sleep(0.5)
+            now = time.monotonic()
+            lag = now - hb[0]
+            if lag > limit:
+                if state is None:
+                    state = [hb[0], now]
+                    write("\n== %s  Game Arabizer %s — الواجهة لا تستجيب منذ %.1f ث:\n%s"
+                          % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION, lag, stack()))
+                elif now - state[1] > 6:  # تجمّد طويل: عيّنة ثانية (هل تغيّر المكان؟)
+                    state[1] = now
+                    write("-- بعد %.1f ث:\n%s" % (lag, stack()))
+            elif state is not None:
+                write("-- انتهى التجمّد بعد %.1f ث\n" % (hb[0] - state[0]))
+                state = None
+    threading.Thread(target=loop, daemon=True, name="ui-freeze-watch").start()
