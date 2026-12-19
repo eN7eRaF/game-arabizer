@@ -293,6 +293,9 @@ def detect_game(folder):
         ep = electron_plan(f)
         app = ep[0] if ep else os.path.join(ed, "resources", "app")
         files = electron_text_files(app) if os.path.isdir(app) else []
+        cc_ = is_cocos_game(ed) or is_cocos_game(f)
+        if cc_:  # Cocos Creator (تقرير Village Rhapsody): النصوص في assets/*/import/*.json
+            files = cocos_text_files(cc_)
         css = [c for c in (os.path.join(ed, "assets", "standalone_content", "UI", "game.css"),) if os.path.isfile(c)]
         r = res("electron", files + css, "" if files else
                 "لعبة Electron: تعمل على جهازك بدون Wine، لكن لم أجد ملفات مشاهدها (resources/app/js).\n"
@@ -332,9 +335,23 @@ def game_subdir(f):
     except OSError:
         return None
     dirs = [n for n in names if os.path.isdir(os.path.join(f, n))]
-    if len(dirs) != 1 or any(not _SIDE_FILES.search(n) for n in names if n not in dirs):
+    side_dirs = [n for n in dirs if n.lower() in ("save", "saves", "savedata", "screenshots")]  # مجلد حفظ بجانب اللعبة
+    dirs = [n for n in dirs if n not in side_dirs]
+    if len(dirs) != 1 or any(not _SIDE_FILES.search(n) for n in names if n not in dirs and n not in side_dirs):
         return None
     return os.path.join(f, dirs[0])
+
+
+def game_subdirs(f, depth=3):
+    """سلسلة المجلدات الفرعية الوحيدة نزولاً (FutaConcoctionCh5P3Win/Futa Concoction/...)."""
+    out = []
+    while depth > 0:
+        f = game_subdir(f)
+        if not f:
+            break
+        out.append(f)
+        depth -= 1
+    return out
 
 
 def game_dir_archives(f):

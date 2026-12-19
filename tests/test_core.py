@@ -1471,6 +1471,17 @@ class GameInSubfolder(unittest.TestCase):
             self.assertEqual(APP.rpgm_app_dir(game), game)
             if os.name != "nt":
                 self.assertEqual((APP.find_launch({"path": top}) or {}).get("kind"), "nwjs")
+            # التقرير الثالث (5.100.4): مستويان (FutaConcoctionCh5P3Win/Futa Concoction) ومجلد save بجانب اللعبة
+            outer = os.path.join(tmp, "Outer")
+            os.makedirs(os.path.join(outer, "FutaConcoctionCh5P3Win"))
+            shutil.move(top, os.path.join(outer, "FutaConcoctionCh5P3Win", "Futa Concoction"))
+            top = os.path.join(outer, "FutaConcoctionCh5P3Win", "Futa Concoction")
+            game = os.path.join(top, "rpgmv_mini")
+            os.makedirs(os.path.join(top, "save"))
+            d = APP.detect_game(outer)
+            self.assertEqual(d["engine"], "rpgmaker", d.get("note"))
+            if os.name != "nt":
+                self.assertEqual((APP.find_launch({"path": outer}) or {}).get("target"), game)
             open(os.path.join(top, "Game.exe"), "w").write("MZ")  # ملف لعبة بجانب المجلد: ليس مجلداً فرعياً وحيداً
             self.assertIsNone(APP.game_subdir(top))
             web = os.path.join(tmp, "web")  # تقرير MILFs In Your Area: نسخة ويب من Ren'Py
@@ -1478,6 +1489,61 @@ class GameInSubfolder(unittest.TestCase):
             for n in ("renpy.wasm", "game.zip", "index.html", "renpy.data"):
                 open(os.path.join(web, n), "w").write("x")
             self.assertIn("نسخة الويب", APP.detect_game(web)["note"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class CocosEngine(unittest.TestCase):
+    """Village Rhapsody (乡村狂想曲، Cocos Creator داخل Electron، تقرير 5.100.4): الحوار في cc.JsonAsset مخفي بـ XOR
+    بمفتاح في رأس الملف، كل جملة قائمة لغات [صيني، صيني تقليدي، إنجليزي، ياباني]. نترجم الخانة الإنجليزية فقط
+    ونعيد التشفير بنفس المفتاح؛ ملفات الهياكل (sp.SkeletonData) وأسماؤها الصينية لا تُلمس."""
+
+    def test_detect_extract_write(self):
+        tmp = tempfile.mkdtemp(prefix="cce-")
+        try:
+            g = os.path.join(tmp, "VillageRhapsody")
+            base = os.path.join(g, "resources", "app", "game")
+            imp = os.path.join(base, "assets", "resources", "import", "92")
+            os.makedirs(imp)
+            _write(os.path.join(g, "LICENSES.chromium.html"), "x")
+            _write(os.path.join(g, "resources", "app", "package.json"), '{"main": "main.js"}')
+            _write(os.path.join(base, "cocos2d-js-min.31478.js"), "//")
+            key = b"qingyoo0316"
+            plot = [1, ["u"], 0, [["cc.JsonAsset", ["_name", "json"], 1]], [[0, 0, 1]],
+                    [[0, "CGPlotData", {"cgList": [{"sId": "hongying", "url": "cg/hongying/1-2", "chips": [{"words": [
+                        {"audioUrl": "voice/a1", "str": ["我想试试……你帮我……", "我想試試……你幫我……",
+                                                         "I want to try that...Will you work with me?", "だから……私も……"]},
+                        {"str": ["然后呢？", "然後呢？", "", "それで？"]}]}]}],
+                        "tips": {"cn": "村长来了", "en": "The chief is here"}}]]]
+            skel = [1, ["u"], 0, [["sp.SkeletonData", ["_name", "_atlasText"], -1, 3]], [[0, 0, 1]],
+                    [[0, "mingzhu", "idle/明珠待机-idle_down_00 Walk Left"]]]
+
+            def enc(obj):
+                b = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                return key + APP._xor_key(b, key)
+            f1 = os.path.join(imp, "9253fb93.13f2a.json")
+            f2 = os.path.join(imp, "aef2759b.9a2bd.json")
+            open(f1, "wb").write(enc(plot))
+            open(f2, "wb").write(enc(skel))
+            d = APP.detect_game(g)
+            self.assertEqual(d["engine"], "electron")
+            self.assertEqual(sorted(d["files"]), sorted([f1, f2]))
+            h = APP.handler_for(f1)
+            self.assertEqual(type(h).__name__, "CocosJsonHandler")
+            got = {v for _, v in h.extract(f1)}
+            self.assertEqual(got, {"I want to try that...Will you work with me?", "The chief is here"})
+            self.assertEqual(APP.handler_for(f2).extract(f2), [])
+            ent = h.extract(f1)
+            h.write(f1, f1, {k: "أريد أن أجرب" if "try" in v else "الزعيم هنا" for k, v in ent})
+            raw = open(f1, "rb").read()
+            self.assertTrue(raw.startswith(key))
+            k2, data = APP.cocos_xor_decode(raw)
+            self.assertEqual(k2, key)
+            out = json.loads(data.decode("utf-8"))[5][0][2]
+            words = out["cgList"][0]["chips"][0]["words"]
+            self.assertEqual(words[0]["str"], ["我想试试……你帮我……", "我想試試……你幫我……", "أريد أن أجرب", "だから……私も……"])
+            self.assertEqual(words[0]["audioUrl"], "voice/a1")
+            self.assertEqual(out["tips"]["en"], "الزعيم هنا")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

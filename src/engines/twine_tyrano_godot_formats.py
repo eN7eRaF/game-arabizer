@@ -302,6 +302,8 @@ def handler_for(path):
         if head[:6] == WOLF_MAGIC or head[10:16] == b"WOLFM\0":
             return WolfHandler()
         return None
+    if ext == ".json" and is_cocos_json(path):
+        return CocosJsonHandler()
     if ext == ".json" and _vnjson_root(path):
         return VnJsonHandler(names=base in ("characters.json", "items.json") or
                              os.path.basename(os.path.dirname(path)) in ("characters", "items"))
