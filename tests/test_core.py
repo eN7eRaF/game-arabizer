@@ -1432,6 +1432,34 @@ class WineDownloadName(unittest.TestCase):
 
     def test_url(self):
         self.assertTrue(APP.WINE_URL.endswith("/wine-staging-%s-macos-x64.tar.xz" % APP.WINE_TAG), APP.WINE_URL)
+class YouNotAName(unittest.TestCase):
+    """المستخدم: أغلب الترجمات تكتب You «يو». «YOU» في لوحة المتحدث حُفظ اسماً يابانياً (يو + و) فصار
+    مصطلحاً ثابتاً في كل جملة. الكلمات الإنجليزية الشائعة ليست أسماء، والمحفوظ منها يُحذف، وترجماتها تُعاد."""
+
+    def test_english_words_not_names(self):
+        for w in ("YOU", "You", "ARE", "One", "OPEN", "Women", "Are You"):
+            self.assertFalse(APP.looks_like_name(w) or APP._name_candidate(w), w)
+        self.assertTrue(APP.looks_like_name("AOI") and APP._name_candidate("Takuma"))
+        self.assertEqual(APP.fix_name_tr("YOU", "أنت"), "أنت")
+
+    def test_learned_you_purged_and_retranslated(self):
+        p = APP._learned_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        old = APP._LEARNED[0]
+        try:
+            _write(p, json.dumps({"YOU": "يو", "You": "يو", "AOI": "آوي"}, ensure_ascii=False))
+            APP._LEARNED[0] = None
+            self.assertEqual(set(APP.learned_names()), {"AOI"})
+            self.assertNotIn("YOU", json.loads(_read(p)))
+            t = APP.Translator("google")
+            self.assertNotIn("You", [g[0] for g in t.glossary])
+        finally:
+            APP._LEARNED[0] = old
+        self.assertTrue(APP.english_as_name("You came back!", "يو عدت!"))
+        self.assertFalse(APP.english_as_name("You came back!", "لقد عدت!"))
+        self.assertFalse(APP.english_as_name("Aoi came", "آوي جاءت"))
+
+
 class BuiltinRunner(unittest.TestCase):
     """المشغّل المدمج على الماك: Wine + DXVK-macOS لألعاب DirectX 10/11، بيئة لكل لعبة، ولا كتابة في مجلدها."""
 

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.100.0"
+VERSION = "5.100.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6314,7 +6314,8 @@ class Project:
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
         return [s for s in self.sources()
                 if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s))
-                or not code_intact(s, self.memory[s])]  # ترجمة غيّرت الكود: تُعاد
+                or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
+                or english_as_name(s, self.memory[s])]  # You ← «يو»: تُعاد
 
     def save_memory(self, path):
         _write_text(path, json.dumps({"app": "GameArabizer", "version": VERSION, "memory": self.memory},
@@ -14757,6 +14758,61 @@ yule fuse muse ruse hone wake bake fake lake rake kate sale tale bale male pale 
 bare lane mite tide bide rice dice mice nice vote tote rote mote hose tome bore gore pore yore mere here were
 tomato potato karaoke kimono bonus genre minute music humane obese ozone opera mama papa nana baby bare
 homemade remote resume retire refine define demise derive desire domino hurricane hyena kimono""".split())
+# كلمات إنجليزية شائعة شكلها مقاطع يابانية (You/Are/One/Open/Women): ليست أسماء. «YOU» في لوحة المتحدث كانت تُحفظ
+# اسماً فتُكتب «يو» في كل جملة فيها You. (أشيع كلمات الإنجليزية من wordfreq بهذا الشكل، عدا أسماء يابانية شائعة)
+_ROMAJI_ENGLISH |= set("""
+aaa aaron abandon abe abide abu abuse ada adobe adore again age agenda ago aha aide aka akin amanda amazon
+amen amino ana animation anime anita ann anna anne annie antenna anti anton antonio anyone apache api arabia
+arabian are area arena ari arise arizona arose ashore asia asian aside ate audi audio audition aura aurora
+auto automation awake aware awe awesome aye baba babe baden bae bake ban banana bare baron base basin baton
+bean beaten beau bee been before began begin begun ben benjamin benson beside beta beware biden bike bikini
+bin binge bingo bio bite bohemian bon bone bonnie boo boogie booze bore bowen bowie buchanan bun bureau bye
+cha chain chan change chase cheese chen chennai chi chin china chinese choi choke choose chose chosen chu
+dakota damage dame damien damon dan dana dante dare data database date dean debate dee defense define definite
+definition dementia demise demo demon den denise dense deposition desire detention diana diane die diego dime
+dimension din dire disease doe doin domain dome dominate domination dominion don donate donation done donna
+doo dope dosage dose dozen dubai dude due duke dundee dungeon dunn dunno duo duration dye ease eaten echo eden
+edison edition ego emotion endure engage engine ensure entire epa episode era erase erie erin erosion eugene
+euro europa europe european eye faa fade fake fame famine fan fare fashion fate fatigue fauna feature
+federation fee feminine fifa figure fiji fin fine finite finn fiona fire foe footage fore foreman foundation
+fountain fun fuse fusion future fyi gaga gain game garage gate gauge gaza gaze gee gen gene generate
+generation genome genre genuine geo gin gina goin gone gonna goose gore guarantee guide guinea gun gunfire
+guru hague haha hahaha hai haiti han hanna hansen hanson hare hate hawaii hawaiian headache hee hen henri here
+herein heritage hero heroin heroine hesitate hesitation hide hike hindi hindu hire hogan homage home homemade
+homo hon honda hope horizon hose house howe huge hugo human humane humanitarian hungarian ian idaho idea ieee
+iii image imagination imagine imo inauguration india indian indiana indie indonesia indonesian infinite info
+initiate initiation inmate inn insane inside intake intense intention intimate into intuition ion iowa ira
+iran iranian irene iron isa iso jade jaime jake jamie jan jane janeiro japan japanese jason jean jedi jen
+jenna jensen jerome jin joan joanna joe join joke jon jose joshua juan june kane kangaroo kanye kara karachi
+karate karen kate katie keen kenya kenyan kin kinda kite kobe korea korean machine madame made madison madonna
+mae mafia magazine maiden main maine maintain make mama man manage mandarin mandate manga mango mann mansion
+mao mare maria marie marijuana marina marine mario marion maritime mason mate mature maya mayo maze mean
+meantime measure media median mediation meditation mega megan meme memo men mention menu mere mesa meta mia
+miami michigan mike min mine mini miniature minimize minnesota minute miranda misuse mitigate mode moderate
+modi moe mon mona mono monroe montana monte moon moore moose more moron motion mountain mourinho mouse muse
+mutation mute nairobi name naomi nasa nate nation nationwide nato nature nausea nazi nba negotiate negotiation
+neo neon niagara niche nigeria nigerian nike nina nine nineteen ninja nintendo node noise nokia nominate
+nomination nominee non none nonsense noon nope nora nose note notion noun nsa nude nun obama obese ohio omaha
+omega one onion ontario onto open opera operate operation opinion orange ore oregon orientation origin osaka
+outside owe owen pagan page paige pain pan panama panda papa para parachute parade paradise parasite pause pea
+pee pen penguin penn pension pentagon peru pete petition piano pie pigeon pike pin pine pipe pirate poe poison
+poke pokemon poo pope pose position potato pun pure putin radiation radio rage rain raise ran range rape rare
+rate ratio reagan reason referee refuge refugee refuse regain regeneration regime regina region remain remake
+remote reno reputation reside residue resin resume retain retention retire reunion richie ride ripe rise risen
+rita rite robe robin robinson rode rogue roma roman romania romanian rome romeo ron ronnie rookie rope rosa
+rose rosie rotate rotation rouge route routine rude rue ruin run ryan rye sabotage safari safe saga sage sake
+same samurai san sane sanitation santa santiago sara sasha satan satire saudi sausage sayin sea sean seaside
+season sedan see seen seize seizure semi sen senate sensation sense seo separate separation serena sewage
+shade shake shaken shame shane shannon shape share sharon shaun she shine shoe shore side siege simon simone
+sin singapore site situation size soda sofa sofia some someone sometime son sonia soo soon sore sudan sue
+suite sun sunrise sunshine sure susan sushi suzanne tae tai taiwan take taken tame tan tango tanzania tape
+tara tate tea tease tee teen teenage ten tense tension tenure teresa tibetan tide tie time tin tina tire titan
+toe token tokyo tomato ton tone tongue toni too tore toronto toyota tsunami tube tuition tuna tune tunisia uae
+uefa uganda unaware undo uni union unite unsafe unseen unsure unto upon urine usa usage use wade wage wagon
+wake wan wanna ware warehouse watson weapon wee were wide wife wifi wii wiki wikipedia win wine wipe wire wise
+woke woman women won woo wooden wore yahoo yan yankee yea yemen yen yoga you youre youtube yuan yuri zen zero
+zoe zone zoo
+""".split())
 
 _RJ_CONS = [("sh", "ش"), ("ch", "تش"), ("ts", "تس"), ("ky", "كي"), ("gy", "غي"), ("ny", "ني"), ("hy", "هي"),
             ("my", "مي"), ("ry", "ري"), ("by", "بي"), ("py", "بي"), ("j", "ج"), ("k", "ك"), ("g", "غ"), ("s", "س"),
@@ -14816,13 +14872,40 @@ def _learned_path():
     return os.path.join(CACHE_DIR, "names", "_learned.json")
 
 
+def _english_name(en):
+    """اسم محفوظ كل كلماته إنجليزية شائعة (YOU، Are You): حُفظ خطأً في إصدارات قديمة."""
+    return all(w.lower() in _ROMAJI_ENGLISH for w in en.split())
+
+
 def learned_names():
     if _LEARNED[0] is None:
         try:
-            _LEARNED[0] = dict(json.load(open(_learned_path(), encoding="utf-8")))
+            d = dict(json.load(open(_learned_path(), encoding="utf-8")))
         except Exception:  # noqa
-            _LEARNED[0] = {}
+            d = {}
+        bad = [k for k in d if _english_name(k)]
+        for k in bad:
+            del d[k]
+        if bad:
+            try:
+                json.dump(d, open(_learned_path(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            except OSError:
+                pass
+        _LEARNED[0] = d
     return _LEARNED[0]
+
+
+def english_as_name(src, tr, fmt=None):
+    """ترجمة كتبت كلمة إنجليزية شائعة بحروفها كأنها اسم (You ← «يو»): تُعاد ترجمتها.
+    fmt: شكل العربي في الترجمة المحفوظة (مثل الحروف المعالجة المعكوسة في ملفات XUnity)."""
+    if not src or not tr or not has_arabic(tr):
+        return False
+    for w in set(re.findall(r"(?<![A-Za-z])[A-Za-z]{3,12}(?![A-Za-z])", src)):
+        if w.lower() in _ROMAJI_ENGLISH and _ROMAJI_RE.match(w):
+            ar = name_translit(w)
+            if re.search(r"(?<!\w)" + re.escape(fmt(ar) if fmt else ar) + r"(?!\w)", tr):
+                return True
+    return False
 
 
 def learn_name(src):
@@ -14832,7 +14915,7 @@ def learn_name(src):
     words = (src or "").split()
     forms = [" ".join(words)] + (words if len(words) > 1 else [])
     for f in forms:
-        if len(f) < 3:
+        if len(f) < 3 or _english_name(f):
             continue
         ar = name_translit(f)
         for v in {f, f.upper(), " ".join(w.capitalize() for w in f.split())}:
@@ -15610,6 +15693,8 @@ def unity_clean_autotr(root, wrap=None):
                         break
                 if not bad and has_arabic(_v):
                     bad = any(_name_candidate(w) for w in _LATIN_WORD.findall(_v))
+                if not bad:
+                    bad = english_as_name(_src, _v, lambda a: arabize(a, "reshape_reverse", 0))
                 if bad:  # الاسم مكتوب خطأ في هذه الترجمة المحفوظة: نحذفها لتُترجم من جديد بالاسم الصحيح
                     ch += 1
                     continue
@@ -44897,7 +44982,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3901), ('engines/system4.py', 4663), ('engines/electron_js.py', 5054), ('translation/translator.py', 5400), ('engines/presets_detect.py', 6243), ('engines/html_unreal_wolf.py', 6576), ('engines/godot_kirikiri.py', 7920), ('engines/libgdx_java.py', 8676), ('platform/install_patches.py', 9363), ('engines/unity_infile.py', 10387), ('engines/fonts_live_hooks.py', 12191), ('engines/renpy_runtime.py', 13681), ('translation/original_mode.py', 14596), ('translation/names_live_server.py', 14745), ('translation/controller.py', 15254), ('library/library.py', 16185), ('library/covers_sgdb.py', 17017), ('library/youtube.py', 18137), ('library/versions_discovery.py', 18279), ('library/stores.py', 18846), ('library/storage.py', 19876), ('library/downloads.py', 20068), ('library/game_versions.py', 20659), ('runners/wine_nwjs.py', 20811), ('runners/qsp_mkxp.py', 21625), ('runners/godot_runner.py', 22972), ('runners/love_nw_runner.py', 23114), ('runners/electron_runner.py', 23295), ('support/reports.py', 23412), ('engines/renpy_sdk_xunity.py', 23888), ('translation/arabize_game.py', 24418), ('screen/screen_core.py', 24878), ('ui/cli.py', 26379), ('ui/tk_gui.py', 26444), ('ui/qt_config.py', 27009), ('ui/qt_start.py', 27413), ('ui/widgets_basic.py', 27568), ('ui/widgets_pages.py', 29402), ('ui/screen_overlay.py', 31196), ('ui/web_portal.py', 31676), ('ui/main_window.py', 31727), ('bigscreen/main_bigscreen.py', 32100), ('ui/main_library.py', 32212), ('ui/main_game_page.py', 33090), ('ui/main_game_quality.py', 34044), ('ui/main_operations.py', 34194), ('ui/main_downloads.py', 35383), ('ui/main_game_update.py', 35956), ('ui/main_play.py', 36154), ('ui/main_screen.py', 36645), ('update/main_update.py', 37066), ('ui/main_accounts_media.py', 37209), ('ui/main_stores.py', 38003), ('ui/main_web.py', 38571), ('ui/main_pages.py', 38816), ('ui/main_settings_extra.py', 39784), ('ui/main_nav.py', 40277), ('ui/main_jobs.py', 40481), ('ui/main_editor.py', 41283), ('ui/main_shared.py', 41648), ('bigscreen/gamepad.py', 41974), ('ui/qt_run.py', 42886), ('update/runtime_update.py', 43025), ('update/web_helper.py', 43240), ('update/sync.py', 43603), ('library/shared_library.py', 43824), ('update/icons.py', 44240), ('update/launch.py', 44901)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3901), ('engines/system4.py', 4663), ('engines/electron_js.py', 5054), ('translation/translator.py', 5400), ('engines/presets_detect.py', 6243), ('engines/html_unreal_wolf.py', 6577), ('engines/godot_kirikiri.py', 7921), ('engines/libgdx_java.py', 8677), ('platform/install_patches.py', 9364), ('engines/unity_infile.py', 10388), ('engines/fonts_live_hooks.py', 12192), ('engines/renpy_runtime.py', 13682), ('translation/original_mode.py', 14597), ('translation/names_live_server.py', 14746), ('translation/controller.py', 15337), ('library/library.py', 16270), ('library/covers_sgdb.py', 17102), ('library/youtube.py', 18222), ('library/versions_discovery.py', 18364), ('library/stores.py', 18931), ('library/storage.py', 19961), ('library/downloads.py', 20153), ('library/game_versions.py', 20744), ('runners/wine_nwjs.py', 20896), ('runners/qsp_mkxp.py', 21710), ('runners/godot_runner.py', 23057), ('runners/love_nw_runner.py', 23199), ('runners/electron_runner.py', 23380), ('support/reports.py', 23497), ('engines/renpy_sdk_xunity.py', 23973), ('translation/arabize_game.py', 24503), ('screen/screen_core.py', 24963), ('ui/cli.py', 26464), ('ui/tk_gui.py', 26529), ('ui/qt_config.py', 27094), ('ui/qt_start.py', 27498), ('ui/widgets_basic.py', 27653), ('ui/widgets_pages.py', 29487), ('ui/screen_overlay.py', 31281), ('ui/web_portal.py', 31761), ('ui/main_window.py', 31812), ('bigscreen/main_bigscreen.py', 32185), ('ui/main_library.py', 32297), ('ui/main_game_page.py', 33175), ('ui/main_game_quality.py', 34129), ('ui/main_operations.py', 34279), ('ui/main_downloads.py', 35468), ('ui/main_game_update.py', 36041), ('ui/main_play.py', 36239), ('ui/main_screen.py', 36730), ('update/main_update.py', 37151), ('ui/main_accounts_media.py', 37294), ('ui/main_stores.py', 38088), ('ui/main_web.py', 38656), ('ui/main_pages.py', 38901), ('ui/main_settings_extra.py', 39869), ('ui/main_nav.py', 40362), ('ui/main_jobs.py', 40566), ('ui/main_editor.py', 41368), ('ui/main_shared.py', 41733), ('bigscreen/gamepad.py', 42059), ('ui/qt_run.py', 42971), ('update/runtime_update.py', 43110), ('update/web_helper.py', 43325), ('update/sync.py', 43688), ('library/shared_library.py', 43909), ('update/icons.py', 44325), ('update/launch.py', 44986)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

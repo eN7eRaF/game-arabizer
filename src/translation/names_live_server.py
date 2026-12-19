@@ -14,6 +14,61 @@ yule fuse muse ruse hone wake bake fake lake rake kate sale tale bale male pale 
 bare lane mite tide bide rice dice mice nice vote tote rote mote hose tome bore gore pore yore mere here were
 tomato potato karaoke kimono bonus genre minute music humane obese ozone opera mama papa nana baby bare
 homemade remote resume retire refine define demise derive desire domino hurricane hyena kimono""".split())
+# كلمات إنجليزية شائعة شكلها مقاطع يابانية (You/Are/One/Open/Women): ليست أسماء. «YOU» في لوحة المتحدث كانت تُحفظ
+# اسماً فتُكتب «يو» في كل جملة فيها You. (أشيع كلمات الإنجليزية من wordfreq بهذا الشكل، عدا أسماء يابانية شائعة)
+_ROMAJI_ENGLISH |= set("""
+aaa aaron abandon abe abide abu abuse ada adobe adore again age agenda ago aha aide aka akin amanda amazon
+amen amino ana animation anime anita ann anna anne annie antenna anti anton antonio anyone apache api arabia
+arabian are area arena ari arise arizona arose ashore asia asian aside ate audi audio audition aura aurora
+auto automation awake aware awe awesome aye baba babe baden bae bake ban banana bare baron base basin baton
+bean beaten beau bee been before began begin begun ben benjamin benson beside beta beware biden bike bikini
+bin binge bingo bio bite bohemian bon bone bonnie boo boogie booze bore bowen bowie buchanan bun bureau bye
+cha chain chan change chase cheese chen chennai chi chin china chinese choi choke choose chose chosen chu
+dakota damage dame damien damon dan dana dante dare data database date dean debate dee defense define definite
+definition dementia demise demo demon den denise dense deposition desire detention diana diane die diego dime
+dimension din dire disease doe doin domain dome dominate domination dominion don donate donation done donna
+doo dope dosage dose dozen dubai dude due duke dundee dungeon dunn dunno duo duration dye ease eaten echo eden
+edison edition ego emotion endure engage engine ensure entire epa episode era erase erie erin erosion eugene
+euro europa europe european eye faa fade fake fame famine fan fare fashion fate fatigue fauna feature
+federation fee feminine fifa figure fiji fin fine finite finn fiona fire foe footage fore foreman foundation
+fountain fun fuse fusion future fyi gaga gain game garage gate gauge gaza gaze gee gen gene generate
+generation genome genre genuine geo gin gina goin gone gonna goose gore guarantee guide guinea gun gunfire
+guru hague haha hahaha hai haiti han hanna hansen hanson hare hate hawaii hawaiian headache hee hen henri here
+herein heritage hero heroin heroine hesitate hesitation hide hike hindi hindu hire hogan homage home homemade
+homo hon honda hope horizon hose house howe huge hugo human humane humanitarian hungarian ian idaho idea ieee
+iii image imagination imagine imo inauguration india indian indiana indie indonesia indonesian infinite info
+initiate initiation inmate inn insane inside intake intense intention intimate into intuition ion iowa ira
+iran iranian irene iron isa iso jade jaime jake jamie jan jane janeiro japan japanese jason jean jedi jen
+jenna jensen jerome jin joan joanna joe join joke jon jose joshua juan june kane kangaroo kanye kara karachi
+karate karen kate katie keen kenya kenyan kin kinda kite kobe korea korean machine madame made madison madonna
+mae mafia magazine maiden main maine maintain make mama man manage mandarin mandate manga mango mann mansion
+mao mare maria marie marijuana marina marine mario marion maritime mason mate mature maya mayo maze mean
+meantime measure media median mediation meditation mega megan meme memo men mention menu mere mesa meta mia
+miami michigan mike min mine mini miniature minimize minnesota minute miranda misuse mitigate mode moderate
+modi moe mon mona mono monroe montana monte moon moore moose more moron motion mountain mourinho mouse muse
+mutation mute nairobi name naomi nasa nate nation nationwide nato nature nausea nazi nba negotiate negotiation
+neo neon niagara niche nigeria nigerian nike nina nine nineteen ninja nintendo node noise nokia nominate
+nomination nominee non none nonsense noon nope nora nose note notion noun nsa nude nun obama obese ohio omaha
+omega one onion ontario onto open opera operate operation opinion orange ore oregon orientation origin osaka
+outside owe owen pagan page paige pain pan panama panda papa para parachute parade paradise parasite pause pea
+pee pen penguin penn pension pentagon peru pete petition piano pie pigeon pike pin pine pipe pirate poe poison
+poke pokemon poo pope pose position potato pun pure putin radiation radio rage rain raise ran range rape rare
+rate ratio reagan reason referee refuge refugee refuse regain regeneration regime regina region remain remake
+remote reno reputation reside residue resin resume retain retention retire reunion richie ride ripe rise risen
+rita rite robe robin robinson rode rogue roma roman romania romanian rome romeo ron ronnie rookie rope rosa
+rose rosie rotate rotation rouge route routine rude rue ruin run ryan rye sabotage safari safe saga sage sake
+same samurai san sane sanitation santa santiago sara sasha satan satire saudi sausage sayin sea sean seaside
+season sedan see seen seize seizure semi sen senate sensation sense seo separate separation serena sewage
+shade shake shaken shame shane shannon shape share sharon shaun she shine shoe shore side siege simon simone
+sin singapore site situation size soda sofa sofia some someone sometime son sonia soo soon sore sudan sue
+suite sun sunrise sunshine sure susan sushi suzanne tae tai taiwan take taken tame tan tango tanzania tape
+tara tate tea tease tee teen teenage ten tense tension tenure teresa tibetan tide tie time tin tina tire titan
+toe token tokyo tomato ton tone tongue toni too tore toronto toyota tsunami tube tuition tuna tune tunisia uae
+uefa uganda unaware undo uni union unite unsafe unseen unsure unto upon urine usa usage use wade wage wagon
+wake wan wanna ware warehouse watson weapon wee were wide wife wifi wii wiki wikipedia win wine wipe wire wise
+woke woman women won woo wooden wore yahoo yan yankee yea yemen yen yoga you youre youtube yuan yuri zen zero
+zoe zone zoo
+""".split())
 
 _RJ_CONS = [("sh", "ش"), ("ch", "تش"), ("ts", "تس"), ("ky", "كي"), ("gy", "غي"), ("ny", "ني"), ("hy", "هي"),
             ("my", "مي"), ("ry", "ري"), ("by", "بي"), ("py", "بي"), ("j", "ج"), ("k", "ك"), ("g", "غ"), ("s", "س"),
@@ -73,13 +128,40 @@ def _learned_path():
     return os.path.join(CACHE_DIR, "names", "_learned.json")
 
 
+def _english_name(en):
+    """اسم محفوظ كل كلماته إنجليزية شائعة (YOU، Are You): حُفظ خطأً في إصدارات قديمة."""
+    return all(w.lower() in _ROMAJI_ENGLISH for w in en.split())
+
+
 def learned_names():
     if _LEARNED[0] is None:
         try:
-            _LEARNED[0] = dict(json.load(open(_learned_path(), encoding="utf-8")))
+            d = dict(json.load(open(_learned_path(), encoding="utf-8")))
         except Exception:  # noqa
-            _LEARNED[0] = {}
+            d = {}
+        bad = [k for k in d if _english_name(k)]
+        for k in bad:
+            del d[k]
+        if bad:
+            try:
+                json.dump(d, open(_learned_path(), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            except OSError:
+                pass
+        _LEARNED[0] = d
     return _LEARNED[0]
+
+
+def english_as_name(src, tr, fmt=None):
+    """ترجمة كتبت كلمة إنجليزية شائعة بحروفها كأنها اسم (You ← «يو»): تُعاد ترجمتها.
+    fmt: شكل العربي في الترجمة المحفوظة (مثل الحروف المعالجة المعكوسة في ملفات XUnity)."""
+    if not src or not tr or not has_arabic(tr):
+        return False
+    for w in set(re.findall(r"(?<![A-Za-z])[A-Za-z]{3,12}(?![A-Za-z])", src)):
+        if w.lower() in _ROMAJI_ENGLISH and _ROMAJI_RE.match(w):
+            ar = name_translit(w)
+            if re.search(r"(?<!\w)" + re.escape(fmt(ar) if fmt else ar) + r"(?!\w)", tr):
+                return True
+    return False
 
 
 def learn_name(src):
@@ -89,7 +171,7 @@ def learn_name(src):
     words = (src or "").split()
     forms = [" ".join(words)] + (words if len(words) > 1 else [])
     for f in forms:
-        if len(f) < 3:
+        if len(f) < 3 or _english_name(f):
             continue
         ar = name_translit(f)
         for v in {f, f.upper(), " ".join(w.capitalize() for w in f.split())}:
