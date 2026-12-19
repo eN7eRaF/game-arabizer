@@ -18,8 +18,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+# قراءة فقط لكل الوظائف؛ الكتابة لوظيفة النشر وحدها (أدناه)، فخطوة فحص مخترقة لا تستطيع الرفع إلى main.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: check-${{ github.ref }}
@@ -43,6 +44,8 @@ jobs:
         os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # الفحص لا يرفع شيئاً: لا يبقى توكن في .git/config
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"   # نفس إصدار Python الذي ينزّله البرنامج للمستخدمين
@@ -72,6 +75,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # الفحص لا يرفع شيئاً: لا يبقى توكن في .git/config
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -110,6 +115,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # الفحص لا يرفع شيئاً: لا يبقى توكن في .git/config
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -150,6 +157,8 @@ jobs:
     needs: [core, gui]   # بلا mac عمداً: لا ينتظر جهاز ماك قد يتأخر
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # يرفع version.txt وتطبيق الماك والملف المضغوط إلى main
     concurrency:
       group: release-main
       cancel-in-progress: false

@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.95.5"
+VERSION = "5.95.6"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -880,7 +880,7 @@ def code_intact(src, tr):
     return True
 
 
-def restore(text, toks):
+def restore_tokens(text, toks):
     found = set()
 
     def rep(m):
@@ -5962,7 +5962,7 @@ class Translator:
         m = masked.replace("\r\n", "\n").replace("\n", " ⟦L⟧ ")
         out = self._google(m)
         out = re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", out)
-        return restore(out, toks)
+        return restore_tokens(out, toks)
 
     def _google_seg(self, masked, toks):
         """ترجمة مجزأة: نقسم النص عند الوسوم وفواصل الأسطر، نترجم القطع النصية فقط (على دفعات)
@@ -5970,7 +5970,7 @@ class Translator:
         parts = re.split(r"(⟦[^⟧]*⟧|\r?\n)", masked)
         idx = [i for i, p in enumerate(parts) if re.search(r"[^\W\d_]", p)]
         if not idx:
-            return restore(masked, toks)
+            return restore_tokens(masked, toks)
         out = list(parts)
         groups, cur, size = [], [], 0
         for i in idx:
@@ -6000,7 +6000,7 @@ class Translator:
                 lead = p[:len(p) - len(p.lstrip())]
                 trail = p[len(p.rstrip()):]
                 out[i] = lead + t.strip() + trail
-        return restore("".join(out), toks)
+        return restore_tokens("".join(out), toks)
 
     def _google_all(self, items, progress, stop):
         """ترجمة Google على دفعات (عدة نصوص في طلب واحد) مع 4 خيوط متوازية."""
@@ -6045,7 +6045,7 @@ class Translator:
                     if len(lines) == len(batch):
                         outs = []
                         for (src, _, toks), l in zip(batch, lines):
-                            tr = restore(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
+                            tr = restore_tokens(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
                             outs.append((src, tr, None) if tr is not None else single(src, _m(batch, src), toks))
                 except Exception:  # noqa
                     outs = None
@@ -6132,7 +6132,7 @@ class Translator:
                     if outs is None or k >= len(outs):
                         errors.append((src, err or "فشل"))
                         continue
-                    tr = restore(outs[k], toks)
+                    tr = restore_tokens(outs[k], toks)
                     if tr is None:
                         errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                     else:
@@ -6214,7 +6214,7 @@ class Translator:
                 try:
                     outs = self._llm([m for _, m, _ in batch])
                     for (src, _, toks), o in zip(batch, outs):
-                        tr = restore(o, toks)
+                        tr = restore_tokens(o, toks)
                         if tr is None:
                             errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                         else:
@@ -18116,7 +18116,7 @@ def latest_version(entry):
     return None
 
 
-def check_new_version(entry):
+def game_newer_version(entry):
     """يعيد رقم النسخة الأحدث إن وُجدت، وإلا None."""
     cur = installed_version(entry)
     if not cur:
@@ -26088,11 +26088,9 @@ def tk_gui():
             pass
         c = {k: v.get() for k, v in V.items() if k != "filter"}
         c.update(wrap=wrap_var.get(), strip=strip_var.get(), notes=notes.get("1.0", "end-1c"))
-        try:
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(c, f, ensure_ascii=False)
-        except Exception:  # noqa
-            pass
+        # نفس الحفظ الذري بصلاحيات 0600 الذي تستخدمه الواجهة الحديثة، ومع بقية الإعدادات كما هي
+        # (كان يكتب مفاتيح هذه النافذة وحدها فوق الملف، فتضيع إعدادات الواجهة الحديثة ومفاتيحها)
+        save_cfg({**cfg, **c}, cfg_path)
         root.destroy()
     root.protocol("WM_DELETE_WINDOW", on_close)
     live_count = [0]
@@ -26135,14 +26133,20 @@ def load_cfg():
     return c
 
 
-def save_cfg(cfg):
-    """حفظ آمن: يُكتب لملف مؤقت ثم يُستبدل، فلا يتلف الملف أبداً."""
+def save_cfg(cfg, path=None):
+    """حفظ آمن: يُكتب لملف مؤقت ثم يُستبدل، فلا يتلف الملف أبداً.
+    الملف فيه مفاتيح خدمات الترجمة وتوكن GitHub: يُنشأ بصلاحيات 0600 (صاحبه وحده) على ماك ولينكس،
+    والاستبدال يصحّح صلاحيات ملف قديم كان مقروءاً للجميع."""
+    path = path or CFG_PATH
     try:
         data = json.dumps(cfg, ensure_ascii=False, indent=1, default=str)
-        tmp = CFG_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(data)
-        os.replace(tmp, CFG_PATH)
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)  # ملف مؤقت بقي من حفظ سابق بصلاحيات أوسع: O_CREAT لا يغيّرها
+        os.replace(tmp, path)
     except Exception:  # noqa
         pass
 
@@ -30166,9 +30170,11 @@ def qt_gui():
                 pass
 
         def toggle_video(self):
-            from PySide6 import QtMultimedia
+            # الفحص قبل الاستيراد: بلا مكتبة الفيديو (PySide6 بلا QtMultimedia كما في بعض أجهزة ستيم دك)
+            # لا يُنشأ مشغّل أصلاً، وكانت كل ضغطة على الصورة ترمي ImportError (Sentry GAME-ARABIZER-APP-3)
             if self.player is None or not getattr(self, "playing_video", False):
                 return False
+            from PySide6 import QtMultimedia
             if getattr(self, "_muted_auto", False):  # بدأ وحده بلا صوت: الضغطة الأولى تشغّل الصوت
                 self._muted_auto = False
                 self.hold_until = float("inf")
@@ -39485,7 +39491,7 @@ def qt_gui():
                 res = []
                 for e in ents[:40]:
                     try:
-                        res.append((e["path"], check_new_version(e)))
+                        res.append((e["path"], game_newer_version(e)))
                     except Exception:  # noqa
                         res.append((e["path"], None))
                     time.sleep(1.5)
@@ -43575,7 +43581,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17914), ('library/versions_discovery.py', 18056), ('library/stores.py', 18616), ('library/storage.py', 19646), ('library/downloads.py', 19837), ('runners/wine_nwjs.py', 20428), ('runners/qsp_mkxp.py', 20956), ('runners/godot_runner.py', 22303), ('runners/electron_runner.py', 22445), ('support/reports.py', 22562), ('engines/renpy_sdk_xunity.py', 23008), ('translation/arabize_game.py', 23524), ('screen/screen_core.py', 23984), ('ui/cli.py', 25485), ('ui/tk_gui.py', 25550), ('ui/qt_config.py', 26117), ('ui/qt_start.py', 26515), ('ui/widgets_basic.py', 26655), ('ui/widgets_pages.py', 28489), ('ui/screen_overlay.py', 30281), ('ui/web_portal.py', 30761), ('ui/main_window.py', 30812), ('bigscreen/main_bigscreen.py', 31185), ('ui/main_library.py', 31297), ('ui/main_game_page.py', 32175), ('ui/main_game_quality.py', 33104), ('ui/main_operations.py', 33254), ('ui/main_downloads.py', 34329), ('ui/main_play.py', 34898), ('ui/main_screen.py', 35376), ('update/main_update.py', 35797), ('ui/main_accounts_media.py', 35940), ('ui/main_stores.py', 36700), ('ui/main_web.py', 37268), ('ui/main_pages.py', 37507), ('ui/main_settings_extra.py', 38469), ('ui/main_nav.py', 38962), ('ui/main_jobs.py', 39163), ('ui/main_editor.py', 39961), ('ui/main_shared.py', 40326), ('bigscreen/gamepad.py', 40652), ('ui/qt_run.py', 41564), ('update/runtime_update.py', 41703), ('update/web_helper.py', 41918), ('update/sync.py', 42281), ('library/shared_library.py', 42502), ('update/icons.py', 42918), ('update/launch.py', 43579)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7862), ('engines/libgdx_java.py', 8618), ('platform/install_patches.py', 9305), ('engines/unity_infile.py', 10174), ('engines/fonts_live_hooks.py', 11978), ('engines/renpy_runtime.py', 13468), ('translation/original_mode.py', 14383), ('translation/names_live_server.py', 14532), ('translation/controller.py', 15041), ('library/library.py', 15972), ('library/covers_sgdb.py', 16795), ('library/youtube.py', 17914), ('library/versions_discovery.py', 18056), ('library/stores.py', 18616), ('library/storage.py', 19646), ('library/downloads.py', 19837), ('runners/wine_nwjs.py', 20428), ('runners/qsp_mkxp.py', 20956), ('runners/godot_runner.py', 22303), ('runners/electron_runner.py', 22445), ('support/reports.py', 22562), ('engines/renpy_sdk_xunity.py', 23008), ('translation/arabize_game.py', 23524), ('screen/screen_core.py', 23984), ('ui/cli.py', 25485), ('ui/tk_gui.py', 25550), ('ui/qt_config.py', 26115), ('ui/qt_start.py', 26519), ('ui/widgets_basic.py', 26659), ('ui/widgets_pages.py', 28493), ('ui/screen_overlay.py', 30287), ('ui/web_portal.py', 30767), ('ui/main_window.py', 30818), ('bigscreen/main_bigscreen.py', 31191), ('ui/main_library.py', 31303), ('ui/main_game_page.py', 32181), ('ui/main_game_quality.py', 33110), ('ui/main_operations.py', 33260), ('ui/main_downloads.py', 34335), ('ui/main_play.py', 34904), ('ui/main_screen.py', 35382), ('update/main_update.py', 35803), ('ui/main_accounts_media.py', 35946), ('ui/main_stores.py', 36706), ('ui/main_web.py', 37274), ('ui/main_pages.py', 37513), ('ui/main_settings_extra.py', 38475), ('ui/main_nav.py', 38968), ('ui/main_jobs.py', 39169), ('ui/main_editor.py', 39967), ('ui/main_shared.py', 40332), ('bigscreen/gamepad.py', 40658), ('ui/qt_run.py', 41570), ('update/runtime_update.py', 41709), ('update/web_helper.py', 41924), ('update/sync.py', 42287), ('library/shared_library.py', 42508), ('update/icons.py', 42924), ('update/launch.py', 43585)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

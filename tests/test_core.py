@@ -3555,5 +3555,51 @@ class SafeExtract(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class ConfigFilePermissions(unittest.TestCase):
+    """~/.game_arabizer.json فيه مفاتيح خدمات الترجمة وتوكن GitHub: يُحفظ لصاحبه وحده (0600)."""
+
+    @unittest.skipIf(os.name == "nt", "صلاحيات يونكس فقط")
+    def test_save_cfg_is_private(self):
+        import stat
+        p = os.path.join(HOME, "cfg-perms.json")
+        with open(p, "w", encoding="utf-8") as f:  # ملف قديم مقروء للجميع (الحفظ السابق)
+            f.write("{}")
+        os.chmod(p, 0o644)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:  # وملف مؤقت بقي من حفظ انقطع
+            f.write("")
+        os.chmod(p + ".tmp", 0o666)
+        APP.save_cfg({"provider": "google", "deepl_key": "secret"}, p)
+        self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+        self.assertFalse(os.path.exists(p + ".tmp"))
+        with open(p, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["deepl_key"], "secret")
+
+    def test_tk_saves_through_save_cfg(self):
+        """واجهة Tk تحفظ بنفس الحفظ الذري، وتبقي إعدادات الواجهة الحديثة (كانت تكتب مفاتيحها وحدها فوق الملف)."""
+        src = open(os.path.join(H.REPO, "src", "ui", "tk_gui.py"), encoding="utf-8").read()
+        self.assertIn("save_cfg({**cfg, **c}, cfg_path)", src)
+        self.assertNotIn("json.dump(", src)
+
+
+class GalleryVideoNoMultimedia(unittest.TestCase):
+    """Sentry GAME-ARABIZER-APP-3 (ستيم دك، 5.95.5): PySide6 بلا QtMultimedia ← كل ضغطة على صورة المعرض
+    كانت ترمي ImportError من toggle_video لأن الاستيراد قبل فحص «هل يعمل فيديو أصلاً»."""
+
+    def test_click_without_qtmultimedia(self):
+        import textwrap
+        import types
+        from unittest import mock
+        src = open(H.APP, encoding="utf-8").read()
+        a = src.index("    def toggle_video(self):")
+        body = textwrap.dedent(src[a:src.index("    def resizeEvent(", a)])
+        ns = {}
+        exec(body, ns)
+        fake = types.ModuleType("PySide6")  # PySide6 مثبتة بلا وحدة الفيديو
+        with mock.patch.dict(sys.modules, {"PySide6": fake}):
+            sys.modules.pop("PySide6.QtMultimedia", None)
+            me = types.SimpleNamespace(player=None, playing_video=False)
+            self.assertFalse(ns["toggle_video"](me))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

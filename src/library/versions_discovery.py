@@ -62,7 +62,7 @@ def latest_version(entry):
     return None
 
 
-def check_new_version(entry):
+def game_newer_version(entry):
     """يعيد رقم النسخة الأحدث إن وُجدت، وإلا None."""
     cur = installed_version(entry)
     if not cur:
