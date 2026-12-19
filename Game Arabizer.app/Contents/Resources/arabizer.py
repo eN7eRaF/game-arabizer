@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.99.0"
+VERSION = "5.99.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -10060,7 +10060,9 @@ def _pick_tmp_bundle(folder, year):
             low = n.lower()
             if low.endswith((".txt", ".md", ".png", ".jpg", ".manifest")):
                 continue
-            years = [int(y) for y in re.findall(r"(20[12]\d)", low)] or ([2017] if "u5" in low else [])
+            # Unity 6 (6000.x) يُعامل كـ 2024 كما في unity_info؛ حزمة u6000 كانت تُتخطى فلا تُختار أبداً
+            years = ([int(y) for y in re.findall(r"(20[12]\d)", low)] + [2024 for _ in re.findall(r"u6\d{3}", low)]) \
+                or ([2017] if "u5" in low else [])
             by = max([y for y in years if y <= (year or 2019)] or [0])
             pref = 3 if ("arialuni" in low or "arial_uni" in low) else 2 if "noto" in low and "cjk" not in low else 1 if "arial" in low else 0
             score = (by, pref)
@@ -10319,8 +10321,11 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     elif os.path.isfile(_tmp_plugin_paths(root)[1]):
         _set_ini(_tmp_plugin_paths(root)[2], {"General": {"Enabled": "false"}})
     if u["tmp"] and not runtime:
-        if u["year"] >= 2023:
-            tmp_font = ugui_font  # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة
+        # TextMeshPro 3.2+ يقبل اسم خط النظام مباشرة — إلا في ألعاب IL2CPP: XUnity لا يبني فيها خطاً من اسم
+        # خط النظام (تقرير NTR Isekai: «Could not find the TextMeshPro font asset: Arial» ← كل النص مربعات)،
+        # فتأخذ حزمة الخط الجاهزة لإصدار Unity نفسه.
+        if u["year"] >= 2023 and not u["il2cpp"]:
+            tmp_font = ugui_font
         else:
             try:
                 ex = _tmp_bundle_fonts(log, progress)
@@ -44719,7 +44724,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10371), ('engines/fonts_live_hooks.py', 12175), ('engines/renpy_runtime.py', 13665), ('translation/original_mode.py', 14580), ('translation/names_live_server.py', 14729), ('translation/controller.py', 15238), ('library/library.py', 16169), ('library/covers_sgdb.py', 17001), ('library/youtube.py', 18121), ('library/versions_discovery.py', 18263), ('library/stores.py', 18830), ('library/storage.py', 19860), ('library/downloads.py', 20052), ('library/game_versions.py', 20643), ('runners/wine_nwjs.py', 20795), ('runners/qsp_mkxp.py', 21467), ('runners/godot_runner.py', 22814), ('runners/love_nw_runner.py', 22956), ('runners/electron_runner.py', 23137), ('support/reports.py', 23254), ('engines/renpy_sdk_xunity.py', 23730), ('translation/arabize_game.py', 24254), ('screen/screen_core.py', 24714), ('ui/cli.py', 26215), ('ui/tk_gui.py', 26280), ('ui/qt_config.py', 26845), ('ui/qt_start.py', 27249), ('ui/widgets_basic.py', 27404), ('ui/widgets_pages.py', 29238), ('ui/screen_overlay.py', 31032), ('ui/web_portal.py', 31512), ('ui/main_window.py', 31563), ('bigscreen/main_bigscreen.py', 31936), ('ui/main_library.py', 32048), ('ui/main_game_page.py', 32926), ('ui/main_game_quality.py', 33880), ('ui/main_operations.py', 34030), ('ui/main_downloads.py', 35219), ('ui/main_game_update.py', 35792), ('ui/main_play.py', 35987), ('ui/main_screen.py', 36473), ('update/main_update.py', 36894), ('ui/main_accounts_media.py', 37037), ('ui/main_stores.py', 37825), ('ui/main_web.py', 38393), ('ui/main_pages.py', 38638), ('ui/main_settings_extra.py', 39606), ('ui/main_nav.py', 40099), ('ui/main_jobs.py', 40303), ('ui/main_editor.py', 41105), ('ui/main_shared.py', 41470), ('bigscreen/gamepad.py', 41796), ('ui/qt_run.py', 42708), ('update/runtime_update.py', 42847), ('update/web_helper.py', 43062), ('update/sync.py', 43425), ('library/shared_library.py', 43646), ('update/icons.py', 44062), ('update/launch.py', 44723)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1145), ('engines/renpy_qsp_formats.py', 1573), ('engines/rgss_formats.py', 2313), ('engines/twine_tyrano_godot_formats.py', 3519), ('engines/more_engines.py', 3890), ('engines/system4.py', 4652), ('engines/electron_js.py', 5043), ('translation/translator.py', 5389), ('engines/presets_detect.py', 6232), ('engines/html_unreal_wolf.py', 6565), ('engines/godot_kirikiri.py', 7909), ('engines/libgdx_java.py', 8665), ('platform/install_patches.py', 9352), ('engines/unity_infile.py', 10376), ('engines/fonts_live_hooks.py', 12180), ('engines/renpy_runtime.py', 13670), ('translation/original_mode.py', 14585), ('translation/names_live_server.py', 14734), ('translation/controller.py', 15243), ('library/library.py', 16174), ('library/covers_sgdb.py', 17006), ('library/youtube.py', 18126), ('library/versions_discovery.py', 18268), ('library/stores.py', 18835), ('library/storage.py', 19865), ('library/downloads.py', 20057), ('library/game_versions.py', 20648), ('runners/wine_nwjs.py', 20800), ('runners/qsp_mkxp.py', 21472), ('runners/godot_runner.py', 22819), ('runners/love_nw_runner.py', 22961), ('runners/electron_runner.py', 23142), ('support/reports.py', 23259), ('engines/renpy_sdk_xunity.py', 23735), ('translation/arabize_game.py', 24259), ('screen/screen_core.py', 24719), ('ui/cli.py', 26220), ('ui/tk_gui.py', 26285), ('ui/qt_config.py', 26850), ('ui/qt_start.py', 27254), ('ui/widgets_basic.py', 27409), ('ui/widgets_pages.py', 29243), ('ui/screen_overlay.py', 31037), ('ui/web_portal.py', 31517), ('ui/main_window.py', 31568), ('bigscreen/main_bigscreen.py', 31941), ('ui/main_library.py', 32053), ('ui/main_game_page.py', 32931), ('ui/main_game_quality.py', 33885), ('ui/main_operations.py', 34035), ('ui/main_downloads.py', 35224), ('ui/main_game_update.py', 35797), ('ui/main_play.py', 35992), ('ui/main_screen.py', 36478), ('update/main_update.py', 36899), ('ui/main_accounts_media.py', 37042), ('ui/main_stores.py', 37830), ('ui/main_web.py', 38398), ('ui/main_pages.py', 38643), ('ui/main_settings_extra.py', 39611), ('ui/main_nav.py', 40104), ('ui/main_jobs.py', 40308), ('ui/main_editor.py', 41110), ('ui/main_shared.py', 41475), ('bigscreen/gamepad.py', 41801), ('ui/qt_run.py', 42713), ('update/runtime_update.py', 42852), ('update/web_helper.py', 43067), ('update/sync.py', 43430), ('library/shared_library.py', 43651), ('update/icons.py', 44067), ('update/launch.py', 44728)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
