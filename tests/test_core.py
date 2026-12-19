@@ -1432,6 +1432,45 @@ class WineDownloadName(unittest.TestCase):
 
     def test_url(self):
         self.assertTrue(APP.WINE_URL.endswith("/wine-staging-%s-macos-x64.tar.xz" % APP.WINE_TAG), APP.WINE_URL)
+class CocosReport(unittest.TestCase):
+    """تقرير Village Rhapsody (乡村狂想曲، Cocos Creator داخل Electron): لم يجد نصوصاً. ملفات import/*.json
+    مخفية بـ XOR والمفتاح «qingyoo0316» في رأس كل ملف. التقرير يفكها ويعرض أين النصوص قبل بناء الدعم."""
+
+    def test_decode_and_report(self):
+        import zipfile
+        tmp = tempfile.mkdtemp(prefix="cc-")
+        try:
+            base = os.path.join(tmp, "VillageRhapsody", "resources", "app", "game")
+            imp = os.path.join(base, "assets", "resources", "import", "8d")
+            os.makedirs(imp)
+            _write(os.path.join(base, "cocos2d-js-min.31478.js"), "/*cc*/")
+            os.makedirs(os.path.join(base, "assets", "main"))
+            _write(os.path.join(base, "assets", "main", "index.7594d.js"), 'var a="你好，村长",b="ok";')
+            plain = json.dumps([1, ["uuid"], 0, [["cc.Label", ["_string"]]], [[0, "欢迎来到村庄", "Hello there friend"]]],
+                               ensure_ascii=False).encode("utf-8")
+            key = b"qingyoo0316"
+            enc = key + bytes(b ^ key[i % len(key)] for i, b in enumerate(plain))
+            with open(os.path.join(imp, "8d6616ce.96ef9.json"), "wb") as f:
+                f.write(enc)
+            self.assertEqual(APP.cocos_xor_decode(enc), (key, plain))
+            self.assertEqual(APP.cocos_xor_decode(plain), (None, plain))
+            root = os.path.join(tmp, "VillageRhapsody")
+            self.assertEqual(APP.is_cocos_game(root), base)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                APP._report_cocos(z, base)
+            with zipfile.ZipFile(buf) as z:
+                summ = z.read("game/cocos/summary.txt").decode("utf-8")
+                strs = z.read("game/cocos/strings.txt").decode("utf-8")
+                js = z.read("game/cocos/js_strings.txt").decode("utf-8")
+            self.assertIn("qingyoo0316", summ)
+            self.assertIn("欢迎来到村庄", strs)
+            self.assertIn("Hello there friend", strs)
+            self.assertIn("你好，村长", js)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class YouNotAName(unittest.TestCase):
     """المستخدم: أغلب الترجمات تكتب You «يو». «YOU» في لوحة المتحدث حُفظ اسماً يابانياً (يو + و) فصار
     مصطلحاً ثابتاً في كل جملة. الكلمات الإنجليزية الشائعة ليست أسماء، والمحفوظ منها يُحذف، وترجماتها تُعاد."""

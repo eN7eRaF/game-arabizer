@@ -95,6 +95,73 @@ def _report_wolf_archives(z, root, max_one=4 * 1024 * 1024):
     z.writestr("game/wolf/game_dir.txt", "\n".join(top))
 
 
+_TEXTY_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]|[A-Za-z]{2,}[ ,.!?'][A-Za-z]")
+
+
+def _report_cocos(z, base, max_total=60 * 1024 * 1024):
+    """ألعاب Cocos Creator: أين النصوص؟ يفك ملفات import/*.json (ومنها المخفية بـ XOR بمفتاح في رأسها)، ويعد النصوص
+    المقروءة في كل ملف، ويحفظ عينات منها ومن أكثر الملفات نصاً، ونصوص الكود (main/index.js). لبناء دعم المحرك."""
+    rows, samples, total = [], {}, 0
+    keys = set()
+
+    def strings(o, path=""):
+        if isinstance(o, str):
+            if _TEXTY_RE.search(o) and len(o) < 2000 and "\nsize:" not in o:
+                yield path, o
+        elif isinstance(o, list):
+            for i, x in enumerate(o):
+                yield from strings(x, "%s[%d]" % (path, i))
+        elif isinstance(o, dict):
+            for k, x in o.items():
+                yield from strings(x, "%s.%s" % (path, k))
+    for dp, _dn, fn in os.walk(os.path.join(base, "assets")):
+        for n in fn:
+            if not n.endswith(".json") or n.startswith("config"):
+                continue
+            fp = os.path.join(dp, n)
+            try:
+                sz = os.path.getsize(fp)
+                if total + sz > max_total:
+                    continue
+                total += sz
+                with open(fp, "rb") as fh:
+                    key, data = cocos_xor_decode(fh.read())
+                if key:
+                    keys.add(key.decode("ascii", "replace"))
+                found = list(strings(json.loads(data.decode("utf-8", "replace"))))
+            except Exception as ex:  # noqa
+                rows.append((0, os.path.relpath(fp, base), "error: %s" % ex))
+                continue
+            if found:
+                rel = os.path.relpath(fp, base)
+                rows.append((len(found), rel, "xor" if key else "plain"))
+                samples[rel] = (found, data)
+    rows.sort(key=lambda r: -r[0])
+    z.writestr("game/cocos/summary.txt", "keys: %s\nfiles with text: %d\n\n" % (sorted(keys), len(samples)) +
+               "\n".join("%d\t%s\t%s" % r for r in rows[:400]))
+    out = []
+    for _c, rel, _k in rows[:25]:
+        if rel in samples:
+            out.append("== %s" % rel)
+            out += ["  %s\t%s" % (p, s[:200].replace("\n", "\\n")) for p, s in samples[rel][0][:60]]
+    z.writestr("game/cocos/strings.txt", "\n".join(out))
+    for _c, rel, _k in rows[:4]:
+        if rel in samples:
+            z.writestr("game/cocos/decoded__" + rel.replace("/", "__"), samples[rel][1][:300000])
+    lits = []
+    for js in glob.glob(os.path.join(glob.escape(base), "assets", "*", "index*.js")) + \
+            glob.glob(os.path.join(glob.escape(base), "src", "*.js")):
+        try:
+            t = open(js, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        hits = [m for m in re.findall(r'"((?:[^"\\\n]|\\.){2,300})"|\'((?:[^\'\\\n]|\\.){2,300})\'', t)
+                if _TEXTY_RE.search(m[0] or m[1])]
+        lits.append("== %s (%d)" % (os.path.relpath(js, base), len(hits)))
+        lits += ["  " + (a or b)[:200] for a, b in hits[:150]]
+    z.writestr("game/cocos/js_strings.txt", "\n".join(lits))
+
+
 def _renpy_base(root):
     g = find_renpy_game_dir(root) if root else None
     return (g, os.path.dirname(g)) if g else (None, None)
@@ -254,6 +321,12 @@ def make_report(entry=None, note=None):
                 z.writestr("game/tree.txt", "\n".join(listing))
                 if di.get("engine") == "wolf":
                     _report_wolf_archives(z, di.get("root") or root)
+                _cc = is_cocos_game(di.get("root") or root)
+                if _cc:
+                    try:
+                        _report_cocos(z, _cc)
+                    except Exception as ex:  # noqa
+                        z.writestr("game/cocos/error.txt", "%s" % ex)
                 # سجلات إضافات الترجمة داخل اللعبة (هل حمّلتها اللعبة؟ وأين توقفت؟)
                 for line in listing:
                     rel = line.rpartition("\t")[0]
