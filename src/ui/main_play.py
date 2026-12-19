@@ -156,8 +156,9 @@ def play(self, p, skip_upd=False, part_ok=False):
     elif how.get("kind") in ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "electron", "godot"):
         via = " (تشغيل أصلي بدون Wine)"
     elif how.get("kind") == "win":
-        rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"))
-        via = " عبر " + dict(WIN_RUNNERS).get(rk, "").split(" (")[0]
+        rk, _t = pick_runner(e.get("runner") or cfg.get("win_runner", ""), e.get("runner_app") or cfg.get("win_runner_app"),
+                             e.get("proton") or cfg.get("win_proton"))
+        via = " عبر " + runner_name(rk, e, cfg)
         if rk in ("gamehub", "custom"):
             via += " (إن فُتح GameHub دون بدء اللعبة: قائمة ⋯ ← «إضافة اللعبة إلى GameHub»)"
     msg = "▶ تم تشغيل %s%s" % (e.get("name"), via)

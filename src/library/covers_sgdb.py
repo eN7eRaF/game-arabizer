@@ -1113,8 +1113,9 @@ def runner_label(e, how=None):
     if k == "gamehub":
         return "GameHub"
     if k == "win":
-        pref = e.get("runner") or load_cfg().get("win_runner", "")
-        return dict(WIN_RUNNERS).get(pref, "").split(" (")[0] if pref else "تطبيق ويندوز"
+        c = load_cfg()
+        pref = e.get("runner") or c.get("win_runner", "")
+        return runner_name(pref, e, c) if pref else "تطبيق ويندوز"
     return "أصلي"
 
 

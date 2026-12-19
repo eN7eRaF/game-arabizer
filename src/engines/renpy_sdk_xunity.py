@@ -334,7 +334,8 @@ def launch_game(entry):
             pref = entry.get("runner") or c.get("win_runner", "")
             if pref == "auto":  # إعداد قديم
                 pref = ""
-            rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"))
+            rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"),
+                                   entry.get("proton") or c.get("win_proton"))
             if not rk:
                 return None, NEED_RUNNER
             return run_windows_exe(t, rk, tool, entry.get("path")), None

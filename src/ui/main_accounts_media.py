@@ -482,6 +482,20 @@ def wine_doctor_ui(self):
     threading.Thread(target=job, daemon=True).start()
     d.exec()
 
+def proton_combo(self, cur=None):
+    """قائمة منسدلة بنسخ Proton المثبتة (لينكس وستيم دك)؛ القيمة = اسم النسخة. الافتراضية أحدث نسخة مستقرة."""
+    cb = QtWidgets.QComboBox()
+    cb.setObjectName("protonVer")
+    for pv in find_protons():
+        where = "Steam" if pv["kind"] == "steam" else "مثبّت يدوياً"
+        if pv["sd"]:
+            where += " · بطاقة SD"
+        cb.addItem("%s   —   %s" % (pv["name"], where), pv["name"])
+    if cb.count():
+        cb.setItemText(0, cb.itemText(0) + " · الافتراضية")
+    cb.setCurrentIndex(max(0, cb.findData(cur)))
+    return cb
+
 def choose_runner(self, p, for_launch):
     """نافذة اختيار التطبيق الذي يشغّل ألعاب ويندوز. يعيد True إذا اختار المستخدم."""
     e = lib_get(p) or {}
@@ -498,12 +512,19 @@ def choose_runner(self, p, for_launch):
     for k, t in WIN_RUNNERS[1:]:
         if k == "custom":
             continue
-        rb = QtWidgets.QRadioButton(t + ("" if k in found else "   (غير مثبت)"))
+        rb = QtWidgets.QRadioButton(t + ("" if k in found else (
+            "   (غير مثبت — ثبّته من Steam)" if k == "proton" else "   (غير مثبت)")))
         rb.setEnabled(k in found)
         rb.setChecked(k == cur and k in found)
         grp.addButton(rb)
         v.addWidget(rb)
         opts.append((rb, k, None))
+        if k == "proton" and k in found:  # نسخة Proton: قائمة منسدلة تحت الخيار، تعمل حين يُختار
+            pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
+            pcb.setEnabled(rb.isChecked())
+            rb.toggled.connect(pcb.setEnabled)
+            v.addWidget(pcb)
+            v.addWidget(label("لكل لعبة مجلد Proton خاص بها (حفظها وإعداداتها).", "muted", True))
     app_path = [e.get("runner_app") or cfg.get("win_runner_app") or ""]
     rc = QtWidgets.QRadioButton("تطبيق آخر: " + (os.path.basename(app_path[0]) or "اختر..."))
     rc.setChecked(cur == "custom")
@@ -531,7 +552,8 @@ def choose_runner(self, p, for_launch):
     v.addWidget(scope_all)
     v.addWidget(scope_one)
     if not found:
-        v.addWidget(label("لم أجد GameHub أو CrossOver أو Wine على جهازك. ثبّت أحدها أو اختر تطبيقاً آخر.",
+        v.addWidget(label("لم أجد Proton أو CrossOver أو Wine على جهازك. ثبّت أحدها أو اختر تطبيقاً آخر."
+                          if IS_LINUX else "لم أجد GameHub أو CrossOver أو Wine على جهازك. ثبّت أحدها أو اختر تطبيقاً آخر.",
                           "muted", True))
     bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
                                     | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -551,18 +573,24 @@ def choose_runner(self, p, for_launch):
         choice = "custom"
     if not choice:
         return False
+    pver = d.findChild(QtWidgets.QComboBox, "protonVer")
+    pver = pver.currentData() if (pver is not None and choice == "proton") else None
     if scope_all.isChecked():
         cfg["win_runner"] = choice
         if choice == "custom":
             cfg["win_runner_app"] = app_path[0]
+        if pver:
+            cfg["win_proton"] = pver
         save_cfg(cfg)
-        lib_set(p, runner=None, runner_app=None)
+        lib_set(p, runner=None, runner_app=None, proton=None)
         if hasattr(self, "runner"):
             self.runner.setCurrentIndex(max(0, self.runner.findData(choice)))
+            if pver and getattr(self, "proton_ver", None) is not None:
+                self.proton_ver.setCurrentIndex(max(0, self.proton_ver.findData(pver)))
             self.update_runner_status()
     else:
-        lib_set(p, runner=choice, runner_app=app_path[0] if choice == "custom" else None)
-    self.statusBar().showMessage("✔ ستُشغَّل ألعاب ويندوز عبر " + dict(WIN_RUNNERS)[choice].split(" (")[0], 6000)
+        lib_set(p, runner=choice, runner_app=app_path[0] if choice == "custom" else None, proton=pver)
+    self.statusBar().showMessage("✔ ستُشغَّل ألعاب ويندوز عبر " + runner_name(choice, lib_get(p), cfg), 6000)
     return True
 
 # ---------- SteamGridDB ----------

@@ -657,6 +657,13 @@ def open_game(self, p):
             r_.toggled.connect(lambda on, k=k: on and self.set_game_runner(p, k))
             rgrp.addButton(r_)
             rcl.addWidget(r_)
+            if k == "proton" and ok:  # نسخة Proton لهذه اللعبة
+                pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
+                pcb.setEnabled(r_.isChecked())
+                r_.toggled.connect(pcb.setEnabled)
+                pcb.activated.connect(lambda *_, cb=pcb: (lib_set(p, proton=cb.currentData()),
+                                                          self.set_game_runner(p, "proton")))
+                rcl.addWidget(pcb)
         rcl.addWidget(button("📂 اختيار تطبيق آخر لتشغيلها...", "link", lambda: (self.choose_runner(p, False), self.open_game(p))))
         if not WINE_HIDDEN:
             rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))

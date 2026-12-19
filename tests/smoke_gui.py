@@ -161,6 +161,14 @@ def shot(w, name):
 def drive():
     home = H.fresh_home("arabizer-drive-")
     renpy, rpgm = sample_library(home)
+    if sys.platform.startswith("linux"):  # نسخ Proton وهمية: اثنتان من Steam وواحدة مثبتة يدوياً
+        steam = os.path.join(home, ".local", "share", "Steam")
+        for d in (os.path.join(steam, "steamapps", "common", "Proton 8.0"),
+                  os.path.join(steam, "steamapps", "common", "Proton 9.0 (Beta)"),
+                  os.path.join(steam, "compatibilitytools.d", "GE-Proton9-20")):
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "proton"), "w") as f:
+                f.write("#!/bin/sh\n")
 
     app_mod = H.load_app()
     H.patch_offline_translation(app_mod)
@@ -1104,6 +1112,36 @@ def drive():
         w.go(0)
         yield 300
         ok("✔ ألعابي في المنصات: الربط المحفوظ، القائمة، البحث، وتسجيل الخروج")
+
+        if sys.platform.startswith("linux"):
+            state["step"] = "proton runner"  # لينكس وستيم دك: اختيار نسخة Proton من قائمة منسدلة لتشغيل ألعاب ويندوز
+            seen = {}
+
+            def pick_proton(dlg):  # بدل النافذة: نختار Proton والنسخة الثانية ثم «حفظ»
+                cb = dlg.findChild(QtWidgets.QComboBox, "protonVer")
+                seen["items"] = [cb.itemData(i) for i in range(cb.count())] if cb else []
+                rb = next(r for r in dlg.findChildren(QtWidgets.QRadioButton) if r.text().startswith("Proton"))
+                rb.setChecked(True)
+                seen["enabled"] = cb.isEnabled()
+                cb.setCurrentIndex(1)
+                dlg.show()  # تُعرض لحظة لتُصوَّر بألوانها (صورة نافذة لم تُعرض بلا خلفية)
+                QtWidgets.QApplication.processEvents()
+                shot(dlg, "proton_runner")
+                dlg.hide()
+                return QtWidgets.QDialog.DialogCode.Accepted
+            old_exec = QtWidgets.QDialog.exec
+            QtWidgets.QDialog.exec = pick_proton
+            try:
+                assert w.choose_runner(renpy, False), "نافذة اختيار التشغيل لم تحفظ Proton"
+            finally:
+                QtWidgets.QDialog.exec = old_exec
+            assert seen["items"] == ["Proton 9.0 (Beta)", "Proton 8.0", "GE-Proton9-20"], seen
+            assert seen["enabled"], "قائمة نسخ Proton بقيت معطّلة بعد اختيار Proton"
+            assert app_mod.load_cfg().get("win_runner") == "proton" and \
+                app_mod.load_cfg().get("win_proton") == "Proton 8.0", app_mod.load_cfg().get("win_proton")
+            assert getattr(w, "proton_ver", None) is not None and w.proton_ver.count() == 3, "الإعدادات بلا نسخ Proton"
+            yield 200
+            ok("✔ Proton: قائمة النسخ المثبتة، الاختيار يُحفظ، والإعدادات تعرضها")
 
         state["step"] = "big screen"
         w.set_big(True)

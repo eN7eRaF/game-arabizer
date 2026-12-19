@@ -1,7 +1,10 @@
 # @arabizer-part indent=0
-# ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (GameHub / CrossOver / Wine / تطبيق آخر) ----------------
-WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("gamehub", "GameHub"), ("crossover", "CrossOver"),
-               ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
+# ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (Proton / GameHub / CrossOver / Wine / تطبيق آخر) ----------------
+WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("proton", "Proton (من Steam)"), ("gamehub", "GameHub"),
+               ("crossover", "CrossOver"), ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
+# Proton لينكس وستيم دك فقط (نسخ Steam المثبتة)
+if not sys.platform.startswith("linux"):
+    WIN_RUNNERS = [x for x in WIN_RUNNERS if x[0] != "proton"]
 # على الماك: Wine العادي لا يعمل جيداً مع الألعاب (ولا نستخدمه)، فنخفيه — GameHub والتشغيل الأصلي يغنيان عنه
 WINE_HIDDEN = sys.platform == "darwin"
 if WINE_HIDDEN:
@@ -36,6 +39,9 @@ def detect_runners():
                 r["crossover"] = cx
                 break
     else:
+        ps = find_protons()
+        if ps:
+            r["proton"] = ps[0]["path"]
         for cx in (os.path.expanduser("~/cxoffice/bin/wine"), "/opt/cxoffice/bin/wine"):
             if os.path.isfile(cx):
                 r["crossover"] = cx
@@ -46,14 +52,107 @@ def detect_runners():
     return r
 
 
-def pick_runner(pref="", custom_app=None):
-    """يعيد التطبيق الذي اختاره المستخدم فقط — لا اختيار تلقائي."""
+def pick_runner(pref="", custom_app=None, proton=None):
+    """يعيد التطبيق الذي اختاره المستخدم فقط — لا اختيار تلقائي. proton: اسم نسخة Proton المختارة."""
     if pref == "custom":
         return ("custom", custom_app) if custom_app and os.path.exists(custom_app) else (None, None)
+    if pref == "proton":
+        pv = proton_find(proton)
+        return ("proton", pv["path"]) if pv else (None, None)
     found = detect_runners()
     if pref in found:
         return pref, found[pref]
     return None, None
+
+
+# ---------------- Proton (لينكس وستيم دك): ألعاب ويندوز من خارج Steam بنسخة Proton مثبتة ----------------
+def _steam_roots():
+    """مجلدات Steam على الجهاز (العادي و Flatpak)، بلا تكرار."""
+    h = os.path.expanduser("~")
+    out, seen = [], set()
+    for c in (os.path.join(h, ".steam", "root"), os.path.join(h, ".steam", "steam"),
+              os.path.join(h, ".local", "share", "Steam"),
+              os.path.join(h, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam")):
+        r = os.path.realpath(c)
+        if os.path.isdir(c) and r not in seen:
+            seen.add(r)
+            out.append(c)
+    return out
+
+
+def _steam_libraries(root):
+    """مكتبات Steam: المجلد الرئيسي + ما في libraryfolders.vdf (مثل بطاقة SD في ستيم دك)."""
+    libs = [root]
+    try:
+        with open(os.path.join(root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+            libs += re.findall(r'"path"\s+"([^"]+)"', f.read())
+    except OSError:
+        pass
+    return libs
+
+
+def _proton_rank(pv):
+    """الترتيب: نسخ Steam المرقّمة (الأحدث أولاً = الافتراضية)، ثم Experimental وغيرها، ثم المثبتة يدوياً."""
+    nums = tuple(-int(x) for x in re.findall(r"\d+", pv["name"])[:3])
+    numbered = bool(re.match(r"(?i)proton \d", pv["name"]))
+    return (0 if pv["kind"] == "steam" and numbered else 1 if pv["kind"] == "steam" else 2, nums, pv["name"].lower())
+
+
+def find_protons():
+    """نسخ Proton المثبتة: [{name, path (ملف proton), kind: steam|custom, sd}] — الافتراضية أولاً."""
+    if not sys.platform.startswith("linux"):
+        return []
+    found, seen = [], set()
+
+    def add(d, kind):
+        sc = os.path.join(d, "proton")
+        rp = os.path.realpath(sc)
+        if os.path.isfile(sc) and rp not in seen:
+            seen.add(rp)
+            found.append({"name": os.path.basename(d.rstrip("/")), "path": sc, "kind": kind,
+                          "sd": os.path.realpath(d).startswith(("/run/media/", "/media/"))})
+
+    def scan(base, kind, prefix=""):
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            return
+        for n in names:
+            if n.lower().startswith(prefix):
+                add(os.path.join(base, n), kind)
+    for root in _steam_roots():
+        for lib in _steam_libraries(root):
+            scan(os.path.join(lib, "steamapps", "common"), "steam", "proton")
+        scan(os.path.join(root, "compatibilitytools.d"), "custom")
+    for base in ("/usr/share/steam/compatibilitytools.d", "/usr/local/share/steam/compatibilitytools.d"):
+        scan(base, "custom")
+    found.sort(key=_proton_rank)
+    return found
+
+
+def proton_find(name=None):
+    """النسخة المختارة بالاسم، أو الافتراضية (أحدث نسخة مستقرة) إن لم تُحدد أو حُذفت."""
+    ps = find_protons()
+    return next((x for x in ps if x["name"] == name), None) or (ps[0] if ps else None)
+
+
+def runner_name(k, entry=None, c=None):
+    """اسم التطبيق للعرض؛ Proton باسم نسخته (مثل «Proton 9.0»)."""
+    if k == "proton":
+        pv = proton_find((entry or {}).get("proton") or (c or {}).get("win_proton"))
+        if pv:
+            return pv["name"]
+    return dict(WIN_RUNNERS).get(k, k or "").split(" (")[0]
+
+
+def proton_game_prefix(root):
+    """مجلد Proton خاص بكل لعبة (حفظها وإعداداتها) في ~/.game_arabizer/proton/."""
+    import hashlib
+    key = os.path.abspath(root)
+    slug = re.sub(r"[^\w.-]+", "_", os.path.basename(key.rstrip("/")))[:40] or "game"
+    d = os.path.join(CACHE_DIR, "proton", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
+    os.makedirs(d, exist_ok=True)
+    return d
 
 
 def _crossover_bottle(cx_wine):
@@ -237,6 +336,20 @@ def run_windows_exe(exe, kind, tool, root=None):
             cmd += ["--env", "WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"]]
         subprocess.Popen(cmd + [exe])
         return None
+    if kind == "proton":  # من خارج Steam: مجلد Proton خاص باللعبة، والإضافات عبر WINEDLLOVERRIDES أعلاه
+        logp = os.path.join(CACHE_DIR, "logs", "proton_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        for k_ in ("PYTHONHOME", "PYTHONPATH"):  # بايثون البرنامج المرفق لا يخص سكربت proton
+            env.pop(k_, None)
+        env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root or cwd)
+        env["STEAM_COMPAT_INSTALL_PATH"] = root or cwd
+        env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
+        lf = open(logp, "w", encoding="utf-8", errors="replace")
+        lf.write("$ %s run %s\n" % (tool, exe))
+        lf.flush()
+        p = subprocess.Popen([tool, "run", exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p.arabizer_log = logp
+        return p
     if kind in ("wine", "crossover"):
         logp = os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
