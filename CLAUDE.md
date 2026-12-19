@@ -32,6 +32,9 @@ python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<الت�
   ومن obra/superpowers (رخصة MIT، مثبتة بـ `npx skills add`، الإصدار في `skills-lock.json`):
   `systematic-debugging` (السبب الجذري قبل أي إصلاح — لكل تقرير وخطأ Sentry وفحص فاشل)،
   و`verification-before-completion` (لا «تم/نجح/أصلحت» قبل تشغيل الأمر الذي يثبته وقراءة نتيجته).
+  ومن JuliusBrussee/caveman (رخصة Apache-2.0) لتخفيف التوكنز: `caveman` (ردود مختصرة بلا حشو، بالعربي،
+  تعمل بـ `/caveman` حتى «normal mode»؛ الالتزامات وطلبات الدمج والوثائق تبقى بنثر كامل)،
+  و`caveman-explore` (بحث في المستودع بنموذج أصغر، يعيد مسار:سطر فقط فلا تدخل قراءاته سياق المحادثة).
 - نظافة الكود: `python3 tools/code_health.py` (بعد البناء) يسرد التعريفات التي لا يذكرها أي مكان، والتكرار،
   و`import` والمتغيرات غير المستخدمة، بمكانها في `src/`. راجع كل سطر قبل الحذف.
 - وحدات الواجهة التي تقع داخل `qt_gui()` أو داخل الصنف `Main` مكتوبة بلا إزاحة، وأول سطر فيها
