@@ -23,14 +23,28 @@ def _lib_dedupe(items):
     return out
 
 
+_LIB_CACHE = [None, None]  # (mtime_ns، الحجم) ← المكتبة المقروءة
+
+
 def lib_load():
+    """المكتبة من library.json. تُقرأ مرة لكل تعديل للملف: الواجهة تطلبها مع كل تقدّم في التعريب
+    (Futa Concoction: الواجهة توقفت 7 ثوانٍ في lib_load أثناء التعريب)."""
+    import copy
     try:
-        return _lib_dedupe(json.load(open(LIB_PATH, encoding="utf-8")))
+        st = os.stat(LIB_PATH)
+        sig = (st.st_mtime_ns, st.st_size)
+        if _LIB_CACHE[0] != sig:
+            with open(LIB_PATH, encoding="utf-8") as f:
+                _LIB_CACHE[1] = _lib_dedupe(json.load(f))
+            _LIB_CACHE[0] = sig
+        return copy.deepcopy(_LIB_CACHE[1])
     except Exception:  # noqa
+        _LIB_CACHE[0] = None
         return []
 
 
 def lib_save(items):
+    _LIB_CACHE[0] = None
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
         data = json.dumps(items, ensure_ascii=False, indent=1)

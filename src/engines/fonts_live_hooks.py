@@ -100,7 +100,9 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     function getSync(s) {
         try {
             var x = new XMLHttpRequest();
-            x.open("GET", url(s, 10), false);
+            // انتظار قصير: الطلب يوقف اللعبة كلها (Futa Concoction: «تأخير شديد من نص لنص» والتعريب لم يكتمل)؛
+            // إن لم تجهز الترجمة تُعرض الجملة كما هي وتُترجم في الخلفية للمرة القادمة
+            x.open("GET", url(s, 3), false);
             x.send();
             if (x.status === 200 && x.responseText) { return x.responseText; }
         } catch (e) { lastFail = Date.now(); }
@@ -128,6 +130,7 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
         if (sync) {
             var r = getSync(s);
             if (r) { cache[s] = r; return r; }
+            getAsync(s);
             return s;
         }
         getAsync(s);
