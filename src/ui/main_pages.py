@@ -343,6 +343,11 @@ def build_settings(self):
         _wr = cfg.get("win_runner", "")
         self.runner.setCurrentIndex(max(0, self.runner.findData("" if _wr == "auto" else _wr)))
         f4.addRow("التشغيل عبر:", self.runner)
+        if IS_LINUX and find_protons():  # نسخة Proton لكل ألعاب ويندوز (ولكل لعبة نسختها من صفحتها)
+            self.proton_ver = self.proton_combo(cfg.get("win_proton"))
+            self.proton_ver.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_proton", self.proton_ver.currentData()),
+                                                                     save_cfg(cfg), self.update_runner_status()))
+            f4.addRow("نسخة Proton:", self.proton_ver)
         rr = QtWidgets.QHBoxLayout()
         self.runner_app_lbl = label(os.path.basename(cfg.get("win_runner_app") or "") or "لم يُختر", "muted")
         rr.addWidget(button("اختيار تطبيق...", None, self.pick_runner_app))
@@ -770,9 +775,10 @@ def update_runner_status(self):
     found = detect_runners()
     names = dict(WIN_RUNNERS)
     parts = [("✔ " if k in found else "✘ ") + names[k].split(" (")[0]
-             for k in (["gamehub"] if sys.platform == "darwin" else []) + ["crossover"] + ([] if WINE_HIDDEN else ["wine"])]
-    k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"))
-    self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + names[k].split(" (")[0] if k else
+             for k in (["gamehub"] if sys.platform == "darwin" else ["proton"] if IS_LINUX else []) + ["crossover"]
+             + ([] if WINE_HIDDEN else ["wine"])]
+    k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"), cfg.get("win_proton"))
+    self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + runner_name(k, None, cfg) if k else
                                                    "   ←  لم تختر بعد؛ سيسألك البرنامج عند أول تشغيل"))
 
 def pick_runner_app(self):

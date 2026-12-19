@@ -745,7 +745,7 @@ def set_game_runner(self, p, k):
         msg = "✔ ستعمل اللعبة أصلياً بدون Wine"
     else:
         lib_set(p, native=False, runner=k)
-        msg = "✔ ستعمل اللعبة عبر " + dict(WIN_RUNNERS).get(k, k).split(" (")[0]
+        msg = "✔ ستعمل اللعبة عبر " + runner_name(k, lib_get(p), cfg)
     self.statusBar().showMessage(msg, 6000)
     QtCore.QTimer.singleShot(0, lambda: self.game_path == p and self.open_game(p))
 

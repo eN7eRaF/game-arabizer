@@ -3626,5 +3626,69 @@ class WolfReportArchives(unittest.TestCase):
         self.assertIn("Game.exe\t2", z.read("game/wolf/game_dir.txt").decode())
 
 
+class ProtonRunner(unittest.TestCase):
+    """لينكس وستيم دك: تشغيل ألعاب ويندوز من خارج Steam بنسخة Proton مثبتة، مختارة من قائمة منسدلة."""
+
+    def _steam(self):
+        steam = os.path.join(HOME, ".local", "share", "Steam")
+        sd = os.path.join(HOME, "sdcard")  # مكتبة ثانية (بطاقة SD) في libraryfolders.vdf
+        script = "#!/usr/bin/env python3\nimport json, os, sys\njson.dump({'argv': sys.argv[1:], 'env': dict(os.environ)}, " \
+                 "open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ran.json'), 'w'))\n"
+        made = []
+        for base, n in ((steam, "Proton 8.0"), (steam, "Proton 9.0 (Beta)"), (steam, "Proton - Experimental"),
+                        (sd, "Proton 7.0")):
+            d = os.path.join(base, "steamapps", "common", n)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "proton"), "w") as f:
+                f.write(script)
+            os.chmod(os.path.join(d, "proton"), 0o755)
+            made.append(d)
+        os.makedirs(os.path.join(steam, "steamapps", "common", "Proton EasyAntiCheat Runtime"), exist_ok=True)  # بلا proton
+        ge = os.path.join(steam, "compatibilitytools.d", "GE-Proton9-20")
+        os.makedirs(ge, exist_ok=True)
+        with open(os.path.join(ge, "proton"), "w") as f:
+            f.write(script)
+        os.chmod(os.path.join(ge, "proton"), 0o755)
+        with open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), "w") as f:
+            f.write('"libraryfolders"\n{\n "0"\n {\n  "path"  "%s"\n }\n "1"\n {\n  "path"  "%s"\n }\n}\n' % (steam, sd))
+        return steam, ge
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Proton لينكس فقط")
+    def test_find_pick_and_run(self):
+        steam, ge = self._steam()
+        names = [x["name"] for x in APP.find_protons()]
+        self.assertEqual(names, ["Proton 9.0 (Beta)", "Proton 8.0", "Proton 7.0", "Proton - Experimental", "GE-Proton9-20"])
+        self.assertEqual(APP.detect_runners().get("proton"), APP.find_protons()[0]["path"])
+        self.assertEqual(APP.pick_runner("proton", None, "GE-Proton9-20"), ("proton", os.path.join(ge, "proton")))
+        self.assertEqual(APP.pick_runner("proton", None, "محذوفة")[1], APP.find_protons()[0]["path"])  # الافتراضية
+        self.assertEqual(APP.runner_name("proton", {"proton": "GE-Proton9-20"}, {}), "GE-Proton9-20")
+        g = os.path.join(HOME, "WinGame")
+        os.makedirs(g, exist_ok=True)
+        exe = os.path.join(g, "Game.exe")
+        open(exe, "wb").close()
+        open(os.path.join(g, "winhttp.dll"), "wb").close()  # BepInEx
+        os.environ["PYTHONHOME"] = "/nonexistent-runtime"
+        try:
+            proc = APP.run_windows_exe(exe, "proton", os.path.join(ge, "proton"), g)
+            proc.wait(30)
+        finally:
+            os.environ.pop("PYTHONHOME", None)
+        ran = json.load(open(os.path.join(ge, "ran.json")))
+        self.assertEqual(ran["argv"], ["run", exe])
+        env = ran["env"]
+        self.assertTrue(env["STEAM_COMPAT_DATA_PATH"].startswith(os.path.join(APP.CACHE_DIR, "proton", "WinGame-")))
+        self.assertEqual(env["STEAM_COMPAT_INSTALL_PATH"], g)
+        self.assertIn("winhttp=n,b", env["WINEDLLOVERRIDES"])
+        self.assertNotIn("PYTHONHOME", env)
+        self.assertTrue(os.path.isfile(proc.arabizer_log))
+
+    def test_no_proton_off_linux(self):
+        if sys.platform.startswith("linux"):
+            self.assertIn("proton", dict(APP.WIN_RUNNERS))
+        else:
+            self.assertNotIn("proton", dict(APP.WIN_RUNNERS))
+            self.assertEqual(APP.find_protons(), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
