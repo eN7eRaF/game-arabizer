@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.99.3"
+VERSION = "5.100.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -20818,6 +20818,8 @@ if not sys.platform.startswith("linux"):
 WINE_HIDDEN = sys.platform == "darwin"
 if WINE_HIDDEN:
     WIN_RUNNERS = [x for x in WIN_RUNNERS if x[0] != "wine"]
+    # بدل Wine العادي: Wine مع طبقة رسم DirectX 10/11 (DXVK-macOS)، يُجهَّز تلقائياً أول مرة
+    WIN_RUNNERS.insert(3, ("builtin", "المشغّل المدمج (Wine + DXVK)"))
 NEED_RUNNER = "NEED_RUNNER"
 CX_BOTTLE = "GameArabizer"
 
@@ -20842,6 +20844,9 @@ def detect_runners():
         gh = _find_app(["GameHub"])
         if gh:
             r["gamehub"] = gh
+        b = builtin_ready()
+        if b:
+            r["builtin"] = b[0]
         for base in ("/Applications", os.path.expanduser("~/Applications")):
             cx = os.path.join(base, "CrossOver.app", "Contents", "SharedSupport", "CrossOver", "bin", "wine")
             if os.path.isfile(cx):
@@ -21155,6 +21160,118 @@ def wine_needs_gst():
     return sys.platform == "darwin" and not os.path.isdir("/Library/Frameworks/GStreamer.framework")
 
 
+# ---------------- المشغّل المدمج (ماك): Wine + DXVK-macOS، بلا GameHub ولا CrossOver ----------------
+# DXVK-macOS يحوّل DirectX 10/11 إلى Vulkan، وMoltenVK (مضمّن في Wine من Gcenx) يحوّله إلى Metal.
+# DirectX 9 والألعاب ثنائية الأبعاد: رسم Wine الداخلي يكفيها. DirectX 12 غير مدعوم (يحتاج D3DMetal من Apple).
+DXVK_TAG = "v1.10.3-20230507"
+DXVK_NAME = "dxvk-macOS-async-%s" % DXVK_TAG
+DXVK_URL = "https://github.com/Gcenx/DXVK-macOS/releases/download/%s/%s.tar.gz" % (DXVK_TAG, DXVK_NAME)
+DXVK_SHA256 = "f67d99d0a8eeedd7d406b283a3df9f939b5965acb00efcb33d0c6235c195a516"
+DXVK_DLLS = ("dxgi", "d3d11", "d3d10core")  # d3d9 يبقى من Wine: DXVK فوق MoltenVK ضعيف معه
+NEED_BUILTIN = "NEED_BUILTIN"
+
+
+def dxvk_dir():
+    return os.path.join(CACHE_DIR, "dxvk", DXVK_NAME)
+
+
+def builtin_ready():
+    """(wine، مجلد DXVK) إن كان المشغّل المدمج جاهزاً، وإلا None."""
+    wine, _app = find_wine()
+    d = dxvk_dir()
+    if wine and all(os.path.isfile(os.path.join(d, a, n + ".dll")) for a in ("x64", "x32") for n in DXVK_DLLS):
+        return wine, d
+    return None
+
+
+def install_dxvk(progress=None, step=print):
+    """يحمّل DXVK-macOS (7 ميغابايت، مرة واحدة) ويتحقق من بصمته."""
+    import hashlib
+    import shutil
+    step("⏳ تحميل DXVK-macOS (طبقة رسم DirectX 10/11، حوالي 7 ميغابايت)...")
+    arc = download(DXVK_URL, os.path.join(CACHE_DIR, "downloads", DXVK_NAME + ".tar.gz"), progress)
+    h = hashlib.sha256()
+    with open(arc, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    if h.hexdigest() != DXVK_SHA256:
+        os.remove(arc)
+        raise RuntimeError("ملف DXVK المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم")
+    base = os.path.dirname(dxvk_dir())
+    shutil.rmtree(dxvk_dir(), ignore_errors=True)
+    os.makedirs(base, exist_ok=True)
+    safe_extract(arc, base)
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    if not all(os.path.isfile(os.path.join(dxvk_dir(), a, n + ".dll")) for a in ("x64", "x32") for n in DXVK_DLLS):
+        raise RuntimeError("لم أجد ملفات DXVK بعد فك الضغط")
+
+
+def install_builtin(progress=None, step=print):
+    """يجهّز المشغّل المدمج: Wine (من «فحص Wine») ثم DXVK-macOS."""
+    rep = wine_doctor(step, lambda m: None, install_wine=True, install_gst=False, progress=progress)
+    bad = [r for r in rep if not r[1] and r[0] != "GStreamer"]
+    if bad or not rep:
+        raise RuntimeError("تعذر تجهيز Wine: %s" % ("، ".join("%s (%s)" % (r[0], r[2]) for r in bad) or "لم يكتمل الفحص"))
+    if not builtin_ready():
+        install_dxvk(progress, step)
+    if not builtin_ready():
+        raise RuntimeError("المشغّل المدمج لم يكتمل")
+
+
+def game_dx_api(root, exe):
+    """إصدار DirectX الذي تستخدمه اللعبة («12» أو «11» أو «9» أو «»)، من أسماء المكتبات داخل exe وملفات dll بجانبه."""
+    files = [exe]
+    for d in {os.path.dirname(exe), root or ""}:
+        try:
+            files += [os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".dll")]
+        except OSError:
+            pass
+    seen = set()
+    for f in files[:40]:
+        try:
+            if os.path.getsize(f) > 200 * 1024 * 1024:
+                continue
+            with open(f, "rb") as fh:
+                data = fh.read().lower()
+        except OSError:
+            continue
+        for v in (b"d3d12.dll", b"d3d11.dll", b"d3d10.dll", b"d3d9.dll"):
+            if v in data:
+                seen.add(v)
+    if b"d3d11.dll" in seen or b"d3d10.dll" in seen:
+        return "11"  # Unity وUnreal تحمل اسم d3d12 أيضاً لكنها تعمل بـ DX11 افتراضياً
+    if b"d3d12.dll" in seen:
+        return "12"
+    return "9" if b"d3d9.dll" in seen else ""
+
+
+def builtin_game_prefix(root):
+    """بيئة Wine خاصة بكل لعبة (حفظها وإعداداتها) في ~/.game_arabizer/wine-games/."""
+    import hashlib
+    key = os.path.abspath(root)
+    slug = re.sub(r"[^\w.-]+", "_", os.path.basename(key.rstrip("/")))[:40] or "game"
+    return os.path.join(CACHE_DIR, "wine-games", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
+
+
+def builtin_command(wine, dxvk, exe, prefix, dx):
+    """أمر sh: يجهّز البيئة أول مرة، ينسخ DXVK إليها (لـ DirectX 10/11)، ثم يشغّل اللعبة.
+    لا يُكتب شيء في مجلد اللعبة."""
+    q = lambda s: "'" + s.replace("'", "'\\''") + "'"  # noqa: E731
+    lines = ["set -e", "if [ ! -f %s ]; then %s wineboot -i; %s/wineserver -w || true; fi"
+             % (q(os.path.join(prefix, "system.reg")), q(wine), q(os.path.dirname(wine)))]
+    if dx == "11":
+        win = os.path.join(prefix, "drive_c", "windows")
+        for arch, sub in (("x64", "system32"), ("x32", "syswow64")):
+            for n in DXVK_DLLS:
+                lines.append("[ -d %s ] && cp -f %s %s/" % (q(os.path.join(win, sub)), q(os.path.join(dxvk, arch, n + ".dll")),
+                                                         q(os.path.join(win, sub))) + " || true")
+    lines.append("exec %s %s" % (q(wine), q(exe)))
+    return ["/bin/sh", "-c", "\n".join(lines)]
+
+
 def run_windows_exe(exe, kind, tool, root=None):
     """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية)."""
     import subprocess
@@ -21191,8 +21308,32 @@ def run_windows_exe(exe, kind, tool, root=None):
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
+    if kind == "builtin":
+        ready = builtin_ready()
+        if not ready:
+            raise RuntimeError("المشغّل المدمج غير مجهّز")
+        wine, dxvk = ready
+        dx = game_dx_api(root or cwd, exe)
+        prefix = builtin_game_prefix(root or cwd)
+        os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        env["WINEPREFIX"] = prefix
+        env.setdefault("WINEDEBUG", "err+all,fixme-all")
+        if dx == "11":
+            env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
+                                               + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
+            env.setdefault("DXVK_ASYNC", "1")  # أقل تقطيعاً أثناء بناء المظللات أول مرة
+        logp = os.path.join(CACHE_DIR, "logs", "builtin_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        cmd = builtin_command(wine, dxvk, exe, prefix, dx)
+        lf = open(logp, "w", encoding="utf-8", errors="replace")
+        lf.write("DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s\n$ %s\n" % (dx or "?", DXVK_TAG if dx == "11" else "-",
+                                                                         env.get("WINEDLLOVERRIDES", ""), cmd[-1]))
+        lf.flush()
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p.arabizer_log = logp
+        return p
     if kind in ("wine", "crossover"):
-        logp = os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
+        logp =os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         lf = open(logp, "w", encoding="utf-8", errors="replace")
         lf.write("$ %s %s\n" % (tool, exe))
@@ -24086,6 +24227,12 @@ def launch_game(entry):
             pref = entry.get("runner") or c.get("win_runner", "")
             if pref == "auto":  # إعداد قديم
                 pref = ""
+            if pref == "builtin" and sys.platform == "darwin":
+                if not builtin_ready():
+                    return None, NEED_BUILTIN
+                if game_dx_api(entry.get("path") or cwd, t) == "12":
+                    return None, "هذه اللعبة تعمل بـ DirectX 12، والمشغّل المدمج يدعم حتى DirectX 11.\n" \
+                                 "شغّلها عبر GameHub أو CrossOver (من «طريقة التشغيل» في صفحة اللعبة)."
             rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"),
                                    entry.get("proton") or c.get("win_proton"))
             if not rk:
@@ -36090,6 +36237,11 @@ def qt_gui():
             if err == "NEED_NWJS":
                 self.install_nwjs_ui(lambda: self.play(p))
                 return
+            if err == NEED_BUILTIN:
+                self.install_runtime_ui(install_builtin, "المشغّل المدمج",
+                                        "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
+                                        lambda: self.play(p), title="المشغّل المدمج")
+                return
             if err == "NEED_JAVA":
                 self.install_runtime_ui(lambda pr, st: java_install(st or (lambda m: None), pr), "Java",
                                         "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)...",
@@ -37567,10 +37719,13 @@ def qt_gui():
             for k, t in WIN_RUNNERS[1:]:
                 if k == "custom":
                     continue
+                ok = k in found or k == "builtin"  # المدمج يُجهَّز تلقائياً عند أول تشغيل
                 rb = QtWidgets.QRadioButton(t + ("" if k in found else (
-                    "   (غير مثبت — ثبّته من Steam)" if k == "proton" else "   (غير مثبت)")))
-                rb.setEnabled(k in found)
-                rb.setChecked(k == cur and k in found)
+                    "   (غير مثبت — ثبّته من Steam)" if k == "proton" else
+                    "   (يُجهَّز تلقائياً أول مرة)" if k == "builtin" else "   (غير مثبت)")))
+                rb.setObjectName("runner_" + k)
+                rb.setEnabled(ok)
+                rb.setChecked(k == cur and ok)
                 grp.addButton(rb)
                 v.addWidget(rb)
                 opts.append((rb, k, None))
@@ -37580,6 +37735,9 @@ def qt_gui():
                     rb.toggled.connect(pcb.setEnabled)
                     v.addWidget(pcb)
                     v.addWidget(label("لكل لعبة مجلد Proton خاص بها (حفظها وإعداداتها).", "muted", True))
+                if k == "builtin":
+                    v.addWidget(label("مجاني ومدمج: DirectX 9 و10 و11، وكل لعبة لها بيئة خاصة. "
+                                      "ألعاب DirectX 12 تحتاج GameHub أو CrossOver.", "muted", True))
             app_path = [e.get("runner_app") or cfg.get("win_runner_app") or ""]
             rc = QtWidgets.QRadioButton("تطبيق آخر: " + (os.path.basename(app_path[0]) or "اختر..."))
             rc.setChecked(cur == "custom")
@@ -39431,7 +39589,7 @@ def qt_gui():
             found = detect_runners()
             names = dict(WIN_RUNNERS)
             parts = [("✔ " if k in found else "✘ ") + names[k].split(" (")[0]
-                     for k in (["gamehub"] if sys.platform == "darwin" else ["proton"] if IS_LINUX else []) + ["crossover"]
+                     for k in (["gamehub", "builtin"] if sys.platform == "darwin" else ["proton"] if IS_LINUX else []) + ["crossover"]
                      + ([] if WINE_HIDDEN else ["wine"])]
             k, _ = pick_runner(cfg.get("win_runner", ""), cfg.get("win_runner_app"), cfg.get("win_proton"))
             self.runner_found.setText("   ".join(parts) + ("   ←  المختار: " + runner_name(k, None, cfg) if k else
@@ -44739,7 +44897,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3901), ('engines/system4.py', 4663), ('engines/electron_js.py', 5054), ('translation/translator.py', 5400), ('engines/presets_detect.py', 6243), ('engines/html_unreal_wolf.py', 6576), ('engines/godot_kirikiri.py', 7920), ('engines/libgdx_java.py', 8676), ('platform/install_patches.py', 9363), ('engines/unity_infile.py', 10387), ('engines/fonts_live_hooks.py', 12191), ('engines/renpy_runtime.py', 13681), ('translation/original_mode.py', 14596), ('translation/names_live_server.py', 14745), ('translation/controller.py', 15254), ('library/library.py', 16185), ('library/covers_sgdb.py', 17017), ('library/youtube.py', 18137), ('library/versions_discovery.py', 18279), ('library/stores.py', 18846), ('library/storage.py', 19876), ('library/downloads.py', 20068), ('library/game_versions.py', 20659), ('runners/wine_nwjs.py', 20811), ('runners/qsp_mkxp.py', 21484), ('runners/godot_runner.py', 22831), ('runners/love_nw_runner.py', 22973), ('runners/electron_runner.py', 23154), ('support/reports.py', 23271), ('engines/renpy_sdk_xunity.py', 23747), ('translation/arabize_game.py', 24271), ('screen/screen_core.py', 24731), ('ui/cli.py', 26232), ('ui/tk_gui.py', 26297), ('ui/qt_config.py', 26862), ('ui/qt_start.py', 27266), ('ui/widgets_basic.py', 27421), ('ui/widgets_pages.py', 29255), ('ui/screen_overlay.py', 31049), ('ui/web_portal.py', 31529), ('ui/main_window.py', 31580), ('bigscreen/main_bigscreen.py', 31953), ('ui/main_library.py', 32065), ('ui/main_game_page.py', 32943), ('ui/main_game_quality.py', 33897), ('ui/main_operations.py', 34047), ('ui/main_downloads.py', 35236), ('ui/main_game_update.py', 35809), ('ui/main_play.py', 36007), ('ui/main_screen.py', 36493), ('update/main_update.py', 36914), ('ui/main_accounts_media.py', 37057), ('ui/main_stores.py', 37845), ('ui/main_web.py', 38413), ('ui/main_pages.py', 38658), ('ui/main_settings_extra.py', 39626), ('ui/main_nav.py', 40119), ('ui/main_jobs.py', 40323), ('ui/main_editor.py', 41125), ('ui/main_shared.py', 41490), ('bigscreen/gamepad.py', 41816), ('ui/qt_run.py', 42728), ('update/runtime_update.py', 42867), ('update/web_helper.py', 43082), ('update/sync.py', 43445), ('library/shared_library.py', 43666), ('update/icons.py', 44082), ('update/launch.py', 44743)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3901), ('engines/system4.py', 4663), ('engines/electron_js.py', 5054), ('translation/translator.py', 5400), ('engines/presets_detect.py', 6243), ('engines/html_unreal_wolf.py', 6576), ('engines/godot_kirikiri.py', 7920), ('engines/libgdx_java.py', 8676), ('platform/install_patches.py', 9363), ('engines/unity_infile.py', 10387), ('engines/fonts_live_hooks.py', 12191), ('engines/renpy_runtime.py', 13681), ('translation/original_mode.py', 14596), ('translation/names_live_server.py', 14745), ('translation/controller.py', 15254), ('library/library.py', 16185), ('library/covers_sgdb.py', 17017), ('library/youtube.py', 18137), ('library/versions_discovery.py', 18279), ('library/stores.py', 18846), ('library/storage.py', 19876), ('library/downloads.py', 20068), ('library/game_versions.py', 20659), ('runners/wine_nwjs.py', 20811), ('runners/qsp_mkxp.py', 21625), ('runners/godot_runner.py', 22972), ('runners/love_nw_runner.py', 23114), ('runners/electron_runner.py', 23295), ('support/reports.py', 23412), ('engines/renpy_sdk_xunity.py', 23888), ('translation/arabize_game.py', 24418), ('screen/screen_core.py', 24878), ('ui/cli.py', 26379), ('ui/tk_gui.py', 26444), ('ui/qt_config.py', 27009), ('ui/qt_start.py', 27413), ('ui/widgets_basic.py', 27568), ('ui/widgets_pages.py', 29402), ('ui/screen_overlay.py', 31196), ('ui/web_portal.py', 31676), ('ui/main_window.py', 31727), ('bigscreen/main_bigscreen.py', 32100), ('ui/main_library.py', 32212), ('ui/main_game_page.py', 33090), ('ui/main_game_quality.py', 34044), ('ui/main_operations.py', 34194), ('ui/main_downloads.py', 35383), ('ui/main_game_update.py', 35956), ('ui/main_play.py', 36154), ('ui/main_screen.py', 36645), ('update/main_update.py', 37066), ('ui/main_accounts_media.py', 37209), ('ui/main_stores.py', 38003), ('ui/main_web.py', 38571), ('ui/main_pages.py', 38816), ('ui/main_settings_extra.py', 39784), ('ui/main_nav.py', 40277), ('ui/main_jobs.py', 40481), ('ui/main_editor.py', 41283), ('ui/main_shared.py', 41648), ('bigscreen/gamepad.py', 41974), ('ui/qt_run.py', 42886), ('update/runtime_update.py', 43025), ('update/web_helper.py', 43240), ('update/sync.py', 43603), ('library/shared_library.py', 43824), ('update/icons.py', 44240), ('update/launch.py', 44901)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
