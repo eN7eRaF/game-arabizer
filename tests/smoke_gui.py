@@ -1115,6 +1115,17 @@ def drive():
 
         state["step"] = "game update versions"  # زر «تحديث»: النسخة الجديدة إصدار ثانٍ للبطاقة نفسها، ثم سؤال القديمة
         app_mod.lib_set(rpgm, page_url="https://f95zone.to/threads/tiny-test-quest.424242/", new_ver="2.0")
+        # Sentry APP-4: تحديث ينتظر من جلسة سابقة ومدير التنزيلات لم يبدأ بعد ← صفحة اللعبة كانت ترمي AttributeError
+        app_mod.dl_enqueue({"store": "f95", "id": "424242", "key": "f95:424242@2.0", "title": "Tiny v2.0",
+                            "url": "https://f95zone.to/threads/tiny-test-quest.424242/"})
+        app_mod.dl_update("f95:424242@2.0", status="browser", update_of=rpgm, ver="2.0")
+        app_mod.lib_set(rpgm, upd_key="f95:424242@2.0", upd_to="2.0")
+        for a_ in ("dl_ready", "dl_prog"):
+            w.__dict__.pop(a_, None)
+        w.open_game(rpgm)
+        yield 600
+        app_mod.dl_cancel("f95:424242@2.0")
+        app_mod.lib_set(rpgm, upd_key=None, upd_to=None)
         w.open_game(rpgm)
         yield 600
         assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "gameUpdateBtn"

@@ -31,6 +31,9 @@ def game_update_start(self, p):
 
 def game_update_progress_card(self, p, e):
     """مكان إشعار «نسخة جديدة»: تقدّم التحديث (التنزيل ← التثبيت ← نقل الحفظ والترجمات ← تعريب الجديد)."""
+    # بعد إعادة فتح البرنامج والتحديث ينتظر: مدير التنزيلات لم يبدأ بعد (Sentry GAME-ARABIZER-APP-4:
+    # «'Main' object has no attribute 'dl_prog'»)، وبدونه لا يُلتقط ملف التحديث من مجلد التنزيلات أيضاً
+    self.dl_boot()
     box = QtWidgets.QFrame()
     v = QtWidgets.QVBoxLayout(box)
     v.setContentsMargins(0, 0, 0, 0)
