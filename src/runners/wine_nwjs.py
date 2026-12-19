@@ -145,6 +145,33 @@ def runner_name(k, entry=None, c=None):
     return dict(WIN_RUNNERS).get(k, k or "").split(" (")[0]
 
 
+def _vdf_value(path, key):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            m = re.search(r'"%s"\s+"([^"]*)"' % re.escape(key), f.read())
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def proton_command(tool, exe):
+    """أمر تشغيل Proton كما يفعل Steam: نسخ Proton الحديثة تعمل داخل «Steam Linux Runtime» (sniper) الذي
+    يطلبه toolmanifest.vdf. تشغيل proton مباشرة بدونه يفتح Wine بلا اللعبة (تقرير ستيم دك، Proton 11).
+    يعيد (الأمر، مجلدات الأدوات لـ STEAM_COMPAT_TOOL_PATHS)."""
+    pdir = os.path.dirname(tool)
+    need = _vdf_value(os.path.join(pdir, "toolmanifest.vdf"), "require_tool_appid")
+    if need:
+        for root in _steam_roots():
+            for lib in _steam_libraries(root):
+                inst = _vdf_value(os.path.join(lib, "steamapps", "appmanifest_%s.acf" % need), "installdir")
+                rt = os.path.join(lib, "steamapps", "common", inst) if inst else ""
+                entry = os.path.join(rt, "_v2-entry-point")
+                if inst and os.path.isfile(entry):
+                    return ([entry, "--verb=waitforexitandrun", "--", tool, "waitforexitandrun", exe],
+                            [pdir, rt])
+    return [tool, "run", exe], [pdir]  # Proton قديم لا يطلب بيئة تشغيل، أو البيئة غير مثبتة
+
+
 def proton_game_prefix(root):
     """مجلد Proton خاص بكل لعبة (حفظها وإعداداتها) في ~/.game_arabizer/proton/."""
     import hashlib
@@ -344,10 +371,14 @@ def run_windows_exe(exe, kind, tool, root=None):
         env["STEAM_COMPAT_DATA_PATH"] = proton_game_prefix(root or cwd)
         env["STEAM_COMPAT_INSTALL_PATH"] = root or cwd
         env.setdefault("STEAM_COMPAT_CLIENT_INSTALL_PATH", (_steam_roots() or [os.path.expanduser("~/.steam/root")])[0])
+        cmd, tools = proton_command(tool, exe)
+        env["STEAM_COMPAT_TOOL_PATHS"] = ":".join(tools)
+        for k_ in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):  # لعبة من خارج Steam
+            env.setdefault(k_, "0")
         lf = open(logp, "w", encoding="utf-8", errors="replace")
-        lf.write("$ %s run %s\n" % (tool, exe))
+        lf.write("$ %s\n" % " ".join(cmd))
         lf.flush()
-        p = subprocess.Popen([tool, "run", exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
         return p
     if kind in ("wine", "crossover"):
