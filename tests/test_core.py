@@ -1881,6 +1881,7 @@ class BuiltinRunner(unittest.TestCase):
         pre = env["WINEPREFIX"]
         self.assertFalse(os.path.abspath(pre).startswith(os.path.abspath(self.game)), pre)  # لا كتابة في مجلد اللعبة
         self.assertIn("dxgi,d3d11,d3d10core=n,b", env["WINEDLLOVERRIDES"])
+        self.assertEqual(env["MVK_CONFIG_LOG_LEVEL"], "1")  # تقرير NTR Isekai: تحذيرات MoltenVK أغرقت السجل
         self.assertIn("system32", script)
         self.assertIn("syswow64", script)
         self.assertTrue(script.rstrip().endswith("'%s'" % self.exe), script)
@@ -3913,6 +3914,53 @@ class F95ComAttachments(unittest.TestCase):
         self.assertEqual(APP._f95_img("https://preview.f95zone.com/2024/01/1_a.png"),
                          "https://attachments.f95zone.com/2024/01/1_a.png")
         self.assertEqual(APP._f95_img("//preview.f95zone.to/x/y.jpg"), "https://attachments.f95zone.to/x/y.jpg")
+
+
+class ReportRunnerEvidence(unittest.TestCase):
+    """تقرير NTR Isekai (5.105.0): سجل BepInEx في التقرير من أول تشغيل (12/12) لا من آخره، وسجل المشغّل المدمج
+    وصل نهايته فقط (تحذيرات MoltenVK) بلا سطر الإعدادات. وتقرير Castle in the Clouds: محرك غير معروف بلا عيّنة
+    من ملف بياناته. التقرير الآن: بداية السجل الطويل ونهايته، ووقت تعديل سجلات الإضافات مقابل آخر تشغيل،
+    وبداية أكبر الملفات بالست عشري."""
+
+    def test_stale_plugin_log_and_heads(self):
+        import zipfile
+        g = os.path.join(HOME, "report-evidence-game")
+        os.makedirs(os.path.join(g, "BepInEx"), exist_ok=True)
+        lp = os.path.join(g, "BepInEx", "LogOutput.log")
+        _write(lp, "[Message: Preloader] BepInEx 6.0.0 - Game (12/12/2026 9:34:32 PM)\n")
+        old = time.time() - 8 * 86400
+        os.utime(lp, (old, old))
+        with open(os.path.join(g, "data_s.bin"), "wb") as f:
+            f.write(b"ARC1\x00\x01" + b"\x00" * 2000)
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        os.makedirs(logs, exist_ok=True)
+        big = os.path.join(logs, "builtin_evidence_game.log")
+        _write(big, "DirectX: 11 | DXVK: v1 | WINEDLLOVERRIDES=winhttp=n,b\n" + "[mvk-warn] spam\n" * 30000)
+        try:
+            out = APP.make_report({"name": "Evidence", "path": g, "engine": "custom", "last_played": time.time()})
+            with zipfile.ZipFile(out) as z:
+                log = z.read("logs/builtin_evidence_game.log")
+                self.assertTrue(log.startswith(b"DirectX: 11"), log[:80])
+                self.assertIn(b"bytes cut", log)
+                mt = z.read("game/plugin_logs_mtime.txt").decode()
+                self.assertIn("BepInEx/LogOutput.log\t%d" % int(old), mt)
+            r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out, "--out",
+                                os.path.join(HOME, "evidence-out")], capture_output=True, text=True)
+            self.assertIn("أقدم من آخر تشغيل", r.stdout, r.stdout + r.stderr)
+        finally:
+            os.remove(big)
+        c = os.path.join(HOME, "report-custom-game")  # Castle in the Clouds: game_s.exe + data_s.bin
+        os.makedirs(c, exist_ok=True)
+        with open(os.path.join(c, "data_s.bin"), "wb") as f:
+            f.write(b"ARC1\x00\x01" + b"\x00" * 2000)
+        with open(os.path.join(c, "game_s.exe"), "wb") as f:
+            f.write(b"MZ" + b"\x00" * 100)
+        self.assertEqual(APP.detect_game(c).get("engine"), "custom")
+        with zipfile.ZipFile(APP.make_report({"name": "Castle", "path": c, "engine": "custom"})) as z:
+            heads = z.read("game/file_heads.txt").decode()
+        self.assertIn("data_s.bin\t2006", heads)
+        self.assertIn("41 52 43 31 00 01", heads)
+        self.assertNotIn("game_s.exe", heads)
 
 
 class SafeExtract(unittest.TestCase):
