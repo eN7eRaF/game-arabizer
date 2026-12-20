@@ -1033,7 +1033,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                       # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
                       "HandleRichText": "False"},
     })
-    if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"]:
+    # لعبة بلا AssetBundle: «اختر الخط» القديم (حزمة) لا يُحمَّل أبداً، فلا نعيد كتابته في إعدادات XUnity
+    if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"] and not no_bundles:
         try:
             if _apply_tmp_choice(root, u, choice, log):
                 log("خط TextMeshPro (اختيارك): " + choice.split("|", 1)[1])

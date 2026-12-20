@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.105.2"
+VERSION = "5.105.3"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -10924,7 +10924,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                       # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
                       "HandleRichText": "False"},
     })
-    if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"]:
+    # لعبة بلا AssetBundle: «اختر الخط» القديم (حزمة) لا يُحمَّل أبداً، فلا نعيد كتابته في إعدادات XUnity
+    if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"] and not no_bundles:
         try:
             if _apply_tmp_choice(root, u, choice, log):
                 log("خط TextMeshPro (اختيارك): " + choice.split("|", 1)[1])
@@ -11525,6 +11526,34 @@ def _uf_latin_base():
     return None
 
 
+def uf_tmp_font_diag(rel, data, fonts):
+    """سطر تشخيص لخط TextMeshPro: مصدره (كائن Font في الملف نفسه) وطريقة ملء أطلسه.
+    في TMP 3.2+ بعد m_SourceFontFile (PPtr: int fileID + long pathID) يأتي m_SourceFontFilePath ثم
+    m_AtlasPopulationMode (0 ثابت: الحروف في الأطلس فقط، 1 ديناميكي: يرسمها من الخط، 2 من خطوط النظام).
+    الخط الثابت لا يأخذ الحروف العربية المدموجة في الخطوط (تقرير NTR Isekai: النص فارغ)."""
+    try:
+        name, _ = _uf_str(data, 28)
+    except Exception:  # noqa
+        name = "?"
+    src, mode = "none", "?"
+    for pid, fname in fonts.items():
+        k = data.find(_st.pack("<iq", 0, pid), 28)
+        if k < 0:
+            continue
+        src = "%s(%d)" % (fname, pid)
+        try:
+            n = _st.unpack("<i", data[k + 12:k + 16])[0]
+            if 0 <= n < 1024:
+                q = k + 16 + n
+                q += (-q) & 3
+                mode = str(_st.unpack("<i", data[q:q + 4])[0])
+        except _st.error:
+            pass
+        break
+    return "TMP_FontAsset %s | %s | %d bytes | source %s | atlasPopulationMode %s | head %s" % (
+        rel, name, len(data), src, mode, data[28:28 + 400].hex())
+
+
 def uf_font_blob(data):
     """موضع بيانات ملف الخط (TTF/OTF) داخل كائن Font: (موضع الطول، الطول) أو None."""
     for sig in UF_SFNT:
@@ -12110,6 +12139,13 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         f_texts, f_fonts, f_fdiag, f_diag, f_mb = [], 0, [], [], {}
         f_seen = set()
         for node, sf in sfs:
+            sf_fonts = {}  # pathID ← اسم الخط: لمعرفة مصدر كل خط TextMeshPro
+            for o in sf.objects:
+                if o[3] == UF_CLASS_FONT and o[2] <= 64 << 20:
+                    try:
+                        sf_fonts[o[0]] = (uf_font_parse(sf.obj_data(o)) or {}).get("name") or "?"
+                    except Exception:  # noqa
+                        pass
             for o in sf.objects:
                 if o[3] not in (UF_CLASS_MONOBEHAVIOUR, UF_CLASS_TEXTASSET, UF_CLASS_TEXTMESH, UF_CLASS_FONT):
                     continue
@@ -12133,6 +12169,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
                 if o[3] == UF_CLASS_MONOBEHAVIOUR:
                     try:  # تشخيص: أي أصناف فيها نصوص قصيرة لم نأخذها؟ (جداول ترجمة بأسماء غير معروفة)
                         cls = _uf_script_of(sf, data, scripts) or "?"
+                        if cls.endswith("TMP_FontAsset") and len(f_fdiag) < 30:
+                            f_fdiag.append(uf_tmp_font_diag(rel, data, sf_fonts))
                         lib_s = [x for q, _, x in uf_scan_strings(data, 28) if q >= 32 and _uf_wanted(x, True, src_lang)]
                         if lib_s:
                             c = f_mb.setdefault(cls, [0, 0, 0, []])
@@ -12332,6 +12370,17 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
         _uf_cff_to_glyf(base)
     if "glyf" not in base:
         return None
+    if "fvar" in base:
+        # خط متغيّر (Caveat و Playpen Sans في NTR Isekai): جدول gvar مقاس على عدد حروفه، فإضافة حروف تجعله غير صالح
+        # (fontTools: gvar 1034 حرفاً والخط 2201). نثبّته على الوزن الافتراضي أولاً فيصير خطاً عادياً
+        try:
+            from fontTools.varLib import instancer
+            base = instancer.instantiateVariableFont(
+                base, {a.axisTag: a.defaultValue for a in base["fvar"].axes}, updateFontNames=False)
+        except Exception:  # noqa
+            for t in ("fvar", "gvar", "HVAR", "VVAR", "MVAR", "avar", "STAT", "cvar"):
+                if t in base:
+                    del base[t]
     if base["head"].unitsPerEm != ar["head"].unitsPerEm:
         from fontTools.ttLib.scaleUpem import scale_upem
         scale_upem(ar, base["head"].unitsPerEm)
@@ -12368,6 +12417,8 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
         order.append(new)
         glyf.glyphs[new] = gl
         hmtx.metrics[new] = ar["hmtx"].metrics[g]
+        if "vmtx" in base:  # خط فيه مقاييس عمودية (Playpen Sans): كل حرف يحتاج سطراً فيها وإلا فشل الحفظ
+            base["vmtx"].metrics[new] = (base["head"].unitsPerEm, 0)
         return new
     for cp, g in sorted(want.items()):
         n = add(g)
@@ -46261,7 +46312,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10937), ('engines/fonts_live_hooks.py', 12741), ('engines/renpy_runtime.py', 14239), ('engines/renpy_web.py', 15163), ('translation/original_mode.py', 15267), ('translation/names_live_server.py', 15416), ('translation/controller.py', 16007), ('library/library.py', 16940), ('library/covers_sgdb.py', 17786), ('library/youtube.py', 18906), ('library/versions_discovery.py', 19048), ('library/stores.py', 19617), ('library/storage.py', 20660), ('library/downloads.py', 20852), ('library/game_versions.py', 21443), ('runners/wine_nwjs.py', 21595), ('runners/qsp_mkxp.py', 22412), ('runners/godot_runner.py', 23759), ('runners/love_nw_runner.py', 23901), ('runners/electron_runner.py', 24082), ('support/reports.py', 24199), ('engines/renpy_sdk_xunity.py', 24871), ('translation/arabize_game.py', 25405), ('screen/screen_core.py', 25872), ('ui/cli.py', 27440), ('ui/tk_gui.py', 27505), ('ui/qt_config.py', 28070), ('ui/qt_start.py', 28474), ('ui/widgets_basic.py', 28647), ('ui/widgets_pages.py', 30481), ('ui/screen_overlay.py', 32275), ('ui/web_portal.py', 32869), ('ui/main_window.py', 32920), ('bigscreen/main_bigscreen.py', 33293), ('ui/main_library.py', 33405), ('ui/main_game_page.py', 34283), ('ui/main_game_quality.py', 35245), ('ui/main_operations.py', 35395), ('ui/main_downloads.py', 36598), ('ui/main_game_update.py', 37171), ('ui/main_play.py', 37422), ('ui/main_screen.py', 37913), ('update/main_update.py', 38393), ('ui/main_accounts_media.py', 38536), ('ui/main_stores.py', 39330), ('ui/main_web.py', 39898), ('ui/main_pages.py', 40143), ('ui/main_settings_extra.py', 41111), ('ui/main_nav.py', 41604), ('ui/main_jobs.py', 41808), ('ui/main_editor.py', 42611), ('ui/main_shared.py', 42976), ('bigscreen/gamepad.py', 43302), ('ui/qt_run.py', 44242), ('update/runtime_update.py', 44389), ('update/web_helper.py', 44604), ('update/sync.py', 44967), ('library/shared_library.py', 45188), ('update/icons.py', 45604), ('update/launch.py', 46265)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12792), ('engines/renpy_runtime.py', 14290), ('engines/renpy_web.py', 15214), ('translation/original_mode.py', 15318), ('translation/names_live_server.py', 15467), ('translation/controller.py', 16058), ('library/library.py', 16991), ('library/covers_sgdb.py', 17837), ('library/youtube.py', 18957), ('library/versions_discovery.py', 19099), ('library/stores.py', 19668), ('library/storage.py', 20711), ('library/downloads.py', 20903), ('library/game_versions.py', 21494), ('runners/wine_nwjs.py', 21646), ('runners/qsp_mkxp.py', 22463), ('runners/godot_runner.py', 23810), ('runners/love_nw_runner.py', 23952), ('runners/electron_runner.py', 24133), ('support/reports.py', 24250), ('engines/renpy_sdk_xunity.py', 24922), ('translation/arabize_game.py', 25456), ('screen/screen_core.py', 25923), ('ui/cli.py', 27491), ('ui/tk_gui.py', 27556), ('ui/qt_config.py', 28121), ('ui/qt_start.py', 28525), ('ui/widgets_basic.py', 28698), ('ui/widgets_pages.py', 30532), ('ui/screen_overlay.py', 32326), ('ui/web_portal.py', 32920), ('ui/main_window.py', 32971), ('bigscreen/main_bigscreen.py', 33344), ('ui/main_library.py', 33456), ('ui/main_game_page.py', 34334), ('ui/main_game_quality.py', 35296), ('ui/main_operations.py', 35446), ('ui/main_downloads.py', 36649), ('ui/main_game_update.py', 37222), ('ui/main_play.py', 37473), ('ui/main_screen.py', 37964), ('update/main_update.py', 38444), ('ui/main_accounts_media.py', 38587), ('ui/main_stores.py', 39381), ('ui/main_web.py', 39949), ('ui/main_pages.py', 40194), ('ui/main_settings_extra.py', 41162), ('ui/main_nav.py', 41655), ('ui/main_jobs.py', 41859), ('ui/main_editor.py', 42662), ('ui/main_shared.py', 43027), ('bigscreen/gamepad.py', 43353), ('ui/qt_run.py', 44293), ('update/runtime_update.py', 44440), ('update/web_helper.py', 44655), ('update/sync.py', 45018), ('library/shared_library.py', 45239), ('update/icons.py', 45655), ('update/launch.py', 46316)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
