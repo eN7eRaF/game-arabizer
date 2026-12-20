@@ -1555,6 +1555,80 @@ def x11_overlay_window(wid):
         return False
 
 
+# ---- وضع الألعاب في ستيم دك (gamescope) ----
+# لا مدير نوافذ يكتب قائمة النوافذ (فنافذة «اختر اللعبة» كانت فارغة)، وألعاب Proton ترسم صورتها لـ gamescope مباشرة
+# فلا يراها التصوير العادي. gamescope ينشر صورة الشاشة كاملة في PipeWire (ما يستخدمه تسجيل Steam)، فنصوّر منها
+# بأدوات النظام: pw-dump (أي مصدر فيديو ومقاسه) وgst-launch-1.0 (إطار خام RGB بلا إضافات gstreamer إضافية).
+def gamescope_session():
+    e = os.environ
+    return sys.platform.startswith("linux") and bool(
+        "gamescope" in (e.get("XDG_CURRENT_DESKTOP") or "").lower() or e.get("GAMESCOPE_WAYLAND_DISPLAY")
+        or e.get("SteamGamepadUI"))
+
+
+def _sys_bin_env():
+    """بيئة لأدوات النظام: بلا مكتبات بايثون/Qt المرفقة مع البرنامج (تُفسد gst-launch وpw-dump)."""
+    env = dict(os.environ)
+    for k in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH", "GST_PLUGIN_PATH",
+              "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SCANNER", "GIO_MODULE_DIR", "QT_PLUGIN_PATH"):
+        env.pop(k, None)
+    return env
+
+
+def gamescope_pick_node(nodes):
+    """من مخرجات pw-dump: (رقم المصدر، عرض، ارتفاع) لصورة gamescope (أو أول مصدر فيديو)، أو None."""
+    best = None
+    for n in nodes or []:
+        info = n.get("info") or {}
+        props = info.get("props") or {}
+        if props.get("media.class") != "Video/Source":
+            continue
+        w = h = 0
+        for fmt in (info.get("params") or {}).get("EnumFormat") or []:
+            sz = fmt.get("size") or {}
+            if isinstance(sz, dict) and sz.get("width") and sz.get("height"):
+                w, h = int(sz["width"]), int(sz["height"])
+                break
+        cand = (int(n.get("id") or 0), w, h)
+        if props.get("node.name") == "gamescope":
+            return cand
+        best = best or cand
+    return best
+
+
+def gamescope_node():
+    import subprocess
+    out = subprocess.run(["pw-dump"], capture_output=True, timeout=5, env=_sys_bin_env()).stdout
+    return gamescope_pick_node(json.loads(out.decode("utf-8", "replace") or "[]"))
+
+
+def gamescope_last_frame(raw, w, h):
+    """آخر إطار كامل من دفق RGB خام (صفوف gstreamer مبطّنة لمضاعف 4 بايت): (بايتات، سطر بالبايت)."""
+    stride = (w * 3 + 3) & ~3
+    size = stride * h
+    if w <= 0 or h <= 0 or len(raw) < size:
+        raise RuntimeError("صورة gamescope ناقصة (%d بايت، المتوقع %d)" % (len(raw), size))
+    n = len(raw) // size
+    return raw[(n - 1) * size:n * size], stride
+
+
+def gamescope_capture(node=None, frames=3, timeout=8):
+    """إطار من شاشة وضع الألعاب: (بايتات RGB، عرض، ارتفاع، سطر). أول الإطارات قد يكون أسود فنأخذ آخرها."""
+    import subprocess
+    node = node or gamescope_node()
+    if not node or not node[1]:
+        raise RuntimeError("لم أجد صورة gamescope في PipeWire")
+    pid, w, h = node
+    cmd = ["gst-launch-1.0", "-q", "pipewiresrc", "path=%d" % pid, "do-timestamp=true", "num-buffers=%d" % frames,
+           "!", "videoconvert", "!", "videoscale", "!", "video/x-raw,format=RGB,width=%d,height=%d" % (w, h),
+           "!", "fdsink", "fd=1"]
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout, env=_sys_bin_env())
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError("gst-launch-1.0 (%d): %s" % (r.returncode, r.stderr.decode("utf-8", "replace")[-300:]))
+    data, stride = gamescope_last_frame(r.stdout, w, h)
+    return data, w, h, stride
+
+
 def screen_log(msg):
     """سجل توقيتات ترجمة الشاشة (يُرفق في التقارير): أين يذهب الوقت؟ القراءة أم الترجمة."""
     try:

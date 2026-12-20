@@ -240,6 +240,13 @@ def make_report(entry=None, note=None):
         _am = os.path.join(_tess_dir(), "auto_install.json")
         if os.path.isfile(_am):
             sysinfo.append("Tesseract auto: %s" % open(_am, encoding="utf-8", errors="replace").read()[:400])
+        if sys.platform.startswith("linux"):  # وضع الألعاب في ستيم دك: هل صورة gamescope متاحة لترجمة الشاشة؟
+            try:
+                node = gamescope_node()
+            except Exception as e_:  # noqa
+                node = "error: %s" % e_
+            sysinfo.append("Gamescope: session=%s node=%s | Qt=%s | XDG_SESSION_TYPE=%s" % (
+                gamescope_session(), node, os.environ.get("QT_QPA_PLATFORM", ""), os.environ.get("XDG_SESSION_TYPE", "")))
     except Exception as e:  # noqa
         sysinfo.append("screen check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
