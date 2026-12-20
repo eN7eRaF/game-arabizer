@@ -4047,6 +4047,70 @@ class ReportRunnerEvidence(unittest.TestCase):
         self.assertNotIn("game_s.exe", heads)
 
 
+class GamescopeCapture(unittest.TestCase):
+    """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
+    gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""
+
+    NODES = [{"id": 31, "info": {"props": {"media.class": "Audio/Sink", "node.name": "speakers"}}},
+             {"id": 52, "info": {"props": {"media.class": "Video/Source", "node.name": "v4l2"},
+                                 "params": {"EnumFormat": [{"size": {"width": 640, "height": 480}}]}}},
+             {"id": 77, "info": {"props": {"media.class": "Video/Source", "node.name": "gamescope"},
+                                 "params": {"EnumFormat": [{"size": {"width": 1280, "height": 800}}]}}}]
+
+    def test_pick_node(self):
+        self.assertEqual(APP.gamescope_pick_node(self.NODES), (77, 1280, 800))
+        self.assertEqual(APP.gamescope_pick_node(self.NODES[:2]), (52, 640, 480))  # مصدر آخر إن لم يوجد gamescope
+        self.assertIsNone(APP.gamescope_pick_node(self.NODES[:1]))
+
+    def test_last_frame_and_padding(self):
+        w, h = 5, 2  # 15 بايت للصف ← 16 مع التبطين
+        f1, f2 = b"\x00" * 32, bytes(range(32))
+        data, stride = APP.gamescope_last_frame(f1 + f2 + b"\x09" * 5, w, h)  # ذيل ناقص يُهمل
+        self.assertEqual((data, stride), (f2, 16))
+        with self.assertRaises(RuntimeError):
+            APP.gamescope_last_frame(b"\x00" * 10, w, h)
+
+    @unittest.skipIf(os.name == "nt", "أدوات لينكس")
+    def test_capture_with_system_tools(self):
+        d = tempfile.mkdtemp(prefix="gs-")
+        try:
+            _write(os.path.join(d, "pw-dump"), "#!/bin/sh\ncat <<'EOF'\n%s\nEOF\n" % json.dumps(self.NODES))
+            # gst-launch وهمي: يتأكد من المصدر والمقاس، ويرفض مكتبات البرنامج في البيئة، ويخرج إطارين
+            _write(os.path.join(d, "gst-launch-1.0"), "#!/bin/sh\n"
+                   "[ -n \"$LD_LIBRARY_PATH\" ] && { echo bad-env >&2; exit 3; }\n"
+                   "echo \"$@\" | grep -q 'path=77' || exit 4\n"
+                   "echo \"$@\" | grep -q 'width=1280,height=800' || exit 5\n"
+                   "head -c 3072000 /dev/zero\nhead -c 3072000 /dev/zero | tr '\\0' 'A'\n")
+            for n in ("pw-dump", "gst-launch-1.0"):
+                os.chmod(os.path.join(d, n), 0o755)
+            old = dict(os.environ)
+            os.environ["PATH"] = d + os.pathsep + old.get("PATH", "")
+            os.environ["LD_LIBRARY_PATH"] = "/bundled/lib"
+            try:
+                node = APP.gamescope_node()
+                self.assertEqual(node, (77, 1280, 800))
+                data, w, h, stride = APP.gamescope_capture(node)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            self.assertEqual((w, h, stride, len(data)), (1280, 800, 3840, 3072000))
+            self.assertEqual(data[:3], b"AAA")  # الإطار الأخير لا الأول (قد يكون أسود)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_session_detect(self):
+        old = dict(os.environ)
+        try:
+            for k in ("XDG_CURRENT_DESKTOP", "GAMESCOPE_WAYLAND_DISPLAY", "SteamGamepadUI"):
+                os.environ.pop(k, None)
+            self.assertFalse(APP.gamescope_session())
+            os.environ["XDG_CURRENT_DESKTOP"] = "gamescope"
+            self.assertEqual(APP.gamescope_session(), sys.platform.startswith("linux"))
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+
 class SafeExtract(unittest.TestCase):
     """Zip-Slip: أرشيف منزّل لا يكتب خارج مجلد الوجهة، بلا رجوع صامت للفك غير الآمن؛ والأرشيف السليم يُفك
     كاملاً بصلاحيات التشغيل وروابطه الداخلية. الفحص يمر بمرشّح tar الرسمي وبالفحص اليدوي (بايثون الماك 3.9)."""

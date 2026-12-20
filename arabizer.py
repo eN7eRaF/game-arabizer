@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.105.3"
+VERSION = "5.106.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -24488,6 +24488,13 @@ def make_report(entry=None, note=None):
         _am = os.path.join(_tess_dir(), "auto_install.json")
         if os.path.isfile(_am):
             sysinfo.append("Tesseract auto: %s" % open(_am, encoding="utf-8", errors="replace").read()[:400])
+        if sys.platform.startswith("linux"):  # وضع الألعاب في ستيم دك: هل صورة gamescope متاحة لترجمة الشاشة؟
+            try:
+                node = gamescope_node()
+            except Exception as e_:  # noqa
+                node = "error: %s" % e_
+            sysinfo.append("Gamescope: session=%s node=%s | Qt=%s | XDG_SESSION_TYPE=%s" % (
+                gamescope_session(), node, os.environ.get("QT_QPA_PLATFORM", ""), os.environ.get("XDG_SESSION_TYPE", "")))
     except Exception as e:  # noqa
         sysinfo.append("screen check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -27474,6 +27481,80 @@ def x11_overlay_window(wid):
         return True
     except Exception:  # noqa
         return False
+
+
+# ---- وضع الألعاب في ستيم دك (gamescope) ----
+# لا مدير نوافذ يكتب قائمة النوافذ (فنافذة «اختر اللعبة» كانت فارغة)، وألعاب Proton ترسم صورتها لـ gamescope مباشرة
+# فلا يراها التصوير العادي. gamescope ينشر صورة الشاشة كاملة في PipeWire (ما يستخدمه تسجيل Steam)، فنصوّر منها
+# بأدوات النظام: pw-dump (أي مصدر فيديو ومقاسه) وgst-launch-1.0 (إطار خام RGB بلا إضافات gstreamer إضافية).
+def gamescope_session():
+    e = os.environ
+    return sys.platform.startswith("linux") and bool(
+        "gamescope" in (e.get("XDG_CURRENT_DESKTOP") or "").lower() or e.get("GAMESCOPE_WAYLAND_DISPLAY")
+        or e.get("SteamGamepadUI"))
+
+
+def _sys_bin_env():
+    """بيئة لأدوات النظام: بلا مكتبات بايثون/Qt المرفقة مع البرنامج (تُفسد gst-launch وpw-dump)."""
+    env = dict(os.environ)
+    for k in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH", "GST_PLUGIN_PATH",
+              "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SCANNER", "GIO_MODULE_DIR", "QT_PLUGIN_PATH"):
+        env.pop(k, None)
+    return env
+
+
+def gamescope_pick_node(nodes):
+    """من مخرجات pw-dump: (رقم المصدر، عرض، ارتفاع) لصورة gamescope (أو أول مصدر فيديو)، أو None."""
+    best = None
+    for n in nodes or []:
+        info = n.get("info") or {}
+        props = info.get("props") or {}
+        if props.get("media.class") != "Video/Source":
+            continue
+        w = h = 0
+        for fmt in (info.get("params") or {}).get("EnumFormat") or []:
+            sz = fmt.get("size") or {}
+            if isinstance(sz, dict) and sz.get("width") and sz.get("height"):
+                w, h = int(sz["width"]), int(sz["height"])
+                break
+        cand = (int(n.get("id") or 0), w, h)
+        if props.get("node.name") == "gamescope":
+            return cand
+        best = best or cand
+    return best
+
+
+def gamescope_node():
+    import subprocess
+    out = subprocess.run(["pw-dump"], capture_output=True, timeout=5, env=_sys_bin_env()).stdout
+    return gamescope_pick_node(json.loads(out.decode("utf-8", "replace") or "[]"))
+
+
+def gamescope_last_frame(raw, w, h):
+    """آخر إطار كامل من دفق RGB خام (صفوف gstreamer مبطّنة لمضاعف 4 بايت): (بايتات، سطر بالبايت)."""
+    stride = (w * 3 + 3) & ~3
+    size = stride * h
+    if w <= 0 or h <= 0 or len(raw) < size:
+        raise RuntimeError("صورة gamescope ناقصة (%d بايت، المتوقع %d)" % (len(raw), size))
+    n = len(raw) // size
+    return raw[(n - 1) * size:n * size], stride
+
+
+def gamescope_capture(node=None, frames=3, timeout=8):
+    """إطار من شاشة وضع الألعاب: (بايتات RGB، عرض، ارتفاع، سطر). أول الإطارات قد يكون أسود فنأخذ آخرها."""
+    import subprocess
+    node = node or gamescope_node()
+    if not node or not node[1]:
+        raise RuntimeError("لم أجد صورة gamescope في PipeWire")
+    pid, w, h = node
+    cmd = ["gst-launch-1.0", "-q", "pipewiresrc", "path=%d" % pid, "do-timestamp=true", "num-buffers=%d" % frames,
+           "!", "videoconvert", "!", "videoscale", "!", "video/x-raw,format=RGB,width=%d,height=%d" % (w, h),
+           "!", "fdsink", "fd=1"]
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout, env=_sys_bin_env())
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError("gst-launch-1.0 (%d): %s" % (r.returncode, r.stderr.decode("utf-8", "replace")[-300:]))
+    data, stride = gamescope_last_frame(r.stdout, w, h)
+    return data, w, h, stride
 
 
 def screen_log(msg):
@@ -32459,8 +32540,10 @@ def qt_gui():
         """جلسة ترجمة شاشة لنافذة واحدة: تتبع مكانها، تصوّرها دورياً، تقرأ النص في الخلفية،
     تترجم ما لم يُترجم من قبل (مع الذاكرة) وتعرضه في الطبقة."""
 
-        def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None):
+        def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None, grab_bg=False):
+            """grab_bg: دالة التصوير بطيئة (gamescope: أداة خارجية لكل لقطة) فتعمل في خيط خلفي لا يجمّد الواجهة."""
             super().__init__(main)
+            self.grab_bg = grab_bg
             self.main = main
             self.win = dict(win)
             self.root = root
@@ -32633,6 +32716,9 @@ def qt_gui():
             if self.mac:
                 threading.Thread(target=self._work_mac, daemon=True).start()
                 return
+            if self.grab_bg:
+                threading.Thread(target=self._work_bg, args=(geom,), daemon=True).start()
+                return
             try:
                 img = self._grab_qt()
             except Exception as e:  # noqa
@@ -32658,6 +32744,17 @@ def qt_gui():
                 if img.isNull():
                     raise RuntimeError("صورة النافذة فارغة")
                 self._work(img, w, saved=True)
+            except Exception as e:  # noqa
+                self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+        def _work_bg(self, geom):
+            try:
+                t0 = time.time()
+                img = self.grab(self.win)
+                self.t_last_cap = (0.0, time.time() - t0)
+                if img is None or img.isNull():
+                    raise RuntimeError("صورة الشاشة فارغة")
+                self._work(img, geom)
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
@@ -38114,6 +38211,14 @@ def qt_gui():
                             self.bridge.ui.emit(lambda: self.statusBar().showMessage(
                                 "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s) — ستُقرأ بالإنجليزية" % lang, 10000))
                     threading.Thread(target=_lang_job, daemon=True).start()
+            grab_bg = False
+            if win is None and grab is None and gamescope_session():
+                # وضع الألعاب في ستيم دك: لعبة واحدة ظاهرة دائماً، فلا نافذة «اختر اللعبة» (قائمتها فارغة هنا):
+                # الشاشة كلها تُصوَّر من gamescope عبر PipeWire
+                win, grab = self._screen_gamescope()
+                if win is None:
+                    return
+                grab_bg = True
             if win is None:
                 try:
                     wins = list_windows()
@@ -38126,13 +38231,38 @@ def qt_gui():
                     if not win:
                         return
             root = p or self._screen_root_for(win)
-            s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended)
+            s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended, grab_bg=grab_bg)
             self.screen = s
             s.start()
             name = (lib_get(root) or {}).get("name") if root else None
             self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
                                          % (name or window_label(win), screen_hotkey_text()), 12000)
             return s
+
+        def _screen_gamescope(self, capture=None):
+            """(نافذة = الشاشة كلها، دالة تصوير) لوضع الألعاب، أو (None, None) مع رسالة إن لم تتوفر صورة gamescope."""
+            capture = capture or gamescope_capture
+            try:
+                node = gamescope_node()
+                if not node or not node[1]:
+                    raise RuntimeError("لا يوجد مصدر فيديو في PipeWire")
+            except Exception as e:  # noqa
+                screen_log("gamescope: %s" % e)
+                QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة",
+                                              "لم أستطع الوصول لصورة الشاشة في وضع الألعاب:\n%s\n\n"
+                                              "ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة» ليصلني السبب." % e)
+                return None, None
+            scr = QtGui.QGuiApplication.primaryScreen()
+            g = scr.geometry()
+            d = float(scr.devicePixelRatio() or 1.0)
+            win = {"id": 0, "pid": 0, "owner": "gamescope", "title": "شاشة اللعبة", "x": int(g.x() * d), "y": int(g.y() * d),
+                   "w": int(g.width() * d), "h": int(g.height() * d), "scale": 1.0}
+            screen_log("gamescope: مصدر %d بمقاس %dx%d، والطبقة %dx%d" % (node[0], node[1], node[2], win["w"], win["h"]))
+
+            def grab(_win):
+                data, w_, h_, stride = capture(node)
+                return QtGui.QImage(data, w_, h_, stride, QtGui.QImage.Format.Format_RGB888).copy()
+            return win, grab
 
         def _screen_running_games(self):
             out = []
@@ -46312,7 +46442,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12792), ('engines/renpy_runtime.py', 14290), ('engines/renpy_web.py', 15214), ('translation/original_mode.py', 15318), ('translation/names_live_server.py', 15467), ('translation/controller.py', 16058), ('library/library.py', 16991), ('library/covers_sgdb.py', 17837), ('library/youtube.py', 18957), ('library/versions_discovery.py', 19099), ('library/stores.py', 19668), ('library/storage.py', 20711), ('library/downloads.py', 20903), ('library/game_versions.py', 21494), ('runners/wine_nwjs.py', 21646), ('runners/qsp_mkxp.py', 22463), ('runners/godot_runner.py', 23810), ('runners/love_nw_runner.py', 23952), ('runners/electron_runner.py', 24133), ('support/reports.py', 24250), ('engines/renpy_sdk_xunity.py', 24922), ('translation/arabize_game.py', 25456), ('screen/screen_core.py', 25923), ('ui/cli.py', 27491), ('ui/tk_gui.py', 27556), ('ui/qt_config.py', 28121), ('ui/qt_start.py', 28525), ('ui/widgets_basic.py', 28698), ('ui/widgets_pages.py', 30532), ('ui/screen_overlay.py', 32326), ('ui/web_portal.py', 32920), ('ui/main_window.py', 32971), ('bigscreen/main_bigscreen.py', 33344), ('ui/main_library.py', 33456), ('ui/main_game_page.py', 34334), ('ui/main_game_quality.py', 35296), ('ui/main_operations.py', 35446), ('ui/main_downloads.py', 36649), ('ui/main_game_update.py', 37222), ('ui/main_play.py', 37473), ('ui/main_screen.py', 37964), ('update/main_update.py', 38444), ('ui/main_accounts_media.py', 38587), ('ui/main_stores.py', 39381), ('ui/main_web.py', 39949), ('ui/main_pages.py', 40194), ('ui/main_settings_extra.py', 41162), ('ui/main_nav.py', 41655), ('ui/main_jobs.py', 41859), ('ui/main_editor.py', 42662), ('ui/main_shared.py', 43027), ('bigscreen/gamepad.py', 43353), ('ui/qt_run.py', 44293), ('update/runtime_update.py', 44440), ('update/web_helper.py', 44655), ('update/sync.py', 45018), ('library/shared_library.py', 45239), ('update/icons.py', 45655), ('update/launch.py', 46316)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12792), ('engines/renpy_runtime.py', 14290), ('engines/renpy_web.py', 15214), ('translation/original_mode.py', 15318), ('translation/names_live_server.py', 15467), ('translation/controller.py', 16058), ('library/library.py', 16991), ('library/covers_sgdb.py', 17837), ('library/youtube.py', 18957), ('library/versions_discovery.py', 19099), ('library/stores.py', 19668), ('library/storage.py', 20711), ('library/downloads.py', 20903), ('library/game_versions.py', 21494), ('runners/wine_nwjs.py', 21646), ('runners/qsp_mkxp.py', 22463), ('runners/godot_runner.py', 23810), ('runners/love_nw_runner.py', 23952), ('runners/electron_runner.py', 24133), ('support/reports.py', 24250), ('engines/renpy_sdk_xunity.py', 24929), ('translation/arabize_game.py', 25463), ('screen/screen_core.py', 25930), ('ui/cli.py', 27572), ('ui/tk_gui.py', 27637), ('ui/qt_config.py', 28202), ('ui/qt_start.py', 28606), ('ui/widgets_basic.py', 28779), ('ui/widgets_pages.py', 30613), ('ui/screen_overlay.py', 32407), ('ui/web_portal.py', 33017), ('ui/main_window.py', 33068), ('bigscreen/main_bigscreen.py', 33441), ('ui/main_library.py', 33553), ('ui/main_game_page.py', 34431), ('ui/main_game_quality.py', 35393), ('ui/main_operations.py', 35543), ('ui/main_downloads.py', 36746), ('ui/main_game_update.py', 37319), ('ui/main_play.py', 37570), ('ui/main_screen.py', 38061), ('update/main_update.py', 38574), ('ui/main_accounts_media.py', 38717), ('ui/main_stores.py', 39511), ('ui/main_web.py', 40079), ('ui/main_pages.py', 40324), ('ui/main_settings_extra.py', 41292), ('ui/main_nav.py', 41785), ('ui/main_jobs.py', 41989), ('ui/main_editor.py', 42792), ('ui/main_shared.py', 43157), ('bigscreen/gamepad.py', 43483), ('ui/qt_run.py', 44423), ('update/runtime_update.py', 44570), ('update/web_helper.py', 44785), ('update/sync.py', 45148), ('library/shared_library.py', 45369), ('update/icons.py', 45785), ('update/launch.py', 46446)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

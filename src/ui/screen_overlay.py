@@ -135,8 +135,10 @@ class ScreenSession(QtCore.QObject):
     """جلسة ترجمة شاشة لنافذة واحدة: تتبع مكانها، تصوّرها دورياً، تقرأ النص في الخلفية،
     تترجم ما لم يُترجم من قبل (مع الذاكرة) وتعرضه في الطبقة."""
 
-    def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None):
+    def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None, grab_bg=False):
+        """grab_bg: دالة التصوير بطيئة (gamescope: أداة خارجية لكل لقطة) فتعمل في خيط خلفي لا يجمّد الواجهة."""
         super().__init__(main)
+        self.grab_bg = grab_bg
         self.main = main
         self.win = dict(win)
         self.root = root
@@ -309,6 +311,9 @@ class ScreenSession(QtCore.QObject):
         if self.mac:
             threading.Thread(target=self._work_mac, daemon=True).start()
             return
+        if self.grab_bg:
+            threading.Thread(target=self._work_bg, args=(geom,), daemon=True).start()
+            return
         try:
             img = self._grab_qt()
         except Exception as e:  # noqa
@@ -334,6 +339,17 @@ class ScreenSession(QtCore.QObject):
             if img.isNull():
                 raise RuntimeError("صورة النافذة فارغة")
             self._work(img, w, saved=True)
+        except Exception as e:  # noqa
+            self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
+
+    def _work_bg(self, geom):
+        try:
+            t0 = time.time()
+            img = self.grab(self.win)
+            self.t_last_cap = (0.0, time.time() - t0)
+            if img is None or img.isNull():
+                raise RuntimeError("صورة الشاشة فارغة")
+            self._work(img, geom)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 

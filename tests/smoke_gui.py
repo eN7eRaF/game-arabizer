@@ -1000,6 +1000,37 @@ def drive():
         app_mod.screen_regions_set(app_mod.screen_mem_key(renpy, fwin), [])  # «النافذة كاملة»
         assert app_mod.screen_regions_get(app_mod.screen_mem_key(renpy, fwin)) == []
         ok("✔ مناطق ترجمة الشاشة: تُحدَّد على لقطة اللعبة، تُحفظ للعبة، والقراءة داخلها فقط")
+        # ستيم دك، وضع الألعاب: بلا نافذة «اختر اللعبة»؛ الشاشة كلها من gamescope (PipeWire) في خيط خلفي
+        state["step"] = "screen gamescope"
+        gs_calls = []
+
+        def gs_capture(node, n=[0]):
+            n[0] += 1
+            gs_calls.append(node)
+            return bytes([30 + (n[0] % 2) * 60]) * (800 * 3 * 450), 800, 450, 800 * 3
+        saved_gs = (app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture)
+        app_mod.gamescope_session = lambda: True
+        app_mod.gamescope_node = lambda: (77, 800, 450)
+        app_mod.gamescope_capture = gs_capture
+        old_pick = w.screen_pick_dialog
+        w.screen_pick_dialog = lambda *a, **k: (_ for _ in ()).throw(AssertionError("نافذة اختيار اللعبة ظهرت"))
+        try:
+            s_ = w.screen_start(renpy)
+            assert s_ is not None and s_.win.get("owner") == "gamescope", "ترجمة الشاشة لم تبدأ على شاشة gamescope"
+            assert s_.grab_bg, "تصوير gamescope يجب أن يكون في خيط خلفي"
+            t_end = time.time() + 30
+            while len(s_.overlay.items) < 2:
+                assert time.time() < t_end, "ترجمة gamescope لم تظهر (%d لقطة، خطأ: %s)" % (len(gs_calls), s_.last_err)
+                yield 150
+            assert gs_calls and gs_calls[0] == (77, 800, 450)
+            yield 600  # الاختصار يتجاهل ضغطتين خلال نصف ثانية
+            w.screen_toggle()
+            yield 200
+            assert w.screen is None, "إيقاف ترجمة gamescope لم يعمل"
+        finally:
+            app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture = saved_gs
+            w.screen_pick_dialog = old_pick
+        ok("✔ وضع الألعاب (gamescope): ترجمة الشاشة تبدأ على الشاشة كلها بلا نافذة اختيار")
         state["step"] = "screen translation"
         memf = os.path.join(home, ".game_arabizer", "screen", "memory")
         assert os.path.isdir(memf) and os.listdir(memf), "ترجمات الشاشة لم تُحفظ"

@@ -152,6 +152,14 @@ def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
                     self.bridge.ui.emit(lambda: self.statusBar().showMessage(
                         "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s) — ستُقرأ بالإنجليزية" % lang, 10000))
             threading.Thread(target=_lang_job, daemon=True).start()
+    grab_bg = False
+    if win is None and grab is None and gamescope_session():
+        # وضع الألعاب في ستيم دك: لعبة واحدة ظاهرة دائماً، فلا نافذة «اختر اللعبة» (قائمتها فارغة هنا):
+        # الشاشة كلها تُصوَّر من gamescope عبر PipeWire
+        win, grab = self._screen_gamescope()
+        if win is None:
+            return
+        grab_bg = True
     if win is None:
         try:
             wins = list_windows()
@@ -164,13 +172,38 @@ def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
             if not win:
                 return
     root = p or self._screen_root_for(win)
-    s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended)
+    s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended, grab_bg=grab_bg)
     self.screen = s
     s.start()
     name = (lib_get(root) or {}).get("name") if root else None
     self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
                                  % (name or window_label(win), screen_hotkey_text()), 12000)
     return s
+
+def _screen_gamescope(self, capture=None):
+    """(نافذة = الشاشة كلها، دالة تصوير) لوضع الألعاب، أو (None, None) مع رسالة إن لم تتوفر صورة gamescope."""
+    capture = capture or gamescope_capture
+    try:
+        node = gamescope_node()
+        if not node or not node[1]:
+            raise RuntimeError("لا يوجد مصدر فيديو في PipeWire")
+    except Exception as e:  # noqa
+        screen_log("gamescope: %s" % e)
+        QtWidgets.QMessageBox.warning(self, "ترجمة الشاشة",
+                                      "لم أستطع الوصول لصورة الشاشة في وضع الألعاب:\n%s\n\n"
+                                      "ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة» ليصلني السبب." % e)
+        return None, None
+    scr = QtGui.QGuiApplication.primaryScreen()
+    g = scr.geometry()
+    d = float(scr.devicePixelRatio() or 1.0)
+    win = {"id": 0, "pid": 0, "owner": "gamescope", "title": "شاشة اللعبة", "x": int(g.x() * d), "y": int(g.y() * d),
+           "w": int(g.width() * d), "h": int(g.height() * d), "scale": 1.0}
+    screen_log("gamescope: مصدر %d بمقاس %dx%d، والطبقة %dx%d" % (node[0], node[1], node[2], win["w"], win["h"]))
+
+    def grab(_win):
+        data, w_, h_, stride = capture(node)
+        return QtGui.QImage(data, w_, h_, stride, QtGui.QImage.Format.Format_RGB888).copy()
+    return win, grab
 
 def _screen_running_games(self):
     out = []
