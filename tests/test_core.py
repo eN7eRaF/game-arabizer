@@ -2771,6 +2771,16 @@ class GtaDefinitive(unittest.TestCase):
         self.assertEqual(cm[65], "A")
         self.assertIn(0xFE8E, cm)
         self.assertIn(cm[0xFE8E], f["vmtx"].metrics)
+        # vmtx تالف (Playpen Sans داخل NTR Isekai: numberOfLongVerMetrics أكبر من بيانات الجدول): الدمج كان يفشل كله
+        # فيبقى الخط بلا عربية. الآن تُحذف المقاييس العمودية (النص أفقي) ويُدمج الخط
+        raw = bytearray(buf.getvalue())
+        off = TTFont(io.BytesIO(bytes(raw))).reader.tables["vhea"].offset
+        raw[off + 34:off + 36] = (500).to_bytes(2, "big")
+        out = APP.font_add_arabic(bytes(raw), ar, {0xFE8E})
+        self.assertTrue(out)
+        f = TTFont(io.BytesIO(out))
+        self.assertIn(0xFE8E, f.getBestCmap())
+        self.assertNotIn("vmtx", f)
 
     def test_tmp_font_asset_diag(self):
         """التقرير يقول مصدر كل خط TextMeshPro وطريقة ملء أطلسه (ثابت = الحروف المدموجة لا تصل إليه)."""
@@ -4025,6 +4035,7 @@ class ReportRunnerEvidence(unittest.TestCase):
                 log = z.read("logs/builtin_evidence_game.log")
                 self.assertTrue(log.startswith(b"DirectX: 11"), log[:80])
                 self.assertIn(b"bytes cut", log)
+                self.assertIn("check", json.loads(z.read("game/update_check.json")))  # تقرير Chained Echoes
                 mt = z.read("game/plugin_logs_mtime.txt").decode()
                 self.assertIn("BepInEx/LogOutput.log\t%d" % int(old), mt)
             r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out, "--out",

@@ -123,6 +123,20 @@ def main():
             print("  " + (txt.splitlines() or [""])[0][:220])
             for ln in hits[:12] or ["(لم تُحمَّل winhttp ولا dwmapi ولا coreclr: الإضافة لم تبدأ)"]:
                 print("  ", ln.strip()[:220])
+    uc = os.path.join(g, "update_check.json")
+    if os.path.isfile(uc):
+        try:
+            u_ = json.load(open(uc, encoding="utf-8"))
+            if u_.get("check"):
+                section("ملفات تغيّرت بعد آخر تعريب")
+                print("  sig=%s fresh=%s" % (u_["check"].get("sig"), u_["check"].get("fresh")))
+                old_ = (u_.get("fingerprint") or {})
+                for rel in (u_["check"].get("files") or [])[:15]:
+                    print("   ", rel, old_.get("files", {}).get(rel))
+                for rel, st in (old_.get("sig") or {}).items():
+                    print("    sig:", rel, st)
+        except (OSError, ValueError):
+            pass
     fh = os.path.join(g, "file_heads.txt")
     if os.path.isfile(fh):
         section("بداية أكبر الملفات (محرك غير معروف)")

@@ -412,6 +412,14 @@ def make_report(entry=None, note=None):
                         int(entry.get("last_played") or 0), "\n".join(mtimes)))
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
+            try:  # «تحدّثت اللعبة بعد آخر تعريب» بعد اللعب (تقرير Chained Echoes): أي ملفات تغيّرت ومتى
+                z.writestr("game/update_check.json", json.dumps({
+                    "check": game_update_check(root), "now": time.time(),
+                    "fingerprint": json.load(open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8"))
+                    if os.path.isfile(os.path.join(root, BACKUP_DIR, FP_NAME)) else None},
+                    ensure_ascii=False, indent=1, default=str)[:400000])
+            except Exception as ex:  # noqa
+                z.writestr("game/update_check.json", json.dumps({"error": str(ex)}))
             try:
                 _report_ue_paks(z, root)
             except Exception as ex:  # noqa
