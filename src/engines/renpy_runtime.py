@@ -370,11 +370,20 @@ init 999 python:
         _ar_map = {}
     _ar_state = {"down": 0.0, "errs": set()}
     import threading as _ar_th
+    # نسخة الويب (المتصفح): لا شبكة محلية ولا خيوط — الترجمات من الملف فقط
+    _ar_web = bool(getattr(renpy, "emscripten", False))
+    if _ar_web:
+        _ar_req = None
 
     def _ar_spawn(fn, *args):
-        _t = _ar_th.Thread(target=fn, args=args)
-        _t.daemon = True  # Python 2 لا يقبل daemon= في الإنشاء
-        _t.start()
+        if _ar_web:
+            return
+        try:
+            _t = _ar_th.Thread(target=fn, args=args)
+            _t.daemon = True  # Python 2 لا يقبل daemon= في الإنشاء
+            _t.start()
+        except Exception:
+            _ar_pending.discard(args[0] if args else None)
     _ar_lock = _ar_th.Lock()
     _ar_slots = _ar_th.Semaphore(6)
     _ar_pending = set()

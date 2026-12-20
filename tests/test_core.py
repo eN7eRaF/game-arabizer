@@ -1516,6 +1516,47 @@ class RpgmRewrapLro(unittest.TestCase):
         self.assertEqual(out, ["\u202d\ufee6\ufedc\ufedf\ufeed", "\u202d\ufee6\ufedc", "Hello"])
 
 
+class RenpyWeb(unittest.TestCase):
+    """تقرير MILFs In Your Area: نسخة الويب من Ren'Py (renpy.wasm + game.zip) كانت «لم أتعرف على محرك».
+    تُفك game.zip نسخةً، تُعرّب بطريقة Ren'Py، وتُضاف ملفات التعريب إلى game.zip (الأصل محفوظ)، وتُشغَّل بخادم محلي."""
+
+    def test_detect_arabize_pack_serve(self):
+        import zipfile
+        import urllib.request
+        tmp = tempfile.mkdtemp(prefix="rpweb-")
+        try:
+            g = os.path.join(tmp, "WebVN")
+            os.makedirs(os.path.join(g, "game", "images"))
+            for n, b in (("renpy.wasm", b"\0asm"), ("renpy.data", b"x"), ("index.html", b"<html>web</html>")):
+                open(os.path.join(g, n), "wb").write(b)
+            src = os.path.join(H.FIXTURES, "renpy_mini", "game", "script.rpy")
+            with zipfile.ZipFile(os.path.join(g, "game.zip"), "w") as z:
+                z.write(src, "game/script.rpy")
+            orig = open(os.path.join(g, "game.zip"), "rb").read()
+            d = APP.detect_game(g)
+            self.assertEqual(d["engine"], "renpy", d.get("note"))
+            self.assertTrue(d.get("renpy_web") and os.path.isfile(os.path.join(d["game_dir"], "script.rpy")))
+            res = APP.arabize_game(g, dict(APP.load_cfg(), provider="google"),
+                                   APP.Callbacks(log=lambda m: None, status=lambda m: None))
+            self.assertTrue(res.get("ok"), res)
+            with zipfile.ZipFile(os.path.join(g, "game.zip")) as z:
+                names = set(z.namelist())
+                mem = json.loads(z.read("game/arabizer_ar.json").decode("utf-8"))
+            self.assertTrue({"game/script.rpy", "game/zz_arabizer.rpy", "game/arabizer_ar.json"} <= names, names)
+            self.assertTrue(mem and all(H.has_arabic(v) for v in mem.values()))
+            self.assertEqual(open(os.path.join(g, APP.BACKUP_DIR, "game.zip"), "rb").read(), orig)  # الأصل محفوظ
+            self.assertEqual((APP.find_launch({"path": g}) or {}).get("kind"), "web")
+            url = APP.renpy_web_serve(g)
+            self.assertEqual(urllib.request.urlopen(url, timeout=10).read(), b"<html>web</html>")
+            # إعادة التعريب: تبدأ من game.zip الأصلي (لا تكرر الملفات)
+            APP.arabize_game(g, dict(APP.load_cfg(), provider="google"),
+                             APP.Callbacks(log=lambda m: None, status=lambda m: None))
+            with zipfile.ZipFile(os.path.join(g, "game.zip")) as z:
+                self.assertEqual(sum(1 for n in z.namelist() if n == "game/zz_arabizer.rpy"), 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class ScreenRegions(unittest.TestCase):
     """مناطق ترجمة الشاشة (طلب المستخدم: «تحديد خانة معيّنة للترجمة لا الشاشة كاملة»): حتى 3، نسباً من النافذة."""
 

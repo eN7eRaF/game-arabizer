@@ -115,6 +115,8 @@ def arabize_game(folder, cfg, cb):
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
         renpy_install(info, proj.memory, cb.log)
+        if info.get("renpy_web"):
+            renpy_web_pack(info["root"], info["game_dir"], cb.log)
         if not texts:
             return done_result(proj, "✔ تم تجهيز اللعبة!",
                                "نصوص هذه اللعبة مضغوطة، لذلك ستُترجم أثناء اللعب:\n"

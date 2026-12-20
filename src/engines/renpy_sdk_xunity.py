@@ -352,6 +352,10 @@ def launch_game(entry):
             if not rk:
                 return None, NEED_RUNNER
             return run_windows_exe(t, rk, tool, entry.get("path")), None
+        if k == "web":
+            import webbrowser
+            webbrowser.open(renpy_web_serve(t))
+            return None, None
         if k in ("sh", "bin"):
             try:
                 os.chmod(t, os.stat(t).st_mode | 0o111)
