@@ -514,7 +514,10 @@ def drive():
             rb_.click()
             yield 100
             assert st_.cur == c0, "السهم الأيمن لا ينتقل للصورة التالية"
-            assert st_.counter.text() == "%d / %d" % (st_.cur + 1, len(st_.items)), st_.counter.text()
+            # الصفحة قد تُبنى من جديد أثناء الانتظار (تحميل الصور في الخلفية): عنوان العدّاد القديم يُحذف من Qt
+            # («Internal C++ object already deleted» على ويندوز والماك)، فنقرأ المعرض الحالي بعد الانتظار
+            st2_ = w.game_stage
+            assert st2_.counter.text() == "%d / %d" % (st2_.cur + 1, len(st2_.items)), st2_.counter.text()
             ok("✔ سهما المعرض: الأيسر ‹ السابق والأيمن › التالي")
         shot(w, "game_page")
         # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
