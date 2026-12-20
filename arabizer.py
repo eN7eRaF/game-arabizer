@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.105.0"
+VERSION = "5.105.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -22102,6 +22102,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
         env["WINEPREFIX"] = prefix
         env.setdefault("WINEDEBUG", "err+all,fixme-all")
+        env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")  # MoltenVK: أخطاء فقط (تحذيراته آلاف الأسطر تغرق سجل اللعبة)
         if dx == "11":
             env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
                                                + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
@@ -24402,13 +24403,20 @@ def make_report(entry=None, note=None):
     name = re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "general")[:40]
     out = os.path.join(CACHE_DIR, "reports", "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
 
-    def tail(p, n=200000):
+    def tail(p, n=200000, keep_head=8000):
+        """آخر n بايت؛ والملف الأطول يحتفظ ببدايته أيضاً: أول السجل فيه أمر التشغيل وإعداداته
+        (سجل المشغّل المدمج يغرق بتحذيرات MoltenVK فكان التقرير يحمل نهايته وحدها)."""
         try:
             with open(p, "rb") as f:
                 f.seek(0, 2)
                 size = f.tell()
-                f.seek(max(0, size - n))
-                return f.read()
+                if size <= n:
+                    f.seek(0)
+                    return f.read()
+                f.seek(0)
+                first = f.read(keep_head)
+                f.seek(size - n)
+                return first + b"\n\n...[%d bytes cut]...\n\n" % (size - n - keep_head) + f.read()
         except OSError:
             return None
     sysinfo = ["Game Arabizer %s" % VERSION, "Platform: %s %s" % (platform.platform(), platform.machine()),
@@ -24553,7 +24561,26 @@ def make_report(entry=None, note=None):
                         _report_cocos(z, _cc)
                     except Exception as ex:  # noqa
                         z.writestr("game/cocos/error.txt", "%s" % ex)
+                if di.get("engine") == "custom":  # محرك غير معروف: بداية أكبر الملفات بالست عشري لمعرفة صيغتها
+                    known = (".exe", ".dll", ".ini", ".txt", ".log", ".png", ".jpg", ".ogg", ".wav", ".mp3", ".mp4")
+                    heads = []
+                    for line in listing:
+                        rel, _, sz = line.rpartition("\t")
+                        if not rel.lower().endswith(known) and sz.lstrip("-").isdigit():
+                            heads.append((int(sz), rel))
+                    rows = []
+                    for sz, rel in sorted(heads, reverse=True)[:6]:
+                        try:
+                            with open(os.path.join(root, rel), "rb") as fh:
+                                b = fh.read(256)
+                            rows.append("%s\t%d\n%s\n" % (rel, sz, " ".join(
+                                b[i:i + 32].hex(" ") for i in range(0, len(b), 32))))
+                        except OSError:
+                            pass
+                    if rows:
+                        z.writestr("game/file_heads.txt", "\n".join(rows))
                 # سجلات إضافات الترجمة داخل اللعبة (هل حمّلتها اللعبة؟ وأين توقفت؟)
+                mtimes = []
                 for line in listing:
                     rel = line.rpartition("\t")[0]
                     low = rel.replace("\\", "/").lower()
@@ -24564,6 +24591,13 @@ def make_report(entry=None, note=None):
                         d = tail(os.path.join(root, rel), 150000)
                         if d is not None:
                             z.writestr("game/plugin_logs/" + rel.replace("\\", "/").replace("/", "__"), d)
+                            try:
+                                mtimes.append("%s\t%d" % (rel.replace("\\", "/"), os.path.getmtime(os.path.join(root, rel))))
+                            except OSError:
+                                pass
+                if mtimes:  # سجل لم يتغير بعد آخر تشغيل = الإضافة لم تعمل (لا تحكم من محتواه القديم)
+                    z.writestr("game/plugin_logs_mtime.txt", "last_played\t%d\n%s\n" % (
+                        int(entry.get("last_played") or 0), "\n".join(mtimes)))
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
             try:
@@ -46225,7 +46259,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10937), ('engines/fonts_live_hooks.py', 12741), ('engines/renpy_runtime.py', 14239), ('engines/renpy_web.py', 15163), ('translation/original_mode.py', 15267), ('translation/names_live_server.py', 15416), ('translation/controller.py', 16007), ('library/library.py', 16940), ('library/covers_sgdb.py', 17786), ('library/youtube.py', 18906), ('library/versions_discovery.py', 19048), ('library/stores.py', 19617), ('library/storage.py', 20660), ('library/downloads.py', 20852), ('library/game_versions.py', 21443), ('runners/wine_nwjs.py', 21595), ('runners/qsp_mkxp.py', 22409), ('runners/godot_runner.py', 23756), ('runners/love_nw_runner.py', 23898), ('runners/electron_runner.py', 24079), ('support/reports.py', 24196), ('engines/renpy_sdk_xunity.py', 24835), ('translation/arabize_game.py', 25369), ('screen/screen_core.py', 25836), ('ui/cli.py', 27404), ('ui/tk_gui.py', 27469), ('ui/qt_config.py', 28034), ('ui/qt_start.py', 28438), ('ui/widgets_basic.py', 28611), ('ui/widgets_pages.py', 30445), ('ui/screen_overlay.py', 32239), ('ui/web_portal.py', 32833), ('ui/main_window.py', 32884), ('bigscreen/main_bigscreen.py', 33257), ('ui/main_library.py', 33369), ('ui/main_game_page.py', 34247), ('ui/main_game_quality.py', 35209), ('ui/main_operations.py', 35359), ('ui/main_downloads.py', 36562), ('ui/main_game_update.py', 37135), ('ui/main_play.py', 37386), ('ui/main_screen.py', 37877), ('update/main_update.py', 38357), ('ui/main_accounts_media.py', 38500), ('ui/main_stores.py', 39294), ('ui/main_web.py', 39862), ('ui/main_pages.py', 40107), ('ui/main_settings_extra.py', 41075), ('ui/main_nav.py', 41568), ('ui/main_jobs.py', 41772), ('ui/main_editor.py', 42575), ('ui/main_shared.py', 42940), ('bigscreen/gamepad.py', 43266), ('ui/qt_run.py', 44206), ('update/runtime_update.py', 44353), ('update/web_helper.py', 44568), ('update/sync.py', 44931), ('library/shared_library.py', 45152), ('update/icons.py', 45568), ('update/launch.py', 46229)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10937), ('engines/fonts_live_hooks.py', 12741), ('engines/renpy_runtime.py', 14239), ('engines/renpy_web.py', 15163), ('translation/original_mode.py', 15267), ('translation/names_live_server.py', 15416), ('translation/controller.py', 16007), ('library/library.py', 16940), ('library/covers_sgdb.py', 17786), ('library/youtube.py', 18906), ('library/versions_discovery.py', 19048), ('library/stores.py', 19617), ('library/storage.py', 20660), ('library/downloads.py', 20852), ('library/game_versions.py', 21443), ('runners/wine_nwjs.py', 21595), ('runners/qsp_mkxp.py', 22410), ('runners/godot_runner.py', 23757), ('runners/love_nw_runner.py', 23899), ('runners/electron_runner.py', 24080), ('support/reports.py', 24197), ('engines/renpy_sdk_xunity.py', 24869), ('translation/arabize_game.py', 25403), ('screen/screen_core.py', 25870), ('ui/cli.py', 27438), ('ui/tk_gui.py', 27503), ('ui/qt_config.py', 28068), ('ui/qt_start.py', 28472), ('ui/widgets_basic.py', 28645), ('ui/widgets_pages.py', 30479), ('ui/screen_overlay.py', 32273), ('ui/web_portal.py', 32867), ('ui/main_window.py', 32918), ('bigscreen/main_bigscreen.py', 33291), ('ui/main_library.py', 33403), ('ui/main_game_page.py', 34281), ('ui/main_game_quality.py', 35243), ('ui/main_operations.py', 35393), ('ui/main_downloads.py', 36596), ('ui/main_game_update.py', 37169), ('ui/main_play.py', 37420), ('ui/main_screen.py', 37911), ('update/main_update.py', 38391), ('ui/main_accounts_media.py', 38534), ('ui/main_stores.py', 39328), ('ui/main_web.py', 39896), ('ui/main_pages.py', 40141), ('ui/main_settings_extra.py', 41109), ('ui/main_nav.py', 41602), ('ui/main_jobs.py', 41806), ('ui/main_editor.py', 42609), ('ui/main_shared.py', 42974), ('bigscreen/gamepad.py', 43300), ('ui/qt_run.py', 44240), ('update/runtime_update.py', 44387), ('update/web_helper.py', 44602), ('update/sync.py', 44965), ('library/shared_library.py', 45186), ('update/icons.py', 45602), ('update/launch.py', 46263)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -96,6 +96,14 @@ def main():
     pl = os.path.join(g, "plugin_logs")
     if os.path.isdir(pl):
         section("سجلات الإضافات داخل اللعبة")
+        mt = os.path.join(g, "plugin_logs_mtime.txt")
+        if os.path.isfile(mt):  # سجل أقدم من آخر تشغيل = الإضافة لم تعمل فيه؛ محتواه من تشغيل سابق
+            rows = [ln.split("\t") for ln in head(mt, 50, 1000) if "\t" in ln]
+            last = int(rows[0][1]) if rows and rows[0][0] == "last_played" else 0
+            for rel, t in rows[1:]:
+                age = (last - int(t)) / 3600.0 if last else 0
+                if age > 0.05:
+                    print("  ⚠ %s أقدم من آخر تشغيل بـ %.1f ساعة: الإضافة لم تكتبه في آخر تشغيل" % (rel, age))
         for f in sorted(os.listdir(pl)):
             fp = os.path.join(pl, f)
             print("  -- %s (%d بايت)" % (f.replace("__", "/"), os.path.getsize(fp)))
@@ -103,6 +111,11 @@ def main():
             for ln in lines:
                 if ln.strip():
                     print("     ", ln)
+    fh = os.path.join(g, "file_heads.txt")
+    if os.path.isfile(fh):
+        section("بداية أكبر الملفات (محرك غير معروف)")
+        for ln in head(fh, 24, 200):
+            print(" ", ln)
     lg = os.path.join(out, "logs")
     fonts = os.path.join(lg, "unreal_fonts.log")
     if os.path.isfile(fonts):

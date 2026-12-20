@@ -509,6 +509,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
         env["WINEPREFIX"] = prefix
         env.setdefault("WINEDEBUG", "err+all,fixme-all")
+        env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")  # MoltenVK: أخطاء فقط (تحذيراته آلاف الأسطر تغرق سجل اللعبة)
         if dx == "11":
             env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
                                                + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))

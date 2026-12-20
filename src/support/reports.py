@@ -208,13 +208,20 @@ def make_report(entry=None, note=None):
     name = re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "general")[:40]
     out = os.path.join(CACHE_DIR, "reports", "GameArabizer-report-%s-%s.zip" % (name, time.strftime("%Y%m%d-%H%M%S")))
 
-    def tail(p, n=200000):
+    def tail(p, n=200000, keep_head=8000):
+        """آخر n بايت؛ والملف الأطول يحتفظ ببدايته أيضاً: أول السجل فيه أمر التشغيل وإعداداته
+        (سجل المشغّل المدمج يغرق بتحذيرات MoltenVK فكان التقرير يحمل نهايته وحدها)."""
         try:
             with open(p, "rb") as f:
                 f.seek(0, 2)
                 size = f.tell()
-                f.seek(max(0, size - n))
-                return f.read()
+                if size <= n:
+                    f.seek(0)
+                    return f.read()
+                f.seek(0)
+                first = f.read(keep_head)
+                f.seek(size - n)
+                return first + b"\n\n...[%d bytes cut]...\n\n" % (size - n - keep_head) + f.read()
         except OSError:
             return None
     sysinfo = ["Game Arabizer %s" % VERSION, "Platform: %s %s" % (platform.platform(), platform.machine()),
@@ -359,7 +366,26 @@ def make_report(entry=None, note=None):
                         _report_cocos(z, _cc)
                     except Exception as ex:  # noqa
                         z.writestr("game/cocos/error.txt", "%s" % ex)
+                if di.get("engine") == "custom":  # محرك غير معروف: بداية أكبر الملفات بالست عشري لمعرفة صيغتها
+                    known = (".exe", ".dll", ".ini", ".txt", ".log", ".png", ".jpg", ".ogg", ".wav", ".mp3", ".mp4")
+                    heads = []
+                    for line in listing:
+                        rel, _, sz = line.rpartition("\t")
+                        if not rel.lower().endswith(known) and sz.lstrip("-").isdigit():
+                            heads.append((int(sz), rel))
+                    rows = []
+                    for sz, rel in sorted(heads, reverse=True)[:6]:
+                        try:
+                            with open(os.path.join(root, rel), "rb") as fh:
+                                b = fh.read(256)
+                            rows.append("%s\t%d\n%s\n" % (rel, sz, " ".join(
+                                b[i:i + 32].hex(" ") for i in range(0, len(b), 32))))
+                        except OSError:
+                            pass
+                    if rows:
+                        z.writestr("game/file_heads.txt", "\n".join(rows))
                 # سجلات إضافات الترجمة داخل اللعبة (هل حمّلتها اللعبة؟ وأين توقفت؟)
+                mtimes = []
                 for line in listing:
                     rel = line.rpartition("\t")[0]
                     low = rel.replace("\\", "/").lower()
@@ -370,6 +396,13 @@ def make_report(entry=None, note=None):
                         d = tail(os.path.join(root, rel), 150000)
                         if d is not None:
                             z.writestr("game/plugin_logs/" + rel.replace("\\", "/").replace("/", "__"), d)
+                            try:
+                                mtimes.append("%s\t%d" % (rel.replace("\\", "/"), os.path.getmtime(os.path.join(root, rel))))
+                            except OSError:
+                                pass
+                if mtimes:  # سجل لم يتغير بعد آخر تشغيل = الإضافة لم تعمل (لا تحكم من محتواه القديم)
+                    z.writestr("game/plugin_logs_mtime.txt", "last_played\t%d\n%s\n" % (
+                        int(entry.get("last_played") or 0), "\n".join(mtimes)))
             except Exception as ex:  # noqa
                 z.writestr("game/detect.txt", "error: %s" % ex)
             try:
