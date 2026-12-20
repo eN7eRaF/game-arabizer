@@ -508,7 +508,9 @@ def run_windows_exe(exe, kind, tool, root=None):
         prefix = builtin_game_prefix(root or cwd)
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
         env["WINEPREFIX"] = prefix
-        env.setdefault("WINEDEBUG", "err+all,fixme-all")
+        # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
+        # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
+        env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
         env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")  # MoltenVK: أخطاء فقط (تحذيراته آلاف الأسطر تغرق سجل اللعبة)
         if dx == "11":
             env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
@@ -518,8 +520,8 @@ def run_windows_exe(exe, kind, tool, root=None):
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         cmd = builtin_command(wine, dxvk, exe, prefix, dx)
         lf = open(logp, "w", encoding="utf-8", errors="replace")
-        lf.write("DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s\n$ %s\n" % (dx or "?", DXVK_TAG if dx == "11" else "-",
-                                                                         env.get("WINEDLLOVERRIDES", ""), cmd[-1]))
+        lf.write("DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
+            dx or "?", DXVK_TAG if dx == "11" else "-", env.get("WINEDLLOVERRIDES", ""), env.get("WINEDEBUG", ""), cmd[-1]))
         lf.flush()
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
@@ -533,7 +535,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if kind == "wine":
             env.setdefault("WINEPREFIX", wine_prefix())
             wine_kill_stale(tool)
-            env.setdefault("WINEDEBUG", "err+all,fixme-all")
+            env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
             p = subprocess.Popen([tool, exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         else:
             b = _crossover_bottle(tool)

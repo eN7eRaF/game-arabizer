@@ -1882,6 +1882,19 @@ class BuiltinRunner(unittest.TestCase):
         self.assertFalse(os.path.abspath(pre).startswith(os.path.abspath(self.game)), pre)  # لا كتابة في مجلد اللعبة
         self.assertIn("dxgi,d3d11,d3d10core=n,b", env["WINEDLLOVERRIDES"])
         self.assertEqual(env["MVK_CONFIG_LOG_LEVEL"], "1")  # تقرير NTR Isekai: تحذيرات MoltenVK أغرقت السجل
+        self.assertNotIn("+loaddll", env["WINEDEBUG"])  # لعبة بلا إضافة: لا تتبّع للمكتبات
+        # لعبة فيها BepInEx (winhttp.dll): Wine يسجّل كل مكتبة يحمّلها، ليظهر في التقرير هل حُمّلت الإضافة
+        open(os.path.join(self.game, "winhttp.dll"), "wb").write(b"MZ")
+        sp.Popen = P
+        APP.builtin_ready = lambda: (wine, dx)
+        try:
+            APP.run_windows_exe(self.exe, "builtin", wine, self.game)
+        finally:
+            APP.builtin_ready = old[0]
+            sp.Popen = real
+        env2 = calls[-1][2]
+        self.assertIn("winhttp=n,b", env2["WINEDLLOVERRIDES"])
+        self.assertIn("+loaddll", env2["WINEDEBUG"])
         self.assertIn("system32", script)
         self.assertIn("syswow64", script)
         self.assertTrue(script.rstrip().endswith("'%s'" % self.exe), script)
@@ -3935,7 +3948,9 @@ class ReportRunnerEvidence(unittest.TestCase):
         logs = os.path.join(APP.CACHE_DIR, "logs")
         os.makedirs(logs, exist_ok=True)
         big = os.path.join(logs, "builtin_evidence_game.log")
-        _write(big, "DirectX: 11 | DXVK: v1 | WINEDLLOVERRIDES=winhttp=n,b\n" + "[mvk-warn] spam\n" * 30000)
+        _write(big, "DirectX: 11 | DXVK: v1 | WINEDLLOVERRIDES=winhttp=n,b | WINEDEBUG=err+all,+loaddll\n" +
+               "[mvk-warn] spam\n" * 30000 +
+               '0024:trace:loaddll:build_module Loaded L"Z:\\g\\winhttp.dll" at 0000000180000000: native\n')
         try:
             out = APP.make_report({"name": "Evidence", "path": g, "engine": "custom", "last_played": time.time()})
             with zipfile.ZipFile(out) as z:
@@ -3947,6 +3962,7 @@ class ReportRunnerEvidence(unittest.TestCase):
             r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out, "--out",
                                 os.path.join(HOME, "evidence-out")], capture_output=True, text=True)
             self.assertIn("أقدم من آخر تشغيل", r.stdout, r.stdout + r.stderr)
+            self.assertIn("winhttp.dll\" at 0000000180000000: native", r.stdout)  # هل حمّل Wine إضافة BepInEx؟
         finally:
             os.remove(big)
         c = os.path.join(HOME, "report-custom-game")  # Castle in the Clouds: game_s.exe + data_s.bin

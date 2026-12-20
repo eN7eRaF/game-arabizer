@@ -111,6 +111,18 @@ def main():
             for ln in lines:
                 if ln.strip():
                     print("     ", ln)
+    for f in sorted(os.listdir(os.path.join(out, "logs"))) if os.path.isdir(os.path.join(out, "logs")) else []:
+        if not f.startswith(("builtin_", "wine_", "proton_")):
+            continue
+        fp = os.path.join(out, "logs", f)
+        with open(fp, encoding="utf-8", errors="replace") as fh_:
+            txt = fh_.read()
+        hits = re.findall(r".*Loaded L\"[^\"]*(?:winhttp|dwmapi|coreclr|doorstop|version)[^\"]*\".*", txt, re.I)
+        if hits or "+loaddll" in txt[:3000]:
+            section("مكتبات الإضافة في Wine (%s)" % f)
+            print("  " + (txt.splitlines() or [""])[0][:220])
+            for ln in hits[:12] or ["(لم تُحمَّل winhttp ولا dwmapi ولا coreclr: الإضافة لم تبدأ)"]:
+                print("  ", ln.strip()[:220])
     fh = os.path.join(g, "file_heads.txt")
     if os.path.isfile(fh):
         section("بداية أكبر الملفات (محرك غير معروف)")
