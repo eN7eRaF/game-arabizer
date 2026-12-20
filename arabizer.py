@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.102.1"
+VERSION = "5.102.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -23933,6 +23933,14 @@ def make_report(entry=None, note=None):
         sysinfo.append("NW.js: %s" % find_nwjs())
     except Exception as e:  # noqa
         sysinfo.append("runner check failed: %s" % e)
+    try:  # ترجمة الشاشة: هل أداة القراءة جاهزة؟ (ستيم دك: Tesseract يُثبَّت تلقائياً في الخلفية)
+        be, why = screen_backend()
+        sysinfo.append("Screen OCR: %s%s | Tesseract: %s" % (be or "-", (" (%s)" % why) if why else "", tesseract_binary()))
+        _am = os.path.join(_tess_dir(), "auto_install.json")
+        if os.path.isfile(_am):
+            sysinfo.append("Tesseract auto: %s" % open(_am, encoding="utf-8", errors="replace").read()[:400])
+    except Exception as e:  # noqa
+        sysinfo.append("screen check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
         if note:
@@ -37306,14 +37314,11 @@ def qt_gui():
                                               "قراءة الشاشة هنا تحتاج Tesseract.\nثبّته من github.com/UB-Mannheim/tesseract/wiki "
                                               "ثم أعد المحاولة.")
                 return
-            if QtWidgets.QMessageBox.question(
-                    self, "ترجمة الشاشة",
-                    "قراءة نصوص الشاشة تحتاج أداة Tesseract (مجانية، تعمل على جهازك بلا إنترنت).\n"
-                    "تنزيلها الآن داخل مجلد البرنامج؟ (حوالي 40 ميغابايت، مرة واحدة — لا تحتاج كلمة مرور ولا تغيّر النظام)") \
-                    != QtWidgets.QMessageBox.StandardButton.Yes:
-                return
+            # بلا سؤال (طلب المستخدم: «الأدوات تتحمّل وتتثبت وتتضبط تلقائياً، المستخدم يلعب مباشرة»): الأداة تُثبَّت عادةً
+            # في الخلفية عند فتح البرنامج؛ هنا فقط إن لم تكتمل بعد (بلا إنترنت وقتها، أو فتح الترجمة قبل انتهائها)
             self.install_runtime_ui(lambda pr, st: tesseract_install(pr, st), "Tesseract",
-                                    "⏳ تجهيز قراءة الشاشة (مرة واحدة)...", then, title="ترجمة الشاشة")
+                                    "⏳ تجهيز قراءة الشاشة (مرة واحدة، حوالي 40 ميغابايت — داخل مجلد البرنامج)...",
+                                    then, title="ترجمة الشاشة")
 
         def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
             """grab: دالة تصوير بديلة (للفحص التلقائي بلا شاشة)."""
@@ -45445,7 +45450,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24334), ('translation/arabize_game.py', 24864), ('screen/screen_core.py', 25329), ('ui/cli.py', 26830), ('ui/tk_gui.py', 26895), ('ui/qt_config.py', 27460), ('ui/qt_start.py', 27864), ('ui/widgets_basic.py', 28037), ('ui/widgets_pages.py', 29871), ('ui/screen_overlay.py', 31665), ('ui/web_portal.py', 32145), ('ui/main_window.py', 32196), ('bigscreen/main_bigscreen.py', 32569), ('ui/main_library.py', 32681), ('ui/main_game_page.py', 33559), ('ui/main_game_quality.py', 34516), ('ui/main_operations.py', 34666), ('ui/main_downloads.py', 35869), ('ui/main_game_update.py', 36442), ('ui/main_play.py', 36693), ('ui/main_screen.py', 37184), ('update/main_update.py', 37605), ('ui/main_accounts_media.py', 37748), ('ui/main_stores.py', 38542), ('ui/main_web.py', 39110), ('ui/main_pages.py', 39355), ('ui/main_settings_extra.py', 40323), ('ui/main_nav.py', 40816), ('ui/main_jobs.py', 41020), ('ui/main_editor.py', 41823), ('ui/main_shared.py', 42188), ('bigscreen/gamepad.py', 42514), ('ui/qt_run.py', 43426), ('update/runtime_update.py', 43573), ('update/web_helper.py', 43788), ('update/sync.py', 44151), ('library/shared_library.py', 44372), ('update/icons.py', 44788), ('update/launch.py', 45449)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24342), ('translation/arabize_game.py', 24872), ('screen/screen_core.py', 25337), ('ui/cli.py', 26838), ('ui/tk_gui.py', 26903), ('ui/qt_config.py', 27468), ('ui/qt_start.py', 27872), ('ui/widgets_basic.py', 28045), ('ui/widgets_pages.py', 29879), ('ui/screen_overlay.py', 31673), ('ui/web_portal.py', 32153), ('ui/main_window.py', 32204), ('bigscreen/main_bigscreen.py', 32577), ('ui/main_library.py', 32689), ('ui/main_game_page.py', 33567), ('ui/main_game_quality.py', 34524), ('ui/main_operations.py', 34674), ('ui/main_downloads.py', 35877), ('ui/main_game_update.py', 36450), ('ui/main_play.py', 36701), ('ui/main_screen.py', 37192), ('update/main_update.py', 37610), ('ui/main_accounts_media.py', 37753), ('ui/main_stores.py', 38547), ('ui/main_web.py', 39115), ('ui/main_pages.py', 39360), ('ui/main_settings_extra.py', 40328), ('ui/main_nav.py', 40821), ('ui/main_jobs.py', 41025), ('ui/main_editor.py', 41828), ('ui/main_shared.py', 42193), ('bigscreen/gamepad.py', 42519), ('ui/qt_run.py', 43431), ('update/runtime_update.py', 43578), ('update/web_helper.py', 43793), ('update/sync.py', 44156), ('library/shared_library.py', 44377), ('update/icons.py', 44793), ('update/launch.py', 45454)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

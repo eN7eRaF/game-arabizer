@@ -124,14 +124,11 @@ def screen_install_tesseract(self, then=None):
                                       "قراءة الشاشة هنا تحتاج Tesseract.\nثبّته من github.com/UB-Mannheim/tesseract/wiki "
                                       "ثم أعد المحاولة.")
         return
-    if QtWidgets.QMessageBox.question(
-            self, "ترجمة الشاشة",
-            "قراءة نصوص الشاشة تحتاج أداة Tesseract (مجانية، تعمل على جهازك بلا إنترنت).\n"
-            "تنزيلها الآن داخل مجلد البرنامج؟ (حوالي 40 ميغابايت، مرة واحدة — لا تحتاج كلمة مرور ولا تغيّر النظام)") \
-            != QtWidgets.QMessageBox.StandardButton.Yes:
-        return
+    # بلا سؤال (طلب المستخدم: «الأدوات تتحمّل وتتثبت وتتضبط تلقائياً، المستخدم يلعب مباشرة»): الأداة تُثبَّت عادةً
+    # في الخلفية عند فتح البرنامج؛ هنا فقط إن لم تكتمل بعد (بلا إنترنت وقتها، أو فتح الترجمة قبل انتهائها)
     self.install_runtime_ui(lambda pr, st: tesseract_install(pr, st), "Tesseract",
-                            "⏳ تجهيز قراءة الشاشة (مرة واحدة)...", then, title="ترجمة الشاشة")
+                            "⏳ تجهيز قراءة الشاشة (مرة واحدة، حوالي 40 ميغابايت — داخل مجلد البرنامج)...",
+                            then, title="ترجمة الشاشة")
 
 def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
     """grab: دالة تصوير بديلة (للفحص التلقائي بلا شاشة)."""

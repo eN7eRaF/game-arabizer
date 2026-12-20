@@ -1370,6 +1370,7 @@ class ReportNote(unittest.TestCase):
         self.assertIn("مربعات أو حروف منفصلة", note)
         self.assertIn("مربعات في القائمة", note)
         self.assertTrue(any(n.startswith("user/1_shot") for n in z.namelist()))
+        self.assertIn("Screen OCR:", z.read("system.txt").decode("utf-8"))  # هل أداة قراءة الشاشة جاهزة؟
         r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out,
                             "--out", os.path.join(HOME, "rs")], capture_output=True, text=True, timeout=60)
         self.assertIn("وصف المستخدم", r.stdout)
