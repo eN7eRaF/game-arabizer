@@ -307,6 +307,8 @@ def handler_for(path):
     if ext == ".json" and _vnjson_root(path):
         return VnJsonHandler(names=base in ("characters.json", "items.json") or
                              os.path.basename(os.path.dirname(path)) in ("characters", "items"))
+    if base == "project.json" and is_pgm_project(path):
+        return PgmmvHandler()
     if base in ("data.json", "data.js") and _construct_data(path):
         return ConstructDataHandler()
     if base == "c3runtime.js":

@@ -162,6 +162,25 @@ def _report_cocos(z, base, max_total=60 * 1024 * 1024):
     z.writestr("game/cocos/js_strings.txt", "\n".join(lits))
 
 
+def _report_pgmmv(z, info):
+    """Pixel Game Maker MV: هل فُك project.json؟ شكل fontList (أي الخطوط صور وأيها TTF) وعينة من textList."""
+    d = info.get("pgm_data") or ""
+    key = pgm_key(d)
+    lines = ["data: %s" % os.path.relpath(d, info["root"]), "key: %s" % ("%d bytes" % len(key) if key else "none")]
+    with open(os.path.join(d, "project.json"), "rb") as fh:
+        raw = fh.read()
+    data, enc = pgm_decrypt(raw, key)
+    pj = json.loads(data.decode("utf-8-sig"))
+    lines.append("encrypted: %s, size: %d, top keys: %s" % (enc, len(raw), sorted(pj)[:80]))
+    fl = pj.get("fontList")
+    lines.append("\n== fontList (%s)" % type(fl).__name__)
+    lines.append(json.dumps(fl, ensure_ascii=False)[:6000])
+    texts = list(_pgm_texts(pj.get("textList")))
+    lines.append("\n== textList: %d nodes" % len(texts))
+    lines += ["  %s\t%s" % (json.dumps(list(p)), json.dumps(t, ensure_ascii=False)[:300]) for p, t in texts[:80]]
+    z.writestr("game/pgmmv/summary.txt", "\n".join(lines))
+
+
 def _renpy_base(root):
     g = find_renpy_game_dir(root) if root else None
     return (g, os.path.dirname(g)) if g else (None, None)
@@ -329,6 +348,11 @@ def make_report(entry=None, note=None):
                 z.writestr("game/tree.txt", "\n".join(listing))
                 if di.get("engine") == "wolf":
                     _report_wolf_archives(z, di.get("root") or root)
+                if di.get("engine") == "pgmmv":
+                    try:
+                        _report_pgmmv(z, di)
+                    except Exception as ex:  # noqa
+                        z.writestr("game/pgmmv/error.txt", "%s" % ex)
                 _cc = is_cocos_game(di.get("root") or root)
                 if _cc:
                     try:

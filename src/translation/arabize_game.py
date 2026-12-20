@@ -218,7 +218,7 @@ def load_project(folder, cb=None):
     return info, proj
 
 
-AUTO_WRAP = {"rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF, "libgdx": 60, "love": 45, "rm2k": 36}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
+AUTO_WRAP = {"rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF, "libgdx": 60, "love": 45, "rm2k": 36, "pgmmv": 40}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
 
 
 def cfg_wrap(cfg):
