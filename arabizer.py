@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.106.0"
+VERSION = "5.106.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -27494,6 +27494,20 @@ def gamescope_session():
         or e.get("SteamGamepadUI"))
 
 
+def qt_prefer_xcb(env=None):
+    """سطح مكتب Wayland (وضع سطح المكتب في ستيم دك صار Wayland): الطبقة الشفافة ومعرفة نافذة اللعبة تحتاج X11.
+    ألعاب Proton نوافذ X11 (XWayland)، فنشغّل واجهة البرنامج عبر XWayland أيضاً حين يتوفر DISPLAY.
+    يعيد قيمة QT_QPA_PLATFORM المقترحة أو None (لا نغيّر اختيار المستخدم ولا وضع الألعاب)."""
+    e = os.environ if env is None else env
+    if not sys.platform.startswith("linux") or e.get("QT_QPA_PLATFORM") or e.get("ARABIZER_QT_WAYLAND"):
+        return None
+    wl = (e.get("XDG_SESSION_TYPE") or "").lower() == "wayland" or bool(e.get("WAYLAND_DISPLAY"))
+    gs = "gamescope" in (e.get("XDG_CURRENT_DESKTOP") or "").lower() or bool(e.get("GAMESCOPE_WAYLAND_DISPLAY"))
+    if wl and e.get("DISPLAY") and not gs:
+        return "xcb;wayland"  # إن تعذّرت إضافة xcb يرجع Qt إلى wayland بدل أن يتوقف البرنامج
+    return None
+
+
 def _sys_bin_env():
     """بيئة لأدوات النظام: بلا مكتبات بايثون/Qt المرفقة مع البرنامج (تُفسد gst-launch وpw-dump)."""
     env = dict(os.environ)
@@ -28628,6 +28642,9 @@ def qt_gui():
         except Exception:  # noqa
             pass
     if QtWidgets.QApplication.instance() is None:
+        _plat = qt_prefer_xcb()
+        if _plat:  # ترجمة الشاشة تحتاج X11 (تقرير ستيم دك: «الطبقة الشفافة تحتاج جلسة X11» في وضع سطح المكتب)
+            os.environ["QT_QPA_PLATFORM"] = _plat
         # المتصفح المدمج (QtWebEngine) لا يُحمَّل بعد إنشاء التطبيق إلا بهذا الإعداد قبله — وإلا رُفض استيراده
         # فظل البرنامج يطلب تثبيته بعد كل إعادة تشغيل
         try:
@@ -32449,7 +32466,9 @@ def qt_gui():
                 elif plat == "windows":
                     self.excluded = win_exclude_capture(wid)
                 elif plat == "xcb":
-                    x11_overlay_window(wid)
+                    ok_ = x11_overlay_window(wid)
+                    if gamescope_session():
+                        screen_log("gamescope: خاصية الطبقة فوق اللعبة %s" % ("ضُبطت" if ok_ else "فشلت"))
             except Exception as e:  # noqa — الطبقة تعمل بدونه، فقط قد لا تظهر فوق ملء الشاشة
                 print("overlay native:", e)
             return self.excluded
@@ -32596,6 +32615,9 @@ def qt_gui():
             if QtGui.QGuiApplication.platformName() == "cocoa":
                 # قبل عرض الطبقة: تطبيق مساعد يُسمح له بالظهور فوق لعبة بملء الشاشة
                 self.accessory = mac_accessory_mode(True)
+            if QtGui.QGuiApplication.platformName() == "xcb":
+                # وضع الألعاب: gamescope يقرأ خاصية الطبقة حين تظهر النافذة، فنضبطها قبل الإظهار (winId ينشئها بلا إظهار)
+                self.overlay.native_setup()
             self.overlay.show()
             self.overlay.native_setup()
             self.overlay.raise_()
@@ -32754,6 +32776,10 @@ def qt_gui():
                 self.t_last_cap = (0.0, time.time() - t0)
                 if img is None or img.isNull():
                     raise RuntimeError("صورة الشاشة فارغة")
+                if not getattr(self, "_bg_logged", False):  # أول لقطة: مقاسها ووقتها وهل هي سوداء (وضع الألعاب)
+                    self._bg_logged = True
+                    screen_log("أول لقطة: %dx%d في %.2fث%s" % (img.width(), img.height(), self.t_last_cap[1],
+                                                              " — سوداء/فارغة" if self._blank(img) else ""))
                 self._work(img, geom)
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
@@ -32902,6 +32928,8 @@ def qt_gui():
                 return
             self.errors += 1
             self.last_err = msg
+            if self.errors <= 3 or self.errors >= 6:  # الأخطاء تظهر في الطبقة فقط، وقد لا تظهر الطبقة نفسها: نسجّلها
+                screen_log("خطأ (%d): %s" % (self.errors, msg[:300]))
             self.overlay.flash("⚠ " + msg[:140], 5000)
             if self.errors >= 6:
                 self.end("توقفت ترجمة الشاشة بعد أخطاء متكررة: " + msg[:200])
@@ -38162,8 +38190,9 @@ def qt_gui():
             if QtGui.QGuiApplication.platformName() == "wayland":
                 QtWidgets.QMessageBox.warning(
                     self, "ترجمة الشاشة",
-                    "الطبقة الشفافة تحتاج جلسة X11 (جلسة Wayland لا تسمح للبرامج بمعرفة مكان نافذة اللعبة).\n"
-                    "في ستيم دك: وضع سطح المكتب يعمل بـ X11 تلقائياً.")
+                    "الطبقة الشفافة تحتاج X11، والبرنامج يعمل الآن بـ Wayland (لم يتوفر XWayland أو تعذّر تشغيله).\n"
+                    "أغلق البرنامج وافتحه من جديد؛ وإن تكررت الرسالة ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة».\n"
+                    "في ستيم دك: ترجمة الشاشة تعمل أيضاً في وضع الألعاب.")
                 return None
             if sys.platform == "darwin" and mac_screen_access() is False:
                 mac_screen_access(request=True)
@@ -46442,7 +46471,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12792), ('engines/renpy_runtime.py', 14290), ('engines/renpy_web.py', 15214), ('translation/original_mode.py', 15318), ('translation/names_live_server.py', 15467), ('translation/controller.py', 16058), ('library/library.py', 16991), ('library/covers_sgdb.py', 17837), ('library/youtube.py', 18957), ('library/versions_discovery.py', 19099), ('library/stores.py', 19668), ('library/storage.py', 20711), ('library/downloads.py', 20903), ('library/game_versions.py', 21494), ('runners/wine_nwjs.py', 21646), ('runners/qsp_mkxp.py', 22463), ('runners/godot_runner.py', 23810), ('runners/love_nw_runner.py', 23952), ('runners/electron_runner.py', 24133), ('support/reports.py', 24250), ('engines/renpy_sdk_xunity.py', 24929), ('translation/arabize_game.py', 25463), ('screen/screen_core.py', 25930), ('ui/cli.py', 27572), ('ui/tk_gui.py', 27637), ('ui/qt_config.py', 28202), ('ui/qt_start.py', 28606), ('ui/widgets_basic.py', 28779), ('ui/widgets_pages.py', 30613), ('ui/screen_overlay.py', 32407), ('ui/web_portal.py', 33017), ('ui/main_window.py', 33068), ('bigscreen/main_bigscreen.py', 33441), ('ui/main_library.py', 33553), ('ui/main_game_page.py', 34431), ('ui/main_game_quality.py', 35393), ('ui/main_operations.py', 35543), ('ui/main_downloads.py', 36746), ('ui/main_game_update.py', 37319), ('ui/main_play.py', 37570), ('ui/main_screen.py', 38061), ('update/main_update.py', 38574), ('ui/main_accounts_media.py', 38717), ('ui/main_stores.py', 39511), ('ui/main_web.py', 40079), ('ui/main_pages.py', 40324), ('ui/main_settings_extra.py', 41292), ('ui/main_nav.py', 41785), ('ui/main_jobs.py', 41989), ('ui/main_editor.py', 42792), ('ui/main_shared.py', 43157), ('bigscreen/gamepad.py', 43483), ('ui/qt_run.py', 44423), ('update/runtime_update.py', 44570), ('update/web_helper.py', 44785), ('update/sync.py', 45148), ('library/shared_library.py', 45369), ('update/icons.py', 45785), ('update/launch.py', 46446)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12792), ('engines/renpy_runtime.py', 14290), ('engines/renpy_web.py', 15214), ('translation/original_mode.py', 15318), ('translation/names_live_server.py', 15467), ('translation/controller.py', 16058), ('library/library.py', 16991), ('library/covers_sgdb.py', 17837), ('library/youtube.py', 18957), ('library/versions_discovery.py', 19099), ('library/stores.py', 19668), ('library/storage.py', 20711), ('library/downloads.py', 20903), ('library/game_versions.py', 21494), ('runners/wine_nwjs.py', 21646), ('runners/qsp_mkxp.py', 22463), ('runners/godot_runner.py', 23810), ('runners/love_nw_runner.py', 23952), ('runners/electron_runner.py', 24133), ('support/reports.py', 24250), ('engines/renpy_sdk_xunity.py', 24929), ('translation/arabize_game.py', 25463), ('screen/screen_core.py', 25930), ('ui/cli.py', 27586), ('ui/tk_gui.py', 27651), ('ui/qt_config.py', 28216), ('ui/qt_start.py', 28620), ('ui/widgets_basic.py', 28796), ('ui/widgets_pages.py', 30630), ('ui/screen_overlay.py', 32424), ('ui/web_portal.py', 33045), ('ui/main_window.py', 33096), ('bigscreen/main_bigscreen.py', 33469), ('ui/main_library.py', 33581), ('ui/main_game_page.py', 34459), ('ui/main_game_quality.py', 35421), ('ui/main_operations.py', 35571), ('ui/main_downloads.py', 36774), ('ui/main_game_update.py', 37347), ('ui/main_play.py', 37598), ('ui/main_screen.py', 38089), ('update/main_update.py', 38603), ('ui/main_accounts_media.py', 38746), ('ui/main_stores.py', 39540), ('ui/main_web.py', 40108), ('ui/main_pages.py', 40353), ('ui/main_settings_extra.py', 41321), ('ui/main_nav.py', 41814), ('ui/main_jobs.py', 42018), ('ui/main_editor.py', 42821), ('ui/main_shared.py', 43186), ('bigscreen/gamepad.py', 43512), ('ui/qt_run.py', 44452), ('update/runtime_update.py', 44599), ('update/web_helper.py', 44814), ('update/sync.py', 45177), ('library/shared_library.py', 45398), ('update/icons.py', 45814), ('update/launch.py', 46475)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

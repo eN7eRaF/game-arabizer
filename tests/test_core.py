@@ -4098,6 +4098,19 @@ class GamescopeCapture(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_wayland_desktop_uses_xwayland(self):
+        """ستيم دك، وضع سطح المكتب (Plasma على Wayland): «الطبقة الشفافة تحتاج جلسة X11». الواجهة تعمل عبر XWayland
+        (ألعاب Proton نوافذ X11)، مع رجوع لـ wayland إن تعذّر xcb. لا يتغير اختيار المستخدم ولا وضع الألعاب."""
+        f = APP.qt_prefer_xcb
+        lin = sys.platform.startswith("linux")
+        desk = {"XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0",
+                "XDG_CURRENT_DESKTOP": "KDE"}
+        self.assertEqual(f(desk), "xcb;wayland" if lin else None)
+        self.assertIsNone(f(dict(desk, QT_QPA_PLATFORM="wayland")))
+        self.assertIsNone(f(dict(desk, XDG_CURRENT_DESKTOP="gamescope")))
+        self.assertIsNone(f({k: v for k, v in desk.items() if k != "DISPLAY"}))  # بلا XWayland
+        self.assertIsNone(f({"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}))
+
     def test_session_detect(self):
         old = dict(os.environ)
         try:

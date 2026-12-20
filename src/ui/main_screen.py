@@ -103,8 +103,9 @@ def screen_ready(self, then=None):
     if QtGui.QGuiApplication.platformName() == "wayland":
         QtWidgets.QMessageBox.warning(
             self, "ترجمة الشاشة",
-            "الطبقة الشفافة تحتاج جلسة X11 (جلسة Wayland لا تسمح للبرامج بمعرفة مكان نافذة اللعبة).\n"
-            "في ستيم دك: وضع سطح المكتب يعمل بـ X11 تلقائياً.")
+            "الطبقة الشفافة تحتاج X11، والبرنامج يعمل الآن بـ Wayland (لم يتوفر XWayland أو تعذّر تشغيله).\n"
+            "أغلق البرنامج وافتحه من جديد؛ وإن تكررت الرسالة ارفع تقريراً من الإعدادات ← «الإبلاغ عن مشكلة».\n"
+            "في ستيم دك: ترجمة الشاشة تعمل أيضاً في وضع الألعاب.")
         return None
     if sys.platform == "darwin" and mac_screen_access() is False:
         mac_screen_access(request=True)
