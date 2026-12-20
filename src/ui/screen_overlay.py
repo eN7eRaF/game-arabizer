@@ -44,7 +44,9 @@ class ScreenOverlay(QtWidgets.QWidget):
             elif plat == "windows":
                 self.excluded = win_exclude_capture(wid)
             elif plat == "xcb":
-                x11_overlay_window(wid)
+                ok_ = x11_overlay_window(wid)
+                if gamescope_session():
+                    screen_log("gamescope: خاصية الطبقة فوق اللعبة %s" % ("ضُبطت" if ok_ else "فشلت"))
         except Exception as e:  # noqa — الطبقة تعمل بدونه، فقط قد لا تظهر فوق ملء الشاشة
             print("overlay native:", e)
         return self.excluded
@@ -191,6 +193,9 @@ class ScreenSession(QtCore.QObject):
         if QtGui.QGuiApplication.platformName() == "cocoa":
             # قبل عرض الطبقة: تطبيق مساعد يُسمح له بالظهور فوق لعبة بملء الشاشة
             self.accessory = mac_accessory_mode(True)
+        if QtGui.QGuiApplication.platformName() == "xcb":
+            # وضع الألعاب: gamescope يقرأ خاصية الطبقة حين تظهر النافذة، فنضبطها قبل الإظهار (winId ينشئها بلا إظهار)
+            self.overlay.native_setup()
         self.overlay.show()
         self.overlay.native_setup()
         self.overlay.raise_()
@@ -349,6 +354,10 @@ class ScreenSession(QtCore.QObject):
             self.t_last_cap = (0.0, time.time() - t0)
             if img is None or img.isNull():
                 raise RuntimeError("صورة الشاشة فارغة")
+            if not getattr(self, "_bg_logged", False):  # أول لقطة: مقاسها ووقتها وهل هي سوداء (وضع الألعاب)
+                self._bg_logged = True
+                screen_log("أول لقطة: %dx%d في %.2fث%s" % (img.width(), img.height(), self.t_last_cap[1],
+                                                          " — سوداء/فارغة" if self._blank(img) else ""))
             self._work(img, geom)
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
@@ -497,6 +506,8 @@ class ScreenSession(QtCore.QObject):
             return
         self.errors += 1
         self.last_err = msg
+        if self.errors <= 3 or self.errors >= 6:  # الأخطاء تظهر في الطبقة فقط، وقد لا تظهر الطبقة نفسها: نسجّلها
+            screen_log("خطأ (%d): %s" % (self.errors, msg[:300]))
         self.overlay.flash("⚠ " + msg[:140], 5000)
         if self.errors >= 6:
             self.end("توقفت ترجمة الشاشة بعد أخطاء متكررة: " + msg[:200])
