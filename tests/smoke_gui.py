@@ -1360,6 +1360,19 @@ def drive():
         for dx, dy in ((1, 0), (1, 0), (0, 1), (-1, 0), (0, -1)):  # تنقل بيد التحكم بين البطاقات
             pad.direction(dx, dy)
             yield 150
+        # ستيم دك: «التنقل يتداخل» — إشعار منبثق فوق الصفحة لا يخطف التحديد، والتنقل يبقى في منطقة المؤشر
+        w.toast("إشعار تجريبي", "فوق المكتبة", "ok", [("زر الإشعار", lambda: None)], 8000)
+        yield 300
+        for dx, dy in ((0, 1), (0, 1), (-1, 0), (0, 1), (1, 0), (0, -1)):
+            pad.direction(dx, dy)
+            yield 120
+            assert not pad._in_toast(pad.cur), "التحديد قفز إلى زر الإشعار المنبثق"
+        _z0 = pad._zone(pad.cur)
+        pad.direction(1, 0)
+        yield 120
+        assert pad._zone(pad.cur) is _z0 or not [c_ for c_ in pad._cands() if pad._zone(c_) is _z0
+                                                 and pad._rect(c_).center().x() > pad._rect(pad.cur).center().x()], \
+            "التنقل خرج من منطقة المؤشر وفيها عنصر في نفس الاتجاه"
         w.open_game(rpgm)  # صفحة لعبة داخل الشاشة الكبيرة (سبب توقف 5.60.0)
         yield 800
         pad.direction(0, 1)

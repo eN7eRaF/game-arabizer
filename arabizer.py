@@ -43361,8 +43361,17 @@ def qt_gui():
             an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
         # ---------- العناصر القابلة للتحديد ----------
+        def _in_toast(self, w):
+            p = w
+            while p is not None and p is not self.main:
+                if p.objectName() == "toast":
+                    return True
+                p = p.parentWidget()
+            return False
+
         def _cands(self):
             out = []
+            cur_toast = self._alive(self.cur) and self._in_toast(self.cur)
             kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
                      QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
             for w in self.main.findChildren(QtWidgets.QWidget):
@@ -43381,10 +43390,24 @@ def qt_gui():
                     par = par.parentWidget()
                 if inside_tile:
                     continue
+                if not cur_toast and self._in_toast(w):
+                    continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
                 if isinstance(w, QtWidgets.QAbstractButton) and isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox):
                     continue
                 out.append(w)
             return out
+
+        def _zone(self, w):
+            """المنطقة التي فيها العنصر: أقرب إشعار منبثق أو بطاقة تقدّم أو منطقة تمرير أو ابن مباشر للنافذة."""
+            top = self.main.centralWidget()
+            z, p = None, w
+            while p is not None and p is not self.main:
+                if p.objectName() in ("toast", "progCard") or isinstance(p, QtWidgets.QScrollArea):
+                    return p
+                if p.parentWidget() is top:
+                    z = p
+                p = p.parentWidget()
+            return z
 
         def _rect(self, w):
             tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
@@ -43439,6 +43462,7 @@ def qt_gui():
                 snd("nav")
                 return
             c = self._rect(self.cur).center()
+            here = self._zone(self.cur)
             best, bs = None, None
             for w in self._cands():
                 if w is self.cur:
@@ -43450,6 +43474,10 @@ def qt_gui():
                     continue
                 side = abs(ddy) if dx else abs(ddx)
                 score = main_d + side * 2.2
+                # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
+                # يقفز لعنصر متداخل من منطقة أخرى (إشعار أو بطاقة فوق الصفحة). ننتقل لمنطقة أخرى فقط إن لم يبقَ في الاتجاه شيء
+                if self._zone(w) is not here:
+                    score += 100000
                 if bs is None or score < bs:
                     best, bs = w, score
             if best is not None:
@@ -45698,7 +45726,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24342), ('translation/arabize_game.py', 24872), ('screen/screen_core.py', 25337), ('ui/cli.py', 26905), ('ui/tk_gui.py', 26970), ('ui/qt_config.py', 27535), ('ui/qt_start.py', 27939), ('ui/widgets_basic.py', 28112), ('ui/widgets_pages.py', 29946), ('ui/screen_overlay.py', 31740), ('ui/web_portal.py', 32334), ('ui/main_window.py', 32385), ('bigscreen/main_bigscreen.py', 32758), ('ui/main_library.py', 32870), ('ui/main_game_page.py', 33748), ('ui/main_game_quality.py', 34710), ('ui/main_operations.py', 34860), ('ui/main_downloads.py', 36063), ('ui/main_game_update.py', 36636), ('ui/main_play.py', 36887), ('ui/main_screen.py', 37378), ('update/main_update.py', 37858), ('ui/main_accounts_media.py', 38001), ('ui/main_stores.py', 38795), ('ui/main_web.py', 39363), ('ui/main_pages.py', 39608), ('ui/main_settings_extra.py', 40576), ('ui/main_nav.py', 41069), ('ui/main_jobs.py', 41273), ('ui/main_editor.py', 42076), ('ui/main_shared.py', 42441), ('bigscreen/gamepad.py', 42767), ('ui/qt_run.py', 43679), ('update/runtime_update.py', 43826), ('update/web_helper.py', 44041), ('update/sync.py', 44404), ('library/shared_library.py', 44625), ('update/icons.py', 45041), ('update/launch.py', 45702)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24342), ('translation/arabize_game.py', 24872), ('screen/screen_core.py', 25337), ('ui/cli.py', 26905), ('ui/tk_gui.py', 26970), ('ui/qt_config.py', 27535), ('ui/qt_start.py', 27939), ('ui/widgets_basic.py', 28112), ('ui/widgets_pages.py', 29946), ('ui/screen_overlay.py', 31740), ('ui/web_portal.py', 32334), ('ui/main_window.py', 32385), ('bigscreen/main_bigscreen.py', 32758), ('ui/main_library.py', 32870), ('ui/main_game_page.py', 33748), ('ui/main_game_quality.py', 34710), ('ui/main_operations.py', 34860), ('ui/main_downloads.py', 36063), ('ui/main_game_update.py', 36636), ('ui/main_play.py', 36887), ('ui/main_screen.py', 37378), ('update/main_update.py', 37858), ('ui/main_accounts_media.py', 38001), ('ui/main_stores.py', 38795), ('ui/main_web.py', 39363), ('ui/main_pages.py', 39608), ('ui/main_settings_extra.py', 40576), ('ui/main_nav.py', 41069), ('ui/main_jobs.py', 41273), ('ui/main_editor.py', 42076), ('ui/main_shared.py', 42441), ('bigscreen/gamepad.py', 42767), ('ui/qt_run.py', 43707), ('update/runtime_update.py', 43854), ('update/web_helper.py', 44069), ('update/sync.py', 44432), ('library/shared_library.py', 44653), ('update/icons.py', 45069), ('update/launch.py', 45730)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
