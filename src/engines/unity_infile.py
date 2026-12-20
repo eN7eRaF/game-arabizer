@@ -1445,6 +1445,13 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
             for t in ("fvar", "gvar", "HVAR", "VVAR", "MVAR", "avar", "STAT", "cvar"):
                 if t in base:
                     del base[t]
+    if "vmtx" in base:
+        try:  # مقاييس عمودية تالفة (Playpen Sans في NTR Isekai: «not enough 'vmtx' table data»): النص أفقي فلا نحتاجها
+            base["vmtx"].metrics
+        except Exception:  # noqa
+            for t in ("vmtx", "vhea"):
+                if t in base:
+                    del base[t]
     if base["head"].unitsPerEm != ar["head"].unitsPerEm:
         from fontTools.ttLib.scaleUpem import scale_upem
         scale_upem(ar, base["head"].unitsPerEm)
