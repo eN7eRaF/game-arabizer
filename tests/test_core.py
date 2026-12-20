@@ -1694,6 +1694,77 @@ class CocosEngine(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class PixelGameMakerMV(unittest.TestCase):
+    """Pixel Game Maker MV: النص في textList داخل Resources/data/project.json المخفي بـ Twofish-CBC، والمفتاح في
+    info.json. Twofish يطابق متجهات الفحص الرسمية؛ التعريب يكتب العربية مكان كل لغات العقدة ويعيد الإخفاء بنفس المفتاح."""
+
+    def test_twofish_vectors(self):
+        for k, ct in (("00" * 16, "9F589F5CF6122C32B6BFEC2F2AE8C35A"),
+                      ("0123456789ABCDEFFEDCBA98765432100011223344556677", "CFD1D2E5A9BE9CDF501F13B892BD2248"),
+                      ("0123456789ABCDEFFEDCBA987654321000112233445566778899AABBCCDDEEFF",
+                       "37527BE0052334B89F0CFCCAE87CFA20")):
+            t = APP.Twofish(bytes.fromhex(k))
+            self.assertEqual(t.encrypt(bytes(16)).hex().upper(), ct)
+            self.assertEqual(t.decrypt(bytes.fromhex(ct)), bytes(16))
+        for key in (os.urandom(32), None, b"abc"):
+            for n in (0, 15, 16, 33):
+                d = os.urandom(n)
+                self.assertEqual(APP.pgm_decrypt(APP.pgm_encrypt(d, key), key), (d, True))
+        self.assertEqual(APP.pgm_decrypt(b'{"a":1}', None), (b'{"a":1}', False))
+
+    def test_detect_arabize(self):
+        import base64
+        tmp = tempfile.mkdtemp(prefix="pgm-")
+        try:
+            g = os.path.join(tmp, "PixelQuest")
+            dd = os.path.join(g, "Resources", "data")
+            os.makedirs(dd)
+            _write(os.path.join(g, "Player.exe"), "MZ")
+            key = os.urandom(32)
+            enc_key = APP._pgm_cbc(APP._Weakfish, key, True)
+            _write(os.path.join(dd, "info.json"), json.dumps({"key": base64.b64encode(enc_key).decode()}))
+            self.assertEqual(APP.pgm_key(dd), key)
+            proj = {"fontList": [{"id": 1, "name": "Main"}], "objectList": [{"name": "Hero"}],
+                    "textList": [{"name": "Menu", "children": [
+                        {"id": 1, "name": "start", "text": {"en_US": "Start the adventure", "ja_JP": "冒険を始める"}},
+                        {"id": 2, "name": "x", "text": {}},
+                        {"name": "Talk", "children": [{"id": 3, "text": {"ja_JP": "ようこそ", "en_US": "Welcome to the village!"}}]}]}]}
+            pj = os.path.join(dd, "project.json")
+            open(pj, "wb").write(APP.pgm_encrypt(json.dumps(proj).encode(), key))
+            orig = open(pj, "rb").read()
+            d = APP.detect_game(g)
+            self.assertEqual(d["engine"], "pgmmv", d.get("note"))
+            self.assertEqual(d["files"], [pj])
+            h = APP.handler_for(pj)
+            self.assertEqual(type(h).__name__, "PgmmvHandler")
+            self.assertEqual({v for _, v in h.extract(pj)}, {"Start the adventure", "Welcome to the village!"})
+            res = APP.arabize_game(g, dict(APP.load_cfg(), provider="google"),
+                                   APP.Callbacks(log=lambda m: None, status=lambda m: None))
+            self.assertTrue(res.get("ok"), res)
+            raw = open(pj, "rb").read()
+            self.assertTrue(raw.startswith(b"enc"))
+            out = json.loads(APP.pgm_decrypt(raw, key)[0].decode("utf-8"))
+            node = out["textList"][0]["children"][0]["text"]
+            self.assertTrue(H.has_arabic(node["en_US"]) and node["en_US"] == node["ja_JP"], node)
+            self.assertEqual(out["objectList"], proj["objectList"])
+            self.assertEqual(out["textList"][0]["children"][1]["text"], {})
+            self.assertEqual(open(os.path.join(g, APP.BACKUP_DIR, "Resources", "data", "project.json"), "rb").read(), orig)
+            # إعادة التعريب تقرأ الأصل من النسخة الاحتياطية
+            self.assertEqual(len(APP.handler_for(os.path.join(g, APP.BACKUP_DIR, "Resources", "data", "project.json"))
+                                 .extract(os.path.join(g, APP.BACKUP_DIR, "Resources", "data", "project.json"))), 2)
+            import zipfile
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                APP._report_pgmmv(z, d)
+            with zipfile.ZipFile(buf) as z:
+                summ = z.read("game/pgmmv/summary.txt").decode("utf-8")
+            self.assertIn("encrypted: True", summ)
+            self.assertIn("textList: 2 nodes", summ)
+            self.assertIn('"name": "Main"', summ)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class CocosReport(unittest.TestCase):
     """تقرير Village Rhapsody (乡村狂想曲، Cocos Creator داخل Electron): لم يجد نصوصاً. ملفات import/*.json
     مخفية بـ XOR والمفتاح «qingyoo0316» في رأس كل ملف. التقرير يفكها ويعرض أين النصوص قبل بناء الدعم."""

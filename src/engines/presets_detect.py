@@ -23,7 +23,8 @@ ENGINE_PRESETS = {
     "love": ("LÖVE / Love2D (Lua)", "reshape_reverse"),
     "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
     "system4": ("AliceSoft System 4", "none"),
-    "electron": ("Electron (HTML/JS)", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
+    "electron": ("Electron (HTML/JS)", "none"),
+    "pgmmv": ("Pixel Game Maker MV", "reshape_reverse"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
     "custom": ("مخصص", None),
 }
 
@@ -231,6 +232,10 @@ def detect_game(folder):
         return r
     # --- Construct 2 / 3 ---
     r = detect_construct(f, names)
+    if r:
+        return r
+    # --- Pixel Game Maker MV (Resources/data/project.json) ---
+    r = detect_pgmmv(f, names)
     if r:
         return r
     # --- LÖVE (Love2D) ---

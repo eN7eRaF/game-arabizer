@@ -398,6 +398,11 @@ def engine_post_finish(info, log=print):
         install_system4_font(info, log)
     if info.get("engine") == "electron" and info.get("electron_css"):
         install_electron_css(info, log)
+    if info.get("engine") == "pgmmv":
+        try:
+            install_pgmmv_fonts(info, log)
+        except Exception as ex:  # noqa
+            log("Pixel Game Maker MV: تعذر تجهيز الخطوط: %s" % friendly_error(ex))
     if info.get("engine") == "wolf":
         try:
             wolf_unshadow(info["root"], log)
