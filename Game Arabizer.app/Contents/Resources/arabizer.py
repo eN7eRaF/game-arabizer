@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.103.0"
+VERSION = "5.104.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6663,10 +6663,12 @@ def detect_game(folder):
         r = detect_game(sub)
         if r.get("engine") != "custom":
             return r
-    if "renpy.wasm" in names and "game.zip" in names:  # تقرير MILFs In Your Area: نسخة الويب من Ren'Py
-        return res("custom", [], "هذه نسخة الويب من لعبة Ren'Py (تعمل في المتصفح: renpy.wasm و game.zip)، "
-                                 "والبرنامج لا يعرّبها بعد.\nنزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، "
-                                 "أو استخدم «ترجمة الشاشة».")
+    if is_renpy_web(f):  # تقرير MILFs In Your Area: نسخة الويب من Ren'Py — تُعرّب داخل game.zip
+        gd = renpy_web_prepare(f)
+        if gd and _is_renpy_game_dir(gd):
+            return dict(res("renpy", [], ""), game_dir=gd, renpy_web=True)
+        return res("custom", [], "هذه نسخة الويب من لعبة Ren'Py، وتعذّر فتح game.zip فيها.\n"
+                                 "نزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، أو استخدم «ترجمة الشاشة».")
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     arcs = game_dir_archives(f)
     if arcs:  # تقرير Futa Concoction: المجلد فيه ملف rar فقط (اللعبة لم تُفك بعد)
@@ -14253,11 +14255,20 @@ init 999 python:
         _ar_map = {}
     _ar_state = {"down": 0.0, "errs": set()}
     import threading as _ar_th
+    # نسخة الويب (المتصفح): لا شبكة محلية ولا خيوط — الترجمات من الملف فقط
+    _ar_web = bool(getattr(renpy, "emscripten", False))
+    if _ar_web:
+        _ar_req = None
 
     def _ar_spawn(fn, *args):
-        _t = _ar_th.Thread(target=fn, args=args)
-        _t.daemon = True  # Python 2 لا يقبل daemon= في الإنشاء
-        _t.start()
+        if _ar_web:
+            return
+        try:
+            _t = _ar_th.Thread(target=fn, args=args)
+            _t.daemon = True  # Python 2 لا يقبل daemon= في الإنشاء
+            _t.start()
+        except Exception:
+            _ar_pending.discard(args[0] if args else None)
     _ar_lock = _ar_th.Lock()
     _ar_slots = _ar_th.Semaphore(6)
     _ar_pending = set()
@@ -14797,6 +14808,110 @@ _RPY_INTERP = re.compile(r"(?<!\[)\[(?!\[)[^\[\]\n]+\]")  # [[ حرفية في R
 _RPY_TAG = re.compile(r"(?<!\{)\{(?!\{)[^{}\n]*\}")
 
 
+# ---------------- Ren'Py نسخة الويب (renpy.wasm + game.zip) ----------------
+# تقرير MILFs In Your Area: اللعبة نسخة ويب تعمل في المتصفح. ملفاتها كلها داخل game.zip، فنفكها نسخةً في ذاكرة البرنامج
+# ونعرّبها بطريقة Ren'Py العادية، ثم نضيف ملفات التعريب إلى game.zip (بعد نسخة احتياطية منه)، وتُشغَّل بخادم محلي ومتصفح.
+RENPY_WEB_FILES = ("arabizer_ar.json", "zz_arabizer.rpy")
+
+
+def is_renpy_web(root):
+    return bool(root) and all(os.path.isfile(os.path.join(root, n)) for n in ("renpy.wasm", "game.zip", "index.html"))
+
+
+def _renpy_web_dir(root):
+    import hashlib
+    key = os.path.abspath(root)
+    slug = re.sub(r"[^\w.-]+", "_", os.path.basename(key.rstrip("/")))[:40] or "game"
+    return os.path.join(CACHE_DIR, "renpyweb", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
+
+
+def _renpy_web_prefix(names):
+    """game.zip: الملفات تحت «game/» أو في جذره مباشرة."""
+    return "game/" if any(n.startswith("game/") for n in names) else ""
+
+
+def renpy_web_prepare(root):
+    """يفك game.zip (الأصلي، من النسخة الاحتياطية إن وُجدت) إلى مجلد في ذاكرة البرنامج مرة لكل نسخة منه.
+    يعيد مجلد game المفكوك، أو None."""
+    import zipfile
+    zp = os.path.join(root, "game.zip")
+    src = os.path.join(root, BACKUP_DIR, "game.zip")
+    if not os.path.isfile(src):
+        src = zp
+    try:
+        st = os.stat(src)
+    except OSError:
+        return None
+    base = _renpy_web_dir(root)
+    gd = os.path.join(base, "game")
+    sig = "%d:%d" % (st.st_size, int(st.st_mtime))
+    mark = os.path.join(base, ".source")
+    try:
+        if open(mark, encoding="utf-8").read() == sig and os.path.isdir(gd):
+            return gd
+    except OSError:
+        pass
+    import shutil
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(gd, exist_ok=True)
+    try:
+        with zipfile.ZipFile(src) as z:
+            pre = _renpy_web_prefix(z.namelist())
+            tmp = os.path.join(base, "_unzip")
+            safe_extract(src, tmp)
+            inner = os.path.join(tmp, pre.rstrip("/")) if pre else tmp
+            for n in os.listdir(inner):
+                shutil.move(os.path.join(inner, n), os.path.join(gd, n))
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception:  # noqa
+        shutil.rmtree(base, ignore_errors=True)
+        return None
+    with open(mark, "w", encoding="utf-8") as f:
+        f.write(sig)
+    return gd
+
+
+def renpy_web_pack(root, game_dir, log=print):
+    """يضيف ملفات التعريب (والخط) إلى game.zip: نسخة احتياطية من الأصل أولاً، ثم أرشيف جديد = الأصل + ملفاتنا."""
+    import zipfile
+    zp = os.path.join(root, "game.zip")
+    _backup_once(root, zp)
+    orig = os.path.join(root, BACKUP_DIR, "game.zip")
+    ours = [n for n in RENPY_WEB_FILES if os.path.isfile(os.path.join(game_dir, n))]
+    ours += [n for _u, _c, n in GAME_FONTS if os.path.isfile(os.path.join(game_dir, n))]
+    tmp = zp + ".arabizer_tmp"
+    with zipfile.ZipFile(orig) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        pre = _renpy_web_prefix(zin.namelist())
+        skip = {pre + n for n in ours} | {pre + "zz_arabizer.rpyc"}
+        for it in zin.infolist():
+            if it.filename not in skip:
+                zout.writestr(it, zin.read(it.filename))
+        for n in ours:
+            zout.write(os.path.join(game_dir, n), pre + n)
+    os.replace(tmp, zp)
+    log("Ren'Py (ويب): أُضيف التعريب إلى game.zip (%d ملف، والأصل محفوظ في النسخة الاحتياطية)" % len(ours))
+
+
+_RENPY_WEB_SERVERS = {}
+
+
+def renpy_web_serve(root):
+    """خادم محلي لمجلد اللعبة (المتصفح لا يشغّل renpy.wasm من ملف مباشرة). يعيد الرابط."""
+    import http.server
+    import functools
+    key = os.path.abspath(root)
+    srv = _RENPY_WEB_SERVERS.get(key)
+    if srv is None:
+        class _H(http.server.SimpleHTTPRequestHandler):
+            extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{".wasm": "application/wasm"})
+
+            def log_message(self, *a, **k):
+                pass
+        h = functools.partial(_H, directory=key)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        _RENPY_WEB_SERVERS[key] = srv
+    return "http://127.0.0.1:%d/index.html" % srv.server_address[1]
 # ================= «العب بدون تعريب»: تبديل فوري بين ملفات اللعبة الأصلية والمعرّبة =================
 # لا نسخ ولا ترجمة: كل ملف معرّب يُنقل (rename) إلى مجلد مخفي بجانب النسخة الاحتياطية، وترجع النسخة
 # الأصلية مكانه؛ وما أضافه التعريب (إضافات، خطوط، أرشيفات ترقيع) يُنقل جانباً كذلك. الضغطة الثانية تعكس
@@ -19050,6 +19165,8 @@ def find_launch(entry):
         return {"kind": "steam", "target": appid}
     if not os.path.isdir(root):
         return None
+    if is_renpy_web(root):  # Ren'Py نسخة الويب: خادم محلي + المتصفح
+        return {"kind": "web", "target": root}
     names = os.listdir(root)
     if os.name != "nt" and entry.get("native") is not False:
         # ألعاب RPG Maker تعمل دائماً بمحرك NW.js الحديث، حتى لو جاءت بنسخة ماك أو لينكس:
@@ -24692,6 +24809,10 @@ def launch_game(entry):
             if not rk:
                 return None, NEED_RUNNER
             return run_windows_exe(t, rk, tool, entry.get("path")), None
+        if k == "web":
+            import webbrowser
+            webbrowser.open(renpy_web_serve(t))
+            return None, None
         if k in ("sh", "bin"):
             try:
                 os.chmod(t, os.stat(t).st_mode | 0o111)
@@ -24985,6 +25106,8 @@ def arabize_game(folder, cfg, cb):
         translate_project(proj, cfg, cb, draft_root=info["root"])
         cb.stage(3)
         renpy_install(info, proj.memory, cb.log)
+        if info.get("renpy_web"):
+            renpy_web_pack(info["root"], info["game_dir"], cb.log)
         if not texts:
             return done_result(proj, "✔ تم تجهيز اللعبة!",
                                "نصوص هذه اللعبة مضغوطة، لذلك ستُترجم أثناء اللعب:\n"
@@ -45726,7 +45849,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24342), ('translation/arabize_game.py', 24872), ('screen/screen_core.py', 25337), ('ui/cli.py', 26905), ('ui/tk_gui.py', 26970), ('ui/qt_config.py', 27535), ('ui/qt_start.py', 27939), ('ui/widgets_basic.py', 28112), ('ui/widgets_pages.py', 29946), ('ui/screen_overlay.py', 31740), ('ui/web_portal.py', 32334), ('ui/main_window.py', 32385), ('bigscreen/main_bigscreen.py', 32758), ('ui/main_library.py', 32870), ('ui/main_game_page.py', 33748), ('ui/main_game_quality.py', 34710), ('ui/main_operations.py', 34860), ('ui/main_downloads.py', 36063), ('ui/main_game_update.py', 36636), ('ui/main_play.py', 36887), ('ui/main_screen.py', 37378), ('update/main_update.py', 37858), ('ui/main_accounts_media.py', 38001), ('ui/main_stores.py', 38795), ('ui/main_web.py', 39363), ('ui/main_pages.py', 39608), ('ui/main_settings_extra.py', 40576), ('ui/main_nav.py', 41069), ('ui/main_jobs.py', 41273), ('ui/main_editor.py', 42076), ('ui/main_shared.py', 42441), ('bigscreen/gamepad.py', 42767), ('ui/qt_run.py', 43707), ('update/runtime_update.py', 43854), ('update/web_helper.py', 44069), ('update/sync.py', 44432), ('library/shared_library.py', 44653), ('update/icons.py', 45069), ('update/launch.py', 45730)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6754), ('engines/godot_kirikiri.py', 8098), ('engines/libgdx_java.py', 8854), ('platform/install_patches.py', 9541), ('engines/unity_infile.py', 10585), ('engines/fonts_live_hooks.py', 12389), ('engines/renpy_runtime.py', 13887), ('engines/renpy_web.py', 14811), ('translation/original_mode.py', 14915), ('translation/names_live_server.py', 15064), ('translation/controller.py', 15655), ('library/library.py', 16588), ('library/covers_sgdb.py', 17434), ('library/youtube.py', 18554), ('library/versions_discovery.py', 18696), ('library/stores.py', 19265), ('library/storage.py', 20308), ('library/downloads.py', 20500), ('library/game_versions.py', 21091), ('runners/wine_nwjs.py', 21243), ('runners/qsp_mkxp.py', 22057), ('runners/godot_runner.py', 23404), ('runners/love_nw_runner.py', 23546), ('runners/electron_runner.py', 23727), ('support/reports.py', 23844), ('engines/renpy_sdk_xunity.py', 24459), ('translation/arabize_game.py', 24993), ('screen/screen_core.py', 25460), ('ui/cli.py', 27028), ('ui/tk_gui.py', 27093), ('ui/qt_config.py', 27658), ('ui/qt_start.py', 28062), ('ui/widgets_basic.py', 28235), ('ui/widgets_pages.py', 30069), ('ui/screen_overlay.py', 31863), ('ui/web_portal.py', 32457), ('ui/main_window.py', 32508), ('bigscreen/main_bigscreen.py', 32881), ('ui/main_library.py', 32993), ('ui/main_game_page.py', 33871), ('ui/main_game_quality.py', 34833), ('ui/main_operations.py', 34983), ('ui/main_downloads.py', 36186), ('ui/main_game_update.py', 36759), ('ui/main_play.py', 37010), ('ui/main_screen.py', 37501), ('update/main_update.py', 37981), ('ui/main_accounts_media.py', 38124), ('ui/main_stores.py', 38918), ('ui/main_web.py', 39486), ('ui/main_pages.py', 39731), ('ui/main_settings_extra.py', 40699), ('ui/main_nav.py', 41192), ('ui/main_jobs.py', 41396), ('ui/main_editor.py', 42199), ('ui/main_shared.py', 42564), ('bigscreen/gamepad.py', 42890), ('ui/qt_run.py', 43830), ('update/runtime_update.py', 43977), ('update/web_helper.py', 44192), ('update/sync.py', 44555), ('library/shared_library.py', 44776), ('update/icons.py', 45192), ('update/launch.py', 45853)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
