@@ -965,6 +965,42 @@ def drive():
             w.screen_toggle()  # الاختصار: إيقاف
             yield 200
             assert w.screen is None and not s_.alive, "إيقاف ترجمة الشاشة لم يعمل"
+        # مناطق الترجمة: تُحدَّد على لقطة النافذة، تُحفظ للعبة، وتُقرأ وحدها
+        state["step"] = "screen regions"
+        s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)
+        yield 300
+        seen_r = {}
+
+        def pick_region(dlg):
+            cv_ = dlg.findChild(QtWidgets.QWidget, "regionCanvas")
+            seen_r["canvas"] = cv_ is not None
+            cv_.regions = [[0.0, 0.6, 1.0, 0.4]]  # مربع الحوار أسفل النافذة
+            dlg.show()
+            QtWidgets.QApplication.processEvents()
+            shot(dlg, "screen_regions")
+            dlg.hide()
+            next(b_ for b_ in dlg.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "regionSave").click()
+            return QtWidgets.QDialog.DialogCode.Accepted
+        old_exec = QtWidgets.QDialog.exec
+        QtWidgets.QDialog.exec = pick_region
+        try:
+            w.screen_region_ui(renpy)
+        finally:
+            QtWidgets.QDialog.exec = old_exec
+        assert seen_r.get("canvas"), "نافذة تحديد المنطقة بلا لقطة اللعبة"
+        assert s_.regions == [[0.0, 0.6, 1.0, 0.4]], s_.regions
+        assert app_mod.screen_regions_get(app_mod.screen_mem_key(renpy, fwin)) == s_.regions, "المناطق لم تُحفظ"
+        n0 = len(ocr_calls)
+        t_end = time.time() + 20
+        while not (s_.paras and len(ocr_calls) > n0 and min(p_["y"] for p_ in s_.paras) >= 450 * 0.6 - 1):
+            assert time.time() < t_end, "القراءة لم تنحصر في المنطقة: %s" % [round(p_["y"]) for p_ in s_.paras]
+            yield 150
+        w.screen_toggle()
+        yield 200
+        app_mod.screen_regions_set(app_mod.screen_mem_key(renpy, fwin), [])  # «النافذة كاملة»
+        assert app_mod.screen_regions_get(app_mod.screen_mem_key(renpy, fwin)) == []
+        ok("✔ مناطق ترجمة الشاشة: تُحدَّد على لقطة اللعبة، تُحفظ للعبة، والقراءة داخلها فقط")
+        state["step"] = "screen translation"
         memf = os.path.join(home, ".game_arabizer", "screen", "memory")
         assert os.path.isdir(memf) and os.listdir(memf), "ترجمات الشاشة لم تُحفظ"
         w.screen_game_toggle(renpy, True)

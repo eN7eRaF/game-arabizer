@@ -143,6 +143,7 @@ class ScreenSession(QtCore.QObject):
         self.backend = backend or screen_backend()[0]
         self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
         self.memory = ScreenMemory(screen_mem_key(root, win))
+        self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
         self.tr_fn = tr_fn or (lambda t: main.live.translate(t, "none", 90))
         self.grab = grab
         self.on_end = on_end
@@ -343,32 +344,44 @@ class ScreenSession(QtCore.QObject):
             self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
 
     def _work(self, img, geom, saved=False):
-        """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة."""
+        """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
+        مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
         try:
-            small = img.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation).convertToFormat(
-                QtGui.QImage.Format.Format_Grayscale8)
-            sig = bytes(small.constBits())[:small.sizeInBytes()]
+            rects = region_rects(self.regions, img.width(), img.height())
+            whole = len(rects) == 1 and rects[0] == (0, 0, img.width(), img.height())
+            parts = [img] if whole else [img.copy(QtCore.QRect(*r)) for r in rects]
+            sig = b""
+            for part in parts:  # التغيّر داخل المناطق فقط (حركة خارجها لا تعيد القراءة)
+                small = part.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                    Qt.TransformationMode.SmoothTransformation).convertToFormat(
+                    QtGui.QImage.Format.Format_Grayscale8)
+                sig += bytes(small.constBits())[:small.sizeInBytes()]
             old = self.sig
             if old is not None and len(old) == len(sig) and \
                     sum(abs(a - b) for a, b in zip(old, sig)) / float(len(sig)) < 1.2:
                 self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))  # لم يتغير شيء
                 return
-            src = img
-            if self.backend in ("tesseract", "winocr") and img.height() < 900:  # Tesseract يقرأ الخط الصغير أفضل مكبّراً
-                src = img.scaled(img.width() * 2, img.height() * 2, Qt.AspectRatioMode.KeepAspectRatio,
-                                 Qt.TransformationMode.SmoothTransformation)
-                saved = False
-            if not saved:
-                src.save(self.tmp, "PNG")
-            t_ocr = time.time()
-            paras = ocr_image(self.tmp, self.backend, self.src_lang)
-            self.t_last_ocr = time.time() - t_ocr
             d = 1.0 if self.mac else self._dpr()
-            sx = (geom["w"] / d) / float(max(1, src.width()))
-            sy = (geom["h"] / d) / float(max(1, src.height()))
-            out = [{"src": p["text"], "x": p["x"] * sx, "y": p["y"] * sy, "w": p["w"] * sx, "h": p["h"] * sy,
-                    "lh": p["lh"] * sy, "n": p["n"]} for p in paras]
+            sx = (geom["w"] / d) / float(max(1, img.width()))
+            sy = (geom["h"] / d) / float(max(1, img.height()))
+            out = []
+            t_ocr = time.time()
+            for (ox, oy, _w, _h), part in zip(rects, parts):
+                src = part
+                f = 1.0
+                # Tesseract يقرأ الخط الصغير أفضل مكبّراً، والمنطقة الصغيرة تُكبَّر لكل المحركات
+                if (self.backend in ("tesseract", "winocr") and part.height() < 900) or (not whole and part.height() < 300):
+                    f = 2.0
+                    src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
+                                      Qt.TransformationMode.SmoothTransformation)
+                if not (saved and whole and f == 1.0):
+                    src.save(self.tmp, "PNG")
+                paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
+                out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
+                         "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"]}
+                        for p in paras]
+            self.t_last_ocr = time.time() - t_ocr
             self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
@@ -479,3 +492,104 @@ def screen_hotkey_text(seq=None):
         return QtGui.QKeySequence(s).toString(QtGui.QKeySequence.SequenceFormat.NativeText) or s
     except Exception:  # noqa
         return s
+
+
+class RegionCanvas(QtWidgets.QWidget):
+    """لقطة نافذة اللعبة مغمّقة: تسحب عليها حتى 3 مستطيلات (الفأرة أو اللمس). المناطق نسباً من الصورة (0..1)."""
+    changed = QtCore.Signal()
+
+    def __init__(self, img, regions=(), parent=None):
+        super().__init__(parent)
+        self.img = img
+        self.regions = [list(r) for r in regions][:SCREEN_REGIONS_MAX]
+        self.drag = None
+        self.setObjectName("regionCanvas")
+        self.setMinimumSize(480, 270)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
+
+    def sizeHint(self):
+        return QtCore.QSize(960, int(960 * self.img.height() / max(1, self.img.width())))
+
+    def heightForWidth(self, w):
+        return int(w * self.img.height() / max(1, self.img.width()))
+
+    def _box(self):
+        """مكان الصورة داخل العنصر (تحافظ على نسبتها)."""
+        iw, ih = self.img.width(), self.img.height()
+        s = min(self.width() / max(1, iw), self.height() / max(1, ih))
+        w, h = iw * s, ih * s
+        return QtCore.QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def _frac(self, pos):
+        b = self._box()
+        return (min(1.0, max(0.0, (pos.x() - b.x()) / max(1.0, b.width()))),
+                min(1.0, max(0.0, (pos.y() - b.y()) / max(1.0, b.height()))))
+
+    def _rect(self, r):
+        b = self._box()
+        return QtCore.QRectF(b.x() + r[0] * b.width(), b.y() + r[1] * b.height(), r[2] * b.width(), r[3] * b.height())
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.drag = (self._frac(e.position()), self._frac(e.position()))
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        if self.drag:
+            self.drag = (self.drag[0], self._frac(e.position()))
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if not self.drag:
+            return
+        (x0, y0), (x1, y1) = self.drag
+        self.drag = None
+        r = [min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)]
+        if r[2] > 0.02 and r[3] > 0.02:
+            if len(self.regions) >= SCREEN_REGIONS_MAX:
+                self.regions.pop(0)  # الرابعة تحل محل الأقدم
+            self.regions.append(r)
+            self.changed.emit()
+        self.update()
+
+    def clear(self):
+        self.regions = []
+        self.changed.emit()
+        self.update()
+
+    def paintEvent(self, ev):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        b = self._box()
+        p.drawImage(b, self.img)
+        dim = QtGui.QPainterPath()
+        dim.addRect(b)
+        rs = [self._rect(r) for r in self.regions]
+        if self.drag:
+            (x0, y0), (x1, y1) = self.drag
+            rs.append(self._rect([min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)]))
+        for r in rs:
+            hole = QtGui.QPainterPath()
+            hole.addRect(r)
+            dim = dim.subtracted(hole)
+        p.fillPath(dim, QtGui.QColor(0, 0, 0, 150))
+        acc = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+        for i, r in enumerate(rs):
+            p.setPen(QtGui.QPen(acc, 2.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(r)
+            if i < len(self.regions):
+                tag = QtCore.QRectF(r.x(), r.y() - 22 if r.y() > b.y() + 24 else r.y(), 26, 22)
+                p.setBrush(acc)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(tag, 6, 6)
+                p.setPen(QtGui.QColor(colors.get("on_accent", "#111")))
+                p.drawText(tag, Qt.AlignmentFlag.AlignCenter, str(i + 1))
+        if not self.regions and not self.drag:
+            p.setPen(QtGui.QColor("#FFFFFF"))
+            f = p.font()
+            f.setPointSize(f.pointSize() + 3)
+            f.setBold(True)
+            p.setFont(f)
+            p.drawText(b, Qt.AlignmentFlag.AlignCenter, "اسحب لتحديد منطقة الترجمة (حتى %d)" % SCREEN_REGIONS_MAX)

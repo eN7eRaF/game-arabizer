@@ -31,6 +31,11 @@ def screen_hotkey_apply(self):
         self.screen_hk = hk
     else:
         self.screen_hk_err = hk.error
+    # تحديد مناطق الترجمة من داخل اللعبة (اختصار ثانٍ ثابت؛ فشله لا يؤثر على الأول)
+    if getattr(self, "screen_rhk", None) is not None:
+        self.screen_rhk.stop()
+    rhk = GlobalHotkey(SCREEN_REGION_HOTKEY, lambda: self.bridge.ui.emit(lambda: self.screen_region_ui()))
+    self.screen_rhk = rhk if rhk.start() else None
 
 def _screen_pad_hook(self):
     rd = getattr(getattr(self, "pad", None), "reader", None)
@@ -417,3 +422,60 @@ def ue_live_off_ui(self, p):
                    % screen_hotkey_text(), "ok")
         if self.game_path == p:
             self.open_game(p)
+
+# ---------- مناطق ترجمة الشاشة: مربع الحوار فقط بدل النافذة كلها ----------
+def screen_region_ui(self, p=None):
+    """زر «📐 تحديد منطقة» أو ⌘⌥R / Ctrl+Alt+R: لقطة من نافذة اللعبة، تسحب عليها حتى 3 مناطق، وتُحفظ للعبة."""
+    s = self.screen
+    if s is None or not s.alive:
+        self.screen_start(p)  # تبدأ ترجمة الشاشة أولاً (نحتاج نافذة اللعبة)، ثم تفتح النافذة
+        if self.screen is not None:
+            QtCore.QTimer.singleShot(1500, lambda: self.screen_region_ui(p))
+        return
+    try:
+        if s.mac:
+            w = window_by_id(s.win["id"]) or s.win
+            mac_capture(w["id"], s.tmp)
+            img = QtGui.QImage(s.tmp)
+        else:
+            img = s._grab_qt()
+    except Exception as e:  # noqa
+        img = None
+        screen_log("لقطة تحديد المنطقة: %s" % e)
+    if img is None or img.isNull():
+        QtWidgets.QMessageBox.warning(self, "تحديد منطقة", "تعذّر تصوير نافذة اللعبة. تأكد أنها ظاهرة ثم حاول مرة أخرى.")
+        return
+    key = screen_mem_key(s.root, s.win)
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle("📐 منطقة ترجمة الشاشة")
+    d.resize(min(1100, max(700, img.width())), 640)
+    v = QtWidgets.QVBoxLayout(d)
+    v.addWidget(label("اسحب على مربع الحوار (والاسم أو الخيارات إن أردت): تُقرأ هذه المناطق فقط، أسرع وأدق.",
+                      "muted", True))
+    cv = RegionCanvas(img, s.regions, d)
+    v.addWidget(cv, 1)
+    row = QtWidgets.QHBoxLayout()
+    res = {}
+    sv = button("✔ حفظ", "accentPill", lambda: (res.update(r=cv.regions), d.accept()))
+    sv.setAccessibleName("regionSave")
+    row.addWidget(sv)
+    row.addWidget(button("مسح الكل", "pillBtn", cv.clear))
+    full = button("النافذة كاملة", "pillBtn", lambda: (res.update(r=[]), d.accept()))
+    full.setAccessibleName("regionFull")
+    row.addWidget(full)
+    row.addStretch(1)
+    row.addWidget(button("إلغاء", "pillBtn", d.reject))
+    v.addLayout(row)
+    s.timer.stop()  # لا قراءة أثناء التحديد
+    try:
+        ok_ = d.exec() == QtWidgets.QDialog.DialogCode.Accepted and "r" in res
+    finally:
+        if s.alive:
+            s.timer.start()
+    if not ok_:
+        return
+    s.regions = screen_regions_set(key, res["r"])
+    s.sig = None  # تُقرأ المناطق الجديدة فوراً
+    s.overlay.flash("✔ تُقرأ %d منطقة فقط" % len(s.regions) if s.regions else "✔ تُقرأ النافذة كاملة", 3000)
+    self.statusBar().showMessage("✔ حُفظت مناطق ترجمة الشاشة لهذه اللعبة" if s.regions else
+                                 "✔ ترجمة الشاشة تقرأ النافذة كاملة", 6000)

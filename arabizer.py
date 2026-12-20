@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.102.2"
+VERSION = "5.103.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -25343,6 +25343,8 @@ def _refine_blocked(root):
 SCREEN_DIR = os.path.join(CACHE_DIR, "screen")
 SCREEN_HOTKEY_DEFAULT = "Ctrl+Alt+A"  # على الماك تعني ⌘⌥A (Qt يسمّي ⌘ «Ctrl»)
 SCREEN_PAD_COMBO = ("back", "rb")     # يد التحكم: View/Select + R1 معاً
+SCREEN_REGION_HOTKEY = "Ctrl+Alt+R"    # تحديد مناطق الترجمة أثناء اللعب (⌘⌥R على الماك)
+SCREEN_REGIONS_MAX = 3
 
 # لغة اللعبة (من الإعدادات) ← لغة القراءة
 _TESS_LANG = {"auto": "eng", "en": "eng", "ja": "jpn", "zh": "chi_sim", "zh-CN": "chi_sim", "zh-TW": "chi_tra",
@@ -26431,6 +26433,53 @@ def screen_mem_key(root=None, win=None):
     return k
 
 
+def _regions_path():
+    return os.path.join(SCREEN_DIR, "regions.json")
+
+
+def screen_regions_get(key):
+    """مناطق الترجمة المحفوظة لهذه اللعبة: [[x, y, w, h], ...] نسباً من نافذتها (0..1)، أو [] = النافذة كاملة."""
+    try:
+        with open(_regions_path(), encoding="utf-8") as f:
+            r = json.load(f).get(key) or []
+        return [[float(v) for v in x][:4] for x in r if len(x) >= 4][:SCREEN_REGIONS_MAX]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def screen_regions_set(key, regions):
+    try:
+        with open(_regions_path(), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    clean = []
+    for x, y, w, h in (regions or [])[:SCREEN_REGIONS_MAX]:
+        x, y = max(0.0, min(1.0, x)), max(0.0, min(1.0, y))
+        w, h = max(0.0, min(1.0 - x, w)), max(0.0, min(1.0 - y, h))
+        if w > 0.01 and h > 0.01:
+            clean.append([round(x, 4), round(y, 4), round(w, 4), round(h, 4)])
+    if clean:
+        d[key] = clean
+    else:
+        d.pop(key, None)
+    os.makedirs(SCREEN_DIR, exist_ok=True)
+    with open(_regions_path(), "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    return clean
+
+
+def region_rects(regions, w, h):
+    """المناطق بالبكسل داخل صورة بحجم w×h: [(x, y, w, h)]. بلا مناطق: الصورة كلها."""
+    out = []
+    for rx, ry, rw, rh in regions or []:
+        x, y = int(rx * w), int(ry * h)
+        ww, hh = max(1, min(w - x, int(round(rw * w)))), max(1, min(h - y, int(round(rh * h))))
+        if ww > 4 and hh > 4:
+            out.append((x, y, ww, hh))
+    return out or [(0, 0, w, h)]
+
+
 class ScreenMemory:
     """النص المقروء ← ترجمته، محفوظ على الجهاز. يطابق القراءات المتقاربة (OCR يخطئ حرفاً أحياناً)."""
 
@@ -26550,6 +26599,8 @@ class GlobalHotkey:
     callback يُستدعى بلا وسائط (قد يكون من خيط آخر — الواجهة تمرّره لخيطها)."""
     _mac_handler = None
     _mac_cb = [None]
+    _mac_cbs = {}   # رقم الاختصار ← الدالة (أكثر من اختصار عام على الماك)
+    _mac_next = [0]
 
     def __init__(self, seq, callback):
         self.seq = seq
@@ -26585,7 +26636,9 @@ class GlobalHotkey:
                 import ctypes
                 ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon") \
                     .UnregisterEventHotKey(ctypes.c_void_p(self._ref))
-                GlobalHotkey._mac_cb[0] = None
+                f = GlobalHotkey._mac_cbs.pop(getattr(self, "_hid", None), None)
+                if GlobalHotkey._mac_cb[0] is f:
+                    GlobalHotkey._mac_cb[0] = next(iter(GlobalHotkey._mac_cbs.values()), None)
             elif os.name == "nt" and self._tid:
                 import ctypes
                 ctypes.windll.user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
@@ -26620,6 +26673,15 @@ class GlobalHotkey:
 
             def _h(_call, _ev, _ud):
                 f = GlobalHotkey._mac_cb[0]
+                try:  # أكثر من اختصار (الترجمة + المناطق): رقم الاختصار من الحدث نفسه
+                    hk = EventHotKeyID()
+                    carbon.GetEventParameter.argtypes = [C.c_void_p, C.c_uint32, C.c_uint32, C.c_void_p, C.c_uint32,
+                                                         C.c_void_p, C.c_void_p]
+                    if carbon.GetEventParameter(_ev, fourcc("----"), fourcc("hkid"), None, C.sizeof(hk), None,
+                                                C.byref(hk)) == 0:
+                        f = GlobalHotkey._mac_cbs.get(hk.id, f)
+                except Exception:  # noqa
+                    pass
                 if f:
                     try:
                         f()
@@ -26637,11 +26699,16 @@ class GlobalHotkey:
         carbon.RegisterEventHotKey.argtypes = [C.c_uint32, C.c_uint32, EventHotKeyID, C.c_void_p, C.c_uint32,
                                                C.POINTER(C.c_void_p)]
         ref = C.c_void_p()
-        st = carbon.RegisterEventHotKey(vk, m, EventHotKeyID(fourcc("GAar"), 1), target, 0, C.byref(ref))
+        GlobalHotkey._mac_next[0] += 1
+        hid = GlobalHotkey._mac_next[0]
+        st = carbon.RegisterEventHotKey(vk, m, EventHotKeyID(fourcc("GAar"), hid), target, 0, C.byref(ref))
         if st != 0:
             raise RuntimeError("الاختصار مستخدم في برنامج آخر (%d)" % st)
         self._ref = ref.value
-        GlobalHotkey._mac_cb[0] = self.cb
+        self._hid = hid
+        GlobalHotkey._mac_cbs[hid] = self.cb
+        if hid == 1 or GlobalHotkey._mac_cb[0] is None:
+            GlobalHotkey._mac_cb[0] = self.cb
 
     # ---- ويندوز: RegisterHotKey في خيط له حلقة رسائله ----
     def _start_win(self, mods, key):
@@ -31814,6 +31881,7 @@ def qt_gui():
             self.backend = backend or screen_backend()[0]
             self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
             self.memory = ScreenMemory(screen_mem_key(root, win))
+            self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
             self.tr_fn = tr_fn or (lambda t: main.live.translate(t, "none", 90))
             self.grab = grab
             self.on_end = on_end
@@ -32014,32 +32082,44 @@ def qt_gui():
                 self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
 
         def _work(self, img, geom, saved=False):
-            """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة."""
+            """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
+        مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
             try:
-                small = img.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
-                                   Qt.TransformationMode.SmoothTransformation).convertToFormat(
-                    QtGui.QImage.Format.Format_Grayscale8)
-                sig = bytes(small.constBits())[:small.sizeInBytes()]
+                rects = region_rects(self.regions, img.width(), img.height())
+                whole = len(rects) == 1 and rects[0] == (0, 0, img.width(), img.height())
+                parts = [img] if whole else [img.copy(QtCore.QRect(*r)) for r in rects]
+                sig = b""
+                for part in parts:  # التغيّر داخل المناطق فقط (حركة خارجها لا تعيد القراءة)
+                    small = part.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                        Qt.TransformationMode.SmoothTransformation).convertToFormat(
+                        QtGui.QImage.Format.Format_Grayscale8)
+                    sig += bytes(small.constBits())[:small.sizeInBytes()]
                 old = self.sig
                 if old is not None and len(old) == len(sig) and \
                         sum(abs(a - b) for a, b in zip(old, sig)) / float(len(sig)) < 1.2:
                     self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))  # لم يتغير شيء
                     return
-                src = img
-                if self.backend in ("tesseract", "winocr") and img.height() < 900:  # Tesseract يقرأ الخط الصغير أفضل مكبّراً
-                    src = img.scaled(img.width() * 2, img.height() * 2, Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.SmoothTransformation)
-                    saved = False
-                if not saved:
-                    src.save(self.tmp, "PNG")
-                t_ocr = time.time()
-                paras = ocr_image(self.tmp, self.backend, self.src_lang)
-                self.t_last_ocr = time.time() - t_ocr
                 d = 1.0 if self.mac else self._dpr()
-                sx = (geom["w"] / d) / float(max(1, src.width()))
-                sy = (geom["h"] / d) / float(max(1, src.height()))
-                out = [{"src": p["text"], "x": p["x"] * sx, "y": p["y"] * sy, "w": p["w"] * sx, "h": p["h"] * sy,
-                        "lh": p["lh"] * sy, "n": p["n"]} for p in paras]
+                sx = (geom["w"] / d) / float(max(1, img.width()))
+                sy = (geom["h"] / d) / float(max(1, img.height()))
+                out = []
+                t_ocr = time.time()
+                for (ox, oy, _w, _h), part in zip(rects, parts):
+                    src = part
+                    f = 1.0
+                    # Tesseract يقرأ الخط الصغير أفضل مكبّراً، والمنطقة الصغيرة تُكبَّر لكل المحركات
+                    if (self.backend in ("tesseract", "winocr") and part.height() < 900) or (not whole and part.height() < 300):
+                        f = 2.0
+                        src = part.scaled(int(part.width() * f), int(part.height() * f), Qt.AspectRatioMode.KeepAspectRatio,
+                                          Qt.TransformationMode.SmoothTransformation)
+                    if not (saved and whole and f == 1.0):
+                        src.save(self.tmp, "PNG")
+                    paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                    kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
+                    out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
+                             "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"]}
+                            for p in paras]
+                self.t_last_ocr = time.time() - t_ocr
                 self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
@@ -32150,6 +32230,107 @@ def qt_gui():
             return QtGui.QKeySequence(s).toString(QtGui.QKeySequence.SequenceFormat.NativeText) or s
         except Exception:  # noqa
             return s
+
+
+    class RegionCanvas(QtWidgets.QWidget):
+        """لقطة نافذة اللعبة مغمّقة: تسحب عليها حتى 3 مستطيلات (الفأرة أو اللمس). المناطق نسباً من الصورة (0..1)."""
+        changed = QtCore.Signal()
+
+        def __init__(self, img, regions=(), parent=None):
+            super().__init__(parent)
+            self.img = img
+            self.regions = [list(r) for r in regions][:SCREEN_REGIONS_MAX]
+            self.drag = None
+            self.setObjectName("regionCanvas")
+            self.setMinimumSize(480, 270)
+            self.setCursor(Qt.CursorShape.CrossCursor)
+            self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
+
+        def sizeHint(self):
+            return QtCore.QSize(960, int(960 * self.img.height() / max(1, self.img.width())))
+
+        def heightForWidth(self, w):
+            return int(w * self.img.height() / max(1, self.img.width()))
+
+        def _box(self):
+            """مكان الصورة داخل العنصر (تحافظ على نسبتها)."""
+            iw, ih = self.img.width(), self.img.height()
+            s = min(self.width() / max(1, iw), self.height() / max(1, ih))
+            w, h = iw * s, ih * s
+            return QtCore.QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+        def _frac(self, pos):
+            b = self._box()
+            return (min(1.0, max(0.0, (pos.x() - b.x()) / max(1.0, b.width()))),
+                    min(1.0, max(0.0, (pos.y() - b.y()) / max(1.0, b.height()))))
+
+        def _rect(self, r):
+            b = self._box()
+            return QtCore.QRectF(b.x() + r[0] * b.width(), b.y() + r[1] * b.height(), r[2] * b.width(), r[3] * b.height())
+
+        def mousePressEvent(self, e):
+            if e.button() == Qt.MouseButton.LeftButton:
+                self.drag = (self._frac(e.position()), self._frac(e.position()))
+                self.update()
+
+        def mouseMoveEvent(self, e):
+            if self.drag:
+                self.drag = (self.drag[0], self._frac(e.position()))
+                self.update()
+
+        def mouseReleaseEvent(self, e):
+            if not self.drag:
+                return
+            (x0, y0), (x1, y1) = self.drag
+            self.drag = None
+            r = [min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)]
+            if r[2] > 0.02 and r[3] > 0.02:
+                if len(self.regions) >= SCREEN_REGIONS_MAX:
+                    self.regions.pop(0)  # الرابعة تحل محل الأقدم
+                self.regions.append(r)
+                self.changed.emit()
+            self.update()
+
+        def clear(self):
+            self.regions = []
+            self.changed.emit()
+            self.update()
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            b = self._box()
+            p.drawImage(b, self.img)
+            dim = QtGui.QPainterPath()
+            dim.addRect(b)
+            rs = [self._rect(r) for r in self.regions]
+            if self.drag:
+                (x0, y0), (x1, y1) = self.drag
+                rs.append(self._rect([min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)]))
+            for r in rs:
+                hole = QtGui.QPainterPath()
+                hole.addRect(r)
+                dim = dim.subtracted(hole)
+            p.fillPath(dim, QtGui.QColor(0, 0, 0, 150))
+            acc = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+            for i, r in enumerate(rs):
+                p.setPen(QtGui.QPen(acc, 2.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(r)
+                if i < len(self.regions):
+                    tag = QtCore.QRectF(r.x(), r.y() - 22 if r.y() > b.y() + 24 else r.y(), 26, 22)
+                    p.setBrush(acc)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawRoundedRect(tag, 6, 6)
+                    p.setPen(QtGui.QColor(colors.get("on_accent", "#111")))
+                    p.drawText(tag, Qt.AlignmentFlag.AlignCenter, str(i + 1))
+            if not self.regions and not self.drag:
+                p.setPen(QtGui.QColor("#FFFFFF"))
+                f = p.font()
+                f.setPointSize(f.pointSize() + 3)
+                f.setBold(True)
+                p.setFont(f)
+                p.drawText(b, Qt.AlignmentFlag.AlignCenter, "اسحب لتحديد منطقة الترجمة (حتى %d)" % SCREEN_REGIONS_MAX)
     # ================= نافذة المواقع الرسمية: تسجيل الدخول للمنصات ومتجر F95zone =================
     # متصفح مدمج (QtWebEngine من PySide6-Addons) بملف تعريف دائم خاص بالبرنامج: تكتب اسمك وكلمة المرور في صفحة
     # المنصة نفسها (ومعها التحقق بخطوتين، Steam Guard بالباركود، الكابتشا…)، والبرنامج يأخذ جلسة الدخول فقط.
@@ -33798,6 +33979,11 @@ def qt_gui():
                 self.game_orig_btn = _ob
                 ah.addWidget(_ob)
             ah.addWidget(_sb)
+            _rb = button("📐 تحديد منطقة", "pillBtn", lambda: self.screen_region_ui(p))
+            _rb.setAccessibleName("screenRegionBtn")
+            _rb.setToolTip("ترجمة الشاشة تقرأ مناطق تحددها فقط (مربع الحوار، الاسم، الخيارات) بدل النافذة كلها.\n"
+                           "من داخل اللعبة: %s" % screen_hotkey_text(SCREEN_REGION_HOTKEY))
+            ah.addWidget(_rb)
             _vb = button("فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
             ah.addWidget(_vb)
             # أيقونات مرسومة بأسلوب البرنامج بدل الرموز التعبيرية (🖥 🔤 🩺 🌍)
@@ -37221,6 +37407,11 @@ def qt_gui():
                 self.screen_hk = hk
             else:
                 self.screen_hk_err = hk.error
+            # تحديد مناطق الترجمة من داخل اللعبة (اختصار ثانٍ ثابت؛ فشله لا يؤثر على الأول)
+            if getattr(self, "screen_rhk", None) is not None:
+                self.screen_rhk.stop()
+            rhk = GlobalHotkey(SCREEN_REGION_HOTKEY, lambda: self.bridge.ui.emit(lambda: self.screen_region_ui()))
+            self.screen_rhk = rhk if rhk.start() else None
 
         def _screen_pad_hook(self):
             rd = getattr(getattr(self, "pad", None), "reader", None)
@@ -37607,6 +37798,63 @@ def qt_gui():
                            % screen_hotkey_text(), "ok")
                 if self.game_path == p:
                     self.open_game(p)
+
+        # ---------- مناطق ترجمة الشاشة: مربع الحوار فقط بدل النافذة كلها ----------
+        def screen_region_ui(self, p=None):
+            """زر «📐 تحديد منطقة» أو ⌘⌥R / Ctrl+Alt+R: لقطة من نافذة اللعبة، تسحب عليها حتى 3 مناطق، وتُحفظ للعبة."""
+            s = self.screen
+            if s is None or not s.alive:
+                self.screen_start(p)  # تبدأ ترجمة الشاشة أولاً (نحتاج نافذة اللعبة)، ثم تفتح النافذة
+                if self.screen is not None:
+                    QtCore.QTimer.singleShot(1500, lambda: self.screen_region_ui(p))
+                return
+            try:
+                if s.mac:
+                    w = window_by_id(s.win["id"]) or s.win
+                    mac_capture(w["id"], s.tmp)
+                    img = QtGui.QImage(s.tmp)
+                else:
+                    img = s._grab_qt()
+            except Exception as e:  # noqa
+                img = None
+                screen_log("لقطة تحديد المنطقة: %s" % e)
+            if img is None or img.isNull():
+                QtWidgets.QMessageBox.warning(self, "تحديد منطقة", "تعذّر تصوير نافذة اللعبة. تأكد أنها ظاهرة ثم حاول مرة أخرى.")
+                return
+            key = screen_mem_key(s.root, s.win)
+            d = QtWidgets.QDialog(self)
+            d.setWindowTitle("📐 منطقة ترجمة الشاشة")
+            d.resize(min(1100, max(700, img.width())), 640)
+            v = QtWidgets.QVBoxLayout(d)
+            v.addWidget(label("اسحب على مربع الحوار (والاسم أو الخيارات إن أردت): تُقرأ هذه المناطق فقط، أسرع وأدق.",
+                              "muted", True))
+            cv = RegionCanvas(img, s.regions, d)
+            v.addWidget(cv, 1)
+            row = QtWidgets.QHBoxLayout()
+            res = {}
+            sv = button("✔ حفظ", "accentPill", lambda: (res.update(r=cv.regions), d.accept()))
+            sv.setAccessibleName("regionSave")
+            row.addWidget(sv)
+            row.addWidget(button("مسح الكل", "pillBtn", cv.clear))
+            full = button("النافذة كاملة", "pillBtn", lambda: (res.update(r=[]), d.accept()))
+            full.setAccessibleName("regionFull")
+            row.addWidget(full)
+            row.addStretch(1)
+            row.addWidget(button("إلغاء", "pillBtn", d.reject))
+            v.addLayout(row)
+            s.timer.stop()  # لا قراءة أثناء التحديد
+            try:
+                ok_ = d.exec() == QtWidgets.QDialog.DialogCode.Accepted and "r" in res
+            finally:
+                if s.alive:
+                    s.timer.start()
+            if not ok_:
+                return
+            s.regions = screen_regions_set(key, res["r"])
+            s.sig = None  # تُقرأ المناطق الجديدة فوراً
+            s.overlay.flash("✔ تُقرأ %d منطقة فقط" % len(s.regions) if s.regions else "✔ تُقرأ النافذة كاملة", 3000)
+            self.statusBar().showMessage("✔ حُفظت مناطق ترجمة الشاشة لهذه اللعبة" if s.regions else
+                                         "✔ ترجمة الشاشة تقرأ النافذة كاملة", 6000)
         # ---------- تحديث إلى إصدار أحدث وصل للجهاز ----------
         def check_new_version(self):
             try:
@@ -45450,7 +45698,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24342), ('translation/arabize_game.py', 24872), ('screen/screen_core.py', 25337), ('ui/cli.py', 26838), ('ui/tk_gui.py', 26903), ('ui/qt_config.py', 27468), ('ui/qt_start.py', 27872), ('ui/widgets_basic.py', 28045), ('ui/widgets_pages.py', 29879), ('ui/screen_overlay.py', 31673), ('ui/web_portal.py', 32153), ('ui/main_window.py', 32204), ('bigscreen/main_bigscreen.py', 32577), ('ui/main_library.py', 32689), ('ui/main_game_page.py', 33567), ('ui/main_game_quality.py', 34524), ('ui/main_operations.py', 34674), ('ui/main_downloads.py', 35877), ('ui/main_game_update.py', 36450), ('ui/main_play.py', 36701), ('ui/main_screen.py', 37192), ('update/main_update.py', 37610), ('ui/main_accounts_media.py', 37753), ('ui/main_stores.py', 38547), ('ui/main_web.py', 39115), ('ui/main_pages.py', 39360), ('ui/main_settings_extra.py', 40328), ('ui/main_nav.py', 40821), ('ui/main_jobs.py', 41025), ('ui/main_editor.py', 41828), ('ui/main_shared.py', 42193), ('bigscreen/gamepad.py', 42519), ('ui/qt_run.py', 43431), ('update/runtime_update.py', 43578), ('update/web_helper.py', 43793), ('update/sync.py', 44156), ('library/shared_library.py', 44377), ('update/icons.py', 44793), ('update/launch.py', 45454)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3903), ('engines/system4.py', 4665), ('engines/electron_js.py', 5056), ('translation/translator.py', 5514), ('engines/presets_detect.py', 6357), ('engines/html_unreal_wolf.py', 6752), ('engines/godot_kirikiri.py', 8096), ('engines/libgdx_java.py', 8852), ('platform/install_patches.py', 9539), ('engines/unity_infile.py', 10583), ('engines/fonts_live_hooks.py', 12387), ('engines/renpy_runtime.py', 13885), ('translation/original_mode.py', 14800), ('translation/names_live_server.py', 14949), ('translation/controller.py', 15540), ('library/library.py', 16473), ('library/covers_sgdb.py', 17319), ('library/youtube.py', 18439), ('library/versions_discovery.py', 18581), ('library/stores.py', 19148), ('library/storage.py', 20191), ('library/downloads.py', 20383), ('library/game_versions.py', 20974), ('runners/wine_nwjs.py', 21126), ('runners/qsp_mkxp.py', 21940), ('runners/godot_runner.py', 23287), ('runners/love_nw_runner.py', 23429), ('runners/electron_runner.py', 23610), ('support/reports.py', 23727), ('engines/renpy_sdk_xunity.py', 24342), ('translation/arabize_game.py', 24872), ('screen/screen_core.py', 25337), ('ui/cli.py', 26905), ('ui/tk_gui.py', 26970), ('ui/qt_config.py', 27535), ('ui/qt_start.py', 27939), ('ui/widgets_basic.py', 28112), ('ui/widgets_pages.py', 29946), ('ui/screen_overlay.py', 31740), ('ui/web_portal.py', 32334), ('ui/main_window.py', 32385), ('bigscreen/main_bigscreen.py', 32758), ('ui/main_library.py', 32870), ('ui/main_game_page.py', 33748), ('ui/main_game_quality.py', 34710), ('ui/main_operations.py', 34860), ('ui/main_downloads.py', 36063), ('ui/main_game_update.py', 36636), ('ui/main_play.py', 36887), ('ui/main_screen.py', 37378), ('update/main_update.py', 37858), ('ui/main_accounts_media.py', 38001), ('ui/main_stores.py', 38795), ('ui/main_web.py', 39363), ('ui/main_pages.py', 39608), ('ui/main_settings_extra.py', 40576), ('ui/main_nav.py', 41069), ('ui/main_jobs.py', 41273), ('ui/main_editor.py', 42076), ('ui/main_shared.py', 42441), ('bigscreen/gamepad.py', 42767), ('ui/qt_run.py', 43679), ('update/runtime_update.py', 43826), ('update/web_helper.py', 44041), ('update/sync.py', 44404), ('library/shared_library.py', 44625), ('update/icons.py', 45041), ('update/launch.py', 45702)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
