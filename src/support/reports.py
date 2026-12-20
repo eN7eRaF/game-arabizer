@@ -208,6 +208,14 @@ def make_report(entry=None, note=None):
         sysinfo.append("NW.js: %s" % find_nwjs())
     except Exception as e:  # noqa
         sysinfo.append("runner check failed: %s" % e)
+    try:  # ترجمة الشاشة: هل أداة القراءة جاهزة؟ (ستيم دك: Tesseract يُثبَّت تلقائياً في الخلفية)
+        be, why = screen_backend()
+        sysinfo.append("Screen OCR: %s%s | Tesseract: %s" % (be or "-", (" (%s)" % why) if why else "", tesseract_binary()))
+        _am = os.path.join(_tess_dir(), "auto_install.json")
+        if os.path.isfile(_am):
+            sysinfo.append("Tesseract auto: %s" % open(_am, encoding="utf-8", errors="replace").read()[:400])
+    except Exception as e:  # noqa
+        sysinfo.append("screen check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("system.txt", "\n".join(sysinfo))
         if note:

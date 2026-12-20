@@ -596,8 +596,17 @@ class PadNav(QtCore.QObject):
         an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
     # ---------- العناصر القابلة للتحديد ----------
+    def _in_toast(self, w):
+        p = w
+        while p is not None and p is not self.main:
+            if p.objectName() == "toast":
+                return True
+            p = p.parentWidget()
+        return False
+
     def _cands(self):
         out = []
+        cur_toast = self._alive(self.cur) and self._in_toast(self.cur)
         kinds = (Tile, QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit,
                  QtWidgets.QAbstractSpinBox, QtWidgets.QListWidget)
         for w in self.main.findChildren(QtWidgets.QWidget):
@@ -616,10 +625,24 @@ class PadNav(QtCore.QObject):
                 par = par.parentWidget()
             if inside_tile:
                 continue
+            if not cur_toast and self._in_toast(w):
+                continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
             if isinstance(w, QtWidgets.QAbstractButton) and isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox):
                 continue
             out.append(w)
         return out
+
+    def _zone(self, w):
+        """المنطقة التي فيها العنصر: أقرب إشعار منبثق أو بطاقة تقدّم أو منطقة تمرير أو ابن مباشر للنافذة."""
+        top = self.main.centralWidget()
+        z, p = None, w
+        while p is not None and p is not self.main:
+            if p.objectName() in ("toast", "progCard") or isinstance(p, QtWidgets.QScrollArea):
+                return p
+            if p.parentWidget() is top:
+                z = p
+            p = p.parentWidget()
+        return z
 
     def _rect(self, w):
         tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
@@ -674,6 +697,7 @@ class PadNav(QtCore.QObject):
             snd("nav")
             return
         c = self._rect(self.cur).center()
+        here = self._zone(self.cur)
         best, bs = None, None
         for w in self._cands():
             if w is self.cur:
@@ -685,6 +709,10 @@ class PadNav(QtCore.QObject):
                 continue
             side = abs(ddy) if dx else abs(ddx)
             score = main_d + side * 2.2
+            # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
+            # يقفز لعنصر متداخل من منطقة أخرى (إشعار أو بطاقة فوق الصفحة). ننتقل لمنطقة أخرى فقط إن لم يبقَ في الاتجاه شيء
+            if self._zone(w) is not here:
+                score += 100000
             if bs is None or score < bs:
                 best, bs = w, score
         if best is not None:

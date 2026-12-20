@@ -8,6 +8,8 @@
 SCREEN_DIR = os.path.join(CACHE_DIR, "screen")
 SCREEN_HOTKEY_DEFAULT = "Ctrl+Alt+A"  # على الماك تعني ⌘⌥A (Qt يسمّي ⌘ «Ctrl»)
 SCREEN_PAD_COMBO = ("back", "rb")     # يد التحكم: View/Select + R1 معاً
+SCREEN_REGION_HOTKEY = "Ctrl+Alt+R"    # تحديد مناطق الترجمة أثناء اللعب (⌘⌥R على الماك)
+SCREEN_REGIONS_MAX = 3
 
 # لغة اللعبة (من الإعدادات) ← لغة القراءة
 _TESS_LANG = {"auto": "eng", "en": "eng", "ja": "jpn", "zh": "chi_sim", "zh-CN": "chi_sim", "zh-TW": "chi_tra",
@@ -1096,6 +1098,53 @@ def screen_mem_key(root=None, win=None):
     return k
 
 
+def _regions_path():
+    return os.path.join(SCREEN_DIR, "regions.json")
+
+
+def screen_regions_get(key):
+    """مناطق الترجمة المحفوظة لهذه اللعبة: [[x, y, w, h], ...] نسباً من نافذتها (0..1)، أو [] = النافذة كاملة."""
+    try:
+        with open(_regions_path(), encoding="utf-8") as f:
+            r = json.load(f).get(key) or []
+        return [[float(v) for v in x][:4] for x in r if len(x) >= 4][:SCREEN_REGIONS_MAX]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def screen_regions_set(key, regions):
+    try:
+        with open(_regions_path(), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    clean = []
+    for x, y, w, h in (regions or [])[:SCREEN_REGIONS_MAX]:
+        x, y = max(0.0, min(1.0, x)), max(0.0, min(1.0, y))
+        w, h = max(0.0, min(1.0 - x, w)), max(0.0, min(1.0 - y, h))
+        if w > 0.01 and h > 0.01:
+            clean.append([round(x, 4), round(y, 4), round(w, 4), round(h, 4)])
+    if clean:
+        d[key] = clean
+    else:
+        d.pop(key, None)
+    os.makedirs(SCREEN_DIR, exist_ok=True)
+    with open(_regions_path(), "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    return clean
+
+
+def region_rects(regions, w, h):
+    """المناطق بالبكسل داخل صورة بحجم w×h: [(x, y, w, h)]. بلا مناطق: الصورة كلها."""
+    out = []
+    for rx, ry, rw, rh in regions or []:
+        x, y = int(rx * w), int(ry * h)
+        ww, hh = max(1, min(w - x, int(round(rw * w)))), max(1, min(h - y, int(round(rh * h))))
+        if ww > 4 and hh > 4:
+            out.append((x, y, ww, hh))
+    return out or [(0, 0, w, h)]
+
+
 class ScreenMemory:
     """النص المقروء ← ترجمته، محفوظ على الجهاز. يطابق القراءات المتقاربة (OCR يخطئ حرفاً أحياناً)."""
 
@@ -1215,6 +1264,8 @@ class GlobalHotkey:
     callback يُستدعى بلا وسائط (قد يكون من خيط آخر — الواجهة تمرّره لخيطها)."""
     _mac_handler = None
     _mac_cb = [None]
+    _mac_cbs = {}   # رقم الاختصار ← الدالة (أكثر من اختصار عام على الماك)
+    _mac_next = [0]
 
     def __init__(self, seq, callback):
         self.seq = seq
@@ -1250,7 +1301,9 @@ class GlobalHotkey:
                 import ctypes
                 ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon") \
                     .UnregisterEventHotKey(ctypes.c_void_p(self._ref))
-                GlobalHotkey._mac_cb[0] = None
+                f = GlobalHotkey._mac_cbs.pop(getattr(self, "_hid", None), None)
+                if GlobalHotkey._mac_cb[0] is f:
+                    GlobalHotkey._mac_cb[0] = next(iter(GlobalHotkey._mac_cbs.values()), None)
             elif os.name == "nt" and self._tid:
                 import ctypes
                 ctypes.windll.user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
@@ -1285,6 +1338,15 @@ class GlobalHotkey:
 
             def _h(_call, _ev, _ud):
                 f = GlobalHotkey._mac_cb[0]
+                try:  # أكثر من اختصار (الترجمة + المناطق): رقم الاختصار من الحدث نفسه
+                    hk = EventHotKeyID()
+                    carbon.GetEventParameter.argtypes = [C.c_void_p, C.c_uint32, C.c_uint32, C.c_void_p, C.c_uint32,
+                                                         C.c_void_p, C.c_void_p]
+                    if carbon.GetEventParameter(_ev, fourcc("----"), fourcc("hkid"), None, C.sizeof(hk), None,
+                                                C.byref(hk)) == 0:
+                        f = GlobalHotkey._mac_cbs.get(hk.id, f)
+                except Exception:  # noqa
+                    pass
                 if f:
                     try:
                         f()
@@ -1302,11 +1364,16 @@ class GlobalHotkey:
         carbon.RegisterEventHotKey.argtypes = [C.c_uint32, C.c_uint32, EventHotKeyID, C.c_void_p, C.c_uint32,
                                                C.POINTER(C.c_void_p)]
         ref = C.c_void_p()
-        st = carbon.RegisterEventHotKey(vk, m, EventHotKeyID(fourcc("GAar"), 1), target, 0, C.byref(ref))
+        GlobalHotkey._mac_next[0] += 1
+        hid = GlobalHotkey._mac_next[0]
+        st = carbon.RegisterEventHotKey(vk, m, EventHotKeyID(fourcc("GAar"), hid), target, 0, C.byref(ref))
         if st != 0:
             raise RuntimeError("الاختصار مستخدم في برنامج آخر (%d)" % st)
         self._ref = ref.value
-        GlobalHotkey._mac_cb[0] = self.cb
+        self._hid = hid
+        GlobalHotkey._mac_cbs[hid] = self.cb
+        if hid == 1 or GlobalHotkey._mac_cb[0] is None:
+            GlobalHotkey._mac_cb[0] = self.cb
 
     # ---- ويندوز: RegisterHotKey في خيط له حلقة رسائله ----
     def _start_win(self, mods, key):

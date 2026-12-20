@@ -1370,6 +1370,7 @@ class ReportNote(unittest.TestCase):
         self.assertIn("مربعات أو حروف منفصلة", note)
         self.assertIn("مربعات في القائمة", note)
         self.assertTrue(any(n.startswith("user/1_shot") for n in z.namelist()))
+        self.assertIn("Screen OCR:", z.read("system.txt").decode("utf-8"))  # هل أداة قراءة الشاشة جاهزة؟
         r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "report_summary.py"), out,
                             "--out", os.path.join(HOME, "rs")], capture_output=True, text=True, timeout=60)
         self.assertIn("وصف المستخدم", r.stdout)
@@ -1513,6 +1514,22 @@ class RpgmRewrapLro(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out, ["\u202d\ufee6\ufedc\ufedf\ufeed", "\u202d\ufee6\ufedc", "Hello"])
+
+
+class ScreenRegions(unittest.TestCase):
+    """مناطق ترجمة الشاشة (طلب المستخدم: «تحديد خانة معيّنة للترجمة لا الشاشة كاملة»): حتى 3، نسباً من النافذة."""
+
+    def test_store_and_rects(self):
+        k = "regions-test-game"
+        self.assertEqual(APP.screen_regions_get(k), [])
+        got = APP.screen_regions_set(k, [[0.1, 0.7, 0.8, 0.25], [0.9, 0.9, 0.5, 0.5], [0, 0, 0.001, 0.5],
+                                         [0, 0, 0.2, 0.1], [0.5, 0.5, 0.1, 0.1]])
+        self.assertEqual(got, [[0.1, 0.7, 0.8, 0.25], [0.9, 0.9, 0.1, 0.1]])  # تُقص داخل النافذة، الصغيرة تُهمل
+        self.assertEqual(APP.screen_regions_get(k), got)
+        self.assertEqual(APP.region_rects(got[:1], 1000, 500), [(100, 350, 800, 125)])
+        self.assertEqual(APP.region_rects([], 1000, 500), [(0, 0, 1000, 500)])  # بلا مناطق: النافذة كلها
+        APP.screen_regions_set(k, [])
+        self.assertEqual(APP.screen_regions_get(k), [])
 
 
 class UiFreezeWatch(unittest.TestCase):

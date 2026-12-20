@@ -233,6 +233,11 @@ def open_game(self, p):
         self.game_orig_btn = _ob
         ah.addWidget(_ob)
     ah.addWidget(_sb)
+    _rb = button("📐 تحديد منطقة", "pillBtn", lambda: self.screen_region_ui(p))
+    _rb.setAccessibleName("screenRegionBtn")
+    _rb.setToolTip("ترجمة الشاشة تقرأ مناطق تحددها فقط (مربع الحوار، الاسم، الخيارات) بدل النافذة كلها.\n"
+                   "من داخل اللعبة: %s" % screen_hotkey_text(SCREEN_REGION_HOTKEY))
+    ah.addWidget(_rb)
     _vb = button("فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
     ah.addWidget(_vb)
     # أيقونات مرسومة بأسلوب البرنامج بدل الرموز التعبيرية (🖥 🔤 🩺 🌍)
