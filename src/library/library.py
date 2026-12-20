@@ -43,7 +43,15 @@ def lib_load():
         return []
 
 
+_LIB_LOCK = threading.RLock()  # خيوط الخلفية (الصور، التعريب، الفك) تعدّل المكتبة مع الواجهة في الوقت نفسه
+
+
 def lib_save(items):
+    with _LIB_LOCK:
+        _lib_save(items)
+
+
+def _lib_save(items):
     _LIB_CACHE[0] = None
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
@@ -463,11 +471,14 @@ SKIP_EXE = re.compile(r"(unitycrashhandler|unins\d*|uninstall|crashpad|crash_?re
 
 
 def lib_set(path, **kw):
-    items = lib_load()
-    for it in items:
-        if os.path.abspath(it.get("path", "")) == os.path.abspath(path):
-            it.update(kw)
-    lib_save(items)
+    """قراءة ← تعديل ← حفظ في خطوة واحدة: خيطان معاً كان آخرهما يكتب نسخة قديمة فوق تعديل الأول
+    (فحص الواجهة على ويندوز: «فك الضغط هنا» عرّف اللعبة RPG Maker ثم رجعت «مخصص» بكتابة خيط صور الغلاف)."""
+    with _LIB_LOCK:
+        items = lib_load()
+        for it in items:
+            if os.path.abspath(it.get("path", "")) == os.path.abspath(path):
+                it.update(kw)
+        lib_save(items)
 
 
 def lib_get(path):

@@ -4124,6 +4124,29 @@ class GamescopeCapture(unittest.TestCase):
             os.environ.update(old)
 
 
+class LibraryConcurrentSet(unittest.TestCase):
+    """خيوط تعدّل المكتبة معاً (الصور في الخلفية + الواجهة): كل تعديل يبقى، لا يكتب خيط نسخة قديمة فوق آخر."""
+
+    def test_parallel_lib_set_keeps_all(self):
+        import threading as th
+        g = os.path.join(HOME, "lib-race-game")
+        old = APP.lib_load()
+        APP.lib_save(old + [{"path": g, "name": "Race", "engine": "custom"}])
+        try:
+            def worker(i):
+                for j in range(15):
+                    APP.lib_set(g, **{"k%d" % i: j})
+            ts = [th.Thread(target=worker, args=(i,)) for i in range(8)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            e = APP.lib_get(g)
+            self.assertEqual({k: e.get(k) for k in ("k%d" % i for i in range(8))}, {"k%d" % i: 14 for i in range(8)})
+        finally:
+            APP.lib_save(old)
+
+
 class SafeExtract(unittest.TestCase):
     """Zip-Slip: أرشيف منزّل لا يكتب خارج مجلد الوجهة، بلا رجوع صامت للفك غير الآمن؛ والأرشيف السليم يُفك
     كاملاً بصلاحيات التشغيل وروابطه الداخلية. الفحص يمر بمرشّح tar الرسمي وبالفحص اليدوي (بايثون الماك 3.9)."""
