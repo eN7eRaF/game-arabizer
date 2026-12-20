@@ -2717,6 +2717,74 @@ class GtaDefinitive(unittest.TestCase):
         self.assertIn(0x628, cm)
         self.assertIn(0xFE91, cm)
 
+    def test_variable_font_gets_arabic(self):
+        """NTR Isekai: خطا Caveat و Playpen Sans متغيّران (fvar/gvar) وفي الثاني مقاييس عمودية (vmtx). الدمج كان
+        يترك gvar مقاساً على الحروف القديمة (خط غير صالح) ويفشل حفظ vmtx. الآن يُثبَّت الخط على وزنه الافتراضي."""
+        try:
+            from fontTools.fontBuilder import FontBuilder
+            from fontTools.pens.ttGlyphPen import TTGlyphPen
+            from fontTools.ttLib import TTFont
+            from fontTools.ttLib.tables.TupleVariation import TupleVariation
+        except ImportError:
+            self.skipTest("fontTools غير متاح")
+        import io
+
+        def tt(names, cmap, family):
+            fb = FontBuilder(1000, isTTF=True)
+            fb.setupGlyphOrder(names)
+            fb.setupCharacterMap(cmap)
+            gl = {}
+            for g in names:
+                p = TTGlyphPen(None)
+                p.moveTo((50, 0))
+                p.lineTo((300, 700))
+                p.lineTo((550, 0))
+                p.closePath()
+                gl[g] = p.glyph()
+            fb.setupGlyf(gl)
+            fb.setupHorizontalMetrics({g: (600, 50) for g in names})
+            fb.setupHorizontalHeader(ascent=800, descent=-200)
+            fb.setupNameTable({"familyName": family, "styleName": "Regular"})
+            fb.setupOS2()
+            fb.setupPost()
+            return fb
+        fb = tt([".notdef", "A"], {65: "A"}, "CaveatTest")
+        fb.setupVerticalMetrics({".notdef": (1000, 0), "A": (1000, 0)})
+        fb.setupVerticalHeader(ascent=500, descent=-500)
+        fb.setupFvar([("wght", 400, 400, 700, "Weight")], [])
+        fb.setupGvar({"A": [TupleVariation({"wght": (0, 1, 1)}, [(10, 0), (10, 0), (10, 0), (0, 0), (0, 0), (0, 0),
+                                                                 (0, 0)])], ".notdef": []})
+        buf = io.BytesIO()
+        fb.save(buf)
+        ab = tt([".notdef", "alef", "alefFin"], {0x627: "alef", 0xFE8E: "alefFin"}, "ArTest")
+        ar = os.path.join(HOME, "ar_var_test.ttf")
+        ab.save(ar)
+        out = APP.font_add_arabic(buf.getvalue(), ar, {0xFE8E})
+        self.assertTrue(out)
+        f = TTFont(io.BytesIO(out))
+        for tag in f.keys():  # كل الجداول تُقرأ (gvar الخاطئ كان يفشل هنا)
+            if tag != "GlyphOrder":
+                f[tag]
+        self.assertNotIn("gvar", f)
+        self.assertNotIn("fvar", f)
+        cm = f.getBestCmap()
+        self.assertEqual(cm[65], "A")
+        self.assertIn(0xFE8E, cm)
+        self.assertIn(cm[0xFE8E], f["vmtx"].metrics)
+
+    def test_tmp_font_asset_diag(self):
+        """التقرير يقول مصدر كل خط TextMeshPro وطريقة ملء أطلسه (ثابت = الحروف المدموجة لا تصل إليه)."""
+        import struct
+        name = b"Caveat SDF"
+        d = b"\x00" * 28 + struct.pack("<i", len(name)) + name + b"\x00" * ((-len(name)) & 3)
+        d += b"\x07" * 40 + struct.pack("<iq", 0, 4242) + struct.pack("<i", 0) + struct.pack("<i", 1) + b"\x01\x00\x00\x00"
+        line = APP.uf_tmp_font_diag("data.unity3d", d, {4242: "Caveat-VariableFont_wght"})
+        self.assertIn("| Caveat SDF |", line)
+        self.assertIn("source Caveat-VariableFont_wght(4242)", line)
+        self.assertIn("atlasPopulationMode 1", line)
+        line = APP.uf_tmp_font_diag("data.unity3d", d, {99: "Other"})
+        self.assertIn("source none | atlasPopulationMode ?", line)
+
     def test_menu_keys_visual_dialogue_logical(self):
         b = self._locres([("GTASA", "FEP_STG", "Continue"), ("GTASA", "CONTINUE", "Continue"),
                           ("GTASA", "DGS1_58:SMOKE4", "Smoke")])

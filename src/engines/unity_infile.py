@@ -590,6 +590,34 @@ def _uf_latin_base():
     return None
 
 
+def uf_tmp_font_diag(rel, data, fonts):
+    """سطر تشخيص لخط TextMeshPro: مصدره (كائن Font في الملف نفسه) وطريقة ملء أطلسه.
+    في TMP 3.2+ بعد m_SourceFontFile (PPtr: int fileID + long pathID) يأتي m_SourceFontFilePath ثم
+    m_AtlasPopulationMode (0 ثابت: الحروف في الأطلس فقط، 1 ديناميكي: يرسمها من الخط، 2 من خطوط النظام).
+    الخط الثابت لا يأخذ الحروف العربية المدموجة في الخطوط (تقرير NTR Isekai: النص فارغ)."""
+    try:
+        name, _ = _uf_str(data, 28)
+    except Exception:  # noqa
+        name = "?"
+    src, mode = "none", "?"
+    for pid, fname in fonts.items():
+        k = data.find(_st.pack("<iq", 0, pid), 28)
+        if k < 0:
+            continue
+        src = "%s(%d)" % (fname, pid)
+        try:
+            n = _st.unpack("<i", data[k + 12:k + 16])[0]
+            if 0 <= n < 1024:
+                q = k + 16 + n
+                q += (-q) & 3
+                mode = str(_st.unpack("<i", data[q:q + 4])[0])
+        except _st.error:
+            pass
+        break
+    return "TMP_FontAsset %s | %s | %d bytes | source %s | atlasPopulationMode %s | head %s" % (
+        rel, name, len(data), src, mode, data[28:28 + 400].hex())
+
+
 def uf_font_blob(data):
     """موضع بيانات ملف الخط (TTF/OTF) داخل كائن Font: (موضع الطول، الطول) أو None."""
     for sig in UF_SFNT:
@@ -1175,6 +1203,13 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         f_texts, f_fonts, f_fdiag, f_diag, f_mb = [], 0, [], [], {}
         f_seen = set()
         for node, sf in sfs:
+            sf_fonts = {}  # pathID ← اسم الخط: لمعرفة مصدر كل خط TextMeshPro
+            for o in sf.objects:
+                if o[3] == UF_CLASS_FONT and o[2] <= 64 << 20:
+                    try:
+                        sf_fonts[o[0]] = (uf_font_parse(sf.obj_data(o)) or {}).get("name") or "?"
+                    except Exception:  # noqa
+                        pass
             for o in sf.objects:
                 if o[3] not in (UF_CLASS_MONOBEHAVIOUR, UF_CLASS_TEXTASSET, UF_CLASS_TEXTMESH, UF_CLASS_FONT):
                     continue
@@ -1198,6 +1233,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
                 if o[3] == UF_CLASS_MONOBEHAVIOUR:
                     try:  # تشخيص: أي أصناف فيها نصوص قصيرة لم نأخذها؟ (جداول ترجمة بأسماء غير معروفة)
                         cls = _uf_script_of(sf, data, scripts) or "?"
+                        if cls.endswith("TMP_FontAsset") and len(f_fdiag) < 30:
+                            f_fdiag.append(uf_tmp_font_diag(rel, data, sf_fonts))
                         lib_s = [x for q, _, x in uf_scan_strings(data, 28) if q >= 32 and _uf_wanted(x, True, src_lang)]
                         if lib_s:
                             c = f_mb.setdefault(cls, [0, 0, 0, []])
@@ -1397,6 +1434,17 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
         _uf_cff_to_glyf(base)
     if "glyf" not in base:
         return None
+    if "fvar" in base:
+        # خط متغيّر (Caveat و Playpen Sans في NTR Isekai): جدول gvar مقاس على عدد حروفه، فإضافة حروف تجعله غير صالح
+        # (fontTools: gvar 1034 حرفاً والخط 2201). نثبّته على الوزن الافتراضي أولاً فيصير خطاً عادياً
+        try:
+            from fontTools.varLib import instancer
+            base = instancer.instantiateVariableFont(
+                base, {a.axisTag: a.defaultValue for a in base["fvar"].axes}, updateFontNames=False)
+        except Exception:  # noqa
+            for t in ("fvar", "gvar", "HVAR", "VVAR", "MVAR", "avar", "STAT", "cvar"):
+                if t in base:
+                    del base[t]
     if base["head"].unitsPerEm != ar["head"].unitsPerEm:
         from fontTools.ttLib.scaleUpem import scale_upem
         scale_upem(ar, base["head"].unitsPerEm)
@@ -1433,6 +1481,8 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
         order.append(new)
         glyf.glyphs[new] = gl
         hmtx.metrics[new] = ar["hmtx"].metrics[g]
+        if "vmtx" in base:  # خط فيه مقاييس عمودية (Playpen Sans): كل حرف يحتاج سطراً فيها وإلا فشل الحفظ
+            base["vmtx"].metrics[new] = (base["head"].unitsPerEm, 0)
         return new
     for cp, g in sorted(want.items()):
         n = add(g)
