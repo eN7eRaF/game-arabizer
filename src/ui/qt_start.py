@@ -24,6 +24,9 @@ def qt_gui():
         except Exception:  # noqa
             pass
     if QtWidgets.QApplication.instance() is None:
+        _plat = qt_prefer_xcb()
+        if _plat:  # ترجمة الشاشة تحتاج X11 (تقرير ستيم دك: «الطبقة الشفافة تحتاج جلسة X11» في وضع سطح المكتب)
+            os.environ["QT_QPA_PLATFORM"] = _plat
         # المتصفح المدمج (QtWebEngine) لا يُحمَّل بعد إنشاء التطبيق إلا بهذا الإعداد قبله — وإلا رُفض استيراده
         # فظل البرنامج يطلب تثبيته بعد كل إعادة تشغيل
         try:

@@ -1566,6 +1566,20 @@ def gamescope_session():
         or e.get("SteamGamepadUI"))
 
 
+def qt_prefer_xcb(env=None):
+    """سطح مكتب Wayland (وضع سطح المكتب في ستيم دك صار Wayland): الطبقة الشفافة ومعرفة نافذة اللعبة تحتاج X11.
+    ألعاب Proton نوافذ X11 (XWayland)، فنشغّل واجهة البرنامج عبر XWayland أيضاً حين يتوفر DISPLAY.
+    يعيد قيمة QT_QPA_PLATFORM المقترحة أو None (لا نغيّر اختيار المستخدم ولا وضع الألعاب)."""
+    e = os.environ if env is None else env
+    if not sys.platform.startswith("linux") or e.get("QT_QPA_PLATFORM") or e.get("ARABIZER_QT_WAYLAND"):
+        return None
+    wl = (e.get("XDG_SESSION_TYPE") or "").lower() == "wayland" or bool(e.get("WAYLAND_DISPLAY"))
+    gs = "gamescope" in (e.get("XDG_CURRENT_DESKTOP") or "").lower() or bool(e.get("GAMESCOPE_WAYLAND_DISPLAY"))
+    if wl and e.get("DISPLAY") and not gs:
+        return "xcb;wayland"  # إن تعذّرت إضافة xcb يرجع Qt إلى wayland بدل أن يتوقف البرنامج
+    return None
+
+
 def _sys_bin_env():
     """بيئة لأدوات النظام: بلا مكتبات بايثون/Qt المرفقة مع البرنامج (تُفسد gst-launch وpw-dump)."""
     env = dict(os.environ)
