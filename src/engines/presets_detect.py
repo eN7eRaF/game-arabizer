@@ -308,10 +308,12 @@ def detect_game(folder):
         r = detect_game(sub)
         if r.get("engine") != "custom":
             return r
-    if "renpy.wasm" in names and "game.zip" in names:  # تقرير MILFs In Your Area: نسخة الويب من Ren'Py
-        return res("custom", [], "هذه نسخة الويب من لعبة Ren'Py (تعمل في المتصفح: renpy.wasm و game.zip)، "
-                                 "والبرنامج لا يعرّبها بعد.\nنزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، "
-                                 "أو استخدم «ترجمة الشاشة».")
+    if is_renpy_web(f):  # تقرير MILFs In Your Area: نسخة الويب من Ren'Py — تُعرّب داخل game.zip
+        gd = renpy_web_prepare(f)
+        if gd and _is_renpy_game_dir(gd):
+            return dict(res("renpy", [], ""), game_dir=gd, renpy_web=True)
+        return res("custom", [], "هذه نسخة الويب من لعبة Ren'Py، وتعذّر فتح game.zip فيها.\n"
+                                 "نزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، أو استخدم «ترجمة الشاشة».")
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     arcs = game_dir_archives(f)
     if arcs:  # تقرير Futa Concoction: المجلد فيه ملف rar فقط (اللعبة لم تُفك بعد)

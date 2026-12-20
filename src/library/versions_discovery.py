@@ -471,6 +471,8 @@ def find_launch(entry):
         return {"kind": "steam", "target": appid}
     if not os.path.isdir(root):
         return None
+    if is_renpy_web(root):  # Ren'Py نسخة الويب: خادم محلي + المتصفح
+        return {"kind": "web", "target": root}
     names = os.listdir(root)
     if os.name != "nt" and entry.get("native") is not False:
         # ألعاب RPG Maker تعمل دائماً بمحرك NW.js الحديث، حتى لو جاءت بنسخة ماك أو لينكس:

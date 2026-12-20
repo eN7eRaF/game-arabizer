@@ -20,6 +20,7 @@ platform/install_patches.py
 engines/unity_infile.py
 engines/fonts_live_hooks.py
 engines/renpy_runtime.py
+engines/renpy_web.py
 translation/original_mode.py
 translation/names_live_server.py
 translation/controller.py
