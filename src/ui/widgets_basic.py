@@ -1290,6 +1290,119 @@ class GlassFilters(QtWidgets.QFrame):
         p.end()
 
 
+class FacetPanel(GlassFilters):
+    """لوحة فلترة المتجر: كل الأنواع، وكل الوسوم مع بحث فيها. sel: {المجموعة: [القيم]} تُعدَّل في مكانها."""
+    FEW = 36  # المعروض من الوسوم قبل «عرض كل الوسوم»
+
+    def __init__(self, host, anchor, facets, sel, on_change):
+        QtWidgets.QFrame.__init__(self, host)
+        self.setObjectName("glassPanel")
+        self.host, self.anchor, self.facets, self.sel, self.on_change = host, anchor, facets, sel, on_change
+        self.chips, self.all_tags = [], False
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(20, 16, 8, 14)
+        v.setSpacing(8)
+        top = QtWidgets.QHBoxLayout()
+        top.setContentsMargins(0, 0, 12, 0)
+        top.addWidget(label("الأنواع والوسوم", "glassTitle"))
+        top.addStretch(1)
+        top.addWidget(button("إعادة ضبط", "link", self.reset))
+        v.addLayout(top)
+        self.area = QtWidgets.QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QtWidgets.QWidget()
+        body.setObjectName("scrollBody")
+        bv = QtWidgets.QVBoxLayout(body)
+        bv.setContentsMargins(0, 0, 12, 0)
+        bv.setSpacing(8)
+        self.find = self.tag_row = None
+        for g in facets:
+            head = label(g["title"] + ("  %d" % len(g["items"]) if g["id"] == "tags" else ""), "glassH")
+            bv.addWidget(head)
+            row = QtWidgets.QWidget()
+            FlowLayout(row, 8)
+            if g["id"] == "tags":
+                self.find = QtWidgets.QLineEdit()
+                self.find.setObjectName("searchBox")
+                self.find.setPlaceholderText("ابحث في الوسوم بالعربية أو الإنجليزية")
+                self.find.setClearButtonEnabled(True)
+                self.find.textChanged.connect(lambda *_: self.fill_tags())
+                bv.addWidget(self.find)
+                self.tag_row, self.tag_grp = row, g
+            else:
+                self.add_chips(row, g, g["items"])
+            bv.addWidget(row)
+        self.more = button("", "link", self.toggle_all)
+        bv.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
+        bv.addStretch(1)
+        self.area.setWidget(body)
+        v.addWidget(self.area, 1)
+        self.fill_tags()
+        self.setFixedWidth(min(560, max(360, host.width() * 2 // 5)))
+        below = host.height() - anchor.mapTo(host, QtCore.QPoint(0, anchor.height())).y() - 16
+        self.setFixedHeight(max(360, min(720, below)))  # تحت الزر فلا تغطيه
+        self.bg = None
+        self.place()
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def add_chips(self, row, g, items):
+        for val, text, orig in items:
+            c = QtWidgets.QPushButton(text)
+            c.setObjectName("fChip")
+            c.setCheckable(True)
+            c.setChecked(val in (self.sel.get(g["id"]) or []))
+            c.setCursor(Qt.CursorShape.PointingHandCursor)
+            if orig != text:
+                c.setToolTip(orig)
+            c.clicked.connect(lambda _=False, g=g, val=val: self.pick(g, val))
+            row.layout().addWidget(c)
+            self.chips.append((g, val, c))
+
+    def fill_tags(self):
+        if self.tag_row is None:
+            self.more.hide()
+            return
+        g, lay = self.tag_grp, self.tag_row.layout()
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        self.chips = [x for x in self.chips if x[0] is not g]
+        q = self.find.text().strip().lower()
+        on = self.sel.get("tags") or []
+        items = [x for x in g["items"] if q in x[1].lower() or q in x[2].lower()] if q else g["items"]
+        cut = items if q or self.all_tags else items[:self.FEW]
+        cut = [x for x in g["items"] if x[0] in on] + [x for x in cut if x[0] not in on]  # المختارة أولاً دائماً
+        self.add_chips(self.tag_row, g, cut)
+        self.more.setVisible(not q and len(items) > self.FEW)
+        self.more.setText("عرض أقل" if self.all_tags else "عرض كل الوسوم (%d)" % len(items))
+        self.tag_row.updateGeometry()
+
+    def toggle_all(self):
+        self.all_tags = not self.all_tags
+        self.fill_tags()
+
+    def sync(self):
+        for g, val, c in self.chips:
+            c.setChecked(val in (self.sel.get(g["id"]) or []))
+
+    def pick(self, g, val):
+        now = self.sel.get(g["id"]) or []
+        self.sel[g["id"]] = [x for x in now if x != val] if val in now else (now if g["multi"] else []) + [val]
+        self.sync()
+        self.on_change()
+
+    def reset(self):
+        self.sel.clear()
+        self.sync()
+        self.on_change()
+
+
 class RailExpander(QtCore.QObject):
     """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
     بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""

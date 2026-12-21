@@ -129,7 +129,7 @@ def build_stores_page(self):
             w_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
             w_.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         fv.addWidget(nm)
-        if kind in ("f95", "itch"):  # متجر الموقع داخل البرنامج
+        if kind in SHOP_KINDS:  # متجر الموقع داخل البرنامج
             r2 = QtWidgets.QHBoxLayout()
             r2.addWidget(sub_, 1)
             fb = button("المتجر", "link", lambda k=kind: self.open_shop(k),
@@ -254,9 +254,10 @@ def stores_link_menu(self):
     for k in ACCT_KINDS:
         if not store_account(k):
             m.addAction(brand_icon(k, "#E8EAF0", 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
-    if not store_account("itch"):  # متجره يُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
-        m.addSeparator()
-        m.addAction(brand_icon("itch", "#E8EAF0", 18), "تصفّح متجر itch.io بلا حساب", lambda: self.open_shop("itch"))
+    m.addSeparator()  # متاجر تُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
+    for k in SHOP_KINDS:
+        if k != "f95" and not store_account(k):
+            m.addAction(brand_icon(k, "#E8EAF0", 18), "تصفّح متجر %s بلا حساب" % STORE_NAMES[k], lambda k=k: self.open_shop(k))
     b = self.stores_link_btn
     m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 
