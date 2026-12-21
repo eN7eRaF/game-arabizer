@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.116.0"
+VERSION = "5.116.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -37086,7 +37086,6 @@ def qt_gui():
                            total=total, done=done, abtn=abtn, qbox=ql, font=font_row, orig=_orig, updated=False)
             if exists and tone != "plain" and not _orig:
                 self.quality_start(p, e)
-            QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # النسبة، أو تقدّم التعريب إن كان جارياً
 
             # ---- «في اللعبة الآن / النص الأصلي» ----
             if exists and done:
@@ -37488,6 +37487,7 @@ def qt_gui():
                 if t.property("long") != lg:
                     t.setProperty("long", lg)
                     repolish(t)
+            self.gp_job_refresh()  # الحالة والنسبة، أو تقدّم التعريب الجاري: قبل ظهور الصفحة، لا بعدها بلحظة
             body.on_width = _fit
             _fit(self.game_scroll.viewport().width())
             old_body = self.game_scroll.takeWidget()  # لا نحذف الصفحة القديمة فوراً (قد تكون قائمتها مفتوحة)
