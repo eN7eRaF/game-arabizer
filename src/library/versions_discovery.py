@@ -382,6 +382,7 @@ def discover_games(progress=None):
     return out
 
 
+@_lib_step
 def lib_add_discovered(g):
     """يضيف لعبة مكتشفة إلى المكتبة دون تعديل أي ملف فيها."""
     items = lib_load()

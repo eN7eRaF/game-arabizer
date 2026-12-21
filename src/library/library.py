@@ -32,11 +32,14 @@ def lib_load():
     import copy
     try:
         st = os.stat(LIB_PATH)
-        sig = (st.st_mtime_ns, st.st_size)
-        if _LIB_CACHE[0] != sig:
-            with open(LIB_PATH, encoding="utf-8") as f:
-                _LIB_CACHE[1] = _lib_dedupe(json.load(f))
-            _LIB_CACHE[0] = sig
+        if _LIB_CACHE[0] != (st.st_mtime_ns, st.st_size):
+            with _LIB_LOCK:  # لا قراءة أثناء الحفظ: ويندوز يرفض استبدال ملف مفتوح، والذاكرة قد تأخذ نسخة قديمة بتوقيع جديد
+                st = os.stat(LIB_PATH)
+                sig = (st.st_mtime_ns, st.st_size)
+                if _LIB_CACHE[0] != sig:
+                    with open(LIB_PATH, encoding="utf-8") as f:
+                        _LIB_CACHE[1] = _lib_dedupe(json.load(f))
+                    _LIB_CACHE[0] = sig
         return copy.deepcopy(_LIB_CACHE[1])
     except Exception:  # noqa
         _LIB_CACHE[0] = None
@@ -44,6 +47,17 @@ def lib_load():
 
 
 _LIB_LOCK = threading.RLock()  # خيوط الخلفية (الصور، التعريب، الفك) تعدّل المكتبة مع الواجهة في الوقت نفسه
+
+
+def _lib_step(f):
+    """قراءة المكتبة ثم تعديلها ثم حفظها خطوة واحدة: بلا هذا يكتب خيط خلفية نسخة قديمة فوق تعديل وصل بينهما."""
+    import functools
+
+    @functools.wraps(f)
+    def locked(*a, **k):
+        with _LIB_LOCK:
+            return f(*a, **k)
+    return locked
 
 
 def lib_save(items):
@@ -58,9 +72,16 @@ def _lib_save(items):
         data = json.dumps(items, ensure_ascii=False, indent=1)
         with open(LIB_PATH + ".tmp", "w", encoding="utf-8") as f:
             f.write(data)
-        os.replace(LIB_PATH + ".tmp", LIB_PATH)
-    except Exception:  # noqa
-        pass
+        for i in range(12):  # ويندوز: برنامج آخر (الحماية، المزامنة) يفتح الملف لحظة فيُرفض الاستبدال، وكان التعديل يضيع
+            try:
+                os.replace(LIB_PATH + ".tmp", LIB_PATH)
+                break
+            except PermissionError:
+                if i == 11:
+                    raise
+                time.sleep(0.05)
+    except Exception as ex:  # noqa
+        print("lib_save: لم تُحفظ المكتبة: %r" % (ex,))
 
 
 # ---------------- تتبّع الألعاب التي تُنقل يدوياً ----------------
@@ -109,6 +130,7 @@ def lib_repair_content_roots():
     return fixed
 
 
+@_lib_step
 def lib_ensure_marks():
     """يعطي كل لعبة موجودة في المكتبة بصمة (إن لم تكن لها)، كي نجدها إن نُقلت."""
     import uuid
@@ -194,13 +216,14 @@ def migrate_game_path(old, new):
         if isinstance(v, dict):
             return {k: fix(x) for k, x in v.items()}
         return v
-    items = lib_load()
-    for i, e in enumerate(items):
-        if os.path.abspath(e.get("path", "")) == old:
-            items[i] = fix(e)
-            items[i]["path"] = new
-            items[i]["moved_from"] = old
-    lib_save(items)
+    with _LIB_LOCK:  # المكتبة وحدها، لا نقل الملفات فوقها
+        items = lib_load()
+        for i, e in enumerate(items):
+            if os.path.abspath(e.get("path", "")) == old:
+                items[i] = fix(e)
+                items[i]["path"] = new
+                items[i]["moved_from"] = old
+        lib_save(items)
     return moved
 
 
@@ -286,6 +309,7 @@ def _lib_owner(root, items):
     return best
 
 
+@_lib_step
 def lib_update(info, total, done):
     root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
     old = {}
@@ -446,6 +470,7 @@ def game_update_adopt(root, changed, log=print):
     return n
 
 
+@_lib_step
 def lib_remove(path):
     ap = os.path.abspath(path)
     lib_save([x for x in lib_load() if os.path.abspath(x.get("path", "")) != ap])
@@ -668,6 +693,7 @@ def game_art(root):
     return None
 
 
+@_lib_step
 def lib_prune_missing():
     """يزيل تلقائياً ألعاباً حُذفت من مكانها ولم تُعرَّب قط (أضافها الاكتشاف التلقائي من itch و Steam و GameHub).
     لا يمس ما عُرّب، ولا ما على قرص خارجي غير موصول (مجلدها الأب غير موجود). يعيد عدد المحذوفات."""
@@ -755,6 +781,7 @@ def clean_game_name(n, keep_part=False):
     return s
 
 
+@_lib_step
 def lib_fix_names():
     """أسماء أُعطيت للألعاب من عنوان صفحة أو اسم ملف أو مجلد («(7) Wolf RPG - Completed - Game»،
     «Honey Kingdom — HoneyKingdom-0.2.5b-mac»، «Futa Family | free | Update»): نعرضها باسمها النظيف.
@@ -791,6 +818,7 @@ def lib_fix_names():
 
 
 # ---------- ألعاب بأجزاء (Futa Quest: Part I / II / III من صفحة itch واحدة) ----------
+@_lib_step
 def lib_groups_sync():
     """يربط أجزاء اللعبة الواحدة (تنزيلات «itch:123#456» من صفحة واحدة) بحقل group، فتظهر في المكتبة لعبةً واحدة
     ويُختار الجزء عند التشغيل. يعيد عدد ما تغيّر."""

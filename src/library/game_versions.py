@@ -84,10 +84,8 @@ def game_version_adopt(old, new, ver, log=print):
     """النسخة الجديدة (new) صارت مثبتة: المجلدان إصداران لبطاقة واحدة، والجديد هو المختار للعب.
     مجلد التنزيل الجديد يُضاف للمكتبة إن لم يكن فيها (بمجلد محتوى اللعبة الذي يكتشفه المحرك).
     يعيد (عدد ملفات الحفظ المنسوخة، مسار الإصدار الجديد في المكتبة)."""
-    import hashlib
     items = lib_load()
-    eo = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(old)), None)
-    if eo is None:
+    if not any(os.path.abspath(x.get("path", "")) == os.path.abspath(old) for x in items):
         raise RuntimeError("النسخة القديمة ليست في المكتبة")
     info = {}
     known = any(os.path.abspath(x.get("path", "")) == os.path.abspath(new) for x in items)
@@ -107,6 +105,18 @@ def game_version_adopt(old, new, ver, log=print):
         if len(subs) != 1 or files:
             break
         new = os.path.join(new, subs[0])
+    path = _version_adopt_lib(old, new, ver, info)  # الفحص قبلها ونسخ الحفظ بعدها: قد يطولان
+    return copy_game_saves(old, new, log), path
+
+
+@_lib_step
+def _version_adopt_lib(old, new, ver, info):
+    """قسم المكتبة من game_version_adopt. يعيد مسار الإصدار الجديد فيها."""
+    import hashlib
+    items = lib_load()
+    eo = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(old)), None)
+    if eo is None:
+        raise RuntimeError("النسخة القديمة ليست في المكتبة")
     en = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(new)), None)
     if en is None:
         if not os.path.isdir(new):
@@ -131,9 +141,10 @@ def game_version_adopt(old, new, ver, log=print):
     en.update(ver_label=ver, inst_ver=ver, ver_current=True, new_ver=None, ver_chk=time.time(),
               name=eo.get("name") or gname, playtime=eo.get("playtime") or 0, last_played=eo.get("last_played"))
     lib_save(items)
-    return copy_game_saves(old, new, log), en["path"]
+    return en["path"]
 
 
+@_lib_step
 def game_version_select(path):
     """يجعل هذا الإصدار هو المختار للعب (والظاهر في بطاقة المكتبة)."""
     items = lib_load()

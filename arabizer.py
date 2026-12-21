@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.114.0"
+VERSION = "5.114.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -17208,11 +17208,14 @@ def lib_load():
     import copy
     try:
         st = os.stat(LIB_PATH)
-        sig = (st.st_mtime_ns, st.st_size)
-        if _LIB_CACHE[0] != sig:
-            with open(LIB_PATH, encoding="utf-8") as f:
-                _LIB_CACHE[1] = _lib_dedupe(json.load(f))
-            _LIB_CACHE[0] = sig
+        if _LIB_CACHE[0] != (st.st_mtime_ns, st.st_size):
+            with _LIB_LOCK:  # لا قراءة أثناء الحفظ: ويندوز يرفض استبدال ملف مفتوح، والذاكرة قد تأخذ نسخة قديمة بتوقيع جديد
+                st = os.stat(LIB_PATH)
+                sig = (st.st_mtime_ns, st.st_size)
+                if _LIB_CACHE[0] != sig:
+                    with open(LIB_PATH, encoding="utf-8") as f:
+                        _LIB_CACHE[1] = _lib_dedupe(json.load(f))
+                    _LIB_CACHE[0] = sig
         return copy.deepcopy(_LIB_CACHE[1])
     except Exception:  # noqa
         _LIB_CACHE[0] = None
@@ -17220,6 +17223,17 @@ def lib_load():
 
 
 _LIB_LOCK = threading.RLock()  # خيوط الخلفية (الصور، التعريب، الفك) تعدّل المكتبة مع الواجهة في الوقت نفسه
+
+
+def _lib_step(f):
+    """قراءة المكتبة ثم تعديلها ثم حفظها خطوة واحدة: بلا هذا يكتب خيط خلفية نسخة قديمة فوق تعديل وصل بينهما."""
+    import functools
+
+    @functools.wraps(f)
+    def locked(*a, **k):
+        with _LIB_LOCK:
+            return f(*a, **k)
+    return locked
 
 
 def lib_save(items):
@@ -17234,9 +17248,16 @@ def _lib_save(items):
         data = json.dumps(items, ensure_ascii=False, indent=1)
         with open(LIB_PATH + ".tmp", "w", encoding="utf-8") as f:
             f.write(data)
-        os.replace(LIB_PATH + ".tmp", LIB_PATH)
-    except Exception:  # noqa
-        pass
+        for i in range(12):  # ويندوز: برنامج آخر (الحماية، المزامنة) يفتح الملف لحظة فيُرفض الاستبدال، وكان التعديل يضيع
+            try:
+                os.replace(LIB_PATH + ".tmp", LIB_PATH)
+                break
+            except PermissionError:
+                if i == 11:
+                    raise
+                time.sleep(0.05)
+    except Exception as ex:  # noqa
+        print("lib_save: لم تُحفظ المكتبة: %r" % (ex,))
 
 
 # ---------------- تتبّع الألعاب التي تُنقل يدوياً ----------------
@@ -17285,6 +17306,7 @@ def lib_repair_content_roots():
     return fixed
 
 
+@_lib_step
 def lib_ensure_marks():
     """يعطي كل لعبة موجودة في المكتبة بصمة (إن لم تكن لها)، كي نجدها إن نُقلت."""
     import uuid
@@ -17370,13 +17392,14 @@ def migrate_game_path(old, new):
         if isinstance(v, dict):
             return {k: fix(x) for k, x in v.items()}
         return v
-    items = lib_load()
-    for i, e in enumerate(items):
-        if os.path.abspath(e.get("path", "")) == old:
-            items[i] = fix(e)
-            items[i]["path"] = new
-            items[i]["moved_from"] = old
-    lib_save(items)
+    with _LIB_LOCK:  # المكتبة وحدها، لا نقل الملفات فوقها
+        items = lib_load()
+        for i, e in enumerate(items):
+            if os.path.abspath(e.get("path", "")) == old:
+                items[i] = fix(e)
+                items[i]["path"] = new
+                items[i]["moved_from"] = old
+        lib_save(items)
     return moved
 
 
@@ -17462,6 +17485,7 @@ def _lib_owner(root, items):
     return best
 
 
+@_lib_step
 def lib_update(info, total, done):
     root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
     old = {}
@@ -17622,6 +17646,7 @@ def game_update_adopt(root, changed, log=print):
     return n
 
 
+@_lib_step
 def lib_remove(path):
     ap = os.path.abspath(path)
     lib_save([x for x in lib_load() if os.path.abspath(x.get("path", "")) != ap])
@@ -17844,6 +17869,7 @@ def game_art(root):
     return None
 
 
+@_lib_step
 def lib_prune_missing():
     """يزيل تلقائياً ألعاباً حُذفت من مكانها ولم تُعرَّب قط (أضافها الاكتشاف التلقائي من itch و Steam و GameHub).
     لا يمس ما عُرّب، ولا ما على قرص خارجي غير موصول (مجلدها الأب غير موجود). يعيد عدد المحذوفات."""
@@ -17931,6 +17957,7 @@ def clean_game_name(n, keep_part=False):
     return s
 
 
+@_lib_step
 def lib_fix_names():
     """أسماء أُعطيت للألعاب من عنوان صفحة أو اسم ملف أو مجلد («(7) Wolf RPG - Completed - Game»،
     «Honey Kingdom — HoneyKingdom-0.2.5b-mac»، «Futa Family | free | Update»): نعرضها باسمها النظيف.
@@ -17967,6 +17994,7 @@ def lib_fix_names():
 
 
 # ---------- ألعاب بأجزاء (Futa Quest: Part I / II / III من صفحة itch واحدة) ----------
+@_lib_step
 def lib_groups_sync():
     """يربط أجزاء اللعبة الواحدة (تنزيلات «itch:123#456» من صفحة واحدة) بحقل group، فتظهر في المكتبة لعبةً واحدة
     ويُختار الجزء عند التشغيل. يعيد عدد ما تغيّر."""
@@ -19681,6 +19709,7 @@ def discover_games(progress=None):
     return out
 
 
+@_lib_step
 def lib_add_discovered(g):
     """يضيف لعبة مكتشفة إلى المكتبة دون تعديل أي ملف فيها."""
     items = lib_load()
@@ -21816,10 +21845,8 @@ def game_version_adopt(old, new, ver, log=print):
     """النسخة الجديدة (new) صارت مثبتة: المجلدان إصداران لبطاقة واحدة، والجديد هو المختار للعب.
     مجلد التنزيل الجديد يُضاف للمكتبة إن لم يكن فيها (بمجلد محتوى اللعبة الذي يكتشفه المحرك).
     يعيد (عدد ملفات الحفظ المنسوخة، مسار الإصدار الجديد في المكتبة)."""
-    import hashlib
     items = lib_load()
-    eo = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(old)), None)
-    if eo is None:
+    if not any(os.path.abspath(x.get("path", "")) == os.path.abspath(old) for x in items):
         raise RuntimeError("النسخة القديمة ليست في المكتبة")
     info = {}
     known = any(os.path.abspath(x.get("path", "")) == os.path.abspath(new) for x in items)
@@ -21839,6 +21866,18 @@ def game_version_adopt(old, new, ver, log=print):
         if len(subs) != 1 or files:
             break
         new = os.path.join(new, subs[0])
+    path = _version_adopt_lib(old, new, ver, info)  # الفحص قبلها ونسخ الحفظ بعدها: قد يطولان
+    return copy_game_saves(old, new, log), path
+
+
+@_lib_step
+def _version_adopt_lib(old, new, ver, info):
+    """قسم المكتبة من game_version_adopt. يعيد مسار الإصدار الجديد فيها."""
+    import hashlib
+    items = lib_load()
+    eo = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(old)), None)
+    if eo is None:
+        raise RuntimeError("النسخة القديمة ليست في المكتبة")
     en = next((x for x in items if os.path.abspath(x.get("path", "")) == os.path.abspath(new)), None)
     if en is None:
         if not os.path.isdir(new):
@@ -21863,9 +21902,10 @@ def game_version_adopt(old, new, ver, log=print):
     en.update(ver_label=ver, inst_ver=ver, ver_current=True, new_ver=None, ver_chk=time.time(),
               name=eo.get("name") or gname, playtime=eo.get("playtime") or 0, last_played=eo.get("last_played"))
     lib_save(items)
-    return copy_game_saves(old, new, log), en["path"]
+    return en["path"]
 
 
+@_lib_step
 def game_version_select(path):
     """يجعل هذا الإصدار هو المختار للعب (والظاهر في بطاقة المكتبة)."""
     items = lib_load()
@@ -49420,7 +49460,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7142), ('engines/godot_kirikiri.py', 8486), ('engines/libgdx_java.py', 9271), ('platform/install_patches.py', 9958), ('engines/unity_infile.py', 11003), ('engines/fonts_live_hooks.py', 12864), ('engines/renpy_runtime.py', 14430), ('engines/renpy_web.py', 15401), ('translation/original_mode.py', 15505), ('translation/names_live_server.py', 15654), ('translation/controller.py', 16245), ('library/library.py', 17178), ('library/covers_sgdb.py', 18046), ('library/youtube.py', 19159), ('library/versions_discovery.py', 19301), ('library/stores.py', 19870), ('library/storage.py', 20951), ('library/downloads.py', 21143), ('library/game_versions.py', 21734), ('library/shops.py', 21886), ('runners/wine_nwjs.py', 22436), ('runners/qsp_mkxp.py', 23253), ('runners/godot_runner.py', 24600), ('runners/love_nw_runner.py', 24742), ('runners/electron_runner.py', 24923), ('support/reports.py', 25040), ('engines/renpy_sdk_xunity.py', 25727), ('translation/arabize_game.py', 26261), ('screen/screen_core.py', 26728), ('ui/cli.py', 28683), ('ui/tk_gui.py', 28748), ('ui/qt_config.py', 29313), ('ui/qt_start.py', 29845), ('ui/widgets_basic.py', 30032), ('ui/widgets_pages.py', 32017), ('bigscreen/big_shelf.py', 33875), ('ui/screen_overlay.py', 34193), ('ui/web_portal.py', 34975), ('ui/main_window.py', 35026), ('bigscreen/main_bigscreen.py', 35367), ('ui/main_library.py', 35507), ('ui/main_game_page.py', 36283), ('ui/main_game_quality.py', 37309), ('ui/main_operations.py', 37470), ('ui/main_downloads.py', 38774), ('ui/main_game_update.py', 39340), ('ui/main_play.py', 39589), ('ui/main_screen.py', 40080), ('update/main_update.py', 40616), ('ui/main_accounts_media.py', 40761), ('ui/main_stores.py', 41557), ('ui/main_shops.py', 42264), ('ui/main_web.py', 42908), ('ui/main_pages.py', 43154), ('ui/main_settings_extra.py', 44265), ('ui/main_nav.py', 44754), ('ui/main_jobs.py', 44964), ('ui/main_editor.py', 45721), ('ui/main_shared.py', 46099), ('bigscreen/gamepad.py', 46425), ('ui/qt_run.py', 47562), ('update/runtime_update.py', 47729), ('update/web_helper.py', 47944), ('update/sync.py', 48316), ('library/shared_library.py', 48546), ('update/icons.py', 48962), ('update/launch.py', 49424)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7142), ('engines/godot_kirikiri.py', 8486), ('engines/libgdx_java.py', 9271), ('platform/install_patches.py', 9958), ('engines/unity_infile.py', 11003), ('engines/fonts_live_hooks.py', 12864), ('engines/renpy_runtime.py', 14430), ('engines/renpy_web.py', 15401), ('translation/original_mode.py', 15505), ('translation/names_live_server.py', 15654), ('translation/controller.py', 16245), ('library/library.py', 17178), ('library/covers_sgdb.py', 18074), ('library/youtube.py', 19187), ('library/versions_discovery.py', 19329), ('library/stores.py', 19899), ('library/storage.py', 20980), ('library/downloads.py', 21172), ('library/game_versions.py', 21763), ('library/shops.py', 21926), ('runners/wine_nwjs.py', 22476), ('runners/qsp_mkxp.py', 23293), ('runners/godot_runner.py', 24640), ('runners/love_nw_runner.py', 24782), ('runners/electron_runner.py', 24963), ('support/reports.py', 25080), ('engines/renpy_sdk_xunity.py', 25767), ('translation/arabize_game.py', 26301), ('screen/screen_core.py', 26768), ('ui/cli.py', 28723), ('ui/tk_gui.py', 28788), ('ui/qt_config.py', 29353), ('ui/qt_start.py', 29885), ('ui/widgets_basic.py', 30072), ('ui/widgets_pages.py', 32057), ('bigscreen/big_shelf.py', 33915), ('ui/screen_overlay.py', 34233), ('ui/web_portal.py', 35015), ('ui/main_window.py', 35066), ('bigscreen/main_bigscreen.py', 35407), ('ui/main_library.py', 35547), ('ui/main_game_page.py', 36323), ('ui/main_game_quality.py', 37349), ('ui/main_operations.py', 37510), ('ui/main_downloads.py', 38814), ('ui/main_game_update.py', 39380), ('ui/main_play.py', 39629), ('ui/main_screen.py', 40120), ('update/main_update.py', 40656), ('ui/main_accounts_media.py', 40801), ('ui/main_stores.py', 41597), ('ui/main_shops.py', 42304), ('ui/main_web.py', 42948), ('ui/main_pages.py', 43194), ('ui/main_settings_extra.py', 44305), ('ui/main_nav.py', 44794), ('ui/main_jobs.py', 45004), ('ui/main_editor.py', 45761), ('ui/main_shared.py', 46139), ('bigscreen/gamepad.py', 46465), ('ui/qt_run.py', 47602), ('update/runtime_update.py', 47769), ('update/web_helper.py', 47984), ('update/sync.py', 48356), ('library/shared_library.py', 48586), ('update/icons.py', 49002), ('update/launch.py', 49464)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
