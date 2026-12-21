@@ -26643,8 +26643,8 @@ function windows() {
     }
     return out;
 }
-function exists(id) {  // 8 = kCGWindowListOptionIncludingWindow: تُعاد حتى لو كانت في مساحة أخرى أو مصغّرة
-    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(8, id))) || [];
+function exists(id) {  // 0 = كل النوافذ، حتى المخفية والمصغّرة والتي في مساحة أخرى
+    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))) || [];
     return arr.some(function (w) { return w.kCGWindowNumber === id; });
 }
 function ocr(q) {
