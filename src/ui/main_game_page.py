@@ -518,7 +518,6 @@ def open_game(self, p):
                    total=total, done=done, abtn=abtn, qbox=ql, font=font_row, orig=_orig, updated=False)
     if exists and tone != "plain" and not _orig:
         self.quality_start(p, e)
-    QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # النسبة، أو تقدّم التعريب إن كان جارياً
 
     # ---- «في اللعبة الآن / النص الأصلي» ----
     if exists and done:
@@ -920,6 +919,7 @@ def open_game(self, p):
         if t.property("long") != lg:
             t.setProperty("long", lg)
             repolish(t)
+    self.gp_job_refresh()  # الحالة والنسبة، أو تقدّم التعريب الجاري: قبل ظهور الصفحة، لا بعدها بلحظة
     body.on_width = _fit
     _fit(self.game_scroll.viewport().width())
     old_body = self.game_scroll.takeWidget()  # لا نحذف الصفحة القديمة فوراً (قد تكون قائمتها مفتوحة)

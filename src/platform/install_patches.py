@@ -595,6 +595,27 @@ def _pe_arch(path):
         return "x64"
 
 
+def _managed_has_tmp(managed):
+    """هل في اللعبة TextMeshPro؟ من محتوى المكتبات لا من اسم ملف واحد: قبل Unity 2018 كان يأتي من متجر الأصول
+    باسم آخر (TextMeshPro-2017.3-1.0.56-Runtime.dll في Jessika's Curse) أو داخل Assembly-CSharp، فلا يُركَّب له خط
+    ويظهر كل النص مربعات."""
+    if os.path.exists(os.path.join(managed, "Unity.TextMeshPro.dll")):
+        return True
+    try:
+        names = sorted(n for n in os.listdir(managed) if n.lower().endswith(".dll")
+                       and not n.lower().startswith(("system", "mscorlib", "mono.", "unityengine")))
+    except OSError:
+        return False
+    for n in names:
+        try:
+            with open(os.path.join(managed, n), "rb") as f:
+                if b"TMP_FontAsset" in f.read():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def unity_info(root):
     """يجمع معلومات لعبة Unity: النظام، المعمارية، Mono/IL2CPP، الإصدار، TextMeshPro."""
     names = os.listdir(root)
@@ -636,7 +657,7 @@ def unity_info(root):
                     y = int(info["version"].split(".")[0])
                     info["year"] = 2024 if y >= 6000 else (2016 if y == 5 else y)
                     break
-        if os.path.exists(os.path.join(d, "Managed", "Unity.TextMeshPro.dll")):
+        if _managed_has_tmp(os.path.join(d, "Managed")):
             info["tmp"] = True
         else:
             meta = os.path.join(d, "il2cpp_data", "Metadata", "global-metadata.dat")
@@ -750,18 +771,26 @@ def _mac_unharden(app, log=print):
 
 TMP_PLUGIN_URL = "https://raw.githubusercontent.com/eN7eRaF/game-arabizer/main/unity-plugin/build/ArabizerTMPFont.dll"
 TMP_PLUGIN_NAME = "ArabizerTMPFont"
+TMP_GLYPHS_NAME = "ArabizerGlyphs.bin"  # أطلس حروف جاهز لنسخة الإضافة القديمة (tools/make_arabic_atlas.py)
 TMP_RUNTIME = "runtime|" + TMP_PLUGIN_NAME  # خيار «جرّب خطاً آخر» الخاص بالإضافة
 
 
-def _tmp_runtime_ok(u):
-    """إضافة الخط وقت التشغيل تحتاج TextMeshPro 1.4+ (Unity 2018.3+) ولعبة Mono (BepInEx 5)."""
+def _tmp_plugin_kind(u):
+    """نسخة إضافة الخط المناسبة: «modern» لـ Unity 2018.3+ (تبني الخط من ملف خط)، «legacy» لـ 5.4 حتى 2018.2
+    (TMP أقدم من 1.4 ومكتبة Unity ملف واحد: تبنيه من أطلس جاهز)، و"" حين لا تعمل (IL2CPP أو بلا TextMeshPro)."""
     if not u.get("tmp") or u.get("il2cpp"):
-        return False
+        return ""
     m = re.match(r"(\d+)\.(\d+)", u.get("version") or "")
     if not m:
-        return (u.get("year") or 0) >= 2019
-    major, minor = int(m.group(1)), int(m.group(2))
-    return major >= 2019 or (major == 2018 and minor >= 3)
+        return "modern" if (u.get("year") or 0) >= 2019 else ""
+    v = (int(m.group(1)), int(m.group(2)))
+    return "modern" if v >= (2018, 3) else "legacy" if v >= (5, 4) else ""
+
+
+def _tmp_runtime_ok(u):
+    """هل تكون الإضافة هي الخط الافتراضي؟ (2018.0–2018.2 تبقى على الحزم الجاهزة، والإضافة فيها خيار من «اختر الخط»)."""
+    kind = _tmp_plugin_kind(u)
+    return kind == "modern" or (kind == "legacy" and not (u.get("version") or "").startswith("2018."))
 
 
 def _tmp_plugin_paths(root):
@@ -779,26 +808,39 @@ def _tmp_plugin_enabled(root):
         return True
 
 
-def install_tmp_plugin(root, enabled=True, log=print):
-    """يركّب إضافة ArabizerTMPFont (تبني خط TextMeshPro عربياً داخل اللعبة من خط النظام وتضيفه احتياطياً
-    لكل خطوط اللعبة)، مع خط Noto Sans Arabic بجانبها احتياطاً إن لم يوجد خط عربي في النظام."""
-    import shutil
-    d, dll, cfg = _tmp_plugin_paths(root)
-    cache = os.path.join(CACHE_DIR, "downloads", TMP_PLUGIN_NAME + ".dll")
-    try:  # نحدّثها في كل تعريب (ملف صغير)، ونرجع للنسخة المحفوظة إن تعذّر الاتصال
-        data = _http_raw(TMP_PLUGIN_URL + "?t=%d" % int(time.time()), timeout=20)
-        if data[:2] != b"MZ" or len(data) < 4096:
+def _tmp_plugin_file(name, magic):
+    """ينزّل ملفاً من ملفات الإضافة ويعيد مساره. نحدّثه في كل تعريب، ونرجع للنسخة المحفوظة إن تعذّر الاتصال."""
+    cache = os.path.join(CACHE_DIR, "downloads", name)
+    try:
+        data = _http_raw(TMP_PLUGIN_URL.rsplit("/", 1)[0] + "/%s?t=%d" % (name, int(time.time())), timeout=20)
+        if not data.startswith(magic) or len(data) < 4096:
             raise RuntimeError("ملف غير صالح")
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         with open(cache + ".tmp", "wb") as f:
             f.write(data)
         os.replace(cache + ".tmp", cache)
-    except Exception as ex:  # noqa
+    except Exception:  # noqa
         if not os.path.isfile(cache):
-            log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
-            return False
+            raise
+    return cache
+
+
+def install_tmp_plugin(root, enabled=True, log=print):
+    """يركّب إضافة ArabizerTMPFont (تبني خط TextMeshPro عربياً داخل اللعبة من خط النظام وتضيفه احتياطياً
+    لكل خطوط اللعبة)، مع خط Noto Sans Arabic بجانبها احتياطاً إن لم يوجد خط عربي في النظام."""
+    import shutil
+    d, dll, cfg = _tmp_plugin_paths(root)
+    legacy = _tmp_plugin_kind(unity_info(root)) == "legacy"
+    try:
+        cache = _tmp_plugin_file(TMP_PLUGIN_NAME + ("Legacy" if legacy else "") + ".dll", b"MZ")
+        glyphs = _tmp_plugin_file(TMP_GLYPHS_NAME, b"ARZGLYF1") if legacy else None
+    except Exception as ex:  # noqa
+        log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
+        return False
     os.makedirs(d, exist_ok=True)
     shutil.copyfile(cache, dll)
+    if glyphs:
+        shutil.copyfile(glyphs, os.path.join(d, TMP_GLYPHS_NAME))
     try:
         font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
         if not os.path.isfile(os.path.join(d, ARABIC_FONT_NAME)):
@@ -858,7 +900,7 @@ def _apply_tmp_choice(root, u, choice, log=print):
 def unity_tmp_font_options(root, log=print):
     """قائمة خيارات خط TextMeshPro: [(القيمة، الوصف)] مرتبة (الأنسب أولاً) + الخيار المفعّل الآن."""
     u = unity_info(root)
-    runtime = _tmp_runtime_ok(u)
+    runtime = bool(_tmp_plugin_kind(u))
     fonts = []
     try:
         ex = _tmp_bundle_fonts(log)
@@ -972,7 +1014,7 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     # ---- الخطوط ----
     ugui_font = "Arial" if u["platform"] == "win" else ("Arial Unicode MS" if u["platform"] == "mac" else "Noto Sans Arabic")
     choice = (lib_get(root) or {}).get("tmp_font")  # خيار اختاره المستخدم من «جرّب خطاً آخر»
-    runtime = u["tmp"] and _tmp_runtime_ok(u) and (not choice or choice == TMP_RUNTIME)
+    runtime = _tmp_runtime_ok(u) if not choice else (choice == TMP_RUNTIME and bool(_tmp_plugin_kind(u)))
     tmp_font = ""
     tmp_bundle = False
     if runtime:

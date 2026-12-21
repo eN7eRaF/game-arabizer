@@ -447,12 +447,43 @@ def builtin_game_prefix(root):
     return os.path.join(CACHE_DIR, "wine-games", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
 
 
+WINE_FONTS_MAC = "/System/Library/Fonts/Supplemental"
+WINE_FONTS = ("Arial.ttf", "Arial Bold.ttf", "Tahoma.ttf")
+
+
+def wine_font_copies(prefix):
+    """[(خط الماك، مكانه في بيئة Wine)]: مجلد Fonts في بيئة Wine فارغ، وألعاب Unity تقرأ خطوط «النظام» منه مباشرة، فلا
+    تجد Arial ولا أي خط فيه عربي (Jessika's Curse: «Available fonts:» فارغة ← مربعات). ننسخ خطوط الجهاز نفسه."""
+    if sys.platform != "darwin":
+        return []
+    fonts = os.path.join(prefix, "drive_c", "windows", "Fonts")
+    names = {"Arial.ttf": "arial.ttf", "Arial Bold.ttf": "arialbd.ttf", "Tahoma.ttf": "tahoma.ttf"}
+    return [(os.path.join(WINE_FONTS_MAC, n), os.path.join(fonts, names[n])) for n in WINE_FONTS
+            if os.path.isfile(os.path.join(WINE_FONTS_MAC, n))]
+
+
+def wine_copy_fonts(prefix):
+    """نسخ خطوط الجهاز لبيئة Wine موجودة (خطأ النسخ لا يمنع تشغيل اللعبة)."""
+    import shutil
+    if not os.path.isdir(os.path.join(prefix, "drive_c", "windows")):
+        return
+    for src, dst in wine_font_copies(prefix):
+        try:
+            if not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(src, dst)
+        except OSError:
+            pass
+
+
 def builtin_command(wine, dxvk, exe, prefix, dx):
     """أمر sh: يجهّز البيئة أول مرة، ينسخ DXVK إليها (لـ DirectX 10/11)، ثم يشغّل اللعبة.
     لا يُكتب شيء في مجلد اللعبة."""
     q = lambda s: "'" + s.replace("'", "'\\''") + "'"  # noqa: E731
     lines = ["set -e", "if [ ! -f %s ]; then %s wineboot -i; %s/wineserver -w || true; fi"
              % (q(os.path.join(prefix, "system.reg")), q(wine), q(os.path.dirname(wine)))]
+    for src, dst in wine_font_copies(prefix):  # بعد تجهيز البيئة أول مرة
+        lines.append("[ -f %s ] || { mkdir -p %s && cp %s %s; } || true" % (q(dst), q(os.path.dirname(dst)), q(src), q(dst)))
     if dx == "11":
         win = os.path.join(prefix, "drive_c", "windows")
         for arch, sub in (("x64", "system32"), ("x32", "syswow64")):
@@ -535,6 +566,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if kind == "wine":
             env.setdefault("WINEPREFIX", wine_prefix())
             wine_kill_stale(tool)
+            wine_copy_fonts(env["WINEPREFIX"])
             env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
             p = subprocess.Popen([tool, exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         else:

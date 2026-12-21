@@ -1,0 +1,7 @@
+NotoSansArabic-Regular.ttf
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The license is available with a FAQ at: https://openfontlicense.org
+
+unity-plugin/build/ArabizerGlyphs.bin is a glyph atlas rendered from this font by tools/make_arabic_atlas.py.
