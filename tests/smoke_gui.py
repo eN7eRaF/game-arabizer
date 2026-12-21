@@ -651,6 +651,8 @@ def drive():
         w.go(0)
         yield 200
         w.open_game(renpy)
+        # حالة اللعبة مكتوبة مع الصفحة نفسها: كانت تُكتب بعدها بلحظة، فتومض فارغة مع كل إعادة رسم (وتعطّل النشر مرة)
+        assert w.gp["big"].text(), "حالة اللعبة فارغة لحظة فتح الصفحة"
         # من المكتبة إلى صفحة اللعبة: المحتوى مرتّب بعرض الصفحة الظاهرة فوراً (كان يُرسم لحظةً مقصوصاً ومنزاحاً)
         assert w.game_scroll.widget().width() == w.game_scroll.viewport().width(), \
             (w.game_scroll.widget().width(), w.game_scroll.viewport().width())
