@@ -40,6 +40,9 @@ init python:
 """
 
 
+# صندوق اسم المتحدث في الرسالة: \N<ミユキ> (Lunatlazur_ActorNameWindow) و\n<Bob> (Yanfly). الاسم بداخله يُترجم وحده
+# ويُكتب بالعربية عند التطبيق؛ بقي بلغته الأصلية لأن حماية الرموز تبقيه كما هو (تقرير Miyuki-san: «ケンイチ»)
+_RPGM_NAMEBOX = re.compile(r"(\\[Nn][cr]?<)([^<>\n\\]{1,40})(>)")
 _RPGM_SPEAKER = re.compile(r"^(\s*(?:<WordWrap>\s*)?)\[([^\[\]\n]{1,60})\](:\s*)", re.I)
 
 
@@ -82,13 +85,29 @@ class Project:
                 log("%s  ←  %d نص  [%s]" % (path, len(entries), h.name))
 
     def sources(self):
-        seen, out = set(), []
+        seen, out, names = set(), [], []
         for f in self.files:
+            rpgm = isinstance(f.get("handler"), RpgMakerHandler)
             for _, s in f["entries"]:
                 if s not in seen:
                     seen.add(s)
                     out.append(s)
+                    if rpgm and "<" in s:
+                        names += [m.group(2) for m in _RPGM_NAMEBOX.finditer(s)]
+        for n in names:  # أسماء صناديق المتحدث تُترجم كنصوص مستقلة
+            if n.strip() and n not in seen and not has_arabic(n):
+                seen.add(n)
+                out.append(n)
         return out
+
+    def _namebox_ar(self, text, mode, strip_harakat):
+        def rep(m):
+            t = self.memory.get(m.group(2))
+            if not t or not has_arabic(t) or TOKEN_RE.search(t):
+                return m.group(0)
+            t = re.sub(r"[<>\n\\]", "", t).strip()
+            return m.group(1) + arabize(t, mode, 0, strip_harakat) + m.group(3)
+        return _RPGM_NAMEBOX.sub(rep, text)
 
     def missing(self):
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
@@ -149,6 +168,8 @@ class Project:
                                                   arabize(t[m.end():], mode, wrap, strip_harakat))
                     else:
                         tr[eid] = arabize(t, mode, wrap, strip_harakat)
+                    if isinstance(f["handler"], RpgMakerHandler) and "<" in tr[eid]:
+                        tr[eid] = self._namebox_ar(tr[eid], mode, strip_harakat)
             if not tr and not keep_untranslated:
                 continue
             try:
