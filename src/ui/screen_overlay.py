@@ -72,7 +72,11 @@ class ScreenOverlay(QtWidgets.QWidget):
         W, H = max(1, self.width()), max(1, self.height())
         base = QtGui.QFont(QtWidgets.QApplication.font())
         base.setBold(True)
-        for x, y, w, h, lh, n, text, look in items:
+        cols = menu_columns(items)
+        for i_, (x, y, w, h, lh, n, text, look) in enumerate(items):
+            col = cols.get(i_)
+            if col:
+                w, x, lh = w + x - col[0], col[0], col[1]
             patch = None
             if look:  # تدرّج صغير يُمدَّد بنعومة على مساحة الصندوق
                 patch = QtGui.QImage(len(look["bg"][0]), 2, QtGui.QImage.Format.Format_RGB32)
@@ -82,7 +86,8 @@ class ScreenOverlay(QtWidgets.QWidget):
             pad = max(3.0, lh * 0.16)
             r = QtCore.QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
             short = n == 1 and len(text) < 40
-            flags = int((Qt.AlignmentFlag.AlignHCenter if short else Qt.AlignmentFlag.AlignRight)
+            side = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute  # قائمة: من حافة اللعبة نفسها
+            flags = int((side if col else Qt.AlignmentFlag.AlignHCenter if short else Qt.AlignmentFlag.AlignRight)
                         | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap)
             size = max(11, min(int(lh * 0.82), 44))
             f = QtGui.QFont(base)
@@ -108,6 +113,12 @@ class ScreenOverlay(QtWidgets.QWidget):
                 r.moveLeft(0)
             out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text,
                         "patch": patch, "fg": QtGui.QColor(*look["fg"]) if look else None})
+        for no in set(c[2] for c in cols.values()):  # حجم خط واحد في القائمة (إلا سطراً طويلاً يحتاج أصغر بكثير)
+            fonts = [out[i]["font"] for i, c in cols.items() if c[2] == no]
+            sizes = sorted(f.pixelSize() for f in fonts)
+            one = max(sizes[0], int(sizes[len(sizes) // 2] * 0.8))
+            for f in fonts:
+                f.setPixelSize(min(f.pixelSize(), one))
         self.items = out
         self.update()
 
@@ -178,6 +189,7 @@ class ScreenSession(QtCore.QObject):
             pass
         self.overlay.adapt = cfg.get("screen_adapt", True) is not False
         self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
+        self.logos = set()     # شعارات تُركت (تُسجَّل مرة واحدة)
         self.prev_keys = set()
         self.inflight = set()
         self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
@@ -401,7 +413,35 @@ class ScreenSession(QtCore.QObject):
             self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
 
     @staticmethod
-    def _look(img, p, kx, ky):
+    def _pixels(img, r, w, h):
+        """بكسلات RGB متراصة من مستطيل في الصورة بمقاس w×h، بلا تنعيم (المزج يخلط لون النص بالخلفية)."""
+        s = img.copy(r).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
+                               ).convertToFormat(QtGui.QImage.Format.Format_RGB888)
+        bpl, raw = s.bytesPerLine(), bytes(s.constBits())
+        return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
+
+    def _no_icon(self, img, p):
+        """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
+        if p["n"] != 1 or " " not in p["text"]:
+            return p
+        try:
+            m = p["h"] * 0.3
+            r = QtCore.QRectF(p["x"] - m, p["y"] - m, min(p["w"] + m, p["h"] * 6.0), p["h"] + 2 * m)
+            r = r.toAlignedRect().intersected(img.rect())
+            h = min(48, r.height())
+            k = r.height() / float(max(1, h))
+            w = max(1, int(r.width() / k))
+            ic = leading_icon(self._pixels(img, r, w, h), w, h)
+            if not ic:
+                return p
+            x = r.x() + (ic[0] + 1.5) * k
+            y0, y1 = r.y() + (ic[1] - 1) * k, r.y() + (ic[2] + 2) * k
+            return dict(p, text=strip_icon_text(p["text"]), x=max(x, p["x"]), y=y0,
+                        w=p["x"] + p["w"] - max(x, p["x"]), h=y1 - y0, lh=y1 - y0)
+        except Exception:  # noqa — تحسين فقط
+            return p
+
+    def _look(self, img, p, kx, ky):
         """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
         try:
             m = max(2.0, p["lh"] * ky * 0.2)
@@ -410,12 +450,7 @@ class ScreenSession(QtCore.QObject):
             w, h = min(120, r.width()), min(48, r.height())
             if w < 8 or h < 8:
                 return None
-            # بلا تنعيم: المزج يخلط لون النص بلون الخلفية
-            s = img.copy(r).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
-                                   ).convertToFormat(QtGui.QImage.Format.Format_RGB888)
-            bpl, raw = s.bytesPerLine(), bytes(s.constBits())
-            px = b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
-            return text_look(px, w, h, max(1, int(round(m * h / r.height()))))
+            return text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
         except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
             return None
 
@@ -456,6 +491,14 @@ class ScreenSession(QtCore.QObject):
                 if not (saved and whole and f == 1.0):
                     src.save(self.tmp, "PNG")
                 paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                paras = [self._no_icon(src, p) for p in paras]
+                if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
+                    logos = [p for p in paras if is_logo(p, paras, src.height())]
+                    for p in logos:
+                        if p["text"] not in self.logos:
+                            self.logos.add(p["text"])
+                            screen_log("شعار تُرك كما هو: %s" % p["text"][:60])
+                    paras = [p for p in paras if p not in logos]
                 kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
                 out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
                          "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],

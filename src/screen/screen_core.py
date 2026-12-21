@@ -140,9 +140,102 @@ def text_look(px, w, h, pad, cols=8):
     top = max(x for x, _c in d)
     fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
     # يجب أن يُقرأ فوق كل أجزاء التدرّج
-    if fg is None or min(contrast(fg, c) for c in flat) < 3.0:
-        fg = max(((255, 255, 255), (16, 16, 20)), key=lambda t: min(contrast(t, c) for c in flat))
-    return {"bg": bg, "fg": fg}
+    return {"bg": bg, "fg": readable(fg, flat)}
+
+
+def readable(fg, bgs, need=3.0):
+    """لون النص نفسه إن كان مقروءاً، وإلا يُغمَّق أو يُفتَّح بأقل قدر مع بقاء صبغته: أصفر الخيار المحدد فوق الأبيض
+    يصير ذهبياً غامقاً لا أسود، فيبقى التحديد ظاهراً."""
+    if fg is not None:
+        for t in range(0, 9):
+            for end in ((0, 0, 0), (255, 255, 255)):
+                c = tuple(int(round(a + (b - a) * t / 10.0)) for a, b in zip(fg, end))
+                if min(contrast(c, b) for b in bgs) >= need:
+                    return c
+    return max(((255, 255, 255), (16, 16, 20)), key=lambda t: min(contrast(t, c) for c in bgs))
+
+
+def leading_icon(px, w, h):
+    """أيقونة ملتصقة ببداية السطر (يد المؤشر في القوائم) قرأها OCR كحروف: «LP Load Game».
+    px: بكسلات RGB لبداية السطر بهامش حوله. الأيقونة قطعة واحدة أطول من الحروف التي بعدها وأعرض من حرف.
+    يعيد (نهاية الأيقونة x، أعلى النص y، أسفله y) أو None."""
+    if w < 12 or h < 12 or len(px) < w * h * 3:
+        return None
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    ink = [_dist(c, base) > 60 for c in at]
+    seen = bytearray(w * h)
+    parts = []
+    for s in range(w * h):
+        if not ink[s] or seen[s]:
+            continue
+        seen[s] = 1
+        todo, x0, x1, y0, y1 = [s], w, 0, h, 0
+        while todo:
+            i = todo.pop()
+            y, x = divmod(i, w)
+            x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+            for yy in range(max(0, y - 1), min(h, y + 2)):
+                for xx in range(max(0, x - 1), min(w, x + 2)):
+                    j = yy * w + xx
+                    if ink[j] and not seen[j]:
+                        seen[j] = 1
+                        todo.append(j)
+        parts.append((x0, x1, y0, y1))
+    parts = [p for p in parts if p[1] - p[0] >= 2 or p[3] - p[2] >= 2]  # نقاط متفرقة
+    if len(parts) < 3:
+        return None
+    ic = min(parts, key=lambda p: p[0])
+    # السطر نفسه فقط (لا السطر الذي تحته في القائمة)، وقطع الأيقونة المنفصلة (طرف الإصبع) منها
+    parts = [p for p in parts if ic[2] <= (p[2] + p[3]) / 2.0 <= ic[3]]
+    end = max(p[1] for p in parts if p[0] <= ic[1] + 1 and p[1] - ic[1] <= 3)
+    ic = (ic[0], end, ic[2], ic[3])
+    rest = [p for p in parts if p[0] > end]
+    if len(rest) < 2:
+        return None
+    top, bot = min(p[2] for p in rest), max(p[3] for p in rest)
+    iw, ih, th = ic[1] - ic[0] + 1, ic[3] - ic[2] + 1, bot - top + 1
+    if ih >= 1.3 * th and th <= iw <= 5 * th and ic[1] < 0.75 * w:
+        return ic[1], top, bot
+    return None
+
+
+def strip_icon_text(s):
+    """يحذف ما قُرئ من الأيقونة: كلمة أولى من 4 رموز أو أقل، إن بقي بعدها نص."""
+    first, _sp, rest = (s or "").partition(" ")
+    return rest.strip() if len(first) <= 4 and ocr_worth(rest) else s
+
+
+def is_logo(p, paras, img_h):
+    """عنوان مرسوم (شعار اللعبة) لا نص واجهة: ترجمته تغطي الرسم وقراءته خاطئة غالباً."""
+    if p["lh"] > 0.12 * img_h:
+        return True
+    rest = sorted(q["lh"] for q in paras if q is not p)
+    return bool(rest) and p["lh"] > 0.07 * img_h and p["lh"] > 2.2 * rest[len(rest) // 2]
+
+
+def menu_columns(items):
+    """عناصر قائمة متجاورة بحافة يسار واحدة: يعيد {رقم العنصر: (x المشترك، ارتفاع السطر المشترك، رقم القائمة)}.
+    مربعات OCR تختلف ارتفاعاً حسب الحروف (Close / Options) فيختلف حجم الخط بين سطر وآخر بلا داعٍ."""
+    idx = sorted((i for i, it in enumerate(items) if it[5] == 1), key=lambda i: items[i][1])
+    groups = []
+    for i in idx:
+        x, y, _w, h, lh = items[i][:5]
+        for g in groups:
+            px, py, _pw, ph, plh = items[g[-1]][:5]
+            m = max(lh, plh)
+            if abs(x - px) < 0.5 * m and min(lh, plh) > 0.6 * m and 0 <= y - py < 3.5 * m:
+                g.append(i)
+                break
+        else:
+            groups.append([i])
+    out = {}
+    for no, g in enumerate(groups):
+        if len(g) > 1:
+            lhs = sorted(items[i][4] for i in g)
+            for i in g:
+                out[i] = (min(items[k][0] for k in g), lhs[len(lhs) // 2], no)
+    return out
 
 
 def screen_norm(s):
