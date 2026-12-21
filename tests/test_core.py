@@ -1121,7 +1121,7 @@ class ReportsDec7(unittest.TestCase):
 class RenpyOldGui(unittest.TestCase):
     """Loren (Ren'Py 6.99.10، بلا كائن gui): ترتيب الأسطر انقلب لأن عرض الحوار لم يُحسب فلم نقسم النص بأنفسنا."""
 
-    def _run(self, with_gui):
+    def _run(self, with_gui, box=False):
         import textwrap
         src = APP.RENPY_SCRIPT
         block = textwrap.dedent(src[src.index("init 1000 python:") + len("init 1000 python:\n"):].split("\n\'\'\'")[0])
@@ -1140,6 +1140,12 @@ class RenpyOldGui(unittest.TestCase):
             gui = O()
             gui.dialogue_xpos, gui.dialogue_width, gui.name_xpos, gui.text_size = 100, 700, 200, 22
             g["gui"] = gui
+        if box:
+            import io
+            import types
+            gui.textbox_height, gui.name_ypos, gui.name_text_size = 200, 0, 30
+            cfg.character_id_prefixes = ["namebox"]
+            g["renpy"] = types.SimpleNamespace(file=lambda n: io.BytesIO())
         exec(block, g)
         return g, diag
 
@@ -1159,12 +1165,46 @@ class RenpyOldGui(unittest.TestCase):
             name, mode, screen = "val", "say", "say"
         _, kw = cb(Ch(), "hi")
         self.assertEqual(kw.get("what_xminimum"), 700)
+        self.assertEqual(kw.get("what_min_width"), 700)  # بدونها تبقى الجملة القصيرة يساراً (Shackles of Ellswyn)
         nv = Ch()
         nv.mode, nv.screen = "nvl", "nvl"
         _, kw = cb(nv, "hi")
         self.assertNotIn("what_xminimum", kw)
         self.assertNotIn("what_xpos", kw)
         self.assertTrue(kw.get("what_text_align") == 1.0 or kw.get("what_textalign") == 1.0)
+
+    def test_short_spoken_line_kept(self):
+        """Shackles of Ellswyn: ‎t "wait..."‎ لم تُستخرج لأنها كلمة واحدة بأحرف صغيرة."""
+        got = []
+        APP._renpy_scan_text('label a:\n    t "wait..."\n    n "hmmmf!"\n    style "game_menu"\n    size_group "navigation"\n'
+                             '    voice "a/b1.wav"\n', got.append)
+        self.assertEqual(got, ["wait...", "hmmmf!"])
+
+    def test_name_stays_in_drawn_plate(self):
+        """Shackles of Ellswyn: لوحة الاسم مرسومة يسار صورة الصندوق، فنقل الاسم يميناً أخرجه منها."""
+        import sys
+        import types
+
+        class Img(object):
+            def __init__(self, plate):
+                self.plate = plate
+
+            def get_size(self):
+                return 1024, 200
+
+            def get_at(self, p):
+                return (200, 120, 50, 255) if self.plate and p[0] < 420 else (0, 0, 0, 0)
+        for plate in (True, False):
+            pg = types.ModuleType("pygame_sdl2")
+            pg.image = types.SimpleNamespace(load=lambda f, n, i=Img(plate): i)
+            sys.modules["pygame_sdl2"] = pg
+            try:
+                g, diag = self._run(True, box=True)
+            finally:
+                del sys.modules["pygame_sdl2"]
+            _, kw = g["config"].say_arguments_callback(None, "hi")
+            self.assertEqual("namebox_xpos" in kw, not plate, diag)
+            self.assertEqual(hasattr(g["style"].namebox, "xpos"), not plate)
 
     def test_new_gui_unchanged(self):
         g, diag = self._run(True)

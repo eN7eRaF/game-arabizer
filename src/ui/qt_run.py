@@ -141,6 +141,26 @@ try:  # مراقب التجمّد: نبضة من الواجهة، وخيط يس�
     ui_freeze_watch(_ui_hb, threading.main_thread().ident)
 except Exception:  # noqa
     pass
+# تنظيف الذاكرة الدوري في خيط الواجهة وحده: حين يعمل داخل خيط خلفي قد يحذف عناصر Qt من غير خيطها فيُغلق البرنامج
+gc.disable()
+_gc_last = [time.monotonic()]
+
+
+def _gc_tick():
+    c0, c1, c2 = gc.get_count()
+    t0, t1, t2 = gc.get_threshold()
+    if c0 <= t0:
+        return
+    if c2 > t2 and time.monotonic() - _gc_last[0] > 60:
+        gc.collect()
+        _gc_last[0] = time.monotonic()
+    else:
+        gc.collect(1 if c1 > t1 else 0)
+
+
+_gc_t = QtCore.QTimer(app)
+_gc_t.timeout.connect(_gc_tick)
+_gc_t.start(1000)
 rc = app.exec()
 _mark_clean_exit()
 return rc

@@ -1177,6 +1177,9 @@ def drive():
         assert not w.rep_ui["send"].isEnabled()
         w.show_settings("translate")
         yield 200
+        cut_ = [(c_.accessibleName(), c_.width(), c_.height()) for c_ in tg_ if c_.isVisible() and (c_.width() < 38 or c_.height() < 22)]
+        assert not cut_, "مفاتيح التشغيل مقصوصة: %s" % cut_
+        assert not __import__("gc").isenabled(), "تنظيف الذاكرة ما زال يعمل من الخيوط الخلفية"
         assert w.side_wrap.isVisible(), "الشريط الجانبي اختفى في الإعدادات"
         w.prov_radios["other"].click()
         yield 100
