@@ -813,6 +813,16 @@ init 1000 python:
         _ar_rtl_layout()
     except Exception:
         pass
+    def _ar_takes_kwargs(f):
+        try:
+            import inspect
+            f = getattr(f, "__call__", f) if not (inspect.isfunction(f) or inspect.ismethod(f)) else f
+            try:
+                return inspect.getfullargspec(f).varkw is not None
+            except AttributeError:  # Python 2 (Ren'Py 7 وما قبله)
+                return inspect.getargspec(f).keywords is not None
+        except Exception:
+            return False
     def _ar_install_say_cb():
         # عند كل جملة حوار: نمرر خصائص الاتجاه مع الجملة نفسها (تعمل مهما كانت طريقة تعريف الشخصيات)
         _sw = config.screen_width
@@ -847,6 +857,10 @@ init 1000 python:
                 args, kwargs = _prev(who, *args, **kwargs)
                 args = tuple(args)
             if who is not None and getattr(who, "name", None) in ("centered", "vcentered"):
+                return args, kwargs
+            if who is not None and not hasattr(who, "what_args") and not _ar_takes_kwargs(who):
+                # «شخصية» هي دالة من اللعبة بلا **kwargs (تقرير Seeds of Chaos: sv() got an unexpected keyword
+                # argument 'what_text_align' فتوقفت اللعبة عند أول جملة): لا نمرر لها شيئاً
                 return args, kwargs
             _nvl = False
             try:  # شخصيات NVL (ومنها رسائل الهاتف في إطار Nighten PhoneTexting): موضع صندوق الحوار وعرضه

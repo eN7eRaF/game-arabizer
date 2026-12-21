@@ -811,6 +811,25 @@ class PluginCodesWithDigits(unittest.TestCase):
         for a, b in (("\\MV2[150]", "MV2 [150]"), ("\\F1[KENICHI_BASE_nobg]", ""), ("\\N<Miyuki>", "N<Miyuki>")):
             self.assertFalse(APP.code_intact(self.CODES + "Hi", self.CODES.replace(a, b) + "أهلاً"), a)
 
+    def test_namebox_name_translated(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "data"))
+        src = "\\N<ケンイチ>\\F1[KENICHI]こんにちは"
+        fp = os.path.join(d, "data", "Map001.json")
+        with open(fp, "w", encoding="utf-8") as f:
+            json.dump({"events": [{"pages": [{"list": [{"code": 401, "parameters": [src]},
+                                                        {"code": 401, "parameters": ["\\N<？？？>…"]}]}]}]}, f)
+        h = APP.RpgMakerHandler()
+        p = APP.Project()
+        p.files = [{"path": fp, "root": d, "handler": h, "entries": h.extract(fp), "out": fp}]
+        self.assertIn("ケンイチ", p.sources())
+        self.assertIn("ケンイチ", p.missing())
+        p.memory = {src: "\\N<ケンイチ>\\F1[KENICHI]مرحباً", "ケンイチ": "كينيتشي"}
+        p.export("", "reshape_reverse_lro", 0, log=lambda *_: None)
+        out = json.load(open(fp, encoding="utf-8"))["events"][0]["pages"][0]["list"][0]["parameters"][0]
+        self.assertTrue(out.startswith("\\N<" + APP.arabize("كينيتشي", "reshape_reverse_lro") + ">\\F1[KENICHI]"), out)
+
     def test_literal_newline_then_tag_unchanged(self):
         self.assertEqual(APP.protect("a\\n<b>x</b>")[1], ["\\n", "<b>", "</b>"])
 
@@ -1285,8 +1304,8 @@ class RenpyOldGui(unittest.TestCase):
         g, diag = self._run(True)
         cb = g["config"].say_arguments_callback
 
-        class Ch(object):
-            name, mode, screen = "val", "say", "say"
+        class Ch(object):  # مثل ADVCharacter في Ren'Py
+            name, mode, screen, what_args = "val", "say", "say", {}
         _, kw = cb(Ch(), "hi")
         self.assertEqual(kw.get("what_xminimum"), 700)
         self.assertEqual(kw.get("what_min_width"), 700)  # بدونها تبقى الجملة القصيرة يساراً (Shackles of Ellswyn)
@@ -1296,6 +1315,10 @@ class RenpyOldGui(unittest.TestCase):
         self.assertNotIn("what_xminimum", kw)
         self.assertNotIn("what_xpos", kw)
         self.assertTrue(kw.get("what_text_align") == 1.0 or kw.get("what_textalign") == 1.0)
+
+        def sv(what, interact=True):  # Seeds of Chaos: «شخصية» دالة بلا **kwargs
+            return what
+        self.assertEqual(cb(sv, "hi"), (("hi",), {}))
 
     def test_short_spoken_line_kept(self):
         """Shackles of Ellswyn: ‎t "wait..."‎ لم تُستخرج لأنها كلمة واحدة بأحرف صغيرة."""
