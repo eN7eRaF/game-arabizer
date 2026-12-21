@@ -1237,6 +1237,50 @@ class MacQuarantine(unittest.TestCase):
 class TessAutoInstall(unittest.TestCase):
     """ستيم دك: أداة قراءة الشاشة تُثبَّت مع البرنامج تلقائياً، ومرة كل 6 ساعات فقط عند الفشل."""
 
+    def test_tool_without_language_files(self):
+        """ستيم دك: ‎/usr/bin/tesseract‎ موجود بلا eng.traineddata، فتوقفت ترجمة الشاشة من أول لقطة."""
+        import shutil
+        if not sys.platform.startswith("linux") or not shutil.which("tesseract"):
+            self.skipTest("يحتاج tesseract على لينكس")
+        src = next((os.path.join(d, "eng.traineddata") for d, _, f in os.walk("/usr/share") if "eng.traineddata" in f), None)
+        if not src:
+            self.skipTest("لا ملف لغة على الجهاز")
+        td = os.path.join(APP._tess_dir(), "tessdata")
+        shutil.rmtree(td, ignore_errors=True)
+        mark = os.path.join(APP._tess_dir(), "auto_install.json")
+        if os.path.exists(mark):
+            os.remove(mark)
+        empty = tempfile.mkdtemp()
+        png = os.path.join(empty, "a.png")
+        with open(png, "wb") as f:  # صورة بيضاء تكفي: المهم أن يبدأ المحرك
+            f.write(b"P5 200 60 255\n" + b"\xff" * 12000)
+        old, got = APP.download, []
+        os.environ["TESSDATA_PREFIX"] = empty
+
+        def net_off(url, dest, *a, **k):
+            raise OSError("no net")
+
+        def net_on(url, dest, *a, **k):
+            got.append(os.path.basename(dest))
+            shutil.copy(src, dest)
+        try:
+            self.assertNotIn("eng", APP.tesseract_langs())
+            APP.download = net_off
+            with self.assertRaisesRegex(RuntimeError, "تأكد من الإنترنت"):
+                APP.ocr_tesseract(png)
+            APP.download = net_on
+            self.assertIsInstance(APP.ocr_tesseract(png), list)
+            self.assertEqual(got, ["eng.traineddata"])
+            shutil.rmtree(td)
+            self.assertTrue(APP.tesseract_auto_install(lambda m: None))  # عند فتح البرنامج، قبل أول استعمال
+            self.assertIn("eng", APP.tesseract_langs())
+        finally:
+            APP.download = old
+            del os.environ["TESSDATA_PREFIX"]
+            shutil.rmtree(td, ignore_errors=True)
+            if os.path.exists(mark):
+                os.remove(mark)
+
     def test_auto_install_and_retry(self):
         if not sys.platform.startswith("linux"):
             self.skipTest("لينكس فقط")

@@ -110,6 +110,12 @@ class BigShelf(QtWidgets.QWidget):
         self.main, self.items, self.covers, self.cur, self.pos = main, [], [], 0, 0.0
         self.hero = None  # (المسار، المقاس، الصورة)
         self.sig = None
+        self.hero_old, self.hero_t = None, 1.0  # صورة اللعبة السابقة تذوب في الجديدة
+        self.hero_an = QtCore.QVariantAnimation(self)
+        self.hero_an.setDuration(320)
+        self.hero_an.setStartValue(0.0)
+        self.hero_an.setEndValue(1.0)
+        self.hero_an.valueChanged.connect(self._hero_step)
         self.an = QtCore.QVariantAnimation(self)
         self.an.setDuration(220)
         self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
@@ -183,6 +189,12 @@ class BigShelf(QtWidgets.QWidget):
         self.pos = float(v)
         self.place()
 
+    def _hero_step(self, v):
+        self.hero_t = float(v)
+        if self.hero_t >= 1.0:
+            self.hero_old = None
+        self.update_all()
+
     def scale(self):
         return max(0.55, min(1.0, (self.height() - 40) / 680.0))
 
@@ -228,9 +240,20 @@ class BigShelf(QtWidgets.QWidget):
                 pm = pm.scaled(rect.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                                Qt.TransformationMode.SmoothTransformation)
                 pm = pm.copy((pm.width() - rect.width()) // 2, 0, rect.width(), rect.height())
+            if self.hero is not None and self.hero[0][1:] == key[1:] and self.isVisible():
+                self.hero_old, self.hero_t = self.hero[1], 0.0
+                QtCore.QTimer.singleShot(0, self.hero_an.start)
             self.hero = (key, pm)
+        if self.hero_old is not None and not self.hero_old.isNull():
+            p.drawPixmap(rect.topLeft(), self.hero_old)
         if not self.hero[1].isNull():
+            p.setOpacity(self.hero_t)
             p.drawPixmap(rect.topLeft(), self.hero[1])
+            p.setOpacity(1.0)
+        elif self.hero_old is not None:
+            p.setOpacity(self.hero_t)
+            p.fillRect(rect, bg)
+            p.setOpacity(1.0)
         g = QtGui.QLinearGradient(0, rect.bottom(), 0, rect.top())
         for at, a in ((0.0, 255), (0.38, 255), (0.70, 140), (1.0, 191)):
             c = QtGui.QColor(bg)

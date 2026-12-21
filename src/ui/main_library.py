@@ -556,11 +556,19 @@ def lib_filter_set(self, k):
     save_cfg(cfg)
     self.lib_seg.btns[k].setChecked(True)
     self.refresh_library()
+    self.lib_fade()
 
 
 def lib_source_set(self, k):
     self.lib_source = k
     self.refresh_library()
+    self.lib_fade()
+
+
+def lib_fade(self):
+    """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
+    for w in ([self.shelf] if self.shelf.isVisible() else self.grids):
+        self.fade_in(w, 200, slide=False)
 
 
 def lib_tabs_sync(self, items):

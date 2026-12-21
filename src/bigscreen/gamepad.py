@@ -585,7 +585,7 @@ class PadNav(QtCore.QObject):
         except RuntimeError:
             return False
 
-    def _place(self):
+    def _place(self, scrolling=False):
         w = self.cur
         if not self._alive(w):
             self.ring.hide()
@@ -597,7 +597,11 @@ class PadNav(QtCore.QObject):
         tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
         pad_ = 7 if BIGMODE["on"] else 5
         g = QtCore.QRect(tl.x() - pad_, tl.y() - pad_, w.width() + 2 * pad_, w.height() + 2 * pad_)
-        if self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
+        if scrolling and self.ring_an.state() == QtCore.QAbstractAnimation.State.Running:
+            self.ring_an.setEndValue(g)  # الصفحة تتحرك تحته: يكمل حركته نحو المكان الجديد ولا يبدأها من جديد
+        elif scrolling:
+            self.ring.setGeometry(g)
+        elif self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
             self.ring_an.stop()
             self.ring_an.setStartValue(self.ring.geometry())
             self.ring_an.setEndValue(g)
@@ -633,22 +637,31 @@ class PadNav(QtCore.QObject):
         sb = area.verticalScrollBar()
         top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
         vh = area.viewport().height()
-        m = 90 if BIGMODE["on"] else 60
+        # الهامش لا يزيد عن المساحة الباقية حول العنصر: غلاف طويل على شاشة الدك + هامشين أطول من العرض،
+        # فكان «خارج الشاشة» من فوق ثم من تحت بالتناوب، والصفحة تهتز مع كل نقلة في الصف نفسه
+        m = max(0, min(90 if BIGMODE["on"] else 60, (vh - w.height()) // 2))
         tgt = sb.value()
         if top - m < sb.value():
             tgt = top - m
         elif top + w.height() + m > sb.value() + vh:
             tgt = top + w.height() + m - vh
         tgt = max(sb.minimum(), min(sb.maximum(), tgt))
+        old = getattr(self, "scroll_an", None)
+        if old is not None:  # نقلة قبل انتهاء السابقة: حركتان على الشريط نفسه تتجاذبان الصفحة
+            try:
+                old.stop()
+            except RuntimeError:
+                pass
+            self.scroll_an = None
         if tgt == sb.value():
             return
-        an = QtCore.QPropertyAnimation(sb, b"value", sb)
+        an = self.scroll_an = QtCore.QPropertyAnimation(sb, b"value", sb)
         an.setDuration(220)
         an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
         an.setStartValue(sb.value())
         an.setEndValue(tgt)
-        an.valueChanged.connect(lambda *_: self._place())
-        an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+        an.valueChanged.connect(lambda *_: self._place(True))
+        an.start()
 
     # ---------- العناصر القابلة للتحديد ----------
     def _in_toast(self, w):

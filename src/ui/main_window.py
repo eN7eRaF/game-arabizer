@@ -130,6 +130,7 @@ class Main(QtWidgets.QMainWindow):
             else:
                 sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
             self.navs.append(b)
+        self.rail_pill = SlidePill(rail, self.navs)
         self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (يُحفظ) — في رأس الشريط
         self.rail_btn.setProperty("noLabel", True)
         self.rail_btn.setObjectName("nav")

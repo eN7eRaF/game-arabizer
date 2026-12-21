@@ -364,7 +364,7 @@ def tesseract_binary():
 
 
 def _tess_env(binary):
-    env = dict(os.environ)
+    env = _sys_bin_env()  # Steam يحمّل مكتبته في كل أداة (LD_PRELOAD) فتملأ رسائلها مكان الخطأ الحقيقي
     env["OMP_THREAD_LIMIT"] = "2"  # لا يأخذ كل المعالج من اللعبة
     if binary and binary.endswith(".AppImage"):
         env["APPIMAGE_EXTRACT_AND_RUN"] = "1"  # بلا FUSE (ستيم دك)
@@ -397,8 +397,16 @@ def tesseract_langs(binary=None):
         return set()
 
 
+_TESS_LANG_LOCK = threading.Lock()
+
+
 def tess_ensure_lang(lang, log=print):
     """ملف لغة القراءة غير موجود؟ ننزّله (tessdata_fast) إلى مجلد البرنامج مع الإنجليزية."""
+    with _TESS_LANG_LOCK:  # التجهيز في الخلفية وأول لقطة في الوقت نفسه: تنزيل واحد
+        return _tess_ensure_lang(lang, log)
+
+
+def _tess_ensure_lang(lang, log=print):
     b = tesseract_binary()
     have = tesseract_langs(b)
     if lang in have:
@@ -422,7 +430,10 @@ TESS_AUTO_RETRY = 6 * 3600
 def tesseract_auto_install(log=print):
     """ستيم دك / لينكس: تُثبَّت أداة قراءة الشاشة مع البرنامج تلقائياً في الخلفية (مرة واحدة).
     بلا إنترنت أو عند الفشل: نعيد المحاولة بعد 6 ساعات. يعيد المسار إن ثُبّتت الآن، وإلا None."""
-    if not sys.platform.startswith("linux") or tesseract_binary():
+    if not sys.platform.startswith("linux"):
+        return None
+    have = tesseract_binary()
+    if have and "eng" in tesseract_langs(have):
         return None
     mark = os.path.join(_tess_dir(), "auto_install.json")
     try:
@@ -435,7 +446,12 @@ def tesseract_auto_install(log=print):
     os.makedirs(_tess_dir(), exist_ok=True)
     st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
     try:
-        b = tesseract_install(log=log)
+        if have:  # ستيم دك: الأداة موجودة في النظام بلا أي ملف لغة، فلا تقرأ شيئاً
+            if not tess_ensure_lang("eng", log):
+                raise RuntimeError("نُزّل ملف القراءة لكن Tesseract لم يتعرّف عليه")
+            b = have
+        else:
+            b = tesseract_install(log=log)
         st["ok"] = True
         return b
     except Exception as e:  # noqa
@@ -488,7 +504,27 @@ def _tesseract_install(progress=None, log=print):
     return b
 
 
+_TESS_NO_DATA = re.compile(r"Error opening data file|Failed loading language|couldn't load any languages", re.I)
+
+
 def ocr_tesseract(png, lang="eng"):
+    try:
+        return _ocr_tesseract(png, lang)
+    except RuntimeError as e:
+        if not _TESS_NO_DATA.search(str(e)):
+            raise
+    # الأداة موجودة وملف اللغة ناقص (ستيم دك): ننزّله ونعيد القراءة، وإلا فالإنجليزية إن وُجدت
+    try:
+        ok = tess_ensure_lang(lang, screen_log)
+    except Exception as e:  # noqa
+        screen_log("ملف قراءة اللغة %s: %s" % (lang, e))
+        ok = False
+    if not ok and (lang == "eng" or "eng" not in tesseract_langs()):
+        raise RuntimeError("ملف قراءة النصوص غير موجود ولم أستطع تنزيله. تأكد من الإنترنت ثم ابدأ ترجمة الشاشة من جديد.")
+    return _ocr_tesseract(png, lang if ok else "eng")
+
+
+def _ocr_tesseract(png, lang="eng"):
     import subprocess
     b = tesseract_binary()
     if not b:
@@ -499,7 +535,8 @@ def ocr_tesseract(png, lang="eng"):
                        timeout=60, env=_tess_env(b), creationflags=_NOWIN)
     out = r.stdout.decode("utf-8", "replace")
     if r.returncode != 0 and not out.strip():
-        raise RuntimeError("Tesseract: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+        err = [x for x in r.stderr.decode("utf-8", "replace").splitlines() if x.strip() and "ld.so" not in x]
+        raise RuntimeError("Tesseract: " + "\n".join(err)[:300])
     return parse_tesseract_tsv(out)
 
 

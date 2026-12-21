@@ -583,6 +583,116 @@ class ProgressLine(QtWidgets.QProgressBar):
             p.setBrush(col)
             p.drawRoundedRect(QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height()), rad, rad)
 
+class Switch(QtWidgets.QCheckBox):
+    """مفتاح تشغيل: المقبض ينزلق واللون يتدرج عند التبديل."""
+    def __init__(self):
+        super().__init__()
+        self.t, self.kbd = 0.0, False
+        self.an = QtCore.QVariantAnimation(self)
+        self.an.setDuration(170)
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.an.valueChanged.connect(self._step)
+        self.toggled.connect(self._go)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _step(self, v):
+        self.t = float(v)
+        self.update()
+
+    def _go(self, on):
+        self.an.stop()
+        if not self.isVisible():
+            self._step(1.0 if on else 0.0)
+            return
+        self.an.setStartValue(self.t)
+        self.an.setEndValue(1.0 if on else 0.0)
+        self.an.start()
+
+    def sizeHint(self):
+        return QtCore.QSize(52, 32) if BIGMODE["on"] else QtCore.QSize(42, 26)
+
+    minimumSizeHint = sizeHint
+
+    def focusInEvent(self, ev):  # إطار التركيز للوحة المفاتيح فقط
+        self.kbd = ev.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)
+        super().focusInEvent(ev)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, ev):
+        w, h = (48, 28) if BIGMODE["on"] else (38, 22)
+        r = QtCore.QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+        def mix(a, b):
+            a, b = QtGui.QColor(a), QtGui.QColor(b)
+            return QtGui.QColor(*(round(x + (y - x) * self.t) for x, y in
+                                  zip((a.red(), a.green(), a.blue()), (b.red(), b.green(), b.blue()))))
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.45)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(mix(colors["sw_off"], colors["accent"]))
+        p.drawRoundedRect(r, h / 2, h / 2)
+        k = h - 6
+        run = w - 6 - k
+        x = 3 + run * (1 - self.t if self.isRightToLeft() else self.t)
+        p.setBrush(mix(colors["sw_knob"], colors["on_accent"]))
+        p.drawEllipse(QtCore.QRectF(r.x() + x, r.y() + 3, k, k))
+        if self.kbd and self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 1.5))
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), h / 2 + 2, h / 2 + 2)
+        p.end()
+
+
+class SlidePill(QtWidgets.QFrame):
+    """خلفية القسم المختار في قائمة: تنزلق من القسم السابق إلى الجديد بدل أن تقفز."""
+    def __init__(self, host, buttons):
+        super().__init__(host)
+        self.setObjectName("slidePill")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.buttons = buttons
+        self.an = QtCore.QPropertyAnimation(self, b"geometry", self)
+        self.an.setDuration(240)
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        for b in buttons:
+            b.installEventFilter(self)
+            b.toggled.connect(lambda on, b=b: on and self.to(b))
+        self.lower()
+        QtCore.QTimer.singleShot(0, self.snap)
+
+    def target(self):
+        return next((b for b in self.buttons if b.isChecked() and not b.isHidden()), None)
+
+    def snap(self):
+        try:
+            b = self.target()
+            self.setVisible(b is not None)
+            if b is not None and self.an.state() != QtCore.QAbstractAnimation.State.Running:
+                self.setGeometry(b.geometry())
+            elif b is not None:
+                self.an.setEndValue(b.geometry())
+        except RuntimeError:
+            pass
+
+    def to(self, b):
+        if not self.isVisible() or not b.isVisible():
+            self.snap()
+            return
+        self.an.stop()
+        self.an.setStartValue(self.geometry())
+        self.an.setEndValue(b.geometry())
+        self.an.start()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show,
+                         QtCore.QEvent.Type.Hide):
+            QtCore.QTimer.singleShot(0, self.snap)
+        return False
+
+
 class NavFx(QtCore.QObject):
     """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر."""
     def __init__(self, rail, base=19, hover=21):
@@ -1513,7 +1623,28 @@ class Notice(QtWidgets.QLabel):
         self.tm.setSingleShot(True)
         self.tm.timeout.connect(self.clearMessage)
         host.installEventFilter(self)
+        self.msg = ""
+        self.fx = QtWidgets.QGraphicsOpacityEffect(self)
+        self.fx.setOpacity(0.0)
+        self.setGraphicsEffect(self.fx)
+        self.t = 0.0
+        self.an = QtCore.QVariantAnimation(self)  # تصعد وتظهر، وتنزل وتختفي
+        self.an.setDuration(200)
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.an.valueChanged.connect(self._step)
+        self.an.finished.connect(lambda: self.msg or self.hide())
         self.hide()
+
+    def _step(self, v):
+        self.t = float(v)
+        self.fx.setOpacity(self.t)
+        self._place()
+
+    def _run(self, to):
+        self.an.stop()
+        self.an.setStartValue(self.t)
+        self.an.setEndValue(to)
+        self.an.start()
 
     def showMessage(self, text, ms=0):
         # الرمز في أول الرسالة (✔ ⟳ 📋 …) كان بديلاً عن أيقونة في الشريط القديم
@@ -1521,19 +1652,24 @@ class Notice(QtWidgets.QLabel):
         if not text:
             self.clearMessage()
             return
+        self.msg = text
         self.setText(text)
         self._place()
         self.show()
         self.raise_()
+        self._run(1.0)
         self.tm.start(ms or 8000)
 
     def clearMessage(self):
         self.tm.stop()
-        self.setText("")
-        self.hide()
+        self.msg = ""
+        if self.isVisible():
+            self._run(0.0)
+        else:
+            self.hide()
 
     def currentMessage(self):
-        return self.text()
+        return self.msg
 
     def _place(self):
         host = self.parentWidget()
@@ -1544,7 +1680,7 @@ class Notice(QtWidgets.QLabel):
             self.setWordWrap(True)
             w = room
         h = self.heightForWidth(w) if self.wordWrap() else self.sizeHint().height()
-        self.setGeometry((host.width() - w) // 2, host.height() - h - 24, w, h)
+        self.setGeometry((host.width() - w) // 2, host.height() - h - (76 if BIGMODE["on"] else 24) + round(14 * (1 - self.t)), w, h)  # فوق تلميحات أزرار يد التحكم
 
     def eventFilter(self, obj, ev):
         if ev.type() == QtCore.QEvent.Type.Resize and self.isVisible():

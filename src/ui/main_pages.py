@@ -457,24 +457,24 @@ def build_settings(self):
     self.wrap.setMinimumWidth(170)
     self.wrap.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
     self.wrap.setSuffix(" حرفاً")
-    self.strip = QtWidgets.QCheckBox()
+    self.strip = Switch()
     self.strip.setChecked(bool(cfg.get("strip")))
-    self.live_fast = QtWidgets.QCheckBox()
+    self.live_fast = Switch()
     self.live_fast.setChecked(cfg.get("live_fast", True))
     self.live_fast.setToolTip("النماذج المحلية تتأخر ثواني في كل جملة. يبقى نموذجك المحلي لتعريب اللعبة كاملة مسبقاً.")
     self.live_fast.toggled.connect(lambda on: (cfg.__setitem__("live_fast", bool(on)), save_cfg(cfg)))
-    self.fast_first = QtWidgets.QCheckBox()
+    self.fast_first = Switch()
     self.fast_first.setChecked(cfg.get("fast_first", True))
     self.fast_first.setToolTip("بدل انتظار ساعات: تصبح اللعبة جاهزة خلال دقائق، ويستبدل نموذجك المحلي الترجمات تدريجياً بترجمة أفضل.")
     self.fast_first.toggled.connect(lambda on: (cfg.__setitem__("fast_first", bool(on)), save_cfg(cfg),
                                                 self.resume_refines() if on else self.pause_refine()))
-    self.auto_refine = QtWidgets.QCheckBox()
+    self.auto_refine = Switch()
     self.auto_refine.setObjectName("autoRefine")
     self.auto_refine.setChecked(bool(cfg.get("auto_refine")))
     self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                 "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
     self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
-    self.unity_prefill = QtWidgets.QCheckBox()
+    self.unity_prefill = Switch()
     self.unity_prefill.setObjectName("unityPrefill")
     self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
     self.unity_prefill.setToolTip("يقرأ ملفات اللعبة دون تعديلها ويترجم ما فيها مع التعريب. "
@@ -598,7 +598,6 @@ def build_settings_shell(self, c1, c4, c5):
             if isinstance(control, QtWidgets.QCheckBox):
                 control.setAccessibleName(title)
                 control.setProperty("bare", True)
-                control.setMinimumSize(40, 24)  # نمط الماك يحجز أقل من عرض المفتاح فيُقص طرفه
                 control.setCursor(Qt.CursorShape.PointingHandCursor)
             hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         return f
@@ -622,17 +621,17 @@ def build_settings_shell(self, c1, c4, c5):
     rep_tok.editingFinished.connect(
         lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                  self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
-    tel_cb = QtWidgets.QCheckBox()
+    tel_cb = Switch()
     self.tel_cb = tel_cb
     tel_cb.setChecked(cfg.get("telemetry", True) is not False)
     tel_cb.toggled.connect(lambda on: (cfg.__setitem__("telemetry", bool(on)), save_cfg(cfg)))
-    sync_cb = QtWidgets.QCheckBox()
+    sync_cb = Switch()
     sync_cb.setChecked(cfg.get("tr_sync", True) is not False)
     sync_cb.toggled.connect(lambda on: (cfg.__setitem__("tr_sync", bool(on)), save_cfg(cfg)))
-    rear_cb = QtWidgets.QCheckBox()
+    rear_cb = Switch()
     rear_cb.setChecked(cfg.get("auto_rearabize", True) is not False)
     rear_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_rearabize", bool(on)), save_cfg(cfg)))
-    auto_cb = QtWidgets.QCheckBox()
+    auto_cb = Switch()
     auto_cb.setChecked(cfg.get("auto_update", True) is not False)
     auto_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_update", bool(on)), save_cfg(cfg)))
     sw_box = QtWidgets.QWidget()
@@ -662,7 +661,7 @@ def build_settings_shell(self, c1, c4, c5):
         save_cfg(cfg)
         self.set_big(big_wanted())
     self.big_combo.currentIndexChanged.connect(_big_pick)
-    rail_cb = QtWidgets.QCheckBox()
+    rail_cb = Switch()
     rail_cb.setChecked(bool(cfg.get("rail_hover", False)))
 
     def _rail_hover(on):
@@ -673,14 +672,14 @@ def build_settings_shell(self, c1, c4, c5):
         except AttributeError:
             pass
     rail_cb.toggled.connect(_rail_hover)
-    snd_cb = QtWidgets.QCheckBox()
+    snd_cb = Switch()
     snd_cb.setChecked(cfg.get("ui_sounds", True) is not False)
     snd_cb.toggled.connect(lambda on: (cfg.__setitem__("ui_sounds", bool(on)), save_cfg(cfg),
                                        on and getattr(qt_gui, "snd", None) and qt_gui.snd.play("chime")))
-    amb_cb = QtWidgets.QCheckBox()
+    amb_cb = Switch()
     amb_cb.setChecked(bool(cfg.get("ambient", False)))
     amb_cb.toggled.connect(lambda on: (cfg.__setitem__("ambient", bool(on)), save_cfg(cfg)))
-    vid_cb = QtWidgets.QCheckBox()
+    vid_cb = Switch()
     vid_cb.setChecked(cfg.get("media_autoplay", True) is not False)
     vid_cb.toggled.connect(lambda on: (cfg.__setitem__("media_autoplay", bool(on)), save_cfg(cfg)))
     self.start_combo = QtWidgets.QComboBox()
@@ -689,7 +688,7 @@ def build_settings_shell(self, c1, c4, c5):
     self.start_combo.setCurrentIndex(1 if cfg.get("start_page") == "last" else 0)
     self.start_combo.currentIndexChanged.connect(
         lambda i: (cfg.__setitem__("start_page", "last" if i == 1 else "library"), save_cfg(cfg)))
-    rec_cb = QtWidgets.QCheckBox()
+    rec_cb = Switch()
     rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
     rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
     def group(title, rows):
@@ -859,6 +858,7 @@ def build_settings_shell(self, c1, c4, c5):
         b.toggled.connect(lambda on, f=_show: on and f())
         self.set_secs[key] = _show
     nv.addStretch(1)
+    self.set_pill = SlidePill(nav, nav_btns)
     hl.addWidget(nav)
     hl.addWidget(stack, 1)
     empty = label("لا يوجد إعداد بهذا الاسم.", "setDesc")

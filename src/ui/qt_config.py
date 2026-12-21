@@ -161,6 +161,7 @@ def qss(theme, accent=None):
     try:  # مفاتيح التشغيل (on/off) بلون التمييز الحالي
         tg = {}
         off_, knob_ = ("#C4C8D2", "#FFFFFF") if theme == "light" else (c["panel3"], c["muted"])
+        c["sw_off"], c["sw_knob"] = off_, knob_
         # الواجهة من اليمين لليسار: «يعمل» = المقبض يساراً
         for st, track, knob, x in (("on", c["accent"], c["on_accent"], 11), ("off", off_, knob_, 27)):
             fn = os.path.join(CACHE_DIR, "switch_%s_%s.svg" % (st, track.lstrip("#")))
@@ -301,7 +302,7 @@ def qss(theme, accent=None):
     QLabel#railJobName { font-size: 13px; font-weight: 500; }
     QToolButton#nav { border: none; border-radius: 10px; background: transparent; padding: 0; }
     QToolButton#nav:hover { background: %(panel2)s; }
-    QToolButton#nav:checked { background: %(panel2)s; }
+    QToolButton#nav:checked { background: transparent; }
     QLabel#railName { color: %(text)s; font-size: 17px; font-weight: 600; }
     QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
@@ -351,7 +352,8 @@ def qss(theme, accent=None):
     QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 10px; background: transparent; padding: 8px 12px;
                             font-size: 15px; color: %(muted)s; text-align: left; }
     QPushButton#setNavBtn:hover { color: %(text)s; }
-    QPushButton#setNavBtn:checked { background: %(panel2)s; color: %(text)s; }
+    QPushButton#setNavBtn:checked { background: transparent; color: %(text)s; }
+    QFrame#slidePill { background: %(panel2)s; border: none; border-radius: 10px; }
     QPushButton#setNavBtn:focus:!checked { border-color: %(border2)s; }
     QFrame#setNav { background: transparent; border: none; }
     QFrame#setCard { background: transparent; border: none; }
