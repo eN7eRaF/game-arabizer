@@ -474,6 +474,10 @@ def build_settings(self):
     self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                 "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
     self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
+    self.faithful = Switch()
+    self.faithful.setObjectName("faithfulTr")
+    self.faithful.setChecked(cfg.get("faithful", True) is not False)
+    self.faithful.toggled.connect(lambda on: (cfg.__setitem__("faithful", bool(on)), save_cfg(cfg)))
     self.unity_prefill = Switch()
     self.unity_prefill.setObjectName("unityPrefill")
     self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
@@ -710,6 +714,8 @@ def build_settings_shell(self, c1, c4, c5):
     self.live_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
     live_row.layout().itemAt(0).layout().addWidget(self.live_lbl)
     during = [
+        srow("بلا تلطيف", "الشتائم والألفاظ الجريئة بقوتها كما كتبها المؤلف. مع خدمات الذكاء الاصطناعي؛ "
+             "ألفاظ Google وMicrosoft لا يمكن التحكم فيها.", self.faithful),
         srow("ترجم بسرعة أولاً، ثم حسّن", "مع النموذج المحلي: تلعب خلال دقائق، ويستبدل النموذج الترجمات تدريجياً في الخلفية.",
              self.fast_first),
         srow("حسّن تلقائياً بعد Google وMicrosoft", "يمر الذكاء الاصطناعي على الترجمة وأنت تلعب، إن كان عندك مفتاح.",
