@@ -118,8 +118,8 @@ def main():
                 gm = (i, x["layer"])
         return ov, gm
 
-    def seen(s):
-        """هل صندوق الترجمة ظاهر فعلاً في لقطة الشاشة كلها؟"""
+    def seen(s, match=False):
+        """هل صندوق الترجمة ظاهر فعلاً في لقطة الشاشة كلها؟ (match: هل لونه لون اللعبة المجاور له؟)"""
         fp = os.path.join(home, "full.png")
         r = subprocess.run(["screencapture", "-x", "-t", "png", fp], capture_output=True, text=True)
         img = QtGui.QImage(fp)
@@ -130,6 +130,10 @@ def main():
         b, g = s.overlay.items[0]["rect"], s.overlay.geometry()
         c = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.center().y()) * k))
         c = (c.red(), c.green(), c.blue())
+        if match:
+            o = img.pixelColor(int((g.x() + b.left() + 8) * k), int((g.y() + b.bottom() + 40) * k))
+            o = (o.red(), o.green(), o.blue())
+            return True if max(abs(i - j) for i, j in zip(c, o)) <= 6 else "الصندوق %s واللعبة %s" % (c, o)
         return True if max(c) < 90 else "لون الشاشة مكان الترجمة %s (لون اللعبة %s)" % (c, GAME_BG)
 
     def until(f, sec):
@@ -156,6 +160,7 @@ def main():
                 return
             w.screen_start(win=win[0])  # اللعبة ليست نشطة بعد: كما يبدأ المستخدم من البرنامج
             s = w.screen
+            s.overlay.adapt = False  # صندوق أسود: يُميَّز عن لون اللعبة في لقطة الشاشة
             yield from until(lambda: s.overlay.items, 40)
             print("[%s] قبل ملء الشاشة: %d ترجمة، خطأ: %s" % (mode, len(s.overlay.items), s.last_err), flush=True)
             tell(mode)  # يرجع المستخدم للعبة
@@ -180,6 +185,14 @@ def main():
             print("[%s] ظاهرة في لقطة الشاشة: %s" % (mode, v), flush=True)
             if v is not True and mode != "captured":
                 bad("الترجمة لا تظهر على الشاشة: %s" % v)
+            if v is True and mode != "captured":  # الخلفية التلقائية تطابق لون اللعبة كما يظهر على الشاشة
+                s.overlay.adapt = True
+                s.overlay.repaint()
+                yield 600
+                v = seen(s, True)
+                print("[%s] لون الخلفية التلقائي: %s" % (mode, v), flush=True)
+                if v is not True:
+                    bad("لون الخلفية التلقائي لا يطابق اللعبة: %s" % v)
             if mode == "wine":  # خرج من اللعبة مؤقتاً (⌘Tab / مساحة أخرى) ثم عاد
                 tell("minimize")
                 yield 8000

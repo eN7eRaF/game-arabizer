@@ -962,6 +962,9 @@ def drive():
                 yield 150
             assert all(H.has_arabic(it["text"]) for it in s_.overlay.items), "نص الطبقة ليس عربياً"
             assert s_.overlay.isVisible() and s_.overlay.geometry().width() == 800, "الطبقة ليست فوق النافذة"
+            it = s_.overlay.items[0]  # الصندوق بلون خلفية النص في اللعبة لا أسود
+            pc = s_.overlay.grab().toImage().pixelColor(int(it["rect"].left()) + 3, int(it["rect"].center().y()))
+            assert s_.overlay.adapt and pc.blue() == 40 and pc.red() == 20, "لون الصندوق: %s" % pc.name()
             if rnd == 2:
                 assert s_.n_tr == 0, "المرة الثانية يجب أن تأتي الترجمات من الذاكرة المحفوظة"
             yield 300

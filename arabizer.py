@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.106.5"
+VERSION = "5.107.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26040,6 +26040,65 @@ def screen_changed(old, new, cell=14, cells=2):
     return total / float(len(new)) >= 1.2
 
 
+def _lum(c):
+    """السطوع النسبي (WCAG) لحساب التباين."""
+    v = [x / 255.0 for x in c]
+    v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+
+def contrast(a, b):
+    a, b = sorted((_lum(a), _lum(b)))
+    return (b + 0.05) / (a + 0.05)
+
+
+def _dominant(px):
+    """(اللون الأكثر تكراراً، نسبته): متوسط أكبر مجموعة ألوان متقاربة."""
+    if not px:
+        return None, 0.0
+    groups = {}
+    for c in px:
+        groups.setdefault((c[0] >> 5, c[1] >> 5, c[2] >> 5), []).append(c)
+    g = max(groups.values(), key=len)
+    m = tuple(sum(c[i] for c in g) // len(g) for i in range(3))
+    near = [c for c in px if _dist(c, m) < 40]  # لون على حد مجموعتين لا ينقسم
+    return tuple(sum(c[i] for c in near) // len(near) for i in range(3)) if near else m, len(near) / float(len(px))
+
+
+def _dist(a, b):
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
+
+
+def text_look(px, w, h, pad, cols=8):
+    """ألوان صندوق الترجمة من صورة اللعبة نفسها. px: بكسلات RGB لمنطقة النص مع هامش pad صفوف فوقها وتحتها.
+    يعيد {"bg": [صف علوي، صف سفلي] كل صف cols ألوان (تدرّج يطابق ما حول النص)، "fg": لون النص الأصلي}، أو None."""
+    if w < cols or h < 2 * pad + 3 or len(px) < w * h * 3:
+        return None
+    at = [[(px[i], px[i + 1], px[i + 2]) for i in range(y * w * 3, (y + 1) * w * 3, 3)] for y in range(h)]
+    inner = [c for row in at[pad:h - pad] for c in row]
+    base, share = _dominant(inner)
+    bg = []
+    for rows in (at[:pad], at[h - pad:]):
+        line = []
+        for k in range(cols):
+            a, b = k * w // cols, max(k * w // cols + 1, (k + 1) * w // cols)
+            seg = sorted((c for r in rows for c in r[a:b]), key=sum)
+            c = seg[len(seg) // 2] if seg else base
+            # خلفية النص لون واحد تقريباً، والهامش وقع على إطار الصندوق أو سطر مجاور: لون الخلفية هو الصحيح
+            line.append(base if share >= 0.45 and _dist(c, base) > 40 else c)
+        bg.append(line)
+    flat = bg[0] + bg[1]
+    mean = tuple(sum(c[i] for c in flat) // len(flat) for i in range(3))
+    # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
+    d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
+    top = max(x for x, _c in d)
+    fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
+    # يجب أن يُقرأ فوق كل أجزاء التدرّج
+    if fg is None or min(contrast(fg, c) for c in flat) < 3.0:
+        fg = max(((255, 255, 255), (16, 16, 20)), key=lambda t: min(contrast(t, c) for c in flat))
+    return {"bg": bg, "fg": fg}
+
+
 def screen_norm(s):
     """مفتاح الذاكرة: يتجاهل حالة الحروف والترقيم والمسافات (OCR يختلف قليلاً بين لقطة وأخرى)."""
     return re.sub(r"[\W_]+", " ", (s or "").lower(), flags=re.UNICODE).strip()
@@ -32581,6 +32640,7 @@ def qt_gui():
             self.setWindowTitle("Game Arabizer Overlay")
             self.items = []
             self.alpha = 0.9
+            self.adapt = True  # الصندوق بلون خلفية النص في اللعبة، والترجمة بلون النص الأصلي
             self.status = ""
             self.status_until = 0.0
             self.native_done = False
@@ -32624,12 +32684,18 @@ def qt_gui():
             self.update()
 
         def set_items(self, items):
-            """items: [(x, y, w, h, lh, n, text)] بإحداثيات الطبقة."""
+            """items: [(x, y, w, h, lh, n, text, look)] بإحداثيات الطبقة. look: من text_look (أو None = صندوق داكن)."""
             out = []
             W, H = max(1, self.width()), max(1, self.height())
             base = QtGui.QFont(QtWidgets.QApplication.font())
             base.setBold(True)
-            for x, y, w, h, lh, n, text in items:
+            for x, y, w, h, lh, n, text, look in items:
+                patch = None
+                if look:  # تدرّج صغير يُمدَّد بنعومة على مساحة الصندوق
+                    patch = QtGui.QImage(len(look["bg"][0]), 2, QtGui.QImage.Format.Format_RGB32)
+                    for j, line in enumerate(look["bg"]):
+                        for i, c in enumerate(line):
+                            patch.setPixelColor(i, j, QtGui.QColor(*c))
                 pad = max(3.0, lh * 0.16)
                 r = QtCore.QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
                 short = n == 1 and len(text) < 40
@@ -32643,7 +32709,8 @@ def qt_gui():
                     br = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, max(10.0, r.width() - 2 * pad), 1e5),
                                                              flags, text)
                     need = br.height() + 2 * pad
-                    if need <= r.height() + lh * 0.25 or size <= 11:
+                    fits = br.width() <= max(10.0, r.width() - 2 * pad)  # كلمة واحدة أعرض من الصندوق لا تُلفّ بل تُقص
+                    if (fits and need <= r.height() + lh * 0.25) or size <= 11:
                         break
                     size -= 1
                 if need > r.height():
@@ -32656,7 +32723,8 @@ def qt_gui():
                     r.moveRight(W)
                 if r.left() < 0:
                     r.moveLeft(0)
-                out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text})
+                out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text,
+                            "patch": patch, "fg": QtGui.QColor(*look["fg"]) if look else None})
             self.items = out
             self.update()
 
@@ -32666,11 +32734,21 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
             bg = QtGui.QColor(12, 14, 20, int(255 * max(0.3, min(1.0, self.alpha))))
             for it in self.items:
+                adapt = self.adapt and it["patch"] is not None
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(bg)
-                p.drawRoundedRect(it["rect"], 6, 6)
+                if adapt:
+                    p.save()
+                    clip = QtGui.QPainterPath()
+                    clip.addRoundedRect(it["rect"], 6, 6)
+                    p.setClipPath(clip)
+                    p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+                    p.drawImage(it["rect"], it["patch"])
+                    p.restore()
+                else:
+                    p.drawRoundedRect(it["rect"], 6, 6)
                 p.setFont(it["font"])
-                p.setPen(QtGui.QColor(255, 255, 255))
+                p.setPen(it["fg"] if adapt else QtGui.QColor(255, 255, 255))
                 pd = it["pad"]
                 p.drawText(it["rect"].adjusted(pd, pd * 0.5, -pd, -pd * 0.5), it["flags"], it["text"])
             if self.status and time.time() < self.status_until:
@@ -32715,6 +32793,7 @@ def qt_gui():
                 self.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
             except (TypeError, ValueError):
                 pass
+            self.overlay.adapt = cfg.get("screen_adapt", True) is not False
             self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
             self.prev_keys = set()
             self.inflight = set()
@@ -32938,6 +33017,25 @@ def qt_gui():
             if self.misses >= 3:
                 self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
 
+        @staticmethod
+        def _look(img, p, kx, ky):
+            """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
+            try:
+                m = max(2.0, p["lh"] * ky * 0.2)
+                r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
+                r = r.toAlignedRect().intersected(img.rect())
+                w, h = min(120, r.width()), min(48, r.height())
+                if w < 8 or h < 8:
+                    return None
+                # بلا تنعيم: المزج يخلط لون النص بلون الخلفية
+                s = img.copy(r).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
+                                       ).convertToFormat(QtGui.QImage.Format.Format_RGB888)
+                bpl, raw = s.bytesPerLine(), bytes(s.constBits())
+                px = b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
+                return text_look(px, w, h, max(1, int(round(m * h / r.height()))))
+            except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
+                return None
+
         def _work(self, img, geom, saved=False):
             """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
         مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
@@ -32977,7 +33075,8 @@ def qt_gui():
                     paras = ocr_image(self.tmp, self.backend, self.src_lang)
                     kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
                     out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
-                             "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"]}
+                             "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],
+                             "look": self._look(part, p, kx, ky)}
                             for p in paras]
                 self.t_last_ocr = time.time() - t_ocr
                 self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
@@ -33060,7 +33159,7 @@ def qt_gui():
             for p in self.paras:
                 tr = self.memory.get(p["src"])
                 if tr:
-                    items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr))
+                    items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr, p.get("look")))
                 else:
                     pending += 1
             self.overlay.set_items(items)
@@ -38643,17 +38742,22 @@ def qt_gui():
                     self.screen.timer.setInterval(spd_vals[i][0])
             spd.currentIndexChanged.connect(_spd)
             bgc = QtWidgets.QComboBox()
-            bg_vals = [(1.0, "معتمة (تخفي النص الأصلي كلياً)"), (0.9, "شبه معتمة"), (0.7, "شفافة قليلاً")]
+            bg_vals = [(None, "تلقائية: بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
+                       (0.7, "سوداء شفافة قليلاً")]
             for _v, t_ in bg_vals:
                 bgc.addItem(t_)
             cur_a = float(cfg.get("screen_alpha", 0.9))
-            bgc.setCurrentIndex(min(range(3), key=lambda i: abs(bg_vals[i][0] - cur_a)))
+            bgc.setCurrentIndex(0 if cfg.get("screen_adapt", True) is not False else
+                                min(range(1, 4), key=lambda i: abs(bg_vals[i][0] - cur_a)))
 
             def _bg(i):
-                cfg["screen_alpha"] = bg_vals[i][0]
+                cfg["screen_adapt"] = i == 0
+                if i:
+                    cfg["screen_alpha"] = bg_vals[i][0]
                 save_cfg(cfg)
                 if getattr(self, "screen", None) is not None:
-                    self.screen.overlay.alpha = bg_vals[i][0]
+                    self.screen.overlay.adapt = i == 0
+                    self.screen.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
                     self.screen.overlay.update()
             bgc.currentIndexChanged.connect(_bg)
             nfiles, nmem = screen_memory_stats()
@@ -38677,7 +38781,7 @@ def qt_gui():
                 srow("bolt", "الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
                 srow("library", "زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
                 srow("refresh", "سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
-                srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي", bgc),
+                srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية تأخذ لون الخلفية ولون النص من اللعبة نفسها", bgc),
                 srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
                      button("حذف", "pillBtn", _clear)),
             ])
@@ -46622,7 +46726,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27722), ('ui/tk_gui.py', 27787), ('ui/qt_config.py', 28352), ('ui/qt_start.py', 28756), ('ui/widgets_basic.py', 28932), ('ui/widgets_pages.py', 30766), ('ui/screen_overlay.py', 32560), ('ui/web_portal.py', 33196), ('ui/main_window.py', 33247), ('bigscreen/main_bigscreen.py', 33620), ('ui/main_library.py', 33732), ('ui/main_game_page.py', 34610), ('ui/main_game_quality.py', 35572), ('ui/main_operations.py', 35722), ('ui/main_downloads.py', 36925), ('ui/main_game_update.py', 37498), ('ui/main_play.py', 37749), ('ui/main_screen.py', 38240), ('update/main_update.py', 38754), ('ui/main_accounts_media.py', 38897), ('ui/main_stores.py', 39691), ('ui/main_web.py', 40259), ('ui/main_pages.py', 40504), ('ui/main_settings_extra.py', 41472), ('ui/main_nav.py', 41965), ('ui/main_jobs.py', 42169), ('ui/main_editor.py', 42972), ('ui/main_shared.py', 43337), ('bigscreen/gamepad.py', 43663), ('ui/qt_run.py', 44603), ('update/runtime_update.py', 44750), ('update/web_helper.py', 44965), ('update/sync.py', 45328), ('library/shared_library.py', 45549), ('update/icons.py', 45965), ('update/launch.py', 46626)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27781), ('ui/tk_gui.py', 27846), ('ui/qt_config.py', 28411), ('ui/qt_start.py', 28815), ('ui/widgets_basic.py', 28991), ('ui/widgets_pages.py', 30825), ('ui/screen_overlay.py', 32619), ('ui/web_portal.py', 33295), ('ui/main_window.py', 33346), ('bigscreen/main_bigscreen.py', 33719), ('ui/main_library.py', 33831), ('ui/main_game_page.py', 34709), ('ui/main_game_quality.py', 35671), ('ui/main_operations.py', 35821), ('ui/main_downloads.py', 37024), ('ui/main_game_update.py', 37597), ('ui/main_play.py', 37848), ('ui/main_screen.py', 38339), ('update/main_update.py', 38858), ('ui/main_accounts_media.py', 39001), ('ui/main_stores.py', 39795), ('ui/main_web.py', 40363), ('ui/main_pages.py', 40608), ('ui/main_settings_extra.py', 41576), ('ui/main_nav.py', 42069), ('ui/main_jobs.py', 42273), ('ui/main_editor.py', 43076), ('ui/main_shared.py', 43441), ('bigscreen/gamepad.py', 43767), ('ui/qt_run.py', 44707), ('update/runtime_update.py', 44854), ('update/web_helper.py', 45069), ('update/sync.py', 45432), ('library/shared_library.py', 45653), ('update/icons.py', 46069), ('update/launch.py', 46730)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

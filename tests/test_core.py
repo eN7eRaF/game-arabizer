@@ -4078,6 +4078,44 @@ class ScreenChange(unittest.TestCase):
         self.assertTrue(APP.screen_changed(old[:-1], old))
 
 
+class AdaptiveOverlay(unittest.TestCase):
+    """طلب المستخدم: خلفية ترجمة الشاشة تأخذ لون خلفية النص في اللعبة بدل الأسود."""
+    W, H, P = 80, 24, 4
+
+    def scene(self, bg, fg, fill=5):
+        """منطقة نص: حروف وهمية (أعمدة) بلون fg فوق خلفية bg(x, y)."""
+        out = bytearray()
+        for y in range(self.H):
+            for x in range(self.W):
+                ink = self.P <= y < self.H - self.P and x % fill == 0
+                out += bytes(fg if ink else bg(x, y))
+        return bytes(out)
+
+    def look(self, bg, fg, **k):
+        return APP.text_look(self.scene(bg, fg, **k), self.W, self.H, self.P)
+
+    def test_solid_box(self):
+        for bg, fg in (((20, 30, 90), (255, 255, 255)), ((235, 220, 180), (70, 40, 20)), ((0, 0, 0), (255, 220, 0))):
+            k = self.look(lambda x, y: bg, fg)
+            self.assertEqual(set(k["bg"][0] + k["bg"][1]), {bg})
+            self.assertEqual(k["fg"], fg)
+
+    def test_gradient_follows_sides(self):
+        k = self.look(lambda x, y: (10 + x * 2, 20, 40), (255, 255, 255))
+        self.assertLess(k["bg"][0][0][0], 40)
+        self.assertGreater(k["bg"][0][-1][0], 140)
+
+    def test_frame_line_ignored(self):
+        # إطار أبيض فوق النص مباشرة (صندوق حوار ضيق): الخلفية تبقى لون الصندوق
+        k = self.look(lambda x, y: (250, 250, 250) if y < self.P else (20, 30, 90), (255, 255, 255))
+        self.assertEqual(k["bg"][0], [(20, 30, 90)] * 8)
+
+    def test_text_always_readable(self):
+        k = self.look(lambda x, y: (128, 128, 128), (150, 150, 150))  # نص باهت في اللعبة
+        self.assertGreaterEqual(min(APP.contrast(k["fg"], c) for c in k["bg"][0] + k["bg"][1]), 3.0)
+        self.assertIsNone(APP.text_look(b"", 0, 0, 1))
+
+
 class MacFullscreenWindow(unittest.TestCase):
     """الماك، لعبة Wine بملء الشاشة: نافذتها مستواها 26 ما دامت نشطة، وكانت القائمة تقبل المستوى 0 فقط، فتتوقف
     ترجمة الشاشة لحظة العودة للعبة («أُغلقت نافذة اللعبة»). النوافذ الحقيقية في tests/test_screen_mac.py."""
