@@ -94,9 +94,7 @@ def ops_row(self, sect, key, root, kind):
     mid.addLayout(top)
     info = label("", "muted")
     mid.addWidget(info)
-    bar = QtWidgets.QProgressBar()
-    bar.setTextVisible(False)
-    bar.setFixedHeight(6)
+    bar = ProgressLine(3)
     bar.setVisible(sect == "run")
     mid.addWidget(bar)
     h.addLayout(mid, 1)
@@ -787,7 +785,7 @@ def set_play_state(self, p, state):
     try:
         b.setProperty("pstate", state)
         if state == "running":
-            b.setIcon(make_icon("stop", "#1A1A1C", 18))
+            b.setIcon(make_icon("stop", "#191B20", 18))
             b.setText("  إنهاء اللعبة")
             b.setEnabled(True)
         elif state == "starting":
@@ -795,7 +793,7 @@ def set_play_state(self, p, state):
             b.setText("جاري التشغيل…")
             b.setEnabled(False)
         else:
-            b.setIcon(make_icon("play", "#1A1A1C", 18))
+            b.setIcon(make_icon("play", "#191B20", 18))
             try:  # لعبة معرّبة: «العب معرّبة» بدل «تشغيل» (زر التعريب يختفي)
                 e_ = lib_get(p) or {}
                 arab = game_status(e_)[1] in ("ok", "info") and not e_.get("original")

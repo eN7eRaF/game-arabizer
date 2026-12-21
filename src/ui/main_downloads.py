@@ -372,9 +372,7 @@ def dl_row(self, j):
     info = ElideLabel("")
     info.setObjectName("muted")
     mid.addWidget(info)
-    bar = QtWidgets.QProgressBar()
-    bar.setTextVisible(False)
-    bar.setFixedHeight(6)
+    bar = ProgressLine(3)
     bar.setVisible(st in ("downloading", "paused", "installing"))
     mid.addWidget(bar)
     h.addLayout(mid, 1)
@@ -459,6 +457,7 @@ def dl_row_tick(self, row):
     j = dl_load().get(row._key[1]) or row._job
     row._info.setText(self.dl_status_text(j))
     st = j.get("status")
+    row._bar.set_waiting(st == "paused")
     if st == "downloading":
         a, b, _ = self.dl_prog.get(j["key"], (0, j.get("size") or 0, 0))
         row._bar.setRange(0, 1000)

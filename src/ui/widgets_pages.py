@@ -541,12 +541,12 @@ class WideArt(QtWidgets.QFrame):
                 p.setOpacity(1.0)
             else:
                 if self._fade < 0.999:
-                    p.fillRect(r, QtGui.QColor(colors.get("panel2", "#262628")))
+                    p.fillRect(r, QtGui.QColor(colors.get("panel2", "#24272E")))
                     p.setOpacity(self._fade)
                 p.drawPixmap(r, s, src)
                 p.setOpacity(1.0)
         elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
-            base = QtGui.QColor(colors.get("panel2", "#262628"))
+            base = QtGui.QColor(colors.get("panel2", "#24272E"))
             p.fillRect(r, base)
             t = (time.time() * 0.7) % 1.0
             w = r.width() * 0.6
@@ -567,7 +567,7 @@ class WideArt(QtWidgets.QFrame):
             p.setPen(QtGui.QColor("white"))
             f = p.font()
             f.setPointSize(max(11, min(22, self.height() // 9)))
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             p.drawText(r.adjusted(16, 10, -16, -10),
                        int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.name)
@@ -598,7 +598,7 @@ class WideArt(QtWidgets.QFrame):
         if prog is not None:  # شريط تقدم الفيديو أسفل الإطار
             p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width(), 4), QtGui.QColor(255, 255, 255, 50))
             p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width() * max(0.0, min(1.0, prog)), 4),
-                       QtGui.QColor(colors.get("accent", "#7FE3C9")))
+                       QtGui.QColor(colors.get("accent", "#D7B46A")))
         p.setClipping(False)
         if self.zoom > 0.01 or self.hover:
             a = int(170 * (self.zoom if self.zoom > 0.01 else 1.0))
@@ -945,7 +945,7 @@ def status_badge(it):
     lb = QtWidgets.QLabel()
     lb.setObjectName("badgeIcon")
     if tone == "ok":
-        lb.setPixmap(make_icon("check", colors.get("accent", "#7FE3C9"), 22).pixmap(22, 22))
+        lb.setPixmap(make_icon("check", colors.get("accent", "#D7B46A"), 22).pixmap(22, 22))
         lb.setToolTip("معرّبة بالكامل")
     elif tone == "warn":
         lb.setText(st)
@@ -959,11 +959,11 @@ def status_badge(it):
         lb.setToolTip(st)
     elif tone == "plain":  # لم تُعرّب: هل يدعم البرنامج محركها، أم ترجمة الشاشة هي الطريق؟
         if (it.get("engine") or "custom") not in ("custom", "unknown", ""):
-            lb.setPixmap(make_icon("translate", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+            lb.setPixmap(make_icon("translate", colors.get("muted", "#9197A3"), 20).pixmap(20, 20))
             lb.setToolTip("قابلة للتعريب (%s) — افتحها واضغط «تعريب الآن»" % ((it.get("label") or "").split(" (")[0]
                                                                           or it.get("engine")))
         else:
-            lb.setPixmap(make_icon("monitor", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+            lb.setPixmap(make_icon("monitor", colors.get("muted", "#9197A3"), 20).pixmap(20, 20))
             lb.setToolTip("محركها غير مدعوم بعد — ترجمة الشاشة تعمل معها")
     return lb
 

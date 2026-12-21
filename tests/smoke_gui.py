@@ -1265,6 +1265,64 @@ def drive():
         yield 400
         ok("✔ تحديث لعبة: زر «تحديث»، إصدار ثانٍ بالحفظ والتعريب، قائمة الإصدارات، وسؤال النسخة القديمة")
 
+        state["step"] = "calm foundation"  # «السهل الممتنع»: المقاييس والخط والأزرار الأربعة وخط التقدّم
+        c_ = app_mod.qss("dark")[0]
+        assert (c_["bg"], c_["panel"], c_["accent"], c_["ok"]) == ("#191B20", "#20232A", "#D7B46A", "#8CCB9B"), c_
+        if app_mod.ensure_plex_fonts():  # بلا إنترنت يبقى خط الرجوع، وهو سليم أيضاً
+            assert app.font().families()[0] == "IBM Plex Sans Arabic", app.font().families()
+            widths = set()
+            for wt in (300, 400, 500, 600):
+                f_ = QtGui.QFont(app.font())
+                f_.setWeight(QtGui.QFont.Weight(wt))
+                f_.setPixelSize(46)
+                assert QtGui.QFontInfo(f_).family().startswith("IBM Plex Sans Arabic"), QtGui.QFontInfo(f_).family()
+                widths.add(round(QtGui.QFontMetricsF(f_).horizontalAdvance("المكتبة Library"), 1))
+            assert len(widths) >= 3, "أوزان الخط لا تُحمَّل كلها: %s" % widths
+            ok("✔ خط الواجهة IBM Plex Sans Arabic بأوزانه")
+        w.go(0)
+        yield 300
+        for b_ in (w.main_btn, w.lib_filter_btn, w.batch_btn, w.lib_search, w.lib_sort):
+            assert b_.height() == 42, "ارتفاع %s: %d" % (b_.objectName(), b_.height())
+        assert w.main_btn.objectName() == "white" and w.save_btn.objectName() == "white"
+        assert w.main_btn.grab().toImage().pixelColor(12, 6).name() == "#eeedea", "«إضافة لعبة» ليس أبيض"
+        ln = type(w.pbar)(4)
+        ln.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
+        ln.resize(200, 4)
+        ln.setRange(0, 100)
+        ln.show()
+
+        def line_px(x):
+            return ln.grab().toImage().pixelColor(x, 2).name()
+        ln.setValue(40)
+        yield 900
+        assert (line_px(190), line_px(10)) == ("#d7b46a", "#2e3139"), "الخط لا يمتلئ من اليمين: %s %s" % (
+            line_px(190), line_px(10))
+        assert not ln._tm.isActive(), "مؤقّت الخط يعمل بلا حركة"
+        ln.set_waiting(True)
+        assert line_px(190) == "#3a3e47", line_px(190)
+        ln.set_waiting(False)
+        ln.setValue(100)
+        yield 900
+        assert line_px(10) == "#8ccb9b", "الاكتمال ليس أخضر: " + line_px(10)
+        ln.close()
+        for size in ((1240, 820), (960, 640)):
+            w.resize(*size)
+            for i_ in range(w.pages.count()):
+                if i_ == 4:  # صفحة اللعبة: لها لقطاتها
+                    continue
+                w.go(i_)
+                yield 350
+                shot(w, "calm_page%d_%d" % (i_, size[0]))
+                cut = [(b_.text(), b_.width(), b_.sizeHint().width())
+                       for b_ in w.pages.currentWidget().findChildren(QtWidgets.QPushButton)
+                       if b_.isVisible() and b_.width() < b_.sizeHint().width()]
+                assert not cut, "أزرار مقصوصة عند %s في الصفحة %d: %s" % (size, i_, cut)
+            assert (w.width(), w.height()) == size, "النافذة لا تصغر إلى %s: %s" % (size, w.size())
+        w.resize(1240, 820)
+        w.go(0)
+        yield 200
+        ok("✔ أساس التصميم: المقاييس، الأزرار بارتفاع 42، وخط التقدّم من اليمين بألوانه الثلاثة")
+
         state["step"] = "dialog palette"  # ستيم دك: النوافذ الصغيرة ظهرت بيضاء ونصها الفاتح لا يُقرأ
         qapp = QtWidgets.QApplication.instance()
         for _ in range(2):  # المظهر الحالي ثم الآخر (التبديل يحدّث اللوحة أيضاً)
@@ -1409,7 +1467,7 @@ def drive():
         w.set_big(True)
         yield 800
         assert w.big_bar.isVisible(), "شريط الشاشة الكبيرة لم يظهر"
-        assert app.font().pointSize() == 14, "خط الشاشة الكبيرة لم يُطبّق"
+        assert app.font().pixelSize() == 19, "خط الشاشة الكبيرة لم يُطبّق"
         for size in ((1280, 800), (1920, 1080), (1280, 800)):
             w.resize(*size)
             yield 200

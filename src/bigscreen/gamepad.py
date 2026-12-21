@@ -490,7 +490,7 @@ class PadNav(QtCore.QObject):
 
     def restyle(self):
         """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
-        acc = colors.get("accent", "#7FE3C9")
+        acc = colors.get("accent", "#D7B46A")
         wide = 4 if BIGMODE["on"] else 3
         self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
                                 % (wide, acc, 18 if BIGMODE["on"] else 14))

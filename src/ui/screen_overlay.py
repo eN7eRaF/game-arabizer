@@ -71,7 +71,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         out = []
         W, H = max(1, self.width()), max(1, self.height())
         base = QtGui.QFont(QtWidgets.QApplication.font())
-        base.setBold(True)
+        base.setWeight(QtGui.QFont.Weight.DemiBold)
         cols = menu_columns(items)
         for i_, (x, y, w, h, lh, n, text, look) in enumerate(items):
             col = cols.get(i_)
@@ -148,7 +148,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         if self.status and time.time() < self.status_until:
             f = QtGui.QFont(QtWidgets.QApplication.font())
             f.setPixelSize(13)
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             fm = QtGui.QFontMetricsF(f)
             t = "ع  " + self.status
@@ -699,7 +699,7 @@ class RegionCanvas(QtWidgets.QWidget):
             hole.addRect(r)
             dim = dim.subtracted(hole)
         p.fillPath(dim, QtGui.QColor(0, 0, 0, 150))
-        acc = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+        acc = QtGui.QColor(colors.get("accent", "#D7B46A"))
         for i, r in enumerate(rs):
             p.setPen(QtGui.QPen(acc, 2.5))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -715,6 +715,6 @@ class RegionCanvas(QtWidgets.QWidget):
             p.setPen(QtGui.QColor("#FFFFFF"))
             f = p.font()
             f.setPointSize(f.pointSize() + 3)
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             p.drawText(b, Qt.AlignmentFlag.AlignCenter, "اسحب لتحديد منطقة الترجمة (حتى %d)" % SCREEN_REGIONS_MAX)

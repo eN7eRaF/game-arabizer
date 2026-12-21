@@ -431,7 +431,7 @@ def wine_doctor_ui(self):
     v.addWidget(label("فحص Wine وإصلاحه", "h2"))
     steps = QtWidgets.QListWidget()
     v.addWidget(steps, 1)
-    pb = QtWidgets.QProgressBar()
+    pb = ProgressLine(3)
     pb.setRange(0, 0)
     v.addWidget(pb)
     logw = QtWidgets.QPlainTextEdit()

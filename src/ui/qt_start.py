@@ -85,16 +85,16 @@ def qt_gui():
     _fr = []
     _t = threading.Thread(target=lambda: _fr.append(ensure_ui_font()), daemon=True)
     _t.start()
-    _t.join(20)
-    fp = _fr[0] if _fr else None
-    if fp:
+    # عنده خط من إصدار سابق: لا نؤخر الفتح لتنزيل الخط الجديد (يكمل في الخلفية ويظهر في الفتح التالي)
+    _t.join(8 if os.path.exists(UI_FONT_PATH) else 20)
+    for fp in (_fr[0] if _fr else [UI_FONT_PATH] if os.path.exists(UI_FONT_PATH) else []):
         fid = QtGui.QFontDatabase.addApplicationFont(fp)
         fams = QtGui.QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
-        fam = fams[0] if fams else None
+        fam = fam or (fams[0] if fams else None)
     base_font = app.font()
     if fam:
         base_font.setFamilies([fam, base_font.family()])
-    base_font.setPointSize(11)
+    base_font.setPixelSize(15)  # بالبكسل كبقية المقاييس: النقاط على الماك تصغّر النص (11 نقطة = 11 بكسل)
     app.setFont(base_font)
 
     cfg = load_cfg()
@@ -133,23 +133,23 @@ def qt_gui():
     QScrollBar:vertical { width: 14px; }
     QToolTip { font-size: 18px; padding: 8px 12px; }
     QFrame#bigBar { background: %(side)s; border: none; border-bottom: 1px solid %(border)s; }
-    QLabel#bigLogo { font-size: 26px; font-weight: 800; color: %(accent)s; padding: 0 6px; }
+    QLabel#bigLogo { font-size: 26px; font-weight: 600; color: %(accent)s; padding: 0 6px; }
     QLabel#bigClock { font-size: 22px; font-weight: 600; color: %(text)s; padding: 0 10px; }
     QLabel#bigHint { font-size: 17px; color: %(muted)s; padding: 0 8px; }
     QPushButton#bigTab { background: transparent; border: 2px solid transparent; border-radius: 22px;
-        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 700; color: %(muted)s; }
+        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 600; color: %(muted)s; }
     QPushButton#bigTab:hover { color: %(text)s; background: %(panel2)s; }
     QPushButton#bigTab:checked { color: %(on_accent)s; background: %(accent)s; }
     QPushButton#bigQuit { background: %(badbg)s; color: %(bad)s; border: none; border-radius: 22px;
-        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 700; }
+        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 600; }
     QPushButton#bigQuit:hover { background: %(bad)s; color: %(bg)s; }
     QPushButton#bigBack { background: %(panel2)s; border: none; border-radius: 22px;
-        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 700; }
+        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 600; }
     QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
-        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 800; }
+        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 600; }
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
-        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 800; }
+        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 600; }
     QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
     QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
     QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
