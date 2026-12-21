@@ -35,10 +35,13 @@ def gp_abtn_refresh(self, g, mine):
         ab.set_state("partial", "أكمل التعريب (%s)" % st)
     else:
         ab.set_state("done", "عرّب من جديد")
-    ab.setVisible(ab.state != "done")
-    stage = getattr(self, "game_stage", None)
-    if stage is not None:
-        stage.relayout_bar()
+    # «أكمل التعريب» بجانب عدد ما بقي: لا نكرره في زر آخر
+    # وأثناء التعريب: النسبة والخط و«إيقاف» في الصفحة نفسها
+    ab.setVisible(ab.state not in ("done", "running") and not (ab.state == "partial" and not g["left"].isHidden()))
+
+
+def gp_mid_sync(self, g):
+    g["mid"].setVisible(bool(not g["left"].isHidden() or g["qbox"].count() or not g["box"].isHidden()))
 
 
 def quality_start(self, p, e):
@@ -76,25 +79,39 @@ def quality_fix(self, p, msg):
     return "إصلاح", lambda: self.start_job(p)
 
 
+def quality_row_fill(self, f, tone, text, btns):
+    """محتوى ملاحظة: الأيقونة والنص، وأزرارها تحته (العمود ضيق فلا تُعصر بجانب النص)."""
+    fv = QtWidgets.QVBoxLayout(f)
+    fv.setContentsMargins(14, 12, 14, 12)
+    fv.setSpacing(10)
+    hl = QtWidgets.QHBoxLayout()
+    hl.setSpacing(10)
+    ic = QtWidgets.QLabel()
+    col = {"ai": "accent", "bad": "bad"}.get(tone, "warn")
+    ic.setPixmap(make_icon("sparkle" if tone == "ai" else "info", colors.get(col, "#F2C94C"), 18).pixmap(18, 18))
+    hl.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+    hl.addWidget(label(text, "qText", True), 1)
+    fv.addLayout(hl)
+    if btns:
+        br = QtWidgets.QHBoxLayout()
+        br.setSpacing(8)
+        for b in btns:
+            br.addWidget(b)
+        br.addStretch(1)
+        fv.addLayout(br)
+
+
 def quality_ai_row(self, p, e, ql):
     prov = provider_spec(e.get("tr_provider") or cfg.get("provider") or "google")["name"]
     f = QtWidgets.QFrame()
     f.setObjectName("qRow")
     f.setProperty("tone", "ai")
     f.setProperty("aiHint", True)
-    hl = QtWidgets.QHBoxLayout(f)
-    hl.setContentsMargins(14, 10, 14, 10)
-    hl.setSpacing(10)
-    ic = QtWidgets.QLabel("✨")
-    ic.setObjectName("qIcon")
-    ic.setProperty("tone", "ai")
-    hl.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
-    hl.addWidget(label("الترجمة الحالية آلية (%s): تترجم كل جملة وحدها فتخطئ أحياناً في المتكلم والمذكر والمؤنث. "
-                       "الذكاء الاصطناعي يترجم المشهد كاملاً فتطلع الحوارات طبيعية." % prov, "qText", True), 1)
-    hl.addWidget(button("✨ حسّن الترجمة", "accentPill", lambda: self.ai_refine_ask(p)), 0,
-                 Qt.AlignmentFlag.AlignVCenter)
-    hl.addWidget(button("✕", "pillBtn", lambda: (lib_set(p, refine_hint_off=True), f.hide()), "إخفاء هذا الاقتراح"),
-                 0, Qt.AlignmentFlag.AlignVCenter)
+    self.quality_row_fill(f, "ai", "الترجمة الحالية آلية (%s): تترجم كل جملة وحدها فتخطئ أحياناً في المتكلم والمذكر "
+                          "والمؤنث. الذكاء الاصطناعي يترجم المشهد كاملاً فتطلع الحوارات طبيعية." % prov, (
+                              button("حسّن الترجمة", "pillBtn", lambda: self.ai_refine_ask(p)),
+                              button("✕", "pillBtn", lambda: (lib_set(p, refine_hint_off=True), f.hide()),
+                                     "إخفاء هذا الاقتراح")))
     ql.addWidget(f)
     return f
 
@@ -110,9 +127,12 @@ def quality_render(self, p, e, items, upd):
             if it is not None and it.widget() is not None:
                 it.widget().deleteLater()
         rows = []
-        total, done = e.get("total") or 0, e.get("done") or 0
-        if total and done < total:
-            rows.append(("warn", "%s نص من %s لم يُترجم بعد" % ("{:,}".format(total - done), "{:,}".format(total))))
+        total = e.get("total") or 0  # «بقي … بلا ترجمة» له سطره في الصفحة (gp["left"])
+        font = next((m_ for st_, m_ in items if m_.startswith("الخط العربي")), None)
+        if font:
+            for w_ in g["font"]:
+                w_.show()
+            g["font"][1].setText(font[len("الخط العربي"):].split(":")[0].strip())
         if upd and not upd.get("fresh"):
             g["updated"] = True
             rows.append(("warn", "تحدّثت اللعبة بعد آخر تعريب (%d ملف تغيّر): أعد التعريب ليشمل الجديد"
@@ -125,7 +145,7 @@ def quality_render(self, p, e, items, upd):
                 and p not in self.refine_queue and not drafts_load(p))
         if hint:  # الترجمة آلية (Google): أهم تحسين ممكن، فيظهر أولاً بزر واحد
             self.quality_ai_row(p, en, ql)
-        if not rows and not hint:
+        if not rows and not hint and g["left"].isHidden():
             ok_ = QtWidgets.QLabel()
             ok_.setObjectName("qOk")
             ok_.setText("✔  التعريب سليم: لا توجد ملاحظات")
@@ -134,17 +154,8 @@ def quality_render(self, p, e, items, upd):
             f = QtWidgets.QFrame()
             f.setObjectName("qRow")
             f.setProperty("tone", st)
-            hl = QtWidgets.QHBoxLayout(f)
-            hl.setContentsMargins(14, 10, 14, 10)
-            hl.setSpacing(10)
-            ic = QtWidgets.QLabel("✘" if st == "bad" else "⚠")
-            ic.setObjectName("qIcon")
-            ic.setProperty("tone", st)
-            hl.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
-            hl.addWidget(label(msg, "qText", True), 1)
             fx = self.quality_fix(p, msg)
-            if fx:
-                hl.addWidget(button(fx[0], "pillBtn", fx[1]), 0, Qt.AlignmentFlag.AlignVCenter)
+            self.quality_row_fill(f, st, msg, (button(fx[0], "pillBtn", fx[1]),) if fx else ())
             ql.addWidget(f)
         self.gp_job_refresh()
     except RuntimeError:

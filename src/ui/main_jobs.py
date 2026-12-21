@@ -454,49 +454,45 @@ def on_log(self, m):
 
 def gp_job_refresh(self):
     """يعرض تقدم التعريب الجاري داخل صفحة اللعبة نفسها إذا كانت هي المفتوحة."""
+    self.rail_job.sync()
+    t_ = self.tiles.get(getattr(self, "job_root", None))
+    t_ is not None and t_.sync_state()  # «يُعرّب الآن 64٪» تحت غلافها
     g = getattr(self, "gp", None)
     if not g:
         return
     try:
         mine = self.busy and getattr(self, "job_root", None) and \
             os.path.abspath(self.job_root) == os.path.abspath(g["root"])
-        bt = g.get("btns", [])
-        if bt:
-            tb = bt[0]  # زر التعريب: أثناء تعريب لعبة أخرى يضيف هذه لقائمة الانتظار بدل أن يتعطل
-            root = os.path.abspath(g["root"])
-            queued = [os.path.abspath(x) for x in self.jq]
-            if mine:
-                tb.setText("جاري التعريب…")
-                tb.setEnabled(False)
-            elif root in queued:
-                tb.setText("⌛ في قائمة الانتظار (رقم %d)" % (queued.index(root) + 1))
-                tb.setEnabled(False)
-            elif self.busy:
-                tb.setText("➕ أضف لقائمة الانتظار")
-                tb.setEnabled(os.path.exists(g["root"]))
-            else:
-                tb.setText("متابعة التعريب / تحديث")
-                tb.setEnabled(os.path.exists(g["root"]))
-            for bb in bt[1:]:
-                bb.setEnabled(not mine and os.path.exists(g["root"]))
         self.gp_abtn_refresh(g, mine)
+        total, done = g["total"], g["done"]
+        g["qbox"].parentWidget().setVisible(not mine)
         if not mine:
             g["box"].hide()
+            st, tone = game_status(lib_get(g["root"]) or {})
+            g["bar"].setRange(0, max(total, 1))
+            g["bar"].setValue(done if total else int(tone in ("ok", "info")))
+            g["bar"].set_waiting(g["orig"])
+            if g["orig"]:
+                txt = "بنصها الأصلي، والتعريب محفوظ"
+            elif total:
+                txt = "معرّبة" if done >= total else "معرّبة %d٪" % (done * 100 // total)
+            else:
+                txt = {"plain": "لم تُعرّب بعد", "info": "تُعرّب أثناء اللعب"}.get(tone, st)
+            g["big"].setText(txt)
+            g["pct"].setText("{:,} من {}".format(done, ar_texts(total)) if total else "")
+            self.gp_mid_sync(g)
             return
         g["box"].show()
+        g["left"].hide()
         i = getattr(self, "job_stage", 0)
-        g["stage"].setText("⏳ %d / %d  %s" % (i + 1, len(STAGES), STAGES[min(i, len(STAGES) - 1)]))
+        g["stage"].setText("%s (%d من %d)" % (STAGES[min(i, len(STAGES) - 1)], i + 1, len(STAGES)))
         g["status"].setText(getattr(self, "job_status", "") or "")
         d, n = getattr(self, "job_prog", (0, 0))
-        if n > 0:
-            g["bar"].setRange(0, n)
-            g["bar"].setValue(d)
-            g["big"].setText("{:,}/{:,}".format(d, n))
-            g["pct"].setText("(%d%%)" % (d * 100 // n))
-        else:
-            g["bar"].setRange(0, 0)  # شريط متحرك حتى يُعرف العدد
-            g["big"].setText(STAGES[min(i, len(STAGES) - 1)] + "…")
-            g["pct"].setText("")
+        g["bar"].setRange(0, n or 0)  # شريط متحرك حتى يُعرف العدد
+        g["bar"].setValue(d if n else 0)
+        g["big"].setText("يُعرّب الآن" + (" %d٪" % (d * 100 // n) if n else ""))
+        g["pct"].setText("{:,} من {}".format(d, ar_texts(n)) if n else "")
+        self.gp_mid_sync(g)
     except RuntimeError:  # الصفحة أُغلقت
         self.gp = None
 
@@ -559,7 +555,7 @@ def _live_wrap(self):
 
 def ambient(self, pm):
     """لون غلاف اللعبة تحت الماوس ينعكس بخفة على خلفية المكتبة (مثل Apple TV)."""
-    if cfg.get("ambient", True) is False:
+    if not cfg.get("ambient", False):
         return
     if pm is not None:
         try:

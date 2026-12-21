@@ -108,10 +108,10 @@ def rollback():
     os.makedirs(appdir, exist_ok=True)
     src = open(H.APP, encoding="utf-8").read()
     cur = re.search(r'^VERSION = "([0-9.]+)"', src, re.M).group(1)
-    marker = 'if BIGMODE["on"]:  # الشاشة الكبيرة: بطاقات أكبر'
+    marker = 'minw = 210 if BIGMODE["on"] else self.MINW'
     assert marker in src, "تغيّر السطر الذي يحاكي خطأ 5.60.1 — حدّث هذا الفحص"
     broken = re.sub(r'^VERSION = "[0-9.]+"', 'VERSION = "99.0.0"', src, count=1, flags=re.M)
-    broken = broken.replace(marker, 'if big["on"]:  # الشاشة الكبيرة: بطاقات أكبر', 1)
+    broken = broken.replace(marker, 'minw = 210 if big["on"] else self.MINW', 1)
     with open(os.path.join(appdir, "arabizer.py"), "w", encoding="utf-8") as f:
         f.write(broken)  # «التحديث» الذي نزل للتو
     with open(os.path.join(appdir, "arabizer_prev.py"), "w", encoding="utf-8") as f:
@@ -250,8 +250,7 @@ def drive():
         w.go(0)
         w.refresh_library()
         yield 800
-        assert any(l_.objectName() == "storeMark" for l_ in w.findChildren(QtWidgets.QLabel)), \
-            "شعار itch.io لم يظهر على الغلاف"
+        assert w.tiles[renpy].src_lbl.text() == "itch.io", "المصدر لم يظهر تحت الغلاف: " + w.tiles[renpy].src_lbl.text()
         shown = [p for p in w.tiles if p]
         assert len(shown) >= 4, "المكتبة التجريبية لم تظهر كاملة: %s" % shown
         ok("✔ المكتبة التجريبية ظهرت: %d ألعاب" % len(shown))
@@ -259,6 +258,9 @@ def drive():
             w.resize(*size)
             yield 150
         # الشريط الجانبي يطفو ويتمدد بالأسماء عند الوقوف عليه
+        assert w.rail_fx.pinned and w.side_wrap.width() == 232, "الشريط ليس ممدداً بأسمائه عند أول فتح"
+        w.rail_btn.click()
+        yield 450
         w.rail_fx.set_expanded(True)
         yield 450
         assert w.side_float.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
@@ -295,9 +297,11 @@ def drive():
         assert w.rail_fx.pinned and w.side_wrap.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
             "زر توسيع الشريط لم يثبّته مفتوحاً"
         # الشريط الممدد: الصفوف بعرض واحد داخل الشريط (لا تلتصق بحافته)، والأيقونات في عمود واحد،
-        # واسم البرنامج وزر الطي بجانب الشعار، ورقم الإصدار في سطر الإغلاق
+        # واسم البرنامج وزر الطي بجانب الشعار، ورقم الإصدار في الأسفل
         rail_ = w.navs[0].parentWidget()
-        rows_ = [b_ for b_ in w.navs + [w.search_btn, w.theme_btn] if b_.isVisible()]
+        rows_ = list(w.navs)
+        assert [b_.text() for b_ in sorted(rows_, key=lambda b_: b_.y())] == [
+            "المكتبة", "المنصات", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات"], [b_.text() for b_ in rows_]
         assert len({b_.width() for b_ in rows_}) == 1, "صفوف الشريط بعروض مختلفة: %s" % [b_.width() for b_ in rows_]
         for b_ in rows_:
             g_ = b_.geometry()
@@ -305,7 +309,7 @@ def drive():
         img_ = w.navs[1].grab().toImage()
         dpr_ = img_.width() / max(1, w.navs[1].width())
         box_ = [x for x in range(img_.width()) for y in range(int(img_.height() * 0.3), int(img_.height() * 0.7))
-                if img_.pixelColor(x, y).lightness() > 140 and img_.pixelColor(x, y).alpha() > 120]
+                if img_.pixelColor(x, y).lightness() > 100 and img_.pixelColor(x, y).alpha() > 120]
         b1_ = w.navs[1]
         icon_ = [x for x in box_ if (x > img_.width() - 40 * dpr_ if b1_.isRightToLeft() else x < 40 * dpr_)]
         text_ = [x for x in box_ if 40 * dpr_ <= x <= img_.width() - 40 * dpr_]
@@ -318,11 +322,23 @@ def drive():
         _hn = w.rail_head[2]
         assert _hn.isVisible() and abs(w.rail_btn.geometry().center().y() - w.logo_btn.geometry().center().y()) < 6, \
             "اسم البرنامج وزر الطي ليسا بجانب الشعار"
-        assert not w.ver_lbl.isVisible(), "رقم الإصدار يجب أن يكون في سطر الإغلاق حين يتمدد الشريط"
+        assert w.ver_lbl.isVisible() and w.ver_lbl.text() == "الإصدار " + app_mod.VERSION, w.ver_lbl.text()
         assert _hn.width() >= _hn.sizeHint().width(), "اسم البرنامج مقصوص في رأس الشريط: %d < %d" % (
             _hn.width(), _hn.sizeHint().width())
         shot(w, "rail_expanded")
         ok("✔ الشريط الممدد: صفوف بعرض واحد داخل الحافة، الأيقونات يميناً، الاسم وزر الطي بجانب الشعار")
+        # «يُعرّب الآن»: يظهر أثناء التعريب فقط، باللعبة والنسبة والوقت الباقي
+        assert w.rail_job.isHidden(), "صندوق «يُعرّب الآن» ظاهر بلا تعريب"
+        w.busy, w.job_root, w.job_stage, w.job_prog, w.t0 = True, renpy, 2, (64, 100), time.time() - 640
+        w.gp_job_refresh()
+        assert w.rail_job.isVisible() and w.rail_job.info.text() == "64٪، بقي نحو 6 دقائق", w.rail_job.info.text()
+        assert w.tiles[renpy].st_lbl.text() == "يُعرّب الآن 64٪", w.tiles[renpy].st_lbl.text()
+        yield 700
+        shot(w, "rail_job")
+        w.busy, w.job_root, w.job_prog = False, None, (0, 0)
+        w.rail_job.sync()
+        w.tiles[renpy].sync_state()
+        assert w.rail_job.isHidden()
         w.rail_btn.click()
         yield 450
         assert not w.rail_fx.pinned and w.side_wrap.width() == 70 and not w.navs[0].text(), "زر طيّ الشريط لم يعمل"
@@ -335,7 +351,7 @@ def drive():
         w.resize(960, 640)
         yield 500
         rail_ = w.navs[0].parentWidget()
-        _vis = [b_ for b_ in w.navs + [w.search_btn, w.theme_btn] if b_.isVisible()]
+        _vis = [b_ for b_ in w.navs if b_.isVisible()]
 
         def _inside(tag_):
             r_ = rail_.rect()
@@ -387,8 +403,34 @@ def drive():
         w.go(0)
         yield 200
         ok("✔ الإشعارات محدودة ومجمّعة، والإعدادات تفتح على «عام»")
-        # لوحة الفلاتر الزجاجية
-        w.lib_filter_btn.click()
+        # المكتبة: التبويبات بأعدادها، واختيار الحالة، وقائمة الترتيب
+        assert [(b_.text(), b_.n) for b_ in w.source_tabs.values()][0] == ("الكل", "4"), list(w.source_tabs)
+        w.source_tabs["itch.io"].click()
+        yield 400
+        assert list(w.tiles) == [renpy], "تبويب itch.io يعرض غيره: %s" % list(w.tiles)
+        w.source_tabs["all"].click()
+        yield 400
+        w.lib_seg.btns["wait"].click()
+        yield 400
+        names_ = {t_.it["name"] for t_ in w.tiles.values()}
+        assert w.lib_filter == "wait" and "Half Done" in names_ and "Moved Away Game" not in names_, names_
+        w.lib_seg.btns["all"].click()
+        yield 400
+        assert len(w.tiles) == 4
+        m_ = w.build_lib_menu()
+        assert [a_.text() for a_ in m_.actions() if a_.isChecked()] == ["آخر نشاط"], [a_.text() for a_ in m_.actions()]
+        next(a_ for a_ in m_.actions() if a_.text() == "تجميع حسب المحرك").trigger()
+        yield 400
+        assert len(w.sections) >= 2 and w.lib_sort == 3, "التجميع حسب المحرك لم يعمل"
+        w.lib_set_sort(0)
+        yield 400
+        t_ = next(iter(w.tiles.values()))
+        assert abs(t_.art.height() - t_.art.width() * 1.5) <= 1, "الغلاف ليس 2:3: %s" % t_.art.size()
+        ok("✔ المكتبة: تبويبات المصدر، واختيار الحالة، والترتيب، وأغلفة 2:3")
+        # لوحة الفلاتر الزجاجية (صفحة المنصات)
+        w.go(6)
+        yield 300
+        w.stores_filter_btn.click()
         yield 300
         gl = w._glass
         assert gl is not None and gl.isVisible() and gl.bg is not None, "لوحة الفلترة لم تظهر"
@@ -396,15 +438,13 @@ def drive():
         for _cb, _i, c_ in gl.chips:  # فحص 5.79: الشرائح كانت تخرج تحت حدود اللوحة
             r_ = QtCore.QRect(c_.mapTo(gl, QtCore.QPoint(0, 0)), c_.size())
             assert gl.rect().contains(r_), "شريحة «%s» خارج اللوحة" % c_.text()
-        chip = [c for cb, i, c in gl.chips if c.text() == "معرّبة"][0]
-        chip.click()
-        yield 400
-        assert w.lib_filter == "done" and "معرّبة" in w.lib_filter_btn.text(), w.lib_filter_btn.text()
+        [c for cb, i, c in gl.chips if c.text() == "المعرّبة"][0].click()
+        yield 200
+        assert "المعرّبة" in w.stores_filter_btn.text(), w.stores_filter_btn.text()
         gl.reset()
-        yield 400
-        assert w.lib_filter == "all", "إعادة ضبط الفلاتر لم تعمل"
         gl.close_panel()
         w._glass = None
+        w.go(0)
         yield 200
         ok("✔ الشريط الجانبي يتمدد بالأسماء، ولوحة الفلترة الزجاجية تعمل")
         # الحالات الفارغة: بحث بلا نتائج ← «اعرض كل الألعاب»
@@ -461,7 +501,7 @@ def drive():
         yield 800
         assert w.pages.currentIndex() == 4, "صفحة اللعبة لم تُفتح"
 
-        state["step"] = "ambient game page"
+        state["step"] = "ambient game page"  # «إضاءة الغلاف» اختيارية: الصفحة بلون واحد حتى تُفعَّل
         from PySide6 import QtGui as _G
         assert type(w.game_body).__name__ == "AmbientBody", "خلفية صفحة اللعبة ليست AmbientBody"
         red = _G.QImage(64, 36, _G.QImage.Format.Format_RGB32)
@@ -492,11 +532,13 @@ def drive():
                             for x in seen), "الخلفية لم تتبع لون المشهد: %s" % seen[-5:]
         ok("✔ صفحة اللعبة: الخلفية تتلوّن بلون المشهد المعروض")
         st_ = w.game_stage
-        assert st_.art.feather, "حواف المعرض ليست ذائبة"
-        # المعرض الجديد: المصغّرات عمود مستقل لا يغطي الصورة، والأزرار تحت الصورة، والسهمان يتنقلان
-        if st_.strip.isVisible():
-            assert not st_.strip.geometry().intersects(st_.art.geometry()), "المصغّرات تغطي الصورة"
-        assert st_.bar.geometry().top() >= st_.art.geometry().bottom(), "شريط الأزرار فوق الصورة"
+        # المعرض: صورة 16:9 وتحتها المصغّرات (لا تغطيها)، وفي يسارها النصان، وعمود الاسم والتشغيل يميناً
+        ag_ = st_.art.geometry()
+        assert abs(ag_.height() - ag_.width() * 9 / 16) <= 2, "صورة المعرض ليست 16:9: %s" % ag_
+        assert st_.strip.geometry().top() > ag_.bottom(), "المصغّرات تغطي الصورة"
+        px_ = w.game_play.mapTo(w, QtCore.QPoint(0, 0)).x()
+        assert px_ > st_.mapTo(w, QtCore.QPoint(st_.width(), 0)).x(), "زر «العب» ليس في العمود الأيمن"
+        assert w.game_play.height() == 54, w.game_play.height()
         if len(st_.items) > 1:
             # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ السابق والأيمن › التالي
             lb_, rb_ = sorted(st_.nav_btns, key=lambda b_: b_.geometry().center().x())
@@ -535,24 +577,13 @@ def drive():
             st_.playing_video, art_.fast = True, True
             t0_ = time.perf_counter()
             for _ in range(30):
-                st_._tone_t = 0  # نحسب لون المشهد مع كل إطار في الطريقتين (للمقارنة)
+                st_._tone_t = 0  # نحسب لون المشهد مع كل إطار
                 st_._video_frame(vf_)
                 for _ in range(3):  # 3 رسمات لكل إطار: الإطار نفسه + خطوتا انتقال لون الخلفية
                     art_.repaint()
             new_ = (time.perf_counter() - t0_) * 1000 / 30
-            t0_ = time.perf_counter()
-            for _ in range(30):  # الطريقة السابقة: الإطار بحجمه الكامل، والقناع يُعاد مع كل رسمة، واللون من الإطار الكامل
-                full_ = vf_.toImage()
-                art_.pm = QtGui.QPixmap.fromImage(full_)
-                art_._cache = None
-                art_.repaint()
-                for _ in range(2):
-                    art_._feathered_fit(art_._cache[1])
-                    art_.repaint()
-                full_.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            old_ = (time.perf_counter() - t0_) * 1000 / 30
             st_.playing_video, art_.fast = False, False
-            ok("✔ إطار فيديو 1080p: %.1f ms (الطريقة السابقة %.1f ms)" % (new_, old_))
+            ok("✔ إطار فيديو 1080p: %.1f ms" % new_)
             assert new_ < 60, "إطار الفيديو بطيء: %.1f ms" % new_
             st_.select(st_.cur, user=False)
         assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
@@ -560,7 +591,8 @@ def drive():
         ab = w.gp["abtn"]
         assert ab is not None, "زر التعريب غير موجود"
         assert ab.state == "done" and not ab.isVisible(), "لعبة معرّبة وزر التعريب ظاهر: %s" % ab.state
-        assert "العب معرّبة" in w.game_play.text(), w.game_play.text()
+        assert w.game_play.text().strip() == "العب" and w.game_ar_btn.isChecked(), w.game_play.text()
+        assert w.gp["big"].text() == "معرّبة" and w.gp["pct"].text().startswith("8 من 8"), w.gp["pct"].text()
         ab.set_state("running", "جارٍ التعريب 45%", 0.45)
         assert not ab.grab().isNull()
         ab.set_state("running", "استخراج النصوص…", -1)
@@ -593,20 +625,20 @@ def drive():
             (w.game_scroll.widget().width(), w.game_scroll.viewport().width())
         yield 300
         ob_ = w.game_orig_btn
-        assert ob_ is not None and ob_.isVisible(), "زر «العب بدون تعريب» غير ظاهر في لعبة معرّبة"
-        assert "بدون تعريب" in ob_.text(), ob_.text()
+        assert ob_ is not None and ob_.isVisible(), "اختيار «بلغتها الأصلية» غير ظاهر في لعبة معرّبة"
+        assert not ob_.isChecked() and w.game_ar_btn.isChecked()
         zz_ = os.path.join(renpy, "game", "zz_arabizer.rpy")
         assert os.path.isfile(zz_)
         ob_.click()
         yield 300
         assert app_mod.orig_mode_on(renpy) and not os.path.isfile(zz_), "الملفات الأصلية لم ترجع"
-        assert w.game_orig_btn is not None and "مفعّل" in w.game_orig_btn.text(), w.game_orig_btn.text()
-        assert "معرّبة" not in w.game_play.text(), w.game_play.text()
+        assert w.game_orig_btn.isChecked() and not w.game_ar_btn.isChecked(), "الاختيار لا يعرض الحال الفعلي"
+        assert "الأصلي" in w.gp["big"].text(), w.gp["big"].text()
         shot(w, "game_page_original")
-        w.game_orig_btn.click()
+        w.game_ar_btn.click()
         yield 300
         assert not app_mod.orig_mode_on(renpy) and os.path.isfile(zz_), "التعريب لم يرجع"
-        assert "معرّبة" in w.game_play.text(), w.game_play.text()
+        assert w.game_ar_btn.isChecked()
         ok("✔ «العب بدون تعريب»: الأصل يرجع والتعريب يرجع كما كان")
 
         state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
@@ -1281,7 +1313,7 @@ def drive():
             ok("✔ خط الواجهة IBM Plex Sans Arabic بأوزانه")
         w.go(0)
         yield 300
-        for b_ in (w.main_btn, w.lib_filter_btn, w.batch_btn, w.lib_search, w.lib_sort):
+        for b_ in (w.main_btn, w.lib_more, w.lib_search, w.lib_seg):
             assert b_.height() == 42, "ارتفاع %s: %d" % (b_.objectName(), b_.height())
         assert w.main_btn.objectName() == "white" and w.save_btn.objectName() == "white"
         assert w.main_btn.grab().toImage().pixelColor(12, 6).name() == "#eeedea", "«إضافة لعبة» ليس أبيض"
@@ -1305,13 +1337,20 @@ def drive():
         yield 900
         assert line_px(10) == "#8ccb9b", "الاكتمال ليس أخضر: " + line_px(10)
         ln.close()
+        app_mod.lib_set(rpgm, last_played=time.time())  # بطاقة «آخر ما لعبت»
         for size in ((1240, 820), (960, 640)):
             w.resize(*size)
             for i_ in range(w.pages.count()):
-                if i_ == 4:  # صفحة اللعبة: لها لقطاتها
-                    continue
-                w.go(i_)
+                if i_ == 4:
+                    w.open_game(rpgm)
+                    yield 500
+                    gs_ = w.game_scroll
+                    assert gs_.horizontalScrollBar().maximum() == 0, "صفحة اللعبة أعرض من النافذة عند %s" % (size,)
+                else:
+                    w.go(i_)
                 yield 350
+                if i_ == 0:
+                    assert w.cont_card.isVisible() and w.hero_path == rpgm, "بطاقة «آخر ما لعبت» لم تظهر"
                 shot(w, "calm_page%d_%d" % (i_, size[0]))
                 cut = [(b_.text(), b_.width(), b_.sizeHint().width())
                        for b_ in w.pages.currentWidget().findChildren(QtWidgets.QPushButton)

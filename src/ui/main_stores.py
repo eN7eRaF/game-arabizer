@@ -1,17 +1,27 @@
 # @arabizer-part indent=8
 # ================= ألعابي في المنصات (Steam / Epic / GOG / itch.io) =================
 def build_stores_page(self):
-    w = QtWidgets.QWidget()
-    outer = QtWidgets.QVBoxLayout(w)
-    outer.setContentsMargins(28, 22, 28, 18)
+    main_ = self
+
+    class StoresPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            main_.home_side.setVisible(self.width() >= 960 and not BIGMODE["on"])  # الشاشة الكبيرة: الألعاب فقط
+    w = StoresPage()
+    page_l = QtWidgets.QHBoxLayout(w)
+    page_l.setContentsMargins(28, 22, 28, 18)
+    page_l.setSpacing(24)
+    outer = QtWidgets.QVBoxLayout()
     outer.setSpacing(12)
+    page_l.addLayout(outer, 1)
+    page_l.addWidget(self.build_accounts_side())
     head = QtWidgets.QHBoxLayout()
-    head.addWidget(label("ألعابي في المنصات", "h1"))
+    head.addWidget(label("المنصات", "h1"))
     head.addStretch(1)
     self.stores_search = QtWidgets.QLineEdit()
     self.stores_search.setPlaceholderText("ابحث في ألعابك...")
     self.stores_search.setClearButtonEnabled(True)
-    self.stores_search.setMinimumWidth(240)
+    self.stores_search.setMinimumWidth(140)
     self.stores_search.textChanged.connect(lambda *_: self.stores_populate())
     head.addWidget(self.stores_search)
     self.stores_os = QtWidgets.QComboBox()

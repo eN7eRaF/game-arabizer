@@ -246,8 +246,8 @@ ICON_SVG = {
     "theme": '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
     "ops": '<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
     "back": '<path d="M9 5l7 7-7 7"/>',
-    "play": '<path d="M8 5.5v13l10.5-6.5z" fill="#191B20" stroke="#191B20"/>',
-    "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="#191B20" stroke="#191B20"/>',
+    "play": '<path d="M8 5.5v13l10.5-6.5z" fill="{c}"/>',
+    "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="{c}"/>',
     "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
@@ -279,6 +279,7 @@ ICON_SVG.update({  # أيقونات بأسلوب واحد (Tabler، MIT) بدل 
              '<path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>',
     "bug": '<path d="M9 9V7a3 3 0 0 1 6 0v2"/><rect x="7" y="9" width="10" height="11" rx="5"/>'
            '<path d="M3 13h4M17 13h4M4 7l3 3M20 7l-3 3M4 19l3-2M20 19l-3-2M12 13v4"/>',
+    "youtube": '<rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9v6l5-3z" fill="{c}"/>',
     "palette": '<path d="M12 21a9 9 0 1 1 9-9c0 1.7-1.3 3-3 3h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.7 1.7 0 0 1-1.2 2.9z"/>'
                '<circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>',
     "sparkle": '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/>',
@@ -347,7 +348,7 @@ class MenuIconizer(QtCore.QObject):
 def make_icon(name, color="#C9CDD6", size=24):
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 24 24" fill="none" '
            'stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
-           % (size, size, color, ICON_SVG.get(name, "")))
+           % (size, size, color, ICON_SVG.get(name, "").replace("{c}", color)))
     pm = QtGui.QPixmap()
     try:
         pm.loadFromData(svg.encode("utf-8"), "SVG")
@@ -604,25 +605,15 @@ class SpinRing(QtWidgets.QWidget):
             p.drawArc(rc, int(-self._a * 16), int(-270 * 16))
 
 class NavFx(QtCore.QObject):
-    """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر،
-        ومؤشر جانبي ينزلق إلى الزر المختار."""
-    def __init__(self, rail, base=20, hover=24):
+    """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر."""
+    def __init__(self, rail, base=19, hover=21):
         super().__init__(rail)
-        self.rail, self.base, self.hover = rail, base, hover
+        self.base, self.hover = base, hover
         self.anims = {}
-        self.ind = QtWidgets.QFrame(rail)
-        self.ind.setObjectName("navInd")
-        self.ind.setFixedSize(4, 0)
-        self.ind.hide()
-        self.ind_anim = None
-        self.cur = None
-        rail.installEventFilter(self)
 
-    def add(self, b, checkable=False):
+    def add(self, b):
         b.installEventFilter(self)
         b.setIconSize(QtCore.QSize(self.base, self.base))
-        if checkable:
-            b.toggled.connect(lambda on, b=b: on and self.point(b))
 
     def _size(self, b, to, ms=220, curve=QtCore.QEasingCurve.Type.OutBack):
         old = self.anims.get(b)
@@ -637,37 +628,8 @@ class NavFx(QtCore.QObject):
         self.anims[b] = an
         an.start()
 
-    def point(self, b, animate=True):
-        self.cur = b
-        if not b.isVisible() or b.height() <= 0:
-            QtCore.QTimer.singleShot(50, lambda: self.cur is b and self.point(b, False))
-            return
-        h = 22
-        y = b.mapTo(self.rail, QtCore.QPoint(0, 0)).y() + (b.height() - h) // 2
-        x = self.rail.width() - 6
-        target = QtCore.QRect(x, y, 4, h)
-        self.ind.show()
-        self.ind.raise_()
-        if not animate or self.ind.height() == 0:
-            self.ind.setGeometry(target)
-            return
-        if self.ind_anim is not None:
-            self.ind_anim.stop()
-        an = QtCore.QPropertyAnimation(self.ind, b"geometry", self)
-        an.setDuration(320)
-        an.setStartValue(self.ind.geometry())
-        an.setEndValue(target)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-        self.ind_anim = an
-        an.start()
-
     def eventFilter(self, obj, ev):
         t = ev.type()
-        if obj is self.rail:
-            if t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show, QtCore.QEvent.Type.LayoutRequest) \
-                    and self.cur is not None:
-                QtCore.QTimer.singleShot(0, lambda: self.cur is not None and self.point(self.cur, False))
-            return False
         if t == QtCore.QEvent.Type.Enter:
             self._size(obj, self.hover)
         elif t == QtCore.QEvent.Type.Leave:
@@ -773,39 +735,7 @@ class GlassPopups(QtCore.QObject):
 
 class RailButton(QtWidgets.QToolButton):
     """زر الشريط الجانبي. ممدداً بالأسماء: الأيقونة في بداية السطر والاسم بعدها، وكل الصفوف بعرض واحد
-    (QToolButton يوسّط المحتوى فتتبعثر الأيقونات)، ونص ثانوي خافت في آخر السطر (suffix: نص أو دالة)."""
-    suffixClicked = QtCore.Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.suffix = None
-
-    def _suffix(self):
-        s = self.suffix() if callable(self.suffix) else self.suffix
-        return s or ""
-
-    def _font(self, px, bold=False):
-        """خط الشريط الممدد: الأسماء 14 والنص الثانوي 12 (خط الأزرار 11 مقاس الأسماء القصيرة تحت الأيقونات)."""
-        f = QtGui.QFont(self.font())
-        f.setPixelSize(px)
-        f.setWeight(QtGui.QFont.Weight.DemiBold if bold else QtGui.QFont.Weight.Normal)
-        return f
-
-    def _suffix_rect(self):
-        fm = QtGui.QFontMetrics(self._font(12))
-        w = fm.horizontalAdvance(self._suffix()) + 4
-        r = self.rect().adjusted(12, 0, -12, 0)
-        return QtCore.QRect(r.left(), 0, w, self.height()) if self.isRightToLeft() \
-            else QtCore.QRect(r.right() - w + 1, 0, w, self.height())
-
-    def mouseReleaseEvent(self, e):
-        if self._suffix() and self.text().strip() and getattr(self, "suffix_clickable", False) \
-                and self._suffix_rect().contains(e.position().toPoint()):
-            self.setDown(False)
-            self.suffixClicked.emit()
-            return
-        super().mouseReleaseEvent(e)
-
+    (QToolButton يوسّط المحتوى فتتبعثر الأيقونات)."""
     def paintEvent(self, ev):
         if self.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonTextBesideIcon or not self.text().strip():
             return super().paintEvent(ev)
@@ -818,32 +748,91 @@ class RailButton(QtWidgets.QToolButton):
             p.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, opt)  # الخلفية من الأنماط
             rtl = self.isRightToLeft()
             r = self.rect().adjusted(12, 0, -12, 0)
-            box = 24  # الأيقونة في مربع ثابت: تكبر عند التمرير دون أن يتحرك النص
+            box, gap = 20, 12  # الأيقونة في مربع ثابت: تكبر عند التمرير دون أن يتحرك النص
             isz = self.iconSize()
             bx = r.right() - box + 1 if rtl else r.left()
-            p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
             hot = self.isChecked() or self.underMouse()
-            f = self._font(14, self.isChecked())
+            p.setOpacity(1.0 if hot else 0.72)
+            p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
+            p.setOpacity(1.0)
+            f = QtGui.QFont(self.font())
+            f.setPixelSize(15)
             p.setFont(f)
-            suf = self._suffix()
-            sw = QtGui.QFontMetrics(self._font(12)).horizontalAdvance(suf) + 10 if suf else 0
-            tw = r.width() - box - 12 - sw
-            tr = QtCore.QRect(r.left() + sw, 0, tw, self.height()) if rtl \
-                else QtCore.QRect(r.left() + box + 12, 0, tw, self.height())
-            p.setPen(QtGui.QColor(colors.get(self.property("textColor") or ("text" if hot else "muted"), "#C9CDD6")))
+            tw = r.width() - box - gap
+            tr = QtCore.QRect(r.left(), 0, tw, self.height()) if rtl \
+                else QtCore.QRect(r.left() + box + gap, 0, tw, self.height())
+            p.setPen(_qc("text" if hot else "muted", "#C9CDD6"))
             # AlignAbsolute: بدونه يعكس Qt «يمين» إلى يسار في واجهة من اليمين لليسار
             al = (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter \
                 | Qt.AlignmentFlag.AlignAbsolute
             p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
-            if suf:
-                p.setFont(self._font(12))
-                p.setPen(QtGui.QColor(colors.get("muted", "#9197A3")))
-                so = QtGui.QTextOption(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
-                so.setTextDirection(Qt.LayoutDirection.LeftToRight)  # ⌘K و v5.95 بترتيبهما (كان يظهر K⌘)
-                p.drawText(QtCore.QRectF(self._suffix_rect()), suf, so)
             p.end()
         except RuntimeError:
             pass
+
+
+class RailJob(QtWidgets.QFrame):
+    """صندوق «يُعرّب الآن» أسفل الشريط الجانبي: اسم اللعبة وخط التقدّم والوقت الباقي. ضغطة تفتح العمليات.
+    مطوياً: النسبة وخطها فقط."""
+    def __init__(self, main):
+        super().__init__()
+        self.main, self.compact = main, True
+        self._tm = QtCore.QTimer(self)  # الوقت الباقي يتناقص حتى بين دفعتين
+        self._tm.setInterval(1000)
+        self._tm.timeout.connect(self.sync)
+        self.setObjectName("railJob")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        v = QtWidgets.QVBoxLayout(self)
+        v.setSpacing(8)
+        self.cap = label("يُعرّب الآن", "railJobTxt")
+        self.nm = ElideLabel("", "railJobName")
+        self.line = ProgressLine(2)
+        self.info = label("", "railJobTxt")
+        for w in (self.cap, self.nm, self.line, self.info):
+            v.addWidget(w)
+        self.set_compact(True)
+        self.hide()
+
+    def set_compact(self, on):
+        self.compact = on
+        self.cap.setVisible(not on)
+        self.nm.setVisible(not on)
+        self.layout().setContentsMargins(*((0, 0, 0, 10) if on else (4, 0, 4, 18)))
+        self.info.setAlignment(Qt.AlignmentFlag.AlignCenter if on else
+                               Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)  # Left = بداية السطر
+        self.sync()
+
+    def sync(self):
+        m = self.main
+        try:
+            root = getattr(m, "job_root", None)
+            if not (getattr(m, "busy", False) and root):
+                self._tm.stop()
+                self.hide()
+                return
+            d, n = getattr(m, "job_prog", (0, 0))
+            name = (lib_get(root) or {}).get("name") or game_name(root)
+            if self.nm.text() != name:
+                self.nm.setText(name)
+            self.line.setRange(0, n or 0)
+            self.line.setValue(d if n else 0)
+            st = STAGES[min(getattr(m, "job_stage", 0), len(STAGES) - 1)]
+            pct = "%d٪" % (d * 100 // n) if n else ""
+            if self.compact:
+                self.info.setText(pct or "…")
+            else:
+                left = job_eta_text(time.time() - m.t0, d, n)
+                self.info.setText("، ".join(x for x in (pct, left) if x) if n else st + "…")
+            self.setToolTip("%s: %s" % (name, st))
+            self.show()
+            if not self._tm.isActive():
+                self._tm.start()
+        except RuntimeError:
+            pass
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.main.go(5)
 
 
 class RailTip(QtWidgets.QWidget):
@@ -907,6 +896,58 @@ class RailTip(QtWidgets.QWidget):
         p.setPen(QtGui.QColor(colors.get("text", "#E8EAF0")))
         p.drawText(body, int(Qt.AlignmentFlag.AlignCenter), self.text)
         p.end()
+
+
+def segment(options, cb):
+    """اختيار متلاصق (الكل / معرّبة / بانتظار التعريب): options = [(المفتاح، النص)]، وcb(المفتاح) عند الضغط."""
+    f = QtWidgets.QFrame()
+    f.setObjectName("seg")
+    f.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
+    h = QtWidgets.QHBoxLayout(f)
+    h.setContentsMargins(3, 3, 3, 3)
+    h.setSpacing(0)
+    grp = QtWidgets.QButtonGroup(f)
+    f.btns = {}
+    for k, t in options:
+        b = button(t, "segBtn", lambda k=k: cb(k))
+        b.setCheckable(True)
+        grp.addButton(b)
+        h.addWidget(b)
+        f.btns[k] = b
+    return f
+
+
+class SourceTab(QtWidgets.QAbstractButton):
+    """تبويب مصدر في المكتبة: الاسم وعدد ألعابه خافتاً، وخط تحته حين يُختار."""
+    def __init__(self, text, n):
+        super().__init__()
+        self.n = str(n)
+        self.setText(text)
+        self.setObjectName("sourceTab")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("%s، %s" % (text, n))
+        f = QtGui.QFont(self.font())
+        f.setPixelSize(18 if BIGMODE["on"] else 14)
+        self.setFont(f)
+        fm = QtGui.QFontMetrics(f)
+        self.tw, self.nw = fm.horizontalAdvance(text), fm.horizontalAdvance(self.n)
+        self.setFixedSize(self.tw + 6 + self.nw, fm.height() + 14)
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        rtl, w, h = self.isRightToLeft(), self.width(), self.height() - 12
+        al = int(Qt.AlignmentFlag.AlignCenter)
+        on = self.isChecked()
+        p.setPen(_qc("text" if on or self.underMouse() else "muted", "#EEEDEA"))
+        p.drawText(QtCore.QRect(w - self.tw if rtl else 0, 0, self.tw, h), al, self.text())
+        p.setPen(_qc("faint", "#7E8491"))
+        p.drawText(QtCore.QRect(0 if rtl else w - self.nw, 0, self.nw, h), al, self.n)
+        if on:
+            p.fillRect(0, self.height() - 2, w, 2, _qc("text", "#EEEDEA"))
+        elif self.hasFocus():
+            p.fillRect(0, self.height() - 2, w, 2, _qc("accent", "#D7B46A"))
 
 
 def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
@@ -1059,7 +1100,7 @@ class GlassFilters(QtWidgets.QFrame):
 class RailExpander(QtCore.QObject):
     """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
     بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""
-    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=240):
+    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=232):
         super().__init__(side)
         self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
         self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
@@ -1069,7 +1110,6 @@ class RailExpander(QtCore.QObject):
         self.hover = bool(cfg.get("rail_hover", False))  # التمدد بالوقوف عليه اختياري (من الإعدادات)
         self.on_pin = None
         self.on_labels = None  # (ممدد؟) ← رأس الشريط: اسم البرنامج وزر الطي بجانب الشعار أو تحته
-        self.on_fit = None  # (عرض المحتوى، مضغوط طولاً؟) ← رأس الشريط ورقم الإصدار يتكيّفان مع المساحة
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(280)  # مرور سريع فوق الشريط لا يفتحه
@@ -1105,36 +1145,25 @@ class RailExpander(QtCore.QObject):
         فكانت الصفوف تتجاوز حافته (الأيقونات مقصوصة) وزر الطي يختبئ تحت الشعار."""
         try:
             m = self.lay.contentsMargins()
-            avail_w = self.rail.width() - 2 - m.left() - m.right()
+            avail_w = self.rail.width() - 1 - m.left() - m.right()
             rows = [b for b, _t in self.buttons if isinstance(b, RailButton) and b.isVisible()]
             if self.on and avail_w > 60:
                 w = min(self.row_width(), avail_w)
                 for b in rows:
                     if b.width() != w:
                         b.setFixedWidth(w)
-            # الطول: الأزرار تصغر (حتى 34) إلى أن يتسع كل شيء
-            for b in rows:
-                b.setFixedHeight(44)
+            # الطول: الأزرار تصغر (حتى 32) إلى أن يتسع كل شيء
             if not self.on and self.rail_btn_ref is not None:
-                self.rail_btn_ref.setFixedHeight(44)
-            self.on_fit and self.on_fit(avail_w, False)
-            need = self.lay.minimumSize().height()
-            have = self.rail.height() - 2
-            tight = False
+                rows.append(self.rail_btn_ref)
+            for b in rows:
+                b.setFixedHeight(40)
+            need, have = self.lay.minimumSize().height(), self.rail.height()
             if have > 100 and need > have and rows:
-                tight = True
-                self.on_fit and self.on_fit(avail_w, True)  # يخفي رقم الإصدار المنفصل أولاً
-                need = self.lay.minimumSize().height()
-                if need > have:
-                    n = len(rows) + (0 if self.on or self.rail_btn_ref is None else 1)
-                    h = max(34, 44 - -(-(need - have) // n))
-                    for b in rows:
-                        b.setFixedHeight(h)
-                    if not self.on and self.rail_btn_ref is not None:
-                        self.rail_btn_ref.setFixedHeight(h)
-            return tight
+                h = max(32, 40 - -(-(need - have) // len(rows)))
+                for b in rows:
+                    b.setFixedHeight(h)
         except RuntimeError:
-            return False
+            pass
 
     def eventFilter(self, obj, ev):
         t = ev.type()
@@ -1167,33 +1196,28 @@ class RailExpander(QtCore.QObject):
     def row_width(self):
         """عرض صفوف الشريط الممدد: كلها بعرض واحد، وبينها وبين حافة الشريط مسافة (لا تلتصق الخلفية بالحافة)."""
         m = self.lay.contentsMargins()
-        return self.expanded - 16 - 2 - m.left() - m.right()
+        return self.expanded - 1 - m.left() - m.right()
 
     def _labels(self, on):
         if on:
-            self.lay.setContentsMargins(12, 14, 12, 12)
+            self.lay.setContentsMargins(20, 28, 20, 20)
         for b, txt in self.buttons:
             try:
                 if b.property("noLabel"):
                     continue
                 if on:
-                    b.setText("  " + txt)
+                    b.setText(txt)
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                    if isinstance(b, RailButton):
-                        b.setFixedSize(self.row_width(), 44)
-                        self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
-                    else:
-                        b.setFixedSize(min(self.row_width(), max(44, b.sizeHint().width() + 14)), 44)
-                        self.lay.setAlignment(b, Qt.AlignmentFlag.AlignLeft)  # بداية السطر (اليمين بالعربية)
+                    b.setFixedSize(self.row_width(), 40)
                 else:
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                     b.setText("")
-                    b.setFixedSize(44, 44)
-                    self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
+                    b.setFixedSize(40, 40)
+                self.lay.setAlignment(b, Qt.AlignmentFlag.AlignHCenter)
             except RuntimeError:
                 pass
         if not on:
-            self.lay.setContentsMargins(5, 14, 5, 12)
+            self.lay.setContentsMargins(5, 20, 5, 12)
         if self.on_labels:
             self.on_labels(on)
         QtCore.QTimer.singleShot(0, self.fit)
@@ -1518,99 +1542,6 @@ class Toast(QtWidgets.QFrame):
         g.finished.connect(done)
         g.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
-class PctRing(QtWidgets.QWidget):
-    """حلقة نسبة التعريب: تمتلئ بحركة ناعمة عند فتح صفحة اللعبة، والنسبة في وسطها."""
-    def __init__(self, pct, size=64, tone="ok"):
-        super().__init__()
-        self.pct, self.tone = max(0.0, min(100.0, float(pct))), tone
-        self.v = 0.0
-        self.setFixedSize(size, size)
-        an = QtCore.QVariantAnimation(self)
-        an.setStartValue(0.0)
-        an.setEndValue(self.pct)
-        an.setDuration(900)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-        an.valueChanged.connect(self._st)
-
-        def _go():
-            try:
-                an.start()
-            except RuntimeError:  # أُغلقت صفحة اللعبة قبل بدء الحركة (تنقّل سريع)
-                pass
-        QtCore.QTimer.singleShot(120, _go)
-        self._an = an
-
-    def _st(self, v):
-        try:
-            self.v = float(v)
-            self.update()
-        except RuntimeError:
-            pass
-
-    def paintEvent(self, e):
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        m = 5.0
-        rc = QtCore.QRectF(self.rect()).adjusted(m, m, -m, -m)
-        pen = QtGui.QPen(QtGui.QColor(colors.get("panel3", "#33373F")), 6.0)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        p.drawEllipse(rc)
-        col = QtGui.QColor(colors.get("accent" if self.tone in ("ok", "info") else "warn", "#D7B46A"))
-        if self.v > 0.2:
-            g = QtGui.QConicalGradient(rc.center(), 90)
-            g.setColorAt(0, QtGui.QColor(colors.get("accent2", "#E2C586")) if self.tone in ("ok", "info") else col)
-            g.setColorAt(1, col)
-            pen = QtGui.QPen(QtGui.QBrush(g), 6.0)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setPen(pen)
-            p.drawArc(rc, 90 * 16, int(-360 * 16 * self.v / 100.0))
-        p.setPen(QtGui.QColor(colors.get("text", "#EDEDEF")))
-        f = p.font()
-        f.setWeight(QtGui.QFont.Weight.DemiBold)
-        f.setPixelSize(max(11, int(self.height() * 0.24)))
-        p.setFont(f)
-        # الرقم نهائي من البداية (كان يظهر «18%» بجانب «معرّبة بالكامل»)، والحلقة وحدها تمتلئ بحركة
-        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "%d%%" % int(round(self.pct)))
-
-class RecentRow(QtWidgets.QWidget):
-    """صف «كمّل اللعب»: آخر الألعاب التي لُعبت ببطاقات أعرض من بقية المكتبة."""
-    def __init__(self, tiles, avail):
-        super().__init__()
-        self.tiles, self.avail = tiles, avail
-        self.lay = QtWidgets.QHBoxLayout(self)
-        self.lay.setContentsMargins(0, 0, 0, 0)
-        self.lay.setSpacing(TileGrid.GAP)
-        for t in tiles:
-            self.lay.addWidget(t, 0, Qt.AlignmentFlag.AlignTop)
-        self.lay.addStretch(1)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-        self._w = 0
-        QtCore.QTimer.singleShot(0, self.relayout)
-
-    def relayout(self):
-        try:
-            a = int(self.avail())
-        except Exception:  # noqa
-            a = self.width()
-        if a < 100:
-            return
-        n = 3 if a >= 760 else 2
-        w = min(560, (a - TileGrid.GAP * (n - 1)) // n)
-        if w == self._w:
-            return
-        self._w = w
-        for i, t in enumerate(self.tiles):
-            t.setVisible(i < n)
-            if i < n:
-                t.set_width(w)
-                if getattr(t, "ago_pill", None) is not None:
-                    t.ago_pill.move(12, t.art.height() - t.ago_pill.height() - 12)
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self.relayout()
-
 class UiSound:
     """أصوات خفيفة للواجهة (نقرة ناعمة ونغمة اكتمال) تُولَّد برمجياً، وتُقفل من الإعدادات."""
     def __init__(self):
@@ -1668,144 +1599,4 @@ class UiSound:
                 e.play()
             except Exception:  # noqa
                 pass
-
-class CompareSlider(QtWidgets.QWidget):
-    """«قبل / بعد»: صندوق حوار فيه النص الأصلي يساراً والمعرّب يميناً، وفاصل تسحبه بالماوس لتقارن."""
-    def __init__(self, samples):
-        super().__init__()
-        self.samples = samples
-        self.i = 0
-        self.split = 1.0
-        self.drag = False
-        self.setMinimumHeight(150)
-        self.setCursor(Qt.CursorShape.SizeHorCursor)
-        self.setMouseTracking(True)
-        self._an = QtCore.QVariantAnimation(self)
-        self._an.setEasingCurve(QtCore.QEasingCurve.Type.InOutCubic)
-        self._an.valueChanged.connect(self._st)
-        self._swept = False
-
-    def showEvent(self, e):
-        super().showEvent(e)
-        if not self._swept:  # الحركة تبدأ حين يظهر فعلاً (كانت تبدأ مخفياً فيُرى الفاصل عالقاً قرب الحافة)
-            self._swept = True
-            QtCore.QTimer.singleShot(400, lambda: self.sweep())
-
-    def _st(self, v):
-        try:
-            self.split = float(v)
-            self.update()
-        except RuntimeError:
-            pass
-
-    def sweep(self):
-        try:
-            self._an.stop()
-            self._an.setDuration(1100)
-            self._an.setStartValue(1.0)
-            self._an.setEndValue(0.5)
-            self._an.start()
-        except RuntimeError:  # أُغلقت الصفحة قبل الحركة
-            pass
-
-    def next_sample(self):
-        if self.samples:
-            self.i = (self.i + 1) % len(self.samples)
-            self.sweep()
-
-    def mousePressEvent(self, e):
-        self._an.stop()
-        self.drag = True
-        self.mouseMoveEvent(e)
-
-    def mouseMoveEvent(self, e):
-        if self.drag:
-            x = e.position().x()
-            self.split = max(0.0, min(1.0, x / max(1, self.width())))
-            self.update()
-
-    def mouseReleaseEvent(self, e):
-        self.drag = False
-
-    def paintEvent(self, e):
-        if not self.samples:
-            return
-        src, dst = self.samples[self.i]
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        path = QtGui.QPainterPath()
-        path.addRoundedRect(r, 14, 14)
-        p.setClipPath(path)
-        x = r.left() + r.width() * self.split
-        inner = r.adjusted(16, 30, -16, -14)
-        f = p.font()
-        f.setPixelSize(13)
-        p.setFont(f)
-        # الأصل (يسار الفاصل)
-        p.save()
-        p.setClipRect(QtCore.QRectF(r.left(), r.top(), x - r.left(), r.height()), Qt.ClipOperation.IntersectClip)
-        p.fillRect(r, QtGui.QColor(20, 22, 30))
-        p.setPen(QtGui.QColor(225, 228, 235))
-        opt = QtGui.QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        opt.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
-        opt.setTextDirection(Qt.LayoutDirection.LeftToRight)
-        p.drawText(inner, src, opt)
-        self._chip(p, QtCore.QPointF(r.left() + 12, r.top() + 8), "قبل", QtGui.QColor(255, 255, 255, 40))
-        p.restore()
-        # المعرّب (يمين الفاصل)
-        p.save()
-        p.setClipRect(QtCore.QRectF(x, r.top(), r.right() - x, r.height()), Qt.ClipOperation.IntersectClip)
-        acc = QtGui.QColor(colors.get("accent", "#D7B46A"))
-        bg = QtGui.QColor(24, 30, 32)
-        p.fillRect(r, bg)
-        g = QtGui.QLinearGradient(r.topRight(), r.bottomLeft())
-        a1 = QtGui.QColor(acc)
-        a1.setAlpha(38)
-        a2 = QtGui.QColor(acc)
-        a2.setAlpha(0)
-        g.setColorAt(0, a1)
-        g.setColorAt(1, a2)
-        p.fillRect(r, g)
-        p.setPen(QtGui.QColor(240, 242, 245))
-        opt2 = QtGui.QTextOption(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        opt2.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
-        opt2.setTextDirection(Qt.LayoutDirection.RightToLeft)
-        f2 = p.font()
-        f2.setPixelSize(14)
-        p.setFont(f2)
-        p.drawText(inner, dst, opt2)
-        ca = QtGui.QColor(acc)
-        ca.setAlpha(70)
-        self._chip(p, QtCore.QPointF(r.right() - 12, r.top() + 8), "بعد", ca, right=True)
-        p.restore()
-        p.setClipping(False)
-        # الفاصل ومقبضه
-        pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 220), 2)
-        p.setPen(pen)
-        p.drawLine(QtCore.QPointF(x, r.top()), QtCore.QPointF(x, r.bottom()))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QtGui.QColor(255, 255, 255))
-        c = QtCore.QPointF(x, r.center().y())
-        p.drawEllipse(c, 11, 11)
-        p.setPen(QtGui.QPen(QtGui.QColor(30, 30, 34), 1.8))
-        for d_ in (-1, 1):
-            p.drawLine(QtCore.QPointF(c.x() + d_ * 3, c.y() - 4), QtCore.QPointF(c.x() + d_ * 6.5, c.y()))
-            p.drawLine(QtCore.QPointF(c.x() + d_ * 6.5, c.y()), QtCore.QPointF(c.x() + d_ * 3, c.y() + 4))
-        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 30), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(r, 14, 14)
-
-    def _chip(self, p, pt, text, bg, right=False):
-        f = p.font()
-        f.setPixelSize(11)
-        f.setWeight(QtGui.QFont.Weight.DemiBold)
-        p.setFont(f)
-        w = QtGui.QFontMetricsF(f).horizontalAdvance(text) + 16
-        rc = QtCore.QRectF(pt.x() - w if right else pt.x(), pt.y(), w, 18)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(bg)
-        p.drawRoundedRect(rc, 9, 9)
-        p.setPen(QtGui.QColor(255, 255, 255))
-        p.drawText(rc, int(Qt.AlignmentFlag.AlignCenter), text)
 

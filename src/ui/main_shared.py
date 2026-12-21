@@ -84,7 +84,7 @@ def shared_login(self, then):
     v = QtWidgets.QVBoxLayout(d)
     v.addWidget(label("المشاركة والتقييم يحتاجان حساب GitHub (مجاني) — هكذا نمنع الرفع العشوائي.\n"
                       "لا نطلب كلمة مرور: افتح الصفحة وأدخل هذا الرمز ووافق.", None, True))
-    code = label("⏳ …", "bigCount")
+    code = label("⏳ …", "h2")
     code.setAlignment(Qt.AlignmentFlag.AlignCenter)
     code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     v.addWidget(code)

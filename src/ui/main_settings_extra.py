@@ -407,10 +407,6 @@ def filter_btn_text(self, btn, groups):
         pass
 
 
-def lib_filter_label(self):
-    self.filter_btn_text(self.lib_filter_btn, [("", self.lib_filter_cb)])
-
-
 def stores_filter_label(self):
     self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)])
 
@@ -421,8 +417,9 @@ def lib_reset_view(self):
     try:
         if hasattr(self, "lib_search"):
             self.lib_search.clear()
-        self.lib_filter_cb.setCurrentIndex(0)
-        self.lib_filter_label()
+        cfg["lib_win"] = False
+        self.lib_source = "all"
+        self.lib_filter_set("all")
     except RuntimeError:
         pass
     self.refresh_library()

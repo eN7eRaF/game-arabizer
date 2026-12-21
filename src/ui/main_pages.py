@@ -479,9 +479,6 @@ def build_settings_shell(self, cards):
 
     # قسم «عام»: صفوف بأيقونة وعنوان ووصف والزر في الطرف
     theme_b = button("تبديل", "pillBtn", self.toggle_theme)
-    hero_cb = QtWidgets.QCheckBox()
-    hero_cb.setChecked(bool(cfg.get("lib_hero", False)))
-    hero_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_hero", bool(on)), save_cfg(cfg), self.refresh_library()))
     rep_tok = QtWidgets.QLineEdit(cfg.get("gh_report_token") or "")
     rep_tok.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
     rep_tok.setPlaceholderText("مفتاح GitHub (github_pat_…)")
@@ -545,7 +542,7 @@ def build_settings_shell(self, cards):
     snd_cb.toggled.connect(lambda on: (cfg.__setitem__("ui_sounds", bool(on)), save_cfg(cfg),
                                        on and getattr(qt_gui, "snd", None) and qt_gui.snd.play("chime")))
     amb_cb = QtWidgets.QCheckBox()
-    amb_cb.setChecked(cfg.get("ambient", True) is not False)
+    amb_cb.setChecked(bool(cfg.get("ambient", False)))
     amb_cb.toggled.connect(lambda on: (cfg.__setitem__("ambient", bool(on)), save_cfg(cfg)))
     vid_cb = QtWidgets.QCheckBox()
     vid_cb.setChecked(cfg.get("media_autoplay", True) is not False)
@@ -597,8 +594,7 @@ def build_settings_shell(self, cards):
             srow("gamepad", "وضع الشاشة الكبيرة",
                  "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
                  self.big_combo),
-            srow("history", "صف «كمّل اللعب»", "آخر 3 ألعاب لعبتها ببطاقات عريضة أعلى المكتبة", rec_cb),
-            srow("image", "لافتة «تابع اللعب»", "عرض آخر لعبة لعبتها بصورة كبيرة أعلى المكتبة", hero_cb),
+            srow("history", "بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة", rec_cb),
             srow("flag", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
                  button("عرض", "pillBtn",
                         lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),

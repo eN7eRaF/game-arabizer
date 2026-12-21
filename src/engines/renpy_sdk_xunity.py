@@ -379,8 +379,8 @@ def fmt_playtime(sec):
     if sec < 60:
         return ""
     if sec < 3600:
-        return "%d دقيقة لعب" % (sec // 60)
-    return "%.1f ساعة لعب" % (sec / 3600.0)
+        return ar_n(sec // 60, "دقيقة", "دقيقتان", "دقائق", "دقيقة")
+    return ar_n(int(round(sec / 3600.0)), "ساعة", "ساعتان", "ساعات", "ساعة")
 
 
 # ---------------- Unity: قراءة/حفظ ترجمات XUnity من المحرر ----------------

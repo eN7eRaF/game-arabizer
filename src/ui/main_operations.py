@@ -445,6 +445,8 @@ def build_game_menu(self, p, it):
     sa.setToolTip("لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من الشاشة ويعرض العربية فوقه، "
                   "ويحفظ الترجمات للمرات القادمة")
     sa.toggled.connect(lambda on, p=p: main.screen_game_toggle(p, on))
+    if p and os.path.isdir(p):
+        t.addAction("🎯  تحديد منطقة ترجمة الشاشة…", lambda *_: main.screen_region_ui(p))
     t.addSeparator()
     t.addAction("📤  تصدير التعريب (لجهاز آخر)…", lambda *_: main.tr_export_ui(p))
     t.addAction("📥  استيراد تعريب…", lambda *_: main.tr_import_ui(p))
@@ -680,65 +682,6 @@ def live_tr_toggle(self, p, on):
     self.statusBar().showMessage(("🪄 فعّلت" if on else "⏸ أوقفت") + " الترجمة الاحتياطية أثناء اللعب لهذه اللعبة"
                                  + (" — تسري من التشغيل القادم" if running else ""), 8000)
 
-def hover_open(self, btn, opener, delay=220):
-    """يفتح قائمة الزر بمجرد مرور الماوس عليه، ويغلقها إذا ابتعد الماوس عنها وعن الزر."""
-    main = self
-
-    class _Hover(QtCore.QObject):
-        def __init__(s):
-            super().__init__(btn)
-            s.t = QtCore.QTimer(s, singleShot=True, interval=delay)
-            s.t.timeout.connect(s.fire)
-
-        def eventFilter(s, obj, ev):
-            k = ev.type()
-            if k == QtCore.QEvent.Type.Enter:
-                s.t.start()
-            elif k in (QtCore.QEvent.Type.Leave, QtCore.QEvent.Type.MouseButtonPress):
-                s.t.stop()
-            return False
-
-        def fire(s):
-            try:
-                if not btn.isVisible() or not btn.isEnabled() or not btn.underMouse():
-                    return
-            except RuntimeError:
-                return
-            if QtWidgets.QApplication.activePopupWidget() is not None or not main.isActiveWindow():
-                return
-            guard = QtCore.QTimer(btn, interval=150)
-            miss = [0]
-
-            def check():
-                pop = QtWidgets.QApplication.activePopupWidget()
-                if pop is None:
-                    guard.stop()
-                    guard.deleteLater()
-                    return
-                cur = QtGui.QCursor.pos()
-                try:
-                    inside = btn.rect().contains(btn.mapFromGlobal(cur))
-                except RuntimeError:
-                    inside = False
-                for w in QtWidgets.QApplication.topLevelWidgets():
-                    if isinstance(w, QtWidgets.QMenu) and w.isVisible() \
-                            and w.frameGeometry().adjusted(-24, -24, 24, 24).contains(cur):
-                        inside = True
-                        break
-                miss[0] = 0 if inside else miss[0] + 1
-                if miss[0] >= 4:  # ~0.6 ثانية بعيد عن القائمة والزر
-                    guard.stop()
-                    while QtWidgets.QApplication.activePopupWidget() is not None:
-                        QtWidgets.QApplication.activePopupWidget().close()
-            guard.timeout.connect(check)
-            guard.start()
-            opener()
-
-    h = _Hover()
-    btn.installEventFilter(h)
-    btn._hover_open = h
-    return h
-
 def verify_ui(self, p):
     try:
         info, proj = load_project(p, Callbacks(log=lambda m: None, status=lambda m: None))
@@ -785,26 +728,17 @@ def set_play_state(self, p, state):
     try:
         b.setProperty("pstate", state)
         if state == "running":
-            b.setIcon(make_icon("stop", "#191B20", 18))
-            b.setText("  إنهاء اللعبة")
+            b.setIcon(make_icon("stop", colors["on_accent"], 18))
+            b.setText(" إنهاء اللعبة")
             b.setEnabled(True)
         elif state == "starting":
             b.setIcon(QtGui.QIcon())
             b.setText("جاري التشغيل…")
             b.setEnabled(False)
         else:
-            b.setIcon(make_icon("play", "#191B20", 18))
-            try:  # لعبة معرّبة: «العب معرّبة» بدل «تشغيل» (زر التعريب يختفي)
-                e_ = lib_get(p) or {}
-                arab = game_status(e_)[1] in ("ok", "info") and not e_.get("original")
-            except Exception:  # noqa
-                arab = False
-            b.setText("  العب معرّبة" if arab else "  تشغيل")
+            b.setIcon(make_icon("play", colors["on_accent"], 18))
+            b.setText(" العب")  # بالعربية أو بلغتها الأصلية: يختارها السطر الذي فوق الزر
             b.setEnabled(os.path.exists(p))
-        b.adjustSize()
-        st = getattr(self, "game_stage", None)
-        if st is not None:
-            st.relayout_bar()
     except RuntimeError:
         pass
 
@@ -1173,8 +1107,7 @@ def sync_running(self, p):
         if getattr(self, "game_path", None) == p and hasattr(self, "game_play"):
             self.set_play_state(p, "running" if on else "idle")
         if getattr(self, "hero_path", None) == p:
-            self.hero_play.setText("●  قيد التشغيل" if on else "▶  تشغيل")
-            self.hero_play.setEnabled(not on)
+            self.hero_play_sync()
     except RuntimeError:
         pass
 
@@ -1185,7 +1118,7 @@ def fetch_cover(self, e):
     def job():
         c = find_cover(e, allow_net=True)
         if c:
-            self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(find_wide(e, allow_net=False) or c))
+            self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(c))
     threading.Thread(target=job, daemon=True).start()
 
 

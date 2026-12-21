@@ -82,7 +82,7 @@ if cfg.get("start_page") == "last" and not big_wanted():  # الصفحة عند 
 if not cfg.get("onboarded"):
     def _onb():
         cfg["onboarded"] = True
-        cfg["ui_seen"] = "5.54"  # مستخدم جديد: لا داعي لإشعار «الجديد»
+        cfg["ui_seen"] = "5.109"  # مستخدم جديد: لا داعي لإشعار «الجديد»
         save_cfg(cfg)
         try:
             w._onb = Onboarding(w.centralWidget(), lambda: None)
@@ -93,12 +93,12 @@ if not cfg.get("onboarded"):
     else:
         cfg["onboarded"] = True
         save_cfg(cfg)
-if cfg.get("ui_seen") != "5.54":  # تعريف بالواجهة الجديدة (مرة واحدة)
-    cfg["ui_seen"] = "5.54"
+if cfg.get("ui_seen") != "5.109":  # تعريف بالواجهة الجديدة (مرة واحدة)
+    cfg["ui_seen"] = "5.109"
     save_cfg(cfg)
     QtCore.QTimer.singleShot(1800, lambda: w.toast(
-        "واجهة جديدة ✨", "ألوان تمييز تختارها من الإعدادات، أصوات خفيفة، إضاءة الغلاف، وتجميع المكتبة حسب المحرك أو المصدر.",
-        "ok", [("جميل", lambda: None)], 9000))
+        "تصميم جديد", "حسابات المنصات صارت في صفحة «المنصات»، والترتيب في زر ⋮ فوق الأغلفة، وإعدادات كل لعبة أسفل صفحتها.",
+        "ok", [("حسناً", lambda: None)], 9000))
 _rb = _guard_rolled_back_info()
 if _rb:
     # رجعنا تلقائياً من إصدار توقف عند التشغيل: إشعار واضح بدل «أُغلق فجأة»
