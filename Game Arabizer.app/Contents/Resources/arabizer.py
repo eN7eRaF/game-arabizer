@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.114.1"
+VERSION = "5.115.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6341,6 +6341,14 @@ def tr_recent_add(stop, pairs):
     recent.extend(sorted(good, key=lambda x: -len(x[0]))[:2])
 
 
+# النماذج تلطّف من نفسها: تستبدل الشتيمة بكلمة مهذبة والمشهد الجريء بتلميح، فينكسر صوت الشخصية ومعنى السطر
+FAITHFUL_RULE = (
+    "Be faithful to the author: render insults, swearing, slang, violence and adult themes with Arabic wording of the same "
+    "meaning and the same strength, in the voice of the character who says it. Never soften, censor, omit, moralize, or "
+    "replace a word with a vague euphemism, and never make a line cruder than the original. "
+    "The one exception: if a string sexualizes a minor, return that string unchanged. ")
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -6377,6 +6385,7 @@ class Translator:
         self._edge = (None, 0)
         self.source_lang = source_lang or "auto"
         self.notes = notes
+        self.faithful = True  # الألفاظ بقوتها في الأصل (الإعدادات ← الترجمة)
 
     def _prompt(self):
         p = ("You are a professional video game localizer. Translate every string in the JSON array into natural "
@@ -6384,6 +6393,7 @@ class Translator:
              "Tokens like ⟦0⟧ or ⟦G0⟧ are placeholders/tags/fixed terms: keep each one exactly, in a sensible position. "
              "The strings are consecutive lines from the same game, in order: use the neighbouring lines as context "
              "for who is speaking, gender agreement, tone and pronouns, and keep every name and term consistent. "
+             + (FAITHFUL_RULE if self.faithful else "") +
              "Do not add explanations. Return ONLY a JSON array of strings with the same length and order.")
         if self.notes.strip():
             p += "\nGame context / glossary from the user:\n" + self.notes.strip()
@@ -16019,11 +16029,10 @@ class LiveServer:
         self.on_event = on_event or (lambda kind, text: None)
         self.mem_path = os.path.join(CACHE_DIR, "live_memory.json")
         self.memory = {}
-        try:
-            self.memory = json.load(open(self.mem_path, encoding="utf-8"))
-        except Exception:  # noqa
-            pass
+        self.new = {}  # ما تُرجم هنا ولم يُحفظ بعد: نضيفه إلى الملف ولا نكتب نسختنا كلها فوقه
+        self.mem_sig = None
         self.lock = threading.Lock()
+        self.reload()
         self.count = 0
         self.httpd = None
         self.q = queue.Queue()
@@ -16093,7 +16102,7 @@ class LiveServer:
             with self.lock:
                 for t, v in res.items():
                     if v:
-                        self.memory[t] = v
+                        self.memory[t] = self.new[t] = v
                         self.count += 1
                 evs = [self.inflight.pop(t, None) for t in texts]
             if self.count and self.count % 10 < len(res):
@@ -16104,7 +16113,23 @@ class LiveServer:
                 if ev:
                     ev.set()
 
+    def reload(self):
+        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً."""
+        try:
+            st = os.stat(self.mem_path)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return
+        if sig == self.mem_sig:
+            return
+        d = _live_memory()
+        with self.lock:
+            self.mem_sig = sig
+            self.memory.update(d)
+            self.memory.update(self.new)
+
     def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
+        self.reload()
         if is_data_text(text):  # أسماء حفظ/معرّفات/تواريخ: تبقى كما هي (اللعبة قد تقرأها من الواجهة)
             return text
         if looks_like_name(text) or known_ui(text):
@@ -16155,11 +16180,14 @@ class LiveServer:
         return n
 
     def save(self):
+        with self.lock:
+            new, self.new = self.new, {}
         try:
-            os.makedirs(CACHE_DIR, exist_ok=True)
-            json.dump(self.memory, open(self.mem_path, "w", encoding="utf-8"), ensure_ascii=False)
-        except Exception:  # noqa
-            pass
+            live_memory_add(new)
+        except Exception as ex:  # noqa
+            print("live_memory:", ex)
+            with self.lock:
+                self.new = dict(new, **self.new)
 
     def start(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16347,10 +16375,12 @@ def make_translator(cfg, root=None):
     if kin:  # للذكاء الاصطناعي: كلمات القرابة تُترجم بمعناها مع الضمير الصحيح (your Sis ← أختك)
         notes += ("\nFamily terms used as character names (translate by meaning with the right possessive, "
                   "e.g. 'your Sis' = أختك): " + ", ".join("%s = %s" % (a, b) for a, b in kin[:20]))
-    return Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
+    t = Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
                       cfg.get("base_url", "").strip(), (cfg.get("source_lang") or "auto").strip(),
                       notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""),
                       expand=actor_words(root))
+    t.faithful = cfg.get("faithful", True) is not False
+    return t
 
 
 # ---------------- ترجمة سريعة أولاً ثم تحسين بالنموذج المحلي في الخلفية ----------------
@@ -17610,6 +17640,8 @@ def game_update_check(root):
         return None
     changed, newest = [], 0
     for rel, old in (fp.get("files") or {}).items():
+        if rel.replace("\\", "/").startswith("BepInEx/"):
+            continue  # ملفات إضافتنا: تكتبها اللعبة كل تشغيل (الإعدادات والحالة)، وليست تحديثاً لها (Chained Echoes)
         st = _fp_stat(os.path.join(root, rel))
         if st and st != old:
             changed.append(rel)
@@ -26156,11 +26188,71 @@ def _xunity_files(root):
     return [p for p in _walk_files(tdir, {".txt"}) if os.sep + "Text" + os.sep in p or "/Text/" in p]
 
 
+_LIVE_LOCK = threading.RLock()
+
+
 def _live_memory():
     try:
-        return json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+        with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
+            return json.load(f)
     except Exception:  # noqa
         return {}
+
+
+def live_memory_add(new):
+    """يضيف ترجمات إلى الذاكرة المشتركة live_memory.json دون أن يمحو ما فيها. الكتابة في ملف مؤقت ثم استبدال:
+    توقف في منتصفها لا يُتلف الذاكرة."""
+    if not new:
+        return
+    p = os.path.join(CACHE_DIR, "live_memory.json")
+    with _LIVE_LOCK:
+        d = _live_memory()
+        if not d and os.path.isfile(p) and os.path.getsize(p) > 2:  # تالفة: نحتفظ بها جانباً بدل الكتابة فوقها
+            os.replace(p, p + ".bad")
+        d.update(new)
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        for i in range(12):
+            try:
+                os.replace(p + ".tmp", p)
+                break
+            except PermissionError:  # ويندوز: برنامج آخر يفتح الملف لحظة
+                if i == 11:
+                    raise
+                time.sleep(0.05)
+
+
+def unarabize(shown):
+    """النص كما كُتب للعبة (حروف متصلة ومعكوسة) ← العربية العادية، أو None إن لم يرجع مطابقاً تماماً."""
+    import unicodedata
+    out = []
+    for ln in shown.split("\n"):
+        s = unicodedata.normalize("NFKC", _visual_line(ln)) if has_arabic(ln) else ln
+        if arabize(s, "reshape_reverse", 0) != ln:
+            return None
+        out.append(s)
+    return "\n".join(out)
+
+
+def unity_prefill_recover(root, have):
+    """ترجمات ملف الترجمة المسبقة التي ضاعت من الذاكرة: {الأصل: الترجمة}. نأخذ ما يرجع مطابقاً فقط."""
+    out = {}
+    try:
+        txt, _ = _read_text(os.path.join(root, "BepInEx", "Translation", "ar", "Text", XUNITY_PREFILL))
+    except OSError:
+        return out
+    for line in txt.splitlines():
+        kv = KvHandler._split(line)
+        if not kv:
+            continue
+        k = kv[0].replace("\\=", "=").replace("\\n", "\n")
+        if k in have:
+            continue
+        v = unarabize(kv[1].replace("\\n", "\n"))
+        if v and has_arabic(v):
+            out[k] = v if "\n" in k else v.replace("\n", " ")  # أسطر أضافها طول السطر، لا الكاتب
+    return out
 
 
 def unity_load(info):
@@ -26186,6 +26278,13 @@ def unity_load(info):
         mem.update({k: v for k, v in d.get("memory", d).items() if v and k in seen})
     except Exception:  # noqa
         pass
+    if len(mem) < len(keys):
+        try:
+            back = {k: v for k, v in unity_prefill_recover(info["root"], mem).items() if k in seen}
+            mem.update(back)
+            live_memory_add(back)  # تُسترجع مرة واحدة (نحو 5 ثوانٍ لـ 29 ألف نص)
+        except Exception as ex:  # noqa
+            print("unity_prefill_recover:", ex)
     return keys, mem
 
 
@@ -26234,19 +26333,18 @@ def unity_save(info, mem, wrap=0, log=print):
                 lines[i] = kv[0] + "=" + arabize(match_lines(k, mem[k]), "reshape_reverse", wrap).replace("\n", "\\n")
                 n += 1
         _write_text(p, "\n".join(lines) + "\n", bom)
-    live = _live_memory()
-    live.update({k: v for k, v in mem.items() if v})
     try:
-        json.dump(live, open(os.path.join(CACHE_DIR, "live_memory.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    except Exception:  # noqa
-        pass
+        live_memory_add({k: v for k, v in mem.items() if v})
+    except Exception as ex:  # noqa
+        log("تعذر حفظ ذاكرة الترجمة: %s" % ex)
     if n:
         log("حُفظت %d ترجمة في ملفات XUnity (اضغط Alt+R داخل اللعبة لإعادة تحميلها)" % n)
-    if unity_assets_index(info["root"]):
-        # الطبقة الأساسية: الترجمة مكتوبة داخل ملفات اللعبة نفسها
+    if any(mem.values()):  # نسخة في مجلد اللعبة نفسها: تبقى لها مهما حدث للذاكرة المشتركة
         _write_text(os.path.join(info["root"], BACKUP_DIR, "memory.json"),
                     json.dumps({"app": "GameArabizer", "version": VERSION,
                                 "memory": {k: v for k, v in mem.items() if v}}, ensure_ascii=False, indent=1))
+    if unity_assets_index(info["root"]):
+        # الطبقة الأساسية: الترجمة مكتوبة داخل ملفات اللعبة نفسها
         n += unity_assets_apply(info["root"], mem, game_mode(info), wrap, log)
     return n
 
@@ -43666,6 +43764,10 @@ def qt_gui():
             self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                         "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
             self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
+            self.faithful = Switch()
+            self.faithful.setObjectName("faithfulTr")
+            self.faithful.setChecked(cfg.get("faithful", True) is not False)
+            self.faithful.toggled.connect(lambda on: (cfg.__setitem__("faithful", bool(on)), save_cfg(cfg)))
             self.unity_prefill = Switch()
             self.unity_prefill.setObjectName("unityPrefill")
             self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
@@ -43902,6 +44004,8 @@ def qt_gui():
             self.live_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
             live_row.layout().itemAt(0).layout().addWidget(self.live_lbl)
             during = [
+                srow("بلا تلطيف", "الشتائم والألفاظ الجريئة بقوتها كما كتبها المؤلف. مع خدمات الذكاء الاصطناعي؛ "
+                     "ألفاظ Google وMicrosoft لا يمكن التحكم فيها.", self.faithful),
                 srow("ترجم بسرعة أولاً، ثم حسّن", "مع النموذج المحلي: تلعب خلال دقائق، ويستبدل النموذج الترجمات تدريجياً في الخلفية.",
                      self.fast_first),
                 srow("حسّن تلقائياً بعد Google وMicrosoft", "يمر الذكاء الاصطناعي على الترجمة وأنت تلعب، إن كان عندك مفتاح.",
@@ -49460,7 +49564,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7142), ('engines/godot_kirikiri.py', 8486), ('engines/libgdx_java.py', 9271), ('platform/install_patches.py', 9958), ('engines/unity_infile.py', 11003), ('engines/fonts_live_hooks.py', 12864), ('engines/renpy_runtime.py', 14430), ('engines/renpy_web.py', 15401), ('translation/original_mode.py', 15505), ('translation/names_live_server.py', 15654), ('translation/controller.py', 16245), ('library/library.py', 17178), ('library/covers_sgdb.py', 18074), ('library/youtube.py', 19187), ('library/versions_discovery.py', 19329), ('library/stores.py', 19899), ('library/storage.py', 20980), ('library/downloads.py', 21172), ('library/game_versions.py', 21763), ('library/shops.py', 21926), ('runners/wine_nwjs.py', 22476), ('runners/qsp_mkxp.py', 23293), ('runners/godot_runner.py', 24640), ('runners/love_nw_runner.py', 24782), ('runners/electron_runner.py', 24963), ('support/reports.py', 25080), ('engines/renpy_sdk_xunity.py', 25767), ('translation/arabize_game.py', 26301), ('screen/screen_core.py', 26768), ('ui/cli.py', 28723), ('ui/tk_gui.py', 28788), ('ui/qt_config.py', 29353), ('ui/qt_start.py', 29885), ('ui/widgets_basic.py', 30072), ('ui/widgets_pages.py', 32057), ('bigscreen/big_shelf.py', 33915), ('ui/screen_overlay.py', 34233), ('ui/web_portal.py', 35015), ('ui/main_window.py', 35066), ('bigscreen/main_bigscreen.py', 35407), ('ui/main_library.py', 35547), ('ui/main_game_page.py', 36323), ('ui/main_game_quality.py', 37349), ('ui/main_operations.py', 37510), ('ui/main_downloads.py', 38814), ('ui/main_game_update.py', 39380), ('ui/main_play.py', 39629), ('ui/main_screen.py', 40120), ('update/main_update.py', 40656), ('ui/main_accounts_media.py', 40801), ('ui/main_stores.py', 41597), ('ui/main_shops.py', 42304), ('ui/main_web.py', 42948), ('ui/main_pages.py', 43194), ('ui/main_settings_extra.py', 44305), ('ui/main_nav.py', 44794), ('ui/main_jobs.py', 45004), ('ui/main_editor.py', 45761), ('ui/main_shared.py', 46139), ('bigscreen/gamepad.py', 46465), ('ui/qt_run.py', 47602), ('update/runtime_update.py', 47769), ('update/web_helper.py', 47984), ('update/sync.py', 48356), ('library/shared_library.py', 48586), ('update/icons.py', 49002), ('update/launch.py', 49464)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6724), ('engines/html_unreal_wolf.py', 7152), ('engines/godot_kirikiri.py', 8496), ('engines/libgdx_java.py', 9281), ('platform/install_patches.py', 9968), ('engines/unity_infile.py', 11013), ('engines/fonts_live_hooks.py', 12874), ('engines/renpy_runtime.py', 14440), ('engines/renpy_web.py', 15411), ('translation/original_mode.py', 15515), ('translation/names_live_server.py', 15664), ('translation/controller.py', 16273), ('library/library.py', 17208), ('library/covers_sgdb.py', 18106), ('library/youtube.py', 19219), ('library/versions_discovery.py', 19361), ('library/stores.py', 19931), ('library/storage.py', 21012), ('library/downloads.py', 21204), ('library/game_versions.py', 21795), ('library/shops.py', 21958), ('runners/wine_nwjs.py', 22508), ('runners/qsp_mkxp.py', 23325), ('runners/godot_runner.py', 24672), ('runners/love_nw_runner.py', 24814), ('runners/electron_runner.py', 24995), ('support/reports.py', 25112), ('engines/renpy_sdk_xunity.py', 25799), ('translation/arabize_game.py', 26399), ('screen/screen_core.py', 26866), ('ui/cli.py', 28821), ('ui/tk_gui.py', 28886), ('ui/qt_config.py', 29451), ('ui/qt_start.py', 29983), ('ui/widgets_basic.py', 30170), ('ui/widgets_pages.py', 32155), ('bigscreen/big_shelf.py', 34013), ('ui/screen_overlay.py', 34331), ('ui/web_portal.py', 35113), ('ui/main_window.py', 35164), ('bigscreen/main_bigscreen.py', 35505), ('ui/main_library.py', 35645), ('ui/main_game_page.py', 36421), ('ui/main_game_quality.py', 37447), ('ui/main_operations.py', 37608), ('ui/main_downloads.py', 38912), ('ui/main_game_update.py', 39478), ('ui/main_play.py', 39727), ('ui/main_screen.py', 40218), ('update/main_update.py', 40754), ('ui/main_accounts_media.py', 40899), ('ui/main_stores.py', 41695), ('ui/main_shops.py', 42402), ('ui/main_web.py', 43046), ('ui/main_pages.py', 43292), ('ui/main_settings_extra.py', 44409), ('ui/main_nav.py', 44898), ('ui/main_jobs.py', 45108), ('ui/main_editor.py', 45865), ('ui/main_shared.py', 46243), ('bigscreen/gamepad.py', 46569), ('ui/qt_run.py', 47706), ('update/runtime_update.py', 47873), ('update/web_helper.py', 48088), ('update/sync.py', 48460), ('library/shared_library.py', 48690), ('update/icons.py', 49106), ('update/launch.py', 49568)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
