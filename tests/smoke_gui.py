@@ -1571,6 +1571,9 @@ def drive():
         yield 800
         assert w.big_bar.isVisible(), "شريط الشاشة الكبيرة لم يظهر"
         assert app.font().pixelSize() == 19, "خط الشاشة الكبيرة لم يُطبّق"
+        if w.pages.currentIndex() == 0 and w.shelf.isVisible():
+            assert not w.pad.ring.isVisible() and type(w.pad.cur).__name__ == "BigCover", \
+                "التحديد عند فتح الشاشة الكبيرة ليس على غلاف: %r" % w.pad.cur
         for size in ((1280, 800), (1920, 1080), (1280, 800)):
             w.resize(*size)
             yield 200

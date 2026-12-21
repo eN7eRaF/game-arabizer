@@ -557,6 +557,8 @@ class PadNav(QtCore.QObject):
 
     # ---------- إظهار وإخفاء مؤشر التحديد ----------
     def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Type.Resize and obj is self.main and self.ring.isVisible():
+            QtCore.QTimer.singleShot(0, self._place)  # ملء الشاشة يصل بعد التحديد: الإطار يلحق بعنصره
         if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not BIGMODE["on"]:
             self.ring.hide()
             self.hint.hide()

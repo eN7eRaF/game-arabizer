@@ -64,12 +64,15 @@ def big_shelf_sync(self):
     """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
     on = bool(BIGMODE["on"] and not self.big_grid and self.home_stack.currentIndex() == 1
               and not self.lib_search.text().strip())
+    new = on and self.shelf.isHidden()
     self.home_page.setVisible(not on)
     self.shelf.setVisible(on)
     self.big_col.update()
     pad = getattr(self, "pad", None)
     if pad is not None:
         pad.hints()
+        if new:  # ظهر الصف بعد اختيار اليد لأول عنصر: التحديد على الغلاف لا على زر في الشريط العلوي
+            QtCore.QTimer.singleShot(0, lambda: pad.on_shelf() and pad._set(pad._first()))
 
 def big_grid_set(self, on):
     self.big_grid = bool(on)
