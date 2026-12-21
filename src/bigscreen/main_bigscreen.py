@@ -1,6 +1,6 @@
 # @arabizer-part indent=8
 # ================= وضع الشاشة الكبيرة =================
-BIG_TABS = [("المكتبة", 0), ("ألعابي في المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
+BIG_TABS = [("المكتبة", 0), ("المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
 
 def build_big_bar(self):
     """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
@@ -92,10 +92,13 @@ def set_big(self, on, remember=False):
     app.setFont(f)
     app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
     self.big_bar.setVisible(on)
+    self.lib_kbd.setVisible(not on and not self.lib_search.text())
+    self.cont_card.setMinimumHeight(290 if on else 220)
+    self.refresh_library()  # التبويبات والأغلفة بمقاس الوضع الجديد
     self.side_wrap.setVisible(not on and self.pages.currentIndex() != 3)
     hs = getattr(self, "home_side", None)  # عمود الحسابات بعرض ثابت: يُقطع بالخط الكبير، فنخفيه
     if hs is not None:
-        hs.setVisible(not on and self.pages.width() >= 1020)
+        hs.setVisible(not on and self.pages.width() >= 960)
     self.big_sync()
     if on:
         self.showFullScreen()

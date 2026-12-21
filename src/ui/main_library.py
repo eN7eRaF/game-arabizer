@@ -1,5 +1,7 @@
 # @arabizer-part indent=8
-# ================= الصفحة الرئيسية: مكتبة الألعاب =================
+# ================= الصفحة الرئيسية: مكتبة الألعاب («السهل الممتنع») =================
+LIB_SORTS = ("آخر نشاط", "الاسم (أ - ي)", "وقت اللعب", "تجميع حسب المحرك", "تجميع حسب المصدر")
+
 def build_home(self):
     main_ = self
 
@@ -20,97 +22,61 @@ def build_home(self):
             g.setColorAt(1, c2)
             p.fillRect(self.rect(), g)
 
-        def showEvent(self, ev):
-            super().showEvent(ev)
-            QtCore.QTimer.singleShot(0, main_.align_side)
-
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
-            main_.align_side()
-            side = getattr(main_, "home_side", None)
-            if side is not None:
-                side.setVisible(self.width() >= 1020 and not BIGMODE["on"])  # الشاشة الكبيرة: الألعاب فقط
-            for g in getattr(main_, "grids", []):
-                try:
-                    g.relayout()
-                except RuntimeError:
-                    pass
+            w = self.width()
+            m = 48 if w >= 900 else 28
+            outer.setContentsMargins(m - 14, 32, m, 0)  # شريط التمرير (يساراً) في الهامش لا فوق الأغلفة
+            main_.lib_search.setFixedWidth(300 if w >= 900 else 220)
     page = HomePage()
     self.home_page = page
-    outer = QtWidgets.QHBoxLayout(page)
-    outer.setContentsMargins(26, 22, 30, 0)
-    outer.setSpacing(30)
-    left = QtWidgets.QVBoxLayout()
-    left.setSpacing(18)
+    outer = QtWidgets.QVBoxLayout(page)
+    outer.setSpacing(24)
+    left = outer
 
-    ttl = QtWidgets.QLabel("ألعابي")
-    ttl.setStyleSheet("font-size: 40px; font-weight: 300; background: transparent;")
-    ttl.setContentsMargins(0, 0, 0, 6)  # نقاط الياء تنزل تحت السطر في الخط الخفيف
-    left.addWidget(ttl)
-    # ---- شريط الأدوات: التصفية والترتيب والإضافة والبحث ----
-    hdr = QtWidgets.QHBoxLayout()
-    hdr.setSpacing(12)
-    self.lib_filter = cfg.get("lib_filter", "all")
-    self.lib_filter_cb = QtWidgets.QComboBox()
-    self.lib_filter_cb.setObjectName("pillCombo")
-    self.lib_filter_cb.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
-    for k, t in (("all", "الكل"), ("done", "معرّبة"), ("part", "قيد التعريب"), ("none", "غير معرّبة"),
-                 ("win", "ألعاب ويندوز")):
-        if k == "win":
-            self.lib_filter_cb.addItem(brand_icon("windows", "#E8EAF0", 16), t, k)
-        else:
-            self.lib_filter_cb.addItem(t, k)
-    self.lib_filter_cb.setCurrentIndex(max(0, self.lib_filter_cb.findData(self.lib_filter)))
-
-    def _filter_changed(_i):
-        self.lib_filter = self.lib_filter_cb.currentData() or "all"
-        cfg["lib_filter"] = self.lib_filter
-        save_cfg(cfg)
-        self.refresh_library()
-    self.lib_filter_cb.currentIndexChanged.connect(_filter_changed)
-    self.lib_filter_cb.hide()  # تُختار من لوحة «فلترة» الزجاجية
-    self.lib_filter_btn = button("فلترة", "pillBtn", lambda: self.open_glass_filters(
-        self.lib_filter_btn, [("الحالة", self.lib_filter_cb)], self.lib_filter_label))
-    self.lib_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
-    hdr.addWidget(self.lib_filter_btn)
-    self.lib_filter_label()
-    hdr.addWidget(self.lib_filter_cb)
-    self.lib_sort = QtWidgets.QComboBox()
-    self.lib_sort.setObjectName("pillCombo")
-    self.lib_sort.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
-    self.lib_sort.addItems(["آخر نشاط", "الاسم (أ - ي)", "وقت اللعب", "تجميع حسب المحرك", "تجميع حسب المصدر"])
-    self.lib_sort.setCurrentIndex(int(cfg.get("lib_sort", 0)))
-    self.lib_sort.currentIndexChanged.connect(lambda i: (cfg.__setitem__("lib_sort", i), save_cfg(cfg),
-                                                          self.refresh_library()))
-    hdr.addWidget(self.lib_sort)
-    sep = QtWidgets.QFrame()
-    sep.setObjectName("vsep")
-    sep.setFixedSize(1, 30)
-    hdr.addWidget(sep)
-    self.main_btn = button("إضافة لعبة", "white", None, "إضافة لعبة لمكتبتك (Ctrl+O لاختيار مجلد)")
-    self.main_btn.setIcon(make_icon("plus", "#191B20", 20))
+    # ---- العنوان وعدد الألعاب، والبحث و«أضف لعبة» في الطرف ----
+    hdr_box = QtWidgets.QHBoxLayout()
+    hdr_box.setContentsMargins(14, 0, 0, 0)
+    hdr_box.setSpacing(12)
+    tv = QtWidgets.QVBoxLayout()
+    tv.setSpacing(0)
+    ttl = label("المكتبة", "pageH1")
+    tv.addWidget(ttl)
+    self.lib_count = label("", "pageSub")
+    tv.addWidget(self.lib_count)
+    hdr_box.addLayout(tv, 1)
+    self.lib_search = QtWidgets.QLineEdit()
+    self.lib_search.setObjectName("searchBox")
+    self.lib_search.setPlaceholderText("ابحث عن لعبة")
+    self.lib_search.setClearButtonEnabled(True)
+    self.lib_search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+    self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
+    kl = QtWidgets.QHBoxLayout(self.lib_search)  # تلميح الاختصار داخل الحقل، يختفي مع أول حرف
+    kl.setContentsMargins(10, 0, 10, 0)
+    kl.addStretch(1)
+    kbd = button(QtGui.QKeySequence("Ctrl+K").toString(QtGui.QKeySequence.SequenceFormat.NativeText), "kbd",
+                 self.open_spot, "البحث السريع من أي صفحة")
+    kbd.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    kbd.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    kl.addWidget(kbd)
+    self.lib_kbd = kbd
+    self.lib_search.textChanged.connect(lambda t_: kbd.setVisible(not t_ and not BIGMODE["on"]))
+    hdr_box.addWidget(self.lib_search, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.main_btn = button(" أضف لعبة", "white", None, "إضافة لعبة لمكتبتك (Ctrl+O لاختيار مجلد)")
     add_menu = QtWidgets.QMenu(self.main_btn)
     add_menu.addAction("📁  اختيار مجلد لعبة…", self.pick_folder)
     add_menu.addAction("📄  اختيار ملف تشغيلها (exe أو app)…", self.pick_file)
     add_menu.addSeparator()
     add_menu.addAction("🔍  اكتشاف ألعابي المثبتة تلقائياً", self.discover_ui)
-    self.main_btn.setMenu(add_menu)
-    hdr.addWidget(self.main_btn)
-    self.batch_btn = button("", "pillIcon", self.batch_ui,
-                            "تحديث الكل: تطبيق آخر إصلاحات التعريب على كل ألعابك، أو تعريب عدة ألعاب ورا بعض")
-    self.batch_btn.setIcon(make_icon("refresh", "#C9CDD6", 20))
-    hdr.addWidget(self.batch_btn)
-    hdr.addStretch(1)
-    self.lib_search = QtWidgets.QLineEdit()
-    self.lib_search.setObjectName("searchBox")
-    self.lib_search.setPlaceholderText("ابحث في ألعابك...")
-    self.lib_search.setClearButtonEnabled(True)
-    self.lib_search.setMinimumWidth(160)
-    self.lib_search.setMaximumWidth(260)
-    self.lib_search.addAction(make_icon("search", "#9197A3", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
-    self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
-    hdr.addWidget(self.lib_search)
-    left.addLayout(hdr)
+    self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
+        QtCore.QPoint(0, self.main_btn.height() + 6))))
+    hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+    left.addLayout(hdr_box)
+    # الحالة والمصدر والترتيب: تُختار من صف التبويبات (build_lib_bar)
+    f0 = cfg.get("lib_filter", "all")
+    self.lib_filter = {"part": "wait", "none": "wait"}.get(f0, f0 if f0 in ("all", "done", "wait") else "all")
+    self.lib_source = "all"
+    self.lib_sort = max(0, min(int(cfg.get("lib_sort", 0) or 0), len(self.LIB_SORTS) - 1))
 
     # بطاقة التقدم (تصميم مضغوط: مؤشر دائري، العنوان والحالة، النسبة، ثم المراحل والشريط)
     self.prog_card = card()
@@ -184,15 +150,6 @@ def build_home(self):
     self.prog_card.hide()
     left.addWidget(self.prog_card)
 
-    class _ShowWatch(QtCore.QObject):  # ظهور/اختفاء بطاقة التقدم: نعيد محاذاة اللوحة الجانبية تلقائياً
-        def eventFilter(self_, obj, ev):
-            if ev.type() in (QtCore.QEvent.Type.Show, QtCore.QEvent.Type.Hide, QtCore.QEvent.Type.Resize):
-                QtCore.QTimer.singleShot(0, main_.align_side)
-                QtCore.QTimer.singleShot(60, main_.align_side)
-            return False
-    self._prog_watch = _ShowWatch(page)
-    self.prog_card.installEventFilter(self._prog_watch)
-
     # حالة فارغة: منطقة إفلات كبيرة
     self.home_stack = QtWidgets.QStackedWidget()
     self.drop = QtWidgets.QFrame()
@@ -232,29 +189,32 @@ def build_home(self):
     body = QtWidgets.QWidget()
     body.setObjectName("scrollBody")
     self.sections_box = QtWidgets.QVBoxLayout(body)
-    self.sections_box.setContentsMargins(0, 10, 4, 30)
-    self.sections_box.setSpacing(34)
+    self.sections_box.setContentsMargins(14 if sys.platform == "darwin" else 4, 0, 0, 40)  # +10 عرض شريط التمرير
+    self.sections_box.setSpacing(26)
     self.sections_box.addStretch(1)
     self.sections = []
     self.grids = []
     self.sections_box.insertWidget(0, self.build_lib_hero())
+    self.sections_box.insertWidget(1, self.build_lib_bar())
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
     left.addWidget(self.home_stack, 1)
-    outer.addLayout(left, 1)
+    return page
 
-    # ---- اللوحة الجانبية: تابع اللعب + مكتبتك + خدمة الترجمة + الاكتشاف ----
+
+def build_accounts_side(self):
+    """عمود الحسابات في صفحة المنصات: إحصاءات المكتبة، وبطاقة لكل حساب مرتبط، وأزرار ربط البقية."""
+
     self.home_side = QtWidgets.QScrollArea()
     self.home_side.setWidgetResizable(True)
     self.home_side.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     self.home_side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     self.home_side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # يُمرَّر بعجلة الماوس
-    self.home_side.setFixedWidth(290)
+    self.home_side.setFixedWidth(312)
     side_body = QtWidgets.QWidget()
     side_body.setObjectName("scrollBody")
     sd = QtWidgets.QVBoxLayout(side_body)
-    sd.setContentsMargins(0, 118, 6, 20)
-    self.side_lay = sd
+    sd.setContentsMargins(0, 0, 6, 20)
     sd.setSpacing(16)
 
     def side_card(title, icon_name):
@@ -322,8 +282,8 @@ def build_home(self):
     wv = QtWidgets.QVBoxLayout()
     wv.setSpacing(2)
     wv.addWidget(label("معرّب الألعاب", "contName"))
-    self.lib_count = label("", "muted")
-    wv.addWidget(self.lib_count)
+    self.side_texts = label("", "muted")
+    wv.addWidget(self.side_texts)
     who.addLayout(wv, 1)
     ll.addLayout(who)
     box, self.stat_vals = stats_box(STATS)
@@ -381,20 +341,7 @@ def build_home(self):
     QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
     sd.addStretch(1)
     self.home_side.setWidget(side_body)
-    outer.addWidget(self.home_side)
-    return page
-
-def align_side(self):
-    try:
-        # اللوحة الجانبية تبدأ مع أول محتوى تحت شريط الأدوات: بطاقة التقدم إن ظهرت، وإلا الأقسام
-        pc = getattr(self, "prog_card", None)
-        ref = pc if (pc is not None and pc.isVisible()) else self.home_stack
-        top = ref.geometry().top() - 22 + 10  # نفس الموضع دائماً: تحت شريط الأدوات مباشرة، فلا تتحرك
-        m = self.side_lay.contentsMargins()
-        if top > 0 and m.top() != top:
-            self.side_lay.setContentsMargins(m.left(), top, m.right(), m.bottom())
-    except (AttributeError, RuntimeError):
-        pass
+    return self.home_side
 
 @staticmethod
 def game_platform(e):
@@ -506,65 +453,201 @@ def accounts_check(self, force=False):
 
 
 def build_lib_hero(self):
-    """لافتة كبيرة أعلى المكتبة لآخر لعبة لعبتها (مثل الصفحة الرئيسية في GameHub)."""
+    """بطاقة «آخر ما لعبت» العريضة: الاسم وخط التقدّم وزرّا اللعب والتعريب، والصورة العريضة في الطرف."""
     main_ = self
 
-    class Hero(WideArt):
+    class Hero(QtWidgets.QFrame):
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
-            h = max(200, min(330, int(self.width() * 0.3)))
-            if self.height() != h:
-                self.setFixedHeight(h)
+            w = self.width()
+            aw = 340 if w >= 820 else 260 if w >= 620 else 0
+            main_.cont_art.setVisible(aw > 0)
+            main_.cont_art.setFixedWidth(max(1, aw))
+            self.fit_title()
+
+        def fit_title(self):
+            t = main_.hero_title
+            t.ensurePolished()
+            room = self.width() - 64 - (main_.cont_art.width() if main_.cont_art.isVisibleTo(self) else 0)
+            t.setText(QtGui.QFontMetrics(t.font()).elidedText(t.toolTip(), Qt.TextElideMode.ElideRight, max(120, room)))
 
         def mouseReleaseEvent(self, ev):
             if ev.button() == Qt.MouseButton.LeftButton and main_.hero_path:
                 main_.open_game(main_.hero_path)
-
-        def enterEvent(self, e):
-            self.hover = True
-            self.update()
-
-        def leaveEvent(self, e):
-            self.hover = False
-            self.update()
-    hero = Hero(22)
-    hero.shade = True
-    hero.setFixedHeight(260)
+    hero = Hero()
+    hero.setObjectName("contCard")
+    hero.setMinimumHeight(220)
     hero.setCursor(Qt.CursorShape.PointingHandCursor)
-    hv = QtWidgets.QVBoxLayout(hero)
-    hv.setContentsMargins(34, 26, 34, 28)
-    hv.setSpacing(8)
-    tag = QtWidgets.QLabel("تابع اللعب")
-    tag.setStyleSheet("color: rgba(255,255,255,0.85); font-size: 13px; font-weight: 600;"
-                      "background: rgba(255,255,255,0.14); border-radius: 10px; padding: 4px 12px;")
-    hv.addWidget(tag, 0, Qt.AlignmentFlag.AlignLeft)
+    hh = QtWidgets.QHBoxLayout(hero)
+    hh.setContentsMargins(0, 0, 0, 0)
+    hh.setSpacing(0)
+    hv = QtWidgets.QVBoxLayout()
+    hv.setContentsMargins(32, 26, 32, 26)
+    hv.setSpacing(12)
     hv.addStretch(1)
-    self.hero_title = QtWidgets.QLabel()
-    self.hero_title.setStyleSheet("color: white; font-size: 30px; font-weight: 300; background: transparent;")
-    self.hero_title.setMaximumWidth(620)
-    hv.addWidget(self.hero_title, 0, Qt.AlignmentFlag.AlignLeft)
-    self.hero_meta = QtWidgets.QLabel()
-    self.hero_meta.setStyleSheet("color: rgba(255,255,255,0.78); font-size: 14px; background: transparent;")
-    hv.addWidget(self.hero_meta, 0, Qt.AlignmentFlag.AlignLeft)
-    hv.addSpacing(8)
+    self.hero_meta = label("", "contMeta")
+    hv.addWidget(self.hero_meta)
+    self.hero_title = label("", "contTitle")
+    self.hero_title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+    hv.addWidget(self.hero_title)
+    lr = QtWidgets.QHBoxLayout()
+    lr.setSpacing(14)
+    self.hero_line = ProgressLine(2)
+    self.hero_line.setMaximumWidth(380)
+    self.hero_pct = label("", "contPct")
+    lr.addWidget(self.hero_line, 1)
+    lr.addWidget(self.hero_pct)
+    lr.addStretch(0)
+    hv.addLayout(lr)
     br = QtWidgets.QHBoxLayout()
-    br.setSpacing(10)
-    self.hero_play = button("▶  تشغيل", "playSmall", lambda: self.hero_path and self.play(self.hero_path))
-    self.hero_play.setMinimumWidth(150)
+    br.setContentsMargins(0, 6, 0, 0)
+    br.setSpacing(12)
+    self.hero_play = button("", "accentPill", lambda: self.hero_path and self.play(self.hero_path))
     br.addWidget(self.hero_play)
-    self.hero_more = button("صفحة اللعبة", "pillBtn", lambda: self.hero_path and self.open_game(self.hero_path))
+    self.hero_more = button("", "pillBtn", lambda: self.hero_path and self.hero_more_click())
     br.addWidget(self.hero_more)
     br.addStretch(1)
     hv.addLayout(br)
-    self.cont_art = hero
+    hv.addStretch(1)
+    hh.addLayout(hv, 1)
+    self.cont_art = WideArt(18)
+    self.cont_art.flat_side = "right"  # زوايا البطاقة من جهة الطرف فقط
+    self.cont_art.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    hh.addWidget(self.cont_art)
     self.cont_card = hero
     self.hero_path = None
     hero.hide()
     return hero
 
+
+def hero_more_click(self):
+    """الزر الثاني في «آخر ما لعبت»: يبدأ التعريب أو يكمله، أو يفتح صفحة اللعبة إن اكتمل."""
+    e = lib_get(self.hero_path) or {}
+    if game_status(e)[1] in ("warn", "plain"):
+        self.start_job(self.hero_path)
+    else:
+        self.open_game(self.hero_path)
+
+
+def hero_play_sync(self):
+    """نص زر التشغيل في «آخر ما لعبت» حسب حالة اللعبة."""
+    e = lib_get(self.hero_path) or {}
+    running = self.hero_path in self.running
+    arab_ = game_status(e)[1] in ("ok", "warn", "info") and not e.get("original")
+    self.hero_play.setText(" قيد التشغيل" if running else " العب معرّبة" if arab_ else " العب")
+    self.hero_play.setEnabled(not running)
+
+
+def build_lib_bar(self):
+    """صف التبويبات فوق الأغلفة: المصدر مع العدد، ثم الكل / معرّبة / بانتظار التعريب، ثم ⋮ (الترتيب والتحديث)."""
+    main_ = self
+
+    class Bar(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            self.fit()
+
+        def fit(self):  # لا يتسع السطر للتبويبات والاختيار معاً: سطران
+            need = main_.lib_tabs.sizeHint().width() + tail.sizeHint().width() + 24
+            d_ = QtWidgets.QBoxLayout.Direction
+            want = d_.TopToBottom if need > self.width() else d_.LeftToRight
+            if bl.direction() != want:
+                bl.setDirection(want)
+    bar = Bar()
+    bl = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, bar)
+    bl.setContentsMargins(0, 2, 0, 0)
+    bl.setSpacing(14)
+    self.lib_tabs = QtWidgets.QFrame()
+    self.lib_tabs.setObjectName("libTabs")
+    tl = QtWidgets.QHBoxLayout(self.lib_tabs)
+    tl.setContentsMargins(0, 0, 0, 0)
+    tl.setSpacing(22)
+    bl.addWidget(self.lib_tabs, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)  # Left = البداية
+    bl.addStretch(1)
+    tail = QtWidgets.QWidget()
+    tr = QtWidgets.QHBoxLayout(tail)
+    tr.setContentsMargins(0, 0, 0, 0)
+    tr.setSpacing(8)
+    self.lib_seg = segment([("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب")], self.lib_filter_set)
+    self.lib_seg.btns[self.lib_filter].setChecked(True)
+    tr.addWidget(self.lib_seg)
+    self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
+    self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
+    self.lib_more.setIcon(make_icon("dots", "#9197A3", 20))
+    self.lib_more.clicked.connect(lambda *_: self.build_lib_menu().popup(
+        self.lib_more.mapToGlobal(QtCore.QPoint(0, self.lib_more.height() + 6))))
+    tr.addWidget(self.lib_more)
+    bl.addWidget(tail, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    self.lib_bar = bar
+    return bar
+
+
+def build_lib_menu(self):
+    m = QtWidgets.QMenu(self)
+    m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    grp = QtGui.QActionGroup(m)
+    for i, t in enumerate(self.LIB_SORTS):
+        a = m.addAction(t, lambda i=i: self.lib_set_sort(i))
+        a.setCheckable(True)
+        a.setChecked(i == self.lib_sort)
+        grp.addAction(a)
+    m.addSeparator()
+    a = m.addAction("ألعاب ويندوز فقط")
+    a.setCheckable(True)
+    a.setChecked(bool(cfg.get("lib_win")))
+    a.toggled.connect(lambda on: (cfg.__setitem__("lib_win", bool(on)), save_cfg(cfg), self.refresh_library()))
+    m.addSeparator()
+    m.addAction("🔄  تحديث التعريب لعدة ألعاب…", self.batch_ui)
+    return m
+
+
+def lib_set_sort(self, i):
+    self.lib_sort = cfg["lib_sort"] = i
+    save_cfg(cfg)
+    self.refresh_library()
+
+
+def lib_filter_set(self, k):
+    self.lib_filter = cfg["lib_filter"] = k
+    save_cfg(cfg)
+    self.lib_seg.btns[k].setChecked(True)
+    self.refresh_library()
+
+
+def lib_source_set(self, k):
+    self.lib_source = k
+    self.refresh_library()
+
+
+def lib_tabs_sync(self, items):
+    """تبويبات المصدر بأعدادها: «الكل» ثم كل مصدر فيه ألعاب، الأكثر أولاً."""
+    n = {}
+    for x in items:
+        k = game_source_name(x)
+        n[k] = n.get(k, 0) + 1
+    if self.lib_source not in n:
+        self.lib_source = "all"
+    want = [("all", "الكل", len(items))] + [(k, k, c) for k, c in sorted(n.items(), key=lambda kv: (-kv[1], kv[0]))]
+    tl = self.lib_tabs.layout()
+    if want != getattr(self, "_lib_tabs_now", None) or BIGMODE["on"] != getattr(self, "_lib_tabs_big", False):
+        self._lib_tabs_now, self._lib_tabs_big = want, BIGMODE["on"]
+        while tl.count():
+            w = tl.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        self.source_tabs = {}
+        for k, t, c in want:
+            b = SourceTab(t, c)
+            b.clicked.connect(lambda *_, k=k: self.lib_source_set(k))
+            tl.addWidget(b)
+            self.source_tabs[k] = b
+        QtCore.QTimer.singleShot(0, self.lib_bar.fit)
+    for k, b in self.source_tabs.items():
+        b.setChecked(k == self.lib_source)
+
+
 def update_home_hero(self, items):
     recent = [x for x in items if x.get("last_played") and os.path.exists(x.get("path", ""))]
-    # إحصائيات المكتبة
     try:
         done_n = sum(1 for x in items if game_status(x)[1] in ("ok", "info"))
         secs = sum(x.get("playtime") or 0 for x in items)
@@ -572,8 +655,11 @@ def update_home_hero(self, items):
         self.stat_vals["done"].setText(str(done_n))
         self.stat_vals["time"].setText(("%.0f س" % (secs / 3600)) if secs >= 3600 else ("%d د" % (secs // 60)))
         texts = sum(x.get("done") or 0 for x in items)
-        self.lib_count.setText(("{:,} نص مترجم في كل ألعابك".format(texts)) if texts else "")
-        self.lib_count.setText("%d لعبة%s" % (len(items), (" • " + "{:,} نص مترجم".format(texts)) if texts else ""))
+        self.side_texts.setText(ar_texts(texts) + " بالعربية" if texts else "")
+        games = ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
+        self.lib_count.setText("" if not items else games + (
+            "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(items) else
+            "، كلها تتكلم العربية" if done_n else "، لم تُعرّب بعد"))
         self.accounts_side_update(items)
     except Exception as ex:  # noqa
         _diag("side panel: %r" % ex)
@@ -584,16 +670,20 @@ def update_home_hero(self, items):
     e = max(recent, key=lambda x: x.get("last_played") or 0)
     self.hero_path = e.get("path")
     self.cont_card.show()
-    self.hero_title.ensurePolished()
-    fm = QtGui.QFontMetrics(self.hero_title.font())
-    self.hero_title.setText(fm.elidedText(e.get("name", ""), Qt.TextElideMode.ElideRight, 600))
     self.hero_title.setToolTip(e.get("name", ""))
-    pt = fmt_playtime(e.get("playtime"))
-    self.hero_meta.setText(" · ".join(x for x in ("آخر لعب " + fmt_ago(e.get("last_played")), pt) if x))
-    running = self.hero_path in self.running
-    arab_ = game_status(e)[1] in ("ok", "info") and not e.get("original")
-    self.hero_play.setText("●  قيد التشغيل" if running else ("▶  العب معرّبة" if arab_ else "▶  تشغيل"))
-    self.hero_play.setEnabled(not running)
+    self.cont_card.fit_title()
+    self.hero_meta.setText("آخر ما لعبت، " + fmt_ago(e.get("last_played")))
+    total, done = e.get("total") or 0, e.get("done") or 0
+    for w in (self.hero_line, self.hero_pct):
+        w.setVisible(bool(total))
+    self.hero_line.setRange(0, max(1, total))
+    self.hero_line.setValue(done)
+    self.hero_pct.setText("%d٪" % (done * 100 // max(1, total)))
+    self.hero_pct.setProperty("full", "true" if done >= total else "false")
+    repolish(self.hero_pct)
+    tone = game_status(e)[1]
+    self.hero_more.setText({"warn": "أكمل التعريب", "plain": "عرّبها"}.get(tone, "صفحة اللعبة"))
+    self.hero_play_sync()
     self.cont_art.set_image(find_hero(e, allow_net=False) or find_wide(e, allow_net=False), e.get("name"))
     self.ensure_hero(e, lambda path, w=self.cont_art, n=e.get("name"), p=self.hero_path:
                      self.hero_path == p and w.set_image(path, n))
@@ -746,17 +836,18 @@ def _do_refresh_library(self):
     q = "" if q.startswith("<") else q
     if q:
         items = [x for x in items if q in x.get("name", "").lower()]
-    f = getattr(self, "lib_filter", "all")
+    self.lib_tabs_sync(items)
+    if self.lib_source != "all":
+        items = [x for x in items if game_source_name(x) == self.lib_source]
+    f = self.lib_filter
     if f == "done":
         items = [x for x in items if game_status(x)[1] in ("ok", "info")]
-    elif f == "part":
-        items = [x for x in items if game_status(x)[1] == "warn"]
-    elif f == "none":
-        items = [x for x in items if game_status(x)[1] == "plain"]
-    elif f == "win":
+    elif f == "wait":
+        items = [x for x in items if game_status(x)[1] in ("warn", "plain")]
+    if cfg.get("lib_win"):
         items = [x for x in items if os.path.exists(x.get("path", "")) and
                  (find_launch(x) or {}).get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")]
-    mode = int(self.lib_sort.currentIndex()) if hasattr(self, "lib_sort") else 0
+    mode = self.lib_sort
     if mode == 1:
         items.sort(key=lambda x: x.get("name", "").lower())
     elif mode == 2:
@@ -765,77 +856,41 @@ def _do_refresh_library(self):
         items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
     self.home_stack.setCurrentIndex(1 if every else 0)
     self.update_home_hero(every)
-    if q or f != "all" or not cfg.get("lib_hero", False):
+    if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
         self.cont_card.hide()
-    # أقسام مثل «مثبتة / غير مثبتة»: معرّبة، قيد التعريب، غير معرّبة، غير موجودة
     for w in self.sections:
         self.sections_box.removeWidget(w)
         w.hide()
         w.deleteLater()
     self.sections, self.grids, self.tiles = [], [], {}
-    groups = [("معرّبة", ("ok", "info")), ("قيد التعريب", ("warn",)), ("غير معرّبة", ("plain",)),
-              ("غير موجودة في مكانها", ("bad",))]
-    parts = [(t_, [x for x in items if game_status(x)[1] in tn_]) for t_, tn_ in groups]
+    parts = [("", items)]
     if mode in (3, 4):  # تجميع حسب المحرك أو المصدر (الأكثر ألعاباً أولاً)
-        items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
         bucket = {}
         for x in items:
             if mode == 3:
                 k_ = (ENGINE_PRESETS.get(x.get("engine") or "", (None,))[0] or x.get("label") or "أخرى")
                 k_ = k_.split(" (")[0]
             else:
-                k_ = x.get("source") or ("Steam" if x.get("appid") else "أخرى")
+                k_ = game_source_name(x)
             bucket.setdefault(k_, []).append(x)
         parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-    pos = self.sections_box.indexOf(self.cont_card) + 1
-    recent = sorted([x for x in every if x.get("last_played") and os.path.exists(x.get("path", ""))],
-                    key=lambda x: -(x.get("last_played") or 0))[:3]
-    if not q and f == "all" and recent and len(every) > 3 and cfg.get("lib_recent", True):
-        sec = QtWidgets.QWidget()
-        sv = QtWidgets.QVBoxLayout(sec)
-        sv.setContentsMargins(0, 0, 0, 0)
-        sv.setSpacing(22)
-        hr = QtWidgets.QHBoxLayout()
-        hr.setSpacing(12)
-        hr.addWidget(label("كمّل اللعب", "secTitle"))
-        ln = QtWidgets.QFrame()
-        ln.setObjectName("hline")
-        ln.setFixedHeight(1)
-        hr.addWidget(ln, 1, Qt.AlignmentFlag.AlignVCenter)
-        sv.addLayout(hr)
-        rts = []
-        for e in recent:
-            t = Tile(self, e)
-            t.ago_pill = pill("▶  " + (fmt_ago(e.get("last_played")) or ""), None)
-            t.ago_pill.setObjectName("agoPill")
-            t.ago_pill.setParent(t.art)
-            t.ago_pill.adjustSize()
-            t.ago_pill.show()
-            rts.append(t)
-        row = RecentRow(rts, lambda: self.lib_scroll.viewport().width() - 12)
-        sv.addWidget(row)
-        self.sections_box.insertWidget(pos, sec)
-        pos += 1
-        self.sections.append(sec)
-        self.recent_row = row
+    pos = self.sections_box.indexOf(self.lib_bar) + 1
     for title, part in parts:
         if not part:
             continue
         sec = QtWidgets.QWidget()
         sv = QtWidgets.QVBoxLayout(sec)
         sv.setContentsMargins(0, 0, 0, 0)
-        sv.setSpacing(22)
-        hr = QtWidgets.QHBoxLayout()
-        hr.setSpacing(12)
-        hr.addWidget(label(title, "secTitle"))
-        hr.addWidget(label("(%d)" % len(part), "secCount"), 0, Qt.AlignmentFlag.AlignBottom)
-        ln = QtWidgets.QFrame()
-        ln.setObjectName("hline")
-        ln.setFixedHeight(1)
-        hr.addWidget(ln, 1, Qt.AlignmentFlag.AlignVCenter)
-        sv.addLayout(hr)
+        sv.setSpacing(18)
+        if title:
+            hr = QtWidgets.QHBoxLayout()
+            hr.setSpacing(10)
+            hr.addWidget(label(title, "secTitle"))
+            hr.addWidget(label(str(len(part)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
+            hr.addStretch(1)
+            sv.addLayout(hr)
         g = TileGrid()
-        g.avail = lambda: self.lib_scroll.viewport().width() - 12
+        g.avail = lambda: self.lib_scroll.viewport().width() - self.sections_box.contentsMargins().left()
         widgets = []
         for e in part:
             t = Tile(self, e)
@@ -875,6 +930,6 @@ def fetch_wide(self, e):
     def job():
         c = find_wide(e, allow_net=True)
         if c:
-            self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].set_cover(c))
+            self.bridge.ui.emit(lambda: self.tiles.get(p) and self.tiles[p].art.pm is None and self.tiles[p].set_cover(c))
     threading.Thread(target=job, daemon=True).start()
 

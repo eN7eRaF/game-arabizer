@@ -90,18 +90,6 @@ def on_page_changed(self, i):
         elif i in self.nav_page and i != 4:
             self.page_hist = []
     self._cur_page = i
-    back = i == 4
-    b = self.logo_btn
-    b.setProperty("back", "true" if back else "false")
-    if back:
-        b.setText("")
-        b.setIcon(make_icon("back", colors.get("text", "#E8EAF0"), 22))
-        b.setToolTip("رجوع")
-    else:
-        b.setIcon(QtGui.QIcon())
-        b.setText("ع")
-        b.setToolTip("معرّب الألعاب — المكتبة")
-    repolish(b)
     # الإعدادات لها قائمتها الجانبية الخاصة بزر «رجوع» (مثل GameHub)
     self.side_wrap.setVisible(i != 3 and not BIGMODE["on"])
     self.big_sync(i)
@@ -134,12 +122,6 @@ def go_back(self):
         target = 0
     self.go(target)
 
-def logo_clicked(self):
-    if self.pages.currentIndex() == 4:
-        self.go_back()
-    else:
-        self.go(0)
-
 def set_accent(self, k):
     nonlocal colors
     cfg["accent"] = k
@@ -163,6 +145,14 @@ def toggle_theme(self):
     theme_palette(colors)
     app.setStyleSheet(big_sheet(sh))
     self.model.refresh()
+    self.icons_sync()
+
+def icons_sync(self):
+    """أيقونات الشريط والأزرار الملوّنة بلون المظهر الحالي (كانت فاتحة على أبيض في المظهر الفاتح)."""
+    for b in self.navs:
+        b.setIcon(make_icon(b.icon_name, colors["text"], 26))
+    self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
+    self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
 
 def focus_search(self):
     self.go(1)
