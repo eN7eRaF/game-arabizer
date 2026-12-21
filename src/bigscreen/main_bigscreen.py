@@ -88,7 +88,7 @@ def set_big(self, on, remember=False):
         return
     BIGMODE["on"] = on
     f = app.font()
-    f.setPointSize(14 if on else 11)
+    f.setPixelSize(19 if on else 15)
     app.setFont(f)
     app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
     self.big_bar.setVisible(on)

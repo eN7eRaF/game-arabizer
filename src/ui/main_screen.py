@@ -495,7 +495,7 @@ def screen_region_ui(self, p=None):
     v.addWidget(cv, 1)
     row = QtWidgets.QHBoxLayout()
     res = {}
-    sv = button("✔ حفظ", "accentPill", lambda: (res.update(r=cv.regions), d.accept()))
+    sv = button("✔ حفظ", "white", lambda: (res.update(r=cv.regions), d.accept()))
     sv.setAccessibleName("regionSave")
     row.addWidget(sv)
     row.addWidget(button("مسح الكل", "pillBtn", cv.clear))

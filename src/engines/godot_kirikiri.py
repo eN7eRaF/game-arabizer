@@ -620,7 +620,7 @@ def _walk_backup_files(d):
         for nm in names:
             if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
                                   "unity_scan_cache.json", "fingerprint.json")):
-                yield nm
+                yield os.path.join(r, nm)
 
 
 def _backup_dirs(root):
@@ -648,6 +648,26 @@ def _clean_original(root, rel, fallback=None):
         if not _has_arabic_file(c):
             return c
     return cands[-1]
+
+
+class RestoreBlocked(PermissionError):
+    """النظام يمنع الكتابة في ملفات اللعبة: يُرفع قبل تغيير أي ملف، فلا تبقى اللعبة نصفها أصلي ونصفها معرّب."""
+    def __init__(self, path):
+        self.mac_app = sys.platform == "darwin" and ".app/Contents/" in path
+        super().__init__("النظام منع تعديل ملفات اللعبة، فلم يتغير فيها شيء:\n%s\n\n%s" % (path, (
+            "افتح «إعدادات النظام ← الخصوصية والأمن ← إدارة التطبيقات» وفعّل «Game Arabizer»، ثم أعد المحاولة."
+            if self.mac_app else "أغلق اللعبة وتأكد أن ملفاتها ليست للقراءة فقط، ثم أعد المحاولة.")))
+
+
+def _check_writable(paths):
+    for p in paths:
+        try:
+            with open(p, "r+b"):  # فتح للكتابة بلا تغيير المحتوى ولا تاريخ التعديل
+                pass
+        except PermissionError:
+            raise RestoreBlocked(p) from None
+        except OSError:
+            pass  # غير موجود: يُنشأ عند الاسترجاع
 
 
 def _restore_one(root):
@@ -755,7 +775,11 @@ def restore_original(folder):
     """يعيد الملفات الأصلية من كل النسخ الاحتياطية الموجودة في المجلد أو حوله."""
     del RESTORE_DIRTY[:]
     n = 0
-    for root in find_backups(folder):
+    roots = find_backups(folder)
+    # Sentry APP-6 (SiNiSistar 2 على الماك): منع الكتابة كان يوقف الاسترجاع في منتصفه، فنفحص كل الملفات أولاً
+    for root in roots:
+        _check_writable(os.path.join(root, os.path.relpath(f, d)) for d in _backup_dirs(root) for f in _walk_backup_files(d))
+    for root in roots:
         n += _restore_one(root)
     return n
 

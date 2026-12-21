@@ -221,7 +221,7 @@ def make_cover(path, w, h, name, engine):
             p.drawText(QtCore.QRectF(0, 34, w, 110), int(Qt.AlignmentFlag.AlignCenter), ENGINE_ICON.get(engine, "🎮"))
             top = 150
         f.setPointSize(15)
-        f.setBold(True)
+        f.setWeight(QtGui.QFont.Weight.DemiBold)
         p.setFont(f)
         p.drawText(QtCore.QRectF(14, top, w - 28, h - top - 10),
                    int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap), name or "")
@@ -246,8 +246,8 @@ ICON_SVG = {
     "theme": '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
     "ops": '<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
     "back": '<path d="M9 5l7 7-7 7"/>',
-    "play": '<path d="M8 5.5v13l10.5-6.5z" fill="#1A1A1C" stroke="#1A1A1C"/>',
-    "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="#1A1A1C" stroke="#1A1A1C"/>',
+    "play": '<path d="M8 5.5v13l10.5-6.5z" fill="#191B20" stroke="#191B20"/>',
+    "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="#191B20" stroke="#191B20"/>',
     "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
@@ -429,17 +429,18 @@ def _qc(k, d):
     except Exception:  # noqa
         return QtGui.QColor(d)
 
-class FancyProgress(QtWidgets.QProgressBar):
-    """شريط تقدم مرسوم: مسار دائري، تعبئة متدرجة تتحرك بنعومة، ولمعة تمر عليها أثناء العمل،
-        وشريحة منزلقة حين لا يُعرف العدد بعد."""
+class ProgressLine(QtWidgets.QProgressBar):
+    """خط التقدّم الرفيع، العنصر المميز في كل الشاشات: يمتلئ من بداية السطر (اليمين بالعربية).
+        ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار (set_waiting)، وشريحة منزلقة حين لا يُعرف العدد."""
     changed = Signal()
 
-    def __init__(self, h=8):
+    def __init__(self, h=2):
         super().__init__()
         self.setTextVisible(False)
         self.setFixedHeight(h)
         self._shown = 0.0   # النسبة المعروضة (تلحق بالحقيقية بنعومة)
         self._phase = 0.0
+        self._waiting = False
         self._tm = QtCore.QTimer(self)
         self._tm.setInterval(16)
         self._tm.timeout.connect(self._tick)
@@ -449,6 +450,15 @@ class FancyProgress(QtWidgets.QProgressBar):
         if mx <= mn:
             return None
         return max(0.0, min(1.0, (self.value() - mn) / float(mx - mn)))
+
+    def set_waiting(self, on):
+        self._waiting = bool(on)
+        self.update()
+
+    def color(self):
+        if self._waiting:
+            return _qc("wait", "#3A3E47")
+        return _qc("ok", "#8CCB9B") if (self.ratio() or 0) >= 1.0 else _qc("accent", "#D7B46A")
 
     def setRange(self, a, b):
         super().setRange(a, b)
@@ -478,10 +488,8 @@ class FancyProgress(QtWidgets.QProgressBar):
         if r is not None:
             d = r - self._shown
             self._shown = r if abs(d) < 0.002 else self._shown + d * 0.14
-            if r >= 1.0 and abs(d) < 0.002:  # اكتمل: لا حاجة للحركة
+            if self._shown == r:  # لحق بالحقيقي: لا مؤقّت يعمل بلا حركة
                 self._tm.stop()
-            elif r <= 0.0 and abs(d) < 0.002 and self.value() <= self.minimum() and self.maximum() > 1:
-                pass
         if not self.isVisible():
             self._tm.stop()
         self.update()
@@ -489,59 +497,24 @@ class FancyProgress(QtWidgets.QProgressBar):
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        rc = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rc = QtCore.QRectF(self.rect())
         rad = rc.height() / 2
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(_qc("panel2", "#262628"))
-        p.drawRoundedRect(rc, rad, rad)
-        a1, a2 = _qc("accent", "#7FE3C9"), _qc("accent2", "#9BEBD6")
-        r = self.ratio()
         path = QtGui.QPainterPath()
         path.addRoundedRect(rc, rad, rad)
         p.setClipPath(path)
-        if r is None:  # غير محدد: شريحة تنزلق ذهاباً وإياباً
+        p.fillRect(rc, _qc("track", "#2E3139"))
+        col = self.color()
+        if self.ratio() is None:
             w = rc.width() * 0.28
-            t = self._phase
-            x = rc.left() + (rc.width() + w) * t - w
-            g = QtGui.QLinearGradient(x, 0, x + w, 0)
-            c0 = QtGui.QColor(a1)
-            c0.setAlpha(0)
-            g.setColorAt(0, c0)
-            g.setColorAt(0.5, a1)
-            g.setColorAt(1, c0)
-            p.setBrush(g)
-            p.drawRoundedRect(QtCore.QRectF(x, rc.top(), w, rc.height()), rad, rad)
-            if not self._tm.isActive() and self.isVisible():
-                self._tm.start()
+            x = rc.left() + (rc.width() + w) * self._phase - w
+            p.fillRect(QtCore.QRectF(x, rc.top(), w, rc.height()), col)
             return
         w = rc.width() * self._shown
-        if w <= 0.5:
-            return
-        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
-        fr = QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height())
-        g = QtGui.QLinearGradient(fr.left(), 0, fr.right(), 0)
-        g.setColorAt(0, a2 if rtl else a1)
-        g.setColorAt(1, a1 if rtl else a2)
-        p.setBrush(g)
-        p.drawRoundedRect(fr, rad, rad)
-        if self._shown < 0.999:  # لمعة تمر على الجزء المعبّأ أثناء العمل
-            sw = max(30.0, fr.width() * 0.35)
-            t = self._phase
-            x = (fr.right() - (fr.width() + sw) * t) if rtl else (fr.left() + (fr.width() + sw) * t - sw)
-            sg = QtGui.QLinearGradient(x, 0, x + sw, 0)
-            cw = QtGui.QColor(255, 255, 255, 0)
-            sg.setColorAt(0, cw)
-            sg.setColorAt(0.5, QtGui.QColor(255, 255, 255, 90))
-            sg.setColorAt(1, cw)
-            p.save()
-            cp = QtGui.QPainterPath()
-            cp.addRoundedRect(fr, rad, rad)
-            p.setClipPath(cp)
-            p.setBrush(sg)
-            p.drawRect(QtCore.QRectF(x, fr.top(), sw, fr.height()))
-            p.restore()
-            if not self._tm.isActive() and self.isVisible():
-                self._tm.start()
+        if w > 0:
+            rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col)
+            p.drawRoundedRect(QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height()), rad, rad)
 
 class SpinRing(QtWidgets.QWidget):
     """مؤشر دائري: قوس يدور أثناء العمل، وعلامة صح متحركة عند الاكتمال."""
@@ -584,8 +557,8 @@ class SpinRing(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         st = self._state()
         rc = QtCore.QRectF(self.rect()).adjusted(4, 4, -4, -4)
-        acc = _qc("accent", "#7FE3C9")
-        track = _qc("panel2", "#262628")
+        acc = _qc("accent", "#D7B46A")
+        track = _qc("panel2", "#24272E")
         pen = QtGui.QPen(track, 3.2)
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -606,7 +579,7 @@ class SpinRing(QtWidgets.QWidget):
             ck.moveTo(pts[0])
             ck.lineTo(pts[1])
             ck.lineTo(pts[2])
-            cpen = QtGui.QPen(_qc("on_accent", "#121214"), 2.6)
+            cpen = QtGui.QPen(_qc("on_accent", "#191B20"), 2.6)
             cpen.setCapStyle(Qt.PenCapStyle.RoundCap)
             cpen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             p.setPen(cpen)
@@ -771,7 +744,7 @@ class GlassPopups(QtCore.QObject):
         if inter.isEmpty():
             return None
         canvas = QtGui.QPixmap(g.size())
-        canvas.fill(QtGui.QColor(colors.get("panel", "#1E1E20")))
+        canvas.fill(QtGui.QColor(colors.get("panel", "#20232A")))
         p = QtGui.QPainter(canvas)
         p.drawPixmap(inter.topLeft() - rect.topLeft(), m.grab(inter))
         p.end()
@@ -787,7 +760,7 @@ class GlassPopups(QtCore.QObject):
         bg = self.bgs.get(id(w))
         if bg is not None:
             p.drawPixmap(0, 0, bg)
-        c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+        c = QtGui.QColor(colors.get("panel", "#20232A"))
         c.setAlpha(150 if bg is not None else 245)
         p.fillPath(path, c)
         p.setClipping(False)
@@ -815,7 +788,7 @@ class RailButton(QtWidgets.QToolButton):
         """خط الشريط الممدد: الأسماء 14 والنص الثانوي 12 (خط الأزرار 11 مقاس الأسماء القصيرة تحت الأيقونات)."""
         f = QtGui.QFont(self.font())
         f.setPixelSize(px)
-        f.setBold(bold)
+        f.setWeight(QtGui.QFont.Weight.DemiBold if bold else QtGui.QFont.Weight.Normal)
         return f
 
     def _suffix_rect(self):
@@ -864,7 +837,7 @@ class RailButton(QtWidgets.QToolButton):
             p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
             if suf:
                 p.setFont(self._font(12))
-                p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
+                p.setPen(QtGui.QColor(colors.get("muted", "#9197A3")))
                 so = QtGui.QTextOption(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
                 so.setTextDirection(Qt.LayoutDirection.LeftToRight)  # ⌘K و v5.95 بترتيبهما (كان يظهر K⌘)
                 p.drawText(QtCore.QRectF(self._suffix_rect()), suf, so)
@@ -890,7 +863,7 @@ class RailTip(QtWidgets.QWidget):
         self.text = text
         f = self.font()
         f.setPixelSize(14)
-        f.setBold(True)
+        f.setWeight(QtGui.QFont.Weight.DemiBold)
         self.setFont(f)
         fm = QtGui.QFontMetrics(f)
         w, h, arrow = fm.horizontalAdvance(text) + 32, 40, 8
@@ -926,7 +899,7 @@ class RailTip(QtWidgets.QWidget):
                 << QtCore.QPointF(body.left() + 1, h / 2 + 7)
         path.addPolygon(tri)
         path = path.simplified()
-        c = QtGui.QColor(colors.get("panel2", "#2A2A2D"))
+        c = QtGui.QColor(colors.get("panel2", "#24272E"))
         c.setAlpha(240)
         p.fillPath(path, c)
         p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 30), 1.0))
@@ -948,8 +921,9 @@ def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
     ic.setObjectName("emptyIcon")
     s = 44 if compact else 64
     ic.setFixedSize(s, s)
+    ic.setProperty("small", "true" if compact else "false")  # زاوية أكبر من نصف العرض يتجاهلها Qt فتصير مربعة
     ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    ic.setPixmap(make_icon(icon, colors.get("muted", "#8E939A"), s // 2).pixmap(s // 2, s // 2))
+    ic.setPixmap(make_icon(icon, colors.get("muted", "#9197A3"), s // 2).pixmap(s // 2, s // 2))
     v.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
     t = label(title, "emptyTitle")
     t.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1071,7 +1045,7 @@ class GlassFilters(QtWidgets.QFrame):
         p.setClipPath(path)
         if self.bg is not None:
             p.drawPixmap(0, 0, self.bg)
-        c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+        c = QtGui.QColor(colors.get("panel", "#20232A"))
         c.setAlpha(165)
         p.fillPath(path, c)
         p.setClipping(False)
@@ -1312,13 +1286,15 @@ class ArabizeButton(QtWidgets.QPushButton):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
         path = QtGui.QPainterPath()
-        path.addRoundedRect(r, r.height() / 2, r.height() / 2)
+        path.addRoundedRect(r, 11, 11)
         p.setClipPath(path)
         rtl = self.isRightToLeft()
+        fill = _qc("accent", "#D7B46A")
+        fill.setAlpha(80)
         if self.pct >= 0:  # الجزء المنجز يمتلئ من بداية السطر (اليمين بالعربية)
             w = r.width() * max(0.0, min(1.0, self.pct))
             p.fillRect(QtCore.QRectF(r.right() - w if rtl else r.left(), r.top(), w, r.height()),
-                       QtGui.QColor(255, 255, 255, 70))
+                       fill)
         else:  # العدد لم يُعرف بعد: وميض يمر على الزر
             t = (time.time() * 0.8) % 1.0
             w = r.width() * 0.35
@@ -1423,7 +1399,7 @@ class Toast(QtWidgets.QFrame):
         ic.setObjectName("toastIcon")
         ic.setProperty("tone", tone)
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        col = {"ok": colors.get("accent", "#7FE3C9"), "warn": colors.get("warn", "#F2C94C"),
+        col = {"ok": colors.get("accent", "#D7B46A"), "warn": colors.get("warn", "#F2C94C"),
                "bad": colors.get("bad", "#F0A8A8")}.get(tone, colors.get("info", "#C9D6EA"))
         ic.setPixmap(make_icon("check" if tone == "ok" else "bolt", col, 22).pixmap(22, 22))
         h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
@@ -1453,7 +1429,7 @@ class Toast(QtWidgets.QFrame):
         h.addLayout(v, 1)
         x = QtWidgets.QToolButton()
         x.setObjectName("toastX")
-        x.setIcon(make_icon("close", colors.get("muted", "#8E939A"), 14))
+        x.setIcon(make_icon("close", colors.get("muted", "#9197A3"), 14))
         x.setIconSize(QtCore.QSize(12, 12))
         x.setFixedSize(22, 22)
         x.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1483,7 +1459,7 @@ class Toast(QtWidgets.QFrame):
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             r = max(0.0, self.left / self.ms)
             w = (self.width() - 28) * r
-            c = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+            c = QtGui.QColor(colors.get("accent", "#D7B46A"))
             c.setAlpha(150)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(c)
@@ -1576,14 +1552,14 @@ class PctRing(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         m = 5.0
         rc = QtCore.QRectF(self.rect()).adjusted(m, m, -m, -m)
-        pen = QtGui.QPen(QtGui.QColor(colors.get("panel3", "#303032")), 6.0)
+        pen = QtGui.QPen(QtGui.QColor(colors.get("panel3", "#33373F")), 6.0)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
         p.drawEllipse(rc)
-        col = QtGui.QColor(colors.get("accent" if self.tone in ("ok", "info") else "warn", "#7FE3C9"))
+        col = QtGui.QColor(colors.get("accent" if self.tone in ("ok", "info") else "warn", "#D7B46A"))
         if self.v > 0.2:
             g = QtGui.QConicalGradient(rc.center(), 90)
-            g.setColorAt(0, QtGui.QColor(colors.get("accent2", "#9BEBD6")) if self.tone in ("ok", "info") else col)
+            g.setColorAt(0, QtGui.QColor(colors.get("accent2", "#E2C586")) if self.tone in ("ok", "info") else col)
             g.setColorAt(1, col)
             pen = QtGui.QPen(QtGui.QBrush(g), 6.0)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -1591,7 +1567,7 @@ class PctRing(QtWidgets.QWidget):
             p.drawArc(rc, 90 * 16, int(-360 * 16 * self.v / 100.0))
         p.setPen(QtGui.QColor(colors.get("text", "#EDEDEF")))
         f = p.font()
-        f.setBold(True)
+        f.setWeight(QtGui.QFont.Weight.DemiBold)
         f.setPixelSize(max(11, int(self.height() * 0.24)))
         p.setFont(f)
         # الرقم نهائي من البداية (كان يظهر «18%» بجانب «معرّبة بالكامل»)، والحلقة وحدها تمتلئ بحركة
@@ -1780,7 +1756,7 @@ class CompareSlider(QtWidgets.QWidget):
         # المعرّب (يمين الفاصل)
         p.save()
         p.setClipRect(QtCore.QRectF(x, r.top(), r.right() - x, r.height()), Qt.ClipOperation.IntersectClip)
-        acc = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+        acc = QtGui.QColor(colors.get("accent", "#D7B46A"))
         bg = QtGui.QColor(24, 30, 32)
         p.fillRect(r, bg)
         g = QtGui.QLinearGradient(r.topRight(), r.bottomLeft())
@@ -1823,7 +1799,7 @@ class CompareSlider(QtWidgets.QWidget):
     def _chip(self, p, pt, text, bg, right=False):
         f = p.font()
         f.setPixelSize(11)
-        f.setBold(True)
+        f.setWeight(QtGui.QFont.Weight.DemiBold)
         p.setFont(f)
         w = QtGui.QFontMetricsF(f).horizontalAdvance(text) + 16
         rc = QtCore.QRectF(pt.x() - w if right else pt.x(), pt.y(), w, 18)

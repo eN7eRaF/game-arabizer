@@ -68,7 +68,15 @@ def _restore_after_refine(self, p, which, tries):
 def _do_restore(self, p, is_full):
     if orig_mode_on(p):  # «بدون تعريب» مفعّل: نرجع الملفات لمكانها أولاً ثم نزيل التعريب كالعادة
         orig_mode_set(p, False)
-    n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
+    try:
+        n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
+    except RestoreBlocked as ex:
+        lib_set(p, restored=False)  # التعريب ما زال على اللعبة
+        QtWidgets.QMessageBox.warning(self, "تعذرت إزالة التعريب", str(ex))
+        if ex.mac_app:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"))
+        return
     if is_full:
         forget_translations(p)
         # لا نجلب ترجمات أجهزتك الأخرى في التعريب القادم: أردتها من الصفر

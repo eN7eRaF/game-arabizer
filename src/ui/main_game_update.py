@@ -49,9 +49,7 @@ def game_update_progress_card(self, p, e):
                                                       else dl_cancel(key), lib_set(p, upd_key=None, upd_to=None),
                                                       QtCore.QTimer.singleShot(300, lambda: self.open_game(p)))))
     v.addLayout(row)
-    bar = QtWidgets.QProgressBar()
-    bar.setTextVisible(False)
-    bar.setMaximumHeight(8)
+    bar = ProgressLine(3)
     v.addWidget(bar)
     steps = label("", "muted", True)
     v.addWidget(steps)

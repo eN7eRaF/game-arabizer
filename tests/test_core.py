@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness as H  # noqa: E402
@@ -4307,6 +4308,43 @@ class LibraryConcurrentSet(unittest.TestCase):
             self.assertEqual({k: e.get(k) for k in ("k%d" % i for i in range(8))}, {"k%d" % i: 14 for i in range(8)})
         finally:
             APP.lib_save(old)
+
+
+class SiNiSistarRestoreBlocked(unittest.TestCase):
+    """Sentry APP-6: macOS منع الكتابة داخل تطبيق اللعبة، فتوقف «إزالة التعريب» في منتصفه بخطأ غير مفهوم."""
+
+    def test_nothing_changes_when_one_file_is_blocked(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        bak = os.path.join(root, APP.BACKUP_DIR)
+        os.makedirs(bak)
+        for nm in ("a.txt", "b.txt"):
+            for d, body in ((root, "arabized"), (bak, "original")):
+                with open(os.path.join(d, nm), "w") as f:
+                    f.write(body)
+        real, blocked = open, os.path.join(root, "b.txt")
+
+        def fake(path, mode="r", *a, **k):
+            if path == blocked and set(mode) & set("wa+"):
+                raise PermissionError(1, "Operation not permitted", path)
+            return real(path, mode, *a, **k)
+        APP.open = fake
+        try:
+            with self.assertRaises(APP.RestoreBlocked) as cm:
+                APP.restore_original(root)
+        finally:
+            del APP.open
+        self.assertIn("b.txt", str(cm.exception))
+        self.assertEqual(_read(os.path.join(root, "a.txt")), "arabized")  # لم يبدأ الاسترجاع أصلاً
+        self.assertTrue(os.path.isdir(bak))
+        self.assertEqual(APP.restore_original(root), 2)  # بعد السماح يكتمل
+        self.assertEqual(_read(blocked), "original")
+
+    def test_mac_app_message_names_the_setting(self):
+        with mock.patch.object(APP.sys, "platform", "darwin"):
+            ex = APP.RestoreBlocked("/x/SiNiSistar2.app/Contents/Resources/Data/resources.assets")
+        self.assertTrue(ex.mac_app)
+        self.assertIn("إدارة التطبيقات", str(ex))
 
 
 class SafeExtract(unittest.TestCase):

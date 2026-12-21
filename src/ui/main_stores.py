@@ -75,7 +75,7 @@ def build_stores_page(self):
     lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     lw.setObjectName("storesGrid")  # التحديد واضح من بعيد (ستيم دك / يد التحكم)
     lw.setStyleSheet("#storesGrid::item{border-radius:12px;padding:6px;}"
-                     "#storesGrid::item:selected{background:rgba(127,227,201,0.22);border:2px solid #7FE3C9;}")
+                     "#storesGrid::item:selected{background:rgba(215,180,106,0.22);border:2px solid #D7B46A;}")
     lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     lw.customContextMenuRequested.connect(self.stores_menu)
     lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
@@ -261,7 +261,7 @@ def stores_placeholder(self, g):
     p.fillRect(0, 0, w, h, gr)
     f = p.font()
     f.setPixelSize(16)
-    f.setBold(True)
+    f.setWeight(QtGui.QFont.Weight.DemiBold)
     p.setFont(f)
     p.setPen(QtGui.QColor(255, 255, 255, 230))
     p.drawText(QtCore.QRect(12, 10, w - 24, h - 20),
