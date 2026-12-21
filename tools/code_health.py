@@ -22,7 +22,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # يستدعيها إطار العمل لا الكود: لا تُعد «غير مستخدمة»
 FRAMEWORK = re.compile(r"Event$|^(find_class|redirect_request|do_GET|do_POST|log_message|columnCount|rowCount|data|"
-                       r"headerData|flags|filterAcceptsRow|lessThan|expandingDirections|heightForWidth|sizeHint|"
+                       r"headerData|flags|filterAcceptsRow|lessThan|expandingDirections|heightForWidth|sizeHint|hitButton|"
                        r"minimumSizeHint|createWindow|acceptNavigationRequest|interceptRequest|run|paint|"
                        r"itemAt|takeAt|addItem|count|setGeometry|hasHeightForWidth)$")
 

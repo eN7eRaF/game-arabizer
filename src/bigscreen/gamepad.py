@@ -585,7 +585,7 @@ class PadNav(QtCore.QObject):
         except RuntimeError:
             return False
 
-    def _place(self):
+    def _place(self, scrolling=False):
         w = self.cur
         if not self._alive(w):
             self.ring.hide()
@@ -597,7 +597,11 @@ class PadNav(QtCore.QObject):
         tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
         pad_ = 7 if BIGMODE["on"] else 5
         g = QtCore.QRect(tl.x() - pad_, tl.y() - pad_, w.width() + 2 * pad_, w.height() + 2 * pad_)
-        if self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
+        if scrolling and self.ring_an.state() == QtCore.QAbstractAnimation.State.Running:
+            self.ring_an.setEndValue(g)  # الصفحة تتحرك تحته: يكمل حركته نحو المكان الجديد ولا يبدأها من جديد
+        elif scrolling:
+            self.ring.setGeometry(g)
+        elif self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
             self.ring_an.stop()
             self.ring_an.setStartValue(self.ring.geometry())
             self.ring_an.setEndValue(g)
@@ -626,6 +630,10 @@ class PadNav(QtCore.QObject):
             w.enterEvent(None)
         if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
             w.setFocus()
+        else:  # حقل تركناه: لا يبقى بإطاره المضيء كأنه المختار
+            fw = QtWidgets.QApplication.focusWidget()
+            if isinstance(fw, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)) and fw.window() is self.main:
+                fw.clearFocus()
         QtCore.QTimer.singleShot(0, self._place)
 
     def _follow(self, area, w):
@@ -633,22 +641,35 @@ class PadNav(QtCore.QObject):
         sb = area.verticalScrollBar()
         top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
         vh = area.viewport().height()
-        m = 90 if BIGMODE["on"] else 60
+        # الهامش لا يزيد عن المساحة الباقية حول العنصر: غلاف طويل على شاشة الدك + هامشين أطول من العرض،
+        # فكان «خارج الشاشة» من فوق ثم من تحت بالتناوب، والصفحة تهتز مع كل نقلة في الصف نفسه
+        m = max(0, min(90 if BIGMODE["on"] else 60, (vh - w.height()) // 2))
         tgt = sb.value()
         if top - m < sb.value():
             tgt = top - m
         elif top + w.height() + m > sb.value() + vh:
             tgt = top + w.height() + m - vh
         tgt = max(sb.minimum(), min(sb.maximum(), tgt))
+        self._scroll_to(area, tgt)
+
+    def _scroll_to(self, area, tgt):
+        sb = area.verticalScrollBar()
+        old = getattr(self, "scroll_an", None)
+        if old is not None:  # نقلة قبل انتهاء السابقة: حركتان على الشريط نفسه تتجاذبان الصفحة
+            try:
+                old.stop()
+            except RuntimeError:
+                pass
+            self.scroll_an = None
         if tgt == sb.value():
             return
-        an = QtCore.QPropertyAnimation(sb, b"value", sb)
+        an = self.scroll_an = QtCore.QPropertyAnimation(sb, b"value", sb)
         an.setDuration(220)
         an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
         an.setStartValue(sb.value())
         an.setEndValue(tgt)
-        an.valueChanged.connect(lambda *_: self._place())
-        an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+        an.valueChanged.connect(lambda *_: self._place(True))
+        an.start()
 
     # ---------- العناصر القابلة للتحديد ----------
     def _in_toast(self, w):
@@ -682,8 +703,8 @@ class PadNav(QtCore.QObject):
                 continue
             if not cur_toast and self._in_toast(w):
                 continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
-            if isinstance(w, QtWidgets.QAbstractButton) and isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox):
-                continue
+            if isinstance(w.parentWidget(), (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QKeySequenceEdit)):
+                continue  # جزء داخلي من عنصر (حقل خانة الأرقام أو القائمة)، والاختصار يُكتب بلوحة المفاتيح
             out.append(w)
         return out
 
@@ -711,6 +732,8 @@ class PadNav(QtCore.QObject):
         pool = tiles or c
         if self.on_shelf() and self.main.shelf.covers:
             return self.main.shelf.covers[self.main.shelf.cur]
+        if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
+            return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -746,9 +769,77 @@ class PadNav(QtCore.QObject):
         lw.scrollToItem(best)
         return True
 
+    # ---------- الإعدادات: قائمة الأقسام يميناً وخياراتها يساراً ----------
+    def _in(self, w, parent):
+        return parent is not None and (w is parent or parent.isAncestorOf(w))
+
+    def _settings_enter(self):
+        """من القائمة إلى الخيارات: أول خيار ظاهر في القسم المفتوح."""
+        area = self.main.set_stack.currentWidget()
+        view = QtCore.QRect(area.viewport().mapTo(self.main, QtCore.QPoint(0, 0)), area.viewport().size())
+        c = [w for w in self._cands() if self._in(w, area)]
+        seen = [w for w in c if view.contains(self._rect(w).center())] or c
+        if seen:
+            self._set(min(seen, key=lambda w: (self._rect(w).center().y() // 12, -self._rect(w).right())))
+        return bool(seen)
+
+    def _settings_step(self, dx, dy):
+        """يعيد True إن عالج الضغطة. فوق/تحت في القائمة يفتح القسم مباشرة، يسار يدخل خياراته، ويمين يرجع للقائمة."""
+        m, cur = self.main, self.cur
+        if m.pages.currentIndex() != 3:
+            return False
+        btns = [b for b in m.set_pill.buttons if not b.isHidden()]
+        sec, find = m.set_pill.target(), m.set_find
+        find = find if find.isVisible() else None
+        area = m.set_stack.currentWidget()
+        if self._in(cur, m.set_pill.parentWidget()):
+            if dx:
+                if dx < 0:
+                    self._settings_enter()
+                return True
+            i = btns.index(cur) + dy if cur in btns else (btns.index(sec) if dy > 0 and sec in btns else -1)
+            if 0 <= i < len(btns):
+                self._set(btns[i])
+                btns[i].setChecked(True)
+                return True
+            if dy > 0:
+                return True
+            if cur is not find and find is not None:
+                self._set(find)
+                return True
+            tab = next((b for b, k in getattr(m, "big_tabs", []) if k == 3 and b.isVisible()), None)
+            if tab is not None:
+                self._set(tab)  # من أعلى القائمة إلى الشريط العلوي
+            return tab is not None
+        if not self._in(cur, area):
+            if dy > 0 and sec is not None:  # من الشريط العلوي: إلى القسم المفتوح
+                self._set(sec)
+                return True
+            return False
+        r0 = self._rect(cur)
+        c = [(w, self._rect(w)) for w in self._cands() if w is not cur and self._in(w, area)]
+        if dx:
+            row = [(abs(r.center().x() - r0.center().x()), i, w) for i, (w, r) in enumerate(c)
+                   if (r.center().x() - r0.center().x()) * dx > 4 and r.top() < r0.bottom() and r.bottom() > r0.top()]
+            if row:
+                self._set(min(row)[2])
+            elif dx > 0 and sec is not None:
+                self._set(sec)
+            return True
+        nxt = [((r.center().y() - r0.center().y()) * dy + abs(r.center().x() - r0.center().x()) * 0.05, i, w)
+               for i, (w, r) in enumerate(c) if (r.center().y() - r0.center().y()) * dy > 6]
+        if nxt:
+            self._set(min(nxt)[2])
+        else:  # آخر خيار: نُظهر بقية الصفحة (نص بلا أزرار)
+            self._scroll_to(area, area.verticalScrollBar().maximum() if dy > 0 else 0)
+        return True
+
     def move(self, dx, dy):
         if not self._alive(self.cur):
             self._set(self._first())
+            return
+        if self._settings_step(dx, dy):
+            snd("nav")
             return
         if dx and isinstance(self.cur, BigCover):
             sh = self.cur.shelf
@@ -773,10 +864,16 @@ class PadNav(QtCore.QObject):
             if main_d <= 4:
                 continue
             side = abs(ddy) if dx else abs(ddx)
+            if dx and side > main_d and side > (self._rect(w).height() + self.cur.height()) // 2:
+                continue  # يمين/يسار يبقى في الصف: كان يقفز إلى الشريط العلوي لأنه «أبعد يساراً» بقليل
             score = main_d + side * 2.2
             # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
             # يقفز لعنصر متداخل من منطقة أخرى (إشعار أو بطاقة فوق الصفحة). ننتقل لمنطقة أخرى فقط إن لم يبقَ في الاتجاه شيء
-            if self._zone(w) is not here:
+            z = self._zone(w)
+            if z is not here:
+                if isinstance(z, QtWidgets.QScrollArea) and not z.viewport().rect().contains(
+                        w.mapTo(z.viewport(), w.rect().center())):
+                    continue  # في صفحة أخرى وخارج الظاهر منها بعد التمرير: مكانه المحسوب ليس على الشاشة
                 score += 100000
             if bs is None or score < bs:
                 best, bs = w, score
@@ -838,6 +935,8 @@ class PadNav(QtCore.QObject):
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
         elif isinstance(w, QtWidgets.QComboBox):
             w.showPopup()
+        elif isinstance(w, QtWidgets.QAbstractSpinBox) and BIGMODE["on"] and w.findChild(QtWidgets.QLineEdit):
+            self.keyboard(w.findChild(QtWidgets.QLineEdit))
         elif isinstance(w, QtWidgets.QListWidget):
             if w.currentItem() is None and w.count():
                 w.setCurrentRow(0)
@@ -878,6 +977,10 @@ class PadNav(QtCore.QObject):
             fw.clearFocus()
             return
         i = self.main.pages.currentIndex()
+        if i == 3 and self._alive(self.cur) and self._in(self.cur, self.main.set_stack) and self.main.set_pill.target():
+            snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
+            self._set(self.main.set_pill.target())
+            return
         if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
             snd("back")
             if BIGMODE["on"]:

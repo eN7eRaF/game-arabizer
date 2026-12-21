@@ -771,6 +771,7 @@ def drive():
         w.statusBar().showMessage("✔ رسالة قصيرة", 5000)
         assert w.notice.isVisible() and w.notice.text() == "رسالة قصيرة", w.notice.text()
         w.statusBar().clearMessage()
+        yield 320  # تختفي بتدرّج
         assert not w.notice.isVisible()
         w.go(0)
         ok("✔ العمليات: النسبة والمراحل وآخر الجمل والسجل، والرسائل القصيرة عائمة")
@@ -1616,6 +1617,20 @@ def drive():
         w.big_grid_set(True)
         yield 300
         assert w.home_page.isVisible() and w.main_btn.isVisible(), "الشبكة لم تظهر في الشاشة الكبيرة"
+        # ستيم دك: «تتراقص فوق وتحت» — غلاف أطول من العرض مع هامشه: متابعته مرة ثانية لا تحرّك الصفحة
+        ar_, tl_ = pad._scroll_area(), next((c_ for c_ in pad._cands() if type(c_).__name__ == "Tile"), None)
+        if ar_ is not None and tl_ is not None:
+            seen_ = []
+            sz_ = w.size()
+            w.resize(1280, 720)
+            yield 200
+            for _ in range(3):
+                pad._follow(ar_, tl_)
+                yield 320
+                seen_.append(ar_.verticalScrollBar().value())
+            assert len(set(seen_)) == 1, "الشبكة تهتز مع كل نقلة: %s" % seen_
+            w.resize(sz_)
+            yield 200
         pad.back()
         yield 300
         assert sh_.isVisible(), "الرجوع من الشبكة لم يُعِد صف الأغلفة"
@@ -1661,6 +1676,62 @@ def drive():
         app_mod.store_logout("steam")
         w.show_settings("storage")  # التخزين في الشاشة الكبيرة: يد التحكم تتنقل بين الأقسام وأزرار التنظيف
         yield 600
+        # ستيم دك: «أواجه صعوبة في التنقل» — يسار من القسم كان يقفز للشريط العلوي ولا يصل لأي خيار
+        w.set_secs["translate"]()
+        yield 350
+        pad._set(pad._first())
+        nb_ = w.set_pill.buttons
+        assert pad.cur is nb_[0], pad.cur
+        pad.direction(0, 1)
+        yield 300
+        assert pad.cur is nb_[1] and nb_[1].isChecked() and w.set_stack.currentIndex() == 1, "الأسهم لا تفتح القسم"
+        pad.direction(-1, 0)
+        yield 300
+        assert w.set_stack.isAncestorOf(pad.cur), "يسار لا يدخل خيارات القسم"
+        ys_ = []
+        for _ in range(12):
+            ys_.append(pad.cur.mapTo(w.set_stack.currentWidget().widget(), QtCore.QPoint(0, 0)).y())
+            pad.direction(0, 1)
+            yield 260
+            assert w.set_stack.isAncestorOf(pad.cur), "التحديد خرج من الخيارات"
+        assert ys_ == sorted(ys_) and len(set(ys_)) >= 4, "تحت لا يمر على الخيارات بالترتيب: %s" % ys_
+        pad.direction(1, 0)
+        yield 200
+        assert pad.cur is nb_[1], "يمين لا يرجع لقائمة الأقسام"
+        for _ in range(4):  # القسم الأول، البحث، تبويب الإعدادات، ثم لا شيء فوقه
+            pad.direction(0, -1)
+            yield 200
+        assert pad.cur in [b_ for b_, _k in w.big_tabs], "فوق لا يصل إلى الشريط العلوي ويقف: %s" % pad.cur
+        pad.direction(0, 1)
+        yield 200
+        assert pad.cur is nb_[0], "تحت من الشريط العلوي لا يرجع للقسم المفتوح"
+        pad.direction(0, 1)
+        yield 200
+        pad.direction(-1, 0)
+        yield 200
+        pad.back()
+        yield 200
+        assert pad.cur is nb_[1] and w.pages.currentIndex() == 3, "B لا يرجع من الخيار إلى الأقسام"
+        sw_ = next(c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.property("bare"))
+        assert sw_.t == (1.0 if sw_.isChecked() else 0.0), "المفتاح لا يعكس حالته: %s" % sw_.t
+        p_ = w.set_pill  # خلفية القسم المختار تنزلق وتستقر عليه
+        w.set_secs["support"]()
+        yield 60
+        mid_ = p_.geometry().y()
+        yield 400
+        assert p_.geometry() == p_.target().geometry() and mid_ != p_.geometry().y(), "خلفية القسم لا تنزلق"
+        w.set_secs["storage"]()
+        yield 400
+        nav_ = sorted((b_.geometry() for b_ in w.findChildren(QtWidgets.QPushButton, "setNavBtn") if b_.isVisible()),
+                      key=lambda g_: g_.y())
+        if w.height() >= 780:
+            assert len(nav_) > 8 and all(a_.bottom() < b_.top() for a_, b_ in zip(nav_, nav_[1:])), \
+                "أقسام الإعدادات متراكبة في الشاشة الكبيرة: %s" % [(g_.y(), g_.height()) for g_ in nav_]
+        n_ = w.statusBar()
+        n_.showMessage("رسالة طويلة")
+        yield 350
+        assert w.height() - n_.geometry().bottom() > 60, "الرسالة تغطي تلميحات يد التحكم"
+        n_.clearMessage()
         pad._set(pad._first())
         for dx, dy in ((0, 1), (0, 1), (-1, 0), (0, 1), (1, 0), (0, -1)):
             pad.direction(dx, dy)

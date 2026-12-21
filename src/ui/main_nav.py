@@ -28,41 +28,51 @@ def go(self, i):
     if i == 0:
         self.refresh_library()
 
-def fade_in(self, w, ms=220, slide=True):
-    """انتقال الصفحات مثل GameHub: ظهور تدريجي سريع (وانزلاق خفيف للأعلى إن slide)."""
+def fade_in(self, w, ms=260, slide=True):
+    """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
+    قبله لانتهى وقتها أثناء التجهيز على جهاز بطيء (ستيم دك) فتظهر الصفحة فجأة."""
     if w is None:
         return
     try:
+        old = getattr(w, "_slide_an", None)  # حركة سابقة لم تنته: نعيد الصفحة لمكانها أولاً
+        if old is not None:
+            old.setCurrentTime(old.duration())
+            w._slide_an = None
         fx = QtWidgets.QGraphicsOpacityEffect(w)
         fx.setOpacity(0.0)
         w.setGraphicsEffect(fx)
-        an = QtCore.QPropertyAnimation(fx, b"opacity", w)
-        an.setDuration(ms)
-        an.setStartValue(0.0)
-        an.setEndValue(1.0)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-        try:  # انزلاق خفيف للأعلى مع الظهور
-            if not slide:
-                raise RuntimeError
-            p0 = w.pos()
-            sl = QtCore.QPropertyAnimation(w, b"pos", w)
-            sl.setDuration(ms + 80)
-            sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + 16))
-            sl.setEndValue(p0)
-            sl.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-            sl.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+    except RuntimeError:
+        return
+
+    def done():
+        try:
+            if w.graphicsEffect() is fx:
+                w.setGraphicsEffect(None)  # نزيل التأثير بعد الحركة: لا يبطئ الفيديو والتمرير
         except RuntimeError:
             pass
 
-        def done(w=w):
-            try:
-                w.setGraphicsEffect(None)  # نزيل التأثير بعد الحركة: لا يبطئ الفيديو والتمرير
-            except RuntimeError:
-                pass
-        an.finished.connect(done)
-        an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-    except RuntimeError:
-        pass
+    def start():
+        try:
+            if w.graphicsEffect() is not fx:
+                return  # انتقال أحدث أخذ مكانه
+            an = QtCore.QPropertyAnimation(fx, b"opacity", fx)
+            an.setDuration(ms)
+            an.setStartValue(0.0)
+            an.setEndValue(1.0)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.finished.connect(done)
+            if slide:
+                p0 = w.pos()
+                sl = w._slide_an = QtCore.QPropertyAnimation(w, b"pos", w)
+                sl.setDuration(ms + 60)
+                sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + 20))
+                sl.setEndValue(p0)
+                sl.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                sl.start()
+            an.start()
+        except RuntimeError:
+            pass
+    QtCore.QTimer.singleShot(0, start)
 
 def on_page_changed(self, i):
     prev = getattr(self, "_cur_page", 0)

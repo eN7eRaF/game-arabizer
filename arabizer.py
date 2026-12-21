@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.110.1"
+VERSION = "5.111.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26431,7 +26431,7 @@ def tesseract_binary():
 
 
 def _tess_env(binary):
-    env = dict(os.environ)
+    env = _sys_bin_env()  # Steam يحمّل مكتبته في كل أداة (LD_PRELOAD) فتملأ رسائلها مكان الخطأ الحقيقي
     env["OMP_THREAD_LIMIT"] = "2"  # لا يأخذ كل المعالج من اللعبة
     if binary and binary.endswith(".AppImage"):
         env["APPIMAGE_EXTRACT_AND_RUN"] = "1"  # بلا FUSE (ستيم دك)
@@ -26464,8 +26464,16 @@ def tesseract_langs(binary=None):
         return set()
 
 
+_TESS_LANG_LOCK = threading.Lock()
+
+
 def tess_ensure_lang(lang, log=print):
     """ملف لغة القراءة غير موجود؟ ننزّله (tessdata_fast) إلى مجلد البرنامج مع الإنجليزية."""
+    with _TESS_LANG_LOCK:  # التجهيز في الخلفية وأول لقطة في الوقت نفسه: تنزيل واحد
+        return _tess_ensure_lang(lang, log)
+
+
+def _tess_ensure_lang(lang, log=print):
     b = tesseract_binary()
     have = tesseract_langs(b)
     if lang in have:
@@ -26489,7 +26497,10 @@ TESS_AUTO_RETRY = 6 * 3600
 def tesseract_auto_install(log=print):
     """ستيم دك / لينكس: تُثبَّت أداة قراءة الشاشة مع البرنامج تلقائياً في الخلفية (مرة واحدة).
     بلا إنترنت أو عند الفشل: نعيد المحاولة بعد 6 ساعات. يعيد المسار إن ثُبّتت الآن، وإلا None."""
-    if not sys.platform.startswith("linux") or tesseract_binary():
+    if not sys.platform.startswith("linux"):
+        return None
+    have = tesseract_binary()
+    if have and "eng" in tesseract_langs(have):
         return None
     mark = os.path.join(_tess_dir(), "auto_install.json")
     try:
@@ -26502,7 +26513,12 @@ def tesseract_auto_install(log=print):
     os.makedirs(_tess_dir(), exist_ok=True)
     st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
     try:
-        b = tesseract_install(log=log)
+        if have:  # ستيم دك: الأداة موجودة في النظام بلا أي ملف لغة، فلا تقرأ شيئاً
+            if not tess_ensure_lang("eng", log):
+                raise RuntimeError("نُزّل ملف القراءة لكن Tesseract لم يتعرّف عليه")
+            b = have
+        else:
+            b = tesseract_install(log=log)
         st["ok"] = True
         return b
     except Exception as e:  # noqa
@@ -26555,7 +26571,27 @@ def _tesseract_install(progress=None, log=print):
     return b
 
 
+_TESS_NO_DATA = re.compile(r"Error opening data file|Failed loading language|couldn't load any languages", re.I)
+
+
 def ocr_tesseract(png, lang="eng"):
+    try:
+        return _ocr_tesseract(png, lang)
+    except RuntimeError as e:
+        if not _TESS_NO_DATA.search(str(e)):
+            raise
+    # الأداة موجودة وملف اللغة ناقص (ستيم دك): ننزّله ونعيد القراءة، وإلا فالإنجليزية إن وُجدت
+    try:
+        ok = tess_ensure_lang(lang, screen_log)
+    except Exception as e:  # noqa
+        screen_log("ملف قراءة اللغة %s: %s" % (lang, e))
+        ok = False
+    if not ok and (lang == "eng" or "eng" not in tesseract_langs()):
+        raise RuntimeError("ملف قراءة النصوص غير موجود ولم أستطع تنزيله. تأكد من الإنترنت ثم ابدأ ترجمة الشاشة من جديد.")
+    return _ocr_tesseract(png, lang if ok else "eng")
+
+
+def _ocr_tesseract(png, lang="eng"):
     import subprocess
     b = tesseract_binary()
     if not b:
@@ -26566,7 +26602,8 @@ def ocr_tesseract(png, lang="eng"):
                        timeout=60, env=_tess_env(b), creationflags=_NOWIN)
     out = r.stdout.decode("utf-8", "replace")
     if r.returncode != 0 and not out.strip():
-        raise RuntimeError("Tesseract: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
+        err = [x for x in r.stderr.decode("utf-8", "replace").splitlines() if x.strip() and "ld.so" not in x]
+        raise RuntimeError("Tesseract: " + "\n".join(err)[:300])
     return parse_tesseract_tsv(out)
 
 
@@ -28776,6 +28813,7 @@ def qss(theme, accent=None):
     try:  # مفاتيح التشغيل (on/off) بلون التمييز الحالي
         tg = {}
         off_, knob_ = ("#C4C8D2", "#FFFFFF") if theme == "light" else (c["panel3"], c["muted"])
+        c["sw_off"], c["sw_knob"] = off_, knob_
         # الواجهة من اليمين لليسار: «يعمل» = المقبض يساراً
         for st, track, knob, x in (("on", c["accent"], c["on_accent"], 11), ("off", off_, knob_, 27)):
             fn = os.path.join(CACHE_DIR, "switch_%s_%s.svg" % (st, track.lstrip("#")))
@@ -28916,7 +28954,7 @@ def qss(theme, accent=None):
     QLabel#railJobName { font-size: 13px; font-weight: 500; }
     QToolButton#nav { border: none; border-radius: 10px; background: transparent; padding: 0; }
     QToolButton#nav:hover { background: %(panel2)s; }
-    QToolButton#nav:checked { background: %(panel2)s; }
+    QToolButton#nav:checked { background: transparent; }
     QLabel#railName { color: %(text)s; font-size: 17px; font-weight: 600; }
     QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
@@ -28966,7 +29004,8 @@ def qss(theme, accent=None):
     QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 10px; background: transparent; padding: 8px 12px;
                             font-size: 15px; color: %(muted)s; text-align: left; }
     QPushButton#setNavBtn:hover { color: %(text)s; }
-    QPushButton#setNavBtn:checked { background: %(panel2)s; color: %(text)s; }
+    QPushButton#setNavBtn:checked { background: transparent; color: %(text)s; }
+    QFrame#slidePill { background: %(panel2)s; border: none; border-radius: 10px; }
     QPushButton#setNavBtn:focus:!checked { border-color: %(border2)s; }
     QFrame#setNav { background: transparent; border: none; }
     QFrame#setCard { background: transparent; border: none; }
@@ -29265,6 +29304,7 @@ def qt_gui():
         min-height: 46px; padding: 6px 22px; border-radius: 12px; }
     QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
     QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
+    QStackedWidget#pages QPushButton#setNavBtn { min-height: 28px; padding: 4px 14px; }
     QCheckBox { spacing: 14px; }
     QCheckBox::indicator { width: 48px; height: 28px; }
     QMenu { padding: 10px; }
@@ -29895,6 +29935,116 @@ def qt_gui():
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(col)
                 p.drawRoundedRect(QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height()), rad, rad)
+
+    class Switch(QtWidgets.QCheckBox):
+        """مفتاح تشغيل: المقبض ينزلق واللون يتدرج عند التبديل."""
+        def __init__(self):
+            super().__init__()
+            self.t, self.kbd = 0.0, False
+            self.an = QtCore.QVariantAnimation(self)
+            self.an.setDuration(170)
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.valueChanged.connect(self._step)
+            self.toggled.connect(self._go)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        def _step(self, v):
+            self.t = float(v)
+            self.update()
+
+        def _go(self, on):
+            self.an.stop()
+            if not self.isVisible():
+                self._step(1.0 if on else 0.0)
+                return
+            self.an.setStartValue(self.t)
+            self.an.setEndValue(1.0 if on else 0.0)
+            self.an.start()
+
+        def sizeHint(self):
+            return QtCore.QSize(52, 32) if BIGMODE["on"] else QtCore.QSize(42, 26)
+
+        minimumSizeHint = sizeHint
+
+        def focusInEvent(self, ev):  # إطار التركيز للوحة المفاتيح فقط
+            self.kbd = ev.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)
+            super().focusInEvent(ev)
+
+        def hitButton(self, pos):
+            return self.rect().contains(pos)
+
+        def paintEvent(self, ev):
+            w, h = (48, 28) if BIGMODE["on"] else (38, 22)
+            r = QtCore.QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+            def mix(a, b):
+                a, b = QtGui.QColor(a), QtGui.QColor(b)
+                return QtGui.QColor(*(round(x + (y - x) * self.t) for x, y in
+                                      zip((a.red(), a.green(), a.blue()), (b.red(), b.green(), b.blue()))))
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            if not self.isEnabled():
+                p.setOpacity(0.45)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(mix(colors["sw_off"], colors["accent"]))
+            p.drawRoundedRect(r, h / 2, h / 2)
+            k = h - 6
+            run = w - 6 - k
+            x = 3 + run * (1 - self.t if self.isRightToLeft() else self.t)
+            p.setBrush(mix(colors["sw_knob"], colors["on_accent"]))
+            p.drawEllipse(QtCore.QRectF(r.x() + x, r.y() + 3, k, k))
+            if self.kbd and self.hasFocus():
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 1.5))
+                p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), h / 2 + 2, h / 2 + 2)
+            p.end()
+
+
+    class SlidePill(QtWidgets.QFrame):
+        """خلفية القسم المختار في قائمة: تنزلق من القسم السابق إلى الجديد بدل أن تقفز."""
+        def __init__(self, host, buttons):
+            super().__init__(host)
+            self.setObjectName("slidePill")
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.buttons = buttons
+            self.an = QtCore.QPropertyAnimation(self, b"geometry", self)
+            self.an.setDuration(240)
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            for b in buttons:
+                b.installEventFilter(self)
+                b.toggled.connect(lambda on, b=b: on and self.to(b))
+            self.lower()
+            QtCore.QTimer.singleShot(0, self.snap)
+
+        def target(self):
+            return next((b for b in self.buttons if b.isChecked() and not b.isHidden()), None)
+
+        def snap(self):
+            try:
+                b = self.target()
+                self.setVisible(b is not None)
+                if b is not None and self.an.state() != QtCore.QAbstractAnimation.State.Running:
+                    self.setGeometry(b.geometry())
+                elif b is not None:
+                    self.an.setEndValue(b.geometry())
+            except RuntimeError:
+                pass
+
+        def to(self, b):
+            if not self.isVisible() or not b.isVisible():
+                self.snap()
+                return
+            self.an.stop()
+            self.an.setStartValue(self.geometry())
+            self.an.setEndValue(b.geometry())
+            self.an.start()
+
+        def eventFilter(self, obj, ev):
+            if ev.type() in (QtCore.QEvent.Type.Move, QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show,
+                             QtCore.QEvent.Type.Hide):
+                QtCore.QTimer.singleShot(0, self.snap)
+            return False
+
 
     class NavFx(QtCore.QObject):
         """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر."""
@@ -30826,7 +30976,28 @@ def qt_gui():
             self.tm.setSingleShot(True)
             self.tm.timeout.connect(self.clearMessage)
             host.installEventFilter(self)
+            self.msg = ""
+            self.fx = QtWidgets.QGraphicsOpacityEffect(self)
+            self.fx.setOpacity(0.0)
+            self.setGraphicsEffect(self.fx)
+            self.t = 0.0
+            self.an = QtCore.QVariantAnimation(self)  # تصعد وتظهر، وتنزل وتختفي
+            self.an.setDuration(200)
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.valueChanged.connect(self._step)
+            self.an.finished.connect(lambda: self.msg or self.hide())
             self.hide()
+
+        def _step(self, v):
+            self.t = float(v)
+            self.fx.setOpacity(self.t)
+            self._place()
+
+        def _run(self, to):
+            self.an.stop()
+            self.an.setStartValue(self.t)
+            self.an.setEndValue(to)
+            self.an.start()
 
         def showMessage(self, text, ms=0):
             # الرمز في أول الرسالة (✔ ⟳ 📋 …) كان بديلاً عن أيقونة في الشريط القديم
@@ -30834,19 +31005,24 @@ def qt_gui():
             if not text:
                 self.clearMessage()
                 return
+            self.msg = text
             self.setText(text)
             self._place()
             self.show()
             self.raise_()
+            self._run(1.0)
             self.tm.start(ms or 8000)
 
         def clearMessage(self):
             self.tm.stop()
-            self.setText("")
-            self.hide()
+            self.msg = ""
+            if self.isVisible():
+                self._run(0.0)
+            else:
+                self.hide()
 
         def currentMessage(self):
-            return self.text()
+            return self.msg
 
         def _place(self):
             host = self.parentWidget()
@@ -30857,7 +31033,7 @@ def qt_gui():
                 self.setWordWrap(True)
                 w = room
             h = self.heightForWidth(w) if self.wordWrap() else self.sizeHint().height()
-            self.setGeometry((host.width() - w) // 2, host.height() - h - 24, w, h)
+            self.setGeometry((host.width() - w) // 2, host.height() - h - (76 if BIGMODE["on"] else 24) + round(14 * (1 - self.t)), w, h)  # فوق تلميحات أزرار يد التحكم
 
         def eventFilter(self, obj, ev):
             if ev.type() == QtCore.QEvent.Type.Resize and self.isVisible():
@@ -32633,6 +32809,12 @@ def qt_gui():
             self.main, self.items, self.covers, self.cur, self.pos = main, [], [], 0, 0.0
             self.hero = None  # (المسار، المقاس، الصورة)
             self.sig = None
+            self.hero_old, self.hero_t = None, 1.0  # صورة اللعبة السابقة تذوب في الجديدة
+            self.hero_an = QtCore.QVariantAnimation(self)
+            self.hero_an.setDuration(320)
+            self.hero_an.setStartValue(0.0)
+            self.hero_an.setEndValue(1.0)
+            self.hero_an.valueChanged.connect(self._hero_step)
             self.an = QtCore.QVariantAnimation(self)
             self.an.setDuration(220)
             self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
@@ -32706,6 +32888,12 @@ def qt_gui():
             self.pos = float(v)
             self.place()
 
+        def _hero_step(self, v):
+            self.hero_t = float(v)
+            if self.hero_t >= 1.0:
+                self.hero_old = None
+            self.update_all()
+
         def scale(self):
             return max(0.55, min(1.0, (self.height() - 40) / 680.0))
 
@@ -32751,9 +32939,20 @@ def qt_gui():
                     pm = pm.scaled(rect.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                                    Qt.TransformationMode.SmoothTransformation)
                     pm = pm.copy((pm.width() - rect.width()) // 2, 0, rect.width(), rect.height())
+                if self.hero is not None and self.hero[0][1:] == key[1:] and self.isVisible():
+                    self.hero_old, self.hero_t = self.hero[1], 0.0
+                    QtCore.QTimer.singleShot(0, self.hero_an.start)
                 self.hero = (key, pm)
+            if self.hero_old is not None and not self.hero_old.isNull():
+                p.drawPixmap(rect.topLeft(), self.hero_old)
             if not self.hero[1].isNull():
+                p.setOpacity(self.hero_t)
                 p.drawPixmap(rect.topLeft(), self.hero[1])
+                p.setOpacity(1.0)
+            elif self.hero_old is not None:
+                p.setOpacity(self.hero_t)
+                p.fillRect(rect, bg)
+                p.setOpacity(1.0)
             g = QtGui.QLinearGradient(0, rect.bottom(), 0, rect.top())
             for at, a in ((0.0, 255), (0.38, 255), (0.70, 140), (1.0, 191)):
                 c = QtGui.QColor(bg)
@@ -33781,6 +33980,7 @@ def qt_gui():
                 else:
                     sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
                 self.navs.append(b)
+            self.rail_pill = SlidePill(rail, self.navs)
             self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (يُحفظ) — في رأس الشريط
             self.rail_btn.setProperty("noLabel", True)
             self.rail_btn.setObjectName("nav")
@@ -34687,11 +34887,19 @@ def qt_gui():
             save_cfg(cfg)
             self.lib_seg.btns[k].setChecked(True)
             self.refresh_library()
+            self.lib_fade()
 
 
         def lib_source_set(self, k):
             self.lib_source = k
             self.refresh_library()
+            self.lib_fade()
+
+
+        def lib_fade(self):
+            """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
+            for w in ([self.shelf] if self.shelf.isVisible() else self.grids):
+                self.fade_in(w, 200, slide=False)
 
 
         def lib_tabs_sync(self, items):
@@ -38977,16 +39185,17 @@ def qt_gui():
                 return
             if be == "tesseract":
                 lang = tess_lang(cfg.get("source_lang"))
-                if lang != "eng":  # لغة اللعبة ليست الإنجليزية: نتأكد من ملف قراءتها (يُنزّل مرة واحدة)
-                    def _lang_job():
-                        try:
-                            ok_ = tess_ensure_lang(lang, lambda m: None)
-                        except Exception:  # noqa
-                            ok_ = False
-                        if not ok_:
-                            self.bridge.ui.emit(lambda: self.statusBar().showMessage(
-                                "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s) — ستُقرأ بالإنجليزية" % lang, 10000))
-                    threading.Thread(target=_lang_job, daemon=True).start()
+
+                def _lang_job():  # ملف قراءة لغة اللعبة (يُنزّل مرة واحدة): ستيم دك بلا أي ملف، حتى الإنجليزية
+                    try:
+                        ok_ = tess_ensure_lang(lang, lambda m: self.bridge.ui.emit(
+                            lambda: self.statusBar().showMessage("تنزيل ملف قراءة النصوص (مرة واحدة)…", 15000)))
+                    except Exception:  # noqa
+                        ok_ = False
+                    if not ok_ and lang != "eng":
+                        self.bridge.ui.emit(lambda: self.statusBar().showMessage(
+                            "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s)، ستُقرأ بالإنجليزية" % lang, 10000))
+                threading.Thread(target=_lang_job, daemon=True).start()
             grab_bg = False
             if win is None and grab is None and gamescope_session():
                 # وضع الألعاب في ستيم دك: لعبة واحدة ظاهرة دائماً، فلا نافذة «اختر اللعبة» (قائمتها فارغة هنا):
@@ -39197,11 +39406,12 @@ def qt_gui():
                 if cfg.get("screen_global", True) is False:
                     hk_note.setText("يعمل داخل البرنامج فقط (الاختصار العام متوقف)")
                 elif getattr(self, "screen_hk", None) is not None:
-                    hk_note.setText("✔ يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+                    hk_note.setText("")  # يعمل: وصف الصف يكفي
                 elif not hasattr(self, "screen_hk"):  # الإعدادات تُبنى قبل تسجيل الاختصار عند الفتح
-                    hk_note.setText("يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+                    hk_note.setText("")
                 else:
                     hk_note.setText("⚠ " + (getattr(self, "screen_hk_err", "") or "لم يُسجَّل") + " — يبقى يعمل داخل البرنامج")
+                hk_note.setVisible(bool(hk_note.text()))
 
             def _hk_save():
                 s_ = key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
@@ -39219,11 +39429,11 @@ def qt_gui():
             kl.setSpacing(4)
             kl.addWidget(key)
             kl.addWidget(hk_note)
-            glob_cb = QtWidgets.QCheckBox()
+            glob_cb = Switch()
             glob_cb.setChecked(cfg.get("screen_global", True) is not False)
             glob_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_global", bool(on)), save_cfg(cfg),
                                                 self.screen_hotkey_apply(), _hk_status()))
-            pad_cb = QtWidgets.QCheckBox()
+            pad_cb = Switch()
             pad_cb.setChecked(cfg.get("screen_pad", True) is not False)
             pad_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_pad", bool(on)), save_cfg(cfg)))
             spd = QtWidgets.QComboBox()
@@ -41574,24 +41784,24 @@ def qt_gui():
             self.wrap.setMinimumWidth(170)
             self.wrap.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
             self.wrap.setSuffix(" حرفاً")
-            self.strip = QtWidgets.QCheckBox()
+            self.strip = Switch()
             self.strip.setChecked(bool(cfg.get("strip")))
-            self.live_fast = QtWidgets.QCheckBox()
+            self.live_fast = Switch()
             self.live_fast.setChecked(cfg.get("live_fast", True))
             self.live_fast.setToolTip("النماذج المحلية تتأخر ثواني في كل جملة. يبقى نموذجك المحلي لتعريب اللعبة كاملة مسبقاً.")
             self.live_fast.toggled.connect(lambda on: (cfg.__setitem__("live_fast", bool(on)), save_cfg(cfg)))
-            self.fast_first = QtWidgets.QCheckBox()
+            self.fast_first = Switch()
             self.fast_first.setChecked(cfg.get("fast_first", True))
             self.fast_first.setToolTip("بدل انتظار ساعات: تصبح اللعبة جاهزة خلال دقائق، ويستبدل نموذجك المحلي الترجمات تدريجياً بترجمة أفضل.")
             self.fast_first.toggled.connect(lambda on: (cfg.__setitem__("fast_first", bool(on)), save_cfg(cfg),
                                                         self.resume_refines() if on else self.pause_refine()))
-            self.auto_refine = QtWidgets.QCheckBox()
+            self.auto_refine = Switch()
             self.auto_refine.setObjectName("autoRefine")
             self.auto_refine.setChecked(bool(cfg.get("auto_refine")))
             self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                         "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
             self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
-            self.unity_prefill = QtWidgets.QCheckBox()
+            self.unity_prefill = Switch()
             self.unity_prefill.setObjectName("unityPrefill")
             self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
             self.unity_prefill.setToolTip("يقرأ ملفات اللعبة دون تعديلها ويترجم ما فيها مع التعريب. "
@@ -41715,7 +41925,6 @@ def qt_gui():
                     if isinstance(control, QtWidgets.QCheckBox):
                         control.setAccessibleName(title)
                         control.setProperty("bare", True)
-                        control.setMinimumSize(40, 24)  # نمط الماك يحجز أقل من عرض المفتاح فيُقص طرفه
                         control.setCursor(Qt.CursorShape.PointingHandCursor)
                     hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
                 return f
@@ -41739,17 +41948,17 @@ def qt_gui():
             rep_tok.editingFinished.connect(
                 lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                          self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
-            tel_cb = QtWidgets.QCheckBox()
+            tel_cb = Switch()
             self.tel_cb = tel_cb
             tel_cb.setChecked(cfg.get("telemetry", True) is not False)
             tel_cb.toggled.connect(lambda on: (cfg.__setitem__("telemetry", bool(on)), save_cfg(cfg)))
-            sync_cb = QtWidgets.QCheckBox()
+            sync_cb = Switch()
             sync_cb.setChecked(cfg.get("tr_sync", True) is not False)
             sync_cb.toggled.connect(lambda on: (cfg.__setitem__("tr_sync", bool(on)), save_cfg(cfg)))
-            rear_cb = QtWidgets.QCheckBox()
+            rear_cb = Switch()
             rear_cb.setChecked(cfg.get("auto_rearabize", True) is not False)
             rear_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_rearabize", bool(on)), save_cfg(cfg)))
-            auto_cb = QtWidgets.QCheckBox()
+            auto_cb = Switch()
             auto_cb.setChecked(cfg.get("auto_update", True) is not False)
             auto_cb.toggled.connect(lambda on: (cfg.__setitem__("auto_update", bool(on)), save_cfg(cfg)))
             sw_box = QtWidgets.QWidget()
@@ -41779,7 +41988,7 @@ def qt_gui():
                 save_cfg(cfg)
                 self.set_big(big_wanted())
             self.big_combo.currentIndexChanged.connect(_big_pick)
-            rail_cb = QtWidgets.QCheckBox()
+            rail_cb = Switch()
             rail_cb.setChecked(bool(cfg.get("rail_hover", False)))
 
             def _rail_hover(on):
@@ -41790,14 +41999,14 @@ def qt_gui():
                 except AttributeError:
                     pass
             rail_cb.toggled.connect(_rail_hover)
-            snd_cb = QtWidgets.QCheckBox()
+            snd_cb = Switch()
             snd_cb.setChecked(cfg.get("ui_sounds", True) is not False)
             snd_cb.toggled.connect(lambda on: (cfg.__setitem__("ui_sounds", bool(on)), save_cfg(cfg),
                                                on and getattr(qt_gui, "snd", None) and qt_gui.snd.play("chime")))
-            amb_cb = QtWidgets.QCheckBox()
+            amb_cb = Switch()
             amb_cb.setChecked(bool(cfg.get("ambient", False)))
             amb_cb.toggled.connect(lambda on: (cfg.__setitem__("ambient", bool(on)), save_cfg(cfg)))
-            vid_cb = QtWidgets.QCheckBox()
+            vid_cb = Switch()
             vid_cb.setChecked(cfg.get("media_autoplay", True) is not False)
             vid_cb.toggled.connect(lambda on: (cfg.__setitem__("media_autoplay", bool(on)), save_cfg(cfg)))
             self.start_combo = QtWidgets.QComboBox()
@@ -41806,7 +42015,7 @@ def qt_gui():
             self.start_combo.setCurrentIndex(1 if cfg.get("start_page") == "last" else 0)
             self.start_combo.currentIndexChanged.connect(
                 lambda i: (cfg.__setitem__("start_page", "last" if i == 1 else "library"), save_cfg(cfg)))
-            rec_cb = QtWidgets.QCheckBox()
+            rec_cb = Switch()
             rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
             rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
             def group(title, rows):
@@ -41925,7 +42134,7 @@ def qt_gui():
             nv.addWidget(sfind)
             self.set_find = sfind
             nv.addSpacing(8)
-            stack = QtWidgets.QStackedWidget()
+            stack = self.set_stack = QtWidgets.QStackedWidget()
             grp = QtWidgets.QButtonGroup(nav)
             self.set_secs = {}
             nav_btns = []
@@ -41976,6 +42185,7 @@ def qt_gui():
                 b.toggled.connect(lambda on, f=_show: on and f())
                 self.set_secs[key] = _show
             nv.addStretch(1)
+            self.set_pill = SlidePill(nav, nav_btns)
             hl.addWidget(nav)
             hl.addWidget(stack, 1)
             empty = label("لا يوجد إعداد بهذا الاسم.", "setDesc")
@@ -42745,41 +42955,51 @@ def qt_gui():
             if i == 0:
                 self.refresh_library()
 
-        def fade_in(self, w, ms=220, slide=True):
-            """انتقال الصفحات مثل GameHub: ظهور تدريجي سريع (وانزلاق خفيف للأعلى إن slide)."""
+        def fade_in(self, w, ms=260, slide=True):
+            """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
+    قبله لانتهى وقتها أثناء التجهيز على جهاز بطيء (ستيم دك) فتظهر الصفحة فجأة."""
             if w is None:
                 return
             try:
+                old = getattr(w, "_slide_an", None)  # حركة سابقة لم تنته: نعيد الصفحة لمكانها أولاً
+                if old is not None:
+                    old.setCurrentTime(old.duration())
+                    w._slide_an = None
                 fx = QtWidgets.QGraphicsOpacityEffect(w)
                 fx.setOpacity(0.0)
                 w.setGraphicsEffect(fx)
-                an = QtCore.QPropertyAnimation(fx, b"opacity", w)
-                an.setDuration(ms)
-                an.setStartValue(0.0)
-                an.setEndValue(1.0)
-                an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-                try:  # انزلاق خفيف للأعلى مع الظهور
-                    if not slide:
-                        raise RuntimeError
-                    p0 = w.pos()
-                    sl = QtCore.QPropertyAnimation(w, b"pos", w)
-                    sl.setDuration(ms + 80)
-                    sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + 16))
-                    sl.setEndValue(p0)
-                    sl.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-                    sl.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+            except RuntimeError:
+                return
+
+            def done():
+                try:
+                    if w.graphicsEffect() is fx:
+                        w.setGraphicsEffect(None)  # نزيل التأثير بعد الحركة: لا يبطئ الفيديو والتمرير
                 except RuntimeError:
                     pass
 
-                def done(w=w):
-                    try:
-                        w.setGraphicsEffect(None)  # نزيل التأثير بعد الحركة: لا يبطئ الفيديو والتمرير
-                    except RuntimeError:
-                        pass
-                an.finished.connect(done)
-                an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-            except RuntimeError:
-                pass
+            def start():
+                try:
+                    if w.graphicsEffect() is not fx:
+                        return  # انتقال أحدث أخذ مكانه
+                    an = QtCore.QPropertyAnimation(fx, b"opacity", fx)
+                    an.setDuration(ms)
+                    an.setStartValue(0.0)
+                    an.setEndValue(1.0)
+                    an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                    an.finished.connect(done)
+                    if slide:
+                        p0 = w.pos()
+                        sl = w._slide_an = QtCore.QPropertyAnimation(w, b"pos", w)
+                        sl.setDuration(ms + 60)
+                        sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + 20))
+                        sl.setEndValue(p0)
+                        sl.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                        sl.start()
+                    an.start()
+                except RuntimeError:
+                    pass
+            QtCore.QTimer.singleShot(0, start)
 
         def on_page_changed(self, i):
             prev = getattr(self, "_cur_page", 0)
@@ -44958,7 +45178,7 @@ def qt_gui():
             except RuntimeError:
                 return False
 
-        def _place(self):
+        def _place(self, scrolling=False):
             w = self.cur
             if not self._alive(w):
                 self.ring.hide()
@@ -44970,7 +45190,11 @@ def qt_gui():
             tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
             pad_ = 7 if BIGMODE["on"] else 5
             g = QtCore.QRect(tl.x() - pad_, tl.y() - pad_, w.width() + 2 * pad_, w.height() + 2 * pad_)
-            if self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
+            if scrolling and self.ring_an.state() == QtCore.QAbstractAnimation.State.Running:
+                self.ring_an.setEndValue(g)  # الصفحة تتحرك تحته: يكمل حركته نحو المكان الجديد ولا يبدأها من جديد
+            elif scrolling:
+                self.ring.setGeometry(g)
+            elif self.ring.isVisible() and self.ring.geometry() != g:  # المؤشر ينزلق بنعومة للعنصر الجديد
                 self.ring_an.stop()
                 self.ring_an.setStartValue(self.ring.geometry())
                 self.ring_an.setEndValue(g)
@@ -44999,6 +45223,10 @@ def qt_gui():
                 w.enterEvent(None)
             if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
                 w.setFocus()
+            else:  # حقل تركناه: لا يبقى بإطاره المضيء كأنه المختار
+                fw = QtWidgets.QApplication.focusWidget()
+                if isinstance(fw, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)) and fw.window() is self.main:
+                    fw.clearFocus()
             QtCore.QTimer.singleShot(0, self._place)
 
         def _follow(self, area, w):
@@ -45006,22 +45234,35 @@ def qt_gui():
             sb = area.verticalScrollBar()
             top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
             vh = area.viewport().height()
-            m = 90 if BIGMODE["on"] else 60
+            # الهامش لا يزيد عن المساحة الباقية حول العنصر: غلاف طويل على شاشة الدك + هامشين أطول من العرض،
+            # فكان «خارج الشاشة» من فوق ثم من تحت بالتناوب، والصفحة تهتز مع كل نقلة في الصف نفسه
+            m = max(0, min(90 if BIGMODE["on"] else 60, (vh - w.height()) // 2))
             tgt = sb.value()
             if top - m < sb.value():
                 tgt = top - m
             elif top + w.height() + m > sb.value() + vh:
                 tgt = top + w.height() + m - vh
             tgt = max(sb.minimum(), min(sb.maximum(), tgt))
+            self._scroll_to(area, tgt)
+
+        def _scroll_to(self, area, tgt):
+            sb = area.verticalScrollBar()
+            old = getattr(self, "scroll_an", None)
+            if old is not None:  # نقلة قبل انتهاء السابقة: حركتان على الشريط نفسه تتجاذبان الصفحة
+                try:
+                    old.stop()
+                except RuntimeError:
+                    pass
+                self.scroll_an = None
             if tgt == sb.value():
                 return
-            an = QtCore.QPropertyAnimation(sb, b"value", sb)
+            an = self.scroll_an = QtCore.QPropertyAnimation(sb, b"value", sb)
             an.setDuration(220)
             an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
             an.setStartValue(sb.value())
             an.setEndValue(tgt)
-            an.valueChanged.connect(lambda *_: self._place())
-            an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+            an.valueChanged.connect(lambda *_: self._place(True))
+            an.start()
 
         # ---------- العناصر القابلة للتحديد ----------
         def _in_toast(self, w):
@@ -45055,8 +45296,8 @@ def qt_gui():
                     continue
                 if not cur_toast and self._in_toast(w):
                     continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
-                if isinstance(w, QtWidgets.QAbstractButton) and isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox):
-                    continue
+                if isinstance(w.parentWidget(), (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QKeySequenceEdit)):
+                    continue  # جزء داخلي من عنصر (حقل خانة الأرقام أو القائمة)، والاختصار يُكتب بلوحة المفاتيح
                 out.append(w)
             return out
 
@@ -45084,6 +45325,8 @@ def qt_gui():
             pool = tiles or c
             if self.on_shelf() and self.main.shelf.covers:
                 return self.main.shelf.covers[self.main.shelf.cur]
+            if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
+                return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -45119,9 +45362,77 @@ def qt_gui():
             lw.scrollToItem(best)
             return True
 
+        # ---------- الإعدادات: قائمة الأقسام يميناً وخياراتها يساراً ----------
+        def _in(self, w, parent):
+            return parent is not None and (w is parent or parent.isAncestorOf(w))
+
+        def _settings_enter(self):
+            """من القائمة إلى الخيارات: أول خيار ظاهر في القسم المفتوح."""
+            area = self.main.set_stack.currentWidget()
+            view = QtCore.QRect(area.viewport().mapTo(self.main, QtCore.QPoint(0, 0)), area.viewport().size())
+            c = [w for w in self._cands() if self._in(w, area)]
+            seen = [w for w in c if view.contains(self._rect(w).center())] or c
+            if seen:
+                self._set(min(seen, key=lambda w: (self._rect(w).center().y() // 12, -self._rect(w).right())))
+            return bool(seen)
+
+        def _settings_step(self, dx, dy):
+            """يعيد True إن عالج الضغطة. فوق/تحت في القائمة يفتح القسم مباشرة، يسار يدخل خياراته، ويمين يرجع للقائمة."""
+            m, cur = self.main, self.cur
+            if m.pages.currentIndex() != 3:
+                return False
+            btns = [b for b in m.set_pill.buttons if not b.isHidden()]
+            sec, find = m.set_pill.target(), m.set_find
+            find = find if find.isVisible() else None
+            area = m.set_stack.currentWidget()
+            if self._in(cur, m.set_pill.parentWidget()):
+                if dx:
+                    if dx < 0:
+                        self._settings_enter()
+                    return True
+                i = btns.index(cur) + dy if cur in btns else (btns.index(sec) if dy > 0 and sec in btns else -1)
+                if 0 <= i < len(btns):
+                    self._set(btns[i])
+                    btns[i].setChecked(True)
+                    return True
+                if dy > 0:
+                    return True
+                if cur is not find and find is not None:
+                    self._set(find)
+                    return True
+                tab = next((b for b, k in getattr(m, "big_tabs", []) if k == 3 and b.isVisible()), None)
+                if tab is not None:
+                    self._set(tab)  # من أعلى القائمة إلى الشريط العلوي
+                return tab is not None
+            if not self._in(cur, area):
+                if dy > 0 and sec is not None:  # من الشريط العلوي: إلى القسم المفتوح
+                    self._set(sec)
+                    return True
+                return False
+            r0 = self._rect(cur)
+            c = [(w, self._rect(w)) for w in self._cands() if w is not cur and self._in(w, area)]
+            if dx:
+                row = [(abs(r.center().x() - r0.center().x()), i, w) for i, (w, r) in enumerate(c)
+                       if (r.center().x() - r0.center().x()) * dx > 4 and r.top() < r0.bottom() and r.bottom() > r0.top()]
+                if row:
+                    self._set(min(row)[2])
+                elif dx > 0 and sec is not None:
+                    self._set(sec)
+                return True
+            nxt = [((r.center().y() - r0.center().y()) * dy + abs(r.center().x() - r0.center().x()) * 0.05, i, w)
+                   for i, (w, r) in enumerate(c) if (r.center().y() - r0.center().y()) * dy > 6]
+            if nxt:
+                self._set(min(nxt)[2])
+            else:  # آخر خيار: نُظهر بقية الصفحة (نص بلا أزرار)
+                self._scroll_to(area, area.verticalScrollBar().maximum() if dy > 0 else 0)
+            return True
+
         def move(self, dx, dy):
             if not self._alive(self.cur):
                 self._set(self._first())
+                return
+            if self._settings_step(dx, dy):
+                snd("nav")
                 return
             if dx and isinstance(self.cur, BigCover):
                 sh = self.cur.shelf
@@ -45146,10 +45457,16 @@ def qt_gui():
                 if main_d <= 4:
                     continue
                 side = abs(ddy) if dx else abs(ddx)
+                if dx and side > main_d and side > (self._rect(w).height() + self.cur.height()) // 2:
+                    continue  # يمين/يسار يبقى في الصف: كان يقفز إلى الشريط العلوي لأنه «أبعد يساراً» بقليل
                 score = main_d + side * 2.2
                 # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
                 # يقفز لعنصر متداخل من منطقة أخرى (إشعار أو بطاقة فوق الصفحة). ننتقل لمنطقة أخرى فقط إن لم يبقَ في الاتجاه شيء
-                if self._zone(w) is not here:
+                z = self._zone(w)
+                if z is not here:
+                    if isinstance(z, QtWidgets.QScrollArea) and not z.viewport().rect().contains(
+                            w.mapTo(z.viewport(), w.rect().center())):
+                        continue  # في صفحة أخرى وخارج الظاهر منها بعد التمرير: مكانه المحسوب ليس على الشاشة
                     score += 100000
                 if bs is None or score < bs:
                     best, bs = w, score
@@ -45211,6 +45528,8 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
             elif isinstance(w, QtWidgets.QComboBox):
                 w.showPopup()
+            elif isinstance(w, QtWidgets.QAbstractSpinBox) and BIGMODE["on"] and w.findChild(QtWidgets.QLineEdit):
+                self.keyboard(w.findChild(QtWidgets.QLineEdit))
             elif isinstance(w, QtWidgets.QListWidget):
                 if w.currentItem() is None and w.count():
                     w.setCurrentRow(0)
@@ -45251,6 +45570,10 @@ def qt_gui():
                 fw.clearFocus()
                 return
             i = self.main.pages.currentIndex()
+            if i == 3 and self._alive(self.cur) and self._in(self.cur, self.main.set_stack) and self.main.set_pill.target():
+                snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
+                self._set(self.main.set_pill.target())
+                return
             if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
                 snd("back")
                 if BIGMODE["on"]:
@@ -47231,7 +47554,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7116), ('engines/godot_kirikiri.py', 8460), ('engines/libgdx_java.py', 9245), ('platform/install_patches.py', 9932), ('engines/unity_infile.py', 10977), ('engines/fonts_live_hooks.py', 12838), ('engines/renpy_runtime.py', 14336), ('engines/renpy_web.py', 15305), ('translation/original_mode.py', 15409), ('translation/names_live_server.py', 15558), ('translation/controller.py', 16149), ('library/library.py', 17082), ('library/covers_sgdb.py', 17950), ('library/youtube.py', 19088), ('library/versions_discovery.py', 19230), ('library/stores.py', 19799), ('library/storage.py', 20842), ('library/downloads.py', 21034), ('library/game_versions.py', 21625), ('runners/wine_nwjs.py', 21777), ('runners/qsp_mkxp.py', 22594), ('runners/godot_runner.py', 23941), ('runners/love_nw_runner.py', 24083), ('runners/electron_runner.py', 24264), ('support/reports.py', 24381), ('engines/renpy_sdk_xunity.py', 25068), ('translation/arabize_game.py', 25602), ('screen/screen_core.py', 26069), ('ui/cli.py', 27987), ('ui/tk_gui.py', 28052), ('ui/qt_config.py', 28617), ('ui/qt_start.py', 29132), ('ui/widgets_basic.py', 29315), ('ui/widgets_pages.py', 31062), ('bigscreen/big_shelf.py', 32525), ('ui/screen_overlay.py', 32820), ('ui/web_portal.py', 33602), ('ui/main_window.py', 33653), ('bigscreen/main_bigscreen.py', 33991), ('ui/main_library.py', 34133), ('ui/main_game_page.py', 35049), ('ui/main_game_quality.py', 36069), ('ui/main_operations.py', 36230), ('ui/main_downloads.py', 37511), ('ui/main_game_update.py', 38083), ('ui/main_play.py', 38332), ('ui/main_screen.py', 38823), ('update/main_update.py', 39357), ('ui/main_accounts_media.py', 39502), ('ui/main_stores.py', 40296), ('ui/main_web.py', 40874), ('ui/main_pages.py', 41119), ('ui/main_settings_extra.py', 42230), ('ui/main_nav.py', 42719), ('ui/main_jobs.py', 42914), ('ui/main_editor.py', 43671), ('ui/main_shared.py', 44049), ('bigscreen/gamepad.py', 44375), ('ui/qt_run.py', 45382), ('update/runtime_update.py', 45549), ('update/web_helper.py', 45764), ('update/sync.py', 46127), ('library/shared_library.py', 46357), ('update/icons.py', 46773), ('update/launch.py', 47235)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7116), ('engines/godot_kirikiri.py', 8460), ('engines/libgdx_java.py', 9245), ('platform/install_patches.py', 9932), ('engines/unity_infile.py', 10977), ('engines/fonts_live_hooks.py', 12838), ('engines/renpy_runtime.py', 14336), ('engines/renpy_web.py', 15305), ('translation/original_mode.py', 15409), ('translation/names_live_server.py', 15558), ('translation/controller.py', 16149), ('library/library.py', 17082), ('library/covers_sgdb.py', 17950), ('library/youtube.py', 19088), ('library/versions_discovery.py', 19230), ('library/stores.py', 19799), ('library/storage.py', 20842), ('library/downloads.py', 21034), ('library/game_versions.py', 21625), ('runners/wine_nwjs.py', 21777), ('runners/qsp_mkxp.py', 22594), ('runners/godot_runner.py', 23941), ('runners/love_nw_runner.py', 24083), ('runners/electron_runner.py', 24264), ('support/reports.py', 24381), ('engines/renpy_sdk_xunity.py', 25068), ('translation/arabize_game.py', 25602), ('screen/screen_core.py', 26069), ('ui/cli.py', 28024), ('ui/tk_gui.py', 28089), ('ui/qt_config.py', 28654), ('ui/qt_start.py', 29171), ('ui/widgets_basic.py', 29355), ('ui/widgets_pages.py', 31238), ('bigscreen/big_shelf.py', 32701), ('ui/screen_overlay.py', 33019), ('ui/web_portal.py', 33801), ('ui/main_window.py', 33852), ('bigscreen/main_bigscreen.py', 34191), ('ui/main_library.py', 34333), ('ui/main_game_page.py', 35257), ('ui/main_game_quality.py', 36277), ('ui/main_operations.py', 36438), ('ui/main_downloads.py', 37719), ('ui/main_game_update.py', 38291), ('ui/main_play.py', 38540), ('ui/main_screen.py', 39031), ('update/main_update.py', 39567), ('ui/main_accounts_media.py', 39712), ('ui/main_stores.py', 40506), ('ui/main_web.py', 41084), ('ui/main_pages.py', 41329), ('ui/main_settings_extra.py', 42440), ('ui/main_nav.py', 42929), ('ui/main_jobs.py', 43134), ('ui/main_editor.py', 43891), ('ui/main_shared.py', 44269), ('bigscreen/gamepad.py', 44595), ('ui/qt_run.py', 45705), ('update/runtime_update.py', 45872), ('update/web_helper.py', 46087), ('update/sync.py', 46450), ('library/shared_library.py', 46680), ('update/icons.py', 47096), ('update/launch.py', 47558)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -156,16 +156,17 @@ def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
         return
     if be == "tesseract":
         lang = tess_lang(cfg.get("source_lang"))
-        if lang != "eng":  # لغة اللعبة ليست الإنجليزية: نتأكد من ملف قراءتها (يُنزّل مرة واحدة)
-            def _lang_job():
-                try:
-                    ok_ = tess_ensure_lang(lang, lambda m: None)
-                except Exception:  # noqa
-                    ok_ = False
-                if not ok_:
-                    self.bridge.ui.emit(lambda: self.statusBar().showMessage(
-                        "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s) — ستُقرأ بالإنجليزية" % lang, 10000))
-            threading.Thread(target=_lang_job, daemon=True).start()
+
+        def _lang_job():  # ملف قراءة لغة اللعبة (يُنزّل مرة واحدة): ستيم دك بلا أي ملف، حتى الإنجليزية
+            try:
+                ok_ = tess_ensure_lang(lang, lambda m: self.bridge.ui.emit(
+                    lambda: self.statusBar().showMessage("تنزيل ملف قراءة النصوص (مرة واحدة)…", 15000)))
+            except Exception:  # noqa
+                ok_ = False
+            if not ok_ and lang != "eng":
+                self.bridge.ui.emit(lambda: self.statusBar().showMessage(
+                    "⚠ لم أستطع تنزيل ملف قراءة لغة اللعبة (%s)، ستُقرأ بالإنجليزية" % lang, 10000))
+        threading.Thread(target=_lang_job, daemon=True).start()
     grab_bg = False
     if win is None and grab is None and gamescope_session():
         # وضع الألعاب في ستيم دك: لعبة واحدة ظاهرة دائماً، فلا نافذة «اختر اللعبة» (قائمتها فارغة هنا):
@@ -376,11 +377,12 @@ def build_screen_settings(self, srow, rows_card):
         if cfg.get("screen_global", True) is False:
             hk_note.setText("يعمل داخل البرنامج فقط (الاختصار العام متوقف)")
         elif getattr(self, "screen_hk", None) is not None:
-            hk_note.setText("✔ يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+            hk_note.setText("")  # يعمل: وصف الصف يكفي
         elif not hasattr(self, "screen_hk"):  # الإعدادات تُبنى قبل تسجيل الاختصار عند الفتح
-            hk_note.setText("يعمل وأنت داخل اللعبة: %s" % screen_hotkey_text())
+            hk_note.setText("")
         else:
             hk_note.setText("⚠ " + (getattr(self, "screen_hk_err", "") or "لم يُسجَّل") + " — يبقى يعمل داخل البرنامج")
+        hk_note.setVisible(bool(hk_note.text()))
 
     def _hk_save():
         s_ = key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
@@ -398,11 +400,11 @@ def build_screen_settings(self, srow, rows_card):
     kl.setSpacing(4)
     kl.addWidget(key)
     kl.addWidget(hk_note)
-    glob_cb = QtWidgets.QCheckBox()
+    glob_cb = Switch()
     glob_cb.setChecked(cfg.get("screen_global", True) is not False)
     glob_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_global", bool(on)), save_cfg(cfg),
                                         self.screen_hotkey_apply(), _hk_status()))
-    pad_cb = QtWidgets.QCheckBox()
+    pad_cb = Switch()
     pad_cb.setChecked(cfg.get("screen_pad", True) is not False)
     pad_cb.toggled.connect(lambda on: (cfg.__setitem__("screen_pad", bool(on)), save_cfg(cfg)))
     spd = QtWidgets.QComboBox()
