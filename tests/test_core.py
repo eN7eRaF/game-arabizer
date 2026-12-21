@@ -42,6 +42,51 @@ def _run(args, env_home, timeout=120, extra_env=None):
     return subprocess.run([sys.executable] + args, capture_output=True, text=True, timeout=timeout, env=env)
 
 
+class CalmHelpers(unittest.TestCase):
+    """«السهل الممتنع»: آخر الجمل المترجمة، نوع اللعبة بالعربية، البحث في الترجمات، وصور Steam."""
+
+    def test_recent_lines_from_translator(self):
+        import collections
+        import threading
+        stop = threading.Event()
+        APP.tr_recent_add(stop, [("Release the anchor!", "أنزلوا المرساة!")])  # بلا قائمة: لا شيء
+        self.assertFalse(hasattr(stop, "recent"))
+        stop.recent = collections.deque(maxlen=8)
+        APP.tr_recent_add(stop, [("Release the anchor!", "أنزلوا المرساة!"), ("OK", "حسناً"), ("Bad", "Bad"),
+                                 ("The road is long.", "الطريق طويل."), ("Two\nlines here", "سطران هنا")])
+        self.assertEqual(list(stop.recent), [("Release the anchor!", "أنزلوا المرساة!"), ("The road is long.", "الطريق طويل.")])
+
+    def test_genre_ar(self):
+        self.assertEqual(APP.genre_ar("تقمص أدوار، حركة"), "تقمص أدوار")
+        self.assertEqual(APP.genre_ar("Visual Novel, 3dcg"), "رواية مرئية")
+        self.assertEqual(APP.genre_ar("Interactive Fiction"), "قصة تفاعلية")  # ليست «action» داخل fiction
+        self.assertEqual(APP.genre_ar("3dcg, male protagonist"), "")
+        self.assertEqual(APP.genre_ar(None), "")
+
+    def test_library_text_find(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        old = APP._memory_files
+        fp = os.path.join(d, "memory.json")
+        with open(fp, "w", encoding="utf-8") as fh:
+            json.dump({"Reach the Harbor": "الوصول إلى الميناء"}, fh, ensure_ascii=False)
+        APP._memory_files = lambda root: [fp]
+        try:
+            self.assertEqual(APP.lib_text_find(d, "الميناء"), "الوصول إلى الميناء")
+            self.assertEqual(APP.lib_text_find(d, "harbor"), "الوصول إلى الميناء")
+            self.assertEqual(APP.lib_text_find(d, "لا يوجد"), "")
+        finally:
+            APP._memory_files = old
+
+    def test_app_icon_is_gold_mark(self):
+        self.assertEqual(APP.app_icon_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "Game Arabizer.app/Contents/Resources/AppIcon.icns"), "rb") as fh:
+            self.assertEqual(fh.read(4), b"icns")
+        with open(os.path.join(root, "icon.ico"), "rb") as fh:
+            self.assertEqual(fh.read(4), b"\x00\x00\x01\x00")
+
+
 class Build(unittest.TestCase):
     def test_build_matches_src(self):
         r = subprocess.run([sys.executable, os.path.join(H.REPO, "tools", "build.py"), "--check"],

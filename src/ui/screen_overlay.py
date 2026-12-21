@@ -24,6 +24,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         self.items = []
         self.alpha = 0.9
         self.adapt = True  # الصندوق بلون خلفية النص في اللعبة، والترجمة بلون النص الأصلي
+        self.calm = True   # الحوار في صندوق داكن واسع بخط أكبر وسطر تلميح («السهل الممتنع»)، والقوائم في مكانها
         self.status = ""
         self.status_until = 0.0
         self.native_done = False
@@ -119,15 +120,76 @@ class ScreenOverlay(QtWidgets.QWidget):
             one = max(sizes[0], int(sizes[len(sizes) // 2] * 0.8))
             for f in fonts:
                 f.setPixelSize(min(f.pixelSize(), one))
+        if self.calm:
+            self._calm_box(out, cols, items)
         self.items = out
         self.update()
+
+    def _calm_box(self, out, cols, items):
+        """جملة الحوار (أطول نص في النصف الأسفل، ليس من قائمة): صندوق داكن يغطي الأصل كله ويتسع للعربية بخط 24."""
+        W, H = max(1, self.width()), max(1, self.height())
+        best = None
+        for i, it in enumerate(out):
+            if i in cols or len(it["text"]) < 24 or it["rect"].center().y() < H * 0.5:
+                continue
+            if best is None or len(it["text"]) > len(out[best]["text"]):
+                best = i
+        if best is None:
+            return
+        it, k = out[best], max(0.7, min(2.0, H / 900.0))
+        x, y, w, h = items[best][:4]
+        px, py = 28 * k, 20 * k
+        bw = min(W - 16.0, max(w + 2 * px, min(820 * k, W - 40.0)))
+        f = QtGui.QFont(QtWidgets.QApplication.font())
+        flags = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute
+                    | Qt.TextFlag.TextWordWrap)
+        hint = 13 * k + 14 * k
+        for size in range(int(24 * k), 12, -1):
+            f.setPixelSize(size)
+            th = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, bw - 2 * px, 1e5), flags, it["text"]).height()
+            if th + 2 * py + hint <= H * 0.4:
+                break
+        bh = max(h + 12.0, th + 2 * py + hint)
+        r = QtCore.QRectF(x + w / 2 - bw / 2, y + h / 2 - bh / 2, bw, bh)
+        r.moveLeft(max(8.0, min(r.left(), W - bw - 8)))
+        r.moveTop(max(8.0, min(r.top(), H - bh - 8)))
+        others = [o["rect"] for j, o in enumerate(out) if j != best]
+        if any(r.intersects(o) for o in others):  # يغطي اسم المتكلم أو قائمة: نرضى بصندوق بعرض الأصل
+            r.setLeft(max(8.0, x - px))
+            r.setRight(min(W - 8.0, x + w + px))
+            if any(r.intersects(o) for o in others):
+                return
+        it.update(rect=r, pad=px, pady=py, font=f, flags=flags, patch=None, calm=k)
+
+    def _paint_calm(self, p, it):
+        k, r = it["calm"], it["rect"]
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor(25, 27, 32, 235))
+        p.drawRoundedRect(r, 18 * k, 18 * k)
+        p.setFont(it["font"])
+        p.setPen(QtGui.QColor("#EEEDEA"))
+        p.drawText(r.adjusted(it["pad"], it["pady"], -it["pad"], -it["pady"]), it["flags"], it["text"])
+        f = QtGui.QFont(it["font"])
+        f.setPixelSize(max(11, int(13 * k)))
+        p.setFont(f)
+        fm = QtGui.QFontMetricsF(f)
+        p.setPen(QtGui.QColor("#7E8491"))
+        line = QtCore.QRectF(r.left() + it["pad"], r.bottom() - it["pady"] * 0.7 - fm.height(), r.width() - 2 * it["pad"], fm.height())
+        keys = "\u200f\u2066%s\u2069 إخفاء    \u2066%s\u2069 تحديد المنطقة" % (screen_hotkey_text(), screen_hotkey_text(SCREEN_REGION_HOTKEY))
+        p.drawText(line, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), keys)
+        cap = "ترجمة الشاشة، تُحدَّث كلما تغيّر النص"
+        if fm.horizontalAdvance(cap) + fm.horizontalAdvance(keys) + 24 < line.width():
+            p.drawText(line, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), cap)
 
     def paintEvent(self, ev):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
-        bg = QtGui.QColor(12, 14, 20, int(255 * max(0.3, min(1.0, self.alpha))))
+        bg = QtGui.QColor(25, 27, 32, int(255 * max(0.3, min(1.0, self.alpha))))
         for it in self.items:
+            if it.get("calm"):
+                self._paint_calm(p, it)
+                continue
             adapt = self.adapt and it["patch"] is not None
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(bg)
@@ -155,9 +217,9 @@ class ScreenOverlay(QtWidgets.QWidget):
             tw = min(fm.horizontalAdvance(t) + 24, self.width() - 16)
             r = QtCore.QRectF(self.width() - tw - 10, 10, tw, 28)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor(20, 24, 32, 225))
+            p.setBrush(QtGui.QColor(25, 27, 32, 235))
             p.drawRoundedRect(r, 14, 14)
-            p.setPen(QtGui.QColor(127, 227, 201))
+            p.setPen(QtGui.QColor("#D7B46A"))
             p.drawText(r.adjusted(12, 0, -12, 0), int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
                 t, Qt.TextElideMode.ElideLeft, r.width() - 24))
         p.end()
@@ -188,6 +250,7 @@ class ScreenSession(QtCore.QObject):
         except (TypeError, ValueError):
             pass
         self.overlay.adapt = cfg.get("screen_adapt", True) is not False
+        self.overlay.calm = cfg.get("screen_adapt") is None
         self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
         self.logos = set()     # شعارات تُركت (تُسجَّل مرة واحدة)
         self.prev_keys = set()

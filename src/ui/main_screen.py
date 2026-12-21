@@ -405,23 +405,24 @@ def build_screen_settings(self, srow, rows_card):
             self.screen.timer.setInterval(spd_vals[i][0])
     spd.currentIndexChanged.connect(_spd)
     bgc = QtWidgets.QComboBox()
-    bg_vals = [(None, "تلقائية: بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
+    bg_vals = [("calm", "تلقائية: الحوار داكن، والقوائم بلون اللعبة"), (None, "بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
                (0.7, "سوداء شفافة قليلاً")]
     for _v, t_ in bg_vals:
         bgc.addItem(t_)
     cur_a = float(cfg.get("screen_alpha", 0.9))
-    bgc.setCurrentIndex(0 if cfg.get("screen_adapt", True) is not False else
-                        min(range(1, 4), key=lambda i: abs(bg_vals[i][0] - cur_a)))
+    bgc.setCurrentIndex(0 if cfg.get("screen_adapt") is None else 1 if cfg["screen_adapt"] is not False else
+                        min(range(2, 5), key=lambda i: abs(bg_vals[i][0] - cur_a)))
 
     def _bg(i):
-        cfg["screen_adapt"] = i == 0
-        if i:
+        cfg["screen_adapt"] = None if i == 0 else i == 1
+        if i > 1:
             cfg["screen_alpha"] = bg_vals[i][0]
         save_cfg(cfg)
         if getattr(self, "screen", None) is not None:
-            self.screen.overlay.adapt = i == 0
+            self.screen.overlay.adapt = i <= 1
+            self.screen.overlay.calm = i == 0
             self.screen.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
-            self.screen.overlay.update()
+            self.screen.render()
     bgc.currentIndexChanged.connect(_bg)
     nfiles, nmem = screen_memory_stats()
     mem_lbl = "%d ترجمة محفوظة في %d لعبة" % (nmem, nfiles) if nmem else "لا توجد ترجمات محفوظة بعد"
@@ -434,18 +435,18 @@ def build_screen_settings(self, srow, rows_card):
         shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
         self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
     return rows_card([
-        srow("screen", "ترجمة الشاشة",
+        srow("ترجمة الشاشة",
              "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
              "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
              button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
-        srow("search", "محرك القراءة", eng, eng_btn),
-        srow("bolt", "اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
+        srow("محرك القراءة", eng, eng_btn),
+        srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
              "التحكم في Steam", kw),
-        srow("bolt", "الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
-        srow("library", "زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
-        srow("refresh", "سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
-        srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية تأخذ لون الخلفية ولون النص من اللعبة نفسها", bgc),
-        srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
+        srow("الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
+        srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
+        srow("سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
+        srow("خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية: جملة الحوار في صندوق داكن بخط أكبر، والقوائم بألوان اللعبة", bgc),
+        srow("الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
              button("حذف", "pillBtn", _clear)),
     ])
 

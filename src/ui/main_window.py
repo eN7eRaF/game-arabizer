@@ -33,7 +33,9 @@ class Main(QtWidgets.QMainWindow):
         self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
         self.refine_paused = set()
         self.refine_info = None
-        self.ops_dlg = None
+        self.job_root, self.job_stage, self.job_prog, self.job_status = None, 0, (0, 0), ""
+        self.job_total = 0        # نصوص اللعبة الجارية (تُعرف عند بدء الترجمة)
+        self.job_log, self.job_log_root = [], None  # سجل آخر عملية («العمليات» ← سجل التفاصيل)
         self.ops_done = []      # العمليات المنتهية في هذه الجلسة
         self._refresh_pending = False
         self.run_timer = QtCore.QTimer(self)
@@ -42,6 +44,7 @@ class Main(QtWidgets.QMainWindow):
         root = QtWidgets.QWidget()
         root.setObjectName("root")
         self.setCentralWidget(root)
+        self.notice = Notice(root)  # الرسائل القصيرة (statusBar) عائمة، بلا شريط دائم أسفل النافذة
         h = QtWidgets.QHBoxLayout(root)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
@@ -103,8 +106,16 @@ class Main(QtWidgets.QMainWindow):
             grp.addButton(b)
             if i == 4:
                 sv.addStretch(1)
+                # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
+                self.update_btn = QtWidgets.QPushButton()
+                self.update_btn.setObjectName("railUpdate")
+                self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.update_btn.clicked.connect(lambda *_: self.restart_new_version())
+                self.update_btn.hide()
                 self.rail_job = RailJob(self)  # «يُعرّب الآن»: اللعبة والتقدّم والوقت الباقي من أي صفحة
                 sv.addWidget(self.rail_job)
+                sv.addWidget(self.update_btn)
+                sv.addSpacing(6)
             if i == 5:  # بعد زر المكتبة مباشرة
                 sv.insertWidget(sv.indexOf(self.navs[0]) + 1, b, 0, Qt.AlignmentFlag.AlignHCenter)
             else:
@@ -183,6 +194,7 @@ class Main(QtWidgets.QMainWindow):
                 head.setContentsMargins(4 if on else 0, 0, 0, 0)
                 ver.setText("الإصدار " + VERSION if on else VERSION)
                 self.rail_job.set_compact(not on)
+                self.update_btn.setText("أعد التشغيل للتحديث" if on else "")
             except RuntimeError:
                 pass
         self.rail_fx.on_labels = _head
@@ -192,7 +204,8 @@ class Main(QtWidgets.QMainWindow):
         if pinned:
             self.rail_fx.set_pinned(True, animate=False)
         self.pages.setObjectName("pages")
-        col_ = QtWidgets.QWidget()
+        col_ = BigCol()
+        self.big_col = col_
         cv_ = QtWidgets.QVBoxLayout(col_)
         cv_.setContentsMargins(0, 0, 0, 0)
         cv_.setSpacing(0)
@@ -200,6 +213,7 @@ class Main(QtWidgets.QMainWindow):
         self.big_bar.hide()
         cv_.addWidget(self.big_bar)
         cv_.addWidget(self.pages, 1)
+        self.page_col = cv_
         h.addWidget(col_, 1)
         self.side_wrap = side_ph  # إظهاره وإخفاؤه (الإعدادات / الشاشة الكبيرة) يخفي الشريط العائم معه
         self.side_float = side
@@ -207,28 +221,7 @@ class Main(QtWidgets.QMainWindow):
         self._cur_page = 0
         self.pages.currentChanged.connect(self.on_page_changed)
 
-        # شريط الحالة يُنشأ أولاً لأن صفحة الإعدادات تحدّثه أثناء بنائها
-        sb = self.statusBar()
-        self.live_lbl = QtWidgets.QLabel()
-        self.prov_lbl = QtWidgets.QLabel()
-        sb.addWidget(self.live_lbl, 1)
-        self.refine_lbl = QtWidgets.QLabel()
-        self.refine_lbl.hide()
-        sb.addPermanentWidget(self.refine_lbl)
-        self.ops_btn = QtWidgets.QPushButton("📋 العمليات")
-        self.ops_btn.setObjectName("link")
-        self.ops_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.ops_btn.setToolTip("التنزيلات والتعريب والتحسين الجاري وقائمة الانتظار: إيقاف مؤقت، استئناف، ترتيب")
-        self.ops_btn.clicked.connect(lambda *_: self.open_ops())
-        sb.addPermanentWidget(self.ops_btn)
-        # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
-        self.update_btn = QtWidgets.QPushButton()
-        self.update_btn.setObjectName("accentPill")
-        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.update_btn.clicked.connect(lambda *_: self.restart_new_version())
-        self.update_btn.hide()
-        sb.addPermanentWidget(self.update_btn)
-        sb.addPermanentWidget(self.prov_lbl)
+        self.live_lbl = label("", "muted", True)  # حالة الترجمة أثناء اللعب، تُعرض في الإعدادات
         self.upd_timer = QtCore.QTimer(self)
         self.upd_timer.timeout.connect(self.check_new_version)
         self.upd_timer.start(15000)
@@ -260,7 +253,7 @@ class Main(QtWidgets.QMainWindow):
                 if n:
                     self.bridge.ui.emit(lambda: self.statusBar().showMessage(
                         "🖼 وضعت غلاف «معرّب الألعاب» وصوره في مكتبة Steam — تظهر بعد إعادة تشغيل Steam. "
-                        "الأيقونة في: " + os.path.join(CACHE_DIR, "steam-art", "icon_256.png"), 15000))
+                        "الأيقونة في: " + os.path.join(CACHE_DIR, SELF_ART_DIR, "icon_256.png"), 15000))
             QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
         QtCore.QTimer.singleShot(12000, self.github_update_bg)
 
@@ -273,7 +266,6 @@ class Main(QtWidgets.QMainWindow):
         self.pages.addWidget(self.build_stores_page())
 
         self.icons_sync()
-        self.update_prov_label()
 
         # ---- اختصارات ----
         QtGui.QShortcut(QtGui.QKeySequence("Ctrl+S"), self).activated.connect(lambda *_: self.save_to_game())
@@ -316,9 +308,9 @@ class Main(QtWidgets.QMainWindow):
                         pass
         threading.Thread(target=_clean_unity_all, daemon=True).start()
         if self.live.start():
-            self.live_lbl.setText("🟢 الترجمة المباشرة جاهزة (Unity و Ren'Py و RPG Maker و Godot و Unreal أثناء اللعب)")
+            self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal.")
         else:
-            self.live_lbl.setText("⚪ الترجمة المباشرة تعمل في نافذة أخرى من البرنامج")
+            self.live_lbl.setText("تعمل في نافذة أخرى من البرنامج.")
         self.go(0)
         self.refresh_library()
         gh_t = QtCore.QTimer(self)  # لعبة تُثبَّت في GameHub والبرنامج مفتوح تظهر خلال دقيقة
@@ -334,3 +326,5 @@ class Main(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(4000, self.resume_refines)
         QtCore.QTimer.singleShot(2500, self.track_moved_games)
 
+    def statusBar(self):
+        return self.notice

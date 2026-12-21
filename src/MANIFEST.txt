@@ -48,6 +48,7 @@ ui/qt_config.py
 ui/qt_start.py
 ui/widgets_basic.py
 ui/widgets_pages.py
+bigscreen/big_shelf.py
 ui/screen_overlay.py
 ui/web_portal.py
 ui/main_window.py

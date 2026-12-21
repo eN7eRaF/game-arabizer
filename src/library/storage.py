@@ -9,7 +9,7 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
     ("tools", "أدوات التشغيل", "#FF7A90"),
     ("other", "بيانات أخرى", "#8A90A0"),
 ]
-_STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
+_STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art", "steam-art-2")
 _STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
                 "love", "love_games", "nw_apps", "proton",
                 "downloads", "app")

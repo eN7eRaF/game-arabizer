@@ -127,29 +127,27 @@ def qt_gui():
     QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
     QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
     QCheckBox { spacing: 14px; }
-    QCheckBox::indicator { width: 28px; height: 28px; }
+    QCheckBox::indicator { width: 48px; height: 28px; }
     QMenu { padding: 10px; }
     QMenu::item { padding: 14px 34px 14px 26px; border-radius: 10px; }
     QScrollBar:vertical { width: 14px; }
     QToolTip { font-size: 18px; padding: 8px 12px; }
-    QFrame#bigBar { background: %(side)s; border: none; border-bottom: 1px solid %(border)s; }
-    QLabel#bigLogo { font-size: 26px; font-weight: 600; color: %(accent)s; padding: 0 6px; }
-    QLabel#bigClock { font-size: 22px; font-weight: 600; color: %(text)s; padding: 0 10px; }
-    QLabel#bigHint { font-size: 17px; color: %(muted)s; padding: 0 8px; }
-    QPushButton#bigTab { background: transparent; border: 2px solid transparent; border-radius: 22px;
-        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 600; color: %(muted)s; }
-    QPushButton#bigTab:hover { color: %(text)s; background: %(panel2)s; }
-    QPushButton#bigTab:checked { color: %(on_accent)s; background: %(accent)s; }
-    QPushButton#bigQuit { background: %(badbg)s; color: %(bad)s; border: none; border-radius: 22px;
-        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 600; }
-    QPushButton#bigQuit:hover { background: %(bad)s; color: %(bg)s; }
-    QPushButton#bigBack { background: %(panel2)s; border: none; border-radius: 22px;
-        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 600; }
+    QFrame#bigBar { background: transparent; border: none; }
+    QLabel#bigLogo { font-size: 20px; font-weight: 600; color: %(on_accent)s; background: %(accent)s; border-radius: 11px; }
+    QLabel#bigClock { font-size: 18px; color: %(muted)s; padding: 0 10px; }
+    QPushButton#bigTab, QPushButton#bigBack, QPushButton#bigQuit { background: transparent; border: 1px solid transparent;
+        border-radius: 12px; padding: 6px 16px; min-height: 44px; font-size: 18px; font-weight: 400; color: %(muted)s; }
+    QPushButton#bigTab:hover, QPushButton#bigBack:hover, QPushButton#bigQuit:hover { color: %(text)s; }
+    QPushButton#bigTab:checked { color: %(text)s; font-weight: 500; }
+    QStackedWidget#pages QPushButton#bigFilter { background: transparent; border: 1px solid transparent; border-radius: 12px;
+        padding: 4px 12px; min-height: 36px; font-size: 16px; color: %(muted)s; }
+    QStackedWidget#pages QPushButton#bigFilter:hover { color: %(text)s; }
+    QStackedWidget#pages QPushButton#bigFilter:checked { color: %(text)s; border-color: %(border2)s; }
     QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
-        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 600; }
+        min-height: 64px; padding: 6px 26px; font-size: 20px; font-weight: 400; }
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
-        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 600; }
+        min-height: 64px; padding: 6px 44px; font-size: 22px; font-weight: 600; }
     QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
     QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
     QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;

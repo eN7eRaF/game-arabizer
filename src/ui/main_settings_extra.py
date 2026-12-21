@@ -9,7 +9,7 @@ def build_storage_section(self, srow, rows_card):
     sumc = QtWidgets.QFrame()
     sumc.setObjectName("setCard")
     sl = QtWidgets.QVBoxLayout(sumc)
-    sl.setContentsMargins(24, 20, 24, 20)
+    sl.setContentsMargins(0, 0, 0, 0)
     sl.setSpacing(14)
     top = QtWidgets.QHBoxLayout()
     top.addWidget(label("إجمالي ما يأخذه البرنامج", "setDesc"))
@@ -26,7 +26,7 @@ def build_storage_section(self, srow, rows_card):
 
     clean_rows = []
     for k, (title, desc) in STORAGE_CLEAN.items():
-        clean_rows.append(srow("refresh", title, desc,
+        clean_rows.append(srow(title, desc,
                                button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k))))
     v.addWidget(label("تنظيف", "setH2"))
     v.addWidget(rows_card(clean_rows))
@@ -184,19 +184,19 @@ def build_about_section(self, srow, rows_card):
     v.addLayout(head)
     repo = "https://github.com/%s" % SHARED_REPO
     v.addWidget(rows_card([
-        srow("refresh", "فحص التحديث", "يتحدث البرنامج تلقائياً، وهذا يفحص الآن",
+        srow("فحص التحديث", "يتحدث البرنامج تلقائياً، وهذا يفحص الآن",
              button("فحص", "pillBtn", self.check_update_now)),
-        srow("globe", "صفحة المشروع", "الكود والإصدارات على GitHub",
+        srow("صفحة المشروع", "الكود والإصدارات على GitHub",
              button("فتح", "pillBtn", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(repo)))),
-        srow("bug", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+        srow("الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
              button("إنشاء تقرير", "pillBtn", lambda: self.report_ui(None))),
-        srow("folder", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
+        srow("سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
              button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
     ]))
     return box
 
 
-def build_support_section(self, srow, rows_card):
+def build_support_section(self):
     """«الإبلاغ عن مشكلة» مثل Feedback في GameHub: اللعبة، نوع المشكلة، وصف بعدّاد، صور، ثم سجل التقارير.
     الوصف والصور تدخل التقرير نفسه فأعرف المشكلة من أول قراءة."""
     box = QtWidgets.QWidget()
@@ -206,7 +206,7 @@ def build_support_section(self, srow, rows_card):
     card = QtWidgets.QFrame()
     card.setObjectName("setCard")
     fl = QtWidgets.QVBoxLayout(card)
-    fl.setContentsMargins(24, 20, 24, 20)
+    fl.setContentsMargins(0, 0, 0, 0)
     fl.setSpacing(10)
     fl.addWidget(label("اللعبة", "setTitle"))
     game_cb = QtWidgets.QComboBox()
@@ -230,14 +230,14 @@ def build_support_section(self, srow, rows_card):
     fl.addWidget(label("صور من اللعبة (اختياري، حتى 4)", "setTitle"))
     irow = QtWidgets.QHBoxLayout()
     imgs_lbl = label("لا توجد صور", "setDesc")
-    irow.addWidget(button("＋ إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
+    irow.addWidget(button("إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
     irow.addWidget(imgs_lbl, 1)
     irow.addWidget(button("مسح", "link", lambda: self.report_form_clear_images()))
     fl.addLayout(irow)
     srow_ = QtWidgets.QHBoxLayout()
     hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
     srow_.addWidget(hint, 1)
-    send = button("إرسال التقرير", "accentPill", lambda: self.report_form_send())
+    send = button("إرسال التقرير", "white", lambda: self.report_form_send())
     send.setEnabled(False)
     srow_.addWidget(send)
     fl.addLayout(srow_)
@@ -360,7 +360,7 @@ def report_history(self):
         fs = []
     if not fs:
         e_ = label("لم ترسل تقارير بعد.", "setDesc")
-        e_.setContentsMargins(22, 12, 22, 12)
+        e_.setContentsMargins(0, 12, 0, 12)
         hl.addWidget(e_)
         return
     for f in fs:
@@ -370,7 +370,7 @@ def report_history(self):
             nm = "البرنامج نفسه"
         r = QtWidgets.QFrame()
         rl = QtWidgets.QHBoxLayout(r)
-        rl.setContentsMargins(22, 10, 22, 10)
+        rl.setContentsMargins(0, 10, 0, 10)
         ic = QtWidgets.QLabel()
         ic.setPixmap(make_icon("file", "#C9CDD6", 18).pixmap(18, 18))
         rl.addWidget(ic)
@@ -470,22 +470,21 @@ def cache_clear_ui(self):
 
 
 def danger_card(self, srow):
-    """بطاقة حمراء منفصلة في آخر «عام» (مثل Reset App في GameHub)."""
+    """ما لا يُتراجع عنه، آخر «التخزين»: مسح المؤقت وإعادة ضبط الإعدادات."""
     box = QtWidgets.QWidget()
     bl = QtWidgets.QVBoxLayout(box)
     bl.setContentsMargins(0, 0, 0, 0)
     bl.setSpacing(10)
-    bl.addWidget(label("منطقة الخطر", "setH2"))
     c = QtWidgets.QFrame()
     c.setObjectName("dangerCard")
     cl = QtWidgets.QVBoxLayout(c)
-    cl.setContentsMargins(6, 4, 6, 4)
+    cl.setContentsMargins(0, 0, 0, 0)
     cl.setSpacing(0)
-    for icon, t, d, bt, cb in (
-            ("refresh", "مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
+    for t, d, bt, cb in (
+            ("مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
              "مسح", self.cache_clear_ui),
-            ("settings", "إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
+            ("إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
              "إعادة ضبط", self.settings_reset_ui)):
-        cl.addWidget(srow(icon, t, d, button(bt, "dangerPill", cb)))
+        cl.addWidget(srow(t, d, button(bt, "dangerPill", cb)))
     bl.addWidget(c)
     return box

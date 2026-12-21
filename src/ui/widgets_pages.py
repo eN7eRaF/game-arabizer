@@ -107,211 +107,6 @@ class Onboarding(QtWidgets.QWidget):
         super().resizeEvent(e)
 
 
-class OpsDialog(QtWidgets.QDialog):
-    """لوحة العمليات: التعريب الجاري، قائمة الانتظار، والتحسين بالذكاء الاصطناعي — إيقاف واستئناف وترتيب."""
-    def __init__(self, main):
-        super().__init__(main)
-        self.main = main
-        self.setWindowTitle("العمليات وقائمة الانتظار")
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setMinimumSize(620, 560)
-        v = QtWidgets.QVBoxLayout(self)
-        v.setSpacing(10)
-
-        v.addWidget(label("🌐 التعريب", "h2"))
-        self.job_lbl = label("", "muted", True)
-        v.addWidget(self.job_lbl)
-        jr = QtWidgets.QHBoxLayout()
-        self.b_jpause = button("⏸ إيقاف مؤقت", None, lambda: (main.job_pause(), self.refresh()))
-        self.b_jstop = button("⏹ إيقاف", "danger", lambda: (main.cancel(), self.refresh()))
-        jr.addWidget(self.b_jpause)
-        jr.addWidget(self.b_jstop)
-        jr.addStretch(1)
-        v.addLayout(jr)
-        v.addWidget(label("قائمة الانتظار (تبدأ تلقائياً واحدة بعد الأخرى):", "muted"))
-        self.jlist = QtWidgets.QListWidget()
-        self.jlist.setMinimumHeight(120)
-        v.addWidget(self.jlist)
-        qr = QtWidgets.QHBoxLayout()
-        for txt, fn in (("▶ ابدأ / استئناف", self.j_resume), ("⏸ إيقاف مؤقت", self.j_pause),
-                        ("⬆", lambda: self.j_move(-1)), ("⬇", lambda: self.j_move(1)), ("✕ إزالة", self.j_remove)):
-            qr.addWidget(button(txt, None, fn))
-        qr.addStretch(1)
-        qr.addWidget(button("➕ إضافة ألعاب…", None, self.j_add))
-        v.addLayout(qr)
-
-        v.addSpacing(8)
-        v.addWidget(label("✨ تحسين الترجمة بالذكاء الاصطناعي (في الخلفية)", "h2"))
-        self.ref_lbl = label("", "muted", True)
-        v.addWidget(self.ref_lbl)
-        rr = QtWidgets.QHBoxLayout()
-        self.b_rpause = button("⏸ إيقاف مؤقت", None, lambda: (main.refine_pause_current(), self.refresh()))
-        self.hold = QtWidgets.QCheckBox("إيقاف التحسين في الخلفية كلياً حتى أشغّله")
-        self.hold.toggled.connect(lambda on: main.refine_set_hold(on))
-        rr.addWidget(self.b_rpause)
-        rr.addWidget(self.hold)
-        rr.addStretch(1)
-        v.addLayout(rr)
-        self.rlist = QtWidgets.QListWidget()
-        self.rlist.setMinimumHeight(110)
-        v.addWidget(self.rlist)
-        r2 = QtWidgets.QHBoxLayout()
-        for txt, fn in (("▶ استئناف", self.r_resume), ("⏸ إيقاف مؤقت", self.r_pause),
-                        ("⬆", lambda: self.r_move(-1)), ("⬇", lambda: self.r_move(1)), ("✕ إزالة", self.r_remove)):
-            r2.addWidget(button(txt, None, fn))
-        r2.addStretch(1)
-        v.addLayout(r2)
-
-        self.timer = QtCore.QTimer(self)
-        self.timer.timeout.connect(self.refresh)
-        self.timer.start(1000)
-        self.refresh()
-
-    # ---- عرض ----
-    def _name(self, p):
-        return (lib_get(p) or {}).get("name") or game_name(p)
-
-    def _fill(self, lw, items, fmt):
-        cur = lw.currentItem().data(Qt.ItemDataRole.UserRole) if lw.currentItem() else None
-        lw.blockSignals(True)
-        lw.clear()
-        for i, p in enumerate(items):
-            it = QtWidgets.QListWidgetItem(fmt(i, p))
-            it.setData(Qt.ItemDataRole.UserRole, p)
-            lw.addItem(it)
-            if p == cur:
-                lw.setCurrentItem(it)
-        lw.blockSignals(False)
-
-    def refresh(self):
-        m = self.main
-        if m.busy and getattr(m, "job_root", None):
-            d, n = getattr(m, "job_prog", (0, 0))
-            st = STAGES[min(getattr(m, "job_stage", 0), len(STAGES) - 1)]
-            self.job_lbl.setText("⏳ يعمل الآن: %s — %s%s" % (self._name(m.job_root), st,
-                                                              ("  (%d / %d)" % (d, n)) if n else ""))
-        elif getattr(m, "batch", None):
-            self.job_lbl.setText("⏳ «تحديث الكل» يعمل")
-        else:
-            self.job_lbl.setText("لا يوجد تعريب يعمل الآن.")
-        self.b_jpause.setEnabled(bool(m.busy))
-        self.b_jstop.setEnabled(bool(m.busy))
-        batch = list(getattr(m, "batch", None) or [])
-        self._fill(self.jlist, m.jq + [b for b in batch if b not in m.jq],
-                   lambda i, p: "%d. %s%s" % (i + 1, self._name(p),
-                                              "   ⏸ موقوفة" if p in m.jq_paused else
-                                              ("   (تحديث الكل)" if p in batch else "   ⌛ في الانتظار")))
-        if m.refine_root and m.refine_info:
-            _, nm, how, d, n = m.refine_info
-            self.ref_lbl.setText("✨ يعمل الآن: %s %s — %d / %d" % (nm, how, d, n))
-        elif m.refine_hold:
-            self.ref_lbl.setText("⏸ التحسين في الخلفية موقوف.")
-        else:
-            self.ref_lbl.setText("لا يوجد تحسين يعمل الآن." + (" (ينتظر انتهاء التعريب)" if m.busy and m.refine_queue else ""))
-        self.b_rpause.setEnabled(bool(m.refine_root))
-        self.hold.blockSignals(True)
-        self.hold.setChecked(bool(m.refine_hold))
-        self.hold.blockSignals(False)
-        self._fill(self.rlist, list(m.refine_queue),
-                   lambda i, p: "%d. %s%s" % (i + 1, self._name(p),
-                                              "   ⏸ موقوفة" if p in m.refine_paused else "   ⌛ في الانتظار"))
-
-    # ---- قائمة التعريب ----
-    def _sel(self, lw):
-        it = lw.currentItem()
-        return it.data(Qt.ItemDataRole.UserRole) if it else None
-
-    def j_resume(self):
-        m, p = self.main, self._sel(self.jlist)
-        if not p:
-            QtCore.QTimer.singleShot(0, m.jq_next)
-            return
-        m.jq_paused.discard(p)
-        if p not in m.jq:
-            m.jq.append(p)
-        if not m.busy and not getattr(m, "batch", None):
-            m.jq.remove(p)
-            m.jq.insert(0, p)
-            m.jq_next()
-        self.refresh()
-
-    def j_pause(self):
-        p = self._sel(self.jlist)
-        if p:
-            self.main.jq_paused.add(p)
-            if p not in self.main.jq:
-                self.main.jq.append(p)
-                b = getattr(self.main, "batch", None)
-                if b and p in b:
-                    b.remove(p)
-        self.refresh()
-
-    def j_move(self, d):
-        m, p = self.main, self._sel(self.jlist)
-        if p in m.jq:
-            i = m.jq.index(p)
-            j = max(0, min(len(m.jq) - 1, i + d))
-            m.jq.insert(j, m.jq.pop(i))
-        self.refresh()
-
-    def j_remove(self):
-        m, p = self.main, self._sel(self.jlist)
-        if p in m.jq:
-            m.jq.remove(p)
-        m.jq_paused.discard(p)
-        b = getattr(m, "batch", None)
-        if b and p in b:
-            b.remove(p)
-        self.refresh()
-
-    def j_add(self):
-        m = self.main
-        menu = QtWidgets.QMenu(self)
-        for e in sorted(lib_load(), key=lambda e: (e.get("name") or "").lower()):
-            p = e.get("path")
-            if not p or p in m.jq or p == getattr(m, "job_root", None):
-                continue
-            menu.addAction(e.get("name") or game_name(p), lambda *_, p=p: (m.start_job(p) if m.busy else
-                                                                           (m.jq.append(p), m.jq_next()),
-                                                                           self.refresh()))
-        menu.exec(QtGui.QCursor.pos())
-
-    # ---- قائمة التحسين ----
-    def r_resume(self):
-        m, p = self.main, self._sel(self.rlist)
-        if m.refine_hold:
-            m.refine_set_hold(False)
-        if p:
-            m.refine_paused.discard(p)
-            if p in m.refine_queue:
-                m.refine_queue.remove(p)
-                m.refine_queue.insert(0, p)
-        else:
-            m.refine_paused.clear()
-        m.resume_refines()
-        self.refresh()
-
-    def r_pause(self):
-        m, p = self.main, self._sel(self.rlist)
-        if p:
-            m.refine_paused.add(p)
-        self.refresh()
-
-    def r_move(self, d):
-        m, p = self.main, self._sel(self.rlist)
-        if p in m.refine_queue:
-            i = m.refine_queue.index(p)
-            j = max(0, min(len(m.refine_queue) - 1, i + d))
-            m.refine_queue.insert(j, m.refine_queue.pop(i))
-        self.refresh()
-
-    def r_remove(self):
-        m, p = self.main, self._sel(self.rlist)
-        if p in m.refine_queue:
-            m.refine_queue.remove(p)
-            m.refine_paused.add(p)  # لا تعود تلقائياً في هذه الجلسة
-        self.refresh()
-
 class WideArt(QtWidgets.QFrame):
     """صورة عريضة بحواف دائرية تملأ مساحتها (بطاقات المكتبة ومعرض صفحة اللعبة)."""
     def __init__(self, radius=18):
@@ -321,6 +116,7 @@ class WideArt(QtWidgets.QFrame):
         self.name = ""
         self.hue = 220
         self.hover = False
+        self.ring = False
         self.dim = 0
         self.play_mark = False
         self._cache = None
@@ -466,6 +262,10 @@ class WideArt(QtWidgets.QFrame):
         gp = float(getattr(self, "grow_pad", 0) or 0)
         ins = gp * (1.0 - self.zoom)
         r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
+        if self.ring:  # المصغّرة المختارة: إطار أبيض تفصله مسافة عن الصورة
+            p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 2))
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), self.radius + 1, self.radius + 1)
+            r = r.adjusted(5, 5, -5, -5)
         if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
             p.setPen(Qt.PenStyle.NoPen)
             for k in range(3):
@@ -1251,6 +1051,11 @@ class MediaStage(QtWidgets.QWidget):
         self.counter.setStyleSheet("QLabel#galCount{background:rgba(0,0,0,0.38);color:white;border-radius:9px;"
                                    "padding:1px 8px;font-size:11px;}")
         self.counter.hide()
+        self.vid_lbl = QtWidgets.QLabel(self)  # «العرض الدعائي، 1:42» فوق المقطع
+        self.vid_lbl.setObjectName("vidLbl")
+        self.vid_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self.vid_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.vid_lbl.hide()
         self.hold_until = 0.0
         self.select(0, user=False)
         # عرض الصور تلقائياً واحدة تلو الأخرى (يتوقف عند مرور الفأرة، أو بعد اختيارك صورة، أو أثناء مقطع)
@@ -1399,10 +1204,10 @@ class MediaStage(QtWidgets.QWidget):
         if it.get("kind") == "video":
             self.hold_until = float("inf")
         for j, t in enumerate(self.thumbs):
-            t.hover = j == i
-            t.dim = 0 if j == i else 80
+            t.ring = j == i
             t.update()
         self.stop_video()
+        self.vid_caption()
         self.art.set_image(it.get("full_local") or it.get("thumb_local"), self.name)
         self.push_tone()
         if it.get("kind") == "video":
@@ -1420,6 +1225,19 @@ class MediaStage(QtWidgets.QWidget):
                 if fp:
                     self.main.bridge.ui.emit(lambda: self.set_full(i, fp))
             threading.Thread(target=job, daemon=True).start()
+
+    def vid_caption(self, ms=0):
+        """اسم المقطع ومدته (تُعرف حين يبدأ)، ولا شيء فوق الصور."""
+        it = self.items[self.cur] if 0 <= self.cur < len(self.items) else {}
+        on = it.get("kind") == "video"
+        if on:
+            s = int(ms / 1000)
+            name = QtGui.QFontMetrics(self.vid_lbl.font()).elidedText(it.get("title") or "مقطع", Qt.TextElideMode.ElideRight, 260)
+            self.vid_lbl.setText("\u200f" + name + ("، %d:%02d" % (s // 60, s % 60) if s else ""))
+            self.vid_lbl.adjustSize()
+            self.vid_lbl.move(self.width() - self.vid_lbl.width() - 16, self.art.height() - self.vid_lbl.height() - 14)
+            self.vid_lbl.raise_()
+        self.vid_lbl.setVisible(on)
 
     def enterEvent(self, ev):
         for w in self.nav_btns + [self.counter]:
@@ -1486,6 +1304,7 @@ class MediaStage(QtWidgets.QWidget):
                 self.player.setVideoSink(self.sink)
                 self.sink.videoFrameChanged.connect(self._video_frame)
                 self.player.positionChanged.connect(self._video_pos)
+                self.player.durationChanged.connect(self.vid_caption)
                 self.player.playbackStateChanged.connect(self._video_state)
                 self.player.mediaStatusChanged.connect(self._video_status)
             muted = bool(getattr(self, "_muted_auto", False))
@@ -1619,8 +1438,10 @@ class MediaStage(QtWidgets.QWidget):
                 b.setProperty("side", side)
                 b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
         self.counter.adjustSize()
-        self.counter.move(w - self.counter.width() - 14, ah - self.counter.height() - 12)
+        self.counter.move(14, ah - self.counter.height() - 14)
         self.counter.raise_()
+        self.vid_lbl.move(w - self.vid_lbl.width() - 16, ah - self.vid_lbl.height() - 14)
+        self.vid_lbl.raise_()
 
     def wheelEvent(self, e):
         e.ignore()

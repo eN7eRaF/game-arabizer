@@ -110,7 +110,7 @@ def open_flags(self, p):
                 self, "الجمل المُبلّغ عنها",
                 "ما فيه جمل مُبلّغ عنها في هذه اللعبة.\n\nأثناء اللعب، اضغط F8 على أي جملة ترجمتها غلط "
                 "(Ren'Py وRPG Maker)، وتظهر هنا لتعدّلها.")
-        self.filter_cb.setCurrentIndex(4)
+        self.ed_filter("look")
 
 def open_editor(self, p):
     try:
@@ -128,30 +128,33 @@ def load_into_editor(self, info, proj):
         self.flags = set(collect_flags(info["root"], info, proj)) if info else set()
     except Exception:  # noqa
         self.flags = set()
-    self.fmodel.flag_set = self.flags
-    self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
-    self.model.load(proj.sources(), proj.memory)
+    self.model.flagged = self.flags
     self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
-    self.ed_title.setText("مراجعة: " + game_name(info["root"]) if info else "مراجعة الترجمة")
+    self.model.mem0 = self._mem0
+    self.model.manual = manual_load(info["root"]) if info else {}
+    self.model.load(proj.sources(), proj.memory)
     has = bool(proj.sources())
     self.empty_ed.setVisible(not has)
-    self.ed_split.setVisible(has)
+    for w_ in (self.ed_split, self.ed_bar, self.search):
+        w_.setVisible(has)
     self.dirty = False
-    self.update_stats()
+    self.gloss_side_refresh()
+    self.ed_filter("all")
 
 def update_stats(self):
-    total, done, bad = self.model.counts()
+    total, look, edited, none = self.model.counts()
+    for k, n in (("all", total), ("look", look), ("edited", edited), ("none", none)):
+        self.ed_tabs[k].set_count(n)
+    root = self.info["root"] if self.info else ""
+    self.ed_title.setText("%s، %s" % ((lib_get(root) or {}).get("name") or game_name(root),
+                                      "عدّلت %s حتى الآن" % ar_n(edited, "جملة واحدة", "جملتين", "جمل", "جملة") if edited
+                                      else "كل جملة تعدّلها تبقى كما كتبتها") if total else "صحّح جملة، وتثبت في اللعبة كما كتبتها")
     shown = self.fmodel.rowCount()
-    t = "%d نص  •  مترجم %d (%d%%)" % (total, done, (done * 100 // total) if total else 0)
-    if bad:
-        t += "  •  ⚠ %d بوسوم ناقصة" % bad
-    if shown != total:
-        t += "  •  يُعرض %d" % shown
-    self.ed_stats.setText(t)
-    try:  # البحث أو الفلتر لا يطابق شيئاً
-        self.empty_find.setVisible(bool(total) and shown == 0)
-    except (AttributeError, RuntimeError):
-        pass
+    self.ed_retr.setVisible(bool(none if self.fmodel.mode == "none" else look))
+    self.save_btn.setVisible(bool(self.dirty and total))
+    self.table.setVisible(shown > 0)
+    self.ed_card.setVisible(shown > 0)
+    self.empty_find.setVisible(bool(total) and shown == 0)
 
 def mark_dirty(self):
     self.dirty = True
@@ -163,6 +166,7 @@ def ask_save(self):
         self.save_to_game()
     else:
         self.dirty = False
+        self.update_stats()
 
 def selected_sources(self):
     rows = {self.fmodel.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()}
@@ -175,7 +179,9 @@ def on_row(self, cur, prev):
     self.d_src.setPlainText(s)
     self.d_tr.setPlainText(self.proj.memory.get(s, ""))
     toks = self.model.tokens(s)
-    self.tok_lbl.setText(("الوسوم المطلوبة: " + "  ".join(toks)) if toks else "")
+    gl = [t for t, _ in cfg.get("glossary", []) if t and re.search(r"(?<!\w)%s(?!\w)" % re.escape(t), s, re.I)]
+    self.tok_lbl.setText("أبقِ هذه الرموز في الترجمة: " + "  ".join(toks) if toks else
+                         "«%s» من المسرد" % "»، «".join(gl[:3]) if gl else "")
     self._cur = s
 
 def detail_save(self):
@@ -190,7 +196,6 @@ def detail_save(self):
     if s in getattr(self, "flags", ()) and self.info:
         self.flags.discard(s)
         flags_save(self.info["root"], [x for x in flags_load(self.info["root"]) if x != s])
-        self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
     self.model.refresh()
     self.mark_dirty()
     r = self.table.currentIndex().row()
@@ -216,11 +221,10 @@ def run_translate(self, todo):
         return
     if self.busy or self.need_key():
         return
-    self.set_busy(True)
     self.stop.clear()
-    self.prog_card.show()
-    self.job_title.setText("🌐 ترجمة %d نص" % len(todo))
+    self.job_reset(self.info["root"] if self.info else "")
     self.on_stage(2)
+    self.set_busy(True)
     cb = self.callbacks()
     proj, snap = self.proj, dict(cfg)
     self._tr_todo = list(todo)
@@ -241,11 +245,9 @@ def _after_translate(self):
         for s in getattr(self, "_tr_todo", ()):
             m0[s] = self.proj.memory.get(s)
     self.set_busy(False)
-    self.pbar.setRange(0, 1)
-    self.pbar.setValue(1)
     self.model.refresh()
     self.mark_dirty()
-    self.statusBar().showMessage(self.status_lbl.text(), 8000)
+    self.statusBar().showMessage(self.job_status, 8000)
 
 def translate_selected(self):
     self.run_translate(self.selected_sources())
@@ -314,9 +316,12 @@ def save_to_game(self):
                     manual_mark(self.info["root"], {s: mem.get(s) for s in set(m0) | set(mem) if m0.get(s) != mem.get(s)})
                 except Exception:  # noqa
                     pass
-                self._mem0 = dict(mem)
+                self._mem0 = self.model.mem0 = dict(mem)
+                self.model.manual = manual_load(self.info["root"])
             self.statusBar().showMessage("✔ حُفظت تعديلاتك على اللعبة", 6000)
         self.dirty = False
+        self.model.refresh()
+        self.update_stats()
     except Exception as e:  # noqa
         QtWidgets.QMessageBox.warning(self, "خطأ", str(e))
 

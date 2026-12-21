@@ -10,12 +10,15 @@ def build_big_bar(self):
     hl = QtWidgets.QHBoxLayout(bar)
     hl.setContentsMargins(26, 10, 26, 10)
     hl.setSpacing(12)
-    lg = QtWidgets.QLabel("ع  معرّب الألعاب")
+    lg = QtWidgets.QLabel("ع")
     lg.setObjectName("bigLogo")
+    lg.setFixedSize(36, 36)
+    lg.setAlignment(Qt.AlignmentFlag.AlignCenter)
     hl.addWidget(lg)
     hl.addSpacing(18)
-    self.big_back = QtWidgets.QPushButton("→  رجوع")
+    self.big_back = QtWidgets.QPushButton("رجوع")
     self.big_back.setObjectName("bigBack")
+    self.big_back.setIcon(make_icon("back", "#EEEDEA", 20))
     self.big_back.setCursor(Qt.CursorShape.PointingHandCursor)
     self.big_back.clicked.connect(lambda *_: self.big_go_back())
     self.big_back.hide()
@@ -31,14 +34,11 @@ def build_big_bar(self):
         grp.addButton(b)
         hl.addWidget(b)
         self.big_tabs.append((b, i))
-    hint = QtWidgets.QLabel("L1 ‹ › R1")
-    hint.setObjectName("bigHint")
-    hl.addWidget(hint)
     hl.addStretch(1)
     self.big_clock = QtWidgets.QLabel()
     self.big_clock.setObjectName("bigClock")
     hl.addWidget(self.big_clock)
-    q = QtWidgets.QPushButton("⏻  خروج")
+    q = QtWidgets.QPushButton("خروج")
     q.setObjectName("bigQuit")
     q.setCursor(Qt.CursorShape.PointingHandCursor)
     q.setToolTip("إغلاق البرنامج")
@@ -60,7 +60,30 @@ def big_sync(self, i=None):
         b.setChecked(k == sec)
     self.big_back.setVisible(i in (1, 2, 4))
 
+def big_shelf_sync(self):
+    """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
+    on = bool(BIGMODE["on"] and not self.big_grid and self.home_stack.currentIndex() == 1
+              and not self.lib_search.text().strip())
+    self.home_page.setVisible(not on)
+    self.shelf.setVisible(on)
+    self.big_col.update()
+    pad = getattr(self, "pad", None)
+    if pad is not None:
+        pad.hints()
+
+def big_grid_set(self, on):
+    self.big_grid = bool(on)
+    if not on:
+        self.lib_search.clear()
+    self.big_shelf_sync()
+    pad = getattr(self, "pad", None)
+    if pad is not None:
+        QtCore.QTimer.singleShot(120, lambda: pad._set(pad._first()))
+
 def big_go_back(self):
+    if self.pages.currentIndex() == 0:
+        self.big_grid_set(False)
+        return
     if self.pages.currentIndex() in (3, 4):
         self.go_back()
     else:
@@ -87,15 +110,16 @@ def set_big(self, on, remember=False):
     if on == BIGMODE["on"]:
         return
     BIGMODE["on"] = on
+    self.big_grid = False
     f = app.font()
     f.setPixelSize(19 if on else 15)
     app.setFont(f)
     app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
     self.big_bar.setVisible(on)
-    self.lib_kbd.setVisible(not on and not self.lib_search.text())
+    self.lib_kbd_sync()
     self.cont_card.setMinimumHeight(290 if on else 220)
     self.refresh_library()  # التبويبات والأغلفة بمقاس الوضع الجديد
-    self.side_wrap.setVisible(not on and self.pages.currentIndex() != 3)
+    self.side_wrap.setVisible(not on)
     hs = getattr(self, "home_side", None)  # عمود الحسابات بعرض ثابت: يُقطع بالخط الكبير، فنخفيه
     if hs is not None:
         hs.setVisible(not on and self.pages.width() >= 960)

@@ -127,7 +127,8 @@ def open_game(self, p):
     self.game_body = body
     v = QtWidgets.QVBoxLayout(body)
     v.setSpacing(24)
-    v.addWidget(self.game_back_link(), 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
+    if not BIGMODE["on"]:  # فيها «رجوع» في الشريط العلوي
+        v.addWidget(self.game_back_link(), 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
     # تنبيهات تحتاج قراراً (نسخة جديدة، ملف لم يُفك، تعريب جاهز…): فوق العمودين، ولا تظهر إلا عند الحاجة
     notes = QtWidgets.QVBoxLayout()
     notes.setSpacing(14)
@@ -155,10 +156,12 @@ def open_game(self, p):
     hv.setSpacing(6)
     hv.addWidget(t)
     src_ = game_source_name(e)
-    sub_ = "، ".join(x for x in (("من " + media["dev"]) if media and media.get("dev") else "",
+    who_ = " ".join(x for x in (genre_ar((media or {}).get("genres")),
+                                ("من " + media["dev"]) if media and media.get("dev") else "") if x)
+    sub_ = "، ".join(x for x in (who_,
                                  ("محرك " + eng) if eng else "",
                                  "على جهازك" if src_ == "جهازي" else "عبر " + src_) if x)
-    hv.addWidget(label(sub_, "pageSub", True))
+    hv.addWidget(ar_label(sub_, "pageSub", True))
     rcol.addLayout(hv)
     tr = QtWidgets.QVBoxLayout()
     tr.setSpacing(8)
@@ -193,24 +196,28 @@ def open_game(self, p):
         act = QtWidgets.QHBoxLayout()
         act.setSpacing(16)
         running_ = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
-        bp = QtWidgets.QPushButton("■  إنهاء اللعبة" if running_ else "▶  العب")
+        bp = QtWidgets.QPushButton(" إنهاء اللعبة" if running_ else " العب")
         bp.setObjectName("bigActMain")
+        bp.setIcon(make_icon("stop" if running_ else "play", colors["on_accent"], 28))
         bp.setEnabled(exists)
         bp.clicked.connect(lambda *_: self.play_or_end(p))
         act.addWidget(bp)
         self.big_play = bp
-        ba = QtWidgets.QPushButton("🌐  عرّب" if tone == "plain" else "🌐  تحديث التعريب")
+        ba = QtWidgets.QPushButton(" عرّب" if tone == "plain" else " تحديث التعريب")
         ba.setObjectName("bigAct")
+        ba.setIcon(make_icon("translate", colors["text"], 28))
         ba.setEnabled(exists)
         ba.clicked.connect(lambda *_: self.start_job(p))
         act.addWidget(ba)
-        br = QtWidgets.QPushButton("✨  حسّن الترجمة")
+        br = QtWidgets.QPushButton(" حسّن الترجمة")
         br.setObjectName("bigAct")
+        br.setIcon(make_icon("sparkle", colors["text"], 28))
         br.setEnabled(exists and tone != "plain")
         br.clicked.connect(lambda *_: self.ai_refine_ask(p))
         act.addWidget(br)
-        bs = QtWidgets.QPushButton("⚙  الإعدادات")
+        bs = QtWidgets.QPushButton(" الإعدادات")
         bs.setObjectName("bigAct")
+        bs.setIcon(make_icon("settings", colors["text"], 28))
         bs.clicked.connect(lambda *_, bs=bs: self.build_game_menu(p, lib_get(p) or e).popup(
             bs.mapToGlobal(QtCore.QPoint(0, bs.height()))))
         act.addWidget(bs)

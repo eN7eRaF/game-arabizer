@@ -5,8 +5,10 @@ def check_new_version(self):
         inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
         iv = _file_version(inst)
         if iv and _ver_tuple(iv) > _ver_tuple(VERSION):
-            self.update_btn.setText("⟳  تحديث جاهز %s — إعادة التشغيل" % iv)
-            self.update_btn.setToolTip("يغلق البرنامج ويفتحه بالإصدار الجديد فوراً")
+            self.update_btn.setIcon(make_icon("refresh", colors["on_accent"], 18))
+            self.update_btn.setText("أعد التشغيل للتحديث" if self.rail_fx.pinned else "")
+            self.update_btn.setToolTip("الإصدار %s جاهز: يغلق البرنامج ويفتحه به فوراً" % iv)
+            self.update_btn.setAccessibleName("أعد التشغيل للتحديث إلى %s" % iv)
             self.update_btn.show()
             if getattr(self, "_upd_toasted", None) != iv:  # إشعار مرة واحدة لكل إصدار، مع زر إعادة التشغيل
                 self._upd_toasted = iv

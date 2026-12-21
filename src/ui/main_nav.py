@@ -73,15 +73,19 @@ def on_page_changed(self, i):
         except RuntimeError:
             pass
         self._glass = None
-    if prev != i and i == 3:  # الإعدادات تفتح على «عام» (كانت على آخر قسم زرته، مثل «الإبلاغ عن مشكلة»)
-        f_ = getattr(self, "set_secs", {}).get("general")  # show_settings(قسم) يختار قسمه بعد هذا
+    if prev != i and i == 3:  # الإعدادات تفتح على «الترجمة» من أعلاها (كانت على آخر قسم زرته)
+        f_ = getattr(self, "set_secs", {}).get("translate")  # show_settings(قسم) يختار قسمه بعد هذا
         if f_:
             try:
                 f_()
                 for sa_ in self.pages.widget(3).findChildren(QtWidgets.QScrollArea):
-                    sa_.verticalScrollBar().setValue(0)  # من أعلى القسم (كان يبقى حيث تركته آخر مرة)
+                    sa_.verticalScrollBar().setValue(0)
             except RuntimeError:
                 pass
+    self.big_col.update()  # خلفية صف الأغلفة تخص صفحة المكتبة وحدها
+    pad = getattr(self, "pad", None)
+    if pad is not None:
+        pad.hints()
     if prev != i:
         if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
             if not self.page_hist or self.page_hist[-1] != prev:
@@ -90,8 +94,7 @@ def on_page_changed(self, i):
         elif i in self.nav_page and i != 4:
             self.page_hist = []
     self._cur_page = i
-    # الإعدادات لها قائمتها الجانبية الخاصة بزر «رجوع» (مثل GameHub)
-    self.side_wrap.setVisible(i != 3 and not BIGMODE["on"])
+    self.side_wrap.setVisible(not BIGMODE["on"])
     self.big_sync(i)
 
 def open_spot(self):
@@ -153,16 +156,13 @@ def icons_sync(self):
         b.setIcon(make_icon(b.icon_name, colors["text"], 26))
     self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
     self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
+    self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
+    self.ops_sig = None  # رموز صفوف «العمليات» تُرسم من جديد
 
 def focus_search(self):
     self.go(1)
     self.search.setFocus()
     self.search.selectAll()
-
-def toggle_log(self):
-    vis = not self.logw.isVisible()
-    self.logw.setVisible(vis)
-    self.log_toggle.setText("إخفاء التفاصيل ▴" if vis else "عرض التفاصيل ▾")
 
 # ================= السحب والإفلات =================
 def dragEnterEvent(self, e):

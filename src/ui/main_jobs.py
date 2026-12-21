@@ -30,7 +30,6 @@ def set_busy(self, busy):
     self.busy = busy
     for w in (self.save_btn,):  # الإضافة تبقى متاحة: تدخل قائمة الانتظار
         w.setEnabled(not busy)
-    self.cancel_btn.setVisible(busy)
     QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # أزرار صفحة اللعبة (تعريب / قائمة الانتظار)
 
 def game_closed_ok(self, p):
@@ -268,9 +267,6 @@ def batch_done(self):
         return
     ok = [r for r in res if r[1]]
     bad = [r for r in res if not r[1]]
-    if not bad:
-        self.job_title.setText("✔ " + self.job_title.text().lstrip("✔⚠⏳ "))
-        QtCore.QTimer.singleShot(3000, self._prog_autohide)
     QtWidgets.QApplication.alert(self)
     lines = ["✔ " + r[0] for r in ok] + ["⚠ %s — %s" % (r[0], r[2]) for r in bad]
     box = QtWidgets.QMessageBox(self)
@@ -407,12 +403,8 @@ def start_job(self, folder, batch_label="", from_queue=False):
     self.pause_refine()
     self.stop.clear()
     self.job_root, self.job_stage, self.job_prog, self.job_status = folder, 0, (0, 0), ""
-    self.prog_card.show()
-    self.job_title.setText("⏳ " + batch_label + game_name(folder))
-    self.logw.clear()
+    self.job_reset(folder)
     self.on_stage(0)
-    self.pbar.setRange(0, 0)
-    self.eta_lbl.setText("")
     self.set_busy(True)
     self.gp_job_refresh()
     cb = self.callbacks()
@@ -445,12 +437,22 @@ def start_job(self, folder, batch_label="", from_queue=False):
             self.bridge.failed.emit(str(e))
     threading.Thread(target=job, daemon=True).start()
 
+def job_reset(self, root):
+    """بداية عملية: سجل جديد وآخر الجمل المترجمة (تُعرض في «العمليات»)."""
+    self.job_log_root = root
+    self.job_log.clear()
+    self.job_total = 0
+    self.stop.recent = collections.deque(maxlen=8)  # المترجم يضيف إليها كل دفعة وصلت (tr_recent_add)
+    self.ops_log_sync()
+
 def cancel(self):
     self.stop.set()
-    self.status_lbl.setText("⏹ جاري الإيقاف بعد الدفعة الحالية... (ما تُرجم يُحفظ)")
+    if self.busy:
+        self.on_status("يتوقف بعد الدفعة الحالية، وما تُرجم يُحفظ…")
 
 def on_log(self, m):
-    self.logw.appendPlainText(m)
+    self.job_log.append(m)
+    self.ops_log_sync(m)
 
 def gp_job_refresh(self):
     """يعرض تقدم التعريب الجاري داخل صفحة اللعبة نفسها إذا كانت هي المفتوحة."""
@@ -497,41 +499,25 @@ def gp_job_refresh(self):
         self.gp = None
 
 def on_status(self, m):
-    self.status_lbl.setText(m)
     self.job_status = m
     self.gp_job_refresh()
 
 def on_stage(self, i):
     self.job_stage = i
     self.job_prog = (0, 0)
+    self.job_status = ""
     self.gp_job_refresh()
-    for k, lb in enumerate(self.stage_lbls):
-        lb.setProperty("state", "done" if k < i else "active" if k == i else "")
-        lb.setText(("✔  " if k < i else "%d  " % (k + 1)) + STAGES[k])
-        repolish(lb)
     if i == 2:
         self.t0 = time.time()
 
 def on_progress(self, d, n):
     if n <= 0:
         return
-    self.pbar.setRange(0, n)
-    self.pbar.setValue(d)
     self.job_prog = (d, n)
+    if self.job_stage == 2:
+        self.job_total = n
     self.gp_job_refresh()
-    if self.pages.currentIndex() == 0 and 0 < d < n and time.time() - self.t0 > 3:
-        left = (time.time() - self.t0) / d * (n - d)
-        self.eta_lbl.setText("%d / %d  •  متبقٍ تقريباً %s" % (d, n, self.fmt_time(left)))
-    elif n > 1:
-        self.eta_lbl.setText("%d / %d" % (d, n))
-
-@staticmethod
-def fmt_time(sec):
-    if sec < 60:
-        return "%d ثانية" % sec
-    if sec < 3600:
-        return "%d دقيقة" % (sec // 60 + 1)
-    return "%d ساعة و %d دقيقة" % (sec // 3600, (sec % 3600) // 60)
+    self.ops_refresh()
 
 def _live_root(self):
     try:
@@ -656,8 +642,6 @@ def on_finished(self, r):
         lib_set(r["info"]["root"], upd_ask_old=None)
         QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
-    if r.get("ok"):  # بطاقة التعريب المكتمل تختفي وحدها (التفاصيل باقية في «العمليات»)
-        QtCore.QTimer.singleShot(8000, self._prog_autohide)
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
     if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
         QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
@@ -675,7 +659,6 @@ def on_finished(self, r):
         _rt = r["info"]["root"]
         self.after_machine_tr(_rt, r)
         self.batch_results.append(((lib_get(_rt) or {}).get("name") or game_name(_rt), bool(r.get("ok")), r.get("title", "")))
-        self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
         self.refresh_library()
         QtCore.QTimer.singleShot(400, self.batch_next)
         return
@@ -686,8 +669,6 @@ def on_finished(self, r):
     if self.job_from_queue or (self.jq and not self.stop.is_set()):
         # عملية من قائمة الانتظار: لا نوقف القائمة بنافذة، نكتفي برسالة
         self.refresh_library()
-        self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
-        self.status_lbl.setText(r["title"])
         self.statusBar().showMessage(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]) + ": " +
                                      r["title"], 15000)
         _rt = r["info"]["root"]
@@ -705,11 +686,6 @@ def on_finished(self, r):
         r["message"] = ("طُبّق على اللعبة ما تُرجم حتى الآن، والباقي يظهر بالإنجليزي.\n"
                         "للإكمال اضغط «متابعة التعريب / تحديث»، ويكمل من حيث توقف.\n\n") + r.get("message", "")
     QtCore.QTimer.singleShot(1500, self.resume_refines)
-    self.pbar.setRange(0, 1)
-    self.pbar.setValue(1)
-    self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
-    self.status_lbl.setText(r["title"])
-    self.eta_lbl.setText("")
     self.refresh_library()
     if r.get("proj") is not None:
         self.load_into_editor(r["info"], r["proj"])
@@ -755,46 +731,28 @@ def _gp_reload_after_job(self):
 
 def on_failed(self, msg):
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+    root = getattr(self, "job_root", "") or ""
+    name = (lib_get(root) or {}).get("name") or game_name(root)
     if getattr(self, "batch_results", None) is not None:
         self.set_busy(False)
-        self.batch_results.append((self.job_title.text().lstrip("⏳ "), False, msg[:120]))
+        self.batch_results.append((name, False, msg[:120]))
         QtCore.QTimer.singleShot(400, self.batch_next)
         return
     self.set_busy(False)
+    self.ops_done.insert(0, (root, "تعريب", "✘ " + msg, time.time()))
     QtCore.QTimer.singleShot(1200, self.jq_next)
-    self.pbar.setRange(0, 1)
-    self.pbar.setValue(0)
-    self.job_title.setText("✘ حدث خطأ")
-    if self.job_from_queue or self.jq:
-        self.status_lbl.setText(msg)
-        self.statusBar().showMessage("✘ " + game_name(getattr(self, "job_root", "") or "") + ": " + msg[:150], 15000)
-        self.ops_refresh()
+    self.ops_refresh()
+    if self.job_from_queue or self.jq:  # لا نوقف القائمة بنافذة: إشعار، والسبب باقٍ في «العمليات»
+        self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("العمليات", self.open_ops),), 12000)
         return
-    self.status_lbl.setText(msg)
-    self.logw.show()
-    QtWidgets.QMessageBox.critical(self, "خطأ", "حدث خطأ:\n%s\n\nانسخ «التفاصيل» وأرسلها لي إن تكرر." % msg)
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "خطأ",
+                                "حدث خطأ:\n%s\n\nانسخ التفاصيل وأرسلها لي إن تكرر." % msg, parent=self)
+    box.setDetailedText("\n".join(self.job_log))
+    box.exec()
 
 def on_live(self, kind, text):
     if kind == "ok":
         self.live_n += 1
-        self.live_lbl.setText("🟢 الترجمة المباشرة تعمل — عُرّب %d نص أثناء اللعب" % self.live_n)
+        self.live_lbl.setText("تعمل الآن: عُرّب %s أثناء اللعب." % ar_texts(self.live_n))
     else:
-        self.live_lbl.setText("🟠 الترجمة المباشرة: " + text[:80])
-
-
-
-def _prog_autohide(self, tries=0):
-    """بطاقة التعريب المكتمل تختفي وحدها. كانت تُفحص مرة واحدة: إن كان في قائمة الانتظار لعبة موقوفة
-    (أو بدأ شيء آخر لحظتها) بقيت البطاقة للأبد (الستيم دك). الآن تعيد المحاولة، وتتجاهل الألعاب الموقوفة."""
-    try:
-        # isHidden لا isVisible: البطاقة في صفحة المكتبة، ومن كان في صفحة أخرى لحظتها بقيت بطاقته للأبد
-        if self.prog_card.isHidden() or self.busy:
-            return  # عملية جديدة بدأت: نهايتها تخفي البطاقة
-        waiting = [q for q in (self.jq or []) if q not in getattr(self, "jq_paused", set())]
-        if (waiting or self.prog_card.underMouse()) and tries < 40:
-            QtCore.QTimer.singleShot(4000, lambda: self._prog_autohide(tries + 1))
-            return
-        if self.job_title.text().startswith(("✔", "■")):
-            self.prog_card.hide()
-    except (AttributeError, RuntimeError, TypeError):
-        pass
+        self.live_lbl.setText(text[:120])

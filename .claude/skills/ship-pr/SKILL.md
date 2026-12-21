@@ -20,7 +20,7 @@ python3 tools/code_health.py          # يجب «0 ملاحظة»: لا أسما
 python3 tests/test_core.py            # OK — أخطاء الشبكة (notofonts …) في المخرجات طبيعية هنا
 ```
 - لا تعدّل `arabizer.py` ولا `version.txt` ولا نسخة التطبيق يدوياً.
-- ميزة واجهة = خطوة في `tests/smoke_gui.py` (لا يعمل محلياً: PySide6 غير مثبت؛ يعمل في CI).
+- ميزة واجهة = خطوة في `tests/smoke_gui.py` (محلياً: `pip install PySide6 --break-system-packages` ثم `QT_QPA_PLATFORM=offscreen SMOKE_SHOTS=/tmp/sm python3 tests/smoke_gui.py drive`، وافتح الصور).
 - إصلاح من تقرير = فحص في `test_core.py` يعيد الحالة نفسها، باسم صنف يذكر اللعبة والعَرَض.
 
 ## 3. الالتزام والطلب

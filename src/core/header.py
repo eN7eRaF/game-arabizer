@@ -15,6 +15,7 @@
 """
 
 import argparse
+import collections
 import csv
 import io
 import json
@@ -30,5 +31,5 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.109.0"
+VERSION = "5.110.0"
 
