@@ -32261,9 +32261,9 @@ def qt_gui():
             self.main.open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(self.name + " game"))
 
         def nav_dir(self, b):
-            """السهم الأيسر ‹ «السابق» والأيمن › «التالي» (اختيار المستخدم، كما يشير كل سهم)."""
+            """الاختيار يتحرك في جهة السهم: المصغّرات تحته من اليمين لليسار، فالأيسر ‹ «التالي» والأيمن › «السابق»."""
             left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
-            return -1 if left else 1
+            return 1 if left else -1
 
         def play_youtube(self, i, it):
             """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
