@@ -888,7 +888,7 @@ class StoreGrid(QtWidgets.QListWidget):
         """avail: عرض الصفحة. يعيد الطول الكامل للشبكة."""
         big = BIGMODE["on"]
         cols = max(2, (avail + self.GAP) // (self.minw() + self.GAP))
-        cw = (avail + self.GAP) // cols
+        cw = (avail + self.GAP - 1) // cols  # -1: عرض يساوي الشبكة تماماً ينقل Qt آخر عمود للسطر التالي
         ch = int((cw - self.GAP) * self.RATIO) + (72 if big else 60) + 22
         if self.gridSize() != QtCore.QSize(cw, ch):
             self.setGridSize(QtCore.QSize(cw, ch))

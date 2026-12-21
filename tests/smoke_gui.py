@@ -973,6 +973,14 @@ def drive():
             yield 500
             assert w.pages.currentIndex() == 7 and w.shop_list.count() == 30, (w.pages.currentIndex(), w.shop_list.count())
             assert w.navs[w.nav_page.index(6)].isChecked()
+            for _i in range(8):  # عرض يقبل القسمة على الأعمدة تماماً كان يُسقط آخر عمود ويترك فراغاً
+                w.shop_host.setFixedWidth(1274 + _i)
+                w.shop_host.fit()
+                w.shop_list.doItemsLayout()
+                _tops = [w.shop_list.visualItemRect(w.shop_list.item(_k)).top() for _k in range(30)]
+                assert _tops.count(_tops[0]) == 4, (_i, _tops.count(_tops[0]))
+            w.shop_host.setMinimumWidth(0)
+            w.shop_host.setMaximumWidth(16777215)
             w.shop_scroll.verticalScrollBar().setValue(w.shop_scroll.verticalScrollBar().maximum())
             yield 400
             assert w.shop_list.count() == 60 and _calls[-1][0] == 2, (w.shop_list.count(), _calls)
