@@ -23,6 +23,7 @@ class ScreenOverlay(QtWidgets.QWidget):
         self.setWindowTitle("Game Arabizer Overlay")
         self.items = []
         self.alpha = 0.9
+        self.adapt = True  # الصندوق بلون خلفية النص في اللعبة، والترجمة بلون النص الأصلي
         self.status = ""
         self.status_until = 0.0
         self.native_done = False
@@ -66,12 +67,18 @@ class ScreenOverlay(QtWidgets.QWidget):
         self.update()
 
     def set_items(self, items):
-        """items: [(x, y, w, h, lh, n, text)] بإحداثيات الطبقة."""
+        """items: [(x, y, w, h, lh, n, text, look)] بإحداثيات الطبقة. look: من text_look (أو None = صندوق داكن)."""
         out = []
         W, H = max(1, self.width()), max(1, self.height())
         base = QtGui.QFont(QtWidgets.QApplication.font())
         base.setBold(True)
-        for x, y, w, h, lh, n, text in items:
+        for x, y, w, h, lh, n, text, look in items:
+            patch = None
+            if look:  # تدرّج صغير يُمدَّد بنعومة على مساحة الصندوق
+                patch = QtGui.QImage(len(look["bg"][0]), 2, QtGui.QImage.Format.Format_RGB32)
+                for j, line in enumerate(look["bg"]):
+                    for i, c in enumerate(line):
+                        patch.setPixelColor(i, j, QtGui.QColor(*c))
             pad = max(3.0, lh * 0.16)
             r = QtCore.QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
             short = n == 1 and len(text) < 40
@@ -85,7 +92,8 @@ class ScreenOverlay(QtWidgets.QWidget):
                 br = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, max(10.0, r.width() - 2 * pad), 1e5),
                                                          flags, text)
                 need = br.height() + 2 * pad
-                if need <= r.height() + lh * 0.25 or size <= 11:
+                fits = br.width() <= max(10.0, r.width() - 2 * pad)  # كلمة واحدة أعرض من الصندوق لا تُلفّ بل تُقص
+                if (fits and need <= r.height() + lh * 0.25) or size <= 11:
                     break
                 size -= 1
             if need > r.height():
@@ -98,7 +106,8 @@ class ScreenOverlay(QtWidgets.QWidget):
                 r.moveRight(W)
             if r.left() < 0:
                 r.moveLeft(0)
-            out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text})
+            out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text,
+                        "patch": patch, "fg": QtGui.QColor(*look["fg"]) if look else None})
         self.items = out
         self.update()
 
@@ -108,11 +117,21 @@ class ScreenOverlay(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         bg = QtGui.QColor(12, 14, 20, int(255 * max(0.3, min(1.0, self.alpha))))
         for it in self.items:
+            adapt = self.adapt and it["patch"] is not None
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(bg)
-            p.drawRoundedRect(it["rect"], 6, 6)
+            if adapt:
+                p.save()
+                clip = QtGui.QPainterPath()
+                clip.addRoundedRect(it["rect"], 6, 6)
+                p.setClipPath(clip)
+                p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+                p.drawImage(it["rect"], it["patch"])
+                p.restore()
+            else:
+                p.drawRoundedRect(it["rect"], 6, 6)
             p.setFont(it["font"])
-            p.setPen(QtGui.QColor(255, 255, 255))
+            p.setPen(it["fg"] if adapt else QtGui.QColor(255, 255, 255))
             pd = it["pad"]
             p.drawText(it["rect"].adjusted(pd, pd * 0.5, -pd, -pd * 0.5), it["flags"], it["text"])
         if self.status and time.time() < self.status_until:
@@ -157,6 +176,7 @@ class ScreenSession(QtCore.QObject):
             self.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
         except (TypeError, ValueError):
             pass
+        self.overlay.adapt = cfg.get("screen_adapt", True) is not False
         self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
         self.prev_keys = set()
         self.inflight = set()
@@ -380,6 +400,25 @@ class ScreenSession(QtCore.QObject):
         if self.misses >= 3:
             self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
 
+    @staticmethod
+    def _look(img, p, kx, ky):
+        """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
+        try:
+            m = max(2.0, p["lh"] * ky * 0.2)
+            r = QtCore.QRectF(p["x"] * kx - m, p["y"] * ky - m, p["w"] * kx + 2 * m, p["h"] * ky + 2 * m)
+            r = r.toAlignedRect().intersected(img.rect())
+            w, h = min(120, r.width()), min(48, r.height())
+            if w < 8 or h < 8:
+                return None
+            # بلا تنعيم: المزج يخلط لون النص بلون الخلفية
+            s = img.copy(r).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
+                                   ).convertToFormat(QtGui.QImage.Format.Format_RGB888)
+            bpl, raw = s.bytesPerLine(), bytes(s.constBits())
+            px = b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
+            return text_look(px, w, h, max(1, int(round(m * h / r.height()))))
+        except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
+            return None
+
     def _work(self, img, geom, saved=False):
         """خيط خلفي: هل تغيّرت الصورة؟ ← قراءة النص ← فقرات بإحداثيات الطبقة.
         مع مناطق محددة: تُقرأ كل منطقة وحدها ويُتجاهل الباقي (أسرع، ولا تُقرأ أرقام القتال والواجهة)."""
@@ -419,7 +458,8 @@ class ScreenSession(QtCore.QObject):
                 paras = ocr_image(self.tmp, self.backend, self.src_lang)
                 kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
                 out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
-                         "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"]}
+                         "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],
+                         "look": self._look(part, p, kx, ky)}
                         for p in paras]
             self.t_last_ocr = time.time() - t_ocr
             self.main.bridge.ui.emit(lambda: self.apply(geom, out, sig))
@@ -502,7 +542,7 @@ class ScreenSession(QtCore.QObject):
         for p in self.paras:
             tr = self.memory.get(p["src"])
             if tr:
-                items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr))
+                items.append((p["x"], p["y"], p["w"], p["h"], p["lh"], p["n"], tr, p.get("look")))
             else:
                 pending += 1
         self.overlay.set_items(items)

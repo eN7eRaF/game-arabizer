@@ -405,17 +405,22 @@ def build_screen_settings(self, srow, rows_card):
             self.screen.timer.setInterval(spd_vals[i][0])
     spd.currentIndexChanged.connect(_spd)
     bgc = QtWidgets.QComboBox()
-    bg_vals = [(1.0, "معتمة (تخفي النص الأصلي كلياً)"), (0.9, "شبه معتمة"), (0.7, "شفافة قليلاً")]
+    bg_vals = [(None, "تلقائية: بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
+               (0.7, "سوداء شفافة قليلاً")]
     for _v, t_ in bg_vals:
         bgc.addItem(t_)
     cur_a = float(cfg.get("screen_alpha", 0.9))
-    bgc.setCurrentIndex(min(range(3), key=lambda i: abs(bg_vals[i][0] - cur_a)))
+    bgc.setCurrentIndex(0 if cfg.get("screen_adapt", True) is not False else
+                        min(range(1, 4), key=lambda i: abs(bg_vals[i][0] - cur_a)))
 
     def _bg(i):
-        cfg["screen_alpha"] = bg_vals[i][0]
+        cfg["screen_adapt"] = i == 0
+        if i:
+            cfg["screen_alpha"] = bg_vals[i][0]
         save_cfg(cfg)
         if getattr(self, "screen", None) is not None:
-            self.screen.overlay.alpha = bg_vals[i][0]
+            self.screen.overlay.adapt = i == 0
+            self.screen.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
             self.screen.overlay.update()
     bgc.currentIndexChanged.connect(_bg)
     nfiles, nmem = screen_memory_stats()
@@ -439,7 +444,7 @@ def build_screen_settings(self, srow, rows_card):
         srow("bolt", "الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
         srow("library", "زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
         srow("refresh", "سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
-        srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي", bgc),
+        srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية تأخذ لون الخلفية ولون النص من اللعبة نفسها", bgc),
         srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
              button("حذف", "pillBtn", _clear)),
     ])

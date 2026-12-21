@@ -86,6 +86,65 @@ def screen_changed(old, new, cell=14, cells=2):
     return total / float(len(new)) >= 1.2
 
 
+def _lum(c):
+    """السطوع النسبي (WCAG) لحساب التباين."""
+    v = [x / 255.0 for x in c]
+    v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+
+def contrast(a, b):
+    a, b = sorted((_lum(a), _lum(b)))
+    return (b + 0.05) / (a + 0.05)
+
+
+def _dominant(px):
+    """(اللون الأكثر تكراراً، نسبته): متوسط أكبر مجموعة ألوان متقاربة."""
+    if not px:
+        return None, 0.0
+    groups = {}
+    for c in px:
+        groups.setdefault((c[0] >> 5, c[1] >> 5, c[2] >> 5), []).append(c)
+    g = max(groups.values(), key=len)
+    m = tuple(sum(c[i] for c in g) // len(g) for i in range(3))
+    near = [c for c in px if _dist(c, m) < 40]  # لون على حد مجموعتين لا ينقسم
+    return tuple(sum(c[i] for c in near) // len(near) for i in range(3)) if near else m, len(near) / float(len(px))
+
+
+def _dist(a, b):
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
+
+
+def text_look(px, w, h, pad, cols=8):
+    """ألوان صندوق الترجمة من صورة اللعبة نفسها. px: بكسلات RGB لمنطقة النص مع هامش pad صفوف فوقها وتحتها.
+    يعيد {"bg": [صف علوي، صف سفلي] كل صف cols ألوان (تدرّج يطابق ما حول النص)، "fg": لون النص الأصلي}، أو None."""
+    if w < cols or h < 2 * pad + 3 or len(px) < w * h * 3:
+        return None
+    at = [[(px[i], px[i + 1], px[i + 2]) for i in range(y * w * 3, (y + 1) * w * 3, 3)] for y in range(h)]
+    inner = [c for row in at[pad:h - pad] for c in row]
+    base, share = _dominant(inner)
+    bg = []
+    for rows in (at[:pad], at[h - pad:]):
+        line = []
+        for k in range(cols):
+            a, b = k * w // cols, max(k * w // cols + 1, (k + 1) * w // cols)
+            seg = sorted((c for r in rows for c in r[a:b]), key=sum)
+            c = seg[len(seg) // 2] if seg else base
+            # خلفية النص لون واحد تقريباً، والهامش وقع على إطار الصندوق أو سطر مجاور: لون الخلفية هو الصحيح
+            line.append(base if share >= 0.45 and _dist(c, base) > 40 else c)
+        bg.append(line)
+    flat = bg[0] + bg[1]
+    mean = tuple(sum(c[i] for c in flat) // len(flat) for i in range(3))
+    # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
+    d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
+    top = max(x for x, _c in d)
+    fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
+    # يجب أن يُقرأ فوق كل أجزاء التدرّج
+    if fg is None or min(contrast(fg, c) for c in flat) < 3.0:
+        fg = max(((255, 255, 255), (16, 16, 20)), key=lambda t: min(contrast(t, c) for c in flat))
+    return {"bg": bg, "fg": fg}
+
+
 def screen_norm(s):
     """مفتاح الذاكرة: يتجاهل حالة الحروف والترقيم والمسافات (OCR يختلف قليلاً بين لقطة وأخرى)."""
     return re.sub(r"[\W_]+", " ", (s or "").lower(), flags=re.UNICODE).strip()
