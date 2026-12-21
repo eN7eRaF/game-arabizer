@@ -5213,6 +5213,80 @@ class Shops(unittest.TestCase):
                          ("itch:55", "Lantern & Co", "Dev", 4.7, "$4.99", "Adventure", ["windows"], "https://dev.itch.io/lantern"))
         self.assertEqual((b["title"], b["price"], b["image"]), ("Two", "", ""))
 
+    def test_steam_rows(self):
+        page = """<a href="https://store.steampowered.com/app/730/x/" data-ds-appid="730" data-ds-itemkey="App_730"
+          data-ds-tagids="[19,122]" class="search_result_row ds_collapse_flag "><div class="col search_capsule">
+          <img src="https://shared.fastly.steamstatic.com/a/730/h/capsule_231x87.jpg?t=1&amp;x=2"></div>
+          <div class="responsive_search_name_combined"><span class="title">Two &amp; Three</span>
+          <div class="search_platforms"><span class="platform_img win"></span><span class="platform_img linux"></span></div>
+          <div class="col search_released responsive_secondrow">11 نوفمبر, 2026</div>
+          <span class="search_review_summary positive" data-tooltip-html="إيجابية للغاية&lt;br&gt;98% من إجمالي 4,413"></span>
+          <div class="col search_price_discount_combined" data-price-final="1019"><div class="discount_pct">-15%</div>
+          <div class="discount_final_price">$10.19</div></div></div></a>
+          <a href="https://store.steampowered.com/app/9/" data-ds-appid="9" class="search_result_row"><span class="title">Free One</span>
+          <div class="search_price_discount_combined" data-price-final="0"><div class="discount_final_price free">Free</div></div></a>
+          <a href="https://store.steampowered.com/bundle/5/" data-ds-appid="1,2" class="search_result_row"><span class="title">Pack</span></a>"""
+        a, b = APP.steam_rows(page)
+        self.assertEqual((a["key"], a["title"], a["rate"], a["price"], a["off"], a["when"], a["works"], a["tag_ids"]),
+                         ("steam:730", "Two & Three", "98٪ إيجابية", "$10.19", "-15%", "11 نوفمبر, 2026", ["windows", "linux"],
+                          ["19", "122"]))
+        self.assertEqual(a["image2"], "https://shared.fastly.steamstatic.com/a/730/h/capsule_231x87.jpg?t=1&x=2")
+        self.assertEqual((b["title"], b["free"], b["price"]), ("Free One", True, ""))
+        self.assertEqual((APP.shop_price(a), APP.shop_price(b)), ("\u2066$10.19 -15%\u2069", "مجانية"))
+
+    def test_gog_item(self):
+        g = APP.gog_item({"id": "14", "slug": "x", "title": "X", "developers": ["D"], "reviewsRating": 46,
+                          "storeReleaseDate": "2020.10.06", "coverHorizontal": "//i.com/a.png", "operatingSystems": ["windows", "osx"],
+                          "price": {"final": "$38.99", "discount": "-35%", "finalMoney": {"amount": "38.99"}},
+                          "genres": [{"name": "Role-playing", "slug": "rpg"}], "tags": [{"name": "Fantasy", "slug": "fantasy"}]})
+        self.assertEqual((g["key"], g["rating"], g["image"], g["works"], g["price"], g["genre"], g["tags"]),
+                         ("gog:14", 4.6, "https://i.com/a.png", ["windows", "mac"], "$38.99", "تقمص أدوار", ["Fantasy"]))
+        self.assertTrue(APP.gog_item({"id": 1, "price": {"final": "$0.00", "finalMoney": {"amount": "0.00"}}})["free"])
+
+    def test_facets_and_queries(self):
+        """كل وسوم المتجر تصل للوحة (لا قائمة ثابتة)، والاختيارات تصل لرابط المتجر بصيغته."""
+        import tempfile
+        urls, saved = [], {n: getattr(APP, n) for n in ("_http_text", "SHOP_DIR", "f95_meta")}
+
+        def http(u, timeout=0):
+            urls.append(u)
+            if "tags.json" in u:
+                return json.dumps({"tags": [{"name": "4X", "url": "/tag-4x"}, {"url": "/x"},
+                                            {"name": "Horror", "url": "/tag-horror", "primary": True}]})
+            if "populartags" in u:
+                return json.dumps([{"tagid": 19, "name": "Action"}, {"tagid": 7, "name": "Zed Thing"}])
+            if "catalog.gog" in u:
+                return json.dumps({"pages": 1, "products": [{"id": 1, "tags": [{"name": "Dark", "slug": "dark"}]}],
+                                   "filters": {"genres": [{"name": "Action", "slug": "action"}], "features": [], "tags": []}})
+            return json.dumps({"results_html": "", "total_count": 90, "content": ""})
+        try:
+            APP._http_text = http
+            APP.SHOP_DIR = tempfile.mkdtemp()
+            APP.f95_meta = lambda: {"prefixes": {"7": "Ren'Py", "13": "VN"}, "tags": {"5": "Zed", "6": "romance"}}
+            get = lambda k: {g["id"]: g["items"] for g in APP.shop_facets(k)}  # noqa: E731
+            it = get("itch")
+            self.assertEqual(it["tags"], [("tag-horror", "رعب", "Horror"), ("tag-4x", "استراتيجية توسع", "4X")])
+            self.assertEqual(len(it["النوع"]), 18)
+            st = get("steam")
+            self.assertEqual((st["genre"], st["tags"]), ([("19", "حركة", "Action")], [("7", "Zed Thing", "Zed Thing")]))
+            self.assertEqual(get("gog")["tags"], [("dark", "مظلمة", "Dark")])
+            self.assertEqual([x[1] for x in get("f95")["tags"]], ["رومانسية", "Zed"])
+            n = len(urls)
+            get("steam")
+            self.assertEqual(len(urls), n, "الوسوم محفوظة أسبوعاً")
+            self.assertEqual(APP.shop_list("steam", 1, "", "rating", {"genre": ["19"], "tags": ["7"], "os": ["mac"],
+                                                                      "price": ["maxprice=free"]}), ([], True))
+            for x in ("tags=19%2C7", "os=mac", "maxprice=free", "sort_by=Reviews_DESC"):
+                self.assertIn(x, urls[-1])
+            APP.shop_list("gog", 2, "", "trending", {"genres": ["action"], "tags": ["dark"], "price": ["discounted=eq:true"]})
+            for x in ("genres=in:action", "tags=in:dark", "discounted=eq:true", "page=2"):
+                self.assertIn(x, urls[-1])
+            APP.shop_list("itch", 1, "", "newest", {"النوع": ["genre-rpg"], "tags": ["tag-horror", "tag-4x"]})
+            self.assertIn("/games/newest/genre-rpg/tag-horror/tag-4x?page=1", urls[-1])
+        finally:
+            for k, f in saved.items():
+                setattr(APP, k, f)
+
     def test_in_library(self):
         idx = APP.shop_lib_index([{"name": "a", "page_url": "https://f95zone.to/threads/a-b.12/"},
                                 {"name": "b", "page_url": "https://Dev.itch.io/lantern/"}])

@@ -372,6 +372,9 @@ def qss(theme, accent=None):
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
     QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 15px;
         padding: 5px 14px; font-size: 12px; min-height: 20px; }
+    QPushButton#tagPill { background: %(panel2)s; border: 1px solid transparent; border-radius: 13px; padding: 4px 11px;
+        font-size: 12px; color: %(muted)s; }
+    QPushButton#tagPill:hover, QPushButton#tagPill:focus { color: %(text)s; border-color: %(border2)s; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
     QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
     QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
@@ -446,9 +449,11 @@ def qss(theme, accent=None):
     QLabel#acctName { font-size: 16px; font-weight: 500; }
     QLabel#acctSub { font-size: 13px; color: %(muted)s; }
     QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
-    QPushButton#f95StoreBtn, QPushButton#itchStoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;
+    QPushButton#f95StoreBtn, QPushButton#itchStoreBtn, QPushButton#steamStoreBtn,
+    QPushButton#gogStoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;
         min-height: 0; color: %(accent)s; }
-    QPushButton#f95StoreBtn:hover, QPushButton#itchStoreBtn:hover { color: %(accent2)s; }
+    QPushButton#f95StoreBtn:hover, QPushButton#itchStoreBtn:hover, QPushButton#steamStoreBtn:hover,
+    QPushButton#gogStoreBtn:hover { color: %(accent2)s; }
     QPushButton#acctState[tone="ok"] { color: %(ok)s; }
     QPushButton#acctState[tone="warn"] { color: %(warn)s; }
     QPushButton#acctState[tone="accent"] { color: %(accent)s; }

@@ -950,7 +950,7 @@ class StoreGridHost(QtWidgets.QWidget):
 class ShopDelegate(StoreDelegate):
     """لعبة في متجر F95zone أو itch.io: صورة عريضة كما في الموقع."""
     def cover(self, g, w, h):
-        path = self.grid.main.shop_art(g["image"])
+        path = self.grid.main.shop_art(g["image"], g.get("image2") or "")
         dpr = self.grid.devicePixelRatioF()
         key = (g["key"], path, w, dpr)
         pm = self.pms.get(key)
@@ -1019,13 +1019,17 @@ class ShopGrid(StoreGrid):
 
     def status(self, g):
         bits = [g.get("engine") or g.get("genre") or "", g.get("when") or g.get("dev") or ""]
+        if g["shop"] in ("steam", "gog"):
+            bits = [shop_rate(g), g.get("genre") or g.get("when") or ""]
         return "، ".join(x for x in bits if x), "muted"
 
     def side(self, g):
-        return ("%s من 5" % g["rating"]) if g.get("rating") else (g.get("price") or ""), "accent"
+        if g["shop"] in ("steam", "gog"):  # السعر هو ما يُنظر إليه هنا، والتقييم بجانب التاريخ
+            return shop_price(g), "accent"
+        return shop_rate(g) or g.get("price") or "", "accent"
 
     def badge(self, g):
-        return "في مكتبتك" if shop_lib_entry(g, self.main.shop_lib) else ""
+        return "في مكتبتك" if self.main.shop_entry(g) else "تملكها" if g["key"] in self.main.stores_games else ""
 
 
 class ReadyCard(QtWidgets.QFrame):

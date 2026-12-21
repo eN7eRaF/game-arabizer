@@ -962,7 +962,8 @@ def drive():
         ok("✔ متجر F95zone وتسجيل الدخول الرسمي (المتصفح المدمج: %s)" % ("متاح" if qt_web_ok() else "غير مثبت"))
 
         state["step"] = "in-app shops"  # متجرا F95zone وitch.io داخل البرنامج: قائمة، صفحات، صفحة لعبة، رجوع
-        _sv = {n: getattr(app_mod, n) for n in ("f95_query", "f95_meta", "itch_list", "shop_detail", "_f95_cookie",
+        _sv = {n: getattr(app_mod, n) for n in ("f95_query", "f95_meta", "itch_list", "shop_detail", "_f95_cookie", "steam_list",
+                                                "shop_cache",
                                                 "fetch_media_file", "store_account")}
         _calls = []
 
@@ -979,8 +980,16 @@ def drive():
         app_mod.fetch_media_file = lambda u: None
         app_mod.store_account = lambda k: {"x": 1} if k in ("f95", "itch") else _sv["store_account"](k)
         app_mod.shop_detail = lambda g: dict(
-            g, desc="وصف عربي", shots=[], tags=["romance"], date="", status="مكتملة",
+            g, desc="وصف عربي", shots=[], tags=g["tags"] if g["shop"] == "steam" else ["romance"], date="", status="مكتملة",
             hosts=[("Win/Linux", ["Pixeldrain", "Mega"]), ("Android", ["Gofile"])] if g["shop"] == "f95" else [])
+        app_mod.shop_cache = lambda name, make, days=7: {
+            "steam_tags": [["19", "Action"], ["122", "RPG"]] + [[str(1000 + _i), "Tag %d" % _i] for _i in range(300)],
+            "itch_tags": [["tag-horror", "Horror"]]}.get(name)
+        app_mod.steam_list = lambda page, search, sort, tags, os_, price: (_calls.append(("steam", list(tags), list(os_))), [
+            {"key": "steam:%d" % _i, "shop": "steam", "id": str(_i), "title": "Steam %d" % _i, "ver": "", "dev": "", "rating": 0,
+             "rate": "92٪ إيجابية", "when": "2026", "image": "", "engine": "", "status": "", "tags": ["Action", "Tag 5"],
+             "price": "$9.99", "off": "-15%", "works": ["windows"], "url": "https://store.steampowered.com/app/%d/" % _i}
+            for _i in range(12)])[1:] + (False,)
         app_mod.itch_list = lambda *a: (app_mod.itch_cells(
             '<div class="game_cell" data-game_id="5"><a class="title game_link" href="https://d.itch.io/two">Two</a></div>'), False)
         _of, _picked = w.open_f95_store, []
@@ -1005,9 +1014,14 @@ def drive():
             w.shop_tabs["likes"].click()
             yield 300
             assert _calls[-1][:3] == (1, "", "likes") and w.shop_list.count() == 30, _calls[-1]
-            w.shop_filters[0].setCurrentIndex(1)
-            yield 300
-            assert _calls[-1][3][0] == "7", _calls[-1]
+            w.shop_filter_btn.click()
+            yield 200
+            next(c_ for _g, _v, c_ in w._glass.chips if c_.text() == "Ren'Py").click()
+            yield 900
+            assert _calls[-1][3] == ("7",) and "Ren'Py" in w.shop_filter_btn.text(), (_calls[-1], w.shop_filter_btn.text())
+            w._glass.reset()
+            w.shop_filter_btn.click()
+            yield 900
             w.shop_search.setText("harbor")
             yield 1000
             assert _calls[-1][1] == "harbor" and w.shop_list.count() == 1, _calls[-1]
@@ -1026,13 +1040,41 @@ def drive():
             w.open_shop("itch")
             yield 400
             assert w.shop_list.count() == 1 and w.shop_title.text() == "itch.io", w.shop_title.text()
+            w.open_shop("steam")  # متجر بنفس الشكل: كل وسومه في اللوحة، والبحث فيها، واختيار أكثر من وسم
+            yield 500
+            assert w.shop_list.count() == 12, w.shop_list.count()
+            w.shop_filter_btn.click()
+            yield 300
+            _p = w._glass
+            _tags = lambda: [c_ for _g, _v, c_ in _p.chips if _g["id"] == "tags"]  # noqa: E731
+            assert len(_tags()) == _p.FEW, len(_tags())
+            shot(w, "shop_filters")
+            _p.more.click()
+            yield 100
+            assert len(_tags()) == 300, len(_tags())
+            _p.find.setText("tag 29")
+            yield 100
+            assert len(_tags()) == 11, [c_.text() for c_ in _tags()]
+            _tags()[0].click()
+            next(c_ for _g, _v, c_ in _p.chips if c_.text() == "حركة").click()
+            next(c_ for _g, _v, c_ in _p.chips if c_.text() == "macOS").click()
+            yield 900
+            assert _calls[-1] == ("steam", ["19", "1029"], ["mac"]), _calls[-1]
+            _p.close_panel()
+            w._glass = None
+            w.shop_open_game(w.shop_items["steam:3"])
+            yield 400
+            assert "اشترها من Steam" in w.shop_go.text(), w.shop_go.text()
+            next(b_ for b_ in w.shop_game_scroll.widget().findChildren(QtWidgets.QPushButton) if b_.text() == "Tag 5").click()
+            yield 400
+            assert w.pages.currentIndex() == 7 and _calls[-1][1] == ["1005"], _calls[-1]
         finally:
             for _n, _f in _sv.items():
                 setattr(app_mod, _n, _f)
             w.open_f95_store = _of
         w.go(0)
         yield 200
-        ok("✔ متجرا F95zone وitch.io: القائمة والصفحات والترتيب والفلترة والبحث وصفحة اللعبة والرجوع")
+        ok("✔ متاجر F95zone وitch.io وSteam: القائمة والصفحات والترتيب والفلترة والبحث وصفحة اللعبة والرجوع")
 
         state["step"] = "multi-part game"  # أجزاء لعبة واحدة: بطاقة واحدة + قائمة اختيار الجزء + محدد في صفحة اللعبة
         _l0 = app_mod.lib_load()
