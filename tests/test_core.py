@@ -5162,5 +5162,64 @@ class Il2cppTmpFontBundle(unittest.TestCase):
         self.assertIn("FallbackFontTextMeshPro=\n", ini)
 
 
+class Shops(unittest.TestCase):
+    """متجرا F95zone وitch.io داخل البرنامج: قراءة القوائم وصفحة اللعبة."""
+    THREAD = """<h1 class="p-title-value"><a href="/forums/games.2/?prefix_id=7" class="labelLink" rel="nofollow"><span
+      class="pre-renpy" dir="auto">Ren&#39;Py</span></a> Harbor [v0.5] [Dev]</h1>
+      <a href="/tags/2dcg/" class="tagItem tagItem--tag_2dcg">2dcg</a>
+      <script type="application/ld+json">{"ratingValue": 4.46, "ratingCount": 19}</script>"""
+    BODY = """<b>Overview</b>:<br />A harbor.<br /><b>Version</b>: 0.5<br /><b>OS</b>: Windows, Mac<br />
+      <b>Language</b>: English<br /><b><span style="font-size: 18px">DOWNLOAD</span></b><br />
+      <b>Win/Linux</b>: <a href="https://f95zone.to/dl/1/?k=x">PIXELDRAIN</a> - <a href="https://f95zone.to/dl/2/">MEGA</a>
+      <span class="u-hidden js-noSelectToQuote"><a href="https://f95zone.to/dl/9/">TRAPHOST</a></span><br />
+      <b>Mac</b>: <a href="https://f95zone.to/dl/3/">GOFILE</a><br />"""
+
+    def test_ago(self):
+        for s, a in (("6 mins", "قبل 6 دقائق"), ("1 hr", "قبل ساعة"), ("2 days", "قبل يومين"), ("Yesterday", "أمس"),
+                     ("12 hrs", "قبل 12 ساعة"), ("whatever", "")):
+            self.assertEqual(APP.shop_ago_ar(s), a)
+
+    def test_f95_item_and_meta(self):
+        meta = APP.f95_meta_parse('x={"games":[{"id":7,"name":"Ren\'Py"},{"id":18,"name":"Completed"},{"id":99,"name":"Zed"}]};'
+                                '"tags":{"45":"2dcg","7":"sci-fi"}')
+        self.assertEqual(meta, {"prefixes": {"7": "Ren'Py", "18": "Completed"}, "tags": {"45": "2dcg", "7": "sci-fi"}})
+        g = APP.f95_item({"thread_id": 12, "title": "A &amp; B", "creator": "Dev", "version": "v1", "prefixes": [7, 18],
+                        "tags": [45, 1], "rating": 4.65, "cover": "//x/y.png", "date": "3 hrs"}, meta)
+        self.assertEqual((g["key"], g["title"], g["engine"], g["status"], g["image"], g["when"]),
+                         ("f95:12", "A & B", "Ren'Py", "مكتملة", "https://x/y.png", "قبل 3 ساعات"))
+        self.assertTrue(APP.shop_engine_ok(g))
+        self.assertIs(APP.shop_engine_ok(dict(g, engine="Flash")), False)
+        self.assertIsNone(APP.shop_engine_ok(dict(g, engine="")))
+
+    def test_f95_thread(self):
+        x = APP.f95_thread_extra(self.THREAD, self.BODY)
+        self.assertEqual((x["ver"], x["rating"], x["engine"], x["tags"]), ("0.5", 4.5, "Ren'Py", ["2dcg"]))
+        self.assertEqual(x["hosts"], [("Win/Linux", ["Pixeldrain", "Mega"]), ("Mac", ["Gofile"])])
+        self.assertNotIn("f95zone.to/dl", repr(x))  # الروابط الموقّعة باسم الحساب لا تُحفظ ولا تُفتح من هنا
+
+    def test_itch_cells(self):
+        page = """<div class="game_grid"><div dir="auto" class="game_cell has_cover lazy_images" data-game_id="55">
+          <img data-lazy_src="https://img.itch.zone/a/315x250/b.png" class="lazy_loaded">
+          <a href="https://dev.itch.io/lantern?x=1" class="title game_link" data-label="g">Lantern &amp; Co</a>
+          <div class="price_tag meta_tag"><div class="price_value">$4.99</div></div>
+          <div class="game_text" title="t">A small tale</div>
+          <div class="game_author"><a href="https://dev.itch.io">Dev</a></div>
+          <div class="game_rating" title="4.72 average rating from 9 total ratings"></div>
+          <div class="game_genre">Adventure</div>
+          <div class="game_platform"><span title="Download for Windows" class="icon icon-windows8"></span></div></div>
+          <div class="game_cell" data-game_id="56"><a class="title game_link" href="https://d.itch.io/two">Two</a></div>"""
+        a, b = APP.itch_cells(page)
+        self.assertEqual((a["key"], a["title"], a["dev"], a["rating"], a["price"], a["genre"], a["works"], a["url"]),
+                         ("itch:55", "Lantern & Co", "Dev", 4.7, "$4.99", "Adventure", ["windows"], "https://dev.itch.io/lantern"))
+        self.assertEqual((b["title"], b["price"], b["image"]), ("Two", "", ""))
+
+    def test_in_library(self):
+        idx = APP.shop_lib_index([{"name": "a", "page_url": "https://f95zone.to/threads/a-b.12/"},
+                                {"name": "b", "page_url": "https://Dev.itch.io/lantern/"}])
+        self.assertEqual(APP.shop_lib_entry({"shop": "f95", "key": "f95:12", "url": ""}, idx)["name"], "a")
+        self.assertEqual(APP.shop_lib_entry({"shop": "itch", "key": "itch:55", "url": "https://dev.itch.io/lantern"}, idx)["name"], "b")
+        self.assertIsNone(APP.shop_lib_entry({"shop": "f95", "key": "f95:1", "url": ""}, idx))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

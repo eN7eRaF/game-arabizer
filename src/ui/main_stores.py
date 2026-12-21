@@ -129,12 +129,12 @@ def build_stores_page(self):
             w_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
             w_.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         fv.addWidget(nm)
-        if kind == "f95":  # حسابها يفتح متجرها داخل البرنامج، وما تنزّله يُثبَّت ويُضاف لمكتبتك
+        if kind in ("f95", "itch"):  # متجر الموقع داخل البرنامج
             r2 = QtWidgets.QHBoxLayout()
             r2.addWidget(sub_, 1)
-            fb = button("المتجر", "link", lambda: self.open_f95_store(),
-                        "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
-            fb.setObjectName("f95StoreBtn")
+            fb = button("المتجر", "link", lambda k=kind: self.open_shop(k),
+                        "تصفّح ألعاب %s داخل البرنامج" % STORE_NAMES[kind])
+            fb.setObjectName(kind + "StoreBtn")
             r2.addWidget(fb)
             fv.addLayout(r2)
         else:
@@ -254,6 +254,9 @@ def stores_link_menu(self):
     for k in ACCT_KINDS:
         if not store_account(k):
             m.addAction(brand_icon(k, "#E8EAF0", 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
+    if not store_account("itch"):  # متجره يُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
+        m.addSeparator()
+        m.addAction(brand_icon("itch", "#E8EAF0", 18), "تصفّح متجر itch.io بلا حساب", lambda: self.open_shop("itch"))
     b = self.stores_link_btn
     m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 

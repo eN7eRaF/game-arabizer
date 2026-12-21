@@ -751,6 +751,10 @@ class PadNav(QtCore.QObject):
             return self.main.shelf.covers[self.main.shelf.cur]
         if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
             return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
+        if self.main.pages.currentIndex() == 7 and self.main.shop_list.count():
+            return self.main.shop_list
+        if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
+            return self.main.shop_go
         if self.main.pages.currentIndex() == 6 and self.main.stores_host.isVisible() and self.main.stores_list.count():
             cards = self.main.stores_ready.cards if self.main.stores_ready_box.isVisible() else []
             return cards[0].go_b if cards else self.main.stores_list  # المنصات: «عرّب» الأولى، وإلا الألعاب
@@ -1001,7 +1005,7 @@ class PadNav(QtCore.QObject):
             snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
             self._set(self.main.set_pill.target())
             return
-        if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
+        if i in (3, 4, 7, 8) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
             snd("back")
             if BIGMODE["on"]:
                 self.main.big_go_back()
@@ -1012,7 +1016,7 @@ class PadNav(QtCore.QObject):
     def menu(self):
         p = None
         if isinstance(self.cur, StoreGrid) and self.cur.currentItem() is not None:
-            self.main.stores_menu(self.cur.visualRect(self.cur.currentIndex()).center())
+            self.cur.menu(self.cur.visualRect(self.cur.currentIndex()).center())
             return
         if isinstance(self.cur, Tile) and self._alive(self.cur):
             p, it = self.cur.path, self.cur.it

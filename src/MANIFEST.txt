@@ -33,6 +33,7 @@ library/stores.py
 library/storage.py
 library/downloads.py
 library/game_versions.py
+library/shops.py
 runners/wine_nwjs.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
@@ -64,6 +65,7 @@ ui/main_screen.py
 update/main_update.py
 ui/main_accounts_media.py
 ui/main_stores.py
+ui/main_shops.py
 ui/main_web.py
 ui/main_pages.py
 ui/main_settings_extra.py

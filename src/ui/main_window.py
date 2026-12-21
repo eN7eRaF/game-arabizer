@@ -274,6 +274,8 @@ class Main(QtWidgets.QMainWindow):
         self.pages.addWidget(self.build_game_page())
         self.pages.addWidget(self.build_ops_page())
         self.pages.addWidget(self.build_stores_page())
+        self.pages.addWidget(self.build_shop_page())
+        self.pages.addWidget(self.build_shop_game())
 
         self.icons_sync()
 

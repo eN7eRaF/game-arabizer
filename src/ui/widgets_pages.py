@@ -753,7 +753,7 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
     def art_rect(self, cell):
         gap = self.grid.GAP
         w = cell.width() - gap
-        return QtCore.QRect(cell.x() + gap // 2, cell.y() + 5, w, int(w * 1.5))
+        return QtCore.QRect(cell.x() + gap // 2, cell.y() + 5, w, int(w * self.grid.RATIO))
 
     def btn_rect(self, cell):
         a = self.art_rect(cell)
@@ -761,7 +761,7 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
         return QtCore.QRect(a.x() + 12, a.bottom() - h - 11, a.width() - 24, h)
 
     def paint(self, p, opt, idx):
-        g = self.grid.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole))
+        g = self.grid.game(idx)
         if not g:
             return
         a = self.art_rect(opt.rect)
@@ -777,6 +777,17 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
             p.drawRoundedRect(QtCore.QRectF(a).adjusted(k, k, -k, -k), 12, 12)
         big = BIGMODE["on"]
         f = QtGui.QFont(self.grid.font())
+        badge = self.grid.badge(g)
+        if badge:
+            f.setPixelSize(14 if big else 12)
+            p.setFont(f)
+            bw = QtGui.QFontMetrics(f).horizontalAdvance(badge) + 20
+            br = QtCore.QRectF(a.right() - bw - 9, a.y() + 10, bw, 30 if big else 26)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(25, 27, 32, 220))
+            p.drawRoundedRect(br, br.height() / 2, br.height() / 2)
+            p.setPen(QtGui.QColor(colors["ok"]))
+            p.drawText(br, int(Qt.AlignmentFlag.AlignCenter), badge)
         if on or self.grid.hover == idx.row():
             b = QtCore.QRectF(self.btn_rect(opt.rect))
             busy = g["key"] in self.grid.main.stores_busy
@@ -789,7 +800,7 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
             p.setPen(QtGui.QColor(colors["text"] if busy else "#191B20"))
             fm = QtGui.QFontMetrics(f)
             p.drawText(b, int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
-                self.grid.main.stores_action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
+                self.grid.action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
         al = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
         f.setPixelSize(18 if big else 15)
         f.setWeight(QtGui.QFont.Weight.Medium)
@@ -797,18 +808,23 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
         p.setPen(QtGui.QColor(colors["text"]))
         fm = QtGui.QFontMetrics(f)
         y = a.bottom() + 9
-        p.drawText(QtCore.QRect(a.x(), y, a.width(), fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
-                   fm.elidedText(g["title"], Qt.TextElideMode.ElideRight, a.width()))
+        ver = fm.elidedText(g.get("ver") or "", Qt.TextElideMode.ElideRight, a.width() // 3)
+        vw = fm.horizontalAdvance(ver) + 10 if ver else 0
+        p.drawText(QtCore.QRect(a.x() + vw, y, a.width() - vw, fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
+                   fm.elidedText(g["title"], Qt.TextElideMode.ElideRight, a.width() - vw))
+        if ver:
+            p.setPen(QtGui.QColor(colors["muted"]))
+            p.drawText(QtCore.QRect(a.x(), y, vw, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), ver)
         y += fm.height() + 3
         f.setPixelSize(15 if big else 12)
         f.setWeight(QtGui.QFont.Weight.Normal)
         p.setFont(f)
         fm = QtGui.QFontMetrics(f)
-        store = STORE_NAMES[g["store"]]
+        store, stone = self.grid.side(g)
         sw = fm.horizontalAdvance(store)
-        p.setPen(QtGui.QColor(colors["faint"]))
+        p.setPen(QtGui.QColor(colors[stone]))
         p.drawText(QtCore.QRect(a.x(), y, sw + 2, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), store)
-        txt, tone = self.grid.main.stores_status(g)
+        txt, tone = self.grid.status(g)
         p.setPen(QtGui.QColor(colors.get(tone) or colors["muted"]))
         room = a.width() - sw - 10
         p.drawText(QtCore.QRect(a.right() + 1 - room, y, room, fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
@@ -821,7 +837,7 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
 
 class StoreGrid(QtWidgets.QListWidget):
     """شبكة ألعاب المنصات: بطولها الكامل داخل الصفحة، والصفحة كلها تتحرك (لا شريط تمرير ثانٍ داخلها)."""
-    GAP = 24
+    GAP, RATIO = 24, 1.5
 
     def __init__(self, main):
         super().__init__()
@@ -835,15 +851,45 @@ class StoreGrid(QtWidgets.QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setMouseTracking(True)
-        self.dele = StoreDelegate(self)
+        self.dele = self.delegate()
         self.setItemDelegate(self.dele)
+
+    def delegate(self):
+        return StoreDelegate(self)
+
+    def area(self):
+        return self.main.stores_scroll
+
+    def minw(self):
+        return 210 if BIGMODE["on"] else TileGrid.MINW
+
+    def game(self, idx):
+        return self.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole))
+
+    def action_text(self, g):
+        return self.main.stores_action_text(g)
+
+    def act(self, g):
+        self.main.store_action(g)
+
+    def menu(self, pos):
+        self.main.stores_menu(pos)
+
+    def status(self, g):
+        return self.main.stores_status(g)
+
+    def side(self, g):
+        return STORE_NAMES[g["store"]], "faint"
+
+    def badge(self, g):
+        return ""
 
     def relayout(self, avail):
         """avail: عرض الصفحة. يعيد الطول الكامل للشبكة."""
         big = BIGMODE["on"]
-        cols = max(2, (avail + self.GAP) // ((210 if big else TileGrid.MINW) + self.GAP))
-        cw = (avail + self.GAP) // cols
-        ch = int((cw - self.GAP) * 1.5) + (72 if big else 60) + 22
+        cols = max(2, (avail + self.GAP) // (self.minw() + self.GAP))
+        cw = (avail + self.GAP - 1) // cols  # -1: عرض يساوي الشبكة تماماً ينقل Qt آخر عمود للسطر التالي
+        ch = int((cw - self.GAP) * self.RATIO) + (72 if big else 60) + 22
         if self.gridSize() != QtCore.QSize(cw, ch):
             self.setGridSize(QtCore.QSize(cw, ch))
         return ((self.count() + cols - 1) // cols) * ch + 4
@@ -852,7 +898,7 @@ class StoreGrid(QtWidgets.QListWidget):
         pad = getattr(self.main, "pad", None)
         if pad is not None and idx.isValid() and pad.cur is self:
             r = self.visualRect(idx)
-            pad._follow(self.main.stores_scroll, self, r)
+            pad._follow(self.area(), self, r)
 
     def wheelEvent(self, ev):
         ev.ignore()  # الصفحة هي التي تتحرك
@@ -881,7 +927,7 @@ class StoreGrid(QtWidgets.QListWidget):
         idx = self._over(pos)
         if ev.button() == Qt.MouseButton.LeftButton and idx is not None \
                 and self.dele.btn_rect(self.visualRect(idx)).contains(pos):
-            self.main.store_action(self.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole)))
+            self.act(self.game(idx))
 
 
 class StoreGridHost(QtWidgets.QWidget):
@@ -894,11 +940,92 @@ class StoreGridHost(QtWidgets.QWidget):
     def fit(self):
         h = self.grid.relayout(self.width())
         self.setFixedHeight(h)
-        self.grid.setGeometry(-StoreGrid.GAP // 2, 0, self.width() + StoreGrid.GAP, h)
+        self.grid.setGeometry(-self.grid.GAP // 2, 0, self.width() + self.grid.GAP, h)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         self.fit()
+
+
+class ShopDelegate(StoreDelegate):
+    """لعبة في متجر F95zone أو itch.io: صورة عريضة كما في الموقع."""
+    def cover(self, g, w, h):
+        path = self.grid.main.shop_art(g["image"])
+        dpr = self.grid.devicePixelRatioF()
+        key = (g["key"], path, w, dpr)
+        pm = self.pms.get(key)
+        if pm is None:
+            pm = wide_cover(path, round(w * dpr), round(h * dpr), g["title"], round(12 * dpr))
+            pm.setDevicePixelRatio(dpr)
+            self.pms[key] = pm
+            while len(self.pms) > 160:
+                self.pms.popitem(last=False)
+        else:
+            self.pms.move_to_end(key)
+        return pm
+
+
+def wide_cover(path, w, h, name, r):
+    """صورة تملأ مساحة عريضة بزوايا دائرية، أو لون هادئ باسم اللعبة."""
+    pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+    if pm.isNull():
+        return portrait_cover(None, w, h, name, r)
+    out = QtGui.QPixmap(w, h)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(out)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    clip = QtGui.QPainterPath()
+    clip.addRoundedRect(QtCore.QRectF(0, 0, w, h), r, r)
+    p.setClipPath(clip)
+    s = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+    p.drawPixmap((w - s.width()) // 2, (h - s.height()) // 2, s)
+    p.end()
+    return out
+
+
+class ShopGrid(StoreGrid):
+    """شبكة المتجر: صور 16:9، والضغط على اللعبة يفتح صفحتها داخل البرنامج."""
+    GAP, RATIO = 22, 0.5625
+
+    def delegate(self):
+        return ShopDelegate(self)
+
+    def area(self):
+        return self.main.shop_scroll
+
+    def minw(self):
+        return 280 if BIGMODE["on"] else 250
+
+    def game(self, idx):
+        return self.main.shop_items.get(idx.data(Qt.ItemDataRole.UserRole))
+
+    def action_text(self, g):
+        return self.main.shop_action_text(g)
+
+    def act(self, g):
+        self.main.shop_download(g)
+
+    def mouseReleaseEvent(self, ev):
+        pos = ev.position().toPoint()
+        idx = self._over(pos)
+        g = self.game(idx) if idx is not None and ev.button() == Qt.MouseButton.LeftButton else None
+        on_btn = g and self.dele.btn_rect(self.visualRect(idx)).contains(pos)
+        super().mouseReleaseEvent(ev)
+        if g and not on_btn:
+            self.main.shop_open_game(g)
+
+    def menu(self, pos):
+        self.main.shop_menu(pos)
+
+    def status(self, g):
+        bits = [g.get("engine") or g.get("genre") or "", g.get("when") or g.get("dev") or ""]
+        return "، ".join(x for x in bits if x), "muted"
+
+    def side(self, g):
+        return ("%s من 5" % g["rating"]) if g.get("rating") else (g.get("price") or ""), "accent"
+
+    def badge(self, g):
+        return "في مكتبتك" if shop_lib_entry(g, self.main.shop_lib) else ""
 
 
 class ReadyCard(QtWidgets.QFrame):

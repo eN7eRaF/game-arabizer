@@ -171,7 +171,7 @@ def web_helper_main(argv):
     bar.addWidget(note)
     v.addLayout(bar)
     v.addWidget(view, 1)
-    state = {"done": False, "thread": args.get("thread"), "gen": False}  # thread: للفحص التلقائي
+    state = {"done": False, "thread": args.get("thread"), "gen": False, "pick": args.get("pick")}  # thread: للفحص التلقائي
 
     def finish(**kw):
         if state["done"]:
@@ -260,6 +260,11 @@ def web_helper_main(argv):
         th = state["thread"]
         if th and "/threads/" in view.url().toString():
             th["title"] = view.title() or th.get("title")
+            if state["pick"]:  # جاء من صفحة اللعبة في البرنامج: نقف على قسم التنزيل، والمستخدم يختار الرابط
+                page.runJavaScript(
+                    "(function(){var p=document.querySelector('.message--post .bbWrapper');if(!p)return;var a=[].slice.call("
+                    "p.querySelectorAll('b,strong,span')).filter(function(e){return /^\\s*downloads?\\s*:?\\s*$/i.test("
+                    "e.textContent)});if(a.length)a[a.length-1].scrollIntoView({block:'center'});})()", 0, lambda *_: None)
         check_login()
     view.loadFinished.connect(loaded)
 
@@ -284,6 +289,9 @@ def web_helper_main(argv):
         req.setDownloadDirectory(adir)
         req.setDownloadFileName(name)
         reqs[key] = req
+        if state["pick"]:
+            state["pick"] = False
+            QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
         emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
@@ -339,6 +347,7 @@ def web_helper_main(argv):
             elif c.get("cmd") == "cancel" and r:
                 r.cancel()
             elif c.get("cmd") == "open" and c.get("url"):
+                state["pick"] = c.get("pick")
                 view.load(QtCore.QUrl(c["url"]))
                 w.showNormal()
                 w.raise_()

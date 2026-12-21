@@ -886,7 +886,7 @@ def _media_f95_thread(url, hint=None):
             "shots": [{"full": u, "thumb": u} for u in shots[:20]],
             "dev": dev, "pub": "", "date": rel.group(1) if rel else "",
             "genres": ", ".join(str(x) for x in tags[:8]) if tags and isinstance(tags[0], str) else "",
-            "desc": desc}
+            "desc": desc, "extra": f95_thread_extra(page, body)}
 
 
 def _f95_search(name):
@@ -912,32 +912,7 @@ def _f95_search(name):
 
 def _f95_rows(text):
     """نتائج بحث قائمة F95zone (‎latest_alpha‎): تظهر فيها الأغلفة واللقطات حتى دون تسجيل دخول."""
-    q = urllib.parse.quote(text)
-    u = F95 + "/sam/latest_alpha/latest_data.php?cmd=list&cat=games&page=1&search=%s&sort=likes&rows=30&_=%d" % (
-        q, int(time.time() * 1000))
-    try:
-        raw = _http_page(u, timeout=20, referer=F95 + "/sam/latest_alpha/")
-    except Exception as ex:  # noqa
-        body = b""
-        try:
-            body = ex.read()[:4000]
-        except Exception:  # noqa
-            pass
-        try:
-            with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
-                f.write(("ERROR %r\n%s\n" % (ex, u)).encode("utf-8") + body)
-        except Exception:  # noqa
-            pass
-        if b"logged in" in body:
-            raise F95LoginNeeded("قائمة F95zone تتطلب تسجيل الدخول بحسابك.")
-        raise
-    try:
-        with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
-            f.write(raw)
-    except Exception:  # noqa
-        pass
-    data = json.loads(raw.decode("utf-8", "replace"))
-    return ((data.get("msg") or {}).get("data") if isinstance(data.get("msg"), dict) else None) or data.get("data") or []
+    return f95_query(search=text, sort="likes")[0]
 
 
 def _media_f95(url, name=None):

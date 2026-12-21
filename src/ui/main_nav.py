@@ -18,11 +18,13 @@ def go(self, i):
         self.fade_in(self.pages.currentWidget())
     self._nav_sync = True
     try:
-        self.navs[self.nav_page.index(i) if i in self.nav_page else 0].setChecked(True)
+        self.navs[self.nav_page.index(i if i in self.nav_page else 6 if i in (7, 8) else 0)].setChecked(True)
     finally:
         self._nav_sync = False
     if i == 5:
         self.ops_refresh()
+    if i == 7:
+        self.shop_shown()
     if i == 6 and changed:
         self.stores_shown()
     if i == 0:
@@ -97,7 +99,7 @@ def on_page_changed(self, i):
     if pad is not None:
         pad.hints()
     if prev != i:
-        if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
+        if i in (4, 3, 7, 8):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
             if not self.page_hist or self.page_hist[-1] != prev:
                 self.page_hist.append(prev)
             self.page_hist = self.page_hist[-10:]
@@ -130,6 +132,9 @@ def resizeEvent(self, ev):
             self._onb = None
 
 def go_back(self):
+    if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
+        self.go(self.pages.currentIndex() - 1)
+        return
     target = self.page_hist.pop() if self.page_hist else 0
     if target in (3, 4):
         target = 0

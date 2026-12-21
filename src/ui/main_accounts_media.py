@@ -113,6 +113,8 @@ def accounts_after_link(self):
     except (RuntimeError, AttributeError):
         pass
     self.accounts_check(force=True)
+    if getattr(self, "shop_list", None) is not None:
+        self.shop_after_link()
     if getattr(self, "stores_list", None) is not None:
         self.stores_build_chips()
         self.stores_populate()

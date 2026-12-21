@@ -135,7 +135,8 @@ def qt_gui():
         min-height: 46px; padding: 6px 22px; border-radius: 12px; }
     QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
     QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
-    QStackedWidget#pages QPushButton#acctState, QStackedWidget#pages QPushButton#f95StoreBtn { min-height: 28px; padding: 0 4px; }
+    QStackedWidget#pages QPushButton#acctState, QStackedWidget#pages QPushButton#f95StoreBtn,
+    QStackedWidget#pages QPushButton#itchStoreBtn { min-height: 28px; padding: 0 4px; }
     QStackedWidget#pages QPushButton#setNavBtn { min-height: 28px; padding: 4px 14px; }
     QCheckBox { spacing: 14px; }
     QCheckBox::indicator { width: 48px; height: 28px; }
