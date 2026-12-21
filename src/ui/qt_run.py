@@ -82,7 +82,7 @@ if cfg.get("start_page") == "last" and not big_wanted():  # الصفحة عند 
 if not cfg.get("onboarded"):
     def _onb():
         cfg["onboarded"] = True
-        cfg["ui_seen"] = "5.110"  # مستخدم جديد: لا داعي لإشعار «الجديد»
+        cfg["ui_seen"] = "5.112"  # مستخدم جديد: لا داعي لإشعار «الجديد»
         save_cfg(cfg)
         try:
             w._onb = Onboarding(w.centralWidget(), lambda: None)
@@ -93,11 +93,11 @@ if not cfg.get("onboarded"):
     else:
         cfg["onboarded"] = True
         save_cfg(cfg)
-if cfg.get("ui_seen") != "5.110":  # تعريف بالواجهة الجديدة (مرة واحدة)
-    cfg["ui_seen"] = "5.110"
+if cfg.get("ui_seen") != "5.112":  # تعريف بالواجهة الجديدة (مرة واحدة)
+    cfg["ui_seen"] = "5.112"
     save_cfg(cfg)
     QtCore.QTimer.singleShot(1800, lambda: w.toast(
-        "تصميم جديد", "تقدّم التعريب صار في الشريط الجانبي فقط، وضغطة عليه تفتح «العمليات» بالمراحل وآخر الجمل.",
+        "صفحة المنصات الجديدة", "حساباتك في سطر واحد، وألعابك المثبتة التي تنتظر التعريب أمامك بزر «عرّب».",
         "ok", [("حسناً", lambda: None)], 9000))
 _rb = _guard_rolled_back_info()
 if _rb:

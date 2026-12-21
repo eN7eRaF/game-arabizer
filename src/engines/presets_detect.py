@@ -40,6 +40,26 @@ init python:
 """
 
 
+_RPGM_SPEAKER = re.compile(r"^(\s*(?:<WordWrap>\s*)?)\[([^\[\]\n]{1,60})\](:\s*)", re.I)
+
+
+def rpgm_speaker_tag(data_file, _seen={}):  # noqa: B006 — ذاكرة لكل مجلد
+    """لعبة RPG Maker فيها إضافة تأخذ اسم المتحدث من أول الرسالة «[الاسم]: النص» (Demonheart: Hunters)؟"""
+    d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(data_file))), "js", "plugins")
+    if d not in _seen:
+        _seen[d] = False
+        try:
+            for n in os.listdir(d):
+                if n.lower().endswith(".js") and not n.startswith("Arabizer"):
+                    with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                        if r"/\[(.*?)\]:" in f.read():
+                            _seen[d] = True
+                            break
+        except OSError:
+            pass
+    return _seen[d]
+
+
 class Project:
     def __init__(self):
         self.files = []  # [{"path","root","handler","entries":[(id, src)]}]
@@ -117,12 +137,18 @@ class Project:
                     rel = os.path.splitext(rel)[0] + f["handler"].out_ext
                 out_path = os.path.join(out_dir, rel)
             tr = {}
+            tagged = isinstance(f["handler"], RpgMakerHandler) and rpgm_speaker_tag(f["path"])
             for eid, src in f["entries"]:
                 t = self.memory.get(src)
                 if t and not code_intact(src, t):
                     t = None  # الترجمة غيّرت جزءاً من الكود: نترك النص الأصلي حتى لا تتعطل اللعبة
                 if t:
-                    tr[eid] = arabize(t, mode, wrap, strip_harakat)
+                    m = _RPGM_SPEAKER.match(t) if tagged and _RPGM_SPEAKER.match(src) else None
+                    if m:  # الاسم يبقى أول الرسالة بأقواسه لتأخذه الإضافة، والعكس للنص وحده
+                        tr[eid] = "%s[%s]%s%s" % (m.group(1), arabize(m.group(2), mode, 0, strip_harakat), m.group(3),
+                                                  arabize(t[m.end():], mode, wrap, strip_harakat))
+                    else:
+                        tr[eid] = arabize(t, mode, wrap, strip_harakat)
             if not tr and not keep_untranslated:
                 continue
             try:

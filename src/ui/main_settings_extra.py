@@ -396,10 +396,10 @@ def open_glass_filters(self, anchor, groups, after=None):
     after and after()
 
 
-def filter_btn_text(self, btn, groups):
+def filter_btn_text(self, btn, groups, name="فلترة"):
     on = [cb.currentText() for _t, cb in groups if cb.currentIndex() > 0]
     try:
-        btn.setText("  فلترة" + (": " + "، ".join(on) if on else ""))
+        btn.setText("  " + name + (": " + "، ".join(on) if on else ""))
         btn.setProperty("active", bool(on))
         btn.style().unpolish(btn)
         btn.style().polish(btn)
@@ -408,7 +408,7 @@ def filter_btn_text(self, btn, groups):
 
 
 def stores_filter_label(self):
-    self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)])
+    self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)], "فلترة وترتيب")
 
 
 # ================= حالات فارغة ومنطقة الخطر (جولة GameHub) =================

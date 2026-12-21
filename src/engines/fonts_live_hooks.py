@@ -179,7 +179,10 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
                     var whole = t.join("\n");
                     lastMsg = { text: whole };
                     if (want(whole)) {
-                        var r = tr(whole, true);
+                        // «[المتحدث]: النص» في لعبة تقرأ الاسم من الرسالة: يُترجم كل منهما وحده ويبقى الاسم في مكانه
+                        var sp = Window_Message.prototype.convertNameBox && /^((?:<WordWrap>)?\s*)\[(.*?)\](:\s*)([^]*)$/i.exec(whole);
+                        var r = sp && sp[4] ? sp[1] + "[" + (NAMES[sp[2]] || tr(sp[2], true)) + "]" + sp[3] + tr(sp[4], true)
+                            : tr(whole, true);
                         if (r !== whole) { $gameMessage._texts = r.split("\n"); lastMsg = { src: whole, text: r }; }
                     }
                 }
@@ -190,13 +193,78 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
             return _start.apply(this, arguments);
         };
     }
+    // نص مجهّز بترتيب العرض: آخر كلمة فيه هي أولها قراءةً. التقسيم إلى أسطر يأخذ الكلمات من آخر السطر، وإلا انقلب
+    // ترتيب الأسطر. يعيد أسطراً كل منها بترتيب العرض ويبدأ بـ LRO، واسم المتحدث «[الاسم]: » يبقى أول النص.
+    var SHAPED = /[\uFB50-\uFDFF\uFE70-\uFEFF]/;
+    function plain(s) {
+        return s.replace(/\u202D/g, "").replace(/[\\\x1b][A-Za-z]+\[[^\]]*\]|<\/?[bi]>|[\\\x1b][{}.|!><^]/g, "");
+    }
+    function rewrap(win, text, room, size) {
+        var m = /^\s*\[.*?\]:\s*/.exec(text), head = m ? m[0] : "";
+        var rows = text.slice(head.length).split(/\r?\n|<br>/i), c = win.contents, out = [];
+        if (!c || !(room > 80) || /[\\\x1b]C\[/i.test(text)) {  // كلمات ملوّنة: نبقي أسطرها كما كُتبت
+            rows[0] = head + rows[0];
+            return rows;
+        }
+        var fs = c.fontSize, ff = c.fontFace;
+        c.fontSize = size || win.standardFontSize();
+        if (win.standardFontFace) { c.fontFace = win.standardFontFace(); }
+        var line = "";
+        rows.forEach(function (row) {
+            var words = row.replace(/\u202D/g, "").trim().split(/ +/);
+            for (var i = words.length - 1; i >= 0; i--) {
+                if (!words[i]) { continue; }
+                var next = line ? words[i] + " " + line : words[i];
+                if (line && c.measureTextWidth(plain(next)) > room) { out.push(line); line = words[i]; } else { line = next; }
+            }
+        });
+        if (line || !out.length) { out.push(line); }
+        c.fontSize = fs;
+        c.fontFace = ff;
+        out = out.map(function (s) { return "\u202D" + s; });
+        out[0] = head + out[0];
+        return out;
+    }
+    if (typeof Window_Base !== "undefined" && Window_Base.prototype.checkWordWrap) {
+        var _cww = Window_Base.prototype.checkWordWrap;  // هذه الإضافات تعيد تشغيل اللف كل لحظة: لا لف للعربي المقسّم
+        Window_Base.prototype.checkWordWrap = function (ts) {
+            return ts && SHAPED.test(String(ts.text)) ? false : _cww.apply(this, arguments);
+        };
+    }
+    if (typeof Window_LAMB_Typewriter !== "undefined") {
+        var _gl = Window_LAMB_Typewriter.prototype.getLines;
+        Window_LAMB_Typewriter.prototype.getLines = function (text) {
+            if (!SHAPED.test(String(text))) { return _gl.apply(this, arguments); }
+            return rewrap(this, String(text).replace(/<WordWrap>/gi, ""), this._maxLineWidth);
+        };
+    }
+    if (typeof Window_ChoiceList !== "undefined" && Window_ChoiceList.prototype.getChoiceLines) {
+        var _gcl = Window_ChoiceList.prototype.getChoiceLines;
+        Window_ChoiceList.prototype.getChoiceLines = function (text) {
+            if (!SHAPED.test(String(text)) || !this.maxChoiceWidth) { return _gcl.apply(this, arguments); }
+            return rewrap(this, String(text).replace(/^\{[^}]+\}\s*/, ""), this.maxChoiceWidth() - 24);
+        };
+    }
     // إضافات الرسائل (Yanfly Message Core) تدمج أسطر الرسالة حين يكون «التفاف الكلمات» مفعلاً ثم تعيد تقسيمها،
     // فيختلط ترتيب الجمل العربية المجهّزة سطراً سطراً. نوقفه للنص العربي فقط (أسطره مقسّمة مسبقاً).
     if (typeof Window_Base !== "undefined" && Window_Base.prototype.setWordWrap) {
         var _sww = Window_Base.prototype.setWordWrap;
         Window_Base.prototype.setWordWrap = function (text) {
             if (/[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(String(text))) {
-                var r = _sww.call(this, String(text).replace(/<(?:WordWrap)>/gi, ""));
+                var tagged = /<WordWrap>/i.test(String(text));
+                text = String(text).replace(/<(?:WordWrap)>/gi, "");
+                // إضافة تحذف فواصل الأسطر دائماً ثم تعيد اللف (LAMB في Demonheart: Hunters): نقسّم بعرض الصندوق ونكتب <br>
+                if (_sww.call(this, "a\nb").indexOf("\n") < 0) {
+                    var isMsg = typeof Window_Message !== "undefined" && this instanceof Window_Message;
+                    if (isMsg || tagged) {
+                        var room = this.contents ? this.contents.width : this.width;
+                        room -= Math.round(1.5 * this.textPadding()) + (isMsg && this.newLineX ? this.newLineX() : 0);
+                        text = rewrap(this, text, room).join("<br>");
+                    } else {
+                        text = text.replace(/[\r\n]+/g, "<br>");
+                    }
+                }
+                var r = _sww.call(this, text);
                 this._wordWrap = false;
                 return r;
             }

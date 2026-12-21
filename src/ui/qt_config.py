@@ -441,6 +441,20 @@ def qss(theme, accent=None):
     QLabel#contTitle { font-size: 34px; font-weight: 300; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
     QLabel#contPct[full="true"] { color: %(ok)s; }
+    QFrame#acctCell { background: transparent; border: none; border-right: 1px solid %(border)s; }
+    QFrame#acctCell[first="true"] { border-right: 1px solid transparent; }
+    QLabel#acctName { font-size: 16px; font-weight: 500; }
+    QLabel#acctSub { font-size: 13px; color: %(muted)s; }
+    QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
+    QPushButton#f95StoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;
+        min-height: 0; color: %(accent)s; }
+    QPushButton#f95StoreBtn:hover { color: %(accent2)s; }
+    QPushButton#acctState[tone="ok"] { color: %(ok)s; }
+    QPushButton#acctState[tone="warn"] { color: %(warn)s; }
+    QPushButton#acctState[tone="accent"] { color: %(accent)s; }
+    QFrame#readyCard { background: %(panel)s; border: none; border-radius: 16px; }
+    QLabel#readyName { font-size: 16px; font-weight: 500; }
+    QListWidget#storesGrid { background: transparent; border: none; outline: none; }
     QFrame#libTabs { border: none; border-bottom: 1px solid %(border)s; }
     QLabel#vidLbl { background: rgba(0,0,0,0.55); color: #EEEDEA; border-radius: 8px; padding: 3px 10px; font-size: 12px; }
     /* ---- المراجعة والمسرد ---- */
@@ -483,12 +497,7 @@ def qss(theme, accent=None):
     QLabel#secTitle { font-size: 17px; font-weight: 500; }
     QLabel#secCount { color: %(muted)s; font-size: 13px; }
     QFrame#hline { background: %(border)s; border: none; }
-    QFrame#sideCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
-    QLabel#sideTitle { font-size: 15px; font-weight: 500; }
     QLabel#contName { font-size: 14px; font-weight: 500; }
-    QFrame#innerCard { background: %(bg)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QLabel#statCap { color: %(muted)s; font-size: 11px; }
-    QLabel#statBig { font-size: 17px; font-weight: 600; }
     QLabel#pageTitle { font-size: 28px; font-weight: 300; }
     QPushButton#arabizeBtn { background: transparent; color: %(text)s; border: 1px solid %(border2)s;
                              border-radius: 12px; padding: 0 20px; font-size: 14px; min-height: 40px; }

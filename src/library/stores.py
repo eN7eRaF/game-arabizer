@@ -8,7 +8,6 @@ STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
 STORE_ORDER = ("steam", "epic", "gog", "itch")
 ACCT_KINDS = STORE_ORDER + ("f95",)
 STORE_NAMES = {"steam": "Steam", "epic": "Epic Games", "gog": "GOG", "itch": "itch.io", "f95": "F95zone"}
-STORE_COLORS = {"steam": "#1B2838", "epic": "#2A2A2A", "gog": "#86328A", "itch": "#FA5C5C", "f95": "#C0392B"}
 STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
 STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}
 
@@ -407,7 +406,7 @@ def _epic_owned(acc):
         plats = {x.lower() for ri in it.get("releaseInfo") or [] for x in ri.get("platform") or []}
         return {"key": "epic:" + r["appName"], "store": "epic", "id": r["appName"], "title": it.get("title") or r["appName"],
                 "image": imgs.get("DieselGameBox") or imgs.get("OfferImageWide") or imgs.get("DieselGameBoxTall") or "",
-                "ns": r["namespace"], "catalog": r["catalogItemId"],
+                "tall": imgs.get("DieselGameBoxTall") or "", "ns": r["namespace"], "catalog": r["catalogItemId"],
                 "works": [w for w in ("windows", "mac", "linux") if w in plats or (w == "windows" and "win32" in plats)],
                 "url": "https://store.epicgames.com/browse?q=" + urllib.parse.quote(it.get("title") or r["appName"])}
     from concurrent.futures import ThreadPoolExecutor
@@ -705,6 +704,7 @@ def store_all(kinds=None):
                 ap = os.path.abspath(p)
                 le = lib.get(ap) or next((e for x, e in lib.items() if x.startswith(ap + os.sep)), None)
             g["in_lib"] = bool(le)
+            g["entry"] = le
             g["arabized"] = bool(le and le.get("done"))
             g.setdefault("works", [])
             out.append(g)
@@ -956,6 +956,44 @@ def _extract_rar_7z(f, dest):
 
 def store_art_path(g):
     return os.path.join(STORE_ART_DIR, re.sub(r"[^\w\-]", "_", g["key"]) + ".jpg")
+
+
+def store_tall_url(g):
+    """رابط الغلاف الطولي (2:3) إن كانت المنصة تعطيه: Steam وEpic. غيرهما يُركَّب من الصورة العريضة."""
+    if g.get("store") == "steam":
+        return "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/library_600x900.jpg" % g["id"]
+    return g.get("tall") or ""
+
+
+def store_cover_fetch(g):
+    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم بملف فارغ فلا يُطلب كل مرة."""
+    tall = store_art_path(g)[:-4] + "_tall.jpg"
+    if os.path.exists(tall):
+        if os.path.getsize(tall) > 0:
+            return tall
+    elif store_tall_url(g):
+        try:
+            download(store_tall_url(g), tall, timeout=20, curl_timeout=40)
+            with open(tall, "rb") as f:
+                ok = f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
+            if ok:
+                return tall
+            open(tall, "wb").close()
+        except urllib.error.HTTPError:
+            open(tall, "wb").close()
+        except Exception:  # noqa — بلا إنترنت: نحاول في المرة القادمة
+            pass
+    return store_art_fetch(g)
+
+
+def store_cover_cached(g):
+    """الغلاف المحفوظ على الجهاز بلا إنترنت، أو None: (المسار، هل البحث عنه انتهى)."""
+    tall = store_art_path(g)[:-4] + "_tall.jpg"
+    if os.path.exists(tall) and os.path.getsize(tall) > 0:
+        return tall, True
+    p = store_art_path(g)
+    done = os.path.exists(tall) or not store_tall_url(g)
+    return (p, done) if os.path.exists(p) else (None, done and not g.get("image"))
 
 
 def store_art_fetch(g):

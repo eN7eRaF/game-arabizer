@@ -1285,17 +1285,19 @@ def drive():
         w.stores_open("steam")
         yield 500
         assert w.pages.currentIndex() == 6, "صفحة «ألعابي في المنصات» لم تُفتح"
-        ic_ = w.stores_chips["steam"].icon()
-        assert not ic_.isNull() and not ic_.pixmap(16, 16).isNull(), "شعار Steam الرسمي لم يُرسم"
-        assert w.stores_chips["steam"].text().startswith(" ") and \
-            w.stores_chips["steam"].layoutDirection() == QtCore.Qt.LayoutDirection.LeftToRight, \
-            "شعار Steam ملتصق بالاسم أو على يمينه"
+        assert w.stores_chips["steam"].isChecked() and w.stores_chips["steam"].n == "1", "تبويب المنصة وعدد ألعابها"
+        assert not w.stores_empty.isVisible() and w.acct_strip.isVisible()
         assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
-        assert not w.stores_list.item(0).icon().pixmap(115, 54).isNull(), "لعبة بلا صورة بلا غلاف بديل"
-        assert "\n" in w.stores_list.item(0).text() and "Windows" not in w.stores_list.item(0).text()
+        g_ = w.stores_games["steam:999001"]
+        assert not w.stores_list.dele.cover(g_, 160, 240).isNull(), "لعبة بلا صورة بلا غلاف بديل"
+        assert w.stores_status(g_)[0] == "غير مثبتة", w.stores_status(g_)
+        r_ = w.stores_list.visualRect(w.stores_list.model().index(0, 0))
+        a_ = w.stores_list.dele.art_rect(r_)
+        assert abs(a_.height() - a_.width() * 1.5) <= 1 and w.stores_host.rect().right() - w.stores_list.mapTo(
+            w.stores_host, a_.topRight()).x() in (0, 1), "الغلاف ليس 2:3 أو ليس على حافة الصفحة"
         w.stores_list.setCurrentRow(0)
         yield 100
-        assert "Steam" in w.stores_act.text(), "زر التثبيت لم يظهر: %r" % w.stores_act.text()
+        assert "Steam" in w.stores_action_text(w.stores_game()), "زر التثبيت لم يظهر"
         w.stores_search.setText("zzz")
         yield 100
         assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"
@@ -1307,7 +1309,33 @@ def drive():
         yield 100
         assert w.stores_list.count() == 1
         w.accounts_side_update()
-        assert not w.acct_ui["steam"]["card"].isHidden(), "بطاقة حساب Steam لم تظهر في اللوحة الجانبية"
+        assert w.acct_ui["steam"]["card"].isVisible() and "Tester" in w.acct_ui["steam"]["name"].text(), "حساب Steam لم يظهر"
+        _c = app_mod.load_cfg()
+        _keep = _c.get("f95_cookie")
+        _c["f95_cookie"] = "xf_user=test"
+        app_mod.save_cfg(_c)
+        w.accounts_side_update()
+        ws_ = [u_["card"].width() for u_ in w.acct_ui.values() if u_["card"].isVisible()]
+        assert len(ws_) >= 2 and max(ws_) - min(ws_) <= 1, "أعمدة الحسابات غير متساوية: %s" % ws_
+        _c["f95_cookie"] = _keep
+        app_mod.save_cfg(_c)
+        w.accounts_side_update()
+        # مثبتة ولم تُعرّب: تظهر في القسم الأول بزر «عرّب»، وتختفي من «غير مثبتة»
+        app_mod.lib_set(renpy)
+        _im = app_mod.store_installed_map
+        app_mod.store_installed_map = lambda: {"steam:999001": "/nowhere/game"}
+        w.stores_populate()
+        yield 200
+        assert w.stores_ready_box.isVisible() and len(w.stores_ready.cards) == 1, "«مثبتة ولم تُعرّب بعد» لم يظهر"
+        w.stores_seg.btns["not"].click()
+        yield 250
+        assert w.stores_list.count() == 0 and w.stores_msg.isVisible() and not w.stores_seg.btns["all"].isChecked()
+        w.stores_seg.btns["all"].click()
+        yield 250
+        app_mod.store_installed_map = _im
+        w.stores_populate()
+        yield 100
+        assert w.stores_list.count() == 1 and not w.stores_ready_box.isVisible()
         app_mod.store_logout("steam")
         w.accounts_after_link()
         yield 200
@@ -1672,7 +1700,11 @@ def drive():
         pad.direction(-1, 0)
         yield 150
         assert w.stores_list.currentRow() >= 1, "يد التحكم لا تتنقل بين ألعاب المنصات: %d" % w.stores_list.currentRow()
-        assert w.stores_act.isVisible() and "Steam" in w.stores_act.text(), w.stores_act.text()
+        pad.direction(0, -1)
+        for _ in range(6):
+            pad.direction(0, -1)
+            yield 60
+        assert not isinstance(pad.cur, QtWidgets.QListWidget) and w.stores_list.currentRow() < 0, "لا خروج من الشبكة لأعلى"
         app_mod.store_logout("steam")
         w.show_settings("storage")  # التخزين في الشاشة الكبيرة: يد التحكم تتنقل بين الأقسام وأزرار التنظيف
         yield 600
