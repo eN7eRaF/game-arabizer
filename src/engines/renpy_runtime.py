@@ -79,8 +79,9 @@ def _renpy_scan_text(txt, add):
         if words and (words[0] in RENPY_SKIP or "=" in m.group(2)):
             continue
         text = m.group(3)
-        if words and " " not in text.strip() and text.strip().islower() and not m.group(4).strip().endswith(":"):
-            continue
+        if words and " " not in text.strip() and text.strip().islower() and not m.group(4).strip().endswith(":") \
+                and not (len(words) == 1 and re.search(r"[A-Za-z][.!?~\u2026]+$", text.strip())):
+            continue  # كلمة صغيرة وحدها قيمة خاصية، إلا جملة متحدث بعلامة ترقيم: ‎t "wait..."‎
         add(text)
 
 
@@ -710,6 +711,47 @@ init 999 python:
     # @FONTS@ (لم يعد مطلوباً؛ يبقى للتوافق)
 
 init 1000 python:
+    def _ar_plate_drawn():
+        # لوحة الاسم مرسومة داخل صورة الصندوق (Shackles of Ellswyn)؟ نقارن مكان الاسم بالجهة المقابلة:
+        # إن اختلفا فالصندوق غير متماثل، ونقل الاسم وحده يخرجه من لوحته
+        try:
+            _g = globals().get("gui")
+            _nx, _ny = getattr(_g, "name_xpos", None), getattr(_g, "name_ypos", 0)
+            _th = getattr(_g, "textbox_height", None)
+            if not (isinstance(_nx, int) and isinstance(_ny, int) and isinstance(_th, int)):
+                return False
+            try:
+                import pygame_sdl2 as _pg
+            except ImportError:
+                import pygame as _pg
+            _f = renpy.file("gui/textbox.png")
+            try:
+                _im = _pg.image.load(_f, "textbox.png")
+            finally:
+                _f.close()
+            _w, _h = _im.get_size()
+            if _w != config.screen_width:
+                return False
+            _al = float(getattr(_g, "name_xalign", 0.0) or 0.0)
+            _x0 = int(_nx - _al * 200)
+            _y0 = _h - _th + _ny  # الصندوق ملتصق بأسفل صورته
+            _sz = getattr(_g, "name_text_size", 30)
+            _all = _dif = 0
+            for _y in range(max(0, _y0), min(_h, _y0 + int(_sz * 1.2)), 4):
+                for _x in range(max(0, _x0), min(_w, _x0 + 200), 8):
+                    _a, _b = _im.get_at((_x, _y)), _im.get_at((_w - 1 - _x, _y))
+                    _all += 1
+                    _ca = [_a[_i] * _a[3] // 255 for _i in range(3)] + [_a[3]]
+                    _cb = [_b[_i] * _b[3] // 255 for _i in range(3)] + [_b[3]]
+                    if _a[3] > 100 and max(abs(_ca[_i] - _cb[_i]) for _i in range(4)) > 60:
+                        _dif += 1
+            _ar_diag("name plate: %d/%d differ" % (_dif, _all))
+            return _all > 0 and _dif * 2 > _all
+        except Exception as _e:
+            _ar_diag("name plate: %r" % (_e,))
+            return False
+    _ar_plate = _ar_plate_drawn()
+
     # معرّب الألعاب: اتجاه من اليمين لليسار — يبدأ الحوار من اليمين، ومربع الاسم على اليمين
     def _ar_rtl_layout():
         _sw = config.screen_width
@@ -722,12 +764,13 @@ init 1000 python:
                 pass
             _dx, _dw = getattr(globals().get("gui"), "dialogue_xpos", None), getattr(globals().get("gui"), "dialogue_width", None)
             if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
+                _st.min_width = _dw  # المحاذاة داخل النص نفسه تعتمد على هذه لا على xminimum
                 _st.xminimum = _dw  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
         except Exception:
             pass
         try:
             _nx = getattr(globals().get("gui"), "name_xpos", None)
-            if isinstance(_nx, int) and 0 <= _nx < _sw:
+            if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate:
                 style.namebox.xpos = _sw - _nx
                 style.namebox.xanchor = 1.0 - float(getattr(globals().get("gui"), "name_xalign", 0.0) or 0.0)
         except Exception:
@@ -757,6 +800,7 @@ init 1000 python:
                         _dx + _dw <= config.screen_width and getattr(_c, "mode", None) != "nvl" and \
                         type(_c).__name__ != "NVLCharacter":
                     _c.what_args["xminimum"] = _dw
+                    _c.what_args["min_width"] = _dw
                     _c.what_args["xmaximum"] = _dw
                 _n += 1
             except Exception:
@@ -789,8 +833,9 @@ init 1000 python:
             _extra["what_xpos"] = _dx
             _extra["what_xanchor"] = 0.0
             _extra["what_xminimum"] = _dw
+            _extra["what_min_width"] = _dw  # Ren'Py يحاذي أسطر النص ضمنها؛ بدونها تبقى الجملة القصيرة يساراً
             _extra["what_xmaximum"] = _dw
-        if isinstance(_nx, int) and 0 <= _nx < _sw and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
+        if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
         _prev = config.say_arguments_callback
@@ -809,7 +854,7 @@ init 1000 python:
             except Exception:
                 pass
             for _kk, _vv in _extra.items():
-                if _nvl and _kk in ("what_xpos", "what_xanchor", "what_xminimum", "what_xmaximum"):
+                if _nvl and _kk in ("what_xpos", "what_xanchor", "what_xminimum", "what_min_width", "what_xmaximum"):
                     continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs

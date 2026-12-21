@@ -19,6 +19,7 @@ import csv
 import io
 import json
 import os
+import gc
 import glob
 import queue
 import re
@@ -30,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.110.0"
+VERSION = "5.110.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -14412,8 +14413,9 @@ def _renpy_scan_text(txt, add):
         if words and (words[0] in RENPY_SKIP or "=" in m.group(2)):
             continue
         text = m.group(3)
-        if words and " " not in text.strip() and text.strip().islower() and not m.group(4).strip().endswith(":"):
-            continue
+        if words and " " not in text.strip() and text.strip().islower() and not m.group(4).strip().endswith(":") \
+                and not (len(words) == 1 and re.search(r"[A-Za-z][.!?~\u2026]+$", text.strip())):
+            continue  # كلمة صغيرة وحدها قيمة خاصية، إلا جملة متحدث بعلامة ترقيم: ‎t "wait..."‎
         add(text)
 
 
@@ -15043,6 +15045,47 @@ init 999 python:
     # @FONTS@ (لم يعد مطلوباً؛ يبقى للتوافق)
 
 init 1000 python:
+    def _ar_plate_drawn():
+        # لوحة الاسم مرسومة داخل صورة الصندوق (Shackles of Ellswyn)؟ نقارن مكان الاسم بالجهة المقابلة:
+        # إن اختلفا فالصندوق غير متماثل، ونقل الاسم وحده يخرجه من لوحته
+        try:
+            _g = globals().get("gui")
+            _nx, _ny = getattr(_g, "name_xpos", None), getattr(_g, "name_ypos", 0)
+            _th = getattr(_g, "textbox_height", None)
+            if not (isinstance(_nx, int) and isinstance(_ny, int) and isinstance(_th, int)):
+                return False
+            try:
+                import pygame_sdl2 as _pg
+            except ImportError:
+                import pygame as _pg
+            _f = renpy.file("gui/textbox.png")
+            try:
+                _im = _pg.image.load(_f, "textbox.png")
+            finally:
+                _f.close()
+            _w, _h = _im.get_size()
+            if _w != config.screen_width:
+                return False
+            _al = float(getattr(_g, "name_xalign", 0.0) or 0.0)
+            _x0 = int(_nx - _al * 200)
+            _y0 = _h - _th + _ny  # الصندوق ملتصق بأسفل صورته
+            _sz = getattr(_g, "name_text_size", 30)
+            _all = _dif = 0
+            for _y in range(max(0, _y0), min(_h, _y0 + int(_sz * 1.2)), 4):
+                for _x in range(max(0, _x0), min(_w, _x0 + 200), 8):
+                    _a, _b = _im.get_at((_x, _y)), _im.get_at((_w - 1 - _x, _y))
+                    _all += 1
+                    _ca = [_a[_i] * _a[3] // 255 for _i in range(3)] + [_a[3]]
+                    _cb = [_b[_i] * _b[3] // 255 for _i in range(3)] + [_b[3]]
+                    if _a[3] > 100 and max(abs(_ca[_i] - _cb[_i]) for _i in range(4)) > 60:
+                        _dif += 1
+            _ar_diag("name plate: %d/%d differ" % (_dif, _all))
+            return _all > 0 and _dif * 2 > _all
+        except Exception as _e:
+            _ar_diag("name plate: %r" % (_e,))
+            return False
+    _ar_plate = _ar_plate_drawn()
+
     # معرّب الألعاب: اتجاه من اليمين لليسار — يبدأ الحوار من اليمين، ومربع الاسم على اليمين
     def _ar_rtl_layout():
         _sw = config.screen_width
@@ -15055,12 +15098,13 @@ init 1000 python:
                 pass
             _dx, _dw = getattr(globals().get("gui"), "dialogue_xpos", None), getattr(globals().get("gui"), "dialogue_width", None)
             if isinstance(_dx, int) and isinstance(_dw, int) and _dw > 0 and 0 <= _dx and _dx + _dw <= _sw:
+                _st.min_width = _dw  # المحاذاة داخل النص نفسه تعتمد على هذه لا على xminimum
                 _st.xminimum = _dw  # عرض الصندوق كاملاً ليظهر النص من اليمين دون أن يتحرك الصندوق
         except Exception:
             pass
         try:
             _nx = getattr(globals().get("gui"), "name_xpos", None)
-            if isinstance(_nx, int) and 0 <= _nx < _sw:
+            if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate:
                 style.namebox.xpos = _sw - _nx
                 style.namebox.xanchor = 1.0 - float(getattr(globals().get("gui"), "name_xalign", 0.0) or 0.0)
         except Exception:
@@ -15090,6 +15134,7 @@ init 1000 python:
                         _dx + _dw <= config.screen_width and getattr(_c, "mode", None) != "nvl" and \
                         type(_c).__name__ != "NVLCharacter":
                     _c.what_args["xminimum"] = _dw
+                    _c.what_args["min_width"] = _dw
                     _c.what_args["xmaximum"] = _dw
                 _n += 1
             except Exception:
@@ -15122,8 +15167,9 @@ init 1000 python:
             _extra["what_xpos"] = _dx
             _extra["what_xanchor"] = 0.0
             _extra["what_xminimum"] = _dw
+            _extra["what_min_width"] = _dw  # Ren'Py يحاذي أسطر النص ضمنها؛ بدونها تبقى الجملة القصيرة يساراً
             _extra["what_xmaximum"] = _dw
-        if isinstance(_nx, int) and 0 <= _nx < _sw and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
+        if isinstance(_nx, int) and 0 <= _nx < _sw and not _ar_plate and "namebox" in (getattr(config, "character_id_prefixes", None) or []):
             _extra["namebox_xpos"] = _sw - _nx
             _extra["namebox_xanchor"] = 1.0 - float(getattr(_gui, "name_xalign", 0.0) or 0.0)
         _prev = config.say_arguments_callback
@@ -15142,7 +15188,7 @@ init 1000 python:
             except Exception:
                 pass
             for _kk, _vv in _extra.items():
-                if _nvl and _kk in ("what_xpos", "what_xanchor", "what_xminimum", "what_xmaximum"):
+                if _nvl and _kk in ("what_xpos", "what_xanchor", "what_xminimum", "what_min_width", "what_xmaximum"):
                     continue
                 kwargs.setdefault(_kk, _vv)
             return args, kwargs
@@ -29122,6 +29168,15 @@ def qt_gui():
     try:  # أيقونة النافذة وشريط المهام / الـDock
         _pm = QtGui.QPixmap()
         _pm.loadFromData(app_icon_bytes())
+        if sys.platform == "darwin":  # أيقونات الـDock لها هامش حولها، وبدونه تبدو أكبر من جاراتها
+            _mp = QtGui.QPixmap(_pm.size())
+            _mp.fill(Qt.GlobalColor.transparent)
+            _k = round(_pm.width() * 0.0975)
+            _pt = QtGui.QPainter(_mp)
+            _pt.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            _pt.drawPixmap(_mp.rect().adjusted(_k, _k, -_k, -_k), _pm)
+            _pt.end()
+            _pm = _mp
         app.setWindowIcon(QtGui.QIcon(_pm))
     except Exception:  # noqa
         pass
@@ -41660,6 +41715,7 @@ def qt_gui():
                     if isinstance(control, QtWidgets.QCheckBox):
                         control.setAccessibleName(title)
                         control.setProperty("bare", True)
+                        control.setMinimumSize(40, 24)  # نمط الماك يحجز أقل من عرض المفتاح فيُقص طرفه
                         control.setCursor(Qt.CursorShape.PointingHandCursor)
                     hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
                 return f
@@ -45465,6 +45521,26 @@ def qt_gui():
         ui_freeze_watch(_ui_hb, threading.main_thread().ident)
     except Exception:  # noqa
         pass
+    # تنظيف الذاكرة الدوري في خيط الواجهة وحده: حين يعمل داخل خيط خلفي قد يحذف عناصر Qt من غير خيطها فيُغلق البرنامج
+    gc.disable()
+    _gc_last = [time.monotonic()]
+
+
+    def _gc_tick():
+        c0, c1, c2 = gc.get_count()
+        t0, t1, t2 = gc.get_threshold()
+        if c0 <= t0:
+            return
+        if c2 > t2 and time.monotonic() - _gc_last[0] > 60:
+            gc.collect()
+            _gc_last[0] = time.monotonic()
+        else:
+            gc.collect(1 if c1 > t1 else 0)
+
+
+    _gc_t = QtCore.QTimer(app)
+    _gc_t.timeout.connect(_gc_tick)
+    _gc_t.start(1000)
     rc = app.exec()
     _mark_clean_exit()
     return rc
@@ -47155,7 +47231,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 35), ('core/telemetry.py', 316), ('core/safe_archive.py', 538), ('core/arabic_text.py', 685), ('engines/formats_basic.py', 1157), ('engines/renpy_qsp_formats.py', 1585), ('engines/rgss_formats.py', 2325), ('engines/twine_tyrano_godot_formats.py', 3531), ('engines/more_engines.py', 3906), ('engines/system4.py', 4668), ('engines/electron_js.py', 5059), ('engines/pgmmv.py', 5517), ('translation/translator.py', 5857), ('engines/presets_detect.py', 6713), ('engines/html_unreal_wolf.py', 7115), ('engines/godot_kirikiri.py', 8459), ('engines/libgdx_java.py', 9244), ('platform/install_patches.py', 9931), ('engines/unity_infile.py', 10976), ('engines/fonts_live_hooks.py', 12837), ('engines/renpy_runtime.py', 14335), ('engines/renpy_web.py', 15259), ('translation/original_mode.py', 15363), ('translation/names_live_server.py', 15512), ('translation/controller.py', 16103), ('library/library.py', 17036), ('library/covers_sgdb.py', 17904), ('library/youtube.py', 19042), ('library/versions_discovery.py', 19184), ('library/stores.py', 19753), ('library/storage.py', 20796), ('library/downloads.py', 20988), ('library/game_versions.py', 21579), ('runners/wine_nwjs.py', 21731), ('runners/qsp_mkxp.py', 22548), ('runners/godot_runner.py', 23895), ('runners/love_nw_runner.py', 24037), ('runners/electron_runner.py', 24218), ('support/reports.py', 24335), ('engines/renpy_sdk_xunity.py', 25022), ('translation/arabize_game.py', 25556), ('screen/screen_core.py', 26023), ('ui/cli.py', 27941), ('ui/tk_gui.py', 28006), ('ui/qt_config.py', 28571), ('ui/qt_start.py', 29086), ('ui/widgets_basic.py', 29260), ('ui/widgets_pages.py', 31007), ('bigscreen/big_shelf.py', 32470), ('ui/screen_overlay.py', 32765), ('ui/web_portal.py', 33547), ('ui/main_window.py', 33598), ('bigscreen/main_bigscreen.py', 33936), ('ui/main_library.py', 34078), ('ui/main_game_page.py', 34994), ('ui/main_game_quality.py', 36014), ('ui/main_operations.py', 36175), ('ui/main_downloads.py', 37456), ('ui/main_game_update.py', 38028), ('ui/main_play.py', 38277), ('ui/main_screen.py', 38768), ('update/main_update.py', 39302), ('ui/main_accounts_media.py', 39447), ('ui/main_stores.py', 40241), ('ui/main_web.py', 40819), ('ui/main_pages.py', 41064), ('ui/main_settings_extra.py', 42174), ('ui/main_nav.py', 42663), ('ui/main_jobs.py', 42858), ('ui/main_editor.py', 43615), ('ui/main_shared.py', 43993), ('bigscreen/gamepad.py', 44319), ('ui/qt_run.py', 45326), ('update/runtime_update.py', 45473), ('update/web_helper.py', 45688), ('update/sync.py', 46051), ('library/shared_library.py', 46281), ('update/icons.py', 46697), ('update/launch.py', 47159)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7116), ('engines/godot_kirikiri.py', 8460), ('engines/libgdx_java.py', 9245), ('platform/install_patches.py', 9932), ('engines/unity_infile.py', 10977), ('engines/fonts_live_hooks.py', 12838), ('engines/renpy_runtime.py', 14336), ('engines/renpy_web.py', 15305), ('translation/original_mode.py', 15409), ('translation/names_live_server.py', 15558), ('translation/controller.py', 16149), ('library/library.py', 17082), ('library/covers_sgdb.py', 17950), ('library/youtube.py', 19088), ('library/versions_discovery.py', 19230), ('library/stores.py', 19799), ('library/storage.py', 20842), ('library/downloads.py', 21034), ('library/game_versions.py', 21625), ('runners/wine_nwjs.py', 21777), ('runners/qsp_mkxp.py', 22594), ('runners/godot_runner.py', 23941), ('runners/love_nw_runner.py', 24083), ('runners/electron_runner.py', 24264), ('support/reports.py', 24381), ('engines/renpy_sdk_xunity.py', 25068), ('translation/arabize_game.py', 25602), ('screen/screen_core.py', 26069), ('ui/cli.py', 27987), ('ui/tk_gui.py', 28052), ('ui/qt_config.py', 28617), ('ui/qt_start.py', 29132), ('ui/widgets_basic.py', 29315), ('ui/widgets_pages.py', 31062), ('bigscreen/big_shelf.py', 32525), ('ui/screen_overlay.py', 32820), ('ui/web_portal.py', 33602), ('ui/main_window.py', 33653), ('bigscreen/main_bigscreen.py', 33991), ('ui/main_library.py', 34133), ('ui/main_game_page.py', 35049), ('ui/main_game_quality.py', 36069), ('ui/main_operations.py', 36230), ('ui/main_downloads.py', 37511), ('ui/main_game_update.py', 38083), ('ui/main_play.py', 38332), ('ui/main_screen.py', 38823), ('update/main_update.py', 39357), ('ui/main_accounts_media.py', 39502), ('ui/main_stores.py', 40296), ('ui/main_web.py', 40874), ('ui/main_pages.py', 41119), ('ui/main_settings_extra.py', 42230), ('ui/main_nav.py', 42719), ('ui/main_jobs.py', 42914), ('ui/main_editor.py', 43671), ('ui/main_shared.py', 44049), ('bigscreen/gamepad.py', 44375), ('ui/qt_run.py', 45382), ('update/runtime_update.py', 45549), ('update/web_helper.py', 45764), ('update/sync.py', 46127), ('library/shared_library.py', 46357), ('update/icons.py', 46773), ('update/launch.py', 47235)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -20,6 +20,7 @@ import csv
 import io
 import json
 import os
+import gc
 import glob
 import queue
 import re
@@ -31,5 +32,5 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.110.0"
+VERSION = "5.110.1"
 

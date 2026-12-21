@@ -38,6 +38,15 @@ def qt_gui():
     try:  # أيقونة النافذة وشريط المهام / الـDock
         _pm = QtGui.QPixmap()
         _pm.loadFromData(app_icon_bytes())
+        if sys.platform == "darwin":  # أيقونات الـDock لها هامش حولها، وبدونه تبدو أكبر من جاراتها
+            _mp = QtGui.QPixmap(_pm.size())
+            _mp.fill(Qt.GlobalColor.transparent)
+            _k = round(_pm.width() * 0.0975)
+            _pt = QtGui.QPainter(_mp)
+            _pt.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            _pt.drawPixmap(_mp.rect().adjusted(_k, _k, -_k, -_k), _pm)
+            _pt.end()
+            _pm = _mp
         app.setWindowIcon(QtGui.QIcon(_pm))
     except Exception:  # noqa
         pass

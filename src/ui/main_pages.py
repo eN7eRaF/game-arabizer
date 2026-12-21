@@ -598,6 +598,7 @@ def build_settings_shell(self, c1, c4, c5):
             if isinstance(control, QtWidgets.QCheckBox):
                 control.setAccessibleName(title)
                 control.setProperty("bare", True)
+                control.setMinimumSize(40, 24)  # نمط الماك يحجز أقل من عرض المفتاح فيُقص طرفه
                 control.setCursor(Qt.CursorShape.PointingHandCursor)
             hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         return f
