@@ -33,6 +33,9 @@ ITCH_GROUPS = (
                     ("duration-hours", "ساعات"), ("duration-days", "أيام"))),
     ("اللاعبون", (("local-multiplayer", "جماعي على الجهاز نفسه"), ("multiplayer-server", "جماعي عبر الإنترنت"),
                   ("multiplayer-adhoc", "جماعي على الشبكة"))))
+# وسوم الكبار: لا يذكرها itch.io في قائمة وسومه، وصفحاتها موجودة فيه
+ITCH_ADULT = (("tag-adult", "Adult"), ("tag-nsfw", "NSFW"), ("tag-erotic", "Erotic"), ("tag-eroge", "Eroge"))
+SHOP_ADULT_RX = re.compile(r"adult|nsfw|erotic|eroge|hentai|porn|\bsex|lewd|18", re.I)
 STEAM_GENRES = ("Action", "Adventure", "RPG", "Strategy", "Simulation", "Casual", "Indie", "Sports", "Racing", "Puzzle",
                 "Platformer", "Shooter", "Fighting", "Horror", "Survival", "Visual Novel", "Roguelike", "Metroidvania",
                 "Point & Click", "Hidden Object", "Card Game", "Board Game", "Tower Defense", "City Builder", "MMORPG",
@@ -69,7 +72,7 @@ moddable=قابلة للتعديل|remake=إعادة صنع|remaster=نسخة م
 violent=عنف|gore=دموية|mature=للبالغين|nudity=عُري|sexual content=محتوى جنسي|achievements=إنجازات|good old game=ألعاب قديمة جيدة
 superpowers=قوى خارقة|mystery dungeon=زنزانة غامضة|dungeon crawler=زنزانات|creature collector=جمع مخلوقات|voiced=أصوات
 animated=مشاهد متحركة|2dcg=رسوم 2D|3dcg=رسوم 3D|2d game=لعبة 2D|3d game=لعبة 3D|male protagonist=بطل ذكر|school setting=مدرسة
-single=لاعب واحد|multi=جماعي|coop=تعاوني|leaderboards=لوحات صدارة|controller support=دعم يد التحكم|cloud saves=حفظ سحابي
+adult=للكبار|erotic=إيروتيكية|single=لاعب واحد|multi=جماعي|coop=تعاوني|leaderboards=لوحات صدارة|controller support=دعم يد التحكم|cloud saves=حفظ سحابي
 in game overlay=واجهة GOG أثناء اللعب|overlay=واجهة GOG أثناء اللعب|galaxy multiplayer=جماعي عبر Galaxy""".replace("\n", "|").split("|"))
 
 
@@ -77,6 +80,34 @@ def shop_tag_ar(name):
     """اسم الوسم بالعربية إن عُرف، وإلا كما هو في المتجر."""
     n = re.sub(r"[\s\-_]+", " ", (name or "").replace("’", "'")).strip()
     return TAGS_AR.get(n.lower()) or n
+
+
+def itch_tag_slug(name):
+    """اسم الوسم ← مساره في itch.io («2.5D» ← tag-25d)."""
+    s = re.sub(r"[^a-z0-9]+", "-", re.sub(r"[.'’]", "", (name or "").lower())).strip("-")
+    return "tag-" + s if s else ""
+
+
+def itch_all_tags():
+    """كل وسوم itch.io: قائمة التصفّح، ثم ما تزيده صفحات الوسوم نفسها، ثم وسوم الكبار."""
+    from concurrent.futures import ThreadPoolExecutor
+    d = json.loads(_http_text("https://itch.io/tags.json?format=browse&classification=game", timeout=25))
+    r = [(t["url"].strip("/"), t["name"], bool(t.get("primary"))) for t in d["tags"] if t.get("name") and t.get("url")]
+    out = dict((v, n) for v, n, _p in sorted(r, key=lambda x: not x[2]))
+
+    def page(i):
+        try:
+            return _http_text("https://itch.io/tags?page=%d" % i, timeout=25)
+        except Exception:  # noqa — صفحة ناقصة لا تمنع البقية
+            return ""
+    first = page(1)
+    last = min(40, max([int(x) for x in re.findall(r"tags\?page=(\d+)", first)] or [1]))
+    with ThreadPoolExecutor(4) as ex:
+        for pg in [first] + list(ex.map(page, range(2, last + 1))):
+            for v, n in re.findall(r'href="(?:https://itch\.io)?/games/(tag-[\w-]+)"[^>]*>([^<]{2,40})</a>', pg):
+                out.setdefault(v, html_text(n))
+    items = list(out.items())
+    return items[:8] + [x for x in ITCH_ADULT if x[0] not in out] + items[8:]
 
 
 def shop_cache(name, make, days=7):
@@ -120,13 +151,9 @@ def shop_facets(kind):
                grp("status", "الحالة", [(ids[n], t) for n, t in F95_STATUS.items() if n in ids]),
                grp("tags", "الوسوم", tags, True)]
     elif kind == "itch":
-        def load():
-            d = json.loads(_http_text("https://itch.io/tags.json?format=browse&classification=game", timeout=25))
-            r = [(t["url"].strip("/"), t["name"], bool(t.get("primary"))) for t in d["tags"] if t.get("name") and t.get("url")]
-            return [x[:2] for x in sorted(r, key=lambda x: not x[2])]
         known = {v for _t, items in ITCH_GROUPS for v, _n in items}
-        tags = [x for x in shop_cache("itch_tags", load) or [] if x[0] not in known]
-        out = [grp(t, t, items) for t, items in ITCH_GROUPS] + [grp("tags", "الوسوم", ar(tags), True)]
+        tags = [x for x in shop_cache("itch_tags2", itch_all_tags) or [] if x[0] not in known]
+        out = [grp(t, t, items) for t, items in ITCH_GROUPS] + [dict(grp("tags", "الوسوم", ar(tags), True), free=itch_tag_slug)]
     elif kind == "steam":
         tags = shop_cache("steam_tags", lambda: [(str(x["tagid"]), x["name"]) for x in json.loads(_http_text(
             "https://store.steampowered.com/tagdata/populartags/english", timeout=25))]) or []

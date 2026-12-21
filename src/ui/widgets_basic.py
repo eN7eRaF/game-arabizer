@@ -1376,6 +1376,10 @@ class FacetPanel(GlassFilters):
         q = self.find.text().strip().lower()
         on = self.sel.get("tags") or []
         items = [x for x in g["items"] if q in x[1].lower() or q in x[2].lower()] if q else g["items"]
+        free = g.get("free")  # متجر يقبل أي وسم: ما ليس في القائمة يُجرَّب كما كتبته
+        val = free(q) if free and q else ""
+        if val and not any(x[0] == val for x in g["items"]):
+            items = items + [(val, "جرّب الوسم «%s»" % q, q)]
         cut = items if q or self.all_tags else items[:self.FEW]
         cut = [x for x in g["items"] if x[0] in on] + [x for x in cut if x[0] not in on]  # المختارة أولاً دائماً
         self.add_chips(self.tag_row, g, cut)
@@ -1393,6 +1397,9 @@ class FacetPanel(GlassFilters):
 
     def pick(self, g, val):
         now = self.sel.get(g["id"]) or []
+        if val not in now and not any(x[0] == val for x in g["items"]):  # وسم كتبته بنفسك: يبقى في القائمة
+            q = self.find.text().strip()
+            g["items"].append((val, q, q))
         self.sel[g["id"]] = [x for x in now if x != val] if val in now else (now if g["multi"] else []) + [val]
         self.sync()
         self.on_change()

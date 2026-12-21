@@ -192,7 +192,24 @@ def shop_filters_open(self):
         self._glass = FacetPanel(self.centralWidget(), self.shop_filter_btn, fac, self.shop_sel[self.shop], self.shop_sel_changed)
 
 
+def shop_adult_ok(self):
+    """وسم للكبار في itch.io: الموقع يطلب تأكيد العمر، فنسأل المستخدم مرة ونحفظ جوابه. لا: يُلغى الوسم."""
+    sel = self.shop_sel[self.shop]
+    bad = [v for v in sel.get("tags") or [] if SHOP_ADULT_RX.search(v)] if self.shop == "itch" else []
+    if not bad or cfg.get("adult_ok"):
+        return
+    if QtWidgets.QMessageBox.question(self, "ألعاب للكبار", "هذا الوسم لألعاب الكبار. هل عمرك 18 سنة أو أكثر؟") == \
+            QtWidgets.QMessageBox.StandardButton.Yes:
+        cfg["adult_ok"] = True
+        save_cfg(cfg)
+        return
+    sel["tags"] = [v for v in sel["tags"] if v not in bad]
+    if getattr(self, "_glass", None) is not None:
+        self._glass.sync()
+
+
 def shop_sel_changed(self):
+    self.shop_adult_ok()
     self.shop_filter_label()
     self.shop_search_t.start()  # عدة اختيارات متتالية: طلب واحد
 
@@ -211,16 +228,24 @@ def shop_by_tag(self, g, name):
     if self.shop != g["shop"]:
         self.open_shop(g["shop"])
     want = name.lower().replace("-", " ")
+    hit = None
     for grp in self.shop_fac.get(self.shop) or []:
-        for v, _t, orig in grp["items"]:
-            if orig.lower().replace("-", " ") == want or _t == name:
-                self.shop_sel[self.shop] = {grp["id"]: [v]}
-                self.shop_search.clear()
-                self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
-                self.shop_filter_label()
-                self.shop_load()
-                self.go(7)
-                return
+        hit = hit or next(((grp["id"], v) for v, t, orig in grp["items"]
+                           if orig.lower().replace("-", " ") == want or t == name), None)
+        if not hit and grp.get("free") and grp["free"](name):  # وسم ليس في القائمة: مساره من اسمه
+            grp["items"].append((grp["free"](name), shop_tag_ar(name), name))
+            hit = (grp["id"], grp["free"](name))
+    if not hit:
+        return
+    self.shop_sel[self.shop] = {hit[0]: [hit[1]]}
+    self.shop_adult_ok()
+    if not self.shop_sel[self.shop][hit[0]]:
+        return
+    self.shop_search.clear()
+    self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
+    self.shop_filter_label()
+    self.shop_load()
+    self.go(7)
 
 
 def shop_load(self, more=False):

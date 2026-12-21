@@ -984,7 +984,7 @@ def drive():
             hosts=[("Win/Linux", ["Pixeldrain", "Mega"]), ("Android", ["Gofile"])] if g["shop"] == "f95" else [])
         app_mod.shop_cache = lambda name, make, days=7: {
             "steam_tags": [["19", "Action"], ["122", "RPG"]] + [[str(1000 + _i), "Tag %d" % _i] for _i in range(300)],
-            "itch_tags": [["tag-horror", "Horror"]]}.get(name)
+            "itch_tags2": [["tag-horror", "Horror"], ["tag-adult", "Adult"]]}.get(name)
         app_mod.steam_list = lambda page, search, sort, tags, os_, price: (_calls.append(("steam", list(tags), list(os_))), [
             {"key": "steam:%d" % _i, "shop": "steam", "id": str(_i), "title": "Steam %d" % _i, "ver": "", "dev": "", "rating": 0,
              "rate": "92٪ إيجابية", "when": "2026", "image": "", "engine": "", "status": "", "tags": ["Action", "Tag 5"],
@@ -1040,6 +1040,19 @@ def drive():
             w.open_shop("itch")
             yield 400
             assert w.shop_list.count() == 1 and w.shop_title.text() == "itch.io", w.shop_title.text()
+            app_mod.itch_list = lambda *a: (_calls.append(("itch", list(a[3]))), ([], False))[1]
+            w.shop_filter_btn.click()  # وسم للكبار: يُسأل عن العمر مرة، ووسم ليس في القائمة يُجرَّب
+            yield 200
+            _p, _n = w._glass, len(boxes)
+            next(c_ for _g, v_, c_ in _p.chips if v_ == "tag-adult").click()
+            _p.find.setText("Space Cats")
+            yield 100
+            next(c_ for _g, v_, c_ in _p.chips if v_ == "tag-space-cats").click()
+            yield 900
+            assert _calls[-1] == ("itch", ["tag-adult", "tag-space-cats"]), _calls[-1]
+            assert len(boxes) == _n + 1 and "18" in boxes[-1][1], boxes[_n:]
+            _p.close_panel()
+            w._glass = None
             w.open_shop("steam")  # متجر بنفس الشكل: كل وسومه في اللوحة، والبحث فيها، واختيار أكثر من وسم
             yield 500
             assert w.shop_list.count() == 12, w.shop_list.count()
