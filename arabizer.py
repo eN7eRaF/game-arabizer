@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.115.0"
+VERSION = "5.116.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -11750,6 +11750,14 @@ UF_LANG_SEG = re.compile(r"^(de|fr|it|es|es_n|es_la|pt|pt_br|br|ko|kr|ja|jp|zh|z
                          r"ru|pl|tr|th|vi|id|nl|sv|fi|da|no|cs|hu|uk|ar)$", re.I)
 
 
+UF_CJK_LANGS = ("ja", "zh", "ko")
+_UF_CJK_SEEN = set()  # جمل آسيوية مرّت في الملف الجاري فحصه بلغة «تلقائي»
+
+
+def _cjk_script(s):
+    return "ja" if re.search("[\u3040-\u30ff]", s) else "ko" if re.search("[\uac00-\ud7af]", s) else "zh"
+
+
 def uf_src_lang(src_lang):
     """لغة المصدر لاختيار ملفات اللغة: «تلقائي» = الإنجليزية (وإلا استُبعدت ‎.../text/en مع باقي اللغات
     فلم تُستخرج قصة Digimon Survive)."""
@@ -11812,6 +11820,8 @@ def _uf_text_ok(s, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
     if src_lang in ("en", "", "auto") and UF_CJK.search(s):
+        if _uf_cjk_wanted(s.strip(), False):
+            _UF_CJK_SEEN.add(s.strip())
         return False
     t = s.strip()
     if " " not in t and ("_" in t or UF_PASCAL.fullmatch(t) or re.search(r"[A-Za-z]\d|\d[A-Za-z]", t)):
@@ -11819,12 +11829,27 @@ def _uf_text_ok(s, src_lang="en"):
     return True
 
 
+def _uf_cjk_wanted(t, liberal):
+    """جملة يابانية أو صينية أو كورية؟ قواعد الإنجليزية (المسافات والحروف الكبيرة) لا تنطبق عليها."""
+    if UF_CODE.search(t):
+        return False
+    letters = [c for c in t if c.isalpha()]
+    n = len(UF_CJK.findall(t))
+    if not letters or n < 0.5 * len(letters):
+        return False
+    return liberal or n >= 2 and (t[-1:] in "。！？…」』♪～.!?" or n >= 8)
+
+
 def _uf_wanted(s, liberal, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
     t = s.strip()
+    if uf_src_lang(src_lang) in UF_CJK_LANGS and UF_CJK.search(t):
+        return _uf_cjk_wanted(t, liberal)
     if src_lang in ("en", "", "auto"):
         if UF_CJK.search(s):
+            if _uf_cjk_wanted(t, False):
+                _UF_CJK_SEEN.add(t)  # لا نأخذه الآن، ونعدّه: قد تكون هذه لغة اللعبة الوحيدة
             return False
         letters = [c for c in t if c.isalpha()]
         if not letters or sum(1 for c in letters if c.isascii()) < 0.9 * len(letters):
@@ -11961,7 +11986,7 @@ def _uf_story_ok(s, src_lang="en"):
     if not _uf_wanted(s, True, src_lang):
         return False
     t = s.strip()
-    return len(t.split()) >= 2 or t[-1:] in ".!?…"
+    return len(t.split()) >= 2 or t[-1:] in ".!?…。！？」』" or len(UF_CJK.findall(t)) >= 6
 
 
 def _uf_object_texts(sf, o, data, scripts, src_lang):
@@ -12117,9 +12142,90 @@ def unity_weak_reason(root, n_texts):
 UF_SCAN_CACHE = "unity_scan_cache.json"
 
 
-def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
+# كلمات شائعة لا تخلو منها جملة عادية: تكفي للتفريق بين لغات الحروف اللاتينية
+_LANG_WORDS = {k: set(v.split()) for k, v in {
+    "en": "the and you is are of to it that this for with your have not what was be i we my can will do me on in he she they",
+    "de": "der die das und ist nicht ich du sie wir ein eine mit für auf den dem zu es sich was wie hast habe kann keine wird",
+    "fr": "l d qu n à au aux en le la les et est vous je tu nous un une des pour dans que qui ne pas avec ce cette sur il elle votre être du",
+    "es": "el los las y es usted yo tú un una para en que no con por este esta se lo su pero más como está del",
+    "it": "il gli e è che non un una per in con sono ho hai questo questa del della si ma come mi ti di",
+    "pt": "o os as e é você eu não um uma para em que com por este esta se seu mas mais como está do da",
+    "pl": "i w nie jest to się na z że do co jak ja ty mam ale tak był być dla",
+    "tr": "ve bir bu ne için ben sen değil ile çok var yok da de mi ama daha gibi",
+    "nl": "de het een en is niet ik je wij van op dat met voor zijn heb wat maar ook"}.items()}
+
+
+def text_lang(s):
+    """لغة جملة لاتينية من كلماتها الشائعة، أو None إن لم تكن واضحة (كلمة أو كلمتان، أو تعادل)."""
+    ws = re.findall(r"[^\W\d_]+", s.lower())
+    if len(ws) < 3:
+        return None
+    n = sorted(((sum(1 for w in ws if w in v), k) for k, v in _LANG_WORDS.items()), reverse=True)
+    return n[0][1] if n[0][0] >= 2 and n[0][0] > n[1][0] else None
+
+
+def cjk_main_lang(texts):
+    """لغة لعبة نصوصها آسيوية في معظمها: ja أو ko أو zh، وإلا None."""
+    c = [s for s in texts if UF_CJK.search(s)]
+    if len(c) < 40 or len(c) < 0.6 * len(texts):
+        return None
+    n = [_cjk_script(s) for s in c]
+    return next((k for k in ("ja", "ko") if n.count(k) > 0.3 * len(c)), "zh")
+
+
+def xunity_set_source(root, lang):
+    """لغة اللعبة لإضافة الترجمة أثناء اللعب (كانت الإنجليزية دائماً في الوضع التلقائي)."""
+    p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    if not lang or not os.path.isfile(p):
+        return False
+    txt, bom = _read_text(p)
+    new = re.sub(r"(?m)^FromLanguage=.*$", "FromLanguage=" + lang, txt)
+    if new != txt:
+        _write_text(p, new, bom)
+    return new != txt
+
+
+def english_version_only(texts, log=print):
+    """لعبة فيها قصتها بالإنجليزية وبلغات أخرى (Chained Echoes): نترجم الإنجليزية وحدها. لغة أخرى تُستبعد فقط إن كان
+    حجمها يقارب الإنجليزية (نسخة كاملة)، ولا يُستبعد من النصوص إلا الواضح أنه منها. وإلا يبقى كل شيء كما هو."""
+    langs = [text_lang(s) for s in texts]
+    n = {k: langs.count(k) for k in set(langs) if k}
+    en = n.get("en", 0)
+    drop = {k for k, c in n.items() if k != "en" and en >= 100 and c >= 0.3 * en}
+    if not drop:
+        return texts
+    out = [s for s, k in zip(texts, langs) if k not in drop]
+    log("اللعبة بعدة لغات (%s): تُرجمت النسخة الإنجليزية فقط، وتُرك %d نصاً من اللغات الأخرى" % (
+        "، ".join(sorted(drop)), len(texts) - len(out)))
+    return out
+
+
+def unity_assets_extract(root, log=print, src_lang="en", progress=None, write_index=True):
+    """نصوص ملفات اللعبة بلغتها. تلقائي: الإنجليزية إن وُجدت، وإلا (نصوص قليلة) نبحث عن اليابانية فالصينية فالكورية."""
+    if (src_lang or "auto").strip().lower() not in ("", "auto"):
+        return _unity_assets_scan(root, log, src_lang, progress, write_index=write_index)
+    texts = _unity_assets_scan(root, log, "auto", progress, write_index=write_index)
+    # لا نجمع اللغات الآسيوية معاً: لعبة بالإنجليزية واليابانية والصينية والكورية فيها ثلاثة أضعاف الإنجليزية
+    seen, (_u, data_dir) = _unity_assets_scan.cjk, _uf_data_dir(root)
+    folders = {seg.split("_")[0] for p, _k in (_uf_candidates(data_dir) if data_dir and len(texts) < UF_WEAK_TEXTS else ())
+               for seg in re.split(r"[\\/.]", os.path.relpath(p, data_dir).lower()) if UF_LANG_SEG.match(seg)}
+    for lang in UF_CJK_LANGS:
+        if not (seen.get(lang, 0) >= 40 and seen[lang] > 2 * len(texts) or lang in folders):
+            continue
+        got = _unity_assets_scan(root, lambda *_: None, lang, progress, write_index=write_index)
+        n = sum(1 for s in got if UF_CJK.search(s))
+        if n >= 40 and n > 2 * (len(got) - n):  # كلمات إنجليزية قليلة (Start وSave) لا تعني نسخة إنجليزية
+            log("اللعبة بلا نسخة إنجليزية: وُجد %d نص (%s)" % (len(got), lang))
+            return got
+        if write_index:
+            _unity_assets_scan(root, lambda *_: None, "auto", progress, write_index=True)  # الفهرس للنتيجة المعتمدة
+    return texts
+
+
+def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
+    _unity_assets_scan.cjk = {}
     if not data_dir or not os.path.isdir(data_dir):
         return []
     files = [(p, k) for p, k in _uf_candidates(data_dir) if not _uf_other_lang_path(os.path.relpath(p, data_dir), src_lang)]
@@ -12155,8 +12261,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
             plan.append((p, kind, rel, None, None, ce))
             reused += 1
             continue
-        if kind == "bundle" and not getattr(unity_assets_extract, "_lz4", False):
-            unity_assets_extract._lz4 = True  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة): مرة واحدة فقط
+        if kind == "bundle" and not getattr(_unity_assets_scan, "_lz4", False):
+            _unity_assets_scan._lz4 = True  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة): مرة واحدة فقط
             _ensure_module("lz4", "lz4", lambda *_: None)
         try:
             sfs, h = _uf_open(src, kind, log)
@@ -12175,7 +12281,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         for _p, _k, _r, _sfs, h, _ce in plan:
             if h is not None:
                 _uf_close(h)
-        return unity_assets_extract(root, log, src_lang, progress, _nocache=True, write_index=write_index)
+        return _unity_assets_scan(root, log, src_lang, progress, _nocache=True, write_index=write_index)
     if reused:
         log("Unity: %d ملف لم يتغير منذ آخر فحص (لا يُفتح من جديد)" % reused)
     texts, seen, index, fonts = [], set(), {}, 0
@@ -12213,6 +12319,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         fi = {"kind": kind, "nodes": {}}
         f_texts, f_fonts, f_fdiag, f_diag, f_mb = [], 0, [], [], {}
         f_seen = set()
+        _UF_CJK_SEEN.clear()
         for node, sf in sfs:
             sf_fonts = {}  # pathID ← اسم الخط: لمعرفة مصدر كل خط TextMeshPro
             for o in sf.objects:
@@ -12282,7 +12389,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
             diag.extend(f_diag)
         _mb_merge(mb_diag, f_mb)
         ce.update(index=fi if fi["nodes"] else None, texts=f_texts, fonts=f_fonts, fdiag=f_fdiag[:20],
-                  diag=f_diag, mb=f_mb)
+                  diag=f_diag, mb=f_mb, cjk=[_cjk_script(s) for s in _UF_CJK_SEEN])
         if ce.get("sig"):
             new_cache[rel] = ce
     try:
@@ -12291,6 +12398,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
                                         ensure_ascii=False))
     except Exception:  # noqa
         pass
+    _all = [x for ce_ in new_cache.values() for x in ce_.get("cjk") or []]
+    _unity_assets_scan.cjk = {k: _all.count(k) for k in UF_CJK_LANGS}
     sql = {}
     for p in _uf_sqlite_files(data_dir):
         rel = os.path.relpath(p, root)
@@ -12325,6 +12434,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         except Exception as e:  # noqa
             fdiag.append("IL2CPP metadata: %s" % e)
             log("نصوص كود اللعبة (IL2CPP): %s" % e)
+    if uf_src_lang(src_lang) == "en":
+        texts = english_version_only(texts, log)
     if not write_index:  # قراءة فقط (ترجمة مسبقة لإضافة XUnity): لا فهرس، فلا يُكتب شيء داخل ملفات اللعبة
         log("Unity: %d نص في ملفات اللعبة (قراءة فقط)" % len(texts))
         return texts
@@ -21989,6 +22100,9 @@ ITCH_GROUPS = (
                     ("duration-hours", "ساعات"), ("duration-days", "أيام"))),
     ("اللاعبون", (("local-multiplayer", "جماعي على الجهاز نفسه"), ("multiplayer-server", "جماعي عبر الإنترنت"),
                   ("multiplayer-adhoc", "جماعي على الشبكة"))))
+# وسوم الكبار: لا يذكرها itch.io في قائمة وسومه، وصفحاتها موجودة فيه
+ITCH_ADULT = (("tag-adult", "Adult"), ("tag-nsfw", "NSFW"), ("tag-erotic", "Erotic"), ("tag-eroge", "Eroge"))
+SHOP_ADULT_RX = re.compile(r"adult|nsfw|erotic|eroge|hentai|porn|\bsex|lewd|18", re.I)
 STEAM_GENRES = ("Action", "Adventure", "RPG", "Strategy", "Simulation", "Casual", "Indie", "Sports", "Racing", "Puzzle",
                 "Platformer", "Shooter", "Fighting", "Horror", "Survival", "Visual Novel", "Roguelike", "Metroidvania",
                 "Point & Click", "Hidden Object", "Card Game", "Board Game", "Tower Defense", "City Builder", "MMORPG",
@@ -22025,7 +22139,7 @@ moddable=قابلة للتعديل|remake=إعادة صنع|remaster=نسخة م
 violent=عنف|gore=دموية|mature=للبالغين|nudity=عُري|sexual content=محتوى جنسي|achievements=إنجازات|good old game=ألعاب قديمة جيدة
 superpowers=قوى خارقة|mystery dungeon=زنزانة غامضة|dungeon crawler=زنزانات|creature collector=جمع مخلوقات|voiced=أصوات
 animated=مشاهد متحركة|2dcg=رسوم 2D|3dcg=رسوم 3D|2d game=لعبة 2D|3d game=لعبة 3D|male protagonist=بطل ذكر|school setting=مدرسة
-single=لاعب واحد|multi=جماعي|coop=تعاوني|leaderboards=لوحات صدارة|controller support=دعم يد التحكم|cloud saves=حفظ سحابي
+adult=للكبار|erotic=إيروتيكية|single=لاعب واحد|multi=جماعي|coop=تعاوني|leaderboards=لوحات صدارة|controller support=دعم يد التحكم|cloud saves=حفظ سحابي
 in game overlay=واجهة GOG أثناء اللعب|overlay=واجهة GOG أثناء اللعب|galaxy multiplayer=جماعي عبر Galaxy""".replace("\n", "|").split("|"))
 
 
@@ -22033,6 +22147,34 @@ def shop_tag_ar(name):
     """اسم الوسم بالعربية إن عُرف، وإلا كما هو في المتجر."""
     n = re.sub(r"[\s\-_]+", " ", (name or "").replace("’", "'")).strip()
     return TAGS_AR.get(n.lower()) or n
+
+
+def itch_tag_slug(name):
+    """اسم الوسم ← مساره في itch.io («2.5D» ← tag-25d)."""
+    s = re.sub(r"[^a-z0-9]+", "-", re.sub(r"[.'’]", "", (name or "").lower())).strip("-")
+    return "tag-" + s if s else ""
+
+
+def itch_all_tags():
+    """كل وسوم itch.io: قائمة التصفّح، ثم ما تزيده صفحات الوسوم نفسها، ثم وسوم الكبار."""
+    from concurrent.futures import ThreadPoolExecutor
+    d = json.loads(_http_text("https://itch.io/tags.json?format=browse&classification=game", timeout=25))
+    r = [(t["url"].strip("/"), t["name"], bool(t.get("primary"))) for t in d["tags"] if t.get("name") and t.get("url")]
+    out = dict((v, n) for v, n, _p in sorted(r, key=lambda x: not x[2]))
+
+    def page(i):
+        try:
+            return _http_text("https://itch.io/tags?page=%d" % i, timeout=25)
+        except Exception:  # noqa — صفحة ناقصة لا تمنع البقية
+            return ""
+    first = page(1)
+    last = min(40, max([int(x) for x in re.findall(r"tags\?page=(\d+)", first)] or [1]))
+    with ThreadPoolExecutor(4) as ex:
+        for pg in [first] + list(ex.map(page, range(2, last + 1))):
+            for v, n in re.findall(r'href="(?:https://itch\.io)?/games/(tag-[\w-]+)"[^>]*>([^<]{2,40})</a>', pg):
+                out.setdefault(v, html_text(n))
+    items = list(out.items())
+    return items[:8] + [x for x in ITCH_ADULT if x[0] not in out] + items[8:]
 
 
 def shop_cache(name, make, days=7):
@@ -22076,13 +22218,9 @@ def shop_facets(kind):
                grp("status", "الحالة", [(ids[n], t) for n, t in F95_STATUS.items() if n in ids]),
                grp("tags", "الوسوم", tags, True)]
     elif kind == "itch":
-        def load():
-            d = json.loads(_http_text("https://itch.io/tags.json?format=browse&classification=game", timeout=25))
-            r = [(t["url"].strip("/"), t["name"], bool(t.get("primary"))) for t in d["tags"] if t.get("name") and t.get("url")]
-            return [x[:2] for x in sorted(r, key=lambda x: not x[2])]
         known = {v for _t, items in ITCH_GROUPS for v, _n in items}
-        tags = [x for x in shop_cache("itch_tags", load) or [] if x[0] not in known]
-        out = [grp(t, t, items) for t, items in ITCH_GROUPS] + [grp("tags", "الوسوم", ar(tags), True)]
+        tags = [x for x in shop_cache("itch_tags2", itch_all_tags) or [] if x[0] not in known]
+        out = [grp(t, t, items) for t, items in ITCH_GROUPS] + [dict(grp("tags", "الوسوم", ar(tags), True), free=itch_tag_slug)]
     elif kind == "steam":
         tags = shop_cache("steam_tags", lambda: [(str(x["tagid"]), x["name"]) for x in json.loads(_http_text(
             "https://store.steampowered.com/tagdata/populartags/english", timeout=25))]) or []
@@ -26459,6 +26597,10 @@ def arabize_game(folder, cfg, cb):
                 prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
             except Exception as e:  # noqa
                 cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
+        if (src_lang or "auto") == "auto":
+            _cl = cjk_main_lang(prefill or offline)
+            if _cl:
+                xunity_set_source(info["root"], _cl)
         keys, mem = unity_load(info)
         if prefill:
             ks = set(keys)
@@ -31544,6 +31686,10 @@ def qt_gui():
             q = self.find.text().strip().lower()
             on = self.sel.get("tags") or []
             items = [x for x in g["items"] if q in x[1].lower() or q in x[2].lower()] if q else g["items"]
+            free = g.get("free")  # متجر يقبل أي وسم: ما ليس في القائمة يُجرَّب كما كتبته
+            val = free(q) if free and q else ""
+            if val and not any(x[0] == val for x in g["items"]):
+                items = items + [(val, "جرّب الوسم «%s»" % q, q)]
             cut = items if q or self.all_tags else items[:self.FEW]
             cut = [x for x in g["items"] if x[0] in on] + [x for x in cut if x[0] not in on]  # المختارة أولاً دائماً
             self.add_chips(self.tag_row, g, cut)
@@ -31561,6 +31707,9 @@ def qt_gui():
 
         def pick(self, g, val):
             now = self.sel.get(g["id"]) or []
+            if val not in now and not any(x[0] == val for x in g["items"]):  # وسم كتبته بنفسك: يبقى في القائمة
+                q = self.find.text().strip()
+                g["items"].append((val, q, q))
             self.sel[g["id"]] = [x for x in now if x != val] if val in now else (now if g["multi"] else []) + [val]
             self.sync()
             self.on_change()
@@ -42592,7 +42741,24 @@ def qt_gui():
                 self._glass = FacetPanel(self.centralWidget(), self.shop_filter_btn, fac, self.shop_sel[self.shop], self.shop_sel_changed)
 
 
+        def shop_adult_ok(self):
+            """وسم للكبار في itch.io: الموقع يطلب تأكيد العمر، فنسأل المستخدم مرة ونحفظ جوابه. لا: يُلغى الوسم."""
+            sel = self.shop_sel[self.shop]
+            bad = [v for v in sel.get("tags") or [] if SHOP_ADULT_RX.search(v)] if self.shop == "itch" else []
+            if not bad or cfg.get("adult_ok"):
+                return
+            if QtWidgets.QMessageBox.question(self, "ألعاب للكبار", "هذا الوسم لألعاب الكبار. هل عمرك 18 سنة أو أكثر؟") == \
+                    QtWidgets.QMessageBox.StandardButton.Yes:
+                cfg["adult_ok"] = True
+                save_cfg(cfg)
+                return
+            sel["tags"] = [v for v in sel["tags"] if v not in bad]
+            if getattr(self, "_glass", None) is not None:
+                self._glass.sync()
+
+
         def shop_sel_changed(self):
+            self.shop_adult_ok()
             self.shop_filter_label()
             self.shop_search_t.start()  # عدة اختيارات متتالية: طلب واحد
 
@@ -42611,16 +42777,24 @@ def qt_gui():
             if self.shop != g["shop"]:
                 self.open_shop(g["shop"])
             want = name.lower().replace("-", " ")
+            hit = None
             for grp in self.shop_fac.get(self.shop) or []:
-                for v, _t, orig in grp["items"]:
-                    if orig.lower().replace("-", " ") == want or _t == name:
-                        self.shop_sel[self.shop] = {grp["id"]: [v]}
-                        self.shop_search.clear()
-                        self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
-                        self.shop_filter_label()
-                        self.shop_load()
-                        self.go(7)
-                        return
+                hit = hit or next(((grp["id"], v) for v, t, orig in grp["items"]
+                                   if orig.lower().replace("-", " ") == want or t == name), None)
+                if not hit and grp.get("free") and grp["free"](name):  # وسم ليس في القائمة: مساره من اسمه
+                    grp["items"].append((grp["free"](name), shop_tag_ar(name), name))
+                    hit = (grp["id"], grp["free"](name))
+            if not hit:
+                return
+            self.shop_sel[self.shop] = {hit[0]: [hit[1]]}
+            self.shop_adult_ok()
+            if not self.shop_sel[self.shop][hit[0]]:
+                return
+            self.shop_search.clear()
+            self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
+            self.shop_filter_label()
+            self.shop_load()
+            self.go(7)
 
 
         def shop_load(self, more=False):
@@ -49564,7 +49738,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6724), ('engines/html_unreal_wolf.py', 7152), ('engines/godot_kirikiri.py', 8496), ('engines/libgdx_java.py', 9281), ('platform/install_patches.py', 9968), ('engines/unity_infile.py', 11013), ('engines/fonts_live_hooks.py', 12874), ('engines/renpy_runtime.py', 14440), ('engines/renpy_web.py', 15411), ('translation/original_mode.py', 15515), ('translation/names_live_server.py', 15664), ('translation/controller.py', 16273), ('library/library.py', 17208), ('library/covers_sgdb.py', 18106), ('library/youtube.py', 19219), ('library/versions_discovery.py', 19361), ('library/stores.py', 19931), ('library/storage.py', 21012), ('library/downloads.py', 21204), ('library/game_versions.py', 21795), ('library/shops.py', 21958), ('runners/wine_nwjs.py', 22508), ('runners/qsp_mkxp.py', 23325), ('runners/godot_runner.py', 24672), ('runners/love_nw_runner.py', 24814), ('runners/electron_runner.py', 24995), ('support/reports.py', 25112), ('engines/renpy_sdk_xunity.py', 25799), ('translation/arabize_game.py', 26399), ('screen/screen_core.py', 26866), ('ui/cli.py', 28821), ('ui/tk_gui.py', 28886), ('ui/qt_config.py', 29451), ('ui/qt_start.py', 29983), ('ui/widgets_basic.py', 30170), ('ui/widgets_pages.py', 32155), ('bigscreen/big_shelf.py', 34013), ('ui/screen_overlay.py', 34331), ('ui/web_portal.py', 35113), ('ui/main_window.py', 35164), ('bigscreen/main_bigscreen.py', 35505), ('ui/main_library.py', 35645), ('ui/main_game_page.py', 36421), ('ui/main_game_quality.py', 37447), ('ui/main_operations.py', 37608), ('ui/main_downloads.py', 38912), ('ui/main_game_update.py', 39478), ('ui/main_play.py', 39727), ('ui/main_screen.py', 40218), ('update/main_update.py', 40754), ('ui/main_accounts_media.py', 40899), ('ui/main_stores.py', 41695), ('ui/main_shops.py', 42402), ('ui/main_web.py', 43046), ('ui/main_pages.py', 43292), ('ui/main_settings_extra.py', 44409), ('ui/main_nav.py', 44898), ('ui/main_jobs.py', 45108), ('ui/main_editor.py', 45865), ('ui/main_shared.py', 46243), ('bigscreen/gamepad.py', 46569), ('ui/qt_run.py', 47706), ('update/runtime_update.py', 47873), ('update/web_helper.py', 48088), ('update/sync.py', 48460), ('library/shared_library.py', 48690), ('update/icons.py', 49106), ('update/launch.py', 49568)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6724), ('engines/html_unreal_wolf.py', 7152), ('engines/godot_kirikiri.py', 8496), ('engines/libgdx_java.py', 9281), ('platform/install_patches.py', 9968), ('engines/unity_infile.py', 11013), ('engines/fonts_live_hooks.py', 12985), ('engines/renpy_runtime.py', 14551), ('engines/renpy_web.py', 15522), ('translation/original_mode.py', 15626), ('translation/names_live_server.py', 15775), ('translation/controller.py', 16384), ('library/library.py', 17319), ('library/covers_sgdb.py', 18217), ('library/youtube.py', 19330), ('library/versions_discovery.py', 19472), ('library/stores.py', 20042), ('library/storage.py', 21123), ('library/downloads.py', 21315), ('library/game_versions.py', 21906), ('library/shops.py', 22069), ('runners/wine_nwjs.py', 22646), ('runners/qsp_mkxp.py', 23463), ('runners/godot_runner.py', 24810), ('runners/love_nw_runner.py', 24952), ('runners/electron_runner.py', 25133), ('support/reports.py', 25250), ('engines/renpy_sdk_xunity.py', 25937), ('translation/arabize_game.py', 26537), ('screen/screen_core.py', 27008), ('ui/cli.py', 28963), ('ui/tk_gui.py', 29028), ('ui/qt_config.py', 29593), ('ui/qt_start.py', 30125), ('ui/widgets_basic.py', 30312), ('ui/widgets_pages.py', 32304), ('bigscreen/big_shelf.py', 34162), ('ui/screen_overlay.py', 34480), ('ui/web_portal.py', 35262), ('ui/main_window.py', 35313), ('bigscreen/main_bigscreen.py', 35654), ('ui/main_library.py', 35794), ('ui/main_game_page.py', 36570), ('ui/main_game_quality.py', 37596), ('ui/main_operations.py', 37757), ('ui/main_downloads.py', 39061), ('ui/main_game_update.py', 39627), ('ui/main_play.py', 39876), ('ui/main_screen.py', 40367), ('update/main_update.py', 40903), ('ui/main_accounts_media.py', 41048), ('ui/main_stores.py', 41844), ('ui/main_shops.py', 42551), ('ui/main_web.py', 43220), ('ui/main_pages.py', 43466), ('ui/main_settings_extra.py', 44583), ('ui/main_nav.py', 45072), ('ui/main_jobs.py', 45282), ('ui/main_editor.py', 46039), ('ui/main_shared.py', 46417), ('bigscreen/gamepad.py', 46743), ('ui/qt_run.py', 47880), ('update/runtime_update.py', 48047), ('update/web_helper.py', 48262), ('update/sync.py', 48634), ('library/shared_library.py', 48864), ('update/icons.py', 49280), ('update/launch.py', 49742)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

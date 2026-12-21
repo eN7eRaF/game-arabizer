@@ -2496,6 +2496,76 @@ class UnityMemoryKept(unittest.TestCase):
         self.assertTrue(APP.game_update_check(g)["sig"])
 
 
+class GameSourceLanguage(unittest.TestCase):
+    """لعبة بعدة لغات: الإنجليزية فقط. ولعبة يابانية فقط: نصوصها كلها (كانت لا تُقرأ أبداً في Unity)."""
+    EN = ["You have to find the key number %d in the old house." % i for i in range(200)]
+    DE = ["Du hast den Schlüssel %d nicht in der Stadt gefunden." % i for i in range(200)]
+    JA = ["勇者よ、%d番目の鍵を探しに行くのだ。" % i for i in range(200)]
+    ZH = ["勇士，你必须找到第%d把钥匙。" % i for i in range(200)]
+
+    def _extract(self, by_file, lang="auto"):
+        g = tempfile.mkdtemp(prefix="srclang-")
+        d = os.path.join(g, "Game_Data")
+        for n in by_file:
+            os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True)
+            _write(os.path.join(d, n), "x")
+
+        class SF:
+            name, externals = "cab", []
+            objects = [(1, 0, 10, APP.UF_CLASS_TEXTASSET)]
+
+            def obj_data(self, o):
+                return b"x"
+        cur = []
+        saved = {k: getattr(APP, k) for k in ("_uf_open", "_uf_object_texts", "_uf_data_dir", "_uf_candidates",
+                                              "_ensure_module", "_uf_mono_scripts")}
+        try:
+            APP._ensure_module = lambda *a: None
+            APP._uf_mono_scripts = lambda *a: None
+            APP._uf_data_dir = lambda root: ({}, d)
+            APP._uf_candidates = lambda dd: [(os.path.join(d, n), "bundle") for n in by_file]
+
+            def op(src, kind, log=None):
+                cur[:] = [os.path.relpath(src, d).replace(os.sep, "/"), SF()]
+                sf = SF()
+                sf.name = cur[0]
+                return [("n", sf)], None
+            APP._uf_open = op
+            APP._uf_object_texts = lambda sf, o, data, scripts, sl: [(0, 0, s) for s in by_file[sf.name]
+                                                                     if APP._uf_wanted(s, True, sl)]
+            return APP.unity_assets_extract(g, log=lambda *_: None, src_lang=lang, write_index=False)
+        finally:
+            for k, v in saved.items():
+                setattr(APP, k, v)
+            shutil.rmtree(g, ignore_errors=True)
+
+    def test_english_version_only(self):
+        self.assertEqual(self._extract({"a.bundle": self.EN + self.DE + ["Rezept"]}), self.EN + ["Rezept"])
+        few = self.EN + self.DE[:20]  # جمل ألمانية قليلة: قد تكون من القصة نفسها
+        self.assertEqual(self._extract({"a.bundle": few}), few)
+        self.assertEqual(self._extract({"a.bundle": self.DE}), self.DE)  # ألمانية فقط
+
+    def test_japanese_only(self):
+        ui = ["Start Game", "Save Data"]
+        self.assertEqual(self._extract({"a.bundle": self.JA + ui}), self.JA + ui)
+        self.assertEqual(self._extract({"text/ja/a.bundle": self.JA, "ui.bundle": ui}), self.JA + ui)
+        self.assertEqual(self._extract({"a.bundle": self.JA}, "ja"), self.JA)
+
+    def test_english_with_asian_versions(self):
+        self.assertEqual(self._extract({"a.bundle": self.EN + self.JA + self.ZH}), self.EN)
+        self.assertEqual(self._extract({"a.bundle": self.EN, "text/ja/b.bundle": self.JA}), self.EN)
+
+    def test_live_plugin_source(self):
+        self.assertEqual([APP.cjk_main_lang(x) for x in (self.JA, self.ZH, self.EN + self.JA[:50])], ["ja", "zh", None])
+        g = tempfile.mkdtemp(prefix="xu-")
+        p = os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini")
+        os.makedirs(os.path.dirname(p))
+        _write(p, "[General]\nLanguage=ar\nFromLanguage=en\n")
+        self.assertTrue(APP.xunity_set_source(g, "ja"))
+        self.assertIn("\nLanguage=ar\nFromLanguage=ja\n", _read(p))
+        shutil.rmtree(g, ignore_errors=True)
+
+
 class FaithfulTranslation(unittest.TestCase):
     """طلب المستخدم: الأشياء بأسمائها كما أرادها الكاتب، بلا تلطيف."""
 
@@ -5408,6 +5478,9 @@ class Shops(unittest.TestCase):
 
         def http(u, timeout=0):
             urls.append(u)
+            if "itch.io/tags?page=" in u:
+                return '<a href="/tags?page=2">2</a>' + ('<a href="/games/tag-cozy-cat">Cozy Cat</a>' if u.endswith("2") else
+                                                         '<a href="/games/tag-a/tag-b">x</a>')
             if "tags.json" in u:
                 return json.dumps({"tags": [{"name": "4X", "url": "/tag-4x"}, {"url": "/x"},
                                             {"name": "Horror", "url": "/tag-horror", "primary": True}]})
@@ -5423,7 +5496,10 @@ class Shops(unittest.TestCase):
             APP.f95_meta = lambda: {"prefixes": {"7": "Ren'Py", "13": "VN"}, "tags": {"5": "Zed", "6": "romance"}}
             get = lambda k: {g["id"]: g["items"] for g in APP.shop_facets(k)}  # noqa: E731
             it = get("itch")
-            self.assertEqual(it["tags"], [("tag-horror", "رعب", "Horror"), ("tag-4x", "استراتيجية توسع", "4X")])
+            self.assertEqual(it["tags"][:2], [("tag-horror", "رعب", "Horror"), ("tag-4x", "استراتيجية توسع", "4X")])
+            self.assertIn(("tag-adult", "للكبار", "Adult"), it["tags"])  # ليس في قائمة الموقع، وصفحته موجودة فيه
+            self.assertIn(("tag-cozy-cat", "Cozy Cat", "Cozy Cat"), it["tags"])  # من صفحات الوسوم
+            self.assertEqual([APP.itch_tag_slug(x) for x in ("2.5D", "Dating Sim", "رعب")], ["tag-25d", "tag-dating-sim", ""])
             self.assertEqual(len(it["النوع"]), 18)
             st = get("steam")
             self.assertEqual((st["genre"], st["tags"]), ([("19", "حركة", "Action")], [("7", "Zed Thing", "Zed Thing")]))

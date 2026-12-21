@@ -62,6 +62,10 @@ def arabize_game(folder, cfg, cb):
                 prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
             except Exception as e:  # noqa
                 cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
+        if (src_lang or "auto") == "auto":
+            _cl = cjk_main_lang(prefill or offline)
+            if _cl:
+                xunity_set_source(info["root"], _cl)
         keys, mem = unity_load(info)
         if prefill:
             ks = set(keys)

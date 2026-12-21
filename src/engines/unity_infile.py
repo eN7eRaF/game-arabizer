@@ -739,6 +739,14 @@ UF_LANG_SEG = re.compile(r"^(de|fr|it|es|es_n|es_la|pt|pt_br|br|ko|kr|ja|jp|zh|z
                          r"ru|pl|tr|th|vi|id|nl|sv|fi|da|no|cs|hu|uk|ar)$", re.I)
 
 
+UF_CJK_LANGS = ("ja", "zh", "ko")
+_UF_CJK_SEEN = set()  # جمل آسيوية مرّت في الملف الجاري فحصه بلغة «تلقائي»
+
+
+def _cjk_script(s):
+    return "ja" if re.search("[\u3040-\u30ff]", s) else "ko" if re.search("[\uac00-\ud7af]", s) else "zh"
+
+
 def uf_src_lang(src_lang):
     """لغة المصدر لاختيار ملفات اللغة: «تلقائي» = الإنجليزية (وإلا استُبعدت ‎.../text/en مع باقي اللغات
     فلم تُستخرج قصة Digimon Survive)."""
@@ -801,6 +809,8 @@ def _uf_text_ok(s, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
     if src_lang in ("en", "", "auto") and UF_CJK.search(s):
+        if _uf_cjk_wanted(s.strip(), False):
+            _UF_CJK_SEEN.add(s.strip())
         return False
     t = s.strip()
     if " " not in t and ("_" in t or UF_PASCAL.fullmatch(t) or re.search(r"[A-Za-z]\d|\d[A-Za-z]", t)):
@@ -808,12 +818,27 @@ def _uf_text_ok(s, src_lang="en"):
     return True
 
 
+def _uf_cjk_wanted(t, liberal):
+    """جملة يابانية أو صينية أو كورية؟ قواعد الإنجليزية (المسافات والحروف الكبيرة) لا تنطبق عليها."""
+    if UF_CODE.search(t):
+        return False
+    letters = [c for c in t if c.isalpha()]
+    n = len(UF_CJK.findall(t))
+    if not letters or n < 0.5 * len(letters):
+        return False
+    return liberal or n >= 2 and (t[-1:] in "。！？…」』♪～.!?" or n >= 8)
+
+
 def _uf_wanted(s, liberal, src_lang="en"):
     if not looks_translatable(s) or len(s) > 20000:
         return False
     t = s.strip()
+    if uf_src_lang(src_lang) in UF_CJK_LANGS and UF_CJK.search(t):
+        return _uf_cjk_wanted(t, liberal)
     if src_lang in ("en", "", "auto"):
         if UF_CJK.search(s):
+            if _uf_cjk_wanted(t, False):
+                _UF_CJK_SEEN.add(t)  # لا نأخذه الآن، ونعدّه: قد تكون هذه لغة اللعبة الوحيدة
             return False
         letters = [c for c in t if c.isalpha()]
         if not letters or sum(1 for c in letters if c.isascii()) < 0.9 * len(letters):
@@ -950,7 +975,7 @@ def _uf_story_ok(s, src_lang="en"):
     if not _uf_wanted(s, True, src_lang):
         return False
     t = s.strip()
-    return len(t.split()) >= 2 or t[-1:] in ".!?…"
+    return len(t.split()) >= 2 or t[-1:] in ".!?…。！？」』" or len(UF_CJK.findall(t)) >= 6
 
 
 def _uf_object_texts(sf, o, data, scripts, src_lang):
@@ -1106,9 +1131,90 @@ def unity_weak_reason(root, n_texts):
 UF_SCAN_CACHE = "unity_scan_cache.json"
 
 
-def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
+# كلمات شائعة لا تخلو منها جملة عادية: تكفي للتفريق بين لغات الحروف اللاتينية
+_LANG_WORDS = {k: set(v.split()) for k, v in {
+    "en": "the and you is are of to it that this for with your have not what was be i we my can will do me on in he she they",
+    "de": "der die das und ist nicht ich du sie wir ein eine mit für auf den dem zu es sich was wie hast habe kann keine wird",
+    "fr": "l d qu n à au aux en le la les et est vous je tu nous un une des pour dans que qui ne pas avec ce cette sur il elle votre être du",
+    "es": "el los las y es usted yo tú un una para en que no con por este esta se lo su pero más como está del",
+    "it": "il gli e è che non un una per in con sono ho hai questo questa del della si ma come mi ti di",
+    "pt": "o os as e é você eu não um uma para em que com por este esta se seu mas mais como está do da",
+    "pl": "i w nie jest to się na z że do co jak ja ty mam ale tak był być dla",
+    "tr": "ve bir bu ne için ben sen değil ile çok var yok da de mi ama daha gibi",
+    "nl": "de het een en is niet ik je wij van op dat met voor zijn heb wat maar ook"}.items()}
+
+
+def text_lang(s):
+    """لغة جملة لاتينية من كلماتها الشائعة، أو None إن لم تكن واضحة (كلمة أو كلمتان، أو تعادل)."""
+    ws = re.findall(r"[^\W\d_]+", s.lower())
+    if len(ws) < 3:
+        return None
+    n = sorted(((sum(1 for w in ws if w in v), k) for k, v in _LANG_WORDS.items()), reverse=True)
+    return n[0][1] if n[0][0] >= 2 and n[0][0] > n[1][0] else None
+
+
+def cjk_main_lang(texts):
+    """لغة لعبة نصوصها آسيوية في معظمها: ja أو ko أو zh، وإلا None."""
+    c = [s for s in texts if UF_CJK.search(s)]
+    if len(c) < 40 or len(c) < 0.6 * len(texts):
+        return None
+    n = [_cjk_script(s) for s in c]
+    return next((k for k in ("ja", "ko") if n.count(k) > 0.3 * len(c)), "zh")
+
+
+def xunity_set_source(root, lang):
+    """لغة اللعبة لإضافة الترجمة أثناء اللعب (كانت الإنجليزية دائماً في الوضع التلقائي)."""
+    p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    if not lang or not os.path.isfile(p):
+        return False
+    txt, bom = _read_text(p)
+    new = re.sub(r"(?m)^FromLanguage=.*$", "FromLanguage=" + lang, txt)
+    if new != txt:
+        _write_text(p, new, bom)
+    return new != txt
+
+
+def english_version_only(texts, log=print):
+    """لعبة فيها قصتها بالإنجليزية وبلغات أخرى (Chained Echoes): نترجم الإنجليزية وحدها. لغة أخرى تُستبعد فقط إن كان
+    حجمها يقارب الإنجليزية (نسخة كاملة)، ولا يُستبعد من النصوص إلا الواضح أنه منها. وإلا يبقى كل شيء كما هو."""
+    langs = [text_lang(s) for s in texts]
+    n = {k: langs.count(k) for k in set(langs) if k}
+    en = n.get("en", 0)
+    drop = {k for k, c in n.items() if k != "en" and en >= 100 and c >= 0.3 * en}
+    if not drop:
+        return texts
+    out = [s for s, k in zip(texts, langs) if k not in drop]
+    log("اللعبة بعدة لغات (%s): تُرجمت النسخة الإنجليزية فقط، وتُرك %d نصاً من اللغات الأخرى" % (
+        "، ".join(sorted(drop)), len(texts) - len(out)))
+    return out
+
+
+def unity_assets_extract(root, log=print, src_lang="en", progress=None, write_index=True):
+    """نصوص ملفات اللعبة بلغتها. تلقائي: الإنجليزية إن وُجدت، وإلا (نصوص قليلة) نبحث عن اليابانية فالصينية فالكورية."""
+    if (src_lang or "auto").strip().lower() not in ("", "auto"):
+        return _unity_assets_scan(root, log, src_lang, progress, write_index=write_index)
+    texts = _unity_assets_scan(root, log, "auto", progress, write_index=write_index)
+    # لا نجمع اللغات الآسيوية معاً: لعبة بالإنجليزية واليابانية والصينية والكورية فيها ثلاثة أضعاف الإنجليزية
+    seen, (_u, data_dir) = _unity_assets_scan.cjk, _uf_data_dir(root)
+    folders = {seg.split("_")[0] for p, _k in (_uf_candidates(data_dir) if data_dir and len(texts) < UF_WEAK_TEXTS else ())
+               for seg in re.split(r"[\\/.]", os.path.relpath(p, data_dir).lower()) if UF_LANG_SEG.match(seg)}
+    for lang in UF_CJK_LANGS:
+        if not (seen.get(lang, 0) >= 40 and seen[lang] > 2 * len(texts) or lang in folders):
+            continue
+        got = _unity_assets_scan(root, lambda *_: None, lang, progress, write_index=write_index)
+        n = sum(1 for s in got if UF_CJK.search(s))
+        if n >= 40 and n > 2 * (len(got) - n):  # كلمات إنجليزية قليلة (Start وSave) لا تعني نسخة إنجليزية
+            log("اللعبة بلا نسخة إنجليزية: وُجد %d نص (%s)" % (len(got), lang))
+            return got
+        if write_index:
+            _unity_assets_scan(root, lambda *_: None, "auto", progress, write_index=True)  # الفهرس للنتيجة المعتمدة
+    return texts
+
+
+def _unity_assets_scan(root, log=print, src_lang="en", progress=None, _nocache=False, write_index=True):
     """يمسح ملفات اللعبة (‎.assets والحزم) ويحفظ فهرساً بأماكن النصوص والخطوط. يعيد قائمة النصوص."""
     u, data_dir = _uf_data_dir(root)
+    _unity_assets_scan.cjk = {}
     if not data_dir or not os.path.isdir(data_dir):
         return []
     files = [(p, k) for p, k in _uf_candidates(data_dir) if not _uf_other_lang_path(os.path.relpath(p, data_dir), src_lang)]
@@ -1144,8 +1250,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
             plan.append((p, kind, rel, None, None, ce))
             reused += 1
             continue
-        if kind == "bundle" and not getattr(unity_assets_extract, "_lz4", False):
-            unity_assets_extract._lz4 = True  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة): مرة واحدة فقط
+        if kind == "bundle" and not getattr(_unity_assets_scan, "_lz4", False):
+            _unity_assets_scan._lz4 = True  # فك أسرع للحزم (وإلا نفك بطريقة بطيئة مدمجة): مرة واحدة فقط
             _ensure_module("lz4", "lz4", lambda *_: None)
         try:
             sfs, h = _uf_open(src, kind, log)
@@ -1164,7 +1270,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         for _p, _k, _r, _sfs, h, _ce in plan:
             if h is not None:
                 _uf_close(h)
-        return unity_assets_extract(root, log, src_lang, progress, _nocache=True, write_index=write_index)
+        return _unity_assets_scan(root, log, src_lang, progress, _nocache=True, write_index=write_index)
     if reused:
         log("Unity: %d ملف لم يتغير منذ آخر فحص (لا يُفتح من جديد)" % reused)
     texts, seen, index, fonts = [], set(), {}, 0
@@ -1202,6 +1308,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         fi = {"kind": kind, "nodes": {}}
         f_texts, f_fonts, f_fdiag, f_diag, f_mb = [], 0, [], [], {}
         f_seen = set()
+        _UF_CJK_SEEN.clear()
         for node, sf in sfs:
             sf_fonts = {}  # pathID ← اسم الخط: لمعرفة مصدر كل خط TextMeshPro
             for o in sf.objects:
@@ -1271,7 +1378,7 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
             diag.extend(f_diag)
         _mb_merge(mb_diag, f_mb)
         ce.update(index=fi if fi["nodes"] else None, texts=f_texts, fonts=f_fonts, fdiag=f_fdiag[:20],
-                  diag=f_diag, mb=f_mb)
+                  diag=f_diag, mb=f_mb, cjk=[_cjk_script(s) for s in _UF_CJK_SEEN])
         if ce.get("sig"):
             new_cache[rel] = ce
     try:
@@ -1280,6 +1387,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
                                         ensure_ascii=False))
     except Exception:  # noqa
         pass
+    _all = [x for ce_ in new_cache.values() for x in ce_.get("cjk") or []]
+    _unity_assets_scan.cjk = {k: _all.count(k) for k in UF_CJK_LANGS}
     sql = {}
     for p in _uf_sqlite_files(data_dir):
         rel = os.path.relpath(p, root)
@@ -1314,6 +1423,8 @@ def unity_assets_extract(root, log=print, src_lang="en", progress=None, _nocache
         except Exception as e:  # noqa
             fdiag.append("IL2CPP metadata: %s" % e)
             log("نصوص كود اللعبة (IL2CPP): %s" % e)
+    if uf_src_lang(src_lang) == "en":
+        texts = english_version_only(texts, log)
     if not write_index:  # قراءة فقط (ترجمة مسبقة لإضافة XUnity): لا فهرس، فلا يُكتب شيء داخل ملفات اللعبة
         log("Unity: %d نص في ملفات اللعبة (قراءة فقط)" % len(texts))
         return texts
