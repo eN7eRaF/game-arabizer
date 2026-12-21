@@ -115,7 +115,8 @@ def reshape(s, strip_harakat=False):
 TOKEN_RE = re.compile(r"""(
     <<.*?>>                            # QSP: <<$var>>
   |
-    \\[A-Za-z]{1,8}\[[^\]\n]*\]        # RPG Maker: \C[2] \N[1] \V[10] \FS[24] — WOLF: \cself[8] \space[0]
+    \\[A-Za-z]{1,8}\d{0,3}\[[^\]\n]*\]  # RPG Maker: \C[2] \N[1] \FS[24] \F1[صورة] \MV2[150] — WOLF: \cself[8] \space[0]
+  | \\(?![nrt]<)[A-Za-z]{1,8}\d{0,3}<[^<>\n]{0,80}>   # RPG Maker: \N<الاسم> كتلة واحدة (وليس \n<b>: سطر ثم وسم)
   | \\[{}\\.|!><^$G]                   # RPG Maker: \. \| \! \{ \}
   | \\[nrt]                            # هروب حرفي \n
   | \\[A-Za-z]{2,8}(?![A-Za-z\[])       # رموز إضافات RPG Maker بلا أقواس: \dac \fb \fi
@@ -187,7 +188,9 @@ def protect(text):
 
 # رموز إضافات RPG Maker بقوس معاملها اسم ملف أو رقم: \picture[fasttravel_1] (SRD_PictureChoices)، \cself[8] ...
 # (3 أحرف فأكثر: \N[2] و\C[3] قد تُكتب كلمةً قبل الترجمة عمداً — expand_actor_codes)
-_PLUGIN_CODE_RE = re.compile(r"\\[A-Za-z]{3,8}\[[^\]\n]*\]")
+# ورموز فيها رقم أو <..>: \F1[صورة] \MV2[150] \N<الاسم> (تقرير Miyuki-san: ظهرت «N<Miyuki>1[150]» في أول الحوار)
+_PLUGIN_CODE_RE = re.compile(r"\\[A-Za-z]{3,8}\[[^\]\n]*\]|\\[A-Za-z]{1,8}\d{1,3}\[[^\]\n]*\]"
+                             r"|\\(?![nrt]<)[A-Za-z]{1,8}\d{0,3}<[^<>\n]{0,80}>")
 
 
 def code_intact(src, tr):

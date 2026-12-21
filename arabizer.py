@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.116.1"
+VERSION = "5.117.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -799,7 +799,8 @@ def reshape(s, strip_harakat=False):
 TOKEN_RE = re.compile(r"""(
     <<.*?>>                            # QSP: <<$var>>
   |
-    \\[A-Za-z]{1,8}\[[^\]\n]*\]        # RPG Maker: \C[2] \N[1] \V[10] \FS[24] — WOLF: \cself[8] \space[0]
+    \\[A-Za-z]{1,8}\d{0,3}\[[^\]\n]*\]  # RPG Maker: \C[2] \N[1] \FS[24] \F1[صورة] \MV2[150] — WOLF: \cself[8] \space[0]
+  | \\(?![nrt]<)[A-Za-z]{1,8}\d{0,3}<[^<>\n]{0,80}>   # RPG Maker: \N<الاسم> كتلة واحدة (وليس \n<b>: سطر ثم وسم)
   | \\[{}\\.|!><^$G]                   # RPG Maker: \. \| \! \{ \}
   | \\[nrt]                            # هروب حرفي \n
   | \\[A-Za-z]{2,8}(?![A-Za-z\[])       # رموز إضافات RPG Maker بلا أقواس: \dac \fb \fi
@@ -871,7 +872,9 @@ def protect(text):
 
 # رموز إضافات RPG Maker بقوس معاملها اسم ملف أو رقم: \picture[fasttravel_1] (SRD_PictureChoices)، \cself[8] ...
 # (3 أحرف فأكثر: \N[2] و\C[3] قد تُكتب كلمةً قبل الترجمة عمداً — expand_actor_codes)
-_PLUGIN_CODE_RE = re.compile(r"\\[A-Za-z]{3,8}\[[^\]\n]*\]")
+# ورموز فيها رقم أو <..>: \F1[صورة] \MV2[150] \N<الاسم> (تقرير Miyuki-san: ظهرت «N<Miyuki>1[150]» في أول الحوار)
+_PLUGIN_CODE_RE = re.compile(r"\\[A-Za-z]{3,8}\[[^\]\n]*\]|\\[A-Za-z]{1,8}\d{1,3}\[[^\]\n]*\]"
+                             r"|\\(?![nrt]<)[A-Za-z]{1,8}\d{0,3}<[^<>\n]{0,80}>")
 
 
 def code_intact(src, tr):
@@ -10561,6 +10564,27 @@ def _pe_arch(path):
         return "x64"
 
 
+def _managed_has_tmp(managed):
+    """هل في اللعبة TextMeshPro؟ من محتوى المكتبات لا من اسم ملف واحد: قبل Unity 2018 كان يأتي من متجر الأصول
+    باسم آخر (TextMeshPro-2017.3-1.0.56-Runtime.dll في Jessika's Curse) أو داخل Assembly-CSharp، فلا يُركَّب له خط
+    ويظهر كل النص مربعات."""
+    if os.path.exists(os.path.join(managed, "Unity.TextMeshPro.dll")):
+        return True
+    try:
+        names = sorted(n for n in os.listdir(managed) if n.lower().endswith(".dll")
+                       and not n.lower().startswith(("system", "mscorlib", "mono.", "unityengine")))
+    except OSError:
+        return False
+    for n in names:
+        try:
+            with open(os.path.join(managed, n), "rb") as f:
+                if b"TMP_FontAsset" in f.read():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def unity_info(root):
     """يجمع معلومات لعبة Unity: النظام، المعمارية، Mono/IL2CPP، الإصدار، TextMeshPro."""
     names = os.listdir(root)
@@ -10602,7 +10626,7 @@ def unity_info(root):
                     y = int(info["version"].split(".")[0])
                     info["year"] = 2024 if y >= 6000 else (2016 if y == 5 else y)
                     break
-        if os.path.exists(os.path.join(d, "Managed", "Unity.TextMeshPro.dll")):
+        if _managed_has_tmp(os.path.join(d, "Managed")):
             info["tmp"] = True
         else:
             meta = os.path.join(d, "il2cpp_data", "Metadata", "global-metadata.dat")
@@ -10716,18 +10740,26 @@ def _mac_unharden(app, log=print):
 
 TMP_PLUGIN_URL = "https://raw.githubusercontent.com/eN7eRaF/game-arabizer/main/unity-plugin/build/ArabizerTMPFont.dll"
 TMP_PLUGIN_NAME = "ArabizerTMPFont"
+TMP_GLYPHS_NAME = "ArabizerGlyphs.bin"  # أطلس حروف جاهز لنسخة الإضافة القديمة (tools/make_arabic_atlas.py)
 TMP_RUNTIME = "runtime|" + TMP_PLUGIN_NAME  # خيار «جرّب خطاً آخر» الخاص بالإضافة
 
 
-def _tmp_runtime_ok(u):
-    """إضافة الخط وقت التشغيل تحتاج TextMeshPro 1.4+ (Unity 2018.3+) ولعبة Mono (BepInEx 5)."""
+def _tmp_plugin_kind(u):
+    """نسخة إضافة الخط المناسبة: «modern» لـ Unity 2018.3+ (تبني الخط من ملف خط)، «legacy» لـ 5.4 حتى 2018.2
+    (TMP أقدم من 1.4 ومكتبة Unity ملف واحد: تبنيه من أطلس جاهز)، و"" حين لا تعمل (IL2CPP أو بلا TextMeshPro)."""
     if not u.get("tmp") or u.get("il2cpp"):
-        return False
+        return ""
     m = re.match(r"(\d+)\.(\d+)", u.get("version") or "")
     if not m:
-        return (u.get("year") or 0) >= 2019
-    major, minor = int(m.group(1)), int(m.group(2))
-    return major >= 2019 or (major == 2018 and minor >= 3)
+        return "modern" if (u.get("year") or 0) >= 2019 else ""
+    v = (int(m.group(1)), int(m.group(2)))
+    return "modern" if v >= (2018, 3) else "legacy" if v >= (5, 4) else ""
+
+
+def _tmp_runtime_ok(u):
+    """هل تكون الإضافة هي الخط الافتراضي؟ (2018.0–2018.2 تبقى على الحزم الجاهزة، والإضافة فيها خيار من «اختر الخط»)."""
+    kind = _tmp_plugin_kind(u)
+    return kind == "modern" or (kind == "legacy" and not (u.get("version") or "").startswith("2018."))
 
 
 def _tmp_plugin_paths(root):
@@ -10745,26 +10777,39 @@ def _tmp_plugin_enabled(root):
         return True
 
 
-def install_tmp_plugin(root, enabled=True, log=print):
-    """يركّب إضافة ArabizerTMPFont (تبني خط TextMeshPro عربياً داخل اللعبة من خط النظام وتضيفه احتياطياً
-    لكل خطوط اللعبة)، مع خط Noto Sans Arabic بجانبها احتياطاً إن لم يوجد خط عربي في النظام."""
-    import shutil
-    d, dll, cfg = _tmp_plugin_paths(root)
-    cache = os.path.join(CACHE_DIR, "downloads", TMP_PLUGIN_NAME + ".dll")
-    try:  # نحدّثها في كل تعريب (ملف صغير)، ونرجع للنسخة المحفوظة إن تعذّر الاتصال
-        data = _http_raw(TMP_PLUGIN_URL + "?t=%d" % int(time.time()), timeout=20)
-        if data[:2] != b"MZ" or len(data) < 4096:
+def _tmp_plugin_file(name, magic):
+    """ينزّل ملفاً من ملفات الإضافة ويعيد مساره. نحدّثه في كل تعريب، ونرجع للنسخة المحفوظة إن تعذّر الاتصال."""
+    cache = os.path.join(CACHE_DIR, "downloads", name)
+    try:
+        data = _http_raw(TMP_PLUGIN_URL.rsplit("/", 1)[0] + "/%s?t=%d" % (name, int(time.time())), timeout=20)
+        if not data.startswith(magic) or len(data) < 4096:
             raise RuntimeError("ملف غير صالح")
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         with open(cache + ".tmp", "wb") as f:
             f.write(data)
         os.replace(cache + ".tmp", cache)
-    except Exception as ex:  # noqa
+    except Exception:  # noqa
         if not os.path.isfile(cache):
-            log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
-            return False
+            raise
+    return cache
+
+
+def install_tmp_plugin(root, enabled=True, log=print):
+    """يركّب إضافة ArabizerTMPFont (تبني خط TextMeshPro عربياً داخل اللعبة من خط النظام وتضيفه احتياطياً
+    لكل خطوط اللعبة)، مع خط Noto Sans Arabic بجانبها احتياطاً إن لم يوجد خط عربي في النظام."""
+    import shutil
+    d, dll, cfg = _tmp_plugin_paths(root)
+    legacy = _tmp_plugin_kind(unity_info(root)) == "legacy"
+    try:
+        cache = _tmp_plugin_file(TMP_PLUGIN_NAME + ("Legacy" if legacy else "") + ".dll", b"MZ")
+        glyphs = _tmp_plugin_file(TMP_GLYPHS_NAME, b"ARZGLYF1") if legacy else None
+    except Exception as ex:  # noqa
+        log("تعذّر تحميل إضافة الخط العربي لـ TextMeshPro: %s" % ex)
+        return False
     os.makedirs(d, exist_ok=True)
     shutil.copyfile(cache, dll)
+    if glyphs:
+        shutil.copyfile(glyphs, os.path.join(d, TMP_GLYPHS_NAME))
     try:
         font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
         if not os.path.isfile(os.path.join(d, ARABIC_FONT_NAME)):
@@ -10824,7 +10869,7 @@ def _apply_tmp_choice(root, u, choice, log=print):
 def unity_tmp_font_options(root, log=print):
     """قائمة خيارات خط TextMeshPro: [(القيمة، الوصف)] مرتبة (الأنسب أولاً) + الخيار المفعّل الآن."""
     u = unity_info(root)
-    runtime = _tmp_runtime_ok(u)
+    runtime = bool(_tmp_plugin_kind(u))
     fonts = []
     try:
         ex = _tmp_bundle_fonts(log)
@@ -10938,7 +10983,7 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     # ---- الخطوط ----
     ugui_font = "Arial" if u["platform"] == "win" else ("Arial Unicode MS" if u["platform"] == "mac" else "Noto Sans Arabic")
     choice = (lib_get(root) or {}).get("tmp_font")  # خيار اختاره المستخدم من «جرّب خطاً آخر»
-    runtime = u["tmp"] and _tmp_runtime_ok(u) and (not choice or choice == TMP_RUNTIME)
+    runtime = _tmp_runtime_ok(u) if not choice else (choice == TMP_RUNTIME and bool(_tmp_plugin_kind(u)))
     tmp_font = ""
     tmp_bundle = False
     if runtime:
@@ -13069,7 +13114,7 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
     var WORD = /[A-Za-z]{2,}/;
     function bare(s) {
-        return s.replace(/\\[A-Za-z]+\[[^\]]*\]|\\[A-Za-z]+<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
+        return s.replace(/\\[A-Za-z]+\d*\[[^\]]*\]|\\[A-Za-z]+\d*<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
     }
     function want(s) {
         return typeof s === "string" && s.length > 1 && s.length < 3000 && !AR.test(s) && WORD.test(bare(s))
@@ -13180,7 +13225,7 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     // ترتيب الأسطر. يعيد أسطراً كل منها بترتيب العرض ويبدأ بـ LRO، واسم المتحدث «[الاسم]: » يبقى أول النص.
     var SHAPED = /[\uFB50-\uFDFF\uFE70-\uFEFF]/;
     function plain(s) {
-        return s.replace(/\u202D/g, "").replace(/[\\\x1b][A-Za-z]+\[[^\]]*\]|<\/?[bi]>|[\\\x1b][{}.|!><^]/g, "");
+        return s.replace(/\u202D/g, "").replace(/[\\\x1b][A-Za-z]+\d*\[[^\]]*\]|[\\\x1b][A-Za-z]+<[^>]*>|<\/?[bi]>|[\\\x1b][{}.|!><^]/g, "");
     }
     function rewrap(win, text, room, size) {
         var m = /^\s*\[.*?\]:\s*/.exec(text), head = m ? m[0] : "";
@@ -23091,12 +23136,43 @@ def builtin_game_prefix(root):
     return os.path.join(CACHE_DIR, "wine-games", "%s-%s" % (slug, hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]))
 
 
+WINE_FONTS_MAC = "/System/Library/Fonts/Supplemental"
+WINE_FONTS = ("Arial.ttf", "Arial Bold.ttf", "Tahoma.ttf")
+
+
+def wine_font_copies(prefix):
+    """[(خط الماك، مكانه في بيئة Wine)]: مجلد Fonts في بيئة Wine فارغ، وألعاب Unity تقرأ خطوط «النظام» منه مباشرة، فلا
+    تجد Arial ولا أي خط فيه عربي (Jessika's Curse: «Available fonts:» فارغة ← مربعات). ننسخ خطوط الجهاز نفسه."""
+    if sys.platform != "darwin":
+        return []
+    fonts = os.path.join(prefix, "drive_c", "windows", "Fonts")
+    names = {"Arial.ttf": "arial.ttf", "Arial Bold.ttf": "arialbd.ttf", "Tahoma.ttf": "tahoma.ttf"}
+    return [(os.path.join(WINE_FONTS_MAC, n), os.path.join(fonts, names[n])) for n in WINE_FONTS
+            if os.path.isfile(os.path.join(WINE_FONTS_MAC, n))]
+
+
+def wine_copy_fonts(prefix):
+    """نسخ خطوط الجهاز لبيئة Wine موجودة (خطأ النسخ لا يمنع تشغيل اللعبة)."""
+    import shutil
+    if not os.path.isdir(os.path.join(prefix, "drive_c", "windows")):
+        return
+    for src, dst in wine_font_copies(prefix):
+        try:
+            if not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(src, dst)
+        except OSError:
+            pass
+
+
 def builtin_command(wine, dxvk, exe, prefix, dx):
     """أمر sh: يجهّز البيئة أول مرة، ينسخ DXVK إليها (لـ DirectX 10/11)، ثم يشغّل اللعبة.
     لا يُكتب شيء في مجلد اللعبة."""
     q = lambda s: "'" + s.replace("'", "'\\''") + "'"  # noqa: E731
     lines = ["set -e", "if [ ! -f %s ]; then %s wineboot -i; %s/wineserver -w || true; fi"
              % (q(os.path.join(prefix, "system.reg")), q(wine), q(os.path.dirname(wine)))]
+    for src, dst in wine_font_copies(prefix):  # بعد تجهيز البيئة أول مرة
+        lines.append("[ -f %s ] || { mkdir -p %s && cp %s %s; } || true" % (q(dst), q(os.path.dirname(dst)), q(src), q(dst)))
     if dx == "11":
         win = os.path.join(prefix, "drive_c", "windows")
         for arch, sub in (("x64", "system32"), ("x32", "syswow64")):
@@ -23179,6 +23255,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if kind == "wine":
             env.setdefault("WINEPREFIX", wine_prefix())
             wine_kill_stale(tool)
+            wine_copy_fonts(env["WINEPREFIX"])
             env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
             p = subprocess.Popen([tool, exe], cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         else:
@@ -49738,7 +49815,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6724), ('engines/html_unreal_wolf.py', 7152), ('engines/godot_kirikiri.py', 8496), ('engines/libgdx_java.py', 9281), ('platform/install_patches.py', 9968), ('engines/unity_infile.py', 11013), ('engines/fonts_live_hooks.py', 12985), ('engines/renpy_runtime.py', 14551), ('engines/renpy_web.py', 15522), ('translation/original_mode.py', 15626), ('translation/names_live_server.py', 15775), ('translation/controller.py', 16384), ('library/library.py', 17319), ('library/covers_sgdb.py', 18217), ('library/youtube.py', 19330), ('library/versions_discovery.py', 19472), ('library/stores.py', 20042), ('library/storage.py', 21123), ('library/downloads.py', 21315), ('library/game_versions.py', 21906), ('library/shops.py', 22069), ('runners/wine_nwjs.py', 22646), ('runners/qsp_mkxp.py', 23463), ('runners/godot_runner.py', 24810), ('runners/love_nw_runner.py', 24952), ('runners/electron_runner.py', 25133), ('support/reports.py', 25250), ('engines/renpy_sdk_xunity.py', 25937), ('translation/arabize_game.py', 26537), ('screen/screen_core.py', 27008), ('ui/cli.py', 28963), ('ui/tk_gui.py', 29028), ('ui/qt_config.py', 29593), ('ui/qt_start.py', 30125), ('ui/widgets_basic.py', 30312), ('ui/widgets_pages.py', 32304), ('bigscreen/big_shelf.py', 34162), ('ui/screen_overlay.py', 34480), ('ui/web_portal.py', 35262), ('ui/main_window.py', 35313), ('bigscreen/main_bigscreen.py', 35654), ('ui/main_library.py', 35794), ('ui/main_game_page.py', 36570), ('ui/main_game_quality.py', 37596), ('ui/main_operations.py', 37757), ('ui/main_downloads.py', 39061), ('ui/main_game_update.py', 39627), ('ui/main_play.py', 39876), ('ui/main_screen.py', 40367), ('update/main_update.py', 40903), ('ui/main_accounts_media.py', 41048), ('ui/main_stores.py', 41844), ('ui/main_shops.py', 42551), ('ui/main_web.py', 43220), ('ui/main_pages.py', 43466), ('ui/main_settings_extra.py', 44583), ('ui/main_nav.py', 45072), ('ui/main_jobs.py', 45282), ('ui/main_editor.py', 46039), ('ui/main_shared.py', 46417), ('bigscreen/gamepad.py', 46743), ('ui/qt_run.py', 47880), ('update/runtime_update.py', 48047), ('update/web_helper.py', 48262), ('update/sync.py', 48634), ('library/shared_library.py', 48864), ('update/icons.py', 49280), ('update/launch.py', 49742)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3910), ('engines/system4.py', 4672), ('engines/electron_js.py', 5063), ('engines/pgmmv.py', 5521), ('translation/translator.py', 5861), ('engines/presets_detect.py', 6727), ('engines/html_unreal_wolf.py', 7155), ('engines/godot_kirikiri.py', 8499), ('engines/libgdx_java.py', 9284), ('platform/install_patches.py', 9971), ('engines/unity_infile.py', 11058), ('engines/fonts_live_hooks.py', 13030), ('engines/renpy_runtime.py', 14596), ('engines/renpy_web.py', 15567), ('translation/original_mode.py', 15671), ('translation/names_live_server.py', 15820), ('translation/controller.py', 16429), ('library/library.py', 17364), ('library/covers_sgdb.py', 18262), ('library/youtube.py', 19375), ('library/versions_discovery.py', 19517), ('library/stores.py', 20087), ('library/storage.py', 21168), ('library/downloads.py', 21360), ('library/game_versions.py', 21951), ('library/shops.py', 22114), ('runners/wine_nwjs.py', 22691), ('runners/qsp_mkxp.py', 23540), ('runners/godot_runner.py', 24887), ('runners/love_nw_runner.py', 25029), ('runners/electron_runner.py', 25210), ('support/reports.py', 25327), ('engines/renpy_sdk_xunity.py', 26014), ('translation/arabize_game.py', 26614), ('screen/screen_core.py', 27085), ('ui/cli.py', 29040), ('ui/tk_gui.py', 29105), ('ui/qt_config.py', 29670), ('ui/qt_start.py', 30202), ('ui/widgets_basic.py', 30389), ('ui/widgets_pages.py', 32381), ('bigscreen/big_shelf.py', 34239), ('ui/screen_overlay.py', 34557), ('ui/web_portal.py', 35339), ('ui/main_window.py', 35390), ('bigscreen/main_bigscreen.py', 35731), ('ui/main_library.py', 35871), ('ui/main_game_page.py', 36647), ('ui/main_game_quality.py', 37673), ('ui/main_operations.py', 37834), ('ui/main_downloads.py', 39138), ('ui/main_game_update.py', 39704), ('ui/main_play.py', 39953), ('ui/main_screen.py', 40444), ('update/main_update.py', 40980), ('ui/main_accounts_media.py', 41125), ('ui/main_stores.py', 41921), ('ui/main_shops.py', 42628), ('ui/main_web.py', 43297), ('ui/main_pages.py', 43543), ('ui/main_settings_extra.py', 44660), ('ui/main_nav.py', 45149), ('ui/main_jobs.py', 45359), ('ui/main_editor.py', 46116), ('ui/main_shared.py', 46494), ('bigscreen/gamepad.py', 46820), ('ui/qt_run.py', 47957), ('update/runtime_update.py', 48124), ('update/web_helper.py', 48339), ('update/sync.py', 48711), ('library/shared_library.py', 48941), ('update/icons.py', 49357), ('update/launch.py', 49819)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

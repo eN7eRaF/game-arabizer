@@ -2,12 +2,15 @@
   <!--
     إضافة BepInEx 5 (Mono) لمعرّب الألعاب: تبني خط TextMeshPro عربياً وقت تشغيل اللعبة من خط النظام
     وتضيفه خطاً احتياطياً لكل خطوط اللعبة. كل الوصول إلى TextMeshPro بالانعكاس (Reflection) فلا تعتمد
-    على نسخة بعينها: تعمل مع TMP 1.4 فما فوق (Unity 2018.3+).
+    على نسخة بعينها.
+    نسختان من الكود نفسه: العادية (Unity 2018.3+)، و‎-p:Legacy=true‎ لما قبلها: مكتبة Unity فيها ملف واحد
+    (UnityEngine.dll) بلا وحدات، فالنسخة العادية لا تُحمَّل فيها أصلاً.
     تُبنى تلقائياً عبر GitHub Actions (.github/workflows/unity-plugin.yml) وتُحفظ في unity-plugin/build/.
   -->
   <PropertyGroup>
     <TargetFramework>net35</TargetFramework>
     <AssemblyName>ArabizerTMPFont</AssemblyName>
+    <AssemblyName Condition="'$(Legacy)' == 'true'">ArabizerTMPFontLegacy</AssemblyName>
     <RootNamespace>Arabizer.TMPFont</RootNamespace>
     <LangVersion>7.3</LangVersion>
     <Deterministic>true</Deterministic>
@@ -23,7 +26,8 @@
 
   <ItemGroup>
     <PackageReference Include="BepInEx.Core" Version="5.4.*" IncludeAssets="compile" PrivateAssets="all" />
-    <PackageReference Include="UnityEngine.Modules" Version="2018.4.*" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="2018.4.*" IncludeAssets="compile" PrivateAssets="all" Condition="'$(Legacy)' != 'true'" />
+    <PackageReference Include="UnityEngine" Version="5.6.1" IncludeAssets="compile" PrivateAssets="all" Condition="'$(Legacy)' == 'true'" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 </Project>

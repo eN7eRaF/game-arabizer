@@ -5,6 +5,9 @@
 // الحل: نبني خط TMP «ديناميكياً» داخل اللعبة نفسها بنسخة TMP التي تستخدمها (TMP_FontAsset.CreateFontAsset)
 // من ملف خط موجود على الجهاز، ثم نضيفه خطاً احتياطياً (Fallback) لكل خطوط TMP في اللعبة ولقائمة TMP العامة.
 //
+// وفي TMP الأقدم من 1.4 (Unity 5 و2017) لا توجد CreateFontAsset: نبني الخط من أطلس جاهز بجانب الإضافة
+// (ArabizerGlyphs.bin: صورة SDF وقياسات الحروف، يصنعه tools/make_arabic_atlas.py) فلا يحتاج خطاً في النظام.
+//
 // كل الوصول إلى TextMeshPro بالانعكاس: لا نربط الإضافة بنسخة TMP معيّنة (أسماء الحقول والدوال تختلف بين 1.4 و 2.x و 3.x).
 
 using System;
@@ -26,7 +29,7 @@ namespace Arabizer.TMPFont
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.arabizer.tmpfont";
-        public const string Version = "1.0.1";
+        public const string Version = "1.1.0";
 
         // حروف يجب أن يحتويها الخط: أشكال العرض العربية (Presentation Forms-B) لأن معرّب الألعاب يربط الحروف
         // قبل إرسالها للعبة (ﺍ ﺑ ﺤ ﺳ ﻟ ﻤ ﻫ ﻴ ﻻ)، وحرف عربي أساسي (ب). خط يغطي بعضها فقط (مثل Tahoma في Wine) يُرفض.
@@ -106,9 +109,10 @@ namespace Arabizer.TMPFont
                 }
                 yield return new WaitForSecondsRealtime(2f);
             }
-            if (FindCreateMethod() == null)
+            bool legacy = FindCreateMethod() == null;
+            if (legacy && FindMethod(_tFontAsset, "AddGlyphInfo") == null)
             {
-                Log("نسخة TextMeshPro في اللعبة أقدم من 1.4 (لا توجد CreateFontAsset) — استخدم ملفات الخطوط الجاهزة.");
+                Log("نسخة TextMeshPro في اللعبة لا تقبل بناء خط أثناء اللعب — استخدم ملفات الخطوط الجاهزة.");
                 WriteStatus("tmp-too-old");
                 yield break;
             }
@@ -118,7 +122,7 @@ namespace Arabizer.TMPFont
             while (_asset == null)
             {
                 string why;
-                _asset = BuildAsset(out why);
+                _asset = legacy ? BuildFromAtlas(out why) : BuildAsset(out why);
                 if (_asset != null) break;
                 attempts++;
                 // ننتظر شيدر TMP حتى 5 دقائق (قد لا يظهر أي نص TMP قبل انتهاء المقدمة)، أما الخطوط فـ 3 محاولات تكفي
@@ -242,6 +246,141 @@ namespace Arabizer.TMPFont
             }
             why = tried.Count == 0 ? "لم أجد أي خط مناسب على الجهاز" : string.Join(" | ", tried.ToArray());
             return null;
+        }
+
+        // ------------------------------------------------------------------ TMP القديم: خط من أطلس جاهز
+        Object BuildFromAtlas(out string why)
+        {
+            why = "";
+            _waitingForShader = false;
+            // مادة خط من خطوط اللعبة: فيها الشيدر المناسب لنسختها. ننتظر حتى يظهر أول خط SDF.
+            Material gameMat = null;
+            foreach (Object fa in Resources.FindObjectsOfTypeAll(_tFontAsset))
+            {
+                var m = GetMember(fa, "material") as Material;
+                if (m != null && m.shader != null && m.HasProperty("_GradientScale")) { gameMat = m; break; }
+            }
+            if (gameMat == null)
+            {
+                _waitingForShader = true;
+                why = "لا يوجد خط TextMeshPro محمّل بعد";
+                return null;
+            }
+            try
+            {
+                string file = Path.Combine(Path.GetDirectoryName(Info.Location), "ArabizerGlyphs.bin");
+                using (var r = new BinaryReader(File.OpenRead(file)))
+                {
+                    if (Encoding.ASCII.GetString(r.ReadBytes(8)) != "ARZGLYF1") { why = "ملف الأطلس غير صالح"; return null; }
+                    int w = r.ReadInt32(), h = r.ReadInt32(), pad = r.ReadInt32();
+                    float size = r.ReadSingle(), line = r.ReadSingle(), asc = r.ReadSingle(), desc = r.ReadSingle(),
+                          under = r.ReadSingle(), underTh = r.ReadSingle(), cap = r.ReadSingle();
+                    int n = r.ReadInt32();
+
+                    var addGlyphs = FindMethod(_tFontAsset, "AddGlyphInfo");
+                    Type tGlyph = addGlyphs.GetParameters()[0].ParameterType.GetElementType();
+                    Array glyphs = Array.CreateInstance(tGlyph, n);
+                    for (int i = 0; i < n; i++)
+                    {
+                        object g = Activator.CreateInstance(tGlyph);
+                        Set(g, "id", r.ReadInt32());
+                        foreach (var f in new[] { "x", "y", "width", "height", "xOffset", "yOffset", "xAdvance" })
+                            Set(g, f, r.ReadSingle());
+                        Set(g, "scale", 1f);
+                        glyphs.SetValue(g, i);
+                    }
+                    byte[] px = r.ReadBytes(w * h);
+                    if (px.Length != w * h) { why = "ملف الأطلس ناقص"; return null; }
+                    var tex = new Texture2D(w, h, TextureFormat.Alpha8, false, true);
+                    tex.name = "Arabizer Arabic Atlas";
+                    tex.LoadRawTextureData(px);
+                    tex.Apply(false, true);
+
+                    var mat = new Material(gameMat);
+                    mat.name = "Arabizer Arabic Material";
+                    mat.shaderKeywords = new string[0]; // بلا حدود ولا ظل ورثناه من خط اللعبة
+                    mat.SetTexture("_MainTex", tex);
+                    SetFloat(mat, "_TextureWidth", w);
+                    SetFloat(mat, "_TextureHeight", h);
+                    SetFloat(mat, "_GradientScale", pad + 1);
+                    foreach (var p in new[] { "_FaceDilate", "_OutlineWidth", "_OutlineSoftness", "_WeightNormal" })
+                        SetFloat(mat, p, 0f);
+
+                    var addFace = FindMethod(_tFontAsset, "AddFaceInfo");
+                    object face = Activator.CreateInstance(addFace.GetParameters()[0].ParameterType);
+                    Set(face, "Name", "Arabizer Arabic");
+                    Set(face, "PointSize", size);
+                    Set(face, "Scale", 1f);
+                    Set(face, "CharacterCount", n);
+                    Set(face, "LineHeight", line);
+                    Set(face, "Ascender", asc);
+                    Set(face, "CapHeight", cap);
+                    Set(face, "Descender", desc);
+                    Set(face, "Underline", under);
+                    Set(face, "UnderlineThickness", underTh);
+                    Set(face, "strikethrough", cap / 2.5f);
+                    Set(face, "strikethroughThickness", underTh);
+                    Set(face, "SubSize", 0.5f);
+                    Set(face, "SubscriptOffset", under);
+                    Set(face, "SuperscriptOffset", asc);
+                    Set(face, "TabWidth", size);
+                    Set(face, "Padding", (float)pad);
+                    Set(face, "AtlasWidth", (float)w);
+                    Set(face, "AtlasHeight", (float)h);
+
+                    Object asset = ScriptableObject.CreateInstance(_tFontAsset);
+                    asset.name = "Arabizer Arabic";
+                    var ft = _tFontAsset.GetField("fontAssetType");
+                    if (ft != null) ft.SetValue(asset, Enum.Parse(ft.FieldType, "SDF"));
+                    Set(asset, "atlas", tex);
+                    Set(asset, "material", mat);
+                    addFace.Invoke(asset, new[] { face });
+                    addGlyphs.Invoke(asset, new object[] { glyphs });
+                    // جدول المباعدة فارغ: بعض النسخ تقرؤه بلا فحص
+                    var addKern = FindMethod(_tFontAsset, "AddKerningInfo");
+                    if (addKern != null)
+                        addKern.Invoke(asset, new[] { Activator.CreateInstance(addKern.GetParameters()[0].ParameterType) });
+                    FindMethod(_tFontAsset, "ReadFontDefinition").Invoke(asset, null);
+                    var dict = GetMember(asset, "characterDictionary") as IDictionary;
+                    if (dict != null)
+                    {
+                        string missing = new string(RequiredChars.Where(c => !dict.Contains((int)c)).ToArray());
+                        if (missing.Length > 0) { why = "لم تُقرأ الحروف: " + Hex(missing); return null; }
+                    }
+                    Keep(asset);
+                    Keep(mat);
+                    Keep(tex);
+                    _assetSource = "أطلس جاهز (" + n + " حرفاً، شيدر " + mat.shader.name + ")";
+                    return asset;
+                }
+            }
+            catch (Exception e)
+            {
+                var inner = e is TargetInvocationException && e.InnerException != null ? e.InnerException : e;
+                why = inner.GetType().Name + ": " + inner.Message;
+                Logger.LogWarning(inner.ToString());
+                return null;
+            }
+        }
+
+        static MethodInfo FindMethod(Type t, string name)
+        {
+            return t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name == name);
+        }
+
+        static void SetFloat(Material m, string prop, float v)
+        {
+            if (m.HasProperty(prop)) m.SetFloat(prop, v);
+        }
+
+        // حقل غير موجود في هذه النسخة يُتجاهل، والأرقام تُحوَّل لنوع الحقل (int أو float حسب النسخة)
+        static void Set(object o, string name, object v)
+        {
+            var f = o.GetType().GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (f == null) return;
+            if (v is IConvertible && f.FieldType.IsPrimitive) v = Convert.ChangeType(v, f.FieldType);
+            f.SetValue(o, v);
         }
 
         static void Keep(Object o)

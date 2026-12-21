@@ -796,6 +796,107 @@ class ProtonOverride(unittest.TestCase):
             APP.IS_LINUX = old
 
 
+class PluginCodesWithDigits(unittest.TestCase):
+    """تقرير Miyuki-san: رموز فيها رقم قبل القوس (\\F1[..] \\MV2[150]) و\\N<الاسم> انكسرت وظهرت «N<Miyuki>1[150]»."""
+    CODES = "\\N<Miyuki>\\F1[KENICHI_BASE_nobg]\\F2[bar_miyuki_01]\\M2[jump]\\MV2[150]\\AA[2]\\HC[-]"
+
+    def test_codes_stay_first_and_whole(self):
+        out = APP.arabize(self.CODES + "تقول شيئاً لطيفاً...", "reshape_reverse_lro", 40)
+        self.assertTrue(out.startswith(self.CODES), out)
+        self.assertNotIn("\\", out[len(self.CODES):])
+        self.assertEqual(APP.protect(self.CODES)[1], re.findall(r"\\[^\\]+", self.CODES))
+
+    def test_broken_translation_is_redone(self):
+        self.assertTrue(APP.code_intact(self.CODES + "Hi", self.CODES + "أهلاً"))
+        for a, b in (("\\MV2[150]", "MV2 [150]"), ("\\F1[KENICHI_BASE_nobg]", ""), ("\\N<Miyuki>", "N<Miyuki>")):
+            self.assertFalse(APP.code_intact(self.CODES + "Hi", self.CODES.replace(a, b) + "أهلاً"), a)
+
+    def test_literal_newline_then_tag_unchanged(self):
+        self.assertEqual(APP.protect("a\\n<b>x</b>")[1], ["\\n", "<b>", "</b>"])
+
+
+class OldTextMeshPro(unittest.TestCase):
+    """تقرير Jessika's Curse (Unity 2017.1): TextMeshPro باسم ملف قديم فلم يُركَّب له خط ← مربعات."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.man = os.path.join(self.root, "G_Data", "Managed")
+        os.makedirs(self.man)
+        for n in ("G.exe", "G_Data/globalgamemanagers", "G_Data/Managed/UnityEngine.dll"):
+            with open(os.path.join(self.root, n), "wb") as f:
+                f.write(b"MZ" + b"\0" * 100 + b"2017.1.1f1\0")
+
+    def _dll(self, name, body):
+        with open(os.path.join(self.man, name), "wb") as f:
+            f.write(b"MZ" + body)
+
+    def test_detected_by_content(self):
+        self.assertFalse(APP.unity_info(self.root)["tmp"])
+        self._dll("Assembly-CSharp.dll", b"PlayerScript")
+        self.assertFalse(APP.unity_info(self.root)["tmp"])
+        self._dll("TextMeshPro-2017.3-1.0.56-Runtime.dll", b"TMPro\0TMP_FontAsset\0")
+        self.assertTrue(APP.unity_info(self.root)["tmp"])
+
+    def test_plugin_kind(self):
+        def u(v, **k):
+            return dict({"tmp": True, "il2cpp": False, "version": v}, **k)
+        for v, kind, default in (("5.3.1f1", "", False), ("5.6.0f3", "legacy", True), ("2017.1.1f1", "legacy", True),
+                                 ("2018.2.1f1", "legacy", False), ("2018.3.0f2", "modern", True),
+                                 ("2022.3.5f1", "modern", True), ("6000.0.1f1", "modern", True)):
+            self.assertEqual((APP._tmp_plugin_kind(u(v)), APP._tmp_runtime_ok(u(v))), (kind, default), v)
+        self.assertEqual(APP._tmp_plugin_kind(u("2017.1.1f1", il2cpp=True)), "")
+        self.assertEqual(APP._tmp_plugin_kind(u("2017.1.1f1", tmp=False)), "")
+
+    def test_installs_legacy_plugin_with_glyphs(self):
+        self._dll("TextMeshPro-2017.3-1.0.56-Runtime.dll", b"TMP_FontAsset")
+        got = []
+
+        def http(url, **k):
+            got.append(url.split("?")[0].rsplit("/", 1)[1])
+            return (b"ARZGLYF1" if "Glyphs" in url else b"MZ") + b"\0" * 5000
+        with mock.patch.object(APP, "_http_raw", http), mock.patch.object(APP, "CACHE_DIR", self.root + "/c"), \
+                mock.patch.object(APP, "_cached", side_effect=OSError("offline")):
+            self.assertTrue(APP.install_tmp_plugin(self.root, True, lambda *_: None))
+        self.assertEqual(got, ["ArabizerTMPFontLegacy.dll", "ArabizerGlyphs.bin"])
+        d = os.path.join(self.root, "BepInEx", "plugins", "ArabizerTMPFont")
+        self.assertEqual(sorted(os.listdir(d)), ["ArabizerGlyphs.bin", "ArabizerTMPFont.dll"])
+
+    def test_glyph_atlas_covers_arabic(self):
+        import struct
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "unity-plugin", "build", "ArabizerGlyphs.bin"), "rb") as f:
+            b = f.read()
+        w, h, pad = struct.unpack_from("<3i", b, 8)
+        n = struct.unpack_from("<i", b, 48)[0]
+        rows = [struct.unpack_from("<i7f", b, 52 + 32 * i) for i in range(n)]
+        self.assertEqual(len(b), 52 + 32 * n + w * h)
+        for r in rows:
+            self.assertTrue(r[3] == 0 or (r[1] >= pad and r[2] >= pad and r[1] + r[3] + pad <= w and r[2] + r[4] + pad <= h), r)
+        have = {r[0] for r in rows}
+        text = APP.arabize("ابدأ اللعبة الآن؟ لا، إلى الإعدادات! پچگژ ١٢٣ (50%) «نعم» ئؤءىة ظضذثغخ", "reshape_reverse")
+        self.assertEqual([hex(ord(c)) for c in text if ord(c) not in have], [])
+
+    def test_wine_prefix_gets_system_fonts(self):
+        src = os.path.join(self.root, "sysfonts")
+        os.makedirs(src)
+        for n in ("Arial.ttf", "Tahoma.ttf"):
+            open(os.path.join(src, n), "w").close()
+        pre = os.path.join(self.root, "it's")
+        with mock.patch.object(APP, "WINE_FONTS_MAC", src), mock.patch.object(sys, "platform", "darwin"):
+            sh = APP.builtin_command("/w/wine", "/dx", "/g/G.exe", pre, "9")[-1]
+            APP.wine_copy_fonts(pre)
+            self.assertFalse(os.path.exists(pre))  # بيئة لم تُجهَّز بعد: لا ننشئها
+            os.makedirs(os.path.join(pre, "drive_c", "windows"))
+            APP.wine_copy_fonts(pre)
+        self.assertEqual(sorted(os.listdir(os.path.join(pre, "drive_c", "windows", "Fonts"))), ["arial.ttf", "tahoma.ttf"])
+        shutil.rmtree(os.path.join(pre, "drive_c", "windows", "Fonts"))
+        self.assertLess(sh.index("wineboot"), sh.index("arial.ttf"))
+        if os.name != "nt":
+            import subprocess
+            subprocess.run(["/bin/sh", "-ec", "\n".join(l for l in sh.split("\n") if "Fonts" in l)], check=True)
+            self.assertEqual(sorted(os.listdir(os.path.join(pre, "drive_c", "windows", "Fonts"))), ["arial.ttf", "tahoma.ttf"])
+
+
 class UnityMacWeak(unittest.TestCase):
     """تقارير SiNiSistar 2 وSmash Girls (ماك، IL2CPP): عُرّبت القوائم فقط. الحزم المشفّرة تُكتشف وتُقترح ترجمة الشاشة."""
 

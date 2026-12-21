@@ -86,7 +86,7 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
     var WORD = /[A-Za-z]{2,}/;
     function bare(s) {
-        return s.replace(/\\[A-Za-z]+\[[^\]]*\]|\\[A-Za-z]+<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
+        return s.replace(/\\[A-Za-z]+\d*\[[^\]]*\]|\\[A-Za-z]+\d*<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
     }
     function want(s) {
         return typeof s === "string" && s.length > 1 && s.length < 3000 && !AR.test(s) && WORD.test(bare(s))
@@ -197,7 +197,7 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     // ترتيب الأسطر. يعيد أسطراً كل منها بترتيب العرض ويبدأ بـ LRO، واسم المتحدث «[الاسم]: » يبقى أول النص.
     var SHAPED = /[\uFB50-\uFDFF\uFE70-\uFEFF]/;
     function plain(s) {
-        return s.replace(/\u202D/g, "").replace(/[\\\x1b][A-Za-z]+\[[^\]]*\]|<\/?[bi]>|[\\\x1b][{}.|!><^]/g, "");
+        return s.replace(/\u202D/g, "").replace(/[\\\x1b][A-Za-z]+\d*\[[^\]]*\]|[\\\x1b][A-Za-z]+<[^>]*>|<\/?[bi]>|[\\\x1b][{}.|!><^]/g, "");
     }
     function rewrap(win, text, room, size) {
         var m = /^\s*\[.*?\]:\s*/.exec(text), head = m ? m[0] : "";
