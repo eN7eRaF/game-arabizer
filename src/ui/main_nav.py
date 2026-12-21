@@ -154,6 +154,7 @@ def icons_sync(self):
     """أيقونات الشريط والأزرار الملوّنة بلون المظهر الحالي (كانت فاتحة على أبيض في المظهر الفاتح)."""
     for b in self.navs:
         b.setIcon(make_icon(b.icon_name, colors["text"], 26))
+    self.screen_btn_sync()
     self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
     self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
     self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))

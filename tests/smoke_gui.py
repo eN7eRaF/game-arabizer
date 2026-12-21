@@ -299,9 +299,9 @@ def drive():
         # الشريط الممدد: الصفوف بعرض واحد داخل الشريط (لا تلتصق بحافته)، والأيقونات في عمود واحد،
         # واسم البرنامج وزر الطي بجانب الشعار، ورقم الإصدار في الأسفل
         rail_ = w.navs[0].parentWidget()
-        rows_ = list(w.navs)
+        rows_ = list(w.navs) + [w.screen_btn]
         assert [b_.text() for b_ in sorted(rows_, key=lambda b_: b_.y())] == [
-            "المكتبة", "المنصات", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات"], [b_.text() for b_ in rows_]
+            "المكتبة", "المنصات", "مراجعة الترجمة", "المسرد", "العمليات", "ترجمة الشاشة", "الإعدادات"], [b_.text() for b_ in rows_]
         assert len({b_.width() for b_ in rows_}) == 1, "صفوف الشريط بعروض مختلفة: %s" % [b_.width() for b_ in rows_]
         for b_ in rows_:
             g_ = b_.geometry()
@@ -569,7 +569,7 @@ def drive():
         assert px_ > st_.mapTo(w, QtCore.QPoint(st_.width(), 0)).x(), "زر «العب» ليس في العمود الأيمن"
         assert w.game_play.height() == 54, w.game_play.height()
         if len(st_.items) > 1:
-            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ السابق والأيمن › التالي
+            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ التالي والأيمن › السابق
             lb_, rb_ = sorted(st_.nav_btns, key=lambda b_: b_.geometry().center().x())
             assert (lb_.property("side"), rb_.property("side")) == ("l", "r"), \
                 (lb_.property("side"), rb_.property("side"))
@@ -581,15 +581,17 @@ def drive():
             c0 = st_.cur
             lb_.click()
             yield 100
-            assert st_.cur == (c0 - 1) % len(st_.items), "السهم الأيسر لا يرجع للصورة السابقة"
+            assert st_.cur == (c0 + 1) % len(st_.items), "السهم الأيسر لا ينتقل للصورة التالية"
+            if c0 + 1 < len(st_.items):
+                assert st_.thumbs[st_.cur].geometry().x() < st_.thumbs[c0].geometry().x(), "الاختيار تحرك عكس جهة السهم"
             rb_.click()
             yield 100
-            assert st_.cur == c0, "السهم الأيمن لا ينتقل للصورة التالية"
+            assert st_.cur == c0, "السهم الأيمن لا يرجع للصورة السابقة"
             # الصفحة قد تُبنى من جديد أثناء الانتظار (تحميل الصور في الخلفية): عنوان العدّاد القديم يُحذف من Qt
             # («Internal C++ object already deleted» على ويندوز والماك)، فنقرأ المعرض الحالي بعد الانتظار
             st2_ = w.game_stage
             assert st2_.counter.text() == "%d / %d" % (st2_.cur + 1, len(st2_.items)), st2_.counter.text()
-            ok("✔ سهما المعرض: الأيسر ‹ السابق والأيمن › التالي")
+            ok("✔ سهما المعرض: الأيسر ‹ التالي والأيمن › السابق")
         shot(w, "game_page")
         # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
         from PySide6 import QtGui
@@ -1039,6 +1041,7 @@ def drive():
                 yield 150
             assert all(H.has_arabic(it["text"]) for it in s_.overlay.items), "نص الطبقة ليس عربياً"
             assert s_.overlay.isVisible() and s_.overlay.geometry().width() == 800, "الطبقة ليست فوق النافذة"
+            assert w.screen_btn.accessibleName() == "أوقف ترجمة الشاشة", w.screen_btn.accessibleName()
             cm_ = [x_ for x_ in s_.overlay.items if x_.get("calm")]  # الحوار: صندوق داكن واسع وتحته سطر التلميح
             assert len(cm_) == 1, "صندوق الحوار الداكن: %d" % len(cm_)
             r_ = cm_[0]["rect"]

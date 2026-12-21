@@ -58,6 +58,17 @@ def _screen_pad_btn(self, name, down):
         self._pad_held.clear()
         self.screen_toggle(from_hotkey=True)
 
+def screen_btn_sync(self):
+    """زر «ترجمة الشاشة» في الشريط الجانبي: أثناء عملها يصير ذهبياً ويوقفها."""
+    on = self.__dict__.get("screen") is not None  # لا getattr: قبل screen_init يعيد دالة Qt بنفس الاسم
+    txt = "أوقف ترجمة الشاشة" if on else "ترجمة الشاشة"
+    b, fx = self.screen_btn, self.rail_fx
+    fx.buttons = [(x, txt if x is b else t) for x, t in fx.buttons]
+    b.setIcon(make_icon("screen", colors["accent" if on else "text"], 26))
+    b.setAccessibleName(txt)
+    if b.text():  # الشريط ممدد بالأسماء
+        b.setText(txt)
+
 def screen_toggle(self, p=None, from_hotkey=False):
     now = time.time()
     if now - getattr(self, "_screen_last_toggle", 0) < 0.5:  # ضغطة واحدة وصلت من طريقين
@@ -70,6 +81,7 @@ def screen_toggle(self, p=None, from_hotkey=False):
 
 def screen_stop(self, msg="⏸ أوقفت ترجمة الشاشة"):
     s, self.screen = self.screen, None
+    self.screen_btn_sync()
     if s is not None:
         s.stop()
         if s.n_tr:
@@ -79,6 +91,7 @@ def screen_stop(self, msg="⏸ أوقفت ترجمة الشاشة"):
 def _screen_ended(self, s, msg):
     if self.screen is s:
         self.screen = None
+        self.screen_btn_sync()
     if msg == "NEED_TESSERACT":
         self.screen_install_tesseract(lambda: self.screen_start(s.root, win=s.win))
         return
@@ -175,6 +188,7 @@ def screen_start(self, p=None, from_hotkey=False, win=None, grab=None):
     root = p or self._screen_root_for(win)
     s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended, grab_bg=grab_bg)
     self.screen = s
+    self.screen_btn_sync()
     s.start()
     name = (lib_get(root) or {}).get("name") if root else None
     self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"

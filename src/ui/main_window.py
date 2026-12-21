@@ -105,6 +105,15 @@ class Main(QtWidgets.QMainWindow):
                               and self.pages.currentIndex() != self.nav_page[i] and self.go(self.nav_page[i]))
             grp.addButton(b)
             if i == 4:
+                # أمر لا صفحة: يبدأ ترجمة الشاشة ويوقفها (نفس الاختصار و«ابدأ الآن» في الإعدادات)
+                self.screen_btn = RailButton()
+                self.screen_btn.setObjectName("nav")
+                self.screen_btn.setToolTip("ترجمة الشاشة")
+                self.screen_btn.setFixedSize(40, 40)
+                self.screen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.nav_fx.add(self.screen_btn)
+                self.screen_btn.clicked.connect(lambda *_: self.screen_toggle())
+                sv.addWidget(self.screen_btn, 0, Qt.AlignmentFlag.AlignHCenter)
                 sv.addStretch(1)
                 # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
                 self.update_btn = QtWidgets.QPushButton()
@@ -167,7 +176,7 @@ class Main(QtWidgets.QMainWindow):
         QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
         self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                     [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                    [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
+                                    [(self.screen_btn, "ترجمة الشاشة"), (self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
         def _pin_changed(on):
             self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#7E8491", 24))

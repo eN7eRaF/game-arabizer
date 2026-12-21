@@ -33701,6 +33701,15 @@ def qt_gui():
                                   and self.pages.currentIndex() != self.nav_page[i] and self.go(self.nav_page[i]))
                 grp.addButton(b)
                 if i == 4:
+                    # أمر لا صفحة: يبدأ ترجمة الشاشة ويوقفها (نفس الاختصار و«ابدأ الآن» في الإعدادات)
+                    self.screen_btn = RailButton()
+                    self.screen_btn.setObjectName("nav")
+                    self.screen_btn.setToolTip("ترجمة الشاشة")
+                    self.screen_btn.setFixedSize(40, 40)
+                    self.screen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    self.nav_fx.add(self.screen_btn)
+                    self.screen_btn.clicked.connect(lambda *_: self.screen_toggle())
+                    sv.addWidget(self.screen_btn, 0, Qt.AlignmentFlag.AlignHCenter)
                     sv.addStretch(1)
                     # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
                     self.update_btn = QtWidgets.QPushButton()
@@ -33763,7 +33772,7 @@ def qt_gui():
             QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
             self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                         [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                        [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
+                                        [(self.screen_btn, "ترجمة الشاشة"), (self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
             def _pin_changed(on):
                 self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#7E8491", 24))
@@ -38815,6 +38824,17 @@ def qt_gui():
                 self._pad_held.clear()
                 self.screen_toggle(from_hotkey=True)
 
+        def screen_btn_sync(self):
+            """زر «ترجمة الشاشة» في الشريط الجانبي: أثناء عملها يصير ذهبياً ويوقفها."""
+            on = self.__dict__.get("screen") is not None  # لا getattr: قبل screen_init يعيد دالة Qt بنفس الاسم
+            txt = "أوقف ترجمة الشاشة" if on else "ترجمة الشاشة"
+            b, fx = self.screen_btn, self.rail_fx
+            fx.buttons = [(x, txt if x is b else t) for x, t in fx.buttons]
+            b.setIcon(make_icon("screen", colors["accent" if on else "text"], 26))
+            b.setAccessibleName(txt)
+            if b.text():  # الشريط ممدد بالأسماء
+                b.setText(txt)
+
         def screen_toggle(self, p=None, from_hotkey=False):
             now = time.time()
             if now - getattr(self, "_screen_last_toggle", 0) < 0.5:  # ضغطة واحدة وصلت من طريقين
@@ -38827,6 +38847,7 @@ def qt_gui():
 
         def screen_stop(self, msg="⏸ أوقفت ترجمة الشاشة"):
             s, self.screen = self.screen, None
+            self.screen_btn_sync()
             if s is not None:
                 s.stop()
                 if s.n_tr:
@@ -38836,6 +38857,7 @@ def qt_gui():
         def _screen_ended(self, s, msg):
             if self.screen is s:
                 self.screen = None
+                self.screen_btn_sync()
             if msg == "NEED_TESSERACT":
                 self.screen_install_tesseract(lambda: self.screen_start(s.root, win=s.win))
                 return
@@ -38932,6 +38954,7 @@ def qt_gui():
             root = p or self._screen_root_for(win)
             s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended, grab_bg=grab_bg)
             self.screen = s
+            self.screen_btn_sync()
             s.start()
             name = (lib_get(root) or {}).get("name") if root else None
             self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
@@ -42792,6 +42815,7 @@ def qt_gui():
             """أيقونات الشريط والأزرار الملوّنة بلون المظهر الحالي (كانت فاتحة على أبيض في المظهر الفاتح)."""
             for b in self.navs:
                 b.setIcon(make_icon(b.icon_name, colors["text"], 26))
+            self.screen_btn_sync()
             self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
             self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
             self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
@@ -47131,7 +47155,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 35), ('core/telemetry.py', 316), ('core/safe_archive.py', 538), ('core/arabic_text.py', 685), ('engines/formats_basic.py', 1157), ('engines/renpy_qsp_formats.py', 1585), ('engines/rgss_formats.py', 2325), ('engines/twine_tyrano_godot_formats.py', 3531), ('engines/more_engines.py', 3906), ('engines/system4.py', 4668), ('engines/electron_js.py', 5059), ('engines/pgmmv.py', 5517), ('translation/translator.py', 5857), ('engines/presets_detect.py', 6713), ('engines/html_unreal_wolf.py', 7115), ('engines/godot_kirikiri.py', 8459), ('engines/libgdx_java.py', 9244), ('platform/install_patches.py', 9931), ('engines/unity_infile.py', 10976), ('engines/fonts_live_hooks.py', 12837), ('engines/renpy_runtime.py', 14335), ('engines/renpy_web.py', 15259), ('translation/original_mode.py', 15363), ('translation/names_live_server.py', 15512), ('translation/controller.py', 16103), ('library/library.py', 17036), ('library/covers_sgdb.py', 17904), ('library/youtube.py', 19042), ('library/versions_discovery.py', 19184), ('library/stores.py', 19753), ('library/storage.py', 20796), ('library/downloads.py', 20988), ('library/game_versions.py', 21579), ('runners/wine_nwjs.py', 21731), ('runners/qsp_mkxp.py', 22548), ('runners/godot_runner.py', 23895), ('runners/love_nw_runner.py', 24037), ('runners/electron_runner.py', 24218), ('support/reports.py', 24335), ('engines/renpy_sdk_xunity.py', 25022), ('translation/arabize_game.py', 25556), ('screen/screen_core.py', 26023), ('ui/cli.py', 27941), ('ui/tk_gui.py', 28006), ('ui/qt_config.py', 28571), ('ui/qt_start.py', 29086), ('ui/widgets_basic.py', 29260), ('ui/widgets_pages.py', 31007), ('bigscreen/big_shelf.py', 32470), ('ui/screen_overlay.py', 32765), ('ui/web_portal.py', 33547), ('ui/main_window.py', 33598), ('bigscreen/main_bigscreen.py', 33927), ('ui/main_library.py', 34069), ('ui/main_game_page.py', 34985), ('ui/main_game_quality.py', 36005), ('ui/main_operations.py', 36166), ('ui/main_downloads.py', 37447), ('ui/main_game_update.py', 38019), ('ui/main_play.py', 38268), ('ui/main_screen.py', 38759), ('update/main_update.py', 39279), ('ui/main_accounts_media.py', 39424), ('ui/main_stores.py', 40218), ('ui/main_web.py', 40796), ('ui/main_pages.py', 41041), ('ui/main_settings_extra.py', 42151), ('ui/main_nav.py', 42640), ('ui/main_jobs.py', 42834), ('ui/main_editor.py', 43591), ('ui/main_shared.py', 43969), ('bigscreen/gamepad.py', 44295), ('ui/qt_run.py', 45302), ('update/runtime_update.py', 45449), ('update/web_helper.py', 45664), ('update/sync.py', 46027), ('library/shared_library.py', 46257), ('update/icons.py', 46673), ('update/launch.py', 47135)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 35), ('core/telemetry.py', 316), ('core/safe_archive.py', 538), ('core/arabic_text.py', 685), ('engines/formats_basic.py', 1157), ('engines/renpy_qsp_formats.py', 1585), ('engines/rgss_formats.py', 2325), ('engines/twine_tyrano_godot_formats.py', 3531), ('engines/more_engines.py', 3906), ('engines/system4.py', 4668), ('engines/electron_js.py', 5059), ('engines/pgmmv.py', 5517), ('translation/translator.py', 5857), ('engines/presets_detect.py', 6713), ('engines/html_unreal_wolf.py', 7115), ('engines/godot_kirikiri.py', 8459), ('engines/libgdx_java.py', 9244), ('platform/install_patches.py', 9931), ('engines/unity_infile.py', 10976), ('engines/fonts_live_hooks.py', 12837), ('engines/renpy_runtime.py', 14335), ('engines/renpy_web.py', 15259), ('translation/original_mode.py', 15363), ('translation/names_live_server.py', 15512), ('translation/controller.py', 16103), ('library/library.py', 17036), ('library/covers_sgdb.py', 17904), ('library/youtube.py', 19042), ('library/versions_discovery.py', 19184), ('library/stores.py', 19753), ('library/storage.py', 20796), ('library/downloads.py', 20988), ('library/game_versions.py', 21579), ('runners/wine_nwjs.py', 21731), ('runners/qsp_mkxp.py', 22548), ('runners/godot_runner.py', 23895), ('runners/love_nw_runner.py', 24037), ('runners/electron_runner.py', 24218), ('support/reports.py', 24335), ('engines/renpy_sdk_xunity.py', 25022), ('translation/arabize_game.py', 25556), ('screen/screen_core.py', 26023), ('ui/cli.py', 27941), ('ui/tk_gui.py', 28006), ('ui/qt_config.py', 28571), ('ui/qt_start.py', 29086), ('ui/widgets_basic.py', 29260), ('ui/widgets_pages.py', 31007), ('bigscreen/big_shelf.py', 32470), ('ui/screen_overlay.py', 32765), ('ui/web_portal.py', 33547), ('ui/main_window.py', 33598), ('bigscreen/main_bigscreen.py', 33936), ('ui/main_library.py', 34078), ('ui/main_game_page.py', 34994), ('ui/main_game_quality.py', 36014), ('ui/main_operations.py', 36175), ('ui/main_downloads.py', 37456), ('ui/main_game_update.py', 38028), ('ui/main_play.py', 38277), ('ui/main_screen.py', 38768), ('update/main_update.py', 39302), ('ui/main_accounts_media.py', 39447), ('ui/main_stores.py', 40241), ('ui/main_web.py', 40819), ('ui/main_pages.py', 41064), ('ui/main_settings_extra.py', 42174), ('ui/main_nav.py', 42663), ('ui/main_jobs.py', 42858), ('ui/main_editor.py', 43615), ('ui/main_shared.py', 43993), ('bigscreen/gamepad.py', 44319), ('ui/qt_run.py', 45326), ('update/runtime_update.py', 45473), ('update/web_helper.py', 45688), ('update/sync.py', 46051), ('library/shared_library.py', 46281), ('update/icons.py', 46697), ('update/launch.py', 47159)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
