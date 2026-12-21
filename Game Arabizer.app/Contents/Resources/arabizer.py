@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.107.0"
+VERSION = "5.107.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26094,9 +26094,102 @@ def text_look(px, w, h, pad, cols=8):
     top = max(x for x, _c in d)
     fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
     # يجب أن يُقرأ فوق كل أجزاء التدرّج
-    if fg is None or min(contrast(fg, c) for c in flat) < 3.0:
-        fg = max(((255, 255, 255), (16, 16, 20)), key=lambda t: min(contrast(t, c) for c in flat))
-    return {"bg": bg, "fg": fg}
+    return {"bg": bg, "fg": readable(fg, flat)}
+
+
+def readable(fg, bgs, need=3.0):
+    """لون النص نفسه إن كان مقروءاً، وإلا يُغمَّق أو يُفتَّح بأقل قدر مع بقاء صبغته: أصفر الخيار المحدد فوق الأبيض
+    يصير ذهبياً غامقاً لا أسود، فيبقى التحديد ظاهراً."""
+    if fg is not None:
+        for t in range(0, 9):
+            for end in ((0, 0, 0), (255, 255, 255)):
+                c = tuple(int(round(a + (b - a) * t / 10.0)) for a, b in zip(fg, end))
+                if min(contrast(c, b) for b in bgs) >= need:
+                    return c
+    return max(((255, 255, 255), (16, 16, 20)), key=lambda t: min(contrast(t, c) for c in bgs))
+
+
+def leading_icon(px, w, h):
+    """أيقونة ملتصقة ببداية السطر (يد المؤشر في القوائم) قرأها OCR كحروف: «LP Load Game».
+    px: بكسلات RGB لبداية السطر بهامش حوله. الأيقونة قطعة واحدة أطول من الحروف التي بعدها وأعرض من حرف.
+    يعيد (نهاية الأيقونة x، أعلى النص y، أسفله y) أو None."""
+    if w < 12 or h < 12 or len(px) < w * h * 3:
+        return None
+    at = [(px[i], px[i + 1], px[i + 2]) for i in range(0, w * h * 3, 3)]
+    base = _dominant(at)[0]
+    ink = [_dist(c, base) > 60 for c in at]
+    seen = bytearray(w * h)
+    parts = []
+    for s in range(w * h):
+        if not ink[s] or seen[s]:
+            continue
+        seen[s] = 1
+        todo, x0, x1, y0, y1 = [s], w, 0, h, 0
+        while todo:
+            i = todo.pop()
+            y, x = divmod(i, w)
+            x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+            for yy in range(max(0, y - 1), min(h, y + 2)):
+                for xx in range(max(0, x - 1), min(w, x + 2)):
+                    j = yy * w + xx
+                    if ink[j] and not seen[j]:
+                        seen[j] = 1
+                        todo.append(j)
+        parts.append((x0, x1, y0, y1))
+    parts = [p for p in parts if p[1] - p[0] >= 2 or p[3] - p[2] >= 2]  # نقاط متفرقة
+    if len(parts) < 3:
+        return None
+    ic = min(parts, key=lambda p: p[0])
+    # السطر نفسه فقط (لا السطر الذي تحته في القائمة)، وقطع الأيقونة المنفصلة (طرف الإصبع) منها
+    parts = [p for p in parts if ic[2] <= (p[2] + p[3]) / 2.0 <= ic[3]]
+    end = max(p[1] for p in parts if p[0] <= ic[1] + 1 and p[1] - ic[1] <= 3)
+    ic = (ic[0], end, ic[2], ic[3])
+    rest = [p for p in parts if p[0] > end]
+    if len(rest) < 2:
+        return None
+    top, bot = min(p[2] for p in rest), max(p[3] for p in rest)
+    iw, ih, th = ic[1] - ic[0] + 1, ic[3] - ic[2] + 1, bot - top + 1
+    if ih >= 1.3 * th and th <= iw <= 5 * th and ic[1] < 0.75 * w:
+        return ic[1], top, bot
+    return None
+
+
+def strip_icon_text(s):
+    """يحذف ما قُرئ من الأيقونة: كلمة أولى من 4 رموز أو أقل، إن بقي بعدها نص."""
+    first, _sp, rest = (s or "").partition(" ")
+    return rest.strip() if len(first) <= 4 and ocr_worth(rest) else s
+
+
+def is_logo(p, paras, img_h):
+    """عنوان مرسوم (شعار اللعبة) لا نص واجهة: ترجمته تغطي الرسم وقراءته خاطئة غالباً."""
+    if p["lh"] > 0.12 * img_h:
+        return True
+    rest = sorted(q["lh"] for q in paras if q is not p)
+    return bool(rest) and p["lh"] > 0.07 * img_h and p["lh"] > 2.2 * rest[len(rest) // 2]
+
+
+def menu_columns(items):
+    """عناصر قائمة متجاورة بحافة يسار واحدة: يعيد {رقم العنصر: (x المشترك، ارتفاع السطر المشترك، رقم القائمة)}.
+    مربعات OCR تختلف ارتفاعاً حسب الحروف (Close / Options) فيختلف حجم الخط بين سطر وآخر بلا داعٍ."""
+    idx = sorted((i for i, it in enumerate(items) if it[5] == 1), key=lambda i: items[i][1])
+    groups = []
+    for i in idx:
+        x, y, _w, h, lh = items[i][:5]
+        for g in groups:
+            px, py, _pw, ph, plh = items[g[-1]][:5]
+            m = max(lh, plh)
+            if abs(x - px) < 0.5 * m and min(lh, plh) > 0.6 * m and 0 <= y - py < 3.5 * m:
+                g.append(i)
+                break
+        else:
+            groups.append([i])
+    out = {}
+    for no, g in enumerate(groups):
+        if len(g) > 1:
+            lhs = sorted(items[i][4] for i in g)
+            for i in g:
+                out[i] = (min(items[k][0] for k in g), lhs[len(lhs) // 2], no)
+    return out
 
 
 def screen_norm(s):
@@ -32689,7 +32782,11 @@ def qt_gui():
             W, H = max(1, self.width()), max(1, self.height())
             base = QtGui.QFont(QtWidgets.QApplication.font())
             base.setBold(True)
-            for x, y, w, h, lh, n, text, look in items:
+            cols = menu_columns(items)
+            for i_, (x, y, w, h, lh, n, text, look) in enumerate(items):
+                col = cols.get(i_)
+                if col:
+                    w, x, lh = w + x - col[0], col[0], col[1]
                 patch = None
                 if look:  # تدرّج صغير يُمدَّد بنعومة على مساحة الصندوق
                     patch = QtGui.QImage(len(look["bg"][0]), 2, QtGui.QImage.Format.Format_RGB32)
@@ -32699,7 +32796,8 @@ def qt_gui():
                 pad = max(3.0, lh * 0.16)
                 r = QtCore.QRectF(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
                 short = n == 1 and len(text) < 40
-                flags = int((Qt.AlignmentFlag.AlignHCenter if short else Qt.AlignmentFlag.AlignRight)
+                side = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute  # قائمة: من حافة اللعبة نفسها
+                flags = int((side if col else Qt.AlignmentFlag.AlignHCenter if short else Qt.AlignmentFlag.AlignRight)
                             | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap)
                 size = max(11, min(int(lh * 0.82), 44))
                 f = QtGui.QFont(base)
@@ -32725,6 +32823,12 @@ def qt_gui():
                     r.moveLeft(0)
                 out.append({"rect": r, "pad": pad, "font": QtGui.QFont(f), "flags": flags, "text": text,
                             "patch": patch, "fg": QtGui.QColor(*look["fg"]) if look else None})
+            for no in set(c[2] for c in cols.values()):  # حجم خط واحد في القائمة (إلا سطراً طويلاً يحتاج أصغر بكثير)
+                fonts = [out[i]["font"] for i, c in cols.items() if c[2] == no]
+                sizes = sorted(f.pixelSize() for f in fonts)
+                one = max(sizes[0], int(sizes[len(sizes) // 2] * 0.8))
+                for f in fonts:
+                    f.setPixelSize(min(f.pixelSize(), one))
             self.items = out
             self.update()
 
@@ -32795,6 +32899,7 @@ def qt_gui():
                 pass
             self.overlay.adapt = cfg.get("screen_adapt", True) is not False
             self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
+            self.logos = set()     # شعارات تُركت (تُسجَّل مرة واحدة)
             self.prev_keys = set()
             self.inflight = set()
             self.skip = {}         # نص فشلت ترجمته (أو بقي كما هو) ← وقت إعادة المحاولة
@@ -33018,7 +33123,35 @@ def qt_gui():
                 self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
 
         @staticmethod
-        def _look(img, p, kx, ky):
+        def _pixels(img, r, w, h):
+            """بكسلات RGB متراصة من مستطيل في الصورة بمقاس w×h، بلا تنعيم (المزج يخلط لون النص بالخلفية)."""
+            s = img.copy(r).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
+                                   ).convertToFormat(QtGui.QImage.Format.Format_RGB888)
+            bpl, raw = s.bytesPerLine(), bytes(s.constBits())
+            return b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
+
+        def _no_icon(self, img, p):
+            """يفصل يد المؤشر عن نص القائمة: تبقى ظاهرة ولا تدخل الترجمة."""
+            if p["n"] != 1 or " " not in p["text"]:
+                return p
+            try:
+                m = p["h"] * 0.3
+                r = QtCore.QRectF(p["x"] - m, p["y"] - m, min(p["w"] + m, p["h"] * 6.0), p["h"] + 2 * m)
+                r = r.toAlignedRect().intersected(img.rect())
+                h = min(48, r.height())
+                k = r.height() / float(max(1, h))
+                w = max(1, int(r.width() / k))
+                ic = leading_icon(self._pixels(img, r, w, h), w, h)
+                if not ic:
+                    return p
+                x = r.x() + (ic[0] + 1.5) * k
+                y0, y1 = r.y() + (ic[1] - 1) * k, r.y() + (ic[2] + 2) * k
+                return dict(p, text=strip_icon_text(p["text"]), x=max(x, p["x"]), y=y0,
+                            w=p["x"] + p["w"] - max(x, p["x"]), h=y1 - y0, lh=y1 - y0)
+            except Exception:  # noqa — تحسين فقط
+                return p
+
+        def _look(self, img, p, kx, ky):
             """لون الخلفية حول الفقرة ولون نصها من الصورة نفسها (عينات قليلة: أجزاء من الألف من الثانية)."""
             try:
                 m = max(2.0, p["lh"] * ky * 0.2)
@@ -33027,12 +33160,7 @@ def qt_gui():
                 w, h = min(120, r.width()), min(48, r.height())
                 if w < 8 or h < 8:
                     return None
-                # بلا تنعيم: المزج يخلط لون النص بلون الخلفية
-                s = img.copy(r).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
-                                       ).convertToFormat(QtGui.QImage.Format.Format_RGB888)
-                bpl, raw = s.bytesPerLine(), bytes(s.constBits())
-                px = b"".join(raw[y * bpl:y * bpl + w * 3] for y in range(h))
-                return text_look(px, w, h, max(1, int(round(m * h / r.height()))))
+                return text_look(self._pixels(img, r, w, h), w, h, max(1, int(round(m * h / r.height()))))
             except Exception:  # noqa — التلوين تحسين فقط: يبقى الصندوق الداكن
                 return None
 
@@ -33073,6 +33201,14 @@ def qt_gui():
                     if not (saved and whole and f == 1.0):
                         src.save(self.tmp, "PNG")
                     paras = ocr_image(self.tmp, self.backend, self.src_lang)
+                    paras = [self._no_icon(src, p) for p in paras]
+                    if whole:  # المنطقة التي حددها المستخدم تُترجم كما هي
+                        logos = [p for p in paras if is_logo(p, paras, src.height())]
+                        for p in logos:
+                            if p["text"] not in self.logos:
+                                self.logos.add(p["text"])
+                                screen_log("شعار تُرك كما هو: %s" % p["text"][:60])
+                        paras = [p for p in paras if p not in logos]
                     kx, ky = part.width() / float(max(1, src.width())), part.height() / float(max(1, src.height()))
                     out += [{"src": p["text"], "x": (ox + p["x"] * kx) * sx, "y": (oy + p["y"] * ky) * sy,
                              "w": p["w"] * kx * sx, "h": p["h"] * ky * sy, "lh": p["lh"] * ky * sy, "n": p["n"],
@@ -46726,7 +46862,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27781), ('ui/tk_gui.py', 27846), ('ui/qt_config.py', 28411), ('ui/qt_start.py', 28815), ('ui/widgets_basic.py', 28991), ('ui/widgets_pages.py', 30825), ('ui/screen_overlay.py', 32619), ('ui/web_portal.py', 33295), ('ui/main_window.py', 33346), ('bigscreen/main_bigscreen.py', 33719), ('ui/main_library.py', 33831), ('ui/main_game_page.py', 34709), ('ui/main_game_quality.py', 35671), ('ui/main_operations.py', 35821), ('ui/main_downloads.py', 37024), ('ui/main_game_update.py', 37597), ('ui/main_play.py', 37848), ('ui/main_screen.py', 38339), ('update/main_update.py', 38858), ('ui/main_accounts_media.py', 39001), ('ui/main_stores.py', 39795), ('ui/main_web.py', 40363), ('ui/main_pages.py', 40608), ('ui/main_settings_extra.py', 41576), ('ui/main_nav.py', 42069), ('ui/main_jobs.py', 42273), ('ui/main_editor.py', 43076), ('ui/main_shared.py', 43441), ('bigscreen/gamepad.py', 43767), ('ui/qt_run.py', 44707), ('update/runtime_update.py', 44854), ('update/web_helper.py', 45069), ('update/sync.py', 45432), ('library/shared_library.py', 45653), ('update/icons.py', 46069), ('update/launch.py', 46730)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27874), ('ui/tk_gui.py', 27939), ('ui/qt_config.py', 28504), ('ui/qt_start.py', 28908), ('ui/widgets_basic.py', 29084), ('ui/widgets_pages.py', 30918), ('ui/screen_overlay.py', 32712), ('ui/web_portal.py', 33431), ('ui/main_window.py', 33482), ('bigscreen/main_bigscreen.py', 33855), ('ui/main_library.py', 33967), ('ui/main_game_page.py', 34845), ('ui/main_game_quality.py', 35807), ('ui/main_operations.py', 35957), ('ui/main_downloads.py', 37160), ('ui/main_game_update.py', 37733), ('ui/main_play.py', 37984), ('ui/main_screen.py', 38475), ('update/main_update.py', 38994), ('ui/main_accounts_media.py', 39137), ('ui/main_stores.py', 39931), ('ui/main_web.py', 40499), ('ui/main_pages.py', 40744), ('ui/main_settings_extra.py', 41712), ('ui/main_nav.py', 42205), ('ui/main_jobs.py', 42409), ('ui/main_editor.py', 43212), ('ui/main_shared.py', 43577), ('bigscreen/gamepad.py', 43903), ('ui/qt_run.py', 44843), ('update/runtime_update.py', 44990), ('update/web_helper.py', 45205), ('update/sync.py', 45568), ('library/shared_library.py', 45789), ('update/icons.py', 46205), ('update/launch.py', 46866)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
