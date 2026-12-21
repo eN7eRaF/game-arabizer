@@ -684,6 +684,270 @@ class TileGrid(QtWidgets.QWidget):
         self.relayout()
 
 
+def portrait_cover(path, w, h, name, r=12):
+    """غلاف طولي من أي صورة: العريضة تظهر كاملة في الوسط فوق نسخة ضبابية منها، بدل قص أطرافها.
+    وبلا صورة: لون هادئ من اسم اللعبة، واسمها عليه إن اتسع."""
+    import hashlib
+    pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+    if not pm.isNull() and pm.width() < pm.height():
+        return make_cover(path, w, h, name, "")
+    out = QtGui.QPixmap(w, h)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(out)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+    clip = QtGui.QPainterPath()
+    clip.addRoundedRect(QtCore.QRectF(0, 0, w, h), r, r)
+    p.setClipPath(clip)
+    if pm.isNull():
+        hue = int(hashlib.md5((name or "?").encode("utf-8")).hexdigest()[:4], 16) % 360
+        gr = QtGui.QLinearGradient(0, 0, 0, h)
+        gr.setColorAt(0, QtGui.QColor.fromHsv(hue, 95, 112))
+        gr.setColorAt(1, QtGui.QColor.fromHsv(hue, 105, 62))
+        p.fillRect(0, 0, w, h, gr)
+        if w >= 120:
+            f = p.font()
+            f.setPixelSize(max(13, w // 11))
+            f.setWeight(QtGui.QFont.Weight.Medium)
+            p.setFont(f)
+            p.setPen(QtGui.QColor(255, 255, 255, 215))
+            p.drawText(QtCore.QRectF(14, 0, w - 28, h * 0.8),
+                       int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), name or "")
+        p.end()
+        return out
+    s = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+    p.drawPixmap(0, 0, blur_pixmap(s.copy((s.width() - w) // 2, (s.height() - h) // 2, w, h), w, h, 20))
+    p.fillRect(0, 0, w, h, QtGui.QColor(15, 16, 20, 120))
+    m = pm.scaledToWidth(w, Qt.TransformationMode.SmoothTransformation)
+    p.drawPixmap(0, (h - m.height()) // 2, m)
+    p.end()
+    return out
+
+
+class StoreDelegate(QtWidgets.QStyledItemDelegate):
+    """غلاف لعبة من المنصات: الصورة، ثم الاسم، ثم الحالة والمنصة. المختارة بإطار ذهبي وزر الإجراء على غلافها."""
+    def __init__(self, grid):
+        super().__init__(grid)
+        self.grid = grid
+        self.pms = collections.OrderedDict()
+
+    def cover(self, g, w, h):
+        path, done = store_cover_cached(g)
+        if not path and g.get("entry"):
+            path = find_cover(g["entry"], allow_net=False)
+        if not done:
+            self.grid.main.stores_want_art(g)
+        dpr = self.grid.devicePixelRatioF()
+        key = (g["key"], path, w, dpr)
+        pm = self.pms.get(key)
+        if pm is None:
+            pm = portrait_cover(path, round(w * dpr), round(h * dpr), g["title"], round(12 * dpr))
+            pm.setDevicePixelRatio(dpr)
+            self.pms[key] = pm
+            while len(self.pms) > 160:
+                self.pms.popitem(last=False)
+        else:
+            self.pms.move_to_end(key)
+        return pm
+
+    def art_rect(self, cell):
+        gap = self.grid.GAP
+        w = cell.width() - gap
+        return QtCore.QRect(cell.x() + gap // 2, cell.y() + 5, w, int(w * 1.5))
+
+    def btn_rect(self, cell):
+        a = self.art_rect(cell)
+        h = 48 if BIGMODE["on"] else 40
+        return QtCore.QRect(a.x() + 12, a.bottom() - h - 11, a.width() - 24, h)
+
+    def paint(self, p, opt, idx):
+        g = self.grid.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole))
+        if not g:
+            return
+        a = self.art_rect(opt.rect)
+        p.save()
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawPixmap(a.topLeft(), self.cover(g, a.width(), a.height()))
+        on = self.grid.currentIndex() == idx
+        if on:
+            p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 4 if BIGMODE["on"] else 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            k = 2 if BIGMODE["on"] else 1  # داخل حدود الغلاف: خارجها يُقص عند حافة الصفحة
+            p.drawRoundedRect(QtCore.QRectF(a).adjusted(k, k, -k, -k), 12, 12)
+        big = BIGMODE["on"]
+        f = QtGui.QFont(self.grid.font())
+        if on or self.grid.hover == idx.row():
+            b = QtCore.QRectF(self.btn_rect(opt.rect))
+            busy = g["key"] in self.grid.main.stores_busy
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(colors["panel3"] if busy else "#EEEDEA"))
+            p.drawRoundedRect(b, 12, 12)
+            f.setPixelSize(16 if big else 14)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
+            p.setFont(f)
+            p.setPen(QtGui.QColor(colors["text"] if busy else "#191B20"))
+            fm = QtGui.QFontMetrics(f)
+            p.drawText(b, int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
+                self.grid.main.stores_action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
+        al = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
+        f.setPixelSize(18 if big else 15)
+        f.setWeight(QtGui.QFont.Weight.Medium)
+        p.setFont(f)
+        p.setPen(QtGui.QColor(colors["text"]))
+        fm = QtGui.QFontMetrics(f)
+        y = a.bottom() + 9
+        p.drawText(QtCore.QRect(a.x(), y, a.width(), fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
+                   fm.elidedText(g["title"], Qt.TextElideMode.ElideRight, a.width()))
+        y += fm.height() + 3
+        f.setPixelSize(15 if big else 12)
+        f.setWeight(QtGui.QFont.Weight.Normal)
+        p.setFont(f)
+        fm = QtGui.QFontMetrics(f)
+        store = STORE_NAMES[g["store"]]
+        sw = fm.horizontalAdvance(store)
+        p.setPen(QtGui.QColor(colors["faint"]))
+        p.drawText(QtCore.QRect(a.x(), y, sw + 2, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), store)
+        txt, tone = self.grid.main.stores_status(g)
+        p.setPen(QtGui.QColor(colors.get(tone) or colors["muted"]))
+        room = a.width() - sw - 10
+        p.drawText(QtCore.QRect(a.right() + 1 - room, y, room, fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
+                   fm.elidedText(txt, Qt.TextElideMode.ElideRight, room))
+        p.restore()
+
+    def sizeHint(self, opt, idx):
+        return self.grid.gridSize()
+
+
+class StoreGrid(QtWidgets.QListWidget):
+    """شبكة ألعاب المنصات: بطولها الكامل داخل الصفحة، والصفحة كلها تتحرك (لا شريط تمرير ثانٍ داخلها)."""
+    GAP = 24
+
+    def __init__(self, main):
+        super().__init__()
+        self.main, self.hover = main, -1
+        self.setObjectName("storesGrid")
+        self.setViewMode(QtWidgets.QListView.ViewMode.IconMode)
+        self.setResizeMode(QtWidgets.QListView.ResizeMode.Adjust)
+        self.setMovement(QtWidgets.QListView.Movement.Static)
+        self.setUniformItemSizes(True)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMouseTracking(True)
+        self.dele = StoreDelegate(self)
+        self.setItemDelegate(self.dele)
+
+    def relayout(self, avail):
+        """avail: عرض الصفحة. يعيد الطول الكامل للشبكة."""
+        big = BIGMODE["on"]
+        cols = max(2, (avail + self.GAP) // ((210 if big else TileGrid.MINW) + self.GAP))
+        cw = (avail + self.GAP) // cols
+        ch = int((cw - self.GAP) * 1.5) + (72 if big else 60) + 22
+        if self.gridSize() != QtCore.QSize(cw, ch):
+            self.setGridSize(QtCore.QSize(cw, ch))
+        return ((self.count() + cols - 1) // cols) * ch + 4
+
+    def scrollTo(self, idx, hint=QtWidgets.QAbstractItemView.ScrollHint.EnsureVisible):
+        pad = getattr(self.main, "pad", None)
+        if pad is not None and idx.isValid() and pad.cur is self:
+            r = self.visualRect(idx)
+            pad._follow(self.main.stores_scroll, self, r)
+
+    def wheelEvent(self, ev):
+        ev.ignore()  # الصفحة هي التي تتحرك
+
+    def _over(self, pos):
+        idx = self.indexAt(pos)
+        return idx if idx.isValid() and self.dele.art_rect(self.visualRect(idx)).contains(pos) else None
+
+    def mouseMoveEvent(self, ev):
+        super().mouseMoveEvent(ev)
+        idx = self._over(ev.position().toPoint())
+        row = idx.row() if idx is not None else -1
+        if row != self.hover:
+            self.hover = row
+            self.setCursor(Qt.CursorShape.PointingHandCursor if row >= 0 else Qt.CursorShape.ArrowCursor)
+            self.viewport().update()
+
+    def leaveEvent(self, ev):
+        super().leaveEvent(ev)
+        self.hover = -1
+        self.viewport().update()
+
+    def mouseReleaseEvent(self, ev):
+        super().mouseReleaseEvent(ev)
+        pos = ev.position().toPoint()
+        idx = self._over(pos)
+        if ev.button() == Qt.MouseButton.LeftButton and idx is not None \
+                and self.dele.btn_rect(self.visualRect(idx)).contains(pos):
+            self.main.store_action(self.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole)))
+
+
+class StoreGridHost(QtWidgets.QWidget):
+    """يمد الشبكة نصف فراغ من كل جهة، فيقع أول غلاف وآخر غلاف على حافتي الصفحة تماماً."""
+    def __init__(self, grid):
+        super().__init__()
+        self.grid = grid
+        grid.setParent(self)
+
+    def fit(self):
+        h = self.grid.relayout(self.width())
+        self.setFixedHeight(h)
+        self.grid.setGeometry(-StoreGrid.GAP // 2, 0, self.width() + StoreGrid.GAP, h)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.fit()
+
+
+class ReadyCard(QtWidgets.QFrame):
+    """لعبة على الجهاز تنتظر التعريب: غلاف صغير واسمها ومنصتها وزر «عرّب»."""
+    def __init__(self, main, g):
+        super().__init__()
+        self.main, self.g = main, g
+        self.setObjectName("readyCard")
+        h = QtWidgets.QHBoxLayout(self)
+        h.setContentsMargins(14, 14, 14, 14)
+        h.setSpacing(16)
+        self.art = QtWidgets.QLabel()
+        self.art.setFixedSize(58, 88)
+        h.addWidget(self.art)
+        v = QtWidgets.QVBoxLayout()
+        v.setSpacing(2)
+        v.addStretch(1)
+        self.nm = label("", "readyName")
+        self.nm.setToolTip(g["title"])
+        src = label(STORE_NAMES[g["store"]], "acctSub")
+        for w in (self.nm, src):
+            w.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+            w.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            v.addWidget(w)
+        v.addStretch(1)
+        h.addLayout(v, 1)
+        self.go_b = button("عرّب", "accentPill", lambda: main.stores_arabize(g))
+        self.go_b.setAccessibleName("عرّب %s" % g["title"])
+        h.addWidget(self.go_b)
+        self.sync_art()
+
+    def sync_art(self):
+        g = self.g
+        path, done = store_cover_cached(g)
+        if not done:
+            self.main.stores_want_art(g)
+        if not path and g.get("entry"):
+            path = find_cover(g["entry"], allow_net=False)
+        d = self.devicePixelRatioF()
+        pm = portrait_cover(path, round(58 * d), round(88 * d), g["title"], round(10 * d))
+        pm.setDevicePixelRatio(d)
+        self.art.setPixmap(pm)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.nm.ensurePolished()
+        self.nm.setText(self.nm.fontMetrics().elidedText(self.g["title"], Qt.TextElideMode.ElideRight, max(40, self.nm.width())))
+
+
 def tile_state(main, it):
     """حالة اللعبة تحت غلافها: (النص، لونه، نسبة الخط، رمادي؟)."""
     p = os.path.abspath(it.get("path") or "")

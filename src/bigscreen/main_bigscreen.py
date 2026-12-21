@@ -122,10 +122,8 @@ def set_big(self, on, remember=False):
     self.lib_kbd_sync()
     self.cont_card.setMinimumHeight(290 if on else 220)
     self.refresh_library()  # التبويبات والأغلفة بمقاس الوضع الجديد
+    self.stores_populate()
     self.side_wrap.setVisible(not on)
-    hs = getattr(self, "home_side", None)  # عمود الحسابات بعرض ثابت: يُقطع بالخط الكبير، فنخفيه
-    if hs is not None:
-        hs.setVisible(not on and self.pages.width() >= 960)
     self.big_sync()
     if on:
         self.showFullScreen()

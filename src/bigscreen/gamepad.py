@@ -590,7 +590,7 @@ class PadNav(QtCore.QObject):
         if not self._alive(w):
             self.ring.hide()
             return
-        if isinstance(w, BigCover):  # الغلاف المختار له إطاره
+        if isinstance(w, (BigCover, StoreGrid)):  # الغلاف المختار له إطاره
             self.ring.hide()
             self.hint.show()
             return
@@ -616,7 +616,20 @@ class PadNav(QtCore.QObject):
         old = self.cur
         if old is not w and self._alive(old) and isinstance(old, Tile):
             old.leaveEvent(None)
+        if old is not w and isinstance(old, StoreGrid) and self._alive(old):
+            old.setCurrentRow(-1)
         self.cur = w
+        if isinstance(w, StoreGrid) and w.count():  # الدخول إلى الشبكة: أقرب غلاف لمكان التحديد السابق
+            near = old is not w and self._alive(old)
+            if w.currentRow() < 0 or near:
+                c = self._rect(old).center() if near else None
+                d = lambda i: (lambda r: abs(r.x() - c.x()) + abs(r.y() - c.y()))(  # noqa: E731
+                    w.viewport().mapTo(self.main, w.visualRect(w.model().index(i, 0)).center()))
+                w.setCurrentRow(min(range(w.count()), key=d) if c is not None else 0)
+            self.ring.hide()
+            w.scrollTo(w.currentIndex())
+            self.hint.show()
+            return
         if w is None:
             self.ring.hide()
             return
@@ -636,19 +649,20 @@ class PadNav(QtCore.QObject):
                 fw.clearFocus()
         QtCore.QTimer.singleShot(0, self._place)
 
-    def _follow(self, area, w):
+    def _follow(self, area, w, part=None):
         """التمرير يتبع التحديد بحركة ناعمة (والمؤشر يتحرك معه)."""
         sb = area.verticalScrollBar()
-        top = w.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
+        part = part or w.rect()  # part: عنصر داخل شبكة طويلة
+        top = w.mapTo(area.widget(), part.topLeft()).y()
         vh = area.viewport().height()
         # الهامش لا يزيد عن المساحة الباقية حول العنصر: غلاف طويل على شاشة الدك + هامشين أطول من العرض،
         # فكان «خارج الشاشة» من فوق ثم من تحت بالتناوب، والصفحة تهتز مع كل نقلة في الصف نفسه
-        m = max(0, min(90 if BIGMODE["on"] else 60, (vh - w.height()) // 2))
+        m = max(0, min(90 if BIGMODE["on"] else 60, (vh - part.height()) // 2))
         tgt = sb.value()
         if top - m < sb.value():
             tgt = top - m
-        elif top + w.height() + m > sb.value() + vh:
-            tgt = top + w.height() + m - vh
+        elif top + part.height() + m > sb.value() + vh:
+            tgt = top + part.height() + m - vh
         tgt = max(sb.minimum(), min(sb.maximum(), tgt))
         self._scroll_to(area, tgt)
 
@@ -721,6 +735,9 @@ class PadNav(QtCore.QObject):
         return z
 
     def _rect(self, w):
+        if isinstance(w, StoreGrid) and w.count():
+            r = w.visualRect(w.currentIndex() if w.currentRow() >= 0 else w.model().index(0, 0))
+            return QtCore.QRect(w.viewport().mapTo(self.main, r.topLeft()), r.size())
         tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
         return QtCore.QRect(tl, w.size())
 
@@ -734,6 +751,9 @@ class PadNav(QtCore.QObject):
             return self.main.shelf.covers[self.main.shelf.cur]
         if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
             return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
+        if self.main.pages.currentIndex() == 6 and self.main.stores_host.isVisible() and self.main.stores_list.count():
+            cards = self.main.stores_ready.cards if self.main.stores_ready_box.isVisible() else []
+            return cards[0].go_b if cards else self.main.stores_list  # المنصات: «عرّب» الأولى، وإلا الألعاب
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -871,7 +891,7 @@ class PadNav(QtCore.QObject):
             # يقفز لعنصر متداخل من منطقة أخرى (إشعار أو بطاقة فوق الصفحة). ننتقل لمنطقة أخرى فقط إن لم يبقَ في الاتجاه شيء
             z = self._zone(w)
             if z is not here:
-                if isinstance(z, QtWidgets.QScrollArea) and not z.viewport().rect().contains(
+                if isinstance(z, QtWidgets.QScrollArea) and not isinstance(w, StoreGrid) and not z.viewport().rect().contains(
                         w.mapTo(z.viewport(), w.rect().center())):
                     continue  # في صفحة أخرى وخارج الظاهر منها بعد التمرير: مكانه المحسوب ليس على الشاشة
                 score += 100000
@@ -991,6 +1011,9 @@ class PadNav(QtCore.QObject):
 
     def menu(self):
         p = None
+        if isinstance(self.cur, StoreGrid) and self.cur.currentItem() is not None:
+            self.main.stores_menu(self.cur.visualRect(self.cur.currentIndex()).center())
+            return
         if isinstance(self.cur, Tile) and self._alive(self.cur):
             p, it = self.cur.path, self.cur.it
             at = self.cur.mapToGlobal(self.cur.rect().center())

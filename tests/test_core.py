@@ -1646,6 +1646,67 @@ class RpgmRewrapLro(unittest.TestCase):
         self.assertEqual(out, ["\u202d\ufee6\ufedc\ufedf\ufeed", "\u202d\ufee6\ufedc", "Hello"])
 
 
+class RpgmSpeakerTag(unittest.TestCase):
+    """Demonheart: Hunters: إضافة الحوار تقرأ «[الاسم]: النص»، وتحذف فواصل الأسطر ثم تلفّ بنفسها:
+    ظهرت لوحة الاسم فارغة، وأسطر الجملة متداخلة."""
+    PLUGIN = r"""
+    Window_Message.prototype.convertNameBox = function (t) {
+        var w = this; return t.replace(/\[(.*?)\]:\s*/gi, function () { w.who = arguments[1]; return ""; }); };
+    Window_Base.prototype.setWordWrap = function (t) {
+        this._wordWrap = /<WordWrap>/i.test(t);
+        return t.replace(/<WordWrap>/gi, "").replace(/[\n\r]+/g, "").replace(/<br>/gi, "\n"); };
+    Window_Base.prototype.checkWordWrap = function () { return true; };
+    """
+
+    def test_name_and_line_order(self):
+        import shutil as _sh
+        import subprocess as _sp
+        tmp = tempfile.mkdtemp(prefix="spk-")
+        try:
+            www = os.path.join(tmp, "www")
+            os.makedirs(os.path.join(www, "data"))
+            os.makedirs(os.path.join(www, "js", "plugins"))
+            with open(os.path.join(www, "js", "plugins", "Convo.js"), "w", encoding="utf-8") as f:
+                f.write(self.PLUGIN)
+            src = "[Raze]: For centuries I endured this torment until my will broke the chains."
+            ar = "[راز]: لعدة قرون تحملت هذا العذاب حتى كسرت إرادتي السلاسل."
+            with open(os.path.join(www, "data", "CommonEvents.json"), "w", encoding="utf-8") as f:
+                json.dump([None, {"id": 1, "list": [{"code": 401, "indent": 0, "parameters": [src]}]}], f)
+            p = APP.Project()
+            p.add([os.path.join(www, "data")], log=lambda m: None)
+            p.memory = {src: ar}
+            p.export(os.path.join(tmp, "out"), "reshape_reverse_lro", 0, log=lambda m: None)
+            fp = next(os.path.join(a, x) for a, _, fs in os.walk(os.path.join(tmp, "out")) for x in fs)
+            with open(fp, encoding="utf-8") as f:
+                t = json.load(f)[1]["list"][0]["parameters"][0]
+            name = APP.arabize("راز", "reshape_reverse_lro")
+            self.assertTrue(t.startswith("[%s]: " % name), ascii(t))
+            if not _sh.which("node"):
+                return
+            js = APP.RPGM_LIVE_JS.replace("__PORT__", "1").replace("__MODE__", "reshape_reverse_lro") \
+                .replace("__WRAP__", "0").replace("__NAMES__", "{}")
+            prog = ("var window={};function Window_Base(){};function Window_Message(){};"
+                    "Window_Message.prototype=Object.create(Window_Base.prototype);"
+                    "Window_Base.prototype.standardFontSize=function(){return 20};Window_Base.prototype.textPadding=function(){return 0};"
+                    "Window_Message.prototype.newLineX=function(){return 0};Window_Message.prototype.startMessage=function(){};" +
+                    self.PLUGIN + js + "\nvar w=new Window_Message();w.contents={width:300,fontSize:20,"
+                    "measureTextWidth:function(s){return s.length*10}};var t=" + json.dumps("<WordWrap>" + t) + ";"
+                    "var o=w.convertNameBox(w.setWordWrap(t));console.log(JSON.stringify({who:w.who,rows:o.split('\\n'),"
+                    "ww:w._wordWrap,cw:w.checkWordWrap({text:o})}));process.exit(0);")
+            r = _sp.run(["node", "-e", prog], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            o = json.loads(r.stdout.strip().splitlines()[-1])
+            self.assertEqual(o["who"], name)
+            self.assertFalse(o["ww"] or o["cw"])
+            self.assertGreater(len(o["rows"]), 1)
+            words = [w_ for row in o["rows"] for w_ in row.replace("\u202d", "").split(" ")[::-1]]  # ترتيب القراءة
+            want = APP.arabize(ar.split(": ", 1)[1], "reshape_reverse_lro").replace("\u202d", "").split(" ")[::-1]
+            self.assertEqual(words, want)
+            self.assertTrue(all(len(row) - 1 <= 30 for row in o["rows"]), o["rows"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class RenpyWeb(unittest.TestCase):
     """تقرير MILFs In Your Area: نسخة الويب من Ren'Py (renpy.wasm + game.zip) كانت «لم أتعرف على محرك».
     تُفك game.zip نسخةً، تُعرّب بطريقة Ren'Py، وتُضاف ملفات التعريب إلى game.zip (الأصل محفوظ)، وتُشغَّل بخادم محلي."""

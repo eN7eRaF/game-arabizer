@@ -146,147 +146,6 @@ def build_home(self):
     return holder
 
 
-def build_accounts_side(self):
-    """عمود الحسابات في صفحة المنصات: إحصاءات المكتبة، وبطاقة لكل حساب مرتبط، وأزرار ربط البقية."""
-
-    self.home_side = QtWidgets.QScrollArea()
-    self.home_side.setWidgetResizable(True)
-    self.home_side.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-    self.home_side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    self.home_side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # يُمرَّر بعجلة الماوس
-    self.home_side.setFixedWidth(312)
-    side_body = QtWidgets.QWidget()
-    side_body.setObjectName("scrollBody")
-    sd = QtWidgets.QVBoxLayout(side_body)
-    sd.setContentsMargins(0, 0, 6, 20)
-    sd.setSpacing(16)
-
-    def side_card(title, icon_name):
-        f = QtWidgets.QFrame()
-        f.setObjectName("sideCard")
-        fv = QtWidgets.QVBoxLayout(f)
-        fv.setContentsMargins(0, 0, 0, 0)
-        fv.setSpacing(0)
-        hr = QtWidgets.QHBoxLayout()
-        hr.setContentsMargins(18, 12, 14, 12)
-        hr.setSpacing(10)
-        ic = QtWidgets.QLabel()
-        ic.setPixmap((icon_name if isinstance(icon_name, QtGui.QIcon) else
-                      make_icon(icon_name, "#C9CDD6", 22)).pixmap(22, 22))
-        hr.addWidget(ic)
-        hr.addWidget(label(title, "sideTitle"), 1)
-        fv.addLayout(hr)
-        ln = QtWidgets.QFrame()  # خط تحت العنوان يمتد لعرض البطاقة كاملاً
-        ln.setObjectName("sideHdrLine")
-        ln.setFixedHeight(1)
-        fv.addWidget(ln)
-        lv = QtWidgets.QVBoxLayout()
-        lv.setContentsMargins(16, 14, 16, 16)
-        lv.setSpacing(12)
-        fv.addLayout(lv)
-        sd.addWidget(f)
-        f._hdr = hr
-        return f, lv
-
-
-    def avatar(letter, hue, size=44):
-        av = QtWidgets.QLabel(letter)
-        av.setFixedSize(size, size)
-        av.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        av.setStyleSheet("background: %s; color: white; border-radius: %dpx; font-size: %dpx; font-weight: 800;"
-                         % (QtGui.QColor.fromHsv(hue, 150, 170).name(), size // 2, size // 2 - 4))
-        return av
-
-    def stats_box(keys):
-        inner = QtWidgets.QFrame()
-        inner.setObjectName("innerCard")
-        il = QtWidgets.QHBoxLayout(inner)
-        il.setContentsMargins(8, 12, 8, 12)
-        il.setSpacing(2)
-        vals = {}
-        for k, cap in keys:
-            col = QtWidgets.QVBoxLayout()
-            col.setSpacing(5)
-            c1 = label(cap, "statCap")
-            c1.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            c2 = label("0", "statBig")
-            c2.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            col.addWidget(c1)
-            col.addWidget(c2)
-            il.addLayout(col, 1)
-            vals[k] = c2
-        return inner, vals
-    STATS = (("games", "الألعاب"), ("done", "المعرّبة"), ("time", "وقت اللعب"))
-
-    # بطاقة المكتبة (مثل بطاقة الملف الشخصي في GameHub)
-    lc, ll = side_card("مكتبتك", "chart")
-    who = QtWidgets.QHBoxLayout()
-    who.setSpacing(12)
-    who.addWidget(avatar("ع", 150))
-    wv = QtWidgets.QVBoxLayout()
-    wv.setSpacing(2)
-    wv.addWidget(label("معرّب الألعاب", "contName"))
-    self.side_texts = label("", "muted")
-    wv.addWidget(self.side_texts)
-    who.addLayout(wv, 1)
-    ll.addLayout(who)
-    box, self.stat_vals = stats_box(STATS)
-    ll.addWidget(box)
-
-    # بطاقات الحسابات: كل منصة مرتبطة لها بطاقة، وغير المرتبطة في بطاقة «اربط منصاتك»
-    self.acct_ui = {}
-    for kind in ACCT_KINDS:
-        f, lv = side_card(STORE_NAMES[kind], brand_icon(kind, "#E8EAF0", 22))  # شعار المنصة الرسمي
-        st = pill("", None)
-        f._hdr.addWidget(st)
-        rb = button("", "pillIcon", lambda: self.accounts_check(force=True), "التحقق من الحساب الآن")
-        rb.setIcon(make_icon("refresh", "#C9CDD6", 18))
-        f._hdr.addWidget(rb)
-        row = QtWidgets.QHBoxLayout()
-        row.setSpacing(12)
-        av = avatar("?", QtGui.QColor(STORE_COLORS.get(kind, "#555")).hue() % 360 if kind != "f95" else 20)
-        row.addWidget(av)
-        nv = QtWidgets.QVBoxLayout()
-        nv.setSpacing(2)
-        nm = label("", "contName")
-        sub = label("", "muted")
-        for w_ in (nm, sub):
-            w_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-        nv.addWidget(nm)
-        nv.addWidget(sub)
-        row.addLayout(nv, 1)
-        lv.addLayout(row)
-        sbox, svals = stats_box(STATS)
-        lv.addWidget(sbox)
-        if kind in STORE_ORDER:
-            ab_ = button("كل ألعابي في %s" % STORE_NAMES[kind], "pillBtn", lambda k=kind: self.stores_open(k))
-            brand_button(ab_, kind)
-            lv.addWidget(ab_)
-        elif kind == "f95":  # متجر F95zone أسفل بطاقة الحساب (البطاقة نفسها تظهر بعد تسجيل الدخول فقط)
-            ab_ = button("🛒 متجر F95zone", "pillBtn", lambda: self.open_f95_store(),
-                         "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
-            ab_.setObjectName("f95StoreBtn")
-            lv.addWidget(ab_)
-        self.acct_ui[kind] = dict(card=f, state=st, av=av, name=nm, sub=sub, vals=svals)
-    f, lv = side_card("اربط منصاتك", "plus")
-    lv.addWidget(label("اربط حساباتك لتظهر كل ألعابك هنا وتثبّتها بضغطة، ويجلب البرنامج صورها ومعلوماتها.",
-                       "muted", True))
-    grid = QtWidgets.QGridLayout()
-    grid.setSpacing(8)
-    self.acct_link_btns = {}
-    for i, kind in enumerate(ACCT_KINDS):
-        b_ = button(STORE_NAMES[kind], "pillBtn", lambda k=kind: self.store_link_dialog(k))
-        brand_button(b_, kind)
-        grid.addWidget(b_, i // 2, i % 2)
-        self.acct_link_btns[kind] = b_
-    lv.addLayout(grid)
-    self.acct_link_card = f
-    self.acct_info = {}
-    QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
-    sd.addStretch(1)
-    self.home_side.setWidget(side_body)
-    return self.home_side
-
 @staticmethod
 def game_platform(e):
     u = ((e.get("page_url") or "") + " " + (e.get("source") or "")).lower()
@@ -304,44 +163,39 @@ def game_platform(e):
     return None
 
 def accounts_side_update(self, items=None):
-    """يحدّث بطاقات الحسابات في اللوحة الجانبية من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
+    """يحدّث سطر الحسابات في صفحة المنصات من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
     if not getattr(self, "acct_ui", None):
         return
     if items is None:
         items = lib_load()
-    any_off = False
+    inst = {}
+    for g in getattr(self, "stores_games", {}).values():
+        if g.get("path"):
+            inst[g["store"]] = inst.get(g["store"], 0) + 1
+    n1 = ("لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
     for kind, ui in self.acct_ui.items():
         acc = store_account(kind)
-        info = self.acct_info.get(kind)  # None = لم نتحقق بعد، أو ("ok"|"bad"|"net", الاسم)
-        on = bool(acc)
-        ui["card"].setVisible(on)
-        self.acct_link_btns[kind].setVisible(not on)
-        any_off = any_off or not on
-        if not on:
+        ui["card"].setVisible(bool(acc))
+        if not acc:
             continue
-        if info is None:
-            tone, txt = None, "جاري التحقق"
-        elif info[0] == "ok":
-            tone, txt = "ok", "متصل"
-        elif info[0] == "net":
-            tone, txt = "warn", "لا يمكن الوصول"
-        else:
-            tone, txt = "bad", "انتهت الجلسة"
-        ui["state"].setText(txt)
-        ui["state"].setProperty("tone", tone or "")
+        info = self.acct_info.get(kind)  # None = لم نتحقق بعد، أو ("ok"|"bad"|"net", الاسم)
+        tone, txt = ("", "جارٍ التحقق") if info is None else \
+            {"ok": ("ok", "متصل"), "net": ("warn", "لا يمكن الوصول")}.get(info[0], ("accent", "ادخل من جديد"))
+        ui["state"].setText(("● " if tone else "") + txt)
+        ui["state"].setProperty("tone", tone)
+        ui["state"].setEnabled(tone == "accent")  # زر فقط حين تنتهي الجلسة
         repolish(ui["state"])
-        nm = (info[1] if info and info[1] else (acc.get("name") or "")) or "حسابك"
-        ui["name"].setText(nm)
-        ui["av"].setText((nm[:1] or "?").upper())
+        ui["name"].setText((info[1] if info and info[1] else (acc.get("name") or "")) or "حسابك")
         mine = [x for x in items if self.game_platform(x) == kind]
         owned = len(store_owned_cached(kind)) if kind in STORE_ORDER else 0
-        ui["sub"].setText(("%d لعبة في حسابك، %d في مكتبتك" % (owned, len(mine))) if owned else
-                          "%d لعبة من %s في مكتبتك" % (len(mine), STORE_NAMES[kind]))
+        ui["sub"].setText("%s، %d على جهازك" % (ar_n(owned, *n1), inst.get(kind, 0)) if owned else
+                          "%s في مكتبتك" % ar_n(len(mine), *n1) if mine else "لا ألعاب بعد")
         secs = sum(x.get("playtime") or 0 for x in mine)
-        ui["vals"]["games"].setText(str(owned or len(mine)))
-        ui["vals"]["done"].setText(str(sum(1 for x in mine if game_status(x)[1] in ("ok", "info"))))
-        ui["vals"]["time"].setText(("%.0f س" % (secs / 3600)) if secs >= 3600 else ("%d د" % (secs // 60)))
-    self.acct_link_card.setVisible(any_off)
+        ui["card"].setToolTip("%d معرّبة من %d في مكتبتك، ووقت اللعب %s" % (
+            sum(1 for x in mine if game_status(x)[1] in ("ok", "info")), len(mine),
+            ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
+    self.stores_link_btn.setVisible(any(not store_account(k) for k in ACCT_KINDS))
+    self.acct_strip.fit()
 
 def accounts_check(self, force=False):
     """يتحقق من الحسابات في الخلفية (مرة عند التشغيل، أو عند الضغط على زر التحديث)."""
@@ -603,11 +457,9 @@ def update_home_hero(self, items):
     try:
         done_n = sum(1 for x in items if game_status(x)[1] in ("ok", "info"))
         secs = sum(x.get("playtime") or 0 for x in items)
-        self.stat_vals["games"].setText(str(len(items)))
-        self.stat_vals["done"].setText(str(done_n))
-        self.stat_vals["time"].setText(("%.0f س" % (secs / 3600)) if secs >= 3600 else ("%d د" % (secs // 60)))
         texts = sum(x.get("done") or 0 for x in items)
-        self.side_texts.setText(ar_texts(texts) + " بالعربية" if texts else "")
+        self.lib_count.setToolTip("%s بالعربية، ووقت اللعب %s" % (
+            ar_texts(texts), ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
         games = ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
         self.lib_count.setText("" if not items else games + (
             "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(items) else
