@@ -4116,6 +4116,63 @@ class AdaptiveOverlay(unittest.TestCase):
         self.assertIsNone(APP.text_look(b"", 0, 0, 1))
 
 
+class OverlayMenus(unittest.TestCase):
+    """تقرير FINAL FANTASY VI (ماك 5.107.0): الشعار تُرجم وغطّى الرسم، ويد المؤشر قُرئت «LP» فاختفت وصارت الترجمة
+    «خيوط تحميل LP»، والخيار الأصفر المحدد صار أسود، وأحجام القائمة مختلفة."""
+
+    def scene(self, icon=True, bg=(255, 255, 255), fg=(255, 210, 0)):
+        w, h = 120, 48
+        px = [bg] * (w * h)
+        if icon:  # يد: إطار داكن متصل بداخله أبيض
+            for y in range(4, 44):
+                for x in range(6, 46):
+                    if x < 9 or x > 42 or y < 7 or y > 40:
+                        px[y * w + x] = (20, 20, 20)
+        for k in range(8):  # حروف
+            for y in range(16, 34):
+                for x in range(52 + k * 8, 57 + k * 8):
+                    px[y * w + x] = fg
+            for y in range(45, 48):  # أعلى السطر التالي في القائمة يدخل الهامش
+                for x in range(52 + k * 8, 57 + k * 8):
+                    px[y * w + x] = (0, 0, 0) if bg[0] else (255, 255, 255)
+        return bytes(c for p in px for c in p), w, h
+
+    def test_cursor_icon(self):
+        self.assertEqual(APP.leading_icon(*self.scene()), (45, 16, 33))
+        self.assertIsNone(APP.leading_icon(*self.scene(icon=False)))
+        self.assertEqual(APP.leading_icon(*self.scene(bg=(0, 0, 120), fg=(255, 255, 255)))[0], 45)
+        self.assertIsNone(APP.leading_icon(b"", 0, 0))
+        for s in ("LP Load Game", "p° Load Game", "¿i Load Game", "LET Load Game"):  # من سجل المستخدم
+            self.assertEqual(APP.strip_icon_text(s), "Load Game")
+        self.assertEqual(APP.strip_icon_text("Load Game"), "Game")  # لا تُستدعى إلا مع أيقونة مؤكدة في الصورة
+        self.assertEqual(APP.strip_icon_text("Options"), "Options")
+
+    def test_logo_left_alone(self):
+        menu = [{"lh": 50, "text": t} for t in ("New Game", "Extras", "Options", "Close")]
+        logo = {"lh": 280, "text": "PINERZPANTASY VI"}
+        ps = [logo] + menu
+        self.assertEqual([p["text"] for p in ps if APP.is_logo(p, ps, 1762)], ["PINERZPANTASY VI"])
+        mid = {"lh": 130, "text": "Chapter 1"}
+        self.assertTrue(APP.is_logo(mid, [mid] + menu, 1762))
+        self.assertFalse(APP.is_logo(mid, [mid], 1762))  # عنوان وحده على الشاشة يُترجم
+        self.assertFalse(APP.is_logo(menu[0], menu, 1762))
+
+    def test_highlight_keeps_hue(self):
+        c = APP.readable((255, 210, 0), [(255, 255, 255)])
+        self.assertGreaterEqual(APP.contrast(c, (255, 255, 255)), 3.0)
+        self.assertGreater(c[0] - c[2], 100)  # ذهبي لا أسود
+        self.assertEqual(APP.readable((255, 210, 0), [(0, 0, 90)]), (255, 210, 0))
+        self.assertGreaterEqual(APP.contrast(APP.readable(None, [(0, 0, 0)]), (0, 0, 0)), 3.0)
+
+    def test_menu_columns(self):
+        it = [(912, 790, 170, 36, 36, 1, "أ", None), (913, 862, 97, 30, 30, 1, "ب", None),
+              (911, 936, 117, 46, 46, 1, "ج", None), (300, 900, 97, 36, 36, 1, "د", None),
+              (912, 1020, 400, 90, 45, 2, "فقرة", None)]
+        c = APP.menu_columns(it)
+        self.assertEqual(sorted(c), [0, 1, 2])
+        self.assertEqual(set(c.values()), {(911, 36, c[0][2])})
+
+
 class MacFullscreenWindow(unittest.TestCase):
     """الماك، لعبة Wine بملء الشاشة: نافذتها مستواها 26 ما دامت نشطة، وكانت القائمة تقبل المستوى 0 فقط، فتتوقف
     ترجمة الشاشة لحظة العودة للعبة («أُغلقت نافذة اللعبة»). النوافذ الحقيقية في tests/test_screen_mac.py."""
