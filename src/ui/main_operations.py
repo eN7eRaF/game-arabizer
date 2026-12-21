@@ -145,6 +145,7 @@ def build_ops_page(self):
     v.addStretch(1)
     self.ops_page = w
     self.ops_sig = None
+    self.ops_dl_all = False  # «ثبّتها البرنامج»: آخر خمس أو كلها
     self.ops_rows = {}
     t = QtCore.QTimer(w)
     t.timeout.connect(lambda: self.pages.currentIndex() == 5 and self.ops_page_refresh())
@@ -198,6 +199,40 @@ def ops_clear_done(self, i=None):
         del self.ops_done[i]
     self.ops_page_refresh(True)
 
+def ops_icon(self, ic, tip, cb=None):
+    """زر برمز في طرف صف من صفوف العمليات."""
+    b = QtWidgets.QToolButton()
+    b.setObjectName("rowIcon")
+    b.setIcon(make_icon(ic, colors["muted"], 20))
+    b.setIconSize(QtCore.QSize(18, 18))
+    b.setFixedSize(36, 36)
+    b.setToolTip(tip)
+    b.setAccessibleName(tip)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    if cb is not None:
+        b.clicked.connect(lambda *_: cb())
+    return b
+
+def ops_downloads(self, installed, jobs):
+    """قسم «التنزيلات» (ما يحتاجك أو يعمل الآن)، أو قسم «ثبّتها البرنامج»: آخر خمس، والبقية بضغطة."""
+    if not jobs:
+        return
+    chk = None
+    if installed:
+        chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
+                     lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
+        chk.setEnabled("check" not in self.dl_busy_ops)
+    self.ops_list.addWidget(self.ops_section("ثبّتها البرنامج" if installed else "التنزيلات", len(jobs), chk))
+    shown = jobs if not installed or self.ops_dl_all else jobs[:5]
+    for j in shown:
+        row = self.dl_row(j)
+        self.ops_rows[("dl", j["key"])] = row
+        self.ops_list.addWidget(row)
+    if installed and len(jobs) > 5:
+        b = button("عرض أقل" if self.ops_dl_all else "عرض الكل (%d)" % len(jobs), "quiet",
+                   lambda: (setattr(self, "ops_dl_all", not self.ops_dl_all), self.ops_page_refresh(True)))
+        self.ops_list.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
+
 def ops_row(self, sect, key, root, kind):
     """صف رفيع: اسم اللعبة، وما يحدث لها خافتاً، وأزرار برموز في الطرف."""
     row = QtWidgets.QFrame()
@@ -218,16 +253,7 @@ def ops_row(self, sect, key, root, kind):
     v.addWidget(bar)
 
     def ico(ic, tip, cb):
-        b = QtWidgets.QToolButton()
-        b.setObjectName("rowIcon")
-        b.setIcon(make_icon(ic, colors["muted"], 20))
-        b.setIconSize(QtCore.QSize(18, 18))
-        b.setFixedSize(36, 36)
-        b.setToolTip(tip)
-        b.setAccessibleName(tip)
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.clicked.connect(lambda *_: cb())
-        h.addWidget(b)
+        h.addWidget(self.ops_icon(ic, tip, cb))
     k0 = key[0]
     if k0 == "ref":
         ico("pause", "إيقاف مؤقت", lambda: (self.refine_pause_current(), self.ops_page_refresh(True)))
@@ -256,7 +282,8 @@ def ops_job_sync(self):
     if not run:
         self.ops_name.setText("العمليات")
         n = len(self.jq)
-        self.ops_sub.setText("لا شيء يعمل الآن" + ("، وفي الانتظار " + ar_n(n, "لعبة", "لعبتان", "ألعاب", "لعبة") if n else ""))
+        ri = self.refine_info if self.refine_root else None
+        self.ops_sub.setText(("تُحسَّن ترجمة \u2068%s\u2069 في الخلفية" % ri[1] if ri else "لا شيء يعمل الآن") + ("، وفي الانتظار " + ar_n(n, "لعبة", "لعبتان", "ألعاب", "لعبة") if n else ""))
         return
     root = root or self.job_log_root or ""
     e = lib_get(root) or {}
@@ -314,17 +341,13 @@ def ops_page_refresh(self, force=False):
                 it.widget().hide()
                 it.widget().deleteLater()
         self.ops_rows = {}
-        if dls:  # التنزيلات أولاً (تظهر فقط إن حمّلت ألعاباً من المنصات)
-            chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
-                         lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
-            chk.setEnabled("check" not in self.dl_busy_ops)
-            self.ops_list.addWidget(self.ops_section("التنزيلات", len(dls), chk))
-            for j in dls:
-                row = self.dl_row(j)
-                self.ops_rows[("dl", j["key"])] = row
-                self.ops_list.addWidget(row)
         names = {"run": "يُحسَّن في الخلفية", "queue": "في الانتظار", "done": "المكتملة"}
         for sect in ("run", "queue", "done"):
+            # الترتيب: ما يعمل، فما ينزّل، فما ينتظر، ثم المثبتة والمكتملة
+            if sect in ("queue", "done"):
+                inst = sect == "done"
+                self.ops_downloads(inst, [j for j in dls if inst == (j.get("status") == "done" and not j.get("update_ver")
+                                                                     and j["key"] not in self.dl_busy_ops)])
             rows = [x for x in items if x[0] == sect]
             if not rows and sect != "queue":
                 continue

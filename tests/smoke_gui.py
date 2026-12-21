@@ -806,7 +806,24 @@ def drive():
         w.ops_page_refresh(True)
         yield 200
         row = w.ops_rows[("dl", "itch:991")]
-        assert row.findChild(QtWidgets.QPushButton, "dlReinstall") is not None, "زر إعادة التثبيت مفقود"
+        assert any(b_.property("act") == "dlReinstall" for b_ in row.findChildren(QtWidgets.QPushButton)), "زر إعادة التثبيت مفقود"
+        assert row.objectName() == "opsRow" and row.height() <= 80, (row.objectName(), row.height())
+        assert not any(0x2190 < ord(c_) < 0xFB00 or ord(c_) > 0x1F000 for x_ in row.findChildren(QtWidgets.QWidget)
+                       if hasattr(x_, "text") for c_ in x_.text()), "رمز تعبيري في صف التنزيل"
+        _dj = app_mod.dl_load()  # مثبتة كثيرة: خمس منها، والبقية بضغطة
+        app_mod.dl_save(dict(_dj, **{"itch:88%d" % _i: dict(j, key="itch:88%d" % _i, title="T%d" % _i) for _i in range(7)}))
+        w.ops_page_refresh(True)
+        assert sum(1 for k_ in w.ops_rows if k_[0] == "dl") == 5, list(w.ops_rows)
+        next(b_ for b_ in w.ops_page.findChildren(QtWidgets.QPushButton) if b_.text() == "عرض الكل (8)").click()
+        assert sum(1 for k_ in w.ops_rows if k_[0] == "dl") == 8, list(w.ops_rows)
+        w.ops_dl_all = False
+        app_mod.dl_save(_dj)
+        _rf = w.refine_root, w.refine_info
+        w.refine_root, w.refine_info = renpy, (renpy, "Mini", "x", 1, 9)
+        w.ops_job_sync()
+        assert "Mini" in w.ops_sub.text(), "«لا شيء يعمل» أثناء تحسين الترجمة: " + w.ops_sub.text()
+        w.refine_root, w.refine_info = _rf
+        w.ops_page_refresh(True)
         os.remove(os.path.join(j["dest"], "Game", "index.html"))
         w.dl_reinstall_ui("itch:991")
         for _ in range(50):
@@ -911,7 +928,8 @@ def drive():
                                       "browser_t": time.time(), "files": [], "t": time.time()}})
         w.ops_page_refresh(True)
         yield 200
-        assert w.ops_rows[("dl", "itch:992")].findChild(QtWidgets.QPushButton, "dlImport") is not None, "زر اختيار الملف مفقود"
+        assert any(
+            b_.property("act") == "dlImport" for b_ in w.ops_rows[("dl", "itch:992")].findChildren(QtWidgets.QPushButton)), "زر اختيار الملف مفقود"
         w.dl_watch_browser()
         yield 300
         assert w.dl_pick_uploads({"title": "Parts"}, [{"id": 1, "display_name": "Part I", "traits": ["p_windows"]},

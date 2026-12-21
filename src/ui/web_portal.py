@@ -26,7 +26,7 @@ def web_engine():
     return True if web_engine_installed() else None
 
 
-DL_THUMB_W, DL_THUMB_H = 112, 63  # صورة صف التنزيل (16:9)
+DL_THUMB_W, DL_THUMB_H = 80, 45  # صورة صف التنزيل (16:9)
 
 
 class _WebDl:

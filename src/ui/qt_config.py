@@ -476,6 +476,7 @@ def qss(theme, accent=None):
     QLabel#stepSub { font-size: 13px; color: %(muted)s; }
     QLabel#recAr { font-size: 14px; }
     QLabel#recEn { font-size: 14px; color: %(muted)s; }
+    QLabel#dlThumb { background: %(panel2)s; border-radius: 8px; }
     QLabel#rowName { font-size: 15px; }
     QLabel#rowInfo { font-size: 13px; color: %(muted)s; }
     QLabel#tabCount { font-size: 13px; color: %(faint)s; }
