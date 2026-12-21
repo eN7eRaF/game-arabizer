@@ -42134,7 +42134,7 @@ def qt_gui():
             nv.addWidget(sfind)
             self.set_find = sfind
             nv.addSpacing(8)
-            stack = QtWidgets.QStackedWidget()
+            stack = self.set_stack = QtWidgets.QStackedWidget()
             grp = QtWidgets.QButtonGroup(nav)
             self.set_secs = {}
             nav_btns = []
@@ -45223,6 +45223,10 @@ def qt_gui():
                 w.enterEvent(None)
             if isinstance(w, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
                 w.setFocus()
+            else:  # حقل تركناه: لا يبقى بإطاره المضيء كأنه المختار
+                fw = QtWidgets.QApplication.focusWidget()
+                if isinstance(fw, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)) and fw.window() is self.main:
+                    fw.clearFocus()
             QtCore.QTimer.singleShot(0, self._place)
 
         def _follow(self, area, w):
@@ -45239,6 +45243,10 @@ def qt_gui():
             elif top + w.height() + m > sb.value() + vh:
                 tgt = top + w.height() + m - vh
             tgt = max(sb.minimum(), min(sb.maximum(), tgt))
+            self._scroll_to(area, tgt)
+
+        def _scroll_to(self, area, tgt):
+            sb = area.verticalScrollBar()
             old = getattr(self, "scroll_an", None)
             if old is not None:  # نقلة قبل انتهاء السابقة: حركتان على الشريط نفسه تتجاذبان الصفحة
                 try:
@@ -45288,8 +45296,8 @@ def qt_gui():
                     continue
                 if not cur_toast and self._in_toast(w):
                     continue  # الإشعارات المنبثقة تختفي وحدها: لا تخطف التحديد من الصفحة تحتها
-                if isinstance(w, QtWidgets.QAbstractButton) and isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox):
-                    continue
+                if isinstance(w.parentWidget(), (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QKeySequenceEdit)):
+                    continue  # جزء داخلي من عنصر (حقل خانة الأرقام أو القائمة)، والاختصار يُكتب بلوحة المفاتيح
                 out.append(w)
             return out
 
@@ -45317,6 +45325,8 @@ def qt_gui():
             pool = tiles or c
             if self.on_shelf() and self.main.shelf.covers:
                 return self.main.shelf.covers[self.main.shelf.cur]
+            if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
+                return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -45352,9 +45362,77 @@ def qt_gui():
             lw.scrollToItem(best)
             return True
 
+        # ---------- الإعدادات: قائمة الأقسام يميناً وخياراتها يساراً ----------
+        def _in(self, w, parent):
+            return parent is not None and (w is parent or parent.isAncestorOf(w))
+
+        def _settings_enter(self):
+            """من القائمة إلى الخيارات: أول خيار ظاهر في القسم المفتوح."""
+            area = self.main.set_stack.currentWidget()
+            view = QtCore.QRect(area.viewport().mapTo(self.main, QtCore.QPoint(0, 0)), area.viewport().size())
+            c = [w for w in self._cands() if self._in(w, area)]
+            seen = [w for w in c if view.contains(self._rect(w).center())] or c
+            if seen:
+                self._set(min(seen, key=lambda w: (self._rect(w).center().y() // 12, -self._rect(w).right())))
+            return bool(seen)
+
+        def _settings_step(self, dx, dy):
+            """يعيد True إن عالج الضغطة. فوق/تحت في القائمة يفتح القسم مباشرة، يسار يدخل خياراته، ويمين يرجع للقائمة."""
+            m, cur = self.main, self.cur
+            if m.pages.currentIndex() != 3:
+                return False
+            btns = [b for b in m.set_pill.buttons if not b.isHidden()]
+            sec, find = m.set_pill.target(), m.set_find
+            find = find if find.isVisible() else None
+            area = m.set_stack.currentWidget()
+            if self._in(cur, m.set_pill.parentWidget()):
+                if dx:
+                    if dx < 0:
+                        self._settings_enter()
+                    return True
+                i = btns.index(cur) + dy if cur in btns else (btns.index(sec) if dy > 0 and sec in btns else -1)
+                if 0 <= i < len(btns):
+                    self._set(btns[i])
+                    btns[i].setChecked(True)
+                    return True
+                if dy > 0:
+                    return True
+                if cur is not find and find is not None:
+                    self._set(find)
+                    return True
+                tab = next((b for b, k in getattr(m, "big_tabs", []) if k == 3 and b.isVisible()), None)
+                if tab is not None:
+                    self._set(tab)  # من أعلى القائمة إلى الشريط العلوي
+                return tab is not None
+            if not self._in(cur, area):
+                if dy > 0 and sec is not None:  # من الشريط العلوي: إلى القسم المفتوح
+                    self._set(sec)
+                    return True
+                return False
+            r0 = self._rect(cur)
+            c = [(w, self._rect(w)) for w in self._cands() if w is not cur and self._in(w, area)]
+            if dx:
+                row = [(abs(r.center().x() - r0.center().x()), i, w) for i, (w, r) in enumerate(c)
+                       if (r.center().x() - r0.center().x()) * dx > 4 and r.top() < r0.bottom() and r.bottom() > r0.top()]
+                if row:
+                    self._set(min(row)[2])
+                elif dx > 0 and sec is not None:
+                    self._set(sec)
+                return True
+            nxt = [((r.center().y() - r0.center().y()) * dy + abs(r.center().x() - r0.center().x()) * 0.05, i, w)
+                   for i, (w, r) in enumerate(c) if (r.center().y() - r0.center().y()) * dy > 6]
+            if nxt:
+                self._set(min(nxt)[2])
+            else:  # آخر خيار: نُظهر بقية الصفحة (نص بلا أزرار)
+                self._scroll_to(area, area.verticalScrollBar().maximum() if dy > 0 else 0)
+            return True
+
         def move(self, dx, dy):
             if not self._alive(self.cur):
                 self._set(self._first())
+                return
+            if self._settings_step(dx, dy):
+                snd("nav")
                 return
             if dx and isinstance(self.cur, BigCover):
                 sh = self.cur.shelf
@@ -45379,10 +45457,16 @@ def qt_gui():
                 if main_d <= 4:
                     continue
                 side = abs(ddy) if dx else abs(ddx)
+                if dx and side > main_d and side > (self._rect(w).height() + self.cur.height()) // 2:
+                    continue  # يمين/يسار يبقى في الصف: كان يقفز إلى الشريط العلوي لأنه «أبعد يساراً» بقليل
                 score = main_d + side * 2.2
                 # الأولوية للمكان الذي فيه المؤشر (الشريط الجانبي، بطاقة التنزيل، محتوى الصفحة): ستيم دك — كان التحديد
                 # يقفز لعنصر متداخل من منطقة أخرى (إشعار أو بطاقة فوق الصفحة). ننتقل لمنطقة أخرى فقط إن لم يبقَ في الاتجاه شيء
-                if self._zone(w) is not here:
+                z = self._zone(w)
+                if z is not here:
+                    if isinstance(z, QtWidgets.QScrollArea) and not z.viewport().rect().contains(
+                            w.mapTo(z.viewport(), w.rect().center())):
+                        continue  # في صفحة أخرى وخارج الظاهر منها بعد التمرير: مكانه المحسوب ليس على الشاشة
                     score += 100000
                 if bs is None or score < bs:
                     best, bs = w, score
@@ -45444,6 +45528,8 @@ def qt_gui():
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
             elif isinstance(w, QtWidgets.QComboBox):
                 w.showPopup()
+            elif isinstance(w, QtWidgets.QAbstractSpinBox) and BIGMODE["on"] and w.findChild(QtWidgets.QLineEdit):
+                self.keyboard(w.findChild(QtWidgets.QLineEdit))
             elif isinstance(w, QtWidgets.QListWidget):
                 if w.currentItem() is None and w.count():
                     w.setCurrentRow(0)
@@ -45484,6 +45570,10 @@ def qt_gui():
                 fw.clearFocus()
                 return
             i = self.main.pages.currentIndex()
+            if i == 3 and self._alive(self.cur) and self._in(self.cur, self.main.set_stack) and self.main.set_pill.target():
+                snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
+                self._set(self.main.set_pill.target())
+                return
             if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
                 snd("back")
                 if BIGMODE["on"]:
@@ -47464,7 +47554,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7116), ('engines/godot_kirikiri.py', 8460), ('engines/libgdx_java.py', 9245), ('platform/install_patches.py', 9932), ('engines/unity_infile.py', 10977), ('engines/fonts_live_hooks.py', 12838), ('engines/renpy_runtime.py', 14336), ('engines/renpy_web.py', 15305), ('translation/original_mode.py', 15409), ('translation/names_live_server.py', 15558), ('translation/controller.py', 16149), ('library/library.py', 17082), ('library/covers_sgdb.py', 17950), ('library/youtube.py', 19088), ('library/versions_discovery.py', 19230), ('library/stores.py', 19799), ('library/storage.py', 20842), ('library/downloads.py', 21034), ('library/game_versions.py', 21625), ('runners/wine_nwjs.py', 21777), ('runners/qsp_mkxp.py', 22594), ('runners/godot_runner.py', 23941), ('runners/love_nw_runner.py', 24083), ('runners/electron_runner.py', 24264), ('support/reports.py', 24381), ('engines/renpy_sdk_xunity.py', 25068), ('translation/arabize_game.py', 25602), ('screen/screen_core.py', 26069), ('ui/cli.py', 28024), ('ui/tk_gui.py', 28089), ('ui/qt_config.py', 28654), ('ui/qt_start.py', 29171), ('ui/widgets_basic.py', 29355), ('ui/widgets_pages.py', 31238), ('bigscreen/big_shelf.py', 32701), ('ui/screen_overlay.py', 33019), ('ui/web_portal.py', 33801), ('ui/main_window.py', 33852), ('bigscreen/main_bigscreen.py', 34191), ('ui/main_library.py', 34333), ('ui/main_game_page.py', 35257), ('ui/main_game_quality.py', 36277), ('ui/main_operations.py', 36438), ('ui/main_downloads.py', 37719), ('ui/main_game_update.py', 38291), ('ui/main_play.py', 38540), ('ui/main_screen.py', 39031), ('update/main_update.py', 39567), ('ui/main_accounts_media.py', 39712), ('ui/main_stores.py', 40506), ('ui/main_web.py', 41084), ('ui/main_pages.py', 41329), ('ui/main_settings_extra.py', 42440), ('ui/main_nav.py', 42929), ('ui/main_jobs.py', 43134), ('ui/main_editor.py', 43891), ('ui/main_shared.py', 44269), ('bigscreen/gamepad.py', 44595), ('ui/qt_run.py', 45615), ('update/runtime_update.py', 45782), ('update/web_helper.py', 45997), ('update/sync.py', 46360), ('library/shared_library.py', 46590), ('update/icons.py', 47006), ('update/launch.py', 47468)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7116), ('engines/godot_kirikiri.py', 8460), ('engines/libgdx_java.py', 9245), ('platform/install_patches.py', 9932), ('engines/unity_infile.py', 10977), ('engines/fonts_live_hooks.py', 12838), ('engines/renpy_runtime.py', 14336), ('engines/renpy_web.py', 15305), ('translation/original_mode.py', 15409), ('translation/names_live_server.py', 15558), ('translation/controller.py', 16149), ('library/library.py', 17082), ('library/covers_sgdb.py', 17950), ('library/youtube.py', 19088), ('library/versions_discovery.py', 19230), ('library/stores.py', 19799), ('library/storage.py', 20842), ('library/downloads.py', 21034), ('library/game_versions.py', 21625), ('runners/wine_nwjs.py', 21777), ('runners/qsp_mkxp.py', 22594), ('runners/godot_runner.py', 23941), ('runners/love_nw_runner.py', 24083), ('runners/electron_runner.py', 24264), ('support/reports.py', 24381), ('engines/renpy_sdk_xunity.py', 25068), ('translation/arabize_game.py', 25602), ('screen/screen_core.py', 26069), ('ui/cli.py', 28024), ('ui/tk_gui.py', 28089), ('ui/qt_config.py', 28654), ('ui/qt_start.py', 29171), ('ui/widgets_basic.py', 29355), ('ui/widgets_pages.py', 31238), ('bigscreen/big_shelf.py', 32701), ('ui/screen_overlay.py', 33019), ('ui/web_portal.py', 33801), ('ui/main_window.py', 33852), ('bigscreen/main_bigscreen.py', 34191), ('ui/main_library.py', 34333), ('ui/main_game_page.py', 35257), ('ui/main_game_quality.py', 36277), ('ui/main_operations.py', 36438), ('ui/main_downloads.py', 37719), ('ui/main_game_update.py', 38291), ('ui/main_play.py', 38540), ('ui/main_screen.py', 39031), ('update/main_update.py', 39567), ('ui/main_accounts_media.py', 39712), ('ui/main_stores.py', 40506), ('ui/main_web.py', 41084), ('ui/main_pages.py', 41329), ('ui/main_settings_extra.py', 42440), ('ui/main_nav.py', 42929), ('ui/main_jobs.py', 43134), ('ui/main_editor.py', 43891), ('ui/main_shared.py', 44269), ('bigscreen/gamepad.py', 44595), ('ui/qt_run.py', 45705), ('update/runtime_update.py', 45872), ('update/web_helper.py', 46087), ('update/sync.py', 46450), ('library/shared_library.py', 46680), ('update/icons.py', 47096), ('update/launch.py', 47558)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

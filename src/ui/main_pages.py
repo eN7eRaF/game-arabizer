@@ -807,7 +807,7 @@ def build_settings_shell(self, c1, c4, c5):
     nv.addWidget(sfind)
     self.set_find = sfind
     nv.addSpacing(8)
-    stack = QtWidgets.QStackedWidget()
+    stack = self.set_stack = QtWidgets.QStackedWidget()
     grp = QtWidgets.QButtonGroup(nav)
     self.set_secs = {}
     nav_btns = []
