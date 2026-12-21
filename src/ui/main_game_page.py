@@ -18,6 +18,78 @@ def game_back_link(self):
     return b
 
 
+def desc_translated(self, orig, root=None):
+    """وصف اللعبة بالعربية بخدمتك المختارة (يُحفظ فلا يُترجم مرتين): (النص، زر «عرض النص الأصلي»)."""
+    dd = label(orig, "descText", True)
+    dd.setTextFormat(Qt.TextFormat.PlainText)
+    dd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    d_sw = button("", "progLink", None)
+    d_sw.hide()
+    if not has_arabic(orig) and cfg.get("desc_ar", True) is not False:
+        import hashlib
+        cpath = os.path.join(CACHE_DIR, "desc_ar",
+                             hashlib.md5(orig.encode("utf-8")).hexdigest()[:16] + ".txt")
+        st_ = {"ar": None, "show_ar": True}
+
+        def _show(dd=dd, d_sw=d_sw, st_=st_, orig=orig):
+            try:
+                if st_["ar"] and st_["show_ar"]:
+                    dd.setText(st_["ar"])
+                    dd.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+                    d_sw.setText("عرض النص الأصلي")
+                else:
+                    dd.setText(orig)
+                    dd.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+                    d_sw.setText("عرض الترجمة" if st_["ar"] else "")
+                d_sw.setVisible(bool(st_["ar"]))
+                fx = QtWidgets.QGraphicsOpacityEffect(dd)
+                dd.setGraphicsEffect(fx)
+                an = QtCore.QPropertyAnimation(fx, b"opacity", dd)
+                an.setDuration(300)
+                an.setStartValue(0.2)
+                an.setEndValue(1.0)
+                an.finished.connect(lambda: dd.setGraphicsEffect(None))
+                an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+            except RuntimeError:
+                pass
+        d_sw.clicked.connect(lambda *_: (st_.__setitem__("show_ar", not st_["show_ar"]), _show()))
+        if os.path.isfile(cpath):
+            try:
+                st_["ar"] = open(cpath, encoding="utf-8").read()
+                _show()
+            except OSError:
+                pass
+        else:
+            d_sw.setText("⏳ أترجم الوصف…")
+            d_sw.setEnabled(False)
+            d_sw.show()
+
+            def _tr_desc(root=root, orig=orig, cpath=cpath):
+                out = None
+                try:
+                    paras = [x.strip() for x in re.split(r"\n\s*\n|\n", orig) if x.strip()]
+                    tr = make_live_translator(cfg, root)
+                    res, _ = tr.translate(paras)
+                    if paras and all(res.get(x) for x in paras):
+                        out = "\n\n".join(res[x] for x in paras)
+                        os.makedirs(os.path.dirname(cpath), exist_ok=True)
+                        with open(cpath, "w", encoding="utf-8") as f:
+                            f.write(out)
+                except Exception:  # noqa
+                    out = None
+
+                def ui_():
+                    try:
+                        d_sw.setEnabled(True)
+                        st_["ar"] = out
+                        _show()
+                    except RuntimeError:
+                        pass
+                self.bridge.ui.emit(ui_)
+            threading.Thread(target=_tr_desc, daemon=True).start()
+    return dd, d_sw
+
+
 def game_lang_pick(self, p, orig):
     """«بالعربية / بلغتها الأصلية»: يبدّل ملفات اللعبة إن اختلف الاختيار عن حالها، ثم يعرض حالها الفعلي."""
     if orig != orig_mode_on(p):
@@ -463,77 +535,11 @@ def open_game(self, p):
         dh = QtWidgets.QHBoxLayout()
         dh.addWidget(label("عن اللعبة", "cardTitle"))
         dh.addStretch(1)
-        d_sw = button("", "progLink", None)
-        d_sw.hide()
+        dd, d_sw = self.desc_translated(media["desc"], p)
         dh.addWidget(d_sw)
         dl.addLayout(dh)
-        orig = media["desc"]
-        dd = label(orig, "descText", True)
-        dd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         dl.addWidget(dd)
         mainc.addWidget(dc)
-        if not has_arabic(orig) and cfg.get("desc_ar", True) is not False:
-            import hashlib
-            cpath = os.path.join(CACHE_DIR, "desc_ar",
-                                 hashlib.md5(orig.encode("utf-8")).hexdigest()[:16] + ".txt")
-            st_ = {"ar": None, "show_ar": True}
-
-            def _show(dd=dd, d_sw=d_sw, st_=st_, orig=orig):
-                try:
-                    if st_["ar"] and st_["show_ar"]:
-                        dd.setText(st_["ar"])
-                        dd.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-                        d_sw.setText("عرض النص الأصلي")
-                    else:
-                        dd.setText(orig)
-                        dd.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
-                        d_sw.setText("عرض الترجمة" if st_["ar"] else "")
-                    d_sw.setVisible(bool(st_["ar"]))
-                    fx = QtWidgets.QGraphicsOpacityEffect(dd)
-                    dd.setGraphicsEffect(fx)
-                    an = QtCore.QPropertyAnimation(fx, b"opacity", dd)
-                    an.setDuration(300)
-                    an.setStartValue(0.2)
-                    an.setEndValue(1.0)
-                    an.finished.connect(lambda: dd.setGraphicsEffect(None))
-                    an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-                except RuntimeError:
-                    pass
-            d_sw.clicked.connect(lambda *_: (st_.__setitem__("show_ar", not st_["show_ar"]), _show()))
-            if os.path.isfile(cpath):
-                try:
-                    st_["ar"] = open(cpath, encoding="utf-8").read()
-                    _show()
-                except OSError:
-                    pass
-            else:
-                d_sw.setText("⏳ أترجم الوصف…")
-                d_sw.setEnabled(False)
-                d_sw.show()
-
-                def _tr_desc(root=p, orig=orig, cpath=cpath):
-                    out = None
-                    try:
-                        paras = [x.strip() for x in re.split(r"\n\s*\n|\n", orig) if x.strip()]
-                        tr = make_live_translator(cfg, root)
-                        res, _ = tr.translate(paras)
-                        if paras and all(res.get(x) for x in paras):
-                            out = "\n\n".join(res[x] for x in paras)
-                            os.makedirs(os.path.dirname(cpath), exist_ok=True)
-                            with open(cpath, "w", encoding="utf-8") as f:
-                                f.write(out)
-                    except Exception:  # noqa
-                        out = None
-
-                    def ui_():
-                        try:
-                            d_sw.setEnabled(True)
-                            st_["ar"] = out
-                            _show()
-                        except RuntimeError:
-                            pass
-                    self.bridge.ui.emit(ui_)
-                threading.Thread(target=_tr_desc, daemon=True).start()
 
     # ---- التشغيل ----
     fc = QtWidgets.QFrame()

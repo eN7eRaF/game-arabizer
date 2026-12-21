@@ -166,14 +166,14 @@ def web_login(self, kind):
 
 
 # ---------- متجر F95zone ----------
-def open_f95_store(self, url=None):
+def open_f95_store(self, url=None, pick=False):
     """صفحة «آخر التحديثات» الرسمية في F95zone بكل فلاترها في نافذة مستقلة: ما تنزّله من صفحة لعبة يُحفظ
     ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً."""
     if not self.web_ready():
         return
     pr = getattr(self, "f95_proc", None)
     if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
-        self.web_send(pr, cmd="open", url=url or F95_STORE)
+        self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick)
         return
     self.dl_boot()
     self.web_dls = getattr(self, "web_dls", {})
@@ -237,8 +237,9 @@ def open_f95_store(self, url=None):
             self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
         elif crashed:
             self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — أرسل «تقرير مشكلة».", tone="warn")
-    args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "متجر F95zone", "size": [1280, 860],
-            "note": "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
+    args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone", "size": [1100, 760] if pick else [1280, 860],
+            "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
+            "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
     self.f95_proc = self.web_spawn(args, on_event, on_exit)
 
 

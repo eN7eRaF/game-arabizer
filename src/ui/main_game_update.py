@@ -14,7 +14,7 @@ def game_update_start(self, p):
         dl_enqueue({"store": "f95", "id": upd_f95_thread(e["page_url"]), "key": key, "title": title, "url": e["page_url"]})
         dl_update(key, status="browser", update_of=p, ver=ver, ext_url=e["page_url"], ext_host="f95zone.to",
                   browser_t=time.time())
-        self.open_f95_store(e["page_url"])
+        self.open_f95_store(e["page_url"], pick=True)
         how = "اختر رابط التحميل من صفحة اللعبة في F95zone، ويكمل البرنامج الباقي وحده."
     else:
         dl_enqueue({"store": "itch", "id": "", "key": key, "title": title, "url": e["page_url"]})

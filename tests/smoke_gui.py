@@ -943,6 +943,71 @@ def drive():
         assert _wp == ("My Game", "v1.2"), _wp
         ok("✔ متجر F95zone وتسجيل الدخول الرسمي (المتصفح المدمج: %s)" % ("متاح" if qt_web_ok() else "غير مثبت"))
 
+        state["step"] = "in-app shops"  # متجرا F95zone وitch.io داخل البرنامج: قائمة، صفحات، صفحة لعبة، رجوع
+        _sv = {n: getattr(app_mod, n) for n in ("f95_query", "f95_meta", "itch_list", "shop_detail", "_f95_cookie",
+                                                "fetch_media_file", "store_account")}
+        _calls = []
+
+        def _row(i):
+            return {"thread_id": i, "title": "Harbor %d" % i, "creator": "Dev", "version": "v0.%d" % i, "prefixes": [7],
+                    "tags": [1], "rating": 4.6, "cover": "", "date": "3 hrs"}
+
+        def _q(page=1, search="", sort="date", prefixes=(), tags=(), rows=30):
+            _calls.append((page, search, sort, tuple(prefixes)))
+            return [_row(page * 100 + i) for i in range(1 if search else 30)], 1 if search else 2
+        app_mod.f95_query = _q
+        app_mod.f95_meta = lambda: {"prefixes": {"7": "Ren'Py", "18": "Completed"}, "tags": {"1": "romance"}}
+        app_mod._f95_cookie = lambda: "x"
+        app_mod.fetch_media_file = lambda u: None
+        app_mod.store_account = lambda k: {"x": 1} if k in ("f95", "itch") else _sv["store_account"](k)
+        app_mod.shop_detail = lambda g: dict(
+            g, desc="وصف عربي", shots=[], tags=["romance"], date="", status="مكتملة",
+            hosts=[("Win/Linux", ["Pixeldrain", "Mega"]), ("Android", ["Gofile"])] if g["shop"] == "f95" else [])
+        app_mod.itch_list = lambda *a: (app_mod.itch_cells(
+            '<div class="game_cell" data-game_id="5"><a class="title game_link" href="https://d.itch.io/two">Two</a></div>'), False)
+        _of, _picked = w.open_f95_store, []
+        w.open_f95_store = lambda url=None, pick=False: _picked.append((url, pick))
+        try:
+            w.go(6)
+            w.open_shop("f95")
+            yield 500
+            assert w.pages.currentIndex() == 7 and w.shop_list.count() == 30, (w.pages.currentIndex(), w.shop_list.count())
+            assert w.navs[w.nav_page.index(6)].isChecked()
+            w.shop_scroll.verticalScrollBar().setValue(w.shop_scroll.verticalScrollBar().maximum())
+            yield 400
+            assert w.shop_list.count() == 60 and _calls[-1][0] == 2, (w.shop_list.count(), _calls)
+            w.shop_tabs["likes"].click()
+            yield 300
+            assert _calls[-1][:3] == (1, "", "likes") and w.shop_list.count() == 30, _calls[-1]
+            w.shop_filters[0].setCurrentIndex(1)
+            yield 300
+            assert _calls[-1][3][0] == "7", _calls[-1]
+            w.shop_search.setText("harbor")
+            yield 1000
+            assert _calls[-1][1] == "harbor" and w.shop_list.count() == 1, _calls[-1]
+            w.shop_open_game(next(iter(w.shop_items.values())))
+            yield 400
+            _tx = [x.text() for x in w.shop_game_scroll.widget().findChildren(QtWidgets.QLabel)]
+            assert w.pages.currentIndex() == 8 and "Pixeldrain" in _tx and "Gofile" not in _tx, _tx
+            w.shop_go.click()
+            assert _picked == [("https://f95zone.to/threads/100/", True)], _picked
+            w.go_back()
+            yield 200
+            assert w.pages.currentIndex() == 7 and w.shop_list.count() == 1, "الرجوع لا يعيد القائمة كما كانت"
+            w.go_back()
+            yield 200
+            assert w.pages.currentIndex() == 6
+            w.open_shop("itch")
+            yield 400
+            assert w.shop_list.count() == 1 and w.shop_title.text() == "itch.io", w.shop_title.text()
+        finally:
+            for _n, _f in _sv.items():
+                setattr(app_mod, _n, _f)
+            w.open_f95_store = _of
+        w.go(0)
+        yield 200
+        ok("✔ متجرا F95zone وitch.io: القائمة والصفحات والترتيب والفلترة والبحث وصفحة اللعبة والرجوع")
+
         state["step"] = "multi-part game"  # أجزاء لعبة واحدة: بطاقة واحدة + قائمة اختيار الجزء + محدد في صفحة اللعبة
         _l0 = app_mod.lib_load()
         _pp = [os.path.join(os.path.expanduser("~"), "MP", n) for n in ("A", "B")]

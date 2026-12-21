@@ -55,10 +55,10 @@ def big_sync(self, i=None):
     if not hasattr(self, "big_tabs"):
         return
     i = self.pages.currentIndex() if i is None else i
-    sec = 0 if i in (0, 1, 2, 4) else i
+    sec = 0 if i in (0, 1, 2, 4) else 6 if i in (7, 8) else i
     for b, k in self.big_tabs:
         b.setChecked(k == sec)
-    self.big_back.setVisible(i in (1, 2, 4))
+    self.big_back.setVisible(i in (1, 2, 4, 7, 8))
 
 def big_shelf_sync(self):
     """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
@@ -87,7 +87,7 @@ def big_go_back(self):
     if self.pages.currentIndex() == 0:
         self.big_grid_set(False)
         return
-    if self.pages.currentIndex() in (3, 4):
+    if self.pages.currentIndex() in (3, 4, 7, 8):
         self.go_back()
     else:
         self.go(0)

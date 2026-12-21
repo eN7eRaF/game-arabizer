@@ -1103,13 +1103,13 @@ class SourceTab(QtWidgets.QAbstractButton):
     """تبويب مصدر في المكتبة: الاسم وعدد ألعابه خافتاً، وخط تحته حين يُختار."""
     def __init__(self, text, n):
         super().__init__()
-        self.n = "{:,}".format(n) if isinstance(n, int) else str(n)
+        self.n = "{:,}".format(n) if isinstance(n, int) else str(n)  # "" = تبويب بلا عدد
         self.setText(text)
         self.setObjectName("sourceTab")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAccessibleName("%s، %s" % (text, n))
+        self.setAccessibleName("%s، %s" % (text, n) if self.n else text)
         f = QtGui.QFont(self.font())
         f.setPixelSize(18 if BIGMODE["on"] else 14)
         self.setFont(f)
@@ -1118,7 +1118,7 @@ class SourceTab(QtWidgets.QAbstractButton):
     def _fit(self):
         fm = QtGui.QFontMetrics(self.font())
         self.tw, self.nw = fm.horizontalAdvance(self.text()), fm.horizontalAdvance(self.n)
-        self.setFixedSize(self.tw + 6 + self.nw, fm.height() + 14)
+        self.setFixedSize(self.tw + (6 + self.nw if self.n else 0), fm.height() + 14)
 
     def set_count(self, n):
         n = "{:,}".format(n)

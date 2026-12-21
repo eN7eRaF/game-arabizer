@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.112.0"
+VERSION = "5.113.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -18928,7 +18928,7 @@ def _media_f95_thread(url, hint=None):
             "shots": [{"full": u, "thumb": u} for u in shots[:20]],
             "dev": dev, "pub": "", "date": rel.group(1) if rel else "",
             "genres": ", ".join(str(x) for x in tags[:8]) if tags and isinstance(tags[0], str) else "",
-            "desc": desc}
+            "desc": desc, "extra": f95_thread_extra(page, body)}
 
 
 def _f95_search(name):
@@ -18954,32 +18954,7 @@ def _f95_search(name):
 
 def _f95_rows(text):
     """نتائج بحث قائمة F95zone (‎latest_alpha‎): تظهر فيها الأغلفة واللقطات حتى دون تسجيل دخول."""
-    q = urllib.parse.quote(text)
-    u = F95 + "/sam/latest_alpha/latest_data.php?cmd=list&cat=games&page=1&search=%s&sort=likes&rows=30&_=%d" % (
-        q, int(time.time() * 1000))
-    try:
-        raw = _http_page(u, timeout=20, referer=F95 + "/sam/latest_alpha/")
-    except Exception as ex:  # noqa
-        body = b""
-        try:
-            body = ex.read()[:4000]
-        except Exception:  # noqa
-            pass
-        try:
-            with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
-                f.write(("ERROR %r\n%s\n" % (ex, u)).encode("utf-8") + body)
-        except Exception:  # noqa
-            pass
-        if b"logged in" in body:
-            raise F95LoginNeeded("قائمة F95zone تتطلب تسجيل الدخول بحسابك.")
-        raise
-    try:
-        with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
-            f.write(raw)
-    except Exception:  # noqa
-        pass
-    data = json.loads(raw.decode("utf-8", "replace"))
-    return ((data.get("msg") or {}).get("data") if isinstance(data.get("msg"), dict) else None) or data.get("data") or []
+    return f95_query(search=text, sort="likes")[0]
 
 
 def _media_f95(url, name=None):
@@ -21906,6 +21881,285 @@ def game_versions_old(entry):
     if (entry or {}).get("group_kind") != "versions":
         return []
     return [x for x in lib_group_members(entry) if not x.get("ver_current")]
+# ---------------- متجرا F95zone وitch.io داخل البرنامج: القائمة والبحث والفلاتر وصفحة اللعبة ----------------
+# بيانات فقط (بلا واجهة). روابط تنزيل F95zone موقّعة باسم حساب المستخدم وبينها رابط مخفي يكشف التنزيل الآلي:
+# لا نقرأ عناوينها ولا نفتحها هنا أبداً. نعرض أسماء المواقع فقط، والمستخدم يختار الرابط بنفسه في نافذة الموقع.
+SHOP_DIR = os.path.join(CACHE_DIR, "shops")
+SHOP_SORTS = {"f95": (("date", "الأحدث"), ("rating", "الأعلى تقييماً"), ("likes", "الأكثر إعجاباً"), ("views", "الأكثر مشاهدة")),
+              "itch": (("", "الرائجة"), ("newest", "الأحدث"), ("top-rated", "الأعلى تقييماً"), ("top-sellers", "الأكثر مبيعاً"))}
+F95_ENGINES = ("Ren'Py", "RPGM", "Unity", "Unreal Engine", "HTML", "QSP", "Wolf RPG", "Godot", "Java", "Flash", "RAGS",
+               "ADRIFT", "Tads", "WebGL", "Others")
+F95_STATUS = {"Completed": "مكتملة", "Onhold": "متوقفة مؤقتاً", "Abandoned": "متروكة"}
+F95_PREFIX0 = {"7": "Ren'Py", "2": "RPGM", "18": "Completed", "22": "Abandoned"}  # المؤكدة؛ البقية من الموقع نفسه
+SHOP_AR_ENGINES = ("Ren'Py", "RPGM", "Unity", "Unreal Engine", "HTML", "QSP", "Wolf RPG", "Godot")  # يدعمها التعريب
+ITCH_GENRES = (("genre-action", "حركة"), ("genre-adventure", "مغامرات"), ("genre-rpg", "تقمص أدوار"),
+               ("genre-visual-novel", "رواية مرئية"), ("genre-puzzle", "ألغاز"), ("genre-platformer", "منصات"),
+               ("genre-simulation", "محاكاة"), ("genre-strategy", "استراتيجية"), ("genre-shooter", "تصويب"),
+               ("tag-interactive-fiction", "قصة تفاعلية"), ("tag-horror", "رعب"), ("tag-survival", "بقاء"),
+               ("tag-card-game", "بطاقات"), ("genre-sports", "رياضة"))
+
+
+def shop_ago_ar(s):
+    """«6 mins» / «3 hrs» / «2 days» ← «قبل 6 دقائق» …؛ ما لا يُعرف يعود فارغاً."""
+    s = (s or "").strip().lower()
+    if s in ("just now", "now"):
+        return "الآن"
+    if s == "yesterday":
+        return "أمس"
+    m = re.match(r"(\d+|an?)\s*(min|hr|hour|day|week|month|year)", s)
+    if not m:
+        return ""
+    n = 1 if m.group(1).startswith("a") else int(m.group(1))
+    f = {"min": ("دقيقة", "دقيقتين", "دقائق", "دقيقة"), "hr": ("ساعة", "ساعتين", "ساعات", "ساعة"),
+         "day": ("يوم", "يومين", "أيام", "يوماً"), "week": ("أسبوع", "أسبوعين", "أسابيع", "أسبوعاً"),
+         "month": ("شهر", "شهرين", "أشهر", "شهراً"), "year": ("سنة", "سنتين", "سنوات", "سنة")}
+    f = f["hr" if m.group(2) == "hour" else m.group(2)]
+    return "قبل " + (f[0] if n == 1 else f[1] if n == 2 else "%d %s" % (n, f[2] if n <= 10 else f[3]))
+
+
+# ---------- F95zone ----------
+def f95_meta_parse(page):
+    """أرقام المحركات والحالات والوسوم من صفحة القائمة: {"prefixes": {"7": "Ren'Py"}, "tags": {"45": "2dcg"}}."""
+    def txt(s):
+        try:
+            return html.unescape(json.loads('"%s"' % s))
+        except ValueError:
+            return html.unescape(s)
+    import html
+    known = {k.lower(): k for k in F95_ENGINES + tuple(F95_STATUS)}
+    pre = {}
+    for m in re.finditer(r"\{[^{}]{0,300}\}", page or ""):
+        i = re.search(r'"(?:prefix_)?id"\s*:\s*"?(\d+)', m.group(0))
+        n = re.search(r'"(?:name|title)"\s*:\s*"((?:[^"\\]|\\.)*)"', m.group(0))
+        name = known.get(txt(n.group(1)).lower()) if i and n else None
+        if name:
+            pre[i.group(1)] = name
+    tags = {}
+    m = re.search(r'["\']?tags["\']?\s*[:=]\s*\{([^{}]+)\}', page or "")
+    for k, v in re.findall(r'"(\d+)"\s*:\s*"((?:[^"\\]|\\.)+)"', m.group(1) if m else ""):
+        tags[k] = txt(v)
+    return {"prefixes": pre, "tags": tags}
+
+
+def f95_meta():
+    """أرقام الفلاتر (تُحفظ أسبوعاً). إن تغيّر شكل الصفحة: المؤكد منها فقط، والقائمة تبقى تعمل."""
+    p = os.path.join(SHOP_DIR, "f95_meta.json")
+    old = None
+    try:
+        with open(p, encoding="utf-8") as f:
+            old = json.load(f)
+        if time.time() - os.path.getmtime(p) < 7 * 86400:
+            return old
+    except (OSError, ValueError):
+        pass
+    try:
+        d = f95_meta_parse(_http_page(F95 + "/sam/latest_alpha/", timeout=25, referer=F95 + "/").decode("utf-8", "replace"))
+    except Exception:  # noqa
+        d = {"prefixes": {}, "tags": {}}
+    if not d["prefixes"] and old:
+        return old
+    d["prefixes"] = dict(F95_PREFIX0, **d["prefixes"])
+    try:
+        os.makedirs(SHOP_DIR, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+    except OSError:
+        pass
+    return d
+
+
+def f95_query(page=1, search="", sort="date", prefixes=(), tags=(), rows=30):
+    """قائمة F95zone كما تطلبها صفحته: (الألعاب، عدد الصفحات)."""
+    q = [("cmd", "list"), ("cat", "games"), ("page", page)]
+    q += [("prefixes[]", x) for x in prefixes if x] + [("tags[]", x) for x in tags if x]
+    if search:
+        q.append(("search", search))
+    q += [("sort", sort), ("rows", rows), ("_", int(time.time() * 1000))]
+    u = F95 + "/sam/latest_alpha/latest_data.php?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
+    try:
+        raw = _http_page(u, timeout=20, referer=F95 + "/sam/latest_alpha/")
+    except Exception as ex:  # noqa
+        body = b""
+        try:
+            body = ex.read()[:4000]
+        except Exception:  # noqa
+            pass
+        try:
+            with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
+                f.write(("ERROR %r\n%s\n" % (ex, u)).encode("utf-8") + body)
+        except Exception:  # noqa
+            pass
+        if b"logged in" in body:
+            raise F95LoginNeeded("قائمة F95zone تتطلب تسجيل الدخول بحسابك.")
+        raise
+    try:
+        with open(os.path.join(CACHE_DIR, "logs", "last_f95_list.json"), "wb") as f:
+            f.write(raw)
+    except Exception:  # noqa
+        pass
+    data = json.loads(raw.decode("utf-8", "replace"))
+    msg = data.get("msg")
+    if isinstance(msg, str) and "log" in msg.lower():
+        raise F95LoginNeeded("قائمة F95zone تتطلب تسجيل الدخول بحسابك.")
+    msg = msg if isinstance(msg, dict) else {}
+    return msg.get("data") or data.get("data") or [], int((msg.get("pagination") or {}).get("total") or 1)
+
+
+def f95_item(r, meta):
+    """سطر من القائمة ← لعبة بالشكل الموحّد لصفحة المتجر."""
+    import html
+    names = [meta["prefixes"].get(str(x)) for x in r.get("prefixes") or []]
+    img = str(r.get("cover") or (r.get("screens") or [""])[0] or "")
+    try:
+        rate = round(float(r.get("rating") or 0), 1)
+    except (TypeError, ValueError):
+        rate = 0
+    ver = html.unescape(str(r.get("version") or ""))
+    return {"key": "f95:%s" % r.get("thread_id"), "shop": "f95", "id": str(r.get("thread_id")),
+            "title": html.unescape(str(r.get("title") or "")), "ver": "" if ver.lower() == "unknown" else ver,
+            "dev": html.unescape(str(r.get("creator") or "")), "rating": rate, "when": shop_ago_ar(str(r.get("date") or "")),
+            "image": ("https:" + img) if img.startswith("//") else img,
+            "engine": next((x for x in names if x in F95_ENGINES), ""),
+            "status": next((F95_STATUS[x] for x in names if x in F95_STATUS), ""),
+            "tags": [meta["tags"].get(str(t)) or "" for t in r.get("tags") or []],
+            "url": "%s/threads/%s/" % (F95, r.get("thread_id")), "raw": r}
+
+
+def f95_thread_extra(page, first):
+    """من صفحة اللعبة: النسخة والأنظمة واللغة والتقييم والوسوم، وأسماء مواقع التنزيل الظاهرة لكل نظام (بلا روابط)."""
+    text = _strip_html(first, 20000)
+
+    def field(n):
+        m = re.search(r"(?im)^\s*%s\s*:\s*(.+)$" % n, text)
+        return m.group(1).strip()[:80] if m else ""
+    rate = re.search(r'"ratingValue"\s*:\s*([\d.]+)', page)
+    pre = [html_text(x) for x in re.findall(r'(?is)prefix_id=\d+"[^>]*class="labelLink".*?<span[^>]*>(.*?)</span>',
+                                            (re.search(r"(?is)<h1[^>]*p-title-value.*?</h1>", page) or [""])[0])]
+    hosts = []
+    # عناصر مخفية عن القارئ: ليست جزءاً مما يراه، فلا نعرضها
+    vis = re.sub(r'(?is)<span[^>]*class="[^"]*u-hidden[^"]*"[^>]*>.*?</span>', "", first)
+    heads = [m.end() for m in re.finditer(r"(?i)>\s*downloads?\s*:?\s*<", vis)]
+    for line in re.split(r"(?i)<br\s*/?>|</div>", vis[heads[-1]:] if heads else "")[:14]:
+        names = [html_text(x) for x in re.findall(r"(?is)<a\b[^>]*>(.*?)</a>", line)]
+        names = [x.title() if x.isupper() else x for x in names if x and len(x) < 26]
+        lab = html_text(line.split("<a", 1)[0]).strip(" :-–")
+        if names and len(lab) < 40:
+            hosts.append((lab, list(dict.fromkeys(names))))
+    return {"ver": field("Version"), "os": field("OS"), "lang": field("Language"), "updated": field("Thread Updated"),
+            "rating": round(float(rate.group(1)), 1) if rate else 0,
+            "engine": next((x for x in pre if x in F95_ENGINES), ""),
+            "status": next((F95_STATUS[x] for x in pre if x in F95_STATUS), ""),
+            "tags": [html_text(x) for x in re.findall(r'(?is)<a[^>]*class="tagItem[^>]*>(.*?)</a>', page)][:24], "hosts": hosts}
+
+
+def html_text(s):
+    import html
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", s or ""))).strip()
+
+
+# ---------- itch.io ----------
+def itch_cells(page):
+    """بطاقات الألعاب من صفحة قائمة أو بحث في itch.io."""
+    import html
+    out = []
+    parts = re.split(r'(?=<div[^>]*\bclass="[^"]*\bgame_cell\b)', page or "")[1:]
+    for c in parts:
+        a = re.search(r'(?is)<a\b(?=[^>]*class="[^"]*\btitle\b[^"]*game_link)[^>]*href="([^"]+)"[^>]*>(.*?)</a>', c)
+        gid = re.search(r'data-game_id="(\d+)"', c)
+        if not a or not gid:
+            continue
+        url = html.unescape(a.group(1)).split("?")[0]
+        img = re.search(r'(?i)(?:data-lazy_src|data-src|src)="(https?://[^"]+)"', c)
+
+        def one(cls, c=c):
+            m = re.search(r'(?is)<div[^>]*class="[^"]*\b%s\b[^"]*"[^>]*>(.*?)</div>' % cls, c)
+            return html_text(m.group(1)) if m else ""
+        rate = re.search(r"([\d.]+) average rating", c) or re.search(r"Rated ([\d.]+) out of 5", c)
+        price = one("price_value")
+        plats = [k for k, w in (("windows", "windows"), ("mac", "apple|macos"), ("linux", "tux|linux"))
+                 if re.search(r'(?i)(?:icon-|Download for )(?:%s)' % w, c)]
+        out.append({"key": "itch:" + gid.group(1), "shop": "itch", "id": gid.group(1), "title": html_text(a.group(2)),
+                    "ver": "", "dev": one("game_author"), "rating": round(float(rate.group(1)), 1) if rate else 0, "when": "",
+                    "image": html.unescape(img.group(1)) if img else "", "engine": "", "status": "", "works": plats,
+                    "genre": one("game_genre"), "price": "" if price in ("", "$0") else price, "short": one("game_text"),
+                    "tags": [], "url": url, "web": bool(re.search(r"(?i)web_flag|Play in browser", c)) and not plats})
+    return out
+
+
+def itch_list(page=1, search="", sort="", platform="", free=False, genre=""):
+    """قائمة ألعاب itch.io: (الألعاب، هل توجد صفحة بعدها)."""
+    if search:
+        u = "https://itch.io/search?" + urllib.parse.urlencode({"type": "games", "q": search, "page": page})
+        cells = itch_cells(_http_text(u, timeout=25))
+        return cells, len(cells) >= 20
+    path = "/games" + "".join("/" + x for x in (sort, "free" if free else "", platform, genre) if x)
+    raw = _http_text("https://itch.io%s?page=%d&format=json" % (path, page), timeout=25)
+    try:
+        raw = json.loads(raw).get("content") or ""
+    except ValueError:
+        pass  # الصفحة نفسها بدل JSON
+    cells = itch_cells(raw)
+    return cells, len(cells) >= 20
+
+
+def shop_detail(it):
+    """كل ما تعرضه صفحة اللعبة: وصف وصور ووسوم وحقائق، ومواقع التنزيل (F95zone) أو ملفاته (itch.io)."""
+    if it["shop"] == "f95":
+        m = _media_f95_thread(it["url"], hint=it.get("raw") or {"title": it["title"]})
+        if not m:
+            raise RuntimeError("لم أستطع قراءة صفحة اللعبة")
+        ex = m.get("extra") or {}
+        out = dict(it, desc=m["desc"], shots=[s["full"] for s in m["shots"]] or [m["cover"]], date=m.get("date") or "",
+                   hosts=ex.get("hosts") or [], os=ex.get("os") or "", lang=ex.get("lang") or "")
+        for k in ("ver", "rating", "engine", "status"):
+            out[k] = it.get(k) or ex.get(k) or ""
+        out["tags"] = ex.get("tags") or [t for t in it.get("tags") or [] if t]
+        out["dev"] = it.get("dev") or m.get("dev") or ""
+        return out
+    pg = _itch_page(it["url"])
+    rows = pg["rows"]
+    out = dict(it, desc=pg["desc"] or it.get("short") or "", shots=[s["full"] for s in pg["shots"]] or [pg["og"] or it["image"]],
+               date=rows.get("release date") or rows.get("published") or "", hosts=[], os=rows.get("platforms", ""),
+               lang=rows.get("languages", ""), engine=rows.get("made with", ""), status=rows.get("status", ""),
+               tags=[t.strip() for t in rows.get("tags", "").split(",") if t.strip()], files=None)
+    out["dev"] = it.get("dev") or rows.get("author", "")
+    if _itch_key():
+        try:
+            ups = itch_upload_choices((itch_api("games/%s/uploads" % it["id"]) or {}).get("uploads"))
+            out["files"] = [{"name": u.get("display_name") or u.get("filename") or "", "size": u.get("size") or 0,
+                             "os": sorted(_itch_plats(u))} for u in ups]
+        except Exception:  # noqa — لعبة مدفوعة لم تُشترَ
+            out["files"] = []
+    return out
+
+
+def shop_lib_index(items=None):
+    """ألعاب المكتبة حسب صفحتها: {"f95:123" أو "itch:url": مدخل المكتبة}."""
+    out = {}
+    for e in items if items is not None else lib_load():
+        u = e.get("page_url") or ""
+        t = upd_f95_thread(u)
+        if t:
+            out["f95:" + t] = e
+        elif ".itch.io/" in u:
+            out["itch:" + re.sub(r"^https?://", "", u).split("?")[0].rstrip("/").lower()] = e
+    return out
+
+
+def shop_lib_entry(it, idx):
+    if it["shop"] == "f95":
+        return idx.get(it["key"])
+    return idx.get("itch:" + re.sub(r"^https?://", "", it["url"]).rstrip("/").lower())
+
+
+def shop_engine_ok(it):
+    """محرك يدعم البرنامج تعريبه؟ (None: غير معروف)"""
+    e = (it.get("engine") or "").lower().replace(" ", "")
+    if not e:
+        return None
+    if any(x.lower().replace(" ", "") in e for x in SHOP_AR_ENGINES) or "rpgmaker" in e or "renpy" in e or "twine" in e:
+        return True
+    return False if it["shop"] == "f95" else None
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (Proton / GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("proton", "Proton (من Steam)"), ("gamehub", "GameHub"),
                ("crossover", "CrossOver"), ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -29230,9 +29484,9 @@ def qss(theme, accent=None):
     QLabel#acctName { font-size: 16px; font-weight: 500; }
     QLabel#acctSub { font-size: 13px; color: %(muted)s; }
     QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
-    QPushButton#f95StoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;
+    QPushButton#f95StoreBtn, QPushButton#itchStoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;
         min-height: 0; color: %(accent)s; }
-    QPushButton#f95StoreBtn:hover { color: %(accent2)s; }
+    QPushButton#f95StoreBtn:hover, QPushButton#itchStoreBtn:hover { color: %(accent2)s; }
     QPushButton#acctState[tone="ok"] { color: %(ok)s; }
     QPushButton#acctState[tone="warn"] { color: %(warn)s; }
     QPushButton#acctState[tone="accent"] { color: %(accent)s; }
@@ -29445,7 +29699,8 @@ def qt_gui():
         min-height: 46px; padding: 6px 22px; border-radius: 12px; }
     QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
     QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
-    QStackedWidget#pages QPushButton#acctState, QStackedWidget#pages QPushButton#f95StoreBtn { min-height: 28px; padding: 0 4px; }
+    QStackedWidget#pages QPushButton#acctState, QStackedWidget#pages QPushButton#f95StoreBtn,
+    QStackedWidget#pages QPushButton#itchStoreBtn { min-height: 28px; padding: 0 4px; }
     QStackedWidget#pages QPushButton#setNavBtn { min-height: 28px; padding: 4px 14px; }
     QCheckBox { spacing: 14px; }
     QCheckBox::indicator { width: 48px; height: 28px; }
@@ -30598,13 +30853,13 @@ def qt_gui():
         """تبويب مصدر في المكتبة: الاسم وعدد ألعابه خافتاً، وخط تحته حين يُختار."""
         def __init__(self, text, n):
             super().__init__()
-            self.n = "{:,}".format(n) if isinstance(n, int) else str(n)
+            self.n = "{:,}".format(n) if isinstance(n, int) else str(n)  # "" = تبويب بلا عدد
             self.setText(text)
             self.setObjectName("sourceTab")
             self.setCheckable(True)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            self.setAccessibleName("%s، %s" % (text, n))
+            self.setAccessibleName("%s، %s" % (text, n) if self.n else text)
             f = QtGui.QFont(self.font())
             f.setPixelSize(18 if BIGMODE["on"] else 14)
             self.setFont(f)
@@ -30613,7 +30868,7 @@ def qt_gui():
         def _fit(self):
             fm = QtGui.QFontMetrics(self.font())
             self.tw, self.nw = fm.horizontalAdvance(self.text()), fm.horizontalAdvance(self.n)
-            self.setFixedSize(self.tw + 6 + self.nw, fm.height() + 14)
+            self.setFixedSize(self.tw + (6 + self.nw if self.n else 0), fm.height() + 14)
 
         def set_count(self, n):
             n = "{:,}".format(n)
@@ -32120,7 +32375,7 @@ def qt_gui():
         def art_rect(self, cell):
             gap = self.grid.GAP
             w = cell.width() - gap
-            return QtCore.QRect(cell.x() + gap // 2, cell.y() + 5, w, int(w * 1.5))
+            return QtCore.QRect(cell.x() + gap // 2, cell.y() + 5, w, int(w * self.grid.RATIO))
 
         def btn_rect(self, cell):
             a = self.art_rect(cell)
@@ -32128,7 +32383,7 @@ def qt_gui():
             return QtCore.QRect(a.x() + 12, a.bottom() - h - 11, a.width() - 24, h)
 
         def paint(self, p, opt, idx):
-            g = self.grid.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole))
+            g = self.grid.game(idx)
             if not g:
                 return
             a = self.art_rect(opt.rect)
@@ -32144,6 +32399,17 @@ def qt_gui():
                 p.drawRoundedRect(QtCore.QRectF(a).adjusted(k, k, -k, -k), 12, 12)
             big = BIGMODE["on"]
             f = QtGui.QFont(self.grid.font())
+            badge = self.grid.badge(g)
+            if badge:
+                f.setPixelSize(14 if big else 12)
+                p.setFont(f)
+                bw = QtGui.QFontMetrics(f).horizontalAdvance(badge) + 20
+                br = QtCore.QRectF(a.right() - bw - 9, a.y() + 10, bw, 30 if big else 26)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(25, 27, 32, 220))
+                p.drawRoundedRect(br, br.height() / 2, br.height() / 2)
+                p.setPen(QtGui.QColor(colors["ok"]))
+                p.drawText(br, int(Qt.AlignmentFlag.AlignCenter), badge)
             if on or self.grid.hover == idx.row():
                 b = QtCore.QRectF(self.btn_rect(opt.rect))
                 busy = g["key"] in self.grid.main.stores_busy
@@ -32156,7 +32422,7 @@ def qt_gui():
                 p.setPen(QtGui.QColor(colors["text"] if busy else "#191B20"))
                 fm = QtGui.QFontMetrics(f)
                 p.drawText(b, int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
-                    self.grid.main.stores_action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
+                    self.grid.action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
             al = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
             f.setPixelSize(18 if big else 15)
             f.setWeight(QtGui.QFont.Weight.Medium)
@@ -32164,18 +32430,23 @@ def qt_gui():
             p.setPen(QtGui.QColor(colors["text"]))
             fm = QtGui.QFontMetrics(f)
             y = a.bottom() + 9
-            p.drawText(QtCore.QRect(a.x(), y, a.width(), fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
-                       fm.elidedText(g["title"], Qt.TextElideMode.ElideRight, a.width()))
+            ver = fm.elidedText(g.get("ver") or "", Qt.TextElideMode.ElideRight, a.width() // 3)
+            vw = fm.horizontalAdvance(ver) + 10 if ver else 0
+            p.drawText(QtCore.QRect(a.x() + vw, y, a.width() - vw, fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
+                       fm.elidedText(g["title"], Qt.TextElideMode.ElideRight, a.width() - vw))
+            if ver:
+                p.setPen(QtGui.QColor(colors["muted"]))
+                p.drawText(QtCore.QRect(a.x(), y, vw, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), ver)
             y += fm.height() + 3
             f.setPixelSize(15 if big else 12)
             f.setWeight(QtGui.QFont.Weight.Normal)
             p.setFont(f)
             fm = QtGui.QFontMetrics(f)
-            store = STORE_NAMES[g["store"]]
+            store, stone = self.grid.side(g)
             sw = fm.horizontalAdvance(store)
-            p.setPen(QtGui.QColor(colors["faint"]))
+            p.setPen(QtGui.QColor(colors[stone]))
             p.drawText(QtCore.QRect(a.x(), y, sw + 2, fm.height()), int(al | Qt.AlignmentFlag.AlignLeft), store)
-            txt, tone = self.grid.main.stores_status(g)
+            txt, tone = self.grid.status(g)
             p.setPen(QtGui.QColor(colors.get(tone) or colors["muted"]))
             room = a.width() - sw - 10
             p.drawText(QtCore.QRect(a.right() + 1 - room, y, room, fm.height()), int(al | Qt.AlignmentFlag.AlignRight),
@@ -32188,7 +32459,7 @@ def qt_gui():
 
     class StoreGrid(QtWidgets.QListWidget):
         """شبكة ألعاب المنصات: بطولها الكامل داخل الصفحة، والصفحة كلها تتحرك (لا شريط تمرير ثانٍ داخلها)."""
-        GAP = 24
+        GAP, RATIO = 24, 1.5
 
         def __init__(self, main):
             super().__init__()
@@ -32202,15 +32473,45 @@ def qt_gui():
             self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.setMouseTracking(True)
-            self.dele = StoreDelegate(self)
+            self.dele = self.delegate()
             self.setItemDelegate(self.dele)
+
+        def delegate(self):
+            return StoreDelegate(self)
+
+        def area(self):
+            return self.main.stores_scroll
+
+        def minw(self):
+            return 210 if BIGMODE["on"] else TileGrid.MINW
+
+        def game(self, idx):
+            return self.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole))
+
+        def action_text(self, g):
+            return self.main.stores_action_text(g)
+
+        def act(self, g):
+            self.main.store_action(g)
+
+        def menu(self, pos):
+            self.main.stores_menu(pos)
+
+        def status(self, g):
+            return self.main.stores_status(g)
+
+        def side(self, g):
+            return STORE_NAMES[g["store"]], "faint"
+
+        def badge(self, g):
+            return ""
 
         def relayout(self, avail):
             """avail: عرض الصفحة. يعيد الطول الكامل للشبكة."""
             big = BIGMODE["on"]
-            cols = max(2, (avail + self.GAP) // ((210 if big else TileGrid.MINW) + self.GAP))
+            cols = max(2, (avail + self.GAP) // (self.minw() + self.GAP))
             cw = (avail + self.GAP) // cols
-            ch = int((cw - self.GAP) * 1.5) + (72 if big else 60) + 22
+            ch = int((cw - self.GAP) * self.RATIO) + (72 if big else 60) + 22
             if self.gridSize() != QtCore.QSize(cw, ch):
                 self.setGridSize(QtCore.QSize(cw, ch))
             return ((self.count() + cols - 1) // cols) * ch + 4
@@ -32219,7 +32520,7 @@ def qt_gui():
             pad = getattr(self.main, "pad", None)
             if pad is not None and idx.isValid() and pad.cur is self:
                 r = self.visualRect(idx)
-                pad._follow(self.main.stores_scroll, self, r)
+                pad._follow(self.area(), self, r)
 
         def wheelEvent(self, ev):
             ev.ignore()  # الصفحة هي التي تتحرك
@@ -32248,7 +32549,7 @@ def qt_gui():
             idx = self._over(pos)
             if ev.button() == Qt.MouseButton.LeftButton and idx is not None \
                     and self.dele.btn_rect(self.visualRect(idx)).contains(pos):
-                self.main.store_action(self.main.stores_games.get(idx.data(Qt.ItemDataRole.UserRole)))
+                self.act(self.game(idx))
 
 
     class StoreGridHost(QtWidgets.QWidget):
@@ -32261,11 +32562,92 @@ def qt_gui():
         def fit(self):
             h = self.grid.relayout(self.width())
             self.setFixedHeight(h)
-            self.grid.setGeometry(-StoreGrid.GAP // 2, 0, self.width() + StoreGrid.GAP, h)
+            self.grid.setGeometry(-self.grid.GAP // 2, 0, self.width() + self.grid.GAP, h)
 
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
             self.fit()
+
+
+    class ShopDelegate(StoreDelegate):
+        """لعبة في متجر F95zone أو itch.io: صورة عريضة كما في الموقع."""
+        def cover(self, g, w, h):
+            path = self.grid.main.shop_art(g["image"])
+            dpr = self.grid.devicePixelRatioF()
+            key = (g["key"], path, w, dpr)
+            pm = self.pms.get(key)
+            if pm is None:
+                pm = wide_cover(path, round(w * dpr), round(h * dpr), g["title"], round(12 * dpr))
+                pm.setDevicePixelRatio(dpr)
+                self.pms[key] = pm
+                while len(self.pms) > 160:
+                    self.pms.popitem(last=False)
+            else:
+                self.pms.move_to_end(key)
+            return pm
+
+
+    def wide_cover(path, w, h, name, r):
+        """صورة تملأ مساحة عريضة بزوايا دائرية، أو لون هادئ باسم اللعبة."""
+        pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+        if pm.isNull():
+            return portrait_cover(None, w, h, name, r)
+        out = QtGui.QPixmap(w, h)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QtGui.QPainter(out)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        clip = QtGui.QPainterPath()
+        clip.addRoundedRect(QtCore.QRectF(0, 0, w, h), r, r)
+        p.setClipPath(clip)
+        s = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        p.drawPixmap((w - s.width()) // 2, (h - s.height()) // 2, s)
+        p.end()
+        return out
+
+
+    class ShopGrid(StoreGrid):
+        """شبكة المتجر: صور 16:9، والضغط على اللعبة يفتح صفحتها داخل البرنامج."""
+        GAP, RATIO = 22, 0.5625
+
+        def delegate(self):
+            return ShopDelegate(self)
+
+        def area(self):
+            return self.main.shop_scroll
+
+        def minw(self):
+            return 280 if BIGMODE["on"] else 250
+
+        def game(self, idx):
+            return self.main.shop_items.get(idx.data(Qt.ItemDataRole.UserRole))
+
+        def action_text(self, g):
+            return self.main.shop_action_text(g)
+
+        def act(self, g):
+            self.main.shop_download(g)
+
+        def mouseReleaseEvent(self, ev):
+            pos = ev.position().toPoint()
+            idx = self._over(pos)
+            g = self.game(idx) if idx is not None and ev.button() == Qt.MouseButton.LeftButton else None
+            on_btn = g and self.dele.btn_rect(self.visualRect(idx)).contains(pos)
+            super().mouseReleaseEvent(ev)
+            if g and not on_btn:
+                self.main.shop_open_game(g)
+
+        def menu(self, pos):
+            self.main.shop_menu(pos)
+
+        def status(self, g):
+            bits = [g.get("engine") or g.get("genre") or "", g.get("when") or g.get("dev") or ""]
+            return "، ".join(x for x in bits if x), "muted"
+
+        def side(self, g):
+            return ("%s من 5" % g["rating"]) if g.get("rating") else (g.get("price") or ""), "accent"
+
+        def badge(self, g):
+            return "في مكتبتك" if shop_lib_entry(g, self.main.shop_lib) else ""
 
 
     class ReadyCard(QtWidgets.QFrame):
@@ -34519,6 +34901,8 @@ def qt_gui():
             self.pages.addWidget(self.build_game_page())
             self.pages.addWidget(self.build_ops_page())
             self.pages.addWidget(self.build_stores_page())
+            self.pages.addWidget(self.build_shop_page())
+            self.pages.addWidget(self.build_shop_game())
 
             self.icons_sync()
 
@@ -34639,10 +35023,10 @@ def qt_gui():
             if not hasattr(self, "big_tabs"):
                 return
             i = self.pages.currentIndex() if i is None else i
-            sec = 0 if i in (0, 1, 2, 4) else i
+            sec = 0 if i in (0, 1, 2, 4) else 6 if i in (7, 8) else i
             for b, k in self.big_tabs:
                 b.setChecked(k == sec)
-            self.big_back.setVisible(i in (1, 2, 4))
+            self.big_back.setVisible(i in (1, 2, 4, 7, 8))
 
         def big_shelf_sync(self):
             """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
@@ -34671,7 +35055,7 @@ def qt_gui():
             if self.pages.currentIndex() == 0:
                 self.big_grid_set(False)
                 return
-            if self.pages.currentIndex() in (3, 4):
+            if self.pages.currentIndex() in (3, 4, 7, 8):
                 self.go_back()
             else:
                 self.go(0)
@@ -35518,6 +35902,78 @@ def qt_gui():
             return b
 
 
+        def desc_translated(self, orig, root=None):
+            """وصف اللعبة بالعربية بخدمتك المختارة (يُحفظ فلا يُترجم مرتين): (النص، زر «عرض النص الأصلي»)."""
+            dd = label(orig, "descText", True)
+            dd.setTextFormat(Qt.TextFormat.PlainText)
+            dd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            d_sw = button("", "progLink", None)
+            d_sw.hide()
+            if not has_arabic(orig) and cfg.get("desc_ar", True) is not False:
+                import hashlib
+                cpath = os.path.join(CACHE_DIR, "desc_ar",
+                                     hashlib.md5(orig.encode("utf-8")).hexdigest()[:16] + ".txt")
+                st_ = {"ar": None, "show_ar": True}
+
+                def _show(dd=dd, d_sw=d_sw, st_=st_, orig=orig):
+                    try:
+                        if st_["ar"] and st_["show_ar"]:
+                            dd.setText(st_["ar"])
+                            dd.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+                            d_sw.setText("عرض النص الأصلي")
+                        else:
+                            dd.setText(orig)
+                            dd.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+                            d_sw.setText("عرض الترجمة" if st_["ar"] else "")
+                        d_sw.setVisible(bool(st_["ar"]))
+                        fx = QtWidgets.QGraphicsOpacityEffect(dd)
+                        dd.setGraphicsEffect(fx)
+                        an = QtCore.QPropertyAnimation(fx, b"opacity", dd)
+                        an.setDuration(300)
+                        an.setStartValue(0.2)
+                        an.setEndValue(1.0)
+                        an.finished.connect(lambda: dd.setGraphicsEffect(None))
+                        an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+                    except RuntimeError:
+                        pass
+                d_sw.clicked.connect(lambda *_: (st_.__setitem__("show_ar", not st_["show_ar"]), _show()))
+                if os.path.isfile(cpath):
+                    try:
+                        st_["ar"] = open(cpath, encoding="utf-8").read()
+                        _show()
+                    except OSError:
+                        pass
+                else:
+                    d_sw.setText("⏳ أترجم الوصف…")
+                    d_sw.setEnabled(False)
+                    d_sw.show()
+
+                    def _tr_desc(root=root, orig=orig, cpath=cpath):
+                        out = None
+                        try:
+                            paras = [x.strip() for x in re.split(r"\n\s*\n|\n", orig) if x.strip()]
+                            tr = make_live_translator(cfg, root)
+                            res, _ = tr.translate(paras)
+                            if paras and all(res.get(x) for x in paras):
+                                out = "\n\n".join(res[x] for x in paras)
+                                os.makedirs(os.path.dirname(cpath), exist_ok=True)
+                                with open(cpath, "w", encoding="utf-8") as f:
+                                    f.write(out)
+                        except Exception:  # noqa
+                            out = None
+
+                        def ui_():
+                            try:
+                                d_sw.setEnabled(True)
+                                st_["ar"] = out
+                                _show()
+                            except RuntimeError:
+                                pass
+                        self.bridge.ui.emit(ui_)
+                    threading.Thread(target=_tr_desc, daemon=True).start()
+            return dd, d_sw
+
+
         def game_lang_pick(self, p, orig):
             """«بالعربية / بلغتها الأصلية»: يبدّل ملفات اللعبة إن اختلف الاختيار عن حالها، ثم يعرض حالها الفعلي."""
             if orig != orig_mode_on(p):
@@ -35963,77 +36419,11 @@ def qt_gui():
                 dh = QtWidgets.QHBoxLayout()
                 dh.addWidget(label("عن اللعبة", "cardTitle"))
                 dh.addStretch(1)
-                d_sw = button("", "progLink", None)
-                d_sw.hide()
+                dd, d_sw = self.desc_translated(media["desc"], p)
                 dh.addWidget(d_sw)
                 dl.addLayout(dh)
-                orig = media["desc"]
-                dd = label(orig, "descText", True)
-                dd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 dl.addWidget(dd)
                 mainc.addWidget(dc)
-                if not has_arabic(orig) and cfg.get("desc_ar", True) is not False:
-                    import hashlib
-                    cpath = os.path.join(CACHE_DIR, "desc_ar",
-                                         hashlib.md5(orig.encode("utf-8")).hexdigest()[:16] + ".txt")
-                    st_ = {"ar": None, "show_ar": True}
-
-                    def _show(dd=dd, d_sw=d_sw, st_=st_, orig=orig):
-                        try:
-                            if st_["ar"] and st_["show_ar"]:
-                                dd.setText(st_["ar"])
-                                dd.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-                                d_sw.setText("عرض النص الأصلي")
-                            else:
-                                dd.setText(orig)
-                                dd.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
-                                d_sw.setText("عرض الترجمة" if st_["ar"] else "")
-                            d_sw.setVisible(bool(st_["ar"]))
-                            fx = QtWidgets.QGraphicsOpacityEffect(dd)
-                            dd.setGraphicsEffect(fx)
-                            an = QtCore.QPropertyAnimation(fx, b"opacity", dd)
-                            an.setDuration(300)
-                            an.setStartValue(0.2)
-                            an.setEndValue(1.0)
-                            an.finished.connect(lambda: dd.setGraphicsEffect(None))
-                            an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-                        except RuntimeError:
-                            pass
-                    d_sw.clicked.connect(lambda *_: (st_.__setitem__("show_ar", not st_["show_ar"]), _show()))
-                    if os.path.isfile(cpath):
-                        try:
-                            st_["ar"] = open(cpath, encoding="utf-8").read()
-                            _show()
-                        except OSError:
-                            pass
-                    else:
-                        d_sw.setText("⏳ أترجم الوصف…")
-                        d_sw.setEnabled(False)
-                        d_sw.show()
-
-                        def _tr_desc(root=p, orig=orig, cpath=cpath):
-                            out = None
-                            try:
-                                paras = [x.strip() for x in re.split(r"\n\s*\n|\n", orig) if x.strip()]
-                                tr = make_live_translator(cfg, root)
-                                res, _ = tr.translate(paras)
-                                if paras and all(res.get(x) for x in paras):
-                                    out = "\n\n".join(res[x] for x in paras)
-                                    os.makedirs(os.path.dirname(cpath), exist_ok=True)
-                                    with open(cpath, "w", encoding="utf-8") as f:
-                                        f.write(out)
-                            except Exception:  # noqa
-                                out = None
-
-                            def ui_():
-                                try:
-                                    d_sw.setEnabled(True)
-                                    st_["ar"] = out
-                                    _show()
-                                except RuntimeError:
-                                    pass
-                            self.bridge.ui.emit(ui_)
-                        threading.Thread(target=_tr_desc, daemon=True).start()
 
             # ---- التشغيل ----
             fc = QtWidgets.QFrame()
@@ -38548,7 +38938,7 @@ def qt_gui():
                 dl_enqueue({"store": "f95", "id": upd_f95_thread(e["page_url"]), "key": key, "title": title, "url": e["page_url"]})
                 dl_update(key, status="browser", update_of=p, ver=ver, ext_url=e["page_url"], ext_host="f95zone.to",
                           browser_t=time.time())
-                self.open_f95_store(e["page_url"])
+                self.open_f95_store(e["page_url"], pick=True)
                 how = "اختر رابط التحميل من صفحة اللعبة في F95zone، ويكمل البرنامج الباقي وحده."
             else:
                 dl_enqueue({"store": "itch", "id": "", "key": key, "title": title, "url": e["page_url"]})
@@ -40068,6 +40458,8 @@ def qt_gui():
             except (RuntimeError, AttributeError):
                 pass
             self.accounts_check(force=True)
+            if getattr(self, "shop_list", None) is not None:
+                self.shop_after_link()
             if getattr(self, "stores_list", None) is not None:
                 self.stores_build_chips()
                 self.stores_populate()
@@ -40878,12 +41270,12 @@ def qt_gui():
                     w_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
                     w_.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
                 fv.addWidget(nm)
-                if kind == "f95":  # حسابها يفتح متجرها داخل البرنامج، وما تنزّله يُثبَّت ويُضاف لمكتبتك
+                if kind in ("f95", "itch"):  # متجر الموقع داخل البرنامج
                     r2 = QtWidgets.QHBoxLayout()
                     r2.addWidget(sub_, 1)
-                    fb = button("المتجر", "link", lambda: self.open_f95_store(),
-                                "تصفّح F95zone بكل فلاتره داخل البرنامج؛ ما تنزّله يُثبَّت ويُضاف لمكتبتك تلقائياً")
-                    fb.setObjectName("f95StoreBtn")
+                    fb = button("المتجر", "link", lambda k=kind: self.open_shop(k),
+                                "تصفّح ألعاب %s داخل البرنامج" % STORE_NAMES[kind])
+                    fb.setObjectName(kind + "StoreBtn")
                     r2.addWidget(fb)
                     fv.addLayout(r2)
                 else:
@@ -41003,6 +41395,9 @@ def qt_gui():
             for k in ACCT_KINDS:
                 if not store_account(k):
                     m.addAction(brand_icon(k, "#E8EAF0", 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
+            if not store_account("itch"):  # متجره يُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
+                m.addSeparator()
+                m.addAction(brand_icon("itch", "#E8EAF0", 18), "تصفّح متجر itch.io بلا حساب", lambda: self.open_shop("itch"))
             b = self.stores_link_btn
             m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 
@@ -41451,6 +41846,623 @@ def qt_gui():
                 self.accounts_after_link()
                 return True
             return False
+        # ================= متجرا F95zone وitch.io داخل البرنامج: القائمة وصفحة اللعبة =================
+        def build_shop_page(self):
+            """قائمة المتجر: تحديثات ألعابك، ثم الألعاب بصورها، وتُجلب صفحات أخرى كلما نزلت."""
+            main_ = self
+
+            class ShopPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    wide = self.width() >= 900
+                    m = 48 if wide else 28
+                    outer.setContentsMargins(m - 14, 32, m, 0)
+                    main_.shop_search.setFixedWidth(280 if wide else 200)
+
+            class UpdRow(QtWidgets.QWidget):
+                cards, H = [], 92
+
+                def place(self):
+                    n = 3 if self.width() >= 900 else 2 if self.width() >= 560 else 1
+                    w = (self.width() - 18 * (n - 1)) // n
+                    for i, c_ in enumerate(self.cards):
+                        c_.setVisible(i < n)
+                        c_.setGeometry(self.width() - (w + 18) * i - w, 0, w, self.H)
+
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    self.place()
+
+            self.shop, self.shop_items, self.shop_lib = "f95", {}, {}
+            self.shop_sort = {"f95": "date", "itch": ""}
+            self.shop_token, self.shop_page_n, self.shop_more, self.shop_loading = 0, 0, False, False
+            self.shop_art_req, self.shop_art_pool = set(), None
+            self.shop_go = None
+            page = ShopPage()
+            outer = QtWidgets.QVBoxLayout(page)
+            outer.setSpacing(24)
+            top = QtWidgets.QVBoxLayout()
+            top.setContentsMargins(14, 0, 0, 0)
+            top.setSpacing(8)
+            self.shop_back = self.shop_back_link("المنصات", self.go_back)
+            top.addWidget(self.shop_back, 0, Qt.AlignmentFlag.AlignLeft)
+            head = QtWidgets.QHBoxLayout()
+            head.setSpacing(12)
+            tv = QtWidgets.QVBoxLayout()
+            tv.setSpacing(0)
+            self.shop_title = label("", "pageH1")
+            self.shop_title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+            self.shop_sub = ar_label("", "pageSub")
+            tv.addWidget(self.shop_title)
+            tv.addWidget(self.shop_sub)
+            head.addLayout(tv, 1)
+            self.shop_search = QtWidgets.QLineEdit()
+            self.shop_search.setObjectName("searchBox")
+            self.shop_search.setClearButtonEnabled(True)
+            self.shop_search_t = QtCore.QTimer(page)  # نبحث حين تتوقف عن الكتابة، لا مع كل حرف
+            self.shop_search_t.setSingleShot(True)
+            self.shop_search_t.setInterval(600)
+            self.shop_search_t.timeout.connect(lambda: self.shop_load())
+            self.shop_search.textChanged.connect(lambda *_: self.shop_search_t.start())
+            head.addWidget(self.shop_search, 0, Qt.AlignmentFlag.AlignVCenter)
+            site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site())
+            site.setIcon(make_icon("globe", "#EEEDEA", 17))
+            head.addWidget(site, 0, Qt.AlignmentFlag.AlignVCenter)
+            top.addLayout(head)
+            outer.addLayout(top)
+
+            scroll = self.shop_scroll = QtWidgets.QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            body = QtWidgets.QWidget()
+            body.setObjectName("scrollBody")
+            v = QtWidgets.QVBoxLayout(body)
+            v.setContentsMargins(14 if sys.platform == "darwin" else 4, 0, 0, 40)
+            v.setSpacing(24)
+            scroll.setWidget(body)
+            outer.addWidget(scroll, 1)
+
+            self.shop_upd_box = QtWidgets.QWidget()
+            uv = QtWidgets.QVBoxLayout(self.shop_upd_box)
+            uv.setContentsMargins(0, 0, 0, 0)
+            uv.setSpacing(12)
+            uv.addWidget(ar_label("نزلت نسخة أحدث من ألعابك", "setH2"))
+            self.shop_upd = UpdRow()
+            self.shop_upd.setFixedHeight(UpdRow.H)
+            uv.addWidget(self.shop_upd)
+            self.shop_upd_box.hide()
+            v.addWidget(self.shop_upd_box)
+
+            self.shop_bar = QtWidgets.QWidget()
+            bl = QtWidgets.QHBoxLayout(self.shop_bar)
+            bl.setContentsMargins(0, 2, 0, 0)
+            tabs = QtWidgets.QFrame()
+            tabs.setObjectName("libTabs")
+            self.shop_tabs_l = QtWidgets.QHBoxLayout(tabs)
+            self.shop_tabs_l.setContentsMargins(0, 0, 0, 0)
+            self.shop_tabs_l.setSpacing(22)
+            self.shop_tabs = {}
+            bl.addWidget(tabs)
+            bl.addStretch(1)
+            self.shop_filters = [QtWidgets.QComboBox(self.shop_bar) for _ in range(3)]  # مخفية: تختار منها لوحة الفلترة
+            self.shop_filter_names = ("", "", "")
+            for cb in self.shop_filters:
+                cb.hide()
+                cb.currentIndexChanged.connect(lambda *_: (self.shop_filter_label(), self.shop_load()))
+            self.shop_filter_btn = button("", "pillBtn", lambda: self.open_glass_filters(
+                self.shop_filter_btn, [(n, cb) for n, cb in zip(self.shop_filter_names, self.shop_filters) if cb.count() > 1],
+                self.shop_filter_label))
+            self.shop_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+            bl.addWidget(self.shop_filter_btn)
+            v.addWidget(self.shop_bar)
+
+            lw = self.shop_list = ShopGrid(self)
+            lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            lw.customContextMenuRequested.connect(lambda pos: self.shop_menu(pos))
+            lw.itemActivated.connect(lambda it: self.shop_open_game(self.shop_items.get(it.data(Qt.ItemDataRole.UserRole))))
+            self.shop_host = StoreGridHost(lw)
+            v.addWidget(self.shop_host)
+            self.shop_msg = ar_label("", "muted", True)
+            self.shop_msg.hide()
+            v.addWidget(self.shop_msg)
+            self.shop_retry = button("", "accentPill", lambda: self.shop_retry_click())
+            self.shop_retry.hide()
+            v.addWidget(self.shop_retry, 0, Qt.AlignmentFlag.AlignLeft)
+            v.addStretch(1)
+            self.shop_art_t = QtCore.QTimer(page)
+            self.shop_art_t.setSingleShot(True)
+            self.shop_art_t.setInterval(120)
+            self.shop_art_t.timeout.connect(lambda: lw.viewport().update())
+            sb = scroll.verticalScrollBar()
+            sb.valueChanged.connect(lambda val: val > sb.maximum() - 700 and self.shop_load(more=True))
+            return page
+
+
+        def shop_back_link(self, text, cb):
+            b = button(text, "quiet", cb)
+            b.setAccessibleName("رجوع")
+            b.setIcon(make_icon("back", "#9197A3", 16))
+            b.setIconSize(QtCore.QSize(16, 16))
+            return b
+
+
+        def open_shop(self, kind):
+            """زر «المتجر» في صفحة المنصات."""
+            if self.shop != kind or not self.shop_items:
+                self.shop = kind
+                self.shop_search_t.stop()
+                self.shop_search.blockSignals(True)
+                self.shop_search.clear()
+                self.shop_search.blockSignals(False)
+                self.shop_search.setPlaceholderText("ابحث باسم اللعبة أو المطوّر" if kind == "f95" else "ابحث في itch.io")
+                self.shop_title.setText(STORE_NAMES[kind])
+                self.shop_filters_fill()
+                self.shop_load()
+            self.shop_who()
+            self.go(7)
+
+
+        def shop_shown(self):
+            """عند فتح الصفحة: التبويبات بحجم الوضع الحالي (عادي أو شاشة كبيرة)، وما تغيّر في مكتبتك."""
+            now = (self.shop, BIGMODE["on"])
+            if now != getattr(self, "_shop_tabs_now", None):
+                self._shop_tabs_now = now
+                while self.shop_tabs_l.count():
+                    w = self.shop_tabs_l.takeAt(0).widget()
+                    w.hide()
+                    w.deleteLater()
+                self.shop_tabs = {}
+                for k, t in SHOP_SORTS[self.shop]:
+                    b = SourceTab(t, "")
+                    b.clicked.connect(lambda *_, k=k: (self.shop_sort.__setitem__(self.shop, k), self.shop_load()))
+                    self.shop_tabs_l.addWidget(b)
+                    self.shop_tabs[k] = b
+                    b.setChecked(k == self.shop_sort[self.shop])
+            self.shop_back.setVisible(not BIGMODE["on"])  # فيها «رجوع» في الشريط العلوي
+            self.shop_lib_sync()
+
+
+        def shop_who(self):
+            acc = store_account(self.shop)
+            info = self.acct_info.get(self.shop) or ("", "")
+            name = info[1] if info[0] == "ok" else ""
+            self.shop_sub.setText("\u200f" + (("حسابك متصل باسم \u2068%s\u2069" % name if name else "حسابك متصل") if acc else
+                                              "تصفّح بلا حساب، واربط حسابك لتنزل الألعاب هنا مباشرة" if self.shop == "itch" else
+                                              "تحتاج القائمة إلى تسجيل الدخول بحسابك"))
+
+
+        def shop_filters_fill(self, meta=None):
+            """خيارات الفلترة. لـF95zone تأتي أرقامها من الموقع نفسه، فلا يظهر خيار لا نعرف رقمه."""
+            if self.shop == "f95":
+                meta = meta or {"prefixes": F95_PREFIX0, "tags": {}}
+                ids = {n: i for i, n in meta["prefixes"].items()}
+                tags = {n.lower(): i for i, n in meta["tags"].items()}
+                want = (("romance", "رومانسية"), ("adventure", "مغامرات"), ("rpg", "تقمص أدوار"), ("sandbox", "عالم مفتوح"),
+                        ("fantasy", "خيال"), ("sci-fi", "خيال علمي"), ("horror", "رعب"), ("humor", "فكاهة"),
+                        ("superpowers", "قوى خارقة"), ("management", "إدارة"), ("mystery", "غموض"), ("combat", "قتال"),
+                        ("turn based combat", "قتال بالأدوار"), ("puzzle", "ألغاز"), ("2dcg", "رسوم 2D"), ("3dcg", "رسوم 3D"),
+                        ("animated", "مشاهد متحركة"), ("voiced", "أصوات"))
+                self.shop_filter_names = ("المحرك", "الحالة", "الوسم")
+                groups = ([("كل المحركات", "")] + [(n, ids[n]) for n in F95_ENGINES if n in ids],
+                          [("كل الحالات", "")] + [(t, ids[n]) for n, t in F95_STATUS.items() if n in ids],
+                          [("كل الوسوم", "")] + [(t, tags[n]) for n, t in want if n in tags])
+            else:
+                self.shop_filter_names = ("النظام", "السعر", "النوع")
+                groups = ([("كل الأنظمة", ""), ("Windows", "platform-windows"), ("macOS", "platform-osx"), ("Linux", "platform-linux")],
+                          [("كل الأسعار", ""), ("المجانية", "free")], [("كل الأنواع", "")] + [(t, k) for k, t in ITCH_GENRES])
+            for cb, items in zip(self.shop_filters, groups):
+                now = cb.currentData()
+                cb.blockSignals(True)
+                cb.clear()
+                for t, k in items:
+                    cb.addItem(t, k)
+                cb.setCurrentIndex(max(0, cb.findData(now)))
+                cb.blockSignals(False)
+            self.shop_filter_label()
+
+
+        def shop_filter_label(self):
+            self.filter_btn_text(self.shop_filter_btn, list(zip(self.shop_filter_names, self.shop_filters)),
+                                 "فلترة" if any(cb.currentIndex() > 0 for cb in self.shop_filters) else
+                                 "فلترة: " + ("المحرك والوسوم والحالة" if self.shop == "f95" else "النظام والسعر والنوع"))
+
+
+        def shop_load(self, more=False):
+            """يجلب القائمة في الخلفية. more: الصفحة التالية. نتيجة طلب قديم (غيّرت التبويب قبل وصولها) تُهمل."""
+            if more and (self.shop_loading or not self.shop_more):
+                return
+            kind, q, sort = self.shop, self.shop_search.text().strip(), self.shop_sort[self.shop]
+            f = [cb.currentData() or "" for cb in self.shop_filters]
+            n = self.shop_page_n + 1 if more else 1
+            self.shop_token += 1
+            tok = self.shop_token
+            self.shop_loading = True
+            for k, b in self.shop_tabs.items():
+                b.setChecked(k == sort)
+            self.shop_bar.setVisible(not (kind == "itch" and q))  # بحث itch.io بلا ترتيب ولا فلاتر
+            if not more:
+                self.shop_items, self.shop_more = {}, False
+                self.shop_list.clear()
+                self.shop_host.fit()
+                self.shop_scroll.verticalScrollBar().setValue(0)
+            self.shop_say("جارٍ جلب الألعاب…")
+
+            def job():
+                items, nxt, err, meta = [], False, None, None
+                try:
+                    if kind == "f95":
+                        if not _f95_cookie():
+                            raise F95LoginNeeded("سجّل الدخول بحسابك في F95zone لتظهر القائمة هنا.")
+                        meta = f95_meta()
+                        rows, pages = f95_query(n, q, sort, f[:2], f[2:])
+                        items, nxt = [f95_item(r, meta) for r in rows], n < pages
+                    else:
+                        items, nxt = itch_list(n, q, sort, f[0], bool(f[1]), f[2])
+                except Exception as ex:  # noqa
+                    err = ex
+
+                def done():
+                    if tok != self.shop_token:
+                        return
+                    self.shop_loading = False
+                    if meta:
+                        self.shop_filters_fill(meta)
+                    if err is not None:
+                        login = isinstance(err, F95LoginNeeded)
+                        self.shop_say(str(err) if login else "تعذر جلب القائمة: " + friendly_error(err),
+                                      "سجّل الدخول" if login else "أعد المحاولة")
+                        return
+                    self.shop_page_n, self.shop_more = n, nxt and bool(items)
+                    for g in items:
+                        if g["key"] in self.shop_items:
+                            continue
+                        self.shop_items[g["key"]] = g
+                        it = QtWidgets.QListWidgetItem(g["title"])
+                        it.setData(Qt.ItemDataRole.UserRole, g["key"])
+                        it.setToolTip(g["title"] + ("\n" + g["dev"] if g["dev"] else ""))
+                        self.shop_list.addItem(it)
+                    self.shop_host.fit()
+                    self.shop_say("" if self.shop_items else "لا ألعاب بهذا الاختيار.")
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def shop_say(self, msg, act=""):
+            self.shop_msg.setText("\u200f" + msg)
+            self.shop_msg.setVisible(bool(msg))
+            self.shop_retry.setText(act)
+            self.shop_retry.setVisible(bool(act))
+
+
+        def shop_retry_click(self):
+            if self.shop == "f95" and not _f95_cookie():
+                self.store_link_dialog("f95")
+            else:
+                self.shop_load(more=bool(self.shop_items))
+
+
+        def shop_after_link(self):
+            """رُبط حساب والمتجر ينتظره: تُجلب القائمة من جديد."""
+            self.shop_who()
+            if self.shop_title.text() and not self.shop_items and not self.shop_loading:
+                self.shop_load()
+
+
+        def shop_lib_sync(self):
+            """شارة «في مكتبتك»، وبطاقات النسخ الأحدث من ألعابك في هذا المتجر."""
+            lib = lib_load()
+            self.shop_lib = shop_lib_index(lib)
+            new = [e for k, e in self.shop_lib.items() if k.startswith(self.shop + ":") and e.get("new_ver")
+                   and os.path.isdir(e.get("path") or "")]
+            for c in self.shop_upd.cards:
+                c.hide()
+                c.deleteLater()
+            self.shop_upd.cards = [self.shop_upd_card(e) for e in new[:3]]
+            for c in self.shop_upd.cards:
+                c.setParent(self.shop_upd)
+            self.shop_upd_box.setVisible(bool(new))
+            self.shop_upd.place()
+
+
+        def shop_upd_card(self, e):
+            import html
+            f = QtWidgets.QFrame()
+            f.setObjectName("readyCard")
+            h = QtWidgets.QHBoxLayout(f)
+            h.setContentsMargins(14, 14, 14, 14)
+            h.setSpacing(16)
+            art = QtWidgets.QLabel()
+            art.setFixedSize(112, 64)
+            d = self.devicePixelRatioF()
+            pm = wide_cover(find_wide(e, allow_net=False) or find_cover(e, allow_net=False), round(112 * d), round(64 * d),
+                            e.get("name") or "", round(10 * d))
+            pm.setDevicePixelRatio(d)
+            art.setPixmap(pm)
+            h.addWidget(art)
+            cv = QtWidgets.QVBoxLayout()
+            cv.setSpacing(2)
+            cv.addStretch(1)
+            nm = ElideLabel(e.get("name") or "")
+            nm.setObjectName("readyName")
+            nm.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+            cv.addWidget(nm)
+            have = installed_version(e)
+            vl = ar_label("<span style='color:%s'>\u2068v%s\u2069</span>%s" % (
+                colors["accent"], html.escape(e["new_ver"]), "، عندك \u2068v%s\u2069" % html.escape(have) if have else ""), "acctSub")
+            vl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            cv.addWidget(vl)
+            cv.addStretch(1)
+            h.addLayout(cv, 1)
+            b = button("حدّث", "accentPill", lambda: self.game_update_start(e["path"]))
+            b.setAccessibleName("حدّث %s" % (e.get("name") or ""))
+            h.addWidget(b)
+            return f
+
+
+        def shop_art(self, url):
+            """صورة من المتجر إن كانت على الجهاز، وإلا تُطلب مرة واحدة وتُرسم حين تصل."""
+            if not url:
+                return None
+            p = media_file(url)
+            if os.path.isfile(p) and os.path.getsize(p) > 500:
+                return p
+            if url not in self.shop_art_req:
+                self.shop_art_req.add(url)
+                if self.shop_art_pool is None:
+                    from concurrent.futures import ThreadPoolExecutor
+                    self.shop_art_pool = ThreadPoolExecutor(6, thread_name_prefix="shop-art")
+                self.shop_art_pool.submit(lambda: fetch_media_file(url) and self.bridge.ui.emit(lambda: self.shop_art_t.start()))
+            return None
+
+
+        def shop_open_site(self, g=None):
+            url = g["url"] if g else ("https://itch.io/games" if self.shop == "itch" else None)
+            if (g["shop"] if g else self.shop) == "f95":
+                self.open_f95_store(url)
+            else:
+                self.open_url(url)
+
+
+        def shop_menu(self, pos):
+            it = self.shop_list.itemAt(pos)
+            g = self.shop_items.get(it.data(Qt.ItemDataRole.UserRole)) if it is not None else None
+            if not g:
+                return
+            m = QtWidgets.QMenu(self)
+            m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            m.addAction("افتح صفحتها", lambda: self.shop_open_game(g))
+            m.addAction(self.shop_action_text(g), lambda: self.shop_download(g))
+            m.addAction("افتح في الموقع", lambda: self.shop_open_site(g))
+            m.popup(self.shop_list.viewport().mapToGlobal(pos))
+
+
+        def shop_action_text(self, g):
+            e = shop_lib_entry(g, self.shop_lib)
+            if e:
+                return "حدّثها" if e.get("new_ver") else "افتحها"
+            return "اشترها من الموقع" if g.get("price") and not g.get("files") else "نزّل وثبّت"
+
+
+        def shop_download(self, g):
+            """«نزّل وثبّت»: itch.io ينزل هنا مباشرة بحسابك. وF95zone يفتح نافذته الصغيرة على روابط التنزيل: تختار الرابط
+    وتجتاز تحقق الموقع بنفسك، ثم يكمل البرنامج التنزيل والتثبيت."""
+            e = shop_lib_entry(g, self.shop_lib)
+            if e and os.path.isdir(e.get("path") or ""):
+                if e.get("new_ver"):
+                    self.game_update_start(e["path"])
+                else:
+                    self.open_game(e["path"])
+                return
+            if g["shop"] == "f95":
+                self.open_f95_store(g["url"], pick=True)
+                return
+            if g.get("price") and not g.get("files"):
+                self.open_url(g["url"])
+                self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في صفحة المنصات وتنزل من هناك." % g["title"])
+                return
+            job = {"key": g["key"], "store": "itch", "id": g["id"], "title": g["title"], "url": g["url"], "image": g["image"]}
+            if store_account("itch"):
+                self.store_dl_start(job)
+                return
+            self.dl_boot()
+            dl_enqueue(job)
+            dl_update(g["key"], status="browser", ext_url=g["url"], ext_host="itch.io", browser_t=time.time())
+            self.open_url(g["url"])
+            self.ops_refresh()
+            self.toast("نزّلها من صفحتها في المتصفح", "يلتقط البرنامج الملف من مجلد التنزيلات ويثبّته. "
+                       "اربط حسابك في itch.io لتنزل الألعاب هنا مباشرة.",
+                       actions=(("اربط الحساب", lambda: self.store_link_dialog("itch")),))
+
+
+        # ---------- صفحة اللعبة في المتجر ----------
+        def build_shop_game(self):
+            self.shop_game_scroll = QtWidgets.QScrollArea()
+            self.shop_game_scroll.setWidgetResizable(True)
+            self.shop_game_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.shop_game_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.shop_game_scroll.setWidget(QtWidgets.QWidget())
+            self.shop_game = None
+            return self.shop_game_scroll
+
+
+        def shop_open_game(self, g):
+            """يعرض ما في القائمة فوراً، ثم يكمل الوصف والصور والروابط من صفحة اللعبة."""
+            if not g:
+                return
+            self.shop_game = g["key"]
+            self.shop_game_render(g, "جارٍ جلب صفحة اللعبة…")
+            self.go(8)
+
+            def job():
+                d, err = g, ""
+                try:
+                    d = shop_detail(g)
+                except Exception as ex:  # noqa
+                    err = str(ex) if isinstance(ex, F95LoginNeeded) else "تعذر جلب صفحة اللعبة: " + friendly_error(ex)
+                self.bridge.ui.emit(lambda: self.shop_game == g["key"] and self.shop_game_render(d, err))
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def shop_game_render(self, g, msg=""):
+            right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
+
+            class Body(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    wide = self.width() >= 860
+                    m = 48 if self.width() >= 900 else 28
+                    v.setContentsMargins(m, 32, m, 40)
+                    cols.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight if wide else
+                                      QtWidgets.QBoxLayout.Direction.TopToBottom)
+                    cols.setStretch(0, 135 if wide else 0)
+                    cols.setStretch(1, 100 if wide else 0)
+            body = Body()
+            body.setObjectName("scrollBody")
+            v = QtWidgets.QVBoxLayout(body)
+            v.setSpacing(24)
+            if not BIGMODE["on"]:
+                v.addWidget(self.shop_back_link(STORE_NAMES[g["shop"]], self.go_back), 0, Qt.AlignmentFlag.AlignLeft)
+            cols = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
+            cols.setSpacing(40)
+            lw, rw = QtWidgets.QWidget(), QtWidgets.QWidget()
+            lc, rc = QtWidgets.QVBoxLayout(lw), QtWidgets.QVBoxLayout(rw)
+            for c in (lc, rc):
+                c.setContentsMargins(0, 0, 0, 0)
+            lc.setSpacing(16)
+            rc.setSpacing(20)
+            cols.addWidget(lw)
+            cols.addWidget(rw)
+            v.addLayout(cols)
+            v.addStretch(1)
+
+            # ---- الصور والوصف والوسوم ----
+            urls = [u for u in g.get("shots") or [g.get("image")] if u][:12]
+
+            def have(u):
+                p = media_file(u)
+                return p if os.path.isfile(p) and os.path.getsize(p) > 500 else None
+            stage = MediaStage(self, [{"kind": "image", "thumb": u, "full": u, "key": u, "thumb_local": have(u),
+                                       "full_local": have(u)} for u in urls], g["title"])
+            lc.addWidget(stage)
+
+            def art():
+                for i, u in enumerate(urls):
+                    if self.shop_game != g["key"]:
+                        return
+                    p = have(u) or fetch_media_file(u)
+                    if p:
+                        self.bridge.ui.emit(lambda i=i, p=p: stage.set_thumb(i, p))
+            threading.Thread(target=art, daemon=True).start()
+            if g.get("desc"):
+                dd, sw = self.desc_translated(g["desc"])
+                dd.setStyleSheet("font-size: %dpx;" % (17 if BIGMODE["on"] else 15))
+                lc.addWidget(dd)
+                lc.addWidget(sw, 0, Qt.AlignmentFlag.AlignLeft)
+            if g.get("tags"):
+                tw = QtWidgets.QWidget()
+                fl = FlowLayout(tw, 8)
+                for t in g["tags"][:16]:
+                    w = label(t, "pill")
+                    w.setTextFormat(Qt.TextFormat.PlainText)
+                    fl.addWidget(w)
+                lc.addWidget(tw)
+            lc.addStretch(1)
+
+            # ---- الاسم والحقائق والأزرار ----
+            hv = QtWidgets.QVBoxLayout()
+            hv.setSpacing(4)
+            for t, n in ((g["title"], "gameName"), (g.get("dev") or "", "pageSub")):
+                if t:
+                    w = label(t, n, True)
+                    w.setTextFormat(Qt.TextFormat.PlainText)
+                    w.setAlignment(right)
+                    hv.addWidget(w)
+            rc.addLayout(hv)
+            ok_ = shop_engine_ok(g)
+            facts = [("النسخة", g.get("ver"), ""), ("التقييم", "%s من 5" % g["rating"] if g.get("rating") else "", "accent"),
+                     ("آخر تحديث", g.get("when") or g.get("date"), ""), ("المحرك", g.get("engine"), ""),
+                     ("الحالة", g.get("status"), ""), ("السعر", g.get("price"), ""),
+                     ("التعريب", {True: "يدعمه البرنامج", False: "محركها غير مدعوم"}.get(ok_, ""), "ok" if ok_ else "muted")]
+            gr = QtWidgets.QGridLayout()
+            gr.setHorizontalSpacing(24)
+            gr.setVerticalSpacing(16)
+            for i, (k, t, tone) in enumerate([x for x in facts if x[1]]):
+                cell = QtWidgets.QVBoxLayout()
+                cell.setSpacing(2)
+                cell.addWidget(ar_label(k, "acctSub"))
+                w = label("\u2068%s\u2069" % t, "gpVal", True)
+                w.setTextFormat(Qt.TextFormat.PlainText)
+                w.setAlignment(right)
+                if tone:
+                    w.setStyleSheet("color: %s;" % colors[tone])
+                cell.addWidget(w)
+                gr.addLayout(cell, i // 3, i % 3)
+            for i in range(3):
+                gr.setColumnStretch(i, 1)
+            rc.addLayout(gr)
+            acts = QtWidgets.QHBoxLayout()
+            acts.setSpacing(12)
+            go_b = self.shop_go = button(" " + self.shop_action_text(g), "accentPill", lambda: self.shop_download(g))
+            go_b.setIcon(make_icon("ops", colors["on_accent"], 18))
+            go_b.setMinimumHeight(48)
+            site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site(g))
+            site.setIcon(make_icon("globe", colors["text"], 17))
+            site.setMinimumHeight(48)
+            acts.addWidget(go_b)
+            acts.addWidget(site)
+            acts.addStretch(1)
+            rc.addLayout(acts)
+            if msg:
+                rc.addWidget(ar_label(msg, "muted", True))
+
+            # ---- روابط التنزيل ----
+            rows = []
+            for sysn, names in g.get("hosts") or []:
+                if "android" not in sysn.lower():
+                    rows += [(n, sysn, "تختاره في نافذة صغيرة، ثم يكمل هنا") for n in names]
+            for f in g.get("files") or []:
+                osn = " / ".join({"windows": "Windows", "mac": "macOS", "linux": "Linux"}.get(x, x) for x in f["os"])
+                rows.append((f["name"], osn, "ينزل هنا مباشرة" + ("، " + fmt_size(f["size"]) if f["size"] else "")))
+            if rows:
+                rc.addWidget(ar_label("روابط التنزيل", "setH2"))
+                box = QtWidgets.QVBoxLayout()
+                box.setSpacing(12)
+                for n, sysn, note in rows[:12]:
+                    ln = QtWidgets.QFrame()
+                    ln.setObjectName("hline")
+                    ln.setFixedHeight(1)
+                    box.addWidget(ln)
+                    h = QtWidgets.QHBoxLayout()
+                    h.setSpacing(12)
+                    cv = QtWidgets.QVBoxLayout()
+                    cv.setSpacing(1)
+                    nl = ElideLabel(n)
+                    nl.setObjectName("acctName")
+                    nl.setTextFormat(Qt.TextFormat.PlainText)
+                    nl.setAlignment(right)
+                    cv.addWidget(nl)
+                    nt = ar_label(note, "acctSub")
+                    if g["shop"] == "itch":
+                        nt.setStyleSheet("color: %s;" % colors["ok"])
+                    cv.addWidget(nt)
+                    h.addLayout(cv, 1)
+                    h.addWidget(label(sysn, "acctSub"))
+                    b = button("", "pillIcon", lambda: self.shop_download(g), "نزّل من %s" % n)
+                    b.setAccessibleName("نزّل من %s" % n)
+                    b.setIcon(make_icon("ops", colors["text"], 17))
+                    h.addWidget(b)
+                    box.addLayout(h)
+                rc.addLayout(box)
+            rc.addStretch(1)
+            old = self.shop_game_scroll.takeWidget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+            self.shop_game_scroll.setWidget(body)
+            pad = getattr(self, "pad", None)
+            if pad is not None and pad.cur is not None:  # يد التحكم: التحديد على زر التنزيل لا على صفحة اختفت
+                QtCore.QTimer.singleShot(80, pad._recheck)
         # ================= الدخول من الموقع الرسمي + متجر F95zone (المتصفح في عملية مستقلة) =================
         def web_ready(self):
             """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل."""
@@ -41618,14 +42630,14 @@ def qt_gui():
 
 
         # ---------- متجر F95zone ----------
-        def open_f95_store(self, url=None):
+        def open_f95_store(self, url=None, pick=False):
             """صفحة «آخر التحديثات» الرسمية في F95zone بكل فلاترها في نافذة مستقلة: ما تنزّله من صفحة لعبة يُحفظ
     ويظهر في التنزيلات ثم يُثبَّت ويُضاف لمكتبتك تلقائياً."""
             if not self.web_ready():
                 return
             pr = getattr(self, "f95_proc", None)
             if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
-                self.web_send(pr, cmd="open", url=url or F95_STORE)
+                self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick)
                 return
             self.dl_boot()
             self.web_dls = getattr(self, "web_dls", {})
@@ -41689,8 +42701,9 @@ def qt_gui():
                     self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
                 elif crashed:
                     self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — أرسل «تقرير مشكلة».", tone="warn")
-            args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "متجر F95zone", "size": [1280, 860],
-                    "note": "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
+            args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone", "size": [1100, 760] if pick else [1280, 860],
+                    "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
+                    "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
             self.f95_proc = self.web_spawn(args, on_event, on_exit)
 
 
@@ -43315,11 +44328,13 @@ def qt_gui():
                 self.fade_in(self.pages.currentWidget())
             self._nav_sync = True
             try:
-                self.navs[self.nav_page.index(i) if i in self.nav_page else 0].setChecked(True)
+                self.navs[self.nav_page.index(i if i in self.nav_page else 6 if i in (7, 8) else 0)].setChecked(True)
             finally:
                 self._nav_sync = False
             if i == 5:
                 self.ops_refresh()
+            if i == 7:
+                self.shop_shown()
             if i == 6 and changed:
                 self.stores_shown()
             if i == 0:
@@ -43394,7 +44409,7 @@ def qt_gui():
             if pad is not None:
                 pad.hints()
             if prev != i:
-                if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
+                if i in (4, 3, 7, 8):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
                     if not self.page_hist or self.page_hist[-1] != prev:
                         self.page_hist.append(prev)
                     self.page_hist = self.page_hist[-10:]
@@ -43427,6 +44442,9 @@ def qt_gui():
                     self._onb = None
 
         def go_back(self):
+            if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
+                self.go(self.pages.currentIndex() - 1)
+                return
             target = self.page_hist.pop() if self.page_hist else 0
             if target in (3, 4):
                 target = 0
@@ -45714,6 +46732,10 @@ def qt_gui():
                 return self.main.shelf.covers[self.main.shelf.cur]
             if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
                 return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
+            if self.main.pages.currentIndex() == 7 and self.main.shop_list.count():
+                return self.main.shop_list
+            if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
+                return self.main.shop_go
             if self.main.pages.currentIndex() == 6 and self.main.stores_host.isVisible() and self.main.stores_list.count():
                 cards = self.main.stores_ready.cards if self.main.stores_ready_box.isVisible() else []
                 return cards[0].go_b if cards else self.main.stores_list  # المنصات: «عرّب» الأولى، وإلا الألعاب
@@ -45964,7 +46986,7 @@ def qt_gui():
                 snd("back")  # من خيار إلى قائمة الأقسام، ثم B ثانية تخرج من الإعدادات
                 self._set(self.main.set_pill.target())
                 return
-            if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
+            if i in (3, 4, 7, 8) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
                 snd("back")
                 if BIGMODE["on"]:
                     self.main.big_go_back()
@@ -45975,7 +46997,7 @@ def qt_gui():
         def menu(self):
             p = None
             if isinstance(self.cur, StoreGrid) and self.cur.currentItem() is not None:
-                self.main.stores_menu(self.cur.visualRect(self.cur.currentIndex()).center())
+                self.cur.menu(self.cur.visualRect(self.cur.currentIndex()).center())
                 return
             if isinstance(self.cur, Tile) and self._alive(self.cur):
                 p, it = self.cur.path, self.cur.it
@@ -46649,7 +47671,7 @@ def web_helper_main(argv):
     bar.addWidget(note)
     v.addLayout(bar)
     v.addWidget(view, 1)
-    state = {"done": False, "thread": args.get("thread"), "gen": False}  # thread: للفحص التلقائي
+    state = {"done": False, "thread": args.get("thread"), "gen": False, "pick": args.get("pick")}  # thread: للفحص التلقائي
 
     def finish(**kw):
         if state["done"]:
@@ -46738,6 +47760,11 @@ def web_helper_main(argv):
         th = state["thread"]
         if th and "/threads/" in view.url().toString():
             th["title"] = view.title() or th.get("title")
+            if state["pick"]:  # جاء من صفحة اللعبة في البرنامج: نقف على قسم التنزيل، والمستخدم يختار الرابط
+                page.runJavaScript(
+                    "(function(){var p=document.querySelector('.message--post .bbWrapper');if(!p)return;var a=[].slice.call("
+                    "p.querySelectorAll('b,strong,span')).filter(function(e){return /^\\s*downloads?\\s*:?\\s*$/i.test("
+                    "e.textContent)});if(a.length)a[a.length-1].scrollIntoView({block:'center'});})()", 0, lambda *_: None)
         check_login()
     view.loadFinished.connect(loaded)
 
@@ -46762,6 +47789,9 @@ def web_helper_main(argv):
         req.setDownloadDirectory(adir)
         req.setDownloadFileName(name)
         reqs[key] = req
+        if state["pick"]:
+            state["pick"] = False
+            QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
         emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
@@ -46817,6 +47847,7 @@ def web_helper_main(argv):
             elif c.get("cmd") == "cancel" and r:
                 r.cancel()
             elif c.get("cmd") == "open" and c.get("url"):
+                state["pick"] = c.get("pick")
                 view.load(QtCore.QUrl(c["url"]))
                 w.showNormal()
                 w.raise_()
@@ -47947,7 +48978,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7142), ('engines/godot_kirikiri.py', 8486), ('engines/libgdx_java.py', 9271), ('platform/install_patches.py', 9958), ('engines/unity_infile.py', 11003), ('engines/fonts_live_hooks.py', 12864), ('engines/renpy_runtime.py', 14430), ('engines/renpy_web.py', 15399), ('translation/original_mode.py', 15503), ('translation/names_live_server.py', 15652), ('translation/controller.py', 16243), ('library/library.py', 17176), ('library/covers_sgdb.py', 18044), ('library/youtube.py', 19182), ('library/versions_discovery.py', 19324), ('library/stores.py', 19893), ('library/storage.py', 20974), ('library/downloads.py', 21166), ('library/game_versions.py', 21757), ('runners/wine_nwjs.py', 21909), ('runners/qsp_mkxp.py', 22726), ('runners/godot_runner.py', 24073), ('runners/love_nw_runner.py', 24215), ('runners/electron_runner.py', 24396), ('support/reports.py', 24513), ('engines/renpy_sdk_xunity.py', 25200), ('translation/arabize_game.py', 25734), ('screen/screen_core.py', 26201), ('ui/cli.py', 28156), ('ui/tk_gui.py', 28221), ('ui/qt_config.py', 28786), ('ui/qt_start.py', 29312), ('ui/widgets_basic.py', 29497), ('ui/widgets_pages.py', 31369), ('bigscreen/big_shelf.py', 33096), ('ui/screen_overlay.py', 33414), ('ui/web_portal.py', 34196), ('ui/main_window.py', 34247), ('bigscreen/main_bigscreen.py', 34586), ('ui/main_library.py', 34726), ('ui/main_game_page.py', 35502), ('ui/main_game_quality.py', 36522), ('ui/main_operations.py', 36683), ('ui/main_downloads.py', 37964), ('ui/main_game_update.py', 38536), ('ui/main_play.py', 38785), ('ui/main_screen.py', 39276), ('update/main_update.py', 39812), ('ui/main_accounts_media.py', 39957), ('ui/main_stores.py', 40751), ('ui/main_web.py', 41454), ('ui/main_pages.py', 41699), ('ui/main_settings_extra.py', 42810), ('ui/main_nav.py', 43299), ('ui/main_jobs.py', 43504), ('ui/main_editor.py', 44261), ('ui/main_shared.py', 44639), ('bigscreen/gamepad.py', 44965), ('ui/qt_run.py', 46098), ('update/runtime_update.py', 46265), ('update/web_helper.py', 46480), ('update/sync.py', 46843), ('library/shared_library.py', 47073), ('update/icons.py', 47489), ('update/launch.py', 47951)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1158), ('engines/renpy_qsp_formats.py', 1586), ('engines/rgss_formats.py', 2326), ('engines/twine_tyrano_godot_formats.py', 3532), ('engines/more_engines.py', 3907), ('engines/system4.py', 4669), ('engines/electron_js.py', 5060), ('engines/pgmmv.py', 5518), ('translation/translator.py', 5858), ('engines/presets_detect.py', 6714), ('engines/html_unreal_wolf.py', 7142), ('engines/godot_kirikiri.py', 8486), ('engines/libgdx_java.py', 9271), ('platform/install_patches.py', 9958), ('engines/unity_infile.py', 11003), ('engines/fonts_live_hooks.py', 12864), ('engines/renpy_runtime.py', 14430), ('engines/renpy_web.py', 15399), ('translation/original_mode.py', 15503), ('translation/names_live_server.py', 15652), ('translation/controller.py', 16243), ('library/library.py', 17176), ('library/covers_sgdb.py', 18044), ('library/youtube.py', 19157), ('library/versions_discovery.py', 19299), ('library/stores.py', 19868), ('library/storage.py', 20949), ('library/downloads.py', 21141), ('library/game_versions.py', 21732), ('library/shops.py', 21884), ('runners/wine_nwjs.py', 22163), ('runners/qsp_mkxp.py', 22980), ('runners/godot_runner.py', 24327), ('runners/love_nw_runner.py', 24469), ('runners/electron_runner.py', 24650), ('support/reports.py', 24767), ('engines/renpy_sdk_xunity.py', 25454), ('translation/arabize_game.py', 25988), ('screen/screen_core.py', 26455), ('ui/cli.py', 28410), ('ui/tk_gui.py', 28475), ('ui/qt_config.py', 29040), ('ui/qt_start.py', 29566), ('ui/widgets_basic.py', 29752), ('ui/widgets_pages.py', 31624), ('bigscreen/big_shelf.py', 33478), ('ui/screen_overlay.py', 33796), ('ui/web_portal.py', 34578), ('ui/main_window.py', 34629), ('bigscreen/main_bigscreen.py', 34970), ('ui/main_library.py', 35110), ('ui/main_game_page.py', 35886), ('ui/main_game_quality.py', 36912), ('ui/main_operations.py', 37073), ('ui/main_downloads.py', 38354), ('ui/main_game_update.py', 38926), ('ui/main_play.py', 39175), ('ui/main_screen.py', 39666), ('update/main_update.py', 40202), ('ui/main_accounts_media.py', 40347), ('ui/main_stores.py', 41143), ('ui/main_shops.py', 41849), ('ui/main_web.py', 42466), ('ui/main_pages.py', 42712), ('ui/main_settings_extra.py', 43823), ('ui/main_nav.py', 44312), ('ui/main_jobs.py', 44522), ('ui/main_editor.py', 45279), ('ui/main_shared.py', 45657), ('bigscreen/gamepad.py', 45983), ('ui/qt_run.py', 47120), ('update/runtime_update.py', 47287), ('update/web_helper.py', 47502), ('update/sync.py', 47874), ('library/shared_library.py', 48104), ('update/icons.py', 48520), ('update/launch.py', 48982)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
