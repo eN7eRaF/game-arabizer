@@ -504,6 +504,15 @@ def find_launch(entry):
     if entry.get("engine") == "vnjson" or _vnjson_root(os.path.join(root, "data", "x.json")):
         if os.path.isfile(os.path.join(root, "index.html")) and entry.get("native") is not False:
             return {"kind": "nwjs", "target": root, "html_app": True}
+    if entry.get("engine") in ("choicescript", "inkweb") and entry.get("native") is not False:
+        try:
+            _wi = detect_game(root)
+        except Exception:  # noqa
+            _wi = {}
+        _ix = _cs_index(_wi) if _wi.get("engine") == "choicescript" else \
+            os.path.join(_wi.get("web_dir") or root, "index.html") if _wi.get("engine") == "inkweb" else None
+        if _ix and os.path.isfile(_ix):
+            return {"kind": "nwjs", "target": os.path.dirname(_ix), "html_app": True}
     if entry.get("engine") == "twine":
         h = [os.path.join(root, n) for n in names if n.lower().endswith((".html", ".htm"))]
         h = [x for x in h if is_twine_html(x)]

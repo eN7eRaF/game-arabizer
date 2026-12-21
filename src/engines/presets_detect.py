@@ -24,7 +24,9 @@ ENGINE_PRESETS = {
     "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
     "system4": ("AliceSoft System 4", "none"),
     "electron": ("Electron (HTML/JS)", "none"),
-    "pgmmv": ("Pixel Game Maker MV", "reshape_reverse"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
+    "pgmmv": ("Pixel Game Maker MV", "reshape_reverse"),
+    "choicescript": ("ChoiceScript (قصص الخيارات)", "none"),
+    "inkweb": ("ink / Inky (قصة ويب)", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
     "custom": ("مخصص", None),
 }
 
@@ -275,6 +277,10 @@ def detect_game(folder):
         return r
     # --- قصة HTML بملفات JSON (vn-project) ---
     r = detect_vnjson(f, names)
+    if r:
+        return r
+    # --- ChoiceScript (Choice of Games / Hosted Games) و ink بنسخة الويب ---
+    r = detect_choicescript(f, names) or detect_inkweb(f, names)
     if r:
         return r
     # --- Construct 2 / 3 ---

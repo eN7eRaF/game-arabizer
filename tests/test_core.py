@@ -4102,6 +4102,108 @@ class WebHelperProcess(unittest.TestCase):
         self.assertIn('sys.argv[1] == "--web"', src)
         self.assertIn("exoclick.com", APP.WEB_AD_HOSTS)
         self.assertNotIn("QtWebEngineWidgets.QWebEngineView", src.split("def web_helper_main")[0])
+class WebStoryEngines(unittest.TestCase):
+    """محركان جديدان: ChoiceScript (Choice of Games) وقصص ink بنسخة الويب (Inky)."""
+
+    STARTUP = """*title The Dragon's Tale
+*author Someone
+*scene_list
+  startup
+  chapter_two
+*create strength 50
+*create name "Hero"
+
+You wake up in a dark cave, ${name}.
+*page_break Continue the journey
+
+*choice
+  #Fight the dragon.
+    You draw your sword.
+    *set strength +10
+    *goto end
+  *selectable_if (strength > 60) #Run away quickly.
+    You flee into the night.
+    *finish Next chapter
+  *disable_reuse #Talk to it.
+    It ignores you.
+    *goto end
+*label end
+*comment this is not shown
+  still a comment line
+The end is near.
+"""
+
+    def _cs(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        sd = os.path.join(g, "mygame", "scenes")
+        os.makedirs(sd)
+        _write(os.path.join(g, "index.html"), "<html><head><title>x</title></head><body><div id='text'></div></body></html>")
+        _write(os.path.join(sd, "startup.txt"), self.STARTUP)
+        _write(os.path.join(sd, "chapter_two.txt"), "The road goes on.\n*ending\n")
+        _write(os.path.join(sd, "choicescript_stats.txt"), "*stat_chart\n  percent strength Strength\n")
+        return g
+
+    def test_choicescript_detect_extract_write(self):
+        g = self._cs()
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "choicescript")
+        sf = os.path.join(g, "mygame", "scenes", "startup.txt")
+        h = APP.handler_for(sf)
+        self.assertIsInstance(h, APP.ChoiceScriptHandler)
+        got = [v for _, v in h.extract(sf)]
+        self.assertEqual(got, ["The Dragon's Tale", "You wake up in a dark cave, ${name}.", "Continue the journey",
+                               "Fight the dragon.", "You draw your sword.", "Run away quickly.",
+                               "You flee into the night.", "Next chapter", "Talk to it.", "It ignores you.",
+                               "The end is near."])
+        st = os.path.join(g, "mygame", "scenes", "choicescript_stats.txt")
+        self.assertEqual(APP.handler_for(st).extract(st), [])
+        proj = APP.prepare_in_place(info, lambda *_: None)
+        proj.memory = {k: "«%s»" % k for k in proj.sources()}
+        APP.finish_in_place(info, proj, "none", 0, False, lambda *_: None)
+        out = open(sf, encoding="utf-8").read().splitlines()
+        self.assertEqual(out[2:5], ["*scene_list", "  startup", "  chapter_two"])  # أسماء المشاهد لا تُترجم
+        self.assertIn("  #«Fight the dragon.»", out)
+        self.assertIn("  *selectable_if (strength > 60) #«Run away quickly.»", out)
+        self.assertIn("    *finish «Next chapter»", out)
+        self.assertIn("*page_break «Continue the journey»", out)
+        self.assertIn("    *set strength +10", out)
+        self.assertIn("  still a comment line", out)
+        self.assertIn('id="arabizer-rtl"', open(os.path.join(g, "index.html"), encoding="utf-8").read())
+        how = APP.find_launch({"path": g, "engine": "choicescript"})
+        self.assertEqual((how["kind"], how["target"], how.get("html_app")), ("nwjs", g, True))
+        APP.restore_original(g)
+        self.assertEqual(open(sf, encoding="utf-8").read(), self.STARTUP)
+        self.assertNotIn("arabizer-rtl", open(os.path.join(g, "index.html"), encoding="utf-8").read())
+
+    def test_ink_web(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        story = {"inkVersion": 21, "root": [["^Hello there, ", "ev", {"VAR?": "name"}, "out", "/ev", "^!", "\n",
+                                              ["ev", {"^->": "0.c-0.$r1"}, {"temp=": "$r"}, "str", {"->": ".^.s"},
+                                               [{"#n": "$r1"}], "/str", "/ev", {"*": "0.c-0", "flg": 2},
+                                               {"s": ["^Open the door", {"->": "$r", "var": True}, None]}],
+                                              {"c-0": ["^ It creaks.", "\n", "end", {"#f": 5}]}],
+                                             "done", {"#f": 1}], "listDefs": {}}
+        _write(os.path.join(g, "index.html"), "<html><head></head><body><div id='story'></div></body></html>")
+        _write(os.path.join(g, "ink.js"), "var ink = {}; // inkVersion")
+        sjs = os.path.join(g, "MyStory.js")
+        _write(sjs, "var storyContent = " + json.dumps(story) + ";")
+        info = APP.detect_game(g)
+        self.assertEqual((info["engine"], info["files"]), ("inkweb", [sjs]))
+        h = APP.handler_for(sjs)
+        self.assertEqual([v for _, v in h.extract(sjs)], ["Hello there,", "Open the door", "It creaks."])
+        h.write(sjs, sjs, {k: "مرحباً" for k, _ in h.extract(sjs)})
+        t = open(sjs, encoding="utf-8").read()
+        self.assertTrue(t.startswith("var storyContent = {") and t.endswith(";"), t[-20:])
+        d = json.loads(t[len("var storyContent = "):-1])
+        self.assertEqual(d["root"][0][0], "^مرحباً ")  # المسافة قبل المتغير تبقى
+        self.assertEqual(d["root"][0][8]["c-0"][0], "^ مرحباً")
+        self.assertEqual(d["root"][0][2], {"VAR?": "name"})
+        how = APP.find_launch({"path": g, "engine": "inkweb"})
+        self.assertEqual((how["kind"], how.get("html_app")), ("nwjs", True))
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 

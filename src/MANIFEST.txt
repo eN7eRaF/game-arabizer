@@ -9,6 +9,7 @@ engines/renpy_qsp_formats.py
 engines/rgss_formats.py
 engines/twine_tyrano_godot_formats.py
 engines/more_engines.py
+engines/web_story.py
 engines/system4.py
 engines/electron_js.py
 engines/pgmmv.py

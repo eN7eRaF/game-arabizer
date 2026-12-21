@@ -520,6 +520,11 @@ def prepare_in_place(info, log=print):
 def finish_in_place(info, proj, mode, wrap=0, strip_harakat=False, log=print):
     n = proj.export(None, mode, wrap, strip_harakat, log=log)
     proj.save_memory(os.path.join(info["root"], BACKUP_DIR, "memory.json"))
+    if info["engine"] in ("choicescript", "inkweb"):
+        idx = _cs_index(info) if info["engine"] == "choicescript" else \
+            os.path.join(info.get("web_dir") or info["root"], "index.html")
+        if idx and os.path.isfile(idx):
+            web_rtl_inject(idx, info["root"], log)
     if info["engine"] == "rpgmaker" and info.get("data_dir"):
         for _dd in info.get("data_dirs") or [info["data_dir"]]:
             install_rpgmaker_font(_dd, info["root"], log)
