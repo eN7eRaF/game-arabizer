@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.117.0"
+VERSION = "5.117.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6765,6 +6765,9 @@ init python:
 """
 
 
+# صندوق اسم المتحدث في الرسالة: \N<ミユキ> (Lunatlazur_ActorNameWindow) و\n<Bob> (Yanfly). الاسم بداخله يُترجم وحده
+# ويُكتب بالعربية عند التطبيق؛ بقي بلغته الأصلية لأن حماية الرموز تبقيه كما هو (تقرير Miyuki-san: «ケンイチ»)
+_RPGM_NAMEBOX = re.compile(r"(\\[Nn][cr]?<)([^<>\n\\]{1,40})(>)")
 _RPGM_SPEAKER = re.compile(r"^(\s*(?:<WordWrap>\s*)?)\[([^\[\]\n]{1,60})\](:\s*)", re.I)
 
 
@@ -6807,13 +6810,29 @@ class Project:
                 log("%s  ←  %d نص  [%s]" % (path, len(entries), h.name))
 
     def sources(self):
-        seen, out = set(), []
+        seen, out, names = set(), [], []
         for f in self.files:
+            rpgm = isinstance(f.get("handler"), RpgMakerHandler)
             for _, s in f["entries"]:
                 if s not in seen:
                     seen.add(s)
                     out.append(s)
+                    if rpgm and "<" in s:
+                        names += [m.group(2) for m in _RPGM_NAMEBOX.finditer(s)]
+        for n in names:  # أسماء صناديق المتحدث تُترجم كنصوص مستقلة
+            if n.strip() and n not in seen and not has_arabic(n):
+                seen.add(n)
+                out.append(n)
         return out
+
+    def _namebox_ar(self, text, mode, strip_harakat):
+        def rep(m):
+            t = self.memory.get(m.group(2))
+            if not t or not has_arabic(t) or TOKEN_RE.search(t):
+                return m.group(0)
+            t = re.sub(r"[<>\n\\]", "", t).strip()
+            return m.group(1) + arabize(t, mode, 0, strip_harakat) + m.group(3)
+        return _RPGM_NAMEBOX.sub(rep, text)
 
     def missing(self):
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
@@ -6874,6 +6893,8 @@ class Project:
                                                   arabize(t[m.end():], mode, wrap, strip_harakat))
                     else:
                         tr[eid] = arabize(t, mode, wrap, strip_harakat)
+                    if isinstance(f["handler"], RpgMakerHandler) and "<" in tr[eid]:
+                        tr[eid] = self._namebox_ar(tr[eid], mode, strip_harakat)
             if not tr and not keep_untranslated:
                 continue
             try:
@@ -15407,6 +15428,16 @@ init 1000 python:
         _ar_rtl_layout()
     except Exception:
         pass
+    def _ar_takes_kwargs(f):
+        try:
+            import inspect
+            f = getattr(f, "__call__", f) if not (inspect.isfunction(f) or inspect.ismethod(f)) else f
+            try:
+                return inspect.getfullargspec(f).varkw is not None
+            except AttributeError:  # Python 2 (Ren'Py 7 وما قبله)
+                return inspect.getargspec(f).keywords is not None
+        except Exception:
+            return False
     def _ar_install_say_cb():
         # عند كل جملة حوار: نمرر خصائص الاتجاه مع الجملة نفسها (تعمل مهما كانت طريقة تعريف الشخصيات)
         _sw = config.screen_width
@@ -15441,6 +15472,10 @@ init 1000 python:
                 args, kwargs = _prev(who, *args, **kwargs)
                 args = tuple(args)
             if who is not None and getattr(who, "name", None) in ("centered", "vcentered"):
+                return args, kwargs
+            if who is not None and not hasattr(who, "what_args") and not _ar_takes_kwargs(who):
+                # «شخصية» هي دالة من اللعبة بلا **kwargs (تقرير Seeds of Chaos: sv() got an unexpected keyword
+                # argument 'what_text_align' فتوقفت اللعبة عند أول جملة): لا نمرر لها شيئاً
                 return args, kwargs
             _nvl = False
             try:  # شخصيات NVL (ومنها رسائل الهاتف في إطار Nighten PhoneTexting): موضع صندوق الحوار وعرضه
@@ -49815,7 +49850,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3910), ('engines/system4.py', 4672), ('engines/electron_js.py', 5063), ('engines/pgmmv.py', 5521), ('translation/translator.py', 5861), ('engines/presets_detect.py', 6727), ('engines/html_unreal_wolf.py', 7155), ('engines/godot_kirikiri.py', 8499), ('engines/libgdx_java.py', 9284), ('platform/install_patches.py', 9971), ('engines/unity_infile.py', 11058), ('engines/fonts_live_hooks.py', 13030), ('engines/renpy_runtime.py', 14596), ('engines/renpy_web.py', 15567), ('translation/original_mode.py', 15671), ('translation/names_live_server.py', 15820), ('translation/controller.py', 16429), ('library/library.py', 17364), ('library/covers_sgdb.py', 18262), ('library/youtube.py', 19375), ('library/versions_discovery.py', 19517), ('library/stores.py', 20087), ('library/storage.py', 21168), ('library/downloads.py', 21360), ('library/game_versions.py', 21951), ('library/shops.py', 22114), ('runners/wine_nwjs.py', 22691), ('runners/qsp_mkxp.py', 23540), ('runners/godot_runner.py', 24887), ('runners/love_nw_runner.py', 25029), ('runners/electron_runner.py', 25210), ('support/reports.py', 25327), ('engines/renpy_sdk_xunity.py', 26014), ('translation/arabize_game.py', 26614), ('screen/screen_core.py', 27085), ('ui/cli.py', 29040), ('ui/tk_gui.py', 29105), ('ui/qt_config.py', 29670), ('ui/qt_start.py', 30202), ('ui/widgets_basic.py', 30389), ('ui/widgets_pages.py', 32381), ('bigscreen/big_shelf.py', 34239), ('ui/screen_overlay.py', 34557), ('ui/web_portal.py', 35339), ('ui/main_window.py', 35390), ('bigscreen/main_bigscreen.py', 35731), ('ui/main_library.py', 35871), ('ui/main_game_page.py', 36647), ('ui/main_game_quality.py', 37673), ('ui/main_operations.py', 37834), ('ui/main_downloads.py', 39138), ('ui/main_game_update.py', 39704), ('ui/main_play.py', 39953), ('ui/main_screen.py', 40444), ('update/main_update.py', 40980), ('ui/main_accounts_media.py', 41125), ('ui/main_stores.py', 41921), ('ui/main_shops.py', 42628), ('ui/main_web.py', 43297), ('ui/main_pages.py', 43543), ('ui/main_settings_extra.py', 44660), ('ui/main_nav.py', 45149), ('ui/main_jobs.py', 45359), ('ui/main_editor.py', 46116), ('ui/main_shared.py', 46494), ('bigscreen/gamepad.py', 46820), ('ui/qt_run.py', 47957), ('update/runtime_update.py', 48124), ('update/web_helper.py', 48339), ('update/sync.py', 48711), ('library/shared_library.py', 48941), ('update/icons.py', 49357), ('update/launch.py', 49819)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3910), ('engines/system4.py', 4672), ('engines/electron_js.py', 5063), ('engines/pgmmv.py', 5521), ('translation/translator.py', 5861), ('engines/presets_detect.py', 6727), ('engines/html_unreal_wolf.py', 7176), ('engines/godot_kirikiri.py', 8520), ('engines/libgdx_java.py', 9305), ('platform/install_patches.py', 9992), ('engines/unity_infile.py', 11079), ('engines/fonts_live_hooks.py', 13051), ('engines/renpy_runtime.py', 14617), ('engines/renpy_web.py', 15602), ('translation/original_mode.py', 15706), ('translation/names_live_server.py', 15855), ('translation/controller.py', 16464), ('library/library.py', 17399), ('library/covers_sgdb.py', 18297), ('library/youtube.py', 19410), ('library/versions_discovery.py', 19552), ('library/stores.py', 20122), ('library/storage.py', 21203), ('library/downloads.py', 21395), ('library/game_versions.py', 21986), ('library/shops.py', 22149), ('runners/wine_nwjs.py', 22726), ('runners/qsp_mkxp.py', 23575), ('runners/godot_runner.py', 24922), ('runners/love_nw_runner.py', 25064), ('runners/electron_runner.py', 25245), ('support/reports.py', 25362), ('engines/renpy_sdk_xunity.py', 26049), ('translation/arabize_game.py', 26649), ('screen/screen_core.py', 27120), ('ui/cli.py', 29075), ('ui/tk_gui.py', 29140), ('ui/qt_config.py', 29705), ('ui/qt_start.py', 30237), ('ui/widgets_basic.py', 30424), ('ui/widgets_pages.py', 32416), ('bigscreen/big_shelf.py', 34274), ('ui/screen_overlay.py', 34592), ('ui/web_portal.py', 35374), ('ui/main_window.py', 35425), ('bigscreen/main_bigscreen.py', 35766), ('ui/main_library.py', 35906), ('ui/main_game_page.py', 36682), ('ui/main_game_quality.py', 37708), ('ui/main_operations.py', 37869), ('ui/main_downloads.py', 39173), ('ui/main_game_update.py', 39739), ('ui/main_play.py', 39988), ('ui/main_screen.py', 40479), ('update/main_update.py', 41015), ('ui/main_accounts_media.py', 41160), ('ui/main_stores.py', 41956), ('ui/main_shops.py', 42663), ('ui/main_web.py', 43332), ('ui/main_pages.py', 43578), ('ui/main_settings_extra.py', 44695), ('ui/main_nav.py', 45184), ('ui/main_jobs.py', 45394), ('ui/main_editor.py', 46151), ('ui/main_shared.py', 46529), ('bigscreen/gamepad.py', 46855), ('ui/qt_run.py', 47992), ('update/runtime_update.py', 48159), ('update/web_helper.py', 48374), ('update/sync.py', 48746), ('library/shared_library.py', 48976), ('update/icons.py', 49392), ('update/launch.py', 49854)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
