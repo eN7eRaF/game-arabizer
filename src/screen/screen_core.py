@@ -65,6 +65,27 @@ def ocr_worth(s):
     return True
 
 
+SCREEN_SIG_SIZE = (96, 54)  # صورة مصغّرة رمادية لكشف التغيّر بين لقطتين
+
+
+def screen_changed(old, new, cell=14, cells=2):
+    """هل تغيّرت اللقطة؟ old/new بايتات الصورة المصغّرة (SCREEN_SIG_SIZE لكل منطقة).
+    كان المقياس متوسط الفرق (< 1.2 = لم تتغير): سطر حوار جديد في صندوق الحوار يغيّر خلايا قليلة بقوة ومتوسطه
+    ~0.2، فلم تُقرأ الشاشة ثانية بعد أول جملة («تبدأ ثم تتوقف» — تقرير الماك). الآن: خليتان تغيّرتا بوضوح تكفيان."""
+    if old is None or len(old) != len(new) or not new:
+        return True
+    strong = 0
+    total = 0
+    for a, b in zip(old, new):
+        d = abs(a - b)
+        total += d
+        if d > cell:
+            strong += 1
+            if strong >= cells:
+                return True
+    return total / float(len(new)) >= 1.2
+
+
 def screen_norm(s):
     """مفتاح الذاكرة: يتجاهل حالة الحروف والترقيم والمسافات (OCR يختلف قليلاً بين لقطة وأخرى)."""
     return re.sub(r"[\W_]+", " ", (s or "").lower(), flags=re.UNICODE).strip()
@@ -393,7 +414,9 @@ def ocr_vision(png, src_lang="auto", fast=False):
     langs = ",".join(vision_langs(src_lang))
     level = "fast" if fast else "accurate"
     try:
-        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level})
+        # 12 ثانية لا 25: القراءة عادة 0.1–0.5ث، وتعلّق الأداة كان يوقف الترجمة 25–50ث (سجل الماك)؛ عند المهلة
+        # تُعاد الأداة من جديد وتُكمل الطريقة البديلة
+        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level}, timeout=12)
     except Exception:  # noqa — احتياط: الطريقة القديمة
         r = _jxa("vision_ocr.js", VISION_JS, [png, langs, level])
     if not isinstance(r, dict) or r.get("error"):

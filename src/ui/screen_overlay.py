@@ -376,16 +376,19 @@ class ScreenSession(QtCore.QObject):
             whole = len(rects) == 1 and rects[0] == (0, 0, img.width(), img.height())
             parts = [img] if whole else [img.copy(QtCore.QRect(*r)) for r in rects]
             sig = b""
+            sw, sh = SCREEN_SIG_SIZE
             for part in parts:  # التغيّر داخل المناطق فقط (حركة خارجها لا تعيد القراءة)
-                small = part.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
+                small = part.scaled(sw, sh, Qt.AspectRatioMode.IgnoreAspectRatio,
                                     Qt.TransformationMode.SmoothTransformation).convertToFormat(
                     QtGui.QImage.Format.Format_Grayscale8)
-                sig += bytes(small.constBits())[:small.sizeInBytes()]
-            old = self.sig
-            if old is not None and len(old) == len(sig) and \
-                    sum(abs(a - b) for a, b in zip(old, sig)) / float(len(sig)) < 1.2:
-                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))  # لم يتغير شيء
+                bpl = small.bytesPerLine()  # صفوف Qt مبطّنة لمضاعف 4 بايت
+                raw = bytes(small.constBits())[:small.sizeInBytes()]
+                sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
+            # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)
+            if not screen_changed(self.sig, sig) and time.time() - getattr(self, "t_last_read", 0) < 6:
+                self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))
                 return
+            self.t_last_read = time.time()
             d = 1.0 if self.mac else self._dpr()
             sx = (geom["w"] / d) / float(max(1, img.width()))
             sy = (geom["h"] / d) / float(max(1, img.height()))
