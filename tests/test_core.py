@@ -4078,6 +4078,42 @@ class ScreenChange(unittest.TestCase):
         self.assertTrue(APP.screen_changed(old[:-1], old))
 
 
+class MacFullscreenWindow(unittest.TestCase):
+    """الماك، لعبة Wine بملء الشاشة: نافذتها مستواها 26 ما دامت نشطة، وكانت القائمة تقبل المستوى 0 فقط، فتتوقف
+    ترجمة الشاشة لحظة العودة للعبة («أُغلقت نافذة اللعبة»). النوافذ الحقيقية في tests/test_screen_mac.py."""
+    D = [(1408.0, 881.0)]
+
+    def W(self, id_, pid, layer, w=1408, h=881, **k):
+        return dict({"id": id_, "pid": pid, "owner": "wine", "title": "", "layer": layer, "alpha": 1, "x": 0, "y": 0,
+                     "w": w, "h": h}, **k)
+
+    def pick(self, raw, keep=None):
+        return [w["id"] for w in APP.mac_filter_windows(raw, self.D, lambda pid: pid in (7, 8), keep)]
+
+    def test_active_fullscreen_game_is_first(self):
+        raw = [self.W(1, 99, 25, 157, 30), self.W(2, 7, 26), self.W(3, 50, 20), self.W(4, 8, 0, 1399, 775)]
+        self.assertEqual(self.pick(raw), [2, 4])  # لا شريط القوائم ولا الـ Dock (بحجم الشاشة لكنه ليس تطبيقاً عادياً)
+        self.assertEqual(self.pick([self.W(2, 7, 2147483629)]), [2])  # حجزت الشاشة لتغيير الدقة
+        self.assertEqual(self.pick([self.W(5, 7, 101, 300, 400), self.W(6, 7, -5)]), [])  # قائمة منسدلة، خلفية
+        self.assertEqual(self.pick([self.W(5, 99, 3, 640, 480)], keep=5), [5])  # المتابَعة تُقبل دائماً
+        self.assertEqual(self.pick([self.W(2, 7, 26, alpha=0)], keep=2), [])
+
+    def test_track(self):
+        win = {"id": 2, "pid": 7}
+        full, small = self.W(9, 7, 26), self.W(9, 7, 0, 640, 480)
+        T = APP.mac_track
+        self.assertEqual(T(win, [self.W(2, 7, 26)])[1], "ok")
+        self.assertEqual(T(win, [self.W(3, 8, 0)], True, self.D), (None, "hidden"))  # مساحة أخرى: ننتظرها
+        self.assertEqual(T(win, [self.W(3, 8, 0)], False, self.D), (None, "gone"))
+        self.assertEqual(T(win, [full], True, self.D), (full, "ok"))  # نافذة جديدة لملء الشاشة
+        self.assertEqual(T(win, [small], True, self.D), (None, "hidden"))
+        self.assertEqual(T(win, [small], False, self.D), (small, "ok"))  # أعادت إنشاء نافذتها
+
+    def test_overlay_above_game(self):
+        self.assertEqual([APP.mac_overlay_level(n) for n in (0, 26, None)], [1000] * 3)
+        self.assertEqual(APP.mac_overlay_level(2147483629), 2147483630)
+
+
 class GamescopeCapture(unittest.TestCase):
     """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
     gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""

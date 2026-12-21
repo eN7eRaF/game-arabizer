@@ -51,11 +51,11 @@ class ScreenOverlay(QtWidgets.QWidget):
             print("overlay native:", e)
         return self.excluded
 
-    def mac_front(self):
+    def mac_front(self, layer=0):
         """الماك: نعيد الطبقة للأمام (اللعبة بملء الشاشة قد تغطيها بعد تبديل المساحات)."""
         if self.native_done and QtGui.QGuiApplication.platformName() == "cocoa":
             try:
-                mac_overlay_window(int(self.winId()), front_only=True)
+                mac_overlay_window(int(self.winId()), front_only=True, layer=layer)
             except Exception:  # noqa
                 pass
 
@@ -233,6 +233,7 @@ class ScreenSession(QtCore.QObject):
         """انتهت الجلسة من تلقاء نفسها (أُغلقت اللعبة / خطأ متكرر)."""
         if not self.alive:
             return
+        screen_log("انتهت وحدها: %s" % msg)
         self.stop()
         if self.on_end:
             self.on_end(self, msg)
@@ -261,7 +262,9 @@ class ScreenSession(QtCore.QObject):
                 self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
                 self.sig = None
                 self.overlay.set_items([])
-        for k in ("x", "y", "w", "h"):
+        if self.mac and (w["id"] != self.win["id"] or w.get("layer") != self.win.get("layer")):
+            screen_log("النافذة: %s  مستوى %s" % (window_label(w), w.get("layer")))
+        for k in ("x", "y", "w", "h") + (("id", "layer") if self.mac else ()):
             self.win[k] = w[k]
 
     def follow_window(self):
@@ -333,9 +336,9 @@ class ScreenSession(QtCore.QObject):
     def _work_mac(self):
         try:
             t0 = time.time()
-            w = window_by_id(self.win["id"])
+            w, st = mac_track(self.win)
             if not w:
-                self.main.bridge.ui.emit(lambda: self._mac_missing())
+                self.main.bridge.ui.emit(lambda: self._mac_missing(st))
                 return
             t1 = time.time()
             mac_capture(w["id"], self.tmp)
@@ -362,8 +365,17 @@ class ScreenSession(QtCore.QObject):
         except Exception as e:  # noqa
             self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
-    def _mac_missing(self):
+    def _mac_missing(self, st="gone"):
         self.busy = False
+        if not self.alive:
+            return
+        if st == "hidden":  # اللعبة مفتوحة في مساحة أخرى أو مصغّرة: نخفي الترجمة وننتظر عودتها
+            self.misses = 0
+            if self.sig is not None or self.paras:
+                screen_log("نافذة اللعبة غابت مؤقتاً — ننتظر عودتها")
+            self.sig, self.paras = None, []
+            self.overlay.set_items([])
+            return
         self.misses += 1
         if self.misses >= 3:
             self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
@@ -425,7 +437,7 @@ class ScreenSession(QtCore.QObject):
         if self.mac:
             self.misses = 0
             self.place(geom)
-            self.overlay.mac_front()
+            self.overlay.mac_front(geom.get("layer", 0))
         elif any(geom[k] != self.win[k] for k in ("w", "h")):
             return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
         self.errors = 0
