@@ -2436,6 +2436,79 @@ class UnityScanCache(unittest.TestCase):
                 setattr(APP, k, v)
 
 
+class UnityMemoryKept(unittest.TestCase):
+    """Chained Echoes (تقرير 5.113.1): عُرّبت كاملة، وبعد اللعب اختفت 29 ألف ترجمة وطُلب تعريبها من جديد."""
+
+    def setUp(self):
+        self.p = os.path.join(APP.CACHE_DIR, "live_memory.json")
+        self.old = _read(self.p) if os.path.isfile(self.p) else None
+
+    def tearDown(self):
+        if self.old is None:
+            if os.path.isfile(self.p):
+                os.remove(self.p)
+        else:
+            _write(self.p, self.old)
+
+    def test_playing_does_not_erase(self):
+        APP.live_memory_add({"Old line": "سطر قديم"})
+        srv = APP.LiveServer(lambda: None)  # البرنامج مفتوح قبل التعريب
+        APP.live_memory_add({"Whole game line": "سطر من اللعبة"})  # ثم عُرّبت اللعبة
+        srv.memory["New in play"] = srv.new["New in play"] = "جملة أثناء اللعب"
+        srv.save()
+        self.assertEqual(APP._live_memory(), {"Old line": "سطر قديم", "Whole game line": "سطر من اللعبة",
+                                              "New in play": "جملة أثناء اللعب"})
+        srv.reload()
+        self.assertEqual(srv.memory["Whole game line"], "سطر من اللعبة")  # وتصل للعبة بلا إعادة تشغيل البرنامج
+
+    def test_broken_file_is_kept(self):
+        _write(self.p, '{"a": "ب", ')
+        APP.live_memory_add({"b": "ج"})
+        self.assertEqual(APP._live_memory(), {"b": "ج"})
+        self.assertTrue(os.path.isfile(self.p + ".bad"))
+        os.remove(self.p + ".bad")
+
+    def test_recover_from_prefill(self):
+        g = os.path.join(HOME, "LostMemGame")
+        mem = {"Hello there, Kaito.": "مرحباً يا كايتو، لا بأس عليك!", "You got 25 gold (rare).": "حصلت على 25 ذهبة (نادرة).",
+               "A long line that wraps in the box of the game": "جملة طويلة تنقسم على أكثر من سطر داخل صندوق اللعبة الصغير جداً",
+               "one\ntwo": "الأول\nالثاني"}
+        APP.unity_prefill_write(g, list(mem), mem, 24, log=lambda *_: None)
+        keys, got = APP.unity_load({"root": g})
+        self.assertEqual(set(keys), set(mem))
+        self.assertEqual(got, mem)
+        self.assertEqual(APP.unity_prefill_recover(g, APP._live_memory()), {})  # حُفظت: لا تُسترجع كل مرة
+        self.assertIsNone(APP.unarabize("نص عادي لم يُكتب بصيغة اللعبة"))
+
+    def test_own_files_are_not_an_update(self):
+        g = os.path.join(HOME, "FpGame")
+        b = os.path.join(g, APP.BACKUP_DIR)
+        for rel in ("BepInEx/config/x.cfg", "run.sh", "game.bin"):
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            _write(os.path.join(g, rel), "1")
+        os.makedirs(b, exist_ok=True)
+        _write(os.path.join(b, "installed.json"), json.dumps([os.path.join("BepInEx", "config", "x.cfg"), "run.sh"]))
+        APP.update_fp_save(g)
+        self.assertIsNone(APP.game_update_check(g))
+        _write(os.path.join(g, "BepInEx", "config", "x.cfg"), "written by the game")
+        self.assertIsNone(APP.game_update_check(g))
+        _write(os.path.join(g, "game.bin"), "real update")
+        self.assertTrue(APP.game_update_check(g)["sig"])
+
+
+class FaithfulTranslation(unittest.TestCase):
+    """طلب المستخدم: الأشياء بأسمائها كما أرادها الكاتب، بلا تلطيف."""
+
+    def test_rule_and_setting(self):
+        on = APP.make_translator({"provider": "deepseek"})._prompt()
+        off = APP.make_translator({"provider": "deepseek", "faithful": False})._prompt()
+        self.assertIn("Never soften, censor", on)
+        self.assertIn("sexualizes a minor", on)
+        self.assertNotIn("Never soften", off)
+        for p in (on, off):
+            self.assertIn("Return ONLY a JSON array", p)
+
+
 class UnityPrefill(unittest.TestCase):
     """الترجمة المباشرة تترجم النص أول ما يظهر: نكتب ترجمة نصوص الملفات مقدماً لإضافة XUnity."""
 

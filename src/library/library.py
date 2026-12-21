@@ -434,6 +434,8 @@ def game_update_check(root):
         return None
     changed, newest = [], 0
     for rel, old in (fp.get("files") or {}).items():
+        if rel.replace("\\", "/").startswith("BepInEx/"):
+            continue  # ملفات إضافتنا: تكتبها اللعبة كل تشغيل (الإعدادات والحالة)، وليست تحديثاً لها (Chained Echoes)
         st = _fp_stat(os.path.join(root, rel))
         if st and st != old:
             changed.append(rel)

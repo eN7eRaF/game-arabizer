@@ -367,11 +367,10 @@ class LiveServer:
         self.on_event = on_event or (lambda kind, text: None)
         self.mem_path = os.path.join(CACHE_DIR, "live_memory.json")
         self.memory = {}
-        try:
-            self.memory = json.load(open(self.mem_path, encoding="utf-8"))
-        except Exception:  # noqa
-            pass
+        self.new = {}  # ما تُرجم هنا ولم يُحفظ بعد: نضيفه إلى الملف ولا نكتب نسختنا كلها فوقه
+        self.mem_sig = None
         self.lock = threading.Lock()
+        self.reload()
         self.count = 0
         self.httpd = None
         self.q = queue.Queue()
@@ -441,7 +440,7 @@ class LiveServer:
             with self.lock:
                 for t, v in res.items():
                     if v:
-                        self.memory[t] = v
+                        self.memory[t] = self.new[t] = v
                         self.count += 1
                 evs = [self.inflight.pop(t, None) for t in texts]
             if self.count and self.count % 10 < len(res):
@@ -452,7 +451,23 @@ class LiveServer:
                 if ev:
                     ev.set()
 
+    def reload(self):
+        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً."""
+        try:
+            st = os.stat(self.mem_path)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return
+        if sig == self.mem_sig:
+            return
+        d = _live_memory()
+        with self.lock:
+            self.mem_sig = sig
+            self.memory.update(d)
+            self.memory.update(self.new)
+
     def translate(self, text, mode="reshape_reverse", wait=120, wrap=None):
+        self.reload()
         if is_data_text(text):  # أسماء حفظ/معرّفات/تواريخ: تبقى كما هي (اللعبة قد تقرأها من الواجهة)
             return text
         if looks_like_name(text) or known_ui(text):
@@ -503,11 +518,14 @@ class LiveServer:
         return n
 
     def save(self):
+        with self.lock:
+            new, self.new = self.new, {}
         try:
-            os.makedirs(CACHE_DIR, exist_ok=True)
-            json.dump(self.memory, open(self.mem_path, "w", encoding="utf-8"), ensure_ascii=False)
-        except Exception:  # noqa
-            pass
+            live_memory_add(new)
+        except Exception as ex:  # noqa
+            print("live_memory:", ex)
+            with self.lock:
+                self.new = dict(new, **self.new)
 
     def start(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

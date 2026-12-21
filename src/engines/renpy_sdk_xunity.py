@@ -391,11 +391,71 @@ def _xunity_files(root):
     return [p for p in _walk_files(tdir, {".txt"}) if os.sep + "Text" + os.sep in p or "/Text/" in p]
 
 
+_LIVE_LOCK = threading.RLock()
+
+
 def _live_memory():
     try:
-        return json.load(open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8"))
+        with _LIVE_LOCK, open(os.path.join(CACHE_DIR, "live_memory.json"), encoding="utf-8") as f:
+            return json.load(f)
     except Exception:  # noqa
         return {}
+
+
+def live_memory_add(new):
+    """يضيف ترجمات إلى الذاكرة المشتركة live_memory.json دون أن يمحو ما فيها. الكتابة في ملف مؤقت ثم استبدال:
+    توقف في منتصفها لا يُتلف الذاكرة."""
+    if not new:
+        return
+    p = os.path.join(CACHE_DIR, "live_memory.json")
+    with _LIVE_LOCK:
+        d = _live_memory()
+        if not d and os.path.isfile(p) and os.path.getsize(p) > 2:  # تالفة: نحتفظ بها جانباً بدل الكتابة فوقها
+            os.replace(p, p + ".bad")
+        d.update(new)
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        for i in range(12):
+            try:
+                os.replace(p + ".tmp", p)
+                break
+            except PermissionError:  # ويندوز: برنامج آخر يفتح الملف لحظة
+                if i == 11:
+                    raise
+                time.sleep(0.05)
+
+
+def unarabize(shown):
+    """النص كما كُتب للعبة (حروف متصلة ومعكوسة) ← العربية العادية، أو None إن لم يرجع مطابقاً تماماً."""
+    import unicodedata
+    out = []
+    for ln in shown.split("\n"):
+        s = unicodedata.normalize("NFKC", _visual_line(ln)) if has_arabic(ln) else ln
+        if arabize(s, "reshape_reverse", 0) != ln:
+            return None
+        out.append(s)
+    return "\n".join(out)
+
+
+def unity_prefill_recover(root, have):
+    """ترجمات ملف الترجمة المسبقة التي ضاعت من الذاكرة: {الأصل: الترجمة}. نأخذ ما يرجع مطابقاً فقط."""
+    out = {}
+    try:
+        txt, _ = _read_text(os.path.join(root, "BepInEx", "Translation", "ar", "Text", XUNITY_PREFILL))
+    except OSError:
+        return out
+    for line in txt.splitlines():
+        kv = KvHandler._split(line)
+        if not kv:
+            continue
+        k = kv[0].replace("\\=", "=").replace("\\n", "\n")
+        if k in have:
+            continue
+        v = unarabize(kv[1].replace("\\n", "\n"))
+        if v and has_arabic(v):
+            out[k] = v if "\n" in k else v.replace("\n", " ")  # أسطر أضافها طول السطر، لا الكاتب
+    return out
 
 
 def unity_load(info):
@@ -421,6 +481,13 @@ def unity_load(info):
         mem.update({k: v for k, v in d.get("memory", d).items() if v and k in seen})
     except Exception:  # noqa
         pass
+    if len(mem) < len(keys):
+        try:
+            back = {k: v for k, v in unity_prefill_recover(info["root"], mem).items() if k in seen}
+            mem.update(back)
+            live_memory_add(back)  # تُسترجع مرة واحدة (نحو 5 ثوانٍ لـ 29 ألف نص)
+        except Exception as ex:  # noqa
+            print("unity_prefill_recover:", ex)
     return keys, mem
 
 
@@ -469,19 +536,18 @@ def unity_save(info, mem, wrap=0, log=print):
                 lines[i] = kv[0] + "=" + arabize(match_lines(k, mem[k]), "reshape_reverse", wrap).replace("\n", "\\n")
                 n += 1
         _write_text(p, "\n".join(lines) + "\n", bom)
-    live = _live_memory()
-    live.update({k: v for k, v in mem.items() if v})
     try:
-        json.dump(live, open(os.path.join(CACHE_DIR, "live_memory.json"), "w", encoding="utf-8"), ensure_ascii=False)
-    except Exception:  # noqa
-        pass
+        live_memory_add({k: v for k, v in mem.items() if v})
+    except Exception as ex:  # noqa
+        log("تعذر حفظ ذاكرة الترجمة: %s" % ex)
     if n:
         log("حُفظت %d ترجمة في ملفات XUnity (اضغط Alt+R داخل اللعبة لإعادة تحميلها)" % n)
-    if unity_assets_index(info["root"]):
-        # الطبقة الأساسية: الترجمة مكتوبة داخل ملفات اللعبة نفسها
+    if any(mem.values()):  # نسخة في مجلد اللعبة نفسها: تبقى لها مهما حدث للذاكرة المشتركة
         _write_text(os.path.join(info["root"], BACKUP_DIR, "memory.json"),
                     json.dumps({"app": "GameArabizer", "version": VERSION,
                                 "memory": {k: v for k, v in mem.items() if v}}, ensure_ascii=False, indent=1))
+    if unity_assets_index(info["root"]):
+        # الطبقة الأساسية: الترجمة مكتوبة داخل ملفات اللعبة نفسها
         n += unity_assets_apply(info["root"], mem, game_mode(info), wrap, log)
     return n
 

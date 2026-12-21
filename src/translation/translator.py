@@ -485,6 +485,14 @@ def tr_recent_add(stop, pairs):
     recent.extend(sorted(good, key=lambda x: -len(x[0]))[:2])
 
 
+# النماذج تلطّف من نفسها: تستبدل الشتيمة بكلمة مهذبة والمشهد الجريء بتلميح، فينكسر صوت الشخصية ومعنى السطر
+FAITHFUL_RULE = (
+    "Be faithful to the author: render insults, swearing, slang, violence and adult themes with Arabic wording of the same "
+    "meaning and the same strength, in the voice of the character who says it. Never soften, censor, omit, moralize, or "
+    "replace a word with a vague euphemism, and never make a line cruder than the original. "
+    "The one exception: if a string sexualizes a minor, return that string unchanged. ")
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -521,6 +529,7 @@ class Translator:
         self._edge = (None, 0)
         self.source_lang = source_lang or "auto"
         self.notes = notes
+        self.faithful = True  # الألفاظ بقوتها في الأصل (الإعدادات ← الترجمة)
 
     def _prompt(self):
         p = ("You are a professional video game localizer. Translate every string in the JSON array into natural "
@@ -528,6 +537,7 @@ class Translator:
              "Tokens like ⟦0⟧ or ⟦G0⟧ are placeholders/tags/fixed terms: keep each one exactly, in a sensible position. "
              "The strings are consecutive lines from the same game, in order: use the neighbouring lines as context "
              "for who is speaking, gender agreement, tone and pronouns, and keep every name and term consistent. "
+             + (FAITHFUL_RULE if self.faithful else "") +
              "Do not add explanations. Return ONLY a JSON array of strings with the same length and order.")
         if self.notes.strip():
             p += "\nGame context / glossary from the user:\n" + self.notes.strip()

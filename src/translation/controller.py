@@ -104,10 +104,12 @@ def make_translator(cfg, root=None):
     if kin:  # للذكاء الاصطناعي: كلمات القرابة تُترجم بمعناها مع الضمير الصحيح (your Sis ← أختك)
         notes += ("\nFamily terms used as character names (translate by meaning with the right possessive, "
                   "e.g. 'your Sis' = أختك): " + ", ".join("%s = %s" % (a, b) for a, b in kin[:20]))
-    return Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
+    t = Translator(cfg.get("provider", "google"), cfg.get("api_key", "").strip(), cfg.get("model", "").strip(),
                       cfg.get("base_url", "").strip(), (cfg.get("source_lang") or "auto").strip(),
                       notes, glossary=list(cfg.get("glossary") or []) + names_glossary(root), region=cfg.get("region", ""),
                       expand=actor_words(root))
+    t.faithful = cfg.get("faithful", True) is not False
+    return t
 
 
 # ---------------- ترجمة سريعة أولاً ثم تحسين بالنموذج المحلي في الخلفية ----------------
