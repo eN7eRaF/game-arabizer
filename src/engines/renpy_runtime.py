@@ -476,9 +476,10 @@ init 999 python:
     _ar_wrap_w = [0]  # عرض صندوق الحوار بالبكسل (للقياس الفعلي)
 
     def _ar_measure(t):
-        # قياس عرض السطر فعلياً بخط اللعبة دون تقسيم
+        # قياس عرض السطر فعلياً بخط اللعبة دون تقسيم. min_width=0: نمط الحوار صار بعرض الصندوق كاملاً
+        # (_ar_rtl_layout)، وبدونه يُقاس كل سطر بعرض الصندوق فتنزل كل كلمة في سطر وحدها
         try:
-            _t = renpy.text.text.Text(t, style="say_dialogue", layout="nobreak")
+            _t = renpy.text.text.Text(t, style="say_dialogue", layout="nobreak", min_width=0, xminimum=0)
             return _t.size()[0]
         except Exception:
             return None
@@ -539,7 +540,8 @@ init 999 python:
     def _ar_probe(style_name):
         # نرسم «ا ــــــــــ» بخط الحوار ونرى أين وقعت الألف:
         # يمين = اللعبة ترتّب العربية بنفسها، يسار = ترصّ الكلمات بالمقلوب
-        _t = renpy.text.text.Text(u"\u0627 " + u"\u0640" * 14, style=style_name, layout="nobreak", color="#ffffff")
+        _t = renpy.text.text.Text(u"\u0627 " + u"\u0640" * 14, style=style_name, layout="nobreak", color="#ffffff",
+                                  min_width=0, xminimum=0)
         _sf = renpy.render_to_surface(_t)
         _w, _h = _sf.get_size()
         _xs = []

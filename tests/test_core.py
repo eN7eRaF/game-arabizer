@@ -1156,6 +1156,29 @@ class RenpyOldGui(unittest.TestCase):
         self.assertFalse([d for d in diag if "error" in d], diag)
         self.assertEqual(g["style"].say_dialogue.text_align, 1.0)
 
+    def test_wrap_measures_words_not_box(self):
+        """Shackles of Ellswyn 5.112.0: كل كلمة في سطر، لأن القياس أخذ عرض الصندوق (min_width) من نمط الحوار."""
+        import textwrap
+        import types
+        src = APP.RENPY_SCRIPT
+        code = textwrap.dedent(src[src.index("    _ar_wrap_n = [0]"):src.index("    _AR_AR = _ar_re.compile")])
+
+        class Text(object):  # مثل Ren'Py: العرض لا يقل عن min_width، من الخاصية أو من النمط
+            def __init__(self, t, style=None, layout=None, **kw):
+                self.w = max(len(t) * 20, kw.get("min_width", 1300))
+
+            def size(self):
+                return self.w, 30
+        g = {"_ar_re": re, "renpy": types.SimpleNamespace(text=types.SimpleNamespace(text=types.SimpleNamespace(Text=Text)))}
+        exec(code, g)
+        g["_ar_wrap_w"][0] = 1300
+        self.assertEqual(g["_ar_wrap"]("لماذا لديك قميص مكتوب عليه", 98), "لماذا لديك قميص مكتوب عليه")
+        long_ = " ".join(["كلمة"] * 30)
+        lines = g["_ar_wrap"](long_, 98).split("\n")
+        self.assertEqual((len(lines), " ".join(lines)), (3, long_))
+        probe = src[src.index("    def _ar_probe("):src.index("    def _ar_need_reorder")]
+        self.assertIn("min_width=0", probe)
+
     def test_nvl_phone_text_not_moved(self):
         """Edgefield: رسائل الهاتف (NVL) ظهرت فقاعات فارغة: موضع/عرض صندوق الحوار دُفع على نصها."""
         g, diag = self._run(True)
