@@ -1853,6 +1853,91 @@ class LibLoadCache(unittest.TestCase):
             APP.lib_save(items0)
 
 
+class LibWrites(unittest.TestCase):
+    """فحص ويندوز 21 ديسمبر: «ارجع للعربية» أعاد الملفات، وبقيت المكتبة تقول «النص الأصلي»: ضاع حفظها."""
+
+    def setUp(self):
+        self.items0 = APP.lib_load()
+        APP.lib_save([{"path": "/g/a", "name": "A", "original": True}])
+
+    def tearDown(self):
+        APP.lib_save(self.items0)
+
+    def test_blocked_replace_is_retried(self):
+        """ويندوز يرفض استبدال ملف يفتحه برنامج آخر لحظة: نعيد المحاولة بدل ترك التعديل يضيع بصمت."""
+        real, n = os.replace, []
+
+        def busy(a, b):
+            if str(b) == APP.LIB_PATH and len(n) < 3:
+                n.append(1)
+                raise PermissionError(13, "in use")
+            return real(a, b)
+        os.replace = busy
+        try:
+            APP.lib_set("/g/a", original=None)
+        finally:
+            os.replace = real
+        self.assertEqual(len(n), 3)
+        self.assertIsNone(APP.lib_get("/g/a")["original"])
+
+    def test_no_replace_while_reading(self):
+        """قراءة خيط والحفظ من خيط آخر لا يجتمعان (استبدال ملف مفتوح ممنوع في ويندوز)."""
+        real_load, real_rep, state, bad = json.load, os.replace, {"r": 0}, []
+
+        def load(f, *a, **k):
+            mine = getattr(f, "name", "") == APP.LIB_PATH
+            state["r"] += mine
+            time.sleep(0.002 if mine else 0)
+            try:
+                return real_load(f, *a, **k)
+            finally:
+                state["r"] -= mine
+
+        def rep(a, b):
+            if str(b) == APP.LIB_PATH and state["r"]:
+                bad.append(1)
+            return real_rep(a, b)
+        json.load, os.replace = load, rep
+        stop = threading.Event()
+        ts = [threading.Thread(target=lambda: [APP.lib_load() for _ in iter(stop.is_set, True)]) for _ in range(3)]
+        try:
+            for t in ts:
+                t.start()
+            for i in range(60):
+                APP.lib_set("/g/a", n=i)
+                self.assertEqual(APP.lib_get("/g/a")["n"], i)
+        finally:
+            stop.set()
+            for t in ts:
+                t.join()
+            json.load, os.replace = real_load, real_rep
+        self.assertFalse(bad, "استُبدل ملف المكتبة وهو يُقرأ")
+
+    def test_background_step_keeps_other_changes(self):
+        """خيط الخلفية يقرأ المكتبة ثم يحفظها: تعديل وصل بينهما لا يُمحى."""
+        real, inside = APP.game_mark, threading.Event()
+        d = tempfile.mkdtemp(prefix="libw-")
+        APP.lib_save([{"path": d, "name": "A", "original": True}])
+
+        def slow(root, gid=None):
+            inside.set()
+            time.sleep(0.15)
+            return real(root, gid)
+        APP.game_mark = slow
+        try:
+            t = threading.Thread(target=APP.lib_ensure_marks)
+            t.start()
+            inside.wait(5)
+            APP.lib_set(d, original=None)
+            t.join()
+        finally:
+            APP.game_mark = real
+            shutil.rmtree(d, ignore_errors=True)
+        e = APP.lib_load()[0]
+        self.assertIsNone(e["original"])
+        self.assertTrue(e.get("gid"))
+
+
 class CocosEngine(unittest.TestCase):
     """Village Rhapsody (乡村狂想曲، Cocos Creator داخل Electron، تقرير 5.100.4): الحوار في cc.JsonAsset مخفي بـ XOR
     بمفتاح في رأس الملف، كل جملة قائمة لغات [صيني، صيني تقليدي، إنجليزي، ياباني]. نترجم الخانة الإنجليزية فقط
