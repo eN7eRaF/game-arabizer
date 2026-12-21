@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.107.1"
+VERSION = "5.108.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -9063,7 +9063,7 @@ def _walk_backup_files(d):
         for nm in names:
             if not (r == d and nm in ("memory.json", "installed.json", "unity_assets.json", "unity_assets_summary.txt", "unity_assets_apply.log",
                                   "unity_scan_cache.json", "fingerprint.json")):
-                yield nm
+                yield os.path.join(r, nm)
 
 
 def _backup_dirs(root):
@@ -9091,6 +9091,26 @@ def _clean_original(root, rel, fallback=None):
         if not _has_arabic_file(c):
             return c
     return cands[-1]
+
+
+class RestoreBlocked(PermissionError):
+    """النظام يمنع الكتابة في ملفات اللعبة: يُرفع قبل تغيير أي ملف، فلا تبقى اللعبة نصفها أصلي ونصفها معرّب."""
+    def __init__(self, path):
+        self.mac_app = sys.platform == "darwin" and ".app/Contents/" in path
+        super().__init__("النظام منع تعديل ملفات اللعبة، فلم يتغير فيها شيء:\n%s\n\n%s" % (path, (
+            "افتح «إعدادات النظام ← الخصوصية والأمن ← إدارة التطبيقات» وفعّل «Game Arabizer»، ثم أعد المحاولة."
+            if self.mac_app else "أغلق اللعبة وتأكد أن ملفاتها ليست للقراءة فقط، ثم أعد المحاولة.")))
+
+
+def _check_writable(paths):
+    for p in paths:
+        try:
+            with open(p, "r+b"):  # فتح للكتابة بلا تغيير المحتوى ولا تاريخ التعديل
+                pass
+        except PermissionError:
+            raise RestoreBlocked(p) from None
+        except OSError:
+            pass  # غير موجود: يُنشأ عند الاسترجاع
 
 
 def _restore_one(root):
@@ -9198,7 +9218,11 @@ def restore_original(folder):
     """يعيد الملفات الأصلية من كل النسخ الاحتياطية الموجودة في المجلد أو حوله."""
     del RESTORE_DIRTY[:]
     n = 0
-    for root in find_backups(folder):
+    roots = find_backups(folder)
+    # Sentry APP-6 (SiNiSistar 2 على الماك): منع الكتابة كان يوقف الاسترجاع في منتصفه، فنفحص كل الملفات أولاً
+    for root in roots:
+        _check_writable(os.path.join(root, os.path.relpath(f, d)) for d in _backup_dirs(root) for f in _walk_backup_files(d))
+    for root in roots:
         n += _restore_one(root)
     return n
 
@@ -28506,6 +28530,13 @@ def tk_gui():
 # =====================================================================
 CFG_PATH = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
 UI_FONT_PATH = os.path.join(CACHE_DIR, "fonts", ARABIC_FONT_NAME)
+# خط الواجهة: IBM Plex Sans Arabic (رخصة OFL) بأوزانه الأربعة، من نسخة ثابتة في مستودع خطوط Google مع بصمة كل ملف
+UI_PLEX_URL = ("https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/"
+               "ofl/ibmplexsansarabic/IBMPlexSansArabic-%s.ttf")
+UI_PLEX = {"Light": "0af9d1effbb36ff74d13c64f752c771ecb9162a451cf151c5425f4d00d4daa7c",
+           "Regular": "6f611412270a132bbac838da9259d4c68569b4175f3b3b8fa3fa36a30b56dab9",
+           "Medium": "b8363ab9f733dfa4f8e96b8b2102c24b5cf4110fb96d1d3d9a9412f6fb49cf74",
+           "SemiBold": "597bd5502e5997be4414e4c9c88834b30ff3784250c84f20bce2b20e53ebd467"}
 
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
 ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔️", "godot4": "🤖", "godot3": "🤖",
@@ -28540,25 +28571,64 @@ def save_cfg(cfg, path=None):
         pass
 
 
+def _plex_path(weight):
+    return os.path.join(CACHE_DIR, "fonts", "ui", "IBMPlexSansArabic-%s.ttf" % weight)
+
+
+def _plex_ok(path, sha):
+    import hashlib
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest() == sha
+    except OSError:
+        return False
+
+
+def ensure_plex_fonts():
+    """ملفات IBM Plex Sans Arabic الأربعة (تُنزَّل معاً مرة واحدة)، أو [] إن نقص وزن: خط ناقص الأوزان يفسد العناوين."""
+    def get(weight, sha):
+        dst = _plex_path(weight)
+        if _plex_ok(dst, sha):
+            return
+        part = dst + ".part"
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            download(UI_PLEX_URL % weight, part, timeout=15, curl_timeout=30)
+            if _plex_ok(part, sha):
+                os.replace(part, dst)
+        except Exception:  # noqa — بلا إنترنت: خط الرجوع
+            pass
+    ths = [threading.Thread(target=get, args=kv, daemon=True) for kv in UI_PLEX.items()]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    return [_plex_path(w) for w in UI_PLEX] if all(_plex_ok(_plex_path(w), h) for w, h in UI_PLEX.items()) else []
+
+
 def ensure_ui_font():
-    """خط عربي للواجهة نفسها (Steam Deck ولينكس غالباً بلا خط عربي)."""
+    """خطوط الواجهة: Plex، وإلا Noto العربي (Steam Deck ولينكس غالباً بلا خط عربي)، وإلا [] فيبقى خط النظام."""
+    fonts = ensure_plex_fonts()
+    if fonts:
+        return fonts
     if os.path.exists(UI_FONT_PATH) and os.path.getsize(UI_FONT_PATH) > 10000:
-        return UI_FONT_PATH
+        return [UI_FONT_PATH]
     try:
         download(ARABIC_FONT_URL, UI_FONT_PATH, timeout=15)
-        return UI_FONT_PATH
+        return [UI_FONT_PATH]
     except Exception:  # noqa
-        return None
+        return []
 
 
 ACCENTS = {  # ألوان التمييز: (داكن، داكن فاتح، خلفية النجاح الداكنة، فاتح، فاتح غامق، خلفية النجاح الفاتحة)
+    "gold": ("#D7B46A", "#E2C586", "#24272E", "#8F6B1F", "#785916", "#F4EAD3"),
     "mint": ("#7FE3C9", "#9BEBD6", "#22302C", "#1fa971", "#17945f", "#dff3ea"),
     "violet": ("#B8A4FF", "#CBBCFF", "#2A2536", "#7C5CE0", "#6A49D1", "#ECE6FF"),
     "blue": ("#8CC8FF", "#A9D6FF", "#1F2A36", "#2F7BE0", "#2468C4", "#E1EDFC"),
     "orange": ("#FFB37A", "#FFC79B", "#33281F", "#E07A2F", "#C8681F", "#FCEBDD"),
     "pink": ("#FF9EC4", "#FFB8D4", "#36222B", "#D94A86", "#C23A74", "#FBE3EE"),
 }
-ACCENT_NAMES = {"mint": "نعناعي", "violet": "بنفسجي", "blue": "أزرق", "orange": "برتقالي", "pink": "وردي"}
+ACCENT_NAMES = {"gold": "ذهبي", "mint": "نعناعي", "violet": "بنفسجي", "blue": "أزرق", "orange": "برتقالي", "pink": "وردي"}
 
 
 def qss(theme, accent=None):
@@ -28568,19 +28638,20 @@ def qss(theme, accent=None):
                  sel="#dff3ea", on_accent="#ffffff", side="#ffffff", okbg="#dff3ea", warnbg="#fbefd9", infobg="#e3e8ff",
                  info="#3346b8", badbg="#fbe1e1", panel3="#e2e5ec", border2="#cfd3dd")
     else:
-        # ألوان GameHub (مقيسة من نافذته): رمادي محايد بلا زرقة، وأخضر نعناعي للتمييز
-        c = dict(bg="#161618", panel="#1F1F21", panel2="#262628", text="#EDEDEF", muted="#8E939A",
-                 border="#2A2B2D", accent="#7FE3C9", accent2="#9BEBD6", ok="#9BEBD6", warn="#F2C94C", bad="#F0A8A8",
-                 sel="#303032", on_accent="#121214", side="#1A1A1C", okbg="#22302C", warnbg="#2E2A1A", infobg="#25272C",
-                 info="#C9D6EA", badbg="#2E1C1C", panel3="#303032", border2="#343537")
-    a = ACCENTS.get(accent or "mint")
-    if a and accent and accent != "mint":
-        if theme == "light":
-            c.update(accent=a[3], accent2=a[4], sel=a[5], okbg=a[5])
-        else:
-            c.update(accent=a[0], accent2=a[1], ok=a[1], okbg=a[2])
+        # مقاييس «السهل الممتنع»: panel = السطح، panel2 = المرفوع، border وborder2 = الخطان، accent = لون التعريب
+        c = dict(bg="#191B20", panel="#20232A", panel2="#24272E", text="#EEEDEA", muted="#9197A3",
+                 border="#2A2D35", accent="#D7B46A", accent2="#E2C586", ok="#8CCB9B", warn="#F2C94C", bad="#F0A8A8",
+                 sel="#2A2D35", on_accent="#191B20", side="#191B20", okbg="#24272E", warnbg="#24272E", infobg="#24272E",
+                 info="#9197A3", badbg="#2E1C1C", panel3="#33373F", border2="#33373F")
+    c.update(faint="#6B7180", track="#DCDFE7", wait="#B4BAC6") if theme == "light" else \
+        c.update(faint="#7E8491", track="#2E3139", wait="#3A3E47")  # التلميحات، ومسار خط التقدّم، وخط الانتظار
+    a = ACCENTS.get(accent) or ACCENTS["gold"]
+    if theme == "light":
+        c.update(accent=a[3], accent2=a[4], sel=a[5], okbg=a[5])
+    else:
+        c.update(accent=a[0], accent2=a[1], okbg=a[2])
     try:  # سهم القوائم المنسدلة (مثل GameHub)
-        chev = os.path.join(CACHE_DIR, "chev_%s.svg" % theme)
+        chev = os.path.join(CACHE_DIR, "chev_%s.svg" % c["muted"].lstrip("#"))
         if not os.path.exists(chev):
             os.makedirs(CACHE_DIR, exist_ok=True)
             with open(chev, "w") as f:
@@ -28592,14 +28663,15 @@ def qss(theme, accent=None):
         c["chev"] = ""
     try:  # مفاتيح التشغيل (on/off) بلون التمييز الحالي
         tg = {}
-        off_ = "#C4C8D2" if theme == "light" else "#4A4C52"
-        for st, track, knob, x in (("on", c["accent"], "#FFFFFF", 25), ("off", off_, "#FFFFFF", 11)):
-            fn = os.path.join(CACHE_DIR, "toggle_%s_%s.svg" % (st, track.lstrip("#")))
+        off_, knob_ = ("#C4C8D2", "#FFFFFF") if theme == "light" else (c["panel3"], c["muted"])
+        # الواجهة من اليمين لليسار: «يعمل» = المقبض يساراً
+        for st, track, knob, x in (("on", c["accent"], c["on_accent"], 11), ("off", off_, knob_, 27)):
+            fn = os.path.join(CACHE_DIR, "switch_%s_%s.svg" % (st, track.lstrip("#")))
             if not os.path.exists(fn):
                 os.makedirs(CACHE_DIR, exist_ok=True)
                 with open(fn, "w") as f:
-                    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="22" viewBox="0 0 36 22">'
-                            '<rect x="0" y="0" width="36" height="22" rx="11" fill="%s"/>'
+                    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="38" height="22" viewBox="0 0 38 22">'
+                            '<rect x="0" y="0" width="38" height="22" rx="11" fill="%s"/>'
                             '<circle cx="%d" cy="11" r="8" fill="%s"/></svg>' % (track, x, knob))
             tg[st] = fn.replace("\\", "/")
         c["tog_on"], c["tog_off"] = tg["on"], tg["off"]
@@ -28615,68 +28687,82 @@ def qss(theme, accent=None):
     QToolButton#nav { border: none; border-radius: 12px; padding: 8px 2px; font-size: 11px; color: %(muted)s;
                       background: transparent; }
     QToolButton#nav:hover { background: %(panel2)s; color: %(text)s; }
-    QToolButton#nav:checked { background: %(panel2)s; color: %(text)s; font-weight: bold; }
-    QLabel#logo { background: %(accent)s; color: %(on_accent)s; border-radius: 12px; font-size: 20px; font-weight: bold; }
+    QToolButton#nav:checked { background: %(panel2)s; color: %(text)s; font-weight: 500; }
+    QLabel#logo { background: %(accent)s; color: %(on_accent)s; border-radius: 12px; font-size: 20px; font-weight: 600; }
     QFrame#hero { border-radius: 20px; }
-    QLabel#heroKicker { color: %(accent)s; font-size: 13px; font-weight: bold; background: transparent; }
-    QLabel#heroTitle { color: #FFFFFF; font-size: 30px; font-weight: bold; background: transparent; }
+    QLabel#heroKicker { color: %(accent)s; font-size: 13px; font-weight: 600; background: transparent; }
+    QLabel#heroTitle { color: #FFFFFF; font-size: 30px; font-weight: 300; background: transparent; }
     QLabel#heroMeta { color: #C9CDD6; font-size: 13px; background: transparent; }
     QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 10px;
                            padding: 8px 14px; }
-    QPushButton#play { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 14px;
-                       padding: 14px 34px; font-size: 17px; font-weight: bold; }
-    QPushButton#play:hover { background: %(accent2)s; }
-    QPushButton#play:disabled { background: %(panel2)s; color: %(muted)s; }
     QPushButton#ghost { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537; border-radius: 14px;
                         padding: 14px 20px; font-size: 15px; }
     QToolButton#ghostMore { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537;
-                            border-radius: 14px; padding: 12px 16px; font-size: 18px; font-weight: bold; }
+                            border-radius: 14px; padding: 12px 16px; font-size: 18px; font-weight: 600; }
     QToolButton#ghostMore::menu-indicator { image: none; }
-    QLabel#pill { border-radius: 10px; padding: 3px 10px; font-size: 12px; background: %(panel2)s; color: %(text)s; }
+    QLabel#pill { border-radius: 13px; padding: 4px 10px; font-size: 12px; background: %(panel2)s; color: %(muted)s; }
     QLabel#pill[tone="ok"] { background: %(okbg)s; color: %(ok)s; }
     QLabel#pill[tone="warn"] { background: %(warnbg)s; color: %(warn)s; }
     QLabel#pill[tone="info"] { background: %(infobg)s; color: %(info)s; }
     QLabel#pill[tone="bad"] { background: %(badbg)s; color: %(bad)s; }
     QLabel#pill[tone="dark"] { background: rgba(22,22,24,0.85); color: #C9CDD6; }
-    QLabel#pill[tone="run"] { background: %(accent)s; color: %(on_accent)s; font-weight: bold; }
+    QLabel#pill[tone="run"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
     QPushButton#chipBtn { border-radius: 16px; padding: 6px 16px; background: %(panel)s; border: 1px solid %(border)s; }
-    QPushButton#chipBtn:checked { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: bold; }
+    QPushButton#chipBtn:checked { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
                       padding: 10px 16px; font-size: 15px; color: %(muted)s; }
-    QPushButton#tab:checked { color: %(text)s; border-bottom: 2px solid %(accent)s; font-weight: bold; }
+    QPushButton#tab:checked { color: %(text)s; border-bottom: 2px solid %(text)s; font-weight: 500; }
     QPushButton#flat { background: transparent; border: none; text-align: right; padding: 10px 12px; border-radius: 10px; }
     QPushButton#flat:hover { background: %(panel2)s; }
-    QFrame#stat { background: %(panel)s; border: 1px solid %(border)s; border-radius: 14px; }
-    QLabel#statVal { font-size: 22px; font-weight: bold; }
+    QFrame#stat { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QLabel#statVal { font-size: 22px; font-weight: 300; }
     QRadioButton#runOpt { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; padding: 12px; }
     QRadioButton#runOpt:checked { background: %(sel)s; border-color: %(accent)s; }
     QFrame#tile2 { background: transparent; border: none; }
     QLabel#tileCover { border-radius: 14px; }
-    QLabel#tileName { font-size: 14px; font-weight: bold; }
+    QLabel#tileName { font-size: 14px; font-weight: 500; }
     QPushButton#nav { text-align: right; padding: 12px 18px; border: none; border-radius: 10px;
                       font-size: 15px; background: transparent; }
     QPushButton#nav:hover { background: %(panel2)s; }
-    QPushButton#nav:checked { background: %(sel)s; color: %(text)s; font-weight: bold; }
-    QLabel#brand { font-size: 20px; font-weight: bold; padding: 18px 12px 6px 12px; }
+    QPushButton#nav:checked { background: %(sel)s; color: %(text)s; font-weight: 600; }
+    QLabel#brand { font-size: 20px; font-weight: 600; padding: 18px 12px 6px 12px; }
     QLabel#brandSub { color: %(muted)s; padding: 0 12px 16px 12px; }
-    QLabel#h1 { font-size: 26px; font-weight: bold; }
-    QLabel#h2 { font-size: 18px; font-weight: bold; }
-    QLabel#h3 { font-size: 15px; font-weight: bold; padding-top: 8px; }
+    QLabel#h1 { font-size: 26px; font-weight: 300; }
+    QLabel#h2 { font-size: 17px; font-weight: 500; }
+    QLabel#h3 { font-size: 15px; font-weight: 500; padding-top: 8px; }
     QLabel#muted { color: %(muted)s; }
-    QFrame#card { background: %(panel)s; border: 1px solid %(border)s; border-radius: 14px; }
+    QFrame#card { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QFrame#drop { background: %(panel)s; border: 2px dashed %(accent)s; border-radius: 18px; }
     QFrame#drop[hover="true"] { background: %(sel)s; }
-    QPushButton { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 9px; padding: 8px 14px; }
-    QPushButton:hover { border-color: %(accent)s; }
-    QPushButton:disabled { color: %(muted)s; }
-    QPushButton#primary { background: %(accent)s; border: none; color: %(on_accent)s; font-weight: bold;
-                          padding: 14px 28px; font-size: 17px; border-radius: 12px; }
-    QPushButton#primary:hover { background: %(accent2)s; }
-    QPushButton#accent { background: %(accent)s; border: none; color: %(on_accent)s; font-weight: bold; }
-    QPushButton#danger { color: %(bad)s; }
-    QPushButton#link { background: transparent; border: none; color: %(accent)s; text-decoration: underline; }
-    QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: %(panel2)s; border: 1px solid %(border)s;
-                          border-radius: 8px; padding: 7px; selection-background-color: %(accent)s; }
+    /* ---- الأزرار الأربعة: ذهبي (التعريب والتشغيل)، أبيض (أضف واحفظ)، ثانوي بحدّ فقط، وهادئ بنص فقط ---- */
+    QPushButton { background: transparent; color: %(text)s; border: 1px solid %(border2)s; border-radius: 12px;
+                  padding: 8px 12px; font-size: 14px; }
+    QPushButton:hover { background: %(panel2)s; }
+    QPushButton:focus { border-color: %(accent)s; }
+    QPushButton:disabled { color: %(faint)s; border-color: %(border)s; }
+    QPushButton#pillBtn, QPushButton#dangerPill, QPushButton#warnPill, QPushButton#pillIcon, QPushButton#accentPill,
+    QPushButton#accent, QPushButton#playSmall, QPushButton#white { min-height: 40px; padding: 0 16px; }
+    QPushButton#pillIcon { padding: 0 11px; }
+    QPushButton#accentPill, QPushButton#accent, QPushButton#playSmall, QPushButton#primary {
+        background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
+    QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
+        background: %(accent2)s; border-color: %(accent2)s; }
+    QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 17px; }
+    QPushButton#white { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
+    QPushButton#white:hover { background: %(muted)s; border-color: %(muted)s; }
+    QPushButton#white::menu-indicator { image: none; }
+    QPushButton#accentPill:focus, QPushButton#accent:focus, QPushButton#playSmall:focus, QPushButton#primary:focus,
+    QPushButton#white:focus { border-color: %(muted)s; }
+    QPushButton#accentPill:disabled, QPushButton#accent:disabled, QPushButton#playSmall:disabled,
+    QPushButton#primary:disabled, QPushButton#white:disabled {
+        background: %(panel2)s; color: %(faint)s; border-color: %(border)s; }
+    QPushButton#danger, QPushButton#dangerPill { color: %(bad)s; }
+    QPushButton#danger:hover, QPushButton#dangerPill:hover { background: %(badbg)s; }
+    QPushButton#warnPill { color: %(warn)s; }
+    QPushButton#link { background: transparent; border-color: transparent; color: %(muted)s; }
+    QPushButton#link:hover { color: %(text)s; }
+    QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: %(panel)s; border: 1px solid %(border)s;
+                          border-radius: 12px; padding: 8px 12px; selection-background-color: %(accent)s; }
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus { border-color: %(accent)s; }
     QComboBox QAbstractItemView { background: %(panel)s; selection-background-color: %(sel)s; }
     QProgressBar { background: %(panel2)s; border: none; border-radius: 6px; height: 12px; text-align: center; }
@@ -28684,9 +28770,9 @@ def qss(theme, accent=None):
     QTableView { background: %(panel)s; alternate-background-color: %(panel2)s; border: 1px solid %(border)s;
                  border-radius: 10px; gridline-color: %(border)s; selection-background-color: %(sel)s;
                  selection-color: %(text)s; }
-    QHeaderView::section { background: %(panel2)s; border: none; padding: 8px; font-weight: bold; }
+    QHeaderView::section { background: %(panel2)s; border: none; padding: 8px; font-weight: 600; }
     QLabel#stage { padding: 6px 12px; border-radius: 13px; background: %(panel2)s; color: %(muted)s; }
-    QLabel#stage[state="active"] { background: %(accent)s; color: %(on_accent)s; font-weight: bold; }
+    QLabel#stage[state="active"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
     QLabel#stage[state="done"] { background: %(sel)s; color: %(ok)s; }
     QLabel#badge { padding: 3px 10px; border-radius: 10px; background: %(panel2)s; color: %(muted)s; }
     QStatusBar { background: %(panel)s; border-top: 1px solid %(border)s; }
@@ -28700,10 +28786,11 @@ def qss(theme, accent=None):
     QFrame#tile:hover { border: 2px solid %(accent)s; }
     QFrame#addTile { background: transparent; border: 2px dashed %(border)s; border-radius: 14px; }
     QFrame#addTile:hover { border-color: %(accent)s; background: %(panel)s; }
-    QLabel#tileName { font-size: 14px; font-weight: bold; }
+    QLabel#tileName { font-size: 14px; font-weight: 600; }
     QLabel#chip { background: rgba(0,0,0,0.62); color: white; border-radius: 9px; padding: 3px 9px; font-size: 11px; }
-    QToolButton#more { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 9px; padding: 6px 10px;
-                       font-weight: bold; }
+    QToolButton#more { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 8px 12px;
+                       font-size: 14px; }
+    QToolButton#more:hover { background: %(panel2)s; }
     QToolButton#more::menu-indicator { image: none; }
     QMenu { background: transparent; border: none; padding: 8px; }
     QMenu::item { padding: 8px 30px; border-radius: 8px; background: transparent; }
@@ -28724,40 +28811,40 @@ def qss(theme, accent=None):
     QToolButton#nav { border-radius: 12px; }
     QFrame#navInd { background: %(accent)s; border-radius: 2px; }
     QFrame#railSep { background: %(border)s; margin: 0 8px; }
-    QLabel#railName { color: %(text)s; font-size: 15px; font-weight: bold; }
+    QLabel#railName { color: %(text)s; font-size: 15px; font-weight: 600; }
     QPushButton#verLbl { color: %(muted)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
     QLabel#toastIcon { background: %(okbg)s; border-radius: 17px; }
     QLabel#toastIcon[tone="warn"] { background: %(warnbg)s; }
     QLabel#toastIcon[tone="bad"] { background: %(badbg)s; }
-    QLabel#toastTitle { font-size: 14px; font-weight: bold; background: transparent; }
+    QLabel#toastTitle { font-size: 14px; font-weight: 600; background: transparent; }
     QLabel#toastBody { font-size: 12px; color: %(muted)s; background: transparent; }
     QPushButton#toastBtnMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 10px;
-                               padding: 5px 12px; font-weight: bold; }
+                               padding: 5px 12px; font-weight: 600; }
     QPushButton#toastBtnMain:hover { background: %(accent2)s; }
     QPushButton#toastBtn { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 10px; padding: 5px 12px; }
     QPushButton#toastBtn:hover { background: %(panel3)s; }
     QToolButton#toastX { background: transparent; border: none; border-radius: 11px; }
     QToolButton#toastX:hover { background: %(panel2)s; }
     QLabel#agoPill { background: rgba(10,10,12,0.72); color: #FFFFFF; border-radius: 10px; padding: 4px 10px;
-                     font-size: 12px; font-weight: bold; }
-    QLabel#infoSub { color: %(muted)s; font-size: 12px; background: transparent; }
+                     font-size: 12px; font-weight: 600; }
+    QLabel#infoSub { color: %(muted)s; font-size: 13px; background: transparent; }
     QWidget#onbShade { background: rgba(0,0,0,0.62); }
     QFrame#onbCard { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 24px; }
-    QLabel#onbIcon { background: %(accent)s; color: %(on_accent)s; border-radius: 22px; font-size: 32px; font-weight: bold; }
-    QLabel#onbTitle { font-size: 22px; font-weight: 800; background: transparent; }
+    QLabel#onbIcon { background: %(accent)s; color: %(on_accent)s; border-radius: 22px; font-size: 32px; font-weight: 600; }
+    QLabel#onbTitle { font-size: 22px; font-weight: 600; background: transparent; }
     QLabel#onbBody { font-size: 14px; color: %(muted)s; background: transparent; }
     QFrame#onbDot { background: %(panel3)s; border-radius: 3px; }
     QFrame#onbDot[on="true"] { background: %(accent)s; }
     QPushButton#onbNext { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 12px;
-                          padding: 9px 26px; font-size: 14px; font-weight: bold; }
+                          padding: 9px 26px; font-size: 14px; font-weight: 600; }
     QPushButton#onbNext:hover { background: %(accent2)s; }
     QFrame#progCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %(panel)s, stop:1 %(panel2)s);
                       border: 1px solid %(border2)s; border-radius: 16px; }
-    QLabel#progTitle { font-size: 15px; font-weight: bold; background: transparent; }
-    QLabel#progSub { font-size: 12px; color: %(muted)s; background: transparent; }
-    QLabel#progPct { font-size: 22px; font-weight: bold; color: %(accent)s; background: transparent; padding: 0 6px; }
+    QLabel#progTitle { font-size: 15px; font-weight: 500; background: transparent; }
+    QLabel#progSub { font-size: 13px; color: %(muted)s; background: transparent; }
+    QLabel#progPct { font-size: 22px; font-weight: 300; color: %(accent)s; background: transparent; padding: 0 6px; }
     QToolButton#progBtn, QToolButton#progBtnDanger { background: %(panel2)s; border: 1px solid %(border)s;
                                                      border-radius: 16px; }
     QToolButton#progBtn:hover { background: %(panel3)s; border-color: %(border2)s; }
@@ -28770,12 +28857,12 @@ def qss(theme, accent=None):
     QStatusBar QLabel { padding: 0 4px; }
     QLabel#logo { border-radius: 13px; font-size: 19px; }
     QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 13px;
-                          font-size: 19px; font-weight: bold; }
+                          font-size: 19px; font-weight: 600; }
     QToolButton#logoBtn[back="true"] { background: %(panel2)s; border: 1px solid %(border2)s; }
     QToolButton#logoBtn[back="true"]:hover { background: %(panel3)s; }
     QFrame#spotPanel { background: %(glass)s; border: 1px solid rgba(255,255,255,0.10); border-radius: 22px; }
     QLineEdit#spotEdit { background: transparent; border: none; font-size: 20px; padding: 6px 4px; }
-    QLabel#spotHdr { font-size: 16px; font-weight: bold; }
+    QLabel#spotHdr { font-size: 17px; font-weight: 500; }
     QPushButton#spotChip { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 15px;
                            padding: 6px 14px; font-size: 13px; }
     QPushButton#spotChip:hover { background: %(panel3)s; border-color: %(muted)s; }
@@ -28787,15 +28874,15 @@ def qss(theme, accent=None):
     QToolButton#setNavBtn { border: none; border-radius: 14px; background: transparent; padding: 10px 14px;
                             font-size: 14px; color: %(muted)s; text-align: right; }
     QToolButton#setNavBtn:hover { background: %(panel2)s; color: %(text)s; }
-    QToolButton#setNavBtn:checked { background: %(panel3)s; color: %(text)s; font-weight: bold; }
+    QToolButton#setNavBtn:checked { background: %(panel3)s; color: %(text)s; font-weight: 600; }
     QToolButton#setNavBtn:focus:!checked:!hover { background: transparent; }
-    QFrame#setCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 20px; }
-    QLabel#setTitle { font-size: 15px; font-weight: 600; }
-    QLabel#setDesc { color: %(muted)s; font-size: 12px; }
-    QLabel#setH1 { font-size: 30px; font-weight: 800; }
+    QFrame#setCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
+    QLabel#setTitle { font-size: 15px; font-weight: 500; }
+    QLabel#setDesc { color: %(muted)s; font-size: 13px; }
+    QLabel#setH1 { font-size: 30px; font-weight: 300; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QLabel#storeMark { background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 15px; }
-    QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 14px; }
+    QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
     QLabel#qIcon { font-size: 15px; color: %(warn)s; }
     QLabel#qIcon[tone="bad"] { color: %(bad)s; }
@@ -28803,103 +28890,83 @@ def qss(theme, accent=None):
     QLabel#qIcon[tone="ai"] { color: %(accent)s; }
     QLabel#qText { font-size: 13px; }
     QLabel#qOk { color: %(accent)s; font-size: 13px; padding: 2px 4px; }
-    QLabel#glassTitle { font-size: 16px; font-weight: 800; background: transparent; }
-    QLabel#glassH { font-size: 13px; font-weight: 700; color: %(muted)s; background: transparent; padding-top: 4px; }
+    QLabel#glassTitle { font-size: 16px; font-weight: 600; background: transparent; }
+    QLabel#glassH { font-size: 13px; font-weight: 600; color: %(muted)s; background: transparent; padding-top: 4px; }
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
     QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 15px;
         padding: 5px 14px; font-size: 12px; min-height: 20px; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
-    QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 700; }
+    QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
     QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
-    QLabel#emptyTitle { font-size: 17px; font-weight: 800; background: transparent; }
+    QLabel#emptyIcon[small="true"] { border-radius: 22px; }
+    QLabel#emptyTitle { font-size: 17px; font-weight: 500; background: transparent; }
     QFrame#emptyState { background: transparent; }
     QFrame#dangerCard QLabel { background: transparent; }
     QFrame#dangerCard QLabel#setTitle { color: %(bad)s; }
     QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
-        padding: 6px 16px; font-weight: 700; min-height: 20px; }
+        padding: 6px 16px; font-weight: 600; min-height: 20px; }
     QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
     QCheckBox#toggle { spacing: 0px; background: transparent; }
-    QCheckBox#toggle::indicator { width: 36px; height: 22px; border: none; background: transparent;
+    QCheckBox#toggle::indicator { width: 38px; height: 22px; border: none; background: transparent;
         image: url(%(tog_off)s); }
     QCheckBox#toggle::indicator:checked { image: url(%(tog_on)s); }
-    QLabel#setH2 { font-size: 15px; font-weight: 700; color: %(text)s; padding: 6px 4px 0 4px; }
-    QLabel#storTotal { font-size: 26px; font-weight: 800; }
+    QLabel#setH2 { font-size: 15px; font-weight: 500; color: %(text)s; padding: 6px 4px 0 4px; }
+    QLabel#storTotal { font-size: 26px; font-weight: 300; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QFrame#dangerCard { background: %(badbg)s; border: 1px solid %(bad)s; border-radius: 20px; }
+    QFrame#dangerCard { background: %(badbg)s; border: 1px solid %(bad)s; border-radius: 18px; }
     QLabel#verLbl { color: %(muted)s; font-size: 10px; }
-    QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
-                          padding: 7px 14px; font-size: 13px; min-height: 22px; }
+    QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px;
+                          padding: 0 14px; font-size: 14px; min-height: 40px; }
     QComboBox#pillCombo:hover { border-color: %(muted)s; }
-    QComboBox#pillCombo::drop-down { border: none; width: 26px; }
-    QComboBox#pillCombo::down-arrow { image: url(%(chev)s); width: 11px; height: 11px; }
-    QPushButton#pillBtn { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
-                          padding: 8px 16px; font-size: 13px; min-height: 20px; }
-    QPushButton#pillBtn:hover { border-color: %(muted)s; background: %(panel2)s; }
-    QPushButton#pillIcon { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
-                           padding: 8px 10px; min-height: 20px; }
-    QPushButton#pillIcon:hover { border-color: %(muted)s; background: %(panel2)s; }
-    QPushButton#accentPill { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
-                             padding: 8px 16px; font-size: 13px; font-weight: bold; min-height: 20px; }
-    QPushButton#accentPill:hover { background: %(accent2)s; }
-    QPushButton#accentPill:disabled { background: %(panel2)s; color: %(muted)s; border: 1px solid %(border2)s; }
-    QPushButton#dangerPill { background: transparent; color: %(bad)s; border: 1px solid %(border2)s; border-radius: 18px;
-                             padding: 8px 14px; font-size: 13px; min-height: 20px; }
-    QPushButton#dangerPill:hover { background: %(badbg)s; }
-    QPushButton#warnPill { background: transparent; color: %(warn)s; border: 1px solid %(warn)s; border-radius: 18px;
-                           padding: 8px 16px; font-size: 13px; font-weight: bold; min-height: 20px; }
-    QPushButton#warnPill:hover { background: %(panel2)s; }
-    QLineEdit#searchBox { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 18px;
-                          padding: 7px 10px; font-size: 13px; min-height: 22px; }
+    QComboBox::drop-down { border: none; width: 26px; }
+    QComboBox::down-arrow { image: url(%(chev)s); width: 11px; height: 11px; }
+    QLineEdit#searchBox { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px;
+                          padding: 0 10px; font-size: 14px; min-height: 40px; }
     QLineEdit#searchBox:focus { border-color: %(accent)s; }
     QFrame#vsep { background: %(border2)s; border: none; }
     QFrame#gcard { background: transparent; border: none; }
     QLabel#cardName { font-size: 13px; font-weight: 500; }
     QFrame#sideHdrLine { background: %(border)s; border: none; }
-    QLabel#pctBadge { color: %(warn)s; font-size: 12px; font-weight: bold; }
-    QLabel#secTitle { font-size: 20px; font-weight: bold; }
+    QLabel#pctBadge { color: %(warn)s; font-size: 12px; font-weight: 600; }
+    QLabel#secTitle { font-size: 17px; font-weight: 500; }
     QLabel#secCount { color: %(muted)s; font-size: 13px; }
     QFrame#hline { background: %(border)s; border: none; }
-    QFrame#sideCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 20px; }
-    QLabel#sideTitle { font-size: 15px; font-weight: bold; }
-    QLabel#contName { font-size: 14px; font-weight: bold; }
-    QFrame#innerCard { background: %(bg)s; border: 1px solid %(border)s; border-radius: 14px; }
+    QFrame#sideCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
+    QLabel#sideTitle { font-size: 15px; font-weight: 500; }
+    QLabel#contName { font-size: 14px; font-weight: 500; }
+    QFrame#innerCard { background: %(bg)s; border: 1px solid %(border)s; border-radius: 16px; }
     QLabel#statCap { color: %(muted)s; font-size: 11px; }
-    QLabel#statBig { font-size: 17px; font-weight: bold; }
-    QPushButton#playSmall { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 16px;
-                            padding: 7px 14px; font-size: 13px; font-weight: bold; min-height: 20px; }
-    QPushButton#playSmall:hover { background: %(accent2)s; }
-    QPushButton#playSmall:disabled { background: %(panel2)s; color: %(muted)s; }
-    QLabel#pageTitle { font-size: 28px; font-weight: 800; }
+    QLabel#statBig { font-size: 17px; font-weight: 600; }
+    QLabel#pageTitle { font-size: 28px; font-weight: 300; }
     QToolButton#backBtn { background: %(panel)s; border: 1px solid %(border)s; border-radius: 20px; }
     QToolButton#backBtn:hover { background: %(panel2)s; }
-    QFrame#playBar { background: rgba(24,24,26,0.74); border: 1px solid rgba(255,255,255,0.12); border-radius: 35px; }
-    QPushButton#playWhite { background: #FFFFFF; color: #1A1A1C; border: none; border-radius: 23px;
-                            padding: 0 30px; font-size: 16px; font-weight: bold; min-height: 46px; max-height: 46px; }
-    QPushButton#playWhite:hover { background: #E6E9EF; }
-    QPushButton#playWhite:disabled { background: #3A3E48; color: #B4BAC6; }
-    QPushButton#arabizeBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 23px;
-                             padding: 0 22px; font-size: 15px; font-weight: bold; min-height: 46px; max-height: 46px; }
+    QFrame#playBar { background: rgba(24,24,26,0.74); border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; }
+    QPushButton#playWhite { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 12px;
+                            padding: 0 30px; font-size: 16px; font-weight: 600; min-height: 46px; max-height: 46px; }
+    QPushButton#playWhite:hover { background: %(accent2)s; }
+    QPushButton#playWhite:disabled { background: %(panel3)s; color: %(muted)s; }
+    QPushButton#arabizeBtn { background: rgba(255,255,255,0.06); color: #EEEDEA; border: 1px solid rgba(255,255,255,0.18);
+                             border-radius: 12px; padding: 0 20px; font-size: 14px; min-height: 44px; max-height: 44px; }
+    QPushButton#arabizeBtn:hover { background: rgba(255,255,255,0.14); }
     QToolButton#dotsBtn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
-                          border-radius: 23px; }
+                          border-radius: 12px; }
     QToolButton#dotsBtn:hover { background: rgba(255,255,255,0.14); }
     QToolButton#dotsBtn::menu-indicator { image: none; }
     QScrollArea#thumbStrip, QWidget#thumbHolder { background: transparent; border: none; }
     QPushButton#addThumb { background: rgba(22,22,24,0.72); color: #E8EAF0; border: 1px dashed rgba(255,255,255,0.35);
                            border-radius: 12px; font-size: 12px; }
     QPushButton#addThumb:hover { background: rgba(22,22,24,0.9); border-color: %(accent)s; }
-    QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 20px; }
-    QLabel#cardTitle { font-size: 16px; font-weight: bold; }
-    QLabel#bigCount { font-size: 19px; font-weight: bold; }
+    QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
+    QLabel#cardTitle { font-size: 17px; font-weight: 500; }
+    QLabel#bigCount { font-size: 19px; font-weight: 600; }
     QLabel#descText { font-size: 13px; color: %(muted)s; }
-    QProgressBar#greenBar { background: %(panel2)s; border: none; border-radius: 4px; }
-    QProgressBar#greenBar::chunk { background: %(accent)s; border-radius: 4px; }
-    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 22px; }
-    QLabel#infoHead { font-size: 17px; font-weight: bold; }
-    QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 11px; font-size: 12px; }
+    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
+    QLabel#infoHead { font-size: 17px; font-weight: 500; }
+    QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 13px; padding: 3px 11px; font-size: 12px; }
     QToolButton#chipBrand { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; font-size: 12px;
         background: transparent; color: %(text)s; }
     QLabel#infoKey { color: %(muted)s; font-size: 13px; }
-    QLabel#infoVal { font-size: 13px; font-weight: 600; }
+    QLabel#infoVal { font-size: 13px; font-weight: 500; }
     QFrame#infoSep { background: %(border)s; border: none; }
     QStatusBar { background: %(bg)s; border-top: none; color: %(muted)s; }
     """ % c
@@ -28991,16 +29058,16 @@ def qt_gui():
     _fr = []
     _t = threading.Thread(target=lambda: _fr.append(ensure_ui_font()), daemon=True)
     _t.start()
-    _t.join(20)
-    fp = _fr[0] if _fr else None
-    if fp:
+    # عنده خط من إصدار سابق: لا نؤخر الفتح لتنزيل الخط الجديد (يكمل في الخلفية ويظهر في الفتح التالي)
+    _t.join(8 if os.path.exists(UI_FONT_PATH) else 20)
+    for fp in (_fr[0] if _fr else [UI_FONT_PATH] if os.path.exists(UI_FONT_PATH) else []):
         fid = QtGui.QFontDatabase.addApplicationFont(fp)
         fams = QtGui.QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
-        fam = fams[0] if fams else None
+        fam = fam or (fams[0] if fams else None)
     base_font = app.font()
     if fam:
         base_font.setFamilies([fam, base_font.family()])
-    base_font.setPointSize(11)
+    base_font.setPixelSize(15)  # بالبكسل كبقية المقاييس: النقاط على الماك تصغّر النص (11 نقطة = 11 بكسل)
     app.setFont(base_font)
 
     cfg = load_cfg()
@@ -29039,23 +29106,23 @@ def qt_gui():
     QScrollBar:vertical { width: 14px; }
     QToolTip { font-size: 18px; padding: 8px 12px; }
     QFrame#bigBar { background: %(side)s; border: none; border-bottom: 1px solid %(border)s; }
-    QLabel#bigLogo { font-size: 26px; font-weight: 800; color: %(accent)s; padding: 0 6px; }
+    QLabel#bigLogo { font-size: 26px; font-weight: 600; color: %(accent)s; padding: 0 6px; }
     QLabel#bigClock { font-size: 22px; font-weight: 600; color: %(text)s; padding: 0 10px; }
     QLabel#bigHint { font-size: 17px; color: %(muted)s; padding: 0 8px; }
     QPushButton#bigTab { background: transparent; border: 2px solid transparent; border-radius: 22px;
-        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 700; color: %(muted)s; }
+        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 600; color: %(muted)s; }
     QPushButton#bigTab:hover { color: %(text)s; background: %(panel2)s; }
     QPushButton#bigTab:checked { color: %(on_accent)s; background: %(accent)s; }
     QPushButton#bigQuit { background: %(badbg)s; color: %(bad)s; border: none; border-radius: 22px;
-        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 700; }
+        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 600; }
     QPushButton#bigQuit:hover { background: %(bad)s; color: %(bg)s; }
     QPushButton#bigBack { background: %(panel2)s; border: none; border-radius: 22px;
-        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 700; }
+        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 600; }
     QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
-        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 800; }
+        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 600; }
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
-        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 800; }
+        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 600; }
     QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
     QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
     QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
@@ -29303,7 +29370,7 @@ def qt_gui():
                 p.drawText(QtCore.QRectF(0, 34, w, 110), int(Qt.AlignmentFlag.AlignCenter), ENGINE_ICON.get(engine, "🎮"))
                 top = 150
             f.setPointSize(15)
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             p.drawText(QtCore.QRectF(14, top, w - 28, h - top - 10),
                        int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap), name or "")
@@ -29328,8 +29395,8 @@ def qt_gui():
         "theme": '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
         "ops": '<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
         "back": '<path d="M9 5l7 7-7 7"/>',
-        "play": '<path d="M8 5.5v13l10.5-6.5z" fill="#1A1A1C" stroke="#1A1A1C"/>',
-        "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="#1A1A1C" stroke="#1A1A1C"/>',
+        "play": '<path d="M8 5.5v13l10.5-6.5z" fill="#191B20" stroke="#191B20"/>',
+        "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="#191B20" stroke="#191B20"/>',
         "trash": '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
         "dots": '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
         "plus": '<path d="M12 5v14M5 12h14"/>',
@@ -29511,17 +29578,18 @@ def qt_gui():
         except Exception:  # noqa
             return QtGui.QColor(d)
 
-    class FancyProgress(QtWidgets.QProgressBar):
-        """شريط تقدم مرسوم: مسار دائري، تعبئة متدرجة تتحرك بنعومة، ولمعة تمر عليها أثناء العمل،
-        وشريحة منزلقة حين لا يُعرف العدد بعد."""
+    class ProgressLine(QtWidgets.QProgressBar):
+        """خط التقدّم الرفيع، العنصر المميز في كل الشاشات: يمتلئ من بداية السطر (اليمين بالعربية).
+        ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار (set_waiting)، وشريحة منزلقة حين لا يُعرف العدد."""
         changed = Signal()
 
-        def __init__(self, h=8):
+        def __init__(self, h=2):
             super().__init__()
             self.setTextVisible(False)
             self.setFixedHeight(h)
             self._shown = 0.0   # النسبة المعروضة (تلحق بالحقيقية بنعومة)
             self._phase = 0.0
+            self._waiting = False
             self._tm = QtCore.QTimer(self)
             self._tm.setInterval(16)
             self._tm.timeout.connect(self._tick)
@@ -29531,6 +29599,15 @@ def qt_gui():
             if mx <= mn:
                 return None
             return max(0.0, min(1.0, (self.value() - mn) / float(mx - mn)))
+
+        def set_waiting(self, on):
+            self._waiting = bool(on)
+            self.update()
+
+        def color(self):
+            if self._waiting:
+                return _qc("wait", "#3A3E47")
+            return _qc("ok", "#8CCB9B") if (self.ratio() or 0) >= 1.0 else _qc("accent", "#D7B46A")
 
         def setRange(self, a, b):
             super().setRange(a, b)
@@ -29560,10 +29637,8 @@ def qt_gui():
             if r is not None:
                 d = r - self._shown
                 self._shown = r if abs(d) < 0.002 else self._shown + d * 0.14
-                if r >= 1.0 and abs(d) < 0.002:  # اكتمل: لا حاجة للحركة
+                if self._shown == r:  # لحق بالحقيقي: لا مؤقّت يعمل بلا حركة
                     self._tm.stop()
-                elif r <= 0.0 and abs(d) < 0.002 and self.value() <= self.minimum() and self.maximum() > 1:
-                    pass
             if not self.isVisible():
                 self._tm.stop()
             self.update()
@@ -29571,59 +29646,24 @@ def qt_gui():
         def paintEvent(self, e):
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            rc = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            rc = QtCore.QRectF(self.rect())
             rad = rc.height() / 2
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(_qc("panel2", "#262628"))
-            p.drawRoundedRect(rc, rad, rad)
-            a1, a2 = _qc("accent", "#7FE3C9"), _qc("accent2", "#9BEBD6")
-            r = self.ratio()
             path = QtGui.QPainterPath()
             path.addRoundedRect(rc, rad, rad)
             p.setClipPath(path)
-            if r is None:  # غير محدد: شريحة تنزلق ذهاباً وإياباً
+            p.fillRect(rc, _qc("track", "#2E3139"))
+            col = self.color()
+            if self.ratio() is None:
                 w = rc.width() * 0.28
-                t = self._phase
-                x = rc.left() + (rc.width() + w) * t - w
-                g = QtGui.QLinearGradient(x, 0, x + w, 0)
-                c0 = QtGui.QColor(a1)
-                c0.setAlpha(0)
-                g.setColorAt(0, c0)
-                g.setColorAt(0.5, a1)
-                g.setColorAt(1, c0)
-                p.setBrush(g)
-                p.drawRoundedRect(QtCore.QRectF(x, rc.top(), w, rc.height()), rad, rad)
-                if not self._tm.isActive() and self.isVisible():
-                    self._tm.start()
+                x = rc.left() + (rc.width() + w) * self._phase - w
+                p.fillRect(QtCore.QRectF(x, rc.top(), w, rc.height()), col)
                 return
             w = rc.width() * self._shown
-            if w <= 0.5:
-                return
-            rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
-            fr = QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height())
-            g = QtGui.QLinearGradient(fr.left(), 0, fr.right(), 0)
-            g.setColorAt(0, a2 if rtl else a1)
-            g.setColorAt(1, a1 if rtl else a2)
-            p.setBrush(g)
-            p.drawRoundedRect(fr, rad, rad)
-            if self._shown < 0.999:  # لمعة تمر على الجزء المعبّأ أثناء العمل
-                sw = max(30.0, fr.width() * 0.35)
-                t = self._phase
-                x = (fr.right() - (fr.width() + sw) * t) if rtl else (fr.left() + (fr.width() + sw) * t - sw)
-                sg = QtGui.QLinearGradient(x, 0, x + sw, 0)
-                cw = QtGui.QColor(255, 255, 255, 0)
-                sg.setColorAt(0, cw)
-                sg.setColorAt(0.5, QtGui.QColor(255, 255, 255, 90))
-                sg.setColorAt(1, cw)
-                p.save()
-                cp = QtGui.QPainterPath()
-                cp.addRoundedRect(fr, rad, rad)
-                p.setClipPath(cp)
-                p.setBrush(sg)
-                p.drawRect(QtCore.QRectF(x, fr.top(), sw, fr.height()))
-                p.restore()
-                if not self._tm.isActive() and self.isVisible():
-                    self._tm.start()
+            if w > 0:
+                rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col)
+                p.drawRoundedRect(QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height()), rad, rad)
 
     class SpinRing(QtWidgets.QWidget):
         """مؤشر دائري: قوس يدور أثناء العمل، وعلامة صح متحركة عند الاكتمال."""
@@ -29666,8 +29706,8 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             st = self._state()
             rc = QtCore.QRectF(self.rect()).adjusted(4, 4, -4, -4)
-            acc = _qc("accent", "#7FE3C9")
-            track = _qc("panel2", "#262628")
+            acc = _qc("accent", "#D7B46A")
+            track = _qc("panel2", "#24272E")
             pen = QtGui.QPen(track, 3.2)
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -29688,7 +29728,7 @@ def qt_gui():
                 ck.moveTo(pts[0])
                 ck.lineTo(pts[1])
                 ck.lineTo(pts[2])
-                cpen = QtGui.QPen(_qc("on_accent", "#121214"), 2.6)
+                cpen = QtGui.QPen(_qc("on_accent", "#191B20"), 2.6)
                 cpen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 cpen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
                 p.setPen(cpen)
@@ -29853,7 +29893,7 @@ def qt_gui():
             if inter.isEmpty():
                 return None
             canvas = QtGui.QPixmap(g.size())
-            canvas.fill(QtGui.QColor(colors.get("panel", "#1E1E20")))
+            canvas.fill(QtGui.QColor(colors.get("panel", "#20232A")))
             p = QtGui.QPainter(canvas)
             p.drawPixmap(inter.topLeft() - rect.topLeft(), m.grab(inter))
             p.end()
@@ -29869,7 +29909,7 @@ def qt_gui():
             bg = self.bgs.get(id(w))
             if bg is not None:
                 p.drawPixmap(0, 0, bg)
-            c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+            c = QtGui.QColor(colors.get("panel", "#20232A"))
             c.setAlpha(150 if bg is not None else 245)
             p.fillPath(path, c)
             p.setClipping(False)
@@ -29897,7 +29937,7 @@ def qt_gui():
             """خط الشريط الممدد: الأسماء 14 والنص الثانوي 12 (خط الأزرار 11 مقاس الأسماء القصيرة تحت الأيقونات)."""
             f = QtGui.QFont(self.font())
             f.setPixelSize(px)
-            f.setBold(bold)
+            f.setWeight(QtGui.QFont.Weight.DemiBold if bold else QtGui.QFont.Weight.Normal)
             return f
 
         def _suffix_rect(self):
@@ -29946,7 +29986,7 @@ def qt_gui():
                 p.drawText(tr, int(al), QtGui.QFontMetrics(f).elidedText(txt, Qt.TextElideMode.ElideRight, tw))
                 if suf:
                     p.setFont(self._font(12))
-                    p.setPen(QtGui.QColor(colors.get("muted", "#8A90A0")))
+                    p.setPen(QtGui.QColor(colors.get("muted", "#9197A3")))
                     so = QtGui.QTextOption(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
                     so.setTextDirection(Qt.LayoutDirection.LeftToRight)  # ⌘K و v5.95 بترتيبهما (كان يظهر K⌘)
                     p.drawText(QtCore.QRectF(self._suffix_rect()), suf, so)
@@ -29972,7 +30012,7 @@ def qt_gui():
             self.text = text
             f = self.font()
             f.setPixelSize(14)
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             self.setFont(f)
             fm = QtGui.QFontMetrics(f)
             w, h, arrow = fm.horizontalAdvance(text) + 32, 40, 8
@@ -30008,7 +30048,7 @@ def qt_gui():
                     << QtCore.QPointF(body.left() + 1, h / 2 + 7)
             path.addPolygon(tri)
             path = path.simplified()
-            c = QtGui.QColor(colors.get("panel2", "#2A2A2D"))
+            c = QtGui.QColor(colors.get("panel2", "#24272E"))
             c.setAlpha(240)
             p.fillPath(path, c)
             p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 30), 1.0))
@@ -30030,8 +30070,9 @@ def qt_gui():
         ic.setObjectName("emptyIcon")
         s = 44 if compact else 64
         ic.setFixedSize(s, s)
+        ic.setProperty("small", "true" if compact else "false")  # زاوية أكبر من نصف العرض يتجاهلها Qt فتصير مربعة
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ic.setPixmap(make_icon(icon, colors.get("muted", "#8E939A"), s // 2).pixmap(s // 2, s // 2))
+        ic.setPixmap(make_icon(icon, colors.get("muted", "#9197A3"), s // 2).pixmap(s // 2, s // 2))
         v.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
         t = label(title, "emptyTitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -30153,7 +30194,7 @@ def qt_gui():
             p.setClipPath(path)
             if self.bg is not None:
                 p.drawPixmap(0, 0, self.bg)
-            c = QtGui.QColor(colors.get("panel", "#1E1E20"))
+            c = QtGui.QColor(colors.get("panel", "#20232A"))
             c.setAlpha(165)
             p.fillPath(path, c)
             p.setClipping(False)
@@ -30394,13 +30435,15 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
             path = QtGui.QPainterPath()
-            path.addRoundedRect(r, r.height() / 2, r.height() / 2)
+            path.addRoundedRect(r, 11, 11)
             p.setClipPath(path)
             rtl = self.isRightToLeft()
+            fill = _qc("accent", "#D7B46A")
+            fill.setAlpha(80)
             if self.pct >= 0:  # الجزء المنجز يمتلئ من بداية السطر (اليمين بالعربية)
                 w = r.width() * max(0.0, min(1.0, self.pct))
                 p.fillRect(QtCore.QRectF(r.right() - w if rtl else r.left(), r.top(), w, r.height()),
-                           QtGui.QColor(255, 255, 255, 70))
+                           fill)
             else:  # العدد لم يُعرف بعد: وميض يمر على الزر
                 t = (time.time() * 0.8) % 1.0
                 w = r.width() * 0.35
@@ -30505,7 +30548,7 @@ def qt_gui():
             ic.setObjectName("toastIcon")
             ic.setProperty("tone", tone)
             ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            col = {"ok": colors.get("accent", "#7FE3C9"), "warn": colors.get("warn", "#F2C94C"),
+            col = {"ok": colors.get("accent", "#D7B46A"), "warn": colors.get("warn", "#F2C94C"),
                    "bad": colors.get("bad", "#F0A8A8")}.get(tone, colors.get("info", "#C9D6EA"))
             ic.setPixmap(make_icon("check" if tone == "ok" else "bolt", col, 22).pixmap(22, 22))
             h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
@@ -30535,7 +30578,7 @@ def qt_gui():
             h.addLayout(v, 1)
             x = QtWidgets.QToolButton()
             x.setObjectName("toastX")
-            x.setIcon(make_icon("close", colors.get("muted", "#8E939A"), 14))
+            x.setIcon(make_icon("close", colors.get("muted", "#9197A3"), 14))
             x.setIconSize(QtCore.QSize(12, 12))
             x.setFixedSize(22, 22)
             x.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -30565,7 +30608,7 @@ def qt_gui():
                 p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
                 r = max(0.0, self.left / self.ms)
                 w = (self.width() - 28) * r
-                c = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+                c = QtGui.QColor(colors.get("accent", "#D7B46A"))
                 c.setAlpha(150)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(c)
@@ -30658,14 +30701,14 @@ def qt_gui():
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             m = 5.0
             rc = QtCore.QRectF(self.rect()).adjusted(m, m, -m, -m)
-            pen = QtGui.QPen(QtGui.QColor(colors.get("panel3", "#303032")), 6.0)
+            pen = QtGui.QPen(QtGui.QColor(colors.get("panel3", "#33373F")), 6.0)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             p.drawEllipse(rc)
-            col = QtGui.QColor(colors.get("accent" if self.tone in ("ok", "info") else "warn", "#7FE3C9"))
+            col = QtGui.QColor(colors.get("accent" if self.tone in ("ok", "info") else "warn", "#D7B46A"))
             if self.v > 0.2:
                 g = QtGui.QConicalGradient(rc.center(), 90)
-                g.setColorAt(0, QtGui.QColor(colors.get("accent2", "#9BEBD6")) if self.tone in ("ok", "info") else col)
+                g.setColorAt(0, QtGui.QColor(colors.get("accent2", "#E2C586")) if self.tone in ("ok", "info") else col)
                 g.setColorAt(1, col)
                 pen = QtGui.QPen(QtGui.QBrush(g), 6.0)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -30673,7 +30716,7 @@ def qt_gui():
                 p.drawArc(rc, 90 * 16, int(-360 * 16 * self.v / 100.0))
             p.setPen(QtGui.QColor(colors.get("text", "#EDEDEF")))
             f = p.font()
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             f.setPixelSize(max(11, int(self.height() * 0.24)))
             p.setFont(f)
             # الرقم نهائي من البداية (كان يظهر «18%» بجانب «معرّبة بالكامل»)، والحلقة وحدها تمتلئ بحركة
@@ -30862,7 +30905,7 @@ def qt_gui():
             # المعرّب (يمين الفاصل)
             p.save()
             p.setClipRect(QtCore.QRectF(x, r.top(), r.right() - x, r.height()), Qt.ClipOperation.IntersectClip)
-            acc = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+            acc = QtGui.QColor(colors.get("accent", "#D7B46A"))
             bg = QtGui.QColor(24, 30, 32)
             p.fillRect(r, bg)
             g = QtGui.QLinearGradient(r.topRight(), r.bottomLeft())
@@ -30905,7 +30948,7 @@ def qt_gui():
         def _chip(self, p, pt, text, bg, right=False):
             f = p.font()
             f.setPixelSize(11)
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             w = QtGui.QFontMetricsF(f).horizontalAdvance(text) + 16
             rc = QtCore.QRectF(pt.x() - w if right else pt.x(), pt.y(), w, 18)
@@ -31457,12 +31500,12 @@ def qt_gui():
                     p.setOpacity(1.0)
                 else:
                     if self._fade < 0.999:
-                        p.fillRect(r, QtGui.QColor(colors.get("panel2", "#262628")))
+                        p.fillRect(r, QtGui.QColor(colors.get("panel2", "#24272E")))
                         p.setOpacity(self._fade)
                     p.drawPixmap(r, s, src)
                     p.setOpacity(1.0)
             elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
-                base = QtGui.QColor(colors.get("panel2", "#262628"))
+                base = QtGui.QColor(colors.get("panel2", "#24272E"))
                 p.fillRect(r, base)
                 t = (time.time() * 0.7) % 1.0
                 w = r.width() * 0.6
@@ -31483,7 +31526,7 @@ def qt_gui():
                 p.setPen(QtGui.QColor("white"))
                 f = p.font()
                 f.setPointSize(max(11, min(22, self.height() // 9)))
-                f.setBold(True)
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
                 p.setFont(f)
                 p.drawText(r.adjusted(16, 10, -16, -10),
                            int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.name)
@@ -31514,7 +31557,7 @@ def qt_gui():
             if prog is not None:  # شريط تقدم الفيديو أسفل الإطار
                 p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width(), 4), QtGui.QColor(255, 255, 255, 50))
                 p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width() * max(0.0, min(1.0, prog)), 4),
-                           QtGui.QColor(colors.get("accent", "#7FE3C9")))
+                           QtGui.QColor(colors.get("accent", "#D7B46A")))
             p.setClipping(False)
             if self.zoom > 0.01 or self.hover:
                 a = int(170 * (self.zoom if self.zoom > 0.01 else 1.0))
@@ -31861,7 +31904,7 @@ def qt_gui():
         lb = QtWidgets.QLabel()
         lb.setObjectName("badgeIcon")
         if tone == "ok":
-            lb.setPixmap(make_icon("check", colors.get("accent", "#7FE3C9"), 22).pixmap(22, 22))
+            lb.setPixmap(make_icon("check", colors.get("accent", "#D7B46A"), 22).pixmap(22, 22))
             lb.setToolTip("معرّبة بالكامل")
         elif tone == "warn":
             lb.setText(st)
@@ -31875,11 +31918,11 @@ def qt_gui():
             lb.setToolTip(st)
         elif tone == "plain":  # لم تُعرّب: هل يدعم البرنامج محركها، أم ترجمة الشاشة هي الطريق؟
             if (it.get("engine") or "custom") not in ("custom", "unknown", ""):
-                lb.setPixmap(make_icon("translate", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+                lb.setPixmap(make_icon("translate", colors.get("muted", "#9197A3"), 20).pixmap(20, 20))
                 lb.setToolTip("قابلة للتعريب (%s) — افتحها واضغط «تعريب الآن»" % ((it.get("label") or "").split(" (")[0]
                                                                               or it.get("engine")))
             else:
-                lb.setPixmap(make_icon("monitor", colors.get("muted", "#8E939A"), 20).pixmap(20, 20))
+                lb.setPixmap(make_icon("monitor", colors.get("muted", "#9197A3"), 20).pixmap(20, 20))
                 lb.setToolTip("محركها غير مدعوم بعد — ترجمة الشاشة تعمل معها")
         return lb
 
@@ -32781,7 +32824,7 @@ def qt_gui():
             out = []
             W, H = max(1, self.width()), max(1, self.height())
             base = QtGui.QFont(QtWidgets.QApplication.font())
-            base.setBold(True)
+            base.setWeight(QtGui.QFont.Weight.DemiBold)
             cols = menu_columns(items)
             for i_, (x, y, w, h, lh, n, text, look) in enumerate(items):
                 col = cols.get(i_)
@@ -32858,7 +32901,7 @@ def qt_gui():
             if self.status and time.time() < self.status_until:
                 f = QtGui.QFont(QtWidgets.QApplication.font())
                 f.setPixelSize(13)
-                f.setBold(True)
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
                 p.setFont(f)
                 fm = QtGui.QFontMetricsF(f)
                 t = "ع  " + self.status
@@ -33409,7 +33452,7 @@ def qt_gui():
                 hole.addRect(r)
                 dim = dim.subtracted(hole)
             p.fillPath(dim, QtGui.QColor(0, 0, 0, 150))
-            acc = QtGui.QColor(colors.get("accent", "#7FE3C9"))
+            acc = QtGui.QColor(colors.get("accent", "#D7B46A"))
             for i, r in enumerate(rs):
                 p.setPen(QtGui.QPen(acc, 2.5))
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -33425,7 +33468,7 @@ def qt_gui():
                 p.setPen(QtGui.QColor("#FFFFFF"))
                 f = p.font()
                 f.setPointSize(f.pointSize() + 3)
-                f.setBold(True)
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
                 p.setFont(f)
                 p.drawText(b, Qt.AlignmentFlag.AlignCenter, "اسحب لتحديد منطقة الترجمة (حتى %d)" % SCREEN_REGIONS_MAX)
     # ================= نافذة المواقع الرسمية: تسجيل الدخول للمنصات ومتجر F95zone =================
@@ -33941,7 +33984,7 @@ def qt_gui():
                 return
             BIGMODE["on"] = on
             f = app.font()
-            f.setPointSize(14 if on else 11)
+            f.setPixelSize(19 if on else 15)
             app.setFont(f)
             app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
             self.big_bar.setVisible(on)
@@ -34009,7 +34052,8 @@ def qt_gui():
             left.setSpacing(18)
 
             ttl = QtWidgets.QLabel("ألعابي")
-            ttl.setStyleSheet("font-size: 34px; font-weight: 800; background: transparent;")
+            ttl.setStyleSheet("font-size: 40px; font-weight: 300; background: transparent;")
+            ttl.setContentsMargins(0, 0, 0, 6)  # نقاط الياء تنزل تحت السطر في الخط الخفيف
             left.addWidget(ttl)
             # ---- شريط الأدوات: التصفية والترتيب والإضافة والبحث ----
             hdr = QtWidgets.QHBoxLayout()
@@ -34051,8 +34095,8 @@ def qt_gui():
             sep.setObjectName("vsep")
             sep.setFixedSize(1, 30)
             hdr.addWidget(sep)
-            self.main_btn = button("إضافة لعبة", "pillBtn", None, "إضافة لعبة لمكتبتك (Ctrl+O لاختيار مجلد)")
-            self.main_btn.setIcon(make_icon("plus", "#C9CDD6", 20))
+            self.main_btn = button("إضافة لعبة", "white", None, "إضافة لعبة لمكتبتك (Ctrl+O لاختيار مجلد)")
+            self.main_btn.setIcon(make_icon("plus", "#191B20", 20))
             add_menu = QtWidgets.QMenu(self.main_btn)
             add_menu.addAction("📁  اختيار مجلد لعبة…", self.pick_folder)
             add_menu.addAction("📄  اختيار ملف تشغيلها (exe أو app)…", self.pick_file)
@@ -34071,7 +34115,7 @@ def qt_gui():
             self.lib_search.setClearButtonEnabled(True)
             self.lib_search.setMinimumWidth(160)
             self.lib_search.setMaximumWidth(260)
-            self.lib_search.addAction(make_icon("search", "#8A90A0", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+            self.lib_search.addAction(make_icon("search", "#9197A3", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
             self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
             hdr.addWidget(self.lib_search)
             left.addLayout(hdr)
@@ -34082,7 +34126,7 @@ def qt_gui():
             pv = QtWidgets.QVBoxLayout(self.prog_card)
             pv.setContentsMargins(16, 12, 16, 12)
             pv.setSpacing(8)
-            self.pbar = FancyProgress(8)
+            self.pbar = ProgressLine(3)
             top = QtWidgets.QHBoxLayout()
             top.setSpacing(12)
             self.job_spin = SpinRing(self.pbar, lambda: getattr(main_, "busy", False), 40)
@@ -34504,7 +34548,7 @@ def qt_gui():
             hv.addWidget(tag, 0, Qt.AlignmentFlag.AlignLeft)
             hv.addStretch(1)
             self.hero_title = QtWidgets.QLabel()
-            self.hero_title.setStyleSheet("color: white; font-size: 30px; font-weight: 800; background: transparent;")
+            self.hero_title.setStyleSheet("color: white; font-size: 30px; font-weight: 300; background: transparent;")
             self.hero_title.setMaximumWidth(620)
             hv.addWidget(self.hero_title, 0, Qt.AlignmentFlag.AlignLeft)
             self.hero_meta = QtWidgets.QLabel()
@@ -35058,7 +35102,7 @@ def qt_gui():
             ah.setSpacing(10)
             ah.addWidget(label("التعريب", "cardTitle"))
             gi = QtWidgets.QLabel()
-            gi.setPixmap(make_icon("globe", "#8A90A0", 20).pixmap(20, 20))
+            gi.setPixmap(make_icon("globe", "#9197A3", 20).pixmap(20, 20))
             ah.addWidget(gi)
             ah.addStretch(1)
             _scr_on = bool(e.get("screen_tr"))
@@ -35108,10 +35152,7 @@ def qt_gui():
             cnt.addWidget(pct, 0, Qt.AlignmentFlag.AlignBottom)
             cnt.addStretch(1)
             al.addLayout(cnt)
-            pb = QtWidgets.QProgressBar()
-            pb.setObjectName("greenBar")
-            pb.setTextVisible(False)
-            pb.setFixedHeight(10)
+            pb = ProgressLine(3)
             pb.setMaximum(max(total, 1))
             pb.setValue(done if total else (1 if tone in ("ok", "info") else 0))
             al.addWidget(pb)
@@ -36049,9 +36090,7 @@ def qt_gui():
             mid.addLayout(top)
             info = label("", "muted")
             mid.addWidget(info)
-            bar = QtWidgets.QProgressBar()
-            bar.setTextVisible(False)
-            bar.setFixedHeight(6)
+            bar = ProgressLine(3)
             bar.setVisible(sect == "run")
             mid.addWidget(bar)
             h.addLayout(mid, 1)
@@ -36742,7 +36781,7 @@ def qt_gui():
             try:
                 b.setProperty("pstate", state)
                 if state == "running":
-                    b.setIcon(make_icon("stop", "#1A1A1C", 18))
+                    b.setIcon(make_icon("stop", "#191B20", 18))
                     b.setText("  إنهاء اللعبة")
                     b.setEnabled(True)
                 elif state == "starting":
@@ -36750,7 +36789,7 @@ def qt_gui():
                     b.setText("جاري التشغيل…")
                     b.setEnabled(False)
                 else:
-                    b.setIcon(make_icon("play", "#1A1A1C", 18))
+                    b.setIcon(make_icon("play", "#191B20", 18))
                     try:  # لعبة معرّبة: «العب معرّبة» بدل «تشغيل» (زر التعريب يختفي)
                         e_ = lib_get(p) or {}
                         arab = game_status(e_)[1] in ("ok", "info") and not e_.get("original")
@@ -37530,9 +37569,7 @@ def qt_gui():
             info = ElideLabel("")
             info.setObjectName("muted")
             mid.addWidget(info)
-            bar = QtWidgets.QProgressBar()
-            bar.setTextVisible(False)
-            bar.setFixedHeight(6)
+            bar = ProgressLine(3)
             bar.setVisible(st in ("downloading", "paused", "installing"))
             mid.addWidget(bar)
             h.addLayout(mid, 1)
@@ -37617,6 +37654,7 @@ def qt_gui():
             j = dl_load().get(row._key[1]) or row._job
             row._info.setText(self.dl_status_text(j))
             st = j.get("status")
+            row._bar.set_waiting(st == "paused")
             if st == "downloading":
                 a, b, _ = self.dl_prog.get(j["key"], (0, j.get("size") or 0, 0))
                 row._bar.setRange(0, 1000)
@@ -37780,9 +37818,7 @@ def qt_gui():
                                                               else dl_cancel(key), lib_set(p, upd_key=None, upd_to=None),
                                                               QtCore.QTimer.singleShot(300, lambda: self.open_game(p)))))
             v.addLayout(row)
-            bar = QtWidgets.QProgressBar()
-            bar.setTextVisible(False)
-            bar.setMaximumHeight(8)
+            bar = ProgressLine(3)
             v.addWidget(bar)
             steps = label("", "muted", True)
             v.addWidget(steps)
@@ -38968,7 +39004,7 @@ def qt_gui():
             v.addWidget(cv, 1)
             row = QtWidgets.QHBoxLayout()
             res = {}
-            sv = button("✔ حفظ", "accentPill", lambda: (res.update(r=cv.regions), d.accept()))
+            sv = button("✔ حفظ", "white", lambda: (res.update(r=cv.regions), d.accept()))
             sv.setAccessibleName("regionSave")
             row.addWidget(sv)
             row.addWidget(button("مسح الكل", "pillBtn", cv.clear))
@@ -39566,7 +39602,7 @@ def qt_gui():
             v.addWidget(label("فحص Wine وإصلاحه", "h2"))
             steps = QtWidgets.QListWidget()
             v.addWidget(steps, 1)
-            pb = QtWidgets.QProgressBar()
+            pb = ProgressLine(3)
             pb.setRange(0, 0)
             v.addWidget(pb)
             logw = QtWidgets.QPlainTextEdit()
@@ -40004,7 +40040,7 @@ def qt_gui():
             lw.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
             lw.setObjectName("storesGrid")  # التحديد واضح من بعيد (ستيم دك / يد التحكم)
             lw.setStyleSheet("#storesGrid::item{border-radius:12px;padding:6px;}"
-                             "#storesGrid::item:selected{background:rgba(127,227,201,0.22);border:2px solid #7FE3C9;}")
+                             "#storesGrid::item:selected{background:rgba(215,180,106,0.22);border:2px solid #D7B46A;}")
             lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             lw.customContextMenuRequested.connect(self.stores_menu)
             lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
@@ -40190,7 +40226,7 @@ def qt_gui():
             p.fillRect(0, 0, w, h, gr)
             f = p.font()
             f.setPixelSize(16)
-            f.setBold(True)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             p.setPen(QtGui.QColor(255, 255, 255, 230))
             p.drawText(QtCore.QRect(12, 10, w - 24, h - 20),
@@ -40767,9 +40803,10 @@ def qt_gui():
             tb.addWidget(self.filter_cb)
             tb.addWidget(button("🌐 ترجمة المحدد", None, self.translate_selected, "ترجمة الأسطر المحددة آلياً من جديد"))
             tb.addWidget(button("ترجمة الناقص", None, self.translate_missing, "ترجمة كل ما لم يُترجم بعد"))
-            tb.addWidget(button("🔁 بحث واستبدال", None, self.find_replace))
+            tb.addWidget(button("بحث واستبدال", None, self.find_replace))
             more = QtWidgets.QToolButton()
             more.setText("⋯ المزيد")
+            more.setObjectName("more")
             more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
             menu = QtWidgets.QMenu(more)
             menu.addAction("تصدير CSV (للترجمة في Excel)", lambda *_: self.export_csv())
@@ -40779,7 +40816,7 @@ def qt_gui():
             menu.addAction("مسح الترجمات المحددة", lambda *_: self.clear_selected())
             more.setMenu(menu)
             tb.addWidget(more)
-            self.save_btn = button("💾 حفظ على اللعبة", "accent", self.save_to_game, "Ctrl+S")
+            self.save_btn = button("حفظ على اللعبة", "white", self.save_to_game, "Ctrl+S")
             tb.addWidget(self.save_btn)
             v.addLayout(tb)
 
@@ -40822,7 +40859,7 @@ def qt_gui():
             self.d_tr.setMaximumHeight(90)
             dv.addWidget(self.d_tr)
             db = QtWidgets.QHBoxLayout()
-            db.addWidget(button("✔ حفظ والتالي", "accent", self.detail_save))
+            db.addWidget(button("✔ حفظ والتالي", "white", self.detail_save))
             db.addWidget(button("🌐 ترجمة آلية", None, self.detail_auto))
             db.addWidget(button("نسخ الأصل", None, lambda: self.d_tr.setPlainText(self.d_src.toPlainText())))
             db.addStretch(1)
@@ -40867,7 +40904,7 @@ def qt_gui():
             v.addWidget(self.gloss, 1)
             self.gloss_empty = empty_state("book", "المسرد فارغ",
                                            "أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة في كل ألعابك.",
-                                           "أضف أول مصطلح", lambda: self.add_gloss_row("", "", True))
+                                           "أضف أول مصطلح", lambda: self.add_gloss_row("", "", True), compact=True)
             v.addWidget(self.gloss_empty, 1)
             self.gloss_empty_sync()
             gb = QtWidgets.QHBoxLayout()
@@ -40997,9 +41034,7 @@ def qt_gui():
             self.local_btn = button("⬇️ تثبيت وتجهيز", "accent", lambda: self.install_local())
             lr.addWidget(self.local_btn)
             lv.addLayout(lr)
-            self.local_pb = QtWidgets.QProgressBar()
-            self.local_pb.setTextVisible(False)
-            self.local_pb.setFixedHeight(8)
+            self.local_pb = ProgressLine(3)
             self.local_pb.hide()
             lv.addWidget(self.local_pb)
             self.local_lbl = label("", "muted", True)
@@ -41254,7 +41289,7 @@ def qt_gui():
                 b_ = QtWidgets.QToolButton()
                 b_.setFixedSize(26, 26)
                 b_.setCheckable(True)
-                b_.setChecked((cfg.get("accent") or "mint") == k_)
+                b_.setChecked((cfg.get("accent") or "gold") == k_)
                 b_.setToolTip(ACCENT_NAMES.get(k_, k_))
                 b_.setCursor(Qt.CursorShape.PointingHandCursor)
                 b_.setStyleSheet("QToolButton{background:%s;border:2px solid transparent;border-radius:13px;}"
@@ -43278,7 +43313,15 @@ def qt_gui():
         def _do_restore(self, p, is_full):
             if orig_mode_on(p):  # «بدون تعريب» مفعّل: نرجع الملفات لمكانها أولاً ثم نزيل التعريب كالعادة
                 orig_mode_set(p, False)
-            n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
+            try:
+                n = restore_original(p) if (find_backups(p) or os.path.exists(os.path.join(p, BACKUP_DIR))) else 0
+            except RestoreBlocked as ex:
+                lib_set(p, restored=False)  # التعريب ما زال على اللعبة
+                QtWidgets.QMessageBox.warning(self, "تعذرت إزالة التعريب", str(ex))
+                if ex.mac_app:
+                    QtGui.QDesktopServices.openUrl(QtCore.QUrl(
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"))
+                return
             if is_full:
                 forget_translations(p)
                 # لا نجلب ترجمات أجهزتك الأخرى في التعريب القادم: أردتها من الصفر
@@ -44391,7 +44434,7 @@ def qt_gui():
 
         def restyle(self):
             """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
-            acc = colors.get("accent", "#7FE3C9")
+            acc = colors.get("accent", "#D7B46A")
             wide = 4 if BIGMODE["on"] else 3
             self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
                                     % (wide, acc, 18 if BIGMODE["on"] else 14))
@@ -46862,7 +46905,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27874), ('ui/tk_gui.py', 27939), ('ui/qt_config.py', 28504), ('ui/qt_start.py', 28908), ('ui/widgets_basic.py', 29084), ('ui/widgets_pages.py', 30918), ('ui/screen_overlay.py', 32712), ('ui/web_portal.py', 33431), ('ui/main_window.py', 33482), ('bigscreen/main_bigscreen.py', 33855), ('ui/main_library.py', 33967), ('ui/main_game_page.py', 34845), ('ui/main_game_quality.py', 35807), ('ui/main_operations.py', 35957), ('ui/main_downloads.py', 37160), ('ui/main_game_update.py', 37733), ('ui/main_play.py', 37984), ('ui/main_screen.py', 38475), ('update/main_update.py', 38994), ('ui/main_accounts_media.py', 39137), ('ui/main_stores.py', 39931), ('ui/main_web.py', 40499), ('ui/main_pages.py', 40744), ('ui/main_settings_extra.py', 41712), ('ui/main_nav.py', 42205), ('ui/main_jobs.py', 42409), ('ui/main_editor.py', 43212), ('ui/main_shared.py', 43577), ('bigscreen/gamepad.py', 43903), ('ui/qt_run.py', 44843), ('update/runtime_update.py', 44990), ('update/web_helper.py', 45205), ('update/sync.py', 45568), ('library/shared_library.py', 45789), ('update/icons.py', 46205), ('update/launch.py', 46866)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9230), ('platform/install_patches.py', 9917), ('engines/unity_infile.py', 10962), ('engines/fonts_live_hooks.py', 12823), ('engines/renpy_runtime.py', 14321), ('engines/renpy_web.py', 15245), ('translation/original_mode.py', 15349), ('translation/names_live_server.py', 15498), ('translation/controller.py', 16089), ('library/library.py', 17022), ('library/covers_sgdb.py', 17879), ('library/youtube.py', 18999), ('library/versions_discovery.py', 19141), ('library/stores.py', 19710), ('library/storage.py', 20753), ('library/downloads.py', 20945), ('library/game_versions.py', 21536), ('runners/wine_nwjs.py', 21688), ('runners/qsp_mkxp.py', 22505), ('runners/godot_runner.py', 23852), ('runners/love_nw_runner.py', 23994), ('runners/electron_runner.py', 24175), ('support/reports.py', 24292), ('engines/renpy_sdk_xunity.py', 24979), ('translation/arabize_game.py', 25513), ('screen/screen_core.py', 25980), ('ui/cli.py', 27898), ('ui/tk_gui.py', 27963), ('ui/qt_config.py', 28528), ('ui/qt_start.py', 28975), ('ui/widgets_basic.py', 29151), ('ui/widgets_pages.py', 30961), ('ui/screen_overlay.py', 32755), ('ui/web_portal.py', 33474), ('ui/main_window.py', 33525), ('bigscreen/main_bigscreen.py', 33898), ('ui/main_library.py', 34010), ('ui/main_game_page.py', 34889), ('ui/main_game_quality.py', 35848), ('ui/main_operations.py', 35998), ('ui/main_downloads.py', 37199), ('ui/main_game_update.py', 37771), ('ui/main_play.py', 38020), ('ui/main_screen.py', 38511), ('update/main_update.py', 39030), ('ui/main_accounts_media.py', 39173), ('ui/main_stores.py', 39967), ('ui/main_web.py', 40535), ('ui/main_pages.py', 40780), ('ui/main_settings_extra.py', 41747), ('ui/main_nav.py', 42240), ('ui/main_jobs.py', 42444), ('ui/main_editor.py', 43247), ('ui/main_shared.py', 43620), ('bigscreen/gamepad.py', 43946), ('ui/qt_run.py', 44886), ('update/runtime_update.py', 45033), ('update/web_helper.py', 45248), ('update/sync.py', 45611), ('library/shared_library.py', 45832), ('update/icons.py', 46248), ('update/launch.py', 46909)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
