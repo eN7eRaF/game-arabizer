@@ -689,6 +689,10 @@ function windows() {
     }
     return out;
 }
+function exists(id) {  // 0 = كل النوافذ، حتى المخفية والمصغّرة والتي في مساحة أخرى
+    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))) || [];
+    return arr.some(function (w) { return w.kCGWindowNumber === id; });
+}
 function ocr(q) {
     var req = $.VNRecognizeTextRequest.alloc.init;
     req.recognitionLevel = (q.level === 'fast') ? 1 : 0;
@@ -720,7 +724,8 @@ function run(argv) {
             if (!line) continue;
             try {
                 var q = JSON.parse(line);
-                emit(q.cmd === 'windows' ? {windows: windows()} : ocr(q));
+                emit(q.cmd === 'windows' ? {windows: windows()} :
+                     q.cmd === 'exists' ? {exists: exists(q.id)} : ocr(q));
             } catch (e) { emit({error: String(e)}); }
         }
     }
@@ -805,21 +810,96 @@ class _MacHelper:
             pass
 
 
-def _mac_windows():
-    out = []
+def _mac_raw_windows():
     try:
         raw = _MacHelper.call({"cmd": "windows"}, timeout=15).get("windows")
         if raw is None:
             raise RuntimeError
     except Exception:  # noqa — احتياط: الطريقة القديمة (تشغيل لكل طلب)
         raw = _jxa("windows.js", MAC_WINDOWS_JS, [], timeout=15)
-    for w in raw or []:
-        if w.get("layer") or (w.get("alpha") is not None and w["alpha"] < 0.05):
+    return raw or []
+
+
+def mac_displays():
+    """مقاسات الشاشات المتصلة بالنقاط: [(عرض، ارتفاع)]."""
+    import ctypes as C
+
+    class Rect(C.Structure):
+        _fields_ = [("x", C.c_double), ("y", C.c_double), ("w", C.c_double), ("h", C.c_double)]
+    try:
+        cg = C.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        ids, n = (C.c_uint32 * 16)(), C.c_uint32()
+        cg.CGGetActiveDisplayList(16, ids, C.byref(n))
+        cg.CGDisplayBounds.restype = Rect
+        cg.CGDisplayBounds.argtypes = [C.c_uint32]
+        rects = [cg.CGDisplayBounds(ids[i]) for i in range(n.value)]
+        return [(r.w, r.h) for r in rects]
+    except Exception:  # noqa
+        return []
+
+
+_MAC_REGULAR = set()
+
+
+def mac_regular_app(pid):
+    """تطبيق عادي له أيقونة في الـ Dock (لعبة)، لا نافذة نظام (الـ Dock، مركز الإشعارات...)."""
+    if pid in _MAC_REGULAR:
+        return True
+    try:
+        o = _ObjC.get()
+        a = o.send(o.cls("NSRunningApplication"), "runningApplicationWithProcessIdentifier:", o.C.c_void_p,
+                   (o.C.c_int,), int(pid))
+        ok = bool(a) and o.send(o.C.c_void_p(a), "activationPolicy", o.C.c_long) == 0
+    except Exception:  # noqa
+        ok = False
+    if ok:
+        _MAC_REGULAR.add(pid)
+    return ok
+
+
+def _covers_display(w, displays):
+    # الشاشة ذات النتوء: ملء الشاشة قد يبدأ تحته
+    return any(w["w"] >= dw * 0.98 and w["h"] >= dh * 0.92 for dw, dh in displays)
+
+
+def mac_filter_windows(raw, displays, is_app, keep=None):
+    """نوافذ التطبيقات من قائمة النظام. الأصل المستوى 0، لكن اللعبة بملء الشاشة ترفع نافذتها ما دامت نشطة
+    (Wine: ‏26، أو فوق CGShieldingWindowLevel إن غيّرت الدقة؛ وSDL مثلها)، فكانت تختفي من القائمة لحظة العودة
+    للعبة: تتوقف الترجمة بعد أول جملة، ويختار الاختصار النافذة التي خلفها.
+    keep: رقم النافذة التي نتابعها، تُقبل مهما كان مستواها."""
+    out = []
+    for w in raw:
+        if w.get("alpha") is not None and w["alpha"] < 0.05:
+            continue
+        lay = int(w.get("layer") or 0)
+        if lay and int(w["id"]) != keep and not (
+                lay > 0 and _covers_display(w, displays) and is_app(int(w.get("pid") or 0))):
             continue
         out.append({"id": int(w["id"]), "pid": int(w.get("pid") or 0), "owner": w.get("owner") or "",
                     "title": w.get("title") or "", "x": int(w["x"]), "y": int(w["y"]), "w": int(w["w"]),
-                    "h": int(w["h"]), "scale": 1.0})
+                    "h": int(w["h"]), "scale": 1.0, "layer": lay})
     return out  # من الأمام للخلف: أول نافذة هي النشطة
+
+
+def _mac_windows(keep=None):
+    return mac_filter_windows(_mac_raw_windows(), mac_displays(), mac_regular_app, keep)
+
+
+def mac_track(win, wins=None, exists=None, displays=None):
+    """متابعة نافذة اللعبة: (النافذة، "ok") أو (None, "hidden") إن غابت مؤقتاً (مساحة أخرى، مصغّرة)
+    أو (None, "gone") إن أُغلقت. لعبة فتحت نافذة جديدة لملء الشاشة: ننتقل إليها."""
+    wins = _mac_windows(keep=win["id"]) if wins is None else wins
+    for w in wins:
+        if w["id"] == win["id"]:
+            return w, "ok"
+    if exists is None:
+        exists = bool(_MacHelper.call({"cmd": "exists", "id": int(win["id"])}, timeout=15).get("exists"))
+    same = [w for w in wins if w["pid"] == win.get("pid") and w["w"] >= 200 and w["h"] >= 150]
+    if exists:
+        same = [w for w in same if _covers_display(w, mac_displays() if displays is None else displays)]
+    if same:
+        return max(same, key=lambda w: w["w"] * w["h"]), "ok"
+    return None, "hidden" if exists else "gone"
 
 
 class _X11:
@@ -1012,7 +1092,9 @@ def window_by_id(wid, wins=None):
             return {"id": wid, "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g and g[2] > 0 else None
         except Exception:  # noqa
             return None
-    for w in (list_windows() if wins is None else wins):
+    if wins is None:
+        wins = _mac_windows(keep=wid) if sys.platform == "darwin" else list_windows()
+    for w in wins:
         if w["id"] == wid:
             return w
     return None
@@ -1520,9 +1602,14 @@ class _ObjC:
         return f(obj, self.lib.sel_registerName(sel.encode()), *args)
 
 
-def mac_overlay_window(nsview, front_only=False):
+def mac_overlay_level(layer):
+    """مستوى الطبقة: 1000 (شاشة التوقف) يكفي عادةً، وفوق اللعبة نفسها إن حجزت الشاشة (CGShieldingWindowLevel)."""
+    return min(max(1000, int(layer or 0) + 1), 2147483630)
+
+
+def mac_overlay_window(nsview, front_only=False, layer=0):
     """الماك: الطبقة لوحة لا تنشّط البرنامج، في كل المساحات وفوق الألعاب بملء الشاشة.
-    front_only: يعيدها للأمام فقط (تُستدعى مع كل لقطة كي لا تختفي خلف اللعبة)."""
+    front_only: يعيدها للأمام فقط (تُستدعى مع كل لقطة كي لا تختفي خلف اللعبة). layer: مستوى نافذة اللعبة."""
     o = _ObjC.get()
     C = o.C
     win = o.send(C.c_void_p(int(nsview)), "window", C.c_void_p)
@@ -1538,10 +1625,10 @@ def mac_overlay_window(nsview, front_only=False):
             o.send(win, "setBecomesKeyOnlyIfNeeded:", None, (C.c_bool,), True)
         # CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary | CanJoinAllApplications (13+)
         o.send(win, "setCollectionBehavior:", None, (C.c_ulong,), 1 | 16 | 64 | 256 | (1 << 18))
-        o.send(win, "setLevel:", None, (C.c_long,), 1000)  # NSScreenSaverWindowLevel: فوق اللعبة بملء الشاشة
         o.send(win, "setHidesOnDeactivate:", None, (C.c_bool,), False)
         o.send(win, "setIgnoresMouseEvents:", None, (C.c_bool,), True)
         o.send(win, "setHasShadow:", None, (C.c_bool,), False)
+    o.send(win, "setLevel:", None, (C.c_long,), mac_overlay_level(layer))
     o.send(win, "orderFrontRegardless", None)
     return True
 
