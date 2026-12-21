@@ -2,28 +2,147 @@
 # ---------- تحسين الترجمة السريعة بالنموذج المحلي في الخلفية ----------
 # ================= صفحة العمليات (بأسلوب قسم التحميلات) =================
 def build_ops_page(self):
-    w = QtWidgets.QWidget()
+    """«السهل الممتنع»: التعريب الجاري كبيراً (النسبة، المراحل، آخر الجمل)، ثم التنزيلات والانتظار والمكتملة صفوفاً رفيعة."""
+    main_ = self
+
+    class OpsPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            m = 48 if self.width() >= 900 else 28
+            main_.ops_v.setContentsMargins(m, 36, m, 40)
+            main_.ops_cols.setSpacing(56 if self.width() >= 900 else 32)
+    w = OpsPage()
     outer = QtWidgets.QVBoxLayout(w)
-    outer.setContentsMargins(28, 22, 28, 18)
-    head = QtWidgets.QHBoxLayout()
-    head.addWidget(label("العمليات", "h1"))
-    head.addStretch(1)
-    self.ops_hold_cb = QtWidgets.QCheckBox("إيقاف التحسين بالذكاء الاصطناعي في الخلفية")
-    self.ops_hold_cb.toggled.connect(lambda on: self.refine_set_hold(on))
-    head.addWidget(self.ops_hold_cb)
-    head.addWidget(button("➕ إضافة ألعاب للتعريب…", "pillBtn", self.ops_add_menu))
-    outer.addLayout(head)
+    outer.setContentsMargins(0, 0, 0, 0)
     sa = QtWidgets.QScrollArea()
     sa.setWidgetResizable(True)
     sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     inner = QtWidgets.QWidget()
     inner.setObjectName("scrollBody")
-    self.ops_v = QtWidgets.QVBoxLayout(inner)
-    self.ops_v.setContentsMargins(4, 8, 6, 8)
-    self.ops_v.setSpacing(10)
+    v = QtWidgets.QVBoxLayout(inner)
+    v.setSpacing(0)
+    self.ops_v = v
     sa.setWidget(inner)
     outer.addWidget(sa, 1)
+
+    # ---- الرأس: «العمليات»، أو اللعبة التي تُعرّب الآن مع الإيقاف ----
+    hd = QtWidgets.QHBoxLayout()
+    hd.setSpacing(12)
+    tv = QtWidgets.QVBoxLayout()
+    tv.setSpacing(2)
+    self.ops_cap = label("", "pageSub")
+    self.ops_name = ElideLabel("العمليات", "pageH1")
+    self.ops_sub = label("", "pageSub")
+    for x in (self.ops_cap, self.ops_name, self.ops_sub):
+        tv.addWidget(x)
+    hd.addLayout(tv, 1)
+    self.ops_pause_btn = button(" إيقاف مؤقت", "pillBtn", lambda: (self.job_pause(), self.ops_page_refresh(True)),
+                                "يُحفظ ما تُرجم، وتبقى اللعبة أول القائمة حتى تستأنفها")
+    self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
+    self.ops_cancel_btn = button("إلغاء", "quiet", lambda: (self.cancel(), self.ops_page_refresh(True)),
+                                 "يتوقف التعريب، ويُحفظ ما تُرجم")
+    for x in (self.ops_pause_btn, self.ops_cancel_btn):
+        hd.addWidget(x, 0, Qt.AlignmentFlag.AlignVCenter)
+    v.addLayout(hd)
+
+    # ---- النسبة والوقت الباقي، والخط ----
+    job = QtWidgets.QWidget()
+    self.ops_job = job
+    jv = QtWidgets.QVBoxLayout(job)
+    jv.setContentsMargins(0, 30, 0, 0)
+    jv.setSpacing(12)
+    pr = QtWidgets.QHBoxLayout()
+    self.ops_pct = label("", "opsPct")
+    self.ops_eta = label("", "pageSub")
+    pr.addWidget(self.ops_pct)
+    pr.addStretch(1)
+    pr.addWidget(self.ops_eta, 0, Qt.AlignmentFlag.AlignVCenter)
+    jv.addLayout(pr)
+    self.ops_line = ProgressLine(4)
+    jv.addWidget(self.ops_line)
+    # ---- المراحل، وبجانبها آخر الجمل ----
+    cols = QtWidgets.QHBoxLayout()
+    cols.setContentsMargins(0, 22, 0, 0)
+    self.ops_cols = cols
+    self.ops_steps_box = QtWidgets.QWidget()
+    sv = QtWidgets.QVBoxLayout(self.ops_steps_box)
+    sv.setContentsMargins(0, 0, 0, 0)
+    sv.setSpacing(0)
+    self.ops_steps = []
+    for i, t in enumerate(("فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق على ملفات اللعبة")):
+        row = QtWidgets.QFrame()
+        row.setObjectName("opsRow0" if i == 0 else "opsRow")
+        rh = QtWidgets.QHBoxLayout(row)
+        rh.setContentsMargins(0, 14, 0, 14)
+        rh.setSpacing(16)
+        dot = StepDot()
+        rh.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+        rv = QtWidgets.QVBoxLayout()
+        rv.setSpacing(2)
+        nm, sub, ln = label(t, "stepName"), ElideLabel("", "stepSub"), ProgressLine(2)
+        sub.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+        row.setMinimumHeight(78)  # السطر الثاني يظهر لاحقاً: بلا حدّ أدنى تنضغط الصفوف فوق بعضها حتى التحديث التالي
+        for x in (nm, sub):
+            rv.addWidget(x)
+        rv.addSpacing(6)
+        rv.addWidget(ln)
+        ln.setVisible(False)
+        rh.addLayout(rv, 1)
+        sv.addWidget(row)
+        self.ops_steps.append((dot, nm, sub, ln))
+    sv.addStretch(1)
+    cols.addWidget(self.ops_steps_box, 1)
+    rec = QtWidgets.QWidget()
+    self.ops_recent = rec
+    rv = QtWidgets.QVBoxLayout(rec)
+    rv.setContentsMargins(0, 0, 0, 0)
+    rv.setSpacing(4)
+    rv.addWidget(label("تُترجم الآن", "h2"))
+    self.ops_recent_sub = label("آخر الجمل التي وصلت، لترى أن الترجمة تسير كما ينبغي.", "stepSub", True)
+    rv.addWidget(self.ops_recent_sub)
+    rv.addSpacing(6)
+    self.ops_recent_rows = []
+    for i in range(4):
+        row = QtWidgets.QFrame()
+        row.setObjectName("opsRow")
+        rh = QtWidgets.QHBoxLayout(row)
+        rh.setContentsMargins(0, 11, 0, 11)
+        rh.setSpacing(20)
+        ar, en = label("", "recAr", True), label("", "recEn", True)
+        ar.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+        en.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+        for x in (ar, en):
+            x.setTextFormat(Qt.TextFormat.PlainText)
+            rh.addWidget(x, 1)
+        rv.addWidget(row)
+        self.ops_recent_rows.append((row, ar, en))
+    rv.addStretch(1)
+    cols.addWidget(rec, 1)
+    jv.addLayout(cols)
+    v.addWidget(job)
+
+    # ---- سجل العملية: للتشخيص، مطوي ----
+    self.ops_log_btn = button("سجل التفاصيل", "quiet", lambda: (self.ops_log.setVisible(self.ops_log.isHidden()),
+                                                               self.ops_log_sync()))
+    v.addSpacing(8)
+    v.addWidget(self.ops_log_btn, 0, Qt.AlignmentFlag.AlignLeft)
+    self.ops_log = QtWidgets.QPlainTextEdit()
+    self.ops_log.setObjectName("opsLog")
+    self.ops_log.setReadOnly(True)
+    self.ops_log.setFixedHeight(180)
+    self.ops_log.setMaximumBlockCount(3000)
+    self.ops_log.hide()
+    v.addWidget(self.ops_log)
+
+    self.ops_list = QtWidgets.QVBoxLayout()  # الأقسام: يُعاد بناؤها حين تتغير القوائم
+    self.ops_list.setSpacing(0)
+    v.addLayout(self.ops_list)
+    v.addSpacing(28)
+    self.ops_hold_cb = QtWidgets.QCheckBox("إيقاف التحسين بالذكاء الاصطناعي في الخلفية")
+    self.ops_hold_cb.toggled.connect(lambda on: self.refine_set_hold(on))
+    v.addWidget(self.ops_hold_cb)
+    v.addStretch(1)
     self.ops_page = w
     self.ops_sig = None
     self.ops_rows = {}
@@ -32,11 +151,21 @@ def build_ops_page(self):
     t.start(1000)
     return w
 
+def ops_log_sync(self, line=None):
+    """سطر جديد في السجل المفتوح، أو إعادة ملئه كله (line=None)."""
+    if getattr(self, "ops_page", None) is None:
+        return
+    self.ops_log_btn.setVisible(bool(self.job_log))
+    if self.ops_log.isHidden():
+        return
+    if line is None:
+        self.ops_log.setPlainText("\n".join(self.job_log))
+    else:
+        self.ops_log.appendPlainText(line)
+
 def ops_items(self):
     """[(القسم، المفتاح، الجذر، النوع)] بالترتيب المعروض."""
     out = []
-    if self.busy and getattr(self, "job_root", None):
-        out.append(("run", ("job", self.job_root), self.job_root, "تعريب"))
     if self.refine_root:
         out.append(("run", ("ref", self.refine_root), self.refine_root, "تحسين"))
     batch = list(getattr(self, "batch", None) or [])
@@ -49,19 +178,17 @@ def ops_items(self):
     return out
 
 def ops_section(self, title, n, extra=None):
-    h = QtWidgets.QHBoxLayout()
-    h.setContentsMargins(0, 14, 0, 2)
-    h.setSpacing(12)
-    h.addWidget(label(title, "secTitle"))
+    f = QtWidgets.QFrame()
+    h = QtWidgets.QHBoxLayout(f)
+    h.setContentsMargins(0, 30, 0, 8)
+    h.setSpacing(8)
+    h.addWidget(label(title, "h2"))
     if n:
-        h.addWidget(label("(%d)" % n, "secCount"), 0, Qt.AlignmentFlag.AlignBottom)
-    line = QtWidgets.QFrame()
-    line.setObjectName("hline")
-    line.setFixedHeight(1)
-    h.addWidget(line, 1, Qt.AlignmentFlag.AlignVCenter)
+        h.addWidget(label(str(n), "tabCount"))
+    h.addStretch(1)
     if extra is not None:
         h.addWidget(extra, 0, Qt.AlignmentFlag.AlignVCenter)
-    return h
+    return f
 
 def ops_clear_done(self, i=None):
     """مسح المكتملة: عنصر واحد أو الكل (مثل «مسح» في قائمة التنزيلات)."""
@@ -72,57 +199,107 @@ def ops_clear_done(self, i=None):
     self.ops_page_refresh(True)
 
 def ops_row(self, sect, key, root, kind):
-    card_ = QtWidgets.QFrame()
-    card_.setObjectName("bigCard")
-    h = QtWidgets.QHBoxLayout(card_)
-    h.setContentsMargins(14, 10, 14, 10)
-    h.setSpacing(14)
-    art = WideArt(radius=10)
-    art.setFixedSize(150, 70)
-    e = lib_get(root) or {"path": root, "name": game_name(root)}
-    try:
-        art.set_image(find_wide(e, allow_net=False), e.get("name"))
-    except Exception:  # noqa
-        art.set_image(None, e.get("name"))
-    h.addWidget(art)
-    mid = QtWidgets.QVBoxLayout()
-    mid.setSpacing(4)
-    top = QtWidgets.QHBoxLayout()
-    top.addWidget(label(e.get("name") or game_name(root), "cardTitle"))
-    top.addWidget(pill(kind, "ok" if kind == "تعريب" else None))
-    top.addStretch(1)
-    mid.addLayout(top)
-    info = label("", "muted")
-    mid.addWidget(info)
-    bar = ProgressLine(3)
+    """صف رفيع: اسم اللعبة، وما يحدث لها خافتاً، وأزرار برموز في الطرف."""
+    row = QtWidgets.QFrame()
+    row.setObjectName("opsRow")
+    v = QtWidgets.QVBoxLayout(row)
+    v.setContentsMargins(0, 9, 0, 9)
+    v.setSpacing(6)
+    h = QtWidgets.QHBoxLayout()
+    h.setSpacing(16)
+    v.addLayout(h)
+    e = lib_get(root) or {}
+    nm = ElideLabel(e.get("name") or game_name(root), "rowName")
+    h.addWidget(nm, 2)
+    info = ElideLabel("", "rowInfo")
+    h.addWidget(info, 3)
+    bar = ProgressLine(2)
     bar.setVisible(sect == "run")
-    mid.addWidget(bar)
-    h.addLayout(mid, 1)
-    btns = QtWidgets.QHBoxLayout()
-    btns.setSpacing(6)
+    v.addWidget(bar)
+
+    def ico(ic, tip, cb):
+        b = QtWidgets.QToolButton()
+        b.setObjectName("rowIcon")
+        b.setIcon(make_icon(ic, colors["muted"], 20))
+        b.setIconSize(QtCore.QSize(18, 18))
+        b.setFixedSize(36, 36)
+        b.setToolTip(tip)
+        b.setAccessibleName(tip)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.clicked.connect(lambda *_: cb())
+        h.addWidget(b)
     k0 = key[0]
-    if k0 == "job":
-        btns.addWidget(button("⏸ إيقاف مؤقت", None, lambda: (self.job_pause(), self.ops_page_refresh(True))))
-        btns.addWidget(button("⏹ إيقاف", "danger", lambda: (self.cancel(), self.ops_page_refresh(True))))
-    elif k0 == "ref":
-        btns.addWidget(button("⏸ إيقاف مؤقت", None, lambda: (self.refine_pause_current(), self.ops_page_refresh(True))))
+    if k0 == "ref":
+        ico("pause", "إيقاف مؤقت", lambda: (self.refine_pause_current(), self.ops_page_refresh(True)))
     elif k0 in ("jq", "rq"):
         paused = root in (self.jq_paused if k0 == "jq" else self.refine_paused)
-        btns.addWidget(button("▶ استئناف" if paused else "⏸ إيقاف مؤقت", None,
-                              lambda k0=k0, root=root: self.ops_toggle(k0, root)))
-        btns.addWidget(button("⬆", None, lambda k0=k0, root=root: self.ops_move(k0, root, -1), "تقديم في القائمة"))
-        btns.addWidget(button("⬇", None, lambda k0=k0, root=root: self.ops_move(k0, root, 1), "تأخير في القائمة"))
-        btns.addWidget(button("إزالة", None, lambda k0=k0, root=root: self.ops_remove(k0, root)))
+        ico("play" if paused else "pause", "استئناف" if paused else "إيقاف مؤقت", lambda: self.ops_toggle(k0, root))
+        ico("arrow_up", "تقديم في القائمة", lambda: self.ops_move(k0, root, -1))
+        ico("arrow_down", "تأخير في القائمة", lambda: self.ops_move(k0, root, 1))
+        ico("close", "إزالة من القائمة", lambda: self.ops_remove(k0, root))
     else:
-        btns.addWidget(button("فتح", None, lambda root=root: self.open_game(root)))
-        x = button("✕", None, lambda i=key[1]: self.ops_clear_done(i), "إزالة من القائمة")
-        x.setFixedWidth(40)
-        btns.addWidget(x)
-    h.addLayout(btns)
-    card_._info, card_._bar, card_._key = info, bar, key
-    return card_
+        h.addWidget(button("فتح", "quiet", lambda: self.open_game(root)))
+        ico("close", "إزالة من القائمة", lambda: self.ops_clear_done(key[1]))
+    row._info, row._bar, row._key = info, bar, key
+    return row
+
+def ops_job_sync(self):
+    """رأس الصفحة والتعريب الجاري: يُحدَّث كل ثانية ومع كل دفعة، بلا إعادة بناء."""
+    root = getattr(self, "job_root", None)
+    run = bool(self.busy)
+    self.ops_job.setVisible(run)
+    self.ops_cap.setVisible(run)
+    self.ops_sub.setVisible(not run)
+    self.ops_pause_btn.setVisible(run and bool(root))  # ترجمة نصوص المراجعة لا تُستأنف من القائمة
+    self.ops_cancel_btn.setVisible(run)
+    self.ops_log_btn.setVisible(bool(self.job_log))
+    if not run:
+        self.ops_name.setText("العمليات")
+        n = len(self.jq)
+        self.ops_sub.setText("لا شيء يعمل الآن" + ("، وفي الانتظار " + ar_n(n, "لعبة", "لعبتان", "ألعاب", "لعبة") if n else ""))
+        return
+    root = root or self.job_log_root or ""
+    e = lib_get(root) or {}
+    d, n = getattr(self, "job_prog", (0, 0))
+    i = min(getattr(self, "job_stage", 0), len(self.ops_steps) - 1)
+    stopping = self.stop.is_set()
+    self.ops_cap.setText("يتوقف الآن" if stopping else "يُعرّب الآن" if self.job_root else "تُترجم نصوص المراجعة")
+    self.ops_name.setText(e.get("name") or game_name(root))
+    self.ops_pct.setText("%d٪" % (d * 100 // n) if n else "…")
+    prov = PROVIDER_SPECS.get(cfg.get("provider", "google"), {}).get("name", "")
+    left = job_eta_text(time.time() - self.t0, d, n) if i == 2 else ""
+    self.ops_eta.setText("يُحفظ ما تُرجم" if stopping else "، ".join(x for x in (left, prov and "بخدمة " + prov) if x))
+    self.ops_line.setRange(0, n or 0)
+    self.ops_line.setValue(d if n else 0)
+    self.ops_steps_box.setVisible(bool(self.job_root))
+    subs = [e.get("label") or "", ar_texts(self.job_total) if self.job_total else "",
+            "{:,} من {:,}".format(d, n) if n and i == 2 else "", "يُحفظ الأصل قبل أي تعديل"]
+    for k, (dot, nm, sub, ln) in enumerate(self.ops_steps):
+        st = "done" if k < i else "now" if k == i else "wait"
+        dot.set_state(st)
+        if nm.property("state") != st:
+            nm.setProperty("state", st)
+            repolish(nm)
+        txt = subs[k] or (self.job_status if k == i else "")
+        sub.setText(txt)
+        sub.setVisible(bool(txt))
+        ln.setVisible(k == i == 2)
+        ln.setRange(0, n or 0)
+        ln.setValue(d if n else 0)
+    try:
+        rec = list(getattr(self.stop, "recent", None) or ())[::-1][:len(self.ops_recent_rows)]
+    except RuntimeError:  # المترجم أضاف إليها في اللحظة نفسها
+        return
+    self.ops_recent_sub.setText("آخر الجمل التي وصلت، لترى أن الترجمة تسير كما ينبغي." if rec else
+                                "تظهر هنا آخر الجمل بعد أول دفعة.")
+    for k, (row, ar, en) in enumerate(self.ops_recent_rows):
+        row.setVisible(k < len(rec))
+        if k < len(rec) and en.text() != rec[k][0]:
+            en.setText(rec[k][0].strip())
+            ar.setText(rec[k][1].strip())
 
 def ops_page_refresh(self, force=False):
+    self.ops_job_sync()
     items = self.ops_items()
     dls = self.dl_section_items()
     sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))] + \
@@ -131,42 +308,35 @@ def ops_page_refresh(self, force=False):
         [("chk", "check" in self.dl_busy_ops)]
     if force or sig != self.ops_sig:
         self.ops_sig = sig
-        while self.ops_v.count():
-            it = self.ops_v.takeAt(0)
+        while self.ops_list.count():
+            it = self.ops_list.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
-            elif it.layout():
-                lay = it.layout()
-                while lay.count():
-                    x = lay.takeAt(0)
-                    if x.widget():
-                        x.widget().deleteLater()
         self.ops_rows = {}
         if dls:  # التنزيلات أولاً (تظهر فقط إن حمّلت ألعاباً من المنصات)
-            chk = button("⏳ جارٍ الفحص…" if "check" in self.dl_busy_ops else "⬆ فحص التحديثات", "pillBtn",
+            chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
                          lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
             chk.setEnabled("check" not in self.dl_busy_ops)
-            self.ops_v.addLayout(self.ops_section("التنزيلات", len(dls), chk))
+            self.ops_list.addWidget(self.ops_section("التنزيلات", len(dls), chk))
             for j in dls:
                 row = self.dl_row(j)
                 self.ops_rows[("dl", j["key"])] = row
-                self.ops_v.addWidget(row)
-        names = {"run": "يعمل الآن", "queue": "قائمة الانتظار", "done": "المكتملة"}
+                self.ops_list.addWidget(row)
+        names = {"run": "يُحسَّن في الخلفية", "queue": "في الانتظار", "done": "المكتملة"}
         for sect in ("run", "queue", "done"):
             rows = [x for x in items if x[0] == sect]
-            clr = None
-            if sect == "done" and rows:
-                clr = button("🧹  مسح المكتملة", "pillBtn", lambda: self.ops_clear_done(), "إزالة كل العمليات المكتملة من القائمة")
-            self.ops_v.addLayout(self.ops_section(names[sect], len(rows), clr))
+            if not rows and sect != "queue":
+                continue
+            extra = {"queue": lambda: button("أضف ألعاباً", "goldLink", self.ops_add_menu, "ألعاب من مكتبتك تُعرّب بالدور"),
+                     "done": lambda: button("مسح المكتملة", "goldLink", lambda: self.ops_clear_done())}.get(sect)
+            self.ops_list.addWidget(self.ops_section(names[sect], len(rows), extra and extra()))
             if not rows:
-                self.ops_v.addWidget(label({"run": "لا توجد عملية تعمل الآن.",
-                                            "queue": "القائمة فارغة.",
-                                            "done": "لا شيء بعد في هذه الجلسة."}[sect], "muted"))
+                self.ops_list.addWidget(label("لا ألعاب في الانتظار.", "muted"))
             for s_, k, root, kind in rows:
                 row = self.ops_row(s_, k, root, kind)
                 self.ops_rows[k] = row
-                self.ops_v.addWidget(row)
-        self.ops_v.addStretch(1)
+                self.ops_list.addWidget(row)
     self.ops_hold_cb.blockSignals(True)
     self.ops_hold_cb.setChecked(bool(self.refine_hold))
     self.ops_hold_cb.blockSignals(False)
@@ -175,31 +345,26 @@ def ops_page_refresh(self, force=False):
         try:
             if k[0] == "dl":
                 self.dl_row_tick(row)
-            elif k[0] == "job":
-                d, n = getattr(self, "job_prog", (0, 0))
-                st = STAGES[min(getattr(self, "job_stage", 0), len(STAGES) - 1)]
-                row._info.setText("%s%s" % (st, ("   %s / %s" % ("{:,}".format(d), "{:,}".format(n))) if n else ""))
-                row._bar.setRange(0, n or 0)
-                row._bar.setValue(d if n else 0)
             elif k[0] == "ref":
                 ri = self.refine_info
                 if ri:
                     _, _, how, d, n = ri
-                    row._info.setText("تحسين %s   %s / %s" % (how, "{:,}".format(d), "{:,}".format(n)))
+                    row._info.setText("%s، %s" % (how, "{:,} من {:,}".format(d, n)))
                     row._bar.setRange(0, n or 0)
                     row._bar.setValue(d)
             elif k[0] == "jq":
                 b = list(getattr(self, "batch", None) or [])
-                row._info.setText("⏸ موقوفة — اضغط «استئناف» لتعود للدور" if k[1] in self.jq_paused else
-                                  ("ضمن «تحديث الكل»" if k[1] in b and k[1] not in self.jq else
-                                   "⌛ في الانتظار — رقم %d" % (self.jq.index(k[1]) + 1 if k[1] in self.jq else 0)))
+                q = [p for p in self.jq if p not in self.jq_paused]
+                row._info.setText("موقوفة، اضغط ▶ لتعود للدور" if k[1] in self.jq_paused else
+                                  "ضمن «تحديث الكل»" if k[1] in b and k[1] not in self.jq else
+                                  ("بعد هذه اللعبة" if self.busy else "تبدأ الآن") if q and q[0] == k[1] else "بعدها")
             elif k[0] == "rq":
-                row._info.setText("⏸ موقوفة" if k[1] in self.refine_paused else
-                                  ("⏸ التحسين موقوف كلياً" if self.refine_hold else
-                                   ("⌛ تبدأ بعد انتهاء التعريب" if self.busy else "⌛ في الانتظار")))
+                row._info.setText("تحسين الترجمة: " + (
+                    "موقوف" if k[1] in self.refine_paused or self.refine_hold else
+                    "بعد انتهاء التعريب" if self.busy else "في الانتظار"))
             else:
                 _, _, msg, t = self.ops_done[k[1]]
-                row._info.setText("%s   •   %s" % (msg[:90], time.strftime("%H:%M", time.localtime(t))))
+                row._info.setText("%s، %s" % (msg.lstrip("✔⚠✘■ ")[:90], time.strftime("%H:%M", time.localtime(t))))
         except (RuntimeError, IndexError, ValueError, OSError, KeyError):
             pass
 
@@ -300,27 +465,9 @@ def ops_refresh(self):
             self.ops_page_refresh()
         except RuntimeError:
             pass
-    d = getattr(self, "ops_dlg", None)
-    if d is not None:
-        try:
-            d.refresh()
-        except RuntimeError:
-            self.ops_dlg = None
 
 def open_ops(self):
     self.go(5)
-    return
-    if self.ops_dlg is not None:
-        try:
-            self.ops_dlg.show()
-            self.ops_dlg.raise_()
-            self.ops_dlg.activateWindow()
-            self.ops_dlg.refresh()
-            return
-        except RuntimeError:
-            self.ops_dlg = None
-    self.ops_dlg = OpsDialog(self)
-    self.ops_dlg.show()
 
 def resume_refines(self):
     if self.busy or self.refine_hold:
@@ -359,8 +506,7 @@ def _next_refine(self):
 
     def prog(d, n):
         self.refine_info = (root, name, how, d, n)
-        self.bridge.ui.emit(lambda: (self.refine_lbl.setText("✨ تحسين ترجمة %s %s: %d / %d" % (name, how, d, n)),
-                                     self.refine_lbl.show()))
+        self.bridge.ui.emit(self.rail_job.sync)
     cb = Callbacks(log=lambda m: None, status=lambda m: None, progress=prog, stop=stop)
     prog(0, total[0])
 
@@ -374,7 +520,7 @@ def _next_refine(self):
         def done():
             self.refine_root = None
             self.refine_info = None
-            self.refine_lbl.hide()
+            self.rail_job.sync()
             self.ops_refresh()
             if err:
                 self.statusBar().showMessage("تعذر تحسين ترجمة %s: %s" % (name, friendly_error(err)), 10000)
@@ -718,7 +864,8 @@ def set_play_state(self, p, state):
     bb = getattr(self, "big_play", None)  # الزر الكبير في وضع الشاشة الكبيرة
     if bb is not None:
         try:
-            bb.setText({"running": "■  إنهاء اللعبة", "starting": "…  جاري التشغيل"}.get(state, "▶  العب"))
+            bb.setText({"running": " إنهاء اللعبة", "starting": " جاري التشغيل…"}.get(state, " العب"))
+            bb.setIcon(make_icon("stop" if state == "running" else "play", colors["on_accent"], 28))
             bb.setEnabled(state != "starting" and os.path.exists(p))
         except RuntimeError:
             self.big_play = None

@@ -28,6 +28,7 @@ def build_home(self):
             m = 48 if w >= 900 else 28
             outer.setContentsMargins(m - 14, 32, m, 0)  # شريط التمرير (يساراً) في الهامش لا فوق الأغلفة
             main_.lib_search.setFixedWidth(300 if w >= 900 else 220)
+            main_.lib_kbd_sync()
     page = HomePage()
     self.home_page = page
     outer = QtWidgets.QVBoxLayout(page)
@@ -47,10 +48,16 @@ def build_home(self):
     hdr_box.addLayout(tv, 1)
     self.lib_search = QtWidgets.QLineEdit()
     self.lib_search.setObjectName("searchBox")
-    self.lib_search.setPlaceholderText("ابحث عن لعبة")
+    self.lib_search.setPlaceholderText("ابحث عن لعبة أو جملة مترجمة")
     self.lib_search.setClearButtonEnabled(True)
     self.lib_search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
     self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
+    self.lib_hits = ("", {})  # (البحث، {مجلد اللعبة: الجملة}) من ترجمات الألعاب المحفوظة
+    self.lib_text_t = QtCore.QTimer(page)
+    self.lib_text_t.setSingleShot(True)
+    self.lib_text_t.setInterval(450)
+    self.lib_text_t.timeout.connect(self.lib_text_search)
+    self.lib_search.textChanged.connect(lambda *_: self.lib_text_t.start())
     kl = QtWidgets.QHBoxLayout(self.lib_search)  # تلميح الاختصار داخل الحقل، يختفي مع أول حرف
     kl.setContentsMargins(10, 0, 10, 0)
     kl.addStretch(1)
@@ -60,7 +67,7 @@ def build_home(self):
     kbd.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     kl.addWidget(kbd)
     self.lib_kbd = kbd
-    self.lib_search.textChanged.connect(lambda t_: kbd.setVisible(not t_ and not BIGMODE["on"]))
+    self.lib_search.textChanged.connect(lambda *_: self.lib_kbd_sync())
     hdr_box.addWidget(self.lib_search, 0, Qt.AlignmentFlag.AlignVCenter)
     self.main_btn = button(" أضف لعبة", "white", None, "إضافة لعبة لمكتبتك (Ctrl+O لاختيار مجلد)")
     add_menu = QtWidgets.QMenu(self.main_btn)
@@ -77,78 +84,6 @@ def build_home(self):
     self.lib_filter = {"part": "wait", "none": "wait"}.get(f0, f0 if f0 in ("all", "done", "wait") else "all")
     self.lib_source = "all"
     self.lib_sort = max(0, min(int(cfg.get("lib_sort", 0) or 0), len(self.LIB_SORTS) - 1))
-
-    # بطاقة التقدم (تصميم مضغوط: مؤشر دائري، العنوان والحالة، النسبة، ثم المراحل والشريط)
-    self.prog_card = card()
-    self.prog_card.setObjectName("progCard")
-    pv = QtWidgets.QVBoxLayout(self.prog_card)
-    pv.setContentsMargins(16, 12, 16, 12)
-    pv.setSpacing(8)
-    self.pbar = ProgressLine(3)
-    top = QtWidgets.QHBoxLayout()
-    top.setSpacing(12)
-    self.job_spin = SpinRing(self.pbar, lambda: getattr(main_, "busy", False), 40)
-    top.addWidget(self.job_spin, 0, Qt.AlignmentFlag.AlignVCenter)
-    tcol = QtWidgets.QVBoxLayout()
-    tcol.setSpacing(1)
-    self.job_title = label("", "progTitle")
-    tcol.addWidget(self.job_title)
-    self.status_lbl = label("", "progSub")
-    self.status_lbl.setMinimumWidth(10)
-    self.status_lbl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-    tcol.addWidget(self.status_lbl)
-    top.addLayout(tcol, 1)
-    self.pct_lbl = label("", "progPct")
-    top.addWidget(self.pct_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
-
-    def _ibtn(ic, tip, cb, danger=False):
-        b = QtWidgets.QToolButton()
-        b.setObjectName("progBtnDanger" if danger else "progBtn")
-        b.setIcon(make_icon(ic, "#FF8A8A" if danger else "#C9CDD6", 18))
-        b.setIconSize(QtCore.QSize(16, 16))
-        b.setFixedSize(32, 32)
-        b.setToolTip(tip)
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.clicked.connect(lambda *_: cb())
-        return b
-    top.addWidget(_ibtn("list", "العمليات", lambda: self.open_ops()))
-    self.cancel_btn = _ibtn("square", "إيقاف", self.cancel, True)
-    top.addWidget(self.cancel_btn)
-    self.close_prog = _ibtn("close", "إخفاء", lambda: self.prog_card.hide())
-    top.addWidget(self.close_prog)
-    pv.addLayout(top)
-    pv.addWidget(self.pbar)
-    st = QtWidgets.QHBoxLayout()
-    st.setSpacing(6)
-    self.stage_lbls = []
-    for i, s_ in enumerate(STAGES):
-        lb = label("%d  %s" % (i + 1, s_), "stage")
-        st.addWidget(lb)
-        self.stage_lbls.append(lb)
-        if i < len(STAGES) - 1:
-            ln = QtWidgets.QFrame()
-            ln.setObjectName("stageLine")
-            ln.setFixedSize(14, 2)
-            st.addWidget(ln, 0, Qt.AlignmentFlag.AlignVCenter)
-    st.addStretch(1)
-    self.eta_lbl = label("", "progSub")
-    st.addWidget(self.eta_lbl)
-    pv.addLayout(st)
-
-    def _pct():
-        r = self.pbar.ratio()
-        self.pct_lbl.setText("" if r is None else "%d%%" % int(round(r * 100)))
-    self.pbar.changed.connect(_pct)
-    self.log_toggle = button("عرض التفاصيل ▾", "link", self.toggle_log)
-    self.log_toggle.setObjectName("progLink")
-    pv.addWidget(self.log_toggle, 0, Qt.AlignmentFlag.AlignRight)
-    self.logw = QtWidgets.QPlainTextEdit()
-    self.logw.setReadOnly(True)
-    self.logw.setMaximumHeight(150)
-    self.logw.hide()
-    pv.addWidget(self.logw)
-    self.prog_card.hide()
-    left.addWidget(self.prog_card)
 
     # حالة فارغة: منطقة إفلات كبيرة
     self.home_stack = QtWidgets.QStackedWidget()
@@ -199,7 +134,16 @@ def build_home(self):
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
     left.addWidget(self.home_stack, 1)
-    return page
+    holder = QtWidgets.QWidget()  # المكتبة المعتادة، وبدلها صف الأغلفة في الشاشة الكبيرة
+    hv = QtWidgets.QVBoxLayout(holder)
+    hv.setContentsMargins(0, 0, 0, 0)
+    hv.addWidget(page)
+    self.shelf = BigShelf(self)
+    self.shelf.hide()
+    hv.addWidget(self.shelf)
+    self.big_col.shelf = self.shelf
+    self.big_grid = False
+    return holder
 
 
 def build_accounts_side(self):
@@ -813,6 +757,34 @@ def relocate_game(self, p):
     self.statusBar().showMessage("✔ حُدّث مكان اللعبة، وانتقل معها تعريبها وبياناتها", 8000)
     self.open_game(new)
 
+def lib_kbd_sync(self):
+    """تلميح Ctrl+K: يختفي مع أول حرف، وحين يضيق الحقل فيقع فوق نصه."""
+    self.lib_kbd.setVisible(not self.lib_search.text() and not BIGMODE["on"] and self.lib_search.width() >= 300)
+
+def lib_text_search(self):
+    """جملة مترجمة: في أي لعبة ظهرت؟ نقرأ ترجمات الألعاب المحفوظة في الخلفية، بعد توقف الكتابة بلحظة."""
+    q = self.lib_search.text().strip().lower()
+    if len(q) < 3 or self.lib_hits[0] == q:
+        return
+    paths = [x["path"] for x in lib_load() if x.get("path")]
+
+    def job():
+        hits = {}
+        for p in paths:
+            if self.lib_search_q != q:
+                return
+            hit = lib_text_find(p, q)
+            if hit:
+                hits[p] = hit
+
+        def done():
+            if self.lib_search.text().strip().lower() == q:
+                self.lib_hits = (q, hits)
+                self.refresh_library()
+        self.bridge.ui.emit(done)
+    self.lib_search_q = q
+    threading.Thread(target=job, daemon=True).start()
+
 def refresh_library(self):
     """إعادة بناء المكتبة بعد انتهاء الحدث الحالي (حذف بطاقة وقائمتها مفتوحة يسبب انهيار Qt)."""
     if getattr(self, "_refresh_pending", False):
@@ -835,7 +807,8 @@ def _do_refresh_library(self):
     q = str(self.lib_search.text()).strip().lower() if hasattr(self, "lib_search") else ""
     q = "" if q.startswith("<") else q
     if q:
-        items = [x for x in items if q in x.get("name", "").lower()]
+        hits = self.lib_hits[1] if self.lib_hits[0] == q else {}
+        items = [x for x in items if q in x.get("name", "").lower() or x.get("path") in hits]
     self.lib_tabs_sync(items)
     if self.lib_source != "all":
         items = [x for x in items if game_source_name(x) == self.lib_source]
@@ -855,7 +828,16 @@ def _do_refresh_library(self):
     else:
         items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
     self.home_stack.setCurrentIndex(1 if every else 0)
+    if BIGMODE["on"]:
+        self.shelf.set_items(items)
+    self.big_shelf_sync()
     self.update_home_hero(every)
+    if q:
+        self.lib_count.setText("%s لهذا البحث" % ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") if items else
+                               "لا نتائج لهذا البحث")
+        one = next(iter(hits.values()), "") if len(hits) == 1 else ""
+        if one:
+            self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
     if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
         self.cont_card.hide()
     for w in self.sections:

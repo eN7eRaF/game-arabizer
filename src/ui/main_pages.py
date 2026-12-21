@@ -1,153 +1,315 @@
 # @arabizer-part indent=8
 # ================= صفحة المراجعة =================
 def build_editor(self):
-    page = QtWidgets.QWidget()
+    main_ = self
+
+    class EdPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            w = self.width()
+            m = 48 if w >= 900 else 28
+            v.setContentsMargins(m, 36, m, 20)
+            body.setSpacing(36 if w >= 900 else 20)
+            main_.ed_gloss.setVisible(w >= 1000)  # ضيقة: المسرد من صفحته، والجمل تأخذ العرض كله
+            main_.search.setFixedWidth(300 if w >= 900 else 210)
+    page = EdPage()
     v = QtWidgets.QVBoxLayout(page)
-    v.setContentsMargins(24, 20, 24, 16)
-    v.setSpacing(10)
+    v.setSpacing(18)
     hdr = QtWidgets.QHBoxLayout()
-    self.ed_title = label("مراجعة الترجمة", "h1")
-    hdr.addWidget(self.ed_title, 1)
-    self.ed_stats = label("", "muted")
-    hdr.addWidget(self.ed_stats)
+    hdr.setSpacing(12)
+    tv = QtWidgets.QVBoxLayout()
+    tv.setSpacing(0)
+    tv.addWidget(label("مراجعة الترجمة", "pageH1"))
+    self.ed_title = ElideLabel("", "pageSub")
+    tv.addWidget(self.ed_title)
+    hdr.addLayout(tv, 1)
+    self.search = QtWidgets.QLineEdit()
+    self.search.setObjectName("searchBox")
+    self.search.setPlaceholderText("ابحث في الأصل أو الترجمة")
+    self.search.setToolTip("Ctrl+F")
+    self.search.setClearButtonEnabled(True)
+    self.search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+    self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
+    hdr.addWidget(self.search, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.save_btn = button("احفظ على اللعبة", "white", self.save_to_game, "يكتب تعديلاتك في ملفات اللعبة (Ctrl+S)")
+    self.save_btn.hide()  # يظهر حين توجد تعديلات لم تُكتب في اللعبة
+    hdr.addWidget(self.save_btn, 0, Qt.AlignmentFlag.AlignVCenter)
     v.addLayout(hdr)
 
-    tb = QtWidgets.QHBoxLayout()
-    self.search = QtWidgets.QLineEdit()
-    self.search.setPlaceholderText("🔍 ابحث في الأصل أو الترجمة...  (Ctrl+F)")
-    self.search.setClearButtonEnabled(True)
-    self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
-    tb.addWidget(self.search, 2)
-    self.filter_cb = QtWidgets.QComboBox()
-    self.filter_cb.addItems(["كل النصوص", "غير المترجمة", "المترجمة", "مشاكل الوسوم ⚠", "🚩 المُبلّغ عنها (F8)"])
-    self.filter_cb.setToolTip("🚩: الجمل التي ضغطت عليها F8 داخل اللعبة لأنها غلط. تختفي من القائمة بعد تعديلها.")
-    self.filter_cb.currentIndexChanged.connect(lambda i: (self.fmodel.set(mode=i), self.update_stats()))
-    tb.addWidget(self.filter_cb)
-    tb.addWidget(button("🌐 ترجمة المحدد", None, self.translate_selected, "ترجمة الأسطر المحددة آلياً من جديد"))
-    tb.addWidget(button("ترجمة الناقص", None, self.translate_missing, "ترجمة كل ما لم يُترجم بعد"))
-    tb.addWidget(button("بحث واستبدال", None, self.find_replace))
-    more = QtWidgets.QToolButton()
-    more.setText("⋯ المزيد")
-    more.setObjectName("more")
-    more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-    menu = QtWidgets.QMenu(more)
-    menu.addAction("تصدير CSV (للترجمة في Excel)", lambda *_: self.export_csv())
-    menu.addAction("استيراد CSV", lambda *_: self.import_csv())
-    menu.addSeparator()
-    menu.addAction("فتح ملفات نصوص يدوياً...", lambda *_: self.open_manual())
-    menu.addAction("مسح الترجمات المحددة", lambda *_: self.clear_selected())
-    more.setMenu(menu)
-    tb.addWidget(more)
-    self.save_btn = button("حفظ على اللعبة", "white", self.save_to_game, "Ctrl+S")
-    tb.addWidget(self.save_btn)
-    v.addLayout(tb)
-
-    split = QtWidgets.QSplitter(Qt.Orientation.Vertical)
     self.model = TextModel()
     self.model.edited.connect(self.mark_dirty)
     self.fmodel = FilterModel()
     self.fmodel.setSourceModel(self.model)
+    # ---- التبويبات وإعادة الترجمة ----
+    bar = QtWidgets.QWidget()
+    self.ed_bar = bar
+    tb = QtWidgets.QHBoxLayout(bar)
+    tb.setContentsMargins(0, 0, 0, 0)
+    tb.setSpacing(12)
+    tabs = QtWidgets.QHBoxLayout()
+    tabs.setSpacing(22)
+    self.ed_tabs = {}
+    for k, t in (("all", "الكل"), ("look", "تحتاج نظرة"), ("edited", "عدّلتها"), ("none", "لم تُترجم")):
+        b = SourceTab(t, 0)
+        b.clicked.connect(lambda *_, k=k: self.ed_filter(k))
+        tabs.addWidget(b)
+        self.ed_tabs[k] = b
+    self.ed_tabs["look"].setToolTip("وسوم أو رموز ناقصة في الترجمة، وما أبلغت عنه بـ F8 داخل اللعبة")
+    tb.addLayout(tabs)
+    tb.addStretch(1)
+    self.ed_retr = button("", "pillBtn", self.ed_retranslate)
+    tb.addWidget(self.ed_retr)
+    more = QtWidgets.QToolButton()
+    more.setIcon(make_icon("dots", colors["muted"], 20))
+    more.setObjectName("more")
+    more.setToolTip("المزيد")
+    more.setAccessibleName("المزيد")
+    more.setFixedHeight(42)
+    more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+    menu = QtWidgets.QMenu(more)
+    menu.addAction("ترجم ما لم يُترجم", lambda *_: self.translate_missing())
+    menu.addAction("أعد ترجمة المحدد", lambda *_: self.translate_selected())
+    menu.addAction("مسح الترجمات المحددة", lambda *_: self.clear_selected())
+    menu.addSeparator()
+    menu.addAction("بحث واستبدال…", lambda *_: self.find_replace())
+    menu.addAction("اعرض المترجمة فقط", lambda *_: self.ed_filter("done"))
+    menu.addSeparator()
+    menu.addAction("تصدير CSV (للترجمة في Excel)", lambda *_: self.export_csv())
+    menu.addAction("استيراد CSV", lambda *_: self.import_csv())
+    menu.addAction("فتح ملفات نصوص يدوياً…", lambda *_: self.open_manual())
+    more.setMenu(menu)
+    tb.addWidget(more)
+    v.addWidget(bar)
+
+    # ---- الجمل ومحررها، والمسرد بجانبها ----
+    self.ed_split = QtWidgets.QWidget()
+    body = QtWidgets.QHBoxLayout(self.ed_split)
+    body.setContentsMargins(0, 0, 0, 0)
+    col = QtWidgets.QVBoxLayout()
+    col.setSpacing(14)
     self.table = QtWidgets.QTableView()
+    self.table.setObjectName("review")
     self.table.setModel(self.fmodel)
-    self.table.setAlternatingRowColors(True)
+    self.table.setItemDelegate(ReviewDelegate(self.table))
+    self.table.setShowGrid(False)
+    self.table.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    self.table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
     self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked
                                | QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed)
     self.table.verticalHeader().hide()
+    self.table.verticalHeader().setDefaultSectionSize(54)
     hh = self.table.horizontalHeader()
-    hh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+    hh.hide()
+    hh.setMinimumSectionSize(40)
+    self.table.setColumnHidden(0, True)
+    hh.moveSection(hh.visualIndex(2), 0)  # الترجمة أول السطر، ثم الأصل، ثم الشارة
     hh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
     hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
-    hh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+    hh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.Fixed)
+    self.table.setColumnWidth(3, 124)
     self.table.selectionModel().currentRowChanged.connect(self.on_row)
-    split.addWidget(self.table)
+    col.addWidget(self.table, 1)
+    self.empty_find = empty_state("search", "لا توجد نصوص هنا", "جرّب كلمة أخرى أو اعرض كل النصوص.",
+                                  "اعرض كل النصوص", lambda: (self.search.clear(), self.ed_filter("all")), compact=True)
+    self.empty_find.hide()
+    col.addWidget(self.empty_find, 1)
 
     det = card()
+    self.ed_card = det
     dv = QtWidgets.QVBoxLayout(det)
-    dv.setContentsMargins(14, 10, 14, 10)
-    dh = QtWidgets.QHBoxLayout()
-    dh.addWidget(label("النص الأصلي", "muted"))
-    dh.addStretch(1)
-    self.tok_lbl = label("", "muted")
-    dh.addWidget(self.tok_lbl)
-    dv.addLayout(dh)
+    dv.setContentsMargins(22, 18, 22, 18)
+    dv.setSpacing(12)
     self.d_src = QtWidgets.QPlainTextEdit()
+    self.d_src.setObjectName("edSrc")
     self.d_src.setReadOnly(True)
-    self.d_src.setMaximumHeight(70)
+    self.d_src.setFixedHeight(46)
     self.d_src.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
     dv.addWidget(self.d_src)
-    dv.addWidget(label("الترجمة — Ctrl+Enter للحفظ والانتقال للتالي", "muted"))
     self.d_tr = QtWidgets.QPlainTextEdit()
-    self.d_tr.setMaximumHeight(90)
+    self.d_tr.setObjectName("edTr")
+    self.d_tr.setFixedHeight(72)
+    self.d_tr.setAccessibleName("الترجمة")
+    to_ = self.d_tr.document().defaultTextOption()
+    to_.setTextDirection(Qt.LayoutDirection.RightToLeft)
+    to_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+    self.d_tr.document().setDefaultTextOption(to_)
     dv.addWidget(self.d_tr)
     db = QtWidgets.QHBoxLayout()
-    db.addWidget(button("✔ حفظ والتالي", "white", self.detail_save))
-    db.addWidget(button("🌐 ترجمة آلية", None, self.detail_auto))
-    db.addWidget(button("نسخ الأصل", None, lambda: self.d_tr.setPlainText(self.d_src.toPlainText())))
-    db.addStretch(1)
+    db.setSpacing(6)
+    self.tok_lbl = ElideLabel("", "stepSub")
+    db.addWidget(self.tok_lbl, 1)
+    db.addWidget(button("انسخ الأصل", "quiet", lambda: self.d_tr.setPlainText(self.d_src.toPlainText())))
+    db.addWidget(button("ترجمة آلية", "quiet", self.detail_auto))
+    db.addWidget(button("تراجع", "quiet", lambda: self.d_tr.setPlainText(
+        self.proj.memory.get(getattr(self, "_cur", None) or "", "")), "يرجع آخر نص محفوظ لهذه الجملة"))
+    db.addSpacing(8)
+    db.addWidget(button("احفظ", "white", self.detail_save, "يحفظ وينتقل للجملة التالية (Ctrl+Enter)"))
     dv.addLayout(db)
     sc = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+Return"), self.d_tr)
     sc.setContext(Qt.ShortcutContext.WidgetShortcut)
     sc.activated.connect(lambda *_: self.detail_save())
-    split.addWidget(det)
-    split.setStretchFactor(0, 4)
-    split.setStretchFactor(1, 1)
-    v.addWidget(split, 1)
-    self.ed_split = split
-    # حالات فارغة: لا لعبة مفتوحة / البحث لا يطابق شيئاً
+    col.addWidget(det)
+    body.addLayout(col, 1)
+
+    gc = card()
+    self.ed_gloss = gc
+    gc.setFixedWidth(300)
+    gv = QtWidgets.QVBoxLayout(gc)
+    gv.setContentsMargins(22, 20, 22, 20)
+    gv.setSpacing(12)
+    gh = QtWidgets.QHBoxLayout()
+    gh.addWidget(label("المسرد", "h2"))
+    gh.addStretch(1)
+    gh.addWidget(button("أضف كلمة", "goldLink", self.gloss_quick_add))
+    gv.addLayout(gh)
+    gv.addWidget(label("أسماء وكلمات تُترجم دائماً بالطريقة نفسها في كل ألعابك.", "stepSub", True))
+    self.ed_gloss_rows = QtWidgets.QVBoxLayout()
+    self.ed_gloss_rows.setSpacing(0)
+    gv.addLayout(self.ed_gloss_rows)
+    self.ed_gloss_all = button("", "quiet", lambda: self.go(2))
+    gv.addWidget(self.ed_gloss_all, 0, Qt.AlignmentFlag.AlignLeft)
+    body.addWidget(gc, 0, Qt.AlignmentFlag.AlignTop)
+    v.addWidget(self.ed_split, 1)
+    # لا لعبة مفتوحة
     self.empty_ed = empty_state("book", "لا توجد لعبة مفتوحة للمراجعة",
                                 "افتح صفحة لعبة معرّبة واختر «مراجعة الترجمة» لتعديل نصوصها هنا.",
                                 "اذهب للمكتبة", lambda: self.go(0))
     v.addWidget(self.empty_ed, 1)
-    self.empty_find = empty_state("search", "لا توجد نصوص تطابق البحث", "جرّب كلمة أخرى أو اعرض كل النصوص.",
-                                  "اعرض كل النصوص", lambda: (self.search.clear(), self.filter_cb.setCurrentIndex(0)),
-                                  compact=True)
-    self.empty_find.hide()
-    v.addWidget(self.empty_find)
-    split.hide()
+    self.ed_split.hide()
+    bar.hide()
+    self.search.hide()
+    self.ed_filter("all")
     return page
+
+def ed_filter(self, k):
+    """التبويب المعروض: all / look / edited / none، و«done» من قائمة المزيد."""
+    self.fmodel.set(mode=k)
+    for k_, b in self.ed_tabs.items():
+        b.setChecked(k_ == k)
+    self.ed_retr.setText("ترجم ما لم يُترجم" if k == "none" else "أعد ترجمة ما يحتاج نظرة")
+    self.update_stats()
+    if self.fmodel.rowCount():
+        self.table.setCurrentIndex(self.fmodel.index(0, 2))
+
+def ed_retranslate(self):
+    if self.fmodel.mode == "none":
+        self.translate_missing()
+    else:
+        self.run_translate([s for s in self.model.rows if self.model.needs_look(s)])
+
+def gloss_side_refresh(self):
+    """بطاقة المسرد بجانب المراجعة: آخر ما أُضيف، والبقية في صفحته."""
+    if getattr(self, "ed_gloss_rows", None) is None:
+        return
+    lay = self.ed_gloss_rows
+    while lay.count():
+        x = lay.takeAt(0).widget()
+        x.hide()
+        x.deleteLater()
+    rows = [r for r in cfg.get("glossary", []) if r and r[0]]
+    for term, tr in rows[::-1][:8]:
+        f = QtWidgets.QFrame()
+        f.setObjectName("opsRow")
+        h = QtWidgets.QHBoxLayout(f)
+        h.setContentsMargins(0, 9, 0, 9)
+        h.setSpacing(12)
+        a, b = ElideLabel(tr or "كما هي", "recAr"), ElideLabel(term, "recEn")
+        b.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+        h.addWidget(a, 1)
+        h.addWidget(b, 1)
+        lay.addWidget(f)
+    self.ed_gloss_all.setText("كل المسرد (%d)" % len(rows) if len(rows) > 8 else "افتح المسرد")
+    self.model.terms = {r[0].strip().lower() for r in rows}
+    self.model.refresh()
+
+def gloss_quick_add(self):
+    """«أضف كلمة» من المراجعة: الكلمة المحددة في الأصل، أو الجملة نفسها إن كانت قصيرة."""
+    src = self.d_src.textCursor().selectedText() or self.d_src.toPlainText().strip()
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle("أضف كلمة للمسرد")
+    f = QtWidgets.QFormLayout(d)
+    a = QtWidgets.QLineEdit(src if len(src) <= 40 else "")
+    b = QtWidgets.QLineEdit(self.d_tr.toPlainText().strip() if a.text() == self.d_src.toPlainText().strip() else "")
+    b.setPlaceholderText("فارغة = تبقى كما هي")
+    f.addRow("الكلمة الأصلية:", a)
+    f.addRow("ترجمتها دائماً:", b)
+    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+    bb.accepted.connect(d.accept)
+    bb.rejected.connect(d.reject)
+    f.addRow(bb)
+    if d.exec() == QtWidgets.QDialog.DialogCode.Accepted and a.text().strip():
+        self.add_gloss_row(a.text().strip(), b.text().strip())
+        self.save_gloss()
 
 # ================= صفحة المسرد =================
 def build_glossary(self):
-    page = QtWidgets.QWidget()
+    main_ = self
+
+    class GlPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            m = 48 if self.width() >= 900 else 28
+            v.setContentsMargins(m, 36, m, 28)
+    page = GlPage()
     v = QtWidgets.QVBoxLayout(page)
-    v.setContentsMargins(32, 24, 32, 20)
-    v.setSpacing(12)
-    v.addWidget(label("المسرد والسياق", "h1"))
-    v.addWidget(label("أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة. اترك خانة الترجمة فارغة "
-                      "لإبقاء الكلمة كما هي (مثل أسماء الشخصيات).", "muted", True))
+    v.setSpacing(18)
+    hd = QtWidgets.QHBoxLayout()
+    hd.setSpacing(12)
+    tv = QtWidgets.QVBoxLayout()
+    tv.setSpacing(0)
+    tv.addWidget(label("المسرد", "pageH1"))
+    self.gloss_sub = label("", "pageSub")
+    tv.addWidget(self.gloss_sub)
+    hd.addLayout(tv, 1)
+    self.gloss_del = button("احذف المحدد", "quiet", self.del_gloss)
+    hd.addWidget(self.gloss_del, 0, Qt.AlignmentFlag.AlignVCenter)
+    hd.addWidget(button("أضف كلمة", "white", lambda: self.add_gloss_row("", "", True)), 0, Qt.AlignmentFlag.AlignVCenter)
+    v.addLayout(hd)
     self.gloss = QtWidgets.QTableWidget(0, 2)
-    self.gloss.setHorizontalHeaderLabels(["المصطلح الأصلي", "الترجمة (فارغ = لا تترجم)"])
-    self.gloss.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+    self.gloss.setObjectName("glossTable")
+    self.gloss.setHorizontalHeaderLabels(["الكلمة الأصلية", "ترجمتها دائماً (فارغة: تبقى كما هي)"])
+    hh = self.gloss.horizontalHeader()
+    hh.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+    hh.setHighlightSections(False)
+    hh.setMinimumHeight(38)
+    hh.setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
     self.gloss.verticalHeader().hide()
+    self.gloss.verticalHeader().setDefaultSectionSize(46)
+    self.gloss.setShowGrid(False)
+    self.gloss.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    self.gloss.setItemDelegate(HairDelegate(self.gloss))
     for term, tr in cfg.get("glossary", []):
         self.add_gloss_row(term, tr)
     self.gloss.itemChanged.connect(self.save_gloss)
-    v.addWidget(self.gloss, 1)
+    self.gloss.itemSelectionChanged.connect(lambda: self.gloss_del.setVisible(bool(self.gloss.selectedIndexes())))
+    self.gloss_del.hide()
+    v.addWidget(self.gloss, 3)
     self.gloss_empty = empty_state("book", "المسرد فارغ",
                                    "أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة في كل ألعابك.",
-                                   "أضف أول مصطلح", lambda: self.add_gloss_row("", "", True), compact=True)
-    v.addWidget(self.gloss_empty, 1)
+                                   "أضف أول كلمة", lambda: self.add_gloss_row("", "", True), compact=True)
+    v.addWidget(self.gloss_empty, 3)
     self.gloss_empty_sync()
-    gb = QtWidgets.QHBoxLayout()
-    gb.addWidget(button("➕ إضافة مصطلح", "accent", lambda: self.add_gloss_row("", "", True)))
-    gb.addWidget(button("🗑 حذف المحدد", None, self.del_gloss))
-    gb.addStretch(1)
-    v.addLayout(gb)
-    v.addWidget(label("سياق اللعبة (يُرسل مع الترجمة عبر Claude / OpenAI)", "h2"))
+    v.addWidget(label("سياق اللعبة", "h2"))
+    v.addWidget(ar_label("يُرسل مع الترجمة لخدمات الذكاء الاصطناعي، ولا يؤثر في Google Translate.", "stepSub", True))
     self.notes = QtWidgets.QPlainTextEdit(cfg.get("notes", ""))
     self.notes.setPlaceholderText("مثال: لعبة فانتازيا. البطل يتحدث بأسلوب ودّي. استخدم لغة عربية فصحى بسيطة.")
-    self.notes.setMaximumHeight(110)
+    self.notes.setFixedHeight(96)
     self.notes.textChanged.connect(lambda: (cfg.__setitem__("notes", self.notes.toPlainText()), save_cfg(cfg)))
     v.addWidget(self.notes)
+    main_.gloss_side_refresh()
     return page
 
 def gloss_empty_sync(self):
     e_ = getattr(self, "gloss_empty", None)
     if e_ is not None:
-        empty = self.gloss.rowCount() == 0
-        e_.setVisible(empty)
-        self.gloss.setVisible(not empty)
+        n = self.gloss.rowCount()
+        e_.setVisible(n == 0)
+        self.gloss.setVisible(n > 0)
+        self.gloss_sub.setText("أسماء وكلمات تُترجم دائماً بالطريقة نفسها" + (
+            "، " + ar_n(n, "كلمة واحدة", "كلمتان", "كلمات", "كلمة") if n else ""))
 
 
 def add_gloss_row(self, term, tr, focus=False):
@@ -171,6 +333,7 @@ def save_gloss(self, *_):
             rows.append([a.text().strip(), b.text().strip() if b else ""])
     cfg["glossary"] = rows
     save_cfg(cfg)
+    self.gloss_side_refresh()
 
 def del_gloss(self):
     for r in sorted({i.row() for i in self.gloss.selectedIndexes()}, reverse=True):
@@ -180,25 +343,12 @@ def del_gloss(self):
 
 # ================= صفحة الإعدادات =================
 def build_settings(self):
-    page = QtWidgets.QWidget()
-    outer = QtWidgets.QVBoxLayout(page)
-    outer.setContentsMargins(0, 0, 0, 0)
-    scroll = QtWidgets.QScrollArea()
-    scroll.setWidgetResizable(True)
-    outer.addWidget(scroll)
-    body = QtWidgets.QWidget()
-    scroll.setWidget(body)
-    v = QtWidgets.QVBoxLayout(body)
-    v.setContentsMargins(32, 24, 32, 24)
-    v.setSpacing(14)
-    v.addWidget(label("الإعدادات", "h1"))
-
-    c1 = card()
-    f1 = QtWidgets.QFormLayout(c1)
-    f1.setContentsMargins(20, 16, 20, 16)
-    f1.setSpacing(10)
-    self.f1 = f1
-    f1.addRow(label("خدمة الترجمة", "h2"))
+    c1 = QtWidgets.QFrame()
+    v1 = QtWidgets.QVBoxLayout(c1)
+    v1.setContentsMargins(0, 0, 0, 0)
+    v1.setSpacing(12)
+    v1.addWidget(label("تُستعمل لكل لعبة جديدة، ويمكنك تغييرها لكل لعبة من صفحتها.", "setDesc", True))
+    # ثلاثة اختيارات كبيرة: جوجل، النموذج المحلي، وأي خدمة أخرى (قائمتها self.prov تظهر مع الاختيار الثالث)
     self.prov = QtWidgets.QComboBox()
     self.prov.setMaxVisibleItems(25)
     grp = None
@@ -210,11 +360,28 @@ def build_settings(self):
             it.setEnabled(False)
         self.prov.addItem("    " + sp["name"], k)
     self.prov.setCurrentIndex(max(1, self.prov.findData(cfg.get("provider", "google"))))
+    self.prov_radios = {}
+    rg = QtWidgets.QButtonGroup(c1)
+    for k, t_, d_, tag_ in (("google", "Google Translate", "مجانية وسريعة، تحتاج إنترنت.", "مستحسنة"),
+                            ("ollama", "Ollama على جهازك", "تعمل بلا إنترنت، وأبطأ. ينزّل البرنامج النموذج بضغطة.", ""),
+                            ("other", "ذكاء اصطناعي أو خدمة أخرى", "Claude وChatGPT وGemini وغيرها بمفتاحك: أدق في الحوار "
+                             "والأسماء. ومعها Microsoft وDeepL.", "")):
+        b_ = ChoiceCard(t_, d_, tag_)
+        rg.addButton(b_)
+        v1.addWidget(b_)
+        b_.clicked.connect(lambda _=False, k=k: self.prov_pick(k))
+        self.prov_radios[k] = b_
+    fw = QtWidgets.QWidget()
+    v1.addWidget(fw)
+    f1 = QtWidgets.QFormLayout(fw)
+    f1.setContentsMargins(0, 8, 0, 0)
+    f1.setSpacing(12)
+    self.f1 = f1
     f1.addRow("الخدمة:", self.prov)
     dr = QtWidgets.QHBoxLayout()
     self.prov_desc = label("", "muted", True)
     dr.addWidget(self.prov_desc, 1)
-    self.get_key_btn = button("🔗 احصل على مفتاح", "link", lambda: self.open_url(provider_spec(self.cur_prov()).get("url")))
+    self.get_key_btn = button("احصل على مفتاح", "goldLink", lambda: self.open_url(provider_spec(self.cur_prov()).get("url")))
     dr.addWidget(self.get_key_btn)
     f1.addRow(dr)
     self.key = QtWidgets.QLineEdit()
@@ -226,9 +393,9 @@ def build_settings(self):
     mr = QtWidgets.QHBoxLayout()
     self.model_cb = QtWidgets.QComboBox()
     self.model_cb.setEditable(True)
-    self.model_cb.setMinimumWidth(260)
+    self.model_cb.setMinimumWidth(120)
     mr.addWidget(self.model_cb, 1)
-    self.fetch_btn = button("🔄 جلب النماذج", None, self.fetch_models, "جلب أحدث النماذج المتاحة من الخدمة")
+    self.fetch_btn = button("جلب النماذج", None, self.fetch_models, "جلب أحدث النماذج المتاحة من الخدمة")
     mr.addWidget(self.fetch_btn)
     self.model_w = QtWidgets.QWidget()
     self.model_w.setLayout(mr)
@@ -252,8 +419,9 @@ def build_settings(self):
     if self.local_cb.findData(cur_local) < 0:
         self.local_cb.addItem(cur_local, cur_local)
     self.local_cb.setCurrentIndex(max(0, self.local_cb.findData(cur_local)))
+    self.local_cb.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
     lr.addWidget(self.local_cb, 1)
-    self.local_btn = button("⬇️ تثبيت وتجهيز", "accent", lambda: self.install_local())
+    self.local_btn = button("تثبيت وتجهيز", "accent", lambda: self.install_local())
     lr.addWidget(self.local_btn)
     lv.addLayout(lr)
     self.local_pb = ProgressLine(3)
@@ -270,21 +438,15 @@ def build_settings(self):
         self.src_lang.addItem(name, code)
     i = self.src_lang.findData(cfg.get("source_lang", "auto"))
     self.src_lang.setCurrentIndex(max(0, i))
-    f1.addRow("لغة اللعبة الأصلية:", self.src_lang)
+    self.src_lang.setMinimumWidth(170)
     tr = QtWidgets.QHBoxLayout()
-    tr.addWidget(button("🧪 اختبار الاتصال", None, self.test_conn))
+    tr.addWidget(button("اختبار الاتصال", None, self.test_conn))
     self.test_lbl = label("", "muted", True)
     tr.addWidget(self.test_lbl, 1)
     f1.addRow(tr)
-    v.addWidget(c1)
     self._loading = False
     self.load_provider_fields()
 
-    c2 = card()
-    f2 = QtWidgets.QFormLayout(c2)
-    f2.setContentsMargins(20, 16, 20, 16)
-    f2.setSpacing(10)
-    f2.addRow(label("عرض النص داخل اللعبة", "h2"))
     self.wrap = QtWidgets.QSpinBox()
     self.wrap.setRange(0, 300)
     _w0 = int(cfg.get("wrap") or 0)
@@ -292,45 +454,38 @@ def build_settings(self):
     self.wrap.setSpecialValueText("تلقائي حسب المحرك")
     self.wrap.setToolTip("تلقائي: يُقسَّم النص الطويل على الأسطر حسب عرض نافذة الحوار في ألعاب RPG Maker.\n"
                          "أو حدد عدد الأحرف في السطر لكل الألعاب (مثلاً 40). ويمكن تغييره لكل لعبة من صفحتها.")
-    f2.addRow("كسر السطر بعد (حرف):", self.wrap)
-    self.strip = QtWidgets.QCheckBox("حذف التشكيل (يفيد مع الخطوط التي تعرضه بشكل سيئ)")
+    self.wrap.setMinimumWidth(170)
+    self.wrap.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+    self.wrap.setSuffix(" حرفاً")
+    self.strip = QtWidgets.QCheckBox()
     self.strip.setChecked(bool(cfg.get("strip")))
-    f2.addRow(self.strip)
-    self.live_fast = QtWidgets.QCheckBox("عند اختيار نموذج محلي: استخدم Google للترجمة أثناء اللعب (أسرع بكثير)")
+    self.live_fast = QtWidgets.QCheckBox()
     self.live_fast.setChecked(cfg.get("live_fast", True))
     self.live_fast.setToolTip("النماذج المحلية تتأخر ثواني في كل جملة. يبقى نموذجك المحلي لتعريب اللعبة كاملة مسبقاً.")
     self.live_fast.toggled.connect(lambda on: (cfg.__setitem__("live_fast", bool(on)), save_cfg(cfg)))
-    f2.addRow(self.live_fast)
-    self.fast_first = QtWidgets.QCheckBox("عند اختيار نموذج محلي: ترجم بسرعة أولاً لألعب فوراً، ثم حسّن الترجمة بالنموذج في الخلفية")
+    self.fast_first = QtWidgets.QCheckBox()
     self.fast_first.setChecked(cfg.get("fast_first", True))
     self.fast_first.setToolTip("بدل انتظار ساعات: تصبح اللعبة جاهزة خلال دقائق، ويستبدل نموذجك المحلي الترجمات تدريجياً بترجمة أفضل.")
     self.fast_first.toggled.connect(lambda on: (cfg.__setitem__("fast_first", bool(on)), save_cfg(cfg),
                                                 self.resume_refines() if on else self.pause_refine()))
-    f2.addRow(self.fast_first)
-    self.auto_refine = QtWidgets.QCheckBox("بعد تعريب أي لعبة بـ Google أو Microsoft: حسّن ترجمتها تلقائياً بالذكاء الاصطناعي "
-                                           "(إن كان عندك مفتاح)")
+    self.auto_refine = QtWidgets.QCheckBox()
     self.auto_refine.setObjectName("autoRefine")
     self.auto_refine.setChecked(bool(cfg.get("auto_refine")))
     self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                 "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
     self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
-    f2.addRow(self.auto_refine)
-    self.unity_prefill = QtWidgets.QCheckBox("ألعاب Unity بالترجمة المباشرة: ترجم نصوص ملفاتها كلها مقدماً "
-                                             "(القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة)")
+    self.unity_prefill = QtWidgets.QCheckBox()
     self.unity_prefill.setObjectName("unityPrefill")
     self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
     self.unity_prefill.setToolTip("يقرأ ملفات اللعبة دون تعديلها ويترجم ما فيها مع التعريب. "
                                   "أول مرة أبطأ لكثرة النصوص، وبعدها تُترجم الجديدة فقط.")
     self.unity_prefill.toggled.connect(lambda on: (cfg.__setitem__("unity_prefill", bool(on)), save_cfg(cfg)))
-    f2.addRow(self.unity_prefill)
-    v.addWidget(c2)
 
     if os.name != "nt":
         c4 = card()
         f4 = QtWidgets.QFormLayout(c4)
-        f4.setContentsMargins(20, 16, 20, 16)
+        f4.setContentsMargins(0, 0, 0, 0)
         f4.setSpacing(10)
-        f4.addRow(label("ألعاب ويندوز على ماك / لينكس", "h2"))
         f4.addRow(label("اختر التطبيق الذي يشغّل ألعاب ويندوز (.exe). البرنامج لا يختار من نفسه؛ "
                         "إن لم تحدد شيئاً سيسألك عند أول تشغيل. وتقدر تحدد تطبيقاً مختلفاً لكل لعبة من قائمة ⋯.",
                         "muted", True))
@@ -356,20 +511,18 @@ def build_settings(self):
         f4.addRow("المكتشف على جهازك:", self.runner_found)
         if not WINE_HIDDEN:
             wr = QtWidgets.QHBoxLayout()
-            wr.addWidget(button("🍷 تثبيت / إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
+            wr.addWidget(button("تثبيت أو إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
                                 "يفحص Wine ويصلح مشاكله الشائعة خطوة بخطوة"))
             wr.addStretch(1)
             f4.addRow(wr)
         self.runner.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_runner", self.runner.currentData()),
                                                              save_cfg(cfg), self.update_runner_status()))
-        v.addWidget(c4)
         self.update_runner_status()
 
     c5 = card()
     f5 = QtWidgets.QFormLayout(c5)
-    f5.setContentsMargins(20, 16, 20, 16)
+    f5.setContentsMargins(0, 0, 0, 0)
     f5.setSpacing(10)
-    f5.addRow(label("الحسابات والمنصات", "h2"))
     f5.addRow(label("اربط حساباتك لتظهر كل ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة، ويجلب البرنامج صورها "
                     "ومعلوماتها. الدخول يكون من صفحة المنصة الرسمية؛ البرنامج لا يرى كلمة المرور ولا يحفظها، "
                     "يحفظ رمز الدخول فقط على جهازك.", "muted", True))
@@ -398,31 +551,16 @@ def build_settings(self):
     self.sgdb_e = QtWidgets.QLineEdit(cfg.get("sgdb_key", ""))
     self.sgdb_e.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
     self.sgdb_e.setPlaceholderText("مفتاح SteamGridDB")
-    self.sgdb_e.setMinimumWidth(340)
+    self.sgdb_e.setMinimumWidth(120)
     self.sgdb_e.textChanged.connect(lambda t: (cfg.__setitem__("sgdb_key", t.strip()), save_cfg(cfg)))
     sr.addWidget(self.sgdb_e, 1)
-    sr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(SGDB_KEY_URL)))
+    sr.addWidget(button("احصل على مفتاح", "goldLink", lambda: self.open_url(SGDB_KEY_URL)))
     f5.addRow("المفتاح:", sr)
     rr2 = QtWidgets.QHBoxLayout()
-    rr2.addWidget(button("🔄 تحديث أغلفة كل الألعاب الآن", None, self.refetch_all_covers))
+    rr2.addWidget(button("تحديث أغلفة كل الألعاب الآن", None, self.refetch_all_covers))
     rr2.addStretch(1)
     f5.addRow(rr2)
-    v.addWidget(c5)
     self.accounts_refresh()
-
-    c3 = card()
-    f3 = QtWidgets.QVBoxLayout(c3)
-    f3.setContentsMargins(20, 16, 20, 16)
-    f3.addWidget(label("الذاكرة والبيانات", "h2"))
-    f3.addWidget(label("ذاكرة الترجمة تحفظ كل جملة تُرجمت لتُعاد استخدامها دون ترجمتها مرة أخرى.", "muted", True))
-    r3 = QtWidgets.QHBoxLayout()
-    r3.addWidget(button("📂 فتح مجلد بيانات البرنامج", None, lambda: self.open_folder(CACHE_DIR)))
-    r3.addWidget(button("📤 إنشاء تقرير مشكلة", None, lambda: self.report_ui(None),
-                        "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية"))
-    r3.addStretch(1)
-    f3.addLayout(r3)
-    v.addWidget(c3)
-    v.addStretch(1)
 
     for w in (self.key, self.base_e, self.region_e):
         w.textChanged.connect(self.save_settings)
@@ -432,37 +570,34 @@ def build_settings(self):
     self.src_lang.currentIndexChanged.connect(self.save_settings)
     self.wrap.valueChanged.connect(self.save_settings)
     self.strip.toggled.connect(self.save_settings)
-    return self.build_settings_shell([c1, c2, locals().get("c4"), c5, c3])
+    return self.build_settings_shell(c1, locals().get("c4"), c5)
 
-def build_settings_shell(self, cards):
-    """الإعدادات بأسلوب GameHub: قائمة أقسام جانبية بزر «رجوع»، وكل قسم صفحة بعنوان كبير وبطاقات."""
-    c1, c2, c4, c5, c3 = cards
-    for c in cards:
+def build_settings_shell(self, c1, c4, c5):
+    """«السهل الممتنع»: عنوان كبير، قائمة أقسام يميناً، وبجانبها محتوى القسم بعرض 640 صفوفاً يفصلها خط رفيع."""
+    for c in (c1, c4, c5):
         if c is not None:
             c.setObjectName("setCard")
 
     set_rows = []  # (الصف، نصه) للبحث في الإعدادات
 
-    def srow(icon, title, desc, control):
+    def srow(title, desc, control):
         f = QtWidgets.QFrame()
+        f.setObjectName("setRow")
         set_rows.append((f, (title or "") + " " + (desc or "")))
         hl = QtWidgets.QHBoxLayout(f)
-        hl.setContentsMargins(22, 16, 22, 16)
+        hl.setContentsMargins(0, 15, 0, 15)
         hl.setSpacing(16)
-        ic = QtWidgets.QLabel()
-        ic.setPixmap(make_icon(icon, "#C9CDD6", 24).pixmap(24, 24))
-        ic.setFixedWidth(28)
-        hl.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
         tv = QtWidgets.QVBoxLayout()
         tv.setSpacing(3)
-        tv.addWidget(label(title, "setTitle"))
+        tv.addWidget(ar_label(title, "setTitle"))
         if desc:
-            d = label(desc, "setDesc", True)
+            d = ar_label(desc, "setDesc", True)
             tv.addWidget(d)
         hl.addLayout(tv, 1)
         if control is not None:
-            if isinstance(control, QtWidgets.QCheckBox) and not control.text() and not control.objectName():
-                control.setObjectName("toggle")  # مفتاح تشغيل بدل مربع الاختيار (مثل GameHub)
+            if isinstance(control, QtWidgets.QCheckBox):
+                control.setAccessibleName(title)
+                control.setProperty("bare", True)
                 control.setCursor(Qt.CursorShape.PointingHandCursor)
             hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         return f
@@ -471,7 +606,7 @@ def build_settings_shell(self, cards):
         c = QtWidgets.QFrame()
         c.setObjectName("setCard")
         cv = QtWidgets.QVBoxLayout(c)
-        cv.setContentsMargins(0, 8, 0, 8)
+        cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(0)
         for r in rows:
             cv.addWidget(r)
@@ -482,7 +617,7 @@ def build_settings_shell(self, cards):
     rep_tok = QtWidgets.QLineEdit(cfg.get("gh_report_token") or "")
     rep_tok.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
     rep_tok.setPlaceholderText("مفتاح GitHub (github_pat_…)")
-    rep_tok.setMinimumWidth(240)
+    rep_tok.setMinimumWidth(200)
     rep_tok.editingFinished.connect(
         lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                  self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
@@ -567,100 +702,104 @@ def build_settings_shell(self, cards):
         bl.addWidget(rows_card(rows))
         return box
 
-    gen_cards = [
-        group("", [
-            srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
-                 button("فحص التحديث", "pillBtn", self.check_update_now)),
-            srow("ops", "التحديث التلقائي",
-                 "يفحص GitHub عند الفتح وكل 10 دقائق، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث", auto_cb),
-            srow("translate", "إعادة التعريب بعد تحديث اللعبة",
-                 "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
-                 rear_cb),
-        ]),
-        group("المظهر", [
-            srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
-            srow("palette", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
-            srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
-            srow("sparkle", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
-                 amb_cb),
-            srow("panel_open", "تمديد الشريط الجانبي عند الوقوف عليه",
-                 "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
-        ]),
-        group("المكتبة والشاشة الكبيرة", [
-            srow("home", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
-                 self.start_combo),
-            srow("monitor", "تشغيل المقطع تلقائياً", "في صفحة اللعبة يبدأ المقطع وحده بلا صوت بعد ثانيتين، "
-                 "وضغطة عليه تشغّل الصوت", vid_cb),
-            srow("gamepad", "وضع الشاشة الكبيرة",
-                 "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
-                 self.big_combo),
-            srow("history", "بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة", rec_cb),
-            srow("flag", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
-                 button("عرض", "pillBtn",
-                        lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
-        ]),
-        group("المزامنة والتقارير", [
-            srow("refresh", "مزامنة التعريبات بين أجهزتك",
-                 "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
-                 sync_cb),
-            srow("globe", "رفع التقارير إلى GitHub",
-                 "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
-                 % REPORT_REPO, rep_tok),
-            srow("bug", "إرسال تقارير الأخطاء تلقائياً",
-                 "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر فوراً ليُصلَح: نوع الخطأ ومكانه، والإصدار والنظام "
-                 "واسم اللعبة. بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى",
-                 tel_cb),
-            srow("bug", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
-                 button("فتح", "pillBtn", lambda: self.show_settings("support"))),
-        ]),
-        group("البيانات", [
-            srow("folder", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
-                 button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
-            srow("disk", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
-                 button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
-        ]),
-        self.danger_card(srow),
+    upd_b = button("فحص التحديث", "pillBtn", self.check_update_now)
+    bug_b = button(" أبلغ عن مشكلة", "pillBtn", lambda: self.show_settings("support"))
+    bug_b.setIcon(make_icon("bug", colors["text"], 18))
+    live_row = srow("الترجمة أثناء اللعب", None, None)
+    self.live_lbl.setObjectName("setDesc")
+    self.live_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+    live_row.layout().itemAt(0).layout().addWidget(self.live_lbl)
+    during = [
+        srow("ترجم بسرعة أولاً، ثم حسّن", "مع النموذج المحلي: تلعب خلال دقائق، ويستبدل النموذج الترجمات تدريجياً في الخلفية.",
+             self.fast_first),
+        srow("حسّن تلقائياً بعد Google وMicrosoft", "يمر الذكاء الاصطناعي على الترجمة وأنت تلعب، إن كان عندك مفتاح.",
+             self.auto_refine),
+        srow("ترجم ملفات Unity مقدماً", "القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة.", self.unity_prefill),
+        srow("Google أثناء اللعب", "مع النموذج المحلي: ما يظهر لأول مرة وأنت تلعب يترجمه Google، فهو أسرع بكثير.",
+             self.live_fast),
+        live_row,
+        srow("لغة اللعبة الأصلية", "اتركها تلقائية إلا إن أخطأ التعرّف عليها.", self.src_lang),
     ]
-    sections = [("general", "عام", "settings", gen_cards),
-                ("translate", "الترجمة", "translate", [c1]),
-                ("display", "عرض النص", "book", [c2]),
-                ("accounts", "الحسابات", "globe", [c5])]
-    try:
-        sections.insert(3, ("screen", "ترجمة الشاشة", "screen", [self.build_screen_settings(srow, rows_card)]))
-    except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
-        print("screen settings:", _ex)
-    if c4 is not None:
-        sections.append(("windows", "ألعاب ويندوز", "app_window", [c4]))
-    for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
-                                     ("support", "الإبلاغ عن مشكلة", "bug", self.build_support_section),
-                                     ("about", "حول", "info", self.build_about_section)):
-        try:
-            sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
-        except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
-            print("settings %s:" % key_, _ex)
-    if c3 is not None:
-        c3.hide()  # محتواه صار في «عام»
+    sections = [
+        ("translate", "الترجمة", "خدمة الترجمة", [
+            c1, group("أثناء الترجمة", during),
+            rows_card([srow("لعبة لم تتعرّب كما ينبغي؟", "أرسل تقريراً بوصف وصورة، ونصلحها في إصدار قادم.", bug_b)])]),
+        ("display", "الخطوط والنص", "عرض النص داخل اللعبة", [rows_card([
+            srow("طول السطر", "عدد الحروف قبل الانتقال لسطر جديد. التلقائي يناسب عرض نافذة الحوار، ويمكن تغييره لكل لعبة.",
+                 self.wrap),
+            srow("حذف التشكيل", "يفيد مع خطوط الألعاب التي تعرضه بشكل سيئ.", self.strip)])]),
+        ("big", "الشاشة الكبيرة", None, [rows_card([
+            srow("وضع الشاشة الكبيرة",
+                 "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم، تناسب التلفاز وستيم دك. F11 للتبديل.", self.big_combo)])]),
+        ("general", "المظهر والمكتبة", "المظهر", [
+            rows_card([
+                srow("المظهر", "داكن أو فاتح.", theme_b),
+                srow("لون التمييز", "لون الأزرار الأساسية وخط التقدّم في البرنامج كله.", sw_box),
+                srow("أصوات الواجهة", "نقرة خفيفة عند التنقل، ونغمة عند اكتمال التعريب.", snd_cb),
+                srow("إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض.", amb_cb),
+                srow("تمديد الشريط الجانبي عند الوقوف عليه", "وهو مطوي: يظهر أسماء الأقسام حين تقف عليه بالفأرة.", rail_cb)]),
+            group("المكتبة", [
+                srow("الصفحة عند فتح البرنامج", "المكتبة، أو صفحة آخر لعبة لعبتها.", self.start_combo),
+                srow("بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة.", rec_cb),
+                srow("تشغيل المقطع تلقائياً", "في صفحة اللعبة، بلا صوت بعد ثانيتين. ضغطة عليه تشغّل الصوت.", vid_cb),
+                srow("جولة الترحيب", "الشاشات التعريفية التي تظهر أول مرة.",
+                     button("عرض", "pillBtn",
+                            lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None))))])]),
+        ("accounts", "الحسابات", None, [c5]),
+        ("updates", "التحديثات", None, [rows_card([
+            srow("الإصدار", "معرّب الألعاب %s" % VERSION, upd_b),
+            srow("التحديث التلقائي", "يفحص GitHub عند الفتح وكل 10 دقائق، ويخبرك حين يجهز إصدار أحدث.", auto_cb),
+            srow("إعادة التعريب بعد تحديث اللعبة",
+                 "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها من الترجمات المحفوظة، ولا يترجم إلا الجديد.", rear_cb)])]),
+    ]
 
-    page = QtWidgets.QWidget()
-    hl = QtWidgets.QHBoxLayout(page)
-    hl.setContentsMargins(12, 14, 26, 14)
-    hl.setSpacing(26)
+    def add(at, key_, title_, head_, fn_):
+        """قسم إضافي: خطأ فيه لا يمنع فتح الإعدادات."""
+        try:
+            sections.insert(len(sections) if at is None else at, (key_, title_, head_, fn_()))
+        except Exception as _ex:  # noqa
+            print("settings %s:" % key_, _ex)
+    add(1, "screen", "ترجمة الشاشة", None, lambda: [self.build_screen_settings(srow, rows_card)])
+    if c4 is not None:
+        sections.append(("windows", "ألعاب ويندوز", None, [c4]))
+    add(None, "storage", "التخزين", None, lambda: [
+        self.build_storage_section(srow, rows_card),
+        rows_card([srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.",
+                        button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR)))]),
+        self.danger_card(srow)])
+    add(None, "support", "الخصوصية والتقارير", "الإبلاغ عن مشكلة", lambda: [
+        self.build_support_section(),
+        group("الخصوصية", [
+            srow("إرسال تقارير الأخطاء تلقائياً",
+                 "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر: نوعه ومكانه، والإصدار والنظام واسم اللعبة. "
+                 "بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى.", tel_cb),
+            srow("رفع التقارير إلى GitHub",
+                 "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير وحده." % REPORT_REPO, rep_tok),
+            srow("مزامنة التعريبات بين أجهزتك",
+                 "بنفس المفتاح: تُرفع ترجمات كل لعبة بعد تعريبها، وتُجلب على جهازك الآخر فلا تُترجم من جديد.", sync_cb)])])
+    add(None, "about", "حول", None, lambda: [self.build_about_section(srow, rows_card)])
+
+    main_ = self
+
+    class SetPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            wide = self.width() >= 900
+            pv.setContentsMargins(48 if wide else 28, 36, 48 if wide else 28, 0)
+            hl.setSpacing(56 if wide else 28)
+            nav.setFixedWidth((280 if BIGMODE["on"] else 200) if wide else 180)
+            main_.set_find.setVisible(self.height() >= 560)
+    page = SetPage()
+    pv = QtWidgets.QVBoxLayout(page)
+    pv.setSpacing(20)
+    pv.addWidget(label("الإعدادات", "pageH1"))
+    hl = QtWidgets.QHBoxLayout()
+    pv.addLayout(hl, 1)
     nav = QtWidgets.QFrame()
     nav.setObjectName("setNav")
-    nav.setFixedWidth(210)
     nv = QtWidgets.QVBoxLayout(nav)
-    nv.setContentsMargins(12, 22, 12, 16)
-    nv.setSpacing(6)
-    back = QtWidgets.QToolButton()
-    back.setObjectName("setNavBtn")
-    back.setText("  رجوع")
-    back.setIcon(make_icon("back", "#C9CDD6", 20))
-    back.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-    back.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-    back.setCursor(Qt.CursorShape.PointingHandCursor)
-    back.clicked.connect(lambda *_: self.go_back())
-    nv.addWidget(back)
-    nv.addSpacing(10)
+    nv.setContentsMargins(0, 0, 0, 16)
+    nv.setSpacing(2)
     sfind = QtWidgets.QLineEdit()
     sfind.setObjectName("setFind")
     sfind.setPlaceholderText("ابحث في الإعدادات…")
@@ -672,14 +811,11 @@ def build_settings_shell(self, cards):
     grp = QtWidgets.QButtonGroup(nav)
     self.set_secs = {}
     nav_btns = []
-    for i, (key, title, icon, cards_) in enumerate(sections):
-        b = QtWidgets.QToolButton()
+    for i, (key, title, head_, cards_) in enumerate(sections):
+        b = QtWidgets.QPushButton()
         b.setObjectName("setNavBtn")
         b.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # النقر لا يترك القسم السابق مظللاً
-        b.setText("  " + title)
-        b.setIcon(make_icon(icon, "#C9CDD6", 20))
-        b.setIconSize(QtCore.QSize(20, 20))
-        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        b.setText(title)
         b.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
         b.setCheckable(True)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -693,12 +829,16 @@ def build_settings_shell(self, cards):
         body = QtWidgets.QWidget()
         body.setObjectName("scrollBody")
         bv = QtWidgets.QVBoxLayout(body)
-        bv.setContentsMargins(10, 26, 10, 26)
-        bv.setSpacing(18)
-        bv.addWidget(label(title, "setH1"))
-        for c in cards_:
+        bv.setContentsMargins(0, 4, 0, 40)
+        bv.setSpacing(12)
+        bv.addWidget(label(head_ or title, "setH1"))
+        for n_, c in enumerate(cards_):
+            if n_:
+                bv.addSpacing(24)
             bv.addWidget(c)
         bv.addStretch(1)
+        body.setMaximumWidth(820 if key == "storage" else 640)
+        sc.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute)
         sc.setWidget(body)
         stack.addWidget(sc)
 
@@ -757,7 +897,7 @@ def build_settings_shell(self, cards):
         if first is not None and not nav_btns[cur].isVisible():
             first.setChecked(True)
     sfind.textChanged.connect(_find)
-    (self.set_secs.get(cfg.get("settings_sec")) or self.set_secs["general"])()
+    (self.set_secs.get(cfg.get("settings_sec")) or self.set_secs["translate"])()
     return page
 
 def show_settings(self, key):
@@ -804,6 +944,7 @@ def load_provider_fields(self):
     p = self.cur_prov()
     sp = provider_spec(p)
     kind = sp["kind"]
+    self.prov_radios[p if p in ("google", "ollama") else "other"].setChecked(True)
     self.key.setText((cfg.get("keys") or {}).get(p, cfg.get("api_key", "") if cfg.get("provider") == p else ""))
     self.key.setPlaceholderText("الصق المفتاح هنا" + (" (اختياري)" if not sp["key"] else ""))
     self.model_cb.clear()
@@ -815,17 +956,28 @@ def load_provider_fields(self):
     self.base_e.setText((cfg.get("bases") or {}).get(p) or sp.get("base", ""))
     llm = kind in ("anthropic", "oai") and p != "ollama"
     vis = {self.key: sp["key"] or p == "custom", self.region_e: bool(sp.get("region")),
-           self.model_w: llm, self.base_e: p in ("custom", "lmstudio"), self.local_w: p == "ollama"}
+           self.prov: p not in ("google", "ollama"), self.model_w: llm, self.base_e: p in ("custom", "lmstudio"), self.local_w: p == "ollama"}
     for w, on in vis.items():
         try:
             self.f1.setRowVisible(w, on)
         except Exception:  # Qt أقدم من 6.4
             w.setVisible(on)
     self.prov_desc.setText(sp.get("desc", ""))
-    self.get_key_btn.setText("🔗 احصل على مفتاح" if sp["key"] else ("🔗 الموقع" if sp.get("url") else ""))
-    self.get_key_btn.setVisible(bool(sp.get("url")))
+    self.prov_desc.setVisible(p not in ("google", "ollama"))
+    self.get_key_btn.setText("احصل على مفتاح" if sp["key"] else ("الموقع" if sp.get("url") else ""))
+    self.get_key_btn.setVisible(bool(sp.get("url")) and p not in ("google", "ollama"))
     self._loading = False
     self.save_settings()
+
+def prov_pick(self, k):
+    """اختيار بطاقة خدمة: «أخرى» ترجع لآخر خدمة استُعملت غير جوجل والمحلي."""
+    if k == "other":
+        if self.cur_prov() not in ("google", "ollama"):
+            return
+        k = cfg.get("prov_other")
+        if k not in PROVIDER_SPECS or k in ("google", "ollama"):
+            k = next((x for x in cfg.get("keys") or {} if (cfg["keys"][x] or "") and x in PROVIDER_SPECS), "gemini")
+    self.prov.setCurrentIndex(self.prov.findData(k))
 
 def on_prov_changed(self, *_):
     if self.prov.currentData() is None:  # عنوان مجموعة
@@ -841,6 +993,8 @@ def save_settings(self, *_):
         return
     p = self.cur_prov()
     model = self.local_cb.currentData() if p == "ollama" else self.model_cb.currentText().strip()
+    if p not in ("google", "ollama"):
+        cfg["prov_other"] = p
     cfg.setdefault("keys", {})[p] = self.key.text().strip()
     cfg.setdefault("models", {})[p] = model
     cfg.setdefault("bases", {})[p] = self.base_e.text().strip()
@@ -850,13 +1004,6 @@ def save_settings(self, *_):
                wrap=self.wrap.value() if hasattr(self, "wrap") else cfg.get("wrap", 0),
                strip=self.strip.isChecked() if hasattr(self, "strip") else cfg.get("strip", False))
     save_cfg(cfg)
-    self.update_prov_label()
-
-def update_prov_label(self):
-    p = cfg.get("provider", "google")
-    m = cfg.get("model")
-    extra = ("  •  %s" % m) if isinstance(m, str) and m and provider_spec(p)["kind"] in ("anthropic", "oai") else ""
-    self.prov_lbl.setText("الترجمة: " + provider_spec(p)["name"] + extra + "  ")
 
 def fetch_models(self):
     p, key, base = self.cur_prov(), self.key.text().strip(), self.base_e.text().strip()

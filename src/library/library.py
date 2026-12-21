@@ -524,6 +524,17 @@ SELF_ART_FILES = {"p.png": "grid_portrait_600x900.png", ".png": "grid_wide_920x4
                   "_hero.png": "hero_1920x620.png", "_logo.png": "logo_transparent.png"}
 
 
+SELF_ART_DIR = "steam-art-2"  # يتغير مع كل تصميم جديد لصور البرنامج (القديمة كانت في steam-art)
+
+
+def _same_file(a, b):
+    try:
+        with open(a, "rb") as x, open(b, "rb") as y:
+            return x.read() == y.read()
+    except OSError:
+        return False
+
+
 def steam_shortcuts(vdf_path):
     """يقرأ shortcuts.vdf (صيغة ستيم الثنائية): قائمة {appid, AppName, Exe, icon}."""
     import struct
@@ -599,9 +610,9 @@ def steam_self_art(log=print):
                 os.makedirs(grid, exist_ok=True)
                 for suf, name in list(SELF_ART_FILES.items()) + [(None, "icon_256.png")]:
                     dst = os.path.join(grid, "%d%s" % (aid, suf)) if suf else None
-                    if dst and os.path.isfile(dst):
-                        continue  # صورة وضعها المستخدم أو وضعناها قبل: لا نغيّرها
-                    src = os.path.join(CACHE_DIR, "steam-art", name)
+                    if dst and os.path.isfile(dst) and not _same_file(dst, os.path.join(CACHE_DIR, "steam-art", name)):
+                        continue  # صورة وضعها المستخدم أو الجديدة نفسها: لا نغيّرها (صورنا القديمة تُستبدل)
+                    src = os.path.join(CACHE_DIR, SELF_ART_DIR, name)
                     try:
                         if not os.path.isfile(src):
                             os.makedirs(os.path.dirname(src), exist_ok=True)

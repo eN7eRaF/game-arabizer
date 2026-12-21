@@ -471,10 +471,9 @@ class PadNav(QtCore.QObject):
         self.pulse.valueChanged.connect(lambda v: self.glow.setBlurRadius(float(v)))
         self.osk = None
         self.restyle()
-        self.hint = QtWidgets.QLabel()
-        self.hint.setObjectName("muted")
+        self.hint = PadHints()
         self.hint.hide()
-        main.statusBar().addPermanentWidget(self.hint)
+        main.page_col.addWidget(self.hint)
         self.held = None
         self.rep = QtCore.QTimer(self)
         self.rep.timeout.connect(self._repeat)
@@ -502,12 +501,64 @@ class PadNav(QtCore.QObject):
         else:
             self.pulse.stop()
         if hasattr(self, "hint"):
-            self.hint.setText("Ⓐ اختيار   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   L1/R1 الأقسام   ☰ الإعدادات"
-                              if BIGMODE["on"] else "Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
+            self.hints()
             self.hint.setVisible(BIGMODE["on"] or self.ring.isVisible())
+
+    def on_shelf(self):
+        return BIGMODE["on"] and self.main.pages.currentIndex() == 0 and self.main.shelf.isVisible()
+
+    def hints(self):
+        """ما تفعله الأزرار في الشاشة الحالية."""
+        if not BIGMODE["on"]:
+            it = (("A", "فتح"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "تشغيل"), ("LB RB", "تمرير"))
+        elif self.on_shelf():
+            e = self.main.shelf.item() or {}
+            p = e.get("path") or ""
+            it = [("A", "العب")]
+            if p and orig_mode_available(p):
+                it.append(("X", "بالعربية" if orig_mode_on(p) else "بلغتها الأصلية"))
+            it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"), ("☰", "صفحة اللعبة"),
+                   ("L1 R1", "الأقسام"), ("⧉", "بحث")]
+        else:
+            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "الإعدادات"), ("L1 R1", "الأقسام"))
+        self.hint.set_items(list(it))
+
+    def shelf_button(self, num):
+        """أزرار صف الأغلفة: A تلعب، X تبدّل لغة اللعبة، Y ترجمة الشاشة، ☰ صفحتها، و⧉ (View) البحث."""
+        m = self.main
+        e = m.shelf.item()
+        if num == self.BACK:
+            m.open_spot()
+            sp = getattr(m, "spot", None)
+            if sp is not None and sp.isVisible():
+                QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+            return True
+        if e is None or num not in (self.A, self.X, self.Y, self.START) or not isinstance(self.cur, BigCover):
+            return False
+        p = e.get("path") or ""
+        if num == self.START or not os.path.exists(p):
+            snd("open")
+            m.open_game(p)
+            QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
+        elif num == self.A:
+            snd("open")
+            m.play_or_end(p)
+        elif num == self.X:
+            if orig_mode_available(p):
+                m.orig_mode_toggle(p)
+        else:
+            on = not (lib_get(p) or {}).get("screen_tr")
+            m.screen_game_toggle(p, on)
+            if not on:
+                m.statusBar().showMessage("أُوقفت ترجمة الشاشة لهذه اللعبة", 5000)
+        m.refresh_library()
+        QtCore.QTimer.singleShot(200, self.hints)
+        return True
 
     # ---------- إظهار وإخفاء مؤشر التحديد ----------
     def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Type.Resize and obj is self.main and self.ring.isVisible():
+            QtCore.QTimer.singleShot(0, self._place)  # ملء الشاشة يصل بعد التحديد: الإطار يلحق بعنصره
         if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not BIGMODE["on"]:
             self.ring.hide()
             self.hint.hide()
@@ -538,6 +589,10 @@ class PadNav(QtCore.QObject):
         w = self.cur
         if not self._alive(w):
             self.ring.hide()
+            return
+        if isinstance(w, BigCover):  # الغلاف المختار له إطاره
+            self.ring.hide()
+            self.hint.show()
             return
         tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
         pad_ = 7 if BIGMODE["on"] else 5
@@ -633,11 +688,11 @@ class PadNav(QtCore.QObject):
         return out
 
     def _zone(self, w):
-        """المنطقة التي فيها العنصر: أقرب إشعار منبثق أو بطاقة تقدّم أو منطقة تمرير أو ابن مباشر للنافذة."""
+        """المنطقة التي فيها العنصر: أقرب إشعار منبثق أو منطقة تمرير أو ابن مباشر للنافذة."""
         top = self.main.centralWidget()
         z, p = None, w
         while p is not None and p is not self.main:
-            if p.objectName() in ("toast", "progCard") or isinstance(p, QtWidgets.QScrollArea):
+            if p.objectName() in ("toast",) or isinstance(p, QtWidgets.QScrollArea):
                 return p
             if p.parentWidget() is top:
                 z = p
@@ -654,6 +709,8 @@ class PadNav(QtCore.QObject):
             return None
         tiles = [w for w in c if isinstance(w, Tile)]
         pool = tiles or c
+        if self.on_shelf() and self.main.shelf.covers:
+            return self.main.shelf.covers[self.main.shelf.cur]
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -692,6 +749,14 @@ class PadNav(QtCore.QObject):
     def move(self, dx, dy):
         if not self._alive(self.cur):
             self._set(self._first())
+            return
+        if dx and isinstance(self.cur, BigCover):
+            sh = self.cur.shelf
+            i = sh.cur - dx  # التالي إلى اليسار
+            if 0 <= i < len(sh.covers):
+                sh.covers[i].show()
+                self._set(sh.covers[i])
+                snd("nav")
             return
         if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
             snd("nav")
@@ -813,7 +878,7 @@ class PadNav(QtCore.QObject):
             fw.clearFocus()
             return
         i = self.main.pages.currentIndex()
-        if i in (3, 4) or (BIGMODE["on"] and i != 0):
+        if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
             snd("back")
             if BIGMODE["on"]:
                 self.main.big_go_back()
@@ -850,6 +915,8 @@ class PadNav(QtCore.QObject):
             return
         if self._osk_on():
             self.osk.pad_button(num)
+            return
+        if self.on_shelf() and self._overlay() is None and self.shelf_button(num):
             return
         if BIGMODE["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
             if num == self.Y:

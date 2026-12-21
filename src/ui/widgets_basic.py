@@ -18,6 +18,7 @@ class TextModel(QtCore.QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self.rows, self.mem, self._tok = [], {}, {}
+        self.mem0, self.manual, self.flagged, self.terms = {}, {}, set(), set()
 
     def load(self, rows, mem):
         self.beginResetModel()
@@ -35,6 +36,27 @@ class TextModel(QtCore.QAbstractTableModel):
         if not t:
             return 0
         return 2 if any(x not in t for x in self.tokens(s)) else 1
+
+    def is_edited(self, s):
+        """عدّلها المستخدم بيده: الآن (تختلف عمّا فُتح) أو من قبل (محفوظة يدوية)."""
+        return s in self.manual or (self.mem.get(s) or "") != (self.mem0.get(s) or "")
+
+    def needs_look(self, s):
+        return s in self.flagged or self.state(s) == 2
+
+    def badge(self, s):
+        """(النص، اللون): سبب واحد لكل صف، الأهم أولاً. الجملة العادية بلا شارة."""
+        if s in self.flagged:
+            return "أبلغت عنها", "warn"
+        if self.state(s) == 2:
+            return "تحتاج نظرة", "muted"
+        if self.state(s) == 0:
+            return "لم تُترجم", "faint"
+        if self.is_edited(s):
+            return "عُدّلت", "ok"
+        if s.strip().lower() in self.terms:
+            return "في المسرد", "accent"
+        return "", "faint"
 
     def rowCount(self, parent=QtCore.QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -58,13 +80,11 @@ class TextModel(QtCore.QAbstractTableModel):
                 return s.replace("\n", " ⏎ ")
             if c == 2:
                 return self.mem.get(s, "").replace("\n", " ⏎ ")
-            return ["⏳ غير مترجم", "✔ مترجم", "⚠ وسوم ناقصة"][self.state(s)]
+            return self.badge(s)[0]
         if role == Qt.ItemDataRole.EditRole and c == 2:
             return self.mem.get(s, "")
         if role == Qt.ItemDataRole.ToolTipRole and c in (1, 2):
             return s if c == 1 else self.mem.get(s, "")
-        if role == Qt.ItemDataRole.ForegroundRole and c == 3:
-            return QtGui.QColor([colors["muted"], colors["ok"], colors["warn"]][self.state(s)])
         if role == Qt.ItemDataRole.TextAlignmentRole and c == 1:
             return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.UserRole:
@@ -95,14 +115,64 @@ class TextModel(QtCore.QAbstractTableModel):
             self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 3))
 
     def counts(self):
-        st = [self.state(s) for s in self.rows]
-        return len(st), st.count(1) + st.count(2), st.count(2)
+        """(الكل، تحتاج نظرة، عدّلتها، لم تُترجم)"""
+        return (len(self.rows), sum(map(self.needs_look, self.rows)), sum(map(self.is_edited, self.rows)),
+                sum(1 for s in self.rows if not self.mem.get(s)))
+
+
+class HairDelegate(QtWidgets.QStyledItemDelegate):
+    """صفوف جدول المسرد: خط رفيع بينها بدل الشبكة."""
+    def paint(self, p, opt, idx):
+        super().paint(p, opt, idx)
+        p.fillRect(QtCore.QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), _qc("border", "#2A2D35"))
+
+
+class ReviewDelegate(QtWidgets.QStyledItemDelegate):
+    """صف المراجعة: الترجمة، ثم الأصل خافتاً، ثم الشارة. الصف المختار مستطيل واحد بزوايا مدوّرة على كل الأعمدة."""
+    def paint(self, p, opt, idx):
+        p.save()
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        c, r = idx.column(), QtCore.QRectF(opt.rect)
+        view = opt.widget
+        if opt.state & QtWidgets.QStyle.StateFlag.State_Selected and view is not None:
+            full = QtCore.QRectF(0.5, r.top() + 0.5, view.viewport().width() - 1, r.height() - 1)
+            p.setClipRect(r)
+            p.setPen(QtGui.QPen(_qc("wait", "#3A3E47"), 1))
+            p.setBrush(_qc("panel", "#20232A"))
+            p.drawRoundedRect(full, 12, 12)
+            p.setClipping(False)
+        box = r.adjusted(16, 0, -16, 0).toRect()
+        f = QtGui.QFont(opt.font)
+        big = BIGMODE["on"]
+        v_ = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
+        if c == 3:
+            txt, tone = idx.model().sourceModel().badge(idx.data(Qt.ItemDataRole.UserRole))
+            if txt:
+                f.setPixelSize(15 if big else 12)
+                p.setFont(f)
+                w = QtGui.QFontMetrics(f).horizontalAdvance(txt)
+                if tone != "faint":
+                    pr = QtCore.QRectF(box.left(), r.center().y() - 13, w + 20, 26)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(_qc("panel2", "#24272E"))
+                    p.drawRoundedRect(pr, 13, 13)
+                    box.adjust(10, 0, 0, 0)
+                p.setPen(_qc(tone, "#7E8491"))
+                p.drawText(box, int(Qt.AlignmentFlag.AlignLeft | v_), txt)
+        else:
+            f.setPixelSize((19 if c == 2 else 17) if big else 15 if c == 2 else 14)
+            p.setFont(f)
+            p.setPen(_qc("text" if c == 2 else "muted", "#EEEDEA"))
+            t = QtGui.QFontMetrics(f).elidedText(str(idx.data() or ""), Qt.TextElideMode.ElideRight, box.width())
+            p.setLayoutDirection(Qt.LayoutDirection.RightToLeft if c == 2 else Qt.LayoutDirection.LeftToRight)
+            p.drawText(box, int((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft) | v_), t)
+        p.restore()
+
 
 class FilterModel(QtCore.QSortFilterProxyModel):
     def __init__(self):
         super().__init__()
-        self.text, self.mode = "", 0
-        self.flag_set = set()  # (ليس self.flags: هذا اسم دالة في Qt، وتغطيتها تعطل البرنامج)
+        self.text, self.mode = "", "all"
 
     def set(self, text=None, mode=None):
         if text is not None:
@@ -114,14 +184,8 @@ class FilterModel(QtCore.QSortFilterProxyModel):
     def filterAcceptsRow(self, r, parent):
         m = self.sourceModel()
         s = m.rows[r]
-        st = m.state(s)
-        if self.mode == 1 and st != 0:
-            return False
-        if self.mode == 2 and st != 1:
-            return False
-        if self.mode == 3 and st != 2:
-            return False
-        if self.mode == 4 and s not in self.flag_set:
+        if not {"look": m.needs_look, "edited": m.is_edited, "none": lambda s: not m.mem.get(s),
+                "done": lambda s: bool(m.mem.get(s))}.get(self.mode, lambda s: True)(s):
             return False
         if self.text:
             return self.text in s.lower() or self.text in m.mem.get(s, "").lower()
@@ -139,6 +203,13 @@ def label(text, name=None, wrap=False):
         lb.setObjectName(name)
     lb.setWordWrap(wrap)
     return lb
+
+def ar_label(text, name=None, wrap=False):
+    """نص عربي يُحاذى يميناً ويُقرأ من اليمين حتى لو بدأ بكلمة لاتينية («Google أثناء اللعب»)."""
+    lb = label("\u200f" + text, name, wrap)
+    lb.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
+    return lb
+
 
 class ElideLabel(QtWidgets.QLabel):
     """سطر واحد يُختصر بـ «…» بدل أن يفرض عرضه على الصفحة (اسم لعبة طويل كان يمدّ صفحة التخزين خارج النافذة)."""
@@ -216,11 +287,8 @@ def make_cover(path, w, h, name, engine):
             p.drawPixmap((w - s.width()) // 2, 46, s)
             top = 60 + s.height()
         else:
-            f.setPointSize(42)
-            p.setFont(f)
-            p.drawText(QtCore.QRectF(0, 34, w, 110), int(Qt.AlignmentFlag.AlignCenter), ENGINE_ICON.get(engine, "🎮"))
-            top = 150
-        f.setPointSize(15)
+            top = int(h * 0.42)
+        f.setPixelSize(max(13, w // 11))
         f.setWeight(QtGui.QFont.Weight.DemiBold)
         p.setFont(f)
         p.drawText(QtCore.QRectF(14, top, w - 28, h - top - 10),
@@ -301,6 +369,7 @@ ICON_SVG.update({  # أيقونات بأسلوب واحد (Tabler، MIT) بدل 
     "wrench": '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8z"/>',
     "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5M16 5.3l-8 4.5"/>',
     "arrow_up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "arrow_down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
     "type": '<path d="M4 7V5h16v2M10 19h4M12 5v14"/>',
     "activity": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
     "flask": '<path d="M9 3h6M10 3v6L4.5 18a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9V3"/><path d="M7.5 15h9"/>',
@@ -433,8 +502,6 @@ def _qc(k, d):
 class ProgressLine(QtWidgets.QProgressBar):
     """خط التقدّم الرفيع، العنصر المميز في كل الشاشات: يمتلئ من بداية السطر (اليمين بالعربية).
         ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار (set_waiting)، وشريحة منزلقة حين لا يُعرف العدد."""
-    changed = Signal()
-
     def __init__(self, h=2):
         super().__init__()
         self.setTextVisible(False)
@@ -470,7 +537,6 @@ class ProgressLine(QtWidgets.QProgressBar):
         self._kick()
 
     def _kick(self):
-        self.changed.emit()
         if not self._tm.isActive():
             self._tm.start()
         self.update()
@@ -516,93 +582,6 @@ class ProgressLine(QtWidgets.QProgressBar):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(col)
             p.drawRoundedRect(QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height()), rad, rad)
-
-class SpinRing(QtWidgets.QWidget):
-    """مؤشر دائري: قوس يدور أثناء العمل، وعلامة صح متحركة عند الاكتمال."""
-    def __init__(self, bar, busy_fn, size=40):
-        super().__init__()
-        self.bar, self.busy_fn = bar, busy_fn
-        self.setFixedSize(size, size)
-        self._a = 0.0
-        self._done_t = 0.0
-        self._tm = QtCore.QTimer(self)
-        self._tm.setInterval(16)
-        self._tm.timeout.connect(self._tick)
-        self._tm.start()
-
-    def _state(self):
-        try:
-            busy = bool(self.busy_fn())
-        except Exception:  # noqa
-            busy = False
-        r = self.bar.ratio()
-        if busy:
-            return "busy"
-        return "done" if (r is not None and r >= 1.0) else "idle"
-
-    def _tick(self):
-        if not self.isVisible():
-            return
-        st = self._state()
-        if st == "busy":
-            self._a = (self._a + 6.0) % 360
-            self._done_t = 0.0
-        elif st == "done" and self._done_t < 1.0:
-            self._done_t = min(1.0, self._done_t + 0.06)
-        else:
-            return
-        self.update()
-
-    def paintEvent(self, e):
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        st = self._state()
-        rc = QtCore.QRectF(self.rect()).adjusted(4, 4, -4, -4)
-        acc = _qc("accent", "#D7B46A")
-        track = _qc("panel2", "#24272E")
-        pen = QtGui.QPen(track, 3.2)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        if st == "done":
-            t = self._done_t
-            ease = 1 - (1 - t) ** 3
-            p.setPen(Qt.PenStyle.NoPen)
-            bg = QtGui.QColor(acc)
-            p.setBrush(bg)
-            c = rc.center()
-            rr = rc.width() / 2 * (0.6 + 0.4 * ease)
-            p.drawEllipse(c, rr, rr)
-            ck = QtGui.QPainterPath()
-            s_ = rc.width() / 24.0
-            pts = [QtCore.QPointF(rc.left() + 7 * s_, rc.top() + 12.5 * s_),
-                   QtCore.QPointF(rc.left() + 10.5 * s_, rc.top() + 16 * s_),
-                   QtCore.QPointF(rc.left() + 17 * s_, rc.top() + 8.5 * s_)]
-            ck.moveTo(pts[0])
-            ck.lineTo(pts[1])
-            ck.lineTo(pts[2])
-            cpen = QtGui.QPen(_qc("on_accent", "#191B20"), 2.6)
-            cpen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            cpen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            p.setPen(cpen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            L = ck.length()
-            if L > 0 and ease < 1:
-                cpen.setDashPattern([L * ease / 2.6, 1000])
-                p.setPen(cpen)
-            p.drawPath(ck)
-            return
-        p.drawEllipse(rc)
-        if st == "busy":
-            g = QtGui.QConicalGradient(rc.center(), -self._a)
-            c0 = QtGui.QColor(acc)
-            c0.setAlpha(0)
-            g.setColorAt(0.0, acc)
-            g.setColorAt(0.75, c0)
-            g.setColorAt(1.0, c0)
-            pen = QtGui.QPen(QtGui.QBrush(g), 3.2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setPen(pen)
-            p.drawArc(rc, int(-self._a * 16), int(-270 * 16))
 
 class NavFx(QtCore.QObject):
     """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر."""
@@ -771,6 +750,45 @@ class RailButton(QtWidgets.QToolButton):
             pass
 
 
+class StepDot(QtWidgets.QWidget):
+    """علامة مرحلة في «العمليات»: صح أخضر (تمت)، دائرة ذهبية بنقطة (الآن)، دائرة رفيعة (لم تبدأ)."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(28, 28)
+        self.state = "wait"
+
+    def set_state(self, st):
+        if st != self.state:
+            self.state = st
+            self.update()
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect())
+        if self.state == "done":
+            bg = QtGui.QColor(_qc("ok", "#8CCB9B"))
+            bg.setAlpha(46)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(bg)
+            p.drawEllipse(r)
+            p.setPen(QtGui.QPen(_qc("ok", "#8CCB9B"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(9, 14.5), QtCore.QPointF(12.5, 18), QtCore.QPointF(19, 10.5)]))
+        elif self.state == "now":
+            c = _qc("accent", "#D7B46A")
+            p.setPen(QtGui.QPen(c, 2))
+            p.drawEllipse(r.adjusted(1, 1, -1, -1))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c)
+            p.drawEllipse(r.center(), 5, 5)
+        else:
+            p.setPen(QtGui.QPen(_qc("wait", "#3A3E47"), 1))
+            p.drawEllipse(r.adjusted(0.5, 0.5, -0.5, -0.5))
+        p.end()
+
+
 class RailJob(QtWidgets.QFrame):
     """صندوق «يُعرّب الآن» أسفل الشريط الجانبي: اسم اللعبة وخط التقدّم والوقت الباقي. ضغطة تفتح العمليات.
     مطوياً: النسبة وخطها فقط."""
@@ -805,11 +823,17 @@ class RailJob(QtWidgets.QFrame):
     def sync(self):
         m = self.main
         try:
-            root = getattr(m, "job_root", None)
-            if not (getattr(m, "busy", False) and root):
+            busy, ri = getattr(m, "busy", False), getattr(m, "refine_info", None)
+            if not busy and ri and m.refine_root:  # التحسين في الخلفية: العدّاد نفسه
+                _, name, how, d, n = ri
+                self._show("تُحسَّن الترجمة", name, d, n, "%d٪" % (d * 100 // n) if n else "", "تحسين " + how)
+                return
+            root = getattr(m, "job_root", None) or (busy and m.job_log_root)
+            if not (busy and root):
                 self._tm.stop()
                 self.hide()
                 return
+            self.cap.setText("يُعرّب الآن" if m.job_root else "تُترجم نصوصها")
             d, n = getattr(m, "job_prog", (0, 0))
             name = (lib_get(root) or {}).get("name") or game_name(root)
             if self.nm.text() != name:
@@ -829,6 +853,15 @@ class RailJob(QtWidgets.QFrame):
                 self._tm.start()
         except RuntimeError:
             pass
+
+    def _show(self, cap, name, d, n, info, tip):
+        self.cap.setText(cap)
+        self.nm.setText(name)
+        self.line.setRange(0, n or 0)
+        self.line.setValue(d if n else 0)
+        self.info.setText(info)
+        self.setToolTip("%s: %s" % (name, tip))
+        self.show()
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
@@ -917,11 +950,61 @@ def segment(options, cb):
     return f
 
 
+class ChoiceCard(QtWidgets.QAbstractButton):
+    """اختيار واحد من عدة ببطاقة: دائرة، وعنوان وشارة، وسطر شرح. المختار بحدّ ذهبي."""
+    def __init__(self, title, desc, tag=""):
+        super().__init__()
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(desc)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Minimum)
+        h = QtWidgets.QHBoxLayout(self)
+        h.setContentsMargins(18, 16, 50, 16)  # الهامش الأيمن مكان الدائرة
+        v = QtWidgets.QVBoxLayout()
+        v.setSpacing(3)
+        t = QtWidgets.QHBoxLayout()
+        t.setSpacing(8)
+        t.addWidget(ar_label(title, "setTitle"))
+        if tag:
+            t.addWidget(pill(tag))
+        t.addStretch(1)
+        v.addLayout(t)
+        v.addWidget(ar_label(desc, "setDesc", True))
+        h.addLayout(v)
+        for x in self.findChildren(QtWidgets.QLabel):
+            x.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def sizeHint(self):
+        return self.layout().sizeHint()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, w):
+        return self.layout().heightForWidth(w)
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        acc = _qc("accent", "#D7B46A")
+        edge = acc if on else _qc("muted", "#9197A3") if self.hasFocus() or self.underMouse() else _qc("border", "#2A2D35")
+        p.setPen(QtGui.QPen(edge, 1))
+        p.setBrush(_qc("panel", "#20232A") if on else Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
+        c = QtCore.QPointF(self.width() - 27, 28)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QtGui.QPen(acc, 5) if on else QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+        p.drawEllipse(c, 6.5 if on else 8.5, 6.5 if on else 8.5)
+        p.end()
+
+
 class SourceTab(QtWidgets.QAbstractButton):
     """تبويب مصدر في المكتبة: الاسم وعدد ألعابه خافتاً، وخط تحته حين يُختار."""
     def __init__(self, text, n):
         super().__init__()
-        self.n = str(n)
+        self.n = "{:,}".format(n) if isinstance(n, int) else str(n)
         self.setText(text)
         self.setObjectName("sourceTab")
         self.setCheckable(True)
@@ -931,9 +1014,20 @@ class SourceTab(QtWidgets.QAbstractButton):
         f = QtGui.QFont(self.font())
         f.setPixelSize(18 if BIGMODE["on"] else 14)
         self.setFont(f)
-        fm = QtGui.QFontMetrics(f)
-        self.tw, self.nw = fm.horizontalAdvance(text), fm.horizontalAdvance(self.n)
+        self._fit()
+
+    def _fit(self):
+        fm = QtGui.QFontMetrics(self.font())
+        self.tw, self.nw = fm.horizontalAdvance(self.text()), fm.horizontalAdvance(self.n)
         self.setFixedSize(self.tw + 6 + self.nw, fm.height() + 14)
+
+    def set_count(self, n):
+        n = "{:,}".format(n)
+        if n != self.n:
+            self.n = n
+            self.setAccessibleName("%s، %s" % (self.text(), n))
+            self._fit()
+            self.update()
 
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
@@ -1405,6 +1499,58 @@ class IconFx(QtCore.QObject):
         except RuntimeError:
             pass
         return False
+
+class Notice(QtWidgets.QLabel):
+    """رسالة قصيرة عائمة أسفل النافذة بدل شريط الحالة الدائم: تظهر عند الحاجة وتختفي وحدها.
+    بنفس دوال QStatusBar (showMessage / clearMessage / currentMessage)."""
+    def __init__(self, host):
+        super().__init__(host)
+        self.setObjectName("notice")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tm = QtCore.QTimer(self)
+        self.tm.setSingleShot(True)
+        self.tm.timeout.connect(self.clearMessage)
+        host.installEventFilter(self)
+        self.hide()
+
+    def showMessage(self, text, ms=0):
+        # الرمز في أول الرسالة (✔ ⟳ 📋 …) كان بديلاً عن أيقونة في الشريط القديم
+        text = re.sub(r"^[^\w«(\"'\d%]+", "", text or "").strip()
+        if not text:
+            self.clearMessage()
+            return
+        self.setText(text)
+        self._place()
+        self.show()
+        self.raise_()
+        self.tm.start(ms or 8000)
+
+    def clearMessage(self):
+        self.tm.stop()
+        self.setText("")
+        self.hide()
+
+    def currentMessage(self):
+        return self.text()
+
+    def _place(self):
+        host = self.parentWidget()
+        room = max(240, min(720, host.width() - 80))
+        self.setWordWrap(False)
+        w = self.sizeHint().width()
+        if w > room:
+            self.setWordWrap(True)
+            w = room
+        h = self.heightForWidth(w) if self.wordWrap() else self.sizeHint().height()
+        self.setGeometry((host.width() - w) // 2, host.height() - h - 24, w, h)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Type.Resize and self.isVisible():
+            self._place()
+        return False
+
 
 class Toast(QtWidgets.QFrame):
     """إشعار منبثق أنيق: أيقونة، عنوان ووصف، أزرار، ويختفي وحده (يتوقف العدّ عند مرور الماوس)."""

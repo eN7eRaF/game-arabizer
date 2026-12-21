@@ -14,6 +14,7 @@
 """
 
 import argparse
+import collections
 import csv
 import io
 import json
@@ -29,7 +30,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.109.0"
+VERSION = "5.110.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -6329,6 +6330,16 @@ def expand_actor_codes(text, words):
     return "".join(parts)
 
 
+def tr_recent_add(stop, pairs):
+    """آخر الجمل التي وصلت من المترجم، لصفحة «العمليات». الواجهة تضع قائمة محدودة في stop.recent (إشارة إيقاف
+    العملية نفسها تصل لكل المترجمين)، وبدونها لا يحدث شيء. نكتفي بجملتين من كل دفعة ليُقرأ ما يظهر."""
+    recent = getattr(stop, "recent", None)
+    if recent is None:
+        return
+    good = [(s, t) for s, t in pairs if 3 < len(s.strip()) <= 120 and has_arabic(t) and "\n" not in s.strip()]
+    recent.extend(sorted(good, key=lambda x: -len(x[0]))[:2])
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -6519,6 +6530,7 @@ class Translator:
             if outs is None:
                 outs = [single(s, m, t) for s, m, t in batch]
             with lock:
+                tr_recent_add(stop, [(src, self._unglos(tr)) for src, tr, _ in outs if tr is not None])
                 for src, tr, err in outs:
                     if tr is not None:
                         result[src] = tr
@@ -6604,6 +6616,7 @@ class Translator:
                         errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                     else:
                         result[src] = tr
+                tr_recent_add(stop, [(src, self._unglos(result[src])) for src, _, _ in batch if src in result])
                 done[0] += len(batch)
                 if progress:
                     progress(done[0], len(items))
@@ -6686,6 +6699,7 @@ class Translator:
                             errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                         else:
                             result[src] = tr
+                    tr_recent_add(stop, [(src, self._unglos(result[src])) for src, _, _ in batch if src in result])
                     break
                 except Exception as e:  # noqa
                     if attempt == 2:
@@ -17544,6 +17558,17 @@ SELF_ART_FILES = {"p.png": "grid_portrait_600x900.png", ".png": "grid_wide_920x4
                   "_hero.png": "hero_1920x620.png", "_logo.png": "logo_transparent.png"}
 
 
+SELF_ART_DIR = "steam-art-2"  # يتغير مع كل تصميم جديد لصور البرنامج (القديمة كانت في steam-art)
+
+
+def _same_file(a, b):
+    try:
+        with open(a, "rb") as x, open(b, "rb") as y:
+            return x.read() == y.read()
+    except OSError:
+        return False
+
+
 def steam_shortcuts(vdf_path):
     """يقرأ shortcuts.vdf (صيغة ستيم الثنائية): قائمة {appid, AppName, Exe, icon}."""
     import struct
@@ -17619,9 +17644,9 @@ def steam_self_art(log=print):
                 os.makedirs(grid, exist_ok=True)
                 for suf, name in list(SELF_ART_FILES.items()) + [(None, "icon_256.png")]:
                     dst = os.path.join(grid, "%d%s" % (aid, suf)) if suf else None
-                    if dst and os.path.isfile(dst):
-                        continue  # صورة وضعها المستخدم أو وضعناها قبل: لا نغيّرها
-                    src = os.path.join(CACHE_DIR, "steam-art", name)
+                    if dst and os.path.isfile(dst) and not _same_file(dst, os.path.join(CACHE_DIR, "steam-art", name)):
+                        continue  # صورة وضعها المستخدم أو الجديدة نفسها: لا نغيّرها (صورنا القديمة تُستبدل)
+                    src = os.path.join(CACHE_DIR, SELF_ART_DIR, name)
                     try:
                         if not os.path.isfile(src):
                             os.makedirs(os.path.dirname(src), exist_ok=True)
@@ -18377,6 +18402,24 @@ def _media_steam(appid):
             "date": (d.get("release_date") or {}).get("date", ""),
             "genres": "، ".join(g.get("description", "") for g in (d.get("genres") or [])[:3]),
             "desc": _strip_html(d.get("short_description") or "")}
+
+
+GENRES_AR = (("role", "تقمص أدوار"), ("rpg", "تقمص أدوار"), ("visual novel", "رواية مرئية"), ("adventure", "مغامرات"),
+             ("action", "حركة"), ("strategy", "استراتيجية"), ("simulation", "محاكاة"), ("puzzle", "ألغاز"),
+             ("platformer", "منصات"), ("shooter", "تصويب"), ("sport", "رياضة"), ("racing", "سباقات"),
+             ("survival", "بقاء"), ("horror", "رعب"), ("interactive fiction", "قصة تفاعلية"), ("card", "بطاقات"))
+
+
+def genre_ar(genres):
+    """نوع اللعبة الأول بالعربية، أو "" إن لم يُعرف (لا نعرض وسوم المواقع الإنجليزية كما هي)."""
+    for g in re.split(r"[،,]", genres or ""):
+        g = g.strip()
+        if has_arabic(g):
+            return g
+        ar = next((a for k, a in GENRES_AR if re.search(r"\b" + k, g.lower())), "")
+        if ar:
+            return ar
+    return ""
 
 
 def _page_imgs(page, url):
@@ -20760,7 +20803,7 @@ STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط
     ("tools", "أدوات التشغيل", "#FF7A90"),
     ("other", "بيانات أخرى", "#8A90A0"),
 ]
-_STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art")
+_STORE_MEDIA = ("covers", "sgdb_thumbs", "store_art", "steam-art", "steam-art-2")
 _STORE_TOOLS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "tesseract", "ollama", "java", "wineprefix",
                 "love", "love_games", "nw_apps", "proton",
                 "downloads", "app")
@@ -28539,8 +28582,6 @@ UI_PLEX = {"Light": "0af9d1effbb36ff74d13c64f752c771ecb9162a451cf151c5425f4d00d4
            "SemiBold": "597bd5502e5997be4414e4c9c88834b30ff3784250c84f20bce2b20e53ebd467"}
 
 STAGES = ["فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق"]
-ENGINE_ICON = {"qsp": "📜", "unity": "🧊", "renpy": "📖", "rpgmaker": "⚔️", "godot4": "🤖", "godot3": "🤖",
-               "unreal": "🎬", "gamemaker": "🕹", "custom": "📁", "rgss": "🗡", "twine": "📄", "tyrano": "🎭", "kirikiri": "🌸", "wolf": "🐺"}
 
 
 def load_cfg():
@@ -28796,13 +28837,8 @@ def qss(theme, accent=None):
                  border-radius: 10px; gridline-color: %(border)s; selection-background-color: %(sel)s;
                  selection-color: %(text)s; }
     QHeaderView::section { background: %(panel2)s; border: none; padding: 8px; font-weight: 600; }
-    QLabel#stage { padding: 6px 12px; border-radius: 13px; background: %(panel2)s; color: %(muted)s; }
-    QLabel#stage[state="active"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
-    QLabel#stage[state="done"] { background: %(sel)s; color: %(ok)s; }
     QLabel#badge { padding: 3px 10px; border-radius: 10px; background: %(panel2)s; color: %(muted)s; }
-    QStatusBar { background: %(panel)s; border-top: 1px solid %(border)s; }
     QScrollArea { border: none; background: transparent; }
-    QCheckBox { spacing: 8px; }
     QToolTip { background: %(panel)s; border: 1px solid %(border)s; padding: 6px; }
     QListWidget#grid { background: transparent; border: none; }
     QListWidget#grid::item { background: transparent; border: none; }
@@ -28863,21 +28899,11 @@ def qss(theme, accent=None):
     QPushButton#onbNext { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 12px;
                           padding: 9px 26px; font-size: 14px; font-weight: 600; }
     QPushButton#onbNext:hover { background: %(accent2)s; }
-    QFrame#progCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %(panel)s, stop:1 %(panel2)s);
-                      border: 1px solid %(border2)s; border-radius: 16px; }
-    QLabel#progTitle { font-size: 15px; font-weight: 500; background: transparent; }
-    QLabel#progSub { font-size: 13px; color: %(muted)s; background: transparent; }
-    QLabel#progPct { font-size: 22px; font-weight: 300; color: %(accent)s; background: transparent; padding: 0 6px; }
-    QToolButton#progBtn, QToolButton#progBtnDanger { background: %(panel2)s; border: 1px solid %(border)s;
+    QToolButton#progBtn { background: %(panel2)s; border: 1px solid %(border)s;
                                                      border-radius: 16px; }
     QToolButton#progBtn:hover { background: %(panel3)s; border-color: %(border2)s; }
-    QToolButton#progBtnDanger:hover { background: %(badbg)s; border-color: %(bad)s; }
-    QFrame#progCard QLabel#stage { padding: 3px 10px; border-radius: 10px; font-size: 11px; }
-    QFrame#stageLine { background: %(border2)s; border-radius: 1px; }
     QPushButton#progLink { background: transparent; border: none; color: %(muted)s; font-size: 11px; padding: 0; }
     QPushButton#progLink:hover { color: %(accent)s; }
-    QStatusBar { font-size: 11px; }
-    QStatusBar QLabel { padding: 0 4px; }
     QLabel#logo { border-radius: 13px; font-size: 19px; }
     QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 9px;
                           font-size: 17px; font-weight: 600; padding: 0; }
@@ -28891,16 +28917,17 @@ def qss(theme, accent=None):
     QPushButton#spotLink:hover { color: %(text)s; }
     QFrame#spotRow { border-radius: 12px; background: transparent; }
     QFrame#spotRow:hover, QFrame#spotRow[sel="true"] { background: %(panel2)s; }
-    QFrame#setNav { background: %(panel)s; border: 1px solid %(border)s; border-radius: 26px; }
-    QToolButton#setNavBtn { border: none; border-radius: 14px; background: transparent; padding: 10px 14px;
-                            font-size: 14px; color: %(muted)s; text-align: right; }
-    QToolButton#setNavBtn:hover { background: %(panel2)s; color: %(text)s; }
-    QToolButton#setNavBtn:checked { background: %(panel3)s; color: %(text)s; font-weight: 600; }
-    QToolButton#setNavBtn:focus:!checked:!hover { background: transparent; }
-    QFrame#setCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
+    QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 10px; background: transparent; padding: 8px 12px;
+                            font-size: 15px; color: %(muted)s; text-align: left; }
+    QPushButton#setNavBtn:hover { color: %(text)s; }
+    QPushButton#setNavBtn:checked { background: %(panel2)s; color: %(text)s; }
+    QPushButton#setNavBtn:focus:!checked { border-color: %(border2)s; }
+    QFrame#setNav { background: transparent; border: none; }
+    QFrame#setCard { background: transparent; border: none; }
+    QFrame#setRow { background: transparent; border: none; border-top: 1px solid %(border)s; border-radius: 0; }
     QLabel#setTitle { font-size: 15px; font-weight: 500; }
     QLabel#setDesc { color: %(muted)s; font-size: 13px; }
-    QLabel#setH1 { font-size: 30px; font-weight: 300; }
+    QLabel#setH1 { font-size: 17px; font-weight: 500; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
@@ -28923,14 +28950,15 @@ def qss(theme, accent=None):
     QPushButton#dangerBtn { background: transparent; color: %(bad)s; border: 1px solid %(bad)s; border-radius: 16px;
         padding: 6px 16px; font-weight: 600; min-height: 20px; }
     QPushButton#dangerBtn:hover { background: %(bad)s; color: #FFFFFF; }
-    QCheckBox#toggle { spacing: 0px; background: transparent; }
-    QCheckBox#toggle::indicator { width: 38px; height: 22px; border: none; background: transparent;
+    QCheckBox { spacing: 12px; background: transparent; }
+    QCheckBox[bare="true"] { spacing: 0px; }
+    QCheckBox::indicator { width: 38px; height: 22px; border: none; background: transparent;
         image: url(%(tog_off)s); }
-    QCheckBox#toggle::indicator:checked { image: url(%(tog_on)s); }
-    QLabel#setH2 { font-size: 15px; font-weight: 500; color: %(text)s; padding: 6px 4px 0 4px; }
+    QCheckBox::indicator:checked { image: url(%(tog_on)s); }
+    QLabel#setH2 { font-size: 17px; font-weight: 500; }
     QLabel#storTotal { font-size: 26px; font-weight: 300; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QFrame#dangerCard { background: %(badbg)s; border: 1px solid %(bad)s; border-radius: 18px; }
+    QFrame#dangerCard { background: transparent; border: none; }
     QLabel#verLbl { color: %(muted)s; font-size: 10px; }
     QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px;
                           padding: 0 14px; font-size: 14px; min-height: 40px; }
@@ -28981,6 +29009,36 @@ def qss(theme, accent=None):
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
     QLabel#contPct[full="true"] { color: %(ok)s; }
     QFrame#libTabs { border: none; border-bottom: 1px solid %(border)s; }
+    QLabel#vidLbl { background: rgba(0,0,0,0.55); color: #EEEDEA; border-radius: 8px; padding: 3px 10px; font-size: 12px; }
+    /* ---- المراجعة والمسرد ---- */
+    QTableView#review, QTableView#glossTable { background: transparent; border: none; border-radius: 0; }
+    QTableView#review { selection-background-color: transparent; }
+    QTableView#review::item:selected { background: transparent; }
+    QTableView#glossTable QHeaderView { background: transparent; border: none; }
+    QTableView#glossTable QHeaderView::section { background: transparent; border: none; color: %(muted)s;
+        font-size: 13px; font-weight: 400; padding: 0 4px; }
+    QPlainTextEdit#edSrc { background: transparent; border: none; padding: 0; color: %(muted)s; font-size: 14px; }
+    QPlainTextEdit#edTr { background: transparent; border-color: %(border2)s; font-size: 16px; padding: 8px 12px; }
+    QPlainTextEdit#edTr:focus { border-color: %(accent)s; }
+    /* ---- العمليات ---- */
+    QLabel#opsPct { font-size: 56px; font-weight: 300; }
+    QFrame#opsRow { background: transparent; border: none; border-top: 1px solid %(border)s; border-radius: 0; }
+    QFrame#opsRow0 { background: transparent; border: none; }
+    QLabel#stepName { font-size: 16px; }
+    QLabel#stepName[state="wait"] { color: %(faint)s; }
+    QLabel#stepSub { font-size: 13px; color: %(muted)s; }
+    QLabel#recAr { font-size: 14px; }
+    QLabel#recEn { font-size: 14px; color: %(muted)s; }
+    QLabel#rowName { font-size: 15px; }
+    QLabel#rowInfo { font-size: 13px; color: %(muted)s; }
+    QLabel#tabCount { font-size: 13px; color: %(faint)s; }
+    QToolButton#rowIcon { background: transparent; border: none; border-radius: 10px; }
+    QToolButton#rowIcon:hover, QToolButton#rowIcon:focus { background: %(panel2)s; }
+    QPlainTextEdit#opsLog { font-size: 12px; color: %(muted)s; }
+    QLabel#notice { background: %(panel3)s; color: %(text)s; border-radius: 12px; padding: 10px 18px; font-size: 13px; }
+    QPushButton#railUpdate { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 12px;
+                             min-height: 38px; padding: 0 8px; font-size: 13px; font-weight: 600; }
+    QPushButton#railUpdate:hover { background: %(accent2)s; }
     QFrame#seg { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px; }
     QPushButton#segBtn { background: transparent; border: none; border-radius: 9px; color: %(muted)s;
                          min-height: 34px; padding: 0 14px; font-size: 14px; }
@@ -29013,7 +29071,6 @@ def qss(theme, accent=None):
     QLabel#infoKey { color: %(muted)s; font-size: 13px; }
     QLabel#infoVal { font-size: 13px; font-weight: 500; }
     QFrame#infoSep { background: %(border)s; border: none; }
-    QStatusBar { background: %(bg)s; border-top: none; color: %(muted)s; }
     """ % c + ("" if sys.platform == "darwin" else """
     QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
     QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
@@ -29154,29 +29211,27 @@ def qt_gui():
     QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
     QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
     QCheckBox { spacing: 14px; }
-    QCheckBox::indicator { width: 28px; height: 28px; }
+    QCheckBox::indicator { width: 48px; height: 28px; }
     QMenu { padding: 10px; }
     QMenu::item { padding: 14px 34px 14px 26px; border-radius: 10px; }
     QScrollBar:vertical { width: 14px; }
     QToolTip { font-size: 18px; padding: 8px 12px; }
-    QFrame#bigBar { background: %(side)s; border: none; border-bottom: 1px solid %(border)s; }
-    QLabel#bigLogo { font-size: 26px; font-weight: 600; color: %(accent)s; padding: 0 6px; }
-    QLabel#bigClock { font-size: 22px; font-weight: 600; color: %(text)s; padding: 0 10px; }
-    QLabel#bigHint { font-size: 17px; color: %(muted)s; padding: 0 8px; }
-    QPushButton#bigTab { background: transparent; border: 2px solid transparent; border-radius: 22px;
-        padding: 6px 26px; min-height: 44px; font-size: 21px; font-weight: 600; color: %(muted)s; }
-    QPushButton#bigTab:hover { color: %(text)s; background: %(panel2)s; }
-    QPushButton#bigTab:checked { color: %(on_accent)s; background: %(accent)s; }
-    QPushButton#bigQuit { background: %(badbg)s; color: %(bad)s; border: none; border-radius: 22px;
-        padding: 6px 22px; min-height: 44px; font-size: 19px; font-weight: 600; }
-    QPushButton#bigQuit:hover { background: %(bad)s; color: %(bg)s; }
-    QPushButton#bigBack { background: %(panel2)s; border: none; border-radius: 22px;
-        padding: 6px 20px; min-height: 44px; font-size: 19px; font-weight: 600; }
+    QFrame#bigBar { background: transparent; border: none; }
+    QLabel#bigLogo { font-size: 20px; font-weight: 600; color: %(on_accent)s; background: %(accent)s; border-radius: 11px; }
+    QLabel#bigClock { font-size: 18px; color: %(muted)s; padding: 0 10px; }
+    QPushButton#bigTab, QPushButton#bigBack, QPushButton#bigQuit { background: transparent; border: 1px solid transparent;
+        border-radius: 12px; padding: 6px 16px; min-height: 44px; font-size: 18px; font-weight: 400; color: %(muted)s; }
+    QPushButton#bigTab:hover, QPushButton#bigBack:hover, QPushButton#bigQuit:hover { color: %(text)s; }
+    QPushButton#bigTab:checked { color: %(text)s; font-weight: 500; }
+    QStackedWidget#pages QPushButton#bigFilter { background: transparent; border: 1px solid transparent; border-radius: 12px;
+        padding: 4px 12px; min-height: 36px; font-size: 16px; color: %(muted)s; }
+    QStackedWidget#pages QPushButton#bigFilter:hover { color: %(text)s; }
+    QStackedWidget#pages QPushButton#bigFilter:checked { color: %(text)s; border-color: %(border2)s; }
     QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
-        min-height: 76px; padding: 10px 30px; font-size: 24px; font-weight: 600; }
+        min-height: 64px; padding: 6px 26px; font-size: 20px; font-weight: 400; }
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
-        min-height: 76px; padding: 10px 40px; font-size: 26px; font-weight: 600; }
+        min-height: 64px; padding: 6px 44px; font-size: 22px; font-weight: 600; }
     QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
     QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
     QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
@@ -29221,6 +29276,7 @@ def qt_gui():
         def __init__(self):
             super().__init__()
             self.rows, self.mem, self._tok = [], {}, {}
+            self.mem0, self.manual, self.flagged, self.terms = {}, {}, set(), set()
 
         def load(self, rows, mem):
             self.beginResetModel()
@@ -29238,6 +29294,27 @@ def qt_gui():
             if not t:
                 return 0
             return 2 if any(x not in t for x in self.tokens(s)) else 1
+
+        def is_edited(self, s):
+            """عدّلها المستخدم بيده: الآن (تختلف عمّا فُتح) أو من قبل (محفوظة يدوية)."""
+            return s in self.manual or (self.mem.get(s) or "") != (self.mem0.get(s) or "")
+
+        def needs_look(self, s):
+            return s in self.flagged or self.state(s) == 2
+
+        def badge(self, s):
+            """(النص، اللون): سبب واحد لكل صف، الأهم أولاً. الجملة العادية بلا شارة."""
+            if s in self.flagged:
+                return "أبلغت عنها", "warn"
+            if self.state(s) == 2:
+                return "تحتاج نظرة", "muted"
+            if self.state(s) == 0:
+                return "لم تُترجم", "faint"
+            if self.is_edited(s):
+                return "عُدّلت", "ok"
+            if s.strip().lower() in self.terms:
+                return "في المسرد", "accent"
+            return "", "faint"
 
         def rowCount(self, parent=QtCore.QModelIndex()):
             return 0 if parent.isValid() else len(self.rows)
@@ -29261,13 +29338,11 @@ def qt_gui():
                     return s.replace("\n", " ⏎ ")
                 if c == 2:
                     return self.mem.get(s, "").replace("\n", " ⏎ ")
-                return ["⏳ غير مترجم", "✔ مترجم", "⚠ وسوم ناقصة"][self.state(s)]
+                return self.badge(s)[0]
             if role == Qt.ItemDataRole.EditRole and c == 2:
                 return self.mem.get(s, "")
             if role == Qt.ItemDataRole.ToolTipRole and c in (1, 2):
                 return s if c == 1 else self.mem.get(s, "")
-            if role == Qt.ItemDataRole.ForegroundRole and c == 3:
-                return QtGui.QColor([colors["muted"], colors["ok"], colors["warn"]][self.state(s)])
             if role == Qt.ItemDataRole.TextAlignmentRole and c == 1:
                 return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             if role == Qt.ItemDataRole.UserRole:
@@ -29298,14 +29373,64 @@ def qt_gui():
                 self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 3))
 
         def counts(self):
-            st = [self.state(s) for s in self.rows]
-            return len(st), st.count(1) + st.count(2), st.count(2)
+            """(الكل، تحتاج نظرة، عدّلتها، لم تُترجم)"""
+            return (len(self.rows), sum(map(self.needs_look, self.rows)), sum(map(self.is_edited, self.rows)),
+                    sum(1 for s in self.rows if not self.mem.get(s)))
+
+
+    class HairDelegate(QtWidgets.QStyledItemDelegate):
+        """صفوف جدول المسرد: خط رفيع بينها بدل الشبكة."""
+        def paint(self, p, opt, idx):
+            super().paint(p, opt, idx)
+            p.fillRect(QtCore.QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), _qc("border", "#2A2D35"))
+
+
+    class ReviewDelegate(QtWidgets.QStyledItemDelegate):
+        """صف المراجعة: الترجمة، ثم الأصل خافتاً، ثم الشارة. الصف المختار مستطيل واحد بزوايا مدوّرة على كل الأعمدة."""
+        def paint(self, p, opt, idx):
+            p.save()
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            c, r = idx.column(), QtCore.QRectF(opt.rect)
+            view = opt.widget
+            if opt.state & QtWidgets.QStyle.StateFlag.State_Selected and view is not None:
+                full = QtCore.QRectF(0.5, r.top() + 0.5, view.viewport().width() - 1, r.height() - 1)
+                p.setClipRect(r)
+                p.setPen(QtGui.QPen(_qc("wait", "#3A3E47"), 1))
+                p.setBrush(_qc("panel", "#20232A"))
+                p.drawRoundedRect(full, 12, 12)
+                p.setClipping(False)
+            box = r.adjusted(16, 0, -16, 0).toRect()
+            f = QtGui.QFont(opt.font)
+            big = BIGMODE["on"]
+            v_ = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
+            if c == 3:
+                txt, tone = idx.model().sourceModel().badge(idx.data(Qt.ItemDataRole.UserRole))
+                if txt:
+                    f.setPixelSize(15 if big else 12)
+                    p.setFont(f)
+                    w = QtGui.QFontMetrics(f).horizontalAdvance(txt)
+                    if tone != "faint":
+                        pr = QtCore.QRectF(box.left(), r.center().y() - 13, w + 20, 26)
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(_qc("panel2", "#24272E"))
+                        p.drawRoundedRect(pr, 13, 13)
+                        box.adjust(10, 0, 0, 0)
+                    p.setPen(_qc(tone, "#7E8491"))
+                    p.drawText(box, int(Qt.AlignmentFlag.AlignLeft | v_), txt)
+            else:
+                f.setPixelSize((19 if c == 2 else 17) if big else 15 if c == 2 else 14)
+                p.setFont(f)
+                p.setPen(_qc("text" if c == 2 else "muted", "#EEEDEA"))
+                t = QtGui.QFontMetrics(f).elidedText(str(idx.data() or ""), Qt.TextElideMode.ElideRight, box.width())
+                p.setLayoutDirection(Qt.LayoutDirection.RightToLeft if c == 2 else Qt.LayoutDirection.LeftToRight)
+                p.drawText(box, int((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft) | v_), t)
+            p.restore()
+
 
     class FilterModel(QtCore.QSortFilterProxyModel):
         def __init__(self):
             super().__init__()
-            self.text, self.mode = "", 0
-            self.flag_set = set()  # (ليس self.flags: هذا اسم دالة في Qt، وتغطيتها تعطل البرنامج)
+            self.text, self.mode = "", "all"
 
         def set(self, text=None, mode=None):
             if text is not None:
@@ -29317,14 +29442,8 @@ def qt_gui():
         def filterAcceptsRow(self, r, parent):
             m = self.sourceModel()
             s = m.rows[r]
-            st = m.state(s)
-            if self.mode == 1 and st != 0:
-                return False
-            if self.mode == 2 and st != 1:
-                return False
-            if self.mode == 3 and st != 2:
-                return False
-            if self.mode == 4 and s not in self.flag_set:
+            if not {"look": m.needs_look, "edited": m.is_edited, "none": lambda s: not m.mem.get(s),
+                    "done": lambda s: bool(m.mem.get(s))}.get(self.mode, lambda s: True)(s):
                 return False
             if self.text:
                 return self.text in s.lower() or self.text in m.mem.get(s, "").lower()
@@ -29342,6 +29461,13 @@ def qt_gui():
             lb.setObjectName(name)
         lb.setWordWrap(wrap)
         return lb
+
+    def ar_label(text, name=None, wrap=False):
+        """نص عربي يُحاذى يميناً ويُقرأ من اليمين حتى لو بدأ بكلمة لاتينية («Google أثناء اللعب»)."""
+        lb = label("\u200f" + text, name, wrap)
+        lb.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
+        return lb
+
 
     class ElideLabel(QtWidgets.QLabel):
         """سطر واحد يُختصر بـ «…» بدل أن يفرض عرضه على الصفحة (اسم لعبة طويل كان يمدّ صفحة التخزين خارج النافذة)."""
@@ -29419,11 +29545,8 @@ def qt_gui():
                 p.drawPixmap((w - s.width()) // 2, 46, s)
                 top = 60 + s.height()
             else:
-                f.setPointSize(42)
-                p.setFont(f)
-                p.drawText(QtCore.QRectF(0, 34, w, 110), int(Qt.AlignmentFlag.AlignCenter), ENGINE_ICON.get(engine, "🎮"))
-                top = 150
-            f.setPointSize(15)
+                top = int(h * 0.42)
+            f.setPixelSize(max(13, w // 11))
             f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
             p.drawText(QtCore.QRectF(14, top, w - 28, h - top - 10),
@@ -29504,6 +29627,7 @@ def qt_gui():
         "wrench": '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8z"/>',
         "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5M16 5.3l-8 4.5"/>',
         "arrow_up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+        "arrow_down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
         "type": '<path d="M4 7V5h16v2M10 19h4M12 5v14"/>',
         "activity": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
         "flask": '<path d="M9 3h6M10 3v6L4.5 18a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9V3"/><path d="M7.5 15h9"/>',
@@ -29636,8 +29760,6 @@ def qt_gui():
     class ProgressLine(QtWidgets.QProgressBar):
         """خط التقدّم الرفيع، العنصر المميز في كل الشاشات: يمتلئ من بداية السطر (اليمين بالعربية).
         ذهبي أثناء التعريب، أخضر عند الاكتمال، رمادي في الانتظار (set_waiting)، وشريحة منزلقة حين لا يُعرف العدد."""
-        changed = Signal()
-
         def __init__(self, h=2):
             super().__init__()
             self.setTextVisible(False)
@@ -29673,7 +29795,6 @@ def qt_gui():
             self._kick()
 
         def _kick(self):
-            self.changed.emit()
             if not self._tm.isActive():
                 self._tm.start()
             self.update()
@@ -29719,93 +29840,6 @@ def qt_gui():
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(col)
                 p.drawRoundedRect(QtCore.QRectF(rc.right() - w if rtl else rc.left(), rc.top(), w, rc.height()), rad, rad)
-
-    class SpinRing(QtWidgets.QWidget):
-        """مؤشر دائري: قوس يدور أثناء العمل، وعلامة صح متحركة عند الاكتمال."""
-        def __init__(self, bar, busy_fn, size=40):
-            super().__init__()
-            self.bar, self.busy_fn = bar, busy_fn
-            self.setFixedSize(size, size)
-            self._a = 0.0
-            self._done_t = 0.0
-            self._tm = QtCore.QTimer(self)
-            self._tm.setInterval(16)
-            self._tm.timeout.connect(self._tick)
-            self._tm.start()
-
-        def _state(self):
-            try:
-                busy = bool(self.busy_fn())
-            except Exception:  # noqa
-                busy = False
-            r = self.bar.ratio()
-            if busy:
-                return "busy"
-            return "done" if (r is not None and r >= 1.0) else "idle"
-
-        def _tick(self):
-            if not self.isVisible():
-                return
-            st = self._state()
-            if st == "busy":
-                self._a = (self._a + 6.0) % 360
-                self._done_t = 0.0
-            elif st == "done" and self._done_t < 1.0:
-                self._done_t = min(1.0, self._done_t + 0.06)
-            else:
-                return
-            self.update()
-
-        def paintEvent(self, e):
-            p = QtGui.QPainter(self)
-            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            st = self._state()
-            rc = QtCore.QRectF(self.rect()).adjusted(4, 4, -4, -4)
-            acc = _qc("accent", "#D7B46A")
-            track = _qc("panel2", "#24272E")
-            pen = QtGui.QPen(track, 3.2)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            if st == "done":
-                t = self._done_t
-                ease = 1 - (1 - t) ** 3
-                p.setPen(Qt.PenStyle.NoPen)
-                bg = QtGui.QColor(acc)
-                p.setBrush(bg)
-                c = rc.center()
-                rr = rc.width() / 2 * (0.6 + 0.4 * ease)
-                p.drawEllipse(c, rr, rr)
-                ck = QtGui.QPainterPath()
-                s_ = rc.width() / 24.0
-                pts = [QtCore.QPointF(rc.left() + 7 * s_, rc.top() + 12.5 * s_),
-                       QtCore.QPointF(rc.left() + 10.5 * s_, rc.top() + 16 * s_),
-                       QtCore.QPointF(rc.left() + 17 * s_, rc.top() + 8.5 * s_)]
-                ck.moveTo(pts[0])
-                ck.lineTo(pts[1])
-                ck.lineTo(pts[2])
-                cpen = QtGui.QPen(_qc("on_accent", "#191B20"), 2.6)
-                cpen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                cpen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                p.setPen(cpen)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                L = ck.length()
-                if L > 0 and ease < 1:
-                    cpen.setDashPattern([L * ease / 2.6, 1000])
-                    p.setPen(cpen)
-                p.drawPath(ck)
-                return
-            p.drawEllipse(rc)
-            if st == "busy":
-                g = QtGui.QConicalGradient(rc.center(), -self._a)
-                c0 = QtGui.QColor(acc)
-                c0.setAlpha(0)
-                g.setColorAt(0.0, acc)
-                g.setColorAt(0.75, c0)
-                g.setColorAt(1.0, c0)
-                pen = QtGui.QPen(QtGui.QBrush(g), 3.2)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                p.setPen(pen)
-                p.drawArc(rc, int(-self._a * 16), int(-270 * 16))
 
     class NavFx(QtCore.QObject):
         """حركة أيقونات الشريط الجانبي: تكبر قليلاً بارتداد عند التمرير وتنضغط عند النقر."""
@@ -29974,6 +30008,45 @@ def qt_gui():
                 pass
 
 
+    class StepDot(QtWidgets.QWidget):
+        """علامة مرحلة في «العمليات»: صح أخضر (تمت)، دائرة ذهبية بنقطة (الآن)، دائرة رفيعة (لم تبدأ)."""
+        def __init__(self):
+            super().__init__()
+            self.setFixedSize(28, 28)
+            self.state = "wait"
+
+        def set_state(self, st):
+            if st != self.state:
+                self.state = st
+                self.update()
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            r = QtCore.QRectF(self.rect())
+            if self.state == "done":
+                bg = QtGui.QColor(_qc("ok", "#8CCB9B"))
+                bg.setAlpha(46)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(bg)
+                p.drawEllipse(r)
+                p.setPen(QtGui.QPen(_qc("ok", "#8CCB9B"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                    Qt.PenJoinStyle.RoundJoin))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(9, 14.5), QtCore.QPointF(12.5, 18), QtCore.QPointF(19, 10.5)]))
+            elif self.state == "now":
+                c = _qc("accent", "#D7B46A")
+                p.setPen(QtGui.QPen(c, 2))
+                p.drawEllipse(r.adjusted(1, 1, -1, -1))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(c)
+                p.drawEllipse(r.center(), 5, 5)
+            else:
+                p.setPen(QtGui.QPen(_qc("wait", "#3A3E47"), 1))
+                p.drawEllipse(r.adjusted(0.5, 0.5, -0.5, -0.5))
+            p.end()
+
+
     class RailJob(QtWidgets.QFrame):
         """صندوق «يُعرّب الآن» أسفل الشريط الجانبي: اسم اللعبة وخط التقدّم والوقت الباقي. ضغطة تفتح العمليات.
     مطوياً: النسبة وخطها فقط."""
@@ -30008,11 +30081,17 @@ def qt_gui():
         def sync(self):
             m = self.main
             try:
-                root = getattr(m, "job_root", None)
-                if not (getattr(m, "busy", False) and root):
+                busy, ri = getattr(m, "busy", False), getattr(m, "refine_info", None)
+                if not busy and ri and m.refine_root:  # التحسين في الخلفية: العدّاد نفسه
+                    _, name, how, d, n = ri
+                    self._show("تُحسَّن الترجمة", name, d, n, "%d٪" % (d * 100 // n) if n else "", "تحسين " + how)
+                    return
+                root = getattr(m, "job_root", None) or (busy and m.job_log_root)
+                if not (busy and root):
                     self._tm.stop()
                     self.hide()
                     return
+                self.cap.setText("يُعرّب الآن" if m.job_root else "تُترجم نصوصها")
                 d, n = getattr(m, "job_prog", (0, 0))
                 name = (lib_get(root) or {}).get("name") or game_name(root)
                 if self.nm.text() != name:
@@ -30032,6 +30111,15 @@ def qt_gui():
                     self._tm.start()
             except RuntimeError:
                 pass
+
+        def _show(self, cap, name, d, n, info, tip):
+            self.cap.setText(cap)
+            self.nm.setText(name)
+            self.line.setRange(0, n or 0)
+            self.line.setValue(d if n else 0)
+            self.info.setText(info)
+            self.setToolTip("%s: %s" % (name, tip))
+            self.show()
 
         def mouseReleaseEvent(self, e):
             if e.button() == Qt.MouseButton.LeftButton:
@@ -30120,11 +30208,61 @@ def qt_gui():
         return f
 
 
+    class ChoiceCard(QtWidgets.QAbstractButton):
+        """اختيار واحد من عدة ببطاقة: دائرة، وعنوان وشارة، وسطر شرح. المختار بحدّ ذهبي."""
+        def __init__(self, title, desc, tag=""):
+            super().__init__()
+            self.setCheckable(True)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setAccessibleName(title)
+            self.setAccessibleDescription(desc)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Minimum)
+            h = QtWidgets.QHBoxLayout(self)
+            h.setContentsMargins(18, 16, 50, 16)  # الهامش الأيمن مكان الدائرة
+            v = QtWidgets.QVBoxLayout()
+            v.setSpacing(3)
+            t = QtWidgets.QHBoxLayout()
+            t.setSpacing(8)
+            t.addWidget(ar_label(title, "setTitle"))
+            if tag:
+                t.addWidget(pill(tag))
+            t.addStretch(1)
+            v.addLayout(t)
+            v.addWidget(ar_label(desc, "setDesc", True))
+            h.addLayout(v)
+            for x in self.findChildren(QtWidgets.QLabel):
+                x.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+        def sizeHint(self):
+            return self.layout().sizeHint()
+
+        def hasHeightForWidth(self):
+            return True
+
+        def heightForWidth(self, w):
+            return self.layout().heightForWidth(w)
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            on = self.isChecked()
+            acc = _qc("accent", "#D7B46A")
+            edge = acc if on else _qc("muted", "#9197A3") if self.hasFocus() or self.underMouse() else _qc("border", "#2A2D35")
+            p.setPen(QtGui.QPen(edge, 1))
+            p.setBrush(_qc("panel", "#20232A") if on else Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
+            c = QtCore.QPointF(self.width() - 27, 28)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QtGui.QPen(acc, 5) if on else QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+            p.drawEllipse(c, 6.5 if on else 8.5, 6.5 if on else 8.5)
+            p.end()
+
+
     class SourceTab(QtWidgets.QAbstractButton):
         """تبويب مصدر في المكتبة: الاسم وعدد ألعابه خافتاً، وخط تحته حين يُختار."""
         def __init__(self, text, n):
             super().__init__()
-            self.n = str(n)
+            self.n = "{:,}".format(n) if isinstance(n, int) else str(n)
             self.setText(text)
             self.setObjectName("sourceTab")
             self.setCheckable(True)
@@ -30134,9 +30272,20 @@ def qt_gui():
             f = QtGui.QFont(self.font())
             f.setPixelSize(18 if BIGMODE["on"] else 14)
             self.setFont(f)
-            fm = QtGui.QFontMetrics(f)
-            self.tw, self.nw = fm.horizontalAdvance(text), fm.horizontalAdvance(self.n)
+            self._fit()
+
+        def _fit(self):
+            fm = QtGui.QFontMetrics(self.font())
+            self.tw, self.nw = fm.horizontalAdvance(self.text()), fm.horizontalAdvance(self.n)
             self.setFixedSize(self.tw + 6 + self.nw, fm.height() + 14)
+
+        def set_count(self, n):
+            n = "{:,}".format(n)
+            if n != self.n:
+                self.n = n
+                self.setAccessibleName("%s، %s" % (self.text(), n))
+                self._fit()
+                self.update()
 
         def paintEvent(self, e):
             p = QtGui.QPainter(self)
@@ -30609,6 +30758,58 @@ def qt_gui():
                 pass
             return False
 
+    class Notice(QtWidgets.QLabel):
+        """رسالة قصيرة عائمة أسفل النافذة بدل شريط الحالة الدائم: تظهر عند الحاجة وتختفي وحدها.
+    بنفس دوال QStatusBar (showMessage / clearMessage / currentMessage)."""
+        def __init__(self, host):
+            super().__init__(host)
+            self.setObjectName("notice")
+            self.setTextFormat(Qt.TextFormat.PlainText)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.tm = QtCore.QTimer(self)
+            self.tm.setSingleShot(True)
+            self.tm.timeout.connect(self.clearMessage)
+            host.installEventFilter(self)
+            self.hide()
+
+        def showMessage(self, text, ms=0):
+            # الرمز في أول الرسالة (✔ ⟳ 📋 …) كان بديلاً عن أيقونة في الشريط القديم
+            text = re.sub(r"^[^\w«(\"'\d%]+", "", text or "").strip()
+            if not text:
+                self.clearMessage()
+                return
+            self.setText(text)
+            self._place()
+            self.show()
+            self.raise_()
+            self.tm.start(ms or 8000)
+
+        def clearMessage(self):
+            self.tm.stop()
+            self.setText("")
+            self.hide()
+
+        def currentMessage(self):
+            return self.text()
+
+        def _place(self):
+            host = self.parentWidget()
+            room = max(240, min(720, host.width() - 80))
+            self.setWordWrap(False)
+            w = self.sizeHint().width()
+            if w > room:
+                self.setWordWrap(True)
+                w = room
+            h = self.heightForWidth(w) if self.wordWrap() else self.sizeHint().height()
+            self.setGeometry((host.width() - w) // 2, host.height() - h - 24, w, h)
+
+        def eventFilter(self, obj, ev):
+            if ev.type() == QtCore.QEvent.Type.Resize and self.isVisible():
+                self._place()
+            return False
+
+
     class Toast(QtWidgets.QFrame):
         """إشعار منبثق أنيق: أيقونة، عنوان ووصف، أزرار، ويختفي وحده (يتوقف العدّ عند مرور الماوس)."""
         def __init__(self, host, title, body="", tone="ok", actions=(), ms=7000):
@@ -30911,211 +31112,6 @@ def qt_gui():
             super().resizeEvent(e)
 
 
-    class OpsDialog(QtWidgets.QDialog):
-        """لوحة العمليات: التعريب الجاري، قائمة الانتظار، والتحسين بالذكاء الاصطناعي — إيقاف واستئناف وترتيب."""
-        def __init__(self, main):
-            super().__init__(main)
-            self.main = main
-            self.setWindowTitle("العمليات وقائمة الانتظار")
-            self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-            self.setMinimumSize(620, 560)
-            v = QtWidgets.QVBoxLayout(self)
-            v.setSpacing(10)
-
-            v.addWidget(label("🌐 التعريب", "h2"))
-            self.job_lbl = label("", "muted", True)
-            v.addWidget(self.job_lbl)
-            jr = QtWidgets.QHBoxLayout()
-            self.b_jpause = button("⏸ إيقاف مؤقت", None, lambda: (main.job_pause(), self.refresh()))
-            self.b_jstop = button("⏹ إيقاف", "danger", lambda: (main.cancel(), self.refresh()))
-            jr.addWidget(self.b_jpause)
-            jr.addWidget(self.b_jstop)
-            jr.addStretch(1)
-            v.addLayout(jr)
-            v.addWidget(label("قائمة الانتظار (تبدأ تلقائياً واحدة بعد الأخرى):", "muted"))
-            self.jlist = QtWidgets.QListWidget()
-            self.jlist.setMinimumHeight(120)
-            v.addWidget(self.jlist)
-            qr = QtWidgets.QHBoxLayout()
-            for txt, fn in (("▶ ابدأ / استئناف", self.j_resume), ("⏸ إيقاف مؤقت", self.j_pause),
-                            ("⬆", lambda: self.j_move(-1)), ("⬇", lambda: self.j_move(1)), ("✕ إزالة", self.j_remove)):
-                qr.addWidget(button(txt, None, fn))
-            qr.addStretch(1)
-            qr.addWidget(button("➕ إضافة ألعاب…", None, self.j_add))
-            v.addLayout(qr)
-
-            v.addSpacing(8)
-            v.addWidget(label("✨ تحسين الترجمة بالذكاء الاصطناعي (في الخلفية)", "h2"))
-            self.ref_lbl = label("", "muted", True)
-            v.addWidget(self.ref_lbl)
-            rr = QtWidgets.QHBoxLayout()
-            self.b_rpause = button("⏸ إيقاف مؤقت", None, lambda: (main.refine_pause_current(), self.refresh()))
-            self.hold = QtWidgets.QCheckBox("إيقاف التحسين في الخلفية كلياً حتى أشغّله")
-            self.hold.toggled.connect(lambda on: main.refine_set_hold(on))
-            rr.addWidget(self.b_rpause)
-            rr.addWidget(self.hold)
-            rr.addStretch(1)
-            v.addLayout(rr)
-            self.rlist = QtWidgets.QListWidget()
-            self.rlist.setMinimumHeight(110)
-            v.addWidget(self.rlist)
-            r2 = QtWidgets.QHBoxLayout()
-            for txt, fn in (("▶ استئناف", self.r_resume), ("⏸ إيقاف مؤقت", self.r_pause),
-                            ("⬆", lambda: self.r_move(-1)), ("⬇", lambda: self.r_move(1)), ("✕ إزالة", self.r_remove)):
-                r2.addWidget(button(txt, None, fn))
-            r2.addStretch(1)
-            v.addLayout(r2)
-
-            self.timer = QtCore.QTimer(self)
-            self.timer.timeout.connect(self.refresh)
-            self.timer.start(1000)
-            self.refresh()
-
-        # ---- عرض ----
-        def _name(self, p):
-            return (lib_get(p) or {}).get("name") or game_name(p)
-
-        def _fill(self, lw, items, fmt):
-            cur = lw.currentItem().data(Qt.ItemDataRole.UserRole) if lw.currentItem() else None
-            lw.blockSignals(True)
-            lw.clear()
-            for i, p in enumerate(items):
-                it = QtWidgets.QListWidgetItem(fmt(i, p))
-                it.setData(Qt.ItemDataRole.UserRole, p)
-                lw.addItem(it)
-                if p == cur:
-                    lw.setCurrentItem(it)
-            lw.blockSignals(False)
-
-        def refresh(self):
-            m = self.main
-            if m.busy and getattr(m, "job_root", None):
-                d, n = getattr(m, "job_prog", (0, 0))
-                st = STAGES[min(getattr(m, "job_stage", 0), len(STAGES) - 1)]
-                self.job_lbl.setText("⏳ يعمل الآن: %s — %s%s" % (self._name(m.job_root), st,
-                                                                  ("  (%d / %d)" % (d, n)) if n else ""))
-            elif getattr(m, "batch", None):
-                self.job_lbl.setText("⏳ «تحديث الكل» يعمل")
-            else:
-                self.job_lbl.setText("لا يوجد تعريب يعمل الآن.")
-            self.b_jpause.setEnabled(bool(m.busy))
-            self.b_jstop.setEnabled(bool(m.busy))
-            batch = list(getattr(m, "batch", None) or [])
-            self._fill(self.jlist, m.jq + [b for b in batch if b not in m.jq],
-                       lambda i, p: "%d. %s%s" % (i + 1, self._name(p),
-                                                  "   ⏸ موقوفة" if p in m.jq_paused else
-                                                  ("   (تحديث الكل)" if p in batch else "   ⌛ في الانتظار")))
-            if m.refine_root and m.refine_info:
-                _, nm, how, d, n = m.refine_info
-                self.ref_lbl.setText("✨ يعمل الآن: %s %s — %d / %d" % (nm, how, d, n))
-            elif m.refine_hold:
-                self.ref_lbl.setText("⏸ التحسين في الخلفية موقوف.")
-            else:
-                self.ref_lbl.setText("لا يوجد تحسين يعمل الآن." + (" (ينتظر انتهاء التعريب)" if m.busy and m.refine_queue else ""))
-            self.b_rpause.setEnabled(bool(m.refine_root))
-            self.hold.blockSignals(True)
-            self.hold.setChecked(bool(m.refine_hold))
-            self.hold.blockSignals(False)
-            self._fill(self.rlist, list(m.refine_queue),
-                       lambda i, p: "%d. %s%s" % (i + 1, self._name(p),
-                                                  "   ⏸ موقوفة" if p in m.refine_paused else "   ⌛ في الانتظار"))
-
-        # ---- قائمة التعريب ----
-        def _sel(self, lw):
-            it = lw.currentItem()
-            return it.data(Qt.ItemDataRole.UserRole) if it else None
-
-        def j_resume(self):
-            m, p = self.main, self._sel(self.jlist)
-            if not p:
-                QtCore.QTimer.singleShot(0, m.jq_next)
-                return
-            m.jq_paused.discard(p)
-            if p not in m.jq:
-                m.jq.append(p)
-            if not m.busy and not getattr(m, "batch", None):
-                m.jq.remove(p)
-                m.jq.insert(0, p)
-                m.jq_next()
-            self.refresh()
-
-        def j_pause(self):
-            p = self._sel(self.jlist)
-            if p:
-                self.main.jq_paused.add(p)
-                if p not in self.main.jq:
-                    self.main.jq.append(p)
-                    b = getattr(self.main, "batch", None)
-                    if b and p in b:
-                        b.remove(p)
-            self.refresh()
-
-        def j_move(self, d):
-            m, p = self.main, self._sel(self.jlist)
-            if p in m.jq:
-                i = m.jq.index(p)
-                j = max(0, min(len(m.jq) - 1, i + d))
-                m.jq.insert(j, m.jq.pop(i))
-            self.refresh()
-
-        def j_remove(self):
-            m, p = self.main, self._sel(self.jlist)
-            if p in m.jq:
-                m.jq.remove(p)
-            m.jq_paused.discard(p)
-            b = getattr(m, "batch", None)
-            if b and p in b:
-                b.remove(p)
-            self.refresh()
-
-        def j_add(self):
-            m = self.main
-            menu = QtWidgets.QMenu(self)
-            for e in sorted(lib_load(), key=lambda e: (e.get("name") or "").lower()):
-                p = e.get("path")
-                if not p or p in m.jq or p == getattr(m, "job_root", None):
-                    continue
-                menu.addAction(e.get("name") or game_name(p), lambda *_, p=p: (m.start_job(p) if m.busy else
-                                                                               (m.jq.append(p), m.jq_next()),
-                                                                               self.refresh()))
-            menu.exec(QtGui.QCursor.pos())
-
-        # ---- قائمة التحسين ----
-        def r_resume(self):
-            m, p = self.main, self._sel(self.rlist)
-            if m.refine_hold:
-                m.refine_set_hold(False)
-            if p:
-                m.refine_paused.discard(p)
-                if p in m.refine_queue:
-                    m.refine_queue.remove(p)
-                    m.refine_queue.insert(0, p)
-            else:
-                m.refine_paused.clear()
-            m.resume_refines()
-            self.refresh()
-
-        def r_pause(self):
-            m, p = self.main, self._sel(self.rlist)
-            if p:
-                m.refine_paused.add(p)
-            self.refresh()
-
-        def r_move(self, d):
-            m, p = self.main, self._sel(self.rlist)
-            if p in m.refine_queue:
-                i = m.refine_queue.index(p)
-                j = max(0, min(len(m.refine_queue) - 1, i + d))
-                m.refine_queue.insert(j, m.refine_queue.pop(i))
-            self.refresh()
-
-        def r_remove(self):
-            m, p = self.main, self._sel(self.rlist)
-            if p in m.refine_queue:
-                m.refine_queue.remove(p)
-                m.refine_paused.add(p)  # لا تعود تلقائياً في هذه الجلسة
-            self.refresh()
-
     class WideArt(QtWidgets.QFrame):
         """صورة عريضة بحواف دائرية تملأ مساحتها (بطاقات المكتبة ومعرض صفحة اللعبة)."""
         def __init__(self, radius=18):
@@ -31125,6 +31121,7 @@ def qt_gui():
             self.name = ""
             self.hue = 220
             self.hover = False
+            self.ring = False
             self.dim = 0
             self.play_mark = False
             self._cache = None
@@ -31270,6 +31267,10 @@ def qt_gui():
             gp = float(getattr(self, "grow_pad", 0) or 0)
             ins = gp * (1.0 - self.zoom)
             r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
+            if self.ring:  # المصغّرة المختارة: إطار أبيض تفصله مسافة عن الصورة
+                p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 2))
+                p.drawRoundedRect(r.adjusted(1, 1, -1, -1), self.radius + 1, self.radius + 1)
+                r = r.adjusted(5, 5, -5, -5)
             if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
                 p.setPen(Qt.PenStyle.NoPen)
                 for k in range(3):
@@ -32055,6 +32056,11 @@ def qt_gui():
             self.counter.setStyleSheet("QLabel#galCount{background:rgba(0,0,0,0.38);color:white;border-radius:9px;"
                                        "padding:1px 8px;font-size:11px;}")
             self.counter.hide()
+            self.vid_lbl = QtWidgets.QLabel(self)  # «العرض الدعائي، 1:42» فوق المقطع
+            self.vid_lbl.setObjectName("vidLbl")
+            self.vid_lbl.setTextFormat(Qt.TextFormat.PlainText)
+            self.vid_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.vid_lbl.hide()
             self.hold_until = 0.0
             self.select(0, user=False)
             # عرض الصور تلقائياً واحدة تلو الأخرى (يتوقف عند مرور الفأرة، أو بعد اختيارك صورة، أو أثناء مقطع)
@@ -32203,10 +32209,10 @@ def qt_gui():
             if it.get("kind") == "video":
                 self.hold_until = float("inf")
             for j, t in enumerate(self.thumbs):
-                t.hover = j == i
-                t.dim = 0 if j == i else 80
+                t.ring = j == i
                 t.update()
             self.stop_video()
+            self.vid_caption()
             self.art.set_image(it.get("full_local") or it.get("thumb_local"), self.name)
             self.push_tone()
             if it.get("kind") == "video":
@@ -32225,6 +32231,19 @@ def qt_gui():
                         self.main.bridge.ui.emit(lambda: self.set_full(i, fp))
                 threading.Thread(target=job, daemon=True).start()
 
+        def vid_caption(self, ms=0):
+            """اسم المقطع ومدته (تُعرف حين يبدأ)، ولا شيء فوق الصور."""
+            it = self.items[self.cur] if 0 <= self.cur < len(self.items) else {}
+            on = it.get("kind") == "video"
+            if on:
+                s = int(ms / 1000)
+                name = QtGui.QFontMetrics(self.vid_lbl.font()).elidedText(it.get("title") or "مقطع", Qt.TextElideMode.ElideRight, 260)
+                self.vid_lbl.setText("\u200f" + name + ("، %d:%02d" % (s // 60, s % 60) if s else ""))
+                self.vid_lbl.adjustSize()
+                self.vid_lbl.move(self.width() - self.vid_lbl.width() - 16, self.art.height() - self.vid_lbl.height() - 14)
+                self.vid_lbl.raise_()
+            self.vid_lbl.setVisible(on)
+
         def enterEvent(self, ev):
             for w in self.nav_btns + [self.counter]:
                 w.setVisible(len(self.items) > 1)
@@ -32242,9 +32261,9 @@ def qt_gui():
             self.main.open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(self.name + " game"))
 
         def nav_dir(self, b):
-            """السهم الأيسر ‹ «السابق» والأيمن › «التالي» (اختيار المستخدم، كما يشير كل سهم)."""
+            """الاختيار يتحرك في جهة السهم: المصغّرات تحته من اليمين لليسار، فالأيسر ‹ «التالي» والأيمن › «السابق»."""
             left = b.property("side") == "l" if b.property("side") else b.x() < self.width() / 2
-            return -1 if left else 1
+            return 1 if left else -1
 
         def play_youtube(self, i, it):
             """مقطع يوتيوب في المعرض نفسه: نستخرج رابطيه المباشرين في الخلفية (ثوانٍ؛ وأول مرة تُنزَّل الأداة)."""
@@ -32290,6 +32309,7 @@ def qt_gui():
                     self.player.setVideoSink(self.sink)
                     self.sink.videoFrameChanged.connect(self._video_frame)
                     self.player.positionChanged.connect(self._video_pos)
+                    self.player.durationChanged.connect(self.vid_caption)
                     self.player.playbackStateChanged.connect(self._video_state)
                     self.player.mediaStatusChanged.connect(self._video_status)
                 muted = bool(getattr(self, "_muted_auto", False))
@@ -32423,8 +32443,10 @@ def qt_gui():
                     b.setProperty("side", side)
                     b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
             self.counter.adjustSize()
-            self.counter.move(w - self.counter.width() - 14, ah - self.counter.height() - 12)
+            self.counter.move(14, ah - self.counter.height() - 14)
             self.counter.raise_()
+            self.vid_lbl.move(w - self.vid_lbl.width() - 16, ah - self.vid_lbl.height() - 14)
+            self.vid_lbl.raise_()
 
         def wheelEvent(self, e):
             e.ignore()
@@ -32445,6 +32467,301 @@ def qt_gui():
                 pass
         return sorted(set(pids))
 
+    # ================= مكتبة الشاشة الكبيرة («السهل الممتنع»): صورة اللعبة تملأ الشاشة، وصف أغلفة تحتها =================
+    class PadHints(QtWidgets.QWidget):
+        """تلميحات أزرار يد التحكم أسفل الشاشة: حرف في دائرة، وما يفعله بجانبه."""
+        def __init__(self):
+            super().__init__()
+            self.items = []
+
+        def set_items(self, items):
+            self.items = items
+            self.setFixedHeight(56 if BIGMODE["on"] else 40)
+            self.setAccessibleName("، ".join("%s %s" % x for x in items))
+            self.update()
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            big = BIGMODE["on"]
+            f, fk = QtGui.QFont(self.font()), QtGui.QFont(self.font())
+            f.setPixelSize(16 if big else 13)
+            fk.setPixelSize(13 if big else 11)
+            fk.setWeight(QtGui.QFont.Weight.DemiBold)
+            d, gap = (30, 32) if big else (22, 20)
+            x, cy = self.width() - (72 if big and self.width() >= 1200 else 48), self.height() / 2
+            for k, t in self.items:
+                kw = max(d, QtGui.QFontMetrics(fk).horizontalAdvance(k) + 16)
+                tw = QtGui.QFontMetrics(f).horizontalAdvance(t)
+                if x - kw - 8 - tw < 16:
+                    break
+                r = QtCore.QRectF(x - kw, cy - d / 2, kw, d)
+                p.setPen(QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+                p.drawRoundedRect(r, d / 2, d / 2)
+                p.setPen(_qc("text", "#EEEDEA"))
+                p.setFont(fk)
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), k)
+                p.setFont(f)
+                p.drawText(QtCore.QRectF(x - kw - 8 - tw, 0, tw + 1, self.height()), int(Qt.AlignmentFlag.AlignCenter), t)
+                x -= kw + 8 + tw + gap
+            p.end()
+
+
+    class BigCover(Tile):
+        """غلاف في صف الشاشة الكبيرة. من نوع Tile ليعرفه التنقل بيد التحكم (اللعبة، قائمتها، فتحها)."""
+        def __init__(self, shelf, it, i):  # noqa — لا نبني بطاقة المكتبة كاملة: الغلاف وحده
+            QtWidgets.QFrame.__init__(self, shelf)
+            self.main, self.it, self.path, self.shelf, self.i = shelf.main, it, it.get("path", ""), shelf, i
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setAccessibleName(it.get("name", ""))
+            self.pm, self._key = None, None
+
+        def sizeHint(self):
+            return QtCore.QSize(190, 285)
+
+        def enterEvent(self, e):
+            if e is None:  # يد التحكم وقفت عليه (الفأرة تمر فوقه بلا اختيار)
+                self.shelf.select(self.i)
+
+        def leaveEvent(self, e):
+            pass
+
+        def resizeEvent(self, e):
+            pass
+
+        def sync_state(self):
+            pass
+
+        def mousePressEvent(self, e):
+            if e.button() == Qt.MouseButton.LeftButton:
+                if self.shelf.cur == self.i:
+                    self.main.open_game(self.path)
+                else:
+                    self.shelf.select(self.i)
+
+        def mouseReleaseEvent(self, e):
+            pass
+
+        def contextMenuEvent(self, e):
+            self.main.build_game_menu(self.path, self.it).popup(e.globalPos())
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            r = QtCore.QRectF(self.rect()).adjusted(8, 8, -8, -8)  # مكان الإطار حول الغلاف المختار
+            if self.pm is None:  # مرة واحدة بالمقاس الأكبر: التكبير والتصغير مع الحركة لا يعيد القراءة
+                c = find_cover(self.it, allow_net=False) or find_wide(self.it, allow_net=False)
+                self.pm = make_cover(c, 260, 390, self.it.get("name", ""), "")
+            t = self.shelf.weight(self.i)
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(r, 16, 16)
+            p.save()
+            p.setClipPath(clip)
+            p.fillRect(r, _qc("bg", "#191B20"))
+            p.setOpacity(0.7 + 0.3 * t)
+            p.drawPixmap(r, self.pm, QtCore.QRectF(self.pm.rect()))
+            p.restore()
+            if t > 0.5:
+                p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 3))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 21, 21)
+            p.end()
+
+
+    class BigShelf(QtWidgets.QWidget):
+        """صفحة المكتبة في الشاشة الكبيرة: اسم اللعبة المختارة وخط تعريبها، وصف الأغلفة، والمختار أكبر بإطار أبيض."""
+        GAP = 6  # مع هامش 8 حول كل غلاف = 22 بين الغلافين
+
+        def __init__(self, main):
+            super().__init__()
+            self.main, self.items, self.covers, self.cur, self.pos = main, [], [], 0, 0.0
+            self.hero = None  # (المسار، المقاس، الصورة)
+            self.sig = None
+            self.an = QtCore.QVariantAnimation(self)
+            self.an.setDuration(220)
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.valueChanged.connect(self._slide)
+            top = QtWidgets.QHBoxLayout(self)
+            top.setContentsMargins(72, 10, 72, 0)
+            top.setSpacing(6)
+            self.tabs = {}
+            for k, t in (("all", "كل الألعاب"), ("done", "المعرّبة"), ("wait", "بانتظار التعريب")):
+                b = QtWidgets.QPushButton(t)
+                b.setObjectName("bigFilter")
+                b.setCheckable(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda *_, k=k: main.lib_filter_set(k))
+                top.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
+                self.tabs[k] = b
+            top.addStretch(1)
+            g = QtWidgets.QPushButton("شبكة وإضافة ألعاب")
+            g.setObjectName("bigFilter")
+            g.setToolTip("كل الألعاب في شبكة، مع البحث والإضافة والترتيب")
+            g.setCursor(Qt.CursorShape.PointingHandCursor)
+            g.clicked.connect(lambda *_: main.big_grid_set(True))
+            top.addWidget(g, 0, Qt.AlignmentFlag.AlignTop)
+            self.tm = QtCore.QTimer(self)  # «يُعرّب الآن 64٪» يتقدم وأنت تنظر
+            self.tm.setInterval(1000)
+            self.tm.timeout.connect(lambda: self.isVisible() and getattr(main, "busy", False) and self.update())
+            self.tm.start()
+
+        def item(self):
+            return self.items[self.cur] if 0 <= self.cur < len(self.items) else None
+
+        def set_items(self, items):
+            for k, b in self.tabs.items():
+                b.setChecked(k == self.main.lib_filter)
+            sig = [(x.get("path"), x.get("name"), x.get("cover")) for x in items]
+            old = self.item()
+            self.items = items
+            if sig == self.sig:
+                for c, it in zip(self.covers, items):
+                    c.it = it
+                self.update()
+                return
+            self.sig = sig
+            for c in self.covers:
+                c.hide()
+                c.deleteLater()
+            self.covers = [BigCover(self, it, i) for i, it in enumerate(items)]
+            i = next((i for i, x in enumerate(items) if old and x.get("path") == old.get("path")), 0)
+            self.cur, self.pos = i, float(i)
+            self.place()
+            self.update_all()
+
+        def weight(self, i):
+            return max(0.0, 1.0 - abs(i - self.pos))
+
+        def select(self, i):
+            i = max(0, min(i, len(self.items) - 1))
+            if i == self.cur or not self.items:
+                return
+            self.cur = i
+            self.an.stop()
+            self.an.setStartValue(float(self.pos))
+            self.an.setEndValue(float(i))
+            self.an.start()
+            self.update_all()
+            pad = getattr(self.main, "pad", None)
+            if pad is not None:
+                pad.hints()
+
+        def _slide(self, v):
+            self.pos = float(v)
+            self.place()
+
+        def scale(self):
+            return max(0.55, min(1.0, (self.height() - 40) / 680.0))
+
+        def place(self):
+            """الغلاف المختار عند بداية السطر (يميناً)، والتالية بعده. ما خرج من الشاشة يُخفى."""
+            k, w = self.scale(), self.width()
+            m = 72 if w >= 1200 else 40
+            base = self.height() - 8
+            ws = [int((190 + 70 * self.weight(i)) * k) for i in range(len(self.covers))]
+            n = int(self.pos)
+            off = sum(x + 16 + self.GAP for x in ws[:n]) + (self.pos - n) * ((ws[n] + 16 + self.GAP) if n < len(ws) else 0)
+            right = w - m + 8 + off
+            for c, cw in zip(self.covers, ws):
+                on = right > 0 and right - cw - 16 < w
+                if on:
+                    h = int(cw * 1.5)
+                    c.setGeometry(int(right - cw - 16), base - h - 16, cw + 16, h + 16)
+                    c.update()
+                if c.isHidden() == on:
+                    c.setVisible(on)
+                right -= cw + 16 + self.GAP
+
+        def resizeEvent(self, e):
+            super().resizeEvent(e)
+            m = 60 if self.width() >= 1200 else 28
+            self.layout().setContentsMargins(m, 10, m, 0)
+            self.place()
+
+        def update_all(self):
+            self.update()
+            self.main.big_col.update()
+
+        def paint_bg(self, p, rect):
+            """خلفية الشاشة كلها (تحت الشريط العلوي أيضاً): صورة اللعبة المختارة يغمرها السواد نحو الأسفل."""
+            it, bg = self.item(), _qc("bg", "#191B20")
+            if it is None:
+                return
+            key = (it.get("path"), rect.width(), rect.height())
+            if self.hero is None or self.hero[0] != key:
+                f = find_hero(it, allow_net=False) or find_wide(it, allow_net=False) or find_cover(it, allow_net=False)
+                pm = QtGui.QPixmap(f) if f else QtGui.QPixmap()
+                if not pm.isNull():
+                    pm = pm.scaled(rect.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                   Qt.TransformationMode.SmoothTransformation)
+                    pm = pm.copy((pm.width() - rect.width()) // 2, 0, rect.width(), rect.height())
+                self.hero = (key, pm)
+            if not self.hero[1].isNull():
+                p.drawPixmap(rect.topLeft(), self.hero[1])
+            g = QtGui.QLinearGradient(0, rect.bottom(), 0, rect.top())
+            for at, a in ((0.0, 255), (0.38, 255), (0.70, 140), (1.0, 191)):
+                c = QtGui.QColor(bg)
+                c.setAlpha(a)
+                g.setColorAt(at, c)
+            p.fillRect(rect, g)
+
+        def paintEvent(self, e):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            it, k, w = self.item(), self.scale(), self.width()
+            m = 72 if w >= 1200 else 40
+            al = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
+            f = QtGui.QFont(self.font())
+            if it is None:
+                f.setPixelSize(22)
+                p.setFont(f)
+                p.setPen(_qc("muted", "#9197A3"))
+                p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "لا ألعاب هنا.")
+                return
+            cover_top = self.height() - 8 - int(260 * k * 1.5) - 16
+            y = cover_top - int(40 * k)
+            txt, tone, ratio, grey = tile_state(self.main, it)
+            if tone == "ok":
+                txt = "معرّبة"
+            f.setPixelSize(max(15, int(18 * k)))
+            p.setFont(f)
+            lw = min(400, w // 3)
+            tcol = _qc(tone, "#D7B46A")
+            track = QtCore.QRectF(w - m - lw, y, lw, 3)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(255, 255, 255, 40))
+            p.drawRoundedRect(track, 1.5, 1.5)
+            p.setBrush(_qc("wait", "#3A3E47") if grey else tcol)
+            fw = lw * max(0.0, min(1.0, ratio))
+            p.drawRoundedRect(QtCore.QRectF(track.right() - fw, y, fw, 3), 1.5, 1.5)
+            p.setPen(tcol)
+            p.drawText(QtCore.QRectF(m, y - 16, w - 2 * m - lw - 16, 34), al, txt)
+            f.setWeight(QtGui.QFont.Weight.Light)
+            name = it.get("_display") or it.get("name", "")
+            size = int(72 * k)
+            while size > 34:  # الاسم الطويل يصغر حتى يتسع في سطر، ثم يُختصر
+                f.setPixelSize(size)
+                if QtGui.QFontMetrics(f).horizontalAdvance(name) <= w - 2 * m:
+                    break
+                size -= 4
+            p.setFont(f)
+            p.setPen(_qc("text", "#EEEDEA"))
+            fm = QtGui.QFontMetrics(f)
+            p.drawText(QtCore.QRectF(m, y - 20 - fm.height(), w - 2 * m, fm.height()), al,
+                       fm.elidedText(name, Qt.TextElideMode.ElideRight, w - 2 * m))
+            p.end()
+
+
+    class BigCol(QtWidgets.QWidget):
+        """عمود الصفحات والشريط العلوي: في مكتبة الشاشة الكبيرة تُرسم صورة اللعبة خلفهما معاً."""
+        shelf = None
+
+        def paintEvent(self, e):
+            if self.shelf is not None and self.shelf.isVisible():
+                p = QtGui.QPainter(self)
+                self.shelf.paint_bg(p, self.rect())
+                p.end()
     # ---------------------------------------------------------------
     # ترجمة الشاشة: طبقة شفافة فوق نافذة اللعبة تعرض العربية مكان النص الأصلي
     # (القراءة والذاكرة والنوافذ في screen/screen_core.py)
@@ -32470,6 +32787,7 @@ def qt_gui():
             self.items = []
             self.alpha = 0.9
             self.adapt = True  # الصندوق بلون خلفية النص في اللعبة، والترجمة بلون النص الأصلي
+            self.calm = True   # الحوار في صندوق داكن واسع بخط أكبر وسطر تلميح («السهل الممتنع»)، والقوائم في مكانها
             self.status = ""
             self.status_until = 0.0
             self.native_done = False
@@ -32565,15 +32883,76 @@ def qt_gui():
                 one = max(sizes[0], int(sizes[len(sizes) // 2] * 0.8))
                 for f in fonts:
                     f.setPixelSize(min(f.pixelSize(), one))
+            if self.calm:
+                self._calm_box(out, cols, items)
             self.items = out
             self.update()
+
+        def _calm_box(self, out, cols, items):
+            """جملة الحوار (أطول نص في النصف الأسفل، ليس من قائمة): صندوق داكن يغطي الأصل كله ويتسع للعربية بخط 24."""
+            W, H = max(1, self.width()), max(1, self.height())
+            best = None
+            for i, it in enumerate(out):
+                if i in cols or len(it["text"]) < 24 or it["rect"].center().y() < H * 0.5:
+                    continue
+                if best is None or len(it["text"]) > len(out[best]["text"]):
+                    best = i
+            if best is None:
+                return
+            it, k = out[best], max(0.7, min(2.0, H / 900.0))
+            x, y, w, h = items[best][:4]
+            px, py = 28 * k, 20 * k
+            bw = min(W - 16.0, max(w + 2 * px, min(820 * k, W - 40.0)))
+            f = QtGui.QFont(QtWidgets.QApplication.font())
+            flags = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute
+                        | Qt.TextFlag.TextWordWrap)
+            hint = 13 * k + 14 * k
+            for size in range(int(24 * k), 12, -1):
+                f.setPixelSize(size)
+                th = QtGui.QFontMetricsF(f).boundingRect(QtCore.QRectF(0, 0, bw - 2 * px, 1e5), flags, it["text"]).height()
+                if th + 2 * py + hint <= H * 0.4:
+                    break
+            bh = max(h + 12.0, th + 2 * py + hint)
+            r = QtCore.QRectF(x + w / 2 - bw / 2, y + h / 2 - bh / 2, bw, bh)
+            r.moveLeft(max(8.0, min(r.left(), W - bw - 8)))
+            r.moveTop(max(8.0, min(r.top(), H - bh - 8)))
+            others = [o["rect"] for j, o in enumerate(out) if j != best]
+            if any(r.intersects(o) for o in others):  # يغطي اسم المتكلم أو قائمة: نرضى بصندوق بعرض الأصل
+                r.setLeft(max(8.0, x - px))
+                r.setRight(min(W - 8.0, x + w + px))
+                if any(r.intersects(o) for o in others):
+                    return
+            it.update(rect=r, pad=px, pady=py, font=f, flags=flags, patch=None, calm=k)
+
+        def _paint_calm(self, p, it):
+            k, r = it["calm"], it["rect"]
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(25, 27, 32, 235))
+            p.drawRoundedRect(r, 18 * k, 18 * k)
+            p.setFont(it["font"])
+            p.setPen(QtGui.QColor("#EEEDEA"))
+            p.drawText(r.adjusted(it["pad"], it["pady"], -it["pad"], -it["pady"]), it["flags"], it["text"])
+            f = QtGui.QFont(it["font"])
+            f.setPixelSize(max(11, int(13 * k)))
+            p.setFont(f)
+            fm = QtGui.QFontMetricsF(f)
+            p.setPen(QtGui.QColor("#7E8491"))
+            line = QtCore.QRectF(r.left() + it["pad"], r.bottom() - it["pady"] * 0.7 - fm.height(), r.width() - 2 * it["pad"], fm.height())
+            keys = "\u200f\u2066%s\u2069 إخفاء    \u2066%s\u2069 تحديد المنطقة" % (screen_hotkey_text(), screen_hotkey_text(SCREEN_REGION_HOTKEY))
+            p.drawText(line, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), keys)
+            cap = "ترجمة الشاشة، تُحدَّث كلما تغيّر النص"
+            if fm.horizontalAdvance(cap) + fm.horizontalAdvance(keys) + 24 < line.width():
+                p.drawText(line, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), cap)
 
         def paintEvent(self, ev):
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
-            bg = QtGui.QColor(12, 14, 20, int(255 * max(0.3, min(1.0, self.alpha))))
+            bg = QtGui.QColor(25, 27, 32, int(255 * max(0.3, min(1.0, self.alpha))))
             for it in self.items:
+                if it.get("calm"):
+                    self._paint_calm(p, it)
+                    continue
                 adapt = self.adapt and it["patch"] is not None
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(bg)
@@ -32601,9 +32980,9 @@ def qt_gui():
                 tw = min(fm.horizontalAdvance(t) + 24, self.width() - 16)
                 r = QtCore.QRectF(self.width() - tw - 10, 10, tw, 28)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QtGui.QColor(20, 24, 32, 225))
+                p.setBrush(QtGui.QColor(25, 27, 32, 235))
                 p.drawRoundedRect(r, 14, 14)
-                p.setPen(QtGui.QColor(127, 227, 201))
+                p.setPen(QtGui.QColor("#D7B46A"))
                 p.drawText(r.adjusted(12, 0, -12, 0), int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
                     t, Qt.TextElideMode.ElideLeft, r.width() - 24))
             p.end()
@@ -32634,6 +33013,7 @@ def qt_gui():
             except (TypeError, ValueError):
                 pass
             self.overlay.adapt = cfg.get("screen_adapt", True) is not False
+            self.overlay.calm = cfg.get("screen_adapt") is None
             self.paras = []        # آخر فقرات مقروءة بإحداثيات الطبقة
             self.logos = set()     # شعارات تُركت (تُسجَّل مرة واحدة)
             self.prev_keys = set()
@@ -33249,7 +33629,9 @@ def qt_gui():
             self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
             self.refine_paused = set()
             self.refine_info = None
-            self.ops_dlg = None
+            self.job_root, self.job_stage, self.job_prog, self.job_status = None, 0, (0, 0), ""
+            self.job_total = 0        # نصوص اللعبة الجارية (تُعرف عند بدء الترجمة)
+            self.job_log, self.job_log_root = [], None  # سجل آخر عملية («العمليات» ← سجل التفاصيل)
             self.ops_done = []      # العمليات المنتهية في هذه الجلسة
             self._refresh_pending = False
             self.run_timer = QtCore.QTimer(self)
@@ -33258,6 +33640,7 @@ def qt_gui():
             root = QtWidgets.QWidget()
             root.setObjectName("root")
             self.setCentralWidget(root)
+            self.notice = Notice(root)  # الرسائل القصيرة (statusBar) عائمة، بلا شريط دائم أسفل النافذة
             h = QtWidgets.QHBoxLayout(root)
             h.setContentsMargins(0, 0, 0, 0)
             h.setSpacing(0)
@@ -33318,9 +33701,26 @@ def qt_gui():
                                   and self.pages.currentIndex() != self.nav_page[i] and self.go(self.nav_page[i]))
                 grp.addButton(b)
                 if i == 4:
+                    # أمر لا صفحة: يبدأ ترجمة الشاشة ويوقفها (نفس الاختصار و«ابدأ الآن» في الإعدادات)
+                    self.screen_btn = RailButton()
+                    self.screen_btn.setObjectName("nav")
+                    self.screen_btn.setToolTip("ترجمة الشاشة")
+                    self.screen_btn.setFixedSize(40, 40)
+                    self.screen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    self.nav_fx.add(self.screen_btn)
+                    self.screen_btn.clicked.connect(lambda *_: self.screen_toggle())
+                    sv.addWidget(self.screen_btn, 0, Qt.AlignmentFlag.AlignHCenter)
                     sv.addStretch(1)
+                    # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
+                    self.update_btn = QtWidgets.QPushButton()
+                    self.update_btn.setObjectName("railUpdate")
+                    self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    self.update_btn.clicked.connect(lambda *_: self.restart_new_version())
+                    self.update_btn.hide()
                     self.rail_job = RailJob(self)  # «يُعرّب الآن»: اللعبة والتقدّم والوقت الباقي من أي صفحة
                     sv.addWidget(self.rail_job)
+                    sv.addWidget(self.update_btn)
+                    sv.addSpacing(6)
                 if i == 5:  # بعد زر المكتبة مباشرة
                     sv.insertWidget(sv.indexOf(self.navs[0]) + 1, b, 0, Qt.AlignmentFlag.AlignHCenter)
                 else:
@@ -33372,7 +33772,7 @@ def qt_gui():
             QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
             self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                         [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                        [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
+                                        [(self.screen_btn, "ترجمة الشاشة"), (self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
             def _pin_changed(on):
                 self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#7E8491", 24))
@@ -33399,6 +33799,7 @@ def qt_gui():
                     head.setContentsMargins(4 if on else 0, 0, 0, 0)
                     ver.setText("الإصدار " + VERSION if on else VERSION)
                     self.rail_job.set_compact(not on)
+                    self.update_btn.setText("أعد التشغيل للتحديث" if on else "")
                 except RuntimeError:
                     pass
             self.rail_fx.on_labels = _head
@@ -33408,7 +33809,8 @@ def qt_gui():
             if pinned:
                 self.rail_fx.set_pinned(True, animate=False)
             self.pages.setObjectName("pages")
-            col_ = QtWidgets.QWidget()
+            col_ = BigCol()
+            self.big_col = col_
             cv_ = QtWidgets.QVBoxLayout(col_)
             cv_.setContentsMargins(0, 0, 0, 0)
             cv_.setSpacing(0)
@@ -33416,6 +33818,7 @@ def qt_gui():
             self.big_bar.hide()
             cv_.addWidget(self.big_bar)
             cv_.addWidget(self.pages, 1)
+            self.page_col = cv_
             h.addWidget(col_, 1)
             self.side_wrap = side_ph  # إظهاره وإخفاؤه (الإعدادات / الشاشة الكبيرة) يخفي الشريط العائم معه
             self.side_float = side
@@ -33423,28 +33826,7 @@ def qt_gui():
             self._cur_page = 0
             self.pages.currentChanged.connect(self.on_page_changed)
 
-            # شريط الحالة يُنشأ أولاً لأن صفحة الإعدادات تحدّثه أثناء بنائها
-            sb = self.statusBar()
-            self.live_lbl = QtWidgets.QLabel()
-            self.prov_lbl = QtWidgets.QLabel()
-            sb.addWidget(self.live_lbl, 1)
-            self.refine_lbl = QtWidgets.QLabel()
-            self.refine_lbl.hide()
-            sb.addPermanentWidget(self.refine_lbl)
-            self.ops_btn = QtWidgets.QPushButton("📋 العمليات")
-            self.ops_btn.setObjectName("link")
-            self.ops_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.ops_btn.setToolTip("التنزيلات والتعريب والتحسين الجاري وقائمة الانتظار: إيقاف مؤقت، استئناف، ترتيب")
-            self.ops_btn.clicked.connect(lambda *_: self.open_ops())
-            sb.addPermanentWidget(self.ops_btn)
-            # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
-            self.update_btn = QtWidgets.QPushButton()
-            self.update_btn.setObjectName("accentPill")
-            self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.update_btn.clicked.connect(lambda *_: self.restart_new_version())
-            self.update_btn.hide()
-            sb.addPermanentWidget(self.update_btn)
-            sb.addPermanentWidget(self.prov_lbl)
+            self.live_lbl = label("", "muted", True)  # حالة الترجمة أثناء اللعب، تُعرض في الإعدادات
             self.upd_timer = QtCore.QTimer(self)
             self.upd_timer.timeout.connect(self.check_new_version)
             self.upd_timer.start(15000)
@@ -33476,7 +33858,7 @@ def qt_gui():
                     if n:
                         self.bridge.ui.emit(lambda: self.statusBar().showMessage(
                             "🖼 وضعت غلاف «معرّب الألعاب» وصوره في مكتبة Steam — تظهر بعد إعادة تشغيل Steam. "
-                            "الأيقونة في: " + os.path.join(CACHE_DIR, "steam-art", "icon_256.png"), 15000))
+                            "الأيقونة في: " + os.path.join(CACHE_DIR, SELF_ART_DIR, "icon_256.png"), 15000))
                 QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
 
@@ -33489,7 +33871,6 @@ def qt_gui():
             self.pages.addWidget(self.build_stores_page())
 
             self.icons_sync()
-            self.update_prov_label()
 
             # ---- اختصارات ----
             QtGui.QShortcut(QtGui.QKeySequence("Ctrl+S"), self).activated.connect(lambda *_: self.save_to_game())
@@ -33532,9 +33913,9 @@ def qt_gui():
                             pass
             threading.Thread(target=_clean_unity_all, daemon=True).start()
             if self.live.start():
-                self.live_lbl.setText("🟢 الترجمة المباشرة جاهزة (Unity و Ren'Py و RPG Maker و Godot و Unreal أثناء اللعب)")
+                self.live_lbl.setText("جاهزة لألعاب Unity وRen'Py وRPG Maker وGodot وUnreal.")
             else:
-                self.live_lbl.setText("⚪ الترجمة المباشرة تعمل في نافذة أخرى من البرنامج")
+                self.live_lbl.setText("تعمل في نافذة أخرى من البرنامج.")
             self.go(0)
             self.refresh_library()
             gh_t = QtCore.QTimer(self)  # لعبة تُثبَّت في GameHub والبرنامج مفتوح تظهر خلال دقيقة
@@ -33550,6 +33931,8 @@ def qt_gui():
             QtCore.QTimer.singleShot(4000, self.resume_refines)
             QtCore.QTimer.singleShot(2500, self.track_moved_games)
 
+        def statusBar(self):
+            return self.notice
         # ================= وضع الشاشة الكبيرة =================
         BIG_TABS = [("المكتبة", 0), ("المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
 
@@ -33561,12 +33944,15 @@ def qt_gui():
             hl = QtWidgets.QHBoxLayout(bar)
             hl.setContentsMargins(26, 10, 26, 10)
             hl.setSpacing(12)
-            lg = QtWidgets.QLabel("ع  معرّب الألعاب")
+            lg = QtWidgets.QLabel("ع")
             lg.setObjectName("bigLogo")
+            lg.setFixedSize(36, 36)
+            lg.setAlignment(Qt.AlignmentFlag.AlignCenter)
             hl.addWidget(lg)
             hl.addSpacing(18)
-            self.big_back = QtWidgets.QPushButton("→  رجوع")
+            self.big_back = QtWidgets.QPushButton("رجوع")
             self.big_back.setObjectName("bigBack")
+            self.big_back.setIcon(make_icon("back", "#EEEDEA", 20))
             self.big_back.setCursor(Qt.CursorShape.PointingHandCursor)
             self.big_back.clicked.connect(lambda *_: self.big_go_back())
             self.big_back.hide()
@@ -33582,14 +33968,11 @@ def qt_gui():
                 grp.addButton(b)
                 hl.addWidget(b)
                 self.big_tabs.append((b, i))
-            hint = QtWidgets.QLabel("L1 ‹ › R1")
-            hint.setObjectName("bigHint")
-            hl.addWidget(hint)
             hl.addStretch(1)
             self.big_clock = QtWidgets.QLabel()
             self.big_clock.setObjectName("bigClock")
             hl.addWidget(self.big_clock)
-            q = QtWidgets.QPushButton("⏻  خروج")
+            q = QtWidgets.QPushButton("خروج")
             q.setObjectName("bigQuit")
             q.setCursor(Qt.CursorShape.PointingHandCursor)
             q.setToolTip("إغلاق البرنامج")
@@ -33611,7 +33994,33 @@ def qt_gui():
                 b.setChecked(k == sec)
             self.big_back.setVisible(i in (1, 2, 4))
 
+        def big_shelf_sync(self):
+            """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
+            on = bool(BIGMODE["on"] and not self.big_grid and self.home_stack.currentIndex() == 1
+                      and not self.lib_search.text().strip())
+            new = on and self.shelf.isHidden()
+            self.home_page.setVisible(not on)
+            self.shelf.setVisible(on)
+            self.big_col.update()
+            pad = getattr(self, "pad", None)
+            if pad is not None:
+                pad.hints()
+                if new:  # ظهر الصف بعد اختيار اليد لأول عنصر: التحديد على الغلاف لا على زر في الشريط العلوي
+                    QtCore.QTimer.singleShot(0, lambda: pad.on_shelf() and pad._set(pad._first()))
+
+        def big_grid_set(self, on):
+            self.big_grid = bool(on)
+            if not on:
+                self.lib_search.clear()
+            self.big_shelf_sync()
+            pad = getattr(self, "pad", None)
+            if pad is not None:
+                QtCore.QTimer.singleShot(120, lambda: pad._set(pad._first()))
+
         def big_go_back(self):
+            if self.pages.currentIndex() == 0:
+                self.big_grid_set(False)
+                return
             if self.pages.currentIndex() in (3, 4):
                 self.go_back()
             else:
@@ -33638,15 +34047,16 @@ def qt_gui():
             if on == BIGMODE["on"]:
                 return
             BIGMODE["on"] = on
+            self.big_grid = False
             f = app.font()
             f.setPixelSize(19 if on else 15)
             app.setFont(f)
             app.setStyleSheet(big_sheet(qss(cfg["theme"], cfg.get("accent"))[1]))
             self.big_bar.setVisible(on)
-            self.lib_kbd.setVisible(not on and not self.lib_search.text())
+            self.lib_kbd_sync()
             self.cont_card.setMinimumHeight(290 if on else 220)
             self.refresh_library()  # التبويبات والأغلفة بمقاس الوضع الجديد
-            self.side_wrap.setVisible(not on and self.pages.currentIndex() != 3)
+            self.side_wrap.setVisible(not on)
             hs = getattr(self, "home_side", None)  # عمود الحسابات بعرض ثابت: يُقطع بالخط الكبير، فنخفيه
             if hs is not None:
                 hs.setVisible(not on and self.pages.width() >= 960)
@@ -33694,6 +34104,7 @@ def qt_gui():
                     m = 48 if w >= 900 else 28
                     outer.setContentsMargins(m - 14, 32, m, 0)  # شريط التمرير (يساراً) في الهامش لا فوق الأغلفة
                     main_.lib_search.setFixedWidth(300 if w >= 900 else 220)
+                    main_.lib_kbd_sync()
             page = HomePage()
             self.home_page = page
             outer = QtWidgets.QVBoxLayout(page)
@@ -33713,10 +34124,16 @@ def qt_gui():
             hdr_box.addLayout(tv, 1)
             self.lib_search = QtWidgets.QLineEdit()
             self.lib_search.setObjectName("searchBox")
-            self.lib_search.setPlaceholderText("ابحث عن لعبة")
+            self.lib_search.setPlaceholderText("ابحث عن لعبة أو جملة مترجمة")
             self.lib_search.setClearButtonEnabled(True)
             self.lib_search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
             self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
+            self.lib_hits = ("", {})  # (البحث، {مجلد اللعبة: الجملة}) من ترجمات الألعاب المحفوظة
+            self.lib_text_t = QtCore.QTimer(page)
+            self.lib_text_t.setSingleShot(True)
+            self.lib_text_t.setInterval(450)
+            self.lib_text_t.timeout.connect(self.lib_text_search)
+            self.lib_search.textChanged.connect(lambda *_: self.lib_text_t.start())
             kl = QtWidgets.QHBoxLayout(self.lib_search)  # تلميح الاختصار داخل الحقل، يختفي مع أول حرف
             kl.setContentsMargins(10, 0, 10, 0)
             kl.addStretch(1)
@@ -33726,7 +34143,7 @@ def qt_gui():
             kbd.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             kl.addWidget(kbd)
             self.lib_kbd = kbd
-            self.lib_search.textChanged.connect(lambda t_: kbd.setVisible(not t_ and not BIGMODE["on"]))
+            self.lib_search.textChanged.connect(lambda *_: self.lib_kbd_sync())
             hdr_box.addWidget(self.lib_search, 0, Qt.AlignmentFlag.AlignVCenter)
             self.main_btn = button(" أضف لعبة", "white", None, "إضافة لعبة لمكتبتك (Ctrl+O لاختيار مجلد)")
             add_menu = QtWidgets.QMenu(self.main_btn)
@@ -33743,78 +34160,6 @@ def qt_gui():
             self.lib_filter = {"part": "wait", "none": "wait"}.get(f0, f0 if f0 in ("all", "done", "wait") else "all")
             self.lib_source = "all"
             self.lib_sort = max(0, min(int(cfg.get("lib_sort", 0) or 0), len(self.LIB_SORTS) - 1))
-
-            # بطاقة التقدم (تصميم مضغوط: مؤشر دائري، العنوان والحالة، النسبة، ثم المراحل والشريط)
-            self.prog_card = card()
-            self.prog_card.setObjectName("progCard")
-            pv = QtWidgets.QVBoxLayout(self.prog_card)
-            pv.setContentsMargins(16, 12, 16, 12)
-            pv.setSpacing(8)
-            self.pbar = ProgressLine(3)
-            top = QtWidgets.QHBoxLayout()
-            top.setSpacing(12)
-            self.job_spin = SpinRing(self.pbar, lambda: getattr(main_, "busy", False), 40)
-            top.addWidget(self.job_spin, 0, Qt.AlignmentFlag.AlignVCenter)
-            tcol = QtWidgets.QVBoxLayout()
-            tcol.setSpacing(1)
-            self.job_title = label("", "progTitle")
-            tcol.addWidget(self.job_title)
-            self.status_lbl = label("", "progSub")
-            self.status_lbl.setMinimumWidth(10)
-            self.status_lbl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-            tcol.addWidget(self.status_lbl)
-            top.addLayout(tcol, 1)
-            self.pct_lbl = label("", "progPct")
-            top.addWidget(self.pct_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
-
-            def _ibtn(ic, tip, cb, danger=False):
-                b = QtWidgets.QToolButton()
-                b.setObjectName("progBtnDanger" if danger else "progBtn")
-                b.setIcon(make_icon(ic, "#FF8A8A" if danger else "#C9CDD6", 18))
-                b.setIconSize(QtCore.QSize(16, 16))
-                b.setFixedSize(32, 32)
-                b.setToolTip(tip)
-                b.setCursor(Qt.CursorShape.PointingHandCursor)
-                b.clicked.connect(lambda *_: cb())
-                return b
-            top.addWidget(_ibtn("list", "العمليات", lambda: self.open_ops()))
-            self.cancel_btn = _ibtn("square", "إيقاف", self.cancel, True)
-            top.addWidget(self.cancel_btn)
-            self.close_prog = _ibtn("close", "إخفاء", lambda: self.prog_card.hide())
-            top.addWidget(self.close_prog)
-            pv.addLayout(top)
-            pv.addWidget(self.pbar)
-            st = QtWidgets.QHBoxLayout()
-            st.setSpacing(6)
-            self.stage_lbls = []
-            for i, s_ in enumerate(STAGES):
-                lb = label("%d  %s" % (i + 1, s_), "stage")
-                st.addWidget(lb)
-                self.stage_lbls.append(lb)
-                if i < len(STAGES) - 1:
-                    ln = QtWidgets.QFrame()
-                    ln.setObjectName("stageLine")
-                    ln.setFixedSize(14, 2)
-                    st.addWidget(ln, 0, Qt.AlignmentFlag.AlignVCenter)
-            st.addStretch(1)
-            self.eta_lbl = label("", "progSub")
-            st.addWidget(self.eta_lbl)
-            pv.addLayout(st)
-
-            def _pct():
-                r = self.pbar.ratio()
-                self.pct_lbl.setText("" if r is None else "%d%%" % int(round(r * 100)))
-            self.pbar.changed.connect(_pct)
-            self.log_toggle = button("عرض التفاصيل ▾", "link", self.toggle_log)
-            self.log_toggle.setObjectName("progLink")
-            pv.addWidget(self.log_toggle, 0, Qt.AlignmentFlag.AlignRight)
-            self.logw = QtWidgets.QPlainTextEdit()
-            self.logw.setReadOnly(True)
-            self.logw.setMaximumHeight(150)
-            self.logw.hide()
-            pv.addWidget(self.logw)
-            self.prog_card.hide()
-            left.addWidget(self.prog_card)
 
             # حالة فارغة: منطقة إفلات كبيرة
             self.home_stack = QtWidgets.QStackedWidget()
@@ -33865,7 +34210,16 @@ def qt_gui():
             scroll.setWidget(body)
             self.home_stack.addWidget(scroll)
             left.addWidget(self.home_stack, 1)
-            return page
+            holder = QtWidgets.QWidget()  # المكتبة المعتادة، وبدلها صف الأغلفة في الشاشة الكبيرة
+            hv = QtWidgets.QVBoxLayout(holder)
+            hv.setContentsMargins(0, 0, 0, 0)
+            hv.addWidget(page)
+            self.shelf = BigShelf(self)
+            self.shelf.hide()
+            hv.addWidget(self.shelf)
+            self.big_col.shelf = self.shelf
+            self.big_grid = False
+            return holder
 
 
         def build_accounts_side(self):
@@ -34479,6 +34833,34 @@ def qt_gui():
             self.statusBar().showMessage("✔ حُدّث مكان اللعبة، وانتقل معها تعريبها وبياناتها", 8000)
             self.open_game(new)
 
+        def lib_kbd_sync(self):
+            """تلميح Ctrl+K: يختفي مع أول حرف، وحين يضيق الحقل فيقع فوق نصه."""
+            self.lib_kbd.setVisible(not self.lib_search.text() and not BIGMODE["on"] and self.lib_search.width() >= 300)
+
+        def lib_text_search(self):
+            """جملة مترجمة: في أي لعبة ظهرت؟ نقرأ ترجمات الألعاب المحفوظة في الخلفية، بعد توقف الكتابة بلحظة."""
+            q = self.lib_search.text().strip().lower()
+            if len(q) < 3 or self.lib_hits[0] == q:
+                return
+            paths = [x["path"] for x in lib_load() if x.get("path")]
+
+            def job():
+                hits = {}
+                for p in paths:
+                    if self.lib_search_q != q:
+                        return
+                    hit = lib_text_find(p, q)
+                    if hit:
+                        hits[p] = hit
+
+                def done():
+                    if self.lib_search.text().strip().lower() == q:
+                        self.lib_hits = (q, hits)
+                        self.refresh_library()
+                self.bridge.ui.emit(done)
+            self.lib_search_q = q
+            threading.Thread(target=job, daemon=True).start()
+
         def refresh_library(self):
             """إعادة بناء المكتبة بعد انتهاء الحدث الحالي (حذف بطاقة وقائمتها مفتوحة يسبب انهيار Qt)."""
             if getattr(self, "_refresh_pending", False):
@@ -34501,7 +34883,8 @@ def qt_gui():
             q = str(self.lib_search.text()).strip().lower() if hasattr(self, "lib_search") else ""
             q = "" if q.startswith("<") else q
             if q:
-                items = [x for x in items if q in x.get("name", "").lower()]
+                hits = self.lib_hits[1] if self.lib_hits[0] == q else {}
+                items = [x for x in items if q in x.get("name", "").lower() or x.get("path") in hits]
             self.lib_tabs_sync(items)
             if self.lib_source != "all":
                 items = [x for x in items if game_source_name(x) == self.lib_source]
@@ -34521,7 +34904,16 @@ def qt_gui():
             else:
                 items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
             self.home_stack.setCurrentIndex(1 if every else 0)
+            if BIGMODE["on"]:
+                self.shelf.set_items(items)
+            self.big_shelf_sync()
             self.update_home_hero(every)
+            if q:
+                self.lib_count.setText("%s لهذا البحث" % ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") if items else
+                                       "لا نتائج لهذا البحث")
+                one = next(iter(hits.values()), "") if len(hits) == 1 else ""
+                if one:
+                    self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
             if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
                 self.cont_card.hide()
             for w in self.sections:
@@ -34727,7 +35119,8 @@ def qt_gui():
             self.game_body = body
             v = QtWidgets.QVBoxLayout(body)
             v.setSpacing(24)
-            v.addWidget(self.game_back_link(), 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
+            if not BIGMODE["on"]:  # فيها «رجوع» في الشريط العلوي
+                v.addWidget(self.game_back_link(), 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
             # تنبيهات تحتاج قراراً (نسخة جديدة، ملف لم يُفك، تعريب جاهز…): فوق العمودين، ولا تظهر إلا عند الحاجة
             notes = QtWidgets.QVBoxLayout()
             notes.setSpacing(14)
@@ -34755,10 +35148,12 @@ def qt_gui():
             hv.setSpacing(6)
             hv.addWidget(t)
             src_ = game_source_name(e)
-            sub_ = "، ".join(x for x in (("من " + media["dev"]) if media and media.get("dev") else "",
+            who_ = " ".join(x for x in (genre_ar((media or {}).get("genres")),
+                                        ("من " + media["dev"]) if media and media.get("dev") else "") if x)
+            sub_ = "، ".join(x for x in (who_,
                                          ("محرك " + eng) if eng else "",
                                          "على جهازك" if src_ == "جهازي" else "عبر " + src_) if x)
-            hv.addWidget(label(sub_, "pageSub", True))
+            hv.addWidget(ar_label(sub_, "pageSub", True))
             rcol.addLayout(hv)
             tr = QtWidgets.QVBoxLayout()
             tr.setSpacing(8)
@@ -34793,24 +35188,28 @@ def qt_gui():
                 act = QtWidgets.QHBoxLayout()
                 act.setSpacing(16)
                 running_ = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
-                bp = QtWidgets.QPushButton("■  إنهاء اللعبة" if running_ else "▶  العب")
+                bp = QtWidgets.QPushButton(" إنهاء اللعبة" if running_ else " العب")
                 bp.setObjectName("bigActMain")
+                bp.setIcon(make_icon("stop" if running_ else "play", colors["on_accent"], 28))
                 bp.setEnabled(exists)
                 bp.clicked.connect(lambda *_: self.play_or_end(p))
                 act.addWidget(bp)
                 self.big_play = bp
-                ba = QtWidgets.QPushButton("🌐  عرّب" if tone == "plain" else "🌐  تحديث التعريب")
+                ba = QtWidgets.QPushButton(" عرّب" if tone == "plain" else " تحديث التعريب")
                 ba.setObjectName("bigAct")
+                ba.setIcon(make_icon("translate", colors["text"], 28))
                 ba.setEnabled(exists)
                 ba.clicked.connect(lambda *_: self.start_job(p))
                 act.addWidget(ba)
-                br = QtWidgets.QPushButton("✨  حسّن الترجمة")
+                br = QtWidgets.QPushButton(" حسّن الترجمة")
                 br.setObjectName("bigAct")
+                br.setIcon(make_icon("sparkle", colors["text"], 28))
                 br.setEnabled(exists and tone != "plain")
                 br.clicked.connect(lambda *_: self.ai_refine_ask(p))
                 act.addWidget(br)
-                bs = QtWidgets.QPushButton("⚙  الإعدادات")
+                bs = QtWidgets.QPushButton(" الإعدادات")
                 bs.setObjectName("bigAct")
+                bs.setIcon(make_icon("settings", colors["text"], 28))
                 bs.clicked.connect(lambda *_, bs=bs: self.build_game_menu(p, lib_get(p) or e).popup(
                     bs.mapToGlobal(QtCore.QPoint(0, bs.height()))))
                 act.addWidget(bs)
@@ -35776,28 +36175,147 @@ def qt_gui():
         # ---------- تحسين الترجمة السريعة بالنموذج المحلي في الخلفية ----------
         # ================= صفحة العمليات (بأسلوب قسم التحميلات) =================
         def build_ops_page(self):
-            w = QtWidgets.QWidget()
+            """«السهل الممتنع»: التعريب الجاري كبيراً (النسبة، المراحل، آخر الجمل)، ثم التنزيلات والانتظار والمكتملة صفوفاً رفيعة."""
+            main_ = self
+
+            class OpsPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    m = 48 if self.width() >= 900 else 28
+                    main_.ops_v.setContentsMargins(m, 36, m, 40)
+                    main_.ops_cols.setSpacing(56 if self.width() >= 900 else 32)
+            w = OpsPage()
             outer = QtWidgets.QVBoxLayout(w)
-            outer.setContentsMargins(28, 22, 28, 18)
-            head = QtWidgets.QHBoxLayout()
-            head.addWidget(label("العمليات", "h1"))
-            head.addStretch(1)
-            self.ops_hold_cb = QtWidgets.QCheckBox("إيقاف التحسين بالذكاء الاصطناعي في الخلفية")
-            self.ops_hold_cb.toggled.connect(lambda on: self.refine_set_hold(on))
-            head.addWidget(self.ops_hold_cb)
-            head.addWidget(button("➕ إضافة ألعاب للتعريب…", "pillBtn", self.ops_add_menu))
-            outer.addLayout(head)
+            outer.setContentsMargins(0, 0, 0, 0)
             sa = QtWidgets.QScrollArea()
             sa.setWidgetResizable(True)
             sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
             sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             inner = QtWidgets.QWidget()
             inner.setObjectName("scrollBody")
-            self.ops_v = QtWidgets.QVBoxLayout(inner)
-            self.ops_v.setContentsMargins(4, 8, 6, 8)
-            self.ops_v.setSpacing(10)
+            v = QtWidgets.QVBoxLayout(inner)
+            v.setSpacing(0)
+            self.ops_v = v
             sa.setWidget(inner)
             outer.addWidget(sa, 1)
+
+            # ---- الرأس: «العمليات»، أو اللعبة التي تُعرّب الآن مع الإيقاف ----
+            hd = QtWidgets.QHBoxLayout()
+            hd.setSpacing(12)
+            tv = QtWidgets.QVBoxLayout()
+            tv.setSpacing(2)
+            self.ops_cap = label("", "pageSub")
+            self.ops_name = ElideLabel("العمليات", "pageH1")
+            self.ops_sub = label("", "pageSub")
+            for x in (self.ops_cap, self.ops_name, self.ops_sub):
+                tv.addWidget(x)
+            hd.addLayout(tv, 1)
+            self.ops_pause_btn = button(" إيقاف مؤقت", "pillBtn", lambda: (self.job_pause(), self.ops_page_refresh(True)),
+                                        "يُحفظ ما تُرجم، وتبقى اللعبة أول القائمة حتى تستأنفها")
+            self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
+            self.ops_cancel_btn = button("إلغاء", "quiet", lambda: (self.cancel(), self.ops_page_refresh(True)),
+                                         "يتوقف التعريب، ويُحفظ ما تُرجم")
+            for x in (self.ops_pause_btn, self.ops_cancel_btn):
+                hd.addWidget(x, 0, Qt.AlignmentFlag.AlignVCenter)
+            v.addLayout(hd)
+
+            # ---- النسبة والوقت الباقي، والخط ----
+            job = QtWidgets.QWidget()
+            self.ops_job = job
+            jv = QtWidgets.QVBoxLayout(job)
+            jv.setContentsMargins(0, 30, 0, 0)
+            jv.setSpacing(12)
+            pr = QtWidgets.QHBoxLayout()
+            self.ops_pct = label("", "opsPct")
+            self.ops_eta = label("", "pageSub")
+            pr.addWidget(self.ops_pct)
+            pr.addStretch(1)
+            pr.addWidget(self.ops_eta, 0, Qt.AlignmentFlag.AlignVCenter)
+            jv.addLayout(pr)
+            self.ops_line = ProgressLine(4)
+            jv.addWidget(self.ops_line)
+            # ---- المراحل، وبجانبها آخر الجمل ----
+            cols = QtWidgets.QHBoxLayout()
+            cols.setContentsMargins(0, 22, 0, 0)
+            self.ops_cols = cols
+            self.ops_steps_box = QtWidgets.QWidget()
+            sv = QtWidgets.QVBoxLayout(self.ops_steps_box)
+            sv.setContentsMargins(0, 0, 0, 0)
+            sv.setSpacing(0)
+            self.ops_steps = []
+            for i, t in enumerate(("فحص اللعبة", "تجهيز النصوص", "الترجمة", "التطبيق على ملفات اللعبة")):
+                row = QtWidgets.QFrame()
+                row.setObjectName("opsRow0" if i == 0 else "opsRow")
+                rh = QtWidgets.QHBoxLayout(row)
+                rh.setContentsMargins(0, 14, 0, 14)
+                rh.setSpacing(16)
+                dot = StepDot()
+                rh.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+                rv = QtWidgets.QVBoxLayout()
+                rv.setSpacing(2)
+                nm, sub, ln = label(t, "stepName"), ElideLabel("", "stepSub"), ProgressLine(2)
+                sub.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+                row.setMinimumHeight(78)  # السطر الثاني يظهر لاحقاً: بلا حدّ أدنى تنضغط الصفوف فوق بعضها حتى التحديث التالي
+                for x in (nm, sub):
+                    rv.addWidget(x)
+                rv.addSpacing(6)
+                rv.addWidget(ln)
+                ln.setVisible(False)
+                rh.addLayout(rv, 1)
+                sv.addWidget(row)
+                self.ops_steps.append((dot, nm, sub, ln))
+            sv.addStretch(1)
+            cols.addWidget(self.ops_steps_box, 1)
+            rec = QtWidgets.QWidget()
+            self.ops_recent = rec
+            rv = QtWidgets.QVBoxLayout(rec)
+            rv.setContentsMargins(0, 0, 0, 0)
+            rv.setSpacing(4)
+            rv.addWidget(label("تُترجم الآن", "h2"))
+            self.ops_recent_sub = label("آخر الجمل التي وصلت، لترى أن الترجمة تسير كما ينبغي.", "stepSub", True)
+            rv.addWidget(self.ops_recent_sub)
+            rv.addSpacing(6)
+            self.ops_recent_rows = []
+            for i in range(4):
+                row = QtWidgets.QFrame()
+                row.setObjectName("opsRow")
+                rh = QtWidgets.QHBoxLayout(row)
+                rh.setContentsMargins(0, 11, 0, 11)
+                rh.setSpacing(20)
+                ar, en = label("", "recAr", True), label("", "recEn", True)
+                ar.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+                en.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+                for x in (ar, en):
+                    x.setTextFormat(Qt.TextFormat.PlainText)
+                    rh.addWidget(x, 1)
+                rv.addWidget(row)
+                self.ops_recent_rows.append((row, ar, en))
+            rv.addStretch(1)
+            cols.addWidget(rec, 1)
+            jv.addLayout(cols)
+            v.addWidget(job)
+
+            # ---- سجل العملية: للتشخيص، مطوي ----
+            self.ops_log_btn = button("سجل التفاصيل", "quiet", lambda: (self.ops_log.setVisible(self.ops_log.isHidden()),
+                                                                       self.ops_log_sync()))
+            v.addSpacing(8)
+            v.addWidget(self.ops_log_btn, 0, Qt.AlignmentFlag.AlignLeft)
+            self.ops_log = QtWidgets.QPlainTextEdit()
+            self.ops_log.setObjectName("opsLog")
+            self.ops_log.setReadOnly(True)
+            self.ops_log.setFixedHeight(180)
+            self.ops_log.setMaximumBlockCount(3000)
+            self.ops_log.hide()
+            v.addWidget(self.ops_log)
+
+            self.ops_list = QtWidgets.QVBoxLayout()  # الأقسام: يُعاد بناؤها حين تتغير القوائم
+            self.ops_list.setSpacing(0)
+            v.addLayout(self.ops_list)
+            v.addSpacing(28)
+            self.ops_hold_cb = QtWidgets.QCheckBox("إيقاف التحسين بالذكاء الاصطناعي في الخلفية")
+            self.ops_hold_cb.toggled.connect(lambda on: self.refine_set_hold(on))
+            v.addWidget(self.ops_hold_cb)
+            v.addStretch(1)
             self.ops_page = w
             self.ops_sig = None
             self.ops_rows = {}
@@ -35806,11 +36324,21 @@ def qt_gui():
             t.start(1000)
             return w
 
+        def ops_log_sync(self, line=None):
+            """سطر جديد في السجل المفتوح، أو إعادة ملئه كله (line=None)."""
+            if getattr(self, "ops_page", None) is None:
+                return
+            self.ops_log_btn.setVisible(bool(self.job_log))
+            if self.ops_log.isHidden():
+                return
+            if line is None:
+                self.ops_log.setPlainText("\n".join(self.job_log))
+            else:
+                self.ops_log.appendPlainText(line)
+
         def ops_items(self):
             """[(القسم، المفتاح، الجذر، النوع)] بالترتيب المعروض."""
             out = []
-            if self.busy and getattr(self, "job_root", None):
-                out.append(("run", ("job", self.job_root), self.job_root, "تعريب"))
             if self.refine_root:
                 out.append(("run", ("ref", self.refine_root), self.refine_root, "تحسين"))
             batch = list(getattr(self, "batch", None) or [])
@@ -35823,19 +36351,17 @@ def qt_gui():
             return out
 
         def ops_section(self, title, n, extra=None):
-            h = QtWidgets.QHBoxLayout()
-            h.setContentsMargins(0, 14, 0, 2)
-            h.setSpacing(12)
-            h.addWidget(label(title, "secTitle"))
+            f = QtWidgets.QFrame()
+            h = QtWidgets.QHBoxLayout(f)
+            h.setContentsMargins(0, 30, 0, 8)
+            h.setSpacing(8)
+            h.addWidget(label(title, "h2"))
             if n:
-                h.addWidget(label("(%d)" % n, "secCount"), 0, Qt.AlignmentFlag.AlignBottom)
-            line = QtWidgets.QFrame()
-            line.setObjectName("hline")
-            line.setFixedHeight(1)
-            h.addWidget(line, 1, Qt.AlignmentFlag.AlignVCenter)
+                h.addWidget(label(str(n), "tabCount"))
+            h.addStretch(1)
             if extra is not None:
                 h.addWidget(extra, 0, Qt.AlignmentFlag.AlignVCenter)
-            return h
+            return f
 
         def ops_clear_done(self, i=None):
             """مسح المكتملة: عنصر واحد أو الكل (مثل «مسح» في قائمة التنزيلات)."""
@@ -35846,57 +36372,107 @@ def qt_gui():
             self.ops_page_refresh(True)
 
         def ops_row(self, sect, key, root, kind):
-            card_ = QtWidgets.QFrame()
-            card_.setObjectName("bigCard")
-            h = QtWidgets.QHBoxLayout(card_)
-            h.setContentsMargins(14, 10, 14, 10)
-            h.setSpacing(14)
-            art = WideArt(radius=10)
-            art.setFixedSize(150, 70)
-            e = lib_get(root) or {"path": root, "name": game_name(root)}
-            try:
-                art.set_image(find_wide(e, allow_net=False), e.get("name"))
-            except Exception:  # noqa
-                art.set_image(None, e.get("name"))
-            h.addWidget(art)
-            mid = QtWidgets.QVBoxLayout()
-            mid.setSpacing(4)
-            top = QtWidgets.QHBoxLayout()
-            top.addWidget(label(e.get("name") or game_name(root), "cardTitle"))
-            top.addWidget(pill(kind, "ok" if kind == "تعريب" else None))
-            top.addStretch(1)
-            mid.addLayout(top)
-            info = label("", "muted")
-            mid.addWidget(info)
-            bar = ProgressLine(3)
+            """صف رفيع: اسم اللعبة، وما يحدث لها خافتاً، وأزرار برموز في الطرف."""
+            row = QtWidgets.QFrame()
+            row.setObjectName("opsRow")
+            v = QtWidgets.QVBoxLayout(row)
+            v.setContentsMargins(0, 9, 0, 9)
+            v.setSpacing(6)
+            h = QtWidgets.QHBoxLayout()
+            h.setSpacing(16)
+            v.addLayout(h)
+            e = lib_get(root) or {}
+            nm = ElideLabel(e.get("name") or game_name(root), "rowName")
+            h.addWidget(nm, 2)
+            info = ElideLabel("", "rowInfo")
+            h.addWidget(info, 3)
+            bar = ProgressLine(2)
             bar.setVisible(sect == "run")
-            mid.addWidget(bar)
-            h.addLayout(mid, 1)
-            btns = QtWidgets.QHBoxLayout()
-            btns.setSpacing(6)
+            v.addWidget(bar)
+
+            def ico(ic, tip, cb):
+                b = QtWidgets.QToolButton()
+                b.setObjectName("rowIcon")
+                b.setIcon(make_icon(ic, colors["muted"], 20))
+                b.setIconSize(QtCore.QSize(18, 18))
+                b.setFixedSize(36, 36)
+                b.setToolTip(tip)
+                b.setAccessibleName(tip)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda *_: cb())
+                h.addWidget(b)
             k0 = key[0]
-            if k0 == "job":
-                btns.addWidget(button("⏸ إيقاف مؤقت", None, lambda: (self.job_pause(), self.ops_page_refresh(True))))
-                btns.addWidget(button("⏹ إيقاف", "danger", lambda: (self.cancel(), self.ops_page_refresh(True))))
-            elif k0 == "ref":
-                btns.addWidget(button("⏸ إيقاف مؤقت", None, lambda: (self.refine_pause_current(), self.ops_page_refresh(True))))
+            if k0 == "ref":
+                ico("pause", "إيقاف مؤقت", lambda: (self.refine_pause_current(), self.ops_page_refresh(True)))
             elif k0 in ("jq", "rq"):
                 paused = root in (self.jq_paused if k0 == "jq" else self.refine_paused)
-                btns.addWidget(button("▶ استئناف" if paused else "⏸ إيقاف مؤقت", None,
-                                      lambda k0=k0, root=root: self.ops_toggle(k0, root)))
-                btns.addWidget(button("⬆", None, lambda k0=k0, root=root: self.ops_move(k0, root, -1), "تقديم في القائمة"))
-                btns.addWidget(button("⬇", None, lambda k0=k0, root=root: self.ops_move(k0, root, 1), "تأخير في القائمة"))
-                btns.addWidget(button("إزالة", None, lambda k0=k0, root=root: self.ops_remove(k0, root)))
+                ico("play" if paused else "pause", "استئناف" if paused else "إيقاف مؤقت", lambda: self.ops_toggle(k0, root))
+                ico("arrow_up", "تقديم في القائمة", lambda: self.ops_move(k0, root, -1))
+                ico("arrow_down", "تأخير في القائمة", lambda: self.ops_move(k0, root, 1))
+                ico("close", "إزالة من القائمة", lambda: self.ops_remove(k0, root))
             else:
-                btns.addWidget(button("فتح", None, lambda root=root: self.open_game(root)))
-                x = button("✕", None, lambda i=key[1]: self.ops_clear_done(i), "إزالة من القائمة")
-                x.setFixedWidth(40)
-                btns.addWidget(x)
-            h.addLayout(btns)
-            card_._info, card_._bar, card_._key = info, bar, key
-            return card_
+                h.addWidget(button("فتح", "quiet", lambda: self.open_game(root)))
+                ico("close", "إزالة من القائمة", lambda: self.ops_clear_done(key[1]))
+            row._info, row._bar, row._key = info, bar, key
+            return row
+
+        def ops_job_sync(self):
+            """رأس الصفحة والتعريب الجاري: يُحدَّث كل ثانية ومع كل دفعة، بلا إعادة بناء."""
+            root = getattr(self, "job_root", None)
+            run = bool(self.busy)
+            self.ops_job.setVisible(run)
+            self.ops_cap.setVisible(run)
+            self.ops_sub.setVisible(not run)
+            self.ops_pause_btn.setVisible(run and bool(root))  # ترجمة نصوص المراجعة لا تُستأنف من القائمة
+            self.ops_cancel_btn.setVisible(run)
+            self.ops_log_btn.setVisible(bool(self.job_log))
+            if not run:
+                self.ops_name.setText("العمليات")
+                n = len(self.jq)
+                self.ops_sub.setText("لا شيء يعمل الآن" + ("، وفي الانتظار " + ar_n(n, "لعبة", "لعبتان", "ألعاب", "لعبة") if n else ""))
+                return
+            root = root or self.job_log_root or ""
+            e = lib_get(root) or {}
+            d, n = getattr(self, "job_prog", (0, 0))
+            i = min(getattr(self, "job_stage", 0), len(self.ops_steps) - 1)
+            stopping = self.stop.is_set()
+            self.ops_cap.setText("يتوقف الآن" if stopping else "يُعرّب الآن" if self.job_root else "تُترجم نصوص المراجعة")
+            self.ops_name.setText(e.get("name") or game_name(root))
+            self.ops_pct.setText("%d٪" % (d * 100 // n) if n else "…")
+            prov = PROVIDER_SPECS.get(cfg.get("provider", "google"), {}).get("name", "")
+            left = job_eta_text(time.time() - self.t0, d, n) if i == 2 else ""
+            self.ops_eta.setText("يُحفظ ما تُرجم" if stopping else "، ".join(x for x in (left, prov and "بخدمة " + prov) if x))
+            self.ops_line.setRange(0, n or 0)
+            self.ops_line.setValue(d if n else 0)
+            self.ops_steps_box.setVisible(bool(self.job_root))
+            subs = [e.get("label") or "", ar_texts(self.job_total) if self.job_total else "",
+                    "{:,} من {:,}".format(d, n) if n and i == 2 else "", "يُحفظ الأصل قبل أي تعديل"]
+            for k, (dot, nm, sub, ln) in enumerate(self.ops_steps):
+                st = "done" if k < i else "now" if k == i else "wait"
+                dot.set_state(st)
+                if nm.property("state") != st:
+                    nm.setProperty("state", st)
+                    repolish(nm)
+                txt = subs[k] or (self.job_status if k == i else "")
+                sub.setText(txt)
+                sub.setVisible(bool(txt))
+                ln.setVisible(k == i == 2)
+                ln.setRange(0, n or 0)
+                ln.setValue(d if n else 0)
+            try:
+                rec = list(getattr(self.stop, "recent", None) or ())[::-1][:len(self.ops_recent_rows)]
+            except RuntimeError:  # المترجم أضاف إليها في اللحظة نفسها
+                return
+            self.ops_recent_sub.setText("آخر الجمل التي وصلت، لترى أن الترجمة تسير كما ينبغي." if rec else
+                                        "تظهر هنا آخر الجمل بعد أول دفعة.")
+            for k, (row, ar, en) in enumerate(self.ops_recent_rows):
+                row.setVisible(k < len(rec))
+                if k < len(rec) and en.text() != rec[k][0]:
+                    en.setText(rec[k][0].strip())
+                    ar.setText(rec[k][1].strip())
 
         def ops_page_refresh(self, force=False):
+            self.ops_job_sync()
             items = self.ops_items()
             dls = self.dl_section_items()
             sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))] + \
@@ -35905,42 +36481,35 @@ def qt_gui():
                 [("chk", "check" in self.dl_busy_ops)]
             if force or sig != self.ops_sig:
                 self.ops_sig = sig
-                while self.ops_v.count():
-                    it = self.ops_v.takeAt(0)
+                while self.ops_list.count():
+                    it = self.ops_list.takeAt(0)
                     if it.widget():
+                        it.widget().hide()
                         it.widget().deleteLater()
-                    elif it.layout():
-                        lay = it.layout()
-                        while lay.count():
-                            x = lay.takeAt(0)
-                            if x.widget():
-                                x.widget().deleteLater()
                 self.ops_rows = {}
                 if dls:  # التنزيلات أولاً (تظهر فقط إن حمّلت ألعاباً من المنصات)
-                    chk = button("⏳ جارٍ الفحص…" if "check" in self.dl_busy_ops else "⬆ فحص التحديثات", "pillBtn",
+                    chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
                                  lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
                     chk.setEnabled("check" not in self.dl_busy_ops)
-                    self.ops_v.addLayout(self.ops_section("التنزيلات", len(dls), chk))
+                    self.ops_list.addWidget(self.ops_section("التنزيلات", len(dls), chk))
                     for j in dls:
                         row = self.dl_row(j)
                         self.ops_rows[("dl", j["key"])] = row
-                        self.ops_v.addWidget(row)
-                names = {"run": "يعمل الآن", "queue": "قائمة الانتظار", "done": "المكتملة"}
+                        self.ops_list.addWidget(row)
+                names = {"run": "يُحسَّن في الخلفية", "queue": "في الانتظار", "done": "المكتملة"}
                 for sect in ("run", "queue", "done"):
                     rows = [x for x in items if x[0] == sect]
-                    clr = None
-                    if sect == "done" and rows:
-                        clr = button("🧹  مسح المكتملة", "pillBtn", lambda: self.ops_clear_done(), "إزالة كل العمليات المكتملة من القائمة")
-                    self.ops_v.addLayout(self.ops_section(names[sect], len(rows), clr))
+                    if not rows and sect != "queue":
+                        continue
+                    extra = {"queue": lambda: button("أضف ألعاباً", "goldLink", self.ops_add_menu, "ألعاب من مكتبتك تُعرّب بالدور"),
+                             "done": lambda: button("مسح المكتملة", "goldLink", lambda: self.ops_clear_done())}.get(sect)
+                    self.ops_list.addWidget(self.ops_section(names[sect], len(rows), extra and extra()))
                     if not rows:
-                        self.ops_v.addWidget(label({"run": "لا توجد عملية تعمل الآن.",
-                                                    "queue": "القائمة فارغة.",
-                                                    "done": "لا شيء بعد في هذه الجلسة."}[sect], "muted"))
+                        self.ops_list.addWidget(label("لا ألعاب في الانتظار.", "muted"))
                     for s_, k, root, kind in rows:
                         row = self.ops_row(s_, k, root, kind)
                         self.ops_rows[k] = row
-                        self.ops_v.addWidget(row)
-                self.ops_v.addStretch(1)
+                        self.ops_list.addWidget(row)
             self.ops_hold_cb.blockSignals(True)
             self.ops_hold_cb.setChecked(bool(self.refine_hold))
             self.ops_hold_cb.blockSignals(False)
@@ -35949,31 +36518,26 @@ def qt_gui():
                 try:
                     if k[0] == "dl":
                         self.dl_row_tick(row)
-                    elif k[0] == "job":
-                        d, n = getattr(self, "job_prog", (0, 0))
-                        st = STAGES[min(getattr(self, "job_stage", 0), len(STAGES) - 1)]
-                        row._info.setText("%s%s" % (st, ("   %s / %s" % ("{:,}".format(d), "{:,}".format(n))) if n else ""))
-                        row._bar.setRange(0, n or 0)
-                        row._bar.setValue(d if n else 0)
                     elif k[0] == "ref":
                         ri = self.refine_info
                         if ri:
                             _, _, how, d, n = ri
-                            row._info.setText("تحسين %s   %s / %s" % (how, "{:,}".format(d), "{:,}".format(n)))
+                            row._info.setText("%s، %s" % (how, "{:,} من {:,}".format(d, n)))
                             row._bar.setRange(0, n or 0)
                             row._bar.setValue(d)
                     elif k[0] == "jq":
                         b = list(getattr(self, "batch", None) or [])
-                        row._info.setText("⏸ موقوفة — اضغط «استئناف» لتعود للدور" if k[1] in self.jq_paused else
-                                          ("ضمن «تحديث الكل»" if k[1] in b and k[1] not in self.jq else
-                                           "⌛ في الانتظار — رقم %d" % (self.jq.index(k[1]) + 1 if k[1] in self.jq else 0)))
+                        q = [p for p in self.jq if p not in self.jq_paused]
+                        row._info.setText("موقوفة، اضغط ▶ لتعود للدور" if k[1] in self.jq_paused else
+                                          "ضمن «تحديث الكل»" if k[1] in b and k[1] not in self.jq else
+                                          ("بعد هذه اللعبة" if self.busy else "تبدأ الآن") if q and q[0] == k[1] else "بعدها")
                     elif k[0] == "rq":
-                        row._info.setText("⏸ موقوفة" if k[1] in self.refine_paused else
-                                          ("⏸ التحسين موقوف كلياً" if self.refine_hold else
-                                           ("⌛ تبدأ بعد انتهاء التعريب" if self.busy else "⌛ في الانتظار")))
+                        row._info.setText("تحسين الترجمة: " + (
+                            "موقوف" if k[1] in self.refine_paused or self.refine_hold else
+                            "بعد انتهاء التعريب" if self.busy else "في الانتظار"))
                     else:
                         _, _, msg, t = self.ops_done[k[1]]
-                        row._info.setText("%s   •   %s" % (msg[:90], time.strftime("%H:%M", time.localtime(t))))
+                        row._info.setText("%s، %s" % (msg.lstrip("✔⚠✘■ ")[:90], time.strftime("%H:%M", time.localtime(t))))
                 except (RuntimeError, IndexError, ValueError, OSError, KeyError):
                     pass
 
@@ -36074,27 +36638,9 @@ def qt_gui():
                     self.ops_page_refresh()
                 except RuntimeError:
                     pass
-            d = getattr(self, "ops_dlg", None)
-            if d is not None:
-                try:
-                    d.refresh()
-                except RuntimeError:
-                    self.ops_dlg = None
 
         def open_ops(self):
             self.go(5)
-            return
-            if self.ops_dlg is not None:
-                try:
-                    self.ops_dlg.show()
-                    self.ops_dlg.raise_()
-                    self.ops_dlg.activateWindow()
-                    self.ops_dlg.refresh()
-                    return
-                except RuntimeError:
-                    self.ops_dlg = None
-            self.ops_dlg = OpsDialog(self)
-            self.ops_dlg.show()
 
         def resume_refines(self):
             if self.busy or self.refine_hold:
@@ -36133,8 +36679,7 @@ def qt_gui():
 
             def prog(d, n):
                 self.refine_info = (root, name, how, d, n)
-                self.bridge.ui.emit(lambda: (self.refine_lbl.setText("✨ تحسين ترجمة %s %s: %d / %d" % (name, how, d, n)),
-                                             self.refine_lbl.show()))
+                self.bridge.ui.emit(self.rail_job.sync)
             cb = Callbacks(log=lambda m: None, status=lambda m: None, progress=prog, stop=stop)
             prog(0, total[0])
 
@@ -36148,7 +36693,7 @@ def qt_gui():
                 def done():
                     self.refine_root = None
                     self.refine_info = None
-                    self.refine_lbl.hide()
+                    self.rail_job.sync()
                     self.ops_refresh()
                     if err:
                         self.statusBar().showMessage("تعذر تحسين ترجمة %s: %s" % (name, friendly_error(err)), 10000)
@@ -36492,7 +37037,8 @@ def qt_gui():
             bb = getattr(self, "big_play", None)  # الزر الكبير في وضع الشاشة الكبيرة
             if bb is not None:
                 try:
-                    bb.setText({"running": "■  إنهاء اللعبة", "starting": "…  جاري التشغيل"}.get(state, "▶  العب"))
+                    bb.setText({"running": " إنهاء اللعبة", "starting": " جاري التشغيل…"}.get(state, " العب"))
+                    bb.setIcon(make_icon("stop" if state == "running" else "play", colors["on_accent"], 28))
                     bb.setEnabled(state != "starting" and os.path.exists(p))
                 except RuntimeError:
                     self.big_play = None
@@ -38278,6 +38824,17 @@ def qt_gui():
                 self._pad_held.clear()
                 self.screen_toggle(from_hotkey=True)
 
+        def screen_btn_sync(self):
+            """زر «ترجمة الشاشة» في الشريط الجانبي: أثناء عملها يصير ذهبياً ويوقفها."""
+            on = self.__dict__.get("screen") is not None  # لا getattr: قبل screen_init يعيد دالة Qt بنفس الاسم
+            txt = "أوقف ترجمة الشاشة" if on else "ترجمة الشاشة"
+            b, fx = self.screen_btn, self.rail_fx
+            fx.buttons = [(x, txt if x is b else t) for x, t in fx.buttons]
+            b.setIcon(make_icon("screen", colors["accent" if on else "text"], 26))
+            b.setAccessibleName(txt)
+            if b.text():  # الشريط ممدد بالأسماء
+                b.setText(txt)
+
         def screen_toggle(self, p=None, from_hotkey=False):
             now = time.time()
             if now - getattr(self, "_screen_last_toggle", 0) < 0.5:  # ضغطة واحدة وصلت من طريقين
@@ -38290,6 +38847,7 @@ def qt_gui():
 
         def screen_stop(self, msg="⏸ أوقفت ترجمة الشاشة"):
             s, self.screen = self.screen, None
+            self.screen_btn_sync()
             if s is not None:
                 s.stop()
                 if s.n_tr:
@@ -38299,6 +38857,7 @@ def qt_gui():
         def _screen_ended(self, s, msg):
             if self.screen is s:
                 self.screen = None
+                self.screen_btn_sync()
             if msg == "NEED_TESSERACT":
                 self.screen_install_tesseract(lambda: self.screen_start(s.root, win=s.win))
                 return
@@ -38395,6 +38954,7 @@ def qt_gui():
             root = p or self._screen_root_for(win)
             s = ScreenSession(self, win, root, backend=be, grab=grab, on_end=self._screen_ended, grab_bg=grab_bg)
             self.screen = s
+            self.screen_btn_sync()
             s.start()
             name = (lib_get(root) or {}).get("name") if root else None
             self.statusBar().showMessage("🖥 ترجمة الشاشة تعمل على «%s» — %s للإيقاف"
@@ -38625,23 +39185,24 @@ def qt_gui():
                     self.screen.timer.setInterval(spd_vals[i][0])
             spd.currentIndexChanged.connect(_spd)
             bgc = QtWidgets.QComboBox()
-            bg_vals = [(None, "تلقائية: بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
+            bg_vals = [("calm", "تلقائية: الحوار داكن، والقوائم بلون اللعبة"), (None, "بلون خلفية النص في اللعبة"), (1.0, "سوداء معتمة"), (0.9, "سوداء شبه معتمة"),
                        (0.7, "سوداء شفافة قليلاً")]
             for _v, t_ in bg_vals:
                 bgc.addItem(t_)
             cur_a = float(cfg.get("screen_alpha", 0.9))
-            bgc.setCurrentIndex(0 if cfg.get("screen_adapt", True) is not False else
-                                min(range(1, 4), key=lambda i: abs(bg_vals[i][0] - cur_a)))
+            bgc.setCurrentIndex(0 if cfg.get("screen_adapt") is None else 1 if cfg["screen_adapt"] is not False else
+                                min(range(2, 5), key=lambda i: abs(bg_vals[i][0] - cur_a)))
 
             def _bg(i):
-                cfg["screen_adapt"] = i == 0
-                if i:
+                cfg["screen_adapt"] = None if i == 0 else i == 1
+                if i > 1:
                     cfg["screen_alpha"] = bg_vals[i][0]
                 save_cfg(cfg)
                 if getattr(self, "screen", None) is not None:
-                    self.screen.overlay.adapt = i == 0
+                    self.screen.overlay.adapt = i <= 1
+                    self.screen.overlay.calm = i == 0
                     self.screen.overlay.alpha = float(cfg.get("screen_alpha", 0.9))
-                    self.screen.overlay.update()
+                    self.screen.render()
             bgc.currentIndexChanged.connect(_bg)
             nfiles, nmem = screen_memory_stats()
             mem_lbl = "%d ترجمة محفوظة في %d لعبة" % (nmem, nfiles) if nmem else "لا توجد ترجمات محفوظة بعد"
@@ -38654,18 +39215,18 @@ def qt_gui():
                 shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
                 self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
             return rows_card([
-                srow("screen", "ترجمة الشاشة",
+                srow("ترجمة الشاشة",
                      "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
                      "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
                      button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
-                srow("search", "محرك القراءة", eng, eng_btn),
-                srow("bolt", "اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
+                srow("محرك القراءة", eng, eng_btn),
+                srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
                      "التحكم في Steam", kw),
-                srow("bolt", "الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
-                srow("library", "زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
-                srow("refresh", "سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
-                srow("theme", "خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية تأخذ لون الخلفية ولون النص من اللعبة نفسها", bgc),
-                srow("file", "الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
+                srow("الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
+                srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
+                srow("سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
+                srow("خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية: جملة الحوار في صندوق داكن بخط أكبر، والقوائم بألوان اللعبة", bgc),
+                srow("الترجمات المحفوظة", mem_lbl + " — تظهر فوراً بلا إنترنت في المرات القادمة",
                      button("حذف", "pillBtn", _clear)),
             ])
 
@@ -38744,8 +39305,10 @@ def qt_gui():
                 inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
                 iv = _file_version(inst)
                 if iv and _ver_tuple(iv) > _ver_tuple(VERSION):
-                    self.update_btn.setText("⟳  تحديث جاهز %s — إعادة التشغيل" % iv)
-                    self.update_btn.setToolTip("يغلق البرنامج ويفتحه بالإصدار الجديد فوراً")
+                    self.update_btn.setIcon(make_icon("refresh", colors["on_accent"], 18))
+                    self.update_btn.setText("أعد التشغيل للتحديث" if self.rail_fx.pinned else "")
+                    self.update_btn.setToolTip("الإصدار %s جاهز: يغلق البرنامج ويفتحه به فوراً" % iv)
+                    self.update_btn.setAccessibleName("أعد التشغيل للتحديث إلى %s" % iv)
                     self.update_btn.show()
                     if getattr(self, "_upd_toasted", None) != iv:  # إشعار مرة واحدة لكل إصدار، مع زر إعادة التشغيل
                         self._upd_toasted = iv
@@ -40500,153 +41063,315 @@ def qt_gui():
             return f95_title_parse((thread or {}).get("title") or "", (thread or {}).get("id", ""))
         # ================= صفحة المراجعة =================
         def build_editor(self):
-            page = QtWidgets.QWidget()
+            main_ = self
+
+            class EdPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    w = self.width()
+                    m = 48 if w >= 900 else 28
+                    v.setContentsMargins(m, 36, m, 20)
+                    body.setSpacing(36 if w >= 900 else 20)
+                    main_.ed_gloss.setVisible(w >= 1000)  # ضيقة: المسرد من صفحته، والجمل تأخذ العرض كله
+                    main_.search.setFixedWidth(300 if w >= 900 else 210)
+            page = EdPage()
             v = QtWidgets.QVBoxLayout(page)
-            v.setContentsMargins(24, 20, 24, 16)
-            v.setSpacing(10)
+            v.setSpacing(18)
             hdr = QtWidgets.QHBoxLayout()
-            self.ed_title = label("مراجعة الترجمة", "h1")
-            hdr.addWidget(self.ed_title, 1)
-            self.ed_stats = label("", "muted")
-            hdr.addWidget(self.ed_stats)
+            hdr.setSpacing(12)
+            tv = QtWidgets.QVBoxLayout()
+            tv.setSpacing(0)
+            tv.addWidget(label("مراجعة الترجمة", "pageH1"))
+            self.ed_title = ElideLabel("", "pageSub")
+            tv.addWidget(self.ed_title)
+            hdr.addLayout(tv, 1)
+            self.search = QtWidgets.QLineEdit()
+            self.search.setObjectName("searchBox")
+            self.search.setPlaceholderText("ابحث في الأصل أو الترجمة")
+            self.search.setToolTip("Ctrl+F")
+            self.search.setClearButtonEnabled(True)
+            self.search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+            self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
+            hdr.addWidget(self.search, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.save_btn = button("احفظ على اللعبة", "white", self.save_to_game, "يكتب تعديلاتك في ملفات اللعبة (Ctrl+S)")
+            self.save_btn.hide()  # يظهر حين توجد تعديلات لم تُكتب في اللعبة
+            hdr.addWidget(self.save_btn, 0, Qt.AlignmentFlag.AlignVCenter)
             v.addLayout(hdr)
 
-            tb = QtWidgets.QHBoxLayout()
-            self.search = QtWidgets.QLineEdit()
-            self.search.setPlaceholderText("🔍 ابحث في الأصل أو الترجمة...  (Ctrl+F)")
-            self.search.setClearButtonEnabled(True)
-            self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
-            tb.addWidget(self.search, 2)
-            self.filter_cb = QtWidgets.QComboBox()
-            self.filter_cb.addItems(["كل النصوص", "غير المترجمة", "المترجمة", "مشاكل الوسوم ⚠", "🚩 المُبلّغ عنها (F8)"])
-            self.filter_cb.setToolTip("🚩: الجمل التي ضغطت عليها F8 داخل اللعبة لأنها غلط. تختفي من القائمة بعد تعديلها.")
-            self.filter_cb.currentIndexChanged.connect(lambda i: (self.fmodel.set(mode=i), self.update_stats()))
-            tb.addWidget(self.filter_cb)
-            tb.addWidget(button("🌐 ترجمة المحدد", None, self.translate_selected, "ترجمة الأسطر المحددة آلياً من جديد"))
-            tb.addWidget(button("ترجمة الناقص", None, self.translate_missing, "ترجمة كل ما لم يُترجم بعد"))
-            tb.addWidget(button("بحث واستبدال", None, self.find_replace))
-            more = QtWidgets.QToolButton()
-            more.setText("⋯ المزيد")
-            more.setObjectName("more")
-            more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-            menu = QtWidgets.QMenu(more)
-            menu.addAction("تصدير CSV (للترجمة في Excel)", lambda *_: self.export_csv())
-            menu.addAction("استيراد CSV", lambda *_: self.import_csv())
-            menu.addSeparator()
-            menu.addAction("فتح ملفات نصوص يدوياً...", lambda *_: self.open_manual())
-            menu.addAction("مسح الترجمات المحددة", lambda *_: self.clear_selected())
-            more.setMenu(menu)
-            tb.addWidget(more)
-            self.save_btn = button("حفظ على اللعبة", "white", self.save_to_game, "Ctrl+S")
-            tb.addWidget(self.save_btn)
-            v.addLayout(tb)
-
-            split = QtWidgets.QSplitter(Qt.Orientation.Vertical)
             self.model = TextModel()
             self.model.edited.connect(self.mark_dirty)
             self.fmodel = FilterModel()
             self.fmodel.setSourceModel(self.model)
+            # ---- التبويبات وإعادة الترجمة ----
+            bar = QtWidgets.QWidget()
+            self.ed_bar = bar
+            tb = QtWidgets.QHBoxLayout(bar)
+            tb.setContentsMargins(0, 0, 0, 0)
+            tb.setSpacing(12)
+            tabs = QtWidgets.QHBoxLayout()
+            tabs.setSpacing(22)
+            self.ed_tabs = {}
+            for k, t in (("all", "الكل"), ("look", "تحتاج نظرة"), ("edited", "عدّلتها"), ("none", "لم تُترجم")):
+                b = SourceTab(t, 0)
+                b.clicked.connect(lambda *_, k=k: self.ed_filter(k))
+                tabs.addWidget(b)
+                self.ed_tabs[k] = b
+            self.ed_tabs["look"].setToolTip("وسوم أو رموز ناقصة في الترجمة، وما أبلغت عنه بـ F8 داخل اللعبة")
+            tb.addLayout(tabs)
+            tb.addStretch(1)
+            self.ed_retr = button("", "pillBtn", self.ed_retranslate)
+            tb.addWidget(self.ed_retr)
+            more = QtWidgets.QToolButton()
+            more.setIcon(make_icon("dots", colors["muted"], 20))
+            more.setObjectName("more")
+            more.setToolTip("المزيد")
+            more.setAccessibleName("المزيد")
+            more.setFixedHeight(42)
+            more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QtWidgets.QMenu(more)
+            menu.addAction("ترجم ما لم يُترجم", lambda *_: self.translate_missing())
+            menu.addAction("أعد ترجمة المحدد", lambda *_: self.translate_selected())
+            menu.addAction("مسح الترجمات المحددة", lambda *_: self.clear_selected())
+            menu.addSeparator()
+            menu.addAction("بحث واستبدال…", lambda *_: self.find_replace())
+            menu.addAction("اعرض المترجمة فقط", lambda *_: self.ed_filter("done"))
+            menu.addSeparator()
+            menu.addAction("تصدير CSV (للترجمة في Excel)", lambda *_: self.export_csv())
+            menu.addAction("استيراد CSV", lambda *_: self.import_csv())
+            menu.addAction("فتح ملفات نصوص يدوياً…", lambda *_: self.open_manual())
+            more.setMenu(menu)
+            tb.addWidget(more)
+            v.addWidget(bar)
+
+            # ---- الجمل ومحررها، والمسرد بجانبها ----
+            self.ed_split = QtWidgets.QWidget()
+            body = QtWidgets.QHBoxLayout(self.ed_split)
+            body.setContentsMargins(0, 0, 0, 0)
+            col = QtWidgets.QVBoxLayout()
+            col.setSpacing(14)
             self.table = QtWidgets.QTableView()
+            self.table.setObjectName("review")
             self.table.setModel(self.fmodel)
-            self.table.setAlternatingRowColors(True)
+            self.table.setItemDelegate(ReviewDelegate(self.table))
+            self.table.setShowGrid(False)
+            self.table.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
             self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
             self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked
                                        | QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed)
             self.table.verticalHeader().hide()
+            self.table.verticalHeader().setDefaultSectionSize(54)
             hh = self.table.horizontalHeader()
-            hh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+            hh.hide()
+            hh.setMinimumSectionSize(40)
+            self.table.setColumnHidden(0, True)
+            hh.moveSection(hh.visualIndex(2), 0)  # الترجمة أول السطر، ثم الأصل، ثم الشارة
             hh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
             hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
-            hh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.Fixed)
+            self.table.setColumnWidth(3, 124)
             self.table.selectionModel().currentRowChanged.connect(self.on_row)
-            split.addWidget(self.table)
+            col.addWidget(self.table, 1)
+            self.empty_find = empty_state("search", "لا توجد نصوص هنا", "جرّب كلمة أخرى أو اعرض كل النصوص.",
+                                          "اعرض كل النصوص", lambda: (self.search.clear(), self.ed_filter("all")), compact=True)
+            self.empty_find.hide()
+            col.addWidget(self.empty_find, 1)
 
             det = card()
+            self.ed_card = det
             dv = QtWidgets.QVBoxLayout(det)
-            dv.setContentsMargins(14, 10, 14, 10)
-            dh = QtWidgets.QHBoxLayout()
-            dh.addWidget(label("النص الأصلي", "muted"))
-            dh.addStretch(1)
-            self.tok_lbl = label("", "muted")
-            dh.addWidget(self.tok_lbl)
-            dv.addLayout(dh)
+            dv.setContentsMargins(22, 18, 22, 18)
+            dv.setSpacing(12)
             self.d_src = QtWidgets.QPlainTextEdit()
+            self.d_src.setObjectName("edSrc")
             self.d_src.setReadOnly(True)
-            self.d_src.setMaximumHeight(70)
+            self.d_src.setFixedHeight(46)
             self.d_src.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             dv.addWidget(self.d_src)
-            dv.addWidget(label("الترجمة — Ctrl+Enter للحفظ والانتقال للتالي", "muted"))
             self.d_tr = QtWidgets.QPlainTextEdit()
-            self.d_tr.setMaximumHeight(90)
+            self.d_tr.setObjectName("edTr")
+            self.d_tr.setFixedHeight(72)
+            self.d_tr.setAccessibleName("الترجمة")
+            to_ = self.d_tr.document().defaultTextOption()
+            to_.setTextDirection(Qt.LayoutDirection.RightToLeft)
+            to_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+            self.d_tr.document().setDefaultTextOption(to_)
             dv.addWidget(self.d_tr)
             db = QtWidgets.QHBoxLayout()
-            db.addWidget(button("✔ حفظ والتالي", "white", self.detail_save))
-            db.addWidget(button("🌐 ترجمة آلية", None, self.detail_auto))
-            db.addWidget(button("نسخ الأصل", None, lambda: self.d_tr.setPlainText(self.d_src.toPlainText())))
-            db.addStretch(1)
+            db.setSpacing(6)
+            self.tok_lbl = ElideLabel("", "stepSub")
+            db.addWidget(self.tok_lbl, 1)
+            db.addWidget(button("انسخ الأصل", "quiet", lambda: self.d_tr.setPlainText(self.d_src.toPlainText())))
+            db.addWidget(button("ترجمة آلية", "quiet", self.detail_auto))
+            db.addWidget(button("تراجع", "quiet", lambda: self.d_tr.setPlainText(
+                self.proj.memory.get(getattr(self, "_cur", None) or "", "")), "يرجع آخر نص محفوظ لهذه الجملة"))
+            db.addSpacing(8)
+            db.addWidget(button("احفظ", "white", self.detail_save, "يحفظ وينتقل للجملة التالية (Ctrl+Enter)"))
             dv.addLayout(db)
             sc = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+Return"), self.d_tr)
             sc.setContext(Qt.ShortcutContext.WidgetShortcut)
             sc.activated.connect(lambda *_: self.detail_save())
-            split.addWidget(det)
-            split.setStretchFactor(0, 4)
-            split.setStretchFactor(1, 1)
-            v.addWidget(split, 1)
-            self.ed_split = split
-            # حالات فارغة: لا لعبة مفتوحة / البحث لا يطابق شيئاً
+            col.addWidget(det)
+            body.addLayout(col, 1)
+
+            gc = card()
+            self.ed_gloss = gc
+            gc.setFixedWidth(300)
+            gv = QtWidgets.QVBoxLayout(gc)
+            gv.setContentsMargins(22, 20, 22, 20)
+            gv.setSpacing(12)
+            gh = QtWidgets.QHBoxLayout()
+            gh.addWidget(label("المسرد", "h2"))
+            gh.addStretch(1)
+            gh.addWidget(button("أضف كلمة", "goldLink", self.gloss_quick_add))
+            gv.addLayout(gh)
+            gv.addWidget(label("أسماء وكلمات تُترجم دائماً بالطريقة نفسها في كل ألعابك.", "stepSub", True))
+            self.ed_gloss_rows = QtWidgets.QVBoxLayout()
+            self.ed_gloss_rows.setSpacing(0)
+            gv.addLayout(self.ed_gloss_rows)
+            self.ed_gloss_all = button("", "quiet", lambda: self.go(2))
+            gv.addWidget(self.ed_gloss_all, 0, Qt.AlignmentFlag.AlignLeft)
+            body.addWidget(gc, 0, Qt.AlignmentFlag.AlignTop)
+            v.addWidget(self.ed_split, 1)
+            # لا لعبة مفتوحة
             self.empty_ed = empty_state("book", "لا توجد لعبة مفتوحة للمراجعة",
                                         "افتح صفحة لعبة معرّبة واختر «مراجعة الترجمة» لتعديل نصوصها هنا.",
                                         "اذهب للمكتبة", lambda: self.go(0))
             v.addWidget(self.empty_ed, 1)
-            self.empty_find = empty_state("search", "لا توجد نصوص تطابق البحث", "جرّب كلمة أخرى أو اعرض كل النصوص.",
-                                          "اعرض كل النصوص", lambda: (self.search.clear(), self.filter_cb.setCurrentIndex(0)),
-                                          compact=True)
-            self.empty_find.hide()
-            v.addWidget(self.empty_find)
-            split.hide()
+            self.ed_split.hide()
+            bar.hide()
+            self.search.hide()
+            self.ed_filter("all")
             return page
+
+        def ed_filter(self, k):
+            """التبويب المعروض: all / look / edited / none، و«done» من قائمة المزيد."""
+            self.fmodel.set(mode=k)
+            for k_, b in self.ed_tabs.items():
+                b.setChecked(k_ == k)
+            self.ed_retr.setText("ترجم ما لم يُترجم" if k == "none" else "أعد ترجمة ما يحتاج نظرة")
+            self.update_stats()
+            if self.fmodel.rowCount():
+                self.table.setCurrentIndex(self.fmodel.index(0, 2))
+
+        def ed_retranslate(self):
+            if self.fmodel.mode == "none":
+                self.translate_missing()
+            else:
+                self.run_translate([s for s in self.model.rows if self.model.needs_look(s)])
+
+        def gloss_side_refresh(self):
+            """بطاقة المسرد بجانب المراجعة: آخر ما أُضيف، والبقية في صفحته."""
+            if getattr(self, "ed_gloss_rows", None) is None:
+                return
+            lay = self.ed_gloss_rows
+            while lay.count():
+                x = lay.takeAt(0).widget()
+                x.hide()
+                x.deleteLater()
+            rows = [r for r in cfg.get("glossary", []) if r and r[0]]
+            for term, tr in rows[::-1][:8]:
+                f = QtWidgets.QFrame()
+                f.setObjectName("opsRow")
+                h = QtWidgets.QHBoxLayout(f)
+                h.setContentsMargins(0, 9, 0, 9)
+                h.setSpacing(12)
+                a, b = ElideLabel(tr or "كما هي", "recAr"), ElideLabel(term, "recEn")
+                b.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute)
+                h.addWidget(a, 1)
+                h.addWidget(b, 1)
+                lay.addWidget(f)
+            self.ed_gloss_all.setText("كل المسرد (%d)" % len(rows) if len(rows) > 8 else "افتح المسرد")
+            self.model.terms = {r[0].strip().lower() for r in rows}
+            self.model.refresh()
+
+        def gloss_quick_add(self):
+            """«أضف كلمة» من المراجعة: الكلمة المحددة في الأصل، أو الجملة نفسها إن كانت قصيرة."""
+            src = self.d_src.textCursor().selectedText() or self.d_src.toPlainText().strip()
+            d = QtWidgets.QDialog(self)
+            d.setWindowTitle("أضف كلمة للمسرد")
+            f = QtWidgets.QFormLayout(d)
+            a = QtWidgets.QLineEdit(src if len(src) <= 40 else "")
+            b = QtWidgets.QLineEdit(self.d_tr.toPlainText().strip() if a.text() == self.d_src.toPlainText().strip() else "")
+            b.setPlaceholderText("فارغة = تبقى كما هي")
+            f.addRow("الكلمة الأصلية:", a)
+            f.addRow("ترجمتها دائماً:", b)
+            bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                            | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+            bb.accepted.connect(d.accept)
+            bb.rejected.connect(d.reject)
+            f.addRow(bb)
+            if d.exec() == QtWidgets.QDialog.DialogCode.Accepted and a.text().strip():
+                self.add_gloss_row(a.text().strip(), b.text().strip())
+                self.save_gloss()
 
         # ================= صفحة المسرد =================
         def build_glossary(self):
-            page = QtWidgets.QWidget()
+            main_ = self
+
+            class GlPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    m = 48 if self.width() >= 900 else 28
+                    v.setContentsMargins(m, 36, m, 28)
+            page = GlPage()
             v = QtWidgets.QVBoxLayout(page)
-            v.setContentsMargins(32, 24, 32, 20)
-            v.setSpacing(12)
-            v.addWidget(label("المسرد والسياق", "h1"))
-            v.addWidget(label("أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة. اترك خانة الترجمة فارغة "
-                              "لإبقاء الكلمة كما هي (مثل أسماء الشخصيات).", "muted", True))
+            v.setSpacing(18)
+            hd = QtWidgets.QHBoxLayout()
+            hd.setSpacing(12)
+            tv = QtWidgets.QVBoxLayout()
+            tv.setSpacing(0)
+            tv.addWidget(label("المسرد", "pageH1"))
+            self.gloss_sub = label("", "pageSub")
+            tv.addWidget(self.gloss_sub)
+            hd.addLayout(tv, 1)
+            self.gloss_del = button("احذف المحدد", "quiet", self.del_gloss)
+            hd.addWidget(self.gloss_del, 0, Qt.AlignmentFlag.AlignVCenter)
+            hd.addWidget(button("أضف كلمة", "white", lambda: self.add_gloss_row("", "", True)), 0, Qt.AlignmentFlag.AlignVCenter)
+            v.addLayout(hd)
             self.gloss = QtWidgets.QTableWidget(0, 2)
-            self.gloss.setHorizontalHeaderLabels(["المصطلح الأصلي", "الترجمة (فارغ = لا تترجم)"])
-            self.gloss.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+            self.gloss.setObjectName("glossTable")
+            self.gloss.setHorizontalHeaderLabels(["الكلمة الأصلية", "ترجمتها دائماً (فارغة: تبقى كما هي)"])
+            hh = self.gloss.horizontalHeader()
+            hh.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+            hh.setHighlightSections(False)
+            hh.setMinimumHeight(38)
+            hh.setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute)
             self.gloss.verticalHeader().hide()
+            self.gloss.verticalHeader().setDefaultSectionSize(46)
+            self.gloss.setShowGrid(False)
+            self.gloss.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.gloss.setItemDelegate(HairDelegate(self.gloss))
             for term, tr in cfg.get("glossary", []):
                 self.add_gloss_row(term, tr)
             self.gloss.itemChanged.connect(self.save_gloss)
-            v.addWidget(self.gloss, 1)
+            self.gloss.itemSelectionChanged.connect(lambda: self.gloss_del.setVisible(bool(self.gloss.selectedIndexes())))
+            self.gloss_del.hide()
+            v.addWidget(self.gloss, 3)
             self.gloss_empty = empty_state("book", "المسرد فارغ",
                                            "أضف أسماء الشخصيات والمصطلحات لتُترجم دائماً بنفس الطريقة في كل ألعابك.",
-                                           "أضف أول مصطلح", lambda: self.add_gloss_row("", "", True), compact=True)
-            v.addWidget(self.gloss_empty, 1)
+                                           "أضف أول كلمة", lambda: self.add_gloss_row("", "", True), compact=True)
+            v.addWidget(self.gloss_empty, 3)
             self.gloss_empty_sync()
-            gb = QtWidgets.QHBoxLayout()
-            gb.addWidget(button("➕ إضافة مصطلح", "accent", lambda: self.add_gloss_row("", "", True)))
-            gb.addWidget(button("🗑 حذف المحدد", None, self.del_gloss))
-            gb.addStretch(1)
-            v.addLayout(gb)
-            v.addWidget(label("سياق اللعبة (يُرسل مع الترجمة عبر Claude / OpenAI)", "h2"))
+            v.addWidget(label("سياق اللعبة", "h2"))
+            v.addWidget(ar_label("يُرسل مع الترجمة لخدمات الذكاء الاصطناعي، ولا يؤثر في Google Translate.", "stepSub", True))
             self.notes = QtWidgets.QPlainTextEdit(cfg.get("notes", ""))
             self.notes.setPlaceholderText("مثال: لعبة فانتازيا. البطل يتحدث بأسلوب ودّي. استخدم لغة عربية فصحى بسيطة.")
-            self.notes.setMaximumHeight(110)
+            self.notes.setFixedHeight(96)
             self.notes.textChanged.connect(lambda: (cfg.__setitem__("notes", self.notes.toPlainText()), save_cfg(cfg)))
             v.addWidget(self.notes)
+            main_.gloss_side_refresh()
             return page
 
         def gloss_empty_sync(self):
             e_ = getattr(self, "gloss_empty", None)
             if e_ is not None:
-                empty = self.gloss.rowCount() == 0
-                e_.setVisible(empty)
-                self.gloss.setVisible(not empty)
+                n = self.gloss.rowCount()
+                e_.setVisible(n == 0)
+                self.gloss.setVisible(n > 0)
+                self.gloss_sub.setText("أسماء وكلمات تُترجم دائماً بالطريقة نفسها" + (
+                    "، " + ar_n(n, "كلمة واحدة", "كلمتان", "كلمات", "كلمة") if n else ""))
 
 
         def add_gloss_row(self, term, tr, focus=False):
@@ -40670,6 +41395,7 @@ def qt_gui():
                     rows.append([a.text().strip(), b.text().strip() if b else ""])
             cfg["glossary"] = rows
             save_cfg(cfg)
+            self.gloss_side_refresh()
 
         def del_gloss(self):
             for r in sorted({i.row() for i in self.gloss.selectedIndexes()}, reverse=True):
@@ -40679,25 +41405,12 @@ def qt_gui():
 
         # ================= صفحة الإعدادات =================
         def build_settings(self):
-            page = QtWidgets.QWidget()
-            outer = QtWidgets.QVBoxLayout(page)
-            outer.setContentsMargins(0, 0, 0, 0)
-            scroll = QtWidgets.QScrollArea()
-            scroll.setWidgetResizable(True)
-            outer.addWidget(scroll)
-            body = QtWidgets.QWidget()
-            scroll.setWidget(body)
-            v = QtWidgets.QVBoxLayout(body)
-            v.setContentsMargins(32, 24, 32, 24)
-            v.setSpacing(14)
-            v.addWidget(label("الإعدادات", "h1"))
-
-            c1 = card()
-            f1 = QtWidgets.QFormLayout(c1)
-            f1.setContentsMargins(20, 16, 20, 16)
-            f1.setSpacing(10)
-            self.f1 = f1
-            f1.addRow(label("خدمة الترجمة", "h2"))
+            c1 = QtWidgets.QFrame()
+            v1 = QtWidgets.QVBoxLayout(c1)
+            v1.setContentsMargins(0, 0, 0, 0)
+            v1.setSpacing(12)
+            v1.addWidget(label("تُستعمل لكل لعبة جديدة، ويمكنك تغييرها لكل لعبة من صفحتها.", "setDesc", True))
+            # ثلاثة اختيارات كبيرة: جوجل، النموذج المحلي، وأي خدمة أخرى (قائمتها self.prov تظهر مع الاختيار الثالث)
             self.prov = QtWidgets.QComboBox()
             self.prov.setMaxVisibleItems(25)
             grp = None
@@ -40709,11 +41422,28 @@ def qt_gui():
                     it.setEnabled(False)
                 self.prov.addItem("    " + sp["name"], k)
             self.prov.setCurrentIndex(max(1, self.prov.findData(cfg.get("provider", "google"))))
+            self.prov_radios = {}
+            rg = QtWidgets.QButtonGroup(c1)
+            for k, t_, d_, tag_ in (("google", "Google Translate", "مجانية وسريعة، تحتاج إنترنت.", "مستحسنة"),
+                                    ("ollama", "Ollama على جهازك", "تعمل بلا إنترنت، وأبطأ. ينزّل البرنامج النموذج بضغطة.", ""),
+                                    ("other", "ذكاء اصطناعي أو خدمة أخرى", "Claude وChatGPT وGemini وغيرها بمفتاحك: أدق في الحوار "
+                                     "والأسماء. ومعها Microsoft وDeepL.", "")):
+                b_ = ChoiceCard(t_, d_, tag_)
+                rg.addButton(b_)
+                v1.addWidget(b_)
+                b_.clicked.connect(lambda _=False, k=k: self.prov_pick(k))
+                self.prov_radios[k] = b_
+            fw = QtWidgets.QWidget()
+            v1.addWidget(fw)
+            f1 = QtWidgets.QFormLayout(fw)
+            f1.setContentsMargins(0, 8, 0, 0)
+            f1.setSpacing(12)
+            self.f1 = f1
             f1.addRow("الخدمة:", self.prov)
             dr = QtWidgets.QHBoxLayout()
             self.prov_desc = label("", "muted", True)
             dr.addWidget(self.prov_desc, 1)
-            self.get_key_btn = button("🔗 احصل على مفتاح", "link", lambda: self.open_url(provider_spec(self.cur_prov()).get("url")))
+            self.get_key_btn = button("احصل على مفتاح", "goldLink", lambda: self.open_url(provider_spec(self.cur_prov()).get("url")))
             dr.addWidget(self.get_key_btn)
             f1.addRow(dr)
             self.key = QtWidgets.QLineEdit()
@@ -40725,9 +41455,9 @@ def qt_gui():
             mr = QtWidgets.QHBoxLayout()
             self.model_cb = QtWidgets.QComboBox()
             self.model_cb.setEditable(True)
-            self.model_cb.setMinimumWidth(260)
+            self.model_cb.setMinimumWidth(120)
             mr.addWidget(self.model_cb, 1)
-            self.fetch_btn = button("🔄 جلب النماذج", None, self.fetch_models, "جلب أحدث النماذج المتاحة من الخدمة")
+            self.fetch_btn = button("جلب النماذج", None, self.fetch_models, "جلب أحدث النماذج المتاحة من الخدمة")
             mr.addWidget(self.fetch_btn)
             self.model_w = QtWidgets.QWidget()
             self.model_w.setLayout(mr)
@@ -40751,8 +41481,9 @@ def qt_gui():
             if self.local_cb.findData(cur_local) < 0:
                 self.local_cb.addItem(cur_local, cur_local)
             self.local_cb.setCurrentIndex(max(0, self.local_cb.findData(cur_local)))
+            self.local_cb.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
             lr.addWidget(self.local_cb, 1)
-            self.local_btn = button("⬇️ تثبيت وتجهيز", "accent", lambda: self.install_local())
+            self.local_btn = button("تثبيت وتجهيز", "accent", lambda: self.install_local())
             lr.addWidget(self.local_btn)
             lv.addLayout(lr)
             self.local_pb = ProgressLine(3)
@@ -40769,21 +41500,15 @@ def qt_gui():
                 self.src_lang.addItem(name, code)
             i = self.src_lang.findData(cfg.get("source_lang", "auto"))
             self.src_lang.setCurrentIndex(max(0, i))
-            f1.addRow("لغة اللعبة الأصلية:", self.src_lang)
+            self.src_lang.setMinimumWidth(170)
             tr = QtWidgets.QHBoxLayout()
-            tr.addWidget(button("🧪 اختبار الاتصال", None, self.test_conn))
+            tr.addWidget(button("اختبار الاتصال", None, self.test_conn))
             self.test_lbl = label("", "muted", True)
             tr.addWidget(self.test_lbl, 1)
             f1.addRow(tr)
-            v.addWidget(c1)
             self._loading = False
             self.load_provider_fields()
 
-            c2 = card()
-            f2 = QtWidgets.QFormLayout(c2)
-            f2.setContentsMargins(20, 16, 20, 16)
-            f2.setSpacing(10)
-            f2.addRow(label("عرض النص داخل اللعبة", "h2"))
             self.wrap = QtWidgets.QSpinBox()
             self.wrap.setRange(0, 300)
             _w0 = int(cfg.get("wrap") or 0)
@@ -40791,45 +41516,38 @@ def qt_gui():
             self.wrap.setSpecialValueText("تلقائي حسب المحرك")
             self.wrap.setToolTip("تلقائي: يُقسَّم النص الطويل على الأسطر حسب عرض نافذة الحوار في ألعاب RPG Maker.\n"
                                  "أو حدد عدد الأحرف في السطر لكل الألعاب (مثلاً 40). ويمكن تغييره لكل لعبة من صفحتها.")
-            f2.addRow("كسر السطر بعد (حرف):", self.wrap)
-            self.strip = QtWidgets.QCheckBox("حذف التشكيل (يفيد مع الخطوط التي تعرضه بشكل سيئ)")
+            self.wrap.setMinimumWidth(170)
+            self.wrap.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+            self.wrap.setSuffix(" حرفاً")
+            self.strip = QtWidgets.QCheckBox()
             self.strip.setChecked(bool(cfg.get("strip")))
-            f2.addRow(self.strip)
-            self.live_fast = QtWidgets.QCheckBox("عند اختيار نموذج محلي: استخدم Google للترجمة أثناء اللعب (أسرع بكثير)")
+            self.live_fast = QtWidgets.QCheckBox()
             self.live_fast.setChecked(cfg.get("live_fast", True))
             self.live_fast.setToolTip("النماذج المحلية تتأخر ثواني في كل جملة. يبقى نموذجك المحلي لتعريب اللعبة كاملة مسبقاً.")
             self.live_fast.toggled.connect(lambda on: (cfg.__setitem__("live_fast", bool(on)), save_cfg(cfg)))
-            f2.addRow(self.live_fast)
-            self.fast_first = QtWidgets.QCheckBox("عند اختيار نموذج محلي: ترجم بسرعة أولاً لألعب فوراً، ثم حسّن الترجمة بالنموذج في الخلفية")
+            self.fast_first = QtWidgets.QCheckBox()
             self.fast_first.setChecked(cfg.get("fast_first", True))
             self.fast_first.setToolTip("بدل انتظار ساعات: تصبح اللعبة جاهزة خلال دقائق، ويستبدل نموذجك المحلي الترجمات تدريجياً بترجمة أفضل.")
             self.fast_first.toggled.connect(lambda on: (cfg.__setitem__("fast_first", bool(on)), save_cfg(cfg),
                                                         self.resume_refines() if on else self.pause_refine()))
-            f2.addRow(self.fast_first)
-            self.auto_refine = QtWidgets.QCheckBox("بعد تعريب أي لعبة بـ Google أو Microsoft: حسّن ترجمتها تلقائياً بالذكاء الاصطناعي "
-                                                   "(إن كان عندك مفتاح)")
+            self.auto_refine = QtWidgets.QCheckBox()
             self.auto_refine.setObjectName("autoRefine")
             self.auto_refine.setChecked(bool(cfg.get("auto_refine")))
             self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                         "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
             self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
-            f2.addRow(self.auto_refine)
-            self.unity_prefill = QtWidgets.QCheckBox("ألعاب Unity بالترجمة المباشرة: ترجم نصوص ملفاتها كلها مقدماً "
-                                                     "(القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة)")
+            self.unity_prefill = QtWidgets.QCheckBox()
             self.unity_prefill.setObjectName("unityPrefill")
             self.unity_prefill.setChecked(cfg.get("unity_prefill", True) is not False)
             self.unity_prefill.setToolTip("يقرأ ملفات اللعبة دون تعديلها ويترجم ما فيها مع التعريب. "
                                           "أول مرة أبطأ لكثرة النصوص، وبعدها تُترجم الجديدة فقط.")
             self.unity_prefill.toggled.connect(lambda on: (cfg.__setitem__("unity_prefill", bool(on)), save_cfg(cfg)))
-            f2.addRow(self.unity_prefill)
-            v.addWidget(c2)
 
             if os.name != "nt":
                 c4 = card()
                 f4 = QtWidgets.QFormLayout(c4)
-                f4.setContentsMargins(20, 16, 20, 16)
+                f4.setContentsMargins(0, 0, 0, 0)
                 f4.setSpacing(10)
-                f4.addRow(label("ألعاب ويندوز على ماك / لينكس", "h2"))
                 f4.addRow(label("اختر التطبيق الذي يشغّل ألعاب ويندوز (.exe). البرنامج لا يختار من نفسه؛ "
                                 "إن لم تحدد شيئاً سيسألك عند أول تشغيل. وتقدر تحدد تطبيقاً مختلفاً لكل لعبة من قائمة ⋯.",
                                 "muted", True))
@@ -40855,20 +41573,18 @@ def qt_gui():
                 f4.addRow("المكتشف على جهازك:", self.runner_found)
                 if not WINE_HIDDEN:
                     wr = QtWidgets.QHBoxLayout()
-                    wr.addWidget(button("🍷 تثبيت / إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
+                    wr.addWidget(button("تثبيت أو إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
                                         "يفحص Wine ويصلح مشاكله الشائعة خطوة بخطوة"))
                     wr.addStretch(1)
                     f4.addRow(wr)
                 self.runner.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_runner", self.runner.currentData()),
                                                                      save_cfg(cfg), self.update_runner_status()))
-                v.addWidget(c4)
                 self.update_runner_status()
 
             c5 = card()
             f5 = QtWidgets.QFormLayout(c5)
-            f5.setContentsMargins(20, 16, 20, 16)
+            f5.setContentsMargins(0, 0, 0, 0)
             f5.setSpacing(10)
-            f5.addRow(label("الحسابات والمنصات", "h2"))
             f5.addRow(label("اربط حساباتك لتظهر كل ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة، ويجلب البرنامج صورها "
                             "ومعلوماتها. الدخول يكون من صفحة المنصة الرسمية؛ البرنامج لا يرى كلمة المرور ولا يحفظها، "
                             "يحفظ رمز الدخول فقط على جهازك.", "muted", True))
@@ -40897,31 +41613,16 @@ def qt_gui():
             self.sgdb_e = QtWidgets.QLineEdit(cfg.get("sgdb_key", ""))
             self.sgdb_e.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
             self.sgdb_e.setPlaceholderText("مفتاح SteamGridDB")
-            self.sgdb_e.setMinimumWidth(340)
+            self.sgdb_e.setMinimumWidth(120)
             self.sgdb_e.textChanged.connect(lambda t: (cfg.__setitem__("sgdb_key", t.strip()), save_cfg(cfg)))
             sr.addWidget(self.sgdb_e, 1)
-            sr.addWidget(button("🔗 احصل على مفتاح", "link", lambda: self.open_url(SGDB_KEY_URL)))
+            sr.addWidget(button("احصل على مفتاح", "goldLink", lambda: self.open_url(SGDB_KEY_URL)))
             f5.addRow("المفتاح:", sr)
             rr2 = QtWidgets.QHBoxLayout()
-            rr2.addWidget(button("🔄 تحديث أغلفة كل الألعاب الآن", None, self.refetch_all_covers))
+            rr2.addWidget(button("تحديث أغلفة كل الألعاب الآن", None, self.refetch_all_covers))
             rr2.addStretch(1)
             f5.addRow(rr2)
-            v.addWidget(c5)
             self.accounts_refresh()
-
-            c3 = card()
-            f3 = QtWidgets.QVBoxLayout(c3)
-            f3.setContentsMargins(20, 16, 20, 16)
-            f3.addWidget(label("الذاكرة والبيانات", "h2"))
-            f3.addWidget(label("ذاكرة الترجمة تحفظ كل جملة تُرجمت لتُعاد استخدامها دون ترجمتها مرة أخرى.", "muted", True))
-            r3 = QtWidgets.QHBoxLayout()
-            r3.addWidget(button("📂 فتح مجلد بيانات البرنامج", None, lambda: self.open_folder(CACHE_DIR)))
-            r3.addWidget(button("📤 إنشاء تقرير مشكلة", None, lambda: self.report_ui(None),
-                                "ملف واحد فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية"))
-            r3.addStretch(1)
-            f3.addLayout(r3)
-            v.addWidget(c3)
-            v.addStretch(1)
 
             for w in (self.key, self.base_e, self.region_e):
                 w.textChanged.connect(self.save_settings)
@@ -40931,37 +41632,34 @@ def qt_gui():
             self.src_lang.currentIndexChanged.connect(self.save_settings)
             self.wrap.valueChanged.connect(self.save_settings)
             self.strip.toggled.connect(self.save_settings)
-            return self.build_settings_shell([c1, c2, locals().get("c4"), c5, c3])
+            return self.build_settings_shell(c1, locals().get("c4"), c5)
 
-        def build_settings_shell(self, cards):
-            """الإعدادات بأسلوب GameHub: قائمة أقسام جانبية بزر «رجوع»، وكل قسم صفحة بعنوان كبير وبطاقات."""
-            c1, c2, c4, c5, c3 = cards
-            for c in cards:
+        def build_settings_shell(self, c1, c4, c5):
+            """«السهل الممتنع»: عنوان كبير، قائمة أقسام يميناً، وبجانبها محتوى القسم بعرض 640 صفوفاً يفصلها خط رفيع."""
+            for c in (c1, c4, c5):
                 if c is not None:
                     c.setObjectName("setCard")
 
             set_rows = []  # (الصف، نصه) للبحث في الإعدادات
 
-            def srow(icon, title, desc, control):
+            def srow(title, desc, control):
                 f = QtWidgets.QFrame()
+                f.setObjectName("setRow")
                 set_rows.append((f, (title or "") + " " + (desc or "")))
                 hl = QtWidgets.QHBoxLayout(f)
-                hl.setContentsMargins(22, 16, 22, 16)
+                hl.setContentsMargins(0, 15, 0, 15)
                 hl.setSpacing(16)
-                ic = QtWidgets.QLabel()
-                ic.setPixmap(make_icon(icon, "#C9CDD6", 24).pixmap(24, 24))
-                ic.setFixedWidth(28)
-                hl.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
                 tv = QtWidgets.QVBoxLayout()
                 tv.setSpacing(3)
-                tv.addWidget(label(title, "setTitle"))
+                tv.addWidget(ar_label(title, "setTitle"))
                 if desc:
-                    d = label(desc, "setDesc", True)
+                    d = ar_label(desc, "setDesc", True)
                     tv.addWidget(d)
                 hl.addLayout(tv, 1)
                 if control is not None:
-                    if isinstance(control, QtWidgets.QCheckBox) and not control.text() and not control.objectName():
-                        control.setObjectName("toggle")  # مفتاح تشغيل بدل مربع الاختيار (مثل GameHub)
+                    if isinstance(control, QtWidgets.QCheckBox):
+                        control.setAccessibleName(title)
+                        control.setProperty("bare", True)
                         control.setCursor(Qt.CursorShape.PointingHandCursor)
                     hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
                 return f
@@ -40970,7 +41668,7 @@ def qt_gui():
                 c = QtWidgets.QFrame()
                 c.setObjectName("setCard")
                 cv = QtWidgets.QVBoxLayout(c)
-                cv.setContentsMargins(0, 8, 0, 8)
+                cv.setContentsMargins(0, 0, 0, 0)
                 cv.setSpacing(0)
                 for r in rows:
                     cv.addWidget(r)
@@ -40981,7 +41679,7 @@ def qt_gui():
             rep_tok = QtWidgets.QLineEdit(cfg.get("gh_report_token") or "")
             rep_tok.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
             rep_tok.setPlaceholderText("مفتاح GitHub (github_pat_…)")
-            rep_tok.setMinimumWidth(240)
+            rep_tok.setMinimumWidth(200)
             rep_tok.editingFinished.connect(
                 lambda: (cfg.__setitem__("gh_report_token", rep_tok.text().strip()), save_cfg(cfg),
                          self.statusBar().showMessage("✔ حُفظ مفتاح رفع التقارير", 5000)))
@@ -41066,100 +41764,104 @@ def qt_gui():
                 bl.addWidget(rows_card(rows))
                 return box
 
-            gen_cards = [
-                group("", [
-                    srow("check", "الإصدار", "معرّب الألعاب %s" % VERSION,
-                         button("فحص التحديث", "pillBtn", self.check_update_now)),
-                    srow("ops", "التحديث التلقائي",
-                         "يفحص GitHub عند الفتح وكل 10 دقائق، ويُظهر «تحديث جاهز» إن وجد إصداراً أحدث", auto_cb),
-                    srow("translate", "إعادة التعريب بعد تحديث اللعبة",
-                         "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها تلقائياً من الترجمات المحفوظة (الجديد فقط يُترجم)",
-                         rear_cb),
-                ]),
-                group("المظهر", [
-                    srow("theme", "المظهر", "التبديل بين الوضع الداكن والفاتح", theme_b),
-                    srow("palette", "لون التمييز", "لون الأزرار والمؤشرات وأشرطة التقدم في البرنامج كله", sw_box),
-                    srow("bolt", "أصوات الواجهة", "نقرة خفيفة في الشريط الجانبي ونغمة عند اكتمال التعريب", snd_cb),
-                    srow("sparkle", "إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض في المكتبة وصفحة اللعبة",
-                         amb_cb),
-                    srow("panel_open", "تمديد الشريط الجانبي عند الوقوف عليه",
-                         "يظهر أسماء الأقسام وحده حين تقف عليه بالفأرة. بدونه: زر «توسيع الشريط» أسفل الشريط", rail_cb),
-                ]),
-                group("المكتبة والشاشة الكبيرة", [
-                    srow("home", "الصفحة عند فتح البرنامج", "تبدأ من المكتبة، أو من صفحة آخر لعبة لعبتها",
-                         self.start_combo),
-                    srow("monitor", "تشغيل المقطع تلقائياً", "في صفحة اللعبة يبدأ المقطع وحده بلا صوت بعد ثانيتين، "
-                         "وضغطة عليه تشغّل الصوت", vid_cb),
-                    srow("gamepad", "وضع الشاشة الكبيرة",
-                         "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم (مثل Big Picture وستيم دك). F11 للتبديل",
-                         self.big_combo),
-                    srow("history", "بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة", rec_cb),
-                    srow("flag", "جولة الترحيب", "الشاشات التعريفية التي تظهر لأول مرة",
-                         button("عرض", "pillBtn",
-                                lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None)))),
-                ]),
-                group("المزامنة والتقارير", [
-                    srow("refresh", "مزامنة التعريبات بين أجهزتك",
-                         "بنفس مفتاح GitHub: بعد كل تعريب تُرفع ترجمات اللعبة، وقبل التعريب على جهاز آخر تُجلب فلا تُترجم من جديد",
-                         sync_cb),
-                    srow("globe", "رفع التقارير إلى GitHub",
-                         "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير تلقائياً بدل إرفاقه يدوياً"
-                         % REPORT_REPO, rep_tok),
-                    srow("bug", "إرسال تقارير الأخطاء تلقائياً",
-                         "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر فوراً ليُصلَح: نوع الخطأ ومكانه، والإصدار والنظام "
-                         "واسم اللعبة. بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى",
-                         tel_cb),
-                    srow("bug", "الإبلاغ عن مشكلة", "اكتب ما حدث وأرفق صوراً، ويُرسل مع السجلات بدون مفاتيحك السرية",
-                         button("فتح", "pillBtn", lambda: self.show_settings("support"))),
-                ]),
-                group("البيانات", [
-                    srow("folder", "مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك",
-                         button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR))),
-                    srow("disk", "المساحة المستخدمة", "كم يأخذ التعريب والصور والأدوات من القرص، وتنظيف المؤقت منها",
-                         button("عرض", "pillBtn", lambda: self.show_settings("storage"))),
-                ]),
-                self.danger_card(srow),
+            upd_b = button("فحص التحديث", "pillBtn", self.check_update_now)
+            bug_b = button(" أبلغ عن مشكلة", "pillBtn", lambda: self.show_settings("support"))
+            bug_b.setIcon(make_icon("bug", colors["text"], 18))
+            live_row = srow("الترجمة أثناء اللعب", None, None)
+            self.live_lbl.setObjectName("setDesc")
+            self.live_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+            live_row.layout().itemAt(0).layout().addWidget(self.live_lbl)
+            during = [
+                srow("ترجم بسرعة أولاً، ثم حسّن", "مع النموذج المحلي: تلعب خلال دقائق، ويستبدل النموذج الترجمات تدريجياً في الخلفية.",
+                     self.fast_first),
+                srow("حسّن تلقائياً بعد Google وMicrosoft", "يمر الذكاء الاصطناعي على الترجمة وأنت تلعب، إن كان عندك مفتاح.",
+                     self.auto_refine),
+                srow("ترجم ملفات Unity مقدماً", "القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة.", self.unity_prefill),
+                srow("Google أثناء اللعب", "مع النموذج المحلي: ما يظهر لأول مرة وأنت تلعب يترجمه Google، فهو أسرع بكثير.",
+                     self.live_fast),
+                live_row,
+                srow("لغة اللعبة الأصلية", "اتركها تلقائية إلا إن أخطأ التعرّف عليها.", self.src_lang),
             ]
-            sections = [("general", "عام", "settings", gen_cards),
-                        ("translate", "الترجمة", "translate", [c1]),
-                        ("display", "عرض النص", "book", [c2]),
-                        ("accounts", "الحسابات", "globe", [c5])]
-            try:
-                sections.insert(3, ("screen", "ترجمة الشاشة", "screen", [self.build_screen_settings(srow, rows_card)]))
-            except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
-                print("screen settings:", _ex)
-            if c4 is not None:
-                sections.append(("windows", "ألعاب ويندوز", "app_window", [c4]))
-            for key_, title_, icon_, fn_ in (("storage", "التخزين", "disk", self.build_storage_section),
-                                             ("support", "الإبلاغ عن مشكلة", "bug", self.build_support_section),
-                                             ("about", "حول", "info", self.build_about_section)):
-                try:
-                    sections.append((key_, title_, icon_, [fn_(srow, rows_card)]))
-                except Exception as _ex:  # noqa — قسم إضافي: لا يمنع فتح الإعدادات
-                    print("settings %s:" % key_, _ex)
-            if c3 is not None:
-                c3.hide()  # محتواه صار في «عام»
+            sections = [
+                ("translate", "الترجمة", "خدمة الترجمة", [
+                    c1, group("أثناء الترجمة", during),
+                    rows_card([srow("لعبة لم تتعرّب كما ينبغي؟", "أرسل تقريراً بوصف وصورة، ونصلحها في إصدار قادم.", bug_b)])]),
+                ("display", "الخطوط والنص", "عرض النص داخل اللعبة", [rows_card([
+                    srow("طول السطر", "عدد الحروف قبل الانتقال لسطر جديد. التلقائي يناسب عرض نافذة الحوار، ويمكن تغييره لكل لعبة.",
+                         self.wrap),
+                    srow("حذف التشكيل", "يفيد مع خطوط الألعاب التي تعرضه بشكل سيئ.", self.strip)])]),
+                ("big", "الشاشة الكبيرة", None, [rows_card([
+                    srow("وضع الشاشة الكبيرة",
+                         "واجهة مكبّرة بملء الشاشة تُدار بيد التحكم، تناسب التلفاز وستيم دك. F11 للتبديل.", self.big_combo)])]),
+                ("general", "المظهر والمكتبة", "المظهر", [
+                    rows_card([
+                        srow("المظهر", "داكن أو فاتح.", theme_b),
+                        srow("لون التمييز", "لون الأزرار الأساسية وخط التقدّم في البرنامج كله.", sw_box),
+                        srow("أصوات الواجهة", "نقرة خفيفة عند التنقل، ونغمة عند اكتمال التعريب.", snd_cb),
+                        srow("إضاءة الغلاف", "الخلفية تأخذ لون الغلاف أو المشهد المعروض.", amb_cb),
+                        srow("تمديد الشريط الجانبي عند الوقوف عليه", "وهو مطوي: يظهر أسماء الأقسام حين تقف عليه بالفأرة.", rail_cb)]),
+                    group("المكتبة", [
+                        srow("الصفحة عند فتح البرنامج", "المكتبة، أو صفحة آخر لعبة لعبتها.", self.start_combo),
+                        srow("بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة.", rec_cb),
+                        srow("تشغيل المقطع تلقائياً", "في صفحة اللعبة، بلا صوت بعد ثانيتين. ضغطة عليه تشغّل الصوت.", vid_cb),
+                        srow("جولة الترحيب", "الشاشات التعريفية التي تظهر أول مرة.",
+                             button("عرض", "pillBtn",
+                                    lambda: setattr(self, "_onb", Onboarding(self.centralWidget(), lambda: None))))])]),
+                ("accounts", "الحسابات", None, [c5]),
+                ("updates", "التحديثات", None, [rows_card([
+                    srow("الإصدار", "معرّب الألعاب %s" % VERSION, upd_b),
+                    srow("التحديث التلقائي", "يفحص GitHub عند الفتح وكل 10 دقائق، ويخبرك حين يجهز إصدار أحدث.", auto_cb),
+                    srow("إعادة التعريب بعد تحديث اللعبة",
+                         "إذا حدّث Steam أو itch لعبة معرّبة، يعيد تعريبها من الترجمات المحفوظة، ولا يترجم إلا الجديد.", rear_cb)])]),
+            ]
 
-            page = QtWidgets.QWidget()
-            hl = QtWidgets.QHBoxLayout(page)
-            hl.setContentsMargins(12, 14, 26, 14)
-            hl.setSpacing(26)
+            def add(at, key_, title_, head_, fn_):
+                """قسم إضافي: خطأ فيه لا يمنع فتح الإعدادات."""
+                try:
+                    sections.insert(len(sections) if at is None else at, (key_, title_, head_, fn_()))
+                except Exception as _ex:  # noqa
+                    print("settings %s:" % key_, _ex)
+            add(1, "screen", "ترجمة الشاشة", None, lambda: [self.build_screen_settings(srow, rows_card)])
+            if c4 is not None:
+                sections.append(("windows", "ألعاب ويندوز", None, [c4]))
+            add(None, "storage", "التخزين", None, lambda: [
+                self.build_storage_section(srow, rows_card),
+                rows_card([srow("مجلد بيانات البرنامج", "ذاكرة الترجمة والأغلفة والسجلات محفوظة هنا على جهازك.",
+                                button("فتح المجلد", "pillBtn", lambda: self.open_folder(CACHE_DIR)))]),
+                self.danger_card(srow)])
+            add(None, "support", "الخصوصية والتقارير", "الإبلاغ عن مشكلة", lambda: [
+                self.build_support_section(),
+                group("الخصوصية", [
+                    srow("إرسال تقارير الأخطاء تلقائياً",
+                         "حين يتعطل البرنامج أو يفشل تعريب يصل الخطأ للمطوّر: نوعه ومكانه، والإصدار والنظام واسم اللعبة. "
+                         "بلا مفاتيحك ولا كلمات مرورك، ومسارات جهازك تُخفى.", tel_cb),
+                    srow("رفع التقارير إلى GitHub",
+                         "ضع مفتاحاً يكتب على مستودع التقارير الخاص (%s) فقط، فيرتفع كل تقرير وحده." % REPORT_REPO, rep_tok),
+                    srow("مزامنة التعريبات بين أجهزتك",
+                         "بنفس المفتاح: تُرفع ترجمات كل لعبة بعد تعريبها، وتُجلب على جهازك الآخر فلا تُترجم من جديد.", sync_cb)])])
+            add(None, "about", "حول", None, lambda: [self.build_about_section(srow, rows_card)])
+
+            main_ = self
+
+            class SetPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    wide = self.width() >= 900
+                    pv.setContentsMargins(48 if wide else 28, 36, 48 if wide else 28, 0)
+                    hl.setSpacing(56 if wide else 28)
+                    nav.setFixedWidth((280 if BIGMODE["on"] else 200) if wide else 180)
+                    main_.set_find.setVisible(self.height() >= 560)
+            page = SetPage()
+            pv = QtWidgets.QVBoxLayout(page)
+            pv.setSpacing(20)
+            pv.addWidget(label("الإعدادات", "pageH1"))
+            hl = QtWidgets.QHBoxLayout()
+            pv.addLayout(hl, 1)
             nav = QtWidgets.QFrame()
             nav.setObjectName("setNav")
-            nav.setFixedWidth(210)
             nv = QtWidgets.QVBoxLayout(nav)
-            nv.setContentsMargins(12, 22, 12, 16)
-            nv.setSpacing(6)
-            back = QtWidgets.QToolButton()
-            back.setObjectName("setNavBtn")
-            back.setText("  رجوع")
-            back.setIcon(make_icon("back", "#C9CDD6", 20))
-            back.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            back.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-            back.setCursor(Qt.CursorShape.PointingHandCursor)
-            back.clicked.connect(lambda *_: self.go_back())
-            nv.addWidget(back)
-            nv.addSpacing(10)
+            nv.setContentsMargins(0, 0, 0, 16)
+            nv.setSpacing(2)
             sfind = QtWidgets.QLineEdit()
             sfind.setObjectName("setFind")
             sfind.setPlaceholderText("ابحث في الإعدادات…")
@@ -41171,14 +41873,11 @@ def qt_gui():
             grp = QtWidgets.QButtonGroup(nav)
             self.set_secs = {}
             nav_btns = []
-            for i, (key, title, icon, cards_) in enumerate(sections):
-                b = QtWidgets.QToolButton()
+            for i, (key, title, head_, cards_) in enumerate(sections):
+                b = QtWidgets.QPushButton()
                 b.setObjectName("setNavBtn")
                 b.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # النقر لا يترك القسم السابق مظللاً
-                b.setText("  " + title)
-                b.setIcon(make_icon(icon, "#C9CDD6", 20))
-                b.setIconSize(QtCore.QSize(20, 20))
-                b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                b.setText(title)
                 b.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
                 b.setCheckable(True)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -41192,12 +41891,16 @@ def qt_gui():
                 body = QtWidgets.QWidget()
                 body.setObjectName("scrollBody")
                 bv = QtWidgets.QVBoxLayout(body)
-                bv.setContentsMargins(10, 26, 10, 26)
-                bv.setSpacing(18)
-                bv.addWidget(label(title, "setH1"))
-                for c in cards_:
+                bv.setContentsMargins(0, 4, 0, 40)
+                bv.setSpacing(12)
+                bv.addWidget(label(head_ or title, "setH1"))
+                for n_, c in enumerate(cards_):
+                    if n_:
+                        bv.addSpacing(24)
                     bv.addWidget(c)
                 bv.addStretch(1)
+                body.setMaximumWidth(820 if key == "storage" else 640)
+                sc.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute)
                 sc.setWidget(body)
                 stack.addWidget(sc)
 
@@ -41256,7 +41959,7 @@ def qt_gui():
                 if first is not None and not nav_btns[cur].isVisible():
                     first.setChecked(True)
             sfind.textChanged.connect(_find)
-            (self.set_secs.get(cfg.get("settings_sec")) or self.set_secs["general"])()
+            (self.set_secs.get(cfg.get("settings_sec")) or self.set_secs["translate"])()
             return page
 
         def show_settings(self, key):
@@ -41303,6 +42006,7 @@ def qt_gui():
             p = self.cur_prov()
             sp = provider_spec(p)
             kind = sp["kind"]
+            self.prov_radios[p if p in ("google", "ollama") else "other"].setChecked(True)
             self.key.setText((cfg.get("keys") or {}).get(p, cfg.get("api_key", "") if cfg.get("provider") == p else ""))
             self.key.setPlaceholderText("الصق المفتاح هنا" + (" (اختياري)" if not sp["key"] else ""))
             self.model_cb.clear()
@@ -41314,17 +42018,28 @@ def qt_gui():
             self.base_e.setText((cfg.get("bases") or {}).get(p) or sp.get("base", ""))
             llm = kind in ("anthropic", "oai") and p != "ollama"
             vis = {self.key: sp["key"] or p == "custom", self.region_e: bool(sp.get("region")),
-                   self.model_w: llm, self.base_e: p in ("custom", "lmstudio"), self.local_w: p == "ollama"}
+                   self.prov: p not in ("google", "ollama"), self.model_w: llm, self.base_e: p in ("custom", "lmstudio"), self.local_w: p == "ollama"}
             for w, on in vis.items():
                 try:
                     self.f1.setRowVisible(w, on)
                 except Exception:  # Qt أقدم من 6.4
                     w.setVisible(on)
             self.prov_desc.setText(sp.get("desc", ""))
-            self.get_key_btn.setText("🔗 احصل على مفتاح" if sp["key"] else ("🔗 الموقع" if sp.get("url") else ""))
-            self.get_key_btn.setVisible(bool(sp.get("url")))
+            self.prov_desc.setVisible(p not in ("google", "ollama"))
+            self.get_key_btn.setText("احصل على مفتاح" if sp["key"] else ("الموقع" if sp.get("url") else ""))
+            self.get_key_btn.setVisible(bool(sp.get("url")) and p not in ("google", "ollama"))
             self._loading = False
             self.save_settings()
+
+        def prov_pick(self, k):
+            """اختيار بطاقة خدمة: «أخرى» ترجع لآخر خدمة استُعملت غير جوجل والمحلي."""
+            if k == "other":
+                if self.cur_prov() not in ("google", "ollama"):
+                    return
+                k = cfg.get("prov_other")
+                if k not in PROVIDER_SPECS or k in ("google", "ollama"):
+                    k = next((x for x in cfg.get("keys") or {} if (cfg["keys"][x] or "") and x in PROVIDER_SPECS), "gemini")
+            self.prov.setCurrentIndex(self.prov.findData(k))
 
         def on_prov_changed(self, *_):
             if self.prov.currentData() is None:  # عنوان مجموعة
@@ -41340,6 +42055,8 @@ def qt_gui():
                 return
             p = self.cur_prov()
             model = self.local_cb.currentData() if p == "ollama" else self.model_cb.currentText().strip()
+            if p not in ("google", "ollama"):
+                cfg["prov_other"] = p
             cfg.setdefault("keys", {})[p] = self.key.text().strip()
             cfg.setdefault("models", {})[p] = model
             cfg.setdefault("bases", {})[p] = self.base_e.text().strip()
@@ -41349,13 +42066,6 @@ def qt_gui():
                        wrap=self.wrap.value() if hasattr(self, "wrap") else cfg.get("wrap", 0),
                        strip=self.strip.isChecked() if hasattr(self, "strip") else cfg.get("strip", False))
             save_cfg(cfg)
-            self.update_prov_label()
-
-        def update_prov_label(self):
-            p = cfg.get("provider", "google")
-            m = cfg.get("model")
-            extra = ("  •  %s" % m) if isinstance(m, str) and m and provider_spec(p)["kind"] in ("anthropic", "oai") else ""
-            self.prov_lbl.setText("الترجمة: " + provider_spec(p)["name"] + extra + "  ")
 
         def fetch_models(self):
             p, key, base = self.cur_prov(), self.key.text().strip(), self.base_e.text().strip()
@@ -41471,7 +42181,7 @@ def qt_gui():
             sumc = QtWidgets.QFrame()
             sumc.setObjectName("setCard")
             sl = QtWidgets.QVBoxLayout(sumc)
-            sl.setContentsMargins(24, 20, 24, 20)
+            sl.setContentsMargins(0, 0, 0, 0)
             sl.setSpacing(14)
             top = QtWidgets.QHBoxLayout()
             top.addWidget(label("إجمالي ما يأخذه البرنامج", "setDesc"))
@@ -41488,7 +42198,7 @@ def qt_gui():
 
             clean_rows = []
             for k, (title, desc) in STORAGE_CLEAN.items():
-                clean_rows.append(srow("refresh", title, desc,
+                clean_rows.append(srow(title, desc,
                                        button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k))))
             v.addWidget(label("تنظيف", "setH2"))
             v.addWidget(rows_card(clean_rows))
@@ -41646,19 +42356,19 @@ def qt_gui():
             v.addLayout(head)
             repo = "https://github.com/%s" % SHARED_REPO
             v.addWidget(rows_card([
-                srow("refresh", "فحص التحديث", "يتحدث البرنامج تلقائياً، وهذا يفحص الآن",
+                srow("فحص التحديث", "يتحدث البرنامج تلقائياً، وهذا يفحص الآن",
                      button("فحص", "pillBtn", self.check_update_now)),
-                srow("globe", "صفحة المشروع", "الكود والإصدارات على GitHub",
+                srow("صفحة المشروع", "الكود والإصدارات على GitHub",
                      button("فتح", "pillBtn", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(repo)))),
-                srow("bug", "الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
+                srow("الإبلاغ عن مشكلة", "تقرير فيه السجلات ومعلومات الجهاز، بدون مفاتيحك السرية",
                      button("إنشاء تقرير", "pillBtn", lambda: self.report_ui(None))),
-                srow("folder", "سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
+                srow("سجلات البرنامج", "مجلد السجلات وتقارير الرجوع التلقائي",
                      button("فتح", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "logs")))),
             ]))
             return box
 
 
-        def build_support_section(self, srow, rows_card):
+        def build_support_section(self):
             """«الإبلاغ عن مشكلة» مثل Feedback في GameHub: اللعبة، نوع المشكلة، وصف بعدّاد، صور، ثم سجل التقارير.
     الوصف والصور تدخل التقرير نفسه فأعرف المشكلة من أول قراءة."""
             box = QtWidgets.QWidget()
@@ -41668,7 +42378,7 @@ def qt_gui():
             card = QtWidgets.QFrame()
             card.setObjectName("setCard")
             fl = QtWidgets.QVBoxLayout(card)
-            fl.setContentsMargins(24, 20, 24, 20)
+            fl.setContentsMargins(0, 0, 0, 0)
             fl.setSpacing(10)
             fl.addWidget(label("اللعبة", "setTitle"))
             game_cb = QtWidgets.QComboBox()
@@ -41692,14 +42402,14 @@ def qt_gui():
             fl.addWidget(label("صور من اللعبة (اختياري، حتى 4)", "setTitle"))
             irow = QtWidgets.QHBoxLayout()
             imgs_lbl = label("لا توجد صور", "setDesc")
-            irow.addWidget(button("＋ إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
+            irow.addWidget(button("إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
             irow.addWidget(imgs_lbl, 1)
             irow.addWidget(button("مسح", "link", lambda: self.report_form_clear_images()))
             fl.addLayout(irow)
             srow_ = QtWidgets.QHBoxLayout()
             hint = label("يُرفق تلقائياً: سجلات البرنامج ومعلومات الجهاز واللعبة، بدون مفاتيحك السرية.", "setDesc", True)
             srow_.addWidget(hint, 1)
-            send = button("إرسال التقرير", "accentPill", lambda: self.report_form_send())
+            send = button("إرسال التقرير", "white", lambda: self.report_form_send())
             send.setEnabled(False)
             srow_.addWidget(send)
             fl.addLayout(srow_)
@@ -41822,7 +42532,7 @@ def qt_gui():
                 fs = []
             if not fs:
                 e_ = label("لم ترسل تقارير بعد.", "setDesc")
-                e_.setContentsMargins(22, 12, 22, 12)
+                e_.setContentsMargins(0, 12, 0, 12)
                 hl.addWidget(e_)
                 return
             for f in fs:
@@ -41832,7 +42542,7 @@ def qt_gui():
                     nm = "البرنامج نفسه"
                 r = QtWidgets.QFrame()
                 rl = QtWidgets.QHBoxLayout(r)
-                rl.setContentsMargins(22, 10, 22, 10)
+                rl.setContentsMargins(0, 10, 0, 10)
                 ic = QtWidgets.QLabel()
                 ic.setPixmap(make_icon("file", "#C9CDD6", 18).pixmap(18, 18))
                 rl.addWidget(ic)
@@ -41932,23 +42642,22 @@ def qt_gui():
 
 
         def danger_card(self, srow):
-            """بطاقة حمراء منفصلة في آخر «عام» (مثل Reset App في GameHub)."""
+            """ما لا يُتراجع عنه، آخر «التخزين»: مسح المؤقت وإعادة ضبط الإعدادات."""
             box = QtWidgets.QWidget()
             bl = QtWidgets.QVBoxLayout(box)
             bl.setContentsMargins(0, 0, 0, 0)
             bl.setSpacing(10)
-            bl.addWidget(label("منطقة الخطر", "setH2"))
             c = QtWidgets.QFrame()
             c.setObjectName("dangerCard")
             cl = QtWidgets.QVBoxLayout(c)
-            cl.setContentsMargins(6, 4, 6, 4)
+            cl.setContentsMargins(0, 0, 0, 0)
             cl.setSpacing(0)
-            for icon, t, d, bt, cb in (
-                    ("refresh", "مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
+            for t, d, bt, cb in (
+                    ("مسح الذاكرة المؤقتة", "الصور والمقاطع والتنزيلات والسجلات القديمة — تُعاد عند الحاجة",
                      "مسح", self.cache_clear_ui),
-                    ("settings", "إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
+                    ("إعادة ضبط الإعدادات", "يرجع كل الإعدادات لقيمها الأصلية؛ مكتبتك وترجماتك ومفاتيحك تبقى",
                      "إعادة ضبط", self.settings_reset_ui)):
-                cl.addWidget(srow(icon, t, d, button(bt, "dangerPill", cb)))
+                cl.addWidget(srow(t, d, button(bt, "dangerPill", cb)))
             bl.addWidget(c)
             return box
         # ================= التنقل والسمات =================
@@ -42025,15 +42734,19 @@ def qt_gui():
                 except RuntimeError:
                     pass
                 self._glass = None
-            if prev != i and i == 3:  # الإعدادات تفتح على «عام» (كانت على آخر قسم زرته، مثل «الإبلاغ عن مشكلة»)
-                f_ = getattr(self, "set_secs", {}).get("general")  # show_settings(قسم) يختار قسمه بعد هذا
+            if prev != i and i == 3:  # الإعدادات تفتح على «الترجمة» من أعلاها (كانت على آخر قسم زرته)
+                f_ = getattr(self, "set_secs", {}).get("translate")  # show_settings(قسم) يختار قسمه بعد هذا
                 if f_:
                     try:
                         f_()
                         for sa_ in self.pages.widget(3).findChildren(QtWidgets.QScrollArea):
-                            sa_.verticalScrollBar().setValue(0)  # من أعلى القسم (كان يبقى حيث تركته آخر مرة)
+                            sa_.verticalScrollBar().setValue(0)
                     except RuntimeError:
                         pass
+            self.big_col.update()  # خلفية صف الأغلفة تخص صفحة المكتبة وحدها
+            pad = getattr(self, "pad", None)
+            if pad is not None:
+                pad.hints()
             if prev != i:
                 if i in (4, 3):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
                     if not self.page_hist or self.page_hist[-1] != prev:
@@ -42042,8 +42755,7 @@ def qt_gui():
                 elif i in self.nav_page and i != 4:
                     self.page_hist = []
             self._cur_page = i
-            # الإعدادات لها قائمتها الجانبية الخاصة بزر «رجوع» (مثل GameHub)
-            self.side_wrap.setVisible(i != 3 and not BIGMODE["on"])
+            self.side_wrap.setVisible(not BIGMODE["on"])
             self.big_sync(i)
 
         def open_spot(self):
@@ -42103,18 +42815,16 @@ def qt_gui():
             """أيقونات الشريط والأزرار الملوّنة بلون المظهر الحالي (كانت فاتحة على أبيض في المظهر الفاتح)."""
             for b in self.navs:
                 b.setIcon(make_icon(b.icon_name, colors["text"], 26))
+            self.screen_btn_sync()
             self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
             self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
+            self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
+            self.ops_sig = None  # رموز صفوف «العمليات» تُرسم من جديد
 
         def focus_search(self):
             self.go(1)
             self.search.setFocus()
             self.search.selectAll()
-
-        def toggle_log(self):
-            vis = not self.logw.isVisible()
-            self.logw.setVisible(vis)
-            self.log_toggle.setText("إخفاء التفاصيل ▴" if vis else "عرض التفاصيل ▾")
 
         # ================= السحب والإفلات =================
         def dragEnterEvent(self, e):
@@ -42176,7 +42886,6 @@ def qt_gui():
             self.busy = busy
             for w in (self.save_btn,):  # الإضافة تبقى متاحة: تدخل قائمة الانتظار
                 w.setEnabled(not busy)
-            self.cancel_btn.setVisible(busy)
             QtCore.QTimer.singleShot(0, self.gp_job_refresh)  # أزرار صفحة اللعبة (تعريب / قائمة الانتظار)
 
         def game_closed_ok(self, p):
@@ -42414,9 +43123,6 @@ def qt_gui():
                 return
             ok = [r for r in res if r[1]]
             bad = [r for r in res if not r[1]]
-            if not bad:
-                self.job_title.setText("✔ " + self.job_title.text().lstrip("✔⚠⏳ "))
-                QtCore.QTimer.singleShot(3000, self._prog_autohide)
             QtWidgets.QApplication.alert(self)
             lines = ["✔ " + r[0] for r in ok] + ["⚠ %s — %s" % (r[0], r[2]) for r in bad]
             box = QtWidgets.QMessageBox(self)
@@ -42553,12 +43259,8 @@ def qt_gui():
             self.pause_refine()
             self.stop.clear()
             self.job_root, self.job_stage, self.job_prog, self.job_status = folder, 0, (0, 0), ""
-            self.prog_card.show()
-            self.job_title.setText("⏳ " + batch_label + game_name(folder))
-            self.logw.clear()
+            self.job_reset(folder)
             self.on_stage(0)
-            self.pbar.setRange(0, 0)
-            self.eta_lbl.setText("")
             self.set_busy(True)
             self.gp_job_refresh()
             cb = self.callbacks()
@@ -42591,12 +43293,22 @@ def qt_gui():
                     self.bridge.failed.emit(str(e))
             threading.Thread(target=job, daemon=True).start()
 
+        def job_reset(self, root):
+            """بداية عملية: سجل جديد وآخر الجمل المترجمة (تُعرض في «العمليات»)."""
+            self.job_log_root = root
+            self.job_log.clear()
+            self.job_total = 0
+            self.stop.recent = collections.deque(maxlen=8)  # المترجم يضيف إليها كل دفعة وصلت (tr_recent_add)
+            self.ops_log_sync()
+
         def cancel(self):
             self.stop.set()
-            self.status_lbl.setText("⏹ جاري الإيقاف بعد الدفعة الحالية... (ما تُرجم يُحفظ)")
+            if self.busy:
+                self.on_status("يتوقف بعد الدفعة الحالية، وما تُرجم يُحفظ…")
 
         def on_log(self, m):
-            self.logw.appendPlainText(m)
+            self.job_log.append(m)
+            self.ops_log_sync(m)
 
         def gp_job_refresh(self):
             """يعرض تقدم التعريب الجاري داخل صفحة اللعبة نفسها إذا كانت هي المفتوحة."""
@@ -42643,41 +43355,25 @@ def qt_gui():
                 self.gp = None
 
         def on_status(self, m):
-            self.status_lbl.setText(m)
             self.job_status = m
             self.gp_job_refresh()
 
         def on_stage(self, i):
             self.job_stage = i
             self.job_prog = (0, 0)
+            self.job_status = ""
             self.gp_job_refresh()
-            for k, lb in enumerate(self.stage_lbls):
-                lb.setProperty("state", "done" if k < i else "active" if k == i else "")
-                lb.setText(("✔  " if k < i else "%d  " % (k + 1)) + STAGES[k])
-                repolish(lb)
             if i == 2:
                 self.t0 = time.time()
 
         def on_progress(self, d, n):
             if n <= 0:
                 return
-            self.pbar.setRange(0, n)
-            self.pbar.setValue(d)
             self.job_prog = (d, n)
+            if self.job_stage == 2:
+                self.job_total = n
             self.gp_job_refresh()
-            if self.pages.currentIndex() == 0 and 0 < d < n and time.time() - self.t0 > 3:
-                left = (time.time() - self.t0) / d * (n - d)
-                self.eta_lbl.setText("%d / %d  •  متبقٍ تقريباً %s" % (d, n, self.fmt_time(left)))
-            elif n > 1:
-                self.eta_lbl.setText("%d / %d" % (d, n))
-
-        @staticmethod
-        def fmt_time(sec):
-            if sec < 60:
-                return "%d ثانية" % sec
-            if sec < 3600:
-                return "%d دقيقة" % (sec // 60 + 1)
-            return "%d ساعة و %d دقيقة" % (sec // 3600, (sec % 3600) // 60)
+            self.ops_refresh()
 
         def _live_root(self):
             try:
@@ -42802,8 +43498,6 @@ def qt_gui():
                 lib_set(r["info"]["root"], upd_ask_old=None)
                 QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
-            if r.get("ok"):  # بطاقة التعريب المكتمل تختفي وحدها (التفاصيل باقية في «العمليات»)
-                QtCore.QTimer.singleShot(8000, self._prog_autohide)
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
             if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
                 QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
@@ -42821,7 +43515,6 @@ def qt_gui():
                 _rt = r["info"]["root"]
                 self.after_machine_tr(_rt, r)
                 self.batch_results.append(((lib_get(_rt) or {}).get("name") or game_name(_rt), bool(r.get("ok")), r.get("title", "")))
-                self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
                 self.refresh_library()
                 QtCore.QTimer.singleShot(400, self.batch_next)
                 return
@@ -42832,8 +43525,6 @@ def qt_gui():
             if self.job_from_queue or (self.jq and not self.stop.is_set()):
                 # عملية من قائمة الانتظار: لا نوقف القائمة بنافذة، نكتفي برسالة
                 self.refresh_library()
-                self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
-                self.status_lbl.setText(r["title"])
                 self.statusBar().showMessage(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]) + ": " +
                                              r["title"], 15000)
                 _rt = r["info"]["root"]
@@ -42851,11 +43542,6 @@ def qt_gui():
                 r["message"] = ("طُبّق على اللعبة ما تُرجم حتى الآن، والباقي يظهر بالإنجليزي.\n"
                                 "للإكمال اضغط «متابعة التعريب / تحديث»، ويكمل من حيث توقف.\n\n") + r.get("message", "")
             QtCore.QTimer.singleShot(1500, self.resume_refines)
-            self.pbar.setRange(0, 1)
-            self.pbar.setValue(1)
-            self.job_title.setText(("✔ " if r.get("ok") else "⚠ ") + game_name(r["info"]["root"]))
-            self.status_lbl.setText(r["title"])
-            self.eta_lbl.setText("")
             self.refresh_library()
             if r.get("proj") is not None:
                 self.load_into_editor(r["info"], r["proj"])
@@ -42901,49 +43587,31 @@ def qt_gui():
 
         def on_failed(self, msg):
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
+            root = getattr(self, "job_root", "") or ""
+            name = (lib_get(root) or {}).get("name") or game_name(root)
             if getattr(self, "batch_results", None) is not None:
                 self.set_busy(False)
-                self.batch_results.append((self.job_title.text().lstrip("⏳ "), False, msg[:120]))
+                self.batch_results.append((name, False, msg[:120]))
                 QtCore.QTimer.singleShot(400, self.batch_next)
                 return
             self.set_busy(False)
+            self.ops_done.insert(0, (root, "تعريب", "✘ " + msg, time.time()))
             QtCore.QTimer.singleShot(1200, self.jq_next)
-            self.pbar.setRange(0, 1)
-            self.pbar.setValue(0)
-            self.job_title.setText("✘ حدث خطأ")
-            if self.job_from_queue or self.jq:
-                self.status_lbl.setText(msg)
-                self.statusBar().showMessage("✘ " + game_name(getattr(self, "job_root", "") or "") + ": " + msg[:150], 15000)
-                self.ops_refresh()
+            self.ops_refresh()
+            if self.job_from_queue or self.jq:  # لا نوقف القائمة بنافذة: إشعار، والسبب باقٍ في «العمليات»
+                self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("العمليات", self.open_ops),), 12000)
                 return
-            self.status_lbl.setText(msg)
-            self.logw.show()
-            QtWidgets.QMessageBox.critical(self, "خطأ", "حدث خطأ:\n%s\n\nانسخ «التفاصيل» وأرسلها لي إن تكرر." % msg)
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "خطأ",
+                                        "حدث خطأ:\n%s\n\nانسخ التفاصيل وأرسلها لي إن تكرر." % msg, parent=self)
+            box.setDetailedText("\n".join(self.job_log))
+            box.exec()
 
         def on_live(self, kind, text):
             if kind == "ok":
                 self.live_n += 1
-                self.live_lbl.setText("🟢 الترجمة المباشرة تعمل — عُرّب %d نص أثناء اللعب" % self.live_n)
+                self.live_lbl.setText("تعمل الآن: عُرّب %s أثناء اللعب." % ar_texts(self.live_n))
             else:
-                self.live_lbl.setText("🟠 الترجمة المباشرة: " + text[:80])
-
-
-
-        def _prog_autohide(self, tries=0):
-            """بطاقة التعريب المكتمل تختفي وحدها. كانت تُفحص مرة واحدة: إن كان في قائمة الانتظار لعبة موقوفة
-    (أو بدأ شيء آخر لحظتها) بقيت البطاقة للأبد (الستيم دك). الآن تعيد المحاولة، وتتجاهل الألعاب الموقوفة."""
-            try:
-                # isHidden لا isVisible: البطاقة في صفحة المكتبة، ومن كان في صفحة أخرى لحظتها بقيت بطاقته للأبد
-                if self.prog_card.isHidden() or self.busy:
-                    return  # عملية جديدة بدأت: نهايتها تخفي البطاقة
-                waiting = [q for q in (self.jq or []) if q not in getattr(self, "jq_paused", set())]
-                if (waiting or self.prog_card.underMouse()) and tries < 40:
-                    QtCore.QTimer.singleShot(4000, lambda: self._prog_autohide(tries + 1))
-                    return
-                if self.job_title.text().startswith(("✔", "■")):
-                    self.prog_card.hide()
-            except (AttributeError, RuntimeError, TypeError):
-                pass
+                self.live_lbl.setText(text[:120])
         # ================= المكتبة: إجراءات =================
         def open_folder(self, p):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
@@ -43055,7 +43723,7 @@ def qt_gui():
                         self, "الجمل المُبلّغ عنها",
                         "ما فيه جمل مُبلّغ عنها في هذه اللعبة.\n\nأثناء اللعب، اضغط F8 على أي جملة ترجمتها غلط "
                         "(Ren'Py وRPG Maker)، وتظهر هنا لتعدّلها.")
-                self.filter_cb.setCurrentIndex(4)
+                self.ed_filter("look")
 
         def open_editor(self, p):
             try:
@@ -43073,30 +43741,33 @@ def qt_gui():
                 self.flags = set(collect_flags(info["root"], info, proj)) if info else set()
             except Exception:  # noqa
                 self.flags = set()
-            self.fmodel.flag_set = self.flags
-            self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
-            self.model.load(proj.sources(), proj.memory)
+            self.model.flagged = self.flags
             self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
-            self.ed_title.setText("مراجعة: " + game_name(info["root"]) if info else "مراجعة الترجمة")
+            self.model.mem0 = self._mem0
+            self.model.manual = manual_load(info["root"]) if info else {}
+            self.model.load(proj.sources(), proj.memory)
             has = bool(proj.sources())
             self.empty_ed.setVisible(not has)
-            self.ed_split.setVisible(has)
+            for w_ in (self.ed_split, self.ed_bar, self.search):
+                w_.setVisible(has)
             self.dirty = False
-            self.update_stats()
+            self.gloss_side_refresh()
+            self.ed_filter("all")
 
         def update_stats(self):
-            total, done, bad = self.model.counts()
+            total, look, edited, none = self.model.counts()
+            for k, n in (("all", total), ("look", look), ("edited", edited), ("none", none)):
+                self.ed_tabs[k].set_count(n)
+            root = self.info["root"] if self.info else ""
+            self.ed_title.setText("%s، %s" % ((lib_get(root) or {}).get("name") or game_name(root),
+                                              "عدّلت %s حتى الآن" % ar_n(edited, "جملة واحدة", "جملتين", "جمل", "جملة") if edited
+                                              else "كل جملة تعدّلها تبقى كما كتبتها") if total else "صحّح جملة، وتثبت في اللعبة كما كتبتها")
             shown = self.fmodel.rowCount()
-            t = "%d نص  •  مترجم %d (%d%%)" % (total, done, (done * 100 // total) if total else 0)
-            if bad:
-                t += "  •  ⚠ %d بوسوم ناقصة" % bad
-            if shown != total:
-                t += "  •  يُعرض %d" % shown
-            self.ed_stats.setText(t)
-            try:  # البحث أو الفلتر لا يطابق شيئاً
-                self.empty_find.setVisible(bool(total) and shown == 0)
-            except (AttributeError, RuntimeError):
-                pass
+            self.ed_retr.setVisible(bool(none if self.fmodel.mode == "none" else look))
+            self.save_btn.setVisible(bool(self.dirty and total))
+            self.table.setVisible(shown > 0)
+            self.ed_card.setVisible(shown > 0)
+            self.empty_find.setVisible(bool(total) and shown == 0)
 
         def mark_dirty(self):
             self.dirty = True
@@ -43108,6 +43779,7 @@ def qt_gui():
                 self.save_to_game()
             else:
                 self.dirty = False
+                self.update_stats()
 
         def selected_sources(self):
             rows = {self.fmodel.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()}
@@ -43120,7 +43792,9 @@ def qt_gui():
             self.d_src.setPlainText(s)
             self.d_tr.setPlainText(self.proj.memory.get(s, ""))
             toks = self.model.tokens(s)
-            self.tok_lbl.setText(("الوسوم المطلوبة: " + "  ".join(toks)) if toks else "")
+            gl = [t for t, _ in cfg.get("glossary", []) if t and re.search(r"(?<!\w)%s(?!\w)" % re.escape(t), s, re.I)]
+            self.tok_lbl.setText("أبقِ هذه الرموز في الترجمة: " + "  ".join(toks) if toks else
+                                 "«%s» من المسرد" % "»، «".join(gl[:3]) if gl else "")
             self._cur = s
 
         def detail_save(self):
@@ -43135,7 +43809,6 @@ def qt_gui():
             if s in getattr(self, "flags", ()) and self.info:
                 self.flags.discard(s)
                 flags_save(self.info["root"], [x for x in flags_load(self.info["root"]) if x != s])
-                self.filter_cb.setItemText(4, "🚩 المُبلّغ عنها (F8)" + ("  •  %d" % len(self.flags) if self.flags else ""))
             self.model.refresh()
             self.mark_dirty()
             r = self.table.currentIndex().row()
@@ -43161,11 +43834,10 @@ def qt_gui():
                 return
             if self.busy or self.need_key():
                 return
-            self.set_busy(True)
             self.stop.clear()
-            self.prog_card.show()
-            self.job_title.setText("🌐 ترجمة %d نص" % len(todo))
+            self.job_reset(self.info["root"] if self.info else "")
             self.on_stage(2)
+            self.set_busy(True)
             cb = self.callbacks()
             proj, snap = self.proj, dict(cfg)
             self._tr_todo = list(todo)
@@ -43186,11 +43858,9 @@ def qt_gui():
                 for s in getattr(self, "_tr_todo", ()):
                     m0[s] = self.proj.memory.get(s)
             self.set_busy(False)
-            self.pbar.setRange(0, 1)
-            self.pbar.setValue(1)
             self.model.refresh()
             self.mark_dirty()
-            self.statusBar().showMessage(self.status_lbl.text(), 8000)
+            self.statusBar().showMessage(self.job_status, 8000)
 
         def translate_selected(self):
             self.run_translate(self.selected_sources())
@@ -43259,9 +43929,12 @@ def qt_gui():
                             manual_mark(self.info["root"], {s: mem.get(s) for s in set(m0) | set(mem) if m0.get(s) != mem.get(s)})
                         except Exception:  # noqa
                             pass
-                        self._mem0 = dict(mem)
+                        self._mem0 = self.model.mem0 = dict(mem)
+                        self.model.manual = manual_load(self.info["root"])
                     self.statusBar().showMessage("✔ حُفظت تعديلاتك على اللعبة", 6000)
                 self.dirty = False
+                self.model.refresh()
+                self.update_stats()
             except Exception as e:  # noqa
                 QtWidgets.QMessageBox.warning(self, "خطأ", str(e))
 
@@ -44115,10 +44788,9 @@ def qt_gui():
             self.pulse.valueChanged.connect(lambda v: self.glow.setBlurRadius(float(v)))
             self.osk = None
             self.restyle()
-            self.hint = QtWidgets.QLabel()
-            self.hint.setObjectName("muted")
+            self.hint = PadHints()
             self.hint.hide()
-            main.statusBar().addPermanentWidget(self.hint)
+            main.page_col.addWidget(self.hint)
             self.held = None
             self.rep = QtCore.QTimer(self)
             self.rep.timeout.connect(self._repeat)
@@ -44146,12 +44818,64 @@ def qt_gui():
             else:
                 self.pulse.stop()
             if hasattr(self, "hint"):
-                self.hint.setText("Ⓐ اختيار   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   L1/R1 الأقسام   ☰ الإعدادات"
-                                  if BIGMODE["on"] else "Ⓐ فتح   Ⓑ رجوع   Ⓧ القائمة   Ⓨ بحث   ☰ تشغيل   LB/RB تمرير")
+                self.hints()
                 self.hint.setVisible(BIGMODE["on"] or self.ring.isVisible())
+
+        def on_shelf(self):
+            return BIGMODE["on"] and self.main.pages.currentIndex() == 0 and self.main.shelf.isVisible()
+
+        def hints(self):
+            """ما تفعله الأزرار في الشاشة الحالية."""
+            if not BIGMODE["on"]:
+                it = (("A", "فتح"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "تشغيل"), ("LB RB", "تمرير"))
+            elif self.on_shelf():
+                e = self.main.shelf.item() or {}
+                p = e.get("path") or ""
+                it = [("A", "العب")]
+                if p and orig_mode_available(p):
+                    it.append(("X", "بالعربية" if orig_mode_on(p) else "بلغتها الأصلية"))
+                it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"), ("☰", "صفحة اللعبة"),
+                       ("L1 R1", "الأقسام"), ("⧉", "بحث")]
+            else:
+                it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "الإعدادات"), ("L1 R1", "الأقسام"))
+            self.hint.set_items(list(it))
+
+        def shelf_button(self, num):
+            """أزرار صف الأغلفة: A تلعب، X تبدّل لغة اللعبة، Y ترجمة الشاشة، ☰ صفحتها، و⧉ (View) البحث."""
+            m = self.main
+            e = m.shelf.item()
+            if num == self.BACK:
+                m.open_spot()
+                sp = getattr(m, "spot", None)
+                if sp is not None and sp.isVisible():
+                    QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+                return True
+            if e is None or num not in (self.A, self.X, self.Y, self.START) or not isinstance(self.cur, BigCover):
+                return False
+            p = e.get("path") or ""
+            if num == self.START or not os.path.exists(p):
+                snd("open")
+                m.open_game(p)
+                QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
+            elif num == self.A:
+                snd("open")
+                m.play_or_end(p)
+            elif num == self.X:
+                if orig_mode_available(p):
+                    m.orig_mode_toggle(p)
+            else:
+                on = not (lib_get(p) or {}).get("screen_tr")
+                m.screen_game_toggle(p, on)
+                if not on:
+                    m.statusBar().showMessage("أُوقفت ترجمة الشاشة لهذه اللعبة", 5000)
+            m.refresh_library()
+            QtCore.QTimer.singleShot(200, self.hints)
+            return True
 
         # ---------- إظهار وإخفاء مؤشر التحديد ----------
         def eventFilter(self, obj, ev):
+            if ev.type() == QtCore.QEvent.Type.Resize and obj is self.main and self.ring.isVisible():
+                QtCore.QTimer.singleShot(0, self._place)  # ملء الشاشة يصل بعد التحديد: الإطار يلحق بعنصره
             if ev.type() == QtCore.QEvent.Type.MouseMove and self.ring.isVisible() and not BIGMODE["on"]:
                 self.ring.hide()
                 self.hint.hide()
@@ -44182,6 +44906,10 @@ def qt_gui():
             w = self.cur
             if not self._alive(w):
                 self.ring.hide()
+                return
+            if isinstance(w, BigCover):  # الغلاف المختار له إطاره
+                self.ring.hide()
+                self.hint.show()
                 return
             tl = w.mapTo(self.main, QtCore.QPoint(0, 0))
             pad_ = 7 if BIGMODE["on"] else 5
@@ -44277,11 +45005,11 @@ def qt_gui():
             return out
 
         def _zone(self, w):
-            """المنطقة التي فيها العنصر: أقرب إشعار منبثق أو بطاقة تقدّم أو منطقة تمرير أو ابن مباشر للنافذة."""
+            """المنطقة التي فيها العنصر: أقرب إشعار منبثق أو منطقة تمرير أو ابن مباشر للنافذة."""
             top = self.main.centralWidget()
             z, p = None, w
             while p is not None and p is not self.main:
-                if p.objectName() in ("toast", "progCard") or isinstance(p, QtWidgets.QScrollArea):
+                if p.objectName() in ("toast",) or isinstance(p, QtWidgets.QScrollArea):
                     return p
                 if p.parentWidget() is top:
                     z = p
@@ -44298,6 +45026,8 @@ def qt_gui():
                 return None
             tiles = [w for w in c if isinstance(w, Tile)]
             pool = tiles or c
+            if self.on_shelf() and self.main.shelf.covers:
+                return self.main.shelf.covers[self.main.shelf.cur]
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
@@ -44336,6 +45066,14 @@ def qt_gui():
         def move(self, dx, dy):
             if not self._alive(self.cur):
                 self._set(self._first())
+                return
+            if dx and isinstance(self.cur, BigCover):
+                sh = self.cur.shelf
+                i = sh.cur - dx  # التالي إلى اليسار
+                if 0 <= i < len(sh.covers):
+                    sh.covers[i].show()
+                    self._set(sh.covers[i])
+                    snd("nav")
                 return
             if isinstance(self.cur, QtWidgets.QListWidget) and self._list_step(self.cur, dx, dy):
                 snd("nav")
@@ -44457,7 +45195,7 @@ def qt_gui():
                 fw.clearFocus()
                 return
             i = self.main.pages.currentIndex()
-            if i in (3, 4) or (BIGMODE["on"] and i != 0):
+            if i in (3, 4) or (BIGMODE["on"] and (i != 0 or self.main.big_grid)):
                 snd("back")
                 if BIGMODE["on"]:
                     self.main.big_go_back()
@@ -44494,6 +45232,8 @@ def qt_gui():
                 return
             if self._osk_on():
                 self.osk.pad_button(num)
+                return
+            if self.on_shelf() and self._overlay() is None and self.shelf_button(num):
                 return
             if BIGMODE["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
                 if num == self.Y:
@@ -44666,7 +45406,7 @@ def qt_gui():
     if not cfg.get("onboarded"):
         def _onb():
             cfg["onboarded"] = True
-            cfg["ui_seen"] = "5.109"  # مستخدم جديد: لا داعي لإشعار «الجديد»
+            cfg["ui_seen"] = "5.110"  # مستخدم جديد: لا داعي لإشعار «الجديد»
             save_cfg(cfg)
             try:
                 w._onb = Onboarding(w.centralWidget(), lambda: None)
@@ -44677,11 +45417,11 @@ def qt_gui():
         else:
             cfg["onboarded"] = True
             save_cfg(cfg)
-    if cfg.get("ui_seen") != "5.109":  # تعريف بالواجهة الجديدة (مرة واحدة)
-        cfg["ui_seen"] = "5.109"
+    if cfg.get("ui_seen") != "5.110":  # تعريف بالواجهة الجديدة (مرة واحدة)
+        cfg["ui_seen"] = "5.110"
         save_cfg(cfg)
         QtCore.QTimer.singleShot(1800, lambda: w.toast(
-            "تصميم جديد", "حسابات المنصات صارت في صفحة «المنصات»، والترتيب في زر ⋮ فوق الأغلفة، وإعدادات كل لعبة أسفل صفحتها.",
+            "تصميم جديد", "تقدّم التعريب صار في الشريط الجانبي فقط، وضغطة عليه تفتح «العمليات» بالمراحل وآخر الجمل.",
             "ok", [("حسناً", lambda: None)], 9000))
     _rb = _guard_rolled_back_info()
     if _rb:
@@ -45388,6 +46128,15 @@ def tr_load(path):
         return {}
 
 
+def lib_text_find(root, q):
+    """أول ترجمة في اللعبة فيها النص q (في العربي أو الأصل)، أو ""."""
+    have = [p for p in _memory_files(root) if p.endswith("memory.json")]
+    if not have:
+        return ""
+    return next((t for s, t in tr_load(max(have, key=os.path.getsize)).items()
+                 if isinstance(t, str) and (q in t.lower() or q in s.lower())), "")
+
+
 def tr_merge_into(root, mem, prefer_local=True):
     """يدمج ذاكرة واردة في ذاكرة اللعبة. يعيد عدد الترجمات الجديدة."""
     path = tr_memory_path(root)
@@ -45946,519 +46695,320 @@ def shared_rate(pack_id, stars, token, note=""):
                                                      ("\n\n" + note.strip()[:1000]) if (note or "").strip() else "")
     _gh_api("POST", "https://api.github.com/repos/%s/issues/%s/comments" % (SHARED_REPO, pack_id), token, {"body": body})
 # ---------------- أيقونة البرنامج (مضمّنة) ----------------
-APP_ICON_VER = "1"
+APP_ICON_VER = "2"
 APP_ICON_PNG_B64 = """
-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
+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
 """
 
 
@@ -46605,7 +47155,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9230), ('platform/install_patches.py', 9917), ('engines/unity_infile.py', 10962), ('engines/fonts_live_hooks.py', 12823), ('engines/renpy_runtime.py', 14321), ('engines/renpy_web.py', 15245), ('translation/original_mode.py', 15349), ('translation/names_live_server.py', 15498), ('translation/controller.py', 16089), ('library/library.py', 17022), ('library/covers_sgdb.py', 17879), ('library/youtube.py', 18999), ('library/versions_discovery.py', 19141), ('library/stores.py', 19710), ('library/storage.py', 20753), ('library/downloads.py', 20945), ('library/game_versions.py', 21536), ('runners/wine_nwjs.py', 21688), ('runners/qsp_mkxp.py', 22505), ('runners/godot_runner.py', 23852), ('runners/love_nw_runner.py', 23994), ('runners/electron_runner.py', 24175), ('support/reports.py', 24292), ('engines/renpy_sdk_xunity.py', 24979), ('translation/arabize_game.py', 25513), ('screen/screen_core.py', 25980), ('ui/cli.py', 27898), ('ui/tk_gui.py', 27963), ('ui/qt_config.py', 28528), ('ui/qt_start.py', 29029), ('ui/widgets_basic.py', 29205), ('ui/widgets_pages.py', 30806), ('ui/screen_overlay.py', 32448), ('ui/web_portal.py', 33167), ('ui/main_window.py', 33218), ('bigscreen/main_bigscreen.py', 33553), ('ui/main_library.py', 33668), ('ui/main_game_page.py', 34602), ('ui/main_game_quality.py', 35615), ('ui/main_operations.py', 35776), ('ui/main_downloads.py', 36910), ('ui/main_game_update.py', 37482), ('ui/main_play.py', 37731), ('ui/main_screen.py', 38222), ('update/main_update.py', 38741), ('ui/main_accounts_media.py', 38884), ('ui/main_stores.py', 39678), ('ui/main_web.py', 40256), ('ui/main_pages.py', 40501), ('ui/main_settings_extra.py', 41464), ('ui/main_nav.py', 41954), ('ui/main_jobs.py', 42148), ('ui/main_editor.py', 42947), ('ui/main_shared.py', 43320), ('bigscreen/gamepad.py', 43646), ('ui/qt_run.py', 44586), ('update/runtime_update.py', 44733), ('update/web_helper.py', 44948), ('update/sync.py', 45311), ('library/shared_library.py', 45532), ('update/icons.py', 45948), ('update/launch.py', 46609)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 35), ('core/telemetry.py', 316), ('core/safe_archive.py', 538), ('core/arabic_text.py', 685), ('engines/formats_basic.py', 1157), ('engines/renpy_qsp_formats.py', 1585), ('engines/rgss_formats.py', 2325), ('engines/twine_tyrano_godot_formats.py', 3531), ('engines/more_engines.py', 3906), ('engines/system4.py', 4668), ('engines/electron_js.py', 5059), ('engines/pgmmv.py', 5517), ('translation/translator.py', 5857), ('engines/presets_detect.py', 6713), ('engines/html_unreal_wolf.py', 7115), ('engines/godot_kirikiri.py', 8459), ('engines/libgdx_java.py', 9244), ('platform/install_patches.py', 9931), ('engines/unity_infile.py', 10976), ('engines/fonts_live_hooks.py', 12837), ('engines/renpy_runtime.py', 14335), ('engines/renpy_web.py', 15259), ('translation/original_mode.py', 15363), ('translation/names_live_server.py', 15512), ('translation/controller.py', 16103), ('library/library.py', 17036), ('library/covers_sgdb.py', 17904), ('library/youtube.py', 19042), ('library/versions_discovery.py', 19184), ('library/stores.py', 19753), ('library/storage.py', 20796), ('library/downloads.py', 20988), ('library/game_versions.py', 21579), ('runners/wine_nwjs.py', 21731), ('runners/qsp_mkxp.py', 22548), ('runners/godot_runner.py', 23895), ('runners/love_nw_runner.py', 24037), ('runners/electron_runner.py', 24218), ('support/reports.py', 24335), ('engines/renpy_sdk_xunity.py', 25022), ('translation/arabize_game.py', 25556), ('screen/screen_core.py', 26023), ('ui/cli.py', 27941), ('ui/tk_gui.py', 28006), ('ui/qt_config.py', 28571), ('ui/qt_start.py', 29086), ('ui/widgets_basic.py', 29260), ('ui/widgets_pages.py', 31007), ('bigscreen/big_shelf.py', 32470), ('ui/screen_overlay.py', 32765), ('ui/web_portal.py', 33547), ('ui/main_window.py', 33598), ('bigscreen/main_bigscreen.py', 33936), ('ui/main_library.py', 34078), ('ui/main_game_page.py', 34994), ('ui/main_game_quality.py', 36014), ('ui/main_operations.py', 36175), ('ui/main_downloads.py', 37456), ('ui/main_game_update.py', 38028), ('ui/main_play.py', 38277), ('ui/main_screen.py', 38768), ('update/main_update.py', 39302), ('ui/main_accounts_media.py', 39447), ('ui/main_stores.py', 40241), ('ui/main_web.py', 40819), ('ui/main_pages.py', 41064), ('ui/main_settings_extra.py', 42174), ('ui/main_nav.py', 42663), ('ui/main_jobs.py', 42858), ('ui/main_editor.py', 43615), ('ui/main_shared.py', 43993), ('bigscreen/gamepad.py', 44319), ('ui/qt_run.py', 45326), ('update/runtime_update.py', 45473), ('update/web_helper.py', 45688), ('update/sync.py', 46051), ('library/shared_library.py', 46281), ('update/icons.py', 46697), ('update/launch.py', 47159)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

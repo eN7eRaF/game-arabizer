@@ -475,6 +475,16 @@ def expand_actor_codes(text, words):
     return "".join(parts)
 
 
+def tr_recent_add(stop, pairs):
+    """آخر الجمل التي وصلت من المترجم، لصفحة «العمليات». الواجهة تضع قائمة محدودة في stop.recent (إشارة إيقاف
+    العملية نفسها تصل لكل المترجمين)، وبدونها لا يحدث شيء. نكتفي بجملتين من كل دفعة ليُقرأ ما يظهر."""
+    recent = getattr(stop, "recent", None)
+    if recent is None:
+        return
+    good = [(s, t) for s, t in pairs if 3 < len(s.strip()) <= 120 and has_arabic(t) and "\n" not in s.strip()]
+    recent.extend(sorted(good, key=lambda x: -len(x[0]))[:2])
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -665,6 +675,7 @@ class Translator:
             if outs is None:
                 outs = [single(s, m, t) for s, m, t in batch]
             with lock:
+                tr_recent_add(stop, [(src, self._unglos(tr)) for src, tr, _ in outs if tr is not None])
                 for src, tr, err in outs:
                     if tr is not None:
                         result[src] = tr
@@ -750,6 +761,7 @@ class Translator:
                         errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                     else:
                         result[src] = tr
+                tr_recent_add(stop, [(src, self._unglos(result[src])) for src, _, _ in batch if src in result])
                 done[0] += len(batch)
                 if progress:
                     progress(done[0], len(items))
@@ -832,6 +844,7 @@ class Translator:
                             errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
                         else:
                             result[src] = tr
+                    tr_recent_add(stop, [(src, self._unglos(result[src])) for src, _, _ in batch if src in result])
                     break
                 except Exception as e:  # noqa
                     if attempt == 2:

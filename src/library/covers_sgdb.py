@@ -502,6 +502,24 @@ def _media_steam(appid):
             "desc": _strip_html(d.get("short_description") or "")}
 
 
+GENRES_AR = (("role", "تقمص أدوار"), ("rpg", "تقمص أدوار"), ("visual novel", "رواية مرئية"), ("adventure", "مغامرات"),
+             ("action", "حركة"), ("strategy", "استراتيجية"), ("simulation", "محاكاة"), ("puzzle", "ألغاز"),
+             ("platformer", "منصات"), ("shooter", "تصويب"), ("sport", "رياضة"), ("racing", "سباقات"),
+             ("survival", "بقاء"), ("horror", "رعب"), ("interactive fiction", "قصة تفاعلية"), ("card", "بطاقات"))
+
+
+def genre_ar(genres):
+    """نوع اللعبة الأول بالعربية، أو "" إن لم يُعرف (لا نعرض وسوم المواقع الإنجليزية كما هي)."""
+    for g in re.split(r"[،,]", genres or ""):
+        g = g.strip()
+        if has_arabic(g):
+            return g
+        ar = next((a for k, a in GENRES_AR if re.search(r"\b" + k, g.lower())), "")
+        if ar:
+            return ar
+    return ""
+
+
 def _page_imgs(page, url):
     """صور المحتوى في الصفحة (<img>) دون الشعار والأيقونات وصور «ألعاب مشابهة» والإعلانات:
     تُتجاهل أي صورة داخل رابط إلى صفحة أخرى، وما بعد أقسام المقترحات والتعليقات."""

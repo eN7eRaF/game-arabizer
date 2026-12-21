@@ -186,7 +186,9 @@ def main():
             if v is not True and mode != "captured":
                 bad("الترجمة لا تظهر على الشاشة: %s" % v)
             if v is True and mode != "captured":  # الخلفية التلقائية تطابق لون اللعبة كما يظهر على الشاشة
-                s.overlay.adapt = True
+                # ما سبق كان صندوق الحوار الداكن (الافتراضي)؛ وهذا خيار «بلون خلفية النص في اللعبة»
+                s.overlay.adapt, s.overlay.calm = True, False
+                s.render()
                 s.overlay.repaint()
                 yield 600
                 v = seen(s, True)

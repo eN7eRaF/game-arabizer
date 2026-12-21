@@ -79,6 +79,15 @@ def tr_load(path):
         return {}
 
 
+def lib_text_find(root, q):
+    """أول ترجمة في اللعبة فيها النص q (في العربي أو الأصل)، أو ""."""
+    have = [p for p in _memory_files(root) if p.endswith("memory.json")]
+    if not have:
+        return ""
+    return next((t for s, t in tr_load(max(have, key=os.path.getsize)).items()
+                 if isinstance(t, str) and (q in t.lower() or q in s.lower())), "")
+
+
 def tr_merge_into(root, mem, prefer_local=True):
     """يدمج ذاكرة واردة في ذاكرة اللعبة. يعيد عدد الترجمات الجديدة."""
     path = tr_memory_path(root)

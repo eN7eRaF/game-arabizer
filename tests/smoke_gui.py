@@ -299,9 +299,9 @@ def drive():
         # الشريط الممدد: الصفوف بعرض واحد داخل الشريط (لا تلتصق بحافته)، والأيقونات في عمود واحد،
         # واسم البرنامج وزر الطي بجانب الشعار، ورقم الإصدار في الأسفل
         rail_ = w.navs[0].parentWidget()
-        rows_ = list(w.navs)
+        rows_ = list(w.navs) + [w.screen_btn]
         assert [b_.text() for b_ in sorted(rows_, key=lambda b_: b_.y())] == [
-            "المكتبة", "المنصات", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات"], [b_.text() for b_ in rows_]
+            "المكتبة", "المنصات", "مراجعة الترجمة", "المسرد", "العمليات", "ترجمة الشاشة", "الإعدادات"], [b_.text() for b_ in rows_]
         assert len({b_.width() for b_ in rows_}) == 1, "صفوف الشريط بعروض مختلفة: %s" % [b_.width() for b_ in rows_]
         for b_ in rows_:
             g_ = b_.geometry()
@@ -461,6 +461,35 @@ def drive():
         w.go(1)
         yield 200
         assert w.empty_ed.isVisible() or w.ed_split.isVisible(), "صفحة المراجعة فارغة بلا رسالة"
+        pr_ = app_mod.Project()  # المراجعة: التبويبات بأعدادها، والتعديل، والمسرد بجانبها
+        pr_.memory = {"Sky Armor": "درع السماء", "Hi {name}": "مرحباً", "Go now": "اذهب الآن"}
+        pr_.sources = lambda: list(pr_.memory) + ["Untranslated line"]
+        w.add_gloss_row("Sky Armor", "درع السماء")
+        w.save_gloss()
+        w.load_into_editor({"root": rpgm, "engine": "custom"}, pr_)
+        yield 300
+        assert [w.ed_tabs[k_].n for k_ in ("all", "look", "edited", "none")] == ["4", "1", "0", "1"], \
+            [w.ed_tabs[k_].n for k_ in ("all", "look", "edited", "none")]
+        assert w.model.badge("Sky Armor")[0] == "في المسرد" and w.model.badge("Go now")[0] == ""
+        assert not w.save_btn.isVisible()
+        w.ed_tabs["look"].click()
+        yield 100
+        assert w.fmodel.rowCount() == 1 and "{name}" in w.d_src.toPlainText(), w.d_src.toPlainText()
+        w.d_tr.setPlainText("مرحباً {name}")
+        w.detail_save()
+        yield 100
+        assert w.ed_tabs["look"].n == "0" and w.ed_tabs["edited"].n == "1" and w.save_btn.isVisible()
+        assert w.empty_find.isVisible() and not w.table.isVisible(), "تبويب فارغ بلا رسالة"
+        w.ed_filter("all")
+        yield 200
+        shot(w, "review")
+        w.dirty = False
+        w.gloss.setRowCount(0)
+        w.save_gloss()
+        w.gloss_empty_sync()
+        w.go(2)
+        yield 200
+        shot(w, "glossary")
         w.go(0)
         yield 200
         ok("✔ الحالات الفارغة: المكتبة والمسرد والمراجعة")
@@ -540,7 +569,7 @@ def drive():
         assert px_ > st_.mapTo(w, QtCore.QPoint(st_.width(), 0)).x(), "زر «العب» ليس في العمود الأيمن"
         assert w.game_play.height() == 54, w.game_play.height()
         if len(st_.items) > 1:
-            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ السابق والأيمن › التالي
+            # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ التالي والأيمن › السابق
             lb_, rb_ = sorted(st_.nav_btns, key=lambda b_: b_.geometry().center().x())
             assert (lb_.property("side"), rb_.property("side")) == ("l", "r"), \
                 (lb_.property("side"), rb_.property("side"))
@@ -552,15 +581,17 @@ def drive():
             c0 = st_.cur
             lb_.click()
             yield 100
-            assert st_.cur == (c0 - 1) % len(st_.items), "السهم الأيسر لا يرجع للصورة السابقة"
+            assert st_.cur == (c0 + 1) % len(st_.items), "السهم الأيسر لا ينتقل للصورة التالية"
+            if c0 + 1 < len(st_.items):
+                assert st_.thumbs[st_.cur].geometry().x() < st_.thumbs[c0].geometry().x(), "الاختيار تحرك عكس جهة السهم"
             rb_.click()
             yield 100
-            assert st_.cur == c0, "السهم الأيمن لا ينتقل للصورة التالية"
+            assert st_.cur == c0, "السهم الأيمن لا يرجع للصورة السابقة"
             # الصفحة قد تُبنى من جديد أثناء الانتظار (تحميل الصور في الخلفية): عنوان العدّاد القديم يُحذف من Qt
             # («Internal C++ object already deleted» على ويندوز والماك)، فنقرأ المعرض الحالي بعد الانتظار
             st2_ = w.game_stage
             assert st2_.counter.text() == "%d / %d" % (st2_.cur + 1, len(st2_.items)), st2_.counter.text()
-            ok("✔ سهما المعرض: الأيسر ‹ السابق والأيمن › التالي")
+            ok("✔ سهما المعرض: الأيسر ‹ التالي والأيمن › السابق")
         shot(w, "game_page")
         # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
         from PySide6 import QtGui
@@ -701,32 +732,48 @@ def drive():
         assert w.findChild(QtWidgets.QComboBox, "startPage") is not None, "خيار «الصفحة عند فتح البرنامج» غير موجود"
         ok("✔ عجلة الفأرة تحرّك الصفحة 100 نقطة، وخيار صفحة البداية في الإعدادات")
 
-        state["step"] = "progress card autohide"  # الستيم دك: البطاقة بقيت مع لعبة موقوفة في قائمة الانتظار
+        state["step"] = "calm operations"  # لا بطاقة تقدّم فوق المكتبة: العدّاد في الشريط، والتفاصيل في «العمليات»
         w.go(0)
         yield 200
+        assert not hasattr(w, "prog_card"), "بطاقة التقدّم العلوية رجعت"
         jq0, jp0 = list(w.jq), set(w.jq_paused)
-        w.jq[:] = ["/tmp/paused-game"]
-        w.jq_paused.add("/tmp/paused-game")
-        w.prog_card.show()
-        w.job_title.setText("✔ لعبة تجريبية")
-        yield 100
-        w._prog_autohide()
-        assert w.prog_card.isHidden(), "بطاقة التعريب المكتمل لم تختفِ (لعبة موقوفة في الانتظار)"
-        w.prog_card.show()
-        w.job_title.setText("⚠ لعبة تجريبية")
-        w._prog_autohide()
-        assert not w.prog_card.isHidden(), "بطاقة الخطأ اختفت قبل أن يقرأها المستخدم"
-        w.go(3)  # المستخدم في صفحة أخرى حين انتهى التعريب: البطاقة (في صفحة المكتبة) تختفي أيضاً
-        yield 100
-        w.job_title.setText("✔ لعبة تجريبية")
-        w._prog_autohide()
-        assert w.prog_card.isHidden(), "بطاقة التعريب بقيت لأن المستخدم كان في صفحة أخرى"
-        w.go(0)
-        w.prog_card.hide()
+        w.jq[:] = [rpgm]
+        w.job_reset(renpy)
+        w.job_log.append("سطر في السجل")
+        w.stop.recent.extend([("Release the anchor!", "أنزلوا المرساة!"), ("The road is not safe.", "الطريق غير آمن.")])
+        w.resize(960, 640)
+        yield 200
+        assert not w.lib_kbd.isVisible(), "تلميح الاختصار فوق نص البحث في النافذة الصغيرة"
+        w.resize(1240, 820)
+        yield 200
+        w.busy, w.job_root, w.job_stage, w.job_prog, w.job_total, w.t0 = True, renpy, 2, (64, 100), 100, time.time() - 640
+        w.go(5)
+        w.ops_page_refresh(True)
+        yield 500
+        assert w.ops_pct.text() == "64٪" and "بقي نحو 6 دقائق" in w.ops_eta.text(), (w.ops_pct.text(), w.ops_eta.text())
+        assert [s_[0].state for s_ in w.ops_steps] == ["done", "done", "now", "wait"], [s_[0].state for s_ in w.ops_steps]
+        g_ = [d_.parentWidget().geometry() for d_, _n, _s, _l in w.ops_steps]
+        assert all(a_.bottom() < b_.top() + 1 for a_, b_ in zip(g_, g_[1:])), "صفوف المراحل متداخلة: %s" % g_
+        assert w.ops_recent_rows[0][2].text() == "The road is not safe.", w.ops_recent_rows[0][2].text()
+        assert w.ops_pause_btn.isVisible() and w.ops_cancel_btn.isVisible() and ("jq", rpgm) in w.ops_rows
+        w.ops_log_btn.click()
+        assert w.ops_log.isVisible() and "سطر في السجل" in w.ops_log.toPlainText()
+        w.ops_log_btn.click()
+        yield 200
+        shot(w, "operations")
+        w.busy, w.job_root, w.job_prog = False, None, (0, 0)
         w.jq[:] = jq0
         w.jq_paused.clear()
         w.jq_paused.update(jp0)
-        ok("✔ بطاقة التعريب: تختفي بعد النجاح حتى مع لعبة موقوفة في الانتظار، وتبقى عند الخطأ")
+        w.ops_page_refresh(True)
+        yield 100
+        assert not w.ops_job.isVisible() and w.ops_name.text() == "العمليات"
+        w.statusBar().showMessage("✔ رسالة قصيرة", 5000)
+        assert w.notice.isVisible() and w.notice.text() == "رسالة قصيرة", w.notice.text()
+        w.statusBar().clearMessage()
+        assert not w.notice.isVisible()
+        w.go(0)
+        ok("✔ العمليات: النسبة والمراحل وآخر الجمل والسجل، والرسائل القصيرة عائمة")
 
         state["step"] = "downloads manager"  # قسم التنزيلات: إيقاف/استئناف/إعادة تثبيت من الملف المحمّل
         import zipfile as _zf
@@ -994,7 +1041,18 @@ def drive():
                 yield 150
             assert all(H.has_arabic(it["text"]) for it in s_.overlay.items), "نص الطبقة ليس عربياً"
             assert s_.overlay.isVisible() and s_.overlay.geometry().width() == 800, "الطبقة ليست فوق النافذة"
-            it = s_.overlay.items[0]  # الصندوق بلون خلفية النص في اللعبة لا أسود
+            assert w.screen_btn.accessibleName() == "أوقف ترجمة الشاشة", w.screen_btn.accessibleName()
+            cm_ = [x_ for x_ in s_.overlay.items if x_.get("calm")]  # الحوار: صندوق داكن واسع وتحته سطر التلميح
+            assert len(cm_) == 1, "صندوق الحوار الداكن: %d" % len(cm_)
+            r_ = cm_[0]["rect"]
+            pc = s_.overlay.grab().toImage().pixelColor(int(r_.left()) + 4, int(r_.center().y()))
+            assert abs(pc.red() - 25) <= 2 and abs(pc.blue() - 32) <= 2, "لون صندوق الحوار: %s" % pc.name()
+            assert 0 <= r_.left() and r_.right() <= 800 and r_.bottom() <= s_.overlay.height(), "الصندوق خارج النافذة"
+            shot(s_.overlay, "screen_overlay")
+            s_.overlay.calm = False  # خيار «بلون خلفية النص في اللعبة»
+            s_.render()
+            yield 100
+            it = s_.overlay.items[0]
             pc = s_.overlay.grab().toImage().pixelColor(int(it["rect"].left()) + 3, int(it["rect"].center().y()))
             assert s_.overlay.adapt and pc.blue() == 40 and pc.red() == 20, "لون الصندوق: %s" % pc.name()
             if rnd == 2:
@@ -1114,11 +1172,20 @@ def drive():
         ok("✔ ترجمة الشاشة: الطبقة تعرض العربية، الإيقاف يعمل، والترجمات تُحفظ وتُستخدم في المرة الثانية")
 
         state["step"] = "settings sections"
-        tg_ = [c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.objectName() == "toggle"]
+        tg_ = [c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.property("bare")]
         assert len(tg_) >= 3, "خيارات الإعدادات ليست مفاتيح تشغيل: %d" % len(tg_)
         assert not w.rep_ui["send"].isEnabled()
+        w.show_settings("translate")
+        yield 200
+        assert w.side_wrap.isVisible(), "الشريط الجانبي اختفى في الإعدادات"
+        w.prov_radios["other"].click()
+        yield 100
+        assert w.prov.isVisible() and w.cur_prov() not in ("google", "ollama") and w.key.isVisible(), w.cur_prov()
+        w.prov_radios["google"].click()
+        yield 100
+        assert w.cur_prov() == "google" and not w.prov.isVisible() and w.prov_radios["google"].isChecked()
         assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerPill"], \
-            "منطقة الخطر غير موجودة في «عام»"
+            "مسح المؤقت وإعادة الضبط غير موجودين في الإعدادات"
         # مفتاح «إرسال تقارير الأخطاء تلقائياً»: مفعّل افتراضياً، وإيقافه يوقف الإرسال فعلاً
         assert w.tel_cb.isChecked(), "تقارير الأخطاء يجب أن تكون مفعّلة افتراضياً"
         w.tel_cb.setChecked(False)
@@ -1133,12 +1200,12 @@ def drive():
                 os.environ["ARABIZER_NO_TELEMETRY"] = _ne
         w.tel_cb.setChecked(True)
         yield 100
-        for key in ("general", "storage", "about"):
+        for key in ("translate", "general", "big", "updates", "storage", "about"):
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)
             yield 300
         # أدوات الوصول (VoiceOver) «تبدّل» زر القسم بدل نقره: يجب أن تتغير الصفحة أيضاً
-        navb = [b_ for b_ in w.findChildren(QtWidgets.QToolButton) if b_.objectName() == "setNavBtn"
+        navb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "setNavBtn"
                 and b_.text().strip() == "حول"]
         assert navb, "زر «حول» غير موجود"
         w.show_settings("general")
@@ -1151,10 +1218,10 @@ def drive():
         w.set_find.setText("التحديث التلقائي")
         yield 300
         h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
-        assert "عام" in h1, "البحث لم ينتقل لقسم «عام»: %s" % h1
-        vis = [b_.text().strip() for b_ in w.findChildren(QtWidgets.QToolButton)
+        assert "التحديثات" in h1, "البحث لم ينتقل لقسم «التحديثات»: %s" % h1
+        vis = [b_.text().strip() for b_ in w.findChildren(QtWidgets.QPushButton)
                if b_.objectName() == "setNavBtn" and b_.isCheckable() and b_.isVisible()]
-        assert "عام" in vis and "التخزين" not in vis, "فلترة الأقسام لا تعمل: %s" % vis
+        assert "التحديثات" in vis and "التخزين" not in vis, "فلترة الأقسام لا تعمل: %s" % vis
         w.set_find.setText("")
         yield 200
         t_end = time.time() + 30
@@ -1317,7 +1384,7 @@ def drive():
             assert b_.height() == 42, "ارتفاع %s: %d" % (b_.objectName(), b_.height())
         assert w.main_btn.objectName() == "white" and w.save_btn.objectName() == "white"
         assert w.main_btn.grab().toImage().pixelColor(12, 6).name() == "#eeedea", "«إضافة لعبة» ليس أبيض"
-        ln = type(w.pbar)(4)
+        ln = type(w.ops_line)(4)
         ln.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
         ln.resize(200, 4)
         ln.setRange(0, 100)
@@ -1507,11 +1574,48 @@ def drive():
         yield 800
         assert w.big_bar.isVisible(), "شريط الشاشة الكبيرة لم يظهر"
         assert app.font().pixelSize() == 19, "خط الشاشة الكبيرة لم يُطبّق"
+        if w.pages.currentIndex() == 0 and w.shelf.isVisible():
+            assert not w.pad.ring.isVisible() and type(w.pad.cur).__name__ == "BigCover", \
+                "التحديد عند فتح الشاشة الكبيرة ليس على غلاف: %r" % w.pad.cur
         for size in ((1280, 800), (1920, 1080), (1280, 800)):
             w.resize(*size)
             yield 200
         pad = getattr(w, "pad", None)
         assert pad is not None, "يد التحكم (PadNav) لم تُجهّز"
+        w.go(0)
+        yield 400
+        sh_ = w.shelf  # صف الأغلفة: اللعبة المختارة خلفية الشاشة، واليسار ينتقل للتالية
+        assert sh_.isVisible() and not w.home_page.isVisible() and len(sh_.covers) >= 2, "صف الأغلفة لم يظهر"
+        pad._set(pad._first())
+        yield 300
+        assert type(pad.cur).__name__ == "BigCover" and sh_.cur == pad.cur.i
+        i0_ = sh_.cur
+        pad.direction(-1, 0)
+        yield 400
+        assert sh_.cur == i0_ + 1 and pad.cur is sh_.covers[sh_.cur], "اليد لم تنتقل للغلاف التالي"
+        assert pad.cur.width() > sh_.covers[i0_].width(), "الغلاف المختار ليس أكبر"
+        assert not pad.ring.isVisible() and [k_ for k_, _t in pad.hint.items][0] == "A"
+        shot(w, "big_shelf")
+        played_ = []
+        _pl = w.play_or_end
+        w.play_or_end = lambda p_: played_.append(p_)
+        pad._active = lambda: True
+        pad.on_button("a", True)
+        yield 100
+        assert played_ == [sh_.item()["path"]], "زر A لم يشغّل اللعبة: %s" % played_
+        w.play_or_end = _pl
+        pad.on_button("start", True)
+        yield 600
+        assert w.pages.currentIndex() == 4 and w.game_path == played_[0], "☰ لم يفتح صفحة اللعبة"
+        pad.back()
+        yield 500
+        assert sh_.isVisible()
+        w.big_grid_set(True)
+        yield 300
+        assert w.home_page.isVisible() and w.main_btn.isVisible(), "الشبكة لم تظهر في الشاشة الكبيرة"
+        pad.back()
+        yield 300
+        assert sh_.isVisible(), "الرجوع من الشبكة لم يُعِد صف الأغلفة"
         for dx, dy in ((1, 0), (1, 0), (0, 1), (-1, 0), (0, -1)):  # تنقل بيد التحكم بين البطاقات
             pad.direction(dx, dy)
             yield 150
