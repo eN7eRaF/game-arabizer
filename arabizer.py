@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.106.4"
+VERSION = "5.106.5"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26643,6 +26643,10 @@ function windows() {
     }
     return out;
 }
+function exists(id) {  // 8 = kCGWindowListOptionIncludingWindow: تُعاد حتى لو كانت في مساحة أخرى أو مصغّرة
+    var arr = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(8, id))) || [];
+    return arr.some(function (w) { return w.kCGWindowNumber === id; });
+}
 function ocr(q) {
     var req = $.VNRecognizeTextRequest.alloc.init;
     req.recognitionLevel = (q.level === 'fast') ? 1 : 0;
@@ -26674,7 +26678,8 @@ function run(argv) {
             if (!line) continue;
             try {
                 var q = JSON.parse(line);
-                emit(q.cmd === 'windows' ? {windows: windows()} : ocr(q));
+                emit(q.cmd === 'windows' ? {windows: windows()} :
+                     q.cmd === 'exists' ? {exists: exists(q.id)} : ocr(q));
             } catch (e) { emit({error: String(e)}); }
         }
     }
@@ -26759,21 +26764,96 @@ class _MacHelper:
             pass
 
 
-def _mac_windows():
-    out = []
+def _mac_raw_windows():
     try:
         raw = _MacHelper.call({"cmd": "windows"}, timeout=15).get("windows")
         if raw is None:
             raise RuntimeError
     except Exception:  # noqa — احتياط: الطريقة القديمة (تشغيل لكل طلب)
         raw = _jxa("windows.js", MAC_WINDOWS_JS, [], timeout=15)
-    for w in raw or []:
-        if w.get("layer") or (w.get("alpha") is not None and w["alpha"] < 0.05):
+    return raw or []
+
+
+def mac_displays():
+    """مقاسات الشاشات المتصلة بالنقاط: [(عرض، ارتفاع)]."""
+    import ctypes as C
+
+    class Rect(C.Structure):
+        _fields_ = [("x", C.c_double), ("y", C.c_double), ("w", C.c_double), ("h", C.c_double)]
+    try:
+        cg = C.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        ids, n = (C.c_uint32 * 16)(), C.c_uint32()
+        cg.CGGetActiveDisplayList(16, ids, C.byref(n))
+        cg.CGDisplayBounds.restype = Rect
+        cg.CGDisplayBounds.argtypes = [C.c_uint32]
+        rects = [cg.CGDisplayBounds(ids[i]) for i in range(n.value)]
+        return [(r.w, r.h) for r in rects]
+    except Exception:  # noqa
+        return []
+
+
+_MAC_REGULAR = set()
+
+
+def mac_regular_app(pid):
+    """تطبيق عادي له أيقونة في الـ Dock (لعبة)، لا نافذة نظام (الـ Dock، مركز الإشعارات...)."""
+    if pid in _MAC_REGULAR:
+        return True
+    try:
+        o = _ObjC.get()
+        a = o.send(o.cls("NSRunningApplication"), "runningApplicationWithProcessIdentifier:", o.C.c_void_p,
+                   (o.C.c_int,), int(pid))
+        ok = bool(a) and o.send(o.C.c_void_p(a), "activationPolicy", o.C.c_long) == 0
+    except Exception:  # noqa
+        ok = False
+    if ok:
+        _MAC_REGULAR.add(pid)
+    return ok
+
+
+def _covers_display(w, displays):
+    # الشاشة ذات النتوء: ملء الشاشة قد يبدأ تحته
+    return any(w["w"] >= dw * 0.98 and w["h"] >= dh * 0.92 for dw, dh in displays)
+
+
+def mac_filter_windows(raw, displays, is_app, keep=None):
+    """نوافذ التطبيقات من قائمة النظام. الأصل المستوى 0، لكن اللعبة بملء الشاشة ترفع نافذتها ما دامت نشطة
+    (Wine: ‏26، أو فوق CGShieldingWindowLevel إن غيّرت الدقة؛ وSDL مثلها)، فكانت تختفي من القائمة لحظة العودة
+    للعبة: تتوقف الترجمة بعد أول جملة، ويختار الاختصار النافذة التي خلفها.
+    keep: رقم النافذة التي نتابعها، تُقبل مهما كان مستواها."""
+    out = []
+    for w in raw:
+        if w.get("alpha") is not None and w["alpha"] < 0.05:
+            continue
+        lay = int(w.get("layer") or 0)
+        if lay and int(w["id"]) != keep and not (
+                lay > 0 and _covers_display(w, displays) and is_app(int(w.get("pid") or 0))):
             continue
         out.append({"id": int(w["id"]), "pid": int(w.get("pid") or 0), "owner": w.get("owner") or "",
                     "title": w.get("title") or "", "x": int(w["x"]), "y": int(w["y"]), "w": int(w["w"]),
-                    "h": int(w["h"]), "scale": 1.0})
+                    "h": int(w["h"]), "scale": 1.0, "layer": lay})
     return out  # من الأمام للخلف: أول نافذة هي النشطة
+
+
+def _mac_windows(keep=None):
+    return mac_filter_windows(_mac_raw_windows(), mac_displays(), mac_regular_app, keep)
+
+
+def mac_track(win, wins=None, exists=None, displays=None):
+    """متابعة نافذة اللعبة: (النافذة، "ok") أو (None, "hidden") إن غابت مؤقتاً (مساحة أخرى، مصغّرة)
+    أو (None, "gone") إن أُغلقت. لعبة فتحت نافذة جديدة لملء الشاشة: ننتقل إليها."""
+    wins = _mac_windows(keep=win["id"]) if wins is None else wins
+    for w in wins:
+        if w["id"] == win["id"]:
+            return w, "ok"
+    if exists is None:
+        exists = bool(_MacHelper.call({"cmd": "exists", "id": int(win["id"])}, timeout=15).get("exists"))
+    same = [w for w in wins if w["pid"] == win.get("pid") and w["w"] >= 200 and w["h"] >= 150]
+    if exists:
+        same = [w for w in same if _covers_display(w, mac_displays() if displays is None else displays)]
+    if same:
+        return max(same, key=lambda w: w["w"] * w["h"]), "ok"
+    return None, "hidden" if exists else "gone"
 
 
 class _X11:
@@ -26966,7 +27046,9 @@ def window_by_id(wid, wins=None):
             return {"id": wid, "x": g[0], "y": g[1], "w": g[2], "h": g[3]} if g and g[2] > 0 else None
         except Exception:  # noqa
             return None
-    for w in (list_windows() if wins is None else wins):
+    if wins is None:
+        wins = _mac_windows(keep=wid) if sys.platform == "darwin" else list_windows()
+    for w in wins:
         if w["id"] == wid:
             return w
     return None
@@ -27474,9 +27556,14 @@ class _ObjC:
         return f(obj, self.lib.sel_registerName(sel.encode()), *args)
 
 
-def mac_overlay_window(nsview, front_only=False):
+def mac_overlay_level(layer):
+    """مستوى الطبقة: 1000 (شاشة التوقف) يكفي عادةً، وفوق اللعبة نفسها إن حجزت الشاشة (CGShieldingWindowLevel)."""
+    return min(max(1000, int(layer or 0) + 1), 2147483630)
+
+
+def mac_overlay_window(nsview, front_only=False, layer=0):
     """الماك: الطبقة لوحة لا تنشّط البرنامج، في كل المساحات وفوق الألعاب بملء الشاشة.
-    front_only: يعيدها للأمام فقط (تُستدعى مع كل لقطة كي لا تختفي خلف اللعبة)."""
+    front_only: يعيدها للأمام فقط (تُستدعى مع كل لقطة كي لا تختفي خلف اللعبة). layer: مستوى نافذة اللعبة."""
     o = _ObjC.get()
     C = o.C
     win = o.send(C.c_void_p(int(nsview)), "window", C.c_void_p)
@@ -27492,10 +27579,10 @@ def mac_overlay_window(nsview, front_only=False):
             o.send(win, "setBecomesKeyOnlyIfNeeded:", None, (C.c_bool,), True)
         # CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary | CanJoinAllApplications (13+)
         o.send(win, "setCollectionBehavior:", None, (C.c_ulong,), 1 | 16 | 64 | 256 | (1 << 18))
-        o.send(win, "setLevel:", None, (C.c_long,), 1000)  # NSScreenSaverWindowLevel: فوق اللعبة بملء الشاشة
         o.send(win, "setHidesOnDeactivate:", None, (C.c_bool,), False)
         o.send(win, "setIgnoresMouseEvents:", None, (C.c_bool,), True)
         o.send(win, "setHasShadow:", None, (C.c_bool,), False)
+    o.send(win, "setLevel:", None, (C.c_long,), mac_overlay_level(layer))
     o.send(win, "orderFrontRegardless", None)
     return True
 
@@ -32522,11 +32609,11 @@ def qt_gui():
                 print("overlay native:", e)
             return self.excluded
 
-        def mac_front(self):
+        def mac_front(self, layer=0):
             """الماك: نعيد الطبقة للأمام (اللعبة بملء الشاشة قد تغطيها بعد تبديل المساحات)."""
             if self.native_done and QtGui.QGuiApplication.platformName() == "cocoa":
                 try:
-                    mac_overlay_window(int(self.winId()), front_only=True)
+                    mac_overlay_window(int(self.winId()), front_only=True, layer=layer)
                 except Exception:  # noqa
                     pass
 
@@ -32704,6 +32791,7 @@ def qt_gui():
             """انتهت الجلسة من تلقاء نفسها (أُغلقت اللعبة / خطأ متكرر)."""
             if not self.alive:
                 return
+            screen_log("انتهت وحدها: %s" % msg)
             self.stop()
             if self.on_end:
                 self.on_end(self, msg)
@@ -32732,7 +32820,9 @@ def qt_gui():
                     self.paras = []  # تغيّر الحجم: المواضع القديمة لم تعد صحيحة
                     self.sig = None
                     self.overlay.set_items([])
-            for k in ("x", "y", "w", "h"):
+            if self.mac and (w["id"] != self.win["id"] or w.get("layer") != self.win.get("layer")):
+                screen_log("النافذة: %s  مستوى %s" % (window_label(w), w.get("layer")))
+            for k in ("x", "y", "w", "h") + (("id", "layer") if self.mac else ()):
                 self.win[k] = w[k]
 
         def follow_window(self):
@@ -32804,9 +32894,9 @@ def qt_gui():
         def _work_mac(self):
             try:
                 t0 = time.time()
-                w = window_by_id(self.win["id"])
+                w, st = mac_track(self.win)
                 if not w:
-                    self.main.bridge.ui.emit(lambda: self._mac_missing())
+                    self.main.bridge.ui.emit(lambda: self._mac_missing(st))
                     return
                 t1 = time.time()
                 mac_capture(w["id"], self.tmp)
@@ -32833,8 +32923,17 @@ def qt_gui():
             except Exception as e:  # noqa
                 self.main.bridge.ui.emit(lambda e=e: (setattr(self, "busy", False), self.fail(e)))
 
-        def _mac_missing(self):
+        def _mac_missing(self, st="gone"):
             self.busy = False
+            if not self.alive:
+                return
+            if st == "hidden":  # اللعبة مفتوحة في مساحة أخرى أو مصغّرة: نخفي الترجمة وننتظر عودتها
+                self.misses = 0
+                if self.sig is not None or self.paras:
+                    screen_log("نافذة اللعبة غابت مؤقتاً — ننتظر عودتها")
+                self.sig, self.paras = None, []
+                self.overlay.set_items([])
+                return
             self.misses += 1
             if self.misses >= 3:
                 self.end("أُغلقت نافذة اللعبة — توقفت ترجمة الشاشة")
@@ -32896,7 +32995,7 @@ def qt_gui():
             if self.mac:
                 self.misses = 0
                 self.place(geom)
-                self.overlay.mac_front()
+                self.overlay.mac_front(geom.get("layer", 0))
             elif any(geom[k] != self.win[k] for k in ("w", "h")):
                 return  # تغيّر حجم النافذة أثناء القراءة: ننتظر اللقطة القادمة
             self.errors = 0
@@ -46523,7 +46622,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27635), ('ui/tk_gui.py', 27700), ('ui/qt_config.py', 28265), ('ui/qt_start.py', 28669), ('ui/widgets_basic.py', 28845), ('ui/widgets_pages.py', 30679), ('ui/screen_overlay.py', 32473), ('ui/web_portal.py', 33097), ('ui/main_window.py', 33148), ('bigscreen/main_bigscreen.py', 33521), ('ui/main_library.py', 33633), ('ui/main_game_page.py', 34511), ('ui/main_game_quality.py', 35473), ('ui/main_operations.py', 35623), ('ui/main_downloads.py', 36826), ('ui/main_game_update.py', 37399), ('ui/main_play.py', 37650), ('ui/main_screen.py', 38141), ('update/main_update.py', 38655), ('ui/main_accounts_media.py', 38798), ('ui/main_stores.py', 39592), ('ui/main_web.py', 40160), ('ui/main_pages.py', 40405), ('ui/main_settings_extra.py', 41373), ('ui/main_nav.py', 41866), ('ui/main_jobs.py', 42070), ('ui/main_editor.py', 42873), ('ui/main_shared.py', 43238), ('bigscreen/gamepad.py', 43564), ('ui/qt_run.py', 44504), ('update/runtime_update.py', 44651), ('update/web_helper.py', 44866), ('update/sync.py', 45229), ('library/shared_library.py', 45450), ('update/icons.py', 45866), ('update/launch.py', 46527)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27722), ('ui/tk_gui.py', 27787), ('ui/qt_config.py', 28352), ('ui/qt_start.py', 28756), ('ui/widgets_basic.py', 28932), ('ui/widgets_pages.py', 30766), ('ui/screen_overlay.py', 32560), ('ui/web_portal.py', 33196), ('ui/main_window.py', 33247), ('bigscreen/main_bigscreen.py', 33620), ('ui/main_library.py', 33732), ('ui/main_game_page.py', 34610), ('ui/main_game_quality.py', 35572), ('ui/main_operations.py', 35722), ('ui/main_downloads.py', 36925), ('ui/main_game_update.py', 37498), ('ui/main_play.py', 37749), ('ui/main_screen.py', 38240), ('update/main_update.py', 38754), ('ui/main_accounts_media.py', 38897), ('ui/main_stores.py', 39691), ('ui/main_web.py', 40259), ('ui/main_pages.py', 40504), ('ui/main_settings_extra.py', 41472), ('ui/main_nav.py', 41965), ('ui/main_jobs.py', 42169), ('ui/main_editor.py', 42972), ('ui/main_shared.py', 43337), ('bigscreen/gamepad.py', 43663), ('ui/qt_run.py', 44603), ('update/runtime_update.py', 44750), ('update/web_helper.py', 44965), ('update/sync.py', 45328), ('library/shared_library.py', 45549), ('update/icons.py', 45965), ('update/launch.py', 46626)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
