@@ -968,6 +968,27 @@ def drive():
             w.screen_toggle()  # الاختصار: إيقاف
             yield 200
             assert w.screen is None and not s_.alive, "إيقاف ترجمة الشاشة لم يعمل"
+        # سطر حوار جديد (تغيّر صغير في صندوق الحوار) يعيد القراءة — تقرير الماك: «تبدأ ثم تتوقف»
+        state["step"] = "screen small change"
+
+        def dialog_grab(win, n=[0]):
+            n[0] += 1
+            img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor(20, 30, 40))
+            p_ = QtGui.QPainter(img)
+            p_.fillRect(60 + (n[0] % 3) * 60, 380, 40, 10, QtGui.QColor(240, 240, 240))  # «كلمات» تتغير
+            p_.end()
+            return img
+        s_ = w.screen_start(renpy, win=fwin, grab=dialog_grab)
+        n0 = len(ocr_calls)
+        t_end = time.time() + 5  # أقل من القراءة الاحتياطية كل 6 ثوانٍ: التغيّر نفسه يعيد القراءة
+        while len(ocr_calls) < n0 + 3:
+            assert time.time() < t_end, "تغيّر صغير في صندوق الحوار لم يُعِد القراءة (%d قراءة)" % (len(ocr_calls) - n0)
+            yield 150
+        yield 600
+        w.screen_toggle()
+        yield 200
+        ok("✔ ترجمة الشاشة: سطر حوار جديد يعيد القراءة (لا تتوقف بعد أول جملة)")
         # مناطق الترجمة: تُحدَّد على لقطة النافذة، تُحفظ للعبة، وتُقرأ وحدها
         state["step"] = "screen regions"
         s_ = w.screen_start(renpy, win=fwin, grab=fake_grab)

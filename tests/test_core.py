@@ -4058,6 +4058,26 @@ class ReportRunnerEvidence(unittest.TestCase):
         self.assertNotIn("game_s.exe", heads)
 
 
+class ScreenChange(unittest.TestCase):
+    """تقرير الماك: ترجمة الشاشة «تبدأ ثم تتوقف». سطر حوار جديد غيّر متوسط الصورة المصغّرة 0.19 فقط (الحد 1.2)
+    فلم تُقرأ الشاشة بعد أول جملة. الآن تكفي خليتان تغيّرتا بوضوح."""
+
+    def test_dialogue_line_change_detected(self):
+        n = APP.SCREEN_SIG_SIZE[0] * APP.SCREEN_SIG_SIZE[1]
+        old = bytes([40]) * n
+        new = bytearray(old)
+        for i in (4000, 4001, 4100):  # كلمات جديدة في صندوق الحوار: خلايا قليلة تغيّرت بقوة
+            new[i] = 200
+        self.assertLess(sum(abs(a - b) for a, b in zip(old, new)) / float(n), 1.2)  # المقياس القديم لا يراه
+        self.assertTrue(APP.screen_changed(old, bytes(new)))
+        blink = bytearray(old)
+        blink[10] = 200  # مؤشر يومض: خلية واحدة لا تعيد القراءة
+        self.assertFalse(APP.screen_changed(old, bytes(blink)))
+        self.assertFalse(APP.screen_changed(old, old))
+        self.assertTrue(APP.screen_changed(None, old))
+        self.assertTrue(APP.screen_changed(old[:-1], old))
+
+
 class GamescopeCapture(unittest.TestCase):
     """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
     gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""
