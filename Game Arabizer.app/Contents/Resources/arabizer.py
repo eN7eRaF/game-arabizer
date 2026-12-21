@@ -29,7 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.106.3"
+VERSION = "5.106.4"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -26019,6 +26019,27 @@ def ocr_worth(s):
     return True
 
 
+SCREEN_SIG_SIZE = (96, 54)  # صورة مصغّرة رمادية لكشف التغيّر بين لقطتين
+
+
+def screen_changed(old, new, cell=14, cells=2):
+    """هل تغيّرت اللقطة؟ old/new بايتات الصورة المصغّرة (SCREEN_SIG_SIZE لكل منطقة).
+    كان المقياس متوسط الفرق (< 1.2 = لم تتغير): سطر حوار جديد في صندوق الحوار يغيّر خلايا قليلة بقوة ومتوسطه
+    ~0.2، فلم تُقرأ الشاشة ثانية بعد أول جملة («تبدأ ثم تتوقف» — تقرير الماك). الآن: خليتان تغيّرتا بوضوح تكفيان."""
+    if old is None or len(old) != len(new) or not new:
+        return True
+    strong = 0
+    total = 0
+    for a, b in zip(old, new):
+        d = abs(a - b)
+        total += d
+        if d > cell:
+            strong += 1
+            if strong >= cells:
+                return True
+    return total / float(len(new)) >= 1.2
+
+
 def screen_norm(s):
     """مفتاح الذاكرة: يتجاهل حالة الحروف والترقيم والمسافات (OCR يختلف قليلاً بين لقطة وأخرى)."""
     return re.sub(r"[\W_]+", " ", (s or "").lower(), flags=re.UNICODE).strip()
@@ -26347,7 +26368,9 @@ def ocr_vision(png, src_lang="auto", fast=False):
     langs = ",".join(vision_langs(src_lang))
     level = "fast" if fast else "accurate"
     try:
-        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level})
+        # 12 ثانية لا 25: القراءة عادة 0.1–0.5ث، وتعلّق الأداة كان يوقف الترجمة 25–50ث (سجل الماك)؛ عند المهلة
+        # تُعاد الأداة من جديد وتُكمل الطريقة البديلة
+        r = _MacHelper.call({"cmd": "ocr", "path": png, "langs": langs, "level": level}, timeout=12)
     except Exception:  # noqa — احتياط: الطريقة القديمة
         r = _jxa("vision_ocr.js", VISION_JS, [png, langs, level])
     if not isinstance(r, dict) or r.get("error"):
@@ -32824,16 +32847,19 @@ def qt_gui():
                 whole = len(rects) == 1 and rects[0] == (0, 0, img.width(), img.height())
                 parts = [img] if whole else [img.copy(QtCore.QRect(*r)) for r in rects]
                 sig = b""
+                sw, sh = SCREEN_SIG_SIZE
                 for part in parts:  # التغيّر داخل المناطق فقط (حركة خارجها لا تعيد القراءة)
-                    small = part.scaled(64, 36, Qt.AspectRatioMode.IgnoreAspectRatio,
+                    small = part.scaled(sw, sh, Qt.AspectRatioMode.IgnoreAspectRatio,
                                         Qt.TransformationMode.SmoothTransformation).convertToFormat(
                         QtGui.QImage.Format.Format_Grayscale8)
-                    sig += bytes(small.constBits())[:small.sizeInBytes()]
-                old = self.sig
-                if old is not None and len(old) == len(sig) and \
-                        sum(abs(a - b) for a, b in zip(old, sig)) / float(len(sig)) < 1.2:
-                    self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))  # لم يتغير شيء
+                    bpl = small.bytesPerLine()  # صفوف Qt مبطّنة لمضاعف 4 بايت
+                    raw = bytes(small.constBits())[:small.sizeInBytes()]
+                    sig += b"".join(raw[y * bpl:y * bpl + sw] for y in range(sh))
+                # لم يتغير شيء ← لا قراءة، إلا كل 6 ثوانٍ احتياطاً (تغيّر دقيق لا يكشفه المصغّر)
+                if not screen_changed(self.sig, sig) and time.time() - getattr(self, "t_last_read", 0) < 6:
+                    self.main.bridge.ui.emit(lambda: self.apply(geom, None, sig))
                     return
+                self.t_last_read = time.time()
                 d = 1.0 if self.mac else self._dpr()
                 sx = (geom["w"] / d) / float(max(1, img.width()))
                 sy = (geom["h"] / d) / float(max(1, img.height()))
@@ -46497,7 +46523,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27612), ('ui/tk_gui.py', 27677), ('ui/qt_config.py', 28242), ('ui/qt_start.py', 28646), ('ui/widgets_basic.py', 28822), ('ui/widgets_pages.py', 30656), ('ui/screen_overlay.py', 32450), ('ui/web_portal.py', 33071), ('ui/main_window.py', 33122), ('bigscreen/main_bigscreen.py', 33495), ('ui/main_library.py', 33607), ('ui/main_game_page.py', 34485), ('ui/main_game_quality.py', 35447), ('ui/main_operations.py', 35597), ('ui/main_downloads.py', 36800), ('ui/main_game_update.py', 37373), ('ui/main_play.py', 37624), ('ui/main_screen.py', 38115), ('update/main_update.py', 38629), ('ui/main_accounts_media.py', 38772), ('ui/main_stores.py', 39566), ('ui/main_web.py', 40134), ('ui/main_pages.py', 40379), ('ui/main_settings_extra.py', 41347), ('ui/main_nav.py', 41840), ('ui/main_jobs.py', 42044), ('ui/main_editor.py', 42847), ('ui/main_shared.py', 43212), ('bigscreen/gamepad.py', 43538), ('ui/qt_run.py', 44478), ('update/runtime_update.py', 44625), ('update/web_helper.py', 44840), ('update/sync.py', 45203), ('library/shared_library.py', 45424), ('update/icons.py', 45840), ('update/launch.py', 46501)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 34), ('core/telemetry.py', 315), ('core/safe_archive.py', 537), ('core/arabic_text.py', 684), ('engines/formats_basic.py', 1156), ('engines/renpy_qsp_formats.py', 1584), ('engines/rgss_formats.py', 2324), ('engines/twine_tyrano_godot_formats.py', 3530), ('engines/more_engines.py', 3905), ('engines/system4.py', 4667), ('engines/electron_js.py', 5058), ('engines/pgmmv.py', 5516), ('translation/translator.py', 5856), ('engines/presets_detect.py', 6699), ('engines/html_unreal_wolf.py', 7101), ('engines/godot_kirikiri.py', 8445), ('engines/libgdx_java.py', 9206), ('platform/install_patches.py', 9893), ('engines/unity_infile.py', 10938), ('engines/fonts_live_hooks.py', 12799), ('engines/renpy_runtime.py', 14297), ('engines/renpy_web.py', 15221), ('translation/original_mode.py', 15325), ('translation/names_live_server.py', 15474), ('translation/controller.py', 16065), ('library/library.py', 16998), ('library/covers_sgdb.py', 17855), ('library/youtube.py', 18975), ('library/versions_discovery.py', 19117), ('library/stores.py', 19686), ('library/storage.py', 20729), ('library/downloads.py', 20921), ('library/game_versions.py', 21512), ('runners/wine_nwjs.py', 21664), ('runners/qsp_mkxp.py', 22481), ('runners/godot_runner.py', 23828), ('runners/love_nw_runner.py', 23970), ('runners/electron_runner.py', 24151), ('support/reports.py', 24268), ('engines/renpy_sdk_xunity.py', 24955), ('translation/arabize_game.py', 25489), ('screen/screen_core.py', 25956), ('ui/cli.py', 27635), ('ui/tk_gui.py', 27700), ('ui/qt_config.py', 28265), ('ui/qt_start.py', 28669), ('ui/widgets_basic.py', 28845), ('ui/widgets_pages.py', 30679), ('ui/screen_overlay.py', 32473), ('ui/web_portal.py', 33097), ('ui/main_window.py', 33148), ('bigscreen/main_bigscreen.py', 33521), ('ui/main_library.py', 33633), ('ui/main_game_page.py', 34511), ('ui/main_game_quality.py', 35473), ('ui/main_operations.py', 35623), ('ui/main_downloads.py', 36826), ('ui/main_game_update.py', 37399), ('ui/main_play.py', 37650), ('ui/main_screen.py', 38141), ('update/main_update.py', 38655), ('ui/main_accounts_media.py', 38798), ('ui/main_stores.py', 39592), ('ui/main_web.py', 40160), ('ui/main_pages.py', 40405), ('ui/main_settings_extra.py', 41373), ('ui/main_nav.py', 41866), ('ui/main_jobs.py', 42070), ('ui/main_editor.py', 42873), ('ui/main_shared.py', 43238), ('bigscreen/gamepad.py', 43564), ('ui/qt_run.py', 44504), ('update/runtime_update.py', 44651), ('update/web_helper.py', 44866), ('update/sync.py', 45229), ('library/shared_library.py', 45450), ('update/icons.py', 45866), ('update/launch.py', 46527)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
