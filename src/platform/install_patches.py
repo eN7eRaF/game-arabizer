@@ -33,7 +33,11 @@ def _cached(url, name, log=print, progress=None):
 
 
 # ---------------- تركيب الباتشات (محتوى إضافي يأتي في ملف مضغوط مستقل) ----------------
-PATCH_EXTS = (".zip", ".7z", ".rar", ".exe")
+PATCH_EXTS = (".zip", ".7z", ".rar", ".exe", ".rpa", ".rpy", ".rpyc")
+# باتش من ملف واحد يوضع كما هو (أرشيف Ren'Py أو سكربت) بلا فك
+PATCH_SINGLE = (".rpa", ".rpy", ".rpyc")
+_PATCH_DOC = re.compile(r"(?i)(^|/)(read[ _-]?me|changelog|change[ _-]?log|credits|licen[cs]e|install(ation)?)[^/]*\.(txt|md|html?|rtf|pdf)$")
+_VER_RE = re.compile(r"(?<![\d.])(\d+\.\d+(?:\.\d+){0,2})(?![\d.])")
 PATCH_SKIP = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)(/|$)", re.I)
 
 
@@ -144,6 +148,9 @@ def patch_unpack(archive, log=print):
         return archive
     tmp = tempfile.mkdtemp(prefix="arabizer_patch_")
     low = archive.lower()
+    if low.endswith(PATCH_SINGLE):
+        shutil.copy2(archive, os.path.join(tmp, os.path.basename(archive)))
+        return tmp
     if low.endswith(".exe"):
         try:
             if _unpack_exe(archive, tmp, log) != "zip":
@@ -169,6 +176,41 @@ def patch_unpack(archive, log=print):
     elif not _unrar(archive, tmp):
         raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
     return tmp
+
+
+def _versions_in(text):
+    return [tuple(int(x) for x in v.split(".")) for v in _VER_RE.findall(text or "")]
+
+
+def game_version_hint(root):
+    """رقم إصدار اللعبة إن ظهر: في اسم مجلدها، أو أول عنوان في changelog.txt، أو config.version في options.rpy."""
+    for n in (os.path.basename(os.path.abspath(root)),):
+        v = _versions_in(n)
+        if v:
+            return v[0]
+    g = find_renpy_game_dir(root)
+    for f, pat in (("changelog.txt", r"^#+\s*v?(\d+\.\d+(?:\.\d+){0,2})\b"),
+                   ("options.rpy", r"config\.version\s*=\s*[\"']v?(\d+\.\d+(?:\.\d+){0,2})")):
+        try:
+            with open(os.path.join(g or root, f), encoding="utf-8", errors="replace") as fh:
+                m = re.search(pat, fh.read(200000), re.M)
+        except OSError:
+            continue
+        if m:
+            return tuple(int(x) for x in m.group(1).split("."))
+    return None
+
+
+def patch_version_mismatch(root, name):
+    """(إصدار الباتش، إصدار اللعبة) كنصين حين يذكر اسم الباتش إصداراً غير إصدار اللعبة، وإلا None."""
+    pv, gv = _versions_in(name), game_version_hint(root)
+    if not pv or not gv:
+        return None
+    pv = pv[0]
+    k = min(len(pv), len(gv))
+    if pv[:k] == gv[:k]:
+        return None
+    return ".".join(map(str, pv)), ".".join(map(str, gv))
 
 
 def patch_dests(root):
@@ -211,6 +253,7 @@ def patch_plan(root, src, engine=None, files=None, own=None):
                     files.append(os.path.relpath(os.path.join(r, n), src).replace(os.sep, "/"))
     if not files:
         raise RuntimeError("الباتش فاضي.")
+    all_files = list(files)
     prefs = {""}
     for f in files:
         parts = f.split("/")[:-1]
@@ -242,8 +285,10 @@ def patch_plan(root, src, engine=None, files=None, own=None):
     score, pr, d = best[0][0], best[1], best[2]
     if score == 0:  # لا تطابق: ملفات سكربت Ren'Py مثلاً بدون مجلد game
         exts = {os.path.splitext(f)[1].lower() for f in files}
-        if (engine == "renpy" or exts & {".rpy", ".rpyc", ".rpa"}) and os.path.isdir(os.path.join(root, "game")):
-            d = os.path.join(root, "game")
+        gdir = find_renpy_game_dir(root) if (engine == "renpy" or exts & {".rpy", ".rpyc", ".rpa"}) else None
+        if gdir:  # مجلد game، أو داخل تطبيق الماك (Contents/Resources/autorun/game)
+            d = gdir
+            files = [f for f in files if not _PATCH_DOC.search(f)] or files  # ملف الشرح لا يُنسخ للعبة
             dirs = [f.split("/")[:-1] for f in files]
             common = []
             for parts in zip(*dirs) if dirs and all(dirs) else []:
@@ -252,7 +297,8 @@ def patch_plan(root, src, engine=None, files=None, own=None):
                 else:
                     break
             pr = ("/".join(common) + "/") if common else ""
-    mapping, ignored = [], []
+    kept = set(files)
+    mapping, ignored = [], [f for f in all_files if f not in kept]
     for f in files:
         if f.startswith(pr):
             mapping.append((os.path.join(src, *f.split("/")), os.path.join(d, *f[len(pr):].split("/"))))

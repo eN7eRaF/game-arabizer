@@ -5901,6 +5901,51 @@ class GameVersionsUpdate(unittest.TestCase):
             APP.lib_remove(q)
 
 
+class RenpyRpaPatch(unittest.TestCase):
+    """باتش Ren'Py من ملف ‎.rpa‎ واحد (مثل «ipatch 0.20.16.rpa»): يوضع في مجلد game، وفي نسخة الماك داخل
+    التطبيق (Contents/Resources/autorun/game)، وملف الشرح لا يُنسخ، وينبَّه إن ذكر اسمه إصداراً غير إصدار اللعبة."""
+
+    def _mac_game(self, name, ver):
+        g = os.path.join(HOME, name)
+        auto = os.path.join(g, "game.app", "Contents", "Resources", "autorun")
+        os.makedirs(os.path.join(auto, "renpy"), exist_ok=True)
+        os.makedirs(os.path.join(auto, "game"), exist_ok=True)
+        open(os.path.join(auto, "game", "src.rpa"), "wb").write(b"RPA-3.0 0 0\n")
+        open(os.path.join(auto, "game", "changelog.txt"), "w").write("# %s\n\n- fixes\n" % ver)
+        return g, os.path.join(auto, "game")
+
+    def test_single_rpa_into_mac_app(self):
+        g, gd = self._mac_game("RpaPatchMac", "21.0.0")
+        d = os.path.join(HOME, "rpa_dl")
+        os.makedirs(d, exist_ok=True)
+        rpa = os.path.join(d, "ipatch 0.20.16.rpa")
+        open(rpa, "wb").write(b"RPA-3.0 0000000000000010 deadbeef\ninit python:\n")
+        src = APP.patch_unpack(rpa)
+        plan = APP.patch_plan(g, src, "renpy")
+        self.assertEqual(plan["dest"], gd)
+        self.assertEqual([os.path.basename(x[1]) for x in plan["files"]], ["ipatch 0.20.16.rpa"])
+        man = APP.patch_install(g, plan, "ipatch 0.20.16", log=lambda m: None)
+        self.assertTrue(os.path.isfile(os.path.join(gd, "ipatch 0.20.16.rpa")))
+        self.assertEqual(APP.patch_version_mismatch(g, "ipatch 0.20.16"), ("0.20.16", "21.0.0"))
+        self.assertIsNone(APP.patch_version_mismatch(g, "ipatch (tech update)"))
+        self.assertIsNone(APP.patch_version_mismatch(g, "patch 21.0"))
+        APP.patch_uninstall(g, man["id"], log=lambda m: None)
+        self.assertFalse(os.path.exists(os.path.join(gd, "ipatch 0.20.16.rpa")))
+
+    def test_zip_with_readme(self):
+        import zipfile
+        g, gd = self._mac_game("RpaPatchZip", "0.20.16")
+        z = os.path.join(HOME, "Pre-Tech_0.20.16_v2.zip")
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("ipatch 0.20.16.rpa", b"RPA-3.0 0 0\n")
+            zf.writestr("Readme.txt", "Place the RPA file on the game folder.")
+        plan = APP.patch_plan(g, APP.patch_unpack(z), None)
+        self.assertEqual(plan["dest"], gd)
+        self.assertEqual([os.path.basename(x[1]) for x in plan["files"]], ["ipatch 0.20.16.rpa"])
+        self.assertEqual(plan["ignored"], ["Readme.txt"])
+        self.assertIsNone(APP.patch_version_mismatch(g, "Pre-Tech_0.20.16_v2"))
+
+
 class ExePatches(unittest.TestCase):
     """باتشات ‎.exe‎ (مثل Sister-Travel-EN-Patch-v1.exe): أرشيف يفك نفسه يُركّب كأي باتش، وبرنامج الباتش يُشغَّل
     على اللعبة بنسخة احتياطية تُختصر بعده إلى أصول ما تغيّر فقط، فتمكن إزالته."""
