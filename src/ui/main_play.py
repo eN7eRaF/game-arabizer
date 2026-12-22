@@ -204,6 +204,13 @@ def live_plugin_watch(self, p, t0):
     if ok is not False:
         return
     lib_set(p, live_failed=time.time())
+    try:
+        u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
+        tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",
+                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform,
+                          "runner": (e.get("runner") or "")})
+    except Exception:  # noqa
+        pass
     name = e.get("name") or game_name(p)
     win = None
     try:

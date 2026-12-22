@@ -421,6 +421,16 @@ def start_job(self, folder, batch_label="", from_queue=False):
             except Exception:  # noqa
                 pass
             res = arabize_game(folder, snap, cb)
+            try:  # فشل بلا تقرير من اللاعب: محرك غير معروف أو لا نصوص — يصل للمطوّر مرة لكل لعبة
+                if isinstance(res, dict) and not res.get("ok") and not self.stop.is_set():
+                    _i = res.get("info") or {}
+                    _eng = _i.get("engine")
+                    tel_game_problem("unknown_engine" if _eng == "custom" else "no_texts" if "نصوص" in
+                                     (res.get("title") or "") else "arabize_failed",
+                                     game_name(folder), _eng, res.get("title") or "",
+                                     dict(tel_folder_shape(_i.get("root") or folder), label=_i.get("label")))
+            except Exception:  # noqa
+                pass
             if not self.stop.is_set():
                 threading.Thread(target=lambda: tr_sync_push(folder, snap, self.bridge.log.emit),
                                  daemon=True).start()

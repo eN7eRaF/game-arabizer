@@ -4519,6 +4519,28 @@ class ItchPendingDownload(unittest.TestCase):
         self.assertIn("Tales of Androgyny Linux.rar", info["note"])
 
 
+class SilentGameProblem(unittest.TestCase):
+    """مشكلة لعبة تصل للمطوّر بلا تقرير من اللاعب: مرة لكل لعبة، بلا مسارات."""
+
+    def test_once_per_game_and_no_paths(self):
+        sent = []
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        _write(os.path.join(g, "data_s.bin"), "x")
+        _write(os.path.join(g, "game_s.exe"), "MZ")
+        with mock.patch.object(APP, "telemetry_enabled", lambda: True), \
+                mock.patch.object(APP, "_tel_send", lambda ev, wait=False: sent.append(ev) or True):
+            shape = APP.tel_folder_shape(g)
+            APP.tel_game_problem("unknown_engine", "Castle in the Clouds", "custom", "", shape)
+            APP.tel_game_problem("unknown_engine", "Castle in the Clouds", "custom", "", shape)
+        self.assertEqual(len(sent), 1)
+        ev = json.dumps(sent[0], ensure_ascii=False)
+        self.assertIn("Castle in the Clouds", ev)
+        self.assertIn(".bin", ev)
+        self.assertNotIn(g, ev)
+        self.assertEqual(sent[0]["fingerprint"], ["game:unknown_engine:custom:Castle in the Clouds"])
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 
