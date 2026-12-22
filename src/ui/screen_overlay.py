@@ -32,6 +32,73 @@ class ScreenOverlay(QtWidgets.QWidget):
         self._st = QtCore.QTimer(self)
         self._st.setSingleShot(True)
         self._st.timeout.connect(self.update)
+        self.remote = None  # عملية الطبقة على شاشة gamescope الأولى (ستيم دك)
+        self._dirty = False
+        self._rt = QtCore.QTimer(self)
+        self._rt.timeout.connect(self._remote_push)
+
+    def update(self, *a):
+        super().update(*a)
+        self._dirty = True
+
+    def remote_start(self):
+        """وضع الألعاب: البرنامج على شاشة X غير الأولى فلا يعرض gamescope طبقته. نفتح طبقة صغيرة على الشاشة
+        الأولى وننقل لها صورة الطبقة كلما تغيّرت."""
+        disp = gamescope_overlay_display()
+        screen_log("gamescope: شاشة البرنامج %s، الشاشة الأولى %s، التطبيق الظاهر %s" % (
+            os.environ.get("DISPLAY"), gamescope_root_display(), gamescope_focused_app()))
+        if not disp or self.remote is not None:
+            return False
+        pr = QtCore.QProcess(self)
+        env = QtCore.QProcessEnvironment.systemEnvironment()
+        env.insert("DISPLAY", disp)
+        env.insert("QT_QPA_PLATFORM", "xcb")
+        env.insert("ARABIZER_NO_REDIRECT", "1")
+        pr.setProcessEnvironment(env)
+
+        def out():
+            for ln in bytes(pr.readAllStandardOutput().data()).decode("utf-8", "replace").splitlines():
+                screen_log("gamescope: طبقة الشاشة الأولى: %s" % ln[:200])
+
+        def err():
+            e = bytes(pr.readAllStandardError().data()).decode("utf-8", "replace").strip()
+            if e:
+                screen_log("gamescope: طبقة الشاشة الأولى (خطأ): %s" % e[-300:])
+        pr.readyReadStandardOutput.connect(out)
+        pr.readyReadStandardError.connect(err)
+        script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
+        pr.start(sys.executable, [script, "--overlay"])
+        self.remote = pr
+        self._dirty = True
+        self._rt.start(120)
+        screen_log("gamescope: الطبقة تُعرض على الشاشة %s" % disp)
+        return True
+
+    def _remote_push(self):
+        pr = self.remote
+        if pr is None or not self._dirty or pr.state() != QtCore.QProcess.ProcessState.Running:
+            return
+        self._dirty = False
+        import base64
+        img = QtGui.QImage(max(1, self.width()), max(1, self.height()), QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        self.render(img, QtCore.QPoint(), QtGui.QRegion(), QtWidgets.QWidget.RenderFlag.DrawChildren)
+        buf = QtCore.QBuffer()
+        buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+        img.save(buf, "PNG")
+        pr.write((json.dumps({"img": base64.b64encode(bytes(buf.data())).decode("ascii")}) + "\n").encode("ascii"))
+
+    def remote_stop(self):
+        pr, self.remote = self.remote, None
+        self._rt.stop()
+        if pr is None:
+            return
+        try:
+            pr.write(b'{"cmd": "quit"}\n')
+            if not pr.waitForFinished(1500):
+                pr.kill()
+        except RuntimeError:
+            pass
 
     def native_setup(self):
         """ضبط خاص بكل نظام بعد أن تُنشأ النافذة فعلاً. يعيد True إن كانت الطبقة مستثناة من التصوير."""
@@ -294,6 +361,11 @@ class ScreenSession(QtCore.QObject):
         self.overlay.show()
         self.overlay.native_setup()
         self.overlay.raise_()
+        if QtGui.QGuiApplication.platformName() == "xcb":
+            try:
+                self.overlay.remote_start()
+            except Exception as e:  # noqa
+                screen_log("gamescope: تعذر فتح الطبقة على الشاشة الأولى: %s" % e)
         self.overlay.flash("ترجمة الشاشة تعمل — %s للإيقاف" % screen_hotkey_text(), 4000)
         self.timer.start()
         if not self.mac and self.grab is None:
@@ -312,6 +384,7 @@ class ScreenSession(QtCore.QObject):
             pass
         self.memory.save()
         try:
+            self.overlay.remote_stop()
             self.overlay.hide()
             self.overlay.deleteLater()
         except RuntimeError:
@@ -447,6 +520,10 @@ class ScreenSession(QtCore.QObject):
 
     def _work_bg(self, geom):
         try:
+            if gamescope_session() and gamescope_focused_app() == GAMESCOPE_STEAM_APP:
+                # واجهة Steam فوق اللعبة (المكتبة، القائمة، الإشعارات): لا نقرأها ولا نترجمها
+                self.main.bridge.ui.emit(lambda: setattr(self, "busy", False))
+                return
             t0 = time.time()
             img = self.grab(self.win)
             self.t_last_cap = (0.0, time.time() - t0)

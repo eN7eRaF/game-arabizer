@@ -1346,10 +1346,14 @@ def drive():
             n[0] += 1
             gs_calls.append(node)
             return bytes([30 + (n[0] % 2) * 60]) * (800 * 3 * 450), 800, 450, 800 * 3
-        saved_gs = (app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture)
+        saved_gs = (app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture,
+                    app_mod.gamescope_overlay_display, app_mod.gamescope_focused_app)
+        focus = {"app": 4242}
         app_mod.gamescope_session = lambda: True
         app_mod.gamescope_node = lambda: (77, 800, 450)
         app_mod.gamescope_capture = gs_capture
+        app_mod.gamescope_overlay_display = lambda: ":0"  # البرنامج على شاشة غير الأولى: الطبقة في عملية مستقلة
+        app_mod.gamescope_focused_app = lambda: focus["app"]
         old_pick = w.screen_pick_dialog
         w.screen_pick_dialog = lambda *a, **k: (_ for _ in ()).throw(AssertionError("نافذة اختيار اللعبة ظهرت"))
         try:
@@ -1361,14 +1365,40 @@ def drive():
                 assert time.time() < t_end, "ترجمة gamescope لم تظهر (%d لقطة، خطأ: %s)" % (len(gs_calls), s_.last_err)
                 yield 150
             assert gs_calls and gs_calls[0] == (77, 800, 450)
+            if QtGui.QGuiApplication.platformName() == "xcb":
+                assert s_.overlay.remote is not None, "لم تُفتح الطبقة على شاشة gamescope الأولى"
+            sent = []
+
+            class _FakePr:
+                def state(self):
+                    return QtCore.QProcess.ProcessState.Running
+
+                def write(self, b_):
+                    sent.append(b_)
+            real_pr = s_.overlay.remote
+            s_.overlay.remote = _FakePr()
+            s_.overlay._dirty = True
+            s_.overlay._remote_push()
+            assert sent, "صورة الطبقة لم تُرسل"
+            import base64 as _b64
+            img_ = QtGui.QImage.fromData(_b64.b64decode(json.loads(sent[-1])["img"]), "PNG")
+            assert img_.width() == s_.overlay.width() and img_.hasAlphaChannel(), "صورة الطبقة غير صحيحة"
+            assert img_.pixelColor(0, 0).alpha() == 0, "خلفية صورة الطبقة ليست شفافة"
+            s_.overlay.remote = real_pr
+            n_before = len(gs_calls)
+            focus["app"] = app_mod.GAMESCOPE_STEAM_APP  # واجهة Steam ظاهرة: لا تصوير ولا ترجمة
+            yield 1500
+            assert len(gs_calls) <= n_before + 1, "صُوّرت واجهة Steam (%d لقطة)" % (len(gs_calls) - n_before)
+            focus["app"] = 4242
             yield 600  # الاختصار يتجاهل ضغطتين خلال نصف ثانية
             w.screen_toggle()
             yield 200
             assert w.screen is None, "إيقاف ترجمة gamescope لم يعمل"
         finally:
-            app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture = saved_gs
+            (app_mod.gamescope_session, app_mod.gamescope_node, app_mod.gamescope_capture,
+             app_mod.gamescope_overlay_display, app_mod.gamescope_focused_app) = saved_gs
             w.screen_pick_dialog = old_pick
-        ok("✔ وضع الألعاب (gamescope): ترجمة الشاشة تبدأ على الشاشة كلها بلا نافذة اختيار")
+        ok("✔ وضع الألعاب (gamescope): ترجمة الشاشة على الشاشة كلها، الطبقة تُنقل للشاشة الأولى، وواجهة Steam لا تُقرأ")
         state["step"] = "screen translation"
         memf = os.path.join(home, ".game_arabizer", "screen", "memory")
         assert os.path.isdir(memf) and os.listdir(memf), "ترجمات الشاشة لم تُحفظ"

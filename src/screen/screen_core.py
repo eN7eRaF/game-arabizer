@@ -1102,7 +1102,16 @@ class _X11:
             cls._inst = cls()
         return cls._inst
 
-    def __init__(self):
+    _by_name = {}
+
+    @classmethod
+    def on(cls, display):
+        """اتصال بشاشة X محددة (وضع الألعاب في ستيم دك فيه أكثر من شاشة: Steam على الأولى والألعاب على غيرها)."""
+        if display not in cls._by_name:
+            cls._by_name[display] = cls(display)
+        return cls._by_name[display]
+
+    def __init__(self, display=None):
         import ctypes
         import ctypes.util
         C = ctypes
@@ -1127,7 +1136,7 @@ class _X11:
                                       C.c_int]
         x.XFlush.argtypes = [C.c_void_p]
         _X11.ignore_errors(x)
-        self.d = x.XOpenDisplay(None)
+        self.d = x.XOpenDisplay(display.encode() if display else None)
         if not self.d:
             raise RuntimeError("لا يوجد عرض X11 (جلسة Wayland؟)")
         self.root = x.XDefaultRootWindow(self.d)
@@ -1863,6 +1872,125 @@ def gamescope_session():
     return sys.platform.startswith("linux") and bool(
         "gamescope" in (e.get("XDG_CURRENT_DESKTOP") or "").lower() or e.get("GAMESCOPE_WAYLAND_DISPLAY")
         or e.get("SteamGamepadUI"))
+
+
+def _disp_norm(d):
+    d = (d or "").strip()
+    return re.sub(r"\.0$", "", d)
+
+
+def gamescope_root_display(_cache={}):  # noqa: B006
+    """شاشة X «الأولى» في gamescope (حيث Steam): الطبقة الخارجية فوق اللعبة تُؤخذ منها فقط
+    (steamcompmgr: externalOverlayWindow = root_ctx->focus.externalOverlayWindow). يعيد ":0" مثلاً أو None."""
+    if "v" in _cache:
+        return _cache["v"]
+    found, fallback = None, None
+    for n in range(0, 6):
+        name = ":%d" % n
+        try:
+            x = _X11.on(name)
+        except Exception:  # noqa
+            continue
+        with x.lock:
+            sid = x.prop(x.root, "GAMESCOPE_XWAYLAND_SERVER_ID")
+            focus = x.prop(x.root, "GAMESCOPE_FOCUSED_APP")
+        if sid is not None and sid and sid[0] == 0:
+            found = name
+            break
+        if focus is not None and fallback is None:
+            fallback = name
+    _cache["v"] = found or fallback
+    return _cache["v"]
+
+
+def gamescope_focused_app():
+    """رقم التطبيق الظاهر في وضع الألعاب (769 = واجهة Steam نفسها)، أو None."""
+    d = gamescope_root_display()
+    if not d:
+        return None
+    try:
+        x = _X11.on(d)
+        with x.lock:
+            v = x.prop(x.root, "GAMESCOPE_FOCUSED_APP")
+        return v[0] if v else None
+    except Exception:  # noqa
+        return None
+
+
+GAMESCOPE_STEAM_APP = 769
+
+
+def gamescope_overlay_display():
+    """الشاشة التي يجب أن تُفتح عليها طبقة الترجمة، إن كانت غير شاشة البرنامج (وإلا None)."""
+    if not gamescope_session():
+        return None
+    root = gamescope_root_display()
+    if root and _disp_norm(root) != _disp_norm(os.environ.get("DISPLAY")):
+        return root
+    return None
+
+
+def overlay_helper_main(argv):
+    """طبقة الترجمة في عملية مستقلة على شاشة gamescope الأولى: تعرض صوراً شفافة يرسمها البرنامج.
+    الأوامر على stdin سطراً سطراً: {"img": PNG بترميز base64} أو {"cmd": "quit"}."""
+    import base64
+    import queue as _q
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtCore import Qt
+    app = QtWidgets.QApplication([sys.argv[0]])
+
+    class Layer(QtWidgets.QWidget):
+        def __init__(self):
+            super().__init__(None)
+            self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                                | Qt.WindowType.Tool | Qt.WindowType.WindowTransparentForInput
+                                | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.X11BypassWindowManagerHint)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.pm = None
+
+        def paintEvent(self, ev):
+            if self.pm is None:
+                return
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawPixmap(self.rect(), self.pm)
+            p.end()
+    w = Layer()
+    w.setGeometry(app.primaryScreen().geometry())
+    ok = x11_overlay_window(int(w.winId()))  # قبل الإظهار: gamescope يقرأ الخاصية عند ظهور النافذة
+    w.show()
+    print(json.dumps({"ready": True, "overlay_prop": ok, "display": os.environ.get("DISPLAY"),
+                      "size": [w.width(), w.height()]}), flush=True)
+    cmds = _q.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            try:
+                cmds.put(json.loads(line))
+            except ValueError:
+                pass
+        cmds.put({"cmd": "quit"})
+    threading.Thread(target=reader, daemon=True).start()
+
+    def poll():
+        last = None
+        while not cmds.empty():
+            c = cmds.get_nowait()
+            if c.get("cmd") == "quit":
+                app.quit()
+                return
+            if "img" in c:
+                last = c
+        if last is not None:
+            img = QtGui.QImage.fromData(base64.b64decode(last["img"]), "PNG")
+            w.pm = QtGui.QPixmap.fromImage(img) if not img.isNull() else None
+            w.update()
+    t = QtCore.QTimer(w)
+    t.timeout.connect(poll)
+    t.start(30)
+    return app.exec()
 
 
 def qt_prefer_xcb(env=None):

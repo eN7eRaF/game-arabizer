@@ -5273,6 +5273,43 @@ class MacFullscreenWindow(unittest.TestCase):
         self.assertEqual(APP.mac_overlay_level(2147483629), 2147483630)
 
 
+class GamescopeOverlayDisplay(unittest.TestCase):
+    """ستيم دك (وضع الألعاب): gamescope يعرض الطبقة الخارجية من شاشة X الأولى فقط. البرنامج على شاشة أخرى ← تُفتح
+    الطبقة في عملية على الشاشة الأولى، وواجهة Steam (التطبيق 769) لا تُقرأ."""
+
+    class FakeX:
+        def __init__(self, props):
+            self.props, self.root, self.lock = props, 1, threading.RLock()
+
+        def prop(self, win, name, kind="long"):
+            return self.props.get(name)
+
+    def _on(self, table):
+        def on(name):
+            if name not in table:
+                raise RuntimeError("no display")
+            return self.FakeX(table[name])
+        return on
+
+    def test_pick_root_and_overlay_display(self):
+        table = {":0": {"GAMESCOPE_XWAYLAND_SERVER_ID": [0], "GAMESCOPE_FOCUSED_APP": [769]},
+                 ":1": {"GAMESCOPE_XWAYLAND_SERVER_ID": [1]}}
+        with mock.patch.object(APP._X11, "on", staticmethod(self._on(table))):
+            self.assertEqual(APP.gamescope_root_display({}), ":0")
+            with mock.patch.object(APP, "gamescope_root_display", lambda: ":0"), \
+                    mock.patch.object(APP, "gamescope_session", lambda: True):
+                with mock.patch.dict(os.environ, {"DISPLAY": ":1"}):
+                    self.assertEqual(APP.gamescope_overlay_display(), ":0")
+                    self.assertEqual(APP.gamescope_focused_app(), 769)
+                with mock.patch.dict(os.environ, {"DISPLAY": ":0.0"}):
+                    self.assertIsNone(APP.gamescope_overlay_display())
+        # بلا رقم الشاشة: أول شاشة فيها التطبيق الظاهر
+        with mock.patch.object(APP._X11, "on", staticmethod(self._on({":2": {"GAMESCOPE_FOCUSED_APP": [5]}}))):
+            self.assertEqual(APP.gamescope_root_display({}), ":2")
+        with mock.patch.object(APP, "gamescope_session", lambda: False):
+            self.assertIsNone(APP.gamescope_overlay_display())
+
+
 class GamescopeCapture(unittest.TestCase):
     """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
     gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""
