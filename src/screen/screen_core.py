@@ -800,6 +800,116 @@ def ocr_windows(png, src_lang="auto"):
     return out
 
 
+# ---------------- RapidOCR (لينكس / ستيم دك): نماذج PaddleOCR بـ onnxruntime على المعالج ----------------
+# أدق من Tesseract على نصوص الألعاب ولا «يرى» كلاماً في الخلفيات (تقارير ستيم دك: «Sol le»، «GAIDE HIKE»).
+# يُثبَّت مرة واحدة تلقائياً في الخلفية (نحو 80 ميغابايت)، وTesseract احتياط إن تعذّر.
+RAPID_PKG = "rapidocr_onnxruntime==1.2.3"
+RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy")
+RAPID_MIN_SCORE = 0.6
+_RAPID = {}
+_RAPID_LOCK = threading.Lock()
+
+
+def _rapid_dir():
+    return os.path.join(CACHE_DIR, "rapidocr")
+
+
+def rapidocr_available():
+    import importlib.util
+    try:
+        return all(importlib.util.find_spec(m) is not None for m in ("rapidocr_onnxruntime", "onnxruntime", "cv2"))
+    except (ImportError, ValueError):
+        return False
+
+
+def rapidocr_install(progress=None, log=print):
+    """يثبّت RapidOCR (بلا opencv الكاملة: نسخة headless تكفي وأصغر). يرفع خطأ إن فشل."""
+    import importlib
+    import subprocess
+    with _RAPID_LOCK:
+        if rapidocr_available():
+            return True
+        steps = [[RAPID_PKG, "--no-deps"], list(RAPID_DEPS)]
+        for i, pk in enumerate(steps):
+            if progress:
+                progress(i, len(steps))
+            log("تجهيز قارئ الشاشة: %s" % " ".join(p for p in pk if not p.startswith("-")))
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"] + pk,
+                               capture_output=True, text=True, creationflags=_NOWIN)
+            if r.returncode != 0:
+                raise RuntimeError("تعذر تثبيت قارئ الشاشة: %s" % (r.stderr or r.stdout)[-300:])
+        importlib.invalidate_caches()
+        if progress:
+            progress(len(steps), len(steps))
+        if not rapidocr_available():
+            raise RuntimeError("ثُبّت قارئ الشاشة لكنه لم يعمل")
+        return True
+
+
+def rapidocr_auto_install(log=print):
+    """لينكس / ستيم دك وويندوز: يثبّت RapidOCR في الخلفية مرة واحدة (إعادة المحاولة بعد 6 ساعات). True إن ثُبّت الآن."""
+    if not (sys.platform.startswith("linux") or os.name == "nt") or rapidocr_available():
+        return False
+    mark = os.path.join(_rapid_dir(), "auto_install.json")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY:
+        return False
+    os.makedirs(_rapid_dir(), exist_ok=True)
+    st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
+    try:
+        rapidocr_install(log=log)
+        st["ok"] = True
+        return True
+    except Exception as e:  # noqa
+        st["fails"] += 1
+        st["error"] = str(e)[:300]
+        log("تثبيت RapidOCR تلقائياً: %s" % e)
+        return False
+    finally:
+        try:
+            with open(mark, "w", encoding="utf-8") as f:
+                json.dump(st, f)
+        except OSError:
+            pass
+
+
+def _rapid_engine():
+    with _RAPID_LOCK:
+        if "e" not in _RAPID:
+            from rapidocr_onnxruntime import RapidOCR
+            _RAPID["e"] = RapidOCR()
+        return _RAPID["e"]
+
+
+def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
+    """نتيجة RapidOCR [(أربع نقاط، نص، ثقة)] ← أسطر {"text","x","y","w","h","conf"}."""
+    out = []
+    for box, text, score in res or []:
+        try:
+            score = float(score)
+        except (TypeError, ValueError):
+            continue
+        text = (text or "").strip()
+        if not text or score < min_score:
+            continue
+        xs = [p[0] for p in box]
+        ys = [p[1] for p in box]
+        x1, y1 = int(min(xs)), int(min(ys))
+        out.append({"text": text, "x": x1, "y": y1, "w": int(max(xs)) - x1, "h": int(max(ys)) - y1,
+                    "conf": score * 100})
+    out.sort(key=lambda l: (l["y"], l["x"]))
+    return out
+
+
+def ocr_rapid(png):
+    res, _el = _rapid_engine()(png)
+    return parse_rapidocr(res)
+
+
 def screen_backend():
     """(محرك القراءة، سبب عدم التوفر). vision على الماك، tesseract على لينكس/ستيم دك (وويندوز إن ثُبّت)."""
     if sys.platform == "darwin":
@@ -811,7 +921,11 @@ def screen_backend():
             return "vision", ""
         return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
     if os.name == "nt" and not cfg_get_safe("screen_tesseract"):
-        return "winocr", ""  # ويندوز 10/11: قارئ مدمج سريع بلا تنزيل
+        # ويندوز: القارئ المدمج أسرع بكثير (0.03ث مقابل 1.5ث لـ RapidOCR في فحص ويندوز) ودقته على نصوص الألعاب
+        # مثله؛ RapidOCR احتياطه حين لا يعرف لغة اللعبة (حزمة اللغة غير مثبتة) أو يفشل
+        return "winocr", ""
+    if sys.platform.startswith("linux") and rapidocr_available():
+        return "rapidocr", ""
     if tesseract_binary():
         return "tesseract", ""
     if sys.platform.startswith("linux"):
@@ -831,11 +945,27 @@ def ocr_image(png, backend, src_lang="auto"):
     elif backend == "winocr":
         try:
             lines = ocr_windows(png, src_lang)
-        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: Tesseract إن وُجد
-            if not tesseract_binary():
+        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: RapidOCR ثم Tesseract
+            if rapidocr_available():
+                screen_log("Windows OCR ← RapidOCR: %s" % e)
+                lines = ocr_rapid(png)
+            elif tesseract_binary():
+                screen_log("Windows OCR ← Tesseract: %s" % e)
+                lines = ocr_tesseract(png, tess_lang(src_lang))
+            else:
                 raise
-            screen_log("Windows OCR ← Tesseract: %s" % e)
-            lines = ocr_tesseract(png, tess_lang(src_lang))
+    elif backend == "rapidocr":
+        try:
+            lines = ocr_rapid(png)
+        except Exception as e:  # noqa — نموذج تالف أو مكتبة ناقصة: قارئ ويندوز المدمج أو Tesseract إن وُجد
+            if os.name == "nt":
+                screen_log("RapidOCR ← Windows OCR: %s" % e)
+                lines = ocr_windows(png, src_lang)
+            elif tesseract_binary():
+                screen_log("RapidOCR ← Tesseract: %s" % e)
+                lines = ocr_tesseract(png, tess_lang(src_lang))
+            else:
+                raise
     elif backend == "tesseract":
         lines = ocr_tesseract(png, tess_lang(src_lang))
     else:

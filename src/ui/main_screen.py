@@ -354,6 +354,8 @@ def build_screen_settings(self, srow, rows_card):
         eng = "Vision المدمج في الماك (بلا تنزيل)"
     elif be == "winocr":
         eng = "قارئ النصوص المدمج في ويندوز (بلا تنزيل)"
+    elif be == "rapidocr":
+        eng = "RapidOCR (قارئ دقيق على جهازك، بلا إنترنت)"
     elif be == "tesseract":
         eng = "Tesseract — %s" % (tesseract_binary() or "")
     else:

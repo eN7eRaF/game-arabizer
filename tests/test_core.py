@@ -5310,6 +5310,61 @@ class GamescopeOverlayDisplay(unittest.TestCase):
             self.assertIsNone(APP.gamescope_overlay_display())
 
 
+class RapidOcrBackend(unittest.TestCase):
+    """ستيم دك: Tesseract «غير دقيق وغير مستقر» (كان يقرأ «Sol le» و«GAIDE HIKE» من الخلفيات). RapidOCR يُثبَّت
+    تلقائياً ويصير القارئ على لينكس، وTesseract احتياط إن فشل."""
+
+    def test_parse_and_backend(self):
+        res = [([[78, 593], [600, 593], [600, 620], [78, 620]], "A windy hill.", 0.91),
+               ([[10, 10], [40, 10], [40, 30], [10, 30]], "bai", 0.41),  # ثقة ضعيفة: ضجيج خلفية
+               ([[1048, 40], [1150, 40], [1150, 62], [1048, 62]], "New Game", "0.75")]
+        lines = APP.parse_rapidocr(res)
+        self.assertEqual([l["text"] for l in lines], ["New Game", "A windy hill."])
+        self.assertEqual((lines[1]["x"], lines[1]["y"], lines[1]["w"], lines[1]["h"]), (78, 593, 522, 27))
+        with mock.patch.object(APP.sys, "platform", "linux"), mock.patch.object(APP.os, "name", "posix"):
+            with mock.patch.object(APP, "rapidocr_available", lambda: True):
+                self.assertEqual(APP.screen_backend(), ("rapidocr", ""))
+            with mock.patch.object(APP, "rapidocr_available", lambda: False), \
+                    mock.patch.object(APP, "tesseract_binary", lambda: "/usr/bin/tesseract"):
+                self.assertEqual(APP.screen_backend(), ("tesseract", ""))
+        with mock.patch.object(APP.sys, "platform", "win32"), mock.patch.object(APP.os, "name", "nt"), \
+                mock.patch.object(APP, "cfg_get_safe", lambda *a, **k: None):
+            with mock.patch.object(APP, "rapidocr_available", lambda: True):
+                self.assertEqual(APP.screen_backend(), ("winocr", ""))  # المدمج أسرع؛ RapidOCR احتياطه
+        lang_err = RuntimeError("لغة غير مثبتة")
+        with mock.patch.object(APP, "ocr_windows", mock.Mock(side_effect=lang_err)), \
+                mock.patch.object(APP, "rapidocr_available", lambda: True), \
+                mock.patch.object(APP, "ocr_rapid", lambda png: [{"text": "Welcome home, traveler.", "x": 1, "y": 1,
+                                                                   "w": 90, "h": 20, "conf": 90}]):
+            self.assertEqual([p["text"] for p in APP.ocr_image("x.png", "winocr")], ["Welcome home, traveler."])
+
+    def test_fallback_and_install(self):
+        def boom(png):
+            raise RuntimeError("model broken")
+        tess = [{"text": "It's the Roc!", "x": 5, "y": 5, "w": 100, "h": 20, "conf": 90}]
+        with mock.patch.object(APP, "ocr_rapid", boom), mock.patch.object(APP, "tesseract_binary", lambda: "/t"), \
+                mock.patch.object(APP, "ocr_tesseract", lambda png, lang: tess):
+            self.assertEqual([p["text"] for p in APP.ocr_image("x.png", "rapidocr")], ["It's the Roc!"])
+        calls = []
+
+        class R:
+            returncode, stdout, stderr = 0, "", ""
+        state = {"ok": False}
+
+        def run(cmd, **k):
+            calls.append(cmd)
+            if len(calls) == 2:
+                state["ok"] = True
+            return R()
+        with mock.patch.object(APP.subprocess if hasattr(APP, "subprocess") else __import__("subprocess"), "run", run), \
+                mock.patch.object(APP, "rapidocr_available", lambda: state["ok"]):
+            self.assertTrue(APP.rapidocr_install(log=lambda m: None))
+        self.assertIn(APP.RAPID_PKG, calls[0])
+        self.assertIn("--no-deps", calls[0])
+        self.assertIn("opencv-python-headless", calls[1])
+        self.assertNotIn("opencv-python", calls[1])
+
+
 class GamescopeCapture(unittest.TestCase):
     """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
     gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""

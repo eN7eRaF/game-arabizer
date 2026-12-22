@@ -295,6 +295,12 @@ class Main(QtWidgets.QMainWindow):
             self.screen_init()
         except Exception as _ex:  # noqa
             print("screen init:", _ex)
+        if os.name == "nt":  # ويندوز: قارئ الشاشة الأدق (RapidOCR) يُثبَّت مرة واحدة في الخلفية
+            def _rapid_win():
+                if rapidocr_auto_install(lambda m: None):
+                    self.bridge.ui.emit(lambda: self.toast(
+                        "✔ قارئ أدق لترجمة الشاشة", "صارت ترجمة الشاشة تقرأ نصوص الألعاب بدقة أعلى."))
+            threading.Thread(target=_rapid_win, daemon=True).start()
         if IS_LINUX:  # ستيم دك: إضافات الترجمة (UE4SS / BepInEx) تُحمَّل في Proton حتى من وضع الألعاب
             def _pe():
                 proton_ensure_library()
@@ -309,6 +315,10 @@ class Main(QtWidgets.QMainWindow):
                     self.bridge.ui.emit(lambda: self.toast(
                         "✔ ترجمة الشاشة جاهزة", "ثُبّتت أداة قراءة الشاشة تلقائياً. اضغط %s أثناء أي لعبة."
                         % screen_hotkey_text()))
+                # قارئ أدق من Tesseract (RapidOCR): يُثبَّت مرة واحدة في الخلفية، ويُستخدم من الجلسة التالية
+                if rapidocr_auto_install(lambda m: None):
+                    self.bridge.ui.emit(lambda: self.toast(
+                        "✔ قارئ أدق لترجمة الشاشة", "صارت ترجمة الشاشة تقرأ نصوص الألعاب بدقة أعلى."))
             threading.Thread(target=_pe, daemon=True).start()
 
         def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
