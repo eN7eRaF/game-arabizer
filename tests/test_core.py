@@ -4490,6 +4490,38 @@ class GodotEmbeddedPckNative(unittest.TestCase):
             APP.godot_native_plan = old
 
 
+class UnityLz4Guard(unittest.TestCase):
+    """Sentry GAME-ARABIZER-APP-5 (ستيم دك): «Fatal Python error: Aborted» داخل lz4 ‎_block‎ أثناء فحص حزم Unity —
+    حجم بعد الفك غير معقول من حزمة تالفة أو مشفّرة يُطلب من lz4 فيتوقف البرنامج كله. يُرفض قبل الفك."""
+
+    def test_absurd_size_rejected(self):
+        with self.assertRaises(ValueError):
+            APP._lz4_decompress(b"\x10a", 3 << 30)
+        with self.assertRaises(ValueError):
+            APP._lz4_decompress(b"\x10a", -1)
+        self.assertEqual(APP._lz4_decompress(b"\x10a", 1), b"a")
+
+
+class PrepareWholeFolder(unittest.TestCase):
+    """My Shrine Maiden Sister: النسخ الاحتياطية تُنسخ واحدة واحدة أثناء الاستخراج، فأول ملف يُحكم عليه وحده
+    («f» مرتان فقط ← ليس رمزاً) فتُرسل تعابير الوجه للترجمة. الآن تُنسخ كلها قبل الاستخراج."""
+
+    def test_ids_from_all_files(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        d = os.path.join(g, "scenario")
+        os.makedirs(d)
+        _write(os.path.join(d, "a.json"), json.dumps({"default": [{"f": "worried", "m": "First line of the story."},
+                                                                  {"f": "smile", "m": "Second line here."}]}))
+        _write(os.path.join(d, "b.json"), json.dumps({"default": [{"f": ("worried", "smile")[i % 2],
+                                                                   "m": "Line %d of text." % i} for i in range(8)]}))
+        info = {"root": g, "engine": "custom", "files": [os.path.join(d, "a.json"), os.path.join(d, "b.json")]}
+        proj = APP.prepare_in_place(info, lambda *a: None)
+        got = {v for f in proj.files for _, v in f["entries"]}
+        self.assertNotIn("worried", got)
+        self.assertIn("First line of the story.", got)
+
+
 class PatchNotes(unittest.TestCase):
     """كل إصدار له ملاحظات تحديث يقرؤها المستخدم في الإعدادات."""
 
