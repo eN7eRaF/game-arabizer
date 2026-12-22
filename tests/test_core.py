@@ -5330,9 +5330,13 @@ class RapidOcrBackend(unittest.TestCase):
         with mock.patch.object(APP.sys, "platform", "win32"), mock.patch.object(APP.os, "name", "nt"), \
                 mock.patch.object(APP, "cfg_get_safe", lambda *a, **k: None):
             with mock.patch.object(APP, "rapidocr_available", lambda: True):
-                self.assertEqual(APP.screen_backend(), ("rapidocr", ""))
-            with mock.patch.object(APP, "rapidocr_available", lambda: False):
-                self.assertEqual(APP.screen_backend(), ("winocr", ""))
+                self.assertEqual(APP.screen_backend(), ("winocr", ""))  # المدمج أسرع؛ RapidOCR احتياطه
+        lang_err = RuntimeError("لغة غير مثبتة")
+        with mock.patch.object(APP, "ocr_windows", mock.Mock(side_effect=lang_err)), \
+                mock.patch.object(APP, "rapidocr_available", lambda: True), \
+                mock.patch.object(APP, "ocr_rapid", lambda png: [{"text": "Welcome home, traveler.", "x": 1, "y": 1,
+                                                                   "w": 90, "h": 20, "conf": 90}]):
+            self.assertEqual([p["text"] for p in APP.ocr_image("x.png", "winocr")], ["Welcome home, traveler."])
 
     def test_fallback_and_install(self):
         def boom(png):

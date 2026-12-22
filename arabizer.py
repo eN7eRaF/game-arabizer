@@ -41,8 +41,8 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 
 PATCH_NOTES = [
     {"v": "5.127.0", "date": "2026-12-22", "items": [
-        "ستيم دك ولينكس وويندوز: قارئ جديد لترجمة الشاشة (RapidOCR) أدق بكثير، ولا يقرأ كلاماً وهمياً من خلفيات اللعبة.",
-        "يُثبَّت وحده في الخلفية مرة واحدة (نحو 80 ميغابايت)، والقارئ السابق يبقى احتياطاً. على ويندوز لم يعد يحتاج إضافة لغة اللعبة للنظام.",
+        "ستيم دك ولينكس: قارئ جديد لترجمة الشاشة (RapidOCR) أدق بكثير، ولا يقرأ كلاماً وهمياً من خلفيات اللعبة.",
+        "يُثبَّت وحده في الخلفية مرة واحدة (نحو 80 ميغابايت)، والقارئ السابق يبقى احتياطاً. وعلى ويندوز يقرأ مكان القارئ المدمج حين لا يعرف لغة اللعبة، فلم تعد تحتاج إضافة اللغة للنظام.",
     ]},
     {"v": "5.126.0", "date": "2026-12-22", "items": [
         "ستيم دك (وضع الألعاب): نافذة ترجمة الشاشة تظهر فوق اللعبة بعد أن كانت لا تظهر.",
@@ -30308,8 +30308,9 @@ def screen_backend():
             return "vision", ""
         return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
     if os.name == "nt" and not cfg_get_safe("screen_tesseract"):
-        # ويندوز: RapidOCR أدق ولا يحتاج حزمة لغة في النظام؛ القارئ المدمج إلى أن يُثبَّت (أو إن تعذّر)
-        return ("rapidocr" if rapidocr_available() else "winocr"), ""
+        # ويندوز: القارئ المدمج أسرع بكثير (0.03ث مقابل 1.5ث لـ RapidOCR في فحص ويندوز) ودقته على نصوص الألعاب
+        # مثله؛ RapidOCR احتياطه حين لا يعرف لغة اللعبة (حزمة اللغة غير مثبتة) أو يفشل
+        return "winocr", ""
     if sys.platform.startswith("linux") and rapidocr_available():
         return "rapidocr", ""
     if tesseract_binary():
@@ -30331,11 +30332,15 @@ def ocr_image(png, backend, src_lang="auto"):
     elif backend == "winocr":
         try:
             lines = ocr_windows(png, src_lang)
-        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: Tesseract إن وُجد
-            if not tesseract_binary():
+        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: RapidOCR ثم Tesseract
+            if rapidocr_available():
+                screen_log("Windows OCR ← RapidOCR: %s" % e)
+                lines = ocr_rapid(png)
+            elif tesseract_binary():
+                screen_log("Windows OCR ← Tesseract: %s" % e)
+                lines = ocr_tesseract(png, tess_lang(src_lang))
+            else:
                 raise
-            screen_log("Windows OCR ← Tesseract: %s" % e)
-            lines = ocr_tesseract(png, tess_lang(src_lang))
     elif backend == "rapidocr":
         try:
             lines = ocr_rapid(png)
@@ -52833,7 +52838,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 158), ('core/telemetry.py', 439), ('core/safe_archive.py', 693), ('core/arabic_text.py', 840), ('engines/formats_basic.py', 1315), ('engines/renpy_qsp_formats.py', 1743), ('engines/rgss_formats.py', 2483), ('engines/twine_tyrano_godot_formats.py', 3689), ('engines/more_engines.py', 4078), ('engines/web_story.py', 4840), ('engines/gamemaker.py', 5065), ('engines/system4.py', 5645), ('engines/electron_js.py', 6066), ('engines/pgmmv.py', 6524), ('translation/translator.py', 6864), ('engines/presets_detect.py', 7730), ('engines/html_unreal_wolf.py', 8201), ('engines/godot_kirikiri.py', 9707), ('engines/artemis.py', 10506), ('engines/libgdx_java.py', 10832), ('platform/install_patches.py', 11519), ('engines/unity_infile.py', 12652), ('engines/fonts_live_hooks.py', 14628), ('engines/renpy_runtime.py', 16242), ('engines/renpy_web.py', 17240), ('translation/original_mode.py', 17344), ('translation/names_live_server.py', 17493), ('translation/controller.py', 18102), ('library/library.py', 19076), ('library/covers_sgdb.py', 20049), ('library/youtube.py', 21162), ('library/versions_discovery.py', 21304), ('library/stores.py', 21883), ('library/storage.py', 22964), ('library/downloads.py', 23156), ('library/dl_engine.py', 23770), ('library/game_versions.py', 24205), ('library/shops.py', 24383), ('runners/wine_nwjs.py', 24960), ('runners/qsp_mkxp.py', 25809), ('runners/godot_runner.py', 27156), ('runners/love_nw_runner.py', 27298), ('runners/electron_runner.py', 27479), ('support/reports.py', 27596), ('engines/renpy_sdk_xunity.py', 28318), ('translation/arabize_game.py', 28918), ('screen/screen_core.py', 29389), ('ui/cli.py', 31597), ('ui/tk_gui.py', 31667), ('ui/qt_config.py', 32232), ('ui/qt_start.py', 32765), ('ui/widgets_basic.py', 32952), ('ui/widgets_pages.py', 34944), ('bigscreen/big_shelf.py', 36802), ('ui/screen_overlay.py', 37120), ('ui/web_portal.py', 37979), ('ui/main_window.py', 38030), ('bigscreen/main_bigscreen.py', 38381), ('ui/main_library.py', 38521), ('ui/main_game_page.py', 39297), ('ui/main_game_quality.py', 40324), ('ui/main_operations.py', 40489), ('ui/main_downloads.py', 41798), ('ui/main_game_update.py', 42396), ('ui/main_play.py', 42649), ('ui/main_screen.py', 43203), ('update/main_update.py', 43741), ('ui/main_accounts_media.py', 43886), ('ui/main_stores.py', 44682), ('ui/main_shops.py', 45389), ('ui/main_web.py', 46058), ('ui/main_pages.py', 46327), ('ui/main_settings_extra.py', 47446), ('ui/main_nav.py', 47976), ('ui/main_jobs.py', 48186), ('ui/main_editor.py', 48957), ('ui/main_shared.py', 49335), ('bigscreen/gamepad.py', 49661), ('ui/qt_run.py', 50798), ('update/runtime_update.py', 50975), ('update/web_helper.py', 51190), ('update/sync.py', 51729), ('library/shared_library.py', 51959), ('update/icons.py', 52375), ('update/launch.py', 52837)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 158), ('core/telemetry.py', 439), ('core/safe_archive.py', 693), ('core/arabic_text.py', 840), ('engines/formats_basic.py', 1315), ('engines/renpy_qsp_formats.py', 1743), ('engines/rgss_formats.py', 2483), ('engines/twine_tyrano_godot_formats.py', 3689), ('engines/more_engines.py', 4078), ('engines/web_story.py', 4840), ('engines/gamemaker.py', 5065), ('engines/system4.py', 5645), ('engines/electron_js.py', 6066), ('engines/pgmmv.py', 6524), ('translation/translator.py', 6864), ('engines/presets_detect.py', 7730), ('engines/html_unreal_wolf.py', 8201), ('engines/godot_kirikiri.py', 9707), ('engines/artemis.py', 10506), ('engines/libgdx_java.py', 10832), ('platform/install_patches.py', 11519), ('engines/unity_infile.py', 12652), ('engines/fonts_live_hooks.py', 14628), ('engines/renpy_runtime.py', 16242), ('engines/renpy_web.py', 17240), ('translation/original_mode.py', 17344), ('translation/names_live_server.py', 17493), ('translation/controller.py', 18102), ('library/library.py', 19076), ('library/covers_sgdb.py', 20049), ('library/youtube.py', 21162), ('library/versions_discovery.py', 21304), ('library/stores.py', 21883), ('library/storage.py', 22964), ('library/downloads.py', 23156), ('library/dl_engine.py', 23770), ('library/game_versions.py', 24205), ('library/shops.py', 24383), ('runners/wine_nwjs.py', 24960), ('runners/qsp_mkxp.py', 25809), ('runners/godot_runner.py', 27156), ('runners/love_nw_runner.py', 27298), ('runners/electron_runner.py', 27479), ('support/reports.py', 27596), ('engines/renpy_sdk_xunity.py', 28318), ('translation/arabize_game.py', 28918), ('screen/screen_core.py', 29389), ('ui/cli.py', 31602), ('ui/tk_gui.py', 31672), ('ui/qt_config.py', 32237), ('ui/qt_start.py', 32770), ('ui/widgets_basic.py', 32957), ('ui/widgets_pages.py', 34949), ('bigscreen/big_shelf.py', 36807), ('ui/screen_overlay.py', 37125), ('ui/web_portal.py', 37984), ('ui/main_window.py', 38035), ('bigscreen/main_bigscreen.py', 38386), ('ui/main_library.py', 38526), ('ui/main_game_page.py', 39302), ('ui/main_game_quality.py', 40329), ('ui/main_operations.py', 40494), ('ui/main_downloads.py', 41803), ('ui/main_game_update.py', 42401), ('ui/main_play.py', 42654), ('ui/main_screen.py', 43208), ('update/main_update.py', 43746), ('ui/main_accounts_media.py', 43891), ('ui/main_stores.py', 44687), ('ui/main_shops.py', 45394), ('ui/main_web.py', 46063), ('ui/main_pages.py', 46332), ('ui/main_settings_extra.py', 47451), ('ui/main_nav.py', 47981), ('ui/main_jobs.py', 48191), ('ui/main_editor.py', 48962), ('ui/main_shared.py', 49340), ('bigscreen/gamepad.py', 49666), ('ui/qt_run.py', 50803), ('update/runtime_update.py', 50980), ('update/web_helper.py', 51195), ('update/sync.py', 51734), ('library/shared_library.py', 51964), ('update/icons.py', 52380), ('update/launch.py', 52842)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

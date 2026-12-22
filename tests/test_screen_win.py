@@ -38,13 +38,12 @@ assert white > 50, "الصورة خرجت بلا نص (مشكلة خطوط في 
 
 be, why = APP.screen_backend()
 # RapidOCR إن ثُبّت (يثبّته البرنامج في الخلفية)، وإلا القارئ المدمج
-assert be in ("winocr", "rapidocr"), "محرك القراءة على ويندوز: %s %s" % (be, why)
-if be == "rapidocr":
+assert be == "winocr", "محرك القراءة على ويندوز يجب أن يكون المدمج: %s %s" % (be, why)
+if APP.rapidocr_available():  # احتياط المدمج حين لا يعرف لغة اللعبة
     t0 = time.time()
     rp = [x["text"] for x in APP.ocr_image(png, "rapidocr", "en")]
     print("RapidOCR: %.2fث ← %s" % (time.time() - t0, rp))
     assert "village" in " | ".join(rp).lower() and "options" in " | ".join(rp).lower(), rp
-be = "winocr"  # القارئ المدمج يبقى احتياطاً: يُفحص دائماً
 t0 = time.time()
 paras = APP.ocr_image(png, be, "en")
 t1 = time.time()

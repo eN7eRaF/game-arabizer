@@ -921,8 +921,9 @@ def screen_backend():
             return "vision", ""
         return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
     if os.name == "nt" and not cfg_get_safe("screen_tesseract"):
-        # ويندوز: RapidOCR أدق ولا يحتاج حزمة لغة في النظام؛ القارئ المدمج إلى أن يُثبَّت (أو إن تعذّر)
-        return ("rapidocr" if rapidocr_available() else "winocr"), ""
+        # ويندوز: القارئ المدمج أسرع بكثير (0.03ث مقابل 1.5ث لـ RapidOCR في فحص ويندوز) ودقته على نصوص الألعاب
+        # مثله؛ RapidOCR احتياطه حين لا يعرف لغة اللعبة (حزمة اللغة غير مثبتة) أو يفشل
+        return "winocr", ""
     if sys.platform.startswith("linux") and rapidocr_available():
         return "rapidocr", ""
     if tesseract_binary():
@@ -944,11 +945,15 @@ def ocr_image(png, backend, src_lang="auto"):
     elif backend == "winocr":
         try:
             lines = ocr_windows(png, src_lang)
-        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: Tesseract إن وُجد
-            if not tesseract_binary():
+        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: RapidOCR ثم Tesseract
+            if rapidocr_available():
+                screen_log("Windows OCR ← RapidOCR: %s" % e)
+                lines = ocr_rapid(png)
+            elif tesseract_binary():
+                screen_log("Windows OCR ← Tesseract: %s" % e)
+                lines = ocr_tesseract(png, tess_lang(src_lang))
+            else:
                 raise
-            screen_log("Windows OCR ← Tesseract: %s" % e)
-            lines = ocr_tesseract(png, tess_lang(src_lang))
     elif backend == "rapidocr":
         try:
             lines = ocr_rapid(png)
