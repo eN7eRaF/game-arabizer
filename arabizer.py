@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.127.3"
+VERSION = "5.127.4"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.127.4", "date": "2026-12-23", "rearabize": True, "items": [
+        "ألعاب قصصها في ملفات JSON (مثل My Shrine Maiden Sister): أسماء تعابير الوجه والشخصيات والأصوات لم تعد تُترجم، فتظهر الشخصيات كاملة ولا تتداخل شخصيتان في صورة واحدة.",
+    ]},
     {"v": "5.127.3", "date": "2026-12-23", "items": [
         "ألعاب WOLF RPG على الماك وستيم دك (مثل Living With Sister): كانت تتوقف عند الإقلاع، وصارت تعمل بوضع الرسم الذي تقترحه اللعبة نفسها.",
     ]},
@@ -1356,6 +1359,64 @@ class Handler:
 
 
 # ---------- JSON عام ----------
+# مفاتيح قيمها أسماء أصول أو معرّفات، لا نصوص تُعرض
+JSON_ASSET_KEY = re.compile(r"(^|_)(id|key|path|file|image|icon|sprite|sound|audio|font|url|guid|type|bg\d*|bgm|bgs|se|"
+                            r"voice|music|anim|animation|frames?|scene|label|jump|face|pose|expr|expression|emotion|"
+                            r"chara?|character)s?$", re.I)
+
+
+def json_id_keys(data, min_count=4, many=False):
+    """مفاتيح تتكرر قيمها القصيرة بلا مسافات (معرّفات: الشخصية، تعبير الوجه، المتحدث…): ترجمتها تُفقد اللعبة صورها
+    (تقرير My Shrine Maiden Sister: «f»: «innocence» ← «البراءة»، و«c»: «s» ← «د»، فظهرت عينا الشخصية وحدهما)."""
+    vals = {}
+
+    def walk(n):
+        if isinstance(n, dict):
+            for k, v in n.items():
+                if isinstance(v, str):
+                    vals.setdefault(k, []).append(v)
+                else:
+                    walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    for d in (data if many else [data]):
+        walk(d)
+    out = set()
+    for k, vs in vals.items():
+        if len(vs) < min_count:
+            continue
+        if all(v and len(v) <= 32 and not re.search(r"\s", v) for v in vs) and len(set(vs)) <= len(vs) * 0.5:
+            out.add(k)
+    return frozenset(out)
+
+_JSON_DIR_IDS = {}
+# في مفتاح معرّفات: «Saya» اسم يظهر للاعب فيُترجم، و«user» و«innocence» و«s» رموز تبقى كما هي
+_JSON_SHOWN_NAME = re.compile(r"[A-Z][A-Za-z'.\-]{2,}$")
+
+
+def json_dir_id_keys(path, data):
+    """المعرّفات من كل ملفات JSON في المجلد معاً: ملف واحد قد لا يكفي (تقرير My Shrine Maiden Sister الثاني:
+    «f» و«c» اكتُشفا في ملف دون آخر، فتُرجما هناك وظهرت شخصيتان متداخلتان)."""
+    d = os.path.dirname(os.path.abspath(path))
+    if d not in _JSON_DIR_IDS:
+        sets = []
+        try:
+            names = sorted(n for n in os.listdir(d) if n.lower().endswith(".json"))[:400]
+        except OSError:
+            names = []
+        for n in names:
+            f = os.path.join(d, n)
+            try:
+                if os.path.getsize(f) > 4 << 20:
+                    continue
+                sets.append(json.loads(_read_text(f)[0]))
+            except Exception:  # noqa
+                continue
+        _JSON_DIR_IDS[d] = json_id_keys(sets, many=True) if sets else frozenset()
+    return _JSON_DIR_IDS[d] | json_id_keys(data)
+
+
 class JsonHandler(Handler):
     name = "JSON"
 
@@ -1375,14 +1436,21 @@ class JsonHandler(Handler):
                 else:
                     yield from self._walk(v, path + [i])
 
+    _id_keys = frozenset()
+
     def want(self, parent, key, value, path):
-        if isinstance(key, str) and re.search(r"(^|_)(id|key|path|file|image|icon|sprite|sound|audio|font|url|guid|type)s?$", key, re.I):
+        if isinstance(key, str) and JSON_ASSET_KEY.search(key):
+            return False
+        if key in self._id_keys and not _JSON_SHOWN_NAME.match(value):
             return False
         return looks_translatable(value)
 
     def _load(self, path):
         txt, bom = _read_text(path)
-        return json.loads(txt), txt, bom
+        data = json.loads(txt)
+        if type(self) is JsonHandler:  # المشتقة (RPG Maker…) لها قواعدها
+            self._id_keys = json_dir_id_keys(path, data)
+        return data, txt, bom
 
     def extract(self, path):
         data, _, _ = self._load(path)
@@ -52908,7 +52976,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 166), ('core/telemetry.py', 447), ('core/safe_archive.py', 701), ('core/arabic_text.py', 848), ('engines/formats_basic.py', 1323), ('engines/renpy_qsp_formats.py', 1751), ('engines/rgss_formats.py', 2491), ('engines/twine_tyrano_godot_formats.py', 3697), ('engines/more_engines.py', 4086), ('engines/web_story.py', 4848), ('engines/gamemaker.py', 5073), ('engines/system4.py', 5653), ('engines/electron_js.py', 6074), ('engines/pgmmv.py', 6532), ('translation/translator.py', 6872), ('engines/presets_detect.py', 7738), ('engines/html_unreal_wolf.py', 8214), ('engines/godot_kirikiri.py', 9765), ('engines/artemis.py', 10564), ('engines/libgdx_java.py', 10890), ('platform/install_patches.py', 11577), ('engines/unity_infile.py', 12710), ('engines/fonts_live_hooks.py', 14686), ('engines/renpy_runtime.py', 16300), ('engines/renpy_web.py', 17305), ('translation/original_mode.py', 17409), ('translation/names_live_server.py', 17558), ('translation/controller.py', 18167), ('library/library.py', 19141), ('library/covers_sgdb.py', 20114), ('library/youtube.py', 21227), ('library/versions_discovery.py', 21369), ('library/stores.py', 21948), ('library/storage.py', 23029), ('library/downloads.py', 23221), ('library/dl_engine.py', 23835), ('library/game_versions.py', 24270), ('library/shops.py', 24448), ('runners/wine_nwjs.py', 25025), ('runners/qsp_mkxp.py', 25879), ('runners/godot_runner.py', 27226), ('runners/love_nw_runner.py', 27368), ('runners/electron_runner.py', 27549), ('support/reports.py', 27666), ('engines/renpy_sdk_xunity.py', 28388), ('translation/arabize_game.py', 28988), ('screen/screen_core.py', 29459), ('ui/cli.py', 31672), ('ui/tk_gui.py', 31742), ('ui/qt_config.py', 32307), ('ui/qt_start.py', 32840), ('ui/widgets_basic.py', 33027), ('ui/widgets_pages.py', 35019), ('bigscreen/big_shelf.py', 36877), ('ui/screen_overlay.py', 37195), ('ui/web_portal.py', 38054), ('ui/main_window.py', 38105), ('bigscreen/main_bigscreen.py', 38456), ('ui/main_library.py', 38596), ('ui/main_game_page.py', 39372), ('ui/main_game_quality.py', 40399), ('ui/main_operations.py', 40564), ('ui/main_downloads.py', 41873), ('ui/main_game_update.py', 42471), ('ui/main_play.py', 42724), ('ui/main_screen.py', 43278), ('update/main_update.py', 43816), ('ui/main_accounts_media.py', 43961), ('ui/main_stores.py', 44757), ('ui/main_shops.py', 45464), ('ui/main_web.py', 46133), ('ui/main_pages.py', 46402), ('ui/main_settings_extra.py', 47521), ('ui/main_nav.py', 48051), ('ui/main_jobs.py', 48261), ('ui/main_editor.py', 49032), ('ui/main_shared.py', 49410), ('bigscreen/gamepad.py', 49736), ('ui/qt_run.py', 50873), ('update/runtime_update.py', 51050), ('update/web_helper.py', 51265), ('update/sync.py', 51804), ('library/shared_library.py', 52034), ('update/icons.py', 52450), ('update/launch.py', 52912)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 169), ('core/telemetry.py', 450), ('core/safe_archive.py', 704), ('core/arabic_text.py', 851), ('engines/formats_basic.py', 1326), ('engines/renpy_qsp_formats.py', 1819), ('engines/rgss_formats.py', 2559), ('engines/twine_tyrano_godot_formats.py', 3765), ('engines/more_engines.py', 4154), ('engines/web_story.py', 4916), ('engines/gamemaker.py', 5141), ('engines/system4.py', 5721), ('engines/electron_js.py', 6142), ('engines/pgmmv.py', 6600), ('translation/translator.py', 6940), ('engines/presets_detect.py', 7806), ('engines/html_unreal_wolf.py', 8282), ('engines/godot_kirikiri.py', 9833), ('engines/artemis.py', 10632), ('engines/libgdx_java.py', 10958), ('platform/install_patches.py', 11645), ('engines/unity_infile.py', 12778), ('engines/fonts_live_hooks.py', 14754), ('engines/renpy_runtime.py', 16368), ('engines/renpy_web.py', 17373), ('translation/original_mode.py', 17477), ('translation/names_live_server.py', 17626), ('translation/controller.py', 18235), ('library/library.py', 19209), ('library/covers_sgdb.py', 20182), ('library/youtube.py', 21295), ('library/versions_discovery.py', 21437), ('library/stores.py', 22016), ('library/storage.py', 23097), ('library/downloads.py', 23289), ('library/dl_engine.py', 23903), ('library/game_versions.py', 24338), ('library/shops.py', 24516), ('runners/wine_nwjs.py', 25093), ('runners/qsp_mkxp.py', 25947), ('runners/godot_runner.py', 27294), ('runners/love_nw_runner.py', 27436), ('runners/electron_runner.py', 27617), ('support/reports.py', 27734), ('engines/renpy_sdk_xunity.py', 28456), ('translation/arabize_game.py', 29056), ('screen/screen_core.py', 29527), ('ui/cli.py', 31740), ('ui/tk_gui.py', 31810), ('ui/qt_config.py', 32375), ('ui/qt_start.py', 32908), ('ui/widgets_basic.py', 33095), ('ui/widgets_pages.py', 35087), ('bigscreen/big_shelf.py', 36945), ('ui/screen_overlay.py', 37263), ('ui/web_portal.py', 38122), ('ui/main_window.py', 38173), ('bigscreen/main_bigscreen.py', 38524), ('ui/main_library.py', 38664), ('ui/main_game_page.py', 39440), ('ui/main_game_quality.py', 40467), ('ui/main_operations.py', 40632), ('ui/main_downloads.py', 41941), ('ui/main_game_update.py', 42539), ('ui/main_play.py', 42792), ('ui/main_screen.py', 43346), ('update/main_update.py', 43884), ('ui/main_accounts_media.py', 44029), ('ui/main_stores.py', 44825), ('ui/main_shops.py', 45532), ('ui/main_web.py', 46201), ('ui/main_pages.py', 46470), ('ui/main_settings_extra.py', 47589), ('ui/main_nav.py', 48119), ('ui/main_jobs.py', 48329), ('ui/main_editor.py', 49100), ('ui/main_shared.py', 49478), ('bigscreen/gamepad.py', 49804), ('ui/qt_run.py', 50941), ('update/runtime_update.py', 51118), ('update/web_helper.py', 51333), ('update/sync.py', 51872), ('library/shared_library.py', 52102), ('update/icons.py', 52518), ('update/launch.py', 52980)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

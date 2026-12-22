@@ -35,6 +35,64 @@ class Handler:
 
 
 # ---------- JSON عام ----------
+# مفاتيح قيمها أسماء أصول أو معرّفات، لا نصوص تُعرض
+JSON_ASSET_KEY = re.compile(r"(^|_)(id|key|path|file|image|icon|sprite|sound|audio|font|url|guid|type|bg\d*|bgm|bgs|se|"
+                            r"voice|music|anim|animation|frames?|scene|label|jump|face|pose|expr|expression|emotion|"
+                            r"chara?|character)s?$", re.I)
+
+
+def json_id_keys(data, min_count=4, many=False):
+    """مفاتيح تتكرر قيمها القصيرة بلا مسافات (معرّفات: الشخصية، تعبير الوجه، المتحدث…): ترجمتها تُفقد اللعبة صورها
+    (تقرير My Shrine Maiden Sister: «f»: «innocence» ← «البراءة»، و«c»: «s» ← «د»، فظهرت عينا الشخصية وحدهما)."""
+    vals = {}
+
+    def walk(n):
+        if isinstance(n, dict):
+            for k, v in n.items():
+                if isinstance(v, str):
+                    vals.setdefault(k, []).append(v)
+                else:
+                    walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    for d in (data if many else [data]):
+        walk(d)
+    out = set()
+    for k, vs in vals.items():
+        if len(vs) < min_count:
+            continue
+        if all(v and len(v) <= 32 and not re.search(r"\s", v) for v in vs) and len(set(vs)) <= len(vs) * 0.5:
+            out.add(k)
+    return frozenset(out)
+
+_JSON_DIR_IDS = {}
+# في مفتاح معرّفات: «Saya» اسم يظهر للاعب فيُترجم، و«user» و«innocence» و«s» رموز تبقى كما هي
+_JSON_SHOWN_NAME = re.compile(r"[A-Z][A-Za-z'.\-]{2,}$")
+
+
+def json_dir_id_keys(path, data):
+    """المعرّفات من كل ملفات JSON في المجلد معاً: ملف واحد قد لا يكفي (تقرير My Shrine Maiden Sister الثاني:
+    «f» و«c» اكتُشفا في ملف دون آخر، فتُرجما هناك وظهرت شخصيتان متداخلتان)."""
+    d = os.path.dirname(os.path.abspath(path))
+    if d not in _JSON_DIR_IDS:
+        sets = []
+        try:
+            names = sorted(n for n in os.listdir(d) if n.lower().endswith(".json"))[:400]
+        except OSError:
+            names = []
+        for n in names:
+            f = os.path.join(d, n)
+            try:
+                if os.path.getsize(f) > 4 << 20:
+                    continue
+                sets.append(json.loads(_read_text(f)[0]))
+            except Exception:  # noqa
+                continue
+        _JSON_DIR_IDS[d] = json_id_keys(sets, many=True) if sets else frozenset()
+    return _JSON_DIR_IDS[d] | json_id_keys(data)
+
+
 class JsonHandler(Handler):
     name = "JSON"
 
@@ -54,14 +112,21 @@ class JsonHandler(Handler):
                 else:
                     yield from self._walk(v, path + [i])
 
+    _id_keys = frozenset()
+
     def want(self, parent, key, value, path):
-        if isinstance(key, str) and re.search(r"(^|_)(id|key|path|file|image|icon|sprite|sound|audio|font|url|guid|type)s?$", key, re.I):
+        if isinstance(key, str) and JSON_ASSET_KEY.search(key):
+            return False
+        if key in self._id_keys and not _JSON_SHOWN_NAME.match(value):
             return False
         return looks_translatable(value)
 
     def _load(self, path):
         txt, bom = _read_text(path)
-        return json.loads(txt), txt, bom
+        data = json.loads(txt)
+        if type(self) is JsonHandler:  # المشتقة (RPG Maker…) لها قواعدها
+            self._id_keys = json_dir_id_keys(path, data)
+        return data, txt, bom
 
     def extract(self, path):
         data, _, _ = self._load(path)
