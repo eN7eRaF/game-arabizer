@@ -4457,6 +4457,39 @@ class LivePluginLoaded(unittest.TestCase):
         self.assertIsNone(APP.live_plugin_loaded("renpy", g, time.time()))
 
 
+class UnityNativeLiveDead(unittest.TestCase):
+    """تقرير Stuck at Home (ماك، Unity 2022.3 Mono، run_bepinex.sh): BepInEx لم يكتب سجله فبقيت اللعبة إنجليزية رغم
+    15707 نص مترجم. حين تفشل الإضافة في نسخة أصلية (ماك/لينكس) تُكتب الترجمة داخل ملفات اللعبة."""
+
+    def test_native_failure_only(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        self.assertFalse(APP.unity_live_dead(g, {"live_failed": 1.0}))  # بلا run_bepinex.sh: ويندوز/Wine
+        _write(os.path.join(g, "run_bepinex.sh"), "#!/bin/sh")
+        self.assertFalse(APP.unity_live_dead(g, {}))
+        self.assertTrue(APP.unity_live_dead(g, {"live_failed": 1.0}))
+        self.assertFalse(APP.unity_live_dead(g, {"live_failed": None}))  # عملت في تشغيل لاحق
+
+
+class GodotEmbeddedPckNative(unittest.TestCase):
+    """جهاز المستخدم: My Shrine Maiden Sister (أرشيف مدمج في game.exe) تعمل على الماك بمحرك Godot الرسمي، لكن
+    override.cfg كُتب بمسار Wine «Z:/Users/…» فلم تُحمَّل الترجمة أثناء اللعب («arabizer_live.gd … File not found»)."""
+
+    def test_native_path(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        _write(os.path.join(g, "game.exe"), "MZ")
+        info = {"root": g, "gd_pck": os.path.join(g, "game.exe")}
+        old = APP.godot_native_plan
+        try:
+            APP.godot_native_plan = lambda d, *a: (os.path.join(g, "game.exe"), "4.5.1")
+            self.assertEqual(APP._godot_bins(info), [(g, False, None)])
+            APP.godot_native_plan = lambda d, *a: None
+            self.assertEqual(APP._godot_bins(info), [(g, True, None)])
+        finally:
+            APP.godot_native_plan = old
+
+
 class PatchNotes(unittest.TestCase):
     """كل إصدار له ملاحظات تحديث يقرؤها المستخدم في الإعدادات."""
 
@@ -5385,12 +5418,14 @@ class JsonIdKeys(unittest.TestCase):
     """تقرير My Shrine Maiden Sister (Godot): ترجمة قيم «f» (تعبير الوجه) و«c» (الشخصية) و«bgm» أفقدت الشخصية صورتها."""
 
     def test_scenario_keys_kept(self):
-        rows = [{"s": "Saya", "c": "s", "f": "innocence", "bg": "events/a.png", "m": "Hey, look at this old shrine."},
+        rows = [{"s": "Saya", "c": "s", "f": "innocence", "bg": "events/a.png", "m": "Hey, look at this old shrine.",
+                 "fade_vol": {"player": "Voice", "vol": -3}},
                 {"s": "user", "m": "Someone put a lot of work into this carving."},
                 {"s": "Saya", "c": "s", "f": "smile", "bgm": "calm", "m": "It is so pretty, don't you think?"},
                 {"s": "Saya", "c": "s", "f": "innocence", "voice": "saya_01", "m": "Let's clean it up together."},
                 {"s": "user", "f": "smile", "m": "Sure, let's do that right now."},
-                {"s": "Saya", "c": "s", "f": "innocence", "m": "Thank you so much for helping me."}]
+                {"s": "Saya", "c": "s", "f": "innocence", "m": "Thank you so much for helping me."},
+                {"m": "Saya smiled at me."}] + [{"fade_vol": {"player": ("Voice", "BGM")[i % 2], "vol": -3}} for i in range(4)]
         os.makedirs(os.path.join(HOME, "scn_ids"), exist_ok=True)
         p = os.path.join(HOME, "scn_ids", "scenario_ids.json")
         with open(p, "w", encoding="utf-8") as f:
@@ -5399,7 +5434,7 @@ class JsonIdKeys(unittest.TestCase):
         ents = dict(h.extract(p))
         got = set(ents.values())
         self.assertIn("Hey, look at this old shrine.", got)
-        for bad in ("innocence", "smile", "user", "calm", "saya_01", "s"):
+        for bad in ("innocence", "smile", "user", "calm", "saya_01", "s", "Voice"):
             self.assertNotIn(bad, got)
         self.assertIn("Saya", got)  # اسم المتحدث يظهر للاعب
         h.write(p, p, {k: "ترجمة" for k in ents})
@@ -5420,6 +5455,34 @@ class JsonIdKeys(unittest.TestCase):
             json.dump({"default": small}, f)
         got = set(dict(APP.JsonHandler().extract(p)).values())
         self.assertEqual(got, {"Short scene here.", "Another line."})
+
+    def test_translated_folder_and_codes(self):
+        """جهاز المستخدم (5.127.4): ملفات المجلد كانت مترجمة من تعريب سابق («f»: «في حيرة» فيها مسافة) فلم يُعرف «f»
+        رمزاً، وظهرت عينا الشخصية وحدهما. القيم العربية لا تدخل الحكم، والذاكرة تُحدَّث حين تتغير ملفات المجلد.
+        و«BGM» و«LoopSound» رموز وإن بدأت بحرف كبير."""
+        d = os.path.join(HOME, "scn_translated")
+        os.makedirs(d, exist_ok=True)
+        rows = [{"f": ("في حيرة", "البراءة", "smile", "carefree_smile")[i % 4], "c": "d", "n": "Saya waved.",
+                 "fade_vol": {"player": ("BGM", "LoopSound")[i % 2]}, "s": ("Saya", "user")[i % 2],
+                 "m": "Story line number %d here." % i} for i in range(12)]
+        with open(os.path.join(d, "old.json"), "w", encoding="utf-8") as f:
+            json.dump({"default": rows}, f, ensure_ascii=False)
+        p = os.path.join(d, "new.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"default": [{"f": "worried", "s": "Saya", "m": "A new scene starts now."}]}, f)
+        got = set(dict(APP.JsonHandler().extract(p)).values())
+        self.assertEqual(got, {"A new scene starts now.", "Saya"})
+        self.assertNotIn("BGM", set(dict(APP.JsonHandler().extract(os.path.join(d, "old.json"))).values()))
+        # ملف جديد في المجلد بعد أول فحص: الذاكرة لا تبقى على الحكم القديم
+        d2 = os.path.join(HOME, "scn_grow")
+        os.makedirs(d2, exist_ok=True)
+        p2 = os.path.join(d2, "a.json")
+        with open(p2, "w", encoding="utf-8") as f:
+            json.dump({"default": [{"f": "worried", "m": "First line of text."}]}, f)
+        self.assertIn("worried", set(dict(APP.JsonHandler().extract(p2)).values()))
+        with open(os.path.join(d2, "b.json"), "w", encoding="utf-8") as f:
+            json.dump({"default": [{"f": ("worried", "smile")[i % 2], "m": "Line %d." % i} for i in range(8)]}, f)
+        self.assertNotIn("worried", set(dict(APP.JsonHandler().extract(p2)).values()))
 
 
 class GamescopeCapture(unittest.TestCase):

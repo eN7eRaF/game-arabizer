@@ -50,7 +50,8 @@ def json_id_keys(data, min_count=4, many=False):
         if isinstance(n, dict):
             for k, v in n.items():
                 if isinstance(v, str):
-                    vals.setdefault(k, []).append(v)
+                    if not has_arabic(v):  # ترجمة سابقة في ملف مُعرَّب لا تحكم على المفتاح («في حيرة»)
+                        vals.setdefault(k, []).append(v)
                 else:
                     walk(v)
         elif isinstance(n, list):
@@ -68,19 +69,47 @@ def json_id_keys(data, min_count=4, many=False):
 
 _JSON_DIR_IDS = {}
 # في مفتاح معرّفات: «Saya» اسم يظهر للاعب فيُترجم، و«user» و«innocence» و«s» رموز تبقى كما هي
-_JSON_SHOWN_NAME = re.compile(r"[A-Z][A-Za-z'.\-]{2,}$")
+_JSON_SHOWN_NAME = re.compile(r"[A-Z][a-z'.\-]{2,}$")  # «Saya» لا «BGM» ولا «LoopSound»
+
+
+def json_story_names(data, many=False):
+    """الكلمات التي تبدأ بحرف كبير داخل جمل القصة: قيمة مفتاح رموز منها («Saya») اسم يظهر للاعب فيُترجم،
+    وما لا تذكره القصة («Voice» اسم قناة صوت) رمز يبقى كما هو."""
+    out = set()
+
+    def walk(n):
+        if isinstance(n, str):
+            if " " in n:
+                out.update(re.findall(r"\b[A-Z][a-z'\-]{2,}\b", n))
+        elif isinstance(n, dict):
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    for d in (data if many else [data]):
+        walk(d)
+    return out
 
 
 def json_dir_id_keys(path, data):
     """المعرّفات من كل ملفات JSON في المجلد معاً: ملف واحد قد لا يكفي (تقرير My Shrine Maiden Sister الثاني:
     «f» و«c» اكتُشفا في ملف دون آخر، فتُرجما هناك وظهرت شخصيتان متداخلتان)."""
     d = os.path.dirname(os.path.abspath(path))
-    if d not in _JSON_DIR_IDS:
-        sets = []
+    try:
+        names = sorted(n for n in os.listdir(d) if n.lower().endswith(".json"))[:400]
+    except OSError:
+        names = []
+    sig = []
+    for n in names:
         try:
-            names = sorted(n for n in os.listdir(d) if n.lower().endswith(".json"))[:400]
+            st = os.stat(os.path.join(d, n))
+            sig.append((n, st.st_size, st.st_mtime_ns))
         except OSError:
-            names = []
+            pass
+    sig = tuple(sig)  # ملفات المجلد تغيّرت (ملف جديد، أو استرجاع الأصل): الحكم يُعاد
+    if _JSON_DIR_IDS.get(d, (None,))[0] != sig:
+        sets = []
         for n in names:
             f = os.path.join(d, n)
             try:
@@ -89,8 +118,9 @@ def json_dir_id_keys(path, data):
                 sets.append(json.loads(_read_text(f)[0]))
             except Exception:  # noqa
                 continue
-        _JSON_DIR_IDS[d] = json_id_keys(sets, many=True) if sets else frozenset()
-    return _JSON_DIR_IDS[d] | json_id_keys(data)
+        _JSON_DIR_IDS[d] = (sig, json_id_keys(sets, many=True) if sets else frozenset(),
+                            json_story_names(sets, many=True))
+    return _JSON_DIR_IDS[d][1] | json_id_keys(data), _JSON_DIR_IDS[d][2] | json_story_names(data)
 
 
 class JsonHandler(Handler):
@@ -113,11 +143,12 @@ class JsonHandler(Handler):
                     yield from self._walk(v, path + [i])
 
     _id_keys = frozenset()
+    _story_names = frozenset()
 
     def want(self, parent, key, value, path):
         if isinstance(key, str) and JSON_ASSET_KEY.search(key):
             return False
-        if key in self._id_keys and not _JSON_SHOWN_NAME.match(value):
+        if key in self._id_keys and not (_JSON_SHOWN_NAME.match(value) and value in self._story_names):
             return False
         return looks_translatable(value)
 
@@ -125,7 +156,7 @@ class JsonHandler(Handler):
         txt, bom = _read_text(path)
         data = json.loads(txt)
         if type(self) is JsonHandler:  # المشتقة (RPG Maker…) لها قواعدها
-            self._id_keys = json_dir_id_keys(path, data)
+            self._id_keys, self._story_names = json_dir_id_keys(path, data)
         return data, txt, bom
 
     def extract(self, path):

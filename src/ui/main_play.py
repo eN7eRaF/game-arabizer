@@ -201,9 +201,19 @@ def live_plugin_watch(self, p, t0):
         ok = live_plugin_loaded(e.get("engine"), e.get("path") or p, t0)
     except Exception:  # noqa
         ok = None
+    if ok is True and e.get("live_failed"):
+        lib_set(p, live_failed=None)
     if ok is not False:
         return
     lib_set(p, live_failed=time.time())
+    if e.get("engine") == "unity" and unity_live_dead(e.get("path") or p, {"live_failed": 1}) \
+            and not e.get("unity_infile"):
+        # نسخة أصلية (ماك/لينكس): BepInEx لم يعمل ← الترجمة تُكتب داخل ملفات اللعبة (لا تحتاج الإضافة)
+        lib_set(p, unity_infile=True)
+        nm = e.get("name") or game_name(p)
+        self.toast("إضافة الترجمة لم تعمل مع «%s»" % nm,
+                   "يمكن كتابة الترجمة داخل ملفات اللعبة نفسها فتظهر بلا إضافة. أغلق اللعبة ثم اضغط «عرّبها داخل ملفاتها».",
+                   "warn", actions=(("عرّبها داخل ملفاتها", lambda pp=p: self.start_job(pp)),), ms=20000)
     try:
         u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
         tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",

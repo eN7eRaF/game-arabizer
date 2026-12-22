@@ -895,8 +895,11 @@ def _godot_bins(info):
                 if win and not native and (lib_get(root) or {}).get("native") is not False and godot_native_plan(d):
                     win = False  # تعمل على الماك/لينكس بمحرك Godot الرسمي (override.cfg بجانب الأرشيف)
                 out.append((d, win and not native, None))
-        else:
-            out.append((d, pk.lower().endswith(".exe"), None))
+        else:  # الأرشيف مدمج في ملف التشغيل (game.exe)
+            win = pk.lower().endswith(".exe")
+            if win and (lib_get(root) or {}).get("native") is not False and godot_native_plan(d):
+                win = False  # تعمل بمحرك Godot الرسمي: مسار الماك/لينكس لا مسار Wine (My Shrine Maiden Sister)
+            out.append((d, win, None))
     if not out:
         for n in os.listdir(root):
             if n.endswith(".app") and os.path.isdir(os.path.join(root, n, "Contents", "MacOS")):
@@ -1398,6 +1401,13 @@ def live_plugin_loaded(engine, root, since):
         except OSError:
             pass
     return False
+
+
+def unity_live_dead(root, entry=None):
+    """BepInEx لم يعمل في آخر تشغيل لنسخة Unity أصلية (ماك/لينكس عبر run_bepinex.sh): الترجمة أثناء اللعب لا تصل،
+    فتُكتب داخل ملفات اللعبة (تقرير Stuck at Home: الماك، Unity 2022.3، لا LogOutput.log، 15707 نص لم يظهر منها شيء)."""
+    e = entry if entry is not None else ({} if not root else (lib_get(root) or {}))
+    return bool(e.get("live_failed")) and os.path.isfile(os.path.join(root or "", "run_bepinex.sh"))
 
 
 def ue_live_active(root):
