@@ -1394,6 +1394,24 @@ def drive():
         assert "إصدارك الحالي" in _all and ("تحديث كبير" in _all or "إصلاح سريع" in _all), _all[:300]
         shot(w, "settings-notes")
         ok("✔ ملاحظات التحديث في الإعدادات")
+        # بطاقة «ما الجديد» بعد التحديث: زرها يفتح قسم الملاحظات
+        w.show_settings("general")
+        yield 150
+        _old = app_mod.PATCH_NOTES[1]["v"] if len(app_mod.PATCH_NOTES) > 1 else None
+        _card = w.show_update_card(_old)
+        yield 200
+        assert _card is not None and _card.isVisible(), "بطاقة ما الجديد لم تظهر"
+        shot(w, "update-card")
+        _nb = [b_ for b_ in _card.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "ما الجديد"]
+        assert _nb, "زر «ما الجديد» غير موجود في البطاقة"
+        _nb[0].click()
+        yield 400
+        _h1 = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH1" and l_.isVisible()]
+        assert "ملاحظات التحديث" in _h1, "زر «ما الجديد» لم يفتح ملاحظات التحديث: %s" % _h1
+        assert w.show_update_card(app_mod.VERSION) is None
+        for t_ in list(w._toasts):
+            t_.dismiss()
+        ok("✔ بطاقة ما الجديد بعد التحديث")
         for key in ("translate", "general", "big", "updates", "storage", "about"):
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)

@@ -79,6 +79,13 @@ if cfg.get("start_page") == "last" and not big_wanted():  # الصفحة عند 
             QtCore.QTimer.singleShot(350, lambda p=_last["path"]: w.open_game(p))
     except Exception:  # noqa
         pass
+if cfg.get("notes_seen") != VERSION:  # بطاقة «ما الجديد» مرة واحدة بعد كل تحديث (لا تظهر لمستخدم جديد)
+    _seen = cfg.get("notes_seen")
+    _new_user = not cfg.get("onboarded")
+    cfg["notes_seen"] = VERSION
+    save_cfg(cfg)
+    if not _new_user:
+        QtCore.QTimer.singleShot(2400, lambda s=_seen: w.show_update_card(s))
 if not cfg.get("onboarded"):
     def _onb():
         cfg["onboarded"] = True

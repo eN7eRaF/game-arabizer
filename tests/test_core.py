@@ -4465,6 +4465,13 @@ class PatchNotes(unittest.TestCase):
         self.assertTrue(n["items"] and all(i.strip() for i in n["items"]))
         self.assertEqual(APP.PATCH_NOTES[0]["v"], APP.VERSION)
 
+    def test_since(self):
+        vs = lambda ns: [n["v"] for n in ns]  # noqa: E731
+        self.assertEqual(vs(APP.patch_notes_since("5.119.0", "5.119.2")), ["5.119.2", "5.119.1"])
+        self.assertEqual(vs(APP.patch_notes_since(None, "5.119.2")), ["5.119.2"])
+        self.assertEqual(APP.patch_notes_since("5.119.2", "5.119.2"), [])
+        self.assertEqual(vs(APP.patch_notes_since("5.117.0", "5.117.1")), ["5.117.1"])
+
     def test_kind_and_order(self):
         self.assertEqual(APP.patch_kind({"v": "5.120.0"}), "big")
         self.assertEqual(APP.patch_kind({"v": "5.119.2"}), "hotfix")

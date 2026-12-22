@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.120.0"
+VERSION = "5.121.0"
 
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
 # أضف سجلاً لكل إصدار جديد في أول القائمة (الفحص يرفض إصداراً بلا ملاحظات). اكتب للاعب لا للمطور:
@@ -39,6 +39,9 @@ VERSION = "5.120.0"
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.121.0", "date": "2026-12-22", "items": [
+        "بعد كل تحديث تظهر بطاقة قصيرة بما تغيّر، وزر يفتح «ملاحظات التحديث».",
+    ]},
     {"v": "5.120.0", "date": "2026-12-22", "items": [
         "قسم «ملاحظات التحديث» في الإعدادات: ما تغيّر في كل إصدار، وهل يحتاج إعادة تعريب ألعابك.",
     ]},
@@ -95,6 +98,20 @@ def patch_kind(n):
         return n["kind"]
     parts = (n.get("v") or "").split(".")
     return "big" if len(parts) < 3 or parts[2] == "0" else "hotfix"
+
+
+def _vt(v):
+    try:
+        return tuple(int(x) for x in (v or "").split("."))
+    except ValueError:
+        return ()
+
+
+def patch_notes_since(seen, version=None):
+    """ملاحظات الإصدارات الأحدث من seen حتى الإصدار الحالي (الأحدث أولاً). seen فارغ = الإصدار الحالي وحده."""
+    v = _vt(version or VERSION)
+    low = _vt(seen) if seen else tuple(x - (1 if i == len(v) - 1 else 0) for i, x in enumerate(v))
+    return [n for n in PATCH_NOTES if low < _vt(n.get("v")) <= v]
 
 
 def patch_notes_for(version=None):
@@ -45898,6 +45915,23 @@ def qt_gui():
             return rows_card(rows)
 
 
+        def show_update_card(self, seen):
+            """بطاقة مرة واحدة بعد التحديث: ما تغيّر منذ آخر إصدار رآه المستخدم، وتنبيه إعادة التعريب، وزر للملاحظات."""
+            notes = patch_notes_since(seen)
+            if not notes:
+                return None
+            big = any(patch_kind(n) == "big" for n in notes)
+            items = [it for n in notes for it in n.get("items", [])]
+            body = "\n".join("• " + it for it in items[:2])
+            if len(items) > 2:
+                body += "\nو%d تغييرات أخرى." % (len(items) - 2)
+            if any(n.get("rearabize") for n in notes):
+                body += "\n↻ أعد تعريب ألعابك المعرّبة من قبل ليصلها الإصلاح."
+            self.toast("تحديث %s · %s" % (VERSION, "تحديث كبير" if big else "إصلاح سريع"), body, "ok",
+                       [("ما الجديد", lambda: self.show_settings("notes")), ("حسناً", lambda: None)], 14000)
+            return (getattr(self, "_toasts", None) or [None])[-1]
+
+
         def build_about_section(self, srow, rows_card):
             box = QtWidgets.QWidget()
             v = QtWidgets.QVBoxLayout(box)
@@ -46162,7 +46196,7 @@ def qt_gui():
             self.refresh_library()
 
 
-        SETTINGS_KEEP = ("glossary", "notes", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
+        SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
                          "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app", "win_proton")
 
 
@@ -49113,6 +49147,13 @@ def qt_gui():
                 QtCore.QTimer.singleShot(350, lambda p=_last["path"]: w.open_game(p))
         except Exception:  # noqa
             pass
+    if cfg.get("notes_seen") != VERSION:  # بطاقة «ما الجديد» مرة واحدة بعد كل تحديث (لا تظهر لمستخدم جديد)
+        _seen = cfg.get("notes_seen")
+        _new_user = not cfg.get("onboarded")
+        cfg["notes_seen"] = VERSION
+        save_cfg(cfg)
+        if not _new_user:
+            QtCore.QTimer.singleShot(2400, lambda s=_seen: w.show_update_card(s))
     if not cfg.get("onboarded"):
         def _onb():
             cfg["onboarded"] = True
@@ -50894,7 +50935,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 36), ('core/startup_guard.py', 104), ('core/telemetry.py', 385), ('core/safe_archive.py', 607), ('core/arabic_text.py', 754), ('engines/formats_basic.py', 1229), ('engines/renpy_qsp_formats.py', 1657), ('engines/rgss_formats.py', 2397), ('engines/twine_tyrano_godot_formats.py', 3603), ('engines/more_engines.py', 3990), ('engines/web_story.py', 4752), ('engines/gamemaker.py', 4977), ('engines/system4.py', 5557), ('engines/electron_js.py', 5948), ('engines/pgmmv.py', 6406), ('translation/translator.py', 6746), ('engines/presets_detect.py', 7612), ('engines/html_unreal_wolf.py', 8071), ('engines/godot_kirikiri.py', 9415), ('engines/libgdx_java.py', 10205), ('platform/install_patches.py', 10892), ('engines/unity_infile.py', 11979), ('engines/fonts_live_hooks.py', 13951), ('engines/renpy_runtime.py', 15565), ('engines/renpy_web.py', 16550), ('translation/original_mode.py', 16654), ('translation/names_live_server.py', 16803), ('translation/controller.py', 17412), ('library/library.py', 18347), ('library/covers_sgdb.py', 19245), ('library/youtube.py', 20358), ('library/versions_discovery.py', 20500), ('library/stores.py', 21079), ('library/storage.py', 22160), ('library/downloads.py', 22352), ('library/game_versions.py', 22943), ('library/shops.py', 23106), ('runners/wine_nwjs.py', 23683), ('runners/qsp_mkxp.py', 24532), ('runners/godot_runner.py', 25879), ('runners/love_nw_runner.py', 26021), ('runners/electron_runner.py', 26202), ('support/reports.py', 26319), ('engines/renpy_sdk_xunity.py', 27035), ('translation/arabize_game.py', 27635), ('screen/screen_core.py', 28106), ('ui/cli.py', 30061), ('ui/tk_gui.py', 30126), ('ui/qt_config.py', 30691), ('ui/qt_start.py', 31224), ('ui/widgets_basic.py', 31411), ('ui/widgets_pages.py', 33403), ('bigscreen/big_shelf.py', 35261), ('ui/screen_overlay.py', 35579), ('ui/web_portal.py', 36361), ('ui/main_window.py', 36412), ('bigscreen/main_bigscreen.py', 36753), ('ui/main_library.py', 36893), ('ui/main_game_page.py', 37669), ('ui/main_game_quality.py', 38695), ('ui/main_operations.py', 38856), ('ui/main_downloads.py', 40160), ('ui/main_game_update.py', 40726), ('ui/main_play.py', 40975), ('ui/main_screen.py', 41497), ('update/main_update.py', 42033), ('ui/main_accounts_media.py', 42178), ('ui/main_stores.py', 42974), ('ui/main_shops.py', 43681), ('ui/main_web.py', 44350), ('ui/main_pages.py', 44596), ('ui/main_settings_extra.py', 45715), ('ui/main_nav.py', 46228), ('ui/main_jobs.py', 46438), ('ui/main_editor.py', 47195), ('ui/main_shared.py', 47573), ('bigscreen/gamepad.py', 47899), ('ui/qt_run.py', 49036), ('update/runtime_update.py', 49203), ('update/web_helper.py', 49418), ('update/sync.py', 49790), ('library/shared_library.py', 50020), ('update/icons.py', 50436), ('update/launch.py', 50898)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 36), ('core/startup_guard.py', 121), ('core/telemetry.py', 402), ('core/safe_archive.py', 624), ('core/arabic_text.py', 771), ('engines/formats_basic.py', 1246), ('engines/renpy_qsp_formats.py', 1674), ('engines/rgss_formats.py', 2414), ('engines/twine_tyrano_godot_formats.py', 3620), ('engines/more_engines.py', 4007), ('engines/web_story.py', 4769), ('engines/gamemaker.py', 4994), ('engines/system4.py', 5574), ('engines/electron_js.py', 5965), ('engines/pgmmv.py', 6423), ('translation/translator.py', 6763), ('engines/presets_detect.py', 7629), ('engines/html_unreal_wolf.py', 8088), ('engines/godot_kirikiri.py', 9432), ('engines/libgdx_java.py', 10222), ('platform/install_patches.py', 10909), ('engines/unity_infile.py', 11996), ('engines/fonts_live_hooks.py', 13968), ('engines/renpy_runtime.py', 15582), ('engines/renpy_web.py', 16567), ('translation/original_mode.py', 16671), ('translation/names_live_server.py', 16820), ('translation/controller.py', 17429), ('library/library.py', 18364), ('library/covers_sgdb.py', 19262), ('library/youtube.py', 20375), ('library/versions_discovery.py', 20517), ('library/stores.py', 21096), ('library/storage.py', 22177), ('library/downloads.py', 22369), ('library/game_versions.py', 22960), ('library/shops.py', 23123), ('runners/wine_nwjs.py', 23700), ('runners/qsp_mkxp.py', 24549), ('runners/godot_runner.py', 25896), ('runners/love_nw_runner.py', 26038), ('runners/electron_runner.py', 26219), ('support/reports.py', 26336), ('engines/renpy_sdk_xunity.py', 27052), ('translation/arabize_game.py', 27652), ('screen/screen_core.py', 28123), ('ui/cli.py', 30078), ('ui/tk_gui.py', 30143), ('ui/qt_config.py', 30708), ('ui/qt_start.py', 31241), ('ui/widgets_basic.py', 31428), ('ui/widgets_pages.py', 33420), ('bigscreen/big_shelf.py', 35278), ('ui/screen_overlay.py', 35596), ('ui/web_portal.py', 36378), ('ui/main_window.py', 36429), ('bigscreen/main_bigscreen.py', 36770), ('ui/main_library.py', 36910), ('ui/main_game_page.py', 37686), ('ui/main_game_quality.py', 38712), ('ui/main_operations.py', 38873), ('ui/main_downloads.py', 40177), ('ui/main_game_update.py', 40743), ('ui/main_play.py', 40992), ('ui/main_screen.py', 41514), ('update/main_update.py', 42050), ('ui/main_accounts_media.py', 42195), ('ui/main_stores.py', 42991), ('ui/main_shops.py', 43698), ('ui/main_web.py', 44367), ('ui/main_pages.py', 44613), ('ui/main_settings_extra.py', 45732), ('ui/main_nav.py', 46262), ('ui/main_jobs.py', 46472), ('ui/main_editor.py', 47229), ('ui/main_shared.py', 47607), ('bigscreen/gamepad.py', 47933), ('ui/qt_run.py', 49070), ('update/runtime_update.py', 49244), ('update/web_helper.py', 49459), ('update/sync.py', 49831), ('library/shared_library.py', 50061), ('update/icons.py', 50477), ('update/launch.py', 50939)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
