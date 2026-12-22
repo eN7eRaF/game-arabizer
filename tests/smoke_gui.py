@@ -1384,6 +1384,16 @@ def drive():
                 os.environ["ARABIZER_NO_TELEMETRY"] = _ne
         w.tel_cb.setChecked(True)
         yield 100
+        # ملاحظات التحديث: قسم بعد «التحديثات»، فيه الإصدار الحالي بنوعه
+        assert "notes" in w.set_secs, "قسم «ملاحظات التحديث» غير موجود"
+        w.show_settings("notes")
+        yield 300
+        _vis = [l_.text() for l_ in w.findChildren(QtWidgets.QLabel) if l_.isVisible()]
+        _all = " | ".join(_vis)
+        assert app_mod.VERSION + " · " in _all, "الإصدار الحالي غير ظاهر في الملاحظات: %s" % _all[:300]
+        assert "إصدارك الحالي" in _all and ("تحديث كبير" in _all or "إصلاح سريع" in _all), _all[:300]
+        shot(w, "settings-notes")
+        ok("✔ ملاحظات التحديث في الإعدادات")
         for key in ("translate", "general", "big", "updates", "storage", "about"):
             assert key in w.set_secs, "قسم «%s» غير موجود في الإعدادات" % key
             w.show_settings(key)

@@ -1,5 +1,6 @@
 # ترتيب وحدات arabizer.py — tools/build.py يجمعها بهذا الترتيب في ملف واحد
 core/header.py
+core/patch_notes.py
 core/startup_guard.py
 core/telemetry.py
 core/safe_archive.py

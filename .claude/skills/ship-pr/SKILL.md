@@ -15,6 +15,7 @@ description: دورة إرسال أي تعديل في «معرّب الألعا�
 ## 2. الإصدار والبناء والفحص
 ```
 sed -i 's/^VERSION = "X"/VERSION = "Y"/' src/core/header.py     # تصحيح: ‎+0.0.1‎، ميزة: ‎+0.1.0‎
+# ثم سجل الإصدار Y في أول PATCH_NOTES (src/core/patch_notes.py): ما تغيّر للاعب، و"rearabize": True إن لزم
 python3 tools/build.py && python3 tools/build.py --check
 python3 tools/code_health.py          # يجب «0 ملاحظة»: لا أسماء مكررة ولا كود ميت جديد
 python3 tests/test_core.py            # OK — أخطاء الشبكة (notofonts …) في المخرجات طبيعية هنا
