@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.117.1"
+VERSION = "5.118.0"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -3852,6 +3852,8 @@ def handler_for(path):
         return LuaHandler()
     if ext == ".ain":
         return System4Handler()
+    if ext in (".json", ".js") and is_ink_file(path):
+        return InkHandler()
     if ext == ".json":
         return RpgMakerHandler() if RPGM_FILES.match(base) else JsonHandler()
     if ext in (".csv", ".tsv"):
@@ -3880,6 +3882,9 @@ def handler_for(path):
         return QspHandler()
     if ext in (".ini", ".properties", ".cfg", ".lang"):
         return KvHandler()
+    if ext == ".txt" and os.path.basename(os.path.dirname(path)) == "scenes" and \
+            cs_scenes_dir(os.path.dirname(os.path.dirname(path))):  # ChoiceScript: scenes/startup.txt فيه *create
+        return ChoiceScriptHandler()
     if ext == ".txt":
         txt, _ = _read_text(path)
         lines = [l for l in txt.splitlines() if l.strip() and not l.strip().startswith(("//", "#", ";"))]
@@ -4669,6 +4674,231 @@ class VnJsonHandler(JsonHandler):
         if key in VNJSON_KEYS or (self.names and key == "name"):
             return bool(re.search(r"[A-Za-z]{2,}", value)) and not re.match(r"^[\w-]+:[\w-]", value)
         return False
+# ---------------- قصص الويب التفاعلية: ChoiceScript و ink (inkle) ----------------
+# كلاهما يُعرض في المتصفح (NW.js / Electron) فيشكّل العربية بنفسه: النص يُكتب منطقياً (mode "none")
+# ويُضاف للصفحة اتجاه من اليمين لليسار.
+
+WEB_RTL_STYLE = ('<style id="arabizer-rtl">body{direction:rtl}#text,#main,#story,.story,p,li,label,button'
+                 '{direction:rtl;text-align:right}</style>')
+
+
+def web_rtl_inject(index_html, root, log=print):
+    """يضيف اتجاه اليمين لليسار لصفحة اللعبة (مع نسخة احتياطية من الأصل). يعيد True إن عدّلها."""
+    try:
+        txt, bom = _read_text(index_html)
+    except OSError:
+        return False
+    if 'id="arabizer-rtl"' in txt:
+        return False
+    i = txt.lower().find("</head>")
+    if i < 0:
+        i = txt.lower().find("<body")
+    if i < 0:
+        return False
+    _backup_once(root, index_html)
+    _write_text(index_html, txt[:i] + WEB_RTL_STYLE + txt[i:], bom)
+    log("اتجاه الصفحة من اليمين لليسار: %s" % os.path.relpath(index_html, root))
+    return True
+
+
+# ---------- ChoiceScript (Choice of Games / Hosted Games) ----------
+CS_CANDS = (("mygame",), ("web", "mygame"), (), ("resources", "app", "mygame"), ("resources", "app"),
+            ("www", "mygame"))
+# أوامر يتبعها نص يظهر للاعب
+CS_TEXT_CMDS = ("page_break", "finish", "title", "link_button")
+# أوامر يأتي بعد شرطها خيار «#نص»
+CS_OPT_RE = re.compile(r"^(\s*\*(?:if|elseif|elsif|else|selectable_if|disable_reuse|hide_reuse|allow_reuse)\b[^#\n]*?#)(.*)$")
+# كتل أسطرها المزاحة ليست نصاً للعرض (أسماء المشاهد، جدول الإحصاءات، الإنجازات)
+CS_SKIP_BLOCKS = ("scene_list", "stat_chart", "achievement", "comment", "create_array", "params")
+
+
+def cs_scenes_dir(f):
+    for c in CS_CANDS:
+        d = os.path.join(f, *(c + ("scenes",)))
+        st = os.path.join(d, "startup.txt")
+        if os.path.isfile(st):
+            try:
+                with open(st, encoding="utf-8", errors="replace") as fh:
+                    head = fh.read(200000)
+            except OSError:
+                continue
+            if re.search(r"(?m)^\s*\*(create|scene_list)\b", head):
+                return d
+    return None
+
+
+def detect_choicescript(f, names):
+    d = cs_scenes_dir(f)
+    if not d:
+        return None
+    files = sorted(os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".txt"))
+    return {"engine": "choicescript", "label": ENGINE_PRESETS["choicescript"][0], "root": f, "files": files,
+            "note": "", "scenes_dir": d}
+
+
+def _cs_index(info):
+    """صفحة اللعبة: index.html بجانب مجلد mygame أو داخله."""
+    d = info.get("scenes_dir") or cs_scenes_dir(info["root"])
+    if not d:
+        return None
+    for c in (os.path.dirname(os.path.dirname(d)), os.path.dirname(d)):
+        p = os.path.join(c, "index.html")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+class ChoiceScriptHandler(Handler):
+    """مشاهد ChoiceScript: كل سطر نثر نصٌّ، و«#» خيار، و«*» أمر (يُترك إلا ما يعرض نصاً).
+    الإزاحة في أول السطر جزء من منطق اللعبة فتبقى كما هي حرفياً."""
+    name = "ChoiceScript"
+
+    def _items(self, txt):
+        block = None  # (إزاحة أمر الكتلة) لتجاوز أسطرها المزاحة
+        for i, line in enumerate(txt.splitlines()):
+            s = line.strip()
+            ind = len(line) - len(line.lstrip())
+            if not s:
+                continue
+            if block is not None:
+                if ind > block:
+                    continue
+                block = None
+            if s.startswith("*"):
+                cmd = re.match(r"\*(\w+)\s*(.*)$", s)
+                if not cmd:
+                    continue
+                name, rest = cmd.group(1).lower(), cmd.group(2)
+                if name in CS_SKIP_BLOCKS:
+                    block = ind
+                    continue
+                if name in CS_TEXT_CMDS and rest.strip():
+                    k = line.index(rest)
+                    yield i, line[:k], rest, ""
+                    continue
+                m = CS_OPT_RE.match(line)
+                if m and m.group(2).strip():
+                    yield i, m.group(1), m.group(2), ""
+                continue
+            if s.startswith("#"):
+                k = line.index("#") + 1
+                yield i, line[:k], line[k:], ""
+                continue
+            yield i, line[:ind], s, ""
+
+    def extract(self, path):
+        txt, _ = _read_text(path)
+        out = []
+        for i, _pre, text, _ in self._items(txt):
+            if looks_translatable(text.strip()) or (len(text.split()) > 1 and _has_words(text)):
+                out.append((str(i), text.strip()))
+        return out
+
+    def write(self, path, out_path, tr):
+        txt, bom = _read_text(path)
+        nl = "\r\n" if "\r\n" in txt else "\n"
+        lines = txt.splitlines()
+        for i, pre, text, _ in list(self._items(txt)):
+            t = tr.get(str(i))
+            if t is None:
+                continue
+            lead = text[:len(text) - len(text.lstrip())]
+            lines[i] = pre + lead + re.sub(r"\s*\n\s*", " ", t).strip()
+        _write_text(out_path, nl.join(lines) + (nl if txt.endswith(("\n", "\r")) else ""), bom)
+
+
+# ---------- ink (inkle) بنسخة الويب: القصة JSON داخل ملف js ----------
+INK_MARK = '"inkVersion"'
+
+
+def ink_story_files(f):
+    """ملفات القصة المترجمة: ‎.js‎ أو ‎.json‎ فيها «inkVersion» (قالب Inky: <اسم>.js بجانب ink.js وmain.js)."""
+    out = []
+    for c in ((), ("resources", "app"), ("www",)):
+        d = os.path.join(f, *c)
+        if not os.path.isfile(os.path.join(d, "index.html")):
+            continue
+        for dp, ds, fs in os.walk(d):
+            ds[:] = [x for x in ds if x not in ("node_modules", BACKUP_DIR) and not x.startswith(".")]
+            if dp.count(os.sep) - d.count(os.sep) > 2:
+                ds[:] = []
+            for n in fs:
+                if not n.lower().endswith((".js", ".json")) or n.lower() in ("ink.js", "ink-full.js", "main.js") \
+                        or n.lower().endswith(".min.js"):
+                    continue
+                p = os.path.join(dp, n)
+                try:
+                    if os.path.getsize(p) > 60_000_000:
+                        continue
+                    with open(p, encoding="utf-8", errors="replace") as fh:
+                        if INK_MARK in fh.read(4096):
+                            out.append(p)
+                except OSError:
+                    pass
+        if out:
+            return d, sorted(out)
+    return None, []
+
+
+def detect_inkweb(f, names):
+    d, files = ink_story_files(f)
+    if not files:
+        return None
+    return {"engine": "inkweb", "label": ENGINE_PRESETS["inkweb"][0], "root": f, "files": files, "note": "",
+            "web_dir": d}
+
+
+def is_ink_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return INK_MARK in fh.read(4096)
+    except OSError:
+        return False
+
+
+class InkHandler(Handler):
+    """نصوص ink المترجمة: كل نص يُعرض يبدأ بـ «^» داخل قوائم المحتوى. ما حولها (الكود والمتغيرات) لا يُلمس."""
+    name = "ink (inkle)"
+
+    def _load(self, path):
+        txt, bom = _read_text(path)
+        a = txt.find("{")
+        k = txt.find(INK_MARK)
+        a = txt.rfind("{", 0, k + 1) if k >= 0 else a
+        data, b = json.JSONDecoder().raw_decode(txt, a)
+        return txt, bom, a, b, data
+
+    def _walk(self, node, path):
+        if isinstance(node, list):
+            for i, v in enumerate(node):
+                if isinstance(v, str):
+                    if v.startswith("^") and v[1:].strip():
+                        yield path + [i], v[1:]
+                else:
+                    yield from self._walk(v, path + [i])
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                if not isinstance(v, str):
+                    yield from self._walk(v, path + [k])
+
+    def extract(self, path):
+        _, _, _, _, data = self._load(path)
+        return [(json.dumps(p, ensure_ascii=False), v.strip()) for p, v in self._walk(data, [])
+                if looks_translatable(v.strip()) or _has_words(v)]
+
+    def write(self, path, out_path, tr):
+        txt, bom, a, b, data = self._load(path)
+        for p, v in list(self._walk(data, [])):
+            t = tr.get(json.dumps(p, ensure_ascii=False))
+            if t is None:
+                continue
+            node = data
+            for k in p[:-1]:
+                node = node[k]
+            lead, trail = v[:len(v) - len(v.lstrip())], v[len(v.rstrip()):]
+            node[p[-1]] = "^" + lead + re.sub(r"\s*\n\s*", " ", t).strip() + trail
+        out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        _write_text(out_path, txt[:a] + out + txt[b:], bom)
 # =====================================================================
 # AliceSoft System 4 (Dohna Dohna، Rance X، Evenicle 2 …)
 # النصوص: قسم MSG1 (أو MSG0) داخل ‎.ain‎ (مضغوط zlib بترويسة AI2). المحرك يكتب بترميز Shift-JIS ولا يعرف
@@ -6749,7 +6979,9 @@ ENGINE_PRESETS = {
     "rm2k": ("RPG Maker 2000 / 2003 (EasyRPG)", "reshape_reverse"),
     "system4": ("AliceSoft System 4", "none"),
     "electron": ("Electron (HTML/JS)", "none"),
-    "pgmmv": ("Pixel Game Maker MV", "reshape_reverse"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
+    "pgmmv": ("Pixel Game Maker MV", "reshape_reverse"),
+    "choicescript": ("ChoiceScript (قصص الخيارات)", "none"),
+    "inkweb": ("ink / Inky (قصة ويب)", "none"),  # المعالجة داخل System4Handler (تشكيل + عكس + رموز الخط)
     "custom": ("مخصص", None),
 }
 
@@ -7000,6 +7232,10 @@ def detect_game(folder):
         return r
     # --- قصة HTML بملفات JSON (vn-project) ---
     r = detect_vnjson(f, names)
+    if r:
+        return r
+    # --- ChoiceScript (Choice of Games / Hosted Games) و ink بنسخة الويب ---
+    r = detect_choicescript(f, names) or detect_inkweb(f, names)
     if r:
         return r
     # --- Construct 2 / 3 ---
@@ -9038,6 +9274,11 @@ def prepare_in_place(info, log=print):
 def finish_in_place(info, proj, mode, wrap=0, strip_harakat=False, log=print):
     n = proj.export(None, mode, wrap, strip_harakat, log=log)
     proj.save_memory(os.path.join(info["root"], BACKUP_DIR, "memory.json"))
+    if info["engine"] in ("choicescript", "inkweb"):
+        idx = _cs_index(info) if info["engine"] == "choicescript" else \
+            os.path.join(info.get("web_dir") or info["root"], "index.html")
+        if idx and os.path.isfile(idx):
+            web_rtl_inject(idx, info["root"], log)
     if info["engine"] == "rpgmaker" and info.get("data_dir"):
         for _dd in info.get("data_dirs") or [info["data_dir"]]:
             install_rpgmaker_font(_dd, info["root"], log)
@@ -20054,6 +20295,15 @@ def find_launch(entry):
     if entry.get("engine") == "vnjson" or _vnjson_root(os.path.join(root, "data", "x.json")):
         if os.path.isfile(os.path.join(root, "index.html")) and entry.get("native") is not False:
             return {"kind": "nwjs", "target": root, "html_app": True}
+    if entry.get("engine") in ("choicescript", "inkweb") and entry.get("native") is not False:
+        try:
+            _wi = detect_game(root)
+        except Exception:  # noqa
+            _wi = {}
+        _ix = _cs_index(_wi) if _wi.get("engine") == "choicescript" else \
+            os.path.join(_wi.get("web_dir") or root, "index.html") if _wi.get("engine") == "inkweb" else None
+        if _ix and os.path.isfile(_ix):
+            return {"kind": "nwjs", "target": os.path.dirname(_ix), "html_app": True}
     if entry.get("engine") == "twine":
         h = [os.path.join(root, n) for n in names if n.lower().endswith((".html", ".htm"))]
         h = [x for x in h if is_twine_html(x)]
@@ -49850,7 +50100,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3910), ('engines/system4.py', 4672), ('engines/electron_js.py', 5063), ('engines/pgmmv.py', 5521), ('translation/translator.py', 5861), ('engines/presets_detect.py', 6727), ('engines/html_unreal_wolf.py', 7176), ('engines/godot_kirikiri.py', 8520), ('engines/libgdx_java.py', 9305), ('platform/install_patches.py', 9992), ('engines/unity_infile.py', 11079), ('engines/fonts_live_hooks.py', 13051), ('engines/renpy_runtime.py', 14617), ('engines/renpy_web.py', 15602), ('translation/original_mode.py', 15706), ('translation/names_live_server.py', 15855), ('translation/controller.py', 16464), ('library/library.py', 17399), ('library/covers_sgdb.py', 18297), ('library/youtube.py', 19410), ('library/versions_discovery.py', 19552), ('library/stores.py', 20122), ('library/storage.py', 21203), ('library/downloads.py', 21395), ('library/game_versions.py', 21986), ('library/shops.py', 22149), ('runners/wine_nwjs.py', 22726), ('runners/qsp_mkxp.py', 23575), ('runners/godot_runner.py', 24922), ('runners/love_nw_runner.py', 25064), ('runners/electron_runner.py', 25245), ('support/reports.py', 25362), ('engines/renpy_sdk_xunity.py', 26049), ('translation/arabize_game.py', 26649), ('screen/screen_core.py', 27120), ('ui/cli.py', 29075), ('ui/tk_gui.py', 29140), ('ui/qt_config.py', 29705), ('ui/qt_start.py', 30237), ('ui/widgets_basic.py', 30424), ('ui/widgets_pages.py', 32416), ('bigscreen/big_shelf.py', 34274), ('ui/screen_overlay.py', 34592), ('ui/web_portal.py', 35374), ('ui/main_window.py', 35425), ('bigscreen/main_bigscreen.py', 35766), ('ui/main_library.py', 35906), ('ui/main_game_page.py', 36682), ('ui/main_game_quality.py', 37708), ('ui/main_operations.py', 37869), ('ui/main_downloads.py', 39173), ('ui/main_game_update.py', 39739), ('ui/main_play.py', 39988), ('ui/main_screen.py', 40479), ('update/main_update.py', 41015), ('ui/main_accounts_media.py', 41160), ('ui/main_stores.py', 41956), ('ui/main_shops.py', 42663), ('ui/main_web.py', 43332), ('ui/main_pages.py', 43578), ('ui/main_settings_extra.py', 44695), ('ui/main_nav.py', 45184), ('ui/main_jobs.py', 45394), ('ui/main_editor.py', 46151), ('ui/main_shared.py', 46529), ('bigscreen/gamepad.py', 46855), ('ui/qt_run.py', 47992), ('update/runtime_update.py', 48159), ('update/web_helper.py', 48374), ('update/sync.py', 48746), ('library/shared_library.py', 48976), ('update/icons.py', 49392), ('update/launch.py', 49854)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3915), ('engines/web_story.py', 4677), ('engines/system4.py', 4902), ('engines/electron_js.py', 5293), ('engines/pgmmv.py', 5751), ('translation/translator.py', 6091), ('engines/presets_detect.py', 6957), ('engines/html_unreal_wolf.py', 7412), ('engines/godot_kirikiri.py', 8756), ('engines/libgdx_java.py', 9546), ('platform/install_patches.py', 10233), ('engines/unity_infile.py', 11320), ('engines/fonts_live_hooks.py', 13292), ('engines/renpy_runtime.py', 14858), ('engines/renpy_web.py', 15843), ('translation/original_mode.py', 15947), ('translation/names_live_server.py', 16096), ('translation/controller.py', 16705), ('library/library.py', 17640), ('library/covers_sgdb.py', 18538), ('library/youtube.py', 19651), ('library/versions_discovery.py', 19793), ('library/stores.py', 20372), ('library/storage.py', 21453), ('library/downloads.py', 21645), ('library/game_versions.py', 22236), ('library/shops.py', 22399), ('runners/wine_nwjs.py', 22976), ('runners/qsp_mkxp.py', 23825), ('runners/godot_runner.py', 25172), ('runners/love_nw_runner.py', 25314), ('runners/electron_runner.py', 25495), ('support/reports.py', 25612), ('engines/renpy_sdk_xunity.py', 26299), ('translation/arabize_game.py', 26899), ('screen/screen_core.py', 27370), ('ui/cli.py', 29325), ('ui/tk_gui.py', 29390), ('ui/qt_config.py', 29955), ('ui/qt_start.py', 30487), ('ui/widgets_basic.py', 30674), ('ui/widgets_pages.py', 32666), ('bigscreen/big_shelf.py', 34524), ('ui/screen_overlay.py', 34842), ('ui/web_portal.py', 35624), ('ui/main_window.py', 35675), ('bigscreen/main_bigscreen.py', 36016), ('ui/main_library.py', 36156), ('ui/main_game_page.py', 36932), ('ui/main_game_quality.py', 37958), ('ui/main_operations.py', 38119), ('ui/main_downloads.py', 39423), ('ui/main_game_update.py', 39989), ('ui/main_play.py', 40238), ('ui/main_screen.py', 40729), ('update/main_update.py', 41265), ('ui/main_accounts_media.py', 41410), ('ui/main_stores.py', 42206), ('ui/main_shops.py', 42913), ('ui/main_web.py', 43582), ('ui/main_pages.py', 43828), ('ui/main_settings_extra.py', 44945), ('ui/main_nav.py', 45434), ('ui/main_jobs.py', 45644), ('ui/main_editor.py', 46401), ('ui/main_shared.py', 46779), ('bigscreen/gamepad.py', 47105), ('ui/qt_run.py', 48242), ('update/runtime_update.py', 48409), ('update/web_helper.py', 48624), ('update/sync.py', 48996), ('library/shared_library.py', 49226), ('update/icons.py', 49642), ('update/launch.py', 50104)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
