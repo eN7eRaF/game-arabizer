@@ -319,6 +319,8 @@ def handler_for(path):
         return LuaHandler()
     if ext == ".ain":
         return System4Handler()
+    if ext in (".json", ".js") and is_ink_file(path):
+        return InkHandler()
     if ext == ".json":
         return RpgMakerHandler() if RPGM_FILES.match(base) else JsonHandler()
     if ext in (".csv", ".tsv"):
@@ -347,6 +349,9 @@ def handler_for(path):
         return QspHandler()
     if ext in (".ini", ".properties", ".cfg", ".lang"):
         return KvHandler()
+    if ext == ".txt" and os.path.basename(os.path.dirname(path)) == "scenes" and \
+            cs_scenes_dir(os.path.dirname(os.path.dirname(path))):  # ChoiceScript: scenes/startup.txt فيه *create
+        return ChoiceScriptHandler()
     if ext == ".txt":
         txt, _ = _read_text(path)
         lines = [l for l in txt.splitlines() if l.strip() and not l.strip().startswith(("//", "#", ";"))]
