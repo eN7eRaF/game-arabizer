@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.125.0"
+VERSION = "5.126.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.126.0", "date": "2026-12-22", "items": [
+        "ستيم دك (وضع الألعاب): نافذة ترجمة الشاشة تظهر فوق اللعبة بعد أن كانت لا تظهر.",
+        "ترجمة الشاشة لا تقرأ واجهة Steam نفسها (المكتبة والإشعارات) حين تظهر فوق اللعبة.",
+    ]},
     {"v": "5.125.0", "date": "2026-12-22", "items": [
         "ألعاب WOLF RPG Editor 2.x (مثل Sister Travel) صارت تتعرّب: تُفك أرشيفاتها، والحوار يظهر بالعربية بخط مخصص.",
     ]},
@@ -27857,6 +27861,12 @@ def make_report(entry=None, note=None):
                 node = "error: %s" % e_
             sysinfo.append("Gamescope: session=%s node=%s | Qt=%s | XDG_SESSION_TYPE=%s" % (
                 gamescope_session(), node, os.environ.get("QT_QPA_PLATFORM", ""), os.environ.get("XDG_SESSION_TYPE", "")))
+            try:
+                sysinfo.append("Gamescope displays: DISPLAY=%s root=%s focused_app=%s overlay_on=%s" % (
+                    os.environ.get("DISPLAY"), gamescope_root_display(), gamescope_focused_app(),
+                    gamescope_overlay_display()))
+            except Exception as e_:  # noqa
+                sysinfo.append("Gamescope displays: error %s" % e_)
     except Exception as e:  # noqa
         sysinfo.append("screen check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -30475,7 +30485,16 @@ class _X11:
             cls._inst = cls()
         return cls._inst
 
-    def __init__(self):
+    _by_name = {}
+
+    @classmethod
+    def on(cls, display):
+        """اتصال بشاشة X محددة (وضع الألعاب في ستيم دك فيه أكثر من شاشة: Steam على الأولى والألعاب على غيرها)."""
+        if display not in cls._by_name:
+            cls._by_name[display] = cls(display)
+        return cls._by_name[display]
+
+    def __init__(self, display=None):
         import ctypes
         import ctypes.util
         C = ctypes
@@ -30500,7 +30519,7 @@ class _X11:
                                       C.c_int]
         x.XFlush.argtypes = [C.c_void_p]
         _X11.ignore_errors(x)
-        self.d = x.XOpenDisplay(None)
+        self.d = x.XOpenDisplay(display.encode() if display else None)
         if not self.d:
             raise RuntimeError("لا يوجد عرض X11 (جلسة Wayland؟)")
         self.root = x.XDefaultRootWindow(self.d)
@@ -31236,6 +31255,125 @@ def gamescope_session():
     return sys.platform.startswith("linux") and bool(
         "gamescope" in (e.get("XDG_CURRENT_DESKTOP") or "").lower() or e.get("GAMESCOPE_WAYLAND_DISPLAY")
         or e.get("SteamGamepadUI"))
+
+
+def _disp_norm(d):
+    d = (d or "").strip()
+    return re.sub(r"\.0$", "", d)
+
+
+def gamescope_root_display(_cache={}):  # noqa: B006
+    """شاشة X «الأولى» في gamescope (حيث Steam): الطبقة الخارجية فوق اللعبة تُؤخذ منها فقط
+    (steamcompmgr: externalOverlayWindow = root_ctx->focus.externalOverlayWindow). يعيد ":0" مثلاً أو None."""
+    if "v" in _cache:
+        return _cache["v"]
+    found, fallback = None, None
+    for n in range(0, 6):
+        name = ":%d" % n
+        try:
+            x = _X11.on(name)
+        except Exception:  # noqa
+            continue
+        with x.lock:
+            sid = x.prop(x.root, "GAMESCOPE_XWAYLAND_SERVER_ID")
+            focus = x.prop(x.root, "GAMESCOPE_FOCUSED_APP")
+        if sid is not None and sid and sid[0] == 0:
+            found = name
+            break
+        if focus is not None and fallback is None:
+            fallback = name
+    _cache["v"] = found or fallback
+    return _cache["v"]
+
+
+def gamescope_focused_app():
+    """رقم التطبيق الظاهر في وضع الألعاب (769 = واجهة Steam نفسها)، أو None."""
+    d = gamescope_root_display()
+    if not d:
+        return None
+    try:
+        x = _X11.on(d)
+        with x.lock:
+            v = x.prop(x.root, "GAMESCOPE_FOCUSED_APP")
+        return v[0] if v else None
+    except Exception:  # noqa
+        return None
+
+
+GAMESCOPE_STEAM_APP = 769
+
+
+def gamescope_overlay_display():
+    """الشاشة التي يجب أن تُفتح عليها طبقة الترجمة، إن كانت غير شاشة البرنامج (وإلا None)."""
+    if not gamescope_session():
+        return None
+    root = gamescope_root_display()
+    if root and _disp_norm(root) != _disp_norm(os.environ.get("DISPLAY")):
+        return root
+    return None
+
+
+def overlay_helper_main(argv):
+    """طبقة الترجمة في عملية مستقلة على شاشة gamescope الأولى: تعرض صوراً شفافة يرسمها البرنامج.
+    الأوامر على stdin سطراً سطراً: {"img": PNG بترميز base64} أو {"cmd": "quit"}."""
+    import base64
+    import queue as _q
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtCore import Qt
+    app = QtWidgets.QApplication([sys.argv[0]])
+
+    class Layer(QtWidgets.QWidget):
+        def __init__(self):
+            super().__init__(None)
+            self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                                | Qt.WindowType.Tool | Qt.WindowType.WindowTransparentForInput
+                                | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.X11BypassWindowManagerHint)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.pm = None
+
+        def paintEvent(self, ev):
+            if self.pm is None:
+                return
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawPixmap(self.rect(), self.pm)
+            p.end()
+    w = Layer()
+    w.setGeometry(app.primaryScreen().geometry())
+    ok = x11_overlay_window(int(w.winId()))  # قبل الإظهار: gamescope يقرأ الخاصية عند ظهور النافذة
+    w.show()
+    print(json.dumps({"ready": True, "overlay_prop": ok, "display": os.environ.get("DISPLAY"),
+                      "size": [w.width(), w.height()]}), flush=True)
+    cmds = _q.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            try:
+                cmds.put(json.loads(line))
+            except ValueError:
+                pass
+        cmds.put({"cmd": "quit"})
+    threading.Thread(target=reader, daemon=True).start()
+
+    def poll():
+        last = None
+        while not cmds.empty():
+            c = cmds.get_nowait()
+            if c.get("cmd") == "quit":
+                app.quit()
+                return
+            if "img" in c:
+                last = c
+        if last is not None:
+            img = QtGui.QImage.fromData(base64.b64decode(last["img"]), "PNG")
+            w.pm = QtGui.QPixmap.fromImage(img) if not img.isNull() else None
+            w.update()
+    t = QtCore.QTimer(w)
+    t.timeout.connect(poll)
+    t.start(30)
+    return app.exec()
 
 
 def qt_prefer_xcb(env=None):
@@ -36883,6 +37021,73 @@ def qt_gui():
             self._st = QtCore.QTimer(self)
             self._st.setSingleShot(True)
             self._st.timeout.connect(self.update)
+            self.remote = None  # عملية الطبقة على شاشة gamescope الأولى (ستيم دك)
+            self._dirty = False
+            self._rt = QtCore.QTimer(self)
+            self._rt.timeout.connect(self._remote_push)
+
+        def update(self, *a):
+            super().update(*a)
+            self._dirty = True
+
+        def remote_start(self):
+            """وضع الألعاب: البرنامج على شاشة X غير الأولى فلا يعرض gamescope طبقته. نفتح طبقة صغيرة على الشاشة
+        الأولى وننقل لها صورة الطبقة كلما تغيّرت."""
+            disp = gamescope_overlay_display()
+            screen_log("gamescope: شاشة البرنامج %s، الشاشة الأولى %s، التطبيق الظاهر %s" % (
+                os.environ.get("DISPLAY"), gamescope_root_display(), gamescope_focused_app()))
+            if not disp or self.remote is not None:
+                return False
+            pr = QtCore.QProcess(self)
+            env = QtCore.QProcessEnvironment.systemEnvironment()
+            env.insert("DISPLAY", disp)
+            env.insert("QT_QPA_PLATFORM", "xcb")
+            env.insert("ARABIZER_NO_REDIRECT", "1")
+            pr.setProcessEnvironment(env)
+
+            def out():
+                for ln in bytes(pr.readAllStandardOutput().data()).decode("utf-8", "replace").splitlines():
+                    screen_log("gamescope: طبقة الشاشة الأولى: %s" % ln[:200])
+
+            def err():
+                e = bytes(pr.readAllStandardError().data()).decode("utf-8", "replace").strip()
+                if e:
+                    screen_log("gamescope: طبقة الشاشة الأولى (خطأ): %s" % e[-300:])
+            pr.readyReadStandardOutput.connect(out)
+            pr.readyReadStandardError.connect(err)
+            script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
+            pr.start(sys.executable, [script, "--overlay"])
+            self.remote = pr
+            self._dirty = True
+            self._rt.start(120)
+            screen_log("gamescope: الطبقة تُعرض على الشاشة %s" % disp)
+            return True
+
+        def _remote_push(self):
+            pr = self.remote
+            if pr is None or not self._dirty or pr.state() != QtCore.QProcess.ProcessState.Running:
+                return
+            self._dirty = False
+            import base64
+            img = QtGui.QImage(max(1, self.width()), max(1, self.height()), QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(Qt.GlobalColor.transparent)
+            self.render(img, QtCore.QPoint(), QtGui.QRegion(), QtWidgets.QWidget.RenderFlag.DrawChildren)
+            buf = QtCore.QBuffer()
+            buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+            img.save(buf, "PNG")
+            pr.write((json.dumps({"img": base64.b64encode(bytes(buf.data())).decode("ascii")}) + "\n").encode("ascii"))
+
+        def remote_stop(self):
+            pr, self.remote = self.remote, None
+            self._rt.stop()
+            if pr is None:
+                return
+            try:
+                pr.write(b'{"cmd": "quit"}\n')
+                if not pr.waitForFinished(1500):
+                    pr.kill()
+            except RuntimeError:
+                pass
 
         def native_setup(self):
             """ضبط خاص بكل نظام بعد أن تُنشأ النافذة فعلاً. يعيد True إن كانت الطبقة مستثناة من التصوير."""
@@ -37145,6 +37350,11 @@ def qt_gui():
             self.overlay.show()
             self.overlay.native_setup()
             self.overlay.raise_()
+            if QtGui.QGuiApplication.platformName() == "xcb":
+                try:
+                    self.overlay.remote_start()
+                except Exception as e:  # noqa
+                    screen_log("gamescope: تعذر فتح الطبقة على الشاشة الأولى: %s" % e)
             self.overlay.flash("ترجمة الشاشة تعمل — %s للإيقاف" % screen_hotkey_text(), 4000)
             self.timer.start()
             if not self.mac and self.grab is None:
@@ -37163,6 +37373,7 @@ def qt_gui():
                 pass
             self.memory.save()
             try:
+                self.overlay.remote_stop()
                 self.overlay.hide()
                 self.overlay.deleteLater()
             except RuntimeError:
@@ -37298,6 +37509,10 @@ def qt_gui():
 
         def _work_bg(self, geom):
             try:
+                if gamescope_session() and gamescope_focused_app() == GAMESCOPE_STEAM_APP:
+                    # واجهة Steam فوق اللعبة (المكتبة، القائمة، الإشعارات): لا نقرأها ولا نترجمها
+                    self.main.bridge.ui.emit(lambda: setattr(self, "busy", False))
+                    return
                 t0 = time.time()
                 img = self.grab(self.win)
                 self.t_last_cap = (0.0, time.time() - t0)
@@ -52477,7 +52692,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 150), ('core/telemetry.py', 431), ('core/safe_archive.py', 685), ('core/arabic_text.py', 832), ('engines/formats_basic.py', 1307), ('engines/renpy_qsp_formats.py', 1735), ('engines/rgss_formats.py', 2475), ('engines/twine_tyrano_godot_formats.py', 3681), ('engines/more_engines.py', 4070), ('engines/web_story.py', 4832), ('engines/gamemaker.py', 5057), ('engines/system4.py', 5637), ('engines/electron_js.py', 6058), ('engines/pgmmv.py', 6516), ('translation/translator.py', 6856), ('engines/presets_detect.py', 7722), ('engines/html_unreal_wolf.py', 8193), ('engines/godot_kirikiri.py', 9699), ('engines/artemis.py', 10498), ('engines/libgdx_java.py', 10824), ('platform/install_patches.py', 11511), ('engines/unity_infile.py', 12644), ('engines/fonts_live_hooks.py', 14620), ('engines/renpy_runtime.py', 16234), ('engines/renpy_web.py', 17232), ('translation/original_mode.py', 17336), ('translation/names_live_server.py', 17485), ('translation/controller.py', 18094), ('library/library.py', 19068), ('library/covers_sgdb.py', 20041), ('library/youtube.py', 21154), ('library/versions_discovery.py', 21296), ('library/stores.py', 21875), ('library/storage.py', 22956), ('library/downloads.py', 23148), ('library/dl_engine.py', 23762), ('library/game_versions.py', 24197), ('library/shops.py', 24375), ('runners/wine_nwjs.py', 24952), ('runners/qsp_mkxp.py', 25801), ('runners/godot_runner.py', 27148), ('runners/love_nw_runner.py', 27290), ('runners/electron_runner.py', 27471), ('support/reports.py', 27588), ('engines/renpy_sdk_xunity.py', 28304), ('translation/arabize_game.py', 28904), ('screen/screen_core.py', 29375), ('ui/cli.py', 31330), ('ui/tk_gui.py', 31400), ('ui/qt_config.py', 31965), ('ui/qt_start.py', 32498), ('ui/widgets_basic.py', 32685), ('ui/widgets_pages.py', 34677), ('bigscreen/big_shelf.py', 36535), ('ui/screen_overlay.py', 36853), ('ui/web_portal.py', 37635), ('ui/main_window.py', 37686), ('bigscreen/main_bigscreen.py', 38027), ('ui/main_library.py', 38167), ('ui/main_game_page.py', 38943), ('ui/main_game_quality.py', 39970), ('ui/main_operations.py', 40135), ('ui/main_downloads.py', 41444), ('ui/main_game_update.py', 42042), ('ui/main_play.py', 42295), ('ui/main_screen.py', 42849), ('update/main_update.py', 43385), ('ui/main_accounts_media.py', 43530), ('ui/main_stores.py', 44326), ('ui/main_shops.py', 45033), ('ui/main_web.py', 45702), ('ui/main_pages.py', 45971), ('ui/main_settings_extra.py', 47090), ('ui/main_nav.py', 47620), ('ui/main_jobs.py', 47830), ('ui/main_editor.py', 48601), ('ui/main_shared.py', 48979), ('bigscreen/gamepad.py', 49305), ('ui/qt_run.py', 50442), ('update/runtime_update.py', 50619), ('update/web_helper.py', 50834), ('update/sync.py', 51373), ('library/shared_library.py', 51603), ('update/icons.py', 52019), ('update/launch.py', 52481)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 154), ('core/telemetry.py', 435), ('core/safe_archive.py', 689), ('core/arabic_text.py', 836), ('engines/formats_basic.py', 1311), ('engines/renpy_qsp_formats.py', 1739), ('engines/rgss_formats.py', 2479), ('engines/twine_tyrano_godot_formats.py', 3685), ('engines/more_engines.py', 4074), ('engines/web_story.py', 4836), ('engines/gamemaker.py', 5061), ('engines/system4.py', 5641), ('engines/electron_js.py', 6062), ('engines/pgmmv.py', 6520), ('translation/translator.py', 6860), ('engines/presets_detect.py', 7726), ('engines/html_unreal_wolf.py', 8197), ('engines/godot_kirikiri.py', 9703), ('engines/artemis.py', 10502), ('engines/libgdx_java.py', 10828), ('platform/install_patches.py', 11515), ('engines/unity_infile.py', 12648), ('engines/fonts_live_hooks.py', 14624), ('engines/renpy_runtime.py', 16238), ('engines/renpy_web.py', 17236), ('translation/original_mode.py', 17340), ('translation/names_live_server.py', 17489), ('translation/controller.py', 18098), ('library/library.py', 19072), ('library/covers_sgdb.py', 20045), ('library/youtube.py', 21158), ('library/versions_discovery.py', 21300), ('library/stores.py', 21879), ('library/storage.py', 22960), ('library/downloads.py', 23152), ('library/dl_engine.py', 23766), ('library/game_versions.py', 24201), ('library/shops.py', 24379), ('runners/wine_nwjs.py', 24956), ('runners/qsp_mkxp.py', 25805), ('runners/godot_runner.py', 27152), ('runners/love_nw_runner.py', 27294), ('runners/electron_runner.py', 27475), ('support/reports.py', 27592), ('engines/renpy_sdk_xunity.py', 28314), ('translation/arabize_game.py', 28914), ('screen/screen_core.py', 29385), ('ui/cli.py', 31468), ('ui/tk_gui.py', 31538), ('ui/qt_config.py', 32103), ('ui/qt_start.py', 32636), ('ui/widgets_basic.py', 32823), ('ui/widgets_pages.py', 34815), ('bigscreen/big_shelf.py', 36673), ('ui/screen_overlay.py', 36991), ('ui/web_portal.py', 37850), ('ui/main_window.py', 37901), ('bigscreen/main_bigscreen.py', 38242), ('ui/main_library.py', 38382), ('ui/main_game_page.py', 39158), ('ui/main_game_quality.py', 40185), ('ui/main_operations.py', 40350), ('ui/main_downloads.py', 41659), ('ui/main_game_update.py', 42257), ('ui/main_play.py', 42510), ('ui/main_screen.py', 43064), ('update/main_update.py', 43600), ('ui/main_accounts_media.py', 43745), ('ui/main_stores.py', 44541), ('ui/main_shops.py', 45248), ('ui/main_web.py', 45917), ('ui/main_pages.py', 46186), ('ui/main_settings_extra.py', 47305), ('ui/main_nav.py', 47835), ('ui/main_jobs.py', 48045), ('ui/main_editor.py', 48816), ('ui/main_shared.py', 49194), ('bigscreen/gamepad.py', 49520), ('ui/qt_run.py', 50657), ('update/runtime_update.py', 50834), ('update/web_helper.py', 51049), ('update/sync.py', 51588), ('library/shared_library.py', 51818), ('update/icons.py', 52234), ('update/launch.py', 52696)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
@@ -52561,4 +52776,6 @@ def gui():
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--web":  # نافذة المتصفح المدمج (عملية مستقلة يشغّلها البرنامج)
         sys.exit(web_helper_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--overlay":  # طبقة الترجمة على شاشة وضع الألعاب الأولى (ستيم دك)
+        sys.exit(overlay_helper_main(sys.argv[2:]))
     sys.exit(cli(sys.argv[1:]) if len(sys.argv) > 1 else gui())
