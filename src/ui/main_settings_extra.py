@@ -161,6 +161,30 @@ def storage_clean_ui(self, kind):
     threading.Thread(target=job, daemon=True).start()
 
 
+def build_patch_notes_section(self, srow, rows_card):
+    """«ملاحظات التحديث»: صف لكل إصدار — رقمه وتاريخه، نوعه (تحديث كبير / إصلاح سريع)، وما تغيّر."""
+    rows = []
+    for n in PATCH_NOTES:
+        try:
+            y, mo, d = (int(x) for x in n.get("date", "").split("-"))
+            when = "%d %s %d" % (d, AR_MONTHS[mo - 1], y)
+        except (ValueError, IndexError):
+            when = n.get("date", "")
+        text = "\n".join("• " + it for it in n.get("items", []))
+        if n.get("rearabize"):
+            text += "\n↻ أعد تعريب ألعابك المعرّبة من قبل ليصلها هذا الإصلاح."
+        tags = QtWidgets.QWidget()
+        tl = QtWidgets.QHBoxLayout(tags)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(6)
+        if n.get("v") == VERSION:
+            tl.addWidget(label("إصدارك الحالي", "badge"))
+        big = patch_kind(n) == "big"
+        tl.addWidget(label("تحديث كبير" if big else "إصلاح سريع", "badgeBig" if big else "badge"))
+        rows.append(srow("%s · %s" % (n.get("v"), when), text, tags))
+    return rows_card(rows)
+
+
 def build_about_section(self, srow, rows_card):
     box = QtWidgets.QWidget()
     v = QtWidgets.QVBoxLayout(box)

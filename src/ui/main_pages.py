@@ -766,6 +766,8 @@ def build_settings_shell(self, c1, c4, c5):
         except Exception as _ex:  # noqa
             print("settings %s:" % key_, _ex)
     add(1, "screen", "ترجمة الشاشة", None, lambda: [self.build_screen_settings(srow, rows_card)])
+    add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
+        None, lambda: [self.build_patch_notes_section(srow, rows_card)])
     if c4 is not None:
         sections.append(("windows", "ألعاب ويندوز", None, [c4]))
     add(None, "storage", "التخزين", None, lambda: [

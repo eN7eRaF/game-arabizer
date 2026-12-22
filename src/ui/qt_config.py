@@ -270,6 +270,7 @@ def qss(theme, accent=None):
                  selection-color: %(text)s; }
     QHeaderView::section { background: %(panel2)s; border: none; padding: 8px; font-weight: 600; }
     QLabel#badge { padding: 3px 10px; border-radius: 10px; background: %(panel2)s; color: %(muted)s; }
+    QLabel#badgeBig { padding: 3px 10px; border-radius: 10px; background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
     QScrollArea { border: none; background: transparent; }
     QToolTip { background: %(panel)s; border: 1px solid %(border)s; padding: 6px; }
     QListWidget#grid { background: transparent; border: none; }

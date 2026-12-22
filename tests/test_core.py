@@ -4456,6 +4456,23 @@ class LivePluginLoaded(unittest.TestCase):
         self.assertIsNone(APP.live_plugin_loaded("renpy", g, time.time()))
 
 
+class PatchNotes(unittest.TestCase):
+    """كل إصدار له ملاحظات تحديث يقرؤها المستخدم في الإعدادات."""
+
+    def test_current_version_has_notes(self):
+        n = APP.patch_notes_for()
+        self.assertIsNotNone(n, "أضف ملاحظات الإصدار %s في أول PATCH_NOTES (src/core/patch_notes.py)" % APP.VERSION)
+        self.assertTrue(n["items"] and all(i.strip() for i in n["items"]))
+        self.assertEqual(APP.PATCH_NOTES[0]["v"], APP.VERSION)
+
+    def test_kind_and_order(self):
+        self.assertEqual(APP.patch_kind({"v": "5.120.0"}), "big")
+        self.assertEqual(APP.patch_kind({"v": "5.119.2"}), "hotfix")
+        self.assertEqual(APP.patch_kind({"v": "5.114.1", "kind": "big"}), "big")
+        vs = [tuple(int(x) for x in n["v"].split(".")) for n in APP.PATCH_NOTES]
+        self.assertEqual(vs, sorted(vs, reverse=True))
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 

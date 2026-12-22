@@ -45,6 +45,8 @@ python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<الت�
 
 ## الإصدار والنشر
 - رقم الإصدار: `VERSION` في `src/core/header.py` (يجب أن يبقى في أول 4000 حرف من الملف).
+- **ملاحظات التحديث**: كل إصدار جديد = سجل في أول `PATCH_NOTES` (`src/core/patch_notes.py`) بجمل للاعب،
+  و`"rearabize": True` إن كان الإصلاح لا يصل لعبة معرّبة إلا بإعادة تعريبها. الفحص يرفض إصداراً بلا ملاحظات.
 - **لا تعدّل `version.txt` ولا `Game Arabizer.app/Contents/Resources/arabizer.py` ولا `GameArabizer.zip`.**
   سير العمل `.github/workflows/check-and-release.yml` يكتبها وحده بعد نجاح كل الفحوص على main.
   تغيير `version.txt` يدوياً يوصل الإصدار للمستخدمين قبل فحصه (هكذا وصل توقف 5.60.1).
