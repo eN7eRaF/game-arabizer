@@ -360,6 +360,8 @@ def engine_pre_prepare(info, log=print):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as o:
                     o.write(pck_read(info["pck"], idx[p]))
+    if info.get("artemis_src"):  # Artemis: نصوص القصة من أرشيفات root.pfs إلى مجلد عمل
+        artemis_prepare(info, log)
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
         work = info["work"]
         if not os.path.isdir(work):
@@ -435,6 +437,8 @@ def engine_post_finish(info, log=print):
                 repl[p] = open(fp, "rb").read()
         if repl:
             pck_rewrite(info["pck"], repl, log)
+    if info.get("artemis_src") and info.get("work"):
+        artemis_finish(info, log)
     if info.get("kag_src") and info.get("work"):
         # Kirikiri يقرأ أرشيفات الترقيع تلقائياً: نضع النصوص المعرّبة في أرشيف خاص بنا (UTF-16 كما يحب المحرك)
         root, work = info["root"], info["work"]
