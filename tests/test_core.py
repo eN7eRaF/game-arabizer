@@ -6022,6 +6022,27 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)
         self.assertFalse(os.path.exists(os.path.join(g, "BasicData.wolf")))
 
+    def test_data_folder_root_and_recovery(self):
+        """ستيم دك: Sister Travel في المكتبة بمسار …/Data، والأرشيفات داخله. تعريب 5.125 عامل Data كأنه اللعبة."""
+        g = os.path.join(HOME, "SisterTravelDeck")
+        data = os.path.join(g, "Data")
+        os.makedirs(os.path.join(data, APP.BACKUP_DIR), exist_ok=True)
+        open(os.path.join(g, "Game.exe"), "wb").close()
+        arc = self._dxa({"Game.dat": self._gamedat(), "CommonEvent.dat": b""})
+        with open(os.path.join(data, APP.BACKUP_DIR, "BasicData.wolf"), "wb") as f:  # نقله التعريب الخاطئ
+            f.write(arc)
+        with open(os.path.join(data, "MapData.wolf"), "wb") as f:
+            f.write(self._dxa({"Map001.mps": self._map(b"Hello there, friend.")}))
+        os.makedirs(os.path.join(data, "Data", "BasicData"), exist_ok=True)
+        open(os.path.join(data, "ArabizerSans.ttf"), "wb").close()
+        info = APP.detect_game(data)
+        self.assertEqual(info["root"], g)
+        self.assertEqual(info["engine"], "wolf")
+        self.assertTrue(os.path.isfile(os.path.join(data, "BasicData.wolf")))  # أُعيد لمكانه
+        self.assertFalse(os.path.exists(os.path.join(data, "Data")))
+        self.assertFalse(os.path.exists(os.path.join(data, "ArabizerSans.ttf")))
+        self.assertIn(os.path.join(data, "MapData", "Map001.mps"), info["files"])
+
     def test_other_archive(self):
         g2 = os.path.join(HOME, "OtherWolf")
         os.makedirs(g2, exist_ok=True)
@@ -6400,7 +6421,7 @@ class ArtemisEngine(unittest.TestCase):
         self.assertTrue(ph and all(cm.get(ord(c), "").startswith("ar.") for c in ph))
         msg = APP.pfs_read(own, d["system/msg.iet"]).decode("cp932")
         self.assertIn('align = "right"', msg)
-        self.assertIn('kerning = "0"', msg)
+        self.assertIn('kerning = "-4"', msg)  # يبقى كما في اللعبة
         # إعادة التعريب: أرشيفنا لا يُقرأ مصدراً، ويُحدَّث بدل إنشاء آخر
         info2 = APP.detect_game(g)
         self.assertEqual(APP.artemis_index(g)["scenario/sce0001.txt"][0], os.path.join(g, "root.pfs.001"))

@@ -612,11 +612,18 @@ init 999 python:
     except Exception as _e:
         _ar_fail("flag keymap", _e)
 
+    import re as _ar_re
+    _AR_STYLE = _ar_re.compile(u"\\{/?(?:i|b|u|s|plain)\\}")
+    _ar_old_bidi = getattr(renpy, "version_tuple", (8,))[:1] < (8,)
+
     def _ar_say(s):
         if _ar_old_say is not None:
             s = _ar_old_say(s)
         try:
             r = _ar_tr(s, True)
+            if r is not s and _ar_old_bidi and _AR_STYLE.search(r):
+                # Ren'Py 7: كل مقطع بنمط مختلف ({i}…{/i}) يُرتَّب وحده، فتنقلب الجملة حوله وتضيع المسافات (Summertime Saga)
+                r = _AR_STYLE.sub(u"", r)
             if r is not s and not _ar_in_menu():
                 _ar_last_src[0] = s
             if r is not s and (_ar_wrap_w[0] > 0 or _ar_wrap_n[0] > 10) and len(r) > 20:
