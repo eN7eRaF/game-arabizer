@@ -4541,6 +4541,23 @@ class SilentGameProblem(unittest.TestCase):
         self.assertEqual(sent[0]["fingerprint"], ["game:unknown_engine:custom:Castle in the Clouds"])
 
 
+class NamesInTexts(unittest.TestCase):
+    """قاموس اللعبة التلقائي: أسماء من النصوص نفسها لأي محرك."""
+
+    def test_names(self):
+        texts = ["I went to see Jessika at the castle.", "Tell Jessika the curse is real.",
+                 "Where did Jessika go?", "Jessika is late.", "Hope you are fine.", "There is hope for Hope Town.",
+                 "We met Mom yesterday, said Mom to Mom.", "Valeria: Come with me.", "Valeria: Now!",
+                 "Run to Ellswyn now.", "The road to Ellswyn is long.", "Back in Ellswyn they wait.",
+                 "Is it Monday again? Yes, Monday comes and Monday goes.", "Ask the Captain, the captain knows."]
+        n = APP.names_in_texts(texts)
+        self.assertIn("Jessika", n)
+        self.assertIn("Ellswyn", n)
+        self.assertIn("Valeria", n)
+        for bad in ("Hope", "Mom", "Captain", "Where", "Tell", "Monday"):
+            self.assertNotIn(bad, n)
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 
