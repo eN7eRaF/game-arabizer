@@ -53,6 +53,36 @@ def s4_encode(text):
     return bytes(out)
 
 
+def s4_unicode_map():
+    """{الرمز المحجوز بصيغة يونيكود (كما يفكه المحرك من Shift-JIS): الحرف العربي} — لرسمها في خط TTF."""
+    out = {}
+    for ch, c in S4_MAP.items():
+        try:
+            u = bytes((c >> 8, c & 0xFF)).decode("cp932")
+        except UnicodeDecodeError:
+            continue
+        if len(u) == 1:
+            out[ord(u)] = ord(ch)
+    return out
+
+
+def font_alias_cps(data, alias):
+    """خط TTF تشير فيه رموز إضافية إلى أشكال حروف موجودة فيه: alias = {رمز جديد: رمز موجود}."""
+    from fontTools.ttLib import TTFont
+    f = TTFont(io.BytesIO(data))
+    cm = f.getBestCmap() or {}
+    for t in f["cmap"].tables:
+        if not t.isUnicode():
+            continue
+        for new, old in alias.items():
+            g = cm.get(old)
+            if g and (t.format != 4 or new <= 0xFFFF):
+                t.cmap[new] = g
+    out = io.BytesIO()
+    f.save(out)
+    return out.getvalue()
+
+
 def s4_glyph_index(code):
     """رمز Shift-JIS ← رقم الحرف في ‎.fnl‎: 0x20-0x7E، ثم 0xA1-0xDF، ثم جدول JIS (94×94)."""
     if code < 0x100:

@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.124.0"
+VERSION = "5.125.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.125.0", "date": "2026-12-22", "items": [
+        "ألعاب WOLF RPG Editor 2.x (مثل Sister Travel) صارت تتعرّب: تُفك أرشيفاتها، والحوار يظهر بالعربية بخط مخصص.",
+    ]},
     {"v": "5.124.0", "date": "2026-12-22", "items": [
         "دعم ألعاب محرك Artemis (ملفات root.pfs): تعريب الحوار وأسماء الشخصيات والخيارات، مع خط فيه الحروف العربية.",
     ]},
@@ -5685,6 +5688,36 @@ def s4_encode(text):
     return bytes(out)
 
 
+def s4_unicode_map():
+    """{الرمز المحجوز بصيغة يونيكود (كما يفكه المحرك من Shift-JIS): الحرف العربي} — لرسمها في خط TTF."""
+    out = {}
+    for ch, c in S4_MAP.items():
+        try:
+            u = bytes((c >> 8, c & 0xFF)).decode("cp932")
+        except UnicodeDecodeError:
+            continue
+        if len(u) == 1:
+            out[ord(u)] = ord(ch)
+    return out
+
+
+def font_alias_cps(data, alias):
+    """خط TTF تشير فيه رموز إضافية إلى أشكال حروف موجودة فيه: alias = {رمز جديد: رمز موجود}."""
+    from fontTools.ttLib import TTFont
+    f = TTFont(io.BytesIO(data))
+    cm = f.getBestCmap() or {}
+    for t in f["cmap"].tables:
+        if not t.isUnicode():
+            continue
+        for new, old in alias.items():
+            g = cm.get(old)
+            if g and (t.format != 4 or new <= 0xFFFF):
+                t.cmap[new] = g
+    out = io.BytesIO()
+    f.save(out)
+    return out.getvalue()
+
+
 def s4_glyph_index(code):
     """رمز Shift-JIS ← رقم الحرف في ‎.fnl‎: 0x20-0x7E، ثم 0xA1-0xDF، ثم جدول JIS (94×94)."""
     if code < 0x100:
@@ -7952,6 +7985,7 @@ def detect_game(folder):
         return r
     # --- WOLF RPG Editor 3.x (بيانات مفكوكة UTF-8) ---
     if any(n.lower().endswith(".wolf") for n in names) or os.path.isfile(j("Data", "BasicData", "Game.dat")) \
+            or os.path.isfile(j("Data", "BasicData.wolf")) \
             or os.path.isfile(j("Data", "BasicData", "CommonEvent.dat")):
         wf, why = wolf_files(f)
         return res("wolf", wf or [], why)
@@ -9080,8 +9114,8 @@ def _wolf_cmds(b, p, n):
 def _wolf_common_lists(b):
     import struct
     n = len(b)
-    if b[:6] != WOLF_MAGIC or b[6:9] != b"UFC":
-        raise _WolfBad("ليس ملف أحداث WOLF 3 (UTF-8)")
+    if b[:6] != WOLF_MAGIC or b[7:9] != b"FC" or b[6] not in (0x00, 0x55):
+        raise _WolfBad("ليس ملف أحداث WOLF")
     cnt, p, out = _wu32(b, 0x0b), 0x0f, []
     for i in range(cnt):
         if b[p] != 0x8E or _wu32(b, p + 1) != i:
@@ -9100,8 +9134,8 @@ def _wolf_common_lists(b):
 def _wolf_map_lists(b):
     import struct
     n = len(b)
-    if b[10:16] != b"WOLFM\0" or b[0x10] != 0x55:
-        raise _WolfBad("ليس ملف خريطة WOLF 3 (UTF-8)")
+    if b[10:16] != b"WOLFM\0" or b[0x10] not in (0x00, 0x55):
+        raise _WolfBad("ليس ملف خريطة WOLF")
     q = 0x19
     q += 4 + _wu32(b, q)  # موسيقى/وصف
     _ts, w, h, nev = struct.unpack_from("<4I", b, q)
@@ -9196,8 +9230,8 @@ def _wolf_project(path):
 
 def _wolf_db_strings(b, fields=None):
     """قيم قاعدة البيانات النصية: [(الموضع، الطول، اسم الحقل)]."""
-    if b[:6] != WOLF_MAGIC or b[6:9] != b"UFM":
-        raise _WolfBad("ليست قاعدة بيانات WOLF 3 (UTF-8)")
+    if b[:6] != WOLF_MAGIC or b[7:9] != b"FM" or b[6] not in (0x00, 0x55):
+        raise _WolfBad("ليست قاعدة بيانات WOLF")
     q, out = 0x0f, []
     for t in range(_wu32(b, 0x0b)):
         if _wu32(b, q) != 0xFFFFFFFE:
@@ -9275,8 +9309,9 @@ class WolfHandler(Handler):
     def _texts(self, path, b):
         """[(الموضع، الطول، رموز البداية، النص للترجمة)] — نفس النتيجة عند الاستخراج والكتابة."""
         out = []
+        enc = "cp932" if wolf_sjis(b) else "utf-8"
         for q, ln, strict in wolf_slots(path, b):
-            s = b[q + 4:q + 3 + ln].decode("utf-8", "replace")
+            s = b[q + 4:q + 3 + ln].decode(enc, "replace")
             lead, core, tail = self._split(s)
             if WOLF_FILE_RE.search(core) and " " not in core.strip():
                 continue
@@ -9290,11 +9325,14 @@ class WolfHandler(Handler):
 
     def write(self, path, out_path, tr):
         b = open(path, "rb").read()
+        sjis = wolf_sjis(b)
         reps = {}
         for q, ln, lead, core, tail in self._texts(path, b):
             t = tr.get(str(q))
             if t:
-                reps[q] = (ln, (lead + re.sub(r"\\E ", r"\\E", t) + tail).encode("utf-8") + b"\0")
+                full = lead + re.sub(r"\\E ", r"\\E", t) + tail
+                # WOLF 2.x لا يقرأ إلا Shift-JIS: الحروف العربية برموز محجوزة يرسمها خط اللعبة عربية
+                reps[q] = (ln, (s4_encode(full) if sjis else full.encode("utf-8")) + b"\0")
         parts, last = [], 0
         for q in sorted(reps):
             ln, data = reps[q]
@@ -9354,24 +9392,121 @@ def wolf_v2_archive(path):
     return False
 
 
+def _dxa_xor(data, key, pos):
+    pos %= 12
+    n = len(data)
+    ks = (key[pos:] + key * (n // 12 + 2))[:n]
+    return bytes(a ^ b for a, b in zip(data, ks))
+
+
+def _dxa_unpress(src):
+    """فك ضغط DXLib (LZ بسيط: بايت مفتاح يعلن نسخة من الخلف)."""
+    import struct
+    dsize, psize = struct.unpack_from("<II", src, 0)
+    kc, sp, out = src[8], 9, bytearray()
+    while sp < psize:
+        c = src[sp]
+        if c != kc:
+            out.append(c)
+            sp += 1
+            continue
+        if src[sp + 1] == kc:
+            out.append(kc)
+            sp += 2
+            continue
+        code = src[sp + 1] - (1 if src[sp + 1] > kc else 0)
+        sp += 2
+        run = code >> 3
+        if code & 4:
+            run |= src[sp] << 5
+            sp += 1
+        run += 4
+        isz = code & 3
+        idx = src[sp] if isz == 0 else (src[sp] | src[sp + 1] << 8) if isz == 1 else \
+            (src[sp] | src[sp + 1] << 8 | src[sp + 2] << 16)
+        sp += isz + 1
+        st = len(out) - idx - 1
+        if idx + 1 >= run:
+            out += out[st:st + run]
+        else:
+            for i in range(run):
+                out.append(out[st + i])
+    return bytes(out[:dsize])
+
+
+def dxa_read(path, names_only=False):
+    """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6). يعيد {المسار: بايتات} أو None.
+    البنية كما في أداة WolfDec مفتوحة المصدر (مكتبة DXLib)."""
+    import struct
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    for src in _DXA_V2_KEYS:
+        key = _dxa_key(src)
+        h = _dxa_xor(raw[:4], key, 0)
+        if h[:2] != b"DX" or h[3] != 0:
+            continue
+        if h[2] == 6:
+            _h, _v, hsize, dstart, ntab, ftab, dtab, _cp = struct.unpack("<HHIQQQQQ", _dxa_xor(raw[:48], key, 0))
+            ffmt, fsz, dfmt, nopress = "<QQ24xQQQ", 64, "<QQQQ", 0xFFFFFFFFFFFFFFFF
+        elif h[2] == 5:
+            _h, _v, hsize, dstart, ntab, ftab, dtab, _cp = struct.unpack("<HHIIIIII", _dxa_xor(raw[:28], key, 0))
+            ffmt, fsz, dfmt, nopress = "<II24xIII", 44, "<IIII", 0xFFFFFFFF
+        else:
+            continue
+        hb = _dxa_xor(raw[ntab:ntab + hsize], key, 0)
+        ft, dt = hb[ftab:], hb[dtab:]
+        files = {}
+
+        def name_at(a):
+            n = struct.unpack_from("<H", hb, a)[0]
+            s = hb[a + 4 + n * 4:]
+            return s[:s.index(b"\0")].decode("cp932", "replace") if b"\0" in s else s.decode("cp932", "replace")
+
+        def walk(daddr, pre, depth=0):
+            if depth > 32:
+                raise ValueError("أرشيف WOLF: مجلدات متداخلة بلا نهاية")
+            _da, _pa, num, fha = struct.unpack_from(dfmt, dt, daddr)
+            for i in range(num):
+                na, attr, da, size, press = struct.unpack_from(ffmt, ft, fha + i * fsz)
+                nm = name_at(na)
+                if attr & 0x10:
+                    walk(da, pre + nm + "/", depth + 1)
+                    continue
+                off = dstart + da
+                if names_only:
+                    files[pre + nm] = None
+                    continue
+                if press != nopress:
+                    files[pre + nm] = _dxa_unpress(_dxa_xor(raw[off:off + press], key, size))
+                else:
+                    files[pre + nm] = _dxa_xor(raw[off:off + size], key, size)
+                if len(files[pre + nm]) != size:
+                    raise ValueError("أرشيف WOLF: حجم %s غير صحيح" % nm)
+        walk(0, "")
+        return files
+    return None
+
+
+WOLF2_ARCS = ("BasicData", "MapData")
+
+
 def wolf_files(f):
     """ملفات النصوص في لعبة WOLF مفكوكة، أو (None، سبب)."""
     bd = os.path.join(f, "Data", "BasicData")
     gd = os.path.join(bd, "Game.dat")
     if not os.path.isfile(gd):
         arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
-        if arcs and any(wolf_v2_archive(a) for a in arcs if os.path.basename(a).lower() == "basicdata.wolf"):
-            # Sister Travel (ستيم دك): WOLF 2.20 — فكّ الأرشيف لا يفيد، نصوصها بترميز لا يتسع للعربية
-            return None, ("هذه لعبة WOLF RPG Editor 2.x: نصوصها بترميز Shift-JIS الياباني الذي لا يتسع للحروف العربية، "
-                          "فتعريب ملفاتها غير ممكن. استخدم «ترجمة الشاشة» لقراءة نصوصها بالعربي أثناء اللعب.")
+        v2 = [a for a in arcs if wolf_v2_archive(a) and os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS]
+        if any(os.path.basename(a).lower() == "basicdata.wolf" for a in v2):
+            # WOLF 2.x (Sister Travel، Leanna): نفك أرشيفي النصوص عند التعريب، والنصوص Shift-JIS بحروف بديلة للعربية
+            return wolf2_plan(f, v2), ""
         if arcs:
             return None, ("بيانات هذه اللعبة مضغوطة في أرشيفات ‎.wolf‎؛ فكّها أولاً بأداة مثل WolfDec "
                           "ثم اختر مجلد اللعبة من جديد.")
         return None, "لم أجد Data/BasicData/Game.dat."
     head = open(gd, "rb").read(16)
-    if head[:6] != WOLF_MAGIC or head[9:10] != b"U":
-        return None, ("هذه لعبة WOLF RPG Editor 2.x (ترميز Shift-JIS الياباني)، وهو لا يتسع للحروف العربية؛ "
-                      "التعريب يدعم WOLF 3.x فقط.")
+    if head[:6] != WOLF_MAGIC:
+        return None, "Game.dat ليس ملف WOLF RPG Editor."
     files = [os.path.join(bd, n) for n in ("CommonEvent.dat",) + WOLF_DB_FILES if os.path.isfile(os.path.join(bd, n))]
     files += sorted(glob.glob(os.path.join(glob.escape(f), "Data", "MapData", "*.mps")))
     return files, ""
@@ -9426,24 +9561,77 @@ def _ttf_rename(src, dst, family):
         o.write(out)
 
 
+def wolf2_plan(f, arcs):
+    """ملفات النصوص التي ستُفك من أرشيفات WOLF 2.x (قبل فكها)."""
+    out = []
+    for a in arcs:
+        stem = os.path.splitext(os.path.basename(a))[0]
+        try:
+            names = sorted(dxa_read(a, names_only=True) or {})
+        except Exception:  # noqa
+            names = []
+        for n in names:
+            low = n.lower()
+            if (stem == "BasicData" and n in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
+                    (stem == "MapData" and low.endswith(".mps")):
+                out.append(os.path.join(f, "Data", stem, *n.split("/")))  # تقرأ اللعبة Data/BasicData المفكوك
+    return out
+
+
+def wolf2_unpack(root, log=print):
+    """يفك أرشيفي النصوص (BasicData و MapData) إلى مجلديهما، وتقرأ اللعبة المجلدات بعد نقل الأرشيفين."""
+    n = 0
+    for d in (os.path.join(root, "Data"), root):
+        for stem in WOLF2_ARCS:
+            a = os.path.join(d, stem + ".wolf")
+            out = os.path.join(root, "Data", stem)
+            if not os.path.isfile(a) or not wolf_v2_archive(a):
+                continue
+            files = dxa_read(a)
+            if not files:
+                raise RuntimeError("تعذر فك %s" % os.path.basename(a))
+            if not os.path.isdir(out):
+                _record_installed(root, [os.path.relpath(out, root)])
+            for rel, data in files.items():
+                p = os.path.join(out, *rel.split("/"))
+                if os.path.exists(p):
+                    continue
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p + ".tmp", "wb") as o:
+                    o.write(data)
+                os.replace(p + ".tmp", p)
+                n += 1
+            log("WOLF 2: فُك %s (%d ملف)" % (os.path.basename(a), len(files)))
+    return n
+
+
+def wolf_sjis(b):
+    """ملف WOLF 2.x (نصوص Shift-JIS) أم 3.x (UTF-8)؟"""
+    if b[10:16] == b"WOLFM\0":
+        return b[0x10] == 0
+    return b[:6] == WOLF_MAGIC and b[6] == 0
+
+
 def wolf_unshadow(root, log=print):
     """WOLF يقرأ الأرشيف ‎Data/X.wolf‎ قبل المجلد ‎Data/X‎: إن وُجد الاثنان ننقل أرشيفي النصوص (BasicData و MapData)
     إلى النسخة الاحتياطية لتقرأ اللعبة المجلدات المعرّبة («استرجاع الأصل» يعيدهما)."""
     data = os.path.join(root, "Data")
     n = 0
-    try:
-        names = os.listdir(data)
-    except OSError:
-        return 0
-    for nm in names:
+    found = []
+    for d in (data, root):  # WOLF 2.x: الأرشيفات قد تكون بجانب Game.exe
+        try:
+            found += [(d, nm) for nm in os.listdir(d)]
+        except OSError:
+            pass
+    for d, nm in found:
         stem, ext = os.path.splitext(nm)
         if ext.lower() != ".wolf" or stem.lower() not in ("basicdata", "mapdata"):
             continue
         folder = os.path.join(data, stem)
         if not os.path.isdir(folder) or not os.listdir(folder):
             continue
-        src = os.path.join(data, nm)
-        dst = os.path.join(root, BACKUP_DIR, "Data", nm)
+        src = os.path.join(d, nm)
+        dst = os.path.join(root, BACKUP_DIR, os.path.relpath(src, root))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.exists(dst):
             os.remove(src)  # نسخته الأصلية محفوظة من قبل
@@ -9468,11 +9656,19 @@ def install_wolf_font(info, log=print):
     except Exception as ex:  # noqa
         log("WOLF: تعذر تجهيز الخط (%s)" % ex)
         return False
+    gd = os.path.join(root, "Data", "BasicData", "Game.dat")
+    b = open(gd, "rb").read()
+    if wolf_sjis(b):  # WOLF 2.x: الرموز المحجوزة في النص ← أشكال الحروف العربية في الخط نفسه
+        if not _ensure_module("fontTools", "fonttools", log):
+            log("WOLF 2: تعذر تجهيز fontTools لرسم الحروف العربية في الخط")
+            return False
+        with open(dsts[0], "rb") as fh:
+            nf = font_alias_cps(fh.read(), s4_unicode_map())
+        with open(dsts[0], "wb") as o:
+            o.write(nf)
     import shutil
     shutil.copyfile(dsts[0], dsts[1])
     _record_installed(root, [os.path.relpath(p, root) for p in dsts])
-    gd = os.path.join(root, "Data", "BasicData", "Game.dat")
-    b = open(gd, "rb").read()
     q = 0x0a
     q += 4 + _wu32(b, q)
     ns = _wu32(b, q)
@@ -9480,7 +9676,7 @@ def install_wolf_font(info, log=print):
     slots = []
     for _ in range(ns):
         ln = _wu32(b, q)
-        slots.append((q, ln, b[q + 4:q + 3 + ln].decode("utf-8", "replace") if ln else ""))
+        slots.append((q, ln, b[q + 4:q + 3 + ln].decode("cp932" if wolf_sjis(b) else "utf-8", "replace") if ln else ""))
         q += 4 + ln
     if ns < 7:
         log("WOLF: بنية Game.dat غير متوقعة — لم يُغيَّر الخط")
@@ -9861,6 +10057,11 @@ def engine_pre_prepare(info, log=print):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as o:
                     o.write(pck_read(info["pck"], idx[p]))
+    if info.get("engine") == "wolf":  # WOLF 2.x: أرشيفا النصوص يُفكان أولاً (والنسخة الاحتياطية بعدها)
+        try:
+            wolf2_unpack(root, log)
+        except Exception as ex:  # noqa
+            log("WOLF 2: %s" % friendly_error(ex))
     if info.get("artemis_src"):  # Artemis: نصوص القصة من أرشيفات root.pfs إلى مجلد عمل
         artemis_prepare(info, log)
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
@@ -52276,7 +52477,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 147), ('core/telemetry.py', 428), ('core/safe_archive.py', 682), ('core/arabic_text.py', 829), ('engines/formats_basic.py', 1304), ('engines/renpy_qsp_formats.py', 1732), ('engines/rgss_formats.py', 2472), ('engines/twine_tyrano_godot_formats.py', 3678), ('engines/more_engines.py', 4067), ('engines/web_story.py', 4829), ('engines/gamemaker.py', 5054), ('engines/system4.py', 5634), ('engines/electron_js.py', 6025), ('engines/pgmmv.py', 6483), ('translation/translator.py', 6823), ('engines/presets_detect.py', 7689), ('engines/html_unreal_wolf.py', 8159), ('engines/godot_kirikiri.py', 9503), ('engines/artemis.py', 10297), ('engines/libgdx_java.py', 10623), ('platform/install_patches.py', 11310), ('engines/unity_infile.py', 12443), ('engines/fonts_live_hooks.py', 14419), ('engines/renpy_runtime.py', 16033), ('engines/renpy_web.py', 17031), ('translation/original_mode.py', 17135), ('translation/names_live_server.py', 17284), ('translation/controller.py', 17893), ('library/library.py', 18867), ('library/covers_sgdb.py', 19840), ('library/youtube.py', 20953), ('library/versions_discovery.py', 21095), ('library/stores.py', 21674), ('library/storage.py', 22755), ('library/downloads.py', 22947), ('library/dl_engine.py', 23561), ('library/game_versions.py', 23996), ('library/shops.py', 24174), ('runners/wine_nwjs.py', 24751), ('runners/qsp_mkxp.py', 25600), ('runners/godot_runner.py', 26947), ('runners/love_nw_runner.py', 27089), ('runners/electron_runner.py', 27270), ('support/reports.py', 27387), ('engines/renpy_sdk_xunity.py', 28103), ('translation/arabize_game.py', 28703), ('screen/screen_core.py', 29174), ('ui/cli.py', 31129), ('ui/tk_gui.py', 31199), ('ui/qt_config.py', 31764), ('ui/qt_start.py', 32297), ('ui/widgets_basic.py', 32484), ('ui/widgets_pages.py', 34476), ('bigscreen/big_shelf.py', 36334), ('ui/screen_overlay.py', 36652), ('ui/web_portal.py', 37434), ('ui/main_window.py', 37485), ('bigscreen/main_bigscreen.py', 37826), ('ui/main_library.py', 37966), ('ui/main_game_page.py', 38742), ('ui/main_game_quality.py', 39769), ('ui/main_operations.py', 39934), ('ui/main_downloads.py', 41243), ('ui/main_game_update.py', 41841), ('ui/main_play.py', 42094), ('ui/main_screen.py', 42648), ('update/main_update.py', 43184), ('ui/main_accounts_media.py', 43329), ('ui/main_stores.py', 44125), ('ui/main_shops.py', 44832), ('ui/main_web.py', 45501), ('ui/main_pages.py', 45770), ('ui/main_settings_extra.py', 46889), ('ui/main_nav.py', 47419), ('ui/main_jobs.py', 47629), ('ui/main_editor.py', 48400), ('ui/main_shared.py', 48778), ('bigscreen/gamepad.py', 49104), ('ui/qt_run.py', 50241), ('update/runtime_update.py', 50418), ('update/web_helper.py', 50633), ('update/sync.py', 51172), ('library/shared_library.py', 51402), ('update/icons.py', 51818), ('update/launch.py', 52280)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 150), ('core/telemetry.py', 431), ('core/safe_archive.py', 685), ('core/arabic_text.py', 832), ('engines/formats_basic.py', 1307), ('engines/renpy_qsp_formats.py', 1735), ('engines/rgss_formats.py', 2475), ('engines/twine_tyrano_godot_formats.py', 3681), ('engines/more_engines.py', 4070), ('engines/web_story.py', 4832), ('engines/gamemaker.py', 5057), ('engines/system4.py', 5637), ('engines/electron_js.py', 6058), ('engines/pgmmv.py', 6516), ('translation/translator.py', 6856), ('engines/presets_detect.py', 7722), ('engines/html_unreal_wolf.py', 8193), ('engines/godot_kirikiri.py', 9699), ('engines/artemis.py', 10498), ('engines/libgdx_java.py', 10824), ('platform/install_patches.py', 11511), ('engines/unity_infile.py', 12644), ('engines/fonts_live_hooks.py', 14620), ('engines/renpy_runtime.py', 16234), ('engines/renpy_web.py', 17232), ('translation/original_mode.py', 17336), ('translation/names_live_server.py', 17485), ('translation/controller.py', 18094), ('library/library.py', 19068), ('library/covers_sgdb.py', 20041), ('library/youtube.py', 21154), ('library/versions_discovery.py', 21296), ('library/stores.py', 21875), ('library/storage.py', 22956), ('library/downloads.py', 23148), ('library/dl_engine.py', 23762), ('library/game_versions.py', 24197), ('library/shops.py', 24375), ('runners/wine_nwjs.py', 24952), ('runners/qsp_mkxp.py', 25801), ('runners/godot_runner.py', 27148), ('runners/love_nw_runner.py', 27290), ('runners/electron_runner.py', 27471), ('support/reports.py', 27588), ('engines/renpy_sdk_xunity.py', 28304), ('translation/arabize_game.py', 28904), ('screen/screen_core.py', 29375), ('ui/cli.py', 31330), ('ui/tk_gui.py', 31400), ('ui/qt_config.py', 31965), ('ui/qt_start.py', 32498), ('ui/widgets_basic.py', 32685), ('ui/widgets_pages.py', 34677), ('bigscreen/big_shelf.py', 36535), ('ui/screen_overlay.py', 36853), ('ui/web_portal.py', 37635), ('ui/main_window.py', 37686), ('bigscreen/main_bigscreen.py', 38027), ('ui/main_library.py', 38167), ('ui/main_game_page.py', 38943), ('ui/main_game_quality.py', 39970), ('ui/main_operations.py', 40135), ('ui/main_downloads.py', 41444), ('ui/main_game_update.py', 42042), ('ui/main_play.py', 42295), ('ui/main_screen.py', 42849), ('update/main_update.py', 43385), ('ui/main_accounts_media.py', 43530), ('ui/main_stores.py', 44326), ('ui/main_shops.py', 45033), ('ui/main_web.py', 45702), ('ui/main_pages.py', 45971), ('ui/main_settings_extra.py', 47090), ('ui/main_nav.py', 47620), ('ui/main_jobs.py', 47830), ('ui/main_editor.py', 48601), ('ui/main_shared.py', 48979), ('bigscreen/gamepad.py', 49305), ('ui/qt_run.py', 50442), ('update/runtime_update.py', 50619), ('update/web_helper.py', 50834), ('update/sync.py', 51373), ('library/shared_library.py', 51603), ('update/icons.py', 52019), ('update/launch.py', 52481)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
