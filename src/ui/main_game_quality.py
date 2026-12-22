@@ -6,6 +6,10 @@ def arabize_btn_click(self, p):
     if getattr(ab, "state", "") in ("running", "queued"):
         self.open_ops()
         return
+    arcs = game_dir_archives(p) if (lib_get(p) or {}).get("engine") in (None, "", "custom") else []
+    if arcs:  # اللعبة ما زالت ملفاً مضغوطاً: نفكها ثم نعرّبها مباشرة، بلا خطوة إضافية من اللاعب
+        self.game_unpack_ui(p, arcs[0], then_arabize=True)
+        return
     self.start_job(p)
 
 

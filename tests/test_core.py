@@ -4480,6 +4480,29 @@ class PatchNotes(unittest.TestCase):
         self.assertEqual(vs, sorted(vs, reverse=True))
 
 
+class UnityMacApp(unittest.TestCase):
+    """تقرير Love Esquire: لعبة Unity للماك (قبل 2019، بلا UnityPlayer.dylib) داخل مجلد Steam بجانبها لا شيء:
+    لم تُعرف، والبحث في المجلد الفرعي الوحيد (.app) كان يعيد للمجلد نفسه بلا نهاية."""
+
+    def test_detect_without_unityplayer(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        d = os.path.join(g, "Love Esquire.app", "Contents", "Resources", "Data")
+        os.makedirs(os.path.join(d, "Managed"))
+        os.makedirs(os.path.join(g, "Love Esquire.app", "Contents", "MacOS"))
+        with open(os.path.join(d, "globalgamemanagers"), "wb") as f:
+            f.write(b"2019.4.40f1\0")
+        self.assertEqual(APP.detect_game(g)["engine"], "unity")
+        self.assertEqual(APP.detect_game(os.path.join(g, "Love Esquire.app"))["engine"], "unity")
+        self.assertEqual(APP.unity_info(g)["data"], d)
+
+    def test_unknown_app_does_not_loop(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        os.makedirs(os.path.join(g, "Some.app", "Contents", "MacOS"))
+        self.assertEqual(APP.detect_game(g)["engine"], "custom")
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 
