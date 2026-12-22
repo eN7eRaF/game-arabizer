@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.119.0"
+VERSION = "5.119.1"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -15231,6 +15231,35 @@ def _ue_crash_dirs(root):
             except OSError:
                 pass
     return out
+
+
+def live_plugin_loaded(engine, root, since):
+    """هل حُمّلت إضافة الترجمة أثناء اللعب في التشغيل الذي بدأ عند since؟
+    True/False، أو None حين لا تعتمد اللعبة على إضافة (أو لا نعرف كيف نتحقق). الإضافة تكتب سجلها من جديد في كل تشغيل،
+    فسجل أقدم من التشغيل يعني أنها لم تعمل (Treasure Island عبر Proton: لا يوجد سجل UE4SS أصلاً)."""
+    logs = []
+    if engine == "unity":
+        bep = os.path.join(root, "BepInEx")
+        if not os.path.isdir(os.path.join(bep, "core")) or not any(
+                os.path.exists(os.path.join(root, n)) for n in ("winhttp.dll", "doorstop_config.ini", "run_bepinex.sh")):
+            return None
+        logs = [os.path.join(bep, "LogOutput.log"), os.path.join(bep, "LogOutput.txt")]
+    elif engine == "unreal":
+        if not ue_live_active(root):
+            return None
+        for b in _ue_bin_dirs(root):
+            d = _ue4ss_dll_dir(b)
+            if d:
+                logs.append(os.path.join(d, "UE4SS.log"))
+    else:
+        return None
+    for lg in logs:
+        try:
+            if os.path.getmtime(lg) >= since - 2:
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def ue_live_active(root):
@@ -41035,6 +41064,9 @@ def qt_gui():
             self.statusBar().showMessage(msg, 15000)
             if proc is not None:
                 self.running[p] = (proc, time.time())
+                if e.get("engine") in ("unity", "unreal") and how.get("kind") != "gamehub":
+                    _t0 = time.time()  # بعد دقيقة ونصف: هل عملت إضافة الترجمة؟ وإلا ترجمة الشاشة تلقائياً
+                    QtCore.QTimer.singleShot(90000, lambda pp=p, t=_t0: self.live_plugin_watch(pp, t))
                 self.run_logs[p] = getattr(proc, "arabizer_log", None)
                 self.sync_running(p)
                 if not self.run_timer.isActive():
@@ -41043,6 +41075,34 @@ def qt_gui():
                 self.screen_after_play(p, proc)  # ترجمة الشاشة مفعّلة لهذه اللعبة: تبدأ حين تظهر نافذتها
             except Exception:  # noqa
                 pass
+
+        def live_plugin_watch(self, p, t0):
+            """إضافة الترجمة لم تُحمَّل مع اللعبة (اللعبة تعمل لكن سجل الإضافة لم يُكتب): نشغّل ترجمة الشاشة بدلها بلا سؤال،
+    حتى لا يلعب المستخدم بالإنجليزي دون أن يعرف لماذا (هدف البرنامج: لا جهد إضافي على اللاعب)."""
+            if p not in self.running or self.running[p][1] > t0 + 5 or self.__dict__.get("screen") is not None:
+                return  # أُغلقت، أو شُغّلت من جديد، أو ترجمة الشاشة تعمل
+            e = lib_get(p) or {}
+            try:
+                ok = live_plugin_loaded(e.get("engine"), e.get("path") or p, t0)
+            except Exception:  # noqa
+                ok = None
+            if ok is not False:
+                return
+            lib_set(p, live_failed=time.time())
+            name = e.get("name") or game_name(p)
+            win = None
+            try:
+                if screen_backend()[0]:
+                    win = self._screen_pick_auto(list_windows(), p, False)
+            except Exception:  # noqa
+                win = None
+            if win is not None and self.screen_start(p, win=win):
+                self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
+                           "شغّلت «ترجمة الشاشة» بدلها، فالنص يظهر بالعربية فوق اللعبة. (%s للإيقاف)" % screen_hotkey_text())
+            else:
+                self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
+                           "اضغط %s أثناء اللعب لتشغيل «ترجمة الشاشة»، فيظهر النص بالعربية فوق اللعبة." % screen_hotkey_text(),
+                           "warn")
 
         def poll_running(self):
             for p, (proc, t0) in list(self.running.items()):
@@ -50720,7 +50780,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3922), ('engines/web_story.py', 4684), ('engines/gamemaker.py', 4909), ('engines/system4.py', 5489), ('engines/electron_js.py', 5880), ('engines/pgmmv.py', 6338), ('translation/translator.py', 6678), ('engines/presets_detect.py', 7544), ('engines/html_unreal_wolf.py', 8003), ('engines/godot_kirikiri.py', 9347), ('engines/libgdx_java.py', 10137), ('platform/install_patches.py', 10824), ('engines/unity_infile.py', 11911), ('engines/fonts_live_hooks.py', 13883), ('engines/renpy_runtime.py', 15449), ('engines/renpy_web.py', 16434), ('translation/original_mode.py', 16538), ('translation/names_live_server.py', 16687), ('translation/controller.py', 17296), ('library/library.py', 18231), ('library/covers_sgdb.py', 19129), ('library/youtube.py', 20242), ('library/versions_discovery.py', 20384), ('library/stores.py', 20963), ('library/storage.py', 22044), ('library/downloads.py', 22236), ('library/game_versions.py', 22827), ('library/shops.py', 22990), ('runners/wine_nwjs.py', 23567), ('runners/qsp_mkxp.py', 24416), ('runners/godot_runner.py', 25763), ('runners/love_nw_runner.py', 25905), ('runners/electron_runner.py', 26086), ('support/reports.py', 26203), ('engines/renpy_sdk_xunity.py', 26919), ('translation/arabize_game.py', 27519), ('screen/screen_core.py', 27990), ('ui/cli.py', 29945), ('ui/tk_gui.py', 30010), ('ui/qt_config.py', 30575), ('ui/qt_start.py', 31107), ('ui/widgets_basic.py', 31294), ('ui/widgets_pages.py', 33286), ('bigscreen/big_shelf.py', 35144), ('ui/screen_overlay.py', 35462), ('ui/web_portal.py', 36244), ('ui/main_window.py', 36295), ('bigscreen/main_bigscreen.py', 36636), ('ui/main_library.py', 36776), ('ui/main_game_page.py', 37552), ('ui/main_game_quality.py', 38578), ('ui/main_operations.py', 38739), ('ui/main_downloads.py', 40043), ('ui/main_game_update.py', 40609), ('ui/main_play.py', 40858), ('ui/main_screen.py', 41349), ('update/main_update.py', 41885), ('ui/main_accounts_media.py', 42030), ('ui/main_stores.py', 42826), ('ui/main_shops.py', 43533), ('ui/main_web.py', 44202), ('ui/main_pages.py', 44448), ('ui/main_settings_extra.py', 45565), ('ui/main_nav.py', 46054), ('ui/main_jobs.py', 46264), ('ui/main_editor.py', 47021), ('ui/main_shared.py', 47399), ('bigscreen/gamepad.py', 47725), ('ui/qt_run.py', 48862), ('update/runtime_update.py', 49029), ('update/web_helper.py', 49244), ('update/sync.py', 49616), ('library/shared_library.py', 49846), ('update/icons.py', 50262), ('update/launch.py', 50724)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3922), ('engines/web_story.py', 4684), ('engines/gamemaker.py', 4909), ('engines/system4.py', 5489), ('engines/electron_js.py', 5880), ('engines/pgmmv.py', 6338), ('translation/translator.py', 6678), ('engines/presets_detect.py', 7544), ('engines/html_unreal_wolf.py', 8003), ('engines/godot_kirikiri.py', 9347), ('engines/libgdx_java.py', 10137), ('platform/install_patches.py', 10824), ('engines/unity_infile.py', 11911), ('engines/fonts_live_hooks.py', 13883), ('engines/renpy_runtime.py', 15478), ('engines/renpy_web.py', 16463), ('translation/original_mode.py', 16567), ('translation/names_live_server.py', 16716), ('translation/controller.py', 17325), ('library/library.py', 18260), ('library/covers_sgdb.py', 19158), ('library/youtube.py', 20271), ('library/versions_discovery.py', 20413), ('library/stores.py', 20992), ('library/storage.py', 22073), ('library/downloads.py', 22265), ('library/game_versions.py', 22856), ('library/shops.py', 23019), ('runners/wine_nwjs.py', 23596), ('runners/qsp_mkxp.py', 24445), ('runners/godot_runner.py', 25792), ('runners/love_nw_runner.py', 25934), ('runners/electron_runner.py', 26115), ('support/reports.py', 26232), ('engines/renpy_sdk_xunity.py', 26948), ('translation/arabize_game.py', 27548), ('screen/screen_core.py', 28019), ('ui/cli.py', 29974), ('ui/tk_gui.py', 30039), ('ui/qt_config.py', 30604), ('ui/qt_start.py', 31136), ('ui/widgets_basic.py', 31323), ('ui/widgets_pages.py', 33315), ('bigscreen/big_shelf.py', 35173), ('ui/screen_overlay.py', 35491), ('ui/web_portal.py', 36273), ('ui/main_window.py', 36324), ('bigscreen/main_bigscreen.py', 36665), ('ui/main_library.py', 36805), ('ui/main_game_page.py', 37581), ('ui/main_game_quality.py', 38607), ('ui/main_operations.py', 38768), ('ui/main_downloads.py', 40072), ('ui/main_game_update.py', 40638), ('ui/main_play.py', 40887), ('ui/main_screen.py', 41409), ('update/main_update.py', 41945), ('ui/main_accounts_media.py', 42090), ('ui/main_stores.py', 42886), ('ui/main_shops.py', 43593), ('ui/main_web.py', 44262), ('ui/main_pages.py', 44508), ('ui/main_settings_extra.py', 45625), ('ui/main_nav.py', 46114), ('ui/main_jobs.py', 46324), ('ui/main_editor.py', 47081), ('ui/main_shared.py', 47459), ('bigscreen/gamepad.py', 47785), ('ui/qt_run.py', 48922), ('update/runtime_update.py', 49089), ('update/web_helper.py', 49304), ('update/sync.py', 49676), ('library/shared_library.py', 49906), ('update/icons.py', 50322), ('update/launch.py', 50784)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

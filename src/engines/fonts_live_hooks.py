@@ -1352,6 +1352,35 @@ def _ue_crash_dirs(root):
     return out
 
 
+def live_plugin_loaded(engine, root, since):
+    """هل حُمّلت إضافة الترجمة أثناء اللعب في التشغيل الذي بدأ عند since؟
+    True/False، أو None حين لا تعتمد اللعبة على إضافة (أو لا نعرف كيف نتحقق). الإضافة تكتب سجلها من جديد في كل تشغيل،
+    فسجل أقدم من التشغيل يعني أنها لم تعمل (Treasure Island عبر Proton: لا يوجد سجل UE4SS أصلاً)."""
+    logs = []
+    if engine == "unity":
+        bep = os.path.join(root, "BepInEx")
+        if not os.path.isdir(os.path.join(bep, "core")) or not any(
+                os.path.exists(os.path.join(root, n)) for n in ("winhttp.dll", "doorstop_config.ini", "run_bepinex.sh")):
+            return None
+        logs = [os.path.join(bep, "LogOutput.log"), os.path.join(bep, "LogOutput.txt")]
+    elif engine == "unreal":
+        if not ue_live_active(root):
+            return None
+        for b in _ue_bin_dirs(root):
+            d = _ue4ss_dll_dir(b)
+            if d:
+                logs.append(os.path.join(d, "UE4SS.log"))
+    else:
+        return None
+    for lg in logs:
+        try:
+            if os.path.getmtime(lg) >= since - 2:
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def ue_live_active(root):
     """هل إضافة الترجمة أثناء اللعب (UE4SS) مثبتة ومفعّلة لهذه اللعبة؟"""
     for b in _ue_bin_dirs(root):
