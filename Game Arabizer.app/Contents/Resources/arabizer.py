@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.122.1"
+VERSION = "5.123.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,14 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.123.0", "date": "2026-12-22", "items": [
+        "التنزيل صار على عدة اتصالات في وقت واحد (مثل IDM): أسرع، وإيقافه أو إغلاق البرنامج لا يضيّع ما نُزّل.",
+        "انقطاع الإنترنت أو إغلاق الـ VPN أثناء التنزيل: ينتظر البرنامج عودة الاتصال ويكمل من حيث توقف.",
+        "تنزيلات F95zone يكملها البرنامج بنفسه بعد أن تبدأها من الصفحة، وإن انتهى الرابط تبدأه مرة أخرى فيكمل الملف نفسه.",
+        "الملف المحمّل يُفحص قبل تثبيته، وإن كان تالفاً يُعاد تنزيله تلقائياً.",
+        "المتصفح المدمج: شريط عنوان تنسخ منه الرابط أو تلصق فيه، بحث في الصفحة (Ctrl+F)، وقائمة الزر الأيمن على الروابط.",
+        "تنزيل باتش من صفحة اللعبة: يسألك «اللعبة نفسها أم باتش لها؟»، والباتش يُركَّب للعبة في مكتبتك مباشرة.",
+    ]},
     {"v": "5.122.1", "date": "2026-12-22", "items": [
         "«تركيب باتش» يقبل باتشات Ren'Py من ملف واحد (‎.rpa‎ أو ‎.rpy‎): يضعه في مجلد game، وعلى الماك داخل تطبيق اللعبة.",
         "ينبّهك قبل التركيب إن كان اسم الباتش يذكر إصداراً غير إصدار لعبتك.",
@@ -22680,6 +22688,10 @@ def dl_resolve(j):
     """الملفات المطلوبة الآن بروابطها الحقيقية (روابط المنصات مؤقتة: تُطلب من جديد عند كل استئناف).
     يعيد (قائمة {name,url,size}، النظام، رقم النسخة)."""
     kind = j["store"]
+    if j.get("direct"):  # رابط أخذه البرنامج من المتصفح المدمج (مع الكوكيز): ينزّله المحرك بنفسه
+        d = j["direct"]
+        return [{"name": d["name"], "url": d["url"], "size": d.get("size") or 0, "headers": d.get("headers") or {}}], \
+            j.get("plat") or "", j.get("ver") or ""
     if kind == "gog":
         hd = {"Authorization": "Bearer " + _gog_token()}
         d = _sreq("https://api.gog.com/products/%s?expand=downloads" % j["id"], headers=hd)
@@ -22886,45 +22898,9 @@ def dl_import_file(key, path, move=True, log=print):
     return dest, msg
 
 
-def dl_fetch(url, dest, progress=None, stop=None, timeout=60):
-    """تحميل قابل للاستئناف: يكمل الملف الجزئي (‎.part‎) بطلب Range. stop() تعيد True لإيقافه."""
-    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-    tmp = dest + ".part"
-    have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
-    hd = {"User-Agent": "GameArabizer/" + VERSION}
-    if have:
-        hd["Range"] = "bytes=%d-" % have
-    req = urllib.request.Request(url, headers=hd)
-    try:
-        r = urllib.request.urlopen(req, timeout=timeout)
-    except urllib.error.HTTPError as e:
-        if e.code == 416 and have:  # الملف مكتمل أصلاً
-            os.replace(tmp, dest)
-            return dest
-        raise
-    with r:
-        partial = r.status == 206
-        if have and not partial:
-            have = 0  # الخادم لا يدعم الاستئناف: نبدأ من جديد
-        total = int(r.headers.get("Content-Length") or 0) + (have if partial else 0)
-        with open(tmp, "ab" if have else "wb") as f:
-            got = have
-            if progress:
-                progress(got, total)
-            while True:
-                if stop is not None and stop():
-                    raise DlStopped()
-                chunk = r.read(256 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-                if progress:
-                    progress(got, total)
-    if total and os.path.getsize(tmp) < total:
-        raise StoreError("انقطع التحميل قبل اكتماله (يمكنك استئنافه).")
-    os.replace(tmp, dest)
-    return dest
+def dl_fetch(url, dest, progress=None, stop=None, timeout=60, headers=None, status=None, reject_html=False):
+    """تحميل قابل للاستئناف على عدة اتصالات (محرك التنزيل في dl_engine.py). stop() تعيد True لإيقافه."""
+    return dl_engine_fetch(url, dest, progress, stop, headers=headers, status=status, reject_html=reject_html)
 
 
 def dl_install(j, files, update=False, log=print):
@@ -22963,7 +22939,7 @@ def dl_run(key, stop, progress=None, log=print):
         return None, "التنزيل غير موجود"
     adir = dl_archive_dir(j["store"], j["title"])
     try:
-        dl_update(key, status="downloading", err=None)
+        dl_update(key, status="downloading", err=None, relink=None)
         files_, plat, ver = dl_resolve(j)
         update = bool(j.get("installed_ver")) and ver != j.get("installed_ver")
         tot = sum(f.get("size") or 0 for f in files_)
@@ -22971,7 +22947,7 @@ def dl_run(key, stop, progress=None, log=print):
                                                               for f in files_])
         if update or (j.get("ver") and j["ver"] != ver):  # نسخة جديدة: ملفات التنزيل القديمة لا تصلح
             for n in os.listdir(adir) if os.path.isdir(adir) else []:
-                if not any(n in (f["name"], f["name"] + ".part") for f in files_):
+                if not any(n in (f["name"], f["name"] + ".part", f["name"] + ".part.json") for f in files_):
                     try:
                         os.remove(os.path.join(adir, n))
                     except OSError:
@@ -22981,7 +22957,7 @@ def dl_run(key, stop, progress=None, log=print):
             if f.get("sniff"):  # ملف من موقع خارجي: اسمه الحقيقي يُعرف بعد تنزيله (من أول بايتاته)
                 stem = f["name"].rsplit(".", 1)[0] + "."
                 done_ = [n for n in (os.listdir(adir) if os.path.isdir(adir) else [])
-                         if n.startswith(stem) and not n.endswith((".part", ".download"))]
+                         if n.startswith(stem) and not n.endswith((".part", ".download", ".part.json"))]
                 if done_:
                     paths.append(os.path.join(adir, done_[0]))
                     continue
@@ -22995,7 +22971,30 @@ def dl_run(key, stop, progress=None, log=print):
             def prog(a, b, base=base):
                 if progress:
                     progress(base + a, max(tot, base + b))
-            got = dl_fetch(f["url"], dst, prog, stop)
+            def net(t, key=key):
+                dl_update(key, net=t)
+            relinked = redone = False
+            while True:
+                try:
+                    got = dl_fetch(f["url"], dst, prog, stop, headers=f.get("headers"), status=net,
+                                   reject_html=bool(j.get("direct")))
+                except DlLinkExpired:
+                    if j.get("direct") or relinked:
+                        raise
+                    relinked = True  # روابط المنصات مؤقتة: رابط جديد للملف نفسه، والأجزاء المحمّلة تبقى
+                    nf = next((x for x in dl_resolve(j)[0] if x["name"] == f["name"]), None)
+                    if not nf:
+                        raise
+                    f["url"] = nf["url"]
+                    continue
+                if not f.get("sniff") and dl_archive_broken(got):
+                    os.remove(got)
+                    if redone:
+                        raise StoreError("الملف المحمّل تالف حتى بعد إعادة تنزيله. جرّب لاحقاً أو من رابط آخر.")
+                    redone = True
+                    log("الملف المحمّل تالف: يُعاد تنزيله")
+                    continue
+                break
             if f.get("sniff"):
                 ext = _sniff_ext(got)
                 if ext in ("", ".html"):
@@ -23008,23 +23007,55 @@ def dl_run(key, stop, progress=None, log=print):
                 dl_update(key, files=[{"name": x["name"], "size": x.get("size") or 0} for x in files_])
             paths.append(got)
             base += os.path.getsize(got)
-        dl_update(key, status="installing")
+        if j.get("patch_for"):  # باتش للعبة في المكتبة: لا يُثبَّت كلعبة، بل يُفتح «تركيب باتش» لها
+            dl_update(key, status="done", done_t=time.time(), err=None, net=None)
+            return paths[0], "PATCH"
+        if j.get("direct"):  # تنزيل F95: يُثبَّت كما كان من المتصفح (ومنه جمع أجزاء rar)
+            dl_update(key, net=None)
+            return paths[0], "IMPORT"
+        dl_update(key, status="installing", net=None)
         dest, msg = dl_install(j, paths, update, log)
         dl_update(key, status="done", installed_ver=ver, done_t=time.time(), err=None, update_ver=None)
         return dest, msg
     except DlStopped:
         if (dl_load().get(key) or {}).get("status") != "cancelled":
-            dl_update(key, status="paused")
+            dl_update(key, status="paused", net=None)
         return None, None
+    except (DlLinkExpired, DlHtmlInstead) as e:
+        if not j.get("direct"):
+            dl_update(key, status="error", err=str(e), net=None)
+            return None, str(e)
+        if isinstance(e, DlHtmlInstead):  # موقع الاستضافة يحتاج المتصفح نفسه: التنزيلات القادمة منه تبقى فيه
+            dl_web_host_add(urllib.parse.urlparse(j["direct"].get("url") or "").hostname or "")
+        # رابط F95 الذي أُخذ من المتصفح انتهى (أو تغيّر عنوانك بإغلاق الـ VPN): تبدأ التنزيل من صفحة اللعبة
+        # مرة أخرى، والملف نفسه يكمل من حيث توقف
+        dl_update(key, status="browser", relink=True, err=None, net=None, browser_t=time.time())
+        return None, "RELINK"
     except DlNeedsBrowser as e:
         # لا يُنزَّل مباشرة: يُفتح في المتصفح، ويُلتقط الملف من مجلد التنزيلات حين يكتمل
         dl_update(key, status="browser", ext_url=e.url, ext_host=e.host or j.get("ext_host"), browser_t=time.time(),
                   err=None)
         return None, "BROWSER"
     except Exception as e:  # noqa
-        dl_update(key, status="error", err=str(e) if isinstance(e, StoreError) else friendly_error(e))
+        dl_update(key, status="error", err=str(e) if isinstance(e, StoreError) else friendly_error(e), net=None)
         _store_rm_empty(j.get("dest") or "")
         return None, str(e)
+
+
+def dl_web_hosts():
+    """مواقع استضافة تنزيلاتها تبقى في المتصفح المدمج (تحقق داخل الصفحة، أو تشفير مثل Mega)."""
+    return sorted(set(load_cfg().get("dl_web_hosts") or []) | {"mega.nz", "mega.io", "mega.co.nz"})
+
+
+def dl_web_host_add(host):
+    host = (host or "").lower().replace("www.", "")
+    if not host:
+        return
+    c = load_cfg()
+    hs = c.get("dl_web_hosts") or []
+    if host not in hs:
+        c["dl_web_hosts"] = (hs + [host])[-50:]
+        save_cfg(c)
 
 
 def dl_cancel(key, delete_files=True):
@@ -23167,6 +23198,441 @@ def dl_thumb_path(j, allow_net=False):
                 if c:
                     return c
     return None
+# ================= محرك التنزيل (على طريقة IDM) =================
+# الملف يُنزَّل على عدة اتصالات في وقت واحد، كل اتصال يكتب جزءه في مكانه داخل ملف ‎.part‎ محجوز بحجمه الكامل.
+# حين ينتهي اتصال يقسم أكبر جزء باقٍ نصفين ويأخذ نصفه (فلا يبقى اتصال واحد بطيء في آخر الملف).
+# التقدم يُحفظ في ‎.part.json‎ بجانبه: إغلاق البرنامج أو انقطاع النت أو إغلاق الـ VPN لا يضيّع ما نُزّل.
+# انقطاع النت: انتظار وإعادة محاولة بمهلات متزايدة. رفض الخادم للاتصالات الإضافية (429 / 503): يقل عددها وحده.
+# تغيّر الملف على الخادم (الحجم أو ETag أو تاريخ التعديل): يبدأ من جديد بدل أن يدمج نسختين في ملف تالف.
+DL_MAX_CONN = 4
+DL_CHUNK = 256 * 1024
+DL_MIN_SPLIT = 1 << 20  # لا يُقسم جزء باقيه أقل من ميغابايتين (يجب أن يبقى أكبر من DL_CHUNK)
+DL_STALL = 30  # ثوانٍ بلا بيانات = الاتصال معلّق
+DL_GIVE_UP = 15 * 60  # بلا أي تقدم ربع ساعة: يتوقف التنزيل (ويبقى قابلاً للاستئناف)
+DL_BACKOFF = (5, 15, 30, 60)
+DL_SAVE_EVERY = 2.0
+
+
+class DlLinkExpired(StoreError):
+    """الخادم رفض الرابط (انتهت صلاحيته أو صار مرتبطاً بعنوان آخر): يُطلب رابط جديد ويكمل نفس الأجزاء."""
+
+
+class DlHtmlInstead(StoreError):
+    """وصلت صفحة ويب بدل الملف (تحقق أو انتظار في موقع الاستضافة): التنزيل يحتاج المتصفح."""
+
+
+class _DlRetry(Exception):
+    """خطأ عابر (نت، مهلة، 5xx): يُعاد الاتصال بعد انتظار."""
+
+    def __init__(self, why, busy=False):
+        super().__init__(why)
+        self.busy = busy  # 429 / 503: الخادم لا يريد اتصالات أكثر
+
+
+def _dl_open(url, headers=None, start=None, end=None, timeout=DL_STALL):
+    """طلب HTTP، مع Range إن طُلب جزء (end غير شامل). الأخطاء تُصنَّف: عابر / رابط منتهٍ / غير ذلك."""
+    import socket
+    import http.client
+    hd = {"User-Agent": "GameArabizer/" + VERSION}
+    hd.update(headers or {})
+    if start is not None:
+        hd["Range"] = "bytes=%d-%s" % (start, "" if end is None else end - 1)
+    try:
+        return urllib.request.urlopen(urllib.request.Request(url, headers=hd), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404, 410):
+            raise DlLinkExpired("الخادم رفض الرابط (%d)" % e.code)
+        if e.code in (408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524):
+            raise _DlRetry("HTTP %d" % e.code, busy=e.code in (429, 503))
+        raise
+    except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, http.client.HTTPException, OSError) as e:
+        raise _DlRetry(str(e))
+
+
+def _dl_validators(r):
+    return {"etag": r.headers.get("ETag") or "", "lm": r.headers.get("Last-Modified") or ""}
+
+
+def _dl_same_file(saved, size, val):
+    """هل الملف على الخادم هو نفسه الذي بدأنا تنزيله؟"""
+    if not saved or saved.get("size") != size:
+        return False
+    for k in ("etag", "lm"):
+        if saved.get(k) and val.get(k) and saved[k] != val[k]:
+            return False
+    return True
+
+
+def dl_part_done(tmp):
+    """كم نُزّل فعلاً من ملف ‎.part‎ (المحجوز بحجمه الكامل يُقرأ تقدمه من ‎.part.json‎)."""
+    try:
+        with open(tmp + ".json", encoding="utf-8") as f:
+            return sum(max(0, s[2] - s[0]) for s in json.load(f).get("segs") or [])
+    except (OSError, ValueError, TypeError, IndexError):
+        pass
+    try:
+        return os.path.getsize(tmp)
+    except OSError:
+        return 0
+
+
+def dl_dir_done(adir):
+    """ما نُزّل في مجلد التنزيل: الملفات المكتملة + ما تم من الجزئية (بلا ملفات التقدم)."""
+    n = 0
+    try:
+        names = os.listdir(adir)
+    except OSError:
+        return 0
+    for x in names:
+        p = os.path.join(adir, x)
+        if x.endswith(".part.json") or not os.path.isfile(p):
+            continue
+        n += dl_part_done(p) if x.endswith(".part") else os.path.getsize(p)
+    return n
+
+
+class _Seg:
+    __slots__ = ("start", "end", "pos", "owner")
+
+    def __init__(self, start, end, pos=None):
+        self.start, self.end = start, end
+        self.pos = start if pos is None else pos
+        self.owner = None
+
+
+def dl_engine_fetch(url, dest, progress=None, stop=None, headers=None, status=None, reject_html=False,
+                    max_conn=None, sleep=None):
+    """ينزّل url إلى dest. progress(تم، الكل)، status(نص أو None) لحالة مثل «بانتظار الإنترنت»،
+    stop() ← True لإيقافه (يُحفظ التقدم ويُرفع DlStopped). يعيد dest."""
+    sleep = sleep or time.sleep
+    stop = stop or (lambda: False)
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    tmp, stp = dest + ".part", dest + ".part.json"
+    say = status or (lambda t: None)
+    t_last = time.time()
+    tries = 0
+    while True:  # الطلب الأول: الحجم، وهل يقبل الخادم الأجزاء
+        if stop():
+            raise DlStopped()
+        try:
+            r = _dl_open(url, headers, 0)
+            break
+        except _DlRetry as e:
+            if time.time() - t_last > DL_GIVE_UP:
+                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التحميل).")
+            say("بانتظار الإنترنت")
+            _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], stop, sleep)
+            tries += 1
+            print("dl retry:", e)
+    say(None)
+    if reject_html and (r.headers.get("Content-Type") or "").lower().startswith("text/html") \
+            and not dest.lower().endswith((".html", ".htm")):
+        r.close()
+        raise DlHtmlInstead("وصلت صفحة ويب بدل الملف")
+    val = _dl_validators(r)
+    size = 0
+    ranges = r.status == 206
+    if ranges:
+        m = re.search(r"/(\d+)\s*$", r.headers.get("Content-Range") or "")
+        size = int(m.group(1)) if m else int(r.headers.get("Content-Length") or 0)  # 206 بلا Content-Range (طلبنا من 0)
+        ranges = size > 0
+    if not size:
+        size = int(r.headers.get("Content-Length") or 0)
+    if not ranges:
+        return _dl_single(r, url, headers, tmp, stp, dest, size, progress, stop, say, sleep)
+    try:
+        with open(stp, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = None
+    segs = None
+    if _dl_same_file(saved, size, val) and os.path.isfile(tmp) and os.path.getsize(tmp) == size:
+        try:
+            segs = [_Seg(int(a), int(b), int(p)) for a, b, p in saved["segs"]]
+        except (KeyError, TypeError, ValueError):
+            segs = None
+    elif saved is None and os.path.isfile(tmp) and 0 < os.path.getsize(tmp) <= size:
+        segs = [_Seg(0, size, os.path.getsize(tmp))]  # ملف جزئي من النسخ السابقة (اتصال واحد من البداية)
+    elif saved is not None:
+        print("dl: الملف تغيّر على الخادم، يبدأ من جديد", tmp)
+    if segs is None:
+        n = max(1, min(max_conn or DL_MAX_CONN, size // (2 * DL_MIN_SPLIT)))
+        step = -(-size // n)
+        segs = [_Seg(i * step, min(size, (i + 1) * step)) for i in range(n)]
+        with open(tmp, "wb") as f:
+            f.truncate(size)
+    elif os.path.getsize(tmp) < size:
+        with open(tmp, "r+b") as f:
+            f.truncate(size)
+    meta = {"url": url, "size": size, "etag": val["etag"], "lm": val["lm"]}
+    return _dl_multi(r, url, headers, tmp, stp, dest, size, segs, meta, progress, stop, say, sleep,
+                     max_conn or DL_MAX_CONN)
+
+
+def _dl_wait(sec, stop, sleep):
+    end = time.time() + sec
+    while time.time() < end:
+        if stop():
+            raise DlStopped()
+        sleep(min(0.25, max(0.0, end - time.time())))
+
+
+def _dl_single(r, url, headers, tmp, stp, dest, size, progress, stop, say, sleep):
+    """خادم لا يقبل الأجزاء: اتصال واحد من البداية، وعند الانقطاع يُعاد من البداية تلقائياً."""
+    t_last, tries = time.time(), 0
+    try:
+        os.remove(stp)
+    except OSError:
+        pass
+    while True:
+        got = 0
+        try:
+            with r, open(tmp, "wb") as f:
+                if progress:
+                    progress(0, size)
+                while True:
+                    if stop():
+                        raise DlStopped()
+                    try:
+                        chunk = r.read(DL_CHUNK)
+                    except Exception as e:  # noqa — انقطاع في المنتصف
+                        raise _DlRetry(str(e))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    t_last = time.time()
+                    if progress:
+                        progress(got, max(size, got))
+            if size and got < size:
+                raise _DlRetry("انقطع قبل الاكتمال")
+            os.replace(tmp, dest)
+            return dest
+        except _DlRetry as e:
+            print("dl single retry:", e)
+            while True:
+                if time.time() - t_last > DL_GIVE_UP:
+                    raise StoreError("انقطع التحميل قبل اكتماله (يمكنك استئنافه).")
+                say("بانتظار الإنترنت")
+                _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], stop, sleep)
+                tries += 1
+                try:
+                    r = _dl_open(url, headers)
+                    break
+                except _DlRetry:
+                    continue
+            say(None)
+
+
+def _dl_multi(first, url, headers, tmp, stp, dest, size, segs, meta, progress, stop, say, sleep, max_conn):
+    lock = threading.Lock()
+    sh = {"limit": max_conn, "active": 0, "err": None, "t_data": time.time(), "fails": 0, "stop": False, "user_stop": False,
+          "first": first}
+
+    def done_bytes():
+        return sum(s.pos - s.start for s in segs)
+
+    def save():
+        with lock:
+            data = dict(meta, segs=[[s.start, s.end, s.pos] for s in segs])
+        tmpj = stp + ".tmp"
+        try:
+            with open(tmpj, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(tmpj, stp)
+        except OSError as e:
+            print("dl save:", e)
+
+    def claim(me):
+        """جزء لم يأخذه أحد، أو نصف أكبر جزء باقٍ (التقسيم المتحرك)."""
+        with lock:
+            for s in segs:
+                if s.owner is None and s.pos < s.end:
+                    s.owner = me
+                    return s
+            big = max((s for s in segs if s.owner is not None), key=lambda s: s.end - s.pos, default=None)
+            if big is None or big.end - big.pos < 2 * DL_MIN_SPLIT:
+                return None
+            mid = big.pos + (big.end - big.pos) // 2
+            ns = _Seg(mid, big.end)
+            big.end = mid
+            ns.owner = me
+            segs.append(ns)
+            segs.sort(key=lambda s: s.start)
+            return ns
+
+    def pull(s, r):
+        if r is None:
+            r = _dl_open(url, headers, s.pos, s.end)
+        with r:
+            if r.status != 206:
+                raise StoreError("الخادم توقف عن قبول التنزيل على أجزاء.")
+            m = re.match(r"\s*bytes\s+(\d+)-", r.headers.get("Content-Range") or "")
+            if m and int(m.group(1)) != s.pos:
+                raise _DlRetry("جزء غير المطلوب")
+            with open(tmp, "r+b") as f:
+                f.seek(s.pos)
+                while True:
+                    if sh["stop"] or sh["err"] is not None:
+                        return
+                    if stop():
+                        sh["stop"] = sh["user_stop"] = True
+                        return
+                    with lock:
+                        want = s.end - s.pos
+                    if want <= 0:
+                        return
+                    try:
+                        chunk = r.read(min(DL_CHUNK, want))
+                    except Exception as e:  # noqa — انقطاع أو مهلة في المنتصف
+                        raise _DlRetry(str(e))
+                    if not chunk:
+                        raise _DlRetry("انقطع الاتصال")
+                    f.write(chunk)
+                    with lock:
+                        s.pos += len(chunk)
+                        sh["t_data"] = time.time()
+                        sh["fails"] = 0
+                    if progress:
+                        progress(done_bytes(), size)
+
+    def worker(me):
+        tries = 0
+        try:
+            while not sh["stop"] and sh["err"] is None:
+                with lock:
+                    if sh["active"] > sh["limit"]:
+                        return
+                s = claim(me)
+                if s is None:
+                    return
+                r = None
+                with lock:
+                    if sh["first"] is not None and s.pos == 0:
+                        r, sh["first"] = sh["first"], None
+                try:
+                    pull(s, r)
+                    tries = 0
+                except _DlRetry as e:
+                    with lock:
+                        s.owner = None
+                        sh["fails"] += 1
+                        if e.busy and sh["active"] > 1:  # الخادم لا يريد هذا الاتصال: نقلل ولا نعيد المحاولة به
+                            sh["limit"] = max(1, sh["active"] - 1)
+                            print("dl: الخادم رفض اتصالاً إضافياً، الحد الآن", sh["limit"])
+                            return
+                    try:
+                        _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], lambda: sh["stop"], sleep)
+                    except DlStopped:
+                        return
+                    tries += 1
+                    continue
+                except Exception as e:  # noqa — رابط منتهٍ أو خطأ لا يفيد معه التكرار
+                    with lock:
+                        s.owner = None
+                        if sh["err"] is None:
+                            sh["err"] = e
+                    return
+                with lock:
+                    s.owner = None
+        finally:
+            with lock:
+                sh["active"] -= 1
+
+    threads = []
+
+    def spawn():
+        with lock:
+            if sh["active"] >= sh["limit"]:
+                return False
+            if not any(s.owner is None and s.pos < s.end for s in segs) and \
+                    not any(s.owner is not None and s.end - s.pos >= 2 * DL_MIN_SPLIT for s in segs):
+                return False
+            sh["active"] += 1
+        t = threading.Thread(target=worker, args=(len(threads) + 1,), daemon=True)
+        threads.append(t)
+        t.start()
+        return True
+
+    if first is not None and not any(s.start == 0 and s.pos == 0 for s in segs):
+        first.close()
+        sh["first"] = None
+    t_save = 0.0
+    waiting = False
+    try:
+        while True:
+            if sh["user_stop"] or stop():
+                sh["stop"] = True
+                raise DlStopped()
+            if sh["err"] is not None:
+                raise sh["err"]
+            with lock:
+                left = sum(max(0, s.end - s.pos) for s in segs)
+            if left == 0:
+                break
+            spawn()
+            if progress:
+                progress(done_bytes(), size)
+            idle = time.time() - sh["t_data"]
+            if idle > DL_GIVE_UP:
+                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التحميل).")
+            now_wait = sh["fails"] > 0 and idle > 8
+            if now_wait != waiting:
+                waiting = now_wait
+                say("بانتظار الإنترنت" if waiting else None)
+            if time.time() - t_save > DL_SAVE_EVERY:
+                save()
+                t_save = time.time()
+            sleep(0.2)
+    finally:
+        sh["stop"] = True
+        t_end = time.time() + 3  # اتصال معلّق قد يبقى حتى مهلته: لا ننتظره (المحفوظ لا يزيد عمّا كُتب فعلاً)
+        for t in threads:
+            t.join(timeout=max(0.0, t_end - time.time()))
+        if sh["first"] is not None:
+            try:
+                sh["first"].close()
+            except Exception:  # noqa
+                pass
+        if any(s.pos < s.end for s in segs):
+            save()
+        if waiting:
+            say(None)
+    if progress:
+        progress(size, size)
+    if os.path.getsize(tmp) != size:
+        raise StoreError("حجم الملف المحمّل غير صحيح.")
+    os.replace(tmp, dest)
+    try:
+        os.remove(stp)
+    except OSError:
+        pass
+    return dest
+
+
+def dl_archive_broken(path):
+    """هل الأرشيف المحمّل تالف؟ zip: فحص CRC لكل ملف. 7z / rar: التوقيع. غير ذلك: لا يُفحص."""
+    import zipfile
+    import zlib
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return True
+    low = path.lower()
+    if head[:2] == b"PK" or low.endswith(".zip"):
+        try:
+            with zipfile.ZipFile(path) as z:
+                return z.testzip() is not None
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
+            return True
+        except Exception:  # noqa — ضغط لا يعرفه بايثون (deflate64 …): لا نحكم عليه
+            return False
+    if low.endswith(".7z"):
+        return head[:6] != b"7z\xbc\xaf\x27\x1c"
+    if low.endswith(".rar") and not re.search(r"\.part(?!0*1\.)\d+\.rar$", low):
+        return not head.startswith(b"Rar!\x1a\x07")
+    return False
 # ---------------- تحديث الألعاب: النسخة الجديدة بجانب القديمة، وكلاهما إصدار لبطاقة واحدة ----------------
 # زر «تحديث» في صفحة اللعبة ينزّل النسخة الجديدة إلى مجلد جديد (لا تُلمس القديمة)، ثم يجعل المجلدين إصدارين
 # لبطاقة واحدة في المكتبة (مثل الألعاب ذات الأجزاء)، وينقل الحفظ وإعدادات التشغيل، ويعرّب الجديد فقط
@@ -23184,6 +23650,21 @@ def upd_f95_thread(url):
     """رقم موضوع F95zone من رابط صفحة اللعبة (threads/name.12345/) أو None."""
     m = re.search(r"f95zone\.to/threads/(?:[^/]*\.)?(\d+)", url or "")
     return m.group(1) if m else None
+
+
+def f95_lib_game(tid):
+    """مسار لعبة المكتبة التي جاءت من موضوع F95zone هذا، أو None."""
+    ents = lib_load() or []
+    for e in (ents.values() if isinstance(ents, dict) else ents):
+        if isinstance(e, dict) and tid and upd_f95_thread(e.get("page_url")) == str(tid) and os.path.isdir(e.get("path") or ""):
+            return e["path"]
+    return None
+
+
+def f95_lib_threads():
+    ents = lib_load() or []
+    return sorted({t for e in (ents.values() if isinstance(ents, dict) else ents) if isinstance(e, dict)
+                   for t in [upd_f95_thread(e.get("page_url"))] if t})
 
 
 def game_update_source(entry):
@@ -40511,7 +40992,7 @@ def qt_gui():
                 root = None
                 try:
                     path, msg = dl_run(key, ev.is_set, prog, log)
-                    if path:
+                    if path and msg not in ("PATCH", "IMPORT"):
                         j = dl_load().get(key) or {}
                         try:
                             root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key,
@@ -40535,7 +41016,11 @@ def qt_gui():
             self.stores_busy.discard(dl_base_key(key))
             j = dl_load().get(key) or {}
             title = j.get("title") or ""
-            if path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
+            if path and msg == "IMPORT":  # تنزيل F95 أخذه المحرك من المتصفح: يُثبَّت كما كان
+                self.dl_import_ui(key, path)
+            elif path and msg == "PATCH":
+                self.dl_patch_ready(key, path)
+            elif path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
                 self.game_update_installed(j["update_of"], root, j.get("ver") or "")
             elif path:
                 self.toast("✔ " + title, msg or "")
@@ -40548,6 +41033,9 @@ def qt_gui():
                 self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
             elif msg == "BROWSER":
                 self.dl_open_browser(key)
+            elif msg == "RELINK":
+                self.toast("انتهى رابط «%s»" % title, "افتح صفحة اللعبة وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
+                           tone="warn", actions=(("افتح صفحة اللعبة", lambda: self.dl_open_browser(key)),))
             elif j.get("status") == "error":
                 self.toast("تعذر تحميل " + title, j.get("err") or msg or "", tone="warn",
                            actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
@@ -40587,7 +41075,8 @@ def qt_gui():
                     self.ops_page_refresh(True)
                     return
                 self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
-            if (dl_load().get(key) or {}).get("store") == "f95":
+            jj = dl_load().get(key) or {}
+            if jj.get("store") == "f95" and not jj.get("direct") or jj.get("relink"):
                 self.dl_open_browser(key)
                 return
             dl_update(key, status="queued", err=None)
@@ -40690,6 +41179,30 @@ def qt_gui():
             self.ops_page_refresh(True)
 
 
+        def dl_patch_ready(self, key, path):
+            """باتش نُزّل من صفحة لعبة: تُفتح نافذة «تركيب باتش» للعبة في المكتبة، وإلا يُحفظ في مجلد التنزيلات."""
+            import shutil
+            j = dl_load().get(key) or {}
+            game = j.get("patch_for")
+            with DL_LOCK:
+                d = dl_load()
+                d.pop(key, None)
+                dl_save(d)
+            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            if game and os.path.isdir(game):
+                self.install_patch_ui(game, path)
+                return
+            dst = os.path.join(downloads_dir(), os.path.basename(path))
+            try:
+                if os.path.abspath(dst) != os.path.abspath(path):
+                    shutil.move(path, dst)
+            except OSError:
+                dst = path
+            self.toast("✔ نُزّل الباتش " + os.path.basename(dst),
+                       "اللعبة ليست في مكتبتك بعد: حفظته في مجلد التنزيلات. افتح اللعبة واضغط «تركيب باتش».",
+                       actions=(("إظهار الملف", lambda: self.open_folder(os.path.dirname(dst))),))
+
+
         def dl_forget(self, key):
             """إزالة من القائمة (الملف المحمّل يُحذف، واللعبة المثبتة لا تُمس)."""
             import shutil
@@ -40712,8 +41225,8 @@ def qt_gui():
                 a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
                 # كل قيمة إنجليزية (94.1 MB) محصورة باتجاه يسار←يمين داخل سطر عربي، وإلا تتداخل الأرقام والوحدات
                 # في العرض («1.9 MB 94.1 • …MB / 78.2 GB») — سؤال المستخدم «ليش فيه رقمين بين الوحدة»
-                t = "\u200fيُحمّل، %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a))
-                if sp > 1:
+                t = "\u200f%s، %s" % (j.get("net") or "يُحمّل", _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a)))
+                if sp > 1 and not j.get("net"):
                     t += "، %s" % _ltr(fmt_size(sp) + "/s")
                     if b > a:
                         t += "، %s" % _ltr(fmt_eta((b - a) / sp) + " left")
@@ -40724,13 +41237,13 @@ def qt_gui():
                 return "في الانتظار"
             if st == "cancelled":
                 return "يُلغى…"
+            if st == "browser" and j.get("relink"):
+                return "انتهى رابط التنزيل: افتح صفحة اللعبة وابدأ التنزيل مرة أخرى، ويكمل من حيث توقف"
             if st == "browser":
                 return ("على %s: نزّله من المتصفح ويلتقطه البرنامج من مجلد التنزيلات، أو اختر الملف بنفسك"
                         % (j.get("ext_host") or "موقع خارجي").replace("www.", ""))
             if st == "paused":
-                part = sum(os.path.getsize(os.path.join(dl_archive_dir(j["store"], j["title"]), n))
-                           for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
-                                     if os.path.isdir(dl_archive_dir(j["store"], j["title"])) else []))
+                part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
                 tot = j.get("size") or 0
                 return "موقوف" + ("، %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                                     ("، %s" % fmt_size(part) if part else ""))
@@ -40861,8 +41374,7 @@ def qt_gui():
                 row._bar.setRange(0, 0)
             elif st == "paused":
                 tot = j.get("size") or 0
-                adir = dl_archive_dir(j["store"], j["title"])
-                part = sum(os.path.getsize(os.path.join(adir, n)) for n in os.listdir(adir)) if os.path.isdir(adir) else 0
+                part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
                 row._bar.setRange(0, 1000)
                 row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)
 
@@ -40889,7 +41401,8 @@ def qt_gui():
             """كل بضع ثوانٍ: هل اكتمل في مجلد التنزيلات ملف لتنزيل ينتظر المتصفح؟ (الملف يثبت حجمه مرتين متتاليتين)"""
             if getattr(self, "_dlw_busy", False):
                 return
-            jobs = [j for j in dl_jobs() if j.get("status") == "browser"]
+            # F95 لا يُلتقط من مجلد التنزيلات: ملفاته تصل من المتصفح المدمج نفسه (وإلا يُلتقط ملف لا علاقة له)
+            jobs = [j for j in dl_jobs() if j.get("status") == "browser" and j.get("store") != "f95"]
             if not jobs:
                 return
             self._dlw_busy = True
@@ -44799,7 +45312,7 @@ def qt_gui():
                 return
             pr = getattr(self, "f95_proc", None)
             if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
-                self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick)
+                self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick, owned=f95_lib_threads(), web_hosts=dl_web_hosts())
                 return
             self.dl_boot()
             self.web_dls = getattr(self, "web_dls", {})
@@ -44829,11 +45342,30 @@ def qt_gui():
                     g = {"store": "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
                     dl_enqueue(g)
                     dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
-                              ext_host="f95zone.to", web=True)
+                              ext_host="f95zone.to", web=True, direct=None,
+                              patch_for=(f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None)
                     # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
                     self.web_dls[key] = _WebDl(self, ev["key"])
                     self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                                actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+                    self.ops_refresh()
+                elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
+                    f = ev["file"]
+                    patch = bool(ev.get("patch"))
+                    upd = None if patch else next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"])
+                                                   and j.get("update_of") and j.get("status") == "browser"), None)
+                    if upd:
+                        kmap[ev["key"]] = key = upd["key"]
+                    title = upd["title"] if upd else ev["title"]
+                    dl_enqueue({"store": "f95", "id": ev["id"], "key": key, "title": title, "url": ev["url"]})
+                    dl_update(key, ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to",
+                              web=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
+                              files=[{"name": f["name"], "size": 0}],
+                              patch_for=(f95_lib_game(ev["id"]) or "?") if patch else None)
+                    self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
+                               "يتنزّل الآن — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
+                               actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+                    self.dl_kick()
                     self.ops_refresh()
                 elif d == "img":
                     dl_update(key, image=ev["url"])
@@ -44845,7 +45377,10 @@ def qt_gui():
                 elif d == "done":
                     self.web_dls.pop(key, None)
                     self.dl_prog.pop(key, None)
-                    self.dl_import_ui(key, ev["path"])
+                    if (dl_load().get(key) or {}).get("patch_for"):
+                        self.dl_patch_ready(key, ev["path"])
+                    else:
+                        self.dl_import_ui(key, ev["path"])
                 elif d == "fail":
                     self.web_dls.pop(key, None)
                     self.dl_prog.pop(key, None)
@@ -44863,7 +45398,8 @@ def qt_gui():
                     self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
                 elif crashed:
                     self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — أرسل «تقرير مشكلة».", tone="warn")
-            args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone", "size": [1100, 760] if pick else [1280, 860],
+            args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone",
+                    "owned": f95_lib_threads(), "web_hosts": dl_web_hosts(), "size": [1100, 760] if pick else [1280, 860],
                     "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
                     "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
             self.f95_proc = self.web_spawn(args, on_event, on_exit)
@@ -49749,6 +50285,11 @@ WEB_AD_HOSTS = (
     "dolohen.com", "bobabillydirect.org", "awempire.com", "livejasmin.com", "stripchat.com", "chaturbate.com")
 
 
+# اسم ملف يشبه باتشاً لا لعبة كاملة (يُسأل المستخدم قبل التنزيل)
+WEB_PATCH_NAME = re.compile(r"(?i)(patch|[^a-z]fix|hotfix|(^|[^a-z])mods?([^a-z]|$)|incest|uncens|translat|walkthrough|"
+                            r"cheat|add-?on|(^|[^a-z])dlc([^a-z]|$)|\.rpa$|\.rpyc?$)")
+
+
 def f95_title_parse(title, tid=""):
     """«Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone» ← («My Game», «v1.2»)."""
     t = re.sub(r"\s*\|\s*F95zone.*$", "", title or "")
@@ -49790,7 +50331,7 @@ def web_helper_main(argv):
         with out_lock:
             sys.stdout.write(json.dumps(kw, ensure_ascii=False) + "\n")
             sys.stdout.flush()
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtCore import Qt
     QtCore.QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     from PySide6 import QtWebEngineCore as C, QtWebEngineWidgets as W
@@ -49858,6 +50399,29 @@ def web_helper_main(argv):
             # روابط النوافذ الجديدة (روابط التحميل، Mega، Gofile…) تُفتح في الصفحة نفسها: في نافذة منفصلة لم تعد
             # التنزيلات تصل للبرنامج (5.89.3–5.89.5). صفحات الإعلانات محجوبة، و«↩» يعيدك لآخر صفحة في الموقع.
             return view
+
+        def contextMenuEvent(self, ev):
+            # الزر الأيمن: نسخ الرابط، فتحه في متصفح الجهاز، وتنزيله كباتش للعبة (فوق قائمة المتصفح المعتادة)
+            menu = self.createStandardContextMenu()
+            try:
+                link = self.lastContextMenuRequest().linkUrl()
+            except Exception:  # noqa
+                link = QtCore.QUrl()
+            first = menu.actions()[0] if menu.actions() else None
+            acts = []
+            if link.isValid() and not link.isEmpty():
+                acts.append(("نسخ الرابط", lambda: copy_text(link.toString())))
+                acts.append(("فتح في متصفح الجهاز", lambda: QtGui.QDesktopServices.openUrl(link)))
+                if state.get("thread"):
+                    acts.append(("تنزيل كباتش لهذه اللعبة", lambda: patch_link(link)))
+            acts.append(("نسخ رابط الصفحة", lambda: copy_text(self.url().toString())))
+            for txt, cb in acts:
+                a = QtGui.QAction(txt, menu)
+                a.triggered.connect(cb)
+                menu.insertAction(first, a)
+            if first is not None:
+                menu.insertSeparator(first)
+            menu.popup(ev.globalPos())
     view = View(w)
     view.setPage(page)
     home = args.get("home") or args.get("url")
@@ -49892,7 +50456,6 @@ def web_helper_main(argv):
         b.setToolTip(tip)
         b.clicked.connect(cb)
         bar.addWidget(b)
-    from PySide6 import QtGui
     for seq in (() if _web_skip("shortcuts") else ("Ctrl+[", "Alt+Left", "Meta+[")):
         QtGui.QShortcut(QtGui.QKeySequence(seq), w, smart_back)
     for seq in ("Ctrl+]", "Alt+Right"):
@@ -49900,11 +50463,84 @@ def web_helper_main(argv):
 
     # زرا الرجوع/التقدم في الماوس يتعامل معهما المتصفح نفسه. (مرشّح أحداث على مستوى التطبيق كان يُسقط النافذة
     # على الماك: Segmentation fault في كل صفحة — كشفه فحص tests/test_web_helper.py)
-    addr = QtWidgets.QLabel("")
+    addr = QtWidgets.QLineEdit("")  # شريط عنوان حقيقي: يُحدد ويُنسخ، ويُلصق فيه رابط ويُفتح بـ Enter
+    addr.setObjectName("webAddr")
+    addr.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    addr.setPlaceholderText("الصق رابطاً واضغط Enter")
+
+    def go_addr():
+        t = addr.text().strip()
+        if not t:
+            return
+        if not re.match(r"(?i)^[a-z][a-z0-9+.-]*:", t):
+            t = "https://" + t
+        view.load(QtCore.QUrl(t))
+        view.setFocus()
+    addr.returnPressed.connect(go_addr)
     bar.addWidget(addr, 1)
+
+    def copy_text(t):
+        QtWidgets.QApplication.clipboard().setText(t)
+        note.setText("✔ نُسخ الرابط")
+        QtCore.QTimer.singleShot(2500, lambda: note.setText(args.get("note") or ""))
+    cp = QtWidgets.QToolButton()
+    cp.setObjectName("webCopy")
+    cp.setText("⧉")
+    cp.setToolTip("نسخ رابط الصفحة")
+    cp.clicked.connect(lambda: copy_text(view.url().toString()))
+    bar.addWidget(cp)
     note = QtWidgets.QLabel(args.get("note") or "")
     bar.addWidget(note)
     v.addLayout(bar)
+    findbar = QtWidgets.QWidget()  # البحث داخل الصفحة (Ctrl+F)، Esc يغلقه
+    fl = QtWidgets.QHBoxLayout(findbar)
+    fl.setContentsMargins(8, 0, 8, 4)
+    find = QtWidgets.QLineEdit()
+    find.setObjectName("webFind")
+    find.setPlaceholderText("ابحث في الصفحة")
+    fcount = QtWidgets.QLabel("")
+    fl.addWidget(find, 1)
+    fl.addWidget(fcount)
+    for txt, tip, back in (("▲", "السابق", True), ("▼", "التالي", False), ("✕", "إغلاق", None)):
+        b = QtWidgets.QToolButton()
+        b.setText(txt)
+        b.setToolTip(tip)
+        b.clicked.connect((lambda bk=back: do_find(bk)) if back is not None else (lambda: close_find()))
+        fl.addWidget(b)
+    findbar.hide()
+
+    def do_find(back=False):
+        t = find.text()
+        fl_ = C.QWebEnginePage.FindFlag.FindBackward if back else C.QWebEnginePage.FindFlag(0)
+        page.findText(t, fl_)
+
+    def found(res):
+        try:
+            n, i = res.numberOfMatches(), res.activeMatch()
+            fcount.setText("%d / %d" % (i, n) if n else ("لا نتائج" if find.text() else ""))
+        except Exception:  # noqa
+            pass
+    try:
+        page.findTextFinished.connect(found)
+    except Exception:  # noqa
+        pass
+    find.textChanged.connect(lambda *_: do_find())
+    find.returnPressed.connect(lambda: do_find())
+
+    def open_find():
+        findbar.show()
+        find.setFocus()
+        find.selectAll()
+
+    def close_find():
+        page.findText("")
+        fcount.setText("")
+        findbar.hide()
+        view.setFocus()
+    QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Find, w, open_find)
+    QtGui.QShortcut(QtGui.QKeySequence("Esc"), findbar, close_find)
+    QtGui.QShortcut(QtGui.QKeySequence("Ctrl+L"), w, lambda: (addr.setFocus(), addr.selectAll()))
+    v.addWidget(findbar)
     v.addWidget(view, 1)
     state = {"done": False, "thread": args.get("thread"), "gen": False, "pick": args.get("pick")}  # thread: للفحص التلقائي
 
@@ -49981,7 +50617,9 @@ def web_helper_main(argv):
 
     def url_changed(qu):
         u = qu.toString()
-        addr.setText(u[:110])
+        if not addr.hasFocus():
+            addr.setText(u)
+            addr.setCursorPosition(0)
         if site and urllib.parse.urlparse(u).netloc.replace("www.", "").endswith(site) and (not good or good[-1] != u):
             good.append(u)
             del good[:-30]
@@ -50004,6 +50642,37 @@ def web_helper_main(argv):
     view.loadFinished.connect(loaded)
 
     # ---------- التنزيلات (متجر F95zone) ----------
+    state["owned"] = set(str(x) for x in args.get("owned") or [])
+    state["web_hosts"] = list(args.get("web_hosts") or [])
+
+    def patch_link(link):
+        """«تنزيل كباتش لهذه اللعبة»: أول تنزيل يبدأ من هذا الرابط يُعامل باتشاً بلا سؤال."""
+        state["next_patch"] = time.time()
+        view.load(link)
+
+    def web_is_patch(name, tid):
+        """True باتش، False اللعبة نفسها، None ألغى. يُسأل حين تكون اللعبة في المكتبة أو يشبه الاسم باتشاً."""
+        if time.time() - state.get("next_patch", 0) < 600:
+            state["next_patch"] = 0
+            return True
+        if _web_skip("askpatch"):
+            return False
+        looks = bool(WEB_PATCH_NAME.search(name or ""))
+        if str(tid) not in state["owned"] and not looks:
+            return False
+        box = QtWidgets.QMessageBox(w)
+        box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        box.setWindowTitle("تنزيل من صفحة اللعبة")
+        box.setText("«%s»\n\nهذا الملف هو اللعبة نفسها، أم باتش لها؟" % name)
+        box.setInformativeText("الباتش يُنزَّل ثم تُفتح نافذة «تركيب باتش» للعبة في مكتبتك."
+                               if str(tid) in state["owned"] else "اللعبة ليست في مكتبتك بعد: الباتش يُحفظ في مجلد التنزيلات.")
+        b_patch = box.addButton("باتش لها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        b_game = box.addButton("اللعبة نفسها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(b_patch if looks else b_game)
+        box.exec()
+        c = box.clickedButton()
+        return True if c is b_patch else False if c is b_game else None
 
     def on_download(req):
         th = state["thread"]
@@ -50019,6 +50688,31 @@ def web_helper_main(argv):
             return
         title, ver = f95_title_parse(th.get("title") or view.title(), th["id"])
         key = "f95:%s" % th["id"]
+        patch = web_is_patch(name, th["id"])
+        if patch is None:  # ألغى سؤال «اللعبة أم باتش»
+            req.cancel()
+            return
+        if patch:
+            import hashlib
+            key = "f95patch:%s:%s" % (th["id"], hashlib.md5(name.encode("utf-8")).hexdigest()[:8])
+            title = "%s — %s" % (title, os.path.splitext(name)[0])
+        u = req.url()
+        host = (u.host() or "").lower()
+        web_only = u.scheme() not in ("http", "https") or any(
+            host == h or host.endswith("." + h) for h in state.get("web_hosts") or [])
+        if not web_only and not _web_skip("handoff"):
+            # الملف ينزّله البرنامج نفسه (عدة اتصالات، استئناف، يصمد عند إغلاق الـ VPN) بالكوكيز نفسها
+            ck = "; ".join("%s=%s" % (n, val) for (d, n), val in cookies.items() if host == d or host.endswith("." + d))
+            hd = {"User-Agent": prof.httpUserAgent(), "Referer": view.url().toString()}
+            if ck:
+                hd["Cookie"] = ck
+            req.cancel()
+            emit(dl="handoff", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch,
+                 file={"name": name, "url": u.toString(), "headers": hd})
+            if state["pick"]:
+                state["pick"] = False
+                QtCore.QTimer.singleShot(1200, w.hide)
+            return
         adir = dl_archive_dir("f95", title)
         os.makedirs(adir, exist_ok=True)
         req.setDownloadDirectory(adir)
@@ -50027,7 +50721,7 @@ def web_helper_main(argv):
         if state["pick"]:
             state["pick"] = False
             QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
-        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
+        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch)
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
             "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
@@ -50083,6 +50777,10 @@ def web_helper_main(argv):
                 r.cancel()
             elif c.get("cmd") == "open" and c.get("url"):
                 state["pick"] = c.get("pick")
+                if c.get("owned") is not None:
+                    state["owned"] = set(str(x) for x in c["owned"])
+                if c.get("web_hosts") is not None:
+                    state["web_hosts"] = list(c["web_hosts"])
                 view.load(QtCore.QUrl(c["url"]))
                 w.showNormal()
                 w.raise_()
@@ -50099,6 +50797,11 @@ def web_helper_main(argv):
     pt.timeout.connect(poll)
     pt.start(300)
     view.load(QtCore.QUrl(args.get("url") or home))
+    if os.environ.get("ARABIZER_WEB_SHOT"):  # صورة النافذة للمراجعة (الفحص التلقائي)
+        if os.environ.get("ARABIZER_WEB_SHOT_FIND"):
+            QtCore.QTimer.singleShot(1500, lambda: (open_find(), find.setText(os.environ["ARABIZER_WEB_SHOT_FIND"])))
+        QtCore.QTimer.singleShot(int(os.environ.get("ARABIZER_WEB_SHOT_MS") or 3500),
+                                 lambda: w.grab().save(os.environ["ARABIZER_WEB_SHOT"]))
     w.show()
     w.raise_()
     emit(ready=True)
@@ -51213,7 +51916,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 133), ('core/telemetry.py', 414), ('core/safe_archive.py', 668), ('core/arabic_text.py', 815), ('engines/formats_basic.py', 1290), ('engines/renpy_qsp_formats.py', 1718), ('engines/rgss_formats.py', 2458), ('engines/twine_tyrano_godot_formats.py', 3664), ('engines/more_engines.py', 4051), ('engines/web_story.py', 4813), ('engines/gamemaker.py', 5038), ('engines/system4.py', 5618), ('engines/electron_js.py', 6009), ('engines/pgmmv.py', 6467), ('translation/translator.py', 6807), ('engines/presets_detect.py', 7673), ('engines/html_unreal_wolf.py', 8138), ('engines/godot_kirikiri.py', 9482), ('engines/libgdx_java.py', 10272), ('platform/install_patches.py', 10959), ('engines/unity_infile.py', 12092), ('engines/fonts_live_hooks.py', 14064), ('engines/renpy_runtime.py', 15678), ('engines/renpy_web.py', 16663), ('translation/original_mode.py', 16767), ('translation/names_live_server.py', 16916), ('translation/controller.py', 17525), ('library/library.py', 18499), ('library/covers_sgdb.py', 19472), ('library/youtube.py', 20585), ('library/versions_discovery.py', 20727), ('library/stores.py', 21306), ('library/storage.py', 22387), ('library/downloads.py', 22579), ('library/game_versions.py', 23170), ('library/shops.py', 23333), ('runners/wine_nwjs.py', 23910), ('runners/qsp_mkxp.py', 24759), ('runners/godot_runner.py', 26106), ('runners/love_nw_runner.py', 26248), ('runners/electron_runner.py', 26429), ('support/reports.py', 26546), ('engines/renpy_sdk_xunity.py', 27262), ('translation/arabize_game.py', 27862), ('screen/screen_core.py', 28333), ('ui/cli.py', 30288), ('ui/tk_gui.py', 30358), ('ui/qt_config.py', 30923), ('ui/qt_start.py', 31456), ('ui/widgets_basic.py', 31643), ('ui/widgets_pages.py', 33635), ('bigscreen/big_shelf.py', 35493), ('ui/screen_overlay.py', 35811), ('ui/web_portal.py', 36593), ('ui/main_window.py', 36644), ('bigscreen/main_bigscreen.py', 36985), ('ui/main_library.py', 37125), ('ui/main_game_page.py', 37901), ('ui/main_game_quality.py', 38928), ('ui/main_operations.py', 39093), ('ui/main_downloads.py', 40402), ('ui/main_game_update.py', 40968), ('ui/main_play.py', 41221), ('ui/main_screen.py', 41775), ('update/main_update.py', 42311), ('ui/main_accounts_media.py', 42456), ('ui/main_stores.py', 43252), ('ui/main_shops.py', 43959), ('ui/main_web.py', 44628), ('ui/main_pages.py', 44874), ('ui/main_settings_extra.py', 45993), ('ui/main_nav.py', 46523), ('ui/main_jobs.py', 46733), ('ui/main_editor.py', 47504), ('ui/main_shared.py', 47882), ('bigscreen/gamepad.py', 48208), ('ui/qt_run.py', 49345), ('update/runtime_update.py', 49522), ('update/web_helper.py', 49737), ('update/sync.py', 50109), ('library/shared_library.py', 50339), ('update/icons.py', 50755), ('update/launch.py', 51217)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 141), ('core/telemetry.py', 422), ('core/safe_archive.py', 676), ('core/arabic_text.py', 823), ('engines/formats_basic.py', 1298), ('engines/renpy_qsp_formats.py', 1726), ('engines/rgss_formats.py', 2466), ('engines/twine_tyrano_godot_formats.py', 3672), ('engines/more_engines.py', 4059), ('engines/web_story.py', 4821), ('engines/gamemaker.py', 5046), ('engines/system4.py', 5626), ('engines/electron_js.py', 6017), ('engines/pgmmv.py', 6475), ('translation/translator.py', 6815), ('engines/presets_detect.py', 7681), ('engines/html_unreal_wolf.py', 8146), ('engines/godot_kirikiri.py', 9490), ('engines/libgdx_java.py', 10280), ('platform/install_patches.py', 10967), ('engines/unity_infile.py', 12100), ('engines/fonts_live_hooks.py', 14072), ('engines/renpy_runtime.py', 15686), ('engines/renpy_web.py', 16671), ('translation/original_mode.py', 16775), ('translation/names_live_server.py', 16924), ('translation/controller.py', 17533), ('library/library.py', 18507), ('library/covers_sgdb.py', 19480), ('library/youtube.py', 20593), ('library/versions_discovery.py', 20735), ('library/stores.py', 21314), ('library/storage.py', 22395), ('library/downloads.py', 22587), ('library/dl_engine.py', 23201), ('library/game_versions.py', 23636), ('library/shops.py', 23814), ('runners/wine_nwjs.py', 24391), ('runners/qsp_mkxp.py', 25240), ('runners/godot_runner.py', 26587), ('runners/love_nw_runner.py', 26729), ('runners/electron_runner.py', 26910), ('support/reports.py', 27027), ('engines/renpy_sdk_xunity.py', 27743), ('translation/arabize_game.py', 28343), ('screen/screen_core.py', 28814), ('ui/cli.py', 30769), ('ui/tk_gui.py', 30839), ('ui/qt_config.py', 31404), ('ui/qt_start.py', 31937), ('ui/widgets_basic.py', 32124), ('ui/widgets_pages.py', 34116), ('bigscreen/big_shelf.py', 35974), ('ui/screen_overlay.py', 36292), ('ui/web_portal.py', 37074), ('ui/main_window.py', 37125), ('bigscreen/main_bigscreen.py', 37466), ('ui/main_library.py', 37606), ('ui/main_game_page.py', 38382), ('ui/main_game_quality.py', 39409), ('ui/main_operations.py', 39574), ('ui/main_downloads.py', 40883), ('ui/main_game_update.py', 41481), ('ui/main_play.py', 41734), ('ui/main_screen.py', 42288), ('update/main_update.py', 42824), ('ui/main_accounts_media.py', 42969), ('ui/main_stores.py', 43765), ('ui/main_shops.py', 44472), ('ui/main_web.py', 45141), ('ui/main_pages.py', 45410), ('ui/main_settings_extra.py', 46529), ('ui/main_nav.py', 47059), ('ui/main_jobs.py', 47269), ('ui/main_editor.py', 48040), ('ui/main_shared.py', 48418), ('bigscreen/gamepad.py', 48744), ('ui/qt_run.py', 49881), ('update/runtime_update.py', 50058), ('update/web_helper.py', 50273), ('update/sync.py', 50812), ('library/shared_library.py', 51042), ('update/icons.py', 51458), ('update/launch.py', 51920)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
