@@ -4289,6 +4289,8 @@ class GameMakerEngine(unittest.TestCase):
     """GameMaker: النصوص من STRG التي يدفعها الكود، وحروف عربية تُضاف لصفحة صورة الخط."""
 
     def setUp(self):
+        if not APP._ensure_module("PIL", "pillow", lambda *_: None):  # البرنامج يثبّتها حين يحتاجها؛ هنا للفحص
+            self.skipTest("Pillow غير متوفرة")
         self.font = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                  "unity-plugin", "fonts", "NotoSansArabic-Regular.ttf")
         p = mock.patch.object(APP, "_cached", lambda *a, **k: self.font)
