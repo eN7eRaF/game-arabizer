@@ -5829,19 +5829,108 @@ class NativeLoveNw(unittest.TestCase):
 
 
 class WolfV2Archive(unittest.TestCase):
-    """Sister Travel (ستيم دك، 5.97.0): أرشيفها WOLF 2.20 — كان البرنامج يقول «فكّها بـ WolfDec» مع أن نصوصها بعد
-    الفك بترميز Shift-JIS لا يتسع للعربية. الرأس الحقيقي (أول 4 بايت من BasicData.wolf في التقرير) يُعرف الآن."""
+    """WOLF RPG Editor 2.x (Sister Travel و Leanna's Slice of Life من ستيم دك): أرشيفات DXLib الإصدار 6 تُفك،
+    والنصوص Shift-JIS تُكتب بالرموز المحجوزة (كـ System 4)، وخط اللعبة يرسمها حروفاً عربية."""
 
-    def test_v2_header(self):
-        g = os.path.join(HOME, "SisterTravelData")
+    @staticmethod
+    def _dxa(files, press=()):
+        """أرشيف DXLib إصدار 6 بمفتاح WOLF 2.20 (كما يكتبه المحرك)."""
+        import struct
+        key = APP._dxa_key(APP._DXA_V2_KEYS[2])
+        names, recs, data = b"", [], b""
+        for n, body in files.items():
+            nb = n.encode("cp932")
+            k = (len(nb) + 4) // 4
+            na = len(names)
+            names += struct.pack("<HH", k, 0) + nb.upper().ljust(k * 4, b"\0") + (nb + b"\0").ljust(k * 4, b"\0")
+            if n in press:
+                stream = b"ABCDEFGH" + bytes([0xFF, 32, 7])  # 8 حروف ثم نسخ 8 من مسافة 8
+                pb = struct.pack("<II", 16, 9 + len(stream)) + b"\xff" + stream
+                recs.append((na, 0x20, len(data), 16, len(pb)))
+                data += APP._dxa_xor(pb, key, 16)
+            else:
+                recs.append((na, 0x20, len(data), len(body), 0xFFFFFFFFFFFFFFFF))
+                data += APP._dxa_xor(body, key, len(body))
+        ft = b"".join(struct.pack("<QQ24xQQQ", *r) for r in recs)
+        dt = struct.pack("<QQQQ", 0, 0xFFFFFFFFFFFFFFFF, len(recs), 0)
+        hb = names + ft + dt
+        ntab = 48 + len(data)
+        head = struct.pack("<HHIQQQQQ", 0x5844, 6, len(hb), 48, ntab, len(names), len(names) + len(ft), 932)
+        return APP._dxa_xor(head, key, 0) + data + APP._dxa_xor(hb, key, 0)
+
+    @staticmethod
+    def _map(msg):
+        import struct
+
+        def s(t):
+            return struct.pack("<I", len(t) + 1) + t + b"\0"
+
+        def cmd(cid, strs):
+            return bytes([1]) + struct.pack("<I", cid) + bytes([0, len(strs)]) + b"".join(s(x) for x in strs) + b"\0"
+        b = b"\0" * 10 + b"WOLFM\0" + b"\0" * 9 + s(b"") + struct.pack("<4I", 0, 1, 1, 1) + b"\0" * 12
+        b += b"\x6f\x39\x30\x00\x00" + b"\0" * 4 + s(b"") + struct.pack("<4I", 0, 0, 1, 0)
+        b += b"\x79" + b"\0" * 4 + s(b"") + b"\0" * 47 + struct.pack("<I", 0)
+        b += struct.pack("<I", 2) + cmd(101, [msg]) + cmd(0, [])
+        return b + b"\0" * 7 + b"\x7a" + b"\x70"
+
+    @staticmethod
+    def _gamedat():
+        import struct
+        strs = [b"Sister", b"0000-0000", b"key", b"Delius-Regular", b"Arial Black", "ＭＳ ゴシック".encode("cp932"),
+                b"Courier New", b"", b" 1.00"]
+        return b"\x00W\x00\x00OL\x00FM\x00" + struct.pack("<I", 2) + b"\x10\x08" + struct.pack("<I", len(strs)) + \
+            b"".join(struct.pack("<I", len(x) + 1) + x + b"\0" for x in strs) + b"\0" * 8
+
+    def test_unpack_translate_font(self):
+        g = os.path.join(HOME, "SisterTravel2")
         os.makedirs(g, exist_ok=True)
+        open(os.path.join(g, "Game.exe"), "wb").close()
+        msg = "@1\n\\f[9]A windy hill that overlooks the plains.".encode("cp932")
         with open(os.path.join(g, "BasicData.wolf"), "wb") as f:
-            f.write(bytes.fromhex("835dcc7d") + b"\x00" * 60)
+            f.write(self._dxa({"Game.dat": self._gamedat(), "CommonEvent.dat": b"", "test.txt": b""}, press=("test.txt",)))
+        with open(os.path.join(g, "MapData.wolf"), "wb") as f:
+            f.write(self._dxa({"Map001.mps": self._map(msg)}))
         self.assertTrue(APP.wolf_v2_archive(os.path.join(g, "BasicData.wolf")))
-        files, why = APP.wolf_files(g)
-        self.assertIsNone(files)
-        self.assertIn("2.x", why)
-        self.assertIn("ترجمة الشاشة", why)
+        files = APP.dxa_read(os.path.join(g, "BasicData.wolf"))
+        self.assertEqual(files["test.txt"], b"ABCDEFGHABCDEFGH")  # فك الضغط
+        self.assertEqual(files["Game.dat"], self._gamedat())
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "wolf")
+        self.assertEqual(info["note"], "")
+        mp = os.path.join(g, "Data", "MapData", "Map001.mps")
+        self.assertIn(mp, info["files"])
+        APP.wolf2_unpack(g, log=lambda m: None)
+        h = APP.handler_for(mp)
+        ents = h.extract(mp)
+        self.assertEqual(len(ents), 1)
+        self.assertIn("windy hill", ents[0][1])
+        ar = APP.arabize("تل عاصف يطل على السهول", "reshape_reverse", 0)
+        self.assertTrue(ents[0][1].startswith("\\f[9]"))
+        h.write(mp, mp, {ents[0][0]: "\\f[9]" + ar})  # رمز حجم الخط يبقى كما هو في الترجمة
+        b = open(mp, "rb").read()
+        self.assertEqual(len(APP.wolf_slots(mp)), 1)
+        q, ln, _ = APP.wolf_slots(mp)[0]
+        raw = b[q + 4:q + 3 + ln]
+        self.assertTrue(raw.startswith(b"@1\n\\f[9]"))
+        self.assertEqual(raw[len(b"@1\n\\f[9]"):].decode("cp932"),
+                         "".join(chr(next(k for k, v in APP.s4_unicode_map().items() if v == ord(c))) if ord(c) > 0x600
+                                 else c for c in ar if not APP._is_harakah(c)))
+        if APP._ensure_module("fontTools", "fonttools", lambda m: None):
+            from fontTools.ttLib import TTFont
+            src = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+            if os.path.isfile(src):
+                with mock.patch.object(APP, "_rgss_font", lambda log=print: (src, "DejaVu Sans")):
+                    self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
+                cm = TTFont(os.path.join(g, "ArabizerSans.ttf")).getBestCmap()
+                um = APP.s4_unicode_map()
+                self.assertTrue(all(k in cm for k in um))
+                gd = open(os.path.join(g, "Data", "BasicData", "Game.dat"), "rb").read()
+                self.assertIn(b"Arabizer Sans", gd)
+                self.assertNotIn(b"Delius-Regular", gd)
+        self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)
+        self.assertFalse(os.path.exists(os.path.join(g, "BasicData.wolf")))
+
+    def test_other_archive(self):
         g2 = os.path.join(HOME, "OtherWolf")
         os.makedirs(g2, exist_ok=True)
         with open(os.path.join(g2, "BasicData.wolf"), "wb") as f:

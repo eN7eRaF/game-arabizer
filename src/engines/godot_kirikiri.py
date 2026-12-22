@@ -360,6 +360,11 @@ def engine_pre_prepare(info, log=print):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as o:
                     o.write(pck_read(info["pck"], idx[p]))
+    if info.get("engine") == "wolf":  # WOLF 2.x: أرشيفا النصوص يُفكان أولاً (والنسخة الاحتياطية بعدها)
+        try:
+            wolf2_unpack(root, log)
+        except Exception as ex:  # noqa
+            log("WOLF 2: %s" % friendly_error(ex))
     if info.get("artemis_src"):  # Artemis: نصوص القصة من أرشيفات root.pfs إلى مجلد عمل
         artemis_prepare(info, log)
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل

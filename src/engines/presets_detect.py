@@ -265,6 +265,7 @@ def detect_game(folder):
         return r
     # --- WOLF RPG Editor 3.x (بيانات مفكوكة UTF-8) ---
     if any(n.lower().endswith(".wolf") for n in names) or os.path.isfile(j("Data", "BasicData", "Game.dat")) \
+            or os.path.isfile(j("Data", "BasicData.wolf")) \
             or os.path.isfile(j("Data", "BasicData", "CommonEvent.dat")):
         wf, why = wolf_files(f)
         return res("wolf", wf or [], why)

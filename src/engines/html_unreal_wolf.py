@@ -923,8 +923,8 @@ def _wolf_cmds(b, p, n):
 def _wolf_common_lists(b):
     import struct
     n = len(b)
-    if b[:6] != WOLF_MAGIC or b[6:9] != b"UFC":
-        raise _WolfBad("ليس ملف أحداث WOLF 3 (UTF-8)")
+    if b[:6] != WOLF_MAGIC or b[7:9] != b"FC" or b[6] not in (0x00, 0x55):
+        raise _WolfBad("ليس ملف أحداث WOLF")
     cnt, p, out = _wu32(b, 0x0b), 0x0f, []
     for i in range(cnt):
         if b[p] != 0x8E or _wu32(b, p + 1) != i:
@@ -943,8 +943,8 @@ def _wolf_common_lists(b):
 def _wolf_map_lists(b):
     import struct
     n = len(b)
-    if b[10:16] != b"WOLFM\0" or b[0x10] != 0x55:
-        raise _WolfBad("ليس ملف خريطة WOLF 3 (UTF-8)")
+    if b[10:16] != b"WOLFM\0" or b[0x10] not in (0x00, 0x55):
+        raise _WolfBad("ليس ملف خريطة WOLF")
     q = 0x19
     q += 4 + _wu32(b, q)  # موسيقى/وصف
     _ts, w, h, nev = struct.unpack_from("<4I", b, q)
@@ -1039,8 +1039,8 @@ def _wolf_project(path):
 
 def _wolf_db_strings(b, fields=None):
     """قيم قاعدة البيانات النصية: [(الموضع، الطول، اسم الحقل)]."""
-    if b[:6] != WOLF_MAGIC or b[6:9] != b"UFM":
-        raise _WolfBad("ليست قاعدة بيانات WOLF 3 (UTF-8)")
+    if b[:6] != WOLF_MAGIC or b[7:9] != b"FM" or b[6] not in (0x00, 0x55):
+        raise _WolfBad("ليست قاعدة بيانات WOLF")
     q, out = 0x0f, []
     for t in range(_wu32(b, 0x0b)):
         if _wu32(b, q) != 0xFFFFFFFE:
@@ -1118,8 +1118,9 @@ class WolfHandler(Handler):
     def _texts(self, path, b):
         """[(الموضع، الطول، رموز البداية، النص للترجمة)] — نفس النتيجة عند الاستخراج والكتابة."""
         out = []
+        enc = "cp932" if wolf_sjis(b) else "utf-8"
         for q, ln, strict in wolf_slots(path, b):
-            s = b[q + 4:q + 3 + ln].decode("utf-8", "replace")
+            s = b[q + 4:q + 3 + ln].decode(enc, "replace")
             lead, core, tail = self._split(s)
             if WOLF_FILE_RE.search(core) and " " not in core.strip():
                 continue
@@ -1133,11 +1134,14 @@ class WolfHandler(Handler):
 
     def write(self, path, out_path, tr):
         b = open(path, "rb").read()
+        sjis = wolf_sjis(b)
         reps = {}
         for q, ln, lead, core, tail in self._texts(path, b):
             t = tr.get(str(q))
             if t:
-                reps[q] = (ln, (lead + re.sub(r"\\E ", r"\\E", t) + tail).encode("utf-8") + b"\0")
+                full = lead + re.sub(r"\\E ", r"\\E", t) + tail
+                # WOLF 2.x لا يقرأ إلا Shift-JIS: الحروف العربية برموز محجوزة يرسمها خط اللعبة عربية
+                reps[q] = (ln, (s4_encode(full) if sjis else full.encode("utf-8")) + b"\0")
         parts, last = [], 0
         for q in sorted(reps):
             ln, data = reps[q]
@@ -1197,24 +1201,121 @@ def wolf_v2_archive(path):
     return False
 
 
+def _dxa_xor(data, key, pos):
+    pos %= 12
+    n = len(data)
+    ks = (key[pos:] + key * (n // 12 + 2))[:n]
+    return bytes(a ^ b for a, b in zip(data, ks))
+
+
+def _dxa_unpress(src):
+    """فك ضغط DXLib (LZ بسيط: بايت مفتاح يعلن نسخة من الخلف)."""
+    import struct
+    dsize, psize = struct.unpack_from("<II", src, 0)
+    kc, sp, out = src[8], 9, bytearray()
+    while sp < psize:
+        c = src[sp]
+        if c != kc:
+            out.append(c)
+            sp += 1
+            continue
+        if src[sp + 1] == kc:
+            out.append(kc)
+            sp += 2
+            continue
+        code = src[sp + 1] - (1 if src[sp + 1] > kc else 0)
+        sp += 2
+        run = code >> 3
+        if code & 4:
+            run |= src[sp] << 5
+            sp += 1
+        run += 4
+        isz = code & 3
+        idx = src[sp] if isz == 0 else (src[sp] | src[sp + 1] << 8) if isz == 1 else \
+            (src[sp] | src[sp + 1] << 8 | src[sp + 2] << 16)
+        sp += isz + 1
+        st = len(out) - idx - 1
+        if idx + 1 >= run:
+            out += out[st:st + run]
+        else:
+            for i in range(run):
+                out.append(out[st + i])
+    return bytes(out[:dsize])
+
+
+def dxa_read(path, names_only=False):
+    """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6). يعيد {المسار: بايتات} أو None.
+    البنية كما في أداة WolfDec مفتوحة المصدر (مكتبة DXLib)."""
+    import struct
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    for src in _DXA_V2_KEYS:
+        key = _dxa_key(src)
+        h = _dxa_xor(raw[:4], key, 0)
+        if h[:2] != b"DX" or h[3] != 0:
+            continue
+        if h[2] == 6:
+            _h, _v, hsize, dstart, ntab, ftab, dtab, _cp = struct.unpack("<HHIQQQQQ", _dxa_xor(raw[:48], key, 0))
+            ffmt, fsz, dfmt, nopress = "<QQ24xQQQ", 64, "<QQQQ", 0xFFFFFFFFFFFFFFFF
+        elif h[2] == 5:
+            _h, _v, hsize, dstart, ntab, ftab, dtab, _cp = struct.unpack("<HHIIIIII", _dxa_xor(raw[:28], key, 0))
+            ffmt, fsz, dfmt, nopress = "<II24xIII", 44, "<IIII", 0xFFFFFFFF
+        else:
+            continue
+        hb = _dxa_xor(raw[ntab:ntab + hsize], key, 0)
+        ft, dt = hb[ftab:], hb[dtab:]
+        files = {}
+
+        def name_at(a):
+            n = struct.unpack_from("<H", hb, a)[0]
+            s = hb[a + 4 + n * 4:]
+            return s[:s.index(b"\0")].decode("cp932", "replace") if b"\0" in s else s.decode("cp932", "replace")
+
+        def walk(daddr, pre, depth=0):
+            if depth > 32:
+                raise ValueError("أرشيف WOLF: مجلدات متداخلة بلا نهاية")
+            _da, _pa, num, fha = struct.unpack_from(dfmt, dt, daddr)
+            for i in range(num):
+                na, attr, da, size, press = struct.unpack_from(ffmt, ft, fha + i * fsz)
+                nm = name_at(na)
+                if attr & 0x10:
+                    walk(da, pre + nm + "/", depth + 1)
+                    continue
+                off = dstart + da
+                if names_only:
+                    files[pre + nm] = None
+                    continue
+                if press != nopress:
+                    files[pre + nm] = _dxa_unpress(_dxa_xor(raw[off:off + press], key, size))
+                else:
+                    files[pre + nm] = _dxa_xor(raw[off:off + size], key, size)
+                if len(files[pre + nm]) != size:
+                    raise ValueError("أرشيف WOLF: حجم %s غير صحيح" % nm)
+        walk(0, "")
+        return files
+    return None
+
+
+WOLF2_ARCS = ("BasicData", "MapData")
+
+
 def wolf_files(f):
     """ملفات النصوص في لعبة WOLF مفكوكة، أو (None، سبب)."""
     bd = os.path.join(f, "Data", "BasicData")
     gd = os.path.join(bd, "Game.dat")
     if not os.path.isfile(gd):
         arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
-        if arcs and any(wolf_v2_archive(a) for a in arcs if os.path.basename(a).lower() == "basicdata.wolf"):
-            # Sister Travel (ستيم دك): WOLF 2.20 — فكّ الأرشيف لا يفيد، نصوصها بترميز لا يتسع للعربية
-            return None, ("هذه لعبة WOLF RPG Editor 2.x: نصوصها بترميز Shift-JIS الياباني الذي لا يتسع للحروف العربية، "
-                          "فتعريب ملفاتها غير ممكن. استخدم «ترجمة الشاشة» لقراءة نصوصها بالعربي أثناء اللعب.")
+        v2 = [a for a in arcs if wolf_v2_archive(a) and os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS]
+        if any(os.path.basename(a).lower() == "basicdata.wolf" for a in v2):
+            # WOLF 2.x (Sister Travel، Leanna): نفك أرشيفي النصوص عند التعريب، والنصوص Shift-JIS بحروف بديلة للعربية
+            return wolf2_plan(f, v2), ""
         if arcs:
             return None, ("بيانات هذه اللعبة مضغوطة في أرشيفات ‎.wolf‎؛ فكّها أولاً بأداة مثل WolfDec "
                           "ثم اختر مجلد اللعبة من جديد.")
         return None, "لم أجد Data/BasicData/Game.dat."
     head = open(gd, "rb").read(16)
-    if head[:6] != WOLF_MAGIC or head[9:10] != b"U":
-        return None, ("هذه لعبة WOLF RPG Editor 2.x (ترميز Shift-JIS الياباني)، وهو لا يتسع للحروف العربية؛ "
-                      "التعريب يدعم WOLF 3.x فقط.")
+    if head[:6] != WOLF_MAGIC:
+        return None, "Game.dat ليس ملف WOLF RPG Editor."
     files = [os.path.join(bd, n) for n in ("CommonEvent.dat",) + WOLF_DB_FILES if os.path.isfile(os.path.join(bd, n))]
     files += sorted(glob.glob(os.path.join(glob.escape(f), "Data", "MapData", "*.mps")))
     return files, ""
@@ -1269,24 +1370,77 @@ def _ttf_rename(src, dst, family):
         o.write(out)
 
 
+def wolf2_plan(f, arcs):
+    """ملفات النصوص التي ستُفك من أرشيفات WOLF 2.x (قبل فكها)."""
+    out = []
+    for a in arcs:
+        stem = os.path.splitext(os.path.basename(a))[0]
+        try:
+            names = sorted(dxa_read(a, names_only=True) or {})
+        except Exception:  # noqa
+            names = []
+        for n in names:
+            low = n.lower()
+            if (stem == "BasicData" and n in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
+                    (stem == "MapData" and low.endswith(".mps")):
+                out.append(os.path.join(f, "Data", stem, *n.split("/")))  # تقرأ اللعبة Data/BasicData المفكوك
+    return out
+
+
+def wolf2_unpack(root, log=print):
+    """يفك أرشيفي النصوص (BasicData و MapData) إلى مجلديهما، وتقرأ اللعبة المجلدات بعد نقل الأرشيفين."""
+    n = 0
+    for d in (os.path.join(root, "Data"), root):
+        for stem in WOLF2_ARCS:
+            a = os.path.join(d, stem + ".wolf")
+            out = os.path.join(root, "Data", stem)
+            if not os.path.isfile(a) or not wolf_v2_archive(a):
+                continue
+            files = dxa_read(a)
+            if not files:
+                raise RuntimeError("تعذر فك %s" % os.path.basename(a))
+            if not os.path.isdir(out):
+                _record_installed(root, [os.path.relpath(out, root)])
+            for rel, data in files.items():
+                p = os.path.join(out, *rel.split("/"))
+                if os.path.exists(p):
+                    continue
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p + ".tmp", "wb") as o:
+                    o.write(data)
+                os.replace(p + ".tmp", p)
+                n += 1
+            log("WOLF 2: فُك %s (%d ملف)" % (os.path.basename(a), len(files)))
+    return n
+
+
+def wolf_sjis(b):
+    """ملف WOLF 2.x (نصوص Shift-JIS) أم 3.x (UTF-8)؟"""
+    if b[10:16] == b"WOLFM\0":
+        return b[0x10] == 0
+    return b[:6] == WOLF_MAGIC and b[6] == 0
+
+
 def wolf_unshadow(root, log=print):
     """WOLF يقرأ الأرشيف ‎Data/X.wolf‎ قبل المجلد ‎Data/X‎: إن وُجد الاثنان ننقل أرشيفي النصوص (BasicData و MapData)
     إلى النسخة الاحتياطية لتقرأ اللعبة المجلدات المعرّبة («استرجاع الأصل» يعيدهما)."""
     data = os.path.join(root, "Data")
     n = 0
-    try:
-        names = os.listdir(data)
-    except OSError:
-        return 0
-    for nm in names:
+    found = []
+    for d in (data, root):  # WOLF 2.x: الأرشيفات قد تكون بجانب Game.exe
+        try:
+            found += [(d, nm) for nm in os.listdir(d)]
+        except OSError:
+            pass
+    for d, nm in found:
         stem, ext = os.path.splitext(nm)
         if ext.lower() != ".wolf" or stem.lower() not in ("basicdata", "mapdata"):
             continue
         folder = os.path.join(data, stem)
         if not os.path.isdir(folder) or not os.listdir(folder):
             continue
-        src = os.path.join(data, nm)
-        dst = os.path.join(root, BACKUP_DIR, "Data", nm)
+        src = os.path.join(d, nm)
+        dst = os.path.join(root, BACKUP_DIR, os.path.relpath(src, root))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.exists(dst):
             os.remove(src)  # نسخته الأصلية محفوظة من قبل
@@ -1311,11 +1465,19 @@ def install_wolf_font(info, log=print):
     except Exception as ex:  # noqa
         log("WOLF: تعذر تجهيز الخط (%s)" % ex)
         return False
+    gd = os.path.join(root, "Data", "BasicData", "Game.dat")
+    b = open(gd, "rb").read()
+    if wolf_sjis(b):  # WOLF 2.x: الرموز المحجوزة في النص ← أشكال الحروف العربية في الخط نفسه
+        if not _ensure_module("fontTools", "fonttools", log):
+            log("WOLF 2: تعذر تجهيز fontTools لرسم الحروف العربية في الخط")
+            return False
+        with open(dsts[0], "rb") as fh:
+            nf = font_alias_cps(fh.read(), s4_unicode_map())
+        with open(dsts[0], "wb") as o:
+            o.write(nf)
     import shutil
     shutil.copyfile(dsts[0], dsts[1])
     _record_installed(root, [os.path.relpath(p, root) for p in dsts])
-    gd = os.path.join(root, "Data", "BasicData", "Game.dat")
-    b = open(gd, "rb").read()
     q = 0x0a
     q += 4 + _wu32(b, q)
     ns = _wu32(b, q)
@@ -1323,7 +1485,7 @@ def install_wolf_font(info, log=print):
     slots = []
     for _ in range(ns):
         ln = _wu32(b, q)
-        slots.append((q, ln, b[q + 4:q + 3 + ln].decode("utf-8", "replace") if ln else ""))
+        slots.append((q, ln, b[q + 4:q + 3 + ln].decode("cp932" if wolf_sjis(b) else "utf-8", "replace") if ln else ""))
         q += 4 + ln
     if ns < 7:
         log("WOLF: بنية Game.dat غير متوقعة — لم يُغيَّر الخط")
