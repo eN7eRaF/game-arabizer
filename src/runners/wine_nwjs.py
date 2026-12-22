@@ -497,6 +497,11 @@ def builtin_command(wine, dxvk, exe, prefix, dx):
 def run_windows_exe(exe, kind, tool, root=None):
     """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية)."""
     import subprocess
+    try:
+        if wolf_wine_softmode(root or os.path.dirname(exe)):
+            print("WOLF: SoftModeFlag=1 (الرسم بلا بطاقة الرسوميات في Wine)")
+    except Exception as ex:  # noqa
+        print("WOLF softmode:", ex)
     env = os.environ.copy()
     overrides = []
     if root and os.path.exists(os.path.join(root, "winhttp.dll")):

@@ -1441,6 +1441,24 @@ def wolf_fix_misrooted(data):
     return n
 
 
+def wolf_wine_softmode(root):
+    """ألعاب WOLF في Wine (الماك وستيم دك): وضع الرسم بالبطاقة يفشل عند الإقلاع، واللعبة نفسها تقترح
+    «SoftModeFlag=1» في Game.ini (تقرير Living With Sister). نضبطه قبل التشغيل (والأصل في النسخة الاحتياطية)."""
+    ini = os.path.join(root or "", "Game.ini")
+    try:
+        with open(ini, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return False
+    m = re.search(rb"(?im)^([ \t]*SoftModeFlag[ \t]*=[ \t]*)0(?=[ \t]*\r?$)", raw)
+    if not m:
+        return False
+    _backup_once(root, ini)
+    with open(ini, "wb") as o:
+        o.write(raw[:m.start()] + m.group(1) + b"1" + raw[m.end():])
+    return True
+
+
 def wolf_sjis(b):
     """ملف WOLF 2.x (نصوص Shift-JIS) أم 3.x (UTF-8)؟"""
     if b[10:16] == b"WOLFM\0":
