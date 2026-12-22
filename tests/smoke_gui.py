@@ -391,6 +391,38 @@ def drive():
         assert len([t_ for t_ in w._toasts if not t_.closing]) <= w.TOAST_MAX, "تجاوزت الإشعارات الحد"
         for t_ in list(w._toasts):
             t_.dismiss()
+        # إضافة الترجمة أثناء اللعب لم تُحمَّل (سجل BepInEx أقدم من التشغيل): إشعار بترجمة الشاشة بدلها
+        _ug = os.path.join(os.path.dirname(renpy), "UnityLive")
+        os.makedirs(os.path.join(_ug, "BepInEx", "core"), exist_ok=True)
+        open(os.path.join(_ug, "winhttp.dll"), "w").close()
+        open(os.path.join(_ug, "BepInEx", "LogOutput.log"), "w").close()
+        os.utime(os.path.join(_ug, "BepInEx", "LogOutput.log"), (1000, 1000))
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Unity Live", "engine": "unity"})
+        app_mod.lib_save(_items)
+
+        class _P:
+            pid = os.getpid()
+
+            def poll(self):
+                return None
+        _t0 = time.time()
+        w.running[_ug] = (_P(), _t0)
+        _sb = app_mod.screen_backend
+        app_mod.screen_backend = lambda: (None, "x")
+        try:
+            w.live_plugin_watch(_ug, _t0)
+        finally:
+            app_mod.screen_backend = _sb
+            del w.running[_ug]
+        yield 150
+        assert any("لم تعمل" in (t_.property("titleText") or "") for t_ in w._toasts if not t_.closing), \
+            [t_.property("titleText") for t_ in w._toasts]
+        assert app_mod.lib_get(_ug).get("live_failed")
+        app_mod.lib_remove(_ug)
+        for t_ in list(w._toasts):
+            t_.dismiss()
+        ok("✔ إضافة لم تعمل أثناء اللعب: إشعار بترجمة الشاشة بدلها")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300

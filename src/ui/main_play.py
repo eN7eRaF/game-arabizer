@@ -179,6 +179,9 @@ def play(self, p, skip_upd=False, part_ok=False):
     self.statusBar().showMessage(msg, 15000)
     if proc is not None:
         self.running[p] = (proc, time.time())
+        if e.get("engine") in ("unity", "unreal") and how.get("kind") != "gamehub":
+            _t0 = time.time()  # بعد دقيقة ونصف: هل عملت إضافة الترجمة؟ وإلا ترجمة الشاشة تلقائياً
+            QtCore.QTimer.singleShot(90000, lambda pp=p, t=_t0: self.live_plugin_watch(pp, t))
         self.run_logs[p] = getattr(proc, "arabizer_log", None)
         self.sync_running(p)
         if not self.run_timer.isActive():
@@ -187,6 +190,34 @@ def play(self, p, skip_upd=False, part_ok=False):
         self.screen_after_play(p, proc)  # ترجمة الشاشة مفعّلة لهذه اللعبة: تبدأ حين تظهر نافذتها
     except Exception:  # noqa
         pass
+
+def live_plugin_watch(self, p, t0):
+    """إضافة الترجمة لم تُحمَّل مع اللعبة (اللعبة تعمل لكن سجل الإضافة لم يُكتب): نشغّل ترجمة الشاشة بدلها بلا سؤال،
+    حتى لا يلعب المستخدم بالإنجليزي دون أن يعرف لماذا (هدف البرنامج: لا جهد إضافي على اللاعب)."""
+    if p not in self.running or self.running[p][1] > t0 + 5 or self.__dict__.get("screen") is not None:
+        return  # أُغلقت، أو شُغّلت من جديد، أو ترجمة الشاشة تعمل
+    e = lib_get(p) or {}
+    try:
+        ok = live_plugin_loaded(e.get("engine"), e.get("path") or p, t0)
+    except Exception:  # noqa
+        ok = None
+    if ok is not False:
+        return
+    lib_set(p, live_failed=time.time())
+    name = e.get("name") or game_name(p)
+    win = None
+    try:
+        if screen_backend()[0]:
+            win = self._screen_pick_auto(list_windows(), p, False)
+    except Exception:  # noqa
+        win = None
+    if win is not None and self.screen_start(p, win=win):
+        self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
+                   "شغّلت «ترجمة الشاشة» بدلها، فالنص يظهر بالعربية فوق اللعبة. (%s للإيقاف)" % screen_hotkey_text())
+    else:
+        self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
+                   "اضغط %s أثناء اللعب لتشغيل «ترجمة الشاشة»، فيظهر النص بالعربية فوق اللعبة." % screen_hotkey_text(),
+                   "warn")
 
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):

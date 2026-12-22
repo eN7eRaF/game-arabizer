@@ -4401,6 +4401,33 @@ class GameMakerEngine(unittest.TestCase):
         info = APP.detect_game(g)
         self.assertEqual((info["engine"], info["files"]), ("gamemaker", []))
         self.assertIn("YYC", info["note"])
+class LivePluginLoaded(unittest.TestCase):
+    """Treasure Island (Proton): إضافة UE4SS لم تُحمَّل فلم يُكتب سجلها؛ البرنامج يعرف ذلك من عمر السجل."""
+
+    def test_unity_and_unreal(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        self.assertIsNone(APP.live_plugin_loaded("unity", g, time.time()))
+        os.makedirs(os.path.join(g, "BepInEx", "core"))
+        _write(os.path.join(g, "winhttp.dll"), "x")
+        self.assertFalse(APP.live_plugin_loaded("unity", g, time.time()))  # لا سجل
+        lg = os.path.join(g, "BepInEx", "LogOutput.log")
+        _write(lg, "old")
+        os.utime(lg, (1000, 1000))
+        self.assertFalse(APP.live_plugin_loaded("unity", g, time.time()))  # سجل تشغيل سابق
+        os.utime(lg, None)
+        self.assertTrue(APP.live_plugin_loaded("unity", g, time.time() - 30))
+        u = os.path.join(g, "UE")
+        b = os.path.join(u, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "ue4ss"))
+        _write(os.path.join(b, "Game-Win64-Shipping.exe"), "MZ")
+        self.assertIsNone(APP.live_plugin_loaded("unreal", u, time.time()))  # الإضافة غير مثبتة
+        _write(os.path.join(b, "dwmapi.dll"), "x")
+        _write(os.path.join(b, "ue4ss", "UE4SS.dll"), "x")
+        self.assertFalse(APP.live_plugin_loaded("unreal", u, time.time()))
+        _write(os.path.join(b, "ue4ss", "UE4SS.log"), "Starting Lua mod 'ArabizerLive'")
+        self.assertTrue(APP.live_plugin_loaded("unreal", u, time.time() - 30))
+        self.assertIsNone(APP.live_plugin_loaded("renpy", g, time.time()))
 
 
 class VnJsonEngine(unittest.TestCase):
