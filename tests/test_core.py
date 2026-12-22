@@ -5418,12 +5418,14 @@ class JsonIdKeys(unittest.TestCase):
     """تقرير My Shrine Maiden Sister (Godot): ترجمة قيم «f» (تعبير الوجه) و«c» (الشخصية) و«bgm» أفقدت الشخصية صورتها."""
 
     def test_scenario_keys_kept(self):
-        rows = [{"s": "Saya", "c": "s", "f": "innocence", "bg": "events/a.png", "m": "Hey, look at this old shrine."},
+        rows = [{"s": "Saya", "c": "s", "f": "innocence", "bg": "events/a.png", "m": "Hey, look at this old shrine.",
+                 "fade_vol": {"player": "Voice", "vol": -3}},
                 {"s": "user", "m": "Someone put a lot of work into this carving."},
                 {"s": "Saya", "c": "s", "f": "smile", "bgm": "calm", "m": "It is so pretty, don't you think?"},
                 {"s": "Saya", "c": "s", "f": "innocence", "voice": "saya_01", "m": "Let's clean it up together."},
                 {"s": "user", "f": "smile", "m": "Sure, let's do that right now."},
-                {"s": "Saya", "c": "s", "f": "innocence", "m": "Thank you so much for helping me."}]
+                {"s": "Saya", "c": "s", "f": "innocence", "m": "Thank you so much for helping me."},
+                {"m": "Saya smiled at me."}] + [{"fade_vol": {"player": ("Voice", "BGM")[i % 2], "vol": -3}} for i in range(4)]
         os.makedirs(os.path.join(HOME, "scn_ids"), exist_ok=True)
         p = os.path.join(HOME, "scn_ids", "scenario_ids.json")
         with open(p, "w", encoding="utf-8") as f:
@@ -5432,7 +5434,7 @@ class JsonIdKeys(unittest.TestCase):
         ents = dict(h.extract(p))
         got = set(ents.values())
         self.assertIn("Hey, look at this old shrine.", got)
-        for bad in ("innocence", "smile", "user", "calm", "saya_01", "s"):
+        for bad in ("innocence", "smile", "user", "calm", "saya_01", "s", "Voice"):
             self.assertNotIn(bad, got)
         self.assertIn("Saya", got)  # اسم المتحدث يظهر للاعب
         h.write(p, p, {k: "ترجمة" for k in ents})
@@ -5460,7 +5462,7 @@ class JsonIdKeys(unittest.TestCase):
         و«BGM» و«LoopSound» رموز وإن بدأت بحرف كبير."""
         d = os.path.join(HOME, "scn_translated")
         os.makedirs(d, exist_ok=True)
-        rows = [{"f": ("في حيرة", "البراءة", "smile", "carefree_smile")[i % 4], "c": "d",
+        rows = [{"f": ("في حيرة", "البراءة", "smile", "carefree_smile")[i % 4], "c": "d", "n": "Saya waved.",
                  "fade_vol": {"player": ("BGM", "LoopSound")[i % 2]}, "s": ("Saya", "user")[i % 2],
                  "m": "Story line number %d here." % i} for i in range(12)]
         with open(os.path.join(d, "old.json"), "w", encoding="utf-8") as f:

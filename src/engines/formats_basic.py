@@ -72,6 +72,26 @@ _JSON_DIR_IDS = {}
 _JSON_SHOWN_NAME = re.compile(r"[A-Z][a-z'.\-]{2,}$")  # «Saya» لا «BGM» ولا «LoopSound»
 
 
+def json_story_names(data, many=False):
+    """الكلمات التي تبدأ بحرف كبير داخل جمل القصة: قيمة مفتاح رموز منها («Saya») اسم يظهر للاعب فيُترجم،
+    وما لا تذكره القصة («Voice» اسم قناة صوت) رمز يبقى كما هو."""
+    out = set()
+
+    def walk(n):
+        if isinstance(n, str):
+            if " " in n:
+                out.update(re.findall(r"\b[A-Z][a-z'\-]{2,}\b", n))
+        elif isinstance(n, dict):
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    for d in (data if many else [data]):
+        walk(d)
+    return out
+
+
 def json_dir_id_keys(path, data):
     """المعرّفات من كل ملفات JSON في المجلد معاً: ملف واحد قد لا يكفي (تقرير My Shrine Maiden Sister الثاني:
     «f» و«c» اكتُشفا في ملف دون آخر، فتُرجما هناك وظهرت شخصيتان متداخلتان)."""
@@ -98,8 +118,9 @@ def json_dir_id_keys(path, data):
                 sets.append(json.loads(_read_text(f)[0]))
             except Exception:  # noqa
                 continue
-        _JSON_DIR_IDS[d] = (sig, json_id_keys(sets, many=True) if sets else frozenset())
-    return _JSON_DIR_IDS[d][1] | json_id_keys(data)
+        _JSON_DIR_IDS[d] = (sig, json_id_keys(sets, many=True) if sets else frozenset(),
+                            json_story_names(sets, many=True))
+    return _JSON_DIR_IDS[d][1] | json_id_keys(data), _JSON_DIR_IDS[d][2] | json_story_names(data)
 
 
 class JsonHandler(Handler):
@@ -122,11 +143,12 @@ class JsonHandler(Handler):
                     yield from self._walk(v, path + [i])
 
     _id_keys = frozenset()
+    _story_names = frozenset()
 
     def want(self, parent, key, value, path):
         if isinstance(key, str) and JSON_ASSET_KEY.search(key):
             return False
-        if key in self._id_keys and not _JSON_SHOWN_NAME.match(value):
+        if key in self._id_keys and not (_JSON_SHOWN_NAME.match(value) and value in self._story_names):
             return False
         return looks_translatable(value)
 
@@ -134,7 +156,7 @@ class JsonHandler(Handler):
         txt, bom = _read_text(path)
         data = json.loads(txt)
         if type(self) is JsonHandler:  # المشتقة (RPG Maker…) لها قواعدها
-            self._id_keys = json_dir_id_keys(path, data)
+            self._id_keys, self._story_names = json_dir_id_keys(path, data)
         return data, txt, bom
 
     def extract(self, path):
