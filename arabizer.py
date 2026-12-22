@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.119.1"
+VERSION = "5.119.2"
 
 # =====================================================================
 # 0) حارس بدء التشغيل: إن توقف إصدار جديد عند التشغيل يرجع البرنامج للإصدار السابق وحده ويحفظ تقرير الخطأ
@@ -13965,7 +13965,10 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__, NAMES = __NAMES__;
     var cache = {}, pending = {}, dirty = false, lastFail = 0;
     var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
-    var WORD = /[A-Za-z]{2,}/;
+    // كلمة لاتينية أو أي حرف ياباني/صيني/كوري: نصوص إضافات اللعبة اليابانية كانت تُترك لأنها بلا حروف لاتينية
+    // (تقرير Miyuki-san: «نصوص تظهر بالياباني لم تترجم»)
+    var WORD = /[A-Za-z]{2,}|[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F\uAC00-\uD7AF]/;
+    var CJK = /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F\uAC00-\uD7AF]/;
     function bare(s) {
         return s.replace(/\\[A-Za-z]+\d*\[[^\]]*\]|\\[A-Za-z]+\d*<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
     }
@@ -14176,6 +14179,22 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
             if (typeof t === "string" && t.charAt(0) !== "\u202D" && PF.test(t)) { arguments[0] = "\u202D" + t; }
             return _draw.apply(this, arguments);
         };
+    }
+    // إضافات ترسم على اللوحة مباشرة (الألعاب المصغّرة وواجهاتها): نترجم النص الياباني/الصيني فقط هنا،
+    // فاللاتيني يمر عبر Bitmap.drawText أعلاه، ونص الرسالة الذي يُرسم حرفاً حرفاً لا يُرسل للترجمة
+    if (typeof CanvasRenderingContext2D !== "undefined") {
+        ["fillText", "strokeText", "measureText"].forEach(function (fn) {
+            var orig = CanvasRenderingContext2D.prototype[fn];
+            CanvasRenderingContext2D.prototype[fn] = function (text) {
+                if (typeof text === "string" && text.length > 1 && CJK.test(text)) {
+                    var t = tr(text, false);
+                    if (t !== text) {
+                        arguments[0] = t.charAt(0) === "\u202D" || !PF.test(t) ? t : "\u202D" + t;
+                    }
+                }
+                return orig.apply(this, arguments);
+            };
+        });
     }
     if (typeof Window_Base !== "undefined") {
         var _dte = Window_Base.prototype.drawTextEx;
@@ -50780,7 +50799,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3922), ('engines/web_story.py', 4684), ('engines/gamemaker.py', 4909), ('engines/system4.py', 5489), ('engines/electron_js.py', 5880), ('engines/pgmmv.py', 6338), ('translation/translator.py', 6678), ('engines/presets_detect.py', 7544), ('engines/html_unreal_wolf.py', 8003), ('engines/godot_kirikiri.py', 9347), ('engines/libgdx_java.py', 10137), ('platform/install_patches.py', 10824), ('engines/unity_infile.py', 11911), ('engines/fonts_live_hooks.py', 13883), ('engines/renpy_runtime.py', 15478), ('engines/renpy_web.py', 16463), ('translation/original_mode.py', 16567), ('translation/names_live_server.py', 16716), ('translation/controller.py', 17325), ('library/library.py', 18260), ('library/covers_sgdb.py', 19158), ('library/youtube.py', 20271), ('library/versions_discovery.py', 20413), ('library/stores.py', 20992), ('library/storage.py', 22073), ('library/downloads.py', 22265), ('library/game_versions.py', 22856), ('library/shops.py', 23019), ('runners/wine_nwjs.py', 23596), ('runners/qsp_mkxp.py', 24445), ('runners/godot_runner.py', 25792), ('runners/love_nw_runner.py', 25934), ('runners/electron_runner.py', 26115), ('support/reports.py', 26232), ('engines/renpy_sdk_xunity.py', 26948), ('translation/arabize_game.py', 27548), ('screen/screen_core.py', 28019), ('ui/cli.py', 29974), ('ui/tk_gui.py', 30039), ('ui/qt_config.py', 30604), ('ui/qt_start.py', 31136), ('ui/widgets_basic.py', 31323), ('ui/widgets_pages.py', 33315), ('bigscreen/big_shelf.py', 35173), ('ui/screen_overlay.py', 35491), ('ui/web_portal.py', 36273), ('ui/main_window.py', 36324), ('bigscreen/main_bigscreen.py', 36665), ('ui/main_library.py', 36805), ('ui/main_game_page.py', 37581), ('ui/main_game_quality.py', 38607), ('ui/main_operations.py', 38768), ('ui/main_downloads.py', 40072), ('ui/main_game_update.py', 40638), ('ui/main_play.py', 40887), ('ui/main_screen.py', 41409), ('update/main_update.py', 41945), ('ui/main_accounts_media.py', 42090), ('ui/main_stores.py', 42886), ('ui/main_shops.py', 43593), ('ui/main_web.py', 44262), ('ui/main_pages.py', 44508), ('ui/main_settings_extra.py', 45625), ('ui/main_nav.py', 46114), ('ui/main_jobs.py', 46324), ('ui/main_editor.py', 47081), ('ui/main_shared.py', 47459), ('bigscreen/gamepad.py', 47785), ('ui/qt_run.py', 48922), ('update/runtime_update.py', 49089), ('update/web_helper.py', 49304), ('update/sync.py', 49676), ('library/shared_library.py', 49906), ('update/icons.py', 50322), ('update/launch.py', 50784)]
+_SRC_PARTS = [('core/header.py', 1), ('core/startup_guard.py', 36), ('core/telemetry.py', 317), ('core/safe_archive.py', 539), ('core/arabic_text.py', 686), ('engines/formats_basic.py', 1161), ('engines/renpy_qsp_formats.py', 1589), ('engines/rgss_formats.py', 2329), ('engines/twine_tyrano_godot_formats.py', 3535), ('engines/more_engines.py', 3922), ('engines/web_story.py', 4684), ('engines/gamemaker.py', 4909), ('engines/system4.py', 5489), ('engines/electron_js.py', 5880), ('engines/pgmmv.py', 6338), ('translation/translator.py', 6678), ('engines/presets_detect.py', 7544), ('engines/html_unreal_wolf.py', 8003), ('engines/godot_kirikiri.py', 9347), ('engines/libgdx_java.py', 10137), ('platform/install_patches.py', 10824), ('engines/unity_infile.py', 11911), ('engines/fonts_live_hooks.py', 13883), ('engines/renpy_runtime.py', 15497), ('engines/renpy_web.py', 16482), ('translation/original_mode.py', 16586), ('translation/names_live_server.py', 16735), ('translation/controller.py', 17344), ('library/library.py', 18279), ('library/covers_sgdb.py', 19177), ('library/youtube.py', 20290), ('library/versions_discovery.py', 20432), ('library/stores.py', 21011), ('library/storage.py', 22092), ('library/downloads.py', 22284), ('library/game_versions.py', 22875), ('library/shops.py', 23038), ('runners/wine_nwjs.py', 23615), ('runners/qsp_mkxp.py', 24464), ('runners/godot_runner.py', 25811), ('runners/love_nw_runner.py', 25953), ('runners/electron_runner.py', 26134), ('support/reports.py', 26251), ('engines/renpy_sdk_xunity.py', 26967), ('translation/arabize_game.py', 27567), ('screen/screen_core.py', 28038), ('ui/cli.py', 29993), ('ui/tk_gui.py', 30058), ('ui/qt_config.py', 30623), ('ui/qt_start.py', 31155), ('ui/widgets_basic.py', 31342), ('ui/widgets_pages.py', 33334), ('bigscreen/big_shelf.py', 35192), ('ui/screen_overlay.py', 35510), ('ui/web_portal.py', 36292), ('ui/main_window.py', 36343), ('bigscreen/main_bigscreen.py', 36684), ('ui/main_library.py', 36824), ('ui/main_game_page.py', 37600), ('ui/main_game_quality.py', 38626), ('ui/main_operations.py', 38787), ('ui/main_downloads.py', 40091), ('ui/main_game_update.py', 40657), ('ui/main_play.py', 40906), ('ui/main_screen.py', 41428), ('update/main_update.py', 41964), ('ui/main_accounts_media.py', 42109), ('ui/main_stores.py', 42905), ('ui/main_shops.py', 43612), ('ui/main_web.py', 44281), ('ui/main_pages.py', 44527), ('ui/main_settings_extra.py', 45644), ('ui/main_nav.py', 46133), ('ui/main_jobs.py', 46343), ('ui/main_editor.py', 47100), ('ui/main_shared.py', 47478), ('bigscreen/gamepad.py', 47804), ('ui/qt_run.py', 48941), ('update/runtime_update.py', 49108), ('update/web_helper.py', 49323), ('update/sync.py', 49695), ('library/shared_library.py', 49925), ('update/icons.py', 50341), ('update/launch.py', 50803)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
