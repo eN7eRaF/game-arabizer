@@ -5381,6 +5381,47 @@ class WolfWineSoftMode(unittest.TestCase):
         self.assertFalse(APP.wolf_wine_softmode(os.path.join(HOME, "NoSuchGame")))
 
 
+class JsonIdKeys(unittest.TestCase):
+    """تقرير My Shrine Maiden Sister (Godot): ترجمة قيم «f» (تعبير الوجه) و«c» (الشخصية) و«bgm» أفقدت الشخصية صورتها."""
+
+    def test_scenario_keys_kept(self):
+        rows = [{"s": "Saya", "c": "s", "f": "innocence", "bg": "events/a.png", "m": "Hey, look at this old shrine."},
+                {"s": "user", "m": "Someone put a lot of work into this carving."},
+                {"s": "Saya", "c": "s", "f": "smile", "bgm": "calm", "m": "It is so pretty, don't you think?"},
+                {"s": "Saya", "c": "s", "f": "innocence", "voice": "saya_01", "m": "Let's clean it up together."},
+                {"s": "user", "f": "smile", "m": "Sure, let's do that right now."},
+                {"s": "Saya", "c": "s", "f": "innocence", "m": "Thank you so much for helping me."}]
+        os.makedirs(os.path.join(HOME, "scn_ids"), exist_ok=True)
+        p = os.path.join(HOME, "scn_ids", "scenario_ids.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"default": rows}, f, indent=2)
+        h = APP.JsonHandler()
+        ents = dict(h.extract(p))
+        got = set(ents.values())
+        self.assertIn("Hey, look at this old shrine.", got)
+        for bad in ("innocence", "smile", "user", "calm", "saya_01", "s"):
+            self.assertNotIn(bad, got)
+        self.assertIn("Saya", got)  # اسم المتحدث يظهر للاعب
+        h.write(p, p, {k: "ترجمة" for k in ents})
+        out = json.load(open(p, encoding="utf-8"))["default"]
+        self.assertEqual((out[0]["f"], out[0]["c"], out[2]["bgm"]), ("innocence", "s", "calm"))
+        self.assertEqual(out[0]["m"], "ترجمة")
+
+    def test_keys_from_whole_folder(self):
+        """ملف فيه «f» مرتين فقط: لا يكفي وحده، لكن بقية ملفات المجلد تثبت أنه معرّف (شخصيتان متداخلتان)."""
+        d = os.path.join(HOME, "scn_folder")
+        os.makedirs(d, exist_ok=True)
+        big = [{"c": "s", "f": ("innocence", "smile")[i % 2], "m": "Line number %d of the story." % i} for i in range(8)]
+        with open(os.path.join(d, "a.json"), "w", encoding="utf-8") as f:
+            json.dump({"default": big}, f)
+        small = [{"c": "s", "f": "carefree_smile", "m": "Short scene here."}, {"c": "k", "f": "worried", "m": "Another line."}]
+        p = os.path.join(d, "b.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"default": small}, f)
+        got = set(dict(APP.JsonHandler().extract(p)).values())
+        self.assertEqual(got, {"Short scene here.", "Another line."})
+
+
 class GamescopeCapture(unittest.TestCase):
     """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
     gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""
