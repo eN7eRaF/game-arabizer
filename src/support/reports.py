@@ -271,6 +271,12 @@ def make_report(entry=None, note=None):
                 node = "error: %s" % e_
             sysinfo.append("Gamescope: session=%s node=%s | Qt=%s | XDG_SESSION_TYPE=%s" % (
                 gamescope_session(), node, os.environ.get("QT_QPA_PLATFORM", ""), os.environ.get("XDG_SESSION_TYPE", "")))
+            try:
+                sysinfo.append("Gamescope displays: DISPLAY=%s root=%s focused_app=%s overlay_on=%s" % (
+                    os.environ.get("DISPLAY"), gamescope_root_display(), gamescope_focused_app(),
+                    gamescope_overlay_display()))
+            except Exception as e_:  # noqa
+                sysinfo.append("Gamescope displays: error %s" % e_)
     except Exception as e:  # noqa
         sysinfo.append("screen check failed: %s" % e)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
