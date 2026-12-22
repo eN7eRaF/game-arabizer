@@ -319,6 +319,13 @@ def handler_for(path):
         return LuaHandler()
     if ext == ".ain":
         return System4Handler()
+    if base.lower() in GM_NAMES:
+        try:
+            with open(path, "rb") as fh:
+                if fh.read(4) == b"FORM":
+                    return GameMakerHandler()
+        except OSError:
+            return None
     if ext in (".json", ".js") and is_ink_file(path):
         return InkHandler()
     if ext == ".json":
