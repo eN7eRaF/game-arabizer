@@ -185,6 +185,23 @@ def build_patch_notes_section(self, srow, rows_card):
     return rows_card(rows)
 
 
+def show_update_card(self, seen):
+    """بطاقة مرة واحدة بعد التحديث: ما تغيّر منذ آخر إصدار رآه المستخدم، وتنبيه إعادة التعريب، وزر للملاحظات."""
+    notes = patch_notes_since(seen)
+    if not notes:
+        return None
+    big = any(patch_kind(n) == "big" for n in notes)
+    items = [it for n in notes for it in n.get("items", [])]
+    body = "\n".join("• " + it for it in items[:2])
+    if len(items) > 2:
+        body += "\nو%d تغييرات أخرى." % (len(items) - 2)
+    if any(n.get("rearabize") for n in notes):
+        body += "\n↻ أعد تعريب ألعابك المعرّبة من قبل ليصلها الإصلاح."
+    self.toast("تحديث %s · %s" % (VERSION, "تحديث كبير" if big else "إصلاح سريع"), body, "ok",
+               [("ما الجديد", lambda: self.show_settings("notes")), ("حسناً", lambda: None)], 14000)
+    return (getattr(self, "_toasts", None) or [None])[-1]
+
+
 def build_about_section(self, srow, rows_card):
     box = QtWidgets.QWidget()
     v = QtWidgets.QVBoxLayout(box)
@@ -449,7 +466,7 @@ def lib_reset_view(self):
     self.refresh_library()
 
 
-SETTINGS_KEEP = ("glossary", "notes", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
+SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
                  "gh_report_repo", "keys", "models", "bases", "win_runner", "win_runner_app", "win_proton")
 
 

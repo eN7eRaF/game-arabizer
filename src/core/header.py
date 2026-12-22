@@ -32,5 +32,5 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.120.0"
+VERSION = "5.121.0"
 

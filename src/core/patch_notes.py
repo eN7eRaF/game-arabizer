@@ -5,6 +5,9 @@
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.121.0", "date": "2026-12-22", "items": [
+        "بعد كل تحديث تظهر بطاقة قصيرة بما تغيّر، وزر يفتح «ملاحظات التحديث».",
+    ]},
     {"v": "5.120.0", "date": "2026-12-22", "items": [
         "قسم «ملاحظات التحديث» في الإعدادات: ما تغيّر في كل إصدار، وهل يحتاج إعادة تعريب ألعابك.",
     ]},
@@ -61,6 +64,20 @@ def patch_kind(n):
         return n["kind"]
     parts = (n.get("v") or "").split(".")
     return "big" if len(parts) < 3 or parts[2] == "0" else "hotfix"
+
+
+def _vt(v):
+    try:
+        return tuple(int(x) for x in (v or "").split("."))
+    except ValueError:
+        return ()
+
+
+def patch_notes_since(seen, version=None):
+    """ملاحظات الإصدارات الأحدث من seen حتى الإصدار الحالي (الأحدث أولاً). seen فارغ = الإصدار الحالي وحده."""
+    v = _vt(version or VERSION)
+    low = _vt(seen) if seen else tuple(x - (1 if i == len(v) - 1 else 0) for i, x in enumerate(v))
+    return [n for n in PATCH_NOTES if low < _vt(n.get("v")) <= v]
 
 
 def patch_notes_for(version=None):
