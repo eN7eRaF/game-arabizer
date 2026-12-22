@@ -79,6 +79,9 @@ if cfg.get("start_page") == "last" and not big_wanted():  # الصفحة عند 
             QtCore.QTimer.singleShot(350, lambda p=_last["path"]: w.open_game(p))
     except Exception:  # noqa
         pass
+if PLAY_ON_START[0]:  # من اختصار Steam: تشغيل اللعبة مباشرة، والبرنامج يُغلق بعد انتهائها
+    w.quit_after_game = PLAY_ON_START[0]
+    QtCore.QTimer.singleShot(600, lambda p=PLAY_ON_START[0]: w.play(p))
 if cfg.get("notes_seen") != VERSION:  # بطاقة «ما الجديد» مرة واحدة بعد كل تحديث (لا تظهر لمستخدم جديد)
     _seen = cfg.get("notes_seen")
     _new_user = not cfg.get("onboarded")

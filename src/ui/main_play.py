@@ -204,6 +204,13 @@ def live_plugin_watch(self, p, t0):
     if ok is not False:
         return
     lib_set(p, live_failed=time.time())
+    try:
+        u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
+        tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",
+                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform,
+                          "runner": (e.get("runner") or "")})
+    except Exception:  # noqa
+        pass
     name = e.get("name") or game_name(p)
     win = None
     try:
@@ -255,8 +262,33 @@ def poll_running(self):
             self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
             if self.pages.currentIndex() == 0:
                 self.refresh_library()
+            if getattr(self, "quit_after_game", None) and os.path.abspath(p) == self.quit_after_game:
+                QtCore.QTimer.singleShot(1500, self.close)  # من اختصار Steam: يعود اللاعب لمكتبة Steam
     if not self.running:
         self.run_timer.stop()
+
+def add_to_steam(self, p, quiet=False):
+    """يضيف اللعبة المعرّبة لمكتبة Steam (لعبة خارجية بغلافها). تُفتح عبر البرنامج فتعمل الترجمة أثناء اللعب."""
+    e = lib_get(p) or {}
+    name = e.get("name") or game_name(p)
+    launcher = os.path.join(CACHE_DIR, "app", "arabizer.py")  # النسخة المثبتة التي تحدّث نفسها
+    if not os.path.isfile(launcher):
+        launcher = os.path.abspath(sys.argv[0] if sys.argv and sys.argv[0].endswith(".py") else __file__)
+    cover = e.get("cover") if e.get("cover") and os.path.isfile(e.get("cover") or "") else None
+    art = {"icon": cover or "", "grid": {"p": cover, "": cover}} if cover else None
+    try:
+        n = steam_add_shortcut(name, sys.executable, os.path.dirname(launcher),
+                               '"%s" play "%s"' % (launcher, os.path.abspath(p)), art, print)
+    except Exception as ex:  # noqa
+        n = 0
+        print("steam shortcut:", ex)
+    if n:
+        lib_set(p, steam_shortcut=True)
+        if not quiet:
+            self.toast("أُضيفت «%s» إلى Steam" % name, "تظهر في مكتبة Steam بعد إعادة تشغيله، وتفتح معرّبة مباشرة.")
+    elif not quiet:
+        self.toast("لم أجد Steam على هذا الجهاز", "ثبّت Steam وافتحه مرة واحدة، ثم أعد المحاولة.", "warn")
+    return n
 
 def change_cover(self, p):
     f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر صورة الغلاف", "",

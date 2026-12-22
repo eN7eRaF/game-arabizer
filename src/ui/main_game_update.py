@@ -218,7 +218,7 @@ def game_unpack_card(self, p, arc):
     v.addLayout(row)
     return box
 
-def game_unpack_ui(self, p, arc):
+def game_unpack_ui(self, p, arc, then_arabize=False):
     """يفك الأرشيف داخل مجلد اللعبة، يعيد فحصها، ثم يسأل: حذف الملف المضغوط أم إبقاؤه؟"""
     def installer(prog, step):
         step("⏳ فك %s ... (الملفات الكبيرة تأخذ دقائق)" % os.path.basename(arc))
@@ -229,6 +229,10 @@ def game_unpack_ui(self, p, arc):
         lib_set(p, engine=info.get("engine"), label=info.get("label"))
         self.refresh_library()
         self.open_game(p)
+        if then_arabize:  # من «عرّب الآن»: الملف المضغوط يبقى، والتعريب يبدأ وحده
+            if info.get("engine") != "custom":
+                self.start_job(p)
+            return
         eng = info.get("label") if info.get("engine") != "custom" else "لم أتعرف على محركها"
         try:
             sz = fmt_size(os.path.getsize(arc))

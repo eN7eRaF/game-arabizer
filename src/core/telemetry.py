@@ -188,6 +188,38 @@ def tel_capture_msg(msg, level="error", tags=None, extra=None, wait=False, finge
         return False
 
 
+def tel_folder_shape(root, limit=40):
+    """شكل مجلد اللعبة بلا مسارات: أسماء أعلى المجلد (والمجلد الفرعي الوحيد) وأكثر الامتدادات، لمعرفة المحرك."""
+    import collections
+    out = {}
+    try:
+        names = sorted(os.listdir(root))[:limit]
+        out["top"] = names
+        exts = collections.Counter()
+        n = 0
+        for dp, ds, fs in os.walk(root):
+            ds[:] = [d for d in ds if not d.startswith(".")]
+            for f_ in fs:
+                exts[os.path.splitext(f_)[1].lower() or f_.lower()] += 1
+                n += 1
+            if n > 20000:
+                break
+        out["exts"] = dict(exts.most_common(15))
+    except OSError:
+        pass
+    return out
+
+
+def tel_game_problem(kind, game, engine=None, detail="", extra=None):
+    """مشكلة في لعبة لم يرسل عنها اللاعب تقريراً (محرك غير معروف، لا نصوص، إضافة لم تعمل): تصل للمطوّر مرة لكل لعبة.
+    بلا مسارات ولا نصوص اللعبة: الاسم والمحرك ونوع المشكلة وشكل المجلد فقط."""
+    titles = {"unknown_engine": "محرك غير معروف", "no_texts": "لا نصوص قابلة للتعريب",
+              "live_plugin": "إضافة الترجمة أثناء اللعب لم تعمل", "arabize_failed": "التعريب لم يكتمل"}
+    return tel_capture_msg("%s: %s%s" % (titles.get(kind, kind), game, (" — " + detail) if detail else ""),
+                           level="warning", tags={"kind": "game_" + kind, "engine": engine or "", "game": game},
+                           extra=extra or {}, fingerprint="game:%s:%s:%s" % (kind, engine or "", game))
+
+
 def tel_report_prev_crash(log_text):
     """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ): نرسل أهم سطر منه."""
     if not log_text or "Fatal Python error" not in log_text:

@@ -1806,8 +1806,50 @@ def drive():
         assert os.path.isfile(_arc), "حُذف الملف المضغوط بلا موافقة"
         assert not [b_ for b_ in w.findChildren(QtWidgets.QPushButton)
                     if b_.accessibleName() == "gameUnpackBtn" and b_.isVisible()], "البطاقة بقيت بعد الفك"
+        # «عرّب الآن» على لعبة ما زالت مضغوطة: تُفك ثم يبدأ التعريب وحده، بلا سؤال الحذف
+        _ud2 = os.path.join(home, "Games", "Zipped Game 2")
+        os.makedirs(_ud2)
+        import shutil as _shz
+        _shz.copy(_arc, os.path.join(_ud2, "ZippedGame_Win.zip"))
+        app_mod.lib_save(app_mod.lib_load() + [{"path": _ud2, "name": "Zipped Game 2", "engine": "custom",
+                                                 "label": "مخصص", "total": 0, "done": 0, "added": time.time()}])
+        _started = []
+        _sj = w.start_job
+        w.start_job = lambda p_, *a_, **k_: _started.append(p_)
+        n_box = len(boxes)
+        try:
+            w.arabize_btn_click(_ud2)
+            t_end = time.time() + 30
+            while not _started:
+                assert time.time() < t_end, "لم يبدأ التعريب بعد فك اللعبة: %s" % (app_mod.lib_get(_ud2),)
+                yield 200
+        finally:
+            w.start_job = _sj
+        assert _started == [_ud2] and (app_mod.lib_get(_ud2) or {}).get("engine") == "rpgmaker", _started
+        assert not any("فُكّت اللعبة" in b_[1] for b_ in boxes[n_box:]), "سأل عن الحذف في الفك التلقائي"
         app_mod.lib_save(_l1)
         ok("✔ «فك الضغط هنا»: تُفك اللعبة، يُعاد فحصها (RPG Maker)، والأرشيف لا يُحذف إلا بموافقة")
+        ok("✔ «عرّب الآن» على لعبة مضغوطة: تُفك ثم يبدأ تعريبها وحده")
+        # «إضافة إلى مكتبة Steam» من صفحة اللعبة: اختصار في shortcuts.vdf وإشعار
+        _st = os.path.join(home, "FakeSteam")
+        os.makedirs(os.path.join(_st, "userdata", "42", "config"))
+        _sr = app_mod.steam_roots
+        app_mod.steam_roots = lambda: [_st]
+        try:
+            w.open_game(rpgm)
+            yield 300
+            _sb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "إضافة إلى مكتبة Steam"]
+            assert _sb, "زر «إضافة إلى مكتبة Steam» غير موجود في صفحة اللعبة"
+            _sb[0].click()
+            yield 300
+        finally:
+            app_mod.steam_roots = _sr
+        _scs = app_mod.steam_shortcuts(os.path.join(_st, "userdata", "42", "config", "shortcuts.vdf"))
+        assert len(_scs) == 1 and " play " in _scs[0].get("launchoptions", ""), _scs
+        assert any("إلى Steam" in (t_.property("titleText") or "") for t_ in w._toasts), "لا إشعار بعد الإضافة"
+        for t_ in list(w._toasts):
+            t_.dismiss()
+        ok("✔ «إضافة إلى مكتبة Steam»: اختصار يفتح اللعبة معرّبة")
 
         state["step"] = "big screen"
         w.set_big(True)

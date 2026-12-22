@@ -31,14 +31,22 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.121.0"
+VERSION = "5.122.0"
 
+PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
 # أضف سجلاً لكل إصدار جديد في أول القائمة (الفحص يرفض إصداراً بلا ملاحظات). اكتب للاعب لا للمطور:
 # ما الذي تغيّر عنده، بجمل قصيرة. «rearabize» = الإصلاح لا يصل لعبة معرّبة من قبل إلا بإعادة تعريبها.
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.122.0", "date": "2026-12-22", "items": [
+        "«عرّب الآن» على لعبة ما زالت ملفاً مضغوطاً: تُفك ثم تتعرّب وحدها، ومنها ما تركه تطبيق itch في _download.",
+        "ألعاب Unity القديمة للماك (داخل ‎.app‎) تُعرف وتتعرّب.",
+        "قاموس تلقائي لكل لعبة: أسماء الشخصيات والأماكن تُكتب بالعربية بطريقة واحدة في اللعبة كلها.",
+        "زر «إضافة إلى مكتبة Steam» في صفحة اللعبة، وعلى ستيم دك تُضاف الألعاب المعرّبة وحدها.",
+        "حين لا تتعرّب لعبة يصل للمطوّر ملخص قصير تلقائياً، بلا مسارات جهازك ولا نصوص اللعبة.",
+    ]},
     {"v": "5.121.0", "date": "2026-12-22", "items": [
         "بعد كل تحديث تظهر بطاقة قصيرة بما تغيّر، وزر يفتح «ملاحظات التحديث».",
     ]},
@@ -586,6 +594,38 @@ def tel_capture_msg(msg, level="error", tags=None, extra=None, wait=False, finge
         return _tel_send(ev, wait=wait)
     except Exception:  # noqa
         return False
+
+
+def tel_folder_shape(root, limit=40):
+    """شكل مجلد اللعبة بلا مسارات: أسماء أعلى المجلد (والمجلد الفرعي الوحيد) وأكثر الامتدادات، لمعرفة المحرك."""
+    import collections
+    out = {}
+    try:
+        names = sorted(os.listdir(root))[:limit]
+        out["top"] = names
+        exts = collections.Counter()
+        n = 0
+        for dp, ds, fs in os.walk(root):
+            ds[:] = [d for d in ds if not d.startswith(".")]
+            for f_ in fs:
+                exts[os.path.splitext(f_)[1].lower() or f_.lower()] += 1
+                n += 1
+            if n > 20000:
+                break
+        out["exts"] = dict(exts.most_common(15))
+    except OSError:
+        pass
+    return out
+
+
+def tel_game_problem(kind, game, engine=None, detail="", extra=None):
+    """مشكلة في لعبة لم يرسل عنها اللاعب تقريراً (محرك غير معروف، لا نصوص، إضافة لم تعمل): تصل للمطوّر مرة لكل لعبة.
+    بلا مسارات ولا نصوص اللعبة: الاسم والمحرك ونوع المشكلة وشكل المجلد فقط."""
+    titles = {"unknown_engine": "محرك غير معروف", "no_texts": "لا نصوص قابلة للتعريب",
+              "live_plugin": "إضافة الترجمة أثناء اللعب لم تعمل", "arabize_failed": "التعريب لم يكتمل"}
+    return tel_capture_msg("%s: %s%s" % (titles.get(kind, kind), game, (" — " + detail) if detail else ""),
+                           level="warning", tags={"kind": "game_" + kind, "engine": engine or "", "game": game},
+                           extra=extra or {}, fingerprint="game:%s:%s:%s" % (kind, engine or "", game))
 
 
 def tel_report_prev_crash(log_text):
@@ -7934,8 +7974,10 @@ def detect_game(folder):
     # --- Unity ---
     is_unity = (os.path.isfile(j("UnityPlayer.dll")) or any(n.endswith("_Data") and os.path.isdir(j(n)) for n in names)
                 or os.path.isdir(j("Contents", "Resources", "Data")) or os.path.isdir(j("BepInEx"))
-                or any(n.endswith(".app") and os.path.isfile(j(n, "Contents", "Frameworks", "UnityPlayer.dylib"))
-                       for n in names))
+                or any(n.endswith(".app") and (os.path.isfile(j(n, "Contents", "Frameworks", "UnityPlayer.dylib"))
+                                               or os.path.isfile(j(n, "Contents", "Resources", "Data", "globalgamemanagers"))
+                                               or os.path.isdir(j(n, "Contents", "Resources", "Data", "Managed")))
+                       for n in names))  # Unity قبل 2019 على الماك بلا UnityPlayer.dylib (تقرير Love Esquire)
     if is_unity:
         tdir = j("BepInEx", "Translation")
         files = _walk_files(tdir, {".txt"}) if os.path.isdir(tdir) else []
@@ -7993,7 +8035,7 @@ def detect_game(folder):
         return r
     # --- اللعبة في مجلد فرعي وحيد (فُك الأرشيف داخل المجلد: «Futa Concoction/Futa Concoction/...») ---
     sub = game_subdir(f)
-    if sub:
+    if sub and not sub.endswith(".app"):  # ‎.app‎ يعيد detect_game لمجلده الأب: كانت حلقة لا تنتهي (Love Esquire)
         r = detect_game(sub)
         if r.get("engine") != "custom":
             return r
@@ -8051,7 +8093,11 @@ def game_dir_archives(f):
         names = [n for n in os.listdir(f) if not n.startswith(".") and n not in (BACKUP_DIR, "__MACOSX")]
     except OSError:
         return []
-    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)]
+    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)
+            and os.path.isfile(os.path.join(f, n))]
+    if not arcs and names == ["_download"]:
+        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)
+        return game_dir_archives(os.path.join(f, "_download"))
     if not arcs or len(names) - len(arcs) > 2:
         return []
     return sorted(arcs, key=lambda p: -os.path.getsize(p))
@@ -17953,6 +17999,41 @@ def _name_ok(n):
     return not (len(words) == 1 and n.lower() in NAME_STOP)
 
 
+# كلمات تُكتب بحرف كبير دائماً وليست أسماء شخصيات: تُترجم بمعناها
+_NOT_NAMES = set("""monday tuesday wednesday thursday friday saturday sunday january february march april june july
+august september october november december english japanese chinese korean french german spanish arabic russian
+christmas halloween easter internet okay mister miss mrs ms dr button click trigger wheel mouse key keyboard escape enter
+space shift ctrl alt tab menu save load quit start skip auto rollback stick pad gamepad controller left right""".split())
+_NAME_TOKEN = re.compile(r"(?<![\w'’-])([A-Z][a-z]{2,15})(?![\w'’-])")
+_SPEAKER = re.compile(r"^\s*([A-Z][A-Za-z]{2,15}(?: [A-Z][A-Za-z]{2,15})?)\s*:\s+\S")
+
+
+def names_in_texts(texts, min_count=3, limit=40):
+    """أسماء الشخصيات والأماكن من النصوص نفسها، لأي محرك: كلمة بحرف كبير تتكرر في وسط الجمل (لا في أولها)
+    ولا تظهر أبداً بحروف صغيرة، أو اسم متحدث «الاسم: الكلام». هكذا يُكتب الاسم بطريقة واحدة في اللعبة كلها
+    بدل أن يترجمه المترجم كلمةً (Hope ← أمل) أو يكتبه بثلاث طرق."""
+    import collections
+    mid, lower, speakers = collections.Counter(), set(), collections.Counter()
+    for t in texts:
+        if not t or len(t) > 2000:
+            continue
+        m = _SPEAKER.match(t)
+        if m:
+            speakers[m.group(1)] += 1
+        for w in re.findall(r"\b[a-z]{3,16}\b", t):
+            lower.add(w)
+        for m in _NAME_TOKEN.finditer(t):
+            i = m.start()
+            before = t[:i].rstrip()
+            if not before or before[-1] in ".!?:;\"“«(—-" or before.endswith(("...", "…")):
+                continue  # أول الجملة: الحرف الكبير لا يدل على اسم
+            mid[m.group(1)] += 1
+    out = [w for w, c in mid.most_common() if c >= min_count and w.lower() not in lower
+           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES]
+    out += [s for s, c in speakers.most_common() if c >= 2 and s.lower() not in KIN_WORDS and s not in out]
+    return out[:limit]
+
+
 def find_names(info, proj=None):
     """أسماء الشخصيات حسب المحرك (الممثلون، أسماء المتحدثين، Character في Ren'Py...)."""
     eng, out = info.get("engine"), []
@@ -17985,6 +18066,10 @@ def find_names(info, proj=None):
             for fp in info.get("files") or []:
                 if fp.endswith(".ks") and os.path.isfile(fp):
                     out += re.findall(r'jname\s*=\s*"([^"]+)"', open(fp, encoding="utf-8", errors="replace").read())
+    except Exception:  # noqa
+        pass
+    try:  # لكل المحركات: أسماء تتكرر في النصوص نفسها (قاموس اللعبة التلقائي)
+        out += names_in_texts(proj.sources() if proj else [])
     except Exception:  # noqa
         pass
     seen, res = set(), []
@@ -18927,7 +19012,8 @@ def _same_file(a, b):
 def steam_shortcuts(vdf_path):
     """يقرأ shortcuts.vdf (صيغة ستيم الثنائية): قائمة {appid, AppName, Exe, icon}."""
     import struct
-    data = open(vdf_path, "rb").read()
+    with open(vdf_path, "rb") as fh:
+        data = fh.read()
     out, i, n = [], 0, len(data)
 
     def cstr(j):
@@ -18970,6 +19056,80 @@ def _shortcut_appid(sc):
         return sc["appid"] & 0xFFFFFFFF
     key = ((sc.get("exe") or "") + (sc.get("appname") or "")).encode("utf-8")
     return (zlib.crc32(key) & 0xFFFFFFFF) | 0x80000000
+
+
+def _vdf_entry(idx, fields):
+    """سجل اختصار بصيغة ستيم الثنائية: 00 مفتاح (خريطة)، 01 نص، 02 عدد، 08 نهاية الخريطة."""
+    import struct
+    out = bytearray(b"\x00" + str(idx).encode() + b"\x00")
+    for k, v in fields:
+        if isinstance(v, int):
+            out += b"\x02" + k.encode() + b"\x00" + struct.pack("<i", v - (1 << 32) if v >= 1 << 31 else v)
+        elif isinstance(v, dict):
+            out += b"\x00" + k.encode() + b"\x00" + b"".join(
+                b"\x01" + str(i).encode() + b"\x00" + t.encode("utf-8") + b"\x00" for i, t in enumerate(v.values())) + b"\x08"
+        else:
+            out += b"\x01" + k.encode() + b"\x00" + str(v).encode("utf-8") + b"\x00"
+    return bytes(out + b"\x08")
+
+
+def steam_add_shortcut(name, exe, start_dir, options, art=None, log=print):
+    """يضيف لعبة إلى مكتبة Steam كلعبة خارجية (كل حساب في هذا الجهاز). يعيد عدد الحسابات التي أُضيفت لها.
+    لا يلمس الاختصارات الموجودة: السجل الجديد يُضاف قبل نهاية الملف، والملف القديم يُحفظ بجانبه.
+    Steam يقرأ الملف عند تشغيله، فيظهر الاختصار بعد إعادة تشغيل Steam."""
+    import shutil
+    qexe = '"%s"' % exe
+    sc = {"exe": qexe, "appname": name}
+    aid = _shortcut_appid(sc)
+    added = 0
+    for root in steam_roots():
+        ud = os.path.join(root, "userdata")
+        try:
+            users = [u for u in os.listdir(ud) if u.isdigit() and u != "0"]
+        except OSError:
+            continue
+        for u in users:
+            cfgd = os.path.join(ud, u, "config")
+            if not os.path.isdir(cfgd):
+                continue
+            vdf = os.path.join(cfgd, "shortcuts.vdf")
+            data = b"\x00shortcuts\x00\x08\x08"
+            n = 0
+            if os.path.isfile(vdf):
+                with open(vdf, "rb") as fh:
+                    data = fh.read()
+                try:
+                    have = steam_shortcuts(vdf)
+                except Exception as ex:  # noqa
+                    log("shortcuts.vdf غير مقروء، لم أعدّله: %s" % ex)
+                    continue
+                if any((h.get("launchoptions") or "") == options for h in have):
+                    added += 1
+                    continue
+                n = len(have)
+                if not data.endswith(b"\x08\x08"):
+                    log("shortcuts.vdf بصيغة غير متوقعة، لم أعدّله")
+                    continue
+                shutil.copyfile(vdf, vdf + ".arabizer_bak")
+            entry = _vdf_entry(n, [
+                ("appid", aid), ("AppName", name), ("Exe", qexe), ("StartDir", '"%s"' % start_dir),
+                ("icon", (art or {}).get("icon", "")), ("ShortcutPath", ""), ("LaunchOptions", options),
+                ("IsHidden", 0), ("AllowDesktopConfig", 1), ("AllowOverlay", 1), ("OpenVR", 0), ("Devkit", 0),
+                ("DevkitGameID", ""), ("DevkitOverrideAppID", 0), ("LastPlayTime", 0), ("FlatpakAppID", ""),
+                ("tags", {"0": "معرّبة"})])
+            tmp = vdf + ".arabizer_tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(data[:-2] + entry + b"\x08\x08")  # قبل نهاية خريطة shortcuts ونهاية الملف
+            os.replace(tmp, vdf)
+            for suf, src in ((art or {}).get("grid") or {}).items():
+                try:
+                    if src and os.path.isfile(src):
+                        os.makedirs(os.path.join(cfgd, "grid"), exist_ok=True)
+                        shutil.copyfile(src, os.path.join(cfgd, "grid", "%d%s%s" % (aid, suf, os.path.splitext(src)[1])))
+                except OSError:
+                    pass
+            added += 1
+    return added
 
 
 def steam_self_art(log=print):
@@ -30082,6 +30242,8 @@ def cli(argv):
     ap = argparse.ArgumentParser(prog="arabizer", description=APP_NAME)
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="فتح الواجهة الرسومية")
+    pl = sub.add_parser("play", help="فتح البرنامج وتشغيل لعبة معرّبة (اختصار Steam)، ثم الإغلاق بعد انتهائها")
+    pl.add_argument("path")
     fx = sub.add_parser("fix", help="معالجة نص عربي جاهز (ربط + عكس)")
     fx.add_argument("text")
     fx.add_argument("--mode", default="reshape_reverse", choices=list(MODES))
@@ -30105,6 +30267,9 @@ def cli(argv):
     r.add_argument("--import-csv", help="استيراد ترجمات من CSV (original,arabic)")
     a = ap.parse_args(argv)
 
+    if a.cmd == "play":
+        PLAY_ON_START[0] = os.path.abspath(a.path)
+        return gui()
     if a.cmd == "fix":
         print(arabize(a.text, a.mode, a.wrap))
         return 0
@@ -38559,6 +38724,7 @@ def qt_gui():
                             ("تغيير الغلاف (صورة من جهازك)", lambda: self.change_cover(p)),
                             ("إعادة التسمية", lambda: (self.rename_game(p), self.open_game(p))),
                             ("فتح مجلد اللعبة", lambda: self.open_folder(p)),
+                            ("إضافة إلى مكتبة Steam", lambda: self.add_to_steam(p)),
                             ("إنشاء تقرير مشكلة", lambda: self.report_ui(p)),
                             ("🗑 إلغاء التثبيت…", lambda: self.uninstall_ui(p))):
                 acl.addWidget(button(txt, "flat", cb))
@@ -38715,6 +38881,10 @@ def qt_gui():
             ab = (getattr(self, "gp", None) or {}).get("abtn")
             if getattr(ab, "state", "") in ("running", "queued"):
                 self.open_ops()
+                return
+            arcs = game_dir_archives(p) if (lib_get(p) or {}).get("engine") in (None, "", "custom") else []
+            if arcs:  # اللعبة ما زالت ملفاً مضغوطاً: نفكها ثم نعرّبها مباشرة، بلا خطوة إضافية من اللاعب
+                self.game_unpack_ui(p, arcs[0], then_arabize=True)
                 return
             self.start_job(p)
 
@@ -40959,7 +41129,7 @@ def qt_gui():
             v.addLayout(row)
             return box
 
-        def game_unpack_ui(self, p, arc):
+        def game_unpack_ui(self, p, arc, then_arabize=False):
             """يفك الأرشيف داخل مجلد اللعبة، يعيد فحصها، ثم يسأل: حذف الملف المضغوط أم إبقاؤه؟"""
             def installer(prog, step):
                 step("⏳ فك %s ... (الملفات الكبيرة تأخذ دقائق)" % os.path.basename(arc))
@@ -40970,6 +41140,10 @@ def qt_gui():
                 lib_set(p, engine=info.get("engine"), label=info.get("label"))
                 self.refresh_library()
                 self.open_game(p)
+                if then_arabize:  # من «عرّب الآن»: الملف المضغوط يبقى، والتعريب يبدأ وحده
+                    if info.get("engine") != "custom":
+                        self.start_job(p)
+                    return
                 eng = info.get("label") if info.get("engine") != "custom" else "لم أتعرف على محركها"
                 try:
                     sz = fmt_size(os.path.getsize(arc))
@@ -41194,6 +41368,13 @@ def qt_gui():
             if ok is not False:
                 return
             lib_set(p, live_failed=time.time())
+            try:
+                u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
+                tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",
+                                 {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform,
+                                  "runner": (e.get("runner") or "")})
+            except Exception:  # noqa
+                pass
             name = e.get("name") or game_name(p)
             win = None
             try:
@@ -41245,8 +41426,33 @@ def qt_gui():
                     self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
                     if self.pages.currentIndex() == 0:
                         self.refresh_library()
+                    if getattr(self, "quit_after_game", None) and os.path.abspath(p) == self.quit_after_game:
+                        QtCore.QTimer.singleShot(1500, self.close)  # من اختصار Steam: يعود اللاعب لمكتبة Steam
             if not self.running:
                 self.run_timer.stop()
+
+        def add_to_steam(self, p, quiet=False):
+            """يضيف اللعبة المعرّبة لمكتبة Steam (لعبة خارجية بغلافها). تُفتح عبر البرنامج فتعمل الترجمة أثناء اللعب."""
+            e = lib_get(p) or {}
+            name = e.get("name") or game_name(p)
+            launcher = os.path.join(CACHE_DIR, "app", "arabizer.py")  # النسخة المثبتة التي تحدّث نفسها
+            if not os.path.isfile(launcher):
+                launcher = os.path.abspath(sys.argv[0] if sys.argv and sys.argv[0].endswith(".py") else __file__)
+            cover = e.get("cover") if e.get("cover") and os.path.isfile(e.get("cover") or "") else None
+            art = {"icon": cover or "", "grid": {"p": cover, "": cover}} if cover else None
+            try:
+                n = steam_add_shortcut(name, sys.executable, os.path.dirname(launcher),
+                                       '"%s" play "%s"' % (launcher, os.path.abspath(p)), art, print)
+            except Exception as ex:  # noqa
+                n = 0
+                print("steam shortcut:", ex)
+            if n:
+                lib_set(p, steam_shortcut=True)
+                if not quiet:
+                    self.toast("أُضيفت «%s» إلى Steam" % name, "تظهر في مكتبة Steam بعد إعادة تشغيله، وتفتح معرّبة مباشرة.")
+            elif not quiet:
+                self.toast("لم أجد Steam على هذا الجهاز", "ثبّت Steam وافتحه مرة واحدة، ثم أعد المحاولة.", "warn")
+            return n
 
         def change_cover(self, p):
             f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "اختر صورة الغلاف", "",
@@ -46891,6 +47097,16 @@ def qt_gui():
                     except Exception:  # noqa
                         pass
                     res = arabize_game(folder, snap, cb)
+                    try:  # فشل بلا تقرير من اللاعب: محرك غير معروف أو لا نصوص — يصل للمطوّر مرة لكل لعبة
+                        if isinstance(res, dict) and not res.get("ok") and not self.stop.is_set():
+                            _i = res.get("info") or {}
+                            _eng = _i.get("engine")
+                            tel_game_problem("unknown_engine" if _eng == "custom" else "no_texts" if "نصوص" in
+                                             (res.get("title") or "") else "arabize_failed",
+                                             game_name(folder), _eng, res.get("title") or "",
+                                             dict(tel_folder_shape(_i.get("root") or folder), label=_i.get("label")))
+                    except Exception:  # noqa
+                        pass
                     if not self.stop.is_set():
                         threading.Thread(target=lambda: tr_sync_push(folder, snap, self.bridge.log.emit),
                                          daemon=True).start()
@@ -47113,6 +47329,10 @@ def qt_gui():
                 QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
             QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
             QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
+            if r.get("ok") and game_mode_session():  # ستيم دك: لعبة من خارج Steam تُضاف لمكتبته مرة واحدة
+                _e = lib_get(r["info"]["root"]) or {}
+                if not _e.get("steam_shortcut") and not _e.get("appid") and not steam_appid_for(r["info"]["root"]):
+                    QtCore.QTimer.singleShot(2500, lambda rt=r["info"]["root"]: self.add_to_steam(rt))
             if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
                 QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
             elif r.get("ok") and r.get("screen_offer") and not (lib_get(r["info"]["root"]) or {}).get("screen_tr"):
@@ -49147,6 +49367,9 @@ def qt_gui():
                 QtCore.QTimer.singleShot(350, lambda p=_last["path"]: w.open_game(p))
         except Exception:  # noqa
             pass
+    if PLAY_ON_START[0]:  # من اختصار Steam: تشغيل اللعبة مباشرة، والبرنامج يُغلق بعد انتهائها
+        w.quit_after_game = PLAY_ON_START[0]
+        QtCore.QTimer.singleShot(600, lambda p=PLAY_ON_START[0]: w.play(p))
     if cfg.get("notes_seen") != VERSION:  # بطاقة «ما الجديد» مرة واحدة بعد كل تحديث (لا تظهر لمستخدم جديد)
         _seen = cfg.get("notes_seen")
         _new_user = not cfg.get("onboarded")
@@ -50935,7 +51158,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 36), ('core/startup_guard.py', 121), ('core/telemetry.py', 402), ('core/safe_archive.py', 624), ('core/arabic_text.py', 771), ('engines/formats_basic.py', 1246), ('engines/renpy_qsp_formats.py', 1674), ('engines/rgss_formats.py', 2414), ('engines/twine_tyrano_godot_formats.py', 3620), ('engines/more_engines.py', 4007), ('engines/web_story.py', 4769), ('engines/gamemaker.py', 4994), ('engines/system4.py', 5574), ('engines/electron_js.py', 5965), ('engines/pgmmv.py', 6423), ('translation/translator.py', 6763), ('engines/presets_detect.py', 7629), ('engines/html_unreal_wolf.py', 8088), ('engines/godot_kirikiri.py', 9432), ('engines/libgdx_java.py', 10222), ('platform/install_patches.py', 10909), ('engines/unity_infile.py', 11996), ('engines/fonts_live_hooks.py', 13968), ('engines/renpy_runtime.py', 15582), ('engines/renpy_web.py', 16567), ('translation/original_mode.py', 16671), ('translation/names_live_server.py', 16820), ('translation/controller.py', 17429), ('library/library.py', 18364), ('library/covers_sgdb.py', 19262), ('library/youtube.py', 20375), ('library/versions_discovery.py', 20517), ('library/stores.py', 21096), ('library/storage.py', 22177), ('library/downloads.py', 22369), ('library/game_versions.py', 22960), ('library/shops.py', 23123), ('runners/wine_nwjs.py', 23700), ('runners/qsp_mkxp.py', 24549), ('runners/godot_runner.py', 25896), ('runners/love_nw_runner.py', 26038), ('runners/electron_runner.py', 26219), ('support/reports.py', 26336), ('engines/renpy_sdk_xunity.py', 27052), ('translation/arabize_game.py', 27652), ('screen/screen_core.py', 28123), ('ui/cli.py', 30078), ('ui/tk_gui.py', 30143), ('ui/qt_config.py', 30708), ('ui/qt_start.py', 31241), ('ui/widgets_basic.py', 31428), ('ui/widgets_pages.py', 33420), ('bigscreen/big_shelf.py', 35278), ('ui/screen_overlay.py', 35596), ('ui/web_portal.py', 36378), ('ui/main_window.py', 36429), ('bigscreen/main_bigscreen.py', 36770), ('ui/main_library.py', 36910), ('ui/main_game_page.py', 37686), ('ui/main_game_quality.py', 38712), ('ui/main_operations.py', 38873), ('ui/main_downloads.py', 40177), ('ui/main_game_update.py', 40743), ('ui/main_play.py', 40992), ('ui/main_screen.py', 41514), ('update/main_update.py', 42050), ('ui/main_accounts_media.py', 42195), ('ui/main_stores.py', 42991), ('ui/main_shops.py', 43698), ('ui/main_web.py', 44367), ('ui/main_pages.py', 44613), ('ui/main_settings_extra.py', 45732), ('ui/main_nav.py', 46262), ('ui/main_jobs.py', 46472), ('ui/main_editor.py', 47229), ('ui/main_shared.py', 47607), ('bigscreen/gamepad.py', 47933), ('ui/qt_run.py', 49070), ('update/runtime_update.py', 49244), ('update/web_helper.py', 49459), ('update/sync.py', 49831), ('library/shared_library.py', 50061), ('update/icons.py', 50477), ('update/launch.py', 50939)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 129), ('core/telemetry.py', 410), ('core/safe_archive.py', 664), ('core/arabic_text.py', 811), ('engines/formats_basic.py', 1286), ('engines/renpy_qsp_formats.py', 1714), ('engines/rgss_formats.py', 2454), ('engines/twine_tyrano_godot_formats.py', 3660), ('engines/more_engines.py', 4047), ('engines/web_story.py', 4809), ('engines/gamemaker.py', 5034), ('engines/system4.py', 5614), ('engines/electron_js.py', 6005), ('engines/pgmmv.py', 6463), ('translation/translator.py', 6803), ('engines/presets_detect.py', 7669), ('engines/html_unreal_wolf.py', 8134), ('engines/godot_kirikiri.py', 9478), ('engines/libgdx_java.py', 10268), ('platform/install_patches.py', 10955), ('engines/unity_infile.py', 12042), ('engines/fonts_live_hooks.py', 14014), ('engines/renpy_runtime.py', 15628), ('engines/renpy_web.py', 16613), ('translation/original_mode.py', 16717), ('translation/names_live_server.py', 16866), ('translation/controller.py', 17475), ('library/library.py', 18449), ('library/covers_sgdb.py', 19422), ('library/youtube.py', 20535), ('library/versions_discovery.py', 20677), ('library/stores.py', 21256), ('library/storage.py', 22337), ('library/downloads.py', 22529), ('library/game_versions.py', 23120), ('library/shops.py', 23283), ('runners/wine_nwjs.py', 23860), ('runners/qsp_mkxp.py', 24709), ('runners/godot_runner.py', 26056), ('runners/love_nw_runner.py', 26198), ('runners/electron_runner.py', 26379), ('support/reports.py', 26496), ('engines/renpy_sdk_xunity.py', 27212), ('translation/arabize_game.py', 27812), ('screen/screen_core.py', 28283), ('ui/cli.py', 30238), ('ui/tk_gui.py', 30308), ('ui/qt_config.py', 30873), ('ui/qt_start.py', 31406), ('ui/widgets_basic.py', 31593), ('ui/widgets_pages.py', 33585), ('bigscreen/big_shelf.py', 35443), ('ui/screen_overlay.py', 35761), ('ui/web_portal.py', 36543), ('ui/main_window.py', 36594), ('bigscreen/main_bigscreen.py', 36935), ('ui/main_library.py', 37075), ('ui/main_game_page.py', 37851), ('ui/main_game_quality.py', 38878), ('ui/main_operations.py', 39043), ('ui/main_downloads.py', 40347), ('ui/main_game_update.py', 40913), ('ui/main_play.py', 41166), ('ui/main_screen.py', 41720), ('update/main_update.py', 42256), ('ui/main_accounts_media.py', 42401), ('ui/main_stores.py', 43197), ('ui/main_shops.py', 43904), ('ui/main_web.py', 44573), ('ui/main_pages.py', 44819), ('ui/main_settings_extra.py', 45938), ('ui/main_nav.py', 46468), ('ui/main_jobs.py', 46678), ('ui/main_editor.py', 47449), ('ui/main_shared.py', 47827), ('bigscreen/gamepad.py', 48153), ('ui/qt_run.py', 49290), ('update/runtime_update.py', 49467), ('update/web_helper.py', 49682), ('update/sync.py', 50054), ('library/shared_library.py', 50284), ('update/icons.py', 50700), ('update/launch.py', 51162)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

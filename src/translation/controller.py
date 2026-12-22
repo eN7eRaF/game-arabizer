@@ -526,6 +526,41 @@ def _name_ok(n):
     return not (len(words) == 1 and n.lower() in NAME_STOP)
 
 
+# كلمات تُكتب بحرف كبير دائماً وليست أسماء شخصيات: تُترجم بمعناها
+_NOT_NAMES = set("""monday tuesday wednesday thursday friday saturday sunday january february march april june july
+august september october november december english japanese chinese korean french german spanish arabic russian
+christmas halloween easter internet okay mister miss mrs ms dr button click trigger wheel mouse key keyboard escape enter
+space shift ctrl alt tab menu save load quit start skip auto rollback stick pad gamepad controller left right""".split())
+_NAME_TOKEN = re.compile(r"(?<![\w'’-])([A-Z][a-z]{2,15})(?![\w'’-])")
+_SPEAKER = re.compile(r"^\s*([A-Z][A-Za-z]{2,15}(?: [A-Z][A-Za-z]{2,15})?)\s*:\s+\S")
+
+
+def names_in_texts(texts, min_count=3, limit=40):
+    """أسماء الشخصيات والأماكن من النصوص نفسها، لأي محرك: كلمة بحرف كبير تتكرر في وسط الجمل (لا في أولها)
+    ولا تظهر أبداً بحروف صغيرة، أو اسم متحدث «الاسم: الكلام». هكذا يُكتب الاسم بطريقة واحدة في اللعبة كلها
+    بدل أن يترجمه المترجم كلمةً (Hope ← أمل) أو يكتبه بثلاث طرق."""
+    import collections
+    mid, lower, speakers = collections.Counter(), set(), collections.Counter()
+    for t in texts:
+        if not t or len(t) > 2000:
+            continue
+        m = _SPEAKER.match(t)
+        if m:
+            speakers[m.group(1)] += 1
+        for w in re.findall(r"\b[a-z]{3,16}\b", t):
+            lower.add(w)
+        for m in _NAME_TOKEN.finditer(t):
+            i = m.start()
+            before = t[:i].rstrip()
+            if not before or before[-1] in ".!?:;\"“«(—-" or before.endswith(("...", "…")):
+                continue  # أول الجملة: الحرف الكبير لا يدل على اسم
+            mid[m.group(1)] += 1
+    out = [w for w, c in mid.most_common() if c >= min_count and w.lower() not in lower
+           and w.lower() not in KIN_WORDS and w.lower() not in NAME_STOP and w.lower() not in _NOT_NAMES]
+    out += [s for s, c in speakers.most_common() if c >= 2 and s.lower() not in KIN_WORDS and s not in out]
+    return out[:limit]
+
+
 def find_names(info, proj=None):
     """أسماء الشخصيات حسب المحرك (الممثلون، أسماء المتحدثين، Character في Ren'Py...)."""
     eng, out = info.get("engine"), []
@@ -558,6 +593,10 @@ def find_names(info, proj=None):
             for fp in info.get("files") or []:
                 if fp.endswith(".ks") and os.path.isfile(fp):
                     out += re.findall(r'jname\s*=\s*"([^"]+)"', open(fp, encoding="utf-8", errors="replace").read())
+    except Exception:  # noqa
+        pass
+    try:  # لكل المحركات: أسماء تتكرر في النصوص نفسها (قاموس اللعبة التلقائي)
+        out += names_in_texts(proj.sources() if proj else [])
     except Exception:  # noqa
         pass
     seen, res = set(), []

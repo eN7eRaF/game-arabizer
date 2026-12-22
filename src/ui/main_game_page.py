@@ -875,6 +875,7 @@ def open_game(self, p):
                     ("تغيير الغلاف (صورة من جهازك)", lambda: self.change_cover(p)),
                     ("إعادة التسمية", lambda: (self.rename_game(p), self.open_game(p))),
                     ("فتح مجلد اللعبة", lambda: self.open_folder(p)),
+                    ("إضافة إلى مكتبة Steam", lambda: self.add_to_steam(p)),
                     ("إنشاء تقرير مشكلة", lambda: self.report_ui(p)),
                     ("🗑 إلغاء التثبيت…", lambda: self.uninstall_ui(p))):
         acl.addWidget(button(txt, "flat", cb))

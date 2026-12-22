@@ -4480,6 +4480,125 @@ class PatchNotes(unittest.TestCase):
         self.assertEqual(vs, sorted(vs, reverse=True))
 
 
+class UnityMacApp(unittest.TestCase):
+    """تقرير Love Esquire: لعبة Unity للماك (قبل 2019، بلا UnityPlayer.dylib) داخل مجلد Steam بجانبها لا شيء:
+    لم تُعرف، والبحث في المجلد الفرعي الوحيد (.app) كان يعيد للمجلد نفسه بلا نهاية."""
+
+    def test_detect_without_unityplayer(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        d = os.path.join(g, "Love Esquire.app", "Contents", "Resources", "Data")
+        os.makedirs(os.path.join(d, "Managed"))
+        os.makedirs(os.path.join(g, "Love Esquire.app", "Contents", "MacOS"))
+        with open(os.path.join(d, "globalgamemanagers"), "wb") as f:
+            f.write(b"2019.4.40f1\0")
+        self.assertEqual(APP.detect_game(g)["engine"], "unity")
+        self.assertEqual(APP.detect_game(os.path.join(g, "Love Esquire.app"))["engine"], "unity")
+        self.assertEqual(APP.unity_info(g)["data"], d)
+
+    def test_unknown_app_does_not_loop(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        os.makedirs(os.path.join(g, "Some.app", "Contents", "MacOS"))
+        self.assertEqual(APP.detect_game(g)["engine"], "custom")
+
+
+class ItchPendingDownload(unittest.TestCase):
+    """تقارير Tales of Androgyny و18+ Futa Quest (ستيم دك): المجلد فيه _download/اللعبة.rar فقط."""
+
+    def test_archive_in_download_dir(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        os.makedirs(os.path.join(g, "_download"))
+        _write(os.path.join(g, ".arabizer_id"), "x")
+        a = os.path.join(g, "_download", "Tales of Androgyny Linux.rar")
+        _write(a, "Rar!")
+        self.assertEqual(APP.game_dir_archives(g), [a])
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "custom")
+        self.assertIn("Tales of Androgyny Linux.rar", info["note"])
+
+
+class SilentGameProblem(unittest.TestCase):
+    """مشكلة لعبة تصل للمطوّر بلا تقرير من اللاعب: مرة لكل لعبة، بلا مسارات."""
+
+    def test_once_per_game_and_no_paths(self):
+        sent = []
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        _write(os.path.join(g, "data_s.bin"), "x")
+        _write(os.path.join(g, "game_s.exe"), "MZ")
+        with mock.patch.object(APP, "telemetry_enabled", lambda: True), \
+                mock.patch.object(APP, "_tel_send", lambda ev, wait=False: sent.append(ev) or True):
+            shape = APP.tel_folder_shape(g)
+            APP.tel_game_problem("unknown_engine", "Castle in the Clouds", "custom", "", shape)
+            APP.tel_game_problem("unknown_engine", "Castle in the Clouds", "custom", "", shape)
+        self.assertEqual(len(sent), 1)
+        ev = json.dumps(sent[0], ensure_ascii=False)
+        self.assertIn("Castle in the Clouds", ev)
+        self.assertIn(".bin", ev)
+        self.assertNotIn(g, ev)
+        self.assertEqual(sent[0]["fingerprint"], ["game:unknown_engine:custom:Castle in the Clouds"])
+
+
+class NamesInTexts(unittest.TestCase):
+    """قاموس اللعبة التلقائي: أسماء من النصوص نفسها لأي محرك."""
+
+    def test_names(self):
+        texts = ["I went to see Jessika at the castle.", "Tell Jessika the curse is real.",
+                 "Where did Jessika go?", "Jessika is late.", "Hope you are fine.", "There is hope for Hope Town.",
+                 "We met Mom yesterday, said Mom to Mom.", "Valeria: Come with me.", "Valeria: Now!",
+                 "Run to Ellswyn now.", "The road to Ellswyn is long.", "Back in Ellswyn they wait.",
+                 "Is it Monday again? Yes, Monday comes and Monday goes.", "Ask the Captain, the captain knows."]
+        n = APP.names_in_texts(texts)
+        self.assertIn("Jessika", n)
+        self.assertIn("Ellswyn", n)
+        self.assertIn("Valeria", n)
+        for bad in ("Hope", "Mom", "Captain", "Where", "Tell", "Monday"):
+            self.assertNotIn(bad, n)
+
+
+class SteamShortcut(unittest.TestCase):
+    """ستيم دك: الألعاب المعرّبة من خارج Steam تُضاف لمكتبته (shortcuts.vdf) دون لمس الموجود."""
+
+    def test_add_keep_existing_and_no_duplicate(self):
+        st = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, st, True)
+        cfgd = os.path.join(st, "userdata", "123", "config")
+        os.makedirs(cfgd)
+        old = APP._vdf_entry(0, [("appid", 0x80000001), ("AppName", "Heroic"), ("Exe", '"/usr/bin/heroic"'),
+                                 ("LaunchOptions", ""), ("tags", {"0": "x"})])
+        with open(os.path.join(cfgd, "shortcuts.vdf"), "wb") as f:
+            f.write(b"\x00shortcuts\x00" + old + b"\x08\x08")
+        cover = os.path.join(st, "c.png")
+        _write(cover, "png")
+        with mock.patch.object(APP, "steam_roots", lambda: [st]):
+            opts = '"/a/arabizer.py" play "/g/Futa Quest"'
+            n = APP.steam_add_shortcut("Futa Quest", "/usr/bin/python3", "/a", opts, {"grid": {"p": cover}})
+            self.assertEqual(n, 1)
+            self.assertEqual(APP.steam_add_shortcut("Futa Quest", "/usr/bin/python3", "/a", opts), 1)
+        scs = APP.steam_shortcuts(os.path.join(cfgd, "shortcuts.vdf"))
+        self.assertEqual([s_["appname"] for s_ in scs], ["Heroic", "Futa Quest"])
+        self.assertEqual(scs[1]["launchoptions"], opts)
+        self.assertEqual(scs[1]["exe"], '"/usr/bin/python3"')
+        aid = APP._shortcut_appid({"exe": '"/usr/bin/python3"', "appname": "Futa Quest"})
+        self.assertEqual(scs[1]["appid"], aid)
+        self.assertTrue(os.path.isfile(os.path.join(cfgd, "grid", "%dp.png" % aid)))
+        self.assertTrue(os.path.isfile(os.path.join(cfgd, "shortcuts.vdf.arabizer_bak")))
+
+    def test_new_file_and_play_command(self):
+        st = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, st, True)
+        os.makedirs(os.path.join(st, "userdata", "9", "config"))
+        with mock.patch.object(APP, "steam_roots", lambda: [st]):
+            self.assertEqual(APP.steam_add_shortcut("G", "/py", "/a", "x play y"), 1)
+        self.assertEqual(len(APP.steam_shortcuts(os.path.join(st, "userdata", "9", "config", "shortcuts.vdf"))), 1)
+        with mock.patch.object(APP, "gui", lambda: 7):
+            self.assertEqual(APP.cli(["play", "/g/x"]), 7)
+        self.assertEqual(APP.PLAY_ON_START[0], os.path.abspath("/g/x"))
+        APP.PLAY_ON_START[0] = None
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 

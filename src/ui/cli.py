@@ -6,6 +6,8 @@ def cli(argv):
     ap = argparse.ArgumentParser(prog="arabizer", description=APP_NAME)
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="فتح الواجهة الرسومية")
+    pl = sub.add_parser("play", help="فتح البرنامج وتشغيل لعبة معرّبة (اختصار Steam)، ثم الإغلاق بعد انتهائها")
+    pl.add_argument("path")
     fx = sub.add_parser("fix", help="معالجة نص عربي جاهز (ربط + عكس)")
     fx.add_argument("text")
     fx.add_argument("--mode", default="reshape_reverse", choices=list(MODES))
@@ -29,6 +31,9 @@ def cli(argv):
     r.add_argument("--import-csv", help="استيراد ترجمات من CSV (original,arabic)")
     a = ap.parse_args(argv)
 
+    if a.cmd == "play":
+        PLAY_ON_START[0] = os.path.abspath(a.path)
+        return gui()
     if a.cmd == "fix":
         print(arabize(a.text, a.mode, a.wrap))
         return 0

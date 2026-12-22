@@ -307,8 +307,10 @@ def detect_game(folder):
     # --- Unity ---
     is_unity = (os.path.isfile(j("UnityPlayer.dll")) or any(n.endswith("_Data") and os.path.isdir(j(n)) for n in names)
                 or os.path.isdir(j("Contents", "Resources", "Data")) or os.path.isdir(j("BepInEx"))
-                or any(n.endswith(".app") and os.path.isfile(j(n, "Contents", "Frameworks", "UnityPlayer.dylib"))
-                       for n in names))
+                or any(n.endswith(".app") and (os.path.isfile(j(n, "Contents", "Frameworks", "UnityPlayer.dylib"))
+                                               or os.path.isfile(j(n, "Contents", "Resources", "Data", "globalgamemanagers"))
+                                               or os.path.isdir(j(n, "Contents", "Resources", "Data", "Managed")))
+                       for n in names))  # Unity قبل 2019 على الماك بلا UnityPlayer.dylib (تقرير Love Esquire)
     if is_unity:
         tdir = j("BepInEx", "Translation")
         files = _walk_files(tdir, {".txt"}) if os.path.isdir(tdir) else []
@@ -366,7 +368,7 @@ def detect_game(folder):
         return r
     # --- اللعبة في مجلد فرعي وحيد (فُك الأرشيف داخل المجلد: «Futa Concoction/Futa Concoction/...») ---
     sub = game_subdir(f)
-    if sub:
+    if sub and not sub.endswith(".app"):  # ‎.app‎ يعيد detect_game لمجلده الأب: كانت حلقة لا تنتهي (Love Esquire)
         r = detect_game(sub)
         if r.get("engine") != "custom":
             return r
@@ -424,7 +426,11 @@ def game_dir_archives(f):
         names = [n for n in os.listdir(f) if not n.startswith(".") and n not in (BACKUP_DIR, "__MACOSX")]
     except OSError:
         return []
-    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)]
+    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)
+            and os.path.isfile(os.path.join(f, n))]
+    if not arcs and names == ["_download"]:
+        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)
+        return game_dir_archives(os.path.join(f, "_download"))
     if not arcs or len(names) - len(arcs) > 2:
         return []
     return sorted(arcs, key=lambda p: -os.path.getsize(p))
