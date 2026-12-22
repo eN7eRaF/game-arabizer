@@ -4457,6 +4457,20 @@ class LivePluginLoaded(unittest.TestCase):
         self.assertIsNone(APP.live_plugin_loaded("renpy", g, time.time()))
 
 
+class UnityNativeLiveDead(unittest.TestCase):
+    """تقرير Stuck at Home (ماك، Unity 2022.3 Mono، run_bepinex.sh): BepInEx لم يكتب سجله فبقيت اللعبة إنجليزية رغم
+    15707 نص مترجم. حين تفشل الإضافة في نسخة أصلية (ماك/لينكس) تُكتب الترجمة داخل ملفات اللعبة."""
+
+    def test_native_failure_only(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        self.assertFalse(APP.unity_live_dead(g, {"live_failed": 1.0}))  # بلا run_bepinex.sh: ويندوز/Wine
+        _write(os.path.join(g, "run_bepinex.sh"), "#!/bin/sh")
+        self.assertFalse(APP.unity_live_dead(g, {}))
+        self.assertTrue(APP.unity_live_dead(g, {"live_failed": 1.0}))
+        self.assertFalse(APP.unity_live_dead(g, {"live_failed": None}))  # عملت في تشغيل لاحق
+
+
 class PatchNotes(unittest.TestCase):
     """كل إصدار له ملاحظات تحديث يقرؤها المستخدم في الإعدادات."""
 

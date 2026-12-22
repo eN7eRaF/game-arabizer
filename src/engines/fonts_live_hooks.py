@@ -1400,6 +1400,13 @@ def live_plugin_loaded(engine, root, since):
     return False
 
 
+def unity_live_dead(root, entry=None):
+    """BepInEx لم يعمل في آخر تشغيل لنسخة Unity أصلية (ماك/لينكس عبر run_bepinex.sh): الترجمة أثناء اللعب لا تصل،
+    فتُكتب داخل ملفات اللعبة (تقرير Stuck at Home: الماك، Unity 2022.3، لا LogOutput.log، 15707 نص لم يظهر منها شيء)."""
+    e = entry if entry is not None else ({} if not root else (lib_get(root) or {}))
+    return bool(e.get("live_failed")) and os.path.isfile(os.path.join(root or "", "run_bepinex.sh"))
+
+
 def ue_live_active(root):
     """هل إضافة الترجمة أثناء اللعب (UE4SS) مثبتة ومفعّلة لهذه اللعبة؟"""
     for b in _ue_bin_dirs(root):

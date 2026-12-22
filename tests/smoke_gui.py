@@ -423,6 +423,37 @@ def drive():
         for t_ in list(w._toasts):
             t_.dismiss()
         ok("✔ إضافة لم تعمل أثناء اللعب: إشعار بترجمة الشاشة بدلها")
+        # نسخة ماك/لينكس أصلية (run_bepinex.sh): الترجمة تُكتب داخل ملفات اللعبة (Stuck at Home)
+        open(os.path.join(_ug, "run_bepinex.sh"), "w").close()
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Unity Native", "engine": "unity"})
+        app_mod.lib_save(_items)
+        _t0 = time.time()
+        w.running[_ug] = (_P(), _t0)
+        _sb = app_mod.screen_backend
+        app_mod.screen_backend = lambda: (None, "x")
+        _jobs = []
+        _sj = w.start_job
+        w.start_job = lambda p_, *a, **k: _jobs.append(p_)
+        try:
+            w.live_plugin_watch(_ug, _t0)
+            yield 150
+            assert app_mod.lib_get(_ug).get("unity_infile"), app_mod.lib_get(_ug)
+            _tt = [t_ for t_ in w._toasts if not t_.closing and "إضافة الترجمة" in (t_.property("titleText") or "")]
+            assert _tt, [t_.property("titleText") for t_ in w._toasts]
+            _btn = [b_ for b_ in _tt[0].findChildren(QtWidgets.QPushButton) if "داخل ملفاتها" in b_.text()]
+            assert _btn, "لا زر «عرّبها داخل ملفاتها»"
+            _btn[0].click()
+            yield 100
+            assert _jobs == [_ug], _jobs
+        finally:
+            app_mod.screen_backend = _sb
+            w.start_job = _sj
+            w.running.pop(_ug, None)
+        app_mod.lib_remove(_ug)
+        for t_ in list(w._toasts):
+            t_.dismiss()
+        ok("✔ BepInEx لم يعمل في نسخة أصلية: «عرّبها داخل ملفاتها»")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300

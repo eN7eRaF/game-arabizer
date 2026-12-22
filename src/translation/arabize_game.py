@@ -44,6 +44,9 @@ def arabize_game(folder, cfg, cb):
             cb.log("XUnity لا يستطيع تحميل خط عربي في هذه اللعبة (بلا AssetBundle): نعرّب داخل ملفاتها أيضاً "
                    "وندمج الحروف العربية في خطوطها")
             lib_set(info["root"], unity_infile=True)
+        if not live_err and unity_live_dead(info["root"]) and not (lib_get(info["root"]) or {}).get("unity_infile"):
+            cb.log("إضافة الترجمة أثناء اللعب (BepInEx) لم تعمل في آخر تشغيل لهذه النسخة: نعرّب داخل ملفاتها أيضاً")
+            lib_set(info["root"], unity_infile=True)
         if live_err or (lib_get(info["root"]) or {}).get("unity_infile"):
             cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
             try:
