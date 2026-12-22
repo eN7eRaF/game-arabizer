@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.126.0"
+VERSION = "5.127.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.127.0", "date": "2026-12-22", "items": [
+        "ستيم دك ولينكس: قارئ جديد لترجمة الشاشة (RapidOCR) أدق بكثير، ولا يقرأ كلاماً وهمياً من خلفيات اللعبة.",
+        "يُثبَّت وحده في الخلفية مرة واحدة (نحو 80 ميغابايت)، والقارئ السابق يبقى احتياطاً. وعلى ويندوز يقرأ مكان القارئ المدمج حين لا يعرف لغة اللعبة، فلم تعد تحتاج إضافة اللغة للنظام.",
+    ]},
     {"v": "5.126.0", "date": "2026-12-22", "items": [
         "ستيم دك (وضع الألعاب): نافذة ترجمة الشاشة تظهر فوق اللعبة بعد أن كانت لا تظهر.",
         "ترجمة الشاشة لا تقرأ واجهة Steam نفسها (المكتبة والإشعارات) حين تظهر فوق اللعبة.",
@@ -30183,6 +30187,116 @@ def ocr_windows(png, src_lang="auto"):
     return out
 
 
+# ---------------- RapidOCR (لينكس / ستيم دك): نماذج PaddleOCR بـ onnxruntime على المعالج ----------------
+# أدق من Tesseract على نصوص الألعاب ولا «يرى» كلاماً في الخلفيات (تقارير ستيم دك: «Sol le»، «GAIDE HIKE»).
+# يُثبَّت مرة واحدة تلقائياً في الخلفية (نحو 80 ميغابايت)، وTesseract احتياط إن تعذّر.
+RAPID_PKG = "rapidocr_onnxruntime==1.2.3"
+RAPID_DEPS = ("onnxruntime", "opencv-python-headless", "pyclipper", "shapely", "six", "pyyaml", "Pillow", "numpy")
+RAPID_MIN_SCORE = 0.6
+_RAPID = {}
+_RAPID_LOCK = threading.Lock()
+
+
+def _rapid_dir():
+    return os.path.join(CACHE_DIR, "rapidocr")
+
+
+def rapidocr_available():
+    import importlib.util
+    try:
+        return all(importlib.util.find_spec(m) is not None for m in ("rapidocr_onnxruntime", "onnxruntime", "cv2"))
+    except (ImportError, ValueError):
+        return False
+
+
+def rapidocr_install(progress=None, log=print):
+    """يثبّت RapidOCR (بلا opencv الكاملة: نسخة headless تكفي وأصغر). يرفع خطأ إن فشل."""
+    import importlib
+    import subprocess
+    with _RAPID_LOCK:
+        if rapidocr_available():
+            return True
+        steps = [[RAPID_PKG, "--no-deps"], list(RAPID_DEPS)]
+        for i, pk in enumerate(steps):
+            if progress:
+                progress(i, len(steps))
+            log("تجهيز قارئ الشاشة: %s" % " ".join(p for p in pk if not p.startswith("-")))
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"] + pk,
+                               capture_output=True, text=True, creationflags=_NOWIN)
+            if r.returncode != 0:
+                raise RuntimeError("تعذر تثبيت قارئ الشاشة: %s" % (r.stderr or r.stdout)[-300:])
+        importlib.invalidate_caches()
+        if progress:
+            progress(len(steps), len(steps))
+        if not rapidocr_available():
+            raise RuntimeError("ثُبّت قارئ الشاشة لكنه لم يعمل")
+        return True
+
+
+def rapidocr_auto_install(log=print):
+    """لينكس / ستيم دك وويندوز: يثبّت RapidOCR في الخلفية مرة واحدة (إعادة المحاولة بعد 6 ساعات). True إن ثُبّت الآن."""
+    if not (sys.platform.startswith("linux") or os.name == "nt") or rapidocr_available():
+        return False
+    mark = os.path.join(_rapid_dir(), "auto_install.json")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if time.time() - float(st.get("last") or 0) < TESS_AUTO_RETRY:
+        return False
+    os.makedirs(_rapid_dir(), exist_ok=True)
+    st = {"last": time.time(), "fails": int(st.get("fails") or 0)}
+    try:
+        rapidocr_install(log=log)
+        st["ok"] = True
+        return True
+    except Exception as e:  # noqa
+        st["fails"] += 1
+        st["error"] = str(e)[:300]
+        log("تثبيت RapidOCR تلقائياً: %s" % e)
+        return False
+    finally:
+        try:
+            with open(mark, "w", encoding="utf-8") as f:
+                json.dump(st, f)
+        except OSError:
+            pass
+
+
+def _rapid_engine():
+    with _RAPID_LOCK:
+        if "e" not in _RAPID:
+            from rapidocr_onnxruntime import RapidOCR
+            _RAPID["e"] = RapidOCR()
+        return _RAPID["e"]
+
+
+def parse_rapidocr(res, min_score=RAPID_MIN_SCORE):
+    """نتيجة RapidOCR [(أربع نقاط، نص، ثقة)] ← أسطر {"text","x","y","w","h","conf"}."""
+    out = []
+    for box, text, score in res or []:
+        try:
+            score = float(score)
+        except (TypeError, ValueError):
+            continue
+        text = (text or "").strip()
+        if not text or score < min_score:
+            continue
+        xs = [p[0] for p in box]
+        ys = [p[1] for p in box]
+        x1, y1 = int(min(xs)), int(min(ys))
+        out.append({"text": text, "x": x1, "y": y1, "w": int(max(xs)) - x1, "h": int(max(ys)) - y1,
+                    "conf": score * 100})
+    out.sort(key=lambda l: (l["y"], l["x"]))
+    return out
+
+
+def ocr_rapid(png):
+    res, _el = _rapid_engine()(png)
+    return parse_rapidocr(res)
+
+
 def screen_backend():
     """(محرك القراءة، سبب عدم التوفر). vision على الماك، tesseract على لينكس/ستيم دك (وويندوز إن ثُبّت)."""
     if sys.platform == "darwin":
@@ -30194,7 +30308,11 @@ def screen_backend():
             return "vision", ""
         return None, "قراءة الشاشة تحتاج macOS 10.15 أو أحدث"
     if os.name == "nt" and not cfg_get_safe("screen_tesseract"):
-        return "winocr", ""  # ويندوز 10/11: قارئ مدمج سريع بلا تنزيل
+        # ويندوز: القارئ المدمج أسرع بكثير (0.03ث مقابل 1.5ث لـ RapidOCR في فحص ويندوز) ودقته على نصوص الألعاب
+        # مثله؛ RapidOCR احتياطه حين لا يعرف لغة اللعبة (حزمة اللغة غير مثبتة) أو يفشل
+        return "winocr", ""
+    if sys.platform.startswith("linux") and rapidocr_available():
+        return "rapidocr", ""
     if tesseract_binary():
         return "tesseract", ""
     if sys.platform.startswith("linux"):
@@ -30214,11 +30332,27 @@ def ocr_image(png, backend, src_lang="auto"):
     elif backend == "winocr":
         try:
             lines = ocr_windows(png, src_lang)
-        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: Tesseract إن وُجد
-            if not tesseract_binary():
+        except RuntimeError as e:  # لغة اللعبة غير مثبتة في ويندوز، أو القارئ لم يعمل: RapidOCR ثم Tesseract
+            if rapidocr_available():
+                screen_log("Windows OCR ← RapidOCR: %s" % e)
+                lines = ocr_rapid(png)
+            elif tesseract_binary():
+                screen_log("Windows OCR ← Tesseract: %s" % e)
+                lines = ocr_tesseract(png, tess_lang(src_lang))
+            else:
                 raise
-            screen_log("Windows OCR ← Tesseract: %s" % e)
-            lines = ocr_tesseract(png, tess_lang(src_lang))
+    elif backend == "rapidocr":
+        try:
+            lines = ocr_rapid(png)
+        except Exception as e:  # noqa — نموذج تالف أو مكتبة ناقصة: قارئ ويندوز المدمج أو Tesseract إن وُجد
+            if os.name == "nt":
+                screen_log("RapidOCR ← Windows OCR: %s" % e)
+                lines = ocr_windows(png, src_lang)
+            elif tesseract_binary():
+                screen_log("RapidOCR ← Tesseract: %s" % e)
+                lines = ocr_tesseract(png, tess_lang(src_lang))
+            else:
+                raise
     elif backend == "tesseract":
         lines = ocr_tesseract(png, tess_lang(src_lang))
     else:
@@ -38194,6 +38328,12 @@ def qt_gui():
                 self.screen_init()
             except Exception as _ex:  # noqa
                 print("screen init:", _ex)
+            if os.name == "nt":  # ويندوز: قارئ الشاشة الأدق (RapidOCR) يُثبَّت مرة واحدة في الخلفية
+                def _rapid_win():
+                    if rapidocr_auto_install(lambda m: None):
+                        self.bridge.ui.emit(lambda: self.toast(
+                            "✔ قارئ أدق لترجمة الشاشة", "صارت ترجمة الشاشة تقرأ نصوص الألعاب بدقة أعلى."))
+                threading.Thread(target=_rapid_win, daemon=True).start()
             if IS_LINUX:  # ستيم دك: إضافات الترجمة (UE4SS / BepInEx) تُحمَّل في Proton حتى من وضع الألعاب
                 def _pe():
                     proton_ensure_library()
@@ -38208,6 +38348,10 @@ def qt_gui():
                         self.bridge.ui.emit(lambda: self.toast(
                             "✔ ترجمة الشاشة جاهزة", "ثُبّتت أداة قراءة الشاشة تلقائياً. اضغط %s أثناء أي لعبة."
                             % screen_hotkey_text()))
+                    # قارئ أدق من Tesseract (RapidOCR): يُثبَّت مرة واحدة في الخلفية، ويُستخدم من الجلسة التالية
+                    if rapidocr_auto_install(lambda m: None):
+                        self.bridge.ui.emit(lambda: self.toast(
+                            "✔ قارئ أدق لترجمة الشاشة", "صارت ترجمة الشاشة تقرأ نصوص الألعاب بدقة أعلى."))
                 threading.Thread(target=_pe, daemon=True).start()
 
             def _clean_unity_all():  # يشمل الألعاب التي تُشغَّل من Steam مباشرة دون البرنامج
@@ -43416,6 +43560,8 @@ def qt_gui():
                 eng = "Vision المدمج في الماك (بلا تنزيل)"
             elif be == "winocr":
                 eng = "قارئ النصوص المدمج في ويندوز (بلا تنزيل)"
+            elif be == "rapidocr":
+                eng = "RapidOCR (قارئ دقيق على جهازك، بلا إنترنت)"
             elif be == "tesseract":
                 eng = "Tesseract — %s" % (tesseract_binary() or "")
             else:
@@ -52692,7 +52838,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 154), ('core/telemetry.py', 435), ('core/safe_archive.py', 689), ('core/arabic_text.py', 836), ('engines/formats_basic.py', 1311), ('engines/renpy_qsp_formats.py', 1739), ('engines/rgss_formats.py', 2479), ('engines/twine_tyrano_godot_formats.py', 3685), ('engines/more_engines.py', 4074), ('engines/web_story.py', 4836), ('engines/gamemaker.py', 5061), ('engines/system4.py', 5641), ('engines/electron_js.py', 6062), ('engines/pgmmv.py', 6520), ('translation/translator.py', 6860), ('engines/presets_detect.py', 7726), ('engines/html_unreal_wolf.py', 8197), ('engines/godot_kirikiri.py', 9703), ('engines/artemis.py', 10502), ('engines/libgdx_java.py', 10828), ('platform/install_patches.py', 11515), ('engines/unity_infile.py', 12648), ('engines/fonts_live_hooks.py', 14624), ('engines/renpy_runtime.py', 16238), ('engines/renpy_web.py', 17236), ('translation/original_mode.py', 17340), ('translation/names_live_server.py', 17489), ('translation/controller.py', 18098), ('library/library.py', 19072), ('library/covers_sgdb.py', 20045), ('library/youtube.py', 21158), ('library/versions_discovery.py', 21300), ('library/stores.py', 21879), ('library/storage.py', 22960), ('library/downloads.py', 23152), ('library/dl_engine.py', 23766), ('library/game_versions.py', 24201), ('library/shops.py', 24379), ('runners/wine_nwjs.py', 24956), ('runners/qsp_mkxp.py', 25805), ('runners/godot_runner.py', 27152), ('runners/love_nw_runner.py', 27294), ('runners/electron_runner.py', 27475), ('support/reports.py', 27592), ('engines/renpy_sdk_xunity.py', 28314), ('translation/arabize_game.py', 28914), ('screen/screen_core.py', 29385), ('ui/cli.py', 31468), ('ui/tk_gui.py', 31538), ('ui/qt_config.py', 32103), ('ui/qt_start.py', 32636), ('ui/widgets_basic.py', 32823), ('ui/widgets_pages.py', 34815), ('bigscreen/big_shelf.py', 36673), ('ui/screen_overlay.py', 36991), ('ui/web_portal.py', 37850), ('ui/main_window.py', 37901), ('bigscreen/main_bigscreen.py', 38242), ('ui/main_library.py', 38382), ('ui/main_game_page.py', 39158), ('ui/main_game_quality.py', 40185), ('ui/main_operations.py', 40350), ('ui/main_downloads.py', 41659), ('ui/main_game_update.py', 42257), ('ui/main_play.py', 42510), ('ui/main_screen.py', 43064), ('update/main_update.py', 43600), ('ui/main_accounts_media.py', 43745), ('ui/main_stores.py', 44541), ('ui/main_shops.py', 45248), ('ui/main_web.py', 45917), ('ui/main_pages.py', 46186), ('ui/main_settings_extra.py', 47305), ('ui/main_nav.py', 47835), ('ui/main_jobs.py', 48045), ('ui/main_editor.py', 48816), ('ui/main_shared.py', 49194), ('bigscreen/gamepad.py', 49520), ('ui/qt_run.py', 50657), ('update/runtime_update.py', 50834), ('update/web_helper.py', 51049), ('update/sync.py', 51588), ('library/shared_library.py', 51818), ('update/icons.py', 52234), ('update/launch.py', 52696)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 158), ('core/telemetry.py', 439), ('core/safe_archive.py', 693), ('core/arabic_text.py', 840), ('engines/formats_basic.py', 1315), ('engines/renpy_qsp_formats.py', 1743), ('engines/rgss_formats.py', 2483), ('engines/twine_tyrano_godot_formats.py', 3689), ('engines/more_engines.py', 4078), ('engines/web_story.py', 4840), ('engines/gamemaker.py', 5065), ('engines/system4.py', 5645), ('engines/electron_js.py', 6066), ('engines/pgmmv.py', 6524), ('translation/translator.py', 6864), ('engines/presets_detect.py', 7730), ('engines/html_unreal_wolf.py', 8201), ('engines/godot_kirikiri.py', 9707), ('engines/artemis.py', 10506), ('engines/libgdx_java.py', 10832), ('platform/install_patches.py', 11519), ('engines/unity_infile.py', 12652), ('engines/fonts_live_hooks.py', 14628), ('engines/renpy_runtime.py', 16242), ('engines/renpy_web.py', 17240), ('translation/original_mode.py', 17344), ('translation/names_live_server.py', 17493), ('translation/controller.py', 18102), ('library/library.py', 19076), ('library/covers_sgdb.py', 20049), ('library/youtube.py', 21162), ('library/versions_discovery.py', 21304), ('library/stores.py', 21883), ('library/storage.py', 22964), ('library/downloads.py', 23156), ('library/dl_engine.py', 23770), ('library/game_versions.py', 24205), ('library/shops.py', 24383), ('runners/wine_nwjs.py', 24960), ('runners/qsp_mkxp.py', 25809), ('runners/godot_runner.py', 27156), ('runners/love_nw_runner.py', 27298), ('runners/electron_runner.py', 27479), ('support/reports.py', 27596), ('engines/renpy_sdk_xunity.py', 28318), ('translation/arabize_game.py', 28918), ('screen/screen_core.py', 29389), ('ui/cli.py', 31602), ('ui/tk_gui.py', 31672), ('ui/qt_config.py', 32237), ('ui/qt_start.py', 32770), ('ui/widgets_basic.py', 32957), ('ui/widgets_pages.py', 34949), ('bigscreen/big_shelf.py', 36807), ('ui/screen_overlay.py', 37125), ('ui/web_portal.py', 37984), ('ui/main_window.py', 38035), ('bigscreen/main_bigscreen.py', 38386), ('ui/main_library.py', 38526), ('ui/main_game_page.py', 39302), ('ui/main_game_quality.py', 40329), ('ui/main_operations.py', 40494), ('ui/main_downloads.py', 41803), ('ui/main_game_update.py', 42401), ('ui/main_play.py', 42654), ('ui/main_screen.py', 43208), ('update/main_update.py', 43746), ('ui/main_accounts_media.py', 43891), ('ui/main_stores.py', 44687), ('ui/main_shops.py', 45394), ('ui/main_web.py', 46063), ('ui/main_pages.py', 46332), ('ui/main_settings_extra.py', 47451), ('ui/main_nav.py', 47981), ('ui/main_jobs.py', 48191), ('ui/main_editor.py', 48962), ('ui/main_shared.py', 49340), ('bigscreen/gamepad.py', 49666), ('ui/qt_run.py', 50803), ('update/runtime_update.py', 50980), ('update/web_helper.py', 51195), ('update/sync.py', 51734), ('library/shared_library.py', 51964), ('update/icons.py', 52380), ('update/launch.py', 52842)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
