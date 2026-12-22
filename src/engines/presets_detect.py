@@ -426,7 +426,11 @@ def game_dir_archives(f):
         names = [n for n in os.listdir(f) if not n.startswith(".") and n not in (BACKUP_DIR, "__MACOSX")]
     except OSError:
         return []
-    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)]
+    arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)
+            and os.path.isfile(os.path.join(f, n))]
+    if not arcs and names == ["_download"]:
+        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)
+        return game_dir_archives(os.path.join(f, "_download"))
     if not arcs or len(names) - len(arcs) > 2:
         return []
     return sorted(arcs, key=lambda p: -os.path.getsize(p))

@@ -4503,6 +4503,22 @@ class UnityMacApp(unittest.TestCase):
         self.assertEqual(APP.detect_game(g)["engine"], "custom")
 
 
+class ItchPendingDownload(unittest.TestCase):
+    """تقارير Tales of Androgyny و18+ Futa Quest (ستيم دك): المجلد فيه _download/اللعبة.rar فقط."""
+
+    def test_archive_in_download_dir(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        os.makedirs(os.path.join(g, "_download"))
+        _write(os.path.join(g, ".arabizer_id"), "x")
+        a = os.path.join(g, "_download", "Tales of Androgyny Linux.rar")
+        _write(a, "Rar!")
+        self.assertEqual(APP.game_dir_archives(g), [a])
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "custom")
+        self.assertIn("Tales of Androgyny Linux.rar", info["note"])
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 
