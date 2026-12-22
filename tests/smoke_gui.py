@@ -1830,6 +1830,26 @@ def drive():
         app_mod.lib_save(_l1)
         ok("✔ «فك الضغط هنا»: تُفك اللعبة، يُعاد فحصها (RPG Maker)، والأرشيف لا يُحذف إلا بموافقة")
         ok("✔ «عرّب الآن» على لعبة مضغوطة: تُفك ثم يبدأ تعريبها وحده")
+        # «إضافة إلى مكتبة Steam» من صفحة اللعبة: اختصار في shortcuts.vdf وإشعار
+        _st = os.path.join(home, "FakeSteam")
+        os.makedirs(os.path.join(_st, "userdata", "42", "config"))
+        _sr = app_mod.steam_roots
+        app_mod.steam_roots = lambda: [_st]
+        try:
+            w.open_game(rpgm)
+            yield 300
+            _sb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "إضافة إلى مكتبة Steam"]
+            assert _sb, "زر «إضافة إلى مكتبة Steam» غير موجود في صفحة اللعبة"
+            _sb[0].click()
+            yield 300
+        finally:
+            app_mod.steam_roots = _sr
+        _scs = app_mod.steam_shortcuts(os.path.join(_st, "userdata", "42", "config", "shortcuts.vdf"))
+        assert len(_scs) == 1 and " play " in _scs[0].get("launchoptions", ""), _scs
+        assert any("إلى Steam" in (t_.property("titleText") or "") for t_ in w._toasts), "لا إشعار بعد الإضافة"
+        for t_ in list(w._toasts):
+            t_.dismiss()
+        ok("✔ «إضافة إلى مكتبة Steam»: اختصار يفتح اللعبة معرّبة")
 
         state["step"] = "big screen"
         w.set_big(True)

@@ -565,7 +565,8 @@ def _same_file(a, b):
 def steam_shortcuts(vdf_path):
     """يقرأ shortcuts.vdf (صيغة ستيم الثنائية): قائمة {appid, AppName, Exe, icon}."""
     import struct
-    data = open(vdf_path, "rb").read()
+    with open(vdf_path, "rb") as fh:
+        data = fh.read()
     out, i, n = [], 0, len(data)
 
     def cstr(j):
@@ -608,6 +609,80 @@ def _shortcut_appid(sc):
         return sc["appid"] & 0xFFFFFFFF
     key = ((sc.get("exe") or "") + (sc.get("appname") or "")).encode("utf-8")
     return (zlib.crc32(key) & 0xFFFFFFFF) | 0x80000000
+
+
+def _vdf_entry(idx, fields):
+    """سجل اختصار بصيغة ستيم الثنائية: 00 مفتاح (خريطة)، 01 نص، 02 عدد، 08 نهاية الخريطة."""
+    import struct
+    out = bytearray(b"\x00" + str(idx).encode() + b"\x00")
+    for k, v in fields:
+        if isinstance(v, int):
+            out += b"\x02" + k.encode() + b"\x00" + struct.pack("<i", v - (1 << 32) if v >= 1 << 31 else v)
+        elif isinstance(v, dict):
+            out += b"\x00" + k.encode() + b"\x00" + b"".join(
+                b"\x01" + str(i).encode() + b"\x00" + t.encode("utf-8") + b"\x00" for i, t in enumerate(v.values())) + b"\x08"
+        else:
+            out += b"\x01" + k.encode() + b"\x00" + str(v).encode("utf-8") + b"\x00"
+    return bytes(out + b"\x08")
+
+
+def steam_add_shortcut(name, exe, start_dir, options, art=None, log=print):
+    """يضيف لعبة إلى مكتبة Steam كلعبة خارجية (كل حساب في هذا الجهاز). يعيد عدد الحسابات التي أُضيفت لها.
+    لا يلمس الاختصارات الموجودة: السجل الجديد يُضاف قبل نهاية الملف، والملف القديم يُحفظ بجانبه.
+    Steam يقرأ الملف عند تشغيله، فيظهر الاختصار بعد إعادة تشغيل Steam."""
+    import shutil
+    qexe = '"%s"' % exe
+    sc = {"exe": qexe, "appname": name}
+    aid = _shortcut_appid(sc)
+    added = 0
+    for root in steam_roots():
+        ud = os.path.join(root, "userdata")
+        try:
+            users = [u for u in os.listdir(ud) if u.isdigit() and u != "0"]
+        except OSError:
+            continue
+        for u in users:
+            cfgd = os.path.join(ud, u, "config")
+            if not os.path.isdir(cfgd):
+                continue
+            vdf = os.path.join(cfgd, "shortcuts.vdf")
+            data = b"\x00shortcuts\x00\x08\x08"
+            n = 0
+            if os.path.isfile(vdf):
+                with open(vdf, "rb") as fh:
+                    data = fh.read()
+                try:
+                    have = steam_shortcuts(vdf)
+                except Exception as ex:  # noqa
+                    log("shortcuts.vdf غير مقروء، لم أعدّله: %s" % ex)
+                    continue
+                if any((h.get("launchoptions") or "") == options for h in have):
+                    added += 1
+                    continue
+                n = len(have)
+                if not data.endswith(b"\x08\x08"):
+                    log("shortcuts.vdf بصيغة غير متوقعة، لم أعدّله")
+                    continue
+                shutil.copyfile(vdf, vdf + ".arabizer_bak")
+            entry = _vdf_entry(n, [
+                ("appid", aid), ("AppName", name), ("Exe", qexe), ("StartDir", '"%s"' % start_dir),
+                ("icon", (art or {}).get("icon", "")), ("ShortcutPath", ""), ("LaunchOptions", options),
+                ("IsHidden", 0), ("AllowDesktopConfig", 1), ("AllowOverlay", 1), ("OpenVR", 0), ("Devkit", 0),
+                ("DevkitGameID", ""), ("DevkitOverrideAppID", 0), ("LastPlayTime", 0), ("FlatpakAppID", ""),
+                ("tags", {"0": "معرّبة"})])
+            tmp = vdf + ".arabizer_tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(data[:-2] + entry + b"\x08\x08")  # قبل نهاية خريطة shortcuts ونهاية الملف
+            os.replace(tmp, vdf)
+            for suf, src in ((art or {}).get("grid") or {}).items():
+                try:
+                    if src and os.path.isfile(src):
+                        os.makedirs(os.path.join(cfgd, "grid"), exist_ok=True)
+                        shutil.copyfile(src, os.path.join(cfgd, "grid", "%d%s%s" % (aid, suf, os.path.splitext(src)[1])))
+                except OSError:
+                    pass
+            added += 1
+    return added
 
 
 def steam_self_art(log=print):

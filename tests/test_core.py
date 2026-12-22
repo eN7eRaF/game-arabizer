@@ -4558,6 +4558,47 @@ class NamesInTexts(unittest.TestCase):
             self.assertNotIn(bad, n)
 
 
+class SteamShortcut(unittest.TestCase):
+    """ستيم دك: الألعاب المعرّبة من خارج Steam تُضاف لمكتبته (shortcuts.vdf) دون لمس الموجود."""
+
+    def test_add_keep_existing_and_no_duplicate(self):
+        st = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, st, True)
+        cfgd = os.path.join(st, "userdata", "123", "config")
+        os.makedirs(cfgd)
+        old = APP._vdf_entry(0, [("appid", 0x80000001), ("AppName", "Heroic"), ("Exe", '"/usr/bin/heroic"'),
+                                 ("LaunchOptions", ""), ("tags", {"0": "x"})])
+        with open(os.path.join(cfgd, "shortcuts.vdf"), "wb") as f:
+            f.write(b"\x00shortcuts\x00" + old + b"\x08\x08")
+        cover = os.path.join(st, "c.png")
+        _write(cover, "png")
+        with mock.patch.object(APP, "steam_roots", lambda: [st]):
+            opts = '"/a/arabizer.py" play "/g/Futa Quest"'
+            n = APP.steam_add_shortcut("Futa Quest", "/usr/bin/python3", "/a", opts, {"grid": {"p": cover}})
+            self.assertEqual(n, 1)
+            self.assertEqual(APP.steam_add_shortcut("Futa Quest", "/usr/bin/python3", "/a", opts), 1)
+        scs = APP.steam_shortcuts(os.path.join(cfgd, "shortcuts.vdf"))
+        self.assertEqual([s_["appname"] for s_ in scs], ["Heroic", "Futa Quest"])
+        self.assertEqual(scs[1]["launchoptions"], opts)
+        self.assertEqual(scs[1]["exe"], '"/usr/bin/python3"')
+        aid = APP._shortcut_appid({"exe": '"/usr/bin/python3"', "appname": "Futa Quest"})
+        self.assertEqual(scs[1]["appid"], aid)
+        self.assertTrue(os.path.isfile(os.path.join(cfgd, "grid", "%dp.png" % aid)))
+        self.assertTrue(os.path.isfile(os.path.join(cfgd, "shortcuts.vdf.arabizer_bak")))
+
+    def test_new_file_and_play_command(self):
+        st = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, st, True)
+        os.makedirs(os.path.join(st, "userdata", "9", "config"))
+        with mock.patch.object(APP, "steam_roots", lambda: [st]):
+            self.assertEqual(APP.steam_add_shortcut("G", "/py", "/a", "x play y"), 1)
+        self.assertEqual(len(APP.steam_shortcuts(os.path.join(st, "userdata", "9", "config", "shortcuts.vdf"))), 1)
+        with mock.patch.object(APP, "gui", lambda: 7):
+            self.assertEqual(APP.cli(["play", "/g/x"]), 7)
+        self.assertEqual(APP.PLAY_ON_START[0], os.path.abspath("/g/x"))
+        APP.PLAY_ON_START[0] = None
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 

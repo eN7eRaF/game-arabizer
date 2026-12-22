@@ -653,6 +653,10 @@ def on_finished(self, r):
         QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
+    if r.get("ok") and game_mode_session():  # ستيم دك: لعبة من خارج Steam تُضاف لمكتبته مرة واحدة
+        _e = lib_get(r["info"]["root"]) or {}
+        if not _e.get("steam_shortcut") and not _e.get("appid") and not steam_appid_for(r["info"]["root"]):
+            QtCore.QTimer.singleShot(2500, lambda rt=r["info"]["root"]: self.add_to_steam(rt))
     if not r.get("ok") and not r.get("proj") and "لم يُعثر" in (r.get("title") or ""):
         QtCore.QTimer.singleShot(600, lambda rt=r["info"]["root"]: self.unsupported_offer(rt))
     elif r.get("ok") and r.get("screen_offer") and not (lib_get(r["info"]["root"]) or {}).get("screen_tr"):
