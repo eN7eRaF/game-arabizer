@@ -916,13 +916,13 @@ def install_patch_ui(self, p, archive=None, saved_name=None):
     """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
     if not archive:
         m = QtWidgets.QMenu(self)
-        a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe)…")
+        a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe / rpa)…")
         a_dir = m.addAction("📂  مجلد مفكوك…")
         pick = m.exec(QtGui.QCursor.pos())
         if pick is a_file:
             archive, _ = QtWidgets.QFileDialog.getOpenFileName(
                 self, "اختر ملف الباتش", os.path.expanduser("~/Downloads"),
-                "ملفات الباتش (*.zip *.7z *.rar *.exe);;كل الملفات (*)")
+                "ملفات الباتش (*.zip *.7z *.rar *.exe *.rpa *.rpy *.rpyc);;كل الملفات (*)")
         elif pick is a_dir:
             archive = QtWidgets.QFileDialog.getExistingDirectory(
                 self, "اختر مجلد الباتش", os.path.expanduser("~/Downloads"))
@@ -961,7 +961,12 @@ def _patch_confirm(self, p, name, plan, err, from_copy=False):
         txt += "\n\nملاحظة: تجاهلت المجلد الزائد «%s» في بداية الباتش." % plan["strip"].rstrip("/")
     if plan["ignored"]:
         txt += "\nملفات خارج محتوى الباتش لن تُركّب: %d" % len(plan["ignored"])
-    if plan["score"] == 0 and plan["replace"] == 0:
+    mism = patch_version_mismatch(p, name)
+    if mism:
+        txt += ("\n\n⚠ اسم الباتش يذكر الإصدار %s، واللعبة عندك %s. باتش لإصدار آخر قد يوقف اللعبة"
+                " أو يخلط حوارها، فتأكد أنه لهذا الإصدار." % mism)
+    elif plan["score"] == 0 and plan["replace"] == 0 and not (
+            {os.path.splitext(d)[1].lower() for _s, d in plan["files"]} <= set(PATCH_SINGLE)):
         txt += "\n\n⚠ ما لقيت ملفات مشتركة مع اللعبة. تأكد أن الباتش لهذه اللعبة."
     e = lib_get(p) or {}
     auto = e.get("engine") != "unity" and (e.get("done") or 0) > 0

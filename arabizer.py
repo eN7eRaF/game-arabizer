@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.122.0"
+VERSION = "5.122.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.122.1", "date": "2026-12-22", "items": [
+        "«تركيب باتش» يقبل باتشات Ren'Py من ملف واحد (‎.rpa‎ أو ‎.rpy‎): يضعه في مجلد game، وعلى الماك داخل تطبيق اللعبة.",
+        "ينبّهك قبل التركيب إن كان اسم الباتش يذكر إصداراً غير إصدار لعبتك.",
+    ]},
     {"v": "5.122.0", "date": "2026-12-22", "items": [
         "«عرّب الآن» على لعبة ما زالت ملفاً مضغوطاً: تُفك ثم تتعرّب وحدها، ومنها ما تركه تطبيق itch في _download.",
         "ألعاب Unity القديمة للماك (داخل ‎.app‎) تُعرف وتتعرّب.",
@@ -10986,7 +10990,11 @@ def _cached(url, name, log=print, progress=None):
 
 
 # ---------------- تركيب الباتشات (محتوى إضافي يأتي في ملف مضغوط مستقل) ----------------
-PATCH_EXTS = (".zip", ".7z", ".rar", ".exe")
+PATCH_EXTS = (".zip", ".7z", ".rar", ".exe", ".rpa", ".rpy", ".rpyc")
+# باتش من ملف واحد يوضع كما هو (أرشيف Ren'Py أو سكربت) بلا فك
+PATCH_SINGLE = (".rpa", ".rpy", ".rpyc")
+_PATCH_DOC = re.compile(r"(?i)(^|/)(read[ _-]?me|changelog|change[ _-]?log|credits|licen[cs]e|install(ation)?)[^/]*\.(txt|md|html?|rtf|pdf)$")
+_VER_RE = re.compile(r"(?<![\d.])(\d+\.\d+(?:\.\d+){0,2})(?![\d.])")
 PATCH_SKIP = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)(/|$)", re.I)
 
 
@@ -11097,6 +11105,9 @@ def patch_unpack(archive, log=print):
         return archive
     tmp = tempfile.mkdtemp(prefix="arabizer_patch_")
     low = archive.lower()
+    if low.endswith(PATCH_SINGLE):
+        shutil.copy2(archive, os.path.join(tmp, os.path.basename(archive)))
+        return tmp
     if low.endswith(".exe"):
         try:
             if _unpack_exe(archive, tmp, log) != "zip":
@@ -11122,6 +11133,41 @@ def patch_unpack(archive, log=print):
     elif not _unrar(archive, tmp):
         raise RuntimeError("تعذر فك ملف rar على هذا الجهاز. فكّه بنفسك ثم اختر المجلد بدل الملف.")
     return tmp
+
+
+def _versions_in(text):
+    return [tuple(int(x) for x in v.split(".")) for v in _VER_RE.findall(text or "")]
+
+
+def game_version_hint(root):
+    """رقم إصدار اللعبة إن ظهر: في اسم مجلدها، أو أول عنوان في changelog.txt، أو config.version في options.rpy."""
+    for n in (os.path.basename(os.path.abspath(root)),):
+        v = _versions_in(n)
+        if v:
+            return v[0]
+    g = find_renpy_game_dir(root)
+    for f, pat in (("changelog.txt", r"^#+\s*v?(\d+\.\d+(?:\.\d+){0,2})\b"),
+                   ("options.rpy", r"config\.version\s*=\s*[\"']v?(\d+\.\d+(?:\.\d+){0,2})")):
+        try:
+            with open(os.path.join(g or root, f), encoding="utf-8", errors="replace") as fh:
+                m = re.search(pat, fh.read(200000), re.M)
+        except OSError:
+            continue
+        if m:
+            return tuple(int(x) for x in m.group(1).split("."))
+    return None
+
+
+def patch_version_mismatch(root, name):
+    """(إصدار الباتش، إصدار اللعبة) كنصين حين يذكر اسم الباتش إصداراً غير إصدار اللعبة، وإلا None."""
+    pv, gv = _versions_in(name), game_version_hint(root)
+    if not pv or not gv:
+        return None
+    pv = pv[0]
+    k = min(len(pv), len(gv))
+    if pv[:k] == gv[:k]:
+        return None
+    return ".".join(map(str, pv)), ".".join(map(str, gv))
 
 
 def patch_dests(root):
@@ -11164,6 +11210,7 @@ def patch_plan(root, src, engine=None, files=None, own=None):
                     files.append(os.path.relpath(os.path.join(r, n), src).replace(os.sep, "/"))
     if not files:
         raise RuntimeError("الباتش فاضي.")
+    all_files = list(files)
     prefs = {""}
     for f in files:
         parts = f.split("/")[:-1]
@@ -11195,8 +11242,10 @@ def patch_plan(root, src, engine=None, files=None, own=None):
     score, pr, d = best[0][0], best[1], best[2]
     if score == 0:  # لا تطابق: ملفات سكربت Ren'Py مثلاً بدون مجلد game
         exts = {os.path.splitext(f)[1].lower() for f in files}
-        if (engine == "renpy" or exts & {".rpy", ".rpyc", ".rpa"}) and os.path.isdir(os.path.join(root, "game")):
-            d = os.path.join(root, "game")
+        gdir = find_renpy_game_dir(root) if (engine == "renpy" or exts & {".rpy", ".rpyc", ".rpa"}) else None
+        if gdir:  # مجلد game، أو داخل تطبيق الماك (Contents/Resources/autorun/game)
+            d = gdir
+            files = [f for f in files if not _PATCH_DOC.search(f)] or files  # ملف الشرح لا يُنسخ للعبة
             dirs = [f.split("/")[:-1] for f in files]
             common = []
             for parts in zip(*dirs) if dirs and all(dirs) else []:
@@ -11205,7 +11254,8 @@ def patch_plan(root, src, engine=None, files=None, own=None):
                 else:
                     break
             pr = ("/".join(common) + "/") if common else ""
-    mapping, ignored = [], []
+    kept = set(files)
+    mapping, ignored = [], [f for f in all_files if f not in kept]
     for f in files:
         if f.startswith(pr):
             mapping.append((os.path.join(src, *f.split("/")), os.path.join(d, *f[len(pr):].split("/"))))
@@ -39957,13 +40007,13 @@ def qt_gui():
             """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
             if not archive:
                 m = QtWidgets.QMenu(self)
-                a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe)…")
+                a_file = m.addAction("🗜  ملف باتش (zip / 7z / rar / exe / rpa)…")
                 a_dir = m.addAction("📂  مجلد مفكوك…")
                 pick = m.exec(QtGui.QCursor.pos())
                 if pick is a_file:
                     archive, _ = QtWidgets.QFileDialog.getOpenFileName(
                         self, "اختر ملف الباتش", os.path.expanduser("~/Downloads"),
-                        "ملفات الباتش (*.zip *.7z *.rar *.exe);;كل الملفات (*)")
+                        "ملفات الباتش (*.zip *.7z *.rar *.exe *.rpa *.rpy *.rpyc);;كل الملفات (*)")
                 elif pick is a_dir:
                     archive = QtWidgets.QFileDialog.getExistingDirectory(
                         self, "اختر مجلد الباتش", os.path.expanduser("~/Downloads"))
@@ -40002,7 +40052,12 @@ def qt_gui():
                 txt += "\n\nملاحظة: تجاهلت المجلد الزائد «%s» في بداية الباتش." % plan["strip"].rstrip("/")
             if plan["ignored"]:
                 txt += "\nملفات خارج محتوى الباتش لن تُركّب: %d" % len(plan["ignored"])
-            if plan["score"] == 0 and plan["replace"] == 0:
+            mism = patch_version_mismatch(p, name)
+            if mism:
+                txt += ("\n\n⚠ اسم الباتش يذكر الإصدار %s، واللعبة عندك %s. باتش لإصدار آخر قد يوقف اللعبة"
+                        " أو يخلط حوارها، فتأكد أنه لهذا الإصدار." % mism)
+            elif plan["score"] == 0 and plan["replace"] == 0 and not (
+                    {os.path.splitext(d)[1].lower() for _s, d in plan["files"]} <= set(PATCH_SINGLE)):
                 txt += "\n\n⚠ ما لقيت ملفات مشتركة مع اللعبة. تأكد أن الباتش لهذه اللعبة."
             e = lib_get(p) or {}
             auto = e.get("engine") != "unity" and (e.get("done") or 0) > 0
@@ -51158,7 +51213,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 129), ('core/telemetry.py', 410), ('core/safe_archive.py', 664), ('core/arabic_text.py', 811), ('engines/formats_basic.py', 1286), ('engines/renpy_qsp_formats.py', 1714), ('engines/rgss_formats.py', 2454), ('engines/twine_tyrano_godot_formats.py', 3660), ('engines/more_engines.py', 4047), ('engines/web_story.py', 4809), ('engines/gamemaker.py', 5034), ('engines/system4.py', 5614), ('engines/electron_js.py', 6005), ('engines/pgmmv.py', 6463), ('translation/translator.py', 6803), ('engines/presets_detect.py', 7669), ('engines/html_unreal_wolf.py', 8134), ('engines/godot_kirikiri.py', 9478), ('engines/libgdx_java.py', 10268), ('platform/install_patches.py', 10955), ('engines/unity_infile.py', 12042), ('engines/fonts_live_hooks.py', 14014), ('engines/renpy_runtime.py', 15628), ('engines/renpy_web.py', 16613), ('translation/original_mode.py', 16717), ('translation/names_live_server.py', 16866), ('translation/controller.py', 17475), ('library/library.py', 18449), ('library/covers_sgdb.py', 19422), ('library/youtube.py', 20535), ('library/versions_discovery.py', 20677), ('library/stores.py', 21256), ('library/storage.py', 22337), ('library/downloads.py', 22529), ('library/game_versions.py', 23120), ('library/shops.py', 23283), ('runners/wine_nwjs.py', 23860), ('runners/qsp_mkxp.py', 24709), ('runners/godot_runner.py', 26056), ('runners/love_nw_runner.py', 26198), ('runners/electron_runner.py', 26379), ('support/reports.py', 26496), ('engines/renpy_sdk_xunity.py', 27212), ('translation/arabize_game.py', 27812), ('screen/screen_core.py', 28283), ('ui/cli.py', 30238), ('ui/tk_gui.py', 30308), ('ui/qt_config.py', 30873), ('ui/qt_start.py', 31406), ('ui/widgets_basic.py', 31593), ('ui/widgets_pages.py', 33585), ('bigscreen/big_shelf.py', 35443), ('ui/screen_overlay.py', 35761), ('ui/web_portal.py', 36543), ('ui/main_window.py', 36594), ('bigscreen/main_bigscreen.py', 36935), ('ui/main_library.py', 37075), ('ui/main_game_page.py', 37851), ('ui/main_game_quality.py', 38878), ('ui/main_operations.py', 39043), ('ui/main_downloads.py', 40347), ('ui/main_game_update.py', 40913), ('ui/main_play.py', 41166), ('ui/main_screen.py', 41720), ('update/main_update.py', 42256), ('ui/main_accounts_media.py', 42401), ('ui/main_stores.py', 43197), ('ui/main_shops.py', 43904), ('ui/main_web.py', 44573), ('ui/main_pages.py', 44819), ('ui/main_settings_extra.py', 45938), ('ui/main_nav.py', 46468), ('ui/main_jobs.py', 46678), ('ui/main_editor.py', 47449), ('ui/main_shared.py', 47827), ('bigscreen/gamepad.py', 48153), ('ui/qt_run.py', 49290), ('update/runtime_update.py', 49467), ('update/web_helper.py', 49682), ('update/sync.py', 50054), ('library/shared_library.py', 50284), ('update/icons.py', 50700), ('update/launch.py', 51162)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 133), ('core/telemetry.py', 414), ('core/safe_archive.py', 668), ('core/arabic_text.py', 815), ('engines/formats_basic.py', 1290), ('engines/renpy_qsp_formats.py', 1718), ('engines/rgss_formats.py', 2458), ('engines/twine_tyrano_godot_formats.py', 3664), ('engines/more_engines.py', 4051), ('engines/web_story.py', 4813), ('engines/gamemaker.py', 5038), ('engines/system4.py', 5618), ('engines/electron_js.py', 6009), ('engines/pgmmv.py', 6467), ('translation/translator.py', 6807), ('engines/presets_detect.py', 7673), ('engines/html_unreal_wolf.py', 8138), ('engines/godot_kirikiri.py', 9482), ('engines/libgdx_java.py', 10272), ('platform/install_patches.py', 10959), ('engines/unity_infile.py', 12092), ('engines/fonts_live_hooks.py', 14064), ('engines/renpy_runtime.py', 15678), ('engines/renpy_web.py', 16663), ('translation/original_mode.py', 16767), ('translation/names_live_server.py', 16916), ('translation/controller.py', 17525), ('library/library.py', 18499), ('library/covers_sgdb.py', 19472), ('library/youtube.py', 20585), ('library/versions_discovery.py', 20727), ('library/stores.py', 21306), ('library/storage.py', 22387), ('library/downloads.py', 22579), ('library/game_versions.py', 23170), ('library/shops.py', 23333), ('runners/wine_nwjs.py', 23910), ('runners/qsp_mkxp.py', 24759), ('runners/godot_runner.py', 26106), ('runners/love_nw_runner.py', 26248), ('runners/electron_runner.py', 26429), ('support/reports.py', 26546), ('engines/renpy_sdk_xunity.py', 27262), ('translation/arabize_game.py', 27862), ('screen/screen_core.py', 28333), ('ui/cli.py', 30288), ('ui/tk_gui.py', 30358), ('ui/qt_config.py', 30923), ('ui/qt_start.py', 31456), ('ui/widgets_basic.py', 31643), ('ui/widgets_pages.py', 33635), ('bigscreen/big_shelf.py', 35493), ('ui/screen_overlay.py', 35811), ('ui/web_portal.py', 36593), ('ui/main_window.py', 36644), ('bigscreen/main_bigscreen.py', 36985), ('ui/main_library.py', 37125), ('ui/main_game_page.py', 37901), ('ui/main_game_quality.py', 38928), ('ui/main_operations.py', 39093), ('ui/main_downloads.py', 40402), ('ui/main_game_update.py', 40968), ('ui/main_play.py', 41221), ('ui/main_screen.py', 41775), ('update/main_update.py', 42311), ('ui/main_accounts_media.py', 42456), ('ui/main_stores.py', 43252), ('ui/main_shops.py', 43959), ('ui/main_web.py', 44628), ('ui/main_pages.py', 44874), ('ui/main_settings_extra.py', 45993), ('ui/main_nav.py', 46523), ('ui/main_jobs.py', 46733), ('ui/main_editor.py', 47504), ('ui/main_shared.py', 47882), ('bigscreen/gamepad.py', 48208), ('ui/qt_run.py', 49345), ('update/runtime_update.py', 49522), ('update/web_helper.py', 49737), ('update/sync.py', 50109), ('library/shared_library.py', 50339), ('update/icons.py', 50755), ('update/launch.py', 51217)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

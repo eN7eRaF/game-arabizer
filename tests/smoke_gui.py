@@ -1687,6 +1687,26 @@ def drive():
             yield 200
         ok("✔ النوافذ الصغيرة بخلفية المظهر (الداكن والفاتح) لا بلون النظام")
 
+        state["step"] = "rpa patch"  # باتش Ren'Py من ملف ‎.rpa‎ واحد: يوضع في game، وتنبيه حين يذكر إصداراً آخر
+        import shutil as _sh
+        rg = os.path.join(home, "RpaSmokeGame")
+        _sh.copytree(os.path.join(H.FIXTURES, "renpy_mini"), rg)
+        open(os.path.join(rg, "game", "changelog.txt"), "w").write("# 21.0.0\n")
+        rpa = os.path.join(home, "ipatch 0.20.16.rpa")
+        with open(rpa, "wb") as f:
+            f.write(b"RPA-3.0 0000000000000010 deadbeef\ninit python:\n")
+        n_box = len(boxes)
+        w.install_patch_ui(rg, rpa)
+        t_end = time.time() + 20
+        while not app_mod.patch_list(rg):
+            assert time.time() < t_end, "باتش rpa لم يُركّب: %s" % boxes[n_box:]
+            yield 200
+        assert os.path.isfile(os.path.join(rg, "game", "ipatch 0.20.16.rpa")), "ملف rpa ليس في مجلد game"
+        asked = [b_[1] for b_ in boxes[n_box:] if b_[0] == "question"]
+        assert asked and "0.20.16" in asked[0] and "21.0.0" in asked[0], "لا تنبيه لاختلاف الإصدار: %s" % asked
+        app_mod.patch_uninstall(rg, app_mod.patch_list(rg)[0]["id"], log=lambda m: None)
+        ok("✔ باتش rpa: يُركّب في مجلد game مع تنبيه حين يذكر اسمه إصداراً غير إصدار اللعبة")
+
         if sys.platform.startswith("linux"):
             state["step"] = "proton runner"  # لينكس وستيم دك: اختيار نسخة Proton من قائمة منسدلة لتشغيل ألعاب ويندوز
             seen = {}
