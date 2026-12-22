@@ -23,8 +23,13 @@ python3 tests/test_core.py            # OK — أخطاء الشبكة (notofont
 - لا تعدّل `arabizer.py` ولا `version.txt` ولا نسخة التطبيق يدوياً.
 - ميزة واجهة = خطوة في `tests/smoke_gui.py` (محلياً: `pip install PySide6 --break-system-packages` ثم `QT_QPA_PLATFORM=offscreen SMOKE_SHOTS=/tmp/sm python3 tests/smoke_gui.py drive`، وافتح الصور).
 - إصلاح من تقرير = فحص في `test_core.py` يعيد الحالة نفسها، باسم صنف يذكر اللعبة والعَرَض.
+  اكتبه أولاً وتأكد أنه يفشل قبل الإصلاح (مهارة `test-driven-development`).
+- `git add -A` **بعد** آخر `tools/build.py`: وإلا يُرفع `arabizer.py` قديماً ويفشل «فحص أساسي» بـ «لا يطابق src/».
+- طلبان مفتوحان في وقت واحد: لكل واحد رقم إصدار مختلف. إن دُمج أحدهما فصار الآخر `dirty`، ابنِ فرعه من جديد
+  على `origin/main` برقم أعلى من main وارفعه بـ `--force-with-lease`.
 
 ## 3. الالتزام والطلب
+- راجع الفرق قبل الطلب بمهارة `caveman-review` (`git diff origin/main...HEAD -- src tests`): أصلح كل 🔴 و🟡.
 - فرع باسم قصير بالإنجليزية. الرسالة بالعربي عبر ملف (`git commit -F /tmp/msg.txt`):
   سطر عنوان + (الإصدار)، ثم «من التقرير/الطلب ← السبب ← الإصلاح ← ما جُرّب»، ثم:
   ```
