@@ -895,8 +895,11 @@ def _godot_bins(info):
                 if win and not native and (lib_get(root) or {}).get("native") is not False and godot_native_plan(d):
                     win = False  # تعمل على الماك/لينكس بمحرك Godot الرسمي (override.cfg بجانب الأرشيف)
                 out.append((d, win and not native, None))
-        else:
-            out.append((d, pk.lower().endswith(".exe"), None))
+        else:  # الأرشيف مدمج في ملف التشغيل (game.exe)
+            win = pk.lower().endswith(".exe")
+            if win and (lib_get(root) or {}).get("native") is not False and godot_native_plan(d):
+                win = False  # تعمل بمحرك Godot الرسمي: مسار الماك/لينكس لا مسار Wine (My Shrine Maiden Sister)
+            out.append((d, win, None))
     if not out:
         for n in os.listdir(root):
             if n.endswith(".app") and os.path.isdir(os.path.join(root, n, "Contents", "MacOS")):
