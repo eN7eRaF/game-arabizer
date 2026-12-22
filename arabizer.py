@@ -43,6 +43,7 @@ PATCH_NOTES = [
     {"v": "5.127.5", "date": "2026-12-23", "rearabize": True, "items": [
         "My Shrine Maiden Sister وألعاب قصصها في ملفات JSON: إعادة التعريب بعد تعريب سابق كانت تترجم تعابير الوجه والشخصيات من جديد فتظهر العينان وحدهما، وصارت تبقى كما هي. وأسماء المتحدثين تُترجم.",
         "ألعاب Godot على الماك (الأرشيف داخل game.exe): الترجمة أثناء اللعب لم تكن تُحمَّل، وصارت تعمل.",
+        "ألعاب Godot: «تحديث التعريب» بعد تعريب سابق كان يقول «لا توجد نصوص»، وصار يقرأ النصوص الأصلية من أرشيف اللعبة.",
         "ألعاب Unity على الماك ولينكس (مثل Stuck at Home): حين لا تعمل إضافة الترجمة أثناء اللعب، يعرض البرنامج كتابة الترجمة داخل ملفات اللعبة نفسها بضغطة واحدة.",
         "ألعاب Unity: حزمة تالفة أو مشفّرة كانت قد توقف البرنامج كله أثناء قراءة النصوص (ستيم دك)، وصارت تُتخطّى.",
     ]},
@@ -10221,13 +10222,21 @@ def engine_pre_prepare(info, log=print):
         work = info["work"]
         if not os.path.isdir(work):
             _record_installed(root, [os.path.relpath(os.path.dirname(work), root)])
-        idx = {e["path"]: e for e in pck_open(info["pck"])["files"]}
+        # الأرشيف الأصلي (النسخة الاحتياطية) لا المعرّب: ملف عمل فيه عربي بقي من تعريب سابق يُستخرج من جديد
+        # (Sentry APP-C: «تحديث التعريب» في My Shrine Maiden Sister قرأ ملفات مترجمة فلم يجد نصوصاً)
+        bpk = os.path.join(root, BACKUP_DIR, os.path.relpath(info["pck"], root))
+        src_pk = bpk if os.path.isfile(bpk) else info["pck"]
+        idx = None
         for p in info["pck_files"]:
             dst = os.path.join(work, *p.replace("res://", "").split("/"))
-            if not os.path.exists(dst) and p in idx:
+            if os.path.exists(dst) and not _has_arabic_file(dst):
+                continue
+            if idx is None:
+                idx = {e["path"]: e for e in pck_open(src_pk)["files"]}
+            if p in idx:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as o:
-                    o.write(pck_read(info["pck"], idx[p]))
+                    o.write(pck_read(src_pk, idx[p]))
     if info.get("engine") == "wolf":  # WOLF 2.x: أرشيفا النصوص يُفكان أولاً (والنسخة الاحتياطية بعدها)
         try:
             wolf2_unpack(root, log)
@@ -10380,6 +10389,8 @@ def prepare_in_place(info, log=print):
                 shutil.copy2(src, b)  # الأصل الحقيقي إن وُجد من إزالة سابقة
             else:
                 shutil.copy2(p, b)
+        elif os.path.getsize(p) < 32 << 20 and _has_arabic_file(b) and not _has_arabic_file(p):
+            shutil.copy2(p, b)  # نسخة احتياطية أُخذت من ملف معرّب، والملف نفسه صار أصلياً (استُخرج من جديد)
     for p in info["files"]:
         rel = os.path.relpath(p, root)
         b = os.path.join(bdir, rel)
@@ -53047,7 +53058,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 175), ('core/telemetry.py', 456), ('core/safe_archive.py', 710), ('core/arabic_text.py', 857), ('engines/formats_basic.py', 1332), ('engines/renpy_qsp_formats.py', 1856), ('engines/rgss_formats.py', 2596), ('engines/twine_tyrano_godot_formats.py', 3802), ('engines/more_engines.py', 4191), ('engines/web_story.py', 4953), ('engines/gamemaker.py', 5178), ('engines/system4.py', 5758), ('engines/electron_js.py', 6179), ('engines/pgmmv.py', 6637), ('translation/translator.py', 6977), ('engines/presets_detect.py', 7843), ('engines/html_unreal_wolf.py', 8319), ('engines/godot_kirikiri.py', 9870), ('engines/artemis.py', 10676), ('engines/libgdx_java.py', 11002), ('platform/install_patches.py', 11689), ('engines/unity_infile.py', 12822), ('engines/fonts_live_hooks.py', 14802), ('engines/renpy_runtime.py', 16426), ('engines/renpy_web.py', 17431), ('translation/original_mode.py', 17535), ('translation/names_live_server.py', 17684), ('translation/controller.py', 18293), ('library/library.py', 19267), ('library/covers_sgdb.py', 20240), ('library/youtube.py', 21353), ('library/versions_discovery.py', 21495), ('library/stores.py', 22074), ('library/storage.py', 23155), ('library/downloads.py', 23347), ('library/dl_engine.py', 23961), ('library/game_versions.py', 24396), ('library/shops.py', 24574), ('runners/wine_nwjs.py', 25151), ('runners/qsp_mkxp.py', 26005), ('runners/godot_runner.py', 27352), ('runners/love_nw_runner.py', 27494), ('runners/electron_runner.py', 27675), ('support/reports.py', 27792), ('engines/renpy_sdk_xunity.py', 28514), ('translation/arabize_game.py', 29114), ('screen/screen_core.py', 29588), ('ui/cli.py', 31801), ('ui/tk_gui.py', 31871), ('ui/qt_config.py', 32436), ('ui/qt_start.py', 32969), ('ui/widgets_basic.py', 33156), ('ui/widgets_pages.py', 35148), ('bigscreen/big_shelf.py', 37006), ('ui/screen_overlay.py', 37324), ('ui/web_portal.py', 38183), ('ui/main_window.py', 38234), ('bigscreen/main_bigscreen.py', 38585), ('ui/main_library.py', 38725), ('ui/main_game_page.py', 39501), ('ui/main_game_quality.py', 40528), ('ui/main_operations.py', 40693), ('ui/main_downloads.py', 42002), ('ui/main_game_update.py', 42600), ('ui/main_play.py', 42853), ('ui/main_screen.py', 43417), ('update/main_update.py', 43955), ('ui/main_accounts_media.py', 44100), ('ui/main_stores.py', 44896), ('ui/main_shops.py', 45603), ('ui/main_web.py', 46272), ('ui/main_pages.py', 46541), ('ui/main_settings_extra.py', 47660), ('ui/main_nav.py', 48190), ('ui/main_jobs.py', 48400), ('ui/main_editor.py', 49171), ('ui/main_shared.py', 49549), ('bigscreen/gamepad.py', 49875), ('ui/qt_run.py', 51012), ('update/runtime_update.py', 51189), ('update/web_helper.py', 51404), ('update/sync.py', 51943), ('library/shared_library.py', 52173), ('update/icons.py', 52589), ('update/launch.py', 53051)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 176), ('core/telemetry.py', 457), ('core/safe_archive.py', 711), ('core/arabic_text.py', 858), ('engines/formats_basic.py', 1333), ('engines/renpy_qsp_formats.py', 1857), ('engines/rgss_formats.py', 2597), ('engines/twine_tyrano_godot_formats.py', 3803), ('engines/more_engines.py', 4192), ('engines/web_story.py', 4954), ('engines/gamemaker.py', 5179), ('engines/system4.py', 5759), ('engines/electron_js.py', 6180), ('engines/pgmmv.py', 6638), ('translation/translator.py', 6978), ('engines/presets_detect.py', 7844), ('engines/html_unreal_wolf.py', 8320), ('engines/godot_kirikiri.py', 9871), ('engines/artemis.py', 10687), ('engines/libgdx_java.py', 11013), ('platform/install_patches.py', 11700), ('engines/unity_infile.py', 12833), ('engines/fonts_live_hooks.py', 14813), ('engines/renpy_runtime.py', 16437), ('engines/renpy_web.py', 17442), ('translation/original_mode.py', 17546), ('translation/names_live_server.py', 17695), ('translation/controller.py', 18304), ('library/library.py', 19278), ('library/covers_sgdb.py', 20251), ('library/youtube.py', 21364), ('library/versions_discovery.py', 21506), ('library/stores.py', 22085), ('library/storage.py', 23166), ('library/downloads.py', 23358), ('library/dl_engine.py', 23972), ('library/game_versions.py', 24407), ('library/shops.py', 24585), ('runners/wine_nwjs.py', 25162), ('runners/qsp_mkxp.py', 26016), ('runners/godot_runner.py', 27363), ('runners/love_nw_runner.py', 27505), ('runners/electron_runner.py', 27686), ('support/reports.py', 27803), ('engines/renpy_sdk_xunity.py', 28525), ('translation/arabize_game.py', 29125), ('screen/screen_core.py', 29599), ('ui/cli.py', 31812), ('ui/tk_gui.py', 31882), ('ui/qt_config.py', 32447), ('ui/qt_start.py', 32980), ('ui/widgets_basic.py', 33167), ('ui/widgets_pages.py', 35159), ('bigscreen/big_shelf.py', 37017), ('ui/screen_overlay.py', 37335), ('ui/web_portal.py', 38194), ('ui/main_window.py', 38245), ('bigscreen/main_bigscreen.py', 38596), ('ui/main_library.py', 38736), ('ui/main_game_page.py', 39512), ('ui/main_game_quality.py', 40539), ('ui/main_operations.py', 40704), ('ui/main_downloads.py', 42013), ('ui/main_game_update.py', 42611), ('ui/main_play.py', 42864), ('ui/main_screen.py', 43428), ('update/main_update.py', 43966), ('ui/main_accounts_media.py', 44111), ('ui/main_stores.py', 44907), ('ui/main_shops.py', 45614), ('ui/main_web.py', 46283), ('ui/main_pages.py', 46552), ('ui/main_settings_extra.py', 47671), ('ui/main_nav.py', 48201), ('ui/main_jobs.py', 48411), ('ui/main_editor.py', 49182), ('ui/main_shared.py', 49560), ('bigscreen/gamepad.py', 49886), ('ui/qt_run.py', 51023), ('update/runtime_update.py', 51200), ('update/web_helper.py', 51415), ('update/sync.py', 51954), ('library/shared_library.py', 52184), ('update/icons.py', 52600), ('update/launch.py', 53062)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
