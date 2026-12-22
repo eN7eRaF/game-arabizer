@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.123.1"
+VERSION = "5.124.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.124.0", "date": "2026-12-22", "items": [
+        "دعم ألعاب محرك Artemis (ملفات root.pfs): تعريب الحوار وأسماء الشخصيات والخيارات، مع خط فيه الحروف العربية.",
+    ]},
     {"v": "5.123.1", "date": "2026-12-22", "rearabize": True, "items": [
         "ألعاب Ren'Py: الكلمات المائلة أو العريضة (مثل Summertime Saga) كانت تظهر مربعات، وصارت تظهر بالعربية.",
     ]},
@@ -4025,6 +4028,8 @@ def handler_for(path):
         return LambHandler()
     if ext == ".ks":
         return TyranoHandler()
+    if ext == ".artemis":
+        return ArtemisHandler()
     if ext in (".qsp", ".gam"):
         return QspHandler()
     if ext in (".ini", ".properties", ".cfg", ".lang"):
@@ -7698,6 +7703,7 @@ ENGINE_PRESETS = {
     "tyrano": ("TyranoScript / TyranoBuilder", "none"),
     "lamb": ("Rolling Crown (HTML / Electron)", "none"),
     "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
+    "artemis": ("Artemis Engine (root.pfs)", "reshape_reverse"),
     "wolf": ("WOLF RPG Editor", "reshape_reverse"),
     "libgdx": ("Java / libGDX (حزمة ترجمة)", "reshape_reverse"),
     "construct": ("Construct 2 / 3 (HTML5)", "none"),
@@ -7951,6 +7957,10 @@ def detect_game(folder):
         return res("wolf", wf or [], why)
     # --- Kirikiri / KAG ---
     r = detect_kirikiri(f, names)
+    if r:
+        return r
+    # --- Artemis Engine (root.pfs) ---
+    r = detect_artemis(f, names)
     if r:
         return r
     # --- AliceSoft System 4 (Dohna Dohna، Rance X …) ---
@@ -9851,6 +9861,8 @@ def engine_pre_prepare(info, log=print):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as o:
                     o.write(pck_read(info["pck"], idx[p]))
+    if info.get("artemis_src"):  # Artemis: نصوص القصة من أرشيفات root.pfs إلى مجلد عمل
+        artemis_prepare(info, log)
     if info.get("kag_src"):  # Kirikiri: نستخرج النصوص بترميز UTF-8 إلى مجلد عمل
         work = info["work"]
         if not os.path.isdir(work):
@@ -9926,6 +9938,8 @@ def engine_post_finish(info, log=print):
                 repl[p] = open(fp, "rb").read()
         if repl:
             pck_rewrite(info["pck"], repl, log)
+    if info.get("artemis_src") and info.get("work"):
+        artemis_finish(info, log)
     if info.get("kag_src") and info.get("work"):
         # Kirikiri يقرأ أرشيفات الترقيع تلقائياً: نضع النصوص المعرّبة في أرشيف خاص بنا (UTF-16 كما يحب المحرك)
         root, work = info["root"], info["work"]
@@ -10280,6 +10294,332 @@ def restore_original(folder):
     return n
 
 
+# ================= Artemis Engine (أرشيفات ‎root.pfs‎ + نصوص ‎scenario/*.txt‎) =================
+# المحرك يحمّل root.pfs ثم root.pfs.000، root.pfs.001 … والأحدث يغلب: نكتب أرشيفاً جديداً بعد آخر أرشيف فيه
+# النصوص المعرّبة وخطاً فيه الحروف العربية، فلا نلمس ملفات اللعبة.
+# نسخ Artemis القديمة تقرأ النصوص بترميز Shift-JIS فقط: الحروف العربية (بأشكالها المتصلة) تُكتب بحروف كانجي نادرة،
+# وفي الخط الذي نضعه مكان خط اللعبة ترسم هذه الحروف أشكالاً عربية.
+ARTEMIS_TEXT_DIRS = ("scenario/",)
+ARTEMIS_MARK = "arabizer.txt"
+ARTEMIS_WORK_EXT = ".artemis"
+
+
+def pfs_list(path):
+    """فهرس أرشيف PFS (الإصدار pf2: بلا تشفير). يعيد (الإصدار، [{name, off, size}])."""
+    import struct
+    with open(path, "rb") as f:
+        head = f.read(15)
+        if head[:3] != b"pf2":
+            return head[:3].decode("latin-1"), []
+        isz, _res, cnt = struct.unpack("<III", head[3:15])
+        data = f.read(isz - 8)
+    out, p = [], 0
+    for _ in range(cnt):
+        n = struct.unpack_from("<I", data, p)[0]
+        p += 4
+        name = data[p:p + n].decode("cp932", "replace").replace("\\", "/")
+        p += n
+        _a, _b, _c, off, size = struct.unpack_from("<5I", data, p)
+        p += 20
+        out.append({"name": name, "off": off, "size": size})
+    return "pf2", out
+
+
+def pfs_read(path, e):
+    with open(path, "rb") as f:
+        f.seek(e["off"])
+        return f.read(e["size"])
+
+
+def pfs_write(path, files):
+    """أرشيف pf2 جديد: files = {المسار بشرطة /: بايتات}."""
+    import struct
+    names = sorted(files)
+    ent = bytearray()
+    for n in names:
+        nb = n.replace("/", "\\").encode("cp932")
+        ent += struct.pack("<I", len(nb)) + nb + struct.pack("<5I", 0x10, 0, 0, 0, 0)
+    isz = 8 + len(ent)
+    off = 7 + isz
+    p = 0
+    for n in names:
+        p += 4 + len(n.replace("/", "\\").encode("cp932"))
+        struct.pack_into("<II", ent, p + 12, off, len(files[n]))
+        p += 20
+        off += len(files[n])
+    tmp = path + ".arabizer_tmp"
+    with open(tmp, "wb") as o:
+        o.write(b"pf2" + struct.pack("<III", isz, 0, len(names)) + bytes(ent))
+        for n in names:
+            o.write(files[n])
+    os.replace(tmp, path)
+
+
+def artemis_volumes(root, skip=None):
+    """root.pfs ثم root.pfs.000، .001 … بترتيب التحميل (أرشيفنا مستبعد)."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    vols = []
+    for n in names:
+        m = re.match(r"(?i)root\.pfs(?:\.(\d+))?$", n)
+        if m and n != skip:
+            vols.append((-1 if m.group(1) is None else int(m.group(1)), n))
+    return [os.path.join(root, n) for _, n in sorted(vols)]
+
+
+def _artemis_own(root):
+    try:
+        return open(os.path.join(root, BACKUP_DIR, "artemis_patch.txt"), encoding="utf-8").read().strip() or None
+    except OSError:
+        return None
+
+
+def artemis_index(root):
+    """{المسار: (الأرشيف، المدخل)} — الأرشيف الأحدث يغلب."""
+    own = _artemis_own(root)
+    idx = {}
+    for v in artemis_volumes(root, skip=own):
+        try:
+            ver, ents = pfs_list(v)
+        except Exception:  # noqa
+            continue
+        if any(e["name"] == ARTEMIS_MARK for e in ents):
+            continue  # أرشيف كتبناه سابقاً (حتى لو ضاع سجله)
+        for e in ents:
+            idx[e["name"]] = (v, e)
+    return idx
+
+
+def _artemis_decode(raw):
+    for enc in ("utf-8-sig", "cp932"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("cp932", "replace")
+
+
+def detect_artemis(f, names):
+    if not any(n.lower() == "root.pfs" for n in names):
+        return None
+    try:
+        with open(os.path.join(f, next(n for n in names if n.lower() == "root.pfs")), "rb") as fh:
+            ver = fh.read(3)
+    except OSError:
+        return None
+    base = {"engine": "artemis", "label": ENGINE_PRESETS["artemis"][0], "root": f, "files": []}
+    if ver != b"pf2":
+        return dict(base, note="أرشيفات هذه اللعبة (Artemis بصيغة %s) مشفّرة، ولا يدعمها البرنامج بعد.\n"
+                               "استخدم «ترجمة الشاشة» من صفحة اللعبة، وأرسل «تقرير مشكلة» لندعمها."
+                               % ver.decode("latin-1", "replace"))
+    idx = artemis_index(f)
+    src = sorted(n for n in idx if n.lower().endswith(".txt") and n.lower().startswith(ARTEMIS_TEXT_DIRS))
+    if not src:
+        return dict(base, note="لم أجد نصوص القصة (scenario) داخل أرشيفات Artemis.")
+    work = os.path.join(f, "_arabizer_work", "artemis")
+    return dict(base, note="", files=[os.path.join(work, *k.split("/")) + ARTEMIS_WORK_EXT for k in src],
+                artemis_src=src, work=work)
+
+
+def artemis_prepare(info, log=print):
+    """يستخرج نصوص القصة بترميز UTF-8 إلى مجلد عمل (ملفات ‎.artemis‎ يقرؤها ArtemisHandler)."""
+    root, work = info["root"], info["work"]
+    if not os.path.isdir(work):
+        _record_installed(root, [os.path.relpath(os.path.dirname(work), root)])
+    idx = artemis_index(root)
+    files = []
+    for k in info["artemis_src"]:
+        dst = os.path.join(work, *k.split("/")) + ARTEMIS_WORK_EXT
+        files.append(dst)
+        if not os.path.exists(dst) and k in idx:
+            txt = _artemis_decode(pfs_read(*idx[k]))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst + ".tmp", "w", encoding="utf-8", newline="") as o:
+                o.write(txt)
+            os.replace(dst + ".tmp", dst)
+    info["files"] = files
+    log("Artemis: استُخرج %d ملف نصوص" % len(files))
+
+
+_ART_TAG = re.compile(r'\[(?:"[^"\n]*"|[^\[\]"\n])*\]')  # أوامر بقيم فيها أقواس: [&autoinsert command="[行頭]"]
+_ART_RUBY = re.compile(r"\[ruby\s+text=\"[^\"]*\"\]([^\[]*)\[/ruby\]")
+_ART_ATTR = re.compile(r"(\[(?:title|sel_text)\b[^\]]*?\btext=\")([^\"]*)(\")")
+_ART_NAME = re.compile(r"^(\s*#name\s+)([^,\n]+)(,.*)?$")
+
+
+class ArtemisHandler(Handler):
+    """نصوص Artemis: كل مجموعة أسطر متتالية بين الأوامر رسالة واحدة، واسم المتحدث في ‎#name الاسم،المعرّف‎،
+    وعناوين المشاهد ونصوص الخيارات في الخاصية text."""
+    name = "Artemis"
+
+    def _units(self, lines):
+        """يعيد [(النوع، المفتاح، أرقام الأسطر، النص)]."""
+        out, block, in_lua, nb = [], [], False, 0
+
+        def flush():
+            nonlocal block, nb
+            if block:
+                txt = [lines[i].strip() for i in block]
+                joiner = " " if re.search(r"[A-Za-z]", "".join(txt)) else ""
+                out.append(("b", "b%d" % nb, list(block), joiner.join(_ART_RUBY.sub(r"\1", t) for t in txt)))
+                nb += 1
+                block = []
+        for i, ln in enumerate(lines):
+            s = ln.strip()
+            low = s.lower()
+            if in_lua:
+                if low.startswith("[/lua]"):
+                    in_lua = False
+                continue
+            if low.startswith("[lua]"):
+                flush()
+                in_lua = True
+                continue
+            if not s or s.startswith(("//", "*", ";")):
+                flush()
+                continue
+            if s.startswith("#"):
+                flush()
+                m = _ART_NAME.match(ln)
+                if m and not m.group(2).strip().startswith("『"):
+                    out.append(("n", "n%d" % i, [i], m.group(2).strip()))
+                continue
+            if s.startswith("["):
+                rest = _ART_TAG.sub("", s).strip()
+                if not rest:  # سطر أوامر فقط (قد يحمل عنوان مشهد أو نص خيار)
+                    flush()
+                    for k, m in enumerate(_ART_ATTR.finditer(ln)):
+                        if re.search(r"\w", m.group(2)):
+                            out.append(("a", "a%d.%d" % (i, k), [i], m.group(2)))
+                    continue
+            block.append(i)
+        flush()
+        return out
+
+    def extract(self, path):
+        txt, _ = _read_text(path)
+        return [(key, t) for kind, key, _ln, t in self._units(txt.split("\n")) if t.strip()]
+
+    def write(self, path, out_path, tr):
+        txt, bom = _read_text(path)
+        lines = txt.split("\n")
+        repl = {}
+        for kind, key, nos, _t in self._units(lines):
+            v = tr.get(key)
+            if v is None:
+                continue
+            if kind == "n":
+                m = _ART_NAME.match(lines[nos[0]])
+                repl[nos[0]] = [m.group(1) + v.replace(",", "،").replace("\n", " ") + (m.group(3) or "")]
+            elif kind == "a":
+                k = int(key.split(".")[1])
+                ms = list(_ART_ATTR.finditer(lines[nos[0]]))
+                m = ms[k]
+                ln = lines[nos[0]]
+                repl[nos[0]] = [ln[:m.start(2)] + v.replace("\"", "”").replace("\n", " ") + ln[m.end(2):]]
+            else:
+                lead = re.match(r"\s*", lines[nos[0]]).group(0)
+                new = []
+                for x in v.split("\n"):
+                    x = x.strip()
+                    if x[:1] in ("/", "*", "#", ";", "["):
+                        x = " " + x  # لا يُقرأ السطر أمراً
+                    new.append(lead + x)
+                repl[nos[0]] = new
+                for i in nos[1:]:
+                    repl[i] = []
+        out = []
+        for i, ln in enumerate(lines):
+            out.extend(repl.get(i, [ln]))
+        _write_text(out_path, "\n".join(out), bom)
+
+
+def _artemis_pool(avoid):
+    """حروف كانجي نادرة (المستوى الثاني في Shift-JIS) لا تظهر في نصوص اللعبة، بديلاً عن الحروف العربية."""
+    out = []
+    for lead in range(0xEA, 0xE0 - 1, -1):
+        for trail in list(range(0x40, 0x7F)) + list(range(0x80, 0xFD)):
+            try:
+                ch = bytes((lead, trail)).decode("cp932")
+            except UnicodeDecodeError:
+                continue
+            if len(ch) == 1 and "\u4e00" <= ch <= "\u9fff" and ch not in avoid:
+                out.append(ch)
+    return out
+
+
+def artemis_encode(texts, avoid):
+    """يحوّل النصوص المعرّبة إلى Shift-JIS: كل حرف عربي ← حرف كانجي بديل. يعيد ({المسار: بايتات}، {بديل: عربي})."""
+    ar = sorted({ch for t in texts.values() for ch in t
+                 if "\u0600" <= ch <= "\u06ff" or "\ufb50" <= ch <= "\ufdff" or "\ufe70" <= ch <= "\ufeff"})
+    pool = _artemis_pool(avoid)
+    if len(ar) > len(pool):
+        raise RuntimeError("حروف عربية أكثر من البدائل المتاحة")
+    fwd = dict(zip(ar, pool))
+    out = {}
+    for k, t in texts.items():
+        t = "".join(fwd.get(ch, ch) for ch in t.replace("\u200f", "").replace("\u200e", "").replace("\u202d", ""))
+        out[k] = t.replace("\r\n", "\n").replace("\n", "\r\n").encode("cp932", "replace")
+    return out, {ph: a for a, ph in fwd.items()}
+
+
+def artemis_msg_patch(raw):
+    """طبقة الرسائل: محاذاة لليمين، وبلا تقارب الحروف (kerning) الذي يدخل الحروف العربية المتصلة في بعضها."""
+    t = _artemis_decode(raw)
+    t2 = re.sub(r'(\balign\s*=\s*")left(")', r"\1right\2", t)
+    t2 = re.sub(r'(\bkerning\s*=\s*")-?\d+(")', r"\g<1>0\2", t2)
+    if t2 == t:
+        return None
+    return t2.encode("cp932", "replace")
+
+
+def artemis_finish(info, log=print):
+    """يكتب أرشيف الترقيع: النصوص المعرّبة + خط اللعبة وفيه الحروف العربية + طبقة رسائل لليمين."""
+    root, work = info["root"], info["work"]
+    idx = artemis_index(root)
+    texts = {}
+    for k in info["artemis_src"]:
+        p = os.path.join(work, *k.split("/")) + ARTEMIS_WORK_EXT
+        if os.path.isfile(p):
+            texts[k] = _read_text(p)[0]
+    if not texts:
+        return
+    avoid = set()
+    for n, (v, e) in idx.items():
+        if n.lower().endswith((".txt", ".iet", ".csv", ".ini")):
+            avoid.update(ch for ch in _artemis_decode(pfs_read(v, e)) if "\u4e00" <= ch <= "\u9fff")
+    files, back = artemis_encode(texts, avoid)
+    fonts = sorted(n for n in idx if n.lower().endswith((".ttf", ".otf")))
+    if back and fonts and _ensure_module("fontTools", "fonttools", log):
+        ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
+        for n in fonts:
+            try:
+                nf = font_add_arabic(pfs_read(*idx[n]), ar_font, remap={ord(ph): ord(a) for ph, a in back.items()})
+                if nf:
+                    files[n] = nf
+            except Exception as ex:  # noqa
+                log("Artemis: تعذر إضافة الحروف العربية للخط %s: %s" % (n, friendly_error(ex)))
+    for n in idx:
+        if n.lower() == "system/msg.iet":
+            new = artemis_msg_patch(pfs_read(*idx[n]))
+            if new:
+                files[n] = new
+    files[ARTEMIS_MARK] = ("Game Arabizer %s\r\n" % VERSION).encode("ascii")
+    own = _artemis_own(root)
+    if own and os.path.isfile(os.path.join(root, own)):
+        target = os.path.join(root, own)  # نحدّث أرشيفنا السابق
+    else:
+        nums = [int(m.group(1)) for m in (re.match(r"(?i)root\.pfs\.(\d+)$", n) for n in os.listdir(root)) if m]
+        target = os.path.join(root, "root.pfs.%03d" % (max(nums + [-1]) + 1))
+    pfs_write(target, files)
+    rel = os.path.basename(target)
+    os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
+    with open(os.path.join(root, BACKUP_DIR, "artemis_patch.txt"), "w", encoding="utf-8") as o:
+        o.write(rel)
+    _record_installed(root, [rel])
+    log("Artemis: كُتب أرشيف الترقيع %s (%d ملف، %d حرفاً عربياً)" % (rel, len(files), len(back)))
 # =====================================================================
 # ألعاب Java / libGDX بنظام «حزم الترجمة» (Tales of Androgyny وأمثالها)
 # =====================================================================
@@ -13630,12 +13970,13 @@ def _uf_cff_to_glyf(font):
     font.sfntVersion = "\x00\x01\x00\x00"
 
 
-def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
+def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False, remap=None):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
     keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
     استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
     يعيد بيانات الخط الجديد أو None إن لم ينقص شيء (أو كان الخط العربي نفسه بلا glyf).
-    خطوط CFF تُحوَّل أولاً إلى TrueType."""
+    خطوط CFF تُحوَّل أولاً إلى TrueType.
+    remap: {رمز بديل: رمز عربي} — يرسم الحرف البديل بشكل الحرف العربي (محركات لا تقرأ إلا Shift-JIS مثل Artemis)."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
@@ -13674,6 +14015,9 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
             if (any(a <= cp <= b for a, b in UF_AR_RANGES) and not (keep_existing and cp in bc))
             or (cp in extra and cp not in bc)}
+    if remap is not None:
+        acm = ar.getBestCmap() or {}
+        want = {ph: acm[a] for ph, a in remap.items() if a in acm}
     if not want:
         return None
     order = list(base.getGlyphOrder())
@@ -28579,7 +28923,7 @@ def load_project(folder, cb=None):
     return info, proj
 
 
-AUTO_WRAP = {"rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF, "libgdx": 60, "love": 45, "rm2k": 36, "pgmmv": 40}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
+AUTO_WRAP = {"artemis": 40, "rpgmaker": 40, "rgss": 36, "wolf": AUTO_WRAP_WOLF, "libgdx": 60, "love": 45, "rm2k": 36, "pgmmv": 40}  # طول السطر التقريبي في نافذة الحوار (حرف) لكل محرك
 
 
 def cfg_wrap(cfg):
@@ -51932,7 +52276,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 144), ('core/telemetry.py', 425), ('core/safe_archive.py', 679), ('core/arabic_text.py', 826), ('engines/formats_basic.py', 1301), ('engines/renpy_qsp_formats.py', 1729), ('engines/rgss_formats.py', 2469), ('engines/twine_tyrano_godot_formats.py', 3675), ('engines/more_engines.py', 4062), ('engines/web_story.py', 4824), ('engines/gamemaker.py', 5049), ('engines/system4.py', 5629), ('engines/electron_js.py', 6020), ('engines/pgmmv.py', 6478), ('translation/translator.py', 6818), ('engines/presets_detect.py', 7684), ('engines/html_unreal_wolf.py', 8149), ('engines/godot_kirikiri.py', 9493), ('engines/libgdx_java.py', 10283), ('platform/install_patches.py', 10970), ('engines/unity_infile.py', 12103), ('engines/fonts_live_hooks.py', 14075), ('engines/renpy_runtime.py', 15689), ('engines/renpy_web.py', 16687), ('translation/original_mode.py', 16791), ('translation/names_live_server.py', 16940), ('translation/controller.py', 17549), ('library/library.py', 18523), ('library/covers_sgdb.py', 19496), ('library/youtube.py', 20609), ('library/versions_discovery.py', 20751), ('library/stores.py', 21330), ('library/storage.py', 22411), ('library/downloads.py', 22603), ('library/dl_engine.py', 23217), ('library/game_versions.py', 23652), ('library/shops.py', 23830), ('runners/wine_nwjs.py', 24407), ('runners/qsp_mkxp.py', 25256), ('runners/godot_runner.py', 26603), ('runners/love_nw_runner.py', 26745), ('runners/electron_runner.py', 26926), ('support/reports.py', 27043), ('engines/renpy_sdk_xunity.py', 27759), ('translation/arabize_game.py', 28359), ('screen/screen_core.py', 28830), ('ui/cli.py', 30785), ('ui/tk_gui.py', 30855), ('ui/qt_config.py', 31420), ('ui/qt_start.py', 31953), ('ui/widgets_basic.py', 32140), ('ui/widgets_pages.py', 34132), ('bigscreen/big_shelf.py', 35990), ('ui/screen_overlay.py', 36308), ('ui/web_portal.py', 37090), ('ui/main_window.py', 37141), ('bigscreen/main_bigscreen.py', 37482), ('ui/main_library.py', 37622), ('ui/main_game_page.py', 38398), ('ui/main_game_quality.py', 39425), ('ui/main_operations.py', 39590), ('ui/main_downloads.py', 40899), ('ui/main_game_update.py', 41497), ('ui/main_play.py', 41750), ('ui/main_screen.py', 42304), ('update/main_update.py', 42840), ('ui/main_accounts_media.py', 42985), ('ui/main_stores.py', 43781), ('ui/main_shops.py', 44488), ('ui/main_web.py', 45157), ('ui/main_pages.py', 45426), ('ui/main_settings_extra.py', 46545), ('ui/main_nav.py', 47075), ('ui/main_jobs.py', 47285), ('ui/main_editor.py', 48056), ('ui/main_shared.py', 48434), ('bigscreen/gamepad.py', 48760), ('ui/qt_run.py', 49897), ('update/runtime_update.py', 50074), ('update/web_helper.py', 50289), ('update/sync.py', 50828), ('library/shared_library.py', 51058), ('update/icons.py', 51474), ('update/launch.py', 51936)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 147), ('core/telemetry.py', 428), ('core/safe_archive.py', 682), ('core/arabic_text.py', 829), ('engines/formats_basic.py', 1304), ('engines/renpy_qsp_formats.py', 1732), ('engines/rgss_formats.py', 2472), ('engines/twine_tyrano_godot_formats.py', 3678), ('engines/more_engines.py', 4067), ('engines/web_story.py', 4829), ('engines/gamemaker.py', 5054), ('engines/system4.py', 5634), ('engines/electron_js.py', 6025), ('engines/pgmmv.py', 6483), ('translation/translator.py', 6823), ('engines/presets_detect.py', 7689), ('engines/html_unreal_wolf.py', 8159), ('engines/godot_kirikiri.py', 9503), ('engines/artemis.py', 10297), ('engines/libgdx_java.py', 10623), ('platform/install_patches.py', 11310), ('engines/unity_infile.py', 12443), ('engines/fonts_live_hooks.py', 14419), ('engines/renpy_runtime.py', 16033), ('engines/renpy_web.py', 17031), ('translation/original_mode.py', 17135), ('translation/names_live_server.py', 17284), ('translation/controller.py', 17893), ('library/library.py', 18867), ('library/covers_sgdb.py', 19840), ('library/youtube.py', 20953), ('library/versions_discovery.py', 21095), ('library/stores.py', 21674), ('library/storage.py', 22755), ('library/downloads.py', 22947), ('library/dl_engine.py', 23561), ('library/game_versions.py', 23996), ('library/shops.py', 24174), ('runners/wine_nwjs.py', 24751), ('runners/qsp_mkxp.py', 25600), ('runners/godot_runner.py', 26947), ('runners/love_nw_runner.py', 27089), ('runners/electron_runner.py', 27270), ('support/reports.py', 27387), ('engines/renpy_sdk_xunity.py', 28103), ('translation/arabize_game.py', 28703), ('screen/screen_core.py', 29174), ('ui/cli.py', 31129), ('ui/tk_gui.py', 31199), ('ui/qt_config.py', 31764), ('ui/qt_start.py', 32297), ('ui/widgets_basic.py', 32484), ('ui/widgets_pages.py', 34476), ('bigscreen/big_shelf.py', 36334), ('ui/screen_overlay.py', 36652), ('ui/web_portal.py', 37434), ('ui/main_window.py', 37485), ('bigscreen/main_bigscreen.py', 37826), ('ui/main_library.py', 37966), ('ui/main_game_page.py', 38742), ('ui/main_game_quality.py', 39769), ('ui/main_operations.py', 39934), ('ui/main_downloads.py', 41243), ('ui/main_game_update.py', 41841), ('ui/main_play.py', 42094), ('ui/main_screen.py', 42648), ('update/main_update.py', 43184), ('ui/main_accounts_media.py', 43329), ('ui/main_stores.py', 44125), ('ui/main_shops.py', 44832), ('ui/main_web.py', 45501), ('ui/main_pages.py', 45770), ('ui/main_settings_extra.py', 46889), ('ui/main_nav.py', 47419), ('ui/main_jobs.py', 47629), ('ui/main_editor.py', 48400), ('ui/main_shared.py', 48778), ('bigscreen/gamepad.py', 49104), ('ui/qt_run.py', 50241), ('update/runtime_update.py', 50418), ('update/web_helper.py', 50633), ('update/sync.py', 51172), ('library/shared_library.py', 51402), ('update/icons.py', 51818), ('update/launch.py', 52280)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

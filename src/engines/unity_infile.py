@@ -1529,12 +1529,13 @@ def _uf_cff_to_glyf(font):
     font.sfntVersion = "\x00\x01\x00\x00"
 
 
-def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
+def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False, remap=None):
     """يضيف حروف الخط العربي (مع أشكال العرض المربوطة) لخط اللعبة نفسه، فتبقى حروفها اللاتينية كما هي.
     keep_existing: لا نستبدل حروفاً عربية موجودة في الخط (محركات تشكّل النص بجداول الخط نفسه مثل Unreal:
     استبدالها يفصل الحروف لأن قواعد الربط في الخط تعرف حروفه الأصلية فقط) — نضيف الناقص فقط.
     يعيد بيانات الخط الجديد أو None إن لم ينقص شيء (أو كان الخط العربي نفسه بلا glyf).
-    خطوط CFF تُحوَّل أولاً إلى TrueType."""
+    خطوط CFF تُحوَّل أولاً إلى TrueType.
+    remap: {رمز بديل: رمز عربي} — يرسم الحرف البديل بشكل الحرف العربي (محركات لا تقرأ إلا Shift-JIS مثل Artemis)."""
     import copy
     from fontTools.ttLib import TTFont
     base = TTFont(io.BytesIO(base_bytes), lazy=False)
@@ -1573,6 +1574,9 @@ def font_add_arabic(base_bytes, arabic_path, extra_cps=(), keep_existing=False):
     want = {cp: g for cp, g in (ar.getBestCmap() or {}).items()
             if (any(a <= cp <= b for a, b in UF_AR_RANGES) and not (keep_existing and cp in bc))
             or (cp in extra and cp not in bc)}
+    if remap is not None:
+        acm = ar.getBestCmap() or {}
+        want = {ph: acm[a] for ph, a in remap.items() if a in acm}
     if not want:
         return None
     order = list(base.getGlyphOrder())

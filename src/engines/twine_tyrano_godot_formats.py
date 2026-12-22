@@ -352,6 +352,8 @@ def handler_for(path):
         return LambHandler()
     if ext == ".ks":
         return TyranoHandler()
+    if ext == ".artemis":
+        return ArtemisHandler()
     if ext in (".qsp", ".gam"):
         return QspHandler()
     if ext in (".ini", ".properties", ".cfg", ".lang"):

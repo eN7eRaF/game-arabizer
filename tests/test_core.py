@@ -6160,6 +6160,72 @@ class DlEngine(unittest.TestCase):
             self.assertFalse(rx.search(n), n)
 
 
+class ArtemisEngine(unittest.TestCase):
+    """تقرير Busty Mom Impregnation Netori: محرك Artemis (root.pfs + root.pfs.001). النصوص في scenario/*.txt بترميز
+    Shift-JIS؛ نكتب أرشيفاً جديداً بعد آخر أرشيف (الأحدث يغلب): نصوص بحروف بديلة + خط اللعبة يرسمها عربية."""
+
+    SCE = ("//★シーン開始＠0001＠\r\n[&autoinsert target=\"linehead\"  command=\"[行頭]\"]\r\n[title text=\"Encounter\"]\r\n\r\n"
+           "//地\r\nThe moment I first laid eyes on him, I had a gut\r\nfeeling he was my best friend.\r\n\r\n"
+           "#name Hijiri,sei\r\n\"My mama's making tea.\"\r\n\r\n#name 『名前』,zzz\r\n\"Yeah.\"\r\n\r\n"
+           "[lua]\r\nlocal t = \"４月１４日\"\r\n[/lua]\r\n[sel_init name=\"x\"]\r\n[sel_text label=\"a\" text=\"Watch opening\"]\r\n")
+
+    def setUp(self):
+        if not APP._ensure_module("fontTools", "fonttools", lambda m: None):
+            self.skipTest("fontTools غير متوفر")
+
+    def _game(self, name):
+        from fontTools.ttLib import TTFont
+        g = os.path.join(HOME, name)
+        os.makedirs(g, exist_ok=True)
+        font = open(os.path.join(H.REPO, "unity-plugin", "fonts", "NotoSansArabic-Regular.ttf"), "rb").read()
+        APP.pfs_write(os.path.join(g, "root.pfs"), {
+            "scenario/sce0001.txt": "//原文\r\nボクは\r\n".encode("cp932"),
+            "system/msg.iet": "[font\r\n\tface = \"_image/font/VL.ttf\"\r\n\talign = \"left\"\r\n\tkerning = \"-4\"\r\n]".encode("cp932"),
+            "_image/font/VL.ttf": font})
+        APP.pfs_write(os.path.join(g, "root.pfs.001"), {"scenario/sce0001.txt": self.SCE.encode("cp932")})
+        TTFont(io.BytesIO(font))  # الخط سليم
+        return g
+
+    def test_extract_write_and_patch_archive(self):
+        g = self._game("ArtemisGame")
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "artemis")
+        APP.artemis_prepare(info, log=lambda m: None)
+        p = info["files"][0]
+        h = APP.handler_for(p)
+        ents = dict(h.extract(p))
+        self.assertEqual(ents["b0"], "The moment I first laid eyes on him, I had a gut feeling he was my best friend.")
+        self.assertEqual(sorted(v for k, v in ents.items() if k[0] == "n"), ["Hijiri"])  # 『名前』 اسم اللاعب يبقى
+        self.assertIn("Encounter", ents.values())
+        self.assertIn("Watch opening", ents.values())
+        self.assertFalse(any("４月" in v or "command" in v for v in ents.values()), ents)  # [lua] والأوامر لا تُترجم
+        tr = {k: APP.arabize("نص عربي للتجربة، طويل قليلاً حتى ينقسم", "reshape_reverse", 20) for k in ents}
+        h.write(p, p, tr)
+        with mock.patch.object(APP, "_cached", lambda *a, **k: os.path.join(H.REPO, "unity-plugin", "fonts",
+                                                                            "NotoSansArabic-Regular.ttf")):
+            APP.artemis_finish(info, log=lambda m: None)
+        own = os.path.join(g, "root.pfs.002")
+        ver, ents2 = APP.pfs_list(own)
+        d = {e["name"]: e for e in ents2}
+        self.assertEqual(set(d), {"scenario/sce0001.txt", "_image/font/VL.ttf", "system/msg.iet", APP.ARTEMIS_MARK})
+        txt = APP.pfs_read(own, d["scenario/sce0001.txt"]).decode("cp932")
+        self.assertIn('[&autoinsert target="linehead"  command="[行頭]"]', txt)
+        self.assertIn("#name 『名前』,zzz", txt)
+        self.assertIn('local t = "４月１４日"', txt)
+        self.assertFalse(re.search(r"[A-Za-z]{4,}", re.sub(r"\[[^\]]*\]|#name|local|sei|zzz|lua", "", txt)), txt)
+        from fontTools.ttLib import TTFont
+        cm = TTFont(io.BytesIO(APP.pfs_read(own, d["_image/font/VL.ttf"]))).getBestCmap()
+        ph = {c for c in txt if "\u4e00" <= c <= "\u9fff"} - set(self.SCE)
+        self.assertTrue(ph and all(cm.get(ord(c), "").startswith("ar.") for c in ph))
+        msg = APP.pfs_read(own, d["system/msg.iet"]).decode("cp932")
+        self.assertIn('align = "right"', msg)
+        self.assertIn('kerning = "0"', msg)
+        # إعادة التعريب: أرشيفنا لا يُقرأ مصدراً، ويُحدَّث بدل إنشاء آخر
+        info2 = APP.detect_game(g)
+        self.assertEqual(APP.artemis_index(g)["scenario/sce0001.txt"][0], os.path.join(g, "root.pfs.001"))
+        self.assertEqual(len(info2["files"]), 1)
+
+
 class RenpyRpaPatch(unittest.TestCase):
     """باتش Ren'Py من ملف ‎.rpa‎ واحد (مثل «ipatch 0.20.16.rpa»): يوضع في مجلد game، وفي نسخة الماك داخل
     التطبيق (Contents/Resources/autorun/game)، وملف الشرح لا يُنسخ، وينبَّه إن ذكر اسمه إصداراً غير إصدار اللعبة."""

@@ -16,6 +16,7 @@ ENGINE_PRESETS = {
     "tyrano": ("TyranoScript / TyranoBuilder", "none"),
     "lamb": ("Rolling Crown (HTML / Electron)", "none"),
     "kirikiri": ("Kirikiri / KAG (吉里吉里)", "reshape_reverse"),
+    "artemis": ("Artemis Engine (root.pfs)", "reshape_reverse"),
     "wolf": ("WOLF RPG Editor", "reshape_reverse"),
     "libgdx": ("Java / libGDX (حزمة ترجمة)", "reshape_reverse"),
     "construct": ("Construct 2 / 3 (HTML5)", "none"),
@@ -269,6 +270,10 @@ def detect_game(folder):
         return res("wolf", wf or [], why)
     # --- Kirikiri / KAG ---
     r = detect_kirikiri(f, names)
+    if r:
+        return r
+    # --- Artemis Engine (root.pfs) ---
+    r = detect_artemis(f, names)
     if r:
         return r
     # --- AliceSoft System 4 (Dohna Dohna، Rance X …) ---
