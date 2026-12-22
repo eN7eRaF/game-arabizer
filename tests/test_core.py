@@ -1793,6 +1793,32 @@ class RpgmRewrapLro(unittest.TestCase):
         self.assertEqual(out, ["\u202d\ufee6\ufedc\ufedf\ufeed", "\u202d\ufee6\ufedc", "Hello"])
 
 
+class RpgmLiveJapanese(unittest.TestCase):
+    """تقرير Miyuki-san: نصوص إضافات اللعبة اليابانية (القوائم والألعاب المصغّرة) بقيت يابانية: الترجمة الحية
+    كانت تتجاهل كل نص بلا حروف لاتينية، ولا ترى ما يُرسم على اللوحة مباشرة."""
+
+    def test_japanese_sent_and_canvas(self):
+        import shutil as _sh
+        import subprocess as _sp
+        if not _sh.which("node"):
+            self.skipTest("node غير متاح")
+        js = APP.RPGM_LIVE_JS.replace("__PORT__", "1").replace("__MODE__", "reshape_reverse_lro") \
+            .replace("__WRAP__", "0").replace("__NAMES__", "{}")
+        prog = ("var window={};var sent=[];var drawn=[];function Bitmap(){};Bitmap.prototype.drawText=function(t){drawn.push(t)};"
+                "function CanvasRenderingContext2D(){};CanvasRenderingContext2D.prototype.fillText=function(t){drawn.push(t)};"
+                "var XMLHttpRequest=function(){var me=this;this.open=function(m,u,a){me.u=u;me.a=a};"
+                "this.send=function(){var q=decodeURIComponent(me.u.split('text=')[1]);sent.push(q);"
+                "if(!me.a){me.status=200;me.responseText='\\uFEE6'}}};\n" + js +
+                "\nvar c=new CanvasRenderingContext2D();c.fillText('家事 4/4');c.fillText('A');c.fillText('Score 10');"
+                "var b=new Bitmap();b.drawText('おつかい');"
+                "console.log(JSON.stringify({sent:sent,want:[window.Arabizer_tr('\\\\N<ミユキ>…',true)]}));process.exit(0);")
+        r = _sp.run(["node", "-e", prog], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["sent"], ["家事 4/4", "おつかい"])  # اللاتيني على اللوحة لا يُرسل من هنا
+        self.assertEqual(out["want"], ["\\N<ミユキ>…"])  # رموز واسم فقط: لا شيء يُترجم
+
+
 class RpgmSpeakerTag(unittest.TestCase):
     """Demonheart: Hunters: إضافة الحوار تقرأ «[الاسم]: النص»، وتحذف فواصل الأسطر ثم تلفّ بنفسها:
     ظهرت لوحة الاسم فارغة، وأسطر الجملة متداخلة."""

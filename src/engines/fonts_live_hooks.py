@@ -84,7 +84,10 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
     var PORT = __PORT__, MODE = "__MODE__", WRAP = __WRAP__, NAMES = __NAMES__;
     var cache = {}, pending = {}, dirty = false, lastFail = 0;
     var AR = /[؀-ۿﭐ-﷿ﹰ-﻿]/;
-    var WORD = /[A-Za-z]{2,}/;
+    // كلمة لاتينية أو أي حرف ياباني/صيني/كوري: نصوص إضافات اللعبة اليابانية كانت تُترك لأنها بلا حروف لاتينية
+    // (تقرير Miyuki-san: «نصوص تظهر بالياباني لم تترجم»)
+    var WORD = /[A-Za-z]{2,}|[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F\uAC00-\uD7AF]/;
+    var CJK = /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F\uAC00-\uD7AF]/;
     function bare(s) {
         return s.replace(/\\[A-Za-z]+\d*\[[^\]]*\]|\\[A-Za-z]+\d*<[^>]*>|\\[{}\\.|!><^$G]|\\[A-Za-z]{1,3}/g, " ");
     }
@@ -295,6 +298,22 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
             if (typeof t === "string" && t.charAt(0) !== "\u202D" && PF.test(t)) { arguments[0] = "\u202D" + t; }
             return _draw.apply(this, arguments);
         };
+    }
+    // إضافات ترسم على اللوحة مباشرة (الألعاب المصغّرة وواجهاتها): نترجم النص الياباني/الصيني فقط هنا،
+    // فاللاتيني يمر عبر Bitmap.drawText أعلاه، ونص الرسالة الذي يُرسم حرفاً حرفاً لا يُرسل للترجمة
+    if (typeof CanvasRenderingContext2D !== "undefined") {
+        ["fillText", "strokeText", "measureText"].forEach(function (fn) {
+            var orig = CanvasRenderingContext2D.prototype[fn];
+            CanvasRenderingContext2D.prototype[fn] = function (text) {
+                if (typeof text === "string" && text.length > 1 && CJK.test(text)) {
+                    var t = tr(text, false);
+                    if (t !== text) {
+                        arguments[0] = t.charAt(0) === "\u202D" || !PF.test(t) ? t : "\u202D" + t;
+                    }
+                }
+                return orig.apply(this, arguments);
+            };
+        });
     }
     if (typeof Window_Base !== "undefined") {
         var _dte = Window_Base.prototype.drawTextEx;
