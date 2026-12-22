@@ -18,6 +18,21 @@ def upd_f95_thread(url):
     return m.group(1) if m else None
 
 
+def f95_lib_game(tid):
+    """مسار لعبة المكتبة التي جاءت من موضوع F95zone هذا، أو None."""
+    ents = lib_load() or []
+    for e in (ents.values() if isinstance(ents, dict) else ents):
+        if isinstance(e, dict) and tid and upd_f95_thread(e.get("page_url")) == str(tid) and os.path.isdir(e.get("path") or ""):
+            return e["path"]
+    return None
+
+
+def f95_lib_threads():
+    ents = lib_load() or []
+    return sorted({t for e in (ents.values() if isinstance(ents, dict) else ents) if isinstance(e, dict)
+                   for t in [upd_f95_thread(e.get("page_url"))] if t})
+
+
 def game_update_source(entry):
     """من أين تُنزَّل النسخة الجديدة: "f95" (المتجر المدمج)، "itch" (المتصفح ثم يُلتقط الملف)، أو None."""
     url = (entry or {}).get("page_url") or ""

@@ -3731,11 +3731,12 @@ class DownloadManager(unittest.TestCase):
         adir = APP.dl_archive_dir("itch", "Tiny Game")
         part = os.path.join(adir, "game-v1.zip.part")
         self.assertTrue(os.path.isfile(part))
-        have = os.path.getsize(part)
+        have = APP.dl_part_done(part)
         self.assertGreater(have, 0)
         del self.ranges[:]
         path, msg = APP.dl_run("itch:7", lambda: False)
-        self.assertEqual(self.ranges, ["bytes=%d-" % have])  # استُؤنف من حيث توقف
+        total = len(self.files["/v1.zip"])
+        self.assertEqual(self.ranges, ["bytes=0-", "bytes=%d-%d" % (have, total - 1)])  # فحص الحجم، ثم استؤنف من حيث توقف
         self.assertTrue(os.path.isfile(os.path.join(path, "Game", "game.sh")), msg)
         with open(os.path.join(adir, "game-v1.zip"), "rb") as f:
             self.assertEqual(f.read(), self.files["/v1.zip"])  # الملف المحمّل باقٍ وسليم
@@ -5899,6 +5900,244 @@ class GameVersionsUpdate(unittest.TestCase):
         self.assertEqual([APP.lib_part_label(x) for x in APP.lib_group_members(APP.lib_get(newer))], ["v0.67", "v0.66", "v0.65"])
         for q in (old, new, newer):
             APP.lib_remove(q)
+
+
+class _RangeServer:
+    """خادم HTTP محلي لفحص محرك التنزيل: أجزاء (Range)، قطع الاتصال في المنتصف، رفض اتصالات إضافية، رابط منتهٍ."""
+
+    def __init__(self, data, ranges=True):
+        import http.server
+        import socketserver
+        self.data, self.ranges = data, ranges
+        self.etag = '"v1"'
+        self.drop_after = {}  # رقم الطلب ← يقطع بعد كم بايت
+        self.max_conc = 0  # 0 = بلا حد؛ وإلا 503 لما زاد
+        self.expire_after = None  # بعد كم طلب يرد 403
+        self.html = False
+        self.slow = 0.0  # ثوانٍ لكل 64 كيلوبايت (ليُلحَق إيقاف التنزيل في منتصفه)
+        self.n = 0
+        self.conc = 0
+        self.ranges_seen = []
+        self.lock = threading.Lock()
+        srv = self
+
+        class H_(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                with srv.lock:
+                    srv.n += 1
+                    n = srv.n
+                    srv.conc += 1
+                    conc = srv.conc
+                try:
+                    if srv.expire_after is not None and n > srv.expire_after:
+                        return self._plain(403)
+                    if srv.max_conc and conc > srv.max_conc:
+                        return self._plain(503)
+                    if srv.html:
+                        body = b"<html>wait</html>"
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    d = srv.data
+                    rg = self.headers.get("Range")
+                    a, b = 0, len(d)
+                    if rg and srv.ranges:
+                        m = re.match(r"bytes=(\d+)-(\d*)", rg)
+                        a = int(m.group(1))
+                        b = int(m.group(2)) + 1 if m.group(2) else len(d)
+                        srv.ranges_seen.append((a, b))
+                        self.send_response(206)
+                        self.send_header("Content-Range", "bytes %d-%d/%d" % (a, b - 1, len(d)))
+                    else:
+                        self.send_response(200)
+                    self.send_header("Content-Length", str(b - a))
+                    self.send_header("ETag", srv.etag)
+                    self.send_header("Content-Type", "application/zip")
+                    self.end_headers()
+                    cut = srv.drop_after.get(n)
+                    body = d[a:b]
+                    if cut is not None:
+                        self.wfile.write(body[:cut])
+                        self.wfile.flush()
+                        self.connection.shutdown(2)
+                        return
+                    for i in range(0, len(body), 65536):
+                        self.wfile.write(body[i:i + 65536])
+                        if srv.slow:
+                            time.sleep(srv.slow)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    with srv.lock:
+                        srv.conc -= 1
+
+            def _plain(self, code):
+                self.send_response(code)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        class T(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+        self.httpd = T(("127.0.0.1", 0), H_)
+        self.url = "http://127.0.0.1:%d/game.zip" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class DlEngine(unittest.TestCase):
+    """محرك التنزيل على طريقة IDM: عدة اتصالات، استئناف بعد إيقاف أو انقطاع، تغيّر الملف، رفض الاتصالات الإضافية،
+    خادم بلا أجزاء، رابط منتهٍ، صفحة ويب بدل الملف، وفحص الأرشيف."""
+
+    @classmethod
+    def setUpClass(cls):
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("game/data.bin", os.urandom(9 * 1024 * 1024))
+        cls.data = buf.getvalue()
+        cls.patches = [mock.patch.object(APP, "DL_BACKOFF", (0.05, 0.1)), mock.patch.object(APP, "DL_STALL", 5)]
+        for p_ in cls.patches:
+            p_.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        for p_ in cls.patches:
+            p_.stop()
+
+    def setUp(self):
+        self.srv = _RangeServer(self.data)
+        self.d = tempfile.mkdtemp(dir=HOME)
+        self.dest = os.path.join(self.d, "game.zip")
+
+    def tearDown(self):
+        self.srv.close()
+
+    def _read(self):
+        with open(self.dest, "rb") as f:
+            return f.read()
+
+    def test_parallel_and_dynamic_split(self):
+        APP.dl_engine_fetch(self.srv.url, self.dest)
+        self.assertEqual(self._read(), self.data)
+        self.assertGreaterEqual(len(self.srv.ranges_seen), 4, self.srv.ranges_seen)
+        self.assertFalse(os.path.exists(self.dest + ".part.json"))
+        self.assertFalse(APP.dl_archive_broken(self.dest))
+
+    def test_stop_then_resume_keeps_parts(self):
+        self.srv.slow = 0.01
+        seen = []
+
+        def prog(a, b):
+            seen.append(a)
+        with self.assertRaises(APP.DlStopped):
+            APP.dl_engine_fetch(self.srv.url, self.dest, prog, stop=lambda: bool(seen) and seen[-1] > 3 << 20)
+        self.assertTrue(os.path.isfile(self.dest + ".part.json"))
+        done = APP.dl_part_done(self.dest + ".part")
+        self.assertGreater(done, 0)
+        self.assertLess(done, len(self.data))
+        self.assertEqual(APP.dl_dir_done(self.d), done)
+        n0 = len(self.srv.ranges_seen)
+        self.srv.slow = 0
+        APP.dl_engine_fetch(self.srv.url, self.dest)
+        self.assertEqual(self._read(), self.data)
+        later = self.srv.ranges_seen[n0 + 1:]  # بعد طلب الفحص الأول: لا جزء يبدأ من الصفر من جديد
+        self.assertTrue(later and all(a > 0 for a, _b in later), later)
+
+    def test_connection_drops_retry(self):
+        for n in (2, 3, 4):
+            self.srv.drop_after[n] = 100000
+        notes = []
+        APP.dl_engine_fetch(self.srv.url, self.dest, status=notes.append)
+        self.assertEqual(self._read(), self.data)
+
+    def test_file_changed_restarts(self):
+        part = self.dest + ".part"
+        self.srv.slow = 0.01
+        seen = []
+        with self.assertRaises(APP.DlStopped):
+            APP.dl_engine_fetch(self.srv.url, self.dest, lambda a, b: seen.append(a),
+                                stop=lambda: bool(seen) and seen[-1] > 2 << 20)
+        self.assertTrue(os.path.isfile(part))
+        self.srv.data = bytes(reversed(self.data))
+        self.srv.slow = 0
+        self.srv.etag = '"v2"'
+        APP.dl_engine_fetch(self.srv.url, self.dest)
+        self.assertEqual(self._read(), self.srv.data)
+
+    def test_server_limits_connections(self):
+        self.srv.max_conc = 1
+        APP.dl_engine_fetch(self.srv.url, self.dest)
+        self.assertEqual(self._read(), self.data)
+
+    def test_no_ranges_single_stream(self):
+        self.srv.ranges = False
+        self.srv.drop_after[1] = 500000  # الخادم لا يقبل الأجزاء: الانقطاع يعيد من البداية تلقائياً
+        APP.dl_engine_fetch(self.srv.url, self.dest)
+        self.assertEqual(self._read(), self.data)
+
+    def test_link_expired_and_html(self):
+        self.srv.expire_after = 2
+        self.srv.slow = 0.01
+        with self.assertRaises(APP.DlLinkExpired):
+            APP.dl_engine_fetch(self.srv.url, self.dest)
+        self.srv.slow = 0
+        self.assertTrue(os.path.isfile(self.dest + ".part.json"))
+        self.srv.expire_after = None
+        APP.dl_engine_fetch(self.srv.url + "?fresh=1", self.dest)  # رابط جديد للملف نفسه: يكمل الأجزاء
+        self.assertEqual(self._read(), self.data)
+        self.srv.html = True
+        with self.assertRaises(APP.DlHtmlInstead):
+            APP.dl_engine_fetch(self.srv.url, os.path.join(self.d, "other.zip"), reject_html=True)
+
+    def test_broken_archive(self):
+        bad = os.path.join(self.d, "bad.zip")
+        b = bytearray(self.data)
+        b[len(b) // 2:len(b) // 2 + 4096] = b"\0" * 4096
+        open(bad, "wb").write(bytes(b))
+        self.assertTrue(APP.dl_archive_broken(bad))
+        open(os.path.join(self.d, "x.7z"), "wb").write(b"notseven")
+        self.assertTrue(APP.dl_archive_broken(os.path.join(self.d, "x.7z")))
+
+    def test_dl_run_direct_and_patch(self):
+        """تنزيل F95 أخذه المحرك من المتصفح (direct): يكتمل ويعيد IMPORT؛ والباتش يعيد PATCH؛ والرابط المنتهي ← تجديد."""
+        key = "f95:424242"
+        APP.dl_enqueue({"store": "f95", "id": "424242", "key": key, "title": "Engine Game", "url": "https://f95zone.to/threads/x.424242/"})
+        APP.dl_update(key, direct={"name": "game.zip", "url": self.srv.url, "headers": {"Cookie": "a=b"}},
+                      files=[{"name": "game.zip", "size": 0}])
+        path, msg = APP.dl_run(key, lambda: False)
+        self.assertEqual(msg, "IMPORT")
+        self.assertEqual(open(path, "rb").read(), self.data)
+        pk = "f95patch:424242:abc"
+        APP.dl_enqueue({"store": "f95", "id": "424242", "key": pk, "title": "Engine Game — p", "url": "u"})
+        APP.dl_update(pk, direct={"name": "p.zip", "url": self.srv.url}, patch_for="?")
+        self.assertEqual(APP.dl_run(pk, lambda: False)[1], "PATCH")
+        self.srv.expire_after = self.srv.n
+        rk = "f95:434343"
+        APP.dl_enqueue({"store": "f95", "id": "434343", "key": rk, "title": "Engine Game 2", "url": "u"})
+        APP.dl_update(rk, direct={"name": "g.zip", "url": self.srv.url})
+        self.assertEqual(APP.dl_run(rk, lambda: False)[1], "RELINK")
+        j = APP.dl_load()[rk]
+        self.assertEqual((j["status"], j.get("relink")), ("browser", True))
+        for k in (key, pk, rk):
+            APP.dl_cancel(k)
+
+    def test_patch_name_detection(self):
+        rx = APP.WEB_PATCH_NAME
+        for n in ("ipatch 0.20.16.rpa", "Incest_Patch.zip", "game-uncensor.zip", "Hotfix v2.zip", "mod.zip", "x.rpyc"):
+            self.assertTrue(rx.search(n), n)
+        for n in ("Summertime_Saga-0.20.16-mac.zip", "MyGame-1.0-pc.zip", "Modern Life.zip"):
+            self.assertFalse(rx.search(n), n)
 
 
 class RenpyRpaPatch(unittest.TestCase):

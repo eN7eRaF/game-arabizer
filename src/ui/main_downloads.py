@@ -111,7 +111,7 @@ def dl_kick(self):
         root = None
         try:
             path, msg = dl_run(key, ev.is_set, prog, log)
-            if path:
+            if path and msg not in ("PATCH", "IMPORT"):
                 j = dl_load().get(key) or {}
                 try:
                     root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key,
@@ -135,7 +135,11 @@ def dl_finished(self, key, path, msg, root):
     self.stores_busy.discard(dl_base_key(key))
     j = dl_load().get(key) or {}
     title = j.get("title") or ""
-    if path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
+    if path and msg == "IMPORT":  # تنزيل F95 أخذه المحرك من المتصفح: يُثبَّت كما كان
+        self.dl_import_ui(key, path)
+    elif path and msg == "PATCH":
+        self.dl_patch_ready(key, path)
+    elif path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
         self.game_update_installed(j["update_of"], root, j.get("ver") or "")
     elif path:
         self.toast("✔ " + title, msg or "")
@@ -148,6 +152,9 @@ def dl_finished(self, key, path, msg, root):
         self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
     elif msg == "BROWSER":
         self.dl_open_browser(key)
+    elif msg == "RELINK":
+        self.toast("انتهى رابط «%s»" % title, "افتح صفحة اللعبة وابدأ التنزيل مرة أخرى: يكمل الملف من حيث توقف.",
+                   tone="warn", actions=(("افتح صفحة اللعبة", lambda: self.dl_open_browser(key)),))
     elif j.get("status") == "error":
         self.toast("تعذر تحميل " + title, j.get("err") or msg or "", tone="warn",
                    actions=(("إعادة المحاولة", lambda: self.dl_resume(key)),))
@@ -187,7 +194,8 @@ def dl_resume(self, key):
             self.ops_page_refresh(True)
             return
         self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
-    if (dl_load().get(key) or {}).get("store") == "f95":
+    jj = dl_load().get(key) or {}
+    if jj.get("store") == "f95" and not jj.get("direct") or jj.get("relink"):
         self.dl_open_browser(key)
         return
     dl_update(key, status="queued", err=None)
@@ -290,6 +298,30 @@ def dl_delete_archive(self, key):
     self.ops_page_refresh(True)
 
 
+def dl_patch_ready(self, key, path):
+    """باتش نُزّل من صفحة لعبة: تُفتح نافذة «تركيب باتش» للعبة في المكتبة، وإلا يُحفظ في مجلد التنزيلات."""
+    import shutil
+    j = dl_load().get(key) or {}
+    game = j.get("patch_for")
+    with DL_LOCK:
+        d = dl_load()
+        d.pop(key, None)
+        dl_save(d)
+    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    if game and os.path.isdir(game):
+        self.install_patch_ui(game, path)
+        return
+    dst = os.path.join(downloads_dir(), os.path.basename(path))
+    try:
+        if os.path.abspath(dst) != os.path.abspath(path):
+            shutil.move(path, dst)
+    except OSError:
+        dst = path
+    self.toast("✔ نُزّل الباتش " + os.path.basename(dst),
+               "اللعبة ليست في مكتبتك بعد: حفظته في مجلد التنزيلات. افتح اللعبة واضغط «تركيب باتش».",
+               actions=(("إظهار الملف", lambda: self.open_folder(os.path.dirname(dst))),))
+
+
 def dl_forget(self, key):
     """إزالة من القائمة (الملف المحمّل يُحذف، واللعبة المثبتة لا تُمس)."""
     import shutil
@@ -312,8 +344,8 @@ def dl_status_text(self, j):
         a, b, sp = self.dl_prog.get(key, (0, j.get("size") or 0, 0))
         # كل قيمة إنجليزية (94.1 MB) محصورة باتجاه يسار←يمين داخل سطر عربي، وإلا تتداخل الأرقام والوحدات
         # في العرض («1.9 MB 94.1 • …MB / 78.2 GB») — سؤال المستخدم «ليش فيه رقمين بين الوحدة»
-        t = "\u200fيُحمّل، %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a))
-        if sp > 1:
+        t = "\u200f%s، %s" % (j.get("net") or "يُحمّل", _ltr("%s / %s" % (fmt_size(a), fmt_size(b)) if b else fmt_size(a)))
+        if sp > 1 and not j.get("net"):
             t += "، %s" % _ltr(fmt_size(sp) + "/s")
             if b > a:
                 t += "، %s" % _ltr(fmt_eta((b - a) / sp) + " left")
@@ -324,13 +356,13 @@ def dl_status_text(self, j):
         return "في الانتظار"
     if st == "cancelled":
         return "يُلغى…"
+    if st == "browser" and j.get("relink"):
+        return "انتهى رابط التنزيل: افتح صفحة اللعبة وابدأ التنزيل مرة أخرى، ويكمل من حيث توقف"
     if st == "browser":
         return ("على %s: نزّله من المتصفح ويلتقطه البرنامج من مجلد التنزيلات، أو اختر الملف بنفسك"
                 % (j.get("ext_host") or "موقع خارجي").replace("www.", ""))
     if st == "paused":
-        part = sum(os.path.getsize(os.path.join(dl_archive_dir(j["store"], j["title"]), n))
-                   for n in (os.listdir(dl_archive_dir(j["store"], j["title"]))
-                             if os.path.isdir(dl_archive_dir(j["store"], j["title"])) else []))
+        part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
         tot = j.get("size") or 0
         return "موقوف" + ("، %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                             ("، %s" % fmt_size(part) if part else ""))
@@ -461,8 +493,7 @@ def dl_row_tick(self, row):
         row._bar.setRange(0, 0)
     elif st == "paused":
         tot = j.get("size") or 0
-        adir = dl_archive_dir(j["store"], j["title"])
-        part = sum(os.path.getsize(os.path.join(adir, n)) for n in os.listdir(adir)) if os.path.isdir(adir) else 0
+        part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
         row._bar.setRange(0, 1000)
         row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)
 
@@ -489,7 +520,8 @@ def dl_watch_browser(self):
     """كل بضع ثوانٍ: هل اكتمل في مجلد التنزيلات ملف لتنزيل ينتظر المتصفح؟ (الملف يثبت حجمه مرتين متتاليتين)"""
     if getattr(self, "_dlw_busy", False):
         return
-    jobs = [j for j in dl_jobs() if j.get("status") == "browser"]
+    # F95 لا يُلتقط من مجلد التنزيلات: ملفاته تصل من المتصفح المدمج نفسه (وإلا يُلتقط ملف لا علاقة له)
+    jobs = [j for j in dl_jobs() if j.get("status") == "browser" and j.get("store") != "f95"]
     if not jobs:
         return
     self._dlw_busy = True

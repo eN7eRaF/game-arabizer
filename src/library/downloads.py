@@ -103,6 +103,10 @@ def dl_resolve(j):
     """الملفات المطلوبة الآن بروابطها الحقيقية (روابط المنصات مؤقتة: تُطلب من جديد عند كل استئناف).
     يعيد (قائمة {name,url,size}، النظام، رقم النسخة)."""
     kind = j["store"]
+    if j.get("direct"):  # رابط أخذه البرنامج من المتصفح المدمج (مع الكوكيز): ينزّله المحرك بنفسه
+        d = j["direct"]
+        return [{"name": d["name"], "url": d["url"], "size": d.get("size") or 0, "headers": d.get("headers") or {}}], \
+            j.get("plat") or "", j.get("ver") or ""
     if kind == "gog":
         hd = {"Authorization": "Bearer " + _gog_token()}
         d = _sreq("https://api.gog.com/products/%s?expand=downloads" % j["id"], headers=hd)
@@ -309,45 +313,9 @@ def dl_import_file(key, path, move=True, log=print):
     return dest, msg
 
 
-def dl_fetch(url, dest, progress=None, stop=None, timeout=60):
-    """تحميل قابل للاستئناف: يكمل الملف الجزئي (‎.part‎) بطلب Range. stop() تعيد True لإيقافه."""
-    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-    tmp = dest + ".part"
-    have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
-    hd = {"User-Agent": "GameArabizer/" + VERSION}
-    if have:
-        hd["Range"] = "bytes=%d-" % have
-    req = urllib.request.Request(url, headers=hd)
-    try:
-        r = urllib.request.urlopen(req, timeout=timeout)
-    except urllib.error.HTTPError as e:
-        if e.code == 416 and have:  # الملف مكتمل أصلاً
-            os.replace(tmp, dest)
-            return dest
-        raise
-    with r:
-        partial = r.status == 206
-        if have and not partial:
-            have = 0  # الخادم لا يدعم الاستئناف: نبدأ من جديد
-        total = int(r.headers.get("Content-Length") or 0) + (have if partial else 0)
-        with open(tmp, "ab" if have else "wb") as f:
-            got = have
-            if progress:
-                progress(got, total)
-            while True:
-                if stop is not None and stop():
-                    raise DlStopped()
-                chunk = r.read(256 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-                if progress:
-                    progress(got, total)
-    if total and os.path.getsize(tmp) < total:
-        raise StoreError("انقطع التحميل قبل اكتماله (يمكنك استئنافه).")
-    os.replace(tmp, dest)
-    return dest
+def dl_fetch(url, dest, progress=None, stop=None, timeout=60, headers=None, status=None, reject_html=False):
+    """تحميل قابل للاستئناف على عدة اتصالات (محرك التنزيل في dl_engine.py). stop() تعيد True لإيقافه."""
+    return dl_engine_fetch(url, dest, progress, stop, headers=headers, status=status, reject_html=reject_html)
 
 
 def dl_install(j, files, update=False, log=print):
@@ -386,7 +354,7 @@ def dl_run(key, stop, progress=None, log=print):
         return None, "التنزيل غير موجود"
     adir = dl_archive_dir(j["store"], j["title"])
     try:
-        dl_update(key, status="downloading", err=None)
+        dl_update(key, status="downloading", err=None, relink=None)
         files_, plat, ver = dl_resolve(j)
         update = bool(j.get("installed_ver")) and ver != j.get("installed_ver")
         tot = sum(f.get("size") or 0 for f in files_)
@@ -394,7 +362,7 @@ def dl_run(key, stop, progress=None, log=print):
                                                               for f in files_])
         if update or (j.get("ver") and j["ver"] != ver):  # نسخة جديدة: ملفات التنزيل القديمة لا تصلح
             for n in os.listdir(adir) if os.path.isdir(adir) else []:
-                if not any(n in (f["name"], f["name"] + ".part") for f in files_):
+                if not any(n in (f["name"], f["name"] + ".part", f["name"] + ".part.json") for f in files_):
                     try:
                         os.remove(os.path.join(adir, n))
                     except OSError:
@@ -404,7 +372,7 @@ def dl_run(key, stop, progress=None, log=print):
             if f.get("sniff"):  # ملف من موقع خارجي: اسمه الحقيقي يُعرف بعد تنزيله (من أول بايتاته)
                 stem = f["name"].rsplit(".", 1)[0] + "."
                 done_ = [n for n in (os.listdir(adir) if os.path.isdir(adir) else [])
-                         if n.startswith(stem) and not n.endswith((".part", ".download"))]
+                         if n.startswith(stem) and not n.endswith((".part", ".download", ".part.json"))]
                 if done_:
                     paths.append(os.path.join(adir, done_[0]))
                     continue
@@ -418,7 +386,30 @@ def dl_run(key, stop, progress=None, log=print):
             def prog(a, b, base=base):
                 if progress:
                     progress(base + a, max(tot, base + b))
-            got = dl_fetch(f["url"], dst, prog, stop)
+            def net(t, key=key):
+                dl_update(key, net=t)
+            relinked = redone = False
+            while True:
+                try:
+                    got = dl_fetch(f["url"], dst, prog, stop, headers=f.get("headers"), status=net,
+                                   reject_html=bool(j.get("direct")))
+                except DlLinkExpired:
+                    if j.get("direct") or relinked:
+                        raise
+                    relinked = True  # روابط المنصات مؤقتة: رابط جديد للملف نفسه، والأجزاء المحمّلة تبقى
+                    nf = next((x for x in dl_resolve(j)[0] if x["name"] == f["name"]), None)
+                    if not nf:
+                        raise
+                    f["url"] = nf["url"]
+                    continue
+                if not f.get("sniff") and dl_archive_broken(got):
+                    os.remove(got)
+                    if redone:
+                        raise StoreError("الملف المحمّل تالف حتى بعد إعادة تنزيله. جرّب لاحقاً أو من رابط آخر.")
+                    redone = True
+                    log("الملف المحمّل تالف: يُعاد تنزيله")
+                    continue
+                break
             if f.get("sniff"):
                 ext = _sniff_ext(got)
                 if ext in ("", ".html"):
@@ -431,23 +422,55 @@ def dl_run(key, stop, progress=None, log=print):
                 dl_update(key, files=[{"name": x["name"], "size": x.get("size") or 0} for x in files_])
             paths.append(got)
             base += os.path.getsize(got)
-        dl_update(key, status="installing")
+        if j.get("patch_for"):  # باتش للعبة في المكتبة: لا يُثبَّت كلعبة، بل يُفتح «تركيب باتش» لها
+            dl_update(key, status="done", done_t=time.time(), err=None, net=None)
+            return paths[0], "PATCH"
+        if j.get("direct"):  # تنزيل F95: يُثبَّت كما كان من المتصفح (ومنه جمع أجزاء rar)
+            dl_update(key, net=None)
+            return paths[0], "IMPORT"
+        dl_update(key, status="installing", net=None)
         dest, msg = dl_install(j, paths, update, log)
         dl_update(key, status="done", installed_ver=ver, done_t=time.time(), err=None, update_ver=None)
         return dest, msg
     except DlStopped:
         if (dl_load().get(key) or {}).get("status") != "cancelled":
-            dl_update(key, status="paused")
+            dl_update(key, status="paused", net=None)
         return None, None
+    except (DlLinkExpired, DlHtmlInstead) as e:
+        if not j.get("direct"):
+            dl_update(key, status="error", err=str(e), net=None)
+            return None, str(e)
+        if isinstance(e, DlHtmlInstead):  # موقع الاستضافة يحتاج المتصفح نفسه: التنزيلات القادمة منه تبقى فيه
+            dl_web_host_add(urllib.parse.urlparse(j["direct"].get("url") or "").hostname or "")
+        # رابط F95 الذي أُخذ من المتصفح انتهى (أو تغيّر عنوانك بإغلاق الـ VPN): تبدأ التنزيل من صفحة اللعبة
+        # مرة أخرى، والملف نفسه يكمل من حيث توقف
+        dl_update(key, status="browser", relink=True, err=None, net=None, browser_t=time.time())
+        return None, "RELINK"
     except DlNeedsBrowser as e:
         # لا يُنزَّل مباشرة: يُفتح في المتصفح، ويُلتقط الملف من مجلد التنزيلات حين يكتمل
         dl_update(key, status="browser", ext_url=e.url, ext_host=e.host or j.get("ext_host"), browser_t=time.time(),
                   err=None)
         return None, "BROWSER"
     except Exception as e:  # noqa
-        dl_update(key, status="error", err=str(e) if isinstance(e, StoreError) else friendly_error(e))
+        dl_update(key, status="error", err=str(e) if isinstance(e, StoreError) else friendly_error(e), net=None)
         _store_rm_empty(j.get("dest") or "")
         return None, str(e)
+
+
+def dl_web_hosts():
+    """مواقع استضافة تنزيلاتها تبقى في المتصفح المدمج (تحقق داخل الصفحة، أو تشفير مثل Mega)."""
+    return sorted(set(load_cfg().get("dl_web_hosts") or []) | {"mega.nz", "mega.io", "mega.co.nz"})
+
+
+def dl_web_host_add(host):
+    host = (host or "").lower().replace("www.", "")
+    if not host:
+        return
+    c = load_cfg()
+    hs = c.get("dl_web_hosts") or []
+    if host not in hs:
+        c["dl_web_hosts"] = (hs + [host])[-50:]
+        save_cfg(c)
 
 
 def dl_cancel(key, delete_files=True):

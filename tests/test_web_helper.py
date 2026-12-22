@@ -53,7 +53,33 @@ sys.exit(app.exec())
     pages.append(("download", "data:text/html,<a id=d target=_blank href='data:application/octet-stream;base64,"
                               "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==' download='game.zip'>dl</a>"
                               "<script>setTimeout(function(){document.getElementById('d').click()},800)</script>"))
-    runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[2], False, ""), (pages[0], True, "")]
+    # ملف على خادم http حقيقي: البرنامج يأخذ الرابط والكوكيز (handoff) وينزّله محركه، بدل المتصفح
+    import http.server
+    import threading as _th
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/game.zip"):
+                body = b"PK\x05\x06" + b"\0" * 18
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", "attachment; filename=game.zip")
+            else:
+                body = (b"<a id=d href='/game.zip'>dl</a>"
+                        b"<script>setTimeout(function(){document.getElementById('d').click()},800)</script>")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    _th.Thread(target=srv.serve_forever, daemon=True).start()
+    pages.append(("handoff", "http://127.0.0.1:%d/page" % srv.server_address[1]))
+    runs = [(pages[0], False, ""), (pages[1], False, ""), (pages[2], False, ""), (pages[3], False, ""),
+            (pages[0], True, "")]
     for (pname, page), safe, skip in runs:
         env = m.web_helper_env(safe)
         env["HOME"] = env["USERPROFILE"] = home
@@ -76,7 +102,7 @@ sys.exit(app.exec())
                 break
         time.sleep(4)  # الصفحة تُحمَّل وتفتح نافذة منبثقة / تبدأ تنزيلاً
         got_dl = []
-        if pname.startswith("download"):
+        if pname.startswith(("download", "handoff")):
             import queue
             import threading
             q = queue.Queue()
@@ -86,7 +112,7 @@ sys.exit(app.exec())
                     q.put(ln)
             threading.Thread(target=rd, daemon=True).start()
             t1 = time.time()
-            while time.time() - t1 < 20 and "done" not in got_dl:
+            while time.time() - t1 < 20 and "done" not in got_dl and "handoff" not in got_dl:
                 try:
                     ln = q.get(timeout=1)
                 except queue.Empty:
@@ -103,8 +129,9 @@ sys.exit(app.exec())
                 p.kill()
         err = p.stderr.read()
         ok = ready and alive and p.returncode == 0 and (not pname.startswith("download") or got_dl[:1] == ["start"]
-                                                         and "done" in got_dl)
-        if pname.startswith("download"):
+                                                         and "done" in got_dl) and (
+            not pname.startswith("handoff") or got_dl[:1] == ["handoff"])
+        if pname.startswith(("download", "handoff")):
             print("download events:", got_dl)
         print("%s %s safe=%s ready=%s alive=%s rc=%s" % ("✔" if ok else "✘", pname, safe, ready, alive, p.returncode))
         if not ok:

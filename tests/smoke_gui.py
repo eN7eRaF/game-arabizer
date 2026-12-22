@@ -972,6 +972,46 @@ def drive():
         w.dl_forget("itch:992")
         ok("✔ الروابط الخارجية: صف «من المتصفح» + اختيار الملف + نافذة اختيار الأجزاء")
 
+        state["step"] = "download engine rows"  # محرك التنزيل: «بانتظار الإنترنت»، تجديد الرابط، وباتش من صفحة اللعبة
+        app_mod.dl_save({"f95:995": {"key": "f95:995", "store": "f95", "id": "995", "title": "Smoke Net",
+                                     "dest": os.path.join(app_mod.store_games_dir("f95"), "Smoke Net"),
+                                     "status": "downloading", "net": "بانتظار الإنترنت", "files": [], "t": time.time()},
+                         "f95:996": {"key": "f95:996", "store": "f95", "id": "996", "title": "Smoke Relink",
+                                     "dest": os.path.join(app_mod.store_games_dir("f95"), "Smoke Relink"),
+                                     "status": "browser", "relink": True, "ext_url": "https://f95zone.to/threads/x.996/",
+                                     "ext_host": "f95zone.to", "files": [], "t": time.time()}})
+        w.dl_prog["f95:995"] = (3 * 1024 * 1024, 9 * 1024 * 1024, 0)
+        w.open_ops()
+        w.ops_page_refresh(True)
+        yield 300
+        assert w.dl_status_text(app_mod.dl_load()["f95:995"]).lstrip("\u200f").startswith("بانتظار الإنترنت")
+        assert "انتهى رابط التنزيل" in w.dl_status_text(app_mod.dl_load()["f95:996"])
+        assert any(b_.text() == "افتح الرابط" for b_ in w.ops_rows[("dl", "f95:996")].findChildren(QtWidgets.QPushButton))
+        shot(w, "downloads_engine")
+        w.dl_prog.pop("f95:995", None)
+        for k_ in ("f95:995", "f95:996"):
+            w.dl_forget(k_)
+        import shutil as _sh2
+        pg = os.path.join(home, "F95PatchGame")
+        _sh2.copytree(os.path.join(H.FIXTURES, "renpy_mini"), pg)
+        app_mod.lib_save(app_mod.lib_load() + [{"path": pg, "name": "F95 Patch Game",
+                                                "page_url": "https://f95zone.to/threads/f95-patch-game.997/"}])
+        assert app_mod.f95_lib_game("997") == pg and "997" in app_mod.f95_lib_threads()
+        prpa = os.path.join(home, "incest patch.rpa")
+        with open(prpa, "wb") as f:
+            f.write(b"RPA-3.0 0000000000000010 deadbeef\ninit python:\n")
+        app_mod.dl_save({"f95patch:997:x": {"key": "f95patch:997:x", "store": "f95", "id": "997", "title": "F95 Patch Game — p",
+                                            "status": "done", "patch_for": pg, "files": [], "t": time.time()}})
+        w.dl_patch_ready("f95patch:997:x", prpa)
+        t_end = time.time() + 20
+        while not app_mod.patch_list(pg):
+            assert time.time() < t_end, "باتش صفحة اللعبة لم يُركّب"
+            yield 200
+        assert os.path.isfile(os.path.join(pg, "game", "incest patch.rpa"))
+        assert "f95patch:997:x" not in app_mod.dl_load()
+        app_mod.patch_uninstall(pg, app_mod.patch_list(pg)[0]["id"], log=lambda m: None)
+        ok("✔ محرك التنزيل: «بانتظار الإنترنت»، تجديد الرابط، وباتش من صفحة اللعبة يُركَّب للعبة في المكتبة")
+
         state["step"] = "web login + f95 store"  # الدخول من الموقع الرسمي، ومتجر F95zone داخل البرنامج
         _c = app_mod.load_cfg()
         _had = _c.get("f95_cookie")
