@@ -211,6 +211,11 @@ def _walk_files(base, exts, skip=(), limit=3000):
 def detect_game(folder):
     """يعيد dict: engine, label, root, files, note"""
     f = os.path.abspath(folder)
+    # مجلد Data للعبة WOLF (ستيم دك: Sister Travel أُضيفت بمسار …/Sister Travel/Data): اللعبة هي المجلد الأب
+    if os.path.basename(f).lower() == "data" and os.path.isfile(os.path.join(os.path.dirname(f), "Game.exe")) and (
+            glob.glob(os.path.join(glob.escape(f), "*.wolf")) or os.path.isdir(os.path.join(f, "BasicData"))):
+        wolf_fix_misrooted(f)
+        f = os.path.dirname(f)
     if f.endswith("_Data") or (f.endswith(".app") and not find_renpy_game_dir(f)):
         f = os.path.dirname(f)
     j = lambda *p: os.path.join(f, *p)  # noqa

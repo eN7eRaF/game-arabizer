@@ -1414,6 +1414,33 @@ def wolf2_unpack(root, log=print):
     return n
 
 
+def wolf_fix_misrooted(data):
+    """تعريب سابق (5.125–5.126) عامل مجلد Data كأنه اللعبة: نقل أرشيفي النصوص إلى Data/_arabizer_backup وفكّهما في
+    Data/Data. نعيد الأرشيفين لمكانهما فتعمل اللعبة كما كانت، ويُعرَّب المجلد الصحيح من جديد."""
+    import shutil
+    bak = os.path.join(data, BACKUP_DIR)
+    n = 0
+    for stem in WOLF2_ARCS:
+        src = os.path.join(bak, stem + ".wolf")
+        dst = os.path.join(data, stem + ".wolf")
+        if os.path.isfile(src) and not os.path.exists(dst):
+            try:
+                os.replace(src, dst)
+                n += 1
+            except OSError:
+                pass
+    if n:
+        for junk in (os.path.join(data, "Data"), os.path.join(data, WOLF_FONT_FILE)):
+            if os.path.isdir(junk):
+                shutil.rmtree(junk, ignore_errors=True)
+            elif os.path.isfile(junk):
+                try:
+                    os.remove(junk)
+                except OSError:
+                    pass
+    return n
+
+
 def wolf_sjis(b):
     """ملف WOLF 2.x (نصوص Shift-JIS) أم 3.x (UTF-8)؟"""
     if b[10:16] == b"WOLFM\0":

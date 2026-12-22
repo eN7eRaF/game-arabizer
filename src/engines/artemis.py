@@ -271,10 +271,10 @@ def artemis_encode(texts, avoid):
 
 
 def artemis_msg_patch(raw):
-    """طبقة الرسائل: محاذاة لليمين، وبلا تقارب الحروف (kerning) الذي يدخل الحروف العربية المتصلة في بعضها."""
+    """طبقة الرسائل: محاذاة لليمين. تقارب الحروف (kerning) يبقى كما في اللعبة: بدونه ظهرت فراغات بين الحروف
+    العربية المتصلة (تقرير Busty Mom Impregnation Netori)."""
     t = _artemis_decode(raw)
     t2 = re.sub(r'(\balign\s*=\s*")left(")', r"\1right\2", t)
-    t2 = re.sub(r'(\bkerning\s*=\s*")-?\d+(")', r"\g<1>0\2", t2)
     if t2 == t:
         return None
     return t2.encode("cp932", "replace")
