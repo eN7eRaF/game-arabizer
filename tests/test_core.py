@@ -5995,6 +5995,26 @@ class _RangeServer:
         self.httpd.server_close()
 
 
+class RenpyItalicFont(unittest.TestCase):
+    """تقرير Summertime Saga: الكلمات بين {i}…{/i} ظهرت مربعات، لأن اللعبة تربط الخط المائل بملف خط آخر بلا عربية.
+    خريطة الخطوط تستبدل ربط اللعبة بخطنا (مائلاً أو عريضاً)، وتبقي ربطها لخطوط الأيقونات."""
+
+    def test_game_mapping_replaced(self):
+        import textwrap
+        src = APP.RENPY_SCRIPT
+        a, b = src.index("    class _ArFontMap(dict):"), src.index("    config.font_replacement_map = _ArFontMap")
+        ns = {"_ar_text": str, "_AR_FONT": "arabizer_font.ttf", "_AR_FONT_B": "arabizer_font_b.ttf", "_ar_diag": lambda l: None}
+        exec(textwrap.dedent(src[a:b]), ns)
+        m = ns["_ArFontMap"]({("fonts/sh.ttf", False, True): ("fonts/sh-italic.ttf", False, False),
+                              ("fonts/sh.ttf", True, False): ("fonts/sh-bold.ttf", False, False),
+                              ("ui.ttf", False, False): ("fontawesome.ttf", False, False)})
+        self.assertEqual(m[("fonts/sh.ttf", False, True)], ("arabizer_font.ttf", False, True))
+        self.assertEqual(m[("fonts/sh.ttf", True, False)], ("arabizer_font_b.ttf", False, False))
+        self.assertEqual(m.get(("fonts/sh.ttf", False, False)), ("arabizer_font.ttf", False, False))
+        self.assertEqual(m[("ui.ttf", False, False)], ("fontawesome.ttf", False, False))
+        self.assertNotIn(("MaterialIcons.ttf", False, False), m)
+
+
 class DlEngine(unittest.TestCase):
     """محرك التنزيل على طريقة IDM: عدة اتصالات، استئناف بعد إيقاف أو انقطاع، تغيّر الملف، رفض الاتصالات الإضافية،
     خادم بلا أجزاء، رابط منتهٍ، صفحة ويب بدل الملف، وفحص الأرشيف."""

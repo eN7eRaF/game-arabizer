@@ -678,22 +678,35 @@ init 999 python:
     class _ArFontMap(dict):
         _skip = ("icon", "awesome", "symbol", "emoji", "material", "glyph", "dingbat", "webding", "wingding")
 
+        def _low(self, fn):
+            try:
+                return (fn if isinstance(fn, _ar_text) else repr(fn)).lower()
+            except Exception:
+                return None
+
         def _map(self, key):
-            if dict.__contains__(self, key):
-                return dict.__getitem__(self, key)
+            game = dict.__getitem__(self, key) if dict.__contains__(self, key) else None
             try:
                 fn, bold, italics = key
             except Exception:
+                return game
+            low = self._low(fn)
+            if low is None or "arabizer_font" in low or any(x in low for x in self._skip):
+                return game
+            if game is not None:
+                # اللعبة تربط {i} أو {b} بملف خط آخر (مثل SourceHanSans-Italic) بلا حروف عربية: مربعات مكان
+                # الكلمات المائلة (Summertime Saga). نبقي ربطها للأيقونات فقط، وغيرها بخطنا مائلاً أو عريضاً
+                try:
+                    gfn, gbold, gital = game
+                except Exception:
+                    return game
+                glow = self._low(gfn)
+                if glow is None or "arabizer_font" in glow or any(x in glow for x in self._skip):
+                    return game
+                bold, italics = bool(bold or gbold), bool(italics or gital)
+            elif "dejavu" in low and _AR_FONT.startswith("DejaVu"):
                 return None
-            try:
-                low = (fn if isinstance(fn, _ar_text) else repr(fn)).lower()
-            except Exception:
-                return None
-            if "arabizer_font" in low or any(x in low for x in self._skip):
-                return None
-            if "dejavu" in low and _AR_FONT.startswith("DejaVu"):
-                return None
-            _ar_diag("font: %r bold=%r -> %s" % (fn, bold, _AR_FONT_B if bold else _AR_FONT))
+            _ar_diag("font: %r bold=%r italic=%r -> %s" % (fn, bold, italics, _AR_FONT_B if bold else _AR_FONT))
             return (_AR_FONT_B if bold else _AR_FONT, False, italics)
 
         def get(self, key, default=None):
