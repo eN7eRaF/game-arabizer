@@ -5365,6 +5365,22 @@ class RapidOcrBackend(unittest.TestCase):
         self.assertNotIn("opencv-python", calls[1])
 
 
+class WolfWineSoftMode(unittest.TestCase):
+    """تقرير Living With Sister (الماك، Wine): «A previous boot failure detected … SoftModeFlag=1»."""
+
+    def test_softmode_set_once(self):
+        g = os.path.join(HOME, "WolfSoft")
+        os.makedirs(g, exist_ok=True)
+        ini = os.path.join(g, "Game.ini")
+        with open(ini, "wb") as f:
+            f.write(b"[Game]\r\nSoftModeFlag=0\r\nWindowMode=1\r\n")
+        self.assertTrue(APP.wolf_wine_softmode(g))
+        self.assertEqual(open(ini, "rb").read(), b"[Game]\r\nSoftModeFlag=1\r\nWindowMode=1\r\n")
+        self.assertFalse(APP.wolf_wine_softmode(g))
+        self.assertTrue(os.path.isfile(os.path.join(g, APP.BACKUP_DIR, "Game.ini")))
+        self.assertFalse(APP.wolf_wine_softmode(os.path.join(HOME, "NoSuchGame")))
+
+
 class GamescopeCapture(unittest.TestCase):
     """ستيم دك، وضع الألعاب: قائمة النوافذ فارغة وصورة ألعاب Proton لا تُرى بالتصوير العادي. الصورة تأتي من
     gamescope عبر PipeWire: pw-dump (المصدر ومقاسه) وgst-launch-1.0 (إطارات RGB خام، نأخذ آخرها)."""
