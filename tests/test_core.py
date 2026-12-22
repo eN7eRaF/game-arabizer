@@ -4522,6 +4522,41 @@ class PrepareWholeFolder(unittest.TestCase):
         self.assertIn("First line of the story.", got)
 
 
+class GodotPollutedWork(unittest.TestCase):
+    """Sentry GAME-ARABIZER-APP-C: «تحديث التعريب» في My Shrine Maiden Sister أعطى «لا توجد نصوص»: ملفات العمل
+    المستخرجة من الأرشيف كانت مترجمة من تعريب سابق، ونسختها الاحتياطية أُخذت منها وهي مترجمة. ملفات العمل تُستخرج
+    من الأرشيف الأصلي (النسخة الاحتياطية) كلما وُجد فيها عربي، والنسخة الاحتياطية العربية لملف صار نظيفاً تُستبدل."""
+
+    def test_reextract_from_original(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        pck = os.path.join(g, "game.exe")
+        _write(pck, "translated pack")
+        orig = os.path.join(g, APP.BACKUP_DIR, "game.exe")
+        work = os.path.join(g, "_arabizer_work", "godot")
+        dst = os.path.join(work, "s", "a.json")
+        bdst = os.path.join(g, APP.BACKUP_DIR, "_arabizer_work", "godot", "s", "a.json")
+        for d_ in (os.path.dirname(dst), os.path.dirname(bdst)):
+            os.makedirs(d_, exist_ok=True)
+        _write(orig, "original pack")
+        _write(dst, json.dumps({"default": [{"m": "مرحبا بك"}]}, ensure_ascii=False))
+        _write(bdst, json.dumps({"default": [{"m": "مرحبا بك"}]}, ensure_ascii=False))
+        ent = {"path": "res://s/a.json"}
+        old_open, old_read = APP.pck_open, APP.pck_read
+        seen = []
+        try:
+            APP.pck_open = lambda p_: {"files": [ent]}
+            APP.pck_read = lambda p_, e: (seen.append(p_), json.dumps({"default": [{"m": "Hello there friend."}]}).encode())[1]
+            info = {"root": g, "engine": "godot4", "pck": pck, "work": work, "pck_files": ["res://s/a.json"],
+                    "files": [dst, pck]}
+            proj = APP.prepare_in_place(info, lambda *a: None)
+        finally:
+            APP.pck_open, APP.pck_read = old_open, old_read
+        self.assertEqual(seen, [orig])  # من الأرشيف الأصلي لا المترجم
+        got = {v for f in proj.files for _, v in f["entries"]}
+        self.assertEqual(got, {"Hello there friend."})
+
+
 class PatchNotes(unittest.TestCase):
     """كل إصدار له ملاحظات تحديث يقرؤها المستخدم في الإعدادات."""
 

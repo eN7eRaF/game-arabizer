@@ -353,13 +353,21 @@ def engine_pre_prepare(info, log=print):
         work = info["work"]
         if not os.path.isdir(work):
             _record_installed(root, [os.path.relpath(os.path.dirname(work), root)])
-        idx = {e["path"]: e for e in pck_open(info["pck"])["files"]}
+        # الأرشيف الأصلي (النسخة الاحتياطية) لا المعرّب: ملف عمل فيه عربي بقي من تعريب سابق يُستخرج من جديد
+        # (Sentry APP-C: «تحديث التعريب» في My Shrine Maiden Sister قرأ ملفات مترجمة فلم يجد نصوصاً)
+        bpk = os.path.join(root, BACKUP_DIR, os.path.relpath(info["pck"], root))
+        src_pk = bpk if os.path.isfile(bpk) else info["pck"]
+        idx = None
         for p in info["pck_files"]:
             dst = os.path.join(work, *p.replace("res://", "").split("/"))
-            if not os.path.exists(dst) and p in idx:
+            if os.path.exists(dst) and not _has_arabic_file(dst):
+                continue
+            if idx is None:
+                idx = {e["path"]: e for e in pck_open(src_pk)["files"]}
+            if p in idx:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as o:
-                    o.write(pck_read(info["pck"], idx[p]))
+                    o.write(pck_read(src_pk, idx[p]))
     if info.get("engine") == "wolf":  # WOLF 2.x: أرشيفا النصوص يُفكان أولاً (والنسخة الاحتياطية بعدها)
         try:
             wolf2_unpack(root, log)
@@ -512,6 +520,8 @@ def prepare_in_place(info, log=print):
                 shutil.copy2(src, b)  # الأصل الحقيقي إن وُجد من إزالة سابقة
             else:
                 shutil.copy2(p, b)
+        elif os.path.getsize(p) < 32 << 20 and _has_arabic_file(b) and not _has_arabic_file(p):
+            shutil.copy2(p, b)  # نسخة احتياطية أُخذت من ملف معرّب، والملف نفسه صار أصلياً (استُخرج من جديد)
     for p in info["files"]:
         rel = os.path.relpath(p, root)
         b = os.path.join(bdir, rel)
