@@ -10592,7 +10592,7 @@ def artemis_finish(info, log=print):
             avoid.update(ch for ch in _artemis_decode(pfs_read(v, e)) if "\u4e00" <= ch <= "\u9fff")
     files, back = artemis_encode(texts, avoid)
     fonts = sorted(n for n in idx if n.lower().endswith((".ttf", ".otf")))
-    if back and fonts:
+    if back and fonts and _ensure_module("fontTools", "fonttools", log):
         ar_font = _cached(ARABIC_FONT_URL, ARABIC_FONT_NAME, log)
         for n in fonts:
             try:

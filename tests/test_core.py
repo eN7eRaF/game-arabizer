@@ -6169,6 +6169,10 @@ class ArtemisEngine(unittest.TestCase):
            "#name Hijiri,sei\r\n\"My mama's making tea.\"\r\n\r\n#name 『名前』,zzz\r\n\"Yeah.\"\r\n\r\n"
            "[lua]\r\nlocal t = \"４月１４日\"\r\n[/lua]\r\n[sel_init name=\"x\"]\r\n[sel_text label=\"a\" text=\"Watch opening\"]\r\n")
 
+    def setUp(self):
+        if not APP._ensure_module("fontTools", "fonttools", lambda m: None):
+            self.skipTest("fontTools غير متوفر")
+
     def _game(self, name):
         from fontTools.ttLib import TTFont
         g = os.path.join(HOME, name)
