@@ -173,7 +173,7 @@ def open_f95_store(self, url=None, pick=False):
         return
     pr = getattr(self, "f95_proc", None)
     if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
-        self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick)
+        self.web_send(pr, cmd="open", url=url or F95_STORE, pick=pick, owned=f95_lib_threads(), web_hosts=dl_web_hosts())
         return
     self.dl_boot()
     self.web_dls = getattr(self, "web_dls", {})
@@ -203,11 +203,30 @@ def open_f95_store(self, url=None, pick=False):
             g = {"store": "f95", "id": ev["id"], "key": key, "title": upd["title"] if upd else ev["title"], "url": ev["url"]}
             dl_enqueue(g)
             dl_update(key, status="downloading", ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"],
-                      ext_host="f95zone.to", web=True)
+                      ext_host="f95zone.to", web=True, direct=None,
+                      patch_for=(f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None)
             # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
             self.web_dls[key] = _WebDl(self, ev["key"])
             self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
                        actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+            self.ops_refresh()
+        elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
+            f = ev["file"]
+            patch = bool(ev.get("patch"))
+            upd = None if patch else next((j for k, j in dl_load().items() if k.startswith("f95:%s@" % ev["id"])
+                                           and j.get("update_of") and j.get("status") == "browser"), None)
+            if upd:
+                kmap[ev["key"]] = key = upd["key"]
+            title = upd["title"] if upd else ev["title"]
+            dl_enqueue({"store": "f95", "id": ev["id"], "key": key, "title": title, "url": ev["url"]})
+            dl_update(key, ver=(upd or {}).get("ver") or ev.get("ver") or None, ext_url=ev["url"], ext_host="f95zone.to",
+                      web=None, direct={"name": f["name"], "url": f["url"], "headers": f.get("headers") or {}},
+                      files=[{"name": f["name"], "size": 0}],
+                      patch_for=(f95_lib_game(ev["id"]) or "?") if patch else None)
+            self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
+                       "يتنزّل الآن — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
+                       actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+            self.dl_kick()
             self.ops_refresh()
         elif d == "img":
             dl_update(key, image=ev["url"])
@@ -219,7 +238,10 @@ def open_f95_store(self, url=None, pick=False):
         elif d == "done":
             self.web_dls.pop(key, None)
             self.dl_prog.pop(key, None)
-            self.dl_import_ui(key, ev["path"])
+            if (dl_load().get(key) or {}).get("patch_for"):
+                self.dl_patch_ready(key, ev["path"])
+            else:
+                self.dl_import_ui(key, ev["path"])
         elif d == "fail":
             self.web_dls.pop(key, None)
             self.dl_prog.pop(key, None)
@@ -237,7 +259,8 @@ def open_f95_store(self, url=None, pick=False):
             self.f95_proc = self.web_spawn(args, on_event, on_exit, safe=True)
         elif crashed:
             self.toast("تعذر فتح متجر F95zone", "التفاصيل في logs/web_helper.log — أرسل «تقرير مشكلة».", tone="warn")
-    args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone", "size": [1100, 760] if pick else [1280, 860],
+    args = {"mode": "store", "url": url or F95_STORE, "home": F95_STORE, "title": "F95zone",
+            "owned": f95_lib_threads(), "web_hosts": dl_web_hosts(), "size": [1100, 760] if pick else [1280, 860],
             "pick": pick, "note": "اختر رابط التنزيل، والبرنامج يكمل التثبيت" if pick else
             "⬇ ما تنزّله من صفحة لعبة يُثبَّت ويُضاف لمكتبتك تلقائياً"}
     self.f95_proc = self.web_spawn(args, on_event, on_exit)

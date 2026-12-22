@@ -14,6 +14,11 @@ WEB_AD_HOSTS = (
     "dolohen.com", "bobabillydirect.org", "awempire.com", "livejasmin.com", "stripchat.com", "chaturbate.com")
 
 
+# اسم ملف يشبه باتشاً لا لعبة كاملة (يُسأل المستخدم قبل التنزيل)
+WEB_PATCH_NAME = re.compile(r"(?i)(patch|[^a-z]fix|hotfix|(^|[^a-z])mods?([^a-z]|$)|incest|uncens|translat|walkthrough|"
+                            r"cheat|add-?on|(^|[^a-z])dlc([^a-z]|$)|\.rpa$|\.rpyc?$)")
+
+
 def f95_title_parse(title, tid=""):
     """«Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone» ← («My Game», «v1.2»)."""
     t = re.sub(r"\s*\|\s*F95zone.*$", "", title or "")
@@ -55,7 +60,7 @@ def web_helper_main(argv):
         with out_lock:
             sys.stdout.write(json.dumps(kw, ensure_ascii=False) + "\n")
             sys.stdout.flush()
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtCore import Qt
     QtCore.QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     from PySide6 import QtWebEngineCore as C, QtWebEngineWidgets as W
@@ -123,6 +128,29 @@ def web_helper_main(argv):
             # روابط النوافذ الجديدة (روابط التحميل، Mega، Gofile…) تُفتح في الصفحة نفسها: في نافذة منفصلة لم تعد
             # التنزيلات تصل للبرنامج (5.89.3–5.89.5). صفحات الإعلانات محجوبة، و«↩» يعيدك لآخر صفحة في الموقع.
             return view
+
+        def contextMenuEvent(self, ev):
+            # الزر الأيمن: نسخ الرابط، فتحه في متصفح الجهاز، وتنزيله كباتش للعبة (فوق قائمة المتصفح المعتادة)
+            menu = self.createStandardContextMenu()
+            try:
+                link = self.lastContextMenuRequest().linkUrl()
+            except Exception:  # noqa
+                link = QtCore.QUrl()
+            first = menu.actions()[0] if menu.actions() else None
+            acts = []
+            if link.isValid() and not link.isEmpty():
+                acts.append(("نسخ الرابط", lambda: copy_text(link.toString())))
+                acts.append(("فتح في متصفح الجهاز", lambda: QtGui.QDesktopServices.openUrl(link)))
+                if state.get("thread"):
+                    acts.append(("تنزيل كباتش لهذه اللعبة", lambda: patch_link(link)))
+            acts.append(("نسخ رابط الصفحة", lambda: copy_text(self.url().toString())))
+            for txt, cb in acts:
+                a = QtGui.QAction(txt, menu)
+                a.triggered.connect(cb)
+                menu.insertAction(first, a)
+            if first is not None:
+                menu.insertSeparator(first)
+            menu.popup(ev.globalPos())
     view = View(w)
     view.setPage(page)
     home = args.get("home") or args.get("url")
@@ -157,7 +185,6 @@ def web_helper_main(argv):
         b.setToolTip(tip)
         b.clicked.connect(cb)
         bar.addWidget(b)
-    from PySide6 import QtGui
     for seq in (() if _web_skip("shortcuts") else ("Ctrl+[", "Alt+Left", "Meta+[")):
         QtGui.QShortcut(QtGui.QKeySequence(seq), w, smart_back)
     for seq in ("Ctrl+]", "Alt+Right"):
@@ -165,11 +192,84 @@ def web_helper_main(argv):
 
     # زرا الرجوع/التقدم في الماوس يتعامل معهما المتصفح نفسه. (مرشّح أحداث على مستوى التطبيق كان يُسقط النافذة
     # على الماك: Segmentation fault في كل صفحة — كشفه فحص tests/test_web_helper.py)
-    addr = QtWidgets.QLabel("")
+    addr = QtWidgets.QLineEdit("")  # شريط عنوان حقيقي: يُحدد ويُنسخ، ويُلصق فيه رابط ويُفتح بـ Enter
+    addr.setObjectName("webAddr")
+    addr.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    addr.setPlaceholderText("الصق رابطاً واضغط Enter")
+
+    def go_addr():
+        t = addr.text().strip()
+        if not t:
+            return
+        if not re.match(r"(?i)^[a-z][a-z0-9+.-]*:", t):
+            t = "https://" + t
+        view.load(QtCore.QUrl(t))
+        view.setFocus()
+    addr.returnPressed.connect(go_addr)
     bar.addWidget(addr, 1)
+
+    def copy_text(t):
+        QtWidgets.QApplication.clipboard().setText(t)
+        note.setText("✔ نُسخ الرابط")
+        QtCore.QTimer.singleShot(2500, lambda: note.setText(args.get("note") or ""))
+    cp = QtWidgets.QToolButton()
+    cp.setObjectName("webCopy")
+    cp.setText("⧉")
+    cp.setToolTip("نسخ رابط الصفحة")
+    cp.clicked.connect(lambda: copy_text(view.url().toString()))
+    bar.addWidget(cp)
     note = QtWidgets.QLabel(args.get("note") or "")
     bar.addWidget(note)
     v.addLayout(bar)
+    findbar = QtWidgets.QWidget()  # البحث داخل الصفحة (Ctrl+F)، Esc يغلقه
+    fl = QtWidgets.QHBoxLayout(findbar)
+    fl.setContentsMargins(8, 0, 8, 4)
+    find = QtWidgets.QLineEdit()
+    find.setObjectName("webFind")
+    find.setPlaceholderText("ابحث في الصفحة")
+    fcount = QtWidgets.QLabel("")
+    fl.addWidget(find, 1)
+    fl.addWidget(fcount)
+    for txt, tip, back in (("▲", "السابق", True), ("▼", "التالي", False), ("✕", "إغلاق", None)):
+        b = QtWidgets.QToolButton()
+        b.setText(txt)
+        b.setToolTip(tip)
+        b.clicked.connect((lambda bk=back: do_find(bk)) if back is not None else (lambda: close_find()))
+        fl.addWidget(b)
+    findbar.hide()
+
+    def do_find(back=False):
+        t = find.text()
+        fl_ = C.QWebEnginePage.FindFlag.FindBackward if back else C.QWebEnginePage.FindFlag(0)
+        page.findText(t, fl_)
+
+    def found(res):
+        try:
+            n, i = res.numberOfMatches(), res.activeMatch()
+            fcount.setText("%d / %d" % (i, n) if n else ("لا نتائج" if find.text() else ""))
+        except Exception:  # noqa
+            pass
+    try:
+        page.findTextFinished.connect(found)
+    except Exception:  # noqa
+        pass
+    find.textChanged.connect(lambda *_: do_find())
+    find.returnPressed.connect(lambda: do_find())
+
+    def open_find():
+        findbar.show()
+        find.setFocus()
+        find.selectAll()
+
+    def close_find():
+        page.findText("")
+        fcount.setText("")
+        findbar.hide()
+        view.setFocus()
+    QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Find, w, open_find)
+    QtGui.QShortcut(QtGui.QKeySequence("Esc"), findbar, close_find)
+    QtGui.QShortcut(QtGui.QKeySequence("Ctrl+L"), w, lambda: (addr.setFocus(), addr.selectAll()))
+    v.addWidget(findbar)
     v.addWidget(view, 1)
     state = {"done": False, "thread": args.get("thread"), "gen": False, "pick": args.get("pick")}  # thread: للفحص التلقائي
 
@@ -246,7 +346,9 @@ def web_helper_main(argv):
 
     def url_changed(qu):
         u = qu.toString()
-        addr.setText(u[:110])
+        if not addr.hasFocus():
+            addr.setText(u)
+            addr.setCursorPosition(0)
         if site and urllib.parse.urlparse(u).netloc.replace("www.", "").endswith(site) and (not good or good[-1] != u):
             good.append(u)
             del good[:-30]
@@ -269,6 +371,37 @@ def web_helper_main(argv):
     view.loadFinished.connect(loaded)
 
     # ---------- التنزيلات (متجر F95zone) ----------
+    state["owned"] = set(str(x) for x in args.get("owned") or [])
+    state["web_hosts"] = list(args.get("web_hosts") or [])
+
+    def patch_link(link):
+        """«تنزيل كباتش لهذه اللعبة»: أول تنزيل يبدأ من هذا الرابط يُعامل باتشاً بلا سؤال."""
+        state["next_patch"] = time.time()
+        view.load(link)
+
+    def web_is_patch(name, tid):
+        """True باتش، False اللعبة نفسها، None ألغى. يُسأل حين تكون اللعبة في المكتبة أو يشبه الاسم باتشاً."""
+        if time.time() - state.get("next_patch", 0) < 600:
+            state["next_patch"] = 0
+            return True
+        if _web_skip("askpatch"):
+            return False
+        looks = bool(WEB_PATCH_NAME.search(name or ""))
+        if str(tid) not in state["owned"] and not looks:
+            return False
+        box = QtWidgets.QMessageBox(w)
+        box.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        box.setWindowTitle("تنزيل من صفحة اللعبة")
+        box.setText("«%s»\n\nهذا الملف هو اللعبة نفسها، أم باتش لها؟" % name)
+        box.setInformativeText("الباتش يُنزَّل ثم تُفتح نافذة «تركيب باتش» للعبة في مكتبتك."
+                               if str(tid) in state["owned"] else "اللعبة ليست في مكتبتك بعد: الباتش يُحفظ في مجلد التنزيلات.")
+        b_patch = box.addButton("باتش لها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        b_game = box.addButton("اللعبة نفسها", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(b_patch if looks else b_game)
+        box.exec()
+        c = box.clickedButton()
+        return True if c is b_patch else False if c is b_game else None
 
     def on_download(req):
         th = state["thread"]
@@ -284,6 +417,31 @@ def web_helper_main(argv):
             return
         title, ver = f95_title_parse(th.get("title") or view.title(), th["id"])
         key = "f95:%s" % th["id"]
+        patch = web_is_patch(name, th["id"])
+        if patch is None:  # ألغى سؤال «اللعبة أم باتش»
+            req.cancel()
+            return
+        if patch:
+            import hashlib
+            key = "f95patch:%s:%s" % (th["id"], hashlib.md5(name.encode("utf-8")).hexdigest()[:8])
+            title = "%s — %s" % (title, os.path.splitext(name)[0])
+        u = req.url()
+        host = (u.host() or "").lower()
+        web_only = u.scheme() not in ("http", "https") or any(
+            host == h or host.endswith("." + h) for h in state.get("web_hosts") or [])
+        if not web_only and not _web_skip("handoff"):
+            # الملف ينزّله البرنامج نفسه (عدة اتصالات، استئناف، يصمد عند إغلاق الـ VPN) بالكوكيز نفسها
+            ck = "; ".join("%s=%s" % (n, val) for (d, n), val in cookies.items() if host == d or host.endswith("." + d))
+            hd = {"User-Agent": prof.httpUserAgent(), "Referer": view.url().toString()}
+            if ck:
+                hd["Cookie"] = ck
+            req.cancel()
+            emit(dl="handoff", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch,
+                 file={"name": name, "url": u.toString(), "headers": hd})
+            if state["pick"]:
+                state["pick"] = False
+                QtCore.QTimer.singleShot(1200, w.hide)
+            return
         adir = dl_archive_dir("f95", title)
         os.makedirs(adir, exist_ok=True)
         req.setDownloadDirectory(adir)
@@ -292,7 +450,7 @@ def web_helper_main(argv):
         if state["pick"]:
             state["pick"] = False
             QtCore.QTimer.singleShot(1200, w.hide)  # بدأ التنزيل: البقية في البرنامج
-        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"])
+        emit(dl="start", key=key, id=th["id"], title=title, ver=ver, url=th["url"], patch=patch)
         # صورة اللعبة لصف التنزيل: og:image في صفحة الموضوع، وإلا أول صورة في أول مشاركة
         view.page().runJavaScript(
             "(function(){var m=document.querySelector('meta[property=\"og:image\"]');if(m&&m.content)return m.content;"
@@ -348,6 +506,10 @@ def web_helper_main(argv):
                 r.cancel()
             elif c.get("cmd") == "open" and c.get("url"):
                 state["pick"] = c.get("pick")
+                if c.get("owned") is not None:
+                    state["owned"] = set(str(x) for x in c["owned"])
+                if c.get("web_hosts") is not None:
+                    state["web_hosts"] = list(c["web_hosts"])
                 view.load(QtCore.QUrl(c["url"]))
                 w.showNormal()
                 w.raise_()
@@ -364,6 +526,11 @@ def web_helper_main(argv):
     pt.timeout.connect(poll)
     pt.start(300)
     view.load(QtCore.QUrl(args.get("url") or home))
+    if os.environ.get("ARABIZER_WEB_SHOT"):  # صورة النافذة للمراجعة (الفحص التلقائي)
+        if os.environ.get("ARABIZER_WEB_SHOT_FIND"):
+            QtCore.QTimer.singleShot(1500, lambda: (open_find(), find.setText(os.environ["ARABIZER_WEB_SHOT_FIND"])))
+        QtCore.QTimer.singleShot(int(os.environ.get("ARABIZER_WEB_SHOT_MS") or 3500),
+                                 lambda: w.grab().save(os.environ["ARABIZER_WEB_SHOT"]))
     w.show()
     w.raise_()
     emit(ready=True)
