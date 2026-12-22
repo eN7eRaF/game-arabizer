@@ -4204,6 +4204,203 @@ The end is near.
         self.assertEqual((how["kind"], how.get("html_app")), ("nwjs", True))
 
 
+def _gm_build(blob_kind="png", tex_fields=2, glyph_extra=0, font_opt=1):
+    """ملف data.win صغير بنفس بنية GameMaker: نصوص، خط بحرفين على صفحة صورة، كود يدفع نصاً، وكائن باسمه."""
+    import io
+    import struct
+    from PIL import Image, ImageDraw
+    strs = ["obj_player", "fnt_main", "Hello there, traveler!", "spr_box", "Do you want to rest here tonight?"]
+    page = Image.new("RGBA", (128, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(page)
+    d.rectangle((12, 13, 16, 26), fill=(255, 255, 255, 255))  # «H» داخل منطقة الخط (10,10)
+    d.rectangle((0, 40, 63, 59), fill=(200, 30, 30, 255))  # صورة شخصية
+    raw = page.tobytes()
+    if blob_kind == "png":
+        bio = io.BytesIO()
+        page.save(bio, "PNG")
+        blob = bio.getvalue()
+    elif blob_kind == "qoi":
+        blob = APP.gm_qoi_encode(128, 64, raw)
+    else:
+        import bz2
+        q = APP.gm_qoi_encode(128, 64, raw)
+        blob = b"2zoq" + struct.pack("<HHI", 128, 64, len(q)) + bz2.compress(q)
+    chunks = []  # (name, builder(base) -> bytes)
+    out = bytearray(b"FORM\0\0\0\0")
+
+    def chunk(name, body):
+        out.extend(name.encode() + struct.pack("<I", len(body)) + body)
+
+    chunk("GEN8", bytes(64))
+    # STRG
+    s0 = len(out) + 8
+    n = len(strs)
+    body = bytearray(struct.pack("<I", n) + bytes(4 * n))
+    sp = []
+    for i, t in enumerate(strs):
+        while (s0 + len(body)) % 4:
+            body.append(0)
+        sp.append(s0 + len(body))
+        struct.pack_into("<I", body, 4 + 4 * i, s0 + len(body))
+        e = t.encode()
+        body += struct.pack("<I", len(e)) + e + b"\0"
+    chunk("STRG", bytes(body))
+    # TPAG
+    t0 = len(out) + 8
+    items = [(10, 10, 40, 20, 0, 0, 40, 20, 40, 20, 0), (0, 40, 64, 20, 0, 0, 64, 20, 64, 20, 0)]
+    body = struct.pack("<I", 2) + b"".join(struct.pack("<I", t0 + 12 + 22 * i) for i in range(2))
+    body += b"".join(struct.pack("<10Hh", *it) for it in items)
+    tp_font = t0 + 12
+    chunk("TPAG", body)
+    # FONT
+    f0 = len(out) + 8
+    fp = f0 + 8
+    head = struct.pack("<IIIIIHBBIIff", sp[1] + 4, sp[1] + 4, 12, 0, 0, 32, 1, 1, 127, tp_font, 1.0, 1.0)
+    head += bytes(4 * font_opt)
+    gq = fp + len(head)
+    glyphs = [(ord("H"), 0, 0, 8, 20, 8, 0), (ord("i"), 9, 0, 3, 20, 4, 0)]
+    rl = 16 + glyph_extra
+    gp = [gq + 4 + 8 + rl * i for i in range(2)]
+    rec = head + struct.pack("<III", 2, *gp)
+    rec += b"".join(struct.pack("<HHHHHhh", *g) + bytes(glyph_extra) + b"\0\0" for g in glyphs)
+    chunk("FONT", struct.pack("<II", 1, fp) + rec)
+    # OBJT: اسم الكائن مؤشر مباشر
+    o0 = len(out) + 8
+    chunk("OBJT", struct.pack("<III", 1, o0 + 8, sp[0] + 4))
+    # CODE: push.s للنصين 2 و4 ونص اسم الصورة 3
+    code = b"".join(struct.pack("<HBBI", 0, 6, 0xC0, k) for k in (2, 4, 3)) + struct.pack("<I", 0x9C000000)
+    chunk("CODE", code)
+    # TXTR
+    x0 = len(out) + 8
+    ent = 4 + 4 + 4 * (tex_fields + 1)
+    bp = x0 + ent
+    while bp % 128:
+        bp += 1
+    fields = [1, 0, len(blob), 128, 64, 0][:tex_fields]
+    body = bytearray(struct.pack("<II", 1, x0 + 8) + b"".join(struct.pack("<I", v) for v in fields) + struct.pack("<I", bp))
+    body += bytes(bp - x0 - len(body)) + blob
+    chunk("TXTR", bytes(body))
+    chunk("AUDO", struct.pack("<I", 0))
+    struct.pack_into("<I", out, 4, len(out) - 8)
+    return bytes(out), sp
+
+
+class GameMakerEngine(unittest.TestCase):
+    """GameMaker: النصوص من STRG التي يدفعها الكود، وحروف عربية تُضاف لصفحة صورة الخط."""
+
+    def setUp(self):
+        self.font = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                 "unity-plugin", "fonts", "NotoSansArabic-Regular.ttf")
+        p = mock.patch.object(APP, "_cached", lambda *a, **k: self.font)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_qoi_roundtrip(self):
+        import random
+        rnd = random.Random(3)
+        w, h = 37, 23
+        px = bytearray()
+        for i in range(w * h):
+            c = (0, 0, 0, 0) if i % 7 < 3 else (255, 255, 255, rnd.randrange(256)) if i % 5 else \
+                tuple(rnd.randrange(256) for _ in range(4))
+            px += bytes(c)
+        self.assertEqual(APP.gm_qoi_decode(APP.gm_qoi_encode(w, h, bytes(px))), (w, h, bytes(px)))
+
+    def _roundtrip(self, **kw):
+        import struct
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        data, sp = _gm_build(**kw)
+        _write(os.path.join(g, "Game.exe"), "MZ")
+        p = os.path.join(g, "data.win")
+        with open(p, "wb") as f:
+            f.write(data)
+        info = APP.detect_game(g)
+        self.assertEqual((info["engine"], info["files"], info["note"]), ("gamemaker", [p], ""))
+        h = APP.handler_for(p)
+        got = h.extract(p)
+        self.assertEqual([v for _, v in got], ["Hello there, traveler!", "Do you want to rest here tonight?"])
+        ar = APP.arabize("مرحباً أيها المسافر!", "reshape_reverse")
+        h.write(p, p, {got[0][0]: ar}, log=lambda *_: None)
+        gm = APP.GmData(p)
+        self.assertEqual(len(gm.b), gm.form_end)
+        st = gm.strings()
+        ar = APP.GM_HARAKAT.sub("", ar)  # التشكيل يُحذف
+        self.assertEqual(st[2], ar)
+        self.assertEqual((st[0], st[3], st[4]), ("obj_player", "spr_box", "Do you want to rest here tonight?"))
+        self.assertEqual(gm.u32(gm.chunks["OBJT"][0] + 8), sp[0] + 4)  # الاسم المباشر لم يتغير
+        # الخط: الحروف القديمة بإحداثيات الصفحة، والعربية في مكان فارغ تحت الصور
+        fp = gm.plist("FONT")[0][1]
+        gq, n = APP._gm_find_glyphs(gm, fp)
+        recs = {}
+        for i in range(n):
+            q = gm.u32(gq + 4 + 4 * i)
+            recs[struct.unpack_from("<H", gm.b, q)[0]] = struct.unpack_from("<HHHHHhh", gm.b, q)
+        self.assertEqual(recs[ord("H")][1:3], (10, 10))
+        self.assertEqual(recs[ord("i")][1:3], (19, 10))
+        need = {ord(c) for c in ar if ord(c) > 127}  # اللاتينية من خط اللعبة نفسه
+        self.assertFalse(need - set(recs), [hex(c) for c in need - set(recs)])
+        tp = gm.u32(fp + 28)
+        x0 = gm.chunks["TXTR"][0]
+        ent = gm.plist("TXTR")[0][1]
+        k = kw.get("tex_fields", 2)
+        bp = gm.u32(ent + 4 * k)
+        blob = bytes(gm.b[bp:bp + APP.gm_blob_size(gm.b, bp, len(gm.b))])
+        kind, pw, ph, px, _ = APP.gm_blob_decode(blob)
+        self.assertEqual(struct.unpack_from("<4H", gm.b, tp), (0, 0, pw, ph))
+        if k >= 3:
+            self.assertEqual(gm.u32(ent + 8), len(blob))
+        if k >= 6:
+            self.assertEqual(struct.unpack_from("<ii", gm.b, ent + 12), (pw, ph))
+        self.assertEqual(px[4 * (45 * pw + 5):4 * (45 * pw + 5) + 4], bytes((200, 30, 30, 255)))  # الصورة سليمة
+        c, x, y, w, hh, adv, off = recs[0xFE8D]
+        ink = sum(px[4 * ((y + r) * pw + x + q) + 3] for r in range(hh) for q in range(w))
+        self.assertGreater(ink, 255 * 5)
+        self.assertGreaterEqual(y, 60)
+        self.assertGreater(adv, 0)
+        self.assertLess(x0, bp)
+        # إعادة التعريب من الأصل لا تتراكم: نسخة ثانية لا تضيف خطاً ثانياً
+        h.write(p, p, {got[0][0]: ar}, log=lambda *_: None)
+        self.assertEqual(APP.GmData(p).strings()[2], ar)
+
+    def test_png_page(self):
+        self._roundtrip()
+
+    def test_qoi_page_2022(self):
+        self._roundtrip(blob_kind="qoi", tex_fields=3, font_opt=2)
+
+    def test_bz2_page_2022_9_and_new_glyphs(self):
+        self._roundtrip(blob_kind="bz2", tex_fields=6, glyph_extra=2, font_opt=4)
+
+    def test_in_place_and_restore(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        data, _ = _gm_build()
+        p = os.path.join(g, "data.win")
+        with open(p, "wb") as f:
+            f.write(data)
+        info = APP.detect_game(g)
+        proj = APP.prepare_in_place(info, lambda *_: None)
+        proj.memory = {k: "مرحباً" for k in proj.sources()}
+        APP.finish_in_place(info, proj, APP.ENGINE_PRESETS["gamemaker"][1], 0, False, lambda *_: None)
+        self.assertIn(APP.arabize("مرحباً", "reshape_reverse").replace("\u064b", "")[:2], APP.GmData(p).strings()[2])
+        self.assertEqual(APP.GmData(p).strings()[4], APP.GmData(p).strings()[2])
+        APP.restore_original(g)
+        with open(p, "rb") as f:
+            self.assertEqual(f.read(), data)
+
+    def test_yyc_note(self):
+        import struct
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        data = b"FORM" + struct.pack("<I", 24) + b"STRG" + struct.pack("<II", 4, 0) + b"CODE" + struct.pack("<I", 0)
+        with open(os.path.join(g, "data.win"), "wb") as f:
+            f.write(data)
+        info = APP.detect_game(g)
+        self.assertEqual((info["engine"], info["files"]), ("gamemaker", []))
+        self.assertIn("YYC", info["note"])
+
+
 class VnJsonEngine(unittest.TestCase):
     """Project Ville: «لم يتعرف على محرك اللعبة» — قصة HTML بملفات JSON (index.html فيه vn-project)."""
 

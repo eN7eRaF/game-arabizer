@@ -295,6 +295,10 @@ def detect_game(folder):
     r = detect_love(f, names)
     if r:
         return r
+    # --- GameMaker (data.win / game.unx / game.ios) ---
+    r = detect_gamemaker(f, names)
+    if r:
+        return r
     # --- Twine (ملف HTML واحد) ---
     htmls = [j(n) for n in names if n.lower().endswith((".html", ".htm")) and os.path.isfile(j(n))]
     tw = [h for h in htmls if is_twine_html(h)]

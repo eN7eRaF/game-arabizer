@@ -162,6 +162,30 @@ def _report_cocos(z, base, max_total=60 * 1024 * 1024):
     z.writestr("game/cocos/js_strings.txt", "\n".join(lits))
 
 
+def _report_gamemaker(z, info):
+    """GameMaker: الكتل وأحجامها، أول بايتات GEN8 وأول سجلات الخطوط وصفحات الصور وTPAG، وعيّنة من نصوص الكود
+    (الحقول تختلف بين الإصدارات، وهذه تكفي لمعرفة شكلها في اللعبة بلا ملفها)."""
+    p = info.get("gm_data")
+    g = GmData(p)
+    lines = ["file: %s (%d bytes)" % (os.path.relpath(p, info["root"]), len(g.b)),
+             "chunks: " + " ".join("%s:%d" % (n, g.chunks[n][1]) for n in g.order)]
+    s, _ = g.chunks.get("GEN8", (0, 0))
+    lines.append("GEN8[:64]: " + bytes(g.b[s:s + 64]).hex())
+    for name, take in (("FONT", 160), ("TXTR", 48), ("TPAG", 22)):
+        for i, (_, ptr) in enumerate(g.plist(name)[:3]):
+            lines.append("%s[%d] @%d: %s" % (name, i, ptr, bytes(g.b[ptr:ptr + take]).hex()))
+    for i, (_, ptr) in enumerate(g.plist("TXTR")[:3]):
+        for k in (1, 2, 3, 6):
+            v = g.u32(ptr + 4 * k)
+            if 0 < v < len(g.b) - 4:
+                lines.append("TXTR[%d] field%d -> %r" % (i, k, bytes(g.b[v:v + 4])))
+    code = g.code_strings()
+    ents = g.text_entries()
+    lines.append("code strings: %d, translatable: %d" % (len(code), len(ents)))
+    z.writestr("game/gamemaker/summary.txt", "\n".join(lines))
+    z.writestr("game/gamemaker/texts.txt", "\n".join("%s\t%s" % (k, v[:200]) for k, v in ents[:400]))
+
+
 def _report_pgmmv(z, info):
     """Pixel Game Maker MV: هل فُك project.json؟ شكل fontList (أي الخطوط صور وأيها TTF) وعينة من textList."""
     d = info.get("pgm_data") or ""
@@ -362,6 +386,11 @@ def make_report(entry=None, note=None):
                 z.writestr("game/tree.txt", "\n".join(listing))
                 if di.get("engine") == "wolf":
                     _report_wolf_archives(z, di.get("root") or root)
+                if di.get("engine") == "gamemaker" and di.get("gm_data"):
+                    try:
+                        _report_gamemaker(z, di)
+                    except Exception as ex:  # noqa
+                        z.writestr("game/gamemaker/error.txt", "%s" % ex)
                 if di.get("engine") == "pgmmv":
                     try:
                         _report_pgmmv(z, di)
