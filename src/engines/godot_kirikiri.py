@@ -500,6 +500,8 @@ def prepare_in_place(info, log=print):
     bdir = os.path.join(root, BACKUP_DIR)
     proj = Project()
     import shutil
+    # النسخ الاحتياطية كلها أولاً ثم الاستخراج: معرّفات JSON تُعرف من ملفات المجلد معاً، وأول ملف وحده لا يكفي
+    # (My Shrine Maiden Sister: «f» في ملف قصير لم يُعرف رمزاً فأُرسلت تعابير الوجه للترجمة)
     for p in info["files"]:
         rel = os.path.relpath(p, root)
         b = os.path.join(bdir, rel)
@@ -510,6 +512,11 @@ def prepare_in_place(info, log=print):
                 shutil.copy2(src, b)  # الأصل الحقيقي إن وُجد من إزالة سابقة
             else:
                 shutil.copy2(p, b)
+    for p in info["files"]:
+        rel = os.path.relpath(p, root)
+        b = os.path.join(bdir, rel)
+        if not os.path.exists(b):
+            continue
         h = handler_for(b)
         if not h:
             continue
