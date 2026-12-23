@@ -18,6 +18,10 @@ UF_STR_RE = re.compile(rb"[\x20-\x7e\t\n\r\xc2-\xf4][\x20-\x7e\t\n\r\x80-\xbf\xc
 
 
 def _lz4_decompress(src, usize):
+    # حجم غير معقول (حزمة تالفة أو مشفّرة): lz4 يطلب الذاكرة كلها فيتوقف البرنامج («Aborted» على ستيم دك).
+    # LZ4 لا يتجاوز 255 ضعفاً تقريباً
+    if usize < 0 or usize > len(src) * 255 + 64 or usize > 1 << 30:
+        raise ValueError("حجم الكتلة بعد الفك غير معقول (%d من %d بايت)" % (usize, len(src)))
     try:
         import lz4.block  # أسرع بكثير إن كانت مثبتة
         return lz4.block.decompress(src, uncompressed_size=usize)
