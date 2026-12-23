@@ -436,6 +436,7 @@ def drive():
         _sj = w.start_job
         w.start_job = lambda p_, *a, **k: _jobs.append(p_)
         try:
+            w.toast("✔ إشعار آخر", "")  # إشعار يصل في الوقت نفسه (مثل «قارئ أدق» على ويندوز) لا يُضيّع زرّ التعريب
             w.live_plugin_watch(_ug, _t0)
             yield 150
             assert app_mod.lib_get(_ug).get("unity_infile"), app_mod.lib_get(_ug)

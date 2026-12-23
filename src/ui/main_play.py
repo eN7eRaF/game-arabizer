@@ -206,6 +206,7 @@ def live_plugin_watch(self, p, t0):
     if ok is not False:
         return
     lib_set(p, live_failed=time.time())
+    told = False  # إشعار واحد لا اثنان: إشعار ثانٍ مع أي إشعار آخر يُغلق الأول (حدّ الإشعارين) فيضيع زرّه
     if e.get("engine") == "unity" and unity_live_dead(e.get("path") or p, {"live_failed": 1}) \
             and not e.get("unity_infile"):
         # نسخة أصلية (ماك/لينكس): BepInEx لم يعمل ← الترجمة تُكتب داخل ملفات اللعبة (لا تحتاج الإضافة)
@@ -214,6 +215,7 @@ def live_plugin_watch(self, p, t0):
         self.toast("إضافة الترجمة لم تعمل مع «%s»" % nm,
                    "يمكن كتابة الترجمة داخل ملفات اللعبة نفسها فتظهر بلا إضافة. أغلق اللعبة ثم اضغط «عرّبها داخل ملفاتها».",
                    "warn", actions=(("عرّبها داخل ملفاتها", lambda pp=p: self.start_job(pp)),), ms=20000)
+        told = True
     try:
         u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
         tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",
@@ -229,9 +231,11 @@ def live_plugin_watch(self, p, t0):
     except Exception:  # noqa
         win = None
     if win is not None and self.screen_start(p, win=win):
+        if told:
+            return
         self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
                    "شغّلت «ترجمة الشاشة» بدلها، فالنص يظهر بالعربية فوق اللعبة. (%s للإيقاف)" % screen_hotkey_text())
-    else:
+    elif not told:
         self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
                    "اضغط %s أثناء اللعب لتشغيل «ترجمة الشاشة»، فيظهر النص بالعربية فوق اللعبة." % screen_hotkey_text(),
                    "warn")
