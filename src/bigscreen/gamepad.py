@@ -228,10 +228,15 @@ class PadReader(QtCore.QObject):
                 self.axis.emit(nm, v)
 
 class Osk(QtWidgets.QWidget):
-    """لوحة مفاتيح على الشاشة (عربي/إنجليزي/أرقام) تعمل بيد التحكم واللمس والفأرة.
-        يد التحكم: الأسهم تنقّل، A يكتب، B يحذف، X مسافة، Y تبديل اللغة، Start/☰ تم، Back إغلاق."""
-    AR = ["١٢٣٤٥٦٧٨٩٠", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذ"]
-    EN = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_."]
+    """لوحة مفاتيح على الشاشة (عربي/إنجليزي) تعمل بيد التحكم واللمس والفأرة، بترتيب لوحة المفاتيح المعتاد
+    (العربية 101 وQWERTY)، وأزرارها كلوحة مفاتيح ستيم دك: A يكتب، X يحذف، Y مسافة، B يغلقها، ☰ إدخال،
+    وL1 يبدّل اللغة (ستيم: R2 إدخال وزر الكرة الأرضية للغة، ونحن لا نقرأ الزنادين)."""
+    # العربية 101: ذ يسار 1، و«لا» زر واحد بين ر وى
+    AR = [["ذ", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+          list("ضصثقفغعهخحجد"),
+          list("شسيبلاتنمكط"),
+          ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"]]
+    EN = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm") + [",", ".", "-"]]
 
     def __init__(self, main):
         super().__init__(main.centralWidget())
@@ -239,7 +244,7 @@ class Osk(QtWidgets.QWidget):
         self.target = None
         self.lang = "ar" if not cfg.get("osk_lang") else cfg.get("osk_lang")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setStyleSheet("Osk{background:rgba(0,0,0,0.45);}")
+        self.setStyleSheet("Osk{background:transparent;}")  # كستيم دك: تطلع من الأسفل بلا تعتيم الشاشة
         self.panel = QtWidgets.QFrame(self)
         self.panel.setObjectName("oskPanel")
         self.pl = QtWidgets.QVBoxLayout(self.panel)
@@ -255,11 +260,12 @@ class Osk(QtWidgets.QWidget):
         self.gl.setContentsMargins(0, 0, 0, 0)
         self.gl.setSpacing(8)
         self.pl.addWidget(self.grid)
-        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓑ حذف   Ⓧ مسافة   Ⓨ عربي/English   ☰ تم")
+        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   ☰ إدخال   L1 عربي/English   Ⓑ إغلاق")
         hint.setObjectName("muted")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pl.addWidget(hint)
         self.rows, self.r, self.c = [], 1, 0
+        self.shift = False
         self.build()
         self.hide()
 
@@ -276,6 +282,8 @@ class Osk(QtWidgets.QWidget):
                 w.deleteLater()
         self.rows = []
         keys = self.AR if self.lang == "ar" else self.EN
+        if self.lang == "en" and self.shift:
+            keys = [[k.upper() for k in row] for row in keys]
         for row in keys:
             hl = QtWidgets.QHBoxLayout()
             hl.setSpacing(8)
@@ -289,11 +297,13 @@ class Osk(QtWidgets.QWidget):
             self.rows.append(btns)
         hl = QtWidgets.QHBoxLayout()
         hl.setSpacing(8)
-        bottom = [self._key("English" if self.lang == "ar" else "عربي", lambda *_: self.toggle_lang(), 150),
-                  self._key("مسافة", lambda *_: self.type_(" "), 380),
-                  self._key("⌫ حذف", lambda *_: self.backspace(), 150),
-                  self._key("↵ إدخال", lambda *_: self.enter(), 150),
-                  self._key("✔ تم", lambda *_: self.close_(), 150)]
+        bottom = [self._key(("🌐 English" if self.lang == "ar" else "🌐 عربي") + "  L1", lambda *_: self.toggle_lang(), 150),
+                  self._key("مسافة  Ⓨ", lambda *_: self.type_(" "), 380),
+                  self._key("⌫  Ⓧ", lambda *_: self.backspace(), 130),
+                  self._key("↵ إدخال  ☰", lambda *_: self.enter(), 150),
+                  self._key("إغلاق  Ⓑ", lambda *_: self.close_(), 130)]
+        if self.lang == "en":
+            bottom.insert(1, self._key("⇧ A/a", lambda *_: self.toggle_shift(), 110))
         import shutil as _sh
         if sys.platform.startswith("linux") and _sh.which("xdg-open"):
             bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
@@ -337,12 +347,13 @@ class Osk(QtWidgets.QWidget):
         snd("open")
 
     def place(self):
+        """كلوحة ستيم دك: بعرض الشاشة كله ملتصقة بأسفلها."""
         r = self.rect()
-        w = min(r.width() - 40, 1180)
+        w = r.width()
         self.panel.setFixedWidth(w)
         self.panel.adjustSize()
         h = self.panel.sizeHint().height()
-        self.panel.setGeometry((r.width() - w) // 2, r.height() - h - 20, w, h)
+        self.panel.setGeometry(0, r.height() - h, w, h)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -391,6 +402,11 @@ class Osk(QtWidgets.QWidget):
             except RuntimeError:
                 pass
 
+    def toggle_shift(self):
+        self.shift = not self.shift
+        self.build()
+        self.place()
+
     def toggle_lang(self):
         self.lang = "en" if self.lang == "ar" else "ar"
         cfg["osk_lang"] = self.lang
@@ -424,18 +440,21 @@ class Osk(QtWidgets.QWidget):
         snd("nav")
 
     def pad_button(self, k):
+        """كلوحة مفاتيح ستيم دك: X حذف، Y مسافة، B إغلاق؛ وعندنا ☰ إدخال وL1 تبديل اللغة."""
         if k == "a":
             self.rows[self.r][self.c].animateClick()
-        elif k == "b":
-            self.backspace()
         elif k == "x":
-            self.type_(" ")
+            self.backspace()
         elif k == "y":
-            self.toggle_lang()
+            self.type_(" ")
+        elif k in ("b", "back"):
+            self.close_()
         elif k == "start":
-            self.close_()
-        elif k == "back":
-            self.close_()
+            self.enter()
+        elif k == "lb":
+            self.toggle_lang()
+        elif k == "rb" and self.lang == "en":
+            self.toggle_shift()
 
 def snd(name):
     s_ = getattr(qt_gui, "snd", None)

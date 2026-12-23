@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.131.1"
+VERSION = "5.131.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.131.2", "date": "2026-12-24", "items": [
+        "ستيم دك: لوحة المفاتيح على الشاشة بترتيب لوحة المفاتيح المعتاد (العربية 101 وQWERTY، مع «لا» وذ في مكانيهما)، بعرض الشاشة في أسفلها كلوحة ستيم دك، وأزرارها مثلها: Ⓧ حذف، Ⓨ مسافة، Ⓑ إغلاق، ☰ إدخال، وL1 عربي/English.",
+    ]},
     {"v": "5.131.1", "date": "2026-12-24", "items": [
         "ستيم دك: الأزرار صارت كمكتبة ستيم دك نفسها: ☰ قائمة خيارات اللعبة (لا الإعدادات)، وفي المكتبة X الفلاتر وY الترتيب، و⧉ البحث. «العب بلغتها الأصلية» وترجمة الشاشة في أول قائمة ☰.",
     ]},
@@ -33571,7 +33574,8 @@ def qt_gui():
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
         min-height: 64px; padding: 6px 44px; font-size: 22px; font-weight: 600; }
-    QFrame#oskPanel { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 22px; }
+    QFrame#oskPanel { background: %(panel)s; border-top: 1px solid %(border2)s; border-radius: 0px;
+                      border-top-left-radius: 18px; border-top-right-radius: 18px; }
     QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
     QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
         min-height: 54px; min-width: 54px; font-size: 24px; font-weight: 600; padding: 0 6px; }
@@ -50673,10 +50677,15 @@ def qt_gui():
                     self.axis.emit(nm, v)
 
     class Osk(QtWidgets.QWidget):
-        """لوحة مفاتيح على الشاشة (عربي/إنجليزي/أرقام) تعمل بيد التحكم واللمس والفأرة.
-        يد التحكم: الأسهم تنقّل، A يكتب، B يحذف، X مسافة، Y تبديل اللغة، Start/☰ تم، Back إغلاق."""
-        AR = ["١٢٣٤٥٦٧٨٩٠", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذ"]
-        EN = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-_."]
+        """لوحة مفاتيح على الشاشة (عربي/إنجليزي) تعمل بيد التحكم واللمس والفأرة، بترتيب لوحة المفاتيح المعتاد
+    (العربية 101 وQWERTY)، وأزرارها كلوحة مفاتيح ستيم دك: A يكتب، X يحذف، Y مسافة، B يغلقها، ☰ إدخال،
+    وL1 يبدّل اللغة (ستيم: R2 إدخال وزر الكرة الأرضية للغة، ونحن لا نقرأ الزنادين)."""
+        # العربية 101: ذ يسار 1، و«لا» زر واحد بين ر وى
+        AR = [["ذ", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+              list("ضصثقفغعهخحجد"),
+              list("شسيبلاتنمكط"),
+              ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"]]
+        EN = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm") + [",", ".", "-"]]
 
         def __init__(self, main):
             super().__init__(main.centralWidget())
@@ -50684,7 +50693,7 @@ def qt_gui():
             self.target = None
             self.lang = "ar" if not cfg.get("osk_lang") else cfg.get("osk_lang")
             self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-            self.setStyleSheet("Osk{background:rgba(0,0,0,0.45);}")
+            self.setStyleSheet("Osk{background:transparent;}")  # كستيم دك: تطلع من الأسفل بلا تعتيم الشاشة
             self.panel = QtWidgets.QFrame(self)
             self.panel.setObjectName("oskPanel")
             self.pl = QtWidgets.QVBoxLayout(self.panel)
@@ -50700,11 +50709,12 @@ def qt_gui():
             self.gl.setContentsMargins(0, 0, 0, 0)
             self.gl.setSpacing(8)
             self.pl.addWidget(self.grid)
-            hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓑ حذف   Ⓧ مسافة   Ⓨ عربي/English   ☰ تم")
+            hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   ☰ إدخال   L1 عربي/English   Ⓑ إغلاق")
             hint.setObjectName("muted")
             hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.pl.addWidget(hint)
             self.rows, self.r, self.c = [], 1, 0
+            self.shift = False
             self.build()
             self.hide()
 
@@ -50721,6 +50731,8 @@ def qt_gui():
                     w.deleteLater()
             self.rows = []
             keys = self.AR if self.lang == "ar" else self.EN
+            if self.lang == "en" and self.shift:
+                keys = [[k.upper() for k in row] for row in keys]
             for row in keys:
                 hl = QtWidgets.QHBoxLayout()
                 hl.setSpacing(8)
@@ -50734,11 +50746,13 @@ def qt_gui():
                 self.rows.append(btns)
             hl = QtWidgets.QHBoxLayout()
             hl.setSpacing(8)
-            bottom = [self._key("English" if self.lang == "ar" else "عربي", lambda *_: self.toggle_lang(), 150),
-                      self._key("مسافة", lambda *_: self.type_(" "), 380),
-                      self._key("⌫ حذف", lambda *_: self.backspace(), 150),
-                      self._key("↵ إدخال", lambda *_: self.enter(), 150),
-                      self._key("✔ تم", lambda *_: self.close_(), 150)]
+            bottom = [self._key(("🌐 English" if self.lang == "ar" else "🌐 عربي") + "  L1", lambda *_: self.toggle_lang(), 150),
+                      self._key("مسافة  Ⓨ", lambda *_: self.type_(" "), 380),
+                      self._key("⌫  Ⓧ", lambda *_: self.backspace(), 130),
+                      self._key("↵ إدخال  ☰", lambda *_: self.enter(), 150),
+                      self._key("إغلاق  Ⓑ", lambda *_: self.close_(), 130)]
+            if self.lang == "en":
+                bottom.insert(1, self._key("⇧ A/a", lambda *_: self.toggle_shift(), 110))
             import shutil as _sh
             if sys.platform.startswith("linux") and _sh.which("xdg-open"):
                 bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
@@ -50782,12 +50796,13 @@ def qt_gui():
             snd("open")
 
         def place(self):
+            """كلوحة ستيم دك: بعرض الشاشة كله ملتصقة بأسفلها."""
             r = self.rect()
-            w = min(r.width() - 40, 1180)
+            w = r.width()
             self.panel.setFixedWidth(w)
             self.panel.adjustSize()
             h = self.panel.sizeHint().height()
-            self.panel.setGeometry((r.width() - w) // 2, r.height() - h - 20, w, h)
+            self.panel.setGeometry(0, r.height() - h, w, h)
 
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
@@ -50836,6 +50851,11 @@ def qt_gui():
                 except RuntimeError:
                     pass
 
+        def toggle_shift(self):
+            self.shift = not self.shift
+            self.build()
+            self.place()
+
         def toggle_lang(self):
             self.lang = "en" if self.lang == "ar" else "ar"
             cfg["osk_lang"] = self.lang
@@ -50869,18 +50889,21 @@ def qt_gui():
             snd("nav")
 
         def pad_button(self, k):
+            """كلوحة مفاتيح ستيم دك: X حذف، Y مسافة، B إغلاق؛ وعندنا ☰ إدخال وL1 تبديل اللغة."""
             if k == "a":
                 self.rows[self.r][self.c].animateClick()
-            elif k == "b":
-                self.backspace()
             elif k == "x":
-                self.type_(" ")
+                self.backspace()
             elif k == "y":
-                self.toggle_lang()
+                self.type_(" ")
+            elif k in ("b", "back"):
+                self.close_()
             elif k == "start":
-                self.close_()
-            elif k == "back":
-                self.close_()
+                self.enter()
+            elif k == "lb":
+                self.toggle_lang()
+            elif k == "rb" and self.lang == "en":
+                self.toggle_shift()
 
     def snd(name):
         s_ = getattr(qt_gui, "snd", None)
@@ -53636,7 +53659,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 216), ('core/telemetry.py', 497), ('core/safe_archive.py', 751), ('core/arabic_text.py', 898), ('engines/formats_basic.py', 1373), ('engines/renpy_qsp_formats.py', 1897), ('engines/rgss_formats.py', 2637), ('engines/twine_tyrano_godot_formats.py', 3843), ('engines/more_engines.py', 4232), ('engines/web_story.py', 4994), ('engines/gamemaker.py', 5219), ('engines/system4.py', 5799), ('engines/electron_js.py', 6220), ('engines/pgmmv.py', 6678), ('translation/translator.py', 7018), ('engines/presets_detect.py', 7913), ('engines/html_unreal_wolf.py', 8389), ('engines/godot_kirikiri.py', 10082), ('engines/artemis.py', 10904), ('engines/libgdx_java.py', 11230), ('platform/install_patches.py', 11917), ('engines/unity_infile.py', 13118), ('engines/fonts_live_hooks.py', 15098), ('engines/renpy_runtime.py', 16752), ('engines/renpy_web.py', 17757), ('translation/original_mode.py', 17861), ('translation/names_live_server.py', 18010), ('translation/controller.py', 18619), ('library/library.py', 19598), ('library/covers_sgdb.py', 20583), ('library/youtube.py', 21696), ('library/versions_discovery.py', 21838), ('library/stores.py', 22417), ('library/storage.py', 23498), ('library/downloads.py', 23690), ('library/dl_engine.py', 24304), ('library/game_versions.py', 24739), ('library/shops.py', 24917), ('runners/wine_nwjs.py', 25494), ('runners/qsp_mkxp.py', 26432), ('runners/godot_runner.py', 27779), ('runners/love_nw_runner.py', 27921), ('runners/electron_runner.py', 28102), ('support/reports.py', 28219), ('engines/renpy_sdk_xunity.py', 28952), ('translation/arabize_game.py', 29554), ('screen/screen_core.py', 30031), ('ui/cli.py', 32244), ('ui/tk_gui.py', 32314), ('ui/qt_config.py', 32879), ('ui/qt_start.py', 33412), ('ui/widgets_basic.py', 33599), ('ui/widgets_pages.py', 35591), ('bigscreen/big_shelf.py', 37449), ('ui/screen_overlay.py', 37767), ('ui/web_portal.py', 38626), ('ui/main_window.py', 38677), ('bigscreen/main_bigscreen.py', 39028), ('ui/main_library.py', 39168), ('ui/main_game_page.py', 39962), ('ui/main_game_quality.py', 40989), ('ui/main_operations.py', 41154), ('ui/main_downloads.py', 42472), ('ui/main_game_update.py', 43070), ('ui/main_play.py', 43323), ('ui/main_screen.py', 43980), ('update/main_update.py', 44527), ('ui/main_accounts_media.py', 44672), ('ui/main_stores.py', 45468), ('ui/main_shops.py', 46175), ('ui/main_web.py', 46844), ('ui/main_pages.py', 47113), ('ui/main_settings_extra.py', 48232), ('ui/main_nav.py', 48762), ('ui/main_jobs.py', 48972), ('ui/main_editor.py', 49743), ('ui/main_shared.py', 50121), ('bigscreen/gamepad.py', 50447), ('ui/qt_run.py', 51601), ('update/runtime_update.py', 51778), ('update/web_helper.py', 51993), ('update/sync.py', 52532), ('library/shared_library.py', 52762), ('update/icons.py', 53178), ('update/launch.py', 53640)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 219), ('core/telemetry.py', 500), ('core/safe_archive.py', 754), ('core/arabic_text.py', 901), ('engines/formats_basic.py', 1376), ('engines/renpy_qsp_formats.py', 1900), ('engines/rgss_formats.py', 2640), ('engines/twine_tyrano_godot_formats.py', 3846), ('engines/more_engines.py', 4235), ('engines/web_story.py', 4997), ('engines/gamemaker.py', 5222), ('engines/system4.py', 5802), ('engines/electron_js.py', 6223), ('engines/pgmmv.py', 6681), ('translation/translator.py', 7021), ('engines/presets_detect.py', 7916), ('engines/html_unreal_wolf.py', 8392), ('engines/godot_kirikiri.py', 10085), ('engines/artemis.py', 10907), ('engines/libgdx_java.py', 11233), ('platform/install_patches.py', 11920), ('engines/unity_infile.py', 13121), ('engines/fonts_live_hooks.py', 15101), ('engines/renpy_runtime.py', 16755), ('engines/renpy_web.py', 17760), ('translation/original_mode.py', 17864), ('translation/names_live_server.py', 18013), ('translation/controller.py', 18622), ('library/library.py', 19601), ('library/covers_sgdb.py', 20586), ('library/youtube.py', 21699), ('library/versions_discovery.py', 21841), ('library/stores.py', 22420), ('library/storage.py', 23501), ('library/downloads.py', 23693), ('library/dl_engine.py', 24307), ('library/game_versions.py', 24742), ('library/shops.py', 24920), ('runners/wine_nwjs.py', 25497), ('runners/qsp_mkxp.py', 26435), ('runners/godot_runner.py', 27782), ('runners/love_nw_runner.py', 27924), ('runners/electron_runner.py', 28105), ('support/reports.py', 28222), ('engines/renpy_sdk_xunity.py', 28955), ('translation/arabize_game.py', 29557), ('screen/screen_core.py', 30034), ('ui/cli.py', 32247), ('ui/tk_gui.py', 32317), ('ui/qt_config.py', 32882), ('ui/qt_start.py', 33415), ('ui/widgets_basic.py', 33603), ('ui/widgets_pages.py', 35595), ('bigscreen/big_shelf.py', 37453), ('ui/screen_overlay.py', 37771), ('ui/web_portal.py', 38630), ('ui/main_window.py', 38681), ('bigscreen/main_bigscreen.py', 39032), ('ui/main_library.py', 39172), ('ui/main_game_page.py', 39966), ('ui/main_game_quality.py', 40993), ('ui/main_operations.py', 41158), ('ui/main_downloads.py', 42476), ('ui/main_game_update.py', 43074), ('ui/main_play.py', 43327), ('ui/main_screen.py', 43984), ('update/main_update.py', 44531), ('ui/main_accounts_media.py', 44676), ('ui/main_stores.py', 45472), ('ui/main_shops.py', 46179), ('ui/main_web.py', 46848), ('ui/main_pages.py', 47117), ('ui/main_settings_extra.py', 48236), ('ui/main_nav.py', 48766), ('ui/main_jobs.py', 48976), ('ui/main_editor.py', 49747), ('ui/main_shared.py', 50125), ('bigscreen/gamepad.py', 50451), ('ui/qt_run.py', 51624), ('update/runtime_update.py', 51801), ('update/web_helper.py', 52016), ('update/sync.py', 52555), ('library/shared_library.py', 52785), ('update/icons.py', 53201), ('update/launch.py', 53663)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
