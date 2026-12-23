@@ -370,6 +370,7 @@ def engine_pre_prepare(info, log=print):
                     o.write(pck_read(src_pk, idx[p]))
     if info.get("engine") == "wolf":  # WOLF 2.x: أرشيفا النصوص يُفكان أولاً (والنسخة الاحتياطية بعدها)
         try:
+            wolf_unpark(root)
             wolf2_unpack(root, log)
         except Exception as ex:  # noqa
             log("WOLF 2: %s" % friendly_error(ex))
@@ -427,6 +428,11 @@ def engine_post_finish(info, log=print):
             install_wolf_font(info, log)
         except Exception as ex:  # noqa
             log("WOLF: تعذر تغيير الخط: %s" % friendly_error(ex))
+        try:  # بعد الخط: Game.dat المعدّل يدخل الأرشيف أيضاً، ثم يُبعد المجلد المفكوك عن طريق اللعبة
+            wolf_repack(info["root"], log)
+            wolf_park(info["root"], log)
+        except Exception as ex:  # noqa
+            log("WOLF: تعذر كتابة Data.wolf المعرّب: %s" % friendly_error(ex))
     if info.get("ue_pak"):  # Unreal: أرشيف ترقيع ‎*_P.pak‎ يُحمَّل فوق الأصل (الأصل لا يُلمس)
         files = {}
         for n in info["ue_locres"]:
