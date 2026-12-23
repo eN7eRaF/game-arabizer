@@ -6335,6 +6335,30 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)
         self.assertFalse(os.path.exists(os.path.join(g, "BasicData.wolf")))
 
+    def test_repack_single_data_wolf(self):
+        """Imouto! Life على الماك: المجلد المفكوك وحده يُسقط اللعبة حتى بملفاتها الأصلية، وأرشيفها يعمل. الملفات المعرّبة
+        تُكتب في Data.wolf جديد بنفس المفتاح والبنية، من الأصل المحفوظ، والمجلد يبقى للعمل."""
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        key = bytes([0xc7, 0x05, 0xca, 0x7d, 0x8d, 0xe3, 0xde, 0xf1, 0xd9, 0x0c, 0x85, 0xf4])
+        with open(os.path.join(g, "Data.wolf"), "wb") as f:
+            f.write(self._dxa({"Game.dat": self._gamedat(), "CommonEvent.dat": b"EN", "pic.txt": b""},
+                              press=("pic.txt",), key=key))
+        os.makedirs(os.path.join(g, "Data", "BasicData"))
+        for n, b in (("Game.dat", self._gamedat()), ("CommonEvent.dat", "عربي".encode("utf-8"))):
+            with open(os.path.join(g, "Data", "BasicData", n), "wb") as f:
+                f.write(b)
+        # الأرشيف التجريبي بلا مجلدات: ملفاته في جذره، فنقرأ «BasicData/» من مسار أعمق عبر new_data مباشرة
+        n = APP.dxa_repack(os.path.join(g, "Data.wolf"), os.path.join(g, "out.wolf"),
+                           lambda rel: "عربي".encode("utf-8") if rel == "CommonEvent.dat" else None)
+        self.assertEqual(n, 1)
+        files = APP.dxa_read(os.path.join(g, "out.wolf"))
+        self.assertEqual(files["CommonEvent.dat"], "عربي".encode("utf-8"))
+        self.assertEqual(files["Game.dat"], self._gamedat())
+        self.assertEqual(files["pic.txt"], b"ABCDEFGHABCDEFGH")  # المضغوط يُنسخ كما هو
+        self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 0)  # Data.wolf الواحد لا يُنقل بعد الآن
+        self.assertTrue(os.path.isfile(os.path.join(g, "Data.wolf")))
+
     def test_font_keeps_gamedat_size_field(self):
         """Imouto! Life (تقرير 5.128.1): «Basic info data Game.dat is corrupted» بعد التعريب. بعد نصوص Game.dat خانة
         بحجم الملف ناقص واحد؛ تغيير اسم الخط كبّر الملف 3 بايت فرفضته اللعبة. الخانة تُحدَّث مع الحجم الجديد."""
@@ -6369,7 +6393,7 @@ class WolfV2Archive(unittest.TestCase):
 
     def test_single_data_wolf_game_key(self):
         """Imouto! Life ~Monochrome~ (Sentry APP-D): كل البيانات في ‎Data.wolf‎ واحد بجانب Game.exe، بمفتاح خاص باللعبة.
-        المفتاح يُستنتج من رأس الأرشيف، ويُفك الأرشيف كله في ‎Data/‎ (فيه الصور والأصوات أيضاً) ثم يُنقل."""
+        المفتاح يُستنتج من رأس الأرشيف، ويُفك الأرشيف كله في ‎Data/‎ (فيه الصور والأصوات أيضاً) للتعريب، ثم يُكتب المعرّب داخله."""
         g = os.path.join(HOME, "ImoutoLife")
         os.makedirs(g, exist_ok=True)
         open(os.path.join(g, "Game.exe"), "wb").close()
@@ -6387,9 +6411,24 @@ class WolfV2Archive(unittest.TestCase):
         APP.wolf2_unpack(g, log=lambda m: None)
         self.assertEqual(open(os.path.join(g, "Data", "Picture", "cg.png"), "rb").read(), b"\x89PNG")
         self.assertIn("Where am I", APP.handler_for(mp).extract(mp)[0][1])
-        self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 1)
-        self.assertFalse(os.path.exists(os.path.join(g, "Data.wolf")))
+        # لا يُنقل الأرشيف (اللعبة لا تقرأ المجلد وحده)، بل يُبنى من جديد بالملفات المعرّبة، والأصل في النسخة الاحتياطية
+        self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 0)
+        h = APP.handler_for(mp)
+        h.write(mp, mp, {h.extract(mp)[0][0]: APP.arabize("أين أنا الآن؟", "reshape_reverse", 0)})
+        self.assertEqual(APP.wolf_repack(g, log=lambda m: None), 1)
         self.assertTrue(os.path.isfile(os.path.join(g, APP.BACKUP_DIR, "Data.wolf")))
+        files = APP.dxa_read(os.path.join(g, "Data.wolf"))
+        self.assertEqual(files["MapData/Map001.mps"], open(mp, "rb").read())
+        self.assertEqual(files["Picture/cg.png"], b"\x89PNG")
+        orig = APP.dxa_read(os.path.join(g, APP.BACKUP_DIR, "Data.wolf"))
+        self.assertIn(b"Where am I", orig["MapData/Map001.mps"])  # الأصل لم يُمس، وإعادة البناء تبدأ منه
+        self.assertEqual(APP.wolf_repack(g, log=lambda m: None), 1)
+        # المجلد المفكوك يُنقل من طريق اللعبة (تفضّله على الأرشيف فتسقط) ويعود قبل إعادة التعريب
+        self.assertTrue(APP.wolf_park(g, log=lambda m: None))
+        self.assertFalse(os.path.exists(os.path.join(g, "Data")))
+        self.assertEqual(APP.detect_game(g)["engine"], "wolf")
+        self.assertTrue(APP.wolf_unpark(g))
+        self.assertEqual(open(mp, "rb").read(), files["MapData/Map001.mps"])
 
     def test_data_folder_root_and_recovery(self):
         """ستيم دك: Sister Travel في المكتبة بمسار …/Data، والأرشيفات داخله. تعريب 5.125 عامل Data كأنه اللعبة."""

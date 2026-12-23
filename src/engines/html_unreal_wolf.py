@@ -1316,6 +1316,113 @@ def dxa_read(path, names_only=False):
     return None
 
 
+def dxa_repack(src, dst, new_data):
+    """يكتب أرشيف ‎.wolf‎ (DXLib الإصدار 6) جديداً من الأصلي: نفس المفتاح والمجلدات والأسماء، والملفات التي يعيد
+    ‎new_data(path)‎ لها بايتات تُكتب بدل الأصل (بلا ضغط)، والباقي يُنسخ كما هو. بعض ألعاب WOLF لا تقرأ إلا أرشيفها
+    (Imouto! Life: المجلد المفكوك وحده يُسقطها حتى بملفاتها الأصلية). يعيد عدد الملفات المستبدلة."""
+    import struct
+    with open(src, "rb") as fh:
+        raw = fh.read()
+    for key in _dxa_keys(raw, len(raw)):
+        h = _dxa_xor(raw[:48], key, 0)
+        if h[:2] != b"DX" or h[2] != 6 or h[3] != 0:
+            continue
+        _h, _v, hsize, dstart, ntab, ftab, dtab, cp = struct.unpack("<HHIQQQQQ", h)
+        hb = bytearray(_dxa_xor(raw[ntab:ntab + hsize], key, 0))
+        nopress, fsz = 0xFFFFFFFFFFFFFFFF, 64
+        out, n = bytearray(), [0]
+
+        def name_at(a):
+            ln = struct.unpack_from("<H", hb, a)[0]
+            t = bytes(hb[a + 4 + ln * 4:])
+            return t[:t.index(b"\0")].decode("cp932", "replace")
+
+        def walk(daddr, pre, depth=0):
+            if depth > 32:
+                raise ValueError("أرشيف WOLF: مجلدات متداخلة بلا نهاية")
+            _da, _pa, num, fha = struct.unpack_from("<QQQQ", hb, dtab + daddr)
+            for i in range(num):
+                rec = ftab + fha + i * fsz
+                na, attr, da, size, press = struct.unpack_from("<QQ24xQQQ", hb, rec)
+                nm = name_at(na)
+                if attr & 0x10:
+                    walk(da, pre + nm + "/", depth + 1)
+                    continue
+                body = new_data(pre + nm)
+                if body is not None:
+                    blob, size, press = _dxa_xor(body, key, len(body)), len(body), nopress
+                    n[0] += 1
+                else:
+                    off = dstart + da
+                    blob = raw[off:off + (size if press == nopress else press)]
+                struct.pack_into("<QQQ", hb, rec + 40, len(out), size, press)
+                out.extend(blob)
+        walk(0, "")
+        head = struct.pack("<HHIQQQQQ", 0x5844, 6, hsize, dstart, dstart + len(out), ftab, dtab, cp)
+        with open(dst + ".tmp", "wb") as o:
+            o.write(_dxa_xor(head, key, 0) + raw[48:dstart] + bytes(out) + _dxa_xor(bytes(hb), key, 0))
+        os.replace(dst + ".tmp", dst)
+        return n[0]
+    raise ValueError("ليس أرشيف WOLF 2.x (DXLib 6)")
+
+
+def wolf_repack(root, log=print):
+    """‎Data.wolf‎ الواحد بجانب Game.exe: نكتب الملفات المعرّبة في أرشيف جديد بدل نقل الأرشيف (اللعبة لا تقرأ غيره).
+    المصدر دائماً الأرشيف الأصلي في النسخة الاحتياطية، فإعادة التعريب لا تبني على أرشيف معرّب."""
+    arc = os.path.join(root, "Data.wolf")
+    orig = os.path.join(root, BACKUP_DIR, "Data.wolf")
+    if not os.path.isfile(orig):
+        if not (os.path.isfile(arc) and wolf_v2_archive(arc)):
+            return 0
+        _backup_once(root, arc)
+    if not os.path.isfile(orig) or not os.path.isdir(os.path.join(root, "Data", "BasicData")):
+        return 0
+    data = os.path.join(root, "Data")
+    src_files = dxa_read(orig) or {}
+
+    def new_data(rel):
+        p = os.path.join(data, *rel.split("/"))
+        try:
+            with open(p, "rb") as fh:
+                b = fh.read()
+        except OSError:
+            return None
+        return None if b == src_files.get(rel) else b
+    n = dxa_repack(orig, arc, new_data)
+    log("WOLF: كُتب %d ملف معرّب داخل Data.wolf (اللعبة تقرأ أرشيفها لا المجلد)" % n)
+    return n
+
+
+def _wolf_parked(root):
+    return os.path.join(root, "_arabizer_work", "wolf", "Data")
+
+
+def wolf_park(root, log=print):
+    """بعد كتابة ‎Data.wolf‎ المعرّب: المجلد المفكوك يُنقل من طريق اللعبة (تفضّله على أرشيفها فتسقط: Imouto! Life)،
+    ويبقى في مجلد العمل لإعادة التعريب. يعيد True إن نُقل."""
+    import shutil
+    data = os.path.join(root, "Data")
+    if not (os.path.isfile(os.path.join(root, "Data.wolf")) and os.path.isfile(os.path.join(root, BACKUP_DIR, "Data.wolf"))
+            and os.path.isdir(os.path.join(data, "BasicData"))):
+        return False
+    dst = _wolf_parked(root)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst, ignore_errors=True)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    os.replace(data, dst)
+    log("WOLF: نُقل مجلد Data المفكوك إلى مجلد العمل؛ اللعبة تقرأ Data.wolf المعرّب")
+    return True
+
+
+def wolf_unpark(root):
+    """قبل إعادة التعريب: مجلد العمل يعود ‎Data/‎ (ثم يكمل wolf2_unpack ما ينقصه)."""
+    src, data = _wolf_parked(root), os.path.join(root, "Data")
+    if os.path.isdir(src) and not os.path.exists(data):
+        os.replace(src, data)
+        return True
+    return False
+
+
 WOLF2_ARCS = ("BasicData", "MapData")
 
 
@@ -1506,8 +1613,8 @@ def wolf_unshadow(root, log=print):
             pass
     for d, nm in found:
         stem, ext = os.path.splitext(nm)
-        whole = d == root and stem.lower() == "data"  # ‎Data.wolf‎ الواحد: المجلد المفكوك هو ‎Data/BasicData‎
-        if ext.lower() != ".wolf" or (stem.lower() not in ("basicdata", "mapdata") and not whole):
+        whole = d == root and stem.lower() == "data"  # ‎Data.wolf‎ الواحد: يُعاد بناؤه معرّباً (wolf_repack) ولا يُنقل
+        if ext.lower() != ".wolf" or whole or stem.lower() not in ("basicdata", "mapdata"):
             continue
         folder = os.path.join(data, "BasicData") if whole else os.path.join(data, stem)
         if not os.path.isdir(folder) or not os.listdir(folder):
