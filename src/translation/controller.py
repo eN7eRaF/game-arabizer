@@ -298,6 +298,8 @@ def is_data_text(s):
     t = (s or "").strip()
     if not t:
         return False
+    if len(t) == 1 and ord(t) < 128:  # حرف إنجليزي وحده (حوار يُرسم حرفاً حرفاً، Stuck at Home): ترجمته حرف عربي عشوائي (a=أ، i=أنا)
+        return True
     if _DATA_DATE_RE.match(t) or _DATA_TIME_RE.match(t):
         return True
     if re.search(r"\d{6,}", t):  # معرّفات وطوابع زمنية طويلة
@@ -451,12 +453,15 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         _k = known_ui(_s)
         if _k and _s not in _mine:  # إلا ما صحّحه المستخدم بيده
             proj.memory[_s] = _k
+    for _s in list(proj.memory):  # ترجمة قديمة بقيت فيها كلمة إنجليزية بين وسمَي تأكيد: تُترجم من جديد
+        if _s not in _mine and tag_word_left(_s, proj.memory.get(_s)):
+            del proj.memory[_s]
     if todo is None:  # ما تُرجم أثناء اللعب (الترجمة المباشرة) لا نترجمه مرة أخرى
         live = _live_memory()
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:

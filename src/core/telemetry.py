@@ -214,7 +214,7 @@ def tel_game_problem(kind, game, engine=None, detail="", extra=None):
     """مشكلة في لعبة لم يرسل عنها اللاعب تقريراً (محرك غير معروف، لا نصوص، إضافة لم تعمل): تصل للمطوّر مرة لكل لعبة.
     بلا مسارات ولا نصوص اللعبة: الاسم والمحرك ونوع المشكلة وشكل المجلد فقط."""
     titles = {"unknown_engine": "محرك غير معروف", "no_texts": "لا نصوص قابلة للتعريب",
-              "live_plugin": "إضافة الترجمة أثناء اللعب لم تعمل", "arabize_failed": "التعريب لم يكتمل"}
+              "live_plugin": "إضافة الترجمة أثناء اللعب لم تعمل", "letter_dialogue": "حوار يُرسم حرفاً حرفاً (نظام لا ندعمه بعد)", "arabize_failed": "التعريب لم يكتمل"}
     return tel_capture_msg("%s: %s%s" % (titles.get(kind, kind), game, (" — " + detail) if detail else ""),
                            level="warning", tags={"kind": "game_" + kind, "engine": engine or "", "game": game},
                            extra=extra or {}, fingerprint="game:%s:%s:%s" % (kind, engine or "", game))
