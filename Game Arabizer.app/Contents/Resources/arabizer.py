@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.129.1"
+VERSION = "5.129.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.129.2", "date": "2026-12-23", "rearabize": True, "items": [
+        "ألعاب WOLF RPG التي عُرّبت قبل 5.129.1 ولا تفتح (Game.dat تالف): صار يكفي إعادة تعريبها لتفتح.",
+        "ألعاب WOLF RPG التي كل بياناتها في Data.wolf واحد (مثل Imouto! Life): كانت تنهار بعد التعريب لأنها لا تقرأ ملفاتها مفكوكة. صار التعريب يُكتب داخل Data.wolf نفسه، فتفتح اللعبة بالعربية.",
+    ]},
     {"v": "5.129.1", "date": "2026-12-23", "rearabize": True, "items": [
         "بعض ألعاب WOLF RPG (مثل Imouto! Life) كانت لا تفتح بعد التعريب وتقول إن Game.dat تالف. صارت تفتح بالخط العربي.",
     ]},
@@ -9684,6 +9688,113 @@ def dxa_read(path, names_only=False):
     return None
 
 
+def dxa_repack(src, dst, new_data):
+    """يكتب أرشيف ‎.wolf‎ (DXLib الإصدار 6) جديداً من الأصلي: نفس المفتاح والمجلدات والأسماء، والملفات التي يعيد
+    ‎new_data(path)‎ لها بايتات تُكتب بدل الأصل (بلا ضغط)، والباقي يُنسخ كما هو. بعض ألعاب WOLF لا تقرأ إلا أرشيفها
+    (Imouto! Life: المجلد المفكوك وحده يُسقطها حتى بملفاتها الأصلية). يعيد عدد الملفات المستبدلة."""
+    import struct
+    with open(src, "rb") as fh:
+        raw = fh.read()
+    for key in _dxa_keys(raw, len(raw)):
+        h = _dxa_xor(raw[:48], key, 0)
+        if h[:2] != b"DX" or h[2] != 6 or h[3] != 0:
+            continue
+        _h, _v, hsize, dstart, ntab, ftab, dtab, cp = struct.unpack("<HHIQQQQQ", h)
+        hb = bytearray(_dxa_xor(raw[ntab:ntab + hsize], key, 0))
+        nopress, fsz = 0xFFFFFFFFFFFFFFFF, 64
+        out, n = bytearray(), [0]
+
+        def name_at(a):
+            ln = struct.unpack_from("<H", hb, a)[0]
+            t = bytes(hb[a + 4 + ln * 4:])
+            return t[:t.index(b"\0")].decode("cp932", "replace")
+
+        def walk(daddr, pre, depth=0):
+            if depth > 32:
+                raise ValueError("أرشيف WOLF: مجلدات متداخلة بلا نهاية")
+            _da, _pa, num, fha = struct.unpack_from("<QQQQ", hb, dtab + daddr)
+            for i in range(num):
+                rec = ftab + fha + i * fsz
+                na, attr, da, size, press = struct.unpack_from("<QQ24xQQQ", hb, rec)
+                nm = name_at(na)
+                if attr & 0x10:
+                    walk(da, pre + nm + "/", depth + 1)
+                    continue
+                body = new_data(pre + nm)
+                if body is not None:
+                    blob, size, press = _dxa_xor(body, key, len(body)), len(body), nopress
+                    n[0] += 1
+                else:
+                    off = dstart + da
+                    blob = raw[off:off + (size if press == nopress else press)]
+                struct.pack_into("<QQQ", hb, rec + 40, len(out), size, press)
+                out.extend(blob)
+        walk(0, "")
+        head = struct.pack("<HHIQQQQQ", 0x5844, 6, hsize, dstart, dstart + len(out), ftab, dtab, cp)
+        with open(dst + ".tmp", "wb") as o:
+            o.write(_dxa_xor(head, key, 0) + raw[48:dstart] + bytes(out) + _dxa_xor(bytes(hb), key, 0))
+        os.replace(dst + ".tmp", dst)
+        return n[0]
+    raise ValueError("ليس أرشيف WOLF 2.x (DXLib 6)")
+
+
+def wolf_repack(root, log=print):
+    """‎Data.wolf‎ الواحد بجانب Game.exe: نكتب الملفات المعرّبة في أرشيف جديد بدل نقل الأرشيف (اللعبة لا تقرأ غيره).
+    المصدر دائماً الأرشيف الأصلي في النسخة الاحتياطية، فإعادة التعريب لا تبني على أرشيف معرّب."""
+    arc = os.path.join(root, "Data.wolf")
+    orig = os.path.join(root, BACKUP_DIR, "Data.wolf")
+    if not os.path.isfile(orig):
+        if not (os.path.isfile(arc) and wolf_v2_archive(arc)):
+            return 0
+        _backup_once(root, arc)
+    if not os.path.isfile(orig) or not os.path.isdir(os.path.join(root, "Data", "BasicData")):
+        return 0
+    data = os.path.join(root, "Data")
+    src_files = dxa_read(orig) or {}
+
+    def new_data(rel):
+        p = os.path.join(data, *rel.split("/"))
+        try:
+            with open(p, "rb") as fh:
+                b = fh.read()
+        except OSError:
+            return None
+        return None if b == src_files.get(rel) else b
+    n = dxa_repack(orig, arc, new_data)
+    log("WOLF: كُتب %d ملف معرّب داخل Data.wolf (اللعبة تقرأ أرشيفها لا المجلد)" % n)
+    return n
+
+
+def _wolf_parked(root):
+    return os.path.join(root, "_arabizer_work", "wolf", "Data")
+
+
+def wolf_park(root, log=print):
+    """بعد كتابة ‎Data.wolf‎ المعرّب: المجلد المفكوك يُنقل من طريق اللعبة (تفضّله على أرشيفها فتسقط: Imouto! Life)،
+    ويبقى في مجلد العمل لإعادة التعريب. يعيد True إن نُقل."""
+    import shutil
+    data = os.path.join(root, "Data")
+    if not (os.path.isfile(os.path.join(root, "Data.wolf")) and os.path.isfile(os.path.join(root, BACKUP_DIR, "Data.wolf"))
+            and os.path.isdir(os.path.join(data, "BasicData"))):
+        return False
+    dst = _wolf_parked(root)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst, ignore_errors=True)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    os.replace(data, dst)
+    log("WOLF: نُقل مجلد Data المفكوك إلى مجلد العمل؛ اللعبة تقرأ Data.wolf المعرّب")
+    return True
+
+
+def wolf_unpark(root):
+    """قبل إعادة التعريب: مجلد العمل يعود ‎Data/‎ (ثم يكمل wolf2_unpack ما ينقصه)."""
+    src, data = _wolf_parked(root), os.path.join(root, "Data")
+    if os.path.isdir(src) and not os.path.exists(data):
+        os.replace(src, data)
+        return True
+    return False
+
+
 WOLF2_ARCS = ("BasicData", "MapData")
 
 
@@ -9874,8 +9985,8 @@ def wolf_unshadow(root, log=print):
             pass
     for d, nm in found:
         stem, ext = os.path.splitext(nm)
-        whole = d == root and stem.lower() == "data"  # ‎Data.wolf‎ الواحد: المجلد المفكوك هو ‎Data/BasicData‎
-        if ext.lower() != ".wolf" or (stem.lower() not in ("basicdata", "mapdata") and not whole):
+        whole = d == root and stem.lower() == "data"  # ‎Data.wolf‎ الواحد: يُعاد بناؤه معرّباً (wolf_repack) ولا يُنقل
+        if ext.lower() != ".wolf" or whole or stem.lower() not in ("basicdata", "mapdata"):
             continue
         folder = os.path.join(data, "BasicData") if whole else os.path.join(data, stem)
         if not os.path.isdir(folder) or not os.listdir(folder):
@@ -9942,7 +10053,8 @@ def install_wolf_font(info, log=print):
     nb = b"".join(parts)
     # بعد النصوص خانة بحجم الملف ناقص واحد (WOLF 2.2x، Imouto! Life): تُحدَّث وإلا رفضت اللعبة الملف
     # «Basic info data Game.dat is corrupted»
-    if q + 4 <= len(b) and _wu32(b, q) == len(b) - 1:
+    # قريبة من الحجم لا مساوية له: ملف عُرّب قبل هذا الإصلاح كبر ولم تُحدَّث خانته (فيُصلح بإعادة التعريب)
+    if q + 4 <= len(b) and abs(_wu32(b, q) - (len(b) - 1)) <= 256:
         nq = q + len(nb) - len(b)
         nb = nb[:nq] + struct.pack("<I", len(nb) - 1) + nb[nq + 4:]
     _backup_once(root, gd)
@@ -10323,6 +10435,7 @@ def engine_pre_prepare(info, log=print):
                     o.write(pck_read(src_pk, idx[p]))
     if info.get("engine") == "wolf":  # WOLF 2.x: أرشيفا النصوص يُفكان أولاً (والنسخة الاحتياطية بعدها)
         try:
+            wolf_unpark(root)
             wolf2_unpack(root, log)
         except Exception as ex:  # noqa
             log("WOLF 2: %s" % friendly_error(ex))
@@ -10380,6 +10493,11 @@ def engine_post_finish(info, log=print):
             install_wolf_font(info, log)
         except Exception as ex:  # noqa
             log("WOLF: تعذر تغيير الخط: %s" % friendly_error(ex))
+        try:  # بعد الخط: Game.dat المعدّل يدخل الأرشيف أيضاً، ثم يُبعد المجلد المفكوك عن طريق اللعبة
+            wolf_repack(info["root"], log)
+            wolf_park(info["root"], log)
+        except Exception as ex:  # noqa
+            log("WOLF: تعذر كتابة Data.wolf المعرّب: %s" % friendly_error(ex))
     if info.get("ue_pak"):  # Unreal: أرشيف ترقيع ‎*_P.pak‎ يُحمَّل فوق الأصل (الأصل لا يُلمس)
         files = {}
         for n in info["ue_locres"]:
@@ -53293,7 +53411,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 197), ('core/telemetry.py', 478), ('core/safe_archive.py', 732), ('core/arabic_text.py', 879), ('engines/formats_basic.py', 1354), ('engines/renpy_qsp_formats.py', 1878), ('engines/rgss_formats.py', 2618), ('engines/twine_tyrano_godot_formats.py', 3824), ('engines/more_engines.py', 4213), ('engines/web_story.py', 4975), ('engines/gamemaker.py', 5200), ('engines/system4.py', 5780), ('engines/electron_js.py', 6201), ('engines/pgmmv.py', 6659), ('translation/translator.py', 6999), ('engines/presets_detect.py', 7894), ('engines/html_unreal_wolf.py', 8370), ('engines/godot_kirikiri.py', 9955), ('engines/artemis.py', 10771), ('engines/libgdx_java.py', 11097), ('platform/install_patches.py', 11784), ('engines/unity_infile.py', 12985), ('engines/fonts_live_hooks.py', 14965), ('engines/renpy_runtime.py', 16619), ('engines/renpy_web.py', 17624), ('translation/original_mode.py', 17728), ('translation/names_live_server.py', 17877), ('translation/controller.py', 18486), ('library/library.py', 19465), ('library/covers_sgdb.py', 20438), ('library/youtube.py', 21551), ('library/versions_discovery.py', 21693), ('library/stores.py', 22272), ('library/storage.py', 23353), ('library/downloads.py', 23545), ('library/dl_engine.py', 24159), ('library/game_versions.py', 24594), ('library/shops.py', 24772), ('runners/wine_nwjs.py', 25349), ('runners/qsp_mkxp.py', 26203), ('runners/godot_runner.py', 27550), ('runners/love_nw_runner.py', 27692), ('runners/electron_runner.py', 27873), ('support/reports.py', 27990), ('engines/renpy_sdk_xunity.py', 28712), ('translation/arabize_game.py', 29312), ('screen/screen_core.py', 29789), ('ui/cli.py', 32002), ('ui/tk_gui.py', 32072), ('ui/qt_config.py', 32637), ('ui/qt_start.py', 33170), ('ui/widgets_basic.py', 33357), ('ui/widgets_pages.py', 35349), ('bigscreen/big_shelf.py', 37207), ('ui/screen_overlay.py', 37525), ('ui/web_portal.py', 38384), ('ui/main_window.py', 38435), ('bigscreen/main_bigscreen.py', 38786), ('ui/main_library.py', 38926), ('ui/main_game_page.py', 39702), ('ui/main_game_quality.py', 40729), ('ui/main_operations.py', 40894), ('ui/main_downloads.py', 42203), ('ui/main_game_update.py', 42801), ('ui/main_play.py', 43054), ('ui/main_screen.py', 43650), ('update/main_update.py', 44188), ('ui/main_accounts_media.py', 44333), ('ui/main_stores.py', 45129), ('ui/main_shops.py', 45836), ('ui/main_web.py', 46505), ('ui/main_pages.py', 46774), ('ui/main_settings_extra.py', 47893), ('ui/main_nav.py', 48423), ('ui/main_jobs.py', 48633), ('ui/main_editor.py', 49404), ('ui/main_shared.py', 49782), ('bigscreen/gamepad.py', 50108), ('ui/qt_run.py', 51258), ('update/runtime_update.py', 51435), ('update/web_helper.py', 51650), ('update/sync.py', 52189), ('library/shared_library.py', 52419), ('update/icons.py', 52835), ('update/launch.py', 53297)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 201), ('core/telemetry.py', 482), ('core/safe_archive.py', 736), ('core/arabic_text.py', 883), ('engines/formats_basic.py', 1358), ('engines/renpy_qsp_formats.py', 1882), ('engines/rgss_formats.py', 2622), ('engines/twine_tyrano_godot_formats.py', 3828), ('engines/more_engines.py', 4217), ('engines/web_story.py', 4979), ('engines/gamemaker.py', 5204), ('engines/system4.py', 5784), ('engines/electron_js.py', 6205), ('engines/pgmmv.py', 6663), ('translation/translator.py', 7003), ('engines/presets_detect.py', 7898), ('engines/html_unreal_wolf.py', 8374), ('engines/godot_kirikiri.py', 10067), ('engines/artemis.py', 10889), ('engines/libgdx_java.py', 11215), ('platform/install_patches.py', 11902), ('engines/unity_infile.py', 13103), ('engines/fonts_live_hooks.py', 15083), ('engines/renpy_runtime.py', 16737), ('engines/renpy_web.py', 17742), ('translation/original_mode.py', 17846), ('translation/names_live_server.py', 17995), ('translation/controller.py', 18604), ('library/library.py', 19583), ('library/covers_sgdb.py', 20556), ('library/youtube.py', 21669), ('library/versions_discovery.py', 21811), ('library/stores.py', 22390), ('library/storage.py', 23471), ('library/downloads.py', 23663), ('library/dl_engine.py', 24277), ('library/game_versions.py', 24712), ('library/shops.py', 24890), ('runners/wine_nwjs.py', 25467), ('runners/qsp_mkxp.py', 26321), ('runners/godot_runner.py', 27668), ('runners/love_nw_runner.py', 27810), ('runners/electron_runner.py', 27991), ('support/reports.py', 28108), ('engines/renpy_sdk_xunity.py', 28830), ('translation/arabize_game.py', 29430), ('screen/screen_core.py', 29907), ('ui/cli.py', 32120), ('ui/tk_gui.py', 32190), ('ui/qt_config.py', 32755), ('ui/qt_start.py', 33288), ('ui/widgets_basic.py', 33475), ('ui/widgets_pages.py', 35467), ('bigscreen/big_shelf.py', 37325), ('ui/screen_overlay.py', 37643), ('ui/web_portal.py', 38502), ('ui/main_window.py', 38553), ('bigscreen/main_bigscreen.py', 38904), ('ui/main_library.py', 39044), ('ui/main_game_page.py', 39820), ('ui/main_game_quality.py', 40847), ('ui/main_operations.py', 41012), ('ui/main_downloads.py', 42321), ('ui/main_game_update.py', 42919), ('ui/main_play.py', 43172), ('ui/main_screen.py', 43768), ('update/main_update.py', 44306), ('ui/main_accounts_media.py', 44451), ('ui/main_stores.py', 45247), ('ui/main_shops.py', 45954), ('ui/main_web.py', 46623), ('ui/main_pages.py', 46892), ('ui/main_settings_extra.py', 48011), ('ui/main_nav.py', 48541), ('ui/main_jobs.py', 48751), ('ui/main_editor.py', 49522), ('ui/main_shared.py', 49900), ('bigscreen/gamepad.py', 50226), ('ui/qt_run.py', 51376), ('update/runtime_update.py', 51553), ('update/web_helper.py', 51768), ('update/sync.py', 52307), ('library/shared_library.py', 52537), ('update/icons.py', 52953), ('update/launch.py', 53415)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
