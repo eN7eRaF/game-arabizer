@@ -521,9 +521,10 @@ class PadNav(QtCore.QObject):
             it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"),
                    ("L1 R1", "الأقسام"), ("⧉", "بحث")]
         elif self.main.pages.currentIndex() == 4:
-            it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
+            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "الخيارات"), ("☰", "العب بلغتها الأصلية"), ("Y", "بحث"),
+                  ("L1 R1", "الأقسام"))
         else:
-            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "الإعدادات"), ("L1 R1", "الأقسام"))
+            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
         self.hint.set_items(list(it))
 
     def shelf_button(self, num):
@@ -1039,6 +1040,13 @@ class PadNav(QtCore.QObject):
         m.popup(at)
         QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
+    def play_original(self, p):
+        """تشغيل اللعبة بنصها الأصلي: الملفات الأصلية ترجع (التعريب محفوظ جانباً، و«بالعربية» يعيده) ثم تبدأ."""
+        if orig_mode_available(p) and not orig_mode_on(p):
+            self.main.orig_mode_toggle(p, then=lambda: self.main.play(p))
+        else:
+            self.main.play(p)
+
     def start(self):
         if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
             self.main.play_or_end(self.main.game_path)
@@ -1064,15 +1072,14 @@ class PadNav(QtCore.QObject):
                 if sp is not None and sp.isVisible():
                     QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
             elif num == self.START and self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
-                snd("open")  # صفحة اللعبة: ☰ قائمة خياراتها كما في ستيم دك
-                self.menu()
+                snd("open")  # صفحة اللعبة: ☰ يشغّلها بنصها الأصلي (X قائمة خياراتها، والعب بالعربية بـ A)
+                self.play_original(self.main.game_path)
                 return
-            elif num == self.START:  # الإعدادات (ضغطة ثانية ترجع)
-                snd("open")
-                if self.main.pages.currentIndex() == 3:
-                    self.main.big_go_back()
-                else:
-                    self.main.go(3)
+            elif num == self.START:  # غير صفحة اللعبة: قائمة الغلاف المختار إن وُجد (لا الإعدادات، فهي في الشريط)
+                if isinstance(self.cur, Tile) and self._alive(self.cur):
+                    snd("open")
+                    self.menu()
+                return
             else:
                 snd("nav")
                 # الأقسام مرتبة من اليمين لليسار: R1 يذهب يميناً (السابق) و L1 يساراً (التالي)

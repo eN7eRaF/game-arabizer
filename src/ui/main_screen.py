@@ -326,6 +326,15 @@ def _screen_wait_tick(self):
         return
     if time.time() - w["t0"] < 5 or self._screen_wait_busy:  # نترك اللعبة تفتح نافذتها الحقيقية أولاً
         return
+    if gamescope_session():
+        # وضع الألعاب في ستيم دك: نوافذ الألعاب لا تظهر لنا فلا تُطابَق أبداً (كانت ترجمة الشاشة لا تبدأ إلا
+        # بالاختصار). الشاشة كلها تُصوَّر من gamescope كما يفعل الاختصار، بعد أن تفتح اللعبة نافذتها
+        if time.time() - w["t0"] < 8:
+            return
+        self.screen_wait_t.stop()
+        self.screen_wait = None
+        self.screen_start(w["p"])
+        return
     self._screen_wait_busy = True
     hints = self._screen_hints(w["p"])
 
