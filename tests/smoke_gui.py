@@ -1701,6 +1701,23 @@ def drive():
         note_ = _zf.ZipFile(last).read("user_note.txt").decode("utf-8")
         assert "معكوسة" in note_ and "الكلمات بترتيب" in note_, note_
         assert w.rep_ui["hist"].count() >= 1, "سجل التقارير فارغ"
+        # صور اللعبة: اختصار التصوير يحفظ لقطة، والنموذج يرفقها وحدها، و«مسح» ثم صورة المستخدم لا تُستبدل
+        _sh = w.game_shot_now(rpgm, grab=lambda _w: b"\x89PNG\r\n\x1a\nshot")
+        if _sh is None:  # بلا نوافذ في الفحص بلا شاشة: النافذة تُختار من القائمة
+            app_mod.list_windows = lambda: [{"id": 1, "pid": 1, "owner": "Game", "title": "Game", "x": 0, "y": 0,
+                                             "w": 100, "h": 80, "scale": 1.0}]
+            w._screen_pick_auto = lambda wins, p, fh: wins[0]
+            _sh = w.game_shot_now(rpgm, grab=lambda _w: b"\x89PNG\r\n\x1a\nshot")
+        assert _sh and os.path.isfile(_sh), "التصوير لم يحفظ صورة"
+        w.report_form_game(rpgm)
+        yield 200
+        assert w.rep_ui["imgs"][:1] == [_sh] and "من اللعب" in w.rep_ui["imgs_lbl"].text(), w.rep_ui["imgs"]
+        w.report_form_clear_images()
+        w.rep_ui["imgs"].append(_sh + ".mine")
+        w.rep_ui["auto"] = False
+        w.report_form_autoshots()
+        assert w.rep_ui["imgs"] == [_sh + ".mine"], "لقطات اللعب استبدلت صورة اختارها المستخدم"
+        w.report_form_clear_images()
         w.go(0)
         yield 300
         ok("✔ الإعدادات: الأقسام المجمّعة، «التخزين» (%s) و«حول»" % w.stor_ui["total"].text())
@@ -2174,7 +2191,7 @@ def drive():
         if _o.lang != "ar":
             _o.toggle_lang()
         _txt = ["".join(b_.text() for b_ in r_) for r_ in _o.rows[:4]]
-        assert _txt[0].startswith("ذ1") and _txt[1] == "ضصثقفغعهخحجد" and "لا" in _txt[3], _txt
+        assert _txt[0].startswith("ذ1") and _txt[1] == "ضصثقفغعهخحجد" and _txt[2] == "شسيبالتنمكط" and "لا" in _txt[3], _txt
         assert _o.panel.width() == _o.width() and _o.panel.geometry().bottom() >= _o.height() - 1, "ليست بعرض الشاشة في أسفلها"
         _o.r, _o.c = 1, 0
         pad.on_button("a", True)
@@ -2183,6 +2200,17 @@ def drive():
         pad.on_button("a", True)
         yield 150
         assert _fld.text() == "ض ض", repr(_fld.text())
+        # كلوحة ستيم دك: L2 مضغوطاً Shift (العربية: ا ← أ)، ويرجع عند تركه
+        pad.on_button("lt", True)
+        yield 100
+        _t2 = "".join(b_.text() for b_ in _o.rows[2])
+        assert _o.shift and "أ" in _t2 and "لأ" in _t2, _t2
+        _o.r, _o.c = 2, [b_.text() for b_ in _o.rows[2]].index("أ")
+        pad.on_button("a", True)
+        pad.on_button("lt", False)
+        yield 100
+        assert not _o.shift and _fld.text() == "ض ضأ", repr(_fld.text())
+        pad.on_button("x", True)
         pad.on_button("x", True)
         assert _fld.text() == "ض ", repr(_fld.text())
         pad.on_button("lb", True)

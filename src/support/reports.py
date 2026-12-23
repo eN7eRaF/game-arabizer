@@ -223,6 +223,82 @@ REPORT_KINDS = [  # (المفتاح، النص في القائمة)
 ]
 
 
+def _shot_dir(entry):
+    key = (entry or {}).get("gid") or re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "game")[:40]
+    return os.path.join(CACHE_DIR, "shots", key)
+
+
+def save_game_shot(entry, data):
+    """يحفظ لقطة من البرنامج (اختصار التصوير أو زر «صوّر اللعبة الآن») ويبقي آخر 12 فقط. يعيد المسار."""
+    d = _shot_dir(entry)
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, "shot-%s-%03d.png" % (time.strftime("%Y%m%d-%H%M%S"), int(time.time() * 1000) % 1000))
+    with open(f, "wb") as fh:
+        fh.write(data)
+    try:
+        olds = sorted((os.path.join(d, x) for x in os.listdir(d)), key=os.path.getmtime)
+        for x in olds[:-12]:
+            os.remove(x)
+    except OSError:
+        pass
+    return f
+
+
+def _steam_shot_ids(entry, ud):
+    """أرقام مجلدات لقطات ستيم لهذه اللعبة: appid، ورقم اختصارها إن كانت لعبة خارجية (32 و64 بت)."""
+    ids = set()
+    if entry.get("appid"):
+        ids.add(str(entry["appid"]))
+    root = os.path.normcase(os.path.abspath(entry.get("path") or "")) if entry.get("path") else ""
+    try:
+        scs = steam_shortcuts(os.path.join(ud, "config", "shortcuts.vdf"))
+    except (OSError, ValueError, IndexError):
+        scs = []
+    for sc in scs:
+        exe = os.path.normcase(os.path.abspath((sc.get("exe") or "").strip('"'))) if sc.get("exe") else ""
+        mine = (root and exe.startswith(root + os.sep)) or \
+            (entry.get("name") and (sc.get("appname") or "").strip().lower() == entry["name"].strip().lower())
+        if mine:
+            aid = _shortcut_appid(sc)
+            ids.update((str(aid), str((aid << 32) | 0x02000000)))
+    return ids
+
+
+def game_shots(entry, since=None, limit=4):
+    """أحدث لقطات اللعبة في آخر ساعة: من ستيم (Steam+R1 في ستيم دك، F12 على الحاسب) ومن البرنامج. الأحدث أولاً."""
+    if not entry:
+        return []
+    since = time.time() - 3600 if since is None else since
+    found = {}
+
+    def add(folder, exts):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return
+        for x in names:
+            f = os.path.join(folder, x)
+            if x.lower().endswith(exts) and os.path.isfile(f):
+                try:
+                    t = os.path.getmtime(f)
+                except OSError:
+                    continue
+                if t >= since:
+                    found.setdefault(os.path.realpath(f), (t, f))
+    add(_shot_dir(entry), (".png",))
+    for root in steam_roots():
+        base = os.path.join(root, "userdata")
+        try:
+            users = [u for u in os.listdir(base) if u.isdigit()]
+        except OSError:
+            continue
+        for u in users:
+            ud = os.path.join(base, u)
+            for sid in _steam_shot_ids(entry, ud):
+                add(os.path.join(ud, "760", "remote", sid, "screenshots"), (".jpg", ".jpeg", ".png"))
+    return [f for _t, f in sorted(found.values(), reverse=True)][:limit]
+
+
 def make_report(entry=None, note=None):
     """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
     note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
@@ -286,12 +362,18 @@ def make_report(entry=None, note=None):
             z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
                 kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
                 time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
-            for i, img in enumerate((note.get("images") or [])[:4]):
-                try:
-                    if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
-                        z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
-                except OSError:
-                    pass
+        imgs = list((note or {}).get("images") or [])
+        if not imgs and entry:  # لم يختر صوراً (أو بلا وصف من الشاشة الكبيرة): لقطات اللعبة الأخيرة تُرفق وحدها
+            try:
+                imgs = game_shots(entry)
+            except Exception:  # noqa
+                imgs = []
+        for i, img in enumerate(imgs[:4]):
+            try:
+                if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
+                    z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
+            except OSError:
+                pass
         try:
             z.writestr("settings.json", json.dumps(_scrub_cfg(load_cfg()), ensure_ascii=False, indent=1, default=str))
         except Exception:  # noqa

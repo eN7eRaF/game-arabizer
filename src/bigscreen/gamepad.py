@@ -14,6 +14,8 @@ class PadReader(QtCore.QObject):
     SDL_BTN = {0: "a", 1: "b", 2: "x", 3: "y", 4: "back", 6: "start", 9: "lb", 10: "rb"}
     SDL_DPAD = {11: ("dy", -1), 12: ("dy", 1), 13: ("dx", -1), 14: ("dx", 1)}
     SDL_AX = {0: "lx", 1: "ly", 2: "rx", 3: "ry"}
+    SDL_TRIG = {4: "lt", 5: "rt"}  # الزنادان L2 وR2: يُقرآن كزرين (مضغوط بعد نصف الضغطة)
+    JS_TRIG = {2: "lt", 5: "rt"}
 
     def __init__(self):
         super().__init__()
@@ -120,6 +122,8 @@ class PadReader(QtCore.QObject):
                 v = lib.SDL_GameControllerGetAxis(c, i) / 32767.0
                 if abs(v) > abs(ax.get(nm, 0.0)):
                     ax[nm] = v
+            for i, nm in self.SDL_TRIG.items():
+                btn[nm] = btn.get(nm) or lib.SDL_GameControllerGetAxis(c, i) > 16000
         self._emit(btn, ax)
 
     # ---------- الاحتياط ----------
@@ -155,6 +159,8 @@ class PadReader(QtCore.QObject):
             for bit, nm in ((0x1000, "a"), (0x2000, "b"), (0x4000, "x"), (0x8000, "y"), (0x100, "lb"),
                             (0x200, "rb"), (0x20, "back"), (0x10, "start")):
                 btn[nm] = btn.get(nm) or bool(b & bit)
+            btn["lt"] = btn.get("lt") or st.gp.bLT > 128
+            btn["rt"] = btn.get("rt") or st.gp.bRT > 128
             if b & 0x1:
                 ax["dy"] = -1.0
             if b & 0x2:
@@ -194,6 +200,11 @@ class PadReader(QtCore.QObject):
                     continue
                 if typ & 0x01 and num in self.JS_BTN:
                     self.button.emit(self.JS_BTN[num], bool(val))
+                elif typ & 0x02 and num in self.JS_TRIG:  # الزناد يبدأ من ‎-32767‎ (متروك)
+                    nm, down = self.JS_TRIG[num], val > 0
+                    if self.state.get(nm, False) != down:
+                        self.state[nm] = down
+                        self.button.emit(nm, down)
                 elif typ & 0x02 and num in self.JS_AX:
                     self.axis.emit(self.JS_AX[num], val / 32767.0)
         except OSError:
@@ -234,9 +245,15 @@ class Osk(QtWidgets.QWidget):
     # العربية 101: ذ يسار 1، و«لا» زر واحد بين ر وى
     AR = [["ذ", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
           list("ضصثقفغعهخحجد"),
-          list("شسيبلاتنمكط"),
+          list("شسيبالتنمكط"),
           ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"]]
     EN = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm") + [",", ".", "-"]]
+    # طبقة Shift في العربية 101: الهمزات والحركات وعلامات الترقيم
+    AR_SHIFT = {"ذ": "ّ", "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*",
+                "9": "(", "0": ")", "ض": "َ", "ص": "ً", "ث": "ُ", "ق": "ٌ", "ف": "لإ", "غ": "إ", "ع": "‘",
+                "ه": "÷", "خ": "×", "ح": "؛", "ج": "<", "د": ">", "ش": "ِ", "س": "ٍ", "ي": "]", "ب": "[",
+                "ا": "أ", "ل": "لأ", "ت": "ـ", "ن": "،", "م": "/", "ك": ":", "ط": "\"", "ئ": "~", "ء": "ْ",
+                "ؤ": "}", "ر": "{", "لا": "لآ", "ى": "آ", "ة": "’", "و": ",", "ز": ".", "ظ": "؟"}
 
     def __init__(self, main):
         super().__init__(main.centralWidget())
@@ -260,7 +277,7 @@ class Osk(QtWidgets.QWidget):
         self.gl.setContentsMargins(0, 0, 0, 0)
         self.gl.setSpacing(8)
         self.pl.addWidget(self.grid)
-        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   ☰ إدخال   L1 عربي/English   Ⓑ إغلاق")
+        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   R2 إدخال   L2 Shift (اضغط مطولاً)   L1 عربي/English   Ⓑ إغلاق")
         hint.setObjectName("muted")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pl.addWidget(hint)
@@ -282,8 +299,8 @@ class Osk(QtWidgets.QWidget):
                 w.deleteLater()
         self.rows = []
         keys = self.AR if self.lang == "ar" else self.EN
-        if self.lang == "en" and self.shift:
-            keys = [[k.upper() for k in row] for row in keys]
+        if self.shift:
+            keys = [[(k.upper() if self.lang == "en" else self.AR_SHIFT.get(k, k)) for k in row] for row in keys]
         for row in keys:
             hl = QtWidgets.QHBoxLayout()
             hl.setSpacing(8)
@@ -298,12 +315,13 @@ class Osk(QtWidgets.QWidget):
         hl = QtWidgets.QHBoxLayout()
         hl.setSpacing(8)
         bottom = [self._key(("🌐 English" if self.lang == "ar" else "🌐 عربي") + "  L1", lambda *_: self.toggle_lang(), 150),
-                  self._key("مسافة  Ⓨ", lambda *_: self.type_(" "), 380),
+                  self._key("⇧ Shift  L2", lambda *_: self.toggle_shift(), 130),
+                  self._key("مسافة  Ⓨ", lambda *_: self.type_(" "), 340),
                   self._key("⌫  Ⓧ", lambda *_: self.backspace(), 130),
-                  self._key("↵ إدخال  ☰", lambda *_: self.enter(), 150),
+                  self._key("↵ إدخال  R2", lambda *_: self.enter(), 150),
                   self._key("إغلاق  Ⓑ", lambda *_: self.close_(), 130)]
-        if self.lang == "en":
-            bottom.insert(1, self._key("⇧ A/a", lambda *_: self.toggle_shift(), 110))
+        if self.shift:
+            bottom[1].setProperty("on", True)
         import shutil as _sh
         if sys.platform.startswith("linux") and _sh.which("xdg-open"):
             bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
@@ -403,8 +421,18 @@ class Osk(QtWidgets.QWidget):
                 pass
 
     def toggle_shift(self):
-        self.shift = not self.shift
+        self.set_shift(not self.shift)
+
+    def set_shift(self, on):
+        """كلوحة ستيم دك: L2 مضغوطاً = Shift، ويرجع عند تركه. زر الشاشة يثبّته حتى الضغطة التالية."""
+        if bool(on) == self.shift:
+            return
+        r, c = self.r, self.c
+        self.shift = bool(on)
         self.build()
+        self.r, self.c = min(r, len(self.rows) - 1), c
+        self.c = min(self.c, len(self.rows[self.r]) - 1)
+        self.paint_cur()
         self.place()
 
     def toggle_lang(self):
@@ -439,21 +467,27 @@ class Osk(QtWidgets.QWidget):
         self.paint_cur()
         snd("nav")
 
-    def pad_button(self, k):
-        """كلوحة مفاتيح ستيم دك: X حذف، Y مسافة، B إغلاق؛ وعندنا ☰ إدخال وL1 تبديل اللغة."""
-        if k == "a":
-            self.rows[self.r][self.c].animateClick()
+    def pad_button(self, k, down=True):
+        """كلوحة مفاتيح ستيم دك: X حذف، Y مسافة، B إغلاق، R2 إدخال، L2 Shift ما دام مضغوطاً؛
+        وعندنا أيضاً ☰ إدخال وL1 تبديل اللغة."""
+        if k == "lt":
+            self.set_shift(down)
+            return
+        if not down:
+            return
+        if k == "a":  # click فوراً لا animateClick: ترك L2 بعدها مباشرة يعيد بناء الأزرار فيضيع الحرف
+            self.rows[self.r][self.c].click()
         elif k == "x":
             self.backspace()
         elif k == "y":
             self.type_(" ")
         elif k in ("b", "back"):
             self.close_()
-        elif k == "start":
+        elif k in ("start", "rt"):
             self.enter()
         elif k == "lb":
             self.toggle_lang()
-        elif k == "rb" and self.lang == "en":
+        elif k == "rb":
             self.toggle_shift()
 
 def snd(name):
@@ -1068,6 +1102,9 @@ class PadNav(QtCore.QObject):
         return QtWidgets.QApplication.applicationState() == Qt.ApplicationState.ApplicationActive
 
     def on_button(self, num, down):
+        if self._active() and self._osk_on() and num == "lt":  # Shift ما دام L2 مضغوطاً: نحتاج الترك أيضاً
+            self.osk.pad_button(num, down)
+            return
         if not down or not self._active():
             return
         if self._osk_on():

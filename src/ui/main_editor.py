@@ -368,6 +368,8 @@ def closeEvent(self, e):
             self.screen = None
         if getattr(self, "screen_hk", None) is not None:
             self.screen_hk.stop()
+        if getattr(self, "shot_hk", None) is not None:
+            self.shot_hk.stop()
     except Exception:  # noqa
         pass
     try:

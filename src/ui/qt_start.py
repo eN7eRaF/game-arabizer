@@ -167,6 +167,7 @@ def qt_gui():
     QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
         min-height: 54px; min-width: 54px; font-size: 24px; font-weight: 600; padding: 0 6px; }
     QPushButton#oskKey[cur="true"] { background: %(accent)s; color: %(on_accent)s; border-color: %(accent2)s; }
+    QPushButton#oskKey[on="true"] { border-color: %(accent)s; color: %(accent)s; }
     QPushButton#oskKey:hover { background: %(panel3)s; }
     QPushButton#oskKey[cur="true"]:hover { background: %(accent)s; }
     """

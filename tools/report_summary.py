@@ -50,9 +50,11 @@ def main():
         section("وصف المستخدم")
         for ln in head(un, 40, 400):
             print(" ", ln)
-        imgs = sorted(os.listdir(os.path.join(out, "user"))) if os.path.isdir(os.path.join(out, "user")) else []
-        if imgs:
-            print("  صور مرفقة:", ", ".join(os.path.join(out, "user", x) for x in imgs))
+    imgs = sorted(os.listdir(os.path.join(out, "user"))) if os.path.isdir(os.path.join(out, "user")) else []
+    if imgs:  # صور المستخدم، أو لقطات اللعبة الأخيرة التي أُرفقت وحدها (ستيم / اختصار التصوير)
+        if not os.path.isfile(un):
+            section("صور من اللعبة")
+        print("  صور مرفقة:", ", ".join(os.path.join(out, "user", x) for x in imgs))
     section("الجهاز والإصدار")
     for ln in head(os.path.join(out, "system.txt"), 6):
         print(" ", ln)
