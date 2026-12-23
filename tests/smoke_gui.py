@@ -530,6 +530,36 @@ def drive():
             w.run_logs.pop(_ug, None)
             app_mod.lib_remove(_ug)
         ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
+        # انهيار WoW64 في منتصف اللعب: لا إعادة تشغيل، والمرة القادمة بنسخة Wine الثانية (على الماك)
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Mid Crash", "engine": "wolf"})
+        app_mod.lib_save(_items)
+        _plays = []
+        _pl, _plat = w.play, app_mod.sys.platform
+        w.play = lambda p_, *a, **k: _plays.append(p_)
+        app_mod.sys.platform = "darwin"
+        try:
+            w.running[_ug] = (_Dead(), time.time() - 60)
+            w.run_logs[_ug] = _lp
+            w.poll_running()
+            yield 300
+            assert not _plays, _plays
+            assert app_mod.lib_get(_ug).get("wine_alt"), app_mod.lib_get(_ug)
+            _tt = [t_ for t_ in w._toasts if not t_.closing and "أثناء اللعب" in (t_.property("titleText") or "")]
+            assert _tt, [t_.property("titleText") for t_ in w._toasts]
+            _btn = [b_ for b_ in _tt[0].findChildren(QtWidgets.QPushButton) if "الآن" in b_.text()]
+            _btn[0].click()
+            yield 100
+            assert _plays == [_ug], _plays
+        finally:
+            app_mod.sys.platform = _plat
+            w.play = _pl
+            w.running.pop(_ug, None)
+            w.run_logs.pop(_ug, None)
+            app_mod.lib_remove(_ug)
+            for t_ in list(w._toasts):
+                t_.dismiss()
+        ok("✔ انهيار Wine أثناء اللعب: نسخة Wine الثانية من المرة القادمة")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300
