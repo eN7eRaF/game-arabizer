@@ -513,23 +513,19 @@ class PadNav(QtCore.QObject):
         if not BIGMODE["on"]:
             it = (("A", "فتح"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "تشغيل"), ("LB RB", "تمرير"))
         elif self.on_shelf():
-            e = self.main.shelf.item() or {}
-            p = e.get("path") or ""
-            it = [("A", "صفحة اللعبة"), ("☰", "الخيارات")]
-            if p and orig_mode_available(p):
-                it.append(("X", "بالعربية" if orig_mode_on(p) else "بلغتها الأصلية"))
-            it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"),
-                   ("L1 R1", "الأقسام"), ("⧉", "بحث")]
+            it = [("A", "صفحة اللعبة"), ("☰", "الخيارات"), ("X", "الفلاتر"), ("Y", "الترتيب"),
+                  ("L1 R1", "الأقسام"), ("⧉", "بحث")]
         elif self.main.pages.currentIndex() == 4:
-            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "الخيارات"), ("☰", "العب بلغتها الأصلية"), ("Y", "بحث"),
-                  ("L1 R1", "الأقسام"))
+            it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("⧉", "بحث"), ("L1 R1", "الأقسام"))
+        elif self.main.pages.currentIndex() == 0:
+            it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("X", "الفلاتر"), ("Y", "الترتيب"),
+                  ("⧉", "بحث"), ("L1 R1", "الأقسام"))
         else:
-            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
+            it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("⧉", "بحث"), ("L1 R1", "الأقسام"))
         self.hint.set_items(list(it))
 
     def shelf_button(self, num):
-        """أزرار صف الأغلفة كمكتبة ستيم دك: A صفحة اللعبة، ☰ قائمة خياراتها، X تبدّل لغة اللعبة، Y ترجمة الشاشة،
-        و⧉ (View) البحث."""
+        """أزرار صف الأغلفة كمكتبة ستيم دك: A صفحة اللعبة، ☰ قائمة خياراتها، X الفلاتر، Y الترتيب، و⧉ (View) البحث."""
         m = self.main
         e = m.shelf.item()
         if num == self.BACK:
@@ -549,14 +545,10 @@ class PadNav(QtCore.QObject):
             snd("open")
             self.game_menu(p, e, self.cur.mapToGlobal(self.cur.rect().center()))
             return True
-        elif num == self.X:
-            if orig_mode_available(p):
-                m.orig_mode_toggle(p)
-        else:
-            on = not (lib_get(p) or {}).get("screen_tr")
-            m.screen_game_toggle(p, on)
-            if not on:
-                m.statusBar().showMessage("أُوقفت ترجمة الشاشة لهذه اللعبة", 5000)
+        else:  # كمكتبة ستيم دك: X الفلاتر، Y الترتيب (لغة اللعبة وترجمة الشاشة في أعلى قائمة ☰)
+            snd("open")
+            self.lib_menu(num == self.X, self.cur.mapToGlobal(self.cur.rect().center()))
+            return True
         m.refresh_library()
         QtCore.QTimer.singleShot(200, self.hints)
         return True
@@ -1040,12 +1032,11 @@ class PadNav(QtCore.QObject):
         m.popup(at)
         QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
-    def play_original(self, p):
-        """تشغيل اللعبة بنصها الأصلي: الملفات الأصلية ترجع (التعريب محفوظ جانباً، و«بالعربية» يعيده) ثم تبدأ."""
-        if orig_mode_available(p) and not orig_mode_on(p):
-            self.main.orig_mode_toggle(p, then=lambda: self.main.play(p))
-        else:
-            self.main.play(p)
+    def lib_menu(self, filters, at):
+        """X الفلاتر وY الترتيب، كمكتبة ستيم دك."""
+        m = self.main.build_lib_filter_menu() if filters else self.main.build_lib_menu()
+        m.popup(at)
+        QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
     def start(self):
         if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
@@ -1065,18 +1056,24 @@ class PadNav(QtCore.QObject):
             return
         if self.on_shelf() and self._overlay() is None and self.shelf_button(num):
             return
-        if BIGMODE["on"] and num in (self.LB, self.RB, self.START, self.Y) and self._overlay() is None:
-            if num == self.Y:
-                self.main.open_spot()
-                sp = getattr(self.main, "spot", None)
-                if sp is not None and sp.isVisible():
-                    QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
-            elif num == self.START and self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
-                snd("open")  # صفحة اللعبة: ☰ يشغّلها بنصها الأصلي (X قائمة خياراتها، والعب بالعربية بـ A)
-                self.play_original(self.main.game_path)
-                return
-            elif num == self.START:  # غير صفحة اللعبة: قائمة الغلاف المختار إن وُجد (لا الإعدادات، فهي في الشريط)
-                if isinstance(self.cur, Tile) and self._alive(self.cur):
+        if BIGMODE["on"] and num in (self.X, self.Y) and self._overlay() is None and self.main.pages.currentIndex() in (0, 4):
+            # كستيم دك: في المكتبة X الفلاتر وY الترتيب، وفي صفحة اللعبة لا يفعلان شيئاً
+            if self.main.pages.currentIndex() == 0:
+                snd("open")
+                at = self.cur.mapToGlobal(self.cur.rect().center()) if self._alive(self.cur) else \
+                    self.main.mapToGlobal(self.main.rect().center())
+                self.lib_menu(num == self.X, at)
+            return
+        if BIGMODE["on"] and num == self.BACK and self._overlay() is None:  # ⧉ البحث في كل مكان
+            self.main.open_spot()
+            sp = getattr(self.main, "spot", None)
+            if sp is not None and sp.isVisible():
+                QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+            return
+        if BIGMODE["on"] and num in (self.LB, self.RB, self.START) and self._overlay() is None:
+            if num == self.START:  # ☰ قائمة خيارات اللعبة (الغلاف المختار أو صفحة اللعبة)، ولا يفتح الإعدادات أبداً
+                if (isinstance(self.cur, Tile) and self._alive(self.cur)) or \
+                        (self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None)):
                     snd("open")
                     self.menu()
                 return

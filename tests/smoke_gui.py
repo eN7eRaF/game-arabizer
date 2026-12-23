@@ -2135,25 +2135,29 @@ def drive():
         pad.on_button("b", True)  # B يغلق القائمة كما في ستيم
         yield 200
         assert not mn_.isVisible(), "B لم يغلق قائمة الخيارات"
+        # X الفلاتر وY الترتيب كمكتبة ستيم دك
+        for b_, want_ in (("x", "بانتظار التعريب"), ("y", w.LIB_SORTS[0])):
+            pad.on_button(b_, True)
+            yield 300
+            mn_ = QtWidgets.QApplication.activePopupWidget()
+            assert isinstance(mn_, QtWidgets.QMenu) and want_ in [a_.text() for a_ in mn_.actions()], (b_, mn_)
+            assert w.pages.currentIndex() == 0
+            mn_.close()
+            yield 100
         pad.on_button("a", True)
         yield 600
         assert w.pages.currentIndex() == 4 and w.game_path == p0_, "A لم يفتح صفحة اللعبة"
-        _po = []
-        _pl_ = pad.play_original
-        pad.play_original = lambda q_: _po.append(q_)
-        try:
-            pad.on_button("start", True)  # صفحة اللعبة: ☰ يشغّلها بنصها الأصلي (لا الإعدادات)
-            yield 300
-        finally:
-            pad.play_original = _pl_
-        assert _po == [p0_], _po
-        assert w.pages.currentIndex() == 4, "☰ في صفحة اللعبة غيّر الصفحة"
-        pad.on_button("x", True)  # X: قائمة خياراتها
+        pad.on_button("start", True)  # صفحة اللعبة: ☰ قائمة خياراتها كما في ستيم دك (لا الإعدادات)
         yield 300
         mn_ = QtWidgets.QApplication.activePopupWidget()
-        assert isinstance(mn_, QtWidgets.QMenu), "X في صفحة اللعبة لم يعرض قائمتها"
+        assert isinstance(mn_, QtWidgets.QMenu), "☰ في صفحة اللعبة لم يعرض قائمتها"
+        assert w.pages.currentIndex() == 4, "☰ في صفحة اللعبة غيّر الصفحة"
         mn_.close()
         yield 100
+        for b_ in ("x", "y"):  # في ستيم دك لا يفعلان شيئاً في صفحة اللعبة
+            pad.on_button(b_, True)
+            yield 250
+            assert QtWidgets.QApplication.activePopupWidget() is None and w.pages.currentIndex() == 4, b_
         pad.back()
         yield 500
         assert sh_.isVisible()

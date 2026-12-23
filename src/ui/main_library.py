@@ -380,6 +380,24 @@ def build_lib_bar(self):
     return bar
 
 
+def build_lib_filter_menu(self):
+    """الفلاتر (X في ستيم دك): الكل / معرّبة / بانتظار التعريب، وألعاب ويندوز فقط."""
+    m = QtWidgets.QMenu(self)
+    m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    grp = QtGui.QActionGroup(m)
+    for k, t in (("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب")):
+        a = m.addAction(t, lambda k=k: (self.lib_seg.btns[k].setChecked(True), self.lib_filter_set(k)))
+        a.setCheckable(True)
+        a.setChecked(self.lib_filter == k)
+        grp.addAction(a)
+    m.addSeparator()
+    a = m.addAction("ألعاب ويندوز فقط")
+    a.setCheckable(True)
+    a.setChecked(bool(cfg.get("lib_win")))
+    a.toggled.connect(lambda on: (cfg.__setitem__("lib_win", bool(on)), save_cfg(cfg), self.refresh_library()))
+    return m
+
+
 def build_lib_menu(self):
     m = QtWidgets.QMenu(self)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
