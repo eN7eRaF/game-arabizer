@@ -329,6 +329,17 @@ def make_report(entry=None, note=None):
         if entry:
             z.writestr("game/library_entry.json", json.dumps(entry, ensure_ascii=False, indent=1, default=str))
             root = entry.get("path", "")
+            try:  # نسخ اللعبة نفسها في المكتبة (ستيم دك: «ظهرت مرتين بعد التعريب»): نفس الاسم أو رقم Steam أو المجلد
+                def _rp(q_):
+                    return os.path.normcase(os.path.realpath(q_ or ""))
+                nm_ = re.sub(r"\W+", "", (entry.get("name") or "").lower())
+                same = [dict(x, realpath=_rp(x.get("path"))) for x in lib_load()
+                        if (nm_ and re.sub(r"\W+", "", (x.get("name") or "").lower()) == nm_)
+                        or (entry.get("appid") and str(x.get("appid") or "") == str(entry.get("appid")))
+                        or _rp(x.get("path")) == _rp(root)]
+                z.writestr("game/library_same_game.json", json.dumps(same, ensure_ascii=False, indent=1, default=str))
+            except Exception as ex:  # noqa
+                z.writestr("game/library_same_game.json", str(ex))
             try:
                 how = find_launch(entry)
                 z.writestr("game/launch.txt", json.dumps(how, ensure_ascii=False, default=str))

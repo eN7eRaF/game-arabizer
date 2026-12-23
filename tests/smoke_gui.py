@@ -530,6 +530,55 @@ def drive():
             w.run_logs.pop(_ug, None)
             app_mod.lib_remove(_ug)
         ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
+        # انهيار WoW64 في منتصف اللعب: لا إعادة تشغيل، والمرة القادمة بنسخة Wine الثانية (على الماك)
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Mid Crash", "engine": "wolf"})
+        app_mod.lib_save(_items)
+        _plays = []
+        _pl, _plat = w.play, app_mod.sys.platform
+        w.play = lambda p_, *a, **k: _plays.append(p_)
+        app_mod.sys.platform = "darwin"
+        try:
+            w.running[_ug] = (_Dead(), time.time() - 60)
+            w.run_logs[_ug] = _lp
+            w.poll_running()
+            yield 300
+            assert not _plays, _plays
+            assert app_mod.lib_get(_ug).get("wine_alt"), app_mod.lib_get(_ug)
+            _tt = [t_ for t_ in w._toasts if not t_.closing and "أثناء اللعب" in (t_.property("titleText") or "")]
+            assert _tt, [t_.property("titleText") for t_ in w._toasts]
+            _btn = [b_ for b_ in _tt[0].findChildren(QtWidgets.QPushButton) if "الآن" in b_.text()]
+            _btn[0].click()
+            yield 100
+            assert _plays == [_ug], _plays
+        finally:
+            app_mod.sys.platform = _plat
+            w.play = _pl
+            w.running.pop(_ug, None)
+            w.run_logs.pop(_ug, None)
+            app_mod.lib_remove(_ug)
+            for t_ in list(w._toasts):
+                t_.dismiss()
+        ok("✔ انهيار Wine أثناء اللعب: نسخة Wine الثانية من المرة القادمة")
+        # ستيم دك (وضع الألعاب): ترجمة الشاشة المفعّلة للعبة تبدأ بعد تشغيلها دون مطابقة نوافذ (لا تظهر هناك)
+        _ss, _gs = [], app_mod.gamescope_session
+        _st = w.screen_start
+        w.screen_start = lambda p_=None, *a, **k: _ss.append(p_)
+        app_mod.gamescope_session = lambda: True
+        try:
+            w.screen_wait = {"p": _ug, "pid": None, "t0": time.time() - 3, "until": time.time() + 180}
+            w._screen_wait_tick()
+            assert not _ss and w.screen_wait, "بدأت قبل أن تفتح اللعبة نافذتها"
+            w.screen_wait["t0"] = time.time() - 9
+            w._screen_wait_tick()
+            assert _ss == [_ug], _ss
+            assert w.screen_wait is None
+        finally:
+            w.screen_start = _st
+            app_mod.gamescope_session = _gs
+            w.screen_wait = None
+            w.screen_wait_t.stop()
+        ok("✔ ستيم دك: ترجمة الشاشة المفعّلة تبدأ مع اللعبة بلا اختصار")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300
@@ -2089,11 +2138,20 @@ def drive():
         pad.on_button("a", True)
         yield 600
         assert w.pages.currentIndex() == 4 and w.game_path == p0_, "A لم يفتح صفحة اللعبة"
-        pad.on_button("start", True)  # صفحة اللعبة: ☰ قائمتها أيضاً (لا الإعدادات)
+        _po = []
+        _pl_ = pad.play_original
+        pad.play_original = lambda q_: _po.append(q_)
+        try:
+            pad.on_button("start", True)  # صفحة اللعبة: ☰ يشغّلها بنصها الأصلي (لا الإعدادات)
+            yield 300
+        finally:
+            pad.play_original = _pl_
+        assert _po == [p0_], _po
+        assert w.pages.currentIndex() == 4, "☰ في صفحة اللعبة غيّر الصفحة"
+        pad.on_button("x", True)  # X: قائمة خياراتها
         yield 300
         mn_ = QtWidgets.QApplication.activePopupWidget()
-        assert isinstance(mn_, QtWidgets.QMenu), "☰ في صفحة اللعبة لم يعرض قائمتها"
-        assert w.pages.currentIndex() == 4
+        assert isinstance(mn_, QtWidgets.QMenu), "X في صفحة اللعبة لم يعرض قائمتها"
         mn_.close()
         yield 100
         pad.back()

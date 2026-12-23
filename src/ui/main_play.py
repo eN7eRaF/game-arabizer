@@ -303,6 +303,8 @@ def poll_running(self):
                     QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
             else:
                 self.__dict__.setdefault("_wow_retry", {}).pop(p, None)
+                if logp and proc.returncode not in (0, None):
+                    self.wow64_midgame(p, logp)
             e = lib_get(p) or {}
             lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
             if e.get("engine") == "renpy":
@@ -590,6 +592,27 @@ def wow64_retry(self, p, logp, limit=2):
     self.statusBar().showMessage("Wine أغلق اللعبة في أول لحظة (خلل معروف فيه): أعيد تشغيلها (%d من %d)..."
                                  % (tries[p], limit), 8000)
     QtCore.QTimer.singleShot(1500, lambda pp=p: self.play(pp, True, True))
+    return True
+
+def wow64_midgame(self, p, logp):
+    """انهيار WoW64 في منتصف اللعب (Legend of the Master Baiter بعد 40 ثانية على Wine 11.18): لا إعادة تشغيل
+    تلقائية (اللاعب كان يلعب)، لكن المرة القادمة تعمل اللعبة بنسخة Wine الثانية. يعيد True إن انتقلت إليها."""
+    if sys.platform != "darwin" or not os.path.basename(logp or "").startswith("builtin_"):
+        return False
+    e = lib_get(p) or {}
+    if e.get("wine_alt"):
+        return False
+    try:
+        with open(logp, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()[-4000:]
+    except OSError:
+        return False
+    if not wine_wow64_flake(text):
+        return False
+    lib_set(p, wine_alt=True)
+    self.toast("Wine أغلق «%s» أثناء اللعب" % (e.get("name") or game_name(p)),
+               "خلل معروف في Wine مع هذه الألعاب. من المرة القادمة تعمل بنسخة Wine ثانية أثبت (تُنزَّل مرة واحدة).",
+               "warn", actions=(("شغّلها الآن", lambda pp=p: self.play(pp, True, True)),), ms=20000)
     return True
 
 def show_launch_failure(self, logp, rc, p=None):

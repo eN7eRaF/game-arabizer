@@ -387,7 +387,7 @@ def lib_add_discovered(g):
     """يضيف لعبة مكتشفة إلى المكتبة دون تعديل أي ملف فيها."""
     items = lib_load()
     root = os.path.abspath(g["path"])
-    if any(os.path.abspath(x.get("path", "")) == root for x in items):
+    if any(same_dir(x.get("path", ""), root) for x in items):
         return False
     ent = {"name": g["name"], "path": root, "engine": g["engine"], "label": g["label"], "total": 0, "done": 0,
            "added": time.time(), "source": g.get("source")}

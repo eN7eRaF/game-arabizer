@@ -1632,6 +1632,32 @@ class LibContentRoot(unittest.TestCase):
         self.assertEqual(APP.lib_get(pack).get("total") or 0, 0)
 
 
+    def test_same_folder_two_paths_one_game(self):
+        """ستيم دك: «بعد تعريب اللعبة تظهر نسخة ثانية منها». نفس المجلد بمسارين (رابط إلى بطاقة الذاكرة)
+        لا يصير لعبتين، لا عند الإضافة ولا عند التعريب."""
+        real = os.path.join(HOME, "sdcard", "steamapps", "common", "Leanna")
+        os.makedirs(real, exist_ok=True)
+        _write(os.path.join(real, "Game.exe"), "x")
+        link = os.path.join(HOME, "mmcblk0p1")
+        if not os.path.exists(link):
+            os.symlink(os.path.join(HOME, "sdcard"), link)
+        via = os.path.join(link, "steamapps", "common", "Leanna")
+        APP.lib_add_discovered({"name": "Leanna", "path": via, "engine": "wolf", "label": "WOLF", "source": "Steam",
+                                "appid": "1013870"})
+        self.assertFalse(APP.lib_add_discovered({"name": "Leanna", "path": real, "engine": "wolf", "label": "WOLF"}))
+        APP.lib_update({"root": real, "engine": "wolf", "label": "WOLF RPG Editor"}, 5, 5)
+        same = [x for x in APP.lib_load() if os.path.realpath(x.get("path", "")) == os.path.realpath(real)]
+        self.assertEqual(len(same), 1, same)
+        self.assertEqual((same[0]["done"], same[0].get("source"), same[0].get("appid")), (5, "Steam", "1013870"))
+        # مكتبة فيها النسختان من إصدار سابق: التعريب التالي يدمجهما
+        items = APP.lib_load()
+        items.append({"name": "Leanna", "path": via, "engine": "wolf", "source": "Steam", "appid": "1013870"})
+        APP.lib_save(items)
+        APP.lib_update({"root": real, "engine": "wolf", "label": "WOLF RPG Editor"}, 6, 6)
+        same = [x for x in APP.lib_load() if os.path.realpath(x.get("path", "")) == os.path.realpath(real)]
+        self.assertEqual(len(same), 1, same)
+        self.assertEqual(same[0]["done"], 6)
+
 class ReportNote(unittest.TestCase):
     """وصف المستخدم ونوع المشكلة وصوره تدخل التقرير، ويعرضها report_summary أولاً."""
 

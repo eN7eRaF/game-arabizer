@@ -309,6 +309,18 @@ def _lib_owner(root, items):
     return best
 
 
+def same_dir(a, b):
+    """نفس المجلد ولو بمسارين (رابط رمزي؛ بطاقة ذاكرة ستيم دك: ‎/run/media/mmcblk0p1‎ و ‎/run/media/deck/<الاسم>‎)."""
+    if not a or not b:
+        return False
+    if os.path.abspath(a) == os.path.abspath(b):
+        return True
+    try:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    except OSError:
+        return False
+
+
 @_lib_step
 def lib_update(info, total, done):
     root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
@@ -321,11 +333,11 @@ def lib_update(info, total, done):
         xp = os.path.abspath(x.get("path", ""))
         if owner and xp == owner:
             old = x
-        elif xp == root:
+        elif xp == root or same_dir(xp, root):
             if owner:
                 child = x  # نسخة قديمة أُنشئت لمجلد المحتوى: تُدمج في اللعبة الأصلية
             else:
-                old = x
+                old = dict(x, **old) if old else x  # نسختان لنفس المجلد بمسارين: تُدمجان في لعبة واحدة
         else:
             items.append(x)
     if owner:
