@@ -485,6 +485,34 @@ def drive():
         for t_ in list(w._toasts):
             t_.dismiss()
         ok("✔ حوار يُرسم حرفاً حرفاً بنظام غير معروف: «عرّبها داخل ملفاتها»")
+        # انهيار WoW64 العشوائي في Wine (ألعاب WOLF على الماك): يعيد البرنامج التشغيل بنفسه مرتين ثم يظهر الخطأ
+        _lp = os.path.join(app_mod.CACHE_DIR, "logs", "builtin_WowFlake.log")
+        os.makedirs(os.path.dirname(_lp), exist_ok=True)
+        with open(_lp, "w", encoding="utf-8") as f_:
+            f_.write("err:seh:NtRaiseException Exception frame is not in stack limits => unable to dispatch exception.\n")
+
+        class _Dead:
+            returncode = 5
+
+            def poll(self):
+                return 5
+        _plays, _fails = [], []
+        _pl, _sf = w.play, w.show_launch_failure
+        w.play = lambda p_, *a, **k: _plays.append(p_)
+        w.show_launch_failure = lambda *a, **k: _fails.append(a)
+        try:
+            for _ in range(3):
+                w.running[_ug] = (_Dead(), time.time())
+                w.run_logs[_ug] = _lp
+                w.poll_running()
+                yield 1700
+            assert _plays == [_ug, _ug], _plays
+            assert len(_fails) == 1, _fails  # بعد محاولتين: رسالة الخطأ كالعادة
+        finally:
+            w.play, w.show_launch_failure = _pl, _sf
+            w.running.pop(_ug, None)
+            w.run_logs.pop(_ug, None)
+        ok("✔ انهيار Wine العشوائي: إعادة تشغيل تلقائية مرتين")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300

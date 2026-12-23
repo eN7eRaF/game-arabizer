@@ -294,7 +294,10 @@ def poll_running(self):
             if fatal:
                 QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
             elif logp and proc.returncode not in (0, None) and time.time() - t0 < 25:
-                QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
+                if not self.wow64_retry(p, logp):
+                    QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
+            else:
+                self.__dict__.setdefault("_wow_retry", {}).pop(p, None)
             e = lib_get(p) or {}
             lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
             if e.get("engine") == "renpy":
@@ -553,6 +556,26 @@ def native_js_failure(self, p, proc, fatal, logp):
             pass
         lib_set(p, native=False)
         QtCore.QTimer.singleShot(1500, lambda: self.play(p))
+
+def wow64_retry(self, p, logp, limit=2):
+    """انهيار WoW64 العشوائي في أول لحظة (ألعاب 32 بت عبر Wine على الماك): نعيد التشغيل بأنفسنا حتى مرتين،
+    بدل رسالة خطأ تطلب من اللاعب إعادة المحاولة بيده. يعيد True إن أُعيد التشغيل."""
+    if not os.path.basename(logp or "").startswith("builtin_"):
+        return False
+    try:
+        with open(logp, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()[-4000:]
+    except OSError:
+        return False
+    tries = self.__dict__.setdefault("_wow_retry", {})
+    if not wine_wow64_flake(text) or tries.get(p, 0) >= limit:
+        tries.pop(p, None)
+        return False
+    tries[p] = tries.get(p, 0) + 1
+    self.statusBar().showMessage("Wine أغلق اللعبة في أول لحظة (خلل معروف فيه): أعيد تشغيلها (%d من %d)..."
+                                 % (tries[p], limit), 8000)
+    QtCore.QTimer.singleShot(1500, lambda pp=p: self.play(pp, True, True))
+    return True
 
 def show_launch_failure(self, logp, rc, p=None):
     try:
