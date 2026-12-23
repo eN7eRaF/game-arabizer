@@ -495,7 +495,19 @@ def wine_version(wine):
 def wine_wow64_flake(log_text):
     """انهيار WoW64 العشوائي في Wine (برنامج 32 بت على الماك): نفس الملفات تعمل مرة وتنهار مرة في أول لحظة.
     تقارير Wine تربط هذه الرسالة بوضع wow64 الجديد؛ إعادة التشغيل تكفي غالباً."""
-    return "Exception frame is not in stack limits" in (log_text or "")
+    t = log_text or ""
+    # وWine 11.18 على الماك ينهار أحياناً داخل كوده هو في أول لحظة («wine: Unhandled page fault» بعناوين مختلفة كل
+    # مرة). انهيار حقيقي من بيانات اللعبة يتكرر بعد المحاولتين فتظهر رسالته كالعادة.
+    return "Exception frame is not in stack limits" in t or bool(re.search(r"(?m)^wine: Unhandled (page fault|exception)", t))
+
+
+def wine_no_debugger(env):
+    """بعد الانهيار يفتح Wine أداة تتبّع الأخطاء (winedbg) فتبقى العملية حيّة بلا نافذة، فيظن البرنامج أن اللعبة
+    تعمل ولا يعيد تشغيلها (Imouto! Life). نعطّلها لتُغلق اللعبة المنهارة فوراً."""
+    cur = env.get("WINEDLLOVERRIDES", "")
+    if "winedbg" not in cur:
+        env["WINEDLLOVERRIDES"] = ";".join(x for x in (cur, "winedbg.exe=d") if x)
+    return env
 
 
 def builtin_command(wine, dxvk, exe, prefix, dx):
@@ -574,6 +586,7 @@ def run_windows_exe(exe, kind, tool, root=None):
             env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
                                                + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
             env.setdefault("DXVK_ASYNC", "1")  # أقل تقطيعاً أثناء بناء المظللات أول مرة
+        wine_no_debugger(env)
         logp = os.path.join(CACHE_DIR, "logs", "builtin_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         cmd = builtin_command(wine, dxvk, exe, prefix, dx)

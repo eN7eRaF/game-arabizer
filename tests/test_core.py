@@ -2290,8 +2290,20 @@ class WineWow64Flake(unittest.TestCase):
                "(0000000100002000-00000001000FFD20)\n"
                "00f4:err:seh:NtRaiseException Exception frame is not in stack limits => unable to dispatch exception.\n")
         self.assertTrue(APP.wine_wow64_flake(log))
-        self.assertFalse(APP.wine_wow64_flake("wine: Unhandled page fault on read access to 00000014\n"))
+        # Wine 11.18 على الماك: انهيار داخل كود Wine نفسه (7BF…) في أول لحظة، مرة بعد مرة بعناوين مختلفة
+        self.assertTrue(APP.wine_wow64_flake("wine: Unhandled page fault on read access to 00002DC1 at address "
+                                             "7BF21239 (thread 00f4), starting debugger...\n"))
+        self.assertFalse(APP.wine_wow64_flake("Unhandled page fault"))  # بلا سطر wine: الكامل
         self.assertFalse(APP.wine_wow64_flake(""))
+
+    def test_no_debugger_hang(self):
+        """بعد الانهيار كان Wine يفتح أداة تتبّع الأخطاء (winedbg) فتعلق العملية بلا نافذة، فلا تبدأ إعادة التشغيل."""
+        env = {}
+        APP.wine_no_debugger(env)
+        self.assertIn("winedbg.exe=d", env["WINEDLLOVERRIDES"])
+        env = {"WINEDLLOVERRIDES": "winhttp=n,b"}
+        APP.wine_no_debugger(env)
+        self.assertEqual(env["WINEDLLOVERRIDES"], "winhttp=n,b;winedbg.exe=d")
 
     def test_version_from_bundle(self):
         import plistlib
