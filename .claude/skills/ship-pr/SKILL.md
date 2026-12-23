@@ -8,14 +8,17 @@ description: دورة إرسال أي تعديل في «معرّب الألعا�
 المستخدم يضغط Merge بنفسه؛ أنت لا تدفع إلى main ولا تدمج، ولا تضيف التزامات لطلب دُمج.
 
 ## 1. قبل البدء
-- `git checkout main && git pull` — وإن كان طلبك السابق مفتوحاً (`gh api repos/eN7eRaF/game-arabizer/pulls/<n> --jq .state`)
-  وفي نفس الموضوع، أضف عليه بدل طلب جديد (يتجنب تعارض رقم الإصدار).
+- **طلب واحد مفتوح** (CLAUDE.md «طلب الدمج المفتوح»): ابحث عن طلبك المفتوح
+  (`gh api "repos/eN7eRaF/game-arabizer/pulls?state=open" --jq '.[]|"\(.number) \(.head.ref)"'`).
+  موجود ← `git checkout <فرعه> && git pull`، وأضف التعديل التزاماً جديداً عليه **مهما كان الموضوع**، وحدّث جسم الطلب
+  (قسم لكل تعديل). غير موجود ← `git checkout -B <فرع> origin/main`.
 - راجع التقارير وأخطاء Sentry أولاً (CLAUDE.md) وأصلح ما يُصلح في نفس الطلب.
 
 ## 2. الإصدار والبناء والفحص
 ```
-sed -i 's/^VERSION = "X"/VERSION = "Y"/' src/core/header.py     # تصحيح: ‎+0.0.1‎، ميزة: ‎+0.1.0‎
-# ثم سجل الإصدار Y في أول PATCH_NOTES (src/core/patch_notes.py): ما تغيّر للاعب، و"rearabize": True إن لزم
+sed -i 's/^VERSION = "X"/VERSION = "Y"/' src/core/header.py     # مرة واحدة لكل طلب: تصحيح ‎+0.0.1‎، ميزة ‎+0.1.0‎
+# ثم سجل الإصدار Y في أول PATCH_NOTES (src/core/patch_notes.py): سطر لكل تعديل، و"rearabize": True إن لزم
+# تعديل جديد في نفس الطلب: سطر جديد في سجل Y نفسه (ورفع Y من تصحيح إلى ميزة إن كان ميزة)
 python3 tools/build.py && python3 tools/build.py --check
 python3 tools/code_health.py          # يجب «0 ملاحظة»: لا أسماء مكررة ولا كود ميت جديد
 python3 tests/test_core.py            # OK — أخطاء الشبكة (notofonts …) في المخرجات طبيعية هنا
@@ -25,8 +28,7 @@ python3 tests/test_core.py            # OK — أخطاء الشبكة (notofont
 - إصلاح من تقرير = فحص في `test_core.py` يعيد الحالة نفسها، باسم صنف يذكر اللعبة والعَرَض.
   اكتبه أولاً وتأكد أنه يفشل قبل الإصلاح (مهارة `test-driven-development`).
 - `git add -A` **بعد** آخر `tools/build.py`: وإلا يُرفع `arabizer.py` قديماً ويفشل «فحص أساسي» بـ «لا يطابق src/».
-- طلبان مفتوحان في وقت واحد: لكل واحد رقم إصدار مختلف. إن دُمج أحدهما فصار الآخر `dirty`، ابنِ فرعه من جديد
-  على `origin/main` برقم أعلى من main وارفعه بـ `--force-with-lease`.
+- إن صار الطلب `dirty` (تغيّر main): ابنِ فرعه من جديد على `origin/main` برقم أعلى من main وارفعه بـ `--force-with-lease`.
 
 ## 3. الالتزام والطلب
 - راجع الفرق قبل الطلب بمهارة `caveman-review` (`git diff origin/main...HEAD -- src tests`): أصلح كل 🔴 و🟡.
@@ -52,6 +54,6 @@ gh api repos/eN7eRaF/game-arabizer/actions/runs/<id>/jobs --jq '.jobs[] | "\(.na
 - صور الواجهة من فحص الماك: Artifact «smoke-shots-mac» (لا يُنزَّل من هنا؛ أعطِ المستخدم رابط الفحص).
 
 ## 5. الرد على المستخدم (بالعربي)
-رابط الطلب ورقم الإصدار، وأن الفحوص نجحت على الأنظمة الثلاثة وينتظر Merge؛ ما تغيّر بلغة المستخدم لا الكود؛
+«أصلحته وأضفته للطلب #…» ورابطه؛ ولا تطلب الدمج إلا في حالات CLAUDE.md الأربع — وحينها قلها صراحة مع السبب؛ ما تغيّر بلغة المستخدم لا الكود؛
 ما جُرّب وما لم يُجرّب؛ سطر لكل تقرير؛ و«بعد التحديث» خطوة واحدة يفعلها. وبعد إصلاح خطأ Sentry:
 `update_issue` بالحالة `resolvedInNextRelease` مع سبب قصير.
