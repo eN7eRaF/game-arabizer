@@ -2164,6 +2164,34 @@ def drive():
         w.big_grid_set(True)
         yield 300
         assert w.home_page.isVisible() and w.main_btn.isVisible(), "الشبكة لم تظهر في الشاشة الكبيرة"
+        # لوحة المفاتيح: ترتيب العربية 101 وأزرار لوحة ستيم دك (X حذف، Y مسافة، B إغلاق)
+        _fld = w.lib_search
+        _fld.setText("")
+        pad.keyboard(_fld)
+        yield 200
+        _o = pad.osk
+        assert _o is not None and _o.isVisible(), "لوحة المفاتيح لم تظهر"
+        if _o.lang != "ar":
+            _o.toggle_lang()
+        _txt = ["".join(b_.text() for b_ in r_) for r_ in _o.rows[:4]]
+        assert _txt[0].startswith("ذ1") and _txt[1] == "ضصثقفغعهخحجد" and "لا" in _txt[3], _txt
+        assert _o.panel.width() == _o.width() and _o.panel.geometry().bottom() >= _o.height() - 1, "ليست بعرض الشاشة في أسفلها"
+        _o.r, _o.c = 1, 0
+        pad.on_button("a", True)
+        yield 150
+        pad.on_button("y", True)
+        pad.on_button("a", True)
+        yield 150
+        assert _fld.text() == "ض ض", repr(_fld.text())
+        pad.on_button("x", True)
+        assert _fld.text() == "ض ", repr(_fld.text())
+        pad.on_button("lb", True)
+        assert _o.lang == "en" and "".join(b_.text() for b_ in _o.rows[1]) == "qwertyuiop"
+        pad.on_button("lb", True)
+        pad.on_button("b", True)
+        yield 200
+        assert not _o.isVisible(), "B لم يغلق لوحة المفاتيح"
+        _fld.setText("")
         # ستيم دك: «تتراقص فوق وتحت» — غلاف أطول من العرض مع هامشه: متابعته مرة ثانية لا تحرّك الصفحة
         ar_, tl_ = pad._scroll_area(), next((c_ for c_ in pad._cands() if type(c_).__name__ == "Tile"), None)
         if ar_ is not None and tl_ is not None:
