@@ -26,6 +26,7 @@ namespace Arabizer.TMPFont
         static FieldInfo _chars, _data, _width;
         static MethodInfo _get;
         static Action<string> _log;
+        static bool _measured;
 
         public static void Install(string harmonyId, Action<string> log)
         {
@@ -108,6 +109,15 @@ namespace Arabizer.TMPFont
                     return p.Length == 4 && p[0].ParameterType == typeof(float) && p[1].ParameterType == typeof(char)
                            && p[2].ParameterType == typeof(Color) && p[3].ParameterType.IsEnum;
                 });
+                // للتعميم لاحقاً: عرض المسافة كما يعطيه نظام الحوار نفسه، بجانب القيمة الثابتة المأخوذة من Stuck at Home.
+                // يُكتب في سجل BepInEx فقط (لا يغيّر الرسم) حتى نتأكد في لعبة حقيقية أن الاثنين يتطابقان.
+                if (!_measured)
+                {
+                    _measured = true;
+                    try { _log("عرض المسافة في نظام الحوار: " + (float)_width.GetValue(_get.Invoke(__instance, new object[] { ' ' }))
+                              + " (المستخدم " + SpaceWidth + ")"); }
+                    catch (Exception) { }
+                }
                 var list = _data.GetValue(__instance) as IList;
                 if (ct != null && list != null)
                     list.Add(ct.Invoke(new[] { SpaceWidth / 2f, (object)Nbsp, Color.white,

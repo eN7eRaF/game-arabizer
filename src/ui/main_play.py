@@ -203,6 +203,8 @@ def live_plugin_watch(self, p, t0):
         ok = None
     if ok is True and e.get("live_failed"):
         lib_set(p, live_failed=None)
+    if ok is True:
+        self.unity_letter_check(p)
     if ok is not False:
         return
     lib_set(p, live_failed=time.time())
@@ -240,6 +242,30 @@ def live_plugin_watch(self, p, t0):
                    "اضغط %s أثناء اللعب لتشغيل «ترجمة الشاشة»، فيظهر النص بالعربية فوق اللعبة." % screen_hotkey_text(),
                    "warn")
 
+def unity_letter_check(self, p):
+    """الإضافة تعمل لكنها لا ترى إلا حروفاً مفردة (حوار يُرسم حرفاً حرفاً بنظام لا نعرفه): الترجمة تُكتب داخل ملفات
+    اللعبة، بإشعار واحد فيه الزر، ومرة واحدة لكل لعبة؛ ويصل للمطوّر فيُضاف دعم النظام نفسه."""
+    e = lib_get(p) or {}
+    if e.get("engine") != "unity" or e.get("unity_infile") or e.get("letter_told"):
+        return False
+    try:
+        if not unity_letter_texts(e.get("path") or p):
+            return False
+    except Exception:  # noqa
+        return False
+    lib_set(p, unity_infile=True, letter_told=time.time())
+    nm = e.get("name") or game_name(p)
+    self.toast("«%s» ترسم الحوار حرفاً حرفاً" % nm,
+               "فلا تراه الترجمة أثناء اللعب. يمكن كتابة الترجمة داخل ملفات اللعبة نفسها: أغلق اللعبة ثم اضغط «عرّبها داخل ملفاتها».",
+               "warn", actions=(("عرّبها داخل ملفاتها", lambda pp=p: self.start_job(pp)),), ms=20000)
+    try:
+        u_ = unity_info(e.get("path") or p)
+        tel_game_problem("letter_dialogue", nm, "unity", "",
+                         {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform})
+    except Exception:  # noqa
+        pass
+    return True
+
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):
         logp = self.run_logs.get(p)
@@ -273,6 +299,8 @@ def poll_running(self):
             lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
             if e.get("engine") == "renpy":
                 QtCore.QTimer.singleShot(300, lambda pp=p: self.check_game_errors(pp))
+            elif e.get("engine") == "unity":
+                QtCore.QTimer.singleShot(300, lambda pp=p: self.unity_letter_check(pp))
             self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
             if self.pages.currentIndex() == 0:
                 self.refresh_library()
