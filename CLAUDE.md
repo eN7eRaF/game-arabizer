@@ -56,6 +56,27 @@ python3 ../game-arabizer/tools/report_summary.py reports/<الجهاز>/<الت�
   4. طلب جديد لا يصح بناؤه إلا على ما قبله بعد دمجه.
 - إن دُمج الطلب، يبدأ التالي من `origin/main` في فرع جديد. لا تضف التزامات لطلب دُمج.
 
+## جلسة على جهاز المستخدم (الماك عبر Claude Code / Remote Control)
+الجلسة التي تعمل على الماك نفسه هي الأفضل للإصلاح: تشغّل الألعاب والبرنامج وتجرّب قبل طلب الدمج. أول مرة:
+1. مستودع التقارير بجانب المشروع: `[ -d ../game-arabizer-reports ] || gh repo clone eN7eRaF/game-arabizer-reports ../game-arabizer-reports`
+2. Sentry: `claude mcp add --transport http sentry https://mcp.sentry.dev/mcp` ثم `/mcp` ← sentry ← تسجيل الدخول
+   (المنظمة `game-arabizer`، المنطقة `https://de.sentry.io`، المشروع `game-arabizer-app`).
+3. بيئة بايثون للفحوص (لا تمس بايثون النظام):
+   `python3 -m venv ~/.venvs/arabizer && ~/.venvs/arabizer/bin/pip install -q PySide6 fonttools lz4 pillow`
+   ثم `~/.venvs/arabizer/bin/python tests/test_core.py` و `QT_QPA_PLATFORM=offscreen ~/.venvs/arabizer/bin/python tests/smoke_gui.py drive`.
+4. `gh auth status` يجب أن يقول eN7eRaF (الرفع وطلبات الدمج).
+
+أين الأشياء على الماك:
+- الألعاب: `~/Games/F95zone/…` و`~/Games/itch/…` و`~/GameHub/steamapps/common/…`.
+- بيانات البرنامج: `~/.game_arabizer/` (السجلات في `logs/`، والنسخة المثبتة `app/arabizer.py`)، و Wine في `~/Applications/Wine Staging.app`.
+- سجل ألعاب Unity: `~/Library/Logs/<الشركة>/<اللعبة>/Player.log`.
+
+قواعد التجربة على جهاز المستخدم:
+- جرّب الإصلاح بالكود المبني من المشروع على اللعبة الحقيقية قبل طلب الدمج، واذكر في الطلب ما جُرّب داخل اللعبة وما لم يُجرَّب.
+- لا تترك لعبة المستخدم معطلة: إن غيّرت ملفاتها للتجربة فإما أن تبقى معرّبة سليمة أو تُعاد كما كانت («استرجاع الأصل»).
+- لا تحذف ملفات المستخدم ولا تغيّر إعدادات النظام أو `~/.claude/settings.json` بلا طلبه.
+- جلسة واحدة تعمل على الطلب المفتوح في الوقت نفسه: `git pull` قبل البدء، وارفع قبل أن تنهي.
+
 ## الإصدار والنشر
 - رقم الإصدار: `VERSION` في `src/core/header.py` (يجب أن يبقى في أول 4000 حرف من الملف).
 - **ملاحظات التحديث**: كل إصدار جديد = سجل في أول `PATCH_NOTES` (`src/core/patch_notes.py`) بجمل للاعب،
