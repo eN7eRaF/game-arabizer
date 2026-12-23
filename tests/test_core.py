@@ -6112,10 +6112,10 @@ class WolfV2Archive(unittest.TestCase):
     والنصوص Shift-JIS تُكتب بالرموز المحجوزة (كـ System 4)، وخط اللعبة يرسمها حروفاً عربية."""
 
     @staticmethod
-    def _dxa(files, press=()):
-        """أرشيف DXLib إصدار 6 بمفتاح WOLF 2.20 (كما يكتبه المحرك)."""
+    def _dxa(files, press=(), key=None):
+        """أرشيف DXLib إصدار 6 بمفتاح WOLF 2.20 (كما يكتبه المحرك)، أو بمفتاح خاص باللعبة."""
         import struct
-        key = APP._dxa_key(APP._DXA_V2_KEYS[2])
+        key = key or APP._dxa_key(APP._DXA_V2_KEYS[2])
         names, recs, data = b"", [], b""
         for n, body in files.items():
             nb = n.encode("cp932")
@@ -6208,6 +6208,30 @@ class WolfV2Archive(unittest.TestCase):
                 self.assertNotIn(b"Delius-Regular", gd)
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)
         self.assertFalse(os.path.exists(os.path.join(g, "BasicData.wolf")))
+
+    def test_single_data_wolf_game_key(self):
+        """Imouto! Life ~Monochrome~ (Sentry APP-D): كل البيانات في ‎Data.wolf‎ واحد بجانب Game.exe، بمفتاح خاص باللعبة.
+        المفتاح يُستنتج من رأس الأرشيف، ويُفك الأرشيف كله في ‎Data/‎ (فيه الصور والأصوات أيضاً) ثم يُنقل."""
+        g = os.path.join(HOME, "ImoutoLife")
+        os.makedirs(g, exist_ok=True)
+        open(os.path.join(g, "Game.exe"), "wb").close()
+        key = bytes([0xc7, 0x05, 0xca, 0x7d, 0x8d, 0xe3, 0xde, 0xf1, 0xd9, 0x0c, 0x85, 0xf4])
+        with open(os.path.join(g, "Data.wolf"), "wb") as f:
+            f.write(self._dxa({"BasicData/Game.dat": self._gamedat(), "BasicData/CommonEvent.dat": b"",
+                               "MapData/Map001.mps": self._map(b"Where am I right now?"),
+                               "Picture/cg.png": b"\x89PNG"}, key=key))
+        self.assertTrue(APP.wolf_v2_archive(os.path.join(g, "Data.wolf")))
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "wolf")
+        self.assertEqual(info["note"], "")
+        mp = os.path.join(g, "Data", "MapData", "Map001.mps")
+        self.assertIn(mp, info["files"])
+        APP.wolf2_unpack(g, log=lambda m: None)
+        self.assertEqual(open(os.path.join(g, "Data", "Picture", "cg.png"), "rb").read(), b"\x89PNG")
+        self.assertIn("Where am I", APP.handler_for(mp).extract(mp)[0][1])
+        self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 1)
+        self.assertFalse(os.path.exists(os.path.join(g, "Data.wolf")))
+        self.assertTrue(os.path.isfile(os.path.join(g, APP.BACKUP_DIR, "Data.wolf")))
 
     def test_data_folder_root_and_recovery(self):
         """ستيم دك: Sister Travel في المكتبة بمسار …/Data، والأرشيفات داخله. تعريب 5.125 عامل Data كأنه اللعبة."""
