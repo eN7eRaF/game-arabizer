@@ -6359,6 +6359,13 @@ class WolfV2Archive(unittest.TestCase):
         self.assertIn(b"Arabizer Sans", gd)
         i = gd.index(tail)
         self.assertEqual(struct.unpack_from("<I", gd, i - 4)[0], len(gd) - 1)
+        # ملف عُرّب بإصدار قديم: الخط صار «Arabizer Sans» والخانة بقيت على الحجم الأصلي، وإعادة التعريب تصلحه
+        with open(os.path.join(bd, "Game.dat"), "wb") as f:
+            f.write(gd[:i - 4] + struct.pack("<I", n - 1) + gd[i:])
+        with mock.patch.object(APP, "_rgss_font", lambda log=print: (src, "DejaVu Sans")):
+            self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
+        gd = open(os.path.join(bd, "Game.dat"), "rb").read()
+        self.assertEqual(struct.unpack_from("<I", gd, gd.index(tail) - 4)[0], len(gd) - 1)
 
     def test_single_data_wolf_game_key(self):
         """Imouto! Life ~Monochrome~ (Sentry APP-D): كل البيانات في ‎Data.wolf‎ واحد بجانب Game.exe، بمفتاح خاص باللعبة.

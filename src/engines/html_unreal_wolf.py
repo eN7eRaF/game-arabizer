@@ -1574,7 +1574,8 @@ def install_wolf_font(info, log=print):
     nb = b"".join(parts)
     # بعد النصوص خانة بحجم الملف ناقص واحد (WOLF 2.2x، Imouto! Life): تُحدَّث وإلا رفضت اللعبة الملف
     # «Basic info data Game.dat is corrupted»
-    if q + 4 <= len(b) and _wu32(b, q) == len(b) - 1:
+    # قريبة من الحجم لا مساوية له: ملف عُرّب قبل هذا الإصلاح كبر ولم تُحدَّث خانته (فيُصلح بإعادة التعريب)
+    if q + 4 <= len(b) and abs(_wu32(b, q) - (len(b) - 1)) <= 256:
         nq = q + len(nb) - len(b)
         nb = nb[:nq] + struct.pack("<I", len(nb) - 1) + nb[nq + 4:]
     _backup_once(root, gd)
