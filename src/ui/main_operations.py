@@ -582,6 +582,15 @@ def build_game_menu(self, p, it):
             m.addAction("🧹  إزالة كل الألعاب غير الموجودة (%d)" % n_miss, lambda *_: main.lib_forget_missing())
         m.addSeparator()
 
+    if BIGMODE["on"] and p and os.path.exists(p):  # ستيم دك: ما كان على X وY في صف الأغلفة صار أول القائمة (☰)
+        if orig_mode_available(p):
+            m.addAction("🔤  العب بالعربية" if orig_mode_on(p) else "🔤  العب بلغتها الأصلية",
+                        lambda *_: main.orig_mode_toggle(p, then=lambda: main.play(p)))
+        _on = bool((lib_get(p) or {}).get("screen_tr"))
+        m.addAction("🖥  أوقف ترجمة الشاشة" if _on else "🖥  ترجمة الشاشة مع هذه اللعبة",
+                    lambda *_: main.screen_game_toggle(p, not _on))
+        m.addSeparator()
+
     # ─── التعريب ───
     t = m.addMenu("🌐  التعريب")
     t.addAction("🌐  متابعة التعريب / تحديث", lambda *_: main.start_job(p))
