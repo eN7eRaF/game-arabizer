@@ -1186,15 +1186,36 @@ def _dxa_key(src):
     return bytes(k)
 
 
-def wolf_v2_archive(path):
-    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+def _dxa_keys(raw, size=None):
+    """مفاتيح الأرشيف: مفاتيح 2.x المعروفة، ثم مفتاح يُستنتج من رأس الإصدار 6 نفسه (Imouto! Life: مفتاح خاص باللعبة).
+    الرأس 48 بايتاً وأعلى أربعة بايتات من حقوله ‎(64 بت)‎ أصفار، والمفتاح يتكرر كل 12 بايتاً: الأصفار تكشف المفتاح كله."""
+    import struct
+    for src in _DXA_V2_KEYS:
+        yield _dxa_key(src)
+    if len(raw) >= 48:
+        k = bytes(raw[12:16]) + bytes(raw[28:32]) + bytes(raw[20:24])
+        h = _dxa_xor(raw[:48], k, 0)
+        if h[:2] == b"DX" and h[2] == 6 and h[3] == 0:
+            hsize, _ds, ntab = struct.unpack_from("<IQQ", h, 4)
+            if 0 < hsize and ntab >= 48 and ntab + hsize <= (len(raw) if size is None else size):
+                yield k
+
+
+def _dxa_head(path, n=48):
     try:
         with open(path, "rb") as fh:
-            head = fh.read(4)
+            return fh.read(n)
     except OSError:
+        return b""
+
+
+def wolf_v2_archive(path):
+    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+    raw = _dxa_head(path)
+    head = raw[:4]
+    if len(head) < 4:
         return False
-    for src in _DXA_V2_KEYS:
-        k = _dxa_key(src)
+    for k in _dxa_keys(raw, os.path.getsize(path)):
         h = bytes(head[i] ^ k[i] for i in range(len(head)))
         if h[:2] == b"DX" and h[2] in (5, 6) and h[3] == 0:
             return True
@@ -1249,8 +1270,7 @@ def dxa_read(path, names_only=False):
     import struct
     with open(path, "rb") as fh:
         raw = fh.read()
-    for src in _DXA_V2_KEYS:
-        key = _dxa_key(src)
+    for key in _dxa_keys(raw):
         h = _dxa_xor(raw[:4], key, 0)
         if h[:2] != b"DX" or h[3] != 0:
             continue
@@ -1305,8 +1325,9 @@ def wolf_files(f):
     gd = os.path.join(bd, "Game.dat")
     if not os.path.isfile(gd):
         arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
-        v2 = [a for a in arcs if wolf_v2_archive(a) and os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS]
-        if any(os.path.basename(a).lower() == "basicdata.wolf" for a in v2):
+        v2 = [a for a in arcs if os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS + ("Data",)
+              and wolf_v2_archive(a)]
+        if any(os.path.basename(a).lower() in ("basicdata.wolf", "data.wolf") for a in v2):
             # WOLF 2.x (Sister Travel، Leanna): نفك أرشيفي النصوص عند التعريب، والنصوص Shift-JIS بحروف بديلة للعربية
             return wolf2_plan(f, v2), ""
         if arcs:
@@ -1381,7 +1402,12 @@ def wolf2_plan(f, arcs):
             names = []
         for n in names:
             low = n.lower()
-            if (stem == "BasicData" and n in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
+            if stem == "Data":  # أرشيف واحد لكل البيانات (Imouto! Life): المسارات داخله BasicData/… و MapData/…
+                sub, _, rest = n.partition("/")
+                if (sub == "BasicData" and rest in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
+                        (sub == "MapData" and low.endswith(".mps")):
+                    out.append(os.path.join(f, "Data", *n.split("/")))
+            elif (stem == "BasicData" and n in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
                     (stem == "MapData" and low.endswith(".mps")):
                 out.append(os.path.join(f, "Data", stem, *n.split("/")))  # تقرأ اللعبة Data/BasicData المفكوك
     return out
@@ -1390,27 +1416,28 @@ def wolf2_plan(f, arcs):
 def wolf2_unpack(root, log=print):
     """يفك أرشيفي النصوص (BasicData و MapData) إلى مجلديهما، وتقرأ اللعبة المجلدات بعد نقل الأرشيفين."""
     n = 0
-    for d in (os.path.join(root, "Data"), root):
-        for stem in WOLF2_ARCS:
-            a = os.path.join(d, stem + ".wolf")
-            out = os.path.join(root, "Data", stem)
-            if not os.path.isfile(a) or not wolf_v2_archive(a):
+    # ‎Data.wolf‎ واحد: يُفك كله في ‎Data/‎ (فيه الصور والأصوات أيضاً، واللعبة ستقرأ المجلد بعد نقل الأرشيف)
+    for d, stem in [(os.path.join(root, "Data"), s) for s in WOLF2_ARCS] + [(root, s) for s in WOLF2_ARCS] + \
+            [(root, "Data")]:
+        a = os.path.join(d, stem + ".wolf")
+        out = os.path.join(root, "Data") if stem == "Data" else os.path.join(root, "Data", stem)
+        if not os.path.isfile(a) or not wolf_v2_archive(a):
+            continue
+        files = dxa_read(a)
+        if not files:
+            raise RuntimeError("تعذر فك %s" % os.path.basename(a))
+        if not os.path.isdir(out):
+            _record_installed(root, [os.path.relpath(out, root)])
+        for rel, data in files.items():
+            p = os.path.join(out, *rel.split("/"))
+            if os.path.exists(p):
                 continue
-            files = dxa_read(a)
-            if not files:
-                raise RuntimeError("تعذر فك %s" % os.path.basename(a))
-            if not os.path.isdir(out):
-                _record_installed(root, [os.path.relpath(out, root)])
-            for rel, data in files.items():
-                p = os.path.join(out, *rel.split("/"))
-                if os.path.exists(p):
-                    continue
-                os.makedirs(os.path.dirname(p), exist_ok=True)
-                with open(p + ".tmp", "wb") as o:
-                    o.write(data)
-                os.replace(p + ".tmp", p)
-                n += 1
-            log("WOLF 2: فُك %s (%d ملف)" % (os.path.basename(a), len(files)))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + ".tmp", "wb") as o:
+                o.write(data)
+            os.replace(p + ".tmp", p)
+            n += 1
+        log("WOLF 2: فُك %s (%d ملف)" % (os.path.basename(a), len(files)))
     return n
 
 
@@ -1479,9 +1506,10 @@ def wolf_unshadow(root, log=print):
             pass
     for d, nm in found:
         stem, ext = os.path.splitext(nm)
-        if ext.lower() != ".wolf" or stem.lower() not in ("basicdata", "mapdata"):
+        whole = d == root and stem.lower() == "data"  # ‎Data.wolf‎ الواحد: المجلد المفكوك هو ‎Data/BasicData‎
+        if ext.lower() != ".wolf" or (stem.lower() not in ("basicdata", "mapdata") and not whole):
             continue
-        folder = os.path.join(data, stem)
+        folder = os.path.join(data, "BasicData") if whole else os.path.join(data, stem)
         if not os.path.isdir(folder) or not os.listdir(folder):
             continue
         src = os.path.join(d, nm)
