@@ -11,6 +11,9 @@ BEPINEX6_URL = ("https://builds.bepinex.dev/projects/bepinex_be/793/"
 XUNITY_URL = "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.3.1/XUnity.AutoTranslator-BepInEx-5.6.3.1.zip"
 XUNITY_IL2CPP_URL = ("https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.3.1/"
                      "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.3.1.zip")
+# مكتبات Mono و Unity الكاملة لكل إصدار (ينشرها مشروع BepInEx) للألعاب التي قُصّت مكتباتها
+UNSTRIPPED_URLS = ("https://unity.bepinex.dev/corlibs/%s.zip", "https://unity.bepinex.dev/libraries/%s.zip")
+UNSTRIPPED_DIR = "unstripped"  # داخل BepInEx/
 TMP_FONTS_URL = "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.5.0/TMP_Font_AssetBundles_2025-12-08.7z"
 ARABIC_FONT_URL = "https://notofonts.github.io/arabic/fonts/NotoSansArabic/full/ttf/NotoSansArabic-Regular.ttf"
 ARABIC_FONT_NAME = "NotoSansArabic-Regular.ttf"
@@ -1024,6 +1027,69 @@ def xunity_no_bundles(root):
     return any(m in t for m in _NO_BUNDLE_MARKS)
 
 
+def unity_mono_stripped(u):
+    """هل قُصّت مكتبات Mono/Unity في هذه اللعبة (managed code stripping) حتى لا يستطيع BepInEx 5 أن يبدأ؟
+    ‏Preloader يحتاج FusionLog في mscorlib، و Chainloader يحتاج حدث logMessageReceived في UnityEngine؛ غيابهما يُسقطه
+    بصمت (Stuck at Home: لا LogOutput.log)."""
+    if u.get("il2cpp") or not u.get("data"):
+        return False
+    for name, need in (("mscorlib.dll", b"get_FusionLog\0"), ("UnityEngine.CoreModule.dll", b"logMessageReceived\0")):
+        try:
+            with open(os.path.join(u["data"], "Managed", name), "rb") as f:
+                if need not in f.read():
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _doorstop_search_path(root):
+    """يجعل Doorstop يقرأ BepInEx/unstripped قبل مجلد Managed الأصلي (الذي يبقى احتياطاً)."""
+    sh = os.path.join(root, "run_bepinex.sh")
+    if os.path.isfile(sh):
+        with open(sh, encoding="utf-8") as f:
+            t = f.read()
+        line = 'dll_search_path_override="$(cd "$(dirname "$0")" && pwd -P)/BepInEx/%s"' % UNSTRIPPED_DIR
+        t = re.sub(r"(?m)^dll_search_path_override=.*$", lambda m: line, t, count=1)
+        with open(sh, "w", encoding="utf-8") as f:
+            f.write(t)
+    ini = os.path.join(root, "doorstop_config.ini")
+    if os.path.isfile(ini):
+        _set_ini(ini, {"UnityMono": {"dll_search_path_override": "BepInEx\\" + UNSTRIPPED_DIR}})
+
+
+def unity_full_mono(root, u, log=print, progress=None):
+    """ينزّل المكتبات الكاملة لإصدار Unity نفسه إلى BepInEx/unstripped. ملفات اللعبة لا تُمسّ. يعيد True إن جهزت."""
+    m = re.match(r"\d+\.\d+\.\d+", u.get("version") or "")
+    if not m:
+        return False
+    d = os.path.join(root, "BepInEx", UNSTRIPPED_DIR)
+    if not os.path.isfile(os.path.join(d, "mscorlib.dll")):
+        log("مكتبات Unity في هذه اللعبة مقصوصة فلا تعمل معها إضافة الترجمة: تجهيز المكتبات الكاملة (%s) ..." % m.group(0))
+        try:
+            zips = [_cached(url % m.group(0), "unity_%s_%s.zip" % (url.split("/")[3], m.group(0)), log, progress)
+                    for url in UNSTRIPPED_URLS]
+            os.makedirs(d, exist_ok=True)
+            for z in reversed(zips):  # mscorlib آخراً: وجوده علامة أن الفك اكتمل
+                safe_extract(z, d)
+        except Exception as e:  # noqa
+            log("تعذر تجهيز المكتبات الكاملة: %s" % e)
+            return False
+    _doorstop_search_path(root)
+    return True
+
+
+def unity_letter_dialogue(u):
+    """لعبة ترسم الحوار حرفاً حرفاً (كل حرف كائن مستقل، Stuck at Home): XUnity لا يرى إلا حروفاً مفردة فلا يترجمها،
+    فالترجمة تُكتب داخل الملفات، وإضافة ArabizerTMPFont تعطي الحروف العربية عرضها فلا تتراكب."""
+    try:
+        with open(os.path.join(u["data"], "Managed", "Assembly-CSharp.dll"), "rb") as f:
+            t = f.read()
+    except (OSError, TypeError, KeyError):
+        return False
+    return all(x in t for x in (b"CharLetter\0", b"GetCharData\0", b"CreateCharacterData\0"))
+
+
 def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     """يثبّت BepInEx + XUnity.AutoTranslator ويضبطهما للعربية والخط العربي والترجمة المباشرة."""
     u = unity_info(root)
@@ -1057,6 +1123,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                 t = re.sub(r'(?m)^executable_name=".*"', 'executable_name="%s"' % u["exe"], t)
                 open(sh, "w", encoding="utf-8").write(t)
                 os.chmod(sh, 0o755)
+    if unity_mono_stripped(u):
+        unity_full_mono(root, u, log, progress)
     # ---- الخطوط ----
     ugui_font = "Arial" if u["platform"] == "win" else ("Arial Unicode MS" if u["platform"] == "mac" else "Noto Sans Arabic")
     choice = (lib_get(root) or {}).get("tmp_font")  # خيار اختاره المستخدم من «جرّب خطاً آخر»

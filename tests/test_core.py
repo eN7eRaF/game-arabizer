@@ -4471,6 +4471,74 @@ class UnityNativeLiveDead(unittest.TestCase):
         self.assertFalse(APP.unity_live_dead(g, {"live_failed": None}))  # عملت في تشغيل لاحق
 
 
+class UnityStrippedMono(unittest.TestCase):
+    """Stuck at Home على الماك: مكتبات Mono و Unity مقصوصة (code stripping)، فيُحمَّل BepInEx.Preloader ثم يسقط بصمت
+    ولا يُكتب LogOutput.log. الحل: مكتبات كاملة لنفس إصدار Unity في مجلد يقرأه Doorstop أولاً، دون لمس ملفات اللعبة."""
+
+    def _game(self, corlib, core, script=True):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        m = os.path.join(g, "G.app", "Contents", "Resources", "Data", "Managed")
+        os.makedirs(m)
+        _write(os.path.join(m, "mscorlib.dll"), corlib)
+        _write(os.path.join(m, "UnityEngine.CoreModule.dll"), core)
+        if script:
+            _write(os.path.join(g, "run_bepinex.sh"), '#!/bin/sh\ndll_search_path_override=""\necho "$dll_search_path_override"\n')
+        return g, {"data": os.path.dirname(m), "version": "2022.3.62f2", "il2cpp": False, "platform": "mac"}
+
+    def test_detect(self):
+        full, core = "MZ\0get_FusionLog\0", "MZ\0add_logMessageReceived\0"
+        for a, b, want in ((full, core, False), ("MZ", core, True), (full, "MZ", True)):
+            self.assertEqual(APP.unity_mono_stripped(self._game(a, b)[1]), want)
+        self.assertFalse(APP.unity_mono_stripped(dict(self._game("MZ", "MZ")[1], il2cpp=True)))
+
+    def test_full_libraries_used(self):
+        import subprocess
+        import zipfile
+        g, u = self._game("MZ", "MZ")
+        asked = []
+
+        def cached(url, name, log=print, progress=None):
+            asked.append(url)
+            z = os.path.join(g, name)
+            with zipfile.ZipFile(z, "w") as f:
+                f.writestr("mscorlib.dll" if "corlibs" in url else "UnityEngine.CoreModule.dll", "full")
+            return z
+        with mock.patch.object(APP, "_cached", cached):
+            self.assertTrue(APP.unity_full_mono(g, u, lambda *_: None))
+        self.assertTrue(all(x.endswith("/2022.3.62.zip") for x in asked) and len(asked) == 2, asked)
+        d = os.path.join(g, "BepInEx", "unstripped")
+        self.assertEqual(sorted(os.listdir(d)), ["UnityEngine.CoreModule.dll", "mscorlib.dll"])
+        with open(os.path.join(u["data"], "Managed", "mscorlib.dll")) as f:
+            self.assertEqual(f.read(), "MZ")  # ملف اللعبة لم يُمسّ
+        if os.name != "nt":
+            out = subprocess.run(["sh", os.path.join(g, "run_bepinex.sh")], capture_output=True, text=True, cwd="/").stdout.strip()
+            self.assertEqual(os.path.realpath(out), os.path.realpath(d))
+
+    def test_windows_ini(self):
+        g, u = self._game("MZ", "MZ", script=False)
+        ini = os.path.join(g, "doorstop_config.ini")
+        _write(ini, "[General]\nenabled = true\n[UnityMono]\ndll_search_path_override =\n")
+        APP._doorstop_search_path(g)
+        with open(ini, encoding="utf-8") as f:
+            self.assertIn("dll_search_path_override=BepInEx\\unstripped", f.read())
+
+    def test_download_failure_is_not_fatal(self):
+        g, u = self._game("MZ", "MZ")
+        with mock.patch.object(APP, "_cached", side_effect=OSError("404")):
+            self.assertFalse(APP.unity_full_mono(g, u, lambda *_: None))
+        with open(os.path.join(g, "run_bepinex.sh")) as f:
+            self.assertIn('dll_search_path_override=""', f.read())
+
+    def test_letter_by_letter_dialogue(self):
+        """حوار يُرسم حرفاً حرفاً (CharLetter): XUnity لا يرى إلا حروفاً مفردة، فالترجمة تُكتب داخل الملفات."""
+        g, u = self._game("MZ", "MZ")
+        self.assertFalse(APP.unity_letter_dialogue(u))
+        dll = os.path.join(u["data"], "Managed", "Assembly-CSharp.dll")
+        _write(dll, "MZ\0CharLetter\0GetCharData\0CreateCharacterData\0")
+        self.assertTrue(APP.unity_letter_dialogue(u))
+
+
 class GodotEmbeddedPckNative(unittest.TestCase):
     """جهاز المستخدم: My Shrine Maiden Sister (أرشيف مدمج في game.exe) تعمل على الماك بمحرك Godot الرسمي، لكن
     override.cfg كُتب بمسار Wine «Z:/Users/…» فلم تُحمَّل الترجمة أثناء اللعب («arabizer_live.gd … File not found»)."""
