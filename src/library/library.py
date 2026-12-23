@@ -1,26 +1,54 @@
 # @arabizer-part indent=0
 # ---------------- مكتبة الألعاب ----------------
+def _lib_key(path):
+    """مفتاح المجلد الحقيقي: ستيم دك يصل للمجلد نفسه بمسارين (‎~/.steam/steam‎ رابط إلى ‎~/.local/share/Steam‎،
+    وبطاقة الذاكرة ‎/run/media/mmcblk0p1‎ و ‎/run/media/deck/<الاسم>‎)."""
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except (OSError, ValueError):
+        return os.path.normcase(os.path.abspath(path))
+
+
+def _lib_merge(cur, e):
+    """نُبقي الأقدم (فيه تاريخ التعريب ومساره) ونكمل ناقصه من الأحدث."""
+    a, b = (cur, e) if (cur.get("added") or 0) <= (e.get("added") or 0) else (e, cur)
+    m = dict(b)
+    m.update({x: y for x, y in a.items() if y not in (None, "", 0) or x not in m})
+    for f in ("total", "done"):
+        m[f] = max(a.get(f) or 0, b.get(f) or 0)
+    if a.get("moved_from") and a.get("name") == os.path.basename(a["moved_from"]) and b.get("name"):
+        m["name"] = b["name"]  # الاسم القديم كان اسم المجلد القديم: نأخذ الجديد
+    return m
+
+
 def _lib_dedupe(items):
-    """يدمج المدخلات المكررة لنفس المجلد (تحدث إن أُضيفت اللعبة من مكانها الجديد قبل تتبّع نقلها):
-    نُبقي الأقدم (فيه تاريخ التعريب) ونكمل ناقصه من الأحدث."""
+    """يدمج المدخلات المكررة لنفس اللعبة: نفس المجلد بمسارين أو أكثر (نقل اللعبة، روابط ستيم دك)، ومجلد Data
+    الذي أضافته إصدارات قديمة لألعاب WOLF مع مجلد اللعبة نفسها (نفس appid) ← لعبة واحدة بمسار مجلدها."""
     seen, out = {}, []
     for e in items:
-        k = os.path.abspath(e.get("path", "")) if e.get("path") else None
+        k = _lib_key(e["path"]) if e.get("path") else None
         if not k or k not in seen:
             if k:
                 seen[k] = len(out)
             out.append(e)
             continue
-        cur = out[seen[k]]
-        a, b = (cur, e) if (cur.get("added") or 0) <= (e.get("added") or 0) else (e, cur)
-        m = dict(b)
-        m.update({x: y for x, y in a.items() if y not in (None, "", 0) or x not in m})
-        for f in ("total", "done"):
-            m[f] = max(a.get(f) or 0, b.get(f) or 0)
-        if a.get("moved_from") and a.get("name") == os.path.basename(a["moved_from"]) and b.get("name"):
-            m["name"] = b["name"]  # الاسم القديم كان اسم المجلد القديم: نأخذ الجديد
-        out[seen[k]] = m
-    return out
+        out[seen[k]] = _lib_merge(out[seen[k]], e)
+    drop = set()
+    for i, e in enumerate(out):
+        if not e.get("path"):
+            continue
+        j = seen.get(os.path.dirname(_lib_key(e["path"])))
+        if j is None or j == i or j in drop:
+            continue
+        up = out[j]
+        same = (e.get("appid") and str(e.get("appid")) == str(up.get("appid") or "")) or \
+            (not e.get("appid") and not up.get("appid") and e.get("name") and e.get("name") == up.get("name"))
+        if same:
+            m = _lib_merge(up, e)
+            m["path"] = up["path"]
+            out[j] = m
+            drop.add(i)
+    return [e for i, e in enumerate(out) if i not in drop]
 
 
 _LIB_CACHE = [None, None]  # (mtime_ns، الحجم) ← المكتبة المقروءة
