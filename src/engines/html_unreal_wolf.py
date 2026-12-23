@@ -1571,9 +1571,15 @@ def install_wolf_font(info, log=print):
             last = p + 4 + ln
             n += 1
     parts.append(b[last:])
+    nb = b"".join(parts)
+    # بعد النصوص خانة بحجم الملف ناقص واحد (WOLF 2.2x، Imouto! Life): تُحدَّث وإلا رفضت اللعبة الملف
+    # «Basic info data Game.dat is corrupted»
+    if q + 4 <= len(b) and _wu32(b, q) == len(b) - 1:
+        nq = q + len(nb) - len(b)
+        nb = nb[:nq] + struct.pack("<I", len(nb) - 1) + nb[nq + 4:]
     _backup_once(root, gd)
     with open(gd, "wb") as o:
-        o.write(b"".join(parts))
+        o.write(nb)
     log("WOLF: الخط العربي «%s» (من %s) صار خط اللعبة (%d خانة في Game.dat)" % (WOLF_FONT, fam, n))
     return True
 

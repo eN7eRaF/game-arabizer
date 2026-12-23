@@ -6335,6 +6335,31 @@ class WolfV2Archive(unittest.TestCase):
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)
         self.assertFalse(os.path.exists(os.path.join(g, "BasicData.wolf")))
 
+    def test_font_keeps_gamedat_size_field(self):
+        """Imouto! Life (تقرير 5.128.1): «Basic info data Game.dat is corrupted» بعد التعريب. بعد نصوص Game.dat خانة
+        بحجم الملف ناقص واحد؛ تغيير اسم الخط كبّر الملف 3 بايت فرفضته اللعبة. الخانة تُحدَّث مع الحجم الجديد."""
+        import struct
+        src = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        if not os.path.isfile(src):
+            self.skipTest("لا خط للفحص")
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        bd = os.path.join(g, "Data", "BasicData")
+        os.makedirs(bd)
+        strs = [b"My Game\0", b"0000-0000\0", b"key\0", b"Noto Sans JP Medium\0", b"Arial\0", b"Arial\0", b"\0"]
+        body = b"\x00W\x00\x00OL\x00FM\x00" + struct.pack("<I", 2) + b"\x10\x08" + struct.pack("<I", len(strs))
+        body += b"".join(struct.pack("<I", len(x)) + x for x in strs)
+        tail = b"\x0b\x00\x00\x00" + b"rest-of-file"
+        n = len(body) + 4 + len(tail)
+        with open(os.path.join(bd, "Game.dat"), "wb") as f:
+            f.write(body + struct.pack("<I", n - 1) + tail)
+        with mock.patch.object(APP, "_rgss_font", lambda log=print: (src, "DejaVu Sans")):
+            self.assertTrue(APP.install_wolf_font({"root": g}, log=lambda m: None))
+        gd = open(os.path.join(bd, "Game.dat"), "rb").read()
+        self.assertIn(b"Arabizer Sans", gd)
+        i = gd.index(tail)
+        self.assertEqual(struct.unpack_from("<I", gd, i - 4)[0], len(gd) - 1)
+
     def test_single_data_wolf_game_key(self):
         """Imouto! Life ~Monochrome~ (Sentry APP-D): كل البيانات في ‎Data.wolf‎ واحد بجانب Game.exe، بمفتاح خاص باللعبة.
         المفتاح يُستنتج من رأس الأرشيف، ويُفك الأرشيف كله في ‎Data/‎ (فيه الصور والأصوات أيضاً) ثم يُنقل."""
