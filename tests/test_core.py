@@ -2281,6 +2281,30 @@ class YouNotAName(unittest.TestCase):
         self.assertFalse(APP.english_as_name("Aoi came", "آوي جاءت"))
 
 
+class WineWow64Flake(unittest.TestCase):
+    """ألعاب WOLF على الماك (Imouto! Life، Niplheim's Hunter…): Game.exe ذو 32 بت يمر بـ WoW64 في Wine، فينهار أحياناً
+    في أول لحظة («Exception frame is not in stack limits») ويعمل أحياناً بنفس الملفات. البرنامج يعيد التشغيل بنفسه."""
+
+    def test_detect(self):
+        log = ("exec wine Game.exe\n00f4:err:seh:call_seh_handlers invalid frame 0000000000257E70 "
+               "(0000000100002000-00000001000FFD20)\n"
+               "00f4:err:seh:NtRaiseException Exception frame is not in stack limits => unable to dispatch exception.\n")
+        self.assertTrue(APP.wine_wow64_flake(log))
+        self.assertFalse(APP.wine_wow64_flake("wine: Unhandled page fault on read access to 00000014\n"))
+        self.assertFalse(APP.wine_wow64_flake(""))
+
+    def test_version_from_bundle(self):
+        import plistlib
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        b = os.path.join(g, "Wine Staging.app", "Contents")
+        os.makedirs(os.path.join(b, "Resources", "wine", "bin"))
+        with open(os.path.join(b, "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleShortVersionString": "10.18"}, f)
+        self.assertEqual(APP.wine_version(os.path.join(b, "Resources", "wine", "bin", "wine")), "10.18")
+        self.assertEqual(APP.wine_version(os.path.join(g, "nowhere", "wine")), "")
+
+
 class LetterAndTagLeftovers(unittest.TestCase):
     """لقطة Stuck at Home (5.128.1): «أنت حقًا صأ سعيد برؤيتي». المترجم ترك «are» بين وسمَي <i> بالإنجليزي (82 من 1825
     سطراً فيها وسوم)، ثم ترجم XUnity كل حرف منها وحده (a=أ، r=ص)، لأن اللعبة ترسم الحوار حرفاً حرفاً."""

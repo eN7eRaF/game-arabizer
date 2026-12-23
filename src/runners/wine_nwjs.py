@@ -476,6 +476,28 @@ def wine_copy_fonts(prefix):
             pass
 
 
+def wine_version(wine):
+    """إصدار Wine من تطبيقه على الماك (Info.plist بجانب Resources/wine/bin/wine)، أو "" إن لم يُعرف."""
+    import plistlib
+    d = os.path.dirname(os.path.abspath(wine or ""))
+    for _ in range(5):
+        pl = os.path.join(d, "Info.plist")
+        if os.path.basename(d) == "Contents" and os.path.isfile(pl):
+            try:
+                with open(pl, "rb") as fh:
+                    return str(plistlib.load(fh).get("CFBundleShortVersionString") or "")
+            except Exception:  # noqa
+                return ""
+        d = os.path.dirname(d)
+    return ""
+
+
+def wine_wow64_flake(log_text):
+    """انهيار WoW64 العشوائي في Wine (برنامج 32 بت على الماك): نفس الملفات تعمل مرة وتنهار مرة في أول لحظة.
+    تقارير Wine تربط هذه الرسالة بوضع wow64 الجديد؛ إعادة التشغيل تكفي غالباً."""
+    return "Exception frame is not in stack limits" in (log_text or "")
+
+
 def builtin_command(wine, dxvk, exe, prefix, dx):
     """أمر sh: يجهّز البيئة أول مرة، ينسخ DXVK إليها (لـ DirectX 10/11)، ثم يشغّل اللعبة.
     لا يُكتب شيء في مجلد اللعبة."""
@@ -556,8 +578,9 @@ def run_windows_exe(exe, kind, tool, root=None):
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         cmd = builtin_command(wine, dxvk, exe, prefix, dx)
         lf = open(logp, "w", encoding="utf-8", errors="replace")
-        lf.write("DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
-            dx or "?", DXVK_TAG if dx == "11" else "-", env.get("WINEDLLOVERRIDES", ""), env.get("WINEDEBUG", ""), cmd[-1]))
+        lf.write("Wine: %s | DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
+            wine_version(wine) or "?", dx or "?", DXVK_TAG if dx == "11" else "-", env.get("WINEDLLOVERRIDES", ""),
+            env.get("WINEDEBUG", ""), cmd[-1]))
         lf.flush()
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
