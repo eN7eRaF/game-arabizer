@@ -2290,8 +2290,20 @@ class WineWow64Flake(unittest.TestCase):
                "(0000000100002000-00000001000FFD20)\n"
                "00f4:err:seh:NtRaiseException Exception frame is not in stack limits => unable to dispatch exception.\n")
         self.assertTrue(APP.wine_wow64_flake(log))
-        self.assertFalse(APP.wine_wow64_flake("wine: Unhandled page fault on read access to 00000014\n"))
+        # Wine 11.18 على الماك: انهيار داخل كود Wine نفسه (7BF…) في أول لحظة، مرة بعد مرة بعناوين مختلفة
+        self.assertTrue(APP.wine_wow64_flake("wine: Unhandled page fault on read access to 00002DC1 at address "
+                                             "7BF21239 (thread 00f4), starting debugger...\n"))
+        self.assertFalse(APP.wine_wow64_flake("Unhandled page fault"))  # بلا سطر wine: الكامل
         self.assertFalse(APP.wine_wow64_flake(""))
+
+    def test_no_debugger_hang(self):
+        """بعد الانهيار كان Wine يفتح أداة تتبّع الأخطاء (winedbg) فتعلق العملية بلا نافذة، فلا تبدأ إعادة التشغيل."""
+        env = {}
+        APP.wine_no_debugger(env)
+        self.assertIn("winedbg.exe=d", env["WINEDLLOVERRIDES"])
+        env = {"WINEDLLOVERRIDES": "winhttp=n,b"}
+        APP.wine_no_debugger(env)
+        self.assertEqual(env["WINEDLLOVERRIDES"], "winhttp=n,b;winedbg.exe=d")
 
     def test_version_from_bundle(self):
         import plistlib
@@ -2303,6 +2315,26 @@ class WineWow64Flake(unittest.TestCase):
             plistlib.dump({"CFBundleShortVersionString": "10.18"}, f)
         self.assertEqual(APP.wine_version(os.path.join(b, "Resources", "wine", "bin", "wine")), "10.18")
         self.assertEqual(APP.wine_version(os.path.join(g, "nowhere", "wine")), "")
+
+
+class WineAltBuild(unittest.TestCase):
+    """Wine 11.18 (Staging) غير مستقر مع ألعاب 32 بت على الماك: بعد محاولتين فاشلتين تنتقل اللعبة لنسخة Wine ثانية
+    (wine-devel الأحدث) تُنزَّل في مجلد البرنامج، ويُحفظ لكل لعبة ما نجح معها."""
+
+    def test_pick_alt_for_flagged_game(self):
+        alt = os.path.join(APP.CACHE_DIR, "wine-alt", "Wine Devel.app", "Contents", "Resources", "wine", "bin")
+        os.makedirs(alt, exist_ok=True)
+        self.addCleanup(shutil.rmtree, os.path.join(APP.CACHE_DIR, "wine-alt"), True)
+        _write(os.path.join(alt, "wine"), "")
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        self.assertEqual(APP.find_wine_alt(), os.path.join(alt, "wine"))
+        self.assertEqual(APP.builtin_wine_for({"path": g}, "/main/wine"), "/main/wine")
+        self.assertEqual(APP.builtin_wine_for({"path": g, "wine_alt": True}, "/main/wine"), os.path.join(alt, "wine"))
+        shutil.rmtree(os.path.join(APP.CACHE_DIR, "wine-alt"), True)
+        self.assertIsNone(APP.find_wine_alt())
+        self.assertIsNone(APP.builtin_wine_for({"path": g, "wine_alt": True}, "/main/wine"))  # تحتاج تنزيلاً
+        self.assertIn("wine-devel-", APP.WINE_ALT_URL)
 
 
 class LetterAndTagLeftovers(unittest.TestCase):

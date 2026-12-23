@@ -497,22 +497,39 @@ def drive():
             def poll(self):
                 return 5
         _plays, _fails = [], []
-        _pl, _sf = w.play, w.show_launch_failure
+        _pl, _sf, _plat = w.play, w.show_launch_failure, app_mod.sys.platform
         w.play = lambda p_, *a, **k: _plays.append(p_)
         w.show_launch_failure = lambda *a, **k: _fails.append(a)
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Wow Flake", "engine": "wolf", "wine_alt": True})
+        app_mod.lib_save(_items)
         try:
-            for _ in range(3):
+            for _ in range(3):  # على نسخة Wine الثانية أصلاً: محاولتان ثم رسالة الخطأ
                 w.running[_ug] = (_Dead(), time.time())
                 w.run_logs[_ug] = _lp
                 w.poll_running()
                 yield 1700
             assert _plays == [_ug, _ug], _plays
-            assert len(_fails) == 1, _fails  # بعد محاولتين: رسالة الخطأ كالعادة
+            assert len(_fails) == 1, _fails
+            # على الماك بنسخة Wine الأساسية: بعد محاولتين تنتقل اللعبة للنسخة الثانية وتُشغَّل من جديد
+            app_mod.lib_set(_ug, wine_alt=None)
+            app_mod.sys.platform = "darwin"
+            del _plays[:]
+            for _ in range(3):
+                w.running[_ug] = (_Dead(), time.time())
+                w.run_logs[_ug] = _lp
+                w.poll_running()
+                yield 1700
+            assert _plays == [_ug, _ug, _ug], _plays
+            assert app_mod.lib_get(_ug).get("wine_alt"), app_mod.lib_get(_ug)
+            assert len(_fails) == 1, _fails
         finally:
+            app_mod.sys.platform = _plat
             w.play, w.show_launch_failure = _pl, _sf
             w.running.pop(_ug, None)
             w.run_logs.pop(_ug, None)
-        ok("✔ انهيار Wine العشوائي: إعادة تشغيل تلقائية مرتين")
+            app_mod.lib_remove(_ug)
+        ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
         # الإعدادات تفتح على «عام» حتى لو كان آخر قسم زرته غيره
         w.show_settings("support")
         yield 300

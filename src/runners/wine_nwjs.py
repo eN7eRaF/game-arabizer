@@ -210,7 +210,54 @@ def _crossover_bottle(cx_wine):
 WINE_TAG = "11.18"
 # Gcenx غيّر أسماء الملفات في 2026-11-30 (osx64 ← macos-x64): الاسم القديم يعيد 404 فتعطل تنزيل Wine
 WINE_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-staging-%s-macos-x64.tar.xz" % (WINE_TAG, WINE_TAG)
+# نسخة Wine ثانية لألعاب 32 بت التي ينهار Wine Staging معها مرة بعد مرة (Imouto! Life على 11.18): wine-devel الأحدث،
+# بلا رقع Staging، في مجلد البرنامج (لا في ~/Applications كي لا تصير Wine الأساسي)
+WINE_ALT_TAG = "11.23"
+WINE_ALT_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-devel-%s-macos-x64.tar.xz" % (
+    WINE_ALT_TAG, WINE_ALT_TAG)
+NEED_WINE_ALT = "NEED_WINE_ALT"
 GST_PKG_URL = "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.5/gstreamer-1.0-1.28.5-universal.pkg"
+
+
+def find_wine_alt():
+    """wine من النسخة الثانية في مجلد البرنامج، أو None."""
+    base = os.path.join(CACHE_DIR, "wine-alt")
+    try:
+        apps = sorted(n for n in os.listdir(base) if n.endswith(".app"))
+    except OSError:
+        return None
+    for n in apps:
+        for b in ("wine", "wine64"):
+            w = os.path.join(base, n, "Contents", "Resources", "wine", "bin", b)
+            if os.path.isfile(w):
+                return w
+    return None
+
+
+def builtin_wine_for(entry, wine):
+    """Wine الذي يشغّل اللعبة في المشغّل المدمج: الثانية إن انتقلت إليها اللعبة (None إن احتاجت تنزيلاً)."""
+    if not (entry or {}).get("wine_alt"):
+        return wine
+    return find_wine_alt()
+
+
+def install_wine_alt(progress=None, step=print):
+    """ينزّل نسخة Wine الثانية (حوالي 215 ميغابايت، مرة واحدة) إلى مجلد البرنامج ويزيل حظر macOS عنها."""
+    step("⏳ تحميل نسخة Wine ثانية (wine-devel %s، حوالي 215 ميغابايت)..." % WINE_ALT_TAG)
+    arc = download(WINE_ALT_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_ALT_URL)), progress)
+    dest = os.path.join(CACHE_DIR, "wine-alt")
+    os.makedirs(dest, exist_ok=True)
+    step("⏳ فك الضغط...")
+    safe_extract(arc, dest)
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    for n in os.listdir(dest):
+        if n.endswith(".app"):
+            _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", os.path.join(dest, n)], 120)
+    if not find_wine_alt():
+        raise RuntimeError("لم تكتمل نسخة Wine الثانية")
 
 
 def wine_prefix():
@@ -495,7 +542,19 @@ def wine_version(wine):
 def wine_wow64_flake(log_text):
     """انهيار WoW64 العشوائي في Wine (برنامج 32 بت على الماك): نفس الملفات تعمل مرة وتنهار مرة في أول لحظة.
     تقارير Wine تربط هذه الرسالة بوضع wow64 الجديد؛ إعادة التشغيل تكفي غالباً."""
-    return "Exception frame is not in stack limits" in (log_text or "")
+    t = log_text or ""
+    # وWine 11.18 على الماك ينهار أحياناً داخل كوده هو في أول لحظة («wine: Unhandled page fault» بعناوين مختلفة كل
+    # مرة). انهيار حقيقي من بيانات اللعبة يتكرر بعد المحاولتين فتظهر رسالته كالعادة.
+    return "Exception frame is not in stack limits" in t or bool(re.search(r"(?m)^wine: Unhandled (page fault|exception)", t))
+
+
+def wine_no_debugger(env):
+    """بعد الانهيار يفتح Wine أداة تتبّع الأخطاء (winedbg) فتبقى العملية حيّة بلا نافذة، فيظن البرنامج أن اللعبة
+    تعمل ولا يعيد تشغيلها (Imouto! Life). نعطّلها لتُغلق اللعبة المنهارة فوراً."""
+    cur = env.get("WINEDLLOVERRIDES", "")
+    if "winedbg" not in cur:
+        env["WINEDLLOVERRIDES"] = ";".join(x for x in (cur, "winedbg.exe=d") if x)
+    return env
 
 
 def builtin_command(wine, dxvk, exe, prefix, dx):
@@ -562,6 +621,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if not ready:
             raise RuntimeError("المشغّل المدمج غير مجهّز")
         wine, dxvk = ready
+        wine = builtin_wine_for(lib_get(root) if root else None, wine) or wine
         dx = game_dx_api(root or cwd, exe)
         prefix = builtin_game_prefix(root or cwd)
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
@@ -574,6 +634,7 @@ def run_windows_exe(exe, kind, tool, root=None):
             env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
                                                + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
             env.setdefault("DXVK_ASYNC", "1")  # أقل تقطيعاً أثناء بناء المظللات أول مرة
+        wine_no_debugger(env)
         logp = os.path.join(CACHE_DIR, "logs", "builtin_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         cmd = builtin_command(wine, dxvk, exe, prefix, dx)

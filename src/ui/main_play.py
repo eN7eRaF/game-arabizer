@@ -85,6 +85,11 @@ def play(self, p, skip_upd=False, part_ok=False):
     if err == "NEED_NWJS":
         self.install_nwjs_ui(lambda: self.play(p))
         return
+    if err == NEED_WINE_ALT:
+        self.install_runtime_ui(install_wine_alt, "نسخة Wine الثانية",
+                                "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
+                                lambda: self.play(p, True, True), title="المشغّل المدمج")
+        return
     if err == NEED_BUILTIN:
         self.install_runtime_ui(install_builtin, "المشغّل المدمج",
                                 "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
@@ -568,9 +573,19 @@ def wow64_retry(self, p, logp, limit=2):
     except OSError:
         return False
     tries = self.__dict__.setdefault("_wow_retry", {})
-    if not wine_wow64_flake(text) or tries.get(p, 0) >= limit:
+    if not wine_wow64_flake(text):
         tries.pop(p, None)
         return False
+    if tries.get(p, 0) >= limit:
+        tries.pop(p, None)
+        e = lib_get(p) or {}
+        if sys.platform != "darwin" or e.get("wine_alt"):
+            return False
+        # Wine الحالي ينهار مع اللعبة مرة بعد مرة: ننقلها لنسخة Wine الثانية (تُنزَّل أول مرة) ونحاول من جديد
+        lib_set(p, wine_alt=True)
+        self.statusBar().showMessage("Wine ينهار مع هذه اللعبة: أجرّب نسخة Wine ثانية...", 10000)
+        QtCore.QTimer.singleShot(500, lambda pp=p: self.play(pp, True, True))
+        return True
     tries[p] = tries.get(p, 0) + 1
     self.statusBar().showMessage("Wine أغلق اللعبة في أول لحظة (خلل معروف فيه): أعيد تشغيلها (%d من %d)..."
                                  % (tries[p], limit), 8000)
