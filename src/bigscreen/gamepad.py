@@ -444,7 +444,8 @@ def snd(name):
 
 class PadNav(QtCore.QObject):
     """تنقل مكاني: الأسهم تنقل التحديد لأقرب عنصر في الاتجاه، A يفتح/يضغط، B رجوع، X قائمة اللعبة،
-        Y بحث، Start تشغيل/إنهاء اللعبة، LB/RB تمرير الصفحة، والعصا اليمنى تمرير."""
+        Y بحث، Start تشغيل/إنهاء اللعبة، LB/RB تمرير الصفحة، والعصا اليمنى تمرير.
+        في الشاشة الكبيرة كمكتبة ستيم دك نفسها: A يفتح صفحة اللعبة، و☰ يعرض قائمة خياراتها."""
     A, B, X, Y, LB, RB, BACK, START = "a", "b", "x", "y", "lb", "rb", "back", "start"
 
     def __init__(self, main):
@@ -514,17 +515,20 @@ class PadNav(QtCore.QObject):
         elif self.on_shelf():
             e = self.main.shelf.item() or {}
             p = e.get("path") or ""
-            it = [("A", "العب")]
+            it = [("A", "صفحة اللعبة"), ("☰", "الخيارات")]
             if p and orig_mode_available(p):
                 it.append(("X", "بالعربية" if orig_mode_on(p) else "بلغتها الأصلية"))
-            it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"), ("☰", "صفحة اللعبة"),
+            it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"),
                    ("L1 R1", "الأقسام"), ("⧉", "بحث")]
+        elif self.main.pages.currentIndex() == 4:
+            it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
         else:
             it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "الإعدادات"), ("L1 R1", "الأقسام"))
         self.hint.set_items(list(it))
 
     def shelf_button(self, num):
-        """أزرار صف الأغلفة: A تلعب، X تبدّل لغة اللعبة، Y ترجمة الشاشة، ☰ صفحتها، و⧉ (View) البحث."""
+        """أزرار صف الأغلفة كمكتبة ستيم دك: A صفحة اللعبة، ☰ قائمة خياراتها، X تبدّل لغة اللعبة، Y ترجمة الشاشة،
+        و⧉ (View) البحث."""
         m = self.main
         e = m.shelf.item()
         if num == self.BACK:
@@ -536,13 +540,14 @@ class PadNav(QtCore.QObject):
         if e is None or num not in (self.A, self.X, self.Y, self.START) or not isinstance(self.cur, BigCover):
             return False
         p = e.get("path") or ""
-        if num == self.START or not os.path.exists(p):
+        if num == self.A or not os.path.exists(p):
             snd("open")
             m.open_game(p)
             QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
-        elif num == self.A:
+        elif num == self.START:
             snd("open")
-            m.play_or_end(p)
+            self.game_menu(p, e, self.cur.mapToGlobal(self.cur.rect().center()))
+            return True
         elif num == self.X:
             if orig_mode_available(p):
                 m.orig_mode_toggle(p)
@@ -1026,9 +1031,13 @@ class PadNav(QtCore.QObject):
             it = lib_get(p) or {"path": p}
             at = self.main.mapToGlobal(self.main.rect().center())
         if p:
-            m = self.main.build_game_menu(p, it)
-            m.popup(at)
-            QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
+            self.game_menu(p, it, at)
+
+    def game_menu(self, p, it, at):
+        """قائمة خيارات اللعبة (☰ في ستيم دك): تشغيل، ترجمة الشاشة، اللغة، المجلد، الإزالة…"""
+        m = self.main.build_game_menu(p, it)
+        m.popup(at)
+        QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
     def start(self):
         if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
@@ -1054,6 +1063,10 @@ class PadNav(QtCore.QObject):
                 sp = getattr(self.main, "spot", None)
                 if sp is not None and sp.isVisible():
                     QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+            elif num == self.START and self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
+                snd("open")  # صفحة اللعبة: ☰ قائمة خياراتها كما في ستيم دك
+                self.menu()
+                return
             elif num == self.START:  # الإعدادات (ضغطة ثانية ترجع)
                 snd("open")
                 if self.main.pages.currentIndex() == 3:

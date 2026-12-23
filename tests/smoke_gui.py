@@ -1999,17 +1999,27 @@ def drive():
         assert pad.cur.width() > sh_.covers[i0_].width(), "الغلاف المختار ليس أكبر"
         assert not pad.ring.isVisible() and [k_ for k_, _t in pad.hint.items][0] == "A"
         shot(w, "big_shelf")
-        played_ = []
-        _pl = w.play_or_end
-        w.play_or_end = lambda p_: played_.append(p_)
+        # كمكتبة ستيم دك: ☰ قائمة خيارات اللعبة، وA صفحتها
         pad._active = lambda: True
-        pad.on_button("a", True)
-        yield 100
-        assert played_ == [sh_.item()["path"]], "زر A لم يشغّل اللعبة: %s" % played_
-        w.play_or_end = _pl
+        p0_ = sh_.item()["path"]
         pad.on_button("start", True)
+        yield 300
+        mn_ = QtWidgets.QApplication.activePopupWidget()
+        assert isinstance(mn_, QtWidgets.QMenu) and mn_.actions(), "☰ لم يعرض قائمة خيارات اللعبة"
+        assert w.pages.currentIndex() == 0, "☰ غيّر الصفحة بدل عرض القائمة"
+        pad.on_button("b", True)  # B يغلق القائمة كما في ستيم
+        yield 200
+        assert not mn_.isVisible(), "B لم يغلق قائمة الخيارات"
+        pad.on_button("a", True)
         yield 600
-        assert w.pages.currentIndex() == 4 and w.game_path == played_[0], "☰ لم يفتح صفحة اللعبة"
+        assert w.pages.currentIndex() == 4 and w.game_path == p0_, "A لم يفتح صفحة اللعبة"
+        pad.on_button("start", True)  # صفحة اللعبة: ☰ قائمتها أيضاً (لا الإعدادات)
+        yield 300
+        mn_ = QtWidgets.QApplication.activePopupWidget()
+        assert isinstance(mn_, QtWidgets.QMenu), "☰ في صفحة اللعبة لم يعرض قائمتها"
+        assert w.pages.currentIndex() == 4
+        mn_.close()
+        yield 100
         pad.back()
         yield 500
         assert sh_.isVisible()
