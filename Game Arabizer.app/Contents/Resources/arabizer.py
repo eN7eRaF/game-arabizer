@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.128.1"
+VERSION = "5.129.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.129.0", "date": "2026-12-23", "rearabize": True, "items": [
+        "كلمة كانت تبقى بالإنجليزية داخل الجمل المكتوبة بخط مائل أو عريض (مثل «أنت حقًا are سعيد»)، فتظهر حروفاً عربية غريبة في ألعاب الحوار الحرفي. صارت تُترجم مع جملتها.",
+        "الحروف المفردة لم تعد تُترجم أثناء اللعب، فلا يتحول حرف إنجليزي إلى حرف عربي عشوائي.",
+        "حين لا تعمل إضافة الترجمة في لعبة Unity على الماك أو لينكس: يظهر إشعار واحد بزر «عرّبها داخل ملفاتها» بدل إشعارين كان أحدهما يُخفي الزر.",
+        "ألعاب Unity التي ترسم الحوار حرفاً حرفاً بطريقة لم نكن نعرفها: يكتشفها البرنامج بعد أول تشغيل، ويعرض زر «عرّبها داخل ملفاتها» فيظهر الحوار بالعربية.",
+    ]},
     {"v": "5.128.1", "date": "2026-12-23", "rearabize": True, "items": [
         "Stuck at Home: حروف الحوار العربي كانت فوق بعضها، وصارت كل كلمة تظهر كاملة وبترتيب أسطرها الصحيح.",
         "ألعاب Unity التي حُذف جزء من مكتباتها لتصغير حجمها: إضافة الترجمة أثناء اللعب لم تكن تبدأ فيها، وصارت تعمل.",
@@ -112,7 +118,7 @@ PATCH_NOTES = [
     {"v": "5.120.0", "date": "2026-12-22", "items": [
         "قسم «ملاحظات التحديث» في الإعدادات: ما تغيّر في كل إصدار، وهل يحتاج إعادة تعريب ألعابك.",
     ]},
-    {"v": "5.119.2", "date": "2026-12-22", "rearabize": False, "items": [
+    {"v": "5.119.2", "date": "2026-12-22", "items": [
         "ألعاب RPG Maker اليابانية: قوائم الإضافات والألعاب المصغّرة تتعرّب أثناء اللعب بعد أن كانت تبقى يابانية.",
     ]},
     {"v": "5.119.1", "date": "2026-12-22", "items": [
@@ -681,7 +687,7 @@ def tel_game_problem(kind, game, engine=None, detail="", extra=None):
     """مشكلة في لعبة لم يرسل عنها اللاعب تقريراً (محرك غير معروف، لا نصوص، إضافة لم تعمل): تصل للمطوّر مرة لكل لعبة.
     بلا مسارات ولا نصوص اللعبة: الاسم والمحرك ونوع المشكلة وشكل المجلد فقط."""
     titles = {"unknown_engine": "محرك غير معروف", "no_texts": "لا نصوص قابلة للتعريب",
-              "live_plugin": "إضافة الترجمة أثناء اللعب لم تعمل", "arabize_failed": "التعريب لم يكتمل"}
+              "live_plugin": "إضافة الترجمة أثناء اللعب لم تعمل", "letter_dialogue": "حوار يُرسم حرفاً حرفاً (نظام لا ندعمه بعد)", "arabize_failed": "التعريب لم يكتمل"}
     return tel_capture_msg("%s: %s%s" % (titles.get(kind, kind), game, (" — " + detail) if detail else ""),
                            level="warning", tags={"kind": "game_" + kind, "engine": engine or "", "game": game},
                            extra=extra or {}, fingerprint="game:%s:%s:%s" % (kind, engine or "", game))
@@ -7481,6 +7487,24 @@ FAITHFUL_RULE = (
     "The one exception: if a string sexualizes a minor, return that string unchanged. ")
 
 
+_EMPH_SPAN = re.compile(r"<(i|b|u|em|strong)>([^<>\n]{1,40})</\1>", re.I)
+
+
+def tag_word_left(src, tr):
+    """هل بقيت كلمة إنجليزية عادية (حرف صغير أولها، لا اسم) بين وسمَي تأكيد في الترجمة كما في الأصل؟"""
+    for m in _EMPH_SPAN.finditer(src or ""):
+        inner = m.group(2).strip()
+        if re.fullmatch(r"[a-z][a-z' ]{0,30}", inner) and re.search(
+                r"<%s>\s*%s\s*</%s>" % (m.group(1), re.escape(inner), m.group(1)), tr or "", re.I):
+            return True
+    return False
+
+
+def unwrap_emph(src):
+    """الجملة بلا وسوم التأكيد حول كلماتها (تُترجم الكلمة مع جملتها؛ يضيع الخط المائل وحده)."""
+    return _EMPH_SPAN.sub(lambda m: m.group(2), src)
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -7798,6 +7822,17 @@ class Translator:
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
         out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
+        left = {k: unwrap_emph(k) for k, v in out.items() if tag_word_left(k, v)}
+        if left and not (stop and stop.is_set()):
+            # كلمة بين وسمَي تأكيد بقيت إنجليزية («<i>are</i>»): المترجم يتجاهل ما بين علامتين، فنترجم الجملة بلا الوسمين
+            try:
+                res2, _ = self._translate(list(dict.fromkeys(left.values())), None, stop)
+            except Exception:  # noqa
+                res2 = {}
+            for k, u in left.items():
+                v2 = res2.get(u)
+                if v2 and has_arabic(v2):
+                    out[k] = fix_latin_names(fix_name_tr(k, self._unglos(v2)))
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs
@@ -16329,6 +16364,36 @@ def unity_live_dead(root, entry=None):
     return bool(e.get("live_failed")) and os.path.isfile(os.path.join(root or "", "run_bepinex.sh"))
 
 
+def unity_letter_texts(root):
+    """هل ترسم اللعبة حوارها حرفاً حرفاً بنظام لا نعرفه؟ XUnity يلتقط حينها كل حرف نصاً مستقلاً، فيمتلئ ملف ترجماته
+    التلقائية بسطور من حرف واحد ولا تُترجم جملة. كشف بالسلوك لا بأسماء نظام بعينه (Stuck at Home كان أوله):
+    30 حرفاً مفرداً على الأقل، وهي نصف السطور أو أكثر (لعبة عادية فيها أزرار من حرف أو رقم، لا أكثر)."""
+    try:
+        r = detect_game(root).get("root") or root
+    except Exception:  # noqa
+        r = root
+    path = os.path.join(r or "", "BepInEx", "Translation", "ar", "Text", "_AutoGeneratedTranslations.txt")
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return False
+    single = total = 0
+    for ln in lines:
+        if not ln.strip() or ln.lstrip().startswith("//"):
+            continue
+        m = re.search(r"(?<!\\)=", ln)
+        if not m:
+            continue
+        key = re.sub(r"<[^<>]*>", "", ln[:m.start()].replace("\\=", "=")).strip()
+        if not key:
+            continue
+        total += 1
+        if len(key) == 1 and key.isalpha():
+            single += 1
+    return single >= 30 and single * 2 >= total
+
+
 def ue_live_active(root):
     """هل إضافة الترجمة أثناء اللعب (UE4SS) مثبتة ومفعّلة لهذه اللعبة؟"""
     for b in _ue_bin_dirs(root):
@@ -18708,6 +18773,8 @@ def is_data_text(s):
     t = (s or "").strip()
     if not t:
         return False
+    if len(t) == 1 and ord(t) < 128:  # حرف إنجليزي وحده (حوار يُرسم حرفاً حرفاً، Stuck at Home): ترجمته حرف عربي عشوائي (a=أ، i=أنا)
+        return True
     if _DATA_DATE_RE.match(t) or _DATA_TIME_RE.match(t):
         return True
     if re.search(r"\d{6,}", t):  # معرّفات وطوابع زمنية طويلة
@@ -18861,12 +18928,15 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         _k = known_ui(_s)
         if _k and _s not in _mine:  # إلا ما صحّحه المستخدم بيده
             proj.memory[_s] = _k
+    for _s in list(proj.memory):  # ترجمة قديمة بقيت فيها كلمة إنجليزية بين وسمَي تأكيد: تُترجم من جديد
+        if _s not in _mine and tag_word_left(_s, proj.memory.get(_s)):
+            del proj.memory[_s]
     if todo is None:  # ما تُرجم أثناء اللعب (الترجمة المباشرة) لا نترجمه مرة أخرى
         live = _live_memory()
         if live:
             for _s in proj.missing():
                 _t = live.get(_s)
-                if _t and has_arabic(_t) and code_intact(_s, _t):
+                if _t and has_arabic(_t) and code_intact(_s, _t) and not tag_word_left(_s, _t):
                     proj.memory[_s] = _t
     todo = proj.missing() if todo is None else list(todo)
     if not todo:
@@ -43176,9 +43246,12 @@ def qt_gui():
                 ok = None
             if ok is True and e.get("live_failed"):
                 lib_set(p, live_failed=None)
+            if ok is True:
+                self.unity_letter_check(p)
             if ok is not False:
                 return
             lib_set(p, live_failed=time.time())
+            told = False  # إشعار واحد لا اثنان: إشعار ثانٍ مع أي إشعار آخر يُغلق الأول (حدّ الإشعارين) فيضيع زرّه
             if e.get("engine") == "unity" and unity_live_dead(e.get("path") or p, {"live_failed": 1}) \
                     and not e.get("unity_infile"):
                 # نسخة أصلية (ماك/لينكس): BepInEx لم يعمل ← الترجمة تُكتب داخل ملفات اللعبة (لا تحتاج الإضافة)
@@ -43187,6 +43260,7 @@ def qt_gui():
                 self.toast("إضافة الترجمة لم تعمل مع «%s»" % nm,
                            "يمكن كتابة الترجمة داخل ملفات اللعبة نفسها فتظهر بلا إضافة. أغلق اللعبة ثم اضغط «عرّبها داخل ملفاتها».",
                            "warn", actions=(("عرّبها داخل ملفاتها", lambda pp=p: self.start_job(pp)),), ms=20000)
+                told = True
             try:
                 u_ = unity_info(e.get("path") or p) if e.get("engine") == "unity" else {}
                 tel_game_problem("live_plugin", e.get("name") or game_name(p), e.get("engine"), "",
@@ -43202,12 +43276,38 @@ def qt_gui():
             except Exception:  # noqa
                 win = None
             if win is not None and self.screen_start(p, win=win):
+                if told:
+                    return
                 self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
                            "شغّلت «ترجمة الشاشة» بدلها، فالنص يظهر بالعربية فوق اللعبة. (%s للإيقاف)" % screen_hotkey_text())
-            else:
+            elif not told:
                 self.toast("الترجمة أثناء اللعب لم تعمل مع «%s»" % name,
                            "اضغط %s أثناء اللعب لتشغيل «ترجمة الشاشة»، فيظهر النص بالعربية فوق اللعبة." % screen_hotkey_text(),
                            "warn")
+
+        def unity_letter_check(self, p):
+            """الإضافة تعمل لكنها لا ترى إلا حروفاً مفردة (حوار يُرسم حرفاً حرفاً بنظام لا نعرفه): الترجمة تُكتب داخل ملفات
+    اللعبة، بإشعار واحد فيه الزر، ومرة واحدة لكل لعبة؛ ويصل للمطوّر فيُضاف دعم النظام نفسه."""
+            e = lib_get(p) or {}
+            if e.get("engine") != "unity" or e.get("unity_infile") or e.get("letter_told"):
+                return False
+            try:
+                if not unity_letter_texts(e.get("path") or p):
+                    return False
+            except Exception:  # noqa
+                return False
+            lib_set(p, unity_infile=True, letter_told=time.time())
+            nm = e.get("name") or game_name(p)
+            self.toast("«%s» ترسم الحوار حرفاً حرفاً" % nm,
+                       "فلا تراه الترجمة أثناء اللعب. يمكن كتابة الترجمة داخل ملفات اللعبة نفسها: أغلق اللعبة ثم اضغط «عرّبها داخل ملفاتها».",
+                       "warn", actions=(("عرّبها داخل ملفاتها", lambda pp=p: self.start_job(pp)),), ms=20000)
+            try:
+                u_ = unity_info(e.get("path") or p)
+                tel_game_problem("letter_dialogue", nm, "unity", "",
+                                 {"unity": u_.get("version"), "il2cpp": u_.get("il2cpp"), "platform": sys.platform})
+            except Exception:  # noqa
+                pass
+            return True
 
         def poll_running(self):
             for p, (proc, t0) in list(self.running.items()):
@@ -43242,6 +43342,8 @@ def qt_gui():
                     lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
                     if e.get("engine") == "renpy":
                         QtCore.QTimer.singleShot(300, lambda pp=p: self.check_game_errors(pp))
+                    elif e.get("engine") == "unity":
+                        QtCore.QTimer.singleShot(300, lambda pp=p: self.unity_letter_check(pp))
                     self.statusBar().showMessage("⏹ أُغلقت %s" % e.get("name", ""), 6000)
                     if self.pages.currentIndex() == 0:
                         self.refresh_library()
@@ -53182,7 +53284,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 188), ('core/telemetry.py', 469), ('core/safe_archive.py', 723), ('core/arabic_text.py', 870), ('engines/formats_basic.py', 1345), ('engines/renpy_qsp_formats.py', 1869), ('engines/rgss_formats.py', 2609), ('engines/twine_tyrano_godot_formats.py', 3815), ('engines/more_engines.py', 4204), ('engines/web_story.py', 4966), ('engines/gamemaker.py', 5191), ('engines/system4.py', 5771), ('engines/electron_js.py', 6192), ('engines/pgmmv.py', 6650), ('translation/translator.py', 6990), ('engines/presets_detect.py', 7856), ('engines/html_unreal_wolf.py', 8332), ('engines/godot_kirikiri.py', 9911), ('engines/artemis.py', 10727), ('engines/libgdx_java.py', 11053), ('platform/install_patches.py', 11740), ('engines/unity_infile.py', 12941), ('engines/fonts_live_hooks.py', 14921), ('engines/renpy_runtime.py', 16545), ('engines/renpy_web.py', 17550), ('translation/original_mode.py', 17654), ('translation/names_live_server.py', 17803), ('translation/controller.py', 18412), ('library/library.py', 19386), ('library/covers_sgdb.py', 20359), ('library/youtube.py', 21472), ('library/versions_discovery.py', 21614), ('library/stores.py', 22193), ('library/storage.py', 23274), ('library/downloads.py', 23466), ('library/dl_engine.py', 24080), ('library/game_versions.py', 24515), ('library/shops.py', 24693), ('runners/wine_nwjs.py', 25270), ('runners/qsp_mkxp.py', 26124), ('runners/godot_runner.py', 27471), ('runners/love_nw_runner.py', 27613), ('runners/electron_runner.py', 27794), ('support/reports.py', 27911), ('engines/renpy_sdk_xunity.py', 28633), ('translation/arabize_game.py', 29233), ('screen/screen_core.py', 29710), ('ui/cli.py', 31923), ('ui/tk_gui.py', 31993), ('ui/qt_config.py', 32558), ('ui/qt_start.py', 33091), ('ui/widgets_basic.py', 33278), ('ui/widgets_pages.py', 35270), ('bigscreen/big_shelf.py', 37128), ('ui/screen_overlay.py', 37446), ('ui/web_portal.py', 38305), ('ui/main_window.py', 38356), ('bigscreen/main_bigscreen.py', 38707), ('ui/main_library.py', 38847), ('ui/main_game_page.py', 39623), ('ui/main_game_quality.py', 40650), ('ui/main_operations.py', 40815), ('ui/main_downloads.py', 42124), ('ui/main_game_update.py', 42722), ('ui/main_play.py', 42975), ('ui/main_screen.py', 43539), ('update/main_update.py', 44077), ('ui/main_accounts_media.py', 44222), ('ui/main_stores.py', 45018), ('ui/main_shops.py', 45725), ('ui/main_web.py', 46394), ('ui/main_pages.py', 46663), ('ui/main_settings_extra.py', 47782), ('ui/main_nav.py', 48312), ('ui/main_jobs.py', 48522), ('ui/main_editor.py', 49293), ('ui/main_shared.py', 49671), ('bigscreen/gamepad.py', 49997), ('ui/qt_run.py', 51147), ('update/runtime_update.py', 51324), ('update/web_helper.py', 51539), ('update/sync.py', 52078), ('library/shared_library.py', 52308), ('update/icons.py', 52724), ('update/launch.py', 53186)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 194), ('core/telemetry.py', 475), ('core/safe_archive.py', 729), ('core/arabic_text.py', 876), ('engines/formats_basic.py', 1351), ('engines/renpy_qsp_formats.py', 1875), ('engines/rgss_formats.py', 2615), ('engines/twine_tyrano_godot_formats.py', 3821), ('engines/more_engines.py', 4210), ('engines/web_story.py', 4972), ('engines/gamemaker.py', 5197), ('engines/system4.py', 5777), ('engines/electron_js.py', 6198), ('engines/pgmmv.py', 6656), ('translation/translator.py', 6996), ('engines/presets_detect.py', 7891), ('engines/html_unreal_wolf.py', 8367), ('engines/godot_kirikiri.py', 9946), ('engines/artemis.py', 10762), ('engines/libgdx_java.py', 11088), ('platform/install_patches.py', 11775), ('engines/unity_infile.py', 12976), ('engines/fonts_live_hooks.py', 14956), ('engines/renpy_runtime.py', 16610), ('engines/renpy_web.py', 17615), ('translation/original_mode.py', 17719), ('translation/names_live_server.py', 17868), ('translation/controller.py', 18477), ('library/library.py', 19456), ('library/covers_sgdb.py', 20429), ('library/youtube.py', 21542), ('library/versions_discovery.py', 21684), ('library/stores.py', 22263), ('library/storage.py', 23344), ('library/downloads.py', 23536), ('library/dl_engine.py', 24150), ('library/game_versions.py', 24585), ('library/shops.py', 24763), ('runners/wine_nwjs.py', 25340), ('runners/qsp_mkxp.py', 26194), ('runners/godot_runner.py', 27541), ('runners/love_nw_runner.py', 27683), ('runners/electron_runner.py', 27864), ('support/reports.py', 27981), ('engines/renpy_sdk_xunity.py', 28703), ('translation/arabize_game.py', 29303), ('screen/screen_core.py', 29780), ('ui/cli.py', 31993), ('ui/tk_gui.py', 32063), ('ui/qt_config.py', 32628), ('ui/qt_start.py', 33161), ('ui/widgets_basic.py', 33348), ('ui/widgets_pages.py', 35340), ('bigscreen/big_shelf.py', 37198), ('ui/screen_overlay.py', 37516), ('ui/web_portal.py', 38375), ('ui/main_window.py', 38426), ('bigscreen/main_bigscreen.py', 38777), ('ui/main_library.py', 38917), ('ui/main_game_page.py', 39693), ('ui/main_game_quality.py', 40720), ('ui/main_operations.py', 40885), ('ui/main_downloads.py', 42194), ('ui/main_game_update.py', 42792), ('ui/main_play.py', 43045), ('ui/main_screen.py', 43641), ('update/main_update.py', 44179), ('ui/main_accounts_media.py', 44324), ('ui/main_stores.py', 45120), ('ui/main_shops.py', 45827), ('ui/main_web.py', 46496), ('ui/main_pages.py', 46765), ('ui/main_settings_extra.py', 47884), ('ui/main_nav.py', 48414), ('ui/main_jobs.py', 48624), ('ui/main_editor.py', 49395), ('ui/main_shared.py', 49773), ('bigscreen/gamepad.py', 50099), ('ui/qt_run.py', 51249), ('update/runtime_update.py', 51426), ('update/web_helper.py', 51641), ('update/sync.py', 52180), ('library/shared_library.py', 52410), ('update/icons.py', 52826), ('update/launch.py', 53288)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
