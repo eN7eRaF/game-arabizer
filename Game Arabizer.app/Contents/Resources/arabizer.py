@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.127.6"
+VERSION = "5.128.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.128.0", "date": "2026-12-23", "items": [
+        "الشاشة الكبيرة ويد التحكم كمكتبة ستيم دك نفسها: A يفتح صفحة اللعبة، و☰ يعرض قائمة خياراتها (في المكتبة وفي صفحة اللعبة). التشغيل من زر «العب» في صفحتها.",
+    ]},
+    {"v": "5.127.7", "date": "2026-12-23", "items": [
+        "ألعاب WOLF RPG التي كل بياناتها في ملف Data.wolf واحد بمفتاح خاص بها (مثل Imouto! Life ~Monochrome~): صارت تُعرَّب، وكانت تقول «لم يُعثر على نصوص».",
+    ]},
     {"v": "5.127.6", "date": "2026-12-23", "rearabize": True, "items": [
         "ألعاب Godot: «تحديث التعريب» بعد تعريب سابق كان يقول «لا توجد نصوص»، وصار يقرأ النصوص الأصلية من أرشيف اللعبة.",
         "ألعاب Unity: حزمة تالفة أو مشفّرة كانت قد توقف البرنامج كله أثناء قراءة النصوص (ستيم دك)، وصارت تُتخطّى.",
@@ -9506,15 +9512,36 @@ def _dxa_key(src):
     return bytes(k)
 
 
-def wolf_v2_archive(path):
-    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+def _dxa_keys(raw, size=None):
+    """مفاتيح الأرشيف: مفاتيح 2.x المعروفة، ثم مفتاح يُستنتج من رأس الإصدار 6 نفسه (Imouto! Life: مفتاح خاص باللعبة).
+    الرأس 48 بايتاً وأعلى أربعة بايتات من حقوله ‎(64 بت)‎ أصفار، والمفتاح يتكرر كل 12 بايتاً: الأصفار تكشف المفتاح كله."""
+    import struct
+    for src in _DXA_V2_KEYS:
+        yield _dxa_key(src)
+    if len(raw) >= 48:
+        k = bytes(raw[12:16]) + bytes(raw[28:32]) + bytes(raw[20:24])
+        h = _dxa_xor(raw[:48], k, 0)
+        if h[:2] == b"DX" and h[2] == 6 and h[3] == 0:
+            hsize, _ds, ntab = struct.unpack_from("<IQQ", h, 4)
+            if 0 < hsize and ntab >= 48 and ntab + hsize <= (len(raw) if size is None else size):
+                yield k
+
+
+def _dxa_head(path, n=48):
     try:
         with open(path, "rb") as fh:
-            head = fh.read(4)
+            return fh.read(n)
     except OSError:
+        return b""
+
+
+def wolf_v2_archive(path):
+    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+    raw = _dxa_head(path)
+    head = raw[:4]
+    if len(head) < 4:
         return False
-    for src in _DXA_V2_KEYS:
-        k = _dxa_key(src)
+    for k in _dxa_keys(raw, os.path.getsize(path)):
         h = bytes(head[i] ^ k[i] for i in range(len(head)))
         if h[:2] == b"DX" and h[2] in (5, 6) and h[3] == 0:
             return True
@@ -9569,8 +9596,7 @@ def dxa_read(path, names_only=False):
     import struct
     with open(path, "rb") as fh:
         raw = fh.read()
-    for src in _DXA_V2_KEYS:
-        key = _dxa_key(src)
+    for key in _dxa_keys(raw):
         h = _dxa_xor(raw[:4], key, 0)
         if h[:2] != b"DX" or h[3] != 0:
             continue
@@ -9625,8 +9651,9 @@ def wolf_files(f):
     gd = os.path.join(bd, "Game.dat")
     if not os.path.isfile(gd):
         arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
-        v2 = [a for a in arcs if wolf_v2_archive(a) and os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS]
-        if any(os.path.basename(a).lower() == "basicdata.wolf" for a in v2):
+        v2 = [a for a in arcs if os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS + ("Data",)
+              and wolf_v2_archive(a)]
+        if any(os.path.basename(a).lower() in ("basicdata.wolf", "data.wolf") for a in v2):
             # WOLF 2.x (Sister Travel، Leanna): نفك أرشيفي النصوص عند التعريب، والنصوص Shift-JIS بحروف بديلة للعربية
             return wolf2_plan(f, v2), ""
         if arcs:
@@ -9701,7 +9728,12 @@ def wolf2_plan(f, arcs):
             names = []
         for n in names:
             low = n.lower()
-            if (stem == "BasicData" and n in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
+            if stem == "Data":  # أرشيف واحد لكل البيانات (Imouto! Life): المسارات داخله BasicData/… و MapData/…
+                sub, _, rest = n.partition("/")
+                if (sub == "BasicData" and rest in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
+                        (sub == "MapData" and low.endswith(".mps")):
+                    out.append(os.path.join(f, "Data", *n.split("/")))
+            elif (stem == "BasicData" and n in ("CommonEvent.dat",) + WOLF_DB_FILES) or \
                     (stem == "MapData" and low.endswith(".mps")):
                 out.append(os.path.join(f, "Data", stem, *n.split("/")))  # تقرأ اللعبة Data/BasicData المفكوك
     return out
@@ -9710,27 +9742,28 @@ def wolf2_plan(f, arcs):
 def wolf2_unpack(root, log=print):
     """يفك أرشيفي النصوص (BasicData و MapData) إلى مجلديهما، وتقرأ اللعبة المجلدات بعد نقل الأرشيفين."""
     n = 0
-    for d in (os.path.join(root, "Data"), root):
-        for stem in WOLF2_ARCS:
-            a = os.path.join(d, stem + ".wolf")
-            out = os.path.join(root, "Data", stem)
-            if not os.path.isfile(a) or not wolf_v2_archive(a):
+    # ‎Data.wolf‎ واحد: يُفك كله في ‎Data/‎ (فيه الصور والأصوات أيضاً، واللعبة ستقرأ المجلد بعد نقل الأرشيف)
+    for d, stem in [(os.path.join(root, "Data"), s) for s in WOLF2_ARCS] + [(root, s) for s in WOLF2_ARCS] + \
+            [(root, "Data")]:
+        a = os.path.join(d, stem + ".wolf")
+        out = os.path.join(root, "Data") if stem == "Data" else os.path.join(root, "Data", stem)
+        if not os.path.isfile(a) or not wolf_v2_archive(a):
+            continue
+        files = dxa_read(a)
+        if not files:
+            raise RuntimeError("تعذر فك %s" % os.path.basename(a))
+        if not os.path.isdir(out):
+            _record_installed(root, [os.path.relpath(out, root)])
+        for rel, data in files.items():
+            p = os.path.join(out, *rel.split("/"))
+            if os.path.exists(p):
                 continue
-            files = dxa_read(a)
-            if not files:
-                raise RuntimeError("تعذر فك %s" % os.path.basename(a))
-            if not os.path.isdir(out):
-                _record_installed(root, [os.path.relpath(out, root)])
-            for rel, data in files.items():
-                p = os.path.join(out, *rel.split("/"))
-                if os.path.exists(p):
-                    continue
-                os.makedirs(os.path.dirname(p), exist_ok=True)
-                with open(p + ".tmp", "wb") as o:
-                    o.write(data)
-                os.replace(p + ".tmp", p)
-                n += 1
-            log("WOLF 2: فُك %s (%d ملف)" % (os.path.basename(a), len(files)))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + ".tmp", "wb") as o:
+                o.write(data)
+            os.replace(p + ".tmp", p)
+            n += 1
+        log("WOLF 2: فُك %s (%d ملف)" % (os.path.basename(a), len(files)))
     return n
 
 
@@ -9799,9 +9832,10 @@ def wolf_unshadow(root, log=print):
             pass
     for d, nm in found:
         stem, ext = os.path.splitext(nm)
-        if ext.lower() != ".wolf" or stem.lower() not in ("basicdata", "mapdata"):
+        whole = d == root and stem.lower() == "data"  # ‎Data.wolf‎ الواحد: المجلد المفكوك هو ‎Data/BasicData‎
+        if ext.lower() != ".wolf" or (stem.lower() not in ("basicdata", "mapdata") and not whole):
             continue
-        folder = os.path.join(data, stem)
+        folder = os.path.join(data, "BasicData") if whole else os.path.join(data, stem)
         if not os.path.isdir(folder) or not os.listdir(folder):
             continue
         src = os.path.join(d, nm)
@@ -50330,7 +50364,8 @@ def qt_gui():
 
     class PadNav(QtCore.QObject):
         """تنقل مكاني: الأسهم تنقل التحديد لأقرب عنصر في الاتجاه، A يفتح/يضغط، B رجوع، X قائمة اللعبة،
-        Y بحث، Start تشغيل/إنهاء اللعبة، LB/RB تمرير الصفحة، والعصا اليمنى تمرير."""
+        Y بحث، Start تشغيل/إنهاء اللعبة، LB/RB تمرير الصفحة، والعصا اليمنى تمرير.
+        في الشاشة الكبيرة كمكتبة ستيم دك نفسها: A يفتح صفحة اللعبة، و☰ يعرض قائمة خياراتها."""
         A, B, X, Y, LB, RB, BACK, START = "a", "b", "x", "y", "lb", "rb", "back", "start"
 
         def __init__(self, main):
@@ -50400,17 +50435,20 @@ def qt_gui():
             elif self.on_shelf():
                 e = self.main.shelf.item() or {}
                 p = e.get("path") or ""
-                it = [("A", "العب")]
+                it = [("A", "صفحة اللعبة"), ("☰", "الخيارات")]
                 if p and orig_mode_available(p):
                     it.append(("X", "بالعربية" if orig_mode_on(p) else "بلغتها الأصلية"))
-                it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"), ("☰", "صفحة اللعبة"),
+                it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"),
                        ("L1 R1", "الأقسام"), ("⧉", "بحث")]
+            elif self.main.pages.currentIndex() == 4:
+                it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
             else:
                 it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "الإعدادات"), ("L1 R1", "الأقسام"))
             self.hint.set_items(list(it))
 
         def shelf_button(self, num):
-            """أزرار صف الأغلفة: A تلعب، X تبدّل لغة اللعبة، Y ترجمة الشاشة، ☰ صفحتها، و⧉ (View) البحث."""
+            """أزرار صف الأغلفة كمكتبة ستيم دك: A صفحة اللعبة، ☰ قائمة خياراتها، X تبدّل لغة اللعبة، Y ترجمة الشاشة،
+        و⧉ (View) البحث."""
             m = self.main
             e = m.shelf.item()
             if num == self.BACK:
@@ -50422,13 +50460,14 @@ def qt_gui():
             if e is None or num not in (self.A, self.X, self.Y, self.START) or not isinstance(self.cur, BigCover):
                 return False
             p = e.get("path") or ""
-            if num == self.START or not os.path.exists(p):
+            if num == self.A or not os.path.exists(p):
                 snd("open")
                 m.open_game(p)
                 QtCore.QTimer.singleShot(250, lambda: self._set(self._first_on_page()))
-            elif num == self.A:
+            elif num == self.START:
                 snd("open")
-                m.play_or_end(p)
+                self.game_menu(p, e, self.cur.mapToGlobal(self.cur.rect().center()))
+                return True
             elif num == self.X:
                 if orig_mode_available(p):
                     m.orig_mode_toggle(p)
@@ -50912,9 +50951,13 @@ def qt_gui():
                 it = lib_get(p) or {"path": p}
                 at = self.main.mapToGlobal(self.main.rect().center())
             if p:
-                m = self.main.build_game_menu(p, it)
-                m.popup(at)
-                QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
+                self.game_menu(p, it, at)
+
+        def game_menu(self, p, it, at):
+            """قائمة خيارات اللعبة (☰ في ستيم دك): تشغيل، ترجمة الشاشة، اللغة، المجلد، الإزالة…"""
+            m = self.main.build_game_menu(p, it)
+            m.popup(at)
+            QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
         def start(self):
             if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
@@ -50940,6 +50983,10 @@ def qt_gui():
                     sp = getattr(self.main, "spot", None)
                     if sp is not None and sp.isVisible():
                         QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
+                elif num == self.START and self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
+                    snd("open")  # صفحة اللعبة: ☰ قائمة خياراتها كما في ستيم دك
+                    self.menu()
+                    return
                 elif num == self.START:  # الإعدادات (ضغطة ثانية ترجع)
                     snd("open")
                     if self.main.pages.currentIndex() == 3:
@@ -53060,7 +53107,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 178), ('core/telemetry.py', 459), ('core/safe_archive.py', 713), ('core/arabic_text.py', 860), ('engines/formats_basic.py', 1335), ('engines/renpy_qsp_formats.py', 1859), ('engines/rgss_formats.py', 2599), ('engines/twine_tyrano_godot_formats.py', 3805), ('engines/more_engines.py', 4194), ('engines/web_story.py', 4956), ('engines/gamemaker.py', 5181), ('engines/system4.py', 5761), ('engines/electron_js.py', 6182), ('engines/pgmmv.py', 6640), ('translation/translator.py', 6980), ('engines/presets_detect.py', 7846), ('engines/html_unreal_wolf.py', 8322), ('engines/godot_kirikiri.py', 9873), ('engines/artemis.py', 10689), ('engines/libgdx_java.py', 11015), ('platform/install_patches.py', 11702), ('engines/unity_infile.py', 12835), ('engines/fonts_live_hooks.py', 14815), ('engines/renpy_runtime.py', 16439), ('engines/renpy_web.py', 17444), ('translation/original_mode.py', 17548), ('translation/names_live_server.py', 17697), ('translation/controller.py', 18306), ('library/library.py', 19280), ('library/covers_sgdb.py', 20253), ('library/youtube.py', 21366), ('library/versions_discovery.py', 21508), ('library/stores.py', 22087), ('library/storage.py', 23168), ('library/downloads.py', 23360), ('library/dl_engine.py', 23974), ('library/game_versions.py', 24409), ('library/shops.py', 24587), ('runners/wine_nwjs.py', 25164), ('runners/qsp_mkxp.py', 26018), ('runners/godot_runner.py', 27365), ('runners/love_nw_runner.py', 27507), ('runners/electron_runner.py', 27688), ('support/reports.py', 27805), ('engines/renpy_sdk_xunity.py', 28527), ('translation/arabize_game.py', 29127), ('screen/screen_core.py', 29601), ('ui/cli.py', 31814), ('ui/tk_gui.py', 31884), ('ui/qt_config.py', 32449), ('ui/qt_start.py', 32982), ('ui/widgets_basic.py', 33169), ('ui/widgets_pages.py', 35161), ('bigscreen/big_shelf.py', 37019), ('ui/screen_overlay.py', 37337), ('ui/web_portal.py', 38196), ('ui/main_window.py', 38247), ('bigscreen/main_bigscreen.py', 38598), ('ui/main_library.py', 38738), ('ui/main_game_page.py', 39514), ('ui/main_game_quality.py', 40541), ('ui/main_operations.py', 40706), ('ui/main_downloads.py', 42015), ('ui/main_game_update.py', 42613), ('ui/main_play.py', 42866), ('ui/main_screen.py', 43430), ('update/main_update.py', 43968), ('ui/main_accounts_media.py', 44113), ('ui/main_stores.py', 44909), ('ui/main_shops.py', 45616), ('ui/main_web.py', 46285), ('ui/main_pages.py', 46554), ('ui/main_settings_extra.py', 47673), ('ui/main_nav.py', 48203), ('ui/main_jobs.py', 48413), ('ui/main_editor.py', 49184), ('ui/main_shared.py', 49562), ('bigscreen/gamepad.py', 49888), ('ui/qt_run.py', 51025), ('update/runtime_update.py', 51202), ('update/web_helper.py', 51417), ('update/sync.py', 51956), ('library/shared_library.py', 52186), ('update/icons.py', 52602), ('update/launch.py', 53064)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 184), ('core/telemetry.py', 465), ('core/safe_archive.py', 719), ('core/arabic_text.py', 866), ('engines/formats_basic.py', 1341), ('engines/renpy_qsp_formats.py', 1865), ('engines/rgss_formats.py', 2605), ('engines/twine_tyrano_godot_formats.py', 3811), ('engines/more_engines.py', 4200), ('engines/web_story.py', 4962), ('engines/gamemaker.py', 5187), ('engines/system4.py', 5767), ('engines/electron_js.py', 6188), ('engines/pgmmv.py', 6646), ('translation/translator.py', 6986), ('engines/presets_detect.py', 7852), ('engines/html_unreal_wolf.py', 8328), ('engines/godot_kirikiri.py', 9907), ('engines/artemis.py', 10723), ('engines/libgdx_java.py', 11049), ('platform/install_patches.py', 11736), ('engines/unity_infile.py', 12869), ('engines/fonts_live_hooks.py', 14849), ('engines/renpy_runtime.py', 16473), ('engines/renpy_web.py', 17478), ('translation/original_mode.py', 17582), ('translation/names_live_server.py', 17731), ('translation/controller.py', 18340), ('library/library.py', 19314), ('library/covers_sgdb.py', 20287), ('library/youtube.py', 21400), ('library/versions_discovery.py', 21542), ('library/stores.py', 22121), ('library/storage.py', 23202), ('library/downloads.py', 23394), ('library/dl_engine.py', 24008), ('library/game_versions.py', 24443), ('library/shops.py', 24621), ('runners/wine_nwjs.py', 25198), ('runners/qsp_mkxp.py', 26052), ('runners/godot_runner.py', 27399), ('runners/love_nw_runner.py', 27541), ('runners/electron_runner.py', 27722), ('support/reports.py', 27839), ('engines/renpy_sdk_xunity.py', 28561), ('translation/arabize_game.py', 29161), ('screen/screen_core.py', 29635), ('ui/cli.py', 31848), ('ui/tk_gui.py', 31918), ('ui/qt_config.py', 32483), ('ui/qt_start.py', 33016), ('ui/widgets_basic.py', 33203), ('ui/widgets_pages.py', 35195), ('bigscreen/big_shelf.py', 37053), ('ui/screen_overlay.py', 37371), ('ui/web_portal.py', 38230), ('ui/main_window.py', 38281), ('bigscreen/main_bigscreen.py', 38632), ('ui/main_library.py', 38772), ('ui/main_game_page.py', 39548), ('ui/main_game_quality.py', 40575), ('ui/main_operations.py', 40740), ('ui/main_downloads.py', 42049), ('ui/main_game_update.py', 42647), ('ui/main_play.py', 42900), ('ui/main_screen.py', 43464), ('update/main_update.py', 44002), ('ui/main_accounts_media.py', 44147), ('ui/main_stores.py', 44943), ('ui/main_shops.py', 45650), ('ui/main_web.py', 46319), ('ui/main_pages.py', 46588), ('ui/main_settings_extra.py', 47707), ('ui/main_nav.py', 48237), ('ui/main_jobs.py', 48447), ('ui/main_editor.py', 49218), ('ui/main_shared.py', 49596), ('bigscreen/gamepad.py', 49922), ('ui/qt_run.py', 51072), ('update/runtime_update.py', 51249), ('update/web_helper.py', 51464), ('update/sync.py', 52003), ('library/shared_library.py', 52233), ('update/icons.py', 52649), ('update/launch.py', 53111)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
