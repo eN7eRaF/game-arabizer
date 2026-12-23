@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.130.0"
+VERSION = "5.131.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.131.0", "date": "2026-12-24", "items": [
+        "ستيم دك: في صفحة اللعبة صار زر ☰ يشغّلها بنصها الأصلي، وزر X يفتح قائمة خياراتها. وفي باقي الشاشات لم يعد ☰ يفتح الإعدادات.",
+        "ستيم دك: ترجمة الشاشة المفعّلة للعبة صارت تبدأ وحدها مع تشغيلها، دون الحاجة لاختصار لوحة المفاتيح.",
+        "لعبة في بطاقة الذاكرة كانت قد تظهر مرتين في المكتبة بعد تعريبها، وصارت لعبة واحدة.",
+        "على الماك: إن أغلق Wine لعبة أثناء اللعب بسبب خلله المعروف، تعمل من المرة القادمة بنسخة Wine الثانية الأثبت، ويظهر زر «شغّلها الآن».",
+    ]},
     {"v": "5.130.0", "date": "2026-12-23", "items": [
         "حين ينهار Wine داخل نفسه في أول لحظة، صارت اللعبة تُغلق فوراً ويعيد البرنامج تشغيلها، بدل أن تعلق بلا نافذة ويظهر زر «إنهاء اللعبة».",
         "على الماك: إن بقيت لعبة تنهار مع Wine بعد محاولتين، ينزّل البرنامج نسخة Wine ثانية (مرة واحدة) ويشغّلها بها، ويتذكر ذلك لهذه اللعبة.",
@@ -19897,6 +19903,18 @@ def _lib_owner(root, items):
     return best
 
 
+def same_dir(a, b):
+    """نفس المجلد ولو بمسارين (رابط رمزي؛ بطاقة ذاكرة ستيم دك: ‎/run/media/mmcblk0p1‎ و ‎/run/media/deck/<الاسم>‎)."""
+    if not a or not b:
+        return False
+    if os.path.abspath(a) == os.path.abspath(b):
+        return True
+    try:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    except OSError:
+        return False
+
+
 @_lib_step
 def lib_update(info, total, done):
     root = croot = os.path.abspath(info["root"])  # croot: مجلد المحتوى الذي عُرّب فعلاً
@@ -19909,11 +19927,11 @@ def lib_update(info, total, done):
         xp = os.path.abspath(x.get("path", ""))
         if owner and xp == owner:
             old = x
-        elif xp == root:
+        elif xp == root or same_dir(xp, root):
             if owner:
                 child = x  # نسخة قديمة أُنشئت لمجلد المحتوى: تُدمج في اللعبة الأصلية
             else:
-                old = x
+                old = dict(x, **old) if old else x  # نسختان لنفس المجلد بمسارين: تُدمجان في لعبة واحدة
         else:
             items.append(x)
     if owner:
@@ -22203,7 +22221,7 @@ def lib_add_discovered(g):
     """يضيف لعبة مكتشفة إلى المكتبة دون تعديل أي ملف فيها."""
     items = lib_load()
     root = os.path.abspath(g["path"])
-    if any(os.path.abspath(x.get("path", "")) == root for x in items):
+    if any(same_dir(x.get("path", ""), root) for x in items):
         return False
     ent = {"name": g["name"], "path": root, "engine": g["engine"], "label": g["label"], "total": 0, "done": 0,
            "added": time.time(), "source": g.get("source")}
@@ -28526,6 +28544,17 @@ def make_report(entry=None, note=None):
         if entry:
             z.writestr("game/library_entry.json", json.dumps(entry, ensure_ascii=False, indent=1, default=str))
             root = entry.get("path", "")
+            try:  # نسخ اللعبة نفسها في المكتبة (ستيم دك: «ظهرت مرتين بعد التعريب»): نفس الاسم أو رقم Steam أو المجلد
+                def _rp(q_):
+                    return os.path.normcase(os.path.realpath(q_ or ""))
+                nm_ = re.sub(r"\W+", "", (entry.get("name") or "").lower())
+                same = [dict(x, realpath=_rp(x.get("path"))) for x in lib_load()
+                        if (nm_ and re.sub(r"\W+", "", (x.get("name") or "").lower()) == nm_)
+                        or (entry.get("appid") and str(x.get("appid") or "") == str(entry.get("appid")))
+                        or _rp(x.get("path")) == _rp(root)]
+                z.writestr("game/library_same_game.json", json.dumps(same, ensure_ascii=False, indent=1, default=str))
+            except Exception as ex:  # noqa
+                z.writestr("game/library_same_game.json", str(ex))
             try:
                 how = find_launch(entry)
                 z.writestr("game/launch.txt", json.dumps(how, ensure_ascii=False, default=str))
@@ -43566,6 +43595,8 @@ def qt_gui():
                             QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
                     else:
                         self.__dict__.setdefault("_wow_retry", {}).pop(p, None)
+                        if logp and proc.returncode not in (0, None):
+                            self.wow64_midgame(p, logp)
                     e = lib_get(p) or {}
                     lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
                     if e.get("engine") == "renpy":
@@ -43853,6 +43884,27 @@ def qt_gui():
             self.statusBar().showMessage("Wine أغلق اللعبة في أول لحظة (خلل معروف فيه): أعيد تشغيلها (%d من %d)..."
                                          % (tries[p], limit), 8000)
             QtCore.QTimer.singleShot(1500, lambda pp=p: self.play(pp, True, True))
+            return True
+
+        def wow64_midgame(self, p, logp):
+            """انهيار WoW64 في منتصف اللعب (Legend of the Master Baiter بعد 40 ثانية على Wine 11.18): لا إعادة تشغيل
+    تلقائية (اللاعب كان يلعب)، لكن المرة القادمة تعمل اللعبة بنسخة Wine الثانية. يعيد True إن انتقلت إليها."""
+            if sys.platform != "darwin" or not os.path.basename(logp or "").startswith("builtin_"):
+                return False
+            e = lib_get(p) or {}
+            if e.get("wine_alt"):
+                return False
+            try:
+                with open(logp, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()[-4000:]
+            except OSError:
+                return False
+            if not wine_wow64_flake(text):
+                return False
+            lib_set(p, wine_alt=True)
+            self.toast("Wine أغلق «%s» أثناء اللعب" % (e.get("name") or game_name(p)),
+                       "خلل معروف في Wine مع هذه الألعاب. من المرة القادمة تعمل بنسخة Wine ثانية أثبت (تُنزَّل مرة واحدة).",
+                       "warn", actions=(("شغّلها الآن", lambda pp=p: self.play(pp, True, True)),), ms=20000)
             return True
 
         def show_launch_failure(self, logp, rc, p=None):
@@ -44222,6 +44274,15 @@ def qt_gui():
                                              % screen_hotkey_text(), 15000)
                 return
             if time.time() - w["t0"] < 5 or self._screen_wait_busy:  # نترك اللعبة تفتح نافذتها الحقيقية أولاً
+                return
+            if gamescope_session():
+                # وضع الألعاب في ستيم دك: نوافذ الألعاب لا تظهر لنا فلا تُطابَق أبداً (كانت ترجمة الشاشة لا تبدأ إلا
+                # بالاختصار). الشاشة كلها تُصوَّر من gamescope كما يفعل الاختصار، بعد أن تفتح اللعبة نافذتها
+                if time.time() - w["t0"] < 8:
+                    return
+                self.screen_wait_t.stop()
+                self.screen_wait = None
+                self.screen_start(w["p"])
                 return
             self._screen_wait_busy = True
             hints = self._screen_hints(w["p"])
@@ -50876,9 +50937,10 @@ def qt_gui():
                 it += [("Y", "أوقف ترجمة الشاشة" if e.get("screen_tr") else "ترجمة الشاشة"),
                        ("L1 R1", "الأقسام"), ("⧉", "بحث")]
             elif self.main.pages.currentIndex() == 4:
-                it = (("A", "اختيار"), ("B", "رجوع"), ("☰", "الخيارات"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
+                it = (("A", "اختيار"), ("B", "رجوع"), ("X", "الخيارات"), ("☰", "العب بلغتها الأصلية"), ("Y", "بحث"),
+                      ("L1 R1", "الأقسام"))
             else:
-                it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("☰", "الإعدادات"), ("L1 R1", "الأقسام"))
+                it = (("A", "اختيار"), ("B", "رجوع"), ("X", "القائمة"), ("Y", "بحث"), ("L1 R1", "الأقسام"))
             self.hint.set_items(list(it))
 
         def shelf_button(self, num):
@@ -51394,6 +51456,13 @@ def qt_gui():
             m.popup(at)
             QtCore.QTimer.singleShot(50, lambda: self._key(m, Qt.Key.Key_Down))
 
+        def play_original(self, p):
+            """تشغيل اللعبة بنصها الأصلي: الملفات الأصلية ترجع (التعريب محفوظ جانباً، و«بالعربية» يعيده) ثم تبدأ."""
+            if orig_mode_available(p) and not orig_mode_on(p):
+                self.main.orig_mode_toggle(p, then=lambda: self.main.play(p))
+            else:
+                self.main.play(p)
+
         def start(self):
             if self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
                 self.main.play_or_end(self.main.game_path)
@@ -51419,15 +51488,14 @@ def qt_gui():
                     if sp is not None and sp.isVisible():
                         QtCore.QTimer.singleShot(120, lambda: self.keyboard(sp.ed))
                 elif num == self.START and self.main.pages.currentIndex() == 4 and getattr(self.main, "game_path", None):
-                    snd("open")  # صفحة اللعبة: ☰ قائمة خياراتها كما في ستيم دك
-                    self.menu()
+                    snd("open")  # صفحة اللعبة: ☰ يشغّلها بنصها الأصلي (X قائمة خياراتها، والعب بالعربية بـ A)
+                    self.play_original(self.main.game_path)
                     return
-                elif num == self.START:  # الإعدادات (ضغطة ثانية ترجع)
-                    snd("open")
-                    if self.main.pages.currentIndex() == 3:
-                        self.main.big_go_back()
-                    else:
-                        self.main.go(3)
+                elif num == self.START:  # غير صفحة اللعبة: قائمة الغلاف المختار إن وُجد (لا الإعدادات، فهي في الشريط)
+                    if isinstance(self.cur, Tile) and self._alive(self.cur):
+                        snd("open")
+                        self.menu()
+                    return
                 else:
                     snd("nav")
                     # الأقسام مرتبة من اليمين لليسار: R1 يذهب يميناً (السابق) و L1 يساراً (التالي)
@@ -53542,7 +53610,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 208), ('core/telemetry.py', 489), ('core/safe_archive.py', 743), ('core/arabic_text.py', 890), ('engines/formats_basic.py', 1365), ('engines/renpy_qsp_formats.py', 1889), ('engines/rgss_formats.py', 2629), ('engines/twine_tyrano_godot_formats.py', 3835), ('engines/more_engines.py', 4224), ('engines/web_story.py', 4986), ('engines/gamemaker.py', 5211), ('engines/system4.py', 5791), ('engines/electron_js.py', 6212), ('engines/pgmmv.py', 6670), ('translation/translator.py', 7010), ('engines/presets_detect.py', 7905), ('engines/html_unreal_wolf.py', 8381), ('engines/godot_kirikiri.py', 10074), ('engines/artemis.py', 10896), ('engines/libgdx_java.py', 11222), ('platform/install_patches.py', 11909), ('engines/unity_infile.py', 13110), ('engines/fonts_live_hooks.py', 15090), ('engines/renpy_runtime.py', 16744), ('engines/renpy_web.py', 17749), ('translation/original_mode.py', 17853), ('translation/names_live_server.py', 18002), ('translation/controller.py', 18611), ('library/library.py', 19590), ('library/covers_sgdb.py', 20563), ('library/youtube.py', 21676), ('library/versions_discovery.py', 21818), ('library/stores.py', 22397), ('library/storage.py', 23478), ('library/downloads.py', 23670), ('library/dl_engine.py', 24284), ('library/game_versions.py', 24719), ('library/shops.py', 24897), ('runners/wine_nwjs.py', 25474), ('runners/qsp_mkxp.py', 26412), ('runners/godot_runner.py', 27759), ('runners/love_nw_runner.py', 27901), ('runners/electron_runner.py', 28082), ('support/reports.py', 28199), ('engines/renpy_sdk_xunity.py', 28921), ('translation/arabize_game.py', 29523), ('screen/screen_core.py', 30000), ('ui/cli.py', 32213), ('ui/tk_gui.py', 32283), ('ui/qt_config.py', 32848), ('ui/qt_start.py', 33381), ('ui/widgets_basic.py', 33568), ('ui/widgets_pages.py', 35560), ('bigscreen/big_shelf.py', 37418), ('ui/screen_overlay.py', 37736), ('ui/web_portal.py', 38595), ('ui/main_window.py', 38646), ('bigscreen/main_bigscreen.py', 38997), ('ui/main_library.py', 39137), ('ui/main_game_page.py', 39913), ('ui/main_game_quality.py', 40940), ('ui/main_operations.py', 41105), ('ui/main_downloads.py', 42414), ('ui/main_game_update.py', 43012), ('ui/main_play.py', 43265), ('ui/main_screen.py', 43899), ('update/main_update.py', 44437), ('ui/main_accounts_media.py', 44582), ('ui/main_stores.py', 45378), ('ui/main_shops.py', 46085), ('ui/main_web.py', 46754), ('ui/main_pages.py', 47023), ('ui/main_settings_extra.py', 48142), ('ui/main_nav.py', 48672), ('ui/main_jobs.py', 48882), ('ui/main_editor.py', 49653), ('ui/main_shared.py', 50031), ('bigscreen/gamepad.py', 50357), ('ui/qt_run.py', 51507), ('update/runtime_update.py', 51684), ('update/web_helper.py', 51899), ('update/sync.py', 52438), ('library/shared_library.py', 52668), ('update/icons.py', 53084), ('update/launch.py', 53546)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 214), ('core/telemetry.py', 495), ('core/safe_archive.py', 749), ('core/arabic_text.py', 896), ('engines/formats_basic.py', 1371), ('engines/renpy_qsp_formats.py', 1895), ('engines/rgss_formats.py', 2635), ('engines/twine_tyrano_godot_formats.py', 3841), ('engines/more_engines.py', 4230), ('engines/web_story.py', 4992), ('engines/gamemaker.py', 5217), ('engines/system4.py', 5797), ('engines/electron_js.py', 6218), ('engines/pgmmv.py', 6676), ('translation/translator.py', 7016), ('engines/presets_detect.py', 7911), ('engines/html_unreal_wolf.py', 8387), ('engines/godot_kirikiri.py', 10080), ('engines/artemis.py', 10902), ('engines/libgdx_java.py', 11228), ('platform/install_patches.py', 11915), ('engines/unity_infile.py', 13116), ('engines/fonts_live_hooks.py', 15096), ('engines/renpy_runtime.py', 16750), ('engines/renpy_web.py', 17755), ('translation/original_mode.py', 17859), ('translation/names_live_server.py', 18008), ('translation/controller.py', 18617), ('library/library.py', 19596), ('library/covers_sgdb.py', 20581), ('library/youtube.py', 21694), ('library/versions_discovery.py', 21836), ('library/stores.py', 22415), ('library/storage.py', 23496), ('library/downloads.py', 23688), ('library/dl_engine.py', 24302), ('library/game_versions.py', 24737), ('library/shops.py', 24915), ('runners/wine_nwjs.py', 25492), ('runners/qsp_mkxp.py', 26430), ('runners/godot_runner.py', 27777), ('runners/love_nw_runner.py', 27919), ('runners/electron_runner.py', 28100), ('support/reports.py', 28217), ('engines/renpy_sdk_xunity.py', 28950), ('translation/arabize_game.py', 29552), ('screen/screen_core.py', 30029), ('ui/cli.py', 32242), ('ui/tk_gui.py', 32312), ('ui/qt_config.py', 32877), ('ui/qt_start.py', 33410), ('ui/widgets_basic.py', 33597), ('ui/widgets_pages.py', 35589), ('bigscreen/big_shelf.py', 37447), ('ui/screen_overlay.py', 37765), ('ui/web_portal.py', 38624), ('ui/main_window.py', 38675), ('bigscreen/main_bigscreen.py', 39026), ('ui/main_library.py', 39166), ('ui/main_game_page.py', 39942), ('ui/main_game_quality.py', 40969), ('ui/main_operations.py', 41134), ('ui/main_downloads.py', 42443), ('ui/main_game_update.py', 43041), ('ui/main_play.py', 43294), ('ui/main_screen.py', 43951), ('update/main_update.py', 44498), ('ui/main_accounts_media.py', 44643), ('ui/main_stores.py', 45439), ('ui/main_shops.py', 46146), ('ui/main_web.py', 46815), ('ui/main_pages.py', 47084), ('ui/main_settings_extra.py', 48203), ('ui/main_nav.py', 48733), ('ui/main_jobs.py', 48943), ('ui/main_editor.py', 49714), ('ui/main_shared.py', 50092), ('bigscreen/gamepad.py', 50418), ('ui/qt_run.py', 51575), ('update/runtime_update.py', 51752), ('update/web_helper.py', 51967), ('update/sync.py', 52506), ('library/shared_library.py', 52736), ('update/icons.py', 53152), ('update/launch.py', 53614)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
