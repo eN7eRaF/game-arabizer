@@ -47,6 +47,9 @@ def arabize_game(folder, cfg, cb):
         if not live_err and unity_live_dead(info["root"]) and not (lib_get(info["root"]) or {}).get("unity_infile"):
             cb.log("إضافة الترجمة أثناء اللعب (BepInEx) لم تعمل في آخر تشغيل لهذه النسخة: نعرّب داخل ملفاتها أيضاً")
             lib_set(info["root"], unity_infile=True)
+        if unity_letter_dialogue(u) and not (lib_get(info["root"]) or {}).get("unity_infile"):
+            cb.log("هذه اللعبة ترسم الحوار حرفاً حرفاً فلا تراه إضافة الترجمة: نعرّب داخل ملفاتها أيضاً")
+            lib_set(info["root"], unity_infile=True)
         if live_err or (lib_get(info["root"]) or {}).get("unity_infile"):
             cb.status("جاري استخراج النصوص من ملفات اللعبة نفسها...")
             try:

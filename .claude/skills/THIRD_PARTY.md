@@ -8,6 +8,8 @@
 | caveman | https://github.com/JuliusBrussee/caveman (skills/caveman) | Apache-2.0 — © Julius Brussee (`LICENSE-caveman-Apache-2.0.txt`) | `npx skills update` |
 | caveman-explore | https://github.com/JuliusBrussee/caveman (skills/caveman-explore) | Apache-2.0 — © Julius Brussee (`LICENSE-caveman-Apache-2.0.txt`) | `npx skills update` |
 | caveman-review | https://github.com/JuliusBrussee/caveman (skills/caveman-review) | Apache-2.0 — © Julius Brussee (`LICENSE-caveman-Apache-2.0.txt`) | `npx skills update` |
+| caveman-compress | https://github.com/JuliusBrussee/caveman (skills/caveman-compress) | Apache-2.0 — © Julius Brussee | `npx skills update` |
+| cavecrew (+ `.claude/agents/cavecrew-*.md`) | https://github.com/JuliusBrussee/caveman (skills/cavecrew، agents/) | Apache-2.0 — © Julius Brussee | نسخ يدوي للوكلاء |
 
 الإصدار المثبت (commit) في `skills-lock.json`. لا تعدّل ملفاتها هنا: التعديلات الخاصة بالمشروع مكانها مهاراتنا
 (`ship-pr`، `test-on-device` …) أو CLAUDE.md.

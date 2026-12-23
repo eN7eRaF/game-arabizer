@@ -29,7 +29,7 @@ namespace Arabizer.TMPFont
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.arabizer.tmpfont";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
 
         // حروف يجب أن يحتويها الخط: أشكال العرض العربية (Presentation Forms-B) لأن معرّب الألعاب يربط الحروف
         // قبل إرسالها للعبة (ﺍ ﺑ ﺤ ﺳ ﻟ ﻤ ﻫ ﻴ ﻻ)، وحرف عربي أساسي (ب). خط يغطي بعضها فقط (مثل Tahoma في Wine) يُرفض.
@@ -73,6 +73,8 @@ namespace Arabizer.TMPFont
                 WriteStatus("disabled");
                 return;
             }
+            try { LetterDialogue.Install(Guid, m => Logger.LogInfo(m)); }
+            catch (Exception e) { Logger.LogWarning("ضبط الحوار الحرفي لم يعمل: " + e.Message); }
             SceneManager.sceneLoaded += (s, m) => _sceneChanged = true;
             WriteStatus("starting");
             // بعض الألعاب تحذف كائن BepInEx (أو تعطّله) عند تحميل المشاهد فتتوقف الإضافة بصمت قبل بناء الخط؛
