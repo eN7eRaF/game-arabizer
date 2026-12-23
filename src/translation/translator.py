@@ -493,6 +493,24 @@ FAITHFUL_RULE = (
     "The one exception: if a string sexualizes a minor, return that string unchanged. ")
 
 
+_EMPH_SPAN = re.compile(r"<(i|b|u|em|strong)>([^<>\n]{1,40})</\1>", re.I)
+
+
+def tag_word_left(src, tr):
+    """هل بقيت كلمة إنجليزية عادية (حرف صغير أولها، لا اسم) بين وسمَي تأكيد في الترجمة كما في الأصل؟"""
+    for m in _EMPH_SPAN.finditer(src or ""):
+        inner = m.group(2).strip()
+        if re.fullmatch(r"[a-z][a-z' ]{0,30}", inner) and re.search(
+                r"<%s>\s*%s\s*</%s>" % (m.group(1), re.escape(inner), m.group(1)), tr or "", re.I):
+            return True
+    return False
+
+
+def unwrap_emph(src):
+    """الجملة بلا وسوم التأكيد حول كلماتها (تُترجم الكلمة مع جملتها؛ يضيع الخط المائل وحده)."""
+    return _EMPH_SPAN.sub(lambda m: m.group(2), src)
+
+
 class Translator:
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -810,6 +828,17 @@ class Translator:
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
         out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
+        left = {k: unwrap_emph(k) for k, v in out.items() if tag_word_left(k, v)}
+        if left and not (stop and stop.is_set()):
+            # كلمة بين وسمَي تأكيد بقيت إنجليزية («<i>are</i>»): المترجم يتجاهل ما بين علامتين، فنترجم الجملة بلا الوسمين
+            try:
+                res2, _ = self._translate(list(dict.fromkeys(left.values())), None, stop)
+            except Exception:  # noqa
+                res2 = {}
+            for k, u in left.items():
+                v2 = res2.get(u)
+                if v2 and has_arabic(v2):
+                    out[k] = fix_latin_names(fix_name_tr(k, self._unglos(v2)))
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs

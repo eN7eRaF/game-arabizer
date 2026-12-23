@@ -2281,6 +2281,40 @@ class YouNotAName(unittest.TestCase):
         self.assertFalse(APP.english_as_name("Aoi came", "آوي جاءت"))
 
 
+class LetterAndTagLeftovers(unittest.TestCase):
+    """لقطة Stuck at Home (5.128.1): «أنت حقًا صأ سعيد برؤيتي». المترجم ترك «are» بين وسمَي <i> بالإنجليزي (82 من 1825
+    سطراً فيها وسوم)، ثم ترجم XUnity كل حرف منها وحده (a=أ، r=ص)، لأن اللعبة ترسم الحوار حرفاً حرفاً."""
+
+    def _t(self, fake):
+        t = APP.Translator("google")
+        calls = []
+
+        def run(texts, progress=None, stop=None):
+            calls.extend(texts)
+            return {x: fake(x) for x in texts}, []
+        t._translate = run
+        return t, calls
+
+    def test_single_letters_not_live_translated(self):
+        for c in ("a", "r", " e ", "?"):
+            self.assertTrue(APP.is_data_text(c), c)  # الترجمة أثناء اللعب تتركها كما هي
+        self.assertFalse(APP.is_data_text("剣"))  # حرف ياباني واحد كلمة كاملة
+        self.assertFalse(APP.is_data_text("Hi"))
+
+    def test_english_left_inside_emphasis_retried(self):
+        src = "You really <i>are</i> happy to see me."
+        t, calls = self._t(lambda x: "أنت حقًا <i>are</i> سعيد برؤيتي." if "<i>" in x else "أنت حقًا سعيد جداً برؤيتي.")
+        out, _ = t.translate([src])
+        self.assertEqual(out[src], "أنت حقًا سعيد جداً برؤيتي.")
+        self.assertIn("You really are happy to see me.", calls)
+
+    def test_detector(self):
+        self.assertTrue(APP.tag_word_left("You <b>did</b> it", "أنت <b>did</b> ذلك"))
+        self.assertFalse(APP.tag_word_left("You <b>did</b> it", "أنت <b>فعلت</b> ذلك"))
+        self.assertFalse(APP.tag_word_left("By <b>PleasureGod</b>", "من <b>PleasureGod</b>"))  # اسم: لا يُعاد كل مرة
+        self.assertFalse(APP.tag_word_left("No tags", "بلا وسوم"))
+
+
 class BuiltinRunner(unittest.TestCase):
     """المشغّل المدمج على الماك: Wine + DXVK-macOS لألعاب DirectX 10/11، بيئة لكل لعبة، ولا كتابة في مجلدها."""
 
