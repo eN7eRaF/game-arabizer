@@ -344,6 +344,8 @@ def launch_game(entry):
             if pref == "builtin" and sys.platform == "darwin":
                 if not builtin_ready():
                     return None, NEED_BUILTIN
+                if entry.get("wine_alt") and not find_wine_alt():
+                    return None, NEED_WINE_ALT
                 if game_dx_api(entry.get("path") or cwd, t) == "12":
                     return None, "هذه اللعبة تعمل بـ DirectX 12، والمشغّل المدمج يدعم حتى DirectX 11.\n" \
                                  "شغّلها عبر GameHub أو CrossOver (من «طريقة التشغيل» في صفحة اللعبة)."

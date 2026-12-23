@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.129.4"
+VERSION = "5.130.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,8 +40,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
-    {"v": "5.129.4", "date": "2026-12-23", "items": [
+    {"v": "5.130.0", "date": "2026-12-23", "items": [
         "حين ينهار Wine داخل نفسه في أول لحظة، صارت اللعبة تُغلق فوراً ويعيد البرنامج تشغيلها، بدل أن تعلق بلا نافذة ويظهر زر «إنهاء اللعبة».",
+        "على الماك: إن بقيت لعبة تنهار مع Wine بعد محاولتين، ينزّل البرنامج نسخة Wine ثانية (مرة واحدة) ويشغّلها بها، ويتذكر ذلك لهذه اللعبة.",
     ]},
     {"v": "5.129.3", "date": "2026-12-23", "items": [
         "ألعاب ويندوز القديمة على الماك (مثل ألعاب WOLF RPG): Wine كان يغلقها أحياناً في أول لحظة بلا سبب، فتظهر رسالة خطأ ثم تعمل في المرة التالية. صار البرنامج يعيد تشغيلها بنفسه.",
@@ -25681,7 +25682,54 @@ def _crossover_bottle(cx_wine):
 WINE_TAG = "11.18"
 # Gcenx غيّر أسماء الملفات في 2026-11-30 (osx64 ← macos-x64): الاسم القديم يعيد 404 فتعطل تنزيل Wine
 WINE_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-staging-%s-macos-x64.tar.xz" % (WINE_TAG, WINE_TAG)
+# نسخة Wine ثانية لألعاب 32 بت التي ينهار Wine Staging معها مرة بعد مرة (Imouto! Life على 11.18): wine-devel الأحدث،
+# بلا رقع Staging، في مجلد البرنامج (لا في ~/Applications كي لا تصير Wine الأساسي)
+WINE_ALT_TAG = "11.23"
+WINE_ALT_URL = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/%s/wine-devel-%s-macos-x64.tar.xz" % (
+    WINE_ALT_TAG, WINE_ALT_TAG)
+NEED_WINE_ALT = "NEED_WINE_ALT"
 GST_PKG_URL = "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.5/gstreamer-1.0-1.28.5-universal.pkg"
+
+
+def find_wine_alt():
+    """wine من النسخة الثانية في مجلد البرنامج، أو None."""
+    base = os.path.join(CACHE_DIR, "wine-alt")
+    try:
+        apps = sorted(n for n in os.listdir(base) if n.endswith(".app"))
+    except OSError:
+        return None
+    for n in apps:
+        for b in ("wine", "wine64"):
+            w = os.path.join(base, n, "Contents", "Resources", "wine", "bin", b)
+            if os.path.isfile(w):
+                return w
+    return None
+
+
+def builtin_wine_for(entry, wine):
+    """Wine الذي يشغّل اللعبة في المشغّل المدمج: الثانية إن انتقلت إليها اللعبة (None إن احتاجت تنزيلاً)."""
+    if not (entry or {}).get("wine_alt"):
+        return wine
+    return find_wine_alt()
+
+
+def install_wine_alt(progress=None, step=print):
+    """ينزّل نسخة Wine الثانية (حوالي 215 ميغابايت، مرة واحدة) إلى مجلد البرنامج ويزيل حظر macOS عنها."""
+    step("⏳ تحميل نسخة Wine ثانية (wine-devel %s، حوالي 215 ميغابايت)..." % WINE_ALT_TAG)
+    arc = download(WINE_ALT_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_ALT_URL)), progress)
+    dest = os.path.join(CACHE_DIR, "wine-alt")
+    os.makedirs(dest, exist_ok=True)
+    step("⏳ فك الضغط...")
+    safe_extract(arc, dest)
+    try:
+        os.remove(arc)
+    except OSError:
+        pass
+    for n in os.listdir(dest):
+        if n.endswith(".app"):
+            _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", os.path.join(dest, n)], 120)
+    if not find_wine_alt():
+        raise RuntimeError("لم تكتمل نسخة Wine الثانية")
 
 
 def wine_prefix():
@@ -26045,6 +26093,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if not ready:
             raise RuntimeError("المشغّل المدمج غير مجهّز")
         wine, dxvk = ready
+        wine = builtin_wine_for(lib_get(root) if root else None, wine) or wine
         dx = game_dx_api(root or cwd, exe)
         prefix = builtin_game_prefix(root or cwd)
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
@@ -29214,6 +29263,8 @@ def launch_game(entry):
             if pref == "builtin" and sys.platform == "darwin":
                 if not builtin_ready():
                     return None, NEED_BUILTIN
+                if entry.get("wine_alt") and not find_wine_alt():
+                    return None, NEED_WINE_ALT
                 if game_dx_api(entry.get("path") or cwd, t) == "12":
                     return None, "هذه اللعبة تعمل بـ DirectX 12، والمشغّل المدمج يدعم حتى DirectX 11.\n" \
                                  "شغّلها عبر GameHub أو CrossOver (من «طريقة التشغيل» في صفحة اللعبة)."
@@ -43297,6 +43348,11 @@ def qt_gui():
             if err == "NEED_NWJS":
                 self.install_nwjs_ui(lambda: self.play(p))
                 return
+            if err == NEED_WINE_ALT:
+                self.install_runtime_ui(install_wine_alt, "نسخة Wine الثانية",
+                                        "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
+                                        lambda: self.play(p, True, True), title="المشغّل المدمج")
+                return
             if err == NEED_BUILTIN:
                 self.install_runtime_ui(install_builtin, "المشغّل المدمج",
                                         "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
@@ -43780,9 +43836,19 @@ def qt_gui():
             except OSError:
                 return False
             tries = self.__dict__.setdefault("_wow_retry", {})
-            if not wine_wow64_flake(text) or tries.get(p, 0) >= limit:
+            if not wine_wow64_flake(text):
                 tries.pop(p, None)
                 return False
+            if tries.get(p, 0) >= limit:
+                tries.pop(p, None)
+                e = lib_get(p) or {}
+                if sys.platform != "darwin" or e.get("wine_alt"):
+                    return False
+                # Wine الحالي ينهار مع اللعبة مرة بعد مرة: ننقلها لنسخة Wine الثانية (تُنزَّل أول مرة) ونحاول من جديد
+                lib_set(p, wine_alt=True)
+                self.statusBar().showMessage("Wine ينهار مع هذه اللعبة: أجرّب نسخة Wine ثانية...", 10000)
+                QtCore.QTimer.singleShot(500, lambda pp=p: self.play(pp, True, True))
+                return True
             tries[p] = tries.get(p, 0) + 1
             self.statusBar().showMessage("Wine أغلق اللعبة في أول لحظة (خلل معروف فيه): أعيد تشغيلها (%d من %d)..."
                                          % (tries[p], limit), 8000)
@@ -53476,7 +53542,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 207), ('core/telemetry.py', 488), ('core/safe_archive.py', 742), ('core/arabic_text.py', 889), ('engines/formats_basic.py', 1364), ('engines/renpy_qsp_formats.py', 1888), ('engines/rgss_formats.py', 2628), ('engines/twine_tyrano_godot_formats.py', 3834), ('engines/more_engines.py', 4223), ('engines/web_story.py', 4985), ('engines/gamemaker.py', 5210), ('engines/system4.py', 5790), ('engines/electron_js.py', 6211), ('engines/pgmmv.py', 6669), ('translation/translator.py', 7009), ('engines/presets_detect.py', 7904), ('engines/html_unreal_wolf.py', 8380), ('engines/godot_kirikiri.py', 10073), ('engines/artemis.py', 10895), ('engines/libgdx_java.py', 11221), ('platform/install_patches.py', 11908), ('engines/unity_infile.py', 13109), ('engines/fonts_live_hooks.py', 15089), ('engines/renpy_runtime.py', 16743), ('engines/renpy_web.py', 17748), ('translation/original_mode.py', 17852), ('translation/names_live_server.py', 18001), ('translation/controller.py', 18610), ('library/library.py', 19589), ('library/covers_sgdb.py', 20562), ('library/youtube.py', 21675), ('library/versions_discovery.py', 21817), ('library/stores.py', 22396), ('library/storage.py', 23477), ('library/downloads.py', 23669), ('library/dl_engine.py', 24283), ('library/game_versions.py', 24718), ('library/shops.py', 24896), ('runners/wine_nwjs.py', 25473), ('runners/qsp_mkxp.py', 26363), ('runners/godot_runner.py', 27710), ('runners/love_nw_runner.py', 27852), ('runners/electron_runner.py', 28033), ('support/reports.py', 28150), ('engines/renpy_sdk_xunity.py', 28872), ('translation/arabize_game.py', 29472), ('screen/screen_core.py', 29949), ('ui/cli.py', 32162), ('ui/tk_gui.py', 32232), ('ui/qt_config.py', 32797), ('ui/qt_start.py', 33330), ('ui/widgets_basic.py', 33517), ('ui/widgets_pages.py', 35509), ('bigscreen/big_shelf.py', 37367), ('ui/screen_overlay.py', 37685), ('ui/web_portal.py', 38544), ('ui/main_window.py', 38595), ('bigscreen/main_bigscreen.py', 38946), ('ui/main_library.py', 39086), ('ui/main_game_page.py', 39862), ('ui/main_game_quality.py', 40889), ('ui/main_operations.py', 41054), ('ui/main_downloads.py', 42363), ('ui/main_game_update.py', 42961), ('ui/main_play.py', 43214), ('ui/main_screen.py', 43833), ('update/main_update.py', 44371), ('ui/main_accounts_media.py', 44516), ('ui/main_stores.py', 45312), ('ui/main_shops.py', 46019), ('ui/main_web.py', 46688), ('ui/main_pages.py', 46957), ('ui/main_settings_extra.py', 48076), ('ui/main_nav.py', 48606), ('ui/main_jobs.py', 48816), ('ui/main_editor.py', 49587), ('ui/main_shared.py', 49965), ('bigscreen/gamepad.py', 50291), ('ui/qt_run.py', 51441), ('update/runtime_update.py', 51618), ('update/web_helper.py', 51833), ('update/sync.py', 52372), ('library/shared_library.py', 52602), ('update/icons.py', 53018), ('update/launch.py', 53480)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 208), ('core/telemetry.py', 489), ('core/safe_archive.py', 743), ('core/arabic_text.py', 890), ('engines/formats_basic.py', 1365), ('engines/renpy_qsp_formats.py', 1889), ('engines/rgss_formats.py', 2629), ('engines/twine_tyrano_godot_formats.py', 3835), ('engines/more_engines.py', 4224), ('engines/web_story.py', 4986), ('engines/gamemaker.py', 5211), ('engines/system4.py', 5791), ('engines/electron_js.py', 6212), ('engines/pgmmv.py', 6670), ('translation/translator.py', 7010), ('engines/presets_detect.py', 7905), ('engines/html_unreal_wolf.py', 8381), ('engines/godot_kirikiri.py', 10074), ('engines/artemis.py', 10896), ('engines/libgdx_java.py', 11222), ('platform/install_patches.py', 11909), ('engines/unity_infile.py', 13110), ('engines/fonts_live_hooks.py', 15090), ('engines/renpy_runtime.py', 16744), ('engines/renpy_web.py', 17749), ('translation/original_mode.py', 17853), ('translation/names_live_server.py', 18002), ('translation/controller.py', 18611), ('library/library.py', 19590), ('library/covers_sgdb.py', 20563), ('library/youtube.py', 21676), ('library/versions_discovery.py', 21818), ('library/stores.py', 22397), ('library/storage.py', 23478), ('library/downloads.py', 23670), ('library/dl_engine.py', 24284), ('library/game_versions.py', 24719), ('library/shops.py', 24897), ('runners/wine_nwjs.py', 25474), ('runners/qsp_mkxp.py', 26412), ('runners/godot_runner.py', 27759), ('runners/love_nw_runner.py', 27901), ('runners/electron_runner.py', 28082), ('support/reports.py', 28199), ('engines/renpy_sdk_xunity.py', 28921), ('translation/arabize_game.py', 29523), ('screen/screen_core.py', 30000), ('ui/cli.py', 32213), ('ui/tk_gui.py', 32283), ('ui/qt_config.py', 32848), ('ui/qt_start.py', 33381), ('ui/widgets_basic.py', 33568), ('ui/widgets_pages.py', 35560), ('bigscreen/big_shelf.py', 37418), ('ui/screen_overlay.py', 37736), ('ui/web_portal.py', 38595), ('ui/main_window.py', 38646), ('bigscreen/main_bigscreen.py', 38997), ('ui/main_library.py', 39137), ('ui/main_game_page.py', 39913), ('ui/main_game_quality.py', 40940), ('ui/main_operations.py', 41105), ('ui/main_downloads.py', 42414), ('ui/main_game_update.py', 43012), ('ui/main_play.py', 43265), ('ui/main_screen.py', 43899), ('update/main_update.py', 44437), ('ui/main_accounts_media.py', 44582), ('ui/main_stores.py', 45378), ('ui/main_shops.py', 46085), ('ui/main_web.py', 46754), ('ui/main_pages.py', 47023), ('ui/main_settings_extra.py', 48142), ('ui/main_nav.py', 48672), ('ui/main_jobs.py', 48882), ('ui/main_editor.py', 49653), ('ui/main_shared.py', 50031), ('bigscreen/gamepad.py', 50357), ('ui/qt_run.py', 51507), ('update/runtime_update.py', 51684), ('update/web_helper.py', 51899), ('update/sync.py', 52438), ('library/shared_library.py', 52668), ('update/icons.py', 53084), ('update/launch.py', 53546)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -2317,6 +2317,26 @@ class WineWow64Flake(unittest.TestCase):
         self.assertEqual(APP.wine_version(os.path.join(g, "nowhere", "wine")), "")
 
 
+class WineAltBuild(unittest.TestCase):
+    """Wine 11.18 (Staging) غير مستقر مع ألعاب 32 بت على الماك: بعد محاولتين فاشلتين تنتقل اللعبة لنسخة Wine ثانية
+    (wine-devel الأحدث) تُنزَّل في مجلد البرنامج، ويُحفظ لكل لعبة ما نجح معها."""
+
+    def test_pick_alt_for_flagged_game(self):
+        alt = os.path.join(APP.CACHE_DIR, "wine-alt", "Wine Devel.app", "Contents", "Resources", "wine", "bin")
+        os.makedirs(alt, exist_ok=True)
+        self.addCleanup(shutil.rmtree, os.path.join(APP.CACHE_DIR, "wine-alt"), True)
+        _write(os.path.join(alt, "wine"), "")
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        self.assertEqual(APP.find_wine_alt(), os.path.join(alt, "wine"))
+        self.assertEqual(APP.builtin_wine_for({"path": g}, "/main/wine"), "/main/wine")
+        self.assertEqual(APP.builtin_wine_for({"path": g, "wine_alt": True}, "/main/wine"), os.path.join(alt, "wine"))
+        shutil.rmtree(os.path.join(APP.CACHE_DIR, "wine-alt"), True)
+        self.assertIsNone(APP.find_wine_alt())
+        self.assertIsNone(APP.builtin_wine_for({"path": g, "wine_alt": True}, "/main/wine"))  # تحتاج تنزيلاً
+        self.assertIn("wine-devel-", APP.WINE_ALT_URL)
+
+
 class LetterAndTagLeftovers(unittest.TestCase):
     """لقطة Stuck at Home (5.128.1): «أنت حقًا صأ سعيد برؤيتي». المترجم ترك «are» بين وسمَي <i> بالإنجليزي (82 من 1825
     سطراً فيها وسوم)، ثم ترجم XUnity كل حرف منها وحده (a=أ، r=ص)، لأن اللعبة ترسم الحوار حرفاً حرفاً."""
