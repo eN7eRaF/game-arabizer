@@ -1658,6 +1658,43 @@ class LibContentRoot(unittest.TestCase):
         self.assertEqual(len(same), 1, same)
         self.assertEqual(same[0]["done"], 6)
 
+    def test_stored_duplicates_merge_on_load(self):
+        """تقارير ستيم دك 5.131.2 (library_same_game.json): النسختان محفوظتان في المكتبة من قبل، فلا تُدمجان
+        إلا بإعادة التعريب. ‎~/.steam/steam‎ رابط إلى ‎~/.local/share/Steam‎ (Digimon)، وألعاب WOLF أُضيفت قديماً
+        بمجلد Data ثم بمجلد اللعبة (Sister Travel). المكتبة تعرض لعبة واحدة لكل منها بلا أي تعريب."""
+        share = os.path.join(HOME, "dk", ".local", "share", "Steam")
+        game = os.path.join(share, "steamapps", "common", "Digimon")
+        os.makedirs(game, exist_ok=True)
+        steam = os.path.join(HOME, "dk", ".steam")
+        os.makedirs(steam, exist_ok=True)
+        if not os.path.exists(os.path.join(steam, "steam")):
+            os.symlink(share, os.path.join(steam, "steam"))
+        via = os.path.join(steam, "steam", "steamapps", "common", "Digimon")
+        wolf = os.path.join(HOME, "dk", "sd", "steamapps", "common", "Sister")
+        os.makedirs(os.path.join(wolf, "Data"), exist_ok=True)
+        keep = [x for x in APP.lib_load() if "/dk/" not in x.get("path", "").replace("\\", "/")]
+        APP.lib_save(keep + [
+            {"name": "Digimon", "path": game, "engine": "unity", "total": 0, "done": 0, "added": 200.0,
+             "appid": "871980"},
+            {"name": "Digimon", "path": via, "engine": "unity", "total": 39, "done": 39, "added": 100.0,
+             "appid": "871980", "playtime": 50.0},
+            {"name": "Sister", "path": wolf, "engine": "wolf", "total": 9944, "done": 27, "added": 300.0,
+             "appid": "959890"},
+            {"name": "Sister", "path": os.path.join(wolf, "Data"), "engine": "wolf", "total": 10193,
+             "done": 10193, "added": 150.0, "appid": "959890", "screen_tr": False},
+            {"name": "Other", "path": os.path.join(wolf, "Data", "Other"), "engine": "wolf", "appid": "1"},
+        ])
+        items = APP.lib_load()
+        dig = [x for x in items if x.get("appid") == "871980"]
+        self.assertEqual(len(dig), 1, dig)
+        self.assertEqual((dig[0]["done"], dig[0].get("playtime")), (39, 50.0))
+        sis = [x for x in items if x.get("appid") == "959890"]
+        self.assertEqual(len(sis), 1, sis)
+        self.assertEqual(os.path.abspath(sis[0]["path"]), os.path.abspath(wolf))  # مجلد اللعبة لا Data
+        self.assertIs(sis[0].get("screen_tr"), False)
+        self.assertEqual(len([x for x in items if x.get("appid") == "1"]), 1)  # لعبة أخرى داخل المجلد تبقى
+        APP.lib_save(keep)
+
 class ReportNote(unittest.TestCase):
     """وصف المستخدم ونوع المشكلة وصوره تدخل التقرير، ويعرضها report_summary أولاً."""
 

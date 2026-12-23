@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.131.2"
+VERSION = "5.131.3"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.131.3", "date": "2026-12-24", "items": [
+        "المكتبة: الألعاب التي ظهرت مرتين (خاصة في ستيم دك) صارت لعبة واحدة تلقائياً، بتعريبها ووقت لعبها، بلا إعادة تعريب.",
+    ]},
     {"v": "5.131.2", "date": "2026-12-24", "items": [
         "ستيم دك: لوحة المفاتيح على الشاشة بترتيب لوحة المفاتيح المعتاد (العربية 101 وQWERTY، مع «لا» وذ في مكانيهما)، بعرض الشاشة في أسفلها كلوحة ستيم دك، وأزرارها مثلها: Ⓧ حذف، Ⓨ مسافة، Ⓑ إغلاق، ☰ إدخال، وL1 عربي/English.",
     ]},
@@ -19599,27 +19602,55 @@ def actor_words_sync(info, proj, cb=None):
 
 
 # ---------------- مكتبة الألعاب ----------------
+def _lib_key(path):
+    """مفتاح المجلد الحقيقي: ستيم دك يصل للمجلد نفسه بمسارين (‎~/.steam/steam‎ رابط إلى ‎~/.local/share/Steam‎،
+    وبطاقة الذاكرة ‎/run/media/mmcblk0p1‎ و ‎/run/media/deck/<الاسم>‎)."""
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except (OSError, ValueError):
+        return os.path.normcase(os.path.abspath(path))
+
+
+def _lib_merge(cur, e):
+    """نُبقي الأقدم (فيه تاريخ التعريب ومساره) ونكمل ناقصه من الأحدث."""
+    a, b = (cur, e) if (cur.get("added") or 0) <= (e.get("added") or 0) else (e, cur)
+    m = dict(b)
+    m.update({x: y for x, y in a.items() if y not in (None, "", 0) or x not in m})
+    for f in ("total", "done"):
+        m[f] = max(a.get(f) or 0, b.get(f) or 0)
+    if a.get("moved_from") and a.get("name") == os.path.basename(a["moved_from"]) and b.get("name"):
+        m["name"] = b["name"]  # الاسم القديم كان اسم المجلد القديم: نأخذ الجديد
+    return m
+
+
 def _lib_dedupe(items):
-    """يدمج المدخلات المكررة لنفس المجلد (تحدث إن أُضيفت اللعبة من مكانها الجديد قبل تتبّع نقلها):
-    نُبقي الأقدم (فيه تاريخ التعريب) ونكمل ناقصه من الأحدث."""
+    """يدمج المدخلات المكررة لنفس اللعبة: نفس المجلد بمسارين أو أكثر (نقل اللعبة، روابط ستيم دك)، ومجلد Data
+    الذي أضافته إصدارات قديمة لألعاب WOLF مع مجلد اللعبة نفسها (نفس appid) ← لعبة واحدة بمسار مجلدها."""
     seen, out = {}, []
     for e in items:
-        k = os.path.abspath(e.get("path", "")) if e.get("path") else None
+        k = _lib_key(e["path"]) if e.get("path") else None
         if not k or k not in seen:
             if k:
                 seen[k] = len(out)
             out.append(e)
             continue
-        cur = out[seen[k]]
-        a, b = (cur, e) if (cur.get("added") or 0) <= (e.get("added") or 0) else (e, cur)
-        m = dict(b)
-        m.update({x: y for x, y in a.items() if y not in (None, "", 0) or x not in m})
-        for f in ("total", "done"):
-            m[f] = max(a.get(f) or 0, b.get(f) or 0)
-        if a.get("moved_from") and a.get("name") == os.path.basename(a["moved_from"]) and b.get("name"):
-            m["name"] = b["name"]  # الاسم القديم كان اسم المجلد القديم: نأخذ الجديد
-        out[seen[k]] = m
-    return out
+        out[seen[k]] = _lib_merge(out[seen[k]], e)
+    drop = set()
+    for i, e in enumerate(out):
+        if not e.get("path"):
+            continue
+        j = seen.get(os.path.dirname(_lib_key(e["path"])))
+        if j is None or j == i or j in drop:
+            continue
+        up = out[j]
+        same = (e.get("appid") and str(e.get("appid")) == str(up.get("appid") or "")) or \
+            (not e.get("appid") and not up.get("appid") and e.get("name") and e.get("name") == up.get("name"))
+        if same:
+            m = _lib_merge(up, e)
+            m["path"] = up["path"]
+            out[j] = m
+            drop.add(i)
+    return [e for i, e in enumerate(out) if i not in drop]
 
 
 _LIB_CACHE = [None, None]  # (mtime_ns، الحجم) ← المكتبة المقروءة
@@ -53659,7 +53690,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 219), ('core/telemetry.py', 500), ('core/safe_archive.py', 754), ('core/arabic_text.py', 901), ('engines/formats_basic.py', 1376), ('engines/renpy_qsp_formats.py', 1900), ('engines/rgss_formats.py', 2640), ('engines/twine_tyrano_godot_formats.py', 3846), ('engines/more_engines.py', 4235), ('engines/web_story.py', 4997), ('engines/gamemaker.py', 5222), ('engines/system4.py', 5802), ('engines/electron_js.py', 6223), ('engines/pgmmv.py', 6681), ('translation/translator.py', 7021), ('engines/presets_detect.py', 7916), ('engines/html_unreal_wolf.py', 8392), ('engines/godot_kirikiri.py', 10085), ('engines/artemis.py', 10907), ('engines/libgdx_java.py', 11233), ('platform/install_patches.py', 11920), ('engines/unity_infile.py', 13121), ('engines/fonts_live_hooks.py', 15101), ('engines/renpy_runtime.py', 16755), ('engines/renpy_web.py', 17760), ('translation/original_mode.py', 17864), ('translation/names_live_server.py', 18013), ('translation/controller.py', 18622), ('library/library.py', 19601), ('library/covers_sgdb.py', 20586), ('library/youtube.py', 21699), ('library/versions_discovery.py', 21841), ('library/stores.py', 22420), ('library/storage.py', 23501), ('library/downloads.py', 23693), ('library/dl_engine.py', 24307), ('library/game_versions.py', 24742), ('library/shops.py', 24920), ('runners/wine_nwjs.py', 25497), ('runners/qsp_mkxp.py', 26435), ('runners/godot_runner.py', 27782), ('runners/love_nw_runner.py', 27924), ('runners/electron_runner.py', 28105), ('support/reports.py', 28222), ('engines/renpy_sdk_xunity.py', 28955), ('translation/arabize_game.py', 29557), ('screen/screen_core.py', 30034), ('ui/cli.py', 32247), ('ui/tk_gui.py', 32317), ('ui/qt_config.py', 32882), ('ui/qt_start.py', 33415), ('ui/widgets_basic.py', 33603), ('ui/widgets_pages.py', 35595), ('bigscreen/big_shelf.py', 37453), ('ui/screen_overlay.py', 37771), ('ui/web_portal.py', 38630), ('ui/main_window.py', 38681), ('bigscreen/main_bigscreen.py', 39032), ('ui/main_library.py', 39172), ('ui/main_game_page.py', 39966), ('ui/main_game_quality.py', 40993), ('ui/main_operations.py', 41158), ('ui/main_downloads.py', 42476), ('ui/main_game_update.py', 43074), ('ui/main_play.py', 43327), ('ui/main_screen.py', 43984), ('update/main_update.py', 44531), ('ui/main_accounts_media.py', 44676), ('ui/main_stores.py', 45472), ('ui/main_shops.py', 46179), ('ui/main_web.py', 46848), ('ui/main_pages.py', 47117), ('ui/main_settings_extra.py', 48236), ('ui/main_nav.py', 48766), ('ui/main_jobs.py', 48976), ('ui/main_editor.py', 49747), ('ui/main_shared.py', 50125), ('bigscreen/gamepad.py', 50451), ('ui/qt_run.py', 51624), ('update/runtime_update.py', 51801), ('update/web_helper.py', 52016), ('update/sync.py', 52555), ('library/shared_library.py', 52785), ('update/icons.py', 53201), ('update/launch.py', 53663)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 222), ('core/telemetry.py', 503), ('core/safe_archive.py', 757), ('core/arabic_text.py', 904), ('engines/formats_basic.py', 1379), ('engines/renpy_qsp_formats.py', 1903), ('engines/rgss_formats.py', 2643), ('engines/twine_tyrano_godot_formats.py', 3849), ('engines/more_engines.py', 4238), ('engines/web_story.py', 5000), ('engines/gamemaker.py', 5225), ('engines/system4.py', 5805), ('engines/electron_js.py', 6226), ('engines/pgmmv.py', 6684), ('translation/translator.py', 7024), ('engines/presets_detect.py', 7919), ('engines/html_unreal_wolf.py', 8395), ('engines/godot_kirikiri.py', 10088), ('engines/artemis.py', 10910), ('engines/libgdx_java.py', 11236), ('platform/install_patches.py', 11923), ('engines/unity_infile.py', 13124), ('engines/fonts_live_hooks.py', 15104), ('engines/renpy_runtime.py', 16758), ('engines/renpy_web.py', 17763), ('translation/original_mode.py', 17867), ('translation/names_live_server.py', 18016), ('translation/controller.py', 18625), ('library/library.py', 19604), ('library/covers_sgdb.py', 20617), ('library/youtube.py', 21730), ('library/versions_discovery.py', 21872), ('library/stores.py', 22451), ('library/storage.py', 23532), ('library/downloads.py', 23724), ('library/dl_engine.py', 24338), ('library/game_versions.py', 24773), ('library/shops.py', 24951), ('runners/wine_nwjs.py', 25528), ('runners/qsp_mkxp.py', 26466), ('runners/godot_runner.py', 27813), ('runners/love_nw_runner.py', 27955), ('runners/electron_runner.py', 28136), ('support/reports.py', 28253), ('engines/renpy_sdk_xunity.py', 28986), ('translation/arabize_game.py', 29588), ('screen/screen_core.py', 30065), ('ui/cli.py', 32278), ('ui/tk_gui.py', 32348), ('ui/qt_config.py', 32913), ('ui/qt_start.py', 33446), ('ui/widgets_basic.py', 33634), ('ui/widgets_pages.py', 35626), ('bigscreen/big_shelf.py', 37484), ('ui/screen_overlay.py', 37802), ('ui/web_portal.py', 38661), ('ui/main_window.py', 38712), ('bigscreen/main_bigscreen.py', 39063), ('ui/main_library.py', 39203), ('ui/main_game_page.py', 39997), ('ui/main_game_quality.py', 41024), ('ui/main_operations.py', 41189), ('ui/main_downloads.py', 42507), ('ui/main_game_update.py', 43105), ('ui/main_play.py', 43358), ('ui/main_screen.py', 44015), ('update/main_update.py', 44562), ('ui/main_accounts_media.py', 44707), ('ui/main_stores.py', 45503), ('ui/main_shops.py', 46210), ('ui/main_web.py', 46879), ('ui/main_pages.py', 47148), ('ui/main_settings_extra.py', 48267), ('ui/main_nav.py', 48797), ('ui/main_jobs.py', 49007), ('ui/main_editor.py', 49778), ('ui/main_shared.py', 50156), ('bigscreen/gamepad.py', 50482), ('ui/qt_run.py', 51655), ('update/runtime_update.py', 51832), ('update/web_helper.py', 52047), ('update/sync.py', 52586), ('library/shared_library.py', 52816), ('update/icons.py', 53232), ('update/launch.py', 53694)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
