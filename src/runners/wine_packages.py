@@ -228,6 +228,8 @@ def _wine_redist_file(src, progress=None, step=print, arch="x86"):
 
 
 def _wine_env_for(prefix):
+    if os.path.abspath(prefix) == os.path.abspath(steamwin_prefix()):  # بيئة ستيم: Wine الخاص بها ومكتباته
+        return wine_no_debugger(steamwin_env())
     env = os.environ.copy()
     env["WINEPREFIX"] = prefix
     env["WINEDEBUG"] = "-all"

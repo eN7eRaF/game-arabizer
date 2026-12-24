@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.137.0"
+VERSION = "5.137.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.137.1", "date": "2026-12-24", "items": [
+        "ستيم لويندوز على الماك: نافذته كانت سوداء لأن نسخة Wine العادية لا ترسم واجهة ستيم. صار يعمل على محرك Sikarugir (فيه تعديلات CrossOver لستيم) مع مكتبات الخطوط والتشفير، فتظهر شاشة الدخول كاملة برمز QR. يُنزَّل مرة واحدة (حوالي 270 ميغابايت)، ولبيئة ستيم وحدها؛ بقية ألعابك كما هي.",
+    ]},
     {"v": "5.137.0", "date": "2026-12-24", "items": [
         "الماك: دخول ستيم صار معالجاً من ثلاث صفحات يشرح كل خطوة: حسابك (الاسم وكلمة المرور) ← تأكيد الدخول (موافقة الجوال أو الرمز، ثم عدد ألعابك) ← تشغيل الألعاب المحمية (يجهّز ستيم لويندوز ويفتحه باسمك لتمسح رمز QR). كل شيء جاهز من أول جلسة.",
         "أول لعبة محمية بلا ستيم لويندوز تفتح المعالج على صفحته الثالثة مباشرة.",
@@ -26154,7 +26157,11 @@ GST_PKG_URL = "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.5/gstreamer-1
 
 def find_wine_alt():
     """wine من النسخة الثانية في مجلد البرنامج، أو None."""
-    base = os.path.join(CACHE_DIR, "wine-alt")
+    return _find_wine_in(os.path.join(CACHE_DIR, "wine-alt"))
+
+
+def _find_wine_in(base):
+    """wine داخل تطبيق Wine (‎.app‎) في مجلد، أو None."""
     try:
         apps = sorted(n for n in os.listdir(base) if n.endswith(".app"))
     except OSError:
@@ -26177,8 +26184,20 @@ def builtin_wine_for(entry, wine):
 def install_wine_alt(progress=None, step=print):
     """ينزّل نسخة Wine الثانية (حوالي 215 ميغابايت، مرة واحدة) إلى مجلد البرنامج ويزيل حظر macOS عنها."""
     step("⏳ تحميل نسخة Wine ثانية (wine-devel %s، حوالي 215 ميغابايت)..." % WINE_ALT_TAG)
-    arc = download(WINE_ALT_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_ALT_URL)), progress)
-    dest = os.path.join(CACHE_DIR, "wine-alt")
+    _install_wine_build([WINE_ALT_URL], os.path.join(CACHE_DIR, "wine-alt"), "نسخة Wine الثانية", progress, step)
+
+
+def _install_wine_build(urls, dest, title, progress=None, step=print):
+    """ينزّل تطبيق Wine من Gcenx (أول رابط يعمل: أسماء الملفات تغيرت osx64 ← macos-x64) إلى dest ويزيل حظر macOS."""
+    arc, last = None, None
+    for u in urls:
+        try:
+            arc = download(u, os.path.join(CACHE_DIR, "downloads", os.path.basename(u)), progress)
+            break
+        except Exception as ex:  # noqa — الرابط التالي
+            last = ex
+    if not arc:
+        raise RuntimeError("تعذّر تحميل %s: %s" % (title, last))
     os.makedirs(dest, exist_ok=True)
     step("⏳ فك الضغط...")
     safe_extract(arc, dest)
@@ -26189,8 +26208,8 @@ def install_wine_alt(progress=None, step=print):
     for n in os.listdir(dest):
         if n.endswith(".app"):
             _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", os.path.join(dest, n)], 120)
-    if not find_wine_alt():
-        raise RuntimeError("لم تكتمل نسخة Wine الثانية")
+    if not _find_wine_in(dest):
+        raise RuntimeError("لم يكتمل تثبيت %s" % title)
 
 
 def wine_prefix():
@@ -27099,6 +27118,8 @@ def _wine_redist_file(src, progress=None, step=print, arch="x86"):
 
 
 def _wine_env_for(prefix):
+    if os.path.abspath(prefix) == os.path.abspath(steamwin_prefix()):  # بيئة ستيم: Wine الخاص بها ومكتباته
+        return wine_no_debugger(steamwin_env())
     env = os.environ.copy()
     env["WINEPREFIX"] = prefix
     env["WINEDEBUG"] = "-all"
@@ -27249,6 +27270,14 @@ def builtin_install_for(root, names, progress=None, step=print):
 # تنهار («Callback dispatcher is not initialized»). كما يفعل GameHub وCrossOver: ستيم لويندوز الرسمي في بيئة Wine مشتركة،
 # واللعبة تُشغَّل منه (‎-applaunch‎) فتجده. ملفات اللعبة تبقى في مكانها (~/Games/Steam): مكتبة ستيم صغيرة فيها رابط
 # لمجلدها وملف appmanifest الذي كتبه SteamCMD. لا شيء من حماية ستيم يُتجاوز: اللاعب يدخل بحسابه في ستيم نفسه.
+# Wine لستيم: نسخ Gcenx ‏11.x (ومنها 11.18 الأساسي) بلا رقع CrossOver الخاصة بستيم، فظهرت نافذته سوداء (5.136.0
+# و5.137.0 على جهاز المستخدم). جُرّب على جهازه (Claude Code، 2026-12-24): محرك Sikarugir ‏10.0 (خليفة Wineskin، من
+# Gcenx، فيه رقع CrossOver) مع مكتبات قالبه (FreeType للخطوط وGnuTLS للتشفير) ← شاشة دخول ستيم كاملة برمز QR.
+# بلا مكتبات القالب: نص مفقود ورمز QR لا يكتمل («bcrypt: no encryption support»). يُستعمل لبيئة ستيم وحدها.
+STEAMWIN_ENGINE = ("https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineSikarugir10.0_8.tar.xz",
+                   "2a6bcf2a3bf13cddf825599b6bc1e3659cbf71e1282c6d77141a92f6ac8d4c68")
+STEAMWIN_TEMPLATE = ("https://github.com/Sikarugir-App/Wrapper/releases/download/v1.0/Template-1.0.31.tar.xz",
+                     "39f8d3ee1bfbb6f106cddef7a6106159b49d4ac5427e7f138f1284e7091a81f5")
 STEAMWIN_SETUP_URL = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"
 NEED_STEAMWIN = "NEED_STEAMWIN"
 STEAMWIN_CEF = ["-no-cef-sandbox", "-cef-disable-gpu", "-cef-disable-gpu-compositing", "-cef-disable-d3d11"]
@@ -27291,7 +27320,65 @@ def vdf_dump(d, ind=0):
 
 
 def steamwin_prefix():
-    return os.path.join(CACHE_DIR, "wine-games", "_steam")
+    # ‏_steam القديمة (Wine 11.18، نافذة سوداء) تبقى كما هي؛ هذه جديدة لـ Wine 10.20
+    return os.path.join(CACHE_DIR, "wine-games", "_steam-cx")
+
+
+def _steamwin_wine_dir():
+    return os.path.join(CACHE_DIR, "wine-steam")
+
+
+def steamwin_wine():
+    """wine الخاص ببيئة ستيم (محرك Sikarugir)، أو None إن لم يُنزَّل."""
+    w = os.path.join(_steamwin_wine_dir(), "wswine.bundle", "bin", "wine")
+    return w if os.path.isfile(w) and os.path.isdir(_steamwin_frameworks()) else None
+
+
+def _steamwin_frameworks():
+    d = _steamwin_wine_dir()
+    try:
+        app = next((n for n in os.listdir(d) if n.startswith("Template") and n.endswith(".app")), "")
+    except OSError:
+        app = ""
+    return os.path.join(d, app, "Contents", "Frameworks") if app else os.path.join(d, "-")
+
+
+def steamwin_env():
+    """بيئة تشغيل Wine الخاص بستيم: بيئته، ومكتبات القالب (الخطوط والتشفير)."""
+    env = os.environ.copy()
+    env["WINEPREFIX"] = steamwin_prefix()
+    env.pop("WINEDLLOVERRIDES", None)
+    env["DYLD_FALLBACK_LIBRARY_PATH"] = _steamwin_frameworks() + ":/usr/lib"
+    env.setdefault("WINEDEBUG", "-all")
+    return env
+
+
+def install_wine_steam(progress=None, step=print):
+    """ينزّل محرك Sikarugir وقالبه (حوالي 270 ميغابايت، مرة واحدة) ويتحقق من بصمتيهما."""
+    import hashlib
+    import shutil
+    dest = _steamwin_wine_dir()
+    shutil.rmtree(dest, True)
+    os.makedirs(dest, exist_ok=True)
+    for (url, sha), what in ((STEAMWIN_ENGINE, "محرك Wine لستيم"), (STEAMWIN_TEMPLATE, "مكتبات الخطوط والتشفير")):
+        step("⏳ تحميل %s (مرة واحدة)..." % what)
+        arc = download(url, os.path.join(CACHE_DIR, "downloads", os.path.basename(url)), progress)
+        h = hashlib.sha256()
+        with open(arc, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                h.update(blk)
+        if h.hexdigest() != sha:
+            os.remove(arc)
+            raise RuntimeError("ملف %s المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم" % what)
+        step("⏳ فك %s..." % what)
+        safe_extract(arc, dest)
+        try:
+            os.remove(arc)
+        except OSError:
+            pass
+    _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", dest], 300)
+    if not steamwin_wine():
+        raise RuntimeError("لم يكتمل تثبيت Wine الخاص بستيم")
 
 
 def steamwin_library():
@@ -27304,7 +27391,7 @@ def steamwin_dir():
 
 
 def steamwin_installed():
-    return os.path.isfile(os.path.join(steamwin_dir(), "steam.exe"))
+    return bool(steamwin_wine()) and os.path.isfile(os.path.join(steamwin_dir(), "steam.exe"))
 
 
 def steamwin_logged_in():
@@ -27319,7 +27406,7 @@ def steamwin_logged_in():
     return max(best)[1] if best else ""
 
 
-STEAMWIN_UI_EXES = ("steam.exe", "steamwebhelper.exe", "steamservice.exe", "steamerrorreporter.exe",
+STEAMWIN_UI_EXES = ("steam.exe", "steamwebhelper.exe", "steamservice.exe", "steamsysinfo.exe", "steamerrorreporter.exe",
                     "steamerrorreporter64.exe", "gldriverquery.exe", "gldriverquery64.exe", "vulkandriverquery.exe",
                     "vulkandriverquery64.exe")
 
@@ -27337,25 +27424,25 @@ def steamwin_reg_text():
 
 def steamwin_command(args):
     """(الأمر، البيئة) لتشغيل ستيم لويندوز. DXVK وإضافات التعريب في سجل البيئة (steamwin_reg_text)، لا هنا."""
-    wine, dxvk = builtin_ready()
-    env = os.environ.copy()
-    env["WINEPREFIX"] = steamwin_prefix()
-    env.pop("WINEDLLOVERRIDES", None)
-    env.setdefault("WINEDEBUG", "-all")
+    wine = steamwin_wine()
+    if not wine:
+        raise RuntimeError("Wine الخاص بستيم غير مثبّت")
+    env = steamwin_env()
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
     wine_no_debugger(env)
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 
 
-STEAMWIN_REG_VER = "2"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
+STEAMWIN_REG_VER = "3"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
 
 
 def _steamwin_prepare():
     """DXVK والخطوط وإعدادات السجل في بيئة ستيم. يعيد True إن كُتب السجل من جديد (ستيم المفتوح يجب أن يُعاد)."""
     import shutil
     r = builtin_ready()
-    if not r:
+    wine = steamwin_wine()
+    if not r or not wine:
         return False
     changed = False
     mark = os.path.join(steamwin_prefix(), "arabizer_reg.txt")
@@ -27367,10 +27454,8 @@ def _steamwin_prepare():
         rf = os.path.join(steamwin_prefix(), "arabizer.reg")
         with open(rf, "w", encoding="utf-8") as f:
             f.write(steamwin_reg_text())
-        env = os.environ.copy()
-        env["WINEPREFIX"] = steamwin_prefix()
-        env["WINEDEBUG"] = "-all"
-        _run([r[0], "regedit", "/S", _winpath(rf)], 120, env)
+        env = steamwin_env()
+        _run([wine, "regedit", "/S", _winpath(rf)], 120, env)
         with open(mark, "w", encoding="utf-8") as f:
             f.write(STEAMWIN_REG_VER)
         changed = True
@@ -27388,14 +27473,12 @@ def _steamwin_prepare():
 
 def install_steamwin(progress=None, step=print):
     """يثبّت ستيم لويندوز الرسمي في بيئة مشتركة (مرة واحدة)."""
-    r = builtin_ready()
-    if not r:
+    if not builtin_ready():
         raise RuntimeError("المشغّل المدمج غير مجهّز")
-    wine = r[0]
-    env = os.environ.copy()
-    env["WINEPREFIX"] = steamwin_prefix()
-    env["WINEDEBUG"] = "-all"
-    wine_no_debugger(env)
+    if not steamwin_wine():
+        install_wine_steam(progress, step)
+    wine = steamwin_wine()
+    env = wine_no_debugger(steamwin_env())
     os.makedirs(steamwin_prefix(), exist_ok=True)
     if not os.path.isfile(os.path.join(steamwin_prefix(), "system.reg")):
         step("⏳ تجهيز بيئة ستيم...")
@@ -27409,20 +27492,17 @@ def install_steamwin(progress=None, step=print):
     step("⏳ تثبيت ستيم لويندوز...")
     _run([wine, setup, "/S"], 900, env)
     _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, env)
-    if not steamwin_installed():
+    if not os.path.isfile(os.path.join(steamwin_dir(), "steam.exe")):
         raise RuntimeError("لم يكتمل تثبيت ستيم لويندوز")
     _steamwin_prepare()
 
 
 def steamwin_set_user(user):
     """اسم الحساب مكتوب مسبقاً في نافذة دخول ستيم لويندوز (AutoLoginUser)، فيبقى مسح رمز QR أو الموافقة فقط."""
-    r = builtin_ready()
-    if not r or not user:
+    wine = steamwin_wine()
+    if not wine or not user:
         return
-    env = os.environ.copy()
-    env["WINEPREFIX"] = steamwin_prefix()
-    env["WINEDEBUG"] = "-all"
-    _run([r[0], "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, env)
+    _run([wine, "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, steamwin_env())
 
 
 def steamwin_adopt(game_dir, appid):
@@ -45268,7 +45348,7 @@ def qt_gui():
             r = builtin_ready()
             if not r:
                 return self.play(p)
-            wine = builtin_wine_for(e, r[0]) or r[0]
+            wine = steamwin_wine() or r[0]  # الحزم في بيئة ستيم بـ Wine الخاص بها
             needs = builtin_package_needs(e, wine, steamwin_prefix())
             if needs:
                 self.install_runtime_ui(lambda pr, st: wine_install_packages(wine, steamwin_prefix(), needs, pr, st, p),
@@ -55510,7 +55590,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 257), ('core/telemetry.py', 538), ('core/safe_archive.py', 792), ('core/arabic_text.py', 939), ('engines/formats_basic.py', 1414), ('engines/renpy_qsp_formats.py', 1938), ('engines/rgss_formats.py', 2678), ('engines/twine_tyrano_godot_formats.py', 3884), ('engines/more_engines.py', 4273), ('engines/web_story.py', 5035), ('engines/gamemaker.py', 5260), ('engines/system4.py', 5840), ('engines/electron_js.py', 6261), ('engines/pgmmv.py', 6719), ('translation/translator.py', 7059), ('engines/presets_detect.py', 7954), ('engines/html_unreal_wolf.py', 8430), ('engines/godot_kirikiri.py', 10123), ('engines/artemis.py', 10945), ('engines/libgdx_java.py', 11271), ('platform/install_patches.py', 11958), ('engines/unity_infile.py', 13159), ('engines/fonts_live_hooks.py', 15139), ('engines/renpy_runtime.py', 16793), ('engines/renpy_web.py', 17798), ('translation/original_mode.py', 17902), ('translation/names_live_server.py', 18051), ('translation/controller.py', 18660), ('library/library.py', 19639), ('library/covers_sgdb.py', 20652), ('library/youtube.py', 21765), ('library/versions_discovery.py', 21907), ('library/stores.py', 22486), ('library/storage.py', 23616), ('library/downloads.py', 23808), ('library/steamcmd.py', 24432), ('library/dl_engine.py', 24745), ('library/game_versions.py', 25180), ('library/shops.py', 25358), ('runners/wine_nwjs.py', 25935), ('runners/wine_packages.py', 26873), ('runners/steam_windows.py', 27247), ('runners/qsp_mkxp.py', 27513), ('runners/godot_runner.py', 28860), ('runners/love_nw_runner.py', 29002), ('runners/electron_runner.py', 29183), ('support/reports.py', 29300), ('engines/renpy_sdk_xunity.py', 30115), ('translation/arabize_game.py', 30725), ('screen/screen_core.py', 31202), ('ui/cli.py', 33416), ('ui/tk_gui.py', 33486), ('ui/qt_config.py', 34051), ('ui/qt_start.py', 34584), ('ui/widgets_basic.py', 34773), ('ui/widgets_pages.py', 36765), ('bigscreen/big_shelf.py', 38623), ('ui/screen_overlay.py', 38941), ('ui/web_portal.py', 39800), ('ui/main_window.py', 39851), ('bigscreen/main_bigscreen.py', 40202), ('ui/main_library.py', 40342), ('ui/main_game_page.py', 41136), ('ui/main_game_quality.py', 42163), ('ui/main_operations.py', 42328), ('ui/main_downloads.py', 43648), ('ui/main_game_update.py', 44251), ('ui/main_play.py', 44504), ('ui/main_screen.py', 45297), ('update/main_update.py', 45942), ('ui/main_accounts_media.py', 46087), ('ui/main_stores.py', 46887), ('ui/main_shops.py', 47939), ('ui/main_web.py', 48608), ('ui/main_pages.py', 48877), ('ui/main_settings_extra.py', 49996), ('ui/main_nav.py', 50560), ('ui/main_jobs.py', 50770), ('ui/main_editor.py', 51541), ('ui/main_shared.py', 51921), ('bigscreen/gamepad.py', 52247), ('ui/qt_run.py', 53475), ('update/runtime_update.py', 53652), ('update/web_helper.py', 53867), ('update/sync.py', 54406), ('library/shared_library.py', 54636), ('update/icons.py', 55052), ('update/launch.py', 55514)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 260), ('core/telemetry.py', 541), ('core/safe_archive.py', 795), ('core/arabic_text.py', 942), ('engines/formats_basic.py', 1417), ('engines/renpy_qsp_formats.py', 1941), ('engines/rgss_formats.py', 2681), ('engines/twine_tyrano_godot_formats.py', 3887), ('engines/more_engines.py', 4276), ('engines/web_story.py', 5038), ('engines/gamemaker.py', 5263), ('engines/system4.py', 5843), ('engines/electron_js.py', 6264), ('engines/pgmmv.py', 6722), ('translation/translator.py', 7062), ('engines/presets_detect.py', 7957), ('engines/html_unreal_wolf.py', 8433), ('engines/godot_kirikiri.py', 10126), ('engines/artemis.py', 10948), ('engines/libgdx_java.py', 11274), ('platform/install_patches.py', 11961), ('engines/unity_infile.py', 13162), ('engines/fonts_live_hooks.py', 15142), ('engines/renpy_runtime.py', 16796), ('engines/renpy_web.py', 17801), ('translation/original_mode.py', 17905), ('translation/names_live_server.py', 18054), ('translation/controller.py', 18663), ('library/library.py', 19642), ('library/covers_sgdb.py', 20655), ('library/youtube.py', 21768), ('library/versions_discovery.py', 21910), ('library/stores.py', 22489), ('library/storage.py', 23619), ('library/downloads.py', 23811), ('library/steamcmd.py', 24435), ('library/dl_engine.py', 24748), ('library/game_versions.py', 25183), ('library/shops.py', 25361), ('runners/wine_nwjs.py', 25938), ('runners/wine_packages.py', 26892), ('runners/steam_windows.py', 27268), ('runners/qsp_mkxp.py', 27593), ('runners/godot_runner.py', 28940), ('runners/love_nw_runner.py', 29082), ('runners/electron_runner.py', 29263), ('support/reports.py', 29380), ('engines/renpy_sdk_xunity.py', 30195), ('translation/arabize_game.py', 30805), ('screen/screen_core.py', 31282), ('ui/cli.py', 33496), ('ui/tk_gui.py', 33566), ('ui/qt_config.py', 34131), ('ui/qt_start.py', 34664), ('ui/widgets_basic.py', 34853), ('ui/widgets_pages.py', 36845), ('bigscreen/big_shelf.py', 38703), ('ui/screen_overlay.py', 39021), ('ui/web_portal.py', 39880), ('ui/main_window.py', 39931), ('bigscreen/main_bigscreen.py', 40282), ('ui/main_library.py', 40422), ('ui/main_game_page.py', 41216), ('ui/main_game_quality.py', 42243), ('ui/main_operations.py', 42408), ('ui/main_downloads.py', 43728), ('ui/main_game_update.py', 44331), ('ui/main_play.py', 44584), ('ui/main_screen.py', 45377), ('update/main_update.py', 46022), ('ui/main_accounts_media.py', 46167), ('ui/main_stores.py', 46967), ('ui/main_shops.py', 48019), ('ui/main_web.py', 48688), ('ui/main_pages.py', 48957), ('ui/main_settings_extra.py', 50076), ('ui/main_nav.py', 50640), ('ui/main_jobs.py', 50850), ('ui/main_editor.py', 51621), ('ui/main_shared.py', 52001), ('bigscreen/gamepad.py', 52327), ('ui/qt_run.py', 53555), ('update/runtime_update.py', 53732), ('update/web_helper.py', 53947), ('update/sync.py', 54486), ('library/shared_library.py', 54716), ('update/icons.py', 55132), ('update/launch.py', 55594)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

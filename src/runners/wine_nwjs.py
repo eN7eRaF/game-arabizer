@@ -221,7 +221,11 @@ GST_PKG_URL = "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.5/gstreamer-1
 
 def find_wine_alt():
     """wine من النسخة الثانية في مجلد البرنامج، أو None."""
-    base = os.path.join(CACHE_DIR, "wine-alt")
+    return _find_wine_in(os.path.join(CACHE_DIR, "wine-alt"))
+
+
+def _find_wine_in(base):
+    """wine داخل تطبيق Wine (‎.app‎) في مجلد، أو None."""
     try:
         apps = sorted(n for n in os.listdir(base) if n.endswith(".app"))
     except OSError:
@@ -244,8 +248,20 @@ def builtin_wine_for(entry, wine):
 def install_wine_alt(progress=None, step=print):
     """ينزّل نسخة Wine الثانية (حوالي 215 ميغابايت، مرة واحدة) إلى مجلد البرنامج ويزيل حظر macOS عنها."""
     step("⏳ تحميل نسخة Wine ثانية (wine-devel %s، حوالي 215 ميغابايت)..." % WINE_ALT_TAG)
-    arc = download(WINE_ALT_URL, os.path.join(CACHE_DIR, "downloads", os.path.basename(WINE_ALT_URL)), progress)
-    dest = os.path.join(CACHE_DIR, "wine-alt")
+    _install_wine_build([WINE_ALT_URL], os.path.join(CACHE_DIR, "wine-alt"), "نسخة Wine الثانية", progress, step)
+
+
+def _install_wine_build(urls, dest, title, progress=None, step=print):
+    """ينزّل تطبيق Wine من Gcenx (أول رابط يعمل: أسماء الملفات تغيرت osx64 ← macos-x64) إلى dest ويزيل حظر macOS."""
+    arc, last = None, None
+    for u in urls:
+        try:
+            arc = download(u, os.path.join(CACHE_DIR, "downloads", os.path.basename(u)), progress)
+            break
+        except Exception as ex:  # noqa — الرابط التالي
+            last = ex
+    if not arc:
+        raise RuntimeError("تعذّر تحميل %s: %s" % (title, last))
     os.makedirs(dest, exist_ok=True)
     step("⏳ فك الضغط...")
     safe_extract(arc, dest)
@@ -256,8 +272,8 @@ def install_wine_alt(progress=None, step=print):
     for n in os.listdir(dest):
         if n.endswith(".app"):
             _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", os.path.join(dest, n)], 120)
-    if not find_wine_alt():
-        raise RuntimeError("لم تكتمل نسخة Wine الثانية")
+    if not _find_wine_in(dest):
+        raise RuntimeError("لم يكتمل تثبيت %s" % title)
 
 
 def wine_prefix():

@@ -2756,7 +2756,8 @@ class SteamForWindows(unittest.TestCase):
                     '\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Koumajou Remilia Scarlet Symphony"\n}\n')
         for x in (self.pref, self.lib, os.path.join(HOME, "Games", "Steam")):
             self.addCleanup(shutil.rmtree, x, True)
-        for n, v in (("steamwin_prefix", lambda: self.pref), ("steamwin_library", lambda: self.lib)):
+        for n, v in (("steamwin_prefix", lambda: self.pref), ("steamwin_library", lambda: self.lib),
+                     ("steamwin_wine", lambda: "/ws/bin/wine")):
             p_ = mock.patch.object(APP, n, v)
             p_.start()
             self.addCleanup(p_.stop)
@@ -2807,7 +2808,7 @@ class SteamForWindows(unittest.TestCase):
     def test_launch_command(self):
         with mock.patch.object(APP, "builtin_ready", lambda: ("/w/bin/wine", "/dxvk")):
             cmd, env = APP.steamwin_command(["-applaunch", "1229880"])
-        self.assertEqual(cmd[:2], ["/w/bin/wine", os.path.join(self.steam, "steam.exe")])
+        self.assertEqual(cmd[:2], ["/ws/bin/wine", os.path.join(self.steam, "steam.exe")])  # Wine الخاص بستيم
         self.assertIn("-applaunch", cmd)
         self.assertEqual(env["WINEPREFIX"], self.pref)
         # 5.136.0 على الماك: DXVK في البيئة حمّلته نوافذ ستيم (steamwebhelper) فظهرت مربعاً أسود («Vulkan: 1.1.323» ×35).
@@ -2815,13 +2816,34 @@ class SteamForWindows(unittest.TestCase):
         self.assertNotIn("dxgi", env.get("WINEDLLOVERRIDES", ""))
         self.assertNotIn("d3d11", env.get("WINEDLLOVERRIDES", ""))
 
+    def test_steam_wine_is_sikarugir_with_libraries(self):
+        """5.137.0: نافذة ستيم سوداء على Wine 11.18. جُرّب على جهاز المستخدم: محرك Sikarugir ‏10.0 + مكتبات قالبه
+        (FreeType وGnuTLS) ← شاشة الدخول كاملة برمز QR؛ بلا المكتبات: نص مفقود ورمز QR لا يكتمل."""
+        self.assertTrue(APP.STEAMWIN_ENGINE[0].endswith("/WS12WineSikarugir10.0_8.tar.xz"))
+        self.assertTrue(APP.STEAMWIN_TEMPLATE[0].endswith("/Template-1.0.31.tar.xz"))
+        with mock.patch.object(APP, "_steamwin_frameworks", lambda: "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks"):
+            env = APP.steamwin_env()
+        self.assertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks:/usr/lib")
+        self.assertEqual(env["WINEPREFIX"], self.pref)
+
+    def test_steam_wine_download_checked(self):
+        def dl(url, path, progress=None):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b"not the official file")
+            return path
+        with mock.patch.object(APP, "download", dl), mock.patch.object(APP, "_run", lambda *a, **k: (0, "")):
+            with self.assertRaises(RuntimeError) as cm:
+                APP.install_wine_steam()
+        self.assertIn("لا يطابق", str(cm.exception))
+
     def test_registry_dxvk_for_games_not_steam(self):
         reg = APP.steamwin_reg_text()
         self.assertTrue(reg.startswith("REGEDIT4") or reg.startswith("Windows Registry Editor"), reg[:40])
         glob_ = reg.split("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]")[1].split("[")[0]
         for n in ("dxgi", "d3d11", "d3d10core", "winhttp", "dwmapi"):
             self.assertIn('"%s"="native,builtin"' % n, glob_)  # الألعاب: DXVK وإضافات التعريب
-        for exe in ("steam.exe", "steamwebhelper.exe"):
+        for exe in ("steam.exe", "steamwebhelper.exe", "steamsysinfo.exe"):
             sec = reg.split("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s\\DllOverrides]" % exe)[1].split("[")[0]
             self.assertIn('"d3d11"="builtin"', sec)  # نوافذ ستيم: Wine العادي
             self.assertIn('"dxgi"="builtin"', sec)
