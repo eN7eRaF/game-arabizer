@@ -760,23 +760,8 @@ def wine_packages_pick(self, p):
 def steamwin_play(self, p):
     """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
     e = lib_get(p) or {}
-    if not steamwin_installed():
-        self.install_runtime_ui(install_steamwin, "ستيم لويندوز",
-                                "⏳ «%s» محمية بستيم، فلا تعمل إلا وبرنامج ستيم يعمل معها: تجهيز ستيم لويندوز داخل "
-                                "المشغّل المدمج (مرة واحدة)..." % (e.get("name") or game_name(p)),
-                                lambda: self.steamwin_play(p), title="ستيم لويندوز")
-        return
-    if not steamwin_logged_in():
-        try:
-            steamwin_start([], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-        except Exception as ex:  # noqa
-            QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل ستيم لويندوز: %s" % ex)
-            return
-        QtWidgets.QMessageBox.information(
-            self, "ستيم لويندوز",
-            "فُتحت نافذة ستيم لويندوز (قد يحدّث نفسه أول مرة، دقيقة أو دقيقتين).\n\n"
-            "سجّل الدخول فيها مرة واحدة — الأسهل: رمز QR تمسحه بتطبيق ستيم في جوالك — وفعّل «تذكّرني».\n"
-            "بعد الدخول اضغط «العب» مرة أخرى.")
+    if not steamwin_installed() or not steamwin_logged_in():  # معالج الدخول على صفحة «تشغيل الألعاب المحمية»
+        self.steam_unified_login(lambda: self.steamwin_play(p), page=2)
         return
     r = builtin_ready()
     if not r:

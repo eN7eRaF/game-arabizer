@@ -132,6 +132,17 @@ def install_steamwin(progress=None, step=print):
     _steamwin_prepare()
 
 
+def steamwin_set_user(user):
+    """اسم الحساب مكتوب مسبقاً في نافذة دخول ستيم لويندوز (AutoLoginUser)، فيبقى مسح رمز QR أو الموافقة فقط."""
+    r = builtin_ready()
+    if not r or not user:
+        return
+    env = os.environ.copy()
+    env["WINEPREFIX"] = steamwin_prefix()
+    env["WINEDEBUG"] = "-all"
+    _run([r[0], "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, env)
+
+
 def steamwin_adopt(game_dir, appid):
     """يضع لعبة SteamCMD في مكتبة ستيم بلا نقلها. يعيد True إن تغيّر libraryfolders.vdf (يجب أن يكون ستيم مغلقاً)."""
     lib = steamwin_library()

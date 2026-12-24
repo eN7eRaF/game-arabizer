@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.136.0"
+VERSION = "5.137.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.137.0", "date": "2026-12-24", "items": [
+        "الماك: دخول ستيم صار معالجاً من ثلاث صفحات يشرح كل خطوة: حسابك (الاسم وكلمة المرور) ← تأكيد الدخول (موافقة الجوال أو الرمز، ثم عدد ألعابك) ← تشغيل الألعاب المحمية (يجهّز ستيم لويندوز ويفتحه باسمك لتمسح رمز QR). كل شيء جاهز من أول جلسة.",
+        "أول لعبة محمية بلا ستيم لويندوز تفتح المعالج على صفحته الثالثة مباشرة.",
+    ]},
     {"v": "5.136.0", "date": "2026-12-24", "items": [
         "الماك: ألعاب ستيم المحمية (التي لا تعمل إلا وبرنامج ستيم يعمل معها، مثل Koumajou Remilia وAmazing Princess Sarah) تعمل الآن داخل البرنامج: يجهّز ستيم لويندوز الرسمي في المشغّل المدمج مرة واحدة، وتدخل فيه مرة (برمز QR من جوالك)، ثم «العب» يشغّل اللعبة منه وهو في الخلفية. ملفات اللعبة تبقى مكانها وتعريبها يعمل.",
     ]},
@@ -27372,6 +27376,17 @@ def install_steamwin(progress=None, step=print):
     _steamwin_prepare()
 
 
+def steamwin_set_user(user):
+    """اسم الحساب مكتوب مسبقاً في نافذة دخول ستيم لويندوز (AutoLoginUser)، فيبقى مسح رمز QR أو الموافقة فقط."""
+    r = builtin_ready()
+    if not r or not user:
+        return
+    env = os.environ.copy()
+    env["WINEPREFIX"] = steamwin_prefix()
+    env["WINEDEBUG"] = "-all"
+    _run([r[0], "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, env)
+
+
 def steamwin_adopt(game_dir, appid):
     """يضع لعبة SteamCMD في مكتبة ستيم بلا نقلها. يعيد True إن تغيّر libraryfolders.vdf (يجب أن يكون ستيم مغلقاً)."""
     lib = steamwin_library()
@@ -45208,23 +45223,8 @@ def qt_gui():
         def steamwin_play(self, p):
             """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
             e = lib_get(p) or {}
-            if not steamwin_installed():
-                self.install_runtime_ui(install_steamwin, "ستيم لويندوز",
-                                        "⏳ «%s» محمية بستيم، فلا تعمل إلا وبرنامج ستيم يعمل معها: تجهيز ستيم لويندوز داخل "
-                                        "المشغّل المدمج (مرة واحدة)..." % (e.get("name") or game_name(p)),
-                                        lambda: self.steamwin_play(p), title="ستيم لويندوز")
-                return
-            if not steamwin_logged_in():
-                try:
-                    steamwin_start([], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-                except Exception as ex:  # noqa
-                    QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل ستيم لويندوز: %s" % ex)
-                    return
-                QtWidgets.QMessageBox.information(
-                    self, "ستيم لويندوز",
-                    "فُتحت نافذة ستيم لويندوز (قد يحدّث نفسه أول مرة، دقيقة أو دقيقتين).\n\n"
-                    "سجّل الدخول فيها مرة واحدة — الأسهل: رمز QR تمسحه بتطبيق ستيم في جوالك — وفعّل «تذكّرني».\n"
-                    "بعد الدخول اضغط «العب» مرة أخرى.")
+            if not steamwin_installed() or not steamwin_logged_in():  # معالج الدخول على صفحة «تشغيل الألعاب المحمية»
+                self.steam_unified_login(lambda: self.steamwin_play(p), page=2)
                 return
             r = builtin_ready()
             if not r:
@@ -47575,52 +47575,174 @@ def qt_gui():
             self._dl_after_enqueue(g)
 
 
-        def steam_unified_login(self, then=None):
-            """دخول ستيم الموحّد على الماك: نافذة واحدة (اسم الحساب وكلمة المرور، ثم موافقة الجوال أو رمز Steam Guard) تُدخل
-    SteamCMD، ثم يُربط حساب قائمة الألعاب بنفس رقم الحساب وحده. كلمة المرور تُمرَّر لـ SteamCMD ولا تُحفظ. يعيد True إن دخل."""
-            if not steamcmd_path():
-                self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز SteamCMD (أداة Valve لتحميل ألعاب ستيم، مرة واحدة)...",
+        def steam_unified_login(self, then=None, page=0):
+            """معالج دخول ستيم على الماك، ثلاث صفحات: (1) حسابك: الاسم وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)،
+    (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
+    لويندوز والدخول فيه برمز QR. page=2: من أول لعبة محمية. يعيد True إن اكتمل."""
+            if page == 0 and not steamcmd_path():
+                self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز أداة الدخول إلى ستيم (من Valve، مرة واحدة)...",
                                         then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
                 return False
+            _cf = load_cfg()
+            _cc = qss(_cf.get("theme", "dark"), _cf.get("accent"))[0]
+            A = _cc["accent"]
+            acc_css = ("QPushButton{background:%s;color:%s;border:none;border-radius:10px;padding:0 18px;font-weight:600;}"
+                       "QPushButton:disabled{background:%s;color:%s;}" % (A, _cc["on_accent"], _cc["panel2"], _cc["muted"]))
             d = QtWidgets.QDialog(self)
             d.setWindowTitle("الدخول إلى ستيم")
-            d.setMinimumWidth(460)
-            lay = QtWidgets.QVBoxLayout(d)
-            info = QtWidgets.QLabel("دخول واحد لقائمة ألعابك ولتحميل ألعاب ويندوز. كلمة المرور تذهب إلى SteamCMD (أداة Valve "
-                                    "الرسمية) مباشرة، والبرنامج لا يحفظها.")
-            info.setWordWrap(True)
-            lay.addWidget(info)
+            d.setFixedWidth(620)
+            v = QtWidgets.QVBoxLayout(d)
+            v.setContentsMargins(32, 28, 32, 24)
+            v.setSpacing(14)
+            hdr = QtWidgets.QHBoxLayout()
+            dots = []
+            for _i in range(3):
+                dl = QtWidgets.QLabel()
+                dots.append(dl)
+                hdr.addWidget(dl)
+            hdr.addStretch(1)
+            stepl = label("", "muted")
+            hdr.addWidget(stepl)
+            v.addLayout(hdr)
+            top = QtWidgets.QHBoxLayout()
+            badge = QtWidgets.QLabel("Steam")
+            badge.setStyleSheet("background:#1b2838;color:#c7d5e0;border-radius:12px;padding:10px 12px;font-weight:700;")
+            top.addWidget(badge)
+            title = label("", "h1")
+            top.addWidget(title)
+            top.addStretch(1)
+            v.addLayout(top)
+            body = label("", "muted", True)
+            v.addWidget(body)
+            stack = QtWidgets.QStackedWidget()
+            v.addWidget(stack)
+            v.addStretch(1)
+            foot = QtWidgets.QHBoxLayout()
+            foot.addStretch(1)
+            back = button("→  رجوع")
+            nxt = button("التالي  ←", "accent")
+            nxt.setObjectName("wizNext")
+            nxt.setStyleSheet(acc_css)
+            for b_ in (back, nxt):
+                b_.setMinimumHeight(40)
+                foot.addWidget(b_)
+            v.addLayout(foot)
+
+            def card():
+                f = QtWidgets.QFrame()
+                f.setObjectName("card")
+                lay = QtWidgets.QVBoxLayout(f)
+                lay.setContentsMargins(20, 18, 20, 18)
+                lay.setSpacing(12)
+                return f, lay
+
+            def line(name, pw=False, ph=""):
+                e = QtWidgets.QLineEdit()
+                e.setObjectName(name)
+                e.setMinimumHeight(42)
+                e.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+                if pw:
+                    e.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+                if ph:
+                    e.setPlaceholderText(ph)
+                return e
+            # الصفحة 1: حسابك
+            f1, l1 = card()
             form = QtWidgets.QFormLayout()
-            user = QtWidgets.QLineEdit(steamcmd_user())
-            user.setPlaceholderText("اسم الحساب (لا البريد)")
-            pw = QtWidgets.QLineEdit()
-            pw.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-            code = QtWidgets.QLineEdit()
-            code.setPlaceholderText("الرمز من تطبيق ستيم أو البريد")
-            for w_ in (user, pw, code):
-                w_.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+            form.setSpacing(12)
+            user = line("wizUser", ph="اسم الحساب (لا البريد)")
+            user.setText(steamcmd_user())
+            pw = line("wizPass", True)
             form.addRow("اسم الحساب", user)
             form.addRow("كلمة المرور", pw)
-            form.addRow("رمز Steam Guard", code)
-            lay.addLayout(form)
-            code_row = (form.labelForField(code), code)
-            for w_ in code_row:
-                w_.setVisible(False)
-            status = QtWidgets.QLabel("")
-            status.setWordWrap(True)
-            lay.addWidget(status)
-            bb = QtWidgets.QDialogButtonBox()
-            go = bb.addButton("دخول", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
-            bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
-            bb.rejected.connect(d.reject)
-            lay.addWidget(bb)
-            st = {"lg": None, "phase": "start", "sid": None}
+            l1.addLayout(form)
+            l1.addWidget(label("🔒  كلمة المرور تذهب مباشرة إلى SteamCMD (أداة Valve الرسمية)، والبرنامج لا يحفظها ولا يسجّلها.",
+                               "muted", True))
+            err1 = label("", None, True)
+            err1.setStyleSheet("color:#E58A8A;")
+            l1.addWidget(err1)
+            stack.addWidget(f1)
+            # الصفحة 2: تأكيد الدخول
+            f2, l2 = card()
+            wait = label("⏳  الاتصال بستيم...", None, True)
+            wait.setStyleSheet("font-size:16px;font-weight:600;")
+            l2.addWidget(wait)
+            hint = label("", "muted", True)
+            l2.addWidget(hint)
+            crow = QtWidgets.QHBoxLayout()
+            code = line("wizCode", ph="الرمز")
+            code.setMaximumWidth(160)
+            cgo = button("تأكيد", "accent")
+            cgo.setObjectName("wizCodeGo")
+            cgo.setStyleSheet(acc_css)
+            crow.addWidget(code)
+            crow.addWidget(cgo)
+            crow.addStretch(1)
+            l2.addLayout(crow)
+            okl = label("", None, True)
+            okl.setObjectName("wizOk")
+            okl.setStyleSheet("color:#8BD5A0;font-size:15px;font-weight:600;")
+            l2.addWidget(okl)
+            stack.addWidget(f2)
+            # الصفحة 3: الألعاب المحمية
+            f3, l3 = card()
+            now = QtWidgets.QRadioButton("جهّزه الآن  (مستحسن)")
+            later = QtWidgets.QRadioButton("لاحقاً، عند أول لعبة محمية")
+            now.setChecked(True)
+            rr = QtWidgets.QHBoxLayout()
+            rr.addWidget(now)
+            rr.addWidget(later)
+            rr.addStretch(1)
+            l3.addLayout(rr)
+            pb = QtWidgets.QProgressBar()
+            pb.setTextVisible(False)
+            pb.setFixedHeight(10)
+            pb.setVisible(False)
+            l3.addWidget(pb)
+            steps3 = [label(t, None, True) for t in ("تحميل ستيم لويندوز وتثبيته",
+                                                     "امسح رمز QR في نافذة ستيم التي ستُفتح، أو وافق من جوالك",
+                                                     "ستيم لويندوز جاهز للألعاب المحمية")]
+            for x in steps3:
+                l3.addWidget(x)
+            stack.addWidget(f3)
+            TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «المنصات»، ويسمح بتحميل ألعاب ويندوز على الماك.\n"
+                                        "اكتب اسم الحساب (لا البريد) وكلمة المرور."),
+                      ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
+                      ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
+                                                "مرة واحدة (حوالي 200 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
+                                                "بعدها بلا أي دخول."))
+            st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": ""}
 
-            def busy(on, msg=""):
-                status.setText(msg)
-                go.setEnabled(not on)
-                user.setEnabled(not on and st["phase"] == "start")
-                pw.setEnabled(not on and st["phase"] == "start")
+            def mark(i, state):  # حالة سطر في الصفحة 3: wait / now / done
+                t = steps3[i].text().split("  ", 1)[-1]
+                ic, css = {"wait": ("○", "color:#7d828c;"), "now": ("⏳", "color:%s;font-weight:600;" % A),
+                           "done": ("✔", "color:#8BD5A0;")}[state]
+                steps3[i].setText("%s  %s" % (ic, t))
+                steps3[i].setStyleSheet(css)
+
+            def go(i):
+                d.setProperty("page", i)
+                stack.setCurrentIndex(i)
+                title.setText(TITLES[i][0])
+                body.setText(TITLES[i][1])
+                stepl.setText("الخطوة %d من 3" % (i + 1))
+                for k_, dl in enumerate(dots):
+                    dl.setFixedSize(34 if k_ == i else 10, 10)
+                    dl.setStyleSheet("border-radius:5px;background:%s;" % (A if k_ <= i else "#3a3f47"))
+                back.setText("إلغاء" if i == page else "→  رجوع")  # أول صفحة: إلغاء؛ بعدها: رجوع
+                nxt.setText("إنهاء  ✔" if i == 2 else "التالي  ←")
+                nxt.setEnabled(i == 0 or (i == 1 and bool(st["sid"])) or (i == 2 and st["s3"] in ("", "done")))
+                if i == 1 and not st["sid"]:
+                    for w_ in (code, cgo):
+                        w_.setVisible(False)
+                if i == 2 and not st["s3"]:
+                    for k_ in range(3):
+                        mark(k_, "done" if (k_ == 0 and steamwin_installed()) else "wait")
+                    if steamwin_installed() and steamwin_logged_in():
+                        for k_ in range(3):
+                            mark(k_, "done")
+                        st["s3"] = "done"
+                        nxt.setEnabled(True)
 
             def on_event(kind, val):
                 def ui():
@@ -47628,81 +47750,153 @@ def qt_gui():
                     if kind == "password":
                         lg.send(pw.text())
                         pw.clear()  # لا تبقى كلمة المرور في النافذة
-                        busy(True, "⏳ الدخول إلى ستيم...")
+                        wait.setText("⏳  الدخول إلى ستيم...")
                     elif kind in ("guard", "email"):
-                        st["phase"] = "code"
-                        for w_ in code_row:
+                        wait.setText("اكتب رمز Steam Guard " + ("من تطبيق ستيم في جوالك" if kind == "guard" else "الذي وصلك في البريد"))
+                        hint.setText("")
+                        for w_ in (code, cgo):
                             w_.setVisible(True)
                         code.clear()
                         code.setFocus()
-                        busy(False, "اكتب رمز Steam Guard من تطبيق ستيم في جوالك." if kind == "guard"
-                             else "اكتب رمز Steam Guard الذي وصلك في البريد.")
-                        go.setText("تأكيد")
                     elif kind == "mobile":
-                        busy(True, "📱 وافق على الدخول من تطبيق ستيم في جوالك...")
+                        wait.setText("📱  وافق على الدخول من تطبيق ستيم في جوالك")
+                        hint.setText("⏳ بانتظار موافقتك... (تنتقل الصفحة وحدها بعدها)")
                     elif kind == "ok":
                         st["sid"] = val
-                        steamcmd_save_account(user.text().strip(), val)
-                        d.accept()
-                    elif kind == "fail":
-                        st["phase"] = "start"
-                        for w_ in code_row:
+                        steamcmd_save_account(st["user"], val)
+                        for w_ in (code, cgo):
                             w_.setVisible(False)
-                        go.setText("دخول")
-                        busy(False, "✘ " + (val or "تعذّر الدخول"))
-                    elif kind == "exit" and d.isVisible() and not st["sid"] and st["phase"] != "start":
-                        st["phase"] = "start"
-                        busy(False, "✘ توقف SteamCMD قبل اكتمال الدخول. حاول مرة أخرى.")
+                        wait.setText("✔  دخلت إلى ستيم")
+                        hint.setText("⏳ جلب قائمة ألعابك...")
+                        link_list(val)
+                    elif kind == "fail":
+                        st["lg"] = None
+                        err1.setText("✘ " + (val or "تعذّر الدخول"))
+                        go(0)
+                    elif kind == "exit" and not st["sid"] and d.property("page") == 1 and st["lg"] is not None:
+                        st["lg"] = None
+                        err1.setText("✘ توقف SteamCMD قبل اكتمال الدخول. حاول مرة أخرى.")
+                        go(0)
                 self.bridge.ui.emit(ui)
 
-            def submit():
-                if st["phase"] == "code":
-                    if code.text().strip():
-                        st["lg"].send(code.text().strip())
-                        code.clear()
-                        busy(True, "⏳ التحقق من الرمز...")
+            def link_list(sid):
+                def job():
+                    try:
+                        store_logout_list_only("steam")
+                        _acc, n = steam_link(sid, "", via="steamcmd")
+                        msg = "✔  دخلت باسم %s — %s لعبة في قائمتك" % (st["user"], "{:,}".format(n))
+                    except Exception as ex:  # noqa
+                        msg = "✔  دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
+
+                    def ui():
+                        hint.setText("")
+                        okl.setText(msg)
+                        nxt.setEnabled(True)
+                        self.accounts_after_link()
+                    self.bridge.ui.emit(ui)
+                threading.Thread(target=job, daemon=True).start()
+
+            def send_code():
+                if code.text().strip() and st["lg"]:
+                    st["lg"].send(code.text().strip())
+                    code.clear()
+                    for w_ in (code, cgo):
+                        w_.setVisible(False)
+                    wait.setText("⏳  التحقق من الرمز...")
+            cgo.clicked.connect(send_code)
+            code.returnPressed.connect(send_code)
+
+            def steam3():
+                """الصفحة 3 «جهّزه الآن»: تثبيت ستيم لويندوز (إن لزم) ← نافذته باسمك ← انتظار الدخول فيه."""
+                st["s3"] = "busy"
+                nxt.setEnabled(False)
+                now.setEnabled(False)
+                later.setEnabled(False)
+                name = st["user"] or steamcmd_user()
+
+                def prog(a, b):
+                    self.bridge.ui.emit(lambda: (pb.setRange(0, 100), pb.setValue(int(a * 100 / max(b, 1)))))
+
+                def job():
+                    err = None
+                    try:
+                        if not steamwin_installed():
+                            self.bridge.ui.emit(lambda: (pb.setVisible(True), pb.setRange(0, 0), mark(0, "now")))
+                            install_steamwin(prog, lambda t: None)
+                        self.bridge.ui.emit(lambda: (pb.setVisible(False), mark(0, "done"), mark(1, "now")))
+                        if not steamwin_logged_in():
+                            steamwin_set_user(name)
+                            steamwin_start([], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+                    except Exception as ex:  # noqa
+                        err = friendly_error(ex)
+
+                    def ui():
+                        if err:
+                            st["s3"] = ""
+                            pb.setVisible(False)
+                            steps3[0].setText("✘  تعذّر تجهيز ستيم لويندوز: %s" % err)
+                            steps3[0].setStyleSheet("color:#E58A8A;")
+                            nxt.setText("حاول مرة أخرى")
+                            nxt.setEnabled(True)
+                            for r_ in (now, later):
+                                r_.setEnabled(True)
+                            return
+                        poll()
+                    self.bridge.ui.emit(ui)
+                threading.Thread(target=job, daemon=True).start()
+
+            def poll():
+                if not d.isVisible():
                     return
-                if not user.text().strip() or not pw.text():
-                    status.setText("اكتب اسم الحساب وكلمة المرور.")
+                if steamwin_logged_in():
+                    for k_ in range(3):
+                        mark(k_, "done")
+                    st["s3"] = "done"
+                    nxt.setText("إنهاء  ✔")
+                    nxt.setEnabled(True)
                     return
-                st["phase"] = "login"
-                busy(True, "⏳ الاتصال بستيم...")
-                st["lg"] = SteamCmdLogin(user.text().strip(), on_event)
-                try:
-                    st["lg"].start()
-                except Exception as ex:  # noqa
-                    st["phase"] = "start"
-                    busy(False, "✘ %s" % ex)
-            go.clicked.connect(submit)
+                QtCore.QTimer.singleShot(2000, poll)
+
+            def on_next():
+                i = d.property("page")
+                if i == 0:
+                    if not user.text().strip() or not pw.text():
+                        err1.setText("اكتب اسم الحساب وكلمة المرور.")
+                        return
+                    err1.setText("")
+                    st.update(user=user.text().strip(), sid=None)
+                    okl.setText("")
+                    hint.setText("")
+                    wait.setText("⏳  الاتصال بستيم...")
+                    st["lg"] = SteamCmdLogin(st["user"], on_event)
+                    go(1)
+                    try:
+                        st["lg"].start()
+                    except Exception as ex:  # noqa
+                        st["lg"] = None
+                        err1.setText("✘ %s" % ex)
+                        go(0)
+                elif i == 1:
+                    go(2)
+                elif later.isChecked() or st["s3"] == "done":
+                    d.accept()
+                elif st["s3"] in ("", "fail"):
+                    steam3()
+            nxt.clicked.connect(on_next)
+            back.clicked.connect(lambda: d.reject() if d.property("page") == page else go(max(page, d.property("page") - 1)))
+            pw.returnPressed.connect(on_next)
+            if page == 2:
+                st["user"] = steamcmd_user()
+                st["sid"] = steamcmd_sid() or "-"
+            go(page)
             self._steam_login_dlg = d
             ok = d.exec() == QtWidgets.QDialog.DialogCode.Accepted
-            if st["lg"] is not None and not ok:
+            if st["lg"] is not None and not st["sid"]:
                 st["lg"].stop()
             pw.clear()
-            if not ok:
-                return False
-            self.steam_link_from_cmd(st["sid"], then)
-            return True
-
-
-        def steam_link_from_cmd(self, sid, then=None):
-            """بعد دخول SteamCMD: قائمة الألعاب من الدخول نفسه (licenses_print) — بلا صفحة ستيم ولا مفتاح API، ولو كانت خاصة."""
-            def job():
-                err = None
-                try:
-                    store_logout_list_only("steam")
-                    steam_link(sid, "", via="steamcmd")
-                except Exception as ex:  # noqa
-                    err = friendly_error(ex)
-
-                def done():
-                    if err:
-                        QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم", "دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك:\n" + err)
-                    self.accounts_after_link()
-                    if then:
-                        then()
-                self.bridge.ui.emit(done)
-            threading.Thread(target=job, daemon=True).start()
+            if ok and then:
+                then()
+            return ok and (page == 2 or bool(st["sid"]))
         # ================= متجرا F95zone وitch.io داخل البرنامج: القائمة وصفحة اللعبة =================
         def build_shop_page(self):
             """قائمة المتجر: تحديثات ألعابك، ثم الألعاب بصورها، وتُجلب صفحات أخرى كلما نزلت."""
@@ -55277,7 +55471,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 252), ('core/telemetry.py', 533), ('core/safe_archive.py', 787), ('core/arabic_text.py', 934), ('engines/formats_basic.py', 1409), ('engines/renpy_qsp_formats.py', 1933), ('engines/rgss_formats.py', 2673), ('engines/twine_tyrano_godot_formats.py', 3879), ('engines/more_engines.py', 4268), ('engines/web_story.py', 5030), ('engines/gamemaker.py', 5255), ('engines/system4.py', 5835), ('engines/electron_js.py', 6256), ('engines/pgmmv.py', 6714), ('translation/translator.py', 7054), ('engines/presets_detect.py', 7949), ('engines/html_unreal_wolf.py', 8425), ('engines/godot_kirikiri.py', 10118), ('engines/artemis.py', 10940), ('engines/libgdx_java.py', 11266), ('platform/install_patches.py', 11953), ('engines/unity_infile.py', 13154), ('engines/fonts_live_hooks.py', 15134), ('engines/renpy_runtime.py', 16788), ('engines/renpy_web.py', 17793), ('translation/original_mode.py', 17897), ('translation/names_live_server.py', 18046), ('translation/controller.py', 18655), ('library/library.py', 19634), ('library/covers_sgdb.py', 20647), ('library/youtube.py', 21760), ('library/versions_discovery.py', 21902), ('library/stores.py', 22481), ('library/storage.py', 23611), ('library/downloads.py', 23803), ('library/steamcmd.py', 24427), ('library/dl_engine.py', 24740), ('library/game_versions.py', 25175), ('library/shops.py', 25353), ('runners/wine_nwjs.py', 25930), ('runners/wine_packages.py', 26868), ('runners/steam_windows.py', 27242), ('runners/qsp_mkxp.py', 27459), ('runners/godot_runner.py', 28806), ('runners/love_nw_runner.py', 28948), ('runners/electron_runner.py', 29129), ('support/reports.py', 29246), ('engines/renpy_sdk_xunity.py', 30061), ('translation/arabize_game.py', 30671), ('screen/screen_core.py', 31148), ('ui/cli.py', 33362), ('ui/tk_gui.py', 33432), ('ui/qt_config.py', 33997), ('ui/qt_start.py', 34530), ('ui/widgets_basic.py', 34719), ('ui/widgets_pages.py', 36711), ('bigscreen/big_shelf.py', 38569), ('ui/screen_overlay.py', 38887), ('ui/web_portal.py', 39746), ('ui/main_window.py', 39797), ('bigscreen/main_bigscreen.py', 40148), ('ui/main_library.py', 40288), ('ui/main_game_page.py', 41082), ('ui/main_game_quality.py', 42109), ('ui/main_operations.py', 42274), ('ui/main_downloads.py', 43594), ('ui/main_game_update.py', 44197), ('ui/main_play.py', 44450), ('ui/main_screen.py', 45258), ('update/main_update.py', 45903), ('ui/main_accounts_media.py', 46048), ('ui/main_stores.py', 46848), ('ui/main_shops.py', 47706), ('ui/main_web.py', 48375), ('ui/main_pages.py', 48644), ('ui/main_settings_extra.py', 49763), ('ui/main_nav.py', 50327), ('ui/main_jobs.py', 50537), ('ui/main_editor.py', 51308), ('ui/main_shared.py', 51688), ('bigscreen/gamepad.py', 52014), ('ui/qt_run.py', 53242), ('update/runtime_update.py', 53419), ('update/web_helper.py', 53634), ('update/sync.py', 54173), ('library/shared_library.py', 54403), ('update/icons.py', 54819), ('update/launch.py', 55281)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 256), ('core/telemetry.py', 537), ('core/safe_archive.py', 791), ('core/arabic_text.py', 938), ('engines/formats_basic.py', 1413), ('engines/renpy_qsp_formats.py', 1937), ('engines/rgss_formats.py', 2677), ('engines/twine_tyrano_godot_formats.py', 3883), ('engines/more_engines.py', 4272), ('engines/web_story.py', 5034), ('engines/gamemaker.py', 5259), ('engines/system4.py', 5839), ('engines/electron_js.py', 6260), ('engines/pgmmv.py', 6718), ('translation/translator.py', 7058), ('engines/presets_detect.py', 7953), ('engines/html_unreal_wolf.py', 8429), ('engines/godot_kirikiri.py', 10122), ('engines/artemis.py', 10944), ('engines/libgdx_java.py', 11270), ('platform/install_patches.py', 11957), ('engines/unity_infile.py', 13158), ('engines/fonts_live_hooks.py', 15138), ('engines/renpy_runtime.py', 16792), ('engines/renpy_web.py', 17797), ('translation/original_mode.py', 17901), ('translation/names_live_server.py', 18050), ('translation/controller.py', 18659), ('library/library.py', 19638), ('library/covers_sgdb.py', 20651), ('library/youtube.py', 21764), ('library/versions_discovery.py', 21906), ('library/stores.py', 22485), ('library/storage.py', 23615), ('library/downloads.py', 23807), ('library/steamcmd.py', 24431), ('library/dl_engine.py', 24744), ('library/game_versions.py', 25179), ('library/shops.py', 25357), ('runners/wine_nwjs.py', 25934), ('runners/wine_packages.py', 26872), ('runners/steam_windows.py', 27246), ('runners/qsp_mkxp.py', 27474), ('runners/godot_runner.py', 28821), ('runners/love_nw_runner.py', 28963), ('runners/electron_runner.py', 29144), ('support/reports.py', 29261), ('engines/renpy_sdk_xunity.py', 30076), ('translation/arabize_game.py', 30686), ('screen/screen_core.py', 31163), ('ui/cli.py', 33377), ('ui/tk_gui.py', 33447), ('ui/qt_config.py', 34012), ('ui/qt_start.py', 34545), ('ui/widgets_basic.py', 34734), ('ui/widgets_pages.py', 36726), ('bigscreen/big_shelf.py', 38584), ('ui/screen_overlay.py', 38902), ('ui/web_portal.py', 39761), ('ui/main_window.py', 39812), ('bigscreen/main_bigscreen.py', 40163), ('ui/main_library.py', 40303), ('ui/main_game_page.py', 41097), ('ui/main_game_quality.py', 42124), ('ui/main_operations.py', 42289), ('ui/main_downloads.py', 43609), ('ui/main_game_update.py', 44212), ('ui/main_play.py', 44465), ('ui/main_screen.py', 45258), ('update/main_update.py', 45903), ('ui/main_accounts_media.py', 46048), ('ui/main_stores.py', 46848), ('ui/main_shops.py', 47900), ('ui/main_web.py', 48569), ('ui/main_pages.py', 48838), ('ui/main_settings_extra.py', 49957), ('ui/main_nav.py', 50521), ('ui/main_jobs.py', 50731), ('ui/main_editor.py', 51502), ('ui/main_shared.py', 51882), ('bigscreen/gamepad.py', 52208), ('ui/qt_run.py', 53436), ('update/runtime_update.py', 53613), ('update/web_helper.py', 53828), ('update/sync.py', 54367), ('library/shared_library.py', 54597), ('update/icons.py', 55013), ('update/launch.py', 55475)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
