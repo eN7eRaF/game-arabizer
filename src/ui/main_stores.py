@@ -895,8 +895,8 @@ def steam_unified_login(self, then=None, page=0):
     pb.setFixedHeight(10)
     pb.setVisible(False)
     l3.addWidget(pb)
-    steps3 = [label(t, None, True) for t in ("تحميل ستيم لويندوز وتثبيته",
-                                             "امسح رمز QR في نافذة ستيم التي ستُفتح، أو وافق من جوالك",
+    STEP3_QR = "امسح رمز QR في نافذة ستيم التي ستُفتح، أو وافق من جوالك"
+    steps3 = [label(t, None, True) for t in ("تحميل ستيم لويندوز وتثبيته", STEP3_QR,
                                              "ستيم لويندوز جاهز للألعاب المحمية")]
     for x in steps3:
         l3.addWidget(x)
@@ -905,7 +905,7 @@ def steam_unified_login(self, then=None, page=0):
                                 "اكتب اسم الحساب (لا البريد) وكلمة المرور."),
               ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
               ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
-                                        "مرة واحدة (حوالي 470 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
+                                        "مرة واحدة (حوالي 850 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
                                         "بعدها بلا أي دخول."))
     st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": ""}
 
@@ -1044,7 +1044,19 @@ def steam_unified_login(self, then=None, page=0):
     def poll():
         if not d.isVisible():
             return
+        upd = steamwin_update_progress()
+        if upd:  # ستيم يحدّث نفسه أول مرة (حوالي 600 ميغابايت على جهاز المستخدم) قبل نافذة الدخول
+            steps3[1].setText("⏳  ستيم يحدّث نفسه قبل فتح نافذة الدخول: %d من %d ميغابايت" % (upd[0] // 1024,
+                                                                                         upd[1] // 1024))
+            pb.setVisible(True)
+            pb.setRange(0, 100)
+            pb.setValue(int(upd[0] * 100 / max(upd[1], 1)))
+        elif st.get("upd"):
+            pb.setVisible(False)
+            steps3[1].setText("⏳  " + STEP3_QR)
+        st["upd"] = bool(upd)
         if steamwin_logged_in():
+            pb.setVisible(False)
             for k_ in range(3):
                 mark(k_, "done")
             st["s3"] = "done"

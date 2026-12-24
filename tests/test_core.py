@@ -2796,6 +2796,66 @@ class SteamForWindows(unittest.TestCase):
             p_.start()
             self.addCleanup(p_.stop)
 
+    def _bootlog(self, text):
+        os.makedirs(os.path.join(self.steam, "logs"), exist_ok=True)
+        with open(os.path.join(self.steam, "logs", "bootstrap_log.txt"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_relaunch_after_self_update(self):
+        """جهاز المستخدم (5.137.1): ستيم نزّل تحديثه وكتب «Update complete, launching Steam...» ثم لم يُفتح تحت Wine
+        (مرتان: win32 ثم win64)؛ فتح في التشغيلة الثالثة. البرنامج يعيد تشغيله بنفسه."""
+        self._bootlog("[2026-12-24 23:13:24] Startup - updater built Jan 29 2026\n"
+                      "[2026-12-24 23:14:47] Update complete, launching Steam...\n[2026-12-24 23:14:47] Shutdown\n")
+        self.assertTrue(APP.steamwin_quit_after_update())
+        self._bootlog("[2026-12-24 23:14:47] Update complete, launching Steam...\n[2026-12-24 23:14:47] Shutdown\n"
+                      "[2026-12-24 23:16:15] Startup - updater built Jan 29 2026\n"
+                      "[2026-12-24 23:16:15] Verification complete\n")
+        self.assertFalse(APP.steamwin_quit_after_update())  # فتح بعد التحديث: لا إعادة
+
+        class P:
+            def __init__(self):
+                self.n = len(runs)
+
+            def wait(self):
+                return 0
+        runs = []
+
+        def popen(cmd, **k):
+            runs.append(cmd)
+            if len(runs) < 3:  # التحديث مرتان، ثم يفتح
+                self._bootlog("Startup\nUpdate complete, launching Steam...\nShutdown\n")
+            else:
+                self._bootlog("Startup\nVerification complete\n")
+            return P()
+        with mock.patch("subprocess.Popen", popen), mock.patch.object(APP, "_steamwin_prepare", lambda: False), \
+                mock.patch.object(APP.time, "sleep", lambda s: None), \
+                mock.patch.object(APP.threading, "Thread", lambda target, daemon=None: type(
+                    "T", (), {"start": lambda self_: target()})()):
+            APP.steamwin_start(["-silent"])
+        self.assertEqual(len(runs), 3)
+        self.assertTrue(all(r[-1] == "-silent" for r in runs))
+
+    def test_update_progress_from_bootstrap_log(self):
+        self._bootlog("[2026-12-24 23:13:59] Downloading update (121,313 of 256,733 KB)...\n")
+        self.assertEqual(APP.steamwin_update_progress(), (121313, 256733))
+        self._bootlog("[2026-12-24 23:14:47] Update complete, launching Steam...\n")
+        self.assertIsNone(APP.steamwin_update_progress())
+
+    def test_adopt_when_other_launch_made_link(self):
+        """5.137.1 على جهاز المستخدم: تشغيلتان معاً ← «File exists» لرابط اللعبة الصحيح."""
+        real = os.symlink
+        made = []
+
+        def racy(src, dst):
+            if not made:
+                made.append(1)
+                real(src, dst)
+            raise FileExistsError(17, "File exists")
+        with mock.patch.object(APP.os, "path", APP.os.path), mock.patch("os.symlink", racy):
+            APP.steamwin_adopt(self.game, "1229880")
+        self.assertEqual(os.path.realpath(os.path.join(self.lib, "steamapps", "common", "Koumajou Remilia Scarlet Symphony")),
+                         os.path.realpath(self.game))
+
     def test_vdf_roundtrip(self):
         t = '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t\t"apps"\n\t\t{\n\t\t}\n\t}\n}\n'
         d = APP.vdf_load(t)
@@ -2858,6 +2918,8 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "_steamwin_frameworks", lambda: "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks"):
             env = APP.steamwin_env()
         self.assertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks:/usr/lib")
+        self.assertEqual(env["VK_DRIVER_FILES"],  # بلاه لا Vulkan في الألعاب (Koumajou: InitializeEngineGraphics failed)
+                         "/c/wine-steam/Template-1.0.31.app/Contents/Resources/vulkan/icd.d/MoltenVK_icd.json")
         self.assertEqual(env["WINEPREFIX"], self.pref)
 
     def test_steam_wine_download_checked(self):
