@@ -4,6 +4,14 @@
 # تنهار («Callback dispatcher is not initialized»). كما يفعل GameHub وCrossOver: ستيم لويندوز الرسمي في بيئة Wine مشتركة،
 # واللعبة تُشغَّل منه (‎-applaunch‎) فتجده. ملفات اللعبة تبقى في مكانها (~/Games/Steam): مكتبة ستيم صغيرة فيها رابط
 # لمجلدها وملف appmanifest الذي كتبه SteamCMD. لا شيء من حماية ستيم يُتجاوز: اللاعب يدخل بحسابه في ستيم نفسه.
+# Wine لستيم: نسخ Gcenx ‏11.x (ومنها 11.18 الأساسي) بلا رقع CrossOver الخاصة بستيم، فظهرت نافذته سوداء (5.136.0
+# و5.137.0 على جهاز المستخدم). جُرّب على جهازه (Claude Code، 2026-12-24): محرك Sikarugir ‏10.0 (خليفة Wineskin، من
+# Gcenx، فيه رقع CrossOver) مع مكتبات قالبه (FreeType للخطوط وGnuTLS للتشفير) ← شاشة دخول ستيم كاملة برمز QR.
+# بلا مكتبات القالب: نص مفقود ورمز QR لا يكتمل («bcrypt: no encryption support»). يُستعمل لبيئة ستيم وحدها.
+STEAMWIN_ENGINE = ("https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineSikarugir10.0_8.tar.xz",
+                   "2a6bcf2a3bf13cddf825599b6bc1e3659cbf71e1282c6d77141a92f6ac8d4c68")
+STEAMWIN_TEMPLATE = ("https://github.com/Sikarugir-App/Wrapper/releases/download/v1.0/Template-1.0.31.tar.xz",
+                     "39f8d3ee1bfbb6f106cddef7a6106159b49d4ac5427e7f138f1284e7091a81f5")
 STEAMWIN_SETUP_URL = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"
 NEED_STEAMWIN = "NEED_STEAMWIN"
 STEAMWIN_CEF = ["-no-cef-sandbox", "-cef-disable-gpu", "-cef-disable-gpu-compositing", "-cef-disable-d3d11"]
@@ -46,7 +54,65 @@ def vdf_dump(d, ind=0):
 
 
 def steamwin_prefix():
-    return os.path.join(CACHE_DIR, "wine-games", "_steam")
+    # ‏_steam القديمة (Wine 11.18، نافذة سوداء) تبقى كما هي؛ هذه جديدة لـ Wine 10.20
+    return os.path.join(CACHE_DIR, "wine-games", "_steam-cx")
+
+
+def _steamwin_wine_dir():
+    return os.path.join(CACHE_DIR, "wine-steam")
+
+
+def steamwin_wine():
+    """wine الخاص ببيئة ستيم (محرك Sikarugir)، أو None إن لم يُنزَّل."""
+    w = os.path.join(_steamwin_wine_dir(), "wswine.bundle", "bin", "wine")
+    return w if os.path.isfile(w) and os.path.isdir(_steamwin_frameworks()) else None
+
+
+def _steamwin_frameworks():
+    d = _steamwin_wine_dir()
+    try:
+        app = next((n for n in os.listdir(d) if n.startswith("Template") and n.endswith(".app")), "")
+    except OSError:
+        app = ""
+    return os.path.join(d, app, "Contents", "Frameworks") if app else os.path.join(d, "-")
+
+
+def steamwin_env():
+    """بيئة تشغيل Wine الخاص بستيم: بيئته، ومكتبات القالب (الخطوط والتشفير)."""
+    env = os.environ.copy()
+    env["WINEPREFIX"] = steamwin_prefix()
+    env.pop("WINEDLLOVERRIDES", None)
+    env["DYLD_FALLBACK_LIBRARY_PATH"] = _steamwin_frameworks() + ":/usr/lib"
+    env.setdefault("WINEDEBUG", "-all")
+    return env
+
+
+def install_wine_steam(progress=None, step=print):
+    """ينزّل محرك Sikarugir وقالبه (حوالي 270 ميغابايت، مرة واحدة) ويتحقق من بصمتيهما."""
+    import hashlib
+    import shutil
+    dest = _steamwin_wine_dir()
+    shutil.rmtree(dest, True)
+    os.makedirs(dest, exist_ok=True)
+    for (url, sha), what in ((STEAMWIN_ENGINE, "محرك Wine لستيم"), (STEAMWIN_TEMPLATE, "مكتبات الخطوط والتشفير")):
+        step("⏳ تحميل %s (مرة واحدة)..." % what)
+        arc = download(url, os.path.join(CACHE_DIR, "downloads", os.path.basename(url)), progress)
+        h = hashlib.sha256()
+        with open(arc, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                h.update(blk)
+        if h.hexdigest() != sha:
+            os.remove(arc)
+            raise RuntimeError("ملف %s المحمّل لا يطابق النسخة الرسمية؛ لم يُستخدم" % what)
+        step("⏳ فك %s..." % what)
+        safe_extract(arc, dest)
+        try:
+            os.remove(arc)
+        except OSError:
+            pass
+    _run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", dest], 300)
+    if not steamwin_wine():
+        raise RuntimeError("لم يكتمل تثبيت Wine الخاص بستيم")
 
 
 def steamwin_library():
@@ -59,7 +125,7 @@ def steamwin_dir():
 
 
 def steamwin_installed():
-    return os.path.isfile(os.path.join(steamwin_dir(), "steam.exe"))
+    return bool(steamwin_wine()) and os.path.isfile(os.path.join(steamwin_dir(), "steam.exe"))
 
 
 def steamwin_logged_in():
@@ -74,7 +140,7 @@ def steamwin_logged_in():
     return max(best)[1] if best else ""
 
 
-STEAMWIN_UI_EXES = ("steam.exe", "steamwebhelper.exe", "steamservice.exe", "steamerrorreporter.exe",
+STEAMWIN_UI_EXES = ("steam.exe", "steamwebhelper.exe", "steamservice.exe", "steamsysinfo.exe", "steamerrorreporter.exe",
                     "steamerrorreporter64.exe", "gldriverquery.exe", "gldriverquery64.exe", "vulkandriverquery.exe",
                     "vulkandriverquery64.exe")
 
@@ -92,25 +158,25 @@ def steamwin_reg_text():
 
 def steamwin_command(args):
     """(الأمر، البيئة) لتشغيل ستيم لويندوز. DXVK وإضافات التعريب في سجل البيئة (steamwin_reg_text)، لا هنا."""
-    wine, dxvk = builtin_ready()
-    env = os.environ.copy()
-    env["WINEPREFIX"] = steamwin_prefix()
-    env.pop("WINEDLLOVERRIDES", None)
-    env.setdefault("WINEDEBUG", "-all")
+    wine = steamwin_wine()
+    if not wine:
+        raise RuntimeError("Wine الخاص بستيم غير مثبّت")
+    env = steamwin_env()
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
     wine_no_debugger(env)
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 
 
-STEAMWIN_REG_VER = "2"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
+STEAMWIN_REG_VER = "3"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
 
 
 def _steamwin_prepare():
     """DXVK والخطوط وإعدادات السجل في بيئة ستيم. يعيد True إن كُتب السجل من جديد (ستيم المفتوح يجب أن يُعاد)."""
     import shutil
     r = builtin_ready()
-    if not r:
+    wine = steamwin_wine()
+    if not r or not wine:
         return False
     changed = False
     mark = os.path.join(steamwin_prefix(), "arabizer_reg.txt")
@@ -122,10 +188,8 @@ def _steamwin_prepare():
         rf = os.path.join(steamwin_prefix(), "arabizer.reg")
         with open(rf, "w", encoding="utf-8") as f:
             f.write(steamwin_reg_text())
-        env = os.environ.copy()
-        env["WINEPREFIX"] = steamwin_prefix()
-        env["WINEDEBUG"] = "-all"
-        _run([r[0], "regedit", "/S", _winpath(rf)], 120, env)
+        env = steamwin_env()
+        _run([wine, "regedit", "/S", _winpath(rf)], 120, env)
         with open(mark, "w", encoding="utf-8") as f:
             f.write(STEAMWIN_REG_VER)
         changed = True
@@ -143,14 +207,12 @@ def _steamwin_prepare():
 
 def install_steamwin(progress=None, step=print):
     """يثبّت ستيم لويندوز الرسمي في بيئة مشتركة (مرة واحدة)."""
-    r = builtin_ready()
-    if not r:
+    if not builtin_ready():
         raise RuntimeError("المشغّل المدمج غير مجهّز")
-    wine = r[0]
-    env = os.environ.copy()
-    env["WINEPREFIX"] = steamwin_prefix()
-    env["WINEDEBUG"] = "-all"
-    wine_no_debugger(env)
+    if not steamwin_wine():
+        install_wine_steam(progress, step)
+    wine = steamwin_wine()
+    env = wine_no_debugger(steamwin_env())
     os.makedirs(steamwin_prefix(), exist_ok=True)
     if not os.path.isfile(os.path.join(steamwin_prefix(), "system.reg")):
         step("⏳ تجهيز بيئة ستيم...")
@@ -164,20 +226,17 @@ def install_steamwin(progress=None, step=print):
     step("⏳ تثبيت ستيم لويندوز...")
     _run([wine, setup, "/S"], 900, env)
     _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, env)
-    if not steamwin_installed():
+    if not os.path.isfile(os.path.join(steamwin_dir(), "steam.exe")):
         raise RuntimeError("لم يكتمل تثبيت ستيم لويندوز")
     _steamwin_prepare()
 
 
 def steamwin_set_user(user):
     """اسم الحساب مكتوب مسبقاً في نافذة دخول ستيم لويندوز (AutoLoginUser)، فيبقى مسح رمز QR أو الموافقة فقط."""
-    r = builtin_ready()
-    if not r or not user:
+    wine = steamwin_wine()
+    if not wine or not user:
         return
-    env = os.environ.copy()
-    env["WINEPREFIX"] = steamwin_prefix()
-    env["WINEDEBUG"] = "-all"
-    _run([r[0], "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, env)
+    _run([wine, "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, steamwin_env())
 
 
 def steamwin_adopt(game_dir, appid):

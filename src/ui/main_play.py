@@ -766,7 +766,7 @@ def steamwin_play(self, p):
     r = builtin_ready()
     if not r:
         return self.play(p)
-    wine = builtin_wine_for(e, r[0]) or r[0]
+    wine = steamwin_wine() or r[0]  # الحزم في بيئة ستيم بـ Wine الخاص بها
     needs = builtin_package_needs(e, wine, steamwin_prefix())
     if needs:
         self.install_runtime_ui(lambda pr, st: wine_install_packages(wine, steamwin_prefix(), needs, pr, st, p),
