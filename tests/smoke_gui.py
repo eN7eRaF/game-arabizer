@@ -1860,6 +1860,9 @@ def drive():
                                                                 _sw.__setitem__("logged", "76561197960278073"))
             app_mod.steamwin_logged_in = lambda: _sw["logged"]
             _step = {"n": 0, "seen": []}
+            with open(os.path.join(app_mod.CACHE_DIR, "steam_logo.svg"), "w") as f_:  # شعار تجريبي (مستطيل)
+                f_.write('<svg xmlns="http://www.w3.org/2000/svg" width="176" height="44"><rect width="176" height="44" '
+                         'fill="#fff"/></svg>')
 
             def _drive():
                 d_ = getattr(w, "_steam_login_dlg", None)
@@ -1872,6 +1875,9 @@ def drive():
                     d_.grab().save(os.path.join(os.environ["SMOKE_SHOTS"], "wizard_p%d_s%d.png" % (pg, _step["n"])))
                 nxt = d_.findChild(QtWidgets.QPushButton, "wizNext")
                 if pg == 0 and _step["n"] == 0:
+                    _pm = d_.findChild(QtWidgets.QLabel, "steamLogo").pixmap()
+                    assert _pm is not None and not _pm.isNull(), "شعار ستيم لم يظهر في المعالج"
+                    assert round(_pm.width() / _pm.devicePixelRatio()) == 88, _pm.width()  # بنسبته الأصلية
                     d_.findChild(QtWidgets.QLineEdit, "wizUser").setText("tester")
                     d_.findChild(QtWidgets.QLineEdit, "wizPass").setText("secret")
                     nxt.click()

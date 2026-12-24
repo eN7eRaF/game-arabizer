@@ -2738,6 +2738,40 @@ class SteamCmdOwnedGames(unittest.TestCase):
                          [("1229880", "Koumajou Remilia", ["windows"]), ("871980", "Digimon World", ["windows"])])
 
 
+class SteamLogo(unittest.TestCase):
+    """شعار ستيم الرسمي بدل الكلمة: يُنزَّل من خادم Valve مرة، ولا يُقبل إلا SVG."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self._cd = APP.CACHE_DIR
+        APP.CACHE_DIR = self.tmp
+
+    def tearDown(self):
+        APP.CACHE_DIR = self._cd
+        shutil.rmtree(self.tmp, True)
+
+    def _serve(self, data):
+        class R(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return mock.patch.object(APP.urllib.request, "urlopen", lambda *a, **k: R(data))
+
+    def test_svg_saved_once(self):
+        self.assertTrue(APP.STEAM_LOGO_URL.startswith("https://store.cloudflare.steamstatic.com/"))
+        with self._serve(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'):
+            p = APP.fetch_steam_logo()
+        self.assertEqual(p, APP.steam_logo_file())
+        with mock.patch.object(APP.urllib.request, "urlopen", side_effect=AssertionError("نزّل ثانية")):
+            self.assertEqual(APP.fetch_steam_logo(), p)
+
+    def test_not_svg_rejected(self):
+        with self._serve(b"<html>blocked</html>"):
+            self.assertIsNone(APP.fetch_steam_logo())
+        self.assertIsNone(APP.steam_logo_file())
+
+
 class SteamForWindows(unittest.TestCase):
     """ألعاب ستيم المحمية (Steamworks) تعمل بجانب ستيم لويندوز داخل المشغّل المدمج. Koumajou Remilia وAmazing Princess
     Sarah (‏«Callback dispatcher is not initialized») أُغلقتا لأن برنامج ستيم لا يعمل معهما."""

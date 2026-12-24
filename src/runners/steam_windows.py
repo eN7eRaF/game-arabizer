@@ -324,3 +324,39 @@ def steamwin_launch(root, appid, log=None):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
     return steamwin_start(["-silent", "-applaunch", str(appid)], log)
+
+
+# شعار ستيم الرسمي (طلب المستخدم 2026-12-24 بدل كلمة «Steam»): يُستعمل كما هو من خادم Valve نفسه (لا نرسمه ولا
+# نعدّله، كما تطلب إرشادات Valve: «Use only approved Valve artwork»)، ويُحفظ مرة. بلا إنترنت تبقى الكلمة.
+STEAM_LOGO_URL = "https://store.cloudflare.steamstatic.com/public/shared/images/header/logo_steam.svg"
+
+
+def steam_logo_file():
+    """مسار الشعار المحفوظ إن كان SVG سليماً، وإلا None."""
+    p = os.path.join(CACHE_DIR, "steam_logo.svg")
+    try:
+        with open(p, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return None
+    return p if b"<svg" in head else None
+
+
+def fetch_steam_logo():
+    """ينزّل الشعار مرة (يُستدعى في خيط)؛ يعيد مساره أو None."""
+    if steam_logo_file():
+        return steam_logo_file()
+    p = os.path.join(CACHE_DIR, "steam_logo.svg")
+    try:
+        req = urllib.request.Request(STEAM_LOGO_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = r.read(200000)
+        if b"<svg" not in data[:4096]:
+            return None
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(p + ".part", "wb") as f:
+            f.write(data)
+        os.replace(p + ".part", p)
+    except Exception:
+        return None
+    return steam_logo_file()
