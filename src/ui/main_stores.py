@@ -473,6 +473,8 @@ def stores_action_text(self, g):
         return "أضفها إلى مكتبتك"
     if g["store"] in ("gog", "itch"):
         return "حمّل وثبّت"
+    if steam_needs_windows_copy(g):
+        return "حمّل نسخة ويندوز"
     return "ثبّت من %s" % STORE_NAMES[g["store"]]
 
 def stores_menu(self, pos):
@@ -508,6 +510,9 @@ def store_action(self, g):
             return
         self.refresh_library()
         self.open_game(p)
+        return
+    if steam_needs_windows_copy(g):  # ستيم على الماك يرفض لعبة بلا نسخة ماك: SteamCMD يحمّل نسخة ويندوز
+        self.steam_windows_download(g)
         return
     if g["store"] in ("steam", "epic"):
         uri = store_install_uri(g)
@@ -706,3 +711,73 @@ def store_link_dialog(self, kind, manual=False):
         self.accounts_after_link()
         return True
     return False
+
+
+def steam_windows_download(self, g):
+    """«حمّل نسخة ويندوز»: SteamCMD (مرة واحدة)، ثم الدخول (مرة واحدة)، ثم التحميل في صفحة العمليات."""
+    if not steamcmd_path():
+        self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز SteamCMD (أداة Valve لتحميل ألعاب ستيم)...",
+                                then=lambda: self.steam_windows_download(g), title="ألعاب ستيم لويندوز")
+        return
+    if not steamcmd_user():
+        self.steam_login_flow(lambda: self.steam_windows_download(g))
+        return
+    self.dl_boot()
+    dl_enqueue(g)
+    self._dl_after_enqueue(g)
+
+
+def steam_login_flow(self, then):
+    """الدخول إلى ستيم مرة واحدة في نافذة Terminal: اللاعب يكتب كلمة المرور ورمز Steam Guard في SteamCMD نفسه."""
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("الدخول إلى ستيم")
+    box.setText("لتحميل نسخة ويندوز من ألعابك، يحتاج SteamCMD أن تدخل بحساب ستيم مرة واحدة.")
+    box.setInformativeText("ستفتح نافذة Terminal: اكتب فيها اسم حسابك، ثم كلمة المرور ورمز Steam Guard حين يطلبها "
+                           "SteamCMD. البرنامج لا يرى كلمة المرور ولا يحفظها، وSteamCMD يحتفظ بالدخول فلا يُطلب ثانية.")
+    go = box.addButton("افتح نافذة الدخول", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is not go:
+        return
+    try:
+        import subprocess
+        subprocess.Popen(["/usr/bin/open", "-a", "Terminal", steamcmd_login_script()])
+    except Exception as ex:  # noqa
+        QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم", "تعذّر فتح Terminal: %s" % ex)
+        return
+    self.steam_login_wait(then)
+
+
+def steam_login_wait(self, then):
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("الدخول إلى ستيم")
+    box.setText("أكمل الدخول في نافذة Terminal، ثم اضغط «متابعة».")
+    go = box.addButton("متابعة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is not go:
+        return
+    dlg = QtWidgets.QProgressDialog("⏳ التأكد من الدخول إلى ستيم...", None, 0, 0, self)
+    dlg.setWindowTitle("الدخول إلى ستيم")
+    dlg.setCancelButton(None)
+    dlg.setMinimumWidth(420)
+    dlg.show()
+
+    def job():
+        try:
+            ok = steamcmd_logged_in(steamcmd_user())
+        except Exception:  # noqa
+            ok = False
+
+        def done():
+            dlg.close()
+            if ok:
+                then()
+                return
+            again = QtWidgets.QMessageBox.question(
+                self, "الدخول إلى ستيم", "لم يكتمل الدخول بعد. هل كتبت كلمة المرور ورمز Steam Guard في نافذة Terminal؟"
+                "\n\nاضغط «Yes» لفتح نافذة الدخول مرة أخرى.")
+            if again == QtWidgets.QMessageBox.StandardButton.Yes:
+                self.steam_login_flow(then)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()

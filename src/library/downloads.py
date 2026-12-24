@@ -355,6 +355,16 @@ def dl_run(key, stop, progress=None, log=print):
     adir = dl_archive_dir(j["store"], j["title"])
     try:
         dl_update(key, status="downloading", err=None, relink=None)
+        if j["store"] == "steam":  # نسخة ويندوز من لعبة ستيم على الماك: SteamCMD يحمّلها ويكمل بعد الإيقاف
+            try:
+                dest = steamcmd_download(j, stop, progress, log)
+            except StoreError as e:
+                if str(e) == "LOGIN":
+                    dl_update(key, status="error", err="يحتاج الدخول إلى ستيم مرة واحدة", net=None, login=True)
+                    return None, "LOGIN"
+                raise
+            dl_update(key, status="done", done_t=time.time(), err=None, net=None, login=None)
+            return dest, None
         files_, plat, ver = dl_resolve(j)
         update = bool(j.get("installed_ver")) and ver != j.get("installed_ver")
         tot = sum(f.get("size") or 0 for f in files_)

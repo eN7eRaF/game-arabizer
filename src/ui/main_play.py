@@ -637,6 +637,8 @@ def show_launch_failure(self, logp, rc, p=None):
         elif box.clickedButton() is cp:
             QtWidgets.QApplication.clipboard().setText(tail)
         return
+    if p and (lib_get(p) or {}).get("steamcmd") and self.steam_drm_hint(p, rc, tail):
+        return
     box = QtWidgets.QMessageBox(self)
     box.setWindowTitle("أُغلقت اللعبة فوراً")
     box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
@@ -656,3 +658,27 @@ def install_nwjs_ui(self, then=None):
     self.install_runtime_ui(install_nwjs, "مشغّل ألعاب RPG Maker",
                             "⏳ تجهيز التشغيل الأصلي لألعاب RPG Maker (مرة واحدة فقط)...", then)
 
+
+
+def steam_drm_hint(self, p, rc, tail):
+    """لعبة حمّلها SteamCMD وأُغلقت فوراً: كثير من ألعاب ستيم محمية فلا تعمل إلا وبرنامج ستيم لويندوز يعمل معها.
+    GameHub يشغّل ستيم لويندوز على الماك. يعيد True إن عرض الرسالة."""
+    gh = next((a for a in ("/Applications/GameHub.app", os.path.expanduser("~/Applications/GameHub.app"))
+               if os.path.isdir(a)), None)
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle("أُغلقت اللعبة فوراً")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+    box.setText("أُغلقت «%s» بعد التشغيل مباشرة (رمز %s)." % (game_name(p), rc))
+    box.setInformativeText("كثير من ألعاب ستيم محمية فلا تعمل إلا وبرنامج ستيم لويندوز يعمل معها. "
+                           + ("GameHub المثبت عندك يشغّلها بستيم لويندوز: ثبّتها فيه، وعرّبها من هنا بإضافة مجلدها."
+                              if gh else "شغّلها عبر GameHub (يشغّل ستيم لويندوز على الماك)، وعرّبها من هنا بإضافة مجلدها."))
+    box.setDetailedText(tail)
+    op = box.addButton("افتح GameHub", QtWidgets.QMessageBox.ButtonRole.ActionRole) if gh else None
+    fix = box.addButton("🔧 إصلاح Wine", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    box.addButton("إغلاق", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if op is not None and box.clickedButton() is op:
+        self.open_url(QtCore.QUrl.fromLocalFile(gh).toString())
+    elif box.clickedButton() is fix:
+        self.wine_doctor_ui()
+    return True

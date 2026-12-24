@@ -1749,6 +1749,37 @@ def drive():
         w.stores_list.setCurrentRow(0)
         yield 100
         assert "Steam" in w.stores_action_text(w.stores_game()), "زر التثبيت لم يظهر"
+        # الماك: لعبة ستيم بلا نسخة ماك ← «حمّل نسخة ويندوز» بـ SteamCMD (لا رابط ستيم الذي يرفضها)
+        _plat, _gw = app_mod.sys.platform, dict(g_)
+        app_mod.sys.platform = "darwin"
+        try:
+            g_["works"] = ["windows"]
+            assert w.stores_action_text(g_) == "حمّل نسخة ويندوز", w.stores_action_text(g_)
+            _seen = []
+            w.install_runtime_ui = lambda inst, what, msg, then=None, title="": _seen.append(("install", what))
+            w.steam_login_flow = lambda then: _seen.append(("login",))
+            _sp, _su = app_mod.steamcmd_path, app_mod.steamcmd_user
+            app_mod.steamcmd_path = lambda: None
+            w.store_action(g_)
+            app_mod.steamcmd_path = lambda: "/x/steamcmd.sh"
+            app_mod.steamcmd_user = lambda: ""
+            w.store_action(g_)
+            assert _seen == [("install", "SteamCMD"), ("login",)], _seen  # SteamCMD أولاً ثم الدخول
+            app_mod.steamcmd_user = lambda: "tester"
+            _kick = w.dl_kick
+            w.dl_kick = lambda: None
+            w.store_action(g_)
+            w.dl_kick = _kick
+            _j = app_mod.dl_load().get("steam:999001") or {}
+            assert _j.get("status") == "queued" and os.path.basename(os.path.dirname(_j["dest"])) == "Steam", _j
+            app_mod.dl_cancel("steam:999001") if hasattr(app_mod, "dl_cancel") else None
+            w.stores_busy.discard("steam:999001")
+            app_mod.steamcmd_path, app_mod.steamcmd_user = _sp, _su
+            del w.install_runtime_ui, w.steam_login_flow
+        finally:
+            app_mod.sys.platform = _plat
+            g_.clear()
+            g_.update(_gw)
         w.stores_search.setText("zzz")
         yield 100
         assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"

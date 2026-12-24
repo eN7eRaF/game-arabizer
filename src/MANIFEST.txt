@@ -36,6 +36,7 @@ library/versions_discovery.py
 library/stores.py
 library/storage.py
 library/downloads.py
+library/steamcmd.py
 library/dl_engine.py
 library/game_versions.py
 library/shops.py
