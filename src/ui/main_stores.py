@@ -840,30 +840,18 @@ def steam_unified_login(self, then=None):
 
 
 def steam_link_from_cmd(self, sid, then=None):
-    """بعد دخول SteamCMD: قائمة الألعاب لنفس الحساب. إن كانت خاصة في ستيم، صفحة ستيم مرة للموافقة (بالجوال)."""
-    cur = store_account("steam") or {}
-    if sid and cur.get("id") == sid and (cur.get("cookie") or cur.get("key")):
-        return then() if then else None
-
+    """بعد دخول SteamCMD: قائمة الألعاب من الدخول نفسه (licenses_print) — بلا صفحة ستيم ولا مفتاح API، ولو كانت خاصة."""
     def job():
         err = None
         try:
-            if sid:
-                if cur.get("id") != sid:
-                    store_logout_list_only("steam")
-                steam_link(sid, cur.get("key", "") if cur.get("id") == sid else "")
-        except Exception as ex:  # noqa — قائمة ألعابه خاصة: يوافق من صفحة ستيم مرة
-            err = ex
+            store_logout_list_only("steam")
+            steam_link(sid, "", via="steamcmd")
+        except Exception as ex:  # noqa
+            err = friendly_error(ex)
 
         def done():
-            if err is not None:
-                self.web_login("steam")
-                acc = store_account("steam") or {}
-                if acc.get("id") and sid and acc["id"] != sid:  # دخل بحساب آخر في الصفحة: حساب واحد فقط
-                    store_logout_list_only("steam")
-                    QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم",
-                                                  "دخلت في صفحة ستيم بحساب غير الذي دخلت به في البرنامج، فلم يُربط. "
-                                                  "ادخل بالحساب نفسه.")
+            if err:
+                QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم", "دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك:\n" + err)
             self.accounts_after_link()
             if then:
                 then()

@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.135.0"
+VERSION = "5.135.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.135.1", "date": "2026-12-24", "items": [
+        "الماك: بعد دخول ستيم من نافذة البرنامج تظهر قائمة ألعابك من الدخول نفسه، ولو كانت قائمتك خاصة في ستيم، بلا صفحة ستيم ولا مفتاح API.",
+    ]},
     {"v": "5.135.0", "date": "2026-12-24", "items": [
         "الماك: دخول ستيم واحد يربط قائمة ألعابك وتحميل ألعاب ويندوز معاً، من نافذة في البرنامج (بلا Terminal): اسم الحساب وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)، ثم موافقة الجوال أو رمز Steam Guard. وتسجيل خروج واحد يُخرجهما معاً.",
         "لا خلط بين حسابين: قائمة الألعاب تُربط دائماً بنفس الحساب الذي دخلت به.",
@@ -22744,12 +22747,14 @@ def steam_parse_games_page(html_text):
     return None
 
 
-def steam_link(steamid, key="", cookie=None):
+def steam_link(steamid, key="", cookie=None, via=None):
     """cookie: جلسة الدخول من صفحة Steam الرسمية (فتظهر ألعابك حتى لو كانت قائمتك خاصة)."""
     sid = steam_resolve(steamid) if not str(steamid).isdigit() or len(str(steamid)) != 17 else str(steamid)
     if not sid:
         raise StoreError("لم أتعرف على حساب Steam هذا. الصق رابط ملفك الشخصي في Steam.")
     acc = {"id": sid, "key": (key or "").strip(), "name": ""}
+    if via:
+        acc["via"] = via
     if cookie:
         acc["cookie"] = cookie
     for s, n in steam_local_users():
@@ -22773,28 +22778,64 @@ def steam_link(steamid, key="", cookie=None):
     return acc, len(games)
 
 
-def steam_platforms(appids):
-    """الأنظمة وتوافق Steam Deck لألعاب Steam دفعة واحدة (IStoreBrowseService، بلا مفتاح):
-    {appid: (["windows","mac","linux"], deck)} — deck: 3 موثّقة، 2 تعمل، 1 لا تعمل، 0 غير معروفة."""
+def steam_store_items(appids):
+    """معلومات ألعاب Steam دفعة واحدة (IStoreBrowseService، بلا مفتاح): {appid: {name, type, works, deck}}.
+    type: ‏0 لعبة، ‏4 محتوى إضافي، ‏6 برنامج…؛ deck: ‏3 موثّقة، ‏2 تعمل، ‏1 لا تعمل، ‏0 غير معروفة."""
     out = {}
     ids = [int(a) for a in appids if str(a).isdigit()]
     for i in range(0, len(ids), 200):
         q = {"ids": [{"appid": a} for a in ids[i:i + 200]], "context": {"language": "english", "country_code": "US"},
-             "data_request": {"include_platforms": True}}
+             "data_request": {"include_platforms": True, "include_basic_info": True}}
         try:
             d = _sreq("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
                       urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
         except Exception as ex:  # noqa
-            _diag("steam platforms: %r" % ex)
+            _diag("steam store items: %r" % ex)
             break
         for it in (d.get("response") or {}).get("store_items") or []:
             pl = it.get("platforms") or {}
             works = [w for w in ("windows", "mac", "linux") if pl.get(w) or (w == "linux" and pl.get("steamos_linux"))]
-            out[str(it.get("appid"))] = (works, int(pl.get("steam_deck_compat_category") or 0))
+            parent = (it.get("related_items") or {}).get("parent_appid")
+            out[str(it.get("appid"))] = {"name": it.get("name") or "", "type": int(it.get("type") or (4 if parent else 0)),
+                                         "works": works, "deck": int(pl.get("steam_deck_compat_category") or 0)}
+    return out
+
+
+def steam_platforms(appids):
+    """{appid: (الأنظمة، توافق Steam Deck)}."""
+    return {a: (v["works"], v["deck"]) for a, v in steam_store_items(appids).items()}
+
+
+def _steam_owned_cmd():
+    """ألعابك من دخول SteamCMD نفسه (licenses_print) ومعلوماتها من متجر ستيم: لا تحتاج قائمة عامة ولا مفتاح API."""
+    try:
+        ids = steamcmd_licenses(steamcmd_user())
+    except StoreError as e:
+        if str(e) == "LOGIN":
+            raise StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")
+        raise
+    info = steam_store_items(ids)
+    out = []
+    for a in ids:
+        it = info.get(a)
+        if it and it["type"] == 0 and it["name"]:
+            out.append({"key": "steam:" + a, "store": "steam", "id": a, "title": it["name"],
+                        "image": "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/header.jpg" % a,
+                        "url": "https://store.steampowered.com/app/%s" % a, "playtime": 0,
+                        "works": it["works"], "deck": it["deck"]})
+    if not out:
+        raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")
     return out
 
 
 def _steam_owned(acc):
+    if acc.get("via") == "steamcmd":  # الدخول الموحّد على الماك
+        try:
+            return _steam_owned_cmd()
+        except StoreError as e:
+            if "انتهى دخول" in str(e):
+                raise
+            _diag("steam owned via steamcmd: %s — القائمة العامة بدلها" % e)
     sid = acc["id"]
     if acc.get("key"):
         d = _sreq("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(
@@ -24604,6 +24645,37 @@ def steamcmd_logged_in(user, popen=None, timeout=90):
     except Exception:  # noqa
         pass
     return ok
+
+
+def steamcmd_parse_licenses(text):
+    """أرقام الألعاب من سطور «- Apps : 7, 760, (2 in total)» في ناتج licenses_print، بلا تكرار ومرتبة."""
+    ids = set()
+    for m in re.finditer(r"-\s*Apps\s*:\s*([\d,\s]*)\(\d+ in total\)", text or ""):
+        ids.update(x.strip() for x in m.group(1).split(",") if x.strip().isdigit())
+    return sorted(ids, key=int)
+
+
+def steamcmd_licenses(user, popen=None, timeout=180):
+    """الألعاب التي يملكها حساب SteamCMD المحفوظ (licenses_print). StoreError("LOGIN") إن انتهى الدخول."""
+    sh = steamcmd_path()
+    if not sh or not user:
+        raise StoreError("LOGIN")
+    p = (popen or _scmd_popen)([sh, "+login", user, "+licenses_print", "+quit"])
+    buf, t0 = [], time.time()
+    for line in p.stdout:
+        if _SCMD_LOGIN_BAD.search(line):
+            p.terminate()
+            raise StoreError("LOGIN")
+        buf.append(line)
+        if time.time() - t0 > timeout:
+            p.terminate()
+            break
+    p.wait()
+    ids = steamcmd_parse_licenses("".join(buf))
+    if not ids:  # صيغة لم نتوقعها: أول السطور التي فيها Apps أو License للتشخيص (أرقام فقط، بلا بيانات الدخول)
+        _diag("licenses_print: %d سطر، لا ألعاب. عينة: %r" % (len(buf), [x.strip()[:80] for x in buf
+                                                                if re.search(r"Apps|License", x)][:6]))
+    return ids
 
 
 def steamcmd_download(j, stop, progress=None, log=print, popen=None):
@@ -47337,30 +47409,18 @@ def qt_gui():
 
 
         def steam_link_from_cmd(self, sid, then=None):
-            """بعد دخول SteamCMD: قائمة الألعاب لنفس الحساب. إن كانت خاصة في ستيم، صفحة ستيم مرة للموافقة (بالجوال)."""
-            cur = store_account("steam") or {}
-            if sid and cur.get("id") == sid and (cur.get("cookie") or cur.get("key")):
-                return then() if then else None
-
+            """بعد دخول SteamCMD: قائمة الألعاب من الدخول نفسه (licenses_print) — بلا صفحة ستيم ولا مفتاح API، ولو كانت خاصة."""
             def job():
                 err = None
                 try:
-                    if sid:
-                        if cur.get("id") != sid:
-                            store_logout_list_only("steam")
-                        steam_link(sid, cur.get("key", "") if cur.get("id") == sid else "")
-                except Exception as ex:  # noqa — قائمة ألعابه خاصة: يوافق من صفحة ستيم مرة
-                    err = ex
+                    store_logout_list_only("steam")
+                    steam_link(sid, "", via="steamcmd")
+                except Exception as ex:  # noqa
+                    err = friendly_error(ex)
 
                 def done():
-                    if err is not None:
-                        self.web_login("steam")
-                        acc = store_account("steam") or {}
-                        if acc.get("id") and sid and acc["id"] != sid:  # دخل بحساب آخر في الصفحة: حساب واحد فقط
-                            store_logout_list_only("steam")
-                            QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم",
-                                                          "دخلت في صفحة ستيم بحساب غير الذي دخلت به في البرنامج، فلم يُربط. "
-                                                          "ادخل بالحساب نفسه.")
+                    if err:
+                        QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم", "دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك:\n" + err)
                     self.accounts_after_link()
                     if then:
                         then()
@@ -54940,7 +55000,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 246), ('core/telemetry.py', 527), ('core/safe_archive.py', 781), ('core/arabic_text.py', 928), ('engines/formats_basic.py', 1403), ('engines/renpy_qsp_formats.py', 1927), ('engines/rgss_formats.py', 2667), ('engines/twine_tyrano_godot_formats.py', 3873), ('engines/more_engines.py', 4262), ('engines/web_story.py', 5024), ('engines/gamemaker.py', 5249), ('engines/system4.py', 5829), ('engines/electron_js.py', 6250), ('engines/pgmmv.py', 6708), ('translation/translator.py', 7048), ('engines/presets_detect.py', 7943), ('engines/html_unreal_wolf.py', 8419), ('engines/godot_kirikiri.py', 10112), ('engines/artemis.py', 10934), ('engines/libgdx_java.py', 11260), ('platform/install_patches.py', 11947), ('engines/unity_infile.py', 13148), ('engines/fonts_live_hooks.py', 15128), ('engines/renpy_runtime.py', 16782), ('engines/renpy_web.py', 17787), ('translation/original_mode.py', 17891), ('translation/names_live_server.py', 18040), ('translation/controller.py', 18649), ('library/library.py', 19628), ('library/covers_sgdb.py', 20641), ('library/youtube.py', 21754), ('library/versions_discovery.py', 21896), ('library/stores.py', 22475), ('library/storage.py', 23567), ('library/downloads.py', 23759), ('library/steamcmd.py', 24383), ('library/dl_engine.py', 24665), ('library/game_versions.py', 25100), ('library/shops.py', 25278), ('runners/wine_nwjs.py', 25855), ('runners/wine_packages.py', 26793), ('runners/qsp_mkxp.py', 27167), ('runners/godot_runner.py', 28514), ('runners/love_nw_runner.py', 28656), ('runners/electron_runner.py', 28837), ('support/reports.py', 28954), ('engines/renpy_sdk_xunity.py', 29769), ('translation/arabize_game.py', 30377), ('screen/screen_core.py', 30854), ('ui/cli.py', 33068), ('ui/tk_gui.py', 33138), ('ui/qt_config.py', 33703), ('ui/qt_start.py', 34236), ('ui/widgets_basic.py', 34425), ('ui/widgets_pages.py', 36417), ('bigscreen/big_shelf.py', 38275), ('ui/screen_overlay.py', 38593), ('ui/web_portal.py', 39452), ('ui/main_window.py', 39503), ('bigscreen/main_bigscreen.py', 39854), ('ui/main_library.py', 39994), ('ui/main_game_page.py', 40788), ('ui/main_game_quality.py', 41815), ('ui/main_operations.py', 41980), ('ui/main_downloads.py', 43300), ('ui/main_game_update.py', 43903), ('ui/main_play.py', 44156), ('ui/main_screen.py', 44909), ('update/main_update.py', 45554), ('ui/main_accounts_media.py', 45699), ('ui/main_stores.py', 46499), ('ui/main_shops.py', 47369), ('ui/main_web.py', 48038), ('ui/main_pages.py', 48307), ('ui/main_settings_extra.py', 49426), ('ui/main_nav.py', 49990), ('ui/main_jobs.py', 50200), ('ui/main_editor.py', 50971), ('ui/main_shared.py', 51351), ('bigscreen/gamepad.py', 51677), ('ui/qt_run.py', 52905), ('update/runtime_update.py', 53082), ('update/web_helper.py', 53297), ('update/sync.py', 53836), ('library/shared_library.py', 54066), ('update/icons.py', 54482), ('update/launch.py', 54944)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 249), ('core/telemetry.py', 530), ('core/safe_archive.py', 784), ('core/arabic_text.py', 931), ('engines/formats_basic.py', 1406), ('engines/renpy_qsp_formats.py', 1930), ('engines/rgss_formats.py', 2670), ('engines/twine_tyrano_godot_formats.py', 3876), ('engines/more_engines.py', 4265), ('engines/web_story.py', 5027), ('engines/gamemaker.py', 5252), ('engines/system4.py', 5832), ('engines/electron_js.py', 6253), ('engines/pgmmv.py', 6711), ('translation/translator.py', 7051), ('engines/presets_detect.py', 7946), ('engines/html_unreal_wolf.py', 8422), ('engines/godot_kirikiri.py', 10115), ('engines/artemis.py', 10937), ('engines/libgdx_java.py', 11263), ('platform/install_patches.py', 11950), ('engines/unity_infile.py', 13151), ('engines/fonts_live_hooks.py', 15131), ('engines/renpy_runtime.py', 16785), ('engines/renpy_web.py', 17790), ('translation/original_mode.py', 17894), ('translation/names_live_server.py', 18043), ('translation/controller.py', 18652), ('library/library.py', 19631), ('library/covers_sgdb.py', 20644), ('library/youtube.py', 21757), ('library/versions_discovery.py', 21899), ('library/stores.py', 22478), ('library/storage.py', 23608), ('library/downloads.py', 23800), ('library/steamcmd.py', 24424), ('library/dl_engine.py', 24737), ('library/game_versions.py', 25172), ('library/shops.py', 25350), ('runners/wine_nwjs.py', 25927), ('runners/wine_packages.py', 26865), ('runners/qsp_mkxp.py', 27239), ('runners/godot_runner.py', 28586), ('runners/love_nw_runner.py', 28728), ('runners/electron_runner.py', 28909), ('support/reports.py', 29026), ('engines/renpy_sdk_xunity.py', 29841), ('translation/arabize_game.py', 30449), ('screen/screen_core.py', 30926), ('ui/cli.py', 33140), ('ui/tk_gui.py', 33210), ('ui/qt_config.py', 33775), ('ui/qt_start.py', 34308), ('ui/widgets_basic.py', 34497), ('ui/widgets_pages.py', 36489), ('bigscreen/big_shelf.py', 38347), ('ui/screen_overlay.py', 38665), ('ui/web_portal.py', 39524), ('ui/main_window.py', 39575), ('bigscreen/main_bigscreen.py', 39926), ('ui/main_library.py', 40066), ('ui/main_game_page.py', 40860), ('ui/main_game_quality.py', 41887), ('ui/main_operations.py', 42052), ('ui/main_downloads.py', 43372), ('ui/main_game_update.py', 43975), ('ui/main_play.py', 44228), ('ui/main_screen.py', 44981), ('update/main_update.py', 45626), ('ui/main_accounts_media.py', 45771), ('ui/main_stores.py', 46571), ('ui/main_shops.py', 47429), ('ui/main_web.py', 48098), ('ui/main_pages.py', 48367), ('ui/main_settings_extra.py', 49486), ('ui/main_nav.py', 50050), ('ui/main_jobs.py', 50260), ('ui/main_editor.py', 51031), ('ui/main_shared.py', 51411), ('bigscreen/gamepad.py', 51737), ('ui/qt_run.py', 52965), ('update/runtime_update.py', 53142), ('update/web_helper.py', 53357), ('update/sync.py', 53896), ('library/shared_library.py', 54126), ('update/icons.py', 54542), ('update/launch.py', 55004)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -271,12 +271,14 @@ def steam_parse_games_page(html_text):
     return None
 
 
-def steam_link(steamid, key="", cookie=None):
+def steam_link(steamid, key="", cookie=None, via=None):
     """cookie: جلسة الدخول من صفحة Steam الرسمية (فتظهر ألعابك حتى لو كانت قائمتك خاصة)."""
     sid = steam_resolve(steamid) if not str(steamid).isdigit() or len(str(steamid)) != 17 else str(steamid)
     if not sid:
         raise StoreError("لم أتعرف على حساب Steam هذا. الصق رابط ملفك الشخصي في Steam.")
     acc = {"id": sid, "key": (key or "").strip(), "name": ""}
+    if via:
+        acc["via"] = via
     if cookie:
         acc["cookie"] = cookie
     for s, n in steam_local_users():
@@ -300,28 +302,64 @@ def steam_link(steamid, key="", cookie=None):
     return acc, len(games)
 
 
-def steam_platforms(appids):
-    """الأنظمة وتوافق Steam Deck لألعاب Steam دفعة واحدة (IStoreBrowseService، بلا مفتاح):
-    {appid: (["windows","mac","linux"], deck)} — deck: 3 موثّقة، 2 تعمل، 1 لا تعمل، 0 غير معروفة."""
+def steam_store_items(appids):
+    """معلومات ألعاب Steam دفعة واحدة (IStoreBrowseService، بلا مفتاح): {appid: {name, type, works, deck}}.
+    type: ‏0 لعبة، ‏4 محتوى إضافي، ‏6 برنامج…؛ deck: ‏3 موثّقة، ‏2 تعمل، ‏1 لا تعمل، ‏0 غير معروفة."""
     out = {}
     ids = [int(a) for a in appids if str(a).isdigit()]
     for i in range(0, len(ids), 200):
         q = {"ids": [{"appid": a} for a in ids[i:i + 200]], "context": {"language": "english", "country_code": "US"},
-             "data_request": {"include_platforms": True}}
+             "data_request": {"include_platforms": True, "include_basic_info": True}}
         try:
             d = _sreq("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
                       urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
         except Exception as ex:  # noqa
-            _diag("steam platforms: %r" % ex)
+            _diag("steam store items: %r" % ex)
             break
         for it in (d.get("response") or {}).get("store_items") or []:
             pl = it.get("platforms") or {}
             works = [w for w in ("windows", "mac", "linux") if pl.get(w) or (w == "linux" and pl.get("steamos_linux"))]
-            out[str(it.get("appid"))] = (works, int(pl.get("steam_deck_compat_category") or 0))
+            parent = (it.get("related_items") or {}).get("parent_appid")
+            out[str(it.get("appid"))] = {"name": it.get("name") or "", "type": int(it.get("type") or (4 if parent else 0)),
+                                         "works": works, "deck": int(pl.get("steam_deck_compat_category") or 0)}
+    return out
+
+
+def steam_platforms(appids):
+    """{appid: (الأنظمة، توافق Steam Deck)}."""
+    return {a: (v["works"], v["deck"]) for a, v in steam_store_items(appids).items()}
+
+
+def _steam_owned_cmd():
+    """ألعابك من دخول SteamCMD نفسه (licenses_print) ومعلوماتها من متجر ستيم: لا تحتاج قائمة عامة ولا مفتاح API."""
+    try:
+        ids = steamcmd_licenses(steamcmd_user())
+    except StoreError as e:
+        if str(e) == "LOGIN":
+            raise StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")
+        raise
+    info = steam_store_items(ids)
+    out = []
+    for a in ids:
+        it = info.get(a)
+        if it and it["type"] == 0 and it["name"]:
+            out.append({"key": "steam:" + a, "store": "steam", "id": a, "title": it["name"],
+                        "image": "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/header.jpg" % a,
+                        "url": "https://store.steampowered.com/app/%s" % a, "playtime": 0,
+                        "works": it["works"], "deck": it["deck"]})
+    if not out:
+        raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")
     return out
 
 
 def _steam_owned(acc):
+    if acc.get("via") == "steamcmd":  # الدخول الموحّد على الماك
+        try:
+            return _steam_owned_cmd()
+        except StoreError as e:
+            if "انتهى دخول" in str(e):
+                raise
+            _diag("steam owned via steamcmd: %s — القائمة العامة بدلها" % e)
     sid = acc["id"]
     if acc.get("key"):
         d = _sreq("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(

@@ -225,6 +225,37 @@ def steamcmd_logged_in(user, popen=None, timeout=90):
     return ok
 
 
+def steamcmd_parse_licenses(text):
+    """أرقام الألعاب من سطور «- Apps : 7, 760, (2 in total)» في ناتج licenses_print، بلا تكرار ومرتبة."""
+    ids = set()
+    for m in re.finditer(r"-\s*Apps\s*:\s*([\d,\s]*)\(\d+ in total\)", text or ""):
+        ids.update(x.strip() for x in m.group(1).split(",") if x.strip().isdigit())
+    return sorted(ids, key=int)
+
+
+def steamcmd_licenses(user, popen=None, timeout=180):
+    """الألعاب التي يملكها حساب SteamCMD المحفوظ (licenses_print). StoreError("LOGIN") إن انتهى الدخول."""
+    sh = steamcmd_path()
+    if not sh or not user:
+        raise StoreError("LOGIN")
+    p = (popen or _scmd_popen)([sh, "+login", user, "+licenses_print", "+quit"])
+    buf, t0 = [], time.time()
+    for line in p.stdout:
+        if _SCMD_LOGIN_BAD.search(line):
+            p.terminate()
+            raise StoreError("LOGIN")
+        buf.append(line)
+        if time.time() - t0 > timeout:
+            p.terminate()
+            break
+    p.wait()
+    ids = steamcmd_parse_licenses("".join(buf))
+    if not ids:  # صيغة لم نتوقعها: أول السطور التي فيها Apps أو License للتشخيص (أرقام فقط، بلا بيانات الدخول)
+        _diag("licenses_print: %d سطر، لا ألعاب. عينة: %r" % (len(buf), [x.strip()[:80] for x in buf
+                                                                if re.search(r"Apps|License", x)][:6]))
+    return ids
+
+
 def steamcmd_download(j, stop, progress=None, log=print, popen=None):
     """يحمّل نسخة ويندوز من لعبة ستيم إلى j["dest"]. يرفع DlStopped عند الإيقاف (SteamCMD يكمل لاحقاً من حيث
     توقف)، وStoreError برسالة للاعب، ورسالة StoreError("LOGIN") حين يحتاج الدخول من جديد."""
