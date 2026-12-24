@@ -2196,6 +2196,20 @@ def drive():
         assert _o.rows[1][0].x() < _o.rows[1][1].x(), "اللوحة معكوسة: ض ليس في اليسار"
         assert _o.rows[0][-1].text().startswith("⌫") and _o.rows[3][0].text().startswith("⇧"), _txt
         assert not pad.ring.isVisible(), "إطار التحديد الذهبي ظاهر فوق لوحة المفاتيح"
+        # التنقل كاللوحة نفسها: اليمين يذهب يميناً، والأعلى/الأسفل للزر الذي فوقه/تحته في الشاشة
+        _o.r, _o.c = 2, 3
+        _x0 = _o.rows[2][3].geometry().center().x()
+        _o.pad_dir(1, 0)
+        assert _o.rows[2][_o.c].geometry().center().x() > _x0, "السهم الأيمن ذهب يساراً"
+        _o.pad_dir(-1, 0)
+        assert _o.c == 3, _o.c
+        _o.r, _o.c = 2, len(_o.rows[2]) - 1  # ↵ في آخر الصف الثالث
+        _o.pad_dir(0, 1)
+        assert _o.rows[3][_o.c].text().startswith("⇧"), _o.rows[3][_o.c].text()  # تحته ⇧ الأيمن
+        _o.pad_dir(0, 1)
+        assert "إخفاء" in _o.rows[4][_o.c].text(), _o.rows[4][_o.c].text()
+        _o.r, _o.c = 1, 0
+        _o.paint_cur()
         shot(w, "osk_ar")
         assert _o.panel.width() == _o.width() and _o.panel.geometry().bottom() >= _o.height() - 1, "ليست بعرض الشاشة في أسفلها"
         _o.r, _o.c = 1, 0

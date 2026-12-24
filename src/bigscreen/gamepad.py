@@ -475,13 +475,13 @@ class Osk(QtWidgets.QWidget):
 
     # ---------- يد التحكم ----------
     def pad_dir(self, dx, dy):
-        if dy:
-            old = self.rows[self.r]
-            frac = (self.c + 0.5) / max(len(old), 1)
+        if dy:  # الزر الذي فوقه/تحته في الشاشة (الأزرار مختلفة العرض: ⌫ ↵ ⇧ والمسافة)
+            x = self.rows[self.r][self.c].geometry().center().x()
             self.r = (self.r + dy) % len(self.rows)
-            self.c = min(len(self.rows[self.r]) - 1, int(frac * len(self.rows[self.r])))
-        else:  # الواجهة من اليمين لليسار: السهم الأيمن يرجع للخلف في الصف
-            self.c = (self.c - dx) % len(self.rows[self.r])
+            row = self.rows[self.r]
+            self.c = min(range(len(row)), key=lambda i: abs(row[i].geometry().center().x() - x))
+        else:  # اللوحة من اليسار لليمين كاللوحة الحقيقية: السهم الأيمن للزر الذي يمينه
+            self.c = (self.c + dx) % len(self.rows[self.r])
         self.paint_cur()
         snd("nav")
 
