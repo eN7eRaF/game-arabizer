@@ -42,6 +42,7 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 
 PATCH_NOTES = [
     {"v": "5.138.0", "date": "2026-12-25", "items": [
+        "الدخول إلى ستيم برمز QR من جوالك: تفتح تطبيق ستيم في الجوال وتمسح الرمز، بلا كلمة مرور. تظهر كل ألعابك في «المنصات» مع وقت لعبك وآخر مرة لعبتها. رمز الدخول محفوظ في سلسلة مفاتيح الماك، لا في ملف.",
         "بيئة جاهزة لألعاب ويندوز على الماك: يثبّت البرنامج مرة واحدة في الخلفية مكونات ويندوز الشائعة (DirectX 9–11 وVisual C++ وأصوات MIDI)، وكل لعبة جديدة تبدأ بنسخة فورية منها لا تأخذ مساحة إضافية، فتعمل من أول مرة بلا طلب ملفات قبل التشغيل.",
         "المكونات التي قد تضر ألعاباً لا تحتاجها (.NET وDirectMusic وXAudio) لا تُثبَّت مسبقاً: تُطلب فقط للعبة التي تحتاجها، كما كان.",
         "تحميل مكونات ويندوز من أرشيف الإنترنت كان ينقطع أحياناً في المنتصف، فتظهر رسالة «الملف لا يطابق النسخة الرسمية». صار التحميل الناقص يُعاد بدل قبوله.",
@@ -22629,6 +22630,7 @@ def store_logout(kind):
         _store_set(kind, None)
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
         steamcmd_logout()
+        steam_agent_logout()
     for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
         try:
             if f:
@@ -22859,6 +22861,17 @@ def _steam_owned_cmd():
 
 
 def _steam_owned(acc):
+    if acc.get("via") == "agent":  # وكيلنا (دخول QR): كل الألعاب مع وقت اللعب وآخر تشغيل
+        try:
+            out = steam_agent_owned()
+        except StoreError as e:
+            if str(e) == "LOGIN":
+                raise StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")
+            raise
+        pl = steam_platforms([g["id"] for g in out])
+        for g in out:
+            g["works"], g["deck"] = pl.get(g["id"], ([], 0))
+        return out
     if acc.get("via") == "steamcmd":  # الدخول الموحّد على الماك
         try:
             return _steam_owned_cmd()
@@ -23635,6 +23648,175 @@ def uninstall_game(entry, keep_files=False):
         d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
         stores_save(d)
     return "trashed", target
+# ================= وكيلنا لحساب ستيم (بلا SteamCMD ولا كلمة مرور ولا مفتاح API) =================
+# طلب المستخدم (2026-12-24): مثل GameHub «تسجّل دخولك مرة وتجيك ألعابك ومكتبتك ووقت اللعب» لكن بطريقة رسمية. وكيل
+# GameHub مغلق ومقفل (SteamAgent.vmp.exe)؛ نحن نستعمل نظام الدخول الرسمي نفسه الذي تستعمله صفحة ستيم في المتصفح:
+# IAuthenticationService عبر HTTPS (رمز QR يُمسح من تطبيق ستيم في الجوال)، ثم Web API برمز الوصول (GetOwnedGames).
+# رمز التجديد (refresh token) سرّ مثل كلمة المرور: في سلسلة مفاتيح الماك (Keychain)، لا في ملف ولا في السجلات.
+STEAM_API = "https://api.steampowered.com"
+STEAM_AGENT_DEVICE = "Game Arabizer"
+_STEAM_KEYCHAIN = ("app.gamearabizer.steam", "refresh")  # بلا مسافات: يُكتب في ‎security -i‎ بلا علامات تنصيص
+_steam_access = {}  # رمز الوصول في الذاكرة فقط (يعيش يوماً تقريباً)
+
+
+def _steam_agent_file():
+    return os.path.join(CACHE_DIR, "steam_agent.json")
+
+
+def _steam_secret_file():
+    return os.path.join(CACHE_DIR, "steam_agent.token")
+
+
+def _steam_secret_save(token):
+    import subprocess
+    if sys.platform == "darwin":  # ‎security -i‎ يقرأ الأمر من stdin: الرمز لا يظهر في قائمة العمليات
+        cmd = "add-generic-password -U -a %s -s %s -w %s\n" % (_STEAM_KEYCHAIN[1], _STEAM_KEYCHAIN[0], token)
+        subprocess.run(["/usr/bin/security", "-i"], input=cmd.encode(), capture_output=True, timeout=30)
+        if _steam_keychain_read() == token:  # تأكدنا أنه حُفظ فعلاً، وإلا ملف خاص بالمستخدم وحده
+            try:
+                os.remove(_steam_secret_file())
+            except OSError:
+                pass
+            return
+    fd = os.open(_steam_secret_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token)
+
+
+def _steam_keychain_read():
+    import subprocess
+    r = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
+                        _STEAM_KEYCHAIN[0], "-w"], capture_output=True, timeout=30)
+    return r.stdout.decode().strip() if r.returncode == 0 else ""
+
+
+def _steam_secret_load():
+    if sys.platform == "darwin":
+        t = _steam_keychain_read()
+        if t:
+            return t
+    try:
+        with open(_steam_secret_file(), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _steam_secret_delete():
+    import subprocess
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/security", "delete-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
+                        _STEAM_KEYCHAIN[0]], capture_output=True, timeout=30)
+    try:
+        os.remove(_steam_secret_file())
+    except OSError:
+        pass
+
+
+def _jwt_claims(tok):
+    import base64
+    try:
+        p = tok.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+    except (IndexError, ValueError):
+        return {}
+
+
+def _steam_agent_acc():
+    try:
+        with open(_steam_agent_file(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def steam_agent_sid():
+    """رقم حسابك إن كان وكيلنا داخلاً، وإلا ""."""
+    return str(_steam_agent_acc().get("sid") or "") if _steam_secret_load() else ""
+
+
+def steam_qr_begin():
+    """جلسة دخول جديدة: {"url": رابط رمز QR، "client_id"، "request_id"، "interval"}."""
+    r = (_sreq(STEAM_API + "/IAuthenticationService/BeginAuthSessionViaQR/v1/",
+               form={"device_friendly_name": STEAM_AGENT_DEVICE, "platform_type": 2}) or {}).get("response") or {}
+    if not r.get("client_id") or not r.get("challenge_url"):
+        raise StoreError("لم يبدأ ستيم جلسة الدخول. حاول بعد قليل.")
+    return {"url": r["challenge_url"], "client_id": str(r["client_id"]), "request_id": r["request_id"],
+            "interval": float(r.get("interval") or 5)}
+
+
+def steam_qr_poll(sess):
+    """None ما دام الجوال لم يوافق. بعد الموافقة: يحفظ الدخول ويعيد {"sid", "name"}. يتجدد الرمز كل فترة:
+    sess["url"] يتغير حينها ويجب إعادة رسمه."""
+    r = (_sreq(STEAM_API + "/IAuthenticationService/PollAuthSessionStatus/v1/",
+               form={"client_id": sess["client_id"], "request_id": sess["request_id"]}) or {}).get("response") or {}
+    if r.get("new_challenge_url"):
+        sess["url"] = r["new_challenge_url"]
+        if r.get("new_client_id"):
+            sess["client_id"] = str(r["new_client_id"])
+    if not r.get("refresh_token"):
+        return None
+    sid = str(_jwt_claims(r["refresh_token"]).get("sub") or "")
+    if not sid:
+        raise StoreError("رد ستيم بعد الموافقة غير مفهوم. حاول من جديد.")
+    _steam_secret_save(r["refresh_token"])
+    acc = {"sid": sid, "name": r.get("account_name") or ""}
+    with open(_steam_agent_file(), "w", encoding="utf-8") as f:
+        json.dump(acc, f, ensure_ascii=False)
+    if r.get("access_token"):
+        _steam_access.update(tok=r["access_token"], exp=float(_jwt_claims(r["access_token"]).get("exp") or 0))
+    return acc
+
+
+def steam_agent_access_token():
+    """رمز وصول صالح (يُجدَّد من رمز التجديد عند انتهائه)."""
+    if _steam_access.get("tok") and time.time() < _steam_access.get("exp", 0) - 120:
+        return _steam_access["tok"]
+    ref, sid = _steam_secret_load(), str(_steam_agent_acc().get("sid") or "")
+    if not ref or not sid:
+        raise StoreError("LOGIN")
+    try:
+        r = (_sreq(STEAM_API + "/IAuthenticationService/GenerateAccessTokenForApp/v1/",
+                   form={"refresh_token": ref, "steamid": sid, "renewal_type": 1}) or {}).get("response") or {}
+    except StoreError as e:
+        if "401" in str(e) or "403" in str(e):
+            raise StoreError("LOGIN")
+        raise
+    if not r.get("access_token"):
+        raise StoreError("LOGIN")
+    if r.get("refresh_token"):  # ستيم جدّد رمز التجديد نفسه (قبل انتهائه)
+        _steam_secret_save(r["refresh_token"])
+    _steam_access.update(tok=r["access_token"], exp=float(_jwt_claims(r["access_token"]).get("exp") or 0))
+    return _steam_access["tok"]
+
+
+def steam_agent_owned():
+    """كل ألعاب حسابك (حتى التي لم تلعبها) مع وقت اللعب وآخر تشغيل، بصيغة قائمة «المنصات»."""
+    tok, sid = steam_agent_access_token(), str(_steam_agent_acc().get("sid") or "")
+    d = _sreq(STEAM_API + "/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(
+        {"access_token": tok, "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1}))
+    games = ((d or {}).get("response") or {}).get("games")
+    if games is None:
+        raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")
+    out = []
+    for g in games:
+        a = str(g.get("appid") or "")
+        if a and g.get("name"):
+            out.append({"key": "steam:" + a, "store": "steam", "id": a, "title": g["name"],
+                        "image": "https://cdn.cloudflare.steamstatic.com/steam/apps/%s/header.jpg" % a,
+                        "url": "https://store.steampowered.com/app/%s" % a,
+                        "playtime": int(g.get("playtime_forever") or 0) * 60,
+                        "last_played": int(g.get("rtime_last_played") or 0)})
+    return out
+
+
+def steam_agent_logout():
+    _steam_secret_delete()
+    _steam_access.clear()
+    try:
+        os.remove(_steam_agent_file())
+    except OSError:
+        pass
 # ================= التخزين: كم يأخذ البرنامج من القرص (مثل صفحة Storage في GameHub) =================
 STORAGE_KINDS = [  # (المفتاح، الاسم، اللون في الشريط)
     ("backup", "نسخ الملفات الأصلية", "#5B9BFF"),
@@ -44130,7 +44312,7 @@ def qt_gui():
                 self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
             elif msg == "LOGIN":  # SteamCMD لا يحتفظ بدخول الحساب: نافذة الدخول، ثم يكمل التحميل
                 steamcmd_logout()  # الدخول المحفوظ انتهى: دخول جديد
-                self.steam_unified_login(lambda: self.dl_resume(key))
+                self.steam_unified_login(lambda: self.dl_resume(key), pw_first=True)
             elif msg == "BROWSER":
                 self.dl_open_browser(key)
             elif msg == "RELINK":
@@ -47937,11 +48119,35 @@ def qt_gui():
                                         then=lambda: self.steam_windows_download(g), title="ألعاب ستيم لويندوز")
                 return
             if not steamcmd_user():
-                self.steam_unified_login(lambda: self.steam_windows_download(g))
+                self.steam_unified_login(lambda: self.steam_windows_download(g), pw_first=True)
                 return
             self.dl_boot()
             dl_enqueue(g)
             self._dl_after_enqueue(g)
+
+
+        def qr_pixmap(self, text, size):
+            """رمز QR بحجم size نقطة (بدقة الشاشة)، أو None إن لم تتوفر مكتبة segno."""
+            segno = _ensure_module("segno", "segno", lambda *_: None)
+            if segno is None:
+                return None
+            m = [list(r) for r in segno.make(text, error="m", boost_error=False).matrix_iter(border=2)]
+            n = len(m)
+            scr = QtWidgets.QApplication.primaryScreen()
+            dpr = scr.devicePixelRatio() if scr else 1.0
+            px = int(size * dpr)
+            img = QtGui.QImage(px, px, QtGui.QImage.Format.Format_RGB32)
+            img.fill(QtGui.QColor("#ffffff"))
+            p = QtGui.QPainter(img)
+            cell = px / n
+            for y, row in enumerate(m):
+                for x, on in enumerate(row):
+                    if on:
+                        p.fillRect(QtCore.QRectF(x * cell, y * cell, cell + 0.5, cell + 0.5), QtGui.QColor("#171a21"))
+            p.end()
+            pm = QtGui.QPixmap.fromImage(img)
+            pm.setDevicePixelRatio(dpr)
+            return pm
 
 
         def steam_logo_badge(self, badge, height=22):
@@ -47984,14 +48190,10 @@ def qt_gui():
             QtCore.QTimer.singleShot(250, poll)
 
 
-        def steam_unified_login(self, then=None, page=0):
+        def steam_unified_login(self, then=None, page=0, pw_first=False):
             """معالج دخول ستيم على الماك، ثلاث صفحات: (1) حسابك: الاسم وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)،
     (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
     لويندوز والدخول فيه برمز QR. page=2: من أول لعبة محمية. يعيد True إن اكتمل."""
-            if page == 0 and not steamcmd_path():
-                self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز أداة الدخول إلى ستيم (من Valve، مرة واحدة)...",
-                                        then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
-                return False
             _cf = load_cfg()
             _cc = qss(_cf.get("theme", "dark"), _cf.get("accent"))[0]
             A = _cc["accent"]
@@ -48057,8 +48259,38 @@ def qt_gui():
                 if ph:
                     e.setPlaceholderText(ph)
                 return e
-            # الصفحة 1: حسابك
+            # الصفحة 1: حسابك — برمز QR من جوالك (وكيلنا، بلا كلمة مرور)، أو باسم الحساب وكلمة المرور (SteamCMD)
             f1, l1 = card()
+            qbox = QtWidgets.QWidget()
+            qbox.setMinimumHeight(200)
+            ql = QtWidgets.QHBoxLayout(qbox)
+            ql.setContentsMargins(0, 0, 0, 0)
+            ql.setSpacing(18)
+            qr = QtWidgets.QLabel()
+            qr.setObjectName("wizQr")
+            qr.setFixedSize(196, 196)
+            qr.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            qr.setStyleSheet("background:#ffffff;border-radius:12px;color:#171a21;")
+            ql.addWidget(qr)
+            qtx = QtWidgets.QVBoxLayout()
+            qtx.addWidget(label("ادخل بجوالك", "cardTitle"))
+            qtx.addWidget(label("1.  افتح تطبيق ستيم في جوالك\n2.  اضغط أيقونة الدرع أسفل التطبيق\n3.  امسح هذا الرمز ووافق",
+                                None, True))
+            qst = label("⏳  تجهيز الرمز...", "muted", True)
+            qst.setObjectName("wizQrState")
+            qtx.addWidget(qst)
+            qtx.addStretch(1)
+            ql.addLayout(qtx, 1)
+            l1.addWidget(qbox)
+            pwmode = QtWidgets.QPushButton("أو ادخل باسم الحساب وكلمة المرور")
+            pwmode.setObjectName("wizPwMode")
+            pwmode.setFlat(True)
+            pwmode.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            pwmode.setStyleSheet("QPushButton{color:%s;text-align:right;border:none;padding:2px;}" % A)
+            l1.addWidget(pwmode)
+            pwbox = QtWidgets.QWidget()
+            pl_ = QtWidgets.QVBoxLayout(pwbox)
+            pl_.setContentsMargins(0, 0, 0, 0)
             form = QtWidgets.QFormLayout()
             form.setSpacing(12)
             user = line("wizUser", ph="اسم الحساب (لا البريد)")
@@ -48066,9 +48298,11 @@ def qt_gui():
             pw = line("wizPass", True)
             form.addRow("اسم الحساب", user)
             form.addRow("كلمة المرور", pw)
-            l1.addLayout(form)
-            l1.addWidget(label("🔒  كلمة المرور تذهب مباشرة إلى SteamCMD (أداة Valve الرسمية)، والبرنامج لا يحفظها ولا يسجّلها.",
-                               "muted", True))
+            pl_.addLayout(form)
+            pl_.addWidget(label("🔒  كلمة المرور تذهب مباشرة إلى SteamCMD (أداة Valve الرسمية)، والبرنامج لا يحفظها ولا يسجّلها.",
+                                "muted", True))
+            pwbox.setVisible(False)
+            l1.addWidget(pwbox)
             err1 = label("", None, True)
             err1.setStyleSheet("color:#E58A8A;")
             l1.addWidget(err1)
@@ -48116,13 +48350,100 @@ def qt_gui():
             for x in steps3:
                 l3.addWidget(x)
             stack.addWidget(f3)
-            TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «المنصات»، ويسمح بتحميل ألعاب ويندوز على الماك.\n"
-                                        "اكتب اسم الحساب (لا البريد) وكلمة المرور."),
+            TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «المنصات» مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
+                                        "على الماك. بلا كلمة مرور: وافق من تطبيق ستيم في جوالك."),
                       ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
                       ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
                                                 "مرة واحدة (حوالي 850 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
                                                 "بعدها بلا أي دخول."))
-            st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": ""}
+            st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": "", "qr": None, "via": ""}
+
+            def qr_show(url):
+                pm = self.qr_pixmap(url, 180)
+                if pm is None:  # بلا مكتبة الرمز: الرابط نفسه يُفتح من الجوال
+                    qr.setText(url)
+                    qr.setWordWrap(True)
+                else:
+                    qr.setPixmap(pm)
+
+            def qr_start():
+                st["qr"] = None
+                qst.setText("⏳  تجهيز الرمز...")
+
+                def job():
+                    try:
+                        s_ = steam_qr_begin()
+                        err = None
+                    except Exception as ex:  # noqa
+                        s_, err = None, ex
+
+                    def ui():
+                        if err is not None:
+                            qst.setText("✘ تعذّر تجهيز الرمز: %s" % friendly_error(err))
+                            return
+                        st["qr"] = s_
+                        qr_show(s_["url"])
+                        qst.setText("📱  بانتظار المسح والموافقة من جوالك...")
+                        QtCore.QTimer.singleShot(int(s_["interval"] * 1000), qr_poll)
+                    self.bridge.ui.emit(ui)
+                threading.Thread(target=job, daemon=True).start()
+
+            def qr_poll():
+                s_ = st["qr"]
+                if s_ is None or not d.isVisible() or pwbox.isVisible() or st["sid"]:
+                    return
+                old = s_["url"]
+
+                def job():
+                    try:
+                        acc, err = steam_qr_poll(s_), None
+                    except Exception as ex:  # noqa
+                        acc, err = None, ex
+
+                    def ui():
+                        if st["qr"] is not s_:
+                            return
+                        if err is not None:  # انتهت الجلسة (مثلاً تُرك الرمز طويلاً): رمز جديد
+                            qr_start()
+                            return
+                        if acc is None:
+                            if s_["url"] != old:
+                                qr_show(s_["url"])
+                            QtCore.QTimer.singleShot(int(s_["interval"] * 1000), qr_poll)
+                            return
+                        st.update(sid=acc["sid"], user=acc["name"], via="agent")
+                        qst.setText("✔  دخلت باسم %s — أجلب قائمة ألعابك..." % (acc["name"] or acc["sid"]))
+                        agent_list(acc)
+                    self.bridge.ui.emit(ui)
+                threading.Thread(target=job, daemon=True).start()
+
+            def agent_list(acc):
+                def job():
+                    try:
+                        store_logout_list_only("steam")
+                        _acc, n = steam_link(acc["sid"], "", via="agent")
+                        msg = "✔  دخلت باسم %s — %s لعبة في قائمتك" % (acc["name"] or acc["sid"], "{:,}".format(n))
+                    except Exception as ex:  # noqa
+                        msg = "✔  دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
+
+                    def ui():
+                        qst.setText(msg)
+                        qst.setStyleSheet("color:#8BD5A0;font-weight:600;")
+                        nxt.setEnabled(True)
+                        self.accounts_after_link()
+                    self.bridge.ui.emit(ui)
+                threading.Thread(target=job, daemon=True).start()
+
+            def pw_mode():
+                qbox.setVisible(False)
+                pwmode.setVisible(False)
+                pwbox.setVisible(True)
+                st["qr"] = None
+                nxt.setEnabled(True)
+                user.setFocus()
+            pwmode.clicked.connect(pw_mode)
+            if pw_first:  # تحميل ألعاب ويندوز ما زال عبر SteamCMD: يحتاج دخوله (مرة واحدة)
+                pw_mode()
 
             def mark(i, state):  # حالة سطر في الصفحة 3: wait / now / done
                 t = steps3[i].text().split("  ", 1)[-1]
@@ -48142,7 +48463,10 @@ def qt_gui():
                     dl.setStyleSheet("border-radius:5px;background:%s;" % (A if k_ <= i else "#3a3f47"))
                 back.setText("إلغاء" if i == page else "→  رجوع")  # أول صفحة: إلغاء؛ بعدها: رجوع
                 nxt.setText("إنهاء  ✔" if i == 2 else "التالي  ←")
-                nxt.setEnabled(i == 0 or (i == 1 and bool(st["sid"])) or (i == 2 and st["s3"] in ("", "done")))
+                nxt.setEnabled((i == 0 and (pwbox.isVisible() or bool(st["sid"]))) or (i == 1 and bool(st["sid"]))
+                               or (i == 2 and st["s3"] in ("", "done")))
+                if i == 0 and not pwbox.isVisible() and not st["sid"] and st["qr"] is None:
+                    qr_start()
                 if i == 1 and not st["sid"]:
                     for w_ in (code, cgo):
                         w_.setVisible(False)
@@ -48283,6 +48607,15 @@ def qt_gui():
             def on_next():
                 i = d.property("page")
                 if i == 0:
+                    if st["via"] == "agent" and st["sid"]:  # دخلت برمز QR: لا صفحة تأكيد
+                        go(2)
+                        return
+                    if not steamcmd_path():  # الدخول بكلمة المرور يحتاج أداة Valve الرسمية (مرة واحدة)
+                        d.reject()
+                        self.install_runtime_ui(install_steamcmd, "SteamCMD",
+                                                "⏳ تجهيز أداة الدخول إلى ستيم (من Valve، مرة واحدة)...",
+                                                then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
+                        return
                     if not user.text().strip() or not pw.text():
                         err1.setText("اكتب اسم الحساب وكلمة المرور.")
                         return
@@ -48306,7 +48639,8 @@ def qt_gui():
                 elif st["s3"] in ("", "fail"):
                     steam3()
             nxt.clicked.connect(on_next)
-            back.clicked.connect(lambda: d.reject() if d.property("page") == page else go(max(page, d.property("page") - 1)))
+            back.clicked.connect(lambda: d.reject() if d.property("page") == page else
+                                 go(0 if st["via"] == "agent" else max(page, d.property("page") - 1)))
             pw.returnPressed.connect(on_next)
             if page == 2:
                 st["user"] = steamcmd_user()
@@ -55923,7 +56257,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 277), ('core/telemetry.py', 558), ('core/safe_archive.py', 812), ('core/arabic_text.py', 959), ('engines/formats_basic.py', 1434), ('engines/renpy_qsp_formats.py', 1958), ('engines/rgss_formats.py', 2698), ('engines/twine_tyrano_godot_formats.py', 3904), ('engines/more_engines.py', 4293), ('engines/web_story.py', 5055), ('engines/gamemaker.py', 5280), ('engines/system4.py', 5860), ('engines/electron_js.py', 6281), ('engines/pgmmv.py', 6739), ('translation/translator.py', 7079), ('engines/presets_detect.py', 7976), ('engines/html_unreal_wolf.py', 8452), ('engines/godot_kirikiri.py', 10145), ('engines/artemis.py', 10967), ('engines/libgdx_java.py', 11293), ('platform/install_patches.py', 11980), ('engines/unity_infile.py', 13181), ('engines/fonts_live_hooks.py', 15161), ('engines/renpy_runtime.py', 16815), ('engines/renpy_web.py', 17820), ('translation/original_mode.py', 17924), ('translation/names_live_server.py', 18073), ('translation/controller.py', 18682), ('library/library.py', 19661), ('library/covers_sgdb.py', 20674), ('library/youtube.py', 21787), ('library/versions_discovery.py', 21929), ('library/stores.py', 22508), ('library/storage.py', 23638), ('library/downloads.py', 23830), ('library/steamcmd.py', 24454), ('library/dl_engine.py', 24767), ('library/game_versions.py', 25202), ('library/shops.py', 25380), ('runners/wine_nwjs.py', 25957), ('runners/wine_packages.py', 26922), ('runners/wine_base.py', 27308), ('runners/steam_windows.py', 27426), ('runners/qsp_mkxp.py', 27842), ('runners/godot_runner.py', 29189), ('runners/love_nw_runner.py', 29331), ('runners/electron_runner.py', 29512), ('support/reports.py', 29629), ('engines/renpy_sdk_xunity.py', 30444), ('translation/arabize_game.py', 31054), ('screen/screen_core.py', 31531), ('ui/cli.py', 33745), ('ui/tk_gui.py', 33815), ('ui/qt_config.py', 34380), ('ui/qt_start.py', 34913), ('ui/widgets_basic.py', 35102), ('ui/widgets_pages.py', 37094), ('bigscreen/big_shelf.py', 38952), ('ui/screen_overlay.py', 39270), ('ui/web_portal.py', 40129), ('ui/main_window.py', 40180), ('bigscreen/main_bigscreen.py', 40532), ('ui/main_library.py', 40672), ('ui/main_game_page.py', 41466), ('ui/main_game_quality.py', 42493), ('ui/main_operations.py', 42658), ('ui/main_downloads.py', 43978), ('ui/main_game_update.py', 44581), ('ui/main_play.py', 44834), ('ui/main_screen.py', 45627), ('update/main_update.py', 46272), ('ui/main_accounts_media.py', 46417), ('ui/main_stores.py', 47217), ('ui/main_shops.py', 48323), ('ui/main_web.py', 48992), ('ui/main_pages.py', 49261), ('ui/main_settings_extra.py', 50380), ('ui/main_nav.py', 50944), ('ui/main_jobs.py', 51154), ('ui/main_editor.py', 51954), ('ui/main_shared.py', 52334), ('bigscreen/gamepad.py', 52660), ('ui/qt_run.py', 53888), ('update/runtime_update.py', 54065), ('update/web_helper.py', 54280), ('update/sync.py', 54819), ('library/shared_library.py', 55049), ('update/icons.py', 55465), ('update/launch.py', 55927)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 278), ('core/telemetry.py', 559), ('core/safe_archive.py', 813), ('core/arabic_text.py', 960), ('engines/formats_basic.py', 1435), ('engines/renpy_qsp_formats.py', 1959), ('engines/rgss_formats.py', 2699), ('engines/twine_tyrano_godot_formats.py', 3905), ('engines/more_engines.py', 4294), ('engines/web_story.py', 5056), ('engines/gamemaker.py', 5281), ('engines/system4.py', 5861), ('engines/electron_js.py', 6282), ('engines/pgmmv.py', 6740), ('translation/translator.py', 7080), ('engines/presets_detect.py', 7977), ('engines/html_unreal_wolf.py', 8453), ('engines/godot_kirikiri.py', 10146), ('engines/artemis.py', 10968), ('engines/libgdx_java.py', 11294), ('platform/install_patches.py', 11981), ('engines/unity_infile.py', 13182), ('engines/fonts_live_hooks.py', 15162), ('engines/renpy_runtime.py', 16816), ('engines/renpy_web.py', 17821), ('translation/original_mode.py', 17925), ('translation/names_live_server.py', 18074), ('translation/controller.py', 18683), ('library/library.py', 19662), ('library/covers_sgdb.py', 20675), ('library/youtube.py', 21788), ('library/versions_discovery.py', 21930), ('library/stores.py', 22509), ('library/steam_agent.py', 23651), ('library/storage.py', 23820), ('library/downloads.py', 24012), ('library/steamcmd.py', 24636), ('library/dl_engine.py', 24949), ('library/game_versions.py', 25384), ('library/shops.py', 25562), ('runners/wine_nwjs.py', 26139), ('runners/wine_packages.py', 27104), ('runners/wine_base.py', 27490), ('runners/steam_windows.py', 27608), ('runners/qsp_mkxp.py', 28024), ('runners/godot_runner.py', 29371), ('runners/love_nw_runner.py', 29513), ('runners/electron_runner.py', 29694), ('support/reports.py', 29811), ('engines/renpy_sdk_xunity.py', 30626), ('translation/arabize_game.py', 31236), ('screen/screen_core.py', 31713), ('ui/cli.py', 33927), ('ui/tk_gui.py', 33997), ('ui/qt_config.py', 34562), ('ui/qt_start.py', 35095), ('ui/widgets_basic.py', 35284), ('ui/widgets_pages.py', 37276), ('bigscreen/big_shelf.py', 39134), ('ui/screen_overlay.py', 39452), ('ui/web_portal.py', 40311), ('ui/main_window.py', 40362), ('bigscreen/main_bigscreen.py', 40714), ('ui/main_library.py', 40854), ('ui/main_game_page.py', 41648), ('ui/main_game_quality.py', 42675), ('ui/main_operations.py', 42840), ('ui/main_downloads.py', 44160), ('ui/main_game_update.py', 44763), ('ui/main_play.py', 45016), ('ui/main_screen.py', 45809), ('update/main_update.py', 46454), ('ui/main_accounts_media.py', 46599), ('ui/main_stores.py', 47399), ('ui/main_shops.py', 48657), ('ui/main_web.py', 49326), ('ui/main_pages.py', 49595), ('ui/main_settings_extra.py', 50714), ('ui/main_nav.py', 51278), ('ui/main_jobs.py', 51488), ('ui/main_editor.py', 52288), ('ui/main_shared.py', 52668), ('bigscreen/gamepad.py', 52994), ('ui/qt_run.py', 54222), ('update/runtime_update.py', 54399), ('update/web_helper.py', 54614), ('update/sync.py', 55153), ('library/shared_library.py', 55383), ('update/icons.py', 55799), ('update/launch.py', 56261)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -2832,6 +2832,83 @@ class WineBase(unittest.TestCase):
         self.assertFalse(os.path.exists(b + ".tmp"))
 
 
+class SteamAgent(unittest.TestCase):
+    """وكيلنا لحساب ستيم: دخول برمز QR من نظام ستيم الرسمي (IAuthenticationService عبر HTTPS)، ثم ألعابك كلها مع وقت
+    اللعب وآخر تشغيل (GetOwnedGames). لا كلمة مرور ولا مفتاح API. شكل الردود مأخوذ من خوادم ستيم نفسها (2026-12-25)."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._cd = APP.CACHE_DIR
+        APP.CACHE_DIR = self.tmp
+        self.addCleanup(setattr, APP, "CACHE_DIR", self._cd)
+        self.vault = {}
+        for n, f in (("_steam_secret_save", lambda t: self.vault.__setitem__("t", t)),
+                     ("_steam_secret_load", lambda: self.vault.get("t", "")),
+                     ("_steam_secret_delete", lambda: self.vault.pop("t", None))):
+            p_ = mock.patch.object(APP, n, f)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    @staticmethod
+    def _jwt(sub, exp):
+        import base64
+        b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+        return "%s.%s.sig" % (b({"alg": "EdDSA"}), b({"sub": sub, "exp": exp}))
+
+    def test_qr_login_flow(self):
+        calls = []
+
+        def sreq(url, form=None, **k):
+            calls.append((url.split("/")[-3], form))
+            if "BeginAuthSessionViaQR" in url:
+                return {"response": {"client_id": "4294", "challenge_url": "https://s.team/q/1/4294",
+                                     "request_id": "yJIR==", "interval": 5, "version": 1}}
+            if len([c for c in calls if c[0] == "PollAuthSessionStatus"]) < 2:
+                return {"response": {"had_remote_interaction": False}}
+            return {"response": {"refresh_token": self._jwt("76561198138123739", 2000000000),
+                                 "access_token": self._jwt("76561198138123739", 1900000000), "account_name": "abukarar"}}
+        with mock.patch.object(APP, "_sreq", sreq):
+            s = APP.steam_qr_begin()
+            self.assertEqual(s["url"], "https://s.team/q/1/4294")
+            self.assertEqual(calls[0][1]["device_friendly_name"], "Game Arabizer")
+            self.assertIsNone(APP.steam_qr_poll(s))  # الجوال لم يوافق بعد
+            acc = APP.steam_qr_poll(s)
+        self.assertEqual(acc, {"sid": "76561198138123739", "name": "abukarar"})
+        self.assertTrue(self.vault["t"])  # الرمز في سلسلة المفاتيح، لا في ملف
+        self.assertNotIn("refresh", open(os.path.join(self.tmp, "steam_agent.json")).read())
+        self.assertEqual(APP.steam_agent_sid(), "76561198138123739")
+
+    def test_owned_games_with_playtime(self):
+        self.vault["t"] = self._jwt("76561198138123739", 2000000000)
+        with open(os.path.join(self.tmp, "steam_agent.json"), "w") as f:
+            json.dump({"sid": "76561198138123739", "name": "abukarar"}, f)
+        seen = []
+
+        def sreq(url, form=None, **k):
+            seen.append(url)
+            if "GenerateAccessTokenForApp" in url:
+                self.assertEqual(form["steamid"], "76561198138123739")
+                return {"response": {"access_token": self._jwt("76561198138123739", 9999999999)}}
+            self.assertIn("access_token=", url)
+            return {"response": {"game_count": 1, "games": [
+                {"appid": 1229880, "name": "Koumajou Remilia", "playtime_forever": 125, "rtime_last_played": 1735000000}]}}
+        with mock.patch.object(APP, "_sreq", sreq):
+            g = APP.steam_agent_owned()
+            APP.steam_agent_owned()
+        self.assertEqual(g[0]["id"], "1229880")
+        self.assertEqual(g[0]["playtime"], 125 * 60)
+        self.assertEqual(g[0]["last_played"], 1735000000)
+        self.assertEqual(sum("GenerateAccessTokenForApp" in u for u in seen), 1)  # رمز الوصول يُحفظ حتى ينتهي
+
+    def test_logout_forgets_everything(self):
+        self.vault["t"] = "x"
+        with open(os.path.join(self.tmp, "steam_agent.json"), "w") as f:
+            json.dump({"sid": "1", "name": "a"}, f)
+        APP.steam_agent_logout()
+        self.assertEqual(self.vault, {})
+        self.assertEqual(APP.steam_agent_sid(), "")
+
+
 class SteamLogo(unittest.TestCase):
     """شعار ستيم الرسمي بدل الكلمة: يُنزَّل من خادم Valve مرة، ولا يُقبل إلا SVG."""
     def setUp(self):

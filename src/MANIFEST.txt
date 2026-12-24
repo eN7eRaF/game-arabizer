@@ -34,6 +34,7 @@ library/covers_sgdb.py
 library/youtube.py
 library/versions_discovery.py
 library/stores.py
+library/steam_agent.py
 library/storage.py
 library/downloads.py
 library/steamcmd.py
