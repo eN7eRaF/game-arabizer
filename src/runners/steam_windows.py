@@ -172,7 +172,7 @@ def steamwin_command(args):
     wine = steamwin_wine()
     if not wine:
         raise RuntimeError("Wine الخاص بستيم غير مثبّت")
-    env = steamwin_env()
+    env = fna_keyboard_env(steamwin_env())
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
     wine_no_debugger(env)
