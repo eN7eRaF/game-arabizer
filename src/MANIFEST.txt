@@ -42,6 +42,7 @@ library/game_versions.py
 library/shops.py
 runners/wine_nwjs.py
 runners/wine_packages.py
+runners/steam_windows.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
 runners/love_nw_runner.py

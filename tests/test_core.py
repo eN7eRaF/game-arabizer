@@ -2738,6 +2738,81 @@ class SteamCmdOwnedGames(unittest.TestCase):
                          [("1229880", "Koumajou Remilia", ["windows"]), ("871980", "Digimon World", ["windows"])])
 
 
+class SteamForWindows(unittest.TestCase):
+    """ألعاب ستيم المحمية (Steamworks) تعمل بجانب ستيم لويندوز داخل المشغّل المدمج. Koumajou Remilia وAmazing Princess
+    Sarah (‏«Callback dispatcher is not initialized») أُغلقتا لأن برنامج ستيم لا يعمل معهما."""
+
+    def setUp(self):
+        self.pref = os.path.join(HOME, "stw-prefix")
+        self.steam = os.path.join(self.pref, "drive_c", "Program Files (x86)", "Steam")
+        os.makedirs(os.path.join(self.steam, "config"), exist_ok=True)
+        os.makedirs(os.path.join(self.steam, "steamapps"), exist_ok=True)
+        open(os.path.join(self.steam, "steam.exe"), "wb").close()
+        self.lib = os.path.join(HOME, "stw-library")
+        self.game = os.path.join(HOME, "Games", "Steam", "Koumajou Remilia Scarlet Symphony")
+        os.makedirs(os.path.join(self.game, "steamapps"), exist_ok=True)
+        with open(os.path.join(self.game, "steamapps", "appmanifest_1229880.acf"), "w", encoding="utf-8") as f:
+            f.write('"AppState"\n{\n\t"appid"\t\t"1229880"\n\t"name"\t\t"Koumajou Remilia"\n'
+                    '\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Koumajou Remilia Scarlet Symphony"\n}\n')
+        for x in (self.pref, self.lib, os.path.join(HOME, "Games", "Steam")):
+            self.addCleanup(shutil.rmtree, x, True)
+        for n, v in (("steamwin_prefix", lambda: self.pref), ("steamwin_library", lambda: self.lib)):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def test_vdf_roundtrip(self):
+        t = '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t\t"apps"\n\t\t{\n\t\t}\n\t}\n}\n'
+        d = APP.vdf_load(t)
+        self.assertEqual(d["libraryfolders"]["0"]["path"], "C:\\Program Files (x86)\\Steam")
+        self.assertEqual(APP.vdf_load(APP.vdf_dump(d)), d)
+
+    def test_installed_and_login(self):
+        self.assertTrue(APP.steamwin_installed())
+        self.assertFalse(APP.steamwin_logged_in())
+        with open(os.path.join(self.steam, "config", "loginusers.vdf"), "w", encoding="utf-8") as f:
+            f.write('"users"\n{\n\t"76561197960278073"\n\t{\n\t\t"AccountName"\t\t"tester"\n'
+                    '\t\t"RememberPassword"\t\t"1"\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n')
+        self.assertEqual(APP.steamwin_logged_in(), "76561197960278073")
+
+    def test_adopt_game_into_steam_library(self):
+        """اللعبة تبقى في مكانها: رابط في مكتبة ستيم + ملف appmanifest، والمكتبة مسجلة في libraryfolders.vdf."""
+        self.assertTrue(APP.steamwin_adopt(self.game, "1229880"))  # يحتاج تسجيل المكتبة (ستيم مغلق)
+        link = os.path.join(self.lib, "steamapps", "common", "Koumajou Remilia Scarlet Symphony")
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(os.path.realpath(link), os.path.realpath(self.game))
+        self.assertTrue(os.path.isfile(os.path.join(self.lib, "steamapps", "appmanifest_1229880.acf")))
+        with open(os.path.join(self.steam, "steamapps", "libraryfolders.vdf"), encoding="utf-8") as f_:
+            lf = APP.vdf_load(f_.read())
+        paths = [v["path"] for v in lf["libraryfolders"].values()]
+        self.assertIn(APP._winpath(self.lib), paths)
+        self.assertIn("1229880", [a for v in lf["libraryfolders"].values() for a in (v.get("apps") or {})])
+        self.assertFalse(APP.steamwin_adopt(self.game, "1229880"))  # مرة ثانية: لا تغيير
+
+    def test_protected_game_goes_to_steam(self):
+        """«العب» للعبة SteamCMD فيها Steamworks ← ستيم لويندوز، لا Wine مباشرة."""
+        os.makedirs(os.path.join(self.game, "Koumajou Remilia_Data", "Plugins", "x86_64"), exist_ok=True)
+        open(os.path.join(self.game, "Koumajou Remilia_Data", "Plugins", "x86_64", "steam_api64.dll"), "wb").close()
+        WinePackages.pe(os.path.join(self.game, "Koumajou Remilia.exe"), ["UnityPlayer.dll"], x64=True)
+        e = {"path": self.game, "name": "Koumajou", "engine": "unity", "runner": "builtin", "steamcmd": True,
+             "appid": "1229880"}
+        with mock.patch.object(APP.sys, "platform", "darwin"), \
+                mock.patch.object(APP, "builtin_ready", lambda: ("/w/bin/wine", "/dxvk")), \
+                mock.patch.object(APP, "find_launch", lambda en: {"kind": "win", "target": os.path.join(
+                    self.game, "Koumajou Remilia.exe")}):
+            self.assertEqual(APP.launch_game(e), (None, APP.NEED_STEAMWIN))
+            e2 = dict(e, steamcmd=None)  # ليست من SteamCMD: كما كانت
+            self.assertNotEqual(APP.launch_game(dict(e2, wine_alt=True)), (None, APP.NEED_STEAMWIN))
+
+    def test_launch_command(self):
+        with mock.patch.object(APP, "builtin_ready", lambda: ("/w/bin/wine", "/dxvk")):
+            cmd, env = APP.steamwin_command(["-applaunch", "1229880"])
+        self.assertEqual(cmd[:2], ["/w/bin/wine", os.path.join(self.steam, "steam.exe")])
+        self.assertIn("-applaunch", cmd)
+        self.assertEqual(env["WINEPREFIX"], self.pref)
+        self.assertIn("winhttp=n,b", env["WINEDLLOVERRIDES"])  # تعريب Unity (BepInEx) يعمل والألعاب تُشغَّل من ستيم
+
+
 class GameRedist(unittest.TestCase):
     """ملفات Microsoft المرفقة مع اللعبة (_CommonRedist في ألعاب ستيم) تُستعمل بدل التحميل."""
 

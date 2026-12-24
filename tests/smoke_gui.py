@@ -551,6 +551,35 @@ def drive():
             w.wine_packages_ui, w.play = _wu, _pl
             app_mod.lib_remove(_ug)
         ok("✔ مكونات ويندوز: من سجل Wine تُثبَّت الحزمة الناقصة ثم تُعاد اللعبة")
+        # لعبة ستيم محمية: ستيم لويندوز يُثبَّت ← الدخول فيه ← ‎-applaunch‎ (كلها بلا تشغيل حقيقي)
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Koumajou", "engine": "unity", "steamcmd": True, "appid": "1229880"})
+        app_mod.lib_save(_items)
+        _calls = []
+        _orig = {n_: getattr(app_mod, n_) for n_ in ("steamwin_installed", "steamwin_logged_in", "steamwin_start",
+                                                    "steamwin_launch", "builtin_ready", "builtin_package_needs")}
+        _iru = w.install_runtime_ui
+        try:
+            app_mod.builtin_ready = lambda: ("/w/bin/wine", "/dxvk")
+            app_mod.builtin_package_needs = lambda e_, wn_, pf_: []
+            app_mod.steamwin_installed = lambda: False
+            w.install_runtime_ui = lambda inst, what, msg, then=None, title="": _calls.append(("install", what))
+            w.steamwin_play(_ug)
+            app_mod.steamwin_installed = lambda: True
+            app_mod.steamwin_logged_in = lambda: ""
+            app_mod.steamwin_start = lambda args=(), log=None: _calls.append(("start", list(args)))
+            w.steamwin_play(_ug)
+            app_mod.steamwin_logged_in = lambda: "76561197960278073"
+            app_mod.steamwin_launch = lambda root, appid, log=None: _calls.append(("launch", appid))
+            w.steamwin_play(_ug)
+            yield 400
+            assert _calls == [("install", "ستيم لويندوز"), ("start", []), ("launch", "1229880")], _calls
+        finally:
+            for n_, f_ in _orig.items():
+                setattr(app_mod, n_, f_)
+            w.install_runtime_ui = _iru
+            app_mod.lib_remove(_ug)
+        ok("✔ ستيم لويندوز: تثبيت ← دخول ← تشغيل اللعبة من ستيم")
         # انهيار WoW64 في منتصف اللعب: لا إعادة تشغيل، والمرة القادمة بنسخة Wine الثانية (على الماك)
         _items = app_mod.lib_load()
         _items.append({"path": _ug, "name": "Mid Crash", "engine": "wolf"})
