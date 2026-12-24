@@ -579,6 +579,8 @@ def store_link_dialog(self, kind, manual=False):
     manual: الطريقة القديمة (مفتاح API / لصق الرمز من متصفحك)."""
     if not manual and kind == "f95" and web_engine() is not None:
         return self.f95_login_dialog()
+    if not manual and kind == "steam" and sys.platform == "darwin":  # دخول واحد لقائمة الألعاب وSteamCMD
+        return self.steam_unified_login()
     if not manual and kind in WEB_LOGIN:
         r = self.web_login(kind)
         if r is not None:
@@ -720,64 +722,150 @@ def steam_windows_download(self, g):
                                 then=lambda: self.steam_windows_download(g), title="ألعاب ستيم لويندوز")
         return
     if not steamcmd_user():
-        self.steam_login_flow(lambda: self.steam_windows_download(g))
+        self.steam_unified_login(lambda: self.steam_windows_download(g))
         return
     self.dl_boot()
     dl_enqueue(g)
     self._dl_after_enqueue(g)
 
 
-def steam_login_flow(self, then):
-    """الدخول إلى ستيم مرة واحدة في نافذة Terminal: اللاعب يكتب كلمة المرور ورمز Steam Guard في SteamCMD نفسه."""
-    box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle("الدخول إلى ستيم")
-    box.setText("لتحميل نسخة ويندوز من ألعابك، يحتاج SteamCMD أن تدخل بحساب ستيم مرة واحدة.")
-    box.setInformativeText("ستفتح نافذة Terminal: اكتب فيها اسم حسابك، ثم كلمة المرور ورمز Steam Guard حين يطلبها "
-                           "SteamCMD. البرنامج لا يرى كلمة المرور ولا يحفظها، وSteamCMD يحتفظ بالدخول فلا يُطلب ثانية.")
-    go = box.addButton("افتح نافذة الدخول", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    box.exec()
-    if box.clickedButton() is not go:
-        return
-    try:
-        import subprocess
-        subprocess.Popen(["/usr/bin/open", "-a", "Terminal", steamcmd_login_script()])
-    except Exception as ex:  # noqa
-        QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم", "تعذّر فتح Terminal: %s" % ex)
-        return
-    self.steam_login_wait(then)
+def steam_unified_login(self, then=None):
+    """دخول ستيم الموحّد على الماك: نافذة واحدة (اسم الحساب وكلمة المرور، ثم موافقة الجوال أو رمز Steam Guard) تُدخل
+    SteamCMD، ثم يُربط حساب قائمة الألعاب بنفس رقم الحساب وحده. كلمة المرور تُمرَّر لـ SteamCMD ولا تُحفظ. يعيد True إن دخل."""
+    if not steamcmd_path():
+        self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز SteamCMD (أداة Valve لتحميل ألعاب ستيم، مرة واحدة)...",
+                                then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
+        return False
+    d = QtWidgets.QDialog(self)
+    d.setWindowTitle("الدخول إلى ستيم")
+    d.setMinimumWidth(460)
+    lay = QtWidgets.QVBoxLayout(d)
+    info = QtWidgets.QLabel("دخول واحد لقائمة ألعابك ولتحميل ألعاب ويندوز. كلمة المرور تذهب إلى SteamCMD (أداة Valve "
+                            "الرسمية) مباشرة، والبرنامج لا يحفظها.")
+    info.setWordWrap(True)
+    lay.addWidget(info)
+    form = QtWidgets.QFormLayout()
+    user = QtWidgets.QLineEdit(steamcmd_user())
+    user.setPlaceholderText("اسم الحساب (لا البريد)")
+    pw = QtWidgets.QLineEdit()
+    pw.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+    code = QtWidgets.QLineEdit()
+    code.setPlaceholderText("الرمز من تطبيق ستيم أو البريد")
+    for w_ in (user, pw, code):
+        w_.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+    form.addRow("اسم الحساب", user)
+    form.addRow("كلمة المرور", pw)
+    form.addRow("رمز Steam Guard", code)
+    lay.addLayout(form)
+    code_row = (form.labelForField(code), code)
+    for w_ in code_row:
+        w_.setVisible(False)
+    status = QtWidgets.QLabel("")
+    status.setWordWrap(True)
+    lay.addWidget(status)
+    bb = QtWidgets.QDialogButtonBox()
+    go = bb.addButton("دخول", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+    bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
+    bb.rejected.connect(d.reject)
+    lay.addWidget(bb)
+    st = {"lg": None, "phase": "start", "sid": None}
+
+    def busy(on, msg=""):
+        status.setText(msg)
+        go.setEnabled(not on)
+        user.setEnabled(not on and st["phase"] == "start")
+        pw.setEnabled(not on and st["phase"] == "start")
+
+    def on_event(kind, val):
+        def ui():
+            lg = st["lg"]
+            if kind == "password":
+                lg.send(pw.text())
+                pw.clear()  # لا تبقى كلمة المرور في النافذة
+                busy(True, "⏳ الدخول إلى ستيم...")
+            elif kind in ("guard", "email"):
+                st["phase"] = "code"
+                for w_ in code_row:
+                    w_.setVisible(True)
+                code.clear()
+                code.setFocus()
+                busy(False, "اكتب رمز Steam Guard من تطبيق ستيم في جوالك." if kind == "guard"
+                     else "اكتب رمز Steam Guard الذي وصلك في البريد.")
+                go.setText("تأكيد")
+            elif kind == "mobile":
+                busy(True, "📱 وافق على الدخول من تطبيق ستيم في جوالك...")
+            elif kind == "ok":
+                st["sid"] = val
+                steamcmd_save_account(user.text().strip(), val)
+                d.accept()
+            elif kind == "fail":
+                st["phase"] = "start"
+                for w_ in code_row:
+                    w_.setVisible(False)
+                go.setText("دخول")
+                busy(False, "✘ " + (val or "تعذّر الدخول"))
+            elif kind == "exit" and d.isVisible() and not st["sid"] and st["phase"] != "start":
+                st["phase"] = "start"
+                busy(False, "✘ توقف SteamCMD قبل اكتمال الدخول. حاول مرة أخرى.")
+        self.bridge.ui.emit(ui)
+
+    def submit():
+        if st["phase"] == "code":
+            if code.text().strip():
+                st["lg"].send(code.text().strip())
+                code.clear()
+                busy(True, "⏳ التحقق من الرمز...")
+            return
+        if not user.text().strip() or not pw.text():
+            status.setText("اكتب اسم الحساب وكلمة المرور.")
+            return
+        st["phase"] = "login"
+        busy(True, "⏳ الاتصال بستيم...")
+        st["lg"] = SteamCmdLogin(user.text().strip(), on_event)
+        try:
+            st["lg"].start()
+        except Exception as ex:  # noqa
+            st["phase"] = "start"
+            busy(False, "✘ %s" % ex)
+    go.clicked.connect(submit)
+    self._steam_login_dlg = d
+    ok = d.exec() == QtWidgets.QDialog.DialogCode.Accepted
+    if st["lg"] is not None and not ok:
+        st["lg"].stop()
+    pw.clear()
+    if not ok:
+        return False
+    self.steam_link_from_cmd(st["sid"], then)
+    return True
 
 
-def steam_login_wait(self, then):
-    box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle("الدخول إلى ستيم")
-    box.setText("أكمل الدخول في نافذة Terminal، ثم اضغط «متابعة».")
-    go = box.addButton("متابعة", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    box.exec()
-    if box.clickedButton() is not go:
-        return
-    dlg = QtWidgets.QProgressDialog("⏳ التأكد من الدخول إلى ستيم...", None, 0, 0, self)
-    dlg.setWindowTitle("الدخول إلى ستيم")
-    dlg.setCancelButton(None)
-    dlg.setMinimumWidth(420)
-    dlg.show()
+def steam_link_from_cmd(self, sid, then=None):
+    """بعد دخول SteamCMD: قائمة الألعاب لنفس الحساب. إن كانت خاصة في ستيم، صفحة ستيم مرة للموافقة (بالجوال)."""
+    cur = store_account("steam") or {}
+    if sid and cur.get("id") == sid and (cur.get("cookie") or cur.get("key")):
+        return then() if then else None
 
     def job():
+        err = None
         try:
-            ok = steamcmd_logged_in(steamcmd_user())
-        except Exception:  # noqa
-            ok = False
+            if sid:
+                if cur.get("id") != sid:
+                    store_logout_list_only("steam")
+                steam_link(sid, cur.get("key", "") if cur.get("id") == sid else "")
+        except Exception as ex:  # noqa — قائمة ألعابه خاصة: يوافق من صفحة ستيم مرة
+            err = ex
 
         def done():
-            dlg.close()
-            if ok:
+            if err is not None:
+                self.web_login("steam")
+                acc = store_account("steam") or {}
+                if acc.get("id") and sid and acc["id"] != sid:  # دخل بحساب آخر في الصفحة: حساب واحد فقط
+                    store_logout_list_only("steam")
+                    QtWidgets.QMessageBox.warning(self, "الدخول إلى ستيم",
+                                                  "دخلت في صفحة ستيم بحساب غير الذي دخلت به في البرنامج، فلم يُربط. "
+                                                  "ادخل بالحساب نفسه.")
+            self.accounts_after_link()
+            if then:
                 then()
-                return
-            again = QtWidgets.QMessageBox.question(
-                self, "الدخول إلى ستيم", "لم يكتمل الدخول بعد. هل كتبت كلمة المرور ورمز Steam Guard في نافذة Terminal؟"
-                "\n\nاضغط «Yes» لفتح نافذة الدخول مرة أخرى.")
-            if again == QtWidgets.QMessageBox.StandardButton.Yes:
-                self.steam_login_flow(then)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()

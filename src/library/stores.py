@@ -102,6 +102,15 @@ def _store_set(kind, acc):
     stores_save(d)
 
 
+def store_logout_list_only(kind):
+    """يفك ربط قائمة الألعاب فقط (لا دخول SteamCMD): حين يتغير الحساب أثناء الدخول الموحّد."""
+    _store_set(kind, None)
+    try:
+        os.remove(_owned_cache(kind))
+    except OSError:
+        pass
+
+
 def store_logout(kind):
     if kind == "itch":
         c = load_cfg()
@@ -112,6 +121,8 @@ def store_logout(kind):
         f95_logout()
     else:
         _store_set(kind, None)
+    if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
+        steamcmd_logout()
     for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
         try:
             if f:

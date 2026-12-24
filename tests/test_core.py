@@ -2635,6 +2635,106 @@ class WinePackages(unittest.TestCase):
                 self.assertRegex(src["sha256"], r"^[0-9a-f]{64}$", name)
 
 
+class SteamUnifiedLogin(unittest.TestCase):
+    """دخول ستيم الموحّد (الماك): نافذة واحدة تقود SteamCMD (كلمة المرور لا تُحفظ)، ورقم الحساب يربط قائمة الألعاب."""
+
+    def test_events(self):
+        ev = APP.steamcmd_login_event
+        self.assertEqual(ev("Logging in user 'u' to Steam Public...\npassword: "), ("password", None))
+        self.assertEqual(ev("...\nSteam Guard code:"), ("guard", None))
+        self.assertEqual(ev("Two-factor code:"), ("guard", None))
+        self.assertEqual(ev("Please check your email for the message from Steam, and enter the Steam Guard\n"
+                            " code from that message.\nSteam Guard code:"), ("email", None))
+        self.assertEqual(ev("Please confirm the login in the Steam Mobile app on your phone.\n"), ("mobile", None))
+        self.assertEqual(ev("Logging in user 'u' [U:1:12345] to Steam Public...OK\nWaiting for user info...OK"),
+                         ("ok", "76561197960278073"))
+        k, msg = ev("Logging in user 'u' to Steam Public...FAILED (Invalid Password)")
+        self.assertEqual(k, "fail")
+        self.assertIn("كلمة المرور", msg)
+        self.assertEqual(ev("FAILED (Invalid Login Auth Code)")[0], "fail")
+        self.assertEqual(ev("Redirecting stderr to '/x/logs/stderr.txt'\n"), (None, None))
+
+    def test_drives_steamcmd_through_a_pty(self):
+        """SteamCMD وهمي يسأل كلمة المرور ثم رمز Steam Guard عبر طرفية حقيقية (pty)."""
+        if os.name == "nt":
+            self.skipTest("pty")
+        d = os.path.join(HOME, "fake-steamcmd")
+        os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, d, True)
+        sh = os.path.join(d, "steamcmd.sh")
+        with open(sh, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "echo \"Logging in user '$2' to Steam Public...\"\n"
+                    "printf 'password: '; read p\n"
+                    "[ \"$p\" = 'secret' ] || { echo 'FAILED (Invalid Password)'; exit 5; }\n"
+                    "printf 'Steam Guard code:'; read c\n"
+                    "[ \"$c\" = 'AB12C' ] || { echo 'FAILED (Invalid Login Auth Code)'; exit 5; }\n"
+                    "echo \"Logging in user '$2' [U:1:12345] to Steam Public...OK\"\n"
+                    "echo 'Waiting for user info...OK'\n")
+        os.chmod(sh, 0o755)
+        seen, done = [], threading.Event()
+
+        def on_event(kind, val):
+            seen.append((kind, val))
+            if kind == "password":
+                lg.send("secret")
+            elif kind == "guard":
+                lg.send("AB12C")
+            elif kind in ("ok", "fail", "exit"):
+                done.set()
+        with mock.patch.object(APP, "steamcmd_path", lambda: sh):
+            lg = APP.SteamCmdLogin("arab_gamer", on_event)
+            lg.start()
+            self.assertTrue(done.wait(15), seen)
+        self.assertEqual([k for k, _ in seen if k != "exit"], ["password", "guard", "ok"], seen)
+        self.assertEqual(dict(seen)["ok"], "76561197960278073")
+        self.assertNotIn("secret", repr(seen))  # كلمة المرور لا تظهر في أي حدث
+
+    def test_saved_account_and_logout(self):
+        with mock.patch.object(APP, "steamcmd_dir", lambda: os.path.join(HOME, "scmd")):
+            self.addCleanup(shutil.rmtree, os.path.join(HOME, "scmd"), True)
+            APP.steamcmd_save_account("arab_gamer", "76561197960278073")
+            self.assertEqual((APP.steamcmd_user(), APP.steamcmd_sid()), ("arab_gamer", "76561197960278073"))
+            os.makedirs(os.path.join(HOME, "scmd", "config"), exist_ok=True)
+            open(os.path.join(HOME, "scmd", "config", "config.vdf"), "w").close()  # الدخول المحفوظ في SteamCMD
+            APP.steamcmd_logout()
+            self.assertEqual((APP.steamcmd_user(), APP.steamcmd_sid()), ("", ""))
+            self.assertFalse(os.path.exists(os.path.join(HOME, "scmd", "config", "config.vdf")))
+
+    def test_logout_clears_both(self):
+        """تسجيل خروج واحد: قائمة الألعاب ودخول SteamCMD معاً."""
+        called = []
+        with mock.patch.object(APP, "steamcmd_logout", lambda: called.append(1)), \
+                mock.patch.object(APP, "_store_set", lambda k, v: called.append((k, v))):
+            APP.store_logout("steam")
+        self.assertIn(1, called)
+        self.assertIn(("steam", None), called)
+
+
+class GameRedist(unittest.TestCase):
+    """ملفات Microsoft المرفقة مع اللعبة (_CommonRedist في ألعاب ستيم) تُستعمل بدل التحميل."""
+
+    def test_find(self):
+        root = os.path.join(HOME, "redist-game")
+        self.addCleanup(shutil.rmtree, root, True)
+        dx = os.path.join(root, "_CommonRedist", "DirectX", "Jun2010")
+        os.makedirs(dx)
+        for n in ("DXSETUP.exe", "Jun2010_d3dx9_43_x86.cab", "Jun2010_XACT_x86.cab"):
+            open(os.path.join(dx, n), "wb").close()
+        vc = os.path.join(root, "_CommonRedist", "vcredist", "2022")
+        os.makedirs(vc)
+        for n in ("VC_redist.x86.exe", "VC_redist.x64.exe"):
+            open(os.path.join(vc, n), "wb").close()
+        old = os.path.join(root, "_CommonRedist", "vcredist", "2010")
+        os.makedirs(old)
+        open(os.path.join(old, "vcredist_x86.exe"), "wb").close()  # ‏2010: مكتبات أخرى، لا تُستعمل لـ 2015–2022
+        r = APP.game_redist(root)
+        self.assertEqual(r["dx"], dx)
+        self.assertEqual(r["vc"], {"x86": os.path.join(vc, "VC_redist.x86.exe"),
+                                   "x64": os.path.join(vc, "VC_redist.x64.exe")})
+        self.assertEqual(APP.game_redist(os.path.join(HOME, "nothing-here")), {"dx": None, "vc": {}})
+
+
 class WineAltBuild(unittest.TestCase):
     """Wine 11.18 (Staging) غير مستقر مع ألعاب 32 بت على الماك: بعد محاولتين فاشلتين تنتقل اللعبة لنسخة Wine ثانية
     (wine-devel الأحدث) تُنزَّل في مجلد البرنامج، ويُحفظ لكل لعبة ما نجح معها."""
