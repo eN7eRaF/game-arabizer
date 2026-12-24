@@ -74,12 +74,28 @@ def steamwin_logged_in():
     return max(best)[1] if best else ""
 
 
+STEAMWIN_UI_EXES = ("steam.exe", "steamwebhelper.exe", "steamservice.exe", "steamerrorreporter.exe",
+                    "steamerrorreporter64.exe", "gldriverquery.exe", "gldriverquery64.exe", "vulkandriverquery.exe",
+                    "vulkandriverquery64.exe")
+
+
+def steamwin_reg_text():
+    """إعدادات Wine لبيئة ستيم: DXVK (dxgi/d3d11/d3d10core) وwinhttp/dwmapi (إضافات التعريب) للألعاب، ونوافذ ستيم نفسها
+    مستثناة من DXVK. 5.136.0 وضعها في بيئة التشغيل فحمّلتها نوافذ ستيم (steamwebhelper) فظهرت مربعاً أسود على الماك."""
+    out = ["REGEDIT4", "", "[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]"]
+    out += ['"%s"="native,builtin"' % n for n in tuple(DXVK_DLLS) + ("winhttp", "dwmapi")]
+    for exe in STEAMWIN_UI_EXES:
+        out += ["", "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s\\DllOverrides]" % exe]
+        out += ['"%s"="builtin"' % n for n in DXVK_DLLS]
+    return "\n".join(out) + "\n"
+
+
 def steamwin_command(args):
-    """(الأمر، البيئة) لتشغيل ستيم لويندوز. الألعاب ترث بيئته: DXVK لـ DirectX 11، وwinhttp/dwmapi لإضافات التعريب."""
+    """(الأمر، البيئة) لتشغيل ستيم لويندوز. DXVK وإضافات التعريب في سجل البيئة (steamwin_reg_text)، لا هنا."""
     wine, dxvk = builtin_ready()
     env = os.environ.copy()
     env["WINEPREFIX"] = steamwin_prefix()
-    env["WINEDLLOVERRIDES"] = "%s=n,b;winhttp=n,b;dwmapi=n,b" % ",".join(DXVK_DLLS)
+    env.pop("WINEDLLOVERRIDES", None)
     env.setdefault("WINEDEBUG", "-all")
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
@@ -87,12 +103,32 @@ def steamwin_command(args):
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 
 
+STEAMWIN_REG_VER = "2"  # يُرفع حين يتغير steamwin_reg_text فيُكتب السجل من جديد
+
+
 def _steamwin_prepare():
-    """DXVK والخطوط في بيئة ستيم (كما في بيئة كل لعبة)."""
+    """DXVK والخطوط وإعدادات السجل في بيئة ستيم. يعيد True إن كُتب السجل من جديد (ستيم المفتوح يجب أن يُعاد)."""
     import shutil
     r = builtin_ready()
     if not r:
-        return
+        return False
+    changed = False
+    mark = os.path.join(steamwin_prefix(), "arabizer_reg.txt")
+    try:
+        cur = open(mark, encoding="utf-8").read().strip()
+    except OSError:
+        cur = ""
+    if cur != STEAMWIN_REG_VER and os.path.isfile(os.path.join(steamwin_prefix(), "system.reg")):
+        rf = os.path.join(steamwin_prefix(), "arabizer.reg")
+        with open(rf, "w", encoding="utf-8") as f:
+            f.write(steamwin_reg_text())
+        env = os.environ.copy()
+        env["WINEPREFIX"] = steamwin_prefix()
+        env["WINEDEBUG"] = "-all"
+        _run([r[0], "regedit", "/S", _winpath(rf)], 120, env)
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(STEAMWIN_REG_VER)
+        changed = True
     win = os.path.join(steamwin_prefix(), "drive_c", "windows")
     for arch, sub in (("x64", "system32"), ("x32", "syswow64")):
         if os.path.isdir(os.path.join(win, sub)):
@@ -102,6 +138,7 @@ def _steamwin_prepare():
                 except OSError:
                     pass
     wine_copy_fonts(steamwin_prefix())
+    return changed
 
 
 def install_steamwin(progress=None, step=print):
@@ -130,6 +167,17 @@ def install_steamwin(progress=None, step=print):
     if not steamwin_installed():
         raise RuntimeError("لم يكتمل تثبيت ستيم لويندوز")
     _steamwin_prepare()
+
+
+def steamwin_set_user(user):
+    """اسم الحساب مكتوب مسبقاً في نافذة دخول ستيم لويندوز (AutoLoginUser)، فيبقى مسح رمز QR أو الموافقة فقط."""
+    r = builtin_ready()
+    if not r or not user:
+        return
+    env = os.environ.copy()
+    env["WINEPREFIX"] = steamwin_prefix()
+    env["WINEDEBUG"] = "-all"
+    _run([r[0], "reg", "add", r"HKCU\Software\Valve\Steam", "/v", "AutoLoginUser", "/d", user, "/f"], 60, env)
 
 
 def steamwin_adopt(game_dir, appid):
@@ -203,7 +251,8 @@ def steamwin_registered(appid):
 def steamwin_start(args=(), log=None):
     """يشغّل ستيم لويندوز (إن كان يعمل، يمرر له الأمر ويخرج). يعيد Popen."""
     import subprocess
-    _steamwin_prepare()
+    if _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
+        steamwin_shutdown()
     cmd, env = steamwin_command(args)
     out = open(log, "a", encoding="utf-8", errors="replace") if log else subprocess.DEVNULL
     return subprocess.Popen(cmd, cwd=steamwin_dir(), env=env, stdout=out, stderr=subprocess.STDOUT,

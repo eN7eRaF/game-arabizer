@@ -2810,7 +2810,21 @@ class SteamForWindows(unittest.TestCase):
         self.assertEqual(cmd[:2], ["/w/bin/wine", os.path.join(self.steam, "steam.exe")])
         self.assertIn("-applaunch", cmd)
         self.assertEqual(env["WINEPREFIX"], self.pref)
-        self.assertIn("winhttp=n,b", env["WINEDLLOVERRIDES"])  # تعريب Unity (BepInEx) يعمل والألعاب تُشغَّل من ستيم
+        # 5.136.0 على الماك: DXVK في البيئة حمّلته نوافذ ستيم (steamwebhelper) فظهرت مربعاً أسود («Vulkan: 1.1.323» ×35).
+        # DXVK للألعاب يذهب للسجل، ونوافذ ستيم مستثناة منه
+        self.assertNotIn("dxgi", env.get("WINEDLLOVERRIDES", ""))
+        self.assertNotIn("d3d11", env.get("WINEDLLOVERRIDES", ""))
+
+    def test_registry_dxvk_for_games_not_steam(self):
+        reg = APP.steamwin_reg_text()
+        self.assertTrue(reg.startswith("REGEDIT4") or reg.startswith("Windows Registry Editor"), reg[:40])
+        glob_ = reg.split("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]")[1].split("[")[0]
+        for n in ("dxgi", "d3d11", "d3d10core", "winhttp", "dwmapi"):
+            self.assertIn('"%s"="native,builtin"' % n, glob_)  # الألعاب: DXVK وإضافات التعريب
+        for exe in ("steam.exe", "steamwebhelper.exe"):
+            sec = reg.split("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s\\DllOverrides]" % exe)[1].split("[")[0]
+            self.assertIn('"d3d11"="builtin"', sec)  # نوافذ ستيم: Wine العادي
+            self.assertIn('"dxgi"="builtin"', sec)
 
 
 class GameRedist(unittest.TestCase):

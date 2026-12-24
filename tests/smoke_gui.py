@@ -562,18 +562,19 @@ def drive():
         try:
             app_mod.builtin_ready = lambda: ("/w/bin/wine", "/dxvk")
             app_mod.builtin_package_needs = lambda e_, wn_, pf_: []
+            _uw = w.steam_unified_login
+            w.steam_unified_login = lambda then=None, page=0: _calls.append(("wizard", page))
             app_mod.steamwin_installed = lambda: False
-            w.install_runtime_ui = lambda inst, what, msg, then=None, title="": _calls.append(("install", what))
             w.steamwin_play(_ug)
             app_mod.steamwin_installed = lambda: True
             app_mod.steamwin_logged_in = lambda: ""
-            app_mod.steamwin_start = lambda args=(), log=None: _calls.append(("start", list(args)))
             w.steamwin_play(_ug)
+            w.steam_unified_login = _uw
             app_mod.steamwin_logged_in = lambda: "76561197960278073"
             app_mod.steamwin_launch = lambda root, appid, log=None: _calls.append(("launch", appid))
             w.steamwin_play(_ug)
             yield 400
-            assert _calls == [("install", "ستيم لويندوز"), ("start", []), ("launch", "1229880")], _calls
+            assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880")], _calls  # معالج الدخول صفحة 3
         finally:
             for n_, f_ in _orig.items():
                 setattr(app_mod, n_, f_)
@@ -1830,7 +1831,7 @@ def drive():
             app_mod.sys.platform = _plat
             g_.clear()
             g_.update(_gw)
-        # دخول ستيم الموحّد: نافذة واحدة تقود SteamCMD (وهمي) عبر طرفية: كلمة المرور ثم رمز Steam Guard ← رقم الحساب
+        # معالج دخول ستيم (3 صفحات): حسابك ← تأكيد الدخول (SteamCMD وهمي عبر طرفية) ← تجهيز ستيم لويندوز والدخول فيه
         if os.name != "nt":
             _fd = os.path.join(app_mod.CACHE_DIR, "fake-steamcmd")
             os.makedirs(_fd, exist_ok=True)
@@ -1840,56 +1841,85 @@ def drive():
                          "printf 'Steam Guard code:'; read c\n"
                          "echo \"Logging in user '$2' [U:1:12345] to Steam Public...OK\"\n")
             os.chmod(_fsh, 0o755)
-            _sp2, _lk = app_mod.steamcmd_path, w.steam_link_from_cmd
+            _sv = {n_: getattr(app_mod, n_) for n_ in ("steamcmd_path", "steam_link", "steamwin_installed",
+                                                       "install_steamwin", "steamwin_start", "steamwin_logged_in",
+                                                       "steamwin_set_user", "store_logout_list_only")}
+            app_mod.store_logout_list_only = lambda kind: None  # حساب Steam الوهمي للخطوات التالية يبقى
+            _links, _sw = [], {"inst": False, "logged": "", "started": []}
             app_mod.steamcmd_path = lambda: _fsh
-            _links = []
-            w.steam_link_from_cmd = lambda sid, then=None: _links.append(sid)
-            _step = {"n": 0}
+            app_mod.steam_link = lambda sid, key="", cookie=None, via=None: (_links.append((sid, via)) or
+                                                                             ({"id": sid, "name": "tester"}, 1181))
+            app_mod.steamwin_installed = lambda: _sw["inst"]
+
+            def _inst(progress=None, step=print):
+                progress(50, 100)
+                _sw["inst"] = True
+            app_mod.install_steamwin = _inst
+            app_mod.steamwin_set_user = lambda user: _sw["started"].append(("user", user))
+            app_mod.steamwin_start = lambda args=(), log=None: (_sw["started"].append(("start", list(args))),
+                                                                _sw.__setitem__("logged", "76561197960278073"))
+            app_mod.steamwin_logged_in = lambda: _sw["logged"]
+            _step = {"n": 0, "seen": []}
 
             def _drive():
                 d_ = getattr(w, "_steam_login_dlg", None)
                 if d_ is None or not d_.isVisible():
                     return
-                les = d_.findChildren(QtWidgets.QLineEdit)
-                btn = [b_ for b_ in d_.findChildren(QtWidgets.QPushButton) if b_.text() in ("دخول", "تأكيد")][0]
-                if _step["n"] == 0:
-                    les[0].setText("tester")
-                    les[1].setText("secret")
-                    btn.click()
+                pg = d_.property("page")
+                _step["seen"].append(pg)
+                if os.environ.get("SMOKE_SHOTS") and (pg, _step["n"]) not in _step.setdefault("shots", set()):
+                    _step["shots"].add((pg, _step["n"]))
+                    d_.grab().save(os.path.join(os.environ["SMOKE_SHOTS"], "wizard_p%d_s%d.png" % (pg, _step["n"])))
+                nxt = d_.findChild(QtWidgets.QPushButton, "wizNext")
+                if pg == 0 and _step["n"] == 0:
+                    d_.findChild(QtWidgets.QLineEdit, "wizUser").setText("tester")
+                    d_.findChild(QtWidgets.QLineEdit, "wizPass").setText("secret")
+                    nxt.click()
                     _step["n"] = 1
-                elif _step["n"] == 1 and les[2].isVisible() and btn.isEnabled():
-                    assert les[1].text() == "", "كلمة المرور بقيت في النافذة"
-                    les[2].setText("AB12C")
-                    btn.click()
+                elif pg == 1 and _step["n"] == 1 and d_.findChild(QtWidgets.QLineEdit, "wizCode").isVisible():
+                    assert d_.findChild(QtWidgets.QLineEdit, "wizPass").text() == "", "كلمة المرور بقيت في النافذة"
+                    d_.findChild(QtWidgets.QLineEdit, "wizCode").setText("AB12C")
+                    d_.findChild(QtWidgets.QPushButton, "wizCodeGo").click()
                     _step["n"] = 2
+                elif pg == 1 and _step["n"] == 2 and nxt.isEnabled():
+                    assert "1,181" in d_.findChild(QtWidgets.QLabel, "wizOk").text(), d_.findChild(QtWidgets.QLabel, "wizOk").text()
+                    nxt.click()
+                    _step["n"] = 3
+                elif pg == 2 and _step["n"] == 3:
+                    nxt.click()  # «جهّزه الآن» مختار من البداية
+                    _step["n"] = 4
+                elif pg == 2 and _step["n"] == 4 and nxt.text().startswith("إنهاء") and nxt.isEnabled():
+                    nxt.click()
+                    _step["n"] = 5
             _tm = QtCore.QTimer()
             _tm.timeout.connect(_drive)
             _tm.start(150)
-            QtCore.QTimer.singleShot(20000, lambda: w._steam_login_dlg.reject() if getattr(w, "_steam_login_dlg", None)
+            QtCore.QTimer.singleShot(30000, lambda: w._steam_login_dlg.reject() if getattr(w, "_steam_login_dlg", None)
                                      and w._steam_login_dlg.isVisible() else None)
-            try:
-                _ex = QtWidgets.QDialog.exec
+            _ex = QtWidgets.QDialog.exec
 
-                def _real_exec(self_):  # الفحص يستبدل exec بإغلاق فوري؛ هنا نافذة حقيقية حتى تُغلق
-                    lp_ = QtCore.QEventLoop()
-                    self_.finished.connect(lp_.quit)
-                    self_.show()
-                    lp_.exec()
-                    return self_.result()
-                QtWidgets.QDialog.exec = _real_exec
-                try:
-                    _r = w.steam_unified_login()
-                finally:
-                    QtWidgets.QDialog.exec = _ex
-                assert _r is True, ("الدخول الموحّد لم يكتمل", _step,
-                                    [l_.text() for l_ in w._steam_login_dlg.findChildren(QtWidgets.QLabel)])
-                assert app_mod.steamcmd_user() == "tester" and app_mod.steamcmd_sid() == "76561197960278073"
-                assert _links == ["76561197960278073"], _links  # قائمة الألعاب تُربط بنفس رقم الحساب
+            def _real_exec(self_):  # الفحص يستبدل exec بإغلاق فوري؛ هنا نافذة حقيقية حتى تُغلق
+                lp_ = QtCore.QEventLoop()
+                self_.finished.connect(lp_.quit)
+                self_.show()
+                lp_.exec()
+                return self_.result()
+            QtWidgets.QDialog.exec = _real_exec
+            try:
+                _r = w.steam_unified_login()
             finally:
+                QtWidgets.QDialog.exec = _ex
                 _tm.stop()
-                app_mod.steamcmd_path, w.steam_link_from_cmd = _sp2, _lk
+                for n_, f_ in _sv.items():
+                    setattr(app_mod, n_, f_)
+            try:
+                assert _r is True and _step["n"] == 5, ("المعالج لم يكتمل", _step["n"], sorted(set(_step["seen"])))
+                assert app_mod.steamcmd_user() == "tester" and app_mod.steamcmd_sid() == "76561197960278073"
+                assert _links == [("76561197960278073", "steamcmd")], _links  # القائمة من الدخول نفسه
+                assert ("user", "tester") in _sw["started"] and ("start", []) in _sw["started"], _sw["started"]
+            finally:
                 app_mod.steamcmd_logout()
-            ok("✔ دخول ستيم الموحّد: نافذة واحدة ← SteamCMD ← نفس الحساب لقائمة الألعاب")
+            ok("✔ معالج دخول ستيم: حسابك ← تأكيد الدخول ← ستيم لويندوز جاهز")
         w.stores_search.setText("zzz")
         yield 100
         assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"
