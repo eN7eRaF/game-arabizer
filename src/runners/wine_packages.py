@@ -173,6 +173,28 @@ def wine_log_package_needs(text):
     return sorted({k for d in _WINE_MISSING.findall(text or "") for k in [_pkg_for_dll(d)] if k})
 
 
+def game_redist(root):
+    """ملفات Microsoft المرفقة مع اللعبة (ألعاب ستيم: _CommonRedist): مجلد أرشيفات DirectX (cab)، ومثبّتات Visual C++
+    2015–2022. تُستعمل بدل التحميل، في بيئة اللعبة نفسها فقط (لا تدخل المخزن المشترك بين الألعاب)."""
+    out = {"dx": None, "vc": {}}
+    if not root or not os.path.isdir(root):
+        return out
+    for dp, ds, fs in os.walk(root):
+        if dp[len(root):].count(os.sep) >= 4:
+            ds[:] = []
+        low = [f.lower() for f in fs]
+        if not out["dx"] and any(re.match(r"^[a-z]{3}20\d\d_.+\.cab$", f) for f in low):
+            out["dx"] = dp
+        for f, fl in zip(fs, low):
+            m = re.match(r"^vc_?redist[._-]?(x86|x64)\.exe$", fl)
+            if not m:
+                continue
+            modern = fl.startswith("vc_redist") or re.search(r"201[579]|2022|14\.\d", dp)
+            if modern and m.group(1) not in out["vc"]:
+                out["vc"][m.group(1)] = os.path.join(dp, f)
+    return out
+
+
 def _winpath(p):
     return "Z:" + os.path.abspath(p).replace("/", "\\")
 
@@ -234,7 +256,7 @@ def _wine_extract_cab(wine, prefix, cab, out):
     return [os.path.join(out, n) for n in os.listdir(out)]
 
 
-def _wine_install_package(wine, prefix, name, progress=None, step=print):
+def _wine_install_package(wine, prefix, name, progress=None, step=print, root=None):
     import fnmatch
     import shutil
     pk = WINE_PACKAGES[name]
@@ -242,15 +264,25 @@ def _wine_install_package(wine, prefix, name, progress=None, step=print):
     win = os.path.join(prefix, "drive_c", "windows")
     wow = os.path.isdir(os.path.join(win, "syswow64"))
     dirs = {"x86": os.path.join(win, "syswow64" if wow else "system32"), "x64": os.path.join(win, "system32")}
+    local = game_redist(root)
     if pk["src"] == "vcrun2022":
         for arch in (("x86", "x64") if wow else ("x86",)):
-            exe = _wine_redist_file("vcrun2022", progress, step, arch)
+            exe = local["vc"].get(arch)
+            if exe:
+                step("⏳ Visual C++ (%s) من ملفات اللعبة نفسها..." % arch)
+            else:
+                exe = _wine_redist_file("vcrun2022", progress, step, arch)
             step("⏳ تثبيت Visual C++ (%s)..." % arch)
             _run([wine, exe, "/quiet", "/norestart"], 1200, env)
     else:
-        rd = _wine_redist_dir(wine, prefix, pk["src"], progress, step)
         tmp = os.path.join(CACHE_DIR, "wine-redist", "_tmp")
-        cabs = [n for n in sorted(os.listdir(rd)) if fnmatch.fnmatch(n.lower(), pk["cab"].lower())]
+        rd = local["dx"] if local["dx"] and pk["src"] == "jun2010" else None
+        cabs = [n for n in sorted(os.listdir(rd)) if fnmatch.fnmatch(n.lower(), pk["cab"].lower())] if rd else []
+        if cabs:
+            step("⏳ %s من ملفات اللعبة نفسها..." % pk["title"])
+        else:  # اللعبة بلا هذه الملفات: من Microsoft (مرة واحدة، مخزّنة)
+            rd = _wine_redist_dir(wine, prefix, pk["src"], progress, step)
+            cabs = [n for n in sorted(os.listdir(rd)) if fnmatch.fnmatch(n.lower(), pk["cab"].lower())]
         if not cabs:
             raise RuntimeError("لم أجد %s في %s" % (pk["title"], WINE_REDIST[pk["src"]]["title"]))
         got = 0
@@ -292,7 +324,7 @@ def _wine_install_package(wine, prefix, name, progress=None, step=print):
             _run([wine, "reg", "add", r"HKCU\Software\Wine\DllOverrides", "/v", d, "/d", ov, "/f"], 60, env)
 
 
-def wine_install_packages(wine, prefix, names, progress=None, step=print):
+def wine_install_packages(wine, prefix, names, progress=None, step=print, root=None):
     """يثبّت الحزم في بيئة Wine الخاصة باللعبة (يجهّزها أولاً إن لم توجد). يعيد الحزم التي ثُبّتت."""
     env = _wine_env_for(prefix)
     if not os.path.isfile(os.path.join(prefix, "system.reg")):
@@ -304,7 +336,7 @@ def wine_install_packages(wine, prefix, names, progress=None, step=print):
         if n in wine_packages_installed(prefix) or n not in WINE_PACKAGES:
             continue
         step("⏳ تثبيت %s..." % WINE_PACKAGES[n]["title"])
-        _wine_install_package(wine, prefix, n, progress, step)
+        _wine_install_package(wine, prefix, n, progress, step, root)
         wine_mark_package(prefix, n)
         done.append(n)
     _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, env)
@@ -336,7 +368,7 @@ def builtin_install_for(root, names, progress=None, step=print):
         raise RuntimeError("المشغّل المدمج غير مجهّز")
     wine = builtin_wine_for(lib_get(root), ready[0]) or ready[0]
     try:
-        return wine_install_packages(wine, builtin_game_prefix(root), names, progress, step)
+        return wine_install_packages(wine, builtin_game_prefix(root), names, progress, step, root)
     except Exception:
         e = lib_get(root) or {}
         lib_set(root, wine_pkgs_skip=sorted(set(e.get("wine_pkgs_skip") or []) | set(names)))

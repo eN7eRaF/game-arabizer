@@ -1778,7 +1778,7 @@ def drive():
             assert w.stores_action_text(g_) == "حمّل نسخة ويندوز", w.stores_action_text(g_)
             _seen = []
             w.install_runtime_ui = lambda inst, what, msg, then=None, title="": _seen.append(("install", what))
-            w.steam_login_flow = lambda then: _seen.append(("login",))
+            w.steam_unified_login = lambda then=None: _seen.append(("login",))
             _sp, _su = app_mod.steamcmd_path, app_mod.steamcmd_user
             app_mod.steamcmd_path = lambda: None
             w.store_action(g_)
@@ -1796,11 +1796,71 @@ def drive():
             app_mod.dl_cancel("steam:999001") if hasattr(app_mod, "dl_cancel") else None
             w.stores_busy.discard("steam:999001")
             app_mod.steamcmd_path, app_mod.steamcmd_user = _sp, _su
-            del w.install_runtime_ui, w.steam_login_flow
+            del w.install_runtime_ui, w.steam_unified_login
         finally:
             app_mod.sys.platform = _plat
             g_.clear()
             g_.update(_gw)
+        # دخول ستيم الموحّد: نافذة واحدة تقود SteamCMD (وهمي) عبر طرفية: كلمة المرور ثم رمز Steam Guard ← رقم الحساب
+        if os.name != "nt":
+            _fd = os.path.join(app_mod.CACHE_DIR, "fake-steamcmd")
+            os.makedirs(_fd, exist_ok=True)
+            _fsh = os.path.join(_fd, "steamcmd.sh")
+            with open(_fsh, "w") as f_:
+                f_.write("#!/bin/sh\nprintf 'password: '; read p\n[ \"$p\" = secret ] || { echo 'FAILED (Invalid Password)'; exit 5; }\n"
+                         "printf 'Steam Guard code:'; read c\n"
+                         "echo \"Logging in user '$2' [U:1:12345] to Steam Public...OK\"\n")
+            os.chmod(_fsh, 0o755)
+            _sp2, _lk = app_mod.steamcmd_path, w.steam_link_from_cmd
+            app_mod.steamcmd_path = lambda: _fsh
+            _links = []
+            w.steam_link_from_cmd = lambda sid, then=None: _links.append(sid)
+            _step = {"n": 0}
+
+            def _drive():
+                d_ = getattr(w, "_steam_login_dlg", None)
+                if d_ is None or not d_.isVisible():
+                    return
+                les = d_.findChildren(QtWidgets.QLineEdit)
+                btn = [b_ for b_ in d_.findChildren(QtWidgets.QPushButton) if b_.text() in ("دخول", "تأكيد")][0]
+                if _step["n"] == 0:
+                    les[0].setText("tester")
+                    les[1].setText("secret")
+                    btn.click()
+                    _step["n"] = 1
+                elif _step["n"] == 1 and les[2].isVisible() and btn.isEnabled():
+                    assert les[1].text() == "", "كلمة المرور بقيت في النافذة"
+                    les[2].setText("AB12C")
+                    btn.click()
+                    _step["n"] = 2
+            _tm = QtCore.QTimer()
+            _tm.timeout.connect(_drive)
+            _tm.start(150)
+            QtCore.QTimer.singleShot(20000, lambda: w._steam_login_dlg.reject() if getattr(w, "_steam_login_dlg", None)
+                                     and w._steam_login_dlg.isVisible() else None)
+            try:
+                _ex = QtWidgets.QDialog.exec
+
+                def _real_exec(self_):  # الفحص يستبدل exec بإغلاق فوري؛ هنا نافذة حقيقية حتى تُغلق
+                    lp_ = QtCore.QEventLoop()
+                    self_.finished.connect(lp_.quit)
+                    self_.show()
+                    lp_.exec()
+                    return self_.result()
+                QtWidgets.QDialog.exec = _real_exec
+                try:
+                    _r = w.steam_unified_login()
+                finally:
+                    QtWidgets.QDialog.exec = _ex
+                assert _r is True, ("الدخول الموحّد لم يكتمل", _step,
+                                    [l_.text() for l_ in w._steam_login_dlg.findChildren(QtWidgets.QLabel)])
+                assert app_mod.steamcmd_user() == "tester" and app_mod.steamcmd_sid() == "76561197960278073"
+                assert _links == ["76561197960278073"], _links  # قائمة الألعاب تُربط بنفس رقم الحساب
+            finally:
+                _tm.stop()
+                app_mod.steamcmd_path, w.steam_link_from_cmd = _sp2, _lk
+                app_mod.steamcmd_logout()
+            ok("✔ دخول ستيم الموحّد: نافذة واحدة ← SteamCMD ← نفس الحساب لقائمة الألعاب")
         w.stores_search.setText("zzz")
         yield 100
         assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"

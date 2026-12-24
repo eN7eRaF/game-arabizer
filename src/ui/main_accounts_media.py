@@ -58,8 +58,11 @@ def accounts_refresh(self):
     for kind, (st, b) in rows.items():
         acc = store_account(kind)
         try:
-            st.setText(("⏳ جاري التحقق..." if kind in ("f95", "itch") else
-                        "✔ متصل" + (" باسم: %s" % acc["name"] if acc.get("name") else "")) if acc else "غير مرتبط")
+            t_ = ("⏳ جاري التحقق..." if kind in ("f95", "itch") else
+                  "✔ متصل" + (" باسم: %s" % acc["name"] if acc.get("name") else "")) if acc else "غير مرتبط"
+            if kind == "steam" and acc and sys.platform == "darwin":  # الدخول الموحّد: حالة تحميل ألعاب ويندوز
+                t_ += "\nتحميل ألعاب ويندوز: " + ("جاهز" if steamcmd_user() else "يطلب الدخول عند أول تحميل")
+            st.setText(t_)
             b.setText("تسجيل الخروج" if acc else "ربط الحساب")
         except RuntimeError:
             return
@@ -97,8 +100,9 @@ def accounts_refresh(self):
 def account_toggle(self, kind):
     """زر الحساب في الإعدادات: ربط أو تسجيل خروج."""
     if store_account(kind):
-        if QtWidgets.QMessageBox.question(self, STORE_NAMES[kind], "تسجيل الخروج من %s في البرنامج؟\n"
-                                          "ألعابك المثبتة تبقى كما هي." % STORE_NAMES[kind]) != \
+        if QtWidgets.QMessageBox.question(self, STORE_NAMES[kind], "تسجيل الخروج من %s في البرنامج؟\n" % STORE_NAMES[kind]
+                                          + ("يشمل قائمة الألعاب وتحميل ألعاب ويندوز معاً.\n" if kind == "steam" else "")
+                                          + "ألعابك المثبتة تبقى كما هي.") != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return
         store_logout(kind)
