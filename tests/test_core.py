@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -2542,8 +2543,96 @@ class SteamCmdDownload(unittest.TestCase):
         with mock.patch.object(APP.sys, "platform", "linux"):  # ستيم دك: برنامج ستيم يثبّتها بنفسه (Proton)
             self.assertFalse(APP.steam_needs_windows_copy({"store": "steam", "works": ["windows"]}))
 
+    def test_uses_steamworks(self):
+        """Koumajou Remilia (Unity + Steamworks.NET): steam_api64.dll في Plugins/x86_64 ← حماية ستيم."""
+        root = os.path.join(HOME, "sw", "Koumajou")
+        os.makedirs(os.path.join(root, "Koumajou Remilia_Data", "Plugins", "x86_64"), exist_ok=True)
+        self.assertFalse(APP.uses_steamworks(root))
+        open(os.path.join(root, "Koumajou Remilia_Data", "Plugins", "x86_64", "steam_api64.dll"), "wb").close()
+        self.assertTrue(APP.uses_steamworks(root))
+        shutil.rmtree(os.path.join(HOME, "sw"), True)
+
     def test_steam_games_folder(self):
         self.assertEqual(os.path.basename(APP.store_games_dir("steam")), "Steam")
+
+
+class WinePackages(unittest.TestCase):
+    """حزم ويندوز للمشغّل المدمج: ما ينقص اللعبة (مكتبة تستوردها ليست في Wine ولا بجانبها) أو ما قاله سجل Wine."""
+
+    @staticmethod
+    def pe(path, imports, x64=False):
+        """ملف PE صغير بجدول استيراد (قسم واحد)."""
+        names = b"".join(n.encode() + b"\0" for n in imports)
+        n = len(imports)
+        sec_rva, sec_off = 0x1000, 0x200
+        desc = b""
+        name_off = sec_rva + 20 * (n + 1)
+        for i, nm in enumerate(imports):
+            desc += struct.pack("<IIIII", 0, 0, 0, name_off, 0)
+            name_off += len(nm) + 1
+        body = desc + b"\0" * 20 + names
+        opt = 240 if x64 else 224
+        hdr = bytearray(0x200)
+        hdr[0:2] = b"MZ"
+        struct.pack_into("<I", hdr, 0x3c, 0x80)
+        hdr[0x80:0x84] = b"PE\0\0"
+        struct.pack_into("<HHIIIHH", hdr, 0x84, 0x8664 if x64 else 0x14c, 1, 0, 0, 0, opt, 0x22)
+        struct.pack_into("<H", hdr, 0x98, 0x20b if x64 else 0x10b)
+        dd = 0x98 + (112 if x64 else 96)
+        struct.pack_into("<II", hdr, dd + 8, sec_rva, len(desc))
+        sh = 0x98 + opt
+        struct.pack_into("<8sIIIII", hdr, sh, b".idata", len(body), sec_rva, len(body), sec_off, 0)
+        with open(path, "wb") as f:
+            f.write(bytes(hdr) + body)
+
+    def setUp(self):
+        self.root = os.path.join(HOME, "wp-game")
+        os.makedirs(self.root, exist_ok=True)
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_pe_imports(self):
+        f = os.path.join(self.root, "Game.exe")
+        self.pe(f, ["KERNEL32.dll", "d3dx9_43.dll"])
+        self.assertEqual(APP.pe_imports(f), ("x86", ["kernel32.dll", "d3dx9_43.dll"]))
+        self.pe(f, ["UnityPlayer.dll"], x64=True)
+        self.assertEqual(APP.pe_imports(f), ("x64", ["unityplayer.dll"]))
+
+    def test_needs_only_what_wine_lacks(self):
+        self.pe(os.path.join(self.root, "Game.exe"), ["KERNEL32.dll", "mfc140u.dll", "d3dx9_43.dll", "Engine.dll"])
+        self.pe(os.path.join(self.root, "Engine.dll"), ["xactengine3_7.dll"])  # بجانب اللعبة: ليست ناقصة
+        builtins = {"kernel32.dll", "d3dx9_43.dll"}  # Wine فيه d3dx9_43، وليس فيه mfc140u ولا xactengine3_7
+        got = APP.wine_package_needs(self.root, builtins=builtins)
+        self.assertEqual(got, ["vcrun2022", "xact"])
+
+    def test_wolf_music(self):
+        """WOLF يعزف MIDI بـ DirectMusic، وWine بلا مجموعة أصوات MIDI ← موسيقى صامتة."""
+        self.assertIn("gmdls", APP.wine_package_needs(self.root, builtins=set(), engine="wolf"))
+        os.makedirs(os.path.join(self.root, "BGM"))
+        open(os.path.join(self.root, "BGM", "town.mid"), "wb").close()
+        self.assertIn("gmdls", APP.wine_package_needs(self.root, builtins=set()))
+
+    def test_from_wine_log(self):
+        log = ("0024:err:module:import_dll Library MSVCP140.dll (which is needed by L\"Z:\\g\\Game.exe\") not found\n"
+               "0024:err:module:import_dll Library d3dx11_43.dll (which is needed by L\"Z:\\g\\Game.exe\") not found\n"
+               "0024:err:module:loader_init Importing dlls for L\"Z:\\g\\Game.exe\" failed, status c0000135\n")
+        self.assertEqual(APP.wine_log_package_needs(log), ["d3dx11", "vcrun2022"])
+        self.assertEqual(APP.wine_log_package_needs("err:winediag:getaddrinfo Failed"), [])
+
+    def test_installed_marker(self):
+        pref = os.path.join(HOME, "wp-prefix")
+        self.addCleanup(shutil.rmtree, pref, True)
+        self.assertEqual(APP.wine_packages_installed(pref), set())
+        APP.wine_mark_package(pref, "d3dx9")
+        self.assertEqual(APP.wine_packages_installed(pref), {"d3dx9"})
+        self.pe(os.path.join(self.root, "Game.exe"), ["d3dx9_43.dll"])
+        self.assertEqual(APP.wine_package_needs(self.root, builtins=set(), prefix=pref), [])
+
+    def test_every_package_has_a_verified_source(self):
+        for name, pk in APP.WINE_PACKAGES.items():
+            src = APP.WINE_REDIST[pk["src"]]
+            self.assertTrue(src["url"].startswith("https://"), name)
+            if pk["src"] != "vcrun2022":  # aka.ms يتغير بتحديثات Microsoft؛ يُتحقق من توقيعه بـ «MZ» وحجمه
+                self.assertRegex(src["sha256"], r"^[0-9a-f]{64}$", name)
 
 
 class WineAltBuild(unittest.TestCase):
