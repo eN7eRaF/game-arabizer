@@ -245,7 +245,7 @@ class Osk(QtWidgets.QWidget):
     # العربية 101: ذ يسار 1، و«لا» زر واحد بين ر وى
     AR = [["ذ", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
           list("ضصثقفغعهخحجد"),
-          list("شسيبالتنمكط"),
+          list("شسيبلاتنمكط"),
           ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"]]
     EN = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm") + [",", ".", "-"]]
     # طبقة Shift في العربية 101: الهمزات والحركات وعلامات الترقيم
@@ -273,11 +273,14 @@ class Osk(QtWidgets.QWidget):
         self.echo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pl.addWidget(self.echo)
         self.grid = QtWidgets.QWidget()
+        # كلوحة ستيم دك (وكل لوحة مفاتيح): مواضع الأزرار كاللوحة الحقيقية من اليسار لليمين، ض أعلى اليسار.
+        # البرنامج كله من اليمين لليسار، فكانت اللوحة معكوسة (ض يميناً، وا قبل ل)
+        self.grid.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.gl = QtWidgets.QVBoxLayout(self.grid)
         self.gl.setContentsMargins(0, 0, 0, 0)
         self.gl.setSpacing(8)
         self.pl.addWidget(self.grid)
-        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   R2 إدخال   L2 Shift (اضغط مطولاً)   L1 عربي/English   Ⓑ إغلاق")
+        hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   R2 إدخال   L2 Shift ما دام مضغوطاً   L1 اللغة   Ⓑ إخفاء")
         hint.setObjectName("muted")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pl.addWidget(hint)
@@ -301,45 +304,54 @@ class Osk(QtWidgets.QWidget):
         keys = self.AR if self.lang == "ar" else self.EN
         if self.shift:
             keys = [[(k.upper() if self.lang == "en" else self.AR_SHIFT.get(k, k)) for k in row] for row in keys]
-        for row in keys:
+        # كلوحة ستيم دك: الأزرار الخاصة داخل صفوف الحروف (⌫ آخر صف الأرقام، ↵ آخر الصف الثالث، ⇧ طرفا الرابع)،
+        # وصف أخير للغة والمسافة والإخفاء. الصفوف تملأ عرض الشاشة، والخاص أعرض من الحرف
+        special = {0: (None, ("⌫  Ⓧ", self.backspace, 3)), 2: (None, ("↵  R2", self.enter, 4)),
+                   3: (("⇧  L2", self.toggle_shift, 3), ("⇧", self.toggle_shift, 3))}
+        for i, row in enumerate(keys):
             hl = QtWidgets.QHBoxLayout()
             hl.setSpacing(8)
-            hl.addStretch(1)
             btns = []
-            for ch in row:
-                btns.append(self._key(ch, lambda _=False, ch=ch: self.type_(ch)))
-                hl.addWidget(btns[-1])
-            hl.addStretch(1)
+            first, last = special.get(i, (None, None))
+            items = ([first] if first else []) + [(ch, None, 2) for ch in row] + ([last] if last else [])
+            for t, fn, st in items:
+                if fn is None:
+                    b = self._key(t, lambda _=False, ch=t: self.type_(ch))
+                else:
+                    b = self._key(t, lambda _=False, fn=fn: fn())
+                    b.setProperty("special", True)
+                    if fn == self.toggle_shift and self.shift:
+                        b.setProperty("on", True)
+                btns.append(b)
+                hl.addWidget(b, st)
             self.gl.addLayout(hl)
             self.rows.append(btns)
         hl = QtWidgets.QHBoxLayout()
         hl.setSpacing(8)
-        bottom = [self._key(("🌐 English" if self.lang == "ar" else "🌐 عربي") + "  L1", lambda *_: self.toggle_lang(), 150),
-                  self._key("⇧ Shift  L2", lambda *_: self.toggle_shift(), 130),
-                  self._key("مسافة  Ⓨ", lambda *_: self.type_(" "), 340),
-                  self._key("⌫  Ⓧ", lambda *_: self.backspace(), 130),
-                  self._key("↵ إدخال  R2", lambda *_: self.enter(), 150),
-                  self._key("إغلاق  Ⓑ", lambda *_: self.close_(), 130)]
-        if self.shift:
-            bottom[1].setProperty("on", True)
+        bottom = [(("🌐  English" if self.lang == "ar" else "🌐  عربي") + "   L1", self.toggle_lang, 3),
+                  ("مسافة   Ⓨ", lambda: self.type_(" "), 12),
+                  ("إخفاء   Ⓑ", self.close_, 3)]
         import shutil as _sh
         if sys.platform.startswith("linux") and _sh.which("xdg-open"):
-            bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
-        hl.addStretch(1)
-        for b in bottom:
-            hl.addWidget(b)
-        hl.addStretch(1)
+            bottom.insert(0, ("⌨ Steam", self.steam_kb, 2))
+        brow = []
+        for t, fn, st in bottom:
+            b = self._key(t, lambda _=False, fn=fn: fn())
+            b.setProperty("special", True)
+            brow.append(b)
+            hl.addWidget(b, st)
         self.gl.addLayout(hl)
-        self.rows.append(bottom)
+        self.rows.append(brow)
         self.r = min(self.r, len(self.rows) - 1)
         self.c = min(self.c, len(self.rows[self.r]) - 1)
         self.paint_cur()
 
     def _key(self, t, fn, w=None):
-        b = QtWidgets.QPushButton(t)
+        b = QtWidgets.QPushButton(t.replace("&", "&&"))  # & وحده علامة اختصار في Qt فيختفي من الزر
         b.setObjectName("oskKey")
         b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
         if w:
             b.setMinimumWidth(w)
         b.clicked.connect(fn)
@@ -362,6 +374,9 @@ class Osk(QtWidgets.QWidget):
         self.place()
         self.show()
         self.raise_()
+        ring = getattr(getattr(self.main, "pad", None), "ring", None)
+        if ring is not None:
+            ring.hide()  # الإطار الذهبي للعنصر خلفها كان يظهر فوق الأزرار
         snd("open")
 
     def place(self):
@@ -391,6 +406,9 @@ class Osk(QtWidgets.QWidget):
                 t.setFocus()
             except RuntimeError:
                 pass
+        pad = getattr(self.main, "pad", None)
+        if pad is not None:
+            QtCore.QTimer.singleShot(0, pad._place)  # يرجع الإطار الذهبي للعنصر المختار
 
     # ---------- الكتابة ----------
     def _ok(self):
@@ -638,7 +656,7 @@ class PadNav(QtCore.QObject):
 
     def _place(self, scrolling=False):
         w = self.cur
-        if not self._alive(w):
+        if not self._alive(w) or self._osk_on():  # لوحة المفاتيح مفتوحة: مؤشرها هو الزر المضاء، لا الإطار الذهبي
             self.ring.hide()
             return
         if isinstance(w, (BigCover, StoreGrid)):  # الغلاف المختار له إطاره

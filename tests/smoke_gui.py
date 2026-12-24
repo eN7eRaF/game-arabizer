@@ -2191,7 +2191,12 @@ def drive():
         if _o.lang != "ar":
             _o.toggle_lang()
         _txt = ["".join(b_.text() for b_ in r_) for r_ in _o.rows[:4]]
-        assert _txt[0].startswith("ذ1") and _txt[1] == "ضصثقفغعهخحجد" and _txt[2] == "شسيبالتنمكط" and "لا" in _txt[3], _txt
+        assert _txt[0].startswith("ذ1") and _txt[1] == "ضصثقفغعهخحجد" and _txt[2].startswith("شسيبلاتنمكط↵") and "لا" in _txt[3], _txt
+        # كلوحة ستيم دك: من اليسار لليمين كاللوحة الحقيقية (ض أعلى اليسار) رغم أن البرنامج من اليمين لليسار
+        assert _o.rows[1][0].x() < _o.rows[1][1].x(), "اللوحة معكوسة: ض ليس في اليسار"
+        assert _o.rows[0][-1].text().startswith("⌫") and _o.rows[3][0].text().startswith("⇧"), _txt
+        assert not pad.ring.isVisible(), "إطار التحديد الذهبي ظاهر فوق لوحة المفاتيح"
+        shot(w, "osk_ar")
         assert _o.panel.width() == _o.width() and _o.panel.geometry().bottom() >= _o.height() - 1, "ليست بعرض الشاشة في أسفلها"
         _o.r, _o.c = 1, 0
         pad.on_button("a", True)
@@ -2205,6 +2210,8 @@ def drive():
         yield 100
         _t2 = "".join(b_.text() for b_ in _o.rows[2])
         assert _o.shift and "أ" in _t2 and "لأ" in _t2, _t2
+        assert _o.rows[0][7].text() == "&&", "زر & فارغ"
+        shot(w, "osk_ar_shift")
         _o.r, _o.c = 2, [b_.text() for b_ in _o.rows[2]].index("أ")
         pad.on_button("a", True)
         pad.on_button("lt", False)
