@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.137.4"
+VERSION = "5.138.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.138.0", "date": "2026-12-25", "items": [
+        "بيئة جاهزة لألعاب ويندوز على الماك: يثبّت البرنامج مرة واحدة في الخلفية مكونات ويندوز الشائعة (DirectX 9–11 وVisual C++ وأصوات MIDI)، وكل لعبة جديدة تبدأ بنسخة فورية منها لا تأخذ مساحة إضافية، فتعمل من أول مرة بلا طلب ملفات قبل التشغيل.",
+        "المكونات التي قد تضر ألعاباً لا تحتاجها (.NET وDirectMusic وXAudio) لا تُثبَّت مسبقاً: تُطلب فقط للعبة التي تحتاجها، كما كان.",
+        "تحميل مكونات ويندوز من أرشيف الإنترنت كان ينقطع أحياناً في المنتصف، فتظهر رسالة «الملف لا يطابق النسخة الرسمية». صار التحميل الناقص يُعاد بدل قبوله.",
+    ]},
     {"v": "5.137.4", "date": "2026-12-25", "items": [
         "ألعاب ويندوز المبنية على FNA (مثل Amazing Princess Sarah): أزرار الكيبورد كانت لا تستجيب ولغة الكيبورد عربية. صارت تعمل بأي لغة، بلا تحويل الكيبورد إلى الإنجليزية.",
     ]},
@@ -7140,6 +7145,8 @@ def download(url, dest, progress=None, timeout=60, curl_timeout=3600):
                 got += len(chunk)
                 if progress:
                     progress(got, total)
+            if total and got < total:  # الخادم أغلق الاتصال قبل النهاية (أرشيف الإنترنت البطيء): ملف ناقص لا يُقبل
+                raise IOError("تحميل ناقص: %d من %d بايت" % (got, total))
     except urllib.error.HTTPError as e:
         if e.code not in (401, 403, 406, 429, 503):
             raise
@@ -26596,6 +26603,10 @@ def run_windows_exe(exe, kind, tool, root=None):
         dx = game_dx_api(root or cwd, exe)
         prefix = builtin_game_prefix(root or cwd)
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        try:  # لعبة جديدة تبدأ من البيئة الأساسية الجاهزة (wine_base.py) بدل بيئة فارغة
+            wine_seed_prefix(prefix, wine)
+        except Exception as ex:  # noqa
+            print("wine base seed:", ex)
         env["WINEPREFIX"] = prefix
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
@@ -27238,6 +27249,11 @@ def _wine_install_package(wine, prefix, name, progress=None, step=print, root=No
 def wine_install_packages(wine, prefix, names, progress=None, step=print, root=None):
     """يثبّت الحزم في بيئة Wine الخاصة باللعبة (يجهّزها أولاً إن لم توجد). يعيد الحزم التي ثُبّتت."""
     env = _wine_env_for(prefix)
+    try:
+        if os.path.abspath(prefix) != os.path.abspath(wine_base_dir() + ".tmp"):
+            wine_seed_prefix(prefix, wine)
+    except Exception as ex:  # noqa
+        print("wine base seed:", ex)
     if not os.path.isfile(os.path.join(prefix, "system.reg")):
         step("⏳ تجهيز بيئة Wine للعبة...")
         os.makedirs(prefix, exist_ok=True)
@@ -27263,6 +27279,11 @@ def builtin_package_needs(entry, wine, prefix):
     root = (entry or {}).get("path")
     if not root or not os.path.isdir(root):
         return []
+    try:  # لعبة جديدة: تبدأ من البيئة الأساسية، فما فيها لا يُطلب
+        if os.path.abspath(prefix) != os.path.abspath(steamwin_prefix()) and wine_seed_prefix(prefix, wine):
+            lib_set(root, wine_base=WINE_BASE_VER)
+    except Exception as ex:  # noqa — بلاها تُجهَّز البيئة كالعادة
+        print("wine base seed:", ex)
     if entry.get("wine_pkgs_scan") != WINE_PKGS_SCAN:
         needs = wine_package_needs(root, wine, engine=entry.get("engine"))
         lib_set(root, wine_pkgs_scan=WINE_PKGS_SCAN, wine_pkgs=needs)
@@ -27284,6 +27305,124 @@ def builtin_install_for(root, names, progress=None, step=print):
         e = lib_get(root) or {}
         lib_set(root, wine_pkgs_skip=sorted(set(e.get("wine_pkgs_skip") or []) | set(names)))
         raise
+# ================= البيئة الأساسية الجاهزة لألعاب ويندوز (المشغّل المدمج) =================
+# طلب المستخدم (2026-12-25): «نوفر كل ما تحتاجه الألعاب من بيئة مسبقاً فنتجنب المشاكل». كانت كل لعبة جديدة تبدأ ببيئة
+# Wine فارغة، ثم تطلب مكونات ويندوز قبل أول تشغيل (Blazing Aries: تحميل ثم «الملفات غير متطابقة»). الآن تُبنى بيئة
+# أساسية مرة في الخلفية بالمكونات الآمنة الشائعة، وكل لعبة جديدة تبدأ بنسخة منها (على الماك نسخة APFS فورية بلا مساحة).
+# الخطرة لا تدخلها: ‎.NET Framework الأصلي يكسر ما يعمل بـ Wine Mono، وDirectMusic/XAudio الأصلي يُسكت ألعاباً — تبقى
+# عند الطلب للعبة التي تحتاجها وحدها (wine_package_needs).
+WINE_BASE_VER = 1  # يُرفع حين تتغير مكونات البيئة الأساسية فتُبنى من جديد (بيئات الألعاب الموجودة لا تُمس)
+WINE_BASE_PKGS = ("vcrun2022", "d3dx9", "d3dx10", "d3dx11", "d3dcompiler_43", "gmdls")
+
+
+def wine_base_dir():
+    return os.path.join(CACHE_DIR, "wine-games", "_base")
+
+
+def _wine_base_key(wine):
+    """البيئة تخص نسخة Wine التي بنتها: تحديث Wine يعني بناءها من جديد."""
+    try:
+        mt = int(os.path.getmtime(os.path.realpath(wine)))
+    except OSError:
+        mt = 0
+    return "%d|%s|%d" % (WINE_BASE_VER, os.path.realpath(wine), mt)
+
+
+def _wine_base_info(d):
+    try:
+        with open(os.path.join(d, "base.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def wine_base_ready(wine):
+    """مجلد البيئة الأساسية إن كانت جاهزة لهذا الـ Wine، وإلا None."""
+    d = wine_base_dir()
+    if wine and os.path.isfile(os.path.join(d, "system.reg")) and _wine_base_info(d).get("key") == _wine_base_key(wine):
+        return d
+    return None
+
+
+def wine_base_build(wine, progress=None, step=print):
+    """يبني البيئة الأساسية في مجلد مؤقت ثم ينقلها مكانها (لا تُستعمل نصف جاهزة). فشل مكوّن لا يوقف البقية."""
+    import shutil
+    d = wine_base_dir()
+    tmp = d + ".tmp"
+    shutil.rmtree(tmp, True)
+    os.makedirs(tmp)
+    env = _wine_env_for(tmp)
+    step("⏳ تجهيز بيئة ألعاب ويندوز الأساسية (مرة واحدة)...")
+    _run([wine, "wineboot", "-i"], 900, env)
+    if not os.path.isfile(os.path.join(tmp, "system.reg")):
+        shutil.rmtree(tmp, True)
+        raise RuntimeError("تعذّر تجهيز بيئة Wine الأساسية")
+    wine_copy_fonts(tmp)
+    ok, failed = [], {}
+    for n in WINE_BASE_PKGS:
+        try:
+            wine_install_packages(wine, tmp, [n], progress, step)
+            ok.append(n)
+        except Exception as ex:  # noqa — مكوّن واحد لا يوقف البيئة؛ تطلبه اللعبة التي تحتاجه كالعادة
+            failed[n] = str(ex)[:300]
+    _run([os.path.join(os.path.dirname(wine), "wineserver"), "-w"], 300, env)
+    with open(os.path.join(tmp, "base.json"), "w", encoding="utf-8") as f:
+        json.dump({"key": _wine_base_key(wine), "ok": ok, "failed": failed, "built": int(time.time())}, f,
+                  ensure_ascii=False)
+    shutil.rmtree(d, True)
+    os.replace(tmp, d)
+    return {"ok": ok, "failed": failed}
+
+
+def wine_seed_prefix(prefix, wine):
+    """بيئة لعبة جديدة تبدأ بنسخة من البيئة الأساسية. True إن نُسخت؛ بيئة موجودة لا تُمس أبداً (حفظ اللعبة فيها)."""
+    import shutil
+    import subprocess
+    if os.path.exists(os.path.join(prefix, "system.reg")):
+        return False
+    base = wine_base_ready(wine)
+    if not base:
+        return False
+    os.makedirs(os.path.dirname(prefix), exist_ok=True)
+    tmp = prefix + ".seed"
+    shutil.rmtree(tmp, True)
+    done = False
+    if sys.platform == "darwin":  # clonefile: نسخة فورية تشارك الكتل مع الأصل حتى تتغير
+        try:
+            done = subprocess.run(["/bin/cp", "-cR", base, tmp], capture_output=True, timeout=300).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            done = False
+    if not done:
+        shutil.rmtree(tmp, True)
+        shutil.copytree(base, tmp, symlinks=True)
+    try:
+        os.remove(os.path.join(tmp, "base.json"))
+    except OSError:
+        pass
+    if os.path.isdir(prefix):  # مجلد فارغ أنشأه شيء آخر (بلا system.reg): يُستبدل
+        shutil.rmtree(prefix, True)
+    os.replace(tmp, prefix)
+    return True
+
+
+def wine_base_due(wine):
+    """هل نبني البيئة الأساسية الآن؟ (ماك، غير جاهزة، ولم تفشل في آخر 24 ساعة)."""
+    if sys.platform != "darwin" or not wine or wine_base_ready(wine):
+        return False
+    try:
+        with open(os.path.join(CACHE_DIR, "wine-games", "_base_fail.json"), encoding="utf-8") as f:
+            fail = json.load(f)
+        if fail.get("key") == _wine_base_key(wine) and time.time() - fail.get("t", 0) < 24 * 3600:
+            return False
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+def wine_base_mark_failed(wine, err):
+    os.makedirs(os.path.join(CACHE_DIR, "wine-games"), exist_ok=True)
+    with open(os.path.join(CACHE_DIR, "wine-games", "_base_fail.json"), "w", encoding="utf-8") as f:
+        json.dump({"key": _wine_base_key(wine), "t": time.time(), "err": str(err)[:300]}, f, ensure_ascii=False)
 # ================= ستيم لويندوز داخل المشغّل المدمج (الماك) =================
 # كثير من ألعاب ستيم (Steamworks) لا تعمل إلا وبرنامج ستيم يعمل معها: Koumajou Remilia تُغلق نفسها، وAmazing Princess Sarah
 # تنهار («Callback dispatcher is not initialized»). كما يفعل GameHub وCrossOver: ستيم لويندوز الرسمي في بيئة Wine مشتركة،
@@ -40305,6 +40444,7 @@ def qt_gui():
                             "الأيقونة في: " + os.path.join(CACHE_DIR, SELF_ART_DIR, "icon_256.png"), 15000))
                 QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
+            QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
             self.pages.addWidget(self.build_home())
             self.pages.addWidget(self.build_editor())
@@ -51317,6 +51457,35 @@ def qt_gui():
                     self.bridge.ui.emit(lambda: self._game_updates_found(hits))
             threading.Thread(target=job, daemon=True).start()
 
+        def wine_base_bg(self):
+            """يبني البيئة الأساسية لألعاب ويندوز في الخلفية (مرة لكل نسخة Wine). بلا نافذة: إشعار عند الجاهزية فقط."""
+            r = builtin_ready()
+            if getattr(self, "_wbase_busy", False) or not r or not wine_base_due(r[0]):
+                return
+            self._wbase_busy = True
+            logp = os.path.join(CACHE_DIR, "logs", "wine_base.log")
+
+            def job():
+                res = None
+                try:
+                    os.makedirs(os.path.dirname(logp), exist_ok=True)
+                    with open(logp, "w", encoding="utf-8") as lf:
+                        res = wine_base_build(r[0], None, lambda t: (lf.write(t + "\n"), lf.flush()))
+                        lf.write(json.dumps(res, ensure_ascii=False) + "\n")
+                except Exception as ex:  # noqa
+                    wine_base_mark_failed(r[0], ex)
+                    print("wine base:", ex)
+
+                def done():
+                    self._wbase_busy = False
+                    if res:
+                        self.toast("✔ بيئة ألعاب ويندوز جاهزة",
+                                   "مكونات ويندوز الشائعة (DirectX وVisual C++) مثبتة مسبقاً: ألعاب ويندوز الجديدة تعمل من أول مرة "
+                                   "بلا تحميل قبل التشغيل.")
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+
         def new_versions_bg(self, force=False):
             if getattr(self, "_nver_busy", False):
                 return
@@ -55754,7 +55923,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 272), ('core/telemetry.py', 553), ('core/safe_archive.py', 807), ('core/arabic_text.py', 954), ('engines/formats_basic.py', 1429), ('engines/renpy_qsp_formats.py', 1953), ('engines/rgss_formats.py', 2693), ('engines/twine_tyrano_godot_formats.py', 3899), ('engines/more_engines.py', 4288), ('engines/web_story.py', 5050), ('engines/gamemaker.py', 5275), ('engines/system4.py', 5855), ('engines/electron_js.py', 6276), ('engines/pgmmv.py', 6734), ('translation/translator.py', 7074), ('engines/presets_detect.py', 7969), ('engines/html_unreal_wolf.py', 8445), ('engines/godot_kirikiri.py', 10138), ('engines/artemis.py', 10960), ('engines/libgdx_java.py', 11286), ('platform/install_patches.py', 11973), ('engines/unity_infile.py', 13174), ('engines/fonts_live_hooks.py', 15154), ('engines/renpy_runtime.py', 16808), ('engines/renpy_web.py', 17813), ('translation/original_mode.py', 17917), ('translation/names_live_server.py', 18066), ('translation/controller.py', 18675), ('library/library.py', 19654), ('library/covers_sgdb.py', 20667), ('library/youtube.py', 21780), ('library/versions_discovery.py', 21922), ('library/stores.py', 22501), ('library/storage.py', 23631), ('library/downloads.py', 23823), ('library/steamcmd.py', 24447), ('library/dl_engine.py', 24760), ('library/game_versions.py', 25195), ('library/shops.py', 25373), ('runners/wine_nwjs.py', 25950), ('runners/wine_packages.py', 26911), ('runners/steam_windows.py', 27287), ('runners/qsp_mkxp.py', 27703), ('runners/godot_runner.py', 29050), ('runners/love_nw_runner.py', 29192), ('runners/electron_runner.py', 29373), ('support/reports.py', 29490), ('engines/renpy_sdk_xunity.py', 30305), ('translation/arabize_game.py', 30915), ('screen/screen_core.py', 31392), ('ui/cli.py', 33606), ('ui/tk_gui.py', 33676), ('ui/qt_config.py', 34241), ('ui/qt_start.py', 34774), ('ui/widgets_basic.py', 34963), ('ui/widgets_pages.py', 36955), ('bigscreen/big_shelf.py', 38813), ('ui/screen_overlay.py', 39131), ('ui/web_portal.py', 39990), ('ui/main_window.py', 40041), ('bigscreen/main_bigscreen.py', 40392), ('ui/main_library.py', 40532), ('ui/main_game_page.py', 41326), ('ui/main_game_quality.py', 42353), ('ui/main_operations.py', 42518), ('ui/main_downloads.py', 43838), ('ui/main_game_update.py', 44441), ('ui/main_play.py', 44694), ('ui/main_screen.py', 45487), ('update/main_update.py', 46132), ('ui/main_accounts_media.py', 46277), ('ui/main_stores.py', 47077), ('ui/main_shops.py', 48183), ('ui/main_web.py', 48852), ('ui/main_pages.py', 49121), ('ui/main_settings_extra.py', 50240), ('ui/main_nav.py', 50804), ('ui/main_jobs.py', 51014), ('ui/main_editor.py', 51785), ('ui/main_shared.py', 52165), ('bigscreen/gamepad.py', 52491), ('ui/qt_run.py', 53719), ('update/runtime_update.py', 53896), ('update/web_helper.py', 54111), ('update/sync.py', 54650), ('library/shared_library.py', 54880), ('update/icons.py', 55296), ('update/launch.py', 55758)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 277), ('core/telemetry.py', 558), ('core/safe_archive.py', 812), ('core/arabic_text.py', 959), ('engines/formats_basic.py', 1434), ('engines/renpy_qsp_formats.py', 1958), ('engines/rgss_formats.py', 2698), ('engines/twine_tyrano_godot_formats.py', 3904), ('engines/more_engines.py', 4293), ('engines/web_story.py', 5055), ('engines/gamemaker.py', 5280), ('engines/system4.py', 5860), ('engines/electron_js.py', 6281), ('engines/pgmmv.py', 6739), ('translation/translator.py', 7079), ('engines/presets_detect.py', 7976), ('engines/html_unreal_wolf.py', 8452), ('engines/godot_kirikiri.py', 10145), ('engines/artemis.py', 10967), ('engines/libgdx_java.py', 11293), ('platform/install_patches.py', 11980), ('engines/unity_infile.py', 13181), ('engines/fonts_live_hooks.py', 15161), ('engines/renpy_runtime.py', 16815), ('engines/renpy_web.py', 17820), ('translation/original_mode.py', 17924), ('translation/names_live_server.py', 18073), ('translation/controller.py', 18682), ('library/library.py', 19661), ('library/covers_sgdb.py', 20674), ('library/youtube.py', 21787), ('library/versions_discovery.py', 21929), ('library/stores.py', 22508), ('library/storage.py', 23638), ('library/downloads.py', 23830), ('library/steamcmd.py', 24454), ('library/dl_engine.py', 24767), ('library/game_versions.py', 25202), ('library/shops.py', 25380), ('runners/wine_nwjs.py', 25957), ('runners/wine_packages.py', 26922), ('runners/wine_base.py', 27308), ('runners/steam_windows.py', 27426), ('runners/qsp_mkxp.py', 27842), ('runners/godot_runner.py', 29189), ('runners/love_nw_runner.py', 29331), ('runners/electron_runner.py', 29512), ('support/reports.py', 29629), ('engines/renpy_sdk_xunity.py', 30444), ('translation/arabize_game.py', 31054), ('screen/screen_core.py', 31531), ('ui/cli.py', 33745), ('ui/tk_gui.py', 33815), ('ui/qt_config.py', 34380), ('ui/qt_start.py', 34913), ('ui/widgets_basic.py', 35102), ('ui/widgets_pages.py', 37094), ('bigscreen/big_shelf.py', 38952), ('ui/screen_overlay.py', 39270), ('ui/web_portal.py', 40129), ('ui/main_window.py', 40180), ('bigscreen/main_bigscreen.py', 40532), ('ui/main_library.py', 40672), ('ui/main_game_page.py', 41466), ('ui/main_game_quality.py', 42493), ('ui/main_operations.py', 42658), ('ui/main_downloads.py', 43978), ('ui/main_game_update.py', 44581), ('ui/main_play.py', 44834), ('ui/main_screen.py', 45627), ('update/main_update.py', 46272), ('ui/main_accounts_media.py', 46417), ('ui/main_stores.py', 47217), ('ui/main_shops.py', 48323), ('ui/main_web.py', 48992), ('ui/main_pages.py', 49261), ('ui/main_settings_extra.py', 50380), ('ui/main_nav.py', 50944), ('ui/main_jobs.py', 51154), ('ui/main_editor.py', 51954), ('ui/main_shared.py', 52334), ('bigscreen/gamepad.py', 52660), ('ui/qt_run.py', 53888), ('update/runtime_update.py', 54065), ('update/web_helper.py', 54280), ('update/sync.py', 54819), ('library/shared_library.py', 55049), ('update/icons.py', 55465), ('update/launch.py', 55927)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -329,6 +329,11 @@ def _wine_install_package(wine, prefix, name, progress=None, step=print, root=No
 def wine_install_packages(wine, prefix, names, progress=None, step=print, root=None):
     """يثبّت الحزم في بيئة Wine الخاصة باللعبة (يجهّزها أولاً إن لم توجد). يعيد الحزم التي ثُبّتت."""
     env = _wine_env_for(prefix)
+    try:
+        if os.path.abspath(prefix) != os.path.abspath(wine_base_dir() + ".tmp"):
+            wine_seed_prefix(prefix, wine)
+    except Exception as ex:  # noqa
+        print("wine base seed:", ex)
     if not os.path.isfile(os.path.join(prefix, "system.reg")):
         step("⏳ تجهيز بيئة Wine للعبة...")
         os.makedirs(prefix, exist_ok=True)
@@ -354,6 +359,11 @@ def builtin_package_needs(entry, wine, prefix):
     root = (entry or {}).get("path")
     if not root or not os.path.isdir(root):
         return []
+    try:  # لعبة جديدة: تبدأ من البيئة الأساسية، فما فيها لا يُطلب
+        if os.path.abspath(prefix) != os.path.abspath(steamwin_prefix()) and wine_seed_prefix(prefix, wine):
+            lib_set(root, wine_base=WINE_BASE_VER)
+    except Exception as ex:  # noqa — بلاها تُجهَّز البيئة كالعادة
+        print("wine base seed:", ex)
     if entry.get("wine_pkgs_scan") != WINE_PKGS_SCAN:
         needs = wine_package_needs(root, wine, engine=entry.get("engine"))
         lib_set(root, wine_pkgs_scan=WINE_PKGS_SCAN, wine_pkgs=needs)

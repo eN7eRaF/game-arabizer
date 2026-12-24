@@ -2738,6 +2738,100 @@ class SteamCmdOwnedGames(unittest.TestCase):
                          [("1229880", "Koumajou Remilia", ["windows"]), ("871980", "Digimon World", ["windows"])])
 
 
+class DownloadTruncated(unittest.TestCase):
+    """Blazing Aries: «الملفات غير متطابقة» — أرشيف الإنترنت أغلق الاتصال بعد 34 من 55 ميغابايت (جُرّب من جهاز المستخدم)،
+    والتحميل قبِل الجزء كملف كامل فرفضته البصمة. الناقص يُعاد بـ curl."""
+    def test_short_body_falls_back_to_curl(self):
+        class R(io.BytesIO):
+            headers = {"Content-Length": "100"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        dest = os.path.join(d, "f.exe")
+        seen = []
+
+        def curl(args, timeout):
+            seen.append(args)
+            with open(args[args.index("-o") + 1], "wb") as f:
+                f.write(b"x" * 100)
+        with mock.patch.object(APP.urllib.request, "urlopen", lambda *a, **k: R(b"x" * 40)), \
+                mock.patch.object(APP, "_curl", curl):
+            APP.download("https://web.archive.org/x.exe", dest)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(os.path.getsize(dest), 100)
+
+
+class WineBase(unittest.TestCase):
+    """البيئة الأساسية الجاهزة (طلب المستخدم 2026-12-25): مكونات ويندوز الشائعة تُبنى مرة، وكل لعبة جديدة تبدأ
+    بنسخة منها، فلا تطلب ملفات قبل أول تشغيل (Blazing Aries: تحميل ثم «الملفات غير متطابقة» ثم شاشة سوداء)."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._cd = APP.CACHE_DIR
+        APP.CACHE_DIR = self.tmp
+        self.addCleanup(setattr, APP, "CACHE_DIR", self._cd)
+        p_ = mock.patch.object(APP, "_wine_base_key", lambda wine: "K|" + wine)
+        p_.start()
+        self.addCleanup(p_.stop)
+
+    def _fake_base(self, key="K|/w/wine", pkgs=("vcrun2022", "d3dx9")):
+        b = APP.wine_base_dir()
+        os.makedirs(os.path.join(b, "drive_c", "windows", "system32"), exist_ok=True)
+        open(os.path.join(b, "system.reg"), "w").close()
+        with open(os.path.join(b, "arabizer_packages.json"), "w") as f:
+            json.dump(list(pkgs), f)
+        with open(os.path.join(b, "base.json"), "w") as f:
+            json.dump({"key": key, "ok": list(pkgs), "failed": {}}, f)
+        return b
+
+    def test_safe_set_only(self):
+        """الخطرة (‎.NET وDirectMusic وXAudio الأصلي) لا تدخل البيئة الأساسية: تكسر ألعاباً لا تحتاجها."""
+        self.assertEqual(set(APP.WINE_BASE_PKGS), {"vcrun2022", "d3dx9", "d3dx10", "d3dx11", "d3dcompiler_43", "gmdls"})
+
+    def test_new_game_starts_from_base(self):
+        self._fake_base()
+        pref = os.path.join(self.tmp, "wine-games", "Game-1")
+        self.assertTrue(APP.wine_seed_prefix(pref, "/w/wine"))
+        self.assertTrue(os.path.isfile(os.path.join(pref, "system.reg")))
+        self.assertFalse(os.path.exists(os.path.join(pref, "base.json")))
+        self.assertEqual(APP.wine_packages_installed(pref), {"vcrun2022", "d3dx9"})  # لا تُطلب ثانية
+        self.assertFalse(APP.wine_seed_prefix(pref, "/w/wine"))  # بيئة موجودة لا تُمس
+
+    def test_other_wine_not_seeded(self):
+        """بيئة بُنيت بـ Wine آخر (نسخة ثانية، أو Wine ستيم) لا تصلح: تجهيز عادي."""
+        self._fake_base()
+        pref = os.path.join(self.tmp, "wine-games", "Game-2")
+        self.assertFalse(APP.wine_seed_prefix(pref, "/other/wine"))
+        self.assertFalse(os.path.exists(pref))
+
+    def test_build_is_atomic_and_keeps_going(self):
+        """تُبنى في مجلد مؤقت ثم تُنقل؛ فشل مكوّن (رابط أرشيف معطّل) لا يوقف البقية ويُسجَّل."""
+        def inst(wine, prefix, names, progress=None, step=print, root=None):
+            if names == ["gmdls"]:
+                raise RuntimeError("لا يطابق")
+            for n in names:
+                APP.wine_mark_package(prefix, n)
+            return names
+
+        def run(cmd, timeout=None, env=None):
+            if "wineboot" in cmd:
+                open(os.path.join(env["WINEPREFIX"], "system.reg"), "w").close()
+            return 0, ""
+        with mock.patch.object(APP, "wine_install_packages", inst), mock.patch.object(APP, "_run", run):
+            APP.wine_base_build("/w/wine")
+        b = APP.wine_base_ready("/w/wine")
+        self.assertEqual(b, APP.wine_base_dir())
+        info = json.load(open(os.path.join(b, "base.json")))
+        self.assertIn("gmdls", info["failed"])
+        self.assertIn("vcrun2022", info["ok"])
+        self.assertFalse(os.path.exists(b + ".tmp"))
+
+
 class SteamLogo(unittest.TestCase):
     """شعار ستيم الرسمي بدل الكلمة: يُنزَّل من خادم Valve مرة، ولا يُقبل إلا SVG."""
     def setUp(self):

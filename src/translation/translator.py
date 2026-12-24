@@ -68,6 +68,8 @@ def download(url, dest, progress=None, timeout=60, curl_timeout=3600):
                 got += len(chunk)
                 if progress:
                     progress(got, total)
+            if total and got < total:  # الخادم أغلق الاتصال قبل النهاية (أرشيف الإنترنت البطيء): ملف ناقص لا يُقبل
+                raise IOError("تحميل ناقص: %d من %d بايت" % (got, total))
     except urllib.error.HTTPError as e:
         if e.code not in (401, 403, 406, 429, 503):
             raise
