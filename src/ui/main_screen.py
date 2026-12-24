@@ -36,6 +36,88 @@ def screen_hotkey_apply(self):
         self.screen_rhk.stop()
     rhk = GlobalHotkey(SCREEN_REGION_HOTKEY, lambda: self.bridge.ui.emit(lambda: self.screen_region_ui()))
     self.screen_rhk = rhk if rhk.start() else None
+    # تصوير اللعبة للتقرير من داخلها
+    if getattr(self, "shot_hk", None) is not None:
+        self.shot_hk.stop()
+    shk = GlobalHotkey(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT,
+                       lambda: self.bridge.ui.emit(lambda: self.game_shot_now(from_hotkey=True)))
+    self.shot_hk = shk if shk.start() else None
+
+def game_shot_now(self, p=None, from_hotkey=False, grab=None):
+    """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، فتُرفق بتقريرها. يعيد مسار الصورة أو None.
+    grab: دالة تصوير بديلة (للفحص بلا شاشة) تأخذ النافذة وتعيد بايتات PNG."""
+    if gamescope_session() and grab is None:  # وضع الألعاب: نافذة واحدة ظاهرة؛ زر ستيم يصوّر اللعبة نفسها
+        self.toast("📸 صوّر بزر ستيم", "داخل اللعبة اضغط Steam + R1، وتُرفق الصورة بتقرير اللعبة وحدها.", "info")
+        return None
+    keys = screen_hotkey_text(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT)
+    games = [(0, p, None)] if p else self._screen_running_games()
+    if not games:
+        self.toast("لا توجد لعبة تعمل الآن", "شغّل اللعبة، ثم اضغط %s وأنت داخلها." % keys, "warn")
+        return None
+    try:
+        wins = list_windows()
+    except Exception:  # noqa
+        wins = []
+    win = self._screen_pick_auto(wins, p, from_hotkey)
+    if win is None:
+        self.toast("لم أجد نافذة اللعبة", "اضغط %s وأنت داخل اللعبة لتصويرها." % keys, "warn")
+        return None
+    g = p or self._screen_root_for(win) or games[0][1]
+    try:
+        data = (grab or self._window_png)(win)
+        if not data:
+            raise RuntimeError("صورة فارغة")
+    except Exception as ex:  # noqa
+        self.toast("تعذّر تصوير اللعبة", str(ex), "warn")
+        return None
+    e = lib_get(g) or {"path": g, "name": game_name(g)}
+    f = save_game_shot(e, data)
+    self.shot_flash("📸 صُوّرت — تُرفق بتقرير «%s»" % (e.get("name") or game_name(g)))
+    if getattr(self, "rep_ui", None) and self.rep_ui["game"].currentData() == g:
+        self.report_form_add_shot(f)
+    return f
+
+def _window_png(self, win):
+    """بايتات PNG لنافذة: الماك بـ screencapture (ولو كانت خلف البرنامج)، وغيره بـ Qt ثم المنطقة من الشاشة."""
+    if sys.platform == "darwin":
+        tmp = os.path.join(CACHE_DIR, "shots", ".tmp.png")
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        mac_capture(win["id"], tmp)
+        try:
+            with open(tmp, "rb") as fh:
+                return fh.read()
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    scr = QtGui.QGuiApplication.primaryScreen()
+    img = scr.grabWindow(int(win.get("id") or 0)).toImage() if win.get("id") else QtGui.QImage()
+    if img.isNull() or ScreenSession._blank(img):
+        d = float(scr.devicePixelRatio() or 1.0)
+        sg = scr.geometry()
+        img = scr.grabWindow(0, int(win["x"] / d) - sg.x(), int(win["y"] / d) - sg.y(),
+                             max(1, int(win["w"] / d)), max(1, int(win["h"] / d))).toImage()
+    buf = QtCore.QBuffer()
+    buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")
+    return bytes(buf.data())
+
+def shot_flash(self, text, ms=1800):
+    """رسالة قصيرة فوق كل النوافذ (اللعبة في المقدمة)، لا تأخذ التركيز ولا النقر."""
+    w = QtWidgets.QLabel(text)
+    w.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                     | Qt.WindowType.WindowTransparentForInput)
+    w.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    w.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    w.setStyleSheet("QLabel{background:rgba(20,20,24,230);color:#fff;border-radius:12px;padding:10px 18px;"
+                    "font-size:16px;}")
+    w.adjustSize()
+    g = QtGui.QGuiApplication.primaryScreen().availableGeometry()
+    w.move(g.center().x() - w.width() // 2, g.top() + 40)
+    w.show()
+    self._shot_flash_w = w
+    QtCore.QTimer.singleShot(ms, w.close)
 
 def _screen_pad_hook(self):
     rd = getattr(getattr(self, "pad", None), "reader", None)
@@ -404,6 +486,20 @@ def build_screen_settings(self, srow, rows_card):
         self.screen_hotkey_apply()
         _hk_status()
     key.editingFinished.connect(_hk_save)
+    shot_key = QtWidgets.QKeySequenceEdit(QtGui.QKeySequence(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT))
+    shot_key.setMinimumWidth(170)
+    try:
+        shot_key.setMaximumSequenceLength(1)
+    except AttributeError:
+        pass
+
+    def _shot_save():
+        s_ = shot_key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
+        if s_:
+            cfg["shot_hotkey"] = s_
+            save_cfg(cfg)
+            self.screen_hotkey_apply()
+    shot_key.editingFinished.connect(_shot_save)
     _hk_status()
     kw = QtWidgets.QWidget()
     kl = QtWidgets.QVBoxLayout(kw)
@@ -469,7 +565,9 @@ def build_screen_settings(self, srow, rows_card):
         srow("محرك القراءة", eng, eng_btn),
         srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
              "التحكم في Steam", kw),
-        srow("الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
+        srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، فتُرفق الصورة بتقريرها وحدها. في ستيم دك: Steam + R1",
+             shot_key),
+        srow("الاختصار العام", "يلتقط الاختصارين حتى لو كانت اللعبة في المقدمة", glob_cb),
         srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
         srow("سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
         srow("خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية: جملة الحوار في صندوق داكن بخط أكبر، والقوائم بألوان اللعبة", bgc),

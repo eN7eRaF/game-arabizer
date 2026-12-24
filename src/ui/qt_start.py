@@ -161,14 +161,15 @@ def qt_gui():
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
         min-height: 64px; padding: 6px 44px; font-size: 22px; font-weight: 600; }
-    QFrame#oskPanel { background: %(panel)s; border-top: 1px solid %(border2)s; border-radius: 0px;
-                      border-top-left-radius: 18px; border-top-right-radius: 18px; }
-    QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
-    QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
-        min-height: 54px; min-width: 54px; font-size: 24px; font-weight: 600; padding: 0 6px; }
-    QPushButton#oskKey[cur="true"] { background: %(accent)s; color: %(on_accent)s; border-color: %(accent2)s; }
-    QPushButton#oskKey:hover { background: %(panel3)s; }
-    QPushButton#oskKey[cur="true"]:hover { background: %(accent)s; }
+    QFrame#oskPanel { background: #16181c; border-top: 1px solid #2a2e35; border-radius: 0px; }
+    QLineEdit#oskEcho { font-size: 24px; min-height: 50px; border-radius: 6px; padding: 2px 14px;
+        background: #0e0f12; border: 1px solid #2a2e35; color: #ffffff; }
+    QPushButton#oskKey { background: #3a3f47; color: #ffffff; border: none; border-radius: 6px;
+        min-height: 60px; min-width: 46px; font-size: 24px; font-weight: 500; padding: 0 6px; }
+    QPushButton#oskKey[special="true"] { background: #2a2e35; color: #c7ccd4; font-size: 18px; }
+    QPushButton#oskKey[on="true"] { background: #4c5260; color: #ffffff; }
+    QPushButton#oskKey:hover { background: #4c5260; }
+    QPushButton#oskKey[cur="true"], QPushButton#oskKey[cur="true"]:hover { background: #dfe3e8; color: #16181c; }
     """
 
     def big_sheet(sh):

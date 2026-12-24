@@ -8,6 +8,7 @@
 SCREEN_DIR = os.path.join(CACHE_DIR, "screen")
 SCREEN_HOTKEY_DEFAULT = "Ctrl+Alt+A"  # على الماك تعني ⌘⌥A (Qt يسمّي ⌘ «Ctrl»)
 SCREEN_PAD_COMBO = ("back", "rb")     # يد التحكم: View/Select + R1 معاً
+SHOT_HOTKEY_DEFAULT = "Ctrl+Shift+S"  # تصوير اللعبة للتقرير (⌘⇧S على الماك)
 SCREEN_REGION_HOTKEY = "Ctrl+Alt+R"    # تحديد مناطق الترجمة أثناء اللعب (⌘⌥R على الماك)
 SCREEN_REGIONS_MAX = 3
 

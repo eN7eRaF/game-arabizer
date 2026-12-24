@@ -1695,6 +1695,63 @@ class LibContentRoot(unittest.TestCase):
         self.assertEqual(len([x for x in items if x.get("appid") == "1"]), 1)  # لعبة أخرى داخل المجلد تبقى
         APP.lib_save(keep)
 
+class ReportGameShots(unittest.TestCase):
+    """صور اللعبة تصل في التقرير بلا خطوات: لقطات ستيم (Steam+R1 / F12) ولقطات البرنامج (Ctrl+Shift+S)."""
+
+    def setUp(self):
+        self.steam = os.path.join(HOME, "shots-steam")
+        self.ud = os.path.join(self.steam, "userdata", "123")
+        self.addCleanup(shutil.rmtree, self.steam, True)
+        self.addCleanup(shutil.rmtree, os.path.join(APP.CACHE_DIR, "shots"), True)
+        p = mock.patch.object(APP, "steam_roots", lambda: [self.steam])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def shot(self, sid, name, age=0):
+        d = os.path.join(self.ud, "760", "remote", str(sid), "screenshots")
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, name)
+        with open(f, "wb") as fh:
+            fh.write(b"\xff\xd8\xff\xe0jpg")
+        t = time.time() - age
+        os.utime(f, (t, t))
+        return f
+
+    def test_steam_and_own_shots(self):
+        e = {"name": "Digimon", "path": os.path.join(HOME, "g", "Digimon"), "appid": "871980", "gid": "abc"}
+        new = self.shot(871980, "b.jpg", age=60)
+        old = self.shot(871980, "a.jpg", age=3 * 3600)  # قبل ساعات: ليست من هذه الجلسة
+        self.shot(1234, "other.jpg")  # لعبة أخرى
+        own = APP.save_game_shot(e, b"\x89PNG\r\n\x1a\nown")
+        got = APP.game_shots(e)
+        self.assertEqual(got, [own, new])  # الأحدث أولاً
+        self.assertNotIn(old, got)
+        out = APP.make_report(e)  # بلا وصف (الشاشة الكبيرة): الصور تصل وحدها
+        import zipfile
+        names = zipfile.ZipFile(out).namelist()
+        self.assertEqual(len([n for n in names if n.startswith("user/")]), 2, names)
+        mine = os.path.join(HOME, "mine.png")
+        with open(mine, "wb") as fh:
+            fh.write(b"\x89PNG\r\n\x1a\nm")
+        out = APP.make_report(e, {"kind": "boxes", "text": "مربعات", "images": [mine]})
+        names = [n for n in zipfile.ZipFile(out).namelist() if n.startswith("user/")]
+        self.assertEqual(len(names), 1, names)  # اختار صوره بنفسه: لا نضيف غيرها
+
+    def test_shortcut_game_shots(self):
+        """لعبة خارجية أضافها البرنامج لستيم: لقطاتها تحت رقم الاختصار (32 أو 64 بت)."""
+        root = os.path.join(HOME, "g", "Sister Travel")
+        e = {"name": "Sister Travel", "path": root}
+        cfgd = os.path.join(self.ud, "config")
+        os.makedirs(cfgd, exist_ok=True)
+        with open(os.path.join(cfgd, "shortcuts.vdf"), "wb") as fh:
+            fh.write(b"\x00shortcuts\x00" + APP._vdf_entry(0, [("appid", 0x9ABCDEF0), ("AppName", "Sister Travel"),
+                                                               ("Exe", '"%s"' % os.path.join(root, "Game.exe"))])
+                     + b"\x08\x08")
+        a = self.shot(0x9ABCDEF0, "s32.jpg", age=10)
+        b = self.shot((0x9ABCDEF0 << 32) | 0x02000000, "s64.jpg", age=20)
+        self.assertEqual(APP.game_shots(e), [a, b])
+
+
 class ReportNote(unittest.TestCase):
     """وصف المستخدم ونوع المشكلة وصوره تدخل التقرير، ويعرضها report_summary أولاً."""
 
