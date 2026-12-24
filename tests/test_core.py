@@ -2948,6 +2948,39 @@ class SteamForWindows(unittest.TestCase):
             self.assertIn('"dxgi"="builtin"', sec)
 
 
+class FnaArabicKeyboard(unittest.TestCase):
+    """Amazing Princess Sarah (FNA) على الماك: الكيبورد لا يستجيب والتخطيط عربي، لأن FNA تقرأ الحرف لا مكان الزر."""
+
+    def _env(self, kind):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        exe = os.path.join(d, "Game.exe")
+        open(exe, "wb").close()
+        calls = []
+
+        class P:
+            def __init__(self, cmd, env=None, **k):
+                calls.append((cmd, env))
+        with mock.patch("subprocess.Popen", P), mock.patch.object(APP, "builtin_ready", lambda: ("/w/bin/wine", "/dxvk")):
+            APP.run_windows_exe(exe, kind, "/tool", d)
+        return calls[-1]
+
+    def test_steam_windows(self):
+        with mock.patch.object(APP, "steamwin_wine", lambda: "/ws/bin/wine"):
+            env = APP.steamwin_command(["-applaunch", "315850"])[1]
+        self.assertEqual(env.get("FNA_KEYBOARD_USE_SCANCODES"), "1")
+
+    def test_builtin(self):
+        self.assertEqual(self._env("builtin")[1].get("FNA_KEYBOARD_USE_SCANCODES"), "1")
+
+    def test_gamehub_gets_it_as_argument(self):
+        self.assertIn("FNA_KEYBOARD_USE_SCANCODES=1", self._env("gamehub")[0])  # open لا يمرر بيئتنا إلا بـ --env
+
+    def test_user_value_kept(self):
+        with mock.patch.dict(os.environ, {"FNA_KEYBOARD_USE_SCANCODES": "0"}):
+            self.assertEqual(self._env("builtin")[1]["FNA_KEYBOARD_USE_SCANCODES"], "0")
+
+
 class GameRedist(unittest.TestCase):
     """ملفات Microsoft المرفقة مع اللعبة (_CommonRedist في ألعاب ستيم) تُستعمل بدل التحميل."""
 

@@ -591,6 +591,13 @@ def builtin_command(wine, dxvk, exe, prefix, dx):
     return ["/bin/sh", "-c", "\n".join(lines)]
 
 
+def fna_keyboard_env(env):
+    """ألعاب FNA تقرأ الحرف حسب لغة الكيبورد، فلا تستجيب أزرارها والتخطيط عربي (Amazing Princess Sarah على الماك).
+    بهذا المتغير تقرأ مكان الزر. لا يقرؤه غير FNA."""
+    env.setdefault("FNA_KEYBOARD_USE_SCANCODES", "1")
+    return env
+
+
 def run_windows_exe(exe, kind, tool, root=None):
     """يشغّل ملف exe عبر أداة التوافق. يعيد Popen (أو None إن تعذّر تتبّع العملية)."""
     import subprocess
@@ -599,7 +606,7 @@ def run_windows_exe(exe, kind, tool, root=None):
             print("WOLF: SoftModeFlag=1 (الرسم بلا بطاقة الرسوميات في Wine)")
     except Exception as ex:  # noqa
         print("WOLF softmode:", ex)
-    env = os.environ.copy()
+    env = fna_keyboard_env(os.environ.copy())
     overrides = []
     if root and os.path.exists(os.path.join(root, "winhttp.dll")):
         overrides.append("winhttp=n,b")  # ليعمل BepInEx / XUnity (تعريب Unity)
@@ -609,7 +616,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         env["WINEDLLOVERRIDES"] = ";".join(overrides + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
     cwd = os.path.dirname(exe)
     if kind in ("gamehub", "custom"):
-        cmd = ["open", "-a", tool]
+        cmd = ["open", "-a", tool, "--env", "FNA_KEYBOARD_USE_SCANCODES=" + env["FNA_KEYBOARD_USE_SCANCODES"]]
         if env.get("WINEDLLOVERRIDES"):
             cmd += ["--env", "WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"]]
         subprocess.Popen(cmd + [exe])
