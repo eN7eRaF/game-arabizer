@@ -31,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.131.3"
+VERSION = "5.132.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -40,6 +40,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.132.0", "date": "2026-12-24", "items": [
+        "صورة اللعبة تصل في التقرير وحدها: صوّر بزر ستيم (Steam + R1 في ستيم دك، F12 على الحاسب)، أو بالاختصار الجديد Ctrl+Shift+S (⌘⇧S على الماك) وأنت داخل اللعبة، ثم أرسل التقرير؛ آخر صور اللعبة تُرفق تلقائياً حتى من الشاشة الكبيرة.",
+        "«الإبلاغ عن مشكلة»: زر «📸 صوّر اللعبة الآن» يصوّر نافذة اللعبة المفتوحة ولو كانت خلف البرنامج.",
+        "ستيم دك: لوحة المفاتيح على الشاشة صارت بشكل لوحة ستيم دك وترتيبها: من اليسار لليمين كاللوحة الحقيقية (كانت معكوسة)، و⌫ و↵ و⇧ داخل صفوف الحروف، وL2 مضغوطاً Shift (أ، إ، آ، والحركات في العربية)، وR2 إدخال.",
+    ]},
     {"v": "5.131.3", "date": "2026-12-24", "items": [
         "المكتبة: الألعاب التي ظهرت مرتين (خاصة في ستيم دك) صارت لعبة واحدة تلقائياً، بتعريبها ووقت لعبها، بلا إعادة تعريب.",
     ]},
@@ -28474,6 +28479,82 @@ REPORT_KINDS = [  # (المفتاح، النص في القائمة)
 ]
 
 
+def _shot_dir(entry):
+    key = (entry or {}).get("gid") or re.sub(r"[^\w.-]+", "_", (entry or {}).get("name") or "game")[:40]
+    return os.path.join(CACHE_DIR, "shots", key)
+
+
+def save_game_shot(entry, data):
+    """يحفظ لقطة من البرنامج (اختصار التصوير أو زر «صوّر اللعبة الآن») ويبقي آخر 12 فقط. يعيد المسار."""
+    d = _shot_dir(entry)
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, "shot-%s-%03d.png" % (time.strftime("%Y%m%d-%H%M%S"), int(time.time() * 1000) % 1000))
+    with open(f, "wb") as fh:
+        fh.write(data)
+    try:
+        olds = sorted((os.path.join(d, x) for x in os.listdir(d)), key=os.path.getmtime)
+        for x in olds[:-12]:
+            os.remove(x)
+    except OSError:
+        pass
+    return f
+
+
+def _steam_shot_ids(entry, ud):
+    """أرقام مجلدات لقطات ستيم لهذه اللعبة: appid، ورقم اختصارها إن كانت لعبة خارجية (32 و64 بت)."""
+    ids = set()
+    if entry.get("appid"):
+        ids.add(str(entry["appid"]))
+    root = os.path.normcase(os.path.abspath(entry.get("path") or "")) if entry.get("path") else ""
+    try:
+        scs = steam_shortcuts(os.path.join(ud, "config", "shortcuts.vdf"))
+    except (OSError, ValueError, IndexError):
+        scs = []
+    for sc in scs:
+        exe = os.path.normcase(os.path.abspath((sc.get("exe") or "").strip('"'))) if sc.get("exe") else ""
+        mine = (root and exe.startswith(root + os.sep)) or \
+            (entry.get("name") and (sc.get("appname") or "").strip().lower() == entry["name"].strip().lower())
+        if mine:
+            aid = _shortcut_appid(sc)
+            ids.update((str(aid), str((aid << 32) | 0x02000000)))
+    return ids
+
+
+def game_shots(entry, since=None, limit=4):
+    """أحدث لقطات اللعبة في آخر ساعة: من ستيم (Steam+R1 في ستيم دك، F12 على الحاسب) ومن البرنامج. الأحدث أولاً."""
+    if not entry:
+        return []
+    since = time.time() - 3600 if since is None else since
+    found = {}
+
+    def add(folder, exts):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return
+        for x in names:
+            f = os.path.join(folder, x)
+            if x.lower().endswith(exts) and os.path.isfile(f):
+                try:
+                    t = os.path.getmtime(f)
+                except OSError:
+                    continue
+                if t >= since:
+                    found.setdefault(os.path.realpath(f), (t, f))
+    add(_shot_dir(entry), (".png",))
+    for root in steam_roots():
+        base = os.path.join(root, "userdata")
+        try:
+            users = [u for u in os.listdir(base) if u.isdigit()]
+        except OSError:
+            continue
+        for u in users:
+            ud = os.path.join(base, u)
+            for sid in _steam_shot_ids(entry, ud):
+                add(os.path.join(ud, "760", "remote", sid, "screenshots"), (".jpg", ".jpeg", ".png"))
+    return [f for _t, f in sorted(found.values(), reverse=True)][:limit]
+
+
 def make_report(entry=None, note=None):
     """ينشئ ملف zip واحداً فيه كل ما يلزم لتشخيص المشكلة (بدون مفاتيح API). يعيد مساره.
     note (اختياري): {"kind", "text", "images": [مسارات]} — وصف المستخدم وصوره، تُحفظ في user_note.txt و user/."""
@@ -28537,12 +28618,18 @@ def make_report(entry=None, note=None):
             z.writestr("user_note.txt", "النوع: %s\nاللعبة: %s\nالوقت: %s\n\n%s\n" % (
                 kinds.get(note.get("kind"), note.get("kind") or "—"), (entry or {}).get("name") or "عام",
                 time.strftime("%Y-%m-%d %H:%M"), (note.get("text") or "").strip()))
-            for i, img in enumerate((note.get("images") or [])[:4]):
-                try:
-                    if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
-                        z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
-                except OSError:
-                    pass
+        imgs = list((note or {}).get("images") or [])
+        if not imgs and entry:  # لم يختر صوراً (أو بلا وصف من الشاشة الكبيرة): لقطات اللعبة الأخيرة تُرفق وحدها
+            try:
+                imgs = game_shots(entry)
+            except Exception:  # noqa
+                imgs = []
+        for i, img in enumerate(imgs[:4]):
+            try:
+                if os.path.isfile(img) and os.path.getsize(img) < 12 * 1024 * 1024:
+                    z.write(img, "user/%d_%s" % (i + 1, re.sub(r"[^\w.-]+", "_", os.path.basename(img))[-60:]))
+            except OSError:
+                pass
         try:
             z.writestr("settings.json", json.dumps(_scrub_cfg(load_cfg()), ensure_ascii=False, indent=1, default=str))
         except Exception:  # noqa
@@ -30071,6 +30158,7 @@ def _refine_blocked(root):
 SCREEN_DIR = os.path.join(CACHE_DIR, "screen")
 SCREEN_HOTKEY_DEFAULT = "Ctrl+Alt+A"  # على الماك تعني ⌘⌥A (Qt يسمّي ⌘ «Ctrl»)
 SCREEN_PAD_COMBO = ("back", "rb")     # يد التحكم: View/Select + R1 معاً
+SHOT_HOTKEY_DEFAULT = "Ctrl+Shift+S"  # تصوير اللعبة للتقرير (⌘⇧S على الماك)
 SCREEN_REGION_HOTKEY = "Ctrl+Alt+R"    # تحديد مناطق الترجمة أثناء اللعب (⌘⌥R على الماك)
 SCREEN_REGIONS_MAX = 3
 
@@ -33605,14 +33693,15 @@ def qt_gui():
     QPushButton#bigAct:hover { background: %(panel3)s; }
     QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
         min-height: 64px; padding: 6px 44px; font-size: 22px; font-weight: 600; }
-    QFrame#oskPanel { background: %(panel)s; border-top: 1px solid %(border2)s; border-radius: 0px;
-                      border-top-left-radius: 18px; border-top-right-radius: 18px; }
-    QLineEdit#oskEcho { font-size: 26px; min-height: 56px; border-radius: 14px; padding: 2px 16px; }
-    QPushButton#oskKey { background: %(panel2)s; border: 2px solid transparent; border-radius: 12px;
-        min-height: 54px; min-width: 54px; font-size: 24px; font-weight: 600; padding: 0 6px; }
-    QPushButton#oskKey[cur="true"] { background: %(accent)s; color: %(on_accent)s; border-color: %(accent2)s; }
-    QPushButton#oskKey:hover { background: %(panel3)s; }
-    QPushButton#oskKey[cur="true"]:hover { background: %(accent)s; }
+    QFrame#oskPanel { background: #16181c; border-top: 1px solid #2a2e35; border-radius: 0px; }
+    QLineEdit#oskEcho { font-size: 24px; min-height: 50px; border-radius: 6px; padding: 2px 14px;
+        background: #0e0f12; border: 1px solid #2a2e35; color: #ffffff; }
+    QPushButton#oskKey { background: #3a3f47; color: #ffffff; border: none; border-radius: 6px;
+        min-height: 60px; min-width: 46px; font-size: 24px; font-weight: 500; padding: 0 6px; }
+    QPushButton#oskKey[special="true"] { background: #2a2e35; color: #c7ccd4; font-size: 18px; }
+    QPushButton#oskKey[on="true"] { background: #4c5260; color: #ffffff; }
+    QPushButton#oskKey:hover { background: #4c5260; }
+    QPushButton#oskKey[cur="true"], QPushButton#oskKey[cur="true"]:hover { background: #dfe3e8; color: #16181c; }
     """
 
     def big_sheet(sh):
@@ -44049,6 +44138,88 @@ def qt_gui():
                 self.screen_rhk.stop()
             rhk = GlobalHotkey(SCREEN_REGION_HOTKEY, lambda: self.bridge.ui.emit(lambda: self.screen_region_ui()))
             self.screen_rhk = rhk if rhk.start() else None
+            # تصوير اللعبة للتقرير من داخلها
+            if getattr(self, "shot_hk", None) is not None:
+                self.shot_hk.stop()
+            shk = GlobalHotkey(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT,
+                               lambda: self.bridge.ui.emit(lambda: self.game_shot_now(from_hotkey=True)))
+            self.shot_hk = shk if shk.start() else None
+
+        def game_shot_now(self, p=None, from_hotkey=False, grab=None):
+            """يصوّر نافذة اللعبة الجارية ويحفظها مع لقطاتها، فتُرفق بتقريرها. يعيد مسار الصورة أو None.
+    grab: دالة تصوير بديلة (للفحص بلا شاشة) تأخذ النافذة وتعيد بايتات PNG."""
+            if gamescope_session() and grab is None:  # وضع الألعاب: نافذة واحدة ظاهرة؛ زر ستيم يصوّر اللعبة نفسها
+                self.toast("📸 صوّر بزر ستيم", "داخل اللعبة اضغط Steam + R1، وتُرفق الصورة بتقرير اللعبة وحدها.", "info")
+                return None
+            keys = screen_hotkey_text(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT)
+            games = [(0, p, None)] if p else self._screen_running_games()
+            if not games:
+                self.toast("لا توجد لعبة تعمل الآن", "شغّل اللعبة، ثم اضغط %s وأنت داخلها." % keys, "warn")
+                return None
+            try:
+                wins = list_windows()
+            except Exception:  # noqa
+                wins = []
+            win = self._screen_pick_auto(wins, p, from_hotkey)
+            if win is None:
+                self.toast("لم أجد نافذة اللعبة", "اضغط %s وأنت داخل اللعبة لتصويرها." % keys, "warn")
+                return None
+            g = p or self._screen_root_for(win) or games[0][1]
+            try:
+                data = (grab or self._window_png)(win)
+                if not data:
+                    raise RuntimeError("صورة فارغة")
+            except Exception as ex:  # noqa
+                self.toast("تعذّر تصوير اللعبة", str(ex), "warn")
+                return None
+            e = lib_get(g) or {"path": g, "name": game_name(g)}
+            f = save_game_shot(e, data)
+            self.shot_flash("📸 صُوّرت — تُرفق بتقرير «%s»" % (e.get("name") or game_name(g)))
+            if getattr(self, "rep_ui", None) and self.rep_ui["game"].currentData() == g:
+                self.report_form_add_shot(f)
+            return f
+
+        def _window_png(self, win):
+            """بايتات PNG لنافذة: الماك بـ screencapture (ولو كانت خلف البرنامج)، وغيره بـ Qt ثم المنطقة من الشاشة."""
+            if sys.platform == "darwin":
+                tmp = os.path.join(CACHE_DIR, "shots", ".tmp.png")
+                os.makedirs(os.path.dirname(tmp), exist_ok=True)
+                mac_capture(win["id"], tmp)
+                try:
+                    with open(tmp, "rb") as fh:
+                        return fh.read()
+                finally:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+            scr = QtGui.QGuiApplication.primaryScreen()
+            img = scr.grabWindow(int(win.get("id") or 0)).toImage() if win.get("id") else QtGui.QImage()
+            if img.isNull() or ScreenSession._blank(img):
+                d = float(scr.devicePixelRatio() or 1.0)
+                sg = scr.geometry()
+                img = scr.grabWindow(0, int(win["x"] / d) - sg.x(), int(win["y"] / d) - sg.y(),
+                                     max(1, int(win["w"] / d)), max(1, int(win["h"] / d))).toImage()
+            buf = QtCore.QBuffer()
+            buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+            img.save(buf, "PNG")
+            return bytes(buf.data())
+
+        def shot_flash(self, text, ms=1800):
+            """رسالة قصيرة فوق كل النوافذ (اللعبة في المقدمة)، لا تأخذ التركيز ولا النقر."""
+            w = QtWidgets.QLabel(text)
+            w.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                             | Qt.WindowType.WindowTransparentForInput)
+            w.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            w.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            w.setStyleSheet("QLabel{background:rgba(20,20,24,230);color:#fff;border-radius:12px;padding:10px 18px;"
+                            "font-size:16px;}")
+            w.adjustSize()
+            g = QtGui.QGuiApplication.primaryScreen().availableGeometry()
+            w.move(g.center().x() - w.width() // 2, g.top() + 40)
+            w.show()
+            self._shot_flash_w = w
+            QtCore.QTimer.singleShot(ms, w.close)
 
         def _screen_pad_hook(self):
             rd = getattr(getattr(self, "pad", None), "reader", None)
@@ -44417,6 +44588,20 @@ def qt_gui():
                 self.screen_hotkey_apply()
                 _hk_status()
             key.editingFinished.connect(_hk_save)
+            shot_key = QtWidgets.QKeySequenceEdit(QtGui.QKeySequence(cfg.get("shot_hotkey") or SHOT_HOTKEY_DEFAULT))
+            shot_key.setMinimumWidth(170)
+            try:
+                shot_key.setMaximumSequenceLength(1)
+            except AttributeError:
+                pass
+
+            def _shot_save():
+                s_ = shot_key.keySequence().toString(QtGui.QKeySequence.SequenceFormat.PortableText)
+                if s_:
+                    cfg["shot_hotkey"] = s_
+                    save_cfg(cfg)
+                    self.screen_hotkey_apply()
+            shot_key.editingFinished.connect(_shot_save)
             _hk_status()
             kw = QtWidgets.QWidget()
             kl = QtWidgets.QVBoxLayout(kw)
@@ -44482,7 +44667,9 @@ def qt_gui():
                 srow("محرك القراءة", eng, eng_btn),
                 srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
                      "التحكم في Steam", kw),
-                srow("الاختصار العام", "يلتقط الاختصار حتى لو كانت اللعبة في المقدمة", glob_cb),
+                srow("اختصار تصوير اللعبة", "يصوّر اللعبة وأنت داخلها، فتُرفق الصورة بتقريرها وحدها. في ستيم دك: Steam + R1",
+                     shot_key),
+                srow("الاختصار العام", "يلتقط الاختصارين حتى لو كانت اللعبة في المقدمة", glob_cb),
                 srow("زر يد التحكم", "View (Select) + R1 معاً يشغّل ويوقف ترجمة الشاشة", pad_cb),
                 srow("سرعة القراءة", "الأسرع يُظهر الترجمة أبكر ويستهلك معالجاً أكثر", spd),
                 srow("خلفية الترجمة", "الصندوق الذي يغطي النص الأصلي. التلقائية: جملة الحوار في صندوق داكن بخط أكبر، والقوائم بألوان اللعبة", bgc),
@@ -48537,6 +48724,10 @@ def qt_gui():
             irow = QtWidgets.QHBoxLayout()
             imgs_lbl = label("لا توجد صور", "setDesc")
             irow.addWidget(button("إرفاق صورة…", "pillBtn", lambda: self.report_form_add_image()))
+            shot_btn = button("📸 صوّر اللعبة الآن", "pillBtn", lambda: self.report_form_shot())
+            shot_btn.setToolTip("يصوّر نافذة اللعبة المفتوحة ولو كانت خلف البرنامج")
+            shot_btn.setVisible(not gamescope_session())  # وضع الألعاب: نافذة واحدة ظاهرة؛ Steam + R1 يصوّر اللعبة
+            irow.addWidget(shot_btn)
             irow.addWidget(imgs_lbl, 1)
             irow.addWidget(button("مسح", "link", lambda: self.report_form_clear_images()))
             fl.addLayout(irow)
@@ -48573,7 +48764,9 @@ def qt_gui():
                 send.setEnabled(bool(kind_cb.currentData()) and n >= 5)
             desc.textChanged.connect(_changed)
             kind_cb.currentIndexChanged.connect(lambda *_: _changed())
-            self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl)
+            self.rep_ui = dict(game=game_cb, kind=kind_cb, desc=desc, imgs=[], imgs_lbl=imgs_lbl, send=send, hist=hl,
+                               auto=False, shot=shot_btn)
+            game_cb.currentIndexChanged.connect(lambda *_: self.report_form_autoshots())
             self.report_form_games()
             self.report_history()
             return box
@@ -48595,6 +48788,31 @@ def qt_gui():
             i = cb.findData(cur or "")
             cb.setCurrentIndex(max(0, i))
             cb.blockSignals(False)
+            self.report_form_autoshots()
+
+
+        def report_form_autoshots(self):
+            """لقطات اللعبة الأخيرة (ستيم أو اختصار التصوير) تملأ صور التقرير، ما لم يختر المستخدم صوره بنفسه."""
+            ui = getattr(self, "rep_ui", None)
+            if not ui or (ui["imgs"] and not ui.get("auto")):
+                return
+            p = ui["game"].currentData()
+            ui["imgs"] = game_shots(lib_get(p) or {"path": p, "name": game_name(p)}) if p else []
+            ui["auto"] = True
+            self.report_form_imgs_label()
+
+
+        def report_form_add_shot(self, f):
+            """لقطة جديدة من البرنامج: أول صور التقرير."""
+            ui = self.rep_ui
+            ui["auto"] = ui.get("auto") or not ui["imgs"]  # لم يختر صوراً بنفسه: تبقى «من اللعب» وتتجدد
+            if f not in ui["imgs"]:
+                ui["imgs"] = ([f] + ui["imgs"])[:4]
+            self.report_form_imgs_label()
+
+
+        def report_form_shot(self):
+            self.game_shot_now(self.rep_ui["game"].currentData() or None)
 
 
         def report_form_game(self, p):
@@ -48613,17 +48831,20 @@ def qt_gui():
             for f in fs:
                 if f not in ui["imgs"] and len(ui["imgs"]) < 4:
                     ui["imgs"].append(f)
+                    ui["auto"] = False
             self.report_form_imgs_label()
 
 
         def report_form_clear_images(self):
             self.rep_ui["imgs"] = []
+            self.rep_ui["auto"] = False
             self.report_form_imgs_label()
 
 
         def report_form_imgs_label(self):
             ui = self.rep_ui
-            ui["imgs_lbl"].setText("، ".join(os.path.basename(x) for x in ui["imgs"]) or "لا توجد صور")
+            names = "، ".join(os.path.basename(x) for x in ui["imgs"])
+            ui["imgs_lbl"].setText(("📸 من اللعب: " + names if ui.get("auto") else names) if names else "لا توجد صور")
 
 
         def report_form_send(self):
@@ -50144,6 +50365,8 @@ def qt_gui():
                     self.screen = None
                 if getattr(self, "screen_hk", None) is not None:
                     self.screen_hk.stop()
+                if getattr(self, "shot_hk", None) is not None:
+                    self.shot_hk.stop()
             except Exception:  # noqa
                 pass
             try:
@@ -50494,6 +50717,8 @@ def qt_gui():
         SDL_BTN = {0: "a", 1: "b", 2: "x", 3: "y", 4: "back", 6: "start", 9: "lb", 10: "rb"}
         SDL_DPAD = {11: ("dy", -1), 12: ("dy", 1), 13: ("dx", -1), 14: ("dx", 1)}
         SDL_AX = {0: "lx", 1: "ly", 2: "rx", 3: "ry"}
+        SDL_TRIG = {4: "lt", 5: "rt"}  # الزنادان L2 وR2: يُقرآن كزرين (مضغوط بعد نصف الضغطة)
+        JS_TRIG = {2: "lt", 5: "rt"}
 
         def __init__(self):
             super().__init__()
@@ -50600,6 +50825,8 @@ def qt_gui():
                     v = lib.SDL_GameControllerGetAxis(c, i) / 32767.0
                     if abs(v) > abs(ax.get(nm, 0.0)):
                         ax[nm] = v
+                for i, nm in self.SDL_TRIG.items():
+                    btn[nm] = btn.get(nm) or lib.SDL_GameControllerGetAxis(c, i) > 16000
             self._emit(btn, ax)
 
         # ---------- الاحتياط ----------
@@ -50635,6 +50862,8 @@ def qt_gui():
                 for bit, nm in ((0x1000, "a"), (0x2000, "b"), (0x4000, "x"), (0x8000, "y"), (0x100, "lb"),
                                 (0x200, "rb"), (0x20, "back"), (0x10, "start")):
                     btn[nm] = btn.get(nm) or bool(b & bit)
+                btn["lt"] = btn.get("lt") or st.gp.bLT > 128
+                btn["rt"] = btn.get("rt") or st.gp.bRT > 128
                 if b & 0x1:
                     ax["dy"] = -1.0
                 if b & 0x2:
@@ -50674,6 +50903,11 @@ def qt_gui():
                         continue
                     if typ & 0x01 and num in self.JS_BTN:
                         self.button.emit(self.JS_BTN[num], bool(val))
+                    elif typ & 0x02 and num in self.JS_TRIG:  # الزناد يبدأ من ‎-32767‎ (متروك)
+                        nm, down = self.JS_TRIG[num], val > 0
+                        if self.state.get(nm, False) != down:
+                            self.state[nm] = down
+                            self.button.emit(nm, down)
                     elif typ & 0x02 and num in self.JS_AX:
                         self.axis.emit(self.JS_AX[num], val / 32767.0)
             except OSError:
@@ -50717,6 +50951,12 @@ def qt_gui():
               list("شسيبلاتنمكط"),
               ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"]]
         EN = [list("1234567890"), list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm") + [",", ".", "-"]]
+        # طبقة Shift في العربية 101: الهمزات والحركات وعلامات الترقيم
+        AR_SHIFT = {"ذ": "ّ", "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*",
+                    "9": "(", "0": ")", "ض": "َ", "ص": "ً", "ث": "ُ", "ق": "ٌ", "ف": "لإ", "غ": "إ", "ع": "‘",
+                    "ه": "÷", "خ": "×", "ح": "؛", "ج": "<", "د": ">", "ش": "ِ", "س": "ٍ", "ي": "]", "ب": "[",
+                    "ا": "أ", "ل": "لأ", "ت": "ـ", "ن": "،", "م": "/", "ك": ":", "ط": "\"", "ئ": "~", "ء": "ْ",
+                    "ؤ": "}", "ر": "{", "لا": "لآ", "ى": "آ", "ة": "’", "و": ",", "ز": ".", "ظ": "؟"}
 
         def __init__(self, main):
             super().__init__(main.centralWidget())
@@ -50736,11 +50976,14 @@ def qt_gui():
             self.echo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.pl.addWidget(self.echo)
             self.grid = QtWidgets.QWidget()
+            # كلوحة ستيم دك (وكل لوحة مفاتيح): مواضع الأزرار كاللوحة الحقيقية من اليسار لليمين، ض أعلى اليسار.
+            # البرنامج كله من اليمين لليسار، فكانت اللوحة معكوسة (ض يميناً، وا قبل ل)
+            self.grid.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             self.gl = QtWidgets.QVBoxLayout(self.grid)
             self.gl.setContentsMargins(0, 0, 0, 0)
             self.gl.setSpacing(8)
             self.pl.addWidget(self.grid)
-            hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   ☰ إدخال   L1 عربي/English   Ⓑ إغلاق")
+            hint = QtWidgets.QLabel("Ⓐ كتابة   Ⓧ حذف   Ⓨ مسافة   R2 إدخال   L2 Shift ما دام مضغوطاً   L1 اللغة   Ⓑ إخفاء")
             hint.setObjectName("muted")
             hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.pl.addWidget(hint)
@@ -50762,46 +51005,56 @@ def qt_gui():
                     w.deleteLater()
             self.rows = []
             keys = self.AR if self.lang == "ar" else self.EN
-            if self.lang == "en" and self.shift:
-                keys = [[k.upper() for k in row] for row in keys]
-            for row in keys:
+            if self.shift:
+                keys = [[(k.upper() if self.lang == "en" else self.AR_SHIFT.get(k, k)) for k in row] for row in keys]
+            # كلوحة ستيم دك: الأزرار الخاصة داخل صفوف الحروف (⌫ آخر صف الأرقام، ↵ آخر الصف الثالث، ⇧ طرفا الرابع)،
+            # وصف أخير للغة والمسافة والإخفاء. الصفوف تملأ عرض الشاشة، والخاص أعرض من الحرف
+            special = {0: (None, ("⌫  Ⓧ", self.backspace, 3)), 2: (None, ("↵  R2", self.enter, 4)),
+                       3: (("⇧  L2", self.toggle_shift, 3), ("⇧", self.toggle_shift, 3))}
+            for i, row in enumerate(keys):
                 hl = QtWidgets.QHBoxLayout()
                 hl.setSpacing(8)
-                hl.addStretch(1)
                 btns = []
-                for ch in row:
-                    btns.append(self._key(ch, lambda _=False, ch=ch: self.type_(ch)))
-                    hl.addWidget(btns[-1])
-                hl.addStretch(1)
+                first, last = special.get(i, (None, None))
+                items = ([first] if first else []) + [(ch, None, 2) for ch in row] + ([last] if last else [])
+                for t, fn, st in items:
+                    if fn is None:
+                        b = self._key(t, lambda _=False, ch=t: self.type_(ch))
+                    else:
+                        b = self._key(t, lambda _=False, fn=fn: fn())
+                        b.setProperty("special", True)
+                        if fn == self.toggle_shift and self.shift:
+                            b.setProperty("on", True)
+                    btns.append(b)
+                    hl.addWidget(b, st)
                 self.gl.addLayout(hl)
                 self.rows.append(btns)
             hl = QtWidgets.QHBoxLayout()
             hl.setSpacing(8)
-            bottom = [self._key(("🌐 English" if self.lang == "ar" else "🌐 عربي") + "  L1", lambda *_: self.toggle_lang(), 150),
-                      self._key("مسافة  Ⓨ", lambda *_: self.type_(" "), 380),
-                      self._key("⌫  Ⓧ", lambda *_: self.backspace(), 130),
-                      self._key("↵ إدخال  ☰", lambda *_: self.enter(), 150),
-                      self._key("إغلاق  Ⓑ", lambda *_: self.close_(), 130)]
-            if self.lang == "en":
-                bottom.insert(1, self._key("⇧ A/a", lambda *_: self.toggle_shift(), 110))
+            bottom = [(("🌐  English" if self.lang == "ar" else "🌐  عربي") + "   L1", self.toggle_lang, 3),
+                      ("مسافة   Ⓨ", lambda: self.type_(" "), 12),
+                      ("إخفاء   Ⓑ", self.close_, 3)]
             import shutil as _sh
             if sys.platform.startswith("linux") and _sh.which("xdg-open"):
-                bottom.insert(0, self._key("⌨ Steam", lambda *_: self.steam_kb(), 130))
-            hl.addStretch(1)
-            for b in bottom:
-                hl.addWidget(b)
-            hl.addStretch(1)
+                bottom.insert(0, ("⌨ Steam", self.steam_kb, 2))
+            brow = []
+            for t, fn, st in bottom:
+                b = self._key(t, lambda _=False, fn=fn: fn())
+                b.setProperty("special", True)
+                brow.append(b)
+                hl.addWidget(b, st)
             self.gl.addLayout(hl)
-            self.rows.append(bottom)
+            self.rows.append(brow)
             self.r = min(self.r, len(self.rows) - 1)
             self.c = min(self.c, len(self.rows[self.r]) - 1)
             self.paint_cur()
 
         def _key(self, t, fn, w=None):
-            b = QtWidgets.QPushButton(t)
+            b = QtWidgets.QPushButton(t.replace("&", "&&"))  # & وحده علامة اختصار في Qt فيختفي من الزر
             b.setObjectName("oskKey")
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
             if w:
                 b.setMinimumWidth(w)
             b.clicked.connect(fn)
@@ -50824,6 +51077,9 @@ def qt_gui():
             self.place()
             self.show()
             self.raise_()
+            ring = getattr(getattr(self.main, "pad", None), "ring", None)
+            if ring is not None:
+                ring.hide()  # الإطار الذهبي للعنصر خلفها كان يظهر فوق الأزرار
             snd("open")
 
         def place(self):
@@ -50853,6 +51109,9 @@ def qt_gui():
                     t.setFocus()
                 except RuntimeError:
                     pass
+            pad = getattr(self.main, "pad", None)
+            if pad is not None:
+                QtCore.QTimer.singleShot(0, pad._place)  # يرجع الإطار الذهبي للعنصر المختار
 
         # ---------- الكتابة ----------
         def _ok(self):
@@ -50883,8 +51142,18 @@ def qt_gui():
                     pass
 
         def toggle_shift(self):
-            self.shift = not self.shift
+            self.set_shift(not self.shift)
+
+        def set_shift(self, on):
+            """كلوحة ستيم دك: L2 مضغوطاً = Shift، ويرجع عند تركه. زر الشاشة يثبّته حتى الضغطة التالية."""
+            if bool(on) == self.shift:
+                return
+            r, c = self.r, self.c
+            self.shift = bool(on)
             self.build()
+            self.r, self.c = min(r, len(self.rows) - 1), c
+            self.c = min(self.c, len(self.rows[self.r]) - 1)
+            self.paint_cur()
             self.place()
 
         def toggle_lang(self):
@@ -50919,21 +51188,27 @@ def qt_gui():
             self.paint_cur()
             snd("nav")
 
-        def pad_button(self, k):
-            """كلوحة مفاتيح ستيم دك: X حذف، Y مسافة، B إغلاق؛ وعندنا ☰ إدخال وL1 تبديل اللغة."""
-            if k == "a":
-                self.rows[self.r][self.c].animateClick()
+        def pad_button(self, k, down=True):
+            """كلوحة مفاتيح ستيم دك: X حذف، Y مسافة، B إغلاق، R2 إدخال، L2 Shift ما دام مضغوطاً؛
+        وعندنا أيضاً ☰ إدخال وL1 تبديل اللغة."""
+            if k == "lt":
+                self.set_shift(down)
+                return
+            if not down:
+                return
+            if k == "a":  # click فوراً لا animateClick: ترك L2 بعدها مباشرة يعيد بناء الأزرار فيضيع الحرف
+                self.rows[self.r][self.c].click()
             elif k == "x":
                 self.backspace()
             elif k == "y":
                 self.type_(" ")
             elif k in ("b", "back"):
                 self.close_()
-            elif k == "start":
+            elif k in ("start", "rt"):
                 self.enter()
             elif k == "lb":
                 self.toggle_lang()
-            elif k == "rb" and self.lang == "en":
+            elif k == "rb":
                 self.toggle_shift()
 
     def snd(name):
@@ -51084,7 +51359,7 @@ def qt_gui():
 
         def _place(self, scrolling=False):
             w = self.cur
-            if not self._alive(w):
+            if not self._alive(w) or self._osk_on():  # لوحة المفاتيح مفتوحة: مؤشرها هو الزر المضاء، لا الإطار الذهبي
                 self.ring.hide()
                 return
             if isinstance(w, (BigCover, StoreGrid)):  # الغلاف المختار له إطاره
@@ -51548,6 +51823,9 @@ def qt_gui():
             return QtWidgets.QApplication.applicationState() == Qt.ApplicationState.ApplicationActive
 
         def on_button(self, num, down):
+            if self._active() and self._osk_on() and num == "lt":  # Shift ما دام L2 مضغوطاً: نحتاج الترك أيضاً
+                self.osk.pad_button(num, down)
+                return
             if not down or not self._active():
                 return
             if self._osk_on():
@@ -53690,7 +53968,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 222), ('core/telemetry.py', 503), ('core/safe_archive.py', 757), ('core/arabic_text.py', 904), ('engines/formats_basic.py', 1379), ('engines/renpy_qsp_formats.py', 1903), ('engines/rgss_formats.py', 2643), ('engines/twine_tyrano_godot_formats.py', 3849), ('engines/more_engines.py', 4238), ('engines/web_story.py', 5000), ('engines/gamemaker.py', 5225), ('engines/system4.py', 5805), ('engines/electron_js.py', 6226), ('engines/pgmmv.py', 6684), ('translation/translator.py', 7024), ('engines/presets_detect.py', 7919), ('engines/html_unreal_wolf.py', 8395), ('engines/godot_kirikiri.py', 10088), ('engines/artemis.py', 10910), ('engines/libgdx_java.py', 11236), ('platform/install_patches.py', 11923), ('engines/unity_infile.py', 13124), ('engines/fonts_live_hooks.py', 15104), ('engines/renpy_runtime.py', 16758), ('engines/renpy_web.py', 17763), ('translation/original_mode.py', 17867), ('translation/names_live_server.py', 18016), ('translation/controller.py', 18625), ('library/library.py', 19604), ('library/covers_sgdb.py', 20617), ('library/youtube.py', 21730), ('library/versions_discovery.py', 21872), ('library/stores.py', 22451), ('library/storage.py', 23532), ('library/downloads.py', 23724), ('library/dl_engine.py', 24338), ('library/game_versions.py', 24773), ('library/shops.py', 24951), ('runners/wine_nwjs.py', 25528), ('runners/qsp_mkxp.py', 26466), ('runners/godot_runner.py', 27813), ('runners/love_nw_runner.py', 27955), ('runners/electron_runner.py', 28136), ('support/reports.py', 28253), ('engines/renpy_sdk_xunity.py', 28986), ('translation/arabize_game.py', 29588), ('screen/screen_core.py', 30065), ('ui/cli.py', 32278), ('ui/tk_gui.py', 32348), ('ui/qt_config.py', 32913), ('ui/qt_start.py', 33446), ('ui/widgets_basic.py', 33634), ('ui/widgets_pages.py', 35626), ('bigscreen/big_shelf.py', 37484), ('ui/screen_overlay.py', 37802), ('ui/web_portal.py', 38661), ('ui/main_window.py', 38712), ('bigscreen/main_bigscreen.py', 39063), ('ui/main_library.py', 39203), ('ui/main_game_page.py', 39997), ('ui/main_game_quality.py', 41024), ('ui/main_operations.py', 41189), ('ui/main_downloads.py', 42507), ('ui/main_game_update.py', 43105), ('ui/main_play.py', 43358), ('ui/main_screen.py', 44015), ('update/main_update.py', 44562), ('ui/main_accounts_media.py', 44707), ('ui/main_stores.py', 45503), ('ui/main_shops.py', 46210), ('ui/main_web.py', 46879), ('ui/main_pages.py', 47148), ('ui/main_settings_extra.py', 48267), ('ui/main_nav.py', 48797), ('ui/main_jobs.py', 49007), ('ui/main_editor.py', 49778), ('ui/main_shared.py', 50156), ('bigscreen/gamepad.py', 50482), ('ui/qt_run.py', 51655), ('update/runtime_update.py', 51832), ('update/web_helper.py', 52047), ('update/sync.py', 52586), ('library/shared_library.py', 52816), ('update/icons.py', 53232), ('update/launch.py', 53694)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 37), ('core/startup_guard.py', 227), ('core/telemetry.py', 508), ('core/safe_archive.py', 762), ('core/arabic_text.py', 909), ('engines/formats_basic.py', 1384), ('engines/renpy_qsp_formats.py', 1908), ('engines/rgss_formats.py', 2648), ('engines/twine_tyrano_godot_formats.py', 3854), ('engines/more_engines.py', 4243), ('engines/web_story.py', 5005), ('engines/gamemaker.py', 5230), ('engines/system4.py', 5810), ('engines/electron_js.py', 6231), ('engines/pgmmv.py', 6689), ('translation/translator.py', 7029), ('engines/presets_detect.py', 7924), ('engines/html_unreal_wolf.py', 8400), ('engines/godot_kirikiri.py', 10093), ('engines/artemis.py', 10915), ('engines/libgdx_java.py', 11241), ('platform/install_patches.py', 11928), ('engines/unity_infile.py', 13129), ('engines/fonts_live_hooks.py', 15109), ('engines/renpy_runtime.py', 16763), ('engines/renpy_web.py', 17768), ('translation/original_mode.py', 17872), ('translation/names_live_server.py', 18021), ('translation/controller.py', 18630), ('library/library.py', 19609), ('library/covers_sgdb.py', 20622), ('library/youtube.py', 21735), ('library/versions_discovery.py', 21877), ('library/stores.py', 22456), ('library/storage.py', 23537), ('library/downloads.py', 23729), ('library/dl_engine.py', 24343), ('library/game_versions.py', 24778), ('library/shops.py', 24956), ('runners/wine_nwjs.py', 25533), ('runners/qsp_mkxp.py', 26471), ('runners/godot_runner.py', 27818), ('runners/love_nw_runner.py', 27960), ('runners/electron_runner.py', 28141), ('support/reports.py', 28258), ('engines/renpy_sdk_xunity.py', 29073), ('translation/arabize_game.py', 29675), ('screen/screen_core.py', 30152), ('ui/cli.py', 32366), ('ui/tk_gui.py', 32436), ('ui/qt_config.py', 33001), ('ui/qt_start.py', 33534), ('ui/widgets_basic.py', 33723), ('ui/widgets_pages.py', 35715), ('bigscreen/big_shelf.py', 37573), ('ui/screen_overlay.py', 37891), ('ui/web_portal.py', 38750), ('ui/main_window.py', 38801), ('bigscreen/main_bigscreen.py', 39152), ('ui/main_library.py', 39292), ('ui/main_game_page.py', 40086), ('ui/main_game_quality.py', 41113), ('ui/main_operations.py', 41278), ('ui/main_downloads.py', 42596), ('ui/main_game_update.py', 43194), ('ui/main_play.py', 43447), ('ui/main_screen.py', 44104), ('update/main_update.py', 44749), ('ui/main_accounts_media.py', 44894), ('ui/main_stores.py', 45690), ('ui/main_shops.py', 46397), ('ui/main_web.py', 47066), ('ui/main_pages.py', 47335), ('ui/main_settings_extra.py', 48454), ('ui/main_nav.py', 49018), ('ui/main_jobs.py', 49228), ('ui/main_editor.py', 49999), ('ui/main_shared.py', 50379), ('bigscreen/gamepad.py', 50705), ('ui/qt_run.py', 51933), ('update/runtime_update.py', 52110), ('update/web_helper.py', 52325), ('update/sync.py', 52864), ('library/shared_library.py', 53094), ('update/icons.py', 53510), ('update/launch.py', 53972)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
