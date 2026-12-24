@@ -2437,6 +2437,115 @@ class WineWow64Flake(unittest.TestCase):
         self.assertEqual(APP.wine_version(os.path.join(g, "nowhere", "wine")), "")
 
 
+class SteamCmdDownload(unittest.TestCase):
+    """تحميل نسخة ويندوز من لعبة ستيم على الماك بـ SteamCMD: الأمر، التقدم، النجاح، الأخطاء، والإيقاف المؤقت."""
+
+    class FakeProc:
+        def __init__(self, lines, rc=0):
+            import io
+            self.stdout = io.StringIO("".join(x + "\n" for x in lines))
+            self.rc, self.killed = rc, False
+
+        def wait(self, timeout=None):
+            return self.rc
+
+        def poll(self):
+            return self.rc
+
+        def terminate(self):
+            self.killed = True
+
+        def kill(self):
+            self.killed = True
+
+    def go(self, lines, rc=0, stop=lambda: False):
+        dest = os.path.join(HOME, "Games", "Steam", "Castle")
+        j = {"key": "steam:1091500", "store": "steam", "id": "1091500", "title": "Castle", "dest": dest}
+        seen, prog = {}, []
+
+        def popen(cmd, **kw):
+            seen["cmd"] = cmd
+            seen["proc"] = self.FakeProc(lines, rc)
+            return seen["proc"]
+        with mock.patch.object(APP, "steamcmd_path", lambda: "/x/steamcmd.sh"), \
+                mock.patch.object(APP, "steamcmd_user", lambda: "arab_gamer"):
+            out = APP.steamcmd_download(j, stop, lambda a, b: prog.append((a, b)), lambda t: None, popen=popen)
+        return out, seen, prog, dest
+
+    def test_command_and_progress(self):
+        out, seen, prog, dest = self.go([
+            "Logging in user 'arab_gamer' [U:1:12] to Steam Public...OK",
+            " Update state (0x61) downloading, progress: 2.47 (31457280 / 1274140825)",
+            " Update state (0x61) downloading, progress: 50.00 (637070412 / 1274140825)",
+            "Success! App '1091500' fully installed."])
+        self.assertEqual(out, dest)
+        c = seen["cmd"]
+        self.assertEqual(c[0], "/x/steamcmd.sh")
+        self.assertEqual(c[c.index("+@sSteamCmdForcePlatformType") + 1], "windows")  # نسخة ويندوز ولو على الماك
+        self.assertEqual(c[c.index("+force_install_dir") + 1], dest)
+        self.assertEqual(c[c.index("+login") + 1], "arab_gamer")  # الاسم فقط: كلمة المرور لا تمر بالبرنامج
+        self.assertEqual(c[c.index("+app_update") + 1], "1091500")
+        self.assertEqual(prog[-1], (637070412, 1274140825))
+
+    def test_errors_are_explained(self):
+        for line, want in (("ERROR! Failed to install app '1091500' (No subscription)", "لا تملك"),
+                           ("Logging in user 'arab_gamer' to Steam Public...FAILED (Invalid Password)", "LOGIN"),
+                           ("Cached credentials not found.", "LOGIN"),
+                           ("ERROR! Failed to install app '1091500' (Disk write failure)", "المساحة")):
+            with self.assertRaises(APP.StoreError) as cm:
+                self.go(["Logging in user 'arab_gamer'...", line], rc=8)
+            self.assertIn(want, str(cm.exception), line)
+
+    def test_pause_stops_steamcmd(self):
+        with self.assertRaises(APP.DlStopped):
+            _o, seen, _p, _d = self.go([" Update state (0x61) downloading, progress: 1.00 (10 / 1000)"] * 3,
+                                        stop=lambda: True)
+
+    def test_login_check(self):
+        def popen_with(lines):
+            return lambda cmd, **kw: self.FakeProc(lines)
+        with mock.patch.object(APP, "steamcmd_path", lambda: "/x/steamcmd.sh"):
+            self.assertTrue(APP.steamcmd_logged_in("u", popen=popen_with(
+                ["Logging in user 'u' [U:1:1] to Steam Public...OK", "Waiting for user info...OK"])))
+            self.assertFalse(APP.steamcmd_logged_in("u", popen=popen_with(["Cached credentials not found."])))
+            self.assertFalse(APP.steamcmd_logged_in("", popen=popen_with(["OK"])))
+
+    def test_download_manager_path(self):
+        """dl_run: ستيم يمر بـ SteamCMD، والنتيجة مجلد اللعبة؛ وبلا دخول محفوظ يرجع «LOGIN» لنافذة الدخول."""
+        g = {"key": "steam:1091500", "store": "steam", "id": "1091500", "title": "Castle Test", "works": ["windows"]}
+        j = APP.dl_enqueue(g)
+        self.addCleanup(lambda: APP.dl_cancel(j["key"]) if hasattr(APP, "dl_cancel") else None)
+        self.assertTrue(j["dest"].replace("\\", "/").endswith("/Games/Steam/Castle Test"), j["dest"])
+
+        def ok(jj, stop, progress=None, log=print):
+            os.makedirs(jj["dest"], exist_ok=True)
+            return jj["dest"]
+        with mock.patch.object(APP, "steamcmd_download", ok):
+            path, msg = APP.dl_run(j["key"], lambda: False)
+        self.assertEqual((path, msg), (j["dest"], None))
+        self.assertEqual(APP.dl_load()[j["key"]]["status"], "done")
+
+        def need_login(jj, stop, progress=None, log=print):
+            raise APP.StoreError("LOGIN")
+        APP.dl_enqueue(g)
+        with mock.patch.object(APP, "steamcmd_download", need_login):
+            path, msg = APP.dl_run(j["key"], lambda: False)
+        self.assertEqual((path, msg), (None, "LOGIN"))
+        self.assertTrue(APP.dl_load()[j["key"]].get("login"))
+        shutil.rmtree(j["dest"], True)
+
+    def test_mac_only_for_windows_only_games(self):
+        with mock.patch.object(APP.sys, "platform", "darwin"):
+            self.assertTrue(APP.steam_needs_windows_copy({"store": "steam", "works": ["windows"]}))
+            self.assertFalse(APP.steam_needs_windows_copy({"store": "steam", "works": ["windows", "mac"]}))
+            self.assertFalse(APP.steam_needs_windows_copy({"store": "gog", "works": ["windows"]}))
+        with mock.patch.object(APP.sys, "platform", "linux"):  # ستيم دك: برنامج ستيم يثبّتها بنفسه (Proton)
+            self.assertFalse(APP.steam_needs_windows_copy({"store": "steam", "works": ["windows"]}))
+
+    def test_steam_games_folder(self):
+        self.assertEqual(os.path.basename(APP.store_games_dir("steam")), "Steam")
+
+
 class WineAltBuild(unittest.TestCase):
     """Wine 11.18 (Staging) غير مستقر مع ألعاب 32 بت على الماك: بعد محاولتين فاشلتين تنتقل اللعبة لنسخة Wine ثانية
     (wine-devel الأحدث) تُنزَّل في مجلد البرنامج، ويُحفظ لكل لعبة ما نجح معها."""

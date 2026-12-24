@@ -774,7 +774,7 @@ def store_launcher_present(kind):
 
 
 def store_games_dir(kind):
-    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch", "f95": "F95zone"}.get(kind, kind))
+    return os.path.join(os.path.expanduser("~"), "Games", {"gog": "GOG", "itch": "itch", "f95": "F95zone", "steam": "Steam"}.get(kind, kind))
 
 
 def _safe_dirname(t):

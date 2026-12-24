@@ -116,6 +116,8 @@ def dl_kick(self):
                 try:
                     root = store_add_to_library({"store": j.get("store"), "id": j.get("id"), "key": key,
                                                  "title": j.get("title"), "url": j.get("url"), "path": path})
+                    if root and j.get("store") == "steam":
+                        lib_set(root, steamcmd=True)  # نسخة ويندوز بلا برنامج ستيم: لرسالة الحماية إن توقفت
                 except Exception:  # noqa
                     root = None
         except Exception as ex:  # noqa
@@ -150,6 +152,8 @@ def dl_finished(self, key, path, msg, root):
             self.stores_pending.add(key)
         self.refresh_library()
         self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
+    elif msg == "LOGIN":  # SteamCMD لا يحتفظ بدخول الحساب: نافذة الدخول، ثم يكمل التحميل
+        self.steam_login_flow(lambda: self.dl_resume(key))
     elif msg == "BROWSER":
         self.dl_open_browser(key)
     elif msg == "RELINK":
