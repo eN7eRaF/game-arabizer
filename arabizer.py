@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.137.2"
+VERSION = "5.137.3"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.137.3", "date": "2026-12-24", "items": [
+        "ألعاب ستيم المحمية على الماك: مقاطع الفيديو داخل اللعبة كانت لا تعمل فتبقى الشاشة بيضاء (مثل مقدمة Koumajou). صار Wine الخاص بستيم يجد مكتبات تشغيل الفيديو.",
+    ]},
     {"v": "5.137.2", "date": "2026-12-24", "items": [
         "ألعاب ستيم المحمية على الماك: كانت تفتح ثم تتوقف برسالة DirectX 11 لأن Wine الخاص بستيم لم يجد Vulkan. صار يجده، فتعمل الرسوميات.",
         "تشغيل لعبة من ستيم لويندوز مرتين معاً كان يظهر خطأ «File exists»؛ أُصلح.",
@@ -27354,7 +27357,13 @@ def steamwin_env():
     env = os.environ.copy()
     env["WINEPREFIX"] = steamwin_prefix()
     env.pop("WINEDLLOVERRIDES", None)
-    env["DYLD_FALLBACK_LIBRARY_PATH"] = _steamwin_frameworks() + ":/usr/lib"
+    fw = _steamwin_frameworks()
+    gst = os.path.join(fw, "GStreamer.framework", "Libraries")
+    # GStreamer (فيديو الألعاب عبر Media Foundation): winegstreamer يحتاج مكتباته وإضافاته كما يضبطها مشغّل Sikarugir.
+    # بلاه: Koumajou شاشة بيضاء و«WindowsVideoMedia error 0xc00d36bb» لفيديو المقدمة.
+    env["DYLD_FALLBACK_LIBRARY_PATH"] = fw + ":" + gst + ":/usr/lib"
+    env["GST_PLUGIN_PATH"] = env["GST_PLUGIN_SYSTEM_PATH"] = os.path.join(gst, "gstreamer-1.0")
+    env.setdefault("GST_REGISTRY", os.path.join(CACHE_DIR, "wine-steam", "gst-registry.bin"))
     # Vulkan (DXVK للألعاب): Wine هذا يحمّل MoltenVK عبر محمّل Vulkan، وهو يحتاج ملف التعريف كما يضبطه مشغّل Sikarugir.
     # بلاه: «Required Vulkan extension VK_KHR_surface not supported» ← Koumajou: «InitializeEngineGraphics failed».
     icd = os.path.join(os.path.dirname(_steamwin_frameworks()), "Resources", "vulkan", "icd.d", "MoltenVK_icd.json")
@@ -55735,7 +55744,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 266), ('core/telemetry.py', 547), ('core/safe_archive.py', 801), ('core/arabic_text.py', 948), ('engines/formats_basic.py', 1423), ('engines/renpy_qsp_formats.py', 1947), ('engines/rgss_formats.py', 2687), ('engines/twine_tyrano_godot_formats.py', 3893), ('engines/more_engines.py', 4282), ('engines/web_story.py', 5044), ('engines/gamemaker.py', 5269), ('engines/system4.py', 5849), ('engines/electron_js.py', 6270), ('engines/pgmmv.py', 6728), ('translation/translator.py', 7068), ('engines/presets_detect.py', 7963), ('engines/html_unreal_wolf.py', 8439), ('engines/godot_kirikiri.py', 10132), ('engines/artemis.py', 10954), ('engines/libgdx_java.py', 11280), ('platform/install_patches.py', 11967), ('engines/unity_infile.py', 13168), ('engines/fonts_live_hooks.py', 15148), ('engines/renpy_runtime.py', 16802), ('engines/renpy_web.py', 17807), ('translation/original_mode.py', 17911), ('translation/names_live_server.py', 18060), ('translation/controller.py', 18669), ('library/library.py', 19648), ('library/covers_sgdb.py', 20661), ('library/youtube.py', 21774), ('library/versions_discovery.py', 21916), ('library/stores.py', 22495), ('library/storage.py', 23625), ('library/downloads.py', 23817), ('library/steamcmd.py', 24441), ('library/dl_engine.py', 24754), ('library/game_versions.py', 25189), ('library/shops.py', 25367), ('runners/wine_nwjs.py', 25944), ('runners/wine_packages.py', 26898), ('runners/steam_windows.py', 27274), ('runners/qsp_mkxp.py', 27684), ('runners/godot_runner.py', 29031), ('runners/love_nw_runner.py', 29173), ('runners/electron_runner.py', 29354), ('support/reports.py', 29471), ('engines/renpy_sdk_xunity.py', 30286), ('translation/arabize_game.py', 30896), ('screen/screen_core.py', 31373), ('ui/cli.py', 33587), ('ui/tk_gui.py', 33657), ('ui/qt_config.py', 34222), ('ui/qt_start.py', 34755), ('ui/widgets_basic.py', 34944), ('ui/widgets_pages.py', 36936), ('bigscreen/big_shelf.py', 38794), ('ui/screen_overlay.py', 39112), ('ui/web_portal.py', 39971), ('ui/main_window.py', 40022), ('bigscreen/main_bigscreen.py', 40373), ('ui/main_library.py', 40513), ('ui/main_game_page.py', 41307), ('ui/main_game_quality.py', 42334), ('ui/main_operations.py', 42499), ('ui/main_downloads.py', 43819), ('ui/main_game_update.py', 44422), ('ui/main_play.py', 44675), ('ui/main_screen.py', 45468), ('update/main_update.py', 46113), ('ui/main_accounts_media.py', 46258), ('ui/main_stores.py', 47058), ('ui/main_shops.py', 48164), ('ui/main_web.py', 48833), ('ui/main_pages.py', 49102), ('ui/main_settings_extra.py', 50221), ('ui/main_nav.py', 50785), ('ui/main_jobs.py', 50995), ('ui/main_editor.py', 51766), ('ui/main_shared.py', 52146), ('bigscreen/gamepad.py', 52472), ('ui/qt_run.py', 53700), ('update/runtime_update.py', 53877), ('update/web_helper.py', 54092), ('update/sync.py', 54631), ('library/shared_library.py', 54861), ('update/icons.py', 55277), ('update/launch.py', 55739)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 269), ('core/telemetry.py', 550), ('core/safe_archive.py', 804), ('core/arabic_text.py', 951), ('engines/formats_basic.py', 1426), ('engines/renpy_qsp_formats.py', 1950), ('engines/rgss_formats.py', 2690), ('engines/twine_tyrano_godot_formats.py', 3896), ('engines/more_engines.py', 4285), ('engines/web_story.py', 5047), ('engines/gamemaker.py', 5272), ('engines/system4.py', 5852), ('engines/electron_js.py', 6273), ('engines/pgmmv.py', 6731), ('translation/translator.py', 7071), ('engines/presets_detect.py', 7966), ('engines/html_unreal_wolf.py', 8442), ('engines/godot_kirikiri.py', 10135), ('engines/artemis.py', 10957), ('engines/libgdx_java.py', 11283), ('platform/install_patches.py', 11970), ('engines/unity_infile.py', 13171), ('engines/fonts_live_hooks.py', 15151), ('engines/renpy_runtime.py', 16805), ('engines/renpy_web.py', 17810), ('translation/original_mode.py', 17914), ('translation/names_live_server.py', 18063), ('translation/controller.py', 18672), ('library/library.py', 19651), ('library/covers_sgdb.py', 20664), ('library/youtube.py', 21777), ('library/versions_discovery.py', 21919), ('library/stores.py', 22498), ('library/storage.py', 23628), ('library/downloads.py', 23820), ('library/steamcmd.py', 24444), ('library/dl_engine.py', 24757), ('library/game_versions.py', 25192), ('library/shops.py', 25370), ('runners/wine_nwjs.py', 25947), ('runners/wine_packages.py', 26901), ('runners/steam_windows.py', 27277), ('runners/qsp_mkxp.py', 27693), ('runners/godot_runner.py', 29040), ('runners/love_nw_runner.py', 29182), ('runners/electron_runner.py', 29363), ('support/reports.py', 29480), ('engines/renpy_sdk_xunity.py', 30295), ('translation/arabize_game.py', 30905), ('screen/screen_core.py', 31382), ('ui/cli.py', 33596), ('ui/tk_gui.py', 33666), ('ui/qt_config.py', 34231), ('ui/qt_start.py', 34764), ('ui/widgets_basic.py', 34953), ('ui/widgets_pages.py', 36945), ('bigscreen/big_shelf.py', 38803), ('ui/screen_overlay.py', 39121), ('ui/web_portal.py', 39980), ('ui/main_window.py', 40031), ('bigscreen/main_bigscreen.py', 40382), ('ui/main_library.py', 40522), ('ui/main_game_page.py', 41316), ('ui/main_game_quality.py', 42343), ('ui/main_operations.py', 42508), ('ui/main_downloads.py', 43828), ('ui/main_game_update.py', 44431), ('ui/main_play.py', 44684), ('ui/main_screen.py', 45477), ('update/main_update.py', 46122), ('ui/main_accounts_media.py', 46267), ('ui/main_stores.py', 47067), ('ui/main_shops.py', 48173), ('ui/main_web.py', 48842), ('ui/main_pages.py', 49111), ('ui/main_settings_extra.py', 50230), ('ui/main_nav.py', 50794), ('ui/main_jobs.py', 51004), ('ui/main_editor.py', 51775), ('ui/main_shared.py', 52155), ('bigscreen/gamepad.py', 52481), ('ui/qt_run.py', 53709), ('update/runtime_update.py', 53886), ('update/web_helper.py', 54101), ('update/sync.py', 54640), ('library/shared_library.py', 54870), ('update/icons.py', 55286), ('update/launch.py', 55748)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
