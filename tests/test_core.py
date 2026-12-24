@@ -2917,7 +2917,10 @@ class SteamForWindows(unittest.TestCase):
         self.assertTrue(APP.STEAMWIN_TEMPLATE[0].endswith("/Template-1.0.31.tar.xz"))
         with mock.patch.object(APP, "_steamwin_frameworks", lambda: "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks"):
             env = APP.steamwin_env()
-        self.assertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks:/usr/lib")
+        fw = "/c/wine-steam/Template-1.0.31.app/Contents/Frameworks"
+        self.assertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], fw + ":" + fw + "/GStreamer.framework/Libraries:/usr/lib")
+        # فيديو الألعاب (Koumajou: شاشة بيضاء، «WindowsVideoMedia error 0xc00d36bb»)
+        self.assertEqual(env["GST_PLUGIN_PATH"], fw + "/GStreamer.framework/Libraries/gstreamer-1.0")
         self.assertEqual(env["VK_DRIVER_FILES"],  # بلاه لا Vulkan في الألعاب (Koumajou: InitializeEngineGraphics failed)
                          "/c/wine-steam/Template-1.0.31.app/Contents/Resources/vulkan/icd.d/MoltenVK_icd.json")
         self.assertEqual(env["WINEPREFIX"], self.pref)

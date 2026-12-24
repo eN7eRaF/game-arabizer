@@ -82,7 +82,13 @@ def steamwin_env():
     env = os.environ.copy()
     env["WINEPREFIX"] = steamwin_prefix()
     env.pop("WINEDLLOVERRIDES", None)
-    env["DYLD_FALLBACK_LIBRARY_PATH"] = _steamwin_frameworks() + ":/usr/lib"
+    fw = _steamwin_frameworks()
+    gst = os.path.join(fw, "GStreamer.framework", "Libraries")
+    # GStreamer (فيديو الألعاب عبر Media Foundation): winegstreamer يحتاج مكتباته وإضافاته كما يضبطها مشغّل Sikarugir.
+    # بلاه: Koumajou شاشة بيضاء و«WindowsVideoMedia error 0xc00d36bb» لفيديو المقدمة.
+    env["DYLD_FALLBACK_LIBRARY_PATH"] = fw + ":" + gst + ":/usr/lib"
+    env["GST_PLUGIN_PATH"] = env["GST_PLUGIN_SYSTEM_PATH"] = os.path.join(gst, "gstreamer-1.0")
+    env.setdefault("GST_REGISTRY", os.path.join(CACHE_DIR, "wine-steam", "gst-registry.bin"))
     # Vulkan (DXVK للألعاب): Wine هذا يحمّل MoltenVK عبر محمّل Vulkan، وهو يحتاج ملف التعريف كما يضبطه مشغّل Sikarugir.
     # بلاه: «Required Vulkan extension VK_KHR_surface not supported» ← Koumajou: «InitializeEngineGraphics failed».
     icd = os.path.join(os.path.dirname(_steamwin_frameworks()), "Resources", "vulkan", "icd.d", "MoltenVK_icd.json")
