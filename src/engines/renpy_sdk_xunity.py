@@ -346,6 +346,12 @@ def launch_game(entry):
                     return None, NEED_BUILTIN
                 if entry.get("wine_alt") and not find_wine_alt():
                     return None, NEED_WINE_ALT
+                try:  # مكتبات Microsoft تنقص اللعبة (أو أصوات MIDI لـ WOLF): تُثبَّت مرة في بيئتها قبل التشغيل
+                    _w = builtin_wine_for(entry, builtin_ready()[0]) or builtin_ready()[0]
+                    if builtin_package_needs(entry, _w, builtin_game_prefix(entry.get("path") or cwd)):
+                        return None, NEED_WINE_PACKAGES
+                except Exception as ex:  # noqa — الفحص لا يمنع التشغيل أبداً
+                    print("wine packages:", ex)
                 if game_dx_api(entry.get("path") or cwd, t) == "12":
                     return None, "هذه اللعبة تعمل بـ DirectX 12، والمشغّل المدمج يدعم حتى DirectX 11.\n" \
                                  "شغّلها عبر GameHub أو CrossOver (من «طريقة التشغيل» في صفحة اللعبة)."

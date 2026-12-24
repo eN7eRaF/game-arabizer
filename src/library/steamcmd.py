@@ -40,6 +40,17 @@ def steam_needs_windows_copy(g):
     return sys.platform == "darwin" and g.get("store") == "steam" and "windows" in w and "mac" not in w
 
 
+def uses_steamworks(root):
+    """هل اللعبة تستخدم Steamworks (steam_api.dll أو steam_api64.dll)؟ كثير منها يُغلق نفسه بلا برنامج ستيم."""
+    for dp, ds, fs in os.walk(root):
+        if dp[len(root):].count(os.sep) > 4:
+            ds[:] = []
+            continue
+        if any(f.lower() in ("steam_api.dll", "steam_api64.dll") for f in fs):
+            return True
+    return False
+
+
 def install_steamcmd(progress=None, step=print):
     """ينزّل SteamCMD للماك (حوالي 4 ميغابايت، مرة واحدة)، ثم يشغّله مرة ليحدّث نفسه."""
     step("⏳ تحميل SteamCMD من Valve...")

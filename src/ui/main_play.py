@@ -90,6 +90,9 @@ def play(self, p, skip_upd=False, part_ok=False):
                                 "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
                                 lambda: self.play(p, True, True), title="المشغّل المدمج")
         return
+    if err == NEED_WINE_PACKAGES:
+        self.wine_packages_ui(p, None, lambda: self.play(p))
+        return
     if err == NEED_BUILTIN:
         self.install_runtime_ui(install_builtin, "المشغّل المدمج",
                                 "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
@@ -298,6 +301,9 @@ def poll_running(self):
                     pass
             if fatal:
                 QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
+            elif logp and proc.returncode == 0 and time.time() - t0 < 25 and (lib_get(p) or {}).get("steamcmd") \
+                    and uses_steamworks(p):  # حماية ستيم تُغلق اللعبة بلا خطأ حين لا يعمل برنامج ستيم لويندوز
+                QtCore.QTimer.singleShot(0, lambda lp=logp, pp=p: self.steam_drm_hint(pp, 0, self._log_tail(lp)))
             elif logp and proc.returncode not in (0, None) and time.time() - t0 < 25:
                 if not self.wow64_retry(p, logp):
                     QtCore.QTimer.singleShot(0, lambda lp=logp, rc=proc.returncode, pp=p: self.show_launch_failure(lp, rc, pp))
@@ -639,6 +645,16 @@ def show_launch_failure(self, logp, rc, p=None):
         return
     if p and (lib_get(p) or {}).get("steamcmd") and self.steam_drm_hint(p, rc, tail):
         return
+    if p and os.path.basename(logp or "").startswith("builtin_"):  # سجل Wine يقول إن مكتبة ناقصة: نثبّت حزمتها ونعيد
+        try:
+            e = lib_get(p) or {}
+            miss = [n for n in wine_log_package_needs(tail) if n not in wine_packages_installed(builtin_game_prefix(p))
+                    and n not in (e.get("wine_pkgs_skip") or [])]
+        except Exception:  # noqa
+            miss = []
+        if miss:
+            self.wine_packages_ui(p, miss, lambda: self.play(p))
+            return
     box = QtWidgets.QMessageBox(self)
     box.setWindowTitle("أُغلقت اللعبة فوراً")
     box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
@@ -682,3 +698,57 @@ def steam_drm_hint(self, p, rc, tail):
     elif box.clickedButton() is fix:
         self.wine_doctor_ui()
     return True
+
+
+def _log_tail(self, logp, n=2500):
+    try:
+        with open(logp, encoding="utf-8", errors="replace") as f:
+            return f.read()[-n:]
+    except OSError:
+        return ""
+
+
+def wine_packages_ui(self, p, names=None, then=None):
+    """تثبيت مكونات ويندوز للعبة في بيئتها (مرة واحدة)، ثم then (تشغيلها)."""
+    e = lib_get(p) or {}
+    if names is None:
+        r = builtin_ready()
+        if not r:
+            return then() if then else None
+        names = builtin_package_needs(e, builtin_wine_for(e, r[0]) or r[0], builtin_game_prefix(p))
+    if not names:
+        return then() if then else None
+    titles = "، ".join(WINE_PACKAGES[n]["title"] for n in names)
+    self.install_runtime_ui(lambda pr, st: builtin_install_for(p, names, pr, st), "مكونات ويندوز",
+                            "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (e.get("name") or game_name(p), titles),
+                            then, title="المشغّل المدمج")
+
+
+def wine_packages_pick(self, p):
+    """اختيار مكونات ويندوز للعبة يدوياً (حين تحتاج اللعبة مكوناً لا يُكتشف من ملفاتها)."""
+    have = wine_packages_installed(builtin_game_prefix(p))
+    dlg = QtWidgets.QDialog(self)
+    dlg.setWindowTitle("مكونات ويندوز — %s" % game_name(p))
+    lay = QtWidgets.QVBoxLayout(dlg)
+    lay.addWidget(QtWidgets.QLabel("تُثبَّت في بيئة Wine الخاصة بهذه اللعبة فقط، من ملفات Microsoft الرسمية."))
+    boxes = {}
+    for n, pk in WINE_PACKAGES.items():
+        cb = QtWidgets.QCheckBox(pk["title"] + ("  ✔ مثبّت" if n in have else ""))
+        cb.setChecked(n in have)
+        cb.setEnabled(n not in have)
+        lay.addWidget(cb)
+        boxes[n] = cb
+    bb = QtWidgets.QDialogButtonBox()
+    bb.addButton("ثبّت", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+    bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
+    bb.accepted.connect(dlg.accept)
+    bb.rejected.connect(dlg.reject)
+    lay.addWidget(bb)
+    self._wine_pkg_dlg = (dlg, boxes)
+    if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+        return
+    names = [n for n, cb in boxes.items() if cb.isChecked() and n not in have]
+    if names:
+        e = lib_get(p) or {}
+        lib_set(p, wine_pkgs_skip=[x for x in (e.get("wine_pkgs_skip") or []) if x not in names])
+        self.wine_packages_ui(p, names, lambda: self.toast("✔ مكونات ويندوز", "ثُبّتت في بيئة «%s»." % game_name(p)))

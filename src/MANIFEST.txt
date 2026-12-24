@@ -41,6 +41,7 @@ library/dl_engine.py
 library/game_versions.py
 library/shops.py
 runners/wine_nwjs.py
+runners/wine_packages.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
 runners/love_nw_runner.py

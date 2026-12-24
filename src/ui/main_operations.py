@@ -671,6 +671,8 @@ def build_game_menu(self, p, it):
                                       main.refresh_library()))
     if how and how.get("kind") == "win":
         r.addAction("🍷  اختيار تطبيق تشغيل لعبة ويندوز...", lambda *_: main.choose_runner(p, False))
+        if sys.platform == "darwin" and builtin_ready():
+            r.addAction("🧩  مكونات ويندوز (DirectX، Visual C++، أصوات MIDI)…", lambda *_: main.wine_packages_pick(p))
         if "gamehub" in detect_runners():
             r.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
 

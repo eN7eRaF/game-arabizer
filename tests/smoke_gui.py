@@ -530,6 +530,27 @@ def drive():
             w.run_logs.pop(_ug, None)
             app_mod.lib_remove(_ug)
         ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
+        # مكونات ويندوز: سجل Wine يقول «d3dx11_43.dll not found» ← تثبيت حزمتها ثم إعادة التشغيل بلا رسالة خطأ
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Needs DX", "engine": "unity"})
+        app_mod.lib_save(_items)
+        _bl = os.path.join(app_mod.CACHE_DIR, "logs", "builtin_needs_dx.log")
+        with open(_bl, "w", encoding="utf-8") as f_:
+            f_.write('0024:err:module:import_dll Library d3dx11_43.dll (which is needed by L"Z:\\g\\Game.exe") not found\n')
+        _got = []
+        _wu, _pl = w.wine_packages_ui, w.play
+        w.wine_packages_ui = lambda p_, names=None, then=None: _got.append((p_, names, then))
+        try:
+            w.show_launch_failure(_bl, 53, _ug)
+            assert _got and _got[0][1] == ["d3dx11"] and _got[0][2], _got
+            # وزر القائمة: نافذة اختيار المكونات
+            QtCore.QTimer.singleShot(300, lambda: w._wine_pkg_dlg[0].reject())
+            w.wine_packages_pick(_ug)
+            assert set(w._wine_pkg_dlg[1]) == set(app_mod.WINE_PACKAGES), list(w._wine_pkg_dlg[1])
+        finally:
+            w.wine_packages_ui, w.play = _wu, _pl
+            app_mod.lib_remove(_ug)
+        ok("✔ مكونات ويندوز: من سجل Wine تُثبَّت الحزمة الناقصة ثم تُعاد اللعبة")
         # انهيار WoW64 في منتصف اللعب: لا إعادة تشغيل، والمرة القادمة بنسخة Wine الثانية (على الماك)
         _items = app_mod.lib_load()
         _items.append({"path": _ug, "name": "Mid Crash", "engine": "wolf"})
