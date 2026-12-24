@@ -2711,6 +2711,33 @@ class SteamUnifiedLogin(unittest.TestCase):
         self.assertIn(("steam", None), called)
 
 
+class SteamCmdOwnedGames(unittest.TestCase):
+    """قائمة الألعاب من دخول SteamCMD نفسه (licenses_print): بلا صفحة ستيم ولا مفتاح API، ولو كانت قائمتك خاصة.
+    على الماك 5.135.0 فشلت القائمة الخاصة ثم انهارت نافذة صفحة ستيم (web_helper exit=11) فظهرت نافذة مفتاح API."""
+
+    OUT = ("Logging in user 'u' [U:1:12345] to Steam Public...OK\n"
+           "License packageID 0:\n - State   : Active( flags 0 ) - Purchased : Thu Jan  1 03:00:00 1970 in \"US\", Complimentary\n"
+           " - Apps    : 7, 760, (2 in total)\n - Depots  : 0, 1, (2 in total)\n"
+           "License packageID 469:\n - State   : Active( flags 0 ) - Purchased : Sat Jan  5 2019 in \"SA\", Store\n"
+           " - Apps    : 1229880, 1229881, (2 in total)\n"
+           "License packageID 9001:\n - Apps    : 871980, (1 in total)\n")
+
+    def test_parse_licenses(self):
+        self.assertEqual(APP.steamcmd_parse_licenses(self.OUT), ["7", "760", "871980", "1229880", "1229881"])
+
+    def test_owned_games_via_steamcmd(self):
+        info = {"1229880": {"name": "Koumajou Remilia", "type": 0, "works": ["windows"], "deck": 3},
+                "1229881": {"name": "Koumajou Remilia Soundtrack", "type": 4, "works": [], "deck": 0},
+                "871980": {"name": "Digimon World", "type": 0, "works": ["windows"], "deck": 2},
+                "7": {"name": "Steam Client", "type": 6, "works": [], "deck": 0}}
+        with mock.patch.object(APP, "steamcmd_licenses", lambda user: APP.steamcmd_parse_licenses(self.OUT)), \
+                mock.patch.object(APP, "steam_store_items", lambda ids: {i: info[i] for i in ids if i in info}), \
+                mock.patch.object(APP, "steamcmd_user", lambda: "u"):
+            got = APP._steam_owned({"id": "76561197960278073", "via": "steamcmd"})
+        self.assertEqual(sorted((g["id"], g["title"], g["works"]) for g in got),
+                         [("1229880", "Koumajou Remilia", ["windows"]), ("871980", "Digimon World", ["windows"])])
+
+
 class GameRedist(unittest.TestCase):
     """ملفات Microsoft المرفقة مع اللعبة (_CommonRedist في ألعاب ستيم) تُستعمل بدل التحميل."""
 
