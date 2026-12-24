@@ -305,6 +305,35 @@ def game_updates_bg(self, only=None):
             self.bridge.ui.emit(lambda: self._game_updates_found(hits))
     threading.Thread(target=job, daemon=True).start()
 
+def wine_base_bg(self):
+    """يبني البيئة الأساسية لألعاب ويندوز في الخلفية (مرة لكل نسخة Wine). بلا نافذة: إشعار عند الجاهزية فقط."""
+    r = builtin_ready()
+    if getattr(self, "_wbase_busy", False) or not r or not wine_base_due(r[0]):
+        return
+    self._wbase_busy = True
+    logp = os.path.join(CACHE_DIR, "logs", "wine_base.log")
+
+    def job():
+        res = None
+        try:
+            os.makedirs(os.path.dirname(logp), exist_ok=True)
+            with open(logp, "w", encoding="utf-8") as lf:
+                res = wine_base_build(r[0], None, lambda t: (lf.write(t + "\n"), lf.flush()))
+                lf.write(json.dumps(res, ensure_ascii=False) + "\n")
+        except Exception as ex:  # noqa
+            wine_base_mark_failed(r[0], ex)
+            print("wine base:", ex)
+
+        def done():
+            self._wbase_busy = False
+            if res:
+                self.toast("✔ بيئة ألعاب ويندوز جاهزة",
+                           "مكونات ويندوز الشائعة (DirectX وVisual C++) مثبتة مسبقاً: ألعاب ويندوز الجديدة تعمل من أول مرة "
+                           "بلا تحميل قبل التشغيل.")
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
 def new_versions_bg(self, force=False):
     if getattr(self, "_nver_busy", False):
         return

@@ -722,11 +722,35 @@ def steam_windows_download(self, g):
                                 then=lambda: self.steam_windows_download(g), title="ألعاب ستيم لويندوز")
         return
     if not steamcmd_user():
-        self.steam_unified_login(lambda: self.steam_windows_download(g))
+        self.steam_unified_login(lambda: self.steam_windows_download(g), pw_first=True)
         return
     self.dl_boot()
     dl_enqueue(g)
     self._dl_after_enqueue(g)
+
+
+def qr_pixmap(self, text, size):
+    """رمز QR بحجم size نقطة (بدقة الشاشة)، أو None إن لم تتوفر مكتبة segno."""
+    segno = _ensure_module("segno", "segno", lambda *_: None)
+    if segno is None:
+        return None
+    m = [list(r) for r in segno.make(text, error="m", boost_error=False).matrix_iter(border=2)]
+    n = len(m)
+    scr = QtWidgets.QApplication.primaryScreen()
+    dpr = scr.devicePixelRatio() if scr else 1.0
+    px = int(size * dpr)
+    img = QtGui.QImage(px, px, QtGui.QImage.Format.Format_RGB32)
+    img.fill(QtGui.QColor("#ffffff"))
+    p = QtGui.QPainter(img)
+    cell = px / n
+    for y, row in enumerate(m):
+        for x, on in enumerate(row):
+            if on:
+                p.fillRect(QtCore.QRectF(x * cell, y * cell, cell + 0.5, cell + 0.5), QtGui.QColor("#171a21"))
+    p.end()
+    pm = QtGui.QPixmap.fromImage(img)
+    pm.setDevicePixelRatio(dpr)
+    return pm
 
 
 def steam_logo_badge(self, badge, height=22):
@@ -769,14 +793,10 @@ def steam_logo_badge(self, badge, height=22):
     QtCore.QTimer.singleShot(250, poll)
 
 
-def steam_unified_login(self, then=None, page=0):
+def steam_unified_login(self, then=None, page=0, pw_first=False):
     """معالج دخول ستيم على الماك، ثلاث صفحات: (1) حسابك: الاسم وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)،
     (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
     لويندوز والدخول فيه برمز QR. page=2: من أول لعبة محمية. يعيد True إن اكتمل."""
-    if page == 0 and not steamcmd_path():
-        self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز أداة الدخول إلى ستيم (من Valve، مرة واحدة)...",
-                                then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
-        return False
     _cf = load_cfg()
     _cc = qss(_cf.get("theme", "dark"), _cf.get("accent"))[0]
     A = _cc["accent"]
@@ -842,8 +862,38 @@ def steam_unified_login(self, then=None, page=0):
         if ph:
             e.setPlaceholderText(ph)
         return e
-    # الصفحة 1: حسابك
+    # الصفحة 1: حسابك — برمز QR من جوالك (وكيلنا، بلا كلمة مرور)، أو باسم الحساب وكلمة المرور (SteamCMD)
     f1, l1 = card()
+    qbox = QtWidgets.QWidget()
+    qbox.setMinimumHeight(200)
+    ql = QtWidgets.QHBoxLayout(qbox)
+    ql.setContentsMargins(0, 0, 0, 0)
+    ql.setSpacing(18)
+    qr = QtWidgets.QLabel()
+    qr.setObjectName("wizQr")
+    qr.setFixedSize(196, 196)
+    qr.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+    qr.setStyleSheet("background:#ffffff;border-radius:12px;color:#171a21;")
+    ql.addWidget(qr)
+    qtx = QtWidgets.QVBoxLayout()
+    qtx.addWidget(label("ادخل بجوالك", "cardTitle"))
+    qtx.addWidget(label("1.  افتح تطبيق ستيم في جوالك\n2.  اضغط أيقونة الدرع أسفل التطبيق\n3.  امسح هذا الرمز ووافق",
+                        None, True))
+    qst = label("⏳  تجهيز الرمز...", "muted", True)
+    qst.setObjectName("wizQrState")
+    qtx.addWidget(qst)
+    qtx.addStretch(1)
+    ql.addLayout(qtx, 1)
+    l1.addWidget(qbox)
+    pwmode = QtWidgets.QPushButton("أو ادخل باسم الحساب وكلمة المرور")
+    pwmode.setObjectName("wizPwMode")
+    pwmode.setFlat(True)
+    pwmode.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+    pwmode.setStyleSheet("QPushButton{color:%s;text-align:right;border:none;padding:2px;}" % A)
+    l1.addWidget(pwmode)
+    pwbox = QtWidgets.QWidget()
+    pl_ = QtWidgets.QVBoxLayout(pwbox)
+    pl_.setContentsMargins(0, 0, 0, 0)
     form = QtWidgets.QFormLayout()
     form.setSpacing(12)
     user = line("wizUser", ph="اسم الحساب (لا البريد)")
@@ -851,9 +901,11 @@ def steam_unified_login(self, then=None, page=0):
     pw = line("wizPass", True)
     form.addRow("اسم الحساب", user)
     form.addRow("كلمة المرور", pw)
-    l1.addLayout(form)
-    l1.addWidget(label("🔒  كلمة المرور تذهب مباشرة إلى SteamCMD (أداة Valve الرسمية)، والبرنامج لا يحفظها ولا يسجّلها.",
-                       "muted", True))
+    pl_.addLayout(form)
+    pl_.addWidget(label("🔒  كلمة المرور تذهب مباشرة إلى SteamCMD (أداة Valve الرسمية)، والبرنامج لا يحفظها ولا يسجّلها.",
+                        "muted", True))
+    pwbox.setVisible(False)
+    l1.addWidget(pwbox)
     err1 = label("", None, True)
     err1.setStyleSheet("color:#E58A8A;")
     l1.addWidget(err1)
@@ -901,13 +953,100 @@ def steam_unified_login(self, then=None, page=0):
     for x in steps3:
         l3.addWidget(x)
     stack.addWidget(f3)
-    TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «المنصات»، ويسمح بتحميل ألعاب ويندوز على الماك.\n"
-                                "اكتب اسم الحساب (لا البريد) وكلمة المرور."),
+    TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «المنصات» مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
+                                "على الماك. بلا كلمة مرور: وافق من تطبيق ستيم في جوالك."),
               ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
               ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
                                         "مرة واحدة (حوالي 850 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
                                         "بعدها بلا أي دخول."))
-    st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": ""}
+    st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": "", "qr": None, "via": ""}
+
+    def qr_show(url):
+        pm = self.qr_pixmap(url, 180)
+        if pm is None:  # بلا مكتبة الرمز: الرابط نفسه يُفتح من الجوال
+            qr.setText(url)
+            qr.setWordWrap(True)
+        else:
+            qr.setPixmap(pm)
+
+    def qr_start():
+        st["qr"] = None
+        qst.setText("⏳  تجهيز الرمز...")
+
+        def job():
+            try:
+                s_ = steam_qr_begin()
+                err = None
+            except Exception as ex:  # noqa
+                s_, err = None, ex
+
+            def ui():
+                if err is not None:
+                    qst.setText("✘ تعذّر تجهيز الرمز: %s" % friendly_error(err))
+                    return
+                st["qr"] = s_
+                qr_show(s_["url"])
+                qst.setText("📱  بانتظار المسح والموافقة من جوالك...")
+                QtCore.QTimer.singleShot(int(s_["interval"] * 1000), qr_poll)
+            self.bridge.ui.emit(ui)
+        threading.Thread(target=job, daemon=True).start()
+
+    def qr_poll():
+        s_ = st["qr"]
+        if s_ is None or not d.isVisible() or pwbox.isVisible() or st["sid"]:
+            return
+        old = s_["url"]
+
+        def job():
+            try:
+                acc, err = steam_qr_poll(s_), None
+            except Exception as ex:  # noqa
+                acc, err = None, ex
+
+            def ui():
+                if st["qr"] is not s_:
+                    return
+                if err is not None:  # انتهت الجلسة (مثلاً تُرك الرمز طويلاً): رمز جديد
+                    qr_start()
+                    return
+                if acc is None:
+                    if s_["url"] != old:
+                        qr_show(s_["url"])
+                    QtCore.QTimer.singleShot(int(s_["interval"] * 1000), qr_poll)
+                    return
+                st.update(sid=acc["sid"], user=acc["name"], via="agent")
+                qst.setText("✔  دخلت باسم %s — أجلب قائمة ألعابك..." % (acc["name"] or acc["sid"]))
+                agent_list(acc)
+            self.bridge.ui.emit(ui)
+        threading.Thread(target=job, daemon=True).start()
+
+    def agent_list(acc):
+        def job():
+            try:
+                store_logout_list_only("steam")
+                _acc, n = steam_link(acc["sid"], "", via="agent")
+                msg = "✔  دخلت باسم %s — %s لعبة في قائمتك" % (acc["name"] or acc["sid"], "{:,}".format(n))
+            except Exception as ex:  # noqa
+                msg = "✔  دخلت إلى ستيم، لكن تعذّر جلب قائمة ألعابك الآن: %s" % friendly_error(ex)
+
+            def ui():
+                qst.setText(msg)
+                qst.setStyleSheet("color:#8BD5A0;font-weight:600;")
+                nxt.setEnabled(True)
+                self.accounts_after_link()
+            self.bridge.ui.emit(ui)
+        threading.Thread(target=job, daemon=True).start()
+
+    def pw_mode():
+        qbox.setVisible(False)
+        pwmode.setVisible(False)
+        pwbox.setVisible(True)
+        st["qr"] = None
+        nxt.setEnabled(True)
+        user.setFocus()
+    pwmode.clicked.connect(pw_mode)
+    if pw_first:  # تحميل ألعاب ويندوز ما زال عبر SteamCMD: يحتاج دخوله (مرة واحدة)
+        pw_mode()
 
     def mark(i, state):  # حالة سطر في الصفحة 3: wait / now / done
         t = steps3[i].text().split("  ", 1)[-1]
@@ -927,7 +1066,10 @@ def steam_unified_login(self, then=None, page=0):
             dl.setStyleSheet("border-radius:5px;background:%s;" % (A if k_ <= i else "#3a3f47"))
         back.setText("إلغاء" if i == page else "→  رجوع")  # أول صفحة: إلغاء؛ بعدها: رجوع
         nxt.setText("إنهاء  ✔" if i == 2 else "التالي  ←")
-        nxt.setEnabled(i == 0 or (i == 1 and bool(st["sid"])) or (i == 2 and st["s3"] in ("", "done")))
+        nxt.setEnabled((i == 0 and (pwbox.isVisible() or bool(st["sid"]))) or (i == 1 and bool(st["sid"]))
+                       or (i == 2 and st["s3"] in ("", "done")))
+        if i == 0 and not pwbox.isVisible() and not st["sid"] and st["qr"] is None:
+            qr_start()
         if i == 1 and not st["sid"]:
             for w_ in (code, cgo):
                 w_.setVisible(False)
@@ -1068,6 +1210,15 @@ def steam_unified_login(self, then=None, page=0):
     def on_next():
         i = d.property("page")
         if i == 0:
+            if st["via"] == "agent" and st["sid"]:  # دخلت برمز QR: لا صفحة تأكيد
+                go(2)
+                return
+            if not steamcmd_path():  # الدخول بكلمة المرور يحتاج أداة Valve الرسمية (مرة واحدة)
+                d.reject()
+                self.install_runtime_ui(install_steamcmd, "SteamCMD",
+                                        "⏳ تجهيز أداة الدخول إلى ستيم (من Valve، مرة واحدة)...",
+                                        then=lambda: self.steam_unified_login(then), title="الدخول إلى ستيم")
+                return
             if not user.text().strip() or not pw.text():
                 err1.setText("اكتب اسم الحساب وكلمة المرور.")
                 return
@@ -1091,7 +1242,8 @@ def steam_unified_login(self, then=None, page=0):
         elif st["s3"] in ("", "fail"):
             steam3()
     nxt.clicked.connect(on_next)
-    back.clicked.connect(lambda: d.reject() if d.property("page") == page else go(max(page, d.property("page") - 1)))
+    back.clicked.connect(lambda: d.reject() if d.property("page") == page else
+                         go(0 if st["via"] == "agent" else max(page, d.property("page") - 1)))
     pw.returnPressed.connect(on_next)
     if page == 2:
         st["user"] = steamcmd_user()

@@ -648,6 +648,10 @@ def run_windows_exe(exe, kind, tool, root=None):
         dx = game_dx_api(root or cwd, exe)
         prefix = builtin_game_prefix(root or cwd)
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        try:  # لعبة جديدة تبدأ من البيئة الأساسية الجاهزة (wine_base.py) بدل بيئة فارغة
+            wine_seed_prefix(prefix, wine)
+        except Exception as ex:  # noqa
+            print("wine base seed:", ex)
         env["WINEPREFIX"] = prefix
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً

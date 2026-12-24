@@ -154,7 +154,7 @@ def dl_finished(self, key, path, msg, root):
         self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
     elif msg == "LOGIN":  # SteamCMD لا يحتفظ بدخول الحساب: نافذة الدخول، ثم يكمل التحميل
         steamcmd_logout()  # الدخول المحفوظ انتهى: دخول جديد
-        self.steam_unified_login(lambda: self.dl_resume(key))
+        self.steam_unified_login(lambda: self.dl_resume(key), pw_first=True)
     elif msg == "BROWSER":
         self.dl_open_browser(key)
     elif msg == "RELINK":

@@ -1808,7 +1808,7 @@ def drive():
             assert w.stores_action_text(g_) == "حمّل نسخة ويندوز", w.stores_action_text(g_)
             _seen = []
             w.install_runtime_ui = lambda inst, what, msg, then=None, title="": _seen.append(("install", what))
-            w.steam_unified_login = lambda then=None: _seen.append(("login",))
+            w.steam_unified_login = lambda then=None, pw_first=False: _seen.append(("login",))
             _sp, _su = app_mod.steamcmd_path, app_mod.steamcmd_user
             app_mod.steamcmd_path = lambda: None
             w.store_action(g_)
@@ -1843,7 +1843,16 @@ def drive():
             os.chmod(_fsh, 0o755)
             _sv = {n_: getattr(app_mod, n_) for n_ in ("steamcmd_path", "steam_link", "steamwin_installed",
                                                        "install_steamwin", "steamwin_start", "steamwin_logged_in",
-                                                       "steamwin_set_user", "store_logout_list_only")}
+                                                       "steamwin_set_user", "store_logout_list_only", "steam_qr_begin",
+                                                       "steam_qr_poll")}
+            _qr = {"polls": 0, "ok": False}
+            app_mod.steam_qr_begin = lambda: {"url": "https://s.team/q/1/4294", "client_id": "1", "request_id": "r",
+                                              "interval": 0.2}
+
+            def _qpoll(s_):
+                _qr["polls"] += 1
+                return {"sid": "76561198138123739", "name": "abukarar"} if _qr["ok"] and _qr["polls"] > 2 else None
+            app_mod.steam_qr_poll = _qpoll
             app_mod.store_logout_list_only = lambda kind: None  # حساب Steam الوهمي للخطوات التالية يبقى
             _links, _sw = [], {"inst": False, "logged": "", "started": []}
             app_mod.steamcmd_path = lambda: _fsh
@@ -1875,6 +1884,7 @@ def drive():
                     d_.grab().save(os.path.join(os.environ["SMOKE_SHOTS"], "wizard_p%d_s%d.png" % (pg, _step["n"])))
                 nxt = d_.findChild(QtWidgets.QPushButton, "wizNext")
                 if pg == 0 and _step["n"] == 0:
+                    d_.findChild(QtWidgets.QPushButton, "wizPwMode").click()  # الدخول بكلمة المرور (SteamCMD)
                     _pm = d_.findChild(QtWidgets.QLabel, "steamLogo").pixmap()
                     assert _pm is not None and not _pm.isNull(), "شعار ستيم لم يظهر في المعالج"
                     assert round(_pm.width() / _pm.devicePixelRatio()) == 88, _pm.width()  # بنسبته الأصلية
@@ -1926,6 +1936,47 @@ def drive():
             finally:
                 app_mod.steamcmd_logout()
             ok("✔ معالج دخول ستيم: حسابك ← تأكيد الدخول ← ستيم لويندوز جاهز")
+            # الدخول برمز QR (وكيلنا): بلا كلمة مرور ولا صفحة تأكيد، والقائمة من GetOwnedGames
+            _qr.update(ok=True, polls=0)
+            _step2 = {"n": 0}
+            app_mod.steam_qr_begin = lambda: {"url": "https://s.team/q/1/4294", "client_id": "1", "request_id": "r",
+                                              "interval": 0.2}
+            app_mod.steam_qr_poll = _qpoll
+            app_mod.store_logout_list_only = lambda kind: None
+            app_mod.steam_link = lambda sid, key="", cookie=None, via=None: (_links.append((sid, via)) or
+                                                                             ({"id": sid, "name": "abukarar"}, 1397))
+            app_mod.steamwin_installed = lambda: True
+            app_mod.steamwin_logged_in = lambda: "76561198138123739"
+
+            def _drive2():
+                d_ = getattr(w, "_steam_login_dlg", None)
+                if d_ is None or not d_.isVisible():
+                    return
+                pg = d_.property("page")
+                nxt = d_.findChild(QtWidgets.QPushButton, "wizNext")
+                if pg == 0 and _step2["n"] == 0 and nxt.isEnabled():
+                    assert "لعبة في قائمتك" in d_.findChild(QtWidgets.QLabel, "wizQrState").text()
+                    assert not d_.findChild(QtWidgets.QLineEdit, "wizUser").isVisible(), "نموذج كلمة المرور ظهر"
+                    nxt.click()
+                    _step2["n"] = 1
+                elif pg == 2 and _step2["n"] == 1 and nxt.isEnabled():
+                    nxt.click()
+                    _step2["n"] = 2
+            _tm2 = QtCore.QTimer()
+            _tm2.timeout.connect(_drive2)
+            _tm2.start(150)
+            QtCore.QTimer.singleShot(20000, lambda: w._steam_login_dlg.reject() if w._steam_login_dlg.isVisible() else None)
+            QtWidgets.QDialog.exec = _real_exec
+            try:
+                _r2 = w.steam_unified_login()
+            finally:
+                QtWidgets.QDialog.exec = _ex
+                _tm2.stop()
+                for n_, f_ in _sv.items():
+                    setattr(app_mod, n_, f_)
+            assert _r2 is True and _step2["n"] == 2, ("معالج QR لم يكتمل", _step2)
+            assert ("76561198138123739", "agent") in _links, _links
+            ok("✔ دخول ستيم برمز QR: بلا كلمة مرور، ثم ستيم لويندوز")
         w.stores_search.setText("zzz")
         yield 100
         assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"

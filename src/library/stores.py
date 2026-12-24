@@ -123,6 +123,7 @@ def store_logout(kind):
         _store_set(kind, None)
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
         steamcmd_logout()
+        steam_agent_logout()
     for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
         try:
             if f:
@@ -353,6 +354,17 @@ def _steam_owned_cmd():
 
 
 def _steam_owned(acc):
+    if acc.get("via") == "agent":  # وكيلنا (دخول QR): كل الألعاب مع وقت اللعب وآخر تشغيل
+        try:
+            out = steam_agent_owned()
+        except StoreError as e:
+            if str(e) == "LOGIN":
+                raise StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")
+            raise
+        pl = steam_platforms([g["id"] for g in out])
+        for g in out:
+            g["works"], g["deck"] = pl.get(g["id"], ([], 0))
+        return out
     if acc.get("via") == "steamcmd":  # الدخول الموحّد على الماك
         try:
             return _steam_owned_cmd()
