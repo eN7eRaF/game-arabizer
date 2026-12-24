@@ -729,6 +729,46 @@ def steam_windows_download(self, g):
     self._dl_after_enqueue(g)
 
 
+def steam_logo_badge(self, badge, height=22):
+    """يضع شعار ستيم الرسمي في الشارة بدقة الشاشة (Retina)، ويبقي الكلمة إن لم يتوفر الشعار."""
+    def show(path):
+        rd = QtGui.QImageReader(path)
+        sz = rd.size()
+        if not sz.isValid() or sz.height() <= 0:
+            return False
+        dpr = max(1.0, badge.devicePixelRatioF())
+        w = round(sz.width() * height / sz.height())
+        rd.setScaledSize(QtCore.QSize(round(w * dpr), round(height * dpr)))
+        img = rd.read()
+        if img.isNull():
+            return False
+        pm = QtGui.QPixmap.fromImage(img)
+        pm.setDevicePixelRatio(dpr)
+        badge.setPixmap(pm)
+        badge.setToolTip("Steam")
+        badge.setAccessibleName("Steam")
+        return True
+    p = steam_logo_file()
+    if p and show(p):
+        return
+    got = {}
+    threading.Thread(target=lambda: got.setdefault("p", fetch_steam_logo()), daemon=True).start()
+    tries = [0]
+
+    def poll():
+        tries[0] += 1
+        if "p" in got:
+            if got["p"]:
+                try:
+                    show(got["p"])
+                except RuntimeError:  # أُغلقت النافذة
+                    pass
+            return
+        if tries[0] < 40:
+            QtCore.QTimer.singleShot(250, poll)
+    QtCore.QTimer.singleShot(250, poll)
+
+
 def steam_unified_login(self, then=None, page=0):
     """معالج دخول ستيم على الماك، ثلاث صفحات: (1) حسابك: الاسم وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)،
     (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
@@ -760,8 +800,10 @@ def steam_unified_login(self, then=None, page=0):
     v.addLayout(hdr)
     top = QtWidgets.QHBoxLayout()
     badge = QtWidgets.QLabel("Steam")
-    badge.setStyleSheet("background:#1b2838;color:#c7d5e0;border-radius:12px;padding:10px 12px;font-weight:700;")
+    badge.setObjectName("steamLogo")
+    badge.setStyleSheet("background:#171a21;color:#c7d5e0;border-radius:12px;padding:10px 16px;font-weight:700;")
     top.addWidget(badge)
+    self.steam_logo_badge(badge)
     title = label("", "h1")
     top.addWidget(title)
     top.addStretch(1)
@@ -853,8 +895,8 @@ def steam_unified_login(self, then=None, page=0):
     pb.setFixedHeight(10)
     pb.setVisible(False)
     l3.addWidget(pb)
-    steps3 = [label(t, None, True) for t in ("تحميل ستيم لويندوز وتثبيته",
-                                             "امسح رمز QR في نافذة ستيم التي ستُفتح، أو وافق من جوالك",
+    STEP3_QR = "امسح رمز QR في نافذة ستيم التي ستُفتح، أو وافق من جوالك"
+    steps3 = [label(t, None, True) for t in ("تحميل ستيم لويندوز وتثبيته", STEP3_QR,
                                              "ستيم لويندوز جاهز للألعاب المحمية")]
     for x in steps3:
         l3.addWidget(x)
@@ -863,7 +905,7 @@ def steam_unified_login(self, then=None, page=0):
                                 "اكتب اسم الحساب (لا البريد) وكلمة المرور."),
               ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
               ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
-                                        "مرة واحدة (حوالي 200 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
+                                        "مرة واحدة (حوالي 850 ميغابايت)، ثم تدخل فيه برمز QR من جوالك، فتعمل كل الألعاب "
                                         "بعدها بلا أي دخول."))
     st = {"lg": None, "sid": None, "phase": "", "s3": "", "user": ""}
 
@@ -1002,7 +1044,19 @@ def steam_unified_login(self, then=None, page=0):
     def poll():
         if not d.isVisible():
             return
+        upd = steamwin_update_progress()
+        if upd:  # ستيم يحدّث نفسه أول مرة (حوالي 600 ميغابايت على جهاز المستخدم) قبل نافذة الدخول
+            steps3[1].setText("⏳  ستيم يحدّث نفسه قبل فتح نافذة الدخول: %d من %d ميغابايت" % (upd[0] // 1024,
+                                                                                         upd[1] // 1024))
+            pb.setVisible(True)
+            pb.setRange(0, 100)
+            pb.setValue(int(upd[0] * 100 / max(upd[1], 1)))
+        elif st.get("upd"):
+            pb.setVisible(False)
+            steps3[1].setText("⏳  " + STEP3_QR)
+        st["upd"] = bool(upd)
         if steamwin_logged_in():
+            pb.setVisible(False)
             for k_ in range(3):
                 mark(k_, "done")
             st["s3"] = "done"

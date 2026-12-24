@@ -83,6 +83,11 @@ def steamwin_env():
     env["WINEPREFIX"] = steamwin_prefix()
     env.pop("WINEDLLOVERRIDES", None)
     env["DYLD_FALLBACK_LIBRARY_PATH"] = _steamwin_frameworks() + ":/usr/lib"
+    # Vulkan (DXVK للألعاب): Wine هذا يحمّل MoltenVK عبر محمّل Vulkan، وهو يحتاج ملف التعريف كما يضبطه مشغّل Sikarugir.
+    # بلاه: «Required Vulkan extension VK_KHR_surface not supported» ← Koumajou: «InitializeEngineGraphics failed».
+    icd = os.path.join(os.path.dirname(_steamwin_frameworks()), "Resources", "vulkan", "icd.d", "MoltenVK_icd.json")
+    env["VK_DRIVER_FILES"] = env["VK_ICD_FILENAMES"] = icd
+    env.setdefault("MVK_CONFIG_RESUME_LOST_DEVICE", "1")
     env.setdefault("WINEDEBUG", "-all")
     return env
 
@@ -257,7 +262,11 @@ def steamwin_adopt(game_dir, appid):
     if os.path.islink(link) and os.path.realpath(link) != os.path.realpath(game_dir):
         os.remove(link)
     if not os.path.lexists(link):
-        os.symlink(os.path.abspath(game_dir), link)
+        try:
+            os.symlink(os.path.abspath(game_dir), link)
+        except FileExistsError:  # تشغيلتان معاً (جهاز المستخدم 5.137.1): الأخرى أنشأته
+            if os.path.realpath(link) != os.path.realpath(game_dir):
+                raise
     dst = os.path.join(apps, "appmanifest_%s.acf" % appid)
     if not os.path.isfile(dst):
         with open(dst, "w", encoding="utf-8") as f:
@@ -307,15 +316,55 @@ def steamwin_registered(appid):
                for v in lf.values())
 
 
-def steamwin_start(args=(), log=None):
-    """يشغّل ستيم لويندوز (إن كان يعمل، يمرر له الأمر ويخرج). يعيد Popen."""
+def steamwin_quit_after_update():
+    """ستيم حدّث نفسه ثم لم يُفتح؟ (آخر تشغيلة في bootstrap_log تنتهي بـ «Update complete, launching Steam...»)"""
+    try:
+        with open(os.path.join(steamwin_dir(), "logs", "bootstrap_log.txt"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 8192))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    i = tail.rfind("Startup")
+    j = tail.rfind("Update complete, launching Steam")
+    return j > i >= 0 or (j >= 0 and i < 0)
+
+
+def steamwin_update_progress():
+    """(المحمّل، الكل) بالكيلوبايت إن كان ستيم يحدّث نفسه الآن (آخر سطر في bootstrap_log)، وإلا None."""
+    try:
+        with open(os.path.join(steamwin_dir(), "logs", "bootstrap_log.txt"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 600))
+            last = f.read().decode("utf-8", "replace").strip().splitlines()[-1:]
+    except (OSError, IndexError):
+        return None
+    m = re.search(r"Downloading update \(([\d,]+) of ([\d,]+) KB\)", last[0] if last else "")
+    return (int(m.group(1).replace(",", "")), int(m.group(2).replace(",", ""))) if m else None
+
+
+STEAMWIN_RELAUNCHES = 3  # على جهاز المستخدم: تحديثان (win32 ثم win64) قبل أن يفتح
+
+
+def steamwin_start(args=(), log=None, _n=0):
+    """يشغّل ستيم لويندوز (إن كان يعمل، يمرر له الأمر ويخرج). يعيد Popen.
+    بعد تحديثه الذاتي يكتب ستيم «launching Steam...» ثم لا يُفتح تحت Wine (5.137.1 على جهاز المستخدم): يُعاد تشغيله
+    بالأمر نفسه حتى يفتح."""
     import subprocess
-    if _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
+    if _n == 0 and _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
         steamwin_shutdown()
     cmd, env = steamwin_command(args)
     out = open(log, "a", encoding="utf-8", errors="replace") if log else subprocess.DEVNULL
-    return subprocess.Popen(cmd, cwd=steamwin_dir(), env=env, stdout=out, stderr=subprocess.STDOUT,
+    proc = subprocess.Popen(cmd, cwd=steamwin_dir(), env=env, stdout=out, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True)
+
+    def watch():
+        proc.wait()
+        time.sleep(8)  # المحدِّث يطلق نسخة جديدة إن نجح؛ أمهلها تكتب «Startup»
+        if _n < STEAMWIN_RELAUNCHES and steamwin_quit_after_update():
+            steamwin_start(args, log, _n + 1)
+    threading.Thread(target=watch, daemon=True).start()
+    return proc
 
 
 def steamwin_launch(root, appid, log=None):
@@ -324,3 +373,39 @@ def steamwin_launch(root, appid, log=None):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
     return steamwin_start(["-silent", "-applaunch", str(appid)], log)
+
+
+# شعار ستيم الرسمي (طلب المستخدم 2026-12-24 بدل كلمة «Steam»): يُستعمل كما هو من خادم Valve نفسه (لا نرسمه ولا
+# نعدّله، كما تطلب إرشادات Valve: «Use only approved Valve artwork»)، ويُحفظ مرة. بلا إنترنت تبقى الكلمة.
+STEAM_LOGO_URL = "https://store.cloudflare.steamstatic.com/public/shared/images/header/logo_steam.svg"
+
+
+def steam_logo_file():
+    """مسار الشعار المحفوظ إن كان SVG سليماً، وإلا None."""
+    p = os.path.join(CACHE_DIR, "steam_logo.svg")
+    try:
+        with open(p, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return None
+    return p if b"<svg" in head else None
+
+
+def fetch_steam_logo():
+    """ينزّل الشعار مرة (يُستدعى في خيط)؛ يعيد مساره أو None."""
+    if steam_logo_file():
+        return steam_logo_file()
+    p = os.path.join(CACHE_DIR, "steam_logo.svg")
+    try:
+        req = urllib.request.Request(STEAM_LOGO_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = r.read(200000)
+        if b"<svg" not in data[:4096]:
+            return None
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(p + ".part", "wb") as f:
+            f.write(data)
+        os.replace(p + ".part", p)
+    except Exception:
+        return None
+    return steam_logo_file()
