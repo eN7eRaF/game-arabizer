@@ -346,6 +346,8 @@ def launch_game(entry):
                     return None, NEED_BUILTIN
                 if entry.get("wine_alt") and not find_wine_alt():
                     return None, NEED_WINE_ALT
+                if entry.get("steamcmd") and entry.get("appid") and uses_steamworks(entry.get("path") or cwd):
+                    return None, NEED_STEAMWIN  # محمية بستيم: تُشغَّل من ستيم لويندوز داخل المشغّل المدمج
                 try:  # مكتبات Microsoft تنقص اللعبة (أو أصوات MIDI لـ WOLF): تُثبَّت مرة في بيئتها قبل التشغيل
                     _w = builtin_wine_for(entry, builtin_ready()[0]) or builtin_ready()[0]
                     if builtin_package_needs(entry, _w, builtin_game_prefix(entry.get("path") or cwd)):

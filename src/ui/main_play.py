@@ -90,6 +90,9 @@ def play(self, p, skip_upd=False, part_ok=False):
                                 "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
                                 lambda: self.play(p, True, True), title="المشغّل المدمج")
         return
+    if err == NEED_STEAMWIN:
+        self.steamwin_play(p)
+        return
     if err == NEED_WINE_PACKAGES:
         self.wine_packages_ui(p, None, lambda: self.play(p))
         return
@@ -752,3 +755,55 @@ def wine_packages_pick(self, p):
         e = lib_get(p) or {}
         lib_set(p, wine_pkgs_skip=[x for x in (e.get("wine_pkgs_skip") or []) if x not in names])
         self.wine_packages_ui(p, names, lambda: self.toast("✔ مكونات ويندوز", "ثُبّتت في بيئة «%s»." % game_name(p)))
+
+
+def steamwin_play(self, p):
+    """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
+    e = lib_get(p) or {}
+    if not steamwin_installed():
+        self.install_runtime_ui(install_steamwin, "ستيم لويندوز",
+                                "⏳ «%s» محمية بستيم، فلا تعمل إلا وبرنامج ستيم يعمل معها: تجهيز ستيم لويندوز داخل "
+                                "المشغّل المدمج (مرة واحدة)..." % (e.get("name") or game_name(p)),
+                                lambda: self.steamwin_play(p), title="ستيم لويندوز")
+        return
+    if not steamwin_logged_in():
+        try:
+            steamwin_start([], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+        except Exception as ex:  # noqa
+            QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل ستيم لويندوز: %s" % ex)
+            return
+        QtWidgets.QMessageBox.information(
+            self, "ستيم لويندوز",
+            "فُتحت نافذة ستيم لويندوز (قد يحدّث نفسه أول مرة، دقيقة أو دقيقتين).\n\n"
+            "سجّل الدخول فيها مرة واحدة — الأسهل: رمز QR تمسحه بتطبيق ستيم في جوالك — وفعّل «تذكّرني».\n"
+            "بعد الدخول اضغط «العب» مرة أخرى.")
+        return
+    r = builtin_ready()
+    if not r:
+        return self.play(p)
+    wine = builtin_wine_for(e, r[0]) or r[0]
+    needs = builtin_package_needs(e, wine, steamwin_prefix())
+    if needs:
+        self.install_runtime_ui(lambda pr, st: wine_install_packages(wine, steamwin_prefix(), needs, pr, st, p),
+                                "مكونات ويندوز", "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (
+                                    e.get("name") or game_name(p), "، ".join(WINE_PACKAGES[n]["title"] for n in needs)),
+                                lambda: self.steamwin_play(p), title="ستيم لويندوز")
+        return
+    self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
+
+    def job():
+        err = None
+        try:
+            steamwin_launch(p, e["appid"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+            lib_set(p, last_played=time.time())
+        except Exception as ex:  # noqa
+            err = friendly_error(ex)
+
+        def done():
+            if err:
+                QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل اللعبة من ستيم: %s" % err)
+            else:
+                self.toast("▶ «%s» تعمل عبر ستيم لويندوز" % (e.get("name") or game_name(p)),
+                           "ستيم يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.")
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
