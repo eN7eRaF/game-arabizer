@@ -43,3 +43,34 @@ def launch_history_add(root, item):
     h = (lc.get("history") or []) + [dict(item, t=item.get("t") or time.time())]
     lc["history"] = h[-LAUNCH_HISTORY_MAX:]
     lib_set(root, launch_props=lc)
+
+
+def _join_overrides(*parts):
+    return ";".join(p for p in parts if p)
+
+
+def launch_env(profile, base_env, dx, stack_dir):
+    """(env، قائمة WINEDLLOVERRIDES المضافة، مكتبات تُنسخ إلى البيئة [(المصدر، system32|syswow64)]).
+    الرسوميات: DXVK لـ DirectX 10/11 افتراضياً (كما قبل 5.141.0)، ومكتبات Wine نفسها لغيرها.
+    stack_dir: مجلد مكتبات الطريقة المختارة (DXVK الآن)."""
+    env = fna_keyboard_env(dict(base_env))
+    added = []
+    g = profile.get("graphics") or "auto"
+    stack = ("dxvk" if dx == "11" else None) if g == "auto" else (None if g == "wined3d" else g)
+    copies = []
+    if stack == "dxvk" and stack_dir:
+        added.append("%s=n,b" % ",".join(DXVK_DLLS))
+        env.setdefault("DXVK_ASYNC", "1")  # أقل تقطيعاً أثناء بناء المظللات أول مرة
+        copies = [(os.path.join(stack_dir, arch, n + ".dll"), sub) for arch, sub in (("x64", "system32"),
+                                                                                      ("x32", "syswow64"))
+                  for n in DXVK_DLLS]
+    user_ovr = ["%s=%s" % (k, v) for k, v in (profile.get("dll_overrides") or {}).items()]
+    # الرسوميات قبل ما في البيئة (كما كان)، وما اختاره اللاعب بعده فيغلبه Wine (آخر قيمة للمكتبة هي المعتمدة)
+    env["WINEDLLOVERRIDES"] = _join_overrides(*(added + [env.get("WINEDLLOVERRIDES", "")] + user_ovr))
+    added += user_ovr
+    for k, v in (profile.get("env") or {}).items():
+        env[str(k)] = str(v)
+    wine_no_debugger(env)
+    if not env["WINEDLLOVERRIDES"]:
+        env.pop("WINEDLLOVERRIDES")
+    return env, added, copies

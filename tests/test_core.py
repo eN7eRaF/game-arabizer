@@ -8525,5 +8525,36 @@ class LaunchProfile(unittest.TestCase):
         self.assertEqual(h[-1]["n"], 11)
 
 
+class LaunchEnv(unittest.TestCase):
+    """5.141.0: بيئة تشغيل ألعاب ويندوز تُبنى في مكان واحد (launch_env) من ملف التشغيل."""
+
+    def _env(self, profile=None, dx="11", base=None):
+        return APP.launch_env(profile or dict(APP.LAUNCH_DEFAULTS), dict(base or {}), dx, "/dxvk")
+
+    def test_default_dx11_is_dxvk_as_today(self):
+        env, ovr, copies = self._env(base={"WINEDLLOVERRIDES": "winhttp=n,b"})
+        self.assertEqual(env["WINEDLLOVERRIDES"], "dxgi,d3d11,d3d10core=n,b;winhttp=n,b;winedbg.exe=d")
+        self.assertEqual(env["DXVK_ASYNC"], "1")
+        self.assertEqual(env["FNA_KEYBOARD_USE_SCANCODES"], "1")
+        self.assertEqual(copies, [("/dxvk/x64/%s.dll" % n, "system32") for n in APP.DXVK_DLLS]
+                         + [("/dxvk/x32/%s.dll" % n, "syswow64") for n in APP.DXVK_DLLS])
+
+    def test_dx9_no_dxvk(self):
+        env, ovr, copies = self._env(dx="9")
+        self.assertEqual(copies, [])
+        self.assertNotIn("dxgi", env.get("WINEDLLOVERRIDES", ""))
+        self.assertNotIn("DXVK_ASYNC", env)
+
+    def test_user_env_and_overrides_applied(self):
+        prof = dict(APP.LAUNCH_DEFAULTS, env={"FOO": "1"}, dll_overrides={"xinput1_3": "n,b"})
+        env, ovr, copies = self._env(prof)
+        self.assertEqual(env["FOO"], "1")
+        self.assertIn("xinput1_3=n,b", env["WINEDLLOVERRIDES"])
+
+    def test_args_end_command(self):
+        sh = APP.builtin_command("/w/wine", "/dx", "/g/G.exe", "/pre", "9", copy_dlls=[], args="-windowed -nosplash")[-1]
+        self.assertTrue(sh.rstrip().endswith("'/g/G.exe' '-windowed' '-nosplash'"), sh)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
