@@ -423,6 +423,13 @@ def _exe_score(path, root):
 NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron", "love")
 
 
+def _mac_steam_owns(root):
+    """هل اللعبة في مكتبة برنامج ستيم للماك؟ ألعاب ويندوز (SteamCMD أو ستيم لويندوز في ~/Games/Steam) ليست فيها:
+    فتحها بـ steam://rungameid كان يشغّل ستيم الماك بلا فائدة (Bloodstained، 5.139.0) بدل ستيم لويندوز."""
+    mac = os.path.realpath(os.path.expanduser("~/Library/Application Support/Steam")) + os.sep
+    return os.path.realpath(root).startswith(mac)
+
+
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
     root = os.path.abspath(entry.get("path", ""))
@@ -468,7 +475,7 @@ def find_launch(entry):
         if entry.get("runner") == "gamehub":  # اختيار قديم «لعبة ويندوز عبر GameHub»: نعود للتشغيل الأصلي
             entry["runner"], entry["native"] = None, None
     appid = entry.get("appid") or steam_info(root)[0]
-    if appid and entry.get("launch") != "direct":
+    if appid and entry.get("launch") != "direct" and (sys.platform != "darwin" or _mac_steam_owns(root)):
         return {"kind": "steam", "target": appid}
     if not os.path.isdir(root):
         return None

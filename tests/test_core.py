@@ -2766,6 +2766,29 @@ class DownloadTruncated(unittest.TestCase):
         self.assertEqual(os.path.getsize(dest), 100)
 
 
+class MacSteamOnlyForMacLibrary(unittest.TestCase):
+    """جهاز المستخدم (5.139.0): «العب» في Bloodstained (حمّلها ستيم لويندوز إلى ~/Games/Steam) فتح ستيم الماك
+    بـ steam://rungameid وبقي «جاري التشغيل». ألعاب ويندوز تمر بالمشغّل المدمج وستيم لويندوز."""
+    def test_windows_game_with_appid_not_sent_to_mac_steam(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        open(os.path.join(d, "Game.exe"), "wb").close()
+        with open(os.path.join(d, "steam_appid.txt"), "w") as f:
+            f.write("838310")
+        with mock.patch.object(APP.sys, "platform", "darwin"):
+            how = APP.find_launch({"path": d, "appid": "838310"})
+        self.assertNotEqual((how or {}).get("kind"), "steam")
+
+    def test_mac_steam_library_game_still_via_steam(self):
+        lib = os.path.join(HOME, "Library", "Application Support", "Steam", "steamapps", "common", "X")
+        os.makedirs(lib, exist_ok=True)
+        self.addCleanup(shutil.rmtree, os.path.join(HOME, "Library"), True)
+        with mock.patch.object(APP.sys, "platform", "darwin"), \
+                mock.patch.object(APP.os.path, "expanduser", lambda p: p.replace("~", HOME)):
+            how = APP.find_launch({"path": lib, "appid": "10"})
+        self.assertEqual(how, {"kind": "steam", "target": "10"})
+
+
 class WineBase(unittest.TestCase):
     """البيئة الأساسية الجاهزة (طلب المستخدم 2026-12-25): مكونات ويندوز الشائعة تُبنى مرة، وكل لعبة جديدة تبدأ
     بنسخة منها، فلا تطلب ملفات قبل أول تشغيل (Blazing Aries: تحميل ثم «الملفات غير متطابقة» ثم شاشة سوداء)."""
@@ -3008,6 +3031,34 @@ class SteamForWindows(unittest.TestCase):
                 APP.steamwin_download({"id": "1", "title": "x", "dest": os.path.join(HOME, "Games", "Steam", "x")},
                                       lambda: False)
         self.assertEqual(str(cm.exception), "LOGIN")
+
+    def test_launch_retries_when_steam_stuck(self):
+        """ستيم عالق: الأمر لا يظهر في console_log ← إعادة تشغيل ستيم وإرسال الأمر مرة ثانية."""
+        os.makedirs(os.path.join(self.steam, "logs"), exist_ok=True)
+        cl = os.path.join(self.steam, "logs", "console_log.txt")
+        open(cl, "w").write("[old] ExecCommandLine: steam.exe -applaunch 838310\n")
+        starts, downs = [], []
+        clock = [0.0]
+        with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
+                mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
+                mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(1)), \
+                mock.patch.object(APP.time, "time", lambda: clock[0]), \
+                mock.patch.object(APP.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            APP.steamwin_launch(self.game, "838310", wait=5)
+        self.assertEqual(len(starts), 2)  # الأمر القديم في السجل لا يُحسب
+        self.assertEqual(downs, [1])
+        starts.clear()
+        downs.clear()
+
+        def start(args, log=None):
+            open(cl, "a").write("ExecCommandLine: steam.exe -silent -applaunch 838310\n")
+            starts.append(args)
+        with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
+                mock.patch.object(APP, "steamwin_start", start), \
+                mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(1)), \
+                mock.patch.object(APP.time, "sleep", lambda s: None):
+            APP.steamwin_launch(self.game, "838310", wait=5)
+        self.assertEqual((len(starts), downs), (1, []))
 
     def _bootlog(self, text):
         os.makedirs(os.path.join(self.steam, "logs"), exist_ok=True)
