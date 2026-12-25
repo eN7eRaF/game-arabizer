@@ -8658,5 +8658,51 @@ class GraphicsStacks(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class LaunchPerformance(unittest.TestCase):
+    """5.141.0: Msync (حين يدعمه Wine)، وعدّاد الأداء، وحد الإطارات لكل طريقة رسوميات."""
+
+    def _env(self, stack, wine="/w/bin/wine", **prof):
+        return APP.launch_env(dict(APP.LAUNCH_DEFAULTS, **prof), {}, "11", "/s", stack, wine=wine)[0]
+
+    def test_msync_only_when_supported(self):
+        with mock.patch.object(APP, "wine_supports_msync", lambda w: True):
+            self.assertEqual(self._env("dxvk").get("WINEMSYNC"), "1")
+            self.assertNotIn("WINEMSYNC", self._env("dxvk", msync=False))
+        with mock.patch.object(APP, "wine_supports_msync", lambda w: False):
+            self.assertNotIn("WINEMSYNC", self._env("dxvk"))
+            self.assertNotIn("WINEMSYNC", self._env("dxvk", msync=True))  # Wine لا يدعمه: لا نفرضه فيتعطل
+
+    def test_wine_supports_msync_reads_ntdll(self):
+        d = tempfile.mkdtemp(prefix="wine-")
+        try:
+            os.makedirs(os.path.join(d, "bin"))
+            os.makedirs(os.path.join(d, "lib", "wine", "x86_64-unix"))
+            open(os.path.join(d, "bin", "wine"), "w").close()
+            nt = os.path.join(d, "lib", "wine", "x86_64-unix", "ntdll.so")
+            open(nt, "wb").write(b"\x00junk\x00msync_init\x00")
+            self.assertTrue(APP.wine_supports_msync(os.path.join(d, "bin", "wine")))
+            open(nt, "wb").write(b"\x00nothing here\x00")
+            APP._MSYNC_CACHE.clear()
+            self.assertFalse(APP.wine_supports_msync(os.path.join(d, "bin", "wine")))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+            APP._MSYNC_CACHE.clear()
+
+    def test_steam_wine_gets_msync(self):
+        with mock.patch.object(APP, "steamwin_wine", lambda: "/ws/bin/wine"), \
+                mock.patch.object(APP, "wine_supports_msync", lambda w: w == "/ws/bin/wine"):
+            self.assertEqual(APP.steamwin_command(["-silent"])[1].get("WINEMSYNC"), "1")
+
+    def test_hud_var_per_stack(self):
+        self.assertEqual(self._env("dxvk", hud=True).get("DXVK_HUD"), "fps")
+        self.assertEqual(self._env("dxmt", hud=True).get("MTL_HUD_ENABLED"), "1")
+        self.assertNotIn("DXVK_HUD", self._env("dxvk"))
+
+    def test_fps_limit(self):
+        self.assertEqual(self._env("dxvk", fps_limit=60).get("DXVK_FRAME_RATE"), "60")
+        self.assertIn("d3d11.preferredMaxFrameRate=30;", self._env("dxmt", fps_limit=30).get("DXMT_CONFIG", ""))
+        self.assertNotIn("DXVK_FRAME_RATE", self._env("dxvk"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

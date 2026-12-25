@@ -26985,7 +26985,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if stack == "d3dmetal":  # Wine الخاص بـ Game Porting Toolkit يحمّل D3DMetal بنفسه
             wine = os.path.join(sd, "wine", "bin", "wine")
         graphics_prepare_wine(stack, wine)
-        env, _added, copies = launch_env(prof, env, dx, sd, stack)
+        env, _added, copies = launch_env(prof, env, dx, sd, stack, wine)
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
         env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
@@ -28244,6 +28244,8 @@ def steamwin_command(args):
     env = fna_keyboard_env(steamwin_env())
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
+    if wine_supports_msync(wine):  # Wine الخاص بستيم (Sikarugir) يدعمه، ومشغّله يفعّله افتراضياً
+        env.setdefault("WINEMSYNC", "1")
     wine_no_debugger(env)
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 
@@ -31732,7 +31734,27 @@ def _join_overrides(*parts):
     return ";".join(p for p in parts if p)
 
 
-def launch_env(profile, base_env, dx, stack_dir, stack=None):
+_MSYNC_CACHE = {}
+
+
+def wine_supports_msync(wine):
+    """هل يدعم Wine هذا Msync (أسرع على الماك)؟ من ntdll.so نفسه، مرة لكل Wine."""
+    if not wine:
+        return False
+    if wine in _MSYNC_CACHE:
+        return _MSYNC_CACHE[wine]
+    nt = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(wine))), "lib", "wine", "x86_64-unix", "ntdll.so")
+    ok = False
+    try:
+        with open(nt, "rb") as f:
+            ok = b"msync_init" in f.read()
+    except OSError:
+        pass
+    _MSYNC_CACHE[wine] = ok
+    return ok
+
+
+def launch_env(profile, base_env, dx, stack_dir, stack=None, wine=None):
     """(env، قائمة WINEDLLOVERRIDES المضافة، مكتبات تُنسخ إلى البيئة [(المصدر، system32|syswow64)]).
     الرسوميات: DXVK لـ DirectX 10/11 افتراضياً (كما قبل 5.141.0)، ومكتبات Wine نفسها لغيرها.
     stack: الطريقة المختارة (graphics_pick)، وstack_dir مجلد مكتباتها. بلا stack: DXVK لـ DirectX 11 كما كان."""
@@ -31755,6 +31777,17 @@ def launch_env(profile, base_env, dx, stack_dir, stack=None):
     # الرسوميات قبل ما في البيئة (كما كان)، وما اختاره اللاعب بعده فيغلبه Wine (آخر قيمة للمكتبة هي المعتمدة)
     env["WINEDLLOVERRIDES"] = _join_overrides(*(added + [env.get("WINEDLLOVERRIDES", "")] + user_ovr))
     added += user_ovr
+    ms = profile.get("msync", "auto")
+    if ms is not False and ms != "off" and wine_supports_msync(wine):
+        env["WINEMSYNC"] = "1"  # تزامن عبر Mach: أقل استهلاكاً للمعالج من التزامن عبر wineserver
+    if profile.get("hud"):
+        env.update(st.get("hud") or {})
+    fps = int(profile.get("fps_limit") or 0)
+    if fps > 0:
+        if st.get("fps"):
+            env[st["fps"]] = str(fps)
+        if stack == "dxmt":
+            env["DXMT_CONFIG"] = env.get("DXMT_CONFIG", "") + "d3d11.preferredMaxFrameRate=%d;" % fps
     for k, v in (profile.get("env") or {}).items():
         env[str(k)] = str(v)
     wine_no_debugger(env)
@@ -57307,7 +57340,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27295), ('runners/graphics.py', 27757), ('runners/wine_base.py', 27953), ('runners/steam_windows.py', 28071), ('runners/qsp_mkxp.py', 28733), ('runners/godot_runner.py', 30080), ('runners/love_nw_runner.py', 30222), ('runners/electron_runner.py', 30403), ('support/reports.py', 30520), ('launch/plan.py', 31335), ('launch/needs.py', 31554), ('launch/session.py', 31612), ('launch/profile.py', 31685), ('engines/renpy_sdk_xunity.py', 31764), ('translation/arabize_game.py', 32214), ('screen/screen_core.py', 32690), ('ui/cli.py', 34904), ('ui/tk_gui.py', 34974), ('ui/qt_config.py', 35539), ('ui/qt_start.py', 36072), ('ui/widgets_basic.py', 36261), ('ui/widgets_pages.py', 38253), ('bigscreen/big_shelf.py', 40096), ('ui/screen_overlay.py', 40414), ('ui/web_portal.py', 41273), ('ui/main_window.py', 41324), ('bigscreen/main_bigscreen.py', 41676), ('ui/main_library.py', 41816), ('ui/main_game_page.py', 42610), ('ui/main_game_quality.py', 43637), ('ui/main_operations.py', 43802), ('ui/main_downloads.py', 45106), ('ui/main_game_update.py', 45712), ('ui/main_play.py', 45965), ('ui/main_screen.py', 46821), ('update/main_update.py', 47466), ('ui/main_accounts_media.py', 47611), ('ui/main_stores.py', 48416), ('ui/main_shops.py', 49682), ('ui/main_web.py', 50351), ('ui/main_pages.py', 50620), ('ui/main_settings_extra.py', 51739), ('ui/main_nav.py', 52303), ('ui/main_jobs.py', 52513), ('ui/main_editor.py', 53313), ('ui/main_shared.py', 53693), ('bigscreen/gamepad.py', 54019), ('ui/qt_run.py', 55247), ('update/runtime_update.py', 55424), ('update/web_helper.py', 55664), ('update/sync.py', 56203), ('library/shared_library.py', 56433), ('update/icons.py', 56849), ('update/launch.py', 57311)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27295), ('runners/graphics.py', 27757), ('runners/wine_base.py', 27953), ('runners/steam_windows.py', 28071), ('runners/qsp_mkxp.py', 28735), ('runners/godot_runner.py', 30082), ('runners/love_nw_runner.py', 30224), ('runners/electron_runner.py', 30405), ('support/reports.py', 30522), ('launch/plan.py', 31337), ('launch/needs.py', 31556), ('launch/session.py', 31614), ('launch/profile.py', 31687), ('engines/renpy_sdk_xunity.py', 31797), ('translation/arabize_game.py', 32247), ('screen/screen_core.py', 32723), ('ui/cli.py', 34937), ('ui/tk_gui.py', 35007), ('ui/qt_config.py', 35572), ('ui/qt_start.py', 36105), ('ui/widgets_basic.py', 36294), ('ui/widgets_pages.py', 38286), ('bigscreen/big_shelf.py', 40129), ('ui/screen_overlay.py', 40447), ('ui/web_portal.py', 41306), ('ui/main_window.py', 41357), ('bigscreen/main_bigscreen.py', 41709), ('ui/main_library.py', 41849), ('ui/main_game_page.py', 42643), ('ui/main_game_quality.py', 43670), ('ui/main_operations.py', 43835), ('ui/main_downloads.py', 45139), ('ui/main_game_update.py', 45745), ('ui/main_play.py', 45998), ('ui/main_screen.py', 46854), ('update/main_update.py', 47499), ('ui/main_accounts_media.py', 47644), ('ui/main_stores.py', 48449), ('ui/main_shops.py', 49715), ('ui/main_web.py', 50384), ('ui/main_pages.py', 50653), ('ui/main_settings_extra.py', 51772), ('ui/main_nav.py', 52336), ('ui/main_jobs.py', 52546), ('ui/main_editor.py', 53346), ('ui/main_shared.py', 53726), ('bigscreen/gamepad.py', 54052), ('ui/qt_run.py', 55280), ('update/runtime_update.py', 55457), ('update/web_helper.py', 55697), ('update/sync.py', 56236), ('library/shared_library.py', 56466), ('update/icons.py', 56882), ('update/launch.py', 57344)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

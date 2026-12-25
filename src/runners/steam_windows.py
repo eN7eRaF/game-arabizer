@@ -175,6 +175,8 @@ def steamwin_command(args):
     env = fna_keyboard_env(steamwin_env())
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
+    if wine_supports_msync(wine):  # Wine الخاص بستيم (Sikarugir) يدعمه، ومشغّله يفعّله افتراضياً
+        env.setdefault("WINEMSYNC", "1")
     wine_no_debugger(env)
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 

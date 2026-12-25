@@ -662,7 +662,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         if stack == "d3dmetal":  # Wine الخاص بـ Game Porting Toolkit يحمّل D3DMetal بنفسه
             wine = os.path.join(sd, "wine", "bin", "wine")
         graphics_prepare_wine(stack, wine)
-        env, _added, copies = launch_env(prof, env, dx, sd, stack)
+        env, _added, copies = launch_env(prof, env, dx, sd, stack, wine)
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
         env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))

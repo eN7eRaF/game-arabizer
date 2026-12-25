@@ -49,7 +49,27 @@ def _join_overrides(*parts):
     return ";".join(p for p in parts if p)
 
 
-def launch_env(profile, base_env, dx, stack_dir, stack=None):
+_MSYNC_CACHE = {}
+
+
+def wine_supports_msync(wine):
+    """هل يدعم Wine هذا Msync (أسرع على الماك)؟ من ntdll.so نفسه، مرة لكل Wine."""
+    if not wine:
+        return False
+    if wine in _MSYNC_CACHE:
+        return _MSYNC_CACHE[wine]
+    nt = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(wine))), "lib", "wine", "x86_64-unix", "ntdll.so")
+    ok = False
+    try:
+        with open(nt, "rb") as f:
+            ok = b"msync_init" in f.read()
+    except OSError:
+        pass
+    _MSYNC_CACHE[wine] = ok
+    return ok
+
+
+def launch_env(profile, base_env, dx, stack_dir, stack=None, wine=None):
     """(env، قائمة WINEDLLOVERRIDES المضافة، مكتبات تُنسخ إلى البيئة [(المصدر، system32|syswow64)]).
     الرسوميات: DXVK لـ DirectX 10/11 افتراضياً (كما قبل 5.141.0)، ومكتبات Wine نفسها لغيرها.
     stack: الطريقة المختارة (graphics_pick)، وstack_dir مجلد مكتباتها. بلا stack: DXVK لـ DirectX 11 كما كان."""
@@ -72,6 +92,17 @@ def launch_env(profile, base_env, dx, stack_dir, stack=None):
     # الرسوميات قبل ما في البيئة (كما كان)، وما اختاره اللاعب بعده فيغلبه Wine (آخر قيمة للمكتبة هي المعتمدة)
     env["WINEDLLOVERRIDES"] = _join_overrides(*(added + [env.get("WINEDLLOVERRIDES", "")] + user_ovr))
     added += user_ovr
+    ms = profile.get("msync", "auto")
+    if ms is not False and ms != "off" and wine_supports_msync(wine):
+        env["WINEMSYNC"] = "1"  # تزامن عبر Mach: أقل استهلاكاً للمعالج من التزامن عبر wineserver
+    if profile.get("hud"):
+        env.update(st.get("hud") or {})
+    fps = int(profile.get("fps_limit") or 0)
+    if fps > 0:
+        if st.get("fps"):
+            env[st["fps"]] = str(fps)
+        if stack == "dxmt":
+            env["DXMT_CONFIG"] = env.get("DXMT_CONFIG", "") + "d3d11.preferredMaxFrameRate=%d;" % fps
     for k, v in (profile.get("env") or {}).items():
         env[str(k)] = str(v)
     wine_no_debugger(env)
