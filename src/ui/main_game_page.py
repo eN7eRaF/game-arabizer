@@ -716,8 +716,11 @@ def open_game(self, p):
         for k, nm, ok in opts:
             rcb.addItem(nm, k)
             rcb.model().item(rcb.count() - 1).setEnabled(ok)
-        rcb.setCurrentIndex(max(0, rcb.findData("native" if cur_native else (cur or cfg.get("win_runner", "")))))
-        rcb.activated.connect(lambda *_: self.set_game_runner(p, rcb.currentData()))
+        now_ = "native" if cur_native else (cur or cfg.get("win_runner", ""))
+        if rcb.findData(now_) < 0:  # مشغّل البرنامج المدمج أو لم يُحدَّد بعد: يظهر كما هو، لا أول خيار في القائمة
+            rcb.insertItem(0, "مشغّل البرنامج المدمج" if now_ == "builtin" else "تلقائي: يختاره البرنامج عند التشغيل", now_)
+        rcb.setCurrentIndex(rcb.findData(now_))
+        rcb.activated.connect(lambda *_: rcb.currentData() != now_ and self.set_game_runner(p, rcb.currentData()))
         rrows = [self.set_row("طريقة التشغيل", "الأصلي بدون Wine هو الأسرع والأكثر استقراراً حين يتوفر.", rcb)]
         if any(k == "proton" and ok for k, _nm, ok in opts):  # نسخة Proton لهذه اللعبة
             pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
