@@ -458,12 +458,41 @@ def steamwin_start(args=(), log=None, _n=0):
     return proc
 
 
-def steamwin_launch(root, appid, log=None):
-    """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، ثم ‎-applaunch‎."""
+def _steamwin_console_size():
+    try:
+        return os.path.getsize(os.path.join(steamwin_dir(), "logs", "console_log.txt"))
+    except OSError:
+        return 0
+
+
+def steamwin_heard(appid, since):
+    """هل وصل أمر التشغيل إلى ستيم؟ (ExecCommandLine في console_log بعد الموضع since)."""
+    try:
+        with open(os.path.join(steamwin_dir(), "logs", "console_log.txt"), "rb") as f:
+            f.seek(since)
+            new = f.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    return "-applaunch %s" % appid in new
+
+
+def steamwin_launch(root, appid, log=None, wait=25):
+    """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، ثم ‎-applaunch‎.
+    ستيم عالق (جهاز المستخدم 5.139.0: توقفت سجلاته ولم يصل الأمر، فبقي «جاري التشغيل»): إن لم يصل الأمر خلال
+    wait ثانية يُعاد تشغيل ستيم ويُرسل مرة ثانية."""
     if not steamwin_registered(appid):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
-    return steamwin_start(["-silent", "-applaunch", str(appid)], log)
+    args = ["-silent", "-applaunch", str(appid)]
+    since = _steamwin_console_size()
+    p = steamwin_start(args, log)
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        if steamwin_heard(appid, since):
+            return p
+        time.sleep(1)
+    steamwin_shutdown()
+    return steamwin_start(args, log)
 
 
 # شعار ستيم الرسمي (طلب المستخدم 2026-12-24 بدل كلمة «Steam»): يُستعمل كما هو من خادم Valve نفسه (لا نرسمه ولا
