@@ -27295,7 +27295,7 @@ WINE_REDIST = {
                        "EE17FF74-6C45-4575-9CF4-7FC2597ACD18/directx_feb2010_redist.exe",
                 "sha256": "f6d191e89a963d7cca34f169d30f49eab99c1ed3bb92da73ec43617caaa1e93f"},
     "apr2006": {"title": "DirectX (أبريل 2006)", "size": "55 ميغابايت", "file": "directx_apr2006_redist.exe",
-                "url": "https://web.archive.org/web/20100920035904/https://download.microsoft.com/download/3/9/7/"
+                "url": "https://web.archive.org/web/20100920035904id_/https://download.microsoft.com/download/3/9/7/"
                        "3972f80c-5711-4e14-9483-959d48a2d03b/directx_apr2006_redist.exe",
                 "sha256": "dd8c3d401efe4561b67bd88475201b2f62f43cd23e4acc947bb34a659fa74952"},
     "vcrun2022": {"title": "Visual C++ 2015–2022", "size": "40 ميغابايت", "file": "vc_redist",
