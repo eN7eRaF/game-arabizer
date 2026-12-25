@@ -8278,7 +8278,7 @@ class RedistMismatch(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             APP._wine_redist_file("apr2006", step=lambda m: None)
         n = len(self.urls)
-        self.assertEqual(n, 2)
+        self.assertEqual(n, 1)  # الرابط الخام وحده: بلا id_ يعطي الأرشيف ملفاً لا يطابق
         with self.assertRaises(RuntimeError):
             APP._wine_redist_file("apr2006", step=lambda m: None)
         self.assertEqual(len(self.urls), n)  # لا تحميل ثانٍ خلال اليوم

@@ -214,7 +214,7 @@ def _redist_urls(url):
     m = re.match(r"(https://web\.archive\.org/web/\d+)(?:id_)?(/.+)$", url)
     if m:
         raw = m.group(1) + "id_" + m.group(2)
-        out = [raw] + [u for u in (url,) if u != raw]
+        out = [raw]  # بلا id_ أعطى الأرشيف ملفاً لا يطابق (جُرّب على الماك): الخام وحده
     return out
 
 
@@ -232,7 +232,8 @@ def _redist_failed(src, msg=None, hours=24):
     """فشل ملف Microsoft من كل مصادره: يُذكر يوماً فلا يُعاد تحميله لكل لعبة."""
     p = os.path.join(CACHE_DIR, "downloads", "wine-redist", "failed.json")
     try:
-        d = json.load(open(p, encoding="utf-8"))
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
     except Exception:  # noqa
         d = {}
     if msg is None:
@@ -241,7 +242,8 @@ def _redist_failed(src, msg=None, hours=24):
     d[src] = {"t": time.time(), "msg": msg}
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        json.dump(d, open(p, "w", encoding="utf-8"))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f)
     except OSError:
         pass
     return msg
