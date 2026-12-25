@@ -638,7 +638,7 @@ def toast(self, title, body="", tone="ok", actions=(), ms=7000, group=None):
                 n = len(names)
                 title = {"arabized": "تم تعريب %d ألعاب" % n}.get(group, "%d إشعارات" % n)
                 body = "، ".join(nm.replace("تم تعريب ", "") for nm in names[-3:]) + ("…" if n > 3 else "")
-                actions = (("العمليات", self.open_ops),)
+                actions = (("الترجمة", self.open_ops),)
                 ms = max(ms, 9000)
             self._toasts = [x for x in self._toasts if not x.closing]
         while len(self._toasts) >= self.TOAST_MAX:  # الأقدم يُغلق (تفاصيله باقية في «العمليات»)
@@ -786,7 +786,7 @@ def on_failed(self, msg):
     QtCore.QTimer.singleShot(1200, self.jq_next)
     self.ops_refresh()
     if self.job_from_queue or self.jq:  # لا نوقف القائمة بنافذة: إشعار، والسبب باقٍ في «العمليات»
-        self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("العمليات", self.open_ops),), 12000)
+        self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("الترجمة", self.open_ops),), 12000)
         return
     box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "خطأ",
                                 "حدث خطأ:\n%s\n\nانسخ التفاصيل وأرسلها لي إن تكرر." % msg, parent=self)

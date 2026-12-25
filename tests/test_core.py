@@ -8884,7 +8884,7 @@ class DesignTokens(unittest.TestCase):
                 bad = sorted(r for r in radii if r not in APP.DS_RADIUS_OK and r < 20)
                 self.assertEqual(bad, [], "زاوية خارج السلّم (%s)" % theme)
                 sizes = {int(x) for x in re.findall(r"font-size: (\d+)px", css)}
-                bad = sorted(f for f in sizes if f not in APP.DS_FONT and f < 30)
+                bad = sorted(f for f in sizes if f not in APP.DS_FONT + APP.DS_FONT_DISPLAY)
                 self.assertEqual(bad, [], "حجم خط خارج السلّم (%s)" % theme)
 
     def test_snap_helpers(self):
@@ -8919,6 +8919,40 @@ class DesignTokens(unittest.TestCase):
 
     def test_sidebar_width(self):
         self.assertEqual(APP.DS_RAIL_W, 200)
+
+
+class NavSections(unittest.TestCase):
+    """هيكل الأقسام (5.143.0): ستة أقسام بأسمائها، «التنزيلات» صفحة وحدها، و«الترجمة» تجمع الجاري
+    والمراجعة والمسرد، و«ترجمة الشاشة» صفحة لا زر أمر."""
+
+    def test_six_named_sections_in_order(self):
+        self.assertEqual([(t, pg) for _ic, t, pg in APP.NAV_SECTIONS],
+                         [("المكتبة", 0), ("المتاجر", 6), ("التنزيلات", 9), ("الترجمة", 5), ("ترجمة الشاشة", 10),
+                          ("الإعدادات", 3)])
+
+    def test_pages_map_to_their_section(self):
+        self.assertEqual([APP.nav_section_page(i) for i in (0, 1, 2, 3, 5, 6, 7, 8, 9, 10)],
+                         [0, 5, 5, 3, 5, 6, 6, 6, 9, 10])
+        self.assertEqual(APP.nav_section_page(4), 0)  # صفحة اللعبة من المكتبة
+
+    def test_translation_tabs(self):
+        self.assertEqual(APP.TR_TABS, [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")])
+
+    def test_big_screen_tabs_follow_sections(self):
+        src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "bigscreen",
+                                "main_bigscreen.py"), encoding="utf-8").read()
+        self.assertIn('BIG_TABS = [(t, pg) for _ic, t, pg in NAV_SECTIONS if pg != PAGE_SCREEN]', src)
+
+    def test_no_operations_section_name_left(self):
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        bad = []
+        for f in os.listdir(root):
+            if f.endswith(".py"):
+                for n, line in enumerate(open(os.path.join(root, f), encoding="utf-8"), 1):
+                    code = line.split("#")[0]
+                    if '"العمليات"' in code or "العمليات ←" in code:
+                        bad.append("%s:%d" % (f, n))
+        self.assertEqual(bad, [])
 
 
 if __name__ == "__main__":

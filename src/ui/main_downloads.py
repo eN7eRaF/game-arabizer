@@ -80,8 +80,8 @@ def _dl_after_enqueue(self, g):
     self.stores_busy.add(g["key"])
     self.stores_update_item(g["key"])
     self.dl_kick()
-    self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة العمليات.",
-               actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+    self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة «التنزيلات».",
+               actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
     self.ops_refresh()
 
 
@@ -151,7 +151,6 @@ def dl_finished(self, key, path, msg, root):
             self.open_url(QtCore.QUrl.fromLocalFile(left[0]).toString())
             self.stores_pending.add(key)
         self.refresh_library()
-        self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
     elif msg == "LOGIN":  # SteamCMD لا يحتفظ بدخول الحساب: نافذة الدخول، ثم يكمل التحميل
         steamcmd_logout()  # الدخول المحفوظ انتهى: دخول جديد
         if steam_agent_sid() and not steamwin_logged_in():  # دخول QR: ستيم لويندوز يحمّل بعد تجهيزه
@@ -170,7 +169,7 @@ def dl_finished(self, key, path, msg, root):
         self.stores_populate()
     except Exception:  # noqa
         pass
-    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    self.dl_page_refresh(True)
     QtCore.QTimer.singleShot(300, self.dl_kick)
 
 
@@ -199,7 +198,7 @@ def dl_resume(self, key):
     if wr is not None:
         if wr.resume() is not False:
             dl_update(key, status="downloading", err=None)
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
             return
         self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
     jj = dl_load().get(key) or {}
@@ -209,7 +208,7 @@ def dl_resume(self, key):
     dl_update(key, status="queued", err=None)
     self.stores_busy.add(dl_base_key(key))
     self.dl_kick()
-    self.ops_page_refresh(True)
+    self.dl_page_refresh(True)
 
 
 def dl_cancel_ui(self, key):
@@ -229,7 +228,7 @@ def dl_cancel_ui(self, key):
     else:
         dl_cancel(key)
         self.stores_busy.discard(dl_base_key(key))
-    self.ops_page_refresh(True)
+    self.dl_page_refresh(True)
 
 
 def dl_update_game(self, key):
@@ -242,7 +241,7 @@ def dl_check_updates_ui(self, keys=None):
     if "check" in self.dl_busy_ops:
         return
     self.dl_busy_ops.add("check")
-    self.ops_page_refresh(True)
+    self.dl_page_refresh(True)
 
     def job():
         try:
@@ -255,7 +254,7 @@ def dl_check_updates_ui(self, keys=None):
             names = [(dl_load().get(k) or {}).get("title") for k in found]
             self.toast("تحديثات الألعاب", ("نسخة أحدث متوفرة: " + "، ".join(n for n in names if n)) if found else
                        "كل الألعاب المحمّلة بآخر نسخة.", tone="ok" if not found else "info")
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
@@ -269,7 +268,7 @@ def dl_reinstall_ui(self, key):
             "فتكون سريعة." % (j.get("title") or "")) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     self.dl_busy_ops.add(key)
-    self.ops_page_refresh(True)
+    self.dl_page_refresh(True)
 
     def job():
         err = msg = None
@@ -289,7 +288,7 @@ def dl_reinstall_ui(self, key):
                 self.toast("✔ أُعيد تثبيت " + (j.get("title") or ""), msg or "",
                            actions=(("فتح", lambda: root and self.open_game(root)),))
                 self.refresh_library()
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
@@ -303,7 +302,7 @@ def dl_delete_archive(self, key):
         return
     import shutil
     shutil.rmtree(dl_archive_dir(j["store"], j["title"]), ignore_errors=True)
-    self.ops_page_refresh(True)
+    self.dl_page_refresh(True)
 
 
 def dl_patch_ready(self, key, path):
@@ -315,7 +314,7 @@ def dl_patch_ready(self, key, path):
         d = dl_load()
         d.pop(key, None)
         dl_save(d)
-    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    self.dl_page_refresh(True)
     if game and os.path.isdir(game):
         self.install_patch_ui(game, path)
         return
@@ -340,7 +339,7 @@ def dl_forget(self, key):
             d = dl_load()
             d.pop(key, None)
             dl_save(d)
-    self.ops_page_refresh(True)
+    self.dl_page_refresh(True)
 
 
 def dl_status_text(self, j):
@@ -482,6 +481,96 @@ def dl_thumb_load(self, lbl, j):
         threading.Thread(target=job, daemon=True).start()
 
 
+# ================= صفحة «التنزيلات» =================
+def build_downloads_page(self):
+    """قسم «التنزيلات»: تنزيل الألعاب وما ثبّته البرنامج فقط. التعريب وانتظاره في قسم «الترجمة»."""
+    main_ = self
+
+    class DlPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            m = 48 if self.width() >= 900 else 28
+            main_.dlp_v.setContentsMargins(m, 36, m, 40)
+    w = DlPage()
+    outer = QtWidgets.QVBoxLayout(w)
+    outer.setContentsMargins(0, 0, 0, 0)
+    sa = QtWidgets.QScrollArea()
+    sa.setWidgetResizable(True)
+    sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    inner = QtWidgets.QWidget()
+    inner.setObjectName("scrollBody")
+    v = QtWidgets.QVBoxLayout(inner)
+    v.setSpacing(0)
+    self.dlp_v = v
+    sa.setWidget(inner)
+    outer.addWidget(sa, 1)
+    v.addWidget(label("التنزيلات", "pageH1"))
+    self.dlp_sub = label("", "pageSub")
+    v.addWidget(self.dlp_sub)
+    self.dlp_list = QtWidgets.QVBoxLayout()  # الأقسام: يُعاد بناؤها حين تتغير القوائم
+    self.dlp_list.setSpacing(0)
+    v.addLayout(self.dlp_list)
+    v.addStretch(1)
+    self.dl_page = w
+    self.dl_sig = None
+    self.dl_show_all = False  # «ثبّتها البرنامج»: آخر خمس أو كلها
+    self.dl_rows = {}
+    t = QtCore.QTimer(w)
+    t.timeout.connect(lambda: self.pages.currentIndex() == PAGE_DOWNLOADS and self.dl_page_refresh())
+    t.start(1000)
+    return w
+
+def dl_page_section(self, installed, jobs):
+    """قسم «يُنزَّل وينتظر» (ما يعمل الآن أو يحتاجك)، أو قسم «ثبّتها البرنامج»: آخر خمس، والبقية بضغطة."""
+    if not jobs:
+        return
+    chk = None
+    if installed:
+        chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
+                     lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
+        chk.setEnabled("check" not in self.dl_busy_ops)
+    self.dlp_list.addWidget(self.ops_section("ثبّتها البرنامج" if installed else "يُنزَّل وينتظر", len(jobs), chk))
+    shown = jobs if not installed or self.dl_show_all else jobs[:5]
+    for j in shown:
+        row = self.dl_row(j)
+        self.dl_rows[("dl", j["key"])] = row
+        self.dlp_list.addWidget(row)
+    if installed and len(jobs) > 5:
+        b = button("عرض أقل" if self.dl_show_all else "عرض الكل (%d)" % len(jobs), "quiet",
+                   lambda: (setattr(self, "dl_show_all", not self.dl_show_all), self.dl_page_refresh(True)))
+        self.dlp_list.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
+
+def dl_page_refresh(self, force=False):
+    if getattr(self, "dl_page", None) is None:
+        return
+    dls = self.dl_section_items()
+    sig = [(j["key"], j.get("status"), bool(j.get("update_ver")), j["key"] in self.dl_busy_ops,
+            dl_archive_info(j)[0] if j.get("status") == "done" else None) for j in dls] + \
+        [("chk", "check" in self.dl_busy_ops), ("all", self.dl_show_all)]
+    if force or sig != self.dl_sig:
+        self.dl_sig = sig
+        while self.dlp_list.count():
+            it = self.dlp_list.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        self.dl_rows = {}
+
+        def installed_(j):
+            return j.get("status") == "done" and not j.get("update_ver") and j["key"] not in self.dl_busy_ops
+        active = [j for j in dls if not installed_(j)]
+        self.dl_page_section(False, active)
+        self.dl_page_section(True, [j for j in dls if installed_(j)])
+        self.dlp_sub.setText("لا تنزيلات بعد. نزّل لعبة من «المتاجر» فتظهر هنا." if not dls else
+                             "لا شيء يُنزَّل الآن." if not active else "")
+        self.dlp_sub.setVisible(bool(self.dlp_sub.text()))
+    for row in self.dl_rows.values():
+        try:
+            self.dl_row_tick(row)
+        except (RuntimeError, IndexError, ValueError, OSError, KeyError):
+            pass
+
 def dl_section_items(self):
     self.dl_boot()
     return dl_jobs()
@@ -514,14 +603,14 @@ def dl_open_browser(self, key):
     if j.get("store") == "f95":  # صفحة اللعبة في المتجر المدمج: التنزيل منها يُلتقط مباشرة
         dl_update(key, status="browser", browser_t=time.time())
         self.open_f95_store(j.get("url") or j["ext_url"])
-        self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+        self.dl_page_refresh(True)
         return
     dl_update(key, browser_t=time.time(), status="browser")
     self.open_url(j["ext_url"])
     self.toast("🔗 " + (j.get("title") or ""),
                "ملفها على %s: نزّله من المتصفح الذي فُتح — سألتقطه من مجلد التنزيلات وأثبّته تلقائياً."
                % ((j.get("ext_host") or "موقع خارجي").replace("www.", "")), tone="info", ms=12000)
-    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    self.dl_page_refresh(True)
 
 
 def dl_watch_browser(self):
@@ -575,7 +664,7 @@ def dl_import_ui(self, key, path=None, ask=True):
         if not path:
             return
     self.dl_busy_ops.add(key)
-    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+    self.dl_page_refresh(True)
     title = j.get("title") or ""
 
     def job():
@@ -602,6 +691,6 @@ def dl_import_ui(self, key, path=None, ask=True):
                 self.stores_populate()
             except Exception:  # noqa
                 pass
-            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            self.dl_page_refresh(True)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()

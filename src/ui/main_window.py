@@ -84,10 +84,8 @@ class Main(QtWidgets.QMainWindow):
         self.pages = QtWidgets.QStackedWidget()
         self.navs = []
         grp = QtWidgets.QButtonGroup(self)
-        self.nav_page = [0, 1, 2, 5, 3, 6]  # زر الشريط ← رقم الصفحة (صفحة اللعبة 4 بلا زر)
-        for i, (ic, t) in enumerate([("library", "المكتبة"), ("translate", "مراجعة الترجمة"), ("book", "المسرد"),
-                                     ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات"),
-                                     ("store", "ألعابي في المنصات (Steam / Epic / GOG / itch.io)")]):
+        self.nav_page = [pg for _ic, _t, pg in NAV_SECTIONS]  # زر الشريط ← رقم الصفحة (ترتيب `navs`)
+        for i, (ic, t, pg) in enumerate(NAV_SECTIONS):
             b = RailButton()
             b.setObjectName("nav")
             b.setToolTip(t)
@@ -97,22 +95,13 @@ class Main(QtWidgets.QMainWindow):
             b.setFixedSize(40, 40)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             self.nav_fx.add(b)
-            b.clicked.connect(lambda _=False, i=i: self.pages.currentIndex() != self.nav_page[i]
-                              and self.go(self.nav_page[i]))
+            b.clicked.connect(lambda _=False, pg=pg: self.nav_open(pg))
             # التبديل من غير نقرة (لوحة المفاتيح / أدوات الوصول) يغيّر الصفحة أيضاً
-            b.toggled.connect(lambda on, i=i: on and not getattr(self, "_nav_sync", False)
-                              and self.pages.currentIndex() != self.nav_page[i] and self.go(self.nav_page[i]))
+            b.toggled.connect(lambda on, pg=pg: on and not getattr(self, "_nav_sync", False) and self.nav_open(pg))
             grp.addButton(b)
-            if i == 4:
-                # أمر لا صفحة: يبدأ ترجمة الشاشة ويوقفها (نفس الاختصار و«ابدأ الآن» في الإعدادات)
-                self.screen_btn = RailButton()
-                self.screen_btn.setObjectName("nav")
-                self.screen_btn.setToolTip("ترجمة الشاشة")
-                self.screen_btn.setFixedSize(40, 40)
-                self.screen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                self.nav_fx.add(self.screen_btn)
-                self.screen_btn.clicked.connect(lambda *_: self.screen_toggle())
-                sv.addWidget(self.screen_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            if pg == PAGE_SCREEN:
+                self.screen_btn = b  # يصير ذهبياً وترجمة الشاشة تعمل (screen_btn_sync)
+            if pg == 3:  # الإعدادات في أسفل الشريط، وفوقها «يُعرّب الآن» وزر التحديث
                 sv.addStretch(1)
                 # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
                 self.update_btn = QtWidgets.QPushButton()
@@ -124,10 +113,7 @@ class Main(QtWidgets.QMainWindow):
                 sv.addWidget(self.rail_job)
                 sv.addWidget(self.update_btn)
                 sv.addSpacing(6)
-            if i == 5:  # بعد زر المكتبة مباشرة
-                sv.insertWidget(sv.indexOf(self.navs[0]) + 1, b, 0, Qt.AlignmentFlag.AlignHCenter)
-            else:
-                sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
             self.navs.append(b)
         self.rail_pill = SlidePill(rail, self.navs)
         self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (يُحفظ) — في رأس الشريط
@@ -170,13 +156,12 @@ class Main(QtWidgets.QMainWindow):
         side.setParent(root)
         side.setMinimumWidth(70)
         side.setMaximumWidth(16777215)
-        short = ["المكتبة", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات", "المنصات"]
         self.glass_popups = GlassPopups(self)  # القوائم المنبثقة والمنسدلة زجاجية
         self._menu_icons = MenuIconizer(self)  # أيقونات مرسومة في كل القوائم بدل الرموز التعبيرية
         QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
         self.rail_fx = RailExpander(side_ph, side, rail, sv,
-                                    [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                    [(self.screen_btn, "ترجمة الشاشة"), (self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
+                                    [(b_, NAV_SECTIONS[i_][1]) for i_, b_ in enumerate(self.navs)] +
+                                    [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
         def _pin_changed(on):
             self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#727272", 24))
@@ -221,6 +206,9 @@ class Main(QtWidgets.QMainWindow):
         self.big_bar = self.build_big_bar()
         self.big_bar.hide()
         cv_.addWidget(self.big_bar)
+        self.tr_tabs = self.build_tr_tabs()  # تبويبات قسم «الترجمة» فوق صفحاته الثلاث
+        self.tr_tabs.hide()
+        cv_.addWidget(self.tr_tabs)
         cv_.addWidget(self.pages, 1)
         self.page_col = cv_
         h.addWidget(col_, 1)
@@ -277,6 +265,8 @@ class Main(QtWidgets.QMainWindow):
         self.pages.addWidget(self.build_stores_page())
         self.pages.addWidget(self.build_shop_page())
         self.pages.addWidget(self.build_shop_game())
+        self.pages.addWidget(self.build_downloads_page())  # PAGE_DOWNLOADS
+        self.pages.addWidget(self.build_screen_page())  # PAGE_SCREEN
 
         self.icons_sync()
 

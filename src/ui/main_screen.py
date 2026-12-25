@@ -141,15 +141,51 @@ def _screen_pad_btn(self, name, down):
         self.screen_toggle(from_hotkey=True)
 
 def screen_btn_sync(self):
-    """زر «ترجمة الشاشة» في الشريط الجانبي: أثناء عملها يصير ذهبياً ويوقفها."""
+    """قسم «ترجمة الشاشة» في الشريط يصير ذهبياً وهي تعمل، وزر صفحتها يصير «أوقف»."""
     on = self.__dict__.get("screen") is not None  # لا getattr: قبل screen_init يعيد دالة Qt بنفس الاسم
-    txt = "أوقف ترجمة الشاشة" if on else "ترجمة الشاشة"
-    b, fx = self.screen_btn, self.rail_fx
-    fx.buttons = [(x, txt if x is b else t) for x, t in fx.buttons]
+    b = self.screen_btn
     b.setIcon(make_icon("screen", colors["accent" if on else "text"], 26))
-    b.setAccessibleName(txt)
-    if b.text():  # الشريط ممدد بالأسماء
-        b.setText(txt)
+    b.setAccessibleName("ترجمة الشاشة (تعمل الآن)" if on else "ترجمة الشاشة")
+    go_b = getattr(self, "screen_go_btn", None)
+    if go_b is not None:
+        try:
+            go_b.setText("أوقف ترجمة الشاشة" if on else "ابدأ الآن…")
+        except RuntimeError:
+            pass
+
+def build_screen_page(self):
+    """قسم «ترجمة الشاشة»: صفحة فيها التشغيل والإيقاف وكل إعداداتها (كانت زر أمر في الشريط وقسماً في الإعدادات)."""
+    main_ = self
+
+    class ScreenPage(QtWidgets.QWidget):
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            m = 48 if self.width() >= 900 else 28
+            main_.scr_v.setContentsMargins(m, 36, m, 40)
+    w = ScreenPage()
+    outer = QtWidgets.QVBoxLayout(w)
+    outer.setContentsMargins(0, 0, 0, 0)
+    sa = QtWidgets.QScrollArea()
+    sa.setWidgetResizable(True)
+    sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    inner = QtWidgets.QWidget()
+    inner.setObjectName("scrollBody")
+    v = QtWidgets.QVBoxLayout(inner)
+    v.setSpacing(DS_SPACE[4])
+    self.scr_v = v
+    inner.setMaximumWidth(720 + 2 * 48)  # عمود قراءة واحد مثل الإعدادات، في بداية السطر
+    sa.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute)
+    sa.setWidget(inner)
+    outer.addWidget(sa, 1)
+    v.addWidget(label("ترجمة الشاشة", "pageH1"))
+    try:
+        v.addWidget(self.build_screen_settings(self.set_row, self.set_card))
+    except Exception as ex:  # noqa — خطأ في القسم لا يمنع فتح البرنامج
+        print("screen page:", ex)
+        v.addWidget(label("تعذّر عرض إعدادات ترجمة الشاشة.", "muted"))
+    v.addStretch(1)
+    return w
 
 def screen_toggle(self, p=None, from_hotkey=False):
     now = time.time()
@@ -439,7 +475,7 @@ def _screen_wait_tick(self):
 
 
 def build_screen_settings(self, srow, rows_card):
-    """قسم «ترجمة الشاشة» في الإعدادات."""
+    """صفوف صفحة «ترجمة الشاشة»: التشغيل والإيقاف، ثم إعداداتها."""
     be, why = screen_backend()
     if be == "vision":
         eng = "Vision المدمج في الماك (بلا تنزيل)"
@@ -454,7 +490,7 @@ def build_screen_settings(self, srow, rows_card):
     eng_btn = None
     if why == "NEED_TESSERACT":
         eng_btn = button("تنزيل Tesseract", "accentPill",
-                         lambda: self.screen_install_tesseract(lambda: self.show_settings("screen")))
+                         lambda: self.screen_install_tesseract(lambda: self.go(PAGE_SCREEN)))
     elif sys.platform == "darwin":
         eng_btn = button("إذن تسجيل الشاشة", "pillBtn", lambda: (mac_screen_access(request=True), QtGui.QDesktopServices.openUrl(
             QtCore.QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))))
@@ -557,11 +593,12 @@ def build_screen_settings(self, srow, rows_card):
         import shutil
         shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
         self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
+    self.screen_go_btn = button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())
     return rows_card([
         srow("ترجمة الشاشة",
              "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
              "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
-             button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
+             self.screen_go_btn),
         srow("محرك القراءة", eng, eng_btn),
         srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
              "التحكم في Steam", kw),

@@ -62,6 +62,7 @@ screen/screen_core.py
 ui/cli.py
 ui/tk_gui.py
 ui/design_tokens.py
+ui/nav_map.py
 ui/qt_config.py
 ui/qt_start.py
 ui/widgets_basic.py

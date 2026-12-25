@@ -177,7 +177,7 @@ def qss(theme, accent=None):
     QLabel#logo { background: %(accent)s; color: %(on_accent)s; border-radius: 12px; font-size: 20px; font-weight: 600; }
     QFrame#hero { border-radius: 20px; }
     QLabel#heroKicker { color: %(accent)s; font-size: 13px; font-weight: 600; background: transparent; }
-    QLabel#heroTitle { color: #FFFFFF; font-size: 30px; font-weight: 300; background: transparent; }
+    QLabel#heroTitle { color: #FFFFFF; font-size: 26px; font-weight: 600; background: transparent; }
     QLabel#heroMeta { color: #C9CDD6; font-size: 13px; background: transparent; }
     QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 8px;
                            padding: 8px 14px; }
@@ -401,8 +401,8 @@ def qss(theme, accent=None):
     QLabel#cardState[tone="accent"] { color: %(accent)s; }
     QLabel#cardState[tone="muted"] { color: %(muted)s; }
     QLabel#cardState[tone="bad"] { color: %(bad)s; }
-    QLabel#gameName { font-size: 46px; font-weight: 300; }
-    QLabel#gameName[long="1"] { font-size: 34px; }
+    QLabel#gameName { font-size: 26px; font-weight: 600; }
+    QLabel#gameName[long="1"] { font-size: 20px; }
     QLabel#gameName[long="2"] { font-size: 26px; }
     QLabel#gpState, QLabel#gpVal { font-size: 14px; }
     QLabel#gpCount, QLabel#gpKey { font-size: 14px; color: %(muted)s; }
@@ -426,11 +426,11 @@ def qss(theme, accent=None):
     QPushButton#thumbTile { background: %(panel2)s; border: none; border-radius: 8px; color: %(muted)s;
                             padding: 0 4px; font-size: 12px; }
     QPushButton#thumbTile:hover { background: %(panel3)s; color: %(text)s; }
-    QLabel#pageH1 { font-size: 40px; font-weight: 300; }
+    QLabel#pageH1 { font-size: 20px; font-weight: 600; }
     QLabel#pageSub { font-size: 14px; color: %(muted)s; }
     QFrame#contCard { background: %(panel)s; border: none; border-radius: 16px; }
     QLabel#contMeta { font-size: 13px; color: %(muted)s; }
-    QLabel#contTitle { font-size: 34px; font-weight: 300; }
+    QLabel#contTitle { font-size: 26px; font-weight: 600; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
     QLabel#contPct[full="true"] { color: %(ok)s; }
     QFrame#acctCell { background: transparent; border: none; border-right: 1px solid %(border)s; }

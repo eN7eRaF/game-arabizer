@@ -1,6 +1,6 @@
 # @arabizer-part indent=8
 # ================= وضع الشاشة الكبيرة =================
-BIG_TABS = [("المكتبة", 0), ("المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
+BIG_TABS = [(t, pg) for _ic, t, pg in NAV_SECTIONS if pg != PAGE_SCREEN]
 
 def build_big_bar(self):
     """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
@@ -55,10 +55,10 @@ def big_sync(self, i=None):
     if not hasattr(self, "big_tabs"):
         return
     i = self.pages.currentIndex() if i is None else i
-    sec = 0 if i in (0, 1, 2, 4) else 6 if i in (7, 8) else i
+    sec = nav_section_page(i)
     for b, k in self.big_tabs:
         b.setChecked(k == sec)
-    self.big_back.setVisible(i in (1, 2, 4, 7, 8))
+    self.big_back.setVisible(i in (4, 7, 8, PAGE_SCREEN))
 
 def big_shelf_sync(self):
     """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""

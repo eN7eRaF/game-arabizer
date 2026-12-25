@@ -14,7 +14,7 @@ def game_back_link(self):
     b.setIcon(make_icon("back", "#A6A6A6", 16))
     b.setIconSize(QtCore.QSize(16, 16))
     prev = self.page_hist[-1] if self.page_hist and self.pages.currentIndex() == 4 else self.pages.currentIndex()
-    b.setText({5: "العمليات", 6: "المنصات", 1: "مراجعة الترجمة"}.get(prev, "المكتبة"))
+    b.setText(next((t for _ic, t, pg in NAV_SECTIONS if pg == nav_section_page(prev)), "المكتبة"))
     return b
 
 

@@ -576,6 +576,38 @@ def build_settings(self):
     self.strip.toggled.connect(self.save_settings)
     return self.build_settings_shell(c1, locals().get("c4"), c5)
 
+def set_row(self, title, desc, control):
+    """صف الإعداد، المكوّن الأساسي في لغة التصميم: عنوان، شرح، وعنصر تحكم واحد في الطرف."""
+    f = QtWidgets.QFrame()
+    f.setObjectName("setRow")
+    hl = QtWidgets.QHBoxLayout(f)
+    hl.setContentsMargins(0, 15, 0, 15)
+    hl.setSpacing(DS_SPACE[3])
+    tv = QtWidgets.QVBoxLayout()
+    tv.setSpacing(3)
+    tv.addWidget(ar_label(title, "setTitle"))
+    if desc:
+        tv.addWidget(ar_label(desc, "setDesc", True))
+    hl.addLayout(tv, 1)
+    if control is not None:
+        if isinstance(control, QtWidgets.QCheckBox):
+            control.setAccessibleName(title)
+            control.setProperty("bare", True)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+        hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+    return f
+
+def set_card(self, rows):
+    """مجموعة صفوف إعداد في بطاقة واحدة."""
+    c = QtWidgets.QFrame()
+    c.setObjectName("setCard")
+    cv = QtWidgets.QVBoxLayout(c)
+    cv.setContentsMargins(0, 0, 0, 0)
+    cv.setSpacing(0)
+    for r in rows:
+        cv.addWidget(r)
+    return c
+
 def build_settings_shell(self, c1, c4, c5):
     """«السهل الممتنع»: عنوان كبير، قائمة أقسام يميناً، وبجانبها محتوى القسم بعرض 640 صفوفاً يفصلها خط رفيع."""
     for c in (c1, c4, c5):
@@ -585,36 +617,10 @@ def build_settings_shell(self, c1, c4, c5):
     set_rows = []  # (الصف، نصه) للبحث في الإعدادات
 
     def srow(title, desc, control):
-        f = QtWidgets.QFrame()
-        f.setObjectName("setRow")
+        f = self.set_row(title, desc, control)
         set_rows.append((f, (title or "") + " " + (desc or "")))
-        hl = QtWidgets.QHBoxLayout(f)
-        hl.setContentsMargins(0, 15, 0, 15)
-        hl.setSpacing(16)
-        tv = QtWidgets.QVBoxLayout()
-        tv.setSpacing(3)
-        tv.addWidget(ar_label(title, "setTitle"))
-        if desc:
-            d = ar_label(desc, "setDesc", True)
-            tv.addWidget(d)
-        hl.addLayout(tv, 1)
-        if control is not None:
-            if isinstance(control, QtWidgets.QCheckBox):
-                control.setAccessibleName(title)
-                control.setProperty("bare", True)
-                control.setCursor(Qt.CursorShape.PointingHandCursor)
-            hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         return f
-
-    def rows_card(rows):
-        c = QtWidgets.QFrame()
-        c.setObjectName("setCard")
-        cv = QtWidgets.QVBoxLayout(c)
-        cv.setContentsMargins(0, 0, 0, 0)
-        cv.setSpacing(0)
-        for r in rows:
-            cv.addWidget(r)
-        return c
+    rows_card = self.set_card
 
     # قسم «عام»: صفوف بأيقونة وعنوان ووصف والزر في الطرف
     theme_b = button("تبديل", "pillBtn", self.toggle_theme)
@@ -765,7 +771,6 @@ def build_settings_shell(self, c1, c4, c5):
             sections.insert(len(sections) if at is None else at, (key_, title_, head_, fn_()))
         except Exception as _ex:  # noqa
             print("settings %s:" % key_, _ex)
-    add(1, "screen", "ترجمة الشاشة", None, lambda: [self.build_screen_settings(srow, rows_card)])
     add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
         None, lambda: [self.build_patch_notes_section(srow, rows_card)])
     if c4 is not None:

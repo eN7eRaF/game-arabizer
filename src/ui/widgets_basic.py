@@ -834,7 +834,7 @@ class RailButton(QtWidgets.QToolButton):
             p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
             p.setOpacity(1.0)
             f = QtGui.QFont(self.font())
-            f.setPixelSize(15)
+            f.setPixelSize(DS_FONT[2])
             p.setFont(f)
             tw = r.width() - box - gap
             tr = QtCore.QRect(r.left(), 0, tw, self.height()) if rtl \
