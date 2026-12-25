@@ -8436,5 +8436,49 @@ class NeedsRegistry(unittest.TestCase):
         self.assertEqual(APP.need_spec("رسالة خطأ عادية"), (None, None))
 
 
+class GameSessions(unittest.TestCase):
+    """5.141.0: جلسة لعب واحدة (GameSession) لكل الألعاب: ما نشغّله نحن، وما يشغّله ستيم أو GameHub.
+    وقت اللعب يُضاف مرة واحدة عند انتهائها، واللعبة التي ما زالت تعمل عند فتح البرنامج تُتبنّى بلا وقت مكرر."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="sess-")
+        APP.lib_update({"root": self.root, "engine": "unity", "label": "Unity"}, 0, 0)
+        APP.lib_set(self.root, playtime=100)
+        self.pids = [4242]
+        self.o = APP.session_find_external
+        APP.session_find_external = lambda r: list(self.pids)
+
+    def tearDown(self):
+        APP.session_find_external = self.o
+        APP.lib_remove(self.root)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_external_session_playtime_once(self):
+        s = APP.GameSession(self.root, kind="external", t0=time.time() - 60)
+        self.assertTrue(s.alive())
+        self.pids = []
+        self.assertFalse(s.alive())
+        APP.session_close(s)
+        APP.session_close(s)  # مرة ثانية: لا وقت مضاعف
+        pt = (APP.lib_get(self.root) or {}).get("playtime")
+        self.assertGreaterEqual(pt, 159)
+        self.assertLess(pt, 170)
+
+    def test_reopen_adopts_running_external(self):
+        got = APP.session_adopt([self.root])
+        self.assertEqual(list(got), [self.root])
+        self.assertEqual((APP.lib_get(self.root) or {}).get("playtime"), 100)  # لا وقت عند التبنّي
+        self.assertLess(time.time() - got[self.root].t0, 5)  # الوقت يُحسب من لحظة التبنّي فقط
+
+    def test_proc_session(self):
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        s = APP.GameSession(self.root, proc=proc)
+        self.assertEqual(s.kind, "proc")
+        self.assertTrue(s.alive())
+        proc.poll.return_value = 0
+        self.assertFalse(s.alive())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

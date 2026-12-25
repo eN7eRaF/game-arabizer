@@ -31398,6 +31398,79 @@ def need_spec(code):
     key, _, arg = code.partition(":")
     spec = LAUNCH_NEEDS.get(key)
     return (spec, arg if _ else None) if spec else (None, None)
+# ---------------- جلسة لعب: متابعة لعبة تعمل، أياً كان من شغّلها ----------------
+# proc: عملية شغّلناها نحن (Popen). external: يشغّلها ستيم أو GameHub أو ستيم لويندوز، فنعرفها من عملياتها.
+# وقت اللعب يُضاف مرة واحدة عند انتهاء الجلسة (session_close).
+
+
+def session_find_external(root):
+    """عمليات لعبة ويندوز شغّلها برنامج آخر (نعرفها من اسم ملف التشغيل exe في سطر الأوامر)."""
+    import subprocess
+    try:
+        exes = [n for n in os.listdir(root) if n.lower().endswith(".exe") and not SKIP_EXE.search(n)]
+    except OSError:
+        return []
+    pids = []
+    for n in exes:
+        try:
+            out = subprocess.run(["pgrep", "-f", re.escape(n)], capture_output=True, text=True, timeout=5).stdout
+            pids += [int(x) for x in out.split() if x.strip().isdigit() and int(x) != os.getpid()]
+        except Exception:  # noqa
+            pass
+    return sorted(set(pids))
+
+
+class GameSession:
+    def __init__(self, root, proc=None, pids=None, kind=None, t0=None, log=None):
+        self.root = root
+        self.proc = proc
+        self.pids = list(pids or [])
+        self.kind = kind or ("proc" if proc is not None else "external")
+        self.t0 = t0 or time.time()
+        self.log = log if log is not None else getattr(proc, "arabizer_log", None)
+        self.closed = False
+
+    def alive(self):
+        if self.proc is not None:
+            return self.proc.poll() is None
+        self.pids = session_find_external(self.root)
+        return bool(self.pids)
+
+    def elapsed(self):
+        return time.time() - self.t0
+
+    def stop(self):
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+            except Exception:  # noqa
+                pass
+            return
+        import signal
+        for pid in self.pids:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def session_close(session):
+    """انتهت الجلسة: وقت اللعب وآخر مرة، مرة واحدة فقط."""
+    if session.closed:
+        return
+    session.closed = True
+    e = lib_get(session.root) or {}
+    lib_set(session.root, playtime=(e.get("playtime") or 0) + session.elapsed(), last_played=time.time())
+
+
+def session_adopt(roots):
+    """عند فتح البرنامج: ألعاب خارجية ما زالت تعمل (شُغّلت قبل إغلاقه). يُحسب وقتها من الآن فقط."""
+    out = {}
+    for r in roots:
+        pids = session_find_external(r)
+        if pids:
+            out[r] = GameSession(r, pids=pids, kind="external")
+    return out
 # ---------------- تشغيل ألعاب Ren'Py الخاصة بالويندوز أصلياً عبر Ren'Py SDK المطابق ----------------
 def renpy_game_version(base):
     """يقرأ إصدار Ren'Py الذي بُنيت به اللعبة (مثل 8.3.7). يعيد None إن تعذر."""
@@ -39729,21 +39802,6 @@ def qt_gui():
         def wheelEvent(self, e):
             e.ignore()
 
-    def external_game_pids(root):
-        """عمليات لعبة ويندوز شغّلها GameHub أو Steam (نعرفها من اسم ملف التشغيل exe في سطر الأوامر)."""
-        import subprocess
-        try:
-            exes = [n for n in os.listdir(root) if n.lower().endswith(".exe") and not SKIP_EXE.search(n)]
-        except OSError:
-            return []
-        pids = []
-        for n in exes:
-            try:
-                out = subprocess.run(["pgrep", "-f", re.escape(n)], capture_output=True, text=True, timeout=5).stdout
-                pids += [int(x) for x in out.split() if x.strip().isdigit() and int(x) != os.getpid()]
-            except Exception:  # noqa
-                pass
-        return sorted(set(pids))
 
     # ================= مكتبة الشاشة الكبيرة («السهل الممتنع»): صورة اللعبة تملأ الشاشة، وصف أغلفة تحتها =================
     class PadHints(QtWidgets.QWidget):
@@ -40995,8 +41053,7 @@ def qt_gui():
             self.dirty = False
             self.t0 = time.time()
             self.live_n = 0
-            self.running, self.tiles = {}, {}
-            self.run_logs = {}
+            self.sessions, self.tiles = {}, {}  # جلسات اللعب (src/launch/session.py)
             self.launches = {}
             self.refine_stop = threading.Event()
             self.refine_root = None
@@ -41240,6 +41297,7 @@ def qt_gui():
                             "الأيقونة في: " + os.path.join(CACHE_DIR, SELF_ART_DIR, "icon_256.png"), 15000))
                 QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
+            QtCore.QTimer.singleShot(5000, self.adopt_sessions)  # ألعاب ستيم/GameHub ما زالت تعمل من قبل فتح البرنامج
             QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
             self.pages.addWidget(self.build_home())
@@ -44667,32 +44725,30 @@ def qt_gui():
                 self.open_game(p)
 
         def watch_external(self, p, tries=0, max_tries=40):
-            """لعبة يشغّلها GameHub/Steam: نتابع عمليتها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
+            """لعبة يشغّلها GameHub/Steam: نتابع جلستها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
     ستيم لويندوز يحتاج أطول (يبدأ ستيم ثم اللعبة داخل Wine): max_tries=100 (5 دقائق)."""
-            if not hasattr(self, "ext_running"):
-                self.ext_running = {}
+            sess = self.sessions.get(p)
+            if sess is not None and sess.proc is not None:
+                return  # عملية شغّلناها نحن: يتابعها poll_running
+            if sess is None:
+                sess = GameSession(p, kind="external")
 
             def job():
-                pids = external_game_pids(p)
+                on = sess.alive()
 
                 def done():
                     try:
-                        if pids:
-                            first = p not in self.ext_running
-                            self.ext_running[p] = pids
-                            if first:
+                        if on:
+                            if p not in self.sessions:
+                                self.sessions[p] = sess
+                                sess.t0 = time.time()
                                 lib_set(p, last_played=time.time())
-                                self.ext_t0 = getattr(self, "ext_t0", {})
-                                self.ext_t0[p] = time.time()
                             if self.game_path == p:
                                 self.set_play_state(p, "running")
                             QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, 0, max_tries))
-                        elif p in self.ext_running:  # انتهت اللعبة
-                            del self.ext_running[p]
-                            t0 = getattr(self, "ext_t0", {}).pop(p, None)
-                            if t0:
-                                e = lib_get(p) or {}
-                                lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
+                        elif self.sessions.get(p) is sess:  # انتهت اللعبة
+                            del self.sessions[p]
+                            session_close(sess)
                             if self.game_path == p:
                                 self.set_play_state(p, "idle")
                         elif tries < max_tries:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين
@@ -44705,27 +44761,12 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
 
         def play_or_end(self, p):
-            ext = getattr(self, "ext_running", {}).get(p)
-            if ext:
+            sess = self.sessions.get(p)
+            if sess is not None:
                 if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
                         != QtWidgets.QMessageBox.StandardButton.Yes:
                     return
-                import signal
-                for pid in ext:
-                    try:
-                        os.kill(pid, signal.SIGTERM)
-                    except OSError:
-                        pass
-                return
-            if p in self.running:
-                proc = self.running[p][0]
-                if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
-                        != QtWidgets.QMessageBox.StandardButton.Yes:
-                    return
-                try:
-                    proc.terminate()
-                except Exception:  # noqa
-                    pass
+                sess.stop()
                 return
             self.set_play_state(p, "starting")
             QtCore.QTimer.singleShot(50, lambda: self.play(p))
@@ -45746,11 +45787,10 @@ def qt_gui():
                 msg += " — اترك البرنامج مفتوحاً لترجمة أي نص جديد مباشرة"
             self.statusBar().showMessage(msg, 15000)
             if proc is not None:
-                self.running[p] = (proc, time.time())
+                self.sessions[p] = GameSession(p, proc=proc)
                 if e.get("engine") in ("unity", "unreal") and how.get("kind") != "gamehub":
                     _t0 = time.time()  # بعد دقيقة ونصف: هل عملت إضافة الترجمة؟ وإلا ترجمة الشاشة تلقائياً
                     QtCore.QTimer.singleShot(90000, lambda pp=p, t=_t0: self.live_plugin_watch(pp, t))
-                self.run_logs[p] = getattr(proc, "arabizer_log", None)
                 self.sync_running(p)
                 if not self.run_timer.isActive():
                     self.run_timer.start(2000)
@@ -45834,9 +45874,35 @@ def qt_gui():
                 pass
             return True
 
+        @property
+        def running(self):
+            """الألعاب التي شغّلناها نحن: {المسار: (Popen، وقت البدء)}."""
+            return {p: (s.proc, s.t0) for p, s in self.sessions.items() if s.proc is not None}
+
+        @property
+        def ext_running(self):
+            """الألعاب التي يشغّلها برنامج آخر (ستيم، GameHub): {المسار: [pid]}."""
+            return {p: s.pids for p, s in self.sessions.items() if s.proc is None and s.pids}
+
+        def adopt_sessions(self):
+            """ألعاب خارجية ما زالت تعمل منذ ما قبل فتح البرنامج: «إنهاء اللعبة» ووقت لعبها من الآن."""
+            roots = [e["path"] for e in lib_load() if e.get("path") and (e.get("appid") or e.get("gh_launch"))
+                     and e["path"] not in self.sessions and os.path.isdir(e["path"])]
+
+            def job():
+                got = session_adopt(roots)
+
+                def done():
+                    for r, s in got.items():
+                        if r not in self.sessions:
+                            self.sessions[r] = s
+                            self.watch_external(r, 0, 0)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
         def poll_running(self):
             for p, (proc, t0) in list(self.running.items()):
-                logp = self.run_logs.get(p)
+                logp = self.sessions[p].log
                 if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                         and not getattr(proc, "arabizer_fatal_seen", False):
                     try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
@@ -45848,9 +45914,9 @@ def qt_gui():
                         proc.arabizer_fatal_seen = True
                         QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
                 if proc.poll() is not None:
-                    del self.running[p]
+                    sess = self.sessions.pop(p)
                     self.sync_running(p)
-                    logp = self.run_logs.pop(p, None)
+                    logp = sess.log
                     fatal = None
                     if logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                             and not getattr(proc, "arabizer_fatal_seen", False):
@@ -45871,8 +45937,8 @@ def qt_gui():
                         self.__dict__.setdefault("_wow_retry", {}).pop(p, None)
                         if logp and proc.returncode not in (0, None):
                             self.wow64_midgame(p, logp)
+                    session_close(sess)
                     e = lib_get(p) or {}
-                    lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
                     if e.get("engine") == "renpy":
                         QtCore.QTimer.singleShot(300, lambda pp=p: self.check_game_errors(pp))
                     elif e.get("engine") == "unity":
@@ -56950,7 +57016,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27290), ('runners/wine_base.py', 27752), ('runners/steam_windows.py', 27870), ('runners/qsp_mkxp.py', 28532), ('runners/godot_runner.py', 29879), ('runners/love_nw_runner.py', 30021), ('runners/electron_runner.py', 30202), ('support/reports.py', 30319), ('launch/plan.py', 31134), ('launch/needs.py', 31346), ('engines/renpy_sdk_xunity.py', 31401), ('translation/arabize_game.py', 31851), ('screen/screen_core.py', 32327), ('ui/cli.py', 34541), ('ui/tk_gui.py', 34611), ('ui/qt_config.py', 35176), ('ui/qt_start.py', 35709), ('ui/widgets_basic.py', 35898), ('ui/widgets_pages.py', 37890), ('bigscreen/big_shelf.py', 39748), ('ui/screen_overlay.py', 40066), ('ui/web_portal.py', 40925), ('ui/main_window.py', 40976), ('bigscreen/main_bigscreen.py', 41328), ('ui/main_library.py', 41468), ('ui/main_game_page.py', 42262), ('ui/main_game_quality.py', 43289), ('ui/main_operations.py', 43454), ('ui/main_downloads.py', 44775), ('ui/main_game_update.py', 45381), ('ui/main_play.py', 45634), ('ui/main_screen.py', 46464), ('update/main_update.py', 47109), ('ui/main_accounts_media.py', 47254), ('ui/main_stores.py', 48059), ('ui/main_shops.py', 49325), ('ui/main_web.py', 49994), ('ui/main_pages.py', 50263), ('ui/main_settings_extra.py', 51382), ('ui/main_nav.py', 51946), ('ui/main_jobs.py', 52156), ('ui/main_editor.py', 52956), ('ui/main_shared.py', 53336), ('bigscreen/gamepad.py', 53662), ('ui/qt_run.py', 54890), ('update/runtime_update.py', 55067), ('update/web_helper.py', 55307), ('update/sync.py', 55846), ('library/shared_library.py', 56076), ('update/icons.py', 56492), ('update/launch.py', 56954)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27290), ('runners/wine_base.py', 27752), ('runners/steam_windows.py', 27870), ('runners/qsp_mkxp.py', 28532), ('runners/godot_runner.py', 29879), ('runners/love_nw_runner.py', 30021), ('runners/electron_runner.py', 30202), ('support/reports.py', 30319), ('launch/plan.py', 31134), ('launch/needs.py', 31346), ('launch/session.py', 31401), ('engines/renpy_sdk_xunity.py', 31474), ('translation/arabize_game.py', 31924), ('screen/screen_core.py', 32400), ('ui/cli.py', 34614), ('ui/tk_gui.py', 34684), ('ui/qt_config.py', 35249), ('ui/qt_start.py', 35782), ('ui/widgets_basic.py', 35971), ('ui/widgets_pages.py', 37963), ('bigscreen/big_shelf.py', 39806), ('ui/screen_overlay.py', 40124), ('ui/web_portal.py', 40983), ('ui/main_window.py', 41034), ('bigscreen/main_bigscreen.py', 41386), ('ui/main_library.py', 41526), ('ui/main_game_page.py', 42320), ('ui/main_game_quality.py', 43347), ('ui/main_operations.py', 43512), ('ui/main_downloads.py', 44816), ('ui/main_game_update.py', 45422), ('ui/main_play.py', 45675), ('ui/main_screen.py', 46530), ('update/main_update.py', 47175), ('ui/main_accounts_media.py', 47320), ('ui/main_stores.py', 48125), ('ui/main_shops.py', 49391), ('ui/main_web.py', 50060), ('ui/main_pages.py', 50329), ('ui/main_settings_extra.py', 51448), ('ui/main_nav.py', 52012), ('ui/main_jobs.py', 52222), ('ui/main_editor.py', 53022), ('ui/main_shared.py', 53402), ('bigscreen/gamepad.py', 53728), ('ui/qt_run.py', 54956), ('update/runtime_update.py', 55133), ('update/web_helper.py', 55373), ('update/sync.py', 55912), ('library/shared_library.py', 56142), ('update/icons.py', 56558), ('update/launch.py', 57020)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -1215,32 +1215,30 @@ def remove_patch_ui(self, p, pid, name):
         self.open_game(p)
 
 def watch_external(self, p, tries=0, max_tries=40):
-    """لعبة يشغّلها GameHub/Steam: نتابع عمليتها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
+    """لعبة يشغّلها GameHub/Steam: نتابع جلستها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
     ستيم لويندوز يحتاج أطول (يبدأ ستيم ثم اللعبة داخل Wine): max_tries=100 (5 دقائق)."""
-    if not hasattr(self, "ext_running"):
-        self.ext_running = {}
+    sess = self.sessions.get(p)
+    if sess is not None and sess.proc is not None:
+        return  # عملية شغّلناها نحن: يتابعها poll_running
+    if sess is None:
+        sess = GameSession(p, kind="external")
 
     def job():
-        pids = external_game_pids(p)
+        on = sess.alive()
 
         def done():
             try:
-                if pids:
-                    first = p not in self.ext_running
-                    self.ext_running[p] = pids
-                    if first:
+                if on:
+                    if p not in self.sessions:
+                        self.sessions[p] = sess
+                        sess.t0 = time.time()
                         lib_set(p, last_played=time.time())
-                        self.ext_t0 = getattr(self, "ext_t0", {})
-                        self.ext_t0[p] = time.time()
                     if self.game_path == p:
                         self.set_play_state(p, "running")
                     QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, 0, max_tries))
-                elif p in self.ext_running:  # انتهت اللعبة
-                    del self.ext_running[p]
-                    t0 = getattr(self, "ext_t0", {}).pop(p, None)
-                    if t0:
-                        e = lib_get(p) or {}
-                        lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
+                elif self.sessions.get(p) is sess:  # انتهت اللعبة
+                    del self.sessions[p]
+                    session_close(sess)
                     if self.game_path == p:
                         self.set_play_state(p, "idle")
                 elif tries < max_tries:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين
@@ -1253,27 +1251,12 @@ def watch_external(self, p, tries=0, max_tries=40):
     threading.Thread(target=job, daemon=True).start()
 
 def play_or_end(self, p):
-    ext = getattr(self, "ext_running", {}).get(p)
-    if ext:
+    sess = self.sessions.get(p)
+    if sess is not None:
         if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
                 != QtWidgets.QMessageBox.StandardButton.Yes:
             return
-        import signal
-        for pid in ext:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except OSError:
-                pass
-        return
-    if p in self.running:
-        proc = self.running[p][0]
-        if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
-                != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
-        try:
-            proc.terminate()
-        except Exception:  # noqa
-            pass
+        sess.stop()
         return
     self.set_play_state(p, "starting")
     QtCore.QTimer.singleShot(50, lambda: self.play(p))

@@ -407,7 +407,7 @@ def drive():
             def poll(self):
                 return None
         _t0 = time.time()
-        w.running[_ug] = (_P(), _t0)
+        w.sessions[_ug] = app_mod.GameSession(_ug, proc=_P(), t0=_t0)
         _sb = app_mod.screen_backend
         app_mod.screen_backend = lambda: (None, "x")
         try:
@@ -429,7 +429,7 @@ def drive():
         _items.append({"path": _ug, "name": "Unity Native", "engine": "unity"})
         app_mod.lib_save(_items)
         _t0 = time.time()
-        w.running[_ug] = (_P(), _t0)
+        w.sessions[_ug] = app_mod.GameSession(_ug, proc=_P(), t0=_t0)
         _sb = app_mod.screen_backend
         app_mod.screen_backend = lambda: (None, "x")
         _jobs = []
@@ -505,8 +505,8 @@ def drive():
         app_mod.lib_save(_items)
         try:
             for _ in range(3):  # على نسخة Wine الثانية أصلاً: محاولتان ثم رسالة الخطأ
-                w.running[_ug] = (_Dead(), time.time())
-                w.run_logs[_ug] = _lp
+                w.sessions[_ug] = app_mod.GameSession(_ug, proc=_Dead(), t0=time.time())
+                w.sessions[_ug].log = _lp
                 w.poll_running()
                 yield 1700
             assert _plays == [_ug, _ug], _plays
@@ -516,8 +516,8 @@ def drive():
             app_mod.sys.platform = "darwin"
             del _plays[:]
             for _ in range(3):
-                w.running[_ug] = (_Dead(), time.time())
-                w.run_logs[_ug] = _lp
+                w.sessions[_ug] = app_mod.GameSession(_ug, proc=_Dead(), t0=time.time())
+                w.sessions[_ug].log = _lp
                 w.poll_running()
                 yield 1700
             assert _plays == [_ug, _ug, _ug], _plays
@@ -527,7 +527,7 @@ def drive():
             app_mod.sys.platform = _plat
             w.play, w.show_launch_failure = _pl, _sf
             w.running.pop(_ug, None)
-            w.run_logs.pop(_ug, None)
+            w.sessions.pop(_ug, None)
             app_mod.lib_remove(_ug)
         ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
         # مكونات ويندوز: سجل Wine يقول «d3dx11_43.dll not found» ← تثبيت حزمتها ثم إعادة التشغيل بلا رسالة خطأ
@@ -639,8 +639,8 @@ def drive():
         w.play = lambda p_, *a, **k: _plays.append(p_)
         app_mod.sys.platform = "darwin"
         try:
-            w.running[_ug] = (_Dead(), time.time() - 60)
-            w.run_logs[_ug] = _lp
+            w.sessions[_ug] = app_mod.GameSession(_ug, proc=_Dead(), t0=time.time() - 60)
+            w.sessions[_ug].log = _lp
             w.poll_running()
             yield 300
             assert not _plays, _plays
@@ -655,7 +655,7 @@ def drive():
             app_mod.sys.platform = _plat
             w.play = _pl
             w.running.pop(_ug, None)
-            w.run_logs.pop(_ug, None)
+            w.sessions.pop(_ug, None)
             app_mod.lib_remove(_ug)
             for t_ in list(w._toasts):
                 t_.dismiss()

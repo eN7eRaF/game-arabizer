@@ -114,11 +114,10 @@ def play(self, p, skip_upd=False, part_ok=False):
         msg += " — اترك البرنامج مفتوحاً لترجمة أي نص جديد مباشرة"
     self.statusBar().showMessage(msg, 15000)
     if proc is not None:
-        self.running[p] = (proc, time.time())
+        self.sessions[p] = GameSession(p, proc=proc)
         if e.get("engine") in ("unity", "unreal") and how.get("kind") != "gamehub":
             _t0 = time.time()  # بعد دقيقة ونصف: هل عملت إضافة الترجمة؟ وإلا ترجمة الشاشة تلقائياً
             QtCore.QTimer.singleShot(90000, lambda pp=p, t=_t0: self.live_plugin_watch(pp, t))
-        self.run_logs[p] = getattr(proc, "arabizer_log", None)
         self.sync_running(p)
         if not self.run_timer.isActive():
             self.run_timer.start(2000)
@@ -202,9 +201,35 @@ def unity_letter_check(self, p):
         pass
     return True
 
+@property
+def running(self):
+    """الألعاب التي شغّلناها نحن: {المسار: (Popen، وقت البدء)}."""
+    return {p: (s.proc, s.t0) for p, s in self.sessions.items() if s.proc is not None}
+
+@property
+def ext_running(self):
+    """الألعاب التي يشغّلها برنامج آخر (ستيم، GameHub): {المسار: [pid]}."""
+    return {p: s.pids for p, s in self.sessions.items() if s.proc is None and s.pids}
+
+def adopt_sessions(self):
+    """ألعاب خارجية ما زالت تعمل منذ ما قبل فتح البرنامج: «إنهاء اللعبة» ووقت لعبها من الآن."""
+    roots = [e["path"] for e in lib_load() if e.get("path") and (e.get("appid") or e.get("gh_launch"))
+             and e["path"] not in self.sessions and os.path.isdir(e["path"])]
+
+    def job():
+        got = session_adopt(roots)
+
+        def done():
+            for r, s in got.items():
+                if r not in self.sessions:
+                    self.sessions[r] = s
+                    self.watch_external(r, 0, 0)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):
-        logp = self.run_logs.get(p)
+        logp = self.sessions[p].log
         if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                 and not getattr(proc, "arabizer_fatal_seen", False):
             try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
@@ -216,9 +241,9 @@ def poll_running(self):
                 proc.arabizer_fatal_seen = True
                 QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
         if proc.poll() is not None:
-            del self.running[p]
+            sess = self.sessions.pop(p)
             self.sync_running(p)
-            logp = self.run_logs.pop(p, None)
+            logp = sess.log
             fatal = None
             if logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                     and not getattr(proc, "arabizer_fatal_seen", False):
@@ -239,8 +264,8 @@ def poll_running(self):
                 self.__dict__.setdefault("_wow_retry", {}).pop(p, None)
                 if logp and proc.returncode not in (0, None):
                     self.wow64_midgame(p, logp)
+            session_close(sess)
             e = lib_get(p) or {}
-            lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
             if e.get("engine") == "renpy":
                 QtCore.QTimer.singleShot(300, lambda pp=p: self.check_game_errors(pp))
             elif e.get("engine") == "unity":

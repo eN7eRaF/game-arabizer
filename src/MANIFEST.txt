@@ -52,6 +52,7 @@ runners/electron_runner.py
 support/reports.py
 launch/plan.py
 launch/needs.py
+launch/session.py
 engines/renpy_sdk_xunity.py
 translation/arabize_game.py
 screen/screen_core.py

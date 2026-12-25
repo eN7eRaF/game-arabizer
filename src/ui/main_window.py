@@ -21,8 +21,7 @@ class Main(QtWidgets.QMainWindow):
         self.dirty = False
         self.t0 = time.time()
         self.live_n = 0
-        self.running, self.tiles = {}, {}
-        self.run_logs = {}
+        self.sessions, self.tiles = {}, {}  # جلسات اللعب (src/launch/session.py)
         self.launches = {}
         self.refine_stop = threading.Event()
         self.refine_root = None
@@ -266,6 +265,7 @@ class Main(QtWidgets.QMainWindow):
                         "الأيقونة في: " + os.path.join(CACHE_DIR, SELF_ART_DIR, "icon_256.png"), 15000))
             QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
         QtCore.QTimer.singleShot(12000, self.github_update_bg)
+        QtCore.QTimer.singleShot(5000, self.adopt_sessions)  # ألعاب ستيم/GameHub ما زالت تعمل من قبل فتح البرنامج
         QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
         self.pages.addWidget(self.build_home())
