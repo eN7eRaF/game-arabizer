@@ -227,9 +227,42 @@ def adopt_sessions(self):
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
+def graphics_fallback(self, p, sess, gfx, why):
+    """طريقة الرسوميات فشلت مع اللعبة: تُسجَّل، وتُجرَّب التالية وحدها (حتى 3 في التشغيلة). True إن أُعيد التشغيل."""
+    e = lib_get(p) or {}
+    tried = self.__dict__.setdefault("_gfx_tried", {}).setdefault(p, [])
+    if gfx not in tried:
+        tried.append(gfx)
+    launch_history_add(p, {"graphics": gfx, "ok": False, "why": why})
+    how = find_launch(e) or {}
+    dx = game_dx_api(e.get("path") or p, how.get("target") or "")
+    nxt = next_graphics(launch_profile(e), dx, tried)
+    if not nxt:
+        self._gfx_tried.pop(p, None)
+        return False
+    launch_set(p, "auto", graphics=nxt)
+    self.toast("جرّبت %s فلم تعمل" % GRAPHICS_STACKS[gfx]["title"],
+               "أشغّل «%s» الآن بـ %s. (%s)" % (e.get("name") or game_name(p), GRAPHICS_STACKS[nxt]["title"], why),
+               "warn", [], 9000)
+    QtCore.QTimer.singleShot(1500, lambda: self.play(p, True, True))
+    return True
+
+def graphics_confirm(self, p, proc):
+    """اللعبة ما زالت تعمل بعد 20 ثانية: طريقة الرسوميات نجحت، تُحفظ لهذه اللعبة."""
+    proc.arabizer_gfx_ok = True
+    gfx = proc.arabizer_graphics
+    self.__dict__.setdefault("_gfx_tried", {}).pop(p, None)
+    e = lib_get(p) or {}
+    if "graphics" not in launch_profile(e).get("_user", ()):
+        launch_set(p, "auto", graphics=gfx)
+    launch_history_add(p, {"graphics": gfx, "ok": True})
+
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):
         logp = self.sessions[p].log
+        if getattr(proc, "arabizer_graphics", None) and not getattr(proc, "arabizer_gfx_ok", False) \
+                and proc.poll() is None and time.time() - t0 > FALLBACK_EARLY_SECS:
+            self.graphics_confirm(p, proc)
         if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                 and not getattr(proc, "arabizer_fatal_seen", False):
             try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
@@ -244,6 +277,12 @@ def poll_running(self):
             sess = self.sessions.pop(p)
             self.sync_running(p)
             logp = sess.log
+            gfx = getattr(proc, "arabizer_graphics", None)
+            if gfx and not getattr(proc, "arabizer_gfx_ok", False):
+                why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit)
+                if why and self.graphics_fallback(p, sess, gfx, why):
+                    session_close(sess)
+                    continue
             fatal = None
             if logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                     and not getattr(proc, "arabizer_fatal_seen", False):

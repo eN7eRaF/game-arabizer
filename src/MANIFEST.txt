@@ -55,6 +55,7 @@ launch/plan.py
 launch/needs.py
 launch/session.py
 launch/profile.py
+launch/fallback.py
 engines/renpy_sdk_xunity.py
 translation/arabize_game.py
 screen/screen_core.py

@@ -660,6 +660,48 @@ def drive():
             for t_ in list(w._toasts):
                 t_.dismiss()
         ok("✔ انهيار Wine أثناء اللعب: نسخة Wine الثانية من المرة القادمة")
+        # طريقة رسوميات فشلت (أُغلقت فوراً برمز 1): إشعار، والتشغيل مرة ثانية بالطريقة التالية وحده
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Gfx Fail", "engine": "unity", "runner": "builtin"})
+        app_mod.lib_save(_items)
+        _plays = []
+        _pl = w.play
+        w.play = lambda p_, *a, **k: _plays.append((p_, a))
+        _ogr, _ofl, _odx = app_mod.graphics_ready, app_mod.find_launch, app_mod.game_dx_api
+        app_mod.graphics_ready = lambda st_: "/x"
+        app_mod.find_launch = lambda e_: {"kind": "win", "target": os.path.join(_ug, "G.exe")}
+        app_mod.game_dx_api = lambda r_, x_: "11"
+
+        class _GfxDead:
+            returncode = 1
+            arabizer_graphics = "dxmt"
+            arabizer_log = None
+
+            def poll(self):
+                return 1
+        try:
+            w.sessions[_ug] = app_mod.GameSession(_ug, proc=_GfxDead(), t0=time.time() - 3)
+            w.poll_running()
+            for _ in range(30):
+                if _plays:
+                    break
+                yield 100
+            assert _plays and _plays[0][0] == _ug, _plays
+            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+            assert _pp["graphics"] == "dxvk", _pp  # التالية بعد DXMT
+            _tt = [t_ for t_ in w._toasts if not t_.closing and "DXMT" in (t_.property("titleText") or "")]
+            assert _tt, [t_.property("titleText") for t_ in w._toasts]
+            _h = app_mod.lib_get(_ug)["launch_props"]["history"]
+            assert _h[-1]["graphics"] == "dxmt" and not _h[-1]["ok"], _h
+        finally:
+            w.play = _pl
+            app_mod.graphics_ready, app_mod.find_launch, app_mod.game_dx_api = _ogr, _ofl, _odx
+            w.sessions.pop(_ug, None)
+            w.__dict__.get("_gfx_tried", {}).pop(_ug, None)
+            app_mod.lib_remove(_ug)
+            for t_ in list(w._toasts):
+                t_.dismiss()
+        ok("✔ طريقة رسوميات فشلت: تُجرَّب التالية وحدها وتُسجَّل")
         # ستيم دك (وضع الألعاب): ترجمة الشاشة المفعّلة للعبة تبدأ بعد تشغيلها دون مطابقة نوافذ (لا تظهر هناك)
         _ss, _gs = [], app_mod.gamescope_session
         _st = w.screen_start

@@ -8704,5 +8704,48 @@ class LaunchPerformance(unittest.TestCase):
         self.assertNotIn("DXVK_FRAME_RATE", self._env("dxvk"))
 
 
+class LaunchFallback(unittest.TestCase):
+    """5.141.0: طريقة رسوميات فشلت مع لعبة: يجرّب البرنامج التالية وحده، ويتذكر ما نجح، ولا يغيّر اختيار اللاعب."""
+
+    def sess(self, secs, log="", stack="dxmt"):
+        proc = mock.Mock()
+        proc.arabizer_graphics = stack
+        return APP.GameSession("/g", proc=proc, t0=time.time() - secs, log=None)
+
+    def test_quick_clean_exit_not_failure(self):
+        self.assertIsNone(APP.launch_failed(self.sess(5), 0, "fixme:something\n", False))
+
+    def test_user_quit_not_failure(self):
+        self.assertIsNone(APP.launch_failed(self.sess(3), 1, "", True))
+
+    def test_shared_handle_is_failure(self):
+        log = "err:d3d11:... Failed to open shared handle 0x5\n"  # Koumajou بـ DXVK (فيديو المقدمة)
+        self.assertTrue(APP.launch_failed(self.sess(60), 0, log, False))
+
+    def test_quick_crash_is_failure(self):
+        self.assertTrue(APP.launch_failed(self.sess(4), 3, "", False))
+
+    def test_long_session_crash_not_graphics(self):
+        self.assertIsNone(APP.launch_failed(self.sess(600), 3, "", False))  # انهيار بعد 10 دقائق لعب: ليس الرسوميات
+
+    def test_next_skips_tried(self):
+        prof = dict(APP.LAUNCH_DEFAULTS)
+        with mock.patch.object(APP, "graphics_ready", lambda s: "/x"):
+            self.assertEqual(APP.next_graphics(prof, "11", ["dxmt"]), "dxvk")
+            self.assertEqual(APP.next_graphics(prof, "11", ["dxmt", "dxvk", "d3dmetal", "wined3d"]), None)
+
+    def test_user_choice_not_replaced(self):
+        prof = dict(APP.LAUNCH_DEFAULTS, graphics="dxmt", _user=["graphics"])
+        self.assertIsNone(APP.next_graphics(prof, "11", ["dxmt"]))
+        prof = dict(APP.LAUNCH_DEFAULTS, graphics="dxmt")  # اختاره البرنامج من قبل (auto): يُستبدل إن فشل
+        with mock.patch.object(APP, "graphics_ready", lambda s: "/x"):
+            self.assertEqual(APP.next_graphics(prof, "11", ["dxmt"]), "dxvk")
+
+    def test_max_three_attempts(self):
+        prof = dict(APP.LAUNCH_DEFAULTS)
+        with mock.patch.object(APP, "graphics_ready", lambda s: "/x"):
+            self.assertIsNone(APP.next_graphics(prof, "11", ["a", "b", "c"]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1256,6 +1256,7 @@ def play_or_end(self, p):
         if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
                 != QtWidgets.QMessageBox.StandardButton.Yes:
             return
+        sess.user_quit = True
         sess.stop()
         return
     self.set_play_state(p, "starting")

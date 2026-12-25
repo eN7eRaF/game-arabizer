@@ -677,6 +677,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         lf.flush()
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
+        p.arabizer_graphics = stack  # لسلسلة البدائل (src/launch/fallback.py)
         return p
     if kind in ("wine", "crossover"):
         logp =os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])

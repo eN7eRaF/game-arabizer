@@ -30,6 +30,7 @@ class GameSession:
         self.t0 = t0 or time.time()
         self.log = log if log is not None else getattr(proc, "arabizer_log", None)
         self.closed = False
+        self.user_quit = False  # اللاعب ضغط «إنهاء اللعبة»: ليس فشلاً
 
     def alive(self):
         if self.proc is not None:

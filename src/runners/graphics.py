@@ -86,8 +86,8 @@ def graphics_pick(profile, dx, online=None):
     """الطريقة لهذه اللعبة: اختيار اللاعب إن وُجد، وإلا أول طريقة في الترتيب جاهزة أو قابلة للتنزيل الآن
     (D3DMetal لا يُختار تلقائياً قبل استيراده، وما فشل تنزيله اليوم يُتخطّى)."""
     g = (profile or {}).get("graphics") or "auto"
-    if g != "auto" and g in GRAPHICS_STACKS:
-        return g
+    if g in GRAPHICS_STACKS and ("graphics" in (profile or {}).get("_user", ()) or graphics_ready(g) is not None):
+        return g  # اختيار اللاعب، أو ما نجح مع هذه اللعبة من قبل وما زال جاهزاً
     for st in graphics_auto_order(dx):
         if graphics_ready(st) is not None:
             return st

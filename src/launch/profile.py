@@ -20,6 +20,9 @@ def launch_profile(entry):
         for k, v in (lc.get(scope) or {}).items():
             if k in out and v != "auto":
                 out[k] = v
+    user = sorted(k for k in (lc.get("user") or {}) if k in out)
+    if user:
+        out["_user"] = user  # ما اختاره اللاعب بيده: لا يستبدله البرنامج أبداً (graphics_pick وnext_graphics)
     return out
 
 

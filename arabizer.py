@@ -27000,6 +27000,7 @@ def run_windows_exe(exe, kind, tool, root=None):
         lf.flush()
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
+        p.arabizer_graphics = stack  # لسلسلة البدائل (src/launch/fallback.py)
         return p
     if kind in ("wine", "crossover"):
         logp =os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
@@ -27841,8 +27842,8 @@ def graphics_pick(profile, dx, online=None):
     """الطريقة لهذه اللعبة: اختيار اللاعب إن وُجد، وإلا أول طريقة في الترتيب جاهزة أو قابلة للتنزيل الآن
     (D3DMetal لا يُختار تلقائياً قبل استيراده، وما فشل تنزيله اليوم يُتخطّى)."""
     g = (profile or {}).get("graphics") or "auto"
-    if g != "auto" and g in GRAPHICS_STACKS:
-        return g
+    if g in GRAPHICS_STACKS and ("graphics" in (profile or {}).get("_user", ()) or graphics_ready(g) is not None):
+        return g  # اختيار اللاعب، أو ما نجح مع هذه اللعبة من قبل وما زال جاهزاً
     for st in graphics_auto_order(dx):
         if graphics_ready(st) is not None:
             return st
@@ -31642,6 +31643,7 @@ class GameSession:
         self.t0 = t0 or time.time()
         self.log = log if log is not None else getattr(proc, "arabizer_log", None)
         self.closed = False
+        self.user_quit = False  # اللاعب ضغط «إنهاء اللعبة»: ليس فشلاً
 
     def alive(self):
         if self.proc is not None:
@@ -31705,6 +31707,9 @@ def launch_profile(entry):
         for k, v in (lc.get(scope) or {}).items():
             if k in out and v != "auto":
                 out[k] = v
+    user = sorted(k for k in (lc.get("user") or {}) if k in out)
+    if user:
+        out["_user"] = user  # ما اختاره اللاعب بيده: لا يستبدله البرنامج أبداً (graphics_pick وnext_graphics)
     return out
 
 
@@ -31794,6 +31799,39 @@ def launch_env(profile, base_env, dx, stack_dir, stack=None, wine=None):
     if not env["WINEDLLOVERRIDES"]:
         env.pop("WINEDLLOVERRIDES")
     return env, added, copies
+# ---------------- سلسلة البدائل: طريقة رسوميات فشلت ← التالية ----------------
+# فشل الرسوميات = خروج بخطأ في أول ثوانٍ، أو سطر خطأ رسوميات معروف في سجل Wine. خروج اللاعب بنفسه، أو خروج سليم
+# سريع (رمز 0 بلا أخطاء)، أو انهيار بعد لعب طويل ليس فشلاً في الرسوميات. اختيار اللاعب لا يُستبدل أبداً.
+
+FAIL_PATTERNS = ("shared handle", "D3D11CreateDevice", "InitializeEngineGraphics failed", "VK_ERROR_",
+                 "Failed to create device")
+FALLBACK_EARLY_SECS = 20
+FALLBACK_MAX = 3
+
+
+def launch_failed(session, exit_code, log_text, user_quit):
+    """سبب فشل الرسوميات، أو None إن لم يكن فشلاً فيها."""
+    if user_quit:
+        return None
+    hit = next((p for p in FAIL_PATTERNS if p.lower() in (log_text or "").lower()), None)
+    if hit and session.elapsed() < 180:
+        return "خطأ رسوميات في السجل: %s" % hit
+    if session.elapsed() < FALLBACK_EARLY_SECS and exit_code not in (0, None):
+        return "أُغلقت بعد %d ثانية برمز %s" % (int(session.elapsed()), exit_code)
+    return None
+
+
+def next_graphics(profile, dx, tried):
+    """الطريقة التالية في الترتيب التلقائي (جاهزة أو قابلة للتنزيل)، أو None: اختيار اللاعب، أو نفدت، أو 3 محاولات."""
+    if "graphics" in (profile or {}).get("_user", ()) or len(tried) >= FALLBACK_MAX:
+        return None
+    for st in graphics_auto_order(dx):
+        if st in tried:
+            continue
+        if st == "d3dmetal" and graphics_ready(st) is None:
+            continue
+        return st
+    return None
 # ---------------- تشغيل ألعاب Ren'Py الخاصة بالويندوز أصلياً عبر Ren'Py SDK المطابق ----------------
 def renpy_game_version(base):
     """يقرأ إصدار Ren'Py الذي بُنيت به اللعبة (مثل 8.3.7). يعيد None إن تعذر."""
@@ -45089,6 +45127,7 @@ def qt_gui():
                 if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
                         != QtWidgets.QMessageBox.StandardButton.Yes:
                     return
+                sess.user_quit = True
                 sess.stop()
                 return
             self.set_play_state(p, "starting")
@@ -46223,9 +46262,42 @@ def qt_gui():
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
+        def graphics_fallback(self, p, sess, gfx, why):
+            """طريقة الرسوميات فشلت مع اللعبة: تُسجَّل، وتُجرَّب التالية وحدها (حتى 3 في التشغيلة). True إن أُعيد التشغيل."""
+            e = lib_get(p) or {}
+            tried = self.__dict__.setdefault("_gfx_tried", {}).setdefault(p, [])
+            if gfx not in tried:
+                tried.append(gfx)
+            launch_history_add(p, {"graphics": gfx, "ok": False, "why": why})
+            how = find_launch(e) or {}
+            dx = game_dx_api(e.get("path") or p, how.get("target") or "")
+            nxt = next_graphics(launch_profile(e), dx, tried)
+            if not nxt:
+                self._gfx_tried.pop(p, None)
+                return False
+            launch_set(p, "auto", graphics=nxt)
+            self.toast("جرّبت %s فلم تعمل" % GRAPHICS_STACKS[gfx]["title"],
+                       "أشغّل «%s» الآن بـ %s. (%s)" % (e.get("name") or game_name(p), GRAPHICS_STACKS[nxt]["title"], why),
+                       "warn", [], 9000)
+            QtCore.QTimer.singleShot(1500, lambda: self.play(p, True, True))
+            return True
+
+        def graphics_confirm(self, p, proc):
+            """اللعبة ما زالت تعمل بعد 20 ثانية: طريقة الرسوميات نجحت، تُحفظ لهذه اللعبة."""
+            proc.arabizer_gfx_ok = True
+            gfx = proc.arabizer_graphics
+            self.__dict__.setdefault("_gfx_tried", {}).pop(p, None)
+            e = lib_get(p) or {}
+            if "graphics" not in launch_profile(e).get("_user", ()):
+                launch_set(p, "auto", graphics=gfx)
+            launch_history_add(p, {"graphics": gfx, "ok": True})
+
         def poll_running(self):
             for p, (proc, t0) in list(self.running.items()):
                 logp = self.sessions[p].log
+                if getattr(proc, "arabizer_graphics", None) and not getattr(proc, "arabizer_gfx_ok", False) \
+                        and proc.poll() is None and time.time() - t0 > FALLBACK_EARLY_SECS:
+                    self.graphics_confirm(p, proc)
                 if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                         and not getattr(proc, "arabizer_fatal_seen", False):
                     try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
@@ -46240,6 +46312,12 @@ def qt_gui():
                     sess = self.sessions.pop(p)
                     self.sync_running(p)
                     logp = sess.log
+                    gfx = getattr(proc, "arabizer_graphics", None)
+                    if gfx and not getattr(proc, "arabizer_gfx_ok", False):
+                        why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit)
+                        if why and self.graphics_fallback(p, sess, gfx, why):
+                            session_close(sess)
+                            continue
                     fatal = None
                     if logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                             and not getattr(proc, "arabizer_fatal_seen", False):
@@ -57340,7 +57418,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27295), ('runners/graphics.py', 27757), ('runners/wine_base.py', 27953), ('runners/steam_windows.py', 28071), ('runners/qsp_mkxp.py', 28735), ('runners/godot_runner.py', 30082), ('runners/love_nw_runner.py', 30224), ('runners/electron_runner.py', 30405), ('support/reports.py', 30522), ('launch/plan.py', 31337), ('launch/needs.py', 31556), ('launch/session.py', 31614), ('launch/profile.py', 31687), ('engines/renpy_sdk_xunity.py', 31797), ('translation/arabize_game.py', 32247), ('screen/screen_core.py', 32723), ('ui/cli.py', 34937), ('ui/tk_gui.py', 35007), ('ui/qt_config.py', 35572), ('ui/qt_start.py', 36105), ('ui/widgets_basic.py', 36294), ('ui/widgets_pages.py', 38286), ('bigscreen/big_shelf.py', 40129), ('ui/screen_overlay.py', 40447), ('ui/web_portal.py', 41306), ('ui/main_window.py', 41357), ('bigscreen/main_bigscreen.py', 41709), ('ui/main_library.py', 41849), ('ui/main_game_page.py', 42643), ('ui/main_game_quality.py', 43670), ('ui/main_operations.py', 43835), ('ui/main_downloads.py', 45139), ('ui/main_game_update.py', 45745), ('ui/main_play.py', 45998), ('ui/main_screen.py', 46854), ('update/main_update.py', 47499), ('ui/main_accounts_media.py', 47644), ('ui/main_stores.py', 48449), ('ui/main_shops.py', 49715), ('ui/main_web.py', 50384), ('ui/main_pages.py', 50653), ('ui/main_settings_extra.py', 51772), ('ui/main_nav.py', 52336), ('ui/main_jobs.py', 52546), ('ui/main_editor.py', 53346), ('ui/main_shared.py', 53726), ('bigscreen/gamepad.py', 54052), ('ui/qt_run.py', 55280), ('update/runtime_update.py', 55457), ('update/web_helper.py', 55697), ('update/sync.py', 56236), ('library/shared_library.py', 56466), ('update/icons.py', 56882), ('update/launch.py', 57344)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27296), ('runners/graphics.py', 27758), ('runners/wine_base.py', 27954), ('runners/steam_windows.py', 28072), ('runners/qsp_mkxp.py', 28736), ('runners/godot_runner.py', 30083), ('runners/love_nw_runner.py', 30225), ('runners/electron_runner.py', 30406), ('support/reports.py', 30523), ('launch/plan.py', 31338), ('launch/needs.py', 31557), ('launch/session.py', 31615), ('launch/profile.py', 31689), ('launch/fallback.py', 31802), ('engines/renpy_sdk_xunity.py', 31835), ('translation/arabize_game.py', 32285), ('screen/screen_core.py', 32761), ('ui/cli.py', 34975), ('ui/tk_gui.py', 35045), ('ui/qt_config.py', 35610), ('ui/qt_start.py', 36143), ('ui/widgets_basic.py', 36332), ('ui/widgets_pages.py', 38324), ('bigscreen/big_shelf.py', 40167), ('ui/screen_overlay.py', 40485), ('ui/web_portal.py', 41344), ('ui/main_window.py', 41395), ('bigscreen/main_bigscreen.py', 41747), ('ui/main_library.py', 41887), ('ui/main_game_page.py', 42681), ('ui/main_game_quality.py', 43708), ('ui/main_operations.py', 43873), ('ui/main_downloads.py', 45178), ('ui/main_game_update.py', 45784), ('ui/main_play.py', 46037), ('ui/main_screen.py', 46932), ('update/main_update.py', 47577), ('ui/main_accounts_media.py', 47722), ('ui/main_stores.py', 48527), ('ui/main_shops.py', 49793), ('ui/main_web.py', 50462), ('ui/main_pages.py', 50731), ('ui/main_settings_extra.py', 51850), ('ui/main_nav.py', 52414), ('ui/main_jobs.py', 52624), ('ui/main_editor.py', 53424), ('ui/main_shared.py', 53804), ('bigscreen/gamepad.py', 54130), ('ui/qt_run.py', 55358), ('update/runtime_update.py', 55535), ('update/web_helper.py', 55775), ('update/sync.py', 56314), ('library/shared_library.py', 56544), ('update/icons.py', 56960), ('update/launch.py', 57422)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
