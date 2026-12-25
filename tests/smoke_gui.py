@@ -747,7 +747,8 @@ def drive():
             assert r.get("total", 0) > 3 and r.get("done") == r.get("total"), \
                 "تعريب %s ناقص: %s/%s" % (label, r.get("done"), r.get("total"))
             mem = r["proj"].memory
-            assert mem and all(H.has_arabic(v) for v in mem.values()), "ترجمات %s ليست عربية" % label
+            assert mem and all(H.has_arabic(v) or app_mod.known_ui(k) == v for k, v in mem.items()), \
+                "ترجمات %s ليست عربية" % label  # HP وMP تبقى لاتينية عمداً
             if check:
                 assert os.path.isfile(os.path.join(root, "game", check)), "ملف التعريب لم يُضف لـ %s" % label
             t_end = time.time() + 20

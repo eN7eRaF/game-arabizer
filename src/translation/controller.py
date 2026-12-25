@@ -281,6 +281,42 @@ KNOWN_UI = {
     "Press Any Button": "اضغط أي زر", "Press any button": "اضغط أي زر", "Press Any Key": "اضغط أي مفتاح",
     "Loading": "جارٍ التحميل", "Loading...": "جارٍ التحميل...", "Saving": "جارٍ الحفظ", "Saving...": "جارٍ الحفظ...",
 }
+# مصطلحات قوائم ألعاب تقمّص الأدوار والحركة: المترجم الآلي يعطي الكلمة وحدها معناها العام
+# (FINAL FANTASY: Party «حفلة» أو «حزب»، Scenario «سيناريو»)، فترجمتها هنا كما في الألعاب المعرّبة
+GAME_TERMS = {
+    "Party": "الفريق", "Party Members": "أعضاء الفريق", "Formation": "التشكيل", "Reserve": "الاحتياط",
+    "Monster": "الوحش", "Monsters": "الوحوش", "Enemy": "العدو", "Enemies": "الأعداء", "Boss": "الزعيم",
+    "Bestiary": "موسوعة الوحوش", "Scenario": "القصة", "Story": "القصة", "Chapter": "الفصل", "Quest": "المهمة",
+    "Quests": "المهام", "Main Quest": "المهمة الرئيسية", "Side Quest": "مهمة جانبية", "Objective": "الهدف",
+    "Item": "عنصر", "Items": "العناصر", "Key Items": "العناصر المهمة", "Consumables": "المستهلكات",
+    "Inventory": "الحقيبة", "Equip": "التجهيز", "Equipment": "العتاد", "Optimize": "تجهيز تلقائي",
+    "Unequip": "نزع", "Remove All": "نزع الكل", "Weapon": "السلاح", "Weapons": "الأسلحة", "Armor": "الدرع",
+    "Shield": "الترس", "Helmet": "الخوذة", "Accessory": "الإكسسوار", "Accessories": "الإكسسوارات", "Magic": "السحر", "White Magic": "السحر الأبيض",
+    "Black Magic": "السحر الأسود", "Spell": "التعويذة", "Spells": "التعاويذ", "Skill": "المهارة",
+    "Skills": "المهارات", "Abilities": "القدرات", "Ability": "القدرة", "Status": "الحالة", "Stats": "الخصائص",
+    "Job": "المهنة", "Class": "الفئة", "Level": "المستوى", "Level Up": "رفع المستوى", "Level Up!": "رفع المستوى!",
+    "Experience": "الخبرة", "Gold": "الذهب", "Gil": "جيل", "Money": "المال", "Attack": "هجوم", "Defend": "دفاع",
+    "Defense": "الدفاع", "Strength": "القوة", "Agility": "الرشاقة", "Intellect": "الذكاء",
+    "Intelligence": "الذكاء", "Stamina": "التحمل", "Vitality": "الحيوية", "Luck": "الحظ", "Spirit": "الروح",
+    "Accuracy": "الدقة", "Evasion": "المراوغة", "Speed": "السرعة", "Critical": "ضربة حاسمة", "Flee": "هروب",
+    "Fight": "قتال", "Victory": "النصر", "Defeat": "الهزيمة",
+    "Game Over": "انتهت اللعبة", "Shop": "المتجر", "Buy": "شراء", "Sell": "بيع", "Inn": "النُزل",
+    "Weapon Shop": "متجر الأسلحة", "Armor Shop": "متجر الدروع", "Item Shop": "متجر العناصر",
+    "Magic Shop": "متجر السحر", "Rest": "استراحة", "Use": "استخدام", "Discard": "رمي", "Sort": "ترتيب",
+    "Map": "الخريطة", "World Map": "خريطة العالم", "Config": "الإعدادات", "Configuration": "الإعدادات",
+    "Music Player": "مشغّل الموسيقى", "Art Gallery": "معرض الرسومات",
+    "Hit Points": "نقاط الصحة", "Magic Points": "نقاط السحر", "Encounters": "المواجهات",
+    "Auto-Battle": "قتال تلقائي", "Auto Battle": "قتال تلقائي", "Target": "الهدف", "All": "الكل",
+    "Ally": "حليف", "Allies": "الحلفاء", "Poison": "تسمم", "Sleep": "نوم", "Paralysis": "شلل",
+    "Silence": "صمت", "Blind": "عمى", "Confusion": "ارتباك", "Revive": "إحياء", "Heal": "علاج",
+}
+for _k, _v in GAME_TERMS.items():
+    KNOWN_UI.setdefault(_k, _v)
+# مختصرات الخصائص: تبقى بحروفها اللاتينية كما في الألعاب المعرّبة (Google يجعل MP «النائب»)
+GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp",
+                       "XP", "ATK", "DEF", "MAG", "MDEF", "MATK", "SPD", "AGI", "STR", "VIT", "INT", "DEX", "LUK",
+                       "LCK", "MND", "SPR", "EVA", "ACC", "CRIT", "DMG", "KO", "MAX", "Max", "MAX HP", "MAX MP",
+                       "Max HP", "Max MP", "HP/MP"))
 # أسماء أزرار يد التحكم ولوحة المفاتيح: تبقى كما هي (ترجمة «Y» إلى «ي» أو «R1» إلى «1ر» تُفسد أيقونات الأزرار)
 BUTTON_TOKEN_RE = re.compile(r"^(?:[A-Z]|[LR][1-3]|[LR][BTS]|Z[LR]|SL|SR|LSB|RSB|Esc|Tab|Enter|Space|Shift|Ctrl|Alt|"
                              r"F\d{1,2}|PgUp|PgDn|Del|Ins|Home|End|[↑↓←→]|D-?Pad)$")
@@ -436,12 +472,48 @@ def unity_clean_autotr(root, wrap=None):
     return ch
 
 
+def _edit1(a, b):
+    """هل بين الكلمتين حرف واحد مختلف أو زائد أو ناقص؟"""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
+_TYPO_KEYS = None
+
+
+def _known_ui_typo(core):
+    """خطأ إملائي في اللعبة نفسها (FINAL FANTASY: Scenerio): كلمة واحدة طويلة يقابلها مصطلح واحد بفرق حرف."""
+    global _TYPO_KEYS
+    if " " in core or len(core) < 6 or not core.isalpha() or not core.isascii():
+        return None
+    if _TYPO_KEYS is None:
+        _TYPO_KEYS = [(k.lower(), v) for k, v in GAME_TERMS.items() if " " not in k and len(k) >= 6]
+    low = core.lower()
+    hits = {v for k, v in _TYPO_KEYS if _edit1(low, k)}
+    return hits.pop() if len(hits) == 1 else None
+
+
 def known_ui(s):
     """ترجمة ثابتة لعبارة قائمة شائعة (مع الإبقاء على المسافات حولها)، أو None."""
     if not s:
         return None
     core = s.strip()
-    v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower())
+    if not core:
+        return None
+    if core in GAME_ABBR or core.upper() in GAME_ABBR:
+        return s  # MP وHP وLV تبقى كما هي
+    import unicodedata
+    if len(core) == 1 and not core.isascii() and not unicodedata.category(core).startswith("Lo"):
+        return s  # رمز وحده (α، ★، →): المترجم يكتبه كلمة («ألفا»)
+    v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower()) or _known_ui_typo(core)
     if v is None:
         return None
     return s[:len(s) - len(s.lstrip())] + v + s[len(s.rstrip()):]

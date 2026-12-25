@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.139.1"
+VERSION = "5.140.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,14 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.140.0", "date": "2026-12-25", "rearabize": True, "items": [
+        "كلمات القوائم في ألعاب تقمّص الأدوار كانت تُترجم بمعناها العام: Party «حفلة» بدل «الفريق»، وMP «النائب». صار في البرنامج قاموس ثابت لمصطلحات الألعاب (الفريق، الوحش، التجهيز، السحر، المهارات…) يُطبَّق قبل أي مترجم، ومسردك يبقى مقدَّماً عليه.",
+        "مختصرات الخصائص (HP وMP وLV وEXP وATK…) تبقى كما هي، حتى داخل الجمل. والرموز وحدها مثل α لا تُكتب كلمة.",
+        "الأخطاء الإملائية في نصوص اللعبة نفسها (مثل Scenerio) تُفهم وتُترجم صحيحة.",
+        "إن كان على جهازك نموذج ذكاء اصطناعي محلي (Ollama)، تذهب له أسماء القوائم والعناصر القصيرة تلقائياً لأنه يفهم أنها من لعبة، والجمل تبقى لـ Google السريع. لا تنزيل ولا إعدادات.",
+        "بعد التحديث كان البرنامج القديم يبقى «يعمل في الخلفية» دقائق: كان ينتظر تنزيل أغلفة مئات الألعاب. صار يُغلق خلال ثوانٍ.",
+        "أعد تعريب ألعابك المعرّبة (مثل FINAL FANTASY) لتصلها الترجمة الجديدة.",
+    ]},
     {"v": "5.139.1", "date": "2026-12-25", "items": [
         "ألعاب ويندوز من ستيم على الماك: «العب» كان يفتح برنامج ستيم للماك بلا فائدة (مثل Bloodstained بعد تحميلها) ويبقى «جاري التشغيل». صارت تُشغَّل من ستيم لويندوز في البرنامج.",
         "إن علق ستيم لويندوز ولم يستلم أمر التشغيل خلال 25 ثانية، يعيد البرنامج تشغيله ويرسل الأمر مرة ثانية.",
@@ -7526,6 +7534,39 @@ def local_status(model):
     return "ready" if (model in have or model + ":latest" in have) else "no_model"
 
 
+def _is_short_ui(t):
+    """عنوان قائمة أو اسم عنصر (Phoenix Down، Party) لا جملة."""
+    s = (t or "").strip()
+    return (0 < len(s) <= 32 and "\n" not in s and len(s.split()) <= 3 and bool(re.search(r"[A-Za-z]", s))
+            and s[-1] not in ".!?:;,…")
+
+
+_LOCAL_CTX = {"t": -1e9, "m": ""}
+
+
+def _local_ctx_model():
+    """نموذج Ollama محمَّل على الجهاز (بلا تنزيل جديد)، أو "" إن لم يوجد. يُفحص كل دقيقتين."""
+    if time.time() - _LOCAL_CTX["t"] < 120:
+        return _LOCAL_CTX["m"]
+    _LOCAL_CTX["t"], m = time.time(), ""
+    if not ollama_binary():
+        _LOCAL_CTX["t"] += 3600  # لا Ollama على الجهاز: لا نسأل عنه مع كل دفعة
+        return ""
+    try:
+        if not ollama_running():
+            lib = os.path.expanduser("~/.ollama/models/manifests/registry.ollama.ai/library")
+            b = ollama_binary()
+            if b and os.path.isdir(lib) and os.listdir(lib):
+                ollama_start(b, lambda x: None)
+        have = [x for x in ollama_models() if not _MODEL_SKIP.search(x)] if ollama_running() else []
+        want = suggest_local_model()
+        m = next((x for x in have if x in (want, want + ":latest")), have[0] if have else "")
+    except Exception:  # noqa
+        m = ""
+    _LOCAL_CTX["m"] = m
+    return m
+
+
 class RateLimited(RuntimeError):
     """الخدمة أوقفت الطلبات مؤقتاً لكثرتها (HTTP 429)."""
 
@@ -7617,6 +7658,11 @@ class Translator:
         # رموز أسماء الممثلين التي قيمتها كلمة قرابة (\n[7] = Sis): تُكتب كلمةً قبل الترجمة ليفهمها المترجم
         self.expand = dict(expand or {})
         have = set(x[0] for x in g) | set(soft)
+        self._user_terms = {x[0].lower() for x in g} | {k.lower() for k in soft}  # مسرد المستخدم يغلب الثابت
+        for ab in GAME_ABBR:  # MP داخل جملة («Restores 50 MP») يبقى كما هو لا «النائب»
+            if ab.isupper() and " " not in ab and "/" not in ab and ab not in have:
+                g.append((ab, ab, True))
+                have.add(ab)
         try:
             for en, ar in learned_names().items():
                 if en not in have:
@@ -7904,10 +7950,14 @@ class Translator:
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
         exact = {}
+        for t in texts:  # مصطلحات قوائم الألعاب ثابتة قبل أي مترجم (Party «الفريق» لا «حفلة»، MP يبقى MP)
+            k = known_ui(t) if t.strip().lower() not in self._user_terms else None
+            if k is not None:
+                exact[t] = k
         for t in texts:  # كلمة قرابة وحدها (Sister في Actors.json): ترجمة ثابتة بدل تخمين المترجم أو كتابتها بحروف عربية
             k = t.strip()
             v = self.exact.get(k) or (kin_ar(k) if is_kin(k) else "")
-            if v:
+            if v and t not in exact:
                 exact[t] = v
         texts = [t for t in texts if t not in exact]
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
@@ -7932,8 +7982,33 @@ class Translator:
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
+        local = self._local_short(texts, stop) if self.kind in ("google", "ms", "ms_free") else {}
+        rest = [t for t in texts if t not in local]
+        res, errs = self._translate_core(rest, progress, stop) if rest else ({}, [])
+        res.update(local)
+        return res, errs
+
+    def _local_short(self, texts, stop=None):
+        """كلمات القوائم القصيرة للنموذج المحلي إن وُجد: Google لا يقبل سياقاً فيعطيها معناها العام
+        (Party «حفلة»)، والنموذج يراها متجاورة ويعرف أنها من لعبة. أي فشل ← تبقى لـ Google."""
+        short = [t for t in texts if _is_short_ui(t)]
+        if not short or (stop and stop.is_set()):
+            return {}
+        m = _local_ctx_model()
+        if not m:
+            return {}
+        try:
+            lt = Translator("ollama", model=m, source_lang=self.source_lang, notes=self.notes,
+                            glossary=list(self.glossary), expand=self.expand)
+            lt._ready = True
+            res, _ = lt._translate_core(short, None, stop)
+            return {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
+        except Exception:  # noqa
+            return {}
+
+    def _translate_core(self, texts, progress=None, stop=None):
         result, errors = {}, []
-        if self.provider == "ollama":
+        if self.provider == "ollama" and not getattr(self, "_ready", False):
             self.model = ensure_local_model(self.model, None, lambda m: None, stop)
         items = [(t,) + self._mask(t) for t in texts]
         if self.kind == "google":
@@ -8098,7 +8173,8 @@ class Project:
     def missing(self):
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
         return [s for s in self.sources()
-                if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s))
+                if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s)
+                                              and known_ui(s) != self.memory[s])  # MP يبقى MP عمداً
                 or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
                 or english_as_name(s, self.memory[s])]  # You ← «يو»: تُعاد
 
@@ -18970,6 +19046,42 @@ KNOWN_UI = {
     "Press Any Button": "اضغط أي زر", "Press any button": "اضغط أي زر", "Press Any Key": "اضغط أي مفتاح",
     "Loading": "جارٍ التحميل", "Loading...": "جارٍ التحميل...", "Saving": "جارٍ الحفظ", "Saving...": "جارٍ الحفظ...",
 }
+# مصطلحات قوائم ألعاب تقمّص الأدوار والحركة: المترجم الآلي يعطي الكلمة وحدها معناها العام
+# (FINAL FANTASY: Party «حفلة» أو «حزب»، Scenario «سيناريو»)، فترجمتها هنا كما في الألعاب المعرّبة
+GAME_TERMS = {
+    "Party": "الفريق", "Party Members": "أعضاء الفريق", "Formation": "التشكيل", "Reserve": "الاحتياط",
+    "Monster": "الوحش", "Monsters": "الوحوش", "Enemy": "العدو", "Enemies": "الأعداء", "Boss": "الزعيم",
+    "Bestiary": "موسوعة الوحوش", "Scenario": "القصة", "Story": "القصة", "Chapter": "الفصل", "Quest": "المهمة",
+    "Quests": "المهام", "Main Quest": "المهمة الرئيسية", "Side Quest": "مهمة جانبية", "Objective": "الهدف",
+    "Item": "عنصر", "Items": "العناصر", "Key Items": "العناصر المهمة", "Consumables": "المستهلكات",
+    "Inventory": "الحقيبة", "Equip": "التجهيز", "Equipment": "العتاد", "Optimize": "تجهيز تلقائي",
+    "Unequip": "نزع", "Remove All": "نزع الكل", "Weapon": "السلاح", "Weapons": "الأسلحة", "Armor": "الدرع",
+    "Shield": "الترس", "Helmet": "الخوذة", "Accessory": "الإكسسوار", "Accessories": "الإكسسوارات", "Magic": "السحر", "White Magic": "السحر الأبيض",
+    "Black Magic": "السحر الأسود", "Spell": "التعويذة", "Spells": "التعاويذ", "Skill": "المهارة",
+    "Skills": "المهارات", "Abilities": "القدرات", "Ability": "القدرة", "Status": "الحالة", "Stats": "الخصائص",
+    "Job": "المهنة", "Class": "الفئة", "Level": "المستوى", "Level Up": "رفع المستوى", "Level Up!": "رفع المستوى!",
+    "Experience": "الخبرة", "Gold": "الذهب", "Gil": "جيل", "Money": "المال", "Attack": "هجوم", "Defend": "دفاع",
+    "Defense": "الدفاع", "Strength": "القوة", "Agility": "الرشاقة", "Intellect": "الذكاء",
+    "Intelligence": "الذكاء", "Stamina": "التحمل", "Vitality": "الحيوية", "Luck": "الحظ", "Spirit": "الروح",
+    "Accuracy": "الدقة", "Evasion": "المراوغة", "Speed": "السرعة", "Critical": "ضربة حاسمة", "Flee": "هروب",
+    "Fight": "قتال", "Victory": "النصر", "Defeat": "الهزيمة",
+    "Game Over": "انتهت اللعبة", "Shop": "المتجر", "Buy": "شراء", "Sell": "بيع", "Inn": "النُزل",
+    "Weapon Shop": "متجر الأسلحة", "Armor Shop": "متجر الدروع", "Item Shop": "متجر العناصر",
+    "Magic Shop": "متجر السحر", "Rest": "استراحة", "Use": "استخدام", "Discard": "رمي", "Sort": "ترتيب",
+    "Map": "الخريطة", "World Map": "خريطة العالم", "Config": "الإعدادات", "Configuration": "الإعدادات",
+    "Music Player": "مشغّل الموسيقى", "Art Gallery": "معرض الرسومات",
+    "Hit Points": "نقاط الصحة", "Magic Points": "نقاط السحر", "Encounters": "المواجهات",
+    "Auto-Battle": "قتال تلقائي", "Auto Battle": "قتال تلقائي", "Target": "الهدف", "All": "الكل",
+    "Ally": "حليف", "Allies": "الحلفاء", "Poison": "تسمم", "Sleep": "نوم", "Paralysis": "شلل",
+    "Silence": "صمت", "Blind": "عمى", "Confusion": "ارتباك", "Revive": "إحياء", "Heal": "علاج",
+}
+for _k, _v in GAME_TERMS.items():
+    KNOWN_UI.setdefault(_k, _v)
+# مختصرات الخصائص: تبقى بحروفها اللاتينية كما في الألعاب المعرّبة (Google يجعل MP «النائب»)
+GAME_ABBR = frozenset(("HP", "MP", "SP", "AP", "TP", "BP", "CP", "JP", "PP", "LV", "Lv", "LVL", "Lvl", "EXP", "Exp",
+                       "XP", "ATK", "DEF", "MAG", "MDEF", "MATK", "SPD", "AGI", "STR", "VIT", "INT", "DEX", "LUK",
+                       "LCK", "MND", "SPR", "EVA", "ACC", "CRIT", "DMG", "KO", "MAX", "Max", "MAX HP", "MAX MP",
+                       "Max HP", "Max MP", "HP/MP"))
 # أسماء أزرار يد التحكم ولوحة المفاتيح: تبقى كما هي (ترجمة «Y» إلى «ي» أو «R1» إلى «1ر» تُفسد أيقونات الأزرار)
 BUTTON_TOKEN_RE = re.compile(r"^(?:[A-Z]|[LR][1-3]|[LR][BTS]|Z[LR]|SL|SR|LSB|RSB|Esc|Tab|Enter|Space|Shift|Ctrl|Alt|"
                              r"F\d{1,2}|PgUp|PgDn|Del|Ins|Home|End|[↑↓←→]|D-?Pad)$")
@@ -19125,12 +19237,48 @@ def unity_clean_autotr(root, wrap=None):
     return ch
 
 
+def _edit1(a, b):
+    """هل بين الكلمتين حرف واحد مختلف أو زائد أو ناقص؟"""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
+_TYPO_KEYS = None
+
+
+def _known_ui_typo(core):
+    """خطأ إملائي في اللعبة نفسها (FINAL FANTASY: Scenerio): كلمة واحدة طويلة يقابلها مصطلح واحد بفرق حرف."""
+    global _TYPO_KEYS
+    if " " in core or len(core) < 6 or not core.isalpha() or not core.isascii():
+        return None
+    if _TYPO_KEYS is None:
+        _TYPO_KEYS = [(k.lower(), v) for k, v in GAME_TERMS.items() if " " not in k and len(k) >= 6]
+    low = core.lower()
+    hits = {v for k, v in _TYPO_KEYS if _edit1(low, k)}
+    return hits.pop() if len(hits) == 1 else None
+
+
 def known_ui(s):
     """ترجمة ثابتة لعبارة قائمة شائعة (مع الإبقاء على المسافات حولها)، أو None."""
     if not s:
         return None
     core = s.strip()
-    v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower())
+    if not core:
+        return None
+    if core in GAME_ABBR or core.upper() in GAME_ABBR:
+        return s  # MP وHP وLV تبقى كما هي
+    import unicodedata
+    if len(core) == 1 and not core.isascii() and not unicodedata.category(core).startswith("Lo"):
+        return s  # رمز وحده (α، ★، →): المترجم يكتبه كلمة («ألفا»)
+    v = KNOWN_UI.get(core) or _KNOWN_UI_LOW.get(core.lower()) or _known_ui_typo(core)
     if v is None:
         return None
     return s[:len(s) - len(s.lstrip())] + v + s[len(s.rstrip()):]
@@ -54546,7 +54694,7 @@ def qt_gui():
     _gc_t.start(1000)
     rc = app.exec()
     _mark_clean_exit()
-    return rc
+    return _quit_fast(rc)
 
 
 def install_web_engine(prog=None, step=None):
@@ -54672,6 +54820,31 @@ def _mark_clean_exit():
         _setup_crash_log.f.flush()
     except Exception:  # noqa
         pass
+
+
+def _quit_fast(rc=0, grace=4.0):
+    """بعد إغلاق النافذة: لا ننتظر أعمالاً لم تبدأ. بايثون عند الخروج ينهي كل ما في طوابير ThreadPoolExecutor
+    (أغلفة مئات ألعاب المتاجر)، فبقي البرنامج «يعمل في الخلفية» دقائق بعد التحديث. نلغي ما لم يبدأ،
+    ونمهل الباقي قليلاً ثم تُنهى العملية."""
+    from concurrent.futures import ThreadPoolExecutor
+    for o in gc.get_objects():
+        if isinstance(o, ThreadPoolExecutor):
+            try:
+                o.shutdown(wait=False, cancel_futures=True)
+            except Exception:  # noqa
+                pass
+
+    def _end():
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:  # noqa
+            pass
+        os._exit(rc)
+    t = threading.Timer(grace, _end)
+    t.daemon = True
+    t.start()
+    return rc
 
 
 def _ver_tuple(v):
@@ -56410,7 +56583,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 286), ('core/telemetry.py', 567), ('core/safe_archive.py', 821), ('core/arabic_text.py', 968), ('engines/formats_basic.py', 1443), ('engines/renpy_qsp_formats.py', 1967), ('engines/rgss_formats.py', 2707), ('engines/twine_tyrano_godot_formats.py', 3913), ('engines/more_engines.py', 4302), ('engines/web_story.py', 5064), ('engines/gamemaker.py', 5289), ('engines/system4.py', 5869), ('engines/electron_js.py', 6290), ('engines/pgmmv.py', 6748), ('translation/translator.py', 7088), ('engines/presets_detect.py', 7985), ('engines/html_unreal_wolf.py', 8461), ('engines/godot_kirikiri.py', 10154), ('engines/artemis.py', 10976), ('engines/libgdx_java.py', 11302), ('platform/install_patches.py', 11989), ('engines/unity_infile.py', 13190), ('engines/fonts_live_hooks.py', 15170), ('engines/renpy_runtime.py', 16824), ('engines/renpy_web.py', 17829), ('translation/original_mode.py', 17933), ('translation/names_live_server.py', 18082), ('translation/controller.py', 18691), ('library/library.py', 19670), ('library/covers_sgdb.py', 20683), ('library/youtube.py', 21796), ('library/versions_discovery.py', 21938), ('library/stores.py', 22524), ('library/steam_agent.py', 23666), ('library/storage.py', 23844), ('library/downloads.py', 24036), ('library/steamcmd.py', 24664), ('library/dl_engine.py', 24977), ('library/game_versions.py', 25412), ('library/shops.py', 25590), ('runners/wine_nwjs.py', 26167), ('runners/wine_packages.py', 27132), ('runners/wine_base.py', 27518), ('runners/steam_windows.py', 27636), ('runners/qsp_mkxp.py', 28166), ('runners/godot_runner.py', 29513), ('runners/love_nw_runner.py', 29655), ('runners/electron_runner.py', 29836), ('support/reports.py', 29953), ('engines/renpy_sdk_xunity.py', 30768), ('translation/arabize_game.py', 31378), ('screen/screen_core.py', 31855), ('ui/cli.py', 34069), ('ui/tk_gui.py', 34139), ('ui/qt_config.py', 34704), ('ui/qt_start.py', 35237), ('ui/widgets_basic.py', 35426), ('ui/widgets_pages.py', 37418), ('bigscreen/big_shelf.py', 39276), ('ui/screen_overlay.py', 39594), ('ui/web_portal.py', 40453), ('ui/main_window.py', 40504), ('bigscreen/main_bigscreen.py', 40856), ('ui/main_library.py', 40996), ('ui/main_game_page.py', 41790), ('ui/main_game_quality.py', 42817), ('ui/main_operations.py', 42982), ('ui/main_downloads.py', 44302), ('ui/main_game_update.py', 44908), ('ui/main_play.py', 45161), ('ui/main_screen.py', 45954), ('update/main_update.py', 46599), ('ui/main_accounts_media.py', 46744), ('ui/main_stores.py', 47544), ('ui/main_shops.py', 48810), ('ui/main_web.py', 49479), ('ui/main_pages.py', 49748), ('ui/main_settings_extra.py', 50867), ('ui/main_nav.py', 51431), ('ui/main_jobs.py', 51641), ('ui/main_editor.py', 52441), ('ui/main_shared.py', 52821), ('bigscreen/gamepad.py', 53147), ('ui/qt_run.py', 54375), ('update/runtime_update.py', 54552), ('update/web_helper.py', 54767), ('update/sync.py', 55306), ('library/shared_library.py', 55536), ('update/icons.py', 55952), ('update/launch.py', 56414)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 294), ('core/telemetry.py', 575), ('core/safe_archive.py', 829), ('core/arabic_text.py', 976), ('engines/formats_basic.py', 1451), ('engines/renpy_qsp_formats.py', 1975), ('engines/rgss_formats.py', 2715), ('engines/twine_tyrano_godot_formats.py', 3921), ('engines/more_engines.py', 4310), ('engines/web_story.py', 5072), ('engines/gamemaker.py', 5297), ('engines/system4.py', 5877), ('engines/electron_js.py', 6298), ('engines/pgmmv.py', 6756), ('translation/translator.py', 7096), ('engines/presets_detect.py', 8060), ('engines/html_unreal_wolf.py', 8537), ('engines/godot_kirikiri.py', 10230), ('engines/artemis.py', 11052), ('engines/libgdx_java.py', 11378), ('platform/install_patches.py', 12065), ('engines/unity_infile.py', 13266), ('engines/fonts_live_hooks.py', 15246), ('engines/renpy_runtime.py', 16900), ('engines/renpy_web.py', 17905), ('translation/original_mode.py', 18009), ('translation/names_live_server.py', 18158), ('translation/controller.py', 18767), ('library/library.py', 19818), ('library/covers_sgdb.py', 20831), ('library/youtube.py', 21944), ('library/versions_discovery.py', 22086), ('library/stores.py', 22672), ('library/steam_agent.py', 23814), ('library/storage.py', 23992), ('library/downloads.py', 24184), ('library/steamcmd.py', 24812), ('library/dl_engine.py', 25125), ('library/game_versions.py', 25560), ('library/shops.py', 25738), ('runners/wine_nwjs.py', 26315), ('runners/wine_packages.py', 27280), ('runners/wine_base.py', 27666), ('runners/steam_windows.py', 27784), ('runners/qsp_mkxp.py', 28314), ('runners/godot_runner.py', 29661), ('runners/love_nw_runner.py', 29803), ('runners/electron_runner.py', 29984), ('support/reports.py', 30101), ('engines/renpy_sdk_xunity.py', 30916), ('translation/arabize_game.py', 31526), ('screen/screen_core.py', 32003), ('ui/cli.py', 34217), ('ui/tk_gui.py', 34287), ('ui/qt_config.py', 34852), ('ui/qt_start.py', 35385), ('ui/widgets_basic.py', 35574), ('ui/widgets_pages.py', 37566), ('bigscreen/big_shelf.py', 39424), ('ui/screen_overlay.py', 39742), ('ui/web_portal.py', 40601), ('ui/main_window.py', 40652), ('bigscreen/main_bigscreen.py', 41004), ('ui/main_library.py', 41144), ('ui/main_game_page.py', 41938), ('ui/main_game_quality.py', 42965), ('ui/main_operations.py', 43130), ('ui/main_downloads.py', 44450), ('ui/main_game_update.py', 45056), ('ui/main_play.py', 45309), ('ui/main_screen.py', 46102), ('update/main_update.py', 46747), ('ui/main_accounts_media.py', 46892), ('ui/main_stores.py', 47692), ('ui/main_shops.py', 48958), ('ui/main_web.py', 49627), ('ui/main_pages.py', 49896), ('ui/main_settings_extra.py', 51015), ('ui/main_nav.py', 51579), ('ui/main_jobs.py', 51789), ('ui/main_editor.py', 52589), ('ui/main_shared.py', 52969), ('bigscreen/gamepad.py', 53295), ('ui/qt_run.py', 54523), ('update/runtime_update.py', 54700), ('update/web_helper.py', 54940), ('update/sync.py', 55479), ('library/shared_library.py', 55709), ('update/icons.py', 56125), ('update/launch.py', 56587)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
