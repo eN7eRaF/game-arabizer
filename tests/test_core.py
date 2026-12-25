@@ -8242,5 +8242,55 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertTrue(H.has_arabic(out["Phoenix Down"]))
 
 
+class RedistMismatch(unittest.TestCase):
+    """5.140.0 (Niplheim's Hunter): «ملف DirectX (أبريل 2006) لا يطابق نسخة Microsoft» في نافذة تحجب اللعبة،
+    وتحميل 55 ميغابايت من جديد لكل لعبة. نجرّب نسخة الأرشيف الخام (id_)، ونسجّل دليلاً، ونتذكر الفشل يوماً."""
+
+    def setUp(self):
+        self.good = b"MZ" + b"g" * 100
+        import hashlib
+        self.entry = dict(APP.WINE_REDIST["apr2006"], sha256=hashlib.sha256(self.good).hexdigest())
+        self.o_entry, self.o_dl = APP.WINE_REDIST["apr2006"], APP.download
+        APP.WINE_REDIST["apr2006"] = self.entry
+        self.urls = []
+        d = os.path.join(APP.CACHE_DIR, "downloads", "wine-redist")
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(APP.CACHE_DIR, "logs"), exist_ok=True)
+
+    def tearDown(self):
+        APP.WINE_REDIST["apr2006"], APP.download = self.o_entry, self.o_dl
+
+    def fake(self, good_if):
+        def dl(url, dest, progress=None, *a, **k):
+            self.urls.append(url)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            open(dest, "wb").write(self.good if good_if(url) else b"<html>x</html>")
+        APP.download = dl
+
+    def test_raw_archive_first(self):
+        self.fake(lambda u: "id_/" in u)
+        p = APP._wine_redist_file("apr2006", step=lambda m: None)
+        self.assertEqual(open(p, "rb").read(), self.good)
+        self.assertIn("id_/", self.urls[0])
+
+    def test_failure_remembered_and_logged(self):
+        self.fake(lambda u: False)
+        with self.assertRaises(RuntimeError):
+            APP._wine_redist_file("apr2006", step=lambda m: None)
+        n = len(self.urls)
+        self.assertEqual(n, 2)
+        with self.assertRaises(RuntimeError):
+            APP._wine_redist_file("apr2006", step=lambda m: None)
+        self.assertEqual(len(self.urls), n)  # لا تحميل ثانٍ خلال اليوم
+        log = open(os.path.join(APP.CACHE_DIR, "logs", "wine_redist.log"), encoding="utf-8").read()
+        self.assertIn("size=", log)
+
+    def test_cached_good_file_used(self):
+        self.fake(lambda u: True)
+        APP._wine_redist_file("apr2006", step=lambda m: None)
+        APP._wine_redist_file("apr2006", step=lambda m: None)
+        self.assertEqual(len(self.urls), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

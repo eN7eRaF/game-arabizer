@@ -373,7 +373,7 @@ def video_fallback(self, url, store=None, retry=None):
     QtGui.QDesktopServices.openUrl(QtCore.QUrl(store if (store and ".m3u8" in (url or "")) else url))
     self.statusBar().showMessage("▶ فُتح المقطع في المتصفح", 6000)
 
-def install_runtime_ui(self, installer, what, first_msg, then=None, title="تشغيل بدون Wine"):
+def install_runtime_ui(self, installer, what, first_msg, then=None, title="تشغيل بدون Wine", optional=False):
     if getattr(self, "_nw_busy", False):
         return
     self._nw_busy = True
@@ -398,7 +398,12 @@ def install_runtime_ui(self, installer, what, first_msg, then=None, title="تش�
     def done(err):
         self._nw_busy = False
         dlg.close()
-        if err:
+        if err and optional:
+            # مكوّن إضافي (مثل أصوات MIDI) لم يُثبَّت: لا نحجب اللعبة بنافذة، تعمل بدونه وإشعار يقول ذلك
+            self.toast("تعمل بدون %s" % what, err, "warn", [], 9000)
+            if then:
+                then()
+        elif err:
             QtWidgets.QMessageBox.warning(self, title, err + "\n\nتأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.")
         elif then:
             then()

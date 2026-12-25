@@ -46,6 +46,8 @@ PATCH_NOTES = [
         "مختصرات الخصائص (HP وMP وLV وEXP وATK…) تبقى كما هي، حتى داخل الجمل. والرموز وحدها مثل α لا تُكتب كلمة.",
         "الأخطاء الإملائية في نصوص اللعبة نفسها (مثل Scenerio) تُفهم وتُترجم صحيحة.",
         "إن كان على جهازك نموذج ذكاء اصطناعي محلي (Ollama)، تذهب له أسماء القوائم والعناصر القصيرة تلقائياً لأنه يفهم أنها من لعبة، والجمل تبقى لـ Google السريع. لا تنزيل ولا إعدادات.",
+        "ألعاب ويندوز على الماك: إن لم يُثبَّت مكوّن إضافي (مثل أصوات MIDI من DirectX أبريل 2006) كانت تظهر نافذة «لا يطابق نسخة Microsoft» وتتوقف اللعبة. صارت تعمل بدونه مع إشعار صغير، ولا يُعاد تحميل الملف (55 ميغابايت) مع كل لعبة.",
+        "تحميل ذلك الملف صار من نسخة أرشيف الإنترنت الأصلية أولاً، ويُسجَّل سبب عدم التطابق في التقرير لنعرفه بدقة.",
         "بعد التحديث كان البرنامج القديم يبقى «يعمل في الخلفية» دقائق: كان ينتظر تنزيل أغلفة مئات الألعاب. صار يُغلق خلال ثوانٍ.",
         "أعد تعريب ألعابك المعرّبة (مثل FINAL FANTASY) لتصلها الترجمة الجديدة.",
     ]},
@@ -27477,31 +27479,95 @@ def _winpath(p):
     return "Z:" + os.path.abspath(p).replace("/", "\\")
 
 
+def _sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def _redist_urls(url):
+    """المصدر ثم نسخة أرشيف الإنترنت الخام (id_): بلاها قد يعطي الأرشيف نسخة غير البايتات الأصلية."""
+    out = [url]
+    m = re.match(r"(https://web\.archive\.org/web/\d+)(?:id_)?(/.+)$", url)
+    if m:
+        raw = m.group(1) + "id_" + m.group(2)
+        out = [raw] + [u for u in (url,) if u != raw]
+    return out
+
+
+def _redist_log(src, url, path, why):
+    try:
+        size = os.path.getsize(path) if os.path.isfile(path) else -1
+        head = open(path, "rb").read(64) if size > 0 else b""
+        with open(os.path.join(CACHE_DIR, "logs", "wine_redist.log"), "a", encoding="utf-8") as f:
+            f.write("%s %s %s size=%d head=%r %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), src, why, size, head[:64], url))
+    except Exception:  # noqa
+        pass
+
+
+def _redist_failed(src, msg=None, hours=24):
+    """فشل ملف Microsoft من كل مصادره: يُذكر يوماً فلا يُعاد تحميله لكل لعبة."""
+    p = os.path.join(CACHE_DIR, "downloads", "wine-redist", "failed.json")
+    try:
+        d = json.load(open(p, encoding="utf-8"))
+    except Exception:  # noqa
+        d = {}
+    if msg is None:
+        x = d.get(src) or {}
+        return x.get("msg") if time.time() - float(x.get("t") or 0) < hours * 3600 else None
+    d[src] = {"t": time.time(), "msg": msg}
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        json.dump(d, open(p, "w", encoding="utf-8"))
+    except OSError:
+        pass
+    return msg
+
+
 def _wine_redist_file(src, progress=None, step=print, arch="x86"):
     """يحمّل ملف Microsoft مرة واحدة (مخزّن) ويتحقق من بصمته."""
-    import hashlib
     r = WINE_REDIST[src]
     if src == "vcrun2022":
         url, name = r["url"] % arch, "vc_redist.%s.exe" % arch
     else:
         url, name = r["url"], r["file"]
     dest = os.path.join(CACHE_DIR, "downloads", "wine-redist", name)
+    if r["sha256"]:
+        if os.path.isfile(dest) and _sha256_file(dest) == r["sha256"]:
+            return dest
+        fail = _redist_failed(src)
+        if fail:  # فشل قريباً من كل المصادر: لا نعيد تحميل 55 ميغابايت مع كل لعبة
+            raise RuntimeError(fail)
+        for u in _redist_urls(url):
+            step("⏳ تحميل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
+            try:
+                if os.path.isfile(dest):
+                    os.remove(dest)
+                download(u, dest, progress)
+            except Exception as ex:  # noqa
+                _redist_log(src, u, dest, "download: %s" % ex)
+                continue
+            got = _sha256_file(dest)
+            if got == r["sha256"]:
+                return dest
+            _redist_log(src, u, dest, "sha %s" % got)  # دليل للتقرير: الحجم وأول البايتات
+            try:
+                os.replace(dest, dest + ".bad")
+            except OSError:
+                pass
+        msg = "ملف %s المحمّل لا يطابق نسخة Microsoft الرسمية؛ لم يُستخدم" % r["title"]
+        _redist_failed(src, msg)
+        raise RuntimeError(msg)
     if not os.path.isfile(dest):
         step("⏳ تحميل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
         download(url, dest, progress)
-    if r["sha256"]:
-        h = hashlib.sha256()
-        with open(dest, "rb") as f:
-            for blk in iter(lambda: f.read(1 << 20), b""):
-                h.update(blk)
-        if h.hexdigest() != r["sha256"]:
+    with open(dest, "rb") as f:
+        if f.read(2) != b"MZ" or os.path.getsize(dest) < 5 * 1024 * 1024:
             os.remove(dest)
-            raise RuntimeError("ملف %s المحمّل لا يطابق نسخة Microsoft الرسمية؛ لم يُستخدم" % r["title"])
-    else:
-        with open(dest, "rb") as f:
-            if f.read(2) != b"MZ" or os.path.getsize(dest) < 5 * 1024 * 1024:
-                os.remove(dest)
-                raise RuntimeError("ملف %s المحمّل غير صالح" % r["title"])
+            raise RuntimeError("ملف %s المحمّل غير صالح" % r["title"])
     return dest
 
 
@@ -27649,6 +27715,16 @@ def builtin_package_needs(entry, wine, prefix):
         needs = entry.get("wine_pkgs") or []
     have, skip = wine_packages_installed(prefix), set(entry.get("wine_pkgs_skip") or [])
     return [n for n in needs if n not in have and n not in skip]
+
+
+def steamwin_install_for(root, wine, names, progress=None, step=print):
+    """حزم لعبة ستيم في بيئة ستيم. ما فشل لا يُطلب ثانية لهذه اللعبة، فلا تُحجب في كل تشغيل."""
+    try:
+        return wine_install_packages(wine, steamwin_prefix(), names, progress, step, root)
+    except Exception:
+        e = lib_get(root) or {}
+        lib_set(root, wine_pkgs_skip=sorted(set(e.get("wine_pkgs_skip") or []) | set(names)))
+        raise
 
 
 def builtin_install_for(root, names, progress=None, step=print):
@@ -46031,7 +46107,7 @@ def qt_gui():
             titles = "، ".join(WINE_PACKAGES[n]["title"] for n in names)
             self.install_runtime_ui(lambda pr, st: builtin_install_for(p, names, pr, st), "مكونات ويندوز",
                                     "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (e.get("name") or game_name(p), titles),
-                                    then, title="المشغّل المدمج")
+                                    then, title="المشغّل المدمج", optional=True)
 
 
         def wine_packages_pick(self, p):
@@ -46076,10 +46152,10 @@ def qt_gui():
             wine = steamwin_wine() or r[0]  # الحزم في بيئة ستيم بـ Wine الخاص بها
             needs = builtin_package_needs(e, wine, steamwin_prefix())
             if needs:
-                self.install_runtime_ui(lambda pr, st: wine_install_packages(wine, steamwin_prefix(), needs, pr, st, p),
+                self.install_runtime_ui(lambda pr, st: steamwin_install_for(p, wine, needs, pr, st),
                                         "مكونات ويندوز", "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (
                                             e.get("name") or game_name(p), "، ".join(WINE_PACKAGES[n]["title"] for n in needs)),
-                                        lambda: self.steamwin_play(p), title="ستيم لويندوز")
+                                        lambda: self.steamwin_play(p), title="ستيم لويندوز", optional=True)
                 return
             self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
@@ -47263,7 +47339,7 @@ def qt_gui():
             QtGui.QDesktopServices.openUrl(QtCore.QUrl(store if (store and ".m3u8" in (url or "")) else url))
             self.statusBar().showMessage("▶ فُتح المقطع في المتصفح", 6000)
 
-        def install_runtime_ui(self, installer, what, first_msg, then=None, title="تشغيل بدون Wine"):
+        def install_runtime_ui(self, installer, what, first_msg, then=None, title="تشغيل بدون Wine", optional=False):
             if getattr(self, "_nw_busy", False):
                 return
             self._nw_busy = True
@@ -47288,7 +47364,12 @@ def qt_gui():
             def done(err):
                 self._nw_busy = False
                 dlg.close()
-                if err:
+                if err and optional:
+                    # مكوّن إضافي (مثل أصوات MIDI) لم يُثبَّت: لا نحجب اللعبة بنافذة، تعمل بدونه وإشعار يقول ذلك
+                    self.toast("تعمل بدون %s" % what, err, "warn", [], 9000)
+                    if then:
+                        then()
+                elif err:
                     QtWidgets.QMessageBox.warning(self, title, err + "\n\nتأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.")
                 elif then:
                     then()
@@ -56583,7 +56664,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 294), ('core/telemetry.py', 575), ('core/safe_archive.py', 829), ('core/arabic_text.py', 976), ('engines/formats_basic.py', 1451), ('engines/renpy_qsp_formats.py', 1975), ('engines/rgss_formats.py', 2715), ('engines/twine_tyrano_godot_formats.py', 3921), ('engines/more_engines.py', 4310), ('engines/web_story.py', 5072), ('engines/gamemaker.py', 5297), ('engines/system4.py', 5877), ('engines/electron_js.py', 6298), ('engines/pgmmv.py', 6756), ('translation/translator.py', 7096), ('engines/presets_detect.py', 8060), ('engines/html_unreal_wolf.py', 8537), ('engines/godot_kirikiri.py', 10230), ('engines/artemis.py', 11052), ('engines/libgdx_java.py', 11378), ('platform/install_patches.py', 12065), ('engines/unity_infile.py', 13266), ('engines/fonts_live_hooks.py', 15246), ('engines/renpy_runtime.py', 16900), ('engines/renpy_web.py', 17905), ('translation/original_mode.py', 18009), ('translation/names_live_server.py', 18158), ('translation/controller.py', 18767), ('library/library.py', 19818), ('library/covers_sgdb.py', 20831), ('library/youtube.py', 21944), ('library/versions_discovery.py', 22086), ('library/stores.py', 22672), ('library/steam_agent.py', 23814), ('library/storage.py', 23992), ('library/downloads.py', 24184), ('library/steamcmd.py', 24812), ('library/dl_engine.py', 25125), ('library/game_versions.py', 25560), ('library/shops.py', 25738), ('runners/wine_nwjs.py', 26315), ('runners/wine_packages.py', 27280), ('runners/wine_base.py', 27666), ('runners/steam_windows.py', 27784), ('runners/qsp_mkxp.py', 28314), ('runners/godot_runner.py', 29661), ('runners/love_nw_runner.py', 29803), ('runners/electron_runner.py', 29984), ('support/reports.py', 30101), ('engines/renpy_sdk_xunity.py', 30916), ('translation/arabize_game.py', 31526), ('screen/screen_core.py', 32003), ('ui/cli.py', 34217), ('ui/tk_gui.py', 34287), ('ui/qt_config.py', 34852), ('ui/qt_start.py', 35385), ('ui/widgets_basic.py', 35574), ('ui/widgets_pages.py', 37566), ('bigscreen/big_shelf.py', 39424), ('ui/screen_overlay.py', 39742), ('ui/web_portal.py', 40601), ('ui/main_window.py', 40652), ('bigscreen/main_bigscreen.py', 41004), ('ui/main_library.py', 41144), ('ui/main_game_page.py', 41938), ('ui/main_game_quality.py', 42965), ('ui/main_operations.py', 43130), ('ui/main_downloads.py', 44450), ('ui/main_game_update.py', 45056), ('ui/main_play.py', 45309), ('ui/main_screen.py', 46102), ('update/main_update.py', 46747), ('ui/main_accounts_media.py', 46892), ('ui/main_stores.py', 47692), ('ui/main_shops.py', 48958), ('ui/main_web.py', 49627), ('ui/main_pages.py', 49896), ('ui/main_settings_extra.py', 51015), ('ui/main_nav.py', 51579), ('ui/main_jobs.py', 51789), ('ui/main_editor.py', 52589), ('ui/main_shared.py', 52969), ('bigscreen/gamepad.py', 53295), ('ui/qt_run.py', 54523), ('update/runtime_update.py', 54700), ('update/web_helper.py', 54940), ('update/sync.py', 55479), ('library/shared_library.py', 55709), ('update/icons.py', 56125), ('update/launch.py', 56587)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 296), ('core/telemetry.py', 577), ('core/safe_archive.py', 831), ('core/arabic_text.py', 978), ('engines/formats_basic.py', 1453), ('engines/renpy_qsp_formats.py', 1977), ('engines/rgss_formats.py', 2717), ('engines/twine_tyrano_godot_formats.py', 3923), ('engines/more_engines.py', 4312), ('engines/web_story.py', 5074), ('engines/gamemaker.py', 5299), ('engines/system4.py', 5879), ('engines/electron_js.py', 6300), ('engines/pgmmv.py', 6758), ('translation/translator.py', 7098), ('engines/presets_detect.py', 8062), ('engines/html_unreal_wolf.py', 8539), ('engines/godot_kirikiri.py', 10232), ('engines/artemis.py', 11054), ('engines/libgdx_java.py', 11380), ('platform/install_patches.py', 12067), ('engines/unity_infile.py', 13268), ('engines/fonts_live_hooks.py', 15248), ('engines/renpy_runtime.py', 16902), ('engines/renpy_web.py', 17907), ('translation/original_mode.py', 18011), ('translation/names_live_server.py', 18160), ('translation/controller.py', 18769), ('library/library.py', 19820), ('library/covers_sgdb.py', 20833), ('library/youtube.py', 21946), ('library/versions_discovery.py', 22088), ('library/stores.py', 22674), ('library/steam_agent.py', 23816), ('library/storage.py', 23994), ('library/downloads.py', 24186), ('library/steamcmd.py', 24814), ('library/dl_engine.py', 25127), ('library/game_versions.py', 25562), ('library/shops.py', 25740), ('runners/wine_nwjs.py', 26317), ('runners/wine_packages.py', 27282), ('runners/wine_base.py', 27742), ('runners/steam_windows.py', 27860), ('runners/qsp_mkxp.py', 28390), ('runners/godot_runner.py', 29737), ('runners/love_nw_runner.py', 29879), ('runners/electron_runner.py', 30060), ('support/reports.py', 30177), ('engines/renpy_sdk_xunity.py', 30992), ('translation/arabize_game.py', 31602), ('screen/screen_core.py', 32079), ('ui/cli.py', 34293), ('ui/tk_gui.py', 34363), ('ui/qt_config.py', 34928), ('ui/qt_start.py', 35461), ('ui/widgets_basic.py', 35650), ('ui/widgets_pages.py', 37642), ('bigscreen/big_shelf.py', 39500), ('ui/screen_overlay.py', 39818), ('ui/web_portal.py', 40677), ('ui/main_window.py', 40728), ('bigscreen/main_bigscreen.py', 41080), ('ui/main_library.py', 41220), ('ui/main_game_page.py', 42014), ('ui/main_game_quality.py', 43041), ('ui/main_operations.py', 43206), ('ui/main_downloads.py', 44526), ('ui/main_game_update.py', 45132), ('ui/main_play.py', 45385), ('ui/main_screen.py', 46178), ('update/main_update.py', 46823), ('ui/main_accounts_media.py', 46968), ('ui/main_stores.py', 47773), ('ui/main_shops.py', 49039), ('ui/main_web.py', 49708), ('ui/main_pages.py', 49977), ('ui/main_settings_extra.py', 51096), ('ui/main_nav.py', 51660), ('ui/main_jobs.py', 51870), ('ui/main_editor.py', 52670), ('ui/main_shared.py', 53050), ('bigscreen/gamepad.py', 53376), ('ui/qt_run.py', 54604), ('update/runtime_update.py', 54781), ('update/web_helper.py', 55021), ('update/sync.py', 55560), ('library/shared_library.py', 55790), ('update/icons.py', 56206), ('update/launch.py', 56668)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -581,6 +581,21 @@ def drive():
             w.install_runtime_ui = _iru
             app_mod.lib_remove(_ug)
         ok("✔ ستيم لويندوز: تثبيت ← دخول ← تشغيل اللعبة من ستيم")
+        # مكوّن إضافي فشل تثبيته (DirectX أبريل 2006 لا يطابق): إشعار بلا نافذة، واللعبة تعمل
+        _ran = []
+
+        def _bad(pr_, st_):
+            raise RuntimeError("ملف DirectX (أبريل 2006) المحمّل لا يطابق")
+        w.install_runtime_ui(_bad, "مكونات ويندوز", "⏳ ...", lambda: _ran.append(1), title="المشغّل المدمج",
+                             optional=True)
+        for _ in range(30):
+            if _ran:
+                break
+            yield 100
+        assert _ran == [1], "اللعبة لم تُشغَّل بعد فشل مكوّن إضافي"
+        assert not [x for x in QtWidgets.QApplication.topLevelWidgets()
+                    if isinstance(x, QtWidgets.QMessageBox) and x.isVisible()], "ظهرت نافذة تحجب اللعبة"
+        ok("✔ مكوّن ويندوز إضافي لم يُثبَّت: إشعار فقط واللعبة تعمل")
         # انهيار WoW64 في منتصف اللعب: لا إعادة تشغيل، والمرة القادمة بنسخة Wine الثانية (على الماك)
         _items = app_mod.lib_load()
         _items.append({"path": _ug, "name": "Mid Crash", "engine": "wolf"})
