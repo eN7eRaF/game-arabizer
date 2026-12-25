@@ -1162,6 +1162,10 @@ def cjk_main_lang(texts):
     c = [s for s in texts if UF_CJK.search(s)]
     if len(c) < 40 or len(c) < 0.6 * len(texts):
         return None
+    # فيها نسخة إنجليزية حقيقية (جمل لا قوائم): اللاعب يلعبها بالإنجليزية غالباً، وFromLanguage آسيوية تجعل
+    # XUnity يتجاهل الإنجليزي (Digimon Survive: «New Game» وكل القوائم بقيت بلا ترجمة)
+    if sum(1 for s in texts if text_lang(s) == "en") >= 100:
+        return None
     n = [_cjk_script(s) for s in c]
     return next((k for k in ("ja", "ko") if n.count(k) > 0.3 * len(c)), "zh")
 

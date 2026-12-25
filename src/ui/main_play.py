@@ -78,83 +78,8 @@ def play(self, p, skip_upd=False, part_ok=False):
         except Exception:  # noqa
             pass
     proc, err = launch_game(e)
-    if err == NEED_RUNNER:
-        if self.choose_runner(p, True):
-            self.play(p)
-        return
-    if err == "NEED_NWJS":
-        self.install_nwjs_ui(lambda: self.play(p))
-        return
-    if err == NEED_WINE_ALT:
-        self.install_runtime_ui(install_wine_alt, "نسخة Wine الثانية",
-                                "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
-                                lambda: self.play(p, True, True), title="المشغّل المدمج")
-        return
-    if err == NEED_STEAMWIN:
-        self.steamwin_play(p)
-        return
-    if err == NEED_WINE_PACKAGES:
-        self.wine_packages_ui(p, None, lambda: self.play(p))
-        return
-    if err == NEED_BUILTIN:
-        self.install_runtime_ui(install_builtin, "المشغّل المدمج",
-                                "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
-                                lambda: self.play(p), title="المشغّل المدمج")
-        return
-    if err == "NEED_JAVA":
-        self.install_runtime_ui(lambda pr, st: java_install(st or (lambda m: None), pr), "Java",
-                                "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err == "NEED_QSPIDER":
-        self.install_runtime_ui(install_qspider, "qSpider",
-                                "⏳ تجهيز تشغيل ألعاب QSP على الماك بدون Wine (مرة واحدة)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err == "NEED_MKXPZ":
-        self.install_runtime_ui(install_mkxpz, "mkxp-z",
-                                "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err and err.startswith("NEED_GODOT:"):
-        gv = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st, gv=gv: install_godot(gv, pr, st), "Godot %s" % gv,
-                                "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err and err.startswith("NEED_LOVE:"):
-        lv = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st, lv=lv: install_love(lv, pr, st), "LÖVE %s" % lv,
-                                "⏳ تجهيز تشغيل ألعاب LÖVE بدون Wine (مرة واحدة، حوالي 10 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err and err.startswith("NEED_ELECTRON:"):
-        ev = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st, ev=ev: install_electron(ev, pr, st), "Electron %s" % ev,
-                                "⏳ تجهيز تشغيل هذه اللعبة بدون Wine (Electron %s، مرة واحدة، حوالي 100 ميغابايت)..." % ev,
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err == "NEED_RTP":
-        if QtWidgets.QMessageBox.question(
-                self, "حزمة RTP",
-                "هذه اللعبة تعتمد على صور وأصوات RPG Maker الأساسية (حزمة RTP) غير المرفقة معها.\n"
-                "تنزيلها الآن؟ (حوالي 250 ميغابايت، مرة واحدة لكل الألعاب)") \
-                == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.install_runtime_ui(install_rtp, "RTP", "⏳ تحميل حزمة RTP...", lambda: self.play(p),
-                                    title="تشغيل بدون Wine")
-        return
-    if err == "NEED_ROSETTA":
-        if QtWidgets.QMessageBox.question(
-                self, "Rosetta 2", "هذه اللعبة مبنية بإصدار Ren'Py قديم يحتاج Rosetta 2 من Apple ليعمل على معالجك.\n"
-                                   "تثبيته الآن؟ (مجاني، سيطلب النظام كلمة المرور مرة واحدة)") \
-                == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.install_runtime_ui(install_rosetta, "Rosetta 2", "⏳ تثبيت Rosetta 2...", lambda: self.play(p))
-        return
-    if err and err.startswith("NEED_RENPY_SDK:"):
-        ver = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st: install_renpy_sdk(ver, pr, st), "Ren'Py %s" % ver,
-                                "⏳ تجهيز تشغيل ألعاب Ren'Py %s بدون Wine (مرة واحدة لهذا الإصدار)..." % ver,
-                                lambda: self.play(p))
+    if need_spec(err)[0]:
+        self.resolve_need(p, err)
         return
     if err == "WINE_ROSETTA":
         if QtWidgets.QMessageBox.question(
@@ -189,11 +114,10 @@ def play(self, p, skip_upd=False, part_ok=False):
         msg += " — اترك البرنامج مفتوحاً لترجمة أي نص جديد مباشرة"
     self.statusBar().showMessage(msg, 15000)
     if proc is not None:
-        self.running[p] = (proc, time.time())
+        self.sessions[p] = GameSession(p, proc=proc)
         if e.get("engine") in ("unity", "unreal") and how.get("kind") != "gamehub":
             _t0 = time.time()  # بعد دقيقة ونصف: هل عملت إضافة الترجمة؟ وإلا ترجمة الشاشة تلقائياً
             QtCore.QTimer.singleShot(90000, lambda pp=p, t=_t0: self.live_plugin_watch(pp, t))
-        self.run_logs[p] = getattr(proc, "arabizer_log", None)
         self.sync_running(p)
         if not self.run_timer.isActive():
             self.run_timer.start(2000)
@@ -277,9 +201,72 @@ def unity_letter_check(self, p):
         pass
     return True
 
+@property
+def running(self):
+    """الألعاب التي شغّلناها نحن: {المسار: (Popen، وقت البدء)}."""
+    return {p: (s.proc, s.t0) for p, s in self.sessions.items() if s.proc is not None}
+
+@property
+def ext_running(self):
+    """الألعاب التي يشغّلها برنامج آخر (ستيم، GameHub): {المسار: [pid]}."""
+    return {p: s.pids for p, s in self.sessions.items() if s.proc is None and s.pids}
+
+def adopt_sessions(self):
+    """ألعاب خارجية ما زالت تعمل منذ ما قبل فتح البرنامج: «إنهاء اللعبة» ووقت لعبها من الآن."""
+    roots = [e["path"] for e in lib_load() if e.get("path") and (e.get("appid") or e.get("gh_launch"))
+             and e["path"] not in self.sessions and os.path.isdir(e["path"])]
+
+    def job():
+        got = session_adopt(roots)
+
+        def done():
+            for r, s in got.items():
+                if r not in self.sessions:
+                    self.sessions[r] = s
+                    self.watch_external(r, 0, 0)
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+def graphics_fallback(self, p, sess, gfx, why):
+    """طريقة الرسوميات فشلت مع اللعبة: تُسجَّل، وتُجرَّب التالية وحدها (حتى 3 في التشغيلة). True إن أُعيد التشغيل."""
+    e = lib_get(p) or {}
+    tried = self.__dict__.setdefault("_gfx_tried", {}).setdefault(p, [])
+    tried.append(gfx)  # كل محاولة تُحسب (لا الطرق المختلفة فقط): حد 3 يوقف أي حلقة
+    launch_history_add(p, {"graphics": gfx, "ok": False, "why": why})
+    how = find_launch(e) or {}
+    dx = game_dx_api(e.get("path") or p, how.get("target") or "")
+    nxt = next_graphics(launch_profile(e), dx, tried)
+    if not nxt:
+        self._gfx_tried.pop(p, None)
+        launch_set(p, "trial", graphics="auto")
+        if "graphics" in launch_profile(e).get("_user", ()):
+            self.toast("%s لم تعمل مع هذه اللعبة" % GRAPHICS_STACKS[gfx]["title"],
+                       "اخترتها في «خصائص التشغيل» فلم أغيّرها. (%s)" % why, "warn", [], 9000)
+        return False
+    launch_set(p, "trial", graphics=nxt)  # تجربة فقط: تُحفظ للعبة إن نجحت (graphics_confirm)
+    self.toast("جرّبت %s فلم تعمل" % GRAPHICS_STACKS[gfx]["title"],
+               "أشغّل «%s» الآن بـ %s. (%s)" % (e.get("name") or game_name(p), GRAPHICS_STACKS[nxt]["title"], why),
+               "warn", [], 9000)
+    QtCore.QTimer.singleShot(1500, lambda: self.play(p, True, True))
+    return True
+
+def graphics_confirm(self, p, proc):
+    """اللعبة ما زالت تعمل بعد 20 ثانية: طريقة الرسوميات نجحت، تُحفظ لهذه اللعبة."""
+    proc.arabizer_gfx_ok = True
+    gfx = proc.arabizer_graphics
+    self.__dict__.setdefault("_gfx_tried", {}).pop(p, None)
+    e = lib_get(p) or {}
+    if "graphics" not in launch_profile(e).get("_user", ()):
+        launch_set(p, "auto", graphics=gfx)
+    launch_set(p, "trial", graphics="auto")
+    launch_history_add(p, {"graphics": gfx, "ok": True})
+
 def poll_running(self):
     for p, (proc, t0) in list(self.running.items()):
-        logp = self.run_logs.get(p)
+        logp = self.sessions[p].log
+        if getattr(proc, "arabizer_graphics", None) and not getattr(proc, "arabizer_gfx_ok", False) \
+                and proc.poll() is None and time.time() - t0 > FALLBACK_EARLY_SECS:
+            self.graphics_confirm(p, proc)
         if proc.poll() is None and logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                 and not getattr(proc, "arabizer_fatal_seen", False):
             try:  # اللعبة لم تُغلق لكنها توقفت بخطأ JavaScript في أول ثوانٍ (شاشة خطأ RPG Maker)
@@ -291,9 +278,15 @@ def poll_running(self):
                 proc.arabizer_fatal_seen = True
                 QtCore.QTimer.singleShot(0, lambda pp=p, pr=proc, ft=fatal, lp=logp: self.native_js_failure(pp, pr, ft, lp))
         if proc.poll() is not None:
-            del self.running[p]
+            sess = self.sessions.pop(p)
             self.sync_running(p)
-            logp = self.run_logs.pop(p, None)
+            logp = sess.log
+            gfx = getattr(proc, "arabizer_graphics", None)
+            if gfx and not getattr(proc, "arabizer_gfx_ok", False):
+                why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit, gfx)
+                if why and self.graphics_fallback(p, sess, gfx, why):
+                    session_close(sess)
+                    continue
             fatal = None
             if logp and os.path.basename(logp).startswith("nwjs_") and time.time() - t0 < 45 \
                     and not getattr(proc, "arabizer_fatal_seen", False):
@@ -314,8 +307,8 @@ def poll_running(self):
                 self.__dict__.setdefault("_wow_retry", {}).pop(p, None)
                 if logp and proc.returncode not in (0, None):
                     self.wow64_midgame(p, logp)
+            session_close(sess)
             e = lib_get(p) or {}
-            lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
             if e.get("engine") == "renpy":
                 QtCore.QTimer.singleShot(300, lambda pp=p: self.check_game_errors(pp))
             elif e.get("engine") == "unity":
@@ -672,6 +665,31 @@ def show_launch_failure(self, logp, rc, p=None):
     elif box.clickedButton() is cp:
         QtWidgets.QApplication.clipboard().setText(tail)
 
+def resolve_need(self, p, code):
+    """ما ينقص قبل التشغيل (LAUNCH_NEEDS): يُثبَّت أو يُعرض حواره، ثم تُعاد محاولة التشغيل."""
+    spec, arg = need_spec(code)
+    replay = lambda: self.play(p, *spec.get("replay", ()))  # noqa: E731
+    ui = spec.get("ui")
+    if ui == "choose_runner":
+        if self.choose_runner(p, True):
+            self.play(p)
+        return
+    if ui == "steamwin_play":
+        return self.steamwin_play(p)
+    if ui == "wine_packages_ui":
+        return self.wine_packages_ui(p, None, replay)
+    if ui == "install_nwjs_ui":
+        return self.install_nwjs_ui(replay)
+    ask = spec.get("ask")
+    if ask and QtWidgets.QMessageBox.question(self, ask[0], ask[1]) != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    shown = GRAPHICS_STACKS[arg]["title"] if code.startswith("NEED_GRAPHICS:") else arg
+    title = spec["title"] % shown if "%s" in spec["title"] else spec["title"]
+    msg = spec["msg"] % shown if "%s" in spec["msg"] else spec["msg"]
+    self.install_runtime_ui(lambda pr, st: spec["installer"](pr, st, arg), title, msg, replay,
+                            title=spec.get("window", "تشغيل بدون Wine"), optional=spec.get("optional", False))
+
+
 def install_nwjs_ui(self, then=None):
     """تحميل مشغّل ألعاب RPG Maker الأصلي (مرة واحدة) ثم المتابعة."""
     self.install_runtime_ui(install_nwjs, "مشغّل ألعاب RPG Maker",
@@ -858,11 +876,22 @@ def steamwin_play(self, p):
     if pend:
         self.steam_eula_dialog(p, e, pend)
         return
+    exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
+    prof = launch_profile(e)
+    dx = game_dx_api(p, exe) if exe else ""
+    if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
+        self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+        return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
     def job():
         err = None
         try:
+            if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
+                try:
+                    steamwin_apply_graphics(os.path.basename(exe), steamwin_stack(prof, dx))
+                except Exception as ex:  # noqa
+                    print("steam graphics:", ex)
             steamwin_launch(p, e["appid"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
             lib_set(p, last_played=time.time())
         except Exception as ex:  # noqa

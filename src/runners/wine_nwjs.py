@@ -573,21 +573,22 @@ def wine_no_debugger(env):
     return env
 
 
-def builtin_command(wine, dxvk, exe, prefix, dx):
-    """أمر sh: يجهّز البيئة أول مرة، ينسخ DXVK إليها (لـ DirectX 10/11)، ثم يشغّل اللعبة.
-    لا يُكتب شيء في مجلد اللعبة."""
+def builtin_command(wine, dxvk, exe, prefix, dx, copy_dlls=None, args=""):
+    """أمر sh: يجهّز البيئة أول مرة، ينسخ مكتبات الرسوميات إليها (copy_dlls من launch_env؛ بلاها DXVK لـ
+    DirectX 10/11 كما كان)، ثم يشغّل اللعبة بوسائطها. لا يُكتب شيء في مجلد اللعبة."""
     q = lambda s: "'" + s.replace("'", "'\\''") + "'"  # noqa: E731
     lines = ["set -e", "if [ ! -f %s ]; then %s wineboot -i; %s/wineserver -w || true; fi"
              % (q(os.path.join(prefix, "system.reg")), q(wine), q(os.path.dirname(wine)))]
     for src, dst in wine_font_copies(prefix):  # بعد تجهيز البيئة أول مرة
         lines.append("[ -f %s ] || { mkdir -p %s && cp %s %s; } || true" % (q(dst), q(os.path.dirname(dst)), q(src), q(dst)))
-    if dx == "11":
-        win = os.path.join(prefix, "drive_c", "windows")
-        for arch, sub in (("x64", "system32"), ("x32", "syswow64")):
-            for n in DXVK_DLLS:
-                lines.append("[ -d %s ] && cp -f %s %s/" % (q(os.path.join(win, sub)), q(os.path.join(dxvk, arch, n + ".dll")),
-                                                         q(os.path.join(win, sub))) + " || true")
-    lines.append("exec %s %s" % (q(wine), q(exe)))
+    if copy_dlls is None:
+        copy_dlls = [(os.path.join(dxvk, arch, n + ".dll"), sub) for arch, sub in (("x64", "system32"), ("x32", "syswow64"))
+                     for n in DXVK_DLLS] if dx == "11" else []
+    win = os.path.join(prefix, "drive_c", "windows")
+    for src, sub in copy_dlls:
+        lines.append("[ -d %s ] && cp -f %s %s/" % (q(os.path.join(win, sub)), q(src), q(os.path.join(win, sub))) + " || true")
+    import shlex
+    lines.append("exec %s %s" % (q(wine), " ".join([q(exe)] + [q(a) for a in shlex.split(args or "")])))
     return ["/bin/sh", "-c", "\n".join(lines)]
 
 
@@ -653,25 +654,31 @@ def run_windows_exe(exe, kind, tool, root=None):
         except Exception as ex:  # noqa
             print("wine base seed:", ex)
         env["WINEPREFIX"] = prefix
+        prof = launch_profile(lib_get(root) if root else None)
+        stack = graphics_pick(prof, dx)
+        sd = graphics_ready(stack)
+        if sd is None:  # الطريقة المختارة غير جاهزة (فشل تنزيلها): مكتبات Wine نفسه
+            stack, sd = "wined3d", ""
+        if stack == "d3dmetal":  # Wine الخاص بـ Game Porting Toolkit يحمّل D3DMetal بنفسه
+            wine = os.path.join(sd, "wine", "bin", "wine")
+        stack = graphics_prepare_safe(stack, wine)
+        sd = graphics_ready(stack) if stack != "d3dmetal" else sd
+        env, _added, copies = launch_env(prof, env, dx, sd, stack, wine)
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
         env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
         env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")  # MoltenVK: أخطاء فقط (تحذيراته آلاف الأسطر تغرق سجل اللعبة)
-        if dx == "11":
-            env["WINEDLLOVERRIDES"] = ";".join(["%s=n,b" % ",".join(DXVK_DLLS)]
-                                               + ([env["WINEDLLOVERRIDES"]] if env.get("WINEDLLOVERRIDES") else []))
-            env.setdefault("DXVK_ASYNC", "1")  # أقل تقطيعاً أثناء بناء المظللات أول مرة
-        wine_no_debugger(env)
         logp = os.path.join(CACHE_DIR, "logs", "builtin_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])
         os.makedirs(os.path.dirname(logp), exist_ok=True)
-        cmd = builtin_command(wine, dxvk, exe, prefix, dx)
+        cmd = builtin_command(wine, dxvk, exe, prefix, dx, copies, prof.get("args") or "")
         lf = open(logp, "w", encoding="utf-8", errors="replace")
-        lf.write("Wine: %s | DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
-            wine_version(wine) or "?", dx or "?", DXVK_TAG if dx == "11" else "-", env.get("WINEDLLOVERRIDES", ""),
+        lf.write("Wine: %s | DirectX: %s | الرسوميات: %s %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
+            wine_version(wine) or "?", dx or "?", stack, GRAPHICS_STACKS[stack]["ver"], env.get("WINEDLLOVERRIDES", ""),
             env.get("WINEDEBUG", ""), cmd[-1]))
         lf.flush()
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)
         p.arabizer_log = logp
+        p.arabizer_graphics = stack  # لسلسلة البدائل (src/launch/fallback.py)
         return p
     if kind in ("wine", "crossover"):
         logp =os.path.join(CACHE_DIR, "logs", "wine_%s.log" % re.sub(r"\W+", "_", os.path.basename(root or cwd))[:60])

@@ -7,7 +7,7 @@
 # مجلدات الحفظ داخل مجلد اللعبة (RPG Maker، Ren'Py، WOLF، Unity، …): تُنسخ للنسخة الجديدة دون الكتابة فوق شيء
 GAME_SAVE_DIRS = ("save", "Save", "saves", "Saves", "www/save", "game/saves", "SaveData", "UserData")
 # إعدادات تخص اللعبة لا النسخة: تنتقل للنسخة الجديدة
-GAME_VERSION_KEEP = ("cover", "page_url", "source", "runner", "runner_app", "proton", "native", "launch", "live_tr",
+GAME_VERSION_KEEP = ("cover", "page_url", "source", "runner", "runner_app", "proton", "native", "launch", "launch_props", "live_tr",
                      "screen_tr", "tr_provider", "refine_on", "refine_provider", "ar_mode", "wrap", "name_user",
                      "actor_words", "media_extra", "media_hidden", "tmp_font", "store_id")
 

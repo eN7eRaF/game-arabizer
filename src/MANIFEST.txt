@@ -43,6 +43,7 @@ library/game_versions.py
 library/shops.py
 runners/wine_nwjs.py
 runners/wine_packages.py
+runners/graphics.py
 runners/wine_base.py
 runners/steam_windows.py
 runners/qsp_mkxp.py
@@ -50,6 +51,11 @@ runners/godot_runner.py
 runners/love_nw_runner.py
 runners/electron_runner.py
 support/reports.py
+launch/plan.py
+launch/needs.py
+launch/session.py
+launch/profile.py
+launch/fallback.py
 engines/renpy_sdk_xunity.py
 translation/arabize_game.py
 screen/screen_core.py
@@ -71,6 +77,7 @@ ui/main_operations.py
 ui/main_downloads.py
 ui/main_game_update.py
 ui/main_play.py
+ui/launch_panel.py
 ui/main_screen.py
 update/main_update.py
 ui/main_accounts_media.py

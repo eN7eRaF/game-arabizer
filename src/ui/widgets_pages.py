@@ -1841,19 +1841,4 @@ class MediaStage(QtWidgets.QWidget):
     def wheelEvent(self, e):
         e.ignore()
 
-def external_game_pids(root):
-    """عمليات لعبة ويندوز شغّلها GameHub أو Steam (نعرفها من اسم ملف التشغيل exe في سطر الأوامر)."""
-    import subprocess
-    try:
-        exes = [n for n in os.listdir(root) if n.lower().endswith(".exe") and not SKIP_EXE.search(n)]
-    except OSError:
-        return []
-    pids = []
-    for n in exes:
-        try:
-            out = subprocess.run(["pgrep", "-f", re.escape(n)], capture_output=True, text=True, timeout=5).stdout
-            pids += [int(x) for x in out.split() if x.strip().isdigit() and int(x) != os.getpid()]
-        except Exception:  # noqa
-            pass
-    return sorted(set(pids))
 

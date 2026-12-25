@@ -407,7 +407,7 @@ def drive():
             def poll(self):
                 return None
         _t0 = time.time()
-        w.running[_ug] = (_P(), _t0)
+        w.sessions[_ug] = app_mod.GameSession(_ug, proc=_P(), t0=_t0)
         _sb = app_mod.screen_backend
         app_mod.screen_backend = lambda: (None, "x")
         try:
@@ -429,7 +429,7 @@ def drive():
         _items.append({"path": _ug, "name": "Unity Native", "engine": "unity"})
         app_mod.lib_save(_items)
         _t0 = time.time()
-        w.running[_ug] = (_P(), _t0)
+        w.sessions[_ug] = app_mod.GameSession(_ug, proc=_P(), t0=_t0)
         _sb = app_mod.screen_backend
         app_mod.screen_backend = lambda: (None, "x")
         _jobs = []
@@ -505,8 +505,8 @@ def drive():
         app_mod.lib_save(_items)
         try:
             for _ in range(3):  # على نسخة Wine الثانية أصلاً: محاولتان ثم رسالة الخطأ
-                w.running[_ug] = (_Dead(), time.time())
-                w.run_logs[_ug] = _lp
+                w.sessions[_ug] = app_mod.GameSession(_ug, proc=_Dead(), t0=time.time())
+                w.sessions[_ug].log = _lp
                 w.poll_running()
                 yield 1700
             assert _plays == [_ug, _ug], _plays
@@ -516,8 +516,8 @@ def drive():
             app_mod.sys.platform = "darwin"
             del _plays[:]
             for _ in range(3):
-                w.running[_ug] = (_Dead(), time.time())
-                w.run_logs[_ug] = _lp
+                w.sessions[_ug] = app_mod.GameSession(_ug, proc=_Dead(), t0=time.time())
+                w.sessions[_ug].log = _lp
                 w.poll_running()
                 yield 1700
             assert _plays == [_ug, _ug, _ug], _plays
@@ -527,7 +527,7 @@ def drive():
             app_mod.sys.platform = _plat
             w.play, w.show_launch_failure = _pl, _sf
             w.running.pop(_ug, None)
-            w.run_logs.pop(_ug, None)
+            w.sessions.pop(_ug, None)
             app_mod.lib_remove(_ug)
         ok("✔ انهيار Wine العشوائي: إعادة تشغيل مرتين، ثم نسخة Wine الثانية على الماك")
         # مكونات ويندوز: سجل Wine يقول «d3dx11_43.dll not found» ← تثبيت حزمتها ثم إعادة التشغيل بلا رسالة خطأ
@@ -639,8 +639,8 @@ def drive():
         w.play = lambda p_, *a, **k: _plays.append(p_)
         app_mod.sys.platform = "darwin"
         try:
-            w.running[_ug] = (_Dead(), time.time() - 60)
-            w.run_logs[_ug] = _lp
+            w.sessions[_ug] = app_mod.GameSession(_ug, proc=_Dead(), t0=time.time() - 60)
+            w.sessions[_ug].log = _lp
             w.poll_running()
             yield 300
             assert not _plays, _plays
@@ -655,11 +655,79 @@ def drive():
             app_mod.sys.platform = _plat
             w.play = _pl
             w.running.pop(_ug, None)
-            w.run_logs.pop(_ug, None)
+            w.sessions.pop(_ug, None)
             app_mod.lib_remove(_ug)
             for t_ in list(w._toasts):
                 t_.dismiss()
         ok("✔ انهيار Wine أثناء اللعب: نسخة Wine الثانية من المرة القادمة")
+        # طريقة رسوميات فشلت (أُغلقت فوراً برمز 1): إشعار، والتشغيل مرة ثانية بالطريقة التالية وحده
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Gfx Fail", "engine": "unity", "runner": "builtin"})
+        app_mod.lib_save(_items)
+        _plays = []
+        _pl = w.play
+        w.play = lambda p_, *a, **k: _plays.append((p_, a))
+        _ogr, _ofl, _odx = app_mod.graphics_ready, app_mod.find_launch, app_mod.game_dx_api
+        app_mod.graphics_ready = lambda st_: "/x"
+        app_mod.find_launch = lambda e_: {"kind": "win", "target": os.path.join(_ug, "G.exe")}
+        app_mod.game_dx_api = lambda r_, x_: "11"
+
+        class _GfxDead:
+            returncode = 1
+            arabizer_graphics = "dxmt"
+            arabizer_log = None
+
+            def poll(self):
+                return 1
+        try:
+            w.sessions[_ug] = app_mod.GameSession(_ug, proc=_GfxDead(), t0=time.time() - 3)
+            w.poll_running()
+            for _ in range(30):
+                if _plays:
+                    break
+                yield 100
+            assert _plays and _plays[0][0] == _ug, _plays
+            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+            assert _pp["graphics"] == "dxvk", _pp  # التالية بعد DXMT
+            _tt = [t_ for t_ in w._toasts if not t_.closing and "DXMT" in (t_.property("titleText") or "")]
+            assert _tt, [t_.property("titleText") for t_ in w._toasts]
+            _h = app_mod.lib_get(_ug)["launch_props"]["history"]
+            assert _h[-1]["graphics"] == "dxmt" and not _h[-1]["ok"], _h
+        finally:
+            w.play = _pl
+            app_mod.graphics_ready, app_mod.find_launch, app_mod.game_dx_api = _ogr, _ofl, _odx
+            w.sessions.pop(_ug, None)
+            w.__dict__.get("_gfx_tried", {}).pop(_ug, None)
+            app_mod.lib_remove(_ug)
+            for t_ in list(w._toasts):
+                t_.dismiss()
+        ok("✔ طريقة رسوميات فشلت: تُجرَّب التالية وحدها وتُسجَّل")
+        # لوحة «خصائص التشغيل»: اختيار DXVK يُحفظ لهذه اللعبة، و«رجوع للتلقائي» يمسحه
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Panel Game", "engine": "unity", "runner": "builtin"})
+        app_mod.lib_save(_items)
+        _ofl = app_mod.find_launch
+        app_mod.find_launch = lambda e_: {"kind": "win", "target": os.path.join(_ug, "G.exe")}
+        try:
+            w.open_launch_panel(_ug)
+            yield 200
+            _dlg, _f = w._launch_panel
+            _f["graphics"].setCurrentIndex(_f["graphics"].findData("dxvk"))
+            _f["fps"].setValue(60)
+            _f["save"].click()
+            yield 100
+            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+            assert _pp["graphics"] == "dxvk" and _pp["fps_limit"] == 60 and "graphics" in _pp["_user"], _pp
+            w.open_launch_panel(_ug)
+            yield 200
+            w._launch_panel[1]["reset"].click()
+            yield 100
+            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+            assert _pp["graphics"] == "auto" and "_user" not in _pp, _pp
+        finally:
+            app_mod.find_launch = _ofl
+            app_mod.lib_remove(_ug)
+        ok("✔ خصائص التشغيل: اختيار الرسوميات وحد الإطارات يُحفظ، والرجوع للتلقائي يمسحه")
         # ستيم دك (وضع الألعاب): ترجمة الشاشة المفعّلة للعبة تبدأ بعد تشغيلها دون مطابقة نوافذ (لا تظهر هناك)
         _ss, _gs = [], app_mod.gamescope_session
         _st = w.screen_start
