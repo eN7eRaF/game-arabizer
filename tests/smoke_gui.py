@@ -709,21 +709,27 @@ def drive():
         _ofl = app_mod.find_launch
         app_mod.find_launch = lambda e_: {"kind": "win", "target": os.path.join(_ug, "G.exe")}
         try:
-            w.open_launch_panel(_ug)
-            yield 200
-            _dlg, _f = w._launch_panel
-            _f["graphics"].setCurrentIndex(_f["graphics"].findData("dxvk"))
-            _f["fps"].setValue(60)
-            _f["save"].click()
-            yield 100
-            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
-            assert _pp["graphics"] == "dxvk" and _pp["fps_limit"] == 60 and "graphics" in _pp["_user"], _pp
-            w.open_launch_panel(_ug)
-            yield 200
-            w._launch_panel[1]["reset"].click()
-            yield 100
-            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
-            assert _pp["graphics"] == "auto" and "_user" not in _pp, _pp
+            if os.name != "nt":  # ألعاب ويندوز على ماك ولينكس فقط؛ على ويندوز لا طبقة رسوميات تُختار
+                w.open_launch_panel(_ug)  # صفوف في قسم «الرسوميات» بصفحة إعدادات اللعبة، وكل تغيير يُحفظ فوراً
+                yield 400
+                assert w.pages.currentIndex() == app_mod.PAGE_GAME_SETTINGS and w.gs_key == "gfx", (w.pages.currentIndex(), w.gs_key)
+                shot(w, "game_settings_graphics")
+                _f = w._launch_ctl
+                _f["graphics"].setCurrentIndex(_f["graphics"].findData("dxvk"))
+                _f["fps"].setValue(60)
+                yield 100
+                _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+                assert _pp["graphics"] == "dxvk" and _pp["fps_limit"] == 60 and "graphics" in _pp["_user"], _pp
+                w._launch_ctl["reset"].click()
+                yield 300
+                _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+                assert _pp["graphics"] == "auto" and "_user" not in _pp, _pp
+                assert w.pages.currentIndex() == app_mod.PAGE_GAME_SETTINGS and w.gs_key == "gfx", "تغيير إعداد أخرجك من صفحة الإعدادات"
+                w.gs_back.click()
+                yield 300
+                assert w.pages.currentIndex() == 4, "الرجوع من إعدادات اللعبة لا يعود لصفحتها"
+                w.go(0)
+                yield 200
         finally:
             app_mod.find_launch = _ofl
             app_mod.lib_remove(_ug)
@@ -950,6 +956,21 @@ def drive():
             assert st2_.counter.text() == "%d / %d" % (st2_.cur + 1, len(st2_.items)), st2_.counter.text()
             ok("✔ سهما المعرض: الأيسر ‹ التالي والأيمن › السابق")
         shot(w, "game_page")
+        # «إعدادات اللعبة» صفحة وحدها بأقسامها، تُفتح من زر تحت «العب» وترجع لصفحة اللعبة
+        gsb_ = next(b_ for b_ in w.game_body.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "gameSettingsBtn")
+        assert gsb_.isVisible(), "زر «إعدادات اللعبة» غير ظاهر في صفحة اللعبة"
+        gsb_.click()
+        yield 400
+        assert w.pages.currentIndex() == app_mod.PAGE_GAME_SETTINGS and w.navs[0].isChecked(), w.pages.currentIndex()
+        assert [k_ for k_, _t in app_mod.GAME_SET_SECTIONS if k_ in w.gs_btns][:2] == ["ar", "run"] and "adv" in w.gs_btns, list(w.gs_btns)
+        for k_ in w.gs_btns:
+            w.gs_btns[k_]()
+            yield 250
+            assert w.gs_key == k_
+            shot(w, "game_settings_" + k_)
+        w.gs_back.click()
+        yield 300
+        assert w.pages.currentIndex() == 4 and w.game_body.isVisible(), "الرجوع من إعدادات اللعبة"
         # أداء الفيديو: إطار 1080p ← العرض، مع إعادة رسم الصفحة (كما يحدث أثناء انتقال لون الخلفية)
         from PySide6 import QtGui
         from PySide6.QtCore import Qt
