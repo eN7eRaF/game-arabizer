@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.139.0"
+VERSION = "5.139.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.139.1", "date": "2026-12-25", "items": [
+        "ألعاب ويندوز من ستيم على الماك: «العب» كان يفتح برنامج ستيم للماك بلا فائدة (مثل Bloodstained بعد تحميلها) ويبقى «جاري التشغيل». صارت تُشغَّل من ستيم لويندوز في البرنامج.",
+        "إن علق ستيم لويندوز ولم يستلم أمر التشغيل خلال 25 ثانية، يعيد البرنامج تشغيله ويرسل الأمر مرة ثانية.",
+    ]},
     {"v": "5.139.0", "date": "2026-12-25", "items": [
         "تحميل ألعاب ويندوز من ستيم على الماك صار عبر ستيم لويندوز في الخلفية: الدخول برمز QR يكفي، بلا كلمة مرور ولا SteamCMD ولا نافذة ستيم. يظهر تقدّم التحميل في «العمليات»، واللعبة تُحفظ في مجلد ألعاب ستيم كالعادة.",
         "إن كان ستيم لويندوز مفتوحاً ولم يبدأ التحميل خلال دقيقة تقريباً، يعيد البرنامج تشغيله وحده.",
@@ -22355,6 +22359,13 @@ def _exe_score(path, root):
 NATIVE_LAUNCH_KINDS = ("nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "java", "godot", "electron", "love")
 
 
+def _mac_steam_owns(root):
+    """هل اللعبة في مكتبة برنامج ستيم للماك؟ ألعاب ويندوز (SteamCMD أو ستيم لويندوز في ~/Games/Steam) ليست فيها:
+    فتحها بـ steam://rungameid كان يشغّل ستيم الماك بلا فائدة (Bloodstained، 5.139.0) بدل ستيم لويندوز."""
+    mac = os.path.realpath(os.path.expanduser("~/Library/Application Support/Steam")) + os.sep
+    return os.path.realpath(root).startswith(mac)
+
+
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
     root = os.path.abspath(entry.get("path", ""))
@@ -22400,7 +22411,7 @@ def find_launch(entry):
         if entry.get("runner") == "gamehub":  # اختيار قديم «لعبة ويندوز عبر GameHub»: نعود للتشغيل الأصلي
             entry["runner"], entry["native"] = None, None
     appid = entry.get("appid") or steam_info(root)[0]
-    if appid and entry.get("launch") != "direct":
+    if appid and entry.get("launch") != "direct" and (sys.platform != "darwin" or _mac_steam_owns(root)):
         return {"kind": "steam", "target": appid}
     if not os.path.isdir(root):
         return None
@@ -28081,12 +28092,41 @@ def steamwin_start(args=(), log=None, _n=0):
     return proc
 
 
-def steamwin_launch(root, appid, log=None):
-    """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، ثم ‎-applaunch‎."""
+def _steamwin_console_size():
+    try:
+        return os.path.getsize(os.path.join(steamwin_dir(), "logs", "console_log.txt"))
+    except OSError:
+        return 0
+
+
+def steamwin_heard(appid, since):
+    """هل وصل أمر التشغيل إلى ستيم؟ (ExecCommandLine في console_log بعد الموضع since)."""
+    try:
+        with open(os.path.join(steamwin_dir(), "logs", "console_log.txt"), "rb") as f:
+            f.seek(since)
+            new = f.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    return "-applaunch %s" % appid in new
+
+
+def steamwin_launch(root, appid, log=None, wait=25):
+    """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، ثم ‎-applaunch‎.
+    ستيم عالق (جهاز المستخدم 5.139.0: توقفت سجلاته ولم يصل الأمر، فبقي «جاري التشغيل»): إن لم يصل الأمر خلال
+    wait ثانية يُعاد تشغيل ستيم ويُرسل مرة ثانية."""
     if not steamwin_registered(appid):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
-    return steamwin_start(["-silent", "-applaunch", str(appid)], log)
+    args = ["-silent", "-applaunch", str(appid)]
+    since = _steamwin_console_size()
+    p = steamwin_start(args, log)
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        if steamwin_heard(appid, since):
+            return p
+        time.sleep(1)
+    steamwin_shutdown()
+    return steamwin_start(args, log)
 
 
 # شعار ستيم الرسمي (طلب المستخدم 2026-12-24 بدل كلمة «Steam»): يُستعمل كما هو من خادم Valve نفسه (لا نرسمه ولا
@@ -56370,7 +56410,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 282), ('core/telemetry.py', 563), ('core/safe_archive.py', 817), ('core/arabic_text.py', 964), ('engines/formats_basic.py', 1439), ('engines/renpy_qsp_formats.py', 1963), ('engines/rgss_formats.py', 2703), ('engines/twine_tyrano_godot_formats.py', 3909), ('engines/more_engines.py', 4298), ('engines/web_story.py', 5060), ('engines/gamemaker.py', 5285), ('engines/system4.py', 5865), ('engines/electron_js.py', 6286), ('engines/pgmmv.py', 6744), ('translation/translator.py', 7084), ('engines/presets_detect.py', 7981), ('engines/html_unreal_wolf.py', 8457), ('engines/godot_kirikiri.py', 10150), ('engines/artemis.py', 10972), ('engines/libgdx_java.py', 11298), ('platform/install_patches.py', 11985), ('engines/unity_infile.py', 13186), ('engines/fonts_live_hooks.py', 15166), ('engines/renpy_runtime.py', 16820), ('engines/renpy_web.py', 17825), ('translation/original_mode.py', 17929), ('translation/names_live_server.py', 18078), ('translation/controller.py', 18687), ('library/library.py', 19666), ('library/covers_sgdb.py', 20679), ('library/youtube.py', 21792), ('library/versions_discovery.py', 21934), ('library/stores.py', 22513), ('library/steam_agent.py', 23655), ('library/storage.py', 23833), ('library/downloads.py', 24025), ('library/steamcmd.py', 24653), ('library/dl_engine.py', 24966), ('library/game_versions.py', 25401), ('library/shops.py', 25579), ('runners/wine_nwjs.py', 26156), ('runners/wine_packages.py', 27121), ('runners/wine_base.py', 27507), ('runners/steam_windows.py', 27625), ('runners/qsp_mkxp.py', 28126), ('runners/godot_runner.py', 29473), ('runners/love_nw_runner.py', 29615), ('runners/electron_runner.py', 29796), ('support/reports.py', 29913), ('engines/renpy_sdk_xunity.py', 30728), ('translation/arabize_game.py', 31338), ('screen/screen_core.py', 31815), ('ui/cli.py', 34029), ('ui/tk_gui.py', 34099), ('ui/qt_config.py', 34664), ('ui/qt_start.py', 35197), ('ui/widgets_basic.py', 35386), ('ui/widgets_pages.py', 37378), ('bigscreen/big_shelf.py', 39236), ('ui/screen_overlay.py', 39554), ('ui/web_portal.py', 40413), ('ui/main_window.py', 40464), ('bigscreen/main_bigscreen.py', 40816), ('ui/main_library.py', 40956), ('ui/main_game_page.py', 41750), ('ui/main_game_quality.py', 42777), ('ui/main_operations.py', 42942), ('ui/main_downloads.py', 44262), ('ui/main_game_update.py', 44868), ('ui/main_play.py', 45121), ('ui/main_screen.py', 45914), ('update/main_update.py', 46559), ('ui/main_accounts_media.py', 46704), ('ui/main_stores.py', 47504), ('ui/main_shops.py', 48770), ('ui/main_web.py', 49439), ('ui/main_pages.py', 49708), ('ui/main_settings_extra.py', 50827), ('ui/main_nav.py', 51391), ('ui/main_jobs.py', 51601), ('ui/main_editor.py', 52401), ('ui/main_shared.py', 52781), ('bigscreen/gamepad.py', 53107), ('ui/qt_run.py', 54335), ('update/runtime_update.py', 54512), ('update/web_helper.py', 54727), ('update/sync.py', 55266), ('library/shared_library.py', 55496), ('update/icons.py', 55912), ('update/launch.py', 56374)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 286), ('core/telemetry.py', 567), ('core/safe_archive.py', 821), ('core/arabic_text.py', 968), ('engines/formats_basic.py', 1443), ('engines/renpy_qsp_formats.py', 1967), ('engines/rgss_formats.py', 2707), ('engines/twine_tyrano_godot_formats.py', 3913), ('engines/more_engines.py', 4302), ('engines/web_story.py', 5064), ('engines/gamemaker.py', 5289), ('engines/system4.py', 5869), ('engines/electron_js.py', 6290), ('engines/pgmmv.py', 6748), ('translation/translator.py', 7088), ('engines/presets_detect.py', 7985), ('engines/html_unreal_wolf.py', 8461), ('engines/godot_kirikiri.py', 10154), ('engines/artemis.py', 10976), ('engines/libgdx_java.py', 11302), ('platform/install_patches.py', 11989), ('engines/unity_infile.py', 13190), ('engines/fonts_live_hooks.py', 15170), ('engines/renpy_runtime.py', 16824), ('engines/renpy_web.py', 17829), ('translation/original_mode.py', 17933), ('translation/names_live_server.py', 18082), ('translation/controller.py', 18691), ('library/library.py', 19670), ('library/covers_sgdb.py', 20683), ('library/youtube.py', 21796), ('library/versions_discovery.py', 21938), ('library/stores.py', 22524), ('library/steam_agent.py', 23666), ('library/storage.py', 23844), ('library/downloads.py', 24036), ('library/steamcmd.py', 24664), ('library/dl_engine.py', 24977), ('library/game_versions.py', 25412), ('library/shops.py', 25590), ('runners/wine_nwjs.py', 26167), ('runners/wine_packages.py', 27132), ('runners/wine_base.py', 27518), ('runners/steam_windows.py', 27636), ('runners/qsp_mkxp.py', 28166), ('runners/godot_runner.py', 29513), ('runners/love_nw_runner.py', 29655), ('runners/electron_runner.py', 29836), ('support/reports.py', 29953), ('engines/renpy_sdk_xunity.py', 30768), ('translation/arabize_game.py', 31378), ('screen/screen_core.py', 31855), ('ui/cli.py', 34069), ('ui/tk_gui.py', 34139), ('ui/qt_config.py', 34704), ('ui/qt_start.py', 35237), ('ui/widgets_basic.py', 35426), ('ui/widgets_pages.py', 37418), ('bigscreen/big_shelf.py', 39276), ('ui/screen_overlay.py', 39594), ('ui/web_portal.py', 40453), ('ui/main_window.py', 40504), ('bigscreen/main_bigscreen.py', 40856), ('ui/main_library.py', 40996), ('ui/main_game_page.py', 41790), ('ui/main_game_quality.py', 42817), ('ui/main_operations.py', 42982), ('ui/main_downloads.py', 44302), ('ui/main_game_update.py', 44908), ('ui/main_play.py', 45161), ('ui/main_screen.py', 45954), ('update/main_update.py', 46599), ('ui/main_accounts_media.py', 46744), ('ui/main_stores.py', 47544), ('ui/main_shops.py', 48810), ('ui/main_web.py', 49479), ('ui/main_pages.py', 49748), ('ui/main_settings_extra.py', 50867), ('ui/main_nav.py', 51431), ('ui/main_jobs.py', 51641), ('ui/main_editor.py', 52441), ('ui/main_shared.py', 52821), ('bigscreen/gamepad.py', 53147), ('ui/qt_run.py', 54375), ('update/runtime_update.py', 54552), ('update/web_helper.py', 54767), ('update/sync.py', 55306), ('library/shared_library.py', 55536), ('update/icons.py', 55952), ('update/launch.py', 56414)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
