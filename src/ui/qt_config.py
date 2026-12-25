@@ -202,8 +202,6 @@ def qss(theme, accent=None):
     QPushButton#flat:hover { background: %(panel2)s; }
     QFrame#stat { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QLabel#statVal { font-size: 20px; font-weight: 300; }
-    QRadioButton#runOpt { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; padding: 12px; }
-    QRadioButton#runOpt:checked { background: %(sel)s; border-color: %(accent)s; }
     QFrame#tile2 { background: transparent; border: none; }
     QLabel#tileCover { border-radius: 12px; }
     QLabel#tileName { font-size: 14px; font-weight: 500; }
@@ -350,6 +348,7 @@ def qss(theme, accent=None):
     QLabel#setTitle { font-size: 14px; font-weight: 500; }
     QLabel#setDesc { color: %(muted)s; font-size: 13px; }
     QLabel#setH1 { font-size: 16px; font-weight: 500; }
+    QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
@@ -492,7 +491,6 @@ def qss(theme, accent=None):
     QLabel#secTitle { font-size: 16px; font-weight: 500; }
     QLabel#secCount { color: %(muted)s; font-size: 13px; }
     QFrame#hline { background: %(border)s; border: none; }
-    QLabel#contName { font-size: 14px; font-weight: 500; }
     QLabel#pageTitle { font-size: 26px; font-weight: 300; }
     QPushButton#arabizeBtn { background: transparent; color: %(text)s; border: 1px solid %(border2)s;
                              border-radius: 12px; padding: 0 20px; font-size: 14px; min-height: 40px; }
@@ -501,13 +499,10 @@ def qss(theme, accent=None):
     QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QLabel#cardTitle { font-size: 16px; font-weight: 500; }
     QLabel#descText { font-size: 13px; color: %(muted)s; }
-    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 11px; font-size: 12px; }
     QToolButton#chipBrand { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; font-size: 12px;
         background: transparent; color: %(text)s; }
-    QLabel#infoKey { color: %(muted)s; font-size: 13px; }
     QLabel#infoVal { font-size: 13px; font-weight: 500; }
-    QFrame#infoSep { background: %(border)s; border: none; }
     """ % c + ("" if sys.platform == "darwin" else """
     QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
     QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }

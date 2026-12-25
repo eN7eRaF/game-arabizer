@@ -714,6 +714,13 @@ def drive():
                 yield 400
                 assert w.pages.currentIndex() == app_mod.PAGE_GAME_SETTINGS and w.gs_key == "gfx", (w.pages.currentIndex(), w.gs_key)
                 shot(w, "game_settings_graphics")
+                w.gs_btns["run"]()  # «المشغّل»: طريقة التشغيل قائمة واحدة
+                yield 250
+                shot(w, "game_settings_run_win")
+                _rc = [c_ for c_ in w.gs_stack.currentWidget().findChildren(QtWidgets.QComboBox) if c_.findData("builtin") >= 0]
+                assert _rc and _rc[0].currentData() == "builtin", "قائمة طريقة التشغيل لا تعرض المشغّل الحالي"
+                w.gs_btns["gfx"]()
+                yield 200
                 _f = w._launch_ctl
                 _f["graphics"].setCurrentIndex(_f["graphics"].findData("dxvk"))
                 _f["fps"].setValue(60)
@@ -2497,8 +2504,8 @@ def drive():
         try:
             w.open_game(rpgm)
             yield 300
-            _sb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "إضافة إلى مكتبة Steam"]
-            assert _sb, "زر «إضافة إلى مكتبة Steam» غير موجود في صفحة اللعبة"
+            _sb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "إضافة إلى Steam"]
+            assert _sb, "زر «إضافة إلى مكتبة Steam» غير موجود في إعدادات اللعبة"
             _sb[0].click()
             yield 300
         finally:

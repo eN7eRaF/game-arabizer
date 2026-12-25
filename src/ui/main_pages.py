@@ -608,6 +608,30 @@ def set_card(self, rows):
         cv.addWidget(r)
     return c
 
+def set_ctl(self, *widgets):
+    """عناصر تحكم متجاورة تُعامل كعنصر واحد في صف الإعداد (حقل وزرّه مثلاً)."""
+    w = QtWidgets.QWidget()
+    h = QtWidgets.QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(DS_SPACE[1])
+    for x in widgets:
+        h.addWidget(x)
+    return w
+
+def set_group(self, title, rows, action=None):
+    """مجموعة إعدادات: عنوانها (ومعه فعل اختياري في طرفه) فوق صفوفها."""
+    w = QtWidgets.QWidget()
+    v = QtWidgets.QVBoxLayout(w)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(DS_SPACE[1])
+    h = QtWidgets.QHBoxLayout()
+    h.addWidget(label(title, "setGroup"), 1)
+    if action is not None:
+        h.addWidget(action)
+    v.addLayout(h)
+    v.addWidget(self.set_card(rows))
+    return w
+
 def build_settings_shell(self, c1, c4, c5):
     """«السهل الممتنع»: عنوان كبير، قائمة أقسام يميناً، وبجانبها محتوى القسم بعرض 640 صفوفاً يفصلها خط رفيع."""
     for c in (c1, c4, c5):
