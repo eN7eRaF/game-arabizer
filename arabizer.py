@@ -25575,7 +25575,7 @@ def dl_archive_broken(path):
 # مجلدات الحفظ داخل مجلد اللعبة (RPG Maker، Ren'Py، WOLF، Unity، …): تُنسخ للنسخة الجديدة دون الكتابة فوق شيء
 GAME_SAVE_DIRS = ("save", "Save", "saves", "Saves", "www/save", "game/saves", "SaveData", "UserData")
 # إعدادات تخص اللعبة لا النسخة: تنتقل للنسخة الجديدة
-GAME_VERSION_KEEP = ("cover", "page_url", "source", "runner", "runner_app", "proton", "native", "launch", "live_tr",
+GAME_VERSION_KEEP = ("cover", "page_url", "source", "runner", "runner_app", "proton", "native", "launch", "launch_props", "live_tr",
                      "screen_tr", "tr_provider", "refine_on", "refine_provider", "ar_mode", "wrap", "name_user",
                      "actor_words", "media_extra", "media_hidden", "tmp_font", "store_id")
 
@@ -31471,6 +31471,50 @@ def session_adopt(roots):
         if pids:
             out[r] = GameSession(r, pids=pids, kind="external")
     return out
+# ---------------- ملف تشغيل لكل لعبة ----------------
+# entry["launch_props"] = {  ("launch" مستعمل من قبل: "direct")
+#   "auto": ما اختاره البرنامج ونجح، "user": ما غيّره اللاعب بيده، "history": آخر المحاولات}.
+# الترتيب: LAUNCH_DEFAULTS ثم auto ثم user. "auto" قيمة: «البرنامج يختار».
+
+LAUNCH_DEFAULTS = {"graphics": "auto", "msync": "auto", "hud": False, "fps_limit": 0, "dll_overrides": {}, "env": {},
+                   "args": "", "wine": "auto", "windows_version": "auto"}
+LAUNCH_HISTORY_MAX = 10
+
+
+def launch_profile(entry):
+    """إعدادات تشغيل اللعبة بعد الدمج. يقرأ المفاتيح القديمة (wine_alt) ولا يعدّل المدخل."""
+    e = entry or {}
+    out = json.loads(json.dumps(LAUNCH_DEFAULTS))
+    if e.get("wine_alt"):
+        out["wine"] = "alt"
+    lc = e.get("launch_props") or {}
+    for scope in ("auto", "user"):
+        for k, v in (lc.get(scope) or {}).items():
+            if k in out and v != "auto":
+                out[k] = v
+    return out
+
+
+def launch_set(root, scope, **values):
+    """يكتب في entry["launch_props"][scope]. القيمة "auto" تحذف المفتاح (يرجع الاختيار للبرنامج)."""
+    e = lib_get(root) or {}
+    lc = json.loads(json.dumps(e.get("launch_props") or {}))
+    d = lc.setdefault(scope, {})
+    for k, v in values.items():
+        if v == "auto":
+            d.pop(k, None)
+        else:
+            d[k] = v
+    lib_set(root, launch_props=lc)
+    return lc
+
+
+def launch_history_add(root, item):
+    e = lib_get(root) or {}
+    lc = json.loads(json.dumps(e.get("launch_props") or {}))
+    h = (lc.get("history") or []) + [dict(item, t=item.get("t") or time.time())]
+    lc["history"] = h[-LAUNCH_HISTORY_MAX:]
+    lib_set(root, launch_props=lc)
 # ---------------- تشغيل ألعاب Ren'Py الخاصة بالويندوز أصلياً عبر Ren'Py SDK المطابق ----------------
 def renpy_game_version(base):
     """يقرأ إصدار Ren'Py الذي بُنيت به اللعبة (مثل 8.3.7). يعيد None إن تعذر."""
@@ -57016,7 +57060,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27290), ('runners/wine_base.py', 27752), ('runners/steam_windows.py', 27870), ('runners/qsp_mkxp.py', 28532), ('runners/godot_runner.py', 29879), ('runners/love_nw_runner.py', 30021), ('runners/electron_runner.py', 30202), ('support/reports.py', 30319), ('launch/plan.py', 31134), ('launch/needs.py', 31346), ('launch/session.py', 31401), ('engines/renpy_sdk_xunity.py', 31474), ('translation/arabize_game.py', 31924), ('screen/screen_core.py', 32400), ('ui/cli.py', 34614), ('ui/tk_gui.py', 34684), ('ui/qt_config.py', 35249), ('ui/qt_start.py', 35782), ('ui/widgets_basic.py', 35971), ('ui/widgets_pages.py', 37963), ('bigscreen/big_shelf.py', 39806), ('ui/screen_overlay.py', 40124), ('ui/web_portal.py', 40983), ('ui/main_window.py', 41034), ('bigscreen/main_bigscreen.py', 41386), ('ui/main_library.py', 41526), ('ui/main_game_page.py', 42320), ('ui/main_game_quality.py', 43347), ('ui/main_operations.py', 43512), ('ui/main_downloads.py', 44816), ('ui/main_game_update.py', 45422), ('ui/main_play.py', 45675), ('ui/main_screen.py', 46530), ('update/main_update.py', 47175), ('ui/main_accounts_media.py', 47320), ('ui/main_stores.py', 48125), ('ui/main_shops.py', 49391), ('ui/main_web.py', 50060), ('ui/main_pages.py', 50329), ('ui/main_settings_extra.py', 51448), ('ui/main_nav.py', 52012), ('ui/main_jobs.py', 52222), ('ui/main_editor.py', 53022), ('ui/main_shared.py', 53402), ('bigscreen/gamepad.py', 53728), ('ui/qt_run.py', 54956), ('update/runtime_update.py', 55133), ('update/web_helper.py', 55373), ('update/sync.py', 55912), ('library/shared_library.py', 56142), ('update/icons.py', 56558), ('update/launch.py', 57020)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27290), ('runners/wine_base.py', 27752), ('runners/steam_windows.py', 27870), ('runners/qsp_mkxp.py', 28532), ('runners/godot_runner.py', 29879), ('runners/love_nw_runner.py', 30021), ('runners/electron_runner.py', 30202), ('support/reports.py', 30319), ('launch/plan.py', 31134), ('launch/needs.py', 31346), ('launch/session.py', 31401), ('launch/profile.py', 31474), ('engines/renpy_sdk_xunity.py', 31518), ('translation/arabize_game.py', 31968), ('screen/screen_core.py', 32444), ('ui/cli.py', 34658), ('ui/tk_gui.py', 34728), ('ui/qt_config.py', 35293), ('ui/qt_start.py', 35826), ('ui/widgets_basic.py', 36015), ('ui/widgets_pages.py', 38007), ('bigscreen/big_shelf.py', 39850), ('ui/screen_overlay.py', 40168), ('ui/web_portal.py', 41027), ('ui/main_window.py', 41078), ('bigscreen/main_bigscreen.py', 41430), ('ui/main_library.py', 41570), ('ui/main_game_page.py', 42364), ('ui/main_game_quality.py', 43391), ('ui/main_operations.py', 43556), ('ui/main_downloads.py', 44860), ('ui/main_game_update.py', 45466), ('ui/main_play.py', 45719), ('ui/main_screen.py', 46574), ('update/main_update.py', 47219), ('ui/main_accounts_media.py', 47364), ('ui/main_stores.py', 48169), ('ui/main_shops.py', 49435), ('ui/main_web.py', 50104), ('ui/main_pages.py', 50373), ('ui/main_settings_extra.py', 51492), ('ui/main_nav.py', 52056), ('ui/main_jobs.py', 52266), ('ui/main_editor.py', 53066), ('ui/main_shared.py', 53446), ('bigscreen/gamepad.py', 53772), ('ui/qt_run.py', 55000), ('update/runtime_update.py', 55177), ('update/web_helper.py', 55417), ('update/sync.py', 55956), ('library/shared_library.py', 56186), ('update/icons.py', 56602), ('update/launch.py', 57064)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

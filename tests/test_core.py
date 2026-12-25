@@ -8480,5 +8480,50 @@ class GameSessions(unittest.TestCase):
         self.assertFalse(s.alive())
 
 
+class LaunchProfile(unittest.TestCase):
+    """5.141.0: ملف تشغيل لكل لعبة: الافتراضي ثم ما اختاره البرنامج (auto) ثم ما غيّره اللاعب (user)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="prof-")
+        APP.lib_update({"root": self.root, "engine": "unity", "label": "Unity"}, 0, 0)
+
+    def tearDown(self):
+        APP.lib_remove(self.root)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_defaults(self):
+        self.assertEqual(APP.launch_profile({"path": self.root}), APP.LAUNCH_DEFAULTS)
+        self.assertEqual(APP.LAUNCH_DEFAULTS["graphics"], "auto")
+
+    def test_user_overrides_auto(self):
+        APP.launch_set(self.root, "auto", graphics="dxmt")
+        APP.launch_set(self.root, "user", graphics="dxvk")
+        self.assertEqual(APP.launch_profile(APP.lib_get(self.root))["graphics"], "dxvk")
+
+    def test_user_auto_clears(self):
+        APP.launch_set(self.root, "auto", graphics="dxmt")
+        APP.launch_set(self.root, "user", graphics="dxvk")
+        APP.launch_set(self.root, "user", graphics="auto")
+        e = APP.lib_get(self.root)
+        self.assertNotIn("graphics", e["launch_props"]["user"])
+        self.assertEqual(APP.launch_profile(e)["graphics"], "dxmt")
+
+    def test_legacy_keys(self):
+        e = {"path": self.root, "wine_alt": True}
+        self.assertEqual(APP.launch_profile(e)["wine"], "alt")
+        self.assertNotIn("launch_props", e)
+
+    def test_old_launch_string_untouched(self):
+        # "launch": "direct" (تشغيل مباشر بلا ستيم) مفتاح قديم بمعنى آخر: لا يُكسر
+        self.assertEqual(APP.launch_profile({"path": self.root, "launch": "direct"}), APP.LAUNCH_DEFAULTS)
+
+    def test_history_capped(self):
+        for i in range(12):
+            APP.launch_history_add(self.root, {"graphics": "dxvk", "ok": i % 2 == 0, "n": i})
+        h = APP.lib_get(self.root)["launch_props"]["history"]
+        self.assertEqual(len(h), 10)
+        self.assertEqual(h[-1]["n"], 11)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
