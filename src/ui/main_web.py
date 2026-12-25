@@ -207,8 +207,8 @@ def open_f95_store(self, url=None, pick=False):
                       patch_for=(f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None)
             # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
             self.web_dls[key] = _WebDl(self, ev["key"])
-            self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
-                       actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+            self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
+                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
             self.ops_refresh()
         elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
             f = ev["file"]
@@ -224,13 +224,13 @@ def open_f95_store(self, url=None, pick=False):
                       files=[{"name": f["name"], "size": 0}],
                       patch_for=(f95_lib_game(ev["id"]) or "?") if patch else None)
             self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
-                       "يتنزّل الآن — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
-                       actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+                       "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
+                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
             self.dl_kick()
             self.ops_refresh()
         elif d == "img":
             dl_update(key, image=ev["url"])
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
         elif d == "prog":
             spd = getattr(self, "_web_spd", {})
             self._web_spd = spd

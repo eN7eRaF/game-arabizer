@@ -265,9 +265,9 @@ def drive():
         yield 450
         assert w.side_float.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
             "الشريط لم يتمدد: %d «%s»" % (w.side_float.width(), w.navs[0].text())
-        w.navs[2].click()  # التنقل يعمل والشريط ممدد
+        w.navs[3].click()  # التنقل يعمل والشريط ممدد
         yield 300
-        assert w.pages.currentIndex() == 2, "زر الشريط الممدد لم ينقل للصفحة"
+        assert w.pages.currentIndex() == 5 and w.tr_tabs.isVisible(), "زر الشريط الممدد لم ينقل للصفحة"
         w.rail_fx.set_expanded(False)
         yield 450
         assert w.side_float.width() == 70 and not w.navs[0].text(), "الشريط لم يرجع لأيقونات"
@@ -299,9 +299,9 @@ def drive():
         # الشريط الممدد: الصفوف بعرض واحد داخل الشريط (لا تلتصق بحافته)، والأيقونات في عمود واحد،
         # واسم البرنامج وزر الطي بجانب الشعار، ورقم الإصدار في الأسفل
         rail_ = w.navs[0].parentWidget()
-        rows_ = list(w.navs) + [w.screen_btn]
+        rows_ = list(w.navs)
         assert [b_.text() for b_ in sorted(rows_, key=lambda b_: b_.y())] == [
-            "المكتبة", "المنصات", "مراجعة الترجمة", "المسرد", "العمليات", "ترجمة الشاشة", "الإعدادات"], [b_.text() for b_ in rows_]
+            "المكتبة", "المتاجر", "التنزيلات", "الترجمة", "ترجمة الشاشة", "الإعدادات"], [b_.text() for b_ in rows_]
         assert len({b_.width() for b_ in rows_}) == 1, "صفوف الشريط بعروض مختلفة: %s" % [b_.width() for b_ in rows_]
         for b_ in rows_:
             g_ = b_.geometry()
@@ -1126,7 +1126,7 @@ def drive():
         w.jq_paused.update(jp0)
         w.ops_page_refresh(True)
         yield 100
-        assert not w.ops_job.isVisible() and w.ops_name.text() == "العمليات"
+        assert not w.ops_job.isVisible() and w.ops_name.text() == "الترجمة"
         w.statusBar().showMessage("✔ رسالة قصيرة", 5000)
         assert w.notice.isVisible() and w.notice.text() == "رسالة قصيرة", w.notice.text()
         w.statusBar().clearMessage()
@@ -1148,11 +1148,11 @@ def drive():
                                       "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke DL"),
                                       "status": "paused", "files": [], "t": time.time()}})
         w.dl_ready = False
-        w.go(5)
-        w.ops_page_refresh(True)
+        w.go(app_mod.PAGE_DOWNLOADS)
+        w.dl_page_refresh(True)
         yield 300
-        assert ("dl", "itch:991") in w.ops_rows, "التنزيل لم يظهر في صفحة العمليات"
-        names = [b.text() for b in w.ops_rows[("dl", "itch:991")].findChildren(QtWidgets.QPushButton)]
+        assert ("dl", "itch:991") in w.dl_rows, "التنزيل لم يظهر في صفحة العمليات"
+        names = [b.text() for b in w.dl_rows[("dl", "itch:991")].findChildren(QtWidgets.QPushButton)]
         assert any("استئناف" in n for n in names), names
         w.dl_resume("itch:991")
         for _ in range(60):
@@ -1162,27 +1162,27 @@ def drive():
         j = app_mod.dl_load()["itch:991"]
         assert j["status"] == "done", j
         assert os.path.isfile(os.path.join(j["dest"], "Game", "index.html")), "لم تُثبَّت اللعبة بعد التحميل"
-        w.ops_page_refresh(True)
+        w.dl_page_refresh(True)
         yield 200
-        row = w.ops_rows[("dl", "itch:991")]
+        row = w.dl_rows[("dl", "itch:991")]
         assert any(b_.property("act") == "dlReinstall" for b_ in row.findChildren(QtWidgets.QPushButton)), "زر إعادة التثبيت مفقود"
         assert row.objectName() == "opsRow" and row.height() <= 80, (row.objectName(), row.height())
         assert not any(0x2190 < ord(c_) < 0xFB00 or ord(c_) > 0x1F000 for x_ in row.findChildren(QtWidgets.QWidget)
                        if hasattr(x_, "text") for c_ in x_.text()), "رمز تعبيري في صف التنزيل"
         _dj = app_mod.dl_load()  # مثبتة كثيرة: خمس منها، والبقية بضغطة
         app_mod.dl_save(dict(_dj, **{"itch:88%d" % _i: dict(j, key="itch:88%d" % _i, title="T%d" % _i) for _i in range(7)}))
-        w.ops_page_refresh(True)
-        assert sum(1 for k_ in w.ops_rows if k_[0] == "dl") == 5, list(w.ops_rows)
-        next(b_ for b_ in w.ops_page.findChildren(QtWidgets.QPushButton) if b_.text() == "عرض الكل (8)").click()
-        assert sum(1 for k_ in w.ops_rows if k_[0] == "dl") == 8, list(w.ops_rows)
-        w.ops_dl_all = False
+        w.dl_page_refresh(True)
+        assert sum(1 for k_ in w.dl_rows if k_[0] == "dl") == 5, list(w.dl_rows)
+        next(b_ for b_ in w.dl_page.findChildren(QtWidgets.QPushButton) if b_.text() == "عرض الكل (8)").click()
+        assert sum(1 for k_ in w.dl_rows if k_[0] == "dl") == 8, list(w.dl_rows)
+        w.dl_show_all = False
         app_mod.dl_save(_dj)
         _rf = w.refine_root, w.refine_info
         w.refine_root, w.refine_info = renpy, (renpy, "Mini", "x", 1, 9)
         w.ops_job_sync()
         assert "Mini" in w.ops_sub.text(), "«لا شيء يعمل» أثناء تحسين الترجمة: " + w.ops_sub.text()
         w.refine_root, w.refine_info = _rf
-        w.ops_page_refresh(True)
+        w.dl_page_refresh(True)
         os.remove(os.path.join(j["dest"], "Game", "index.html"))
         w.dl_reinstall_ui("itch:991")
         for _ in range(50):
@@ -1193,15 +1193,15 @@ def drive():
         app_mod.dl_resolve = _orig_res
         w.dl_forget("itch:991")
         yield 100
-        assert ("dl", "itch:991") not in w.ops_rows
+        assert ("dl", "itch:991") not in w.dl_rows
         ok("✔ التنزيلات: استئناف، تثبيت، إعادة تثبيت من الملف المحمّل، وإزالة من القائمة")
         # صف التنزيل: صورة مصغرة (أو أيقونة)، وسطر الحالة بقيم إنجليزية محصورة الاتجاه
         app_mod.dl_save({"itch:993": {"key": "itch:993", "store": "itch", "id": 993, "title": "Smoke Thumb",
                                       "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Thumb"),
                                       "status": "downloading", "files": [], "t": time.time()}})
         w.dl_prog["itch:993"] = (94 * 1024 * 1024, 78 * 1024 ** 3, 2 * 1024 * 1024)
-        w.open_ops()
-        w.ops_page_refresh(True)
+        w.open_downloads()
+        w.dl_page_refresh(True)
         yield 300
         th_ = [l_ for l_ in w.findChildren(QtWidgets.QLabel) if l_.objectName() == "dlThumb" and l_.isVisible()]
         assert th_, "صف التنزيل بلا صورة مصغرة"
@@ -1285,10 +1285,10 @@ def drive():
                                       "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Ext"),
                                       "status": "browser", "ext_url": "https://mega.nz/file/x#y", "ext_host": "mega.nz",
                                       "browser_t": time.time(), "files": [], "t": time.time()}})
-        w.ops_page_refresh(True)
+        w.dl_page_refresh(True)
         yield 200
         assert any(
-            b_.property("act") == "dlImport" for b_ in w.ops_rows[("dl", "itch:992")].findChildren(QtWidgets.QPushButton)), "زر اختيار الملف مفقود"
+            b_.property("act") == "dlImport" for b_ in w.dl_rows[("dl", "itch:992")].findChildren(QtWidgets.QPushButton)), "زر اختيار الملف مفقود"
         w.dl_watch_browser()
         yield 300
         assert w.dl_pick_uploads({"title": "Parts"}, [{"id": 1, "display_name": "Part I", "traits": ["p_windows"]},
@@ -1306,12 +1306,12 @@ def drive():
                                      "status": "browser", "relink": True, "ext_url": "https://f95zone.to/threads/x.996/",
                                      "ext_host": "f95zone.to", "files": [], "t": time.time()}})
         w.dl_prog["f95:995"] = (3 * 1024 * 1024, 9 * 1024 * 1024, 0)
-        w.open_ops()
-        w.ops_page_refresh(True)
+        w.open_downloads()
+        w.dl_page_refresh(True)
         yield 300
         assert w.dl_status_text(app_mod.dl_load()["f95:995"]).lstrip("\u200f").startswith("بانتظار الإنترنت")
         assert "انتهى رابط التنزيل" in w.dl_status_text(app_mod.dl_load()["f95:996"])
-        assert any(b_.text() == "افتح الرابط" for b_ in w.ops_rows[("dl", "f95:996")].findChildren(QtWidgets.QPushButton))
+        assert any(b_.text() == "افتح الرابط" for b_ in w.dl_rows[("dl", "f95:996")].findChildren(QtWidgets.QPushButton))
         shot(w, "downloads_engine")
         w.dl_prog.pop("f95:995", None)
         for k_ in ("f95:995", "f95:996"):
@@ -1558,11 +1558,40 @@ def drive():
                 yield 40
         yield 600
 
+        state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
+        tr_nav = w.navs[w.nav_page.index(5)]
+        w.navs[w.nav_page.index(app_mod.PAGE_DOWNLOADS)].click()
+        yield 300
+        assert w.pages.currentIndex() == app_mod.PAGE_DOWNLOADS and not w.tr_tabs.isVisible(), "«التنزيلات» لم تفتح من الشريط"
+        assert not hasattr(w, "ops_dl_all") and not any(k_[0] == "dl" for k_ in w.ops_rows), "التنزيلات ما زالت في صفحة الترجمة"
+        shot(w, "downloads_page")
+        tr_nav.click()
+        yield 300
+        assert w.pages.currentIndex() == 5 and w.tr_tabs.isVisible() and w.tr_seg.btns[5].isChecked(), "«الترجمة» لم تفتح بتبويباتها"
+        shot(w, "translation_running")
+        w.tr_seg.btns[2].click()
+        yield 300
+        assert w.pages.currentIndex() == 2 and tr_nav.isChecked() and w.tr_seg.btns[2].isChecked(), "تبويب «المسرد»"
+        shot(w, "translation_glossary")
+        w.tr_seg.btns[1].click()
+        yield 300
+        assert w.pages.currentIndex() == 1 and tr_nav.isChecked() and w.tr_seg.btns[1].isChecked(), "تبويب «مراجعة الترجمة»"
+        shot(w, "translation_review")
+        tr_nav.click()  # وأنت في أحد تبويبات القسم: الضغط على القسم لا ينقلك
+        yield 200
+        assert w.pages.currentIndex() == 1
+        w.go(0)
+        yield 300
+        assert not w.tr_tabs.isVisible() and w.navs[0].isChecked()
+        ok("✔ الأقسام: «التنزيلات» وحدها، و«الترجمة» بتبويبات الجاري والمراجعة والمسرد")
+
         state["step"] = "screen translation"
         from PySide6 import QtGui
-        w.show_settings("screen")  # قسم «ترجمة الشاشة» في الإعدادات
+        w.navs[w.nav_page.index(app_mod.PAGE_SCREEN)].click()  # قسم «ترجمة الشاشة» صفحة وحدها
         yield 300
-        assert "screen" in w.set_secs, "قسم ترجمة الشاشة لم يظهر في الإعدادات"
+        shot(w, "screen_page")
+        assert w.pages.currentIndex() == app_mod.PAGE_SCREEN and "screen" not in w.set_secs and w.screen_go_btn.isVisible(), \
+            "صفحة ترجمة الشاشة لم تفتح من الشريط"
         fake_paras = [{"text": "Welcome to the village, traveler.", "x": 40, "y": 300, "w": 500, "h": 60, "lh": 30,
                        "n": 2},
                       {"text": "New Game", "x": 600, "y": 40, "w": 120, "h": 26, "lh": 26, "n": 1}]
@@ -1587,7 +1616,7 @@ def drive():
                 yield 150
             assert all(H.has_arabic(it["text"]) for it in s_.overlay.items), "نص الطبقة ليس عربياً"
             assert s_.overlay.isVisible() and s_.overlay.geometry().width() == 800, "الطبقة ليست فوق النافذة"
-            assert w.screen_btn.accessibleName() == "أوقف ترجمة الشاشة", w.screen_btn.accessibleName()
+            assert w.screen_btn.accessibleName() == "ترجمة الشاشة (تعمل الآن)" and w.screen_go_btn.text() == "أوقف ترجمة الشاشة", w.screen_btn.accessibleName()
             cm_ = [x_ for x_ in s_.overlay.items if x_.get("calm")]  # الحوار: صندوق داكن واسع وتحته سطر التلميح
             assert len(cm_) == 1, "صندوق الحوار الداكن: %d" % len(cm_)
             r_ = cm_[0]["rect"]
@@ -2659,6 +2688,9 @@ def drive():
         pad.direction(0, 1)
         yield 300
         assert pad.cur is nb_[1] and nb_[1].isChecked() and w.set_stack.currentIndex() == 1, "الأسهم لا تفتح القسم"
+        w.set_secs["general"]()  # قسم كثير الخيارات (ترجمة الشاشة انتقلت إلى صفحتها)
+        yield 300
+        pad._set(next(b_ for b_ in nb_ if b_.isChecked()))
         pad.direction(-1, 0)
         yield 300
         assert w.set_stack.isAncestorOf(pad.cur), "يسار لا يدخل خيارات القسم"
@@ -2671,8 +2703,8 @@ def drive():
         assert ys_ == sorted(ys_) and len(set(ys_)) >= 4, "تحت لا يمر على الخيارات بالترتيب: %s" % ys_
         pad.direction(1, 0)
         yield 200
-        assert pad.cur is nb_[1], "يمين لا يرجع لقائمة الأقسام"
-        for _ in range(4):  # القسم الأول، البحث، تبويب الإعدادات، ثم لا شيء فوقه
+        assert pad.cur is next(b_ for b_ in nb_ if b_.isChecked()), "يمين لا يرجع لقائمة الأقسام"
+        for _ in range(7):  # الأقسام التي فوقه، البحث، تبويب الإعدادات، ثم لا شيء فوقه
             pad.direction(0, -1)
             yield 200
         assert pad.cur in [b_ for b_, _k in w.big_tabs], "فوق لا يصل إلى الشريط العلوي ويقف: %s" % pad.cur

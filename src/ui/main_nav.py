@@ -18,10 +18,10 @@ def go(self, i):
         self.fade_in(self.pages.currentWidget())
     self._nav_sync = True
     try:
-        self.navs[self.nav_page.index(i if i in self.nav_page else 6 if i in (7, 8) else 0)].setChecked(True)
+        self.navs[self.nav_page.index(nav_section_page(i))].setChecked(True)
     finally:
         self._nav_sync = False
-    if i == 5:
+    if i in (5, PAGE_DOWNLOADS):
         self.ops_refresh()
     if i == 7:
         self.shop_shown()
@@ -29,6 +29,35 @@ def go(self, i):
         self.stores_shown()
     if i == 0:
         self.refresh_library()
+
+def nav_open(self, pg):
+    """ضغطة على قسم في الشريط. «الترجمة» وأنت في أحد تبويباتها، أو أي قسم وأنت في صفحته، لا تفعل شيئاً."""
+    cur = self.pages.currentIndex()
+    if cur == pg or (pg == 5 and nav_section_page(cur) == 5):
+        return
+    self.go(pg)
+
+def build_tr_tabs(self):
+    """شريط تبويبات قسم «الترجمة»: الجاري والانتظار، مراجعة الترجمة، المسرد. الصفحات الثلاث تبقى صفحات
+    مستقلة في `pages` (بأرقامها)، وهذا الشريط يظهر فوقها ويبدّل بينها."""
+    class TrTabs(QtWidgets.QFrame):
+        def resizeEvent(self, ev):  # هوامش الصفحات نفسها: 48 في النافذة العريضة و28 في الضيقة
+            super().resizeEvent(ev)
+            m = 48 if self.width() >= 900 else 28
+            h.setContentsMargins(m, DS_SPACE[5], m, 0)
+    f = TrTabs()
+    f.setObjectName("trTabs")
+    h = QtWidgets.QHBoxLayout(f)
+    self.tr_seg = segment([(pg, t) for pg, t in TR_TABS], lambda pg: self.pages.currentIndex() != pg and self.go(pg))
+    h.addWidget(self.tr_seg)
+    h.addStretch(1)
+    return f
+
+def tr_tabs_sync(self, i):
+    on = nav_section_page(i) == 5
+    self.tr_tabs.setVisible(on)
+    if on and i in self.tr_seg.btns:
+        self.tr_seg.btns[i].setChecked(True)
 
 def fade_in(self, w, ms=None, slide=True):
     """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
@@ -104,9 +133,10 @@ def on_page_changed(self, i):
             if not self.page_hist or self.page_hist[-1] != prev:
                 self.page_hist.append(prev)
             self.page_hist = self.page_hist[-10:]
-        elif i in self.nav_page and i != 4:
+        elif i in self.nav_page or i in NAV_GROUP:
             self.page_hist = []
     self._cur_page = i
+    self.tr_tabs_sync(i)
     self.side_wrap.setVisible(not BIGMODE["on"])
     self.big_sync(i)
 
@@ -174,7 +204,7 @@ def icons_sync(self):
     self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
     self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
     self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
-    self.ops_sig = None  # رموز صفوف «العمليات» تُرسم من جديد
+    self.ops_sig = self.dl_sig = None  # رموز صفوف «الترجمة» و«التنزيلات» تُرسم من جديد
 
 def focus_search(self):
     self.go(1)

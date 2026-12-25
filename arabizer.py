@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.142.0"
+VERSION = "5.143.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.143.0", "date": "2026-12-25", "items": [
+        "أقسام البرنامج صارت ستة بأسماء واضحة: المكتبة، المتاجر، التنزيلات، الترجمة، ترجمة الشاشة، الإعدادات.",
+        "«العمليات» انقسمت: «التنزيلات» صفحة لتنزيل الألعاب وحدها، و«الترجمة» تجمع التعريب الجاري وانتظاره ومراجعة الترجمة والمسرد في تبويبات.",
+        "«ترجمة الشاشة» صارت صفحة فيها التشغيل والإيقاف وكل إعداداتها (كانت زراً في الشريط وقسماً في الإعدادات).",
+        "عناوين الصفحات واسم اللعبة بحجم أهدأ ووزن أوضح.",
+    ]},
     {"v": "5.142.0", "date": "2026-12-25", "items": [
         "بداية الواجهة الجديدة: ألوان أهدأ وأغمق، وزوايا وأحجام خط من مقاس واحد في البرنامج كله بدل مقاسات متفرقة.",
         "الشريط الجانبي أنحف وصفوفه أرتب، وانتقال الصفحات والنوافذ بحركة واحدة أنعم.",
@@ -35652,7 +35658,8 @@ def tk_gui():
 # =====================================================================
 DS_RADIUS = (8, 12, 16)  # العناصر، البطاقات والأغلفة، النوافذ ورأس اللعبة. 20 فأكثر = دائرة أو شريحة كاملة
 DS_RADIUS_OK = (0, 3, 4) + DS_RADIUS  # 3 لخطوط التقدّم والتمرير، 4 للشارات الصغيرة
-DS_FONT = (12, 13, 14, 16, 20, 26)  # الشرح، عنوان المجموعة، النص، عنوان النافذة، عنوان الصفحة، عنوان اللعبة. 30 فأكثر = أرقام العرض
+DS_FONT = (12, 13, 14, 16, 20, 26)  # الشرح، عنوان المجموعة، النص، عنوان النافذة، عنوان الصفحة، عنوان اللعبة. الأكبر في DS_FONT_DISPLAY
+DS_FONT_DISPLAY = (32, 56)  # حرف أيقونة الترحيب، ونسبة التعريب الجاري: لا عناوين بهذه الأحجام
 DS_SPACE = (4, 8, 12, 16, 20, 24, 32)
 DS_RAIL_W = 200  # الشريط الجانبي بأسماء الأقسام
 DS_NAV_H = 36  # صف القسم في الشريط
@@ -35694,6 +35701,29 @@ def ds_font(px):
     if px >= 30:
         return px
     return min(DS_FONT, key=lambda f: (abs(f - px), f))
+# =====================================================================
+# هيكل الأقسام: المصدر الوحيد لأقسام الشريط الجانبي وصفحاتها (وثيقة التصميم: «هيكل الأقسام»)
+# أرقام الصفحات في `pages`: 0 المكتبة، 1 مراجعة الترجمة، 2 المسرد، 3 الإعدادات، 4 صفحة اللعبة، 5 التعريب الجاري
+# وانتظاره، 6 المتاجر، 7 متجر، 8 لعبة في متجر، 9 التنزيلات، 10 ترجمة الشاشة.
+# =====================================================================
+PAGE_DOWNLOADS = 9
+PAGE_SCREEN = 10
+NAV_SECTIONS = [  # (الأيقونة، الاسم، الصفحة التي يفتحها) بترتيب الشريط؛ الإعدادات في أسفله
+    ("library", "المكتبة", 0),
+    ("store", "المتاجر", 6),
+    ("ops", "التنزيلات", PAGE_DOWNLOADS),
+    ("translate", "الترجمة", 5),
+    ("screen", "ترجمة الشاشة", PAGE_SCREEN),
+    ("settings", "الإعدادات", 3),
+]
+TR_TABS = [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")]  # تبويبات قسم «الترجمة»
+NAV_GROUP = {1: 5, 2: 5, 7: 6, 8: 6}  # صفحة بلا زر ← قسمها
+
+
+def nav_section_page(i):
+    """صفحة القسم الذي تنتمي إليه الصفحة i (ما ليس في قسم، مثل صفحة اللعبة، يُحسب للمكتبة)."""
+    i = NAV_GROUP.get(i, i)
+    return i if any(pg == i for _ic, _t, pg in NAV_SECTIONS) else 0
 # =====================================================================
 # 10) الواجهة الحديثة (Qt / PySide6) — تعرض العربية بشكل صحيح على كل الأنظمة ومنها Steam Deck
 # =====================================================================
@@ -35872,7 +35902,7 @@ def qss(theme, accent=None):
     QLabel#logo { background: %(accent)s; color: %(on_accent)s; border-radius: 12px; font-size: 20px; font-weight: 600; }
     QFrame#hero { border-radius: 20px; }
     QLabel#heroKicker { color: %(accent)s; font-size: 13px; font-weight: 600; background: transparent; }
-    QLabel#heroTitle { color: #FFFFFF; font-size: 30px; font-weight: 300; background: transparent; }
+    QLabel#heroTitle { color: #FFFFFF; font-size: 26px; font-weight: 600; background: transparent; }
     QLabel#heroMeta { color: #C9CDD6; font-size: 13px; background: transparent; }
     QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 8px;
                            padding: 8px 14px; }
@@ -36096,8 +36126,8 @@ def qss(theme, accent=None):
     QLabel#cardState[tone="accent"] { color: %(accent)s; }
     QLabel#cardState[tone="muted"] { color: %(muted)s; }
     QLabel#cardState[tone="bad"] { color: %(bad)s; }
-    QLabel#gameName { font-size: 46px; font-weight: 300; }
-    QLabel#gameName[long="1"] { font-size: 34px; }
+    QLabel#gameName { font-size: 26px; font-weight: 600; }
+    QLabel#gameName[long="1"] { font-size: 20px; }
     QLabel#gameName[long="2"] { font-size: 26px; }
     QLabel#gpState, QLabel#gpVal { font-size: 14px; }
     QLabel#gpCount, QLabel#gpKey { font-size: 14px; color: %(muted)s; }
@@ -36121,11 +36151,11 @@ def qss(theme, accent=None):
     QPushButton#thumbTile { background: %(panel2)s; border: none; border-radius: 8px; color: %(muted)s;
                             padding: 0 4px; font-size: 12px; }
     QPushButton#thumbTile:hover { background: %(panel3)s; color: %(text)s; }
-    QLabel#pageH1 { font-size: 40px; font-weight: 300; }
+    QLabel#pageH1 { font-size: 20px; font-weight: 600; }
     QLabel#pageSub { font-size: 14px; color: %(muted)s; }
     QFrame#contCard { background: %(panel)s; border: none; border-radius: 16px; }
     QLabel#contMeta { font-size: 13px; color: %(muted)s; }
-    QLabel#contTitle { font-size: 34px; font-weight: 300; }
+    QLabel#contTitle { font-size: 26px; font-weight: 600; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
     QLabel#contPct[full="true"] { color: %(ok)s; }
     QFrame#acctCell { background: transparent; border: none; border-right: 1px solid %(border)s; }
@@ -37239,7 +37269,7 @@ def qt_gui():
                 p.drawPixmap(bx + (box - isz.width()) // 2, (self.height() - isz.height()) // 2, icon.pixmap(isz))
                 p.setOpacity(1.0)
                 f = QtGui.QFont(self.font())
-                f.setPixelSize(15)
+                f.setPixelSize(DS_FONT[2])
                 p.setFont(f)
                 tw = r.width() - box - gap
                 tr = QtCore.QRect(r.left(), 0, tw, self.height()) if rtl \
@@ -41552,10 +41582,8 @@ def qt_gui():
             self.pages = QtWidgets.QStackedWidget()
             self.navs = []
             grp = QtWidgets.QButtonGroup(self)
-            self.nav_page = [0, 1, 2, 5, 3, 6]  # زر الشريط ← رقم الصفحة (صفحة اللعبة 4 بلا زر)
-            for i, (ic, t) in enumerate([("library", "المكتبة"), ("translate", "مراجعة الترجمة"), ("book", "المسرد"),
-                                         ("ops", "العمليات وقائمة الانتظار"), ("settings", "الإعدادات"),
-                                         ("store", "ألعابي في المنصات (Steam / Epic / GOG / itch.io)")]):
+            self.nav_page = [pg for _ic, _t, pg in NAV_SECTIONS]  # زر الشريط ← رقم الصفحة (ترتيب `navs`)
+            for i, (ic, t, pg) in enumerate(NAV_SECTIONS):
                 b = RailButton()
                 b.setObjectName("nav")
                 b.setToolTip(t)
@@ -41565,22 +41593,13 @@ def qt_gui():
                 b.setFixedSize(40, 40)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 self.nav_fx.add(b)
-                b.clicked.connect(lambda _=False, i=i: self.pages.currentIndex() != self.nav_page[i]
-                                  and self.go(self.nav_page[i]))
+                b.clicked.connect(lambda _=False, pg=pg: self.nav_open(pg))
                 # التبديل من غير نقرة (لوحة المفاتيح / أدوات الوصول) يغيّر الصفحة أيضاً
-                b.toggled.connect(lambda on, i=i: on and not getattr(self, "_nav_sync", False)
-                                  and self.pages.currentIndex() != self.nav_page[i] and self.go(self.nav_page[i]))
+                b.toggled.connect(lambda on, pg=pg: on and not getattr(self, "_nav_sync", False) and self.nav_open(pg))
                 grp.addButton(b)
-                if i == 4:
-                    # أمر لا صفحة: يبدأ ترجمة الشاشة ويوقفها (نفس الاختصار و«ابدأ الآن» في الإعدادات)
-                    self.screen_btn = RailButton()
-                    self.screen_btn.setObjectName("nav")
-                    self.screen_btn.setToolTip("ترجمة الشاشة")
-                    self.screen_btn.setFixedSize(40, 40)
-                    self.screen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                    self.nav_fx.add(self.screen_btn)
-                    self.screen_btn.clicked.connect(lambda *_: self.screen_toggle())
-                    sv.addWidget(self.screen_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+                if pg == PAGE_SCREEN:
+                    self.screen_btn = b  # يصير ذهبياً وترجمة الشاشة تعمل (screen_btn_sync)
+                if pg == 3:  # الإعدادات في أسفل الشريط، وفوقها «يُعرّب الآن» وزر التحديث
                     sv.addStretch(1)
                     # إصدار أحدث وصل إلى الجهاز أثناء عمل البرنامج: زر لإعادة التشغيل به فوراً
                     self.update_btn = QtWidgets.QPushButton()
@@ -41592,10 +41611,7 @@ def qt_gui():
                     sv.addWidget(self.rail_job)
                     sv.addWidget(self.update_btn)
                     sv.addSpacing(6)
-                if i == 5:  # بعد زر المكتبة مباشرة
-                    sv.insertWidget(sv.indexOf(self.navs[0]) + 1, b, 0, Qt.AlignmentFlag.AlignHCenter)
-                else:
-                    sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+                sv.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
                 self.navs.append(b)
             self.rail_pill = SlidePill(rail, self.navs)
             self.rail_btn = QtWidgets.QToolButton()  # توسيع الشريط بالأسماء أو طيّه (يُحفظ) — في رأس الشريط
@@ -41638,13 +41654,12 @@ def qt_gui():
             side.setParent(root)
             side.setMinimumWidth(70)
             side.setMaximumWidth(16777215)
-            short = ["المكتبة", "مراجعة الترجمة", "المسرد", "العمليات", "الإعدادات", "المنصات"]
             self.glass_popups = GlassPopups(self)  # القوائم المنبثقة والمنسدلة زجاجية
             self._menu_icons = MenuIconizer(self)  # أيقونات مرسومة في كل القوائم بدل الرموز التعبيرية
             QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
             self.rail_fx = RailExpander(side_ph, side, rail, sv,
-                                        [(b_, short[i_]) for i_, b_ in enumerate(self.navs)] +
-                                        [(self.screen_btn, "ترجمة الشاشة"), (self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
+                                        [(b_, NAV_SECTIONS[i_][1]) for i_, b_ in enumerate(self.navs)] +
+                                        [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
             def _pin_changed(on):
                 self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#727272", 24))
@@ -41689,6 +41704,9 @@ def qt_gui():
             self.big_bar = self.build_big_bar()
             self.big_bar.hide()
             cv_.addWidget(self.big_bar)
+            self.tr_tabs = self.build_tr_tabs()  # تبويبات قسم «الترجمة» فوق صفحاته الثلاث
+            self.tr_tabs.hide()
+            cv_.addWidget(self.tr_tabs)
             cv_.addWidget(self.pages, 1)
             self.page_col = cv_
             h.addWidget(col_, 1)
@@ -41745,6 +41763,8 @@ def qt_gui():
             self.pages.addWidget(self.build_stores_page())
             self.pages.addWidget(self.build_shop_page())
             self.pages.addWidget(self.build_shop_game())
+            self.pages.addWidget(self.build_downloads_page())  # PAGE_DOWNLOADS
+            self.pages.addWidget(self.build_screen_page())  # PAGE_SCREEN
 
             self.icons_sync()
 
@@ -41820,7 +41840,7 @@ def qt_gui():
         def statusBar(self):
             return self.notice
         # ================= وضع الشاشة الكبيرة =================
-        BIG_TABS = [("المكتبة", 0), ("المنصات", 6), ("العمليات", 5), ("الإعدادات", 3)]
+        BIG_TABS = [(t, pg) for _ic, t, pg in NAV_SECTIONS if pg != PAGE_SCREEN]
 
         def build_big_bar(self):
             """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
@@ -41875,10 +41895,10 @@ def qt_gui():
             if not hasattr(self, "big_tabs"):
                 return
             i = self.pages.currentIndex() if i is None else i
-            sec = 0 if i in (0, 1, 2, 4) else 6 if i in (7, 8) else i
+            sec = nav_section_page(i)
             for b, k in self.big_tabs:
                 b.setChecked(k == sec)
-            self.big_back.setVisible(i in (1, 2, 4, 7, 8))
+            self.big_back.setVisible(i in (4, 7, 8, PAGE_SCREEN))
 
         def big_shelf_sync(self):
             """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
@@ -42768,7 +42788,7 @@ def qt_gui():
             b.setIcon(make_icon("back", "#A6A6A6", 16))
             b.setIconSize(QtCore.QSize(16, 16))
             prev = self.page_hist[-1] if self.page_hist and self.pages.currentIndex() == 4 else self.pages.currentIndex()
-            b.setText({5: "العمليات", 6: "المنصات", 1: "مراجعة الترجمة"}.get(prev, "المكتبة"))
+            b.setText(next((t for _ic, t, pg in NAV_SECTIONS if pg == nav_section_page(prev)), "المكتبة"))
             return b
 
 
@@ -43980,7 +44000,7 @@ def qt_gui():
             tv = QtWidgets.QVBoxLayout()
             tv.setSpacing(2)
             self.ops_cap = label("", "pageSub")
-            self.ops_name = ElideLabel("العمليات", "pageH1")
+            self.ops_name = ElideLabel("الترجمة", "pageH1")
             self.ops_sub = label("", "pageSub")
             for x in (self.ops_cap, self.ops_name, self.ops_sub):
                 tv.addWidget(x)
@@ -44093,7 +44113,6 @@ def qt_gui():
             v.addStretch(1)
             self.ops_page = w
             self.ops_sig = None
-            self.ops_dl_all = False  # «ثبّتها البرنامج»: آخر خمس أو كلها
             self.ops_rows = {}
             t = QtCore.QTimer(w)
             t.timeout.connect(lambda: self.pages.currentIndex() == 5 and self.ops_page_refresh())
@@ -44161,26 +44180,6 @@ def qt_gui():
                 b.clicked.connect(lambda *_: cb())
             return b
 
-        def ops_downloads(self, installed, jobs):
-            """قسم «التنزيلات» (ما يحتاجك أو يعمل الآن)، أو قسم «ثبّتها البرنامج»: آخر خمس، والبقية بضغطة."""
-            if not jobs:
-                return
-            chk = None
-            if installed:
-                chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
-                             lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
-                chk.setEnabled("check" not in self.dl_busy_ops)
-            self.ops_list.addWidget(self.ops_section("ثبّتها البرنامج" if installed else "التنزيلات", len(jobs), chk))
-            shown = jobs if not installed or self.ops_dl_all else jobs[:5]
-            for j in shown:
-                row = self.dl_row(j)
-                self.ops_rows[("dl", j["key"])] = row
-                self.ops_list.addWidget(row)
-            if installed and len(jobs) > 5:
-                b = button("عرض أقل" if self.ops_dl_all else "عرض الكل (%d)" % len(jobs), "quiet",
-                           lambda: (setattr(self, "ops_dl_all", not self.ops_dl_all), self.ops_page_refresh(True)))
-                self.ops_list.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
-
         def ops_row(self, sect, key, root, kind):
             """صف رفيع: اسم اللعبة، وما يحدث لها خافتاً، وأزرار برموز في الطرف."""
             row = QtWidgets.QFrame()
@@ -44228,7 +44227,7 @@ def qt_gui():
             self.ops_cancel_btn.setVisible(run)
             self.ops_log_btn.setVisible(bool(self.job_log))
             if not run:
-                self.ops_name.setText("العمليات")
+                self.ops_name.setText("الترجمة")
                 n = len(self.jq)
                 ri = self.refine_info if self.refine_root else None
                 self.ops_sub.setText(("تُحسَّن ترجمة \u2068%s\u2069 في الخلفية" % ri[1] if ri else "لا شيء يعمل الآن") + ("، وفي الانتظار " + ar_n(n, "لعبة", "لعبتان", "ألعاب", "لعبة") if n else ""))
@@ -44276,11 +44275,7 @@ def qt_gui():
         def ops_page_refresh(self, force=False):
             self.ops_job_sync()
             items = self.ops_items()
-            dls = self.dl_section_items()
-            sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))] + \
-                [("dl", j["key"], j.get("status"), bool(j.get("update_ver")), j["key"] in self.dl_busy_ops,
-                  dl_archive_info(j)[0] if j.get("status") == "done" else None) for j in dls] + \
-                [("chk", "check" in self.dl_busy_ops)]
+            sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))]
             if force or sig != self.ops_sig:
                 self.ops_sig = sig
                 while self.ops_list.count():
@@ -44291,11 +44286,6 @@ def qt_gui():
                 self.ops_rows = {}
                 names = {"run": "يُحسَّن في الخلفية", "queue": "في الانتظار", "done": "المكتملة"}
                 for sect in ("run", "queue", "done"):
-                    # الترتيب: ما يعمل، فما ينزّل، فما ينتظر، ثم المثبتة والمكتملة
-                    if sect in ("queue", "done"):
-                        inst = sect == "done"
-                        self.ops_downloads(inst, [j for j in dls if inst == (j.get("status") == "done" and not j.get("update_ver")
-                                                                             and j["key"] not in self.dl_busy_ops)])
                     rows = [x for x in items if x[0] == sect]
                     if not rows and sect != "queue":
                         continue
@@ -44314,9 +44304,7 @@ def qt_gui():
             # تحديث النصوص والتقدم دون إعادة البناء
             for k, row in self.ops_rows.items():
                 try:
-                    if k[0] == "dl":
-                        self.dl_row_tick(row)
-                    elif k[0] == "ref":
+                    if k[0] == "ref":
                         ri = self.refine_info
                         if ri:
                             _, _, how, d, n = ri
@@ -44431,14 +44419,21 @@ def qt_gui():
             self.ops_refresh()
 
         def ops_refresh(self):
-            if getattr(self, "ops_page", None) is not None and self.pages.currentIndex() == 5:
-                try:
+            """يحدّث الصفحة المعروضة من الاثنتين: التعريب الجاري وانتظاره، أو التنزيلات."""
+            cur = self.pages.currentIndex()
+            try:
+                if cur == 5 and getattr(self, "ops_page", None) is not None:
                     self.ops_page_refresh()
-                except RuntimeError:
-                    pass
+                elif cur == PAGE_DOWNLOADS:
+                    self.dl_page_refresh()
+            except RuntimeError:
+                pass
 
         def open_ops(self):
             self.go(5)
+
+        def open_downloads(self):
+            self.go(PAGE_DOWNLOADS)
 
         def resume_refines(self):
             if self.busy or self.refine_hold:
@@ -45333,8 +45328,8 @@ def qt_gui():
             self.stores_busy.add(g["key"])
             self.stores_update_item(g["key"])
             self.dl_kick()
-            self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة العمليات.",
-                       actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+            self.toast("⬇ " + g["title"], "أُضيفت إلى التنزيلات: يمكنك إيقافها مؤقتاً واستئنافها من صفحة «التنزيلات».",
+                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
             self.ops_refresh()
 
 
@@ -45404,7 +45399,6 @@ def qt_gui():
                     self.open_url(QtCore.QUrl.fromLocalFile(left[0]).toString())
                     self.stores_pending.add(key)
                 self.refresh_library()
-                self.ops_done.insert(0, (root or path, "تحميل", "✔ " + title, time.time()))
             elif msg == "LOGIN":  # SteamCMD لا يحتفظ بدخول الحساب: نافذة الدخول، ثم يكمل التحميل
                 steamcmd_logout()  # الدخول المحفوظ انتهى: دخول جديد
                 if steam_agent_sid() and not steamwin_logged_in():  # دخول QR: ستيم لويندوز يحمّل بعد تجهيزه
@@ -45423,7 +45417,7 @@ def qt_gui():
                 self.stores_populate()
             except Exception:  # noqa
                 pass
-            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            self.dl_page_refresh(True)
             QtCore.QTimer.singleShot(300, self.dl_kick)
 
 
@@ -45452,7 +45446,7 @@ def qt_gui():
             if wr is not None:
                 if wr.resume() is not False:
                     dl_update(key, status="downloading", err=None)
-                    self.ops_page_refresh(True)
+                    self.dl_page_refresh(True)
                     return
                 self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
             jj = dl_load().get(key) or {}
@@ -45462,7 +45456,7 @@ def qt_gui():
             dl_update(key, status="queued", err=None)
             self.stores_busy.add(dl_base_key(key))
             self.dl_kick()
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
 
 
         def dl_cancel_ui(self, key):
@@ -45482,7 +45476,7 @@ def qt_gui():
             else:
                 dl_cancel(key)
                 self.stores_busy.discard(dl_base_key(key))
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
 
 
         def dl_update_game(self, key):
@@ -45495,7 +45489,7 @@ def qt_gui():
             if "check" in self.dl_busy_ops:
                 return
             self.dl_busy_ops.add("check")
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
 
             def job():
                 try:
@@ -45508,7 +45502,7 @@ def qt_gui():
                     names = [(dl_load().get(k) or {}).get("title") for k in found]
                     self.toast("تحديثات الألعاب", ("نسخة أحدث متوفرة: " + "، ".join(n for n in names if n)) if found else
                                "كل الألعاب المحمّلة بآخر نسخة.", tone="ok" if not found else "info")
-                    self.ops_page_refresh(True)
+                    self.dl_page_refresh(True)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
@@ -45522,7 +45516,7 @@ def qt_gui():
                     "فتكون سريعة." % (j.get("title") or "")) != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             self.dl_busy_ops.add(key)
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
 
             def job():
                 err = msg = None
@@ -45542,7 +45536,7 @@ def qt_gui():
                         self.toast("✔ أُعيد تثبيت " + (j.get("title") or ""), msg or "",
                                    actions=(("فتح", lambda: root and self.open_game(root)),))
                         self.refresh_library()
-                    self.ops_page_refresh(True)
+                    self.dl_page_refresh(True)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
@@ -45556,7 +45550,7 @@ def qt_gui():
                 return
             import shutil
             shutil.rmtree(dl_archive_dir(j["store"], j["title"]), ignore_errors=True)
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
 
 
         def dl_patch_ready(self, key, path):
@@ -45568,7 +45562,7 @@ def qt_gui():
                 d = dl_load()
                 d.pop(key, None)
                 dl_save(d)
-            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            self.dl_page_refresh(True)
             if game and os.path.isdir(game):
                 self.install_patch_ui(game, path)
                 return
@@ -45593,7 +45587,7 @@ def qt_gui():
                     d = dl_load()
                     d.pop(key, None)
                     dl_save(d)
-            self.ops_page_refresh(True)
+            self.dl_page_refresh(True)
 
 
         def dl_status_text(self, j):
@@ -45735,6 +45729,96 @@ def qt_gui():
                 threading.Thread(target=job, daemon=True).start()
 
 
+        # ================= صفحة «التنزيلات» =================
+        def build_downloads_page(self):
+            """قسم «التنزيلات»: تنزيل الألعاب وما ثبّته البرنامج فقط. التعريب وانتظاره في قسم «الترجمة»."""
+            main_ = self
+
+            class DlPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    m = 48 if self.width() >= 900 else 28
+                    main_.dlp_v.setContentsMargins(m, 36, m, 40)
+            w = DlPage()
+            outer = QtWidgets.QVBoxLayout(w)
+            outer.setContentsMargins(0, 0, 0, 0)
+            sa = QtWidgets.QScrollArea()
+            sa.setWidgetResizable(True)
+            sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            inner = QtWidgets.QWidget()
+            inner.setObjectName("scrollBody")
+            v = QtWidgets.QVBoxLayout(inner)
+            v.setSpacing(0)
+            self.dlp_v = v
+            sa.setWidget(inner)
+            outer.addWidget(sa, 1)
+            v.addWidget(label("التنزيلات", "pageH1"))
+            self.dlp_sub = label("", "pageSub")
+            v.addWidget(self.dlp_sub)
+            self.dlp_list = QtWidgets.QVBoxLayout()  # الأقسام: يُعاد بناؤها حين تتغير القوائم
+            self.dlp_list.setSpacing(0)
+            v.addLayout(self.dlp_list)
+            v.addStretch(1)
+            self.dl_page = w
+            self.dl_sig = None
+            self.dl_show_all = False  # «ثبّتها البرنامج»: آخر خمس أو كلها
+            self.dl_rows = {}
+            t = QtCore.QTimer(w)
+            t.timeout.connect(lambda: self.pages.currentIndex() == PAGE_DOWNLOADS and self.dl_page_refresh())
+            t.start(1000)
+            return w
+
+        def dl_page_section(self, installed, jobs):
+            """قسم «يُنزَّل وينتظر» (ما يعمل الآن أو يحتاجك)، أو قسم «ثبّتها البرنامج»: آخر خمس، والبقية بضغطة."""
+            if not jobs:
+                return
+            chk = None
+            if installed:
+                chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
+                             lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
+                chk.setEnabled("check" not in self.dl_busy_ops)
+            self.dlp_list.addWidget(self.ops_section("ثبّتها البرنامج" if installed else "يُنزَّل وينتظر", len(jobs), chk))
+            shown = jobs if not installed or self.dl_show_all else jobs[:5]
+            for j in shown:
+                row = self.dl_row(j)
+                self.dl_rows[("dl", j["key"])] = row
+                self.dlp_list.addWidget(row)
+            if installed and len(jobs) > 5:
+                b = button("عرض أقل" if self.dl_show_all else "عرض الكل (%d)" % len(jobs), "quiet",
+                           lambda: (setattr(self, "dl_show_all", not self.dl_show_all), self.dl_page_refresh(True)))
+                self.dlp_list.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
+
+        def dl_page_refresh(self, force=False):
+            if getattr(self, "dl_page", None) is None:
+                return
+            dls = self.dl_section_items()
+            sig = [(j["key"], j.get("status"), bool(j.get("update_ver")), j["key"] in self.dl_busy_ops,
+                    dl_archive_info(j)[0] if j.get("status") == "done" else None) for j in dls] + \
+                [("chk", "check" in self.dl_busy_ops), ("all", self.dl_show_all)]
+            if force or sig != self.dl_sig:
+                self.dl_sig = sig
+                while self.dlp_list.count():
+                    it = self.dlp_list.takeAt(0)
+                    if it.widget():
+                        it.widget().hide()
+                        it.widget().deleteLater()
+                self.dl_rows = {}
+
+                def installed_(j):
+                    return j.get("status") == "done" and not j.get("update_ver") and j["key"] not in self.dl_busy_ops
+                active = [j for j in dls if not installed_(j)]
+                self.dl_page_section(False, active)
+                self.dl_page_section(True, [j for j in dls if installed_(j)])
+                self.dlp_sub.setText("لا تنزيلات بعد. نزّل لعبة من «المتاجر» فتظهر هنا." if not dls else
+                                     "لا شيء يُنزَّل الآن." if not active else "")
+                self.dlp_sub.setVisible(bool(self.dlp_sub.text()))
+            for row in self.dl_rows.values():
+                try:
+                    self.dl_row_tick(row)
+                except (RuntimeError, IndexError, ValueError, OSError, KeyError):
+                    pass
+
         def dl_section_items(self):
             self.dl_boot()
             return dl_jobs()
@@ -45767,14 +45851,14 @@ def qt_gui():
             if j.get("store") == "f95":  # صفحة اللعبة في المتجر المدمج: التنزيل منها يُلتقط مباشرة
                 dl_update(key, status="browser", browser_t=time.time())
                 self.open_f95_store(j.get("url") or j["ext_url"])
-                self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+                self.dl_page_refresh(True)
                 return
             dl_update(key, browser_t=time.time(), status="browser")
             self.open_url(j["ext_url"])
             self.toast("🔗 " + (j.get("title") or ""),
                        "ملفها على %s: نزّله من المتصفح الذي فُتح — سألتقطه من مجلد التنزيلات وأثبّته تلقائياً."
                        % ((j.get("ext_host") or "موقع خارجي").replace("www.", "")), tone="info", ms=12000)
-            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            self.dl_page_refresh(True)
 
 
         def dl_watch_browser(self):
@@ -45828,7 +45912,7 @@ def qt_gui():
                 if not path:
                     return
             self.dl_busy_ops.add(key)
-            self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+            self.dl_page_refresh(True)
             title = j.get("title") or ""
 
             def job():
@@ -45855,7 +45939,7 @@ def qt_gui():
                         self.stores_populate()
                     except Exception:  # noqa
                         pass
-                    self.ops_page_refresh(True) if getattr(self, "ops_page", None) is not None else None
+                    self.dl_page_refresh(True)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
         # ================= تحديث الألعاب وإصداراتها (زر «تحديث» في صفحة اللعبة) =================
@@ -47264,15 +47348,51 @@ def qt_gui():
                 self.screen_toggle(from_hotkey=True)
 
         def screen_btn_sync(self):
-            """زر «ترجمة الشاشة» في الشريط الجانبي: أثناء عملها يصير ذهبياً ويوقفها."""
+            """قسم «ترجمة الشاشة» في الشريط يصير ذهبياً وهي تعمل، وزر صفحتها يصير «أوقف»."""
             on = self.__dict__.get("screen") is not None  # لا getattr: قبل screen_init يعيد دالة Qt بنفس الاسم
-            txt = "أوقف ترجمة الشاشة" if on else "ترجمة الشاشة"
-            b, fx = self.screen_btn, self.rail_fx
-            fx.buttons = [(x, txt if x is b else t) for x, t in fx.buttons]
+            b = self.screen_btn
             b.setIcon(make_icon("screen", colors["accent" if on else "text"], 26))
-            b.setAccessibleName(txt)
-            if b.text():  # الشريط ممدد بالأسماء
-                b.setText(txt)
+            b.setAccessibleName("ترجمة الشاشة (تعمل الآن)" if on else "ترجمة الشاشة")
+            go_b = getattr(self, "screen_go_btn", None)
+            if go_b is not None:
+                try:
+                    go_b.setText("أوقف ترجمة الشاشة" if on else "ابدأ الآن…")
+                except RuntimeError:
+                    pass
+
+        def build_screen_page(self):
+            """قسم «ترجمة الشاشة»: صفحة فيها التشغيل والإيقاف وكل إعداداتها (كانت زر أمر في الشريط وقسماً في الإعدادات)."""
+            main_ = self
+
+            class ScreenPage(QtWidgets.QWidget):
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    m = 48 if self.width() >= 900 else 28
+                    main_.scr_v.setContentsMargins(m, 36, m, 40)
+            w = ScreenPage()
+            outer = QtWidgets.QVBoxLayout(w)
+            outer.setContentsMargins(0, 0, 0, 0)
+            sa = QtWidgets.QScrollArea()
+            sa.setWidgetResizable(True)
+            sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            inner = QtWidgets.QWidget()
+            inner.setObjectName("scrollBody")
+            v = QtWidgets.QVBoxLayout(inner)
+            v.setSpacing(DS_SPACE[4])
+            self.scr_v = v
+            inner.setMaximumWidth(720 + 2 * 48)  # عمود قراءة واحد مثل الإعدادات، في بداية السطر
+            sa.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignAbsolute)
+            sa.setWidget(inner)
+            outer.addWidget(sa, 1)
+            v.addWidget(label("ترجمة الشاشة", "pageH1"))
+            try:
+                v.addWidget(self.build_screen_settings(self.set_row, self.set_card))
+            except Exception as ex:  # noqa — خطأ في القسم لا يمنع فتح البرنامج
+                print("screen page:", ex)
+                v.addWidget(label("تعذّر عرض إعدادات ترجمة الشاشة.", "muted"))
+            v.addStretch(1)
+            return w
 
         def screen_toggle(self, p=None, from_hotkey=False):
             now = time.time()
@@ -47562,7 +47682,7 @@ def qt_gui():
 
 
         def build_screen_settings(self, srow, rows_card):
-            """قسم «ترجمة الشاشة» في الإعدادات."""
+            """صفوف صفحة «ترجمة الشاشة»: التشغيل والإيقاف، ثم إعداداتها."""
             be, why = screen_backend()
             if be == "vision":
                 eng = "Vision المدمج في الماك (بلا تنزيل)"
@@ -47577,7 +47697,7 @@ def qt_gui():
             eng_btn = None
             if why == "NEED_TESSERACT":
                 eng_btn = button("تنزيل Tesseract", "accentPill",
-                                 lambda: self.screen_install_tesseract(lambda: self.show_settings("screen")))
+                                 lambda: self.screen_install_tesseract(lambda: self.go(PAGE_SCREEN)))
             elif sys.platform == "darwin":
                 eng_btn = button("إذن تسجيل الشاشة", "pillBtn", lambda: (mac_screen_access(request=True), QtGui.QDesktopServices.openUrl(
                     QtCore.QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))))
@@ -47680,11 +47800,12 @@ def qt_gui():
                 import shutil
                 shutil.rmtree(os.path.join(SCREEN_DIR, "memory"), ignore_errors=True)
                 self.statusBar().showMessage("✔ حُذفت ترجمات الشاشة المحفوظة", 6000)
+            self.screen_go_btn = button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())
             return rows_card([
                 srow("ترجمة الشاشة",
                      "لأي لعبة لا يدعم البرنامج محركها: يقرأ النص من نافذة اللعبة ويعرض العربية فوقه في طبقة شفافة "
                      "تتبع النافذة. شغّل اللعبة بنافذة أو «ملء الشاشة بلا حدود».",
-                     button("ابدأ الآن…", "accentPill", lambda: self.screen_toggle())),
+                     self.screen_go_btn),
                 srow("محرك القراءة", eng, eng_btn),
                 srow("اختصار التشغيل والإيقاف", "يعمل وأنت داخل اللعبة. في ستيم دك يمكنك ربطه بزر خلفي من إعدادات "
                      "التحكم في Steam", kw),
@@ -50860,8 +50981,8 @@ def qt_gui():
                               patch_for=(f95_lib_game(ev["id"]) or "?") if ev.get("patch") else None)
                     # إيقاف/استئناف/إلغاء من صفحة التنزيلات يصل لعملية المتصفح كأمر (كان True فتعطّل «إلغاء»: Sentry APP-1)
                     self.web_dls[key] = _WebDl(self, ev["key"])
-                    self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
-                               actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+                    self.toast("⬇ " + ev["title"], "يتنزّل الآن من F95zone — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
+                               actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
                     self.ops_refresh()
                 elif d == "handoff":  # المتصفح وصل إلى الملف: محرك البرنامج ينزّله (أجزاء، استئناف، يصمد عند إغلاق الـ VPN)
                     f = ev["file"]
@@ -50877,13 +50998,13 @@ def qt_gui():
                               files=[{"name": f["name"], "size": 0}],
                               patch_for=(f95_lib_game(ev["id"]) or "?") if patch else None)
                     self.toast("⬇ " + title, ("يتنزّل الباتش «%s»، ثم تُفتح نافذة تركيبه." % f["name"]) if patch else
-                               "يتنزّل الآن — تابعه في العمليات ← التنزيلات، وسيُثبَّت تلقائياً.",
-                               actions=(("عرض التنزيلات", lambda: self.open_ops()),))
+                               "يتنزّل الآن — تابعه في «التنزيلات»، وسيُثبَّت تلقائياً.",
+                               actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
                     self.dl_kick()
                     self.ops_refresh()
                 elif d == "img":
                     dl_update(key, image=ev["url"])
-                    self.ops_page_refresh(True)
+                    self.dl_page_refresh(True)
                 elif d == "prog":
                     spd = getattr(self, "_web_spd", {})
                     self._web_spd = spd
@@ -51498,6 +51619,38 @@ def qt_gui():
             self.strip.toggled.connect(self.save_settings)
             return self.build_settings_shell(c1, locals().get("c4"), c5)
 
+        def set_row(self, title, desc, control):
+            """صف الإعداد، المكوّن الأساسي في لغة التصميم: عنوان، شرح، وعنصر تحكم واحد في الطرف."""
+            f = QtWidgets.QFrame()
+            f.setObjectName("setRow")
+            hl = QtWidgets.QHBoxLayout(f)
+            hl.setContentsMargins(0, 15, 0, 15)
+            hl.setSpacing(DS_SPACE[3])
+            tv = QtWidgets.QVBoxLayout()
+            tv.setSpacing(3)
+            tv.addWidget(ar_label(title, "setTitle"))
+            if desc:
+                tv.addWidget(ar_label(desc, "setDesc", True))
+            hl.addLayout(tv, 1)
+            if control is not None:
+                if isinstance(control, QtWidgets.QCheckBox):
+                    control.setAccessibleName(title)
+                    control.setProperty("bare", True)
+                    control.setCursor(Qt.CursorShape.PointingHandCursor)
+                hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+            return f
+
+        def set_card(self, rows):
+            """مجموعة صفوف إعداد في بطاقة واحدة."""
+            c = QtWidgets.QFrame()
+            c.setObjectName("setCard")
+            cv = QtWidgets.QVBoxLayout(c)
+            cv.setContentsMargins(0, 0, 0, 0)
+            cv.setSpacing(0)
+            for r in rows:
+                cv.addWidget(r)
+            return c
+
         def build_settings_shell(self, c1, c4, c5):
             """«السهل الممتنع»: عنوان كبير، قائمة أقسام يميناً، وبجانبها محتوى القسم بعرض 640 صفوفاً يفصلها خط رفيع."""
             for c in (c1, c4, c5):
@@ -51507,36 +51660,10 @@ def qt_gui():
             set_rows = []  # (الصف، نصه) للبحث في الإعدادات
 
             def srow(title, desc, control):
-                f = QtWidgets.QFrame()
-                f.setObjectName("setRow")
+                f = self.set_row(title, desc, control)
                 set_rows.append((f, (title or "") + " " + (desc or "")))
-                hl = QtWidgets.QHBoxLayout(f)
-                hl.setContentsMargins(0, 15, 0, 15)
-                hl.setSpacing(16)
-                tv = QtWidgets.QVBoxLayout()
-                tv.setSpacing(3)
-                tv.addWidget(ar_label(title, "setTitle"))
-                if desc:
-                    d = ar_label(desc, "setDesc", True)
-                    tv.addWidget(d)
-                hl.addLayout(tv, 1)
-                if control is not None:
-                    if isinstance(control, QtWidgets.QCheckBox):
-                        control.setAccessibleName(title)
-                        control.setProperty("bare", True)
-                        control.setCursor(Qt.CursorShape.PointingHandCursor)
-                    hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
                 return f
-
-            def rows_card(rows):
-                c = QtWidgets.QFrame()
-                c.setObjectName("setCard")
-                cv = QtWidgets.QVBoxLayout(c)
-                cv.setContentsMargins(0, 0, 0, 0)
-                cv.setSpacing(0)
-                for r in rows:
-                    cv.addWidget(r)
-                return c
+            rows_card = self.set_card
 
             # قسم «عام»: صفوف بأيقونة وعنوان ووصف والزر في الطرف
             theme_b = button("تبديل", "pillBtn", self.toggle_theme)
@@ -51687,7 +51814,6 @@ def qt_gui():
                     sections.insert(len(sections) if at is None else at, (key_, title_, head_, fn_()))
                 except Exception as _ex:  # noqa
                     print("settings %s:" % key_, _ex)
-            add(1, "screen", "ترجمة الشاشة", None, lambda: [self.build_screen_settings(srow, rows_card)])
             add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
                 None, lambda: [self.build_patch_notes_section(srow, rows_card)])
             if c4 is not None:
@@ -52623,10 +52749,10 @@ def qt_gui():
                 self.fade_in(self.pages.currentWidget())
             self._nav_sync = True
             try:
-                self.navs[self.nav_page.index(i if i in self.nav_page else 6 if i in (7, 8) else 0)].setChecked(True)
+                self.navs[self.nav_page.index(nav_section_page(i))].setChecked(True)
             finally:
                 self._nav_sync = False
-            if i == 5:
+            if i in (5, PAGE_DOWNLOADS):
                 self.ops_refresh()
             if i == 7:
                 self.shop_shown()
@@ -52634,6 +52760,35 @@ def qt_gui():
                 self.stores_shown()
             if i == 0:
                 self.refresh_library()
+
+        def nav_open(self, pg):
+            """ضغطة على قسم في الشريط. «الترجمة» وأنت في أحد تبويباتها، أو أي قسم وأنت في صفحته، لا تفعل شيئاً."""
+            cur = self.pages.currentIndex()
+            if cur == pg or (pg == 5 and nav_section_page(cur) == 5):
+                return
+            self.go(pg)
+
+        def build_tr_tabs(self):
+            """شريط تبويبات قسم «الترجمة»: الجاري والانتظار، مراجعة الترجمة، المسرد. الصفحات الثلاث تبقى صفحات
+    مستقلة في `pages` (بأرقامها)، وهذا الشريط يظهر فوقها ويبدّل بينها."""
+            class TrTabs(QtWidgets.QFrame):
+                def resizeEvent(self, ev):  # هوامش الصفحات نفسها: 48 في النافذة العريضة و28 في الضيقة
+                    super().resizeEvent(ev)
+                    m = 48 if self.width() >= 900 else 28
+                    h.setContentsMargins(m, DS_SPACE[5], m, 0)
+            f = TrTabs()
+            f.setObjectName("trTabs")
+            h = QtWidgets.QHBoxLayout(f)
+            self.tr_seg = segment([(pg, t) for pg, t in TR_TABS], lambda pg: self.pages.currentIndex() != pg and self.go(pg))
+            h.addWidget(self.tr_seg)
+            h.addStretch(1)
+            return f
+
+        def tr_tabs_sync(self, i):
+            on = nav_section_page(i) == 5
+            self.tr_tabs.setVisible(on)
+            if on and i in self.tr_seg.btns:
+                self.tr_seg.btns[i].setChecked(True)
 
         def fade_in(self, w, ms=None, slide=True):
             """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
@@ -52709,9 +52864,10 @@ def qt_gui():
                     if not self.page_hist or self.page_hist[-1] != prev:
                         self.page_hist.append(prev)
                     self.page_hist = self.page_hist[-10:]
-                elif i in self.nav_page and i != 4:
+                elif i in self.nav_page or i in NAV_GROUP:
                     self.page_hist = []
             self._cur_page = i
+            self.tr_tabs_sync(i)
             self.side_wrap.setVisible(not BIGMODE["on"])
             self.big_sync(i)
 
@@ -52779,7 +52935,7 @@ def qt_gui():
             self.main_btn.setIcon(make_icon("plus", colors["bg"], 20))
             self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
             self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
-            self.ops_sig = None  # رموز صفوف «العمليات» تُرسم من جديد
+            self.ops_sig = self.dl_sig = None  # رموز صفوف «الترجمة» و«التنزيلات» تُرسم من جديد
 
         def focus_search(self):
             self.go(1)
@@ -53454,7 +53610,7 @@ def qt_gui():
                         n = len(names)
                         title = {"arabized": "تم تعريب %d ألعاب" % n}.get(group, "%d إشعارات" % n)
                         body = "، ".join(nm.replace("تم تعريب ", "") for nm in names[-3:]) + ("…" if n > 3 else "")
-                        actions = (("العمليات", self.open_ops),)
+                        actions = (("الترجمة", self.open_ops),)
                         ms = max(ms, 9000)
                     self._toasts = [x for x in self._toasts if not x.closing]
                 while len(self._toasts) >= self.TOAST_MAX:  # الأقدم يُغلق (تفاصيله باقية في «العمليات»)
@@ -53602,7 +53758,7 @@ def qt_gui():
             QtCore.QTimer.singleShot(1200, self.jq_next)
             self.ops_refresh()
             if self.job_from_queue or self.jq:  # لا نوقف القائمة بنافذة: إشعار، والسبب باقٍ في «العمليات»
-                self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("العمليات", self.open_ops),), 12000)
+                self.toast("تعذّر تعريب " + name, msg[:150], "bad", (("الترجمة", self.open_ops),), 12000)
                 return
             box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "خطأ",
                                         "حدث خطأ:\n%s\n\nانسخ التفاصيل وأرسلها لي إن تكرر." % msg, parent=self)
@@ -57612,7 +57768,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 313), ('core/telemetry.py', 594), ('core/safe_archive.py', 848), ('core/arabic_text.py', 995), ('engines/formats_basic.py', 1470), ('engines/renpy_qsp_formats.py', 1994), ('engines/rgss_formats.py', 2734), ('engines/twine_tyrano_godot_formats.py', 3940), ('engines/more_engines.py', 4329), ('engines/web_story.py', 5091), ('engines/gamemaker.py', 5316), ('engines/system4.py', 5896), ('engines/electron_js.py', 6317), ('engines/pgmmv.py', 6775), ('translation/translator.py', 7115), ('engines/presets_detect.py', 8079), ('engines/html_unreal_wolf.py', 8556), ('engines/godot_kirikiri.py', 10249), ('engines/artemis.py', 11071), ('engines/libgdx_java.py', 11397), ('platform/install_patches.py', 12084), ('engines/unity_infile.py', 13285), ('engines/fonts_live_hooks.py', 15269), ('engines/renpy_runtime.py', 16923), ('engines/renpy_web.py', 17928), ('translation/original_mode.py', 18032), ('translation/names_live_server.py', 18181), ('translation/controller.py', 18790), ('library/library.py', 19841), ('library/covers_sgdb.py', 20854), ('library/youtube.py', 21967), ('library/versions_discovery.py', 22109), ('library/stores.py', 22695), ('library/steam_agent.py', 23837), ('library/storage.py', 24015), ('library/downloads.py', 24207), ('library/steamcmd.py', 24835), ('library/dl_engine.py', 25148), ('library/game_versions.py', 25583), ('library/shops.py', 25761), ('runners/wine_nwjs.py', 26338), ('runners/wine_packages.py', 27310), ('runners/graphics.py', 27772), ('runners/wine_base.py', 27941), ('runners/steam_windows.py', 28059), ('runners/qsp_mkxp.py', 28765), ('runners/godot_runner.py', 30112), ('runners/love_nw_runner.py', 30254), ('runners/electron_runner.py', 30435), ('support/reports.py', 30552), ('launch/plan.py', 31367), ('launch/needs.py', 31591), ('launch/session.py', 31649), ('launch/profile.py', 31723), ('launch/fallback.py', 31836), ('engines/renpy_sdk_xunity.py', 31874), ('translation/arabize_game.py', 32324), ('screen/screen_core.py', 32800), ('ui/cli.py', 35014), ('ui/tk_gui.py', 35084), ('ui/design_tokens.py', 35649), ('ui/qt_config.py', 35697), ('ui/qt_start.py', 36218), ('ui/widgets_basic.py', 36407), ('ui/widgets_pages.py', 38399), ('bigscreen/big_shelf.py', 40242), ('ui/screen_overlay.py', 40560), ('ui/web_portal.py', 41419), ('ui/main_window.py', 41470), ('bigscreen/main_bigscreen.py', 41822), ('ui/main_library.py', 41962), ('ui/main_game_page.py', 42756), ('ui/main_game_quality.py', 43785), ('ui/main_operations.py', 43950), ('ui/main_downloads.py', 45255), ('ui/main_game_update.py', 45861), ('ui/main_play.py', 46114), ('ui/launch_panel.py', 47024), ('ui/main_screen.py', 47125), ('update/main_update.py', 47770), ('ui/main_accounts_media.py', 47915), ('ui/main_stores.py', 48720), ('ui/main_shops.py', 49986), ('ui/main_web.py', 50655), ('ui/main_pages.py', 50924), ('ui/main_settings_extra.py', 52043), ('ui/main_nav.py', 52607), ('ui/main_jobs.py', 52818), ('ui/main_editor.py', 53618), ('ui/main_shared.py', 53998), ('bigscreen/gamepad.py', 54324), ('ui/qt_run.py', 55552), ('update/runtime_update.py', 55729), ('update/web_helper.py', 55969), ('update/sync.py', 56508), ('library/shared_library.py', 56738), ('update/icons.py', 57154), ('update/launch.py', 57616)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 319), ('core/telemetry.py', 600), ('core/safe_archive.py', 854), ('core/arabic_text.py', 1001), ('engines/formats_basic.py', 1476), ('engines/renpy_qsp_formats.py', 2000), ('engines/rgss_formats.py', 2740), ('engines/twine_tyrano_godot_formats.py', 3946), ('engines/more_engines.py', 4335), ('engines/web_story.py', 5097), ('engines/gamemaker.py', 5322), ('engines/system4.py', 5902), ('engines/electron_js.py', 6323), ('engines/pgmmv.py', 6781), ('translation/translator.py', 7121), ('engines/presets_detect.py', 8085), ('engines/html_unreal_wolf.py', 8562), ('engines/godot_kirikiri.py', 10255), ('engines/artemis.py', 11077), ('engines/libgdx_java.py', 11403), ('platform/install_patches.py', 12090), ('engines/unity_infile.py', 13291), ('engines/fonts_live_hooks.py', 15275), ('engines/renpy_runtime.py', 16929), ('engines/renpy_web.py', 17934), ('translation/original_mode.py', 18038), ('translation/names_live_server.py', 18187), ('translation/controller.py', 18796), ('library/library.py', 19847), ('library/covers_sgdb.py', 20860), ('library/youtube.py', 21973), ('library/versions_discovery.py', 22115), ('library/stores.py', 22701), ('library/steam_agent.py', 23843), ('library/storage.py', 24021), ('library/downloads.py', 24213), ('library/steamcmd.py', 24841), ('library/dl_engine.py', 25154), ('library/game_versions.py', 25589), ('library/shops.py', 25767), ('runners/wine_nwjs.py', 26344), ('runners/wine_packages.py', 27316), ('runners/graphics.py', 27778), ('runners/wine_base.py', 27947), ('runners/steam_windows.py', 28065), ('runners/qsp_mkxp.py', 28771), ('runners/godot_runner.py', 30118), ('runners/love_nw_runner.py', 30260), ('runners/electron_runner.py', 30441), ('support/reports.py', 30558), ('launch/plan.py', 31373), ('launch/needs.py', 31597), ('launch/session.py', 31655), ('launch/profile.py', 31729), ('launch/fallback.py', 31842), ('engines/renpy_sdk_xunity.py', 31880), ('translation/arabize_game.py', 32330), ('screen/screen_core.py', 32806), ('ui/cli.py', 35020), ('ui/tk_gui.py', 35090), ('ui/design_tokens.py', 35655), ('ui/nav_map.py', 35704), ('ui/qt_config.py', 35727), ('ui/qt_start.py', 36248), ('ui/widgets_basic.py', 36437), ('ui/widgets_pages.py', 38429), ('bigscreen/big_shelf.py', 40272), ('ui/screen_overlay.py', 40590), ('ui/web_portal.py', 41449), ('ui/main_window.py', 41500), ('bigscreen/main_bigscreen.py', 41842), ('ui/main_library.py', 41982), ('ui/main_game_page.py', 42776), ('ui/main_game_quality.py', 43805), ('ui/main_operations.py', 43970), ('ui/main_downloads.py', 45250), ('ui/main_game_update.py', 45945), ('ui/main_play.py', 46198), ('ui/launch_panel.py', 47108), ('ui/main_screen.py', 47209), ('update/main_update.py', 47891), ('ui/main_accounts_media.py', 48036), ('ui/main_stores.py', 48841), ('ui/main_shops.py', 50107), ('ui/main_web.py', 50776), ('ui/main_pages.py', 51045), ('ui/main_settings_extra.py', 52169), ('ui/main_nav.py', 52733), ('ui/main_jobs.py', 52974), ('ui/main_editor.py', 53774), ('ui/main_shared.py', 54154), ('bigscreen/gamepad.py', 54480), ('ui/qt_run.py', 55708), ('update/runtime_update.py', 55885), ('update/web_helper.py', 56125), ('update/sync.py', 56664), ('library/shared_library.py', 56894), ('update/icons.py', 57310), ('update/launch.py', 57772)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

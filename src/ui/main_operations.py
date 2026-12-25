@@ -32,7 +32,7 @@ def build_ops_page(self):
     tv = QtWidgets.QVBoxLayout()
     tv.setSpacing(2)
     self.ops_cap = label("", "pageSub")
-    self.ops_name = ElideLabel("العمليات", "pageH1")
+    self.ops_name = ElideLabel("الترجمة", "pageH1")
     self.ops_sub = label("", "pageSub")
     for x in (self.ops_cap, self.ops_name, self.ops_sub):
         tv.addWidget(x)
@@ -145,7 +145,6 @@ def build_ops_page(self):
     v.addStretch(1)
     self.ops_page = w
     self.ops_sig = None
-    self.ops_dl_all = False  # «ثبّتها البرنامج»: آخر خمس أو كلها
     self.ops_rows = {}
     t = QtCore.QTimer(w)
     t.timeout.connect(lambda: self.pages.currentIndex() == 5 and self.ops_page_refresh())
@@ -213,26 +212,6 @@ def ops_icon(self, ic, tip, cb=None):
         b.clicked.connect(lambda *_: cb())
     return b
 
-def ops_downloads(self, installed, jobs):
-    """قسم «التنزيلات» (ما يحتاجك أو يعمل الآن)، أو قسم «ثبّتها البرنامج»: آخر خمس، والبقية بضغطة."""
-    if not jobs:
-        return
-    chk = None
-    if installed:
-        chk = button("يفحص الآن…" if "check" in self.dl_busy_ops else "فحص التحديثات", "goldLink",
-                     lambda: self.dl_check_updates_ui(), "هل لألعابك المحمّلة نسخ أحدث في itch.io / GOG؟")
-        chk.setEnabled("check" not in self.dl_busy_ops)
-    self.ops_list.addWidget(self.ops_section("ثبّتها البرنامج" if installed else "التنزيلات", len(jobs), chk))
-    shown = jobs if not installed or self.ops_dl_all else jobs[:5]
-    for j in shown:
-        row = self.dl_row(j)
-        self.ops_rows[("dl", j["key"])] = row
-        self.ops_list.addWidget(row)
-    if installed and len(jobs) > 5:
-        b = button("عرض أقل" if self.ops_dl_all else "عرض الكل (%d)" % len(jobs), "quiet",
-                   lambda: (setattr(self, "ops_dl_all", not self.ops_dl_all), self.ops_page_refresh(True)))
-        self.ops_list.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
-
 def ops_row(self, sect, key, root, kind):
     """صف رفيع: اسم اللعبة، وما يحدث لها خافتاً، وأزرار برموز في الطرف."""
     row = QtWidgets.QFrame()
@@ -280,7 +259,7 @@ def ops_job_sync(self):
     self.ops_cancel_btn.setVisible(run)
     self.ops_log_btn.setVisible(bool(self.job_log))
     if not run:
-        self.ops_name.setText("العمليات")
+        self.ops_name.setText("الترجمة")
         n = len(self.jq)
         ri = self.refine_info if self.refine_root else None
         self.ops_sub.setText(("تُحسَّن ترجمة \u2068%s\u2069 في الخلفية" % ri[1] if ri else "لا شيء يعمل الآن") + ("، وفي الانتظار " + ar_n(n, "لعبة", "لعبتان", "ألعاب", "لعبة") if n else ""))
@@ -328,11 +307,7 @@ def ops_job_sync(self):
 def ops_page_refresh(self, force=False):
     self.ops_job_sync()
     items = self.ops_items()
-    dls = self.dl_section_items()
-    sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))] + \
-        [("dl", j["key"], j.get("status"), bool(j.get("update_ver")), j["key"] in self.dl_busy_ops,
-          dl_archive_info(j)[0] if j.get("status") == "done" else None) for j in dls] + \
-        [("chk", "check" in self.dl_busy_ops)]
+    sig = [(s_, k) for s_, k, _, _ in items] + [("p", tuple(sorted(self.jq_paused)), tuple(sorted(self.refine_paused)))]
     if force or sig != self.ops_sig:
         self.ops_sig = sig
         while self.ops_list.count():
@@ -343,11 +318,6 @@ def ops_page_refresh(self, force=False):
         self.ops_rows = {}
         names = {"run": "يُحسَّن في الخلفية", "queue": "في الانتظار", "done": "المكتملة"}
         for sect in ("run", "queue", "done"):
-            # الترتيب: ما يعمل، فما ينزّل، فما ينتظر، ثم المثبتة والمكتملة
-            if sect in ("queue", "done"):
-                inst = sect == "done"
-                self.ops_downloads(inst, [j for j in dls if inst == (j.get("status") == "done" and not j.get("update_ver")
-                                                                     and j["key"] not in self.dl_busy_ops)])
             rows = [x for x in items if x[0] == sect]
             if not rows and sect != "queue":
                 continue
@@ -366,9 +336,7 @@ def ops_page_refresh(self, force=False):
     # تحديث النصوص والتقدم دون إعادة البناء
     for k, row in self.ops_rows.items():
         try:
-            if k[0] == "dl":
-                self.dl_row_tick(row)
-            elif k[0] == "ref":
+            if k[0] == "ref":
                 ri = self.refine_info
                 if ri:
                     _, _, how, d, n = ri
@@ -483,14 +451,21 @@ def refine_set_hold(self, hold):
     self.ops_refresh()
 
 def ops_refresh(self):
-    if getattr(self, "ops_page", None) is not None and self.pages.currentIndex() == 5:
-        try:
+    """يحدّث الصفحة المعروضة من الاثنتين: التعريب الجاري وانتظاره، أو التنزيلات."""
+    cur = self.pages.currentIndex()
+    try:
+        if cur == 5 and getattr(self, "ops_page", None) is not None:
             self.ops_page_refresh()
-        except RuntimeError:
-            pass
+        elif cur == PAGE_DOWNLOADS:
+            self.dl_page_refresh()
+    except RuntimeError:
+        pass
 
 def open_ops(self):
     self.go(5)
+
+def open_downloads(self):
+    self.go(PAGE_DOWNLOADS)
 
 def resume_refines(self):
     if self.busy or self.refine_hold:
