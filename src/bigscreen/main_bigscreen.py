@@ -58,7 +58,7 @@ def big_sync(self, i=None):
     sec = nav_section_page(i)
     for b, k in self.big_tabs:
         b.setChecked(k == sec)
-    self.big_back.setVisible(i in (4, 7, 8, PAGE_SCREEN))
+    self.big_back.setVisible(i in (4, 7, 8, PAGE_SCREEN, PAGE_GAME_SETTINGS))
 
 def big_shelf_sync(self):
     """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
@@ -87,7 +87,9 @@ def big_go_back(self):
     if self.pages.currentIndex() == 0:
         self.big_grid_set(False)
         return
-    if self.pages.currentIndex() in (3, 4, 7, 8):
+    if self.pages.currentIndex() == PAGE_GAME_SETTINGS:
+        self.go(4)
+    elif self.pages.currentIndex() in (3, 4, 7, 8):
         self.go_back()
     else:
         self.go(0)

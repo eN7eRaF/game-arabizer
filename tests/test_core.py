@@ -8935,6 +8935,15 @@ class NavSections(unittest.TestCase):
                          [0, 5, 5, 3, 5, 6, 6, 6, 9, 10])
         self.assertEqual(APP.nav_section_page(4), 0)  # صفحة اللعبة من المكتبة
 
+    def test_game_settings_sections(self):
+        self.assertEqual([t for _k, t in APP.GAME_SET_SECTIONS],
+                         ["التعريب", "التشغيل", "الرسوميات", "الأداء", "المكوّنات", "متقدم"])
+        self.assertEqual((APP.PAGE_GAME_SETTINGS, APP.nav_section_page(APP.PAGE_GAME_SETTINGS)), (11, 0))
+        src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui",
+                                "main_game_page.py"), encoding="utf-8").read()
+        self.assertNotIn("game_settings_open", src)  # لا قسم مطوي في صفحة اللعبة: الإعدادات في صفحتها
+        self.assertIn("self.game_settings_fill(p, nm_, sec)", src)
+
     def test_translation_tabs(self):
         self.assertEqual(APP.TR_TABS, [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")])
 

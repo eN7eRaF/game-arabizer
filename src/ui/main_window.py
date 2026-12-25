@@ -267,6 +267,7 @@ class Main(QtWidgets.QMainWindow):
         self.pages.addWidget(self.build_shop_game())
         self.pages.addWidget(self.build_downloads_page())  # PAGE_DOWNLOADS
         self.pages.addWidget(self.build_screen_page())  # PAGE_SCREEN
+        self.pages.addWidget(self.build_game_settings_page())  # PAGE_GAME_SETTINGS
 
         self.icons_sync()
 

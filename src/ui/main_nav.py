@@ -130,7 +130,7 @@ def on_page_changed(self, i):
         pad.hints()
     if prev != i:
         if i in (4, 3, 7, 8):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
-            if not self.page_hist or self.page_hist[-1] != prev:
+            if prev != PAGE_GAME_SETTINGS and (not self.page_hist or self.page_hist[-1] != prev):
                 self.page_hist.append(prev)
             self.page_hist = self.page_hist[-10:]
         elif i in self.nav_page or i in NAV_GROUP:
