@@ -8917,6 +8917,20 @@ class DesignTokens(unittest.TestCase):
                         bad += ["%s: %s" % (f, o) for o in old if o in txt]
         self.assertEqual(bad, [])
 
+    def test_icons_take_theme_colors(self):
+        """أيقونة بلون مكتوب مباشرة تبقى رمادية فاتحة في المظهر الفاتح فلا تُرى: اللون من `colors`."""
+        import re
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        bad = []
+        for sub in ("ui", "bigscreen"):
+            for d, _ds, fs in os.walk(os.path.join(root, sub)):
+                for f in fs:
+                    if f.endswith(".py"):
+                        for n, line in enumerate(open(os.path.join(d, f), encoding="utf-8"), 1):
+                            if re.search(r'(?<!def )(make_icon|brand_icon)\([^()]*"#(?!FFFFFF)', line):
+                                bad.append("%s:%d" % (f, n))
+        self.assertEqual(bad, [])
+
     def test_sidebar_width(self):
         self.assertEqual(APP.DS_RAIL_W, 200)
 

@@ -28,7 +28,7 @@ def build_editor(self):
     self.search.setPlaceholderText("ابحث في الأصل أو الترجمة")
     self.search.setToolTip("Ctrl+F")
     self.search.setClearButtonEnabled(True)
-    self.search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+    self.search.addAction(make_icon("search", colors["faint"], 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
     self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
     hdr.addWidget(self.search, 0, Qt.AlignmentFlag.AlignVCenter)
     self.save_btn = button("احفظ على اللعبة", "white", self.save_to_game, "يكتب تعديلاتك في ملفات اللعبة (Ctrl+S)")
@@ -534,7 +534,7 @@ def build_settings(self):
     for kind in ACCT_KINDS:
         r_ = QtWidgets.QHBoxLayout()
         bi_ = QtWidgets.QLabel()
-        bi_.setPixmap(brand_icon(kind, "#E8EAF0", 20).pixmap(20, 20))
+        bi_.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
         bi_.setFixedWidth(26)
         r_.addWidget(bi_)
         nm_ = label(STORE_NAMES[kind], "h3")

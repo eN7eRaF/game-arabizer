@@ -138,7 +138,7 @@ class Main(QtWidgets.QMainWindow):
         quit_btn = QtWidgets.QToolButton()
         quit_btn.setProperty("noLabel", True)
         quit_btn.setObjectName("nav")
-        quit_btn.setIcon(make_icon("power", "#727272", 24))
+        quit_btn.setIcon(make_icon("power", colors["faint"], 24))
         quit_btn.setFixedSize(40, 40)
         self.nav_fx.add(quit_btn)
         quit_btn.setToolTip("إغلاق البرنامج")
@@ -164,7 +164,7 @@ class Main(QtWidgets.QMainWindow):
                                     [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
         def _pin_changed(on):
-            self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#727272", 24))
+            self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", colors["faint"], 24))
             self.rail_btn.setToolTip("طيّ الشريط الجانبي" if on else "توسيع الشريط الجانبي بالأسماء")
             if cfg.get("rail_pinned", True) != on:
                 cfg["rail_pinned"] = on

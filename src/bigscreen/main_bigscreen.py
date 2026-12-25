@@ -18,7 +18,7 @@ def build_big_bar(self):
     hl.addSpacing(18)
     self.big_back = QtWidgets.QPushButton("رجوع")
     self.big_back.setObjectName("bigBack")
-    self.big_back.setIcon(make_icon("back", "#EBEBEB", 20))
+    self.big_back.setIcon(make_icon("back", colors["text"], 20))
     self.big_back.setCursor(Qt.CursorShape.PointingHandCursor)
     self.big_back.clicked.connect(lambda *_: self.big_go_back())
     self.big_back.hide()

@@ -60,7 +60,7 @@ def build_shop_page(self):
     self.shop_search.textChanged.connect(lambda *_: self.shop_search_t.start())
     head.addWidget(self.shop_search, 0, Qt.AlignmentFlag.AlignVCenter)
     site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site())
-    site.setIcon(make_icon("globe", "#EBEBEB", 17))
+    site.setIcon(make_icon("globe", colors["text"], 17))
     head.addWidget(site, 0, Qt.AlignmentFlag.AlignVCenter)
     top.addLayout(head)
     outer.addLayout(top)
@@ -100,7 +100,7 @@ def build_shop_page(self):
     bl.addWidget(tabs)
     bl.addStretch(1)
     self.shop_filter_btn = button("", "pillBtn", lambda: self.shop_filters_open())
-    self.shop_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+    self.shop_filter_btn.setIcon(make_icon("filter", colors["text"], 16))
     bl.addWidget(self.shop_filter_btn)
     v.addWidget(self.shop_bar)
 
@@ -129,7 +129,7 @@ def build_shop_page(self):
 def shop_back_link(self, text, cb):
     b = button(text, "quiet", cb)
     b.setAccessibleName("رجوع")
-    b.setIcon(make_icon("back", "#A6A6A6", 16))
+    b.setIcon(make_icon("back", colors["muted"], 16))
     b.setIconSize(QtCore.QSize(16, 16))
     return b
 
