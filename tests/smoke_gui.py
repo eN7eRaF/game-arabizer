@@ -933,11 +933,19 @@ def drive():
         st_ = w.game_stage
         # المعرض: صورة 16:9 وتحتها المصغّرات (لا تغطيها)، وفي يسارها النصان، وعمود الاسم والتشغيل يميناً
         ag_ = st_.art.geometry()
-        # الشكل السينمائي (الافتراضي): الصورة رأس الصفحة بعرضها وارتفاعها لا يتجاوز 420؛ المدمج: 16:9
-        assert w._gl_built == "cinema" and ag_.height() == min(420, int(ag_.width() * 9 / 16)), "رأس الصفحة السينمائي: %s" % ag_
-        assert st_.strip.geometry().top() > ag_.bottom(), "المصغّرات تغطي الصورة"
-        assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() > st_.mapTo(w, QtCore.QPoint(0, st_.height())).y(), \
-            "زر «العب» ليس تحت رأس الصفحة"
+        # الشكل المدمج (الافتراضي): «العب» في الشريط فوق المعرض، والصورة 16:9
+        assert w._gl_built == "bar" and abs(ag_.height() - ag_.width() * 9 / 16) <= 2, "صورة المعرض ليست 16:9: %s" % ag_
+        assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() < st_.mapTo(w, QtCore.QPoint(0, 0)).y(), "«العب» ليس في الشريط فوق المعرض"
+        # المصغّرات داخل الصورة، مخفية حتى يقف المؤشر عليها
+        assert st_.height() == ag_.height() and not st_.strip.isVisible(), "المصغّرات ظاهرة بلا مؤشر أو خارج الصورة"
+        QtWidgets.QApplication.sendEvent(st_, QtCore.QEvent(QtCore.QEvent.Type.Enter))
+        yield 100
+        assert st_.strip.isVisible() and st_.strip.geometry().bottom() < ag_.bottom() and st_.strip.geometry().top() > ag_.center().y(), \
+            "المصغّرات لم تظهر داخل أسفل الصورة عند الوقوف عليها"
+        shot(w, "game_page_thumbs_hover")
+        QtWidgets.QApplication.sendEvent(st_, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+        yield 100
+        assert not st_.strip.isVisible(), "المصغّرات بقيت بعد خروج المؤشر"
         assert w.game_play.height() == 54, w.game_play.height()
         if len(st_.items) > 1:
             # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ التالي والأيمن › السابق
@@ -1590,32 +1598,33 @@ def drive():
         state["step"] = "game layouts"
         w.open_game(renpy)
         yield 500
-        # شكل صفحة اللعبة يُختار من الإعدادات: «مدمج» يعيد ترتيب القطع نفسها (المعرض 16:9 وبجانبه بطاقتان)
+        # شكل صفحة اللعبة يُختار من الإعدادات: «لوحة معلومات» يعيد ترتيب القطع نفسها («العب» تحت المعرض، واللوحة بجانبه)
         _glc = w.game_layout_cb
+        assert w._gl_built == "bar" and [_glc.itemData(i_) for i_ in range(_glc.count())] == ["bar", "hub"]
         w.go(3)
         yield 200
-        _glc.setCurrentIndex(_glc.findData("bar"))
+        _glc.setCurrentIndex(_glc.findData("hub"))
         _glc.activated.emit(_glc.currentIndex())
         w.go(4)  # الرجوع لصفحة اللعبة يبنيها بالشكل الجديد
         yield 600
-        _ag = w.game_stage.art.geometry()
-        assert w.pages.currentIndex() == 4 and w._gl_built == "bar" and abs(_ag.height() - _ag.width() * 9 / 16) <= 2, (w._gl_built, _ag)
-        assert w.game_play.isVisible() and w.gp["bar"].isVisible(), "قطع الصفحة ناقصة في الشكل المدمج"
-        assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() < w.game_stage.mapTo(w, QtCore.QPoint(0, 0)).y(), "المدمج: «العب» في الشريط فوق المعرض"
-        shot(w, "game_page_bar")
+        assert w.pages.currentIndex() == 4 and w._gl_built == "hub", w._gl_built
+        assert w.game_play.isVisible() and w.gp["bar"].isVisible(), "قطع الصفحة ناقصة في شكل لوحة المعلومات"
+        assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() > w.game_stage.mapTo(w, QtCore.QPoint(0, w.game_stage.height())).y(), \
+            "لوحة المعلومات: «العب» تحت المعرض"
+        shot(w, "game_page_hub")
         _sz0 = w.size()
-        w.resize(820, 700)  # نافذة ضيقة: البطاقات تنزل تحت المعرض
+        w.resize(820, 700)  # نافذة ضيقة: اللوحة تنزل تحت المعرض
         yield 300
-        shot(w, "game_page_bar_narrow")
+        shot(w, "game_page_hub_narrow")
         w.resize(_sz0)
-        _glc.setCurrentIndex(_glc.findData("cinema"))
+        _glc.setCurrentIndex(_glc.findData("bar"))
         _glc.activated.emit(_glc.currentIndex())
         w.open_game(w.game_path)
         yield 400
-        assert w._gl_built == "cinema" and w.game_play.isVisible()
+        assert w._gl_built == "bar" and w.game_play.isVisible()
         w.go(0)
         yield 200
-        ok("✔ شكل صفحة اللعبة: سينمائي ومدمج من الإعدادات، بالقطع نفسها")
+        ok("✔ شكل صفحة اللعبة: مدمج ولوحة معلومات من الإعدادات، بالقطع نفسها")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]

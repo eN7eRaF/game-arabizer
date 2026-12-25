@@ -230,6 +230,12 @@ def open_game(self, p):
                                  "على جهازك" if src_ == "جهازي" else "عبر " + src_) if x)
     hv.addWidget(ar_label(sub_, "pageSub", True))
     B["head"] = hv
+    _cov = find_cover(e, allow_net=False)
+    if _cov and os.path.isfile(_cov):  # غلاف صغير بجانب الاسم (الشكل المدمج)
+        cv_ = WideArt(8)
+        cv_.set_image(_cov, nm_)
+        cv_.setFixedSize(54, 72)
+        B["cover"] = cv_
     tr = QtWidgets.QVBoxLayout()
     tr.setSpacing(8)
     _vers = e.get("group_kind") == "versions"
@@ -494,9 +500,13 @@ def open_game(self, p):
     dg.setColumnStretch(1, 1)
     pt_, ago_ = fmt_playtime(e.get("playtime")), fmt_ago(e.get("last_played"))
     font_lbl = label("", "gpVal", True)
-    for r_, (k_, v_) in enumerate((("الخدمة", label(prov, "gpVal", True)), ("الخط", font_lbl),
-                                   ("وقت اللعب", label("%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else
-                                                       pt_ or "لم تُلعب بعد", "gpVal", True)))):
+    facts = [(k_, label(str(x_), "gpVal", True)) for k_, x_ in (
+        ("النوع", (media or {}).get("genres")), ("المطوّر", (media or {}).get("dev")),
+        ("الناشر", (media or {}).get("pub")), ("تاريخ الإصدار", (media or {}).get("date")),
+        ("المحرك", eng + ((" " + ver) if ver else ""))) if x_]
+    for r_, (k_, v_) in enumerate(facts + [("الخدمة", label(prov, "gpVal", True)), ("الخط", font_lbl),
+                                           ("وقت اللعب", label("%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else
+                                                               pt_ or "لم تُلعب بعد", "gpVal", True))]):
         kl_ = label(k_, "gpKey")
         dg.addWidget(kl_, r_, 0, Qt.AlignmentFlag.AlignTop)
         v_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
@@ -508,7 +518,7 @@ def open_game(self, p):
         elif k_ == "الخدمة" and live:
             v_.setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
     B["details"] = dg
-    more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
+    more = button(" خيارات", "quiet", None, "إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # كلمة واحدة، والتفصيل في القائمة
     more.setAccessibleName("gameMoreBtn")
     more.setIcon(make_icon("dots", colors["muted"], 18))
     more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
@@ -794,7 +804,7 @@ def open_game(self, p):
     sec["adv"] += [self.set_group("معلومات اللعبة", irows), self.set_group("صفحة اللعبة", lrows),
                    self.set_group("أفعال", [self.set_row(t_, d_, button(b_, s_, cb)) for t_, d_, b_, s_, cb in arows])]
     self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة»
-    self._gl_built = cfg.get("game_layout") or GAME_LAYOUTS[0][0]
+    self._gl_built = self.game_layout_kind()
     _fit = self.game_layout(self._gl_built, B, v, t, nm_)
     v.addStretch(1)
     self.gp_job_refresh()  # الحالة والنسبة، أو تقدّم التعريب الجاري: قبل ظهور الصفحة، لا بعدها بلحظة
