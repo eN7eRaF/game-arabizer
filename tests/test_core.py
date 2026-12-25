@@ -8292,5 +8292,88 @@ class RedistMismatch(unittest.TestCase):
         self.assertEqual(len(self.urls), 1)
 
 
+class SteamEulaInOurApp(unittest.TestCase):
+    """5.140.1 (FINAL FANTASY): نافذة اتفاقية Square Enix ظهرت داخل ستيم لويندوز. نقرأ الاتفاقيات من ذاكرة ستيم
+    ونعرضها في برنامجنا، وموافقة اللاعب تُكتب في إعدادات حسابه كما يكتبها ستيم ("1173770_eula_0" "2")."""
+
+    def setUp(self):
+        self.d = APP.steamwin_dir()
+        shutil.rmtree(self.d, ignore_errors=True)
+        os.makedirs(os.path.join(self.d, "appcache", "appinfo"))
+        os.makedirs(os.path.join(self.d, "config"))
+        os.makedirs(os.path.join(self.d, "userdata", "177858011", "config"))
+        with open(os.path.join(self.d, "config", "loginusers.vdf"), "w") as f:
+            f.write('"users"\n{\n\t"76561198138123739"\n\t{\n\t\t"RememberPassword"\t\t"1"\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n')
+        # من appinfo_c9.vdf الحقيقي على جهاز المستخدم: المفاتيح أرقام في جدول نصوص، والقيم نص (01) أو رقم (02)
+        blob = (b"\x00\x0b\x00\x00\x00\x01\r\x00\x00\x001173770_eula_0\x00\x01\x03\x00\x00\x00FINAL FANTASY EULA\x00"
+                b"\x01\x0c\x00\x00\x00https://store.steampowered.com//eula/1173770_eula_0\x00\x02\x94\x00\x00\x00"
+                b"\x02\x00\x00\x00\x08\x08")
+        with open(os.path.join(self.d, "appcache", "appinfo", "appinfo_c9.vdf"), "wb") as f:
+            f.write(b"*DV\x07" + b"\x00" * 40 + blob + b"\x00" * 20)
+        self.lc = os.path.join(self.d, "userdata", "177858011", "config", "localconfig.vdf")
+        self.o_run, self.o_shut = APP.steamwin_running, APP.steamwin_shutdown
+        APP.steamwin_running = lambda: False
+        APP.steamwin_shutdown = lambda: None
+
+    def tearDown(self):
+        APP.steamwin_running, APP.steamwin_shutdown = self.o_run, self.o_shut
+
+    def conf(self, apps):
+        with open(self.lc, "w") as f:
+            f.write('"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+                    '\t\t\t\t"apps"\n\t\t\t\t{\n' + apps + '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n')
+
+    def test_reads_eula(self):
+        e = APP.steamwin_eulas(1173770)
+        self.assertEqual(e, [{"id": "1173770_eula_0", "name": "FINAL FANTASY EULA",
+                              "url": "https://store.steampowered.com//eula/1173770_eula_0", "version": "2"}])
+        self.assertEqual(APP.steamwin_eulas(999), [])
+
+    def test_accept_existing_block(self):
+        self.conf('\t\t\t\t\t"1173770"\n\t\t\t\t\t{\n\t\t\t\t\t\t"Playtime"\t\t"3"\n\t\t\t\t\t}\n')
+        pend = APP.steamwin_eula_pending(1173770)
+        self.assertEqual(len(pend), 1)
+        APP.steamwin_eula_accept(1173770, pend)
+        self.assertEqual(APP.steamwin_eula_pending(1173770), [])
+        d = APP.vdf_load(open(self.lc).read())
+        app = d["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"]["1173770"]
+        self.assertEqual(app, {"1173770_eula_0": "2", "Playtime": "3"})
+
+    def test_accept_new_block_and_upgrade(self):
+        self.conf('\t\t\t\t\t"220"\n\t\t\t\t\t{\n\t\t\t\t\t\t"Playtime"\t\t"1"\n\t\t\t\t\t}\n')
+        APP.steamwin_eula_accept(1173770, APP.steamwin_eula_pending(1173770))
+        apps = APP.vdf_load(open(self.lc).read())["UserLocalConfigStore"]["Software"]["Valve"]["Steam"]["apps"]
+        self.assertEqual(apps["1173770"], {"1173770_eula_0": "2"})
+        self.assertEqual(apps["220"], {"Playtime": "1"})
+        # إصدار أقدم موافق عليه: الإصدار الجديد يُطلب ثم يُستبدل
+        txt = open(self.lc).read().replace('"1173770_eula_0"\t\t"2"', '"1173770_eula_0"\t\t"1"')
+        open(self.lc, "w").write(txt)
+        self.assertEqual(len(APP.steamwin_eula_pending(1173770)), 1)
+        APP.steamwin_eula_accept(1173770, APP.steamwin_eula_pending(1173770))
+        self.assertEqual(open(self.lc).read().count("1173770_eula_0"), 1)
+
+    def test_steam_closed_before_write(self):
+        self.conf("")
+        calls = []
+        APP.steamwin_running = lambda: True
+        APP.steamwin_shutdown = lambda: calls.append(1)
+        APP.steamwin_eula_accept(1173770, APP.steamwin_eula_pending(1173770))
+        self.assertEqual(calls, [1])
+
+    def test_eula_html_extracts_content(self):
+        page = ('<html><div id="eula_main"><div class="block_content" id="eula_content">The following <b>Terms</b>'
+                '<div>inner</div><script>x()</script></div><div>footer</div></div></html>').encode()
+        o = APP._http_raw
+        APP._http_raw = lambda url, *a, **k: page
+        try:
+            h = APP.steamwin_eula_html("https://store.steampowered.com//eula/1173770_eula_0")
+        finally:
+            APP._http_raw = o
+        self.assertIn("<b>Terms</b>", h)
+        self.assertIn("inner", h)
+        self.assertNotIn("footer", h)
+        self.assertNotIn("x()", h)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

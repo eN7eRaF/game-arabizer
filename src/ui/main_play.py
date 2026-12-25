@@ -757,6 +757,83 @@ def wine_packages_pick(self, p):
         self.wine_packages_ui(p, names, lambda: self.toast("✔ مكونات ويندوز", "ثُبّتت في بيئة «%s»." % game_name(p)))
 
 
+def steam_eula_dialog(self, p, e, eulas):
+    """اتفاقية الاستخدام التي يطلبها ناشر اللعبة قبل أول تشغيل، في برنامجنا بدل نافذة ستيم.
+    «أوافق» تكتب الموافقة في حساب ستيم كما يكتبها ستيم، ثم تُشغَّل اللعبة."""
+    import html as _html
+    name = e.get("name") or game_name(p)
+    dlg = QtWidgets.QDialog(self)
+    dlg.setWindowTitle("اتفاقية الاستخدام — %s" % name)
+    dlg.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
+    dlg.resize(760, 640)
+    lay = QtWidgets.QVBoxLayout(dlg)
+    head = QtWidgets.QLabel("<b>%s</b>" % _html.escape(eulas[0].get("name") or "اتفاقية الاستخدام"))
+    head.setStyleSheet("font-size: 17px;")
+    lay.addWidget(head)
+    info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من ستيم كما هو، "
+                            "وموافقتك تُحفظ في حسابك في ستيم فلا تُطلب ثانية." % _html.escape(name))
+    info.setWordWrap(True)
+    lay.addWidget(info)
+    view = QtWidgets.QTextBrowser()
+    view.setOpenExternalLinks(True)
+    view.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+    view.setPlainText("⏳ جاري تحميل نص الاتفاقية من ستيم...")
+    lay.addWidget(view, 1)
+    link = QtWidgets.QLabel()
+    link.setOpenExternalLinks(True)
+    lay.addWidget(link)
+    row = QtWidgets.QHBoxLayout()
+    ok_b = QtWidgets.QPushButton("أوافق وألعب")
+    ok_b.setDefault(True)
+    no_b = QtWidgets.QPushButton("إلغاء")
+    row.addWidget(ok_b)
+    row.addWidget(no_b)
+    row.addStretch(1)
+    lay.addLayout(row)
+    self._eula_dlg = (dlg, view, ok_b)
+
+    def load():
+        parts, err = [], None
+        for x in eulas:
+            try:
+                parts.append(steamwin_eula_html(x["url"]))
+            except Exception as ex:  # noqa
+                err = friendly_error(ex)
+
+        def show():
+            if parts:
+                view.setHtml("<hr>".join(parts))
+            else:
+                view.setPlainText("تعذّر تحميل النص هنا (%s). اقرأه من الرابط أسفل قبل الموافقة." % err)
+            link.setText("  ".join('<a href="%s">اقرأها في المتصفح</a>' % _html.escape(x["url"]) for x in eulas))
+        self.bridge.ui.emit(show)
+    threading.Thread(target=load, daemon=True).start()
+
+    def accept():
+        ok_b.setEnabled(False)
+        no_b.setEnabled(False)
+        ok_b.setText("⏳ حفظ موافقتك...")
+
+        def job():
+            try:
+                steamwin_eula_accept(e["appid"], eulas)
+                err = None
+            except Exception as ex:  # noqa
+                err = friendly_error(ex)
+
+            def done():
+                dlg.accept()
+                if err:  # ستيم يعرض نافذته كما كان، واللعبة تعمل
+                    self.toast("لم تُحفظ الموافقة هنا", "سيعرضها ستيم عليك مرة واحدة: %s" % err, "warn", [], 9000)
+                    self._eula_skip = set(getattr(self, "_eula_skip", set())) | {str(e["appid"])}
+                self.steamwin_play(p)
+            self.bridge.ui.emit(done)
+        threading.Thread(target=job, daemon=True).start()
+    ok_b.clicked.connect(accept)
+    no_b.clicked.connect(dlg.reject)
+    dlg.show()
+
+
 def steamwin_play(self, p):
     """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
     e = lib_get(p) or {}
@@ -774,6 +851,13 @@ def steamwin_play(self, p):
                                     e.get("name") or game_name(p), "، ".join(WINE_PACKAGES[n]["title"] for n in needs)),
                                 lambda: self.steamwin_play(p), title="ستيم لويندوز", optional=True)
         return
+    try:  # اتفاقية الناشر (Square Enix…): تُعرض هنا لا في نافذة ستيم
+        pend = [] if str(e["appid"]) in getattr(self, "_eula_skip", ()) else steamwin_eula_pending(e["appid"])
+    except Exception:  # noqa — بلاها يعرض ستيم نافذته كما كان
+        pend = []
+    if pend:
+        self.steam_eula_dialog(p, e, pend)
+        return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
     def job():
@@ -790,5 +874,9 @@ def steamwin_play(self, p):
             else:
                 self.toast("▶ «%s» تعمل عبر ستيم لويندوز" % (e.get("name") or game_name(p)),
                            "ستيم يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.")
+                # البرنامج يتابع عملية اللعبة نفسها: «جاري التشغيل» ثم «إنهاء اللعبة» ووقت اللعب، كأي لعبة
+                if self.game_path == p:
+                    self.set_play_state(p, "starting")
+                self.watch_external(p, 0, 100)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()

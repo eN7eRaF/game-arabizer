@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.140.0"
+VERSION = "5.140.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.140.1", "date": "2026-12-25", "items": [
+        "ألعاب ستيم لويندوز: البرنامج كان لا يعرف أن اللعبة تعمل (يبقى زر «العب» و«لم تُلعب بعد»). صار يتابعها: «إنهاء اللعبة» أثناء اللعب، ووقت اللعب يُحسب بعد إغلاقها.",
+        "اتفاقية الاستخدام التي يطلبها ناشر اللعبة قبل أول تشغيل (مثل اتفاقية Square Enix في FINAL FANTASY) صارت تظهر في البرنامج نفسه، لا في نافذة ستيم. «أوافق وألعب» تحفظ موافقتك في حسابك في ستيم فلا تُطلب ثانية، وتبدأ اللعبة.",
+    ]},
     {"v": "5.140.0", "date": "2026-12-25", "rearabize": True, "items": [
         "كلمات القوائم في ألعاب تقمّص الأدوار كانت تُترجم بمعناها العام: Party «حفلة» بدل «الفريق»، وMP «النائب». صار في البرنامج قاموس ثابت لمصطلحات الألعاب (الفريق، الوحش، التجهيز، السحر، المهارات…) يُطبَّق قبل أي مترجم، ومسردك يبقى مقدَّماً عليه.",
         "مختصرات الخصائص (HP وMP وLV وEXP وATK…) تبقى كما هي، حتى داخل الجمل. والرموز وحدها مثل α لا تُكتب كلمة.",
@@ -28255,6 +28259,138 @@ def steamwin_shutdown():
     _run([os.path.join(os.path.dirname(cmd[0]), "wineserver"), "-w"], 90, env)
 
 
+_EULA_RE = re.compile(rb"\x01....(\d+_eula_\d+)\x00\x01....([^\x00]*)\x00\x01....(https?://[^\x00]+)\x00\x02....(....)", re.S)
+
+
+def steamwin_eulas(appid):
+    """اتفاقيات الاستخدام التي يطلبها الناشر قبل اللعب، من ذاكرة ستيم المحلية (appcache/appinfo/*.vdf):
+    [{id, name, url, version}]. لعبة لم يجلب ستيم بياناتها بعد: [] (فيعرض ستيم نافذته كما كان)."""
+    import struct
+    d = os.path.join(steamwin_dir(), "appcache", "appinfo")
+    files = [os.path.join(d, n) for n in os.listdir(d)] if os.path.isdir(d) else []
+    old = os.path.join(steamwin_dir(), "appcache", "appinfo.vdf")
+    if os.path.isfile(old):
+        files.append(old)
+    key, out, seen = ("%s_eula_" % appid).encode(), [], set()
+    for fp in files:
+        try:
+            with open(fp, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if key not in data:
+            continue
+        for m in _EULA_RE.finditer(data):
+            eid = m.group(1).decode("ascii", "replace")
+            if not eid.startswith("%s_eula_" % appid) or eid in seen:
+                continue
+            seen.add(eid)
+            out.append({"id": eid, "name": m.group(2).decode("utf-8", "replace"),
+                        "url": m.group(3).decode("utf-8", "replace"),
+                        "version": str(struct.unpack("<i", m.group(4))[0])})
+    return out
+
+
+def _steamwin_localconfig():
+    sid = steamwin_logged_in()
+    if not sid:
+        return ""
+    try:
+        acc = int(sid) - 76561197960265728
+    except ValueError:
+        return ""
+    return os.path.join(steamwin_dir(), "userdata", str(acc), "config", "localconfig.vdf")
+
+
+def _steamwin_app_block(text, appid):
+    """(بداية محتوى كتلة التطبيق، إزاحتها) داخل apps في localconfig، أو None."""
+    m = re.search(r'\n(\t+)"apps"\n\1\{\n', text)
+    if not m:
+        return None
+    ind = m.group(1) + "\t"
+    a = re.compile(r'\n%s"%s"\n%s\{\n' % (ind, re.escape(str(appid)), ind)).search(text, m.end() - 1)
+    end = re.compile(r'\n%s\}\n' % m.group(1)).search(text, m.end())  # نهاية apps
+    if a and (not end or a.start() < end.start()):
+        return a.end(), ind + "\t"
+    return m.end(), None, ind
+
+
+def steamwin_eula_pending(appid):
+    """الاتفاقيات التي لم يوافق عليها اللاعب بإصدارها الحالي."""
+    eulas = steamwin_eulas(appid)
+    if not eulas:
+        return []
+    try:
+        with open(_steamwin_localconfig(), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    done = dict(re.findall(r'"(%s_eula_\d+)"\s+"(\d+)"' % re.escape(str(appid)), text))
+    return [e for e in eulas if done.get(e["id"]) != e["version"]]
+
+
+def steamwin_running():
+    import subprocess
+    try:
+        r = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa
+        return False
+    return any(re.search(r"[\\/]steam\.exe\b", ln, re.I) and "steamwebhelper" not in ln.lower()
+               for ln in (r.stdout or "").splitlines())
+
+
+def steamwin_eula_accept(appid, eulas):
+    """وافق اللاعب في برنامجنا: تُكتب موافقته في إعدادات حسابه في ستيم كما يكتبها ستيم نفسه
+    ("<appid>_eula_N" "<الإصدار>")، فلا تظهر نافذة ستيم. ستيم يكتب هذا الملف من ذاكرته، فيُغلق أولاً إن كان يعمل."""
+    path = _steamwin_localconfig()
+    if not path or not os.path.isfile(path):
+        raise RuntimeError("لم أجد إعدادات حسابك في ستيم")
+    if steamwin_running():
+        steamwin_shutdown()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    for e in eulas:
+        pat = re.compile(r'("%s"\s+")(\d+)(")' % re.escape(e["id"]))
+        if pat.search(text):
+            text = pat.sub(lambda m: m.group(1) + e["version"] + m.group(3), text)
+            continue
+        blk = _steamwin_app_block(text, appid)
+        if not blk:
+            raise RuntimeError("صيغة إعدادات ستيم غير متوقعة")
+        if blk[1]:  # كتلة اللعبة موجودة
+            at, ind = blk
+            text = text[:at] + '%s"%s"\t\t"%s"\n' % (ind, e["id"], e["version"]) + text[at:]
+        else:  # أول مرة: كتلة جديدة للعبة في أول apps
+            at, ind = blk[0], blk[2]
+            text = text[:at] + '%s"%s"\n%s{\n%s\t"%s"\t\t"%s"\n%s}\n' % (
+                ind, appid, ind, ind, e["id"], e["version"], ind) + text[at:]
+    tmp = path + ".arabizer.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    return True
+
+
+def steamwin_eula_html(url):
+    """نص الاتفاقية من صفحة ستيم نفسها (div#eula_content) بلا سكربتات."""
+    if "store.steampowered.com" not in url:
+        raise RuntimeError("رابط اتفاقية غير معروف")
+    raw = _http_raw(url.replace("//eula", "/eula"), timeout=30)
+    html = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    i = html.find('id="eula_content"')
+    if i < 0:
+        raise RuntimeError("لم أجد نص الاتفاقية")
+    body = html[html.find(">", i) + 1:]
+    depth, pos = 1, 0
+    for m in re.finditer(r"<(/?)div\b", body, re.I):
+        depth += -1 if m.group(1) else 1
+        if depth == 0:
+            pos = m.start()
+            break
+    body = body[:pos] if pos else body
+    return re.sub(r"(?is)<(script|style|iframe)\b.*?</\1>", "", body)
+
+
 def steamwin_registered(appid):
     lfp = os.path.join(steamwin_dir(), "steamapps", "libraryfolders.vdf")
     try:
@@ -44420,8 +44556,9 @@ def qt_gui():
             if self.game_path == p:
                 self.open_game(p)
 
-        def watch_external(self, p, tries=0):
-            """لعبة يشغّلها GameHub/Steam: نتابع عمليتها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها."""
+        def watch_external(self, p, tries=0, max_tries=40):
+            """لعبة يشغّلها GameHub/Steam: نتابع عمليتها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
+    ستيم لويندوز يحتاج أطول (يبدأ ستيم ثم اللعبة داخل Wine): max_tries=100 (5 دقائق)."""
             if not hasattr(self, "ext_running"):
                 self.ext_running = {}
 
@@ -44439,7 +44576,7 @@ def qt_gui():
                                 self.ext_t0[p] = time.time()
                             if self.game_path == p:
                                 self.set_play_state(p, "running")
-                            QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, 0))
+                            QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, 0, max_tries))
                         elif p in self.ext_running:  # انتهت اللعبة
                             del self.ext_running[p]
                             t0 = getattr(self, "ext_t0", {}).pop(p, None)
@@ -44448,8 +44585,8 @@ def qt_gui():
                                 lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
                             if self.game_path == p:
                                 self.set_play_state(p, "idle")
-                        elif tries < 40:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين
-                            QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, tries + 1))
+                        elif tries < max_tries:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين
+                            QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, tries + 1, max_tries))
                         elif self.game_path == p:
                             self.set_play_state(p, "idle")
                     except RuntimeError:
@@ -46142,6 +46279,83 @@ def qt_gui():
                 self.wine_packages_ui(p, names, lambda: self.toast("✔ مكونات ويندوز", "ثُبّتت في بيئة «%s»." % game_name(p)))
 
 
+        def steam_eula_dialog(self, p, e, eulas):
+            """اتفاقية الاستخدام التي يطلبها ناشر اللعبة قبل أول تشغيل، في برنامجنا بدل نافذة ستيم.
+    «أوافق» تكتب الموافقة في حساب ستيم كما يكتبها ستيم، ثم تُشغَّل اللعبة."""
+            import html as _html
+            name = e.get("name") or game_name(p)
+            dlg = QtWidgets.QDialog(self)
+            dlg.setWindowTitle("اتفاقية الاستخدام — %s" % name)
+            dlg.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
+            dlg.resize(760, 640)
+            lay = QtWidgets.QVBoxLayout(dlg)
+            head = QtWidgets.QLabel("<b>%s</b>" % _html.escape(eulas[0].get("name") or "اتفاقية الاستخدام"))
+            head.setStyleSheet("font-size: 17px;")
+            lay.addWidget(head)
+            info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من ستيم كما هو، "
+                                    "وموافقتك تُحفظ في حسابك في ستيم فلا تُطلب ثانية." % _html.escape(name))
+            info.setWordWrap(True)
+            lay.addWidget(info)
+            view = QtWidgets.QTextBrowser()
+            view.setOpenExternalLinks(True)
+            view.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
+            view.setPlainText("⏳ جاري تحميل نص الاتفاقية من ستيم...")
+            lay.addWidget(view, 1)
+            link = QtWidgets.QLabel()
+            link.setOpenExternalLinks(True)
+            lay.addWidget(link)
+            row = QtWidgets.QHBoxLayout()
+            ok_b = QtWidgets.QPushButton("أوافق وألعب")
+            ok_b.setDefault(True)
+            no_b = QtWidgets.QPushButton("إلغاء")
+            row.addWidget(ok_b)
+            row.addWidget(no_b)
+            row.addStretch(1)
+            lay.addLayout(row)
+            self._eula_dlg = (dlg, view, ok_b)
+
+            def load():
+                parts, err = [], None
+                for x in eulas:
+                    try:
+                        parts.append(steamwin_eula_html(x["url"]))
+                    except Exception as ex:  # noqa
+                        err = friendly_error(ex)
+
+                def show():
+                    if parts:
+                        view.setHtml("<hr>".join(parts))
+                    else:
+                        view.setPlainText("تعذّر تحميل النص هنا (%s). اقرأه من الرابط أسفل قبل الموافقة." % err)
+                    link.setText("  ".join('<a href="%s">اقرأها في المتصفح</a>' % _html.escape(x["url"]) for x in eulas))
+                self.bridge.ui.emit(show)
+            threading.Thread(target=load, daemon=True).start()
+
+            def accept():
+                ok_b.setEnabled(False)
+                no_b.setEnabled(False)
+                ok_b.setText("⏳ حفظ موافقتك...")
+
+                def job():
+                    try:
+                        steamwin_eula_accept(e["appid"], eulas)
+                        err = None
+                    except Exception as ex:  # noqa
+                        err = friendly_error(ex)
+
+                    def done():
+                        dlg.accept()
+                        if err:  # ستيم يعرض نافذته كما كان، واللعبة تعمل
+                            self.toast("لم تُحفظ الموافقة هنا", "سيعرضها ستيم عليك مرة واحدة: %s" % err, "warn", [], 9000)
+                            self._eula_skip = set(getattr(self, "_eula_skip", set())) | {str(e["appid"])}
+                        self.steamwin_play(p)
+                    self.bridge.ui.emit(done)
+                threading.Thread(target=job, daemon=True).start()
+            ok_b.clicked.connect(accept)
+            no_b.clicked.connect(dlg.reject)
+            dlg.show()
+
+
         def steamwin_play(self, p):
             """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
             e = lib_get(p) or {}
@@ -46159,6 +46373,13 @@ def qt_gui():
                                             e.get("name") or game_name(p), "، ".join(WINE_PACKAGES[n]["title"] for n in needs)),
                                         lambda: self.steamwin_play(p), title="ستيم لويندوز", optional=True)
                 return
+            try:  # اتفاقية الناشر (Square Enix…): تُعرض هنا لا في نافذة ستيم
+                pend = [] if str(e["appid"]) in getattr(self, "_eula_skip", ()) else steamwin_eula_pending(e["appid"])
+            except Exception:  # noqa — بلاها يعرض ستيم نافذته كما كان
+                pend = []
+            if pend:
+                self.steam_eula_dialog(p, e, pend)
+                return
             self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
             def job():
@@ -46175,6 +46396,10 @@ def qt_gui():
                     else:
                         self.toast("▶ «%s» تعمل عبر ستيم لويندوز" % (e.get("name") or game_name(p)),
                                    "ستيم يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.")
+                        # البرنامج يتابع عملية اللعبة نفسها: «جاري التشغيل» ثم «إنهاء اللعبة» ووقت اللعب، كأي لعبة
+                        if self.game_path == p:
+                            self.set_play_state(p, "starting")
+                        self.watch_external(p, 0, 100)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
         # ================= ترجمة الشاشة (OCR) لأي لعبة =================
@@ -56666,7 +56891,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 296), ('core/telemetry.py', 577), ('core/safe_archive.py', 831), ('core/arabic_text.py', 978), ('engines/formats_basic.py', 1453), ('engines/renpy_qsp_formats.py', 1977), ('engines/rgss_formats.py', 2717), ('engines/twine_tyrano_godot_formats.py', 3923), ('engines/more_engines.py', 4312), ('engines/web_story.py', 5074), ('engines/gamemaker.py', 5299), ('engines/system4.py', 5879), ('engines/electron_js.py', 6300), ('engines/pgmmv.py', 6758), ('translation/translator.py', 7098), ('engines/presets_detect.py', 8062), ('engines/html_unreal_wolf.py', 8539), ('engines/godot_kirikiri.py', 10232), ('engines/artemis.py', 11054), ('engines/libgdx_java.py', 11380), ('platform/install_patches.py', 12067), ('engines/unity_infile.py', 13268), ('engines/fonts_live_hooks.py', 15248), ('engines/renpy_runtime.py', 16902), ('engines/renpy_web.py', 17907), ('translation/original_mode.py', 18011), ('translation/names_live_server.py', 18160), ('translation/controller.py', 18769), ('library/library.py', 19820), ('library/covers_sgdb.py', 20833), ('library/youtube.py', 21946), ('library/versions_discovery.py', 22088), ('library/stores.py', 22674), ('library/steam_agent.py', 23816), ('library/storage.py', 23994), ('library/downloads.py', 24186), ('library/steamcmd.py', 24814), ('library/dl_engine.py', 25127), ('library/game_versions.py', 25562), ('library/shops.py', 25740), ('runners/wine_nwjs.py', 26317), ('runners/wine_packages.py', 27282), ('runners/wine_base.py', 27744), ('runners/steam_windows.py', 27862), ('runners/qsp_mkxp.py', 28392), ('runners/godot_runner.py', 29739), ('runners/love_nw_runner.py', 29881), ('runners/electron_runner.py', 30062), ('support/reports.py', 30179), ('engines/renpy_sdk_xunity.py', 30994), ('translation/arabize_game.py', 31604), ('screen/screen_core.py', 32081), ('ui/cli.py', 34295), ('ui/tk_gui.py', 34365), ('ui/qt_config.py', 34930), ('ui/qt_start.py', 35463), ('ui/widgets_basic.py', 35652), ('ui/widgets_pages.py', 37644), ('bigscreen/big_shelf.py', 39502), ('ui/screen_overlay.py', 39820), ('ui/web_portal.py', 40679), ('ui/main_window.py', 40730), ('bigscreen/main_bigscreen.py', 41082), ('ui/main_library.py', 41222), ('ui/main_game_page.py', 42016), ('ui/main_game_quality.py', 43043), ('ui/main_operations.py', 43208), ('ui/main_downloads.py', 44528), ('ui/main_game_update.py', 45134), ('ui/main_play.py', 45387), ('ui/main_screen.py', 46180), ('update/main_update.py', 46825), ('ui/main_accounts_media.py', 46970), ('ui/main_stores.py', 47775), ('ui/main_shops.py', 49041), ('ui/main_web.py', 49710), ('ui/main_pages.py', 49979), ('ui/main_settings_extra.py', 51098), ('ui/main_nav.py', 51662), ('ui/main_jobs.py', 51872), ('ui/main_editor.py', 52672), ('ui/main_shared.py', 53052), ('bigscreen/gamepad.py', 53378), ('ui/qt_run.py', 54606), ('update/runtime_update.py', 54783), ('update/web_helper.py', 55023), ('update/sync.py', 55562), ('library/shared_library.py', 55792), ('update/icons.py', 56208), ('update/launch.py', 56670)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15252), ('engines/renpy_runtime.py', 16906), ('engines/renpy_web.py', 17911), ('translation/original_mode.py', 18015), ('translation/names_live_server.py', 18164), ('translation/controller.py', 18773), ('library/library.py', 19824), ('library/covers_sgdb.py', 20837), ('library/youtube.py', 21950), ('library/versions_discovery.py', 22092), ('library/stores.py', 22678), ('library/steam_agent.py', 23820), ('library/storage.py', 23998), ('library/downloads.py', 24190), ('library/steamcmd.py', 24818), ('library/dl_engine.py', 25131), ('library/game_versions.py', 25566), ('library/shops.py', 25744), ('runners/wine_nwjs.py', 26321), ('runners/wine_packages.py', 27286), ('runners/wine_base.py', 27748), ('runners/steam_windows.py', 27866), ('runners/qsp_mkxp.py', 28528), ('runners/godot_runner.py', 29875), ('runners/love_nw_runner.py', 30017), ('runners/electron_runner.py', 30198), ('support/reports.py', 30315), ('engines/renpy_sdk_xunity.py', 31130), ('translation/arabize_game.py', 31740), ('screen/screen_core.py', 32217), ('ui/cli.py', 34431), ('ui/tk_gui.py', 34501), ('ui/qt_config.py', 35066), ('ui/qt_start.py', 35599), ('ui/widgets_basic.py', 35788), ('ui/widgets_pages.py', 37780), ('bigscreen/big_shelf.py', 39638), ('ui/screen_overlay.py', 39956), ('ui/web_portal.py', 40815), ('ui/main_window.py', 40866), ('bigscreen/main_bigscreen.py', 41218), ('ui/main_library.py', 41358), ('ui/main_game_page.py', 42152), ('ui/main_game_quality.py', 43179), ('ui/main_operations.py', 43344), ('ui/main_downloads.py', 44665), ('ui/main_game_update.py', 45271), ('ui/main_play.py', 45524), ('ui/main_screen.py', 46405), ('update/main_update.py', 47050), ('ui/main_accounts_media.py', 47195), ('ui/main_stores.py', 48000), ('ui/main_shops.py', 49266), ('ui/main_web.py', 49935), ('ui/main_pages.py', 50204), ('ui/main_settings_extra.py', 51323), ('ui/main_nav.py', 51887), ('ui/main_jobs.py', 52097), ('ui/main_editor.py', 52897), ('ui/main_shared.py', 53277), ('bigscreen/gamepad.py', 53603), ('ui/qt_run.py', 54831), ('update/runtime_update.py', 55008), ('update/web_helper.py', 55248), ('update/sync.py', 55787), ('library/shared_library.py', 56017), ('update/icons.py', 56433), ('update/launch.py', 56895)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
