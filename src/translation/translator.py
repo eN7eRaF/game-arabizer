@@ -440,6 +440,39 @@ def local_status(model):
     return "ready" if (model in have or model + ":latest" in have) else "no_model"
 
 
+def _is_short_ui(t):
+    """عنوان قائمة أو اسم عنصر (Phoenix Down، Party) لا جملة."""
+    s = (t or "").strip()
+    return (0 < len(s) <= 32 and "\n" not in s and len(s.split()) <= 3 and bool(re.search(r"[A-Za-z]", s))
+            and s[-1] not in ".!?:;,…")
+
+
+_LOCAL_CTX = {"t": -1e9, "m": ""}
+
+
+def _local_ctx_model():
+    """نموذج Ollama محمَّل على الجهاز (بلا تنزيل جديد)، أو "" إن لم يوجد. يُفحص كل دقيقتين."""
+    if time.time() - _LOCAL_CTX["t"] < 120:
+        return _LOCAL_CTX["m"]
+    _LOCAL_CTX["t"], m = time.time(), ""
+    if not ollama_binary():
+        _LOCAL_CTX["t"] += 3600  # لا Ollama على الجهاز: لا نسأل عنه مع كل دفعة
+        return ""
+    try:
+        if not ollama_running():
+            lib = os.path.expanduser("~/.ollama/models/manifests/registry.ollama.ai/library")
+            b = ollama_binary()
+            if b and os.path.isdir(lib) and os.listdir(lib):
+                ollama_start(b, lambda x: None)
+        have = [x for x in ollama_models() if not _MODEL_SKIP.search(x)] if ollama_running() else []
+        want = suggest_local_model()
+        m = next((x for x in have if x in (want, want + ":latest")), have[0] if have else "")
+    except Exception:  # noqa
+        m = ""
+    _LOCAL_CTX["m"] = m
+    return m
+
+
 class RateLimited(RuntimeError):
     """الخدمة أوقفت الطلبات مؤقتاً لكثرتها (HTTP 429)."""
 
@@ -531,6 +564,11 @@ class Translator:
         # رموز أسماء الممثلين التي قيمتها كلمة قرابة (\n[7] = Sis): تُكتب كلمةً قبل الترجمة ليفهمها المترجم
         self.expand = dict(expand or {})
         have = set(x[0] for x in g) | set(soft)
+        self._user_terms = {x[0].lower() for x in g} | {k.lower() for k in soft}  # مسرد المستخدم يغلب الثابت
+        for ab in GAME_ABBR:  # MP داخل جملة («Restores 50 MP») يبقى كما هو لا «النائب»
+            if ab.isupper() and " " not in ab and "/" not in ab and ab not in have:
+                g.append((ab, ab, True))
+                have.add(ab)
         try:
             for en, ar in learned_names().items():
                 if en not in have:
@@ -818,10 +856,14 @@ class Translator:
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
         exact = {}
+        for t in texts:  # مصطلحات قوائم الألعاب ثابتة قبل أي مترجم (Party «الفريق» لا «حفلة»، MP يبقى MP)
+            k = known_ui(t) if t.strip().lower() not in self._user_terms else None
+            if k is not None:
+                exact[t] = k
         for t in texts:  # كلمة قرابة وحدها (Sister في Actors.json): ترجمة ثابتة بدل تخمين المترجم أو كتابتها بحروف عربية
             k = t.strip()
             v = self.exact.get(k) or (kin_ar(k) if is_kin(k) else "")
-            if v:
+            if v and t not in exact:
                 exact[t] = v
         texts = [t for t in texts if t not in exact]
         names = {t: name_translit(t) for t in texts if looks_like_name(t)}  # الأسماء تُكتب بحروف عربية لا تُترجم
@@ -846,8 +888,33 @@ class Translator:
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
+        local = self._local_short(texts, stop) if self.kind in ("google", "ms", "ms_free") else {}
+        rest = [t for t in texts if t not in local]
+        res, errs = self._translate_core(rest, progress, stop) if rest else ({}, [])
+        res.update(local)
+        return res, errs
+
+    def _local_short(self, texts, stop=None):
+        """كلمات القوائم القصيرة للنموذج المحلي إن وُجد: Google لا يقبل سياقاً فيعطيها معناها العام
+        (Party «حفلة»)، والنموذج يراها متجاورة ويعرف أنها من لعبة. أي فشل ← تبقى لـ Google."""
+        short = [t for t in texts if _is_short_ui(t)]
+        if not short or (stop and stop.is_set()):
+            return {}
+        m = _local_ctx_model()
+        if not m:
+            return {}
+        try:
+            lt = Translator("ollama", model=m, source_lang=self.source_lang, notes=self.notes,
+                            glossary=list(self.glossary), expand=self.expand)
+            lt._ready = True
+            res, _ = lt._translate_core(short, None, stop)
+            return {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
+        except Exception:  # noqa
+            return {}
+
+    def _translate_core(self, texts, progress=None, stop=None):
         result, errors = {}, []
-        if self.provider == "ollama":
+        if self.provider == "ollama" and not getattr(self, "_ready", False):
             self.model = ensure_local_model(self.model, None, lambda m: None, stop)
         items = [(t,) + self._mask(t) for t in texts]
         if self.kind == "google":

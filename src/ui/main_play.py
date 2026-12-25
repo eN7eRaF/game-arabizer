@@ -724,7 +724,7 @@ def wine_packages_ui(self, p, names=None, then=None):
     titles = "، ".join(WINE_PACKAGES[n]["title"] for n in names)
     self.install_runtime_ui(lambda pr, st: builtin_install_for(p, names, pr, st), "مكونات ويندوز",
                             "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (e.get("name") or game_name(p), titles),
-                            then, title="المشغّل المدمج")
+                            then, title="المشغّل المدمج", optional=True)
 
 
 def wine_packages_pick(self, p):
@@ -769,10 +769,10 @@ def steamwin_play(self, p):
     wine = steamwin_wine() or r[0]  # الحزم في بيئة ستيم بـ Wine الخاص بها
     needs = builtin_package_needs(e, wine, steamwin_prefix())
     if needs:
-        self.install_runtime_ui(lambda pr, st: wine_install_packages(wine, steamwin_prefix(), needs, pr, st, p),
+        self.install_runtime_ui(lambda pr, st: steamwin_install_for(p, wine, needs, pr, st),
                                 "مكونات ويندوز", "⏳ «%s» تحتاج من مكونات ويندوز: %s (مرة واحدة)..." % (
                                     e.get("name") or game_name(p), "، ".join(WINE_PACKAGES[n]["title"] for n in needs)),
-                                lambda: self.steamwin_play(p), title="ستيم لويندوز")
+                                lambda: self.steamwin_play(p), title="ستيم لويندوز", optional=True)
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 

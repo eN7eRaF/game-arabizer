@@ -8138,5 +8138,159 @@ class Shops(unittest.TestCase):
         self.assertIsNone(APP.shop_lib_entry({"shop": "f95", "key": "f95:1", "url": ""}, idx))
 
 
+class QuitDoesNotDrainPools(unittest.TestCase):
+    """5.140.0: البرنامج بقي «يعمل في الخلفية» دقائق بعد التحديث: بايثون عند الخروج ينتظر كل ما في طوابير
+    ThreadPoolExecutor (أغلفة مئات الألعاب). الإغلاق يلغي ما لم يبدأ، ومهلة أخيرة تُنهي العملية."""
+
+    def test_exit_skips_queued_work(self):
+        code = ("import sys,time; sys.path.insert(0,%r); import harness as H; H.fresh_home(); A=H.load_app(); "
+                "from concurrent.futures import ThreadPoolExecutor; p=ThreadPoolExecutor(1); "
+                "[p.submit(time.sleep,0.3) for _ in range(40)]; A._quit_fast(0, grace=30)")
+        code = code % os.path.dirname(os.path.abspath(__file__))
+        t0 = time.time()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        self.assertLess(time.time() - t0 - 0, 8)
+
+    def test_grace_ends_stuck_thread(self):
+        code = ("import sys,threading,time; sys.path.insert(0,%r); import harness as H; H.fresh_home(); A=H.load_app(); "
+                "threading.Thread(target=time.sleep, args=(60,)).start(); A._quit_fast(3, grace=1)")
+        code = code % os.path.dirname(os.path.abspath(__file__))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 3, r.stderr[-800:])
+
+
+class GameTermsBeforeTranslator(unittest.TestCase):
+    """5.140.0 (FINAL FANTASY): Google يترجم كلمة القائمة وحدها بمعناها العام: MP «النائب»، Party «حفلة»،
+    α «ألفا»، و«Scenerio» (خطأ إملائي في اللعبة) «سينريو». مصطلحات الألعاب ثابتة قبل أي مترجم."""
+
+    def tr(self, texts, provider="google"):
+        out, errs = APP.Translator(provider, source_lang="en").translate(texts)
+        self.assertEqual(errs, [])
+        return out
+
+    def test_menu_words(self):
+        o = self.tr(["Party", "Monster", "Equip", "Scenario", "Magic", "Status"])
+        self.assertEqual(o["Party"], "الفريق")
+        self.assertEqual(o["Monster"], "الوحش")
+        self.assertEqual(o["Scenario"], "القصة")
+
+    def test_stat_abbreviations_stay(self):
+        o = self.tr(["MP", "HP", "LV", "EXP", "ATK"])
+        for k in ("MP", "HP", "LV", "EXP", "ATK"):
+            self.assertEqual(o[k], k)
+
+    def test_abbreviation_inside_sentence_stays(self):
+        o = self.tr(["Restores 50 MP to one ally."])
+        self.assertIn("MP", o["Restores 50 MP to one ally."])
+
+    def test_symbol_stays(self):
+        o = self.tr(["α", "β"])
+        self.assertEqual(o["α"], "α")  # لا يُرسل للمترجم أصلاً
+        self.assertEqual(o["β"], "β")
+
+    def test_typo_matches_term(self):
+        self.assertEqual(self.tr(["Scenerio"])["Scenerio"], "القصة")
+
+    def test_case_and_spaces(self):
+        o = self.tr(["PARTY", " party "])
+        self.assertEqual(o["PARTY"], "الفريق")
+        self.assertEqual(o[" party "], " الفريق ")
+
+    def test_user_glossary_wins(self):
+        out, _ = APP.Translator("google", source_lang="en", glossary=[("Party", "المجموعة")]).translate(["Party"])
+        self.assertEqual(out["Party"], "المجموعة")
+
+    def test_short_typo_not_fuzzed(self):
+        # كلمة قصيرة قريبة من مصطلح (Save/Wave) لا تُعامل كخطأ إملائي
+        self.assertNotEqual(self.tr(["Wave"])["Wave"], "حفظ")
+
+
+class ShortUiToLocalModel(unittest.TestCase):
+    """5.140.0: Google لا يقبل سياقاً (جرّبنا «Menu: Party» فصارت «القائمة: الحفلة»). إن كان على الجهاز نموذج محلي
+    (Ollama) تذهب له كلمات القوائم القصيرة متجاورة فيفهم أنها من لعبة، والجمل تبقى لـ Google السريع."""
+
+    def setUp(self):
+        self.sent = []
+        self.o_model, self.o_llm = APP._local_ctx_model, APP.Translator._llm
+        APP.Translator._llm = lambda tr, masked: (self.sent.append((tr.provider, list(masked))),
+                                                  ["محلي " + m for m in masked])[1]
+
+    def tearDown(self):
+        APP._local_ctx_model, APP.Translator._llm = self.o_model, self.o_llm
+
+    def test_short_labels_go_local(self):
+        APP._local_ctx_model = lambda: "gemma3:4b"
+        out, errs = APP.Translator("google", source_lang="en").translate(["Phoenix Down", "Wind Crystal",
+                                                                          "The castle gates are closed tonight."])
+        self.assertEqual(errs, [])
+        self.assertTrue(out["Phoenix Down"].startswith("محلي"))
+        self.assertFalse(out["The castle gates are closed tonight."].startswith("محلي"))
+        self.assertEqual(self.sent[0][0], "ollama")
+
+    def test_no_local_model_stays_google(self):
+        APP._local_ctx_model = lambda: ""
+        out, _ = APP.Translator("google", source_lang="en").translate(["Phoenix Down"])
+        self.assertFalse(out["Phoenix Down"].startswith("محلي"))
+        self.assertEqual(self.sent, [])
+
+    def test_local_failure_falls_back(self):
+        APP._local_ctx_model = lambda: "gemma3:4b"
+        APP.Translator._llm = lambda tr, masked: (_ for _ in ()).throw(RuntimeError("down"))
+        out, errs = APP.Translator("google", source_lang="en").translate(["Phoenix Down"])
+        self.assertEqual(errs, [])
+        self.assertTrue(H.has_arabic(out["Phoenix Down"]))
+
+
+class RedistMismatch(unittest.TestCase):
+    """5.140.0 (Niplheim's Hunter): «ملف DirectX (أبريل 2006) لا يطابق نسخة Microsoft» في نافذة تحجب اللعبة،
+    وتحميل 55 ميغابايت من جديد لكل لعبة. نجرّب نسخة الأرشيف الخام (id_)، ونسجّل دليلاً، ونتذكر الفشل يوماً."""
+
+    def setUp(self):
+        self.good = b"MZ" + b"g" * 100
+        import hashlib
+        self.entry = dict(APP.WINE_REDIST["apr2006"], sha256=hashlib.sha256(self.good).hexdigest())
+        self.o_entry, self.o_dl = APP.WINE_REDIST["apr2006"], APP.download
+        APP.WINE_REDIST["apr2006"] = self.entry
+        self.urls = []
+        d = os.path.join(APP.CACHE_DIR, "downloads", "wine-redist")
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(APP.CACHE_DIR, "logs"), exist_ok=True)
+
+    def tearDown(self):
+        APP.WINE_REDIST["apr2006"], APP.download = self.o_entry, self.o_dl
+
+    def fake(self, good_if):
+        def dl(url, dest, progress=None, *a, **k):
+            self.urls.append(url)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            open(dest, "wb").write(self.good if good_if(url) else b"<html>x</html>")
+        APP.download = dl
+
+    def test_raw_archive_first(self):
+        self.fake(lambda u: "id_/" in u)
+        p = APP._wine_redist_file("apr2006", step=lambda m: None)
+        self.assertEqual(open(p, "rb").read(), self.good)
+        self.assertIn("id_/", self.urls[0])
+
+    def test_failure_remembered_and_logged(self):
+        self.fake(lambda u: False)
+        with self.assertRaises(RuntimeError):
+            APP._wine_redist_file("apr2006", step=lambda m: None)
+        n = len(self.urls)
+        self.assertEqual(n, 1)  # الرابط الخام وحده: بلا id_ يعطي الأرشيف ملفاً لا يطابق
+        with self.assertRaises(RuntimeError):
+            APP._wine_redist_file("apr2006", step=lambda m: None)
+        self.assertEqual(len(self.urls), n)  # لا تحميل ثانٍ خلال اليوم
+        log = open(os.path.join(APP.CACHE_DIR, "logs", "wine_redist.log"), encoding="utf-8").read()
+        self.assertIn("size=", log)
+
+    def test_cached_good_file_used(self):
+        self.fake(lambda u: True)
+        APP._wine_redist_file("apr2006", step=lambda m: None)
+        APP._wine_redist_file("apr2006", step=lambda m: None)
+        self.assertEqual(len(self.urls), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

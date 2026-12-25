@@ -115,7 +115,8 @@ class Project:
     def missing(self):
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
         return [s for s in self.sources()
-                if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s))
+                if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s)
+                                              and known_ui(s) != self.memory[s])  # MP يبقى MP عمداً
                 or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
                 or english_as_name(s, self.memory[s])]  # You ← «يو»: تُعاد
 

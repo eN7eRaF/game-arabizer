@@ -173,6 +173,6 @@ _gc_t.timeout.connect(_gc_tick)
 _gc_t.start(1000)
 rc = app.exec()
 _mark_clean_exit()
-return rc
+return _quit_fast(rc)
 
 

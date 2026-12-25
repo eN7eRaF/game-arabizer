@@ -15,7 +15,7 @@ WINE_REDIST = {
                        "EE17FF74-6C45-4575-9CF4-7FC2597ACD18/directx_feb2010_redist.exe",
                 "sha256": "f6d191e89a963d7cca34f169d30f49eab99c1ed3bb92da73ec43617caaa1e93f"},
     "apr2006": {"title": "DirectX (أبريل 2006)", "size": "55 ميغابايت", "file": "directx_apr2006_redist.exe",
-                "url": "https://web.archive.org/web/20100920035904/https://download.microsoft.com/download/3/9/7/"
+                "url": "https://web.archive.org/web/20100920035904id_/https://download.microsoft.com/download/3/9/7/"
                        "3972f80c-5711-4e14-9483-959d48a2d03b/directx_apr2006_redist.exe",
                 "sha256": "dd8c3d401efe4561b67bd88475201b2f62f43cd23e4acc947bb34a659fa74952"},
     "vcrun2022": {"title": "Visual C++ 2015–2022", "size": "40 ميغابايت", "file": "vc_redist",
@@ -199,31 +199,97 @@ def _winpath(p):
     return "Z:" + os.path.abspath(p).replace("/", "\\")
 
 
+def _sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def _redist_urls(url):
+    """المصدر ثم نسخة أرشيف الإنترنت الخام (id_): بلاها قد يعطي الأرشيف نسخة غير البايتات الأصلية."""
+    out = [url]
+    m = re.match(r"(https://web\.archive\.org/web/\d+)(?:id_)?(/.+)$", url)
+    if m:
+        raw = m.group(1) + "id_" + m.group(2)
+        out = [raw]  # بلا id_ أعطى الأرشيف ملفاً لا يطابق (جُرّب على الماك): الخام وحده
+    return out
+
+
+def _redist_log(src, url, path, why):
+    try:
+        size = os.path.getsize(path) if os.path.isfile(path) else -1
+        head = open(path, "rb").read(64) if size > 0 else b""
+        with open(os.path.join(CACHE_DIR, "logs", "wine_redist.log"), "a", encoding="utf-8") as f:
+            f.write("%s %s %s size=%d head=%r %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), src, why, size, head[:64], url))
+    except Exception:  # noqa
+        pass
+
+
+def _redist_failed(src, msg=None, hours=24):
+    """فشل ملف Microsoft من كل مصادره: يُذكر يوماً فلا يُعاد تحميله لكل لعبة."""
+    p = os.path.join(CACHE_DIR, "downloads", "wine-redist", "failed.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:  # noqa
+        d = {}
+    if msg is None:
+        x = d.get(src) or {}
+        return x.get("msg") if time.time() - float(x.get("t") or 0) < hours * 3600 else None
+    d[src] = {"t": time.time(), "msg": msg}
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except OSError:
+        pass
+    return msg
+
+
 def _wine_redist_file(src, progress=None, step=print, arch="x86"):
     """يحمّل ملف Microsoft مرة واحدة (مخزّن) ويتحقق من بصمته."""
-    import hashlib
     r = WINE_REDIST[src]
     if src == "vcrun2022":
         url, name = r["url"] % arch, "vc_redist.%s.exe" % arch
     else:
         url, name = r["url"], r["file"]
     dest = os.path.join(CACHE_DIR, "downloads", "wine-redist", name)
+    if r["sha256"]:
+        if os.path.isfile(dest) and _sha256_file(dest) == r["sha256"]:
+            return dest
+        fail = _redist_failed(src)
+        if fail:  # فشل قريباً من كل المصادر: لا نعيد تحميل 55 ميغابايت مع كل لعبة
+            raise RuntimeError(fail)
+        for u in _redist_urls(url):
+            step("⏳ تحميل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
+            try:
+                if os.path.isfile(dest):
+                    os.remove(dest)
+                download(u, dest, progress)
+            except Exception as ex:  # noqa
+                _redist_log(src, u, dest, "download: %s" % ex)
+                continue
+            got = _sha256_file(dest)
+            if got == r["sha256"]:
+                return dest
+            _redist_log(src, u, dest, "sha %s" % got)  # دليل للتقرير: الحجم وأول البايتات
+            try:
+                os.replace(dest, dest + ".bad")
+            except OSError:
+                pass
+        msg = "ملف %s المحمّل لا يطابق نسخة Microsoft الرسمية؛ لم يُستخدم" % r["title"]
+        _redist_failed(src, msg)
+        raise RuntimeError(msg)
     if not os.path.isfile(dest):
         step("⏳ تحميل %s من Microsoft (%s، مرة واحدة)..." % (r["title"], r["size"]))
         download(url, dest, progress)
-    if r["sha256"]:
-        h = hashlib.sha256()
-        with open(dest, "rb") as f:
-            for blk in iter(lambda: f.read(1 << 20), b""):
-                h.update(blk)
-        if h.hexdigest() != r["sha256"]:
+    with open(dest, "rb") as f:
+        if f.read(2) != b"MZ" or os.path.getsize(dest) < 5 * 1024 * 1024:
             os.remove(dest)
-            raise RuntimeError("ملف %s المحمّل لا يطابق نسخة Microsoft الرسمية؛ لم يُستخدم" % r["title"])
-    else:
-        with open(dest, "rb") as f:
-            if f.read(2) != b"MZ" or os.path.getsize(dest) < 5 * 1024 * 1024:
-                os.remove(dest)
-                raise RuntimeError("ملف %s المحمّل غير صالح" % r["title"])
+            raise RuntimeError("ملف %s المحمّل غير صالح" % r["title"])
     return dest
 
 
@@ -371,6 +437,16 @@ def builtin_package_needs(entry, wine, prefix):
         needs = entry.get("wine_pkgs") or []
     have, skip = wine_packages_installed(prefix), set(entry.get("wine_pkgs_skip") or [])
     return [n for n in needs if n not in have and n not in skip]
+
+
+def steamwin_install_for(root, wine, names, progress=None, step=print):
+    """حزم لعبة ستيم في بيئة ستيم. ما فشل لا يُطلب ثانية لهذه اللعبة، فلا تُحجب في كل تشغيل."""
+    try:
+        return wine_install_packages(wine, steamwin_prefix(), names, progress, step, root)
+    except Exception:
+        e = lib_get(root) or {}
+        lib_set(root, wine_pkgs_skip=sorted(set(e.get("wine_pkgs_skip") or []) | set(names)))
+        raise
 
 
 def builtin_install_for(root, names, progress=None, step=print):

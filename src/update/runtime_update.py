@@ -124,6 +124,31 @@ def _mark_clean_exit():
         pass
 
 
+def _quit_fast(rc=0, grace=4.0):
+    """بعد إغلاق النافذة: لا ننتظر أعمالاً لم تبدأ. بايثون عند الخروج ينهي كل ما في طوابير ThreadPoolExecutor
+    (أغلفة مئات ألعاب المتاجر)، فبقي البرنامج «يعمل في الخلفية» دقائق بعد التحديث. نلغي ما لم يبدأ،
+    ونمهل الباقي قليلاً ثم تُنهى العملية."""
+    from concurrent.futures import ThreadPoolExecutor
+    for o in gc.get_objects():
+        if isinstance(o, ThreadPoolExecutor):
+            try:
+                o.shutdown(wait=False, cancel_futures=True)
+            except Exception:  # noqa
+                pass
+
+    def _end():
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:  # noqa
+            pass
+        os._exit(rc)
+    t = threading.Timer(grace, _end)
+    t.daemon = True
+    t.start()
+    return rc
+
+
 def _ver_tuple(v):
     try:
         return tuple(int(x) for x in str(v).split("."))
