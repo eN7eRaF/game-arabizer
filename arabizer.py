@@ -46,6 +46,7 @@ PATCH_NOTES = [
         "الصور المصغّرة صارت داخل مربع العرض، وتظهر حين تقف بالمؤشر عليه وتختفي حين تبعده. في الشاشة الكبيرة تبقى ظاهرة.",
         "شكل جديد بدل «السينمائي»: «لوحة معلومات»، فيه «العب» في شريط تحت المعرض، ومعلومات اللعبة (النوع، المطوّر، الناشر، تاريخ الإصدار) في لوحة بجانبه. تختاره من الإعدادات ← المظهر والمكتبة.",
         "زر «خيارات» في صفحة اللعبة بكلمة واحدة، وتفصيله في قائمته.",
+        "الشريط الجانبي لا ينفصل عن النافذة: كان يتأخر لحظة عند تكبيرها وتصغيرها وعند طيّه وتوسيعه، وصار يتحرك معها في اللحظة نفسها.",
     ]},
     {"v": "5.146.0", "date": "2026-12-26", "items": [
         "صفحة اللعبة بشكل جديد، ولك أن تختار بين شكلين من الإعدادات ← المظهر والمكتبة ← «شكل صفحة اللعبة».",
@@ -37951,6 +37952,8 @@ def qt_gui():
                     self.tip.hide()
                 if t == QtCore.QEvent.Type.Hide and self.on:
                     self.set_expanded(False, animate=False)
+                if t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move):
+                    self.sync()  # في اللحظة نفسها: الشريط طافٍ فوق مكانه، وتأجيله إطاراً يفصله عن النافذة أثناء تغيير حجمها
                 QtCore.QTimer.singleShot(0, self.sync)
             elif t in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.Leave, QtCore.QEvent.Type.MouseButtonPress) \
                     and obj is not self.rail and obj is not self.ph:
@@ -37998,7 +38001,7 @@ def qt_gui():
                 self.on_labels(on)
             QtCore.QTimer.singleShot(0, self.fit)
 
-        def set_pinned(self, on, animate=True):
+        def set_pinned(self, on):
             """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
             self.pinned = bool(on)
             self.timer.stop()
@@ -38006,7 +38009,8 @@ def qt_gui():
                 self.ph.setFixedWidth(self.expanded if on else self.collapsed)
             except RuntimeError:
                 return
-            self.set_expanded(on, animate=animate)
+            # بلا حركة: مكان الشريط في الصفحة يتغير فوراً، فلو تحرك الشريط نفسه تدريجياً انفصل عن الصفحة لحظة
+            self.set_expanded(on, animate=False)
             if on:
                 self.side.setGraphicsEffect(None)  # مثبت: لا ظل (ليس فوق الصفحة)
             self.on_pin and self.on_pin(self.pinned)
@@ -38035,7 +38039,7 @@ def qt_gui():
             an = QtCore.QVariantAnimation(self)
             an.setStartValue(float(self.w))
             an.setEndValue(float(target))
-            an.setDuration(200 if on else 170)
+            an.setDuration(DS_MOTION["base" if on else "fast"])
             an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
             an.finished.connect(lambda on=on: self._done(on))
@@ -41733,7 +41737,7 @@ def qt_gui():
             pinned = bool(cfg.get("rail_pinned", True))
             _pin_changed(pinned)
             if pinned:
-                self.rail_fx.set_pinned(True, animate=False)
+                self.rail_fx.set_pinned(True)
             self.pages.setObjectName("pages")
             col_ = BigCol()
             self.big_col = col_
@@ -57953,7 +57957,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 343), ('core/telemetry.py', 624), ('core/safe_archive.py', 878), ('core/arabic_text.py', 1025), ('engines/formats_basic.py', 1500), ('engines/renpy_qsp_formats.py', 2024), ('engines/rgss_formats.py', 2764), ('engines/twine_tyrano_godot_formats.py', 3970), ('engines/more_engines.py', 4359), ('engines/web_story.py', 5121), ('engines/gamemaker.py', 5346), ('engines/system4.py', 5926), ('engines/electron_js.py', 6347), ('engines/pgmmv.py', 6805), ('translation/translator.py', 7145), ('engines/presets_detect.py', 8109), ('engines/html_unreal_wolf.py', 8586), ('engines/godot_kirikiri.py', 10279), ('engines/artemis.py', 11101), ('engines/libgdx_java.py', 11427), ('platform/install_patches.py', 12114), ('engines/unity_infile.py', 13315), ('engines/fonts_live_hooks.py', 15299), ('engines/renpy_runtime.py', 16953), ('engines/renpy_web.py', 17958), ('translation/original_mode.py', 18062), ('translation/names_live_server.py', 18211), ('translation/controller.py', 18820), ('library/library.py', 19871), ('library/covers_sgdb.py', 20884), ('library/youtube.py', 21997), ('library/versions_discovery.py', 22139), ('library/stores.py', 22725), ('library/steam_agent.py', 23867), ('library/storage.py', 24045), ('library/downloads.py', 24237), ('library/steamcmd.py', 24865), ('library/dl_engine.py', 25178), ('library/game_versions.py', 25613), ('library/shops.py', 25791), ('runners/wine_nwjs.py', 26368), ('runners/wine_packages.py', 27340), ('runners/graphics.py', 27802), ('runners/wine_base.py', 27971), ('runners/steam_windows.py', 28089), ('runners/qsp_mkxp.py', 28795), ('runners/godot_runner.py', 30142), ('runners/love_nw_runner.py', 30284), ('runners/electron_runner.py', 30465), ('support/reports.py', 30582), ('launch/plan.py', 31397), ('launch/needs.py', 31621), ('launch/session.py', 31679), ('launch/profile.py', 31753), ('launch/fallback.py', 31866), ('engines/renpy_sdk_xunity.py', 31904), ('translation/arabize_game.py', 32354), ('screen/screen_core.py', 32830), ('ui/cli.py', 35044), ('ui/tk_gui.py', 35114), ('ui/design_tokens.py', 35679), ('ui/nav_map.py', 35728), ('ui/qt_config.py', 35759), ('ui/qt_start.py', 36276), ('ui/widgets_basic.py', 36465), ('ui/widgets_pages.py', 38457), ('bigscreen/big_shelf.py', 40311), ('ui/screen_overlay.py', 40629), ('ui/web_portal.py', 41488), ('ui/main_window.py', 41539), ('bigscreen/main_bigscreen.py', 41882), ('ui/main_library.py', 42024), ('ui/main_game_page.py', 42818), ('ui/main_game_layouts.py', 43732), ('ui/main_game_settings.py', 43862), ('ui/main_game_quality.py', 43973), ('ui/main_operations.py', 44138), ('ui/main_downloads.py', 45418), ('ui/main_game_update.py', 46113), ('ui/main_play.py', 46366), ('ui/launch_panel.py', 47276), ('ui/main_screen.py', 47365), ('update/main_update.py', 48047), ('ui/main_accounts_media.py', 48192), ('ui/main_stores.py', 48997), ('ui/main_shops.py', 50263), ('ui/main_web.py', 50932), ('ui/main_pages.py', 51201), ('ui/main_settings_extra.py', 52351), ('ui/main_nav.py', 52915), ('ui/main_jobs.py', 53159), ('ui/main_editor.py', 53959), ('ui/main_shared.py', 54339), ('bigscreen/gamepad.py', 54665), ('ui/qt_run.py', 55893), ('update/runtime_update.py', 56070), ('update/web_helper.py', 56310), ('update/sync.py', 56849), ('library/shared_library.py', 57079), ('update/icons.py', 57495), ('update/launch.py', 57957)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 344), ('core/telemetry.py', 625), ('core/safe_archive.py', 879), ('core/arabic_text.py', 1026), ('engines/formats_basic.py', 1501), ('engines/renpy_qsp_formats.py', 2025), ('engines/rgss_formats.py', 2765), ('engines/twine_tyrano_godot_formats.py', 3971), ('engines/more_engines.py', 4360), ('engines/web_story.py', 5122), ('engines/gamemaker.py', 5347), ('engines/system4.py', 5927), ('engines/electron_js.py', 6348), ('engines/pgmmv.py', 6806), ('translation/translator.py', 7146), ('engines/presets_detect.py', 8110), ('engines/html_unreal_wolf.py', 8587), ('engines/godot_kirikiri.py', 10280), ('engines/artemis.py', 11102), ('engines/libgdx_java.py', 11428), ('platform/install_patches.py', 12115), ('engines/unity_infile.py', 13316), ('engines/fonts_live_hooks.py', 15300), ('engines/renpy_runtime.py', 16954), ('engines/renpy_web.py', 17959), ('translation/original_mode.py', 18063), ('translation/names_live_server.py', 18212), ('translation/controller.py', 18821), ('library/library.py', 19872), ('library/covers_sgdb.py', 20885), ('library/youtube.py', 21998), ('library/versions_discovery.py', 22140), ('library/stores.py', 22726), ('library/steam_agent.py', 23868), ('library/storage.py', 24046), ('library/downloads.py', 24238), ('library/steamcmd.py', 24866), ('library/dl_engine.py', 25179), ('library/game_versions.py', 25614), ('library/shops.py', 25792), ('runners/wine_nwjs.py', 26369), ('runners/wine_packages.py', 27341), ('runners/graphics.py', 27803), ('runners/wine_base.py', 27972), ('runners/steam_windows.py', 28090), ('runners/qsp_mkxp.py', 28796), ('runners/godot_runner.py', 30143), ('runners/love_nw_runner.py', 30285), ('runners/electron_runner.py', 30466), ('support/reports.py', 30583), ('launch/plan.py', 31398), ('launch/needs.py', 31622), ('launch/session.py', 31680), ('launch/profile.py', 31754), ('launch/fallback.py', 31867), ('engines/renpy_sdk_xunity.py', 31905), ('translation/arabize_game.py', 32355), ('screen/screen_core.py', 32831), ('ui/cli.py', 35045), ('ui/tk_gui.py', 35115), ('ui/design_tokens.py', 35680), ('ui/nav_map.py', 35729), ('ui/qt_config.py', 35760), ('ui/qt_start.py', 36277), ('ui/widgets_basic.py', 36466), ('ui/widgets_pages.py', 38461), ('bigscreen/big_shelf.py', 40315), ('ui/screen_overlay.py', 40633), ('ui/web_portal.py', 41492), ('ui/main_window.py', 41543), ('bigscreen/main_bigscreen.py', 41886), ('ui/main_library.py', 42028), ('ui/main_game_page.py', 42822), ('ui/main_game_layouts.py', 43736), ('ui/main_game_settings.py', 43866), ('ui/main_game_quality.py', 43977), ('ui/main_operations.py', 44142), ('ui/main_downloads.py', 45422), ('ui/main_game_update.py', 46117), ('ui/main_play.py', 46370), ('ui/launch_panel.py', 47280), ('ui/main_screen.py', 47369), ('update/main_update.py', 48051), ('ui/main_accounts_media.py', 48196), ('ui/main_stores.py', 49001), ('ui/main_shops.py', 50267), ('ui/main_web.py', 50936), ('ui/main_pages.py', 51205), ('ui/main_settings_extra.py', 52355), ('ui/main_nav.py', 52919), ('ui/main_jobs.py', 53163), ('ui/main_editor.py', 53963), ('ui/main_shared.py', 54343), ('bigscreen/gamepad.py', 54669), ('ui/qt_run.py', 55897), ('update/runtime_update.py', 56074), ('update/web_helper.py', 56314), ('update/sync.py', 56853), ('library/shared_library.py', 57083), ('update/icons.py', 57499), ('update/launch.py', 57961)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

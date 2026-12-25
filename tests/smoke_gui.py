@@ -1595,6 +1595,26 @@ def drive():
                 yield 40
         yield 600
 
+        state["step"] = "rail follows window"  # الشريط الجانبي يتبع النافذة في اللحظة نفسها عند تغيير حجمها، لا بعدها بإطار
+        w.go(0)
+        yield 300
+        _ph, _sd = w.rail_fx.ph, w.rail_fx.side
+        _sz1 = w.size()
+        for _wd in (1100, 1400, 980, _sz1.width()):
+            w.resize(_wd, _sz1.height())
+            QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.LayoutRequest)  # التخطيط فقط، بلا مؤقتات
+            _g = _ph.geometry()
+            assert (_sd.geometry().right(), _sd.geometry().top(), _sd.height()) == (_g.right(), _g.top(), _g.height()), \
+                "الشريط انفصل عن مكانه عند عرض %d: %s مقابل %s" % (_wd, _sd.geometry(), _g)
+        for _ in range(2):  # زر الطي والتوسيع: الشريط والصفحة يتحركان معاً في اللحظة نفسها، لا واحد يسبق الآخر
+            w.rail_btn.click()
+            QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.LayoutRequest)
+            _g = _ph.geometry()
+            assert (_sd.width(), _sd.geometry().right()) == (_g.width(), _g.right()), \
+                "الشريط والصفحة لم يتحركا معاً عند الطي أو التوسيع: %s مقابل %s" % (_sd.geometry(), _g)
+        yield 200
+        ok("✔ الشريط الجانبي ملتصق بمكانه عند تغيير حجم النافذة وعند طيّه وتوسيعه")
+
         state["step"] = "game layouts"
         w.open_game(renpy)
         yield 500

@@ -196,7 +196,7 @@ class Main(QtWidgets.QMainWindow):
         pinned = bool(cfg.get("rail_pinned", True))
         _pin_changed(pinned)
         if pinned:
-            self.rail_fx.set_pinned(True, animate=False)
+            self.rail_fx.set_pinned(True)
         self.pages.setObjectName("pages")
         col_ = BigCol()
         self.big_col = col_
