@@ -655,13 +655,14 @@ def run_windows_exe(exe, kind, tool, root=None):
             print("wine base seed:", ex)
         env["WINEPREFIX"] = prefix
         prof = launch_profile(lib_get(root) if root else None)
-        stack = graphics_pick(prof, dx, online=False)
+        stack = graphics_pick(prof, dx)
         sd = graphics_ready(stack)
         if sd is None:  # الطريقة المختارة غير جاهزة (فشل تنزيلها): مكتبات Wine نفسه
             stack, sd = "wined3d", ""
         if stack == "d3dmetal":  # Wine الخاص بـ Game Porting Toolkit يحمّل D3DMetal بنفسه
             wine = os.path.join(sd, "wine", "bin", "wine")
-        graphics_prepare_wine(stack, wine)
+        stack = graphics_prepare_safe(stack, wine)
+        sd = graphics_ready(stack) if stack != "d3dmetal" else sd
         env, _added, copies = launch_env(prof, env, dx, sd, stack, wine)
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً

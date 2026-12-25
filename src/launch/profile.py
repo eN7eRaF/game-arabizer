@@ -16,7 +16,7 @@ def launch_profile(entry):
     if e.get("wine_alt"):
         out["wine"] = "alt"
     lc = e.get("launch_props") or {}
-    for scope in ("auto", "user"):
+    for scope in ("auto", "trial", "user"):  # trial: بديل يُجرَّب الآن، يصير auto فقط إن نجح
         for k, v in (lc.get(scope) or {}).items():
             if k in out and v != "auto":
                 out[k] = v

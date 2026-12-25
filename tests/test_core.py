@@ -8571,7 +8571,7 @@ class GraphicsStacks(unittest.TestCase):
 
     def test_auto_order_by_dx(self):
         self.assertEqual(APP.graphics_auto_order("12"), ["d3dmetal", "vkd3d"])
-        self.assertEqual(APP.graphics_auto_order("11"), ["dxmt", "dxvk", "d3dmetal", "wined3d"])
+        self.assertEqual(APP.graphics_auto_order("11"), ["dxvk", "dxmt", "d3dmetal", "wined3d"])
         self.assertEqual(APP.graphics_auto_order("9"), ["wined3d"])
         self.assertEqual(APP.graphics_auto_order(""), ["wined3d"])
 
@@ -8580,19 +8580,17 @@ class GraphicsStacks(unittest.TestCase):
         self.assertIsNone(st["url"])
         self.assertTrue(st["import"])
 
-    def test_pick_offline_uses_ready(self):
-        APP.graphics_online = lambda: False
-        try:
-            self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "11"), "dxvk")  # DXMT غير جاهز وبلا شبكة
-        finally:
-            del APP.graphics_online
+    def test_pick_uses_ready(self):
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "11"), "dxvk")
         self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "9"), "wined3d")
 
-    def test_pick_online_prefers_dxmt(self):
-        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "11", online=True), "dxmt")
+    def test_remembered_installable_stack_kept(self):
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS, graphics="dxmt"), "11"), "dxmt")
+        APP._graphics_failed("dxmt", "offline")  # فشل تنزيله اليوم: لا يُختار حتى لو تذكّره البرنامج
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS, graphics="dxmt"), "11"), "dxvk")
 
     def test_pick_skips_unimported_d3dmetal(self):
-        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "12", online=True), "vkd3d")
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "12"), "vkd3d")
 
     def test_user_choice_wins(self):
         self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS, graphics="wined3d"), "11"), "wined3d")
@@ -8636,8 +8634,7 @@ class GraphicsStacks(unittest.TestCase):
         try:
             WinePackages.pe(os.path.join(root, "G.exe"), ["d3d12.dll"], x64=True)
             with mock.patch.object(APP.sys, "platform", "darwin"), \
-                    mock.patch.object(APP, "builtin_package_needs", lambda *a: []), \
-                    mock.patch.object(APP, "graphics_online", lambda: True):
+                    mock.patch.object(APP, "builtin_package_needs", lambda *a: []):
                 plan = APP.plan_launch({"path": root, "runner": "builtin"})
             self.assertIsNone(plan["error"])  # كانت: «المشغّل المدمج يدعم حتى DirectX 11»
             self.assertEqual(plan["needs"], ["NEED_GRAPHICS:vkd3d"])
@@ -8745,6 +8742,126 @@ class LaunchFallback(unittest.TestCase):
         prof = dict(APP.LAUNCH_DEFAULTS)
         with mock.patch.object(APP, "graphics_ready", lambda s: "/x"):
             self.assertIsNone(APP.next_graphics(prof, "11", ["a", "b", "c"]))
+
+
+class SteamGameGraphics(unittest.TestCase):
+    """5.141.0: ألعاب ستيم لويندوز تأخذ طريقة رسوميات لكل لعبة أيضاً: DXMT يُثبَّت مكتبات builtin في Wine ستيم،
+    وكل لعبة تختاره بإعداد AppDefaults لملف تشغيلها؛ وبلا ذلك DXVK الموجود في البيئة كما كان."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="swg-")
+        self.wine = os.path.join(self.tmp, "wswine.bundle", "bin", "wine")
+        os.makedirs(os.path.dirname(self.wine))
+        open(self.wine, "w").close()
+        self.lib = os.path.join(self.tmp, "wswine.bundle", "lib", "wine")
+        for sub in ("x86_64-windows", "i386-windows", "x86_64-unix"):
+            os.makedirs(os.path.join(self.lib, sub))
+        for sub in ("x86_64-windows", "i386-windows"):
+            for n in ("d3d11", "dxgi", "d3d10core"):
+                open(os.path.join(self.lib, sub, n + ".dll"), "wb").write(b"WINE-" + n.encode())
+        self.dx = os.path.join(self.tmp, "dxmt")
+        for k in ("x64", "x32", "unix"):
+            os.makedirs(os.path.join(self.dx, k))
+        for k in ("x64", "x32"):
+            for n in ("d3d11", "dxgi", "d3d10core", "winemetal"):
+                open(os.path.join(self.dx, k, n + ".dll"), "wb").write(b"DXMT-" + n.encode())
+        open(os.path.join(self.dx, "unix", "winemetal.so"), "wb").write(b"ELF")
+        self.calls = []
+        self.p = [mock.patch.object(APP, "steamwin_wine", lambda: self.wine),
+                  mock.patch.object(APP, "graphics_ready", lambda st: self.dx if st == "dxmt" else ("/dxvk" if st == "dxvk" else "")),
+                  mock.patch.object(APP, "_run", lambda cmd, timeout=60, env=None: (self.calls.append(cmd), (0, ""))[1])]
+        for x in self.p:
+            x.start()
+
+    def tearDown(self):
+        for x in self.p:
+            x.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_dxmt_game_gets_builtin_override(self):
+        APP.steamwin_apply_graphics("Koumajou Remilia.exe", "dxmt")
+        self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll"), "rb").read(), b"DXMT-d3d11")
+        self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll.wine-orig"), "rb").read(), b"WINE-d3d11")
+        self.assertTrue(os.path.isfile(os.path.join(self.lib, "x86_64-unix", "winemetal.so")))
+        regs = [c for c in self.calls if "reg" in c and "add" in c]
+        self.assertTrue(regs and all("Koumajou Remilia.exe" in " ".join(c) and "builtin" in c for c in regs), self.calls)
+
+    def test_dxvk_game_clears_override(self):
+        APP.steamwin_apply_graphics("Game.exe", "dxvk")
+        self.assertTrue(any("delete" in c and "Game.exe" in " ".join(c) for c in self.calls), self.calls)
+        self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll"), "rb").read(), b"WINE-d3d11")
+
+    def test_backup_once(self):
+        APP.steamwin_apply_graphics("A.exe", "dxmt")
+        APP.steamwin_apply_graphics("B.exe", "dxmt")  # مرة ثانية: لا تُستبدل النسخة الأصلية المحفوظة
+        self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll.wine-orig"), "rb").read(), b"WINE-d3d11")
+
+    def test_stack_for_steam_game(self):
+        self.assertEqual(APP.steamwin_stack(dict(APP.LAUNCH_DEFAULTS), "11"), "dxvk")  # التلقائي DXVK حتى يُتحقق من DXMT
+        self.assertEqual(APP.steamwin_stack(dict(APP.LAUNCH_DEFAULTS, graphics="dxmt"), "11"), "dxmt")
+        self.assertEqual(APP.steamwin_stack(dict(APP.LAUNCH_DEFAULTS, graphics="wined3d", _user=["graphics"]), "11"), "dxvk")
+        self.assertEqual(APP.steamwin_stack(dict(APP.LAUNCH_DEFAULTS), "9"), "dxvk")
+
+
+class GraphicsReviewFixes(unittest.TestCase):
+    """مراجعة 5.141.0: لا حلقات تشغيل بلا نهاية، واختيار اللاعب الذي فشل تنزيله يوقف التشغيل برسالة،
+    وانهيار لا علاقة له بالرسوميات لا يبدّل طريقتها، وفشل تجهيز DXMT لا يمنع اللعبة."""
+
+    def setUp(self):
+        self.gd = os.path.join(APP.CACHE_DIR, "graphics")
+        shutil.rmtree(self.gd, ignore_errors=True)
+        self.o = APP.builtin_ready
+        APP.builtin_ready = lambda: ("/w/bin/wine", "/dxvk")
+
+    def tearDown(self):
+        APP.builtin_ready = self.o
+        shutil.rmtree(self.gd, ignore_errors=True)
+
+    def test_dxvk_stays_default_until_dxmt_verified(self):
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "11"), "dxvk")
+
+    def test_failed_download_skipped_by_next(self):
+        APP._graphics_failed("dxmt", "offline")
+        self.assertEqual(APP.next_graphics(dict(APP.LAUNCH_DEFAULTS), "11", ["dxvk"]), "wined3d")
+
+    def test_attempts_counted_not_unique(self):
+        self.assertIsNone(APP.next_graphics(dict(APP.LAUNCH_DEFAULTS), "11", ["dxvk", "dxvk", "dxvk"]))
+
+    def test_user_choice_failed_download_blocks_with_message(self):
+        root = tempfile.mkdtemp(prefix="gfx-")
+        try:
+            WinePackages.pe(os.path.join(root, "G.exe"), ["d3d11.dll"], x64=True)
+            APP._graphics_failed("dxmt", "HTTP 503")
+            e = {"path": root, "runner": "builtin", "launch_props": {"user": {"graphics": "dxmt"}}}
+            with mock.patch.object(APP.sys, "platform", "darwin"), \
+                    mock.patch.object(APP, "builtin_package_needs", lambda *a: []):
+                plan = APP.plan_launch(e)
+            self.assertEqual(plan["needs"], [])
+            self.assertIn("DXMT", plan["error"])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_trial_scope_not_permanent(self):
+        root = tempfile.mkdtemp(prefix="trial-")
+        APP.lib_update({"root": root, "engine": "unity", "label": "Unity"}, 0, 0)
+        try:
+            APP.launch_set(root, "trial", graphics="wined3d")
+            self.assertEqual(APP.launch_profile(APP.lib_get(root))["graphics"], "wined3d")
+            self.assertNotIn("graphics", (APP.lib_get(root)["launch_props"].get("auto") or {}))
+        finally:
+            APP.lib_remove(root)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_unrelated_quick_crash_on_dxvk_not_graphics(self):
+        proc = mock.Mock()
+        s = APP.GameSession("/g", proc=proc, t0=time.time() - 4)
+        proc.arabizer_graphics = "dxvk"
+        self.assertIsNone(APP.launch_failed(s, 3, "", False, "dxvk"))
+        self.assertTrue(APP.launch_failed(s, 3, "", False, "dxmt"))  # طريقة جديدة لم تثبت بعد
+
+    def test_prepare_failure_falls_back_to_dxvk(self):
+        with mock.patch.object(APP, "graphics_prepare_wine", mock.Mock(side_effect=PermissionError("read-only"))):
+            self.assertEqual(APP.graphics_prepare_safe("dxmt", "/w/bin/wine"), "dxvk")
 
 
 if __name__ == "__main__":

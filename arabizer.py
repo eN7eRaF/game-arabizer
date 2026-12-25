@@ -42,9 +42,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 
 PATCH_NOTES = [
     {"v": "5.141.0", "date": "2026-12-25", "rearabize": True, "items": [
-        "ألعاب ويندوز على الماك تختار طريقة الرسوميات الأسرع وحدها حسب نسخة DirectX: DXMT (فوق Metal مباشرة) لألعاب DirectX 10 و11، وVKD3D-Proton لألعاب DirectX 12 التي كانت لا تعمل في المشغّل المدمج، وD3DMetal إن استوردته من حزمة Apple للألعاب.",
-        "إن لم تعمل اللعبة بطريقة رسوميات (أُغلقت فوراً أو ظهر خطأ رسوميات)، يجرّب البرنامج الطريقة التالية وحده ويخبرك، ويتذكر ما نجح لكل لعبة.",
-        "«خصائص التشغيل» في صفحة لعبة ويندوز: اختيار طريقة الرسوميات، وMsync، وعدّاد الأداء، وحد الإطارات، ووسائط التشغيل ومتغيرات البيئة، وسجل آخر المحاولات. كل خيار «تلقائي» افتراضياً، و«رجوع للتلقائي» يمسح ما غيّرته.",
+        "طرق رسوميات جديدة لألعاب ويندوز على الماك: DXMT (فوق Metal مباشرة) لألعاب DirectX 10 و11، وVKD3D-Proton (تجريبي) لألعاب DirectX 12 التي كانت لا تعمل في المشغّل المدمج. تعمل في المشغّل المدمج وفي ألعاب ستيم لويندوز.",
+        "إن لم تعمل اللعبة بطريقة رسوميات (خطأ رسوميات، أو أُغلقت فوراً بطريقة جديدة)، يجرّب البرنامج الطريقة التالية وحده ويخبرك، ويحفظ للعبة ما نجح فقط. DXVK يبقى الافتراضي حتى نتأكد من DXMT على أجهزتكم.",
+        "«خصائص التشغيل» في صفحة لعبة ويندوز: اختيار طريقة الرسوميات (لكل لعبة، ومنها ألعاب ستيم)، وMsync، وعدّاد الأداء، وحد الإطارات، ووسائط التشغيل ومتغيرات البيئة، وسجل آخر المحاولات. كل خيار «تلقائي» افتراضياً، و«رجوع للتلقائي» يمسح ما غيّرته.",
         "Msync (أقل استهلاكاً للمعالج) يُفعَّل تلقائياً حين يدعمه Wine، ومنه Wine الخاص بستيم.",
         "Digimon Survive وما يشبهها: قوائم اللعبة الإنجليزية كانت لا تُترجم لأن البرنامج ظن لغة اللعبة يابانية. صارت الإنجليزية لغة المصدر حين في اللعبة نسخة إنجليزية. أعد تعريبها.",
         "ترتيب داخلي لطريقة التشغيل كلها: خطة واحدة لكل لعبة، ومتابعة واحدة لكل الألعاب (ومنها ألعاب ستيم التي ما زالت تعمل حين تفتح البرنامج)، فوقت اللعب يُحسب مرة واحدة.",
@@ -26986,13 +26986,14 @@ def run_windows_exe(exe, kind, tool, root=None):
             print("wine base seed:", ex)
         env["WINEPREFIX"] = prefix
         prof = launch_profile(lib_get(root) if root else None)
-        stack = graphics_pick(prof, dx, online=False)
+        stack = graphics_pick(prof, dx)
         sd = graphics_ready(stack)
         if sd is None:  # الطريقة المختارة غير جاهزة (فشل تنزيلها): مكتبات Wine نفسه
             stack, sd = "wined3d", ""
         if stack == "d3dmetal":  # Wine الخاص بـ Game Porting Toolkit يحمّل D3DMetal بنفسه
             wine = os.path.join(sd, "wine", "bin", "wine")
-        graphics_prepare_wine(stack, wine)
+        stack = graphics_prepare_safe(stack, wine)
+        sd = graphics_ready(stack) if stack != "d3dmetal" else sd
         env, _added, copies = launch_env(prof, env, dx, sd, stack, wine)
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
@@ -27766,7 +27767,7 @@ def builtin_install_for(root, names, progress=None, step=print):
 # ---------------- طرق الرسوميات لألعاب ويندوز على الماك ----------------
 # كل طريقة: المكتبات التي تحل محل DirectX في بيئة اللعبة، ومن أين تُنزَّل (ملف رسمي ببصمة ثابتة)، ونسخ DirectX
 # التي تدعمها. المصادر والتراخيص: docs/superpowers/specs/2026-12-25-launch-sources.md.
-# D3DMetal (من Apple) لا يُوزَّع: اللاعب يستورده من ملف Game Porting Toolkit الذي نزّله.
+# D3DMetal (من Apple) لا يُوزَّع: يُستورد من Game Porting Toolkit (الاستيراد معطّل حتى يُتحقق من محتوى الحزمة).
 
 GRAPHICS_STACKS = {
     "dxmt": {"title": "DXMT (Metal)", "dx": {"11"}, "dlls": ("dxgi", "d3d11", "d3d10core"),
@@ -27792,8 +27793,8 @@ def graphics_auto_order(dx):
     """ترتيب التجربة التلقائية حسب DirectX اللعبة (الأسرع أولاً)."""
     if dx == "12":
         return ["d3dmetal", "vkd3d"]
-    if dx == "11":
-        return ["dxmt", "dxvk", "d3dmetal", "wined3d"]
+    if dx == "11":  # DXVK أولاً حتى يُجرَّب DXMT على أجهزة اللاعبين (مراجعة 5.141.0)؛ DXMT البديل الأول
+        return ["dxvk", "dxmt", "d3dmetal", "wined3d"]
     return ["wined3d"]  # DirectX 9 وما قبله: d3d9 من Wine (DXVK فوق MoltenVK ضعيف مع DirectX 9)
 
 
@@ -27817,15 +27818,6 @@ def graphics_ready(stack):
     return d if ok else None
 
 
-def graphics_online():
-    import socket
-    try:
-        socket.create_connection(("github.com", 443), timeout=3).close()
-        return True
-    except OSError:
-        return False
-
-
 def _graphics_failed(stack, msg=None):
     p = os.path.join(CACHE_DIR, "graphics", "failed.json")
     try:
@@ -27846,22 +27838,21 @@ def _graphics_failed(stack, msg=None):
     return msg
 
 
-def graphics_pick(profile, dx, online=None):
-    """الطريقة لهذه اللعبة: اختيار اللاعب إن وُجد، وإلا أول طريقة في الترتيب جاهزة أو قابلة للتنزيل الآن
-    (D3DMetal لا يُختار تلقائياً قبل استيراده، وما فشل تنزيله اليوم يُتخطّى)."""
+def graphics_installable(stack):
+    """جاهزة، أو تُنزَّل (لها مصدر ولم يفشل تنزيلها اليوم). D3DMetal لا يُنزَّل أبداً."""
+    st = GRAPHICS_STACKS.get(stack)
+    if not st:
+        return False
+    return graphics_ready(stack) is not None or bool(st["url"] and not _graphics_failed(stack))
+
+
+def graphics_pick(profile, dx):
+    """الطريقة لهذه اللعبة: اختيار اللاعب، أو ما اختاره البرنامج لها من قبل وما زال ممكناً، وإلا أول طريقة ممكنة
+    في الترتيب. لا فحص للشبكة: طريقة تُنزَّل تصير NEED_GRAPHICS، وفشل تنزيلها يُتذكّر يوماً فتُتخطّى."""
     g = (profile or {}).get("graphics") or "auto"
-    if g in GRAPHICS_STACKS and ("graphics" in (profile or {}).get("_user", ()) or graphics_ready(g) is not None):
-        return g  # اختيار اللاعب، أو ما نجح مع هذه اللعبة من قبل وما زال جاهزاً
-    for st in graphics_auto_order(dx):
-        if graphics_ready(st) is not None:
-            return st
-        if not GRAPHICS_STACKS[st]["url"] or _graphics_failed(st):
-            continue
-        if online is None:
-            online = graphics_online()
-        if online:
-            return st
-    return "wined3d"
+    if g in GRAPHICS_STACKS and ("graphics" in (profile or {}).get("_user", ()) or graphics_installable(g)):
+        return g
+    return next((st for st in graphics_auto_order(dx) if graphics_installable(st)), "wined3d")
 
 
 def graphics_install(stack, progress=None, step=print):
@@ -27916,33 +27907,14 @@ def graphics_install(stack, progress=None, step=print):
             pass
 
 
-def graphics_import_d3dmetal(dmg_path, progress=None, step=print):
-    """ينسخ من ملف Game Porting Toolkit (‎.dmg‎ الذي نزّله اللاعب من Apple): Wine الخاص به وD3DMetal. لا تنزيل أبداً."""
-    import shutil
-    import subprocess
-    import tempfile
-    if not os.path.isfile(dmg_path) or not dmg_path.lower().endswith(".dmg"):
-        raise RuntimeError("اختر ملف Game Porting Toolkit بصيغة ‎.dmg‎")
-    mnt = tempfile.mkdtemp(prefix="gptk-")
-    step("⏳ فتح ملف Game Porting Toolkit...")
-    r = subprocess.run(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mnt, dmg_path],
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode != 0:
-        raise RuntimeError("تعذر فتح الملف: %s" % (r.stderr.strip() or "hdiutil"))
+def graphics_prepare_safe(stack, wine):
+    """graphics_prepare_wine بلا أن يمنع اللعبة: Wine للقراءة فقط أو نسخ فشل ← DXVK (كما كان قبل 5.141.0)."""
     try:
-        redist = next((os.path.join(a, d) for a, ds, _ in os.walk(mnt) for d in ds if d == "redist"), None)
-        lib = os.path.join(redist or "", "lib")
-        if not redist or not os.path.isdir(os.path.join(lib, "external")):
-            raise RuntimeError("لم أجد D3DMetal داخل الملف (redist/lib/external)")
-        out = graphics_dir("d3dmetal")
-        shutil.rmtree(out, ignore_errors=True)
-        step("⏳ نسخ D3DMetal...")
-        subprocess.run(["/usr/bin/ditto", redist, out], check=True, timeout=900)
-        if graphics_ready("d3dmetal") is None:
-            raise RuntimeError("الملف لا يحتوي Wine الخاص بـ Game Porting Toolkit (wine/bin/wine)")
-        return out
-    finally:
-        subprocess.run(["/usr/bin/hdiutil", "detach", mnt, "-quiet"], capture_output=True, timeout=120)
+        graphics_prepare_wine(stack, wine)
+        return stack
+    except Exception as e:  # noqa
+        print("graphics prepare:", e)
+        return "dxvk" if stack == "dxmt" else stack
 
 
 def graphics_prepare_wine(stack, wine):
@@ -27958,7 +27930,9 @@ def graphics_prepare_wine(stack, wine):
         dst = os.path.join(libw, sub, os.path.basename(src))
         if os.path.isfile(src) and os.path.isdir(os.path.dirname(dst)) and (
                 not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src)):
-            shutil.copy2(src, dst)
+            tmp = "%s.%d.tmp" % (dst, os.getpid())  # لعبتان معاً لا تتركان ملفاً نصف منسوخ
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
 # ================= البيئة الأساسية الجاهزة لألعاب ويندوز (المشغّل المدمج) =================
 # طلب المستخدم (2026-12-25): «نوفر كل ما تحتاجه الألعاب من بيئة مسبقاً فنتجنب المشاكل». كانت كل لعبة جديدة تبدأ ببيئة
 # Wine فارغة، ثم تطلب مكونات ويندوز قبل أول تشغيل (Blazing Aries: تحميل ثم «الملفات غير متطابقة»). الآن تُبنى بيئة
@@ -28605,6 +28579,48 @@ def steamwin_eula_html(url):
             break
     body = body[:pos] if pos else body
     return re.sub(r"(?is)<(script|style|iframe)\b.*?</\1>", "", body)
+
+
+STEAMWIN_DXMT_DLLS = ("dxgi", "d3d11", "d3d10core")
+
+
+def steamwin_stack(profile, dx):
+    """طريقة رسوميات لعبة في ستيم لويندوز: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
+    return "dxmt" if graphics_pick(profile, dx) == "dxmt" and graphics_ready("dxmt") else "dxvk"
+
+
+def _steamwin_dxmt_builtin():
+    """DXMT مكتبات builtin في Wine ستيم (تحل محل d3d11 الخاص بـ Wine؛ النسخة الأصلية تُحفظ مرة بلاحقة ‎.wine-orig‎).
+    لا تغيّر الألعاب الأخرى: كل ألعاب ستيم تحمّل DXVK native من البيئة (DllOverrides العامة)، إلا التي تختار builtin."""
+    import shutil
+    d = graphics_ready("dxmt")
+    libw = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(steamwin_wine()))), "lib", "wine")
+    for arch, sub in (("x64", "x86_64-windows"), ("x32", "i386-windows")):
+        for n in STEAMWIN_DXMT_DLLS + ("winemetal",):
+            src, dst = os.path.join(d, arch, n + ".dll"), os.path.join(libw, sub, n + ".dll")
+            if not os.path.isfile(src) or not os.path.isdir(os.path.dirname(dst)):
+                continue
+            if os.path.isfile(dst) and not os.path.isfile(dst + ".wine-orig"):
+                shutil.copy2(dst, dst + ".wine-orig")
+            shutil.copy2(src, dst)
+    so = os.path.join(d, "unix", "winemetal.so")
+    if os.path.isfile(so) and os.path.isdir(os.path.join(libw, "x86_64-unix")):
+        shutil.copy2(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+
+
+def steamwin_apply_graphics(exe_name, stack):
+    """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لملف تشغيلها؛ DXVK ← يُمسح إعدادها."""
+    wine = steamwin_wine()
+    if not wine:
+        return
+    key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % exe_name
+    env = steamwin_env()
+    if stack == "dxmt":
+        _steamwin_dxmt_builtin()
+        for n in STEAMWIN_DXMT_DLLS:
+            _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
+    else:
+        _run([wine, "reg", "delete", key, "/f"], 60, env)
 
 
 def steamwin_registered(appid):
@@ -31384,7 +31400,12 @@ def _plan_windows(how, entry):
         except Exception as ex:  # noqa — الفحص لا يمنع التشغيل أبداً
             print("wine packages:", ex)
         dx = game_dx_api(entry.get("path") or cwd, t)
-        g = graphics_pick(launch_profile(entry), dx)
+        prof = launch_profile(entry)
+        g = graphics_pick(prof, dx)
+        if graphics_ready(g) is None and "graphics" in prof.get("_user", ()) and not graphics_installable(g):
+            return _plan(how, entry, error="اخترت %s لهذه اللعبة وتعذّر تجهيزه: %s\nاختر «تلقائي» في «خصائص التشغيل»، "
+                                           "أو حاول لاحقاً." % (GRAPHICS_STACKS[g]["title"],
+                                                                 _graphics_failed(g) or "يحتاج استيراداً"))
         if graphics_ready(g) is None:
             if GRAPHICS_STACKS[g]["import"]:
                 return _plan(how, entry, error="اخترت D3DMetal لهذه اللعبة ولم يُستورد بعد: استورده من ملف Game Porting "
@@ -31711,7 +31732,7 @@ def launch_profile(entry):
     if e.get("wine_alt"):
         out["wine"] = "alt"
     lc = e.get("launch_props") or {}
-    for scope in ("auto", "user"):
+    for scope in ("auto", "trial", "user"):  # trial: بديل يُجرَّب الآن، يصير auto فقط إن نجح
         for k, v in (lc.get(scope) or {}).items():
             if k in out and v != "auto":
                 out[k] = v
@@ -31817,26 +31838,31 @@ FALLBACK_EARLY_SECS = 20
 FALLBACK_MAX = 3
 
 
-def launch_failed(session, exit_code, log_text, user_quit):
-    """سبب فشل الرسوميات، أو None إن لم يكن فشلاً فيها."""
+GRAPHICS_PROVEN = ("dxvk", "wined3d")  # تعمل منذ زمن: انهيار سريع بلا سطر رسوميات سببه غالباً غيرها
+
+
+def launch_failed(session, exit_code, log_text, user_quit, stack=None):
+    """سبب فشل الرسوميات، أو None إن لم يكن فشلاً فيها. الانهيار السريع بلا سطر رسوميات يُحسب فقط لطريقة جديدة
+    لم تثبت (DXMT وVKD3D)، وغيره يذهب للتشخيص المعتاد (WOW64، Wine الثاني...)."""
     if user_quit:
         return None
     hit = next((p for p in FAIL_PATTERNS if p.lower() in (log_text or "").lower()), None)
     if hit and session.elapsed() < 180:
         return "خطأ رسوميات في السجل: %s" % hit
-    if session.elapsed() < FALLBACK_EARLY_SECS and exit_code not in (0, None):
+    if session.elapsed() < FALLBACK_EARLY_SECS and exit_code not in (0, None) and stack not in GRAPHICS_PROVEN:
         return "أُغلقت بعد %d ثانية برمز %s" % (int(session.elapsed()), exit_code)
     return None
 
 
 def next_graphics(profile, dx, tried):
-    """الطريقة التالية في الترتيب التلقائي (جاهزة أو قابلة للتنزيل)، أو None: اختيار اللاعب، أو نفدت، أو 3 محاولات."""
+    """الطريقة التالية في الترتيب التلقائي (جاهزة أو قابلة للتنزيل)، أو None: اختيار اللاعب، أو نفدت، أو 3 محاولات.
+    tried قائمة المحاولات في هذه التشغيلة (تتكرر فيها الطريقة إن أُعيدت)."""
     if "graphics" in (profile or {}).get("_user", ()) or len(tried) >= FALLBACK_MAX:
         return None
     for st in graphics_auto_order(dx):
         if st in tried:
             continue
-        if st == "d3dmetal" and graphics_ready(st) is None:
+        if not graphics_installable(st):
             continue
         return st
     return None
@@ -46276,16 +46302,19 @@ def qt_gui():
             """طريقة الرسوميات فشلت مع اللعبة: تُسجَّل، وتُجرَّب التالية وحدها (حتى 3 في التشغيلة). True إن أُعيد التشغيل."""
             e = lib_get(p) or {}
             tried = self.__dict__.setdefault("_gfx_tried", {}).setdefault(p, [])
-            if gfx not in tried:
-                tried.append(gfx)
+            tried.append(gfx)  # كل محاولة تُحسب (لا الطرق المختلفة فقط): حد 3 يوقف أي حلقة
             launch_history_add(p, {"graphics": gfx, "ok": False, "why": why})
             how = find_launch(e) or {}
             dx = game_dx_api(e.get("path") or p, how.get("target") or "")
             nxt = next_graphics(launch_profile(e), dx, tried)
             if not nxt:
                 self._gfx_tried.pop(p, None)
+                launch_set(p, "trial", graphics="auto")
+                if "graphics" in launch_profile(e).get("_user", ()):
+                    self.toast("%s لم تعمل مع هذه اللعبة" % GRAPHICS_STACKS[gfx]["title"],
+                               "اخترتها في «خصائص التشغيل» فلم أغيّرها. (%s)" % why, "warn", [], 9000)
                 return False
-            launch_set(p, "auto", graphics=nxt)
+            launch_set(p, "trial", graphics=nxt)  # تجربة فقط: تُحفظ للعبة إن نجحت (graphics_confirm)
             self.toast("جرّبت %s فلم تعمل" % GRAPHICS_STACKS[gfx]["title"],
                        "أشغّل «%s» الآن بـ %s. (%s)" % (e.get("name") or game_name(p), GRAPHICS_STACKS[nxt]["title"], why),
                        "warn", [], 9000)
@@ -46300,6 +46329,7 @@ def qt_gui():
             e = lib_get(p) or {}
             if "graphics" not in launch_profile(e).get("_user", ()):
                 launch_set(p, "auto", graphics=gfx)
+            launch_set(p, "trial", graphics="auto")
             launch_history_add(p, {"graphics": gfx, "ok": True})
 
         def poll_running(self):
@@ -46324,7 +46354,7 @@ def qt_gui():
                     logp = sess.log
                     gfx = getattr(proc, "arabizer_graphics", None)
                     if gfx and not getattr(proc, "arabizer_gfx_ok", False):
-                        why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit)
+                        why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit, gfx)
                         if why and self.graphics_fallback(p, sess, gfx, why):
                             session_close(sess)
                             continue
@@ -46917,11 +46947,22 @@ def qt_gui():
             if pend:
                 self.steam_eula_dialog(p, e, pend)
                 return
+            exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
+            prof = launch_profile(e)
+            dx = game_dx_api(p, exe) if exe else ""
+            if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
+                self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+                return
             self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
             def job():
                 err = None
                 try:
+                    if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
+                        try:
+                            steamwin_apply_graphics(os.path.basename(exe), steamwin_stack(prof, dx))
+                        except Exception as ex:  # noqa
+                            print("steam graphics:", ex)
                     steamwin_launch(p, e["appid"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
                     lib_set(p, last_played=time.time())
                 except Exception as ex:  # noqa
@@ -46961,23 +47002,18 @@ def qt_gui():
             # ---- الرسوميات ----
             gt = QtWidgets.QWidget()
             gl = QtWidgets.QFormLayout(gt)
-            picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx, online=False)
+            picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx)
             gcb = QtWidgets.QComboBox()
             gcb.addItem("تلقائي (المختار الآن: %s)" % GRAPHICS_STACKS[picked]["title"], "auto")
             for sid, st in GRAPHICS_STACKS.items():
-                state = "" if graphics_ready(sid) is not None else ("  — يُستورد" if st["import"] else "  — يُنزَّل عند التشغيل")
+                if st["import"] and graphics_ready(sid) is None:
+                    continue  # D3DMetal: الاستيراد من Game Porting Toolkit قادم بعد التحقق من محتوى الحزمة
+                state = "" if graphics_ready(sid) is not None else "  — يُنزَّل عند التشغيل"
                 gcb.addItem(st["title"] + state, sid)
             gcb.setCurrentIndex(max(0, gcb.findData(user.get("graphics", "auto"))))
             gl.addRow("طريقة الرسوميات:", gcb)
             gl.addRow("", label("DirectX في هذه اللعبة: %s" % (dx or "غير معروف"), "hint"))
 
-            def _import():
-                f, _ = QtWidgets.QFileDialog.getOpenFileName(dlg, "ملف Game Porting Toolkit من Apple", os.path.expanduser("~/Downloads"),
-                                                             "Disk image (*.dmg)")
-                if f:
-                    self.install_runtime_ui(lambda pr, st: graphics_import_d3dmetal(f, pr, st), "D3DMetal",
-                                            "⏳ استيراد D3DMetal من Game Porting Toolkit...", None, title="خصائص التشغيل")
-            gl.addRow("", button("استيراد D3DMetal من Game Porting Toolkit…", "link", _import))
             tabs.addTab(gt, "الرسوميات")
             # ---- الأداء ----
             pt = QtWidgets.QWidget()
@@ -57534,7 +57570,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 308), ('core/telemetry.py', 589), ('core/safe_archive.py', 843), ('core/arabic_text.py', 990), ('engines/formats_basic.py', 1465), ('engines/renpy_qsp_formats.py', 1989), ('engines/rgss_formats.py', 2729), ('engines/twine_tyrano_godot_formats.py', 3935), ('engines/more_engines.py', 4324), ('engines/web_story.py', 5086), ('engines/gamemaker.py', 5311), ('engines/system4.py', 5891), ('engines/electron_js.py', 6312), ('engines/pgmmv.py', 6770), ('translation/translator.py', 7110), ('engines/presets_detect.py', 8074), ('engines/html_unreal_wolf.py', 8551), ('engines/godot_kirikiri.py', 10244), ('engines/artemis.py', 11066), ('engines/libgdx_java.py', 11392), ('platform/install_patches.py', 12079), ('engines/unity_infile.py', 13280), ('engines/fonts_live_hooks.py', 15264), ('engines/renpy_runtime.py', 16918), ('engines/renpy_web.py', 17923), ('translation/original_mode.py', 18027), ('translation/names_live_server.py', 18176), ('translation/controller.py', 18785), ('library/library.py', 19836), ('library/covers_sgdb.py', 20849), ('library/youtube.py', 21962), ('library/versions_discovery.py', 22104), ('library/stores.py', 22690), ('library/steam_agent.py', 23832), ('library/storage.py', 24010), ('library/downloads.py', 24202), ('library/steamcmd.py', 24830), ('library/dl_engine.py', 25143), ('library/game_versions.py', 25578), ('library/shops.py', 25756), ('runners/wine_nwjs.py', 26333), ('runners/wine_packages.py', 27304), ('runners/graphics.py', 27766), ('runners/wine_base.py', 27962), ('runners/steam_windows.py', 28080), ('runners/qsp_mkxp.py', 28744), ('runners/godot_runner.py', 30091), ('runners/love_nw_runner.py', 30233), ('runners/electron_runner.py', 30414), ('support/reports.py', 30531), ('launch/plan.py', 31346), ('launch/needs.py', 31565), ('launch/session.py', 31623), ('launch/profile.py', 31697), ('launch/fallback.py', 31810), ('engines/renpy_sdk_xunity.py', 31843), ('translation/arabize_game.py', 32293), ('screen/screen_core.py', 32769), ('ui/cli.py', 34983), ('ui/tk_gui.py', 35053), ('ui/qt_config.py', 35618), ('ui/qt_start.py', 36151), ('ui/widgets_basic.py', 36340), ('ui/widgets_pages.py', 38332), ('bigscreen/big_shelf.py', 40175), ('ui/screen_overlay.py', 40493), ('ui/web_portal.py', 41352), ('ui/main_window.py', 41403), ('bigscreen/main_bigscreen.py', 41755), ('ui/main_library.py', 41895), ('ui/main_game_page.py', 42689), ('ui/main_game_quality.py', 43718), ('ui/main_operations.py', 43883), ('ui/main_downloads.py', 45188), ('ui/main_game_update.py', 45794), ('ui/main_play.py', 46047), ('ui/launch_panel.py', 46942), ('ui/main_screen.py', 47048), ('update/main_update.py', 47693), ('ui/main_accounts_media.py', 47838), ('ui/main_stores.py', 48643), ('ui/main_shops.py', 49909), ('ui/main_web.py', 50578), ('ui/main_pages.py', 50847), ('ui/main_settings_extra.py', 51966), ('ui/main_nav.py', 52530), ('ui/main_jobs.py', 52740), ('ui/main_editor.py', 53540), ('ui/main_shared.py', 53920), ('bigscreen/gamepad.py', 54246), ('ui/qt_run.py', 55474), ('update/runtime_update.py', 55651), ('update/web_helper.py', 55891), ('update/sync.py', 56430), ('library/shared_library.py', 56660), ('update/icons.py', 57076), ('update/launch.py', 57538)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 308), ('core/telemetry.py', 589), ('core/safe_archive.py', 843), ('core/arabic_text.py', 990), ('engines/formats_basic.py', 1465), ('engines/renpy_qsp_formats.py', 1989), ('engines/rgss_formats.py', 2729), ('engines/twine_tyrano_godot_formats.py', 3935), ('engines/more_engines.py', 4324), ('engines/web_story.py', 5086), ('engines/gamemaker.py', 5311), ('engines/system4.py', 5891), ('engines/electron_js.py', 6312), ('engines/pgmmv.py', 6770), ('translation/translator.py', 7110), ('engines/presets_detect.py', 8074), ('engines/html_unreal_wolf.py', 8551), ('engines/godot_kirikiri.py', 10244), ('engines/artemis.py', 11066), ('engines/libgdx_java.py', 11392), ('platform/install_patches.py', 12079), ('engines/unity_infile.py', 13280), ('engines/fonts_live_hooks.py', 15264), ('engines/renpy_runtime.py', 16918), ('engines/renpy_web.py', 17923), ('translation/original_mode.py', 18027), ('translation/names_live_server.py', 18176), ('translation/controller.py', 18785), ('library/library.py', 19836), ('library/covers_sgdb.py', 20849), ('library/youtube.py', 21962), ('library/versions_discovery.py', 22104), ('library/stores.py', 22690), ('library/steam_agent.py', 23832), ('library/storage.py', 24010), ('library/downloads.py', 24202), ('library/steamcmd.py', 24830), ('library/dl_engine.py', 25143), ('library/game_versions.py', 25578), ('library/shops.py', 25756), ('runners/wine_nwjs.py', 26333), ('runners/wine_packages.py', 27305), ('runners/graphics.py', 27767), ('runners/wine_base.py', 27936), ('runners/steam_windows.py', 28054), ('runners/qsp_mkxp.py', 28760), ('runners/godot_runner.py', 30107), ('runners/love_nw_runner.py', 30249), ('runners/electron_runner.py', 30430), ('support/reports.py', 30547), ('launch/plan.py', 31362), ('launch/needs.py', 31586), ('launch/session.py', 31644), ('launch/profile.py', 31718), ('launch/fallback.py', 31831), ('engines/renpy_sdk_xunity.py', 31869), ('translation/arabize_game.py', 32319), ('screen/screen_core.py', 32795), ('ui/cli.py', 35009), ('ui/tk_gui.py', 35079), ('ui/qt_config.py', 35644), ('ui/qt_start.py', 36177), ('ui/widgets_basic.py', 36366), ('ui/widgets_pages.py', 38358), ('bigscreen/big_shelf.py', 40201), ('ui/screen_overlay.py', 40519), ('ui/web_portal.py', 41378), ('ui/main_window.py', 41429), ('bigscreen/main_bigscreen.py', 41781), ('ui/main_library.py', 41921), ('ui/main_game_page.py', 42715), ('ui/main_game_quality.py', 43744), ('ui/main_operations.py', 43909), ('ui/main_downloads.py', 45214), ('ui/main_game_update.py', 45820), ('ui/main_play.py', 46073), ('ui/launch_panel.py', 46983), ('ui/main_screen.py', 47084), ('update/main_update.py', 47729), ('ui/main_accounts_media.py', 47874), ('ui/main_stores.py', 48679), ('ui/main_shops.py', 49945), ('ui/main_web.py', 50614), ('ui/main_pages.py', 50883), ('ui/main_settings_extra.py', 52002), ('ui/main_nav.py', 52566), ('ui/main_jobs.py', 52776), ('ui/main_editor.py', 53576), ('ui/main_shared.py', 53956), ('bigscreen/gamepad.py', 54282), ('ui/qt_run.py', 55510), ('update/runtime_update.py', 55687), ('update/web_helper.py', 55927), ('update/sync.py', 56466), ('library/shared_library.py', 56696), ('update/icons.py', 57112), ('update/launch.py', 57574)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

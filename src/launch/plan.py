@@ -40,7 +40,12 @@ def _plan_windows(how, entry):
         except Exception as ex:  # noqa — الفحص لا يمنع التشغيل أبداً
             print("wine packages:", ex)
         dx = game_dx_api(entry.get("path") or cwd, t)
-        g = graphics_pick(launch_profile(entry), dx)
+        prof = launch_profile(entry)
+        g = graphics_pick(prof, dx)
+        if graphics_ready(g) is None and "graphics" in prof.get("_user", ()) and not graphics_installable(g):
+            return _plan(how, entry, error="اخترت %s لهذه اللعبة وتعذّر تجهيزه: %s\nاختر «تلقائي» في «خصائص التشغيل»، "
+                                           "أو حاول لاحقاً." % (GRAPHICS_STACKS[g]["title"],
+                                                                 _graphics_failed(g) or "يحتاج استيراداً"))
         if graphics_ready(g) is None:
             if GRAPHICS_STACKS[g]["import"]:
                 return _plan(how, entry, error="اخترت D3DMetal لهذه اللعبة ولم يُستورد بعد: استورده من ملف Game Porting "

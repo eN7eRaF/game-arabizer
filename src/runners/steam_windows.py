@@ -529,6 +529,48 @@ def steamwin_eula_html(url):
     return re.sub(r"(?is)<(script|style|iframe)\b.*?</\1>", "", body)
 
 
+STEAMWIN_DXMT_DLLS = ("dxgi", "d3d11", "d3d10core")
+
+
+def steamwin_stack(profile, dx):
+    """طريقة رسوميات لعبة في ستيم لويندوز: DXMT إن اختيرت وهي جاهزة، وإلا DXVK الموجود في بيئة ستيم (كما كان)."""
+    return "dxmt" if graphics_pick(profile, dx) == "dxmt" and graphics_ready("dxmt") else "dxvk"
+
+
+def _steamwin_dxmt_builtin():
+    """DXMT مكتبات builtin في Wine ستيم (تحل محل d3d11 الخاص بـ Wine؛ النسخة الأصلية تُحفظ مرة بلاحقة ‎.wine-orig‎).
+    لا تغيّر الألعاب الأخرى: كل ألعاب ستيم تحمّل DXVK native من البيئة (DllOverrides العامة)، إلا التي تختار builtin."""
+    import shutil
+    d = graphics_ready("dxmt")
+    libw = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(steamwin_wine()))), "lib", "wine")
+    for arch, sub in (("x64", "x86_64-windows"), ("x32", "i386-windows")):
+        for n in STEAMWIN_DXMT_DLLS + ("winemetal",):
+            src, dst = os.path.join(d, arch, n + ".dll"), os.path.join(libw, sub, n + ".dll")
+            if not os.path.isfile(src) or not os.path.isdir(os.path.dirname(dst)):
+                continue
+            if os.path.isfile(dst) and not os.path.isfile(dst + ".wine-orig"):
+                shutil.copy2(dst, dst + ".wine-orig")
+            shutil.copy2(src, dst)
+    so = os.path.join(d, "unix", "winemetal.so")
+    if os.path.isfile(so) and os.path.isdir(os.path.join(libw, "x86_64-unix")):
+        shutil.copy2(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
+
+
+def steamwin_apply_graphics(exe_name, stack):
+    """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لملف تشغيلها؛ DXVK ← يُمسح إعدادها."""
+    wine = steamwin_wine()
+    if not wine:
+        return
+    key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % exe_name
+    env = steamwin_env()
+    if stack == "dxmt":
+        _steamwin_dxmt_builtin()
+        for n in STEAMWIN_DXMT_DLLS:
+            _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
+    else:
+        _run([wine, "reg", "delete", key, "/f"], 60, env)
+
+
 def steamwin_registered(appid):
     lfp = os.path.join(steamwin_dir(), "steamapps", "libraryfolders.vdf")
     try:

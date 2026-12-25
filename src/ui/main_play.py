@@ -231,16 +231,19 @@ def graphics_fallback(self, p, sess, gfx, why):
     """طريقة الرسوميات فشلت مع اللعبة: تُسجَّل، وتُجرَّب التالية وحدها (حتى 3 في التشغيلة). True إن أُعيد التشغيل."""
     e = lib_get(p) or {}
     tried = self.__dict__.setdefault("_gfx_tried", {}).setdefault(p, [])
-    if gfx not in tried:
-        tried.append(gfx)
+    tried.append(gfx)  # كل محاولة تُحسب (لا الطرق المختلفة فقط): حد 3 يوقف أي حلقة
     launch_history_add(p, {"graphics": gfx, "ok": False, "why": why})
     how = find_launch(e) or {}
     dx = game_dx_api(e.get("path") or p, how.get("target") or "")
     nxt = next_graphics(launch_profile(e), dx, tried)
     if not nxt:
         self._gfx_tried.pop(p, None)
+        launch_set(p, "trial", graphics="auto")
+        if "graphics" in launch_profile(e).get("_user", ()):
+            self.toast("%s لم تعمل مع هذه اللعبة" % GRAPHICS_STACKS[gfx]["title"],
+                       "اخترتها في «خصائص التشغيل» فلم أغيّرها. (%s)" % why, "warn", [], 9000)
         return False
-    launch_set(p, "auto", graphics=nxt)
+    launch_set(p, "trial", graphics=nxt)  # تجربة فقط: تُحفظ للعبة إن نجحت (graphics_confirm)
     self.toast("جرّبت %s فلم تعمل" % GRAPHICS_STACKS[gfx]["title"],
                "أشغّل «%s» الآن بـ %s. (%s)" % (e.get("name") or game_name(p), GRAPHICS_STACKS[nxt]["title"], why),
                "warn", [], 9000)
@@ -255,6 +258,7 @@ def graphics_confirm(self, p, proc):
     e = lib_get(p) or {}
     if "graphics" not in launch_profile(e).get("_user", ()):
         launch_set(p, "auto", graphics=gfx)
+    launch_set(p, "trial", graphics="auto")
     launch_history_add(p, {"graphics": gfx, "ok": True})
 
 def poll_running(self):
@@ -279,7 +283,7 @@ def poll_running(self):
             logp = sess.log
             gfx = getattr(proc, "arabizer_graphics", None)
             if gfx and not getattr(proc, "arabizer_gfx_ok", False):
-                why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit)
+                why = launch_failed(sess, proc.returncode, self._log_tail(logp, 20000) if logp else "", sess.user_quit, gfx)
                 if why and self.graphics_fallback(p, sess, gfx, why):
                     session_close(sess)
                     continue
@@ -872,11 +876,22 @@ def steamwin_play(self, p):
     if pend:
         self.steam_eula_dialog(p, e, pend)
         return
+    exe = (find_launch(dict(e, launch="direct")) or {}).get("target") or ""
+    prof = launch_profile(e)
+    dx = game_dx_api(p, exe) if exe else ""
+    if graphics_pick(prof, dx) == "dxmt" and graphics_ready("dxmt") is None:  # أسرع طريقة لم تُنزَّل بعد: مرة واحدة
+        self.resolve_need(p, "NEED_GRAPHICS:dxmt")
+        return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
     def job():
         err = None
         try:
+            if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
+                try:
+                    steamwin_apply_graphics(os.path.basename(exe), steamwin_stack(prof, dx))
+                except Exception as ex:  # noqa
+                    print("steam graphics:", ex)
             steamwin_launch(p, e["appid"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
             lib_set(p, last_played=time.time())
         except Exception as ex:  # noqa

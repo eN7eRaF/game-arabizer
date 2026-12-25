@@ -21,23 +21,18 @@ def open_launch_panel(self, p):
     # ---- الرسوميات ----
     gt = QtWidgets.QWidget()
     gl = QtWidgets.QFormLayout(gt)
-    picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx, online=False)
+    picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx)
     gcb = QtWidgets.QComboBox()
     gcb.addItem("تلقائي (المختار الآن: %s)" % GRAPHICS_STACKS[picked]["title"], "auto")
     for sid, st in GRAPHICS_STACKS.items():
-        state = "" if graphics_ready(sid) is not None else ("  — يُستورد" if st["import"] else "  — يُنزَّل عند التشغيل")
+        if st["import"] and graphics_ready(sid) is None:
+            continue  # D3DMetal: الاستيراد من Game Porting Toolkit قادم بعد التحقق من محتوى الحزمة
+        state = "" if graphics_ready(sid) is not None else "  — يُنزَّل عند التشغيل"
         gcb.addItem(st["title"] + state, sid)
     gcb.setCurrentIndex(max(0, gcb.findData(user.get("graphics", "auto"))))
     gl.addRow("طريقة الرسوميات:", gcb)
     gl.addRow("", label("DirectX في هذه اللعبة: %s" % (dx or "غير معروف"), "hint"))
 
-    def _import():
-        f, _ = QtWidgets.QFileDialog.getOpenFileName(dlg, "ملف Game Porting Toolkit من Apple", os.path.expanduser("~/Downloads"),
-                                                     "Disk image (*.dmg)")
-        if f:
-            self.install_runtime_ui(lambda pr, st: graphics_import_d3dmetal(f, pr, st), "D3DMetal",
-                                    "⏳ استيراد D3DMetal من Game Porting Toolkit...", None, title="خصائص التشغيل")
-    gl.addRow("", button("استيراد D3DMetal من Game Porting Toolkit…", "link", _import))
     tabs.addTab(gt, "الرسوميات")
     # ---- الأداء ----
     pt = QtWidgets.QWidget()

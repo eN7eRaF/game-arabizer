@@ -2,7 +2,7 @@
 # ---------------- طرق الرسوميات لألعاب ويندوز على الماك ----------------
 # كل طريقة: المكتبات التي تحل محل DirectX في بيئة اللعبة، ومن أين تُنزَّل (ملف رسمي ببصمة ثابتة)، ونسخ DirectX
 # التي تدعمها. المصادر والتراخيص: docs/superpowers/specs/2026-12-25-launch-sources.md.
-# D3DMetal (من Apple) لا يُوزَّع: اللاعب يستورده من ملف Game Porting Toolkit الذي نزّله.
+# D3DMetal (من Apple) لا يُوزَّع: يُستورد من Game Porting Toolkit (الاستيراد معطّل حتى يُتحقق من محتوى الحزمة).
 
 GRAPHICS_STACKS = {
     "dxmt": {"title": "DXMT (Metal)", "dx": {"11"}, "dlls": ("dxgi", "d3d11", "d3d10core"),
@@ -28,8 +28,8 @@ def graphics_auto_order(dx):
     """ترتيب التجربة التلقائية حسب DirectX اللعبة (الأسرع أولاً)."""
     if dx == "12":
         return ["d3dmetal", "vkd3d"]
-    if dx == "11":
-        return ["dxmt", "dxvk", "d3dmetal", "wined3d"]
+    if dx == "11":  # DXVK أولاً حتى يُجرَّب DXMT على أجهزة اللاعبين (مراجعة 5.141.0)؛ DXMT البديل الأول
+        return ["dxvk", "dxmt", "d3dmetal", "wined3d"]
     return ["wined3d"]  # DirectX 9 وما قبله: d3d9 من Wine (DXVK فوق MoltenVK ضعيف مع DirectX 9)
 
 
@@ -53,15 +53,6 @@ def graphics_ready(stack):
     return d if ok else None
 
 
-def graphics_online():
-    import socket
-    try:
-        socket.create_connection(("github.com", 443), timeout=3).close()
-        return True
-    except OSError:
-        return False
-
-
 def _graphics_failed(stack, msg=None):
     p = os.path.join(CACHE_DIR, "graphics", "failed.json")
     try:
@@ -82,22 +73,21 @@ def _graphics_failed(stack, msg=None):
     return msg
 
 
-def graphics_pick(profile, dx, online=None):
-    """الطريقة لهذه اللعبة: اختيار اللاعب إن وُجد، وإلا أول طريقة في الترتيب جاهزة أو قابلة للتنزيل الآن
-    (D3DMetal لا يُختار تلقائياً قبل استيراده، وما فشل تنزيله اليوم يُتخطّى)."""
+def graphics_installable(stack):
+    """جاهزة، أو تُنزَّل (لها مصدر ولم يفشل تنزيلها اليوم). D3DMetal لا يُنزَّل أبداً."""
+    st = GRAPHICS_STACKS.get(stack)
+    if not st:
+        return False
+    return graphics_ready(stack) is not None or bool(st["url"] and not _graphics_failed(stack))
+
+
+def graphics_pick(profile, dx):
+    """الطريقة لهذه اللعبة: اختيار اللاعب، أو ما اختاره البرنامج لها من قبل وما زال ممكناً، وإلا أول طريقة ممكنة
+    في الترتيب. لا فحص للشبكة: طريقة تُنزَّل تصير NEED_GRAPHICS، وفشل تنزيلها يُتذكّر يوماً فتُتخطّى."""
     g = (profile or {}).get("graphics") or "auto"
-    if g in GRAPHICS_STACKS and ("graphics" in (profile or {}).get("_user", ()) or graphics_ready(g) is not None):
-        return g  # اختيار اللاعب، أو ما نجح مع هذه اللعبة من قبل وما زال جاهزاً
-    for st in graphics_auto_order(dx):
-        if graphics_ready(st) is not None:
-            return st
-        if not GRAPHICS_STACKS[st]["url"] or _graphics_failed(st):
-            continue
-        if online is None:
-            online = graphics_online()
-        if online:
-            return st
-    return "wined3d"
+    if g in GRAPHICS_STACKS and ("graphics" in (profile or {}).get("_user", ()) or graphics_installable(g)):
+        return g
+    return next((st for st in graphics_auto_order(dx) if graphics_installable(st)), "wined3d")
 
 
 def graphics_install(stack, progress=None, step=print):
@@ -152,33 +142,14 @@ def graphics_install(stack, progress=None, step=print):
             pass
 
 
-def graphics_import_d3dmetal(dmg_path, progress=None, step=print):
-    """ينسخ من ملف Game Porting Toolkit (‎.dmg‎ الذي نزّله اللاعب من Apple): Wine الخاص به وD3DMetal. لا تنزيل أبداً."""
-    import shutil
-    import subprocess
-    import tempfile
-    if not os.path.isfile(dmg_path) or not dmg_path.lower().endswith(".dmg"):
-        raise RuntimeError("اختر ملف Game Porting Toolkit بصيغة ‎.dmg‎")
-    mnt = tempfile.mkdtemp(prefix="gptk-")
-    step("⏳ فتح ملف Game Porting Toolkit...")
-    r = subprocess.run(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mnt, dmg_path],
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode != 0:
-        raise RuntimeError("تعذر فتح الملف: %s" % (r.stderr.strip() or "hdiutil"))
+def graphics_prepare_safe(stack, wine):
+    """graphics_prepare_wine بلا أن يمنع اللعبة: Wine للقراءة فقط أو نسخ فشل ← DXVK (كما كان قبل 5.141.0)."""
     try:
-        redist = next((os.path.join(a, d) for a, ds, _ in os.walk(mnt) for d in ds if d == "redist"), None)
-        lib = os.path.join(redist or "", "lib")
-        if not redist or not os.path.isdir(os.path.join(lib, "external")):
-            raise RuntimeError("لم أجد D3DMetal داخل الملف (redist/lib/external)")
-        out = graphics_dir("d3dmetal")
-        shutil.rmtree(out, ignore_errors=True)
-        step("⏳ نسخ D3DMetal...")
-        subprocess.run(["/usr/bin/ditto", redist, out], check=True, timeout=900)
-        if graphics_ready("d3dmetal") is None:
-            raise RuntimeError("الملف لا يحتوي Wine الخاص بـ Game Porting Toolkit (wine/bin/wine)")
-        return out
-    finally:
-        subprocess.run(["/usr/bin/hdiutil", "detach", mnt, "-quiet"], capture_output=True, timeout=120)
+        graphics_prepare_wine(stack, wine)
+        return stack
+    except Exception as e:  # noqa
+        print("graphics prepare:", e)
+        return "dxvk" if stack == "dxmt" else stack
 
 
 def graphics_prepare_wine(stack, wine):
@@ -194,4 +165,6 @@ def graphics_prepare_wine(stack, wine):
         dst = os.path.join(libw, sub, os.path.basename(src))
         if os.path.isfile(src) and os.path.isdir(os.path.dirname(dst)) and (
                 not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src)):
-            shutil.copy2(src, dst)
+            tmp = "%s.%d.tmp" % (dst, os.getpid())  # لعبتان معاً لا تتركان ملفاً نصف منسوخ
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
