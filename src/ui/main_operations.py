@@ -1214,8 +1214,9 @@ def remove_patch_ui(self, p, pid, name):
     if self.game_path == p:
         self.open_game(p)
 
-def watch_external(self, p, tries=0):
-    """لعبة يشغّلها GameHub/Steam: نتابع عمليتها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها."""
+def watch_external(self, p, tries=0, max_tries=40):
+    """لعبة يشغّلها GameHub/Steam: نتابع عمليتها لنعرض «إنهاء اللعبة» ثم نعيد الزر بعد إغلاقها.
+    ستيم لويندوز يحتاج أطول (يبدأ ستيم ثم اللعبة داخل Wine): max_tries=100 (5 دقائق)."""
     if not hasattr(self, "ext_running"):
         self.ext_running = {}
 
@@ -1233,7 +1234,7 @@ def watch_external(self, p, tries=0):
                         self.ext_t0[p] = time.time()
                     if self.game_path == p:
                         self.set_play_state(p, "running")
-                    QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, 0))
+                    QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, 0, max_tries))
                 elif p in self.ext_running:  # انتهت اللعبة
                     del self.ext_running[p]
                     t0 = getattr(self, "ext_t0", {}).pop(p, None)
@@ -1242,8 +1243,8 @@ def watch_external(self, p, tries=0):
                         lib_set(p, playtime=(e.get("playtime") or 0) + (time.time() - t0), last_played=time.time())
                     if self.game_path == p:
                         self.set_play_state(p, "idle")
-                elif tries < 40:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين
-                    QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, tries + 1))
+                elif tries < max_tries:  # ما زالت تبدأ (GameHub يجهّزها): نعيد الفحص حتى دقيقتين
+                    QtCore.QTimer.singleShot(3000, lambda: self.watch_external(p, tries + 1, max_tries))
                 elif self.game_path == p:
                     self.set_play_state(p, "idle")
             except RuntimeError:

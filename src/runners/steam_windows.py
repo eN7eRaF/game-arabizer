@@ -395,6 +395,138 @@ def steamwin_shutdown():
     _run([os.path.join(os.path.dirname(cmd[0]), "wineserver"), "-w"], 90, env)
 
 
+_EULA_RE = re.compile(rb"\x01....(\d+_eula_\d+)\x00\x01....([^\x00]*)\x00\x01....(https?://[^\x00]+)\x00\x02....(....)", re.S)
+
+
+def steamwin_eulas(appid):
+    """اتفاقيات الاستخدام التي يطلبها الناشر قبل اللعب، من ذاكرة ستيم المحلية (appcache/appinfo/*.vdf):
+    [{id, name, url, version}]. لعبة لم يجلب ستيم بياناتها بعد: [] (فيعرض ستيم نافذته كما كان)."""
+    import struct
+    d = os.path.join(steamwin_dir(), "appcache", "appinfo")
+    files = [os.path.join(d, n) for n in os.listdir(d)] if os.path.isdir(d) else []
+    old = os.path.join(steamwin_dir(), "appcache", "appinfo.vdf")
+    if os.path.isfile(old):
+        files.append(old)
+    key, out, seen = ("%s_eula_" % appid).encode(), [], set()
+    for fp in files:
+        try:
+            with open(fp, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if key not in data:
+            continue
+        for m in _EULA_RE.finditer(data):
+            eid = m.group(1).decode("ascii", "replace")
+            if not eid.startswith("%s_eula_" % appid) or eid in seen:
+                continue
+            seen.add(eid)
+            out.append({"id": eid, "name": m.group(2).decode("utf-8", "replace"),
+                        "url": m.group(3).decode("utf-8", "replace"),
+                        "version": str(struct.unpack("<i", m.group(4))[0])})
+    return out
+
+
+def _steamwin_localconfig():
+    sid = steamwin_logged_in()
+    if not sid:
+        return ""
+    try:
+        acc = int(sid) - 76561197960265728
+    except ValueError:
+        return ""
+    return os.path.join(steamwin_dir(), "userdata", str(acc), "config", "localconfig.vdf")
+
+
+def _steamwin_app_block(text, appid):
+    """(بداية محتوى كتلة التطبيق، إزاحتها) داخل apps في localconfig، أو None."""
+    m = re.search(r'\n(\t+)"apps"\n\1\{\n', text)
+    if not m:
+        return None
+    ind = m.group(1) + "\t"
+    a = re.compile(r'\n%s"%s"\n%s\{\n' % (ind, re.escape(str(appid)), ind)).search(text, m.end() - 1)
+    end = re.compile(r'\n%s\}\n' % m.group(1)).search(text, m.end())  # نهاية apps
+    if a and (not end or a.start() < end.start()):
+        return a.end(), ind + "\t"
+    return m.end(), None, ind
+
+
+def steamwin_eula_pending(appid):
+    """الاتفاقيات التي لم يوافق عليها اللاعب بإصدارها الحالي."""
+    eulas = steamwin_eulas(appid)
+    if not eulas:
+        return []
+    try:
+        with open(_steamwin_localconfig(), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    done = dict(re.findall(r'"(%s_eula_\d+)"\s+"(\d+)"' % re.escape(str(appid)), text))
+    return [e for e in eulas if done.get(e["id"]) != e["version"]]
+
+
+def steamwin_running():
+    import subprocess
+    try:
+        r = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa
+        return False
+    return any(re.search(r"[\\/]steam\.exe\b", ln, re.I) and "steamwebhelper" not in ln.lower()
+               for ln in (r.stdout or "").splitlines())
+
+
+def steamwin_eula_accept(appid, eulas):
+    """وافق اللاعب في برنامجنا: تُكتب موافقته في إعدادات حسابه في ستيم كما يكتبها ستيم نفسه
+    ("<appid>_eula_N" "<الإصدار>")، فلا تظهر نافذة ستيم. ستيم يكتب هذا الملف من ذاكرته، فيُغلق أولاً إن كان يعمل."""
+    path = _steamwin_localconfig()
+    if not path or not os.path.isfile(path):
+        raise RuntimeError("لم أجد إعدادات حسابك في ستيم")
+    if steamwin_running():
+        steamwin_shutdown()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    for e in eulas:
+        pat = re.compile(r'("%s"\s+")(\d+)(")' % re.escape(e["id"]))
+        if pat.search(text):
+            text = pat.sub(lambda m: m.group(1) + e["version"] + m.group(3), text)
+            continue
+        blk = _steamwin_app_block(text, appid)
+        if not blk:
+            raise RuntimeError("صيغة إعدادات ستيم غير متوقعة")
+        if blk[1]:  # كتلة اللعبة موجودة
+            at, ind = blk
+            text = text[:at] + '%s"%s"\t\t"%s"\n' % (ind, e["id"], e["version"]) + text[at:]
+        else:  # أول مرة: كتلة جديدة للعبة في أول apps
+            at, ind = blk[0], blk[2]
+            text = text[:at] + '%s"%s"\n%s{\n%s\t"%s"\t\t"%s"\n%s}\n' % (
+                ind, appid, ind, ind, e["id"], e["version"], ind) + text[at:]
+    tmp = path + ".arabizer.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    return True
+
+
+def steamwin_eula_html(url):
+    """نص الاتفاقية من صفحة ستيم نفسها (div#eula_content) بلا سكربتات."""
+    if "store.steampowered.com" not in url:
+        raise RuntimeError("رابط اتفاقية غير معروف")
+    raw = _http_raw(url.replace("//eula", "/eula"), timeout=30)
+    html = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    i = html.find('id="eula_content"')
+    if i < 0:
+        raise RuntimeError("لم أجد نص الاتفاقية")
+    body = html[html.find(">", i) + 1:]
+    depth, pos = 1, 0
+    for m in re.finditer(r"<(/?)div\b", body, re.I):
+        depth += -1 if m.group(1) else 1
+        if depth == 0:
+            pos = m.start()
+            break
+    body = body[:pos] if pos else body
+    return re.sub(r"(?is)<(script|style|iframe)\b.*?</\1>", "", body)
+
+
 def steamwin_registered(appid):
     lfp = os.path.join(steamwin_dir(), "steamapps", "libraryfolders.vdf")
     try:

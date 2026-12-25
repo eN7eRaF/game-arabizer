@@ -575,12 +575,46 @@ def drive():
             w.steamwin_play(_ug)
             yield 400
             assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880")], _calls  # معالج الدخول صفحة 3
+            # اتفاقية الناشر في برنامجنا: «أوافق وألعب» تحفظ الموافقة ثم تُشغَّل اللعبة (بلا نافذة ستيم)
+            _eo = {n_: getattr(app_mod, n_) for n_ in ("steamwin_eula_pending", "steamwin_eula_html",
+                                                       "steamwin_eula_accept")}
+            _acc = []
+            _eu = [{"id": "1229880_eula_0", "name": "Test EULA", "url": "https://store.steampowered.com/eula/x",
+                    "version": "2"}]
+            app_mod.steamwin_eula_pending = lambda a_: [] if _acc else _eu
+            app_mod.steamwin_eula_html = lambda u_: "<p>The following <b>Terms</b></p>"
+            app_mod.steamwin_eula_accept = lambda a_, e_: _acc.append((a_, [x["id"] for x in e_]))
+            _we = w.watch_external
+            w.watch_external = lambda p_, t_=0, m_=40: _calls.append(("watch", t_, m_))
+            try:
+                del _calls[:]
+                w.steamwin_play(_ug)
+                yield 300
+                _dlg, _view, _okb = w._eula_dlg
+                assert _dlg.isVisible() and "Terms" in _view.toPlainText(), _view.toPlainText()[:200]
+                assert _calls == [], _calls  # لا تشغيل قبل الموافقة
+                _okb.click()
+                for _ in range(30):
+                    if _calls:
+                        break
+                    yield 100
+                assert _acc == [("1229880", ["1229880_eula_0"])], _acc
+                assert _calls[0] == ("launch", "1229880"), _calls
+                for _ in range(20):
+                    if ("watch", 0, 100) in _calls:
+                        break
+                    yield 100
+                assert ("watch", 0, 100) in _calls, _calls  # يتابع عملية اللعبة: «إنهاء اللعبة» ووقت اللعب
+            finally:
+                del w.watch_external
+                for n_, f_ in _eo.items():
+                    setattr(app_mod, n_, f_)
         finally:
             for n_, f_ in _orig.items():
                 setattr(app_mod, n_, f_)
             w.install_runtime_ui = _iru
             app_mod.lib_remove(_ug)
-        ok("✔ ستيم لويندوز: تثبيت ← دخول ← تشغيل اللعبة من ستيم")
+        ok("✔ ستيم لويندوز: تثبيت ← دخول ← اتفاقية الناشر في برنامجنا ← تشغيل اللعبة من ستيم")
         # مكوّن إضافي فشل تثبيته (DirectX أبريل 2006 لا يطابق): إشعار بلا نافذة، واللعبة تعمل
         _ran = []
 
