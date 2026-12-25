@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.141.0"
+VERSION = "5.142.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.142.0", "date": "2026-12-25", "items": [
+        "بداية الواجهة الجديدة: ألوان أهدأ وأغمق، وزوايا وأحجام خط من مقاس واحد في البرنامج كله بدل مقاسات متفرقة.",
+        "الشريط الجانبي أنحف وصفوفه أرتب، وانتقال الصفحات والنوافذ بحركة واحدة أنعم.",
+        "هذه المرحلة الأولى من خمس. الأقسام نفسها لم تتغير بعد: فصل «العمليات» إلى «التنزيلات» و«الترجمة» في الإصدار القادم.",
+    ]},
     {"v": "5.141.0", "date": "2026-12-25", "rearabize": True, "items": [
         "طرق رسوميات جديدة لألعاب ويندوز على الماك: DXMT (فوق Metal مباشرة) لألعاب DirectX 10 و11، وVKD3D-Proton (تجريبي) لألعاب DirectX 12 التي كانت لا تعمل في المشغّل المدمج. تعمل في المشغّل المدمج وفي ألعاب ستيم لويندوز.",
         "إن لم تعمل اللعبة بطريقة رسوميات (خطأ رسوميات، أو أُغلقت فوراً بطريقة جديدة)، يجرّب البرنامج الطريقة التالية وحده ويخبرك، ويحفظ للعبة ما نجح فقط. DXVK يبقى الافتراضي حتى نتأكد من DXMT على أجهزتكم.",
@@ -35642,6 +35647,54 @@ def tk_gui():
 
 
 # =====================================================================
+# لغة التصميم: المصدر الوحيد لقيم الواجهة (الألوان، الزوايا، أحجام الخط، المسافات، الحركة)
+# الوثيقة: docs/superpowers/specs/2026-12-25-ui-redesign-design.md. لا تُكتب قيمة من هذه في صفحة مباشرة.
+# =====================================================================
+DS_RADIUS = (8, 12, 16)  # العناصر، البطاقات والأغلفة، النوافذ ورأس اللعبة. 20 فأكثر = دائرة أو شريحة كاملة
+DS_RADIUS_OK = (0, 3, 4) + DS_RADIUS  # 3 لخطوط التقدّم والتمرير، 4 للشارات الصغيرة
+DS_FONT = (12, 13, 14, 16, 20, 26)  # الشرح، عنوان المجموعة، النص، عنوان النافذة، عنوان الصفحة، عنوان اللعبة. 30 فأكثر = أرقام العرض
+DS_SPACE = (4, 8, 12, 16, 20, 24, 32)
+DS_RAIL_W = 200  # الشريط الجانبي بأسماء الأقسام
+DS_NAV_H = 36  # صف القسم في الشريط
+DS_MOTION = {"fast": 150, "base": 200, "dialog": 350, "page": 420}  # تمرير وضغط، رفع ومفاتيح، نافذة، دخول صفحة
+DS_PAGE_RISE = 6  # صعود الصفحة عند دخولها (بكسل)
+
+DS_PALETTE = {
+    # السطوح: side الشريط، bg الخلفية، panel البطاقة، panel2 المرفوع والنافذة، panel3 ما فوقه.
+    # النص أبيض بثلاث درجات على الخلفية: text 92%، muted 62%، faint 40%. الحدود 7% و11%.
+    "dark": dict(bg="#141414", side="#101011", panel="#1C1D1F", panel2="#242527", panel3="#2E2F32",
+                 text="#EBEBEB", muted="#A6A6A6", faint="#727272", border="#242424", border2="#2E2F32",
+                 accent="#E0BC72", accent2="#ECCB88", on_accent="#1A1408", sel="#2A2A2C",
+                 ok="#8CCB9B", warn="#F2C94C", bad="#FF8A75", info="#A6A6A6",
+                 okbg="#242527", warnbg="#242527", infobg="#242527", badbg="#2E1C1C",
+                 track="#2E2F32", wait="#3A3B3E"),
+    "light": dict(bg="#f4f5f8", side="#ffffff", panel="#ffffff", panel2="#eceef3", panel3="#e2e5ec",
+                  text="#15171d", muted="#5f6575", faint="#6B7180", border="#dcdfe7", border2="#cfd3dd",
+                  accent="#1fa971", accent2="#17945f", on_accent="#ffffff", sel="#dff3ea",
+                  ok="#1f9d61", warn="#b26b00", bad="#c93c3c", info="#3346b8",
+                  okbg="#dff3ea", warnbg="#fbefd9", infobg="#e3e8ff", badbg="#fbe1e1",
+                  track="#DCDFE7", wait="#B4BAC6"),
+}
+
+
+def ds_palette(theme):
+    """نسخة من ألوان المظهر («light» أو الداكن)، يضيف إليها `qss` لون التمييز وما يُشتق منه."""
+    return dict(DS_PALETTE["light" if theme == "light" else "dark"])
+
+
+def ds_radius(px):
+    """أقرب زاوية من السلّم لا تزيد على المطلوب (الزاوية الأكبر من نصف العنصر يتجاهلها Qt)."""
+    if px >= 20:
+        return px
+    return max([r for r in DS_RADIUS_OK if r <= px] or [0])
+
+
+def ds_font(px):
+    """أقرب حجم خط من السلّم؛ أرقام العرض (30 فأكثر) كما هي."""
+    if px >= 30:
+        return px
+    return min(DS_FONT, key=lambda f: (abs(f - px), f))
+# =====================================================================
 # 10) الواجهة الحديثة (Qt / PySide6) — تعرض العربية بشكل صحيح على كل الأنظمة ومنها Steam Deck
 # =====================================================================
 CFG_PATH = os.path.join(os.path.expanduser("~"), ".game_arabizer.json")
@@ -35760,7 +35813,7 @@ def job_eta_text(elapsed, done, total):
 
 
 ACCENTS = {  # ألوان التمييز: (داكن، داكن فاتح، خلفية النجاح الداكنة، فاتح، فاتح غامق، خلفية النجاح الفاتحة)
-    "gold": ("#D7B46A", "#E2C586", "#24272E", "#8F6B1F", "#785916", "#F4EAD3"),
+    "gold": ("#E0BC72", "#ECCB88", "#242527", "#8F6B1F", "#785916", "#F4EAD3"),
     "mint": ("#7FE3C9", "#9BEBD6", "#22302C", "#1fa971", "#17945f", "#dff3ea"),
     "violet": ("#B8A4FF", "#CBBCFF", "#2A2536", "#7C5CE0", "#6A49D1", "#ECE6FF"),
     "blue": ("#8CC8FF", "#A9D6FF", "#1F2A36", "#2F7BE0", "#2468C4", "#E1EDFC"),
@@ -35771,19 +35824,7 @@ ACCENT_NAMES = {"gold": "ذهبي", "mint": "نعناعي", "violet": "بنفس�
 
 
 def qss(theme, accent=None):
-    if theme == "light":
-        c = dict(bg="#f4f5f8", panel="#ffffff", panel2="#eceef3", text="#15171d", muted="#5f6575",
-                 border="#dcdfe7", accent="#1fa971", accent2="#17945f", ok="#1f9d61", warn="#b26b00", bad="#c93c3c",
-                 sel="#dff3ea", on_accent="#ffffff", side="#ffffff", okbg="#dff3ea", warnbg="#fbefd9", infobg="#e3e8ff",
-                 info="#3346b8", badbg="#fbe1e1", panel3="#e2e5ec", border2="#cfd3dd")
-    else:
-        # مقاييس «السهل الممتنع»: panel = السطح، panel2 = المرفوع، border وborder2 = الخطان، accent = لون التعريب
-        c = dict(bg="#191B20", panel="#20232A", panel2="#24272E", text="#EEEDEA", muted="#9197A3",
-                 border="#2A2D35", accent="#D7B46A", accent2="#E2C586", ok="#8CCB9B", warn="#F2C94C", bad="#F0A8A8",
-                 sel="#2A2D35", on_accent="#191B20", side="#191B20", okbg="#24272E", warnbg="#24272E", infobg="#24272E",
-                 info="#9197A3", badbg="#2E1C1C", panel3="#33373F", border2="#33373F")
-    c.update(faint="#6B7180", track="#DCDFE7", wait="#B4BAC6") if theme == "light" else \
-        c.update(faint="#7E8491", track="#2E3139", wait="#3A3E47")  # التلميحات، ومسار خط التقدّم، وخط الانتظار
+    c = ds_palette(theme)  # السطوح والنص والحدود من لغة التصميم
     a = ACCENTS.get(accent) or ACCENTS["gold"]
     if theme == "light":
         c.update(accent=a[3], accent2=a[4], sel=a[5], okbg=a[5])
@@ -35824,7 +35865,7 @@ def qss(theme, accent=None):
     * { color: %(text)s; }
     QMainWindow, QWidget#root { background: %(bg)s; }
     QFrame#sidebar { background: %(side)s; border-left: 1px solid %(border)s; }
-    QToolButton#nav { border: none; border-radius: 12px; padding: 8px 2px; font-size: 11px; color: %(muted)s;
+    QToolButton#nav { border: none; border-radius: 12px; padding: 8px 2px; font-size: 12px; color: %(muted)s;
                       background: transparent; }
     QToolButton#nav:hover { background: %(panel2)s; color: %(text)s; }
     QToolButton#nav:checked { background: %(panel2)s; color: %(text)s; font-weight: 500; }
@@ -35833,14 +35874,14 @@ def qss(theme, accent=None):
     QLabel#heroKicker { color: %(accent)s; font-size: 13px; font-weight: 600; background: transparent; }
     QLabel#heroTitle { color: #FFFFFF; font-size: 30px; font-weight: 300; background: transparent; }
     QLabel#heroMeta { color: #C9CDD6; font-size: 13px; background: transparent; }
-    QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 10px;
+    QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 8px;
                            padding: 8px 14px; }
-    QPushButton#ghost { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537; border-radius: 14px;
-                        padding: 14px 20px; font-size: 15px; }
+    QPushButton#ghost { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537; border-radius: 12px;
+                        padding: 14px 20px; font-size: 14px; }
     QToolButton#ghostMore { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537;
-                            border-radius: 14px; padding: 12px 16px; font-size: 18px; font-weight: 600; }
+                            border-radius: 12px; padding: 12px 16px; font-size: 20px; font-weight: 600; }
     QToolButton#ghostMore::menu-indicator { image: none; }
-    QLabel#pill { border-radius: 13px; padding: 4px 10px; font-size: 12px; background: %(panel2)s; color: %(muted)s; }
+    QLabel#pill { border-radius: 12px; padding: 4px 10px; font-size: 12px; background: %(panel2)s; color: %(muted)s; }
     QLabel#pill[tone="ok"] { background: %(okbg)s; color: %(ok)s; }
     QLabel#pill[tone="warn"] { background: %(warnbg)s; color: %(warn)s; }
     QLabel#pill[tone="info"] { background: %(infobg)s; color: %(info)s; }
@@ -35850,29 +35891,29 @@ def qss(theme, accent=None):
     QPushButton#chipBtn { border-radius: 16px; padding: 6px 16px; background: %(panel)s; border: 1px solid %(border)s; }
     QPushButton#chipBtn:checked { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
-                      padding: 10px 16px; font-size: 15px; color: %(muted)s; }
+                      padding: 10px 16px; font-size: 14px; color: %(muted)s; }
     QPushButton#tab:checked { color: %(text)s; border-bottom: 2px solid %(text)s; font-weight: 500; }
-    QPushButton#flat { background: transparent; border: none; text-align: left; padding: 10px 12px; border-radius: 10px; }
+    QPushButton#flat { background: transparent; border: none; text-align: left; padding: 10px 12px; border-radius: 8px; }
     QPushButton#flat:hover { background: %(panel2)s; }
     QFrame#stat { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QLabel#statVal { font-size: 22px; font-weight: 300; }
+    QLabel#statVal { font-size: 20px; font-weight: 300; }
     QRadioButton#runOpt { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; padding: 12px; }
     QRadioButton#runOpt:checked { background: %(sel)s; border-color: %(accent)s; }
     QFrame#tile2 { background: transparent; border: none; }
-    QLabel#tileCover { border-radius: 14px; }
+    QLabel#tileCover { border-radius: 12px; }
     QLabel#tileName { font-size: 14px; font-weight: 500; }
-    QPushButton#nav { text-align: right; padding: 12px 18px; border: none; border-radius: 10px;
-                      font-size: 15px; background: transparent; }
+    QPushButton#nav { text-align: right; padding: 12px 18px; border: none; border-radius: 8px;
+                      font-size: 14px; background: transparent; }
     QPushButton#nav:hover { background: %(panel2)s; }
     QPushButton#nav:checked { background: %(sel)s; color: %(text)s; font-weight: 600; }
     QLabel#brand { font-size: 20px; font-weight: 600; padding: 18px 12px 6px 12px; }
     QLabel#brandSub { color: %(muted)s; padding: 0 12px 16px 12px; }
     QLabel#h1 { font-size: 26px; font-weight: 300; }
-    QLabel#h2 { font-size: 17px; font-weight: 500; }
-    QLabel#h3 { font-size: 15px; font-weight: 500; padding-top: 8px; }
+    QLabel#h2 { font-size: 16px; font-weight: 500; }
+    QLabel#h3 { font-size: 14px; font-weight: 500; padding-top: 8px; }
     QLabel#muted { color: %(muted)s; }
     QFrame#card { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QFrame#drop { background: %(panel)s; border: 2px dashed %(accent)s; border-radius: 18px; }
+    QFrame#drop { background: %(panel)s; border: 2px dashed %(accent)s; border-radius: 16px; }
     QFrame#drop[hover="true"] { background: %(sel)s; }
     /* ---- الأزرار الأربعة: ذهبي (التعريب والتشغيل)، أبيض (أضف واحفظ)، ثانوي بحدّ فقط، وهادئ بنص فقط ---- */
     QPushButton { background: transparent; color: %(text)s; border: 1px solid %(border2)s; border-radius: 12px;
@@ -35887,7 +35928,7 @@ def qss(theme, accent=None):
         background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
     QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
         background: %(accent2)s; border-color: %(accent2)s; }
-    QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 17px; }
+    QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 16px; }
     QPushButton#white { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#white:hover { background: %(muted)s; border-color: %(muted)s; }
     QPushButton#white::menu-indicator { image: none; }
@@ -35905,25 +35946,25 @@ def qss(theme, accent=None):
                           border-radius: 12px; padding: 8px 12px; selection-background-color: %(accent)s; }
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus { border-color: %(accent)s; }
     QComboBox QAbstractItemView { background: %(panel)s; selection-background-color: %(sel)s; }
-    QProgressBar { background: %(panel2)s; border: none; border-radius: 6px; height: 12px; text-align: center; }
-    QProgressBar::chunk { background: %(accent)s; border-radius: 6px; }
+    QProgressBar { background: %(panel2)s; border: none; border-radius: 4px; height: 12px; text-align: center; }
+    QProgressBar::chunk { background: %(accent)s; border-radius: 4px; }
     QTableView { background: %(panel)s; alternate-background-color: %(panel2)s; border: 1px solid %(border)s;
-                 border-radius: 10px; gridline-color: %(border)s; selection-background-color: %(sel)s;
+                 border-radius: 8px; gridline-color: %(border)s; selection-background-color: %(sel)s;
                  selection-color: %(text)s; }
     QHeaderView::section { background: %(panel2)s; border: none; padding: 8px; font-weight: 600; }
-    QLabel#badge { padding: 3px 10px; border-radius: 10px; background: %(panel2)s; color: %(muted)s; }
-    QLabel#badgeBig { padding: 3px 10px; border-radius: 10px; background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
+    QLabel#badge { padding: 3px 10px; border-radius: 8px; background: %(panel2)s; color: %(muted)s; }
+    QLabel#badgeBig { padding: 3px 10px; border-radius: 8px; background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
     QScrollArea { border: none; background: transparent; }
     QToolTip { background: %(panel)s; border: 1px solid %(border)s; padding: 6px; }
     QListWidget#grid { background: transparent; border: none; }
     QListWidget#grid::item { background: transparent; border: none; }
     QListWidget#grid::item:hover, QListWidget#grid::item:selected { background: transparent; }
-    QFrame#tile { background: %(panel)s; border: 1px solid %(border)s; border-radius: 14px; }
+    QFrame#tile { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#tile:hover { border: 2px solid %(accent)s; }
-    QFrame#addTile { background: transparent; border: 2px dashed %(border)s; border-radius: 14px; }
+    QFrame#addTile { background: transparent; border: 2px dashed %(border)s; border-radius: 12px; }
     QFrame#addTile:hover { border-color: %(accent)s; background: %(panel)s; }
     QLabel#tileName { font-size: 14px; font-weight: 600; }
-    QLabel#chip { background: rgba(0,0,0,0.62); color: white; border-radius: 9px; padding: 3px 9px; font-size: 11px; }
+    QLabel#chip { background: rgba(0,0,0,0.62); color: white; border-radius: 8px; padding: 3px 9px; font-size: 12px; }
     QToolButton#more { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 8px 12px;
                        font-size: 14px; }
     QToolButton#more:hover { background: %(panel2)s; }
@@ -35943,31 +35984,31 @@ def qss(theme, accent=None):
     QFrame#railJob { background: transparent; }
     QLabel#railJobTxt { color: %(muted)s; font-size: 13px; }
     QLabel#railJobName { font-size: 13px; font-weight: 500; }
-    QToolButton#nav { border: none; border-radius: 10px; background: transparent; padding: 0; }
+    QToolButton#nav { border: none; border-radius: 8px; background: transparent; padding: 0; }
     QToolButton#nav:hover { background: %(panel2)s; }
     QToolButton#nav:checked { background: transparent; }
-    QLabel#railName { color: %(text)s; font-size: 17px; font-weight: 600; }
+    QLabel#railName { color: %(text)s; font-size: 16px; font-weight: 600; }
     QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
-    QLabel#toastIcon { background: %(okbg)s; border-radius: 17px; }
+    QLabel#toastIcon { background: %(okbg)s; border-radius: 16px; }
     QLabel#toastIcon[tone="warn"] { background: %(warnbg)s; }
     QLabel#toastIcon[tone="bad"] { background: %(badbg)s; }
     QLabel#toastTitle { font-size: 14px; font-weight: 600; background: transparent; }
     QLabel#toastBody { font-size: 12px; color: %(muted)s; background: transparent; }
-    QPushButton#toastBtnMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 10px;
+    QPushButton#toastBtnMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 8px;
                                padding: 5px 12px; font-weight: 600; }
     QPushButton#toastBtnMain:hover { background: %(accent2)s; }
-    QPushButton#toastBtn { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 10px; padding: 5px 12px; }
+    QPushButton#toastBtn { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 8px; padding: 5px 12px; }
     QPushButton#toastBtn:hover { background: %(panel3)s; }
-    QToolButton#toastX { background: transparent; border: none; border-radius: 11px; }
+    QToolButton#toastX { background: transparent; border: none; border-radius: 8px; }
     QToolButton#toastX:hover { background: %(panel2)s; }
     QLabel#infoSub { color: %(muted)s; font-size: 13px; background: transparent; }
     QWidget#onbShade { background: rgba(0,0,0,0.62); }
     QFrame#onbCard { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 24px; }
     QLabel#onbIcon { background: %(accent)s; color: %(on_accent)s; border-radius: 22px; font-size: 32px; font-weight: 600; }
-    QLabel#onbTitle { font-size: 22px; font-weight: 600; background: transparent; }
+    QLabel#onbTitle { font-size: 20px; font-weight: 600; background: transparent; }
     QLabel#onbBody { font-size: 14px; color: %(muted)s; background: transparent; }
     QFrame#onbDot { background: %(panel3)s; border-radius: 3px; }
     QFrame#onbDot[on="true"] { background: %(accent)s; }
@@ -35977,33 +36018,33 @@ def qss(theme, accent=None):
     QToolButton#progBtn { background: %(panel2)s; border: 1px solid %(border)s;
                                                      border-radius: 16px; }
     QToolButton#progBtn:hover { background: %(panel3)s; border-color: %(border2)s; }
-    QPushButton#progLink { background: transparent; border: none; color: %(muted)s; font-size: 11px; padding: 0; }
+    QPushButton#progLink { background: transparent; border: none; color: %(muted)s; font-size: 12px; padding: 0; }
     QPushButton#progLink:hover { color: %(accent)s; }
-    QLabel#logo { border-radius: 13px; font-size: 19px; }
-    QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 9px;
-                          font-size: 17px; font-weight: 600; padding: 0; }
+    QLabel#logo { border-radius: 12px; font-size: 20px; }
+    QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 8px;
+                          font-size: 16px; font-weight: 600; padding: 0; }
     QFrame#spotPanel { background: %(glass)s; border: 1px solid rgba(255,255,255,0.10); border-radius: 22px; }
     QLineEdit#spotEdit { background: transparent; border: none; font-size: 20px; padding: 6px 4px; }
-    QLabel#spotHdr { font-size: 17px; font-weight: 500; }
-    QPushButton#spotChip { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 15px;
+    QLabel#spotHdr { font-size: 16px; font-weight: 500; }
+    QPushButton#spotChip { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px;
                            padding: 6px 14px; font-size: 13px; }
     QPushButton#spotChip:hover { background: %(panel3)s; border-color: %(muted)s; }
     QPushButton#spotLink { background: transparent; border: none; color: %(muted)s; font-size: 13px; padding: 4px 6px; }
     QPushButton#spotLink:hover { color: %(text)s; }
     QFrame#spotRow { border-radius: 12px; background: transparent; }
     QFrame#spotRow:hover, QFrame#spotRow[sel="true"] { background: %(panel2)s; }
-    QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 10px; background: transparent; padding: 8px 12px;
-                            font-size: 15px; color: %(muted)s; text-align: left; }
+    QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 8px 12px;
+                            font-size: 14px; color: %(muted)s; text-align: left; }
     QPushButton#setNavBtn:hover { color: %(text)s; }
     QPushButton#setNavBtn:checked { background: transparent; color: %(text)s; }
-    QFrame#slidePill { background: %(panel2)s; border: none; border-radius: 10px; }
+    QFrame#slidePill { background: %(panel2)s; border: none; border-radius: 8px; }
     QPushButton#setNavBtn:focus:!checked { border-color: %(border2)s; }
     QFrame#setNav { background: transparent; border: none; }
     QFrame#setCard { background: transparent; border: none; }
     QFrame#setRow { background: transparent; border: none; border-top: 1px solid %(border)s; border-radius: 0; }
-    QLabel#setTitle { font-size: 15px; font-weight: 500; }
+    QLabel#setTitle { font-size: 14px; font-weight: 500; }
     QLabel#setDesc { color: %(muted)s; font-size: 13px; }
-    QLabel#setH1 { font-size: 17px; font-weight: 500; }
+    QLabel#setH1 { font-size: 16px; font-weight: 500; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
@@ -36013,16 +36054,16 @@ def qss(theme, accent=None):
     QLabel#glassTitle { font-size: 16px; font-weight: 600; background: transparent; }
     QLabel#glassH { font-size: 13px; font-weight: 600; color: %(muted)s; background: transparent; padding-top: 4px; }
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
-    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 15px;
+    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 12px;
         padding: 5px 14px; font-size: 12px; min-height: 20px; }
-    QPushButton#tagPill { background: %(panel2)s; border: 1px solid transparent; border-radius: 13px; padding: 4px 11px;
+    QPushButton#tagPill { background: %(panel2)s; border: 1px solid transparent; border-radius: 12px; padding: 4px 11px;
         font-size: 12px; color: %(muted)s; }
     QPushButton#tagPill:hover, QPushButton#tagPill:focus { color: %(text)s; border-color: %(border2)s; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
     QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
     QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
     QLabel#emptyIcon[small="true"] { border-radius: 22px; }
-    QLabel#emptyTitle { font-size: 17px; font-weight: 500; background: transparent; }
+    QLabel#emptyTitle { font-size: 16px; font-weight: 500; background: transparent; }
     QFrame#emptyState { background: transparent; }
     QFrame#dangerCard QLabel { background: transparent; }
     QFrame#dangerCard QLabel#setTitle { color: %(bad)s; }
@@ -36034,11 +36075,11 @@ def qss(theme, accent=None):
     QCheckBox::indicator { width: 38px; height: 22px; border: none; background: transparent;
         image: url(%(tog_off)s); }
     QCheckBox::indicator:checked { image: url(%(tog_on)s); }
-    QLabel#setH2 { font-size: 17px; font-weight: 500; }
+    QLabel#setH2 { font-size: 16px; font-weight: 500; }
     QLabel#storTotal { font-size: 26px; font-weight: 300; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
     QFrame#dangerCard { background: transparent; border: none; }
-    QLabel#verLbl { color: %(muted)s; font-size: 10px; }
+    QLabel#verLbl { color: %(muted)s; font-size: 12px; }
     QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px;
                           padding: 0 14px; font-size: 14px; min-height: 40px; }
     QComboBox#pillCombo:hover { border-color: %(muted)s; }
@@ -36049,7 +36090,7 @@ def qss(theme, accent=None):
     QLineEdit#searchBox:focus { border-color: %(accent)s; }
     QFrame#vsep { background: %(border2)s; border: none; }
     QFrame#gcard { background: transparent; border: none; }
-    QLabel#cardName { font-size: 15px; font-weight: 500; }
+    QLabel#cardName { font-size: 14px; font-weight: 500; }
     QLabel#cardState, QLabel#cardSource { font-size: 12px; color: %(faint)s; }
     QLabel#cardState[tone="ok"] { color: %(ok)s; }
     QLabel#cardState[tone="accent"] { color: %(accent)s; }
@@ -36075,14 +36116,14 @@ def qss(theme, accent=None):
     QFrame#sampleHalf0 { background: transparent; border: none; }
     QFrame#sampleHalf1 { background: transparent; border: none; border-right: 1px solid %(border)s; }
     QLabel#sampleCap { font-size: 12px; color: %(faint)s; }
-    QLabel#sampleAr { font-size: 18px; }
+    QLabel#sampleAr { font-size: 20px; }
     QLabel#sampleSrc { font-size: 16px; color: %(muted)s; }
-    QPushButton#thumbTile { background: %(panel2)s; border: none; border-radius: 10px; color: %(muted)s;
+    QPushButton#thumbTile { background: %(panel2)s; border: none; border-radius: 8px; color: %(muted)s;
                             padding: 0 4px; font-size: 12px; }
     QPushButton#thumbTile:hover { background: %(panel3)s; color: %(text)s; }
     QLabel#pageH1 { font-size: 40px; font-weight: 300; }
     QLabel#pageSub { font-size: 14px; color: %(muted)s; }
-    QFrame#contCard { background: %(panel)s; border: none; border-radius: 18px; }
+    QFrame#contCard { background: %(panel)s; border: none; border-radius: 16px; }
     QLabel#contMeta { font-size: 13px; color: %(muted)s; }
     QLabel#contTitle { font-size: 34px; font-weight: 300; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
@@ -36104,7 +36145,7 @@ def qss(theme, accent=None):
     QLabel#readyName { font-size: 16px; font-weight: 500; }
     QListWidget#storesGrid { background: transparent; border: none; outline: none; }
     QFrame#libTabs { border: none; border-bottom: 1px solid %(border)s; }
-    QLabel#vidLbl { background: rgba(0,0,0,0.55); color: #EEEDEA; border-radius: 8px; padding: 3px 10px; font-size: 12px; }
+    QLabel#vidLbl { background: rgba(0,0,0,0.55); color: #EBEBEB; border-radius: 8px; padding: 3px 10px; font-size: 12px; }
     /* ---- المراجعة والمسرد ---- */
     QTableView#review, QTableView#glossTable { background: transparent; border: none; border-radius: 0; }
     QTableView#review { selection-background-color: transparent; }
@@ -36125,10 +36166,10 @@ def qss(theme, accent=None):
     QLabel#recAr { font-size: 14px; }
     QLabel#recEn { font-size: 14px; color: %(muted)s; }
     QLabel#dlThumb { background: %(panel2)s; border-radius: 8px; }
-    QLabel#rowName { font-size: 15px; }
+    QLabel#rowName { font-size: 14px; }
     QLabel#rowInfo { font-size: 13px; color: %(muted)s; }
     QLabel#tabCount { font-size: 13px; color: %(faint)s; }
-    QToolButton#rowIcon { background: transparent; border: none; border-radius: 10px; }
+    QToolButton#rowIcon { background: transparent; border: none; border-radius: 8px; }
     QToolButton#rowIcon:hover, QToolButton#rowIcon:focus { background: %(panel2)s; }
     QPlainTextEdit#opsLog { font-size: 12px; color: %(muted)s; }
     QLabel#notice { background: %(panel3)s; color: %(text)s; border-radius: 12px; padding: 10px 18px; font-size: 13px; }
@@ -36136,27 +36177,27 @@ def qss(theme, accent=None):
                              min-height: 38px; padding: 0 8px; font-size: 13px; font-weight: 600; }
     QPushButton#railUpdate:hover { background: %(accent2)s; }
     QFrame#seg { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px; }
-    QPushButton#segBtn { background: transparent; border: none; border-radius: 9px; color: %(muted)s;
+    QPushButton#segBtn { background: transparent; border: none; border-radius: 8px; color: %(muted)s;
                          min-height: 34px; padding: 0 14px; font-size: 14px; }
     QPushButton#segBtn:hover { color: %(text)s; }
     QPushButton#segBtn:checked { background: %(panel3)s; color: %(text)s; }
-    QPushButton#kbd { background: transparent; border: 1px solid %(border2)s; border-radius: 6px; color: %(faint)s;
+    QPushButton#kbd { background: transparent; border: 1px solid %(border2)s; border-radius: 4px; color: %(faint)s;
                       padding: 0 6px; font-size: 12px; }
     QFrame#sideHdrLine { background: %(border)s; border: none; }
-    QLabel#secTitle { font-size: 17px; font-weight: 500; }
+    QLabel#secTitle { font-size: 16px; font-weight: 500; }
     QLabel#secCount { color: %(muted)s; font-size: 13px; }
     QFrame#hline { background: %(border)s; border: none; }
     QLabel#contName { font-size: 14px; font-weight: 500; }
-    QLabel#pageTitle { font-size: 28px; font-weight: 300; }
+    QLabel#pageTitle { font-size: 26px; font-weight: 300; }
     QPushButton#arabizeBtn { background: transparent; color: %(text)s; border: 1px solid %(border2)s;
                              border-radius: 12px; padding: 0 20px; font-size: 14px; min-height: 40px; }
     QPushButton#arabizeBtn:hover { background: %(panel2)s; }
     QScrollArea#thumbStrip, QWidget#thumbHolder { background: transparent; border: none; }
-    QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
-    QLabel#cardTitle { font-size: 17px; font-weight: 500; }
+    QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QLabel#cardTitle { font-size: 16px; font-weight: 500; }
     QLabel#descText { font-size: 13px; color: %(muted)s; }
-    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
-    QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 13px; padding: 3px 11px; font-size: 12px; }
+    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 11px; font-size: 12px; }
     QToolButton#chipBrand { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; font-size: 12px;
         background: transparent; color: %(text)s; }
     QLabel#infoKey { color: %(muted)s; font-size: 13px; }
@@ -36317,31 +36358,31 @@ def qt_gui():
     QCheckBox { spacing: 14px; }
     QCheckBox::indicator { width: 48px; height: 28px; }
     QMenu { padding: 10px; }
-    QMenu::item { padding: 14px 34px 14px 26px; border-radius: 10px; }
+    QMenu::item { padding: 14px 34px 14px 26px; border-radius: 8px; }
     QScrollBar:vertical { width: 14px; }
-    QToolTip { font-size: 18px; padding: 8px 12px; }
+    QToolTip { font-size: 20px; padding: 8px 12px; }
     QFrame#bigBar { background: transparent; border: none; }
-    QLabel#bigLogo { font-size: 20px; font-weight: 600; color: %(on_accent)s; background: %(accent)s; border-radius: 11px; }
-    QLabel#bigClock { font-size: 18px; color: %(muted)s; padding: 0 10px; }
+    QLabel#bigLogo { font-size: 20px; font-weight: 600; color: %(on_accent)s; background: %(accent)s; border-radius: 8px; }
+    QLabel#bigClock { font-size: 20px; color: %(muted)s; padding: 0 10px; }
     QPushButton#bigTab, QPushButton#bigBack, QPushButton#bigQuit { background: transparent; border: 1px solid transparent;
-        border-radius: 12px; padding: 6px 16px; min-height: 44px; font-size: 18px; font-weight: 400; color: %(muted)s; }
+        border-radius: 12px; padding: 6px 16px; min-height: 44px; font-size: 20px; font-weight: 400; color: %(muted)s; }
     QPushButton#bigTab:hover, QPushButton#bigBack:hover, QPushButton#bigQuit:hover { color: %(text)s; }
     QPushButton#bigTab:checked { color: %(text)s; font-weight: 500; }
     QStackedWidget#pages QPushButton#bigFilter { background: transparent; border: 1px solid transparent; border-radius: 12px;
         padding: 4px 12px; min-height: 36px; font-size: 16px; color: %(muted)s; }
     QStackedWidget#pages QPushButton#bigFilter:hover { color: %(text)s; }
     QStackedWidget#pages QPushButton#bigFilter:checked { color: %(text)s; border-color: %(border2)s; }
-    QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 18px;
+    QPushButton#bigAct { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px;
         min-height: 64px; padding: 6px 26px; font-size: 20px; font-weight: 400; }
     QPushButton#bigAct:hover { background: %(panel3)s; }
-    QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 18px;
-        min-height: 64px; padding: 6px 44px; font-size: 22px; font-weight: 600; }
+    QPushButton#bigActMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 16px;
+        min-height: 64px; padding: 6px 44px; font-size: 20px; font-weight: 600; }
     QFrame#oskPanel { background: #16181c; border-top: 1px solid #2a2e35; border-radius: 0px; }
-    QLineEdit#oskEcho { font-size: 24px; min-height: 50px; border-radius: 6px; padding: 2px 14px;
+    QLineEdit#oskEcho { font-size: 26px; min-height: 50px; border-radius: 4px; padding: 2px 14px;
         background: #0e0f12; border: 1px solid #2a2e35; color: #ffffff; }
-    QPushButton#oskKey { background: #3a3f47; color: #ffffff; border: none; border-radius: 6px;
-        min-height: 60px; min-width: 46px; font-size: 24px; font-weight: 500; padding: 0 6px; }
-    QPushButton#oskKey[special="true"] { background: #2a2e35; color: #c7ccd4; font-size: 18px; }
+    QPushButton#oskKey { background: #3a3f47; color: #ffffff; border: none; border-radius: 4px;
+        min-height: 60px; min-width: 46px; font-size: 26px; font-weight: 500; padding: 0 6px; }
+    QPushButton#oskKey[special="true"] { background: #2a2e35; color: #c7ccd4; font-size: 20px; }
     QPushButton#oskKey[on="true"] { background: #4c5260; color: #ffffff; }
     QPushButton#oskKey:hover { background: #4c5260; }
     QPushButton#oskKey[cur="true"], QPushButton#oskKey[cur="true"]:hover { background: #dfe3e8; color: #16181c; }
@@ -36488,7 +36529,7 @@ def qt_gui():
         """صفوف جدول المسرد: خط رفيع بينها بدل الشبكة."""
         def paint(self, p, opt, idx):
             super().paint(p, opt, idx)
-            p.fillRect(QtCore.QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), _qc("border", "#2A2D35"))
+            p.fillRect(QtCore.QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), _qc("border", "#242424"))
 
 
     class ReviewDelegate(QtWidgets.QStyledItemDelegate):
@@ -36502,7 +36543,7 @@ def qt_gui():
                 full = QtCore.QRectF(0.5, r.top() + 0.5, view.viewport().width() - 1, r.height() - 1)
                 p.setClipRect(r)
                 p.setPen(QtGui.QPen(_qc("wait", "#3A3E47"), 1))
-                p.setBrush(_qc("panel", "#20232A"))
+                p.setBrush(_qc("panel", "#1C1D1F"))
                 p.drawRoundedRect(full, 12, 12)
                 p.setClipping(False)
             box = r.adjusted(16, 0, -16, 0).toRect()
@@ -36518,15 +36559,15 @@ def qt_gui():
                     if tone != "faint":
                         pr = QtCore.QRectF(box.left(), r.center().y() - 13, w + 20, 26)
                         p.setPen(Qt.PenStyle.NoPen)
-                        p.setBrush(_qc("panel2", "#24272E"))
+                        p.setBrush(_qc("panel2", "#242527"))
                         p.drawRoundedRect(pr, 13, 13)
                         box.adjust(10, 0, 0, 0)
-                    p.setPen(_qc(tone, "#7E8491"))
+                    p.setPen(_qc(tone, "#727272"))
                     p.drawText(box, int(Qt.AlignmentFlag.AlignLeft | v_), txt)
             else:
                 f.setPixelSize((19 if c == 2 else 17) if big else 15 if c == 2 else 14)
                 p.setFont(f)
-                p.setPen(_qc("text" if c == 2 else "muted", "#EEEDEA"))
+                p.setPen(_qc("text" if c == 2 else "muted", "#EBEBEB"))
                 t = QtGui.QFontMetrics(f).elidedText(str(idx.data() or ""), Qt.TextElideMode.ElideRight, box.width())
                 p.setLayoutDirection(Qt.LayoutDirection.RightToLeft if c == 2 else Qt.LayoutDirection.LeftToRight)
                 p.drawText(box, int((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft) | v_), t)
@@ -36879,7 +36920,7 @@ def qt_gui():
         def color(self):
             if self._waiting:
                 return _qc("wait", "#3A3E47")
-            return _qc("ok", "#8CCB9B") if (self.ratio() or 0) >= 1.0 else _qc("accent", "#D7B46A")
+            return _qc("ok", "#8CCB9B") if (self.ratio() or 0) >= 1.0 else _qc("accent", "#E0BC72")
 
         def setRange(self, a, b):
             super().setRange(a, b)
@@ -36942,8 +36983,8 @@ def qt_gui():
             super().__init__()
             self.t, self.kbd = 0.0, False
             self.an = QtCore.QVariantAnimation(self)
-            self.an.setDuration(170)
-            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.setDuration(DS_MOTION["fast"])
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             self.an.valueChanged.connect(self._step)
             self.toggled.connect(self._go)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -37008,8 +37049,8 @@ def qt_gui():
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.buttons = buttons
             self.an = QtCore.QPropertyAnimation(self, b"geometry", self)
-            self.an.setDuration(240)
-            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.setDuration(DS_MOTION["base"])
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             for b in buttons:
                 b.installEventFilter(self)
                 b.toggled.connect(lambda on, b=b: on and self.to(b))
@@ -37075,7 +37116,7 @@ def qt_gui():
             if t == QtCore.QEvent.Type.Enter:
                 self._size(obj, self.hover)
             elif t == QtCore.QEvent.Type.Leave:
-                self._size(obj, self.base, 260, QtCore.QEasingCurve.Type.OutCubic)
+                self._size(obj, self.base, 260, QtCore.QEasingCurve.Type.OutQuart)
             elif t == QtCore.QEvent.Type.MouseButtonPress:
                 self._size(obj, self.base - 3, 90, QtCore.QEasingCurve.Type.OutQuad)
                 snd = getattr(qt_gui, "snd", None)
@@ -37148,7 +37189,7 @@ def qt_gui():
             if inter.isEmpty():
                 return None
             canvas = QtGui.QPixmap(g.size())
-            canvas.fill(QtGui.QColor(colors.get("panel", "#20232A")))
+            canvas.fill(QtGui.QColor(colors.get("panel", "#1C1D1F")))
             p = QtGui.QPainter(canvas)
             p.drawPixmap(inter.topLeft() - rect.topLeft(), m.grab(inter))
             p.end()
@@ -37164,7 +37205,7 @@ def qt_gui():
             bg = self.bgs.get(id(w))
             if bg is not None:
                 p.drawPixmap(0, 0, bg)
-            c = QtGui.QColor(colors.get("panel", "#20232A"))
+            c = QtGui.QColor(colors.get("panel", "#1C1D1F"))
             c.setAlpha(150 if bg is not None else 245)
             p.fillPath(path, c)
             p.setClipping(False)
@@ -37240,7 +37281,7 @@ def qt_gui():
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(9, 14.5), QtCore.QPointF(12.5, 18), QtCore.QPointF(19, 10.5)]))
             elif self.state == "now":
-                c = _qc("accent", "#D7B46A")
+                c = _qc("accent", "#E0BC72")
                 p.setPen(QtGui.QPen(c, 2))
                 p.drawEllipse(r.adjusted(1, 1, -1, -1))
                 p.setPen(Qt.PenStyle.NoPen)
@@ -37341,7 +37382,7 @@ def qt_gui():
             self.fx = QtWidgets.QGraphicsOpacityEffect(self)
             self.setGraphicsEffect(self.fx)
             self.an = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
-            self.an.setDuration(120)
+            self.an.setDuration(DS_MOTION["fast"])
 
         def show_for(self, btn, text, side):
             par = self.parentWidget()
@@ -37384,7 +37425,7 @@ def qt_gui():
                     << QtCore.QPointF(body.left() + 1, h / 2 + 7)
             path.addPolygon(tri)
             path = path.simplified()
-            c = QtGui.QColor(colors.get("panel2", "#24272E"))
+            c = QtGui.QColor(colors.get("panel2", "#242527"))
             c.setAlpha(240)
             p.fillPath(path, c)
             p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 30), 1.0))
@@ -37451,14 +37492,14 @@ def qt_gui():
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             on = self.isChecked()
-            acc = _qc("accent", "#D7B46A")
-            edge = acc if on else _qc("muted", "#9197A3") if self.hasFocus() or self.underMouse() else _qc("border", "#2A2D35")
+            acc = _qc("accent", "#E0BC72")
+            edge = acc if on else _qc("muted", "#A6A6A6") if self.hasFocus() or self.underMouse() else _qc("border", "#242424")
             p.setPen(QtGui.QPen(edge, 1))
-            p.setBrush(_qc("panel", "#20232A") if on else Qt.BrushStyle.NoBrush)
+            p.setBrush(_qc("panel", "#1C1D1F") if on else Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
             c = QtCore.QPointF(self.width() - 27, 28)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QtGui.QPen(acc, 5) if on else QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+            p.setPen(QtGui.QPen(acc, 5) if on else QtGui.QPen(_qc("faint", "#727272"), 1.5))
             p.drawEllipse(c, 6.5 if on else 8.5, 6.5 if on else 8.5)
             p.end()
 
@@ -37497,14 +37538,14 @@ def qt_gui():
             rtl, w, h = self.isRightToLeft(), self.width(), self.height() - 12
             al = int(Qt.AlignmentFlag.AlignCenter)
             on = self.isChecked()
-            p.setPen(_qc("text" if on or self.underMouse() else "muted", "#EEEDEA"))
+            p.setPen(_qc("text" if on or self.underMouse() else "muted", "#EBEBEB"))
             p.drawText(QtCore.QRect(w - self.tw if rtl else 0, 0, self.tw, h), al, self.text())
-            p.setPen(_qc("faint", "#7E8491"))
+            p.setPen(_qc("faint", "#727272"))
             p.drawText(QtCore.QRect(0 if rtl else w - self.nw, 0, self.nw, h), al, self.n)
             if on:
-                p.fillRect(0, self.height() - 2, w, 2, _qc("text", "#EEEDEA"))
+                p.fillRect(0, self.height() - 2, w, 2, _qc("text", "#EBEBEB"))
             elif self.hasFocus():
-                p.fillRect(0, self.height() - 2, w, 2, _qc("accent", "#D7B46A"))
+                p.fillRect(0, self.height() - 2, w, 2, _qc("accent", "#E0BC72"))
 
 
     def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
@@ -37521,7 +37562,7 @@ def qt_gui():
         ic.setFixedSize(s, s)
         ic.setProperty("small", "true" if compact else "false")  # زاوية أكبر من نصف العرض يتجاهلها Qt فتصير مربعة
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ic.setPixmap(make_icon(icon, colors.get("muted", "#9197A3"), s // 2).pixmap(s // 2, s // 2))
+        ic.setPixmap(make_icon(icon, colors.get("muted", "#A6A6A6"), s // 2).pixmap(s // 2, s // 2))
         v.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
         t = label(title, "emptyTitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -37643,7 +37684,7 @@ def qt_gui():
             p.setClipPath(path)
             if self.bg is not None:
                 p.drawPixmap(0, 0, self.bg)
-            c = QtGui.QColor(colors.get("panel", "#20232A"))
+            c = QtGui.QColor(colors.get("panel", "#1C1D1F"))
             c.setAlpha(165)
             p.fillPath(path, c)
             p.setClipping(False)
@@ -37777,7 +37818,7 @@ def qt_gui():
     class RailExpander(QtCore.QObject):
         """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
     بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""
-        def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=232):
+        def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=DS_RAIL_W):
             super().__init__(side)
             self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
             self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
@@ -37833,7 +37874,7 @@ def qt_gui():
                 if not self.on and self.rail_btn_ref is not None:
                     rows.append(self.rail_btn_ref)
                 for b in rows:
-                    b.setFixedHeight(40)
+                    b.setFixedHeight(DS_NAV_H if self.on and isinstance(b, RailButton) else 40)
                 need, have = self.lay.minimumSize().height(), self.rail.height()
                 if have > 100 and need > have and rows:
                     h = max(32, 40 - -(-(need - have) // len(rows)))
@@ -37877,7 +37918,7 @@ def qt_gui():
 
         def _labels(self, on):
             if on:
-                self.lay.setContentsMargins(20, 28, 20, 20)
+                self.lay.setContentsMargins(DS_SPACE[2], DS_SPACE[3], DS_SPACE[2], DS_SPACE[3])
             for b, txt in self.buttons:
                 try:
                     if b.property("noLabel"):
@@ -37885,7 +37926,7 @@ def qt_gui():
                     if on:
                         b.setText(txt)
                         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                        b.setFixedSize(self.row_width(), 40)
+                        b.setFixedSize(self.row_width(), DS_NAV_H)
                     else:
                         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                         b.setText("")
@@ -37937,7 +37978,7 @@ def qt_gui():
             an.setStartValue(float(self.w))
             an.setEndValue(float(target))
             an.setDuration(200 if on else 170)
-            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
             an.finished.connect(lambda on=on: self._done(on))
             self.anim = an
@@ -37990,7 +38031,7 @@ def qt_gui():
             path.addRoundedRect(r, 11, 11)
             p.setClipPath(path)
             rtl = self.isRightToLeft()
-            fill = _qc("accent", "#D7B46A")
+            fill = _qc("accent", "#E0BC72")
             fill.setAlpha(80)
             if self.pct >= 0:  # الجزء المنجز يمتلئ من بداية السطر (اليمين بالعربية)
                 w = r.width() * max(0.0, min(1.0, self.pct))
@@ -38074,7 +38115,7 @@ def qt_gui():
                 if t == QtCore.QEvent.Type.Enter:
                     self._go(obj, up, 220, QtCore.QEasingCurve.Type.OutBack)
                 elif t == QtCore.QEvent.Type.Leave:
-                    self._go(obj, b, 260, QtCore.QEasingCurve.Type.OutCubic)
+                    self._go(obj, b, 260, QtCore.QEasingCurve.Type.OutQuart)
                 elif t == QtCore.QEvent.Type.MouseButtonPress:
                     self._go(obj, max(8, int(round(b * 0.82))), 90, QtCore.QEasingCurve.Type.OutQuad)
                 else:
@@ -38102,8 +38143,8 @@ def qt_gui():
             self.setGraphicsEffect(self.fx)
             self.t = 0.0
             self.an = QtCore.QVariantAnimation(self)  # تصعد وتظهر، وتنزل وتختفي
-            self.an.setDuration(200)
-            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.setDuration(DS_MOTION["base"])
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             self.an.valueChanged.connect(self._step)
             self.an.finished.connect(lambda: self.msg or self.hide())
             self.hide()
@@ -38178,7 +38219,7 @@ def qt_gui():
             ic.setObjectName("toastIcon")
             ic.setProperty("tone", tone)
             ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            col = {"ok": colors.get("accent", "#D7B46A"), "warn": colors.get("warn", "#F2C94C"),
+            col = {"ok": colors.get("accent", "#E0BC72"), "warn": colors.get("warn", "#F2C94C"),
                    "bad": colors.get("bad", "#F0A8A8")}.get(tone, colors.get("info", "#C9D6EA"))
             ic.setPixmap(make_icon("check" if tone == "ok" else "bolt", col, 22).pixmap(22, 22))
             h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
@@ -38208,7 +38249,7 @@ def qt_gui():
             h.addLayout(v, 1)
             x = QtWidgets.QToolButton()
             x.setObjectName("toastX")
-            x.setIcon(make_icon("close", colors.get("muted", "#9197A3"), 14))
+            x.setIcon(make_icon("close", colors.get("muted", "#A6A6A6"), 14))
             x.setIconSize(QtCore.QSize(12, 12))
             x.setFixedSize(22, 22)
             x.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -38238,7 +38279,7 @@ def qt_gui():
                 p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
                 r = max(0.0, self.left / self.ms)
                 w = (self.width() - 28) * r
-                c = QtGui.QColor(colors.get("accent", "#D7B46A"))
+                c = QtGui.QColor(colors.get("accent", "#E0BC72"))
                 c.setAlpha(150)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(c)
@@ -38250,12 +38291,12 @@ def qt_gui():
             self.raise_()
             g = QtCore.QParallelAnimationGroup(self)
             a1 = QtCore.QPropertyAnimation(self, b"pos", self)
-            a1.setDuration(380)
+            a1.setDuration(DS_MOTION["dialog"])
             a1.setStartValue(QtCore.QPoint(pos.x(), pos.y() + 24))
             a1.setEndValue(pos)
             a1.setEasingCurve(QtCore.QEasingCurve.Type.OutBack)
             a2 = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
-            a2.setDuration(260)
+            a2.setDuration(DS_MOTION["base"])
             a2.setStartValue(0.0)
             a2.setEndValue(1.0)
             g.addAnimation(a1)
@@ -38266,9 +38307,9 @@ def qt_gui():
 
         def glide(self, pos):
             a = QtCore.QPropertyAnimation(self, b"pos", self)
-            a.setDuration(260)
+            a.setDuration(DS_MOTION["base"])
             a.setEndValue(pos)
-            a.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            a.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             a.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
         def dismiss(self):
@@ -38278,10 +38319,10 @@ def qt_gui():
             self.tm.stop()
             g = QtCore.QParallelAnimationGroup(self)
             a1 = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
-            a1.setDuration(200)
+            a1.setDuration(DS_MOTION["base"])
             a1.setEndValue(0.0)
             a2 = QtCore.QPropertyAnimation(self, b"pos", self)
-            a2.setDuration(220)
+            a2.setDuration(DS_MOTION["base"])
             a2.setEndValue(QtCore.QPoint(self.x() - 30, self.y()))
             a2.setEasingCurve(QtCore.QEasingCurve.Type.InCubic)
             g.addAnimation(a1)
@@ -38437,10 +38478,10 @@ def qt_gui():
                 d.setProperty("on", "true" if k == i else "false")
                 repolish(d)
             an = QtCore.QPropertyAnimation(self.cfx, b"opacity", self)
-            an.setDuration(320)
+            an.setDuration(DS_MOTION["dialog"])
             an.setStartValue(0.0)
             an.setEndValue(1.0)
-            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
         def next(self):
@@ -38453,7 +38494,7 @@ def qt_gui():
             fx = QtWidgets.QGraphicsOpacityEffect(self)
             self.setGraphicsEffect(fx)
             an = QtCore.QPropertyAnimation(fx, b"opacity", self)
-            an.setDuration(220)
+            an.setDuration(DS_MOTION["base"])
             an.setStartValue(1.0)
             an.setEndValue(0.0)
             an.finished.connect(lambda: (self.hide(), self.deleteLater(), self.done_cb()))
@@ -38503,8 +38544,8 @@ def qt_gui():
             an = QtCore.QVariantAnimation(self)
             an.setStartValue(0.0)
             an.setEndValue(1.0)
-            an.setDuration(380)
-            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.setDuration(DS_MOTION["dialog"])
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
 
             def st(v):
                 try:
@@ -38518,10 +38559,10 @@ def qt_gui():
         def animate_hover(self, on):
             if self._zanim is None:
                 self._zanim = QtCore.QVariantAnimation(self)
-                self._zanim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                self._zanim.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
                 self._zanim.valueChanged.connect(self._zstep)
             self._zanim.stop()
-            self._zanim.setDuration(180)
+            self._zanim.setDuration(DS_MOTION["fast"])
             self._zanim.setStartValue(float(self.zoom))
             self._zanim.setEndValue(1.0 if on else 0.0)
             self._zanim.start()
@@ -38575,7 +38616,7 @@ def qt_gui():
                                           Qt.TransformationMode.SmoothTransformation)
                 self._cache = (key, s, glow)
             s, glow = self._cache[1], self._cache[2]
-            p.fillRect(r, QtGui.QColor(colors.get("panel", "#20232A")))
+            p.fillRect(r, QtGui.QColor(colors.get("panel", "#1C1D1F")))
             p.setOpacity(self._fade)
             if glow is not None:
                 p.setOpacity(self._fade * 0.45)
@@ -38619,7 +38660,7 @@ def qt_gui():
             ins = gp * (1.0 - self.zoom)
             r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
             if self.ring:  # المصغّرة المختارة: إطار أبيض تفصله مسافة عن الصورة
-                p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 2))
+                p.setPen(QtGui.QPen(_qc("text", "#EBEBEB"), 2))
                 p.drawRoundedRect(r.adjusted(1, 1, -1, -1), self.radius + 1, self.radius + 1)
                 r = r.adjusted(5, 5, -5, -5)
             if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
@@ -38648,12 +38689,12 @@ def qt_gui():
                     cw, ch = src.width() / z, src.height() / z
                     src = QtCore.QRectF(src.center().x() - cw / 2, src.center().y() - ch / 2, cw, ch)
                 if self._fade < 0.999:
-                    p.fillRect(r, QtGui.QColor(colors.get("panel2", "#24272E")))
+                    p.fillRect(r, QtGui.QColor(colors.get("panel2", "#242527")))
                     p.setOpacity(self._fade)
                 p.drawPixmap(r, s, src)
                 p.setOpacity(1.0)
             elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
-                base = QtGui.QColor(colors.get("panel2", "#24272E"))
+                base = QtGui.QColor(colors.get("panel2", "#242527"))
                 p.fillRect(r, base)
                 t = (time.time() * 0.7) % 1.0
                 w = r.width() * 0.6
@@ -38705,7 +38746,7 @@ def qt_gui():
             if prog is not None:  # شريط تقدم الفيديو أسفل الإطار
                 p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width(), 4), QtGui.QColor(255, 255, 255, 50))
                 p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width() * max(0.0, min(1.0, prog)), 4),
-                           QtGui.QColor(colors.get("accent", "#D7B46A")))
+                           QtGui.QColor(colors.get("accent", "#E0BC72")))
             p.setClipping(False)
             if self.zoom > 0.01 or self.hover:
                 a = int(170 * (self.zoom if self.zoom > 0.01 else 1.0))
@@ -39148,12 +39189,12 @@ def qt_gui():
                 b = QtCore.QRectF(self.btn_rect(opt.rect))
                 busy = g["key"] in self.grid.main.stores_busy
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QtGui.QColor(colors["panel3"] if busy else "#EEEDEA"))
+                p.setBrush(QtGui.QColor(colors["panel3"] if busy else "#EBEBEB"))
                 p.drawRoundedRect(b, 12, 12)
                 f.setPixelSize(16 if big else 14)
                 f.setWeight(QtGui.QFont.Weight.DemiBold)
                 p.setFont(f)
-                p.setPen(QtGui.QColor(colors["text"] if busy else "#191B20"))
+                p.setPen(QtGui.QColor(colors["text"] if busy else "#141414"))
                 fm = QtGui.QFontMetrics(f)
                 p.drawText(b, int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
                     self.grid.action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
@@ -39649,7 +39690,7 @@ def qt_gui():
             if self._an is None:
                 self._an = QtCore.QVariantAnimation(self)
                 self._an.setDuration(600)
-                self._an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                self._an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
                 self._an.valueChanged.connect(lambda v: (setattr(self, "k", float(v)), self.update()))
             self._an.stop()
             self._an.setStartValue(0.0)
@@ -39772,11 +39813,11 @@ def qt_gui():
             if path and not self.items:
                 b = button(" إضافة صور", "thumbTile", lambda: self.main.media_add(self.path),
                            "أضف صوراً من جهازك إلى معرض هذه اللعبة")
-                b.setIcon(make_icon("plus", "#9197A3", 16))
+                b.setIcon(make_icon("plus", "#A6A6A6", 16))
                 self.tile_btns.append(b)
             if path:
                 b = button(" يوتيوب", "thumbTile", self.open_youtube, "مقاطع هذه اللعبة على يوتيوب")
-                b.setIcon(make_icon("youtube", "#9197A3", 16))
+                b.setIcon(make_icon("youtube", "#A6A6A6", 16))
                 self.tile_btns.append(b)
             for b in self.tile_btns:
                 self.tl.addWidget(b)
@@ -40227,9 +40268,9 @@ def qt_gui():
                 if x - kw - 8 - tw < 16:
                     break
                 r = QtCore.QRectF(x - kw, cy - d / 2, kw, d)
-                p.setPen(QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+                p.setPen(QtGui.QPen(_qc("faint", "#727272"), 1.5))
                 p.drawRoundedRect(r, d / 2, d / 2)
-                p.setPen(_qc("text", "#EEEDEA"))
+                p.setPen(_qc("text", "#EBEBEB"))
                 p.setFont(fk)
                 p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), k)
                 p.setFont(f)
@@ -40289,12 +40330,12 @@ def qt_gui():
             clip.addRoundedRect(r, 16, 16)
             p.save()
             p.setClipPath(clip)
-            p.fillRect(r, _qc("bg", "#191B20"))
+            p.fillRect(r, _qc("bg", "#141414"))
             p.setOpacity(0.7 + 0.3 * t)
             p.drawPixmap(r, self.pm, QtCore.QRectF(self.pm.rect()))
             p.restore()
             if t > 0.5:
-                p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 3))
+                p.setPen(QtGui.QPen(_qc("text", "#EBEBEB"), 3))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 21, 21)
             p.end()
@@ -40311,13 +40352,13 @@ def qt_gui():
             self.sig = None
             self.hero_old, self.hero_t = None, 1.0  # صورة اللعبة السابقة تذوب في الجديدة
             self.hero_an = QtCore.QVariantAnimation(self)
-            self.hero_an.setDuration(320)
+            self.hero_an.setDuration(DS_MOTION["dialog"])
             self.hero_an.setStartValue(0.0)
             self.hero_an.setEndValue(1.0)
             self.hero_an.valueChanged.connect(self._hero_step)
             self.an = QtCore.QVariantAnimation(self)
-            self.an.setDuration(220)
-            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.an.setDuration(DS_MOTION["base"])
+            self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             self.an.valueChanged.connect(self._slide)
             top = QtWidgets.QHBoxLayout(self)
             top.setContentsMargins(72, 10, 72, 0)
@@ -40428,7 +40469,7 @@ def qt_gui():
 
         def paint_bg(self, p, rect):
             """خلفية الشاشة كلها (تحت الشريط العلوي أيضاً): صورة اللعبة المختارة يغمرها السواد نحو الأسفل."""
-            it, bg = self.item(), _qc("bg", "#191B20")
+            it, bg = self.item(), _qc("bg", "#141414")
             if it is None:
                 return
             key = (it.get("path"), rect.width(), rect.height())
@@ -40470,7 +40511,7 @@ def qt_gui():
             if it is None:
                 f.setPixelSize(22)
                 p.setFont(f)
-                p.setPen(_qc("muted", "#9197A3"))
+                p.setPen(_qc("muted", "#A6A6A6"))
                 p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "لا ألعاب هنا.")
                 return
             cover_top = self.height() - 8 - int(260 * k * 1.5) - 16
@@ -40481,7 +40522,7 @@ def qt_gui():
             f.setPixelSize(max(15, int(18 * k)))
             p.setFont(f)
             lw = min(400, w // 3)
-            tcol = _qc(tone, "#D7B46A")
+            tcol = _qc(tone, "#E0BC72")
             track = QtCore.QRectF(w - m - lw, y, lw, 3)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QtGui.QColor(255, 255, 255, 40))
@@ -40500,7 +40541,7 @@ def qt_gui():
                     break
                 size -= 4
             p.setFont(f)
-            p.setPen(_qc("text", "#EEEDEA"))
+            p.setPen(_qc("text", "#EBEBEB"))
             fm = QtGui.QFontMetrics(f)
             p.drawText(QtCore.QRectF(m, y - 20 - fm.height(), w - 2 * m, fm.height()), al,
                        fm.elidedText(name, Qt.TextElideMode.ElideRight, w - 2 * m))
@@ -40751,13 +40792,13 @@ def qt_gui():
             p.setBrush(QtGui.QColor(25, 27, 32, 235))
             p.drawRoundedRect(r, 18 * k, 18 * k)
             p.setFont(it["font"])
-            p.setPen(QtGui.QColor("#EEEDEA"))
+            p.setPen(QtGui.QColor("#EBEBEB"))
             p.drawText(r.adjusted(it["pad"], it["pady"], -it["pad"], -it["pady"]), it["flags"], it["text"])
             f = QtGui.QFont(it["font"])
             f.setPixelSize(max(11, int(13 * k)))
             p.setFont(f)
             fm = QtGui.QFontMetricsF(f)
-            p.setPen(QtGui.QColor("#7E8491"))
+            p.setPen(QtGui.QColor("#727272"))
             line = QtCore.QRectF(r.left() + it["pad"], r.bottom() - it["pady"] * 0.7 - fm.height(), r.width() - 2 * it["pad"], fm.height())
             keys = "\u200f\u2066%s\u2069 إخفاء    \u2066%s\u2069 تحديد المنطقة" % (screen_hotkey_text(), screen_hotkey_text(SCREEN_REGION_HOTKEY))
             p.drawText(line, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter), keys)
@@ -40803,7 +40844,7 @@ def qt_gui():
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QtGui.QColor(25, 27, 32, 235))
                 p.drawRoundedRect(r, 14, 14)
-                p.setPen(QtGui.QColor("#D7B46A"))
+                p.setPen(QtGui.QColor("#E0BC72"))
                 p.drawText(r.adjusted(12, 0, -12, 0), int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
                     t, Qt.TextElideMode.ElideLeft, r.width() - 24))
             p.end()
@@ -41356,7 +41397,7 @@ def qt_gui():
                 hole.addRect(r)
                 dim = dim.subtracted(hole)
             p.fillPath(dim, QtGui.QColor(0, 0, 0, 150))
-            acc = QtGui.QColor(colors.get("accent", "#D7B46A"))
+            acc = QtGui.QColor(colors.get("accent", "#E0BC72"))
             for i, r in enumerate(rs):
                 p.setPen(QtGui.QPen(acc, 2.5))
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -41579,7 +41620,7 @@ def qt_gui():
             quit_btn = QtWidgets.QToolButton()
             quit_btn.setProperty("noLabel", True)
             quit_btn.setObjectName("nav")
-            quit_btn.setIcon(make_icon("power", "#7E8491", 24))
+            quit_btn.setIcon(make_icon("power", "#727272", 24))
             quit_btn.setFixedSize(40, 40)
             self.nav_fx.add(quit_btn)
             quit_btn.setToolTip("إغلاق البرنامج")
@@ -41606,7 +41647,7 @@ def qt_gui():
                                         [(self.screen_btn, "ترجمة الشاشة"), (self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
             def _pin_changed(on):
-                self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#7E8491", 24))
+                self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#727272", 24))
                 self.rail_btn.setToolTip("طيّ الشريط الجانبي" if on else "توسيع الشريط الجانبي بالأسماء")
                 if cfg.get("rail_pinned", True) != on:
                     cfg["rail_pinned"] = on
@@ -41797,7 +41838,7 @@ def qt_gui():
             hl.addSpacing(18)
             self.big_back = QtWidgets.QPushButton("رجوع")
             self.big_back.setObjectName("bigBack")
-            self.big_back.setIcon(make_icon("back", "#EEEDEA", 20))
+            self.big_back.setIcon(make_icon("back", "#EBEBEB", 20))
             self.big_back.setCursor(Qt.CursorShape.PointingHandCursor)
             self.big_back.clicked.connect(lambda *_: self.big_go_back())
             self.big_back.hide()
@@ -41969,7 +42010,7 @@ def qt_gui():
             self.lib_search.setObjectName("searchBox")
             self.lib_search.setPlaceholderText("ابحث عن لعبة أو جملة مترجمة")
             self.lib_search.setClearButtonEnabled(True)
-            self.lib_search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+            self.lib_search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
             self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
             self.lib_hits = ("", {})  # (البحث، {مجلد اللعبة: الجملة}) من ترجمات الألعاب المحفوظة
             self.lib_text_t = QtCore.QTimer(page)
@@ -42290,7 +42331,7 @@ def qt_gui():
             tr.addWidget(self.lib_seg)
             self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
             self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
-            self.lib_more.setIcon(make_icon("dots", "#9197A3", 20))
+            self.lib_more.setIcon(make_icon("dots", "#A6A6A6", 20))
             self.lib_more.clicked.connect(lambda *_: self.build_lib_menu().popup(
                 self.lib_more.mapToGlobal(QtCore.QPoint(0, self.lib_more.height() + 6))))
             tr.addWidget(self.lib_more)
@@ -42359,7 +42400,7 @@ def qt_gui():
         def lib_fade(self):
             """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
             for w in ([self.shelf] if self.shelf.isVisible() else self.grids):
-                self.fade_in(w, 200, slide=False)
+                self.fade_in(w, DS_MOTION["base"], slide=False)
 
 
         def lib_tabs_sync(self, items):
@@ -42724,7 +42765,7 @@ def qt_gui():
         def game_back_link(self):
             b = button("المكتبة", "quiet", self.go_back)
             b.setAccessibleName("رجوع")
-            b.setIcon(make_icon("back", "#9197A3", 16))
+            b.setIcon(make_icon("back", "#A6A6A6", 16))
             b.setIconSize(QtCore.QSize(16, 16))
             prev = self.page_hist[-1] if self.page_hist and self.pages.currentIndex() == 4 else self.pages.currentIndex()
             b.setText({5: "العمليات", 6: "المنصات", 1: "مراجعة الترجمة"}.get(prev, "المكتبة"))
@@ -42758,7 +42799,7 @@ def qt_gui():
                         fx = QtWidgets.QGraphicsOpacityEffect(dd)
                         dd.setGraphicsEffect(fx)
                         an = QtCore.QPropertyAnimation(fx, b"opacity", dd)
-                        an.setDuration(300)
+                        an.setDuration(DS_MOTION["dialog"])
                         an.setStartValue(0.2)
                         an.setEndValue(1.0)
                         an.finished.connect(lambda: dd.setGraphicsEffect(None))
@@ -43119,7 +43160,7 @@ def qt_gui():
                            "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
             _vb = button(" فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
             for b_, ic_ in ((_sb, "screen"), (_vb, "shield_check")):
-                b_.setIcon(make_icon(ic_, colors.get("accent" if b_ is _sb and _scr_on else "text", "#EEEDEA"), 17))
+                b_.setIcon(make_icon(ic_, colors.get("accent" if b_ is _sb and _scr_on else "text", "#EBEBEB"), 17))
                 b_.setIconSize(QtCore.QSize(17, 17))
                 two.addWidget(b_, 1)
             rcol.addLayout(two)
@@ -43222,7 +43263,7 @@ def qt_gui():
             rcol.addLayout(dg)
             more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
             more.setAccessibleName("gameMoreBtn")
-            more.setIcon(make_icon("dots", "#9197A3", 18))
+            more.setIcon(make_icon("dots", "#A6A6A6", 18))
             more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
                 more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
             rcol.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
@@ -43611,7 +43652,7 @@ def qt_gui():
             set_l.addLayout(side)
             set_b = button("", "quiet", None)
             set_b.setAccessibleName("gameSettingsBtn")
-            set_b.setIcon(make_icon("settings", "#9197A3", 18))
+            set_b.setIcon(make_icon("settings", "#A6A6A6", 18))
 
             def _set_open(on, save=True):
                 set_w.setVisible(on)
@@ -43661,7 +43702,7 @@ def qt_gui():
                 body.layout().activate()
             except RuntimeError:
                 pass
-            self.fade_in(body, 260, slide=False)
+            self.fade_in(body, DS_MOTION["base"], slide=False)
 
         def discover_ui(self):
             """نافذة اكتشاف الألعاب المثبتة واختيار ما يُضاف إلى المكتبة."""
@@ -46857,7 +46898,7 @@ def qt_gui():
             dlg.resize(760, 640)
             lay = QtWidgets.QVBoxLayout(dlg)
             head = QtWidgets.QLabel("<b>%s</b>" % _html.escape(eulas[0].get("name") or "اتفاقية الاستخدام"))
-            head.setStyleSheet("font-size: 17px;")
+            head.setStyleSheet("font-size: 16px;")
             lay.addWidget(head)
             info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من ستيم كما هو، "
                                     "وموافقتك تُحفظ في حسابك في ستيم فلا تُطلب ثانية." % _html.escape(name))
@@ -48767,10 +48808,10 @@ def qt_gui():
             self.stores_rb = button("", "pillBtn", lambda: (self.acct_info.clear(), self.stores_refresh(True)),
                                     "تحديث قوائم ألعابك من المنصات، والتحقق من الحسابات")
             self.stores_rb.setAccessibleName("حدّث القوائم")
-            self.stores_rb.setIcon(make_icon("refresh", "#EEEDEA", 18))
+            self.stores_rb.setIcon(make_icon("refresh", "#EBEBEB", 18))
             head.addWidget(self.stores_rb, 0, Qt.AlignmentFlag.AlignVCenter)
             self.stores_link_btn = button(" اربط منصة", "white", self.stores_link_menu, "أضف حساباً لتظهر ألعابه هنا")
-            self.stores_link_btn.setIcon(make_icon("plus", "#191B20", 18))
+            self.stores_link_btn.setIcon(make_icon("plus", "#141414", 18))
             head.addWidget(self.stores_link_btn, 0, Qt.AlignmentFlag.AlignVCenter)
             outer.addLayout(head)
 
@@ -50003,7 +50044,7 @@ def qt_gui():
             self.shop_search.textChanged.connect(lambda *_: self.shop_search_t.start())
             head.addWidget(self.shop_search, 0, Qt.AlignmentFlag.AlignVCenter)
             site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site())
-            site.setIcon(make_icon("globe", "#EEEDEA", 17))
+            site.setIcon(make_icon("globe", "#EBEBEB", 17))
             head.addWidget(site, 0, Qt.AlignmentFlag.AlignVCenter)
             top.addLayout(head)
             outer.addLayout(top)
@@ -50072,7 +50113,7 @@ def qt_gui():
         def shop_back_link(self, text, cb):
             b = button(text, "quiet", cb)
             b.setAccessibleName("رجوع")
-            b.setIcon(make_icon("back", "#9197A3", 16))
+            b.setIcon(make_icon("back", "#A6A6A6", 16))
             b.setIconSize(QtCore.QSize(16, 16))
             return b
 
@@ -50909,7 +50950,7 @@ def qt_gui():
             self.search.setPlaceholderText("ابحث في الأصل أو الترجمة")
             self.search.setToolTip("Ctrl+F")
             self.search.setClearButtonEnabled(True)
-            self.search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+            self.search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
             self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
             hdr.addWidget(self.search, 0, Qt.AlignmentFlag.AlignVCenter)
             self.save_btn = button("احفظ على اللعبة", "white", self.save_to_game, "يكتب تعديلاتك في ملفات اللعبة (Ctrl+S)")
@@ -51737,7 +51778,7 @@ def qt_gui():
                     stack.setCurrentIndex(i)
                     cfg["settings_sec"] = key
                     if changed and page.isVisible():  # انتقال ناعم بين الأقسام
-                        self.fade_in(stack.currentWidget().widget(), 200)
+                        self.fade_in(stack.currentWidget().widget(), DS_MOTION["base"])
                     if key == "storage":
                         self.storage_refresh()
                     elif key == "support":
@@ -52594,11 +52635,12 @@ def qt_gui():
             if i == 0:
                 self.refresh_library()
 
-        def fade_in(self, w, ms=260, slide=True):
+        def fade_in(self, w, ms=None, slide=True):
             """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
     قبله لانتهى وقتها أثناء التجهيز على جهاز بطيء (ستيم دك) فتظهر الصفحة فجأة."""
             if w is None:
                 return
+            ms = ms or DS_MOTION["page"]
             try:
                 old = getattr(w, "_slide_an", None)  # حركة سابقة لم تنته: نعيد الصفحة لمكانها أولاً
                 if old is not None:
@@ -52625,15 +52667,15 @@ def qt_gui():
                     an.setDuration(ms)
                     an.setStartValue(0.0)
                     an.setEndValue(1.0)
-                    an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                    an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuint)
                     an.finished.connect(done)
                     if slide:
                         p0 = w.pos()
                         sl = w._slide_an = QtCore.QPropertyAnimation(w, b"pos", w)
-                        sl.setDuration(ms + 60)
-                        sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + 20))
+                        sl.setDuration(ms)
+                        sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + DS_PAGE_RISE))
                         sl.setEndValue(p0)
-                        sl.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                        sl.setEasingCurve(QtCore.QEasingCurve.Type.OutQuint)
                         sl.start()
                     an.start()
                 except RuntimeError:
@@ -53379,7 +53421,7 @@ def qt_gui():
             an = getattr(self, "_amb_an", None)
             if an is None:
                 an = self._amb_an = QtCore.QVariantAnimation(self)
-                an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
 
                 def st(v):
                     self._amb_v = float(v)
@@ -54808,8 +54850,8 @@ def qt_gui():
             self.ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.ring.hide()
             self.ring_an = QtCore.QPropertyAnimation(self.ring, b"geometry", self)
-            self.ring_an.setDuration(170)
-            self.ring_an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self.ring_an.setDuration(DS_MOTION["fast"])
+            self.ring_an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             self.glow = QtWidgets.QGraphicsDropShadowEffect(self.ring)
             self.glow.setOffset(0, 0)
             self.ring.setGraphicsEffect(self.glow)
@@ -54841,7 +54883,7 @@ def qt_gui():
 
         def restyle(self):
             """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
-            acc = colors.get("accent", "#D7B46A")
+            acc = colors.get("accent", "#E0BC72")
             wide = 4 if BIGMODE["on"] else 3
             self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
                                     % (wide, acc, 18 if BIGMODE["on"] else 14))
@@ -55027,8 +55069,8 @@ def qt_gui():
             if tgt == sb.value():
                 return
             an = self.scroll_an = QtCore.QPropertyAnimation(sb, b"value", sb)
-            an.setDuration(220)
-            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.setDuration(DS_MOTION["base"])
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             an.setStartValue(sb.value())
             an.setEndValue(tgt)
             an.valueChanged.connect(lambda *_: self._place(True))
@@ -57570,7 +57612,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 308), ('core/telemetry.py', 589), ('core/safe_archive.py', 843), ('core/arabic_text.py', 990), ('engines/formats_basic.py', 1465), ('engines/renpy_qsp_formats.py', 1989), ('engines/rgss_formats.py', 2729), ('engines/twine_tyrano_godot_formats.py', 3935), ('engines/more_engines.py', 4324), ('engines/web_story.py', 5086), ('engines/gamemaker.py', 5311), ('engines/system4.py', 5891), ('engines/electron_js.py', 6312), ('engines/pgmmv.py', 6770), ('translation/translator.py', 7110), ('engines/presets_detect.py', 8074), ('engines/html_unreal_wolf.py', 8551), ('engines/godot_kirikiri.py', 10244), ('engines/artemis.py', 11066), ('engines/libgdx_java.py', 11392), ('platform/install_patches.py', 12079), ('engines/unity_infile.py', 13280), ('engines/fonts_live_hooks.py', 15264), ('engines/renpy_runtime.py', 16918), ('engines/renpy_web.py', 17923), ('translation/original_mode.py', 18027), ('translation/names_live_server.py', 18176), ('translation/controller.py', 18785), ('library/library.py', 19836), ('library/covers_sgdb.py', 20849), ('library/youtube.py', 21962), ('library/versions_discovery.py', 22104), ('library/stores.py', 22690), ('library/steam_agent.py', 23832), ('library/storage.py', 24010), ('library/downloads.py', 24202), ('library/steamcmd.py', 24830), ('library/dl_engine.py', 25143), ('library/game_versions.py', 25578), ('library/shops.py', 25756), ('runners/wine_nwjs.py', 26333), ('runners/wine_packages.py', 27305), ('runners/graphics.py', 27767), ('runners/wine_base.py', 27936), ('runners/steam_windows.py', 28054), ('runners/qsp_mkxp.py', 28760), ('runners/godot_runner.py', 30107), ('runners/love_nw_runner.py', 30249), ('runners/electron_runner.py', 30430), ('support/reports.py', 30547), ('launch/plan.py', 31362), ('launch/needs.py', 31586), ('launch/session.py', 31644), ('launch/profile.py', 31718), ('launch/fallback.py', 31831), ('engines/renpy_sdk_xunity.py', 31869), ('translation/arabize_game.py', 32319), ('screen/screen_core.py', 32795), ('ui/cli.py', 35009), ('ui/tk_gui.py', 35079), ('ui/qt_config.py', 35644), ('ui/qt_start.py', 36177), ('ui/widgets_basic.py', 36366), ('ui/widgets_pages.py', 38358), ('bigscreen/big_shelf.py', 40201), ('ui/screen_overlay.py', 40519), ('ui/web_portal.py', 41378), ('ui/main_window.py', 41429), ('bigscreen/main_bigscreen.py', 41781), ('ui/main_library.py', 41921), ('ui/main_game_page.py', 42715), ('ui/main_game_quality.py', 43744), ('ui/main_operations.py', 43909), ('ui/main_downloads.py', 45214), ('ui/main_game_update.py', 45820), ('ui/main_play.py', 46073), ('ui/launch_panel.py', 46983), ('ui/main_screen.py', 47084), ('update/main_update.py', 47729), ('ui/main_accounts_media.py', 47874), ('ui/main_stores.py', 48679), ('ui/main_shops.py', 49945), ('ui/main_web.py', 50614), ('ui/main_pages.py', 50883), ('ui/main_settings_extra.py', 52002), ('ui/main_nav.py', 52566), ('ui/main_jobs.py', 52776), ('ui/main_editor.py', 53576), ('ui/main_shared.py', 53956), ('bigscreen/gamepad.py', 54282), ('ui/qt_run.py', 55510), ('update/runtime_update.py', 55687), ('update/web_helper.py', 55927), ('update/sync.py', 56466), ('library/shared_library.py', 56696), ('update/icons.py', 57112), ('update/launch.py', 57574)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 313), ('core/telemetry.py', 594), ('core/safe_archive.py', 848), ('core/arabic_text.py', 995), ('engines/formats_basic.py', 1470), ('engines/renpy_qsp_formats.py', 1994), ('engines/rgss_formats.py', 2734), ('engines/twine_tyrano_godot_formats.py', 3940), ('engines/more_engines.py', 4329), ('engines/web_story.py', 5091), ('engines/gamemaker.py', 5316), ('engines/system4.py', 5896), ('engines/electron_js.py', 6317), ('engines/pgmmv.py', 6775), ('translation/translator.py', 7115), ('engines/presets_detect.py', 8079), ('engines/html_unreal_wolf.py', 8556), ('engines/godot_kirikiri.py', 10249), ('engines/artemis.py', 11071), ('engines/libgdx_java.py', 11397), ('platform/install_patches.py', 12084), ('engines/unity_infile.py', 13285), ('engines/fonts_live_hooks.py', 15269), ('engines/renpy_runtime.py', 16923), ('engines/renpy_web.py', 17928), ('translation/original_mode.py', 18032), ('translation/names_live_server.py', 18181), ('translation/controller.py', 18790), ('library/library.py', 19841), ('library/covers_sgdb.py', 20854), ('library/youtube.py', 21967), ('library/versions_discovery.py', 22109), ('library/stores.py', 22695), ('library/steam_agent.py', 23837), ('library/storage.py', 24015), ('library/downloads.py', 24207), ('library/steamcmd.py', 24835), ('library/dl_engine.py', 25148), ('library/game_versions.py', 25583), ('library/shops.py', 25761), ('runners/wine_nwjs.py', 26338), ('runners/wine_packages.py', 27310), ('runners/graphics.py', 27772), ('runners/wine_base.py', 27941), ('runners/steam_windows.py', 28059), ('runners/qsp_mkxp.py', 28765), ('runners/godot_runner.py', 30112), ('runners/love_nw_runner.py', 30254), ('runners/electron_runner.py', 30435), ('support/reports.py', 30552), ('launch/plan.py', 31367), ('launch/needs.py', 31591), ('launch/session.py', 31649), ('launch/profile.py', 31723), ('launch/fallback.py', 31836), ('engines/renpy_sdk_xunity.py', 31874), ('translation/arabize_game.py', 32324), ('screen/screen_core.py', 32800), ('ui/cli.py', 35014), ('ui/tk_gui.py', 35084), ('ui/design_tokens.py', 35649), ('ui/qt_config.py', 35697), ('ui/qt_start.py', 36218), ('ui/widgets_basic.py', 36407), ('ui/widgets_pages.py', 38399), ('bigscreen/big_shelf.py', 40242), ('ui/screen_overlay.py', 40560), ('ui/web_portal.py', 41419), ('ui/main_window.py', 41470), ('bigscreen/main_bigscreen.py', 41822), ('ui/main_library.py', 41962), ('ui/main_game_page.py', 42756), ('ui/main_game_quality.py', 43785), ('ui/main_operations.py', 43950), ('ui/main_downloads.py', 45255), ('ui/main_game_update.py', 45861), ('ui/main_play.py', 46114), ('ui/launch_panel.py', 47024), ('ui/main_screen.py', 47125), ('update/main_update.py', 47770), ('ui/main_accounts_media.py', 47915), ('ui/main_stores.py', 48720), ('ui/main_shops.py', 49986), ('ui/main_web.py', 50655), ('ui/main_pages.py', 50924), ('ui/main_settings_extra.py', 52043), ('ui/main_nav.py', 52607), ('ui/main_jobs.py', 52818), ('ui/main_editor.py', 53618), ('ui/main_shared.py', 53998), ('bigscreen/gamepad.py', 54324), ('ui/qt_run.py', 55552), ('update/runtime_update.py', 55729), ('update/web_helper.py', 55969), ('update/sync.py', 56508), ('library/shared_library.py', 56738), ('update/icons.py', 57154), ('update/launch.py', 57616)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
