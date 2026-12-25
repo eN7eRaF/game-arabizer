@@ -3747,6 +3747,12 @@ class GameSourceLanguage(unittest.TestCase):
         self.assertEqual(self._extract({"a.bundle": self.EN + self.JA + self.ZH}), self.EN)
         self.assertEqual(self._extract({"a.bundle": self.EN, "text/ja/b.bundle": self.JA}), self.EN)
 
+    def test_english_ui_keeps_english_source(self):
+        # Digimon Survive (تقرير 5.140.1): نصوص ملفاتها يابانية في معظمها، لكن اللاعب يلعبها بالإنجليزية.
+        # FromLanguage=ja جعل XUnity يتجاهل الإنجليزي ("New Game" وغيرها بقيت بلا ترجمة)
+        self.assertIsNone(APP.cjk_main_lang(self.EN[:120] + self.JA * 3))
+        self.assertEqual(APP.cjk_main_lang(self.JA * 3 + ["Start Game", "Load"]), "ja")  # قائمتان لا تكفيان
+
     def test_live_plugin_source(self):
         self.assertEqual([APP.cjk_main_lang(x) for x in (self.JA, self.ZH, self.EN + self.JA[:50])], ["ja", "zh", None])
         g = tempfile.mkdtemp(prefix="xu-")

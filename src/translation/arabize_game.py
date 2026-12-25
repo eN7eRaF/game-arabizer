@@ -69,9 +69,8 @@ def arabize_game(folder, cfg, cb):
             except Exception as e:  # noqa
                 cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
         if (src_lang or "auto") == "auto":
-            _cl = cjk_main_lang(prefill or offline)
-            if _cl:
-                xunity_set_source(info["root"], _cl)
+            # لغة آسيوية اختيرت تلقائياً في تعريب سابق ثم ظهرت نسخة إنجليزية: ترجع "en" (الافتراضي في الوضع التلقائي)
+            xunity_set_source(info["root"], cjk_main_lang(prefill or offline) or "en")
         keys, mem = unity_load(info)
         if prefill:
             ks = set(keys)
