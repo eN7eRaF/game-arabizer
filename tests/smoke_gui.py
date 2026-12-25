@@ -933,10 +933,11 @@ def drive():
         st_ = w.game_stage
         # المعرض: صورة 16:9 وتحتها المصغّرات (لا تغطيها)، وفي يسارها النصان، وعمود الاسم والتشغيل يميناً
         ag_ = st_.art.geometry()
-        assert abs(ag_.height() - ag_.width() * 9 / 16) <= 2, "صورة المعرض ليست 16:9: %s" % ag_
+        # الشكل السينمائي (الافتراضي): الصورة رأس الصفحة بعرضها وارتفاعها لا يتجاوز 420؛ المدمج: 16:9
+        assert w._gl_built == "cinema" and ag_.height() == min(420, int(ag_.width() * 9 / 16)), "رأس الصفحة السينمائي: %s" % ag_
         assert st_.strip.geometry().top() > ag_.bottom(), "المصغّرات تغطي الصورة"
-        px_ = w.game_play.mapTo(w, QtCore.QPoint(0, 0)).x()
-        assert px_ > st_.mapTo(w, QtCore.QPoint(st_.width(), 0)).x(), "زر «العب» ليس في العمود الأيمن"
+        assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() > st_.mapTo(w, QtCore.QPoint(0, st_.height())).y(), \
+            "زر «العب» ليس تحت رأس الصفحة"
         assert w.game_play.height() == 54, w.game_play.height()
         if len(st_.items) > 1:
             # السهمان رسم (لا حرفان تقلبهما الواجهة العربية): الأيسر ‹ التالي والأيمن › السابق
@@ -1585,6 +1586,36 @@ def drive():
                 w.go(0)
                 yield 40
         yield 600
+
+        state["step"] = "game layouts"
+        w.open_game(renpy)
+        yield 500
+        # شكل صفحة اللعبة يُختار من الإعدادات: «مدمج» يعيد ترتيب القطع نفسها (المعرض 16:9 وبجانبه بطاقتان)
+        _glc = w.game_layout_cb
+        w.go(3)
+        yield 200
+        _glc.setCurrentIndex(_glc.findData("bar"))
+        _glc.activated.emit(_glc.currentIndex())
+        w.go(4)  # الرجوع لصفحة اللعبة يبنيها بالشكل الجديد
+        yield 600
+        _ag = w.game_stage.art.geometry()
+        assert w.pages.currentIndex() == 4 and w._gl_built == "bar" and abs(_ag.height() - _ag.width() * 9 / 16) <= 2, (w._gl_built, _ag)
+        assert w.game_play.isVisible() and w.gp["bar"].isVisible(), "قطع الصفحة ناقصة في الشكل المدمج"
+        assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() < w.game_stage.mapTo(w, QtCore.QPoint(0, 0)).y(), "المدمج: «العب» في الشريط فوق المعرض"
+        shot(w, "game_page_bar")
+        _sz0 = w.size()
+        w.resize(820, 700)  # نافذة ضيقة: البطاقات تنزل تحت المعرض
+        yield 300
+        shot(w, "game_page_bar_narrow")
+        w.resize(_sz0)
+        _glc.setCurrentIndex(_glc.findData("cinema"))
+        _glc.activated.emit(_glc.currentIndex())
+        w.open_game(w.game_path)
+        yield 400
+        assert w._gl_built == "cinema" and w.game_play.isVisible()
+        w.go(0)
+        yield 200
+        ok("✔ شكل صفحة اللعبة: سينمائي ومدمج من الإعدادات، بالقطع نفسها")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]

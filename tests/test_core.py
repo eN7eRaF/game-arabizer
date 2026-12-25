@@ -8962,6 +8962,19 @@ class NavSections(unittest.TestCase):
         self.assertEqual(src.count('setObjectName("bigCard")'), 2)  # بطاقة الملاحظة ووصف اللعبة، في النظرة العامة فقط
         self.assertGreaterEqual(src.count("self.set_group("), 8)
 
+    def test_game_page_layouts_share_blocks(self):
+        """شكلا صفحة اللعبة ترتيبان للقطع نفسها: open_game لا يضع قطعة في مكان بنفسه."""
+        self.assertEqual([k for k, _t in APP.GAME_LAYOUTS], ["cinema", "bar"])
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        src = open(os.path.join(root, "main_game_page.py"), encoding="utf-8").read()
+        body = src[src.index("def open_game(self, p):"):src.index("self.game_layout(self._gl_built, B, v, t, nm_)")]
+        for key in ("head", "stage", "status", "play", "tools", "settings", "mid", "details", "more"):
+            self.assertIn('B["%s"] = ' % key, body)
+        self.assertNotIn("rcol", body)
+        self.assertNotIn("lcol", body)
+        lay = open(os.path.join(root, "main_game_layouts.py"), encoding="utf-8").read()
+        self.assertNotIn("lib_get(", lay[:lay.index("def game_layout_combo")])  # الترتيب لا يقرأ بيانات اللعبة
+
     def test_translation_tabs(self):
         self.assertEqual(APP.TR_TABS, [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")])
 

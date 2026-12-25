@@ -1813,10 +1813,11 @@ class MediaStage(QtWidgets.QWidget):
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         w = self.width()
-        ah = min(620, int(w * 9 / 16))
+        ah = min(getattr(self, "art_max", 620), int(w * 9 / 16))  # الشكل السينمائي يقصّر الرأس (game_layout)
         side = not self.strip.isHidden()
         k = 5 if w >= 420 else 4
         tw = (w - (k - 1) * 10) // k  # خمس مصغّرات في السطر، والبقية بالتمرير
+        tw = min(tw, getattr(self, "thumb_max", tw))  # الرأس السينمائي عريض: مصغّراته لا تكبر معه
         th = int(tw * 10 / 16)
         want = ah + (th + 14 if side else 0)
         if self.minimumHeight() != want or self.maximumHeight() != want:
