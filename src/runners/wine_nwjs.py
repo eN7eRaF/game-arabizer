@@ -655,7 +655,14 @@ def run_windows_exe(exe, kind, tool, root=None):
             print("wine base seed:", ex)
         env["WINEPREFIX"] = prefix
         prof = launch_profile(lib_get(root) if root else None)
-        env, _added, copies = launch_env(prof, env, dx, dxvk)
+        stack = graphics_pick(prof, dx, online=False)
+        sd = graphics_ready(stack)
+        if sd is None:  # الطريقة المختارة غير جاهزة (فشل تنزيلها): مكتبات Wine نفسه
+            stack, sd = "wined3d", ""
+        if stack == "d3dmetal":  # Wine الخاص بـ Game Porting Toolkit يحمّل D3DMetal بنفسه
+            wine = os.path.join(sd, "wine", "bin", "wine")
+        graphics_prepare_wine(stack, wine)
+        env, _added, copies = launch_env(prof, env, dx, sd, stack)
         # +loaddll: سطر لكل مكتبة تحمّلها اللعبة (native أم builtin). تقرير NTR Isekai: سجل BepInEx لم يتغير منذ
         # أول تشغيل رغم winhttp=n,b — هذا السطر يقول هل حُمّل winhttp.dll الخاص بالإضافة أصلاً
         env.setdefault("WINEDEBUG", "err+all,fixme-all" + (",+loaddll" if overrides else ""))
@@ -664,8 +671,8 @@ def run_windows_exe(exe, kind, tool, root=None):
         os.makedirs(os.path.dirname(logp), exist_ok=True)
         cmd = builtin_command(wine, dxvk, exe, prefix, dx, copies, prof.get("args") or "")
         lf = open(logp, "w", encoding="utf-8", errors="replace")
-        lf.write("Wine: %s | DirectX: %s | DXVK: %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
-            wine_version(wine) or "?", dx or "?", DXVK_TAG if copies else "-", env.get("WINEDLLOVERRIDES", ""),
+        lf.write("Wine: %s | DirectX: %s | الرسوميات: %s %s | WINEDLLOVERRIDES=%s | WINEDEBUG=%s\n$ %s\n" % (
+            wine_version(wine) or "?", dx or "?", stack, GRAPHICS_STACKS[stack]["ver"], env.get("WINEDLLOVERRIDES", ""),
             env.get("WINEDEBUG", ""), cmd[-1]))
         lf.flush()
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=lf, stderr=subprocess.STDOUT)

@@ -39,9 +39,16 @@ def _plan_windows(how, entry):
                 return _plan(how, entry, [NEED_WINE_PACKAGES])
         except Exception as ex:  # noqa — الفحص لا يمنع التشغيل أبداً
             print("wine packages:", ex)
-        if game_dx_api(entry.get("path") or cwd, t) == "12":
-            return _plan(how, entry, error="هذه اللعبة تعمل بـ DirectX 12، والمشغّل المدمج يدعم حتى DirectX 11.\n"
-                                           "شغّلها عبر GameHub أو CrossOver (من «طريقة التشغيل» في صفحة اللعبة).")
+        dx = game_dx_api(entry.get("path") or cwd, t)
+        g = graphics_pick(launch_profile(entry), dx)
+        if graphics_ready(g) is None:
+            if GRAPHICS_STACKS[g]["import"]:
+                return _plan(how, entry, error="اخترت D3DMetal لهذه اللعبة ولم يُستورد بعد: استورده من ملف Game Porting "
+                                               "Toolkit في «خصائص التشغيل»، أو اختر «تلقائي».")
+            return _plan(how, entry, ["NEED_GRAPHICS:" + g])
+        if dx == "12" and g == "wined3d":
+            return _plan(how, entry, error="هذه اللعبة تعمل بـ DirectX 12، ولم تتوفر لها طريقة رسوميات على جهازك.\n"
+                                           "استورد D3DMetal من «خصائص التشغيل»، أو شغّلها عبر GameHub أو CrossOver.")
     rk, tool = pick_runner(pref, entry.get("runner_app") or c.get("win_runner_app"),
                            entry.get("proton") or c.get("win_proton"))
     if not rk:

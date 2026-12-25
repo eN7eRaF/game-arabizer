@@ -8556,5 +8556,94 @@ class LaunchEnv(unittest.TestCase):
         self.assertTrue(sh.rstrip().endswith("'/g/G.exe' '-windowed' '-nosplash'"), sh)
 
 
+class GraphicsStacks(unittest.TestCase):
+    """5.141.0: طرق الرسوميات (DXVK وDXMT وVKD3D وD3DMetal وWineD3D) تُختار تلقائياً حسب DirectX اللعبة."""
+
+    def setUp(self):
+        self.gd = os.path.join(APP.CACHE_DIR, "graphics")
+        shutil.rmtree(self.gd, ignore_errors=True)
+        self.o = (APP._http_raw, APP.download, APP.builtin_ready)
+        APP.builtin_ready = lambda: ("/w/bin/wine", "/dxvk")
+
+    def tearDown(self):
+        APP._http_raw, APP.download, APP.builtin_ready = self.o
+        shutil.rmtree(self.gd, ignore_errors=True)
+
+    def test_auto_order_by_dx(self):
+        self.assertEqual(APP.graphics_auto_order("12"), ["d3dmetal", "vkd3d"])
+        self.assertEqual(APP.graphics_auto_order("11"), ["dxmt", "dxvk", "d3dmetal", "wined3d"])
+        self.assertEqual(APP.graphics_auto_order("9"), ["wined3d"])
+        self.assertEqual(APP.graphics_auto_order(""), ["wined3d"])
+
+    def test_d3dmetal_never_downloads(self):
+        st = APP.GRAPHICS_STACKS["d3dmetal"]
+        self.assertIsNone(st["url"])
+        self.assertTrue(st["import"])
+
+    def test_pick_offline_uses_ready(self):
+        APP.graphics_online = lambda: False
+        try:
+            self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "11"), "dxvk")  # DXMT غير جاهز وبلا شبكة
+        finally:
+            del APP.graphics_online
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "9"), "wined3d")
+
+    def test_pick_online_prefers_dxmt(self):
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "11", online=True), "dxmt")
+
+    def test_pick_skips_unimported_d3dmetal(self):
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS), "12", online=True), "vkd3d")
+
+    def test_user_choice_wins(self):
+        self.assertEqual(APP.graphics_pick(dict(APP.LAUNCH_DEFAULTS, graphics="wined3d"), "11"), "wined3d")
+
+    def test_install_rejects_bad_sha(self):
+        def dl(url, dest, progress=None, *a, **k):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            open(dest, "wb").write(b"not the real file")
+            return dest
+        APP.download = dl
+        with self.assertRaises(RuntimeError):
+            APP.graphics_install("dxmt")
+        self.assertIsNone(APP.graphics_ready("dxmt"))
+
+    def test_install_dxmt_layout(self):
+        import tarfile, io, hashlib
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for sub in ("x86_64-windows", "i386-windows"):
+                for n in ("d3d11", "dxgi", "d3d10core", "winemetal"):
+                    data = b"MZ" + n.encode()
+                    ti = tarfile.TarInfo("v0.81/%s/%s.dll" % (sub, n)); ti.size = len(data)
+                    t.addfile(ti, io.BytesIO(data))
+            ti = tarfile.TarInfo("v0.81/x86_64-unix/winemetal.so"); ti.size = 3
+            t.addfile(ti, io.BytesIO(b"ELF"))
+        raw = buf.getvalue()
+        def dl(url, dest, progress=None, *a, **k):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            open(dest, "wb").write(raw)
+            return dest
+        APP.download = dl
+        with mock.patch.dict(APP.GRAPHICS_STACKS["dxmt"], sha256=hashlib.sha256(raw).hexdigest()):
+            d = APP.graphics_install("dxmt")
+        self.assertEqual(APP.graphics_ready("dxmt"), d)
+        self.assertTrue(os.path.isfile(os.path.join(d, "x64", "d3d11.dll")))
+        self.assertTrue(os.path.isfile(os.path.join(d, "x32", "dxgi.dll")))
+        self.assertTrue(os.path.isfile(os.path.join(d, "unix", "winemetal.so")))
+
+    def test_user_choice_missing_becomes_need(self):
+        root = tempfile.mkdtemp(prefix="gfx-")
+        try:
+            WinePackages.pe(os.path.join(root, "G.exe"), ["d3d11.dll"], x64=True)
+            e = {"path": root, "runner": "builtin", "launch_props": {"user": {"graphics": "dxmt"}}}
+            with mock.patch.object(APP.sys, "platform", "darwin"), \
+                    mock.patch.object(APP, "builtin_package_needs", lambda *a: []):
+                plan = APP.plan_launch(e)
+            self.assertEqual(plan["needs"], ["NEED_GRAPHICS:dxmt"])
+            self.assertIn("NEED_GRAPHICS", APP.LAUNCH_NEEDS)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

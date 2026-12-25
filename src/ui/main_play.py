@@ -640,10 +640,11 @@ def resolve_need(self, p, code):
     ask = spec.get("ask")
     if ask and QtWidgets.QMessageBox.question(self, ask[0], ask[1]) != QtWidgets.QMessageBox.StandardButton.Yes:
         return
-    title = spec["title"] % arg if "%s" in spec["title"] else spec["title"]
-    msg = spec["msg"] % arg if "%s" in spec["msg"] else spec["msg"]
+    shown = GRAPHICS_STACKS[arg]["title"] if code.startswith("NEED_GRAPHICS:") else arg
+    title = spec["title"] % shown if "%s" in spec["title"] else spec["title"]
+    msg = spec["msg"] % shown if "%s" in spec["msg"] else spec["msg"]
     self.install_runtime_ui(lambda pr, st: spec["installer"](pr, st, arg), title, msg, replay,
-                            title=spec.get("window", "تشغيل بدون Wine"))
+                            title=spec.get("window", "تشغيل بدون Wine"), optional=spec.get("optional", False))
 
 
 def install_nwjs_ui(self, then=None):
