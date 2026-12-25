@@ -528,8 +528,8 @@ class PadNav(QtCore.QObject):
         self.ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.ring.hide()
         self.ring_an = QtCore.QPropertyAnimation(self.ring, b"geometry", self)
-        self.ring_an.setDuration(170)
-        self.ring_an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.ring_an.setDuration(DS_MOTION["fast"])
+        self.ring_an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         self.glow = QtWidgets.QGraphicsDropShadowEffect(self.ring)
         self.glow.setOffset(0, 0)
         self.ring.setGraphicsEffect(self.glow)
@@ -561,7 +561,7 @@ class PadNav(QtCore.QObject):
 
     def restyle(self):
         """شكل مؤشر التحديد وتلميح الأزرار حسب الوضع (عادي / شاشة كبيرة)."""
-        acc = colors.get("accent", "#D7B46A")
+        acc = colors.get("accent", "#E0BC72")
         wide = 4 if BIGMODE["on"] else 3
         self.ring.setStyleSheet("#padRing{border:%dpx solid %s;border-radius:%dpx;background:transparent;}"
                                 % (wide, acc, 18 if BIGMODE["on"] else 14))
@@ -747,8 +747,8 @@ class PadNav(QtCore.QObject):
         if tgt == sb.value():
             return
         an = self.scroll_an = QtCore.QPropertyAnimation(sb, b"value", sb)
-        an.setDuration(220)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.setDuration(DS_MOTION["base"])
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         an.setStartValue(sb.value())
         an.setEndValue(tgt)
         an.valueChanged.connect(lambda *_: self._place(True))

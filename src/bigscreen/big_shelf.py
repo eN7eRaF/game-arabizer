@@ -28,9 +28,9 @@ class PadHints(QtWidgets.QWidget):
             if x - kw - 8 - tw < 16:
                 break
             r = QtCore.QRectF(x - kw, cy - d / 2, kw, d)
-            p.setPen(QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+            p.setPen(QtGui.QPen(_qc("faint", "#727272"), 1.5))
             p.drawRoundedRect(r, d / 2, d / 2)
-            p.setPen(_qc("text", "#EEEDEA"))
+            p.setPen(_qc("text", "#EBEBEB"))
             p.setFont(fk)
             p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), k)
             p.setFont(f)
@@ -90,12 +90,12 @@ class BigCover(Tile):
         clip.addRoundedRect(r, 16, 16)
         p.save()
         p.setClipPath(clip)
-        p.fillRect(r, _qc("bg", "#191B20"))
+        p.fillRect(r, _qc("bg", "#141414"))
         p.setOpacity(0.7 + 0.3 * t)
         p.drawPixmap(r, self.pm, QtCore.QRectF(self.pm.rect()))
         p.restore()
         if t > 0.5:
-            p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 3))
+            p.setPen(QtGui.QPen(_qc("text", "#EBEBEB"), 3))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 21, 21)
         p.end()
@@ -112,13 +112,13 @@ class BigShelf(QtWidgets.QWidget):
         self.sig = None
         self.hero_old, self.hero_t = None, 1.0  # صورة اللعبة السابقة تذوب في الجديدة
         self.hero_an = QtCore.QVariantAnimation(self)
-        self.hero_an.setDuration(320)
+        self.hero_an.setDuration(DS_MOTION["dialog"])
         self.hero_an.setStartValue(0.0)
         self.hero_an.setEndValue(1.0)
         self.hero_an.valueChanged.connect(self._hero_step)
         self.an = QtCore.QVariantAnimation(self)
-        self.an.setDuration(220)
-        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.an.setDuration(DS_MOTION["base"])
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         self.an.valueChanged.connect(self._slide)
         top = QtWidgets.QHBoxLayout(self)
         top.setContentsMargins(72, 10, 72, 0)
@@ -229,7 +229,7 @@ class BigShelf(QtWidgets.QWidget):
 
     def paint_bg(self, p, rect):
         """خلفية الشاشة كلها (تحت الشريط العلوي أيضاً): صورة اللعبة المختارة يغمرها السواد نحو الأسفل."""
-        it, bg = self.item(), _qc("bg", "#191B20")
+        it, bg = self.item(), _qc("bg", "#141414")
         if it is None:
             return
         key = (it.get("path"), rect.width(), rect.height())
@@ -271,7 +271,7 @@ class BigShelf(QtWidgets.QWidget):
         if it is None:
             f.setPixelSize(22)
             p.setFont(f)
-            p.setPen(_qc("muted", "#9197A3"))
+            p.setPen(_qc("muted", "#A6A6A6"))
             p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "لا ألعاب هنا.")
             return
         cover_top = self.height() - 8 - int(260 * k * 1.5) - 16
@@ -282,7 +282,7 @@ class BigShelf(QtWidgets.QWidget):
         f.setPixelSize(max(15, int(18 * k)))
         p.setFont(f)
         lw = min(400, w // 3)
-        tcol = _qc(tone, "#D7B46A")
+        tcol = _qc(tone, "#E0BC72")
         track = QtCore.QRectF(w - m - lw, y, lw, 3)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QtGui.QColor(255, 255, 255, 40))
@@ -301,7 +301,7 @@ class BigShelf(QtWidgets.QWidget):
                 break
             size -= 4
         p.setFont(f)
-        p.setPen(_qc("text", "#EEEDEA"))
+        p.setPen(_qc("text", "#EBEBEB"))
         fm = QtGui.QFontMetrics(f)
         p.drawText(QtCore.QRectF(m, y - 20 - fm.height(), w - 2 * m, fm.height()), al,
                    fm.elidedText(name, Qt.TextElideMode.ElideRight, w - 2 * m))

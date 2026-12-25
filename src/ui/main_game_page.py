@@ -11,7 +11,7 @@ def build_game_page(self):
 def game_back_link(self):
     b = button("المكتبة", "quiet", self.go_back)
     b.setAccessibleName("رجوع")
-    b.setIcon(make_icon("back", "#9197A3", 16))
+    b.setIcon(make_icon("back", "#A6A6A6", 16))
     b.setIconSize(QtCore.QSize(16, 16))
     prev = self.page_hist[-1] if self.page_hist and self.pages.currentIndex() == 4 else self.pages.currentIndex()
     b.setText({5: "العمليات", 6: "المنصات", 1: "مراجعة الترجمة"}.get(prev, "المكتبة"))
@@ -45,7 +45,7 @@ def desc_translated(self, orig, root=None):
                 fx = QtWidgets.QGraphicsOpacityEffect(dd)
                 dd.setGraphicsEffect(fx)
                 an = QtCore.QPropertyAnimation(fx, b"opacity", dd)
-                an.setDuration(300)
+                an.setDuration(DS_MOTION["dialog"])
                 an.setStartValue(0.2)
                 an.setEndValue(1.0)
                 an.finished.connect(lambda: dd.setGraphicsEffect(None))
@@ -406,7 +406,7 @@ def open_game(self, p):
                    "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
     _vb = button(" فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
     for b_, ic_ in ((_sb, "screen"), (_vb, "shield_check")):
-        b_.setIcon(make_icon(ic_, colors.get("accent" if b_ is _sb and _scr_on else "text", "#EEEDEA"), 17))
+        b_.setIcon(make_icon(ic_, colors.get("accent" if b_ is _sb and _scr_on else "text", "#EBEBEB"), 17))
         b_.setIconSize(QtCore.QSize(17, 17))
         two.addWidget(b_, 1)
     rcol.addLayout(two)
@@ -509,7 +509,7 @@ def open_game(self, p):
     rcol.addLayout(dg)
     more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
     more.setAccessibleName("gameMoreBtn")
-    more.setIcon(make_icon("dots", "#9197A3", 18))
+    more.setIcon(make_icon("dots", "#A6A6A6", 18))
     more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
         more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
     rcol.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
@@ -898,7 +898,7 @@ def open_game(self, p):
     set_l.addLayout(side)
     set_b = button("", "quiet", None)
     set_b.setAccessibleName("gameSettingsBtn")
-    set_b.setIcon(make_icon("settings", "#9197A3", 18))
+    set_b.setIcon(make_icon("settings", "#A6A6A6", 18))
 
     def _set_open(on, save=True):
         set_w.setVisible(on)
@@ -948,7 +948,7 @@ def open_game(self, p):
         body.layout().activate()
     except RuntimeError:
         pass
-    self.fade_in(body, 260, slide=False)
+    self.fade_in(body, DS_MOTION["base"], slide=False)
 
 def discover_ui(self):
     """نافذة اكتشاف الألعاب المثبتة واختيار ما يُضاف إلى المكتبة."""

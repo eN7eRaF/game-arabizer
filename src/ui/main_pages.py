@@ -28,7 +28,7 @@ def build_editor(self):
     self.search.setPlaceholderText("ابحث في الأصل أو الترجمة")
     self.search.setToolTip("Ctrl+F")
     self.search.setClearButtonEnabled(True)
-    self.search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+    self.search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
     self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
     hdr.addWidget(self.search, 0, Qt.AlignmentFlag.AlignVCenter)
     self.save_btn = button("احفظ على اللعبة", "white", self.save_to_game, "يكتب تعديلاتك في ملفات اللعبة (Ctrl+S)")
@@ -856,7 +856,7 @@ def build_settings_shell(self, c1, c4, c5):
             stack.setCurrentIndex(i)
             cfg["settings_sec"] = key
             if changed and page.isVisible():  # انتقال ناعم بين الأقسام
-                self.fade_in(stack.currentWidget().widget(), 200)
+                self.fade_in(stack.currentWidget().widget(), DS_MOTION["base"])
             if key == "storage":
                 self.storage_refresh()
             elif key == "support":

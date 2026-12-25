@@ -90,10 +90,10 @@ def build_stores_page(self):
     self.stores_rb = button("", "pillBtn", lambda: (self.acct_info.clear(), self.stores_refresh(True)),
                             "تحديث قوائم ألعابك من المنصات، والتحقق من الحسابات")
     self.stores_rb.setAccessibleName("حدّث القوائم")
-    self.stores_rb.setIcon(make_icon("refresh", "#EEEDEA", 18))
+    self.stores_rb.setIcon(make_icon("refresh", "#EBEBEB", 18))
     head.addWidget(self.stores_rb, 0, Qt.AlignmentFlag.AlignVCenter)
     self.stores_link_btn = button(" اربط منصة", "white", self.stores_link_menu, "أضف حساباً لتظهر ألعابه هنا")
-    self.stores_link_btn.setIcon(make_icon("plus", "#191B20", 18))
+    self.stores_link_btn.setIcon(make_icon("plus", "#141414", 18))
     head.addWidget(self.stores_link_btn, 0, Qt.AlignmentFlag.AlignVCenter)
     outer.addLayout(head)
 

@@ -124,7 +124,7 @@ class HairDelegate(QtWidgets.QStyledItemDelegate):
     """صفوف جدول المسرد: خط رفيع بينها بدل الشبكة."""
     def paint(self, p, opt, idx):
         super().paint(p, opt, idx)
-        p.fillRect(QtCore.QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), _qc("border", "#2A2D35"))
+        p.fillRect(QtCore.QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), _qc("border", "#242424"))
 
 
 class ReviewDelegate(QtWidgets.QStyledItemDelegate):
@@ -138,7 +138,7 @@ class ReviewDelegate(QtWidgets.QStyledItemDelegate):
             full = QtCore.QRectF(0.5, r.top() + 0.5, view.viewport().width() - 1, r.height() - 1)
             p.setClipRect(r)
             p.setPen(QtGui.QPen(_qc("wait", "#3A3E47"), 1))
-            p.setBrush(_qc("panel", "#20232A"))
+            p.setBrush(_qc("panel", "#1C1D1F"))
             p.drawRoundedRect(full, 12, 12)
             p.setClipping(False)
         box = r.adjusted(16, 0, -16, 0).toRect()
@@ -154,15 +154,15 @@ class ReviewDelegate(QtWidgets.QStyledItemDelegate):
                 if tone != "faint":
                     pr = QtCore.QRectF(box.left(), r.center().y() - 13, w + 20, 26)
                     p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(_qc("panel2", "#24272E"))
+                    p.setBrush(_qc("panel2", "#242527"))
                     p.drawRoundedRect(pr, 13, 13)
                     box.adjust(10, 0, 0, 0)
-                p.setPen(_qc(tone, "#7E8491"))
+                p.setPen(_qc(tone, "#727272"))
                 p.drawText(box, int(Qt.AlignmentFlag.AlignLeft | v_), txt)
         else:
             f.setPixelSize((19 if c == 2 else 17) if big else 15 if c == 2 else 14)
             p.setFont(f)
-            p.setPen(_qc("text" if c == 2 else "muted", "#EEEDEA"))
+            p.setPen(_qc("text" if c == 2 else "muted", "#EBEBEB"))
             t = QtGui.QFontMetrics(f).elidedText(str(idx.data() or ""), Qt.TextElideMode.ElideRight, box.width())
             p.setLayoutDirection(Qt.LayoutDirection.RightToLeft if c == 2 else Qt.LayoutDirection.LeftToRight)
             p.drawText(box, int((Qt.AlignmentFlag.AlignRight if c == 2 else Qt.AlignmentFlag.AlignLeft) | v_), t)
@@ -515,7 +515,7 @@ class ProgressLine(QtWidgets.QProgressBar):
     def color(self):
         if self._waiting:
             return _qc("wait", "#3A3E47")
-        return _qc("ok", "#8CCB9B") if (self.ratio() or 0) >= 1.0 else _qc("accent", "#D7B46A")
+        return _qc("ok", "#8CCB9B") if (self.ratio() or 0) >= 1.0 else _qc("accent", "#E0BC72")
 
     def setRange(self, a, b):
         super().setRange(a, b)
@@ -578,8 +578,8 @@ class Switch(QtWidgets.QCheckBox):
         super().__init__()
         self.t, self.kbd = 0.0, False
         self.an = QtCore.QVariantAnimation(self)
-        self.an.setDuration(170)
-        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.an.setDuration(DS_MOTION["fast"])
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         self.an.valueChanged.connect(self._step)
         self.toggled.connect(self._go)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -644,8 +644,8 @@ class SlidePill(QtWidgets.QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.buttons = buttons
         self.an = QtCore.QPropertyAnimation(self, b"geometry", self)
-        self.an.setDuration(240)
-        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.an.setDuration(DS_MOTION["base"])
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         for b in buttons:
             b.installEventFilter(self)
             b.toggled.connect(lambda on, b=b: on and self.to(b))
@@ -711,7 +711,7 @@ class NavFx(QtCore.QObject):
         if t == QtCore.QEvent.Type.Enter:
             self._size(obj, self.hover)
         elif t == QtCore.QEvent.Type.Leave:
-            self._size(obj, self.base, 260, QtCore.QEasingCurve.Type.OutCubic)
+            self._size(obj, self.base, 260, QtCore.QEasingCurve.Type.OutQuart)
         elif t == QtCore.QEvent.Type.MouseButtonPress:
             self._size(obj, self.base - 3, 90, QtCore.QEasingCurve.Type.OutQuad)
             snd = getattr(qt_gui, "snd", None)
@@ -784,7 +784,7 @@ class GlassPopups(QtCore.QObject):
         if inter.isEmpty():
             return None
         canvas = QtGui.QPixmap(g.size())
-        canvas.fill(QtGui.QColor(colors.get("panel", "#20232A")))
+        canvas.fill(QtGui.QColor(colors.get("panel", "#1C1D1F")))
         p = QtGui.QPainter(canvas)
         p.drawPixmap(inter.topLeft() - rect.topLeft(), m.grab(inter))
         p.end()
@@ -800,7 +800,7 @@ class GlassPopups(QtCore.QObject):
         bg = self.bgs.get(id(w))
         if bg is not None:
             p.drawPixmap(0, 0, bg)
-        c = QtGui.QColor(colors.get("panel", "#20232A"))
+        c = QtGui.QColor(colors.get("panel", "#1C1D1F"))
         c.setAlpha(150 if bg is not None else 245)
         p.fillPath(path, c)
         p.setClipping(False)
@@ -876,7 +876,7 @@ class StepDot(QtWidgets.QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(9, 14.5), QtCore.QPointF(12.5, 18), QtCore.QPointF(19, 10.5)]))
         elif self.state == "now":
-            c = _qc("accent", "#D7B46A")
+            c = _qc("accent", "#E0BC72")
             p.setPen(QtGui.QPen(c, 2))
             p.drawEllipse(r.adjusted(1, 1, -1, -1))
             p.setPen(Qt.PenStyle.NoPen)
@@ -977,7 +977,7 @@ class RailTip(QtWidgets.QWidget):
         self.fx = QtWidgets.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.fx)
         self.an = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
-        self.an.setDuration(120)
+        self.an.setDuration(DS_MOTION["fast"])
 
     def show_for(self, btn, text, side):
         par = self.parentWidget()
@@ -1020,7 +1020,7 @@ class RailTip(QtWidgets.QWidget):
                 << QtCore.QPointF(body.left() + 1, h / 2 + 7)
         path.addPolygon(tri)
         path = path.simplified()
-        c = QtGui.QColor(colors.get("panel2", "#24272E"))
+        c = QtGui.QColor(colors.get("panel2", "#242527"))
         c.setAlpha(240)
         p.fillPath(path, c)
         p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 30), 1.0))
@@ -1087,14 +1087,14 @@ class ChoiceCard(QtWidgets.QAbstractButton):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         on = self.isChecked()
-        acc = _qc("accent", "#D7B46A")
-        edge = acc if on else _qc("muted", "#9197A3") if self.hasFocus() or self.underMouse() else _qc("border", "#2A2D35")
+        acc = _qc("accent", "#E0BC72")
+        edge = acc if on else _qc("muted", "#A6A6A6") if self.hasFocus() or self.underMouse() else _qc("border", "#242424")
         p.setPen(QtGui.QPen(edge, 1))
-        p.setBrush(_qc("panel", "#20232A") if on else Qt.BrushStyle.NoBrush)
+        p.setBrush(_qc("panel", "#1C1D1F") if on else Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
         c = QtCore.QPointF(self.width() - 27, 28)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QtGui.QPen(acc, 5) if on else QtGui.QPen(_qc("faint", "#7E8491"), 1.5))
+        p.setPen(QtGui.QPen(acc, 5) if on else QtGui.QPen(_qc("faint", "#727272"), 1.5))
         p.drawEllipse(c, 6.5 if on else 8.5, 6.5 if on else 8.5)
         p.end()
 
@@ -1133,14 +1133,14 @@ class SourceTab(QtWidgets.QAbstractButton):
         rtl, w, h = self.isRightToLeft(), self.width(), self.height() - 12
         al = int(Qt.AlignmentFlag.AlignCenter)
         on = self.isChecked()
-        p.setPen(_qc("text" if on or self.underMouse() else "muted", "#EEEDEA"))
+        p.setPen(_qc("text" if on or self.underMouse() else "muted", "#EBEBEB"))
         p.drawText(QtCore.QRect(w - self.tw if rtl else 0, 0, self.tw, h), al, self.text())
-        p.setPen(_qc("faint", "#7E8491"))
+        p.setPen(_qc("faint", "#727272"))
         p.drawText(QtCore.QRect(0 if rtl else w - self.nw, 0, self.nw, h), al, self.n)
         if on:
-            p.fillRect(0, self.height() - 2, w, 2, _qc("text", "#EEEDEA"))
+            p.fillRect(0, self.height() - 2, w, 2, _qc("text", "#EBEBEB"))
         elif self.hasFocus():
-            p.fillRect(0, self.height() - 2, w, 2, _qc("accent", "#D7B46A"))
+            p.fillRect(0, self.height() - 2, w, 2, _qc("accent", "#E0BC72"))
 
 
 def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
@@ -1157,7 +1157,7 @@ def empty_state(icon, title, desc, btn_text=None, cb=None, compact=False):
     ic.setFixedSize(s, s)
     ic.setProperty("small", "true" if compact else "false")  # زاوية أكبر من نصف العرض يتجاهلها Qt فتصير مربعة
     ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    ic.setPixmap(make_icon(icon, colors.get("muted", "#9197A3"), s // 2).pixmap(s // 2, s // 2))
+    ic.setPixmap(make_icon(icon, colors.get("muted", "#A6A6A6"), s // 2).pixmap(s // 2, s // 2))
     v.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
     t = label(title, "emptyTitle")
     t.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1279,7 +1279,7 @@ class GlassFilters(QtWidgets.QFrame):
         p.setClipPath(path)
         if self.bg is not None:
             p.drawPixmap(0, 0, self.bg)
-        c = QtGui.QColor(colors.get("panel", "#20232A"))
+        c = QtGui.QColor(colors.get("panel", "#1C1D1F"))
         c.setAlpha(165)
         p.fillPath(path, c)
         p.setClipping(False)
@@ -1413,7 +1413,7 @@ class FacetPanel(GlassFilters):
 class RailExpander(QtCore.QObject):
     """الشريط الجانبي فوق الصفحات: أيقونات فقط، ويتمدد بأسماء الأقسام عند الوقوف عليه (مثل GameHub)
     بدون أن تتحرك الصفحة تحته. ph: مكانه الثابت في التخطيط، side: الشريط نفسه (ابن النافذة)."""
-    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=232):
+    def __init__(self, ph, side, rail, layout, buttons, collapsed=70, expanded=DS_RAIL_W):
         super().__init__(side)
         self.ph, self.side, self.rail, self.lay, self.buttons = ph, side, rail, layout, buttons
         self.collapsed, self.expanded, self.w, self.on = collapsed, expanded, collapsed, False
@@ -1469,7 +1469,7 @@ class RailExpander(QtCore.QObject):
             if not self.on and self.rail_btn_ref is not None:
                 rows.append(self.rail_btn_ref)
             for b in rows:
-                b.setFixedHeight(40)
+                b.setFixedHeight(DS_NAV_H if self.on and isinstance(b, RailButton) else 40)
             need, have = self.lay.minimumSize().height(), self.rail.height()
             if have > 100 and need > have and rows:
                 h = max(32, 40 - -(-(need - have) // len(rows)))
@@ -1513,7 +1513,7 @@ class RailExpander(QtCore.QObject):
 
     def _labels(self, on):
         if on:
-            self.lay.setContentsMargins(20, 28, 20, 20)
+            self.lay.setContentsMargins(DS_SPACE[2], DS_SPACE[3], DS_SPACE[2], DS_SPACE[3])
         for b, txt in self.buttons:
             try:
                 if b.property("noLabel"):
@@ -1521,7 +1521,7 @@ class RailExpander(QtCore.QObject):
                 if on:
                     b.setText(txt)
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                    b.setFixedSize(self.row_width(), 40)
+                    b.setFixedSize(self.row_width(), DS_NAV_H)
                 else:
                     b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
                     b.setText("")
@@ -1573,7 +1573,7 @@ class RailExpander(QtCore.QObject):
         an.setStartValue(float(self.w))
         an.setEndValue(float(target))
         an.setDuration(200 if on else 170)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
         an.finished.connect(lambda on=on: self._done(on))
         self.anim = an
@@ -1626,7 +1626,7 @@ class ArabizeButton(QtWidgets.QPushButton):
         path.addRoundedRect(r, 11, 11)
         p.setClipPath(path)
         rtl = self.isRightToLeft()
-        fill = _qc("accent", "#D7B46A")
+        fill = _qc("accent", "#E0BC72")
         fill.setAlpha(80)
         if self.pct >= 0:  # الجزء المنجز يمتلئ من بداية السطر (اليمين بالعربية)
             w = r.width() * max(0.0, min(1.0, self.pct))
@@ -1710,7 +1710,7 @@ class IconFx(QtCore.QObject):
             if t == QtCore.QEvent.Type.Enter:
                 self._go(obj, up, 220, QtCore.QEasingCurve.Type.OutBack)
             elif t == QtCore.QEvent.Type.Leave:
-                self._go(obj, b, 260, QtCore.QEasingCurve.Type.OutCubic)
+                self._go(obj, b, 260, QtCore.QEasingCurve.Type.OutQuart)
             elif t == QtCore.QEvent.Type.MouseButtonPress:
                 self._go(obj, max(8, int(round(b * 0.82))), 90, QtCore.QEasingCurve.Type.OutQuad)
             else:
@@ -1738,8 +1738,8 @@ class Notice(QtWidgets.QLabel):
         self.setGraphicsEffect(self.fx)
         self.t = 0.0
         self.an = QtCore.QVariantAnimation(self)  # تصعد وتظهر، وتنزل وتختفي
-        self.an.setDuration(200)
-        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self.an.setDuration(DS_MOTION["base"])
+        self.an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         self.an.valueChanged.connect(self._step)
         self.an.finished.connect(lambda: self.msg or self.hide())
         self.hide()
@@ -1814,7 +1814,7 @@ class Toast(QtWidgets.QFrame):
         ic.setObjectName("toastIcon")
         ic.setProperty("tone", tone)
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        col = {"ok": colors.get("accent", "#D7B46A"), "warn": colors.get("warn", "#F2C94C"),
+        col = {"ok": colors.get("accent", "#E0BC72"), "warn": colors.get("warn", "#F2C94C"),
                "bad": colors.get("bad", "#F0A8A8")}.get(tone, colors.get("info", "#C9D6EA"))
         ic.setPixmap(make_icon("check" if tone == "ok" else "bolt", col, 22).pixmap(22, 22))
         h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
@@ -1844,7 +1844,7 @@ class Toast(QtWidgets.QFrame):
         h.addLayout(v, 1)
         x = QtWidgets.QToolButton()
         x.setObjectName("toastX")
-        x.setIcon(make_icon("close", colors.get("muted", "#9197A3"), 14))
+        x.setIcon(make_icon("close", colors.get("muted", "#A6A6A6"), 14))
         x.setIconSize(QtCore.QSize(12, 12))
         x.setFixedSize(22, 22)
         x.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1874,7 +1874,7 @@ class Toast(QtWidgets.QFrame):
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             r = max(0.0, self.left / self.ms)
             w = (self.width() - 28) * r
-            c = QtGui.QColor(colors.get("accent", "#D7B46A"))
+            c = QtGui.QColor(colors.get("accent", "#E0BC72"))
             c.setAlpha(150)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(c)
@@ -1886,12 +1886,12 @@ class Toast(QtWidgets.QFrame):
         self.raise_()
         g = QtCore.QParallelAnimationGroup(self)
         a1 = QtCore.QPropertyAnimation(self, b"pos", self)
-        a1.setDuration(380)
+        a1.setDuration(DS_MOTION["dialog"])
         a1.setStartValue(QtCore.QPoint(pos.x(), pos.y() + 24))
         a1.setEndValue(pos)
         a1.setEasingCurve(QtCore.QEasingCurve.Type.OutBack)
         a2 = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
-        a2.setDuration(260)
+        a2.setDuration(DS_MOTION["base"])
         a2.setStartValue(0.0)
         a2.setEndValue(1.0)
         g.addAnimation(a1)
@@ -1902,9 +1902,9 @@ class Toast(QtWidgets.QFrame):
 
     def glide(self, pos):
         a = QtCore.QPropertyAnimation(self, b"pos", self)
-        a.setDuration(260)
+        a.setDuration(DS_MOTION["base"])
         a.setEndValue(pos)
-        a.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        a.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         a.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def dismiss(self):
@@ -1914,10 +1914,10 @@ class Toast(QtWidgets.QFrame):
         self.tm.stop()
         g = QtCore.QParallelAnimationGroup(self)
         a1 = QtCore.QPropertyAnimation(self.fx, b"opacity", self)
-        a1.setDuration(200)
+        a1.setDuration(DS_MOTION["base"])
         a1.setEndValue(0.0)
         a2 = QtCore.QPropertyAnimation(self, b"pos", self)
-        a2.setDuration(220)
+        a2.setDuration(DS_MOTION["base"])
         a2.setEndValue(QtCore.QPoint(self.x() - 30, self.y()))
         a2.setEasingCurve(QtCore.QEasingCurve.Type.InCubic)
         g.addAnimation(a1)

@@ -605,7 +605,7 @@ def ambient(self, pm):
     an = getattr(self, "_amb_an", None)
     if an is None:
         an = self._amb_an = QtCore.QVariantAnimation(self)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
 
         def st(v):
             self._amb_v = float(v)

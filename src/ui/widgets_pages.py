@@ -81,10 +81,10 @@ class Onboarding(QtWidgets.QWidget):
             d.setProperty("on", "true" if k == i else "false")
             repolish(d)
         an = QtCore.QPropertyAnimation(self.cfx, b"opacity", self)
-        an.setDuration(320)
+        an.setDuration(DS_MOTION["dialog"])
         an.setStartValue(0.0)
         an.setEndValue(1.0)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         an.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def next(self):
@@ -97,7 +97,7 @@ class Onboarding(QtWidgets.QWidget):
         fx = QtWidgets.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(fx)
         an = QtCore.QPropertyAnimation(fx, b"opacity", self)
-        an.setDuration(220)
+        an.setDuration(DS_MOTION["base"])
         an.setStartValue(1.0)
         an.setEndValue(0.0)
         an.finished.connect(lambda: (self.hide(), self.deleteLater(), self.done_cb()))
@@ -147,8 +147,8 @@ class WideArt(QtWidgets.QFrame):
         an = QtCore.QVariantAnimation(self)
         an.setStartValue(0.0)
         an.setEndValue(1.0)
-        an.setDuration(380)
-        an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        an.setDuration(DS_MOTION["dialog"])
+        an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
 
         def st(v):
             try:
@@ -162,10 +162,10 @@ class WideArt(QtWidgets.QFrame):
     def animate_hover(self, on):
         if self._zanim is None:
             self._zanim = QtCore.QVariantAnimation(self)
-            self._zanim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self._zanim.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             self._zanim.valueChanged.connect(self._zstep)
         self._zanim.stop()
-        self._zanim.setDuration(180)
+        self._zanim.setDuration(DS_MOTION["fast"])
         self._zanim.setStartValue(float(self.zoom))
         self._zanim.setEndValue(1.0 if on else 0.0)
         self._zanim.start()
@@ -219,7 +219,7 @@ class WideArt(QtWidgets.QFrame):
                                       Qt.TransformationMode.SmoothTransformation)
             self._cache = (key, s, glow)
         s, glow = self._cache[1], self._cache[2]
-        p.fillRect(r, QtGui.QColor(colors.get("panel", "#20232A")))
+        p.fillRect(r, QtGui.QColor(colors.get("panel", "#1C1D1F")))
         p.setOpacity(self._fade)
         if glow is not None:
             p.setOpacity(self._fade * 0.45)
@@ -263,7 +263,7 @@ class WideArt(QtWidgets.QFrame):
         ins = gp * (1.0 - self.zoom)
         r = QtCore.QRectF(self.rect()).adjusted(ins, ins, -ins, -ins)
         if self.ring:  # المصغّرة المختارة: إطار أبيض تفصله مسافة عن الصورة
-            p.setPen(QtGui.QPen(_qc("text", "#EEEDEA"), 2))
+            p.setPen(QtGui.QPen(_qc("text", "#EBEBEB"), 2))
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), self.radius + 1, self.radius + 1)
             r = r.adjusted(5, 5, -5, -5)
         if gp and self.zoom > 0.01:  # ظل خفيف تحت البطاقة المرفوعة
@@ -292,12 +292,12 @@ class WideArt(QtWidgets.QFrame):
                 cw, ch = src.width() / z, src.height() / z
                 src = QtCore.QRectF(src.center().x() - cw / 2, src.center().y() - ch / 2, cw, ch)
             if self._fade < 0.999:
-                p.fillRect(r, QtGui.QColor(colors.get("panel2", "#24272E")))
+                p.fillRect(r, QtGui.QColor(colors.get("panel2", "#242527")))
                 p.setOpacity(self._fade)
             p.drawPixmap(r, s, src)
             p.setOpacity(1.0)
         elif time.time() < self.skeleton_until:  # هيكل متلألئ حتى تصل الصورة
-            base = QtGui.QColor(colors.get("panel2", "#24272E"))
+            base = QtGui.QColor(colors.get("panel2", "#242527"))
             p.fillRect(r, base)
             t = (time.time() * 0.7) % 1.0
             w = r.width() * 0.6
@@ -349,7 +349,7 @@ class WideArt(QtWidgets.QFrame):
         if prog is not None:  # شريط تقدم الفيديو أسفل الإطار
             p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width(), 4), QtGui.QColor(255, 255, 255, 50))
             p.fillRect(QtCore.QRectF(0, self.height() - 4, self.width() * max(0.0, min(1.0, prog)), 4),
-                       QtGui.QColor(colors.get("accent", "#D7B46A")))
+                       QtGui.QColor(colors.get("accent", "#E0BC72")))
         p.setClipping(False)
         if self.zoom > 0.01 or self.hover:
             a = int(170 * (self.zoom if self.zoom > 0.01 else 1.0))
@@ -792,12 +792,12 @@ class StoreDelegate(QtWidgets.QStyledItemDelegate):
             b = QtCore.QRectF(self.btn_rect(opt.rect))
             busy = g["key"] in self.grid.main.stores_busy
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor(colors["panel3"] if busy else "#EEEDEA"))
+            p.setBrush(QtGui.QColor(colors["panel3"] if busy else "#EBEBEB"))
             p.drawRoundedRect(b, 12, 12)
             f.setPixelSize(16 if big else 14)
             f.setWeight(QtGui.QFont.Weight.DemiBold)
             p.setFont(f)
-            p.setPen(QtGui.QColor(colors["text"] if busy else "#191B20"))
+            p.setPen(QtGui.QColor(colors["text"] if busy else "#141414"))
             fm = QtGui.QFontMetrics(f)
             p.drawText(b, int(Qt.AlignmentFlag.AlignCenter), fm.elidedText(
                 self.grid.action_text(g), Qt.TextElideMode.ElideRight, int(b.width()) - 16))
@@ -1293,7 +1293,7 @@ class StorageBar(QtWidgets.QWidget):
         if self._an is None:
             self._an = QtCore.QVariantAnimation(self)
             self._an.setDuration(600)
-            self._an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self._an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             self._an.valueChanged.connect(lambda v: (setattr(self, "k", float(v)), self.update()))
         self._an.stop()
         self._an.setStartValue(0.0)
@@ -1416,11 +1416,11 @@ class MediaStage(QtWidgets.QWidget):
         if path and not self.items:
             b = button(" إضافة صور", "thumbTile", lambda: self.main.media_add(self.path),
                        "أضف صوراً من جهازك إلى معرض هذه اللعبة")
-            b.setIcon(make_icon("plus", "#9197A3", 16))
+            b.setIcon(make_icon("plus", "#A6A6A6", 16))
             self.tile_btns.append(b)
         if path:
             b = button(" يوتيوب", "thumbTile", self.open_youtube, "مقاطع هذه اللعبة على يوتيوب")
-            b.setIcon(make_icon("youtube", "#9197A3", 16))
+            b.setIcon(make_icon("youtube", "#A6A6A6", 16))
             self.tile_btns.append(b)
         for b in self.tile_btns:
             self.tl.addWidget(b)
