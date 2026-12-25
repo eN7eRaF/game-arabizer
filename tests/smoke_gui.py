@@ -702,6 +702,32 @@ def drive():
             for t_ in list(w._toasts):
                 t_.dismiss()
         ok("✔ طريقة رسوميات فشلت: تُجرَّب التالية وحدها وتُسجَّل")
+        # لوحة «خصائص التشغيل»: اختيار DXVK يُحفظ لهذه اللعبة، و«رجوع للتلقائي» يمسحه
+        _items = app_mod.lib_load()
+        _items.append({"path": _ug, "name": "Panel Game", "engine": "unity", "runner": "builtin"})
+        app_mod.lib_save(_items)
+        _ofl = app_mod.find_launch
+        app_mod.find_launch = lambda e_: {"kind": "win", "target": os.path.join(_ug, "G.exe")}
+        try:
+            w.open_launch_panel(_ug)
+            yield 200
+            _dlg, _f = w._launch_panel
+            _f["graphics"].setCurrentIndex(_f["graphics"].findData("dxvk"))
+            _f["fps"].setValue(60)
+            _f["save"].click()
+            yield 100
+            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+            assert _pp["graphics"] == "dxvk" and _pp["fps_limit"] == 60 and "graphics" in _pp["_user"], _pp
+            w.open_launch_panel(_ug)
+            yield 200
+            w._launch_panel[1]["reset"].click()
+            yield 100
+            _pp = app_mod.launch_profile(app_mod.lib_get(_ug))
+            assert _pp["graphics"] == "auto" and "_user" not in _pp, _pp
+        finally:
+            app_mod.find_launch = _ofl
+            app_mod.lib_remove(_ug)
+        ok("✔ خصائص التشغيل: اختيار الرسوميات وحد الإطارات يُحفظ، والرجوع للتلقائي يمسحه")
         # ستيم دك (وضع الألعاب): ترجمة الشاشة المفعّلة للعبة تبدأ بعد تشغيلها دون مطابقة نوافذ (لا تظهر هناك)
         _ss, _gs = [], app_mod.gamescope_session
         _st = w.screen_start

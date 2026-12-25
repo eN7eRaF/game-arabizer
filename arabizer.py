@@ -43459,6 +43459,8 @@ def qt_gui():
                         pcb.activated.connect(lambda *_, cb=pcb: (lib_set(p, proton=cb.currentData()),
                                                                   self.set_game_runner(p, "proton")))
                         rcl.addWidget(pcb)
+                if how.get("kind") == "win":
+                    rcl.addWidget(button("⚙ خصائص التشغيل: الرسوميات والأداء…", "link", lambda: self.open_launch_panel(p)))
                 rcl.addWidget(button("📂 اختيار تطبيق آخر لتشغيلها...", "link", lambda: (self.choose_runner(p, False), self.open_game(p))))
                 if not WINE_HIDDEN:
                     rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))
@@ -46929,6 +46931,112 @@ def qt_gui():
                         self.watch_external(p, 0, 100)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
+        # ================= «خصائص التشغيل» لألعاب ويندوز (الرسوميات والأداء) =================
+        # كل خيار أوله «تلقائي»: البرنامج يختار ويجرّب البدائل وحده (src/launch/). ما يغيّره اللاعب هنا يُحفظ في
+        # launch_props["user"] ويغلب التلقائي، و«رجوع للتلقائي» يمسحه.
+
+        def open_launch_panel(self, p):
+            e = lib_get(p) or {}
+            prof = launch_profile(e)
+            user = (e.get("launch_props") or {}).get("user") or {}
+            how = find_launch(e) or {}
+            dx = game_dx_api(e.get("path") or p, how.get("target") or "") if how.get("kind") == "win" else ""
+            dlg = QtWidgets.QDialog(self)
+            dlg.setWindowTitle("خصائص التشغيل — %s" % (e.get("name") or game_name(p)))
+            dlg.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            dlg.setMinimumWidth(560)
+            lay = QtWidgets.QVBoxLayout(dlg)
+            lay.addWidget(label("كل خيار على «تلقائي» يختاره البرنامج ويجرّب غيره إن لم ينجح. ما تغيّره هنا يُحفظ لهذه اللعبة فقط.",
+                                "hint", wrap=True))
+            tabs = QtWidgets.QTabWidget()
+            lay.addWidget(tabs, 1)
+            # ---- الرسوميات ----
+            gt = QtWidgets.QWidget()
+            gl = QtWidgets.QFormLayout(gt)
+            picked = graphics_pick(dict(prof, _user=[]) if "graphics" not in user else prof, dx, online=False)
+            gcb = QtWidgets.QComboBox()
+            gcb.addItem("تلقائي (المختار الآن: %s)" % GRAPHICS_STACKS[picked]["title"], "auto")
+            for sid, st in GRAPHICS_STACKS.items():
+                state = "" if graphics_ready(sid) is not None else ("  — يُستورد" if st["import"] else "  — يُنزَّل عند التشغيل")
+                gcb.addItem(st["title"] + state, sid)
+            gcb.setCurrentIndex(max(0, gcb.findData(user.get("graphics", "auto"))))
+            gl.addRow("طريقة الرسوميات:", gcb)
+            gl.addRow("", label("DirectX في هذه اللعبة: %s" % (dx or "غير معروف"), "hint"))
+
+            def _import():
+                f, _ = QtWidgets.QFileDialog.getOpenFileName(dlg, "ملف Game Porting Toolkit من Apple", os.path.expanduser("~/Downloads"),
+                                                             "Disk image (*.dmg)")
+                if f:
+                    self.install_runtime_ui(lambda pr, st: graphics_import_d3dmetal(f, pr, st), "D3DMetal",
+                                            "⏳ استيراد D3DMetal من Game Porting Toolkit...", None, title="خصائص التشغيل")
+            gl.addRow("", button("استيراد D3DMetal من Game Porting Toolkit…", "link", _import))
+            tabs.addTab(gt, "الرسوميات")
+            # ---- الأداء ----
+            pt = QtWidgets.QWidget()
+            pl = QtWidgets.QFormLayout(pt)
+            mcb = QtWidgets.QComboBox()
+            for t_, v_ in (("تلقائي (حين يدعمه Wine)", "auto"), ("تشغيل", True), ("إيقاف", False)):
+                mcb.addItem(t_, v_)
+            mcb.setCurrentIndex(max(0, mcb.findData(user.get("msync", "auto"))))
+            pl.addRow("Msync:", mcb)
+            hud = QtWidgets.QCheckBox("إظهار عدّاد الأداء أثناء اللعب")
+            hud.setChecked(bool(prof.get("hud")))
+            pl.addRow("", hud)
+            fps = QtWidgets.QSpinBox()
+            fps.setRange(0, 240)
+            fps.setSpecialValueText("بلا حد")
+            fps.setValue(int(prof.get("fps_limit") or 0))
+            pl.addRow("حد الإطارات:", fps)
+            args = QtWidgets.QLineEdit(prof.get("args") or "")
+            args.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            pl.addRow("وسائط التشغيل:", args)
+            envt = QtWidgets.QPlainTextEdit("\n".join("%s=%s" % kv for kv in (prof.get("env") or {}).items()))
+            envt.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            envt.setPlaceholderText("KEY=VALUE  (سطر لكل متغير)")
+            envt.setFixedHeight(80)
+            pl.addRow("متغيرات البيئة:", envt)
+            tabs.addTab(pt, "الأداء")
+            # ---- سجل المحاولات ----
+            hist = (e.get("launch_props") or {}).get("history") or []
+            lines = ["%s  %s  %s%s" % (time.strftime("%m-%d %H:%M", time.localtime(h.get("t") or 0)), "✔" if h.get("ok") else "✖",
+                                       GRAPHICS_STACKS.get(h.get("graphics"), {}).get("title", h.get("graphics")),
+                                       ("  — " + h["why"]) if h.get("why") else "") for h in reversed(hist)]
+            hv = QtWidgets.QPlainTextEdit("\n".join(lines) or "لا محاولات بعد.")
+            hv.setReadOnly(True)
+            hv.setFixedHeight(90)
+            lay.addWidget(label("سجل آخر محاولات التشغيل", "cardTitle"))
+            lay.addWidget(hv)
+            row = QtWidgets.QHBoxLayout()
+
+            def _save():
+                env = {}
+                for ln in envt.toPlainText().splitlines():
+                    k_, sep, v_ = ln.partition("=")
+                    if sep and k_.strip():
+                        env[k_.strip()] = v_.strip()
+                launch_set(p, "user", graphics=gcb.currentData(), msync=mcb.currentData(),
+                           hud=True if hud.isChecked() else "auto", fps_limit=fps.value() or "auto",
+                           args=args.text().strip() or "auto", env=env or "auto")
+                dlg.accept()
+                self.statusBar().showMessage("✔ حُفظت خصائص التشغيل لهذه اللعبة", 6000)
+
+            def _reset():
+                lc = dict((lib_get(p) or {}).get("launch_props") or {})
+                lc.pop("user", None)
+                lib_set(p, launch_props=lc)
+                dlg.accept()
+                self.statusBar().showMessage("✔ رجعت خصائص التشغيل للتلقائي", 6000)
+            save_b = button("حفظ", "primary", _save)
+            reset_b = button("رجوع للتلقائي", "quiet", _reset)
+            row.addWidget(save_b)
+            row.addWidget(reset_b)
+            row.addStretch(1)
+            row.addWidget(button("إغلاق", "quiet", dlg.reject))
+            lay.addLayout(row)
+            self._launch_panel = dlg, {"graphics": gcb, "msync": mcb, "hud": hud, "fps": fps, "args": args, "env": envt,
+                                       "save": save_b, "reset": reset_b}
+            dlg.show()
+            return dlg
         # ================= ترجمة الشاشة (OCR) لأي لعبة =================
         def screen_init(self):
             self.screen = None          # الجلسة الحالية (ScreenSession)
@@ -57418,7 +57526,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27296), ('runners/graphics.py', 27758), ('runners/wine_base.py', 27954), ('runners/steam_windows.py', 28072), ('runners/qsp_mkxp.py', 28736), ('runners/godot_runner.py', 30083), ('runners/love_nw_runner.py', 30225), ('runners/electron_runner.py', 30406), ('support/reports.py', 30523), ('launch/plan.py', 31338), ('launch/needs.py', 31557), ('launch/session.py', 31615), ('launch/profile.py', 31689), ('launch/fallback.py', 31802), ('engines/renpy_sdk_xunity.py', 31835), ('translation/arabize_game.py', 32285), ('screen/screen_core.py', 32761), ('ui/cli.py', 34975), ('ui/tk_gui.py', 35045), ('ui/qt_config.py', 35610), ('ui/qt_start.py', 36143), ('ui/widgets_basic.py', 36332), ('ui/widgets_pages.py', 38324), ('bigscreen/big_shelf.py', 40167), ('ui/screen_overlay.py', 40485), ('ui/web_portal.py', 41344), ('ui/main_window.py', 41395), ('bigscreen/main_bigscreen.py', 41747), ('ui/main_library.py', 41887), ('ui/main_game_page.py', 42681), ('ui/main_game_quality.py', 43708), ('ui/main_operations.py', 43873), ('ui/main_downloads.py', 45178), ('ui/main_game_update.py', 45784), ('ui/main_play.py', 46037), ('ui/main_screen.py', 46932), ('update/main_update.py', 47577), ('ui/main_accounts_media.py', 47722), ('ui/main_stores.py', 48527), ('ui/main_shops.py', 49793), ('ui/main_web.py', 50462), ('ui/main_pages.py', 50731), ('ui/main_settings_extra.py', 51850), ('ui/main_nav.py', 52414), ('ui/main_jobs.py', 52624), ('ui/main_editor.py', 53424), ('ui/main_shared.py', 53804), ('bigscreen/gamepad.py', 54130), ('ui/qt_run.py', 55358), ('update/runtime_update.py', 55535), ('update/web_helper.py', 55775), ('update/sync.py', 56314), ('library/shared_library.py', 56544), ('update/icons.py', 56960), ('update/launch.py', 57422)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27296), ('runners/graphics.py', 27758), ('runners/wine_base.py', 27954), ('runners/steam_windows.py', 28072), ('runners/qsp_mkxp.py', 28736), ('runners/godot_runner.py', 30083), ('runners/love_nw_runner.py', 30225), ('runners/electron_runner.py', 30406), ('support/reports.py', 30523), ('launch/plan.py', 31338), ('launch/needs.py', 31557), ('launch/session.py', 31615), ('launch/profile.py', 31689), ('launch/fallback.py', 31802), ('engines/renpy_sdk_xunity.py', 31835), ('translation/arabize_game.py', 32285), ('screen/screen_core.py', 32761), ('ui/cli.py', 34975), ('ui/tk_gui.py', 35045), ('ui/qt_config.py', 35610), ('ui/qt_start.py', 36143), ('ui/widgets_basic.py', 36332), ('ui/widgets_pages.py', 38324), ('bigscreen/big_shelf.py', 40167), ('ui/screen_overlay.py', 40485), ('ui/web_portal.py', 41344), ('ui/main_window.py', 41395), ('bigscreen/main_bigscreen.py', 41747), ('ui/main_library.py', 41887), ('ui/main_game_page.py', 42681), ('ui/main_game_quality.py', 43710), ('ui/main_operations.py', 43875), ('ui/main_downloads.py', 45180), ('ui/main_game_update.py', 45786), ('ui/main_play.py', 46039), ('ui/launch_panel.py', 46934), ('ui/main_screen.py', 47040), ('update/main_update.py', 47685), ('ui/main_accounts_media.py', 47830), ('ui/main_stores.py', 48635), ('ui/main_shops.py', 49901), ('ui/main_web.py', 50570), ('ui/main_pages.py', 50839), ('ui/main_settings_extra.py', 51958), ('ui/main_nav.py', 52522), ('ui/main_jobs.py', 52732), ('ui/main_editor.py', 53532), ('ui/main_shared.py', 53912), ('bigscreen/gamepad.py', 54238), ('ui/qt_run.py', 55466), ('update/runtime_update.py', 55643), ('update/web_helper.py', 55883), ('update/sync.py', 56422), ('library/shared_library.py', 56652), ('update/icons.py', 57068), ('update/launch.py', 57530)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

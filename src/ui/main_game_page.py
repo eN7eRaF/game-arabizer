@@ -780,6 +780,8 @@ def open_game(self, p):
                 pcb.activated.connect(lambda *_, cb=pcb: (lib_set(p, proton=cb.currentData()),
                                                           self.set_game_runner(p, "proton")))
                 rcl.addWidget(pcb)
+        if how.get("kind") == "win":
+            rcl.addWidget(button("⚙ خصائص التشغيل: الرسوميات والأداء…", "link", lambda: self.open_launch_panel(p)))
         rcl.addWidget(button("📂 اختيار تطبيق آخر لتشغيلها...", "link", lambda: (self.choose_runner(p, False), self.open_game(p))))
         if not WINE_HIDDEN:
             rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))
