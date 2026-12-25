@@ -28,11 +28,11 @@ def build_storage_section(self, srow, rows_card):
     for k, (title, desc) in STORAGE_CLEAN.items():
         clean_rows.append(srow(title, desc,
                                button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k))))
-    v.addWidget(label("تنظيف", "setH2"))
+    v.addWidget(label("تنظيف", "setGroup"))
     v.addWidget(rows_card(clean_rows))
 
     gh = QtWidgets.QHBoxLayout()
-    gh.addWidget(label("الألعاب المعرّبة", "setH2"))
+    gh.addWidget(label("الألعاب المعرّبة", "setGroup"))
     gh.addStretch(1)
     gh.addWidget(button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True)))
     v.addLayout(gh)
@@ -289,7 +289,7 @@ def build_support_section(self):
     v.addWidget(card)
 
     hh = QtWidgets.QHBoxLayout()
-    hh.addWidget(label("التقارير السابقة", "setH2"))
+    hh.addWidget(label("التقارير السابقة", "setGroup"))
     hh.addStretch(1)
     hh.addWidget(button("فتح المجلد", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "reports"))))
     v.addLayout(hh)
