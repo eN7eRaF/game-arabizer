@@ -8418,5 +8418,23 @@ class LaunchPlanPure(unittest.TestCase):
         self.assertEqual(plan["needs"], [])
 
 
+class NeedsRegistry(unittest.TestCase):
+    """5.141.0: كل ما ينقص قبل التشغيل له وصف واحد في LAUNCH_NEEDS (كان تفرّعاً من 20 حالة في play())."""
+
+    def test_every_need_code_has_spec(self):
+        src = open(os.path.join(H.REPO, "src", "launch", "plan.py"), encoding="utf-8").read()
+        codes = set(re.findall(r'"(NEED_[A-Z_]+)', src))
+        codes |= {APP.NEED_BUILTIN, APP.NEED_WINE_ALT, APP.NEED_STEAMWIN, APP.NEED_WINE_PACKAGES, APP.NEED_RUNNER}
+        missing = [c for c in codes if c not in APP.LAUNCH_NEEDS]
+        self.assertEqual(missing, [])
+        for c, spec in APP.LAUNCH_NEEDS.items():
+            self.assertTrue(spec.get("installer") or spec.get("ui"), c)
+
+    def test_need_spec_arg(self):
+        self.assertEqual(APP.need_spec("NEED_GODOT:4.2"), (APP.LAUNCH_NEEDS["NEED_GODOT"], "4.2"))
+        self.assertEqual(APP.need_spec("NEED_BUILTIN"), (APP.LAUNCH_NEEDS["NEED_BUILTIN"], None))
+        self.assertEqual(APP.need_spec("رسالة خطأ عادية"), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

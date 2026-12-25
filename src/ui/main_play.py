@@ -78,83 +78,8 @@ def play(self, p, skip_upd=False, part_ok=False):
         except Exception:  # noqa
             pass
     proc, err = launch_game(e)
-    if err == NEED_RUNNER:
-        if self.choose_runner(p, True):
-            self.play(p)
-        return
-    if err == "NEED_NWJS":
-        self.install_nwjs_ui(lambda: self.play(p))
-        return
-    if err == NEED_WINE_ALT:
-        self.install_runtime_ui(install_wine_alt, "نسخة Wine الثانية",
-                                "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
-                                lambda: self.play(p, True, True), title="المشغّل المدمج")
-        return
-    if err == NEED_STEAMWIN:
-        self.steamwin_play(p)
-        return
-    if err == NEED_WINE_PACKAGES:
-        self.wine_packages_ui(p, None, lambda: self.play(p))
-        return
-    if err == NEED_BUILTIN:
-        self.install_runtime_ui(install_builtin, "المشغّل المدمج",
-                                "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
-                                lambda: self.play(p), title="المشغّل المدمج")
-        return
-    if err == "NEED_JAVA":
-        self.install_runtime_ui(lambda pr, st: java_install(st or (lambda m: None), pr), "Java",
-                                "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err == "NEED_QSPIDER":
-        self.install_runtime_ui(install_qspider, "qSpider",
-                                "⏳ تجهيز تشغيل ألعاب QSP على الماك بدون Wine (مرة واحدة)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err == "NEED_MKXPZ":
-        self.install_runtime_ui(install_mkxpz, "mkxp-z",
-                                "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err and err.startswith("NEED_GODOT:"):
-        gv = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st, gv=gv: install_godot(gv, pr, st), "Godot %s" % gv,
-                                "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err and err.startswith("NEED_LOVE:"):
-        lv = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st, lv=lv: install_love(lv, pr, st), "LÖVE %s" % lv,
-                                "⏳ تجهيز تشغيل ألعاب LÖVE بدون Wine (مرة واحدة، حوالي 10 ميغابايت)...",
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err and err.startswith("NEED_ELECTRON:"):
-        ev = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st, ev=ev: install_electron(ev, pr, st), "Electron %s" % ev,
-                                "⏳ تجهيز تشغيل هذه اللعبة بدون Wine (Electron %s، مرة واحدة، حوالي 100 ميغابايت)..." % ev,
-                                lambda: self.play(p), title="تشغيل بدون Wine")
-        return
-    if err == "NEED_RTP":
-        if QtWidgets.QMessageBox.question(
-                self, "حزمة RTP",
-                "هذه اللعبة تعتمد على صور وأصوات RPG Maker الأساسية (حزمة RTP) غير المرفقة معها.\n"
-                "تنزيلها الآن؟ (حوالي 250 ميغابايت، مرة واحدة لكل الألعاب)") \
-                == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.install_runtime_ui(install_rtp, "RTP", "⏳ تحميل حزمة RTP...", lambda: self.play(p),
-                                    title="تشغيل بدون Wine")
-        return
-    if err == "NEED_ROSETTA":
-        if QtWidgets.QMessageBox.question(
-                self, "Rosetta 2", "هذه اللعبة مبنية بإصدار Ren'Py قديم يحتاج Rosetta 2 من Apple ليعمل على معالجك.\n"
-                                   "تثبيته الآن؟ (مجاني، سيطلب النظام كلمة المرور مرة واحدة)") \
-                == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.install_runtime_ui(install_rosetta, "Rosetta 2", "⏳ تثبيت Rosetta 2...", lambda: self.play(p))
-        return
-    if err and err.startswith("NEED_RENPY_SDK:"):
-        ver = err.split(":", 1)[1]
-        self.install_runtime_ui(lambda pr, st: install_renpy_sdk(ver, pr, st), "Ren'Py %s" % ver,
-                                "⏳ تجهيز تشغيل ألعاب Ren'Py %s بدون Wine (مرة واحدة لهذا الإصدار)..." % ver,
-                                lambda: self.play(p))
+    if need_spec(err)[0]:
+        self.resolve_need(p, err)
         return
     if err == "WINE_ROSETTA":
         if QtWidgets.QMessageBox.question(
@@ -671,6 +596,30 @@ def show_launch_failure(self, logp, rc, p=None):
         self.wine_doctor_ui()
     elif box.clickedButton() is cp:
         QtWidgets.QApplication.clipboard().setText(tail)
+
+def resolve_need(self, p, code):
+    """ما ينقص قبل التشغيل (LAUNCH_NEEDS): يُثبَّت أو يُعرض حواره، ثم تُعاد محاولة التشغيل."""
+    spec, arg = need_spec(code)
+    replay = lambda: self.play(p, *spec.get("replay", ()))  # noqa: E731
+    ui = spec.get("ui")
+    if ui == "choose_runner":
+        if self.choose_runner(p, True):
+            self.play(p)
+        return
+    if ui == "steamwin_play":
+        return self.steamwin_play(p)
+    if ui == "wine_packages_ui":
+        return self.wine_packages_ui(p, None, replay)
+    if ui == "install_nwjs_ui":
+        return self.install_nwjs_ui(replay)
+    ask = spec.get("ask")
+    if ask and QtWidgets.QMessageBox.question(self, ask[0], ask[1]) != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    title = spec["title"] % arg if "%s" in spec["title"] else spec["title"]
+    msg = spec["msg"] % arg if "%s" in spec["msg"] else spec["msg"]
+    self.install_runtime_ui(lambda pr, st: spec["installer"](pr, st, arg), title, msg, replay,
+                            title=spec.get("window", "تشغيل بدون Wine"))
+
 
 def install_nwjs_ui(self, then=None):
     """تحميل مشغّل ألعاب RPG Maker الأصلي (مرة واحدة) ثم المتابعة."""

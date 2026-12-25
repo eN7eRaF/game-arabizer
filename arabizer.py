@@ -31343,6 +31343,61 @@ def launch_game(entry):
     except Exception as e:  # noqa
         msg = str(e)
         return None, msg if msg.startswith("تعذر") else "تعذر تشغيل اللعبة: %s" % e
+# ---------------- ما ينقص قبل التشغيل: وصف واحد لكل رمز NEED_… ----------------
+# installer(progress, step, arg): تثبيت مرة واحدة ثم تُعاد المحاولة. ui: اسم دالة في النافذة لحالة تحتاج حواراً
+# (اختيار أداة التشغيل، ستيم لويندوز، مكونات ويندوز). ask: سؤال قبل التثبيت (حجم كبير أو كلمة مرور النظام).
+# replay: وسائط play() بعد التثبيت (Wine الثاني: تشغيل بلا فحص تحديث ولا أجزاء).
+
+LAUNCH_NEEDS = {
+    NEED_BUILTIN: {"title": "المشغّل المدمج", "window": "المشغّل المدمج",
+                   "installer": lambda pr, st, a: install_builtin(pr, st),
+                   "msg": "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)..."},
+    NEED_WINE_ALT: {"title": "نسخة Wine الثانية", "window": "المشغّل المدمج", "replay": (True, True),
+                    "installer": lambda pr, st, a: install_wine_alt(pr, st),
+                    "msg": "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)..."},
+    NEED_STEAMWIN: {"title": "ستيم لويندوز", "ui": "steamwin_play"},
+    NEED_WINE_PACKAGES: {"title": "مكونات ويندوز", "ui": "wine_packages_ui"},
+    NEED_RUNNER: {"title": "أداة التشغيل", "ui": "choose_runner"},
+    "NEED_NWJS": {"title": "NW.js", "ui": "install_nwjs_ui"},
+    "NEED_JAVA": {"title": "Java", "window": "تشغيل بدون Wine",
+                  "installer": lambda pr, st, a: java_install(st or (lambda m: None), pr),
+                  "msg": "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)..."},
+    "NEED_QSPIDER": {"title": "qSpider", "window": "تشغيل بدون Wine",
+                     "installer": lambda pr, st, a: install_qspider(pr, st),
+                     "msg": "⏳ تجهيز تشغيل ألعاب QSP على الماك بدون Wine (مرة واحدة)..."},
+    "NEED_MKXPZ": {"title": "mkxp-z", "window": "تشغيل بدون Wine",
+                   "installer": lambda pr, st, a: install_mkxpz(pr, st),
+                   "msg": "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)..."},
+    "NEED_GODOT": {"title": "Godot %s", "window": "تشغيل بدون Wine",
+                   "installer": lambda pr, st, a: install_godot(a, pr, st),
+                   "msg": "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)..."},
+    "NEED_LOVE": {"title": "LÖVE %s", "window": "تشغيل بدون Wine",
+                  "installer": lambda pr, st, a: install_love(a, pr, st),
+                  "msg": "⏳ تجهيز تشغيل ألعاب LÖVE بدون Wine (مرة واحدة، حوالي 10 ميغابايت)..."},
+    "NEED_ELECTRON": {"title": "Electron %s", "window": "تشغيل بدون Wine",
+                      "installer": lambda pr, st, a: install_electron(a, pr, st),
+                      "msg": "⏳ تجهيز تشغيل هذه اللعبة بدون Wine (Electron %s، مرة واحدة، حوالي 100 ميغابايت)..."},
+    "NEED_RENPY_SDK": {"title": "Ren'Py %s", "window": "تشغيل بدون Wine",
+                       "installer": lambda pr, st, a: install_renpy_sdk(a, pr, st),
+                       "msg": "⏳ تجهيز تشغيل ألعاب Ren'Py %s بدون Wine (مرة واحدة لهذا الإصدار)..."},
+    "NEED_RTP": {"title": "RTP", "window": "تشغيل بدون Wine",
+                 "installer": lambda pr, st, a: install_rtp(pr, st), "msg": "⏳ تحميل حزمة RTP...",
+                 "ask": ("حزمة RTP", "هذه اللعبة تعتمد على صور وأصوات RPG Maker الأساسية (حزمة RTP) غير المرفقة معها.\n"
+                                     "تنزيلها الآن؟ (حوالي 250 ميغابايت، مرة واحدة لكل الألعاب)")},
+    "NEED_ROSETTA": {"title": "Rosetta 2", "window": "تشغيل بدون Wine",
+                     "installer": lambda pr, st, a: install_rosetta(pr, st), "msg": "⏳ تثبيت Rosetta 2...",
+                     "ask": ("Rosetta 2", "هذه اللعبة مبنية بإصدار Ren'Py قديم يحتاج Rosetta 2 من Apple ليعمل على معالجك.\n"
+                                          "تثبيته الآن؟ (مجاني، سيطلب النظام كلمة المرور مرة واحدة)")},
+}
+
+
+def need_spec(code):
+    """(وصف الرمز، الوسيط بعد «:») أو (None, None) لنص ليس رمزاً."""
+    if not isinstance(code, str) or not code.startswith("NEED_"):
+        return None, None
+    key, _, arg = code.partition(":")
+    spec = LAUNCH_NEEDS.get(key)
+    return (spec, arg if _ else None) if spec else (None, None)
 # ---------------- تشغيل ألعاب Ren'Py الخاصة بالويندوز أصلياً عبر Ren'Py SDK المطابق ----------------
 def renpy_game_version(base):
     """يقرأ إصدار Ren'Py الذي بُنيت به اللعبة (مثل 8.3.7). يعيد None إن تعذر."""
@@ -45655,83 +45710,8 @@ def qt_gui():
                 except Exception:  # noqa
                     pass
             proc, err = launch_game(e)
-            if err == NEED_RUNNER:
-                if self.choose_runner(p, True):
-                    self.play(p)
-                return
-            if err == "NEED_NWJS":
-                self.install_nwjs_ui(lambda: self.play(p))
-                return
-            if err == NEED_WINE_ALT:
-                self.install_runtime_ui(install_wine_alt, "نسخة Wine الثانية",
-                                        "⏳ Wine الحالي ينهار مع هذه اللعبة: تجهيز نسخة Wine ثانية لها (مرة واحدة، حوالي 215 ميغابايت)...",
-                                        lambda: self.play(p, True, True), title="المشغّل المدمج")
-                return
-            if err == NEED_STEAMWIN:
-                self.steamwin_play(p)
-                return
-            if err == NEED_WINE_PACKAGES:
-                self.wine_packages_ui(p, None, lambda: self.play(p))
-                return
-            if err == NEED_BUILTIN:
-                self.install_runtime_ui(install_builtin, "المشغّل المدمج",
-                                        "⏳ تجهيز المشغّل المدمج لألعاب ويندوز: Wine و DXVK (مرة واحدة، حوالي 200 ميغابايت)...",
-                                        lambda: self.play(p), title="المشغّل المدمج")
-                return
-            if err == "NEED_JAVA":
-                self.install_runtime_ui(lambda pr, st: java_install(st or (lambda m: None), pr), "Java",
-                                        "⏳ تجهيز Java لتشغيل اللعبة بدون Wine (مرة واحدة، حوالي 50 ميغابايت)...",
-                                        lambda: self.play(p), title="تشغيل بدون Wine")
-                return
-            if err == "NEED_QSPIDER":
-                self.install_runtime_ui(install_qspider, "qSpider",
-                                        "⏳ تجهيز تشغيل ألعاب QSP على الماك بدون Wine (مرة واحدة)...",
-                                        lambda: self.play(p), title="تشغيل بدون Wine")
-                return
-            if err == "NEED_MKXPZ":
-                self.install_runtime_ui(install_mkxpz, "mkxp-z",
-                                        "⏳ تجهيز تشغيل ألعاب RPG Maker XP/VX/Ace بدون Wine (مرة واحدة، 35 ميغابايت)...",
-                                        lambda: self.play(p), title="تشغيل بدون Wine")
-                return
-            if err and err.startswith("NEED_GODOT:"):
-                gv = err.split(":", 1)[1]
-                self.install_runtime_ui(lambda pr, st, gv=gv: install_godot(gv, pr, st), "Godot %s" % gv,
-                                        "⏳ تجهيز تشغيل ألعاب Godot بدون Wine (مرة واحدة، حوالي 70 ميغابايت)...",
-                                        lambda: self.play(p), title="تشغيل بدون Wine")
-                return
-            if err and err.startswith("NEED_LOVE:"):
-                lv = err.split(":", 1)[1]
-                self.install_runtime_ui(lambda pr, st, lv=lv: install_love(lv, pr, st), "LÖVE %s" % lv,
-                                        "⏳ تجهيز تشغيل ألعاب LÖVE بدون Wine (مرة واحدة، حوالي 10 ميغابايت)...",
-                                        lambda: self.play(p), title="تشغيل بدون Wine")
-                return
-            if err and err.startswith("NEED_ELECTRON:"):
-                ev = err.split(":", 1)[1]
-                self.install_runtime_ui(lambda pr, st, ev=ev: install_electron(ev, pr, st), "Electron %s" % ev,
-                                        "⏳ تجهيز تشغيل هذه اللعبة بدون Wine (Electron %s، مرة واحدة، حوالي 100 ميغابايت)..." % ev,
-                                        lambda: self.play(p), title="تشغيل بدون Wine")
-                return
-            if err == "NEED_RTP":
-                if QtWidgets.QMessageBox.question(
-                        self, "حزمة RTP",
-                        "هذه اللعبة تعتمد على صور وأصوات RPG Maker الأساسية (حزمة RTP) غير المرفقة معها.\n"
-                        "تنزيلها الآن؟ (حوالي 250 ميغابايت، مرة واحدة لكل الألعاب)") \
-                        == QtWidgets.QMessageBox.StandardButton.Yes:
-                    self.install_runtime_ui(install_rtp, "RTP", "⏳ تحميل حزمة RTP...", lambda: self.play(p),
-                                            title="تشغيل بدون Wine")
-                return
-            if err == "NEED_ROSETTA":
-                if QtWidgets.QMessageBox.question(
-                        self, "Rosetta 2", "هذه اللعبة مبنية بإصدار Ren'Py قديم يحتاج Rosetta 2 من Apple ليعمل على معالجك.\n"
-                                           "تثبيته الآن؟ (مجاني، سيطلب النظام كلمة المرور مرة واحدة)") \
-                        == QtWidgets.QMessageBox.StandardButton.Yes:
-                    self.install_runtime_ui(install_rosetta, "Rosetta 2", "⏳ تثبيت Rosetta 2...", lambda: self.play(p))
-                return
-            if err and err.startswith("NEED_RENPY_SDK:"):
-                ver = err.split(":", 1)[1]
-                self.install_runtime_ui(lambda pr, st: install_renpy_sdk(ver, pr, st), "Ren'Py %s" % ver,
-                                        "⏳ تجهيز تشغيل ألعاب Ren'Py %s بدون Wine (مرة واحدة لهذا الإصدار)..." % ver,
-                                        lambda: self.play(p))
+            if need_spec(err)[0]:
+                self.resolve_need(p, err)
                 return
             if err == "WINE_ROSETTA":
                 if QtWidgets.QMessageBox.question(
@@ -46248,6 +46228,30 @@ def qt_gui():
                 self.wine_doctor_ui()
             elif box.clickedButton() is cp:
                 QtWidgets.QApplication.clipboard().setText(tail)
+
+        def resolve_need(self, p, code):
+            """ما ينقص قبل التشغيل (LAUNCH_NEEDS): يُثبَّت أو يُعرض حواره، ثم تُعاد محاولة التشغيل."""
+            spec, arg = need_spec(code)
+            replay = lambda: self.play(p, *spec.get("replay", ()))  # noqa: E731
+            ui = spec.get("ui")
+            if ui == "choose_runner":
+                if self.choose_runner(p, True):
+                    self.play(p)
+                return
+            if ui == "steamwin_play":
+                return self.steamwin_play(p)
+            if ui == "wine_packages_ui":
+                return self.wine_packages_ui(p, None, replay)
+            if ui == "install_nwjs_ui":
+                return self.install_nwjs_ui(replay)
+            ask = spec.get("ask")
+            if ask and QtWidgets.QMessageBox.question(self, ask[0], ask[1]) != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            title = spec["title"] % arg if "%s" in spec["title"] else spec["title"]
+            msg = spec["msg"] % arg if "%s" in spec["msg"] else spec["msg"]
+            self.install_runtime_ui(lambda pr, st: spec["installer"](pr, st, arg), title, msg, replay,
+                                    title=spec.get("window", "تشغيل بدون Wine"))
+
 
         def install_nwjs_ui(self, then=None):
             """تحميل مشغّل ألعاب RPG Maker الأصلي (مرة واحدة) ثم المتابعة."""
@@ -56946,7 +56950,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27290), ('runners/wine_base.py', 27752), ('runners/steam_windows.py', 27870), ('runners/qsp_mkxp.py', 28532), ('runners/godot_runner.py', 29879), ('runners/love_nw_runner.py', 30021), ('runners/electron_runner.py', 30202), ('support/reports.py', 30319), ('launch/plan.py', 31134), ('engines/renpy_sdk_xunity.py', 31346), ('translation/arabize_game.py', 31796), ('screen/screen_core.py', 32272), ('ui/cli.py', 34486), ('ui/tk_gui.py', 34556), ('ui/qt_config.py', 35121), ('ui/qt_start.py', 35654), ('ui/widgets_basic.py', 35843), ('ui/widgets_pages.py', 37835), ('bigscreen/big_shelf.py', 39693), ('ui/screen_overlay.py', 40011), ('ui/web_portal.py', 40870), ('ui/main_window.py', 40921), ('bigscreen/main_bigscreen.py', 41273), ('ui/main_library.py', 41413), ('ui/main_game_page.py', 42207), ('ui/main_game_quality.py', 43234), ('ui/main_operations.py', 43399), ('ui/main_downloads.py', 44720), ('ui/main_game_update.py', 45326), ('ui/main_play.py', 45579), ('ui/main_screen.py', 46460), ('update/main_update.py', 47105), ('ui/main_accounts_media.py', 47250), ('ui/main_stores.py', 48055), ('ui/main_shops.py', 49321), ('ui/main_web.py', 49990), ('ui/main_pages.py', 50259), ('ui/main_settings_extra.py', 51378), ('ui/main_nav.py', 51942), ('ui/main_jobs.py', 52152), ('ui/main_editor.py', 52952), ('ui/main_shared.py', 53332), ('bigscreen/gamepad.py', 53658), ('ui/qt_run.py', 54886), ('update/runtime_update.py', 55063), ('update/web_helper.py', 55303), ('update/sync.py', 55842), ('library/shared_library.py', 56072), ('update/icons.py', 56488), ('update/launch.py', 56950)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 300), ('core/telemetry.py', 581), ('core/safe_archive.py', 835), ('core/arabic_text.py', 982), ('engines/formats_basic.py', 1457), ('engines/renpy_qsp_formats.py', 1981), ('engines/rgss_formats.py', 2721), ('engines/twine_tyrano_godot_formats.py', 3927), ('engines/more_engines.py', 4316), ('engines/web_story.py', 5078), ('engines/gamemaker.py', 5303), ('engines/system4.py', 5883), ('engines/electron_js.py', 6304), ('engines/pgmmv.py', 6762), ('translation/translator.py', 7102), ('engines/presets_detect.py', 8066), ('engines/html_unreal_wolf.py', 8543), ('engines/godot_kirikiri.py', 10236), ('engines/artemis.py', 11058), ('engines/libgdx_java.py', 11384), ('platform/install_patches.py', 12071), ('engines/unity_infile.py', 13272), ('engines/fonts_live_hooks.py', 15256), ('engines/renpy_runtime.py', 16910), ('engines/renpy_web.py', 17915), ('translation/original_mode.py', 18019), ('translation/names_live_server.py', 18168), ('translation/controller.py', 18777), ('library/library.py', 19828), ('library/covers_sgdb.py', 20841), ('library/youtube.py', 21954), ('library/versions_discovery.py', 22096), ('library/stores.py', 22682), ('library/steam_agent.py', 23824), ('library/storage.py', 24002), ('library/downloads.py', 24194), ('library/steamcmd.py', 24822), ('library/dl_engine.py', 25135), ('library/game_versions.py', 25570), ('library/shops.py', 25748), ('runners/wine_nwjs.py', 26325), ('runners/wine_packages.py', 27290), ('runners/wine_base.py', 27752), ('runners/steam_windows.py', 27870), ('runners/qsp_mkxp.py', 28532), ('runners/godot_runner.py', 29879), ('runners/love_nw_runner.py', 30021), ('runners/electron_runner.py', 30202), ('support/reports.py', 30319), ('launch/plan.py', 31134), ('launch/needs.py', 31346), ('engines/renpy_sdk_xunity.py', 31401), ('translation/arabize_game.py', 31851), ('screen/screen_core.py', 32327), ('ui/cli.py', 34541), ('ui/tk_gui.py', 34611), ('ui/qt_config.py', 35176), ('ui/qt_start.py', 35709), ('ui/widgets_basic.py', 35898), ('ui/widgets_pages.py', 37890), ('bigscreen/big_shelf.py', 39748), ('ui/screen_overlay.py', 40066), ('ui/web_portal.py', 40925), ('ui/main_window.py', 40976), ('bigscreen/main_bigscreen.py', 41328), ('ui/main_library.py', 41468), ('ui/main_game_page.py', 42262), ('ui/main_game_quality.py', 43289), ('ui/main_operations.py', 43454), ('ui/main_downloads.py', 44775), ('ui/main_game_update.py', 45381), ('ui/main_play.py', 45634), ('ui/main_screen.py', 46464), ('update/main_update.py', 47109), ('ui/main_accounts_media.py', 47254), ('ui/main_stores.py', 48059), ('ui/main_shops.py', 49325), ('ui/main_web.py', 49994), ('ui/main_pages.py', 50263), ('ui/main_settings_extra.py', 51382), ('ui/main_nav.py', 51946), ('ui/main_jobs.py', 52156), ('ui/main_editor.py', 52956), ('ui/main_shared.py', 53336), ('bigscreen/gamepad.py', 53662), ('ui/qt_run.py', 54890), ('update/runtime_update.py', 55067), ('update/web_helper.py', 55307), ('update/sync.py', 55846), ('library/shared_library.py', 56076), ('update/icons.py', 56492), ('update/launch.py', 56954)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
