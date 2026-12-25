@@ -8631,6 +8631,19 @@ class GraphicsStacks(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(d, "x32", "dxgi.dll")))
         self.assertTrue(os.path.isfile(os.path.join(d, "unix", "winemetal.so")))
 
+    def test_dx12_plans_vkd3d(self):
+        root = tempfile.mkdtemp(prefix="dx12-")
+        try:
+            WinePackages.pe(os.path.join(root, "G.exe"), ["d3d12.dll"], x64=True)
+            with mock.patch.object(APP.sys, "platform", "darwin"), \
+                    mock.patch.object(APP, "builtin_package_needs", lambda *a: []), \
+                    mock.patch.object(APP, "graphics_online", lambda: True):
+                plan = APP.plan_launch({"path": root, "runner": "builtin"})
+            self.assertIsNone(plan["error"])  # كانت: «المشغّل المدمج يدعم حتى DirectX 11»
+            self.assertEqual(plan["needs"], ["NEED_GRAPHICS:vkd3d"])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
     def test_user_choice_missing_becomes_need(self):
         root = tempfile.mkdtemp(prefix="gfx-")
         try:
