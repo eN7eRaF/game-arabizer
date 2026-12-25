@@ -258,7 +258,7 @@ def drive():
             w.resize(*size)
             yield 150
         # الشريط الجانبي يطفو ويتمدد بالأسماء عند الوقوف عليه
-        assert w.rail_fx.pinned and w.side_wrap.width() == 232, "الشريط ليس ممدداً بأسمائه عند أول فتح"
+        assert w.rail_fx.pinned and w.side_wrap.width() == app_mod.DS_RAIL_W, "الشريط ليس ممدداً بأسمائه عند أول فتح"
         w.rail_btn.click()
         yield 450
         w.rail_fx.set_expanded(True)
@@ -2195,7 +2195,7 @@ def drive():
 
         state["step"] = "calm foundation"  # «السهل الممتنع»: المقاييس والخط والأزرار الأربعة وخط التقدّم
         c_ = app_mod.qss("dark")[0]
-        assert (c_["bg"], c_["panel"], c_["accent"], c_["ok"]) == ("#191B20", "#20232A", "#D7B46A", "#8CCB9B"), c_
+        assert (c_["bg"], c_["panel"], c_["accent"], c_["ok"]) == ("#141414", "#1C1D1F", "#E0BC72", "#8CCB9B"), c_
         if app_mod.ensure_plex_fonts():  # بلا إنترنت يبقى خط الرجوع، وهو سليم أيضاً
             assert app.font().families()[0] == "IBM Plex Sans Arabic", app.font().families()
             widths = set()
@@ -2212,7 +2212,7 @@ def drive():
         for b_ in (w.main_btn, w.lib_more, w.lib_search, w.lib_seg):
             assert b_.height() == 42, "ارتفاع %s: %d" % (b_.objectName(), b_.height())
         assert w.main_btn.objectName() == "white" and w.save_btn.objectName() == "white"
-        assert w.main_btn.grab().toImage().pixelColor(12, 6).name() == "#eeedea", "«إضافة لعبة» ليس أبيض"
+        assert w.main_btn.grab().toImage().pixelColor(12, 6).name() == "#ebebeb", "«إضافة لعبة» ليس أبيض"
         ln = type(w.ops_line)(4)
         ln.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
         ln.resize(200, 4)
@@ -2223,11 +2223,11 @@ def drive():
             return ln.grab().toImage().pixelColor(x, 2).name()
         ln.setValue(40)
         yield 900
-        assert (line_px(190), line_px(10)) == ("#d7b46a", "#2e3139"), "الخط لا يمتلئ من اليمين: %s %s" % (
+        assert (line_px(190), line_px(10)) == ("#e0bc72", "#2e2f32"), "الخط لا يمتلئ من اليمين: %s %s" % (
             line_px(190), line_px(10))
         assert not ln._tm.isActive(), "مؤقّت الخط يعمل بلا حركة"
         ln.set_waiting(True)
-        assert line_px(190) == "#3a3e47", line_px(190)
+        assert line_px(190) == "#3a3b3e", line_px(190)
         ln.set_waiting(False)
         ln.setValue(100)
         yield 900

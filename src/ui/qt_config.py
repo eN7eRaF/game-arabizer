@@ -118,7 +118,7 @@ def job_eta_text(elapsed, done, total):
 
 
 ACCENTS = {  # ألوان التمييز: (داكن، داكن فاتح، خلفية النجاح الداكنة، فاتح، فاتح غامق، خلفية النجاح الفاتحة)
-    "gold": ("#D7B46A", "#E2C586", "#24272E", "#8F6B1F", "#785916", "#F4EAD3"),
+    "gold": ("#E0BC72", "#ECCB88", "#242527", "#8F6B1F", "#785916", "#F4EAD3"),
     "mint": ("#7FE3C9", "#9BEBD6", "#22302C", "#1fa971", "#17945f", "#dff3ea"),
     "violet": ("#B8A4FF", "#CBBCFF", "#2A2536", "#7C5CE0", "#6A49D1", "#ECE6FF"),
     "blue": ("#8CC8FF", "#A9D6FF", "#1F2A36", "#2F7BE0", "#2468C4", "#E1EDFC"),
@@ -129,19 +129,7 @@ ACCENT_NAMES = {"gold": "ذهبي", "mint": "نعناعي", "violet": "بنفس�
 
 
 def qss(theme, accent=None):
-    if theme == "light":
-        c = dict(bg="#f4f5f8", panel="#ffffff", panel2="#eceef3", text="#15171d", muted="#5f6575",
-                 border="#dcdfe7", accent="#1fa971", accent2="#17945f", ok="#1f9d61", warn="#b26b00", bad="#c93c3c",
-                 sel="#dff3ea", on_accent="#ffffff", side="#ffffff", okbg="#dff3ea", warnbg="#fbefd9", infobg="#e3e8ff",
-                 info="#3346b8", badbg="#fbe1e1", panel3="#e2e5ec", border2="#cfd3dd")
-    else:
-        # مقاييس «السهل الممتنع»: panel = السطح، panel2 = المرفوع، border وborder2 = الخطان، accent = لون التعريب
-        c = dict(bg="#191B20", panel="#20232A", panel2="#24272E", text="#EEEDEA", muted="#9197A3",
-                 border="#2A2D35", accent="#D7B46A", accent2="#E2C586", ok="#8CCB9B", warn="#F2C94C", bad="#F0A8A8",
-                 sel="#2A2D35", on_accent="#191B20", side="#191B20", okbg="#24272E", warnbg="#24272E", infobg="#24272E",
-                 info="#9197A3", badbg="#2E1C1C", panel3="#33373F", border2="#33373F")
-    c.update(faint="#6B7180", track="#DCDFE7", wait="#B4BAC6") if theme == "light" else \
-        c.update(faint="#7E8491", track="#2E3139", wait="#3A3E47")  # التلميحات، ومسار خط التقدّم، وخط الانتظار
+    c = ds_palette(theme)  # السطوح والنص والحدود من لغة التصميم
     a = ACCENTS.get(accent) or ACCENTS["gold"]
     if theme == "light":
         c.update(accent=a[3], accent2=a[4], sel=a[5], okbg=a[5])
@@ -182,7 +170,7 @@ def qss(theme, accent=None):
     * { color: %(text)s; }
     QMainWindow, QWidget#root { background: %(bg)s; }
     QFrame#sidebar { background: %(side)s; border-left: 1px solid %(border)s; }
-    QToolButton#nav { border: none; border-radius: 12px; padding: 8px 2px; font-size: 11px; color: %(muted)s;
+    QToolButton#nav { border: none; border-radius: 12px; padding: 8px 2px; font-size: 12px; color: %(muted)s;
                       background: transparent; }
     QToolButton#nav:hover { background: %(panel2)s; color: %(text)s; }
     QToolButton#nav:checked { background: %(panel2)s; color: %(text)s; font-weight: 500; }
@@ -191,14 +179,14 @@ def qss(theme, accent=None):
     QLabel#heroKicker { color: %(accent)s; font-size: 13px; font-weight: 600; background: transparent; }
     QLabel#heroTitle { color: #FFFFFF; font-size: 30px; font-weight: 300; background: transparent; }
     QLabel#heroMeta { color: #C9CDD6; font-size: 13px; background: transparent; }
-    QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 10px;
+    QPushButton#heroBack { background: rgba(22,22,24,0.72); color: #FFFFFF; border: none; border-radius: 8px;
                            padding: 8px 14px; }
-    QPushButton#ghost { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537; border-radius: 14px;
-                        padding: 14px 20px; font-size: 15px; }
+    QPushButton#ghost { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537; border-radius: 12px;
+                        padding: 14px 20px; font-size: 14px; }
     QToolButton#ghostMore { background: rgba(31,31,33,0.9); color: #E8EAF0; border: 1px solid #343537;
-                            border-radius: 14px; padding: 12px 16px; font-size: 18px; font-weight: 600; }
+                            border-radius: 12px; padding: 12px 16px; font-size: 20px; font-weight: 600; }
     QToolButton#ghostMore::menu-indicator { image: none; }
-    QLabel#pill { border-radius: 13px; padding: 4px 10px; font-size: 12px; background: %(panel2)s; color: %(muted)s; }
+    QLabel#pill { border-radius: 12px; padding: 4px 10px; font-size: 12px; background: %(panel2)s; color: %(muted)s; }
     QLabel#pill[tone="ok"] { background: %(okbg)s; color: %(ok)s; }
     QLabel#pill[tone="warn"] { background: %(warnbg)s; color: %(warn)s; }
     QLabel#pill[tone="info"] { background: %(infobg)s; color: %(info)s; }
@@ -208,29 +196,29 @@ def qss(theme, accent=None):
     QPushButton#chipBtn { border-radius: 16px; padding: 6px 16px; background: %(panel)s; border: 1px solid %(border)s; }
     QPushButton#chipBtn:checked { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
-                      padding: 10px 16px; font-size: 15px; color: %(muted)s; }
+                      padding: 10px 16px; font-size: 14px; color: %(muted)s; }
     QPushButton#tab:checked { color: %(text)s; border-bottom: 2px solid %(text)s; font-weight: 500; }
-    QPushButton#flat { background: transparent; border: none; text-align: left; padding: 10px 12px; border-radius: 10px; }
+    QPushButton#flat { background: transparent; border: none; text-align: left; padding: 10px 12px; border-radius: 8px; }
     QPushButton#flat:hover { background: %(panel2)s; }
     QFrame#stat { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QLabel#statVal { font-size: 22px; font-weight: 300; }
+    QLabel#statVal { font-size: 20px; font-weight: 300; }
     QRadioButton#runOpt { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; padding: 12px; }
     QRadioButton#runOpt:checked { background: %(sel)s; border-color: %(accent)s; }
     QFrame#tile2 { background: transparent; border: none; }
-    QLabel#tileCover { border-radius: 14px; }
+    QLabel#tileCover { border-radius: 12px; }
     QLabel#tileName { font-size: 14px; font-weight: 500; }
-    QPushButton#nav { text-align: right; padding: 12px 18px; border: none; border-radius: 10px;
-                      font-size: 15px; background: transparent; }
+    QPushButton#nav { text-align: right; padding: 12px 18px; border: none; border-radius: 8px;
+                      font-size: 14px; background: transparent; }
     QPushButton#nav:hover { background: %(panel2)s; }
     QPushButton#nav:checked { background: %(sel)s; color: %(text)s; font-weight: 600; }
     QLabel#brand { font-size: 20px; font-weight: 600; padding: 18px 12px 6px 12px; }
     QLabel#brandSub { color: %(muted)s; padding: 0 12px 16px 12px; }
     QLabel#h1 { font-size: 26px; font-weight: 300; }
-    QLabel#h2 { font-size: 17px; font-weight: 500; }
-    QLabel#h3 { font-size: 15px; font-weight: 500; padding-top: 8px; }
+    QLabel#h2 { font-size: 16px; font-weight: 500; }
+    QLabel#h3 { font-size: 14px; font-weight: 500; padding-top: 8px; }
     QLabel#muted { color: %(muted)s; }
     QFrame#card { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
-    QFrame#drop { background: %(panel)s; border: 2px dashed %(accent)s; border-radius: 18px; }
+    QFrame#drop { background: %(panel)s; border: 2px dashed %(accent)s; border-radius: 16px; }
     QFrame#drop[hover="true"] { background: %(sel)s; }
     /* ---- الأزرار الأربعة: ذهبي (التعريب والتشغيل)، أبيض (أضف واحفظ)، ثانوي بحدّ فقط، وهادئ بنص فقط ---- */
     QPushButton { background: transparent; color: %(text)s; border: 1px solid %(border2)s; border-radius: 12px;
@@ -245,7 +233,7 @@ def qss(theme, accent=None):
         background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
     QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
         background: %(accent2)s; border-color: %(accent2)s; }
-    QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 17px; }
+    QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 16px; }
     QPushButton#white { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#white:hover { background: %(muted)s; border-color: %(muted)s; }
     QPushButton#white::menu-indicator { image: none; }
@@ -263,25 +251,25 @@ def qss(theme, accent=None):
                           border-radius: 12px; padding: 8px 12px; selection-background-color: %(accent)s; }
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus { border-color: %(accent)s; }
     QComboBox QAbstractItemView { background: %(panel)s; selection-background-color: %(sel)s; }
-    QProgressBar { background: %(panel2)s; border: none; border-radius: 6px; height: 12px; text-align: center; }
-    QProgressBar::chunk { background: %(accent)s; border-radius: 6px; }
+    QProgressBar { background: %(panel2)s; border: none; border-radius: 4px; height: 12px; text-align: center; }
+    QProgressBar::chunk { background: %(accent)s; border-radius: 4px; }
     QTableView { background: %(panel)s; alternate-background-color: %(panel2)s; border: 1px solid %(border)s;
-                 border-radius: 10px; gridline-color: %(border)s; selection-background-color: %(sel)s;
+                 border-radius: 8px; gridline-color: %(border)s; selection-background-color: %(sel)s;
                  selection-color: %(text)s; }
     QHeaderView::section { background: %(panel2)s; border: none; padding: 8px; font-weight: 600; }
-    QLabel#badge { padding: 3px 10px; border-radius: 10px; background: %(panel2)s; color: %(muted)s; }
-    QLabel#badgeBig { padding: 3px 10px; border-radius: 10px; background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
+    QLabel#badge { padding: 3px 10px; border-radius: 8px; background: %(panel2)s; color: %(muted)s; }
+    QLabel#badgeBig { padding: 3px 10px; border-radius: 8px; background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
     QScrollArea { border: none; background: transparent; }
     QToolTip { background: %(panel)s; border: 1px solid %(border)s; padding: 6px; }
     QListWidget#grid { background: transparent; border: none; }
     QListWidget#grid::item { background: transparent; border: none; }
     QListWidget#grid::item:hover, QListWidget#grid::item:selected { background: transparent; }
-    QFrame#tile { background: %(panel)s; border: 1px solid %(border)s; border-radius: 14px; }
+    QFrame#tile { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#tile:hover { border: 2px solid %(accent)s; }
-    QFrame#addTile { background: transparent; border: 2px dashed %(border)s; border-radius: 14px; }
+    QFrame#addTile { background: transparent; border: 2px dashed %(border)s; border-radius: 12px; }
     QFrame#addTile:hover { border-color: %(accent)s; background: %(panel)s; }
     QLabel#tileName { font-size: 14px; font-weight: 600; }
-    QLabel#chip { background: rgba(0,0,0,0.62); color: white; border-radius: 9px; padding: 3px 9px; font-size: 11px; }
+    QLabel#chip { background: rgba(0,0,0,0.62); color: white; border-radius: 8px; padding: 3px 9px; font-size: 12px; }
     QToolButton#more { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 8px 12px;
                        font-size: 14px; }
     QToolButton#more:hover { background: %(panel2)s; }
@@ -301,31 +289,31 @@ def qss(theme, accent=None):
     QFrame#railJob { background: transparent; }
     QLabel#railJobTxt { color: %(muted)s; font-size: 13px; }
     QLabel#railJobName { font-size: 13px; font-weight: 500; }
-    QToolButton#nav { border: none; border-radius: 10px; background: transparent; padding: 0; }
+    QToolButton#nav { border: none; border-radius: 8px; background: transparent; padding: 0; }
     QToolButton#nav:hover { background: %(panel2)s; }
     QToolButton#nav:checked { background: transparent; }
-    QLabel#railName { color: %(text)s; font-size: 17px; font-weight: 600; }
+    QLabel#railName { color: %(text)s; font-size: 16px; font-weight: 600; }
     QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
-    QLabel#toastIcon { background: %(okbg)s; border-radius: 17px; }
+    QLabel#toastIcon { background: %(okbg)s; border-radius: 16px; }
     QLabel#toastIcon[tone="warn"] { background: %(warnbg)s; }
     QLabel#toastIcon[tone="bad"] { background: %(badbg)s; }
     QLabel#toastTitle { font-size: 14px; font-weight: 600; background: transparent; }
     QLabel#toastBody { font-size: 12px; color: %(muted)s; background: transparent; }
-    QPushButton#toastBtnMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 10px;
+    QPushButton#toastBtnMain { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 8px;
                                padding: 5px 12px; font-weight: 600; }
     QPushButton#toastBtnMain:hover { background: %(accent2)s; }
-    QPushButton#toastBtn { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 10px; padding: 5px 12px; }
+    QPushButton#toastBtn { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 8px; padding: 5px 12px; }
     QPushButton#toastBtn:hover { background: %(panel3)s; }
-    QToolButton#toastX { background: transparent; border: none; border-radius: 11px; }
+    QToolButton#toastX { background: transparent; border: none; border-radius: 8px; }
     QToolButton#toastX:hover { background: %(panel2)s; }
     QLabel#infoSub { color: %(muted)s; font-size: 13px; background: transparent; }
     QWidget#onbShade { background: rgba(0,0,0,0.62); }
     QFrame#onbCard { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 24px; }
     QLabel#onbIcon { background: %(accent)s; color: %(on_accent)s; border-radius: 22px; font-size: 32px; font-weight: 600; }
-    QLabel#onbTitle { font-size: 22px; font-weight: 600; background: transparent; }
+    QLabel#onbTitle { font-size: 20px; font-weight: 600; background: transparent; }
     QLabel#onbBody { font-size: 14px; color: %(muted)s; background: transparent; }
     QFrame#onbDot { background: %(panel3)s; border-radius: 3px; }
     QFrame#onbDot[on="true"] { background: %(accent)s; }
@@ -335,33 +323,33 @@ def qss(theme, accent=None):
     QToolButton#progBtn { background: %(panel2)s; border: 1px solid %(border)s;
                                                      border-radius: 16px; }
     QToolButton#progBtn:hover { background: %(panel3)s; border-color: %(border2)s; }
-    QPushButton#progLink { background: transparent; border: none; color: %(muted)s; font-size: 11px; padding: 0; }
+    QPushButton#progLink { background: transparent; border: none; color: %(muted)s; font-size: 12px; padding: 0; }
     QPushButton#progLink:hover { color: %(accent)s; }
-    QLabel#logo { border-radius: 13px; font-size: 19px; }
-    QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 9px;
-                          font-size: 17px; font-weight: 600; padding: 0; }
+    QLabel#logo { border-radius: 12px; font-size: 20px; }
+    QToolButton#logoBtn { background: %(accent)s; color: %(on_accent)s; border: none; border-radius: 8px;
+                          font-size: 16px; font-weight: 600; padding: 0; }
     QFrame#spotPanel { background: %(glass)s; border: 1px solid rgba(255,255,255,0.10); border-radius: 22px; }
     QLineEdit#spotEdit { background: transparent; border: none; font-size: 20px; padding: 6px 4px; }
-    QLabel#spotHdr { font-size: 17px; font-weight: 500; }
-    QPushButton#spotChip { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 15px;
+    QLabel#spotHdr { font-size: 16px; font-weight: 500; }
+    QPushButton#spotChip { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px;
                            padding: 6px 14px; font-size: 13px; }
     QPushButton#spotChip:hover { background: %(panel3)s; border-color: %(muted)s; }
     QPushButton#spotLink { background: transparent; border: none; color: %(muted)s; font-size: 13px; padding: 4px 6px; }
     QPushButton#spotLink:hover { color: %(text)s; }
     QFrame#spotRow { border-radius: 12px; background: transparent; }
     QFrame#spotRow:hover, QFrame#spotRow[sel="true"] { background: %(panel2)s; }
-    QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 10px; background: transparent; padding: 8px 12px;
-                            font-size: 15px; color: %(muted)s; text-align: left; }
+    QPushButton#setNavBtn { border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 8px 12px;
+                            font-size: 14px; color: %(muted)s; text-align: left; }
     QPushButton#setNavBtn:hover { color: %(text)s; }
     QPushButton#setNavBtn:checked { background: transparent; color: %(text)s; }
-    QFrame#slidePill { background: %(panel2)s; border: none; border-radius: 10px; }
+    QFrame#slidePill { background: %(panel2)s; border: none; border-radius: 8px; }
     QPushButton#setNavBtn:focus:!checked { border-color: %(border2)s; }
     QFrame#setNav { background: transparent; border: none; }
     QFrame#setCard { background: transparent; border: none; }
     QFrame#setRow { background: transparent; border: none; border-top: 1px solid %(border)s; border-radius: 0; }
-    QLabel#setTitle { font-size: 15px; font-weight: 500; }
+    QLabel#setTitle { font-size: 14px; font-weight: 500; }
     QLabel#setDesc { color: %(muted)s; font-size: 13px; }
-    QLabel#setH1 { font-size: 17px; font-weight: 500; }
+    QLabel#setH1 { font-size: 16px; font-weight: 500; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
@@ -371,16 +359,16 @@ def qss(theme, accent=None):
     QLabel#glassTitle { font-size: 16px; font-weight: 600; background: transparent; }
     QLabel#glassH { font-size: 13px; font-weight: 600; color: %(muted)s; background: transparent; padding-top: 4px; }
     QPushButton#pillBtn[active="true"] { border-color: %(accent)s; color: %(accent)s; }
-    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 15px;
+    QPushButton#fChip { background: rgba(255,255,255,0.06); border: 1px solid %(border2)s; border-radius: 12px;
         padding: 5px 14px; font-size: 12px; min-height: 20px; }
-    QPushButton#tagPill { background: %(panel2)s; border: 1px solid transparent; border-radius: 13px; padding: 4px 11px;
+    QPushButton#tagPill { background: %(panel2)s; border: 1px solid transparent; border-radius: 12px; padding: 4px 11px;
         font-size: 12px; color: %(muted)s; }
     QPushButton#tagPill:hover, QPushButton#tagPill:focus { color: %(text)s; border-color: %(border2)s; }
     QPushButton#fChip:hover { border-color: %(muted)s; }
     QPushButton#fChip:checked { background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
     QLabel#emptyIcon { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 32px; }
     QLabel#emptyIcon[small="true"] { border-radius: 22px; }
-    QLabel#emptyTitle { font-size: 17px; font-weight: 500; background: transparent; }
+    QLabel#emptyTitle { font-size: 16px; font-weight: 500; background: transparent; }
     QFrame#emptyState { background: transparent; }
     QFrame#dangerCard QLabel { background: transparent; }
     QFrame#dangerCard QLabel#setTitle { color: %(bad)s; }
@@ -392,11 +380,11 @@ def qss(theme, accent=None):
     QCheckBox::indicator { width: 38px; height: 22px; border: none; background: transparent;
         image: url(%(tog_off)s); }
     QCheckBox::indicator:checked { image: url(%(tog_on)s); }
-    QLabel#setH2 { font-size: 17px; font-weight: 500; }
+    QLabel#setH2 { font-size: 16px; font-weight: 500; }
     QLabel#storTotal { font-size: 26px; font-weight: 300; }
     QFrame#storCard { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 16px; }
     QFrame#dangerCard { background: transparent; border: none; }
-    QLabel#verLbl { color: %(muted)s; font-size: 10px; }
+    QLabel#verLbl { color: %(muted)s; font-size: 12px; }
     QComboBox#pillCombo { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px;
                           padding: 0 14px; font-size: 14px; min-height: 40px; }
     QComboBox#pillCombo:hover { border-color: %(muted)s; }
@@ -407,7 +395,7 @@ def qss(theme, accent=None):
     QLineEdit#searchBox:focus { border-color: %(accent)s; }
     QFrame#vsep { background: %(border2)s; border: none; }
     QFrame#gcard { background: transparent; border: none; }
-    QLabel#cardName { font-size: 15px; font-weight: 500; }
+    QLabel#cardName { font-size: 14px; font-weight: 500; }
     QLabel#cardState, QLabel#cardSource { font-size: 12px; color: %(faint)s; }
     QLabel#cardState[tone="ok"] { color: %(ok)s; }
     QLabel#cardState[tone="accent"] { color: %(accent)s; }
@@ -433,14 +421,14 @@ def qss(theme, accent=None):
     QFrame#sampleHalf0 { background: transparent; border: none; }
     QFrame#sampleHalf1 { background: transparent; border: none; border-right: 1px solid %(border)s; }
     QLabel#sampleCap { font-size: 12px; color: %(faint)s; }
-    QLabel#sampleAr { font-size: 18px; }
+    QLabel#sampleAr { font-size: 20px; }
     QLabel#sampleSrc { font-size: 16px; color: %(muted)s; }
-    QPushButton#thumbTile { background: %(panel2)s; border: none; border-radius: 10px; color: %(muted)s;
+    QPushButton#thumbTile { background: %(panel2)s; border: none; border-radius: 8px; color: %(muted)s;
                             padding: 0 4px; font-size: 12px; }
     QPushButton#thumbTile:hover { background: %(panel3)s; color: %(text)s; }
     QLabel#pageH1 { font-size: 40px; font-weight: 300; }
     QLabel#pageSub { font-size: 14px; color: %(muted)s; }
-    QFrame#contCard { background: %(panel)s; border: none; border-radius: 18px; }
+    QFrame#contCard { background: %(panel)s; border: none; border-radius: 16px; }
     QLabel#contMeta { font-size: 13px; color: %(muted)s; }
     QLabel#contTitle { font-size: 34px; font-weight: 300; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
@@ -462,7 +450,7 @@ def qss(theme, accent=None):
     QLabel#readyName { font-size: 16px; font-weight: 500; }
     QListWidget#storesGrid { background: transparent; border: none; outline: none; }
     QFrame#libTabs { border: none; border-bottom: 1px solid %(border)s; }
-    QLabel#vidLbl { background: rgba(0,0,0,0.55); color: #EEEDEA; border-radius: 8px; padding: 3px 10px; font-size: 12px; }
+    QLabel#vidLbl { background: rgba(0,0,0,0.55); color: #EBEBEB; border-radius: 8px; padding: 3px 10px; font-size: 12px; }
     /* ---- المراجعة والمسرد ---- */
     QTableView#review, QTableView#glossTable { background: transparent; border: none; border-radius: 0; }
     QTableView#review { selection-background-color: transparent; }
@@ -483,10 +471,10 @@ def qss(theme, accent=None):
     QLabel#recAr { font-size: 14px; }
     QLabel#recEn { font-size: 14px; color: %(muted)s; }
     QLabel#dlThumb { background: %(panel2)s; border-radius: 8px; }
-    QLabel#rowName { font-size: 15px; }
+    QLabel#rowName { font-size: 14px; }
     QLabel#rowInfo { font-size: 13px; color: %(muted)s; }
     QLabel#tabCount { font-size: 13px; color: %(faint)s; }
-    QToolButton#rowIcon { background: transparent; border: none; border-radius: 10px; }
+    QToolButton#rowIcon { background: transparent; border: none; border-radius: 8px; }
     QToolButton#rowIcon:hover, QToolButton#rowIcon:focus { background: %(panel2)s; }
     QPlainTextEdit#opsLog { font-size: 12px; color: %(muted)s; }
     QLabel#notice { background: %(panel3)s; color: %(text)s; border-radius: 12px; padding: 10px 18px; font-size: 13px; }
@@ -494,27 +482,27 @@ def qss(theme, accent=None):
                              min-height: 38px; padding: 0 8px; font-size: 13px; font-weight: 600; }
     QPushButton#railUpdate:hover { background: %(accent2)s; }
     QFrame#seg { background: %(panel)s; border: 1px solid %(border)s; border-radius: 12px; }
-    QPushButton#segBtn { background: transparent; border: none; border-radius: 9px; color: %(muted)s;
+    QPushButton#segBtn { background: transparent; border: none; border-radius: 8px; color: %(muted)s;
                          min-height: 34px; padding: 0 14px; font-size: 14px; }
     QPushButton#segBtn:hover { color: %(text)s; }
     QPushButton#segBtn:checked { background: %(panel3)s; color: %(text)s; }
-    QPushButton#kbd { background: transparent; border: 1px solid %(border2)s; border-radius: 6px; color: %(faint)s;
+    QPushButton#kbd { background: transparent; border: 1px solid %(border2)s; border-radius: 4px; color: %(faint)s;
                       padding: 0 6px; font-size: 12px; }
     QFrame#sideHdrLine { background: %(border)s; border: none; }
-    QLabel#secTitle { font-size: 17px; font-weight: 500; }
+    QLabel#secTitle { font-size: 16px; font-weight: 500; }
     QLabel#secCount { color: %(muted)s; font-size: 13px; }
     QFrame#hline { background: %(border)s; border: none; }
     QLabel#contName { font-size: 14px; font-weight: 500; }
-    QLabel#pageTitle { font-size: 28px; font-weight: 300; }
+    QLabel#pageTitle { font-size: 26px; font-weight: 300; }
     QPushButton#arabizeBtn { background: transparent; color: %(text)s; border: 1px solid %(border2)s;
                              border-radius: 12px; padding: 0 20px; font-size: 14px; min-height: 40px; }
     QPushButton#arabizeBtn:hover { background: %(panel2)s; }
     QScrollArea#thumbStrip, QWidget#thumbHolder { background: transparent; border: none; }
-    QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
-    QLabel#cardTitle { font-size: 17px; font-weight: 500; }
+    QFrame#bigCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QLabel#cardTitle { font-size: 16px; font-weight: 500; }
     QLabel#descText { font-size: 13px; color: %(muted)s; }
-    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 18px; }
-    QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 13px; padding: 3px 11px; font-size: 12px; }
+    QFrame#infoPanel { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QLabel#chipOut { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 11px; font-size: 12px; }
     QToolButton#chipBrand { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; font-size: 12px;
         background: transparent; color: %(text)s; }
     QLabel#infoKey { color: %(muted)s; font-size: 13px; }

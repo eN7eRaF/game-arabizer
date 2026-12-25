@@ -50,7 +50,7 @@ def build_home(self):
     self.lib_search.setObjectName("searchBox")
     self.lib_search.setPlaceholderText("ابحث عن لعبة أو جملة مترجمة")
     self.lib_search.setClearButtonEnabled(True)
-    self.lib_search.addAction(make_icon("search", "#7E8491", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+    self.lib_search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
     self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
     self.lib_hits = ("", {})  # (البحث، {مجلد اللعبة: الجملة}) من ترجمات الألعاب المحفوظة
     self.lib_text_t = QtCore.QTimer(page)
@@ -371,7 +371,7 @@ def build_lib_bar(self):
     tr.addWidget(self.lib_seg)
     self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
     self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
-    self.lib_more.setIcon(make_icon("dots", "#9197A3", 20))
+    self.lib_more.setIcon(make_icon("dots", "#A6A6A6", 20))
     self.lib_more.clicked.connect(lambda *_: self.build_lib_menu().popup(
         self.lib_more.mapToGlobal(QtCore.QPoint(0, self.lib_more.height() + 6))))
     tr.addWidget(self.lib_more)
@@ -440,7 +440,7 @@ def lib_source_set(self, k):
 def lib_fade(self):
     """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
     for w in ([self.shelf] if self.shelf.isVisible() else self.grids):
-        self.fade_in(w, 200, slide=False)
+        self.fade_in(w, DS_MOTION["base"], slide=False)
 
 
 def lib_tabs_sync(self, items):

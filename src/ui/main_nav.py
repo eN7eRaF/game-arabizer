@@ -30,11 +30,12 @@ def go(self, i):
     if i == 0:
         self.refresh_library()
 
-def fade_in(self, w, ms=260, slide=True):
+def fade_in(self, w, ms=None, slide=True):
     """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
     قبله لانتهى وقتها أثناء التجهيز على جهاز بطيء (ستيم دك) فتظهر الصفحة فجأة."""
     if w is None:
         return
+    ms = ms or DS_MOTION["page"]
     try:
         old = getattr(w, "_slide_an", None)  # حركة سابقة لم تنته: نعيد الصفحة لمكانها أولاً
         if old is not None:
@@ -61,15 +62,15 @@ def fade_in(self, w, ms=260, slide=True):
             an.setDuration(ms)
             an.setStartValue(0.0)
             an.setEndValue(1.0)
-            an.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuint)
             an.finished.connect(done)
             if slide:
                 p0 = w.pos()
                 sl = w._slide_an = QtCore.QPropertyAnimation(w, b"pos", w)
-                sl.setDuration(ms + 60)
-                sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + 20))
+                sl.setDuration(ms)
+                sl.setStartValue(QtCore.QPoint(p0.x(), p0.y() + DS_PAGE_RISE))
                 sl.setEndValue(p0)
-                sl.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+                sl.setEasingCurve(QtCore.QEasingCurve.Type.OutQuint)
                 sl.start()
             an.start()
         except RuntimeError:

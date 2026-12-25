@@ -8864,5 +8864,62 @@ class GraphicsReviewFixes(unittest.TestCase):
             self.assertEqual(APP.graphics_prepare_safe("dxmt", "/w/bin/wine"), "dxvk")
 
 
+class DesignTokens(unittest.TestCase):
+    """لغة التصميم الواحدة (5.142.0): كل الأنماط من `src/ui/design_tokens.py`. الزوايا والأحجام والمدد من سلّم
+    واحد، فلا تعود الواجهة خليطاً من عشرين مقاساً."""
+
+    def test_dark_palette_and_default_accent(self):
+        c = APP.qss("dark")[0]
+        self.assertEqual((c["bg"], c["side"], c["panel"], c["panel2"]), ("#141414", "#101011", "#1C1D1F", "#242527"))
+        self.assertEqual((c["accent"], c["on_accent"]), ("#E0BC72", "#1A1408"))
+        self.assertEqual(APP.ds_palette("dark")["bg"], "#141414")
+        self.assertEqual(APP.qss("light")[0]["bg"], APP.ds_palette("light")["bg"])
+
+    def test_stylesheet_uses_only_scale_values(self):
+        import re
+        for theme in ("dark", "light"):
+            for acc in APP.ACCENTS:
+                css = APP.qss(theme, acc)[1]
+                radii = {int(x) for x in re.findall(r"border-radius: (\d+)px", css)}
+                bad = sorted(r for r in radii if r not in APP.DS_RADIUS_OK and r < 20)
+                self.assertEqual(bad, [], "زاوية خارج السلّم (%s)" % theme)
+                sizes = {int(x) for x in re.findall(r"font-size: (\d+)px", css)}
+                bad = sorted(f for f in sizes if f not in APP.DS_FONT and f < 30)
+                self.assertEqual(bad, [], "حجم خط خارج السلّم (%s)" % theme)
+
+    def test_snap_helpers(self):
+        self.assertEqual([APP.ds_radius(x) for x in (6, 9, 10, 13, 14, 15, 18, 22)], [4, 8, 8, 12, 12, 12, 16, 22])
+        self.assertEqual([APP.ds_font(x) for x in (10, 11, 15, 17, 19, 22, 24, 28, 34)], [12, 12, 14, 16, 20, 20, 26, 26, 34])
+
+    def test_motion_durations_come_from_tokens(self):
+        import re
+        self.assertEqual(APP.DS_MOTION, {"fast": 150, "base": 200, "dialog": 350, "page": 420})
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        bad = []
+        for d, _ds, fs in os.walk(root):
+            for f in fs:
+                if f.endswith(".py"):
+                    for n, line in enumerate(open(os.path.join(d, f), encoding="utf-8"), 1):
+                        m = re.search(r"setDuration\((\d+)\)", line)
+                        if m and int(m.group(1)) < 450:
+                            bad.append("%s:%d" % (f, n))
+        self.assertEqual(bad, [], "مدة حركة مكتوبة مباشرة بدل DS_MOTION")
+
+    def test_old_palette_literals_are_gone(self):
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        old = ("#191B20", "#20232A", "#24272E", "#EEEDEA", "#9197A3", "#7E8491", "#2A2D35", "#33373F", "#D7B46A")
+        bad = []
+        for sub in ("ui", "bigscreen"):
+            for d, _ds, fs in os.walk(os.path.join(root, sub)):
+                for f in fs:
+                    if f.endswith(".py"):
+                        txt = open(os.path.join(d, f), encoding="utf-8").read()
+                        bad += ["%s: %s" % (f, o) for o in old if o in txt]
+        self.assertEqual(bad, [])
+
+    def test_sidebar_width(self):
+        self.assertEqual(APP.DS_RAIL_W, 200)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
