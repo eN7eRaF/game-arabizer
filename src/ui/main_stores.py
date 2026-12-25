@@ -90,10 +90,10 @@ def build_stores_page(self):
     self.stores_rb = button("", "pillBtn", lambda: (self.acct_info.clear(), self.stores_refresh(True)),
                             "تحديث قوائم ألعابك من المنصات، والتحقق من الحسابات")
     self.stores_rb.setAccessibleName("حدّث القوائم")
-    self.stores_rb.setIcon(make_icon("refresh", "#EBEBEB", 18))
+    self.stores_rb.setIcon(make_icon("refresh", colors["text"], 18))
     head.addWidget(self.stores_rb, 0, Qt.AlignmentFlag.AlignVCenter)
     self.stores_link_btn = button(" اربط منصة", "white", self.stores_link_menu, "أضف حساباً لتظهر ألعابه هنا")
-    self.stores_link_btn.setIcon(make_icon("plus", "#141414", 18))
+    self.stores_link_btn.setIcon(make_icon("plus", colors["on_accent"], 18))
     head.addWidget(self.stores_link_btn, 0, Qt.AlignmentFlag.AlignVCenter)
     outer.addLayout(head)
 
@@ -199,7 +199,7 @@ def build_stores_page(self):
         if k in ("all", "here"):
             self.stores_os.addItem(t, k)
         else:
-            self.stores_os.addItem(brand_icon(k, "#E8EAF0", 16), t, k)
+            self.stores_os.addItem(brand_icon(k, colors["text"], 16), t, k)
     for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not"), ("في مكتبتي", "lib"),
                  ("المعرّبة", "ar"), ("مثبتة ولم تُعرّب", "notar")):
         self.stores_show.addItem(t, k)
@@ -208,7 +208,7 @@ def build_stores_page(self):
     self.stores_filter_btn = button("", "pillBtn", lambda: self.open_glass_filters(
         self.stores_filter_btn, [("النظام", self.stores_os), ("الحالة", self.stores_show), ("الترتيب", self.stores_sort)],
         self.stores_filter_label))
-    self.stores_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+    self.stores_filter_btn.setIcon(make_icon("filter", colors["text"], 16))
     tr.addWidget(self.stores_filter_btn)
     for cb in (self.stores_os, self.stores_show, self.stores_sort):
         cb.hide()
@@ -253,11 +253,11 @@ def stores_link_menu(self):
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     for k in ACCT_KINDS:
         if not store_account(k):
-            m.addAction(brand_icon(k, "#E8EAF0", 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
+            m.addAction(brand_icon(k, colors["text"], 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
     m.addSeparator()  # متاجر تُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
     for k in SHOP_KINDS:
         if k != "f95" and not store_account(k):
-            m.addAction(brand_icon(k, "#E8EAF0", 18), "تصفّح متجر %s بلا حساب" % STORE_NAMES[k], lambda k=k: self.open_shop(k))
+            m.addAction(brand_icon(k, colors["text"], 18), "تصفّح متجر %s بلا حساب" % STORE_NAMES[k], lambda k=k: self.open_shop(k))
     b = self.stores_link_btn
     m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 
@@ -646,7 +646,7 @@ def store_link_dialog(self, kind, manual=False):
         lay.addWidget(pe)
         fields["paste"] = pe
     msg = label("", None, True)
-    msg.setStyleSheet("color:#ff7a7a")
+    msg.setStyleSheet("color:%s" % colors["bad"])
     lay.addWidget(msg)
     bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                     QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -698,7 +698,7 @@ def store_link_dialog(self, kind, manual=False):
                 try:
                     if "err" in result:
                         ok.setEnabled(True)
-                        msg.setStyleSheet("color:#ff7a7a")
+                        msg.setStyleSheet("color:%s" % colors["bad"])
                         msg.setText(result.pop("err"))
                     else:
                         d.accept()
@@ -915,7 +915,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     pwbox.setVisible(False)
     l1.addWidget(pwbox)
     err1 = label("", None, True)
-    err1.setStyleSheet("color:#E58A8A;")
+    err1.setStyleSheet("color:%s;" % colors["bad"])
     l1.addWidget(err1)
     stack.addWidget(f1)
     # الصفحة 2: تأكيد الدخول
@@ -937,7 +937,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     l2.addLayout(crow)
     okl = label("", None, True)
     okl.setObjectName("wizOk")
-    okl.setStyleSheet("color:#8BD5A0;font-size:15px;font-weight:600;")
+    okl.setStyleSheet("color:%s;font-size:14px;font-weight:600;" % colors["ok"])
     l2.addWidget(okl)
     stack.addWidget(f2)
     # الصفحة 3: الألعاب المحمية
@@ -1039,7 +1039,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
 
             def ui():
                 qst.setText(msg)
-                qst.setStyleSheet("color:#8BD5A0;font-weight:600;")
+                qst.setStyleSheet("color:%s;font-weight:600;" % colors["ok"])
                 nxt.setEnabled(True)
                 self.accounts_after_link()
             self.bridge.ui.emit(ui)
@@ -1181,7 +1181,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
                     st["s3"] = ""
                     pb.setVisible(False)
                     steps3[0].setText("✘  تعذّر تجهيز ستيم لويندوز: %s" % err)
-                    steps3[0].setStyleSheet("color:#E58A8A;")
+                    steps3[0].setStyleSheet("color:%s;" % colors["bad"])
                     nxt.setText("حاول مرة أخرى")
                     nxt.setEnabled(True)
                     for r_ in (now, later):

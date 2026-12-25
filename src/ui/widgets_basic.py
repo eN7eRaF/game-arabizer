@@ -465,7 +465,7 @@ def brand_chip(text, kind=None):
     w = QtWidgets.QToolButton()
     w.setObjectName("chipBrand")
     w.setText(text)
-    w.setIcon(brand_icon(d, "#C9CDD6", 14))
+    w.setIcon(brand_icon(d, colors["muted"], 14))
     w.setIconSize(QtCore.QSize(14, 14))
     w.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     w.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # الشعار يسار الاسم اللاتيني

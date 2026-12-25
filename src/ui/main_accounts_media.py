@@ -159,7 +159,7 @@ def f95_login_dialog(self, why="", manual=False):
     lay.addWidget(ck)
     msg = QtWidgets.QLabel("")
     msg.setWordWrap(True)
-    msg.setStyleSheet("color:#ff7a7a")
+    msg.setStyleSheet("color:%s" % colors["bad"])
     lay.addWidget(msg)
     bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                     QtWidgets.QDialogButtonBox.StandardButton.Cancel)

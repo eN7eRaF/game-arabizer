@@ -429,7 +429,7 @@ class SearchOverlay(QtWidgets.QWidget):
         top = QtWidgets.QHBoxLayout()
         top.setContentsMargins(22, 14, 22, 14)
         ic = QtWidgets.QLabel()
-        ic.setPixmap(make_icon("search", "#C9CDD6", 24).pixmap(24, 24))
+        ic.setPixmap(make_icon("search", colors["muted"], 24).pixmap(24, 24))
         top.addWidget(ic)
         self.ed = QtWidgets.QLineEdit()
         self.ed.setObjectName("spotEdit")
@@ -534,7 +534,7 @@ class SearchOverlay(QtWidgets.QWidget):
         if cb:
             b = button(btn_text or "", "spotLink", cb)
             if btn_icon:
-                b.setIcon(make_icon(btn_icon, "#C9CDD6", 18))
+                b.setIcon(make_icon(btn_icon, colors["muted"], 18))
             h.addWidget(b)
         self.bv.addLayout(h)
 
@@ -1416,11 +1416,11 @@ class MediaStage(QtWidgets.QWidget):
         if path and not self.items:
             b = button(" إضافة صور", "thumbTile", lambda: self.main.media_add(self.path),
                        "أضف صوراً من جهازك إلى معرض هذه اللعبة")
-            b.setIcon(make_icon("plus", "#A6A6A6", 16))
+            b.setIcon(make_icon("plus", colors["muted"], 16))
             self.tile_btns.append(b)
         if path:
             b = button(" يوتيوب", "thumbTile", self.open_youtube, "مقاطع هذه اللعبة على يوتيوب")
-            b.setIcon(make_icon("youtube", "#A6A6A6", 16))
+            b.setIcon(make_icon("youtube", colors["muted"], 16))
             self.tile_btns.append(b)
         for b in self.tile_btns:
             self.tl.addWidget(b)

@@ -11,7 +11,7 @@ def build_game_page(self):
 def game_back_link(self):
     b = button("المكتبة", "quiet", self.go_back)
     b.setAccessibleName("رجوع")
-    b.setIcon(make_icon("back", "#A6A6A6", 16))
+    b.setIcon(make_icon("back", colors["muted"], 16))
     b.setIconSize(QtCore.QSize(16, 16))
     prev = self.page_hist[-1] if self.page_hist and self.pages.currentIndex() == 4 else self.pages.currentIndex()
     b.setText(next((t for _ic, t, pg in NAV_SECTIONS if pg == nav_section_page(prev)), "المكتبة"))
@@ -519,7 +519,7 @@ def open_game(self, p):
     rcol.addLayout(dg)
     more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
     more.setAccessibleName("gameMoreBtn")
-    more.setIcon(make_icon("dots", "#A6A6A6", 18))
+    more.setIcon(make_icon("dots", colors["muted"], 18))
     more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
         more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
     rcol.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)

@@ -2517,6 +2517,29 @@ def drive():
             t_.dismiss()
         ok("✔ «إضافة إلى مكتبة Steam»: اختصار يفتح اللعبة معرّبة")
 
+        state["step"] = "light theme"  # المظهر الفاتح: الأيقونات تأخذ ألوانها من المظهر، لا رمادي المظهر الداكن
+        w.go(0)
+        yield 200
+        w.toggle_theme()
+        yield 400
+        assert app_mod.load_cfg().get("theme") == "light", "المظهر الفاتح لم يُفعَّل"
+        shot(w, "light_library")
+        w.open_game(renpy)
+        yield 500
+        shot(w, "light_game_page")
+        w.open_game_settings(None, "adv")
+        yield 400
+        shot(w, "light_game_settings")
+        w.go(app_mod.PAGE_SCREEN)
+        yield 300
+        shot(w, "light_screen_page")
+        w.toggle_theme()
+        yield 400
+        assert app_mod.load_cfg().get("theme") == "dark"
+        w.go(0)
+        yield 200
+        ok("✔ المظهر الفاتح يُفتح ويُرجع عنه")
+
         state["step"] = "big screen"
         w.set_big(True)
         yield 800

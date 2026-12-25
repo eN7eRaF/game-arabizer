@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.145.0"
+VERSION = "5.145.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.145.1", "date": "2026-12-25", "items": [
+        "المظهر الفاتح: أيقونات كانت تبقى رمادية فاتحة فلا تُرى على الخلفية البيضاء (الرجوع، البحث، التصفية، المتاجر) صارت تأخذ لونها من المظهر.",
+        "رسائل الخطأ والنجاح في ربط المتاجر تأخذ لونها من المظهر أيضاً.",
+    ]},
     {"v": "5.145.0", "date": "2026-12-25", "items": [
         "إعدادات اللعبة كلها صارت بشكل واحد: كل إعداد صف فيه عنوان وشرح وعنصر تحكم، في مجموعات لها عناوين (المشغّل، ملف التشغيل، الباتشات، أسماء الشخصيات، معلومات اللعبة، الأفعال).",
         "طريقة تشغيل لعبة ويندوز صارت قائمة واحدة بدل أزرار اختيار متراصة.",
@@ -36909,7 +36913,7 @@ def qt_gui():
         w = QtWidgets.QToolButton()
         w.setObjectName("chipBrand")
         w.setText(text)
-        w.setIcon(brand_icon(d, "#C9CDD6", 14))
+        w.setIcon(brand_icon(d, colors["muted"], 14))
         w.setIconSize(QtCore.QSize(14, 14))
         w.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         w.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # الشعار يسار الاسم اللاتيني
@@ -38865,7 +38869,7 @@ def qt_gui():
             top = QtWidgets.QHBoxLayout()
             top.setContentsMargins(22, 14, 22, 14)
             ic = QtWidgets.QLabel()
-            ic.setPixmap(make_icon("search", "#C9CDD6", 24).pixmap(24, 24))
+            ic.setPixmap(make_icon("search", colors["muted"], 24).pixmap(24, 24))
             top.addWidget(ic)
             self.ed = QtWidgets.QLineEdit()
             self.ed.setObjectName("spotEdit")
@@ -38970,7 +38974,7 @@ def qt_gui():
             if cb:
                 b = button(btn_text or "", "spotLink", cb)
                 if btn_icon:
-                    b.setIcon(make_icon(btn_icon, "#C9CDD6", 18))
+                    b.setIcon(make_icon(btn_icon, colors["muted"], 18))
                 h.addWidget(b)
             self.bv.addLayout(h)
 
@@ -39852,11 +39856,11 @@ def qt_gui():
             if path and not self.items:
                 b = button(" إضافة صور", "thumbTile", lambda: self.main.media_add(self.path),
                            "أضف صوراً من جهازك إلى معرض هذه اللعبة")
-                b.setIcon(make_icon("plus", "#A6A6A6", 16))
+                b.setIcon(make_icon("plus", colors["muted"], 16))
                 self.tile_btns.append(b)
             if path:
                 b = button(" يوتيوب", "thumbTile", self.open_youtube, "مقاطع هذه اللعبة على يوتيوب")
-                b.setIcon(make_icon("youtube", "#A6A6A6", 16))
+                b.setIcon(make_icon("youtube", colors["muted"], 16))
                 self.tile_btns.append(b)
             for b in self.tile_btns:
                 self.tl.addWidget(b)
@@ -41645,7 +41649,7 @@ def qt_gui():
             quit_btn = QtWidgets.QToolButton()
             quit_btn.setProperty("noLabel", True)
             quit_btn.setObjectName("nav")
-            quit_btn.setIcon(make_icon("power", "#727272", 24))
+            quit_btn.setIcon(make_icon("power", colors["faint"], 24))
             quit_btn.setFixedSize(40, 40)
             self.nav_fx.add(quit_btn)
             quit_btn.setToolTip("إغلاق البرنامج")
@@ -41671,7 +41675,7 @@ def qt_gui():
                                         [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
 
             def _pin_changed(on):
-                self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", "#727272", 24))
+                self.rail_btn.setIcon(make_icon("panel_close" if on else "panel_open", colors["faint"], 24))
                 self.rail_btn.setToolTip("طيّ الشريط الجانبي" if on else "توسيع الشريط الجانبي بالأسماء")
                 if cfg.get("rail_pinned", True) != on:
                     cfg["rail_pinned"] = on
@@ -41868,7 +41872,7 @@ def qt_gui():
             hl.addSpacing(18)
             self.big_back = QtWidgets.QPushButton("رجوع")
             self.big_back.setObjectName("bigBack")
-            self.big_back.setIcon(make_icon("back", "#EBEBEB", 20))
+            self.big_back.setIcon(make_icon("back", colors["text"], 20))
             self.big_back.setCursor(Qt.CursorShape.PointingHandCursor)
             self.big_back.clicked.connect(lambda *_: self.big_go_back())
             self.big_back.hide()
@@ -42042,7 +42046,7 @@ def qt_gui():
             self.lib_search.setObjectName("searchBox")
             self.lib_search.setPlaceholderText("ابحث عن لعبة أو جملة مترجمة")
             self.lib_search.setClearButtonEnabled(True)
-            self.lib_search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+            self.lib_search.addAction(make_icon("search", colors["faint"], 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
             self.lib_search.textChanged.connect(lambda *_: self.refresh_library())
             self.lib_hits = ("", {})  # (البحث، {مجلد اللعبة: الجملة}) من ترجمات الألعاب المحفوظة
             self.lib_text_t = QtCore.QTimer(page)
@@ -42363,7 +42367,7 @@ def qt_gui():
             tr.addWidget(self.lib_seg)
             self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
             self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
-            self.lib_more.setIcon(make_icon("dots", "#A6A6A6", 20))
+            self.lib_more.setIcon(make_icon("dots", colors["muted"], 20))
             self.lib_more.clicked.connect(lambda *_: self.build_lib_menu().popup(
                 self.lib_more.mapToGlobal(QtCore.QPoint(0, self.lib_more.height() + 6))))
             tr.addWidget(self.lib_more)
@@ -42797,7 +42801,7 @@ def qt_gui():
         def game_back_link(self):
             b = button("المكتبة", "quiet", self.go_back)
             b.setAccessibleName("رجوع")
-            b.setIcon(make_icon("back", "#A6A6A6", 16))
+            b.setIcon(make_icon("back", colors["muted"], 16))
             b.setIconSize(QtCore.QSize(16, 16))
             prev = self.page_hist[-1] if self.page_hist and self.pages.currentIndex() == 4 else self.pages.currentIndex()
             b.setText(next((t for _ic, t, pg in NAV_SECTIONS if pg == nav_section_page(prev)), "المكتبة"))
@@ -43305,7 +43309,7 @@ def qt_gui():
             rcol.addLayout(dg)
             more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
             more.setAccessibleName("gameMoreBtn")
-            more.setIcon(make_icon("dots", "#A6A6A6", 18))
+            more.setIcon(make_icon("dots", colors["muted"], 18))
             more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
                 more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
             rcol.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
@@ -43732,7 +43736,7 @@ def qt_gui():
             pv.setSpacing(DS_SPACE[3])
             self.gs_back = button("", "quiet", lambda: self.go(4))
             self.gs_back.setAccessibleName("رجوع إلى صفحة اللعبة")
-            self.gs_back.setIcon(make_icon("back", "#A6A6A6", 16))
+            self.gs_back.setIcon(make_icon("back", colors["muted"], 16))
             self.gs_back.setIconSize(QtCore.QSize(16, 16))
             pv.addWidget(self.gs_back, 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
             pv.addWidget(label("إعدادات اللعبة", "pageH1"))
@@ -48204,7 +48208,7 @@ def qt_gui():
             lay.addWidget(ck)
             msg = QtWidgets.QLabel("")
             msg.setWordWrap(True)
-            msg.setStyleSheet("color:#ff7a7a")
+            msg.setStyleSheet("color:%s" % colors["bad"])
             lay.addWidget(msg)
             bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                             QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -48940,10 +48944,10 @@ def qt_gui():
             self.stores_rb = button("", "pillBtn", lambda: (self.acct_info.clear(), self.stores_refresh(True)),
                                     "تحديث قوائم ألعابك من المنصات، والتحقق من الحسابات")
             self.stores_rb.setAccessibleName("حدّث القوائم")
-            self.stores_rb.setIcon(make_icon("refresh", "#EBEBEB", 18))
+            self.stores_rb.setIcon(make_icon("refresh", colors["text"], 18))
             head.addWidget(self.stores_rb, 0, Qt.AlignmentFlag.AlignVCenter)
             self.stores_link_btn = button(" اربط منصة", "white", self.stores_link_menu, "أضف حساباً لتظهر ألعابه هنا")
-            self.stores_link_btn.setIcon(make_icon("plus", "#141414", 18))
+            self.stores_link_btn.setIcon(make_icon("plus", colors["on_accent"], 18))
             head.addWidget(self.stores_link_btn, 0, Qt.AlignmentFlag.AlignVCenter)
             outer.addLayout(head)
 
@@ -49049,7 +49053,7 @@ def qt_gui():
                 if k in ("all", "here"):
                     self.stores_os.addItem(t, k)
                 else:
-                    self.stores_os.addItem(brand_icon(k, "#E8EAF0", 16), t, k)
+                    self.stores_os.addItem(brand_icon(k, colors["text"], 16), t, k)
             for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not"), ("في مكتبتي", "lib"),
                          ("المعرّبة", "ar"), ("مثبتة ولم تُعرّب", "notar")):
                 self.stores_show.addItem(t, k)
@@ -49058,7 +49062,7 @@ def qt_gui():
             self.stores_filter_btn = button("", "pillBtn", lambda: self.open_glass_filters(
                 self.stores_filter_btn, [("النظام", self.stores_os), ("الحالة", self.stores_show), ("الترتيب", self.stores_sort)],
                 self.stores_filter_label))
-            self.stores_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+            self.stores_filter_btn.setIcon(make_icon("filter", colors["text"], 16))
             tr.addWidget(self.stores_filter_btn)
             for cb in (self.stores_os, self.stores_show, self.stores_sort):
                 cb.hide()
@@ -49103,11 +49107,11 @@ def qt_gui():
             m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             for k in ACCT_KINDS:
                 if not store_account(k):
-                    m.addAction(brand_icon(k, "#E8EAF0", 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
+                    m.addAction(brand_icon(k, colors["text"], 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
             m.addSeparator()  # متاجر تُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
             for k in SHOP_KINDS:
                 if k != "f95" and not store_account(k):
-                    m.addAction(brand_icon(k, "#E8EAF0", 18), "تصفّح متجر %s بلا حساب" % STORE_NAMES[k], lambda k=k: self.open_shop(k))
+                    m.addAction(brand_icon(k, colors["text"], 18), "تصفّح متجر %s بلا حساب" % STORE_NAMES[k], lambda k=k: self.open_shop(k))
             b = self.stores_link_btn
             m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 
@@ -49496,7 +49500,7 @@ def qt_gui():
                 lay.addWidget(pe)
                 fields["paste"] = pe
             msg = label("", None, True)
-            msg.setStyleSheet("color:#ff7a7a")
+            msg.setStyleSheet("color:%s" % colors["bad"])
             lay.addWidget(msg)
             bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                             QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -49548,7 +49552,7 @@ def qt_gui():
                         try:
                             if "err" in result:
                                 ok.setEnabled(True)
-                                msg.setStyleSheet("color:#ff7a7a")
+                                msg.setStyleSheet("color:%s" % colors["bad"])
                                 msg.setText(result.pop("err"))
                             else:
                                 d.accept()
@@ -49765,7 +49769,7 @@ def qt_gui():
             pwbox.setVisible(False)
             l1.addWidget(pwbox)
             err1 = label("", None, True)
-            err1.setStyleSheet("color:#E58A8A;")
+            err1.setStyleSheet("color:%s;" % colors["bad"])
             l1.addWidget(err1)
             stack.addWidget(f1)
             # الصفحة 2: تأكيد الدخول
@@ -49787,7 +49791,7 @@ def qt_gui():
             l2.addLayout(crow)
             okl = label("", None, True)
             okl.setObjectName("wizOk")
-            okl.setStyleSheet("color:#8BD5A0;font-size:15px;font-weight:600;")
+            okl.setStyleSheet("color:%s;font-size:14px;font-weight:600;" % colors["ok"])
             l2.addWidget(okl)
             stack.addWidget(f2)
             # الصفحة 3: الألعاب المحمية
@@ -49889,7 +49893,7 @@ def qt_gui():
 
                     def ui():
                         qst.setText(msg)
-                        qst.setStyleSheet("color:#8BD5A0;font-weight:600;")
+                        qst.setStyleSheet("color:%s;font-weight:600;" % colors["ok"])
                         nxt.setEnabled(True)
                         self.accounts_after_link()
                     self.bridge.ui.emit(ui)
@@ -50031,7 +50035,7 @@ def qt_gui():
                             st["s3"] = ""
                             pb.setVisible(False)
                             steps3[0].setText("✘  تعذّر تجهيز ستيم لويندوز: %s" % err)
-                            steps3[0].setStyleSheet("color:#E58A8A;")
+                            steps3[0].setStyleSheet("color:%s;" % colors["bad"])
                             nxt.setText("حاول مرة أخرى")
                             nxt.setEnabled(True)
                             for r_ in (now, later):
@@ -50176,7 +50180,7 @@ def qt_gui():
             self.shop_search.textChanged.connect(lambda *_: self.shop_search_t.start())
             head.addWidget(self.shop_search, 0, Qt.AlignmentFlag.AlignVCenter)
             site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site())
-            site.setIcon(make_icon("globe", "#EBEBEB", 17))
+            site.setIcon(make_icon("globe", colors["text"], 17))
             head.addWidget(site, 0, Qt.AlignmentFlag.AlignVCenter)
             top.addLayout(head)
             outer.addLayout(top)
@@ -50216,7 +50220,7 @@ def qt_gui():
             bl.addWidget(tabs)
             bl.addStretch(1)
             self.shop_filter_btn = button("", "pillBtn", lambda: self.shop_filters_open())
-            self.shop_filter_btn.setIcon(make_icon("filter", "#E8EAF0", 16))
+            self.shop_filter_btn.setIcon(make_icon("filter", colors["text"], 16))
             bl.addWidget(self.shop_filter_btn)
             v.addWidget(self.shop_bar)
 
@@ -50245,7 +50249,7 @@ def qt_gui():
         def shop_back_link(self, text, cb):
             b = button(text, "quiet", cb)
             b.setAccessibleName("رجوع")
-            b.setIcon(make_icon("back", "#A6A6A6", 16))
+            b.setIcon(make_icon("back", colors["muted"], 16))
             b.setIconSize(QtCore.QSize(16, 16))
             return b
 
@@ -51082,7 +51086,7 @@ def qt_gui():
             self.search.setPlaceholderText("ابحث في الأصل أو الترجمة")
             self.search.setToolTip("Ctrl+F")
             self.search.setClearButtonEnabled(True)
-            self.search.addAction(make_icon("search", "#727272", 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
+            self.search.addAction(make_icon("search", colors["faint"], 20), QtWidgets.QLineEdit.ActionPosition.LeadingPosition)
             self.search.textChanged.connect(lambda t: (self.fmodel.set(text=t), self.update_stats()))
             hdr.addWidget(self.search, 0, Qt.AlignmentFlag.AlignVCenter)
             self.save_btn = button("احفظ على اللعبة", "white", self.save_to_game, "يكتب تعديلاتك في ملفات اللعبة (Ctrl+S)")
@@ -51588,7 +51592,7 @@ def qt_gui():
             for kind in ACCT_KINDS:
                 r_ = QtWidgets.QHBoxLayout()
                 bi_ = QtWidgets.QLabel()
-                bi_.setPixmap(brand_icon(kind, "#E8EAF0", 20).pixmap(20, 20))
+                bi_.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
                 bi_.setFixedWidth(26)
                 r_.addWidget(bi_)
                 nm_ = label(STORE_NAMES[kind], "h3")
@@ -52343,7 +52347,7 @@ def qt_gui():
             hl.addLayout(col, 1)
             fb = QtWidgets.QToolButton()
             fb.setObjectName("progBtn")
-            fb.setIcon(make_icon("file", "#C9CDD6", 18))
+            fb.setIcon(make_icon("file", colors["muted"], 18))
             fb.setFixedSize(34, 34)
             fb.setToolTip("فتح مجلد اللعبة")
             fb.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -52649,7 +52653,7 @@ def qt_gui():
                 rl = QtWidgets.QHBoxLayout(r)
                 rl.setContentsMargins(0, 10, 0, 10)
                 ic = QtWidgets.QLabel()
-                ic.setPixmap(make_icon("file", "#C9CDD6", 18).pixmap(18, 18))
+                ic.setPixmap(make_icon("file", colors["muted"], 18).pixmap(18, 18))
                 rl.addWidget(ic)
                 rl.addWidget(label(nm, "setTitle"), 1)
                 rl.addWidget(label(fmt_ago(os.path.getmtime(f)) or "", "setDesc"))
@@ -57803,7 +57807,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 328), ('core/telemetry.py', 609), ('core/safe_archive.py', 863), ('core/arabic_text.py', 1010), ('engines/formats_basic.py', 1485), ('engines/renpy_qsp_formats.py', 2009), ('engines/rgss_formats.py', 2749), ('engines/twine_tyrano_godot_formats.py', 3955), ('engines/more_engines.py', 4344), ('engines/web_story.py', 5106), ('engines/gamemaker.py', 5331), ('engines/system4.py', 5911), ('engines/electron_js.py', 6332), ('engines/pgmmv.py', 6790), ('translation/translator.py', 7130), ('engines/presets_detect.py', 8094), ('engines/html_unreal_wolf.py', 8571), ('engines/godot_kirikiri.py', 10264), ('engines/artemis.py', 11086), ('engines/libgdx_java.py', 11412), ('platform/install_patches.py', 12099), ('engines/unity_infile.py', 13300), ('engines/fonts_live_hooks.py', 15284), ('engines/renpy_runtime.py', 16938), ('engines/renpy_web.py', 17943), ('translation/original_mode.py', 18047), ('translation/names_live_server.py', 18196), ('translation/controller.py', 18805), ('library/library.py', 19856), ('library/covers_sgdb.py', 20869), ('library/youtube.py', 21982), ('library/versions_discovery.py', 22124), ('library/stores.py', 22710), ('library/steam_agent.py', 23852), ('library/storage.py', 24030), ('library/downloads.py', 24222), ('library/steamcmd.py', 24850), ('library/dl_engine.py', 25163), ('library/game_versions.py', 25598), ('library/shops.py', 25776), ('runners/wine_nwjs.py', 26353), ('runners/wine_packages.py', 27325), ('runners/graphics.py', 27787), ('runners/wine_base.py', 27956), ('runners/steam_windows.py', 28074), ('runners/qsp_mkxp.py', 28780), ('runners/godot_runner.py', 30127), ('runners/love_nw_runner.py', 30269), ('runners/electron_runner.py', 30450), ('support/reports.py', 30567), ('launch/plan.py', 31382), ('launch/needs.py', 31606), ('launch/session.py', 31664), ('launch/profile.py', 31738), ('launch/fallback.py', 31851), ('engines/renpy_sdk_xunity.py', 31889), ('translation/arabize_game.py', 32339), ('screen/screen_core.py', 32815), ('ui/cli.py', 35029), ('ui/tk_gui.py', 35099), ('ui/design_tokens.py', 35664), ('ui/nav_map.py', 35713), ('ui/qt_config.py', 35741), ('ui/qt_start.py', 36257), ('ui/widgets_basic.py', 36446), ('ui/widgets_pages.py', 38438), ('bigscreen/big_shelf.py', 40281), ('ui/screen_overlay.py', 40599), ('ui/web_portal.py', 41458), ('ui/main_window.py', 41509), ('bigscreen/main_bigscreen.py', 41852), ('ui/main_library.py', 41994), ('ui/main_game_page.py', 42788), ('ui/main_game_settings.py', 43717), ('ui/main_game_quality.py', 43828), ('ui/main_operations.py', 43993), ('ui/main_downloads.py', 45273), ('ui/main_game_update.py', 45968), ('ui/main_play.py', 46221), ('ui/launch_panel.py', 47131), ('ui/main_screen.py', 47220), ('update/main_update.py', 47902), ('ui/main_accounts_media.py', 48047), ('ui/main_stores.py', 48852), ('ui/main_shops.py', 50118), ('ui/main_web.py', 50787), ('ui/main_pages.py', 51056), ('ui/main_settings_extra.py', 52204), ('ui/main_nav.py', 52768), ('ui/main_jobs.py', 53009), ('ui/main_editor.py', 53809), ('ui/main_shared.py', 54189), ('bigscreen/gamepad.py', 54515), ('ui/qt_run.py', 55743), ('update/runtime_update.py', 55920), ('update/web_helper.py', 56160), ('update/sync.py', 56699), ('library/shared_library.py', 56929), ('update/icons.py', 57345), ('update/launch.py', 57807)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 332), ('core/telemetry.py', 613), ('core/safe_archive.py', 867), ('core/arabic_text.py', 1014), ('engines/formats_basic.py', 1489), ('engines/renpy_qsp_formats.py', 2013), ('engines/rgss_formats.py', 2753), ('engines/twine_tyrano_godot_formats.py', 3959), ('engines/more_engines.py', 4348), ('engines/web_story.py', 5110), ('engines/gamemaker.py', 5335), ('engines/system4.py', 5915), ('engines/electron_js.py', 6336), ('engines/pgmmv.py', 6794), ('translation/translator.py', 7134), ('engines/presets_detect.py', 8098), ('engines/html_unreal_wolf.py', 8575), ('engines/godot_kirikiri.py', 10268), ('engines/artemis.py', 11090), ('engines/libgdx_java.py', 11416), ('platform/install_patches.py', 12103), ('engines/unity_infile.py', 13304), ('engines/fonts_live_hooks.py', 15288), ('engines/renpy_runtime.py', 16942), ('engines/renpy_web.py', 17947), ('translation/original_mode.py', 18051), ('translation/names_live_server.py', 18200), ('translation/controller.py', 18809), ('library/library.py', 19860), ('library/covers_sgdb.py', 20873), ('library/youtube.py', 21986), ('library/versions_discovery.py', 22128), ('library/stores.py', 22714), ('library/steam_agent.py', 23856), ('library/storage.py', 24034), ('library/downloads.py', 24226), ('library/steamcmd.py', 24854), ('library/dl_engine.py', 25167), ('library/game_versions.py', 25602), ('library/shops.py', 25780), ('runners/wine_nwjs.py', 26357), ('runners/wine_packages.py', 27329), ('runners/graphics.py', 27791), ('runners/wine_base.py', 27960), ('runners/steam_windows.py', 28078), ('runners/qsp_mkxp.py', 28784), ('runners/godot_runner.py', 30131), ('runners/love_nw_runner.py', 30273), ('runners/electron_runner.py', 30454), ('support/reports.py', 30571), ('launch/plan.py', 31386), ('launch/needs.py', 31610), ('launch/session.py', 31668), ('launch/profile.py', 31742), ('launch/fallback.py', 31855), ('engines/renpy_sdk_xunity.py', 31893), ('translation/arabize_game.py', 32343), ('screen/screen_core.py', 32819), ('ui/cli.py', 35033), ('ui/tk_gui.py', 35103), ('ui/design_tokens.py', 35668), ('ui/nav_map.py', 35717), ('ui/qt_config.py', 35745), ('ui/qt_start.py', 36261), ('ui/widgets_basic.py', 36450), ('ui/widgets_pages.py', 38442), ('bigscreen/big_shelf.py', 40285), ('ui/screen_overlay.py', 40603), ('ui/web_portal.py', 41462), ('ui/main_window.py', 41513), ('bigscreen/main_bigscreen.py', 41856), ('ui/main_library.py', 41998), ('ui/main_game_page.py', 42792), ('ui/main_game_settings.py', 43721), ('ui/main_game_quality.py', 43832), ('ui/main_operations.py', 43997), ('ui/main_downloads.py', 45277), ('ui/main_game_update.py', 45972), ('ui/main_play.py', 46225), ('ui/launch_panel.py', 47135), ('ui/main_screen.py', 47224), ('update/main_update.py', 47906), ('ui/main_accounts_media.py', 48051), ('ui/main_stores.py', 48856), ('ui/main_shops.py', 50122), ('ui/main_web.py', 50791), ('ui/main_pages.py', 51060), ('ui/main_settings_extra.py', 52208), ('ui/main_nav.py', 52772), ('ui/main_jobs.py', 53013), ('ui/main_editor.py', 53813), ('ui/main_shared.py', 54193), ('bigscreen/gamepad.py', 54519), ('ui/qt_run.py', 55747), ('update/runtime_update.py', 55924), ('update/web_helper.py', 56164), ('update/sync.py', 56703), ('library/shared_library.py', 56933), ('update/icons.py', 57349), ('update/launch.py', 57811)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

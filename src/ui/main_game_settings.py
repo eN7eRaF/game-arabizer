@@ -17,7 +17,7 @@ def build_game_settings_page(self):
     pv.setSpacing(DS_SPACE[3])
     self.gs_back = button("", "quiet", lambda: self.go(4))
     self.gs_back.setAccessibleName("رجوع إلى صفحة اللعبة")
-    self.gs_back.setIcon(make_icon("back", "#A6A6A6", 16))
+    self.gs_back.setIcon(make_icon("back", colors["muted"], 16))
     self.gs_back.setIconSize(QtCore.QSize(16, 16))
     pv.addWidget(self.gs_back, 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
     pv.addWidget(label("إعدادات اللعبة", "pageH1"))
