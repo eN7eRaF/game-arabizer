@@ -575,7 +575,7 @@ def open_game(self, p):
         stc.setChecked(e.get("launch") != "direct")
         stc.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), self.open_game(p)))
         frows.append(self.set_row("التشغيل عبر Steam", "للألعاب التي تتحقق من حسابك.", stc))
-    fc = self.set_card(frows)
+    fc = self.set_group("ملف التشغيل", frows)
     sec["run"].append(fc)
     if exists:
         pats = patch_list(p)
@@ -602,48 +602,28 @@ def open_game(self, p):
                     except Exception as ex:  # noqa
                         print("patch backfill:", ex)
             threading.Thread(target=_bf, daemon=True).start()
-        pc = QtWidgets.QFrame()
-        pc.setObjectName("bigCard")
-        pcl = QtWidgets.QVBoxLayout(pc)
-        pcl.setContentsMargins(26, 20, 26, 20)
-        pcl.setSpacing(10)
-        ph = QtWidgets.QHBoxLayout()
-        ph.addWidget(label("الباتشات", "cardTitle"), 1)
-        ph.addWidget(button("📦 تركيب باتش…", "pillBtn", lambda: self.install_patch_ui(p)))
-        pcl.addLayout(ph)
+        prows = []
         for m in pending:
-            rw = QtWidgets.QHBoxLayout()
-            rw.addWidget(label("💾 %s" % m.get("name"), "contName"))
-            rw.addWidget(label("باتش ركّبته سابقاً وغير موجود الآن (أُعيد تنزيل اللعبة؟) · %s"
-                               % time.strftime("%Y-%m-%d", time.localtime(m.get("time") or 0)), "muted"), 1)
             zp = os.path.join(patch_copy_dir(p), m.get("zip", ""))
-            rw.addWidget(button("ركّبه", "accentPill",
-                                lambda zp=zp, nm=m.get("name"): self.install_patch_ui(p, zp, saved_name=nm)))
-            rw.addWidget(button("✕", "pillBtn", lambda m=m: self.patch_copy_forget(p, m), "حذف النسخة المحفوظة"))
-            pcl.addLayout(rw)
-        if not pats and not pending:
-            pcl.addWidget(label("لعبة ناقصة محتوى؟ ركّب الباتش من هنا أو اسحب ملفه (zip) أو مجلده المفكوك وأفلته على هذه الصفحة. "
-                                "تقدر تزيله متى ما بغيت وترجع اللعبة كما كانت.", "muted", True))
+            prows.append(self.set_row(
+                m.get("name"), "باتش ركّبته سابقاً وغير موجود الآن (أُعيد تنزيل اللعبة؟)، بتاريخ %s"
+                % time.strftime("%Y-%m-%d", time.localtime(m.get("time") or 0)),
+                self.set_ctl(button("ركّبه", "accentPill",
+                                    lambda zp=zp, nm=m.get("name"): self.install_patch_ui(p, zp, saved_name=nm)),
+                             button("✕", "pillBtn", lambda m=m: self.patch_copy_forget(p, m), "حذف النسخة المحفوظة"))))
         for pt in pats:
-            rw = QtWidgets.QHBoxLayout()
-            rw.addWidget(label("📦 %s" % pt.get("name"), "contName"))
-            rw.addWidget(label("%d ملف · %s" % (len(pt.get("files") or []),
-                                                 time.strftime("%Y-%m-%d", time.localtime(pt.get("time") or 0))),
-                               "muted"), 1)
-            rw.addWidget(button("إزالة", "dangerPill", lambda pid=pt["id"], nm=pt.get("name"): self.remove_patch_ui(p, pid, nm)))
-            pcl.addLayout(rw)
-        sec["run"].append(pc)
+            prows.append(self.set_row(
+                pt.get("name"), "%d ملف، بتاريخ %s" % (len(pt.get("files") or []),
+                                                    time.strftime("%Y-%m-%d", time.localtime(pt.get("time") or 0))),
+                button("إزالة", "dangerPill", lambda pid=pt["id"], nm=pt.get("name"): self.remove_patch_ui(p, pid, nm))))
+        if not prows:
+            prows.append(self.set_row("لا باتشات مركّبة", "لعبة ناقصة محتوى؟ ركّب الباتش من هنا أو اسحب ملفه (zip) أو مجلده "
+                                      "المفكوك وأفلته على هذه الصفحة. تقدر تزيله متى أردت وترجع اللعبة كما كانت.", None))
+        sec["run"].append(self.set_group("الباتشات", prows,
+                                         button("تركيب باتش…", "pillBtn", lambda: self.install_patch_ui(p))))
         if pats:
             self.patch_autofix(p, pats, e.get("engine"))
     if e.get("engine") not in ("renpy", "unity") and exists:
-        mc = QtWidgets.QFrame()
-        mc.setObjectName("bigCard")
-        mcl = QtWidgets.QVBoxLayout(mc)
-        mcl.setContentsMargins(26, 20, 26, 20)
-        mcl.setSpacing(10)
-        mcl.addWidget(label("طريقة عرض العربي داخل اللعبة", "cardTitle"))
-        mcl.addWidget(label("إن ظهر النص معكوساً أو بحروف مفككة، جرّب طريقة أخرى. يُعاد تطبيق التعريب فوراً "
-                            "دون ترجمة جديدة.", "muted", True))
         mcb = QtWidgets.QComboBox()
         default_m = ENGINE_PRESETS.get(e.get("engine"), ("", "reshape_reverse"))[1] or "reshape_reverse"
         mcb.addItem("تلقائي (%s)" % MODES.get(default_m, ""), "")
@@ -655,9 +635,6 @@ def open_game(self, p):
             lib_set(p, ar_mode=mcb.currentData() or None)
             self.start_job(p)
         mcb.currentIndexChanged.connect(_mode_changed)
-        mcl.addWidget(mcb)
-        wr = QtWidgets.QHBoxLayout()
-        wr.addWidget(label("طول السطر في نافذة الحوار:", "muted"))
         wsp = QtWidgets.QSpinBox()
         wsp.setRange(0, 200)
         auto_w = AUTO_WRAP.get(e.get("engine"), 0)
@@ -665,95 +642,61 @@ def open_game(self, p):
         wsp.setValue(max(0, int(e.get("wrap") or 0)))
         wsp.setToolTip("تلقائي، أو عدد الأحرف في السطر. يقسّم الجمل العربية الطويلة حتى لا تخرج عن نافذة الحوار.\n"
                        "لإيقاف التقسيم ضع رقماً كبيراً مثل 200.")
-        wr.addWidget(wsp)
-        wr.addWidget(button("تطبيق", "pillBtn", lambda wsp=wsp: (lib_set(p, wrap=wsp.value()), self.start_job(p))))
-        wr.addStretch(1)
-        mcl.addLayout(wr)
-        sec["ar"].append(mc)
+        sec["ar"].append(self.set_group("عرض العربي داخل اللعبة", [
+            self.set_row("طريقة العرض", "إن ظهر النص معكوساً أو بحروف مفككة، جرّب طريقة أخرى. يُعاد تطبيق الترجمة المحفوظة "
+                         "دون ترجمة جديدة.", mcb),
+            self.set_row("طول السطر في نافذة الحوار", "تلقائي، أو عدد الأحرف في السطر. يقسّم الجمل الطويلة حتى لا تخرج عن "
+                         "النافذة. لإيقاف التقسيم ضع رقماً كبيراً مثل 200.",
+                         self.set_ctl(wsp, button("تطبيق", "pillBtn",
+                                                  lambda wsp=wsp: (lib_set(p, wrap=wsp.value()), self.start_job(p)))))]))
     if e.get("engine") == "unity" and exists:
-        uc = QtWidgets.QFrame()
-        uc.setObjectName("bigCard")
-        ucl = QtWidgets.QVBoxLayout(uc)
-        ucl.setContentsMargins(26, 20, 26, 20)
-        ucl.setSpacing(8)
-        ucl.addWidget(label("طول السطر", "cardTitle"))
-        ucl.addWidget(label("إذا خرج النص العربي عن نافذة الحوار، حدد عدد الأحرف في السطر (جرّب 50 ثم عدّل). "
-                            "يُطبَّق على الترجمات المحفوظة وعلى الجديدة أثناء اللعب.", "muted", True))
-        ur = QtWidgets.QHBoxLayout()
         usp = QtWidgets.QSpinBox()
         usp.setRange(0, 200)
         usp.setSpecialValueText("بدون تقسيم (حسب أسطر النص الأصلي)")
         usp.setValue(max(0, int(e.get("wrap") or 0)))
-        ur.addWidget(usp)
 
         def _uw(usp=usp, p=p):
             lib_set(p, wrap=usp.value())
             n_ = unity_clean_autotr(p, usp.value())
             self.toast("طول السطر: " + (("%d حرف" % usp.value()) if usp.value() >= 12 else "بدون تقسيم"),
                        "أُعيد تقسيم %d ترجمة. أعد تشغيل اللعبة لترى التغيير." % n_, "ok", (), 6000)
-        ur.addWidget(button("تطبيق", "pillBtn", _uw))
-        ur.addStretch(1)
-        ucl.addLayout(ur)
-        sec["ar"].append(uc)
+        sec["ar"].append(self.set_group("طول السطر", [
+            self.set_row("عدد الأحرف في السطر", "إذا خرج النص العربي عن نافذة الحوار حدّده (جرّب 50 إلى 60). يُطبَّق على "
+                         "الترجمات المحفوظة وعلى الجديدة أثناء اللعب.", self.set_ctl(usp, button("تطبيق", "pillBtn", _uw)))]))
     # ---- أسماء الشخصيات ----
-    nc = QtWidgets.QFrame()
-    nc.setObjectName("bigCard")
-    ncl = QtWidgets.QVBoxLayout(nc)
-    ncl.setContentsMargins(26, 20, 26, 20)
-    ncl.setSpacing(8)
-    nh = QtWidgets.QHBoxLayout()
-    nh.addWidget(label("أسماء الشخصيات", "cardTitle"))
-    nh.addStretch(1)
-    nh.addWidget(button("اكتشاف الأسماء الآن", "pillBtn", lambda: self.detect_names_ui(p)))
     pairs = names_load(p)
-    if pairs and (e.get("done") or 0) > 0:
-        nh.addWidget(button("✔ تطبيق الأسماء على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))
-    ncl.addLayout(nh)
-    ncl.addWidget(label("تُكتب الأسماء بالعربية مرة واحدة وتثبت في كل الترجمة. عدّل أي اسم ثم اضغط "
-                        "«تطبيق الأسماء على اللعبة»: يتغيّر في كل النصوص المعرّبة فوراً بدون ترجمة من جديد.",
-                        "muted", True))
     if names_applied(p) is None and getattr(self, "_names_orig_for", None) != p:
         self._names_orig = {x[0]: x[1] for x in pairs}  # الكتابة الحالية = المطبّقة في الترجمات
         self._names_orig_for = p
-    ngrid = QtWidgets.QGridLayout()
-    ngrid.setHorizontalSpacing(12)
-    ngrid.setVerticalSpacing(6)
+    nbtns = [button("اكتشاف الأسماء الآن", "pillBtn", lambda: self.detect_names_ui(p))]
+    if pairs and (e.get("done") or 0) > 0:
+        nbtns.append(button("✔ تطبيق الأسماء على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))
+    nrows = [self.set_row("الأسماء بالعربية", "تُكتب مرة واحدة وتثبت في كل الترجمة. عدّل أي اسم ثم اضغط «تطبيق الأسماء على "
+                          "اللعبة»: يتغيّر في كل النصوص المعرّبة فوراً بدون ترجمة من جديد." if pairs else
+                          "لا توجد أسماء بعد. تُكتشف تلقائياً عند التعريب، أو اضغط «اكتشاف الأسماء الآن».",
+                          self.set_ctl(*nbtns))]
     self._name_edits = []
-    for r_, (en, ar) in enumerate(pairs[:60]):
-        ngrid.addWidget(label(en, "infoVal"), r_, 0)
+    for en, ar in pairs[:60]:
         ed = QtWidgets.QLineEdit(ar)
-        ed.setMaximumWidth(260)
+        ed.setFixedWidth(220)
         ed.editingFinished.connect(lambda p=p: self.save_names_ui(p))
-        ngrid.addWidget(ed, r_, 1)
         rm = button("✕", "flat", lambda en=en, p=p: (names_save(p, [x for x in names_load(p) if x[0] != en]),
                                                      self.open_game(p)), "حذف الاسم")
-        ngrid.addWidget(rm, r_, 2)
+        nrows.append(self.set_row(en, "", self.set_ctl(ed, rm)))
         self._name_edits.append((en, ed))
-    if pairs:
-        ncl.addLayout(ngrid)
-    else:
-        ncl.addWidget(label("لا توجد أسماء بعد. تُكتشف تلقائياً عند التعريب، أو اضغط «اكتشاف الأسماء الآن».", "muted", True))
-    add_r = QtWidgets.QHBoxLayout()
     n_en = QtWidgets.QLineEdit()
-    n_en.setPlaceholderText("الاسم كما في اللعبة (مثل Akane)")
+    n_en.setPlaceholderText("كما في اللعبة (مثل Akane)")
+    n_en.setFixedWidth(180)
     n_ar = QtWidgets.QLineEdit()
     n_ar.setPlaceholderText("بالعربي (مثل أكاني)")
-    add_r.addWidget(n_en)
-    add_r.addWidget(n_ar)
-    add_r.addWidget(button("إضافة", "pillBtn", lambda: n_en.text().strip() and n_ar.text().strip() and (
-        names_save(p, [x for x in names_load(p) if x[0] != n_en.text().strip()] + [[n_en.text().strip(), n_ar.text().strip()]]),
-        self.open_game(p))))
-    ncl.addLayout(add_r)
-    sec["ar"].append(nc)
+    n_ar.setFixedWidth(160)
+    nrows.append(self.set_row("إضافة اسم", "", self.set_ctl(n_en, n_ar, button(
+        "إضافة", "pillBtn", lambda: n_en.text().strip() and n_ar.text().strip() and (
+            names_save(p, [x for x in names_load(p) if x[0] != n_en.text().strip()] +
+                       [[n_en.text().strip(), n_ar.text().strip()]]), self.open_game(p))))))
+    sec["ar"].append(self.set_group("أسماء الشخصيات", nrows))
     win_game = os.name != "nt" and how and how.get("kind") in ("win", "nwjs", "renpy_sdk", "mkxpz", "qspider", "qnav", "love")
     if win_game:
-        rc = QtWidgets.QFrame()
-        rc.setObjectName("bigCard")
-        rcl = QtWidgets.QVBoxLayout(rc)
-        rcl.setContentsMargins(26, 20, 26, 20)
-        rcl.setSpacing(10)
-        rcl.addWidget(label("طريقة تشغيل هذه اللعبة على جهازك", "cardTitle"))
-        rgrp = QtWidgets.QButtonGroup(rc)
         native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)
                          or (sys.platform == "darwin" and (is_rgss_folder(p) or love_native_plan(p))))
         found = detect_runners()
@@ -761,33 +704,32 @@ def open_game(self, p):
         cur = e.get("runner") or ""
         opts = []
         if native_ok:
-            opts.append(("native", "أصلي بدون Wine (موصى به)", "الأسرع والأكثر استقراراً", True))
+            opts.append(("native", "أصلي بدون Wine (موصى به)", True))
         for k, nm in WIN_RUNNERS[1:]:
             if k == "custom":
                 app_ = e.get("runner_app") or cfg.get("win_runner_app")
                 if app_:
-                    opts.append((k, "تطبيق آخر: " + os.path.basename(app_.rstrip("/")), "", True))
+                    opts.append((k, "تطبيق آخر: " + os.path.basename(app_.rstrip("/")), True))
                 continue
-            opts.append((k, nm, "مثبت على جهازك" if k in found else "غير مثبت", k in found))
-        for k, nm, note, ok in opts:
-            r_ = QtWidgets.QRadioButton(nm + (("   —   " + note) if note else ""))
-            r_.setObjectName("runOpt")
-            r_.setEnabled(ok)
-            r_.setChecked((k == "native" and cur_native) or (not cur_native and k == (cur or cfg.get("win_runner", ""))))
-            r_.toggled.connect(lambda on, k=k: on and self.set_game_runner(p, k))
-            rgrp.addButton(r_)
-            rcl.addWidget(r_)
-            if k == "proton" and ok:  # نسخة Proton لهذه اللعبة
-                pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
-                pcb.setEnabled(r_.isChecked())
-                r_.toggled.connect(pcb.setEnabled)
-                pcb.activated.connect(lambda *_, cb=pcb: (lib_set(p, proton=cb.currentData()),
-                                                          self.set_game_runner(p, "proton")))
-                rcl.addWidget(pcb)
-        rcl.addWidget(button("📂 اختيار تطبيق آخر لتشغيلها...", "link", lambda: (self.choose_runner(p, False), self.open_game(p))))
+            opts.append((k, nm + ("" if k in found else " (غير مثبت)"), k in found))
+        rcb = QtWidgets.QComboBox()  # طريقة التشغيل: قائمة واحدة، وغير المثبت معطّل فيها
+        for k, nm, ok in opts:
+            rcb.addItem(nm, k)
+            rcb.model().item(rcb.count() - 1).setEnabled(ok)
+        rcb.setCurrentIndex(max(0, rcb.findData("native" if cur_native else (cur or cfg.get("win_runner", "")))))
+        rcb.activated.connect(lambda *_: self.set_game_runner(p, rcb.currentData()))
+        rrows = [self.set_row("طريقة التشغيل", "الأصلي بدون Wine هو الأسرع والأكثر استقراراً حين يتوفر.", rcb)]
+        if any(k == "proton" and ok for k, _nm, ok in opts):  # نسخة Proton لهذه اللعبة
+            pcb = self.proton_combo(e.get("proton") or cfg.get("win_proton"))
+            pcb.setEnabled(rcb.currentData() == "proton")
+            pcb.activated.connect(lambda *_, cb=pcb: (lib_set(p, proton=cb.currentData()),
+                                                      self.set_game_runner(p, "proton")))
+            rrows.append(self.set_row("نسخة Proton", "تُستعمل حين تكون طريقة التشغيل Proton.", pcb))
+        rrows.append(self.set_row("تطبيق آخر", "شغّلها بتطبيق تختاره من جهازك.",
+                                  button("اختيار تطبيق…", "pillBtn", lambda: (self.choose_runner(p, False), self.open_game(p)))))
         if not WINE_HIDDEN:
-            rcl.addWidget(button("🍷 تثبيت / إصلاح Wine", "link", self.wine_doctor_ui))
-        sec["run"].insert(0, rc)
+            rrows.append(self.set_row("Wine", "تثبيته أو إصلاحه إن تعطّل.", button("تثبيت / إصلاح Wine", "pillBtn", self.wine_doctor_ui)))
+        sec["run"].insert(0, self.set_group("المشغّل", rrows))
         if how.get("kind") == "win":  # خصائص التشغيل: صفوف في قسمي «الرسوميات» و«الأداء»
             try:
                 lr = self.launch_rows(p)
@@ -796,11 +738,6 @@ def open_game(self, p):
             except Exception as ex:  # noqa — خطأ في القسم لا يمنع فتح صفحة اللعبة
                 print("launch rows:", ex)
     # ---- معلومات اللعبة بصفوف مفصولة بخطوط ----
-    ip = QtWidgets.QFrame()
-    ip.setObjectName("infoPanel")
-    ipl = QtWidgets.QVBoxLayout(ip)
-    ipl.setContentsMargins(22, 18, 22, 10)
-    ipl.setSpacing(0)
     srcs = []
     if media and media.get("source"):
         srcs.append(media["source"])
@@ -810,13 +747,6 @@ def open_game(self, p):
         srcs.append("itch.io")
     elif "gog" in p.lower():
         srcs.append("GOG")
-    chips = QtWidgets.QHBoxLayout()
-    chips.setSpacing(6)
-    for c_ in srcs + ([eng] if eng else []):
-        chips.addWidget(brand_chip(c_) if c_ in srcs else label(c_, "chipOut"))
-    chips.addStretch(1)
-    ipl.addLayout(chips)
-    ipl.addSpacing(10)
     kind_txt = {"steam": "عبر Steam", "nwjs": "أصلي بدون Wine", "easyrpg": "EasyRPG Player (بالعربية)", "renpy_sdk": "أصلي بدون Wine", "mkxpz": "أصلي بدون Wine (mkxp-z)", "qspider": "أصلي بدون Wine (qSpider)", "qnav": "أصلي بدون Wine (Quest Navigator)",
                 "app": "تطبيق ماك", "sh": "أصلي", "bin": "أصلي", "exe": "مباشر", "open": "مشغّل QSP"}
     launch_txt = kind_txt.get((how or {}).get("kind"), "") or ("عبر " + rl if rl else "—")
@@ -827,65 +757,50 @@ def open_game(self, p):
     rows += [("المحرك", eng + ((" " + ver) if ver else "")), ("التشغيل", launch_txt),
              ("آخر لعب", fmt_ago(e.get("last_played")) or "—")]
     rows = [(k_, v_) for k_, v_ in rows if v_]
-    for n_, (k_, v_) in enumerate(rows):
-        rr = QtWidgets.QHBoxLayout()
-        rr.setContentsMargins(0, 11, 0, 11)
-        rr.addWidget(label(k_, "infoKey"))
-        rr.addStretch(1)
-        vv = label(v_, "infoVal")
-        vv.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        vv.setWordWrap(len(v_) > 22)
-        vv.setMaximumWidth(210)
-        rr.addWidget(vv)
-        ipl.addLayout(rr)
-        if n_ < len(rows) - 1:
-            sp = QtWidgets.QFrame()
-            sp.setObjectName("infoSep")
-            sp.setFixedHeight(1)
-            ipl.addWidget(sp)
-    sec["adv"].append(ip)
-    lk = QtWidgets.QFrame()
-    lk.setObjectName("infoPanel")
-    lkl = QtWidgets.QVBoxLayout(lk)
-    lkl.setContentsMargins(18, 16, 18, 16)
-    lkl.setSpacing(8)
-    lkl.addWidget(label("رابط صفحة اللعبة", "cardTitle"))
-    lkl.addWidget(label("الصق رابطها من F95zone أو Steam أو itch.io أو GOG أو أي موقع (أو رابط قائمة F95 فأبحث فيها باسم اللعبة)، فأجلب منه الصور والمقاطع والمعلومات.",
-                        "muted", True))
+    if srcs:
+        rows.insert(0, ("المتجر", srcs[0]))
+    irows = []
+    for k_, v_ in rows:
+        if k_ == "المتجر":
+            vv = brand_chip(v_)
+        else:
+            vv = label(v_, "infoVal")
+            vv.setWordWrap(len(v_) > 30)
+            vv.setMaximumWidth(320)
+        irows.append(self.set_row(k_, "", vv))
     link_ed = QtWidgets.QLineEdit(e.get("page_url") or (media or {}).get("page") or "")
     link_ed.setPlaceholderText("https://...")
     link_ed.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-    lkl.addWidget(link_ed)
-    lrow = QtWidgets.QHBoxLayout()
-    lrow.addWidget(button("استيراد", "accentPill", lambda: self.import_page_url(p, link_ed.text())))
+    link_ed.setFixedWidth(260)
+    lrows = [self.set_row("رابط صفحة اللعبة", "الصق رابطها من F95zone أو Steam أو itch.io أو GOG أو أي موقع (أو رابط قائمة F95 "
+                          "فأبحث فيها باسم اللعبة)، فأجلب منه الصور والمقاطع والمعلومات.",
+                          self.set_ctl(link_ed, button("استيراد", "accentPill",
+                                                       lambda: self.import_page_url(p, link_ed.text()))))]
     if e.get("page_url"):
-        lrow.addWidget(button("إلغاء الرابط", "link", lambda: self.import_page_url(p, "")))
+        lrows.append(self.set_row("إلغاء الرابط", "يرجع لما يجده البرنامج وحده.",
+                                  button("إلغاء الرابط", "pillBtn", lambda: self.import_page_url(p, ""))))
     if media and media.get("title") and media["title"].strip() != e.get("name", "").strip():
-        lkl.addWidget(button("اعتماد الاسم: " + media["title"][:40], "link",
-                             lambda t=media["title"].strip(): (lib_set(p, name=t), self.refresh_library())))
-    lrow.addStretch(1)
-    lkl.addLayout(lrow)
-    sec["adv"].append(lk)
-    acts = QtWidgets.QFrame()
-    acts.setObjectName("infoPanel")
-    acl = QtWidgets.QVBoxLayout(acts)
-    acl.setContentsMargins(12, 12, 12, 12)
-    acl.setSpacing(2)
+        lrows.append(self.set_row("اسم اللعبة في صفحتها", media["title"][:60],
+                                  button("اعتماد الاسم", "pillBtn",
+                                         lambda t=media["title"].strip(): (lib_set(p, name=t), self.refresh_library()))))
+    arows = []
     if media and media.get("page"):
-        acl.addWidget(button("فتح صفحة اللعبة على " + media.get("source", "المتجر"), "flat",
-                             lambda u=media["page"]: QtGui.QDesktopServices.openUrl(QtCore.QUrl(u))))
-    acl.addWidget(button("إضافة صور إلى المعرض…", "flat", lambda: self.media_add(p)))
+        arows.append(("صفحة اللعبة على " + media.get("source", "المتجر"), "تفتح في المتصفح.", "افتح", "pillBtn",
+                      lambda u=media["page"]: QtGui.QDesktopServices.openUrl(QtCore.QUrl(u))))
+    arows.append(("صور المعرض", "أضف صوراً من جهازك إلى معرض اللعبة.", "إضافة صور…", "pillBtn", lambda: self.media_add(p)))
     if n_hidden:
-        acl.addWidget(button("إظهار الصور المحذوفة (%d)" % n_hidden, "flat", lambda: self.media_unhide(p)))
-    for txt, cb in (("اختيار صور اللعبة من SteamGridDB", lambda: self.pick_cover_sgdb(p)),
-                    ("تغيير الغلاف (صورة من جهازك)", lambda: self.change_cover(p)),
-                    ("إعادة التسمية", lambda: (self.rename_game(p), self.open_game(p))),
-                    ("فتح مجلد اللعبة", lambda: self.open_folder(p)),
-                    ("إضافة إلى مكتبة Steam", lambda: self.add_to_steam(p)),
-                    ("إنشاء تقرير مشكلة", lambda: self.report_ui(p)),
-                    ("🗑 إلغاء التثبيت…", lambda: self.uninstall_ui(p))):
-        acl.addWidget(button(txt, "flat", cb))
-    sec["adv"].append(acts)
+        arows.append(("الصور المحذوفة", "%d صورة أخفيتها من المعرض." % n_hidden, "إظهارها", "pillBtn",
+                      lambda: self.media_unhide(p)))
+    arows += [("صور من SteamGridDB", "غلاف وصور جاهزة للعبة.", "اختيار…", "pillBtn", lambda: self.pick_cover_sgdb(p)),
+              ("الغلاف", "صورة من جهازك.", "تغيير الغلاف…", "pillBtn", lambda: self.change_cover(p)),
+              ("اسم اللعبة", "كما يظهر في مكتبتك.", "إعادة التسمية…", "pillBtn",
+               lambda: (self.rename_game(p), self.open_game(p))),
+              ("مجلد اللعبة", "يفتحه في مدير الملفات.", "فتح المجلد", "pillBtn", lambda: self.open_folder(p)),
+              ("مكتبة Steam", "تظهر اللعبة في Steam وتُشغَّل منه.", "إضافة إلى Steam", "pillBtn", lambda: self.add_to_steam(p)),
+              ("تقرير مشكلة", "ملف فيه ما يلزم لمعرفة سبب المشكلة.", "إنشاء تقرير", "pillBtn", lambda: self.report_ui(p)),
+              ("إلغاء التثبيت", "يحذف اللعبة من جهازك بعد تأكيدك.", "إلغاء التثبيت…", "dangerPill", lambda: self.uninstall_ui(p))]
+    sec["adv"] += [self.set_group("معلومات اللعبة", irows), self.set_group("صفحة اللعبة", lrows),
+                   self.set_group("أفعال", [self.set_row(t_, d_, button(b_, s_, cb)) for t_, d_, b_, s_, cb in arows])]
     cols = QtWidgets.QHBoxLayout()
     cols.addWidget(right_w, 0, Qt.AlignmentFlag.AlignTop)
     lcol.addStretch(1)

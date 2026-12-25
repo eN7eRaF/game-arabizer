@@ -2497,8 +2497,8 @@ def drive():
         try:
             w.open_game(rpgm)
             yield 300
-            _sb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "إضافة إلى مكتبة Steam"]
-            assert _sb, "زر «إضافة إلى مكتبة Steam» غير موجود في صفحة اللعبة"
+            _sb = [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.text().strip() == "إضافة إلى Steam"]
+            assert _sb, "زر «إضافة إلى مكتبة Steam» غير موجود في إعدادات اللعبة"
             _sb[0].click()
             yield 300
         finally:

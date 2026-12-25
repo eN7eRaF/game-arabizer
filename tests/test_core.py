@@ -8943,6 +8943,10 @@ class NavSections(unittest.TestCase):
                                 "main_game_page.py"), encoding="utf-8").read()
         self.assertNotIn("game_settings_open", src)  # لا قسم مطوي في صفحة اللعبة: الإعدادات في صفحتها
         self.assertIn("self.game_settings_fill(p, nm_, sec)", src)
+        # أقسام الإعدادات كلها مجموعات صفوف موحّدة: لا بطاقات قديمة فيها
+        self.assertNotIn("infoPanel", src)
+        self.assertEqual(src.count('setObjectName("bigCard")'), 2)  # بطاقة الملاحظة ووصف اللعبة، في النظرة العامة فقط
+        self.assertGreaterEqual(src.count("self.set_group("), 8)
 
     def test_translation_tabs(self):
         self.assertEqual(APP.TR_TABS, [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")])
