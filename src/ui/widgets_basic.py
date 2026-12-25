@@ -1488,6 +1488,8 @@ class RailExpander(QtCore.QObject):
                 self.tip.hide()
             if t == QtCore.QEvent.Type.Hide and self.on:
                 self.set_expanded(False, animate=False)
+            if t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move):
+                self.sync()  # في اللحظة نفسها: الشريط طافٍ فوق مكانه، وتأجيله إطاراً يفصله عن النافذة أثناء تغيير حجمها
             QtCore.QTimer.singleShot(0, self.sync)
         elif t in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.Leave, QtCore.QEvent.Type.MouseButtonPress) \
                 and obj is not self.rail and obj is not self.ph:
@@ -1535,7 +1537,7 @@ class RailExpander(QtCore.QObject):
             self.on_labels(on)
         QtCore.QTimer.singleShot(0, self.fit)
 
-    def set_pinned(self, on, animate=True):
+    def set_pinned(self, on):
         """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
         self.pinned = bool(on)
         self.timer.stop()
@@ -1543,7 +1545,8 @@ class RailExpander(QtCore.QObject):
             self.ph.setFixedWidth(self.expanded if on else self.collapsed)
         except RuntimeError:
             return
-        self.set_expanded(on, animate=animate)
+        # بلا حركة: مكان الشريط في الصفحة يتغير فوراً، فلو تحرك الشريط نفسه تدريجياً انفصل عن الصفحة لحظة
+        self.set_expanded(on, animate=False)
         if on:
             self.side.setGraphicsEffect(None)  # مثبت: لا ظل (ليس فوق الصفحة)
         self.on_pin and self.on_pin(self.pinned)
@@ -1572,7 +1575,7 @@ class RailExpander(QtCore.QObject):
         an = QtCore.QVariantAnimation(self)
         an.setStartValue(float(self.w))
         an.setEndValue(float(target))
-        an.setDuration(200 if on else 170)
+        an.setDuration(DS_MOTION["base" if on else "fast"])
         an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
         an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
         an.finished.connect(lambda on=on: self._done(on))

@@ -1378,7 +1378,8 @@ class AmbientBody(QtWidgets.QWidget):
 
 
 class MediaStage(QtWidgets.QWidget):
-    """معرض صفحة اللعبة: صورة كبيرة 16:9، وتحتها صف مصغّرات للصور والمقاطع آخره يوتيوب."""
+    """معرض صفحة اللعبة: صورة كبيرة 16:9، وداخلها صف مصغّرات للصور والمقاطع آخره يوتيوب، يظهر حين تقف
+    بالمؤشر على الصورة (وفي الشاشة الكبيرة يبقى ظاهراً: لا مؤشر مع يد التحكم)."""
     def __init__(self, main, items, name, path=None):
         super().__init__()
         self.main, self.name, self.items, self.path = main, name, list(items), path
@@ -1426,7 +1427,8 @@ class MediaStage(QtWidgets.QWidget):
             self.tl.addWidget(b)
         self.tl.addStretch(1)
         self.strip.setWidget(holder)
-        self.strip.setVisible(len(self.items) > 1 or bool(path))
+        self.strip_on = len(self.items) > 1 or bool(path)  # له ما يعرضه
+        self.strip.setVisible(self.strip_on and BIGMODE["on"])
         self.art.contextMenuEvent = lambda e: self.item_menu(self.cur, e.globalPos())
         # سهما التنقل وعدّاد «2 / 9» فوق الصورة
         self.nav_btns = []
@@ -1630,17 +1632,31 @@ class MediaStage(QtWidgets.QWidget):
             name = QtGui.QFontMetrics(self.vid_lbl.font()).elidedText(it.get("title") or "مقطع", Qt.TextElideMode.ElideRight, 260)
             self.vid_lbl.setText("\u200f" + name + ("، %d:%02d" % (s // 60, s % 60) if s else ""))
             self.vid_lbl.adjustSize()
-            self.vid_lbl.move(self.width() - self.vid_lbl.width() - 16, self.art.height() - self.vid_lbl.height() - 14)
-            self.vid_lbl.raise_()
+            self.place_overlays()
         self.vid_lbl.setVisible(on)
 
     def enterEvent(self, ev):
         for w in self.nav_btns + [self.counter]:
             w.setVisible(len(self.items) > 1)
+        self.strip.setVisible(self.strip_on)
+        self.strip.raise_()
+        self.place_overlays()
 
     def leaveEvent(self, ev):
         for w in self.nav_btns + [self.counter]:
             w.hide()
+        self.strip.setVisible(self.strip_on and BIGMODE["on"])
+        self.place_overlays()
+
+    def place_overlays(self):
+        """العدّاد أعلى الصورة، واسم المقطع أسفلها فوق صف المصغّرات إن كان ظاهراً."""
+        ah = self.art.height()
+        lift = self.strip.height() + 12 if not self.strip.isHidden() else 0
+        self.counter.adjustSize()
+        self.counter.move(14, 14)
+        self.counter.raise_()
+        self.vid_lbl.move(self.width() - self.vid_lbl.width() - 16, ah - self.vid_lbl.height() - 14 - lift)
+        self.vid_lbl.raise_()
 
     def open_youtube(self):
         """مقطع يوتيوب من المعرض إن وُجد، وإلا بحث يوتيوب باسم اللعبة في المتصفح."""
@@ -1813,19 +1829,17 @@ class MediaStage(QtWidgets.QWidget):
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         w = self.width()
-        ah = min(getattr(self, "art_max", 620), int(w * 9 / 16))  # الشكل السينمائي يقصّر الرأس (game_layout)
-        side = not self.strip.isHidden()
+        ah = min(620, int(w * 9 / 16))
         k = 5 if w >= 420 else 4
-        tw = (w - (k - 1) * 10) // k  # خمس مصغّرات في السطر، والبقية بالتمرير
-        tw = min(tw, getattr(self, "thumb_max", tw))  # الرأس السينمائي عريض: مصغّراته لا تكبر معه
+        tw = min(132, (w - 32 - (k - 1) * 10) // k)  # مصغّرات صغيرة داخل الصورة، والبقية بالتمرير
         th = int(tw * 10 / 16)
-        want = ah + (th + 14 if side else 0)
-        if self.minimumHeight() != want or self.maximumHeight() != want:
-            self.setFixedHeight(want)
+        if self.minimumHeight() != ah or self.maximumHeight() != ah:
+            self.setFixedHeight(ah)
         for t in self.thumbs + self.tile_btns:
             t.setFixedSize(tw, th)
         self.art.setGeometry(0, 0, w, ah)
-        self.strip.setGeometry(0, ah + 14, w, th)
+        self.strip.setGeometry(16, ah - th - 16, w - 32, th)
+        self.strip.raise_()
         for b, x in zip(self.nav_btns, (w - 46, 12) if self.isRightToLeft() else (12, w - 46)):
             b.move(int(x), int((ah - 34) / 2))
             b.raise_()
@@ -1833,11 +1847,7 @@ class MediaStage(QtWidgets.QWidget):
             if b.property("side") != side:
                 b.setProperty("side", side)
                 b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
-        self.counter.adjustSize()
-        self.counter.move(14, ah - self.counter.height() - 14)
-        self.counter.raise_()
-        self.vid_lbl.move(w - self.vid_lbl.width() - 16, ah - self.vid_lbl.height() - 14)
-        self.vid_lbl.raise_()
+        self.place_overlays()
 
     def wheelEvent(self, e):
         e.ignore()

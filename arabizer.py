@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.146.0"
+VERSION = "5.147.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.147.0", "date": "2026-12-26", "items": [
+        "صفحة اللعبة: الشكل «المدمج» صار الافتراضي، وفيه غلاف اللعبة الصغير بجانب اسمها.",
+        "الصور المصغّرة صارت داخل مربع العرض، وتظهر حين تقف بالمؤشر عليه وتختفي حين تبعده. في الشاشة الكبيرة تبقى ظاهرة.",
+        "شكل جديد بدل «السينمائي»: «لوحة معلومات»، فيه «العب» في شريط تحت المعرض، ومعلومات اللعبة (النوع، المطوّر، الناشر، تاريخ الإصدار) في لوحة بجانبه. تختاره من الإعدادات ← المظهر والمكتبة.",
+        "زر «خيارات» في صفحة اللعبة بكلمة واحدة، وتفصيله في قائمته.",
+        "الشريط الجانبي لا ينفصل عن النافذة: كان يتأخر لحظة عند تكبيرها وتصغيرها وعند طيّه وتوسيعه، وصار يتحرك معها في اللحظة نفسها.",
+    ]},
     {"v": "5.146.0", "date": "2026-12-26", "items": [
         "صفحة اللعبة بشكل جديد، ولك أن تختار بين شكلين من الإعدادات ← المظهر والمكتبة ← «شكل صفحة اللعبة».",
         "سينمائي (الافتراضي): صورة اللعبة ومقاطعها تملأ رأس الصفحة، وتحتها الاسم و«العب» وإعدادات اللعبة، ثم التعريب والتشغيل.",
@@ -35748,8 +35755,8 @@ def nav_section_page(i):
 GAME_SET_SECTIONS = [("ar", "التعريب"), ("run", "التشغيل"), ("gfx", "الرسوميات"), ("perf", "الأداء"),
                      ("deps", "المكوّنات"), ("adv", "متقدم")]  # أقسام «إعدادات اللعبة»؛ القسم الفارغ لا يظهر
 
-GAME_LAYOUTS = [("cinema", "سينمائي: صورة اللعبة رأس الصفحة"),
-                ("bar", "مدمج: المعرض وبجانبه بطاقات")]  # أشكال صفحة اللعبة (الإعدادات ← المظهر والمكتبة)؛ الأول هو الافتراضي
+GAME_LAYOUTS = [("bar", "مدمج: المعرض وبجانبه بطاقات"),
+                ("hub", "لوحة معلومات: «العب» تحت المعرض، ومعلومات اللعبة بجانبه")]  # أشكال صفحة اللعبة (الإعدادات ← المظهر والمكتبة)؛ الأول هو الافتراضي
 # =====================================================================
 # 10) الواجهة الحديثة (Qt / PySide6) — تعرض العربية بشكل صحيح على كل الأنظمة ومنها Steam Deck
 # =====================================================================
@@ -36099,6 +36106,7 @@ def qss(theme, accent=None):
     QLabel#setTitle { font-size: 14px; font-weight: 500; }
     QLabel#setDesc { color: %(muted)s; font-size: 13px; }
     QLabel#setH1 { font-size: 16px; font-weight: 500; }
+    QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
@@ -37944,6 +37952,8 @@ def qt_gui():
                     self.tip.hide()
                 if t == QtCore.QEvent.Type.Hide and self.on:
                     self.set_expanded(False, animate=False)
+                if t in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Move):
+                    self.sync()  # في اللحظة نفسها: الشريط طافٍ فوق مكانه، وتأجيله إطاراً يفصله عن النافذة أثناء تغيير حجمها
                 QtCore.QTimer.singleShot(0, self.sync)
             elif t in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.Leave, QtCore.QEvent.Type.MouseButtonPress) \
                     and obj is not self.rail and obj is not self.ph:
@@ -37991,7 +38001,7 @@ def qt_gui():
                 self.on_labels(on)
             QtCore.QTimer.singleShot(0, self.fit)
 
-        def set_pinned(self, on, animate=True):
+        def set_pinned(self, on):
             """زر «توسيع الشريط»: ممدد دائماً ويأخذ مكانه في الصفحة، أو أيقونات فقط."""
             self.pinned = bool(on)
             self.timer.stop()
@@ -37999,7 +38009,8 @@ def qt_gui():
                 self.ph.setFixedWidth(self.expanded if on else self.collapsed)
             except RuntimeError:
                 return
-            self.set_expanded(on, animate=animate)
+            # بلا حركة: مكان الشريط في الصفحة يتغير فوراً، فلو تحرك الشريط نفسه تدريجياً انفصل عن الصفحة لحظة
+            self.set_expanded(on, animate=False)
             if on:
                 self.side.setGraphicsEffect(None)  # مثبت: لا ظل (ليس فوق الصفحة)
             self.on_pin and self.on_pin(self.pinned)
@@ -38028,7 +38039,7 @@ def qt_gui():
             an = QtCore.QVariantAnimation(self)
             an.setStartValue(float(self.w))
             an.setEndValue(float(target))
-            an.setDuration(200 if on else 170)
+            an.setDuration(DS_MOTION["base" if on else "fast"])
             an.setEasingCurve(QtCore.QEasingCurve.Type.OutQuart)
             an.valueChanged.connect(lambda v: (setattr(self, "w", int(v)), self.sync()))
             an.finished.connect(lambda on=on: self._done(on))
@@ -39826,7 +39837,8 @@ def qt_gui():
 
 
     class MediaStage(QtWidgets.QWidget):
-        """معرض صفحة اللعبة: صورة كبيرة 16:9، وتحتها صف مصغّرات للصور والمقاطع آخره يوتيوب."""
+        """معرض صفحة اللعبة: صورة كبيرة 16:9، وداخلها صف مصغّرات للصور والمقاطع آخره يوتيوب، يظهر حين تقف
+    بالمؤشر على الصورة (وفي الشاشة الكبيرة يبقى ظاهراً: لا مؤشر مع يد التحكم)."""
         def __init__(self, main, items, name, path=None):
             super().__init__()
             self.main, self.name, self.items, self.path = main, name, list(items), path
@@ -39874,7 +39886,8 @@ def qt_gui():
                 self.tl.addWidget(b)
             self.tl.addStretch(1)
             self.strip.setWidget(holder)
-            self.strip.setVisible(len(self.items) > 1 or bool(path))
+            self.strip_on = len(self.items) > 1 or bool(path)  # له ما يعرضه
+            self.strip.setVisible(self.strip_on and BIGMODE["on"])
             self.art.contextMenuEvent = lambda e: self.item_menu(self.cur, e.globalPos())
             # سهما التنقل وعدّاد «2 / 9» فوق الصورة
             self.nav_btns = []
@@ -40078,17 +40091,31 @@ def qt_gui():
                 name = QtGui.QFontMetrics(self.vid_lbl.font()).elidedText(it.get("title") or "مقطع", Qt.TextElideMode.ElideRight, 260)
                 self.vid_lbl.setText("\u200f" + name + ("، %d:%02d" % (s // 60, s % 60) if s else ""))
                 self.vid_lbl.adjustSize()
-                self.vid_lbl.move(self.width() - self.vid_lbl.width() - 16, self.art.height() - self.vid_lbl.height() - 14)
-                self.vid_lbl.raise_()
+                self.place_overlays()
             self.vid_lbl.setVisible(on)
 
         def enterEvent(self, ev):
             for w in self.nav_btns + [self.counter]:
                 w.setVisible(len(self.items) > 1)
+            self.strip.setVisible(self.strip_on)
+            self.strip.raise_()
+            self.place_overlays()
 
         def leaveEvent(self, ev):
             for w in self.nav_btns + [self.counter]:
                 w.hide()
+            self.strip.setVisible(self.strip_on and BIGMODE["on"])
+            self.place_overlays()
+
+        def place_overlays(self):
+            """العدّاد أعلى الصورة، واسم المقطع أسفلها فوق صف المصغّرات إن كان ظاهراً."""
+            ah = self.art.height()
+            lift = self.strip.height() + 12 if not self.strip.isHidden() else 0
+            self.counter.adjustSize()
+            self.counter.move(14, 14)
+            self.counter.raise_()
+            self.vid_lbl.move(self.width() - self.vid_lbl.width() - 16, ah - self.vid_lbl.height() - 14 - lift)
+            self.vid_lbl.raise_()
 
         def open_youtube(self):
             """مقطع يوتيوب من المعرض إن وُجد، وإلا بحث يوتيوب باسم اللعبة في المتصفح."""
@@ -40261,19 +40288,17 @@ def qt_gui():
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
             w = self.width()
-            ah = min(getattr(self, "art_max", 620), int(w * 9 / 16))  # الشكل السينمائي يقصّر الرأس (game_layout)
-            side = not self.strip.isHidden()
+            ah = min(620, int(w * 9 / 16))
             k = 5 if w >= 420 else 4
-            tw = (w - (k - 1) * 10) // k  # خمس مصغّرات في السطر، والبقية بالتمرير
-            tw = min(tw, getattr(self, "thumb_max", tw))  # الرأس السينمائي عريض: مصغّراته لا تكبر معه
+            tw = min(132, (w - 32 - (k - 1) * 10) // k)  # مصغّرات صغيرة داخل الصورة، والبقية بالتمرير
             th = int(tw * 10 / 16)
-            want = ah + (th + 14 if side else 0)
-            if self.minimumHeight() != want or self.maximumHeight() != want:
-                self.setFixedHeight(want)
+            if self.minimumHeight() != ah or self.maximumHeight() != ah:
+                self.setFixedHeight(ah)
             for t in self.thumbs + self.tile_btns:
                 t.setFixedSize(tw, th)
             self.art.setGeometry(0, 0, w, ah)
-            self.strip.setGeometry(0, ah + 14, w, th)
+            self.strip.setGeometry(16, ah - th - 16, w - 32, th)
+            self.strip.raise_()
             for b, x in zip(self.nav_btns, (w - 46, 12) if self.isRightToLeft() else (12, w - 46)):
                 b.move(int(x), int((ah - 34) / 2))
                 b.raise_()
@@ -40281,11 +40306,7 @@ def qt_gui():
                 if b.property("side") != side:
                     b.setProperty("side", side)
                     b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
-            self.counter.adjustSize()
-            self.counter.move(14, ah - self.counter.height() - 14)
-            self.counter.raise_()
-            self.vid_lbl.move(w - self.vid_lbl.width() - 16, ah - self.vid_lbl.height() - 14)
-            self.vid_lbl.raise_()
+            self.place_overlays()
 
         def wheelEvent(self, e):
             e.ignore()
@@ -41716,7 +41737,7 @@ def qt_gui():
             pinned = bool(cfg.get("rail_pinned", True))
             _pin_changed(pinned)
             if pinned:
-                self.rail_fx.set_pinned(True, animate=False)
+                self.rail_fx.set_pinned(True)
             self.pages.setObjectName("pages")
             col_ = BigCol()
             self.big_col = col_
@@ -43029,6 +43050,12 @@ def qt_gui():
                                          "على جهازك" if src_ == "جهازي" else "عبر " + src_) if x)
             hv.addWidget(ar_label(sub_, "pageSub", True))
             B["head"] = hv
+            _cov = find_cover(e, allow_net=False)
+            if _cov and os.path.isfile(_cov):  # غلاف صغير بجانب الاسم (الشكل المدمج)
+                cv_ = WideArt(8)
+                cv_.set_image(_cov, nm_)
+                cv_.setFixedSize(54, 72)
+                B["cover"] = cv_
             tr = QtWidgets.QVBoxLayout()
             tr.setSpacing(8)
             _vers = e.get("group_kind") == "versions"
@@ -43293,9 +43320,13 @@ def qt_gui():
             dg.setColumnStretch(1, 1)
             pt_, ago_ = fmt_playtime(e.get("playtime")), fmt_ago(e.get("last_played"))
             font_lbl = label("", "gpVal", True)
-            for r_, (k_, v_) in enumerate((("الخدمة", label(prov, "gpVal", True)), ("الخط", font_lbl),
-                                           ("وقت اللعب", label("%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else
-                                                               pt_ or "لم تُلعب بعد", "gpVal", True)))):
+            facts = [(k_, label(str(x_), "gpVal", True)) for k_, x_ in (
+                ("النوع", (media or {}).get("genres")), ("المطوّر", (media or {}).get("dev")),
+                ("الناشر", (media or {}).get("pub")), ("تاريخ الإصدار", (media or {}).get("date")),
+                ("المحرك", eng + ((" " + ver) if ver else ""))) if x_]
+            for r_, (k_, v_) in enumerate(facts + [("الخدمة", label(prov, "gpVal", True)), ("الخط", font_lbl),
+                                                   ("وقت اللعب", label("%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else
+                                                                       pt_ or "لم تُلعب بعد", "gpVal", True))]):
                 kl_ = label(k_, "gpKey")
                 dg.addWidget(kl_, r_, 0, Qt.AlignmentFlag.AlignTop)
                 v_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
@@ -43307,7 +43338,7 @@ def qt_gui():
                 elif k_ == "الخدمة" and live:
                     v_.setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
             B["details"] = dg
-            more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
+            more = button(" خيارات", "quiet", None, "إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # كلمة واحدة، والتفصيل في القائمة
             more.setAccessibleName("gameMoreBtn")
             more.setIcon(make_icon("dots", colors["muted"], 18))
             more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
@@ -43593,7 +43624,7 @@ def qt_gui():
             sec["adv"] += [self.set_group("معلومات اللعبة", irows), self.set_group("صفحة اللعبة", lrows),
                            self.set_group("أفعال", [self.set_row(t_, d_, button(b_, s_, cb)) for t_, d_, b_, s_, cb in arows])]
             self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة»
-            self._gl_built = cfg.get("game_layout") or GAME_LAYOUTS[0][0]
+            self._gl_built = self.game_layout_kind()
             _fit = self.game_layout(self._gl_built, B, v, t, nm_)
             v.addStretch(1)
             self.gp_job_refresh()  # الحالة والنسبة، أو تقدّم التعريب الجاري: قبل ظهور الصفحة، لا بعدها بلحظة
@@ -43732,9 +43763,10 @@ def qt_gui():
                     put(gl, k)
                 return w
 
-            def actions():  # الاسم يميناً، و«بالعربية/الأصلية» و«إعدادات اللعبة» و«العب» في الطرف الآخر
+            def actions():  # الغلاف والاسم يميناً، و«بالعربية/الأصلية» و«إعدادات اللعبة» و«العب» في الطرف الآخر
                 row = QtWidgets.QHBoxLayout()
                 row.setSpacing(DS_SPACE[2])
+                put(row, "cover", 0, Qt.AlignmentFlag.AlignVCenter)
                 hd = QtWidgets.QVBoxLayout()
                 hd.setSpacing(DS_SPACE[1])
                 put(hd, "head")
@@ -43743,54 +43775,56 @@ def qt_gui():
                 for k in ("seg", "settings", "play"):
                     put(row, k, 0, Qt.AlignmentFlag.AlignBottom)
                 return row
-            ar = group("التعريب", ("status", "abtn", "tools", "mid"), kind == "bar")
-            info = group("التشغيل والمعلومات", ("details", "more"), kind == "bar")
+            hub = kind == "hub"
+            ar = group("التعريب", ("status", "abtn", "tools", "mid"), True)
+            info = group("معلومات اللعبة" if hub else "التشغيل والمعلومات", ("details", "more"), True)
             play = B.get("play")
             two = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
-            side = None
-            if kind == "bar":  # مدمج: شريط الاسم و«العب»، ثم المعرض وبجانبه بطاقتا التعريب والتشغيل
+            side = QtWidgets.QWidget()
+            sl = QtWidgets.QVBoxLayout(side)
+            sl.setContentsMargins(0, 0, 0, 0)
+            sl.setSpacing(DS_SPACE[4])
+            main_l = QtWidgets.QVBoxLayout()
+            main_l.setSpacing(DS_SPACE[3])
+            if hub:  # لوحة معلومات: الاسم أعلى الصفحة، المعرض وتحته «العب» في وسطه، ثم التعريب؛ ومعلومات اللعبة في لوحة جانبية
+                hd = QtWidgets.QVBoxLayout()
+                hd.setSpacing(DS_SPACE[1])
+                put(hd, "head")
+                put(hd, "parts")
+                v.addLayout(hd)
+                put(main_l, "stage")
+                pill = QtWidgets.QFrame()
+                pill.setObjectName("playPill")
+                pl = QtWidgets.QHBoxLayout(pill)
+                pl.setContentsMargins(DS_SPACE[1], DS_SPACE[1], DS_SPACE[1], DS_SPACE[1])
+                pl.setSpacing(DS_SPACE[1])
+                for k in ("play", "seg", "settings"):
+                    put(pl, k)
+                main_l.addWidget(pill, 0, Qt.AlignmentFlag.AlignHCenter)
+                if ar is not None:
+                    main_l.addWidget(ar)
+                for k in ("sample", "desc"):
+                    put(main_l, k)
+                if info is not None:
+                    sl.addWidget(info)
+                two.addLayout(main_l, 1)  # المعرض في بداية السطر، واللوحة في آخره
+                two.addWidget(side, 0, Qt.AlignmentFlag.AlignTop)
+            else:  # مدمج: شريط الغلاف والاسم و«العب»، ثم المعرض وبجانبه بطاقتا التعريب والتشغيل
                 v.addLayout(actions())
                 ln = QtWidgets.QFrame()
                 ln.setObjectName("hline")
                 ln.setFixedHeight(1)
                 v.addWidget(ln)
-                side = QtWidgets.QWidget()
-                sl = QtWidgets.QVBoxLayout(side)
-                sl.setContentsMargins(0, 0, 0, 0)
-                sl.setSpacing(DS_SPACE[4])
                 for g in (ar, info):
                     if g is not None:
                         sl.addWidget(g)
-                sl.addStretch(1)
-                main_l = QtWidgets.QVBoxLayout()
-                main_l.setSpacing(DS_SPACE[3])
                 for k in ("stage", "sample", "desc"):
                     put(main_l, k)
-                main_l.addStretch(1)
                 two.addWidget(side, 0, Qt.AlignmentFlag.AlignTop)  # الأول = بداية السطر (اليمين)
                 two.addLayout(main_l, 1)
-            else:  # سينمائي: صورة اللعبة رأس الصفحة بعرضها، تحتها الاسم و«العب»، ثم عمودان
-                st = B.get("stage")
-                if st is not None:
-                    st.art_max, st.thumb_max = 420, 132
-                put(v, "stage")
-                v.addLayout(actions())
-                c1 = QtWidgets.QVBoxLayout()
-                c1.setSpacing(DS_SPACE[3])
-                if ar is not None:
-                    c1.addWidget(ar)
-                c1.addStretch(1)
-                c2 = QtWidgets.QVBoxLayout()
-                c2.setSpacing(DS_SPACE[4])
-                if info is not None:
-                    c2.addWidget(info)
-                put(c2, "sample")
-                c2.addStretch(1)
-                two.addLayout(c1, 1)
-                two.addLayout(c2, 1)
+            sl.addStretch(1)
+            main_l.addStretch(1)
             v.addLayout(two)
-            if kind != "bar":
-                put(v, "desc")
 
             def fit(w):
                 m = 48 if w >= 900 else 28
@@ -43798,12 +43832,11 @@ def qt_gui():
                 wide = w >= 880
                 two.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight if wide else QtWidgets.QBoxLayout.Direction.TopToBottom)
                 two.setSpacing(DS_SPACE[6] + DS_SPACE[3] if w >= 1080 else DS_SPACE[6] if wide else DS_SPACE[5])
-                if side is not None:
-                    if wide:
-                        side.setFixedWidth((420 if BIGMODE["on"] else 360) if w >= 1080 else 320)
-                    else:
-                        side.setMinimumWidth(0)
-                        side.setMaximumWidth(16777215)
+                if wide:
+                    side.setFixedWidth((420 if BIGMODE["on"] else 360) if w >= 1080 else 320)
+                else:
+                    side.setMinimumWidth(0)
+                    side.setMaximumWidth(16777215)
                 if play is not None:
                     play.setFixedWidth(220 if w >= 1080 else 180 if wide else 150)
                 lg = "1" if len(name) * (1 if w >= 1080 else 1.3) > 40 else "0"  # الاسم الطويل: خط أصغر
@@ -43812,12 +43845,17 @@ def qt_gui():
                     repolish(title)
             return fit
 
+        def game_layout_kind(self):
+            """الشكل المختار، أو الافتراضي إن لم يُختر أو كان شكلاً أُزيل."""
+            k = cfg.get("game_layout")
+            return k if k in dict(GAME_LAYOUTS) else GAME_LAYOUTS[0][0]
+
         def game_layout_combo(self):
             """قائمة «شكل صفحة اللعبة» في الإعدادات."""
             cb = QtWidgets.QComboBox()
             for k, t_ in GAME_LAYOUTS:
                 cb.addItem(t_, k)
-            cb.setCurrentIndex(max(0, cb.findData(cfg.get("game_layout") or GAME_LAYOUTS[0][0])))
+            cb.setCurrentIndex(max(0, cb.findData(self.game_layout_kind())))
 
             def _pick(*_):  # الصفحة المفتوحة تُبنى بالشكل الجديد حين ترجع إليها (on_page_changed)
                 cfg["game_layout"] = cb.currentData()
@@ -51942,7 +51980,7 @@ def qt_gui():
                     group("المكتبة", [
                         srow("الصفحة عند فتح البرنامج", "المكتبة، أو صفحة آخر لعبة لعبتها.", self.start_combo),
                         srow("بطاقة «آخر ما لعبت»", "آخر لعبة لعبتها ببطاقة عريضة أعلى المكتبة.", rec_cb),
-                        srow("شكل صفحة اللعبة", "سينمائي: صورة اللعبة تملأ رأس الصفحة. مدمج: المعرض وبجانبه بطاقتا التعريب والتشغيل.",
+                        srow("شكل صفحة اللعبة", "مدمج: المعرض وبجانبه بطاقتا التعريب والتشغيل. لوحة معلومات: «العب» تحت المعرض ومعلومات اللعبة بجانبه.",
                              self.game_layout_combo()),
                         srow("تشغيل المقطع تلقائياً", "في صفحة اللعبة، بلا صوت بعد ثانيتين. ضغطة عليه تشغّل الصوت.", vid_cb),
                         srow("جولة الترحيب", "الشاشات التعريفية التي تظهر أول مرة.",
@@ -53017,7 +53055,7 @@ def qt_gui():
             self._cur_page = i
             self.tr_tabs_sync(i)
             if i == 4 and getattr(self, "game_path", None) and \
-                    getattr(self, "_gl_built", None) not in (None, cfg.get("game_layout") or GAME_LAYOUTS[0][0]):
+                    getattr(self, "_gl_built", None) not in (None, self.game_layout_kind()):
                 QtCore.QTimer.singleShot(0, lambda: self.open_game(self.game_path))  # تغيّر شكل صفحة اللعبة من الإعدادات
             self.side_wrap.setVisible(not BIGMODE["on"])
             self.big_sync(i)
@@ -57919,7 +57957,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 337), ('core/telemetry.py', 618), ('core/safe_archive.py', 872), ('core/arabic_text.py', 1019), ('engines/formats_basic.py', 1494), ('engines/renpy_qsp_formats.py', 2018), ('engines/rgss_formats.py', 2758), ('engines/twine_tyrano_godot_formats.py', 3964), ('engines/more_engines.py', 4353), ('engines/web_story.py', 5115), ('engines/gamemaker.py', 5340), ('engines/system4.py', 5920), ('engines/electron_js.py', 6341), ('engines/pgmmv.py', 6799), ('translation/translator.py', 7139), ('engines/presets_detect.py', 8103), ('engines/html_unreal_wolf.py', 8580), ('engines/godot_kirikiri.py', 10273), ('engines/artemis.py', 11095), ('engines/libgdx_java.py', 11421), ('platform/install_patches.py', 12108), ('engines/unity_infile.py', 13309), ('engines/fonts_live_hooks.py', 15293), ('engines/renpy_runtime.py', 16947), ('engines/renpy_web.py', 17952), ('translation/original_mode.py', 18056), ('translation/names_live_server.py', 18205), ('translation/controller.py', 18814), ('library/library.py', 19865), ('library/covers_sgdb.py', 20878), ('library/youtube.py', 21991), ('library/versions_discovery.py', 22133), ('library/stores.py', 22719), ('library/steam_agent.py', 23861), ('library/storage.py', 24039), ('library/downloads.py', 24231), ('library/steamcmd.py', 24859), ('library/dl_engine.py', 25172), ('library/game_versions.py', 25607), ('library/shops.py', 25785), ('runners/wine_nwjs.py', 26362), ('runners/wine_packages.py', 27334), ('runners/graphics.py', 27796), ('runners/wine_base.py', 27965), ('runners/steam_windows.py', 28083), ('runners/qsp_mkxp.py', 28789), ('runners/godot_runner.py', 30136), ('runners/love_nw_runner.py', 30278), ('runners/electron_runner.py', 30459), ('support/reports.py', 30576), ('launch/plan.py', 31391), ('launch/needs.py', 31615), ('launch/session.py', 31673), ('launch/profile.py', 31747), ('launch/fallback.py', 31860), ('engines/renpy_sdk_xunity.py', 31898), ('translation/arabize_game.py', 32348), ('screen/screen_core.py', 32824), ('ui/cli.py', 35038), ('ui/tk_gui.py', 35108), ('ui/design_tokens.py', 35673), ('ui/nav_map.py', 35722), ('ui/qt_config.py', 35753), ('ui/qt_start.py', 36269), ('ui/widgets_basic.py', 36458), ('ui/widgets_pages.py', 38450), ('bigscreen/big_shelf.py', 40294), ('ui/screen_overlay.py', 40612), ('ui/web_portal.py', 41471), ('ui/main_window.py', 41522), ('bigscreen/main_bigscreen.py', 41865), ('ui/main_library.py', 42007), ('ui/main_game_page.py', 42801), ('ui/main_game_layouts.py', 43705), ('ui/main_game_settings.py', 43828), ('ui/main_game_quality.py', 43939), ('ui/main_operations.py', 44104), ('ui/main_downloads.py', 45384), ('ui/main_game_update.py', 46079), ('ui/main_play.py', 46332), ('ui/launch_panel.py', 47242), ('ui/main_screen.py', 47331), ('update/main_update.py', 48013), ('ui/main_accounts_media.py', 48158), ('ui/main_stores.py', 48963), ('ui/main_shops.py', 50229), ('ui/main_web.py', 50898), ('ui/main_pages.py', 51167), ('ui/main_settings_extra.py', 52317), ('ui/main_nav.py', 52881), ('ui/main_jobs.py', 53125), ('ui/main_editor.py', 53925), ('ui/main_shared.py', 54305), ('bigscreen/gamepad.py', 54631), ('ui/qt_run.py', 55859), ('update/runtime_update.py', 56036), ('update/web_helper.py', 56276), ('update/sync.py', 56815), ('library/shared_library.py', 57045), ('update/icons.py', 57461), ('update/launch.py', 57923)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 344), ('core/telemetry.py', 625), ('core/safe_archive.py', 879), ('core/arabic_text.py', 1026), ('engines/formats_basic.py', 1501), ('engines/renpy_qsp_formats.py', 2025), ('engines/rgss_formats.py', 2765), ('engines/twine_tyrano_godot_formats.py', 3971), ('engines/more_engines.py', 4360), ('engines/web_story.py', 5122), ('engines/gamemaker.py', 5347), ('engines/system4.py', 5927), ('engines/electron_js.py', 6348), ('engines/pgmmv.py', 6806), ('translation/translator.py', 7146), ('engines/presets_detect.py', 8110), ('engines/html_unreal_wolf.py', 8587), ('engines/godot_kirikiri.py', 10280), ('engines/artemis.py', 11102), ('engines/libgdx_java.py', 11428), ('platform/install_patches.py', 12115), ('engines/unity_infile.py', 13316), ('engines/fonts_live_hooks.py', 15300), ('engines/renpy_runtime.py', 16954), ('engines/renpy_web.py', 17959), ('translation/original_mode.py', 18063), ('translation/names_live_server.py', 18212), ('translation/controller.py', 18821), ('library/library.py', 19872), ('library/covers_sgdb.py', 20885), ('library/youtube.py', 21998), ('library/versions_discovery.py', 22140), ('library/stores.py', 22726), ('library/steam_agent.py', 23868), ('library/storage.py', 24046), ('library/downloads.py', 24238), ('library/steamcmd.py', 24866), ('library/dl_engine.py', 25179), ('library/game_versions.py', 25614), ('library/shops.py', 25792), ('runners/wine_nwjs.py', 26369), ('runners/wine_packages.py', 27341), ('runners/graphics.py', 27803), ('runners/wine_base.py', 27972), ('runners/steam_windows.py', 28090), ('runners/qsp_mkxp.py', 28796), ('runners/godot_runner.py', 30143), ('runners/love_nw_runner.py', 30285), ('runners/electron_runner.py', 30466), ('support/reports.py', 30583), ('launch/plan.py', 31398), ('launch/needs.py', 31622), ('launch/session.py', 31680), ('launch/profile.py', 31754), ('launch/fallback.py', 31867), ('engines/renpy_sdk_xunity.py', 31905), ('translation/arabize_game.py', 32355), ('screen/screen_core.py', 32831), ('ui/cli.py', 35045), ('ui/tk_gui.py', 35115), ('ui/design_tokens.py', 35680), ('ui/nav_map.py', 35729), ('ui/qt_config.py', 35760), ('ui/qt_start.py', 36277), ('ui/widgets_basic.py', 36466), ('ui/widgets_pages.py', 38461), ('bigscreen/big_shelf.py', 40315), ('ui/screen_overlay.py', 40633), ('ui/web_portal.py', 41492), ('ui/main_window.py', 41543), ('bigscreen/main_bigscreen.py', 41886), ('ui/main_library.py', 42028), ('ui/main_game_page.py', 42822), ('ui/main_game_layouts.py', 43736), ('ui/main_game_settings.py', 43866), ('ui/main_game_quality.py', 43977), ('ui/main_operations.py', 44142), ('ui/main_downloads.py', 45422), ('ui/main_game_update.py', 46117), ('ui/main_play.py', 46370), ('ui/launch_panel.py', 47280), ('ui/main_screen.py', 47369), ('update/main_update.py', 48051), ('ui/main_accounts_media.py', 48196), ('ui/main_stores.py', 49001), ('ui/main_shops.py', 50267), ('ui/main_web.py', 50936), ('ui/main_pages.py', 51205), ('ui/main_settings_extra.py', 52355), ('ui/main_nav.py', 52919), ('ui/main_jobs.py', 53163), ('ui/main_editor.py', 53963), ('ui/main_shared.py', 54343), ('bigscreen/gamepad.py', 54669), ('ui/qt_run.py', 55897), ('update/runtime_update.py', 56074), ('update/web_helper.py', 56314), ('update/sync.py', 56853), ('library/shared_library.py', 57083), ('update/icons.py', 57499), ('update/launch.py', 57961)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

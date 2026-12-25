@@ -8964,10 +8964,11 @@ class NavSections(unittest.TestCase):
 
     def test_game_page_layouts_share_blocks(self):
         """شكلا صفحة اللعبة ترتيبان للقطع نفسها: open_game لا يضع قطعة في مكان بنفسه."""
-        self.assertEqual([k for k, _t in APP.GAME_LAYOUTS], ["cinema", "bar"])
+        self.assertEqual([k for k, _t in APP.GAME_LAYOUTS], ["bar", "hub"])  # الأول هو الافتراضي
         root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
         src = open(os.path.join(root, "main_game_page.py"), encoding="utf-8").read()
         body = src[src.index("def open_game(self, p):"):src.index("self.game_layout(self._gl_built, B, v, t, nm_)")]
+        self.assertIn('B["cover"] = ', body)  # الغلاف الصغير بجانب الاسم
         for key in ("head", "stage", "status", "play", "tools", "settings", "mid", "details", "more"):
             self.assertIn('B["%s"] = ' % key, body)
         self.assertNotIn("rcol", body)
