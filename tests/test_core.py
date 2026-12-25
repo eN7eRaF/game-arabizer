@@ -8381,5 +8381,42 @@ class SteamEulaInOurApp(unittest.TestCase):
         self.assertNotIn("x()", h)
 
 
+class LaunchPlanPure(unittest.TestCase):
+    """5.141.0: قرار التشغيل (plan_launch) منفصل عن التنفيذ (start_plan): الخطة لا تشغّل ولا تثبّت شيئاً."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="plan-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_plan_has_no_side_effects(self):
+        rp = H.copy_fixture("renpy_mini", self.tmp)
+        mv = H.copy_fixture("rpgmv_mini", self.tmp)
+        win = os.path.join(self.tmp, "Win Game")
+        os.makedirs(win)
+        WinePackages.pe(os.path.join(win, "fake.exe"), ["kernel32.dll"], x64=True)
+        boom = mock.Mock(side_effect=AssertionError("plan_launch شغّل عملية"))
+        with mock.patch("subprocess.Popen", boom), mock.patch.object(APP.sys, "platform", "darwin"), \
+                mock.patch.object(APP, "builtin_ready", lambda: None):
+            kinds = [APP.plan_launch({"path": r})["kind"] for r in (rp, mv, win)]
+        self.assertEqual(kinds[2], "win")  # ألعاب التجهيزات بلا ملف تشغيل هنا: خطة فيها خطأ، لا عملية
+        boom.assert_not_called()
+
+    def test_windows_needs_builtin(self):
+        win = os.path.join(self.tmp, "Win Game")
+        os.makedirs(win)
+        WinePackages.pe(os.path.join(win, "fake.exe"), ["kernel32.dll"], x64=True)
+        with mock.patch.object(APP.sys, "platform", "darwin"), mock.patch.object(APP, "builtin_ready", lambda: None):
+            plan = APP.plan_launch({"path": win, "runner": "builtin"})
+        self.assertEqual(plan["needs"], ["NEED_BUILTIN"])
+        self.assertIsNone(plan["error"])
+
+    def test_no_launch_target(self):
+        plan = APP.plan_launch({"path": self.tmp})
+        self.assertTrue(plan["error"])
+        self.assertEqual(plan["needs"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
