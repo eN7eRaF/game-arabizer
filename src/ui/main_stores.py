@@ -716,7 +716,15 @@ def store_link_dialog(self, kind, manual=False):
 
 
 def steam_windows_download(self, g):
-    """«حمّل نسخة ويندوز»: SteamCMD (مرة واحدة)، ثم الدخول (مرة واحدة)، ثم التحميل في صفحة العمليات."""
+    """«حمّل نسخة ويندوز»: عبر ستيم لويندوز المخفي إن كان داخلاً (دخول QR)، وإلا SteamCMD بكلمة المرور."""
+    if steamwin_installed() and steamwin_logged_in():
+        self.dl_boot()
+        dl_enqueue(g)
+        self._dl_after_enqueue(g)
+        return
+    if sys.platform == "darwin" and steam_agent_sid():  # دخلت برمز QR: يبقى تجهيز ستيم لويندوز (صفحة 3)
+        self.steam_unified_login(lambda: self.steam_windows_download(g), page=2)
+        return
     if not steamcmd_path():
         self.install_runtime_ui(install_steamcmd, "SteamCMD", "⏳ تجهيز SteamCMD (أداة Valve لتحميل ألعاب ستيم)...",
                                 then=lambda: self.steam_windows_download(g), title="ألعاب ستيم لويندوز")

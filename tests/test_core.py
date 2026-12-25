@@ -2967,6 +2967,48 @@ class SteamForWindows(unittest.TestCase):
             p_.start()
             self.addCleanup(p_.stop)
 
+    def test_download_via_steam_queues_manifest(self):
+        """التحميل عبر ستيم لويندوز المخفي (بلا SteamCMD ولا كلمة مرور): appmanifest بحالة «يحتاج تحديث» (1026)
+        في مكتبتنا، ومجلد اللعبة رابط إلى مكانها في ~/Games/Steam، فيحمّل ستيم إليه مباشرة."""
+        dest = os.path.join(HOME, "Games", "Steam", "Doki Doki Literature Club")
+        APP.steamwin_queue_download(dest, "698780", "Doki Doki Literature Club")
+        man = APP.vdf_load(open(os.path.join(self.lib, "steamapps", "appmanifest_698780.acf"), encoding="utf-8").read())
+        self.assertEqual(man["AppState"]["StateFlags"], "1026")
+        link = os.path.join(self.lib, "steamapps", "common", man["AppState"]["installdir"])
+        self.assertEqual(os.path.realpath(link), os.path.realpath(dest))
+        self.assertTrue(APP.steamwin_registered("698780"))
+
+    def test_download_progress_and_done(self):
+        dest = os.path.join(HOME, "Games", "Steam", "DDLC")
+        APP.steamwin_queue_download(dest, "698780", "DDLC")
+        mp = os.path.join(self.lib, "steamapps", "appmanifest_698780.acf")
+
+        def put(flags, a, b):
+            m = APP.vdf_load(open(mp, encoding="utf-8").read())
+            m["AppState"].update(StateFlags=str(flags), BytesDownloaded=str(a), BytesToDownload=str(b))
+            open(mp, "w", encoding="utf-8").write(APP.vdf_dump(m))
+        seq = [(1026, 0, 0), (1026, 100, 300), (1026, 300, 300), (4, 300, 300)]
+        seen = []
+
+        def sleep(t):
+            if seq:
+                put(*seq.pop(0))
+        with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
+                mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
+                mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
+                mock.patch.object(APP.time, "sleep", sleep):
+            out = APP.steamwin_download({"id": "698780", "title": "DDLC", "dest": dest}, lambda: False,
+                                        lambda a, b: seen.append((a, b)))
+        self.assertEqual(out, dest)
+        self.assertIn((100, 300), seen)
+
+    def test_download_needs_steam_login(self):
+        with mock.patch.object(APP, "steamwin_logged_in", lambda: ""):
+            with self.assertRaises(APP.StoreError) as cm:
+                APP.steamwin_download({"id": "1", "title": "x", "dest": os.path.join(HOME, "Games", "Steam", "x")},
+                                      lambda: False)
+        self.assertEqual(str(cm.exception), "LOGIN")
+
     def _bootlog(self, text):
         os.makedirs(os.path.join(self.steam, "logs"), exist_ok=True)
         with open(os.path.join(self.steam, "logs", "bootstrap_log.txt"), "w", encoding="utf-8") as f:

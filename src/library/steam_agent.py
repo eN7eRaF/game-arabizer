@@ -22,7 +22,10 @@ def _steam_secret_save(token):
     import subprocess
     if sys.platform == "darwin":  # ‎security -i‎ يقرأ الأمر من stdin: الرمز لا يظهر في قائمة العمليات
         cmd = "add-generic-password -U -a %s -s %s -w %s\n" % (_STEAM_KEYCHAIN[1], _STEAM_KEYCHAIN[0], token)
-        subprocess.run(["/usr/bin/security", "-i"], input=cmd.encode(), capture_output=True, timeout=30)
+        try:
+            subprocess.run(["/usr/bin/security", "-i"], input=cmd.encode(), capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
         if _steam_keychain_read() == token:  # تأكدنا أنه حُفظ فعلاً، وإلا ملف خاص بالمستخدم وحده
             try:
                 os.remove(_steam_secret_file())
@@ -36,8 +39,11 @@ def _steam_secret_save(token):
 
 def _steam_keychain_read():
     import subprocess
-    r = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
-                        _STEAM_KEYCHAIN[0], "-w"], capture_output=True, timeout=30)
+    try:
+        r = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
+                            _STEAM_KEYCHAIN[0], "-w"], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
     return r.stdout.decode().strip() if r.returncode == 0 else ""
 
 
@@ -56,8 +62,11 @@ def _steam_secret_load():
 def _steam_secret_delete():
     import subprocess
     if sys.platform == "darwin":
-        subprocess.run(["/usr/bin/security", "delete-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
-                        _STEAM_KEYCHAIN[0]], capture_output=True, timeout=30)
+        try:
+            subprocess.run(["/usr/bin/security", "delete-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
+                            _STEAM_KEYCHAIN[0]], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
         os.remove(_steam_secret_file())
     except OSError:
