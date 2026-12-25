@@ -137,6 +137,9 @@ def on_page_changed(self, i):
             self.page_hist = []
     self._cur_page = i
     self.tr_tabs_sync(i)
+    if i == 4 and getattr(self, "game_path", None) and \
+            getattr(self, "_gl_built", None) not in (None, cfg.get("game_layout") or GAME_LAYOUTS[0][0]):
+        QtCore.QTimer.singleShot(0, lambda: self.open_game(self.game_path))  # تغيّر شكل صفحة اللعبة من الإعدادات
     self.side_wrap.setVisible(not BIGMODE["on"])
     self.big_sync(i)
 

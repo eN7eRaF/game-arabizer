@@ -214,12 +214,7 @@ def open_game(self, p):
         l_.setSpacing(8)
         notes.addWidget(f)
         return l_
-    right_w = QtWidgets.QWidget()  # عمود الاسم والتشغيل (يمين)
-    rcol = QtWidgets.QVBoxLayout(right_w)
-    rcol.setContentsMargins(0, 0, 0, 0)
-    rcol.setSpacing(18)
-    lcol = QtWidgets.QVBoxLayout()  # عمود الصور والنصين (يسار)
-    lcol.setSpacing(14)
+    B = {}  # قطع الصفحة: تُبنى هنا مرة واحدة، وترتّبها game_layout حسب الشكل المختار في الإعدادات
     _parts = lib_group_members(e) if e.get("group") else []
     nm_ = (e.get("group_name") or e.get("name", "")) if len(_parts) > 1 else e.get("name", "")
     t = label(nm_, "gameName", True)
@@ -234,7 +229,7 @@ def open_game(self, p):
                                  ("محرك " + eng) if eng else "",
                                  "على جهازك" if src_ == "جهازي" else "عبر " + src_) if x)
     hv.addWidget(ar_label(sub_, "pageSub", True))
-    rcol.addLayout(hv)
+    B["head"] = hv
     tr = QtWidgets.QVBoxLayout()
     tr.setSpacing(8)
     _vers = e.get("group_kind") == "versions"
@@ -261,7 +256,7 @@ def open_game(self, p):
         allb.setEnabled(exists)
         tr.addWidget(allb)
     if tr.count():
-        rcol.addLayout(tr)
+        B["parts"] = tr
     total, done = e.get("total") or 0, e.get("done") or 0
     self.big_play = None
     if BIGMODE["on"]:  # الشاشة الكبيرة: أربعة أزرار كبيرة أعلى الصفحة (العب، عرّب، حسّن، الإعدادات)
@@ -337,7 +332,7 @@ def open_game(self, p):
     stage = MediaStage(self, items, e.get("name", ""), p)
     stage.n_hidden = n_hidden
     self.game_stage = stage
-    lcol.addWidget(stage)
+    B["stage"] = stage
     # تحميل المصغّرات في الخلفية
     pend = [(i, it["thumb"]) for i, it in enumerate(items) if it.get("thumb") and not it.get("thumb_local")]
     if pend:
@@ -370,10 +365,8 @@ def open_game(self, p):
     pv.addLayout(cnt)
     pb = ProgressLine(2)
     pv.addWidget(pb)
-    rcol.addLayout(pv)
+    B["status"] = pv
     # ---- «بالعربية / بلغتها الأصلية» ثم «العب» ----
-    play_v = QtWidgets.QVBoxLayout()
-    play_v.setSpacing(10)
     self.game_orig_btn = self.game_ar_btn = None
     if exists and (_orig or orig_mode_available(p)):
         seg = segment([("ar", "بالعربية"), ("orig", "بلغتها الأصلية")], lambda k: self.game_lang_pick(p, k == "orig"))
@@ -381,7 +374,7 @@ def open_game(self, p):
         (self.game_orig_btn if _orig else self.game_ar_btn).setChecked(True)
         self.game_orig_btn.setToolTip("ترجع ملفات اللعبة الأصلية فوراً، ويبقى التعريب محفوظاً جانباً.")
         self.game_ar_btn.setToolTip("يرجع التعريب كما كان، بلا ترجمة من جديد.")
-        play_v.addWidget(seg, 0, Qt.AlignmentFlag.AlignLeft)
+        B["seg"] = seg
     self.game_play = button("", "playBig", lambda: self.play_or_end(p))
     self.game_play.setIconSize(QtCore.QSize(20, 20))
     running = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
@@ -389,13 +382,12 @@ def open_game(self, p):
     if exists and (find_launch(e) or {}).get("kind") in ("gamehub", "steam") \
             and p not in getattr(self, "ext_running", {}):
         QtCore.QTimer.singleShot(300, lambda: self.watch_external(p, 40))  # شغّلتها من GameHub نفسه؟
-    play_v.addWidget(self.game_play)
+    B["play"] = self.game_play
     self.game_play.setVisible(not BIGMODE["on"])  # الشاشة الكبيرة لها زرها أعلى الصفحة
     abtn = None
     if exists:  # زر التعريب الواحد: يتغير حسب الحالة (gp_abtn_refresh)
         abtn = ArabizeButton(lambda: self.arabize_btn_click(p))
-        play_v.addWidget(abtn)
-    rcol.addLayout(play_v)
+        B["abtn"] = abtn
     # ---- «ترجمة الشاشة» و«فحص التعريب» ----
     _scr_on = bool(e.get("screen_tr"))
     two = QtWidgets.QHBoxLayout()
@@ -411,13 +403,13 @@ def open_game(self, p):
         b_.setIcon(make_icon(ic_, colors.get("accent" if b_ is _sb and _scr_on else "text", "#EBEBEB"), 17))
         b_.setIconSize(QtCore.QSize(17, 17))
         two.addWidget(b_, 1)
-    rcol.addLayout(two)
+    B["tools"] = two
     gs_b = button(" إعدادات اللعبة", "pillBtn", lambda: self.open_game_settings(),
                   "التعريب، التشغيل، الرسوميات، الأداء، وكل ما يخص هذه اللعبة")
     gs_b.setAccessibleName("gameSettingsBtn")
     gs_b.setIcon(make_icon("settings", colors.get("text", "#EBEBEB"), 17))
     gs_b.setIconSize(QtCore.QSize(17, 17))
-    rcol.addWidget(gs_b)
+    B["settings"] = gs_b
 
     def hair(lay):
         ln = QtWidgets.QFrame()
@@ -430,7 +422,7 @@ def open_game(self, p):
     midl.setSpacing(16)
     hair(midl)
     mid.hide()
-    rcol.addWidget(mid)
+    B["mid"] = mid
     # ---- ما بقي، والملاحظات بأزرار إصلاحها ----
     left_w = QtWidgets.QWidget()
     lw_ = QtWidgets.QHBoxLayout(left_w)
@@ -494,7 +486,6 @@ def open_game(self, p):
     jb.hide()
     midl.addWidget(jb)
     # ---- التفاصيل ----
-    hair(rcol)
     live = e.get("engine") in ("unity", "renpy")
     prov = PROVIDER_SPECS.get(e.get("tr_provider") or cfg.get("provider", "google"), {}).get("name", "")
     dg = QtWidgets.QGridLayout()
@@ -516,14 +507,13 @@ def open_game(self, p):
             font_row = (kl_, v_)
         elif k_ == "الخدمة" and live:
             v_.setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
-    rcol.addLayout(dg)
+    B["details"] = dg
     more = button(" خيارات أخرى: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير", "quiet", None)
     more.setAccessibleName("gameMoreBtn")
     more.setIcon(make_icon("dots", colors["muted"], 18))
     more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
         more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
-    rcol.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
-    rcol.addStretch(1)
+    B["more"] = more
     self.gp = dict(root=p, big=big, pct=pct, bar=pb, box=jb, stage=jstage, status=jstatus, left=left_w, mid=mid,
                    total=total, done=done, abtn=abtn, qbox=ql, font=font_row, orig=_orig, updated=False)
     if exists and tone != "plain" and not _orig:
@@ -531,8 +521,7 @@ def open_game(self, p):
 
     # ---- «في اللعبة الآن / النص الأصلي» ----
     if exists and done:
-        lcol.addSpacing(10)
-        lcol.addWidget(self.game_sample_card(p, done))
+        B["sample"] = self.game_sample_card(p, done)
 
     # ---- عن اللعبة (وصف Steam) ----
     if media and media.get("desc"):
@@ -548,7 +537,7 @@ def open_game(self, p):
         dh.addWidget(d_sw)
         dl.addLayout(dh)
         dl.addWidget(dd)
-        lcol.addWidget(dc)  # وصف اللعبة من نظرتها العامة، لا من إعداداتها
+        B["desc"] = dc  # وصف اللعبة من نظرتها العامة، لا من إعداداتها
 
     # ---- التشغيل ----
     tgt = (how or {}).get("exe") or (how or {}).get("target") or ""
@@ -804,24 +793,10 @@ def open_game(self, p):
               ("إلغاء التثبيت", "يحذف اللعبة من جهازك بعد تأكيدك.", "إلغاء التثبيت…", "dangerPill", lambda: self.uninstall_ui(p))]
     sec["adv"] += [self.set_group("معلومات اللعبة", irows), self.set_group("صفحة اللعبة", lrows),
                    self.set_group("أفعال", [self.set_row(t_, d_, button(b_, s_, cb)) for t_, d_, b_, s_, cb in arows])]
-    cols = QtWidgets.QHBoxLayout()
-    cols.addWidget(right_w, 0, Qt.AlignmentFlag.AlignTop)
-    lcol.addStretch(1)
-    cols.addLayout(lcol, 1)
-    v.addLayout(cols)
-    self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة» تحت «العب»
+    self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة»
+    self._gl_built = cfg.get("game_layout") or GAME_LAYOUTS[0][0]
+    _fit = self.game_layout(self._gl_built, B, v, t, nm_)
     v.addStretch(1)
-
-    def _fit(w):  # العمود الأيمن 400 كما في التصميم، ويضيق مع النافذة الصغيرة
-        m = 48 if w >= 900 else 28
-        v.setContentsMargins(m, 28, m, 40)
-        right_w.setFixedWidth((460 if BIGMODE["on"] else 400) if w >= 1080 else 340 if w >= 880 else 300)
-        cols.setSpacing(48 if w >= 1080 else 32 if w >= 880 else 22)
-        n = len(nm_) * (1 if w >= 1080 else 1.25 if w >= 880 else 1.6)  # الاسم الطويل أو العمود الضيق: خط أصغر
-        lg = "2" if n > 44 else "1" if n >= 19 else "0"
-        if t.property("long") != lg:
-            t.setProperty("long", lg)
-            repolish(t)
     self.gp_job_refresh()  # الحالة والنسبة، أو تقدّم التعريب الجاري: قبل ظهور الصفحة، لا بعدها بلحظة
     body.on_width = _fit
     _fit(self.game_scroll.viewport().width())
