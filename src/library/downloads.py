@@ -355,9 +355,13 @@ def dl_run(key, stop, progress=None, log=print):
     adir = dl_archive_dir(j["store"], j["title"])
     try:
         dl_update(key, status="downloading", err=None, relink=None)
-        if j["store"] == "steam":  # نسخة ويندوز من لعبة ستيم على الماك: SteamCMD يحمّلها ويكمل بعد الإيقاف
+        if j["store"] == "steam":  # نسخة ويندوز من لعبة ستيم على الماك: ستيم لويندوز المخفي، أو SteamCMD
             try:
-                dest = steamcmd_download(j, stop, progress, log)
+                if steamwin_installed() and steamwin_logged_in():  # دخول ستيم برمز QR يكفي: بلا كلمة مرور
+                    log("التحميل عبر ستيم لويندوز (في الخلفية)")
+                    dest = steamwin_download(j, stop, progress, log)
+                else:
+                    dest = steamcmd_download(j, stop, progress, log)
             except StoreError as e:
                 if str(e) == "LOGIN":
                     dl_update(key, status="error", err="يحتاج الدخول إلى ستيم مرة واحدة", net=None, login=True)

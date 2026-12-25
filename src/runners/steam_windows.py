@@ -277,6 +277,12 @@ def steamwin_adopt(game_dir, appid):
     if not os.path.isfile(dst):
         with open(dst, "w", encoding="utf-8") as f:
             f.write(vdf_dump({"AppState": st}))
+    return _steamwin_register(lib, appid)
+
+
+
+def _steamwin_register(lib, appid):
+    """يسجّل مكتبتنا واللعبة في libraryfolders.vdf. True إن تغيّر (يقرأه ستيم عند تشغيله)."""
     lfp = os.path.join(steamwin_dir(), "steamapps", "libraryfolders.vdf")
     try:
         with open(lfp, encoding="utf-8", errors="replace") as f:
@@ -301,6 +307,85 @@ def steamwin_adopt(game_dir, appid):
     with open(lfp, "w", encoding="utf-8") as f:
         f.write(vdf_dump(lf))
     return True
+
+
+
+# التحميل عبر ستيم لويندوز المخفي (بلا SteamCMD ولا كلمة مرور ولا نافذة ستيم): appmanifest بحالة «يحتاج تحديث» في
+# مكتبتنا، ومجلد اللعبة رابط إلى مكانها في ~/Games/Steam، فيحمّلها ستيم إليه عند تشغيله، ونقرأ التقدّم من الملف نفسه
+# (BytesDownloaded/BytesToDownload). كما يفعل ستيم حين تنقل لعبة بين مكتباته.
+STEAMWIN_FLAG_UPDATE = "1026"  # StateFlags: UpdateRequired (2) + UpdateStarted (1024)
+
+
+def steamwin_queue_download(game_dir, appid, name):
+    lib = steamwin_library()
+    apps = os.path.join(lib, "steamapps")
+    inst = _safe_dirname(name) or str(appid)
+    os.makedirs(game_dir, exist_ok=True)
+    os.makedirs(os.path.join(apps, "common"), exist_ok=True)
+    link = os.path.join(apps, "common", inst)
+    if os.path.islink(link) and os.path.realpath(link) != os.path.realpath(game_dir):
+        os.remove(link)
+    if not os.path.lexists(link):
+        os.symlink(os.path.abspath(game_dir), link)
+    mp = os.path.join(apps, "appmanifest_%s.acf" % appid)
+    st = _steamwin_manifest(appid)
+    if st.get("StateFlags") != "4":  # مثبتة كاملة: لا يُعاد تحميلها
+        st.update(appid=str(appid), Universe="1", name=name, StateFlags=STEAMWIN_FLAG_UPDATE, installdir=inst,
+                  AutoUpdateBehavior="0", AllowOtherDownloadsWhileRunning="1")
+        sid = steamwin_logged_in()
+        if sid:
+            st["LastOwner"] = sid
+        with open(mp, "w", encoding="utf-8") as f:
+            f.write(vdf_dump({"AppState": st}))
+    return _steamwin_register(lib, appid)
+
+
+def _steamwin_manifest(appid):
+    try:
+        with open(os.path.join(steamwin_library(), "steamapps", "appmanifest_%s.acf" % appid), encoding="utf-8",
+                  errors="replace") as f:
+            return vdf_load(f.read()).get("AppState") or {}
+    except OSError:
+        return {}
+
+
+def steamwin_restart_for_downloads():
+    """ستيم يقرأ طلبات التحميل الجديدة عند تشغيله: يُغلق إن كان مفتوحاً ثم يُفتح مخفياً."""
+    steamwin_shutdown()
+    steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+
+
+def steamwin_download(j, stop, progress=None, log=print):
+    """يحمّل لعبة ستيم عبر ستيم لويندوز المخفي إلى j["dest"]. StoreError("LOGIN") إن لم يكن ستيم لويندوز داخلاً."""
+    if not steamwin_logged_in():
+        raise StoreError("LOGIN")
+    dest, appid = j["dest"], str(j["id"])
+    changed = steamwin_queue_download(dest, appid, j.get("title") or appid)
+    logp = os.path.join(CACHE_DIR, "logs", "steamwin.log")
+    if changed:  # مكتبة جديدة في libraryfolders.vdf: ستيم يقرؤها عند تشغيله فقط
+        steamwin_restart_for_downloads()
+    else:  # مغلق: يفتح ويقرأ الطلب. مفتوح: يُعاد تشغيله فقط إن لم يبدأ التحميل (قد تكون لعبة تعمل)
+        steamwin_start(["-silent"], logp)
+    t0, last, kicked = time.time(), (-1, -1), changed
+    while True:
+        if stop():
+            raise DlStopped()
+        st = _steamwin_manifest(appid)
+        a, b = int(st.get("BytesDownloaded") or 0), int(st.get("BytesToDownload") or 0)
+        if st.get("StateFlags") == "4" and (not b or a >= b):
+            return dest
+        if (a, b) != last:
+            last, t0 = (a, b), time.time()
+            if progress and b:
+                progress(a, b)
+        elif not kicked and time.time() - t0 > 45 and not b:  # ستيم كان مفتوحاً ولم يقرأ الطلب
+            log("ستيم لم يبدأ التحميل: يُعاد تشغيله")
+            kicked = True
+            steamwin_restart_for_downloads()
+            t0 = time.time()
+        elif time.time() - t0 > 600:  # لا تقدّم 10 دقائق: ستيم لم يبدأ أو توقف
+            raise StoreError("ستيم لويندوز لم يبدأ تحميل اللعبة. افتحه من صفحة لعبة محمية ثم حاول من جديد.")
+        time.sleep(2)
 
 
 def steamwin_shutdown():
