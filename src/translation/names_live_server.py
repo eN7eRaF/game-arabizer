@@ -562,7 +562,7 @@ class LiveServer:
                 text = (qs.get("text") or [""])[0]
                 if u.path == "/ping":
                     body, code = b"ok", 200
-                elif not text.strip() or has_arabic(text) or is_button_token(text):
+                elif live_skip_text(text):
                     body, code = text.encode("utf-8"), 200
                 else:
                     try:

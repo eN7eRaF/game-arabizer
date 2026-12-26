@@ -1157,60 +1157,20 @@ def text_lang(s):
     return n[0][1] if n[0][0] >= 2 and n[0][0] > n[1][0] else None
 
 
-def cjk_main_lang(texts):
-    """لغة لعبة نصوصها آسيوية في معظمها: ja أو ko أو zh، وإلا None."""
-    c = [s for s in texts if UF_CJK.search(s)]
-    if len(c) < 40 or len(c) < 0.6 * len(texts):
-        return None
-    # فيها نسخة إنجليزية حقيقية (جمل لا قوائم): اللاعب يلعبها بالإنجليزية غالباً، وFromLanguage آسيوية تجعل
-    # XUnity يتجاهل الإنجليزي (Digimon Survive: «New Game» وكل القوائم بقيت بلا ترجمة)
-    if sum(1 for s in texts if text_lang(s) == "en") >= 100:
-        return None
-    n = [_cjk_script(s) for s in c]
-    return next((k for k in ("ja", "ko") if n.count(k) > 0.3 * len(c)), "zh")
-
-
-def xunity_set_source(root, lang):
-    """لغة اللعبة لإضافة الترجمة أثناء اللعب (كانت الإنجليزية دائماً في الوضع التلقائي)."""
+def xunity_source_auto(root):
+    """إضافة الترجمة أثناء اللعب تترجم أي نص تعرضه اللعبة، بأي لغة: FromLanguage=auto.
+    XUnity لا يرسل للترجمة إلا نصاً فيه حروف FromLanguage (‎"ja" = ياباني فقط، ‎"en" = لاتيني فقط، ‎"auto" = الكل).
+    كان البرنامج يخمّن لغة اللعبة من نصوص ملفاتها، وأي تخمين يُسكت لغة: Digimon Survive خُمّنت يابانية فبقيت
+    قوائمها الإنجليزية بلا ترجمة. الخادم المحلي هو من يعرف لغة كل نص، لا إعداد الإضافة.
+    يعيد True إن غيّر إعداد تعريب سابق."""
     p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
-    if not lang or not os.path.isfile(p):
+    if not os.path.isfile(p):
         return False
     txt, bom = _read_text(p)
-    new = re.sub(r"(?m)^FromLanguage=.*$", "FromLanguage=" + lang, txt)
+    new = re.sub(r"(?m)^FromLanguage=.*$", "FromLanguage=auto", txt)
     if new != txt:
         _write_text(p, new, bom)
     return new != txt
-
-
-UF_EN_SEG = re.compile(r"^(en|en_us|en_gb|eng|english)$", re.I)
-
-
-def unity_english_files(root):
-    """في ملفات اللعبة نسخة إنجليزية باسم اللغة بجانب لغة أخرى (‎.../text/en و‎.../text/ko). أسماء فقط، بلا فتح ملفات.
-    أثبت من عدّ الجمل: نصوص Digimon Survive المقروءة 213 ومعظمها ياباني، وقصتها الإنجليزية في حزم لا تُقرأ."""
-    data_dir = _uf_data_dir(root)[1]
-    if not data_dir or not os.path.isdir(data_dir):
-        return False
-    en = other = False
-    for dp, dns, fns in os.walk(data_dir):
-        dns[:] = [d for d in dns if d not in ("Managed", "il2cpp_data", "MonoBleedingEdge", "Plugins", BACKUP_DIR)]
-        for n in dns + fns:
-            seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", n.lower())
-            en = en or bool(UF_EN_SEG.match(seg))
-            other = other or bool(UF_LANG_SEG.match(seg))
-        if en and other:
-            return True
-    return False
-
-
-def xunity_fix_source(root):
-    """تعريب سابق اختار لغة آسيوية للعبة فيها نسخة إنجليزية: ترجع الإنجليزية قبل التشغيل، بلا إعادة تعريب."""
-    p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
-    try:
-        cur = re.search(r"(?m)^FromLanguage=(\S*)", _read_text(p)[0])
-    except OSError:
-        return False
-    return bool(cur and cur.group(1) in UF_CJK_LANGS and unity_english_files(root) and xunity_set_source(root, "en"))
 
 
 def english_version_only(texts, log=print):

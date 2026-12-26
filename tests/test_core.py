@@ -3747,45 +3747,28 @@ class GameSourceLanguage(unittest.TestCase):
         self.assertEqual(self._extract({"a.bundle": self.EN + self.JA + self.ZH}), self.EN)
         self.assertEqual(self._extract({"a.bundle": self.EN, "text/ja/b.bundle": self.JA}), self.EN)
 
-    def test_english_ui_keeps_english_source(self):
-        # Digimon Survive (تقرير 5.140.1): نصوص ملفاتها يابانية في معظمها، لكن اللاعب يلعبها بالإنجليزية.
-        # FromLanguage=ja جعل XUnity يتجاهل الإنجليزي ("New Game" وغيرها بقيت بلا ترجمة)
-        self.assertIsNone(APP.cjk_main_lang(self.EN[:120] + self.JA * 3))
-        self.assertEqual(APP.cjk_main_lang(self.JA * 3 + ["Start Game", "Load"]), "ja")  # قائمتان لا تكفيان
-
-    def test_english_files_keep_english_source(self):
-        # Digimon Survive (تقرير 5.147.0، «لم تحل حتى هذه اللحظة»): نصوص ملفاتها المقروءة 213 فقط ومعظمها ياباني،
-        # فشرط «مئة جملة إنجليزية» لا يتحقق أبداً وبقيت FromLanguage=ja والقوائم الإنجليزية بلا ترجمة.
-        # الدليل الثابت: في ملفاتها نسخة إنجليزية باسم اللغة (‎.../text/en بجانب ‎.../text/ko)
-        g = tempfile.mkdtemp(prefix="xu-en-")
-        d = os.path.join(g, "Game_Data", "StreamingAssets", "script", "text")
-        for k in ("en", "ko", "zh_tw"):
-            os.makedirs(os.path.join(d, k))
-            _write(os.path.join(d, k, "story"), "x")
-        open(os.path.join(g, "Game.exe"), "wb").write(b"MZ")
-        p = os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini")
-        os.makedirs(os.path.dirname(p))
-        _write(p, "[General]\nLanguage=ar\nFromLanguage=ja\n")
-        self.assertTrue(APP.unity_english_files(g))
-        self.assertTrue(APP.xunity_fix_source(g))  # تعريب قديم: يُصلح قبل التشغيل بلا إعادة تعريب
-        self.assertIn("FromLanguage=en\n", _read(p))
-        self.assertFalse(APP.xunity_fix_source(g))
-        shutil.rmtree(os.path.join(d, "en"))
-        _write(p, "[General]\nLanguage=ar\nFromLanguage=ja\n")
-        self.assertFalse(APP.unity_english_files(g))  # لعبة يابانية بلا نسخة إنجليزية: تبقى ja
-        self.assertFalse(APP.xunity_fix_source(g))
-        self.assertIn("FromLanguage=ja\n", _read(p))
-        shutil.rmtree(g, ignore_errors=True)
-
-    def test_live_plugin_source(self):
-        self.assertEqual([APP.cjk_main_lang(x) for x in (self.JA, self.ZH, self.EN + self.JA[:50])], ["ja", "zh", None])
+    def test_live_plugin_translates_any_language(self):
+        # Digimon Survive (تقريران، «لم تحل»): منذ 5.116.0 يخمّن البرنامج لغة اللعبة لـ XUnity. خمّن اليابانية، وXUnity
+        # لا يرسل للترجمة إلا نصاً فيه حروف FromLanguage (LanguageHelper.LanguageSymbolChecks)، فكل الإنجليزي بقي
+        # بلا ترجمة. قبل 5.116.0 كانت "en" دائماً فتُهمل اليابانية. الأصل: لا تخمين. "auto" في XUnity = كل نص
+        # يُرسل، وخادمنا المحلي هو من يعرف اللغة ويترجم.
+        for gone in ("cjk_main_lang", "unity_english_files", "xunity_fix_source", "xunity_set_source"):
+            self.assertFalse(hasattr(APP, gone), gone + ": تخمين اللغة يجب أن يزول لا أن يُرقَّع")
         g = tempfile.mkdtemp(prefix="xu-")
         p = os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini")
         os.makedirs(os.path.dirname(p))
-        _write(p, "[General]\nLanguage=ar\nFromLanguage=en\n")
-        self.assertTrue(APP.xunity_set_source(g, "ja"))
-        self.assertIn("\nLanguage=ar\nFromLanguage=ja\n", _read(p))
+        for old in ("ja", "en", "zh"):  # تعريب سابق بأي تخمين: يُصحَّح قبل التشغيل بلا إعادة تعريب
+            _write(p, "[General]\nLanguage=ar\nFromLanguage=%s\n" % old)
+            self.assertTrue(APP.xunity_source_auto(g))
+            self.assertIn("\nLanguage=ar\nFromLanguage=auto\n", _read(p))
+        self.assertFalse(APP.xunity_source_auto(g))
+        self.assertFalse(APP.xunity_source_auto(os.path.join(g, "none")))
         shutil.rmtree(g, ignore_errors=True)
+        # "auto" يرسل كل شيء: ما ليس كلاماً (أرقام، رموز، عربي، بيانات) يرجع كما هو بلا طلب ترجمة
+        for t in ("", "  ", "12/30", "100%", "★★★", "مرحبا", "Autosave-133616", "x"):
+            self.assertTrue(APP.live_skip_text(t), t)
+        for t in ("New Game", "Load", "はじめから", "設定", "게임 시작"):
+            self.assertFalse(APP.live_skip_text(t), t)
 
 
 class OpenFiles(unittest.TestCase):

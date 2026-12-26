@@ -43,6 +43,7 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 PATCH_NOTES = [
     {"v": "5.148.1", "date": "2026-12-26", "items": [
         "نافذتان صغيرتان طافيتان («العب» وبطاقة الملاحظات) فوق البرنامج: كانتا تظهران إن فشل فتح صفحة لعبة في منتصفه. صارت الصفحة تُفتح كاملة أو تبقى السابقة كما هي.",
+        "ألعاب Unity (مثل Digimon Survive): الترجمة أثناء اللعب صارت تترجم أي نص تعرضه اللعبة بأي لغة. كان البرنامج يخمّن لغة اللعبة منذ 5.116.0، وإن أخطأ التخمين بقيت اللغة الأخرى بلا ترجمة. أُزيل التخمين كله، ويُصحَّح إعداد الألعاب المعرّبة عند تشغيلها بلا إعادة تعريب.",
         "خطأ «Too many open files» على ماك: رُفع حد الملفات المفتوحة للبرنامج، وصار يسجّل ما المفتوح إن كثر ليُعرف مصدره.",
     ]},
     {"v": "5.148.0", "date": "2026-12-26", "items": [
@@ -13300,7 +13301,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     cfg = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
     _set_ini(cfg, {
         "Service": {"Endpoint": "CustomTranslate", "FallbackEndpoint": ""},
-        "General": {"Language": "ar", "FromLanguage": source_lang if source_lang and source_lang != "auto" else "en"},
+        # auto: الإضافة ترسل كل نص مهما كانت لغته، والخادم المحلي يعرف اللغة (xunity_source_auto)
+        "General": {"Language": "ar", "FromLanguage": "auto"},
         # الخادم محلي على نفس الجهاز: لا داعي لتأخير XUnity بين الطلبات ولا لحماية الإغراق (كانت تبطئ كل جملة)
         "Custom": {"Url": "http://127.0.0.1:%d/translate" % LIVE_PORT, "EnableShortDelay": "True",
                    "DisableSpamChecks": "True"},
@@ -14482,60 +14484,20 @@ def text_lang(s):
     return n[0][1] if n[0][0] >= 2 and n[0][0] > n[1][0] else None
 
 
-def cjk_main_lang(texts):
-    """لغة لعبة نصوصها آسيوية في معظمها: ja أو ko أو zh، وإلا None."""
-    c = [s for s in texts if UF_CJK.search(s)]
-    if len(c) < 40 or len(c) < 0.6 * len(texts):
-        return None
-    # فيها نسخة إنجليزية حقيقية (جمل لا قوائم): اللاعب يلعبها بالإنجليزية غالباً، وFromLanguage آسيوية تجعل
-    # XUnity يتجاهل الإنجليزي (Digimon Survive: «New Game» وكل القوائم بقيت بلا ترجمة)
-    if sum(1 for s in texts if text_lang(s) == "en") >= 100:
-        return None
-    n = [_cjk_script(s) for s in c]
-    return next((k for k in ("ja", "ko") if n.count(k) > 0.3 * len(c)), "zh")
-
-
-def xunity_set_source(root, lang):
-    """لغة اللعبة لإضافة الترجمة أثناء اللعب (كانت الإنجليزية دائماً في الوضع التلقائي)."""
+def xunity_source_auto(root):
+    """إضافة الترجمة أثناء اللعب تترجم أي نص تعرضه اللعبة، بأي لغة: FromLanguage=auto.
+    XUnity لا يرسل للترجمة إلا نصاً فيه حروف FromLanguage (‎"ja" = ياباني فقط، ‎"en" = لاتيني فقط، ‎"auto" = الكل).
+    كان البرنامج يخمّن لغة اللعبة من نصوص ملفاتها، وأي تخمين يُسكت لغة: Digimon Survive خُمّنت يابانية فبقيت
+    قوائمها الإنجليزية بلا ترجمة. الخادم المحلي هو من يعرف لغة كل نص، لا إعداد الإضافة.
+    يعيد True إن غيّر إعداد تعريب سابق."""
     p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
-    if not lang or not os.path.isfile(p):
+    if not os.path.isfile(p):
         return False
     txt, bom = _read_text(p)
-    new = re.sub(r"(?m)^FromLanguage=.*$", "FromLanguage=" + lang, txt)
+    new = re.sub(r"(?m)^FromLanguage=.*$", "FromLanguage=auto", txt)
     if new != txt:
         _write_text(p, new, bom)
     return new != txt
-
-
-UF_EN_SEG = re.compile(r"^(en|en_us|en_gb|eng|english)$", re.I)
-
-
-def unity_english_files(root):
-    """في ملفات اللعبة نسخة إنجليزية باسم اللغة بجانب لغة أخرى (‎.../text/en و‎.../text/ko). أسماء فقط، بلا فتح ملفات.
-    أثبت من عدّ الجمل: نصوص Digimon Survive المقروءة 213 ومعظمها ياباني، وقصتها الإنجليزية في حزم لا تُقرأ."""
-    data_dir = _uf_data_dir(root)[1]
-    if not data_dir or not os.path.isdir(data_dir):
-        return False
-    en = other = False
-    for dp, dns, fns in os.walk(data_dir):
-        dns[:] = [d for d in dns if d not in ("Managed", "il2cpp_data", "MonoBleedingEdge", "Plugins", BACKUP_DIR)]
-        for n in dns + fns:
-            seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", n.lower())
-            en = en or bool(UF_EN_SEG.match(seg))
-            other = other or bool(UF_LANG_SEG.match(seg))
-        if en and other:
-            return True
-    return False
-
-
-def xunity_fix_source(root):
-    """تعريب سابق اختار لغة آسيوية للعبة فيها نسخة إنجليزية: ترجع الإنجليزية قبل التشغيل، بلا إعادة تعريب."""
-    p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
-    try:
-        cur = re.search(r"(?m)^FromLanguage=(\S*)", _read_text(p)[0])
-    except OSError:
-        return False
-    return bool(cur and cur.group(1) in UF_CJK_LANGS and unity_english_files(root) and xunity_set_source(root, "en"))
 
 
 def english_version_only(texts, log=print):
@@ -18814,7 +18776,7 @@ class LiveServer:
                 text = (qs.get("text") or [""])[0]
                 if u.path == "/ping":
                     body, code = b"ok", 200
-                elif not text.strip() or has_arabic(text) or is_button_token(text):
+                elif live_skip_text(text):
                     body, code = text.encode("utf-8"), 200
                 else:
                     try:
@@ -19186,6 +19148,12 @@ BUTTON_TOKEN_RE = re.compile(r"^(?:[A-Z]|[LR][1-3]|[LR][BTS]|Z[LR]|SL|SR|LSB|RSB
 _DATA_IDENT_RE = re.compile(r"^[\w.\-:/\\]+$")
 _DATA_DATE_RE = re.compile(r"^\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[ T,]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?)?$")
 _DATA_TIME_RE = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?$")
+
+
+def live_skip_text(t):
+    """نص لا يُطلب له ترجمة أثناء اللعب: فارغ، عربي، بلا حروف (أرقام ورموز)، زر، أو بيانات. يرجع للعبة كما هو."""
+    return (not (t or "").strip() or has_arabic(t) or not re.search(r"[^\W\d_]", t) or is_button_token(t)
+            or is_data_text(t))
 
 
 def is_data_text(s):
@@ -32551,9 +32519,6 @@ def arabize_game(folder, cfg, cb):
                 prefill = unity_assets_extract(info["root"], cb.log, src_lang, cb.progress, write_index=False)
             except Exception as e:  # noqa
                 cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
-        if (src_lang or "auto") == "auto":
-            # لغة آسيوية اختيرت تلقائياً في تعريب سابق ثم ظهرت نسخة إنجليزية: ترجع "en" (الافتراضي في الوضع التلقائي)
-            xunity_set_source(info["root"], (not unity_english_files(info["root"]) and cjk_main_lang(prefill or offline)) or "en")
         keys, mem = unity_load(info)
         if prefill:
             ks = set(keys)
@@ -46593,7 +46558,7 @@ def qt_gui():
                     pass
                 try:  # تسريع الترجمة أثناء اللعب للألعاب المعرّبة سابقاً
                     _r = detect_game(p).get("root") or p
-                    xunity_fix_source(_r)  # لغة آسيوية من تعريب قديم للعبة فيها نسخة إنجليزية: قوائمها كانت بلا ترجمة
+                    xunity_source_auto(_r)  # تعريب سابق خمّن لغة اللعبة فأسكت غيرها: يُصحَّح بلا إعادة تعريب
                     _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
                     if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                               errors="replace").read():
@@ -58091,7 +58056,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 355), ('core/telemetry.py', 636), ('core/safe_archive.py', 890), ('core/arabic_text.py', 1037), ('engines/formats_basic.py', 1512), ('engines/renpy_qsp_formats.py', 2036), ('engines/rgss_formats.py', 2776), ('engines/twine_tyrano_godot_formats.py', 3982), ('engines/more_engines.py', 4371), ('engines/web_story.py', 5133), ('engines/gamemaker.py', 5358), ('engines/system4.py', 5938), ('engines/electron_js.py', 6359), ('engines/pgmmv.py', 6817), ('translation/translator.py', 7157), ('engines/presets_detect.py', 8121), ('engines/html_unreal_wolf.py', 8598), ('engines/godot_kirikiri.py', 10291), ('engines/artemis.py', 11113), ('engines/libgdx_java.py', 11439), ('platform/install_patches.py', 12126), ('engines/unity_infile.py', 13327), ('engines/fonts_live_hooks.py', 15342), ('engines/renpy_runtime.py', 16996), ('engines/renpy_web.py', 18001), ('translation/original_mode.py', 18105), ('translation/names_live_server.py', 18254), ('translation/controller.py', 18863), ('library/library.py', 19914), ('library/covers_sgdb.py', 20927), ('library/youtube.py', 22040), ('library/versions_discovery.py', 22182), ('library/stores.py', 22768), ('library/steam_agent.py', 23910), ('library/storage.py', 24088), ('library/downloads.py', 24280), ('library/steamcmd.py', 24908), ('library/dl_engine.py', 25221), ('library/game_versions.py', 25656), ('library/shops.py', 25834), ('runners/wine_nwjs.py', 26411), ('runners/wine_packages.py', 27383), ('runners/graphics.py', 27845), ('runners/wine_base.py', 28014), ('runners/steam_windows.py', 28132), ('runners/qsp_mkxp.py', 28838), ('runners/godot_runner.py', 30185), ('runners/love_nw_runner.py', 30327), ('runners/electron_runner.py', 30508), ('support/reports.py', 30625), ('support/fd_watch.py', 31440), ('launch/plan.py', 31528), ('launch/needs.py', 31752), ('launch/session.py', 31810), ('launch/profile.py', 31884), ('launch/fallback.py', 31997), ('engines/renpy_sdk_xunity.py', 32035), ('translation/arabize_game.py', 32485), ('screen/screen_core.py', 32961), ('ui/cli.py', 35175), ('ui/tk_gui.py', 35245), ('ui/design_tokens.py', 35810), ('ui/nav_map.py', 35859), ('ui/qt_config.py', 35890), ('ui/qt_start.py', 36407), ('ui/widgets_basic.py', 36596), ('ui/widgets_pages.py', 38593), ('bigscreen/big_shelf.py', 40447), ('ui/screen_overlay.py', 40765), ('ui/web_portal.py', 41624), ('ui/main_window.py', 41675), ('bigscreen/main_bigscreen.py', 42018), ('ui/main_library.py', 42160), ('ui/main_game_page.py', 42954), ('ui/main_game_layouts.py', 43890), ('ui/main_game_settings.py', 44020), ('ui/main_game_quality.py', 44131), ('ui/main_operations.py', 44296), ('ui/main_downloads.py', 45577), ('ui/main_game_update.py', 46272), ('ui/main_play.py', 46525), ('ui/launch_panel.py', 47436), ('ui/main_screen.py', 47525), ('update/main_update.py', 48207), ('ui/main_accounts_media.py', 48352), ('ui/main_stores.py', 49157), ('ui/main_shops.py', 50423), ('ui/main_web.py', 51092), ('ui/main_pages.py', 51361), ('ui/main_settings_extra.py', 52486), ('ui/main_nav.py', 53050), ('ui/main_jobs.py', 53295), ('ui/main_editor.py', 54095), ('ui/main_shared.py', 54475), ('bigscreen/gamepad.py', 54801), ('ui/qt_run.py', 56029), ('update/runtime_update.py', 56208), ('update/web_helper.py', 56448), ('update/sync.py', 56987), ('library/shared_library.py', 57217), ('update/icons.py', 57633), ('update/launch.py', 58095)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 356), ('core/telemetry.py', 637), ('core/safe_archive.py', 891), ('core/arabic_text.py', 1038), ('engines/formats_basic.py', 1513), ('engines/renpy_qsp_formats.py', 2037), ('engines/rgss_formats.py', 2777), ('engines/twine_tyrano_godot_formats.py', 3983), ('engines/more_engines.py', 4372), ('engines/web_story.py', 5134), ('engines/gamemaker.py', 5359), ('engines/system4.py', 5939), ('engines/electron_js.py', 6360), ('engines/pgmmv.py', 6818), ('translation/translator.py', 7158), ('engines/presets_detect.py', 8122), ('engines/html_unreal_wolf.py', 8599), ('engines/godot_kirikiri.py', 10292), ('engines/artemis.py', 11114), ('engines/libgdx_java.py', 11440), ('platform/install_patches.py', 12127), ('engines/unity_infile.py', 13329), ('engines/fonts_live_hooks.py', 15304), ('engines/renpy_runtime.py', 16958), ('engines/renpy_web.py', 17963), ('translation/original_mode.py', 18067), ('translation/names_live_server.py', 18216), ('translation/controller.py', 18825), ('library/library.py', 19882), ('library/covers_sgdb.py', 20895), ('library/youtube.py', 22008), ('library/versions_discovery.py', 22150), ('library/stores.py', 22736), ('library/steam_agent.py', 23878), ('library/storage.py', 24056), ('library/downloads.py', 24248), ('library/steamcmd.py', 24876), ('library/dl_engine.py', 25189), ('library/game_versions.py', 25624), ('library/shops.py', 25802), ('runners/wine_nwjs.py', 26379), ('runners/wine_packages.py', 27351), ('runners/graphics.py', 27813), ('runners/wine_base.py', 27982), ('runners/steam_windows.py', 28100), ('runners/qsp_mkxp.py', 28806), ('runners/godot_runner.py', 30153), ('runners/love_nw_runner.py', 30295), ('runners/electron_runner.py', 30476), ('support/reports.py', 30593), ('support/fd_watch.py', 31408), ('launch/plan.py', 31496), ('launch/needs.py', 31720), ('launch/session.py', 31778), ('launch/profile.py', 31852), ('launch/fallback.py', 31965), ('engines/renpy_sdk_xunity.py', 32003), ('translation/arabize_game.py', 32453), ('screen/screen_core.py', 32926), ('ui/cli.py', 35140), ('ui/tk_gui.py', 35210), ('ui/design_tokens.py', 35775), ('ui/nav_map.py', 35824), ('ui/qt_config.py', 35855), ('ui/qt_start.py', 36372), ('ui/widgets_basic.py', 36561), ('ui/widgets_pages.py', 38558), ('bigscreen/big_shelf.py', 40412), ('ui/screen_overlay.py', 40730), ('ui/web_portal.py', 41589), ('ui/main_window.py', 41640), ('bigscreen/main_bigscreen.py', 41983), ('ui/main_library.py', 42125), ('ui/main_game_page.py', 42919), ('ui/main_game_layouts.py', 43855), ('ui/main_game_settings.py', 43985), ('ui/main_game_quality.py', 44096), ('ui/main_operations.py', 44261), ('ui/main_downloads.py', 45542), ('ui/main_game_update.py', 46237), ('ui/main_play.py', 46490), ('ui/launch_panel.py', 47401), ('ui/main_screen.py', 47490), ('update/main_update.py', 48172), ('ui/main_accounts_media.py', 48317), ('ui/main_stores.py', 49122), ('ui/main_shops.py', 50388), ('ui/main_web.py', 51057), ('ui/main_pages.py', 51326), ('ui/main_settings_extra.py', 52451), ('ui/main_nav.py', 53015), ('ui/main_jobs.py', 53260), ('ui/main_editor.py', 54060), ('ui/main_shared.py', 54440), ('bigscreen/gamepad.py', 54766), ('ui/qt_run.py', 55994), ('update/runtime_update.py', 56173), ('update/web_helper.py', 56413), ('update/sync.py', 56952), ('library/shared_library.py', 57182), ('update/icons.py', 57598), ('update/launch.py', 58060)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

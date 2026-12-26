@@ -1176,7 +1176,8 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
     cfg = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
     _set_ini(cfg, {
         "Service": {"Endpoint": "CustomTranslate", "FallbackEndpoint": ""},
-        "General": {"Language": "ar", "FromLanguage": source_lang if source_lang and source_lang != "auto" else "en"},
+        # auto: الإضافة ترسل كل نص مهما كانت لغته، والخادم المحلي يعرف اللغة (xunity_source_auto)
+        "General": {"Language": "ar", "FromLanguage": "auto"},
         # الخادم محلي على نفس الجهاز: لا داعي لتأخير XUnity بين الطلبات ولا لحماية الإغراق (كانت تبطئ كل جملة)
         "Custom": {"Url": "http://127.0.0.1:%d/translate" % LIVE_PORT, "EnableShortDelay": "True",
                    "DisableSpamChecks": "True"},
