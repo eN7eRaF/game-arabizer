@@ -351,6 +351,35 @@ def _steamwin_manifest(appid):
         return {}
 
 
+def steamwin_staged(appid):
+    """ما كتبه ستيم حتى الآن في مجلد تنزيل اللعبة (steamapps/downloading/<appid>)، بالبايت المحجوز على القرص:
+    ستيم ينشئ الملف الكبير بحجمه الكامل ثم يملؤه، فحجم الملف لا يدل على شيء والمحجوز يدل."""
+    total, stack = 0, [os.path.join(steamwin_library(), "steamapps", "downloading", str(appid))]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.is_file(follow_symlinks=False):
+                        st = e.stat(follow_symlinks=False)
+                        blocks = getattr(st, "st_blocks", None)
+                        total += blocks * 512 if blocks is not None else st.st_size
+        except OSError:
+            pass
+    return total
+
+
+def steamwin_progress(st, staged):
+    """(المحمّل، الكل) بالبايت. ستيم لا يحدّث BytesDownloaded في appmanifest أثناء التحميل (على جهاز المستخدم بقي
+    3.9 ميغا وستيم نزّل غيغات)، فنأخذ نسبة ما كُتب فعلاً (staged من BytesToStage) ونعرضها على حجم التحميل."""
+    num = lambda k: int(st.get(k) or 0) if str(st.get(k) or "0").isdigit() else 0  # noqa: E731
+    a, b, s = num("BytesDownloaded"), num("BytesToDownload"), num("BytesToStage") or num("StagingSize")
+    if b and s and staged:
+        a = max(a, min(b, b * min(staged, s) // s))
+    return a, b
+
+
 def steamwin_restart_for_downloads():
     """ستيم يقرأ طلبات التحميل الجديدة عند تشغيله: يُغلق إن كان مفتوحاً ثم يُفتح مخفياً."""
     steamwin_shutdown()
@@ -373,8 +402,8 @@ def steamwin_download(j, stop, progress=None, log=print):
         if stop():
             raise DlStopped()
         st = _steamwin_manifest(appid)
-        a, b = int(st.get("BytesDownloaded") or 0), int(st.get("BytesToDownload") or 0)
-        if st.get("StateFlags") == "4" and (not b or a >= b):
+        a, b = steamwin_progress(st, steamwin_staged(appid))
+        if st.get("StateFlags") == "4" and (not b or a >= b or int(st.get("BytesDownloaded") or 0) >= b):
             return dest
         if (a, b) != last:
             last, t0 = (a, b), time.time()

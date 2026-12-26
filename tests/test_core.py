@@ -3360,6 +3360,51 @@ class SteamForWindows(unittest.TestCase):
         self.assertEqual(out, dest)
         self.assertIn((100, 300), seen)
 
+    def test_progress_follows_what_steam_wrote_not_the_stale_manifest(self):
+        """DRAGON QUEST III على جهاز المستخدم: البرنامج يعرض «3.9 MB / 14.5 GB» وستيم نزّل 2.4 GB. ستيم لا يحدّث
+        BytesDownloaded في appmanifest أثناء التحميل (بقي 4059888 دقائق)؛ ما يكتبه فعلاً في
+        steamapps/downloading/<appid> هو التقدّم الحي، منسوباً إلى BytesToStage."""
+        man = {"BytesDownloaded": "4059888", "BytesToDownload": "15613785632", "BytesToStage": "16388786600"}
+        a, b = APP.steamwin_progress(man, 8194393300)  # نصف ما سيُكتب
+        self.assertEqual(b, 15613785632)
+        self.assertAlmostEqual(a / b, 0.5, places=3)
+        self.assertEqual(APP.steamwin_progress(man, 0), (4059888, 15613785632))
+        self.assertEqual(APP.steamwin_progress(man, 99 ** 9)[0], 15613785632)  # لا يتجاوز الكل
+        self.assertEqual(APP.steamwin_progress({"BytesDownloaded": "500", "BytesToDownload": "1000"}, 10 ** 6), (500, 1000))
+        self.assertEqual(APP.steamwin_progress({}, 10 ** 6), (0, 0))
+        d = os.path.join(self.lib, "steamapps", "downloading", "2701660", "Game", "Paks")
+        os.makedirs(d)
+        for n, size in (("a.pak", 300000), ("b.pak", 200000)):
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b"x" * size)
+        got = APP.steamwin_staged("2701660")
+        self.assertTrue(500000 <= got <= 500000 + 2 * 65536, got)
+        self.assertEqual(APP.steamwin_staged("1"), 0)
+
+    def test_download_reports_live_progress(self):
+        dest = os.path.join(HOME, "Games", "Steam", "DQ3")
+        APP.steamwin_queue_download(dest, "2701660", "DQ3")
+        mp = os.path.join(self.lib, "steamapps", "appmanifest_2701660.acf")
+        m = APP.vdf_load(open(mp, encoding="utf-8").read())
+        m["AppState"].update(BytesDownloaded="10", BytesToDownload="1000", BytesToStage="2000")
+        open(mp, "w", encoding="utf-8").write(APP.vdf_dump(m))
+        staged, seen = [0, 500, 1000, 1500], []
+
+        def sleep(t):
+            if len(staged) > 1:
+                staged.pop(0)
+            else:
+                m["AppState"].update(StateFlags="4", BytesDownloaded="1000")
+                open(mp, "w", encoding="utf-8").write(APP.vdf_dump(m))
+        with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
+                mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
+                mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
+                mock.patch.object(APP, "steamwin_staged", lambda appid: staged[0]), \
+                mock.patch.object(APP.time, "sleep", sleep):
+            APP.steamwin_download({"id": "2701660", "title": "DQ3", "dest": dest}, lambda: False,
+                                  lambda a, b: seen.append((a, b)))
+        self.assertEqual(seen, [(10, 1000), (250, 1000), (500, 1000), (750, 1000)])
+
     def test_download_needs_steam_login(self):
         with mock.patch.object(APP, "steamwin_logged_in", lambda: ""):
             with self.assertRaises(APP.StoreError) as cm:
