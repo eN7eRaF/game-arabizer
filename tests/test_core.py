@@ -719,6 +719,13 @@ class ProtonOverride(unittest.TestCase):
         with open(os.path.join(mods, "mods.txt"), encoding="utf-8-sig") as f:
             t = f.read()
         self.assertIn("ArabizerLive : 1", t)
+        with open(os.path.join(b, "UE4SS-settings.ini"), encoding="utf-8") as f:
+            ini = f.read()
+        # DRAGON QUEST III على جهاز المستخدم: سبعة توقفات في خطاف LoadMap (يقرأ عنواناً فارغاً)، وهو يُركَّب دائماً،
+        # ومفتاح إطفائه غير مكتوب في ملف إعدادات UE4SS 3.0.1 فيُضاف تحت [Hooks]
+        self.assertRegex(ini, r"(?m)^\[Hooks\]\n(?:.*\n)*?HookLoadMap = 0$")
+        self.assertEqual(ini.count("HookLoadMap"), 1)
+        self.assertFalse(APP.ue_live_profile_existing(game))  # مرة واحدة
         for m in ("CheatManagerEnablerMod", "ConsoleEnablerMod", "BPModLoaderMod", "Keybinds"):
             self.assertIn("%s : 0" % m, t)
         with open(os.path.join(b, "UE4SS-settings.ini"), encoding="utf-8") as f:
@@ -772,25 +779,29 @@ class ProtonOverride(unittest.TestCase):
         _write(own, "info:  Game: DQ3.exe\n")
         _write(sw, line % "Other Game")  # لعبة أخرى توقفت في سجل ستيم المشترك
         self.assertFalse(APP.ue_live_crash_guard(game))
-        _write(sw, line % "Other Game" + "info:  Game: DQ3.exe\n" + line % "DQ3 Remake")
-        os.utime(sw, (_t.time() - 500, _t.time() - 500))  # قبل تثبيت الإضافة: لا يُحسب
+        _write(own, "info:  Game: DQ3.exe\n" + line % "DQ3 Remake")  # سجلها الخاص (تشغيل مباشر): كله لها
+        os.utime(own, (_t.time() - 500, _t.time() - 500))  # قبل تثبيت الإضافة: لا يُحسب
         self.assertFalse(APP.ue_live_crash_guard(game))
-        os.utime(sw, None)
+        os.utime(own, None)
         self.assertTrue(APP.ue_live_crash_guard(game))
         self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
         os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
-        # سجل ستيم كما هو على جهاز المستخدم: DXVK يكتب اسم الملف التنفيذي فقط، بلا مسار
-        dx = "info:  Game: %s\ninfo:  DXVK: v1.10.3\ninfo:  Game: CrashReportClient.exe\n"
-        _write(sw, dx % "Other.exe" + "info:  Game: DQ3.exe\n")
+        _write(own, "info:  Game: DQ3.exe\n")
+        # سجل ستيم مشترك وبلا توقيت: التوقف يُحسب لهذه اللعبة فقط بعد علامة تشغيلها، والعلامة تحمل وقتها.
+        # جهاز المستخدم 5.151.3: توقفان قديمان بقيا في ذيل السجل، فأوقف الحارس الإضافة في كل تشغيل بعد تثبيتها من جديد.
+        now = int(_t.time())
+        crash = "info:  Game: CrashReportClient.exe\n"
+        _write(sw, "[arabizer] applaunch 1 Other Game @%d\n" % now + crash + "[arabizer] applaunch 2 DQ3 Remake @%d\n" % now)
         self.assertFalse(APP.ue_live_crash_guard(game))
-        _write(sw, dx % "Other.exe" + dx % "DQ3.exe")
+        _write(sw, "[arabizer] applaunch 2 DQ3 Remake @%d\n" % (now - 500) + crash
+               + "[arabizer] applaunch 2 DQ3 Remake @%d\ninfo:  fine\n" % now)
+        self.assertFalse(APP.ue_live_crash_guard(game))  # التوقف قبل تثبيت الإضافة الحالي
+        _write(sw, "[arabizer] applaunch 2 DQ3 Remake\n" + crash)
+        self.assertFalse(APP.ue_live_crash_guard(game))  # علامة 5.151.3 بلا وقت: لا يُعرف متى
+        _write(sw, "[arabizer] applaunch 2 DQ3 Remake @%d\n" % now + crash)
         self.assertTrue(APP.ue_live_crash_guard(game))
-        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
-        # وعلامة التشغيل التي نكتبها الآن (تعمل مع أي طريقة رسوميات)
-        _write(sw, "[arabizer] applaunch 1 Other Game\nwine: x CrashReportClient.exe\n[arabizer] applaunch 2 DQ3 Remake\n")
-        self.assertFalse(APP.ue_live_crash_guard(game))
-        _write(sw, "[arabizer] applaunch 2 DQ3 Remake\nwine: x CrashReportClient.exe\n")
-        self.assertTrue(APP.ue_live_crash_guard(game))
+        # طلب المستخدم 2026-12-26: ترجمة الشاشة لا تُفعَّل تلقائياً؛ يشغّلها اللاعب من زرها
+        self.assertFalse((APP.lib_get(game) or {}).get("screen_tr"))
         self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
         os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
         os.remove(sw)
