@@ -38,6 +38,11 @@ def play(self, p, skip_upd=False, part_ok=False):
                 self.start_job(p)
                 return
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+    try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
+        for _br in find_backups(p):
+            orig_left_recover(_br)
+    except Exception:  # noqa
+        pass
     if e.get("engine") == "unreal":  # إعداد UE4SS الآمن لتثبيتات قبل 5.66.4 (منع توقف اللعبة عند التشغيل)
         try:
             _ur = detect_game(p).get("root") or p

@@ -3771,6 +3771,61 @@ class GameSourceLanguage(unittest.TestCase):
             self.assertFalse(APP.live_skip_text(t), t)
 
 
+class OriginalModeNestedFolders(unittest.TestCase):
+    """صورة المستخدم (5.148.0): Niplheim's Hunter (WOLF) «Failed to read database file SysDataBase.dat» بعد «بلغتها
+    الأصلية» ثم «بالعربية». على جهازه: Data/BasicData فيه 4 ملفات فقط، والباقي في ‎.arabizer_arabic_left_…/added‎."""
+
+    def _game(self):
+        g = tempfile.mkdtemp(prefix="origwolf-")
+        b = os.path.join(g, APP.BACKUP_DIR)
+        for rel, txt in (("Data/BasicData/DataBase.dat", "AR"), ("Data/BasicData/SysDatabase.dat", "SYS"),
+                         ("Data/BasicData/icon000.png", "ICON"), ("Data/ArabizerSans.ttf", "FONT")):
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            _write(os.path.join(g, rel), txt)
+        for rel, txt in (("Data/BasicData.wolf", "WOLF"), ("Data/BasicData/DataBase.dat", "ORIG")):
+            os.makedirs(os.path.dirname(os.path.join(b, rel)), exist_ok=True)
+            _write(os.path.join(b, rel), txt)
+        _write(os.path.join(b, "installed.json"), json.dumps(["Data/ArabizerSans.ttf", "Data/BasicData"]))
+        return g, b
+
+    def _tree(self, g):
+        return {os.path.relpath(os.path.join(r, f), g).replace(os.sep, "/"): _read(os.path.join(r, f))
+                for r, _d, fs in os.walk(g) for f in fs if f != "installed.json"}
+
+    ARABIC = {"Data/BasicData/DataBase.dat": "AR", "Data/BasicData/SysDatabase.dat": "SYS", "Data/BasicData/icon000.png": "ICON",
+              "Data/ArabizerSans.ttf": "FONT", "_arabizer_backup/Data/BasicData.wolf": "WOLF",
+              "_arabizer_backup/Data/BasicData/DataBase.dat": "ORIG"}
+
+    def test_round_trip_keeps_every_file(self):
+        g, b = self._game()
+        self.assertEqual(self._tree(g), self.ARABIC)
+        APP._orig_off_one(g)
+        t = self._tree(g)
+        self.assertEqual(t.get("Data/BasicData.wolf"), "WOLF")  # الأصل: الأرشيف وحده، بلا المجلد المفكوك
+        self.assertFalse(os.path.exists(os.path.join(g, "Data", "BasicData")))
+        APP._orig_on_one(g)
+        self.assertEqual(self._tree(g), self.ARABIC)  # رجع كما كان تماماً، ولا مجلد «_left_»
+        self.assertEqual([n for n in os.listdir(g) if n.startswith(APP.ORIG_STASH)], [])
+        shutil.rmtree(g, ignore_errors=True)
+
+    def test_recovers_games_broken_by_old_versions(self):
+        g, b = self._game()
+        left = os.path.join(g, APP.ORIG_STASH + "_left_1798265894")  # الحالة كما على جهاز المستخدم
+        os.makedirs(os.path.join(left, "added", "Data"))
+        os.makedirs(os.path.join(left, "files", "Data", "BasicData"))
+        os.replace(os.path.join(g, "Data", "BasicData"), os.path.join(left, "added", "Data", "BasicData"))
+        os.replace(os.path.join(b, "Data", "BasicData", "DataBase.dat"), os.path.join(left, "added", "Data", "BasicData", "x.tmp"))
+        _write(os.path.join(left, "added", "Data", "BasicData", "DataBase.dat"), "ORIG")
+        os.remove(os.path.join(left, "added", "Data", "BasicData", "x.tmp"))
+        os.makedirs(os.path.join(g, "Data", "BasicData"))
+        _write(os.path.join(g, "Data", "BasicData", "DataBase.dat"), "AR")
+        self.assertTrue(APP.orig_left_recover(g))
+        self.assertEqual(self._tree(g), self.ARABIC)
+        self.assertEqual([n for n in os.listdir(g) if n.startswith(APP.ORIG_STASH)], [])
+        self.assertFalse(APP.orig_left_recover(g))
+        shutil.rmtree(g, ignore_errors=True)
+
+
 class MacWindowShot(unittest.TestCase):
     def test_temp_file_is_not_hidden(self):
         # تقرير Project Ville (5.148.0): «تعذّر تصوير اللعبة: screencapture: cannot write file … shots/.tmp.png»
