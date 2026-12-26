@@ -2878,6 +2878,19 @@ class SteamCmdDownload(unittest.TestCase):
         with mock.patch.object(APP.sys, "platform", "linux"):  # ستيم دك: برنامج ستيم يثبّتها بنفسه (Proton)
             self.assertFalse(APP.steam_needs_windows_copy({"store": "steam", "works": ["windows"]}))
 
+    def test_steamworks_deep_inside_an_unreal_game(self):
+        """DRAGON QUEST III HD-2D Remake على جهاز المستخدم: شُغّلت مباشرة بلا ستيم فتوقفت (ظهر CrashReportClient).
+        Unreal يضع steam_api64.dll في Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64 (ستة مجلدات)، والبحث
+        كان يقف عند أربعة فلم يعرف أنها لعبة ستيم محمية."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        d = os.path.join(root, "Engine", "Binaries", "ThirdParty", "Steamworks", "Steamv151", "Win64")
+        os.makedirs(d)
+        os.makedirs(os.path.join(root, "Game", "Content", "Paks"))
+        self.assertFalse(APP.uses_steamworks(root))
+        open(os.path.join(d, "steam_api64.dll"), "wb").close()
+        self.assertTrue(APP.uses_steamworks(root))
+
     def test_uses_steamworks(self):
         """Koumajou Remilia (Unity + Steamworks.NET): steam_api64.dll في Plugins/x86_64 ← حماية ستيم."""
         root = os.path.join(HOME, "sw", "Koumajou")

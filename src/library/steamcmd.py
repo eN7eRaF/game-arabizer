@@ -64,13 +64,20 @@ def steam_needs_windows_copy(g):
     return sys.platform == "darwin" and g.get("store") == "steam" and "windows" in w and "mac" not in w
 
 
+_STEAMWORKS_FOUND = set()
+
+
 def uses_steamworks(root):
-    """هل اللعبة تستخدم Steamworks (steam_api.dll أو steam_api64.dll)؟ كثير منها يُغلق نفسه بلا برنامج ستيم."""
-    for dp, ds, fs in os.walk(root):
-        if dp[len(root):].count(os.sep) > 4:
-            ds[:] = []
-            continue
+    """هل اللعبة تستخدم Steamworks (steam_api.dll أو steam_api64.dll)؟ كثير منها يُغلق نفسه بلا برنامج ستيم.
+    البحث في المجلد كله: Unreal يضعها على عمق ستة مجلدات (Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64)،
+    وحدّ العمق القديم (أربعة) جعل DRAGON QUEST III تُشغَّل بلا ستيم فتتوقف."""
+    root = os.path.abspath(root)
+    if root in _STEAMWORKS_FOUND:
+        return True
+    for _dp, ds, fs in os.walk(root):
+        ds[:] = [d for d in ds if not d.startswith("_arabizer_")]  # نسخنا الاحتياطية ليست من اللعبة
         if any(f.lower() in ("steam_api.dll", "steam_api64.dll") for f in fs):
+            _STEAMWORKS_FOUND.add(root)
             return True
     return False
 
