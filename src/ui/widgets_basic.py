@@ -413,6 +413,7 @@ class MenuIconizer(QtCore.QObject):
     def eventFilter(self, obj, ev):
         if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QMenu):
             iconize_menu(obj)
+            obj.setToolTipsVisible(True)  # شرح العنصر (setToolTip) كان لا يظهر في القوائم
         return False
 
 def make_icon(name, color="#C9CDD6", size=24):
