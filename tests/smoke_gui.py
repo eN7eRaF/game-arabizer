@@ -2955,6 +2955,35 @@ def drive():
         assert pad.cur is not None, "يد التحكم لم تجد عناصر في صفحة الإعدادات"
         w.go(0)
         yield 500
+        # الأقسام الجديدة بيد التحكم: تبويبات «الترجمة»، وأقسام «إعدادات اللعبة» وزر رجوعها
+        w.go(5)
+        yield 400
+        _c = pad._cands()
+        _tabs = [w.tr_seg.btns[pg_] for pg_, _t in app_mod.TR_TABS]
+        assert all(b_.isVisible() and b_ in _c for b_ in _tabs), "تبويبات «الترجمة» لا تصلها يد التحكم"
+        pad._set(_tabs[1])
+        pad.activate()
+        yield 400
+        assert w.pages.currentIndex() == app_mod.TR_TABS[1][0], "A على تبويب «مراجعة الترجمة» لم يفتحه"
+        w.open_game(renpy)
+        yield 400
+        w.open_game_settings()
+        yield 500
+        assert w.pages.currentIndex() == app_mod.PAGE_GAME_SETTINGS
+        _c = pad._cands()
+        _gb = [b_ for b_ in w.gs_nav.findChildren(QtWidgets.QPushButton, "setNavBtn") if b_.isVisible()]
+        assert len(_gb) >= 3 and all(b_ in _c for b_ in _gb) and w.gs_back in _c, "أقسام إعدادات اللعبة لا تصلها يد التحكم"
+        _k0 = w.gs_key
+        pad._set(_gb[1])
+        pad.activate()
+        yield 400
+        assert _gb[1].isChecked() and w.gs_key != _k0, "A على قسم في إعدادات اللعبة لم يفتحه: %s" % w.gs_key
+        shot(w, "big_game_settings")
+        pad.back()  # B يرجع لصفحة اللعبة، لا للمكتبة
+        yield 500
+        assert w.pages.currentIndex() == 4, "B من إعدادات اللعبة لم يرجع لصفحتها: %d" % w.pages.currentIndex()
+        w.go(0)
+        yield 300
         w.set_big(False)
         yield 600
         assert not w.big_bar.isVisible(), "الخروج من الشاشة الكبيرة لم يعمل"
