@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.147.0"
+VERSION = "5.148.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.148.0", "date": "2026-12-26", "items": [
+        "الإعدادات كلها بشكل واحد: خدمة الترجمة والحسابات وألعاب ويندوز صارت صفوفاً مثل باقي الأقسام (عنوان وشرح، والاختيار في طرف الصف).",
+        "الحسابات: كل منصة في صف بشعارها وحالتها وزر الربط، وأغلفة الألعاب في مجموعة تحتها.",
+        "عناوين المجموعات داخل الإعدادات بمقاس واحد، وشعارات المنصات تتبع المظهر الفاتح والداكن.",
+        "Digimon Survive وما يشبهها: القوائم الإنجليزية بقيت بلا ترجمة بعد الإصلاح السابق، لأنه اعتمد على عدّ الجمل ونصوصها المقروءة قليلة. صار البرنامج يعرف النسخة الإنجليزية من ملفات اللعبة نفسها، ويصلح الإعداد عند تشغيلها بلا إعادة تعريب.",
+        "قائمة اللعبة ← التشغيل: «مكونات ويندوز» بأيقونة مرسومة مثل باقي العناصر، وباسم قصير.",
+    ]},
     {"v": "5.147.0", "date": "2026-12-26", "items": [
         "صفحة اللعبة: الشكل «المدمج» صار الافتراضي، وفيه غلاف اللعبة الصغير بجانب اسمها.",
         "الصور المصغّرة صارت داخل مربع العرض، وتظهر حين تقف بالمؤشر عليه وتختفي حين تبعده. في الشاشة الكبيرة تبقى ظاهرة.",
@@ -14494,6 +14501,37 @@ def xunity_set_source(root, lang):
     if new != txt:
         _write_text(p, new, bom)
     return new != txt
+
+
+UF_EN_SEG = re.compile(r"^(en|en_us|en_gb|eng|english)$", re.I)
+
+
+def unity_english_files(root):
+    """في ملفات اللعبة نسخة إنجليزية باسم اللغة بجانب لغة أخرى (‎.../text/en و‎.../text/ko). أسماء فقط، بلا فتح ملفات.
+    أثبت من عدّ الجمل: نصوص Digimon Survive المقروءة 213 ومعظمها ياباني، وقصتها الإنجليزية في حزم لا تُقرأ."""
+    data_dir = _uf_data_dir(root)[1]
+    if not data_dir or not os.path.isdir(data_dir):
+        return False
+    en = other = False
+    for dp, dns, fns in os.walk(data_dir):
+        dns[:] = [d for d in dns if d not in ("Managed", "il2cpp_data", "MonoBleedingEdge", "Plugins", BACKUP_DIR)]
+        for n in dns + fns:
+            seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", n.lower())
+            en = en or bool(UF_EN_SEG.match(seg))
+            other = other or bool(UF_LANG_SEG.match(seg))
+        if en and other:
+            return True
+    return False
+
+
+def xunity_fix_source(root):
+    """تعريب سابق اختار لغة آسيوية للعبة فيها نسخة إنجليزية: ترجع الإنجليزية قبل التشغيل، بلا إعادة تعريب."""
+    p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    try:
+        cur = re.search(r"(?m)^FromLanguage=(\S*)", _read_text(p)[0])
+    except OSError:
+        return False
+    return bool(cur and cur.group(1) in UF_CJK_LANGS and unity_english_files(root) and xunity_set_source(root, "en"))
 
 
 def english_version_only(texts, log=print):
@@ -32423,7 +32461,7 @@ def arabize_game(folder, cfg, cb):
                 cb.log("تعذرت قراءة ملفات Unity للترجمة المسبقة: %s" % e)
         if (src_lang or "auto") == "auto":
             # لغة آسيوية اختيرت تلقائياً في تعريب سابق ثم ظهرت نسخة إنجليزية: ترجع "en" (الافتراضي في الوضع التلقائي)
-            xunity_set_source(info["root"], cjk_main_lang(prefill or offline) or "en")
+            xunity_set_source(info["root"], (not unity_english_files(info["root"]) and cjk_main_lang(prefill or offline)) or "en")
         keys, mem = unity_load(info)
         if prefill:
             ks = set(keys)
@@ -36831,6 +36869,7 @@ def qt_gui():
         "target": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".5"/>',
         "glass": '<path d="M8 3h8l-.5 7a3.5 3.5 0 0 1-7 0z"/><path d="M12 13.5V20M8 21h8"/>',
         "wrench": '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8z"/>',
+        "puzzle": '<path d="M4 8h4.5a2 2 0 1 1 4 0H17v4.5a2 2 0 1 1 0 4V20H4z"/>',
         "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5M16 5.3l-8 4.5"/>',
         "arrow_up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
         "arrow_down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
@@ -36850,7 +36889,7 @@ def qt_gui():
                   "🖥": "screen", "⛔": "ban", "🎨": "palette", "🎯": "target", "🎮": "gamepad", "⚡": "bolt",
                   "🍷": "glass", "🛠": "wrench", "📦": "package", "⬆": "arrow_up", "🔤": "type", "🩺": "activity",
                   "🧪": "flask", "🗜": "archive", "📄": "file", "🔍": "search", "🃏": "image", "💾": "save",
-                  "＋": "plus", "➕": "plus", "🌍": "share"}
+                  "＋": "plus", "➕": "plus", "🌍": "share", "🧩": "puzzle", "🔧": "wrench", "⬇": "ops"}
 
 
     def iconize_menu(menu):
@@ -36876,6 +36915,7 @@ def qt_gui():
         def eventFilter(self, obj, ev):
             if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QMenu):
                 iconize_menu(obj)
+                obj.setToolTipsVisible(True)  # شرح العنصر (setToolTip) كان لا يظهر في القوائم
             return False
 
     def make_icon(name, color="#C9CDD6", size=24):
@@ -44787,7 +44827,8 @@ def qt_gui():
             if how and how.get("kind") == "win":
                 r.addAction("🍷  اختيار تطبيق تشغيل لعبة ويندوز...", lambda *_: main.choose_runner(p, False))
                 if sys.platform == "darwin" and builtin_ready():
-                    r.addAction("🧩  مكونات ويندوز (DirectX، Visual C++، أصوات MIDI)…", lambda *_: main.wine_packages_pick(p))
+                    r.addAction("🧩  مكونات ويندوز…", lambda *_: main.wine_packages_pick(p)).setToolTip(
+                        "DirectX وVisual C++ وأصوات MIDI: تثبيت ما تحتاجه اللعبة يدوياً")
                 if "gamehub" in detect_runners():
                     r.addAction("📥  إضافة اللعبة إلى GameHub يدوياً", lambda *_: main.add_to_gamehub(p, how["target"]))
 
@@ -46438,6 +46479,7 @@ def qt_gui():
                     pass
                 try:  # تسريع الترجمة أثناء اللعب للألعاب المعرّبة سابقاً
                     _r = detect_game(p).get("root") or p
+                    xunity_fix_source(_r)  # لغة آسيوية من تعريب قديم للعبة فيها نسخة إنجليزية: قوائمها كانت بلا ترجمة
                     _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
                     if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                               errors="replace").read():
@@ -51574,48 +51616,26 @@ def qt_gui():
                 v1.addWidget(b_)
                 b_.clicked.connect(lambda _=False, k=k: self.prov_pick(k))
                 self.prov_radios[k] = b_
-            fw = QtWidgets.QWidget()
-            v1.addWidget(fw)
-            f1 = QtWidgets.QFormLayout(fw)
-            f1.setContentsMargins(0, 8, 0, 0)
-            f1.setSpacing(12)
-            self.f1 = f1
-            f1.addRow("الخدمة:", self.prov)
-            dr = QtWidgets.QHBoxLayout()
-            self.prov_desc = label("", "muted", True)
-            dr.addWidget(self.prov_desc, 1)
+            self.prov.setMinimumWidth(200)
+            self.prov_desc = label("", "setDesc", True)
             self.get_key_btn = button("احصل على مفتاح", "goldLink", lambda: self.open_url(provider_spec(self.cur_prov()).get("url")))
-            dr.addWidget(self.get_key_btn)
-            f1.addRow(dr)
             self.key = QtWidgets.QLineEdit()
             self.key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-            f1.addRow("مفتاح API:", self.key)
+            self.key.setMinimumWidth(240)
             self.region_e = QtWidgets.QLineEdit(cfg.get("region", ""))
-            self.region_e.setPlaceholderText("مثال: westeurope أو uaenorth (اتركه فارغاً للمورد العالمي)")
-            f1.addRow("المنطقة (Region):", self.region_e)
-            mr = QtWidgets.QHBoxLayout()
+            self.region_e.setPlaceholderText("مثال: westeurope")
+            self.region_e.setMinimumWidth(200)
             self.model_cb = QtWidgets.QComboBox()
             self.model_cb.setEditable(True)
-            self.model_cb.setMinimumWidth(120)
-            mr.addWidget(self.model_cb, 1)
-            self.fetch_btn = button("جلب النماذج", None, self.fetch_models, "جلب أحدث النماذج المتاحة من الخدمة")
-            mr.addWidget(self.fetch_btn)
-            self.model_w = QtWidgets.QWidget()
-            self.model_w.setLayout(mr)
-            f1.addRow("النموذج:", self.model_w)
+            self.model_cb.setMinimumWidth(200)
+            self.fetch_btn = button("جلب النماذج", "pillBtn", self.fetch_models, "جلب أحدث النماذج المتاحة من الخدمة")
             self.base_e = QtWidgets.QLineEdit()
             self.base_e.setPlaceholderText("https://.../v1")
-            f1.addRow("عنوان الخدمة:", self.base_e)
+            self.base_e.setMinimumWidth(240)
 
-            # لوحة النماذج المحلية (Ollama)
-            self.local_w = QtWidgets.QFrame()
-            lv = QtWidgets.QVBoxLayout(self.local_w)
-            lv.setContentsMargins(0, 4, 0, 4)
-            ram = total_ram_gb()
-            sug = suggest_local_model()
-            lv.addWidget(label("ذاكرة جهازك: %.0f غيغابايت — النموذج المقترح لك: %s" % (ram, sug), "muted", True))
-            lr = QtWidgets.QHBoxLayout()
+            # النموذج المحلي (Ollama): القائمة طويلة فتأخذ عرض الصف كله تحت عنوانه
             self.local_cb = QtWidgets.QComboBox()
+            sug = suggest_local_model()
             for name, desc, size, need in OLLAMA_CATALOG:
                 self.local_cb.addItem("%s  •  %s  •  %.1f GB  •  يحتاج %d GB ذاكرة" % (name, desc, size, need), name)
             cur_local = (cfg.get("models") or {}).get("ollama") or sug
@@ -51623,16 +51643,30 @@ def qt_gui():
                 self.local_cb.addItem(cur_local, cur_local)
             self.local_cb.setCurrentIndex(max(0, self.local_cb.findData(cur_local)))
             self.local_cb.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
-            lr.addWidget(self.local_cb, 1)
             self.local_btn = button("تثبيت وتجهيز", "accent", lambda: self.install_local())
-            lr.addWidget(self.local_btn)
-            lv.addLayout(lr)
             self.local_pb = ProgressLine(3)
             self.local_pb.hide()
+            self.local_lbl = label("", "setDesc", True)
+            local_box = QtWidgets.QWidget()
+            lv = QtWidgets.QVBoxLayout(local_box)
+            lv.setContentsMargins(0, 0, 0, 0)
+            lv.setSpacing(DS_SPACE[1])
+            lv.addWidget(self.local_cb)
             lv.addWidget(self.local_pb)
-            self.local_lbl = label("", "muted", True)
             lv.addWidget(self.local_lbl)
-            f1.addRow(self.local_w)
+            self.test_lbl = label("يرسل جملة قصيرة للخدمة المختارة ويعرض ردها.", "setDesc", True)
+            rows_ = [
+                (self.prov, self.set_row("الخدمة", self.prov_desc, self.set_ctl(self.get_key_btn, self.prov))),
+                (self.key, self.set_row("مفتاح API", None, self.key)),
+                (self.region_e, self.set_row("المنطقة (Region)", "اتركها فارغة للمورد العالمي.", self.region_e)),
+                (self.model_cb, self.set_row("النموذج", "فارغ: يختار البرنامج نموذجاً مناسباً.", self.set_ctl(self.model_cb, self.fetch_btn))),
+                (self.base_e, self.set_row("عنوان الخدمة", None, self.base_e)),
+                (self.local_cb, self.set_row("النموذج المحلي", "ذاكرة جهازك %.0f غيغابايت، والمقترح لك: %s." % (total_ram_gb(), sug),
+                                             self.local_btn, below=local_box)),
+            ]
+            self.prov_rows = dict(rows_)  # الحقل ← صفه: يظهر ويختفي حسب الخدمة المختارة
+            v1.addWidget(self.set_card([r_ for _w, r_ in rows_] + [
+                self.set_row("اختبار الاتصال", self.test_lbl, button("اختبار", "pillBtn", self.test_conn))]))
 
             self.src_lang = QtWidgets.QComboBox()
             for code, name in [("auto", "تلقائي"), ("en", "الإنجليزية"), ("ja", "اليابانية"), ("zh", "الصينية"),
@@ -51642,11 +51676,6 @@ def qt_gui():
             i = self.src_lang.findData(cfg.get("source_lang", "auto"))
             self.src_lang.setCurrentIndex(max(0, i))
             self.src_lang.setMinimumWidth(170)
-            tr = QtWidgets.QHBoxLayout()
-            tr.addWidget(button("اختبار الاتصال", None, self.test_conn))
-            self.test_lbl = label("", "muted", True)
-            tr.addWidget(self.test_lbl, 1)
-            f1.addRow(tr)
             self._loading = False
             self.load_provider_fields()
 
@@ -51688,14 +51717,10 @@ def qt_gui():
                                           "أول مرة أبطأ لكثرة النصوص، وبعدها تُترجم الجديدة فقط.")
             self.unity_prefill.toggled.connect(lambda on: (cfg.__setitem__("unity_prefill", bool(on)), save_cfg(cfg)))
 
+            self._set_rows = []  # (الصف، نصه) للبحث في الإعدادات
+            srow = self.set_srow
+            c4 = None
             if os.name != "nt":
-                c4 = card()
-                f4 = QtWidgets.QFormLayout(c4)
-                f4.setContentsMargins(0, 0, 0, 0)
-                f4.setSpacing(10)
-                f4.addRow(label("اختر التطبيق الذي يشغّل ألعاب ويندوز (.exe). البرنامج لا يختار من نفسه؛ "
-                                "إن لم تحدد شيئاً سيسألك عند أول تشغيل. وتقدر تحدد تطبيقاً مختلفاً لكل لعبة من قائمة ⋯.",
-                                "muted", True))
                 self.runner = QtWidgets.QComboBox()
                 for k, t in WIN_RUNNERS:
                     if k == "gamehub" and sys.platform != "darwin":
@@ -51703,70 +51728,55 @@ def qt_gui():
                     self.runner.addItem(t, k)
                 _wr = cfg.get("win_runner", "")
                 self.runner.setCurrentIndex(max(0, self.runner.findData("" if _wr == "auto" else _wr)))
-                f4.addRow("التشغيل عبر:", self.runner)
+                wrows = [srow("التشغيل عبر", "التطبيق الذي يشغّل ألعاب ويندوز (.exe). إن لم تحدد شيئاً سألك البرنامج عند أول "
+                              "تشغيل، ولكل لعبة اختيارها من إعداداتها.", self.runner)]
                 if IS_LINUX and find_protons():  # نسخة Proton لكل ألعاب ويندوز (ولكل لعبة نسختها من صفحتها)
                     self.proton_ver = self.proton_combo(cfg.get("win_proton"))
                     self.proton_ver.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_proton", self.proton_ver.currentData()),
                                                                              save_cfg(cfg), self.update_runner_status()))
-                    f4.addRow("نسخة Proton:", self.proton_ver)
-                rr = QtWidgets.QHBoxLayout()
-                self.runner_app_lbl = label(os.path.basename(cfg.get("win_runner_app") or "") or "لم يُختر", "muted")
-                rr.addWidget(button("اختيار تطبيق...", None, self.pick_runner_app))
-                rr.addWidget(self.runner_app_lbl, 1)
-                f4.addRow("تطبيق آخر:", rr)
-                self.runner_found = label("", "muted", True)
-                f4.addRow("المكتشف على جهازك:", self.runner_found)
+                    wrows.append(srow("نسخة Proton", "لكل ألعاب ويندوز، ولكل لعبة نسختها من إعداداتها.", self.proton_ver))
+                self.runner_app_lbl = label(os.path.basename(cfg.get("win_runner_app") or "") or "لم يُختر", "setDesc", True)
+                wrows.append(srow("تطبيق آخر", self.runner_app_lbl, button("اختيار تطبيق…", "pillBtn", self.pick_runner_app)))
+                self.runner_found = label("", "setDesc", True)
+                wrows.append(srow("المكتشف على جهازك", self.runner_found, None))
                 if not WINE_HIDDEN:
-                    wr = QtWidgets.QHBoxLayout()
-                    wr.addWidget(button("تثبيت أو إصلاح Wine", "accent", lambda: self.wine_doctor_ui(),
-                                        "يفحص Wine ويصلح مشاكله الشائعة خطوة بخطوة"))
-                    wr.addStretch(1)
-                    f4.addRow(wr)
+                    wrows.append(srow("تثبيت أو إصلاح Wine", "يفحص Wine ويصلح مشاكله الشائعة خطوة بخطوة.",
+                                      button("فحص وإصلاح", "pillBtn", lambda: self.wine_doctor_ui())))
+                c4 = self.set_card(wrows)
                 self.runner.currentIndexChanged.connect(lambda *_: (cfg.__setitem__("win_runner", self.runner.currentData()),
                                                                      save_cfg(cfg), self.update_runner_status()))
                 self.update_runner_status()
 
-            c5 = card()
-            f5 = QtWidgets.QFormLayout(c5)
-            f5.setContentsMargins(0, 0, 0, 0)
-            f5.setSpacing(10)
-            f5.addRow(label("اربط حساباتك لتظهر كل ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة، ويجلب البرنامج صورها "
-                            "ومعلوماتها. الدخول يكون من صفحة المنصة الرسمية؛ البرنامج لا يرى كلمة المرور ولا يحفظها، "
-                            "يحفظ رمز الدخول فقط على جهازك.", "muted", True))
             self.acct_rows = {}
+            self.acct_icons = {}
+            arows = []
             for kind in ACCT_KINDS:
-                r_ = QtWidgets.QHBoxLayout()
+                st_ = label("", "setDesc", True)
+                b_ = button("", "pillBtn", lambda k=kind: self.account_toggle(k))
                 bi_ = QtWidgets.QLabel()
-                bi_.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
                 bi_.setFixedWidth(26)
-                r_.addWidget(bi_)
-                nm_ = label(STORE_NAMES[kind], "h3")
-                nm_.setMinimumWidth(110)
-                r_.addWidget(nm_)
-                st_ = label("", "muted")
-                r_.addWidget(st_, 1)
-                b_ = button("", None, lambda k=kind: self.account_toggle(k))
-                r_.addWidget(b_)
-                f5.addRow(r_)
+                self.acct_icons[kind] = bi_
+                arows.append(srow(STORE_NAMES[kind], st_, b_, icon=bi_))
                 self.acct_rows[kind] = (st_, b_)
-
-            # SteamGridDB
-            f5.addRow(label("SteamGridDB (أغلفة الألعاب)", "h3"))
-            f5.addRow(label("مع مفتاحه المجاني يجلب البرنامج أغلفة لكل الألعاب وليس ألعاب Steam فقط، "
-                            "وتقدر تختار الغلاف أو الأيقونة من قائمة ⋯ على أي لعبة.", "muted", True))
-            sr = QtWidgets.QHBoxLayout()
+            self.acct_icons_sync()
             self.sgdb_e = QtWidgets.QLineEdit(cfg.get("sgdb_key", ""))
             self.sgdb_e.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
             self.sgdb_e.setPlaceholderText("مفتاح SteamGridDB")
-            self.sgdb_e.setMinimumWidth(120)
+            self.sgdb_e.setMinimumWidth(200)
             self.sgdb_e.textChanged.connect(lambda t: (cfg.__setitem__("sgdb_key", t.strip()), save_cfg(cfg)))
-            sr.addWidget(self.sgdb_e, 1)
-            sr.addWidget(button("احصل على مفتاح", "goldLink", lambda: self.open_url(SGDB_KEY_URL)))
-            f5.addRow("المفتاح:", sr)
-            rr2 = QtWidgets.QHBoxLayout()
-            rr2.addWidget(button("تحديث أغلفة كل الألعاب الآن", None, self.refetch_all_covers))
-            rr2.addStretch(1)
-            f5.addRow(rr2)
+            c5 = QtWidgets.QWidget()
+            v5 = QtWidgets.QVBoxLayout(c5)
+            v5.setContentsMargins(0, 0, 0, 0)
+            v5.setSpacing(DS_SPACE[5])
+            v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
+                               "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
+            v5.addWidget(self.set_group("المنصات", arows))
+            v5.addWidget(self.set_group("أغلفة الألعاب", [
+                srow("مفتاح SteamGridDB", "مع مفتاحه المجاني يجلب البرنامج أغلفة لكل الألعاب وليس ألعاب Steam فقط، "
+                     "وتختار الغلاف أو الأيقونة من قائمة أي لعبة.",
+                     self.set_ctl(button("احصل على مفتاح", "goldLink", lambda: self.open_url(SGDB_KEY_URL)), self.sgdb_e)),
+                srow("تحديث أغلفة كل الألعاب", "يجلبها من جديد لكل ألعاب المكتبة.",
+                     button("تحديث الآن", "pillBtn", self.refetch_all_covers))]))
             self.accounts_refresh()
 
             for w in (self.key, self.base_e, self.region_e):
@@ -51777,19 +51787,30 @@ def qt_gui():
             self.src_lang.currentIndexChanged.connect(self.save_settings)
             self.wrap.valueChanged.connect(self.save_settings)
             self.strip.toggled.connect(self.save_settings)
-            return self.build_settings_shell(c1, locals().get("c4"), c5)
+            return self.build_settings_shell(c1, c4, c5)
 
-        def set_row(self, title, desc, control):
-            """صف الإعداد، المكوّن الأساسي في لغة التصميم: عنوان، شرح، وعنصر تحكم واحد في الطرف."""
+        def set_row(self, title, desc, control, below=None, icon=None):
+            """صف الإعداد، المكوّن الأساسي في لغة التصميم: عنوان، شرح، وعنصر تحكم واحد في الطرف.
+    desc نص ثابت أو QLabel يتغير نصه (حالة حساب مثلاً). below: محتوى عريض تحت العنوان بعرض الصف. icon: QLabel قبل العنوان."""
             f = QtWidgets.QFrame()
             f.setObjectName("setRow")
-            hl = QtWidgets.QHBoxLayout(f)
-            hl.setContentsMargins(0, 15, 0, 15)
+            fv = QtWidgets.QVBoxLayout(f)
+            fv.setContentsMargins(0, 15, 0, 15)
+            fv.setSpacing(DS_SPACE[2])
+            hl = QtWidgets.QHBoxLayout()
             hl.setSpacing(DS_SPACE[3])
+            fv.addLayout(hl)
+            if icon is not None:
+                hl.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
             tv = QtWidgets.QVBoxLayout()
             tv.setSpacing(3)
             tv.addWidget(ar_label(title, "setTitle"))
-            if desc:
+            if isinstance(desc, QtWidgets.QLabel):
+                desc.setObjectName("setDesc")
+                desc.setWordWrap(True)
+                desc.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+                tv.addWidget(desc)
+            elif desc:
                 tv.addWidget(ar_label(desc, "setDesc", True))
             hl.addLayout(tv, 1)
             if control is not None:
@@ -51798,7 +51819,23 @@ def qt_gui():
                     control.setProperty("bare", True)
                     control.setCursor(Qt.CursorShape.PointingHandCursor)
                 hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+            if below is not None:
+                fv.addWidget(below)
             return f
+
+        def set_srow(self, title, desc, control, below=None, icon=None):
+            """صف في الإعدادات العامة: مثل set_row ويدخل في بحث الإعدادات."""
+            f = self.set_row(title, desc, control, below, icon)
+            self._set_rows.append((f, (title or "") + " " + (desc if isinstance(desc, str) else "")))
+            return f
+
+        def acct_icons_sync(self):
+            """شعارات المنصات في «الحسابات» بلون المظهر الحالي."""
+            for kind, lb in (getattr(self, "acct_icons", None) or {}).items():
+                try:
+                    lb.setPixmap(brand_icon(kind, colors["text"], 20).pixmap(20, 20))
+                except RuntimeError:
+                    return
 
         def set_card(self, rows):
             """مجموعة صفوف إعداد في بطاقة واحدة."""
@@ -51837,16 +51874,10 @@ def qt_gui():
 
         def build_settings_shell(self, c1, c4, c5):
             """«السهل الممتنع»: عنوان كبير، قائمة أقسام يميناً، وبجانبها محتوى القسم بعرض 640 صفوفاً يفصلها خط رفيع."""
-            for c in (c1, c4, c5):
-                if c is not None:
-                    c.setObjectName("setCard")
+            c1.setObjectName("setCard")
 
-            set_rows = []  # (الصف، نصه) للبحث في الإعدادات
-
-            def srow(title, desc, control):
-                f = self.set_row(title, desc, control)
-                set_rows.append((f, (title or "") + " " + (desc or "")))
-                return f
+            set_rows = self._set_rows
+            srow = self.set_srow
             rows_card = self.set_card
 
             # قسم «عام»: صفوف بأيقونة وعنوان ووصف والزر في الطرف
@@ -51928,24 +51959,12 @@ def qt_gui():
             rec_cb = Switch()
             rec_cb.setChecked(cfg.get("lib_recent", True) is not False)
             rec_cb.toggled.connect(lambda on: (cfg.__setitem__("lib_recent", bool(on)), save_cfg(cfg), self.refresh_library()))
-            def group(title, rows):
-                """عنوان فرعي صغير فوق بطاقة (مثل «Discord» في GameHub)."""
-                box = QtWidgets.QWidget()
-                bl = QtWidgets.QVBoxLayout(box)
-                bl.setContentsMargins(0, 0, 0, 0)
-                bl.setSpacing(10)
-                if title:
-                    bl.addWidget(label(title, "setH2"))
-                bl.addWidget(rows_card(rows))
-                return box
+            group = self.set_group
 
             upd_b = button("فحص التحديث", "pillBtn", self.check_update_now)
             bug_b = button(" أبلغ عن مشكلة", "pillBtn", lambda: self.show_settings("support"))
             bug_b.setIcon(make_icon("bug", colors["text"], 18))
-            live_row = srow("الترجمة أثناء اللعب", None, None)
-            self.live_lbl.setObjectName("setDesc")
-            self.live_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-            live_row.layout().itemAt(0).layout().addWidget(self.live_lbl)
+            live_row = srow("الترجمة أثناء اللعب", self.live_lbl, None)
             during = [
                 srow("بلا تلطيف", "الشتائم والألفاظ الجريئة بقوتها كما كتبها المؤلف. مع خدمات الذكاء الاصطناعي؛ "
                      "ألفاظ Google وMicrosoft لا يمكن التحكم فيها.", self.faithful),
@@ -52199,12 +52218,10 @@ def qt_gui():
             self.base_e.setText((cfg.get("bases") or {}).get(p) or sp.get("base", ""))
             llm = kind in ("anthropic", "oai") and p != "ollama"
             vis = {self.key: sp["key"] or p == "custom", self.region_e: bool(sp.get("region")),
-                   self.prov: p not in ("google", "ollama"), self.model_w: llm, self.base_e: p in ("custom", "lmstudio"), self.local_w: p == "ollama"}
+                   self.prov: p not in ("google", "ollama"), self.model_cb: llm, self.base_e: p in ("custom", "lmstudio"),
+                   self.local_cb: p == "ollama"}
             for w, on in vis.items():
-                try:
-                    self.f1.setRowVisible(w, on)
-                except Exception:  # Qt أقدم من 6.4
-                    w.setVisible(on)
+                self.prov_rows[w].setVisible(on)
             self.prov_desc.setText(sp.get("desc", ""))
             self.prov_desc.setVisible(p not in ("google", "ollama"))
             self.get_key_btn.setText("احصل على مفتاح" if sp["key"] else ("الموقع" if sp.get("url") else ""))
@@ -52381,11 +52398,11 @@ def qt_gui():
             for k, (title, desc) in STORAGE_CLEAN.items():
                 clean_rows.append(srow(title, desc,
                                        button("تنظيف", "pillBtn", lambda k=k: self.storage_clean_ui(k))))
-            v.addWidget(label("تنظيف", "setH2"))
+            v.addWidget(label("تنظيف", "setGroup"))
             v.addWidget(rows_card(clean_rows))
 
             gh = QtWidgets.QHBoxLayout()
-            gh.addWidget(label("الألعاب المعرّبة", "setH2"))
+            gh.addWidget(label("الألعاب المعرّبة", "setGroup"))
             gh.addStretch(1)
             gh.addWidget(button("إعادة الحساب", "pillBtn", lambda: self.storage_refresh(force=True)))
             v.addLayout(gh)
@@ -52642,7 +52659,7 @@ def qt_gui():
             v.addWidget(card)
 
             hh = QtWidgets.QHBoxLayout()
-            hh.addWidget(label("التقارير السابقة", "setH2"))
+            hh.addWidget(label("التقارير السابقة", "setGroup"))
             hh.addStretch(1)
             hh.addWidget(button("فتح المجلد", "pillBtn", lambda: self.open_folder(os.path.join(CACHE_DIR, "reports"))))
             v.addLayout(hh)
@@ -53125,6 +53142,7 @@ def qt_gui():
             self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
             self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
             self.ops_sig = self.dl_sig = None  # رموز صفوف «الترجمة» و«التنزيلات» تُرسم من جديد
+            self.acct_icons_sync()
 
         def focus_search(self):
             self.go(1)
@@ -57957,7 +57975,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 344), ('core/telemetry.py', 625), ('core/safe_archive.py', 879), ('core/arabic_text.py', 1026), ('engines/formats_basic.py', 1501), ('engines/renpy_qsp_formats.py', 2025), ('engines/rgss_formats.py', 2765), ('engines/twine_tyrano_godot_formats.py', 3971), ('engines/more_engines.py', 4360), ('engines/web_story.py', 5122), ('engines/gamemaker.py', 5347), ('engines/system4.py', 5927), ('engines/electron_js.py', 6348), ('engines/pgmmv.py', 6806), ('translation/translator.py', 7146), ('engines/presets_detect.py', 8110), ('engines/html_unreal_wolf.py', 8587), ('engines/godot_kirikiri.py', 10280), ('engines/artemis.py', 11102), ('engines/libgdx_java.py', 11428), ('platform/install_patches.py', 12115), ('engines/unity_infile.py', 13316), ('engines/fonts_live_hooks.py', 15300), ('engines/renpy_runtime.py', 16954), ('engines/renpy_web.py', 17959), ('translation/original_mode.py', 18063), ('translation/names_live_server.py', 18212), ('translation/controller.py', 18821), ('library/library.py', 19872), ('library/covers_sgdb.py', 20885), ('library/youtube.py', 21998), ('library/versions_discovery.py', 22140), ('library/stores.py', 22726), ('library/steam_agent.py', 23868), ('library/storage.py', 24046), ('library/downloads.py', 24238), ('library/steamcmd.py', 24866), ('library/dl_engine.py', 25179), ('library/game_versions.py', 25614), ('library/shops.py', 25792), ('runners/wine_nwjs.py', 26369), ('runners/wine_packages.py', 27341), ('runners/graphics.py', 27803), ('runners/wine_base.py', 27972), ('runners/steam_windows.py', 28090), ('runners/qsp_mkxp.py', 28796), ('runners/godot_runner.py', 30143), ('runners/love_nw_runner.py', 30285), ('runners/electron_runner.py', 30466), ('support/reports.py', 30583), ('launch/plan.py', 31398), ('launch/needs.py', 31622), ('launch/session.py', 31680), ('launch/profile.py', 31754), ('launch/fallback.py', 31867), ('engines/renpy_sdk_xunity.py', 31905), ('translation/arabize_game.py', 32355), ('screen/screen_core.py', 32831), ('ui/cli.py', 35045), ('ui/tk_gui.py', 35115), ('ui/design_tokens.py', 35680), ('ui/nav_map.py', 35729), ('ui/qt_config.py', 35760), ('ui/qt_start.py', 36277), ('ui/widgets_basic.py', 36466), ('ui/widgets_pages.py', 38461), ('bigscreen/big_shelf.py', 40315), ('ui/screen_overlay.py', 40633), ('ui/web_portal.py', 41492), ('ui/main_window.py', 41543), ('bigscreen/main_bigscreen.py', 41886), ('ui/main_library.py', 42028), ('ui/main_game_page.py', 42822), ('ui/main_game_layouts.py', 43736), ('ui/main_game_settings.py', 43866), ('ui/main_game_quality.py', 43977), ('ui/main_operations.py', 44142), ('ui/main_downloads.py', 45422), ('ui/main_game_update.py', 46117), ('ui/main_play.py', 46370), ('ui/launch_panel.py', 47280), ('ui/main_screen.py', 47369), ('update/main_update.py', 48051), ('ui/main_accounts_media.py', 48196), ('ui/main_stores.py', 49001), ('ui/main_shops.py', 50267), ('ui/main_web.py', 50936), ('ui/main_pages.py', 51205), ('ui/main_settings_extra.py', 52355), ('ui/main_nav.py', 52919), ('ui/main_jobs.py', 53163), ('ui/main_editor.py', 53963), ('ui/main_shared.py', 54343), ('bigscreen/gamepad.py', 54669), ('ui/qt_run.py', 55897), ('update/runtime_update.py', 56074), ('update/web_helper.py', 56314), ('update/sync.py', 56853), ('library/shared_library.py', 57083), ('update/icons.py', 57499), ('update/launch.py', 57961)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 351), ('core/telemetry.py', 632), ('core/safe_archive.py', 886), ('core/arabic_text.py', 1033), ('engines/formats_basic.py', 1508), ('engines/renpy_qsp_formats.py', 2032), ('engines/rgss_formats.py', 2772), ('engines/twine_tyrano_godot_formats.py', 3978), ('engines/more_engines.py', 4367), ('engines/web_story.py', 5129), ('engines/gamemaker.py', 5354), ('engines/system4.py', 5934), ('engines/electron_js.py', 6355), ('engines/pgmmv.py', 6813), ('translation/translator.py', 7153), ('engines/presets_detect.py', 8117), ('engines/html_unreal_wolf.py', 8594), ('engines/godot_kirikiri.py', 10287), ('engines/artemis.py', 11109), ('engines/libgdx_java.py', 11435), ('platform/install_patches.py', 12122), ('engines/unity_infile.py', 13323), ('engines/fonts_live_hooks.py', 15338), ('engines/renpy_runtime.py', 16992), ('engines/renpy_web.py', 17997), ('translation/original_mode.py', 18101), ('translation/names_live_server.py', 18250), ('translation/controller.py', 18859), ('library/library.py', 19910), ('library/covers_sgdb.py', 20923), ('library/youtube.py', 22036), ('library/versions_discovery.py', 22178), ('library/stores.py', 22764), ('library/steam_agent.py', 23906), ('library/storage.py', 24084), ('library/downloads.py', 24276), ('library/steamcmd.py', 24904), ('library/dl_engine.py', 25217), ('library/game_versions.py', 25652), ('library/shops.py', 25830), ('runners/wine_nwjs.py', 26407), ('runners/wine_packages.py', 27379), ('runners/graphics.py', 27841), ('runners/wine_base.py', 28010), ('runners/steam_windows.py', 28128), ('runners/qsp_mkxp.py', 28834), ('runners/godot_runner.py', 30181), ('runners/love_nw_runner.py', 30323), ('runners/electron_runner.py', 30504), ('support/reports.py', 30621), ('launch/plan.py', 31436), ('launch/needs.py', 31660), ('launch/session.py', 31718), ('launch/profile.py', 31792), ('launch/fallback.py', 31905), ('engines/renpy_sdk_xunity.py', 31943), ('translation/arabize_game.py', 32393), ('screen/screen_core.py', 32869), ('ui/cli.py', 35083), ('ui/tk_gui.py', 35153), ('ui/design_tokens.py', 35718), ('ui/nav_map.py', 35767), ('ui/qt_config.py', 35798), ('ui/qt_start.py', 36315), ('ui/widgets_basic.py', 36504), ('ui/widgets_pages.py', 38501), ('bigscreen/big_shelf.py', 40355), ('ui/screen_overlay.py', 40673), ('ui/web_portal.py', 41532), ('ui/main_window.py', 41583), ('bigscreen/main_bigscreen.py', 41926), ('ui/main_library.py', 42068), ('ui/main_game_page.py', 42862), ('ui/main_game_layouts.py', 43776), ('ui/main_game_settings.py', 43906), ('ui/main_game_quality.py', 44017), ('ui/main_operations.py', 44182), ('ui/main_downloads.py', 45463), ('ui/main_game_update.py', 46158), ('ui/main_play.py', 46411), ('ui/launch_panel.py', 47322), ('ui/main_screen.py', 47411), ('update/main_update.py', 48093), ('ui/main_accounts_media.py', 48238), ('ui/main_stores.py', 49043), ('ui/main_shops.py', 50309), ('ui/main_web.py', 50978), ('ui/main_pages.py', 51247), ('ui/main_settings_extra.py', 52372), ('ui/main_nav.py', 52936), ('ui/main_jobs.py', 53181), ('ui/main_editor.py', 53981), ('ui/main_shared.py', 54361), ('bigscreen/gamepad.py', 54687), ('ui/qt_run.py', 55915), ('update/runtime_update.py', 56092), ('update/web_helper.py', 56332), ('update/sync.py', 56871), ('library/shared_library.py', 57101), ('update/icons.py', 57517), ('update/launch.py', 57979)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

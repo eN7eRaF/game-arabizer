@@ -367,6 +367,7 @@ ICON_SVG.update({  # أيقونات بأسلوب واحد (Tabler، MIT) بدل 
     "target": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".5"/>',
     "glass": '<path d="M8 3h8l-.5 7a3.5 3.5 0 0 1-7 0z"/><path d="M12 13.5V20M8 21h8"/>',
     "wrench": '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8z"/>',
+    "puzzle": '<path d="M4 8h4.5a2 2 0 1 1 4 0H17v4.5a2 2 0 1 1 0 4V20H4z"/>',
     "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5M16 5.3l-8 4.5"/>',
     "arrow_up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
     "arrow_down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
@@ -386,7 +387,7 @@ EMOJI_ICON = {"🗑": "trash", "🌐": "translate", "↩": "undo", "🖼": "imag
               "🖥": "screen", "⛔": "ban", "🎨": "palette", "🎯": "target", "🎮": "gamepad", "⚡": "bolt",
               "🍷": "glass", "🛠": "wrench", "📦": "package", "⬆": "arrow_up", "🔤": "type", "🩺": "activity",
               "🧪": "flask", "🗜": "archive", "📄": "file", "🔍": "search", "🃏": "image", "💾": "save",
-              "＋": "plus", "➕": "plus", "🌍": "share"}
+              "＋": "plus", "➕": "plus", "🌍": "share", "🧩": "puzzle", "🔧": "wrench", "⬇": "ops"}
 
 
 def iconize_menu(menu):
@@ -412,6 +413,7 @@ class MenuIconizer(QtCore.QObject):
     def eventFilter(self, obj, ev):
         if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QMenu):
             iconize_menu(obj)
+            obj.setToolTipsVisible(True)  # شرح العنصر (setToolTip) كان لا يظهر في القوائم
         return False
 
 def make_icon(name, color="#C9CDD6", size=24):

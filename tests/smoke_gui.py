@@ -1880,6 +1880,31 @@ def drive():
         w.prov_radios["google"].click()
         yield 100
         assert w.cur_prov() == "google" and not w.prov.isVisible() and w.prov_radios["google"].isChecked()
+        # الإعدادات العامة كلها بالصف الموحّد: لا نماذج قديمة (تسمية: حقل) ولا عناوين فرعية بمقاس آخر
+        assert not w.set_stack.findChildren(QtWidgets.QFormLayout), "في الإعدادات نموذج قديم بدل الصفوف الموحّدة"
+        _h2 = [l_.text() for l_ in w.set_stack.findChildren(QtWidgets.QLabel) if l_.objectName() == "setH2"]
+        assert not _h2, "عناوين مجموعات بمقاس مختلف في الإعدادات: %s" % _h2
+        for k_, (st_, b_) in w.acct_rows.items():
+            assert st_.parent().objectName() == "setRow" and b_.parent().objectName() == "setRow", "حساب %s ليس صفاً موحّداً" % k_
+        for x_ in (w.prov, w.key, w.model_cb, w.base_e, w.region_e, w.local_cb, w.sgdb_e):
+            assert w.prov_rows.get(x_) is not None or x_ is w.sgdb_e, "حقل خدمة الترجمة ليس في صف موحّد"
+        w.prov_radios["other"].click()
+        yield 100
+        assert w.prov_rows[w.key].isVisible() and not w.prov_rows[w.local_cb].isVisible(), "صفوف الخدمة لا تتبع الاختيار"
+        shot(w, "settings-translate-other")
+        w.prov_radios["ollama"].click()
+        yield 100
+        shot(w, "settings-translate-ollama")
+        w.prov_radios["google"].click()
+        yield 100
+        assert not [r_ for r_ in set(w.prov_rows.values()) if r_.isVisible()], "صفوف خدمة أخرى ظاهرة مع Google"
+        for k_ in ("accounts", "windows", "storage"):
+            if k_ in w.set_secs:
+                w.show_settings(k_)
+                yield 250
+                shot(w, "settings-" + k_)
+        w.show_settings("translate")
+        yield 100
         assert [b_ for b_ in w.findChildren(QtWidgets.QPushButton) if b_.objectName() == "dangerPill"], \
             "مسح المؤقت وإعادة الضبط غير موجودين في الإعدادات"
         # مفتاح «إرسال تقارير الأخطاء تلقائياً»: مفعّل افتراضياً، وإيقافه يوقف الإرسال فعلاً

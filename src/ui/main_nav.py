@@ -208,6 +208,7 @@ def icons_sync(self):
     self.hero_play.setIcon(make_icon("play", colors["on_accent"], 18))
     self.ops_pause_btn.setIcon(make_icon("pause", colors["text"], 18))
     self.ops_sig = self.dl_sig = None  # رموز صفوف «الترجمة» و«التنزيلات» تُرسم من جديد
+    self.acct_icons_sync()
 
 def focus_search(self):
     self.go(1)

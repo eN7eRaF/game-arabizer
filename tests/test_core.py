@@ -3753,6 +3753,30 @@ class GameSourceLanguage(unittest.TestCase):
         self.assertIsNone(APP.cjk_main_lang(self.EN[:120] + self.JA * 3))
         self.assertEqual(APP.cjk_main_lang(self.JA * 3 + ["Start Game", "Load"]), "ja")  # قائمتان لا تكفيان
 
+    def test_english_files_keep_english_source(self):
+        # Digimon Survive (تقرير 5.147.0، «لم تحل حتى هذه اللحظة»): نصوص ملفاتها المقروءة 213 فقط ومعظمها ياباني،
+        # فشرط «مئة جملة إنجليزية» لا يتحقق أبداً وبقيت FromLanguage=ja والقوائم الإنجليزية بلا ترجمة.
+        # الدليل الثابت: في ملفاتها نسخة إنجليزية باسم اللغة (‎.../text/en بجانب ‎.../text/ko)
+        g = tempfile.mkdtemp(prefix="xu-en-")
+        d = os.path.join(g, "Game_Data", "StreamingAssets", "script", "text")
+        for k in ("en", "ko", "zh_tw"):
+            os.makedirs(os.path.join(d, k))
+            _write(os.path.join(d, k, "story"), "x")
+        open(os.path.join(g, "Game.exe"), "wb").write(b"MZ")
+        p = os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini")
+        os.makedirs(os.path.dirname(p))
+        _write(p, "[General]\nLanguage=ar\nFromLanguage=ja\n")
+        self.assertTrue(APP.unity_english_files(g))
+        self.assertTrue(APP.xunity_fix_source(g))  # تعريب قديم: يُصلح قبل التشغيل بلا إعادة تعريب
+        self.assertIn("FromLanguage=en\n", _read(p))
+        self.assertFalse(APP.xunity_fix_source(g))
+        shutil.rmtree(os.path.join(d, "en"))
+        _write(p, "[General]\nLanguage=ar\nFromLanguage=ja\n")
+        self.assertFalse(APP.unity_english_files(g))  # لعبة يابانية بلا نسخة إنجليزية: تبقى ja
+        self.assertFalse(APP.xunity_fix_source(g))
+        self.assertIn("FromLanguage=ja\n", _read(p))
+        shutil.rmtree(g, ignore_errors=True)
+
     def test_live_plugin_source(self):
         self.assertEqual([APP.cjk_main_lang(x) for x in (self.JA, self.ZH, self.EN + self.JA[:50])], ["ja", "zh", None])
         g = tempfile.mkdtemp(prefix="xu-")
@@ -8915,6 +8939,20 @@ class DesignTokens(unittest.TestCase):
                     if f.endswith(".py"):
                         txt = open(os.path.join(d, f), encoding="utf-8").read()
                         bad += ["%s: %s" % (f, o) for o in old if o in txt]
+        self.assertEqual(bad, [])
+
+    def test_menu_emoji_all_have_drawn_icons(self):
+        # صورة المستخدم (5.147.0): «🧩 مكونات ويندوز» بقي رمزاً ملوّناً بين أيقونات مرسومة، لأنه ليس في EMOJI_ICON
+        bad, src = [], os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        wb = open(os.path.join(src, "ui", "widgets_basic.py"), encoding="utf-8").read()
+        emo = __import__("ast").literal_eval(re.search(r"EMOJI_ICON = (\{.*?\})", wb, re.S).group(1))
+        drawn = set(re.findall(r'(?m)^\s*"(\w+)": \'<', wb))
+        for fn in sorted(os.path.join(src, d, f) for d in ("ui", "bigscreen") for f in os.listdir(os.path.join(src, d)) if f.endswith(".py")):
+            for m in re.finditer(r'add(?:Action|Menu)\(\s*"(\S+)\s', open(fn, encoding="utf-8").read()):
+                h = m.group(1).replace("\ufe0f", "")
+                if ord(h[0]) >= 0x2190 and not ("\u0600" <= h[0] <= "\u06ff") and h[0] not in "«‎✔✘⟳…" \
+                        and (h not in emo or emo[h] not in drawn):
+                    bad.append("%s: %s" % (os.path.basename(fn), h))
         self.assertEqual(bad, [])
 
     def test_icons_take_theme_colors(self):
