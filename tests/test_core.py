@@ -108,6 +108,30 @@ class Build(unittest.TestCase):
         self.assertTrue(APP._qt_deleted_error(RuntimeError, e))
         self.assertFalse(APP._qt_deleted_error(NameError, NameError("name 'big' is not defined")))
 
+    def test_thread_reporting_to_closed_window_is_benign(self):
+        # فحص النشر 5.148.2 فشل على لينكس: البرنامج أُغلق سليماً (CLEAN_EXIT)، ثم خيط خلفي (_pe) أنهى عمله وأراد
+        # إشعار الواجهة: «RuntimeError: Signal source has been deleted». كُتب كخطأ غير معالج فأُوقف النشر.
+        e = RuntimeError("Signal source has been deleted")
+        self.assertTrue(APP._qt_deleted_error(RuntimeError, e))
+        import threading
+        old, sent, printed = threading.excepthook, [], []
+        cap0 = APP.tel_capture_exc
+        try:
+            threading.excepthook = lambda a: printed.append(a.exc_value)
+            APP.tel_capture_exc = lambda *a, **k: sent.append(a[1])
+            APP.tel_install_thread_hook()
+
+            def boom(x):
+                raise x
+            for x in (e, ValueError("real bug")):
+                t = threading.Thread(target=boom, args=(x,))
+                t.start()
+                t.join()
+            self.assertEqual([str(v) for v in sent], ["real bug"])  # الخطأ الحقيقي ما زال يُبلَّغ ويُطبع
+            self.assertEqual([str(v) for v in printed], ["real bug"])
+        finally:
+            threading.excepthook, APP.tel_capture_exc = old, cap0
+
     def test_launchers_point_at_arabizer_py(self):
         for p in ("Start-Linux.sh", "Start-Windows.bat", os.path.join("Game Arabizer.app", "Contents", "MacOS", "GameArabizer")):
             self.assertIn("arabizer.py", _read(os.path.join(H.REPO, p)), p)
