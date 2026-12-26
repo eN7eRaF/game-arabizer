@@ -1495,6 +1495,13 @@ def window_label(w):
     return "%s  (%d×%d)" % (name, w.get("w", 0), w.get("h", 0))
 
 
+def mac_shot_tmp(tag="shot"):
+    """ملف مؤقت لصورة نافذة. الاسم ظاهر (لا يبدأ بنقطة): screencapture رفض ‎.tmp.png‎ على ماك 27
+    («cannot write file to intended destination»)، ويكتب shot_<pid>.png في ترجمة الشاشة بلا مشكلة."""
+    os.makedirs(SCREEN_DIR, exist_ok=True)
+    return os.path.join(SCREEN_DIR, "%s_%d.png" % (tag, os.getpid()))
+
+
 def mac_capture(wid, dest):
     """صورة نافذة واحدة فقط على الماك (لا تظهر فيها طبقتنا فوقها)."""
     import subprocess

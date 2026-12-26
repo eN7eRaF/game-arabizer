@@ -748,16 +748,59 @@ def detect_vnjson(f, names):
     return {"engine": "vnjson", "label": ENGINE_PRESETS["vnjson"][0], "root": f, "files": sorted(files), "note": ""}
 
 
+# الأسماء التي يراها اللاعب: اسم الشخصية أو العنصر نفسه (جذر الملف)، وأسماء الفصول والخطوات والأنشطة.
+# ما عداها ("views" و"outfits" و"expressions" و"spine_objects"…) أسماء تطلبها اللعبة بنصها.
+VNJSON_NAME_HOLDERS = {"chapters", "steps", "activities", "repeatables"}
+_VNJSON_REFS = {}
+
+
+def vnjson_ref_values(root):
+    """كل نص في بيانات اللعبة ليس نصاً معروضاً: معرّفات وقيم تُطلب بها الأشياء ("outfit": "Clothes"، expressions.names).
+    اسم يساوي واحداً منها هو معرّف يُستعمل في مكان آخر، فلا يُترجم."""
+    if root in _VNJSON_REFS:
+        return _VNJSON_REFS[root]
+    refs = set()
+
+    def walk(o, key):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, k)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, key)
+        elif isinstance(o, str) and key != "name" and key not in VNJSON_KEYS and len(o) <= 80:
+            refs.add(o)
+    for dp, _ds, fs in os.walk(os.path.join(root, "data")):
+        for fn in fs:
+            if fn.endswith(".json"):
+                try:
+                    walk(json.loads(_read_text(os.path.join(dp, fn))[0]), None)
+                except (OSError, ValueError):
+                    pass
+    _VNJSON_REFS[root] = refs
+    return refs
+
+
 class VnJsonHandler(JsonHandler):
     """نصوص الحوار والخيارات والتلميحات في ملفات data/*.json؛ أسماء الشخصيات والعناصر من characters/items."""
     name = "HTML VN (JSON)"
 
     def __init__(self, names=False):
         self.names = names
+        self._refs = set()
+
+    def _load(self, path):
+        if self.names:
+            self._refs = vnjson_ref_values(_vnjson_root(path) or os.path.dirname(path))
+        return JsonHandler._load(self, path)
 
     def want(self, parent, key, value, path):
         if not isinstance(key, str) or not isinstance(value, str) or not value.strip():
             return False
-        if key in VNJSON_KEYS or (self.names and key == "name"):
-            return bool(re.search(r"[A-Za-z]{2,}", value)) and not re.match(r"^[\w-]+:[\w-]", value)
-        return False
+        if key == "name":
+            holder = next((x for x in reversed(path) if isinstance(x, str)), None)
+            if not self.names or (holder is not None and holder not in VNJSON_NAME_HOLDERS) or value in self._refs:
+                return False
+        elif key not in VNJSON_KEYS:
+            return False
+        return bool(re.search(r"[A-Za-z]{2,}", value)) and not re.match(r"^[\w-]+:[\w-]", value)

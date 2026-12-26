@@ -38,6 +38,11 @@ def play(self, p, skip_upd=False, part_ok=False):
                 self.start_job(p)
                 return
             self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+    try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
+        for _br in find_backups(p):
+            orig_left_recover(_br)
+    except Exception:  # noqa
+        pass
     if e.get("engine") == "unreal":  # إعداد UE4SS الآمن لتثبيتات قبل 5.66.4 (منع توقف اللعبة عند التشغيل)
         try:
             _ur = detect_game(p).get("root") or p
@@ -70,7 +75,7 @@ def play(self, p, skip_upd=False, part_ok=False):
             pass
         try:  # تسريع الترجمة أثناء اللعب للألعاب المعرّبة سابقاً
             _r = detect_game(p).get("root") or p
-            xunity_fix_source(_r)  # لغة آسيوية من تعريب قديم للعبة فيها نسخة إنجليزية: قوائمها كانت بلا ترجمة
+            xunity_source_auto(_r)  # تعريب سابق خمّن لغة اللعبة فأسكت غيرها: يُصحَّح بلا إعادة تعريب
             _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
             if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                       errors="replace").read():

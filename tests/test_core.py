@@ -3747,45 +3747,92 @@ class GameSourceLanguage(unittest.TestCase):
         self.assertEqual(self._extract({"a.bundle": self.EN + self.JA + self.ZH}), self.EN)
         self.assertEqual(self._extract({"a.bundle": self.EN, "text/ja/b.bundle": self.JA}), self.EN)
 
-    def test_english_ui_keeps_english_source(self):
-        # Digimon Survive (تقرير 5.140.1): نصوص ملفاتها يابانية في معظمها، لكن اللاعب يلعبها بالإنجليزية.
-        # FromLanguage=ja جعل XUnity يتجاهل الإنجليزي ("New Game" وغيرها بقيت بلا ترجمة)
-        self.assertIsNone(APP.cjk_main_lang(self.EN[:120] + self.JA * 3))
-        self.assertEqual(APP.cjk_main_lang(self.JA * 3 + ["Start Game", "Load"]), "ja")  # قائمتان لا تكفيان
-
-    def test_english_files_keep_english_source(self):
-        # Digimon Survive (تقرير 5.147.0، «لم تحل حتى هذه اللحظة»): نصوص ملفاتها المقروءة 213 فقط ومعظمها ياباني،
-        # فشرط «مئة جملة إنجليزية» لا يتحقق أبداً وبقيت FromLanguage=ja والقوائم الإنجليزية بلا ترجمة.
-        # الدليل الثابت: في ملفاتها نسخة إنجليزية باسم اللغة (‎.../text/en بجانب ‎.../text/ko)
-        g = tempfile.mkdtemp(prefix="xu-en-")
-        d = os.path.join(g, "Game_Data", "StreamingAssets", "script", "text")
-        for k in ("en", "ko", "zh_tw"):
-            os.makedirs(os.path.join(d, k))
-            _write(os.path.join(d, k, "story"), "x")
-        open(os.path.join(g, "Game.exe"), "wb").write(b"MZ")
-        p = os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini")
-        os.makedirs(os.path.dirname(p))
-        _write(p, "[General]\nLanguage=ar\nFromLanguage=ja\n")
-        self.assertTrue(APP.unity_english_files(g))
-        self.assertTrue(APP.xunity_fix_source(g))  # تعريب قديم: يُصلح قبل التشغيل بلا إعادة تعريب
-        self.assertIn("FromLanguage=en\n", _read(p))
-        self.assertFalse(APP.xunity_fix_source(g))
-        shutil.rmtree(os.path.join(d, "en"))
-        _write(p, "[General]\nLanguage=ar\nFromLanguage=ja\n")
-        self.assertFalse(APP.unity_english_files(g))  # لعبة يابانية بلا نسخة إنجليزية: تبقى ja
-        self.assertFalse(APP.xunity_fix_source(g))
-        self.assertIn("FromLanguage=ja\n", _read(p))
-        shutil.rmtree(g, ignore_errors=True)
-
-    def test_live_plugin_source(self):
-        self.assertEqual([APP.cjk_main_lang(x) for x in (self.JA, self.ZH, self.EN + self.JA[:50])], ["ja", "zh", None])
+    def test_live_plugin_translates_any_language(self):
+        # Digimon Survive (تقريران، «لم تحل»): منذ 5.116.0 يخمّن البرنامج لغة اللعبة لـ XUnity. خمّن اليابانية، وXUnity
+        # لا يرسل للترجمة إلا نصاً فيه حروف FromLanguage (LanguageHelper.LanguageSymbolChecks)، فكل الإنجليزي بقي
+        # بلا ترجمة. قبل 5.116.0 كانت "en" دائماً فتُهمل اليابانية. الأصل: لا تخمين. "auto" في XUnity = كل نص
+        # يُرسل، وخادمنا المحلي هو من يعرف اللغة ويترجم.
+        for gone in ("cjk_main_lang", "unity_english_files", "xunity_fix_source", "xunity_set_source"):
+            self.assertFalse(hasattr(APP, gone), gone + ": تخمين اللغة يجب أن يزول لا أن يُرقَّع")
         g = tempfile.mkdtemp(prefix="xu-")
         p = os.path.join(g, "BepInEx", "config", "AutoTranslatorConfig.ini")
         os.makedirs(os.path.dirname(p))
-        _write(p, "[General]\nLanguage=ar\nFromLanguage=en\n")
-        self.assertTrue(APP.xunity_set_source(g, "ja"))
-        self.assertIn("\nLanguage=ar\nFromLanguage=ja\n", _read(p))
+        for old in ("ja", "en", "zh"):  # تعريب سابق بأي تخمين: يُصحَّح قبل التشغيل بلا إعادة تعريب
+            _write(p, "[General]\nLanguage=ar\nFromLanguage=%s\n" % old)
+            self.assertTrue(APP.xunity_source_auto(g))
+            self.assertIn("\nLanguage=ar\nFromLanguage=auto\n", _read(p))
+        self.assertFalse(APP.xunity_source_auto(g))
+        self.assertFalse(APP.xunity_source_auto(os.path.join(g, "none")))
         shutil.rmtree(g, ignore_errors=True)
+        # "auto" يرسل كل شيء: ما ليس كلاماً (أرقام، رموز، عربي، بيانات) يرجع كما هو بلا طلب ترجمة
+        for t in ("", "  ", "12/30", "100%", "★★★", "مرحبا", "Autosave-133616", "x"):
+            self.assertTrue(APP.live_skip_text(t), t)
+        for t in ("New Game", "Load", "はじめから", "設定", "게임 시작"):
+            self.assertFalse(APP.live_skip_text(t), t)
+
+
+class OriginalModeNestedFolders(unittest.TestCase):
+    """صورة المستخدم (5.148.0): Niplheim's Hunter (WOLF) «Failed to read database file SysDataBase.dat» بعد «بلغتها
+    الأصلية» ثم «بالعربية». على جهازه: Data/BasicData فيه 4 ملفات فقط، والباقي في ‎.arabizer_arabic_left_…/added‎."""
+
+    def _game(self):
+        g = tempfile.mkdtemp(prefix="origwolf-")
+        b = os.path.join(g, APP.BACKUP_DIR)
+        for rel, txt in (("Data/BasicData/DataBase.dat", "AR"), ("Data/BasicData/SysDatabase.dat", "SYS"),
+                         ("Data/BasicData/icon000.png", "ICON"), ("Data/ArabizerSans.ttf", "FONT")):
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            _write(os.path.join(g, rel), txt)
+        for rel, txt in (("Data/BasicData.wolf", "WOLF"), ("Data/BasicData/DataBase.dat", "ORIG")):
+            os.makedirs(os.path.dirname(os.path.join(b, rel)), exist_ok=True)
+            _write(os.path.join(b, rel), txt)
+        _write(os.path.join(b, "installed.json"), json.dumps(["Data/ArabizerSans.ttf", "Data/BasicData"]))
+        return g, b
+
+    def _tree(self, g):
+        return {os.path.relpath(os.path.join(r, f), g).replace(os.sep, "/"): _read(os.path.join(r, f))
+                for r, _d, fs in os.walk(g) for f in fs if f != "installed.json"}
+
+    ARABIC = {"Data/BasicData/DataBase.dat": "AR", "Data/BasicData/SysDatabase.dat": "SYS", "Data/BasicData/icon000.png": "ICON",
+              "Data/ArabizerSans.ttf": "FONT", "_arabizer_backup/Data/BasicData.wolf": "WOLF",
+              "_arabizer_backup/Data/BasicData/DataBase.dat": "ORIG"}
+
+    def test_round_trip_keeps_every_file(self):
+        g, b = self._game()
+        self.assertEqual(self._tree(g), self.ARABIC)
+        APP._orig_off_one(g)
+        t = self._tree(g)
+        self.assertEqual(t.get("Data/BasicData.wolf"), "WOLF")  # الأصل: الأرشيف وحده، بلا المجلد المفكوك
+        self.assertFalse(os.path.exists(os.path.join(g, "Data", "BasicData")))
+        APP._orig_on_one(g)
+        self.assertEqual(self._tree(g), self.ARABIC)  # رجع كما كان تماماً، ولا مجلد «_left_»
+        self.assertEqual([n for n in os.listdir(g) if n.startswith(APP.ORIG_STASH)], [])
+        shutil.rmtree(g, ignore_errors=True)
+
+    def test_recovers_games_broken_by_old_versions(self):
+        g, b = self._game()
+        left = os.path.join(g, APP.ORIG_STASH + "_left_1798265894")  # الحالة كما على جهاز المستخدم
+        os.makedirs(os.path.join(left, "added", "Data"))
+        os.makedirs(os.path.join(left, "files", "Data", "BasicData"))
+        os.replace(os.path.join(g, "Data", "BasicData"), os.path.join(left, "added", "Data", "BasicData"))
+        os.replace(os.path.join(b, "Data", "BasicData", "DataBase.dat"), os.path.join(left, "added", "Data", "BasicData", "x.tmp"))
+        _write(os.path.join(left, "added", "Data", "BasicData", "DataBase.dat"), "ORIG")
+        os.remove(os.path.join(left, "added", "Data", "BasicData", "x.tmp"))
+        os.makedirs(os.path.join(g, "Data", "BasicData"))
+        _write(os.path.join(g, "Data", "BasicData", "DataBase.dat"), "AR")
+        self.assertTrue(APP.orig_left_recover(g))
+        self.assertEqual(self._tree(g), self.ARABIC)
+        self.assertEqual([n for n in os.listdir(g) if n.startswith(APP.ORIG_STASH)], [])
+        self.assertFalse(APP.orig_left_recover(g))
+        shutil.rmtree(g, ignore_errors=True)
+
+
+class MacWindowShot(unittest.TestCase):
+    def test_temp_file_is_not_hidden(self):
+        # تقرير Project Ville (5.148.0): «تعذّر تصوير اللعبة: screencapture: cannot write file … shots/.tmp.png»
+        for t in (APP.mac_shot_tmp(), APP.mac_shot_tmp("gameshot")):
+            b = os.path.basename(t)
+            self.assertTrue(b.endswith(".png") and not b.startswith(".") and os.path.isdir(os.path.dirname(t)), t)
+        self.assertNotEqual(APP.mac_shot_tmp(), APP.mac_shot_tmp("gameshot"))
 
 
 class OpenFiles(unittest.TestCase):
@@ -5926,6 +5973,45 @@ class VnJsonEngine(unittest.TestCase):
         self.assertEqual((d["steps"][0]["text"], d["title"], d["steps"][2]["background_id"]), ("ع", "Demo — Car ride", "bg1"))
         how = APP.find_launch({"path": g, "engine": "vnjson"})
         self.assertEqual((how["kind"], how.get("html_app")), ("nwjs", True))
+
+
+    def test_names_that_are_identifiers_stay(self):
+        # تقرير Project Ville (5.148.0، «مشكلة بعد التعريب»): الشخصية ظهرت بلا ملابسها بعد التعريب.
+        # من ملفات اللعبة على جهاز المستخدم: كل "name" في characters كان يُترجم، ومنها اسم الزي "Clothes" واسم
+        # التعبير "glad"، واللعبة تطلبهما بالاسم نفسه ("outfit": "Clothes"، expressions.names) فلا تجدهما بعد الترجمة.
+        g = os.path.join(HOME, "PV2")
+        os.makedirs(os.path.join(g, "data", "characters"), exist_ok=True)
+        os.makedirs(os.path.join(g, "data", "scenes"), exist_ok=True)
+        open(os.path.join(g, "index.html"), "w").write('<meta name="vn-project" content="x">')
+        ch = {"id": "c1", "name": "Clair", "description": "Clair is your aunt and she is kind.",
+              "views": [{"id": "v1", "name": "Clair", "spine": {"name": "Clair"}}],
+              "spine_objects": [{"name": "Clair"}],
+              "outfits": [{"id": "o1", "name": "Clothes"}, {"id": "o2", "name": "Unused Robe"}],
+              "expressions": [{"id": "e1", "name": "glad"}],
+              "routine": [{"id": "r1", "outfit": "Clothes", "activities": [{"name": "Watch TV with Clair"}]}],
+              "chapters": [{"id": "arrival", "name": "Arrival", "steps": [{"id": "s", "name": "Before coffee", "hint": "Get some sleep."}]}],
+              "repeatables": [{"name": "Text her"}]}
+        cf = os.path.join(g, "data", "characters", "c1.json")
+        json.dump(ch, open(cf, "w"))
+        json.dump([ch], open(os.path.join(g, "data", "characters.json"), "w"))
+        json.dump({"id": "s1", "steps": [{"type": "show_character", "expressions": {"names": ["neutral", "glad"]}},
+                                         {"type": "dialogue", "text": "Arrival"}]},
+                  open(os.path.join(g, "data", "scenes", "s1.json"), "w"))
+        json.dump([{"id": "i1", "name": "Blanket over Clair"}, {"id": "i2", "name": "Arrival"}],
+                  open(os.path.join(g, "data", "items.json"), "w"))
+        want = ["Clair", "Clair is your aunt and she is kind.", "Watch TV with Clair", "Arrival", "Before coffee",
+                "Get some sleep.", "Text her"]
+        self.assertEqual([v for _, v in APP.handler_for(cf).extract(cf)], want)  # ما يراه اللاعب فقط
+        af = os.path.join(g, "data", "characters.json")
+        self.assertEqual([v for _, v in APP.handler_for(af).extract(af)], want)
+        itf = os.path.join(g, "data", "items.json")  # نص معروض ("text") بالقيمة نفسها لا يمنع ترجمة الاسم
+        self.assertEqual([v for _, v in APP.handler_for(itf).extract(itf)], ["Blanket over Clair", "Arrival"])
+        h = APP.handler_for(cf)
+        h.write(cf, cf, {k: "ع" for k, _ in h.extract(cf)})
+        d = json.load(open(cf, encoding="utf-8"))
+        self.assertEqual((d["name"], d["outfits"][0]["name"], d["outfits"][1]["name"], d["expressions"][0]["name"],
+                          d["views"][0]["name"], d["views"][0]["spine"]["name"], d["routine"][0]["outfit"]),
+                         ("ع", "Clothes", "Unused Robe", "glad", "Clair", "Clair", "Clothes"))
 
 
 class AliceSoftSystem4(unittest.TestCase):
