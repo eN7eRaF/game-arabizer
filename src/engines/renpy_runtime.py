@@ -450,7 +450,8 @@ init 999 python:
         if _ar_req is None or _ar_time.time() < _ar_state["down"]:
             return None
         try:
-            u = "http://127.0.0.1:@PORT@/name?text=%s" % _ar_quote(v.encode("utf-8"))
+            u = "http://127.0.0.1:@PORT@/name?text=%s&dir=%s" % (_ar_quote(v.encode("utf-8")),
+                                                                    _ar_quote(config.gamedir.encode("utf-8")))
             return _ar_req.urlopen(u, timeout=4).read().decode("utf-8") or None
         except Exception:
             return None
@@ -646,18 +647,18 @@ init 999 python:
     _ar_name_no = set()
 
     def _ar_names(r):
-        # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x01 + الاسم). لا نأخذه من الترجمات العامة:
+        # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x02 + الاسم). لا نأخذه من الترجمات العامة:
         # فيها «ترجمات» للأسماء ليست أسماء (Jasper ← «أمي»)، وبها صارت كل الشخصيات «أمي» في 5.150.2
         def _one(m):
             v = _ar_var_text(m.group(1))
             if v is None:
                 return m.group(0)
-            t = _ar_map.get(u"\x01" + v)
+            t = _ar_map.get(u"\x02" + v)
             if t is None and v not in _ar_name_no:
                 t = _ar_name_live(v)
                 if t and _ar_is_ar(t) and u"[" not in t and u"{" not in t:
                     with _ar_lock:
-                        _ar_map[u"\x01" + v] = t
+                        _ar_map[u"\x02" + v] = t
                         _ar_map[v] = t  # لوحة الاسم تعرضه من هنا
                     _ar_save()
                 else:
