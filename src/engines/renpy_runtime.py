@@ -719,6 +719,31 @@ init 999 python:
     _ar_diag("Arabizer @VER@ | Ren'Py %s | Python %s | font=%s | rtl=%s | translations=%d" % (
         getattr(renpy, "version_string", "?"), _ar_sys.version.split()[0], _AR_FONT, config.rtl, len(_ar_map)))
 
+    # <fontgroup>
+    # خط الحوار في بعض الألعاب «مجموعة خطوط» (FontGroup): خط للحروف اللاتينية والمسافة وخط لغيرها. Ren'Py يقطّع
+    # الجملة عند كل تغيّر خط ثم يرتّب العربية داخل كل قطعة وحدها، فتصير كل كلمة قطعة: الكلمات بترتيب مقلوب
+    # والمسافات تضيع (تقرير My Futa Family). النص الذي فيه عربية يأخذ خطنا قطعةً واحدة.
+    def _ar_fontgroup_whole():
+        try:
+            import renpy.text.font as _ar_fm
+            _fg = _ar_fm.FontGroup
+            if getattr(_fg, "_ar_whole", False):
+                return
+            _old_seg = _fg.segment
+
+            def _seg(self, s):
+                if _AR_AR.search(s):
+                    yield _AR_FONT, s
+                    return
+                for _x in _old_seg(self, s):
+                    yield _x
+            _fg.segment = _seg
+            _fg._ar_whole = True
+        except Exception as _e:
+            _ar_diag("font group: %r" % (_e,))
+    _ar_fontgroup_whole()
+    # </fontgroup>
+
     class _ArFontMap(dict):
         _skip = ("icon", "awesome", "symbol", "emoji", "material", "glyph", "dingbat", "webding", "wingding")
 

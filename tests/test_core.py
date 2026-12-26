@@ -821,6 +821,50 @@ class ProtonOverride(unittest.TestCase):
             APP.IS_LINUX = old
 
 
+class RenpyFontGroupDialogue(unittest.TestCase):
+    """تقرير My Futa Family (Ren'Py 8.2.3، «مشكلة في الترتيب»): خط الحوار FontGroup (NotoSans للاتينية والمسافة،
+    وغيره للباقي)، فيقطّع Ren'Py الجملة العربية كلمةً كلمة ويرتّب كل قطعة وحدها: كلمات مقلوبة الترتيب بلا مسافات."""
+
+    def _patched(self):
+        import textwrap
+        import types
+        src = APP.RENPY_SCRIPT
+        code = textwrap.dedent(src[src.rindex("\n", 0, src.index("# <fontgroup>")) + 1:src.index("# </fontgroup>")])
+
+        class FontGroup(object):
+            def segment(self, s):  # كما في Ren'Py: قطعة لكل تغيّر خط
+                mark, old = 0, None
+                for pos, c in enumerate(s):
+                    f = "Noto.ttf" if ord(c) < 0x80 else "DejaVu.ttf"
+                    if f != old:
+                        if pos:
+                            yield old, s[mark:pos]
+                        old, mark = f, pos
+                if old is not None:
+                    yield old, s[mark:]
+        font = types.ModuleType("renpy.text.font")
+        font.FontGroup = FontGroup
+        renpy = types.ModuleType("renpy")
+        renpy.text = types.ModuleType("renpy.text")
+        renpy.text.font = font
+        notes = []
+        ns = {"_AR_AR": re.compile(u"[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]"), "_AR_FONT": "arabizer_font.ttf",
+              "_ar_diag": notes.append}
+        with mock.patch.dict(sys.modules, {"renpy": renpy, "renpy.text": renpy.text, "renpy.text.font": font}):
+            exec(code, ns)
+            ns["_ar_fontgroup_whole"]()  # مرتان: لا يُلفّ فوق نفسه
+        self.assertEqual(notes, [])
+        return FontGroup()
+
+    def test_arabic_sentence_is_one_piece(self):
+        g = self._patched()
+        self.assertEqual(len(list(type(g).__dict__["segment"](g, "x"))), 1)
+        ar = "أحسنت، الصافرة A!"
+        self.assertEqual(list(g.segment(ar)), [("arabizer_font.ttf", ar)])
+        self.assertEqual(list(g.segment("Well done é")), [("Noto.ttf", "Well done "), ("DejaVu.ttf", "é")])
+        self.assertEqual(list(g.segment("")), [])
+
+
 class TwineImageMarkup(unittest.TestCase):
     """تقرير New Life Project (SugarCube): «مشكلة في عرض الفيديو أو الصور» — ظهر «[[img/startParty.webp]صورة]» نصاً
     مكان الصورة، لأن كلمة img ومسار الملف في ‎[img[…]]‎ تُرجما كأنهما كلام."""
