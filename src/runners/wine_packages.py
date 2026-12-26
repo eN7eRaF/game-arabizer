@@ -113,6 +113,27 @@ def wine_builtin_dlls(wine):
     return out
 
 
+# مجموعة أصوات General MIDI المرفقة مع macOS (صيغة DLS، ما يقرؤه DirectMusic في Wine باسم gm.dls)
+MAC_GM_DLS = "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls"
+
+
+def wine_gm_dls_seed(prefix):
+    """يضع أصوات MIDI من النظام في بيئة Wine (drivers/gm.dls للمعماريتين) بلا تنزيل. True إن وُضعت.
+    بلاها DirectMusic بلا أصوات: موسيقى WOLF صامتة، و Blazing Aries تعلق على شاشة سوداء."""
+    import shutil
+    win = os.path.join(prefix, "drive_c", "windows")
+    if not os.path.isfile(MAC_GM_DLS) or not os.path.isdir(os.path.join(win, "system32")):
+        return False
+    try:
+        for a in ("system32", "syswow64"):
+            if os.path.isdir(os.path.join(win, a)):
+                os.makedirs(os.path.join(win, a, "drivers"), exist_ok=True)
+                shutil.copyfile(MAC_GM_DLS, os.path.join(win, a, "drivers", "gm.dls"))
+    except OSError:
+        return False
+    return True
+
+
 def wine_packages_installed(prefix):
     try:
         with open(os.path.join(prefix, "arabizer_packages.json"), encoding="utf-8") as f:
@@ -328,6 +349,8 @@ def _wine_install_package(wine, prefix, name, progress=None, step=print, root=No
     import fnmatch
     import shutil
     pk = WINE_PACKAGES[name]
+    if name == "gmdls" and wine_gm_dls_seed(prefix):  # من النظام نفسه: لا تنزيل ولا أرشيف
+        return
     env = _wine_env_for(prefix)
     win = os.path.join(prefix, "drive_c", "windows")
     wow = os.path.isdir(os.path.join(win, "syswow64"))
@@ -436,6 +459,9 @@ def builtin_package_needs(entry, wine, prefix):
     else:
         needs = entry.get("wine_pkgs") or []
     have, skip = wine_packages_installed(prefix), set(entry.get("wine_pkgs_skip") or [])
+    if "gmdls" in needs and "gmdls" not in have and wine_gm_dls_seed(prefix):
+        wine_mark_package(prefix, "gmdls")  # نسخ ملف من النظام: بلا حوار، وحتى إن تُخطّيت الحزمة حين فشل تنزيلها
+        have.add("gmdls")
     return [n for n in needs if n not in have and n not in skip]
 
 

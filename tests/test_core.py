@@ -2959,6 +2959,38 @@ class WinePackages(unittest.TestCase):
         open(os.path.join(self.root, "BGM", "town.mid"), "wb").close()
         self.assertIn("gmdls", APP.wine_package_needs(self.root, builtins=set()))
 
+    def test_midi_sounds_come_from_macos_itself(self):
+        """Blazing Aries (WOLF) على جهاز المستخدم: شاشة سوداء. سجل Wine: «dmloader: Unable to find system path, default
+        collection will not be available» ثم تعليق في loader_section. حزمة أصوات MIDI كانت تُنزَّل من أرشيف
+        الإنترنت (55 ميغا) وترفضها المطابقة على جهازه، فلا gm.dls في أي بيئة. macOS فيه مجموعة أصوات General MIDI
+        بصيغة DLS نفسها: تُنسخ إلى drivers/gm.dls بلا تنزيل. جُرّب على اللعبة نفسها: فتحت وزال الخطآن."""
+        dls = os.path.join(self.root, "gs_instruments.dls")
+        with open(dls, "wb") as f:
+            f.write(b"RIFF\x00\x00\x00\x00DLS colh")
+        pref = os.path.join(self.root, "prefix")
+        win = os.path.join(pref, "drive_c", "windows")
+        os.makedirs(os.path.join(win, "system32"))
+        os.makedirs(os.path.join(win, "syswow64"))
+        entry = {"engine": "wolf", "path": self.root, "wine_pkgs_scan": APP.WINE_PKGS_SCAN, "wine_pkgs": ["gmdls"],
+                 "wine_pkgs_skip": ["gmdls"]}  # فشل التنزيل من قبل فصارت تُتخطى
+        with mock.patch.object(APP, "MAC_GM_DLS", dls), mock.patch.object(APP, "wine_seed_prefix", lambda *a: False), \
+                mock.patch.object(APP, "steamwin_prefix", lambda: "/nowhere"):
+            self.assertEqual(APP.builtin_package_needs(entry, "/w/wine", pref), [])
+            for a in ("system32", "syswow64"):
+                with open(os.path.join(win, a, "drivers", "gm.dls"), "rb") as f:
+                    self.assertEqual(f.read()[:4], b"RIFF")
+            self.assertIn("gmdls", APP.wine_packages_installed(pref))
+            with mock.patch.object(APP, "_wine_redist_dir", side_effect=AssertionError("لا تنزيل")):
+                os.remove(os.path.join(win, "system32", "drivers", "gm.dls"))
+                APP._wine_install_package("/w/wine", pref, "gmdls")  # من «مكونات ويندوز» يدوياً: المصدر نفسه
+            self.assertTrue(os.path.isfile(os.path.join(win, "system32", "drivers", "gm.dls")))
+        with mock.patch.object(APP, "MAC_GM_DLS", os.path.join(self.root, "missing.dls")), \
+                mock.patch.object(APP, "wine_seed_prefix", lambda *a: False), \
+                mock.patch.object(APP, "steamwin_prefix", lambda: "/nowhere"):
+            other = os.path.join(self.root, "prefix2")
+            os.makedirs(os.path.join(other, "drive_c", "windows", "system32"))
+            self.assertEqual(APP.builtin_package_needs(dict(entry, wine_pkgs_skip=[]), "/w/wine", other), ["gmdls"])
+
     def test_from_wine_log(self):
         log = ("0024:err:module:import_dll Library MSVCP140.dll (which is needed by L\"Z:\\g\\Game.exe\") not found\n"
                "0024:err:module:import_dll Library d3dx11_43.dll (which is needed by L\"Z:\\g\\Game.exe\") not found\n"
