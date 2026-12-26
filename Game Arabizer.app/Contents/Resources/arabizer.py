@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.150.3"
+VERSION = "5.150.4"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.150.4", "date": "2026-12-26", "rearabize": True, "items": [
+        "اختياران مختلفان بنص عربي واحد (في Best Mom: «تفحص مؤخرتك» مرتين): ترجمة قديمة خاطئة بقيت محفوظة. صار البرنامج يراجع الترجمات المحفوظة عند التعريب: عنوانان يختلفان في كلمة ولهما ترجمة واحدة، أو عنوان قصير صار جملة، يُترجمان من جديد مرة واحدة. ما صحّحته بيدك لا يُمس. أعد تعريب اللعبة ليصل الإصلاح.",
+        "اسم الشخصية بكتابة واحدة في اللعبة كلها: كان يظهر «آفا» في جملة و«افا» في أخرى. صار الاسم يُكتب كما كتبته ترجمات اللعبة نفسها. هذه لا تحتاج إعادة تعريب.",
+    ]},
     {"v": "5.150.3", "date": "2026-12-26", "items": [
         "خطأ من الإصدار السابق في ألعاب Ren'Py (مثل Best Mom): كل الشخصيات صار اسمها «أمي» داخل الحوار. الإصدار السابق أخذ اسم الشخصية من الترجمات المحفوظة، وفيها أسماء تُرجمت خطأ. الآن الاسم يُكتب بالعربية فقط إن كان كتابةً لحروفه نفسها (Jasper تصير «جاسبر»)، وإلا يبقى كما كتبته اللعبة. افتح البرنامج ثم اللعبة، ولا يحتاج إعادة تعريب.",
         "الكلمات القصيرة والأسماء التي يترجمها النموذج المحلي: كان يعيد أحياناً جملة من عنده مكان الاسم أو كلمة واحدة لاسمين مختلفين، وتُحفظ كما هي. صار البرنامج يرفض هذه النتائج ويترجمها بالخدمة الأساسية.",
@@ -7718,6 +7722,66 @@ def short_label_tr_ok(src, tr):
     return bool(t) and t[-1] not in ".!?؟…" and len(t.split()) <= len(src.split()) + 2
 
 
+_LABEL_STOP = {"the", "a", "an", "to", "in", "on", "of", "up", "out", "at", "it", "is", "for", "and", "with"}
+_LABEL_CHECKED = [None]
+
+
+def _label_checked_path():
+    return os.path.join(CACHE_DIR, "label_checked.json")
+
+
+def _label_checked():
+    if _LABEL_CHECKED[0] is None:
+        try:
+            _LABEL_CHECKED[0] = set(json.load(open(_label_checked_path(), encoding="utf-8")))
+        except Exception:  # noqa
+            _LABEL_CHECKED[0] = set()
+    return _LABEL_CHECKED[0]
+
+
+def label_checked_add(pairs):
+    """عناوين تُرجمت الآن: ترجمتها هذه لا تُعاد مراجعتها (وإلا أُعيدت ترجمة المترادفات في كل تعريب)."""
+    c, n = _label_checked(), 0
+    for src, tr in pairs:
+        k = "%s\t%s" % (src, (tr or "").strip())
+        if tr and k not in c:
+            c.add(k)
+            n += 1
+    if n:
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            with open(_label_checked_path() + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(sorted(c), f, ensure_ascii=False)
+            os.replace(_label_checked_path() + ".tmp", _label_checked_path())
+        except OSError:
+            pass
+
+
+def _label_words(s):
+    return frozenset(w[:4] for w in re.findall(r"[a-z0-9]+", s.lower()) if w not in _LABEL_STOP)
+
+
+def label_redo(memory, sources=None):
+    """عناوين قصيرة ترجمتها المحفوظة لا تصلح: صارت جملة، أو عنوانان يختلفان في كلمة لهما ترجمة واحدة
+    («Check your tits» و«Check your ass»، تقرير Best Mom: اختياران بالنص نفسه). تُترجم من جديد مرة واحدة.
+    ترتيب آخر للكلمات أو تصريف آخر (Skip/Skipping) ليس اختلافاً، والعبارات الثابتة (Back/Return) لها قاموسها."""
+    checked, groups, out = _label_checked(), {}, []
+    for s in (memory if sources is None else sources):
+        t = memory.get(s)
+        if not isinstance(t, str) or not t.strip() or not _is_short_ui(s) or known_ui(s) is not None \
+                or "%s\t%s" % (s, t.strip()) in checked:
+            continue
+        if not short_label_tr_ok(s, t):
+            out.append(s)
+        else:
+            groups.setdefault(t.strip(), []).append(s)
+    for ss in groups.values():
+        keys = {_label_words(s) for s in ss}
+        if any(a - b and b - a for a in keys for b in keys):
+            out.extend(ss)
+    return out
+
+
 _LOCAL_CTX = {"t": -1e9, "m": ""}
 
 
@@ -8355,11 +8419,16 @@ class Project:
 
     def missing(self):
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
-        return [s for s in self.sources()
+        src = self.sources()
+        root = next((f.get("root") for f in self.files if f.get("root")), None)
+        mine = manual_load(root) if root else {}
+        redo = set(s for s in label_redo(self.memory, src) if s not in mine)  # عنوان بترجمة محفوظة لا تصلح له
+        return [s for s in src
                 if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s)
                                               and known_ui(s) != self.memory[s])  # MP يبقى MP عمداً
                 or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
-                or english_as_name(s, self.memory[s])]  # You ← «يو»: تُعاد
+                or english_as_name(s, self.memory[s])  # You ← «يو»: تُعاد
+                or s in redo]
 
     def save_memory(self, path):
         _write_text(path, json.dumps({"app": "GameArabizer", "version": VERSION, "memory": self.memory},
@@ -17596,7 +17665,8 @@ init 999 python:
         if _ar_req is None or _ar_time.time() < _ar_state["down"]:
             return None
         try:
-            u = "http://127.0.0.1:@PORT@/name?text=%s" % _ar_quote(v.encode("utf-8"))
+            u = "http://127.0.0.1:@PORT@/name?text=%s&dir=%s" % (_ar_quote(v.encode("utf-8")),
+                                                                    _ar_quote(config.gamedir.encode("utf-8")))
             return _ar_req.urlopen(u, timeout=4).read().decode("utf-8") or None
         except Exception:
             return None
@@ -17792,18 +17862,18 @@ init 999 python:
     _ar_name_no = set()
 
     def _ar_names(r):
-        # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x01 + الاسم). لا نأخذه من الترجمات العامة:
+        # الاسم من خدمة الأسماء في البرنامج فقط، ويُحفظ بمفتاح خاص (\x02 + الاسم). لا نأخذه من الترجمات العامة:
         # فيها «ترجمات» للأسماء ليست أسماء (Jasper ← «أمي»)، وبها صارت كل الشخصيات «أمي» في 5.150.2
         def _one(m):
             v = _ar_var_text(m.group(1))
             if v is None:
                 return m.group(0)
-            t = _ar_map.get(u"\x01" + v)
+            t = _ar_map.get(u"\x02" + v)
             if t is None and v not in _ar_name_no:
                 t = _ar_name_live(v)
                 if t and _ar_is_ar(t) and u"[" not in t and u"{" not in t:
                     with _ar_lock:
-                        _ar_map[u"\x01" + v] = t
+                        _ar_map[u"\x02" + v] = t
                         _ar_map[v] = t  # لوحة الاسم تعرضه من هنا
                     _ar_save()
                 else:
@@ -18821,11 +18891,37 @@ def name_tr_plausible(src, ar):
     return first and hit * 3 >= len(lat) * 2 and len(arc) <= len(lat) + 2
 
 
+_NAME_AR_WORD = re.compile("[\u0621-\u064A\u066E-\u06D3]+")
+
+
+def name_spelling_in_game(name, game_dir):
+    """كيف كتبت ترجمات اللعبة نفسها هذا الاسم؟ (Ava ← «آفا» في «الافتراضي: آفا»). الأكثر وروداً، ثم الأسبق.
+    اسم واحد بكتابة واحدة في اللعبة كلها، لا كتابة لكل مصدر (تقرير Best Mom: آفا في جملة و«افا» في أخرى)."""
+    try:
+        with open(os.path.join(game_dir, "arabizer_ar.json"), encoding="utf-8") as f:
+            mem = json.load(f)
+    except Exception:  # noqa
+        return None
+    rx = re.compile(r"(?<![A-Za-z\[])" + re.escape(name) + r"(?![A-Za-z\]])")
+    count = {}
+    for k, v in mem.items():
+        if k[:1] in "\x01\x02" or k.strip() == name or not isinstance(v, str) or not rx.search(k):
+            continue
+        for w in _NAME_AR_WORD.findall(v):
+            for cand in (w, w[1:] if w[:1] in "وبلفك" else ""):  # «وآفا»، «لآفا»
+                if cand and name_tr_plausible(name, cand):
+                    count[cand] = count.get(cand, 0) + 1
+                    break
+    return max(count, key=count.get) if count else None  # max يعيد الأسبق عند التساوي
+
+
 def renpy_safe_memory(memory):
     out = {}
     for k, v in (memory or {}).items():
         r = repair_interp(k, v)
-        if r and (k[:1] == "\x01" or short_label_tr_ok(k, r)):  # عنوان «تُرجم» جملة: يُعاد طلبه أثناء اللعب
+        if k[:1] == "\x01":  # مفتاح أسماء 5.150.3 (كتابة Google وحدها): أُبدل بـ \x02
+            continue
+        if r and (k[:1] == "\x02" or short_label_tr_ok(k, r)):  # عنوان «تُرجم» جملة: يُعاد طلبه أثناء اللعب
             out[k] = r
     return out
 
@@ -19045,12 +19141,16 @@ class LiveServer:
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
 
-    def name(self, text):
+    def name(self, text, game_dir=None):
         """اسم شخصية (قيمة متغير في حوار Ren'Py، أو ما كتبه اللاعب) مكتوباً بالعربية، أو None إن لم نتأكد.
         يُسأل عنه وحده، بلا النموذج المحلي ولا الترجمات المحفوظة: تلك أعطت Jasper ← «أمي» (تقرير Best Mom)."""
         t = (text or "").strip()
         if not t or len(t) > 40 or len(t.split()) > 3 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]*", t):
             return None
+        if game_dir and not is_kin(t):
+            ar = name_spelling_in_game(t, game_dir)
+            if ar:
+                return ar
         key = "\x01" + t
         with self.lock:
             got = self.memory.get(key)
@@ -19139,7 +19239,7 @@ class LiveServer:
                 if u.path == "/ping":
                     body, code = b"ok", 200
                 elif u.path == "/name":
-                    nm = srv.name(text)
+                    nm = srv.name(text, (qs.get("dir") or [None])[0])
                     body, code = (nm or "").encode("utf-8"), (200 if nm else 404)
                 elif live_skip_text(text):
                     body, code = text.encode("utf-8"), 200
@@ -19750,6 +19850,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         cb.status("جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
+    label_checked_add((s, t) for s, t in res.items() if _is_short_ui(s))
     for s, e in errs[:10]:
         cb.log("  ✘ %s → %s" % (s[:50], friendly_error(e)))
     if len(errs) > 10:
@@ -58621,7 +58722,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 385), ('core/telemetry.py', 668), ('core/safe_archive.py', 924), ('core/arabic_text.py', 1071), ('engines/formats_basic.py', 1549), ('engines/renpy_qsp_formats.py', 2073), ('engines/rgss_formats.py', 2813), ('engines/twine_tyrano_godot_formats.py', 4028), ('engines/more_engines.py', 4417), ('engines/web_story.py', 5222), ('engines/gamemaker.py', 5447), ('engines/system4.py', 6027), ('engines/electron_js.py', 6466), ('engines/pgmmv.py', 6924), ('translation/translator.py', 7264), ('engines/presets_detect.py', 8243), ('engines/html_unreal_wolf.py', 8724), ('engines/godot_kirikiri.py', 10446), ('engines/artemis.py', 11304), ('engines/libgdx_java.py', 11630), ('platform/install_patches.py', 12317), ('engines/unity_infile.py', 13519), ('engines/fonts_live_hooks.py', 15494), ('engines/renpy_runtime.py', 17148), ('engines/renpy_web.py', 18233), ('translation/original_mode.py', 18337), ('translation/names_live_server.py', 18516), ('translation/controller.py', 19190), ('library/library.py', 20247), ('library/covers_sgdb.py', 21260), ('library/youtube.py', 22373), ('library/versions_discovery.py', 22515), ('library/stores.py', 23115), ('library/steam_agent.py', 24257), ('library/storage.py', 24435), ('library/downloads.py', 24627), ('library/steamcmd.py', 25255), ('library/dl_engine.py', 25568), ('library/game_versions.py', 26003), ('library/shops.py', 26181), ('runners/wine_nwjs.py', 26758), ('runners/rpgm_plugin_names.py', 27734), ('runners/wine_packages.py', 27841), ('runners/graphics.py', 28303), ('runners/wine_base.py', 28472), ('runners/steam_windows.py', 28590), ('runners/qsp_mkxp.py', 29296), ('runners/godot_runner.py', 30643), ('runners/love_nw_runner.py', 30785), ('runners/electron_runner.py', 30966), ('support/reports.py', 31083), ('support/fd_watch.py', 31898), ('launch/plan.py', 31986), ('launch/needs.py', 32210), ('launch/session.py', 32268), ('launch/profile.py', 32342), ('launch/fallback.py', 32455), ('engines/renpy_sdk_xunity.py', 32493), ('translation/arabize_game.py', 32943), ('screen/screen_core.py', 33416), ('ui/cli.py', 35637), ('ui/tk_gui.py', 35707), ('ui/design_tokens.py', 36272), ('ui/nav_map.py', 36321), ('ui/qt_config.py', 36352), ('ui/qt_start.py', 36886), ('ui/widgets_basic.py', 37075), ('ui/widgets_pages.py', 39130), ('bigscreen/big_shelf.py', 40984), ('ui/screen_overlay.py', 41302), ('ui/web_portal.py', 42161), ('ui/main_window.py', 42212), ('bigscreen/main_bigscreen.py', 42557), ('ui/main_library.py', 42699), ('ui/main_game_page.py', 43492), ('ui/main_game_layouts.py', 44428), ('ui/main_game_settings.py', 44558), ('ui/main_game_quality.py', 44669), ('ui/main_operations.py', 44834), ('ui/main_downloads.py', 46115), ('ui/main_game_update.py', 46810), ('ui/main_play.py', 47063), ('ui/launch_panel.py', 47979), ('ui/main_screen.py', 48068), ('update/main_update.py', 48749), ('ui/main_accounts_media.py', 48894), ('ui/main_stores.py', 49678), ('ui/main_shops.py', 50931), ('ui/main_web.py', 51600), ('ui/main_pages.py', 51869), ('ui/main_dialogs.py', 52987), ('ui/main_settings_extra.py', 53033), ('ui/main_nav.py', 53597), ('ui/main_jobs.py', 53842), ('ui/main_editor.py', 54642), ('ui/main_shared.py', 55016), ('bigscreen/gamepad.py', 55331), ('ui/qt_run.py', 56559), ('update/runtime_update.py', 56738), ('update/web_helper.py', 56978), ('update/sync.py', 57517), ('library/shared_library.py', 57747), ('update/icons.py', 58163), ('update/launch.py', 58625)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 389), ('core/telemetry.py', 672), ('core/safe_archive.py', 928), ('core/arabic_text.py', 1075), ('engines/formats_basic.py', 1553), ('engines/renpy_qsp_formats.py', 2077), ('engines/rgss_formats.py', 2817), ('engines/twine_tyrano_godot_formats.py', 4032), ('engines/more_engines.py', 4421), ('engines/web_story.py', 5226), ('engines/gamemaker.py', 5451), ('engines/system4.py', 6031), ('engines/electron_js.py', 6470), ('engines/pgmmv.py', 6928), ('translation/translator.py', 7268), ('engines/presets_detect.py', 8307), ('engines/html_unreal_wolf.py', 8793), ('engines/godot_kirikiri.py', 10515), ('engines/artemis.py', 11373), ('engines/libgdx_java.py', 11699), ('platform/install_patches.py', 12386), ('engines/unity_infile.py', 13588), ('engines/fonts_live_hooks.py', 15563), ('engines/renpy_runtime.py', 17217), ('engines/renpy_web.py', 18303), ('translation/original_mode.py', 18407), ('translation/names_live_server.py', 18586), ('translation/controller.py', 19290), ('library/library.py', 20348), ('library/covers_sgdb.py', 21361), ('library/youtube.py', 22474), ('library/versions_discovery.py', 22616), ('library/stores.py', 23216), ('library/steam_agent.py', 24358), ('library/storage.py', 24536), ('library/downloads.py', 24728), ('library/steamcmd.py', 25356), ('library/dl_engine.py', 25669), ('library/game_versions.py', 26104), ('library/shops.py', 26282), ('runners/wine_nwjs.py', 26859), ('runners/rpgm_plugin_names.py', 27835), ('runners/wine_packages.py', 27942), ('runners/graphics.py', 28404), ('runners/wine_base.py', 28573), ('runners/steam_windows.py', 28691), ('runners/qsp_mkxp.py', 29397), ('runners/godot_runner.py', 30744), ('runners/love_nw_runner.py', 30886), ('runners/electron_runner.py', 31067), ('support/reports.py', 31184), ('support/fd_watch.py', 31999), ('launch/plan.py', 32087), ('launch/needs.py', 32311), ('launch/session.py', 32369), ('launch/profile.py', 32443), ('launch/fallback.py', 32556), ('engines/renpy_sdk_xunity.py', 32594), ('translation/arabize_game.py', 33044), ('screen/screen_core.py', 33517), ('ui/cli.py', 35738), ('ui/tk_gui.py', 35808), ('ui/design_tokens.py', 36373), ('ui/nav_map.py', 36422), ('ui/qt_config.py', 36453), ('ui/qt_start.py', 36987), ('ui/widgets_basic.py', 37176), ('ui/widgets_pages.py', 39231), ('bigscreen/big_shelf.py', 41085), ('ui/screen_overlay.py', 41403), ('ui/web_portal.py', 42262), ('ui/main_window.py', 42313), ('bigscreen/main_bigscreen.py', 42658), ('ui/main_library.py', 42800), ('ui/main_game_page.py', 43593), ('ui/main_game_layouts.py', 44529), ('ui/main_game_settings.py', 44659), ('ui/main_game_quality.py', 44770), ('ui/main_operations.py', 44935), ('ui/main_downloads.py', 46216), ('ui/main_game_update.py', 46911), ('ui/main_play.py', 47164), ('ui/launch_panel.py', 48080), ('ui/main_screen.py', 48169), ('update/main_update.py', 48850), ('ui/main_accounts_media.py', 48995), ('ui/main_stores.py', 49779), ('ui/main_shops.py', 51032), ('ui/main_web.py', 51701), ('ui/main_pages.py', 51970), ('ui/main_dialogs.py', 53088), ('ui/main_settings_extra.py', 53134), ('ui/main_nav.py', 53698), ('ui/main_jobs.py', 53943), ('ui/main_editor.py', 54743), ('ui/main_shared.py', 55117), ('bigscreen/gamepad.py', 55432), ('ui/qt_run.py', 56660), ('update/runtime_update.py', 56839), ('update/web_helper.py', 57079), ('update/sync.py', 57618), ('library/shared_library.py', 57848), ('update/icons.py', 58264), ('update/launch.py', 58726)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
