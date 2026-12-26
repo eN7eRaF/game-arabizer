@@ -507,6 +507,30 @@ def engine_post_finish(info, log=print):
             asar_replace(info["asar"], repl, log)
 
 
+def _original_from_engine(info, rel, b, skipped, log):
+    """الملف (ونسخته الاحتياطية) معرّبان: الأصل من مصدر المحرك نفسه إن وُجد (أرشيف WOLF المحفوظ). يعيد True إن كتبه.
+    وإن لم يوجد والملف مؤكد أنه من كتابتنا (رموز محجوزة لا تكون في ملف أصلي): يُسجَّل في skipped ولا يُترجم ثانية،
+    فترجمة ملف معرّب تنتج هذياناً. العربي UTF-8 قد يكون من اللعبة نفسها (اسم لغة في قائمتها)، فيبقى كما كان."""
+    data = wolf_original_bytes(info["root"], rel) if info.get("engine") == "wolf" else None
+    if data is not None:
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        with open(b + ".tmp", "wb") as o:
+            o.write(data)
+        os.replace(b + ".tmp", b)
+        log("أصل %s أُعيد من أرشيف اللعبة (نسخته المحفوظة كانت معرّبة)" % rel)
+        return True
+    src = b if os.path.isfile(b) else os.path.join(info["root"], rel)
+    try:
+        with open(src, "rb") as fh:
+            sure = s4_has_arabic(fh.read())
+    except OSError:
+        sure = False
+    if sure:
+        skipped.add(rel)
+        log("⚠ %s معرّب ولا أصل له في ملفات اللعبة: تُرك كما هو ولم يُترجم مرة ثانية" % rel)
+    return False
+
+
 def prepare_in_place(info, log=print):
     """ينسخ الأصول إلى مجلد احتياطي ويجهّز مشروعاً يكتب فوق ملفات اللعبة."""
     engine_pre_prepare(info, log)
@@ -514,6 +538,8 @@ def prepare_in_place(info, log=print):
     bdir = os.path.join(root, BACKUP_DIR)
     proj = Project()
     import shutil
+    orig_left_recover(root)  # تبديل لغة قديم ترك الملفات ناقصة: تُكمَل قبل أن يُبنى عليها
+    skipped = set()  # ملفات معرّبة بلا أصل: لا تُترجم مرة ثانية
     # النسخ الاحتياطية كلها أولاً ثم الاستخراج: معرّفات JSON تُعرف من ملفات المجلد معاً، وأول ملف وحده لا يكفي
     # (My Shrine Maiden Sister: «f» في ملف قصير لم يُعرف رمزاً فأُرسلت تعابير الوجه للترجمة)
     for p in info["files"]:
@@ -521,17 +547,19 @@ def prepare_in_place(info, log=print):
         b = os.path.join(bdir, rel)
         if not os.path.exists(b):
             os.makedirs(os.path.dirname(b), exist_ok=True)
-            src = _clean_original(root, rel, p) or p
-            if src != p or not _has_arabic_file(p):
-                shutil.copy2(src, b)  # الأصل الحقيقي إن وُجد من إزالة سابقة
+            src = _clean_original(root, rel, p) or p  # الأصل الحقيقي إن وُجد من إزالة سابقة
+            if not _has_arabic_file(src) or not _original_from_engine(info, rel, b, skipped, log):
+                if rel not in skipped:
+                    shutil.copy2(src, b)
+        elif os.path.getsize(p) < 32 << 20 and _has_arabic_file(b):
+            if not _has_arabic_file(p):
+                shutil.copy2(p, b)  # نسخة احتياطية أُخذت من ملف معرّب، والملف نفسه صار أصلياً (استُخرج من جديد)
             else:
-                shutil.copy2(p, b)
-        elif os.path.getsize(p) < 32 << 20 and _has_arabic_file(b) and not _has_arabic_file(p):
-            shutil.copy2(p, b)  # نسخة احتياطية أُخذت من ملف معرّب، والملف نفسه صار أصلياً (استُخرج من جديد)
+                _original_from_engine(info, rel, b, skipped, log)
     for p in info["files"]:
         rel = os.path.relpath(p, root)
         b = os.path.join(bdir, rel)
-        if not os.path.exists(b):
+        if not os.path.exists(b) or rel in skipped:
             continue
         h = handler_for(b)
         if not h:
@@ -642,6 +670,14 @@ def _has_arabic_file_scan(path):
     if low.endswith((".assets", ".bundle", ".unity3d", ".ress", ".resource")) or \
             re.fullmatch(r"level\d+|globalgamemanagers|maindata", os.path.basename(low)):
         return False  # ملفات Unity ثنائية: أي بايتات عشوائية قد تشبه العربي
+    if low.endswith((".dat", ".mps")):  # WOLF 2.x: العربي رموز Shift-JIS محجوزة، لا UTF-8
+        try:
+            with open(path, "rb") as fh:
+                b = fh.read()
+        except OSError:
+            return False
+        if b[:6] == WOLF_MAGIC or b[10:16] == b"WOLFM\0" or low.endswith(".mps"):
+            return s4_has_arabic(b) or bool(_AR_FILE_RE.search(b))
     if low.endswith((".rgssad", ".rgss2a", ".rgss3a", ".png", ".jpg", ".ogg", ".m4a", ".mp3", ".wav", ".webm",
                      ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak", ".ain", ".fnl", ".afa")):
         return False

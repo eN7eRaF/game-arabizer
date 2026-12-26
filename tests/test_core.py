@@ -6038,6 +6038,25 @@ class VnJsonEngine(unittest.TestCase):
                          ("ع", "Clothes", "Unused Robe", "glad", "Clair", "Clair", "Clothes"))
 
 
+class UnityWebGLLaunch(unittest.TestCase):
+    """تقرير Amelia HoneySun (5.148.2، «لا تجد المشغل»): لعبة Unity بنسخة المتصفح من itch.io (index.html و Build/‎*.wasm)."""
+
+    def test_browser_build_runs_as_html_app(self):
+        g = os.path.join(HOME, "WebGLGame")
+        os.makedirs(os.path.join(g, "Build"), exist_ok=True)
+        os.makedirs(os.path.join(g, "TemplateData"), exist_ok=True)
+        _write(os.path.join(g, "index.html"), '<script src="Build/HoneySun.loader.js"></script>')
+        for n in ("HoneySun.loader.js", "HoneySun.framework.js", "HoneySun.wasm", "HoneySun.data"):
+            _write(os.path.join(g, "Build", n), "x")
+        self.assertTrue(APP.unity_webgl_dir(g))
+        how = APP.find_launch({"path": g, "engine": "custom"})
+        self.assertEqual((how["kind"], how["target"], how.get("html_app")), ("nwjs", g, True))
+        self.assertIsNone(APP.find_launch({"path": g, "engine": "custom", "native": False}))
+        os.remove(os.path.join(g, "Build", "HoneySun.loader.js"))  # صفحة HTML عادية فيها مجلد Build: ليست لعبة Unity
+        os.remove(os.path.join(g, "Build", "HoneySun.wasm"))
+        self.assertFalse(APP.unity_webgl_dir(g))
+
+
 class AliceSoftSystem4(unittest.TestCase):
     """Dohna Dohna: «لا يتعرف على اللعبة» — AliceSoft System 4: رسائل ‎.ain‎ (MSG1) + خط ‎.fnl‎ بلا عربية."""
 
@@ -7514,6 +7533,46 @@ class WolfV2Archive(unittest.TestCase):
                 self.assertNotIn(b"Delius-Regular", gd)
         self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)
         self.assertFalse(os.path.exists(os.path.join(g, "BasicData.wolf")))
+
+    def test_arabized_file_never_becomes_the_original(self):
+        """تقرير Niplheim's Hunter (5.148.2، «مشاكل بالتعريب»): نص اللعبة صار هذياناً («قرد محترق»، Juxian).
+        على جهاز المستخدم: النسخة الاحتياطية للملفات المفكوكة كانت الملفات المعرّبة نفسها، فأُعيد تعريبها:
+        الحروف العربية في WOLF 2 رموز Shift-JIS محجوزة، تُقرأ كانجي نادراً ويترجمها المترجم كأنها صينية.
+        كاشف «هذا ملف معرّب» كان يبحث عن عربي UTF-8 فقط فلم يرها."""
+        g = os.path.join(HOME, "WolfPoison")
+        os.makedirs(g, exist_ok=True)
+        open(os.path.join(g, "Game.exe"), "wb").close()
+        msg = "@1\nA windy hill that overlooks the plains.".encode("cp932")
+        with open(os.path.join(g, "BasicData.wolf"), "wb") as f:
+            f.write(self._dxa({"Game.dat": self._gamedat(), "CommonEvent.dat": b""}))
+        with open(os.path.join(g, "MapData.wolf"), "wb") as f:
+            f.write(self._dxa({"Map001.mps": self._map(msg)}))
+        APP.wolf2_unpack(g, log=lambda m: None)
+        mp = os.path.join(g, "Data", "MapData", "Map001.mps")
+        orig = open(mp, "rb").read()
+        self.assertFalse(APP._has_arabic_file(mp))
+        h = APP.handler_for(mp)
+        ents = h.extract(mp)
+        h.write(mp, mp, {ents[0][0]: APP.arabize("تل عاصف يطل على السهول", "reshape_reverse", 0)})
+        self.assertTrue(APP._has_arabic_file(mp), "ملف WOLF معرّب (رموز Shift-JIS المحجوزة) لم يُعرف أنه معرّب")
+        self.assertEqual(APP.wolf_unshadow(g, log=lambda m: None), 2)  # الأرشيفان الأصليان في النسخة الاحتياطية
+        bk = os.path.join(g, APP.BACKUP_DIR, "Data", "MapData", "Map001.mps")
+        os.makedirs(os.path.dirname(bk), exist_ok=True)
+        shutil.copy2(mp, bk)  # الحالة على جهاز المستخدم: «الأصل» المحفوظ هو الملف المعرّب
+        logs = []
+        proj = APP.prepare_in_place(APP.detect_game(g), log=logs.append)
+        src = [e for f_ in proj.files if f_["out"] == mp for e in f_["entries"]]
+        self.assertEqual(len(src), 1, logs)
+        self.assertIn("windy hill", src[0][1])  # الأصل استُخرج من أرشيف اللعبة، لا من الملف المعرّب
+        self.assertEqual(open(bk, "rb").read(), orig)
+        # بلا أرشيف يُرجع منه الأصل: الملف المعرّب لا يُترجم مرة ثانية، ويُقال ذلك
+        for nm in ("MapData.wolf", "BasicData.wolf"):
+            os.remove(os.path.join(g, APP.BACKUP_DIR, nm))
+        shutil.copy2(mp, bk)
+        logs = []
+        proj = APP.prepare_in_place(APP.detect_game(g), log=logs.append)
+        self.assertEqual([f_ for f_ in proj.files if f_["out"] == mp], [], "ملف معرّب أُعيدت ترجمته بلا أصل")
+        self.assertTrue(any("Map001.mps" in m for m in logs), logs)
 
     def test_repack_single_data_wolf(self):
         """Imouto! Life على الماك: المجلد المفكوك وحده يُسقط اللعبة حتى بملفاتها الأصلية، وأرشيفها يعمل. الملفات المعرّبة

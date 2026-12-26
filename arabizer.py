@@ -41,7 +41,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
-    {"v": "5.149.0", "date": "2026-12-26", "items": [
+    {"v": "5.149.0", "date": "2026-12-26", "rearabize": True, "items": [
+        "ألعاب WOLF (مثل Niplheim's Hunter): نص اللعبة صار كلاماً بلا معنى بعد إعادة التعريب، لأن البرنامج أعاد ترجمة ملف معرّب أصلاً. صار يعرف الملف المعرّب، ويأخذ الأصل من أرشيف اللعبة نفسه. أعد تعريبها مرة واحدة.",
+        "ألعاب Unity بنسخة المتصفح من itch.io (مثل Amelia HoneySun) صارت تُشغَّل من البرنامج بدل «لا يوجد مشغّل».",
         "النوافذ بشكل واحد: اسم كل حقل فوقه وتلميحه تحته، و«إلغاء» والفعل الأساسي في المكان نفسه دائماً (إضافة كلمة للمسرد، بحث واستبدال، مشاركة التعريب، دخول F95zone ودخول Steam).",
         "رسائل الخطأ داخل النوافذ بلون واحد بجانب الأزرار، بدل أماكن وألوان مختلفة.",
     ]},
@@ -6028,6 +6030,24 @@ def _s4_codes(n):
 S4_MAP = dict(zip(s4_ar_chars(), _s4_codes(len(s4_ar_chars()))))
 
 
+def _s4_run_re(n=4):
+    by = {}
+    for c in S4_MAP.values():
+        by.setdefault(c >> 8, []).append(c & 0xFF)
+    alts = [re.escape(bytes([hi])) + b"[" + b"".join(re.escape(bytes([x])) for x in sorted(lo)) + b"]"
+            for hi, lo in sorted(by.items())]
+    return re.compile(b"(?:" + b"|".join(alts) + b"){%d}" % n)
+
+
+# أربعة رموز محجوزة متتالية = كلمة عربية كتبناها نحن. في اليابانية الحقيقية هذه كانجي نادر لا يتتابع هكذا.
+S4_RUN_RE = _s4_run_re()
+
+
+def s4_has_arabic(b):
+    """في البايتات نص عربي كتبه البرنامج بالرموز المحجوزة (WOLF 2.x و System 4)؟ هذا لا يكون في ملف أصلي أبداً."""
+    return bool(S4_RUN_RE.search(b))
+
+
 def s4_encode(text):
     """نص مشكّل (بترتيب العرض) ← بايتات Shift-JIS، والحروف العربية برموزها المحجوزة."""
     out = bytearray()
@@ -10077,6 +10097,35 @@ def wolf_unpark(root):
 
 
 WOLF2_ARCS = ("BasicData", "MapData")
+_WOLF_ARC_MEMO = {}
+
+
+def wolf_original_bytes(root, rel):
+    """الملف كما في أرشيف اللعبة الأصلي (المحفوظ في النسخة الاحتياطية، أو الباقي في مكانه)، أو None.
+    الأرشيف هو المرجع: نسخة الملفات المفكوكة قد تكون أُخذت من ملف معرّب."""
+    parts = rel.replace("\\", "/").split("/")
+    if len(parts) < 3 or parts[0] != "Data":
+        return None
+    stem, inner = parts[1], "/".join(parts[2:])
+    for base in (os.path.join(root, BACKUP_DIR), root):
+        for a, key in ((os.path.join(base, "Data", stem + ".wolf"), inner), (os.path.join(base, stem + ".wolf"), inner),
+                       (os.path.join(base, "Data.wolf"), stem + "/" + inner)):
+            try:
+                st = os.stat(a)
+            except OSError:
+                continue
+            mk = (a, st.st_size, st.st_mtime_ns)
+            if mk not in _WOLF_ARC_MEMO:
+                _WOLF_ARC_MEMO.clear()  # أرشيف واحد في الذاكرة (قد يكون مئات الميغابايت)
+                try:
+                    _WOLF_ARC_MEMO[mk] = {k.replace("\\", "/").lower(): v for k, v in (dxa_read(a) or {}).items()} \
+                        if wolf_v2_archive(a) else {}
+                except Exception:  # noqa
+                    _WOLF_ARC_MEMO[mk] = {}
+            data = _WOLF_ARC_MEMO[mk].get(key.lower())
+            if data is not None and not s4_has_arabic(data):
+                return data
+    return None
 
 
 def wolf_files(f):
@@ -10853,6 +10902,30 @@ def engine_post_finish(info, log=print):
             asar_replace(info["asar"], repl, log)
 
 
+def _original_from_engine(info, rel, b, skipped, log):
+    """الملف (ونسخته الاحتياطية) معرّبان: الأصل من مصدر المحرك نفسه إن وُجد (أرشيف WOLF المحفوظ). يعيد True إن كتبه.
+    وإن لم يوجد والملف مؤكد أنه من كتابتنا (رموز محجوزة لا تكون في ملف أصلي): يُسجَّل في skipped ولا يُترجم ثانية،
+    فترجمة ملف معرّب تنتج هذياناً. العربي UTF-8 قد يكون من اللعبة نفسها (اسم لغة في قائمتها)، فيبقى كما كان."""
+    data = wolf_original_bytes(info["root"], rel) if info.get("engine") == "wolf" else None
+    if data is not None:
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        with open(b + ".tmp", "wb") as o:
+            o.write(data)
+        os.replace(b + ".tmp", b)
+        log("أصل %s أُعيد من أرشيف اللعبة (نسخته المحفوظة كانت معرّبة)" % rel)
+        return True
+    src = b if os.path.isfile(b) else os.path.join(info["root"], rel)
+    try:
+        with open(src, "rb") as fh:
+            sure = s4_has_arabic(fh.read())
+    except OSError:
+        sure = False
+    if sure:
+        skipped.add(rel)
+        log("⚠ %s معرّب ولا أصل له في ملفات اللعبة: تُرك كما هو ولم يُترجم مرة ثانية" % rel)
+    return False
+
+
 def prepare_in_place(info, log=print):
     """ينسخ الأصول إلى مجلد احتياطي ويجهّز مشروعاً يكتب فوق ملفات اللعبة."""
     engine_pre_prepare(info, log)
@@ -10860,6 +10933,8 @@ def prepare_in_place(info, log=print):
     bdir = os.path.join(root, BACKUP_DIR)
     proj = Project()
     import shutil
+    orig_left_recover(root)  # تبديل لغة قديم ترك الملفات ناقصة: تُكمَل قبل أن يُبنى عليها
+    skipped = set()  # ملفات معرّبة بلا أصل: لا تُترجم مرة ثانية
     # النسخ الاحتياطية كلها أولاً ثم الاستخراج: معرّفات JSON تُعرف من ملفات المجلد معاً، وأول ملف وحده لا يكفي
     # (My Shrine Maiden Sister: «f» في ملف قصير لم يُعرف رمزاً فأُرسلت تعابير الوجه للترجمة)
     for p in info["files"]:
@@ -10867,17 +10942,19 @@ def prepare_in_place(info, log=print):
         b = os.path.join(bdir, rel)
         if not os.path.exists(b):
             os.makedirs(os.path.dirname(b), exist_ok=True)
-            src = _clean_original(root, rel, p) or p
-            if src != p or not _has_arabic_file(p):
-                shutil.copy2(src, b)  # الأصل الحقيقي إن وُجد من إزالة سابقة
+            src = _clean_original(root, rel, p) or p  # الأصل الحقيقي إن وُجد من إزالة سابقة
+            if not _has_arabic_file(src) or not _original_from_engine(info, rel, b, skipped, log):
+                if rel not in skipped:
+                    shutil.copy2(src, b)
+        elif os.path.getsize(p) < 32 << 20 and _has_arabic_file(b):
+            if not _has_arabic_file(p):
+                shutil.copy2(p, b)  # نسخة احتياطية أُخذت من ملف معرّب، والملف نفسه صار أصلياً (استُخرج من جديد)
             else:
-                shutil.copy2(p, b)
-        elif os.path.getsize(p) < 32 << 20 and _has_arabic_file(b) and not _has_arabic_file(p):
-            shutil.copy2(p, b)  # نسخة احتياطية أُخذت من ملف معرّب، والملف نفسه صار أصلياً (استُخرج من جديد)
+                _original_from_engine(info, rel, b, skipped, log)
     for p in info["files"]:
         rel = os.path.relpath(p, root)
         b = os.path.join(bdir, rel)
-        if not os.path.exists(b):
+        if not os.path.exists(b) or rel in skipped:
             continue
         h = handler_for(b)
         if not h:
@@ -10988,6 +11065,14 @@ def _has_arabic_file_scan(path):
     if low.endswith((".assets", ".bundle", ".unity3d", ".ress", ".resource")) or \
             re.fullmatch(r"level\d+|globalgamemanagers|maindata", os.path.basename(low)):
         return False  # ملفات Unity ثنائية: أي بايتات عشوائية قد تشبه العربي
+    if low.endswith((".dat", ".mps")):  # WOLF 2.x: العربي رموز Shift-JIS محجوزة، لا UTF-8
+        try:
+            with open(path, "rb") as fh:
+                b = fh.read()
+        except OSError:
+            return False
+        if b[:6] == WOLF_MAGIC or b[10:16] == b"WOLFM\0" or low.endswith(".mps"):
+            return s4_has_arabic(b) or bool(_AR_FILE_RE.search(b))
     if low.endswith((".rgssad", ".rgss2a", ".rgss3a", ".png", ".jpg", ".ogg", ".m4a", ".mp3", ".wav", ".webm",
                      ".mp4", ".ttf", ".otf", ".dll", ".exe", ".pck", ".pak", ".ain", ".fnl", ".afa")):
         return False
@@ -22664,6 +22749,18 @@ def _mac_steam_owns(root):
     return os.path.realpath(root).startswith(mac)
 
 
+def unity_webgl_dir(root):
+    """لعبة Unity بنسخة المتصفح (itch.io): index.html ومجلد Build فيه مشغّل Unity (‎*.loader.js‎ أو UnityLoader.js) أو ‎.wasm‎."""
+    if not os.path.isfile(os.path.join(root, "index.html")):
+        return False
+    try:
+        names = [n.lower() for n in os.listdir(os.path.join(root, "Build"))]
+    except OSError:
+        return False
+    return any(n.endswith((".loader.js", ".wasm", ".wasm.gz", ".wasm.br", ".wasm.unityweb")) or n == "unityloader.js"
+               for n in names)
+
+
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
     root = os.path.abspath(entry.get("path", ""))
@@ -22745,6 +22842,8 @@ def find_launch(entry):
     if entry.get("engine") == "vnjson" or _vnjson_root(os.path.join(root, "data", "x.json")):
         if os.path.isfile(os.path.join(root, "index.html")) and entry.get("native") is not False:
             return {"kind": "nwjs", "target": root, "html_app": True}
+    if entry.get("native") is not False and not exes and unity_webgl_dir(root):
+        return {"kind": "nwjs", "target": root, "html_app": True}  # Unity بنسخة المتصفح: تعمل كتطبيق HTML
     if entry.get("engine") in ("choicescript", "inkweb") and entry.get("native") is not False:
         try:
             _wi = detect_game(root)
@@ -58152,7 +58251,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 365), ('core/telemetry.py', 648), ('core/safe_archive.py', 904), ('core/arabic_text.py', 1051), ('engines/formats_basic.py', 1526), ('engines/renpy_qsp_formats.py', 2050), ('engines/rgss_formats.py', 2790), ('engines/twine_tyrano_godot_formats.py', 3996), ('engines/more_engines.py', 4385), ('engines/web_story.py', 5190), ('engines/gamemaker.py', 5415), ('engines/system4.py', 5995), ('engines/electron_js.py', 6416), ('engines/pgmmv.py', 6874), ('translation/translator.py', 7214), ('engines/presets_detect.py', 8178), ('engines/html_unreal_wolf.py', 8655), ('engines/godot_kirikiri.py', 10348), ('engines/artemis.py', 11170), ('engines/libgdx_java.py', 11496), ('platform/install_patches.py', 12183), ('engines/unity_infile.py', 13385), ('engines/fonts_live_hooks.py', 15360), ('engines/renpy_runtime.py', 17014), ('engines/renpy_web.py', 18019), ('translation/original_mode.py', 18123), ('translation/names_live_server.py', 18302), ('translation/controller.py', 18911), ('library/library.py', 19968), ('library/covers_sgdb.py', 20981), ('library/youtube.py', 22094), ('library/versions_discovery.py', 22236), ('library/stores.py', 22822), ('library/steam_agent.py', 23964), ('library/storage.py', 24142), ('library/downloads.py', 24334), ('library/steamcmd.py', 24962), ('library/dl_engine.py', 25275), ('library/game_versions.py', 25710), ('library/shops.py', 25888), ('runners/wine_nwjs.py', 26465), ('runners/wine_packages.py', 27437), ('runners/graphics.py', 27899), ('runners/wine_base.py', 28068), ('runners/steam_windows.py', 28186), ('runners/qsp_mkxp.py', 28892), ('runners/godot_runner.py', 30239), ('runners/love_nw_runner.py', 30381), ('runners/electron_runner.py', 30562), ('support/reports.py', 30679), ('support/fd_watch.py', 31494), ('launch/plan.py', 31582), ('launch/needs.py', 31806), ('launch/session.py', 31864), ('launch/profile.py', 31938), ('launch/fallback.py', 32051), ('engines/renpy_sdk_xunity.py', 32089), ('translation/arabize_game.py', 32539), ('screen/screen_core.py', 33012), ('ui/cli.py', 35233), ('ui/tk_gui.py', 35303), ('ui/design_tokens.py', 35868), ('ui/nav_map.py', 35917), ('ui/qt_config.py', 35948), ('ui/qt_start.py', 36466), ('ui/widgets_basic.py', 36655), ('ui/widgets_pages.py', 38652), ('bigscreen/big_shelf.py', 40506), ('ui/screen_overlay.py', 40824), ('ui/web_portal.py', 41683), ('ui/main_window.py', 41734), ('bigscreen/main_bigscreen.py', 42077), ('ui/main_library.py', 42219), ('ui/main_game_page.py', 43013), ('ui/main_game_layouts.py', 43949), ('ui/main_game_settings.py', 44079), ('ui/main_game_quality.py', 44190), ('ui/main_operations.py', 44355), ('ui/main_downloads.py', 45636), ('ui/main_game_update.py', 46331), ('ui/main_play.py', 46584), ('ui/launch_panel.py', 47500), ('ui/main_screen.py', 47589), ('update/main_update.py', 48270), ('ui/main_accounts_media.py', 48415), ('ui/main_stores.py', 49199), ('ui/main_shops.py', 50462), ('ui/main_web.py', 51131), ('ui/main_pages.py', 51400), ('ui/main_dialogs.py', 52518), ('ui/main_settings_extra.py', 52564), ('ui/main_nav.py', 53128), ('ui/main_jobs.py', 53373), ('ui/main_editor.py', 54173), ('ui/main_shared.py', 54547), ('bigscreen/gamepad.py', 54862), ('ui/qt_run.py', 56090), ('update/runtime_update.py', 56269), ('update/web_helper.py', 56509), ('update/sync.py', 57048), ('library/shared_library.py', 57278), ('update/icons.py', 57694), ('update/launch.py', 58156)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 367), ('core/telemetry.py', 650), ('core/safe_archive.py', 906), ('core/arabic_text.py', 1053), ('engines/formats_basic.py', 1528), ('engines/renpy_qsp_formats.py', 2052), ('engines/rgss_formats.py', 2792), ('engines/twine_tyrano_godot_formats.py', 3998), ('engines/more_engines.py', 4387), ('engines/web_story.py', 5192), ('engines/gamemaker.py', 5417), ('engines/system4.py', 5997), ('engines/electron_js.py', 6436), ('engines/pgmmv.py', 6894), ('translation/translator.py', 7234), ('engines/presets_detect.py', 8198), ('engines/html_unreal_wolf.py', 8675), ('engines/godot_kirikiri.py', 10397), ('engines/artemis.py', 11255), ('engines/libgdx_java.py', 11581), ('platform/install_patches.py', 12268), ('engines/unity_infile.py', 13470), ('engines/fonts_live_hooks.py', 15445), ('engines/renpy_runtime.py', 17099), ('engines/renpy_web.py', 18104), ('translation/original_mode.py', 18208), ('translation/names_live_server.py', 18387), ('translation/controller.py', 18996), ('library/library.py', 20053), ('library/covers_sgdb.py', 21066), ('library/youtube.py', 22179), ('library/versions_discovery.py', 22321), ('library/stores.py', 22921), ('library/steam_agent.py', 24063), ('library/storage.py', 24241), ('library/downloads.py', 24433), ('library/steamcmd.py', 25061), ('library/dl_engine.py', 25374), ('library/game_versions.py', 25809), ('library/shops.py', 25987), ('runners/wine_nwjs.py', 26564), ('runners/wine_packages.py', 27536), ('runners/graphics.py', 27998), ('runners/wine_base.py', 28167), ('runners/steam_windows.py', 28285), ('runners/qsp_mkxp.py', 28991), ('runners/godot_runner.py', 30338), ('runners/love_nw_runner.py', 30480), ('runners/electron_runner.py', 30661), ('support/reports.py', 30778), ('support/fd_watch.py', 31593), ('launch/plan.py', 31681), ('launch/needs.py', 31905), ('launch/session.py', 31963), ('launch/profile.py', 32037), ('launch/fallback.py', 32150), ('engines/renpy_sdk_xunity.py', 32188), ('translation/arabize_game.py', 32638), ('screen/screen_core.py', 33111), ('ui/cli.py', 35332), ('ui/tk_gui.py', 35402), ('ui/design_tokens.py', 35967), ('ui/nav_map.py', 36016), ('ui/qt_config.py', 36047), ('ui/qt_start.py', 36565), ('ui/widgets_basic.py', 36754), ('ui/widgets_pages.py', 38751), ('bigscreen/big_shelf.py', 40605), ('ui/screen_overlay.py', 40923), ('ui/web_portal.py', 41782), ('ui/main_window.py', 41833), ('bigscreen/main_bigscreen.py', 42176), ('ui/main_library.py', 42318), ('ui/main_game_page.py', 43112), ('ui/main_game_layouts.py', 44048), ('ui/main_game_settings.py', 44178), ('ui/main_game_quality.py', 44289), ('ui/main_operations.py', 44454), ('ui/main_downloads.py', 45735), ('ui/main_game_update.py', 46430), ('ui/main_play.py', 46683), ('ui/launch_panel.py', 47599), ('ui/main_screen.py', 47688), ('update/main_update.py', 48369), ('ui/main_accounts_media.py', 48514), ('ui/main_stores.py', 49298), ('ui/main_shops.py', 50561), ('ui/main_web.py', 51230), ('ui/main_pages.py', 51499), ('ui/main_dialogs.py', 52617), ('ui/main_settings_extra.py', 52663), ('ui/main_nav.py', 53227), ('ui/main_jobs.py', 53472), ('ui/main_editor.py', 54272), ('ui/main_shared.py', 54646), ('bigscreen/gamepad.py', 54961), ('ui/qt_run.py', 56189), ('update/runtime_update.py', 56368), ('update/web_helper.py', 56608), ('update/sync.py', 57147), ('library/shared_library.py', 57377), ('update/icons.py', 57793), ('update/launch.py', 58255)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
