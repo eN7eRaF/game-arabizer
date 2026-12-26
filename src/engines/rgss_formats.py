@@ -1107,6 +1107,9 @@ def _balanced(s, i, open_, close):
     return len(s)
 
 
+_TW_IMG = re.compile(r"\[[<>]?img\[", re.I)
+
+
 def twine_segments(src):
     r = _Runs()
     i, n = 0, len(src)
@@ -1150,6 +1153,12 @@ def twine_segments(src):
                 r.raw(raw)
             i = j
             continue
+        if c == "[" and _TW_IMG.match(src, i):
+            # صورة SugarCube: [img[العنوان|المسار][الرابط][تعيين]] — كلها أسماء ملفات ومقاطع، لا كلام
+            # (تقرير New Life Project: تُرجمت كلمة img فظهر الوسم نصاً مكان الصورة)
+            j = src.find("]]", i)
+            j = n if j < 0 else j + 2
+            r.raw(src[i:j]); i = j; continue
         if two == "[[":
             j = src.find("]]", i + 2)
             if j < 0:
