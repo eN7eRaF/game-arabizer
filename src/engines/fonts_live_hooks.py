@@ -1310,6 +1310,14 @@ def ue4ss_safe_profile(root, dll_dir, mods, log=print):
                      ("HookCallFunctionByNameWithArguments", "0"), ("EnableHotReloadSystem", "0"),
                      ("ConsoleEnabled", "0"), ("GuiConsoleEnabled", "0"), ("GuiConsoleVisible", "0")):
             n = re.sub(r"(?mi)^(\s*%s\s*=\s*)\S+" % k, r"\g<1>" + v, n)
+        # خطاف LoadMap يُركَّب دائماً، ومفتاح إطفائه غير مكتوب في ملف إعدادات UE4SS 3.0.1 (لكن UE4SS يقرؤه). في نسخ
+        # محرك معدّلة يقع على دالة أخرى فيقرأ عنواناً فارغاً وتتوقف اللعبة (DRAGON QUEST III HD-2D: سبعة توقفات في
+        # UE4SS+0x37ca85 من الخطاف نفسه؛ فتحت بـ HookLoadMap = 0). الترجمة لا تستعمله.
+        if re.search(r"(?mi)^\s*HookLoadMap\s*=", n):
+            n = re.sub(r"(?mi)^(\s*HookLoadMap\s*=\s*)\S+", r"\g<1>0", n)
+        else:
+            nl = "\r\n" if "\r\n" in n else "\n"
+            n = re.sub(r"(?mi)^(\[Hooks\][^\r\n]*\r?\n)", lambda m: m.group(1) + "HookLoadMap = 0" + nl, n, count=1)
         if n != t:
             _backup_once(root, ini)
             _write_text(ini, n)
@@ -1375,17 +1383,12 @@ def _ue_crash_dirs(root):
 
 
 def ue_crash_reporter_seen(root, since):
-    """هل شغّلت اللعبة نافذة تقرير الأعطال (CrashReportClient.exe) في تشغيل بعد since؟ من سجل تشغيلها عندنا:
-    سجلها الخاص (تشغيل مباشر)، أو سجل ستيم المدمج. سجل ستيم مشترك بين الألعاب، فنعرف صاحبة التوقف من علامة
-    التشغيل التي نكتبها (steamwin_launch)، أو من اسم ملفها التنفيذي في السطر السابق (DXVK يكتب «Game: x.exe»).
-    بعض الألعاب لا تكتب مجلد Saved/Crashes تحت Wine (DRAGON QUEST III HD-2D)، فهذا دليلها الوحيد."""
+    """هل شغّلت اللعبة نافذة تقرير الأعطال (CrashReportClient.exe) في تشغيل بعد since؟ من سجل تشغيلها عندنا.
+    سجلها الخاص (تشغيل مباشر) كله لها، فيكفي أنه كُتب بعد since. سجل ستيم المدمج مشترك بين الألعاب وبلا توقيت
+    ويتراكم: يُحسب التوقف فقط بعد علامة تشغيل هذه اللعبة التي نكتبها (steamwin_launch) ووقتها بعد since.
+    5.151.3 قرأ ذيل السجل كله، فبقي توقفان قديمان يوقفان الإضافة في كل تشغيل بعد إعادة تثبيتها.
+    بعض الألعاب لا تكتب مجلد Saved/Crashes حيث نبحث (DRAGON QUEST III HD-2D)، فهذا دليلها."""
     name = os.path.basename(os.path.abspath(root).rstrip(os.sep))
-    exes = set()
-    for b in _ue_bin_dirs(root):
-        try:
-            exes.update(n.lower() for n in os.listdir(b) if n.lower().endswith(".exe"))
-        except OSError:
-            pass
     logs = os.path.join(CACHE_DIR, "logs")
     for fn, shared in (("builtin_%s.log" % re.sub(r"\W+", "_", name)[:60], False), ("steamwin.log", True)):
         fp = os.path.join(logs, fn)
@@ -1401,12 +1404,10 @@ def ue_crash_reporter_seen(root, since):
         mine = not shared
         for ln in tail.splitlines():
             if ln.startswith("[arabizer] applaunch "):
-                mine = ln.rstrip().endswith(" " + name.lower())
-            elif "crashreportclient.exe" in ln:
-                if mine or name.lower() in ln:
-                    return True
-            elif shared and ln.startswith("info:  game: "):
-                mine = ln[13:].strip() in exes
+                m = re.match(r"\[arabizer\] applaunch \S+ (.*) @(\d+)\s*$", ln)
+                mine = bool(m) and m.group(1) == name.lower() and int(m.group(2)) > since
+            elif mine and "crashreportclient.exe" in ln:
+                return True
     return False
 
 
@@ -1494,10 +1495,10 @@ def ue_live_disable(root, why="manual", log=lambda m: None):
             done = True
     if done:
         try:
-            lib_set(root, ue4ss_crash=time.time(), ue4ss_off=why, screen_tr=True)
+            lib_set(root, ue4ss_crash=time.time(), ue4ss_off=why)
         except Exception:  # noqa
             pass
-        log("Unreal: أُوقفت إضافة الترجمة أثناء اللعب لهذه اللعبة، وفُعّلت «ترجمة الشاشة» بدلها")
+        log("Unreal: أُوقفت إضافة الترجمة أثناء اللعب لهذه اللعبة. البديل «ترجمة الشاشة» من زرها في صفحة اللعبة")
     return done
 
 
@@ -1532,10 +1533,10 @@ def ue_live_crash_guard(root, log=lambda m: None):
             log("تعذّر إيقاف UE4SS: %s" % e)
             return False
         try:
-            lib_set(root, ue4ss_crash=time.time(), screen_tr=True)
+            lib_set(root, ue4ss_crash=time.time())  # ترجمة الشاشة يشغّلها اللاعب من زرها (طلبه 2026-12-26)
         except Exception:  # noqa
             pass
-        log("Unreal: اللعبة توقفت مع إضافة الترجمة (UE4SS) — أُوقفت لهذه اللعبة، وفُعّلت «ترجمة الشاشة» بدلها")
+        log("Unreal: اللعبة توقفت مع إضافة الترجمة (UE4SS) — أُوقفت لهذه اللعبة. البديل «ترجمة الشاشة» من زرها في صفحة اللعبة")
         return True
     return False
 
