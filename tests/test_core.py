@@ -886,46 +886,93 @@ class TwineImageMarkup(unittest.TestCase):
 
 class RenpyNamesInDialogue(unittest.TestCase):
     """تقرير Best Mom: «أسماء الشخصيات لا تتعرب بالحوار» — الجملة «زوجها [ava]…» تُترجم والمتغير يبقى، ثم يضع
-    Ren'Py قيمته «Ava» بحروفها وسط العربية. الإضافة تضع ترجمة القيمة مكان المتغير."""
+    Ren'Py قيمته «Ava» بحروفها وسط العربية. الإضافة تضع الاسم مكتوباً بالعربية مكان المتغير.
+    5.150.2 أخذ «ترجمة» الاسم من الترجمات المحفوظة، وفيها Jasper ← «أمي» من النموذج المحلي، فصارت كل الشخصيات
+    «أمي». الاسم يأتي فقط من خدمة الأسماء في البرنامج (تتحقق أن العربي كتابةٌ للاسم نفسه)، ويُحفظ بمفتاح خاص."""
 
     def _names(self, store, known, live=None):
         import textwrap
         import types
         src = APP.RENPY_SCRIPT
         code = textwrap.dedent(src[src.rindex("\n", 0, src.index("# <names>")) + 1:src.index("# </names>")])
-        asked, pending = [], set()
+        asked, saved = [], []
 
-        def _live(v, _t):
+        def _name_live(v):
             asked.append(v)
             return (live or {}).get(v)
         is_ar = lambda t: any(u"\u0600" <= ch <= u"\u06ff" for ch in t)  # noqa: E731
-        ns = {"_ar_re": re, "_ar_text": str, "_ar_map": dict(known), "_ar_live": _live, "_ar_pending": pending,
-              "_ar_spawn": lambda fn, v: None, "_ar_bg": None, "_ar_is_ar": is_ar,
+        ns = {"_ar_re": re, "_ar_text": str, "_ar_map": dict(known), "_ar_name_live": _name_live,
+              "_ar_lock": threading.Lock(), "_ar_save": lambda: saved.append(1), "_ar_is_ar": is_ar,
               "_ar_ui_ok": lambda t: (len(t.strip()) >= 2 and not is_ar(t) and any(c.isalpha() for c in t)
                                       and not ("/" in t and " " not in t)),
               "renpy": types.SimpleNamespace(store=types.SimpleNamespace(**store))}
         exec(code, ns)
-        return ns["_ar_names"], asked, pending
+        return ns["_ar_names"], asked, ns["_ar_map"]
 
-    def test_name_variable_shows_its_translation(self):
+    def test_name_comes_from_the_name_service_not_saved_translations(self):
         import types
-        fn, asked, _p = self._names({"ava": "Ava", "mc": types.SimpleNamespace(name="Tyler"), "day": 3,
-                                     "path": "images/a.png", "cfg": types.SimpleNamespace(who="Michael")},
-                                    {"Ava": "آفا", "Tyler": "تايلر", "Michael": "مايكل"})
-        self.assertEqual(fn("زوجها [ava] و[mc] و[cfg.who]"), "زوجها آفا وتايلر ومايكل")
-        self.assertEqual(fn("اليوم [day] في [[ava] و[missing] و[path]"), "اليوم [day] في [[ava] و[missing] و[path]")
-        self.assertEqual(fn("[ava!u] و[ava:>5]"), "[ava!u] و[ava:>5]")  # صيغ التنسيق تبقى لـ Ren'Py
-        self.assertEqual(asked, [])
+        fn, asked, amap = self._names({"ava": "Ava", "mc": types.SimpleNamespace(name="Tyler"), "day": 3,
+                                       "path": "images/a.png", "jasper": "Jasper"},
+                                      {"Ava": "أنتَ مُحَقّقٌ.", "Jasper": "أمي", "\x01Tyler": "تايلر"},
+                                      live={"Ava": "آفا", "Jasper": "جاسبر"})
+        self.assertEqual(fn("زوجها [ava] و[mc] و[jasper]"), "زوجها آفا وتايلر وجاسبر")
+        self.assertEqual(asked, ["Ava", "Jasper"])  # المحفوظ بمفتاح الأسماء لا يُسأل عنه
+        self.assertEqual((amap["Ava"], amap["Jasper"], amap["\x01Ava"]), ("آفا", "جاسبر", "آفا"))  # لوحة الاسم تُصحَّح
+        self.assertEqual(fn("[ava] مع [jasper]"), "آفا مع جاسبر")
+        self.assertEqual(asked, ["Ava", "Jasper"])
+        self.assertEqual(fn("اليوم [day] في [[ava] و[missing] و[path] و[ava!u]"),
+                         "اليوم [day] في [[ava] و[missing] و[path] و[ava!u]")
 
-    def test_name_typed_by_player_is_asked_once_from_the_app(self):
-        fn, asked, pending = self._names({"mom": "Sara", "son": "Zed"}, {}, live={"Sara": "سَارة"})
-        self.assertEqual(fn("هذه [mom] مع [son]"), "هذه سارة مع [son]")  # بلا تشكيل؛ ما لم يُترجم يبقى لـ Ren'Py
-        self.assertEqual((asked, pending), (["Sara", "Zed"], {"Zed"}))
+    def test_unknown_name_stays_as_typed_and_is_asked_once(self):
+        fn, asked, amap = self._names({"mom": "Sara", "son": "Zed"}, {"Zed": "أمي"}, live={"Sara": "سَارة"})
+        self.assertEqual(fn("هذه [mom] مع [son]"), "هذه سارة مع [son]")
+        self.assertEqual(fn("[son] هنا"), "[son] هنا")
+        self.assertEqual(asked, ["Sara", "Zed"])
+        self.assertEqual(amap["Zed"], "أمي")  # لا نمسّ ما لم نتحقق منه
 
     def test_values_that_would_break_the_line_stay(self):
-        fn, _a, _p = self._names({"a": "{b}Ava{/b}", "b": "x" * 60, "c": "آفا", "d": "Ava"},
-                                 {"{b}Ava{/b}": "آفا", "x" * 60: "س", "Ava": "[آفا]"})
+        fn, asked, _m = self._names({"a": "{b}Ava{/b}", "b": "x" * 60, "c": "آفا", "d": "Ava"}, {},
+                                    live={"Ava": "[آفا]"})
         self.assertEqual(fn("[a] [b] [c] [d]"), "[a] [b] [c] [d]")
+
+
+class NameWrittenInArabic(unittest.TestCase):
+    """خدمة الأسماء: العربي يُقبل اسماً فقط إن كان كتابةً للحروف نفسها (Jasper ← جاسبر، لا «أمي»)."""
+
+    def test_same_sounds(self):
+        ok = APP.name_tr_plausible
+        for en, ar in (("Jasper", "جاسبر"), ("Ava", "آفا"), ("Ed", "إد"), ("Tyler", "تايلر"), ("Bella", "بيلا"),
+                       ("Michael", "مايكل"), ("Victoria", "فيكتوريا"), ("Xander", "زاندر"), ("Sasha", "ساشا"),
+                       ("Dimitri", "ديميتري"), ("Rich", "ريتش"), ("Yui", "يوي"), ("Josephine", "جوزفين")):
+            self.assertTrue(ok(en, ar), (en, ar))
+        for en, ar in (("Jasper", "أمي"), ("Ed", "أمي"), ("Ava", "أنت محقق"), ("Tyler", "أخبرني"), ("Mom", "Mom"),
+                       ("Bella", "جميلة"), ("Rich", "غني")):
+            self.assertFalse(ok(en, ar), (en, ar))
+
+    def test_service_asks_alone_and_checks(self):
+        calls = []
+
+        class T(object):
+            provider, source_lang, glossary = "google", "en", []
+
+        srv = APP.LiveServer(lambda: T())
+        answers = {"Jasper": "يشب", "Mr. Jasper": "السيد جاسبر", "Hope": "الأمل", "Mr. Hope": "السيد الأمل",
+                   "Bella": "بيلا"}  # ما يعيده Google فعلاً: الاسم وحده قد يُترجم بمعناه
+        with mock.patch.object(APP.Translator, "_google", lambda tr, q: (calls.append(q), answers[q])[1]):
+            self.assertEqual(srv.name("Jasper"), "جاسبر")
+            self.assertEqual(srv.name("Jasper"), "جاسبر")
+            self.assertEqual(srv.name("Bella"), "بيلا")
+            self.assertIsNone(srv.name("Hope"))  # تُرجم معناه في الحالتين: يبقى كما كتبته اللعبة
+            self.assertIsNone(srv.name("Hope"))
+            self.assertIsNone(srv.name("two words here now"))
+            self.assertEqual(srv.name("Mom"), "ماما")  # صلة القرابة من قاموسها
+        self.assertEqual(calls, ["Jasper", "Mr. Jasper", "Bella", "Hope", "Mr. Hope"])
+        srv.memory["Jasper"] = "أمي"  # ترجمة عامة خاطئة محفوظة: لا تؤثر
+        self.assertEqual(srv.name("Jasper"), "جاسبر")
+
+    def test_saved_nonsense_labels_leave_the_game_file(self):
+        mem = {"Ava": "أنتَ مُحَقّقٌ.", "Tyler": "أخبرني.", "Start": "ابدأ", "He left.": "غادر."}
+        self.assertEqual(APP.renpy_safe_memory(mem), {"Start": "ابدأ", "He left.": "غادر."})
 
 
 class ColorCodeLetterCase(unittest.TestCase):
@@ -8659,6 +8706,25 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertTrue(out["Phoenix Down"].startswith("محلي"))
         self.assertFalse(out["The castle gates are closed tonight."].startswith("محلي"))
         self.assertEqual(self.sent[0][0], "ollama")
+
+    def test_local_nonsense_for_a_label_is_not_kept(self):
+        """Best Mom: النموذج المحلي أعاد للأسماء جملاً وكلمة واحدة لاسمين (Ava ← «أنتَ مُحَقّقٌ.»، Ed و Jasper ← «أمي»)،
+        فحُفظت وصارت كل الشخصيات «أمي». ما لا يصلح ترجمةً لعنوان قصير يُترك لـ Google."""
+        APP._local_ctx_model = lambda: "gemma3:4b"
+        bad = {"Ava": "أنتَ مُحَقّقٌ.", "Tyler": "أخبرني.", "Ed": "أمي", "Jasper": "أمي", "Bella": "Bella",
+               "Wind Crystal": "بلورة الريح", "Old Key": "هذا مفتاح قديم جداً وجدته في القبو"}
+        APP.Translator._llm = lambda tr, masked: [bad[m] for m in masked]
+        out, errs = APP.Translator("google", source_lang="en").translate(list(bad))
+        self.assertEqual(errs, [])
+        self.assertEqual(out["Wind Crystal"], "بلورة الريح")
+        for k in ("Ava", "Tyler", "Ed", "Jasper", "Bella", "Old Key"):
+            self.assertNotEqual(out.get(k), bad[k], k)
+
+    def test_label_translation_shape(self):
+        ok = APP.short_label_tr_ok
+        self.assertTrue(ok("Party", "الفريق") and ok("Phoenix Down", "ريشة العنقاء") and ok("Save", "حفظ اللعبة"))
+        self.assertFalse(ok("Ava", "أنتَ مُحَقّقٌ.") or ok("Tyler", "أخبرني.") or ok("Ed", "واحد اثنان ثلاثة أربعة"))
+        self.assertTrue(ok("Are you sure?", "هل أنت متأكد؟") and ok("He left quietly.", "غادر بهدوء."))  # ليست عناوين
 
     def test_no_local_model_stays_google(self):
         APP._local_ctx_model = lambda: ""

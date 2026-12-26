@@ -277,11 +277,41 @@ def repair_interp(src, tr):
     return tr
 
 
+# صوت كل حرف: الحروف المتقاربة في الكتابة بين اللغتين صنف واحد (ج/غ = j/g، ف/و = f/v/w، ك/ق = c/k/q/x…)
+_NAME_LAT = {"b": "b", "p": "b", "c": "k", "k": "k", "q": "k", "x": "k", "d": "d", "f": "f", "v": "f", "w": "f",
+             "g": "j", "j": "j", "h": "h", "l": "l", "m": "m", "n": "n", "r": "r", "s": "s", "z": "s", "t": "t"}
+_NAME_AR = {"ب": "b", "پ": "b", "ك": "k", "ق": "k", "خ": "k", "د": "d", "ض": "d", "ف": "f", "ڤ": "f", "و": "f",
+            "ج": "j", "غ": "j", "ه": "h", "ح": "h", "ل": "l", "م": "m", "ن": "n", "ر": "r", "س": "s", "ص": "s",
+            "ز": "s", "ذ": "s", "ظ": "s", "ش": "s", "ث": "s", "ت": "t", "ط": "t"}
+
+
+def name_tr_plausible(src, ar):
+    """هل ar كتابةٌ عربية للاسم اللاتيني src (Jasper ← جاسبر) لا ترجمة أو كلمة أخرى («أمي»، Rich ← «غني»)؟
+    نقارن الحروف الساكنة بترتيبها: أغلب سواكن الاسم يجب أن تظهر في العربي، وأولها في أوله."""
+    s, a = (src or "").strip().lower(), (ar or "").strip()
+    if not s or not a or not has_arabic(a) or re.search(r"[A-Za-z]", a) or len(a.split()) != len(s.split()):
+        return False
+    s = ("z" + s[1:] if s[0] == "x" else s).replace("ch", "s").replace("sh", "s").replace("ph", "f").replace("ck", "k").replace("th", "t")
+    lat = [_NAME_LAT[c] for c in s if c in _NAME_LAT]
+    arc = [_NAME_AR[c] for c in a if c in _NAME_AR]
+    if not lat:  # اسم كله حروف علة (Yui): يكفي أن العربي كذلك وبطول قريب
+        return not arc or len(a) <= len(s) + 2 and len(arc) <= 1
+    i = hit = 0
+    for c in lat:
+        try:
+            i = arc.index(c, i) + 1
+            hit += 1
+        except ValueError:
+            pass
+    first = bool(arc) and (arc[0] == lat[0] or s[0] in "aeiouy" or (len(arc) > 1 and arc[1] == lat[0]))
+    return first and hit * 3 >= len(lat) * 2 and len(arc) <= len(lat) + 2
+
+
 def renpy_safe_memory(memory):
     out = {}
     for k, v in (memory or {}).items():
         r = repair_interp(k, v)
-        if r:
+        if r and (k[:1] == "\x01" or short_label_tr_ok(k, r)):  # عنوان «تُرجم» جملة: يُعاد طلبه أثناء اللعب
             out[k] = r
     return out
 
@@ -501,6 +531,38 @@ class LiveServer:
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
 
+    def name(self, text):
+        """اسم شخصية (قيمة متغير في حوار Ren'Py، أو ما كتبه اللاعب) مكتوباً بالعربية، أو None إن لم نتأكد.
+        يُسأل عنه وحده، بلا النموذج المحلي ولا الترجمات المحفوظة: تلك أعطت Jasper ← «أمي» (تقرير Best Mom)."""
+        t = (text or "").strip()
+        if not t or len(t) > 40 or len(t.split()) > 3 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]*", t):
+            return None
+        key = "\x01" + t
+        with self.lock:
+            got = self.memory.get(key)
+        if got is not None:
+            return got or None
+        if is_kin(t):  # اللعبة تسأل اللاعب عن صلة القرابة أيضاً (Mom، Son) وتضعها في الحوار
+            ar = kin_ar(t) or ""
+        elif looks_like_name(t):
+            ar = name_translit(t)
+        else:
+            ar, g = "", Translator("google", source_lang="en")
+            # الاسم وحده قد يُترجم بمعناه (Jasper ← «يشب»، Rich ← «ثري»)؛ بعد «Mr.» يكتبه المترجم اسماً («السيد جاسبر»)
+            for q, cut in ((t, ""), ("Mr. " + t, "السيد")):
+                try:
+                    got = re.sub("[\u064B-\u0652\u0670]", "", g._google(q)).strip()
+                except Exception:  # noqa
+                    return None  # الشبكة: نحاول في المرة القادمة
+                if cut:
+                    got = got[len(cut):].strip() if got.startswith(cut + " ") else ""
+                if name_tr_plausible(t, got):
+                    ar = got
+                    break
+        with self.lock:
+            self.memory[key] = self.new[key] = ar  # الفارغ يُحفظ أيضاً: لا نسأل عن الاسم نفسه كل سطر
+        return ar or None
+
     def prefill(self, texts):
         """يضع نصوص اللعبة كلها في الانتظار لتُترجم في الخلفية قبل أن تظهر. يعيد عدد ما أُضيف."""
         n = 0
@@ -562,6 +624,9 @@ class LiveServer:
                 text = (qs.get("text") or [""])[0]
                 if u.path == "/ping":
                     body, code = b"ok", 200
+                elif u.path == "/name":
+                    nm = srv.name(text)
+                    body, code = (nm or "").encode("utf-8"), (200 if nm else 404)
                 elif live_skip_text(text):
                     body, code = text.encode("utf-8"), 200
                 else:

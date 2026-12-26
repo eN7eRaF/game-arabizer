@@ -447,6 +447,15 @@ def _is_short_ui(t):
             and s[-1] not in ".!?:;,…")
 
 
+def short_label_tr_ok(src, tr):
+    """هل تصلح tr ترجمةً لـ src؟ العنوان القصير (كلمة إلى ثلاث بلا علامة ختام) لا يصير جملة: لا نقطة في آخره ولا
+    كلمات كثيرة. النماذج الصغيرة تعيد أحياناً للاسم جملة من عندها (Ava ← «أنتَ مُحَقّقٌ.»). غير العناوين تُقبل."""
+    if not _is_short_ui(src):
+        return True
+    t = (tr or "").strip()
+    return bool(t) and t[-1] not in ".!?؟…" and len(t.split()) <= len(src.split()) + 2
+
+
 _LOCAL_CTX = {"t": -1e9, "m": ""}
 
 
@@ -908,7 +917,13 @@ class Translator:
                             glossary=list(self.glossary), expand=self.expand)
             lt._ready = True
             res, _ = lt._translate_core(short, None, stop)
-            return {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
+            out = {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
+            # النموذج الصغير يخترع أحياناً: جملة مكان الاسم، أو كلمة واحدة لنصين مختلفين (Ed و Jasper ← «أمي»،
+            # تقرير Best Mom). ما لا يصلح ترجمة لعنوان قصير يُترك لـ Google
+            seen = {}
+            for k, v in out.items():
+                seen.setdefault(v.strip(), set()).add(k.strip().lower())
+            return {k: v for k, v in out.items() if short_label_tr_ok(k, v) and len(seen[v.strip()]) == 1}
         except Exception:  # noqa
             return {}
 
