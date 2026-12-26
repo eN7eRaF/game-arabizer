@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.151.2"
+VERSION = "5.151.3"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.151.3", "date": "2026-12-26", "items": [
+        "DRAGON QUEST III HD-2D Remake (وألعاب Unreal مثلها): كانت تتوقف عند الفتح وتظهر نافذة تقرير الأعطال. السبب إضافة الترجمة أثناء اللعب، واللعبة تفتح بلاها. البرنامج كان يوقف الإضافة تلقائياً حين تتوقف اللعبة، لكنه لم يلاحظ التوقف في هذه اللعبة. صار يلاحظه من سجل التشغيل: يوقف الإضافة لها ويفعّل «ترجمة الشاشة» بدلها.",
+        "ألعاب WOLF على الماك (مثل Blazing Aries): أصوات الموسيقى (MIDI) لم تكن تُثبَّت لأن تنزيلها يفشل، فتعلق اللعبة أو تبقى بلا موسيقى. صار البرنامج يأخذها من macOS نفسه بلا تنزيل.",
+    ]},
     {"v": "5.151.2", "date": "2026-12-26", "items": [
         "ألعاب Steam المحمية المبنية بـ Unreal (مثل DRAGON QUEST III HD-2D Remake): كانت تتوقف بعد الفتح وتظهر نافذة تقرير الأعطال. البرنامج لم يعرف أنها محمية فشغّلها مباشرة بلا Steam. صار يكتشفها ويشغّلها من Steam المدمج كباقي الألعاب المحمية.",
     ]},
@@ -16949,6 +16953,42 @@ def _ue_crash_dirs(root):
     return out
 
 
+def ue_crash_reporter_seen(root, since):
+    """هل شغّلت اللعبة نافذة تقرير الأعطال (CrashReportClient.exe) في تشغيل بعد since؟ من سجل تشغيلها عندنا:
+    سجلها الخاص (تشغيل مباشر)، أو سجل ستيم المدمج. سجل ستيم مشترك بين الألعاب، فنعرف صاحبة التوقف من علامة
+    التشغيل التي نكتبها (steamwin_launch)، أو من اسم ملفها التنفيذي في السطر السابق (DXVK يكتب «Game: x.exe»).
+    بعض الألعاب لا تكتب مجلد Saved/Crashes تحت Wine (DRAGON QUEST III HD-2D)، فهذا دليلها الوحيد."""
+    name = os.path.basename(os.path.abspath(root).rstrip(os.sep))
+    exes = set()
+    for b in _ue_bin_dirs(root):
+        try:
+            exes.update(n.lower() for n in os.listdir(b) if n.lower().endswith(".exe"))
+        except OSError:
+            pass
+    logs = os.path.join(CACHE_DIR, "logs")
+    for fn, shared in (("builtin_%s.log" % re.sub(r"\W+", "_", name)[:60], False), ("steamwin.log", True)):
+        fp = os.path.join(logs, fn)
+        try:
+            if os.path.getmtime(fp) <= since:
+                continue
+            with open(fp, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 600000))
+                tail = f.read().decode("utf-8", "replace").lower()
+        except OSError:
+            continue
+        mine = not shared
+        for ln in tail.splitlines():
+            if ln.startswith("[arabizer] applaunch "):
+                mine = ln.rstrip().endswith(" " + name.lower())
+            elif "crashreportclient.exe" in ln:
+                if mine or name.lower() in ln:
+                    return True
+            elif shared and ln.startswith("info:  game: "):
+                mine = ln[13:].strip() in exes
+    return False
+
+
 def live_plugin_loaded(engine, root, since):
     """هل حُمّلت إضافة الترجمة أثناء اللعب في التشغيل الذي بدأ عند since؟
     True/False، أو None حين لا تعتمد اللعبة على إضافة (أو لا نعرف كيف نتحقق). الإضافة تكتب سجلها من جديد في كل تشغيل،
@@ -17063,7 +17103,7 @@ def ue_live_crash_guard(root, log=lambda m: None):
                         crashed.append(fp)
             except OSError:
                 pass
-        if not crashed:
+        if not crashed and not ue_crash_reporter_seen(root, since):
             return False
         try:
             os.replace(proxy, proxy + ".arabizer-off")  # بلا هذا الملف لا يُحمَّل UE4SS (يُعاد بإعادة التعريب)
@@ -29478,6 +29518,12 @@ def steamwin_launch(root, appid, log=None, wait=25):
         steamwin_adopt(root, appid)
     args = ["-silent", "-applaunch", str(appid)]
     since = _steamwin_console_size()
+    if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_seen)
+        try:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("[arabizer] applaunch %s %s\n" % (appid, os.path.basename(os.path.abspath(root))))
+        except OSError:
+            pass
     p = steamwin_start(args, log)
     t0 = time.time()
     while time.time() - t0 < wait:
@@ -58844,7 +58890,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 400), ('core/telemetry.py', 683), ('core/safe_archive.py', 939), ('core/arabic_text.py', 1086), ('engines/formats_basic.py', 1564), ('engines/renpy_qsp_formats.py', 2088), ('engines/rgss_formats.py', 2828), ('engines/twine_tyrano_godot_formats.py', 4043), ('engines/more_engines.py', 4432), ('engines/web_story.py', 5237), ('engines/gamemaker.py', 5462), ('engines/system4.py', 6042), ('engines/electron_js.py', 6481), ('engines/pgmmv.py', 6939), ('translation/translator.py', 7279), ('engines/presets_detect.py', 8321), ('engines/html_unreal_wolf.py', 8807), ('engines/godot_kirikiri.py', 10529), ('engines/artemis.py', 11387), ('engines/libgdx_java.py', 11713), ('platform/install_patches.py', 12400), ('engines/unity_infile.py', 13602), ('engines/fonts_live_hooks.py', 15577), ('engines/renpy_runtime.py', 17231), ('engines/renpy_web.py', 18317), ('translation/original_mode.py', 18421), ('translation/names_live_server.py', 18600), ('translation/controller.py', 19304), ('library/library.py', 20414), ('library/covers_sgdb.py', 21427), ('library/youtube.py', 22540), ('library/versions_discovery.py', 22682), ('library/stores.py', 23282), ('library/steam_agent.py', 24424), ('library/storage.py', 24602), ('library/downloads.py', 24794), ('library/steamcmd.py', 25422), ('library/dl_engine.py', 25742), ('library/game_versions.py', 26177), ('library/shops.py', 26355), ('runners/wine_nwjs.py', 26932), ('runners/rpgm_plugin_names.py', 27908), ('runners/wine_packages.py', 28015), ('runners/graphics.py', 28503), ('runners/wine_base.py', 28672), ('runners/steam_windows.py', 28790), ('runners/qsp_mkxp.py', 29525), ('runners/godot_runner.py', 30872), ('runners/love_nw_runner.py', 31014), ('runners/electron_runner.py', 31195), ('support/reports.py', 31312), ('support/fd_watch.py', 32127), ('launch/plan.py', 32215), ('launch/needs.py', 32439), ('launch/session.py', 32497), ('launch/profile.py', 32571), ('launch/fallback.py', 32684), ('engines/renpy_sdk_xunity.py', 32722), ('translation/arabize_game.py', 33172), ('screen/screen_core.py', 33645), ('ui/cli.py', 35866), ('ui/tk_gui.py', 35936), ('ui/design_tokens.py', 36501), ('ui/nav_map.py', 36550), ('ui/qt_config.py', 36581), ('ui/qt_start.py', 37115), ('ui/widgets_basic.py', 37304), ('ui/widgets_pages.py', 39359), ('bigscreen/big_shelf.py', 41213), ('ui/screen_overlay.py', 41531), ('ui/web_portal.py', 42390), ('ui/main_window.py', 42441), ('bigscreen/main_bigscreen.py', 42786), ('ui/main_library.py', 42928), ('ui/main_game_page.py', 43721), ('ui/main_game_layouts.py', 44651), ('ui/main_game_settings.py', 44781), ('ui/main_game_quality.py', 44892), ('ui/main_operations.py', 45057), ('ui/main_downloads.py', 46338), ('ui/main_game_update.py', 47033), ('ui/main_play.py', 47286), ('ui/launch_panel.py', 48202), ('ui/main_screen.py', 48291), ('update/main_update.py', 48972), ('ui/main_accounts_media.py', 49117), ('ui/main_stores.py', 49901), ('ui/main_shops.py', 51154), ('ui/main_web.py', 51823), ('ui/main_pages.py', 52092), ('ui/main_dialogs.py', 53210), ('ui/main_settings_extra.py', 53256), ('ui/main_nav.py', 53820), ('ui/main_jobs.py', 54065), ('ui/main_editor.py', 54865), ('ui/main_shared.py', 55239), ('bigscreen/gamepad.py', 55554), ('ui/qt_run.py', 56782), ('update/runtime_update.py', 56961), ('update/web_helper.py', 57201), ('update/sync.py', 57740), ('library/shared_library.py', 57970), ('update/icons.py', 58386), ('update/launch.py', 58848)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 404), ('core/telemetry.py', 687), ('core/safe_archive.py', 943), ('core/arabic_text.py', 1090), ('engines/formats_basic.py', 1568), ('engines/renpy_qsp_formats.py', 2092), ('engines/rgss_formats.py', 2832), ('engines/twine_tyrano_godot_formats.py', 4047), ('engines/more_engines.py', 4436), ('engines/web_story.py', 5241), ('engines/gamemaker.py', 5466), ('engines/system4.py', 6046), ('engines/electron_js.py', 6485), ('engines/pgmmv.py', 6943), ('translation/translator.py', 7283), ('engines/presets_detect.py', 8325), ('engines/html_unreal_wolf.py', 8811), ('engines/godot_kirikiri.py', 10533), ('engines/artemis.py', 11391), ('engines/libgdx_java.py', 11717), ('platform/install_patches.py', 12404), ('engines/unity_infile.py', 13606), ('engines/fonts_live_hooks.py', 15581), ('engines/renpy_runtime.py', 17271), ('engines/renpy_web.py', 18357), ('translation/original_mode.py', 18461), ('translation/names_live_server.py', 18640), ('translation/controller.py', 19344), ('library/library.py', 20454), ('library/covers_sgdb.py', 21467), ('library/youtube.py', 22580), ('library/versions_discovery.py', 22722), ('library/stores.py', 23322), ('library/steam_agent.py', 24464), ('library/storage.py', 24642), ('library/downloads.py', 24834), ('library/steamcmd.py', 25462), ('library/dl_engine.py', 25782), ('library/game_versions.py', 26217), ('library/shops.py', 26395), ('runners/wine_nwjs.py', 26972), ('runners/rpgm_plugin_names.py', 27948), ('runners/wine_packages.py', 28055), ('runners/graphics.py', 28543), ('runners/wine_base.py', 28712), ('runners/steam_windows.py', 28830), ('runners/qsp_mkxp.py', 29571), ('runners/godot_runner.py', 30918), ('runners/love_nw_runner.py', 31060), ('runners/electron_runner.py', 31241), ('support/reports.py', 31358), ('support/fd_watch.py', 32173), ('launch/plan.py', 32261), ('launch/needs.py', 32485), ('launch/session.py', 32543), ('launch/profile.py', 32617), ('launch/fallback.py', 32730), ('engines/renpy_sdk_xunity.py', 32768), ('translation/arabize_game.py', 33218), ('screen/screen_core.py', 33691), ('ui/cli.py', 35912), ('ui/tk_gui.py', 35982), ('ui/design_tokens.py', 36547), ('ui/nav_map.py', 36596), ('ui/qt_config.py', 36627), ('ui/qt_start.py', 37161), ('ui/widgets_basic.py', 37350), ('ui/widgets_pages.py', 39405), ('bigscreen/big_shelf.py', 41259), ('ui/screen_overlay.py', 41577), ('ui/web_portal.py', 42436), ('ui/main_window.py', 42487), ('bigscreen/main_bigscreen.py', 42832), ('ui/main_library.py', 42974), ('ui/main_game_page.py', 43767), ('ui/main_game_layouts.py', 44697), ('ui/main_game_settings.py', 44827), ('ui/main_game_quality.py', 44938), ('ui/main_operations.py', 45103), ('ui/main_downloads.py', 46384), ('ui/main_game_update.py', 47079), ('ui/main_play.py', 47332), ('ui/launch_panel.py', 48248), ('ui/main_screen.py', 48337), ('update/main_update.py', 49018), ('ui/main_accounts_media.py', 49163), ('ui/main_stores.py', 49947), ('ui/main_shops.py', 51200), ('ui/main_web.py', 51869), ('ui/main_pages.py', 52138), ('ui/main_dialogs.py', 53256), ('ui/main_settings_extra.py', 53302), ('ui/main_nav.py', 53866), ('ui/main_jobs.py', 54111), ('ui/main_editor.py', 54911), ('ui/main_shared.py', 55285), ('bigscreen/gamepad.py', 55600), ('ui/qt_run.py', 56828), ('update/runtime_update.py', 57007), ('update/web_helper.py', 57247), ('update/sync.py', 57786), ('library/shared_library.py', 58016), ('update/icons.py', 58432), ('update/launch.py', 58894)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -748,6 +748,55 @@ class ProtonOverride(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
         self.assertFalse(APP.ue_live_crash_guard(game))  # مرة واحدة فقط
 
+    def test_ue4ss_crash_seen_in_the_launch_log(self):
+        """DRAGON QUEST III على جهاز المستخدم (ماك، Wine): تتوقف مع إضافة الترجمة وتفتح بلاها، لكنها لا تكتب مجلد
+        Saved/Crashes في أي مكان، فلم يوقف الحارس الإضافة وبقيت تتوقف كل مرة. دليل آخر: سجل التشغيل نفسه يذكر
+        أن اللعبة شغّلت CrashReportClient.exe (نافذة تقرير الأعطال)."""
+        import time as _t
+        game = os.path.join(HOME, "Games", "Steam", "DQ3 Remake")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        for n in ("DQ3.exe", "UE4SS.dll", "dwmapi.dll"):
+            _write(os.path.join(b, n), "x")
+        lua = os.path.join(b, "Mods", "ArabizerLive", "Scripts", "main.lua")
+        _write(lua, "--")
+        os.utime(lua, (_t.time() - 100, _t.time() - 100))
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        os.makedirs(logs, exist_ok=True)
+        own = os.path.join(logs, "builtin_%s.log" % re.sub(r"\W+", "_", "DQ3 Remake"))
+        sw = os.path.join(logs, "steamwin.log")
+        for f in (own, sw):
+            self.addCleanup(lambda f=f: os.path.exists(f) and os.remove(f))
+        line = '02c4:trace:loaddll:build_module Loaded L"Z:\\x\\%s\\Engine\\Binaries\\Win64\\CrashReportClient.exe"\n'
+        _write(own, "info:  Game: DQ3.exe\n")
+        _write(sw, line % "Other Game")  # لعبة أخرى توقفت في سجل ستيم المشترك
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        _write(sw, line % "Other Game" + "info:  Game: DQ3.exe\n" + line % "DQ3 Remake")
+        os.utime(sw, (_t.time() - 500, _t.time() - 500))  # قبل تثبيت الإضافة: لا يُحسب
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        os.utime(sw, None)
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        # سجل ستيم كما هو على جهاز المستخدم: DXVK يكتب اسم الملف التنفيذي فقط، بلا مسار
+        dx = "info:  Game: %s\ninfo:  DXVK: v1.10.3\ninfo:  Game: CrashReportClient.exe\n"
+        _write(sw, dx % "Other.exe" + "info:  Game: DQ3.exe\n")
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        _write(sw, dx % "Other.exe" + dx % "DQ3.exe")
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        # وعلامة التشغيل التي نكتبها الآن (تعمل مع أي طريقة رسوميات)
+        _write(sw, "[arabizer] applaunch 1 Other Game\nwine: x CrashReportClient.exe\n[arabizer] applaunch 2 DQ3 Remake\n")
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        _write(sw, "[arabizer] applaunch 2 DQ3 Remake\nwine: x CrashReportClient.exe\n")
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        os.remove(sw)
+        _write(own, "info:  Game: DQ3.exe\ninfo:  Game: CrashReportClient.exe\n")  # تشغيل مباشر: سجل اللعبة نفسها
+        self.assertTrue(APP.ue_live_crash_guard(game))
+
     def test_ue4ss_crash_in_proton_appdata(self):
         """ستيم دك: تقرير التوقف داخل مجلد Proton باسم مشروع مختلف عن مجلد اللعبة."""
         import time as _t

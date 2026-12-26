@@ -690,6 +690,12 @@ def steamwin_launch(root, appid, log=None, wait=25):
         steamwin_adopt(root, appid)
     args = ["-silent", "-applaunch", str(appid)]
     since = _steamwin_console_size()
+    if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_seen)
+        try:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("[arabizer] applaunch %s %s\n" % (appid, os.path.basename(os.path.abspath(root))))
+        except OSError:
+            pass
     p = steamwin_start(args, log)
     t0 = time.time()
     while time.time() - t0 < wait:
