@@ -159,6 +159,8 @@ class Main(QtWidgets.QMainWindow):
         self.glass_popups = GlassPopups(self)  # القوائم المنبثقة والمنسدلة زجاجية
         self._menu_icons = MenuIconizer(self)  # أيقونات مرسومة في كل القوائم بدل الرموز التعبيرية
         QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
+        self._dlg_polish = DialogPolisher(self)  # كل نافذة ورسالة بأزرار وأيقونات لغة التصميم
+        QtWidgets.QApplication.instance().installEventFilter(self._dlg_polish)
         self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                     [(b_, NAV_SECTIONS[i_][1]) for i_, b_ in enumerate(self.navs)] +
                                     [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])

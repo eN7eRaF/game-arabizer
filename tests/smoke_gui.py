@@ -1693,9 +1693,32 @@ def drive():
         finally:
             QtWidgets.QDialog.exec = _ex0
         assert len(_seen) == 3, len(_seen)
+        # رسائل التأكيد والتنبيه (نحو 220 موضعاً) ونوافذ أزرار النظام: تُوحَّد في مكان واحد عند ظهورها
+        _mb = QtWidgets.QMessageBox(w)
+        _mb.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        _mb.setWindowTitle("إزالة التعريب")
+        _mb.setText("إزالة تعريب «Harold's Quest»؟")
+        _mb.setInformativeText("ترجع ملفات اللعبة الأصلية، وتبقى الترجمات محفوظة لإعادة التعريب.")
+        _y = _mb.addButton("أزل التعريب", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        _n = _mb.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        _mb.show()
+        yield 200
+        assert _mb.layoutDirection() == Qt.LayoutDirection.RightToLeft, "رسالة التأكيد ليست باتجاه عربي"
+        assert (_y.objectName(), _n.objectName()) == ("accent", "quiet"), (_y.objectName(), _n.objectName())
+        assert _mb.property("ds_icon") == "alert", "أيقونة النظام بدل أيقونة البرنامج المرسومة"
+        shot(_mb, "message-box")
+        _mb.close()
+        _dg = QtWidgets.QDialog(w)
+        _bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel, _dg)
+        _dg.show()
+        yield 100
+        _okb, _cb = _bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok), _bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        assert (_okb.objectName(), _cb.objectName()) == ("accent", "quiet") and _cb.text() == "إلغاء" and _okb.text() == "موافق", \
+            (_okb.objectName(), _cb.objectName(), _okb.text(), _cb.text())
+        _dg.close()
         w.go(0)
         yield 150
-        ok("✔ النوافذ: حقول وأزرار موحّدة (المسرد، بحث واستبدال، دخول F95zone)")
+        ok("✔ النوافذ والرسائل: حقول وأزرار وأيقونات موحّدة")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]

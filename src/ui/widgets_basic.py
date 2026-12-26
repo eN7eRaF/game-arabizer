@@ -255,6 +255,13 @@ def repolish(w):
     w.style().unpolish(w)
     w.style().polish(w)
 
+def set_tone(w, tone=None):
+    """لون نص من لغة التصميم: ok / bad / warn / accent / muted، أو None للون العادي. يتبع المظهر الفاتح والداكن."""
+    t = tone or ""
+    if (w.property("tone") or "") != t:
+        w.setProperty("tone", t)
+        repolish(w)
+
 # ---------------------------------------------------------------
 # ---------------------------------------------------------------
 
@@ -368,6 +375,8 @@ ICON_SVG.update({  # أيقونات بأسلوب واحد (Tabler، MIT) بدل 
     "glass": '<path d="M8 3h8l-.5 7a3.5 3.5 0 0 1-7 0z"/><path d="M12 13.5V20M8 21h8"/>',
     "wrench": '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8z"/>',
     "puzzle": '<path d="M4 8h4.5a2 2 0 1 1 4 0H17v4.5a2 2 0 1 1 0 4V20H4z"/>',
+    "alert": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+    "help": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17v.5"/>',
     "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5M16 5.3l-8 4.5"/>',
     "arrow_up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
     "arrow_down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
@@ -414,6 +423,55 @@ class MenuIconizer(QtCore.QObject):
         if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QMenu):
             iconize_menu(obj)
             obj.setToolTipsVisible(True)  # شرح العنصر (setToolTip) كان لا يظهر في القوائم
+        return False
+
+DS_BOX_ICON = {"Information": ("info", "accent"), "Warning": ("alert", "warn"), "Critical": ("alert", "bad"),
+               "Question": ("help", "accent")}
+DS_BTN_TEXT = {"OK": "موافق", "&OK": "موافق", "Cancel": "إلغاء", "&Cancel": "إلغاء", "Yes": "نعم", "&Yes": "نعم",
+               "No": "لا", "&No": "لا", "Close": "إغلاق", "&Close": "إغلاق", "Save": "حفظ", "&Save": "حفظ",
+               "Open": "فتح", "&Open": "فتح", "Apply": "تطبيق", "&Apply": "تطبيق", "Retry": "أعد المحاولة",
+               "&Retry": "أعد المحاولة", "Discard": "تجاهل", "&Discard": "تجاهل",
+               # ترجمة Qt العربية نفسها بألفاظ غير ألفاظ البرنامج: «ألغِ» و«حسنًا» بجانب «إلغاء» و«موافق» في بقية النوافذ
+               "حسنًا": "موافق", "حسناً": "موافق", "ألغِ": "إلغاء", "إلغاء الأمر": "إلغاء"}
+
+
+def polish_dialog(d):
+    """كل نافذة ورسالة بشكل واحد حين تظهر: اتجاه عربي، الفعل الأساسي ذهبي وما عداه هادئ، أزرار النظام بالعربية،
+    وأيقونة الرسالة مرسومة بلون المظهر. مكان واحد لمئات المواضع التي تفتح QMessageBox أو QDialogButtonBox."""
+    try:
+        if d.property("_ds"):
+            return
+        d.setProperty("_ds", True)
+        d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        BB = QtWidgets.QDialogButtonBox.ButtonRole
+        primary_roles = (BB.AcceptRole, BB.YesRole, BB.ApplyRole)
+        for bb in d.findChildren(QtWidgets.QDialogButtonBox):
+            done = False
+            for b in bb.buttons():
+                if b.text() in DS_BTN_TEXT:
+                    b.setText(DS_BTN_TEXT[b.text()])
+                if b.objectName() and not b.objectName().startswith("qt_"):
+                    continue  # زر له شكله المقصود (خطر مثلاً)
+                role = bb.buttonRole(b)
+                name = "dangerPill" if role == BB.DestructiveRole else \
+                    "accent" if role in primary_roles and not done else "quiet" if role not in primary_roles else "pillBtn"
+                done = done or name == "accent"
+                b.setObjectName(name)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                repolish(b)
+        if isinstance(d, QtWidgets.QMessageBox):
+            ic = DS_BOX_ICON.get(d.icon().name)
+            if ic:
+                d.setIconPixmap(make_icon(ic[0], colors.get(ic[1], "#EBEBEB"), 36).pixmap(36, 36))
+                d.setProperty("ds_icon", ic[0])
+    except RuntimeError:
+        pass
+
+
+class DialogPolisher(QtCore.QObject):
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QDialog):
+            polish_dialog(obj)
         return False
 
 def make_icon(name, color="#C9CDD6", size=24):

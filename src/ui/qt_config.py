@@ -225,19 +225,19 @@ def qss(theme, accent=None):
     QPushButton:focus { border-color: %(accent)s; }
     QPushButton:disabled { color: %(faint)s; border-color: %(border)s; }
     QPushButton#pillBtn, QPushButton#dangerPill, QPushButton#warnPill, QPushButton#pillIcon, QPushButton#accentPill,
-    QPushButton#accent, QPushButton#playSmall, QPushButton#white { min-height: 40px; padding: 0 16px; }
+    QPushButton#accent, QPushButton#wizNext, QPushButton#wizCodeGo, QPushButton#playSmall, QPushButton#white { min-height: 40px; padding: 0 16px; }
     QPushButton#pillIcon { padding: 0 11px; }
-    QPushButton#accentPill, QPushButton#accent, QPushButton#playSmall, QPushButton#primary {
+    QPushButton#accentPill, QPushButton#accent, QPushButton#wizNext, QPushButton#wizCodeGo, QPushButton#playSmall, QPushButton#primary {
         background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
-    QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
+    QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#wizNext:hover, QPushButton#wizCodeGo:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
         background: %(accent2)s; border-color: %(accent2)s; }
     QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 16px; }
     QPushButton#white { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#white:hover { background: %(muted)s; border-color: %(muted)s; }
     QPushButton#white::menu-indicator { image: none; }
-    QPushButton#accentPill:focus, QPushButton#accent:focus, QPushButton#playSmall:focus, QPushButton#primary:focus,
+    QPushButton#accentPill:focus, QPushButton#accent:focus, QPushButton#wizNext:focus, QPushButton#wizCodeGo:focus, QPushButton#playSmall:focus, QPushButton#primary:focus,
     QPushButton#white:focus { border-color: %(muted)s; }
-    QPushButton#accentPill:disabled, QPushButton#accent:disabled, QPushButton#playSmall:disabled,
+    QPushButton#accentPill:disabled, QPushButton#accent:disabled, QPushButton#wizNext:disabled, QPushButton#wizCodeGo:disabled, QPushButton#playSmall:disabled,
     QPushButton#primary:disabled, QPushButton#white:disabled {
         background: %(panel2)s; color: %(faint)s; border-color: %(border)s; }
     QPushButton#danger, QPushButton#dangerPill { color: %(bad)s; }
@@ -351,6 +351,22 @@ def qss(theme, accent=None):
     QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
     QLabel#dlgError { color: %(bad)s; font-size: 13px; }
+    QMessageBox QLabel#qt_msgbox_label { font-size: 14px; font-weight: 500; min-width: 320px; }
+    QMessageBox QLabel#qt_msgbox_informativelabel { font-size: 13px; color: %(muted)s; }
+    QLabel[tone="ok"] { color: %(ok)s; }
+    QLabel[tone="bad"] { color: %(bad)s; }
+    QLabel[tone="warn"] { color: %(warn)s; }
+    QLabel[tone="accent"] { color: %(accent)s; }
+    QLabel[tone="muted"] { color: %(muted)s; }
+    QLabel#emptyIcon { font-size: 56px; }
+    QLabel#shopDesc { font-size: 14px; }
+    QLabel#wizDot { border-radius: 4px; background: %(wait)s; }
+    QLabel#wizDot[on="true"] { background: %(accent)s; }
+    QLabel#steamLogo { background: %(panel3)s; color: %(text)s; border-radius: 12px; padding: 10px 16px; font-weight: 600; }
+    QLabel#wizQr { background: #FFFFFF; color: #141414; border-radius: 12px; }
+    QLabel#wizStep[tone="accent"], QLabel#wizQrState[tone="ok"], QLabel#wizOk { font-weight: 600; }
+    QLabel#wizOk { color: %(ok)s; font-size: 14px; }
+    QPushButton#wizPwMode { color: %(accent)s; text-align: right; border: none; padding: 2px; background: transparent; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }

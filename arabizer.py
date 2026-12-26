@@ -36270,19 +36270,19 @@ def qss(theme, accent=None):
     QPushButton:focus { border-color: %(accent)s; }
     QPushButton:disabled { color: %(faint)s; border-color: %(border)s; }
     QPushButton#pillBtn, QPushButton#dangerPill, QPushButton#warnPill, QPushButton#pillIcon, QPushButton#accentPill,
-    QPushButton#accent, QPushButton#playSmall, QPushButton#white { min-height: 40px; padding: 0 16px; }
+    QPushButton#accent, QPushButton#wizNext, QPushButton#wizCodeGo, QPushButton#playSmall, QPushButton#white { min-height: 40px; padding: 0 16px; }
     QPushButton#pillIcon { padding: 0 11px; }
-    QPushButton#accentPill, QPushButton#accent, QPushButton#playSmall, QPushButton#primary {
+    QPushButton#accentPill, QPushButton#accent, QPushButton#wizNext, QPushButton#wizCodeGo, QPushButton#playSmall, QPushButton#primary {
         background: %(accent)s; color: %(on_accent)s; border-color: %(accent)s; font-weight: 600; }
-    QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
+    QPushButton#accentPill:hover, QPushButton#accent:hover, QPushButton#wizNext:hover, QPushButton#wizCodeGo:hover, QPushButton#playSmall:hover, QPushButton#primary:hover {
         background: %(accent2)s; border-color: %(accent2)s; }
     QPushButton#primary { min-height: 52px; padding: 0 28px; font-size: 16px; }
     QPushButton#white { background: %(text)s; color: %(bg)s; border-color: %(text)s; font-weight: 600; }
     QPushButton#white:hover { background: %(muted)s; border-color: %(muted)s; }
     QPushButton#white::menu-indicator { image: none; }
-    QPushButton#accentPill:focus, QPushButton#accent:focus, QPushButton#playSmall:focus, QPushButton#primary:focus,
+    QPushButton#accentPill:focus, QPushButton#accent:focus, QPushButton#wizNext:focus, QPushButton#wizCodeGo:focus, QPushButton#playSmall:focus, QPushButton#primary:focus,
     QPushButton#white:focus { border-color: %(muted)s; }
-    QPushButton#accentPill:disabled, QPushButton#accent:disabled, QPushButton#playSmall:disabled,
+    QPushButton#accentPill:disabled, QPushButton#accent:disabled, QPushButton#wizNext:disabled, QPushButton#wizCodeGo:disabled, QPushButton#playSmall:disabled,
     QPushButton#primary:disabled, QPushButton#white:disabled {
         background: %(panel2)s; color: %(faint)s; border-color: %(border)s; }
     QPushButton#danger, QPushButton#dangerPill { color: %(bad)s; }
@@ -36396,6 +36396,22 @@ def qss(theme, accent=None):
     QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
     QLabel#dlgError { color: %(bad)s; font-size: 13px; }
+    QMessageBox QLabel#qt_msgbox_label { font-size: 14px; font-weight: 500; min-width: 320px; }
+    QMessageBox QLabel#qt_msgbox_informativelabel { font-size: 13px; color: %(muted)s; }
+    QLabel[tone="ok"] { color: %(ok)s; }
+    QLabel[tone="bad"] { color: %(bad)s; }
+    QLabel[tone="warn"] { color: %(warn)s; }
+    QLabel[tone="accent"] { color: %(accent)s; }
+    QLabel[tone="muted"] { color: %(muted)s; }
+    QLabel#emptyIcon { font-size: 56px; }
+    QLabel#shopDesc { font-size: 14px; }
+    QLabel#wizDot { border-radius: 4px; background: %(wait)s; }
+    QLabel#wizDot[on="true"] { background: %(accent)s; }
+    QLabel#steamLogo { background: %(panel3)s; color: %(text)s; border-radius: 12px; padding: 10px 16px; font-weight: 600; }
+    QLabel#wizQr { background: #FFFFFF; color: #141414; border-radius: 12px; }
+    QLabel#wizStep[tone="accent"], QLabel#wizQrState[tone="ok"], QLabel#wizOk { font-weight: 600; }
+    QLabel#wizOk { color: %(ok)s; font-size: 14px; }
+    QPushButton#wizPwMode { color: %(accent)s; text-align: right; border: none; padding: 2px; background: transparent; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
@@ -37007,6 +37023,13 @@ def qt_gui():
         w.style().unpolish(w)
         w.style().polish(w)
 
+    def set_tone(w, tone=None):
+        """لون نص من لغة التصميم: ok / bad / warn / accent / muted، أو None للون العادي. يتبع المظهر الفاتح والداكن."""
+        t = tone or ""
+        if (w.property("tone") or "") != t:
+            w.setProperty("tone", t)
+            repolish(w)
+
     # ---------------------------------------------------------------
     # ---------------------------------------------------------------
 
@@ -37120,6 +37143,8 @@ def qt_gui():
         "glass": '<path d="M8 3h8l-.5 7a3.5 3.5 0 0 1-7 0z"/><path d="M12 13.5V20M8 21h8"/>',
         "wrench": '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8z"/>',
         "puzzle": '<path d="M4 8h4.5a2 2 0 1 1 4 0H17v4.5a2 2 0 1 1 0 4V20H4z"/>',
+        "alert": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+        "help": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17v.5"/>',
         "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5M16 5.3l-8 4.5"/>',
         "arrow_up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
         "arrow_down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
@@ -37166,6 +37191,55 @@ def qt_gui():
             if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QMenu):
                 iconize_menu(obj)
                 obj.setToolTipsVisible(True)  # شرح العنصر (setToolTip) كان لا يظهر في القوائم
+            return False
+
+    DS_BOX_ICON = {"Information": ("info", "accent"), "Warning": ("alert", "warn"), "Critical": ("alert", "bad"),
+                   "Question": ("help", "accent")}
+    DS_BTN_TEXT = {"OK": "موافق", "&OK": "موافق", "Cancel": "إلغاء", "&Cancel": "إلغاء", "Yes": "نعم", "&Yes": "نعم",
+                   "No": "لا", "&No": "لا", "Close": "إغلاق", "&Close": "إغلاق", "Save": "حفظ", "&Save": "حفظ",
+                   "Open": "فتح", "&Open": "فتح", "Apply": "تطبيق", "&Apply": "تطبيق", "Retry": "أعد المحاولة",
+                   "&Retry": "أعد المحاولة", "Discard": "تجاهل", "&Discard": "تجاهل",
+                   # ترجمة Qt العربية نفسها بألفاظ غير ألفاظ البرنامج: «ألغِ» و«حسنًا» بجانب «إلغاء» و«موافق» في بقية النوافذ
+                   "حسنًا": "موافق", "حسناً": "موافق", "ألغِ": "إلغاء", "إلغاء الأمر": "إلغاء"}
+
+
+    def polish_dialog(d):
+        """كل نافذة ورسالة بشكل واحد حين تظهر: اتجاه عربي، الفعل الأساسي ذهبي وما عداه هادئ، أزرار النظام بالعربية،
+    وأيقونة الرسالة مرسومة بلون المظهر. مكان واحد لمئات المواضع التي تفتح QMessageBox أو QDialogButtonBox."""
+        try:
+            if d.property("_ds"):
+                return
+            d.setProperty("_ds", True)
+            d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            BB = QtWidgets.QDialogButtonBox.ButtonRole
+            primary_roles = (BB.AcceptRole, BB.YesRole, BB.ApplyRole)
+            for bb in d.findChildren(QtWidgets.QDialogButtonBox):
+                done = False
+                for b in bb.buttons():
+                    if b.text() in DS_BTN_TEXT:
+                        b.setText(DS_BTN_TEXT[b.text()])
+                    if b.objectName() and not b.objectName().startswith("qt_"):
+                        continue  # زر له شكله المقصود (خطر مثلاً)
+                    role = bb.buttonRole(b)
+                    name = "dangerPill" if role == BB.DestructiveRole else \
+                        "accent" if role in primary_roles and not done else "quiet" if role not in primary_roles else "pillBtn"
+                    done = done or name == "accent"
+                    b.setObjectName(name)
+                    b.setCursor(Qt.CursorShape.PointingHandCursor)
+                    repolish(b)
+            if isinstance(d, QtWidgets.QMessageBox):
+                ic = DS_BOX_ICON.get(d.icon().name)
+                if ic:
+                    d.setIconPixmap(make_icon(ic[0], colors.get(ic[1], "#EBEBEB"), 36).pixmap(36, 36))
+                    d.setProperty("ds_icon", ic[0])
+        except RuntimeError:
+            pass
+
+
+    class DialogPolisher(QtCore.QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QDialog):
+                polish_dialog(obj)
             return False
 
     def make_icon(name, color="#C9CDD6", size=24):
@@ -41990,6 +42064,8 @@ def qt_gui():
             self.glass_popups = GlassPopups(self)  # القوائم المنبثقة والمنسدلة زجاجية
             self._menu_icons = MenuIconizer(self)  # أيقونات مرسومة في كل القوائم بدل الرموز التعبيرية
             QtWidgets.QApplication.instance().installEventFilter(self._menu_icons)
+            self._dlg_polish = DialogPolisher(self)  # كل نافذة ورسالة بأزرار وأيقونات لغة التصميم
+            QtWidgets.QApplication.instance().installEventFilter(self._dlg_polish)
             self.rail_fx = RailExpander(side_ph, side, rail, sv,
                                         [(b_, NAV_SECTIONS[i_][1]) for i_, b_ in enumerate(self.navs)] +
                                         [(self.rail_btn, "توسيع الشريط"), (quit_btn, "إغلاق البرنامج")])
@@ -42407,8 +42483,7 @@ def qt_gui():
             self.drop.setObjectName("drop")
             dv = QtWidgets.QVBoxLayout(self.drop)
             dv.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            icon = label("🎮")
-            icon.setStyleSheet("font-size: 60px;")
+            icon = label("🎮", "emptyIcon")
             icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             dv.addWidget(icon)
             t = label("مكتبتك فارغة — اسحب مجلد لعبة إلى هنا لتعريبها", "h2")
@@ -47473,7 +47548,7 @@ def qt_gui():
             dlg.resize(760, 640)
             lay = QtWidgets.QVBoxLayout(dlg)
             head = QtWidgets.QLabel("<b>%s</b>" % _html.escape(eulas[0].get("name") or "اتفاقية الاستخدام"))
-            head.setStyleSheet("font-size: 16px;")
+            head.setObjectName("setH2")
             lay.addWidget(head)
             info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من ستيم كما هو، "
                                     "وموافقتك تُحفظ في حسابك في ستيم فلا تُطلب ثانية." % _html.escape(name))
@@ -49942,7 +50017,7 @@ def qt_gui():
                 lay.addWidget(pe)
                 fields["paste"] = pe
             msg = label("", None, True)
-            msg.setStyleSheet("color:%s" % colors["bad"])
+            set_tone(msg, "bad")
             lay.addWidget(msg)
             bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                             QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -49980,7 +50055,7 @@ def qt_gui():
 
             def go():
                 ok.setEnabled(False)
-                msg.setStyleSheet("")
+                set_tone(msg)
                 msg.setText("⏳ جاري الربط وجلب قائمة ألعابك...")
 
                 def job():
@@ -49994,7 +50069,7 @@ def qt_gui():
                         try:
                             if "err" in result:
                                 ok.setEnabled(True)
-                                msg.setStyleSheet("color:%s" % colors["bad"])
+                                set_tone(msg, "bad")
                                 msg.setText(result.pop("err"))
                             else:
                                 d.accept()
@@ -50101,11 +50176,6 @@ def qt_gui():
             """معالج دخول ستيم على الماك، ثلاث صفحات: (1) حسابك: الاسم وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)،
     (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
     لويندوز والدخول فيه برمز QR. page=2: من أول لعبة محمية. يعيد True إن اكتمل."""
-            _cf = load_cfg()
-            _cc = qss(_cf.get("theme", "dark"), _cf.get("accent"))[0]
-            A = _cc["accent"]
-            acc_css = ("QPushButton{background:%s;color:%s;border:none;border-radius:10px;padding:0 18px;font-weight:600;}"
-                       "QPushButton:disabled{background:%s;color:%s;}" % (A, _cc["on_accent"], _cc["panel2"], _cc["muted"]))
             d = QtWidgets.QDialog(self)
             d.setWindowTitle("الدخول إلى ستيم")
             d.setFixedWidth(620)
@@ -50116,6 +50186,7 @@ def qt_gui():
             dots = []
             for _i in range(3):
                 dl = QtWidgets.QLabel()
+                dl.setObjectName("wizDot")
                 dots.append(dl)
                 hdr.addWidget(dl)
             hdr.addStretch(1)
@@ -50125,7 +50196,6 @@ def qt_gui():
             top = QtWidgets.QHBoxLayout()
             badge = QtWidgets.QLabel("Steam")
             badge.setObjectName("steamLogo")
-            badge.setStyleSheet("background:#171a21;color:#c7d5e0;border-radius:12px;padding:10px 16px;font-weight:700;")
             top.addWidget(badge)
             self.steam_logo_badge(badge)
             title = label("", "h1")
@@ -50142,7 +50212,6 @@ def qt_gui():
             back = button("→  رجوع")
             nxt = button("التالي  ←", "accent")
             nxt.setObjectName("wizNext")
-            nxt.setStyleSheet(acc_css)
             for b_ in (back, nxt):
                 b_.setMinimumHeight(40)
                 foot.addWidget(b_)
@@ -50177,7 +50246,6 @@ def qt_gui():
             qr.setObjectName("wizQr")
             qr.setFixedSize(196, 196)
             qr.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            qr.setStyleSheet("background:#ffffff;border-radius:12px;color:#171a21;")
             ql.addWidget(qr)
             qtx = QtWidgets.QVBoxLayout()
             qtx.addWidget(label("ادخل بجوالك", "cardTitle"))
@@ -50193,7 +50261,6 @@ def qt_gui():
             pwmode.setObjectName("wizPwMode")
             pwmode.setFlat(True)
             pwmode.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-            pwmode.setStyleSheet("QPushButton{color:%s;text-align:right;border:none;padding:2px;}" % A)
             l1.addWidget(pwmode)
             pwbox = QtWidgets.QWidget()
             pl_ = QtWidgets.QVBoxLayout(pwbox)
@@ -50213,8 +50280,7 @@ def qt_gui():
             stack.addWidget(f1)
             # الصفحة 2: تأكيد الدخول
             f2, l2 = card()
-            wait = label("⏳  الاتصال بستيم...", None, True)
-            wait.setStyleSheet("font-size:16px;font-weight:600;")
+            wait = label("⏳  الاتصال بستيم...", "setH2", True)
             l2.addWidget(wait)
             hint = label("", "muted", True)
             l2.addWidget(hint)
@@ -50223,14 +50289,12 @@ def qt_gui():
             code.setMaximumWidth(160)
             cgo = button("تأكيد", "accent")
             cgo.setObjectName("wizCodeGo")
-            cgo.setStyleSheet(acc_css)
             crow.addWidget(code)
             crow.addWidget(cgo)
             crow.addStretch(1)
             l2.addLayout(crow)
             okl = label("", None, True)
             okl.setObjectName("wizOk")
-            okl.setStyleSheet("color:%s;font-size:14px;font-weight:600;" % colors["ok"])
             l2.addWidget(okl)
             stack.addWidget(f2)
             # الصفحة 3: الألعاب المحمية
@@ -50332,7 +50396,7 @@ def qt_gui():
 
                     def ui():
                         qst.setText(msg)
-                        qst.setStyleSheet("color:%s;font-weight:600;" % colors["ok"])
+                        set_tone(qst, "ok")
                         nxt.setEnabled(True)
                         self.accounts_after_link()
                     self.bridge.ui.emit(ui)
@@ -50351,10 +50415,9 @@ def qt_gui():
 
             def mark(i, state):  # حالة سطر في الصفحة 3: wait / now / done
                 t = steps3[i].text().split("  ", 1)[-1]
-                ic, css = {"wait": ("○", "color:#7d828c;"), "now": ("⏳", "color:%s;font-weight:600;" % A),
-                           "done": ("✔", "color:#8BD5A0;")}[state]
+                ic, tone = {"wait": ("○", "muted"), "now": ("⏳", "accent"), "done": ("✔", "ok")}[state]
                 steps3[i].setText("%s  %s" % (ic, t))
-                steps3[i].setStyleSheet(css)
+                set_tone(steps3[i], tone)
 
             def go(i):
                 d.setProperty("page", i)
@@ -50363,8 +50426,10 @@ def qt_gui():
                 body.setText(TITLES[i][1])
                 stepl.setText("الخطوة %d من 3" % (i + 1))
                 for k_, dl in enumerate(dots):
-                    dl.setFixedSize(34 if k_ == i else 10, 10)
-                    dl.setStyleSheet("border-radius:5px;background:%s;" % (A if k_ <= i else "#3a3f47"))
+                    dl.setFixedSize(32 if k_ == i else 8, 8)
+                    if dl.property("on") != ("true" if k_ <= i else "false"):
+                        dl.setProperty("on", "true" if k_ <= i else "false")
+                        repolish(dl)
                 back.setText("إلغاء" if i == page else "→  رجوع")  # أول صفحة: إلغاء؛ بعدها: رجوع
                 nxt.setText("إنهاء  ✔" if i == 2 else "التالي  ←")
                 nxt.setEnabled((i == 0 and (pwbox.isVisible() or bool(st["sid"]))) or (i == 1 and bool(st["sid"]))
@@ -50474,7 +50539,7 @@ def qt_gui():
                             st["s3"] = ""
                             pb.setVisible(False)
                             steps3[0].setText("✘  تعذّر تجهيز ستيم لويندوز: %s" % err)
-                            steps3[0].setStyleSheet("color:%s;" % colors["bad"])
+                            set_tone(steps3[0], "bad")
                             nxt.setText("حاول مرة أخرى")
                             nxt.setEnabled(True)
                             for r_ in (now, later):
@@ -51120,7 +51185,7 @@ def qt_gui():
             threading.Thread(target=art, daemon=True).start()
             if g.get("desc"):
                 dd, sw = self.desc_translated(g["desc"])
-                dd.setStyleSheet("font-size: %dpx;" % (17 if BIGMODE["on"] else 15))
+                dd.setObjectName("shopDesc")
                 lc.addWidget(dd)
                 lc.addWidget(sw, 0, Qt.AlignmentFlag.AlignLeft)
             if g.get("tags"):
@@ -51159,7 +51224,7 @@ def qt_gui():
                 w.setTextFormat(Qt.TextFormat.PlainText)
                 w.setAlignment(right)
                 if tone:
-                    w.setStyleSheet("color: %s;" % colors[tone])
+                    set_tone(w, tone)
                 cell.addWidget(w)
                 gr.addLayout(cell, i // 3, i % 3)
             for i in range(3):
@@ -51208,7 +51273,7 @@ def qt_gui():
                     cv.addWidget(nl)
                     nt = ar_label(note, "acctSub")
                     if g["shop"] == "itch":
-                        nt.setStyleSheet("color: %s;" % colors["ok"])
+                        set_tone(nt, "ok")
                     cv.addWidget(nt)
                     h.addLayout(cv, 1)
                     h.addWidget(label(sysn, "acctSub"))
@@ -58251,7 +58316,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 367), ('core/telemetry.py', 650), ('core/safe_archive.py', 906), ('core/arabic_text.py', 1053), ('engines/formats_basic.py', 1528), ('engines/renpy_qsp_formats.py', 2052), ('engines/rgss_formats.py', 2792), ('engines/twine_tyrano_godot_formats.py', 3998), ('engines/more_engines.py', 4387), ('engines/web_story.py', 5192), ('engines/gamemaker.py', 5417), ('engines/system4.py', 5997), ('engines/electron_js.py', 6436), ('engines/pgmmv.py', 6894), ('translation/translator.py', 7234), ('engines/presets_detect.py', 8198), ('engines/html_unreal_wolf.py', 8675), ('engines/godot_kirikiri.py', 10397), ('engines/artemis.py', 11255), ('engines/libgdx_java.py', 11581), ('platform/install_patches.py', 12268), ('engines/unity_infile.py', 13470), ('engines/fonts_live_hooks.py', 15445), ('engines/renpy_runtime.py', 17099), ('engines/renpy_web.py', 18104), ('translation/original_mode.py', 18208), ('translation/names_live_server.py', 18387), ('translation/controller.py', 18996), ('library/library.py', 20053), ('library/covers_sgdb.py', 21066), ('library/youtube.py', 22179), ('library/versions_discovery.py', 22321), ('library/stores.py', 22921), ('library/steam_agent.py', 24063), ('library/storage.py', 24241), ('library/downloads.py', 24433), ('library/steamcmd.py', 25061), ('library/dl_engine.py', 25374), ('library/game_versions.py', 25809), ('library/shops.py', 25987), ('runners/wine_nwjs.py', 26564), ('runners/wine_packages.py', 27536), ('runners/graphics.py', 27998), ('runners/wine_base.py', 28167), ('runners/steam_windows.py', 28285), ('runners/qsp_mkxp.py', 28991), ('runners/godot_runner.py', 30338), ('runners/love_nw_runner.py', 30480), ('runners/electron_runner.py', 30661), ('support/reports.py', 30778), ('support/fd_watch.py', 31593), ('launch/plan.py', 31681), ('launch/needs.py', 31905), ('launch/session.py', 31963), ('launch/profile.py', 32037), ('launch/fallback.py', 32150), ('engines/renpy_sdk_xunity.py', 32188), ('translation/arabize_game.py', 32638), ('screen/screen_core.py', 33111), ('ui/cli.py', 35332), ('ui/tk_gui.py', 35402), ('ui/design_tokens.py', 35967), ('ui/nav_map.py', 36016), ('ui/qt_config.py', 36047), ('ui/qt_start.py', 36565), ('ui/widgets_basic.py', 36754), ('ui/widgets_pages.py', 38751), ('bigscreen/big_shelf.py', 40605), ('ui/screen_overlay.py', 40923), ('ui/web_portal.py', 41782), ('ui/main_window.py', 41833), ('bigscreen/main_bigscreen.py', 42176), ('ui/main_library.py', 42318), ('ui/main_game_page.py', 43112), ('ui/main_game_layouts.py', 44048), ('ui/main_game_settings.py', 44178), ('ui/main_game_quality.py', 44289), ('ui/main_operations.py', 44454), ('ui/main_downloads.py', 45735), ('ui/main_game_update.py', 46430), ('ui/main_play.py', 46683), ('ui/launch_panel.py', 47599), ('ui/main_screen.py', 47688), ('update/main_update.py', 48369), ('ui/main_accounts_media.py', 48514), ('ui/main_stores.py', 49298), ('ui/main_shops.py', 50561), ('ui/main_web.py', 51230), ('ui/main_pages.py', 51499), ('ui/main_dialogs.py', 52617), ('ui/main_settings_extra.py', 52663), ('ui/main_nav.py', 53227), ('ui/main_jobs.py', 53472), ('ui/main_editor.py', 54272), ('ui/main_shared.py', 54646), ('bigscreen/gamepad.py', 54961), ('ui/qt_run.py', 56189), ('update/runtime_update.py', 56368), ('update/web_helper.py', 56608), ('update/sync.py', 57147), ('library/shared_library.py', 57377), ('update/icons.py', 57793), ('update/launch.py', 58255)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 367), ('core/telemetry.py', 650), ('core/safe_archive.py', 906), ('core/arabic_text.py', 1053), ('engines/formats_basic.py', 1528), ('engines/renpy_qsp_formats.py', 2052), ('engines/rgss_formats.py', 2792), ('engines/twine_tyrano_godot_formats.py', 3998), ('engines/more_engines.py', 4387), ('engines/web_story.py', 5192), ('engines/gamemaker.py', 5417), ('engines/system4.py', 5997), ('engines/electron_js.py', 6436), ('engines/pgmmv.py', 6894), ('translation/translator.py', 7234), ('engines/presets_detect.py', 8198), ('engines/html_unreal_wolf.py', 8675), ('engines/godot_kirikiri.py', 10397), ('engines/artemis.py', 11255), ('engines/libgdx_java.py', 11581), ('platform/install_patches.py', 12268), ('engines/unity_infile.py', 13470), ('engines/fonts_live_hooks.py', 15445), ('engines/renpy_runtime.py', 17099), ('engines/renpy_web.py', 18104), ('translation/original_mode.py', 18208), ('translation/names_live_server.py', 18387), ('translation/controller.py', 18996), ('library/library.py', 20053), ('library/covers_sgdb.py', 21066), ('library/youtube.py', 22179), ('library/versions_discovery.py', 22321), ('library/stores.py', 22921), ('library/steam_agent.py', 24063), ('library/storage.py', 24241), ('library/downloads.py', 24433), ('library/steamcmd.py', 25061), ('library/dl_engine.py', 25374), ('library/game_versions.py', 25809), ('library/shops.py', 25987), ('runners/wine_nwjs.py', 26564), ('runners/wine_packages.py', 27536), ('runners/graphics.py', 27998), ('runners/wine_base.py', 28167), ('runners/steam_windows.py', 28285), ('runners/qsp_mkxp.py', 28991), ('runners/godot_runner.py', 30338), ('runners/love_nw_runner.py', 30480), ('runners/electron_runner.py', 30661), ('support/reports.py', 30778), ('support/fd_watch.py', 31593), ('launch/plan.py', 31681), ('launch/needs.py', 31905), ('launch/session.py', 31963), ('launch/profile.py', 32037), ('launch/fallback.py', 32150), ('engines/renpy_sdk_xunity.py', 32188), ('translation/arabize_game.py', 32638), ('screen/screen_core.py', 33111), ('ui/cli.py', 35332), ('ui/tk_gui.py', 35402), ('ui/design_tokens.py', 35967), ('ui/nav_map.py', 36016), ('ui/qt_config.py', 36047), ('ui/qt_start.py', 36581), ('ui/widgets_basic.py', 36770), ('ui/widgets_pages.py', 38825), ('bigscreen/big_shelf.py', 40679), ('ui/screen_overlay.py', 40997), ('ui/web_portal.py', 41856), ('ui/main_window.py', 41907), ('bigscreen/main_bigscreen.py', 42252), ('ui/main_library.py', 42394), ('ui/main_game_page.py', 43187), ('ui/main_game_layouts.py', 44123), ('ui/main_game_settings.py', 44253), ('ui/main_game_quality.py', 44364), ('ui/main_operations.py', 44529), ('ui/main_downloads.py', 45810), ('ui/main_game_update.py', 46505), ('ui/main_play.py', 46758), ('ui/launch_panel.py', 47674), ('ui/main_screen.py', 47763), ('update/main_update.py', 48444), ('ui/main_accounts_media.py', 48589), ('ui/main_stores.py', 49373), ('ui/main_shops.py', 50626), ('ui/main_web.py', 51295), ('ui/main_pages.py', 51564), ('ui/main_dialogs.py', 52682), ('ui/main_settings_extra.py', 52728), ('ui/main_nav.py', 53292), ('ui/main_jobs.py', 53537), ('ui/main_editor.py', 54337), ('ui/main_shared.py', 54711), ('bigscreen/gamepad.py', 55026), ('ui/qt_run.py', 56254), ('update/runtime_update.py', 56433), ('update/web_helper.py', 56673), ('update/sync.py', 57212), ('library/shared_library.py', 57442), ('update/icons.py', 57858), ('update/launch.py', 58320)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

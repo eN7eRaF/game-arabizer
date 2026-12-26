@@ -792,7 +792,7 @@ def steam_eula_dialog(self, p, e, eulas):
     dlg.resize(760, 640)
     lay = QtWidgets.QVBoxLayout(dlg)
     head = QtWidgets.QLabel("<b>%s</b>" % _html.escape(eulas[0].get("name") or "اتفاقية الاستخدام"))
-    head.setStyleSheet("font-size: 16px;")
+    head.setObjectName("setH2")
     lay.addWidget(head)
     info = QtWidgets.QLabel("ناشر «%s» يطلب موافقتك على هذه الاتفاقية قبل أن تلعب أول مرة. النص من ستيم كما هو، "
                             "وموافقتك تُحفظ في حسابك في ستيم فلا تُطلب ثانية." % _html.escape(name))
