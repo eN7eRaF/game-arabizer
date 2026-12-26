@@ -175,6 +175,26 @@ def game_sample_card(self, p, done):
 
 
 def open_game(self, p):
+    """صفحة اللعبة تُبنى كاملة أو لا تتغير: خطأ في منتصف البناء (مثل «Too many open files» عند قراءة مجلد اللعبة) كان
+    يترك القطع المبنية («العب»، بطاقة الملاحظات) نوافذ طافية فوق البرنامج، ونصف حالة الصفحة الجديدة في الذاكرة."""
+    app_ = QtWidgets.QApplication.instance()
+    tops0 = set(app_.topLevelWidgets())
+    state0 = dict(self.__dict__)
+    try:
+        return self.open_game_build(p)
+    except Exception:
+        for x in app_.topLevelWidgets():
+            if x not in tops0:
+                x.hide()
+                x.deleteLater()
+        nb = self.__dict__.get("game_body")
+        if nb is not None and nb is not state0.get("game_body") and nb.parent() is None:
+            nb.deleteLater()
+        self.__dict__.clear()
+        self.__dict__.update(state0)  # الصفحة السابقة تبقى كما هي وتعمل
+        raise  # يصل لمعالج الأخطاء: يُسجَّل ويُبلَّغ
+
+def open_game_build(self, p):
     e = lib_get(p)
     if not e:
         return
@@ -382,6 +402,7 @@ def open_game(self, p):
         self.game_ar_btn.setToolTip("يرجع التعريب كما كان، بلا ترجمة من جديد.")
         B["seg"] = seg
     self.game_play = button("", "playBig", lambda: self.play_or_end(p))
+    self.game_play.setParent(body)  # قبل أي إظهار: عنصر بلا أب يصير نافذة مستقلة لحظة setVisible(True)
     self.game_play.setIconSize(QtCore.QSize(20, 20))
     running = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
     self.set_play_state(p, "running" if running else "idle")
@@ -422,7 +443,7 @@ def open_game(self, p):
         ln.setObjectName("hline")
         ln.setFixedHeight(1)
         lay.addWidget(ln)
-    mid = QtWidgets.QWidget()  # تختفي كلها مع خطها إن لم يكن فيها شيء (gp_mid_sync)
+    mid = QtWidgets.QWidget(body)  # تختفي كلها مع خطها إن لم يكن فيها شيء (gp_mid_sync)
     midl = QtWidgets.QVBoxLayout(mid)
     midl.setContentsMargins(0, 0, 0, 0)
     midl.setSpacing(16)
@@ -803,10 +824,11 @@ def open_game(self, p):
               ("إلغاء التثبيت", "يحذف اللعبة من جهازك بعد تأكيدك.", "إلغاء التثبيت…", "dangerPill", lambda: self.uninstall_ui(p))]
     sec["adv"] += [self.set_group("معلومات اللعبة", irows), self.set_group("صفحة اللعبة", lrows),
                    self.set_group("أفعال", [self.set_row(t_, d_, button(b_, s_, cb)) for t_, d_, b_, s_, cb in arows])]
-    self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة»
     self._gl_built = self.game_layout_kind()
     _fit = self.game_layout(self._gl_built, B, v, t, nm_)
     v.addStretch(1)
+    # من هنا يبدأ التبديل: ما قبله بناء لا يمس الصفحة المعروضة (open_game يرجع عنه إن فشل)، وما بعده يستبدلها
+    self.game_settings_fill(p, nm_, sec)  # الإعدادات في صفحتها، بزر «إعدادات اللعبة»
     self.gp_job_refresh()  # الحالة والنسبة، أو تقدّم التعريب الجاري: قبل ظهور الصفحة، لا بعدها بلحظة
     body.on_width = _fit
     _fit(self.game_scroll.viewport().width())

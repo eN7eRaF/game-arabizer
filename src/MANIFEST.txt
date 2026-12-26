@@ -51,6 +51,7 @@ runners/godot_runner.py
 runners/love_nw_runner.py
 runners/electron_runner.py
 support/reports.py
+support/fd_watch.py
 launch/plan.py
 launch/needs.py
 launch/session.py

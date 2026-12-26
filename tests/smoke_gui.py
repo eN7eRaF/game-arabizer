@@ -1642,9 +1642,29 @@ def drive():
         w.open_game(w.game_path)
         yield 400
         assert w._gl_built == "bar" and w.game_play.isVisible()
+        # صورة المستخدم (5.148.0): خطأ أثناء بناء الصفحة («Too many open files») ترك «العب» وبطاقة الملاحظات نافذتين طافيتين
+        _tl0 = set(QtWidgets.QApplication.topLevelWidgets())
+        _body0 = w.game_body
+
+        def _boom(*a_, **k_):
+            raise OSError(24, "Too many open files")
+        w.game_layout = _boom
+        try:
+            w.open_game(w.game_path)
+            raise AssertionError("الخطأ ابتُلع بصمت: يجب أن يصل لمعالج الأخطاء ليُسجَّل")
+        except OSError:
+            pass
+        del w.game_layout
+        yield 150
+        _stray = [x for x in QtWidgets.QApplication.topLevelWidgets() if x not in _tl0 and x.isVisible()]
+        assert not _stray, "بقيت قطع من صفحة اللعبة نوافذ طافية بعد فشل بنائها: %s" % [type(x).__name__ for x in _stray]
+        assert w.game_body is _body0 and w.game_play.isVisible(), "الصفحة السابقة يجب أن تبقى سليمة بعد فشل بناء الجديدة"
+        w.open_game(w.game_path)
+        yield 300
+        assert w.game_play.isVisible() and w.game_play.window() is w
         w.go(0)
         yield 200
-        ok("✔ شكل صفحة اللعبة: مدمج ولوحة معلومات من الإعدادات، بالقطع نفسها")
+        ok("✔ شكل صفحة اللعبة: مدمج ولوحة معلومات، وفشل البناء لا يترك نوافذ طافية")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]

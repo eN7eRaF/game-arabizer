@@ -3788,6 +3788,38 @@ class GameSourceLanguage(unittest.TestCase):
         shutil.rmtree(g, ignore_errors=True)
 
 
+class OpenFiles(unittest.TestCase):
+    """سجل جلسة المستخدم (5.148.0): OSError 24 «Too many open files» عند فتح صفحة لعبة؛ حد ماك 256 ملفاً."""
+
+    @unittest.skipIf(os.name == "nt", "لا حد من هذا النوع على ويندوز")
+    def test_limit_raised_and_inventory(self):
+        import resource
+        soft0, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (256, hard))  # كما على ماك
+            got = APP.fd_limit_raise()
+            self.assertEqual(got, resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+            self.assertGreaterEqual(got, 1024 if hard == resource.RLIM_INFINITY or hard >= 1024 else hard)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft0, hard))
+        d = tempfile.mkdtemp(prefix="fdw-")
+        n0 = APP.fd_inventory()["count"]
+        fs = [open(os.path.join(d, "leak%d.dat" % i), "w") for i in range(30)]
+        inv = APP.fd_inventory()
+        self.assertGreaterEqual(inv["count"], n0 + 30)
+        self.assertEqual(inv["paths"][0], (os.path.join(os.path.basename(d), "*.dat"), 30))  # المصدر ظاهر، بلا أسماء الملفات
+        logp = os.path.join(d, "fd.log")
+        APP.fd_watch(every=0.05, warn=n0 + 20, logp=logp)
+        for _ in range(60):
+            if os.path.isfile(logp):
+                break
+            time.sleep(0.05)
+        for f in fs:
+            f.close()
+        self.assertIn('"count"', _read(logp))
+        shutil.rmtree(d, ignore_errors=True)
+
+
 class FaithfulTranslation(unittest.TestCase):
     """طلب المستخدم: الأشياء بأسمائها كما أرادها الكاتب، بلا تلطيف."""
 
