@@ -42,6 +42,7 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 
 PATCH_NOTES = [
     {"v": "5.148.1", "date": "2026-12-26", "rearabize": True, "items": [
+        "ألعاب WOLF (مثل Niplheim's Hunter): بعد «بلغتها الأصلية» ثم «بالعربية» كانت اللعبة تتوقف برسالة «Failed to read database file»، لأن ملفاتها رجعت ناقصة. أُصلح التبديل، واللعبة التي تعطلت تُكمَل ملفاتها وحدها عند تشغيلها.",
         "Project Ville وألعاب محركها: الشخصية كانت تظهر بلا ملابسها أو بتعبير خاطئ بعد التعريب، لأن أسماء الأزياء والتعابير تُرجمت واللعبة تطلبها بنصها. صار يُترجم ما يراه اللاعب فقط. أعد تعريبها.",
         "تصوير اللعبة للتقرير على ماك: كان يفشل برسالة «cannot write file».",
         "نافذتان صغيرتان طافيتان («العب» وبطاقة الملاحظات) فوق البرنامج: كانتا تظهران إن فشل فتح صفحة لعبة في منتصفه. صارت الصفحة تُفتح كاملة أو تبقى السابقة كما هي.",
@@ -18222,6 +18223,11 @@ def _orig_on_one(root):
     bdir = os.path.join(root, BACKUP_DIR)
     rels = state.get("rels") or []
     n = 0
+    # عكس ترتيب _orig_off_one: ما أضافه التعريب يرجع أولاً ثم الملفات. مجلد مضاف قد يحوي ملفات لها نسخة احتياطية
+    # (WOLF: ‎Data/BasicData‎ المفكوك وفيه ‎DataBase.dat‎)؛ لو رجعت الملفات أولاً أنشأت المجلد، فيُرفض رجوع المجلد
+    # كله وتبقى اللعبة بأربعة ملفات («Failed to read database file SysDataBase.dat»)
+    for rel in state.get("installed") or []:
+        n += _orig_move(os.path.join(st, "added", rel), os.path.join(root, rel))
     for rel in rels:
         dst = os.path.join(root, rel)
         _orig_move(dst, os.path.join(bdir, rel))  # الأصل يرجع للنسخة الاحتياطية
@@ -18232,8 +18238,6 @@ def _orig_on_one(root):
         if os.path.isfile(p):  # بناه Ren'Py من الأصل أثناء اللعب: يُبنى ثانية من المعرّب
             os.remove(p)
         _orig_move(os.path.join(st, "files", rel), p)
-    for rel in state.get("installed") or []:
-        n += _orig_move(os.path.join(st, "added", rel), os.path.join(root, rel))
     left = [os.path.join(r_, f) for r_, _, fs in os.walk(st) for f in fs if f != ORIG_STATE]
     if left:  # لا نحذف ملفاً لم يرجع لمكانه: نُبقي المجلد ونسجّل ذلك
         print("orig_mode: بقيت %d ملفات في %s" % (len(left), st))
@@ -18245,9 +18249,36 @@ def _orig_on_one(root):
     return n
 
 
+def orig_left_recover(root):
+    """يكمل رجوع تعريب تركه إصدار سابق ناقصاً (مجلد ‎.arabizer_arabic_left_…‎): كل ملف يرجع لمكانه في اللعبة،
+    وما كان مكانه مشغولاً بالمعرّب فهو الأصل ويرجع للنسخة الاحتياطية. لا يكتب فوق ملف ولا يحذف ملفاً. True إن أصلح."""
+    import shutil
+    bdir, fixed = os.path.join(root, BACKUP_DIR), False
+    try:
+        lefts = sorted(n for n in os.listdir(root) if n.startswith(ORIG_STASH + "_left_"))
+    except OSError:
+        return False
+    for name in lefts:
+        st = os.path.join(root, name)
+        for tree in ("added", "files"):
+            base = os.path.join(st, tree)
+            for r_, _ds, fs in os.walk(base):
+                for f in fs:
+                    src = os.path.join(r_, f)
+                    rel = os.path.relpath(src, base)
+                    if _orig_move(src, os.path.join(root, rel)) or (
+                            tree == "added" and os.path.isdir(bdir) and _orig_move(src, os.path.join(bdir, rel))):
+                        fixed = True
+        if not any(fs for _r, _d, fs in os.walk(st)):
+            shutil.rmtree(st, ignore_errors=True)
+    return fixed
+
+
 def orig_mode_set(folder, off):
     """off=True: العب بالملفات الأصلية (التعريب محفوظ جانباً). off=False: أرجع التعريب. يرجع عدد الملفات."""
     n = 0
+    for r in find_backups(folder):
+        orig_left_recover(r)
     if off:
         for r in _orig_roots(folder):
             if not os.path.isfile(os.path.join(r, ORIG_STASH, ORIG_STATE)):
@@ -46578,6 +46609,11 @@ def qt_gui():
                         self.start_job(p)
                         return
                     self._upd_skip = skipped | {p}  # لا نسأل مرة ثانية في هذه الجلسة
+            try:  # تبديل «بلغتها الأصلية / بالعربية» من إصدار سابق ترك ملفات اللعبة ناقصة (ألعاب WOLF): تُكمَل قبل التشغيل
+                for _br in find_backups(p):
+                    orig_left_recover(_br)
+            except Exception:  # noqa
+                pass
             if e.get("engine") == "unreal":  # إعداد UE4SS الآمن لتثبيتات قبل 5.66.4 (منع توقف اللعبة عند التشغيل)
                 try:
                     _ur = detect_game(p).get("root") or p
@@ -58107,7 +58143,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 358), ('core/telemetry.py', 639), ('core/safe_archive.py', 893), ('core/arabic_text.py', 1040), ('engines/formats_basic.py', 1515), ('engines/renpy_qsp_formats.py', 2039), ('engines/rgss_formats.py', 2779), ('engines/twine_tyrano_godot_formats.py', 3985), ('engines/more_engines.py', 4374), ('engines/web_story.py', 5179), ('engines/gamemaker.py', 5404), ('engines/system4.py', 5984), ('engines/electron_js.py', 6405), ('engines/pgmmv.py', 6863), ('translation/translator.py', 7203), ('engines/presets_detect.py', 8167), ('engines/html_unreal_wolf.py', 8644), ('engines/godot_kirikiri.py', 10337), ('engines/artemis.py', 11159), ('engines/libgdx_java.py', 11485), ('platform/install_patches.py', 12172), ('engines/unity_infile.py', 13374), ('engines/fonts_live_hooks.py', 15349), ('engines/renpy_runtime.py', 17003), ('engines/renpy_web.py', 18008), ('translation/original_mode.py', 18112), ('translation/names_live_server.py', 18261), ('translation/controller.py', 18870), ('library/library.py', 19927), ('library/covers_sgdb.py', 20940), ('library/youtube.py', 22053), ('library/versions_discovery.py', 22195), ('library/stores.py', 22781), ('library/steam_agent.py', 23923), ('library/storage.py', 24101), ('library/downloads.py', 24293), ('library/steamcmd.py', 24921), ('library/dl_engine.py', 25234), ('library/game_versions.py', 25669), ('library/shops.py', 25847), ('runners/wine_nwjs.py', 26424), ('runners/wine_packages.py', 27396), ('runners/graphics.py', 27858), ('runners/wine_base.py', 28027), ('runners/steam_windows.py', 28145), ('runners/qsp_mkxp.py', 28851), ('runners/godot_runner.py', 30198), ('runners/love_nw_runner.py', 30340), ('runners/electron_runner.py', 30521), ('support/reports.py', 30638), ('support/fd_watch.py', 31453), ('launch/plan.py', 31541), ('launch/needs.py', 31765), ('launch/session.py', 31823), ('launch/profile.py', 31897), ('launch/fallback.py', 32010), ('engines/renpy_sdk_xunity.py', 32048), ('translation/arabize_game.py', 32498), ('screen/screen_core.py', 32971), ('ui/cli.py', 35192), ('ui/tk_gui.py', 35262), ('ui/design_tokens.py', 35827), ('ui/nav_map.py', 35876), ('ui/qt_config.py', 35907), ('ui/qt_start.py', 36424), ('ui/widgets_basic.py', 36613), ('ui/widgets_pages.py', 38610), ('bigscreen/big_shelf.py', 40464), ('ui/screen_overlay.py', 40782), ('ui/web_portal.py', 41641), ('ui/main_window.py', 41692), ('bigscreen/main_bigscreen.py', 42035), ('ui/main_library.py', 42177), ('ui/main_game_page.py', 42971), ('ui/main_game_layouts.py', 43907), ('ui/main_game_settings.py', 44037), ('ui/main_game_quality.py', 44148), ('ui/main_operations.py', 44313), ('ui/main_downloads.py', 45594), ('ui/main_game_update.py', 46289), ('ui/main_play.py', 46542), ('ui/launch_panel.py', 47453), ('ui/main_screen.py', 47542), ('update/main_update.py', 48223), ('ui/main_accounts_media.py', 48368), ('ui/main_stores.py', 49173), ('ui/main_shops.py', 50439), ('ui/main_web.py', 51108), ('ui/main_pages.py', 51377), ('ui/main_settings_extra.py', 52502), ('ui/main_nav.py', 53066), ('ui/main_jobs.py', 53311), ('ui/main_editor.py', 54111), ('ui/main_shared.py', 54491), ('bigscreen/gamepad.py', 54817), ('ui/qt_run.py', 56045), ('update/runtime_update.py', 56224), ('update/web_helper.py', 56464), ('update/sync.py', 57003), ('library/shared_library.py', 57233), ('update/icons.py', 57649), ('update/launch.py', 58111)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 359), ('core/telemetry.py', 640), ('core/safe_archive.py', 894), ('core/arabic_text.py', 1041), ('engines/formats_basic.py', 1516), ('engines/renpy_qsp_formats.py', 2040), ('engines/rgss_formats.py', 2780), ('engines/twine_tyrano_godot_formats.py', 3986), ('engines/more_engines.py', 4375), ('engines/web_story.py', 5180), ('engines/gamemaker.py', 5405), ('engines/system4.py', 5985), ('engines/electron_js.py', 6406), ('engines/pgmmv.py', 6864), ('translation/translator.py', 7204), ('engines/presets_detect.py', 8168), ('engines/html_unreal_wolf.py', 8645), ('engines/godot_kirikiri.py', 10338), ('engines/artemis.py', 11160), ('engines/libgdx_java.py', 11486), ('platform/install_patches.py', 12173), ('engines/unity_infile.py', 13375), ('engines/fonts_live_hooks.py', 15350), ('engines/renpy_runtime.py', 17004), ('engines/renpy_web.py', 18009), ('translation/original_mode.py', 18113), ('translation/names_live_server.py', 18292), ('translation/controller.py', 18901), ('library/library.py', 19958), ('library/covers_sgdb.py', 20971), ('library/youtube.py', 22084), ('library/versions_discovery.py', 22226), ('library/stores.py', 22812), ('library/steam_agent.py', 23954), ('library/storage.py', 24132), ('library/downloads.py', 24324), ('library/steamcmd.py', 24952), ('library/dl_engine.py', 25265), ('library/game_versions.py', 25700), ('library/shops.py', 25878), ('runners/wine_nwjs.py', 26455), ('runners/wine_packages.py', 27427), ('runners/graphics.py', 27889), ('runners/wine_base.py', 28058), ('runners/steam_windows.py', 28176), ('runners/qsp_mkxp.py', 28882), ('runners/godot_runner.py', 30229), ('runners/love_nw_runner.py', 30371), ('runners/electron_runner.py', 30552), ('support/reports.py', 30669), ('support/fd_watch.py', 31484), ('launch/plan.py', 31572), ('launch/needs.py', 31796), ('launch/session.py', 31854), ('launch/profile.py', 31928), ('launch/fallback.py', 32041), ('engines/renpy_sdk_xunity.py', 32079), ('translation/arabize_game.py', 32529), ('screen/screen_core.py', 33002), ('ui/cli.py', 35223), ('ui/tk_gui.py', 35293), ('ui/design_tokens.py', 35858), ('ui/nav_map.py', 35907), ('ui/qt_config.py', 35938), ('ui/qt_start.py', 36455), ('ui/widgets_basic.py', 36644), ('ui/widgets_pages.py', 38641), ('bigscreen/big_shelf.py', 40495), ('ui/screen_overlay.py', 40813), ('ui/web_portal.py', 41672), ('ui/main_window.py', 41723), ('bigscreen/main_bigscreen.py', 42066), ('ui/main_library.py', 42208), ('ui/main_game_page.py', 43002), ('ui/main_game_layouts.py', 43938), ('ui/main_game_settings.py', 44068), ('ui/main_game_quality.py', 44179), ('ui/main_operations.py', 44344), ('ui/main_downloads.py', 45625), ('ui/main_game_update.py', 46320), ('ui/main_play.py', 46573), ('ui/launch_panel.py', 47489), ('ui/main_screen.py', 47578), ('update/main_update.py', 48259), ('ui/main_accounts_media.py', 48404), ('ui/main_stores.py', 49209), ('ui/main_shops.py', 50475), ('ui/main_web.py', 51144), ('ui/main_pages.py', 51413), ('ui/main_settings_extra.py', 52538), ('ui/main_nav.py', 53102), ('ui/main_jobs.py', 53347), ('ui/main_editor.py', 54147), ('ui/main_shared.py', 54527), ('bigscreen/gamepad.py', 54853), ('ui/qt_run.py', 56081), ('update/runtime_update.py', 56260), ('update/web_helper.py', 56500), ('update/sync.py', 57039), ('library/shared_library.py', 57269), ('update/icons.py', 57685), ('update/launch.py', 58147)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

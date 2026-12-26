@@ -112,6 +112,11 @@ def _orig_on_one(root):
     bdir = os.path.join(root, BACKUP_DIR)
     rels = state.get("rels") or []
     n = 0
+    # عكس ترتيب _orig_off_one: ما أضافه التعريب يرجع أولاً ثم الملفات. مجلد مضاف قد يحوي ملفات لها نسخة احتياطية
+    # (WOLF: ‎Data/BasicData‎ المفكوك وفيه ‎DataBase.dat‎)؛ لو رجعت الملفات أولاً أنشأت المجلد، فيُرفض رجوع المجلد
+    # كله وتبقى اللعبة بأربعة ملفات («Failed to read database file SysDataBase.dat»)
+    for rel in state.get("installed") or []:
+        n += _orig_move(os.path.join(st, "added", rel), os.path.join(root, rel))
     for rel in rels:
         dst = os.path.join(root, rel)
         _orig_move(dst, os.path.join(bdir, rel))  # الأصل يرجع للنسخة الاحتياطية
@@ -122,8 +127,6 @@ def _orig_on_one(root):
         if os.path.isfile(p):  # بناه Ren'Py من الأصل أثناء اللعب: يُبنى ثانية من المعرّب
             os.remove(p)
         _orig_move(os.path.join(st, "files", rel), p)
-    for rel in state.get("installed") or []:
-        n += _orig_move(os.path.join(st, "added", rel), os.path.join(root, rel))
     left = [os.path.join(r_, f) for r_, _, fs in os.walk(st) for f in fs if f != ORIG_STATE]
     if left:  # لا نحذف ملفاً لم يرجع لمكانه: نُبقي المجلد ونسجّل ذلك
         print("orig_mode: بقيت %d ملفات في %s" % (len(left), st))
@@ -135,9 +138,36 @@ def _orig_on_one(root):
     return n
 
 
+def orig_left_recover(root):
+    """يكمل رجوع تعريب تركه إصدار سابق ناقصاً (مجلد ‎.arabizer_arabic_left_…‎): كل ملف يرجع لمكانه في اللعبة،
+    وما كان مكانه مشغولاً بالمعرّب فهو الأصل ويرجع للنسخة الاحتياطية. لا يكتب فوق ملف ولا يحذف ملفاً. True إن أصلح."""
+    import shutil
+    bdir, fixed = os.path.join(root, BACKUP_DIR), False
+    try:
+        lefts = sorted(n for n in os.listdir(root) if n.startswith(ORIG_STASH + "_left_"))
+    except OSError:
+        return False
+    for name in lefts:
+        st = os.path.join(root, name)
+        for tree in ("added", "files"):
+            base = os.path.join(st, tree)
+            for r_, _ds, fs in os.walk(base):
+                for f in fs:
+                    src = os.path.join(r_, f)
+                    rel = os.path.relpath(src, base)
+                    if _orig_move(src, os.path.join(root, rel)) or (
+                            tree == "added" and os.path.isdir(bdir) and _orig_move(src, os.path.join(bdir, rel))):
+                        fixed = True
+        if not any(fs for _r, _d, fs in os.walk(st)):
+            shutil.rmtree(st, ignore_errors=True)
+    return fixed
+
+
 def orig_mode_set(folder, off):
     """off=True: العب بالملفات الأصلية (التعريب محفوظ جانباً). off=False: أرجع التعريب. يرجع عدد الملفات."""
     n = 0
+    for r in find_backups(folder):
+        orig_left_recover(r)
     if off:
         for r in _orig_roots(folder):
             if not os.path.isfile(os.path.join(r, ORIG_STASH, ORIG_STATE)):
