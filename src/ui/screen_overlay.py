@@ -331,7 +331,7 @@ class ScreenSession(QtCore.QObject):
         self.n_ocr = 0
         self.n_tr = 0
         self.last_err = ""
-        self.tmp = os.path.join(SCREEN_DIR, "shot_%d.png" % os.getpid())
+        self.tmp = mac_shot_tmp()
         import concurrent.futures
         # كل نصوص اللقطة تدخل دفعة الترجمة نفسها (لا تنتظر في طابور: كان النص الأخير يتأخر 15 ثانية)
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=12)
