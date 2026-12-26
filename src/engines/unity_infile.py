@@ -1182,6 +1182,37 @@ def xunity_set_source(root, lang):
     return new != txt
 
 
+UF_EN_SEG = re.compile(r"^(en|en_us|en_gb|eng|english)$", re.I)
+
+
+def unity_english_files(root):
+    """في ملفات اللعبة نسخة إنجليزية باسم اللغة بجانب لغة أخرى (‎.../text/en و‎.../text/ko). أسماء فقط، بلا فتح ملفات.
+    أثبت من عدّ الجمل: نصوص Digimon Survive المقروءة 213 ومعظمها ياباني، وقصتها الإنجليزية في حزم لا تُقرأ."""
+    data_dir = _uf_data_dir(root)[1]
+    if not data_dir or not os.path.isdir(data_dir):
+        return False
+    en = other = False
+    for dp, dns, fns in os.walk(data_dir):
+        dns[:] = [d for d in dns if d not in ("Managed", "il2cpp_data", "MonoBleedingEdge", "Plugins", BACKUP_DIR)]
+        for n in dns + fns:
+            seg = re.sub(r"\.(bundle|unity3d|assets|txt|bytes|json)$", "", n.lower())
+            en = en or bool(UF_EN_SEG.match(seg))
+            other = other or bool(UF_LANG_SEG.match(seg))
+        if en and other:
+            return True
+    return False
+
+
+def xunity_fix_source(root):
+    """تعريب سابق اختار لغة آسيوية للعبة فيها نسخة إنجليزية: ترجع الإنجليزية قبل التشغيل، بلا إعادة تعريب."""
+    p = os.path.join(root, "BepInEx", "config", "AutoTranslatorConfig.ini")
+    try:
+        cur = re.search(r"(?m)^FromLanguage=(\S*)", _read_text(p)[0])
+    except OSError:
+        return False
+    return bool(cur and cur.group(1) in UF_CJK_LANGS and unity_english_files(root) and xunity_set_source(root, "en"))
+
+
 def english_version_only(texts, log=print):
     """لعبة فيها قصتها بالإنجليزية وبلغات أخرى (Chained Echoes): نترجم الإنجليزية وحدها. لغة أخرى تُستبعد فقط إن كان
     حجمها يقارب الإنجليزية (نسخة كاملة)، ولا يُستبعد من النصوص إلا الواضح أنه منها. وإلا يبقى كل شيء كما هو."""

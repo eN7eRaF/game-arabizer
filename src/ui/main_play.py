@@ -70,6 +70,7 @@ def play(self, p, skip_upd=False, part_ok=False):
             pass
         try:  # تسريع الترجمة أثناء اللعب للألعاب المعرّبة سابقاً
             _r = detect_game(p).get("root") or p
+            xunity_fix_source(_r)  # لغة آسيوية من تعريب قديم للعبة فيها نسخة إنجليزية: قوائمها كانت بلا ترجمة
             _ic = os.path.join(_r, "BepInEx", "config", "AutoTranslatorConfig.ini")
             if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                       errors="replace").read():
