@@ -227,19 +227,12 @@ def gloss_side_refresh(self):
 def gloss_quick_add(self):
     """«أضف كلمة» من المراجعة: الكلمة المحددة في الأصل، أو الجملة نفسها إن كانت قصيرة."""
     src = self.d_src.textCursor().selectedText() or self.d_src.toPlainText().strip()
-    d = QtWidgets.QDialog(self)
-    d.setWindowTitle("أضف كلمة للمسرد")
-    f = QtWidgets.QFormLayout(d)
+    d, v = self.ds_dialog("أضف كلمة للمسرد", 420)
     a = QtWidgets.QLineEdit(src if len(src) <= 40 else "")
     b = QtWidgets.QLineEdit(self.d_tr.toPlainText().strip() if a.text() == self.d_src.toPlainText().strip() else "")
-    b.setPlaceholderText("فارغة = تبقى كما هي")
-    f.addRow("الكلمة الأصلية:", a)
-    f.addRow("ترجمتها دائماً:", b)
-    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
-                                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-    bb.accepted.connect(d.accept)
-    bb.rejected.connect(d.reject)
-    f.addRow(bb)
+    v.addWidget(self.ds_field("الكلمة الأصلية", a))
+    v.addWidget(self.ds_field("ترجمتها دائماً", b, "اتركها فارغة لتبقى الكلمة كما هي بلا ترجمة."))
+    self.ds_dialog_buttons(d, v, "إضافة")
     if d.exec() == QtWidgets.QDialog.DialogCode.Accepted and a.text().strip():
         self.add_gloss_row(a.text().strip(), b.text().strip())
         self.save_gloss()

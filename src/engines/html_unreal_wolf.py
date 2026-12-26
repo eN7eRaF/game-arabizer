@@ -1424,6 +1424,35 @@ def wolf_unpark(root):
 
 
 WOLF2_ARCS = ("BasicData", "MapData")
+_WOLF_ARC_MEMO = {}
+
+
+def wolf_original_bytes(root, rel):
+    """الملف كما في أرشيف اللعبة الأصلي (المحفوظ في النسخة الاحتياطية، أو الباقي في مكانه)، أو None.
+    الأرشيف هو المرجع: نسخة الملفات المفكوكة قد تكون أُخذت من ملف معرّب."""
+    parts = rel.replace("\\", "/").split("/")
+    if len(parts) < 3 or parts[0] != "Data":
+        return None
+    stem, inner = parts[1], "/".join(parts[2:])
+    for base in (os.path.join(root, BACKUP_DIR), root):
+        for a, key in ((os.path.join(base, "Data", stem + ".wolf"), inner), (os.path.join(base, stem + ".wolf"), inner),
+                       (os.path.join(base, "Data.wolf"), stem + "/" + inner)):
+            try:
+                st = os.stat(a)
+            except OSError:
+                continue
+            mk = (a, st.st_size, st.st_mtime_ns)
+            if mk not in _WOLF_ARC_MEMO:
+                _WOLF_ARC_MEMO.clear()  # أرشيف واحد في الذاكرة (قد يكون مئات الميغابايت)
+                try:
+                    _WOLF_ARC_MEMO[mk] = {k.replace("\\", "/").lower(): v for k, v in (dxa_read(a) or {}).items()} \
+                        if wolf_v2_archive(a) else {}
+                except Exception:  # noqa
+                    _WOLF_ARC_MEMO[mk] = {}
+            data = _WOLF_ARC_MEMO[mk].get(key.lower())
+            if data is not None and not s4_has_arabic(data):
+                return data
+    return None
 
 
 def wolf_files(f):

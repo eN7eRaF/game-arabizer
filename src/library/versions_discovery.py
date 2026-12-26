@@ -430,6 +430,18 @@ def _mac_steam_owns(root):
     return os.path.realpath(root).startswith(mac)
 
 
+def unity_webgl_dir(root):
+    """لعبة Unity بنسخة المتصفح (itch.io): index.html ومجلد Build فيه مشغّل Unity (‎*.loader.js‎ أو UnityLoader.js) أو ‎.wasm‎."""
+    if not os.path.isfile(os.path.join(root, "index.html")):
+        return False
+    try:
+        names = [n.lower() for n in os.listdir(os.path.join(root, "Build"))]
+    except OSError:
+        return False
+    return any(n.endswith((".loader.js", ".wasm", ".wasm.gz", ".wasm.br", ".wasm.unityweb")) or n == "unityloader.js"
+               for n in names)
+
+
 def find_launch(entry):
     """يحدد طريقة تشغيل اللعبة: dict(kind=steam|app|exe|sh|bin|wine, target=...) أو None."""
     root = os.path.abspath(entry.get("path", ""))
@@ -511,6 +523,8 @@ def find_launch(entry):
     if entry.get("engine") == "vnjson" or _vnjson_root(os.path.join(root, "data", "x.json")):
         if os.path.isfile(os.path.join(root, "index.html")) and entry.get("native") is not False:
             return {"kind": "nwjs", "target": root, "html_app": True}
+    if entry.get("native") is not False and not exes and unity_webgl_dir(root):
+        return {"kind": "nwjs", "target": root, "html_app": True}  # Unity بنسخة المتصفح: تعمل كتطبيق HTML
     if entry.get("engine") in ("choicescript", "inkweb") and entry.get("native") is not False:
         try:
             _wi = detect_game(root)

@@ -35,6 +35,24 @@ def _s4_codes(n):
 S4_MAP = dict(zip(s4_ar_chars(), _s4_codes(len(s4_ar_chars()))))
 
 
+def _s4_run_re(n=4):
+    by = {}
+    for c in S4_MAP.values():
+        by.setdefault(c >> 8, []).append(c & 0xFF)
+    alts = [re.escape(bytes([hi])) + b"[" + b"".join(re.escape(bytes([x])) for x in sorted(lo)) + b"]"
+            for hi, lo in sorted(by.items())]
+    return re.compile(b"(?:" + b"|".join(alts) + b"){%d}" % n)
+
+
+# أربعة رموز محجوزة متتالية = كلمة عربية كتبناها نحن. في اليابانية الحقيقية هذه كانجي نادر لا يتتابع هكذا.
+S4_RUN_RE = _s4_run_re()
+
+
+def s4_has_arabic(b):
+    """في البايتات نص عربي كتبه البرنامج بالرموز المحجوزة (WOLF 2.x و System 4)؟ هذا لا يكون في ملف أصلي أبداً."""
+    return bool(S4_RUN_RE.search(b))
+
+
 def s4_encode(text):
     """نص مشكّل (بترتيب العرض) ← بايتات Shift-JIS، والحروف العربية برموزها المحجوزة."""
     out = bytearray()

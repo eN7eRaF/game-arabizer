@@ -90,6 +90,7 @@ ui/main_stores.py
 ui/main_shops.py
 ui/main_web.py
 ui/main_pages.py
+ui/main_dialogs.py
 ui/main_settings_extra.py
 ui/main_nav.py
 ui/main_jobs.py
