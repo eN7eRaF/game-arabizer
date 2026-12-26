@@ -561,7 +561,7 @@ def shop_game_render(self, g, msg=""):
     threading.Thread(target=art, daemon=True).start()
     if g.get("desc"):
         dd, sw = self.desc_translated(g["desc"])
-        dd.setStyleSheet("font-size: %dpx;" % (17 if BIGMODE["on"] else 15))
+        dd.setObjectName("shopDesc")
         lc.addWidget(dd)
         lc.addWidget(sw, 0, Qt.AlignmentFlag.AlignLeft)
     if g.get("tags"):
@@ -600,7 +600,7 @@ def shop_game_render(self, g, msg=""):
         w.setTextFormat(Qt.TextFormat.PlainText)
         w.setAlignment(right)
         if tone:
-            w.setStyleSheet("color: %s;" % colors[tone])
+            set_tone(w, tone)
         cell.addWidget(w)
         gr.addLayout(cell, i // 3, i % 3)
     for i in range(3):
@@ -649,7 +649,7 @@ def shop_game_render(self, g, msg=""):
             cv.addWidget(nl)
             nt = ar_label(note, "acctSub")
             if g["shop"] == "itch":
-                nt.setStyleSheet("color: %s;" % colors["ok"])
+                set_tone(nt, "ok")
             cv.addWidget(nt)
             h.addLayout(cv, 1)
             h.addWidget(label(sysn, "acctSub"))

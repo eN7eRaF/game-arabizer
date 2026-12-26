@@ -9159,7 +9159,28 @@ class DesignTokens(unittest.TestCase):
     def test_dialogs_use_shared_fields(self):
         # النوافذ بلغة تصميم واحدة: حقولها بمكوّن واحد (ds_field)، لا نماذج «تسمية: حقل» كل نافذة بمقاسها
         ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
-        bad = [f for f in sorted(os.listdir(ui)) if f.startswith("main_") and "QFormLayout" in open(os.path.join(ui, f), encoding="utf-8").read()]
+        bad = [f for f in sorted(os.listdir(ui)) if f.startswith("main_") and "QFormLayout" in _read(os.path.join(ui, f))]
+        self.assertEqual(bad, [])
+
+    def test_pages_take_looks_from_design_language(self):
+        # المتاجر والمكتبة والنوافذ: لا تنسيق مكتوب في مكانه ولا لون حرفي. اللون والمقاس من لغة التصميم (qt_config
+        # و design_tokens)، فيتغير المظهر كله من مكان واحد ويتبع الفاتح والداكن.
+        ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        allowed = ("app.setStyleSheet(",          # ورقة التنسيق العامة نفسها
+                   "b_.setStyleSheet(\"QToolButton{background:%s",  # مربعات اختيار اللون: لونها هو محتواها
+                   "w.setStyleSheet(\"QLabel{background:rgba(20,20,24,230)",  # إشعار فوق اللعبة نفسها، لا في البرنامج
+                   "QToolButton:checked{border:2px solid %s;}",  # تتمة مربعات اللون
+                   "QColor(\"#ffffff\")", "QColor(\"#171a21\")")  # رمز QR: أسود على أبيض دائماً ليقرأه الجوال
+        bad = []
+        for f in sorted(os.listdir(ui)):
+            if not f.startswith("main_"):
+                continue
+            for i, ln in enumerate(_read(os.path.join(ui, f)).split("\n"), 1):
+                if any(a_ in ln for a_ in allowed) or ln.strip().startswith("#"):
+                    continue
+                literal = re.search(r"""["'][^"']*#[0-9A-Fa-f]{6}\b""", ln) and "colors.get(" not in ln
+                if "setStyleSheet(" in ln or literal:
+                    bad.append("%s:%d: %s" % (f, i, ln.strip()[:70]))
         self.assertEqual(bad, [])
 
     def test_icons_take_theme_colors(self):

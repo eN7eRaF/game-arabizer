@@ -646,7 +646,7 @@ def store_link_dialog(self, kind, manual=False):
         lay.addWidget(pe)
         fields["paste"] = pe
     msg = label("", None, True)
-    msg.setStyleSheet("color:%s" % colors["bad"])
+    set_tone(msg, "bad")
     lay.addWidget(msg)
     bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                     QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -684,7 +684,7 @@ def store_link_dialog(self, kind, manual=False):
 
     def go():
         ok.setEnabled(False)
-        msg.setStyleSheet("")
+        set_tone(msg)
         msg.setText("⏳ جاري الربط وجلب قائمة ألعابك...")
 
         def job():
@@ -698,7 +698,7 @@ def store_link_dialog(self, kind, manual=False):
                 try:
                     if "err" in result:
                         ok.setEnabled(True)
-                        msg.setStyleSheet("color:%s" % colors["bad"])
+                        set_tone(msg, "bad")
                         msg.setText(result.pop("err"))
                     else:
                         d.accept()
@@ -805,11 +805,6 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     """معالج دخول ستيم على الماك، ثلاث صفحات: (1) حسابك: الاسم وكلمة المرور (تذهب إلى SteamCMD ولا تُحفظ)،
     (2) تأكيد الدخول: موافقة الجوال أو رمز Steam Guard، ثم قائمة الألعاب من الدخول نفسه، (3) الألعاب المحمية: تجهيز ستيم
     لويندوز والدخول فيه برمز QR. page=2: من أول لعبة محمية. يعيد True إن اكتمل."""
-    _cf = load_cfg()
-    _cc = qss(_cf.get("theme", "dark"), _cf.get("accent"))[0]
-    A = _cc["accent"]
-    acc_css = ("QPushButton{background:%s;color:%s;border:none;border-radius:10px;padding:0 18px;font-weight:600;}"
-               "QPushButton:disabled{background:%s;color:%s;}" % (A, _cc["on_accent"], _cc["panel2"], _cc["muted"]))
     d = QtWidgets.QDialog(self)
     d.setWindowTitle("الدخول إلى ستيم")
     d.setFixedWidth(620)
@@ -820,6 +815,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     dots = []
     for _i in range(3):
         dl = QtWidgets.QLabel()
+        dl.setObjectName("wizDot")
         dots.append(dl)
         hdr.addWidget(dl)
     hdr.addStretch(1)
@@ -829,7 +825,6 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     top = QtWidgets.QHBoxLayout()
     badge = QtWidgets.QLabel("Steam")
     badge.setObjectName("steamLogo")
-    badge.setStyleSheet("background:#171a21;color:#c7d5e0;border-radius:12px;padding:10px 16px;font-weight:700;")
     top.addWidget(badge)
     self.steam_logo_badge(badge)
     title = label("", "h1")
@@ -846,7 +841,6 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     back = button("→  رجوع")
     nxt = button("التالي  ←", "accent")
     nxt.setObjectName("wizNext")
-    nxt.setStyleSheet(acc_css)
     for b_ in (back, nxt):
         b_.setMinimumHeight(40)
         foot.addWidget(b_)
@@ -881,7 +875,6 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     qr.setObjectName("wizQr")
     qr.setFixedSize(196, 196)
     qr.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-    qr.setStyleSheet("background:#ffffff;border-radius:12px;color:#171a21;")
     ql.addWidget(qr)
     qtx = QtWidgets.QVBoxLayout()
     qtx.addWidget(label("ادخل بجوالك", "cardTitle"))
@@ -897,7 +890,6 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     pwmode.setObjectName("wizPwMode")
     pwmode.setFlat(True)
     pwmode.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-    pwmode.setStyleSheet("QPushButton{color:%s;text-align:right;border:none;padding:2px;}" % A)
     l1.addWidget(pwmode)
     pwbox = QtWidgets.QWidget()
     pl_ = QtWidgets.QVBoxLayout(pwbox)
@@ -917,8 +909,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     stack.addWidget(f1)
     # الصفحة 2: تأكيد الدخول
     f2, l2 = card()
-    wait = label("⏳  الاتصال بستيم...", None, True)
-    wait.setStyleSheet("font-size:16px;font-weight:600;")
+    wait = label("⏳  الاتصال بستيم...", "setH2", True)
     l2.addWidget(wait)
     hint = label("", "muted", True)
     l2.addWidget(hint)
@@ -927,14 +918,12 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     code.setMaximumWidth(160)
     cgo = button("تأكيد", "accent")
     cgo.setObjectName("wizCodeGo")
-    cgo.setStyleSheet(acc_css)
     crow.addWidget(code)
     crow.addWidget(cgo)
     crow.addStretch(1)
     l2.addLayout(crow)
     okl = label("", None, True)
     okl.setObjectName("wizOk")
-    okl.setStyleSheet("color:%s;font-size:14px;font-weight:600;" % colors["ok"])
     l2.addWidget(okl)
     stack.addWidget(f2)
     # الصفحة 3: الألعاب المحمية
@@ -1036,7 +1025,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
 
             def ui():
                 qst.setText(msg)
-                qst.setStyleSheet("color:%s;font-weight:600;" % colors["ok"])
+                set_tone(qst, "ok")
                 nxt.setEnabled(True)
                 self.accounts_after_link()
             self.bridge.ui.emit(ui)
@@ -1055,10 +1044,9 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
 
     def mark(i, state):  # حالة سطر في الصفحة 3: wait / now / done
         t = steps3[i].text().split("  ", 1)[-1]
-        ic, css = {"wait": ("○", "color:#7d828c;"), "now": ("⏳", "color:%s;font-weight:600;" % A),
-                   "done": ("✔", "color:#8BD5A0;")}[state]
+        ic, tone = {"wait": ("○", "muted"), "now": ("⏳", "accent"), "done": ("✔", "ok")}[state]
         steps3[i].setText("%s  %s" % (ic, t))
-        steps3[i].setStyleSheet(css)
+        set_tone(steps3[i], tone)
 
     def go(i):
         d.setProperty("page", i)
@@ -1067,8 +1055,10 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
         body.setText(TITLES[i][1])
         stepl.setText("الخطوة %d من 3" % (i + 1))
         for k_, dl in enumerate(dots):
-            dl.setFixedSize(34 if k_ == i else 10, 10)
-            dl.setStyleSheet("border-radius:5px;background:%s;" % (A if k_ <= i else "#3a3f47"))
+            dl.setFixedSize(32 if k_ == i else 8, 8)
+            if dl.property("on") != ("true" if k_ <= i else "false"):
+                dl.setProperty("on", "true" if k_ <= i else "false")
+                repolish(dl)
         back.setText("إلغاء" if i == page else "→  رجوع")  # أول صفحة: إلغاء؛ بعدها: رجوع
         nxt.setText("إنهاء  ✔" if i == 2 else "التالي  ←")
         nxt.setEnabled((i == 0 and (pwbox.isVisible() or bool(st["sid"]))) or (i == 1 and bool(st["sid"]))
@@ -1178,7 +1168,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
                     st["s3"] = ""
                     pb.setVisible(False)
                     steps3[0].setText("✘  تعذّر تجهيز ستيم لويندوز: %s" % err)
-                    steps3[0].setStyleSheet("color:%s;" % colors["bad"])
+                    set_tone(steps3[0], "bad")
                     nxt.setText("حاول مرة أخرى")
                     nxt.setEnabled(True)
                     for r_ in (now, later):

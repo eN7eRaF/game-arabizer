@@ -1200,8 +1200,11 @@ def drive():
         assert j["status"] == "done", j
         assert os.path.isfile(os.path.join(j["dest"], "Game", "index.html")), "لم تُثبَّت اللعبة بعد التحميل"
         w.dl_page_refresh(True)
-        yield 200
-        row = w.dl_rows[("dl", "itch:991")]
+        for _ in range(30):  # الصف يُعاد رسمه بعد اكتمال التنزيل: على جهاز بطيء بقي لحظةً بشكل «الجاري» (ارتفاع 81)
+            yield 100
+            row = w.dl_rows[("dl", "itch:991")]
+            if row.height() <= 80 and any(b_.property("act") == "dlReinstall" for b_ in row.findChildren(QtWidgets.QPushButton)):
+                break
         assert any(b_.property("act") == "dlReinstall" for b_ in row.findChildren(QtWidgets.QPushButton)), "زر إعادة التثبيت مفقود"
         assert row.objectName() == "opsRow" and row.height() <= 80, (row.objectName(), row.height())
         assert not any(0x2190 < ord(c_) < 0xFB00 or ord(c_) > 0x1F000 for x_ in row.findChildren(QtWidgets.QWidget)
@@ -1693,9 +1696,32 @@ def drive():
         finally:
             QtWidgets.QDialog.exec = _ex0
         assert len(_seen) == 3, len(_seen)
+        # رسائل التأكيد والتنبيه (نحو 220 موضعاً) ونوافذ أزرار النظام: تُوحَّد في مكان واحد عند ظهورها
+        _mb = QtWidgets.QMessageBox(w)
+        _mb.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        _mb.setWindowTitle("إزالة التعريب")
+        _mb.setText("إزالة تعريب «Harold's Quest»؟")
+        _mb.setInformativeText("ترجع ملفات اللعبة الأصلية، وتبقى الترجمات محفوظة لإعادة التعريب.")
+        _y = _mb.addButton("أزل التعريب", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        _n = _mb.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        _mb.show()
+        yield 200
+        assert _mb.layoutDirection() == Qt.LayoutDirection.RightToLeft, "رسالة التأكيد ليست باتجاه عربي"
+        assert (_y.objectName(), _n.objectName()) == ("accent", "quiet"), (_y.objectName(), _n.objectName())
+        assert _mb.property("ds_icon") == "alert", "أيقونة النظام بدل أيقونة البرنامج المرسومة"
+        shot(_mb, "message-box")
+        _mb.close()
+        _dg = QtWidgets.QDialog(w)
+        _bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel, _dg)
+        _dg.show()
+        yield 100
+        _okb, _cb = _bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok), _bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        assert (_okb.objectName(), _cb.objectName()) == ("accent", "quiet") and _cb.text() == "إلغاء" and _okb.text() == "موافق", \
+            (_okb.objectName(), _cb.objectName(), _okb.text(), _cb.text())
+        _dg.close()
         w.go(0)
         yield 150
-        ok("✔ النوافذ: حقول وأزرار موحّدة (المسرد، بحث واستبدال، دخول F95zone)")
+        ok("✔ النوافذ والرسائل: حقول وأزرار وأيقونات موحّدة")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]
@@ -2932,6 +2958,35 @@ def drive():
         assert pad.cur is not None, "يد التحكم لم تجد عناصر في صفحة الإعدادات"
         w.go(0)
         yield 500
+        # الأقسام الجديدة بيد التحكم: تبويبات «الترجمة»، وأقسام «إعدادات اللعبة» وزر رجوعها
+        w.go(5)
+        yield 400
+        _c = pad._cands()
+        _tabs = [w.tr_seg.btns[pg_] for pg_, _t in app_mod.TR_TABS]
+        assert all(b_.isVisible() and b_ in _c for b_ in _tabs), "تبويبات «الترجمة» لا تصلها يد التحكم"
+        pad._set(_tabs[1])
+        pad.activate()
+        yield 400
+        assert w.pages.currentIndex() == app_mod.TR_TABS[1][0], "A على تبويب «مراجعة الترجمة» لم يفتحه"
+        w.open_game(renpy)
+        yield 400
+        w.open_game_settings()
+        yield 500
+        assert w.pages.currentIndex() == app_mod.PAGE_GAME_SETTINGS
+        _c = pad._cands()
+        _gb = [b_ for b_ in w.gs_nav.findChildren(QtWidgets.QPushButton, "setNavBtn") if b_.isVisible()]
+        assert len(_gb) >= 3 and all(b_ in _c for b_ in _gb) and w.gs_back in _c, "أقسام إعدادات اللعبة لا تصلها يد التحكم"
+        _k0 = w.gs_key
+        pad._set(_gb[1])
+        pad.activate()
+        yield 400
+        assert _gb[1].isChecked() and w.gs_key != _k0, "A على قسم في إعدادات اللعبة لم يفتحه: %s" % w.gs_key
+        shot(w, "big_game_settings")
+        pad.back()  # B يرجع لصفحة اللعبة، لا للمكتبة
+        yield 500
+        assert w.pages.currentIndex() == 4, "B من إعدادات اللعبة لم يرجع لصفحتها: %d" % w.pages.currentIndex()
+        w.go(0)
+        yield 300
         w.set_big(False)
         yield 600
         assert not w.big_bar.isVisible(), "الخروج من الشاشة الكبيرة لم يعمل"
