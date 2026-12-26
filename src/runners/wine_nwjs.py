@@ -475,10 +475,34 @@ def install_builtin(progress=None, step=print):
         raise RuntimeError("المشغّل المدمج لم يكتمل")
 
 
+def game_engine_exes(root, exe):
+    """ملفات تشغيل المحرك حين يكون exe مشغّلاً صغيراً فقط: Unreal يضع اللعبة في ‎<اسم>/Binaries/Win64‎ وملف الجذر
+    يشغّلها (DRAGON QUEST III: الجذر 300 ك.ب بلا DirectX، والمحرك 89 م.ب). غير ذلك: قائمة فارغة."""
+    out = []
+    for d in (_ue_bin_dirs(root) if root and os.path.isdir(root) else []):
+        try:
+            out += [os.path.join(d, n) for n in sorted(os.listdir(d)) if n.lower().endswith(".exe")]
+        except OSError:
+            pass
+    return [f for f in out if os.path.abspath(f) != os.path.abspath(exe or "")]
+
+
+def game_process_names(root, exe):
+    """أسماء عمليات اللعبة في Wine (المشغّل ثم ملفات المحرك) بلا تكرار: إعداد لكل لعبة في السجل يُكتب بها كلها."""
+    names = []
+    for f in [exe] + game_engine_exes(root, exe):
+        n = os.path.basename(f or "")
+        if n and n.lower() not in [x.lower() for x in names]:
+            names.append(n)
+    return names
+
+
 def game_dx_api(root, exe):
-    """إصدار DirectX الذي تستخدمه اللعبة («12» أو «11» أو «9» أو «»)، من أسماء المكتبات داخل exe وملفات dll بجانبه."""
-    files = [exe]
-    for d in {os.path.dirname(exe), root or ""}:
+    """إصدار DirectX الذي تستخدمه اللعبة («12» أو «11» أو «9» أو «»)، من أسماء المكتبات داخل exe وملفات dll بجانبه،
+    وداخل ملف المحرك وما بجانبه حين يكون exe مشغّلاً (game_engine_exes)."""
+    engine = game_engine_exes(root, exe)
+    files = [exe] + engine
+    for d in [os.path.dirname(exe), root or ""] + sorted({os.path.dirname(f) for f in engine}):
         try:
             files += [os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".dll")]
         except OSError:

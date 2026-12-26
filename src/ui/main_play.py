@@ -890,15 +890,24 @@ def steamwin_play(self, p):
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
 
+    slog = os.path.join(CACHE_DIR, "logs", "steamwin.log")
+
     def job():
         err = None
         try:
             if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
+                stack = steamwin_stack(prof, dx)
                 try:
-                    steamwin_apply_graphics(os.path.basename(exe), steamwin_stack(prof, dx))
+                    steamwin_apply_graphics(game_process_names(p, exe), stack)
+                    note = "graphics %s" % stack
                 except Exception as ex:  # noqa
-                    print("steam graphics:", ex)
-            steamwin_launch(p, e["appid"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+                    note = "graphics %s failed: %s" % (stack, ex)
+                try:  # في سجل ستيم نفسه: بأي طريقة رسوميات بدأت هذه اللعبة، أو لماذا لم تُطبَّق
+                    with open(slog, "a", encoding="utf-8") as f:
+                        f.write("[arabizer] %s %s\n" % (e["appid"], note))
+                except OSError:
+                    pass
+            steamwin_launch(p, e["appid"], slog)
             lib_set(p, last_played=time.time())
         except Exception as ex:  # noqa
             err = friendly_error(ex)

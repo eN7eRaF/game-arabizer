@@ -748,6 +748,55 @@ class ProtonOverride(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
         self.assertFalse(APP.ue_live_crash_guard(game))  # مرة واحدة فقط
 
+    def test_ue4ss_crash_seen_in_the_launch_log(self):
+        """DRAGON QUEST III على جهاز المستخدم (ماك، Wine): تتوقف مع إضافة الترجمة وتفتح بلاها، لكنها لا تكتب مجلد
+        Saved/Crashes في أي مكان، فلم يوقف الحارس الإضافة وبقيت تتوقف كل مرة. دليل آخر: سجل التشغيل نفسه يذكر
+        أن اللعبة شغّلت CrashReportClient.exe (نافذة تقرير الأعطال)."""
+        import time as _t
+        game = os.path.join(HOME, "Games", "Steam", "DQ3 Remake")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        for n in ("DQ3.exe", "UE4SS.dll", "dwmapi.dll"):
+            _write(os.path.join(b, n), "x")
+        lua = os.path.join(b, "Mods", "ArabizerLive", "Scripts", "main.lua")
+        _write(lua, "--")
+        os.utime(lua, (_t.time() - 100, _t.time() - 100))
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        os.makedirs(logs, exist_ok=True)
+        own = os.path.join(logs, "builtin_%s.log" % re.sub(r"\W+", "_", "DQ3 Remake"))
+        sw = os.path.join(logs, "steamwin.log")
+        for f in (own, sw):
+            self.addCleanup(lambda f=f: os.path.exists(f) and os.remove(f))
+        line = '02c4:trace:loaddll:build_module Loaded L"Z:\\x\\%s\\Engine\\Binaries\\Win64\\CrashReportClient.exe"\n'
+        _write(own, "info:  Game: DQ3.exe\n")
+        _write(sw, line % "Other Game")  # لعبة أخرى توقفت في سجل ستيم المشترك
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        _write(sw, line % "Other Game" + "info:  Game: DQ3.exe\n" + line % "DQ3 Remake")
+        os.utime(sw, (_t.time() - 500, _t.time() - 500))  # قبل تثبيت الإضافة: لا يُحسب
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        os.utime(sw, None)
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        # سجل ستيم كما هو على جهاز المستخدم: DXVK يكتب اسم الملف التنفيذي فقط، بلا مسار
+        dx = "info:  Game: %s\ninfo:  DXVK: v1.10.3\ninfo:  Game: CrashReportClient.exe\n"
+        _write(sw, dx % "Other.exe" + "info:  Game: DQ3.exe\n")
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        _write(sw, dx % "Other.exe" + dx % "DQ3.exe")
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        # وعلامة التشغيل التي نكتبها الآن (تعمل مع أي طريقة رسوميات)
+        _write(sw, "[arabizer] applaunch 1 Other Game\nwine: x CrashReportClient.exe\n[arabizer] applaunch 2 DQ3 Remake\n")
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        _write(sw, "[arabizer] applaunch 2 DQ3 Remake\nwine: x CrashReportClient.exe\n")
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        os.remove(sw)
+        _write(own, "info:  Game: DQ3.exe\ninfo:  Game: CrashReportClient.exe\n")  # تشغيل مباشر: سجل اللعبة نفسها
+        self.assertTrue(APP.ue_live_crash_guard(game))
+
     def test_ue4ss_crash_in_proton_appdata(self):
         """ستيم دك: تقرير التوقف داخل مجلد Proton باسم مشروع مختلف عن مجلد اللعبة."""
         import time as _t
@@ -2959,6 +3008,38 @@ class WinePackages(unittest.TestCase):
         open(os.path.join(self.root, "BGM", "town.mid"), "wb").close()
         self.assertIn("gmdls", APP.wine_package_needs(self.root, builtins=set()))
 
+    def test_midi_sounds_come_from_macos_itself(self):
+        """Blazing Aries (WOLF) على جهاز المستخدم: شاشة سوداء. سجل Wine: «dmloader: Unable to find system path, default
+        collection will not be available» ثم تعليق في loader_section. حزمة أصوات MIDI كانت تُنزَّل من أرشيف
+        الإنترنت (55 ميغا) وترفضها المطابقة على جهازه، فلا gm.dls في أي بيئة. macOS فيه مجموعة أصوات General MIDI
+        بصيغة DLS نفسها: تُنسخ إلى drivers/gm.dls بلا تنزيل. جُرّب على اللعبة نفسها: فتحت وزال الخطآن."""
+        dls = os.path.join(self.root, "gs_instruments.dls")
+        with open(dls, "wb") as f:
+            f.write(b"RIFF\x00\x00\x00\x00DLS colh")
+        pref = os.path.join(self.root, "prefix")
+        win = os.path.join(pref, "drive_c", "windows")
+        os.makedirs(os.path.join(win, "system32"))
+        os.makedirs(os.path.join(win, "syswow64"))
+        entry = {"engine": "wolf", "path": self.root, "wine_pkgs_scan": APP.WINE_PKGS_SCAN, "wine_pkgs": ["gmdls"],
+                 "wine_pkgs_skip": ["gmdls"]}  # فشل التنزيل من قبل فصارت تُتخطى
+        with mock.patch.object(APP, "MAC_GM_DLS", dls), mock.patch.object(APP, "wine_seed_prefix", lambda *a: False), \
+                mock.patch.object(APP, "steamwin_prefix", lambda: "/nowhere"):
+            self.assertEqual(APP.builtin_package_needs(entry, "/w/wine", pref), [])
+            for a in ("system32", "syswow64"):
+                with open(os.path.join(win, a, "drivers", "gm.dls"), "rb") as f:
+                    self.assertEqual(f.read()[:4], b"RIFF")
+            self.assertIn("gmdls", APP.wine_packages_installed(pref))
+            with mock.patch.object(APP, "_wine_redist_dir", side_effect=AssertionError("لا تنزيل")):
+                os.remove(os.path.join(win, "system32", "drivers", "gm.dls"))
+                APP._wine_install_package("/w/wine", pref, "gmdls")  # من «مكونات ويندوز» يدوياً: المصدر نفسه
+            self.assertTrue(os.path.isfile(os.path.join(win, "system32", "drivers", "gm.dls")))
+        with mock.patch.object(APP, "MAC_GM_DLS", os.path.join(self.root, "missing.dls")), \
+                mock.patch.object(APP, "wine_seed_prefix", lambda *a: False), \
+                mock.patch.object(APP, "steamwin_prefix", lambda: "/nowhere"):
+            other = os.path.join(self.root, "prefix2")
+            os.makedirs(os.path.join(other, "drive_c", "windows", "system32"))
+            self.assertEqual(APP.builtin_package_needs(dict(entry, wine_pkgs_skip=[]), "/w/wine", other), ["gmdls"])
+
     def test_from_wine_log(self):
         log = ("0024:err:module:import_dll Library MSVCP140.dll (which is needed by L\"Z:\\g\\Game.exe\") not found\n"
                "0024:err:module:import_dll Library d3dx11_43.dll (which is needed by L\"Z:\\g\\Game.exe\") not found\n"
@@ -3740,6 +3821,15 @@ class BuiltinRunner(unittest.TestCase):
         os.remove(os.path.join(self.game, "UnityPlayer.dll"))
         self._put("Game.exe", b"d3d12.dll\0dxgi.dll\0")
         self.assertEqual(APP.game_dx_api(self.game, self.exe), "12")
+
+    def test_dx_api_of_an_unreal_game_behind_its_launcher(self):
+        """DRAGON QUEST III: ملف الجذر مشغّل بلا DirectX («DirectX: غير معروف»)، والمحرك في Game/Binaries/Win64."""
+        self._put("Game.exe", b"KERNEL32.dll\0")
+        d = os.path.join(self.game, "Game", "Binaries", "Win64")
+        os.makedirs(d)
+        with open(os.path.join(d, "Game.exe"), "wb") as f:
+            f.write(b"MZ" + b"\0" * 64 + b"d3d11.dll\0d3d12.dll\0")
+        self.assertEqual(APP.game_dx_api(self.game, self.exe), "11")
 
     def test_command_and_env(self):
         self._put("Game.exe", b"d3d11.dll\0")
@@ -9441,6 +9531,40 @@ class SteamGameGraphics(unittest.TestCase):
         APP.steamwin_apply_graphics("Game.exe", "dxvk")
         self.assertTrue(any("delete" in c and "Game.exe" in " ".join(c) for c in self.calls), self.calls)
         self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll"), "rb").read(), b"WINE-d3d11")
+
+    def test_graphics_command_speaks_the_running_steam_sync_protocol(self):
+        """جهاز المستخدم 5.151.2 (DRAGON QUEST III): اختار DXMT فبقيت اللعبة على DXVK وشاشتها سوداء. ستيم يعمل
+        بـ Msync، وأمر السجل أُرسل بلاه فرفضه خادم Wine بصمت. كل أوامر بيئة ستيم ببيئة واحدة."""
+        envs = []
+        with mock.patch.object(APP, "wine_supports_msync", lambda w: True), \
+                mock.patch.object(APP, "_run", lambda cmd, timeout=60, env=None: (envs.append(env), (0, ""))[1]):
+            self.assertEqual(APP.steamwin_env().get("WINEMSYNC"), "1")
+            self.assertEqual(APP.steamwin_command(["-silent"])[1].get("WINEMSYNC"), "1")
+            APP.steamwin_apply_graphics("A.exe", "dxmt")
+        self.assertTrue(envs and all((e or {}).get("WINEMSYNC") == "1" for e in envs), envs)
+        with mock.patch.object(APP, "wine_supports_msync", lambda w: False):
+            self.assertNotIn("WINEMSYNC", APP.steamwin_env())
+
+    def test_choice_that_did_not_reach_the_registry_is_an_error(self):
+        with mock.patch.object(APP, "_run", lambda cmd, timeout=60, env=None: (1, "wine: msync mismatch")):
+            with self.assertRaises(RuntimeError) as cm:
+                APP.steamwin_apply_graphics("A.exe", "dxmt")
+            self.assertIn("msync mismatch", str(cm.exception))
+            APP.steamwin_apply_graphics("A.exe", "dxvk")  # لا إعداد يُمسح: ليس خطأ
+
+    def test_override_covers_the_engine_process_not_only_the_launcher(self):
+        """Unreal: ملف الجذر مشغّل صغير، واللعبة عملية أخرى في Binaries/Win64 قد يختلف اسمها."""
+        g = os.path.join(self.tmp, "UE Game")
+        os.makedirs(os.path.join(g, "Game", "Binaries", "Win64"))
+        os.makedirs(os.path.join(g, "Engine", "Binaries", "Win64"))
+        for rel in ("Boot.exe", "Game/Binaries/Win64/Game-Win64-Shipping.exe", "Engine/Binaries/Win64/CrashReportClient.exe"):
+            open(os.path.join(g, rel), "wb").write(b"MZ")
+        names = APP.game_process_names(g, os.path.join(g, "Boot.exe"))
+        self.assertEqual(names, ["Boot.exe", "Game-Win64-Shipping.exe"])
+        APP.steamwin_apply_graphics(names, "dxmt")
+        joined = [" ".join(c) for c in self.calls if "add" in c]
+        self.assertTrue(any("AppDefaults\\Game-Win64-Shipping.exe" in c for c in joined), joined)
+        self.assertTrue(any("AppDefaults\\Boot.exe" in c for c in joined), joined)
 
     def test_backup_once(self):
         APP.steamwin_apply_graphics("A.exe", "dxmt")

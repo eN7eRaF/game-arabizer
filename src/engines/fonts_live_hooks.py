@@ -1374,6 +1374,42 @@ def _ue_crash_dirs(root):
     return out
 
 
+def ue_crash_reporter_seen(root, since):
+    """هل شغّلت اللعبة نافذة تقرير الأعطال (CrashReportClient.exe) في تشغيل بعد since؟ من سجل تشغيلها عندنا:
+    سجلها الخاص (تشغيل مباشر)، أو سجل ستيم المدمج. سجل ستيم مشترك بين الألعاب، فنعرف صاحبة التوقف من علامة
+    التشغيل التي نكتبها (steamwin_launch)، أو من اسم ملفها التنفيذي في السطر السابق (DXVK يكتب «Game: x.exe»).
+    بعض الألعاب لا تكتب مجلد Saved/Crashes تحت Wine (DRAGON QUEST III HD-2D)، فهذا دليلها الوحيد."""
+    name = os.path.basename(os.path.abspath(root).rstrip(os.sep))
+    exes = set()
+    for b in _ue_bin_dirs(root):
+        try:
+            exes.update(n.lower() for n in os.listdir(b) if n.lower().endswith(".exe"))
+        except OSError:
+            pass
+    logs = os.path.join(CACHE_DIR, "logs")
+    for fn, shared in (("builtin_%s.log" % re.sub(r"\W+", "_", name)[:60], False), ("steamwin.log", True)):
+        fp = os.path.join(logs, fn)
+        try:
+            if os.path.getmtime(fp) <= since:
+                continue
+            with open(fp, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 600000))
+                tail = f.read().decode("utf-8", "replace").lower()
+        except OSError:
+            continue
+        mine = not shared
+        for ln in tail.splitlines():
+            if ln.startswith("[arabizer] applaunch "):
+                mine = ln.rstrip().endswith(" " + name.lower())
+            elif "crashreportclient.exe" in ln:
+                if mine or name.lower() in ln:
+                    return True
+            elif shared and ln.startswith("info:  game: "):
+                mine = ln[13:].strip() in exes
+    return False
+
+
 def live_plugin_loaded(engine, root, since):
     """هل حُمّلت إضافة الترجمة أثناء اللعب في التشغيل الذي بدأ عند since؟
     True/False، أو None حين لا تعتمد اللعبة على إضافة (أو لا نعرف كيف نتحقق). الإضافة تكتب سجلها من جديد في كل تشغيل،
@@ -1488,7 +1524,7 @@ def ue_live_crash_guard(root, log=lambda m: None):
                         crashed.append(fp)
             except OSError:
                 pass
-        if not crashed:
+        if not crashed and not ue_crash_reporter_seen(root, since):
             return False
         try:
             os.replace(proxy, proxy + ".arabizer-off")  # بلا هذا الملف لا يُحمَّل UE4SS (يُعاد بإعادة التعريب)
