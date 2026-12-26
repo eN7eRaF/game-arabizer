@@ -1200,8 +1200,11 @@ def drive():
         assert j["status"] == "done", j
         assert os.path.isfile(os.path.join(j["dest"], "Game", "index.html")), "لم تُثبَّت اللعبة بعد التحميل"
         w.dl_page_refresh(True)
-        yield 200
-        row = w.dl_rows[("dl", "itch:991")]
+        for _ in range(30):  # الصف يُعاد رسمه بعد اكتمال التنزيل: على جهاز بطيء بقي لحظةً بشكل «الجاري» (ارتفاع 81)
+            yield 100
+            row = w.dl_rows[("dl", "itch:991")]
+            if row.height() <= 80 and any(b_.property("act") == "dlReinstall" for b_ in row.findChildren(QtWidgets.QPushButton)):
+                break
         assert any(b_.property("act") == "dlReinstall" for b_ in row.findChildren(QtWidgets.QPushButton)), "زر إعادة التثبيت مفقود"
         assert row.objectName() == "opsRow" and row.height() <= 80, (row.objectName(), row.height())
         assert not any(0x2190 < ord(c_) < 0xFB00 or ord(c_) > 0x1F000 for x_ in row.findChildren(QtWidgets.QWidget)
