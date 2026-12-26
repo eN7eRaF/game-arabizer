@@ -3822,6 +3822,15 @@ class BuiltinRunner(unittest.TestCase):
         self._put("Game.exe", b"d3d12.dll\0dxgi.dll\0")
         self.assertEqual(APP.game_dx_api(self.game, self.exe), "12")
 
+    def test_dx_api_of_an_unreal_game_behind_its_launcher(self):
+        """DRAGON QUEST III: ملف الجذر مشغّل بلا DirectX («DirectX: غير معروف»)، والمحرك في Game/Binaries/Win64."""
+        self._put("Game.exe", b"KERNEL32.dll\0")
+        d = os.path.join(self.game, "Game", "Binaries", "Win64")
+        os.makedirs(d)
+        with open(os.path.join(d, "Game.exe"), "wb") as f:
+            f.write(b"MZ" + b"\0" * 64 + b"d3d11.dll\0d3d12.dll\0")
+        self.assertEqual(APP.game_dx_api(self.game, self.exe), "11")
+
     def test_command_and_env(self):
         self._put("Game.exe", b"d3d11.dll\0")
         wine = os.path.join(self.tmp, "Wine Staging.app", "Contents", "Resources", "wine", "bin", "wine")
@@ -9522,6 +9531,40 @@ class SteamGameGraphics(unittest.TestCase):
         APP.steamwin_apply_graphics("Game.exe", "dxvk")
         self.assertTrue(any("delete" in c and "Game.exe" in " ".join(c) for c in self.calls), self.calls)
         self.assertEqual(open(os.path.join(self.lib, "x86_64-windows", "d3d11.dll"), "rb").read(), b"WINE-d3d11")
+
+    def test_graphics_command_speaks_the_running_steam_sync_protocol(self):
+        """جهاز المستخدم 5.151.2 (DRAGON QUEST III): اختار DXMT فبقيت اللعبة على DXVK وشاشتها سوداء. ستيم يعمل
+        بـ Msync، وأمر السجل أُرسل بلاه فرفضه خادم Wine بصمت. كل أوامر بيئة ستيم ببيئة واحدة."""
+        envs = []
+        with mock.patch.object(APP, "wine_supports_msync", lambda w: True), \
+                mock.patch.object(APP, "_run", lambda cmd, timeout=60, env=None: (envs.append(env), (0, ""))[1]):
+            self.assertEqual(APP.steamwin_env().get("WINEMSYNC"), "1")
+            self.assertEqual(APP.steamwin_command(["-silent"])[1].get("WINEMSYNC"), "1")
+            APP.steamwin_apply_graphics("A.exe", "dxmt")
+        self.assertTrue(envs and all((e or {}).get("WINEMSYNC") == "1" for e in envs), envs)
+        with mock.patch.object(APP, "wine_supports_msync", lambda w: False):
+            self.assertNotIn("WINEMSYNC", APP.steamwin_env())
+
+    def test_choice_that_did_not_reach_the_registry_is_an_error(self):
+        with mock.patch.object(APP, "_run", lambda cmd, timeout=60, env=None: (1, "wine: msync mismatch")):
+            with self.assertRaises(RuntimeError) as cm:
+                APP.steamwin_apply_graphics("A.exe", "dxmt")
+            self.assertIn("msync mismatch", str(cm.exception))
+            APP.steamwin_apply_graphics("A.exe", "dxvk")  # لا إعداد يُمسح: ليس خطأ
+
+    def test_override_covers_the_engine_process_not_only_the_launcher(self):
+        """Unreal: ملف الجذر مشغّل صغير، واللعبة عملية أخرى في Binaries/Win64 قد يختلف اسمها."""
+        g = os.path.join(self.tmp, "UE Game")
+        os.makedirs(os.path.join(g, "Game", "Binaries", "Win64"))
+        os.makedirs(os.path.join(g, "Engine", "Binaries", "Win64"))
+        for rel in ("Boot.exe", "Game/Binaries/Win64/Game-Win64-Shipping.exe", "Engine/Binaries/Win64/CrashReportClient.exe"):
+            open(os.path.join(g, rel), "wb").write(b"MZ")
+        names = APP.game_process_names(g, os.path.join(g, "Boot.exe"))
+        self.assertEqual(names, ["Boot.exe", "Game-Win64-Shipping.exe"])
+        APP.steamwin_apply_graphics(names, "dxmt")
+        joined = [" ".join(c) for c in self.calls if "add" in c]
+        self.assertTrue(any("AppDefaults\\Game-Win64-Shipping.exe" in c for c in joined), joined)
+        self.assertTrue(any("AppDefaults\\Boot.exe" in c for c in joined), joined)
 
     def test_backup_once(self):
         APP.steamwin_apply_graphics("A.exe", "dxmt")

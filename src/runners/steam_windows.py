@@ -95,6 +95,10 @@ def steamwin_env():
     env["VK_DRIVER_FILES"] = env["VK_ICD_FILENAMES"] = icd
     env.setdefault("MVK_CONFIG_RESUME_LOST_DEVICE", "1")
     env.setdefault("WINEDEBUG", "-all")
+    # Msync هنا لا في أمر تشغيل ستيم وحده: خادم Wine يرفض أي أمر لا يطابق طريقة تزامنه. 5.151.2 شغّل ستيم بـ Msync
+    # وأرسل أوامر السجل بلاه، فلم يصل اختيار DXMT للعبة وستيم مفتوح (DRAGON QUEST III بقيت على DXVK وشاشتها سوداء).
+    if wine_supports_msync(steamwin_wine()):  # Wine الخاص بستيم (Sikarugir) يدعمه، ومشغّله يفعّله افتراضياً
+        env.setdefault("WINEMSYNC", "1")
     return env
 
 
@@ -175,8 +179,6 @@ def steamwin_command(args):
     env = fna_keyboard_env(steamwin_env())
     env.setdefault("DXVK_ASYNC", "1")
     env.setdefault("MVK_CONFIG_LOG_LEVEL", "1")
-    if wine_supports_msync(wine):  # Wine الخاص بستيم (Sikarugir) يدعمه، ومشغّله يفعّله افتراضياً
-        env.setdefault("WINEMSYNC", "1")
     wine_no_debugger(env)
     return [wine, os.path.join(steamwin_dir(), "steam.exe")] + STEAMWIN_CEF + list(args), env
 
@@ -585,19 +587,25 @@ def _steamwin_dxmt_builtin():
         shutil.copy2(so, os.path.join(libw, "x86_64-unix", "winemetal.so"))
 
 
-def steamwin_apply_graphics(exe_name, stack):
-    """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لملف تشغيلها؛ DXVK ← يُمسح إعدادها."""
+def steamwin_apply_graphics(exe_names, stack):
+    """قبل تشغيل لعبة من ستيم: DXMT ← مكتباته builtin وإعداد AppDefaults لكل عملية من عملياتها (game_process_names:
+    المشغّل وملف المحرك)؛ DXVK ← يُمسح إعدادها. إعداد DXMT لم يُكتب ← RuntimeError بنص Wine، لا صمت."""
     wine = steamwin_wine()
     if not wine:
         return
-    key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % exe_name
+    names = [exe_names] if isinstance(exe_names, str) else list(exe_names)
     env = steamwin_env()
     if stack == "dxmt":
         _steamwin_dxmt_builtin()
+    for name in names:
+        key = "HKCU\\Software\\Wine\\AppDefaults\\%s\\DllOverrides" % name
+        if stack != "dxmt":
+            _run([wine, "reg", "delete", key, "/f"], 60, env)  # لا إعداد لها أصلاً: يفشل الأمر وهو المطلوب
+            continue
         for n in STEAMWIN_DXMT_DLLS:
-            _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
-    else:
-        _run([wine, "reg", "delete", key, "/f"], 60, env)
+            code, out = _run([wine, "reg", "add", key, "/v", n, "/d", "builtin", "/f"], 60, env)
+            if code:
+                raise RuntimeError("لم يُكتب إعداد DXMT لـ %s (%s): %s" % (name, code, out.strip()[-300:]))
 
 
 def steamwin_registered(appid):
