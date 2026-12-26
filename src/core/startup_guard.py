@@ -131,8 +131,10 @@ def _guard_prev_known_good():
 
 def _qt_deleted_error(tp, val):
     """«Internal C++ object … already deleted»: مؤقت أو حركة وصلت بعد إغلاق عنصرها (تنقّل سريع).
+    و«Signal source has been deleted»: خيط خلفي أنهى عمله بعد إغلاق النافذة وأراد إشعارها.
     غير ضار: لا نافذة خطأ للمستخدم ولا يُحسب توقفاً."""
-    return tp is not None and issubclass(tp, RuntimeError) and "already deleted" in str(val)
+    return tp is not None and issubclass(tp, RuntimeError) and (
+        "already deleted" in str(val) or "Signal source has been deleted" in str(val))
 
 
 def _guard_on_error(tp, val, tb, fatal=False):

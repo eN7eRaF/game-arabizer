@@ -246,6 +246,8 @@ def tel_install_thread_hook():
         return
 
     def hook(a):
+        if _qt_deleted_error(a.exc_type, a.exc_value):
+            return  # خيط أنهى عمله بعد إغلاق النافذة: لا خطأ يُطبع ولا يُبلَّغ (كان يوقف فحص النشر)
         try:
             tel_capture_exc(a.exc_type, a.exc_value, a.exc_traceback, tags={"kind": "thread",
                                                                             "thread": getattr(a.thread, "name", "")})
