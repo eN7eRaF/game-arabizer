@@ -3771,6 +3771,15 @@ class GameSourceLanguage(unittest.TestCase):
             self.assertFalse(APP.live_skip_text(t), t)
 
 
+class MacWindowShot(unittest.TestCase):
+    def test_temp_file_is_not_hidden(self):
+        # تقرير Project Ville (5.148.0): «تعذّر تصوير اللعبة: screencapture: cannot write file … shots/.tmp.png»
+        for t in (APP.mac_shot_tmp(), APP.mac_shot_tmp("gameshot")):
+            b = os.path.basename(t)
+            self.assertTrue(b.endswith(".png") and not b.startswith(".") and os.path.isdir(os.path.dirname(t)), t)
+        self.assertNotEqual(APP.mac_shot_tmp(), APP.mac_shot_tmp("gameshot"))
+
+
 class OpenFiles(unittest.TestCase):
     """سجل جلسة المستخدم (5.148.0): OSError 24 «Too many open files» عند فتح صفحة لعبة؛ حد ماك 256 ملفاً."""
 
@@ -5909,6 +5918,45 @@ class VnJsonEngine(unittest.TestCase):
         self.assertEqual((d["steps"][0]["text"], d["title"], d["steps"][2]["background_id"]), ("ع", "Demo — Car ride", "bg1"))
         how = APP.find_launch({"path": g, "engine": "vnjson"})
         self.assertEqual((how["kind"], how.get("html_app")), ("nwjs", True))
+
+
+    def test_names_that_are_identifiers_stay(self):
+        # تقرير Project Ville (5.148.0، «مشكلة بعد التعريب»): الشخصية ظهرت بلا ملابسها بعد التعريب.
+        # من ملفات اللعبة على جهاز المستخدم: كل "name" في characters كان يُترجم، ومنها اسم الزي "Clothes" واسم
+        # التعبير "glad"، واللعبة تطلبهما بالاسم نفسه ("outfit": "Clothes"، expressions.names) فلا تجدهما بعد الترجمة.
+        g = os.path.join(HOME, "PV2")
+        os.makedirs(os.path.join(g, "data", "characters"), exist_ok=True)
+        os.makedirs(os.path.join(g, "data", "scenes"), exist_ok=True)
+        open(os.path.join(g, "index.html"), "w").write('<meta name="vn-project" content="x">')
+        ch = {"id": "c1", "name": "Clair", "description": "Clair is your aunt and she is kind.",
+              "views": [{"id": "v1", "name": "Clair", "spine": {"name": "Clair"}}],
+              "spine_objects": [{"name": "Clair"}],
+              "outfits": [{"id": "o1", "name": "Clothes"}, {"id": "o2", "name": "Unused Robe"}],
+              "expressions": [{"id": "e1", "name": "glad"}],
+              "routine": [{"id": "r1", "outfit": "Clothes", "activities": [{"name": "Watch TV with Clair"}]}],
+              "chapters": [{"id": "arrival", "name": "Arrival", "steps": [{"id": "s", "name": "Before coffee", "hint": "Get some sleep."}]}],
+              "repeatables": [{"name": "Text her"}]}
+        cf = os.path.join(g, "data", "characters", "c1.json")
+        json.dump(ch, open(cf, "w"))
+        json.dump([ch], open(os.path.join(g, "data", "characters.json"), "w"))
+        json.dump({"id": "s1", "steps": [{"type": "show_character", "expressions": {"names": ["neutral", "glad"]}},
+                                         {"type": "dialogue", "text": "Arrival"}]},
+                  open(os.path.join(g, "data", "scenes", "s1.json"), "w"))
+        json.dump([{"id": "i1", "name": "Blanket over Clair"}, {"id": "i2", "name": "Arrival"}],
+                  open(os.path.join(g, "data", "items.json"), "w"))
+        want = ["Clair", "Clair is your aunt and she is kind.", "Watch TV with Clair", "Arrival", "Before coffee",
+                "Get some sleep.", "Text her"]
+        self.assertEqual([v for _, v in APP.handler_for(cf).extract(cf)], want)  # ما يراه اللاعب فقط
+        af = os.path.join(g, "data", "characters.json")
+        self.assertEqual([v for _, v in APP.handler_for(af).extract(af)], want)
+        itf = os.path.join(g, "data", "items.json")  # نص معروض ("text") بالقيمة نفسها لا يمنع ترجمة الاسم
+        self.assertEqual([v for _, v in APP.handler_for(itf).extract(itf)], ["Blanket over Clair", "Arrival"])
+        h = APP.handler_for(cf)
+        h.write(cf, cf, {k: "ع" for k, _ in h.extract(cf)})
+        d = json.load(open(cf, encoding="utf-8"))
+        self.assertEqual((d["name"], d["outfits"][0]["name"], d["outfits"][1]["name"], d["expressions"][0]["name"],
+                          d["views"][0]["name"], d["views"][0]["spine"]["name"], d["routine"][0]["outfit"]),
+                         ("ع", "Clothes", "Unused Robe", "glad", "Clair", "Clair", "Clothes"))
 
 
 class AliceSoftSystem4(unittest.TestCase):

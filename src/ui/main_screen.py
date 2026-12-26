@@ -80,8 +80,7 @@ def game_shot_now(self, p=None, from_hotkey=False, grab=None):
 def _window_png(self, win):
     """بايتات PNG لنافذة: الماك بـ screencapture (ولو كانت خلف البرنامج)، وغيره بـ Qt ثم المنطقة من الشاشة."""
     if sys.platform == "darwin":
-        tmp = os.path.join(CACHE_DIR, "shots", ".tmp.png")
-        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        tmp = mac_shot_tmp("gameshot")
         mac_capture(win["id"], tmp)
         try:
             with open(tmp, "rb") as fh:
