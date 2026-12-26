@@ -616,11 +616,48 @@ init 999 python:
     _AR_STYLE = _ar_re.compile(u"\\{/?(?:i|b|u|s|plain)\\}")
     _ar_old_bidi = getattr(renpy, "version_tuple", (8,))[:1] < (8,)
 
+    # <names>
+    # الجملة تُترجم وفيها [ava] كما هو، ثم يضع Ren'Py قيمة المتغير («Ava»، أو ما كتبه اللاعب) بحروفها اللاتينية
+    # وسط العربية (تقرير Best Mom: «أسماء الشخصيات لا تتعرب بالحوار»). نضع نحن ترجمة القيمة مكان المتغير.
+    _AR_VAR = _ar_re.compile(u"(?<!\\[)\\[([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\]")
+
+    def _ar_var_text(path):
+        try:
+            o = renpy.store
+            for p in path.split(u"."):
+                o = getattr(o, p)
+            if not isinstance(o, _ar_text):
+                o = getattr(o, "name", None)  # Character: اسمه
+        except Exception:
+            return None
+        if not isinstance(o, _ar_text) or len(o) > 40 or not _ar_ui_ok(o):
+            return None
+        return None if (u"[" in o or u"{" in o or u"\n" in o) else o
+
+    def _ar_names(r):
+        def _one(m):
+            v = _ar_var_text(m.group(1))
+            if v is None:
+                return m.group(0)
+            t = _ar_map.get(v)
+            if t is None:
+                t = _ar_live(v, 3)
+                if t is None and v not in _ar_pending:
+                    _ar_pending.add(v)  # البرنامج مغلق أو بطيء: يكمل في الخلفية ويُحفظ للمرة القادمة
+                    _ar_spawn(_ar_bg, v)
+            if not t or not _ar_is_ar(t) or u"[" in t or u"{" in t:
+                return m.group(0)
+            return _ar_re.sub(u"[\u064B-\u0652\u0670]", u"", t)
+        return _AR_VAR.sub(_one, r) if u"[" in r else r
+    # </names>
+
     def _ar_say(s):
         if _ar_old_say is not None:
             s = _ar_old_say(s)
         try:
             r = _ar_tr(s, True)
+            if r is not s:
+                r = _ar_names(r)
             if r is not s and _ar_old_bidi and _AR_STYLE.search(r):
                 # Ren'Py 7: كل مقطع بنمط مختلف ({i}…{/i}) يُرتَّب وحده، فتنقلب الجملة حوله وتضيع المسافات (Summertime Saga)
                 r = _AR_STYLE.sub(u"", r)
