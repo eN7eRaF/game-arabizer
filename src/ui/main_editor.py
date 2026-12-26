@@ -262,20 +262,14 @@ def clear_selected(self):
     self.mark_dirty()
 
 def find_replace(self):
-    d = QtWidgets.QDialog(self)
-    d.setWindowTitle("بحث واستبدال في الترجمات")
-    f = QtWidgets.QFormLayout(d)
+    d, v = self.ds_dialog("بحث واستبدال في الترجمات", 420)
     a, b = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
-    f.addRow("ابحث عن:", a)
-    f.addRow("استبدل بـ:", b)
+    v.addWidget(self.ds_field("ابحث عن", a))
+    v.addWidget(self.ds_field("استبدل بـ", b))
     only = QtWidgets.QCheckBox("في النصوص المعروضة حالياً فقط")
     only.setChecked(True)
-    f.addRow(only)
-    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
-                                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-    bb.accepted.connect(d.accept)
-    bb.rejected.connect(d.reject)
-    f.addRow(bb)
+    v.addWidget(only)
+    self.ds_dialog_buttons(d, v, "استبدال")
     if d.exec() != QtWidgets.QDialog.DialogCode.Accepted or not a.text():
         return
     if only.isChecked():

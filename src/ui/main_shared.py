@@ -154,41 +154,29 @@ def shared_share_ui(self, p):
         return
     ids, _nk, name, ver, _eng = shared_identity(p)
     nman = len([k for k in manual_load(p) if k in mem])
-    d = QtWidgets.QDialog(self)
-    d.setWindowTitle("🌍 مشاركة التعريب")
-    d.setMinimumWidth(520)
-    v = QtWidgets.QVBoxLayout(d)
+    d, v = self.ds_dialog("مشاركة التعريب", 520)
     v.addWidget(label("مشاركة تعريب «%s»" % name, "cardTitle"))
     v.addWidget(label("%s ترجمة  •  %d تصحيح يدوي  •  %d اسم شخصية" % ("{:,}".format(len(mem)), nman, len(names_load(p))),
-                      "muted"))
-    f = QtWidgets.QFormLayout()
+                      "setDesc"))
     link = QtWidgets.QLineEdit(e.get("shared_link") or e.get("page_url") or "")
-    link.setPlaceholderText("رابط اللعبة: store.steampowered.com/app/… أو f95zone.to/threads/… أو ….itch.io/…")
+    link.setPlaceholderText("store.steampowered.com/app/… أو f95zone.to/threads/… أو ….itch.io/…")
     if ids:
-        f.addRow("معرّف اللعبة:", label("  ".join(ids), None))
+        v.addWidget(self.ds_field("معرّف اللعبة", label("  ".join(ids), "setDesc")))
     else:
-        f.addRow("رابط اللعبة:", link)
+        v.addWidget(self.ds_field("رابط اللعبة", link, "صفحة اللعبة في Steam أو F95zone أو itch.io، ليجد اللاعبون التعريب للعبة الصحيحة."))
     ver_ed = QtWidgets.QLineEdit(ver or "")
     ver_ed.setPlaceholderText("مثل 0.7.2")
-    f.addRow("إصدار اللعبة:", ver_ed)
+    v.addWidget(self.ds_field("إصدار اللعبة", ver_ed))
     note = QtWidgets.QLineEdit()
-    note.setPlaceholderText("اختياري: ملاحظة للاعبين (مثلاً: راجعت الحوار كاملاً)")
-    f.addRow("ملاحظة:", note)
-    v.addLayout(f)
+    note.setPlaceholderText("مثلاً: راجعت الحوار كاملاً")
+    v.addWidget(self.ds_field("ملاحظة للاعبين (اختيارية)", note))
     _tok, me = self.shared_token()
     mine = _shared_my_issue(ids, me) if me else None
     if mine:
-        v.addWidget(label("سيُحدَّث تعريبك السابق لهذه اللعبة (#%s) وتبقى تقييماته." % mine, "muted", True))
+        v.addWidget(label("سيُحدَّث تعريبك السابق لهذه اللعبة (#%s) وتبقى تقييماته." % mine, "setDesc", True))
     agree = QtWidgets.QCheckBox("أوافق على نشر هذا التعريب علناً باسم حسابي في GitHub")
     v.addWidget(agree)
-    err = label("", "muted", True)
-    v.addWidget(err)
-    bb = QtWidgets.QDialogButtonBox()
-    go = bb.addButton("مشاركة", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
-    bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
-    go.setEnabled(False)
-    agree.toggled.connect(go.setEnabled)
-    bb.rejected.connect(d.reject)
+    err = label("", None, True)
 
     def check():
         key = ids[0] if ids else shared_id_from_url(link.text())
@@ -199,8 +187,9 @@ def shared_share_ui(self, p):
             lib_set(p, shared_link=link.text().strip())
         d.setProperty("key", key)
         d.accept()
-    bb.accepted.connect(check)
-    v.addWidget(bb)
+    go = self.ds_dialog_buttons(d, v, "مشاركة", check, note=err)
+    go.setEnabled(False)
+    agree.toggled.connect(go.setEnabled)
     if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
         return
     key, version, nt = d.property("key"), ver_ed.text().strip(), note.text()

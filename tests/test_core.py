@@ -9097,6 +9097,12 @@ class DesignTokens(unittest.TestCase):
                     bad.append("%s: %s" % (os.path.basename(fn), h))
         self.assertEqual(bad, [])
 
+    def test_dialogs_use_shared_fields(self):
+        # النوافذ بلغة تصميم واحدة: حقولها بمكوّن واحد (ds_field)، لا نماذج «تسمية: حقل» كل نافذة بمقاسها
+        ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        bad = [f for f in sorted(os.listdir(ui)) if f.startswith("main_") and "QFormLayout" in open(os.path.join(ui, f), encoding="utf-8").read()]
+        self.assertEqual(bad, [])
+
     def test_icons_take_theme_colors(self):
         """أيقونة بلون مكتوب مباشرة تبقى رمادية فاتحة في المظهر الفاتح فلا تُرى: اللون من `colors`."""
         import re

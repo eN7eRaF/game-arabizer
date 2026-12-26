@@ -1580,7 +1580,7 @@ def drive():
         yield 200
         w.shared_rate_ui(rpgm)
         yield 200
-        assert ("dialog", "🌍 مشاركة التعريب") in boxes, "نافذة مشاركة التعريب لم تُفتح"
+        assert ("dialog", "مشاركة التعريب") in boxes, "نافذة مشاركة التعريب لم تُفتح"
         ok("✔ نافذتا المشاركة والتقييم تفتحان")
 
         state["step"] = "pages"
@@ -1665,6 +1665,37 @@ def drive():
         w.go(0)
         yield 200
         ok("✔ شكل صفحة اللعبة: مدمج ولوحة معلومات، وفشل البناء لا يترك نوافذ طافية")
+
+        state["step"] = "dialogs"  # النوافذ: هيكل واحد وحقول واحدة وأزرار في مكان واحد
+        _seen = []
+        _ex0 = QtWidgets.QDialog.exec
+
+        def _look(self_):
+            self_.show()
+            QtWidgets.QApplication.processEvents()
+            _seen.append(self_)
+            shot(self_, "dialog-%d" % len(_seen))
+            assert self_.layoutDirection() == Qt.LayoutDirection.RightToLeft, self_.windowTitle()
+            _fl = [x for x in self_.findChildren(QtWidgets.QFrame) if x.objectName() == "dsField"]
+            assert len(_fl) >= 2, "نافذة «%s» بلا حقول موحّدة" % self_.windowTitle()
+            _bs = {b_.objectName() for b_ in self_.findChildren(QtWidgets.QPushButton)}
+            assert "accent" in _bs and "quiet" in _bs, "أزرار «%s» ليست بالشكل الموحّد: %s" % (self_.windowTitle(), _bs)
+            assert not self_.findChildren(QtWidgets.QDialogButtonBox), "أزرار النظام بدل أزرار البرنامج"
+            self_.hide()
+            return 0
+        QtWidgets.QDialog.exec = _look
+        try:
+            w.go(1)
+            yield 200
+            w.gloss_quick_add()
+            w.find_replace()
+            w.f95_login_dialog(manual=True)
+        finally:
+            QtWidgets.QDialog.exec = _ex0
+        assert len(_seen) == 3, len(_seen)
+        w.go(0)
+        yield 150
+        ok("✔ النوافذ: حقول وأزرار موحّدة (المسرد، بحث واستبدال، دخول F95zone)")
 
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]

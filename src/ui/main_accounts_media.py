@@ -130,43 +130,22 @@ def f95_login_dialog(self, why="", manual=False):
         # دخول واحد فقط: نافذة متجر F95zone نفسها تفتح صفحة الدخول، وبعد الدخول تبقى مفتوحة على المتجر
         self.open_f95_store("https://f95zone.to/login/?_xfRedirect=" + urllib.parse.quote(F95_STORE, safe=""))
         return False
-    d = QtWidgets.QDialog(self)
-    d.setWindowTitle("تسجيل الدخول إلى F95zone")
-    d.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
-    d.setMinimumWidth(460)
-    lay = QtWidgets.QVBoxLayout(d)
-    info = QtWidgets.QLabel((why + "\n\n" if why else "") +
+    d, lay = self.ds_dialog("تسجيل الدخول إلى F95zone", 460, (why + "\n\n" if why else "") +
                             "سجّل دخولك بحسابك في F95zone مرة واحدة، فيحفظ البرنامج جلسة الدخول فقط "
                             "(لا يحفظ كلمة المرور) ليجلب صور ألعابك من الموقع.")
-    info.setWordWrap(True)
-    lay.addWidget(info)
-    form = QtWidgets.QFormLayout()
     u = QtWidgets.QLineEdit()
     u.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
     pw = QtWidgets.QLineEdit()
     pw.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
     pw.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
-    form.addRow("اسم المستخدم أو البريد:", u)
-    form.addRow("كلمة المرور:", pw)
-    lay.addLayout(form)
-    alt = QtWidgets.QLabel("أو إن كان حسابك عليه تحقق بخطوتين: انسخ قيمة الكوكي <b>xf_user</b> من متصفحك "
-                           "(أدوات المطور ← Storage/Application ← Cookies ← f95zone.to) والصقها هنا:")
-    alt.setWordWrap(True)
-    lay.addWidget(alt)
+    lay.addWidget(self.ds_field("اسم المستخدم أو البريد", u))
+    lay.addWidget(self.ds_field("كلمة المرور", pw))
     ck = QtWidgets.QLineEdit()
     ck.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
     ck.setPlaceholderText("xf_user=...")
-    lay.addWidget(ck)
+    lay.addWidget(self.ds_field("أو كوكي الجلسة (لحساب عليه تحقق بخطوتين)", ck,
+                                "انسخ قيمة الكوكي xf_user من متصفحك: أدوات المطور ← Storage/Application ← Cookies ← f95zone.to"))
     msg = QtWidgets.QLabel("")
-    msg.setWordWrap(True)
-    msg.setStyleSheet("color:%s" % colors["bad"])
-    lay.addWidget(msg)
-    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                    QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-    bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("دخول")
-    bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText("إلغاء")
-    lay.addWidget(bb)
-    bb.rejected.connect(d.reject)
 
     def go():
         msg.setText("")
@@ -185,7 +164,7 @@ def f95_login_dialog(self, why="", manual=False):
         except Exception as ex:  # noqa
             pw.clear()
             msg.setText(str(ex) if re.search(r"[\u0600-\u06FF]", str(ex)) else friendly_error(ex))
-    bb.accepted.connect(go)
+    self.ds_dialog_buttons(d, lay, "دخول", go, note=msg)
     return d.exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 def import_page_url_ask(self, p):

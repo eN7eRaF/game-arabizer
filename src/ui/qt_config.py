@@ -350,6 +350,7 @@ def qss(theme, accent=None):
     QLabel#setH1 { font-size: 16px; font-weight: 500; }
     QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
+    QLabel#dlgError { color: %(bad)s; font-size: 13px; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }

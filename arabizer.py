@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.148.2"
+VERSION = "5.149.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.149.0", "date": "2026-12-26", "items": [
+        "النوافذ بشكل واحد: اسم كل حقل فوقه وتلميحه تحته، و«إلغاء» والفعل الأساسي في المكان نفسه دائماً (إضافة كلمة للمسرد، بحث واستبدال، مشاركة التعريب، دخول F95zone ودخول Steam).",
+        "رسائل الخطأ داخل النوافذ بلون واحد بجانب الأزرار، بدل أماكن وألوان مختلفة.",
+    ]},
     {"v": "5.148.2", "date": "2026-12-26", "rearabize": True, "items": [
         "ألعاب WOLF (مثل Niplheim's Hunter): بعد «بلغتها الأصلية» ثم «بالعربية» كانت اللعبة تتوقف برسالة «Failed to read database file»، لأن ملفاتها رجعت ناقصة. أُصلح التبديل، واللعبة التي تعطلت تُكمَل ملفاتها وحدها عند تشغيلها.",
         "Project Ville وألعاب محركها: الشخصية كانت تظهر بلا ملابسها أو بتعبير خاطئ بعد التعريب، لأن أسماء الأزياء والتعابير تُرجمت واللعبة تطلبها بنصها. صار يُترجم ما يراه اللاعب فقط. أعد تعريبها.",
@@ -36292,6 +36296,7 @@ def qss(theme, accent=None):
     QLabel#setH1 { font-size: 16px; font-weight: 500; }
     QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
+    QLabel#dlgError { color: %(bad)s; font-size: 13px; }
     QLineEdit#setFind { border-radius: 12px; padding: 7px 10px; }
     QFrame#qRow { background: %(panel2)s; border: 1px solid %(border)s; border-radius: 12px; }
     QFrame#qRow[tone="bad"] { border-color: %(bad)s; }
@@ -48538,43 +48543,22 @@ def qt_gui():
                 # دخول واحد فقط: نافذة متجر F95zone نفسها تفتح صفحة الدخول، وبعد الدخول تبقى مفتوحة على المتجر
                 self.open_f95_store("https://f95zone.to/login/?_xfRedirect=" + urllib.parse.quote(F95_STORE, safe=""))
                 return False
-            d = QtWidgets.QDialog(self)
-            d.setWindowTitle("تسجيل الدخول إلى F95zone")
-            d.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
-            d.setMinimumWidth(460)
-            lay = QtWidgets.QVBoxLayout(d)
-            info = QtWidgets.QLabel((why + "\n\n" if why else "") +
+            d, lay = self.ds_dialog("تسجيل الدخول إلى F95zone", 460, (why + "\n\n" if why else "") +
                                     "سجّل دخولك بحسابك في F95zone مرة واحدة، فيحفظ البرنامج جلسة الدخول فقط "
                                     "(لا يحفظ كلمة المرور) ليجلب صور ألعابك من الموقع.")
-            info.setWordWrap(True)
-            lay.addWidget(info)
-            form = QtWidgets.QFormLayout()
             u = QtWidgets.QLineEdit()
             u.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
             pw = QtWidgets.QLineEdit()
             pw.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
             pw.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
-            form.addRow("اسم المستخدم أو البريد:", u)
-            form.addRow("كلمة المرور:", pw)
-            lay.addLayout(form)
-            alt = QtWidgets.QLabel("أو إن كان حسابك عليه تحقق بخطوتين: انسخ قيمة الكوكي <b>xf_user</b> من متصفحك "
-                                   "(أدوات المطور ← Storage/Application ← Cookies ← f95zone.to) والصقها هنا:")
-            alt.setWordWrap(True)
-            lay.addWidget(alt)
+            lay.addWidget(self.ds_field("اسم المستخدم أو البريد", u))
+            lay.addWidget(self.ds_field("كلمة المرور", pw))
             ck = QtWidgets.QLineEdit()
             ck.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
             ck.setPlaceholderText("xf_user=...")
-            lay.addWidget(ck)
+            lay.addWidget(self.ds_field("أو كوكي الجلسة (لحساب عليه تحقق بخطوتين)", ck,
+                                        "انسخ قيمة الكوكي xf_user من متصفحك: أدوات المطور ← Storage/Application ← Cookies ← f95zone.to"))
             msg = QtWidgets.QLabel("")
-            msg.setWordWrap(True)
-            msg.setStyleSheet("color:%s" % colors["bad"])
-            lay.addWidget(msg)
-            bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-            bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("دخول")
-            bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText("إلغاء")
-            lay.addWidget(bb)
-            bb.rejected.connect(d.reject)
 
             def go():
                 msg.setText("")
@@ -48593,7 +48577,7 @@ def qt_gui():
                 except Exception as ex:  # noqa
                     pw.clear()
                     msg.setText(str(ex) if re.search(r"[\u0600-\u06FF]", str(ex)) else friendly_error(ex))
-            bb.accepted.connect(go)
+            self.ds_dialog_buttons(d, lay, "دخول", go, note=msg)
             return d.exec() == QtWidgets.QDialog.DialogCode.Accepted
 
         def import_page_url_ask(self, p):
@@ -50115,20 +50099,17 @@ def qt_gui():
             pwbox = QtWidgets.QWidget()
             pl_ = QtWidgets.QVBoxLayout(pwbox)
             pl_.setContentsMargins(0, 0, 0, 0)
-            form = QtWidgets.QFormLayout()
-            form.setSpacing(12)
+            pl_.setSpacing(DS_SPACE[3])
             user = line("wizUser", ph="اسم الحساب (لا البريد)")
             user.setText(steamcmd_user())
             pw = line("wizPass", True)
-            form.addRow("اسم الحساب", user)
-            form.addRow("كلمة المرور", pw)
-            pl_.addLayout(form)
+            pl_.addWidget(self.ds_field("اسم الحساب", user))
+            pl_.addWidget(self.ds_field("كلمة المرور", pw))
             pl_.addWidget(label("🔒  كلمة المرور تذهب مباشرة إلى SteamCMD (أداة Valve الرسمية)، والبرنامج لا يحفظها ولا يسجّلها.",
                                 "muted", True))
             pwbox.setVisible(False)
             l1.addWidget(pwbox)
-            err1 = label("", None, True)
-            err1.setStyleSheet("color:%s;" % colors["bad"])
+            err1 = label("", "dlgError", True)
             l1.addWidget(err1)
             stack.addWidget(f1)
             # الصفحة 2: تأكيد الدخول
@@ -51644,19 +51625,12 @@ def qt_gui():
         def gloss_quick_add(self):
             """«أضف كلمة» من المراجعة: الكلمة المحددة في الأصل، أو الجملة نفسها إن كانت قصيرة."""
             src = self.d_src.textCursor().selectedText() or self.d_src.toPlainText().strip()
-            d = QtWidgets.QDialog(self)
-            d.setWindowTitle("أضف كلمة للمسرد")
-            f = QtWidgets.QFormLayout(d)
+            d, v = self.ds_dialog("أضف كلمة للمسرد", 420)
             a = QtWidgets.QLineEdit(src if len(src) <= 40 else "")
             b = QtWidgets.QLineEdit(self.d_tr.toPlainText().strip() if a.text() == self.d_src.toPlainText().strip() else "")
-            b.setPlaceholderText("فارغة = تبقى كما هي")
-            f.addRow("الكلمة الأصلية:", a)
-            f.addRow("ترجمتها دائماً:", b)
-            bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
-                                            | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-            bb.accepted.connect(d.accept)
-            bb.rejected.connect(d.reject)
-            f.addRow(bb)
+            v.addWidget(self.ds_field("الكلمة الأصلية", a))
+            v.addWidget(self.ds_field("ترجمتها دائماً", b, "اتركها فارغة لتبقى الكلمة كما هي بلا ترجمة."))
+            self.ds_dialog_buttons(d, v, "إضافة")
             if d.exec() == QtWidgets.QDialog.DialogCode.Accepted and a.text().strip():
                 self.add_gloss_row(a.text().strip(), b.text().strip())
                 self.save_gloss()
@@ -52541,6 +52515,52 @@ def qt_gui():
                 self.bridge.ui.emit(lambda: self.test_lbl.setText(msg[:160]))
             threading.Thread(target=job, daemon=True).start()
 
+        # ================= النوافذ: هيكل واحد، حقول واحدة، وأزرار في مكان واحد =================
+        # كل نافذة فيها حقول تُبنى من هذه الثلاثة، فتتغير كلها معاً من لغة التصميم (design_tokens) لا نافذةً نافذة.
+        def ds_dialog(self, title, min_w=460, intro=None):
+            """هيكل النافذة: اتجاه عربي، وهوامش ومسافات لغة التصميم، وشرح اختياري أعلاها. يعيد (النافذة، تخطيط محتواها)."""
+            d = QtWidgets.QDialog(self)
+            d.setWindowTitle(title)
+            d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            d.setMinimumWidth(min_w)
+            v = QtWidgets.QVBoxLayout(d)
+            v.setContentsMargins(DS_SPACE[5], DS_SPACE[5], DS_SPACE[5], DS_SPACE[4])
+            v.setSpacing(DS_SPACE[3])
+            if intro:
+                v.addWidget(ar_label(intro, "setDesc", True))
+            return d, v
+
+        def ds_field(self, title, widget, hint=None):
+            """حقل في نافذة: اسمه فوقه، وتلميحه تحته."""
+            f = QtWidgets.QFrame()
+            f.setObjectName("dsField")
+            fv = QtWidgets.QVBoxLayout(f)
+            fv.setContentsMargins(0, 0, 0, 0)
+            fv.setSpacing(DS_SPACE[0] + 2)
+            fv.addWidget(ar_label(title, "setTitle"))
+            fv.addWidget(widget)
+            if hint:
+                fv.addWidget(ar_label(hint, "setDesc", True))
+            return f
+
+        def ds_dialog_buttons(self, d, v, ok_text, on_ok=None, cancel_text="إلغاء", note=None):
+            """صف الأزرار في آخر النافذة: «إلغاء» هادئ ثم الفعل الأساسي ذهبياً. note: QLabel لرسالة الخطأ بجانبها.
+    يعيد زر الفعل الأساسي."""
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(DS_SPACE[1])
+            if note is not None:
+                note.setObjectName("dlgError")
+                note.setWordWrap(True)
+                row.addWidget(note, 1)
+            else:
+                row.addStretch(1)
+            row.addWidget(button(cancel_text, "quiet", d.reject))
+            ok = button(ok_text, "accent", on_ok or d.accept)
+            ok.setDefault(True)
+            row.addWidget(ok)
+            v.addSpacing(DS_SPACE[1])
+            v.addLayout(row)
+            return ok
         # ================= الإعدادات: «التخزين» و«حول» (بأسلوب GameHub) =================
         def build_storage_section(self, srow, rows_card):
             """ملخص المساحة بشريط ملوّن ودليل ألوان، ثم تنظيف المؤقت، ثم بطاقة لكل لعبة معرّبة."""
@@ -54413,20 +54433,14 @@ def qt_gui():
             self.mark_dirty()
 
         def find_replace(self):
-            d = QtWidgets.QDialog(self)
-            d.setWindowTitle("بحث واستبدال في الترجمات")
-            f = QtWidgets.QFormLayout(d)
+            d, v = self.ds_dialog("بحث واستبدال في الترجمات", 420)
             a, b = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
-            f.addRow("ابحث عن:", a)
-            f.addRow("استبدل بـ:", b)
+            v.addWidget(self.ds_field("ابحث عن", a))
+            v.addWidget(self.ds_field("استبدل بـ", b))
             only = QtWidgets.QCheckBox("في النصوص المعروضة حالياً فقط")
             only.setChecked(True)
-            f.addRow(only)
-            bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
-                                            | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-            bb.accepted.connect(d.accept)
-            bb.rejected.connect(d.reject)
-            f.addRow(bb)
+            v.addWidget(only)
+            self.ds_dialog_buttons(d, v, "استبدال")
             if d.exec() != QtWidgets.QDialog.DialogCode.Accepted or not a.text():
                 return
             if only.isChecked():
@@ -54685,41 +54699,29 @@ def qt_gui():
                 return
             ids, _nk, name, ver, _eng = shared_identity(p)
             nman = len([k for k in manual_load(p) if k in mem])
-            d = QtWidgets.QDialog(self)
-            d.setWindowTitle("🌍 مشاركة التعريب")
-            d.setMinimumWidth(520)
-            v = QtWidgets.QVBoxLayout(d)
+            d, v = self.ds_dialog("مشاركة التعريب", 520)
             v.addWidget(label("مشاركة تعريب «%s»" % name, "cardTitle"))
             v.addWidget(label("%s ترجمة  •  %d تصحيح يدوي  •  %d اسم شخصية" % ("{:,}".format(len(mem)), nman, len(names_load(p))),
-                              "muted"))
-            f = QtWidgets.QFormLayout()
+                              "setDesc"))
             link = QtWidgets.QLineEdit(e.get("shared_link") or e.get("page_url") or "")
-            link.setPlaceholderText("رابط اللعبة: store.steampowered.com/app/… أو f95zone.to/threads/… أو ….itch.io/…")
+            link.setPlaceholderText("store.steampowered.com/app/… أو f95zone.to/threads/… أو ….itch.io/…")
             if ids:
-                f.addRow("معرّف اللعبة:", label("  ".join(ids), None))
+                v.addWidget(self.ds_field("معرّف اللعبة", label("  ".join(ids), "setDesc")))
             else:
-                f.addRow("رابط اللعبة:", link)
+                v.addWidget(self.ds_field("رابط اللعبة", link, "صفحة اللعبة في Steam أو F95zone أو itch.io، ليجد اللاعبون التعريب للعبة الصحيحة."))
             ver_ed = QtWidgets.QLineEdit(ver or "")
             ver_ed.setPlaceholderText("مثل 0.7.2")
-            f.addRow("إصدار اللعبة:", ver_ed)
+            v.addWidget(self.ds_field("إصدار اللعبة", ver_ed))
             note = QtWidgets.QLineEdit()
-            note.setPlaceholderText("اختياري: ملاحظة للاعبين (مثلاً: راجعت الحوار كاملاً)")
-            f.addRow("ملاحظة:", note)
-            v.addLayout(f)
+            note.setPlaceholderText("مثلاً: راجعت الحوار كاملاً")
+            v.addWidget(self.ds_field("ملاحظة للاعبين (اختيارية)", note))
             _tok, me = self.shared_token()
             mine = _shared_my_issue(ids, me) if me else None
             if mine:
-                v.addWidget(label("سيُحدَّث تعريبك السابق لهذه اللعبة (#%s) وتبقى تقييماته." % mine, "muted", True))
+                v.addWidget(label("سيُحدَّث تعريبك السابق لهذه اللعبة (#%s) وتبقى تقييماته." % mine, "setDesc", True))
             agree = QtWidgets.QCheckBox("أوافق على نشر هذا التعريب علناً باسم حسابي في GitHub")
             v.addWidget(agree)
-            err = label("", "muted", True)
-            v.addWidget(err)
-            bb = QtWidgets.QDialogButtonBox()
-            go = bb.addButton("مشاركة", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
-            bb.addButton("إلغاء", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
-            go.setEnabled(False)
-            agree.toggled.connect(go.setEnabled)
-            bb.rejected.connect(d.reject)
+            err = label("", None, True)
 
             def check():
                 key = ids[0] if ids else shared_id_from_url(link.text())
@@ -54730,8 +54732,9 @@ def qt_gui():
                     lib_set(p, shared_link=link.text().strip())
                 d.setProperty("key", key)
                 d.accept()
-            bb.accepted.connect(check)
-            v.addWidget(bb)
+            go = self.ds_dialog_buttons(d, v, "مشاركة", check, note=err)
+            go.setEnabled(False)
+            agree.toggled.connect(go.setEnabled)
             if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
                 return
             key, version, nt = d.property("key"), ver_ed.text().strip(), note.text()
@@ -58149,7 +58152,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 361), ('core/telemetry.py', 644), ('core/safe_archive.py', 900), ('core/arabic_text.py', 1047), ('engines/formats_basic.py', 1522), ('engines/renpy_qsp_formats.py', 2046), ('engines/rgss_formats.py', 2786), ('engines/twine_tyrano_godot_formats.py', 3992), ('engines/more_engines.py', 4381), ('engines/web_story.py', 5186), ('engines/gamemaker.py', 5411), ('engines/system4.py', 5991), ('engines/electron_js.py', 6412), ('engines/pgmmv.py', 6870), ('translation/translator.py', 7210), ('engines/presets_detect.py', 8174), ('engines/html_unreal_wolf.py', 8651), ('engines/godot_kirikiri.py', 10344), ('engines/artemis.py', 11166), ('engines/libgdx_java.py', 11492), ('platform/install_patches.py', 12179), ('engines/unity_infile.py', 13381), ('engines/fonts_live_hooks.py', 15356), ('engines/renpy_runtime.py', 17010), ('engines/renpy_web.py', 18015), ('translation/original_mode.py', 18119), ('translation/names_live_server.py', 18298), ('translation/controller.py', 18907), ('library/library.py', 19964), ('library/covers_sgdb.py', 20977), ('library/youtube.py', 22090), ('library/versions_discovery.py', 22232), ('library/stores.py', 22818), ('library/steam_agent.py', 23960), ('library/storage.py', 24138), ('library/downloads.py', 24330), ('library/steamcmd.py', 24958), ('library/dl_engine.py', 25271), ('library/game_versions.py', 25706), ('library/shops.py', 25884), ('runners/wine_nwjs.py', 26461), ('runners/wine_packages.py', 27433), ('runners/graphics.py', 27895), ('runners/wine_base.py', 28064), ('runners/steam_windows.py', 28182), ('runners/qsp_mkxp.py', 28888), ('runners/godot_runner.py', 30235), ('runners/love_nw_runner.py', 30377), ('runners/electron_runner.py', 30558), ('support/reports.py', 30675), ('support/fd_watch.py', 31490), ('launch/plan.py', 31578), ('launch/needs.py', 31802), ('launch/session.py', 31860), ('launch/profile.py', 31934), ('launch/fallback.py', 32047), ('engines/renpy_sdk_xunity.py', 32085), ('translation/arabize_game.py', 32535), ('screen/screen_core.py', 33008), ('ui/cli.py', 35229), ('ui/tk_gui.py', 35299), ('ui/design_tokens.py', 35864), ('ui/nav_map.py', 35913), ('ui/qt_config.py', 35944), ('ui/qt_start.py', 36461), ('ui/widgets_basic.py', 36650), ('ui/widgets_pages.py', 38647), ('bigscreen/big_shelf.py', 40501), ('ui/screen_overlay.py', 40819), ('ui/web_portal.py', 41678), ('ui/main_window.py', 41729), ('bigscreen/main_bigscreen.py', 42072), ('ui/main_library.py', 42214), ('ui/main_game_page.py', 43008), ('ui/main_game_layouts.py', 43944), ('ui/main_game_settings.py', 44074), ('ui/main_game_quality.py', 44185), ('ui/main_operations.py', 44350), ('ui/main_downloads.py', 45631), ('ui/main_game_update.py', 46326), ('ui/main_play.py', 46579), ('ui/launch_panel.py', 47495), ('ui/main_screen.py', 47584), ('update/main_update.py', 48265), ('ui/main_accounts_media.py', 48410), ('ui/main_stores.py', 49215), ('ui/main_shops.py', 50481), ('ui/main_web.py', 51150), ('ui/main_pages.py', 51419), ('ui/main_settings_extra.py', 52544), ('ui/main_nav.py', 53108), ('ui/main_jobs.py', 53353), ('ui/main_editor.py', 54153), ('ui/main_shared.py', 54533), ('bigscreen/gamepad.py', 54859), ('ui/qt_run.py', 56087), ('update/runtime_update.py', 56266), ('update/web_helper.py', 56506), ('update/sync.py', 57045), ('library/shared_library.py', 57275), ('update/icons.py', 57691), ('update/launch.py', 58153)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 365), ('core/telemetry.py', 648), ('core/safe_archive.py', 904), ('core/arabic_text.py', 1051), ('engines/formats_basic.py', 1526), ('engines/renpy_qsp_formats.py', 2050), ('engines/rgss_formats.py', 2790), ('engines/twine_tyrano_godot_formats.py', 3996), ('engines/more_engines.py', 4385), ('engines/web_story.py', 5190), ('engines/gamemaker.py', 5415), ('engines/system4.py', 5995), ('engines/electron_js.py', 6416), ('engines/pgmmv.py', 6874), ('translation/translator.py', 7214), ('engines/presets_detect.py', 8178), ('engines/html_unreal_wolf.py', 8655), ('engines/godot_kirikiri.py', 10348), ('engines/artemis.py', 11170), ('engines/libgdx_java.py', 11496), ('platform/install_patches.py', 12183), ('engines/unity_infile.py', 13385), ('engines/fonts_live_hooks.py', 15360), ('engines/renpy_runtime.py', 17014), ('engines/renpy_web.py', 18019), ('translation/original_mode.py', 18123), ('translation/names_live_server.py', 18302), ('translation/controller.py', 18911), ('library/library.py', 19968), ('library/covers_sgdb.py', 20981), ('library/youtube.py', 22094), ('library/versions_discovery.py', 22236), ('library/stores.py', 22822), ('library/steam_agent.py', 23964), ('library/storage.py', 24142), ('library/downloads.py', 24334), ('library/steamcmd.py', 24962), ('library/dl_engine.py', 25275), ('library/game_versions.py', 25710), ('library/shops.py', 25888), ('runners/wine_nwjs.py', 26465), ('runners/wine_packages.py', 27437), ('runners/graphics.py', 27899), ('runners/wine_base.py', 28068), ('runners/steam_windows.py', 28186), ('runners/qsp_mkxp.py', 28892), ('runners/godot_runner.py', 30239), ('runners/love_nw_runner.py', 30381), ('runners/electron_runner.py', 30562), ('support/reports.py', 30679), ('support/fd_watch.py', 31494), ('launch/plan.py', 31582), ('launch/needs.py', 31806), ('launch/session.py', 31864), ('launch/profile.py', 31938), ('launch/fallback.py', 32051), ('engines/renpy_sdk_xunity.py', 32089), ('translation/arabize_game.py', 32539), ('screen/screen_core.py', 33012), ('ui/cli.py', 35233), ('ui/tk_gui.py', 35303), ('ui/design_tokens.py', 35868), ('ui/nav_map.py', 35917), ('ui/qt_config.py', 35948), ('ui/qt_start.py', 36466), ('ui/widgets_basic.py', 36655), ('ui/widgets_pages.py', 38652), ('bigscreen/big_shelf.py', 40506), ('ui/screen_overlay.py', 40824), ('ui/web_portal.py', 41683), ('ui/main_window.py', 41734), ('bigscreen/main_bigscreen.py', 42077), ('ui/main_library.py', 42219), ('ui/main_game_page.py', 43013), ('ui/main_game_layouts.py', 43949), ('ui/main_game_settings.py', 44079), ('ui/main_game_quality.py', 44190), ('ui/main_operations.py', 44355), ('ui/main_downloads.py', 45636), ('ui/main_game_update.py', 46331), ('ui/main_play.py', 46584), ('ui/launch_panel.py', 47500), ('ui/main_screen.py', 47589), ('update/main_update.py', 48270), ('ui/main_accounts_media.py', 48415), ('ui/main_stores.py', 49199), ('ui/main_shops.py', 50462), ('ui/main_web.py', 51131), ('ui/main_pages.py', 51400), ('ui/main_dialogs.py', 52518), ('ui/main_settings_extra.py', 52564), ('ui/main_nav.py', 53128), ('ui/main_jobs.py', 53373), ('ui/main_editor.py', 54173), ('ui/main_shared.py', 54547), ('bigscreen/gamepad.py', 54862), ('ui/qt_run.py', 56090), ('update/runtime_update.py', 56269), ('update/web_helper.py', 56509), ('update/sync.py', 57048), ('library/shared_library.py', 57278), ('update/icons.py', 57694), ('update/launch.py', 58156)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
