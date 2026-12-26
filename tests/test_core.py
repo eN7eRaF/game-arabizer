@@ -913,11 +913,11 @@ class RenpyNamesInDialogue(unittest.TestCase):
         import types
         fn, asked, amap = self._names({"ava": "Ava", "mc": types.SimpleNamespace(name="Tyler"), "day": 3,
                                        "path": "images/a.png", "jasper": "Jasper"},
-                                      {"Ava": "أنتَ مُحَقّقٌ.", "Jasper": "أمي", "\x01Tyler": "تايلر"},
+                                      {"Ava": "أنتَ مُحَقّقٌ.", "Jasper": "أمي", "\x02Tyler": "تايلر", "\x01Ava": "افا"},
                                       live={"Ava": "آفا", "Jasper": "جاسبر"})
         self.assertEqual(fn("زوجها [ava] و[mc] و[jasper]"), "زوجها آفا وتايلر وجاسبر")
         self.assertEqual(asked, ["Ava", "Jasper"])  # المحفوظ بمفتاح الأسماء لا يُسأل عنه
-        self.assertEqual((amap["Ava"], amap["Jasper"], amap["\x01Ava"]), ("آفا", "جاسبر", "آفا"))  # لوحة الاسم تُصحَّح
+        self.assertEqual((amap["Ava"], amap["Jasper"], amap["\x02Ava"]), ("آفا", "جاسبر", "آفا"))  # لوحة الاسم تُصحَّح
         self.assertEqual(fn("[ava] مع [jasper]"), "آفا مع جاسبر")
         self.assertEqual(asked, ["Ava", "Jasper"])
         self.assertEqual(fn("اليوم [day] في [[ava] و[missing] و[path] و[ava!u]"),
@@ -969,6 +969,29 @@ class NameWrittenInArabic(unittest.TestCase):
         self.assertEqual(calls, ["Jasper", "Mr. Jasper", "Bella", "Hope", "Mr. Hope"])
         srv.memory["Jasper"] = "أمي"  # ترجمة عامة خاطئة محفوظة: لا تؤثر
         self.assertEqual(srv.name("Jasper"), "جاسبر")
+
+    def test_spelled_as_the_game_translation_spells_it(self):
+        """تقرير Best Mom (5.150.3): «اسم الشخصية آفا تظهر افا» — ترجمة اللعبة كتبته «آفا» («الافتراضي: آفا») وخدمة
+        الأسماء أخذت كتابة Google «افا». الاسم يُكتب كما كتبته ترجمات اللعبة نفسها، وGoogle لما لم يرد فيها."""
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        with open(os.path.join(g, "arabizer_ar.json"), "w", encoding="utf-8") as f:
+            json.dump({"What is her name?(Default: Ava)": "ما هو اسمها؟ (الافتراضي: آفا)",
+                       "Ava Adams smiled.": "ابتسمت آفا أدامز.", "Ava left with Tyler.": "غادرت افا مع تايلر.",
+                       "Ava": "أنتَ مُحَقّقٌ.", "[ava] is here": "أمي هنا", "\x01Ava": "افا",
+                       "Lavation day": "يوم الغسيل"}, f, ensure_ascii=False)
+        self.assertEqual(APP.name_spelling_in_game("Ava", g), "آفا")
+        self.assertEqual(APP.name_spelling_in_game("Tyler", g), "تايلر")
+        self.assertIsNone(APP.name_spelling_in_game("Bella", g))
+        self.assertIsNone(APP.name_spelling_in_game("Ava", os.path.join(g, "missing")))
+
+        class T(object):
+            provider, source_lang, glossary = "google", "en", []
+        srv = APP.LiveServer(lambda: T())
+        with mock.patch.object(APP.Translator, "_google", lambda tr, q: {"Ava": "افا", "Bella": "بيلا"}[q]):
+            self.assertEqual(srv.name("Ava", g), "آفا")
+            self.assertEqual(srv.name("Bella", g), "بيلا")
+            self.assertEqual(srv.name("Ava"), "افا")  # لعبة أخرى لم تكتبه: كتابة Google
 
     def test_saved_nonsense_labels_leave_the_game_file(self):
         mem = {"Ava": "أنتَ مُحَقّقٌ.", "Tyler": "أخبرني.", "Start": "ابدأ", "He left.": "غادر."}
@@ -8725,6 +8748,38 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertTrue(ok("Party", "الفريق") and ok("Phoenix Down", "ريشة العنقاء") and ok("Save", "حفظ اللعبة"))
         self.assertFalse(ok("Ava", "أنتَ مُحَقّقٌ.") or ok("Tyler", "أخبرني.") or ok("Ed", "واحد اثنان ثلاثة أربعة"))
         self.assertTrue(ok("Are you sure?", "هل أنت متأكد؟") and ok("He left quietly.", "غادر بهدوء."))  # ليست عناوين
+
+    def test_saved_wrong_labels_are_translated_again_once(self):
+        """تقرير Best Mom: اختياران مختلفان («Check your tits» و«Check your ass») بترجمة واحدة محفوظة من قبل.
+        الترجمة المحفوظة لا تُصحَّح بإصلاح المترجم وحده: عنوانان يختلفان في كلمة ولهما ترجمة واحدة، أو عنوان صار
+        جملة، يُترجمان من جديد مرة واحدة. المترادفات (ترتيب آخر للكلمات، تصريف) لا تُمس، ولا ما صحّحه اللاعب بيده."""
+        mem = {"Check your tits": "تفحص مؤخرتك", "Check your ass": "تفحص مؤخرتك", "Ava": "أنتَ مُحَقّقٌ.",
+               "Leave open the door": "اترك الباب مفتوحا", "Leave the door open": "اترك الباب مفتوحا",
+               "Skip": "تخطي", "Skipping": "تخطي", "Peek": "إلقاء نظرة", "Peek in": "إلقاء نظرة",
+               "Back": "رجوع", "Return": "رجوع", "He checked your work.": "تفحص مؤخرتك"}
+        self.assertEqual(sorted(APP.label_redo(mem)), ["Ava", "Check your ass", "Check your tits"])
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        proj = APP.Project()
+        proj.files = [{"path": root, "root": root, "handler": None, "entries": [(str(i), k) for i, k in enumerate(mem)]}]
+        proj.memory = dict(mem)
+        self.assertEqual(sorted(proj.missing()), ["Ava", "Check your ass", "Check your tits"])
+        APP.manual_mark(root, {"Check your ass": "تفحص مؤخرتك"})  # اللاعب كتبها بيده: تبقى
+        self.assertEqual(sorted(proj.missing()), ["Ava", "Check your tits"])
+        APP._local_ctx_model = lambda: ""
+
+        class CB(object):
+            stop = threading.Event()
+            status = log = staticmethod(lambda *a: None)
+            progress = staticmethod(lambda *a: None)
+        with mock.patch.object(APP.Translator, "_google", lambda tr, q: "\n".join("جديد " + x for x in q.split("\n"))):
+            APP.translate_project(proj, {"provider": "google"}, CB(), draft_root=root)
+        self.assertEqual(proj.memory["Check your tits"], "جديد Check your tits")
+        self.assertEqual(proj.memory["Check your ass"], "تفحص مؤخرتك")
+        self.assertEqual(proj.missing(), [])
+        proj.memory["Check your tits"] = "تفحص مؤخرتك"  # عادت كما كانت بعد إعادة الترجمة: مترادفان فعلاً، لا نكرر
+        APP.label_checked_add([("Check your tits", "تفحص مؤخرتك")])
+        self.assertEqual(proj.missing(), [])
 
     def test_no_local_model_stays_google(self):
         APP._local_ctx_model = lambda: ""

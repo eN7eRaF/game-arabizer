@@ -562,6 +562,7 @@ def translate_project(proj, cfg, cb, todo=None, draft_root=None):
         cb.status("جاري ترجمة %d نص... (يمكنك الإيقاف في أي وقت، وما تُرجم يُحفظ)" % len(todo))
         res, errs = make_translator(cfg, draft_root).translate(todo, progress=cb.progress, stop=cb.stop)
     proj.memory.update(res)
+    label_checked_add((s, t) for s, t in res.items() if _is_short_ui(s))
     for s, e in errs[:10]:
         cb.log("  ✘ %s → %s" % (s[:50], friendly_error(e)))
     if len(errs) > 10:

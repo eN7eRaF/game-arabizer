@@ -114,11 +114,16 @@ class Project:
 
     def missing(self):
         # ترجمة لا تحتوي أي حرف عربي (نُسخت كما هي) تُعدّ غير مترجمة، فتُترجم من جديد
-        return [s for s in self.sources()
+        src = self.sources()
+        root = next((f.get("root") for f in self.files if f.get("root")), None)
+        mine = manual_load(root) if root else {}
+        redo = set(s for s in label_redo(self.memory, src) if s not in mine)  # عنوان بترجمة محفوظة لا تصلح له
+        return [s for s in src
                 if not self.memory.get(s) or (not has_arabic(self.memory[s]) and _has_words(s)
                                               and known_ui(s) != self.memory[s])  # MP يبقى MP عمداً
                 or not code_intact(s, self.memory[s])  # ترجمة غيّرت الكود: تُعاد
-                or english_as_name(s, self.memory[s])]  # You ← «يو»: تُعاد
+                or english_as_name(s, self.memory[s])  # You ← «يو»: تُعاد
+                or s in redo]
 
     def save_memory(self, path):
         _write_text(path, json.dumps({"app": "GameArabizer", "version": VERSION, "memory": self.memory},

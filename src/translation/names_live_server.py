@@ -307,11 +307,37 @@ def name_tr_plausible(src, ar):
     return first and hit * 3 >= len(lat) * 2 and len(arc) <= len(lat) + 2
 
 
+_NAME_AR_WORD = re.compile("[\u0621-\u064A\u066E-\u06D3]+")
+
+
+def name_spelling_in_game(name, game_dir):
+    """كيف كتبت ترجمات اللعبة نفسها هذا الاسم؟ (Ava ← «آفا» في «الافتراضي: آفا»). الأكثر وروداً، ثم الأسبق.
+    اسم واحد بكتابة واحدة في اللعبة كلها، لا كتابة لكل مصدر (تقرير Best Mom: آفا في جملة و«افا» في أخرى)."""
+    try:
+        with open(os.path.join(game_dir, "arabizer_ar.json"), encoding="utf-8") as f:
+            mem = json.load(f)
+    except Exception:  # noqa
+        return None
+    rx = re.compile(r"(?<![A-Za-z\[])" + re.escape(name) + r"(?![A-Za-z\]])")
+    count = {}
+    for k, v in mem.items():
+        if k[:1] in "\x01\x02" or k.strip() == name or not isinstance(v, str) or not rx.search(k):
+            continue
+        for w in _NAME_AR_WORD.findall(v):
+            for cand in (w, w[1:] if w[:1] in "وبلفك" else ""):  # «وآفا»، «لآفا»
+                if cand and name_tr_plausible(name, cand):
+                    count[cand] = count.get(cand, 0) + 1
+                    break
+    return max(count, key=count.get) if count else None  # max يعيد الأسبق عند التساوي
+
+
 def renpy_safe_memory(memory):
     out = {}
     for k, v in (memory or {}).items():
         r = repair_interp(k, v)
-        if r and (k[:1] == "\x01" or short_label_tr_ok(k, r)):  # عنوان «تُرجم» جملة: يُعاد طلبه أثناء اللعب
+        if k[:1] == "\x01":  # مفتاح أسماء 5.150.3 (كتابة Google وحدها): أُبدل بـ \x02
+            continue
+        if r and (k[:1] == "\x02" or short_label_tr_ok(k, r)):  # عنوان «تُرجم» جملة: يُعاد طلبه أثناء اللعب
             out[k] = r
     return out
 
@@ -531,12 +557,16 @@ class LiveServer:
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
 
-    def name(self, text):
+    def name(self, text, game_dir=None):
         """اسم شخصية (قيمة متغير في حوار Ren'Py، أو ما كتبه اللاعب) مكتوباً بالعربية، أو None إن لم نتأكد.
         يُسأل عنه وحده، بلا النموذج المحلي ولا الترجمات المحفوظة: تلك أعطت Jasper ← «أمي» (تقرير Best Mom)."""
         t = (text or "").strip()
         if not t or len(t) > 40 or len(t.split()) > 3 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]*", t):
             return None
+        if game_dir and not is_kin(t):
+            ar = name_spelling_in_game(t, game_dir)
+            if ar:
+                return ar
         key = "\x01" + t
         with self.lock:
             got = self.memory.get(key)
@@ -625,7 +655,7 @@ class LiveServer:
                 if u.path == "/ping":
                     body, code = b"ok", 200
                 elif u.path == "/name":
-                    nm = srv.name(text)
+                    nm = srv.name(text, (qs.get("dir") or [None])[0])
                     body, code = (nm or "").encode("utf-8"), (200 if nm else 404)
                 elif live_skip_text(text):
                     body, code = text.encode("utf-8"), 200

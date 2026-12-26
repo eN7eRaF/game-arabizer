@@ -456,6 +456,66 @@ def short_label_tr_ok(src, tr):
     return bool(t) and t[-1] not in ".!?؟…" and len(t.split()) <= len(src.split()) + 2
 
 
+_LABEL_STOP = {"the", "a", "an", "to", "in", "on", "of", "up", "out", "at", "it", "is", "for", "and", "with"}
+_LABEL_CHECKED = [None]
+
+
+def _label_checked_path():
+    return os.path.join(CACHE_DIR, "label_checked.json")
+
+
+def _label_checked():
+    if _LABEL_CHECKED[0] is None:
+        try:
+            _LABEL_CHECKED[0] = set(json.load(open(_label_checked_path(), encoding="utf-8")))
+        except Exception:  # noqa
+            _LABEL_CHECKED[0] = set()
+    return _LABEL_CHECKED[0]
+
+
+def label_checked_add(pairs):
+    """عناوين تُرجمت الآن: ترجمتها هذه لا تُعاد مراجعتها (وإلا أُعيدت ترجمة المترادفات في كل تعريب)."""
+    c, n = _label_checked(), 0
+    for src, tr in pairs:
+        k = "%s\t%s" % (src, (tr or "").strip())
+        if tr and k not in c:
+            c.add(k)
+            n += 1
+    if n:
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            with open(_label_checked_path() + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(sorted(c), f, ensure_ascii=False)
+            os.replace(_label_checked_path() + ".tmp", _label_checked_path())
+        except OSError:
+            pass
+
+
+def _label_words(s):
+    return frozenset(w[:4] for w in re.findall(r"[a-z0-9]+", s.lower()) if w not in _LABEL_STOP)
+
+
+def label_redo(memory, sources=None):
+    """عناوين قصيرة ترجمتها المحفوظة لا تصلح: صارت جملة، أو عنوانان يختلفان في كلمة لهما ترجمة واحدة
+    («Check your tits» و«Check your ass»، تقرير Best Mom: اختياران بالنص نفسه). تُترجم من جديد مرة واحدة.
+    ترتيب آخر للكلمات أو تصريف آخر (Skip/Skipping) ليس اختلافاً، والعبارات الثابتة (Back/Return) لها قاموسها."""
+    checked, groups, out = _label_checked(), {}, []
+    for s in (memory if sources is None else sources):
+        t = memory.get(s)
+        if not isinstance(t, str) or not t.strip() or not _is_short_ui(s) or known_ui(s) is not None \
+                or "%s\t%s" % (s, t.strip()) in checked:
+            continue
+        if not short_label_tr_ok(s, t):
+            out.append(s)
+        else:
+            groups.setdefault(t.strip(), []).append(s)
+    for ss in groups.values():
+        keys = {_label_words(s) for s in ss}
+        if any(a - b and b - a for a in keys for b in keys):
+            out.extend(ss)
+    return out
+
+
 _LOCAL_CTX = {"t": -1e9, "m": ""}
 
 
