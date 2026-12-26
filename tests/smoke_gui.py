@@ -2864,6 +2864,12 @@ def drive():
             "التنقل خرج من منطقة المؤشر وفيها عنصر في نفس الاتجاه"
         w.open_game(rpgm)  # صفحة لعبة داخل الشاشة الكبيرة (سبب توقف 5.60.0)
         yield 800
+        # قائمة اللعبة لها زر واحد («خيارات»): زر «الإعدادات» الكبير كان يفتح القائمة نفسها (طلب المستخدم على ستيم دك)
+        _acts = [b_.text().strip() for b_ in w.findChildren(QtWidgets.QPushButton)
+                 if b_.objectName() in ("bigAct", "bigActMain") and b_.isVisible()]
+        assert len(_acts) == 3 and "الإعدادات" not in _acts, "أزرار صفحة اللعبة الكبيرة: %s" % _acts
+        assert sum(1 for b_ in w.findChildren(QtWidgets.QPushButton)
+                   if b_.isVisible() and b_.text().strip() == "خيارات") == 1, "زر «خيارات» ليس واحداً"
         pad.direction(0, 1)
         yield 150
         pad.back()

@@ -645,6 +645,28 @@ def names_in_texts(texts, min_count=3, limit=40):
     return out[:limit]
 
 
+_TERM_RE = re.compile(r"[A-Z][A-Za-z'’\-]+(?: (?:of|the|[A-Z0-9][A-Za-z0-9'’\-]*)){1,3}")
+
+
+def game_terms(texts, limit=300):
+    """مصطلحات اللعبة: نص قائم بذاته من كلمتين إلى أربع بحروف كبيرة (اسم مكان، وحش، مهارة، مهمة: «Noble Bird Bar»،
+    «Frost Bear») ويرد كما هو داخل جملة أخرى. يُكتب في الجمل بترجمته هو، لا كما يخمّنه المترجم في كل جملة
+    (تقرير Niplheim's Hunter: اللوحة «بار الطيور نبيل» والحوار «[Noble الطيور Bar]» و«شريط الطيور النبيل»)."""
+    cand = {}
+    for t in texts:
+        k = (t or "").strip()
+        if 5 <= len(k) <= 40 and _TERM_RE.fullmatch(k) and known_ui(k) is None and not is_kin(k):
+            cand.setdefault(k, 0)
+    if not cand:
+        return []
+    rx = re.compile(r"(?<![\w])(" + "|".join(re.escape(k) for k in sorted(cand, key=len, reverse=True)) + r")(?![\w])")
+    for t in texts:
+        if t and len(t) <= 4000 and t.strip() not in cand:
+            for k in set(rx.findall(t)):
+                cand[k] += 1
+    return [k for k, c in sorted(cand.items(), key=lambda kv: (-kv[1], kv[0])) if c][:limit]
+
+
 def find_names(info, proj=None):
     """أسماء الشخصيات حسب المحرك (الممثلون، أسماء المتحدثين، Character في Ren'Py...)."""
     eng, out = info.get("engine"), []
@@ -790,6 +812,36 @@ def _ensure_names(info, proj, cfg, cb=None):
         names_save(info["root"], pairs)
         if cb and tr:
             cb.log("أسماء الشخصيات: " + "، ".join("%s ← %s" % (n, tr[n]) for n in new if tr.get(n))[:400])
+    return _ensure_terms(info, proj, cfg, pairs, cb)
+
+
+def _ensure_terms(info, proj, cfg, pairs, cb=None):
+    """مصطلحات اللعبة (game_terms) تُثبَّت مع الأسماء: ترجمتها القائمة بذاتها هي ما يُكتب في كل جملة تذكرها."""
+    have = {a for a, _ in pairs}
+    terms = [t for t in game_terms(proj.sources()) if t not in have] if proj else []
+    if not terms:
+        return pairs
+    ok = lambda v: bool(v) and has_arabic(v) and "\n" not in v and not TOKEN_RE.search(v) and len(v) <= 60  # noqa: E731
+    tr = {t: proj.memory[t].strip() for t in terms if ok(proj.memory.get(t))}
+    left = [t for t in terms if t not in tr]
+    if left:
+        if cb:
+            cb.status("تثبيت مصطلحات اللعبة (%d) لتُكتب بطريقة واحدة..." % len(left))
+        try:
+            res, _errs = make_live_translator(cfg, info["root"]).translate(left)
+        except Exception:  # noqa
+            res = {}
+        tr.update({t: v.strip() for t, v in res.items() if ok(v)})
+        proj.memory.update({t: tr[t] for t in left if t in tr})
+    add = [[t, tr[t]] for t in terms if t in tr]
+    if add:
+        pairs = pairs + add
+        names_save(info["root"], pairs)
+        own = {t: proj.memory.get(t) for t, _ in add}
+        names_retranslate(info["root"], proj, [t for t, _ in add], cb)
+        proj.memory.update({t: v for t, v in own.items() if v})  # المصطلح نفسه مترجم: الجمل حوله هي التي تُعاد
+        if cb:
+            cb.log("مصطلحات اللعبة: " + "، ".join("%s ← %s" % (a, b) for a, b in add)[:400])
     return pairs
 
 
