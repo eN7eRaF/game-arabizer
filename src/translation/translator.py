@@ -502,7 +502,10 @@ def label_redo(memory, sources=None):
     checked, groups, out = _label_checked(), {}, []
     for s in (memory if sources is None else sources):
         t = memory.get(s)
+        # عنوان من كلمات فقط: سطر حوار قصير بين علامتي تنصيص ("Yeah." و"That's right.") ليس عنواناً، وتشابه
+        # ترجمته مع غيره طبيعي (على ترجمات Niplheim's Hunter عُدّ 146 سطراً من هذا النوع قبل هذا الشرط)
         if not isinstance(t, str) or not t.strip() or not _is_short_ui(s) or known_ui(s) is not None \
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9' \-]*", s.strip()) \
                 or "%s\t%s" % (s, t.strip()) in checked:
             continue
         if not short_label_tr_ok(s, t):

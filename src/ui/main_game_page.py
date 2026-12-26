@@ -285,7 +285,7 @@ def open_game_build(self, p):
         B["parts"] = tr
     total, done = e.get("total") or 0, e.get("done") or 0
     self.big_play = None
-    if BIGMODE["on"]:  # الشاشة الكبيرة: أربعة أزرار كبيرة أعلى الصفحة (العب، عرّب، حسّن، الإعدادات)
+    if BIGMODE["on"]:  # الشاشة الكبيرة: ثلاثة أزرار كبيرة أعلى الصفحة (العب، عرّب، حسّن). قائمة اللعبة من زر «خيارات» و☰ فقط
         act = QtWidgets.QHBoxLayout()
         act.setSpacing(16)
         running_ = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
@@ -308,12 +308,6 @@ def open_game_build(self, p):
         br.setEnabled(exists and tone != "plain")
         br.clicked.connect(lambda *_: self.ai_refine_ask(p))
         act.addWidget(br)
-        bs = QtWidgets.QPushButton(" الإعدادات")
-        bs.setObjectName("bigAct")
-        bs.setIcon(make_icon("settings", colors["text"], 28))
-        bs.clicked.connect(lambda *_, bs=bs: self.build_game_menu(p, lib_get(p) or e).popup(
-            bs.mapToGlobal(QtCore.QPoint(0, bs.height()))))
-        act.addWidget(bs)
         act.addStretch(1)
         v.addLayout(act)
     if not exists:

@@ -821,6 +821,51 @@ class ProtonOverride(unittest.TestCase):
             APP.IS_LINUX = old
 
 
+class GameTermsOneSpelling(unittest.TestCase):
+    """تقرير Niplheim's Hunter (5.150.3، «جزء من النص لا يعرب»): اسم المكان «Noble Bird Bar» مترجم وحده «بار الطيور
+    نبيل»، وفي الحوار «[Noble الطيور Bar]» و«شريط الطيور النبيل» و«الحانة النبيل الطيور»: المترجم يخمّنه في كل جملة.
+    مصطلح اللعبة (نص قائم بذاته بحروف كبيرة يرد داخل جمل) يُثبَّت بترجمته هو في كل جملة."""
+    SRC = ["Noble Bird Bar", "Frost Bear", "Magma Golem", "Options", "Save Game", "Azel", "Blue Potion",
+           "The sign says this place's called the \\c[1][Noble Bird Bar]\\c[0].",
+           "We should head to this Noble Bird Bar.", "Hunt Frost Bear was added!", "A noble bird sat at the bar."]
+
+    def test_terms_are_titles_used_inside_sentences(self):
+        self.assertEqual(APP.game_terms(self.SRC), ["Noble Bird Bar", "Frost Bear"])
+        self.assertEqual(APP.game_terms(["Save Game", "Please Save Game now"]), ["Save Game"])
+        self.assertEqual(APP.game_terms(["Noble Bird Bar", "nothing here"]), [])
+
+    def test_term_is_written_its_own_way_in_every_sentence(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        proj = APP.Project()
+        proj.files = [{"path": root, "root": root, "handler": None,
+                       "entries": [(str(i), k) for i, k in enumerate(self.SRC)]}]
+        proj.memory = {"Noble Bird Bar": "بار الطيور نبيل",
+                       self.SRC[7]: "تقول اللافتة أن هذا المكان يسمى \\c[1][Noble الطيور Bar]\\c[0].",
+                       self.SRC[8]: "يجب أن نتوجه إلى شريط الطيور النبيل هذا.",
+                       self.SRC[10]: "جلس طائر نبيل عند الحانة.", "Options": "خيارات"}
+        cfg = {"provider": "google", "auto_names": True}
+        echo = lambda tr, q: "\n".join("ع " + x for x in q.split("\n"))  # noqa: E731
+        with mock.patch.object(APP, "transliterate_names", lambda names, cfg_: {}), \
+                mock.patch.object(APP, "_local_ctx_model", lambda: ""), \
+                mock.patch.object(APP.Translator, "_google", echo):
+            pairs = APP.ensure_names({"root": root, "engine": "wolf"}, proj, cfg)
+            self.assertIn(["Noble Bird Bar", "بار الطيور نبيل"], pairs)
+            self.assertIn("Frost Bear", [a for a, _ in pairs])  # لم يكن مترجماً: تُرجم وحده ثم ثُبّت
+            self.assertEqual(proj.memory["Noble Bird Bar"], "بار الطيور نبيل")
+            self.assertNotIn(self.SRC[7], proj.memory)  # الجمل التي تذكره تُعاد
+            self.assertNotIn(self.SRC[8], proj.memory)
+            self.assertIn(self.SRC[10], proj.memory)  # «noble bird» بحروف صغيرة: جملة أخرى
+            out, errs = APP.make_translator(cfg, root).translate([self.SRC[7], self.SRC[8], self.SRC[9]])
+        self.assertEqual(errs, [])
+        self.assertIn("\\c[1][بار الطيور نبيل]\\c[0]", out[self.SRC[7]])
+        self.assertIn("بار الطيور نبيل", out[self.SRC[8]])
+        self.assertIn(dict(pairs)["Frost Bear"], out[self.SRC[9]])
+        n = len(APP.names_load(root))
+        APP.ensure_names({"root": root, "engine": "wolf"}, proj, cfg)
+        self.assertEqual(len(APP.names_load(root)), n)  # مرة واحدة
+
+
 class RenpyFontGroupDialogue(unittest.TestCase):
     """تقرير My Futa Family (Ren'Py 8.2.3، «مشكلة في الترتيب»): خط الحوار FontGroup (NotoSans للاتينية والمسافة،
     وغيره للباقي)، فيقطّع Ren'Py الجملة العربية كلمةً كلمة ويرتّب كل قطعة وحدها: كلمات مقلوبة الترتيب بلا مسافات."""
@@ -8756,7 +8801,8 @@ class ShortUiToLocalModel(unittest.TestCase):
         mem = {"Check your tits": "تفحص مؤخرتك", "Check your ass": "تفحص مؤخرتك", "Ava": "أنتَ مُحَقّقٌ.",
                "Leave open the door": "اترك الباب مفتوحا", "Leave the door open": "اترك الباب مفتوحا",
                "Skip": "تخطي", "Skipping": "تخطي", "Peek": "إلقاء نظرة", "Peek in": "إلقاء نظرة",
-               "Back": "رجوع", "Return": "رجوع", "He checked your work.": "تفحص مؤخرتك"}
+               "Back": "رجوع", "Return": "رجوع", "He checked your work.": "تفحص مؤخرتك",
+               '"Yeah."': '"صحيح."', '"That\'s right."': '"صحيح."', "(Definitely...!)": "(بالتأكيد...!)"}
         self.assertEqual(sorted(APP.label_redo(mem)), ["Ava", "Check your ass", "Check your tits"])
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, True)
