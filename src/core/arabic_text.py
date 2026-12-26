@@ -370,11 +370,14 @@ COLOR_RE = re.compile(r"\\[Cc]\[(\d+)\]")
 
 
 def _visual_colored(line, lead=""):
-    """عكس سطر فيه ألوان RPG Maker (\\C[n]) مع إبقاء كل لون على كلماته بعد العكس."""
+    """عكس سطر فيه ألوان (\\C[n] في RPG Maker، \\c[n] في WOLF) مع إبقاء كل لون على كلماته بعد العكس.
+    الرمز يُكتب بالحرف الذي كتبته اللعبة: WOLF لا يفهم الحرف الكبير فيعرضه نصاً."""
     m0 = None
     for m0 in COLOR_RE.finditer(lead or ""):
         pass
     base = m0.group(1) if m0 else None  # اللون الموروث في أول السطر
+    first = m0 or COLOR_RE.search(line)
+    code = "\\%s[%%s]" % (first.group(0)[1] if first else "C")
     segs, cur, pos = [], base, 0
     for m in COLOR_RE.finditer(line):
         segs.append((cur, line[pos:m.start()]))
@@ -387,11 +390,11 @@ def _visual_colored(line, lead=""):
             continue
         want = color if color is not None else (base or "0")
         if want != shown:
-            out.append("\\C[%s]" % want)
+            out.append(code % want)
             shown = want
         out.append(_visual_line(txt))
     if final is not None and final != shown:
-        out.append("\\C[%s]" % final)  # نعيد اللون الذي يتوقعه ما بعد السطر
+        out.append(code % final)  # نعيد اللون الذي يتوقعه ما بعد السطر
     return "".join(out)
 
 

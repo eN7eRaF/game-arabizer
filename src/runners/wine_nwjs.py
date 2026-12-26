@@ -949,8 +949,10 @@ def run_nwjs(root, nw):
     import subprocess
     import hashlib
     _nwjs_fix_manifest(root)
+    notes = []
     for jd in (os.path.join(root, "www", "js"), os.path.join(root, "js")):
         if install_rpgm_compat(jd):
+            rpgm_fix_helper_collisions(jd, notes.append)
             break
     prof = os.path.join(CACHE_DIR, "nwjs_profiles", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12])
     os.makedirs(prof, exist_ok=True)
@@ -964,6 +966,8 @@ def run_nwjs(root, nw):
     cmd = [nw, "--user-data-dir=" + prof, "--autoplay-policy=no-user-gesture-required",
            "--enable-logging=stderr", root]  # أخطاء JavaScript في اللعبة تظهر في السجل والتقرير
     lf.write("$ %s\n" % " ".join(cmd))
+    for note in notes:
+        lf.write("[arabizer] %s\n" % note)
     lf.flush()
     p = subprocess.Popen(cmd, cwd=root, stdout=lf, stderr=subprocess.STDOUT)
     p.arabizer_log = logp

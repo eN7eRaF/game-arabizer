@@ -42,6 +42,7 @@ library/dl_engine.py
 library/game_versions.py
 library/shops.py
 runners/wine_nwjs.py
+runners/rpgm_plugin_names.py
 runners/wine_packages.py
 runners/graphics.py
 runners/wine_base.py
