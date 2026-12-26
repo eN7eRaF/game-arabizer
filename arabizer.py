@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.150.0"
+VERSION = "5.150.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.150.1", "date": "2026-12-26", "rearabize": True, "items": [
+        "ألعاب WOLF (مثل Niplheim's Hunter): رموز الألوان كانت تظهر مكتوبة وسط الكلام («\\C[2]Blacksmith\\C[0]»). البرنامج كان يعيد كتابة الرمز بحرف كبير، وWOLF لا يفهم إلا الصغير. أعد تعريب اللعبة ليزول.",
+        "ألعاب RPG Maker (مثل False Idylls على ماك): كانت تتوقف عند الفتح برسالة «Cannot read properties of undefined (reading 'charAt')». السبب في ملفات اللعبة نفسها: إضافتان فيها تحملان اسماً داخلياً واحداً فتطغى إحداهما على الأخرى. البرنامج صار يكتشف ذلك قبل التشغيل ويصلحه، مع نسخة من الملف الأصلي بجانبه.",
+        "ألعاب Unity بنسخة المتصفح (مثل Amelia HoneySun): بدل «لم أتعرف على محرك هذه اللعبة» صار البرنامج يقول السبب: نصوصها محزومة في ملف لا يُعرَّب بعد، وطريق اللعب بالعربية الآن «ترجمة الشاشة».",
+    ]},
     {"v": "5.150.0", "date": "2026-12-26", "items": [
         "رسائل التأكيد والتنبيه كلها بشكل واحد: الفعل الأساسي بالذهبي و«إلغاء» هادئ، بألفاظ واحدة («موافق»، «إلغاء»)، وأيقونة مرسومة بلون المظهر بدل أيقونة النظام.",
         "المتاجر والمكتبة ومعالج دخول Steam تتبع المظهر الفاتح والداكن كاملاً: ألوان الحالات (نجح، فشل، جارٍ) من لغة التصميم.",
@@ -1425,11 +1430,14 @@ COLOR_RE = re.compile(r"\\[Cc]\[(\d+)\]")
 
 
 def _visual_colored(line, lead=""):
-    """عكس سطر فيه ألوان RPG Maker (\\C[n]) مع إبقاء كل لون على كلماته بعد العكس."""
+    """عكس سطر فيه ألوان (\\C[n] في RPG Maker، \\c[n] في WOLF) مع إبقاء كل لون على كلماته بعد العكس.
+    الرمز يُكتب بالحرف الذي كتبته اللعبة: WOLF لا يفهم الحرف الكبير فيعرضه نصاً."""
     m0 = None
     for m0 in COLOR_RE.finditer(lead or ""):
         pass
     base = m0.group(1) if m0 else None  # اللون الموروث في أول السطر
+    first = m0 or COLOR_RE.search(line)
+    code = "\\%s[%%s]" % (first.group(0)[1] if first else "C")
     segs, cur, pos = [], base, 0
     for m in COLOR_RE.finditer(line):
         segs.append((cur, line[pos:m.start()]))
@@ -1442,11 +1450,11 @@ def _visual_colored(line, lead=""):
             continue
         want = color if color is not None else (base or "0")
         if want != shown:
-            out.append("\\C[%s]" % want)
+            out.append(code % want)
             shown = want
         out.append(_visual_line(txt))
     if final is not None and final != shown:
-        out.append("\\C[%s]" % final)  # نعيد اللون الذي يتوقعه ما بعد السطر
+        out.append(code % final)  # نعيد اللون الذي يتوقعه ما بعد السطر
     return "".join(out)
 
 
@@ -8596,6 +8604,10 @@ def detect_game(folder):
         return res("custom", [], "هذا المجلد فيه ملف مضغوط فقط (%s)، واللعبة لم تُفك منه بعد.\n"
                                  "فكّه أولاً (انقر عليه مرتين في Finder، أو بـ The Unarchiver لملفات rar)، "
                                  "ثم أعد فحص اللعبة." % os.path.basename(arcs[0]))
+    if unity_webgl_dir(f):  # تقرير Amelia HoneySun: «لا تتعرّب، وش السالفة» — الجواب الصريح بدل «محرك غير معروف»
+        return res("custom", [], "لعبة Unity بنسخة المتصفح: تعمل من زر «تشغيل»، لكن نصوصها محزومة داخل ملف "
+                                 "Build/‎….data‎ بصيغة لا أعرّبها بعد، فلم أعدّل أي ملف.\n"
+                                 "للعب بالعربية الآن: «ترجمة الشاشة» من صفحة اللعبة.")
     return res("custom", [], "لم أتعرف على محرك هذه اللعبة، لذلك لم أعدّل أي ملف حفاظاً عليها.\n"
                          "تأكد أنك اخترت مجلد اللعبة الرئيسي (أو ملف ‎.app‎ على ماك).\n"
                          "ويمكنك تعريب ملفات نصوص محددة يدوياً من «إعدادات متقدمة ← فتح ملفات يدوياً».")
@@ -27515,8 +27527,10 @@ def run_nwjs(root, nw):
     import subprocess
     import hashlib
     _nwjs_fix_manifest(root)
+    notes = []
     for jd in (os.path.join(root, "www", "js"), os.path.join(root, "js")):
         if install_rpgm_compat(jd):
+            rpgm_fix_helper_collisions(jd, notes.append)
             break
     prof = os.path.join(CACHE_DIR, "nwjs_profiles", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12])
     os.makedirs(prof, exist_ok=True)
@@ -27530,6 +27544,8 @@ def run_nwjs(root, nw):
     cmd = [nw, "--user-data-dir=" + prof, "--autoplay-policy=no-user-gesture-required",
            "--enable-logging=stderr", root]  # أخطاء JavaScript في اللعبة تظهر في السجل والتقرير
     lf.write("$ %s\n" % " ".join(cmd))
+    for note in notes:
+        lf.write("[arabizer] %s\n" % note)
     lf.flush()
     p = subprocess.Popen(cmd, cwd=root, stdout=lf, stderr=subprocess.STDOUT)
     p.arabizer_log = logp
@@ -27537,6 +27553,113 @@ def run_nwjs(root, nw):
     return p
 
 
+# ---------------------------------------------------------------------------
+# إضافات RPG Maker المعمّاة: اسم عام واحد في ملفين
+# ---------------------------------------------------------------------------
+# أدوات التعمية (obfuscator.io) تعطي دوالها المساعدة أسماء عشوائية مثل _0x4c1e وتتركها في أعلى الملف. كل إضافات
+# RPG Maker تُحمَّل في صفحة واحدة، فأعلى الملف = اسم عام. إن خرج الاسم نفسه في ملفين طغى اللاحق على السابق:
+# في False Idylls (نسخة الماك) صار VisuMZ_0_CoreEngine ينادي مفكّك Norz_TimeAndChapter بدل قائمة نصوصه، فتوقفت
+# اللعبة عند الفتح بـ «reading 'charAt'». وإن كان التعريف const أو let أو class رفض المحرك الملف اللاحق كله.
+# هذه الأسماء خاصة بملفها (لا ملف آخر يعرفها)، فإعادة تسمية المكرر داخل الملف اللاحق لا تغيّر عمله.
+_JS_HELPER = r"_0x[0-9a-f]{3,}"
+_JS_TOP_TOKEN = re.compile(
+    r"//[^\n]*|/\*.*?\*/"
+    r"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`"
+    r"|(?<=[(,=:\[!&|?{};+\-*%<>~^])\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*"
+    r"|\b(function|var|let|const|class)\b\s*\*?\s*(" + _JS_HELPER + r")?\b"
+    r"|[{}()\[\],;]", re.S)
+_JS_NEXT_NAME = re.compile(r"\s*(" + _JS_HELPER + r")\b(?=\s*[=,;])")
+
+
+def js_top_level_names(text):
+    """الأسماء المعمّاة (_0x…) المعرَّفة في أعلى ملف JavaScript (خارج كل دالة وقوس): هي التي تصير أسماء عامة."""
+    names, depth, in_list = [], 0, False
+    for m in _JS_TOP_TOKEN.finditer(text):
+        tok = m.group(0)
+        if m.group(1):
+            if depth == 0:
+                if m.group(2):
+                    names.append(m.group(2))
+                in_list = m.group(1) in ("var", "let", "const")  # const a=1,b=2: كل ما بعد الفاصلة تعريف أيضاً
+            continue
+        if tok in ("{", "(", "["):
+            depth += 1
+        elif tok in ("}", ")", "]"):
+            depth = max(0, depth - 1)
+        elif depth == 0 and tok == ";":
+            in_list = False
+        elif depth == 0 and tok == "," and in_list:
+            nx = _JS_NEXT_NAME.match(text, m.end())
+            if nx:
+                names.append(nx.group(1))
+    return names
+
+
+def _rpgm_active_plugins(js_dir):
+    """ملفات الإضافات المفعّلة بترتيب تحميلها (من plugins.js)."""
+    try:
+        with open(os.path.join(js_dir, "plugins.js"), encoding="utf-8", errors="replace") as f:
+            t = f.read()
+    except OSError:
+        return []
+    out = []
+    for name in re.findall(r'"name"\s*:\s*"([^"\\]+)"\s*,\s*"status"\s*:\s*true', t):
+        p = os.path.join(js_dir, "plugins", name + ".js")
+        if os.path.isfile(p) and p not in out:
+            out.append(p)
+    return out
+
+
+def rpgm_fix_helper_collisions(js_dir, log=None):
+    """يعيد تسمية كل اسم معمّى عام تكرر في إضافة لاحقة (نسخة الأصل بجانبها .arabizer_orig).
+    يعيد [(الملف، الاسم القديم، الجديد، الملف الذي سبق إليه)]؛ قائمة فارغة = لا تكرار (وهو الغالب)."""
+    texts, owner, done = {}, {}, []
+    for p in _rpgm_active_plugins(js_dir):
+        try:
+            with open(p, "rb") as f:
+                t = f.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "_0x" in t:
+            texts[p] = t
+    taken = set()
+    for t in texts.values():
+        taken.update(re.findall(_JS_HELPER + r"\w*", t))
+    for p, t in texts.items():
+        clash = []
+        for name in dict.fromkeys(js_top_level_names(t)):
+            if name in owner:
+                clash.append(name)
+            else:
+                owner[name] = p
+        if not clash:
+            continue
+        new_t, renamed = t, []
+        for name in clash:
+            new, k = name + "_b", 0
+            while new in taken:
+                k += 1
+                new = "%s_b%d" % (name, k)
+            taken.add(new)
+            # الاسم كاملاً حيث يُستعمل متغيراً (لا خاصية بعد نقطة؛ «...الاسم» نشر وليس خاصية)
+            new_t = re.sub(r"(?<![\w$])(?:(?<!\.)|(?<=\.\.\.))" + re.escape(name) + r"(?![\w$])", new, new_t)
+            renamed.append((os.path.basename(p), name, new, os.path.basename(owner[name])))
+        try:
+            if not os.path.exists(p + ".arabizer_orig"):
+                with open(p + ".arabizer_orig", "wb") as f:
+                    f.write(t.encode("utf-8"))
+            with open(p + ".tmp", "wb") as f:
+                f.write(new_t.encode("utf-8"))
+            os.replace(p + ".tmp", p)
+        except OSError as e:
+            if log:
+                log("تعذر إصلاح تكرار أسماء الإضافة %s: %s" % (os.path.basename(p), e))
+            continue
+        done.extend(renamed)
+        if log:
+            for fn, old, new, other in renamed:
+                log("إضافة %s: الاسم %s مكرر مع %s، صار %s" % (fn, old, other, new))
+    return done
 # ================= حزم ويندوز للمشغّل المدمج (كما يفعل winetricks وCrossOver) =================
 # بعض الألعاب تحتاج مكتبات من Microsoft ليست في Wine (mfc140u، xactengine…)، وألعاب WOLF تعزف MIDI بمجموعة أصوات
 # gm.dls التي لا يشحنها Wine فتبقى صامتة. نعرف الناقص من ملفات اللعبة نفسها (جدول الاستيراد في exe/dll) أو من سجل Wine،
@@ -58320,7 +58443,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 371), ('core/telemetry.py', 654), ('core/safe_archive.py', 910), ('core/arabic_text.py', 1057), ('engines/formats_basic.py', 1532), ('engines/renpy_qsp_formats.py', 2056), ('engines/rgss_formats.py', 2796), ('engines/twine_tyrano_godot_formats.py', 4002), ('engines/more_engines.py', 4391), ('engines/web_story.py', 5196), ('engines/gamemaker.py', 5421), ('engines/system4.py', 6001), ('engines/electron_js.py', 6440), ('engines/pgmmv.py', 6898), ('translation/translator.py', 7238), ('engines/presets_detect.py', 8202), ('engines/html_unreal_wolf.py', 8679), ('engines/godot_kirikiri.py', 10401), ('engines/artemis.py', 11259), ('engines/libgdx_java.py', 11585), ('platform/install_patches.py', 12272), ('engines/unity_infile.py', 13474), ('engines/fonts_live_hooks.py', 15449), ('engines/renpy_runtime.py', 17103), ('engines/renpy_web.py', 18108), ('translation/original_mode.py', 18212), ('translation/names_live_server.py', 18391), ('translation/controller.py', 19000), ('library/library.py', 20057), ('library/covers_sgdb.py', 21070), ('library/youtube.py', 22183), ('library/versions_discovery.py', 22325), ('library/stores.py', 22925), ('library/steam_agent.py', 24067), ('library/storage.py', 24245), ('library/downloads.py', 24437), ('library/steamcmd.py', 25065), ('library/dl_engine.py', 25378), ('library/game_versions.py', 25813), ('library/shops.py', 25991), ('runners/wine_nwjs.py', 26568), ('runners/wine_packages.py', 27540), ('runners/graphics.py', 28002), ('runners/wine_base.py', 28171), ('runners/steam_windows.py', 28289), ('runners/qsp_mkxp.py', 28995), ('runners/godot_runner.py', 30342), ('runners/love_nw_runner.py', 30484), ('runners/electron_runner.py', 30665), ('support/reports.py', 30782), ('support/fd_watch.py', 31597), ('launch/plan.py', 31685), ('launch/needs.py', 31909), ('launch/session.py', 31967), ('launch/profile.py', 32041), ('launch/fallback.py', 32154), ('engines/renpy_sdk_xunity.py', 32192), ('translation/arabize_game.py', 32642), ('screen/screen_core.py', 33115), ('ui/cli.py', 35336), ('ui/tk_gui.py', 35406), ('ui/design_tokens.py', 35971), ('ui/nav_map.py', 36020), ('ui/qt_config.py', 36051), ('ui/qt_start.py', 36585), ('ui/widgets_basic.py', 36774), ('ui/widgets_pages.py', 38829), ('bigscreen/big_shelf.py', 40683), ('ui/screen_overlay.py', 41001), ('ui/web_portal.py', 41860), ('ui/main_window.py', 41911), ('bigscreen/main_bigscreen.py', 42256), ('ui/main_library.py', 42398), ('ui/main_game_page.py', 43191), ('ui/main_game_layouts.py', 44127), ('ui/main_game_settings.py', 44257), ('ui/main_game_quality.py', 44368), ('ui/main_operations.py', 44533), ('ui/main_downloads.py', 45814), ('ui/main_game_update.py', 46509), ('ui/main_play.py', 46762), ('ui/launch_panel.py', 47678), ('ui/main_screen.py', 47767), ('update/main_update.py', 48448), ('ui/main_accounts_media.py', 48593), ('ui/main_stores.py', 49377), ('ui/main_shops.py', 50630), ('ui/main_web.py', 51299), ('ui/main_pages.py', 51568), ('ui/main_dialogs.py', 52686), ('ui/main_settings_extra.py', 52732), ('ui/main_nav.py', 53296), ('ui/main_jobs.py', 53541), ('ui/main_editor.py', 54341), ('ui/main_shared.py', 54715), ('bigscreen/gamepad.py', 55030), ('ui/qt_run.py', 56258), ('update/runtime_update.py', 56437), ('update/web_helper.py', 56677), ('update/sync.py', 57216), ('library/shared_library.py', 57446), ('update/icons.py', 57862), ('update/launch.py', 58324)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 376), ('core/telemetry.py', 659), ('core/safe_archive.py', 915), ('core/arabic_text.py', 1062), ('engines/formats_basic.py', 1540), ('engines/renpy_qsp_formats.py', 2064), ('engines/rgss_formats.py', 2804), ('engines/twine_tyrano_godot_formats.py', 4010), ('engines/more_engines.py', 4399), ('engines/web_story.py', 5204), ('engines/gamemaker.py', 5429), ('engines/system4.py', 6009), ('engines/electron_js.py', 6448), ('engines/pgmmv.py', 6906), ('translation/translator.py', 7246), ('engines/presets_detect.py', 8210), ('engines/html_unreal_wolf.py', 8691), ('engines/godot_kirikiri.py', 10413), ('engines/artemis.py', 11271), ('engines/libgdx_java.py', 11597), ('platform/install_patches.py', 12284), ('engines/unity_infile.py', 13486), ('engines/fonts_live_hooks.py', 15461), ('engines/renpy_runtime.py', 17115), ('engines/renpy_web.py', 18120), ('translation/original_mode.py', 18224), ('translation/names_live_server.py', 18403), ('translation/controller.py', 19012), ('library/library.py', 20069), ('library/covers_sgdb.py', 21082), ('library/youtube.py', 22195), ('library/versions_discovery.py', 22337), ('library/stores.py', 22937), ('library/steam_agent.py', 24079), ('library/storage.py', 24257), ('library/downloads.py', 24449), ('library/steamcmd.py', 25077), ('library/dl_engine.py', 25390), ('library/game_versions.py', 25825), ('library/shops.py', 26003), ('runners/wine_nwjs.py', 26580), ('runners/rpgm_plugin_names.py', 27556), ('runners/wine_packages.py', 27663), ('runners/graphics.py', 28125), ('runners/wine_base.py', 28294), ('runners/steam_windows.py', 28412), ('runners/qsp_mkxp.py', 29118), ('runners/godot_runner.py', 30465), ('runners/love_nw_runner.py', 30607), ('runners/electron_runner.py', 30788), ('support/reports.py', 30905), ('support/fd_watch.py', 31720), ('launch/plan.py', 31808), ('launch/needs.py', 32032), ('launch/session.py', 32090), ('launch/profile.py', 32164), ('launch/fallback.py', 32277), ('engines/renpy_sdk_xunity.py', 32315), ('translation/arabize_game.py', 32765), ('screen/screen_core.py', 33238), ('ui/cli.py', 35459), ('ui/tk_gui.py', 35529), ('ui/design_tokens.py', 36094), ('ui/nav_map.py', 36143), ('ui/qt_config.py', 36174), ('ui/qt_start.py', 36708), ('ui/widgets_basic.py', 36897), ('ui/widgets_pages.py', 38952), ('bigscreen/big_shelf.py', 40806), ('ui/screen_overlay.py', 41124), ('ui/web_portal.py', 41983), ('ui/main_window.py', 42034), ('bigscreen/main_bigscreen.py', 42379), ('ui/main_library.py', 42521), ('ui/main_game_page.py', 43314), ('ui/main_game_layouts.py', 44250), ('ui/main_game_settings.py', 44380), ('ui/main_game_quality.py', 44491), ('ui/main_operations.py', 44656), ('ui/main_downloads.py', 45937), ('ui/main_game_update.py', 46632), ('ui/main_play.py', 46885), ('ui/launch_panel.py', 47801), ('ui/main_screen.py', 47890), ('update/main_update.py', 48571), ('ui/main_accounts_media.py', 48716), ('ui/main_stores.py', 49500), ('ui/main_shops.py', 50753), ('ui/main_web.py', 51422), ('ui/main_pages.py', 51691), ('ui/main_dialogs.py', 52809), ('ui/main_settings_extra.py', 52855), ('ui/main_nav.py', 53419), ('ui/main_jobs.py', 53664), ('ui/main_editor.py', 54464), ('ui/main_shared.py', 54838), ('bigscreen/gamepad.py', 55153), ('ui/qt_run.py', 56381), ('update/runtime_update.py', 56560), ('update/web_helper.py', 56800), ('update/sync.py', 57339), ('library/shared_library.py', 57569), ('update/icons.py', 57985), ('update/launch.py', 58447)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

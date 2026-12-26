@@ -821,6 +821,95 @@ class ProtonOverride(unittest.TestCase):
             APP.IS_LINUX = old
 
 
+class ColorCodeLetterCase(unittest.TestCase):
+    """تقرير Niplheim's Hunter (WOLF): ظهر «\\C[2]Blacksmith\\C[0]» حرفياً لأن العكس كتب رمز اللون بحرف كبير،
+    وWOLF لا يفهم إلا «\\c[n]». الرمز يُعاد بالحرف الذي كتبته اللعبة."""
+
+    def test_lowercase_codes_stay_lowercase(self):
+        out = APP.arabize("\\c[2]الحداد\\c[0] يفتح بابه", "reshape_reverse")
+        self.assertIn("\\c[2]", out)
+        self.assertNotIn("\\C[", out)
+
+    def test_uppercase_codes_stay_uppercase(self):
+        out = APP.arabize("\\C[2]الحداد\\C[0] يفتح بابه", "reshape_reverse")
+        self.assertIn("\\C[2]", out)
+        self.assertNotIn("\\c[", out)
+
+    def test_inherited_colour_keeps_the_line_letter(self):
+        out = APP.arabize("\\c[1]سطر أول\nسطر ثانٍ \\c[0]انتهى", "reshape_reverse")
+        self.assertNotIn("\\C[", out)
+
+
+class ObfuscatedPluginNames(unittest.TestCase):
+    """تقرير False Idylls (RPG Maker MZ، نسخة الماك): «Cannot read properties of undefined (reading 'charAt')».
+    إضافتان معمّاتان عرّفتا دالة عامة بالاسم نفسه (_0x4c1e): قائمة نصوص الأولى ومفكّك الثانية، فصارت الأولى
+    تنادي مفكّك الثانية. الأسماء المعمّاة خاصة بملفها، فنعيد تسمية المكرر في الملف اللاحق قبل التشغيل."""
+    A = ("const _0xaa01=_0xdec1;function _0xdec1(a,b){const arr=_0x4c1e();return _0xdec1=function(i,k){"
+         "return arr[i];},_0xdec1(a,b);}function _0x4c1e(){const d=['hello','world'];"
+         "_0x4c1e=function(){return d;};return _0x4c1e();}\n"
+         "var A_say=function(){const f=_0xaa01;return f(0)+' '+f(1);};\n")
+    B = ("function _0x4c1e(i,k){const arr=_0xb0b0();let v=arr[i];return v.charAt(0)+v.slice(1);}"
+         "function _0xb0b0(){const d=['time'];_0xb0b0=function(){return d;};return _0xb0b0();}\n"
+         "var B_say=function(){const f=_0x4c1e;return [..._0x4c1e(0)].join('');};\n")
+
+    def _game(self, files, off=()):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        js = os.path.join(d, "js")
+        os.makedirs(os.path.join(js, "plugins"))
+        rows = ['{"name":"%s","status":%s,"description":"","parameters":{}}' % (n, "false" if n in off else "true")
+                for n, _t in files]
+        _write(os.path.join(js, "plugins.js"), "var $plugins =\n[\n" + ",\n".join(rows) + "\n];\n")
+        for n, t in files:
+            _write(os.path.join(js, "plugins", n + ".js"), t)
+        return js
+
+    def _node(self, js, names, expr):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node غير موجود")
+        code = ("const vm=require('vm'),fs=require('fs');const c=vm.createContext({});"
+                "try{for(const n of %s)vm.runInContext(fs.readFileSync(%s+'/plugins/'+n+'.js','utf8'),c,{filename:n});"
+                "console.log(JSON.stringify(vm.runInContext(%s,c)));}catch(e){console.log('ERR '+e.message);}"
+                % (json.dumps(names), json.dumps(js), json.dumps(expr)))
+        return subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=60).stdout.strip()
+
+    def test_top_level_names_only(self):
+        t = ("// function _0xc0de(){}\nvar s='function _0x5717(){}';const _0xaaa1=1,_0xaaa2=2;let _0xaaa3;\n"
+             "function _0xf00d(){function _0x1ee7(){} const _0xdeed=1;}\n(function(){function _0xbeef(){}})();\n"
+             "class _0xc1a5{}\nvar re=/function _0x0bad\\(/;")
+        self.assertEqual(sorted(APP.js_top_level_names(t)),
+                         ["_0xaaa1", "_0xaaa2", "_0xaaa3", "_0xc1a5", "_0xf00d"])
+
+    def test_collision_is_renamed_in_the_later_plugin(self):
+        js = self._game([("First", self.A), ("Second", self.B)])
+        self.assertIn("charAt", self._node(js, ["First", "Second"], "A_say()"))  # الخطأ كما في التقرير
+        done = APP.rpgm_fix_helper_collisions(js)
+        self.assertEqual([(f, old) for f, old, _new, _other in done], [("Second.js", "_0x4c1e")])
+        self.assertEqual(_read(os.path.join(js, "plugins", "First.js")), self.A)  # الأول لا يُمس
+        self.assertEqual(_read(os.path.join(js, "plugins", "Second.js.arabizer_orig")), self.B)
+        fixed = _read(os.path.join(js, "plugins", "Second.js"))
+        self.assertNotIn("_0x4c1e(", fixed)
+        self.assertIn("_0xb0b0", fixed)  # ما لا يتكرر يبقى باسمه
+        self.assertEqual(self._node(js, ["First", "Second"], "[A_say(),B_say()]"), '["hello world","time"]')
+        self.assertEqual(APP.rpgm_fix_helper_collisions(js), [])  # مرة واحدة تكفي
+
+    def test_no_collision_touches_nothing(self):
+        other = self.B.replace("_0x4c1e", "_0x7e57")
+        nested = "var N=function(){function _0x4c1e(){return 1;}return _0x4c1e();};\n"  # داخل دالة: ليس اسماً عاماً
+        js = self._game([("First", self.A), ("Second", other), ("Third", nested), ("Off", self.B)], off=("Off",))
+        self.assertEqual(APP.rpgm_fix_helper_collisions(js), [])
+        self.assertEqual(sorted(os.listdir(os.path.join(js, "plugins"))), ["First.js", "Off.js", "Second.js", "Third.js"])
+
+    def test_same_const_twice_would_not_even_load(self):
+        a = "const _0xab12=function(){return 'a';};var A2=function(){return _0xab12();};\n"
+        b = "const _0xab12=function(){return 'b';};var B2=function(){return _0xab12();};\n"
+        js = self._game([("First", a), ("Second", b)])
+        self.assertIn("already been declared", self._node(js, ["First", "Second"], "A2()+B2()"))
+        self.assertEqual(len(APP.rpgm_fix_helper_collisions(js)), 1)
+        self.assertEqual(self._node(js, ["First", "Second"], "A2()+B2()"), '"ab"')
+
+
 class PluginCodesWithDigits(unittest.TestCase):
     """تقرير Miyuki-san: رموز فيها رقم قبل القوس (\\F1[..] \\MV2[150]) و\\N<الاسم> انكسرت وظهرت «N<Miyuki>1[150]»."""
     CODES = "\\N<Miyuki>\\F1[KENICHI_BASE_nobg]\\F2[bar_miyuki_01]\\M2[jump]\\MV2[150]\\AA[2]\\HC[-]"
@@ -6052,6 +6141,11 @@ class UnityWebGLLaunch(unittest.TestCase):
         how = APP.find_launch({"path": g, "engine": "custom"})
         self.assertEqual((how["kind"], how["target"], how.get("html_app")), ("nwjs", g, True))
         self.assertIsNone(APP.find_launch({"path": g, "engine": "custom", "native": False}))
+        info = APP.detect_game(g)  # «لا تتعرّب، وش السالفة»: السبب بالاسم لا «محرك غير معروف»
+        self.assertEqual((info["engine"], info["files"]), ("custom", []))
+        self.assertIn("Unity", info["note"])
+        self.assertIn("ترجمة الشاشة", info["note"])
+        self.assertNotIn("لم أتعرف", info["note"])
         os.remove(os.path.join(g, "Build", "HoneySun.loader.js"))  # صفحة HTML عادية فيها مجلد Build: ليست لعبة Unity
         os.remove(os.path.join(g, "Build", "HoneySun.wasm"))
         self.assertFalse(APP.unity_webgl_dir(g))
