@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.151.4"
+VERSION = "5.152.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.152.0", "date": "2026-12-27", "rearabize": True, "items": [
+        "تعريب ألعاب Unreal المشفّرة أثناء اللعب (مثل DRAGON QUEST III HD-2D Remake): صار النص العربي يظهر داخل اللعبة نفسها، متصلاً وباتجاه صحيح، في الحوار والقوائم. كانت الإضافة تعمل ولا تلتقط أي نص لأن محرك اللعبة معدّل؛ صار البرنامج يكتشف ذلك من ملف اللعبة ويصحّحه.",
+        "خط عربي داخل هذه الألعاب: خطوطها بلا حروف عربية، وملفاتها مشفّرة فلا تُعدَّل. صار البرنامج يضع خط Noto Naskh Arabic مكانها، مضبوطاً على مقاس خط اللعبة حتى لا يُقص النص ولا تتداخل السطور. يظهر من التشغيل الثاني بعد «إعادة التعريب»، لأن البرنامج يعرف خطوط اللعبة من أول تشغيل. الأرقام والكلمات الإنجليزية الباقية تظهر بالخط الجديد.",
+        "لعبة Unreal أوقف البرنامج إضافة ترجمتها بعد توقف قديم: «إعادة التعريب» تجرّبها مرة أخرى بالإعداد الجديد، وإن توقفت ثانية تبقى موقوفة.",
+    ]},
     {"v": "5.151.4", "date": "2026-12-26", "items": [
         "DRAGON QUEST III HD-2D Remake (وألعاب Unreal بمحرك معدّل مثلها): اللعبة كانت تتوقف عند الفتح مع إضافة الترجمة أثناء اللعب. السبب جزء من الإضافة لا نحتاجه، وصار يُطفأ، فتفتح اللعبة والإضافة معها. ظهور العربي داخل هذه اللعبة ما زال قيد العمل.",
         "ألعاب Steam المبنية بـ Unreal: بعد أن يوقف البرنامج إضافة الترجمة للعبة توقفت مرة، كان يعود فيوقفها في كل تشغيل حتى بعد «إعادة التعريب»، لأنه يحسب التوقف القديم جديداً. صار يحسب فقط توقفاً وقع بعد آخر تثبيت للإضافة.",
@@ -16676,23 +16681,34 @@ local function scan()
     end
 end
 
--- النصوص التي تضعها واجهات Blueprint تُلتقط لحظة وضعها
-for _, fn in ipairs({ "/Script/UMG.TextBlock:SetText", "/Script/UMG.RichTextBlock:SetText" }) do
-    pcall(RegisterHook, fn, function(self, txt)
+-- لا خطاف على SetText: UE4SS 3.0.1 لا يقرأ وسيط FText في الخطاف («push_textproperty: GetParam is not supported»)
+-- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. الفحص الدوري على خيط اللعبة هو الذي يعمل.
+LoopAsync(400, function()
+    ExecuteInGameThread(function() pcall(scan) end)
+    return false
+end)
+
+-- ملفات خطوط اللعبة (FontFace) تُكتب في fonts.txt: البرنامج يبني منها أرشيف الخط العربي حين لا يستطيع قراءة
+-- أرشيف اللعبة. مرتان: بعد البدء، وبعد دخول اللعب (خطوط تُحمَّل لاحقاً).
+local fontRuns = 0
+LoopAsync(20000, function()
+    fontRuns = fontRuns + 1
+    ExecuteInGameThread(function()
         pcall(function()
-            local s = txt:get():ToString()
-            if want(s) then
-                local t = tr(s)
-                if t and t ~= s then txt:set(FText(t)) end
+            local all, out, n = FindAllOf("FontFace"), {}, 0
+            if all then
+                for _, o in ipairs(all) do
+                    local ok, s = pcall(function() return o.SourceFilename:ToString() end)
+                    if ok and type(s) == "string" and s ~= "" then n = n + 1 out[n] = s end
+                end
+            end
+            if n > 0 then
+                local f = io.open(DIR .. "/fonts.txt", "wb")
+                if f then f:write(table.concat(out, "\n") .. "\n") f:close() end
             end
         end)
     end)
-end
-
--- وبقية النصوص (المكتوبة من C++ أو المترجمة لاحقاً) بفحص دوري على خيط اللعبة
-LoopAsync(1000, function()
-    ExecuteInGameThread(function() pcall(scan) end)
-    return false
+    return fontRuns >= 6
 end)
 print("[ArabizerLive] ready: " .. DIR .. "\n")
 """
@@ -17142,6 +17158,12 @@ def ue_live_profile_existing(root, log=lambda m: None):
 def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
+    e = lib_get(root) or {}
+    if e.get("ue4ss_crash") and e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off"):
+        # توقفت بإعداد أقدم مما نضبطه الآن (خطاف LoadMap، جدول الدوال): محاولة واحدة بالإعداد الجديد.
+        # ue4ss_profile يُكتب بعد التثبيت، فتوقف جديد يوقفها نهائياً كما كان. ما أوقفه اللاعب بيده (ue4ss_off) يبقى.
+        lib_set(root, ue4ss_crash=None)
+        log("Unreal: إضافة الترجمة أوقفت هذه اللعبة بإعداد أقدم — تُجرَّب مرة أخرى بالإعداد الجديد")
     if (lib_get(root) or {}).get("ue4ss_crash"):
         log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
             "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")
@@ -17190,6 +17212,8 @@ def install_unreal_live(info, log=print):
     except OSError:
         pass
     ue4ss_safe_profile(root, dll_dir, mods, log)
+    ue4ss_vtable_fix(root, b, dll_dir, log)
+    lib_set(root, ue4ss_profile=UE4SS_PROFILE_VER)
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
     if IS_LINUX:
         r = proton_dll_override(root, ["dwmapi"], log)
@@ -17236,6 +17260,11 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
+                    try:  # خطوط اللعبة عرفتها الإضافة الآن: أرشيف الخط العربي (لا يعيد البناء إن لم يتغير شيء)
+                        if os.path.isfile(os.path.join(md, "fonts.txt")) and not ue_fonts_readable(root):
+                            ue_live_fonts_pak(root, md, lambda m: None)
+                    except Exception:  # noqa — بلا إنترنت أو بلا fontTools: يُعاد في الدورة التالية
+                        pass
                     try:
                         size = os.path.getsize(miss)
                     except OSError:
@@ -17276,6 +17305,942 @@ def ue_live_loop(live, stop=None):
         time.sleep(1.5)
 
 
+# ---------------- ترتيب الدوال الافتراضية في Unreal 4.27 كما يتوقعه UE4SS ----------------
+# من مستودع UE4SS نفسه (assets/VTableLayoutTemplates/VTableLayout_4_27_Template.ini، رخصة MIT، الإصدار v3.0.1)
+# بلا تعليقات. يُكتب بجانب UE4SS.dll باسم VTableLayout.ini للألعاب التي عدّلت المحرك (ue4ss_vtable_fix).
+
+UE4SS_VTABLE_427 = """[FExec]
+__vecDelDtor
+Exec
+
+[UObjectBase]
+__vecDelDtor
+RegisterDependencies
+DeferredRegister
+
+[UObjectBaseUtility]
+__vecDelDtor_2
+CanBeClusterRoot
+CanBeInCluster
+CreateCluster
+OnClusterMarkedAsPendingKill
+
+[UObject]
+__vecDelDtor_3
+GetDetailedInfoInternal
+PostInitProperties
+PostCDOContruct
+PreSaveRoot
+PostSaveRoot
+PreSave
+IsReadyForAsyncPostLoad
+PostLoad
+PostLoadSubobjects
+BeginDestroy
+IsReadyForFinishDestroy
+FinishDestroy
+Serialize
+Serialize_2
+ShutdownAfterError
+PostInterpChange
+PostRename
+PreDuplicate
+PostDuplicate
+PostDuplicate_2
+NeedsLoadForClient
+NeedsLoadForServer
+NeedsLoadForTargetPlatform
+NeedsLoadForEditorGame
+IsEditorOnly
+HasNonEditorOnlyReferences
+IsPostLoadThreadSafe
+IsDestructionThreadSafe
+GetPreloadDependencies
+GetPrestreamPackages
+ExportCustomProperties
+ImportCustomProperties
+PostEditImport
+PostReloadConfig
+Rename
+GetDesc
+GetSparseClassDataStruct
+GetWorld
+GetNativePropertyValues
+GetResourceSizeEx
+GetExporterName
+GetRestoreForUObjectOverwrite
+AreNativePropertiesIdenticalTo
+GetAssetRegistryTags
+IsAsset
+GetPrimaryAssetId
+IsLocalizedResource
+IsSafeForRootSet
+TagSubobjects
+GetLifetimeReplicatedProps
+IsNameStableForNetworking
+IsFullNameStableForNetworking
+IsSupportedForNetworking
+GetSubobjectsWithStableNamesForNetworking
+PreNetReceive
+PostNetReceive
+PostRepNotifies
+PreDestroyFromReplication
+BuildSubobjectMapping
+GetConfigOverridePlatform
+OverridePerObjectConfigSection
+ProcessEvent
+GetFunctionCallspace
+CallRemoteFunction
+ProcessConsoleExec
+RegenerateClass
+MarkAsEditorOnlySubobject
+CheckDefaultSubobjectsInternal
+ValidateGeneratedRepEnums
+SetNetPushIdDynamic
+GetNetPushIdDynamic
+
+[UScriptStruct::ICppStructOps]
+__vecDelDtor
+HasNoopConstructor
+HasZeroConstructor
+Construct
+ConstructForTests
+HasDestructor
+Destruct
+HasSerializer
+HasStructuredSerializer
+Serialize
+Serialize_2
+HasPostSerialize
+PostSerialize
+HasNetSerializer
+HasNetSharedSerialization
+NetSerialize
+HasNetDeltaSerializer
+NetDeltaSerialize
+HasPostScriptConstruct
+PostScriptConstruct
+IsPlainOldData
+HasCopy
+Copy
+HasIdentical
+Identical
+HasExportTextItem
+ExportTextItem
+HasImportTextItem
+ImportTextItem
+HasAddStructReferencedObjects
+AddStructReferencedObjects
+HasSerializeFromMismatchedTag
+HasStructuredSerializeFromMismatchedTag
+SerializeFromMismatchedTag
+StructuredSerializeFromMismatchedTag
+HasGetTypeHash
+GetStructTypeHash
+GetComputedPropertyFlags
+IsAbstract
+
+[AGameModeBase]
+__vecDelDtor
+InitializeHUDForPlayer_Implementation
+InitStartSpot_Implementation
+SpawnDefaultPawnAtTransform_Implementation
+SpawnDefaultPawnFor_Implementation
+PlayerCanRestart_Implementation
+FindPlayerStart_Implementation
+ChoosePlayerStart_Implementation
+CanSpectate_Implementation
+MustSpectate_Implementation
+HandleStartingNewPlayer_Implementation
+ShouldReset_Implementation
+GetDefaultPawnClassForController_Implementation
+InitGame
+InitGameState
+GetGameSessionClass
+GetNumPlayers
+GetNumSpectators
+StartPlay
+HasMatchStarted
+HasMatchEnded
+SetPause
+ClearPause
+AllowPausing
+IsPaused
+ResetLevel
+ReturnToMainMenuHost
+CanServerTravel
+ProcessServerTravel
+GetSeamlessTravelActorList
+SwapPlayerControllers
+GetPlayerControllerClassToSpawnForSeamlessTravel
+HandleSeamlessTravelPlayer
+PostSeamlessTravel
+StartToLeaveMap
+GameWelcomePlayer
+PreLogin
+Login
+PostLogin
+Logout
+SpawnPlayerController
+SpawnPlayerController_2
+SpawnReplayPlayerController
+ChangeName
+RestartPlayer
+RestartPlayerAtPlayerStart
+RestartPlayerAtTransform
+SetPlayerDefaults
+AllowCheats
+IsHandlingReplays
+SpawnPlayerFromSimulate
+ShouldStartInCinematicMode
+UpdateGameplayMuteList
+InitNewPlayer
+GenericPlayerInitialization
+ReplicateStreamingStatus
+ShouldSpawnAtStartSpot
+FinishRestartPlayer
+ProcessClientTravel
+ProcessClientTravel_2
+InitSeamlessTravelPlayer
+SpawnPlayerControllerCommon
+
+[FOutputDevice]
+__vecDelDtor
+Serialize
+Serialize_2
+Flush
+TearDown
+Dump
+IsMemoryOnly
+CanBeUsedOnAnyThread
+CanBeUsedOnMultipleThreads
+
+[UStruct]
+__vecDelDtor_5
+GetInheritanceSuper
+Link
+SerializeBin
+SerializeBin_2
+SerializeTaggedProperties
+SerializeTaggedProperties_2
+InitializeStruct
+DestroyStruct
+CustomFindProperty
+SerializeExpr
+GetPrefixCPP
+SetSuperStruct
+PropertyNameToDisplayName
+GetAuthoredNameForField
+GetAuthoredNameForField_2
+IsStructTrashed
+FindPropertyNameFromGuid
+FindPropertyGuidFromName
+ArePropertyGuidsAvailable
+
+[UField]
+__vecDelDtor_4
+AddCppProperty
+Bind
+
+[FMalloc]
+__vecDelDtor_2
+Malloc
+TryMalloc
+Realloc
+TryRealloc
+Free
+QuantizeSize
+GetAllocationSize
+Trim
+SetupTLSCachesOnCurrentThread
+ClearAndDisableTLSCachesOnCurrentThread
+InitializeStatsMetadata
+UpdateStats
+GetAllocatorStats
+DumpAllocatorStats
+IsInternallyThreadSafe
+ValidateHeap
+GetDescriptiveName
+
+[UGameViewportClient]
+__vecDelDtor_2
+SSSwapControllers
+ShowTitleSafeArea
+SetConsoleTarget
+Init
+FinalizeViews
+AddViewportWidgetContent
+RemoveViewportWidgetContent
+AddViewportWidgetForPlayer
+RemoveViewportWidgetForPlayer
+DetachViewportClient
+Tick
+SetViewportFrame
+SetViewport
+SetDropDetail
+ConsoleCommand
+GetMousePosition
+SetupInitialLocalPlayer
+UpdateActiveSplitscreenType
+LayoutPlayers
+GetSubtitleRegion
+DrawTitleSafeArea
+PostRender
+DrawTransition
+DrawTransitionMessage
+NotifyPlayerAdded
+NotifyPlayerRemoved
+PeekTravelFailureMessages
+PeekNetworkFailureMessages
+VerifyPathRenderingComponents
+
+[FArchive]
+__vecDelDtor_2
+operator<<
+operator<<_2
+operator<<_3
+operator<<_4
+operator<<_5
+operator<<_6
+operator<<_7
+operator<<_8
+ForceBlueprintFinalization
+Serialize
+SerializeBits
+SerializeInt
+SerializeIntPacked
+Preload
+Seek
+AttachBulkData
+DetachBulkData
+IsProxyOf
+Precache
+FlushCache
+SetCompressionMap
+Flush
+Close
+MarkScriptSerializationStart
+MarkScriptSerializationEnd
+MarkSearchableName
+UsingCustomVersion
+GetCacheableArchive
+PushSerializedProperty
+PopSerializedProperty
+AttachExternalReadDependency
+IsUsingEventDrivenLoader
+PushFileRegionType
+PopFileRegionType
+
+[FArchiveState]
+__vecDelDtor
+GetInnermostState
+CountBytes
+GetArchiveName
+GetLinker
+Tell
+TotalSize
+AtEnd
+GetArchetypeFromLoader
+GetCustomVersions
+SetCustomVersions
+ResetCustomVersions
+SetFilterEditorOnly
+UseToResolveEnumerators
+ShouldSkipProperty
+SetSerializedProperty
+SetSerializedPropertyChain
+SetSerializeContext
+GetSerializeContext
+Reset
+SetIsLoading
+SetIsSaving
+SetIsTransacting
+SetIsTextFormat
+SetWantBinaryPropertySerialization
+SetUseUnversionedPropertySerialization
+SetForceUnicode
+SetIsPersistent
+SetUE4Ver
+SetLicenseeUE4Ver
+SetEngineVer
+SetEngineNetVer
+SetGameNetVer
+
+[AGameMode]
+__vecDelDtor_2
+ReadyToEndMatch_Implementation
+ReadyToStartMatch_Implementation
+IsMatchInProgress
+StartMatch
+EndMatch
+RestartGame
+AbortMatch
+SetMatchState
+OnMatchStateSet
+HandleMatchIsWaitingToStart
+HandleMatchHasStarted
+HandleMatchHasEnded
+HandleLeavingMap
+HandleMatchAborted
+GetNetworkNumber
+GetDefaultGameClassPath
+GetGameModeClass
+GetTravelType
+SendPlayer
+StartNewPlayer
+Say
+SetBandwidthLimit
+Broadcast
+BroadcastLocalized
+AddInactivePlayer
+FindInactivePlayer
+OverridePlayerState
+SetSeamlessTravelViewTarget
+MatineeCancelled
+PreCommitMapChange
+PostCommitMapChange
+NotifyPendingConnectionLost
+HandleDisconnect
+
+[AActor]
+__vecDelDtor_4
+OnRep_ReplicateMovement
+TearOff
+HasNetOwner
+HasLocalNetOwner
+OnRep_Owner
+SetReplicateMovement
+OnRep_AttachmentReplication
+IsReplicationPausedForConnection
+OnReplicationPausedChanged
+ReplicateSubobjects
+OnSubobjectCreatedFromReplication
+OnSubobjectDestroyFromReplication
+PreReplication
+PreReplicationForReplay
+RewindForReplay
+OnRep_Instigator
+EnableInput
+DisableInput
+GetVelocity
+SetActorHiddenInGame
+K2_DestroyActor
+AddTickPrerequisiteActor
+AddTickPrerequisiteComponent
+RemoveTickPrerequisiteActor
+RemoveTickPrerequisiteComponent
+BeginPlay
+EndPlay
+NotifyActorBeginOverlap
+NotifyActorEndOverlap
+NotifyActorBeginCursorOver
+NotifyActorEndCursorOver
+NotifyActorOnClicked
+NotifyActorOnReleased
+NotifyActorOnInputTouchBegin
+NotifyActorOnInputTouchEnd
+NotifyActorOnInputTouchEnter
+NotifyActorOnInputTouchLeave
+NotifyHit
+SetLifeSpan
+GetLifeSpan
+GatherCurrentMovement
+GetDefaultAttachComponent
+ApplyWorldOffset
+IsLevelBoundsRelevant
+GetNetPriority
+GetReplayPriority
+GetNetDormancy
+OnActorChannelOpen
+UseShortConnectTimeout
+OnSerializeNewActor
+OnNetCleanup
+TickActor
+PostActorCreated
+LifeSpanExpired
+PostNetReceiveRole
+PostNetInit
+OnRep_ReplicatedMovement
+PostNetReceiveLocationAndRotation
+PostNetReceiveVelocity
+PostNetReceivePhysicState
+SetOwner
+CheckStillInWorld
+Tick
+ShouldTickIfViewportsOnly
+IsNetRelevantFor
+IsReplayRelevantFor
+IsRelevancyOwnerFor
+PreInitializeComponents
+PostInitializeComponents
+DispatchPhysicsCollisionHit
+GetNetOwner
+GetNetOwningPlayer
+GetNetConnection
+DestroyNetworkActorHandled
+RegisterAllComponents
+PreRegisterAllComponents
+PostRegisterAllComponents
+UnregisterAllComponents
+PostUnregisterAllComponents
+ReregisterAllComponents
+MarkComponentsAsPendingKill
+InvalidateLightingCacheDetailed
+TeleportTo
+TeleportSucceeded
+ClearCrossLevelReferences
+IsBasedOnActor
+IsAttachedTo
+RerunConstructionScripts
+OnConstruction
+RegisterActorTickFunctions
+Destroyed
+FellOutOfWorld
+OutsideWorldBounds
+GetComponentsBoundingBox
+CalculateComponentsBoundingBoxInLocalSpace
+GetComponentsBoundingCylinder
+GetSimpleCollisionCylinder
+IsRootComponentCollisionRegistered
+TornOff
+GetComponentsCollisionResponseToChannel
+CanBeBaseForCharacter
+TakeDamage
+InternalTakeRadialDamage
+InternalTakePointDamage
+BecomeViewTarget
+EndViewTarget
+CalcCamera
+HasActiveCameraComponent
+HasActivePawnControlCameraComponent
+GetHumanReadableName
+Reset
+GetLastRenderTime
+ForceNetRelevant
+ForceNetUpdate
+PrestreamTextures
+GetActorEyesViewPoint
+GetTargetLocation
+PostRenderFor
+FindComponentByClass
+IsComponentRelevantForNavigation
+DisplayDebug
+
+[AHUD]
+__vecDelDtor_5
+ShowHUD
+ShowDebug
+NotifyHitBoxClick
+NotifyHitBoxRelease
+NotifyHitBoxBeginCursorOver
+NotifyHitBoxEndCursorOver
+DrawActorOverlays
+DrawSafeZoneOverlay
+NotifyBindPostProcessEffects
+RemovePostRenderedActor
+AddPostRenderedActor
+ShouldDisplayDebug
+ShowDebugInfo
+GetCurrentDebugTargetActor
+GetDebugActorList
+NextDebugTarget
+PreviousDebugTarget
+PostRender
+DrawHUD
+GetFontFromSizeIndex
+OnLostFocusPause
+HandleBugScreenShot
+
+[UPlayer]
+__vecDelDtor_2
+SwitchController
+
+[ULocalPlayer]
+__vecDelDtor_3
+GetViewPoint
+CalcSceneView
+PlayerAdded
+InitOnlineSession
+PlayerRemoved
+SpawnPlayActor
+SendSplitJoin
+SetControllerId
+GetNickname
+GetGameLoginOptions
+GetProjectionData
+
+[FField]
+__vecDelDtor
+Serialize
+PostLoad
+GetPreloadDependencies
+BeginDestroy
+AddReferencedObjects
+AddCppProperty
+Bind
+PostDuplicate
+GetInnerFieldByName
+GetInnerFields
+
+[FProperty]
+__vecDelDtor_2
+GetCPPMacroType
+PassCPPArgsByRef
+GetCPPType
+GetCPPTypeForwardDeclaration
+LinkInternal
+ConvertFromType
+Identical
+SerializeItem
+NetSerializeItem
+SupportsNetSharedSerialization
+ExportTextItem
+ImportText_Internal
+CopyValuesInternal
+GetValueTypeHashInternal
+CopySingleValueToScriptVM
+CopyCompleteValueToScriptVM
+CopySingleValueFromScriptVM
+CopyCompleteValueFromScriptVM
+ClearValueInternal
+DestroyValueInternal
+InitializeValueInternal
+GetID
+InstanceSubobjects
+GetMinAlignment
+ContainsObjectReference
+EmitReferenceInfo
+SameType
+
+[FNumericProperty]
+__vecDelDtor_3
+IsFloatingPoint
+IsInteger
+GetIntPropertyEnum
+SetIntPropertyValue
+SetIntPropertyValue_2
+SetFloatingPointPropertyValue
+SetNumericPropertyValueFromString
+GetSignedIntPropertyValue
+GetUnsignedIntPropertyValue
+GetFloatingPointPropertyValue
+GetNumericPropertyValueToString
+CanHoldDoubleValueInternal
+CanHoldSignedValueInternal
+CanHoldUnsignedValueInternal
+
+[FMulticastDelegateProperty]
+__vecDelDtor_3
+GetMulticastDelegate
+SetMulticastDelegate
+AddDelegate
+RemoveDelegate
+ClearDelegate
+GetInvocationList
+
+[FObjectPropertyBase]
+__vecDelDtor_3
+GetCPPTypeCustom
+LoadObjectPropertyValue
+GetObjectPropertyValue
+SetObjectPropertyValue
+AllowCrossLevel
+CheckValidObject
+"""
+# ---------------- UE4SS مع نسخ محرك معدّلة: كشف انزياح جدول الدوال وتصحيحه ----------------
+# UE4SS يصل إلى UObject::ProcessEvent (التي ينفّذ عبرها أوامر الإضافات في خيط اللعبة) برقم خانتها في جدول الدوال
+# الافتراضية، والرقم ثابت لكل إصدار من المحرك. شركات تضيف دالة افتراضية قبلها (Square Enix: DRAGON QUEST III HD-2D،
+# Kingdom Hearts 3)، فتنزاح الخانة ولا يعمل شيء: لا ترجمة أثناء اللعب، وخطاف LoadMap يوقف اللعبة.
+# الحل الذي يدعمه UE4SS: ملف VTableLayout.ini بجانبه. نكتبه حين يختلف ما في ملف اللعبة عن المتوقع، لا لقائمة ألعاب.
+
+UE4SS_PROFILE_VER = "2"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
+UE_VTABLE_STOCK = {"4.27": (68, lambda: UE4SS_VTABLE_427)}  # الإصدار ← (خانة ProcessEvent الأصلية، القالب)
+# بداية UObject::ProcessEvent في 4.2x: حفظ المسجلات، ثم قراءة InternalIndex (‎[rcx+0Ch]‎) ومقارنته بعدد الكائنات
+_UE_PE_HEAD = re.compile(rb"\x40\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xEC..\x00\x00\x48\x8D\x6C\x24.", re.S)
+UE_EXE_MAX = 600 * 1024 * 1024
+# «++UE4+Release-4.27» بترميز UTF-16 كما هو مخزّن في الملف
+_UE_BRANCH = re.compile(re.escape("++UE".encode("utf-16-le")) + b"[45]\x00" + re.escape("+Release-".encode("utf-16-le"))
+                        + b"(\\d\x00\\.\x00(?:\\d\x00)+)")
+
+
+def pe_sections(data):
+    """(عنوان التحميل، {اسم القسم: (العنوان النسبي، موضعه في الملف، حجمه)}) لملف ويندوز 64-بت، أو None."""
+    import struct
+    try:
+        if data[:2] != b"MZ":
+            return None
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 24)[0] != 0x20B:
+            return None
+        nsec, optsz = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+        base = struct.unpack_from("<Q", data, pe + 24 + 24)[0]
+        out, p = {}, pe + 24 + optsz
+        for _ in range(nsec):
+            name = data[p:p + 8].rstrip(b"\0").decode("latin1")
+            vsize, va, rsize, roff = struct.unpack_from("<IIII", data, p + 8)
+            out.setdefault(name, (va, roff, min(rsize, vsize) if vsize else rsize))
+            p += 40
+        return base, out
+    except (struct.error, IndexError):
+        return None
+
+
+def ue_engine_version(data):
+    """إصدار المحرك من اسم فرعه داخل الملف («++UE4+Release-4.27» ← "4.27")، أو ""."""
+    m = _UE_BRANCH.search(data)
+    return m.group(1).decode("utf-16-le") if m else ""
+
+
+def ue_process_event_slot(data):
+    """رقم خانة UObject::ProcessEvent في جداول الدوال الافتراضية داخل ملف اللعبة، أو None إن لم تُعرف بيقين.
+    الدالة تُعرف ببدايتها (واحدة فقط تطابق)، ثم يُبحث عن عنوانها في ‎.rdata‎: يظهر في جدول كل صنف، والجداول متلاصقة،
+    فأصغر مسافة إلى بداية سلسلة مؤشرات الكود هي الخانة."""
+    import struct
+    ps = pe_sections(data)
+    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+        return None
+    base, secs = ps
+    tva, toff, tsz = secs[".text"]
+    rva, roff, rsz = secs[".rdata"]
+    text = data[toff:toff + tsz]
+    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
+            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
+    if len(hits) != 1:
+        return None
+    lo, hi = base + tva, base + tva + tsz
+    key = struct.pack("<Q", lo + hits[0])
+    rd = data[roff:roff + rsz]
+    best, seen, pos = None, 0, 0
+    while True:
+        i = rd.find(key, pos)
+        if i < 0:
+            break
+        pos = i + 8
+        if i % 8:
+            continue
+        seen += 1
+        k = 0
+        while i - 8 * (k + 1) >= 0 and lo <= struct.unpack_from("<Q", rd, i - 8 * (k + 1))[0] < hi and k < 400:
+            k += 1
+        best = k if best is None else min(best, k)
+    return best if seen >= 50 else None  # ProcessEvent في جدول كل صنف: مئات المرات؛ أقل من ذلك ليست هي
+
+
+def ue4ss_vtable_layout(version, extra):
+    """نص VTableLayout.ini: القالب الأصلي ومعه extra دالة مجهولة في آخر UObjectBase (كما في ملف UE4SS الجاهز
+    للعبة Kingdom Hearts 3)، فتنزاح كل دوال UObject وما يرث منه بالمقدار نفسه."""
+    tpl = UE_VTABLE_STOCK[version][1]()
+    add = "".join("UnknownFunction_%d\n" % (i + 1) for i in range(extra))
+    return tpl.replace("DeferredRegister\n", "DeferredRegister\n" + add, 1)
+
+
+def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
+    """يكتب VTableLayout.ini بجانب UE4SS.dll إن كانت خانة ProcessEvent في ملف اللعبة بعد مكانها الأصلي.
+    يعيد عدد الخانات المنزاحة (0 = لا حاجة أو لا يُعرف). لا يستبدل ملفاً ليس من صنعنا."""
+    ini = os.path.join(dll_dir, "VTableLayout.ini")
+    try:
+        old = None
+        if os.path.isfile(ini):
+            with open(ini, encoding="utf-8", errors="replace") as f:
+                old = f.read().replace("\r\n", "\n")
+        exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
+                      if n.lower().endswith(".exe"))
+        if not exes or exes[-1][0] > UE_EXE_MAX:
+            return 0
+        with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
+            data = f.read()
+    except OSError:
+        return 0
+    ver = ue_engine_version(data)
+    slot = ue_process_event_slot(data) if ver in UE_VTABLE_STOCK else None
+    extra = (slot - UE_VTABLE_STOCK[ver][0]) if slot is not None else 0
+    if not 0 < extra <= 8:
+        return 0
+    new = ue4ss_vtable_layout(ver, extra)
+    if old is not None and old not in [ue4ss_vtable_layout(ver, n) for n in range(1, 9)]:
+        return 0  # ملف وضعه اللاعب أو حزمة أخرى: لا يُستبدل
+    if old == new:
+        return extra
+    if old is None:
+        _record_installed(root, [os.path.relpath(ini, root)])
+    _write_text(ini, new)  # بلا تعليقات ولا أقسام زائدة: هكذا جُرّب على اللعبة
+    log("Unreal %s: محرك هذه اللعبة معدّل (ProcessEvent في الخانة %d لا %d) — كُتب VTableLayout.ini لـ UE4SS"
+        % (ver, slot, UE_VTABLE_STOCK[ver][0]))
+    return extra
+# ---------------- خطوط عربية للعبة Unreal لا تُقرأ خطوطها (أرشيف مشفّر الفهرس) ----------------
+# الترجمة أثناء اللعب تضع النص العربي، وخطوط اللعبة بلا حروف عربية فيظهر فراغاً. خطوط Unreal ملفات ‎.ufont‎ تُقرأ
+# بمسارها عند أول استعمال، فملف بالمسار نفسه في أرشيف ‎*_P.pak‎ يحل محلها. المسارات تكتبها إضافتنا من داخل اللعبة
+# (fonts.txt)، فلا حاجة لفتح الأرشيف الأصلي. الخط البديل يُضبط ليأخذ مكان خط اللعبة بلا أن يكسر تخطيطها.
+# كل ما هنا جُرّب على DRAGON QUEST III HD-2D على جهاز المستخدم (2026-12-27).
+
+_GF = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/"
+UE_GAME_FONTS = {  # خطوط متغيرة الوزن برخصة OFL. upem أكبر = حروف أصغر؛ dy رفع خط الكتابة (ذيول الحروف)
+    "naskh": {"title": "Noto Naskh Arabic", "file": "NotoNaskhArabic-wght.ttf", "upem": 950, "dy": 80,
+              "url": _GF + "notonaskharabic/NotoNaskhArabic%5Bwght%5D.ttf",
+              "sha256": "67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f"},
+    "cairo": {"title": "Cairo", "file": "Cairo-slnt-wght.ttf", "upem": 1120, "dy": 50,
+              "url": _GF + "cairo/Cairo%5Bslnt%2Cwght%5D.ttf",
+              "sha256": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964"},
+}
+UE_GAME_FONT_DEFAULT = "naskh"
+UE_GAME_FONT_VER = "1"  # يُرفع حين يتغير الضبط فيُعاد بناء أرشيف الخطوط
+UE_FONTS_PAK = "zz_arabizer_fonts_P.pak"
+# خط اللعبة الياباني مربع: السطر = حجم الخط، وخط الكتابة عند 0.88 منه. نسمح للذيول العربية بـ 0.30 تحت السطر
+UE_GAME_FONT_ASCENT, UE_GAME_FONT_DESCENT = 0.88, 0.30
+_UE_FONT_SYMBOLS = (0x266A, 0x266B, 0x2605, 0x2606, 0x2665, 0x2661, 0x2190, 0x2191, 0x2192, 0x2193, 0x25CF, 0x25CB,
+                    0x25CE, 0x25A0, 0x25A1, 0x25B2, 0x25BC, 0x25B6, 0x25C0, 0x203B, 0x2026, 0x00D7, 0x221E)
+_UE_FONT_BOLD = re.compile(r"(?i)(?<!semi)(?<!demi)(bold|black|heavy)|[-_](b|eb|ub|h)$")
+
+
+def ue_game_font_weight(face_name):
+    """وزن الخط البديل من اسم خط اللعبة: العريض 700 وغيره 600 (النص أبيض على خلفية داكنة: الأخف يبهت)."""
+    return 700 if _UE_FONT_BOLD.search(os.path.splitext(face_name)[0]) else 600
+
+
+def ue_game_font_tune(font, upem, dy, symbols=None):
+    """يضبط خطاً ثابت الوزن (TTFont بجدول glyf) ليأخذ مكان خط لعبة، في مكانه:
+    - upem: يغيّر حجم الحروف كلها (وجداول الربط معها) بلا لمس إحداثياتها.
+    - dy: يرفع خط الكتابة برفع كل الأشكال البسيطة بالمقدار نفسه (المركّبة تتبع مكوناتها، ونقاط الربط تبقى متسقة).
+    - قياس السطر في hhea وOS/2، **وصندوق head مساوٍ له**: المحرك يحسب ارتفاع الصفوف من صندوق head؛ صندوق خط النسخ
+      الحقيقي ضعف السطر (حركات متراكبة) فتمددت الصفوف وانقص النص حتى صُحح.
+    - symbols: خط آخر تؤخذ منه رموز الحوار الناقصة (♪ ★ والأسهم)."""
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    glyf, hmtx, cmap = font["glyf"], font["hmtx"], font.getBestCmap()
+    if symbols is not None:
+        sset, scm = symbols.getGlyphSet(), symbols.getBestCmap()
+        k = font["head"].unitsPerEm / symbols["head"].unitsPerEm
+        for cp in _UE_FONT_SYMBOLS:
+            if cp in cmap or cp not in scm:
+                continue
+            rec = DecomposingRecordingPen(sset)
+            sset[scm[cp]].draw(rec)
+            pen = TTGlyphPen(None)
+            rec.replay(TransformPen(pen, (k, 0, 0, k, 0, 0)))
+            name = "arabizer%04X" % cp
+            glyf[name] = pen.glyph()
+            hmtx[name] = (round(sset[scm[cp]].width * k), 0)
+            for t in font["cmap"].tables:
+                if t.isUnicode():
+                    t.cmap[cp] = name
+    for name in font.getGlyphOrder():
+        g = glyf[name]
+        if g.numberOfContours > 0:
+            g.coordinates.translate((0, dy))
+    for name in font.getGlyphOrder():
+        glyf[name].recalcBounds(glyf)
+    a, d = round(UE_GAME_FONT_ASCENT * upem), round(UE_GAME_FONT_DESCENT * upem)
+    font["head"].unitsPerEm = upem
+    font["hhea"].ascent, font["hhea"].descent, font["hhea"].lineGap = a, -d, 0
+    o = font["OS/2"]
+    o.sTypoAscender, o.sTypoDescender, o.sTypoLineGap, o.usWinAscent, o.usWinDescent = a, -d, 0, a, d
+    font.recalcBBoxes = False
+    font["head"].yMax, font["head"].yMin = a, -d
+    return font
+
+
+def ue_game_font(kind, weight, log=print):
+    """بيانات الخط البديل مضبوطاً بوزن معين. الخط المتغير يُنزَّل مرة من مستودع Google Fonts ويُتحقق من بصمته."""
+    import hashlib
+    import io
+    spec = UE_GAME_FONTS[kind]
+    src = _cached(spec["url"], spec["file"], log)
+    with open(src, "rb") as f:
+        raw = f.read()
+    if hashlib.sha256(raw).hexdigest() != spec["sha256"]:
+        try:
+            os.remove(src)
+        except OSError:
+            pass
+        raise RuntimeError("ملف خط %s المحمّل لا يطابق النسخة المعتمدة؛ لم يُستخدم" % spec["title"])
+    _ensure_module("fontTools", "fonttools", log)
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib import instancer
+    vf = TTFont(io.BytesIO(raw))
+    pins = {a.axisTag: (min(max(weight, a.minValue), a.maxValue) if a.axisTag == "wght" else a.defaultValue)
+            for a in vf["fvar"].axes}
+    font = instancer.instantiateVariableFont(vf, pins)
+    sym = os.path.join(CACHE_DIR, "fonts", "DejaVuSans.ttf")
+    ue_game_font_tune(font, spec["upem"], spec["dy"], TTFont(sym) if os.path.isfile(sym) else None)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
+def ue_live_font_faces(mod_dir):
+    """ملفات خطوط اللعبة كما كتبتها الإضافة في fonts.txt، بمسار الأرشيف («Game/Content/…/X.ufont»). خطوط المحرك
+    (Engine/…: واجهة المحرك نفسه) لا تُستبدل."""
+    out = []
+    try:
+        with open(os.path.join(mod_dir, "fonts.txt"), encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                p = ln.strip().replace("\\", "/")
+                if not p.startswith("../../../"):  # مسار المحرك النسبي من مجلد التشغيل: ‎../../../<مشروع>/Content/…‎
+                    continue
+                p = p[9:]
+                if p.lower().endswith(".ufont") and "/Content/" in p and not p.startswith(("Engine/", "/", "..")) \
+                        and "/../" not in p and p not in out:
+                    out.append(p)
+    except OSError:
+        pass
+    return sorted(out)
+
+
+def ue_live_fonts_pak(root, mod_dir, log=print, kind=None):
+    """يبني أرشيف الخطوط العربية للعبة من fonts.txt إن تغيّرت قائمته أو الخط المختار. يعيد True إن كُتب الآن
+    (يظهر أثره من التشغيل التالي: اللعبة تحمّل الأرشيفات عند بدئها)."""
+    import glob
+    import hashlib
+    faces = ue_live_font_faces(mod_dir)
+    paks = sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks")))
+    if not faces or not paks:
+        return False
+    kind = kind if kind in UE_GAME_FONTS else (lib_get(root) or {}).get("ue_font") or UE_GAME_FONT_DEFAULT
+    kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
+    key = hashlib.sha1(("%s|%s|%s" % (UE_GAME_FONT_VER, kind, "\n".join(faces))).encode("utf-8")).hexdigest()
+    stamp, pak = os.path.join(mod_dir, "fonts.built"), os.path.join(paks[0], UE_FONTS_PAK)
+    try:
+        if os.path.isfile(pak) and open(stamp, encoding="utf-8").read().strip() == key:
+            return False
+    except OSError:
+        pass
+    by_weight = {}
+    files = {}
+    for p in faces:
+        w = ue_game_font_weight(os.path.basename(p))
+        if w not in by_weight:
+            by_weight[w] = ue_game_font(kind, w, log)
+        files[p] = by_weight[w]
+    if not os.path.isfile(pak):
+        _record_installed(root, [os.path.relpath(pak, root)])
+    pak_write(pak, "../../../", files)
+    _write_text(stamp, key)
+    log("Unreal: خط %s العربي وُضع مكان %d من خطوط اللعبة (%s) — يظهر من التشغيل التالي"
+        % (UE_GAME_FONTS[kind]["title"], len(files), UE_FONTS_PAK))
+    return True
+
+
+_UE_FONTS_READABLE = {}
+
+
+def ue_fonts_readable(root):
+    """هل تُقرأ أرشيفات اللعبة (فتُدمج العربية في خطوطها نفسها بـ ue_font_patches)؟ أرشيف مشفّر الفهرس لا يُفتح،
+    وله طريق هذا الملف. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
+    import glob
+    if root not in _UE_FONTS_READABLE:
+        ok = False
+        for pak in sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", "*.pak"))):
+            if os.path.basename(pak) in (UE_FONTS_PAK, UE_PATCH):
+                continue
+            try:
+                ok = bool(pak_open(pak)["files"])
+            except Exception:  # noqa
+                ok = False
+            if ok:
+                break
+        _UE_FONTS_READABLE[root] = ok
+    return _UE_FONTS_READABLE[root]
 # ---------------- Ren'Py: تعريب بدون تعديل ملفات اللعبة ----------------
 def _is_renpy_game_dir(g):
     if not os.path.isdir(g):
@@ -58939,7 +59904,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 411), ('core/telemetry.py', 694), ('core/safe_archive.py', 950), ('core/arabic_text.py', 1097), ('engines/formats_basic.py', 1575), ('engines/renpy_qsp_formats.py', 2099), ('engines/rgss_formats.py', 2839), ('engines/twine_tyrano_godot_formats.py', 4054), ('engines/more_engines.py', 4443), ('engines/web_story.py', 5248), ('engines/gamemaker.py', 5473), ('engines/system4.py', 6053), ('engines/electron_js.py', 6492), ('engines/pgmmv.py', 6950), ('translation/translator.py', 7290), ('engines/presets_detect.py', 8332), ('engines/html_unreal_wolf.py', 8818), ('engines/godot_kirikiri.py', 10540), ('engines/artemis.py', 11398), ('engines/libgdx_java.py', 11724), ('platform/install_patches.py', 12411), ('engines/unity_infile.py', 13613), ('engines/fonts_live_hooks.py', 15588), ('engines/renpy_runtime.py', 17279), ('engines/renpy_web.py', 18365), ('translation/original_mode.py', 18469), ('translation/names_live_server.py', 18648), ('translation/controller.py', 19352), ('library/library.py', 20462), ('library/covers_sgdb.py', 21475), ('library/youtube.py', 22588), ('library/versions_discovery.py', 22730), ('library/stores.py', 23330), ('library/steam_agent.py', 24472), ('library/storage.py', 24650), ('library/downloads.py', 24842), ('library/steamcmd.py', 25470), ('library/dl_engine.py', 25790), ('library/game_versions.py', 26225), ('library/shops.py', 26403), ('runners/wine_nwjs.py', 26980), ('runners/rpgm_plugin_names.py', 27980), ('runners/wine_packages.py', 28087), ('runners/graphics.py', 28575), ('runners/wine_base.py', 28744), ('runners/steam_windows.py', 28862), ('runners/qsp_mkxp.py', 29611), ('runners/godot_runner.py', 30958), ('runners/love_nw_runner.py', 31100), ('runners/electron_runner.py', 31281), ('support/reports.py', 31398), ('support/fd_watch.py', 32213), ('launch/plan.py', 32301), ('launch/needs.py', 32525), ('launch/session.py', 32583), ('launch/profile.py', 32657), ('launch/fallback.py', 32770), ('engines/renpy_sdk_xunity.py', 32808), ('translation/arabize_game.py', 33258), ('screen/screen_core.py', 33731), ('ui/cli.py', 35952), ('ui/tk_gui.py', 36022), ('ui/design_tokens.py', 36587), ('ui/nav_map.py', 36636), ('ui/qt_config.py', 36667), ('ui/qt_start.py', 37201), ('ui/widgets_basic.py', 37390), ('ui/widgets_pages.py', 39445), ('bigscreen/big_shelf.py', 41299), ('ui/screen_overlay.py', 41617), ('ui/web_portal.py', 42476), ('ui/main_window.py', 42527), ('bigscreen/main_bigscreen.py', 42872), ('ui/main_library.py', 43014), ('ui/main_game_page.py', 43807), ('ui/main_game_layouts.py', 44737), ('ui/main_game_settings.py', 44867), ('ui/main_game_quality.py', 44978), ('ui/main_operations.py', 45143), ('ui/main_downloads.py', 46424), ('ui/main_game_update.py', 47119), ('ui/main_play.py', 47372), ('ui/launch_panel.py', 48297), ('ui/main_screen.py', 48386), ('update/main_update.py', 49067), ('ui/main_accounts_media.py', 49212), ('ui/main_stores.py', 49996), ('ui/main_shops.py', 51249), ('ui/main_web.py', 51918), ('ui/main_pages.py', 52187), ('ui/main_dialogs.py', 53305), ('ui/main_settings_extra.py', 53351), ('ui/main_nav.py', 53915), ('ui/main_jobs.py', 54160), ('ui/main_editor.py', 54960), ('ui/main_shared.py', 55334), ('bigscreen/gamepad.py', 55649), ('ui/qt_run.py', 56877), ('update/runtime_update.py', 57056), ('update/web_helper.py', 57296), ('update/sync.py', 57835), ('library/shared_library.py', 58065), ('update/icons.py', 58481), ('update/launch.py', 58943)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 416), ('core/telemetry.py', 699), ('core/safe_archive.py', 955), ('core/arabic_text.py', 1102), ('engines/formats_basic.py', 1580), ('engines/renpy_qsp_formats.py', 2104), ('engines/rgss_formats.py', 2844), ('engines/twine_tyrano_godot_formats.py', 4059), ('engines/more_engines.py', 4448), ('engines/web_story.py', 5253), ('engines/gamemaker.py', 5478), ('engines/system4.py', 6058), ('engines/electron_js.py', 6497), ('engines/pgmmv.py', 6955), ('translation/translator.py', 7295), ('engines/presets_detect.py', 8337), ('engines/html_unreal_wolf.py', 8823), ('engines/godot_kirikiri.py', 10545), ('engines/artemis.py', 11403), ('engines/libgdx_java.py', 11729), ('platform/install_patches.py', 12416), ('engines/unity_infile.py', 13618), ('engines/fonts_live_hooks.py', 15593), ('engines/ue4ss_vtable_427.py', 17308), ('engines/ue4ss_compat.py', 17950), ('engines/ue_live_fonts.py', 18070), ('engines/renpy_runtime.py', 18244), ('engines/renpy_web.py', 19330), ('translation/original_mode.py', 19434), ('translation/names_live_server.py', 19613), ('translation/controller.py', 20317), ('library/library.py', 21427), ('library/covers_sgdb.py', 22440), ('library/youtube.py', 23553), ('library/versions_discovery.py', 23695), ('library/stores.py', 24295), ('library/steam_agent.py', 25437), ('library/storage.py', 25615), ('library/downloads.py', 25807), ('library/steamcmd.py', 26435), ('library/dl_engine.py', 26755), ('library/game_versions.py', 27190), ('library/shops.py', 27368), ('runners/wine_nwjs.py', 27945), ('runners/rpgm_plugin_names.py', 28945), ('runners/wine_packages.py', 29052), ('runners/graphics.py', 29540), ('runners/wine_base.py', 29709), ('runners/steam_windows.py', 29827), ('runners/qsp_mkxp.py', 30576), ('runners/godot_runner.py', 31923), ('runners/love_nw_runner.py', 32065), ('runners/electron_runner.py', 32246), ('support/reports.py', 32363), ('support/fd_watch.py', 33178), ('launch/plan.py', 33266), ('launch/needs.py', 33490), ('launch/session.py', 33548), ('launch/profile.py', 33622), ('launch/fallback.py', 33735), ('engines/renpy_sdk_xunity.py', 33773), ('translation/arabize_game.py', 34223), ('screen/screen_core.py', 34696), ('ui/cli.py', 36917), ('ui/tk_gui.py', 36987), ('ui/design_tokens.py', 37552), ('ui/nav_map.py', 37601), ('ui/qt_config.py', 37632), ('ui/qt_start.py', 38166), ('ui/widgets_basic.py', 38355), ('ui/widgets_pages.py', 40410), ('bigscreen/big_shelf.py', 42264), ('ui/screen_overlay.py', 42582), ('ui/web_portal.py', 43441), ('ui/main_window.py', 43492), ('bigscreen/main_bigscreen.py', 43837), ('ui/main_library.py', 43979), ('ui/main_game_page.py', 44772), ('ui/main_game_layouts.py', 45702), ('ui/main_game_settings.py', 45832), ('ui/main_game_quality.py', 45943), ('ui/main_operations.py', 46108), ('ui/main_downloads.py', 47389), ('ui/main_game_update.py', 48084), ('ui/main_play.py', 48337), ('ui/launch_panel.py', 49262), ('ui/main_screen.py', 49351), ('update/main_update.py', 50032), ('ui/main_accounts_media.py', 50177), ('ui/main_stores.py', 50961), ('ui/main_shops.py', 52214), ('ui/main_web.py', 52883), ('ui/main_pages.py', 53152), ('ui/main_dialogs.py', 54270), ('ui/main_settings_extra.py', 54316), ('ui/main_nav.py', 54880), ('ui/main_jobs.py', 55125), ('ui/main_editor.py', 55925), ('ui/main_shared.py', 56299), ('bigscreen/gamepad.py', 56614), ('ui/qt_run.py', 57842), ('update/runtime_update.py', 58021), ('update/web_helper.py', 58261), ('update/sync.py', 58800), ('library/shared_library.py', 59030), ('update/icons.py', 59446), ('update/launch.py', 59908)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
