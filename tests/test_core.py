@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11001,14 +11002,15 @@ class NavSections(unittest.TestCase):
         self.assertEqual([t for _k, t in APP.GAME_SET_SECTIONS],
                          ["التعريب", "التشغيل", "الرسوميات", "الأداء", "المكوّنات", "متقدم"])
         self.assertEqual((APP.PAGE_GAME_SETTINGS, APP.nav_section_page(APP.PAGE_GAME_SETTINGS)), (11, 0))
-        src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui",
-                                "main_game_page.py"), encoding="utf-8").read()
+        ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        src, sections = (Path(ui, n).read_text(encoding="utf-8") for n in ("main_game_page.py", "main_game_sections.py"))
         self.assertNotIn("game_settings_open", src)  # لا قسم مطوي في صفحة اللعبة: الإعدادات في صفحتها
         self.assertIn("self.game_settings_fill(p, nm_, sec)", src)
         # أقسام الإعدادات كلها مجموعات صفوف موحّدة: لا بطاقات قديمة فيها
-        self.assertNotIn("infoPanel", src)
+        self.assertNotIn("infoPanel", src + sections)
         self.assertEqual(src.count('setObjectName("bigCard")'), 2)  # بطاقة الملاحظة ووصف اللعبة، في النظرة العامة فقط
-        self.assertGreaterEqual(src.count("self.set_group("), 8)
+        self.assertNotIn("bigCard", sections)
+        self.assertGreaterEqual(sections.count("self.set_group("), 8)
 
     def test_game_page_layouts_share_blocks(self):
         """شكلا صفحة اللعبة ترتيبان للقطع نفسها: open_game لا يضع قطعة في مكان بنفسه."""
