@@ -1883,14 +1883,10 @@ class Toast(QtWidgets.QFrame):
         h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
         v = QtWidgets.QVBoxLayout()
         v.setSpacing(3)
-        t = QtWidgets.QLabel(title)
-        t.setObjectName("toastTitle")
-        t.setWordWrap(True)
+        t = ar_label(title, "toastTitle", True)
         v.addWidget(t)
         if body:
-            b = QtWidgets.QLabel(body)
-            b.setObjectName("toastBody")
-            b.setWordWrap(True)
+            b = ar_label(body, "toastBody", True)
             v.addWidget(b)
         if actions:
             ar = QtWidgets.QHBoxLayout()
@@ -1921,6 +1917,13 @@ class Toast(QtWidgets.QFrame):
         self.tm.timeout.connect(self._tick)
         self.closing = False
         self.adjustSize()
+
+    def adjustSize(self):
+        """الارتفاع من النص الملتف بخطه الفعلي: الحجم المقترح يحسب الأسطر بخط لم تُطبَّق أنماطه فيُقص النص."""
+        for w in self.findChildren(QtWidgets.QWidget):
+            w.ensurePolished()
+        self.layout().invalidate()
+        self.setFixedHeight(self.layout().totalHeightForWidth(self.width()))
 
     def _tick(self):
         if self.underMouse():

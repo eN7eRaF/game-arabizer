@@ -133,7 +133,7 @@ class Main(QtWidgets.QMainWindow):
         fl.setSpacing(2)
         ver = QtWidgets.QPushButton(VERSION)
         ver.setObjectName("verLbl")
-        ver.setMinimumWidth(62)  # الشريط المصغّر 70: «5.158.0» كان يُقص طرفاه
+        ver.setMinimumWidth(1)  # لا يتجاوز عرض الشريط: عرض أكبر منه كان يدفع الرقم خارج النافذة فيُقص آخره
         ver.setCursor(Qt.CursorShape.PointingHandCursor)
         ver.setToolTip("فحص التحديث الآن")
         ver.clicked.connect(lambda *_: self.check_update_now())
@@ -184,7 +184,8 @@ class Main(QtWidgets.QMainWindow):
                     box_.setDirection(d_.LeftToRight if on else d_.TopToBottom)
                 for w_ in (logo, self.rail_btn):
                     hl.setAlignment(w_, al)
-                fl.setAlignment(ver, (Qt.AlignmentFlag.AlignLeft | al) if on else al)  # Left = بداية السطر (اليمين)
+                # ممدداً: من بداية السطر (Left = اليمين). مطوياً: بعرض الشريط كله والرقم في وسطه
+                fl.setAlignment(ver, (Qt.AlignmentFlag.AlignLeft | al) if on else Qt.AlignmentFlag(0))
                 fl.setAlignment(quit_btn, al)
                 fl.setStretch(0, 1 if on else 0)
                 for w_ in (self.rail_btn, quit_btn):

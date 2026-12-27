@@ -1090,34 +1090,68 @@ def store_tall_url(g):
     return g.get("tall") or ""
 
 
+def steam_capsule_url(appid):
+    """رابط الغلاف الطولي من بيانات متجر ستيم. ألعاب السنوات الأخيرة غلافها في مسار خاص بكل نسخة، فالرابط الثابت
+    لا يجده (DRAGON QUEST VII Reimagined: 404)."""
+    q = {"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
+         "data_request": {"include_assets": True}}
+    d = _sreq("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
+              urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
+    for it in (d.get("response") or {}).get("store_items") or []:
+        a = it.get("assets") or {}
+        if a.get("asset_url_format") and a.get("library_capsule"):
+            return "https://shared.cloudflare.steamstatic.com/store_item_assets/" + \
+                a["asset_url_format"].replace("${FILENAME}", a["library_capsule"])
+    return ""
+
+
+def _store_tall_path(g):
+    return store_art_path(g)[:-4] + "_tall.jpg"
+
+
+def _store_tall_known(g):
+    """المسار إن كان الغلاف الطولي محفوظاً، و"" إن عُرف أن اللعبة بلا غلاف طولي (ملف بحرف واحد)، وNone إن لم يُسأل عنه.
+    الملف الفارغ من إصدارات قبل steam_capsule_url: يُسأل عنه من جديد."""
+    p = _store_tall_path(g)
+    n = os.path.getsize(p) if os.path.exists(p) else 0
+    return p if n > 1 else "" if n == 1 or not store_tall_url(g) else None
+
+
 def store_cover_fetch(g):
-    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم بملف فارغ فلا يُطلب كل مرة."""
-    tall = store_art_path(g)[:-4] + "_tall.jpg"
-    if os.path.exists(tall):
-        if os.path.getsize(tall) > 0:
-            return tall
-    elif store_tall_url(g):
+    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم فلا يُطلب كل مرة."""
+    tall = _store_tall_known(g)
+    if tall:
+        return tall
+    if tall is None:
+        p = _store_tall_path(g)
+
+        def get(url):
+            try:
+                download(url, p, timeout=20, curl_timeout=40)
+            except urllib.error.HTTPError:
+                return False
+            with open(p, "rb") as f:
+                return f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
         try:
-            download(store_tall_url(g), tall, timeout=20, curl_timeout=40)
-            with open(tall, "rb") as f:
-                ok = f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
-            if ok:
-                return tall
-            open(tall, "wb").close()
-        except urllib.error.HTTPError:
-            open(tall, "wb").close()
-        except Exception:  # noqa — بلا إنترنت: نحاول في المرة القادمة
-            pass
+            if get(store_tall_url(g)):
+                return p
+            url = steam_capsule_url(g["id"]) if g.get("store") == "steam" else ""
+            if url and get(url):
+                return p
+            with open(p, "wb") as f:
+                f.write(b"-")
+        except Exception as ex:  # noqa — بلا إنترنت: نحاول في المرة القادمة
+            _diag("store cover %s: %r" % (g["key"], ex))
     return store_art_fetch(g)
 
 
 def store_cover_cached(g):
     """الغلاف المحفوظ على الجهاز بلا إنترنت، أو None: (المسار، هل البحث عنه انتهى)."""
-    tall = store_art_path(g)[:-4] + "_tall.jpg"
-    if os.path.exists(tall) and os.path.getsize(tall) > 0:
+    tall = _store_tall_known(g)
+    if tall:
         return tall, True
     p = store_art_path(g)
-    done = os.path.exists(tall) or not store_tall_url(g)
+    done = tall is not None
     return (p, done) if os.path.exists(p) else (None, done and not g.get("image"))
 
 

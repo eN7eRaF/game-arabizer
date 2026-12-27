@@ -147,6 +147,14 @@ def rollback():
 
 
 # ---------------------------------------------------------------------------------------------
+def until(cond, tries=60):
+    """ينتظر شرطاً (حتى 6 ثوانٍ) بدل مدة ثابتة: مدة ثابتة تفشل أحياناً على جهاز بطيء. yield from until(lambda: …)"""
+    for _ in range(tries):
+        yield 100
+        if cond():
+            return
+
+
 def shot(w, name):
     """صورة للنافذة في مجلد SMOKE_SHOTS (يرفعها فحص الماك لتراجعها قبل الدمج)."""
     d = os.environ.get("SMOKE_SHOTS")
@@ -263,7 +271,7 @@ def drive():
         w.rail_btn.click()
         yield 450
         w.rail_fx.set_expanded(True)
-        yield 450
+        yield from until(lambda: w.side_float.width() >= app_mod.DS_RAIL_W)
         assert w.side_float.width() > 150 and w.navs[0].text().strip() == "المكتبة", \
             "الشريط لم يتمدد: %d «%s»" % (w.side_float.width(), w.navs[0].text())
         w.navs[3].click()  # التنقل يعمل والشريط ممدد
@@ -345,7 +353,10 @@ def drive():
         assert not w.rail_fx.pinned and w.side_wrap.width() == 70 and not w.navs[0].text(), "زر طيّ الشريط لم يعمل"
         assert not w.rail_head[2].isVisible() and w.rail_btn.geometry().top() > w.logo_btn.geometry().bottom(), \
             "زر التوسيع ليس تحت الشعار حين يُطوى"
-        assert w.ver_lbl.isVisible()
+        _vp = w.ver_lbl.parentWidget()
+        _vg = w.ver_lbl.geometry().translated(_vp.pos())
+        assert w.ver_lbl.isVisible() and _vp.parentWidget().rect().contains(_vg), ("رقم الإصدار خارج الشريط", _vg)
+        assert w.ver_lbl.fontMetrics().horizontalAdvance(w.ver_lbl.text()) <= w.ver_lbl.width(), "رقم الإصدار مقصوص"
         # أصغر نافذة (960×640): الشريط يتكيّف مع مساحته الفعلية — مطوياً لا يختبئ زر الطي تحت الشعار ولا يتراكب
         # شيء، وممدداً لا تتجاوز الصفوف حافته (كانت الأيقونات مقصوصة عند المستخدم)
         _sz = w.size()
@@ -1355,6 +1366,16 @@ def drive():
         w.dl_forget("itch:993")
         yield 100
 
+        state["step"] = "long toast"  # لعبة اسمها طويل: كان عنوان الإشعار ونصه يُقصّان
+        w.toast("▶ «DRAGON QUEST VII Reimagined» تعمل عبر ستيم لويندوز", "ستيم يعمل في الخلفية معها. أول مرة قد يتأخر ظهورها قليلاً.\n"
+                "• سطر ثانٍ طويل يكفي ليلتف على أكثر من سطر واحد داخل الإشعار نفسه", "ok", [("حسناً", lambda: None)], 9000)
+        yield 500
+        for l_ in w._toasts[-1].findChildren(QtWidgets.QLabel):
+            if l_.wordWrap():
+                assert l_.height() >= l_.heightForWidth(l_.width()), "نص الإشعار مقصوص: " + l_.text()
+        shot(w, "toast-long")
+        w._toasts[-1].dismiss()
+
         state["step"] = "downloads in library"  # ما يتنزّل يظهر بطاقةً في المكتبة، وصفحته فيها شريطه
         def _dlj(k_, st_, **kw_):
             return dict({"key": k_, "store": "itch", "id": 995, "title": "Smoke Card", "image": None, "url": "https://x.itch.io/y",
@@ -1373,10 +1394,7 @@ def drive():
             _im.save(_art)
             app_mod.dl_save({_ck: _dlj(_ck, "downloading")})
             w.dl_prog[_ck] = (420 * 1024 ** 2, 1000 * 1024 ** 2, 18 * 1024 ** 2)
-            for _ in range(40):
-                yield 100
-                if _ck in w.dl_tiles:
-                    break
+            yield from until(lambda: _ck in w.dl_tiles)
             t_ = w.dl_tiles[_ck]
             assert w.grids[0].items[0] is t_, "بطاقة التنزيل ليست أول المكتبة"
             assert "42٪" in t_.st_lbl.text() and "/s" in t_.st_lbl.text() and "د" in t_.st_lbl.text(), t_.st_lbl.text()
@@ -1391,7 +1409,7 @@ def drive():
             assert _up.hsvSaturation() < 20 < 100 < _dn.hsvSaturation(), "الغلاف لا يتلوّن من أسفله: %s %s" % (_up.name(), _dn.name())
             shot(w, "library-downloading")
             w.dl_prog[_ck] = (800 * 1024 ** 2, 1000 * 1024 ** 2, 18 * 1024 ** 2)
-            yield 1300
+            yield from until(lambda: abs(t_.art.ratio - 0.8) < 0.01)
             assert w.dl_tiles[_ck] is t_ and abs(t_.art.ratio - 0.8) < 0.01, "البطاقة أُعيد بناؤها أو لم تتحرك"
             w.dl_open_game(_ck)
             yield 500
@@ -1412,14 +1430,14 @@ def drive():
             w.go_back()
             assert w.pages.currentIndex() == 0, "الرجوع من لعبة فُتحت من المكتبة لم يعد إليها"
             app_mod.dl_update(_ck, status="error", err="انقطع الاتصال")
-            yield 1500
+            yield from until(lambda: _ck in w.dl_tiles and "تعذّر" in w.dl_tiles[_ck].st_lbl.text())
             t_ = w.dl_tiles[_ck]
             assert "تعذّر" in t_.st_lbl.text() and "انقطع الاتصال" in t_.toolTip(), (t_.st_lbl.text(), t_.toolTip())
             w.lib_search.setText("zzz-none")
-            yield 700
+            yield from until(lambda: not w.dl_tiles)
             assert not w.dl_tiles, "التنزيل يظهر في بحث لا يطابقه"
             w.lib_search.setText("")
-            yield 700
+            yield from until(lambda: _ck in w.dl_tiles)
             assert _ck in w.dl_tiles
             _root = os.path.join(app_mod.store_games_dir("itch"), "Smoke Card")
             shutil.copytree(renpy, _root)
@@ -1427,25 +1445,24 @@ def drive():
             app_mod.store_add_to_library({"store": "itch", "id": 995, "key": _ck, "title": "Smoke Card", "path": _root})
             _lp = app_mod.store_lib_path({"path": _root})
             app_mod.lib_set(_lp, dl_fresh=True)
-            for _ in range(40):
-                yield 100
-                if not w.dl_tiles and _lp in w.tiles:
-                    break
-            assert not w.dl_tiles and w.tiles[_lp].fresh_b is not None and w.tiles[_lp].fresh_b.isVisible(), "بلا «عرّب الآن» عند الاكتمال"
+            yield from until(lambda: not w.dl_tiles and _lp in w.tiles and w.tiles[_lp].fresh_b is not None
+                             and w.tiles[_lp].fresh_b.isVisible())  # يظهر في دورة الرسم التالية لبناء البطاقة
+            assert not w.dl_tiles and w.tiles[_lp].fresh_b is not None and w.tiles[_lp].fresh_b.isVisible(), \
+                ("بلا «عرّب الآن» عند الاكتمال", w.dl_tiles, w.tiles.get(_lp), app_mod.lib_get(_lp), w.pages.currentIndex())
             shot(w, "library-downloaded")
             _got, _sj = [], w.start_job
             w.start_job = lambda p_, *a_: _got.append(p_)
             w.tiles[_lp].fresh_b.click()
             w.start_job = _sj
-            yield 500
+            yield from until(lambda: _lp in w.tiles and w.tiles[_lp].fresh_b is None)
             assert _got == [_lp] and w.tiles[_lp].fresh_b is None, _got
             app_mod.lib_remove(_lp)
             shutil.rmtree(_root, ignore_errors=True)
             app_mod.dl_save({_ck: _dlj(_ck, "queued")})  # أُلغي: تختفي البطاقة
-            yield 1500
+            yield from until(lambda: _ck in w.dl_tiles)
             assert _ck in w.dl_tiles
             app_mod.dl_cancel(_ck)
-            yield 1800
+            yield from until(lambda: not w.dl_tiles)
             assert not w.dl_tiles, "التنزيل الملغى بقي في المكتبة"
         finally:
             app_mod.shop_detail = _sdet
