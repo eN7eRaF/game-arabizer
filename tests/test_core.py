@@ -830,6 +830,57 @@ class ProtonOverride(unittest.TestCase):
         self.assertIn("fonts.txt", lua)
         self.assertIn("SourceFilename", lua)
 
+    def test_half_transliterated_words_and_digits_are_repaired(self):
+        """جهاز المستخدم 5.152.1 (DRAGON QUEST III): المترجم أعاد «فrizz» و«إibis» (حرف عربي ثم باقي الكلمة لاتينياً)
+        و«النسخة ١.٢.١.٠». الكلمة تُكتب كاملة بالعربية، والأرقام تبقى كما كتبتها اللعبة."""
+        fix = APP.repair_translation
+        self.assertEqual(fix("Frizz", "فrizz"), APP.name_translit("Frizz"))
+        self.assertEqual(fix("Ibis", "إibis"), APP.name_translit("Ibis"))
+        self.assertEqual(fix("Cast Frizz now", "ألقِ فrizz الآن"), "ألقِ %s الآن" % APP.name_translit("Frizz"))
+        self.assertEqual(fix("Ver. 1.2.1.0", "النسخة ١.٢.١.٠"), "النسخة 1.2.1.0")
+        self.assertEqual(fix("Wait {0} turns", "انتظر {٠} أدوار"), "انتظر {0} أدوار")
+        self.assertEqual(fix("three coins", "٣ عملات"), "٣ عملات")  # اللعبة لم تكتب رقماً: اختيار المترجم يبقى
+        self.assertEqual(fix("Enable GPU", "فعّل الـGPU"), "فعّل الـGPU")  # كلمة كاملة كما في الأصل: مقصودة
+        self.assertEqual(fix("Open Steam", "افتح Steam"), "افتح Steam")
+        t = APP.Translator("google")
+        t._translate = lambda texts, progress=None, stop=None: ({"Cast Frizz now": "ألقِ فrizz الآن"}, [])
+        self.assertEqual(t.translate(["Cast Frizz now"])[0]["Cast Frizz now"], "ألقِ %s الآن" % APP.name_translit("Frizz"))
+
+    def test_design_placeholders_are_not_text(self):
+        """نصوص المصمم في واجهات Unreal («WWWWWWWWWWWW» لقياس العرض) كانت تُرسل للترجمة وتعود «حواaaaaaaaaaaaa»."""
+        for s in ("WWWWWWWWWWWW", "aaaaaaaaa\na\na\na\na\na", "XXXXXXXXXXXXXXXX"):
+            self.assertFalse(APP.looks_translatable(s), s)
+        for s in ("Zzz", "Mmmmm...", "Aaaaaaaaah!", "See what's behind the chair in XXXXXXXXXXXXXXXX's home."):
+            self.assertTrue(APP.looks_translatable(s), s)
+
+    def test_live_mod_takes_abbreviations_ending_with_a_dot(self):
+        """«Misc.» بقيت إنجليزية في قائمة DRAGON QUEST III: الإضافة رفضت كل كلمة فيها نقطة (قاعدة أسماء الملفات).
+        النقطة في آخر الكلمة اختصار لا اسم ملف؛ الاختصارات القصيرة جداً (Lv.) تبقى: مكانها في الواجهة ضيق."""
+        lua = APP.UE_LIVE_LUA
+        self.assertIn('s:find("[_/\\\\]") or s:find("%.%w")', lua)
+        self.assertIn('s:find("^%a%a?%a?%.$")', lua)
+
+    def test_saved_live_translations_are_repaired_once(self):
+        """ما حُفظ في ar.tsv قبل الإصلاح («فrizz»، أرقام هندية، نصوص المصمم) لا يُطلب ثانية أبداً، فيُصلَح في مكانه."""
+        d = os.path.join(HOME, "ue-tsv")
+        os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, d, True)
+        tsv = os.path.join(d, "ar.tsv")
+        good = "Yes\tنعم\nLine one\\nLine two\tسطر\\nسطران\n"
+        with open(tsv, "w", encoding="utf-8", newline="") as f:
+            f.write(good + "Frizz\tفrizz\nVer. 1.2.1.0\tالنسخة ١.٢.١.٠\nWWWWWWWWWWWWWWWW\tحواaaaaaaaaaaaa\n")
+        self.assertEqual(APP.ue_live_tsv_repair(tsv), 3)
+        self.assertEqual(open(tsv, encoding="utf-8", newline="").read(),
+                         good + "Frizz\t%s\nVer. 1.2.1.0\tالنسخة 1.2.1.0\n" % APP.name_translit("Frizz"))
+        m = os.path.getmtime(tsv)
+        self.assertEqual(APP.ue_live_tsv_repair(tsv), 0)
+        self.assertEqual(os.path.getmtime(tsv), m)  # لا كتابة بلا تغيير: اللعبة تعيد قراءته عند كل تغيّر
+
+    def test_copyright_signs_are_in_the_replacement_font(self):
+        """«℗ SUGIYAMA KOBO» ظهرت بلا علامتها في الشاشة الرئيسية: الخط العربي لا يحملها."""
+        for cp in (0x2117, 0x00A9, 0x00AE, 0x2122):
+            self.assertIn(cp, APP._UE_FONT_SYMBOLS)
+
     def test_arabic_font_takes_the_place_of_the_game_fonts(self):
         """خطوط اللعبة تُعرف من fonts.txt الذي تكتبه الإضافة (أرشيف اللعبة مشفّر الفهرس)، وأرشيف ‎_P‎ يضع الخط العربي
         بمساراتها. خطوط المحرك لا تُمس، ولا يُعاد البناء إن لم يتغير شيء."""

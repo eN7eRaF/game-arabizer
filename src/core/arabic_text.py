@@ -461,6 +461,9 @@ def looks_translatable(s):
         return False
     if has_arabic(t) or is_button_token(t):
         return False
+    letters = [c.lower() for c in t if c.isalpha()]
+    if len(letters) >= 8 and len(set(letters)) == 1:  # نص المصمم لقياس العرض (WWWWWWWWWWWW): ليس كلاماً
+        return False
     if re.match(r"^(https?://|www\.)", t) or re.match(r"^#[0-9a-fA-F]{3,8}$", t) or re.match(r"^[0-9a-fA-F]{6,8}$", t):
         return False
     if " " not in t:
