@@ -809,6 +809,12 @@ class ProtonOverride(unittest.TestCase):
         off = (secs["UObject"].index("ProcessEvent") + len(secs["UObjectBase"]) - 1 + len(secs["UObjectBaseUtility"]) - 1) * 8
         self.assertEqual(off, 69 * 8)
         self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 1)  # ملفنا: يبقى
+        with open(os.path.join(game, APP.BACKUP_DIR, "installed.json"), encoding="utf-8") as f:
+            self.assertIn("VTableLayout.ini", f.read())
+        os.remove(os.path.join(game, APP.BACKUP_DIR, "installed.json"))  # ملف مطابق لم نسجّله (وُضع يدوياً): يُسجَّل
+        self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 1)
+        with open(os.path.join(game, APP.BACKUP_DIR, "installed.json"), encoding="utf-8") as f:
+            self.assertIn("VTableLayout.ini", f.read())
         _write(os.path.join(b, "VTableLayout.ini"), "[UObject]\nMine\n")  # ملف اللاعب: لا يُستبدل
         self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 0)
         self.assertIn("Mine", open(os.path.join(b, "VTableLayout.ini"), encoding="utf-8").read())
@@ -849,6 +855,49 @@ class ProtonOverride(unittest.TestCase):
             APP.lib_set(game, ue_font="cairo")  # اللاعب غيّر الخط: يُبنى من جديد
             self.assertTrue(APP.ue_live_fonts_pak(game, md, lambda m: None))
             self.assertIn(("cairo", 600), made)
+
+    def test_font_archive_is_built_off_the_translation_loop_and_failures_are_logged(self):
+        """جهاز المستخدم 5.152.0: الأرشيف لم يُبنَ والترجمة تعمل، ولا أثر للسبب: البناء كان داخل حلقة الترجمة وأخطاؤه
+        مكتومة ويُعاد كل ثانية ونصف. صار في خيط خاص، يكتب نتيجته في logs/unreal_fonts.log، ويتمهل بعد الفشل."""
+        import time as _t
+        game = os.path.join(HOME, "ue-fonts-job")
+        md = os.path.join(game, "Game", "Binaries", "Win64", "Mods", "ArabizerLive")
+        for d in (os.path.join(game, "Game", "Content", "Paks"), md):
+            os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        _write(os.path.join(md, "fonts.txt"), "../../../Game/Content/UI/Font/Rodin-DB.ufont\n")
+        log = os.path.join(APP.CACHE_DIR, "logs", "unreal_fonts.log")
+        if os.path.exists(log):
+            os.remove(log)
+        calls = []
+
+        def boom(kind, w, log=print):
+            calls.append(w)
+            raise ImportError("No module named 'fontTools'")
+        APP._UE_FONTS_JOBS.clear()
+        with mock.patch.object(APP, "ue_game_font", boom):
+            t0 = _t.time()
+            self.assertTrue(APP.ue_live_fonts_kick(game, md))
+            self.assertLess(_t.time() - t0, 0.5)  # لا ينتظر البناء
+            for _ in range(100):
+                if APP._UE_FONTS_JOBS.get(game, {}).get("running") is False:
+                    break
+                _t.sleep(0.02)
+            self.assertFalse(APP.ue_live_fonts_kick(game, md))  # فشل للتو: يتمهل، لا يعيد كل دورة
+            self.assertEqual(len(calls), 1)
+        text = open(log, encoding="utf-8").read()
+        self.assertIn("fontTools", text)
+        self.assertIn("ue-fonts-job", text)
+        APP._UE_FONTS_JOBS.clear()
+        with mock.patch.object(APP, "ue_game_font", lambda kind, w, log=print: b"F"):
+            self.assertTrue(APP.ue_live_fonts_kick(game, md))
+            for _ in range(100):
+                if APP._UE_FONTS_JOBS.get(game, {}).get("running") is False:
+                    break
+                _t.sleep(0.02)
+            self.assertTrue(os.path.isfile(os.path.join(game, "Game", "Content", "Paks", APP.UE_FONTS_PAK)))
+            self.assertFalse(APP.ue_live_fonts_kick(game, md))  # مبني ولم يتغير شيء
+        self.assertIn("Noto Naskh", open(log, encoding="utf-8").read())
 
     def test_replacement_font_keeps_the_game_layout(self):
         """جهاز المستخدم: خط النسخ بصندوقه الحقيقي (ضعف السطر) مدّد صفوف الواجهة فانقص النص؛ بصندوق = السطر رجعت."""

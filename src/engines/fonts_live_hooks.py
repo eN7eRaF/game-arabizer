@@ -1622,6 +1622,7 @@ def install_unreal_live(info, log=print):
         pass
     ue4ss_safe_profile(root, dll_dir, mods, log)
     ue4ss_vtable_fix(root, b, dll_dir, log)
+    ue_game_font_prefetch(root, log)
     lib_set(root, ue4ss_profile=UE4SS_PROFILE_VER)
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
     if IS_LINUX:
@@ -1669,11 +1670,8 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
-                    try:  # خطوط اللعبة عرفتها الإضافة الآن: أرشيف الخط العربي (لا يعيد البناء إن لم يتغير شيء)
-                        if os.path.isfile(os.path.join(md, "fonts.txt")) and not ue_fonts_readable(root):
-                            ue_live_fonts_pak(root, md, lambda m: None)
-                    except Exception:  # noqa — بلا إنترنت أو بلا fontTools: يُعاد في الدورة التالية
-                        pass
+                    if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
+                        ue_live_fonts_kick(root, md)
                     try:
                         size = os.path.getsize(miss)
                     except OSError:
