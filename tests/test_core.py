@@ -7219,6 +7219,28 @@ def _fake_7z(payload=b"x" * 64):
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(tail) & 0xffffffff) + tail + payload
 
 
+class AccountCheckState(unittest.TestCase):
+    """جهاز المستخدم (5.157.1): Steam في «المنصات» يقول «لا يمكن الوصول» منذ يومين وقائمة ألعابه لم تتجدد منذ
+    الدخول. رسالة انتهاء دخول ستيم («انتهى دخول ستيم») لم تطابق نمط «انتهت»، فعُدّت مشكلة شبكة بدل «ادخل من جديد»،
+    ولا أثر للخطأ في أي سجل."""
+
+    def test_expired_login_is_not_a_network_problem(self):
+        st = APP.store_check_state
+        self.assertEqual(st(APP.StoreError("انتهى دخول ستيم. سجّل الخروج من ستيم ثم ادخل من جديد.")), "bad")
+        self.assertEqual(st(APP.StoreError("LOGIN")), "bad")
+        self.assertEqual(st(APP.StoreError("انتهت جلسة Epic. اربط الحساب من جديد.")), "bad")
+        self.assertEqual(st(APP.StoreError("HTTP 401")), "bad")
+        self.assertEqual(st(APP.StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")), "net")
+        self.assertEqual(st(OSError("nodename nor servname provided")), "net")
+
+    def test_failed_check_is_logged(self):
+        log = os.path.join(APP.CACHE_DIR, "logs", "accounts.log")
+        if os.path.exists(log):
+            os.remove(log)
+        self.assertEqual(APP.store_check_state(APP.StoreError("HTTP 429 Too Many Requests"), "steam"), "net")
+        self.assertIn("steam: StoreError('HTTP 429 Too Many Requests')", open(log, encoding="utf-8").read())
+
+
 class ElectronInstaller(unittest.TestCase):
     """تقرير My 4 Housemates («ادعم لي هذا النوع من الألعاب»): المجلد فيه مثبّت electron-builder فقط
     (‎My 4 Housemates exe/My 4 Housemates Setup 0.1.0.exe‎ بحجم 1.4 GB، وبجانبه سجلات بناء صغيرة). المثبّت NSIS وفي
