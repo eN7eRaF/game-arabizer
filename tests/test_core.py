@@ -7912,6 +7912,30 @@ class ElectronGames(unittest.TestCase):
         _write(js, "".join('t({it:"Ricomincia %d",en:"Restart %d"});' % (i, i) for i in range(300)) + 't("مرحبا بالعالم")')
         self.assertIn("ترجمة الشاشة", APP.detect_game(g)["note"])  # كلمات عربية عابرة ليست لغة كاملة
 
+    def test_mac_uses_newer_electron_when_macos_blocks_the_version(self):
+        """My 4 Housemates على جهاز المستخدم (5.157.1): macOS قال «Malware Blocked and Moved to Trash — Electron.app»
+        ونقل Electron 31.7.7 الرسمي إلى السلة (النظام يحجب هذا الملف بعينه؛ بلاغات مماثلة من مشاريع أخرى).
+        لا نلتف على الحجب: اللعبة تُشغَّل بإصدار Electron أحدث يقبله النظام."""
+        g, d = self._game()
+        _write(os.path.join(d, "version"), "31.7.7")
+        app = os.path.join(d, "resources", "app")
+        with mock.patch.object(APP.sys, "platform", "darwin"):
+            self.assertEqual(APP.electron_plan(g), (app, APP.ELECTRON_MAC_FALLBACK))
+        with mock.patch.object(APP.sys, "platform", "linux"):
+            self.assertEqual(APP.electron_plan(g), (app, "31.7.7"))  # الحجب في macOS وحده
+        # إصدار آخر حجبه النظام لاحقاً: مجلده عندنا بقي بلا Electron.app (نُقل إلى السلة) ← الإصدار الأحدث
+        _write(os.path.join(d, "version"), "33.4.0")
+        home = os.path.join(APP.electron_home(), "33.4.0")
+        self.addCleanup(shutil.rmtree, home, True)
+        with mock.patch.object(APP.sys, "platform", "darwin"):
+            self.assertEqual(APP.electron_plan(g), (app, "33.4.0"))  # لم يُثبَّت بعد: يُجرَّب كما هو
+            os.makedirs(home)
+            _write(os.path.join(home, "version"), "33.4.0")
+            _write(os.path.join(home, "LICENSE"), "x")
+            self.assertEqual(APP.electron_plan(g), (app, APP.ELECTRON_MAC_FALLBACK))
+            os.makedirs(os.path.join(home, "Electron.app"))
+            self.assertEqual(APP.electron_plan(g), (app, "33.4.0"))  # موجود: لم يُحجب
+
     def test_detect_and_launch_plan(self):
         g, d = self._game()
         info = APP.detect_game(g)
