@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.152.0"
+VERSION = "5.152.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.152.1", "date": "2026-12-27", "items": [
+        "ألعاب Unreal المشفّرة (DRAGON QUEST III HD-2D Remake): أرشيف الخط العربي لم يكن يُبنى على بعض الأجهزة والنص يبقى فارغاً، بلا أي رسالة. صار يُبنى في الخلفية بلا تعطيل الترجمة، والخط يُنزَّل أثناء «إعادة التعريب» حيث يظهر الخطأ إن وُجد، وكل ما يحدث يُكتب في سجل يدخل التقرير.",
+    ]},
     {"v": "5.152.0", "date": "2026-12-27", "rearabize": True, "items": [
         "تعريب ألعاب Unreal المشفّرة أثناء اللعب (مثل DRAGON QUEST III HD-2D Remake): صار النص العربي يظهر داخل اللعبة نفسها، متصلاً وباتجاه صحيح، في الحوار والقوائم. كانت الإضافة تعمل ولا تلتقط أي نص لأن محرك اللعبة معدّل؛ صار البرنامج يكتشف ذلك من ملف اللعبة ويصحّحه.",
         "خط عربي داخل هذه الألعاب: خطوطها بلا حروف عربية، وملفاتها مشفّرة فلا تُعدَّل. صار البرنامج يضع خط Noto Naskh Arabic مكانها، مضبوطاً على مقاس خط اللعبة حتى لا يُقص النص ولا تتداخل السطور. يظهر من التشغيل الثاني بعد «إعادة التعريب»، لأن البرنامج يعرف خطوط اللعبة من أول تشغيل. الأرقام والكلمات الإنجليزية الباقية تظهر بالخط الجديد.",
@@ -17213,6 +17216,7 @@ def install_unreal_live(info, log=print):
         pass
     ue4ss_safe_profile(root, dll_dir, mods, log)
     ue4ss_vtable_fix(root, b, dll_dir, log)
+    ue_game_font_prefetch(root, log)
     lib_set(root, ue4ss_profile=UE4SS_PROFILE_VER)
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
     if IS_LINUX:
@@ -17260,11 +17264,8 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
-                    try:  # خطوط اللعبة عرفتها الإضافة الآن: أرشيف الخط العربي (لا يعيد البناء إن لم يتغير شيء)
-                        if os.path.isfile(os.path.join(md, "fonts.txt")) and not ue_fonts_readable(root):
-                            ue_live_fonts_pak(root, md, lambda m: None)
-                    except Exception:  # noqa — بلا إنترنت أو بلا fontTools: يُعاد في الدورة التالية
-                        pass
+                    if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
+                        ue_live_fonts_kick(root, md)
                     try:
                         size = os.path.getsize(miss)
                     except OSError:
@@ -18059,10 +18060,9 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
     new = ue4ss_vtable_layout(ver, extra)
     if old is not None and old not in [ue4ss_vtable_layout(ver, n) for n in range(1, 9)]:
         return 0  # ملف وضعه اللاعب أو حزمة أخرى: لا يُستبدل
+    _record_installed(root, [os.path.relpath(ini, root)])  # حتى لو كان مطابقاً من قبل: «استرجاع الأصل» يزيله
     if old == new:
         return extra
-    if old is None:
-        _record_installed(root, [os.path.relpath(ini, root)])
     _write_text(ini, new)  # بلا تعليقات ولا أقسام زائدة: هكذا جُرّب على اللعبة
     log("Unreal %s: محرك هذه اللعبة معدّل (ProcessEvent في الخانة %d لا %d) — كُتب VTableLayout.ini لـ UE4SS"
         % (ver, slot, UE_VTABLE_STOCK[ver][0]))
@@ -18241,6 +18241,64 @@ def ue_fonts_readable(root):
                 break
         _UE_FONTS_READABLE[root] = ok
     return _UE_FONTS_READABLE[root]
+
+
+_UE_FONTS_JOBS = {}  # اللعبة ← {"running", "retry" (وقت أقرب محاولة بعد فشل), "seen" (بصمة fonts.txt المعالجة)}
+UE_FONTS_RETRY = 300
+
+
+def ue_fonts_log(root, text):
+    """سطر في logs/unreal_fonts.log (يدخل التقرير): ماذا حدث لخطوط هذه اللعبة ولماذا."""
+    try:
+        p = os.path.join(CACHE_DIR, "logs", "unreal_fonts.log")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("[%s] %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(root.rstrip("/\\")), text))
+    except OSError:
+        pass
+
+
+def ue_live_fonts_kick(root, mod_dir):
+    """يبدأ بناء أرشيف الخطوط في خيط خاص إن تغيّر fonts.txt، ولا ينتظره: حلقة الترجمة لا تتوقف على تنزيل أو تثبيت.
+    الفشل يُكتب بسببه في السجل ويُعاد بعد UE_FONTS_RETRY ثانية لا في كل دورة. يعيد True إن بدأ بناءً الآن."""
+    import threading
+    import traceback
+    try:
+        st_ = os.stat(os.path.join(mod_dir, "fonts.txt"))
+    except OSError:
+        return False
+    seen = (st_.st_mtime_ns, st_.st_size, (lib_get(root) or {}).get("ue_font"))
+    job = _UE_FONTS_JOBS.setdefault(root, {"running": False, "retry": 0, "seen": None})
+    if job["running"] or job["seen"] == seen or time.time() < job["retry"]:
+        return False
+    job["running"] = True
+
+    def run():
+        try:
+            ue_live_fonts_pak(root, mod_dir, lambda m: ue_fonts_log(root, m))
+            job["seen"] = seen
+        except Exception as ex:  # noqa — بلا إنترنت، بلا fontTools، قرص ممتلئ…: السبب في السجل
+            job["retry"] = time.time() + UE_FONTS_RETRY
+            ue_fonts_log(root, "تعذر بناء أرشيف الخط العربي: %s\n%s" % (friendly_error(ex), traceback.format_exc()))
+        finally:
+            job["running"] = False
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def ue_game_font_prefetch(root, log=print):
+    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لا تُقرأ أرشيفاتها، حيث يرى اللاعب التقدم
+    والخطأ، فلا يبقى لوقت اللعب إلا البناء."""
+    if ue_fonts_readable(root):
+        return
+    kind = (lib_get(root) or {}).get("ue_font")
+    kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
+    try:
+        ue_game_font(kind, 600, log)
+        log("Unreal: خط %s جاهز — يوضع مكان خطوط اللعبة بعد أول تشغيل لها" % UE_GAME_FONTS[kind]["title"])
+    except Exception as ex:  # noqa
+        log("Unreal: تعذر تجهيز الخط العربي (%s) — النص العربي سيظهر فارغاً حتى يُحل" % friendly_error(ex))
+        ue_fonts_log(root, "تعذر تجهيز الخط: %s" % friendly_error(ex))
 # ---------------- Ren'Py: تعريب بدون تعديل ملفات اللعبة ----------------
 def _is_renpy_game_dir(g):
     if not os.path.isdir(g):
@@ -59904,7 +59962,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 416), ('core/telemetry.py', 699), ('core/safe_archive.py', 955), ('core/arabic_text.py', 1102), ('engines/formats_basic.py', 1580), ('engines/renpy_qsp_formats.py', 2104), ('engines/rgss_formats.py', 2844), ('engines/twine_tyrano_godot_formats.py', 4059), ('engines/more_engines.py', 4448), ('engines/web_story.py', 5253), ('engines/gamemaker.py', 5478), ('engines/system4.py', 6058), ('engines/electron_js.py', 6497), ('engines/pgmmv.py', 6955), ('translation/translator.py', 7295), ('engines/presets_detect.py', 8337), ('engines/html_unreal_wolf.py', 8823), ('engines/godot_kirikiri.py', 10545), ('engines/artemis.py', 11403), ('engines/libgdx_java.py', 11729), ('platform/install_patches.py', 12416), ('engines/unity_infile.py', 13618), ('engines/fonts_live_hooks.py', 15593), ('engines/ue4ss_vtable_427.py', 17308), ('engines/ue4ss_compat.py', 17950), ('engines/ue_live_fonts.py', 18070), ('engines/renpy_runtime.py', 18244), ('engines/renpy_web.py', 19330), ('translation/original_mode.py', 19434), ('translation/names_live_server.py', 19613), ('translation/controller.py', 20317), ('library/library.py', 21427), ('library/covers_sgdb.py', 22440), ('library/youtube.py', 23553), ('library/versions_discovery.py', 23695), ('library/stores.py', 24295), ('library/steam_agent.py', 25437), ('library/storage.py', 25615), ('library/downloads.py', 25807), ('library/steamcmd.py', 26435), ('library/dl_engine.py', 26755), ('library/game_versions.py', 27190), ('library/shops.py', 27368), ('runners/wine_nwjs.py', 27945), ('runners/rpgm_plugin_names.py', 28945), ('runners/wine_packages.py', 29052), ('runners/graphics.py', 29540), ('runners/wine_base.py', 29709), ('runners/steam_windows.py', 29827), ('runners/qsp_mkxp.py', 30576), ('runners/godot_runner.py', 31923), ('runners/love_nw_runner.py', 32065), ('runners/electron_runner.py', 32246), ('support/reports.py', 32363), ('support/fd_watch.py', 33178), ('launch/plan.py', 33266), ('launch/needs.py', 33490), ('launch/session.py', 33548), ('launch/profile.py', 33622), ('launch/fallback.py', 33735), ('engines/renpy_sdk_xunity.py', 33773), ('translation/arabize_game.py', 34223), ('screen/screen_core.py', 34696), ('ui/cli.py', 36917), ('ui/tk_gui.py', 36987), ('ui/design_tokens.py', 37552), ('ui/nav_map.py', 37601), ('ui/qt_config.py', 37632), ('ui/qt_start.py', 38166), ('ui/widgets_basic.py', 38355), ('ui/widgets_pages.py', 40410), ('bigscreen/big_shelf.py', 42264), ('ui/screen_overlay.py', 42582), ('ui/web_portal.py', 43441), ('ui/main_window.py', 43492), ('bigscreen/main_bigscreen.py', 43837), ('ui/main_library.py', 43979), ('ui/main_game_page.py', 44772), ('ui/main_game_layouts.py', 45702), ('ui/main_game_settings.py', 45832), ('ui/main_game_quality.py', 45943), ('ui/main_operations.py', 46108), ('ui/main_downloads.py', 47389), ('ui/main_game_update.py', 48084), ('ui/main_play.py', 48337), ('ui/launch_panel.py', 49262), ('ui/main_screen.py', 49351), ('update/main_update.py', 50032), ('ui/main_accounts_media.py', 50177), ('ui/main_stores.py', 50961), ('ui/main_shops.py', 52214), ('ui/main_web.py', 52883), ('ui/main_pages.py', 53152), ('ui/main_dialogs.py', 54270), ('ui/main_settings_extra.py', 54316), ('ui/main_nav.py', 54880), ('ui/main_jobs.py', 55125), ('ui/main_editor.py', 55925), ('ui/main_shared.py', 56299), ('bigscreen/gamepad.py', 56614), ('ui/qt_run.py', 57842), ('update/runtime_update.py', 58021), ('update/web_helper.py', 58261), ('update/sync.py', 58800), ('library/shared_library.py', 59030), ('update/icons.py', 59446), ('update/launch.py', 59908)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 419), ('core/telemetry.py', 702), ('core/safe_archive.py', 958), ('core/arabic_text.py', 1105), ('engines/formats_basic.py', 1583), ('engines/renpy_qsp_formats.py', 2107), ('engines/rgss_formats.py', 2847), ('engines/twine_tyrano_godot_formats.py', 4062), ('engines/more_engines.py', 4451), ('engines/web_story.py', 5256), ('engines/gamemaker.py', 5481), ('engines/system4.py', 6061), ('engines/electron_js.py', 6500), ('engines/pgmmv.py', 6958), ('translation/translator.py', 7298), ('engines/presets_detect.py', 8340), ('engines/html_unreal_wolf.py', 8826), ('engines/godot_kirikiri.py', 10548), ('engines/artemis.py', 11406), ('engines/libgdx_java.py', 11732), ('platform/install_patches.py', 12419), ('engines/unity_infile.py', 13621), ('engines/fonts_live_hooks.py', 15596), ('engines/ue4ss_vtable_427.py', 17309), ('engines/ue4ss_compat.py', 17951), ('engines/ue_live_fonts.py', 18070), ('engines/renpy_runtime.py', 18302), ('engines/renpy_web.py', 19388), ('translation/original_mode.py', 19492), ('translation/names_live_server.py', 19671), ('translation/controller.py', 20375), ('library/library.py', 21485), ('library/covers_sgdb.py', 22498), ('library/youtube.py', 23611), ('library/versions_discovery.py', 23753), ('library/stores.py', 24353), ('library/steam_agent.py', 25495), ('library/storage.py', 25673), ('library/downloads.py', 25865), ('library/steamcmd.py', 26493), ('library/dl_engine.py', 26813), ('library/game_versions.py', 27248), ('library/shops.py', 27426), ('runners/wine_nwjs.py', 28003), ('runners/rpgm_plugin_names.py', 29003), ('runners/wine_packages.py', 29110), ('runners/graphics.py', 29598), ('runners/wine_base.py', 29767), ('runners/steam_windows.py', 29885), ('runners/qsp_mkxp.py', 30634), ('runners/godot_runner.py', 31981), ('runners/love_nw_runner.py', 32123), ('runners/electron_runner.py', 32304), ('support/reports.py', 32421), ('support/fd_watch.py', 33236), ('launch/plan.py', 33324), ('launch/needs.py', 33548), ('launch/session.py', 33606), ('launch/profile.py', 33680), ('launch/fallback.py', 33793), ('engines/renpy_sdk_xunity.py', 33831), ('translation/arabize_game.py', 34281), ('screen/screen_core.py', 34754), ('ui/cli.py', 36975), ('ui/tk_gui.py', 37045), ('ui/design_tokens.py', 37610), ('ui/nav_map.py', 37659), ('ui/qt_config.py', 37690), ('ui/qt_start.py', 38224), ('ui/widgets_basic.py', 38413), ('ui/widgets_pages.py', 40468), ('bigscreen/big_shelf.py', 42322), ('ui/screen_overlay.py', 42640), ('ui/web_portal.py', 43499), ('ui/main_window.py', 43550), ('bigscreen/main_bigscreen.py', 43895), ('ui/main_library.py', 44037), ('ui/main_game_page.py', 44830), ('ui/main_game_layouts.py', 45760), ('ui/main_game_settings.py', 45890), ('ui/main_game_quality.py', 46001), ('ui/main_operations.py', 46166), ('ui/main_downloads.py', 47447), ('ui/main_game_update.py', 48142), ('ui/main_play.py', 48395), ('ui/launch_panel.py', 49320), ('ui/main_screen.py', 49409), ('update/main_update.py', 50090), ('ui/main_accounts_media.py', 50235), ('ui/main_stores.py', 51019), ('ui/main_shops.py', 52272), ('ui/main_web.py', 52941), ('ui/main_pages.py', 53210), ('ui/main_dialogs.py', 54328), ('ui/main_settings_extra.py', 54374), ('ui/main_nav.py', 54938), ('ui/main_jobs.py', 55183), ('ui/main_editor.py', 55983), ('ui/main_shared.py', 56357), ('bigscreen/gamepad.py', 56672), ('ui/qt_run.py', 57900), ('update/runtime_update.py', 58079), ('update/web_helper.py', 58319), ('update/sync.py', 58858), ('library/shared_library.py', 59088), ('update/icons.py', 59504), ('update/launch.py', 59966)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
