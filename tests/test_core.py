@@ -876,6 +876,49 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual(APP.ue_live_tsv_repair(tsv), 0)
         self.assertEqual(os.path.getmtime(tsv), m)  # لا كتابة بلا تغيير: اللعبة تعيد قراءته عند كل تغيّر
 
+    def _live_game(self, name):
+        game = os.path.join(HOME, name)
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        md = os.path.join(b, "Mods", "ArabizerLive")
+        os.makedirs(os.path.join(md, "Scripts"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        _write(os.path.join(md, "Scripts", "main.lua"), "-- ArabizerLive\n")
+        _write(os.path.join(b, "Game-Win64-Shipping.exe"), "MZ")
+        return game, md
+
+    def test_live_texts_open_in_the_editor_and_edits_reach_the_game(self):
+        """جهاز المستخدم (DRAGON QUEST III): «البرنامج لا يجمع النصوص للمقارنة والتعديل». لعبة لا تُقرأ ملفاتها نصوصها
+        هي ما جمعته الإضافة أثناء اللعب: المترجم في ar.tsv وما لم يُترجم بعد في missing.txt. تُعرض في المحرر، والتعديل
+        يُكتب في ar.tsv (اللعبة تعيد قراءته وهي تعمل) ويُعلَّم يدوياً فلا يمسه الإصلاح التلقائي."""
+        game, md = self._live_game("ue-live-edit")
+        lm = os.path.join(APP.CACHE_DIR, "live_memory.json")  # الحفظ يضيف للذاكرة المشتركة: تُعاد كما كانت
+        old = open(lm, "rb").read() if os.path.isfile(lm) else None
+        self.addCleanup(lambda: (open(lm, "wb").write(old) if old is not None else
+                                 (os.path.isfile(lm) and os.remove(lm))))
+        tsv = os.path.join(md, "ar.tsv")
+        with open(tsv, "w", encoding="utf-8", newline="") as f:
+            f.write("Yes\tنعم\nLine one\\nLine two\tسطر\\nسطران\n")
+        with open(os.path.join(md, "missing.txt"), "w", encoding="utf-8", newline="") as f:
+            f.write("Yes\nNew Game\nicon_01\nNew Game\n")
+        keys, mem = APP.ue_live_load(game)
+        self.assertEqual(keys, ["Yes", "Line one\nLine two", "New Game"])  # المعرّفات ليست نصوصاً، وبلا تكرار
+        self.assertEqual(mem, {"Yes": "نعم", "Line one\nLine two": "سطر\nسطران"})
+        info = {"engine": "unreal", "root": game, "files": [], "label": "Unreal"}
+        with mock.patch.object(APP, "detect_game", lambda p: dict(info)):
+            _, proj = APP.load_project(game)
+        self.assertEqual(proj.sources(), keys)
+        self.assertEqual(proj.memory["Yes"], "نعم")
+        proj.memory["Yes"] = "أجل"
+        proj.memory["New Game"] = "لعبة Frizzجديدة"  # كتبها اللاعب هكذا
+        APP.manual_mark(game, {"Yes": "أجل", "New Game": proj.memory["New Game"]})
+        with mock.patch.object(APP, "lib_update", lambda *a: None):
+            APP.save_project(info, proj, {})
+        rows = open(tsv, encoding="utf-8", newline="").read()
+        self.assertEqual(rows, "Yes\tأجل\nLine one\\nLine two\tسطر\\nسطران\nNew Game\tلعبة Frizzجديدة\n")
+        self.assertEqual(APP.ue_live_tsv_repair(tsv, keep=APP.manual_load(game)), 0)  # تعديل اللاعب لا «يُصلَح»
+        self.assertEqual(APP._live_memory().get("Yes"), "أجل")  # فلا تعيد الترجمة أثناء اللعب ما عدّله
+        self.assertEqual(APP.ue_live_load(game)[1]["New Game"], "لعبة Frizzجديدة")
+
     def test_copyright_signs_are_in_the_replacement_font(self):
         """«℗ SUGIYAMA KOBO» ظهرت بلا علامتها في الشاشة الرئيسية: الخط العربي لا يحملها."""
         for cp in (0x2117, 0x00A9, 0x00AE, 0x2122):

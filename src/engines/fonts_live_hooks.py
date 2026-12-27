@@ -1659,32 +1659,34 @@ def _ue_unesc(s):
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), s)
 
 
-def ue_live_tsv_repair(tsv):
+def ue_live_tsv_repair(tsv, keep=()):
     """يصلح ما حُفظ في ar.tsv قبل قواعد اليوم (الإضافة لا تطلب نصاً محفوظاً ثانية): ترجمة يغيّرها repair_translation
-    تُكتب مصلَحة، وسطر أصله ليس نصاً يُترجم (نص المصمم) يُحذف. يعيد عدد الأسطر المتغيّرة، ولا يكتب بلا تغيير."""
-    try:
-        with open(tsv, encoding="utf-8", errors="replace", newline="") as f:
-            lines = f.read().split("\n")
-    except OSError:
-        return 0
-    out, n = [], 0
-    for ln in lines:
-        a, tab, b = ln.partition("\t")
-        if tab:
-            src, old = _ue_unesc(a), _ue_unesc(b.rstrip("\r"))
-            if not looks_translatable(src):
-                n += 1
-                continue
-            new = repair_translation(src, old)
-            if new != old:
-                n += 1
-                ln = "%s\t%s" % (a, _ue_esc(new))
-        out.append(ln)
-    if n:
-        with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
-            f.write("\n".join(out))
-        os.replace(tsv + ".tmp", tsv)
-    return n
+    تُكتب مصلَحة، وسطر أصله ليس نصاً يُترجم (نص المصمم) يُحذف. يعيد عدد الأسطر المتغيّرة، ولا يكتب بلا تغيير.
+    keep: نصوص عدّلها اللاعب في المحرر (manual_load): تبقى كما كتبها."""
+    with _UE_TSV_LOCK:
+        try:
+            with open(tsv, encoding="utf-8", errors="replace", newline="") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            return 0
+        out, n = [], 0
+        for ln in lines:
+            a, tab, b = ln.partition("\t")
+            if tab:
+                src, old = _ue_unesc(a), _ue_unesc(b.rstrip("\r"))
+                if not looks_translatable(src):
+                    n += 1
+                    continue
+                new = old if src in keep else repair_translation(src, old)
+                if new != old:
+                    n += 1
+                    ln = "%s\t%s" % (a, _ue_esc(new))
+            out.append(ln)
+        if n:
+            with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
+                f.write("\n".join(out))
+            os.replace(tsv + ".tmp", tsv)
+        return n
 
 
 def ue_live_loop(live, stop=None):
@@ -1721,7 +1723,7 @@ def ue_live_loop(live, stop=None):
                     have = set()
                     if tsv not in repaired:  # مرة لكل تشغيل للبرنامج: ما حُفظ بقواعد أقدم
                         repaired.add(tsv)
-                        ue_live_tsv_repair(tsv)
+                        ue_live_tsv_repair(tsv, keep=manual_load(root))
                     try:
                         with open(tsv, encoding="utf-8", errors="replace") as f:
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
@@ -1738,11 +1740,14 @@ def ue_live_loop(live, stop=None):
                             return live.translate(s, mode, wait=60, wrap=0)
                         except Exception:  # noqa
                             return None
-                    rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in zip(todo, pool.map(one, todo))
-                            if out and out != s]
-                    if rows:
-                        with open(tsv, "a", encoding="utf-8", newline="") as f:
-                            f.writelines(rows)
+                    done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]
+                    if done:
+                        with _UE_TSV_LOCK:
+                            now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
+                            rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in done if s not in now]
+                            if rows:
+                                with open(tsv, "a", encoding="utf-8", newline="") as f:
+                                    f.writelines(rows)
         except Exception:  # noqa
             pass
         time.sleep(1.5)
