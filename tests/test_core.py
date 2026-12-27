@@ -924,6 +924,115 @@ class ProtonOverride(unittest.TestCase):
         for cp in (0x2117, 0x00A9, 0x00AE, 0x2122):
             self.assertIn(cp, APP._UE_FONT_SYMBOLS)
 
+    _LUA_GAME = r"""
+    NOW, FINDS, LOOPS, NEWOBJ, WIDGETS = 0, 0, {}, {}, {}
+    os.clock = function() return NOW end
+    function FText(t) return t end
+    function LoopAsync(ms, f) if ms < 1000 then LOOPS[#LOOPS + 1] = f end end  -- حلقة النصوص، لا حلقة الخطوط
+    function ExecuteInGameThread(f) f() end
+    function NotifyOnNewObject(c, f) NEWOBJ[#NEWOBJ + 1] = f end
+    function FindAllOf(c)
+        FINDS = FINDS + 1
+        local out = {}
+        for _, w in ipairs(WIDGETS) do if w.cls == c then out[#out + 1] = w end end
+        return out
+    end
+    local function obj(cls, t)
+        t = t or {}
+        t.cls = cls
+        t.IsValid = function() return true end
+        t.GetAddress = function(self) return self end
+        t.GetClass = function(self) return { GetFName = function() return { ToString = function() return self.cls end } end } end
+        t.GetChildrenCount = function(self) return self.n or 1 end
+        t.GetParent = function(self) return self.parent end
+        t.GetOuter = function(self) return { GetOuter = function() return self.owner end } end
+        return t
+    end
+    local function canvas_slot(left, w)
+        local s = obj("CanvasPanelSlot", { bAutoSize = false, size = { X = w, Y = 30 },
+            LayoutData = { Anchors = { Minimum = { X = 0 }, Maximum = { X = 0 } }, Alignment = { X = 0 }, Offsets = { Left = left } } })
+        s.GetSize = function(self) return self.size end
+        s.SetSize = function(self, v) self.size = v end
+        return s
+    end
+    function text(cls, s, slot, parent)
+        local w = obj(cls, { text = s, Slot = slot, parent = parent, AutoWrapText = false, Justification = 0, sets = 0 })
+        w.GetText = function(self) return { ToString = function() return self.text end } end
+        w.SetText = function(self, t) self.text = t self.sets = self.sets + 1 end
+        WIDGETS[#WIDGETS + 1] = w
+        return w
+    end
+    -- سطر حوار كما في DRAGON QUEST III: نص 600 في لوحة ← عمود ← لوحة ← SizeBox عرضه 1260
+    function dialogue(s, siblings)
+        local box = obj("NicolaSizeBox", { WidthOverride = 1260, bOverride_WidthOverride = true })
+        local clip = obj("CanvasPanel", { parent = box, Slot = obj("SizeBoxSlot", { HorizontalAlignment = 0 }) })
+        local col = obj("VerticalBox", { parent = clip, n = 3, Slot = canvas_slot(0, 100) })
+        local row = obj("CanvasPanel", { parent = col, n = siblings or 1, Slot = obj("VerticalBoxSlot", { HorizontalAlignment = 0 }) })
+        return text("RichTextBlock", s, canvas_slot(0, 600), row)
+    end
+    function run(dt) NOW = NOW + dt for _, f in ipairs(LOOPS) do f() end end
+    function born(w) for _, f in ipairs(NEWOBJ) do f(w) end end
+    """
+
+    def _lua_mod(self, name, rows):
+        try:
+            import lupa
+        except ImportError:
+            self.skipTest("lupa غير مثبت: منطق إضافة Lua يُفحص حيث يتوفر")
+        d = os.path.join(HOME, name)
+        os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, d, True)
+        with open(os.path.join(d, "ar.tsv"), "w", encoding="utf-8", newline="") as f:
+            f.write(rows)
+        lua = lupa.LuaRuntime()
+        lua.execute(self._LUA_GAME)
+        return lua, d, APP.UE_LIVE_LUA.replace("@PORT@", "0").replace("@VER@", "t").replace("@DIR@", d.replace("\\", "/"))
+
+    def test_live_mod_fixes_rewritten_text_at_once_without_rescanning_the_game(self):
+        """جهاز المستخدم (DRAGON QUEST III، 5.152.2): «يظهر النص الإنجليزي وبعده العربي في كل مرة أحرك المؤشر».
+        اللعبة تعيد كتابة نصوص القائمة مع كل حركة، والإضافة كانت تلحقها بعد 0.4 ث لأن كل مراجعة تبحث في كل كائنات
+        اللعبة (35 من 37 جزءاً من الألف قيست هناك). البحث الكامل صار نادراً، وما أعادت اللعبة كتابته يُصحَّح فوراً."""
+        lua, d, src = self._lua_mod("ue-lua-hot", "Yes\tنعم\n")
+        a = lua.eval('text("TextBlock", "Yes")')
+        lua.execute(src)
+        run = lua.eval("run")
+        run(0.004)
+        self.assertEqual(a.text, "نعم")
+        finds = lua.eval("FINDS")
+        for _ in range(20):  # المؤشر يتحرك: اللعبة تعيد الأصل، والمراجعة التالية (بعد 4 أجزاء من الألف) تصحّحه
+            a.text = "Yes"
+            run(0.004)
+            self.assertEqual(a.text, "نعم")
+        self.assertEqual(lua.eval("FINDS"), finds)  # بلا بحث جديد في كائنات اللعبة
+        b = lua.eval('text("TextBlock", "Yes")')  # قائمة فُتحت للتو: عناصرها تدخل لحظة إنشائها
+        lua.eval("born")(b)
+        run(0.15)
+        self.assertEqual(b.text, "نعم")
+        self.assertEqual(lua.eval("FINDS"), finds)
+        run(6)
+        self.assertGreater(lua.eval("FINDS"), finds)  # القائمة الكاملة تُجدَّد كل بضع ثوانٍ
+        n = a.sets
+        run(0.2)
+        self.assertEqual(a.sets, n)  # نص لم يتغير لا يُكتب ثانية
+        lua.eval("born")(lua.eval('text("TextBlock", "New Game")'))  # نص بلا ترجمة بعد: يُطلب من البرنامج
+        run(0.2)
+        self.assertIn("New Game", open(os.path.join(d, "missing.txt"), encoding="utf-8").read())
+
+    def test_arabic_line_reaches_the_right_edge_of_its_row(self):
+        """جهاز المستخدم: «الحوارات تبدأ من نصف مربع الحوار». سطر الحوار مربع عرضه 600 مثبّت يساراً والإنجليزي يمتد
+        خارجه؛ العربي حوذي إلى يمين الـ 600. يُمدّ إلى SizeBox الذي يحويه (1260). نص له جار في سطره لا يُمس."""
+        lua, d, src = self._lua_mod("ue-lua-row", "Hello there\tمرحباً بك\n")
+        line = lua.eval('dialogue("Hello there")')
+        shared = lua.eval('dialogue("Hello there", 2)')  # اسم وبجانبه رقم في السطر نفسه
+        english = lua.eval('dialogue("Not translated yet")')
+        lua.execute(src)
+        lua.eval("run")(0.004)
+        self.assertEqual(line.text, "مرحباً بك")
+        self.assertEqual(line.Slot.size.X, 1260)
+        self.assertEqual(line.Slot.size.Y, 30)
+        self.assertEqual(shared.Slot.size.X, 600)
+        self.assertEqual(english.Slot.size.X, 600)  # نص لم يُعرَّب يبقى كما صممته اللعبة
+
     def test_arabic_font_takes_the_place_of_the_game_fonts(self):
         """خطوط اللعبة تُعرف من fonts.txt الذي تكتبه الإضافة (أرشيف اللعبة مشفّر الفهرس)، وأرشيف ‎_P‎ يضع الخط العربي
         بمساراتها. خطوط المحرك لا تُمس، ولا يُعاد البناء إن لم يتغير شيء."""

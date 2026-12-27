@@ -1067,38 +1067,157 @@ local function tr(s)
     return nil
 end
 
+local function cls(o)
+    local ok, v = pcall(function() return o:GetClass():GetFName():ToString() end)
+    return ok and v or ""
+end
+local function num(f)
+    local ok, v = pcall(f)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+
+-- محاذاة العربي في سطر مفتوح الطرف. مربع نص بعرض ثابت مثبّت يساراً، بلا التفاف، يترك النص اللاتيني يمتد يميناً
+-- خارجه حتى حد النافذة؛ العربي يُحاذى إلى يمين المربع نفسه فيبدأ من منتصف النافذة ويُقص يساراً إن طال. حد السطر
+-- الحقيقي هو SizeBox الذي يحويه: نمدّ المربع إليه (مع هامش مماثل لهامش البداية) فيبدأ العربي من يمين النافذة.
+-- لا يُمس إلا نص يملك سطره كله: كل حاوية بينه وبين الحد فيها ابن واحد أو ترصّ أبناءها عمودياً.
+local function rowWidth(w)
+    local sl = w.Slot
+    if not sl or not sl:IsValid() or cls(sl) ~= "CanvasPanelSlot" or sl.bAutoSize ~= false then return nil end
+    if w.AutoWrapText ~= false or num(function() return w.Justification end) ~= 0 then return nil end
+    local x0, p = 0, w
+    for _ = 1, 16 do
+        local s = p.Slot
+        if s and s:IsValid() then
+            if cls(s) == "CanvasPanelSlot" then
+                local a = s.LayoutData.Anchors
+                if a.Minimum.X ~= 0 or a.Maximum.X ~= 0 or s.LayoutData.Alignment.X ~= 0 then return nil end
+                x0 = x0 + s.LayoutData.Offsets.Left
+            else
+                local ha = num(function() return s.HorizontalAlignment end)
+                if ha ~= nil and ha ~= 0 and ha ~= 1 then return nil end
+                x0 = x0 + (num(function() return s.Padding.Left end) or 0)
+            end
+        end
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if q and q:IsValid() then
+            local n = num(function() return q:GetChildrenCount() end) or 1
+            if n > 1 and not cls(q):find("VerticalBox") then return nil end
+        else
+            pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
+            if not q or not q:IsValid() or not q.Slot then return nil end
+        end
+        p = q
+        local wo = num(function() return p.WidthOverride end)
+        if wo and wo > 0 and p.bOverride_WidthOverride == true then return wo - 2 * x0 end
+    end
+    return nil
+end
+
+local widened = {}
+local function widen(w, k)
+    if widened[k] then return end
+    widened[k] = true
+    local nw = rowWidth(w)
+    if nw then
+        local sz = w.Slot:GetSize()
+        if nw > sz.X then w.Slot:SetSize({ X = nw, Y = sz.Y }) end
+    end
+end
+
+-- يعيد true إن كان نص العنصر غير ما تركناه عليه (اللعبة كتبته للتو)
 local function fix(w)
-    if not w or not w:IsValid() then return end
+    if not w or not w:IsValid() then return false end
     local ok, s = pcall(function() return w:GetText():ToString() end)
-    if not ok or type(s) ~= "string" then return end
+    if not ok or type(s) ~= "string" then return false end
     local k = w:GetAddress()
-    if seen[k] == s then return end
+    if seen[k] == s then return false end
     if seen[k] == nil then nseen = nseen + 1 end
     seen[k] = s
-    if not want(s) then return end
+    if not want(s) then return true end
     local t = tr(s)
     if t and t ~= s then
         w:SetText(FText(t))
         seen[k] = t
+        pcall(widen, w, k)
     end
+    return true
 end
 
+-- عناصر النص: القائمة الكاملة بـ FindAllOf مكلفة (تمر على كل كائنات اللعبة: نحو 35 جزءاً من الألف من الثانية في
+-- DRAGON QUEST III)، وقراءة نصوصها رخيصة (نحو 3). فالقائمة تُبنى كل بضع ثوانٍ، والعناصر الجديدة تدخلها لحظة
+-- إنشائها، والنصوص تُراجَع كل عُشر ثانية. وما غيّرته اللعبة للتو («ساخن»: قائمة يتحرك فيها المؤشر تعيد كتابة
+-- نصوصها مع كل حركة) يُراجَع كل بضعة أجزاء من الألف، فلا يظهر الأصل ثم العربي.
 local CLASSES = { "TextBlock", "RichTextBlock" }
-local function scan()
-    loadTsv()
-    if nseen > 50000 then seen, nseen = {}, 0 end
-    for _, cls in ipairs(CLASSES) do
-        local all = FindAllOf(cls)
+local list, nlist, known = {}, 0, {}
+local hot, nhot = {}, 0
+local function refresh()
+    local l, n, have = {}, 0, {}
+    for _, c in ipairs(CLASSES) do
+        local all = FindAllOf(c)
         if all then
-            for _, w in ipairs(all) do pcall(fix, w) end
+            for _, w in ipairs(all) do
+                local k = w:GetAddress()
+                if not have[k] then have[k] = true n = n + 1 l[n] = w end
+            end
+        end
+    end
+    list, nlist, known = l, n, have
+    if nseen > 50000 then seen, nseen, widened = {}, 0, {} end
+end
+for _, c in ipairs(CLASSES) do
+    pcall(function()
+        NotifyOnNewObject("/Script/UMG." .. c, function(o)
+            local k = o:GetAddress()
+            if not known[k] then known[k] = true nlist = nlist + 1 list[nlist] = o end
+        end)
+    end)
+end
+
+local HOT_FOR, FULL_EVERY, FIND_EVERY = 3, 0.1, 5
+local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
+local function pass()
+    local t0 = os.clock()
+    if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
+    if t0 - lastFind > FIND_EVERY then lastFind = t0 pcall(refresh) end
+    if t0 - lastFull > fullGap then
+        lastFull = t0
+        for i = 1, nlist do
+            local w = list[i]
+            local ok, changed = pcall(fix, w)
+            if ok and changed then
+                local k = w:GetAddress()
+                if not hot[k] then nhot = nhot + 1 end
+                hot[k] = { w, t0 + HOT_FOR }
+            end
+        end
+        -- المراجعة الكاملة لا تأخذ أكثر من نحو 5% من وقت اللعبة مهما كثرت العناصر أو بطؤ الجهاز
+        fullGap = math.max(FULL_EVERY, (os.clock() - t0) * 20)
+    elseif nhot > 0 then
+        for k, h in pairs(hot) do
+            if h[2] < t0 then
+                hot[k] = nil
+                nhot = nhot - 1
+            else
+                local ok, changed = pcall(fix, h[1])
+                if ok and changed then h[2] = t0 + HOT_FOR end
+            end
         end
     end
 end
 
 -- لا خطاف على SetText: UE4SS 3.0.1 لا يقرأ وسيط FText في الخطاف («push_textproperty: GetParam is not supported»)
--- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. الفحص الدوري على خيط اللعبة هو الذي يعمل.
-LoopAsync(400, function()
-    ExecuteInGameThread(function() pcall(scan) end)
+-- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. المراجعة على خيط اللعبة هي التي تعمل. طلب واحد في الطابور في
+-- كل وقت: لا تتراكم الطلبات إن تأخر خيط اللعبة.
+local busy = false
+LoopAsync(4, function()
+    if busy then return false end
+    busy = true
+    ExecuteInGameThread(function()
+        pcall(pass)
+        busy = false
+    end)
     return false
 end)
 
