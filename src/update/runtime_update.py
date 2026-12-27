@@ -149,6 +149,22 @@ def _quit_fast(rc=0, grace=4.0):
     return rc
 
 
+def _exit_after_gui(rc=0, grace=4.0):
+    """آخر ما يفعله البرنامج بعد إغلاق واجهته: يمهل الأعمال الجارية (حفظ ملف) ثم ينهي العملية نفسه، بلا تفكيك بايثون.
+    في التفكيك تُهدم كائنات Qt والوسائط، وإن علق واحد منها بقيت العملية (ونافذتها على الماك) بلا شيء يوقفها:
+    مهلة _quit_fast خيط خفي، وبايثون يوقف الخيوط الخفية حين يبدأ التفكيك."""
+    end = time.monotonic() + grace
+    for t in threading.enumerate():
+        if t is not threading.current_thread() and not t.daemon:
+            t.join(max(0.0, end - time.monotonic()))
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:  # noqa
+        pass
+    os._exit(rc or 0)
+
+
 def _ver_tuple(v):
     try:
         return tuple(int(x) for x in str(v).split("."))

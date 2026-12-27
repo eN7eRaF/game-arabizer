@@ -221,6 +221,12 @@ def load_project(folder, cb=None):
         proj.memory = renpy_load_memory(info)
     elif info["files"]:
         proj = prepare_in_place(info, cb.log)
+    elif info["engine"] == "unreal":  # لا تُقرأ ملفاتها: نصوصها ما جمعته الترجمة أثناء اللعب
+        keys, mem = ue_live_load(info["root"])
+        if keys:
+            proj.files = [{"path": info["root"], "root": info["root"], "handler": None,
+                           "entries": [(str(i), k) for i, k in enumerate(keys)]}]
+            proj.memory = mem
     return info, proj
 
 
@@ -270,6 +276,8 @@ def save_project(info, proj, cfg, cb=None):
         unity_save(info, proj.memory, wrap, cb.log)
     elif info["engine"] == "rm2k":
         rm2k_save(info, proj.memory, wrap, cb.log)
+    elif info["engine"] == "unreal" and proj.files and proj.files[0].get("handler") is None:
+        ue_live_save(info["root"], proj.memory, cb.log)
     elif proj.in_place():
         finish_in_place(info, proj, game_mode(info), game_wrap(info, cfg), strip, cb.log)
     else:
