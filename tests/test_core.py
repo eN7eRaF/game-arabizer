@@ -25,6 +25,14 @@ APP = H.load_app()
 H.patch_offline_translation(APP)
 
 
+def fake_sleep(fn):
+    """time.sleep بديلة لخيط الفحص وحده. time وحدة مشتركة: خيط خلفي من فحص سابق ينام على البديلة نفسها كان يستهلك
+    خطوات الفحص فيفشل أحياناً (أوقف نشر 5.157.0، ثم test_download_progress_and_done في 5.158.0)."""
+    import time
+    me, real = threading.current_thread(), time.sleep
+    return mock.patch.object(time, "sleep", lambda s: fn(s) if threading.current_thread() is me else real(s))
+
+
 def _write(path, text):
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
@@ -4207,7 +4215,7 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
                 mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
                 mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
-                mock.patch.object(APP.time, "sleep", sleep):
+                fake_sleep(sleep):
             out = APP.steamwin_download({"id": "698780", "title": "DDLC", "dest": dest}, lambda: False,
                                         lambda a, b: seen.append((a, b)))
         self.assertEqual(out, dest)
@@ -4242,13 +4250,8 @@ class SteamForWindows(unittest.TestCase):
         m["AppState"].update(BytesDownloaded="10", BytesToDownload="1000", BytesToStage="2000")
         open(mp, "w", encoding="utf-8").write(APP.vdf_dump(m))
         staged, seen = [0, 500, 1000, 1500], []
-        me, real_sleep = threading.current_thread(), APP.time.sleep
 
         def sleep(t):
-            if threading.current_thread() is not me:
-                # خيط خلفي من فحص سابق ينام على time.sleep نفسها: كان يستهلك خطوات هذا الفحص فيفشل أحياناً
-                # (تشغيلة main لـ 5.157.0: وصل (750, 1000) وحده)
-                return real_sleep(t)
             if len(staged) > 1:
                 staged.pop(0)
             else:
@@ -4258,7 +4261,7 @@ class SteamForWindows(unittest.TestCase):
                 mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
                 mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
                 mock.patch.object(APP, "steamwin_staged", lambda appid: staged[0]), \
-                mock.patch.object(APP.time, "sleep", sleep):
+                fake_sleep(sleep):
             APP.steamwin_download({"id": "2701660", "title": "DQ3", "dest": dest}, lambda: False,
                                   lambda a, b: seen.append((a, b)))
         self.assertEqual(seen, [(10, 1000), (250, 1000), (500, 1000), (750, 1000)])
@@ -4337,11 +4340,8 @@ class SteamForWindows(unittest.TestCase):
         open(cl, "w").write("[old] ExecCommandLine: steam.exe -applaunch 2701660\n" + self._ACT % (1, "Completed"))
         starts, downs, steps, clock = [], [], [], [0.0]
 
-        me, real_sleep = threading.current_thread(), APP.time.sleep
 
         def sleep(sec):
-            if threading.current_thread() is not me:  # خيط خلفي من فحص سابق: لا يحرّك ساعة هذا الفحص
-                return real_sleep(sec)
             clock[0] += sec
             tick(int(clock[0]), lambda text: open(cl, "a").write(text), starts)
         with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
@@ -4350,7 +4350,7 @@ class SteamForWindows(unittest.TestCase):
                 mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(int(clock[0]))), \
                 mock.patch.object(APP, "steamwin_stop_client", lambda: downs.append("client")), \
                 mock.patch.object(APP.time, "time", lambda: clock[0]), \
-                mock.patch.object(APP.time, "sleep", sleep):
+                fake_sleep(sleep):
             r = APP.steamwin_launch(self.game, "2701660", step=steps.append, **kw)
         return r, starts, downs, steps, clock[0]
 
@@ -4402,7 +4402,7 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_command", lambda a: (["/w/wine", "steam.exe"] + a, {})), \
                 mock.patch.object(APP, "_run", lambda c, t=None, e=None: cmds.append(c)), \
                 mock.patch.object(APP, "steamwin_running", lambda: left.pop(0)), \
-                mock.patch.object(APP.time, "sleep", lambda s: None):
+                fake_sleep(lambda s: None):
             APP.steamwin_stop_client()
         self.assertEqual((cmds, left), ([["/w/wine", "steam.exe", "-shutdown"]], []))
 
@@ -4494,7 +4494,7 @@ class SteamForWindows(unittest.TestCase):
                 self._bootlog("Startup\nVerification complete\n")
             return P()
         with mock.patch("subprocess.Popen", popen), mock.patch.object(APP, "_steamwin_prepare", lambda: False), \
-                mock.patch.object(APP.time, "sleep", lambda s: None), \
+                fake_sleep(lambda s: None), \
                 mock.patch.object(APP.threading, "Thread", lambda target, daemon=None: type(
                     "T", (), {"start": lambda self_: target()})()):
             APP.steamwin_start(["-silent"])
@@ -7291,6 +7291,22 @@ def _fake_7z(payload=b"x" * 64):
     import zlib
     tail = struct.pack("<QQI", len(payload) - 8, 8, 0)
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(tail) & 0xffffffff) + tail + payload
+
+
+class FakeSleep(unittest.TestCase):
+    def test_other_threads_do_not_consume_steps(self):
+        import time
+        got = []
+        with fake_sleep(got.append):
+            t = threading.Thread(target=lambda: time.sleep(0.01))
+            t.start()
+            t.join()
+            time.sleep(5)
+        self.assertEqual(got, [5])
+
+    def test_every_test_uses_it(self):
+        src = open(os.path.abspath(__file__), encoding="utf-8").read()
+        self.assertNotIn('APP.time, "sl' + 'eep"', src)
 
 
 class AccountCheckState(unittest.TestCase):
