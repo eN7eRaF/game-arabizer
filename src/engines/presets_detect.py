@@ -378,9 +378,14 @@ def detect_game(folder):
         if cc_:  # Cocos Creator (تقرير Village Rhapsody): النصوص في assets/*/import/*.json
             files = cocos_text_files(cc_)
         css = [c for c in (os.path.join(ed, "assets", "standalone_content", "UI", "game.css"),) if os.path.isfile(c)]
-        r = res("electron", files + css, "" if files else
-                "لعبة Electron: تعمل على جهازك بدون Wine، لكن لم أجد ملفات مشاهدها (resources/app/js).\n"
-                "استخدم «ترجمة الشاشة» من صفحة اللعبة.")
+        note = ""
+        if not files and electron_has_arabic(app):
+            note = ("هذه اللعبة فيها اللغة العربية أصلاً، ولا تحتاج تعريباً: شغّلها واختر العربية من إعدادات اللغة "
+                    "داخلها (Language / Settings).")
+        elif not files:
+            note = ("لعبة Electron: تعمل على جهازك بدون Wine، لكن لم أجد ملفات مشاهدها (resources/app/js).\n"
+                    "استخدم «ترجمة الشاشة» من صفحة اللعبة.")
+        r = res("electron", files + css, note)
         r["electron_css"] = css
         return r
     # --- اللعبة في مجلد فرعي وحيد (فُك الأرشيف داخل المجلد: «Futa Concoction/Futa Concoction/...») ---

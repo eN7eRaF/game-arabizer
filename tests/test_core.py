@@ -7870,6 +7870,48 @@ class ElectronGames(unittest.TestCase):
         info = APP.detect_game(g)
         self.assertIn(a, info["files"])
 
+    def test_version_from_launcher_when_no_version_file(self):
+        """My 4 Housemates على جهاز المستخدم (5.157.0): لعبة electron-builder بلا ملف «version»، فلم يُعرف إصدار
+        Electron وشُغّلت بـ Wine (عملية الرسم تتوقف مراراً). الإصدار مكتوب في المشغّل نفسه (Electron/31.7.7)."""
+        g, d = self._game()
+        os.remove(os.path.join(d, "version"))
+        exe = next(os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".exe"))
+        with open(exe, "wb") as f:
+            f.write(b"MZ" + b"\0" * 70000 + b" Chrome/126.0.6478.234 Electron/31.7.7 Safari/537.36\0" + b"\0" * 5000)
+        self.assertEqual(APP.electron_version(d), "31.7.7")
+        self.assertEqual(APP.electron_plan(g), (os.path.join(d, "resources", "app"), "31.7.7"))
+        if os.name != "nt":
+            self.assertEqual(APP.find_launch({"path": g})["kind"], "electron")
+        real_open = open
+
+        def no_exe(path, *a, **k):
+            assert not str(path).lower().endswith(".exe"), "المشغّل يُقرأ مرة واحدة"
+            return real_open(path, *a, **k)
+        with mock.patch("builtins.open", no_exe):
+            self.assertEqual(APP.electron_version(d), "31.7.7")
+        with open(exe, "wb") as f:  # مشغّل تغيّر (تحديث اللعبة): يُقرأ من جديد
+            f.write(b"MZ" + b"\0" * 100 + b"Electron/33.2.0\0")
+        self.assertEqual(APP.electron_version(d), "33.2.0")
+
+    def test_game_with_builtin_arabic_says_so(self):
+        """My 4 Housemates: حزمة Vite واحدة (dist/assets/index-*.js) فيها تسع لغات منها العربية. كان البرنامج يقول
+        «لم أجد ملفات مشاهدها… استخدم ترجمة الشاشة»، واللعبة عربية من إعداداتها."""
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        app = os.path.join(g, "resources", "app")
+        os.makedirs(os.path.join(app, "dist", "assets"))
+        _write(os.path.join(g, "LICENSES.chromium.html"), "x")
+        _write(os.path.join(g, "Game.exe"), "MZ Electron/31.7.7 ")
+        _write(os.path.join(app, "package.json"), '{"main": "electron/main.cjs"}')
+        js = os.path.join(app, "dist", "assets", "index-D9nPgYtX.js")
+        _write(js, "".join('t({it:"Ricomincia %d",en:"Restart %d",ar:"ابدأ من جديد %d"});' % (i, i, i) for i in range(300)))
+        info = APP.detect_game(g)
+        self.assertEqual((info["engine"], info["files"]), ("electron", []))
+        self.assertIn("العربية", info["note"])
+        self.assertNotIn("ترجمة الشاشة", info["note"])
+        _write(js, "".join('t({it:"Ricomincia %d",en:"Restart %d"});' % (i, i) for i in range(300)) + 't("مرحبا بالعالم")')
+        self.assertIn("ترجمة الشاشة", APP.detect_game(g)["note"])  # كلمات عربية عابرة ليست لغة كاملة
+
     def test_detect_and_launch_plan(self):
         g, d = self._game()
         info = APP.detect_game(g)
