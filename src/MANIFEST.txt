@@ -82,6 +82,7 @@ ui/web_portal.py
 ui/main_window.py
 bigscreen/main_bigscreen.py
 ui/main_library.py
+ui/main_lib_owned.py
 ui/main_game_page.py
 ui/main_game_layouts.py
 ui/main_game_settings.py
