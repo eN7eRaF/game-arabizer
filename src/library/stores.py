@@ -673,6 +673,14 @@ def store_owned(kind, refresh=False):
     return games
 
 
+def store_check_state(ex, kind=""):
+    """خطأ التحقق من حساب منصة: «bad» = انتهى الدخول (ادخل من جديد)، «net» = تعذر الوصول الآن. الخطأ يُكتب في
+    accounts.log (كان يُبتلع: Steam بقي «لا يمكن الوصول» يومين على جهاز المستخدم بلا أثر للسبب)."""
+    if kind:
+        _diag("%s: %r" % (kind, ex))
+    return "bad" if re.search(r"انته[ىت]|LOGIN|401|403|invalid", str(ex), re.I) else "net"
+
+
 def store_owned_cached(kind):
     try:
         with open(_owned_cache(kind), encoding="utf-8") as f:

@@ -223,7 +223,7 @@ def accounts_check(self, force=False):
                         cc["itch_user"] = n
                         save_cfg(cc)
             except Exception as ex:  # noqa
-                res["itch"] = ("bad" if re.search(r"401|403|invalid", str(ex), re.I) else "net", None)
+                res["itch"] = (store_check_state(ex, "itch"), None)
         for k in ("steam", "epic", "gog"):  # يتحقق ويجدد قائمة ألعابك (محفوظة 12 ساعة)
             acc = store_account(k)
             if not acc:
@@ -231,10 +231,8 @@ def accounts_check(self, force=False):
             try:
                 store_owned(k, refresh=force)
                 res[k] = ("ok", (store_account(k) or acc).get("name"))
-            except StoreError as ex:
-                res[k] = ("bad" if re.search(r"انتهت|401|403|invalid", str(ex), re.I) else "net", None)
-            except Exception:  # noqa
-                res[k] = ("net", None)
+            except Exception as ex:  # noqa
+                res[k] = (store_check_state(ex, k), None)
 
         def done():
             self._acct_checking = False
