@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.156.1"
+VERSION = "5.157.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.157.0", "date": "2026-12-27", "items": [
+        "الإعدادات ← الحسابات: مجموعة جديدة «ستيم لويندوز» (على الماك، بعد تجهيزه). تعرض حالة ستيم الآن (متوقف، يبدأ، يتصل بحسابك، جاهز، بلا اتصال) مع زر لتشغيله في الخلفية أو إيقافه.",
+        "خيار جديد هناك: «أبقِ ستيم جاهزاً». يبدأ ستيم في الخلفية مع فتح البرنامج، فتشتغل ألعابه خلال ثوانٍ من «العب». مطفأ افتراضياً لأنه يستهلك من الذاكرة ما دام البرنامج مفتوحاً.",
+        "لعبة نزّلتها ملف تثبيت واحد (‎…Setup.exe‎ من ألعاب Electron، مثل My 4 Housemates): كان البرنامج يقول «محرك غير معروف». صار يعرف أنه مثبّت، ويعرض «فك الضغط هنا»: يستخرج اللعبة منه بلا تشغيل المثبّت، ثم يتعرف عليها ويعرّبها ويشغّلها كأي لعبة Electron.",
+    ]},
     {"v": "5.156.1", "date": "2026-12-27", "items": [
         "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): رسالة «اللعبة تحدّثت… أعيد تعريبها الآن؟» كانت تظهر عند كل «العب» بلا أي تحديث. السبب أن البرنامج حسب ملفات الترجمة التي تُكتب واللعبة تعمل تغييراً في اللعبة نفسها. لم تعد تظهر إلا إن تحدّثت اللعبة فعلاً.",
         "في هذه الألعاب: إن خرجت من اللعبة من قائمتها وتوقفت وهي تُغلق، كان البرنامج يوقف الترجمة فتفتح اللعبة بعدها بالإنجليزي. صار يفرّق: لعبة عملت بالعربي دقيقة أو أكثر لا تُوقف ترجمتها. وإن أُوقفت ترجمة لعبتك لهذا السبب فستعود وحدها عند أول «العب» بعد التحديث.",
@@ -8775,6 +8780,10 @@ def detect_game(folder):
                                  "نزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، أو استخدم «ترجمة الشاشة».")
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     arcs = game_dir_archives(f)
+    if arcs and arcs[0].lower().endswith(".exe"):  # تقرير My 4 Housemates: مثبّت اللعبة فقط
+        return res("custom", [], "هذا المجلد فيه مثبّت اللعبة فقط (%s)، واللعبة لم تُستخرج منه بعد.\n"
+                                 "اضغط «فك الضغط هنا» في صفحة اللعبة: تُستخرج اللعبة منه بلا تشغيل المثبّت، "
+                                 "ثم تُفحص من جديد." % os.path.basename(arcs[0]))
     if arcs:  # تقرير Futa Concoction: المجلد فيه ملف rar فقط (اللعبة لم تُفك بعد)
         return res("custom", [], "هذا المجلد فيه ملف مضغوط فقط (%s)، واللعبة لم تُفك منه بعد.\n"
                                  "فكّه أولاً (انقر عليه مرتين في Finder، أو بـ The Unarchiver لملفات rar)، "
@@ -8827,12 +8836,41 @@ def game_dir_archives(f):
         return []
     arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)
             and os.path.isfile(os.path.join(f, n))]
-    if not arcs and names == ["_download"]:
-        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)
-        return game_dir_archives(os.path.join(f, "_download"))
-    if not arcs or len(names) - len(arcs) > 2:
+    if not arcs and len(names) == 1 and os.path.isdir(os.path.join(f, names[0])):
+        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)،
+        # ومثبّت My 4 Housemates في مجلد فرعي وحيد
+        return game_dir_archives(os.path.join(f, names[0]))
+    if not arcs:
+        return _installer_only(f, names)
+    if len(names) - len(arcs) > 2:
         return []
     return sorted(arcs, key=lambda p: -os.path.getsize(p))
+
+
+def _installer_only(f, names):
+    """مجلد كله تقريباً مثبّت NSIS واحد (تقرير My 4 Housemates: ‎Setup 0.1.0.exe‎ بحجم 1.4 GB وبجانبه سجلات بناء
+    صغيرة): [مساره]. المثبّت ≥ 90% من حجم المجلد، ولا مجلدات فرعية (لعبة مفكوكة فيها مجلدات)."""
+    sizes = {}
+    for n in names:
+        p = os.path.join(f, n)
+        if os.path.isdir(p):
+            return []
+        try:
+            sizes[n] = os.path.getsize(p)
+        except OSError:
+            pass
+    exes = [n for n in sizes if n.lower().endswith(".exe")]
+    if not exes:
+        return []
+    big = max(exes, key=sizes.get)
+    if sizes[big] < 0.9 * sum(sizes.values()):
+        return []
+    try:
+        with open(os.path.join(f, big), "rb") as fh:
+            head = fh.read(4 << 20)
+    except OSError:
+        return []
+    return [os.path.join(f, big)] if head[:2] == b"MZ" and b"NullsoftInst" in head else []
 
 
 def detect_rgss(f, names):
@@ -12538,6 +12576,52 @@ def exe_patch_kind(path):
     hits = [(head.find(sig, 2), kind) for sig, kind in _EXE_SIGS]
     hits = [h for h in hits if h[0] > 0]
     return (min(hits)[1], min(hits)[0]) if hits else ("program", 0)
+
+
+def nsis_app_packages(path):
+    """أرشيفات 7z المضمّنة كما هي داخل مثبّت NSIS: [(الموضع، الطول)]. مثبّتات electron-builder تحمل اللعبة هكذا
+    (‎app-64.7z‎، ومعه ‎app-32.7z‎ إن بُنيت للمعماريتين) بلا ضغط فوقها، فتُستخرج بلا تشغيل المثبّت.
+    الأرشيف يُعرف بترويسته: التوقيع، ومجموع تحقق الترويسة، وطول يقع داخل الملف (توقيع عارض في البيانات لا يكفي)."""
+    import struct
+    import zlib
+    sig = b"7z\xbc\xaf\x27\x1c"
+    out = []
+    try:
+        total = os.path.getsize(path)
+        with open(path, "rb") as f:
+            if f.read(2) != b"MZ":
+                return []
+            pos, keep = 0, b""
+            f.seek(0)
+            while True:
+                chunk = f.read(8 << 20)
+                if not chunk:
+                    break
+                buf = keep + chunk
+                base = pos - len(keep)
+                i = buf.find(sig)
+                while i >= 0:
+                    off = base + i
+                    if not out or off >= out[-1][0] + out[-1][1]:  # ليس داخل أرشيف وُجد
+                        here = f.tell()
+                        f.seek(off)
+                        head = f.read(32)
+                        f.seek(here)
+                        if len(head) == 32:
+                            crc, nxt, size, _ = struct.unpack("<IQQI", head[8:32])
+                            length = 32 + nxt + size
+                            if zlib.crc32(head[12:32]) & 0xffffffff == crc and size and off + length <= total:
+                                out.append((off, length))
+                    i = buf.find(sig, i + 1)
+                pos += len(chunk)
+                keep = buf[-5:]
+                if out and pos < out[-1][0] + out[-1][1]:  # تخطَّ محتوى الأرشيف نفسه
+                    pos = out[-1][0] + out[-1][1]
+                    f.seek(pos)
+                    keep = b""
+    except OSError:
+        return []
+    return out
 
 
 def _run_tools(cmds):
@@ -26088,10 +26172,66 @@ def game_unpack(root, arc):
         unzip_keep_modes(arc, root)
     elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
         safe_extract(arc, root)
+    elif low.endswith(".exe"):
+        installer_unpack(root, arc)
     elif not _extract_rar_7z(arc, root):
         raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) أو 7-Zip "
                          "ثم حاول مرة أخرى." % os.path.basename(arc))
     fix_exec_bits(root)
+
+
+def _pe_is_x64(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        at = int.from_bytes(head[0x3C:0x40], "little")
+        return head[:2] == b"MZ" and head[at:at + 4] == b"PE\0\0" and head[at + 4:at + 6] == b"\x64\x86"
+    except (OSError, ValueError):
+        return False
+
+
+def installer_unpack(root, exe, log=print):
+    """يستخرج اللعبة من مثبّت electron-builder (NSIS) إلى مجلدها بلا تشغيله: أرشيف 7z المضمّن يُقتطع ويُفك.
+    مثبّت للمعماريتين: تُؤخذ نسخة 64 بت. StoreError إن لم يكن في الملف أرشيف لعبة."""
+    import shutil
+    packs = nsis_app_packages(exe)
+    if not packs:
+        raise StoreError("لم أجد اللعبة داخل %s: ليس مثبّتاً أعرف استخراجه بلا تشغيله. شغّله من مشغّل ألعاب ويندوز "
+                         "وثبّت اللعبة، ثم أضف مجلدها." % os.path.basename(exe))
+    part = os.path.join(root, "_arabizer_unpack.7z")  # بجانب اللعبة لا في مجلد النظام المؤقت: قد يكون بالجيجابايت
+    stages = []
+    try:
+        for n, (off, size) in enumerate(packs):
+            with open(exe, "rb") as f, open(part, "wb") as o:
+                f.seek(off)
+                left = size
+                while left > 0:
+                    buf = f.read(min(left, 4 << 20))
+                    if not buf:
+                        break
+                    o.write(buf)
+                    left -= len(buf)
+            st = os.path.join(root, "_arabizer_unpack_%d" % n)
+            shutil.rmtree(st, ignore_errors=True)
+            os.makedirs(st)
+            stages.append(st)
+            _extract_7z(part, st, log)
+            if len(packs) == 1 or any(_pe_is_x64(os.path.join(st, x)) for x in os.listdir(st) if x.lower().endswith(".exe")):
+                break
+        pick = stages[-1]
+        if not os.listdir(pick):
+            raise StoreError("تعذر فك اللعبة من %s." % os.path.basename(exe))
+        for x in os.listdir(pick):
+            dst = os.path.join(root, x)
+            if not os.path.exists(dst):
+                os.replace(os.path.join(pick, x), dst)
+    finally:
+        for st in stages:
+            shutil.rmtree(st, ignore_errors=True)
+        try:
+            os.remove(part)
+        except OSError:
+            pass
 
 
 def _archive_parts(f):
@@ -44717,6 +44857,7 @@ def qt_gui():
                             "الأيقونة في: " + os.path.join(CACHE_DIR, SELF_ART_DIR, "icon_256.png"), 15000))
                 QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
+            QtCore.QTimer.singleShot(6000, self.steam_keep_ready)  # خيار «أبقِ ستيم جاهزاً» (مطفأ افتراضياً)
             QtCore.QTimer.singleShot(5000, self.adopt_sessions)  # ألعاب ستيم/GameHub ما زالت تعمل من قبل فتح البرنامج
             QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
@@ -50284,6 +50425,115 @@ def qt_gui():
                         self.watch_external(p, 0, 100)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
+        # ================= ستيم لويندوز في الواجهة: حالته، تشغيله وإيقافه، وإبقاؤه جاهزاً =================
+        def steam_rows(self):
+            """صفوف مجموعة «ستيم لويندوز» في إعدادات الحسابات: حالته الآن مع زر تشغيل/إيقاف، وخيار إبقائه جاهزاً."""
+            self.steam_state_lbl = label("…", "setDesc", True)
+            self.steam_state_btn = button("تشغيل ستيم", "pillBtn", self.steam_toggle)
+            self.steam_state_btn.setEnabled(False)
+            keep = Switch()
+            keep.setObjectName("steamKeepReady")
+            keep.setChecked(bool(load_cfg().get("steam_keep_ready")))
+
+            def set_keep(on):
+                c = load_cfg()
+                c["steam_keep_ready"] = bool(on)
+                save_cfg(c)
+                if on:
+                    self.steam_keep_ready()
+            keep.toggled.connect(set_keep)
+            self.steam_timer = QtCore.QTimer(self)
+            self.steam_timer.setInterval(3000)
+            self.steam_timer.timeout.connect(self.steam_refresh)
+            self.steam_timer.start()
+            QtCore.QTimer.singleShot(0, self.steam_refresh)
+            return [self.set_srow("حالة ستيم", self.steam_state_lbl, self.steam_state_btn),
+                    self.set_srow("أبقِ ستيم جاهزاً", "يبدأ ستيم في الخلفية مع فتح البرنامج، فتشتغل ألعابه فور الضغط على «العب». "
+                                  "بدونه يبدأ ستيم عند فتح صفحة لعبة تحتاجه. يستهلك من الذاكرة ما دام البرنامج مفتوحاً.", keep)]
+
+        def steam_refresh(self):
+            """يقرأ حالة ستيم في الخلفية (قائمة العمليات وأواخر سجلاته) ويكتبها في صف الإعدادات إن كان ظاهراً."""
+            lbl = getattr(self, "steam_state_lbl", None)
+            try:
+                if lbl is None or not lbl.isVisible() or getattr(self, "_steam_reading", False):
+                    return
+            except RuntimeError:
+                self.steam_state_lbl = None
+                return
+            self._steam_reading = True
+
+            def job():
+                try:
+                    key, text = steamwin_session()
+                    user = steamwin_logged_in()
+                except Exception:  # noqa
+                    key, text, user = "stopped", STEAM_STATES["stopped"], ""
+                self.bridge.ui.emit(lambda: self.steam_show(key, text, user))
+            threading.Thread(target=job, daemon=True).start()
+
+        def steam_show(self, key, text, user):
+            self._steam_reading = False
+            self.steam_state = key
+            playing = any((lib_get(p) or {}).get("steamcmd") for p in self.sessions)
+            try:
+                if not user:
+                    text = "لم تدخل بحسابك في ستيم لويندوز بعد. يُطلب الدخول عند أول لعبة تحتاجه."
+                elif playing and key != "stopped":
+                    text += " — لعبة تعمل منه الآن"
+                self.steam_state_lbl.setText(text)
+                set_tone(self.steam_state_lbl, {"ready": "ok", "offline": "warn"}.get(key))
+                busy = getattr(self, "_steam_busy", False)
+                self.steam_state_btn.setText("إيقاف ستيم" if key != "stopped" else "تشغيل ستيم")
+                # لا يُوقف ولعبة تعمل منه (تُغلق معه)، ولا يُشغَّل قبل الدخول فيه (يفتح نافذة دخول)
+                self.steam_state_btn.setEnabled(not busy and bool(user) and not (playing and key != "stopped"))
+            except RuntimeError:
+                self.steam_state_lbl = None
+
+        def steam_toggle(self):
+            """زر صف «حالة ستيم»: يشغّله في الخلفية أو يوقفه."""
+            stop = getattr(self, "steam_state", "stopped") != "stopped"
+            self._steam_busy = True
+            self.steam_state_btn.setEnabled(False)
+            self.steam_state_lbl.setText("جاري إيقاف ستيم…" if stop else STEAM_STATES["starting"] + "…")
+
+            def job():
+                err = None
+                try:
+                    if stop:
+                        steamwin_shutdown()
+                    else:
+                        steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+                except Exception as ex:  # noqa
+                    err = friendly_error(ex)
+
+                def done():
+                    self._steam_busy = False
+                    if err:
+                        self.toast("ستيم لويندوز", "تعذّر %s ستيم: %s" % ("إيقاف" if stop else "تشغيل", err))
+                    self.steam_refresh()
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def steam_keep_ready(self):
+            """خيار «أبقِ ستيم جاهزاً»: يبدأ ستيم في الخلفية إن كان مثبتاً وداخلاً بحسابه ولا يعمل."""
+            if not load_cfg().get("steam_keep_ready"):
+                return
+
+            def job():
+                slog = os.path.join(CACHE_DIR, "logs", "steamwin.log")
+                try:
+                    if not (steamwin_installed() and steamwin_logged_in()) or steamwin_running():
+                        return
+                    steamwin_start(["-silent"], slog)
+                    note = "keep-ready start"
+                except Exception as ex:  # noqa
+                    note = "keep-ready failed: %s" % ex
+                try:
+                    with open(slog, "a", encoding="utf-8") as f:
+                        f.write("[arabizer] %s @%d\n" % (note, time.time()))
+                except OSError:
+                    pass
+            threading.Thread(target=job, daemon=True).start()
         # ================= «خصائص التشغيل» لألعاب ويندوز (الرسوميات والأداء) =================
         # كل خيار أوله «تلقائي»: البرنامج يختار ويجرّب البدائل وحده (src/launch/). ما يغيّره اللاعب هنا يُحفظ في
         # launch_props["user"] ويغلب التلقائي، و«رجوع للتلقائي» يمسحه.
@@ -54694,6 +54944,8 @@ def qt_gui():
             v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
                                "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
             v5.addWidget(self.set_group("المنصات", arows))
+            if steamwin_installed():  # ستيم لويندوز داخل المشغّل المدمج (الماك): حالته وتشغيله من هنا
+                v5.addWidget(self.set_group("ستيم لويندوز", self.steam_rows()))
             v5.addWidget(self.set_group("أغلفة الألعاب", [
                 srow("مفتاح SteamGridDB", "مع مفتاحه المجاني يجلب البرنامج أغلفة لكل الألعاب وليس ألعاب Steam فقط، "
                      "وتختار الغلاف أو الأيقونة من قائمة أي لعبة.",
@@ -60945,7 +61197,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 456), ('core/telemetry.py', 739), ('core/safe_archive.py', 995), ('core/arabic_text.py', 1142), ('engines/formats_basic.py', 1623), ('engines/renpy_qsp_formats.py', 2147), ('engines/rgss_formats.py', 2887), ('engines/twine_tyrano_godot_formats.py', 4102), ('engines/more_engines.py', 4491), ('engines/web_story.py', 5296), ('engines/gamemaker.py', 5521), ('engines/system4.py', 6101), ('engines/electron_js.py', 6540), ('engines/pgmmv.py', 6998), ('translation/translator.py', 7338), ('engines/presets_detect.py', 8380), ('engines/html_unreal_wolf.py', 8866), ('engines/godot_kirikiri.py', 10588), ('engines/artemis.py', 11446), ('engines/libgdx_java.py', 11772), ('platform/install_patches.py', 12459), ('engines/unity_infile.py', 13661), ('engines/fonts_live_hooks.py', 15636), ('engines/ue4ss_vtable_427.py', 17754), ('engines/ue4ss_compat.py', 18396), ('engines/ue_live_fonts.py', 18515), ('engines/ue_live_edit.py', 18758), ('engines/renpy_runtime.py', 19016), ('engines/renpy_web.py', 20102), ('translation/original_mode.py', 20206), ('translation/names_live_server.py', 20385), ('translation/controller.py', 21137), ('library/library.py', 22247), ('library/covers_sgdb.py', 23270), ('library/youtube.py', 24383), ('library/versions_discovery.py', 24525), ('library/stores.py', 25125), ('library/steam_agent.py', 26267), ('library/storage.py', 26445), ('library/downloads.py', 26637), ('library/steamcmd.py', 27265), ('library/dl_engine.py', 27585), ('library/game_versions.py', 28020), ('library/shops.py', 28198), ('runners/wine_nwjs.py', 28775), ('runners/rpgm_plugin_names.py', 29775), ('runners/wine_packages.py', 29882), ('runners/graphics.py', 30370), ('runners/wine_base.py', 30539), ('runners/steam_windows.py', 30657), ('runners/steam_session.py', 31363), ('runners/qsp_mkxp.py', 31540), ('runners/godot_runner.py', 32887), ('runners/love_nw_runner.py', 33029), ('runners/electron_runner.py', 33210), ('support/reports.py', 33327), ('support/fd_watch.py', 34142), ('launch/plan.py', 34230), ('launch/needs.py', 34454), ('launch/session.py', 34512), ('launch/profile.py', 34586), ('launch/fallback.py', 34699), ('engines/renpy_sdk_xunity.py', 34737), ('translation/arabize_game.py', 35187), ('screen/screen_core.py', 35668), ('ui/cli.py', 37889), ('ui/tk_gui.py', 37959), ('ui/design_tokens.py', 38524), ('ui/nav_map.py', 38573), ('ui/qt_config.py', 38604), ('ui/qt_start.py', 39138), ('ui/widgets_basic.py', 39327), ('ui/widgets_pages.py', 41382), ('bigscreen/big_shelf.py', 43236), ('ui/screen_overlay.py', 43554), ('ui/web_portal.py', 44413), ('ui/main_window.py', 44464), ('bigscreen/main_bigscreen.py', 44809), ('ui/main_library.py', 44951), ('ui/main_game_page.py', 45744), ('ui/main_game_layouts.py', 46682), ('ui/main_game_settings.py', 46812), ('ui/main_game_quality.py', 46923), ('ui/main_operations.py', 47088), ('ui/main_downloads.py', 48384), ('ui/main_game_update.py', 49079), ('ui/main_play.py', 49332), ('ui/launch_panel.py', 50287), ('ui/main_screen.py', 50376), ('update/main_update.py', 51057), ('ui/main_accounts_media.py', 51202), ('ui/main_stores.py', 51986), ('ui/main_shops.py', 53239), ('ui/main_web.py', 53908), ('ui/main_pages.py', 54177), ('ui/main_dialogs.py', 55295), ('ui/main_settings_extra.py', 55341), ('ui/main_nav.py', 55905), ('ui/main_jobs.py', 56150), ('ui/main_editor.py', 56950), ('ui/main_shared.py', 57324), ('bigscreen/gamepad.py', 57639), ('ui/qt_run.py', 58867), ('update/runtime_update.py', 59046), ('update/web_helper.py', 59302), ('update/sync.py', 59841), ('library/shared_library.py', 60071), ('update/icons.py', 60487), ('update/launch.py', 60949)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 461), ('core/telemetry.py', 744), ('core/safe_archive.py', 1000), ('core/arabic_text.py', 1147), ('engines/formats_basic.py', 1628), ('engines/renpy_qsp_formats.py', 2152), ('engines/rgss_formats.py', 2892), ('engines/twine_tyrano_godot_formats.py', 4107), ('engines/more_engines.py', 4496), ('engines/web_story.py', 5301), ('engines/gamemaker.py', 5526), ('engines/system4.py', 6106), ('engines/electron_js.py', 6545), ('engines/pgmmv.py', 7003), ('translation/translator.py', 7343), ('engines/presets_detect.py', 8385), ('engines/html_unreal_wolf.py', 8904), ('engines/godot_kirikiri.py', 10626), ('engines/artemis.py', 11484), ('engines/libgdx_java.py', 11810), ('platform/install_patches.py', 12497), ('engines/unity_infile.py', 13745), ('engines/fonts_live_hooks.py', 15720), ('engines/ue4ss_vtable_427.py', 17838), ('engines/ue4ss_compat.py', 18480), ('engines/ue_live_fonts.py', 18599), ('engines/ue_live_edit.py', 18842), ('engines/renpy_runtime.py', 19100), ('engines/renpy_web.py', 20186), ('translation/original_mode.py', 20290), ('translation/names_live_server.py', 20469), ('translation/controller.py', 21221), ('library/library.py', 22331), ('library/covers_sgdb.py', 23354), ('library/youtube.py', 24467), ('library/versions_discovery.py', 24609), ('library/stores.py', 25209), ('library/steam_agent.py', 26407), ('library/storage.py', 26585), ('library/downloads.py', 26777), ('library/steamcmd.py', 27405), ('library/dl_engine.py', 27725), ('library/game_versions.py', 28160), ('library/shops.py', 28338), ('runners/wine_nwjs.py', 28915), ('runners/rpgm_plugin_names.py', 29915), ('runners/wine_packages.py', 30022), ('runners/graphics.py', 30510), ('runners/wine_base.py', 30679), ('runners/steam_windows.py', 30797), ('runners/steam_session.py', 31503), ('runners/qsp_mkxp.py', 31680), ('runners/godot_runner.py', 33027), ('runners/love_nw_runner.py', 33169), ('runners/electron_runner.py', 33350), ('support/reports.py', 33467), ('support/fd_watch.py', 34282), ('launch/plan.py', 34370), ('launch/needs.py', 34594), ('launch/session.py', 34652), ('launch/profile.py', 34726), ('launch/fallback.py', 34839), ('engines/renpy_sdk_xunity.py', 34877), ('translation/arabize_game.py', 35327), ('screen/screen_core.py', 35808), ('ui/cli.py', 38029), ('ui/tk_gui.py', 38099), ('ui/design_tokens.py', 38664), ('ui/nav_map.py', 38713), ('ui/qt_config.py', 38744), ('ui/qt_start.py', 39278), ('ui/widgets_basic.py', 39467), ('ui/widgets_pages.py', 41522), ('bigscreen/big_shelf.py', 43376), ('ui/screen_overlay.py', 43694), ('ui/web_portal.py', 44553), ('ui/main_window.py', 44604), ('bigscreen/main_bigscreen.py', 44950), ('ui/main_library.py', 45092), ('ui/main_game_page.py', 45885), ('ui/main_game_layouts.py', 46823), ('ui/main_game_settings.py', 46953), ('ui/main_game_quality.py', 47064), ('ui/main_operations.py', 47229), ('ui/main_downloads.py', 48525), ('ui/main_game_update.py', 49220), ('ui/main_play.py', 49473), ('ui/main_steam.py', 50428), ('ui/launch_panel.py', 50537), ('ui/main_screen.py', 50626), ('update/main_update.py', 51307), ('ui/main_accounts_media.py', 51452), ('ui/main_stores.py', 52236), ('ui/main_shops.py', 53489), ('ui/main_web.py', 54158), ('ui/main_pages.py', 54427), ('ui/main_dialogs.py', 55547), ('ui/main_settings_extra.py', 55593), ('ui/main_nav.py', 56157), ('ui/main_jobs.py', 56402), ('ui/main_editor.py', 57202), ('ui/main_shared.py', 57576), ('bigscreen/gamepad.py', 57891), ('ui/qt_run.py', 59119), ('update/runtime_update.py', 59298), ('update/web_helper.py', 59554), ('update/sync.py', 60093), ('library/shared_library.py', 60323), ('update/icons.py', 60739), ('update/launch.py', 61201)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

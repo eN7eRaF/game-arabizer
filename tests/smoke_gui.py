@@ -598,6 +598,54 @@ def drive():
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             yield 500
             w.game_path = None  # الخطوات التالية تضع ألعاباً أخرى في المسار نفسه وتفتح صفحتها من جديد
+            # مجموعة «ستيم لويندوز» في الإعدادات: الحالة وزر التشغيل/الإيقاف وخيار «أبقِ ستيم جاهزاً»
+            _srows = w.steam_rows()
+            w.steam_timer.stop()
+            assert len(_srows) == 2
+            w.steam_show("ready", app_mod.STEAM_STATES["ready"], "76561197960278073")
+            assert w.steam_state_lbl.text() == "ستيم جاهز" and w.steam_state_btn.text() == "إيقاف ستيم" \
+                and w.steam_state_btn.isEnabled(), (w.steam_state_lbl.text(), w.steam_state_btn.text())
+            w.steam_show("stopped", app_mod.STEAM_STATES["stopped"], "")
+            assert "لم تدخل" in w.steam_state_lbl.text() and not w.steam_state_btn.isEnabled()
+            w.steam_show("stopped", app_mod.STEAM_STATES["stopped"], "76561197960278073")
+            _st, _ss, _sd = app_mod.steamwin_start, app_mod.steamwin_session, app_mod.steamwin_shutdown
+            _sc = []
+            app_mod.steamwin_start = lambda args, log=None: _sc.append(("start", tuple(args)))
+            app_mod.steamwin_shutdown = lambda: _sc.append(("stop",))
+            try:
+                w.steam_state_btn.click()  # متوقف ← يبدأ في الخلفية بلا نافذة
+                for _ in range(20):
+                    if _sc:
+                        break
+                    yield 50
+                assert _sc == [("start", ("-silent",))], _sc
+                yield 300  # الزر يعود بعد انتهاء العملية
+                w.steam_show("ready", app_mod.STEAM_STATES["ready"], "76561197960278073")
+                assert w.steam_state_btn.isEnabled(), sorted(w.sessions)
+                w.steam_state_btn.click()
+                for _ in range(20):
+                    if len(_sc) > 1:
+                        break
+                    yield 50
+                assert _sc[-1] == ("stop",), _sc
+                _kc = app_mod.load_cfg()
+                _kc["steam_keep_ready"] = True
+                app_mod.save_cfg(_kc)
+                _or, _oi = app_mod.steamwin_running, app_mod.steamwin_installed
+                app_mod.steamwin_running, app_mod.steamwin_installed = (lambda: False), (lambda: True)
+                del _sc[:]
+                w.steam_keep_ready()  # مع فتح البرنامج
+                for _ in range(20):
+                    if _sc:
+                        break
+                    yield 50
+                assert _sc == [("start", ("-silent",))], _sc
+                app_mod.steamwin_running, app_mod.steamwin_installed = _or, _oi
+                _kc["steam_keep_ready"] = False
+                app_mod.save_cfg(_kc)
+            finally:
+                app_mod.steamwin_start, app_mod.steamwin_session, app_mod.steamwin_shutdown = _st, _ss, _sd
+            yield 100
             assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880")], _calls  # معالج الدخول صفحة 3
             # اتفاقية الناشر في برنامجنا: «أوافق وألعب» تحفظ الموافقة ثم تُشغَّل اللعبة (بلا نافذة ستيم)
             _eo = {n_: getattr(app_mod, n_) for n_ in ("steamwin_eula_pending", "steamwin_eula_html",

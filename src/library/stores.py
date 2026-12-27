@@ -965,10 +965,66 @@ def game_unpack(root, arc):
         unzip_keep_modes(arc, root)
     elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
         safe_extract(arc, root)
+    elif low.endswith(".exe"):
+        installer_unpack(root, arc)
     elif not _extract_rar_7z(arc, root):
         raise StoreError("تعذر فك %s: لا توجد أداة لفك هذا النوع على جهازك. ثبّت The Unarchiver (ماك) أو 7-Zip "
                          "ثم حاول مرة أخرى." % os.path.basename(arc))
     fix_exec_bits(root)
+
+
+def _pe_is_x64(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        at = int.from_bytes(head[0x3C:0x40], "little")
+        return head[:2] == b"MZ" and head[at:at + 4] == b"PE\0\0" and head[at + 4:at + 6] == b"\x64\x86"
+    except (OSError, ValueError):
+        return False
+
+
+def installer_unpack(root, exe, log=print):
+    """يستخرج اللعبة من مثبّت electron-builder (NSIS) إلى مجلدها بلا تشغيله: أرشيف 7z المضمّن يُقتطع ويُفك.
+    مثبّت للمعماريتين: تُؤخذ نسخة 64 بت. StoreError إن لم يكن في الملف أرشيف لعبة."""
+    import shutil
+    packs = nsis_app_packages(exe)
+    if not packs:
+        raise StoreError("لم أجد اللعبة داخل %s: ليس مثبّتاً أعرف استخراجه بلا تشغيله. شغّله من مشغّل ألعاب ويندوز "
+                         "وثبّت اللعبة، ثم أضف مجلدها." % os.path.basename(exe))
+    part = os.path.join(root, "_arabizer_unpack.7z")  # بجانب اللعبة لا في مجلد النظام المؤقت: قد يكون بالجيجابايت
+    stages = []
+    try:
+        for n, (off, size) in enumerate(packs):
+            with open(exe, "rb") as f, open(part, "wb") as o:
+                f.seek(off)
+                left = size
+                while left > 0:
+                    buf = f.read(min(left, 4 << 20))
+                    if not buf:
+                        break
+                    o.write(buf)
+                    left -= len(buf)
+            st = os.path.join(root, "_arabizer_unpack_%d" % n)
+            shutil.rmtree(st, ignore_errors=True)
+            os.makedirs(st)
+            stages.append(st)
+            _extract_7z(part, st, log)
+            if len(packs) == 1 or any(_pe_is_x64(os.path.join(st, x)) for x in os.listdir(st) if x.lower().endswith(".exe")):
+                break
+        pick = stages[-1]
+        if not os.listdir(pick):
+            raise StoreError("تعذر فك اللعبة من %s." % os.path.basename(exe))
+        for x in os.listdir(pick):
+            dst = os.path.join(root, x)
+            if not os.path.exists(dst):
+                os.replace(os.path.join(pick, x), dst)
+    finally:
+        for st in stages:
+            shutil.rmtree(st, ignore_errors=True)
+        try:
+            os.remove(part)
+        except OSError:
+            pass
 
 
 def _archive_parts(f):

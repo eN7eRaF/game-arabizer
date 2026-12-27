@@ -88,6 +88,7 @@ ui/main_operations.py
 ui/main_downloads.py
 ui/main_game_update.py
 ui/main_play.py
+ui/main_steam.py
 ui/launch_panel.py
 ui/main_screen.py
 update/main_update.py
