@@ -1023,7 +1023,12 @@ local function want(s)
     if type(s) ~= "string" or #s < 2 or #s > 4000 then return false end
     if s:find("[\216-\219][\128-\191]") or s:find("\239[\173-\187][\128-\191]") then return false end
     if not s:find("%a%a") then return false end
-    if not s:find("%s") and s:find("[_/\\%.]") then return false end
+    if not s:find("%s") then
+        -- معرّف أو اسم ملف (a_b، a/b، x.png). نقطة في آخر الكلمة اختصار («Misc.») يُترجم، إلا القصير جداً
+        -- («Lv.»): مكانه في الواجهة ضيق ويبقى كما هو.
+        if s:find("[_/\\]") or s:find("%.%w") then return false end
+        if s:find("^%a%a?%a?%.$") then return false end
+    end
     return true
 end
 
@@ -1654,11 +1659,39 @@ def _ue_unesc(s):
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), s)
 
 
+def ue_live_tsv_repair(tsv):
+    """يصلح ما حُفظ في ar.tsv قبل قواعد اليوم (الإضافة لا تطلب نصاً محفوظاً ثانية): ترجمة يغيّرها repair_translation
+    تُكتب مصلَحة، وسطر أصله ليس نصاً يُترجم (نص المصمم) يُحذف. يعيد عدد الأسطر المتغيّرة، ولا يكتب بلا تغيير."""
+    try:
+        with open(tsv, encoding="utf-8", errors="replace", newline="") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return 0
+    out, n = [], 0
+    for ln in lines:
+        a, tab, b = ln.partition("\t")
+        if tab:
+            src, old = _ue_unesc(a), _ue_unesc(b.rstrip("\r"))
+            if not looks_translatable(src):
+                n += 1
+                continue
+            new = repair_translation(src, old)
+            if new != old:
+                n += 1
+                ln = "%s\t%s" % (a, _ue_esc(new))
+        out.append(ln)
+    if n:
+        with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
+            f.write("\n".join(out))
+        os.replace(tsv + ".tmp", tsv)
+    return n
+
+
 def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(6)
-    offs, dirs = {}, {}
+    offs, dirs, repaired = {}, {}, set()
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -1686,6 +1719,9 @@ def ue_live_loop(live, stop=None):
                     cut = chunk.rfind(b"\n") + 1
                     offs[miss] = off + cut
                     have = set()
+                    if tsv not in repaired:  # مرة لكل تشغيل للبرنامج: ما حُفظ بقواعد أقدم
+                        repaired.add(tsv)
+                        ue_live_tsv_repair(tsv)
                     try:
                         with open(tsv, encoding="utf-8", errors="replace") as f:
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}

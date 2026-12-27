@@ -943,7 +943,7 @@ class Translator:
             learn_name(t.strip())
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
-        out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
+        out = {k: repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v)))) for k, v in res.items()}
         left = {k: unwrap_emph(k) for k, v in out.items() if tag_word_left(k, v)}
         if left and not (stop and stop.is_set()):
             # كلمة بين وسمَي تأكيد بقيت إنجليزية («<i>are</i>»): المترجم يتجاهل ما بين علامتين، فنترجم الجملة بلا الوسمين
@@ -954,7 +954,7 @@ class Translator:
             for k, u in left.items():
                 v2 = res2.get(u)
                 if v2 and has_arabic(v2):
-                    out[k] = fix_latin_names(fix_name_tr(k, self._unglos(v2)))
+                    out[k] = repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v2))))
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs

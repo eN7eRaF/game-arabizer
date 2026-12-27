@@ -15,12 +15,13 @@ UE_GAME_FONTS = {  # خطوط متغيرة الوزن برخصة OFL. upem أك�
               "sha256": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964"},
 }
 UE_GAME_FONT_DEFAULT = "naskh"
-UE_GAME_FONT_VER = "1"  # يُرفع حين يتغير الضبط فيُعاد بناء أرشيف الخطوط
+UE_GAME_FONT_VER = "2"  # يُرفع حين يتغير الضبط فيُعاد بناء أرشيف الخطوط
 UE_FONTS_PAK = "zz_arabizer_fonts_P.pak"
 # خط اللعبة الياباني مربع: السطر = حجم الخط، وخط الكتابة عند 0.88 منه. نسمح للذيول العربية بـ 0.30 تحت السطر
 UE_GAME_FONT_ASCENT, UE_GAME_FONT_DESCENT = 0.88, 0.30
 _UE_FONT_SYMBOLS = (0x266A, 0x266B, 0x2605, 0x2606, 0x2665, 0x2661, 0x2190, 0x2191, 0x2192, 0x2193, 0x25CF, 0x25CB,
-                    0x25CE, 0x25A0, 0x25A1, 0x25B2, 0x25BC, 0x25B6, 0x25C0, 0x203B, 0x2026, 0x00D7, 0x221E)
+                    0x25CE, 0x25A0, 0x25A1, 0x25B2, 0x25BC, 0x25B6, 0x25C0, 0x203B, 0x2026, 0x00D7, 0x221E,
+                    0x2117, 0x00A9, 0x00AE, 0x2122)  # ℗ © ® ™: سطور الحقوق في الشاشة الرئيسية
 _UE_FONT_BOLD = re.compile(r"(?i)(?<!semi)(?<!demi)(bold|black|heavy)|[-_](b|eb|ub|h)$")
 
 

@@ -213,6 +213,36 @@ def fix_latin_names(tr):
     return _LATIN_WORD.sub(rep, tr)
 
 
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_AR_L = "\u0621-\u0652"
+_HALF_WORD = re.compile(r"(?<![A-Za-z%s])(?:[%s]+[A-Za-z]+|[A-Za-z]+[%s]+)[A-Za-z%s]*" % ((_AR_L,) * 4))
+
+
+def repair_translation(src, tr):
+    """يصلح ما يفسده المترجم في شكل النص لا في معناه:
+    - كلمة نصفها عربي ونصفها لاتيني («فrizz» عن Frizz): تُكتب كلمة الأصل كاملة بحروف عربية. كلمة لاتينية كاملة
+      كما في الأصل بعد سابقة عربية («الـGPU») مقصودة وتبقى.
+    - أرقام كتبتها اللعبة 0-9 وأعادها المترجم هندية: ترجع كما هي (رقم النسخة، و{0} في القوالب)."""
+    if not tr or not isinstance(src, str):
+        return tr
+    if re.search("[0-9]", src) and not re.search("[٠-٩۰-۹]", src):
+        tr = tr.translate(_AR_DIGITS)
+    if not re.search("[A-Za-z]", tr) or not has_arabic(tr):
+        return tr
+    words = re.findall("[A-Za-z]+", src)
+
+    def rep(m):
+        latin = max(re.findall("[A-Za-z]+", m.group(0)), key=len)
+        if latin in words:
+            return m.group(0)
+        low = latin.lower()
+        for w in words:
+            if w.lower().endswith(low) or w.lower().startswith(low):
+                return name_translit(w)
+        return m.group(0)
+    return _HALF_WORD.sub(rep, tr)
+
+
 def fix_name_tr(src, tr):
     """يعيد كتابة الاسم بالحروف العربية إذا كان اسماً: مؤكداً (AOI، Takuma Momozuka)، أو كلمة مفردة شكلها اسم
     ياباني ترجمها المترجم إلى عدة كلمات (Aoi ← «الهيئة العربية للتصنيع») أو أبقاها لاتينية."""
@@ -550,7 +580,7 @@ class LiveServer:
                 t = self.memory.get(text)
             if not t:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
-        t = known_ui(text) or fix_latin_names(fix_name_tr(text, t))
+        t = known_ui(text) or repair_translation(text, fix_latin_names(fix_name_tr(text, t)))
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
         t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":

@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.152.1"
+VERSION = "5.152.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.152.2", "date": "2026-12-27", "rearabize": True, "items": [
+        "كلمات كان المترجم يعيدها نصفها عربي ونصفها إنجليزي (مثل «فrizz» و«إibis») صارت تُكتب كاملة بالحروف العربية، في كل الألعاب. المحفوظ منها في الترجمة أثناء اللعب يُصحَّح تلقائياً.",
+        "الأرقام التي تكتبها اللعبة 0-9 تبقى كما هي في الترجمة (رقم النسخة مثلاً) بدل تحويلها لأرقام هندية.",
+        "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): الاختصارات المنتهية بنقطة مثل «Misc.» صارت تُترجم، ونصوص المصمم التجريبية («WWWWWWWW») لم تعد تُرسل للترجمة. يحتاج «إعادة التعريب».",
+        "في هذه الألعاب ظهر سطر الحقوق بلا علامة ℗: أضيفت علامات ℗ © ® ™ للخط العربي، ويُعاد بناء أرشيف الخط تلقائياً ويظهر من التشغيل التالي للعبة.",
+    ]},
     {"v": "5.152.1", "date": "2026-12-27", "items": [
         "ألعاب Unreal المشفّرة (DRAGON QUEST III HD-2D Remake): أرشيف الخط العربي لم يكن يُبنى على بعض الأجهزة والنص يبقى فارغاً، بلا أي رسالة. صار يُبنى في الخلفية بلا تعطيل الترجمة، والخط يُنزَّل أثناء «إعادة التعريب» حيث يظهر الخطأ إن وُجد، وكل ما يحدث يُكتب في سجل يدخل التقرير.",
     ]},
@@ -1563,6 +1569,9 @@ def looks_translatable(s):
     if len(t) < 1 or not any(c.isalpha() for c in t):
         return False
     if has_arabic(t) or is_button_token(t):
+        return False
+    letters = [c.lower() for c in t if c.isalpha()]
+    if len(letters) >= 8 and len(set(letters)) == 1:  # نص المصمم لقياس العرض (WWWWWWWWWWWW): ليس كلاماً
         return False
     if re.match(r"^(https?://|www\.)", t) or re.match(r"^#[0-9a-fA-F]{3,8}$", t) or re.match(r"^[0-9a-fA-F]{6,8}$", t):
         return False
@@ -8239,7 +8248,7 @@ class Translator:
             learn_name(t.strip())
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
-        out = {k: fix_latin_names(fix_name_tr(k, self._unglos(v))) for k, v in res.items()}
+        out = {k: repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v)))) for k, v in res.items()}
         left = {k: unwrap_emph(k) for k, v in out.items() if tag_word_left(k, v)}
         if left and not (stop and stop.is_set()):
             # كلمة بين وسمَي تأكيد بقيت إنجليزية («<i>are</i>»): المترجم يتجاهل ما بين علامتين، فنترجم الجملة بلا الوسمين
@@ -8250,7 +8259,7 @@ class Translator:
             for k, u in left.items():
                 v2 = res2.get(u)
                 if v2 and has_arabic(v2):
-                    out[k] = fix_latin_names(fix_name_tr(k, self._unglos(v2)))
+                    out[k] = repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v2))))
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs
@@ -16617,7 +16626,12 @@ local function want(s)
     if type(s) ~= "string" or #s < 2 or #s > 4000 then return false end
     if s:find("[\216-\219][\128-\191]") or s:find("\239[\173-\187][\128-\191]") then return false end
     if not s:find("%a%a") then return false end
-    if not s:find("%s") and s:find("[_/\\%.]") then return false end
+    if not s:find("%s") then
+        -- معرّف أو اسم ملف (a_b، a/b، x.png). نقطة في آخر الكلمة اختصار («Misc.») يُترجم، إلا القصير جداً
+        -- («Lv.»): مكانه في الواجهة ضيق ويبقى كما هو.
+        if s:find("[_/\\]") or s:find("%.%w") then return false end
+        if s:find("^%a%a?%a?%.$") then return false end
+    end
     return true
 end
 
@@ -17248,11 +17262,39 @@ def _ue_unesc(s):
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), s)
 
 
+def ue_live_tsv_repair(tsv):
+    """يصلح ما حُفظ في ar.tsv قبل قواعد اليوم (الإضافة لا تطلب نصاً محفوظاً ثانية): ترجمة يغيّرها repair_translation
+    تُكتب مصلَحة، وسطر أصله ليس نصاً يُترجم (نص المصمم) يُحذف. يعيد عدد الأسطر المتغيّرة، ولا يكتب بلا تغيير."""
+    try:
+        with open(tsv, encoding="utf-8", errors="replace", newline="") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return 0
+    out, n = [], 0
+    for ln in lines:
+        a, tab, b = ln.partition("\t")
+        if tab:
+            src, old = _ue_unesc(a), _ue_unesc(b.rstrip("\r"))
+            if not looks_translatable(src):
+                n += 1
+                continue
+            new = repair_translation(src, old)
+            if new != old:
+                n += 1
+                ln = "%s\t%s" % (a, _ue_esc(new))
+        out.append(ln)
+    if n:
+        with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
+            f.write("\n".join(out))
+        os.replace(tsv + ".tmp", tsv)
+    return n
+
+
 def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(6)
-    offs, dirs = {}, {}
+    offs, dirs, repaired = {}, {}, set()
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -17280,6 +17322,9 @@ def ue_live_loop(live, stop=None):
                     cut = chunk.rfind(b"\n") + 1
                     offs[miss] = off + cut
                     have = set()
+                    if tsv not in repaired:  # مرة لكل تشغيل للبرنامج: ما حُفظ بقواعد أقدم
+                        repaired.add(tsv)
+                        ue_live_tsv_repair(tsv)
                     try:
                         with open(tsv, encoding="utf-8", errors="replace") as f:
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
@@ -18083,12 +18128,13 @@ UE_GAME_FONTS = {  # خطوط متغيرة الوزن برخصة OFL. upem أك�
               "sha256": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964"},
 }
 UE_GAME_FONT_DEFAULT = "naskh"
-UE_GAME_FONT_VER = "1"  # يُرفع حين يتغير الضبط فيُعاد بناء أرشيف الخطوط
+UE_GAME_FONT_VER = "2"  # يُرفع حين يتغير الضبط فيُعاد بناء أرشيف الخطوط
 UE_FONTS_PAK = "zz_arabizer_fonts_P.pak"
 # خط اللعبة الياباني مربع: السطر = حجم الخط، وخط الكتابة عند 0.88 منه. نسمح للذيول العربية بـ 0.30 تحت السطر
 UE_GAME_FONT_ASCENT, UE_GAME_FONT_DESCENT = 0.88, 0.30
 _UE_FONT_SYMBOLS = (0x266A, 0x266B, 0x2605, 0x2606, 0x2665, 0x2661, 0x2190, 0x2191, 0x2192, 0x2193, 0x25CF, 0x25CB,
-                    0x25CE, 0x25A0, 0x25A1, 0x25B2, 0x25BC, 0x25B6, 0x25C0, 0x203B, 0x2026, 0x00D7, 0x221E)
+                    0x25CE, 0x25A0, 0x25A1, 0x25B2, 0x25BC, 0x25B6, 0x25C0, 0x203B, 0x2026, 0x00D7, 0x221E,
+                    0x2117, 0x00A9, 0x00AE, 0x2122)  # ℗ © ® ™: سطور الحقوق في الشاشة الرئيسية
 _UE_FONT_BOLD = re.compile(r"(?i)(?<!semi)(?<!demi)(bold|black|heavy)|[-_](b|eb|ub|h)$")
 
 
@@ -19882,6 +19928,36 @@ def fix_latin_names(tr):
     return _LATIN_WORD.sub(rep, tr)
 
 
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_AR_L = "\u0621-\u0652"
+_HALF_WORD = re.compile(r"(?<![A-Za-z%s])(?:[%s]+[A-Za-z]+|[A-Za-z]+[%s]+)[A-Za-z%s]*" % ((_AR_L,) * 4))
+
+
+def repair_translation(src, tr):
+    """يصلح ما يفسده المترجم في شكل النص لا في معناه:
+    - كلمة نصفها عربي ونصفها لاتيني («فrizz» عن Frizz): تُكتب كلمة الأصل كاملة بحروف عربية. كلمة لاتينية كاملة
+      كما في الأصل بعد سابقة عربية («الـGPU») مقصودة وتبقى.
+    - أرقام كتبتها اللعبة 0-9 وأعادها المترجم هندية: ترجع كما هي (رقم النسخة، و{0} في القوالب)."""
+    if not tr or not isinstance(src, str):
+        return tr
+    if re.search("[0-9]", src) and not re.search("[٠-٩۰-۹]", src):
+        tr = tr.translate(_AR_DIGITS)
+    if not re.search("[A-Za-z]", tr) or not has_arabic(tr):
+        return tr
+    words = re.findall("[A-Za-z]+", src)
+
+    def rep(m):
+        latin = max(re.findall("[A-Za-z]+", m.group(0)), key=len)
+        if latin in words:
+            return m.group(0)
+        low = latin.lower()
+        for w in words:
+            if w.lower().endswith(low) or w.lower().startswith(low):
+                return name_translit(w)
+        return m.group(0)
+    return _HALF_WORD.sub(rep, tr)
+
+
 def fix_name_tr(src, tr):
     """يعيد كتابة الاسم بالحروف العربية إذا كان اسماً: مؤكداً (AOI، Takuma Momozuka)، أو كلمة مفردة شكلها اسم
     ياباني ترجمها المترجم إلى عدة كلمات (Aoi ← «الهيئة العربية للتصنيع») أو أبقاها لاتينية."""
@@ -20219,7 +20295,7 @@ class LiveServer:
                 t = self.memory.get(text)
             if not t:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
-        t = known_ui(text) or fix_latin_names(fix_name_tr(text, t))
+        t = known_ui(text) or repair_translation(text, fix_latin_names(fix_name_tr(text, t)))
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
         t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":
@@ -59962,7 +60038,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 419), ('core/telemetry.py', 702), ('core/safe_archive.py', 958), ('core/arabic_text.py', 1105), ('engines/formats_basic.py', 1583), ('engines/renpy_qsp_formats.py', 2107), ('engines/rgss_formats.py', 2847), ('engines/twine_tyrano_godot_formats.py', 4062), ('engines/more_engines.py', 4451), ('engines/web_story.py', 5256), ('engines/gamemaker.py', 5481), ('engines/system4.py', 6061), ('engines/electron_js.py', 6500), ('engines/pgmmv.py', 6958), ('translation/translator.py', 7298), ('engines/presets_detect.py', 8340), ('engines/html_unreal_wolf.py', 8826), ('engines/godot_kirikiri.py', 10548), ('engines/artemis.py', 11406), ('engines/libgdx_java.py', 11732), ('platform/install_patches.py', 12419), ('engines/unity_infile.py', 13621), ('engines/fonts_live_hooks.py', 15596), ('engines/ue4ss_vtable_427.py', 17309), ('engines/ue4ss_compat.py', 17951), ('engines/ue_live_fonts.py', 18070), ('engines/renpy_runtime.py', 18302), ('engines/renpy_web.py', 19388), ('translation/original_mode.py', 19492), ('translation/names_live_server.py', 19671), ('translation/controller.py', 20375), ('library/library.py', 21485), ('library/covers_sgdb.py', 22498), ('library/youtube.py', 23611), ('library/versions_discovery.py', 23753), ('library/stores.py', 24353), ('library/steam_agent.py', 25495), ('library/storage.py', 25673), ('library/downloads.py', 25865), ('library/steamcmd.py', 26493), ('library/dl_engine.py', 26813), ('library/game_versions.py', 27248), ('library/shops.py', 27426), ('runners/wine_nwjs.py', 28003), ('runners/rpgm_plugin_names.py', 29003), ('runners/wine_packages.py', 29110), ('runners/graphics.py', 29598), ('runners/wine_base.py', 29767), ('runners/steam_windows.py', 29885), ('runners/qsp_mkxp.py', 30634), ('runners/godot_runner.py', 31981), ('runners/love_nw_runner.py', 32123), ('runners/electron_runner.py', 32304), ('support/reports.py', 32421), ('support/fd_watch.py', 33236), ('launch/plan.py', 33324), ('launch/needs.py', 33548), ('launch/session.py', 33606), ('launch/profile.py', 33680), ('launch/fallback.py', 33793), ('engines/renpy_sdk_xunity.py', 33831), ('translation/arabize_game.py', 34281), ('screen/screen_core.py', 34754), ('ui/cli.py', 36975), ('ui/tk_gui.py', 37045), ('ui/design_tokens.py', 37610), ('ui/nav_map.py', 37659), ('ui/qt_config.py', 37690), ('ui/qt_start.py', 38224), ('ui/widgets_basic.py', 38413), ('ui/widgets_pages.py', 40468), ('bigscreen/big_shelf.py', 42322), ('ui/screen_overlay.py', 42640), ('ui/web_portal.py', 43499), ('ui/main_window.py', 43550), ('bigscreen/main_bigscreen.py', 43895), ('ui/main_library.py', 44037), ('ui/main_game_page.py', 44830), ('ui/main_game_layouts.py', 45760), ('ui/main_game_settings.py', 45890), ('ui/main_game_quality.py', 46001), ('ui/main_operations.py', 46166), ('ui/main_downloads.py', 47447), ('ui/main_game_update.py', 48142), ('ui/main_play.py', 48395), ('ui/launch_panel.py', 49320), ('ui/main_screen.py', 49409), ('update/main_update.py', 50090), ('ui/main_accounts_media.py', 50235), ('ui/main_stores.py', 51019), ('ui/main_shops.py', 52272), ('ui/main_web.py', 52941), ('ui/main_pages.py', 53210), ('ui/main_dialogs.py', 54328), ('ui/main_settings_extra.py', 54374), ('ui/main_nav.py', 54938), ('ui/main_jobs.py', 55183), ('ui/main_editor.py', 55983), ('ui/main_shared.py', 56357), ('bigscreen/gamepad.py', 56672), ('ui/qt_run.py', 57900), ('update/runtime_update.py', 58079), ('update/web_helper.py', 58319), ('update/sync.py', 58858), ('library/shared_library.py', 59088), ('update/icons.py', 59504), ('update/launch.py', 59966)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 425), ('core/telemetry.py', 708), ('core/safe_archive.py', 964), ('core/arabic_text.py', 1111), ('engines/formats_basic.py', 1592), ('engines/renpy_qsp_formats.py', 2116), ('engines/rgss_formats.py', 2856), ('engines/twine_tyrano_godot_formats.py', 4071), ('engines/more_engines.py', 4460), ('engines/web_story.py', 5265), ('engines/gamemaker.py', 5490), ('engines/system4.py', 6070), ('engines/electron_js.py', 6509), ('engines/pgmmv.py', 6967), ('translation/translator.py', 7307), ('engines/presets_detect.py', 8349), ('engines/html_unreal_wolf.py', 8835), ('engines/godot_kirikiri.py', 10557), ('engines/artemis.py', 11415), ('engines/libgdx_java.py', 11741), ('platform/install_patches.py', 12428), ('engines/unity_infile.py', 13630), ('engines/fonts_live_hooks.py', 15605), ('engines/ue4ss_vtable_427.py', 17354), ('engines/ue4ss_compat.py', 17996), ('engines/ue_live_fonts.py', 18115), ('engines/renpy_runtime.py', 18348), ('engines/renpy_web.py', 19434), ('translation/original_mode.py', 19538), ('translation/names_live_server.py', 19717), ('translation/controller.py', 20451), ('library/library.py', 21561), ('library/covers_sgdb.py', 22574), ('library/youtube.py', 23687), ('library/versions_discovery.py', 23829), ('library/stores.py', 24429), ('library/steam_agent.py', 25571), ('library/storage.py', 25749), ('library/downloads.py', 25941), ('library/steamcmd.py', 26569), ('library/dl_engine.py', 26889), ('library/game_versions.py', 27324), ('library/shops.py', 27502), ('runners/wine_nwjs.py', 28079), ('runners/rpgm_plugin_names.py', 29079), ('runners/wine_packages.py', 29186), ('runners/graphics.py', 29674), ('runners/wine_base.py', 29843), ('runners/steam_windows.py', 29961), ('runners/qsp_mkxp.py', 30710), ('runners/godot_runner.py', 32057), ('runners/love_nw_runner.py', 32199), ('runners/electron_runner.py', 32380), ('support/reports.py', 32497), ('support/fd_watch.py', 33312), ('launch/plan.py', 33400), ('launch/needs.py', 33624), ('launch/session.py', 33682), ('launch/profile.py', 33756), ('launch/fallback.py', 33869), ('engines/renpy_sdk_xunity.py', 33907), ('translation/arabize_game.py', 34357), ('screen/screen_core.py', 34830), ('ui/cli.py', 37051), ('ui/tk_gui.py', 37121), ('ui/design_tokens.py', 37686), ('ui/nav_map.py', 37735), ('ui/qt_config.py', 37766), ('ui/qt_start.py', 38300), ('ui/widgets_basic.py', 38489), ('ui/widgets_pages.py', 40544), ('bigscreen/big_shelf.py', 42398), ('ui/screen_overlay.py', 42716), ('ui/web_portal.py', 43575), ('ui/main_window.py', 43626), ('bigscreen/main_bigscreen.py', 43971), ('ui/main_library.py', 44113), ('ui/main_game_page.py', 44906), ('ui/main_game_layouts.py', 45836), ('ui/main_game_settings.py', 45966), ('ui/main_game_quality.py', 46077), ('ui/main_operations.py', 46242), ('ui/main_downloads.py', 47523), ('ui/main_game_update.py', 48218), ('ui/main_play.py', 48471), ('ui/launch_panel.py', 49396), ('ui/main_screen.py', 49485), ('update/main_update.py', 50166), ('ui/main_accounts_media.py', 50311), ('ui/main_stores.py', 51095), ('ui/main_shops.py', 52348), ('ui/main_web.py', 53017), ('ui/main_pages.py', 53286), ('ui/main_dialogs.py', 54404), ('ui/main_settings_extra.py', 54450), ('ui/main_nav.py', 55014), ('ui/main_jobs.py', 55259), ('ui/main_editor.py', 56059), ('ui/main_shared.py', 56433), ('bigscreen/gamepad.py', 56748), ('ui/qt_run.py', 57976), ('update/runtime_update.py', 58155), ('update/web_helper.py', 58395), ('update/sync.py', 58934), ('library/shared_library.py', 59164), ('update/icons.py', 59580), ('update/launch.py', 60042)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
