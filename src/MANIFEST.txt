@@ -24,6 +24,9 @@ engines/libgdx_java.py
 platform/install_patches.py
 engines/unity_infile.py
 engines/fonts_live_hooks.py
+engines/ue4ss_vtable_427.py
+engines/ue4ss_compat.py
+engines/ue_live_fonts.py
 engines/renpy_runtime.py
 engines/renpy_web.py
 translation/original_mode.py
