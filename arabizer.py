@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.153.0"
+VERSION = "5.153.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.153.1", "date": "2026-12-27", "rearabize": True, "items": [
+        "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): كان النص الإنجليزي يظهر ثم العربي مع كل حركة للمؤشر في القوائم. صار ما تعيد اللعبة كتابته يُصحَّح خلال أجزاء من الألف من الثانية، فلا يبقى إلا وميض لحظي بالكاد يُرى. والإضافة صارت أخف على اللعبة: كانت تبحث في كل كائناتها مرتين ونصفاً في الثانية، وصار البحث الكامل كل بضع ثوانٍ.",
+        "في هذه الألعاب كانت الحوارات العربية تبدأ من منتصف مربع الحوار وتُقص إن طالت. صار السطر يبدأ من يمين المربع.",
+    ]},
     {"v": "5.153.0", "date": "2026-12-27", "items": [
         "ألعاب Unreal المعرّبة بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): «راجع الترجمة» صار يعرض كل ما جمعته اللعبة من نصوص مع ترجمتها، وما لم يُترجم بعد. عدّل أي جملة واحفظ فتظهر في اللعبة خلال ثوانٍ وهي تعمل، وتعديلك لا تغيّره الترجمة التلقائية بعد ذلك.",
         "بعد التحديث كان الإصدار الجديد يفتح والقديم يبقى مفتوحاً معه مدة قبل أن يُغلق. صار البرنامج ينتهي خلال ثوانٍ من إغلاق نافذته دائماً. يظهر أثر الإصلاح من التحديث الذي بعد هذا.",
@@ -16674,38 +16678,157 @@ local function tr(s)
     return nil
 end
 
+local function cls(o)
+    local ok, v = pcall(function() return o:GetClass():GetFName():ToString() end)
+    return ok and v or ""
+end
+local function num(f)
+    local ok, v = pcall(f)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+
+-- محاذاة العربي في سطر مفتوح الطرف. مربع نص بعرض ثابت مثبّت يساراً، بلا التفاف، يترك النص اللاتيني يمتد يميناً
+-- خارجه حتى حد النافذة؛ العربي يُحاذى إلى يمين المربع نفسه فيبدأ من منتصف النافذة ويُقص يساراً إن طال. حد السطر
+-- الحقيقي هو SizeBox الذي يحويه: نمدّ المربع إليه (مع هامش مماثل لهامش البداية) فيبدأ العربي من يمين النافذة.
+-- لا يُمس إلا نص يملك سطره كله: كل حاوية بينه وبين الحد فيها ابن واحد أو ترصّ أبناءها عمودياً.
+local function rowWidth(w)
+    local sl = w.Slot
+    if not sl or not sl:IsValid() or cls(sl) ~= "CanvasPanelSlot" or sl.bAutoSize ~= false then return nil end
+    if w.AutoWrapText ~= false or num(function() return w.Justification end) ~= 0 then return nil end
+    local x0, p = 0, w
+    for _ = 1, 16 do
+        local s = p.Slot
+        if s and s:IsValid() then
+            if cls(s) == "CanvasPanelSlot" then
+                local a = s.LayoutData.Anchors
+                if a.Minimum.X ~= 0 or a.Maximum.X ~= 0 or s.LayoutData.Alignment.X ~= 0 then return nil end
+                x0 = x0 + s.LayoutData.Offsets.Left
+            else
+                local ha = num(function() return s.HorizontalAlignment end)
+                if ha ~= nil and ha ~= 0 and ha ~= 1 then return nil end
+                x0 = x0 + (num(function() return s.Padding.Left end) or 0)
+            end
+        end
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if q and q:IsValid() then
+            local n = num(function() return q:GetChildrenCount() end) or 1
+            if n > 1 and not cls(q):find("VerticalBox") then return nil end
+        else
+            pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
+            if not q or not q:IsValid() or not q.Slot then return nil end
+        end
+        p = q
+        local wo = num(function() return p.WidthOverride end)
+        if wo and wo > 0 and p.bOverride_WidthOverride == true then return wo - 2 * x0 end
+    end
+    return nil
+end
+
+local widened = {}
+local function widen(w, k)
+    if widened[k] then return end
+    widened[k] = true
+    local nw = rowWidth(w)
+    if nw then
+        local sz = w.Slot:GetSize()
+        if nw > sz.X then w.Slot:SetSize({ X = nw, Y = sz.Y }) end
+    end
+end
+
+-- يعيد true إن كان نص العنصر غير ما تركناه عليه (اللعبة كتبته للتو)
 local function fix(w)
-    if not w or not w:IsValid() then return end
+    if not w or not w:IsValid() then return false end
     local ok, s = pcall(function() return w:GetText():ToString() end)
-    if not ok or type(s) ~= "string" then return end
+    if not ok or type(s) ~= "string" then return false end
     local k = w:GetAddress()
-    if seen[k] == s then return end
+    if seen[k] == s then return false end
     if seen[k] == nil then nseen = nseen + 1 end
     seen[k] = s
-    if not want(s) then return end
+    if not want(s) then return true end
     local t = tr(s)
     if t and t ~= s then
         w:SetText(FText(t))
         seen[k] = t
+        pcall(widen, w, k)
     end
+    return true
 end
 
+-- عناصر النص: القائمة الكاملة بـ FindAllOf مكلفة (تمر على كل كائنات اللعبة: نحو 35 جزءاً من الألف من الثانية في
+-- DRAGON QUEST III)، وقراءة نصوصها رخيصة (نحو 3). فالقائمة تُبنى كل بضع ثوانٍ، والعناصر الجديدة تدخلها لحظة
+-- إنشائها، والنصوص تُراجَع كل عُشر ثانية. وما غيّرته اللعبة للتو («ساخن»: قائمة يتحرك فيها المؤشر تعيد كتابة
+-- نصوصها مع كل حركة) يُراجَع كل بضعة أجزاء من الألف، فلا يظهر الأصل ثم العربي.
 local CLASSES = { "TextBlock", "RichTextBlock" }
-local function scan()
-    loadTsv()
-    if nseen > 50000 then seen, nseen = {}, 0 end
-    for _, cls in ipairs(CLASSES) do
-        local all = FindAllOf(cls)
+local list, nlist, known = {}, 0, {}
+local hot, nhot = {}, 0
+local function refresh()
+    local l, n, have = {}, 0, {}
+    for _, c in ipairs(CLASSES) do
+        local all = FindAllOf(c)
         if all then
-            for _, w in ipairs(all) do pcall(fix, w) end
+            for _, w in ipairs(all) do
+                local k = w:GetAddress()
+                if not have[k] then have[k] = true n = n + 1 l[n] = w end
+            end
+        end
+    end
+    list, nlist, known = l, n, have
+    if nseen > 50000 then seen, nseen, widened = {}, 0, {} end
+end
+for _, c in ipairs(CLASSES) do
+    pcall(function()
+        NotifyOnNewObject("/Script/UMG." .. c, function(o)
+            local k = o:GetAddress()
+            if not known[k] then known[k] = true nlist = nlist + 1 list[nlist] = o end
+        end)
+    end)
+end
+
+local HOT_FOR, FULL_EVERY, FIND_EVERY = 3, 0.1, 5
+local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
+local function pass()
+    local t0 = os.clock()
+    if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
+    if t0 - lastFind > FIND_EVERY then lastFind = t0 pcall(refresh) end
+    if t0 - lastFull > fullGap then
+        lastFull = t0
+        for i = 1, nlist do
+            local w = list[i]
+            local ok, changed = pcall(fix, w)
+            if ok and changed then
+                local k = w:GetAddress()
+                if not hot[k] then nhot = nhot + 1 end
+                hot[k] = { w, t0 + HOT_FOR }
+            end
+        end
+        -- المراجعة الكاملة لا تأخذ أكثر من نحو 5% من وقت اللعبة مهما كثرت العناصر أو بطؤ الجهاز
+        fullGap = math.max(FULL_EVERY, (os.clock() - t0) * 20)
+    elseif nhot > 0 then
+        for k, h in pairs(hot) do
+            if h[2] < t0 then
+                hot[k] = nil
+                nhot = nhot - 1
+            else
+                local ok, changed = pcall(fix, h[1])
+                if ok and changed then h[2] = t0 + HOT_FOR end
+            end
         end
     end
 end
 
 -- لا خطاف على SetText: UE4SS 3.0.1 لا يقرأ وسيط FText في الخطاف («push_textproperty: GetParam is not supported»)
--- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. الفحص الدوري على خيط اللعبة هو الذي يعمل.
-LoopAsync(400, function()
-    ExecuteInGameThread(function() pcall(scan) end)
+-- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. المراجعة على خيط اللعبة هي التي تعمل. طلب واحد في الطابور في
+-- كل وقت: لا تتراكم الطلبات إن تأخر خيط اللعبة.
+local busy = false
+LoopAsync(4, function()
+    if busy then return false end
+    busy = true
+    ExecuteInGameThread(function()
+        pcall(pass)
+        busy = false
+    end)
     return false
 end)
 
@@ -60148,7 +60271,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 429), ('core/telemetry.py', 712), ('core/safe_archive.py', 968), ('core/arabic_text.py', 1115), ('engines/formats_basic.py', 1596), ('engines/renpy_qsp_formats.py', 2120), ('engines/rgss_formats.py', 2860), ('engines/twine_tyrano_godot_formats.py', 4075), ('engines/more_engines.py', 4464), ('engines/web_story.py', 5269), ('engines/gamemaker.py', 5494), ('engines/system4.py', 6074), ('engines/electron_js.py', 6513), ('engines/pgmmv.py', 6971), ('translation/translator.py', 7311), ('engines/presets_detect.py', 8353), ('engines/html_unreal_wolf.py', 8839), ('engines/godot_kirikiri.py', 10561), ('engines/artemis.py', 11419), ('engines/libgdx_java.py', 11745), ('platform/install_patches.py', 12432), ('engines/unity_infile.py', 13634), ('engines/fonts_live_hooks.py', 15609), ('engines/ue4ss_vtable_427.py', 17363), ('engines/ue4ss_compat.py', 18005), ('engines/ue_live_fonts.py', 18124), ('engines/ue_live_edit.py', 18357), ('engines/renpy_runtime.py', 18434), ('engines/renpy_web.py', 19520), ('translation/original_mode.py', 19624), ('translation/names_live_server.py', 19803), ('translation/controller.py', 20537), ('library/library.py', 21647), ('library/covers_sgdb.py', 22660), ('library/youtube.py', 23773), ('library/versions_discovery.py', 23915), ('library/stores.py', 24515), ('library/steam_agent.py', 25657), ('library/storage.py', 25835), ('library/downloads.py', 26027), ('library/steamcmd.py', 26655), ('library/dl_engine.py', 26975), ('library/game_versions.py', 27410), ('library/shops.py', 27588), ('runners/wine_nwjs.py', 28165), ('runners/rpgm_plugin_names.py', 29165), ('runners/wine_packages.py', 29272), ('runners/graphics.py', 29760), ('runners/wine_base.py', 29929), ('runners/steam_windows.py', 30047), ('runners/qsp_mkxp.py', 30796), ('runners/godot_runner.py', 32143), ('runners/love_nw_runner.py', 32285), ('runners/electron_runner.py', 32466), ('support/reports.py', 32583), ('support/fd_watch.py', 33398), ('launch/plan.py', 33486), ('launch/needs.py', 33710), ('launch/session.py', 33768), ('launch/profile.py', 33842), ('launch/fallback.py', 33955), ('engines/renpy_sdk_xunity.py', 33993), ('translation/arabize_game.py', 34443), ('screen/screen_core.py', 34924), ('ui/cli.py', 37145), ('ui/tk_gui.py', 37215), ('ui/design_tokens.py', 37780), ('ui/nav_map.py', 37829), ('ui/qt_config.py', 37860), ('ui/qt_start.py', 38394), ('ui/widgets_basic.py', 38583), ('ui/widgets_pages.py', 40638), ('bigscreen/big_shelf.py', 42492), ('ui/screen_overlay.py', 42810), ('ui/web_portal.py', 43669), ('ui/main_window.py', 43720), ('bigscreen/main_bigscreen.py', 44065), ('ui/main_library.py', 44207), ('ui/main_game_page.py', 45000), ('ui/main_game_layouts.py', 45930), ('ui/main_game_settings.py', 46060), ('ui/main_game_quality.py', 46171), ('ui/main_operations.py', 46336), ('ui/main_downloads.py', 47617), ('ui/main_game_update.py', 48312), ('ui/main_play.py', 48565), ('ui/launch_panel.py', 49490), ('ui/main_screen.py', 49579), ('update/main_update.py', 50260), ('ui/main_accounts_media.py', 50405), ('ui/main_stores.py', 51189), ('ui/main_shops.py', 52442), ('ui/main_web.py', 53111), ('ui/main_pages.py', 53380), ('ui/main_dialogs.py', 54498), ('ui/main_settings_extra.py', 54544), ('ui/main_nav.py', 55108), ('ui/main_jobs.py', 55353), ('ui/main_editor.py', 56153), ('ui/main_shared.py', 56527), ('bigscreen/gamepad.py', 56842), ('ui/qt_run.py', 58070), ('update/runtime_update.py', 58249), ('update/web_helper.py', 58505), ('update/sync.py', 59044), ('library/shared_library.py', 59274), ('update/icons.py', 59690), ('update/launch.py', 60152)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 433), ('core/telemetry.py', 716), ('core/safe_archive.py', 972), ('core/arabic_text.py', 1119), ('engines/formats_basic.py', 1600), ('engines/renpy_qsp_formats.py', 2124), ('engines/rgss_formats.py', 2864), ('engines/twine_tyrano_godot_formats.py', 4079), ('engines/more_engines.py', 4468), ('engines/web_story.py', 5273), ('engines/gamemaker.py', 5498), ('engines/system4.py', 6078), ('engines/electron_js.py', 6517), ('engines/pgmmv.py', 6975), ('translation/translator.py', 7315), ('engines/presets_detect.py', 8357), ('engines/html_unreal_wolf.py', 8843), ('engines/godot_kirikiri.py', 10565), ('engines/artemis.py', 11423), ('engines/libgdx_java.py', 11749), ('platform/install_patches.py', 12436), ('engines/unity_infile.py', 13638), ('engines/fonts_live_hooks.py', 15613), ('engines/ue4ss_vtable_427.py', 17486), ('engines/ue4ss_compat.py', 18128), ('engines/ue_live_fonts.py', 18247), ('engines/ue_live_edit.py', 18480), ('engines/renpy_runtime.py', 18557), ('engines/renpy_web.py', 19643), ('translation/original_mode.py', 19747), ('translation/names_live_server.py', 19926), ('translation/controller.py', 20660), ('library/library.py', 21770), ('library/covers_sgdb.py', 22783), ('library/youtube.py', 23896), ('library/versions_discovery.py', 24038), ('library/stores.py', 24638), ('library/steam_agent.py', 25780), ('library/storage.py', 25958), ('library/downloads.py', 26150), ('library/steamcmd.py', 26778), ('library/dl_engine.py', 27098), ('library/game_versions.py', 27533), ('library/shops.py', 27711), ('runners/wine_nwjs.py', 28288), ('runners/rpgm_plugin_names.py', 29288), ('runners/wine_packages.py', 29395), ('runners/graphics.py', 29883), ('runners/wine_base.py', 30052), ('runners/steam_windows.py', 30170), ('runners/qsp_mkxp.py', 30919), ('runners/godot_runner.py', 32266), ('runners/love_nw_runner.py', 32408), ('runners/electron_runner.py', 32589), ('support/reports.py', 32706), ('support/fd_watch.py', 33521), ('launch/plan.py', 33609), ('launch/needs.py', 33833), ('launch/session.py', 33891), ('launch/profile.py', 33965), ('launch/fallback.py', 34078), ('engines/renpy_sdk_xunity.py', 34116), ('translation/arabize_game.py', 34566), ('screen/screen_core.py', 35047), ('ui/cli.py', 37268), ('ui/tk_gui.py', 37338), ('ui/design_tokens.py', 37903), ('ui/nav_map.py', 37952), ('ui/qt_config.py', 37983), ('ui/qt_start.py', 38517), ('ui/widgets_basic.py', 38706), ('ui/widgets_pages.py', 40761), ('bigscreen/big_shelf.py', 42615), ('ui/screen_overlay.py', 42933), ('ui/web_portal.py', 43792), ('ui/main_window.py', 43843), ('bigscreen/main_bigscreen.py', 44188), ('ui/main_library.py', 44330), ('ui/main_game_page.py', 45123), ('ui/main_game_layouts.py', 46053), ('ui/main_game_settings.py', 46183), ('ui/main_game_quality.py', 46294), ('ui/main_operations.py', 46459), ('ui/main_downloads.py', 47740), ('ui/main_game_update.py', 48435), ('ui/main_play.py', 48688), ('ui/launch_panel.py', 49613), ('ui/main_screen.py', 49702), ('update/main_update.py', 50383), ('ui/main_accounts_media.py', 50528), ('ui/main_stores.py', 51312), ('ui/main_shops.py', 52565), ('ui/main_web.py', 53234), ('ui/main_pages.py', 53503), ('ui/main_dialogs.py', 54621), ('ui/main_settings_extra.py', 54667), ('ui/main_nav.py', 55231), ('ui/main_jobs.py', 55476), ('ui/main_editor.py', 56276), ('ui/main_shared.py', 56650), ('bigscreen/gamepad.py', 56965), ('ui/qt_run.py', 58193), ('update/runtime_update.py', 58372), ('update/web_helper.py', 58628), ('update/sync.py', 59167), ('library/shared_library.py', 59397), ('update/icons.py', 59813), ('update/launch.py', 60275)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
