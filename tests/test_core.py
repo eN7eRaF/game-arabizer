@@ -7991,7 +7991,8 @@ class ElectronGames(unittest.TestCase):
         with open(exe, "wb") as f:
             f.write(b"MZ" + b"\0" * 70000 + b" Chrome/126.0.6478.234 Electron/31.7.7 Safari/537.36\0" + b"\0" * 5000)
         self.assertEqual(APP.electron_version(d), "31.7.7")
-        self.assertEqual(APP.electron_plan(g), (os.path.join(d, "resources", "app"), "31.7.7"))
+        with mock.patch.object(APP, "electron_runtime_version", lambda v: v):  # على الماك يُستبدل 31.7.7 (فحصه أدناه)
+            self.assertEqual(APP.electron_plan(g), (os.path.join(d, "resources", "app"), "31.7.7"))
         if os.name != "nt":
             self.assertEqual(APP.find_launch({"path": g})["kind"], "electron")
         real_open = open
