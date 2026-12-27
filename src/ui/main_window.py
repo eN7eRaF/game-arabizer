@@ -23,6 +23,8 @@ class Main(QtWidgets.QMainWindow):
         self.live_n = 0
         self.sessions, self.tiles = {}, {}  # جلسات اللعب (src/launch/session.py)
         self.launches = {}
+        self.dl_tiles, self.lib_dl_keys, self.dl_cover_req = {}, [], set()  # بطاقات ما يتنزّل (main_dl_library.py)
+        self._dl_stamp, self.shop_g, self.shop_dl, self.shop_from_lib = None, None, None, False
         self.refine_stop = threading.Event()
         self.refine_root = None
         self.refine_queue = []
@@ -222,6 +224,9 @@ class Main(QtWidgets.QMainWindow):
         self.pages.currentChanged.connect(self.on_page_changed)
 
         self.live_lbl = label("", "muted", True)  # حالة الترجمة أثناء اللعب، تُعرض في الإعدادات
+        self.dl_lib_timer = QtCore.QTimer(self)
+        self.dl_lib_timer.timeout.connect(self.dl_lib_tick)
+        self.dl_lib_timer.start(1000)
         self.upd_timer = QtCore.QTimer(self)
         self.upd_timer.timeout.connect(self.check_new_version)
         self.upd_timer.start(15000)

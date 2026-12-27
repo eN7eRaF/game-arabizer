@@ -182,6 +182,9 @@ def game_sample_card(self, p, done):
 def open_game(self, p):
     """صفحة اللعبة تُبنى كاملة أو لا تتغير: خطأ في منتصف البناء (مثل «Too many open files» عند قراءة مجلد اللعبة) كان
     يترك القطع المبنية («العب»، بطاقة الملاحظات) نوافذ طافية فوق البرنامج، ونصف حالة الصفحة الجديدة في الذاكرة."""
+    if (lib_get(p) or {}).get("dl_fresh"):  # رآها: زر «عرّب الآن» على بطاقتها أدّى دوره
+        lib_set(p, dl_fresh=False)
+        self.refresh_library()
     app_ = QtWidgets.QApplication.instance()
     tops0 = set(app_.topLevelWidgets())
     state0 = dict(self.__dict__)

@@ -1123,6 +1123,8 @@ def game_store_kind(it):
 
 class Tile(QtWidgets.QFrame):
     """بطاقة لعبة: غلاف طولي 2:3، ثم الاسم وخط التقدّم والحالة والمصدر. ضغطة تفتح صفحتها، والزر الأيمن قائمتها."""
+    ART = WideArt
+
     def __init__(self, main, it):
         super().__init__()
         self.main, self.it = main, it
@@ -1134,7 +1136,7 @@ class Tile(QtWidgets.QFrame):
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(6)
-        self.art = WideArt(12)
+        self.art = self.ART(12)
         v.addWidget(self.art)
         v.addSpacing(4)
         self.nm = QtWidgets.QLabel()
@@ -1163,6 +1165,12 @@ class Tile(QtWidgets.QFrame):
             self.nver_pill.setParent(self.art)
             self.nver_pill.setToolTip("نسخة جديدة متوفرة في صفحة اللعبة")
             self.nver_pill.adjustSize()
+        self.fresh_b = None
+        if it.get("dl_fresh") and game_status(it)[1] == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة من البطاقة
+            self.fresh_b = button("عرّب الآن", "accentPill", lambda: self.main.arabize_fresh(self.path))
+            self.fresh_b.setParent(self.art)
+            self.fresh_b.setAccessibleName("عرّب %s" % it.get("name", ""))
+            self.fresh_b.adjustSize()
         self.set_width(TileGrid.MINW)
         c0 = find_cover(it, allow_net=False) or find_wide(it, allow_net=False)
         if not c0 and time.time() - (it.get("cover_tried") or 0) > 86400:
@@ -1179,6 +1187,8 @@ class Tile(QtWidgets.QFrame):
         self.setFixedSize(w, h + nh + sh + 2 + 4 + 6 * 4 + 2)
         if getattr(self, "nver_pill", None) is not None:
             self.nver_pill.move(w - self.nver_pill.width() - 10, 10)
+        if getattr(self, "fresh_b", None) is not None:
+            self.fresh_b.move((w - self.fresh_b.width()) // 2, h - self.fresh_b.height() - 12)
         nm = self.it.get("_display") or self.it.get("name", "?")
         if self.it.get("_parts", 1) > 1:
             nm = "%s  ·  %d أجزاء" % (nm, self.it["_parts"])

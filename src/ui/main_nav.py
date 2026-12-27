@@ -18,7 +18,7 @@ def go(self, i):
         self.fade_in(self.pages.currentWidget())
     self._nav_sync = True
     try:
-        self.navs[self.nav_page.index(nav_section_page(i))].setChecked(True)
+        self.navs[self.nav_page.index(0 if i == 8 and self.shop_from_lib else nav_section_page(i))].setChecked(True)
     finally:
         self._nav_sync = False
     if i in (5, PAGE_DOWNLOADS):
@@ -166,6 +166,9 @@ def resizeEvent(self, ev):
             self._onb = None
 
 def go_back(self):
+    if self.pages.currentIndex() == 8 and self.shop_from_lib:  # لعبة تتنزّل فُتحت من المكتبة
+        self.go(0)
+        return
     if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
         self.go(self.pages.currentIndex() - 1)
         return

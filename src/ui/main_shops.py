@@ -491,11 +491,11 @@ def build_shop_game(self):
     return self.shop_game_scroll
 
 
-def shop_open_game(self, g):
+def shop_open_game(self, g, from_lib=False):
     """يعرض ما في القائمة فوراً، ثم يكمل الوصف والصور والروابط من صفحة اللعبة."""
     if not g:
         return
-    self.shop_game = g["key"]
+    self.shop_game, self.shop_from_lib = g["key"], from_lib
     self.shop_game_render(g, "جارٍ جلب صفحة اللعبة…")
     self.go(8)
 
@@ -527,7 +527,7 @@ def shop_game_render(self, g, msg=""):
     v = QtWidgets.QVBoxLayout(body)
     v.setSpacing(24)
     if not BIGMODE["on"]:
-        v.addWidget(self.shop_back_link(STORE_NAMES[g["shop"]], self.go_back), 0, Qt.AlignmentFlag.AlignLeft)
+        v.addWidget(self.shop_back_link("المكتبة" if self.shop_from_lib else STORE_NAMES[g["shop"]], self.go_back), 0, Qt.AlignmentFlag.AlignLeft)
     cols = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
     cols.setSpacing(40)
     lw, rw = QtWidgets.QWidget(), QtWidgets.QWidget()
@@ -606,6 +606,7 @@ def shop_game_render(self, g, msg=""):
     for i in range(3):
         gr.setColumnStretch(i, 1)
     rc.addLayout(gr)
+    self.shop_g, j = g, self.shop_job(g)
     acts = QtWidgets.QHBoxLayout()
     acts.setSpacing(12)
     go_b = self.shop_go = button(" " + self.shop_action_text(g), "accentPill", lambda: self.shop_download(g))
@@ -614,10 +615,16 @@ def shop_game_render(self, g, msg=""):
     site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site(g))
     site.setIcon(make_icon("globe", colors["text"], 17))
     site.setMinimumHeight(48)
-    acts.addWidget(go_b)
-    acts.addWidget(site)
-    acts.addStretch(1)
-    rc.addLayout(acts)
+    self.shop_dl = self.dl_panel(j, (site,)) if j else None
+    if j:  # أثناء التنزيل: الشريط وأزراره مكان «نزّل وثبّت»
+        go_b.setParent(body)
+        go_b.hide()
+        rc.addWidget(self.shop_dl)
+    else:
+        acts.addWidget(go_b)
+        acts.addWidget(site)
+        acts.addStretch(1)
+        rc.addLayout(acts)
     if msg:
         rc.addWidget(ar_label(msg, "muted", True))
 
@@ -629,7 +636,7 @@ def shop_game_render(self, g, msg=""):
     for f in g.get("files") or []:
         osn = " / ".join({"windows": "Windows", "mac": "macOS", "linux": "Linux"}.get(x, x) for x in f["os"])
         rows.append((f["name"], osn, "ينزل هنا مباشرة" + ("، " + fmt_size(f["size"]) if f["size"] else "")))
-    if rows:
+    if rows and not j:
         rc.addWidget(ar_label("روابط التنزيل", "setH2"))
         box = QtWidgets.QVBoxLayout()
         box.setSpacing(12)

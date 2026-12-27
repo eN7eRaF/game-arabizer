@@ -10972,5 +10972,38 @@ class NavSections(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class DownloadsInLibrary(unittest.TestCase):
+    """ما يتنزّل يظهر بطاقات في المكتبة، بلا أن يدخل ملفها قبل اكتماله."""
+    def job(self, key, status, **kw):
+        return dict({"key": key, "status": status, "store": "itch", "title": key, "dest": "/games/" + key, "t": 1}, **kw)
+
+    def keys(self, jobs, lib=(), busy=()):
+        return [j["key"] for j in APP.dl_library_jobs(jobs, list(lib), busy)]
+
+    def test_open_downloads_only_and_the_running_one_first(self):
+        jobs = [self.job("e", "error"), self.job("p", "paused"), self.job("d", "done"), self.job("c", "cancelled"),
+                self.job("b", "browser"), self.job("q", "queued"), self.job("r", "downloading")]
+        self.assertEqual(self.keys(jobs), ["r", "q", "p", "b", "e"])
+
+    def test_updates_patches_and_owned_games_stay_out(self):
+        jobs = [self.job("u", "downloading", update_of="/games/old"), self.job("h", "downloading", patch_for="/games/old"),
+                self.job("o", "downloading"), self.job("n", "queued")]
+        lib = [{"path": os.path.join(os.path.abspath("/games/o"), "Inner")}, {"path": ""}]
+        self.assertEqual(self.keys(jobs, lib), ["n"])
+
+    def test_finished_file_stays_until_it_enters_the_library(self):
+        jobs = [self.job("d", "done"), self.job("x", "cancelled")]
+        self.assertEqual(self.keys(jobs, busy={"d", "x"}), ["d"])
+        self.assertEqual(self.keys(jobs, [{"path": "/games/d"}], {"d", "x"}), [])
+
+    def test_job_without_a_folder_is_not_owned(self):
+        self.assertEqual(self.keys([self.job("n", "queued", dest=None)], [{"path": os.getcwd()}]), ["n"])
+
+    def test_parts_of_one_game_share_its_cover(self):
+        g = APP.dl_art_key({"key": "itch:5#77", "base_key": "itch:5", "store": "itch", "id": 5, "image": "u"})
+        self.assertEqual(g["key"], "itch:5")
+        self.assertEqual(APP.dl_art_key({"key": "steam:9", "store": "steam", "id": 9})["key"], "steam:9")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

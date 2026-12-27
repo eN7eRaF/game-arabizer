@@ -41,6 +41,32 @@ def dl_base_key(key):
     return str(key).split("#", 1)[0]
 
 
+# حالات التنزيل المفتوح (لم يكتمل ولم يُلغَ)، بترتيب ظهوره في المكتبة
+DL_OPEN_STATES = ("downloading", "installing", "queued", "paused", "browser", "error")
+
+
+def dl_library_jobs(jobs, lib, busy=()):
+    """تنزيلات تظهر بطاقات في المكتبة: لم تكتمل بعد (أو تُضاف إليها الآن: busy)، وليست تحديثاً أو باتشاً للعبة فيها."""
+    have = [os.path.abspath(x["path"]) for x in lib if x.get("path")]
+
+    def owned(j):
+        d = os.path.abspath(j["dest"]) if j.get("dest") else None
+        return bool(d) and any(p == d or p.startswith(d + os.sep) for p in have)
+
+    def rank(j):
+        st = j.get("status")
+        return DL_OPEN_STATES.index("installing" if j["key"] in busy and st not in DL_OPEN_STATES else st)
+    out = [j for j in jobs if (j.get("status") in DL_OPEN_STATES or j["key"] in busy and j.get("status") != "cancelled")
+           and not j.get("update_of") and not j.get("patch_for") and not owned(j)]
+    return sorted(out, key=lambda j: (rank(j), -(j.get("t") or 0)))
+
+
+def dl_art_key(j):
+    """التنزيل بصيغة لعبة من المنصة، لدوال الأغلفة (store_cover_fetch): غلاف اللعبة نفسه لكل أجزائها."""
+    return {"key": j.get("base_key") or dl_base_key(j["key"]), "store": j.get("store"), "id": j.get("id"),
+            "image": j.get("image"), "tall": j.get("tall")}
+
+
 def dl_load():
     with DL_LOCK:
         try:
