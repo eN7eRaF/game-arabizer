@@ -684,7 +684,12 @@ def _do_refresh_library(self):
     if q:
         hits = self.lib_hits[1] if self.lib_hits[0] == q else {}
         items = [x for x in items if q in x.get("name", "").lower() or x.get("path") in hits]
-    self.lib_tabs_sync(items)
+    dls = self.lib_downloads()  # ما يتنزّل الآن: بطاقات في أول المكتبة، ليست في ملفها
+    self.lib_dl_keys = [j["key"] for j in dls]
+    every = every or dls
+    dls = [j for j in dls if q in (j.get("title") or "").lower()]
+    self.lib_tabs_sync(items + [{"source": STORE_NAMES.get(j.get("store"), "")} for j in dls])
+    dls = [j for j in dls if self.lib_source in ("all", STORE_NAMES.get(j.get("store")))] if self.lib_filter == "all" else []
     if self.lib_source != "all":
         items = [x for x in items if game_source_name(x) == self.lib_source]
     f = self.lib_filter
@@ -719,7 +724,7 @@ def _do_refresh_library(self):
         self.sections_box.removeWidget(w)
         w.hide()
         w.deleteLater()
-    self.sections, self.grids, self.tiles = [], [], {}
+    self.sections, self.grids, self.tiles, self.dl_tiles = [], [], {}, {}
     parts = [("", items)]
     if mode in (3, 4):  # تجميع حسب المحرك أو المصدر (الأكثر ألعاباً أولاً)
         bucket = {}
@@ -731,9 +736,12 @@ def _do_refresh_library(self):
                 k_ = game_source_name(x)
             bucket.setdefault(k_, []).append(x)
         parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        if dls:
+            parts.insert(0, ("تتنزّل الآن", []))
     pos = self.sections_box.indexOf(self.lib_bar) + 1
     for title, part in parts:
-        if not part:
+        here, dls = dls, []  # التنزيلات في أول قسم وحده
+        if not part and not here:
             continue
         sec = QtWidgets.QWidget()
         sv = QtWidgets.QVBoxLayout(sec)
@@ -743,12 +751,13 @@ def _do_refresh_library(self):
             hr = QtWidgets.QHBoxLayout()
             hr.setSpacing(10)
             hr.addWidget(label(title, "secTitle"))
-            hr.addWidget(label(str(len(part)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
+            hr.addWidget(label(str(len(part) + len(here)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
             hr.addStretch(1)
             sv.addLayout(hr)
         g = TileGrid()
         g.avail = lambda: self.lib_scroll.viewport().width() - self.sections_box.contentsMargins().left()
-        widgets = []
+        self.dl_tiles.update((j["key"], DlTile(self, j)) for j in here)
+        widgets = list(self.dl_tiles.values()) if here else []
         for e in part:
             t = Tile(self, e)
             widgets.append(t)
@@ -766,6 +775,7 @@ def _do_refresh_library(self):
         pos += 1
         self.sections.append(sec)
         self.grids.append(g)
+    self.dl_tiles_sync()
     if not self.sections and every:
         sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
                           "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)

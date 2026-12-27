@@ -133,9 +133,11 @@ def dl_kick(self):
 def dl_finished(self, key, path, msg, root):
     self.dl_active = None
     self.dl_stop_ev = None
-    self.dl_prog.pop(key, None)
+    a, b = (self.dl_prog.pop(key, None) or (0, 0))[:2]
     self.stores_busy.discard(dl_base_key(key))
     j = dl_load().get(key) or {}
+    if b and j.get("status") in ("paused", "error"):  # النسبة تبقى ظاهرة وهو متوقف (ستيم يحفظ ملفاته عنده لا عندنا)
+        dl_update(key, got=a, size=b)
     title = j.get("title") or ""
     if path and msg == "IMPORT":  # تنزيل F95 أخذه المحرك من المتصفح: يُثبَّت كما كان
         self.dl_import_ui(key, path)
@@ -145,6 +147,8 @@ def dl_finished(self, key, path, msg, root):
         self.game_update_installed(j["update_of"], root, j.get("ver") or "")
     elif path:
         self.toast("✔ " + title, msg or "")
+        if root:
+            lib_set(root, dl_fresh=True)
         left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
                 for f in fs if f.lower().endswith((".pkg", ".dmg"))]
         if left:
@@ -589,10 +593,8 @@ def dl_row_tick(self, row):
         row._bar.setVisible(True)
         row._bar.setRange(0, 0)
     elif st == "paused":
-        tot = j.get("size") or 0
-        part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
         row._bar.setRange(0, 1000)
-        row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)
+        row._bar.setValue(int(1000 * self.dl_ratio(j)))
 
 
 # ---------- الروابط الخارجية: المتصفح + الالتقاط التلقائي من مجلد التنزيلات ----------
@@ -685,6 +687,8 @@ def dl_import_ui(self, key, path=None, ask=True):
             elif j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
                 self.game_update_installed(j["update_of"], root, j.get("ver") or "")
             else:
+                if root:
+                    lib_set(root, dl_fresh=True)
                 self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
                 self.refresh_library()
             try:

@@ -12,6 +12,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -1353,6 +1354,104 @@ def drive():
         w.dl_prog.pop("itch:993", None)
         w.dl_forget("itch:993")
         yield 100
+
+        state["step"] = "downloads in library"  # ما يتنزّل يظهر بطاقةً في المكتبة، وصفحته فيها شريطه
+        def _dlj(k_, st_, **kw_):
+            return dict({"key": k_, "store": "itch", "id": 995, "title": "Smoke Card", "image": None, "url": "https://x.itch.io/y",
+                         "dest": os.path.join(app_mod.store_games_dir("itch"), "Smoke Card"), "status": st_, "files": [],
+                         "t": time.time(), "size": 1000}, **kw_)
+        _ck = "itch:995"
+        _saved_dl, _sdet = app_mod.dl_load(), app_mod.shop_detail
+        app_mod.shop_detail = lambda g_: dict(g_, desc="A quiet town.", dev="Dev X", shots=[], tags=[], genre="RPG")
+        try:
+            w.go(0)
+            yield 200
+            _art = app_mod.store_art_path({"key": _ck})
+            os.makedirs(os.path.dirname(_art), exist_ok=True)
+            _im = QtGui.QImage(300, 450, QtGui.QImage.Format.Format_RGB32)
+            _im.fill(QtGui.QColor("#C0503A"))
+            _im.save(_art)
+            app_mod.dl_save({_ck: _dlj(_ck, "downloading")})
+            w.dl_prog[_ck] = (420 * 1024 ** 2, 1000 * 1024 ** 2, 18 * 1024 ** 2)
+            for _ in range(40):
+                yield 100
+                if _ck in w.dl_tiles:
+                    break
+            t_ = w.dl_tiles[_ck]
+            assert w.grids[0].items[0] is t_, "بطاقة التنزيل ليست أول المكتبة"
+            assert "42٪" in t_.st_lbl.text() and "/s" in t_.st_lbl.text() and "د" in t_.st_lbl.text(), t_.st_lbl.text()
+            assert abs(t_.art.ratio - 0.42) < 0.01, t_.art.ratio
+            assert not t_._can_quick_play(), "تشغيل لعبة لم تكتمل"
+            assert not any(x_.get("name") == "Smoke Card" for x_ in app_mod.lib_load()), "دخلت ملف المكتبة قبل اكتمالها"
+            fm_ = t_.st_lbl.fontMetrics()
+            assert fm_.horizontalAdvance(t_.st_lbl.text()) <= t_.width(), "سطر التنزيل أعرض من البطاقة"
+            yield 600
+            _px = t_.art.grab().toImage()
+            _up, _dn = _px.pixelColor(_px.width() // 2, _px.height() // 5), _px.pixelColor(_px.width() // 2, _px.height() * 9 // 10)
+            assert _up.hsvSaturation() < 20 < 100 < _dn.hsvSaturation(), "الغلاف لا يتلوّن من أسفله: %s %s" % (_up.name(), _dn.name())
+            shot(w, "library-downloading")
+            w.dl_prog[_ck] = (800 * 1024 ** 2, 1000 * 1024 ** 2, 18 * 1024 ** 2)
+            yield 1300
+            assert w.dl_tiles[_ck] is t_ and abs(t_.art.ratio - 0.8) < 0.01, "البطاقة أُعيد بناؤها أو لم تتحرك"
+            w.dl_open_game(_ck)
+            yield 500
+            assert w.pages.currentIndex() == 8 and w.shop_dl is not None, "صفحة اللعبة بلا شريط التنزيل"
+            names = [b_.text() for b_ in w.shop_dl.findChildren(QtWidgets.QPushButton)]
+            assert names[:2] == ["إيقاف مؤقت", "إلغاء التنزيل"], names
+            assert w.navs[w.nav_page.index(0)].isChecked(), "لعبة فُتحت من المكتبة والقسم المحدد غيرها"
+            assert not w.shop_go.isVisible(), "«نزّل وثبّت» ظاهر أثناء التنزيل"
+            shot(w, "game-downloading")
+            w.dl_prog.pop(_ck)
+            app_mod.dl_update(_ck, status="paused", got=800, size=1000)
+            for _ in range(30):
+                yield 100
+                names = [b_.text() for b_ in w.shop_dl.findChildren(QtWidgets.QPushButton)]
+                if names[0] == "استئناف":
+                    break
+            assert names[:2] == ["استئناف", "إلغاء التنزيل"], names
+            w.go_back()
+            assert w.pages.currentIndex() == 0, "الرجوع من لعبة فُتحت من المكتبة لم يعد إليها"
+            app_mod.dl_update(_ck, status="error", err="انقطع الاتصال")
+            yield 1500
+            t_ = w.dl_tiles[_ck]
+            assert "تعذّر" in t_.st_lbl.text() and "انقطع الاتصال" in t_.toolTip(), (t_.st_lbl.text(), t_.toolTip())
+            w.lib_search.setText("zzz-none")
+            yield 700
+            assert not w.dl_tiles, "التنزيل يظهر في بحث لا يطابقه"
+            w.lib_search.setText("")
+            yield 700
+            assert _ck in w.dl_tiles
+            _root = os.path.join(app_mod.store_games_dir("itch"), "Smoke Card")
+            shutil.copytree(renpy, _root)
+            app_mod.dl_update(_ck, status="done", err=None)
+            app_mod.store_add_to_library({"store": "itch", "id": 995, "key": _ck, "title": "Smoke Card", "path": _root})
+            _lp = app_mod.store_lib_path({"path": _root})
+            app_mod.lib_set(_lp, dl_fresh=True)
+            for _ in range(40):
+                yield 100
+                if not w.dl_tiles and _lp in w.tiles:
+                    break
+            assert not w.dl_tiles and w.tiles[_lp].fresh_b is not None and w.tiles[_lp].fresh_b.isVisible(), "بلا «عرّب الآن» عند الاكتمال"
+            shot(w, "library-downloaded")
+            _got, _sj = [], w.start_job
+            w.start_job = lambda p_, *a_: _got.append(p_)
+            w.tiles[_lp].fresh_b.click()
+            w.start_job = _sj
+            yield 500
+            assert _got == [_lp] and w.tiles[_lp].fresh_b is None, _got
+            app_mod.lib_remove(_lp)
+            shutil.rmtree(_root, ignore_errors=True)
+            app_mod.dl_save({_ck: _dlj(_ck, "queued")})  # أُلغي: تختفي البطاقة
+            yield 1500
+            assert _ck in w.dl_tiles
+            app_mod.dl_cancel(_ck)
+            yield 1800
+            assert not w.dl_tiles, "التنزيل الملغى بقي في المكتبة"
+        finally:
+            app_mod.shop_detail = _sdet
+            w.dl_prog.pop(_ck, None)
+            app_mod.dl_save(_saved_dl)
+        ok("✔ التنزيل في المكتبة: بطاقة تتلوّن، صفحة بشريطها، وإيقاف وتعذّر وإلغاء، ثم «عرّب الآن»")
 
         state["step"] = "arabize all parts"  # تقرير Futa Quest: «هل تعربت الجزء الأول فقط أم كل الأجزاء»
         _pd = [os.path.join(home, "PartsGame", n_) for n_ in ("Part I", "Part II", "Part III")]
