@@ -598,6 +598,54 @@ def drive():
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             yield 500
             w.game_path = None  # الخطوات التالية تضع ألعاباً أخرى في المسار نفسه وتفتح صفحتها من جديد
+            # مجموعة «ستيم لويندوز» في الإعدادات: الحالة وزر التشغيل/الإيقاف وخيار «أبقِ ستيم جاهزاً»
+            _srows = w.steam_rows()
+            w.steam_timer.stop()
+            assert len(_srows) == 2
+            w.steam_show("ready", app_mod.STEAM_STATES["ready"], "76561197960278073")
+            assert w.steam_state_lbl.text() == "ستيم جاهز" and w.steam_state_btn.text() == "إيقاف ستيم" \
+                and w.steam_state_btn.isEnabled(), (w.steam_state_lbl.text(), w.steam_state_btn.text())
+            w.steam_show("stopped", app_mod.STEAM_STATES["stopped"], "")
+            assert "لم تدخل" in w.steam_state_lbl.text() and not w.steam_state_btn.isEnabled()
+            w.steam_show("stopped", app_mod.STEAM_STATES["stopped"], "76561197960278073")
+            _st, _ss, _sd = app_mod.steamwin_start, app_mod.steamwin_session, app_mod.steamwin_shutdown
+            _sc = []
+            app_mod.steamwin_start = lambda args, log=None: _sc.append(("start", tuple(args)))
+            app_mod.steamwin_shutdown = lambda: _sc.append(("stop",))
+            try:
+                w.steam_state_btn.click()  # متوقف ← يبدأ في الخلفية بلا نافذة
+                for _ in range(20):
+                    if _sc:
+                        break
+                    yield 50
+                assert _sc == [("start", ("-silent",))], _sc
+                yield 300  # الزر يعود بعد انتهاء العملية
+                w.steam_show("ready", app_mod.STEAM_STATES["ready"], "76561197960278073")
+                assert w.steam_state_btn.isEnabled(), sorted(w.sessions)
+                w.steam_state_btn.click()
+                for _ in range(20):
+                    if len(_sc) > 1:
+                        break
+                    yield 50
+                assert _sc[-1] == ("stop",), _sc
+                _kc = app_mod.load_cfg()
+                _kc["steam_keep_ready"] = True
+                app_mod.save_cfg(_kc)
+                _or, _oi = app_mod.steamwin_running, app_mod.steamwin_installed
+                app_mod.steamwin_running, app_mod.steamwin_installed = (lambda: False), (lambda: True)
+                del _sc[:]
+                w.steam_keep_ready()  # مع فتح البرنامج
+                for _ in range(20):
+                    if _sc:
+                        break
+                    yield 50
+                assert _sc == [("start", ("-silent",))], _sc
+                app_mod.steamwin_running, app_mod.steamwin_installed = _or, _oi
+                _kc["steam_keep_ready"] = False
+                app_mod.save_cfg(_kc)
+            finally:
+                app_mod.steamwin_start, app_mod.steamwin_session, app_mod.steamwin_shutdown = _st, _ss, _sd
+            yield 100
             assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880")], _calls  # معالج الدخول صفحة 3
             # اتفاقية الناشر في برنامجنا: «أوافق وألعب» تحفظ الموافقة ثم تُشغَّل اللعبة (بلا نافذة ستيم)
             _eo = {n_: getattr(app_mod, n_) for n_ in ("steamwin_eula_pending", "steamwin_eula_html",
@@ -1022,6 +1070,7 @@ def drive():
                 return big_.copy()
         vf_ = _Frame()
         if vf_ is not None:
+            st_ = w.game_stage  # الصفحة قد بُنيت من جديد أثناء جولة الإعدادات: المعرض القديم محذوف (ويندوز، 5.157.0)
             art_ = st_.art
             st_.playing_video, art_.fast = True, True
             t0_ = time.perf_counter()
@@ -2473,7 +2522,10 @@ def drive():
         assert line_px(190) == "#3a3b3e", line_px(190)
         ln.set_waiting(False)
         ln.setValue(100)
-        yield 900
+        for _ in range(12):  # الحركة 0.9 ثانية على جهاز سريع؛ مشغّل الماك في GitHub يتأخر أحياناً (5.157.0)
+            yield 300
+            if line_px(10) == "#8ccb9b":
+                break
         assert line_px(10) == "#8ccb9b", "الاكتمال ليس أخضر: " + line_px(10)
         ln.close()
         app_mod.lib_set(rpgm, last_played=time.time())  # بطاقة «آخر ما لعبت»

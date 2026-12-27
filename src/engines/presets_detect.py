@@ -397,6 +397,10 @@ def detect_game(folder):
                                  "نزّل نسخة الكمبيوتر (PC/Mac) من صفحة اللعبة إن وُجدت، أو استخدم «ترجمة الشاشة».")
     # --- غير معروف: لا نعدّل شيئاً تلقائياً (حماية ملفات اللعبة) ---
     arcs = game_dir_archives(f)
+    if arcs and arcs[0].lower().endswith(".exe"):  # تقرير My 4 Housemates: مثبّت اللعبة فقط
+        return res("custom", [], "هذا المجلد فيه مثبّت اللعبة فقط (%s)، واللعبة لم تُستخرج منه بعد.\n"
+                                 "اضغط «فك الضغط هنا» في صفحة اللعبة: تُستخرج اللعبة منه بلا تشغيل المثبّت، "
+                                 "ثم تُفحص من جديد." % os.path.basename(arcs[0]))
     if arcs:  # تقرير Futa Concoction: المجلد فيه ملف rar فقط (اللعبة لم تُفك بعد)
         return res("custom", [], "هذا المجلد فيه ملف مضغوط فقط (%s)، واللعبة لم تُفك منه بعد.\n"
                                  "فكّه أولاً (انقر عليه مرتين في Finder، أو بـ The Unarchiver لملفات rar)، "
@@ -449,12 +453,41 @@ def game_dir_archives(f):
         return []
     arcs = [os.path.join(f, n) for n in names if re.search(r"(?i)\.(zip|rar|7z|tar\.gz|tgz|tar\.xz)$|\.7z\.0*1$", n)
             and os.path.isfile(os.path.join(f, n))]
-    if not arcs and names == ["_download"]:
-        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)
-        return game_dir_archives(os.path.join(f, "_download"))
-    if not arcs or len(names) - len(arcs) > 2:
+    if not arcs and len(names) == 1 and os.path.isdir(os.path.join(f, names[0])):
+        # تطبيق itch يترك الملف في _download حين لا يفكه (Tales of Androgyny و18+ Futa Quest على ستيم دك)،
+        # ومثبّت My 4 Housemates في مجلد فرعي وحيد
+        return game_dir_archives(os.path.join(f, names[0]))
+    if not arcs:
+        return _installer_only(f, names)
+    if len(names) - len(arcs) > 2:
         return []
     return sorted(arcs, key=lambda p: -os.path.getsize(p))
+
+
+def _installer_only(f, names):
+    """مجلد كله تقريباً مثبّت NSIS واحد (تقرير My 4 Housemates: ‎Setup 0.1.0.exe‎ بحجم 1.4 GB وبجانبه سجلات بناء
+    صغيرة): [مساره]. المثبّت ≥ 90% من حجم المجلد، ولا مجلدات فرعية (لعبة مفكوكة فيها مجلدات)."""
+    sizes = {}
+    for n in names:
+        p = os.path.join(f, n)
+        if os.path.isdir(p):
+            return []
+        try:
+            sizes[n] = os.path.getsize(p)
+        except OSError:
+            pass
+    exes = [n for n in sizes if n.lower().endswith(".exe")]
+    if not exes:
+        return []
+    big = max(exes, key=sizes.get)
+    if sizes[big] < 0.9 * sum(sizes.values()):
+        return []
+    try:
+        with open(os.path.join(f, big), "rb") as fh:
+            head = fh.read(4 << 20)
+    except OSError:
+        return []
+    return [os.path.join(f, big)] if head[:2] == b"MZ" and b"NullsoftInst" in head else []
 
 
 def detect_rgss(f, names):

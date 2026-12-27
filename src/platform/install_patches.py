@@ -83,6 +83,52 @@ def exe_patch_kind(path):
     return (min(hits)[1], min(hits)[0]) if hits else ("program", 0)
 
 
+def nsis_app_packages(path):
+    """أرشيفات 7z المضمّنة كما هي داخل مثبّت NSIS: [(الموضع، الطول)]. مثبّتات electron-builder تحمل اللعبة هكذا
+    (‎app-64.7z‎، ومعه ‎app-32.7z‎ إن بُنيت للمعماريتين) بلا ضغط فوقها، فتُستخرج بلا تشغيل المثبّت.
+    الأرشيف يُعرف بترويسته: التوقيع، ومجموع تحقق الترويسة، وطول يقع داخل الملف (توقيع عارض في البيانات لا يكفي)."""
+    import struct
+    import zlib
+    sig = b"7z\xbc\xaf\x27\x1c"
+    out = []
+    try:
+        total = os.path.getsize(path)
+        with open(path, "rb") as f:
+            if f.read(2) != b"MZ":
+                return []
+            pos, keep = 0, b""
+            f.seek(0)
+            while True:
+                chunk = f.read(8 << 20)
+                if not chunk:
+                    break
+                buf = keep + chunk
+                base = pos - len(keep)
+                i = buf.find(sig)
+                while i >= 0:
+                    off = base + i
+                    if not out or off >= out[-1][0] + out[-1][1]:  # ليس داخل أرشيف وُجد
+                        here = f.tell()
+                        f.seek(off)
+                        head = f.read(32)
+                        f.seek(here)
+                        if len(head) == 32:
+                            crc, nxt, size, _ = struct.unpack("<IQQI", head[8:32])
+                            length = 32 + nxt + size
+                            if zlib.crc32(head[12:32]) & 0xffffffff == crc and size and off + length <= total:
+                                out.append((off, length))
+                    i = buf.find(sig, i + 1)
+                pos += len(chunk)
+                keep = buf[-5:]
+                if out and pos < out[-1][0] + out[-1][1]:  # تخطَّ محتوى الأرشيف نفسه
+                    pos = out[-1][0] + out[-1][1]
+                    f.seek(pos)
+                    keep = b""
+    except OSError:
+        return []
+    return out
+
+
 def _run_tools(cmds):
     import shutil
     import subprocess

@@ -7202,6 +7202,80 @@ class UnityMacApp(unittest.TestCase):
         self.assertEqual(APP.detect_game(g)["engine"], "custom")
 
 
+def _fake_7z(payload=b"x" * 64):
+    """أرشيف 7z بترويسة صحيحة (التوقيع، مجموع الترويسة، الطول) ومحتوى وهمي: يكفي لإيجاده داخل مثبّت."""
+    import struct
+    import zlib
+    tail = struct.pack("<QQI", len(payload) - 8, 8, 0)
+    return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(tail) & 0xffffffff) + tail + payload
+
+
+class ElectronInstaller(unittest.TestCase):
+    """تقرير My 4 Housemates («ادعم لي هذا النوع من الألعاب»): المجلد فيه مثبّت electron-builder فقط
+    (‎My 4 Housemates exe/My 4 Housemates Setup 0.1.0.exe‎ بحجم 1.4 GB، وبجانبه سجلات بناء صغيرة). المثبّت NSIS وفي
+    داخله اللعبة أرشيف 7z كما هو (تُحقق منه على مثبّت electron-builder حقيقي): يُستخرج بلا تشغيل المثبّت."""
+
+    def _installer(self, d, name="My 4 Housemates Setup 0.1.0.exe", packs=1):
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, name)
+        body = b"MZ" + b"\0" * 3000 + b"\xef\xbe\xad\xdeNullsoftInst" + b"\1" * 500
+        body += b"7z\xbc\xaf\x27\x1c" + b"\0" * 40  # توقيع عارض بلا ترويسة صحيحة
+        for i in range(packs):
+            body += b"\2" * 100 + _fake_7z(bytes([65 + i]) * 5000)
+        with open(p, "wb") as f:
+            f.write(body + b"\3" * 50)
+        return p
+
+    def test_packages_found_inside_the_installer(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        exe = self._installer(g, packs=2)
+        packs = APP.nsis_app_packages(exe)
+        self.assertEqual(len(packs), 2)
+        data = open(exe, "rb").read()
+        for (off, size), ch in zip(packs, b"AB"):
+            self.assertEqual(data[off:off + size], _fake_7z(bytes([ch]) * 5000))
+        _write(os.path.join(g, "plain.exe"), "MZ" + "x" * 5000)
+        self.assertEqual(APP.nsis_app_packages(os.path.join(g, "plain.exe")), [])
+
+    def test_installer_folder_offers_unpack_and_unpacks(self):
+        g = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, g, True)
+        sub = os.path.join(g, "My 4 Housemates exe")
+        exe = self._installer(sub)
+        _write(os.path.join(g, ".arabizer_id"), "x")
+        for n in ("build-exe.log", "builder-debug.yml", "builder-effective-config.yaml", "app-smoke.out.log",
+                  "My 4 Housemates Setup 0.1.0.exe.blockmap"):
+            _write(os.path.join(sub, n), "small")
+        self.assertEqual(APP.game_dir_archives(g), [exe])
+        info = APP.detect_game(g)
+        self.assertEqual(info["engine"], "custom")
+        self.assertIn("مثبّت", info["note"])
+        _write(os.path.join(sub, "notes.exe"), "MZ" + "y" * 100)  # برنامج عادي صغير ليس مثبّتاً
+        self.assertEqual(APP.game_dir_archives(g), [exe])
+        got = []
+
+        def extract(part, dest, log=print):  # مكان أداة الفك: تكتب لعبة Electron كما في المثبّت الحقيقي (asar: false)
+            got.append(open(part, "rb").read())
+            os.makedirs(os.path.join(dest, "resources", "app"), exist_ok=True)
+            _write(os.path.join(dest, "resources", "app", "package.json"), '{"name": "my4housemates", "main": "electron/main.js"}')
+            _write(os.path.join(dest, "My 4 Housemates.exe"), "MZ")
+            _write(os.path.join(dest, "version"), "31.7.7")
+            _write(os.path.join(dest, "LICENSES.chromium.html"), "x")
+            return True
+        with mock.patch.object(APP, "_extract_7z", extract):
+            APP.game_unpack(g, exe)
+        self.assertEqual(got, [_fake_7z(b"A" * 5000)])  # الأرشيف وحده، لا بقية المثبّت
+        self.assertTrue(os.path.isfile(os.path.join(g, "resources", "app", "package.json")))
+        self.assertEqual(APP.detect_game(g)["engine"], "electron")
+        self.assertFalse([n for n in os.listdir(tempfile.gettempdir()) if n.startswith("arabizer_sfx_")])
+        # مثبّت بلا أرشيف لعبة داخله: رسالة واضحة، لا صمت
+        bad = os.path.join(sub, "Other Setup.exe")
+        _write(bad, "MZ" + "z" * 9000)
+        with self.assertRaises(APP.StoreError):
+            APP.game_unpack(g, bad)
+
+
 class ItchPendingDownload(unittest.TestCase):
     """تقارير Tales of Androgyny و18+ Futa Quest (ستيم دك): المجلد فيه _download/اللعبة.rar فقط."""
 
