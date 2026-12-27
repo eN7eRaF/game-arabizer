@@ -162,6 +162,32 @@ def ue_live_tables_step(live, mod_dir, mode, state):
     return len(rows)
 
 
+def ue_live_counts(root, mod_dir, state):
+    """عدد نصوص الترجمة أثناء اللعب في بطاقة اللعبة: صفحتها تعرض «راجع الترجمة» وجملة من التعريب حين يكون للعبة
+    نصوص مترجمة، ولعبة لا تُقرأ ملفاتها لم يكن لها عدد أبداً (جهاز المستخدم 5.155.0: الزر لم يظهر). يُحسب حين
+    يتغير حجم ar.tsv فقط. يعيد True إن حُدّثت البطاقة."""
+    tsv = os.path.join(mod_dir, "ar.tsv")
+    try:
+        size = os.path.getsize(tsv)
+    except OSError:
+        return False
+    if size == state.get("counted"):
+        return False
+    state["counted"] = size
+    done = sum(1 for _k, v in _ue_tsv_rows(tsv) if v.strip())
+    total = done + len(state.get("wait") or [])
+    e = lib_get(root) or {}
+    if (e.get("total") or 0, e.get("done") or 0) == (total, done):
+        return False
+    lib_set(root, total=total, done=done)
+    return True
+
+
+def ue_live_memory(root):
+    """{الأصل: الترجمة المنطقية} لما تُرجم أثناء اللعب: لعيّنة «في اللعبة الآن» في صفحة اللعبة."""
+    return ue_live_load(root)[1]
+
+
 def ue_live_load(root):
     """(النصوص بترتيب ظهورها في اللعبة، {النص: ترجمته المنطقية}) من كل مجلدات الإضافة."""
     mode = (lib_get(root) or {}).get("ar_mode")

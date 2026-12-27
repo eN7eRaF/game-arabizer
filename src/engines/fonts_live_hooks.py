@@ -2019,6 +2019,7 @@ def ue_live_loop(live, stop=None):
                         ue_live_fonts_kick(root, md)
                     try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
                         ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
+                        ue_live_counts(root, md, tables[md])
                     except Exception:  # noqa
                         pass
                     try:
