@@ -4,6 +4,11 @@ def play(self, p, skip_upd=False, part_ok=False):
     e = lib_get(p)
     if not e:
         return
+    arcs = game_dir_archives(p)
+    if arcs:  # المجلد فيه ملف مضغوط أو مثبّت فقط: لا شيء يُشغَّل قبل فكه (كان يظهر «لم أجد ملف تشغيل»)
+        if self.game_path == p:
+            self.set_play_state(p, "idle")
+        return self.game_unpack_ui(p, arcs[0])
     # الأجزاء: قائمة اختيار؛ أما الإصدارات فيُشغَّل المختار (من صفحة اللعبة) مباشرة
     parts = lib_group_members(e) if e.get("group") and not part_ok and e.get("group_kind") != "versions" else []
     if len(parts) > 1:  # لعبة بأجزاء: قائمة تختار منها الجزء (آخر جزء لُعب معلَّم)

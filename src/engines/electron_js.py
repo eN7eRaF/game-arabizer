@@ -333,6 +333,34 @@ def electron_text_files(app):
     return sorted(out)
 
 
+def electron_has_arabic(app):
+    """هل في كود اللعبة لغة عربية كاملة (مئات الجمل)؟ ألعاب بحزمة واحدة متعددة اللغات (Vite: dist/assets/index-*.js،
+    My 4 Housemates) تحمل العربية مع غيرها ويختارها اللاعب من الإعدادات. كلمات عربية عابرة لا تكفي."""
+    if not os.path.isdir(app):
+        return False
+    budget, hits = 40 << 20, 0
+    for dp, dns, fns in os.walk(app):
+        dns[:] = [x for x in dns if x != "node_modules" and not x.startswith(".")]
+        if dp[len(app):].count(os.sep) >= 3:
+            dns[:] = []
+        for n in fns:
+            if not n.endswith((".js", ".cjs", ".mjs", ".json")):
+                continue
+            p = os.path.join(dp, n)
+            try:
+                size = os.path.getsize(p)
+                if size > 16 << 20 or size > budget:
+                    continue
+                budget -= size
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    hits += len(re.findall(r"[\u0600-\u06ff]{2,}(?: [\u0600-\u06ff]{2,})+", f.read()))
+            except OSError:
+                continue
+            if hits >= 200:
+                return True
+    return False
+
+
 def install_electron_css(info, log=print):
     """فقرات عربية من اليمين: سطر CSS في ملف تنسيق اللعبة (الأصل في النسخة الاحتياطية)."""
     for css in info.get("electron_css") or []:

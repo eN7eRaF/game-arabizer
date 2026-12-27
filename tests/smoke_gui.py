@@ -2700,7 +2700,8 @@ def drive():
         assert _ub, "بطاقة «اللعبة لم تُفك بعد» لم تظهر"
         shot(w, "unpack_card")
         n_box = len(boxes)
-        _ub[0].click()
+        # «العب» على لعبة لم تُفك بعد يفكها (كزر البطاقة)، لا رسالة «لم أجد ملف تشغيل» (My 4 Housemates، 5.157.0)
+        w.play(_ud)
         t_end = time.time() + 30
         while (app_mod.lib_get(_ud) or {}).get("engine") != "rpgmaker":
             assert time.time() < t_end, "اللعبة لم تُفك أو لم يُعد فحصها: %s" % (app_mod.lib_get(_ud),)

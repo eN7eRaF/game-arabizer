@@ -31,14 +31,45 @@ def electron_dir(root):
     return None
 
 
+_ELECTRON_EXE_VER = {}  # (مسار المشغّل، حجمه، وقت تعديله) ← الإصدار: المشغّل 180 ميغابايت ويُسأل عنه كثيراً
+
+
 def electron_version(d):
-    """إصدار Electron الذي بُنيت به اللعبة (ملف «version» بجانب المشغّل)، أو None."""
+    """إصدار Electron الذي بُنيت به اللعبة، أو None: من ملف «version» بجانب المشغّل، وإن غاب (ألعاب electron-builder
+    لا تحمله: My 4 Housemates) فمن المشغّل نفسه، حيث يكتبه Electron في اسم المتصفح («Electron/31.7.7»)."""
     try:
         with open(os.path.join(d, "version"), encoding="utf-8", errors="replace") as f:
             v = f.read().strip().lstrip("v")
-        return v if re.fullmatch(r"\d+\.\d+\.\d+", v) else None
+        if re.fullmatch(r"\d+\.\d+\.\d+", v):
+            return v
+    except OSError:
+        pass
+    try:
+        exes = sorted((n for n in os.listdir(d) if n.lower().endswith(".exe")),
+                      key=lambda n: -os.path.getsize(os.path.join(d, n)))
     except OSError:
         return None
+    for n in exes[:2]:  # المشغّل أكبر ملف exe (بجانبه أحياناً أدوات صغيرة)
+        p = os.path.join(d, n)
+        try:
+            st = os.stat(p)
+            key = (p, st.st_size, int(st.st_mtime))
+            if key not in _ELECTRON_EXE_VER:
+                found, keep = None, b""
+                with open(p, "rb") as f:
+                    while not found:
+                        chunk = f.read(8 << 20)
+                        if not chunk:
+                            break
+                        m = re.search(rb"Electron/(\d+\.\d+\.\d+)[^\d.]", keep + chunk)
+                        found = m.group(1).decode() if m else None
+                        keep = chunk[-32:]
+                _ELECTRON_EXE_VER[key] = found
+            if _ELECTRON_EXE_VER[key]:
+                return _ELECTRON_EXE_VER[key]
+        except OSError:
+            continue
+    return None
 
 
 def electron_plan(root):
