@@ -25,6 +25,14 @@ APP = H.load_app()
 H.patch_offline_translation(APP)
 
 
+def fake_sleep(fn):
+    """time.sleep بديلة لخيط الفحص وحده. time وحدة مشتركة: خيط خلفي من فحص سابق ينام على البديلة نفسها كان يستهلك
+    خطوات الفحص فيفشل أحياناً (أوقف نشر 5.157.0، ثم test_download_progress_and_done في 5.158.0)."""
+    import time
+    me, real = threading.current_thread(), time.sleep
+    return mock.patch.object(time, "sleep", lambda s: fn(s) if threading.current_thread() is me else real(s))
+
+
 def _write(path, text):
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
@@ -4059,27 +4067,57 @@ class SteamAgent(unittest.TestCase):
         self.assertNotIn("refresh", open(os.path.join(self.tmp, "steam_agent.json")).read())
         self.assertEqual(APP.steam_agent_sid(), "76561198138123739")
 
-    def test_owned_games_with_playtime(self):
+    def _web(self, fin=None, cookie_tok=None):
+        """خادم الدخول كما في صفحة ستيم: finalizelogin ← transfer_info ← كعكة steamLoginSecure فيها رمز وصول."""
+        sid, seen = "76561198138123739", []
+        tok = cookie_tok or self._jwt(sid, 9999999999)
+
+        def post(url, form):
+            seen.append((url, form))
+            if url.endswith("/jwt/finalizelogin"):
+                return fin or {"steamID": sid, "redir": "x", "transfer_info": [
+                    {"url": "https://store.steampowered.com/login/settoken", "params": {"nonce": "n1", "auth": "a1"}},
+                    {"url": "https://steamcommunity.com/login/settoken", "params": {"nonce": "n2", "auth": "a2"}}]}, []
+            return {"result": 1}, ["steamLoginSecure=%s%%7C%%7C%s; Path=/; Secure; HttpOnly" % (sid, tok)]
+        return post, seen
+
+    def _logged(self):
         self.vault["t"] = self._jwt("76561198138123739", 2000000000)
         with open(os.path.join(self.tmp, "steam_agent.json"), "w") as f:
             json.dump({"sid": "76561198138123739", "name": "abukarar"}, f)
-        seen = []
+
+    def test_owned_games_with_playtime(self):
+        """جهاز المستخدم (5.157.3): «انتهى دخول ستيم» بعد يوم من الدخول، وقائمة الألعاب لم تتجدد قط. رمز التجديد صالح
+        شهوراً، لكن ستيم يرفض (AccessDenied) تجديد رمز نوع «متصفح» بـ GenerateAccessTokenForApp. المتصفح يجدده بتبادل
+        صفحة الدخول (jwt/finalizelogin)، وهذا ما نفعله الآن."""
+        self._logged()
+        post, seen = self._web()
 
         def sreq(url, form=None, **k):
-            seen.append(url)
-            if "GenerateAccessTokenForApp" in url:
-                self.assertEqual(form["steamid"], "76561198138123739")
-                return {"response": {"access_token": self._jwt("76561198138123739", 9999999999)}}
+            self.assertNotIn("GenerateAccessTokenForApp", url)
             self.assertIn("access_token=", url)
             return {"response": {"game_count": 1, "games": [
                 {"appid": 1229880, "name": "Koumajou Remilia", "playtime_forever": 125, "rtime_last_played": 1735000000}]}}
-        with mock.patch.object(APP, "_sreq", sreq):
+        with mock.patch.object(APP, "_sreq", sreq), mock.patch.object(APP, "_steam_login_post", post), \
+                mock.patch.dict(APP._steam_access, clear=True):
             g = APP.steam_agent_owned()
             APP.steam_agent_owned()
-        self.assertEqual(g[0]["id"], "1229880")
-        self.assertEqual(g[0]["playtime"], 125 * 60)
-        self.assertEqual(g[0]["last_played"], 1735000000)
-        self.assertEqual(sum("GenerateAccessTokenForApp" in u for u in seen), 1)  # رمز الوصول يُحفظ حتى ينتهي
+        self.assertEqual((g[0]["id"], g[0]["playtime"], g[0]["last_played"]), ("1229880", 125 * 60, 1735000000))
+        self.assertEqual(len(seen), 2)  # تبادل واحد؛ رمز الوصول يُحفظ في الذاكرة حتى ينتهي
+        self.assertEqual(seen[0][1]["nonce"], self.vault["t"])
+        self.assertEqual(seen[1][1], {"steamID": "76561198138123739", "nonce": "n1", "auth": "a1"})
+
+    def test_renewal_failures_are_told_apart(self):
+        self._logged()
+        for fin, want in (({"success": False, "error": 15}, "LOGIN"), ({"success": False, "error": 8}, "LOGIN"),
+                          ({"success": False, "error": 20}, "20")):  # 20 = الخدمة متوقفة: ليس انتهاء دخول
+            post, _ = self._web(fin=fin)
+            with mock.patch.object(APP, "_steam_login_post", post), mock.patch.dict(APP._steam_access, clear=True), \
+                    self.assertRaises(APP.StoreError) as cm:
+                APP.steam_agent_access_token()
+            self.assertIn(want, str(cm.exception))
+            self.assertEqual(APP.store_check_state(cm.exception), "bad" if want == "LOGIN" else "net")
+        self.assertTrue(self.vault["t"])  # الفشل لا يمسح الدخول
 
     def test_logout_forgets_everything(self):
         self.vault["t"] = "x"
@@ -4177,7 +4215,7 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
                 mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
                 mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
-                mock.patch.object(APP.time, "sleep", sleep):
+                fake_sleep(sleep):
             out = APP.steamwin_download({"id": "698780", "title": "DDLC", "dest": dest}, lambda: False,
                                         lambda a, b: seen.append((a, b)))
         self.assertEqual(out, dest)
@@ -4212,13 +4250,8 @@ class SteamForWindows(unittest.TestCase):
         m["AppState"].update(BytesDownloaded="10", BytesToDownload="1000", BytesToStage="2000")
         open(mp, "w", encoding="utf-8").write(APP.vdf_dump(m))
         staged, seen = [0, 500, 1000, 1500], []
-        me, real_sleep = threading.current_thread(), APP.time.sleep
 
         def sleep(t):
-            if threading.current_thread() is not me:
-                # خيط خلفي من فحص سابق ينام على time.sleep نفسها: كان يستهلك خطوات هذا الفحص فيفشل أحياناً
-                # (تشغيلة main لـ 5.157.0: وصل (750, 1000) وحده)
-                return real_sleep(t)
             if len(staged) > 1:
                 staged.pop(0)
             else:
@@ -4228,7 +4261,7 @@ class SteamForWindows(unittest.TestCase):
                 mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
                 mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
                 mock.patch.object(APP, "steamwin_staged", lambda appid: staged[0]), \
-                mock.patch.object(APP.time, "sleep", sleep):
+                fake_sleep(sleep):
             APP.steamwin_download({"id": "2701660", "title": "DQ3", "dest": dest}, lambda: False,
                                   lambda a, b: seen.append((a, b)))
         self.assertEqual(seen, [(10, 1000), (250, 1000), (500, 1000), (750, 1000)])
@@ -4307,19 +4340,17 @@ class SteamForWindows(unittest.TestCase):
         open(cl, "w").write("[old] ExecCommandLine: steam.exe -applaunch 2701660\n" + self._ACT % (1, "Completed"))
         starts, downs, steps, clock = [], [], [], [0.0]
 
-        me, real_sleep = threading.current_thread(), APP.time.sleep
 
         def sleep(sec):
-            if threading.current_thread() is not me:  # خيط خلفي من فحص سابق: لا يحرّك ساعة هذا الفحص
-                return real_sleep(sec)
             clock[0] += sec
             tick(int(clock[0]), lambda text: open(cl, "a").write(text), starts)
         with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
                 mock.patch.object(APP, "steamwin_running", lambda: True), \
                 mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
                 mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(int(clock[0]))), \
+                mock.patch.object(APP, "steamwin_stop_client", lambda: downs.append("client")), \
                 mock.patch.object(APP.time, "time", lambda: clock[0]), \
-                mock.patch.object(APP.time, "sleep", sleep):
+                fake_sleep(sleep):
             r = APP.steamwin_launch(self.game, "2701660", step=steps.append, **kw)
         return r, starts, downs, steps, clock[0]
 
@@ -4356,6 +4387,49 @@ class SteamForWindows(unittest.TestCase):
         r, starts, downs, steps, t = self._launch(tick, stuck=30)
         self.assertEqual((len(starts), len(downs)), (2, 1))
         self.assertGreaterEqual(downs[0], 30)
+
+    def test_launch_cancel_stops_steam(self):
+        """إلغاء أثناء الانتظار: يُغلق ستيم (وإلا شغّل اللعبة لاحقاً حين يصله الأمر المرسل)."""
+        flag = []
+        r, starts, downs, steps, t = self._launch(lambda sec, w, st: flag.append(1) if sec == 20 else None,
+                                                  cancelled=lambda: bool(flag))
+        self.assertEqual((r, len(starts), downs), (None, 1, ["client"]))
+        self.assertLess(t, 23)
+
+    def test_cancel_waits_for_steam_not_the_whole_prefix(self):
+        """جهاز المستخدم: ‎-shutdown‎ أغلق ستيم في ثانيتين، وانتظار بيئة Wine كلها أبقى «جاري الإلغاء» أكثر من دقيقة."""
+        cmds, left = [], [True, True, False]
+        with mock.patch.object(APP, "steamwin_command", lambda a: (["/w/wine", "steam.exe"] + a, {})), \
+                mock.patch.object(APP, "_run", lambda c, t=None, e=None: cmds.append(c)), \
+                mock.patch.object(APP, "steamwin_running", lambda: left.pop(0)), \
+                fake_sleep(lambda s: None):
+            APP.steamwin_stop_client()
+        self.assertEqual((cmds, left), ([["/w/wine", "steam.exe", "-shutdown"]], []))
+
+    def test_launch_says_when_steam_never_answers(self):
+        def tick(sec, write, starts):
+            write("[x] Could not bind socket\n")  # يكتب في سجله ولا يصله الأمر
+        with self.assertRaises(RuntimeError) as cm:
+            self._launch(tick, patience=60)
+        self.assertIn("ستيم", str(cm.exception))
+
+    def test_cloud_state_from_steam_log(self):
+        """سطور حقيقية من cloud_log على جهاز المستخدم."""
+        logs = os.path.join(self.steam, "logs")
+        os.makedirs(logs, exist_ok=True)
+        cl = os.path.join(logs, "cloud_log.txt")
+        self.addCleanup(lambda: os.path.exists(cl) and os.remove(cl))
+        self.assertIsNone(APP.steamwin_cloud_state("2701660"))
+        with open(cl, "w") as f:
+            f.write("[2026-12-27 18:22:43] [AppID 2701660] Successfully synced to ChangeNumber 29\n"
+                    "[2026-12-27 18:22:44] [AppID 7] Successfully synced to ChangeNumber 3\n"
+                    "[2026-12-27 21:32:16] [AppID 2701660] Starting sync (eval,)\n"
+                    "[2026-12-27 21:32:17] [AppID 2701660] Currently already synced to global change number '29', "
+                    "should be nothing to download\n")
+        import time as _t
+        self.assertEqual(APP.steamwin_cloud_state("2701660"),
+                         _t.mktime(_t.strptime("2026-12-27 21:32:17", "%Y-%m-%d %H:%M:%S")))
+        self.assertIsNone(APP.steamwin_cloud_state("270166"))
 
     def test_launch_reports_steam_refusal(self):
         def tick(sec, write, starts):
@@ -4420,7 +4494,7 @@ class SteamForWindows(unittest.TestCase):
                 self._bootlog("Startup\nVerification complete\n")
             return P()
         with mock.patch("subprocess.Popen", popen), mock.patch.object(APP, "_steamwin_prepare", lambda: False), \
-                mock.patch.object(APP.time, "sleep", lambda s: None), \
+                fake_sleep(lambda s: None), \
                 mock.patch.object(APP.threading, "Thread", lambda target, daemon=None: type(
                     "T", (), {"start": lambda self_: target()})()):
             APP.steamwin_start(["-silent"])
@@ -7219,6 +7293,22 @@ def _fake_7z(payload=b"x" * 64):
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(tail) & 0xffffffff) + tail + payload
 
 
+class FakeSleep(unittest.TestCase):
+    def test_other_threads_do_not_consume_steps(self):
+        import time
+        got = []
+        with fake_sleep(got.append):
+            t = threading.Thread(target=lambda: time.sleep(0.01))
+            t.start()
+            t.join()
+            time.sleep(5)
+        self.assertEqual(got, [5])
+
+    def test_every_test_uses_it(self):
+        src = open(os.path.abspath(__file__), encoding="utf-8").read()
+        self.assertNotIn('APP.time, "sl' + 'eep"', src)
+
+
 class AccountCheckState(unittest.TestCase):
     """جهاز المستخدم (5.157.1): Steam في «المنصات» يقول «لا يمكن الوصول» منذ يومين وقائمة ألعابه لم تتجدد منذ
     الدخول. رسالة انتهاء دخول ستيم («انتهى دخول ستيم») لم تطابق نمط «انتهت»، فعُدّت مشكلة شبكة بدل «ادخل من جديد»،
@@ -7901,7 +7991,8 @@ class ElectronGames(unittest.TestCase):
         with open(exe, "wb") as f:
             f.write(b"MZ" + b"\0" * 70000 + b" Chrome/126.0.6478.234 Electron/31.7.7 Safari/537.36\0" + b"\0" * 5000)
         self.assertEqual(APP.electron_version(d), "31.7.7")
-        self.assertEqual(APP.electron_plan(g), (os.path.join(d, "resources", "app"), "31.7.7"))
+        with mock.patch.object(APP, "electron_runtime_version", lambda v: v):  # على الماك يُستبدل 31.7.7 (فحصه أدناه)
+            self.assertEqual(APP.electron_plan(g), (os.path.join(d, "resources", "app"), "31.7.7"))
         if os.name != "nt":
             self.assertEqual(APP.find_launch({"path": g})["kind"], "electron")
         real_open = open

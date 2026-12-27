@@ -23,6 +23,7 @@ STEAM_TASKS = {
     "CreatingProcess": "ستيم يشغّل اللعبة",
     "WaitingGameWindow": "بانتظار نافذة اللعبة",
 }
+STEAM_CANCEL_AFTER = 15  # ثانية: قبلها زر «العب» يعرض الخطوة وحدها، وبعدها المدة ويصير زر إلغاء
 _STEAM_CONN_RE = re.compile(r"^\[([^\]]+)\] \[([A-Za-z ]+), \d+, \d+\]", re.M)
 _STEAM_LOGS = ("console_log.txt", "connection_log.txt", "bootstrap_log.txt")
 
@@ -103,11 +104,12 @@ def steam_launch_progress(console_new, appid):
     return phase, task
 
 
-def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75):
+def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, cancelled=None):
     """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، يرسل ‎-applaunch‎، ثم يتابع في سجلات ستيم
     حتى تبدأ عملية اللعبة. step(نص) تُستدعى عند كل خطوة جديدة (لزر «العب»).
     الأمر يُرسل مرة واحدة وستيم ينفّذه حين يكتمل بدؤه. يُعاد تشغيل ستيم مرة واحدة فقط إن لم يصله الأمر وصمتت سجلاته
-    كلها stuck ثانية. RuntimeError إن رفض ستيم تشغيل اللعبة."""
+    كلها stuck ثانية. cancelled() صحيحة ← يُغلق ستيم (وإلا نفّذ الأمر المرسل لاحقاً) ويعيد None.
+    RuntimeError إن رفض ستيم تشغيل اللعبة، أو لم يصله الأمر خلال patience ثانية."""
     appid = str(appid)
     if not steamwin_registered(appid):
         steamwin_shutdown()
@@ -132,6 +134,9 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75):
     t0 = quiet_since = time.time()
     seen, restarted = sizes(), False
     while time.time() - t0 < patience:
+        if cancelled and cancelled():
+            steamwin_stop_client()
+            return None
         phase, task = steam_launch_progress(_steamwin_log_read("console_log.txt", since), appid)
         if phase == "failed":
             raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
@@ -156,7 +161,32 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75):
                 proc = steamwin_start(args, log)
                 quiet_since = time.time()
         time.sleep(1)
+    else:
+        if phase == "waiting":
+            raise RuntimeError("ستيم لم يستجب خلال %d دقائق (حالته: %s). تحقق من اتصالك بالإنترنت، ثم أوقف ستيم من "
+                               "الإعدادات ← الحسابات واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
     return proc
+
+
+def steamwin_stop_client(wait=20):
+    """يطلب من ستيم الإغلاق وينتظر عمليته هو فقط. steamwin_shutdown تنتظر كل ما في بيئة Wine (حتى 90 ثانية: عمليات
+    خدمية تبقى بعد ستيم)، وهذا لازم قبل تعديل مكتبته لا عند إلغاء تشغيل (جهاز المستخدم: أُغلق ستيم في ثانيتين وبقي
+    الزر «جاري الإلغاء» أكثر من دقيقة)."""
+    cmd, env = steamwin_command(["-shutdown"])
+    _run(cmd, 30, env)
+    t0 = time.time()
+    while steamwin_running() and time.time() - t0 < wait:
+        time.sleep(1)
+
+
+def steamwin_cloud_state(appid):
+    """وقت آخر مزامنة ناجحة لحفظ اللعبة مع سحابة ستيم (من cloud_log)، أو None إن لم تُزامَن."""
+    tag = r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] \[AppID %s\] (?:Successfully synced to|Currently already synced)" % re.escape(str(appid))
+    for name in ("cloud_log.txt", "cloud_log.previous.txt"):
+        hits = re.findall(tag, _steamwin_log_read(name, 0), re.M)
+        if hits:
+            return time.mktime(time.strptime(hits[-1], "%Y-%m-%d %H:%M:%S"))
+    return None
 
 
 def steamwin_prewarm(entry, log=None):
