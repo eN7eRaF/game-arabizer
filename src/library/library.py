@@ -419,6 +419,13 @@ def _fp_stat(path):
         return None
 
 
+def _fp_ours(rel):
+    """ملف من إضافاتنا التي تكتب وهي تعمل مع اللعبة (BepInEx في Unity، ArabizerLive في Unreal): ليس من ملفات اللعبة،
+    وتغيّره ليس تحديثاً لها."""
+    parts = rel.replace("\\", "/").split("/")
+    return parts[0] == "BepInEx" or UE_LIVE_MOD in parts
+
+
 def update_fp_save(root):
     root = os.path.abspath(root)
     b = os.path.join(root, BACKUP_DIR)
@@ -438,6 +445,7 @@ def update_fp_save(root):
                 files[rel] = st
     except Exception:  # noqa
         pass
+    files = {rel: st for rel, st in files.items() if not _fp_ours(rel)}
     big, n = [], 0
     skip_dirs = {BACKUP_DIR, "BepInEx", "_arabizer_qnav", ".git", "__MACOSX", "cache", "saves", "save", "logs",
                  "Logs", "__pycache__", "Saves", "tmp", "temp", "screenshots"}
@@ -449,7 +457,7 @@ def update_fp_save(root):
         for fn in fns:
             n += 1
             rel = os.path.relpath(os.path.join(dp, fn), root)
-            if rel in files or "arabizer" in fn.lower() or fn.lower().endswith(skip_ext) or fn == "package.json" \
+            if rel in files or _fp_ours(rel) or "arabizer" in fn.lower() or fn.lower().endswith(skip_ext) or fn == "package.json" \
                     or fn.lower().startswith(("persistent", "output_log", "player")):
                 continue
             st = _fp_stat(os.path.join(dp, fn))
@@ -474,7 +482,7 @@ def game_update_check(root):
         return None
     changed, newest = [], 0
     for rel, old in (fp.get("files") or {}).items():
-        if rel.replace("\\", "/").startswith("BepInEx/"):
+        if _fp_ours(rel):
             continue  # ملفات إضافتنا: تكتبها اللعبة كل تشغيل (الإعدادات والحالة)، وليست تحديثاً لها (Chained Echoes)
         st = _fp_stat(os.path.join(root, rel))
         if st and st != old:
@@ -482,6 +490,8 @@ def game_update_check(root):
             newest = max(newest, st[1])
     sig = False
     for rel, old in (fp.get("sig") or {}).items():
+        if _fp_ours(rel):  # بصمة من إصدار سابق فيها tables.tsv وar.tsv (DRAGON QUEST III، 5.156.0)
+            continue
         st = _fp_stat(os.path.join(root, rel))
         if st != old:
             sig = True

@@ -60,9 +60,11 @@ def steam_session_state(console, connection, bootstrap, running):
         return "updating"
     i = console.rfind("Client version:")  # أول سطر تكتبه كل تشغيلة
     session = console[i:] if i >= 0 else console
-    if "System startup time:" not in session:
-        return "starting"
     began = console[console.rfind("[", 0, i) + 1:i].split("]")[0] if i >= 0 else ""
+    j = bootstrap.rfind("] Startup - Steam Client launched")  # يُكتب قبل أي سطر في console_log
+    booted = bootstrap[bootstrap.rfind("[", 0, j) + 1:j] if j >= 0 else ""
+    if booted > began or "System startup time:" not in session:
+        return "starting"  # تشغيلة أحدث من آخر جلسة في console_log، أو جلسة لم يكتمل بدؤها
     state = ""
     for m in _STEAM_CONN_RE.finditer(connection):
         if m.group(1) >= began:  # سطور الجلسة السابقة («Logged Off» عند إغلاقها) ليست حالة هذه
@@ -73,7 +75,7 @@ def steam_session_state(console, connection, bootstrap, running):
 def steamwin_session():
     """حالة ستيم لويندوز الآن: (المفتاح، النص للاعب)."""
     key = steam_session_state(_steamwin_log_read("console_log.txt"), _steamwin_log_read("connection_log.txt"),
-                              _steamwin_log_read("bootstrap_log.txt", tail=600), steamwin_running())
+                              _steamwin_log_read("bootstrap_log.txt", tail=8192), steamwin_running())
     return key, STEAM_STATES[key]
 
 
@@ -112,9 +114,10 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75):
         steamwin_adopt(root, appid)
     args = ["-silent", "-applaunch", appid]
     since = _steamwin_log_size()
-    if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_seen)
+    if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_runs)
         try:
             with open(log, "a", encoding="utf-8") as f:
+                f.write("[arabizer] steam before launch: %s\n" % steamwin_session()[0])
                 f.write("[arabizer] applaunch %s %s @%d\n" % (appid, os.path.basename(os.path.abspath(root)), time.time()))
         except OSError:
             pass
@@ -159,15 +162,17 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75):
 def steamwin_prewarm(entry, log=None):
     """يبدأ ستيم لويندوز في الخلفية (بلا نافذة) لأن اللاعب فتح صفحة لعبة تحتاجه: حين يضغط «العب» يكون ستيم قد بدأ.
     لا شيء إن لم يكن مثبتاً وداخلاً بحسابه (لا نافذة دخول مفاجئة)، أو كان يعمل. اللعبة تُسجَّل في مكتبته قبل بدئه،
-    وإلا لزم إغلاقه عند «العب» لتسجيلها. True إن بدأه."""
+    وإلا لزم إغلاقه عند «العب» لتسجيلها. يعيد ما حدث: started أو running أو no-login أو not-steam."""
     root, appid = entry.get("path"), entry.get("appid")
     if not (root and appid and entry.get("steamcmd")):
-        return False
-    if not (steamwin_installed() and steamwin_logged_in()) or steamwin_running():
-        return False
+        return "not-steam"
+    if not (steamwin_installed() and steamwin_logged_in()):
+        return "no-login"
+    if steamwin_running():
+        return "running"
     if not uses_steamworks(root):
-        return False
+        return "not-steam"
     if not steamwin_registered(str(appid)):
         steamwin_adopt(root, str(appid))
     steamwin_start(["-silent"], log)
-    return True
+    return "started"

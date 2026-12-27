@@ -1469,6 +1469,63 @@ class ProtonOverride(unittest.TestCase):
         _write(own, "info:  Game: DQ3.exe\ninfo:  Game: CrashReportClient.exe\n")  # تشغيل مباشر: سجل اللعبة نفسها
         self.assertTrue(APP.ue_live_crash_guard(game))
 
+    def test_crash_after_healthy_play_keeps_the_plugin(self):
+        """جهاز المستخدم (5.156.0، DRAGON QUEST III): لعب 6 دقائق بالعربي ثم خرج من قائمة اللعبة. اللعبة توقفت وهي تُغلق
+        (CrashReportClient.exe)، فأوقف الحارس الإضافة وفتحت اللعبة بعدها بالإنجليزي. الحارس لتوقف عند البدء: لعبة
+        عملت مع الإضافة دقيقة أو أكثر ليست معطّلة بسببها."""
+        import time as _t
+        game = os.path.join(HOME, "Games", "Steam", "DQ3 Quit")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        mod = os.path.join(b, "Mods", "ArabizerLive")
+        os.makedirs(os.path.join(mod, "Scripts"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        for n in ("DQ3.exe", "UE4SS.dll", "dwmapi.dll"):
+            _write(os.path.join(b, n), "x")
+        now = int(_t.time())
+        lua = os.path.join(mod, "Scripts", "main.lua")
+        _write(lua, "--")
+        os.utime(lua, (now - 4000, now - 4000))
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        os.makedirs(logs, exist_ok=True)
+        sw = os.path.join(logs, "steamwin.log")
+        self.addCleanup(lambda: os.path.exists(sw) and os.remove(sw))
+        launch = now - 400
+        _write(sw, "[arabizer] applaunch 2 DQ3 Quit @%d\ninfo:  Game: CrashReportClient.exe\n" % launch)
+        ulog, miss = os.path.join(b, "UE4SS.log"), os.path.join(mod, "missing.txt")
+        _write(ulog, "[Lua] [ArabizerLive] ready\n")
+        _write(miss, "If you stop adventuring now…\n")
+        os.utime(ulog, (launch + 30, launch + 30))  # الإضافة حُمّلت بعد التشغيل بثوانٍ
+        os.utime(miss, (launch + 350, launch + 350))  # وما زالت تعمل بعد 6 دقائق
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll")))
+        # ما أوقفه 5.156.0 خطأً على جهاز المستخدم يعود وحده: «إعادة التعريب» ترفض تثبيت إضافة «أوقفت اللعبة من قبل»
+        APP.lib_save(APP.lib_load() + [{"path": game, "name": "DQ3 Quit", "engine": "unreal"}])
+        self.addCleanup(APP.lib_remove, game)
+        os.replace(os.path.join(b, "dwmapi.dll"), os.path.join(b, "dwmapi.dll.arabizer-off"))
+        APP.lib_set(game, ue4ss_crash=float(now - 10))
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll")))
+        self.assertFalse((APP.lib_get(game) or {}).get("ue4ss_crash"))
+        # أوقفها اللاعب بيده: تبقى موقوفة
+        os.replace(os.path.join(b, "dwmapi.dll"), os.path.join(b, "dwmapi.dll.arabizer-off"))
+        APP.lib_set(game, ue4ss_crash=float(now - 10), ue4ss_off="user")
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        self.assertFalse(os.path.isfile(os.path.join(b, "dwmapi.dll")))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        APP.lib_set(game, ue4ss_crash=None, ue4ss_off=None)
+        # توقف عند البدء: الإضافة حُمّلت ثم لا أثر لها بعد ثوانٍ
+        os.utime(miss, (launch + 35, launch + 35))
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        os.replace(os.path.join(b, "dwmapi.dll.arabizer-off"), os.path.join(b, "dwmapi.dll"))
+        # تشغيلة أحدث توقفت قبل أن تُحمَّل الإضافة: آثار التشغيلة السليمة القديمة لا تبرّئها
+        os.utime(miss, (launch + 350, launch + 350))
+        _write(sw, "[arabizer] applaunch 2 DQ3 Quit @%d\ninfo:  Game: CrashReportClient.exe\n" % (now - 20))
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        # وما أُوقف لتوقف بدء حقيقي لا يعود
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        self.assertFalse(os.path.isfile(os.path.join(b, "dwmapi.dll")))
+        self.assertTrue((APP.lib_get(game) or {}).get("ue4ss_crash"))
+
     def test_ue4ss_crash_in_proton_appdata(self):
         """ستيم دك: تقرير التوقف داخل مجلد Proton باسم مشروع مختلف عن مجلد اللعبة."""
         import time as _t
@@ -4209,6 +4266,14 @@ class SteamForWindows(unittest.TestCase):
         self.assertEqual(st(up, off, "", True), "offline")
         self.assertEqual(st(self._CONSOLE_BOOT, "",
                             "[2026-12-24 23:13:59] Downloading update (121,313 of 256,733 KB)...\n", True), "updating")
+        # جهاز المستخدم (5.156.0): ستيم بدأ للتو ولم يكتب في console_log بعد، فقُرئت الجلسة السابقة وظهر على الزر
+        # «ستيم بلا اتصال». bootstrap_log يكتب «Startup» أولاً: تشغيلة أحدث من آخر جلسة في console_log = يبدأ.
+        boot = ("[2026-12-27 17:28:31] Startup - Steam Client launched with: \"C:\\Steam\\steam.exe\" -silent\n"
+                "[2026-12-27 17:28:31] Verification complete\n")
+        self.assertEqual(st(up, off, boot, True), "starting")
+        self.assertEqual(st(up, self._CONN_OLD_OFF + self._CONN_ON, boot, True), "starting")
+        old_boot = boot.replace("17:28:31", "15:41:25")  # تشغيلة هذه الجلسة نفسها
+        self.assertEqual(st(up, self._CONN_OLD_OFF + self._CONN_ON, old_boot, True), "ready")
         for k in ("stopped", "starting", "updating", "connecting", "ready", "offline"):
             self.assertTrue(APP.STEAM_STATES[k])
 
@@ -4303,15 +4368,15 @@ class SteamForWindows(unittest.TestCase):
                 mock.patch.object(APP, "steamwin_adopt", lambda r, a: calls.append(("adopt", a))), \
                 mock.patch.object(APP, "steamwin_start", lambda args, log=None: calls.append(("start", tuple(args)))):
             with mock.patch.object(APP, "steamwin_running", lambda: False):
-                self.assertTrue(APP.steamwin_prewarm(e))
+                self.assertEqual(APP.steamwin_prewarm(e), "started")
             self.assertEqual(calls, [("adopt", "1229880"), ("start", ("-silent",))])
             with mock.patch.object(APP, "steamwin_running", lambda: True):  # يعمل: لا شيء
-                self.assertFalse(APP.steamwin_prewarm(e))
+                self.assertEqual(APP.steamwin_prewarm(e), "running")
             with mock.patch.object(APP, "steamwin_running", lambda: False), \
                     mock.patch.object(APP, "steamwin_logged_in", lambda: ""):  # لم يدخل حسابه: لا نافذة دخول مفاجئة
-                self.assertFalse(APP.steamwin_prewarm(e))
+                self.assertEqual(APP.steamwin_prewarm(e), "no-login")
             with mock.patch.object(APP, "steamwin_running", lambda: False):
-                self.assertFalse(APP.steamwin_prewarm({"path": self.game}))  # ليست لعبة ستيم
+                self.assertEqual(APP.steamwin_prewarm({"path": self.game}), "not-steam")  # ليست لعبة ستيم
         self.assertEqual(len(calls), 2)
 
     def _bootlog(self, text):
@@ -4948,6 +5013,33 @@ class UnityMemoryKept(unittest.TestCase):
         _write(os.path.join(g, "BepInEx", "config", "x.cfg"), "written by the game")
         self.assertIsNone(APP.game_update_check(g))
         _write(os.path.join(g, "game.bin"), "real update")
+        self.assertTrue(APP.game_update_check(g)["sig"])
+
+    def test_live_mod_files_are_not_an_update(self):
+        """جهاز المستخدم (5.156.0، DRAGON QUEST III): «اللعبة تحدّثت… أعيد تعريبها؟» عند كل «العب». إضافتنا في Unreal
+        تكتب tables.tsv وar.tsv واللعبة تعمل، وكانا من أكبر عشرة ملفات فدخلا بصمة اللعبة."""
+        g = os.path.join(HOME, "FpLiveGame")
+        self.addCleanup(shutil.rmtree, g, True)
+        mod = os.path.join("Game", "Binaries", "Win64", "Mods", APP.UE_LIVE_MOD)
+        for rel, text in ((os.path.join(mod, "tables.tsv"), "x" * 5000), (os.path.join(mod, "ar.tsv"), "y" * 900),
+                          (os.path.join(mod, "Scripts", "main.lua"), "z" * 300),
+                          (os.path.join("Game", "Content", "Paks", "game.pak"), "p" * 200)):
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            _write(os.path.join(g, rel), text)
+        b = os.path.join(g, APP.BACKUP_DIR)
+        os.makedirs(b, exist_ok=True)
+        _write(os.path.join(b, "installed.json"), json.dumps([os.path.join(mod, "Scripts", "main.lua")]))
+        APP.update_fp_save(g)
+        fp = json.load(open(os.path.join(b, APP.FP_NAME), encoding="utf-8"))
+        self.assertFalse([r for r in list(fp["sig"]) + list(fp["files"]) if APP.UE_LIVE_MOD in r], fp)
+        _write(os.path.join(g, mod, "ar.tsv"), "y" * 2000)
+        self.assertIsNone(APP.game_update_check(g))
+        # بصمة كتبها إصدار سابق وفيها ملفات الإضافة: لا تُحسب تحديثاً (بلا إعادة تعريب)
+        fp["sig"][os.path.join(mod, "ar.tsv")] = [900, 1]
+        fp["files"][os.path.join(mod, "Scripts", "main.lua")] = [1, 1]
+        _write(os.path.join(b, APP.FP_NAME), json.dumps(fp))
+        self.assertIsNone(APP.game_update_check(g))
+        _write(os.path.join(g, "Game", "Content", "Paks", "game.pak"), "real update of the game")
         self.assertTrue(APP.game_update_check(g)["sig"])
 
 
