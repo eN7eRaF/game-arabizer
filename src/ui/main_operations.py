@@ -899,6 +899,19 @@ def set_play_state(self, p, state):
     except RuntimeError:
         pass
 
+def play_step(self, p, text):
+    """أثناء «جاري التشغيل»: الزر يعرض الخطوة الحالية (ستيم يبدأ، مزامنة الحفظ السحابي…)."""
+    if self.game_path != p:
+        return
+    self.statusBar().showMessage("⏳ %s…" % text, 20000)
+    for name in ("game_play", "big_play"):
+        b = getattr(self, name, None)
+        try:
+            if b is not None and not b.isEnabled():  # معطَّل = «جاري التشغيل»
+                b.setText(" %s…" % text if name == "big_play" else "%s…" % text)
+        except RuntimeError:
+            pass
+
 def install_patch_ui(self, p, archive=None, saved_name=None):
     """تركيب باتش: نفكه، نعرض أين ستوضع ملفاته، نركّبه بنسخ احتياطية، ثم نعرّب الجديد تلقائياً."""
     if not archive:

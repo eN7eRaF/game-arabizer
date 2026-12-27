@@ -1,0 +1,173 @@
+# @arabizer-part indent=0
+# ================= جلسة ستيم لويندوز: حالتها وخطوات التشغيل من سجلات ستيم نفسه =================
+# ستيم تحت Wine يحتاج 45–60 ثانية من بدئه حتى يستقبل الأوامر («System startup time» في console_log)، ثم يمر تشغيل
+# اللعبة بخطوات يكتبها سطراً سطراً («GameAction … LaunchApp changed task to …»). البرنامج كان ينتظر 25 ثانية ثم يعيد
+# تشغيل ستيم بلا دليل: على جهاز المستخدم (5.155.0، 2026-12-27) وصل ‎-shutdown‎ مع ‎-applaunch‎ في الثانية نفسها فأغلق
+# ستيم نفسه وسط التشغيل، وصار التشغيل 3 دقائق بدل دقيقة. هنا: الحالة تُقرأ من السجلات، واللاعب يراها على زر «العب»،
+# وستيم لا يُعاد تشغيله إلا إن صمتت سجلاته كلها (عالق فعلاً، كما في 5.139.0).
+STEAM_STATES = {
+    "stopped": "ستيم متوقف",
+    "updating": "ستيم يحدّث نفسه",
+    "starting": "ستيم يبدأ",
+    "connecting": "ستيم يتصل بحسابك",
+    "ready": "ستيم جاهز",
+    "offline": "ستيم بلا اتصال",
+}
+# خطوات تشغيل اللعبة كما يسمّيها ستيم في console_log، بترتيبها على جهاز المستخدم
+STEAM_TASKS = {
+    "CheckShaderDepotManifest": "ستيم يتحقق من ملفات اللعبة",
+    "RunningInstallScript": "ستيم يجهّز مكونات اللعبة",
+    "SynchronizingCloud": "مزامنة الحفظ السحابي",
+    "SynchronizingStats": "مزامنة الإنجازات",
+    "SynchronizingControllerConfig": "إعداد يد التحكم",
+    "CreatingProcess": "ستيم يشغّل اللعبة",
+    "WaitingGameWindow": "بانتظار نافذة اللعبة",
+}
+_STEAM_CONN_RE = re.compile(r"^\[([^\]]+)\] \[([A-Za-z ]+), \d+, \d+\]", re.M)
+_STEAM_LOGS = ("console_log.txt", "connection_log.txt", "bootstrap_log.txt")
+
+
+def _steamwin_log_path(name):
+    return os.path.join(steamwin_dir(), "logs", name)
+
+
+def _steamwin_log_size(name="console_log.txt"):
+    try:
+        return os.path.getsize(_steamwin_log_path(name))
+    except OSError:
+        return 0
+
+
+def _steamwin_log_read(name, since=None, tail=65536):
+    """نص السجل من الموضع since، أو آخر tail بايت منه."""
+    try:
+        with open(_steamwin_log_path(name), "rb") as f:
+            if since is None:
+                f.seek(0, 2)
+                since = max(0, f.tell() - tail)
+            f.seek(since)
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def steam_session_state(console, connection, bootstrap, running):
+    """حالة جلسة ستيم (مفتاح في STEAM_STATES) من أواخر سجلاته الثلاثة. «ready» = بدأ كاملاً (يستقبل الأوامر) ودخل الحساب."""
+    if not running:
+        return "stopped"
+    last = (bootstrap.strip().splitlines() or [""])[-1]
+    if "Downloading update" in last:
+        return "updating"
+    i = console.rfind("Client version:")  # أول سطر تكتبه كل تشغيلة
+    session = console[i:] if i >= 0 else console
+    if "System startup time:" not in session:
+        return "starting"
+    began = console[console.rfind("[", 0, i) + 1:i].split("]")[0] if i >= 0 else ""
+    state = ""
+    for m in _STEAM_CONN_RE.finditer(connection):
+        if m.group(1) >= began:  # سطور الجلسة السابقة («Logged Off» عند إغلاقها) ليست حالة هذه
+            state = m.group(2)
+    return {"Logged On": "ready", "Logged Off": "offline"}.get(state, "connecting")
+
+
+def steamwin_session():
+    """حالة ستيم لويندوز الآن: (المفتاح، النص للاعب)."""
+    key = steam_session_state(_steamwin_log_read("console_log.txt"), _steamwin_log_read("connection_log.txt"),
+                              _steamwin_log_read("bootstrap_log.txt", tail=600), steamwin_running())
+    return key, STEAM_STATES[key]
+
+
+def steam_launch_progress(console_new, appid):
+    """أين وصل تشغيل اللعبة، مما كتبه ستيم في console_log منذ أُرسل الأمر: («waiting»، "") لم يصله الأمر بعد،
+    («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها."""
+    m = re.search(r"-applaunch %s\b" % re.escape(str(appid)), console_new)
+    if not m:
+        return "waiting", ""
+    i = m.start()
+    tag = "GameAction [AppID %s," % appid
+    task, phase = "", "task"
+    for ln in console_new[i:].splitlines():
+        if tag in ln:
+            m = re.search(r"LaunchApp failed with (\w+)", ln)
+            if m:
+                return "failed", m.group(1)
+            m = re.search(r"LaunchApp changed task to (\w+)", ln)
+            if m:
+                task = m.group(1)
+                if task == "Completed":
+                    phase = "running"
+        elif "Game process added : AppID %s " % appid in ln:
+            phase = "running"
+    return phase, task
+
+
+def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75):
+    """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، يرسل ‎-applaunch‎، ثم يتابع في سجلات ستيم
+    حتى تبدأ عملية اللعبة. step(نص) تُستدعى عند كل خطوة جديدة (لزر «العب»).
+    الأمر يُرسل مرة واحدة وستيم ينفّذه حين يكتمل بدؤه. يُعاد تشغيل ستيم مرة واحدة فقط إن لم يصله الأمر وصمتت سجلاته
+    كلها stuck ثانية. RuntimeError إن رفض ستيم تشغيل اللعبة."""
+    appid = str(appid)
+    if not steamwin_registered(appid):
+        steamwin_shutdown()
+        steamwin_adopt(root, appid)
+    args = ["-silent", "-applaunch", appid]
+    since = _steamwin_log_size()
+    if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_seen)
+        try:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("[arabizer] applaunch %s %s @%d\n" % (appid, os.path.basename(os.path.abspath(root)), time.time()))
+        except OSError:
+            pass
+    proc = steamwin_start(args, log)
+    told = []
+
+    def tell(text):
+        if step and text and text not in told:
+            told.append(text)
+            step(text)
+    sizes = lambda: tuple(_steamwin_log_size(n) for n in _STEAM_LOGS)  # noqa: E731
+    t0 = quiet_since = time.time()
+    seen, restarted = sizes(), False
+    while time.time() - t0 < patience:
+        phase, task = steam_launch_progress(_steamwin_log_read("console_log.txt", since), appid)
+        if phase == "failed":
+            raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
+        if phase == "running":
+            break
+        now = sizes()
+        if now != seen:
+            seen, quiet_since = now, time.time()
+        if phase == "task":
+            tell(STEAM_TASKS.get(task) or "ستيم يجهّز اللعبة")
+        else:
+            tell(steamwin_session()[1])
+            if not restarted and time.time() - quiet_since >= stuck:
+                restarted = True
+                if log:
+                    try:
+                        with open(log, "a", encoding="utf-8") as f:
+                            f.write("[arabizer] steam silent for %ds without taking the command: restart\n" % stuck)
+                    except OSError:
+                        pass
+                steamwin_shutdown()
+                proc = steamwin_start(args, log)
+                quiet_since = time.time()
+        time.sleep(1)
+    return proc
+
+
+def steamwin_prewarm(entry, log=None):
+    """يبدأ ستيم لويندوز في الخلفية (بلا نافذة) لأن اللاعب فتح صفحة لعبة تحتاجه: حين يضغط «العب» يكون ستيم قد بدأ.
+    لا شيء إن لم يكن مثبتاً وداخلاً بحسابه (لا نافذة دخول مفاجئة)، أو كان يعمل. اللعبة تُسجَّل في مكتبته قبل بدئه،
+    وإلا لزم إغلاقه عند «العب» لتسجيلها. True إن بدأه."""
+    root, appid = entry.get("path"), entry.get("appid")
+    if not (root and appid and entry.get("steamcmd")):
+        return False
+    if not (steamwin_installed() and steamwin_logged_in()) or steamwin_running():
+        return False
+    if not uses_steamworks(root):
+        return False
+    if not steamwin_registered(str(appid)):
+        steamwin_adopt(root, str(appid))
+    steamwin_start(["-silent"], log)
+    return True

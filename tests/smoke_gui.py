@@ -571,9 +571,33 @@ def drive():
             w.steamwin_play(_ug)
             w.steam_unified_login = _uw
             app_mod.steamwin_logged_in = lambda: "76561197960278073"
-            app_mod.steamwin_launch = lambda root, appid, log=None: _calls.append(("launch", appid))
+            def _fake_launch(root, appid, log=None, step=None):
+                if step:
+                    step("ستيم يبدأ")
+                    time.sleep(0.25)  # الخطوة تبقى على الزر حتى تبدأ اللعبة
+                _calls.append(("launch", appid))
+            app_mod.steamwin_launch = _fake_launch
+            _prew = []
+            _op, _pl = app_mod.steamwin_prewarm, app_mod.plan_launch
+            app_mod.steamwin_prewarm = lambda e_, log=None: _prew.append(e_["appid"]) or True
+            app_mod.plan_launch = lambda e_: {"needs": [app_mod.NEED_STEAMWIN]}
+            try:
+                w.open_game(_ug)  # فتح صفحة لعبة ستيم يبدأ ستيم في الخلفية
+                for _ in range(20):
+                    if _prew:
+                        break
+                    yield 50
+                assert _prew == ["1229880"], _prew
+            finally:
+                app_mod.steamwin_prewarm, app_mod.plan_launch = _op, _pl
             w.steamwin_play(_ug)
-            yield 400
+            for _ in range(20):
+                if "ستيم يبدأ" in w.game_play.text():
+                    break
+                yield 20
+            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            yield 500
+            w.game_path = None  # الخطوات التالية تضع ألعاباً أخرى في المسار نفسه وتفتح صفحتها من جديد
             assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880")], _calls  # معالج الدخول صفحة 3
             # اتفاقية الناشر في برنامجنا: «أوافق وألعب» تحفظ الموافقة ثم تُشغَّل اللعبة (بلا نافذة ستيم)
             _eo = {n_: getattr(app_mod, n_) for n_ in ("steamwin_eula_pending", "steamwin_eula_html",

@@ -4178,33 +4178,141 @@ class SteamForWindows(unittest.TestCase):
                                       lambda: False)
         self.assertEqual(str(cm.exception), "LOGIN")
 
-    def test_launch_retries_when_steam_stuck(self):
-        """ستيم عالق: الأمر لا يظهر في console_log ← إعادة تشغيل ستيم وإرسال الأمر مرة ثانية."""
-        os.makedirs(os.path.join(self.steam, "logs"), exist_ok=True)
-        cl = os.path.join(self.steam, "logs", "console_log.txt")
-        open(cl, "w").write("[old] ExecCommandLine: steam.exe -applaunch 838310\n")
-        starts, downs = [], []
-        clock = [0.0]
-        with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
-                mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
-                mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(1)), \
-                mock.patch.object(APP.time, "time", lambda: clock[0]), \
-                mock.patch.object(APP.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
-            APP.steamwin_launch(self.game, "838310", wait=5)
-        self.assertEqual(len(starts), 2)  # الأمر القديم في السجل لا يُحسب
-        self.assertEqual(downs, [1])
-        starts.clear()
-        downs.clear()
+    # ——— جلسة ستيم (5.156.0): سطور حقيقية من سجلات ستيم على جهاز المستخدم (2026-12-27، DRAGON QUEST III) ———
+    _CONSOLE_BOOT = (
+        "[2026-12-27 15:41:28] Client version: 1797911173\n"
+        "[2026-12-27 15:41:28] CStartupModeManager::ComputeStartupMode: forcing desktopui via -silent\n"
+        "[2026-12-27 15:41:49] Console Log Start\n"
+        "[2026-12-27 15:41:50] Could not bind socket to 192.168.1.166:27036: 10048 (ipv4 = TRUE ipv6 = FALSE, using = IPv4)\n")
+    _CONSOLE_UP = "[2026-12-27 15:42:24] System startup time: 56.34 seconds\n"
+    _CONN_ON = (
+        "[2026-12-27 15:41:50] [Connected, 4, 3] [U:1:177858011] Logging on [U:1:177858011]\n"
+        "[2026-12-27 15:41:50] [Logging On, 4, 3] [U:1:177858011] RecvMsgClientLogOnResponse() : [U:1:177858011] 'OK'\n"
+        "[2026-12-27 15:41:50] [Logged On, 4, 3] [U:1:177858011] RecvMsgClientLogOnResponse() : processing complete\n"
+        "[2026-12-27 15:42:03] Connectivity test: result=TimedOut (since 0.0s ago), prev=Connected, in progress=0\n")
+    _CONN_OLD_OFF = (
+        "[2026-12-27 15:39:35] [Logged Off, 0, 0] [U:1:177858011] ConnectionDisconnected() not auto reconnecting due to "
+        "user initiated logoff\n")
+    _ACT = "[2026-12-27 15:44:%02d] GameAction [AppID 2701660, ActionID 1] : LaunchApp changed task to %s with \"\"\n"
 
-        def start(args, log=None):
-            open(cl, "a").write("ExecCommandLine: steam.exe -silent -applaunch 838310\n")
-            starts.append(args)
+    def test_session_state_from_steam_logs(self):
+        st = APP.steam_session_state
+        self.assertEqual(st("", "", "", False), "stopped")
+        self.assertEqual(st(self._CONSOLE_BOOT, self._CONN_OLD_OFF, "", True), "starting")
+        # دخل الحساب قبل أن يكتمل بدء ستيم: ما زال «يبدأ» (لا يستقبل الأوامر بعد)
+        self.assertEqual(st(self._CONSOLE_BOOT, self._CONN_OLD_OFF + self._CONN_ON, "", True), "starting")
+        up = self._CONSOLE_BOOT + self._CONSOLE_UP
+        self.assertEqual(st(up, self._CONN_OLD_OFF + self._CONN_ON, "", True), "ready")
+        # «Logged Off» من الجلسة السابقة لا يُحسب على هذه الجلسة
+        self.assertEqual(st(up, self._CONN_OLD_OFF, "", True), "connecting")
+        off = self._CONN_ON + "[2026-12-27 15:50:00] [Logged Off, 0, 0] [U:1:177858011] ConnectionDisconnected('x')\n"
+        self.assertEqual(st(up, off, "", True), "offline")
+        self.assertEqual(st(self._CONSOLE_BOOT, "",
+                            "[2026-12-24 23:13:59] Downloading update (121,313 of 256,733 KB)...\n", True), "updating")
+        for k in ("stopped", "starting", "updating", "connecting", "ready", "offline"):
+            self.assertTrue(APP.STEAM_STATES[k])
+
+    def test_launch_progress_from_console_log(self):
+        pr = APP.steam_launch_progress
+        self.assertEqual(pr("", "2701660"), ("waiting", ""))
+        heard = ('[2026-12-27 15:44:12] ExecCommandLine: ""C:\\Program Files (x86)\\Steam\\steam.exe" -no-cef-sandbox '
+                 '-silent -applaunch 2701660"\n')
+        self.assertEqual(pr(heard, "2701660"), ("task", ""))
+        self.assertEqual(pr(heard, "838310"), ("waiting", ""))  # أمر لعبة أخرى
+        t = heard + self._ACT % (12, "CheckShaderDepotManifest") + self._ACT % (16, "SynchronizingCloud")
+        self.assertEqual(pr(t, "2701660"), ("task", "SynchronizingCloud"))
+        self.assertTrue(APP.STEAM_TASKS["SynchronizingCloud"])
+        t += self._ACT % (19, "CreatingProcess") + (
+            '[2026-12-27 15:44:19] Game process added : AppID 2701660 ""Z:\\x\\DQIIIHD2DRemake.exe"", ProcID 2112, IP 0.0.0.0:\n')
+        self.assertEqual(pr(t, "2701660"), ("running", "CreatingProcess"))
+        self.assertEqual(pr(heard + self._ACT % (19, "Completed"), "2701660"), ("running", "Completed"))
+        bad = heard + '[2026-12-27 15:44:13] GameAction [AppID 2701660, ActionID 1] : LaunchApp failed with AppError_51 with ""\n'
+        self.assertEqual(pr(bad, "2701660"), ("failed", "AppError_51"))
+
+    def _launch(self, tick, **kw):
+        """يشغّل steamwin_launch بساعة وهمية؛ tick(ثانية) تكتب في سجلات ستيم ما يكتبه ستيم في تلك الثانية."""
+        logs = os.path.join(self.steam, "logs")
+        os.makedirs(logs, exist_ok=True)
+        cl = os.path.join(logs, "console_log.txt")
+        open(cl, "w").write("[old] ExecCommandLine: steam.exe -applaunch 2701660\n" + self._ACT % (1, "Completed"))
+        starts, downs, steps, clock = [], [], [], [0.0]
+
+        def sleep(sec):
+            clock[0] += sec
+            tick(int(clock[0]), lambda text: open(cl, "a").write(text), starts)
         with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
-                mock.patch.object(APP, "steamwin_start", start), \
-                mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(1)), \
-                mock.patch.object(APP.time, "sleep", lambda s: None):
-            APP.steamwin_launch(self.game, "838310", wait=5)
-        self.assertEqual((len(starts), downs), (1, []))
+                mock.patch.object(APP, "steamwin_running", lambda: True), \
+                mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
+                mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(int(clock[0]))), \
+                mock.patch.object(APP.time, "time", lambda: clock[0]), \
+                mock.patch.object(APP.time, "sleep", sleep):
+            r = APP.steamwin_launch(self.game, "2701660", step=steps.append, **kw)
+        return r, starts, downs, steps, clock[0]
+
+    def test_launch_waits_for_slow_steam_start(self):
+        """جهاز المستخدم (5.155.0): ستيم يحتاج 45–60 ثانية ليستقبل الأوامر. المهلة القديمة (25 ثانية) أرسلت ‎-shutdown‎
+        فنفّذه ستيم مع ‎-applaunch‎ في الثانية نفسها وأغلق نفسه وسط التشغيل (3 دقائق بدل دقيقة). ما دام ستيم يكتب في
+        سجلاته فهو يعمل: لا إعادة تشغيل."""
+        def tick(sec, write, starts):
+            if sec < 80 and sec % 20 == 0:
+                write("[x] Could not bind socket to 192.168.1.166:27036: 10048\n")
+            if sec == 56:
+                write(self._CONSOLE_UP)
+            if sec == 80:
+                write("[x] ExecCommandLine: steam.exe -silent -applaunch 2701660\n" + self._ACT % (12, "CheckShaderDepotManifest"))
+            if sec == 84:
+                write(self._ACT % (16, "SynchronizingCloud"))
+            if sec == 87:
+                write(self._ACT % (19, "CreatingProcess") + self._ACT % (19, "Completed"))
+        r, starts, downs, steps, t = self._launch(tick)
+        self.assertEqual((r, len(starts), downs), ("P", 1, []))
+        self.assertLess(t, 95)
+        self.assertEqual(steps[0], APP.STEAM_STATES["starting"])
+        self.assertIn(APP.STEAM_TASKS["CheckShaderDepotManifest"], steps)
+        self.assertIn(APP.STEAM_TASKS["SynchronizingCloud"], steps)
+        self.assertEqual(len(steps), len(set(steps)))  # كل خطوة تُبلَّغ مرة
+
+    def test_launch_restarts_only_a_frozen_steam(self):
+        """ستيم عالق فعلاً (5.139.0: توقفت سجلاته ولم يصل الأمر): بعد صمت السجلات كلها يُعاد تشغيله مرة واحدة."""
+        def tick(sec, write, starts):
+            if len(starts) == 2 and not tick.done:
+                tick.done = True
+                write("[x] ExecCommandLine: steam.exe -silent -applaunch 2701660\n" + self._ACT % (19, "Completed"))
+        tick.done = False
+        r, starts, downs, steps, t = self._launch(tick, stuck=30)
+        self.assertEqual((len(starts), len(downs)), (2, 1))
+        self.assertGreaterEqual(downs[0], 30)
+
+    def test_launch_reports_steam_refusal(self):
+        def tick(sec, write, starts):
+            if sec == 2:
+                write("[x] ExecCommandLine: steam.exe -applaunch 2701660\n"
+                      '[x] GameAction [AppID 2701660, ActionID 1] : LaunchApp failed with AppError_51 with ""\n')
+        with self.assertRaises(RuntimeError) as cm:
+            self._launch(tick)
+        self.assertIn("AppError_51", str(cm.exception))
+
+    def test_prewarm_starts_steam_once_with_game_registered(self):
+        """فتح صفحة لعبة ستيم يبدأ ستيم في الخلفية: اللعبة تُسجَّل في مكتبته قبل بدئه (وإلا أغلقه «العب» ليسجّلها)."""
+        calls = []
+        e = {"path": self.game, "appid": "1229880", "steamcmd": True}
+        with mock.patch.object(APP, "steamwin_installed", lambda: True), \
+                mock.patch.object(APP, "steamwin_logged_in", lambda: "7656"), \
+                mock.patch.object(APP, "uses_steamworks", lambda r: True), \
+                mock.patch.object(APP, "steamwin_registered", lambda a: False), \
+                mock.patch.object(APP, "steamwin_adopt", lambda r, a: calls.append(("adopt", a))), \
+                mock.patch.object(APP, "steamwin_start", lambda args, log=None: calls.append(("start", tuple(args)))):
+            with mock.patch.object(APP, "steamwin_running", lambda: False):
+                self.assertTrue(APP.steamwin_prewarm(e))
+            self.assertEqual(calls, [("adopt", "1229880"), ("start", ("-silent",))])
+            with mock.patch.object(APP, "steamwin_running", lambda: True):  # يعمل: لا شيء
+                self.assertFalse(APP.steamwin_prewarm(e))
+            with mock.patch.object(APP, "steamwin_running", lambda: False), \
+                    mock.patch.object(APP, "steamwin_logged_in", lambda: ""):  # لم يدخل حسابه: لا نافذة دخول مفاجئة
+                self.assertFalse(APP.steamwin_prewarm(e))
+            with mock.patch.object(APP, "steamwin_running", lambda: False):
+                self.assertFalse(APP.steamwin_prewarm({"path": self.game}))  # ليست لعبة ستيم
+        self.assertEqual(len(calls), 2)
 
     def _bootlog(self, text):
         os.makedirs(os.path.join(self.steam, "logs"), exist_ok=True)
