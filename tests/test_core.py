@@ -4212,8 +4212,13 @@ class SteamForWindows(unittest.TestCase):
         m["AppState"].update(BytesDownloaded="10", BytesToDownload="1000", BytesToStage="2000")
         open(mp, "w", encoding="utf-8").write(APP.vdf_dump(m))
         staged, seen = [0, 500, 1000, 1500], []
+        me, real_sleep = threading.current_thread(), APP.time.sleep
 
         def sleep(t):
+            if threading.current_thread() is not me:
+                # خيط خلفي من فحص سابق ينام على time.sleep نفسها: كان يستهلك خطوات هذا الفحص فيفشل أحياناً
+                # (تشغيلة main لـ 5.157.0: وصل (750, 1000) وحده)
+                return real_sleep(t)
             if len(staged) > 1:
                 staged.pop(0)
             else:
@@ -4302,7 +4307,11 @@ class SteamForWindows(unittest.TestCase):
         open(cl, "w").write("[old] ExecCommandLine: steam.exe -applaunch 2701660\n" + self._ACT % (1, "Completed"))
         starts, downs, steps, clock = [], [], [], [0.0]
 
+        me, real_sleep = threading.current_thread(), APP.time.sleep
+
         def sleep(sec):
+            if threading.current_thread() is not me:  # خيط خلفي من فحص سابق: لا يحرّك ساعة هذا الفحص
+                return real_sleep(sec)
             clock[0] += sec
             tick(int(clock[0]), lambda text: open(cl, "a").write(text), starts)
         with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
