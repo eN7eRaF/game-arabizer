@@ -1,0 +1,327 @@
+# @arabizer-part indent=8
+# ================= بطاقة حساب ستيم في المكتبة (steam_profile.py) =================
+STEAM_CARD_W = 300
+STEAM_CARD_MIN = 1000  # عرض صفحة المكتبة الذي تتسع عنده البطاقة بجانب الألعاب
+
+
+def build_steam_card(self):
+    """عمود بجانب الألعاب: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُطوى من زر ستيم في رأس المكتبة."""
+    c = self.steam_card = QtWidgets.QFrame()
+    c.setObjectName("steamCard")
+    c.setFixedWidth(self.STEAM_CARD_W)
+    v = QtWidgets.QVBoxLayout(c)
+    v.setContentsMargins(16, 14, 16, 16)
+    v.setSpacing(14)
+    start = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
+
+    top = QtWidgets.QHBoxLayout()
+    top.setSpacing(6)
+    logo = QtWidgets.QLabel()
+    logo.setPixmap(brand_icon("steam", colors["text"], 20).pixmap(20, 20))
+    top.addWidget(logo)
+    c.state = button("", "tagPill", self.steam_persona_menu, "كيف يراك أصدقاؤك في ستيم")
+    top.addStretch(1)
+    top.addWidget(c.state)
+    c.sw = button("", "cardIcon", self.steam_account_menu, "الحساب")
+    c.sw.setAccessibleName("الحساب")
+    c.sw.setIcon(make_icon("swap", colors["muted"], 16))
+    c.re = button("", "cardIcon", lambda: self.steam_card_fetch(True), "حدّث بيانات الحساب")
+    c.re.setAccessibleName("حدّث بيانات الحساب")
+    c.re.setIcon(make_icon("refresh", colors["muted"], 16))
+    top.addWidget(c.sw)
+    top.addWidget(c.re)
+    v.addLayout(top)
+
+    who = QtWidgets.QHBoxLayout()
+    who.setSpacing(12)
+    c.pic = WideArt(12)
+    c.pic.setFixedSize(52, 52)
+    who.addWidget(c.pic)
+    nv = QtWidgets.QVBoxLayout()
+    nv.setSpacing(0)
+    c.nm = ElideLabel("", "acctName")
+    c.nm.setTextFormat(Qt.TextFormat.PlainText)
+    c.nm.setAlignment(start)
+    c.sid = button("", "cardSid", self.steam_copy_sid, "انسخ رقم الحساب")
+    nv.addWidget(c.nm)
+    nv.addWidget(c.sid, 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
+    who.addLayout(nv, 1)
+    c.lvl = label("", "cardLevel")
+    c.lvl.setToolTip("مستوى الحساب في ستيم")
+    c.lvl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    c.lvl.setFixedSize(44, 36)
+    who.addWidget(c.lvl, 0, Qt.AlignmentFlag.AlignVCenter)
+    v.addLayout(who)
+
+    c.fr = button("", "cardRow", self.steam_friends_dialog, "من المتصل من أصدقائك الآن")
+    v.addWidget(c.fr)
+    row = QtWidgets.QHBoxLayout()
+    row.setSpacing(8)
+    c.nums = {}
+    for k, t in (("age", "العمر"), ("games", "الألعاب"), ("hours", "وقت اللعب")):
+        cell = QtWidgets.QVBoxLayout()
+        cell.setSpacing(0)
+        cell.addWidget(ar_label(t, "acctSub"))
+        c.nums[k] = ar_label("—", "gpVal")
+        cell.addWidget(c.nums[k])
+        row.addLayout(cell, 1)
+    v.addLayout(row)
+    c.note = ar_label("", "acctSub", True)
+    v.addWidget(c.note)
+
+    col = QtWidgets.QWidget()  # البطاقة أعلى العمود، وما تحتها فراغ
+    cv = QtWidgets.QVBoxLayout(col)
+    cv.setContentsMargins(14, 0, 0, 0)  # بمحاذاة رأس الصفحة (هامشها الأيسر أصغر لشريط التمرير)
+    cv.addWidget(c)
+    cv.addStretch(1)
+    self.steam_col = col
+    self.steam_ses, self.steam_fetching, self.steam_dlg = "", False, None
+    self.steam_card_t = QtCore.QTimer(self)
+    self.steam_card_t.setInterval(5000)
+    self.steam_card_t.timeout.connect(self.steam_card_tick)
+    self.steam_card_t.start()
+    return col
+
+
+def steam_card_sync(self):
+    """يعرض آخر بيانات محفوظة، ويُظهر البطاقة وزرها فقط والحساب مرتبط والصفحة تتسع."""
+    linked = bool(store_account("steam")) and not BIGMODE["on"]
+    fits = self.home_page.width() >= self.STEAM_CARD_MIN
+    self.steam_chip.setVisible(linked)
+    self.steam_col.setVisible(linked and fits and cfg.get("steam_card", True) is not False)
+    if not linked:
+        return
+    c, p = self.steam_card, steam_profile_cached()
+    acc = store_account("steam") or {}
+    c.nm.setText(p.get("name") or acc.get("name") or "حساب ستيم")
+    sid = str(p.get("sid") or "")
+    c.sid.setText(sid)
+    c.sid.setVisible(bool(sid))
+    c.lvl.setText(str(p.get("level", "")))
+    c.lvl.setVisible("level" in p)
+    n = steam_profile_numbers(p)
+    for k, w in c.nums.items():
+        w.setText("\u200f" + n[k])
+    c.fr.setText("الأصدقاء  ·  %s متصلون" % _ltr(n["friends"]) if p.get("friends") is not None else "الأصدقاء")
+    c.fr.setEnabled(bool(p.get("friends")))
+    pic = media_file(p["avatar"]) if p.get("avatar") else None
+    pic = pic if pic and os.path.isfile(pic) else None
+    if pic != getattr(c, "pic_path", 0):
+        c.pic_path = pic
+        c.pic.set_image(pic, c.nm.text()[:1])
+    self.steam_state_paint()
+
+
+def steam_state_paint(self):
+    """شارة الظهور وزر الرأس: الحالة التي اخترتها، وتنبيه إن كان ستيم مغلقاً (فلا يراك أحد متصلاً)."""
+    c, key, ses = self.steam_card, steam_persona(), self.steam_ses
+    here = steam_persona_here()
+    c.state.setVisible(here)
+    live = ses == "ready"
+    name = STEAM_PERSONA.get(key, (0, "حالة الظهور"))[1]
+    dot = {"online": "ok", "busy": "warn"}.get(key, "muted") if live else "muted"
+    c.state.setText("●  " + name)
+    set_tone(c.state, dot)
+    self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
+    c.note.setText("" if live or not here or not ses else
+                   "ستيم مغلق الآن، فتظهر لأصدقائك غير متصل. يبدأ بحالة «%s»." % name if ses == "stopped" else
+                   STEAM_STATES.get(ses, "") + "…")
+    c.note.setVisible(bool(c.note.text()))
+
+
+def steam_card_toggle(self):
+    """زر ستيم في رأس المكتبة: يُظهر البطاقة أو يطويها. في نافذة ضيقة لا تتسع لها: قائمة الحالة مباشرة."""
+    if self.home_page.width() < self.STEAM_CARD_MIN:
+        self.steam_persona_menu(self.steam_chip)
+        return
+    cfg["steam_card"] = self.steam_col.isHidden()
+    c = load_cfg()
+    c["steam_card"] = cfg["steam_card"]
+    save_cfg(c)
+    self.steam_card_sync()
+    self.steam_card_tick()
+
+
+def steam_card_tick(self):
+    """كل 5 ثوانٍ والبطاقة ظاهرة: حالة ستيم من سجلاته، وبيانات الحساب إن مضى عليها STEAM_PROFILE_AGE."""
+    if not self.steam_card.isVisible() or getattr(self, "_steam_card_busy", False):
+        return
+    if time.time() - (steam_profile_cached().get("t") or 0) > STEAM_PROFILE_AGE and \
+            time.time() - getattr(self, "_steam_card_try", 0) > 120:
+        self.steam_card_fetch()
+    if not steam_persona_here():
+        return
+    self._steam_card_busy = True
+
+    def job():
+        try:
+            ses = steamwin_session()[0]
+        except Exception as ex:  # noqa
+            _diag("steam card session: %r" % ex)
+            ses = ""
+
+        def done():
+            self._steam_card_busy = False
+            if ses != self.steam_ses:
+                self.steam_ses = ses
+                self.steam_state_paint()
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def steam_card_fetch(self, asked=False):
+    """يجلب بيانات الحساب في الخلفية. asked: ضغط اللاعب زر التحديث، فيُقال له إن تعذّر."""
+    if self.steam_fetching:
+        return
+    self.steam_fetching, self._steam_card_try = True, time.time()
+    self.steam_card.re.setEnabled(False)
+
+    def job():
+        err = ""
+        try:
+            p = steam_profile_fetch()
+            p.get("avatar") and fetch_media_file(p["avatar"])
+        except Exception as ex:  # noqa
+            err = "انتهى دخول ستيم. ادخل من جديد من زر الحساب." if store_check_state(ex, "steam card") == "bad" else \
+                "تعذر الوصول إلى ستيم الآن."
+
+        def done():
+            self.steam_fetching = False
+            self.steam_card.re.setEnabled(True)
+            self.steam_card_sync()
+            if err and asked:
+                self.toast("حساب ستيم", err, tone="warn")
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def steam_persona_menu(self, at=None):
+    at = at or self.steam_card.state
+    m = QtWidgets.QMenu(self)
+    cur = steam_persona()
+    if steam_persona_here():
+        for k, (_n, t) in STEAM_PERSONA.items():
+            a = m.addAction(t, lambda k=k: self.steam_persona_pick(k))
+            a.setCheckable(True)
+            a.setChecked(k == cur)
+        if self.steam_ses == "stopped":
+            m.addSeparator()
+            m.addAction("شغّل ستيم في الخلفية", self.steam_card_start)
+    else:
+        m.addAction("حدّث بيانات الحساب", lambda: self.steam_card_fetch(True))
+    m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    m.popup(at.mapToGlobal(QtCore.QPoint(0, at.height() + 6)))
+
+
+def steam_persona_pick(self, key):
+    def job():
+        err = ""
+        try:
+            now = steam_persona_set(key)
+        except Exception as ex:  # noqa
+            now, err = False, friendly_error(ex)
+
+        def done():
+            self.steam_state_paint()
+            t = STEAM_PERSONA[key][1]
+            if err:
+                self.toast("حالة الظهور", "تعذر تغييرها: " + err, tone="warn")
+            elif not now:
+                self.toast("حالة الظهور: " + t, "ستيم مغلق الآن. يبدأ بهذه الحالة حين يعمل.", tone="info")
+        self.bridge.ui.emit(done)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def steam_card_start(self):
+    self.steam_ses = "starting"
+    self.steam_state_paint()
+
+    def job():
+        try:
+            steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+        except Exception as ex:  # noqa
+            self.bridge.ui.emit(lambda t=friendly_error(ex): self.toast("ستيم لويندوز", "تعذر تشغيله: " + t, tone="warn"))
+    threading.Thread(target=job, daemon=True).start()
+
+
+def steam_copy_sid(self):
+    QtWidgets.QApplication.clipboard().setText(self.steam_card.sid.text())
+    self.statusBar().showMessage("نُسخ رقم الحساب", 3000)
+
+
+def steam_account_menu(self):
+    m = QtWidgets.QMenu(self)
+    sid = str(steam_profile_cached().get("sid") or "")
+    a = m.addAction(self.steam_card.nm.text())
+    a.setCheckable(True)
+    a.setChecked(True)
+    m.addAction("ادخل بحساب آخر…", self.steam_account_swap)
+    m.addSeparator()
+    if sid:
+        m.addAction("صفحتي في ستيم", lambda: self.open_url("https://steamcommunity.com/profiles/" + sid))
+    m.addAction("إعدادات الحسابات", lambda: self.show_settings("accounts"))
+    m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    m.popup(self.steam_card.sw.mapToGlobal(QtCore.QPoint(0, self.steam_card.sw.height() + 6)))
+
+
+def steam_account_swap(self):
+    """يبدّل الحساب: خروج من الحالي ثم نافذة الدخول."""
+    if QtWidgets.QMessageBox.question(
+            self, "حساب ستيم", "يخرج البرنامج من «%s» ثم تدخل بالحساب الآخر.\nألعابك المثبتة وتعريبها يبقيان كما هما."
+            % self.steam_card.nm.text()) != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    store_logout("steam")
+    self.acct_info.pop("steam", None)
+    self.accounts_after_link()
+    self.steam_card_sync()
+    self.store_link_dialog("steam")
+
+
+def steam_friends_dialog(self):
+    """قائمة الأصدقاء: من يلعب أولاً ثم المتصلون. الضغط على صديق يفتح محادثته في ستيم."""
+    fr = steam_profile_cached().get("friends") or []
+    d = self.steam_dlg = QtWidgets.QDialog(self)
+    d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    d.setWindowTitle("أصدقاء ستيم")
+    d.resize(420, 560)
+    v = QtWidgets.QVBoxLayout(d)
+    v.setContentsMargins(20, 20, 20, 20)
+    v.setSpacing(12)
+    find = QtWidgets.QLineEdit()
+    find.setObjectName("searchBox")
+    find.setPlaceholderText("ابحث عن صديق")
+    v.addWidget(find)
+    sa = QtWidgets.QScrollArea()
+    sa.setWidgetResizable(True)
+    sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    box = QtWidgets.QWidget()
+    box.setObjectName("scrollBody")
+    bv = QtWidgets.QVBoxLayout(box)
+    bv.setContentsMargins(0, 0, 0, 0)
+    bv.setSpacing(4)
+    rows = []
+    for f in fr:
+        st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
+        b = button("", "cardRow", lambda s=f["sid"]: self.open_url("https://steamcommunity.com/chat/friend/%d" % (
+            int(s) - 76561197960265728)), "افتح المحادثة في ستيم")
+        b.setAccessibleName("%s، %s" % (f["name"], st))
+        h = QtWidgets.QHBoxLayout(b)
+        h.setContentsMargins(12, 0, 12, 0)
+        nm = ElideLabel(f["name"], "acctName")
+        nm.setTextFormat(Qt.TextFormat.PlainText)
+        nm.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+        h.addWidget(nm, 1)
+        sl = ElideLabel("\u200f" + st, "acctSub")
+        sl.setTextFormat(Qt.TextFormat.PlainText)
+        set_tone(sl, "accent" if f["game"] else "ok" if f["state"] else "muted")
+        h.addWidget(sl, 1)
+        for w in (nm, sl):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bv.addWidget(b)
+        rows.append((f["name"].lower(), b))
+    bv.addStretch(1)
+    find.textChanged.connect(lambda t: [b.setVisible(t.strip().lower() in n) for n, b in rows])
+    sa.setWidget(box)
+    v.addWidget(sa, 1)
+    d.show()

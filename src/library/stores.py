@@ -124,6 +124,7 @@ def store_logout(kind):
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
         steamcmd_logout()
         steam_agent_logout()
+        steam_profile_forget()
     for f in (_owned_cache(kind), os.path.join(CACHE_DIR, "itch_owned.json") if kind == "itch" else ""):
         try:
             if f:

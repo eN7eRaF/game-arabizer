@@ -29,6 +29,7 @@ def build_home(self):
             outer.setContentsMargins(m - 14, 32, m, 0)  # شريط التمرير (يساراً) في الهامش لا فوق الأغلفة
             main_.lib_search.setFixedWidth(300 if w >= 900 else 220)
             main_.lib_kbd_sync()
+            main_.steam_card_sync()
     page = HomePage()
     self.home_page = page
     outer = QtWidgets.QVBoxLayout(page)
@@ -78,6 +79,10 @@ def build_home(self):
     self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
         QtCore.QPoint(0, self.main_btn.height() + 6))))
     hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.steam_chip = button("", "pillIcon", self.steam_card_toggle, "حساب ستيم")
+    self.steam_chip.setAccessibleName("حساب ستيم")
+    self.steam_chip.setIcon(brand_icon("steam", colors["text"], 18))
+    hdr_box.addWidget(self.steam_chip, 0, Qt.AlignmentFlag.AlignVCenter)
     left.addLayout(hdr_box)
     # الحالة والمصدر والترتيب: تُختار من صف التبويبات (build_lib_bar)
     f0 = cfg.get("lib_filter", "all")
@@ -132,7 +137,11 @@ def build_home(self):
     self.sections_box.insertWidget(1, self.build_lib_bar())
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
-    left.addWidget(self.home_stack, 1)
+    mid = QtWidgets.QHBoxLayout()
+    mid.setSpacing(24)
+    mid.addWidget(self.home_stack, 1)
+    mid.addWidget(self.build_steam_card())
+    left.addLayout(mid, 1)
     holder = QtWidgets.QWidget()  # المكتبة المعتادة، وبدلها صف الأغلفة في الشاشة الكبيرة
     hv = QtWidgets.QVBoxLayout(holder)
     hv.setContentsMargins(0, 0, 0, 0)

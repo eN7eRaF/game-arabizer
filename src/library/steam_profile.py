@@ -1,0 +1,162 @@
+# @arabizer-part indent=0
+# ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
+# الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
+# ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
+STEAM_PERSONA = {"online": (1, "متصل"), "busy": (2, "مشغول"), "invisible": (7, "غير مرئي")}
+STEAM_FRIEND_STATES = {0: "غير متصل", 1: "متصل", 2: "مشغول", 3: "بعيد", 4: "غفوة", 5: "متصل", 6: "متصل"}
+STEAM_PROFILE_AGE = 600  # ثوانٍ: أقدم منها تُجلب من جديد عند فتح المكتبة
+
+
+def _steam_profile_file():
+    return os.path.join(CACHE_DIR, "steam_profile.json")
+
+
+def steam_profile_cached():
+    """آخر بيانات محفوظة للحساب المرتبط الآن، أو {}."""
+    try:
+        with open(_steam_profile_file(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def steam_profile_forget():
+    try:
+        os.remove(_steam_profile_file())
+    except OSError:
+        pass
+
+
+def _steam_profile_auth():
+    """(رقم الحساب، معامل الدخول): من دخول QR، أو من مفتاح Web API إن رُبط الحساب به."""
+    acc = store_account("steam") or {}
+    if acc.get("key") and acc.get("via") != "agent":
+        return str(acc.get("id") or ""), {"key": acc["key"]}
+    sid = str(_steam_agent_acc().get("sid") or "")
+    return sid, {"access_token": steam_agent_access_token()}
+
+
+def _steam_people(ids, auth):
+    """بيانات حسابات ستيم (ملخص علني)، مئة في كل طلب: {الرقم: الملخص}."""
+    out = {}
+    for i in range(0, len(ids), 100):
+        d = _sreq(STEAM_API + "/ISteamUser/GetPlayerSummaries/v2/?" + urllib.parse.urlencode(
+            dict(auth, steamids=",".join(ids[i:i + 100]))))
+        for p in ((d or {}).get("response") or {}).get("players") or []:
+            out[str(p.get("steamid"))] = p
+    return out
+
+
+def steam_profile_fetch():
+    """يجلب بيانات الحساب ويحفظها. كل جزء مستقل: ما تعذّر يبقى من آخر مرة، وسببه في accounts.log.
+    StoreError إن انتهى الدخول."""
+    sid, auth = _steam_profile_auth()
+    if not sid:
+        raise StoreError("LOGIN")
+    old = steam_profile_cached()
+    p = dict(old if old.get("sid") == sid else {}, sid=sid)
+
+    def ask(path, **kw):
+        d = _sreq(STEAM_API + path + "?" + urllib.parse.urlencode(dict(auth, steamid=sid, **kw)))
+        return (d or {}).get("response") or (d or {})
+
+    def me():
+        m = _steam_people([sid], auth)[sid]
+        p.update(name=m.get("personaname") or "", avatar=m.get("avatarfull") or "", created=int(m.get("timecreated") or 0))
+
+    def level():
+        p["level"] = int(ask("/IPlayerService/GetSteamLevel/v1/")["player_level"])
+
+    def games():
+        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1)
+        p.update(games=int(g["game_count"]), minutes=sum(int(x.get("playtime_forever") or 0) for x in g.get("games") or []))
+
+    def friends():
+        ids = [str(f["steamid"]) for f in ask("/ISteamUser/GetFriendList/v1/", relationship="friend")["friendslist"]["friends"]]
+        who = _steam_people(ids, auth)
+        p["friends"] = steam_friends_sorted([{
+            "sid": i, "name": w.get("personaname") or i, "state": int(w.get("personastate") or 0),
+            "game": w.get("gameextrainfo") or ""} for i, w in who.items()])
+    fails = 0
+    for part in (me, level, games, friends):
+        try:
+            part()
+        except Exception as ex:  # noqa — جزء واحد لا يخفي بقية البطاقة
+            fails += 1
+            _diag("steam profile %s: %s" % (part.__name__, re.sub(r"(access_token|key)=[^&\s'\"]+", r"\1=…", repr(ex))))
+    if fails == 4:
+        raise StoreError("تعذر جلب بيانات الحساب من ستيم")
+    p["t"] = time.time()
+    with open(_steam_profile_file(), "w", encoding="utf-8") as f:
+        json.dump(p, f, ensure_ascii=False)
+    return p
+
+
+def steam_friends_sorted(fr):
+    """من يلعب أولاً، ثم المتصلون، ثم غير المتصلين؛ وبالاسم داخل كل مجموعة."""
+    return sorted(fr, key=lambda f: (0 if f["game"] else 1 if f["state"] else 2, f["name"].lower()))
+
+
+def steam_profile_numbers(p, now=None):
+    """أرقام البطاقة نصوصاً: {"age", "games", "hours", "friends"}، و«—» لما لم يصل."""
+    fr = p.get("friends")
+    years = ((now or time.time()) - p["created"]) / 31556952 if p.get("created") else None
+    return {"age": "%.1f سنة" % years if years else "—",
+            "games": "{:,}".format(p["games"]) if "games" in p else "—",
+            "hours": "{:,} س".format(round(p["minutes"] / 60)) if "minutes" in p else "—",
+            "friends": "%d / %d" % (sum(1 for f in fr if f["state"] or f["game"]), len(fr)) if fr is not None else "—"}
+
+
+# ---------- حالة الظهور (ستيم لويندوز المخفي) ----------
+def _steam_persona_rx():
+    acc = os.path.basename(os.path.dirname(os.path.dirname(_steamwin_localconfig())))
+    return re.compile(r'("FriendStoreLocalPrefs_%s"\s+"[^\n]*?\\"ePersonaState\\":)(\d+)' % re.escape(acc))
+
+
+def steam_persona_here():
+    """هل يملك البرنامج حالة الظهور؟ (ستيم لويندوز مثبت وداخل بحسابك)"""
+    return steamwin_installed() and bool(steamwin_logged_in())
+
+
+def steam_persona():
+    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / busy / invisible، أو "" إن لم تُعرف."""
+    want = load_cfg().get("steam_persona")
+    if want in STEAM_PERSONA:
+        return want
+    try:
+        with open(_steamwin_localconfig(), encoding="utf-8", errors="replace") as f:
+            m = _steam_persona_rx().search(f.read())
+    except OSError:
+        return ""
+    return next((k for k, (n, _t) in STEAM_PERSONA.items() if m and n == int(m.group(2))), "")
+
+
+def steam_persona_write(key):
+    """يكتب الحالة في إعدادات ستيم وهو مغلق (يكتب الملف من ذاكرته وهو مفتوح فيضيع التعديل). True إن كُتبت."""
+    path = _steamwin_localconfig()
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+    new, n = _steam_persona_rx().subn(lambda m: m.group(1) + str(STEAM_PERSONA[key][0]), text)
+    if not n:
+        return False
+    if new != text:
+        tmp = path + ".arabizer.tmp"
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(new)
+        os.replace(tmp, path)
+    return True
+
+
+def steam_persona_set(key):
+    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن."""
+    c = load_cfg()
+    c["steam_persona"] = key
+    save_cfg(c)
+    if steamwin_running():
+        steamwin_start(["steam://friends/status/" + key], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+        return True
+    steam_persona_write(key)
+    return False

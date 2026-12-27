@@ -10972,6 +10972,71 @@ class NavSections(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class SteamProfile(unittest.TestCase):
+    """بطاقة حساب ستيم وحالة الظهور. صيغة localconfig من جهاز المستخدم (2026-12-28)."""
+    SID = "76561198138123739"
+    CONF = '\t\t"PersonaName"\t\t"abukarar"\n\t\t"FriendStoreLocalPrefs_177858011"\t\t"{\\"ePersonaState\\":7,\\"strNonFriendsAllowedToMsg\\":\\"\\"}"\n'
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        d = os.path.join(self.tmp, "userdata", "177858011", "config")
+        os.makedirs(d)
+        self.conf = os.path.join(d, "localconfig.vdf")
+        with open(self.conf, "w", encoding="utf-8", newline="") as f:
+            f.write(self.CONF)
+        self.cfg, self.sent, self.runs = {}, [], False
+        for n, v in (("CACHE_DIR", self.tmp), ("_steamwin_localconfig", lambda: self.conf), ("load_cfg", lambda: dict(self.cfg)),
+                     ("save_cfg", self.cfg.update), ("steamwin_running", lambda: self.runs),
+                     ("steamwin_start", lambda a, log=None: self.sent.append(a)),
+                     ("store_account", lambda k: {"id": self.SID, "key": "K"})):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def test_persona_is_read_from_steam_settings(self):
+        self.assertEqual(APP.steam_persona(), "invisible")
+
+    def test_closed_steam_gets_the_state_in_its_settings(self):
+        self.assertFalse(APP.steam_persona_set("busy"))
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF.replace('State\\":7', 'State\\":2'))
+        self.assertEqual((APP.steam_persona(), self.sent), ("busy", []))
+
+    def test_running_steam_gets_its_own_command(self):
+        self.runs = True
+        self.assertTrue(APP.steam_persona_set("online"))
+        self.assertEqual(self.sent, [["steam://friends/status/online"]])
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)  # ستيم يكتب ملفه بنفسه
+
+    def test_profile_keeps_what_did_arrive(self):
+        def sreq(url, **k):
+            if "GetPlayerSummaries" in url:
+                return {"response": {"players": [
+                    {"steamid": self.SID, "personaname": "abukarar", "avatarfull": "https://a/x.jpg", "timecreated": 1400000000},
+                    {"steamid": "2", "personaname": "Zed", "personastate": 1, "gameextrainfo": "FF"},
+                    {"steamid": "3", "personaname": "amy", "personastate": 0}, {"steamid": "4", "personaname": "Bob", "personastate": 3}]}}
+            if "GetSteamLevel" in url:
+                raise APP.StoreError("https://x/?key=SECRET&y 500")
+            if "GetFriendList" in url:
+                return {"friendslist": {"friends": [{"steamid": "2"}, {"steamid": "3"}, {"steamid": "4"}]}}
+            return {"response": {"game_count": 1219, "games": [{"playtime_forever": 90}, {"playtime_forever": 30}]}}
+        with open(os.path.join(self.tmp, "steam_profile.json"), "w") as f:
+            json.dump({"sid": self.SID, "level": 108}, f)
+        with mock.patch.object(APP, "_sreq", sreq):
+            p = APP.steam_profile_fetch()
+        self.assertEqual((p["level"], p["games"], p["minutes"], p["name"]), (108, 1219, 120, "abukarar"))
+        self.assertEqual([f["name"] for f in p["friends"] if f["sid"] != self.SID], ["Zed", "Bob", "amy"])
+        self.assertNotIn("SECRET", open(os.path.join(self.tmp, "logs", "accounts.log"), encoding="utf-8").read())
+        self.assertNotIn("SECRET", open(os.path.join(self.tmp, "steam_profile.json")).read())
+        n = APP.steam_profile_numbers(p, now=1400000000 + 31556952 * 12.6)
+        self.assertEqual((n["age"], n["games"], n["hours"]), ("12.6 سنة", "1,219", "2 س"))
+        self.assertEqual(APP.steam_profile_numbers({}), {"age": "—", "games": "—", "hours": "—", "friends": "—"})
+
+    def test_nothing_arrived_is_an_error(self):
+        with mock.patch.object(APP, "_sreq", mock.Mock(side_effect=OSError("net"))):
+            self.assertRaises(APP.StoreError, APP.steam_profile_fetch)
+
+
 class SteamCovers(unittest.TestCase):
     """غلاف ألعاب ستيم الحديثة في مسار خاص: الرابط الثابت يعيد 404 (DRAGON QUEST VII Reimagined)."""
     G = {"key": "steam:2499860", "store": "steam", "id": "2499860", "image": None}
