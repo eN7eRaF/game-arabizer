@@ -1070,6 +1070,7 @@ def drive():
                 return big_.copy()
         vf_ = _Frame()
         if vf_ is not None:
+            st_ = w.game_stage  # الصفحة قد بُنيت من جديد أثناء جولة الإعدادات: المعرض القديم محذوف (ويندوز، 5.157.0)
             art_ = st_.art
             st_.playing_video, art_.fast = True, True
             t0_ = time.perf_counter()
@@ -2521,7 +2522,10 @@ def drive():
         assert line_px(190) == "#3a3b3e", line_px(190)
         ln.set_waiting(False)
         ln.setValue(100)
-        yield 900
+        for _ in range(12):  # الحركة 0.9 ثانية على جهاز سريع؛ مشغّل الماك في GitHub يتأخر أحياناً (5.157.0)
+            yield 300
+            if line_px(10) == "#8ccb9b":
+                break
         assert line_px(10) == "#8ccb9b", "الاكتمال ليس أخضر: " + line_px(10)
         ln.close()
         app_mod.lib_set(rpgm, last_played=time.time())  # بطاقة «آخر ما لعبت»
