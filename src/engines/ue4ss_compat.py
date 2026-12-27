@@ -111,10 +111,9 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
     new = ue4ss_vtable_layout(ver, extra)
     if old is not None and old not in [ue4ss_vtable_layout(ver, n) for n in range(1, 9)]:
         return 0  # ملف وضعه اللاعب أو حزمة أخرى: لا يُستبدل
+    _record_installed(root, [os.path.relpath(ini, root)])  # حتى لو كان مطابقاً من قبل: «استرجاع الأصل» يزيله
     if old == new:
         return extra
-    if old is None:
-        _record_installed(root, [os.path.relpath(ini, root)])
     _write_text(ini, new)  # بلا تعليقات ولا أقسام زائدة: هكذا جُرّب على اللعبة
     log("Unreal %s: محرك هذه اللعبة معدّل (ProcessEvent في الخانة %d لا %d) — كُتب VTableLayout.ini لـ UE4SS"
         % (ver, slot, UE_VTABLE_STOCK[ver][0]))

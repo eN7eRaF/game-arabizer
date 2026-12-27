@@ -173,3 +173,61 @@ def ue_fonts_readable(root):
                 break
         _UE_FONTS_READABLE[root] = ok
     return _UE_FONTS_READABLE[root]
+
+
+_UE_FONTS_JOBS = {}  # اللعبة ← {"running", "retry" (وقت أقرب محاولة بعد فشل), "seen" (بصمة fonts.txt المعالجة)}
+UE_FONTS_RETRY = 300
+
+
+def ue_fonts_log(root, text):
+    """سطر في logs/unreal_fonts.log (يدخل التقرير): ماذا حدث لخطوط هذه اللعبة ولماذا."""
+    try:
+        p = os.path.join(CACHE_DIR, "logs", "unreal_fonts.log")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("[%s] %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(root.rstrip("/\\")), text))
+    except OSError:
+        pass
+
+
+def ue_live_fonts_kick(root, mod_dir):
+    """يبدأ بناء أرشيف الخطوط في خيط خاص إن تغيّر fonts.txt، ولا ينتظره: حلقة الترجمة لا تتوقف على تنزيل أو تثبيت.
+    الفشل يُكتب بسببه في السجل ويُعاد بعد UE_FONTS_RETRY ثانية لا في كل دورة. يعيد True إن بدأ بناءً الآن."""
+    import threading
+    import traceback
+    try:
+        st_ = os.stat(os.path.join(mod_dir, "fonts.txt"))
+    except OSError:
+        return False
+    seen = (st_.st_mtime_ns, st_.st_size, (lib_get(root) or {}).get("ue_font"))
+    job = _UE_FONTS_JOBS.setdefault(root, {"running": False, "retry": 0, "seen": None})
+    if job["running"] or job["seen"] == seen or time.time() < job["retry"]:
+        return False
+    job["running"] = True
+
+    def run():
+        try:
+            ue_live_fonts_pak(root, mod_dir, lambda m: ue_fonts_log(root, m))
+            job["seen"] = seen
+        except Exception as ex:  # noqa — بلا إنترنت، بلا fontTools، قرص ممتلئ…: السبب في السجل
+            job["retry"] = time.time() + UE_FONTS_RETRY
+            ue_fonts_log(root, "تعذر بناء أرشيف الخط العربي: %s\n%s" % (friendly_error(ex), traceback.format_exc()))
+        finally:
+            job["running"] = False
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def ue_game_font_prefetch(root, log=print):
+    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لا تُقرأ أرشيفاتها، حيث يرى اللاعب التقدم
+    والخطأ، فلا يبقى لوقت اللعب إلا البناء."""
+    if ue_fonts_readable(root):
+        return
+    kind = (lib_get(root) or {}).get("ue_font")
+    kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
+    try:
+        ue_game_font(kind, 600, log)
+        log("Unreal: خط %s جاهز — يوضع مكان خطوط اللعبة بعد أول تشغيل لها" % UE_GAME_FONTS[kind]["title"])
+    except Exception as ex:  # noqa
+        log("Unreal: تعذر تجهيز الخط العربي (%s) — النص العربي سيظهر فارغاً حتى يُحل" % friendly_error(ex))
+        ue_fonts_log(root, "تعذر تجهيز الخط: %s" % friendly_error(ex))
