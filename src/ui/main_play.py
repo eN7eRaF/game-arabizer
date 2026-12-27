@@ -868,10 +868,9 @@ def steam_prewarm(self, p):
 
     def job():
         try:
-            if NEED_STEAMWIN in plan_launch(e)["needs"] and steamwin_prewarm(e, slog):
-                note = "prewarm %s" % e["appid"]
-            else:
+            if NEED_STEAMWIN not in plan_launch(e)["needs"]:
                 return
+            note = "prewarm %s: %s" % (e["appid"], steamwin_prewarm(e, slog))
         except Exception as ex:  # noqa — التجهيز المسبق لا يمنع شيئاً: «العب» يبدأ ستيم بنفسه
             note = "prewarm failed: %s" % ex
         try:
@@ -913,6 +912,7 @@ def steamwin_play(self, p):
         self.resolve_need(p, "NEED_GRAPHICS:dxmt")
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
+    self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
     if self.game_path == p:  # الزر يقول ما يفعله ستيم الآن (يبدأ، يتصل، يزامن الحفظ…) حتى تبدأ اللعبة
         self.set_play_state(p, "starting")
 
@@ -940,6 +940,7 @@ def steamwin_play(self, p):
             err = friendly_error(ex)
 
         def done():
+            self.launching = self.launching - {p}
             if err:
                 if self.game_path == p:
                     self.set_play_state(p, "idle")

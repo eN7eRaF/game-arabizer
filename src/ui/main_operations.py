@@ -907,7 +907,8 @@ def play_step(self, p, text):
     for name in ("game_play", "big_play"):
         b = getattr(self, name, None)
         try:
-            if b is not None and not b.isEnabled():  # معطَّل = «جاري التشغيل»
+            if b is not None and p in getattr(self, "launching", ()):
+                b.setEnabled(False)
                 b.setText(" %s…" % text if name == "big_play" else "%s…" % text)
         except RuntimeError:
             pass
@@ -1255,8 +1256,9 @@ def play_or_end(self, p):
     if how.get("kind") in ("gamehub", "steam"):
         QtCore.QTimer.singleShot(4000, lambda: self.watch_external(p))
     else:
-        QtCore.QTimer.singleShot(6000, lambda: p not in self.running and self.game_path == p
-                                 and self.set_play_state(p, "idle"))
+        # تشغيل ما زال جارياً (ستيم لويندوز يبدأ ثم يشغّل اللعبة: 15–60 ثانية) يبقى «جاري التشغيل» بخطواته
+        QtCore.QTimer.singleShot(6000, lambda: p not in self.running and p not in getattr(self, "launching", ())
+                                 and self.game_path == p and self.set_play_state(p, "idle"))
 
 def sync_running(self, p):
     """تحديث أزرار التشغيل في المكتبة وصفحة اللعبة."""

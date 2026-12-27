@@ -1707,18 +1707,21 @@ def _ue_crash_dirs(root):
     return out
 
 
-def ue_crash_reporter_seen(root, since):
-    """هل شغّلت اللعبة نافذة تقرير الأعطال (CrashReportClient.exe) في تشغيل بعد since؟ من سجل تشغيلها عندنا.
-    سجلها الخاص (تشغيل مباشر) كله لها، فيكفي أنه كُتب بعد since. سجل ستيم المدمج مشترك بين الألعاب وبلا توقيت
-    ويتراكم: يُحسب التوقف فقط بعد علامة تشغيل هذه اللعبة التي نكتبها (steamwin_launch) ووقتها بعد since.
-    5.151.3 قرأ ذيل السجل كله، فبقي توقفان قديمان يوقفان الإضافة في كل تشغيل بعد إعادة تثبيتها.
+def ue_crash_reporter_runs(root, since):
+    """تشغيلات بعد since شغّلت فيها اللعبة نافذة تقرير الأعطال (CrashReportClient.exe)، من سجل تشغيلها عندنا:
+    قائمة {"launch": وقت بدء التشغيلة أو None، "crash": وقت التوقف أو None}.
+    سجلها الخاص (تشغيل مباشر) كله لها، فيكفي أنه كُتب بعد since، وآخر كتابة فيه وقت التوقف. سجل ستيم المدمج مشترك
+    بين الألعاب وبلا توقيت ويتراكم: يُحسب التوقف فقط بعد علامة تشغيل هذه اللعبة التي نكتبها (steamwin_launch) ووقتها
+    بعد since. 5.151.3 قرأ ذيل السجل كله، فبقي توقفان قديمان يوقفان الإضافة في كل تشغيل بعد إعادة تثبيتها.
     بعض الألعاب لا تكتب مجلد Saved/Crashes حيث نبحث (DRAGON QUEST III HD-2D)، فهذا دليلها."""
     name = os.path.basename(os.path.abspath(root).rstrip(os.sep))
     logs = os.path.join(CACHE_DIR, "logs")
+    runs = []
     for fn, shared in (("builtin_%s.log" % re.sub(r"\W+", "_", name)[:60], False), ("steamwin.log", True)):
         fp = os.path.join(logs, fn)
         try:
-            if os.path.getmtime(fp) <= since:
+            written = os.path.getmtime(fp)
+            if written <= since:
                 continue
             with open(fp, "rb") as f:
                 f.seek(0, 2)
@@ -1726,14 +1729,41 @@ def ue_crash_reporter_seen(root, since):
                 tail = f.read().decode("utf-8", "replace").lower()
         except OSError:
             continue
-        mine = not shared
+        mine, launch, counted = not shared, None, False
         for ln in tail.splitlines():
             if ln.startswith("[arabizer] applaunch "):
                 m = re.match(r"\[arabizer\] applaunch \S+ (.*) @(\d+)\s*$", ln)
                 mine = bool(m) and m.group(1) == name.lower() and int(m.group(2)) > since
-            elif mine and "crashreportclient.exe" in ln:
-                return True
-    return False
+                launch, counted = (int(m.group(2)) if mine else None), False
+            elif mine and not counted and "crashreportclient.exe" in ln:
+                counted = True
+                runs.append({"launch": launch, "crash": None if shared else written})
+    return runs
+
+
+UE_LIVE_HEALTHY_SECS = 60  # توقف البدء مع UE4SS يحدث في ثوانٍ من تحميله
+
+
+def _ue_live_ran_healthy(ue4ss_dir, mod_dir, run):
+    """هل عملت اللعبة مع الإضافة UE_LIVE_HEALTHY_SECS على الأقل في التشغيلة التي توقفت؟ عندها التوقف ليس توقف بدء
+    (غالباً عند إغلاق اللعبة)، ولا تُوقف الإضافة. البدء: كتابة UE4SS.log (عند تحميل UE4SS). النهاية: وقت التوقف إن
+    عُرف، وإلا آخر ما كتبته الإضافة نفسها (النصوص الجديدة، الجداول، الخطوط)."""
+    try:
+        start = os.path.getmtime(os.path.join(ue4ss_dir, "UE4SS.log"))
+    except OSError:
+        return False
+    if run.get("launch") and start < run["launch"] - 5:
+        return False  # UE4SS لم يُحمَّل في هذه التشغيلة: سجله من تشغيلة أقدم
+    end = run.get("crash")
+    if not end:
+        seen = []
+        for n in ("missing.txt", "tables.tsv", "fonts.txt"):
+            try:
+                seen.append(os.path.getmtime(os.path.join(mod_dir, n)))
+            except OSError:
+                pass
+        end = max(seen) if seen else 0
+    return end - start >= UE_LIVE_HEALTHY_SECS
 
 
 def live_plugin_loaded(engine, root, since):
@@ -1838,20 +1868,39 @@ def ue_live_crash_guard(root, log=lambda m: None):
         if not os.path.isfile(lua):
             lua = os.path.join(b, "Mods", UE_LIVE_MOD, "Scripts", "main.lua")
         proxy = os.path.join(b, "dwmapi.dll")
-        if not (os.path.isfile(lua) and os.path.isfile(proxy)):
+        e = lib_get(root) or {}
+        # أوقفها الحارس من قبل (لا اللاعب بيده): يُراجَع قراره بالدليل نفسه
+        stopped = e.get("ue4ss_crash") if os.path.isfile(proxy + ".arabizer-off") and not e.get("ue4ss_off") else None
+        if not os.path.isfile(lua) or not (os.path.isfile(proxy) or stopped):
             continue
         since = os.path.getmtime(lua) - 5
-        crashed = []
+        runs = []
         for cd in _ue_crash_dirs(root):
             try:
                 for n in os.listdir(cd):
                     fp = os.path.join(cd, n)
                     if os.path.isdir(fp) and os.path.getmtime(fp) > since:
-                        crashed.append(fp)
+                        runs.append({"launch": None, "crash": os.path.getmtime(fp)})
             except OSError:
                 pass
-        if not crashed and not ue_crash_reporter_seen(root, since):
+        runs += ue_crash_reporter_runs(root, since)
+        if stopped:  # ما بعد الإيقاف تشغيلات بلا الإضافة: ليست دليلاً عليها ولا لها
+            runs = [r for r in runs if (r["launch"] or r["crash"] or 0) <= stopped]
+        mod_dir = os.path.dirname(os.path.dirname(lua))
+        healthy = bool(runs) and all(_ue_live_ran_healthy(d, mod_dir, r) for r in runs)
+        if stopped:
+            # 5.156.0 أوقف الإضافة لتوقف عند إغلاق اللعبة بعد لعب سليم (جهاز المستخدم)، و«إعادة التعريب» لا تثبّت
+            # إضافة «أوقفت اللعبة من قبل»: تعود هنا وحدها.
+            if healthy:
+                try:
+                    os.replace(proxy + ".arabizer-off", proxy)
+                    lib_set(root, ue4ss_crash=None)
+                    log("Unreal: إضافة الترجمة أُوقفت بعد توقف عند إغلاق اللعبة لا عند بدئها — أُعيدت")
+                except OSError as ex:
+                    log("تعذّر إعادة UE4SS: %s" % ex)
             return False
+        if not runs or healthy:
+            return False  # لا توقف، أو لعبة عملت مع الإضافة ثم توقفت (عند الخروج غالباً): ليست ما يمنعها من العمل
         try:
             os.replace(proxy, proxy + ".arabizer-off")  # بلا هذا الملف لا يُحمَّل UE4SS (يُعاد بإعادة التعريب)
         except OSError as e:
