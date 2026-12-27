@@ -1032,16 +1032,25 @@ local function want(s)
     return true
 end
 
+-- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
+-- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
+local tsvRev = nil
 local function loadTsv()
+    local rev = ""
+    local r = io.open(DIR .. "/ar.rev", "rb")
+    if r then rev = r:read("*a") or "" r:close() end
     local f = io.open(TSV, "rb")
     if not f then return end
     local n = f:seek("end")
-    if n == tsvLen then f:close() return end
-    f:seek("set", 0)
+    if n == tsvLen and rev == tsvRev then f:close() return end
+    local from = (rev == tsvRev and tsvLen > 0 and n > tsvLen) and tsvLen or 0
+    f:seek("set", from)
     local data = f:read("*a") or ""
     f:close()
-    tsvLen = n
-    for line in data:gmatch("[^\n]+") do
+    local last = data:match(".*()\n") -- سطر لم تكتمل كتابته بعد يُترك للمرة القادمة
+    if not last then return end
+    tsvLen, tsvRev = from + last, rev
+    for line in data:sub(1, last):gmatch("[^\n]+") do
         local a, b = line:match("^(.-)\t(.*)$")
         if a and b then
             cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
@@ -1207,6 +1216,64 @@ local function pass()
     end
 end
 
+-- نصوص اللعبة من جداول بياناتها (DataTable) المحمّلة في الذاكرة تُكتب في tables.tsv: البرنامج يترجمها قبل أن
+-- تظهر، ويعرضها في المحرر. اللعبة هي التي حمّلتها وفكّتها؛ نقرأ الأعمدة النصية فقط بدالة المحرك نفسها
+-- (GetDataTableColumnAsString). عمود واحد في كل مرة فلا تتوقف اللعبة، والجدول الجديد (حوار مدينة دُخلت للتو)
+-- يُلتقط في البحث التالي. قراءة الصفوف بأسمائها (GetDataTableRowNames) تُسقط اللعبة مع UE4SS 3.0.1: لا تُستعمل.
+local tlib, tdone, tqueue, tableFile = nil, {}, {}, DIR .. "/tables.tsv"
+do
+    local f = io.open(tableFile, "wb") -- لكل تشغيل ملفه: الجداول تُحمَّل من جديد
+    if f then f:close() end
+end
+local function tablesFind()
+    tlib = tlib or StaticFindObject("/Script/Engine.Default__DataTableFunctionLibrary")
+    if not tlib or not tlib:IsValid() then return end
+    local all = FindAllOf("DataTable")
+    if not all then return end
+    for _, t in ipairs(all) do
+        local ok, name = pcall(function() return t:GetFullName():match("%S+$") end)
+        if ok and name and not tdone[name] then
+            tdone[name] = true
+            local cols = {}
+            pcall(function()
+                t.RowStruct:ForEachProperty(function(p)
+                    local ty = p:GetClass():GetFName():ToString()
+                    if ty == "StrProperty" or ty == "TextProperty" then cols[#cols + 1] = p:GetFName():ToString() end
+                end)
+            end)
+            if #cols > 0 then tqueue[#tqueue + 1] = { t, name:match("([^%./]+)$") or name, cols } end
+        end
+    end
+end
+local function tablesStep()
+    local job = tqueue[1]
+    if not job then return end
+    local t, name, cols = job[1], job[2], job[3]
+    local col = table.remove(cols)
+    if #cols == 0 then table.remove(tqueue, 1) end
+    if not t:IsValid() then return end
+    local rows = tlib:GetDataTableColumnAsString(t, FName(col))
+    if type(rows) ~= "table" then return end
+    local out, n = {}, 0
+    for _, v in ipairs(rows) do
+        local ok, s = pcall(function() return v:get():ToString() end)
+        if ok and type(s) == "string" and s:find("%a%a") then
+            n = n + 1
+            out[n] = name .. "\t" .. col .. "\t" .. s:gsub("[\\\n\t\r]", ESC)
+        end
+    end
+    if n > 0 then
+        local f = io.open(tableFile, "ab")
+        if f then f:write(table.concat(out, "\n") .. "\n") f:close() end
+    end
+end
+local lastTables, lastStep = -100, 0
+local function tablesPass(now)
+    if PORT == 1 then return end
+    if now - lastTables > 30 then lastTables = now pcall(tablesFind) return end
+    if tqueue[1] and now - lastStep > 0.05 then lastStep = now pcall(tablesStep) end
+end
+
 -- لا خطاف على SetText: UE4SS 3.0.1 لا يقرأ وسيط FText في الخطاف («push_textproperty: GetParam is not supported»)
 -- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. المراجعة على خيط اللعبة هي التي تعمل. طلب واحد في الطابور في
 -- كل وقت: لا تتراكم الطلبات إن تأخر خيط اللعبة.
@@ -1216,6 +1283,7 @@ LoopAsync(4, function()
     busy = true
     ExecuteInGameThread(function()
         pcall(pass)
+        pcall(tablesPass, os.clock())
         busy = false
     end)
     return false
@@ -1805,6 +1873,7 @@ def ue_live_tsv_repair(tsv, keep=()):
             with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
                 f.write("\n".join(out))
             os.replace(tsv + ".tmp", tsv)
+            ue_tsv_rev(tsv)
         return n
 
 
@@ -1812,7 +1881,7 @@ def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(6)
-    offs, dirs, repaired = {}, {}, set()
+    offs, dirs, repaired, tables = {}, {}, set(), {}
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -1826,6 +1895,10 @@ def ue_live_loop(live, stop=None):
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
                     if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
                         ue_live_fonts_kick(root, md)
+                    try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
+                        ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
+                    except Exception:  # noqa
+                        pass
                     try:
                         size = os.path.getsize(miss)
                     except OSError:

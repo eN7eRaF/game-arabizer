@@ -19,6 +19,105 @@ def _ue_tsv_rows(tsv):
     return out
 
 
+def ue_tsv_rev(tsv):
+    """بعد إعادة كتابة ar.tsv (لا الإضافة إليه): الإضافة داخل اللعبة تقرأ منه ما أُضيف فقط، وتغيُّر ar.rev يجعلها
+    تقرؤه كله."""
+    try:
+        _write_text(os.path.join(os.path.dirname(tsv), "ar.rev"), str(time.time_ns()))
+    except OSError:
+        pass
+
+
+# جداول اللعبة فيها نصوص كل لغاتها: اسم الجدول أو العمود يحمل اللغة (GOP_Text_Noun_FRENCH، Name_DE). نترجم من لغة
+# المصدر فقط؛ وجداول المطوّر (Debug) ليست مما يراه اللاعب، وأسماء فريق العمل (StaffRoll، Credits) لا تُترجم.
+_UE_LANG_WORDS = ("french", "german", "italian", "spanish", "japanese", "korean", "chinese", "taiwan", "russian",
+                  "portuguese", "polish", "turkish", "arabic", "thai", "dutch", "debug", "staffroll", "credits")
+_UE_LANG_CODES = {"fr", "de", "it", "es", "ja", "jp", "ko", "kr", "zh", "cn", "tw", "ru", "pt", "pl", "tr", "th", "nl"}
+_UE_WORDS = re.compile(r"[A-Za-z\u00C0-\u024F'’,.!?] [A-Za-z\u00C0-\u024F]")
+_UE_LOCTEXT = re.compile(r'^(?:NS)?LOCTEXT\(.*"((?:[^"\\]|\\.)*)"\)$|^INVTEXT\("((?:[^"\\]|\\.)*)"\)$', re.S)
+
+
+def _ue_other_language(name):
+    for tok in re.split(r"[^A-Za-z]+", name or ""):
+        low = tok.lower()
+        if low in _UE_LANG_CODES and tok.isupper() or any(w in low for w in _UE_LANG_WORDS):
+            return True
+    return False
+
+
+def ue_live_table_texts(mod_dir):
+    """نصوص جداول اللعبة التي كتبتها الإضافة في tables.tsv، مما يُترجم كما هو: بلغة المصدر، يراه اللاعب، وبلا رموز
+    اللعبة (<6>…<9>، {0}): النص ذو الرموز لا يطابق ما يُعرض على الشاشة ويُعالَج جملةً."""
+    try:
+        with open(os.path.join(mod_dir, "tables.tsv"), encoding="utf-8", errors="replace", newline="") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return []
+    cols = {}
+    for ln in lines:
+        p = ln.split("\t", 2)
+        if len(p) == 3:
+            cols.setdefault((p[0], p[1]), []).append(p[2])
+    out, seen = [], set()
+    for (table, col), vals in cols.items():
+        if _ue_other_language(table) or _ue_other_language(col):
+            continue
+        # عمود معرّفات لا كلام (ATTACK، MS_Atc_SlashHit_01، WeaponHit، مسارات): الجداول تحمل منها أكثر مما تحمل
+        # نصوصاً. المعرّف لا مسافة فيه بين كلمتين؛ عمود الكلام فيه منها العُشر على الأقل حتى لو كان أسماء (Iron Claws)
+        vals = [_ue_unesc(v.rstrip("\r")) for v in vals]
+        bare = [x for x in (re.sub(r"<[^<>]*>|\{[^{}]*\}", "", v).strip() for v in vals) if re.search("[A-Za-z]", x)]
+        if sum(1 for v in bare if _UE_WORDS.search(v)) * 10 < len(bare):
+            continue
+        for s in vals:
+            m = _UE_LOCTEXT.match(s)
+            if m:
+                s = (m.group(1) or m.group(2) or "").replace('\\"', '"')
+            if s in seen or "<" in s or "{" in s or not looks_translatable(s) or len(s) >= 4000:
+                continue
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def ue_live_tables_step(live, mod_dir, mode, state):
+    """دورة من الترجمة المسبقة لنصوص الجداول: الجديد في tables.tsv يدخل صف الترجمة الخلفية مرة، وما اكتملت
+    ترجمته يُكتب في ar.tsv. state يحفظ حجم الملف المقروء وما ينتظر. يعيد عدد ما كُتب الآن."""
+    tsv = os.path.join(mod_dir, "ar.tsv")
+    try:
+        size = os.path.getsize(os.path.join(mod_dir, "tables.tsv"))
+    except OSError:
+        return 0
+    if size != state.get("size"):
+        state["size"] = size
+        have = {k for k, _ in _ue_tsv_rows(tsv)}
+        asked = state.setdefault("asked", set())
+        new = [s for s in ue_live_table_texts(mod_dir) if s not in have and s not in asked]
+        asked.update(new)
+        state.setdefault("wait", []).extend(new)
+        if new:
+            live.prefill(new)
+    wait = state.get("wait") or []
+    if not wait:
+        return 0
+    done, left = [], []
+    for s in wait:
+        out = live.peek(s, mode, 0)
+        if out is None:
+            left.append(s)
+        elif out != s:
+            done.append((s, out))
+    state["wait"] = left
+    if not done:
+        return 0
+    with _UE_TSV_LOCK:
+        now = {k for k, _ in _ue_tsv_rows(tsv)}
+        rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(o)) for s, o in done if s not in now]
+        if rows:
+            with open(tsv, "a", encoding="utf-8", newline="") as f:
+                f.writelines(rows)
+    return len(rows)
+
+
 def ue_live_load(root):
     """(النصوص بترتيب ظهورها في اللعبة، {النص: ترجمته المنطقية}) من كل مجلدات الإضافة."""
     mode = (lib_get(root) or {}).get("ar_mode")
@@ -38,6 +137,10 @@ def ue_live_load(root):
         for ln in asked:
             k = _ue_unesc(ln.rstrip("\r"))
             if k and k not in mem and looks_translatable(k):
+                keys.append(k)
+                mem[k] = ""
+        for k in ue_live_table_texts(md):  # نصوص جداول اللعبة التي لم تظهر على الشاشة بعد
+            if k not in mem:
                 keys.append(k)
                 mem[k] = ""
     return keys, {k: v for k, v in mem.items() if v}
@@ -69,6 +172,7 @@ def ue_live_save(root, memory, log=print):
                 with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
                     f.writelines("%s\t%s\n" % (_ue_esc(k), _ue_esc(v)) for k, v in rows)
                 os.replace(tsv + ".tmp", tsv)
+                ue_tsv_rev(tsv)
             n += ch
     try:
         live_memory_add({k: v for k, v in memory.items() if v})  # فلا تعيد الترجمة أثناء اللعب ما عدّله اللاعب

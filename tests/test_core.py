@@ -919,6 +919,70 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual(APP._live_memory().get("Yes"), "أجل")  # فلا تعيد الترجمة أثناء اللعب ما عدّله
         self.assertEqual(APP.ue_live_load(game)[1]["New Game"], "لعبة Frizzجديدة")
 
+    def test_table_texts_are_translated_before_they_are_shown(self):
+        """نصوص جداول اللعبة (tables.tsv) تُترجم في الخلفية وتُكتب في ar.tsv قبل أن تعرضها اللعبة، فلا يظهر الأصل
+        أول مرة. لغات اللعبة الأخرى وجداول المطوّر والنصوص ذات الرموز (تُعالَج جملةً لاحقاً) لا تُرسل."""
+        game, md = self._live_game("ue-live-tables")
+        with open(os.path.join(md, "tables.tsv"), "w", encoding="utf-8", newline="") as f:
+            f.write("GOP_Text_Common\tText\tPlay Dumb\n"
+                    "GOP_Text_Common\tText\tYour data is corrupted.\\nIt will be reset.\n"
+                    "GOP_Text_Common\tText\tPlay Dumb\n"
+                    "GOP_Text_Noun_FRENCH\tSinglarNoun_M\tcarte du continent\n"
+                    "GOP_Text_Noun_ENGLISH\tListNoun\tContinental Map\n"
+                    "GOP_Names\tName_DE\tLandkarte\n"
+                    "GOP_Text_DebugMenu\tText\tSpawn monster\n"
+                    "GOP_Text_Information\tText\tSelect <6>Tactics<9> from the menu\n"
+                    "GOP_Text_FieldMenu\tText\t{0} gold coins\n"
+                    "GOP_Event\tEventID\tEV_TOWN_01\n"
+                    "GOP_Effect\tPath\t/Game/Effects/Fire.Fire\n")
+        texts = APP.ue_live_table_texts(md)
+        self.assertEqual(texts, ["Play Dumb", "Your data is corrupted.\nIt will be reset.", "Continental Map"])
+
+        class Live:
+            asked = []
+
+            def prefill(self, t):
+                self.asked += list(t)
+
+            def peek(self, s, mode, wrap=0):
+                return {"Play Dumb": "تظاهر بالغباء", "Continental Map": "خريطة القارة"}.get(s)
+        st = {}
+        with open(os.path.join(md, "ar.tsv"), "w", encoding="utf-8", newline="") as f:
+            f.write("Continental Map\tخريطة\n")  # تُرجم من قبل: لا يُطلب ولا يُكتب ثانية
+        n = APP.ue_live_tables_step(Live(), md, "none", st)
+        self.assertEqual(Live.asked, ["Play Dumb", "Your data is corrupted.\nIt will be reset."])
+        self.assertEqual(n, 1)
+        rows = open(os.path.join(md, "ar.tsv"), encoding="utf-8", newline="").read()
+        self.assertEqual(rows, "Continental Map\tخريطة\nPlay Dumb\tتظاهر بالغباء\n")
+        self.assertEqual(APP.ue_live_tables_step(Live(), md, "none", st), 0)  # الباقي لم يُترجم بعد: ينتظر
+        self.assertEqual(len(Live.asked), 2)  # ولا يُطلب ثانية
+        keys, mem = APP.ue_live_load(game)  # والمحرر يعرض نصوص الجداول كلها، ما تُرجم وما لم يُترجم
+        self.assertEqual(keys, ["Continental Map", "Play Dumb", "Your data is corrupted.\nIt will be reset."])
+
+    def test_live_server_answers_without_waiting_when_asked_to_peek(self):
+        srv = APP.LiveServer(lambda: None)
+        srv.memory.clear()
+        srv.memory["Play Dumb"] = "تظاهر بالغباء"
+        self.assertEqual(srv.peek("Play Dumb", "none"), "تظاهر بالغباء")
+        t0 = time.time()
+        self.assertIsNone(srv.peek("Not translated yet", "none"))
+        self.assertLess(time.time() - t0, 0.5)
+        self.assertNotIn("Not translated yet", srv.inflight)  # السؤال لا يضع النص في صف الترجمة
+
+    def test_rewriting_the_live_translations_tells_the_game_to_reread(self):
+        game, md = self._live_game("ue-live-rev")
+        tsv = os.path.join(md, "ar.tsv")
+        with open(tsv, "w", encoding="utf-8", newline="") as f:
+            f.write("Yes\tنعم\nFrizz\tفrizz\n")
+        self.assertFalse(os.path.exists(os.path.join(md, "ar.rev")))
+        self.assertEqual(APP.ue_live_tsv_repair(tsv), 1)
+        r1 = open(os.path.join(md, "ar.rev")).read()
+        self.assertTrue(r1)
+        time.sleep(0.01)
+        with mock.patch.object(APP, "live_memory_add", lambda m: None):
+            APP.ue_live_save(game, {"Yes": "أجل"}, lambda m: None)
+        self.assertNotEqual(open(os.path.join(md, "ar.rev")).read(), r1)
+
     def test_copyright_signs_are_in_the_replacement_font(self):
         """«℗ SUGIYAMA KOBO» ظهرت بلا علامتها في الشاشة الرئيسية: الخط العربي لا يحملها."""
         for cp in (0x2117, 0x00A9, 0x00AE, 0x2122):
@@ -970,6 +1034,29 @@ class ProtonOverride(unittest.TestCase):
         local row = obj("CanvasPanel", { parent = col, n = siblings or 1, Slot = obj("VerticalBoxSlot", { HorizontalAlignment = 0 }) })
         return text("RichTextBlock", s, canvas_slot(0, 600), row)
     end
+    -- جدول بيانات: أعمدة بأنواعها وقيمها، ودالة المحرك التي تعيد عموداً كاملاً
+    COLREADS = 0
+    function FName(s) return s end
+    function datatable(name, cols)
+        local props = {}
+        for cname, c in pairs(cols) do
+            props[#props + 1] = { GetFName = function() return { ToString = function() return cname end } end,
+                GetClass = function() return { GetFName = function() return { ToString = function() return c.type end } end } end }
+        end
+        table.sort(props, function(x, y) return x.GetFName().ToString() < y.GetFName().ToString() end)
+        local t = obj("DataTable", { cols = cols, RowStruct = { ForEachProperty = function(self, f) for _, p in ipairs(props) do f(p) end end } })
+        t.GetFullName = function() return "DataTable /Game/Data/" .. name .. "." .. name end
+        WIDGETS[#WIDGETS + 1] = t
+        return t
+    end
+    function StaticFindObject(path)
+        return obj("DataTableFunctionLibrary", { GetDataTableColumnAsString = function(self, t, col)
+            COLREADS = COLREADS + 1
+            local out = {}
+            for i, v in ipairs(t.cols[col].values) do out[i] = { get = function() return { ToString = function() return v end } end } end
+            return out
+        end })
+    end
     function run(dt) NOW = NOW + dt for _, f in ipairs(LOOPS) do f() end end
     function born(w) for _, f in ipairs(NEWOBJ) do f(w) end end
     """
@@ -1018,6 +1105,65 @@ class ProtonOverride(unittest.TestCase):
         run(0.2)
         self.assertIn("New Game", open(os.path.join(d, "missing.txt"), encoding="utf-8").read())
 
+    def test_live_mod_writes_the_game_text_tables(self):
+        """طلب المستخدم (DRAGON QUEST III): نصوص اللعبة في جداول بيانات محمّلة في الذاكرة (40 جدولاً هناك). الإضافة
+        تكتب أعمدتها النصية في tables.tsv، عموداً في كل مرة، والجدول يُكتب مرة واحدة، وما حُمّل لاحقاً يُلتقط."""
+        lua, d, src = self._lua_mod("ue-lua-tables", "")
+        lua.execute("""datatable("GOP_Text_Common", { Text = { type = "StrProperty", values = { "Yes", "", "Line one\\nLine two", "123" } },
+                                                    Id = { type = "NameProperty", values = { "A", "B", "C", "D" } },
+                                                    Help = { type = "TextProperty", values = { "Press any key" } } })
+                       datatable("GOP_Sound", { Volume = { type = "FloatProperty", values = { 1 } } })""")
+        lua.execute(src)
+        run = lua.eval("run")
+        for _ in range(8):
+            run(0.06)
+        rows = open(os.path.join(d, "tables.tsv"), encoding="utf-8").read().split("\n")
+        self.assertEqual(sorted(r for r in rows if r), ["GOP_Text_Common\tHelp\tPress any key",
+                                                         "GOP_Text_Common\tText\tLine one\\nLine two",
+                                                         "GOP_Text_Common\tText\tYes"])
+        self.assertEqual(lua.eval("COLREADS"), 2)  # الأعمدة النصية فقط، وكل عمود مرة
+        for _ in range(8):
+            run(0.06)
+        self.assertEqual(lua.eval("COLREADS"), 2)
+        lua.execute('datatable("GOP_Text_Talk_Town", { Text = { type = "StrProperty", values = { "Welcome to town" } } })')
+        run(31)
+        for _ in range(4):
+            run(0.06)
+        self.assertIn("GOP_Text_Talk_Town\tText\tWelcome to town", open(os.path.join(d, "tables.tsv"), encoding="utf-8").read())
+
+    def test_live_mod_reads_only_what_was_added_to_the_translations(self):
+        """الترجمة المسبقة تكبّر ar.tsv إلى آلاف الأسطر، وكل إضافة كانت تعيد قراءته كله داخل اللعبة. يُقرأ المضاف
+        فقط؛ وحين يعيد البرنامج كتابة الملف (المحرر) يغيّر ar.rev فيُقرأ كله."""
+        lua, d, src = self._lua_mod("ue-lua-incr", "Yes\tنعم\n")
+        a = lua.eval('text("TextBlock", "Yes")')
+        b = lua.eval('text("TextBlock", "No")')
+        reads = lua.eval("""(function()
+            local real, n = io.open, { bytes = 0 }
+            io.open = function(p, m)
+                local f = real(p, m)
+                if not f or not p:find("ar%.tsv$") then return f end
+                return { seek = function(_, ...) return f:seek(...) end, close = function() return f:close() end,
+                         read = function(_, ...) local s = f:read(...) n.bytes = n.bytes + #(s or "") return s end }
+            end
+            return n
+        end)()""")
+        lua.execute(src)
+        run = lua.eval("run")
+        run(0.5)
+        self.assertEqual(a.text, "نعم")
+        first = reads.bytes
+        with open(os.path.join(d, "ar.tsv"), "a", encoding="utf-8", newline="") as f:
+            f.write("No\tلا\nHalf line with no end")
+        run(0.5)
+        self.assertEqual(b.text, "لا")
+        self.assertLess(reads.bytes - first, 40)  # المضاف فقط، لا الملف كله
+        with open(os.path.join(d, "ar.tsv"), "w", encoding="utf-8", newline="") as f:
+            f.write("Yes\tأجل\nNo\tلا\n")  # المحرر أعاد كتابته (أقصر أو أطول) وغيّر ar.rev
+        _write(os.path.join(d, "ar.rev"), "2")
+        a.text = "Yes"
+        run(0.5)
+        self.assertEqual(a.text, "أجل")
+
     def test_arabic_line_reaches_the_right_edge_of_its_row(self):
         """جهاز المستخدم: «الحوارات تبدأ من نصف مربع الحوار». سطر الحوار مربع عرضه 600 مثبّت يساراً والإنجليزي يمتد
         خارجه؛ العربي حوذي إلى يمين الـ 600. يُمدّ إلى SizeBox الذي يحويه (1260). نص له جار في سطره لا يُمس."""
@@ -1058,6 +1204,13 @@ class ProtonOverride(unittest.TestCase):
             APP.lib_set(game, ue_font="cairo")  # اللاعب غيّر الخط: يُبنى من جديد
             self.assertTrue(APP.ue_live_fonts_pak(game, md, lambda m: None))
             self.assertIn(("cairo", 600), made)
+            # تشغيل آخر حمّلت فيه اللعبة خطاً واحداً فقط (ثم خطاً جديداً): ما عُرف من قبل يبقى، ولا بناء بلا جديد
+            _write(os.path.join(md, "fonts.txt"), "../../../Game/Content/UI/Font/Rodin-B.ufont\n")
+            self.assertFalse(APP.ue_live_fonts_pak(game, md, lambda m: None))
+            _write(os.path.join(md, "fonts.txt"), "../../../Game/Content/UI/Font/Plantin-Bold.ufont\n")
+            self.assertTrue(APP.ue_live_fonts_pak(game, md, lambda m: None))
+            p = APP.pak_open(os.path.join(paks, APP.UE_FONTS_PAK))
+            self.assertEqual(len(p["files"]), 3)
 
     def test_font_archive_is_built_off_the_translation_loop_and_failures_are_logged(self):
         """جهاز المستخدم 5.152.0: الأرشيف لم يُبنَ والترجمة تعمل، ولا أثر للسبب: البناء كان داخل حلقة الترجمة وأخطاؤه
