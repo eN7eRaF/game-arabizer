@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.158.0"
+VERSION = "5.159.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,18 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.159.1", "date": "2026-12-27", "items": [
+        "ألعاب ستيم الحديثة (مثل DRAGON QUEST VII Reimagined) كانت بلا غلاف في «المنصات» والتنزيلات",
+        "رقم الإصدار أسفل الشريط الجانبي ونص الإشعارات الطويلة كانا يُقصّان على الماك",
+    ]},
+    {"v": "5.159.0", "date": "2026-12-27", "items": [
+        "اللعبة تظهر في مكتبتك لحظة الضغط على «نزّل»، من أي متجر: غلافها واسمها، والغلاف يتلوّن من أسفله كلما تقدّم "
+        "التنزيل، وتحته شريط ذهبي بالنسبة والسرعة والوقت الباقي",
+        "ضغطة على بطاقتها تفتح صفحتها بصورها ووصفها، وفيها شريط التنزيل وأزرار الإيقاف والاستئناف والإلغاء. وحين يكتمل "
+        "التنزيل تصير صفحة اللعبة المعتادة",
+        "التنزيل الموقوف أو المتعذّر يبقى في المكتبة بنسبته وسببه، والملغى يختفي",
+        "عند اكتمال التنزيل يظهر على الغلاف زر «عرّب الآن»",
+    ]},
     {"v": "5.158.0", "date": "2026-12-27", "items": [
         "حساب ستيم في «المنصات» كان ينتهي بعد يوم من الدخول وتتوقف قائمة ألعابك عن التجدد. السبب أن البرنامج يجدد الدخول بطريقة يرفضها ستيم. صار يجدده كما يفعل المتصفح، فيبقى الدخول شهوراً.",
         "ألعاب ستيم المحمية على الماك: إن طال التشغيل يعرض زر «العب» كم مضى من الوقت ويصير «إلغاء». الإلغاء يوقف ستيم حتى لا تفتح اللعبة فجأة بعده.",
@@ -26348,34 +26360,68 @@ def store_tall_url(g):
     return g.get("tall") or ""
 
 
+def steam_capsule_url(appid):
+    """رابط الغلاف الطولي من بيانات متجر ستيم. ألعاب السنوات الأخيرة غلافها في مسار خاص بكل نسخة، فالرابط الثابت
+    لا يجده (DRAGON QUEST VII Reimagined: 404)."""
+    q = {"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
+         "data_request": {"include_assets": True}}
+    d = _sreq("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
+              urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
+    for it in (d.get("response") or {}).get("store_items") or []:
+        a = it.get("assets") or {}
+        if a.get("asset_url_format") and a.get("library_capsule"):
+            return "https://shared.cloudflare.steamstatic.com/store_item_assets/" + \
+                a["asset_url_format"].replace("${FILENAME}", a["library_capsule"])
+    return ""
+
+
+def _store_tall_path(g):
+    return store_art_path(g)[:-4] + "_tall.jpg"
+
+
+def _store_tall_known(g):
+    """المسار إن كان الغلاف الطولي محفوظاً، و"" إن عُرف أن اللعبة بلا غلاف طولي (ملف بحرف واحد)، وNone إن لم يُسأل عنه.
+    الملف الفارغ من إصدارات قبل steam_capsule_url: يُسأل عنه من جديد."""
+    p = _store_tall_path(g)
+    n = os.path.getsize(p) if os.path.exists(p) else 0
+    return p if n > 1 else "" if n == 1 or not store_tall_url(g) else None
+
+
 def store_cover_fetch(g):
-    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم بملف فارغ فلا يُطلب كل مرة."""
-    tall = store_art_path(g)[:-4] + "_tall.jpg"
-    if os.path.exists(tall):
-        if os.path.getsize(tall) > 0:
-            return tall
-    elif store_tall_url(g):
+    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم فلا يُطلب كل مرة."""
+    tall = _store_tall_known(g)
+    if tall:
+        return tall
+    if tall is None:
+        p = _store_tall_path(g)
+
+        def get(url):
+            try:
+                download(url, p, timeout=20, curl_timeout=40)
+            except urllib.error.HTTPError:
+                return False
+            with open(p, "rb") as f:
+                return f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
         try:
-            download(store_tall_url(g), tall, timeout=20, curl_timeout=40)
-            with open(tall, "rb") as f:
-                ok = f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
-            if ok:
-                return tall
-            open(tall, "wb").close()
-        except urllib.error.HTTPError:
-            open(tall, "wb").close()
-        except Exception:  # noqa — بلا إنترنت: نحاول في المرة القادمة
-            pass
+            if get(store_tall_url(g)):
+                return p
+            url = steam_capsule_url(g["id"]) if g.get("store") == "steam" else ""
+            if url and get(url):
+                return p
+            with open(p, "wb") as f:
+                f.write(b"-")
+        except Exception as ex:  # noqa — بلا إنترنت: نحاول في المرة القادمة
+            _diag("store cover %s: %r" % (g["key"], ex))
     return store_art_fetch(g)
 
 
 def store_cover_cached(g):
     """الغلاف المحفوظ على الجهاز بلا إنترنت، أو None: (المسار، هل البحث عنه انتهى)."""
-    tall = store_art_path(g)[:-4] + "_tall.jpg"
-    if os.path.exists(tall) and os.path.getsize(tall) > 0:
+    tall = _store_tall_known(g)
+    if tall:
         return tall, True
     p = store_art_path(g)
-    done = os.path.exists(tall) or not store_tall_url(g)
+    done = tall is not None
     return (p, done) if os.path.exists(p) else (None, done and not g.get("image"))
 
 
@@ -26915,6 +26961,32 @@ def upload_part_label(title, up):
 def dl_base_key(key):
     """مفتاح اللعبة في المنصة (التنزيل قد يكون لجزء منها: itch:123#456)."""
     return str(key).split("#", 1)[0]
+
+
+# حالات التنزيل المفتوح (لم يكتمل ولم يُلغَ)، بترتيب ظهوره في المكتبة
+DL_OPEN_STATES = ("downloading", "installing", "queued", "paused", "browser", "error")
+
+
+def dl_library_jobs(jobs, lib, busy=()):
+    """تنزيلات تظهر بطاقات في المكتبة: لم تكتمل بعد (أو تُضاف إليها الآن: busy)، وليست تحديثاً أو باتشاً للعبة فيها."""
+    have = [os.path.abspath(x["path"]) for x in lib if x.get("path")]
+
+    def owned(j):
+        d = os.path.abspath(j["dest"]) if j.get("dest") else None
+        return bool(d) and any(p == d or p.startswith(d + os.sep) for p in have)
+
+    def rank(j):
+        st = j.get("status")
+        return DL_OPEN_STATES.index("installing" if j["key"] in busy and st not in DL_OPEN_STATES else st)
+    out = [j for j in jobs if (j.get("status") in DL_OPEN_STATES or j["key"] in busy and j.get("status") != "cancelled")
+           and not j.get("update_of") and not j.get("patch_for") and not owned(j)]
+    return sorted(out, key=lambda j: (rank(j), -(j.get("t") or 0)))
+
+
+def dl_art_key(j):
+    """التنزيل بصيغة لعبة من المنصة، لدوال الأغلفة (store_cover_fetch): غلاف اللعبة نفسه لكل أجزائها."""
+    return {"key": j.get("base_key") or dl_base_key(j["key"]), "store": j.get("store"), "id": j.get("id"),
+            "image": j.get("image"), "tall": j.get("tall")}
 
 
 def dl_load():
@@ -39213,7 +39285,7 @@ def qss(theme, accent=None):
     QToolButton#nav:hover { background: %(panel2)s; }
     QToolButton#nav:checked { background: transparent; }
     QLabel#railName { color: %(text)s; font-size: 16px; font-weight: 600; }
-    QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
+    QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 0; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
@@ -41528,14 +41600,10 @@ def qt_gui():
             h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
             v = QtWidgets.QVBoxLayout()
             v.setSpacing(3)
-            t = QtWidgets.QLabel(title)
-            t.setObjectName("toastTitle")
-            t.setWordWrap(True)
+            t = ar_label(title, "toastTitle", True)
             v.addWidget(t)
             if body:
-                b = QtWidgets.QLabel(body)
-                b.setObjectName("toastBody")
-                b.setWordWrap(True)
+                b = ar_label(body, "toastBody", True)
                 v.addWidget(b)
             if actions:
                 ar = QtWidgets.QHBoxLayout()
@@ -41566,6 +41634,13 @@ def qt_gui():
             self.tm.timeout.connect(self._tick)
             self.closing = False
             self.adjustSize()
+
+        def adjustSize(self):
+            """الارتفاع من النص الملتف بخطه الفعلي: الحجم المقترح يحسب الأسطر بخط لم تُطبَّق أنماطه فيُقص النص."""
+            for w in self.findChildren(QtWidgets.QWidget):
+                w.ensurePolished()
+            self.layout().invalidate()
+            self.setFixedHeight(self.layout().totalHeightForWidth(self.width()))
 
         def _tick(self):
             if self.underMouse():
@@ -42823,6 +42898,8 @@ def qt_gui():
 
     class Tile(QtWidgets.QFrame):
         """بطاقة لعبة: غلاف طولي 2:3، ثم الاسم وخط التقدّم والحالة والمصدر. ضغطة تفتح صفحتها، والزر الأيمن قائمتها."""
+        ART = WideArt
+
         def __init__(self, main, it):
             super().__init__()
             self.main, self.it = main, it
@@ -42834,7 +42911,7 @@ def qt_gui():
             v = QtWidgets.QVBoxLayout(self)
             v.setContentsMargins(0, 0, 0, 0)
             v.setSpacing(6)
-            self.art = WideArt(12)
+            self.art = self.ART(12)
             v.addWidget(self.art)
             v.addSpacing(4)
             self.nm = QtWidgets.QLabel()
@@ -42863,6 +42940,12 @@ def qt_gui():
                 self.nver_pill.setParent(self.art)
                 self.nver_pill.setToolTip("نسخة جديدة متوفرة في صفحة اللعبة")
                 self.nver_pill.adjustSize()
+            self.fresh_b = None
+            if it.get("dl_fresh") and game_status(it)[1] == "plain":  # اكتمل تنزيلها الآن: التعريب بضغطة من البطاقة
+                self.fresh_b = button("عرّب الآن", "accentPill", lambda: self.main.arabize_fresh(self.path))
+                self.fresh_b.setParent(self.art)
+                self.fresh_b.setAccessibleName("عرّب %s" % it.get("name", ""))
+                self.fresh_b.adjustSize()
             self.set_width(TileGrid.MINW)
             c0 = find_cover(it, allow_net=False) or find_wide(it, allow_net=False)
             if not c0 and time.time() - (it.get("cover_tried") or 0) > 86400:
@@ -42879,6 +42962,8 @@ def qt_gui():
             self.setFixedSize(w, h + nh + sh + 2 + 4 + 6 * 4 + 2)
             if getattr(self, "nver_pill", None) is not None:
                 self.nver_pill.move(w - self.nver_pill.width() - 10, 10)
+            if getattr(self, "fresh_b", None) is not None:
+                self.fresh_b.move((w - self.fresh_b.width()) // 2, h - self.fresh_b.height() - 12)
             nm = self.it.get("_display") or self.it.get("name", "?")
             if self.it.get("_parts", 1) > 1:
                 nm = "%s  ·  %d أجزاء" % (nm, self.it["_parts"])
@@ -43551,6 +43636,98 @@ def qt_gui():
 
         def wheelEvent(self, e):
             e.ignore()
+
+
+    # ================= بطاقة لعبة تتنزّل، في المكتبة نفسها =================
+    class DlArt(WideArt):
+        """غلاف يتلوّن من أسفله مع التنزيل: ما لم يُنزَّل بعد رمادي معتم، وبينهما خط ذهبي رفيع."""
+        def __init__(self, radius=12):
+            super().__init__(radius)
+            self.ratio, self.frozen = 0.0, False
+            self._grey = None
+
+        def set_ratio(self, ratio, frozen=False):
+            ratio = max(0.0, min(1.0, ratio))
+            if abs(ratio - self.ratio) > 0.0005 or frozen != self.frozen:
+                self.ratio, self.frozen = ratio, frozen
+                self.update()
+
+        def paintEvent(self, ev):
+            super().paintEvent(ev)
+            r = QtCore.QRectF(self.rect())
+            top = r.height() * (1.0 - self.ratio)
+            if top < 1:
+                return
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(r, self.radius, self.radius)
+            p.setClipPath(clip)
+            p.setClipRect(QtCore.QRectF(0, 0, r.width(), top), Qt.ClipOperation.IntersectClip)
+            if self.pm is not None and self._cache:
+                s = self._cache[1]
+                if self._grey is None or self._grey[0] != s.cacheKey():
+                    self._grey = (s.cacheKey(), QtGui.QPixmap.fromImage(
+                        s.toImage().convertToFormat(QtGui.QImage.Format.Format_Grayscale8)))
+                p.drawPixmap(r, self._grey[1], QtCore.QRectF((s.width() - r.width()) / 2, (s.height() - r.height()) / 2,
+                                                             r.width(), r.height()))
+            p.fillRect(r, QtGui.QColor(0, 0, 0, 120))
+            if self.ratio > 0:
+                p.fillRect(QtCore.QRectF(0, top - 2, r.width(), 2),
+                           _qc("wait", "#3A3E47") if self.frozen else _qc("accent", "#E0BC72"))
+            p.end()
+
+
+    class DlTile(Tile):
+        """بطاقة لعبة لم يكتمل تنزيلها: غلافها واسمها كبقية المكتبة، وتحتها شريط التنزيل وحاله. ضغطة تفتح صفحتها.
+    لا تشغيل ولا تعريب قبل الاكتمال، فليست في ملف المكتبة: تُبنى من سجل التنزيلات (dl_library_jobs)."""
+        ART = DlArt
+
+        def __init__(self, main, j):
+            self.key = j["key"]
+            super().__init__(main, {"name": j.get("title") or self.key, "path": "dl:" + self.key,
+                                    "cover": store_cover_cached(dl_art_key(j))[0], "cover_tried": time.time(),
+                                    "source": STORE_NAMES.get(j.get("store"), "")})
+            self.line.setFixedHeight(4)
+            self.src_lbl.hide()  # السطر كله للنسبة والسرعة والوقت الباقي
+            self.sync_job(j)
+
+        def sync_state(self):
+            """حالتها من التنزيل (sync_job) لا من التعريب."""
+
+        def set_width(self, w):
+            super().set_width(w)
+            self.setFixedHeight(self.height() + 2)  # شريط التنزيل أسمك من خط التعريب
+
+        def sync_job(self, j):
+            txt, tone, ratio, frozen = self.main.dl_card_state(j)
+            self.st_lbl.setText("\u200f" + txt)  # يبدأ بنسبة: بلا العلامة يُحاذى يساراً
+            if self.st_lbl.property("tone") != tone:
+                self.st_lbl.setProperty("tone", tone)
+                repolish(self.st_lbl)
+            self.setToolTip("\n".join(x for x in (j.get("title"), j.get("err") if j.get("status") == "error" else "") if x))
+            if self.main.dl_state(j) == "installing":
+                self.line.setRange(0, 0)
+            else:
+                self.line.setRange(0, 1000)
+                self.line.setValue(int(ratio * 1000))
+            self.line.set_waiting(frozen)
+            self.art.set_ratio(ratio, frozen)
+
+        def _can_quick_play(self):
+            return False
+
+        def mouseReleaseEvent(self, e):
+            if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+                QtCore.QTimer.singleShot(0, lambda k=self.key: self.main.dl_open_game(k))
+
+        def build_menu(self):
+            m = QtWidgets.QMenu(self)
+            m.addAction("افتح صفحتها", lambda: self.main.dl_open_game(self.key))
+            for text, cb in self.main.dl_actions(self.key):
+                m.addAction(text, cb)
+            m.addAction("عرض التنزيلات", self.main.open_downloads)
+            return m
 
 
     # ================= مكتبة الشاشة الكبيرة («السهل الممتنع»): صورة اللعبة تملأ الشاشة، وصف أغلفة تحتها =================
@@ -44805,6 +44982,8 @@ def qt_gui():
             self.live_n = 0
             self.sessions, self.tiles = {}, {}  # جلسات اللعب (src/launch/session.py)
             self.launches = {}
+            self.dl_tiles, self.lib_dl_keys, self.dl_cover_req = {}, [], set()  # بطاقات ما يتنزّل (main_dl_library.py)
+            self._dl_stamp, self.shop_g, self.shop_dl, self.shop_from_lib = None, None, None, False
             self.refine_stop = threading.Event()
             self.refine_root = None
             self.refine_queue = []
@@ -44913,7 +45092,7 @@ def qt_gui():
             fl.setSpacing(2)
             ver = QtWidgets.QPushButton(VERSION)
             ver.setObjectName("verLbl")
-            ver.setMinimumWidth(62)  # الشريط المصغّر 70: «5.158.0» كان يُقص طرفاه
+            ver.setMinimumWidth(1)  # لا يتجاوز عرض الشريط: عرض أكبر منه كان يدفع الرقم خارج النافذة فيُقص آخره
             ver.setCursor(Qt.CursorShape.PointingHandCursor)
             ver.setToolTip("فحص التحديث الآن")
             ver.clicked.connect(lambda *_: self.check_update_now())
@@ -44964,7 +45143,8 @@ def qt_gui():
                         box_.setDirection(d_.LeftToRight if on else d_.TopToBottom)
                     for w_ in (logo, self.rail_btn):
                         hl.setAlignment(w_, al)
-                    fl.setAlignment(ver, (Qt.AlignmentFlag.AlignLeft | al) if on else al)  # Left = بداية السطر (اليمين)
+                    # ممدداً: من بداية السطر (Left = اليمين). مطوياً: بعرض الشريط كله والرقم في وسطه
+                    fl.setAlignment(ver, (Qt.AlignmentFlag.AlignLeft | al) if on else Qt.AlignmentFlag(0))
                     fl.setAlignment(quit_btn, al)
                     fl.setStretch(0, 1 if on else 0)
                     for w_ in (self.rail_btn, quit_btn):
@@ -45004,6 +45184,9 @@ def qt_gui():
             self.pages.currentChanged.connect(self.on_page_changed)
 
             self.live_lbl = label("", "muted", True)  # حالة الترجمة أثناء اللعب، تُعرض في الإعدادات
+            self.dl_lib_timer = QtCore.QTimer(self)
+            self.dl_lib_timer.timeout.connect(self.dl_lib_tick)
+            self.dl_lib_timer.start(1000)
             self.upd_timer = QtCore.QTimer(self)
             self.upd_timer.timeout.connect(self.check_new_version)
             self.upd_timer.start(15000)
@@ -45955,7 +46138,12 @@ def qt_gui():
             if q:
                 hits = self.lib_hits[1] if self.lib_hits[0] == q else {}
                 items = [x for x in items if q in x.get("name", "").lower() or x.get("path") in hits]
-            self.lib_tabs_sync(items)
+            dls = self.lib_downloads()  # ما يتنزّل الآن: بطاقات في أول المكتبة، ليست في ملفها
+            self.lib_dl_keys = [j["key"] for j in dls]
+            every = every or dls
+            dls = [j for j in dls if q in (j.get("title") or "").lower()]
+            self.lib_tabs_sync(items + [{"source": STORE_NAMES.get(j.get("store"), "")} for j in dls])
+            dls = [j for j in dls if self.lib_source in ("all", STORE_NAMES.get(j.get("store")))] if self.lib_filter == "all" else []
             if self.lib_source != "all":
                 items = [x for x in items if game_source_name(x) == self.lib_source]
             f = self.lib_filter
@@ -45990,7 +46178,7 @@ def qt_gui():
                 self.sections_box.removeWidget(w)
                 w.hide()
                 w.deleteLater()
-            self.sections, self.grids, self.tiles = [], [], {}
+            self.sections, self.grids, self.tiles, self.dl_tiles = [], [], {}, {}
             parts = [("", items)]
             if mode in (3, 4):  # تجميع حسب المحرك أو المصدر (الأكثر ألعاباً أولاً)
                 bucket = {}
@@ -46002,9 +46190,12 @@ def qt_gui():
                         k_ = game_source_name(x)
                     bucket.setdefault(k_, []).append(x)
                 parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+                if dls:
+                    parts.insert(0, ("تتنزّل الآن", []))
             pos = self.sections_box.indexOf(self.lib_bar) + 1
             for title, part in parts:
-                if not part:
+                here, dls = dls, []  # التنزيلات في أول قسم وحده
+                if not part and not here:
                     continue
                 sec = QtWidgets.QWidget()
                 sv = QtWidgets.QVBoxLayout(sec)
@@ -46014,12 +46205,13 @@ def qt_gui():
                     hr = QtWidgets.QHBoxLayout()
                     hr.setSpacing(10)
                     hr.addWidget(label(title, "secTitle"))
-                    hr.addWidget(label(str(len(part)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
+                    hr.addWidget(label(str(len(part) + len(here)), "secCount"), 0, Qt.AlignmentFlag.AlignVCenter)
                     hr.addStretch(1)
                     sv.addLayout(hr)
                 g = TileGrid()
                 g.avail = lambda: self.lib_scroll.viewport().width() - self.sections_box.contentsMargins().left()
-                widgets = []
+                self.dl_tiles.update((j["key"], DlTile(self, j)) for j in here)
+                widgets = list(self.dl_tiles.values()) if here else []
                 for e in part:
                     t = Tile(self, e)
                     widgets.append(t)
@@ -46037,6 +46229,7 @@ def qt_gui():
                 pos += 1
                 self.sections.append(sec)
                 self.grids.append(g)
+            self.dl_tiles_sync()
             if not self.sections and every:
                 sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
                                   "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
@@ -46244,6 +46437,9 @@ def qt_gui():
         def open_game(self, p):
             """صفحة اللعبة تُبنى كاملة أو لا تتغير: خطأ في منتصف البناء (مثل «Too many open files» عند قراءة مجلد اللعبة) كان
     يترك القطع المبنية («العب»، بطاقة الملاحظات) نوافذ طافية فوق البرنامج، ونصف حالة الصفحة الجديدة في الذاكرة."""
+            if (lib_get(p) or {}).get("dl_fresh"):  # رآها: زر «عرّب الآن» على بطاقتها أدّى دوره
+                lib_set(p, dl_fresh=False)
+                self.refresh_library()
             app_ = QtWidgets.QApplication.instance()
             tops0 = set(app_.topLevelWidgets())
             state0 = dict(self.__dict__)
@@ -48842,9 +49038,11 @@ def qt_gui():
         def dl_finished(self, key, path, msg, root):
             self.dl_active = None
             self.dl_stop_ev = None
-            self.dl_prog.pop(key, None)
+            a, b = (self.dl_prog.pop(key, None) or (0, 0))[:2]
             self.stores_busy.discard(dl_base_key(key))
             j = dl_load().get(key) or {}
+            if b and j.get("status") in ("paused", "error"):  # النسبة تبقى ظاهرة وهو متوقف (ستيم يحفظ ملفاته عنده لا عندنا)
+                dl_update(key, got=a, size=b)
             title = j.get("title") or ""
             if path and msg == "IMPORT":  # تنزيل F95 أخذه المحرك من المتصفح: يُثبَّت كما كان
                 self.dl_import_ui(key, path)
@@ -48854,6 +49052,8 @@ def qt_gui():
                 self.game_update_installed(j["update_of"], root, j.get("ver") or "")
             elif path:
                 self.toast("✔ " + title, msg or "")
+                if root:
+                    lib_set(root, dl_fresh=True)
                 left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
                         for f in fs if f.lower().endswith((".pkg", ".dmg"))]
                 if left:
@@ -49298,10 +49498,8 @@ def qt_gui():
                 row._bar.setVisible(True)
                 row._bar.setRange(0, 0)
             elif st == "paused":
-                tot = j.get("size") or 0
-                part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
                 row._bar.setRange(0, 1000)
-                row._bar.setValue(int(1000 * min(part, tot) / tot) if tot else 0)
+                row._bar.setValue(int(1000 * self.dl_ratio(j)))
 
 
         # ---------- الروابط الخارجية: المتصفح + الالتقاط التلقائي من مجلد التنزيلات ----------
@@ -49394,6 +49592,8 @@ def qt_gui():
                     elif j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
                         self.game_update_installed(j["update_of"], root, j.get("ver") or "")
                     else:
+                        if root:
+                            lib_set(root, dl_fresh=True)
                         self.toast("✔ " + title, msg or "", actions=(("فتح", lambda: root and self.open_game(root)),))
                         self.refresh_library()
                     try:
@@ -49403,6 +49603,185 @@ def qt_gui():
                     self.dl_page_refresh(True)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
+        # ================= التنزيلات في المكتبة وفي صفحة اللعبة =================
+        def dl_busy_keys(self):
+            """تنزيلات يعمل عليها البرنامج الآن بعد وصول ملفاتها: تثبيت أو إضافة إلى المكتبة."""
+            return self.dl_busy_ops | ({self.dl_active} if self.dl_active else set())
+
+
+        def lib_downloads(self):
+            self.dl_boot()
+            return dl_library_jobs(dl_jobs(), lib_load(), self.dl_busy_keys())
+
+
+        def dl_state(self, j):
+            """حالة التنزيل كما تُعرض: ما وصلت ملفاته ويُثبَّت أو يُضاف إلى المكتبة الآن «installing»."""
+            st = j.get("status")
+            return "installing" if j["key"] in self.dl_busy_ops or st == "done" else st
+
+
+        def dl_ratio(self, j):
+            """نسبة ما نُزّل (0–1): من التنزيل الجاري، وإلا مما حُفظ عند توقفه."""
+            if self.dl_state(j) == "installing":
+                return 1.0
+            a, b = (self.dl_prog.get(j["key"]) or (j.get("got") or 0, j.get("size") or 0))[:2]
+            if not a and b and j.get("status") != "downloading":
+                a = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
+            return max(0.0, min(1.0, a / b)) if b else 0.0
+
+
+        def dl_card_state(self, j):
+            """حال التنزيل تحت الغلاف: (النص القصير، لونه، النسبة، متوقف؟)."""
+            st, r = self.dl_state(j), self.dl_ratio(j)
+            pc = "%d٪" % int(r * 100)
+            if st == "downloading":
+                a, b, sp = self.dl_prog.get(j["key"], (0, 0, 0))
+                if j.get("net") or not b:
+                    return j.get("net") or "يبدأ التنزيل…", "accent", r, False
+                parts = [pc]
+                if sp > 1:
+                    mins = max(1, round((b - a) / sp / 60))
+                    parts += [_ltr(fmt_size(sp) + "/s"), "%d س" % round(mins / 60) if mins >= 90 else "%d د" % mins]
+                return " · ".join(parts), "accent", r, False
+            return {"queued": ("في انتظار دورها", "faint", r, True), "installing": ("تُثبَّت الآن…", "accent", 1.0, False),
+                    "paused": ("موقوفة" + (" عند " + pc if r else ""), "muted", r, True),
+                    "browser": ("بانتظار الملف من المتصفح", "muted", r, True)}.get(st, ("تعذّر التنزيل", "bad", r, True))
+
+
+        def dl_actions(self, key):
+            """ما يمكن فعله بتنزيل الآن: [(النص، الدالة)]، الأساسي أولاً ثم الإلغاء."""
+            st = self.dl_state(dl_load().get(key) or {"key": key})
+            first = {"downloading": ("إيقاف مؤقت", self.dl_pause), "queued": ("إيقاف مؤقت", self.dl_pause),
+                     "paused": ("استئناف", self.dl_resume), "error": ("أعد المحاولة", self.dl_resume),
+                     "browser": ("افتح الرابط", self.dl_open_browser)}.get(st)
+            if not first:  # يُثبَّت أو اكتمل
+                return []
+            return [(first[0], lambda: first[1](key)), ("إلغاء التنزيل", lambda: self.dl_cancel_ui(key))]
+
+
+        def dl_tiles_sync(self, dls=None):
+            """يحدّث بطاقات التنزيل في مكانها، ويطلب أغلفتها الناقصة."""
+            for j in self.lib_downloads() if dls is None else dls:
+                t = self.dl_tiles.get(j["key"])
+                if t is None:
+                    continue
+                try:
+                    t.sync_job(j)
+                except RuntimeError:
+                    continue
+                g = dl_art_key(j)
+                want = (j["key"], g.get("image"))
+                if t.art.pm is None and want not in self.dl_cover_req:
+                    self.dl_cover_req.add(want)
+                    t.art.start_skeleton()
+                    threading.Thread(target=lambda k=j["key"], g=g: self.dl_cover_job(k, g), daemon=True).start()
+
+
+        def dl_cover_job(self, key, g):
+            try:
+                c = store_cover_fetch(g)
+            except Exception:  # noqa — بلا غلاف يبقى الاسم على لون هادئ
+                c = None
+            if c:
+                self.bridge.ui.emit(lambda: self.dl_tiles.get(key) and self.dl_tiles[key].set_cover(c))
+
+
+        def dl_lib_tick(self):
+            """كل ثانية: المكتبة تُعاد إن دخل تنزيل أو خرج، وإلا تتحرك أشرطتها. وصفحة اللعبة التي تتنزّل كذلك."""
+            page = self.pages.currentIndex()
+            if page not in (0, 8) or not self.isVisible():
+                return
+            self.dl_boot()
+            try:
+                stamp = (page, os.path.getmtime(DL_STATE))
+            except OSError:  # لم يُنزَّل شيء بعد
+                stamp = (page, 0)
+            if stamp == self._dl_stamp and not self.dl_prog and not self.dl_busy_keys():
+                return
+            self._dl_stamp = stamp
+            if page == 8:
+                self.dl_game_tick()
+                return
+            dls = self.lib_downloads()
+            if [j["key"] for j in dls] != self.lib_dl_keys:
+                self.refresh_library()
+            else:
+                self.dl_tiles_sync(dls)
+
+
+        def arabize_fresh(self, p):
+            """«عرّب الآن» على بطاقة لعبة اكتمل تنزيلها."""
+            lib_set(p, dl_fresh=False)
+            self.start_job(p)
+            self.refresh_library()
+
+
+        # ---------- صفحة اللعبة أثناء تنزيلها ----------
+        def dl_open_game(self, key):
+            """صفحة لعبة تتنزّل: صورها ووصفها من متجرها، وفيها شريط التنزيل مكان الزر."""
+            j = dl_load().get(key)
+            if not j:
+                return
+            self.shop_open_game({"key": dl_base_key(key), "shop": j["store"], "id": str(j.get("id") or ""), "title": j.get("title") or "",
+                                 "url": j.get("url") or "", "image": j.get("image") or "", "dl": key}, from_lib=True)
+
+
+        def shop_job(self, g):
+            """تنزيل هذه اللعبة إن لم يكتمل بعد، أو None."""
+            self.dl_boot()
+            jobs = [j for j in dl_jobs() if (j["key"] == g["dl"] if g.get("dl") else dl_base_key(j["key"]) == g["key"])]
+            return next(iter(dl_library_jobs(jobs, lib_load(), self.dl_busy_keys())), None)
+
+
+        def dl_panel(self, j, extra=()):
+            """شريط التنزيل وأزراره في صفحة اللعبة."""
+            box = QtWidgets.QWidget()
+            box.setAccessibleName("dlPanel")
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(10)
+            box._info = ElideLabel("", "rowInfo")
+            box._info.setTextFormat(Qt.TextFormat.PlainText)
+            box._info.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+            box._bar = ProgressLine(8)
+            box._key, box._job, box._st = ("dl", j["key"]), j, self.dl_state(j)
+            v.addWidget(box._bar)
+            v.addWidget(box._info)
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(12)
+            for i, (text, cb) in enumerate(self.dl_actions(j["key"])):
+                b = button(text, "accentPill" if i == 0 else "pillBtn", cb)
+                b.setMinimumHeight(48)
+                row.addWidget(b)
+            for b in extra:
+                row.addWidget(b)
+            row.addStretch(1)
+            v.addLayout(row)
+            self.dl_row_tick(box)
+            return box
+
+
+        def dl_game_tick(self):
+            """صفحة المتجر المفتوحة: يظهر شريط التنزيل حين يبدأ ويتحدّث، وعند الاكتمال تُفتح صفحة اللعبة في المكتبة."""
+            g = self.shop_g
+            if not g or self.shop_game != g["key"]:
+                return
+            j, pan = self.shop_job(g), self.shop_dl
+            if j is None and pan is None:
+                return
+            if j and pan is not None and (pan._key[1], pan._st) == (j["key"], self.dl_state(j)):
+                self.dl_row_tick(pan)
+                return
+            if j is None:
+                done = dl_load().get(pan._key[1]) or {}
+                root = store_lib_path({"path": done["dest"]}) if done.get("dest") and done.get("status") == "done" else None
+                if root:  # اكتمل: صفحة اللعبة نفسها، وفيها «العب» و«عرّب»
+                    self.open_game(root)
+                    return
+                if self.shop_from_lib:  # أُلغي
+                    self.go(0)
+                    return
+            self.shop_game_render(g)
         # ================= تحديث الألعاب وإصداراتها (زر «تحديث» في صفحة اللعبة) =================
         def game_update_start(self, p):
             """ينزّل النسخة الجديدة إلى مجلد جديد: F95zone من المتجر المدمج (تختار رابط التحميل)، و itch.io من المتصفح
@@ -54219,11 +54598,11 @@ def qt_gui():
             return self.shop_game_scroll
 
 
-        def shop_open_game(self, g):
+        def shop_open_game(self, g, from_lib=False):
             """يعرض ما في القائمة فوراً، ثم يكمل الوصف والصور والروابط من صفحة اللعبة."""
             if not g:
                 return
-            self.shop_game = g["key"]
+            self.shop_game, self.shop_from_lib = g["key"], from_lib
             self.shop_game_render(g, "جارٍ جلب صفحة اللعبة…")
             self.go(8)
 
@@ -54255,7 +54634,7 @@ def qt_gui():
             v = QtWidgets.QVBoxLayout(body)
             v.setSpacing(24)
             if not BIGMODE["on"]:
-                v.addWidget(self.shop_back_link(STORE_NAMES[g["shop"]], self.go_back), 0, Qt.AlignmentFlag.AlignLeft)
+                v.addWidget(self.shop_back_link("المكتبة" if self.shop_from_lib else STORE_NAMES[g["shop"]], self.go_back), 0, Qt.AlignmentFlag.AlignLeft)
             cols = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
             cols.setSpacing(40)
             lw, rw = QtWidgets.QWidget(), QtWidgets.QWidget()
@@ -54334,6 +54713,7 @@ def qt_gui():
             for i in range(3):
                 gr.setColumnStretch(i, 1)
             rc.addLayout(gr)
+            self.shop_g, j = g, self.shop_job(g)
             acts = QtWidgets.QHBoxLayout()
             acts.setSpacing(12)
             go_b = self.shop_go = button(" " + self.shop_action_text(g), "accentPill", lambda: self.shop_download(g))
@@ -54342,10 +54722,16 @@ def qt_gui():
             site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site(g))
             site.setIcon(make_icon("globe", colors["text"], 17))
             site.setMinimumHeight(48)
-            acts.addWidget(go_b)
-            acts.addWidget(site)
-            acts.addStretch(1)
-            rc.addLayout(acts)
+            self.shop_dl = self.dl_panel(j, (site,)) if j else None
+            if j:  # أثناء التنزيل: الشريط وأزراره مكان «نزّل وثبّت»
+                go_b.setParent(body)
+                go_b.hide()
+                rc.addWidget(self.shop_dl)
+            else:
+                acts.addWidget(go_b)
+                acts.addWidget(site)
+                acts.addStretch(1)
+                rc.addLayout(acts)
             if msg:
                 rc.addWidget(ar_label(msg, "muted", True))
 
@@ -54357,7 +54743,7 @@ def qt_gui():
             for f in g.get("files") or []:
                 osn = " / ".join({"windows": "Windows", "mac": "macOS", "linux": "Linux"}.get(x, x) for x in f["os"])
                 rows.append((f["name"], osn, "ينزل هنا مباشرة" + ("، " + fmt_size(f["size"]) if f["size"] else "")))
-            if rows:
+            if rows and not j:
                 rc.addWidget(ar_label("روابط التنزيل", "setH2"))
                 box = QtWidgets.QVBoxLayout()
                 box.setSpacing(12)
@@ -56414,7 +56800,7 @@ def qt_gui():
                 self.fade_in(self.pages.currentWidget())
             self._nav_sync = True
             try:
-                self.navs[self.nav_page.index(nav_section_page(i))].setChecked(True)
+                self.navs[self.nav_page.index(0 if i == 8 and self.shop_from_lib else nav_section_page(i))].setChecked(True)
             finally:
                 self._nav_sync = False
             if i in (5, PAGE_DOWNLOADS):
@@ -56562,6 +56948,9 @@ def qt_gui():
                     self._onb = None
 
         def go_back(self):
+            if self.pages.currentIndex() == 8 and self.shop_from_lib:  # لعبة تتنزّل فُتحت من المكتبة
+                self.go(0)
+                return
             if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
                 self.go(self.pages.currentIndex() - 1)
                 return
@@ -61438,7 +61827,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 479), ('core/telemetry.py', 762), ('core/safe_archive.py', 1018), ('core/arabic_text.py', 1165), ('engines/formats_basic.py', 1646), ('engines/renpy_qsp_formats.py', 2170), ('engines/rgss_formats.py', 2910), ('engines/twine_tyrano_godot_formats.py', 4125), ('engines/more_engines.py', 4514), ('engines/web_story.py', 5319), ('engines/gamemaker.py', 5544), ('engines/system4.py', 6124), ('engines/electron_js.py', 6563), ('engines/pgmmv.py', 7049), ('translation/translator.py', 7389), ('engines/presets_detect.py', 8431), ('engines/html_unreal_wolf.py', 8955), ('engines/godot_kirikiri.py', 10677), ('engines/artemis.py', 11535), ('engines/libgdx_java.py', 11861), ('platform/install_patches.py', 12548), ('engines/unity_infile.py', 13796), ('engines/fonts_live_hooks.py', 15771), ('engines/ue4ss_vtable_427.py', 17889), ('engines/ue4ss_compat.py', 18531), ('engines/ue_live_fonts.py', 18650), ('engines/ue_live_edit.py', 18893), ('engines/renpy_runtime.py', 19151), ('engines/renpy_web.py', 20237), ('translation/original_mode.py', 20341), ('translation/names_live_server.py', 20520), ('translation/controller.py', 21272), ('library/library.py', 22382), ('library/covers_sgdb.py', 23405), ('library/youtube.py', 24518), ('library/versions_discovery.py', 24660), ('library/stores.py', 25260), ('library/steam_agent.py', 26466), ('library/storage.py', 26686), ('library/downloads.py', 26878), ('library/steamcmd.py', 27506), ('library/dl_engine.py', 27826), ('library/game_versions.py', 28261), ('library/shops.py', 28439), ('runners/wine_nwjs.py', 29016), ('runners/rpgm_plugin_names.py', 30016), ('runners/wine_packages.py', 30123), ('runners/graphics.py', 30611), ('runners/wine_base.py', 30780), ('runners/steam_windows.py', 30898), ('runners/steam_session.py', 31604), ('runners/qsp_mkxp.py', 31811), ('runners/godot_runner.py', 33158), ('runners/love_nw_runner.py', 33300), ('runners/electron_runner.py', 33481), ('support/reports.py', 33647), ('support/fd_watch.py', 34462), ('launch/plan.py', 34550), ('launch/needs.py', 34774), ('launch/session.py', 34832), ('launch/profile.py', 34906), ('launch/fallback.py', 35019), ('engines/renpy_sdk_xunity.py', 35057), ('translation/arabize_game.py', 35507), ('screen/screen_core.py', 35988), ('ui/cli.py', 38209), ('ui/tk_gui.py', 38279), ('ui/design_tokens.py', 38844), ('ui/nav_map.py', 38893), ('ui/qt_config.py', 38924), ('ui/qt_start.py', 39458), ('ui/widgets_basic.py', 39647), ('ui/widgets_pages.py', 41702), ('bigscreen/big_shelf.py', 43556), ('ui/screen_overlay.py', 43874), ('ui/web_portal.py', 44733), ('ui/main_window.py', 44784), ('bigscreen/main_bigscreen.py', 45131), ('ui/main_library.py', 45273), ('ui/main_game_page.py', 46064), ('ui/main_game_layouts.py', 47005), ('ui/main_game_settings.py', 47135), ('ui/main_game_quality.py', 47246), ('ui/main_operations.py', 47411), ('ui/main_downloads.py', 48711), ('ui/main_game_update.py', 49406), ('ui/main_play.py', 49659), ('ui/main_steam.py', 50629), ('ui/launch_panel.py', 50778), ('ui/main_screen.py', 50867), ('update/main_update.py', 51548), ('ui/main_accounts_media.py', 51693), ('ui/main_stores.py', 52477), ('ui/main_shops.py', 53730), ('ui/main_web.py', 54399), ('ui/main_pages.py', 54668), ('ui/main_dialogs.py', 55788), ('ui/main_settings_extra.py', 55834), ('ui/main_nav.py', 56398), ('ui/main_jobs.py', 56643), ('ui/main_editor.py', 57443), ('ui/main_shared.py', 57817), ('bigscreen/gamepad.py', 58132), ('ui/qt_run.py', 59360), ('update/runtime_update.py', 59539), ('update/web_helper.py', 59795), ('update/sync.py', 60334), ('library/shared_library.py', 60564), ('update/icons.py', 60980), ('update/launch.py', 61442)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 491), ('core/telemetry.py', 774), ('core/safe_archive.py', 1030), ('core/arabic_text.py', 1177), ('engines/formats_basic.py', 1658), ('engines/renpy_qsp_formats.py', 2182), ('engines/rgss_formats.py', 2922), ('engines/twine_tyrano_godot_formats.py', 4137), ('engines/more_engines.py', 4526), ('engines/web_story.py', 5331), ('engines/gamemaker.py', 5556), ('engines/system4.py', 6136), ('engines/electron_js.py', 6575), ('engines/pgmmv.py', 7061), ('translation/translator.py', 7401), ('engines/presets_detect.py', 8443), ('engines/html_unreal_wolf.py', 8967), ('engines/godot_kirikiri.py', 10689), ('engines/artemis.py', 11547), ('engines/libgdx_java.py', 11873), ('platform/install_patches.py', 12560), ('engines/unity_infile.py', 13808), ('engines/fonts_live_hooks.py', 15783), ('engines/ue4ss_vtable_427.py', 17901), ('engines/ue4ss_compat.py', 18543), ('engines/ue_live_fonts.py', 18662), ('engines/ue_live_edit.py', 18905), ('engines/renpy_runtime.py', 19163), ('engines/renpy_web.py', 20249), ('translation/original_mode.py', 20353), ('translation/names_live_server.py', 20532), ('translation/controller.py', 21284), ('library/library.py', 22394), ('library/covers_sgdb.py', 23417), ('library/youtube.py', 24530), ('library/versions_discovery.py', 24672), ('library/stores.py', 25272), ('library/steam_agent.py', 26512), ('library/storage.py', 26732), ('library/downloads.py', 26924), ('library/steamcmd.py', 27578), ('library/dl_engine.py', 27898), ('library/game_versions.py', 28333), ('library/shops.py', 28511), ('runners/wine_nwjs.py', 29088), ('runners/rpgm_plugin_names.py', 30088), ('runners/wine_packages.py', 30195), ('runners/graphics.py', 30683), ('runners/wine_base.py', 30852), ('runners/steam_windows.py', 30970), ('runners/steam_session.py', 31676), ('runners/qsp_mkxp.py', 31883), ('runners/godot_runner.py', 33230), ('runners/love_nw_runner.py', 33372), ('runners/electron_runner.py', 33553), ('support/reports.py', 33719), ('support/fd_watch.py', 34534), ('launch/plan.py', 34622), ('launch/needs.py', 34846), ('launch/session.py', 34904), ('launch/profile.py', 34978), ('launch/fallback.py', 35091), ('engines/renpy_sdk_xunity.py', 35129), ('translation/arabize_game.py', 35579), ('screen/screen_core.py', 36060), ('ui/cli.py', 38281), ('ui/tk_gui.py', 38351), ('ui/design_tokens.py', 38916), ('ui/nav_map.py', 38965), ('ui/qt_config.py', 38996), ('ui/qt_start.py', 39530), ('ui/widgets_basic.py', 39719), ('ui/widgets_pages.py', 41777), ('ui/widgets_dl.py', 43641), ('bigscreen/big_shelf.py', 43733), ('ui/screen_overlay.py', 44051), ('ui/web_portal.py', 44910), ('ui/main_window.py', 44961), ('bigscreen/main_bigscreen.py', 45314), ('ui/main_library.py', 45456), ('ui/main_game_page.py', 46257), ('ui/main_game_layouts.py', 47201), ('ui/main_game_settings.py', 47331), ('ui/main_game_quality.py', 47442), ('ui/main_operations.py', 47607), ('ui/main_downloads.py', 48907), ('ui/main_dl_library.py', 49606), ('ui/main_game_update.py', 49785), ('ui/main_play.py', 50038), ('ui/main_steam.py', 51008), ('ui/launch_panel.py', 51157), ('ui/main_screen.py', 51246), ('update/main_update.py', 51927), ('ui/main_accounts_media.py', 52072), ('ui/main_stores.py', 52856), ('ui/main_shops.py', 54109), ('ui/main_web.py', 54785), ('ui/main_pages.py', 55054), ('ui/main_dialogs.py', 56174), ('ui/main_settings_extra.py', 56220), ('ui/main_nav.py', 56784), ('ui/main_jobs.py', 57032), ('ui/main_editor.py', 57832), ('ui/main_shared.py', 58206), ('bigscreen/gamepad.py', 58521), ('ui/qt_run.py', 59749), ('update/runtime_update.py', 59928), ('update/web_helper.py', 60184), ('update/sync.py', 60723), ('library/shared_library.py', 60953), ('update/icons.py', 61369), ('update/launch.py', 61831)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
