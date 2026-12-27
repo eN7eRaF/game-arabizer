@@ -755,6 +755,149 @@ class ProtonOverride(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(b, "dwmapi.dll.arabizer-off")))
         self.assertFalse(APP.ue_live_crash_guard(game))  # مرة واحدة فقط
 
+    @staticmethod
+    def _fake_ue_exe(slot, version="4.27", tables=60):
+        """ملف ويندوز 64-بت صغير: ‎.text‎ فيه بداية ProcessEvent، و‎.rdata‎ فيه جداول دوال متلاصقة تحملها في الخانة slot."""
+        import struct
+        base, tva, rva = 0x140000000, 0x1000, 0x3000
+        fn = (b"\x40\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xEC\xF0\x00\x00\x00\x48\x8D\x6C\x24\x20"
+              b"\x8B\x41\x0C\x45\x33\xF6\x3B\x05\x00\x00\x00\x00")
+        text = (b"\xCC" * 0x200 + fn).ljust(0x1000, b"\xCC")
+        pe_fn, other = base + tva + 0x200, base + tva + 0x40
+        one = struct.pack("<Q", 0x1111) + struct.pack("<Q", other) * slot + struct.pack("<Q", pe_fn) + struct.pack("<Q", other) * 9
+        rdata = one * tables + ("++UE4+Release-%s" % version).encode("utf-16-le") + b"\0\0"
+        rdata = rdata.ljust((len(rdata) + 0x1FF) // 0x200 * 0x200, b"\0")
+        hdr = bytearray(0x400)
+        hdr[0:2] = b"MZ"
+        struct.pack_into("<I", hdr, 0x3C, 0x80)
+        hdr[0x80:0x84] = b"PE\0\0"
+        struct.pack_into("<HH", hdr, 0x84, 0x8664, 2)
+        struct.pack_into("<H", hdr, 0x80 + 20, 240)
+        struct.pack_into("<H", hdr, 0x80 + 24, 0x20B)
+        struct.pack_into("<Q", hdr, 0x80 + 24 + 24, base)
+        p = 0x80 + 24 + 240
+        for name, va, data, off in ((b".text", tva, text, 0x400), (b".rdata", rva, rdata, 0x400 + len(text))):
+            hdr[p:p + 8] = name.ljust(8, b"\0")
+            struct.pack_into("<IIII", hdr, p + 8, len(data), va, len(data), off)
+            p += 40
+        return bytes(hdr) + text + rdata
+
+    def test_engine_with_an_extra_virtual_function_gets_a_vtable_layout(self):
+        """DRAGON QUEST III HD-2D (Square Enix، 4.27) على جهاز المستخدم: ProcessEvent في الخانة 69 لا 68، فلم تُنفَّذ
+        أوامر الإضافة في خيط اللعبة ولم يُلتقط نص. بعد VTableLayout.ini (دالة مجهولة في UObjectBase) عملت الترجمة."""
+        data = self._fake_ue_exe(69)
+        self.assertEqual(APP.ue_engine_version(data), "4.27")
+        self.assertEqual(APP.ue_process_event_slot(data), 69)
+        self.assertEqual(APP.ue_process_event_slot(self._fake_ue_exe(68)), 68)
+        self.assertIsNone(APP.ue_process_event_slot(self._fake_ue_exe(69, tables=3)))  # قليلة: ليست ProcessEvent بيقين
+        self.assertIsNone(APP.ue_process_event_slot(b"not a program"))
+        game = os.path.join(HOME, "ue-vtable")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(b, exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        with open(os.path.join(b, "Game.exe"), "wb") as f:
+            f.write(data)
+        self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 1)
+        ini = open(os.path.join(b, "VTableLayout.ini"), encoding="utf-8").read()
+        self.assertNotIn(";", ini)  # بلا تعليقات: هكذا جُرّب، وUE4SS حسّاس لها
+        secs, cur = {}, None
+        for ln in ini.split("\n"):  # كما يحسب UE4SS: (ترتيبها في قسمها + أحجام الأصناف الأم بلا دالة الهدم) × 8
+            if ln.startswith("["):
+                cur = secs.setdefault(ln.strip("[]"), [])
+            elif ln.strip():
+                cur.append(ln.strip())
+        off = (secs["UObject"].index("ProcessEvent") + len(secs["UObjectBase"]) - 1 + len(secs["UObjectBaseUtility"]) - 1) * 8
+        self.assertEqual(off, 69 * 8)
+        self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 1)  # ملفنا: يبقى
+        _write(os.path.join(b, "VTableLayout.ini"), "[UObject]\nMine\n")  # ملف اللاعب: لا يُستبدل
+        self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 0)
+        self.assertIn("Mine", open(os.path.join(b, "VTableLayout.ini"), encoding="utf-8").read())
+        os.remove(os.path.join(b, "VTableLayout.ini"))
+        with open(os.path.join(b, "Game.exe"), "wb") as f:
+            f.write(self._fake_ue_exe(68))  # محرك غير معدّل: لا ملف
+        self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 0)
+        self.assertFalse(os.path.exists(os.path.join(b, "VTableLayout.ini")))
+
+    def test_live_mod_scans_instead_of_hooking_settext(self):
+        lua = APP.UE_LIVE_LUA
+        self.assertNotIn("RegisterHook", lua)  # UE4SS 3.0.1: خطأ في السجل مع كل نداء ولا ترجمة
+        self.assertIn("fonts.txt", lua)
+        self.assertIn("SourceFilename", lua)
+
+    def test_arabic_font_takes_the_place_of_the_game_fonts(self):
+        """خطوط اللعبة تُعرف من fonts.txt الذي تكتبه الإضافة (أرشيف اللعبة مشفّر الفهرس)، وأرشيف ‎_P‎ يضع الخط العربي
+        بمساراتها. خطوط المحرك لا تُمس، ولا يُعاد البناء إن لم يتغير شيء."""
+        game = os.path.join(HOME, "ue-fonts")
+        paks = os.path.join(game, "Game", "Content", "Paks")
+        md = os.path.join(game, "Game", "Binaries", "Win64", "Mods", "ArabizerLive")
+        for d in (paks, md):
+            os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        _write(os.path.join(md, "fonts.txt"), "../../../Engine/Content/EngineFonts/Faces/RobotoBold.ufont\n"
+               "../../../Game/Content/UI/Font/Rodin-DB.ufont\n../../../Game/Content/UI/Font/Rodin-B.ufont\n"
+               "../../../Game/Content/UI/Font/Rodin-DB.ufont\n../../../../etc/passwd.ufont\n")
+        self.assertEqual(APP.ue_live_font_faces(md), ["Game/Content/UI/Font/Rodin-B.ufont", "Game/Content/UI/Font/Rodin-DB.ufont"])
+        made = []
+        with mock.patch.object(APP, "ue_game_font", lambda kind, w, log=print: (made.append((kind, w)), b"FONT%d" % w)[1]):
+            self.assertTrue(APP.ue_live_fonts_pak(game, md, lambda m: None))
+            self.assertFalse(APP.ue_live_fonts_pak(game, md, lambda m: None))  # لا تغيير
+            self.assertEqual(sorted(made), [("naskh", 600), ("naskh", 700)])
+            p = APP.pak_open(os.path.join(paks, APP.UE_FONTS_PAK))
+            names = sorted(APP._ue_full_name(p.get("mount"), n) for n in p["files"])
+            self.assertEqual(names, ["Game/Content/UI/Font/Rodin-B.ufont", "Game/Content/UI/Font/Rodin-DB.ufont"])
+            APP.lib_add_discovered({"name": "UE Fonts", "path": game, "engine": "unreal", "label": "Unreal Engine"})
+            APP.lib_set(game, ue_font="cairo")  # اللاعب غيّر الخط: يُبنى من جديد
+            self.assertTrue(APP.ue_live_fonts_pak(game, md, lambda m: None))
+            self.assertIn(("cairo", 600), made)
+
+    def test_replacement_font_keeps_the_game_layout(self):
+        """جهاز المستخدم: خط النسخ بصندوقه الحقيقي (ضعف السطر) مدّد صفوف الواجهة فانقص النص؛ بصندوق = السطر رجعت."""
+        try:
+            from fontTools.fontBuilder import FontBuilder
+            from fontTools.pens.ttGlyphPen import TTGlyphPen
+        except ImportError:
+            self.skipTest("fontTools غير مثبت")
+        fb = FontBuilder(1000, isTTF=True)
+        fb.setupGlyphOrder([".notdef", "alef", "tall"])
+        fb.setupCharacterMap({0x627: "alef", 0x41: "tall"})
+        glyphs = {}
+        for name, top, bottom in ((".notdef", 0, 0), ("alef", 700, 0), ("tall", 1900, -600)):
+            pen = TTGlyphPen(None)
+            if top:
+                pen.moveTo((0, bottom)); pen.lineTo((100, bottom)); pen.lineTo((100, top)); pen.lineTo((0, top)); pen.closePath()
+            glyphs[name] = pen.glyph()
+        fb.setupGlyf(glyphs)
+        fb.setupHorizontalMetrics({n: (200, 0) for n in glyphs})
+        fb.setupHorizontalHeader(ascent=1300, descent=-600)
+        fb.setupOS2(sTypoAscender=1300, sTypoDescender=-600, usWinAscent=1300, usWinDescent=600)
+        fb.setupNameTable({"familyName": "T", "styleName": "R"})
+        fb.setupPost()
+        f = APP.ue_game_font_tune(fb.font, 950, 80)
+        a, d = round(0.88 * 950), round(0.30 * 950)
+        self.assertEqual((f["head"].unitsPerEm, f["hhea"].ascent, f["hhea"].descent), (950, a, -d))
+        self.assertEqual((f["head"].yMax, f["head"].yMin), (a, -d))  # لا صندوق الحرف الطويل (1980)
+        self.assertEqual(f["glyf"]["alef"].yMax, 780)  # خط الكتابة مرفوع 80
+        import io
+        buf = io.BytesIO()
+        f.save(buf)
+        from fontTools.ttLib import TTFont
+        g = TTFont(io.BytesIO(buf.getvalue()))
+        self.assertEqual((g["head"].yMax, g["head"].yMin), (a, -d))  # يبقى بعد الحفظ
+
+    def test_game_stopped_by_an_older_ue4ss_profile_gets_one_more_try(self):
+        game = os.path.join(HOME, "ue-retry")
+        os.makedirs(game, exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        APP.lib_add_discovered({"name": "UE Retry", "path": game, "engine": "unreal", "label": "Unreal Engine"})
+        APP.lib_set(game, ue4ss_crash=123.0)
+        self.assertEqual((APP.lib_get(game) or {}).get("ue4ss_crash"), 123.0)
+        logs = []
+        self.assertFalse(APP.install_unreal_live({"root": game}, logs.append))  # لا نسخة ويندوز هنا، لكن العلامة مُسحت
+        self.assertFalse((APP.lib_get(game) or {}).get("ue4ss_crash"))
+        APP.lib_set(game, ue4ss_crash=456.0, ue4ss_profile=APP.UE4SS_PROFILE_VER)  # توقفت بالإعداد الحالي: تبقى موقوفة
+        APP.install_unreal_live({"root": game}, logs.append)
+        self.assertEqual((APP.lib_get(game) or {}).get("ue4ss_crash"), 456.0)
+
     def test_ue4ss_crash_seen_in_the_launch_log(self):
         """DRAGON QUEST III على جهاز المستخدم (ماك، Wine): تتوقف مع إضافة الترجمة وتفتح بلاها، لكنها لا تكتب مجلد
         Saved/Crashes في أي مكان، فلم يوقف الحارس الإضافة وبقيت تتوقف كل مرة. دليل آخر: سجل التشغيل نفسه يذكر

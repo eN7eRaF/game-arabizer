@@ -1090,23 +1090,34 @@ local function scan()
     end
 end
 
--- النصوص التي تضعها واجهات Blueprint تُلتقط لحظة وضعها
-for _, fn in ipairs({ "/Script/UMG.TextBlock:SetText", "/Script/UMG.RichTextBlock:SetText" }) do
-    pcall(RegisterHook, fn, function(self, txt)
+-- لا خطاف على SetText: UE4SS 3.0.1 لا يقرأ وسيط FText في الخطاف («push_textproperty: GetParam is not supported»)
+-- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. الفحص الدوري على خيط اللعبة هو الذي يعمل.
+LoopAsync(400, function()
+    ExecuteInGameThread(function() pcall(scan) end)
+    return false
+end)
+
+-- ملفات خطوط اللعبة (FontFace) تُكتب في fonts.txt: البرنامج يبني منها أرشيف الخط العربي حين لا يستطيع قراءة
+-- أرشيف اللعبة. مرتان: بعد البدء، وبعد دخول اللعب (خطوط تُحمَّل لاحقاً).
+local fontRuns = 0
+LoopAsync(20000, function()
+    fontRuns = fontRuns + 1
+    ExecuteInGameThread(function()
         pcall(function()
-            local s = txt:get():ToString()
-            if want(s) then
-                local t = tr(s)
-                if t and t ~= s then txt:set(FText(t)) end
+            local all, out, n = FindAllOf("FontFace"), {}, 0
+            if all then
+                for _, o in ipairs(all) do
+                    local ok, s = pcall(function() return o.SourceFilename:ToString() end)
+                    if ok and type(s) == "string" and s ~= "" then n = n + 1 out[n] = s end
+                end
+            end
+            if n > 0 then
+                local f = io.open(DIR .. "/fonts.txt", "wb")
+                if f then f:write(table.concat(out, "\n") .. "\n") f:close() end
             end
         end)
     end)
-end
-
--- وبقية النصوص (المكتوبة من C++ أو المترجمة لاحقاً) بفحص دوري على خيط اللعبة
-LoopAsync(1000, function()
-    ExecuteInGameThread(function() pcall(scan) end)
-    return false
+    return fontRuns >= 6
 end)
 print("[ArabizerLive] ready: " .. DIR .. "\n")
 """
@@ -1556,6 +1567,12 @@ def ue_live_profile_existing(root, log=lambda m: None):
 def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
+    e = lib_get(root) or {}
+    if e.get("ue4ss_crash") and e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off"):
+        # توقفت بإعداد أقدم مما نضبطه الآن (خطاف LoadMap، جدول الدوال): محاولة واحدة بالإعداد الجديد.
+        # ue4ss_profile يُكتب بعد التثبيت، فتوقف جديد يوقفها نهائياً كما كان. ما أوقفه اللاعب بيده (ue4ss_off) يبقى.
+        lib_set(root, ue4ss_crash=None)
+        log("Unreal: إضافة الترجمة أوقفت هذه اللعبة بإعداد أقدم — تُجرَّب مرة أخرى بالإعداد الجديد")
     if (lib_get(root) or {}).get("ue4ss_crash"):
         log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
             "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")
@@ -1604,6 +1621,8 @@ def install_unreal_live(info, log=print):
     except OSError:
         pass
     ue4ss_safe_profile(root, dll_dir, mods, log)
+    ue4ss_vtable_fix(root, b, dll_dir, log)
+    lib_set(root, ue4ss_profile=UE4SS_PROFILE_VER)
     log("Unreal: أُضيفت الترجمة الاحتياطية أثناء اللعب (UE4SS + %s)" % UE_LIVE_MOD)
     if IS_LINUX:
         r = proton_dll_override(root, ["dwmapi"], log)
@@ -1650,6 +1669,11 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
+                    try:  # خطوط اللعبة عرفتها الإضافة الآن: أرشيف الخط العربي (لا يعيد البناء إن لم يتغير شيء)
+                        if os.path.isfile(os.path.join(md, "fonts.txt")) and not ue_fonts_readable(root):
+                            ue_live_fonts_pak(root, md, lambda m: None)
+                    except Exception:  # noqa — بلا إنترنت أو بلا fontTools: يُعاد في الدورة التالية
+                        pass
                     try:
                         size = os.path.getsize(miss)
                     except OSError:
