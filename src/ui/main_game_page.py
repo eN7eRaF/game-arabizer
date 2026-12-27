@@ -405,6 +405,8 @@ def open_game_build(self, p):
     self.game_play.setIconSize(QtCore.QSize(20, 20))
     running = p in self.running or bool(getattr(self, "ext_running", {}).get(p))
     self.set_play_state(p, "running" if running else "idle")
+    if exists and not running:
+        self.steam_prewarm(p)
     if exists and (find_launch(e) or {}).get("kind") in ("gamehub", "steam") \
             and p not in getattr(self, "ext_running", {}):
         QtCore.QTimer.singleShot(300, lambda: self.watch_external(p, 40))  # شغّلتها من GameHub نفسه؟

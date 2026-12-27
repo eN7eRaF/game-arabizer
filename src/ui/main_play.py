@@ -858,6 +858,30 @@ def steam_eula_dialog(self, p, e, eulas):
     dlg.show()
 
 
+def steam_prewarm(self, p):
+    """صفحة لعبة تُشغَّل من ستيم لويندوز فُتحت: ستيم يبدأ في الخلفية الآن بدل أن يبدأ عند «العب» (45–60 ثانية)."""
+    e = lib_get(p) or {}
+    if not (e.get("steamcmd") and e.get("appid")):
+        return
+
+    slog = os.path.join(CACHE_DIR, "logs", "steamwin.log")
+
+    def job():
+        try:
+            if NEED_STEAMWIN in plan_launch(e)["needs"] and steamwin_prewarm(e, slog):
+                note = "prewarm %s" % e["appid"]
+            else:
+                return
+        except Exception as ex:  # noqa — التجهيز المسبق لا يمنع شيئاً: «العب» يبدأ ستيم بنفسه
+            note = "prewarm failed: %s" % ex
+        try:
+            with open(slog, "a", encoding="utf-8") as f:
+                f.write("[arabizer] %s @%d\n" % (note, time.time()))
+        except OSError:
+            pass
+    threading.Thread(target=job, daemon=True).start()
+
+
 def steamwin_play(self, p):
     """لعبة ستيم محمية: ستيم لويندوز (يُثبَّت مرة، والدخول فيه مرة)، ومكونات ويندوز في بيئته، ثم ‎-applaunch‎."""
     e = lib_get(p) or {}
@@ -889,8 +913,11 @@ def steamwin_play(self, p):
         self.resolve_need(p, "NEED_GRAPHICS:dxmt")
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
+    if self.game_path == p:  # الزر يقول ما يفعله ستيم الآن (يبدأ، يتصل، يزامن الحفظ…) حتى تبدأ اللعبة
+        self.set_play_state(p, "starting")
 
     slog = os.path.join(CACHE_DIR, "logs", "steamwin.log")
+    step = lambda text: self.bridge.ui.emit(lambda: self.play_step(p, text))  # noqa: E731
 
     def job():
         err = None
@@ -907,13 +934,15 @@ def steamwin_play(self, p):
                         f.write("[arabizer] %s %s\n" % (e["appid"], note))
                 except OSError:
                     pass
-            steamwin_launch(p, e["appid"], slog)
+            steamwin_launch(p, e["appid"], slog, step)
             lib_set(p, last_played=time.time())
         except Exception as ex:  # noqa
             err = friendly_error(ex)
 
         def done():
             if err:
+                if self.game_path == p:
+                    self.set_play_state(p, "idle")
                 QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل اللعبة من ستيم: %s" % err)
             else:
                 self.toast("▶ «%s» تعمل عبر ستيم لويندوز" % (e.get("name") or game_name(p)),
