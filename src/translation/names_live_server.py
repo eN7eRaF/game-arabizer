@@ -580,12 +580,30 @@ class LiveServer:
                 t = self.memory.get(text)
             if not t:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
+        return self._finish(text, t, mode, wrap)
+
+    def _finish(self, text, t, mode, wrap):
         t = known_ui(text) or repair_translation(text, fix_latin_names(fix_name_tr(text, t)))
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
         t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
+
+    def peek(self, text, mode="reshape_reverse", wrap=None):
+        """الترجمة إن كانت جاهزة (كما يعيدها translate)، وإلا None فوراً بلا طلب ولا انتظار. للترجمة المسبقة:
+        prefill يضع النصوص في الصف، وهذه تسأل عمّا اكتمل."""
+        if is_data_text(text):
+            return text
+        if known_ui(text):
+            return self._finish(text, known_ui(text), mode, wrap)
+        if looks_like_name(text):
+            return self._finish(text, name_translit(text), mode, wrap)
+        with self.lock:
+            t = self.memory.get(text)
+        if not t or names_wrong(text, t):
+            return None
+        return self._finish(text, t, mode, wrap)
 
     def name(self, text, game_dir=None):
         """اسم شخصية (قيمة متغير في حوار Ren'Py، أو ما كتبه اللاعب) مكتوباً بالعربية، أو None إن لم نتأكد.

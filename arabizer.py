@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.153.1"
+VERSION = "5.154.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.154.0", "date": "2026-12-27", "rearabize": True, "items": [
+        "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): البرنامج صار يجمع نصوص اللعبة من جداولها وهي تعمل (القوائم، التعاويذ، الأغراض، الوحوش، المتاجر…) ويترجمها في الخلفية قبل أن تظهر، فلا تنتظر ترجمة النص أول مرة تراه. حوار كل مدينة يُجمع عند دخولها. اترك البرنامج مفتوحاً واللعبة تعمل دقائق في أول مرة ليكتمل.",
+        "«راجع الترجمة» لهذه الألعاب يعرض نصوص الجداول كلها، لا ما مررت به في اللعب فقط.",
+    ]},
     {"v": "5.153.1", "date": "2026-12-27", "rearabize": True, "items": [
         "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): كان النص الإنجليزي يظهر ثم العربي مع كل حركة للمؤشر في القوائم. صار ما تعيد اللعبة كتابته يُصحَّح خلال أجزاء من الألف من الثانية، فلا يبقى إلا وميض لحظي بالكاد يُرى. والإضافة صارت أخف على اللعبة: كانت تبحث في كل كائناتها مرتين ونصفاً في الثانية، وصار البحث الكامل كل بضع ثوانٍ.",
         "في هذه الألعاب كانت الحوارات العربية تبدأ من منتصف مربع الحوار وتُقص إن طالت. صار السطر يبدأ من يمين المربع.",
@@ -16643,16 +16647,25 @@ local function want(s)
     return true
 end
 
+-- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
+-- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
+local tsvRev = nil
 local function loadTsv()
+    local rev = ""
+    local r = io.open(DIR .. "/ar.rev", "rb")
+    if r then rev = r:read("*a") or "" r:close() end
     local f = io.open(TSV, "rb")
     if not f then return end
     local n = f:seek("end")
-    if n == tsvLen then f:close() return end
-    f:seek("set", 0)
+    if n == tsvLen and rev == tsvRev then f:close() return end
+    local from = (rev == tsvRev and tsvLen > 0 and n > tsvLen) and tsvLen or 0
+    f:seek("set", from)
     local data = f:read("*a") or ""
     f:close()
-    tsvLen = n
-    for line in data:gmatch("[^\n]+") do
+    local last = data:match(".*()\n") -- سطر لم تكتمل كتابته بعد يُترك للمرة القادمة
+    if not last then return end
+    tsvLen, tsvRev = from + last, rev
+    for line in data:sub(1, last):gmatch("[^\n]+") do
         local a, b = line:match("^(.-)\t(.*)$")
         if a and b then
             cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
@@ -16818,6 +16831,64 @@ local function pass()
     end
 end
 
+-- نصوص اللعبة من جداول بياناتها (DataTable) المحمّلة في الذاكرة تُكتب في tables.tsv: البرنامج يترجمها قبل أن
+-- تظهر، ويعرضها في المحرر. اللعبة هي التي حمّلتها وفكّتها؛ نقرأ الأعمدة النصية فقط بدالة المحرك نفسها
+-- (GetDataTableColumnAsString). عمود واحد في كل مرة فلا تتوقف اللعبة، والجدول الجديد (حوار مدينة دُخلت للتو)
+-- يُلتقط في البحث التالي. قراءة الصفوف بأسمائها (GetDataTableRowNames) تُسقط اللعبة مع UE4SS 3.0.1: لا تُستعمل.
+local tlib, tdone, tqueue, tableFile = nil, {}, {}, DIR .. "/tables.tsv"
+do
+    local f = io.open(tableFile, "wb") -- لكل تشغيل ملفه: الجداول تُحمَّل من جديد
+    if f then f:close() end
+end
+local function tablesFind()
+    tlib = tlib or StaticFindObject("/Script/Engine.Default__DataTableFunctionLibrary")
+    if not tlib or not tlib:IsValid() then return end
+    local all = FindAllOf("DataTable")
+    if not all then return end
+    for _, t in ipairs(all) do
+        local ok, name = pcall(function() return t:GetFullName():match("%S+$") end)
+        if ok and name and not tdone[name] then
+            tdone[name] = true
+            local cols = {}
+            pcall(function()
+                t.RowStruct:ForEachProperty(function(p)
+                    local ty = p:GetClass():GetFName():ToString()
+                    if ty == "StrProperty" or ty == "TextProperty" then cols[#cols + 1] = p:GetFName():ToString() end
+                end)
+            end)
+            if #cols > 0 then tqueue[#tqueue + 1] = { t, name:match("([^%./]+)$") or name, cols } end
+        end
+    end
+end
+local function tablesStep()
+    local job = tqueue[1]
+    if not job then return end
+    local t, name, cols = job[1], job[2], job[3]
+    local col = table.remove(cols)
+    if #cols == 0 then table.remove(tqueue, 1) end
+    if not t:IsValid() then return end
+    local rows = tlib:GetDataTableColumnAsString(t, FName(col))
+    if type(rows) ~= "table" then return end
+    local out, n = {}, 0
+    for _, v in ipairs(rows) do
+        local ok, s = pcall(function() return v:get():ToString() end)
+        if ok and type(s) == "string" and s:find("%a%a") then
+            n = n + 1
+            out[n] = name .. "\t" .. col .. "\t" .. s:gsub("[\\\n\t\r]", ESC)
+        end
+    end
+    if n > 0 then
+        local f = io.open(tableFile, "ab")
+        if f then f:write(table.concat(out, "\n") .. "\n") f:close() end
+    end
+end
+local lastTables, lastStep = -100, 0
+local function tablesPass(now)
+    if PORT == 1 then return end
+    if now - lastTables > 30 then lastTables = now pcall(tablesFind) return end
+    if tqueue[1] and now - lastStep > 0.05 then lastStep = now pcall(tablesStep) end
+end
+
 -- لا خطاف على SetText: UE4SS 3.0.1 لا يقرأ وسيط FText في الخطاف («push_textproperty: GetParam is not supported»)
 -- فيكتب خطأ في سجله مع كل نداء ولا يُترجم شيء. المراجعة على خيط اللعبة هي التي تعمل. طلب واحد في الطابور في
 -- كل وقت: لا تتراكم الطلبات إن تأخر خيط اللعبة.
@@ -16827,6 +16898,7 @@ LoopAsync(4, function()
     busy = true
     ExecuteInGameThread(function()
         pcall(pass)
+        pcall(tablesPass, os.clock())
         busy = false
     end)
     return false
@@ -17416,6 +17488,7 @@ def ue_live_tsv_repair(tsv, keep=()):
             with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
                 f.write("\n".join(out))
             os.replace(tsv + ".tmp", tsv)
+            ue_tsv_rev(tsv)
         return n
 
 
@@ -17423,7 +17496,7 @@ def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(6)
-    offs, dirs, repaired = {}, {}, set()
+    offs, dirs, repaired, tables = {}, {}, set(), {}
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -17437,6 +17510,10 @@ def ue_live_loop(live, stop=None):
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
                     if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
                         ue_live_fonts_kick(root, md)
+                    try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
+                        ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
+                    except Exception:  # noqa
+                        pass
                     try:
                         size = os.path.getsize(miss)
                     except OSError:
@@ -18374,6 +18451,16 @@ def ue_live_fonts_pak(root, mod_dir, log=print, kind=None):
     paks = sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks")))
     if not faces or not paks:
         return False
+    # اللعبة تحمّل خطوطها عند الحاجة، فقائمة fonts.txt تختلف من تشغيل لآخر (11 ثم 12 على جهاز المستخدم) وكان
+    # الأرشيف يُعاد بناؤه مع كل تشغيل. كل خط رأيناه مرة يبقى في الأرشيف.
+    known = os.path.join(mod_dir, "fonts.seen")
+    try:
+        old = [ln for ln in open(known, encoding="utf-8").read().split("\n") if ln]
+    except OSError:
+        old = []
+    faces = sorted(set(faces) | set(old))
+    if faces != old:
+        _write_text(known, "\n".join(faces) + "\n")
     kind = kind if kind in UE_GAME_FONTS else (lib_get(root) or {}).get("ue_font") or UE_GAME_FONT_DEFAULT
     kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
     key = hashlib.sha1(("%s|%s|%s" % (UE_GAME_FONT_VER, kind, "\n".join(faces))).encode("utf-8")).hexdigest()
@@ -18497,6 +18584,105 @@ def _ue_tsv_rows(tsv):
     return out
 
 
+def ue_tsv_rev(tsv):
+    """بعد إعادة كتابة ar.tsv (لا الإضافة إليه): الإضافة داخل اللعبة تقرأ منه ما أُضيف فقط، وتغيُّر ar.rev يجعلها
+    تقرؤه كله."""
+    try:
+        _write_text(os.path.join(os.path.dirname(tsv), "ar.rev"), str(time.time_ns()))
+    except OSError:
+        pass
+
+
+# جداول اللعبة فيها نصوص كل لغاتها: اسم الجدول أو العمود يحمل اللغة (GOP_Text_Noun_FRENCH، Name_DE). نترجم من لغة
+# المصدر فقط؛ وجداول المطوّر (Debug) ليست مما يراه اللاعب، وأسماء فريق العمل (StaffRoll، Credits) لا تُترجم.
+_UE_LANG_WORDS = ("french", "german", "italian", "spanish", "japanese", "korean", "chinese", "taiwan", "russian",
+                  "portuguese", "polish", "turkish", "arabic", "thai", "dutch", "debug", "staffroll", "credits")
+_UE_LANG_CODES = {"fr", "de", "it", "es", "ja", "jp", "ko", "kr", "zh", "cn", "tw", "ru", "pt", "pl", "tr", "th", "nl"}
+_UE_WORDS = re.compile(r"[A-Za-z\u00C0-\u024F'’,.!?] [A-Za-z\u00C0-\u024F]")
+_UE_LOCTEXT = re.compile(r'^(?:NS)?LOCTEXT\(.*"((?:[^"\\]|\\.)*)"\)$|^INVTEXT\("((?:[^"\\]|\\.)*)"\)$', re.S)
+
+
+def _ue_other_language(name):
+    for tok in re.split(r"[^A-Za-z]+", name or ""):
+        low = tok.lower()
+        if low in _UE_LANG_CODES and tok.isupper() or any(w in low for w in _UE_LANG_WORDS):
+            return True
+    return False
+
+
+def ue_live_table_texts(mod_dir):
+    """نصوص جداول اللعبة التي كتبتها الإضافة في tables.tsv، مما يُترجم كما هو: بلغة المصدر، يراه اللاعب، وبلا رموز
+    اللعبة (<6>…<9>، {0}): النص ذو الرموز لا يطابق ما يُعرض على الشاشة ويُعالَج جملةً."""
+    try:
+        with open(os.path.join(mod_dir, "tables.tsv"), encoding="utf-8", errors="replace", newline="") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return []
+    cols = {}
+    for ln in lines:
+        p = ln.split("\t", 2)
+        if len(p) == 3:
+            cols.setdefault((p[0], p[1]), []).append(p[2])
+    out, seen = [], set()
+    for (table, col), vals in cols.items():
+        if _ue_other_language(table) or _ue_other_language(col):
+            continue
+        # عمود معرّفات لا كلام (ATTACK، MS_Atc_SlashHit_01، WeaponHit، مسارات): الجداول تحمل منها أكثر مما تحمل
+        # نصوصاً. المعرّف لا مسافة فيه بين كلمتين؛ عمود الكلام فيه منها العُشر على الأقل حتى لو كان أسماء (Iron Claws)
+        vals = [_ue_unesc(v.rstrip("\r")) for v in vals]
+        bare = [x for x in (re.sub(r"<[^<>]*>|\{[^{}]*\}", "", v).strip() for v in vals) if re.search("[A-Za-z]", x)]
+        if sum(1 for v in bare if _UE_WORDS.search(v)) * 10 < len(bare):
+            continue
+        for s in vals:
+            m = _UE_LOCTEXT.match(s)
+            if m:
+                s = (m.group(1) or m.group(2) or "").replace('\\"', '"')
+            if s in seen or "<" in s or "{" in s or not looks_translatable(s) or len(s) >= 4000:
+                continue
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def ue_live_tables_step(live, mod_dir, mode, state):
+    """دورة من الترجمة المسبقة لنصوص الجداول: الجديد في tables.tsv يدخل صف الترجمة الخلفية مرة، وما اكتملت
+    ترجمته يُكتب في ar.tsv. state يحفظ حجم الملف المقروء وما ينتظر. يعيد عدد ما كُتب الآن."""
+    tsv = os.path.join(mod_dir, "ar.tsv")
+    try:
+        size = os.path.getsize(os.path.join(mod_dir, "tables.tsv"))
+    except OSError:
+        return 0
+    if size != state.get("size"):
+        state["size"] = size
+        have = {k for k, _ in _ue_tsv_rows(tsv)}
+        asked = state.setdefault("asked", set())
+        new = [s for s in ue_live_table_texts(mod_dir) if s not in have and s not in asked]
+        asked.update(new)
+        state.setdefault("wait", []).extend(new)
+        if new:
+            live.prefill(new)
+    wait = state.get("wait") or []
+    if not wait:
+        return 0
+    done, left = [], []
+    for s in wait:
+        out = live.peek(s, mode, 0)
+        if out is None:
+            left.append(s)
+        elif out != s:
+            done.append((s, out))
+    state["wait"] = left
+    if not done:
+        return 0
+    with _UE_TSV_LOCK:
+        now = {k for k, _ in _ue_tsv_rows(tsv)}
+        rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(o)) for s, o in done if s not in now]
+        if rows:
+            with open(tsv, "a", encoding="utf-8", newline="") as f:
+                f.writelines(rows)
+    return len(rows)
+
+
 def ue_live_load(root):
     """(النصوص بترتيب ظهورها في اللعبة، {النص: ترجمته المنطقية}) من كل مجلدات الإضافة."""
     mode = (lib_get(root) or {}).get("ar_mode")
@@ -18516,6 +18702,10 @@ def ue_live_load(root):
         for ln in asked:
             k = _ue_unesc(ln.rstrip("\r"))
             if k and k not in mem and looks_translatable(k):
+                keys.append(k)
+                mem[k] = ""
+        for k in ue_live_table_texts(md):  # نصوص جداول اللعبة التي لم تظهر على الشاشة بعد
+            if k not in mem:
                 keys.append(k)
                 mem[k] = ""
     return keys, {k: v for k, v in mem.items() if v}
@@ -18547,6 +18737,7 @@ def ue_live_save(root, memory, log=print):
                 with open(tsv + ".tmp", "w", encoding="utf-8", newline="") as f:
                     f.writelines("%s\t%s\n" % (_ue_esc(k), _ue_esc(v)) for k, v in rows)
                 os.replace(tsv + ".tmp", tsv)
+                ue_tsv_rev(tsv)
             n += ch
     try:
         live_memory_add({k: v for k, v in memory.items() if v})  # فلا تعيد الترجمة أثناء اللعب ما عدّله اللاعب
@@ -20504,12 +20695,30 @@ class LiveServer:
                 t = self.memory.get(text)
             if not t:
                 raise RuntimeError("لم تكتمل الترجمة بعد")
+        return self._finish(text, t, mode, wrap)
+
+    def _finish(self, text, t, mode, wrap):
         t = known_ui(text) or repair_translation(text, fix_latin_names(fix_name_tr(text, t)))
         t = repair_interp(text, t) or text  # لا نُفسد كود Ren'Py بين [ ] أو الوسوم { }
         t = match_lines(text, t)  # نفس عدد أسطر الأصل (وإلا خرج النص عن الشاشة)
         if mode == "none":
             return t
         return arabize(t, mode if mode in MODES else "reshape_reverse", self.get_wrap() if wrap is None else wrap)
+
+    def peek(self, text, mode="reshape_reverse", wrap=None):
+        """الترجمة إن كانت جاهزة (كما يعيدها translate)، وإلا None فوراً بلا طلب ولا انتظار. للترجمة المسبقة:
+        prefill يضع النصوص في الصف، وهذه تسأل عمّا اكتمل."""
+        if is_data_text(text):
+            return text
+        if known_ui(text):
+            return self._finish(text, known_ui(text), mode, wrap)
+        if looks_like_name(text):
+            return self._finish(text, name_translit(text), mode, wrap)
+        with self.lock:
+            t = self.memory.get(text)
+        if not t or names_wrong(text, t):
+            return None
+        return self._finish(text, t, mode, wrap)
 
     def name(self, text, game_dir=None):
         """اسم شخصية (قيمة متغير في حوار Ren'Py، أو ما كتبه اللاعب) مكتوباً بالعربية، أو None إن لم نتأكد.
@@ -60271,7 +60480,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 433), ('core/telemetry.py', 716), ('core/safe_archive.py', 972), ('core/arabic_text.py', 1119), ('engines/formats_basic.py', 1600), ('engines/renpy_qsp_formats.py', 2124), ('engines/rgss_formats.py', 2864), ('engines/twine_tyrano_godot_formats.py', 4079), ('engines/more_engines.py', 4468), ('engines/web_story.py', 5273), ('engines/gamemaker.py', 5498), ('engines/system4.py', 6078), ('engines/electron_js.py', 6517), ('engines/pgmmv.py', 6975), ('translation/translator.py', 7315), ('engines/presets_detect.py', 8357), ('engines/html_unreal_wolf.py', 8843), ('engines/godot_kirikiri.py', 10565), ('engines/artemis.py', 11423), ('engines/libgdx_java.py', 11749), ('platform/install_patches.py', 12436), ('engines/unity_infile.py', 13638), ('engines/fonts_live_hooks.py', 15613), ('engines/ue4ss_vtable_427.py', 17486), ('engines/ue4ss_compat.py', 18128), ('engines/ue_live_fonts.py', 18247), ('engines/ue_live_edit.py', 18480), ('engines/renpy_runtime.py', 18557), ('engines/renpy_web.py', 19643), ('translation/original_mode.py', 19747), ('translation/names_live_server.py', 19926), ('translation/controller.py', 20660), ('library/library.py', 21770), ('library/covers_sgdb.py', 22783), ('library/youtube.py', 23896), ('library/versions_discovery.py', 24038), ('library/stores.py', 24638), ('library/steam_agent.py', 25780), ('library/storage.py', 25958), ('library/downloads.py', 26150), ('library/steamcmd.py', 26778), ('library/dl_engine.py', 27098), ('library/game_versions.py', 27533), ('library/shops.py', 27711), ('runners/wine_nwjs.py', 28288), ('runners/rpgm_plugin_names.py', 29288), ('runners/wine_packages.py', 29395), ('runners/graphics.py', 29883), ('runners/wine_base.py', 30052), ('runners/steam_windows.py', 30170), ('runners/qsp_mkxp.py', 30919), ('runners/godot_runner.py', 32266), ('runners/love_nw_runner.py', 32408), ('runners/electron_runner.py', 32589), ('support/reports.py', 32706), ('support/fd_watch.py', 33521), ('launch/plan.py', 33609), ('launch/needs.py', 33833), ('launch/session.py', 33891), ('launch/profile.py', 33965), ('launch/fallback.py', 34078), ('engines/renpy_sdk_xunity.py', 34116), ('translation/arabize_game.py', 34566), ('screen/screen_core.py', 35047), ('ui/cli.py', 37268), ('ui/tk_gui.py', 37338), ('ui/design_tokens.py', 37903), ('ui/nav_map.py', 37952), ('ui/qt_config.py', 37983), ('ui/qt_start.py', 38517), ('ui/widgets_basic.py', 38706), ('ui/widgets_pages.py', 40761), ('bigscreen/big_shelf.py', 42615), ('ui/screen_overlay.py', 42933), ('ui/web_portal.py', 43792), ('ui/main_window.py', 43843), ('bigscreen/main_bigscreen.py', 44188), ('ui/main_library.py', 44330), ('ui/main_game_page.py', 45123), ('ui/main_game_layouts.py', 46053), ('ui/main_game_settings.py', 46183), ('ui/main_game_quality.py', 46294), ('ui/main_operations.py', 46459), ('ui/main_downloads.py', 47740), ('ui/main_game_update.py', 48435), ('ui/main_play.py', 48688), ('ui/launch_panel.py', 49613), ('ui/main_screen.py', 49702), ('update/main_update.py', 50383), ('ui/main_accounts_media.py', 50528), ('ui/main_stores.py', 51312), ('ui/main_shops.py', 52565), ('ui/main_web.py', 53234), ('ui/main_pages.py', 53503), ('ui/main_dialogs.py', 54621), ('ui/main_settings_extra.py', 54667), ('ui/main_nav.py', 55231), ('ui/main_jobs.py', 55476), ('ui/main_editor.py', 56276), ('ui/main_shared.py', 56650), ('bigscreen/gamepad.py', 56965), ('ui/qt_run.py', 58193), ('update/runtime_update.py', 58372), ('update/web_helper.py', 58628), ('update/sync.py', 59167), ('library/shared_library.py', 59397), ('update/icons.py', 59813), ('update/launch.py', 60275)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 437), ('core/telemetry.py', 720), ('core/safe_archive.py', 976), ('core/arabic_text.py', 1123), ('engines/formats_basic.py', 1604), ('engines/renpy_qsp_formats.py', 2128), ('engines/rgss_formats.py', 2868), ('engines/twine_tyrano_godot_formats.py', 4083), ('engines/more_engines.py', 4472), ('engines/web_story.py', 5277), ('engines/gamemaker.py', 5502), ('engines/system4.py', 6082), ('engines/electron_js.py', 6521), ('engines/pgmmv.py', 6979), ('translation/translator.py', 7319), ('engines/presets_detect.py', 8361), ('engines/html_unreal_wolf.py', 8847), ('engines/godot_kirikiri.py', 10569), ('engines/artemis.py', 11427), ('engines/libgdx_java.py', 11753), ('platform/install_patches.py', 12440), ('engines/unity_infile.py', 13642), ('engines/fonts_live_hooks.py', 15617), ('engines/ue4ss_vtable_427.py', 17563), ('engines/ue4ss_compat.py', 18205), ('engines/ue_live_fonts.py', 18324), ('engines/ue_live_edit.py', 18567), ('engines/renpy_runtime.py', 18748), ('engines/renpy_web.py', 19834), ('translation/original_mode.py', 19938), ('translation/names_live_server.py', 20117), ('translation/controller.py', 20869), ('library/library.py', 21979), ('library/covers_sgdb.py', 22992), ('library/youtube.py', 24105), ('library/versions_discovery.py', 24247), ('library/stores.py', 24847), ('library/steam_agent.py', 25989), ('library/storage.py', 26167), ('library/downloads.py', 26359), ('library/steamcmd.py', 26987), ('library/dl_engine.py', 27307), ('library/game_versions.py', 27742), ('library/shops.py', 27920), ('runners/wine_nwjs.py', 28497), ('runners/rpgm_plugin_names.py', 29497), ('runners/wine_packages.py', 29604), ('runners/graphics.py', 30092), ('runners/wine_base.py', 30261), ('runners/steam_windows.py', 30379), ('runners/qsp_mkxp.py', 31128), ('runners/godot_runner.py', 32475), ('runners/love_nw_runner.py', 32617), ('runners/electron_runner.py', 32798), ('support/reports.py', 32915), ('support/fd_watch.py', 33730), ('launch/plan.py', 33818), ('launch/needs.py', 34042), ('launch/session.py', 34100), ('launch/profile.py', 34174), ('launch/fallback.py', 34287), ('engines/renpy_sdk_xunity.py', 34325), ('translation/arabize_game.py', 34775), ('screen/screen_core.py', 35256), ('ui/cli.py', 37477), ('ui/tk_gui.py', 37547), ('ui/design_tokens.py', 38112), ('ui/nav_map.py', 38161), ('ui/qt_config.py', 38192), ('ui/qt_start.py', 38726), ('ui/widgets_basic.py', 38915), ('ui/widgets_pages.py', 40970), ('bigscreen/big_shelf.py', 42824), ('ui/screen_overlay.py', 43142), ('ui/web_portal.py', 44001), ('ui/main_window.py', 44052), ('bigscreen/main_bigscreen.py', 44397), ('ui/main_library.py', 44539), ('ui/main_game_page.py', 45332), ('ui/main_game_layouts.py', 46262), ('ui/main_game_settings.py', 46392), ('ui/main_game_quality.py', 46503), ('ui/main_operations.py', 46668), ('ui/main_downloads.py', 47949), ('ui/main_game_update.py', 48644), ('ui/main_play.py', 48897), ('ui/launch_panel.py', 49822), ('ui/main_screen.py', 49911), ('update/main_update.py', 50592), ('ui/main_accounts_media.py', 50737), ('ui/main_stores.py', 51521), ('ui/main_shops.py', 52774), ('ui/main_web.py', 53443), ('ui/main_pages.py', 53712), ('ui/main_dialogs.py', 54830), ('ui/main_settings_extra.py', 54876), ('ui/main_nav.py', 55440), ('ui/main_jobs.py', 55685), ('ui/main_editor.py', 56485), ('ui/main_shared.py', 56859), ('bigscreen/gamepad.py', 57174), ('ui/qt_run.py', 58402), ('update/runtime_update.py', 58581), ('update/web_helper.py', 58837), ('update/sync.py', 59376), ('library/shared_library.py', 59606), ('update/icons.py', 60022), ('update/launch.py', 60484)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

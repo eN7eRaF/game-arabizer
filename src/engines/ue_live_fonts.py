@@ -129,6 +129,16 @@ def ue_live_fonts_pak(root, mod_dir, log=print, kind=None):
     paks = sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks")))
     if not faces or not paks:
         return False
+    # اللعبة تحمّل خطوطها عند الحاجة، فقائمة fonts.txt تختلف من تشغيل لآخر (11 ثم 12 على جهاز المستخدم) وكان
+    # الأرشيف يُعاد بناؤه مع كل تشغيل. كل خط رأيناه مرة يبقى في الأرشيف.
+    known = os.path.join(mod_dir, "fonts.seen")
+    try:
+        old = [ln for ln in open(known, encoding="utf-8").read().split("\n") if ln]
+    except OSError:
+        old = []
+    faces = sorted(set(faces) | set(old))
+    if faces != old:
+        _write_text(known, "\n".join(faces) + "\n")
     kind = kind if kind in UE_GAME_FONTS else (lib_get(root) or {}).get("ue_font") or UE_GAME_FONT_DEFAULT
     kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
     key = hashlib.sha1(("%s|%s|%s" % (UE_GAME_FONT_VER, kind, "\n".join(faces))).encode("utf-8")).hexdigest()
