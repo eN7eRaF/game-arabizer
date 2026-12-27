@@ -918,6 +918,9 @@ def steamwin_play(self, p):
         return
     self.statusBar().showMessage("⏳ تشغيل «%s» من ستيم لويندوز..." % (e.get("name") or game_name(p)), 15000)
     self.launching = getattr(self, "launching", set()) | {p}  # حتى تبدأ عملية اللعبة أو يفشل التشغيل
+    stop = threading.Event()  # زر «إلغاء» أثناء الانتظار
+    self.launch_wait = dict(getattr(self, "launch_wait", {}), **{p: {"t0": time.time(), "text": "", "stop": stop}})
+    self.launch_ticker()
     if self.game_path == p:  # الزر يقول ما يفعله ستيم الآن (يبدأ، يتصل، يزامن الحفظ…) حتى تبدأ اللعبة
         self.set_play_state(p, "starting")
 
@@ -939,13 +942,20 @@ def steamwin_play(self, p):
                         f.write("[arabizer] %s %s\n" % (e["appid"], note))
                 except OSError:
                     pass
-            steamwin_launch(p, e["appid"], slog, step)
-            lib_set(p, last_played=time.time())
+            steamwin_launch(p, e["appid"], slog, step, cancelled=stop.is_set)
+            if not stop.is_set():
+                lib_set(p, last_played=time.time())
         except Exception as ex:  # noqa
             err = friendly_error(ex)
 
         def done():
             self.launching = self.launching - {p}
+            self.launch_wait.pop(p, None)
+            if stop.is_set():
+                self.statusBar().showMessage("أُلغي التشغيل وأُوقف ستيم.", 8000)
+                if self.game_path == p:
+                    self.set_play_state(p, "idle")
+                return
             if err:
                 if self.game_path == p:
                     self.set_play_state(p, "idle")

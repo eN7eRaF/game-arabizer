@@ -131,6 +131,7 @@ class Main(QtWidgets.QMainWindow):
         fl.setSpacing(2)
         ver = QtWidgets.QPushButton(VERSION)
         ver.setObjectName("verLbl")
+        ver.setMinimumWidth(62)  # الشريط المصغّر 70: «5.158.0» كان يُقص طرفاه
         ver.setCursor(Qt.CursorShape.PointingHandCursor)
         ver.setToolTip("فحص التحديث الآن")
         ver.clicked.connect(lambda *_: self.check_update_now())

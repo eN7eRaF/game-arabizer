@@ -108,3 +108,43 @@ def steam_keep_ready(self):
         except OSError:
             pass
     threading.Thread(target=job, daemon=True).start()
+
+def launch_ticker(self):
+    """كل ثانية ما دام ستيم يشغّل لعبة: مدة الانتظار على الزر، وإلغاء بعد STEAM_CANCEL_AFTER."""
+    if getattr(self, "launch_tm", None) is None:
+        self.launch_tm = QtCore.QTimer(self)
+        self.launch_tm.setInterval(1000)
+        self.launch_tm.timeout.connect(self.launch_tick)
+    self.launch_tm.start()
+
+def launch_tick(self):
+    waits = getattr(self, "launch_wait", {})
+    if not waits:
+        self.launch_tm.stop()
+        return
+    w = waits.get(self.game_path)
+    secs = time.time() - w["t0"] if w else 0
+    if not w or secs < STEAM_CANCEL_AFTER or not w["text"]:
+        return
+    off = w["stop"].is_set()
+    text = "جاري الإلغاء…" if off else "إلغاء  ·  %s (%d ث)" % (w["text"], secs)
+    for name in ("game_play", "big_play"):
+        b = getattr(self, name, None)
+        try:
+            if b is not None:
+                b.setText(text)
+                b.setEnabled(not off)
+        except RuntimeError:
+            pass
+    if not off and secs >= 40 and w["text"] in (STEAM_STATES["starting"], STEAM_STATES["connecting"]):
+        self.statusBar().showMessage("ستيم يحتاج حتى دقيقة في أول تشغيل بعد فتح الجهاز. «أبقِ ستيم جاهزاً» في "
+                                     "الإعدادات ← الحسابات يختصرها.", 5000)
+
+def launch_cancel(self, p):
+    """ضغط الزر أثناء الانتظار: True إن كان إلغاءً."""
+    w = getattr(self, "launch_wait", {}).get(p)
+    if not w:
+        return False
+    w["stop"].set()
+    self.launch_tick()
+    return True

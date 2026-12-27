@@ -128,26 +128,68 @@ def steam_qr_poll(sess):
     return acc
 
 
+def _steam_login_post(url, form):
+    """طلب إلى خادم دخول ستيم: (الرد JSON، كعكات Set-Cookie). فيه رمز التجديد: عند مشكلة شهادات بايثون الماك يُستعمل
+    curl بمعاملاته من stdin (‎--config -‎) كي لا يظهر الرمز في قائمة العمليات."""
+    import subprocess
+    body = urllib.parse.urlencode(form)
+    hd = {"User-Agent": BROWSER_UA, "Accept": "application/json", "Origin": "https://steamcommunity.com",
+          "Referer": "https://steamcommunity.com/"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=body.encode(), headers=hd), timeout=40) as r:
+            raw, cookies = r.read().decode("utf-8", "replace"), r.headers.get_all("Set-Cookie") or []
+    except urllib.error.HTTPError as e:
+        raise StoreError("خادم دخول ستيم: HTTP %d" % e.code)
+    except OSError as e:
+        if not re.search(r"SSL|CERTIFICATE", str(e), re.I):
+            raise StoreError(friendly_error(e))
+        conf = ['url = "%s"' % url, 'data = "%s"' % body] + ['header = "%s: %s"' % kv for kv in hd.items()]
+        r = subprocess.run(["curl", "-sS", "--fail", "-i", "--config", "-"], input="\n".join(conf).encode(),
+                           capture_output=True, timeout=60, creationflags=_NOWIN)
+        if r.returncode != 0:
+            raise StoreError("خادم دخول ستيم: %s" % r.stderr.decode("utf-8", "replace").strip()[-200:])
+        head, _, raw = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n").partition("\n\n")
+        cookies = re.findall(r"(?im)^set-cookie:\s*(.+)$", head)
+    try:
+        return json.loads(raw or "{}"), cookies
+    except ValueError:
+        return {}, cookies
+
+
 def steam_agent_access_token():
-    """رمز وصول صالح (يُجدَّد من رمز التجديد عند انتهائه)."""
+    """رمز وصول صالح. رمزنا من نوع «متصفح» (platform_type 2)، وستيم يرفض تجديد هذا النوع بـ GenerateAccessTokenForApp
+    (AccessDenied، موثّق في node-steam-session)؛ المتصفح نفسه يجدده بتبادل صفحة الدخول: finalizelogin يعطي رمزاً
+    لكل موقع، وsettoken يعيده في كعكة steamLoginSecure = «رقم الحساب||رمز الوصول». قبل 5.158.0 كان الدخول ينتهي
+    بعد يوم (عمر أول رمز وصول) مع أن رمز التجديد صالح شهوراً."""
+    import secrets
     if _steam_access.get("tok") and time.time() < _steam_access.get("exp", 0) - 120:
         return _steam_access["tok"]
     ref, sid = _steam_secret_load(), str(_steam_agent_acc().get("sid") or "")
     if not ref or not sid:
         raise StoreError("LOGIN")
-    try:
-        r = (_sreq(STEAM_API + "/IAuthenticationService/GenerateAccessTokenForApp/v1/",
-                   form={"refresh_token": ref, "steamid": sid, "renewal_type": 1}) or {}).get("response") or {}
-    except StoreError as e:
-        if "401" in str(e) or "403" in str(e):
-            raise StoreError("LOGIN")
-        raise
-    if not r.get("access_token"):
-        raise StoreError("LOGIN")
-    if r.get("refresh_token"):  # ستيم جدّد رمز التجديد نفسه (قبل انتهائه)
-        _steam_secret_save(r["refresh_token"])
-    _steam_access.update(tok=r["access_token"], exp=float(_jwt_claims(r["access_token"]).get("exp") or 0))
-    return _steam_access["tok"]
+    d, _ = _steam_login_post("https://login.steampowered.com/jwt/finalizelogin", {
+        "nonce": ref, "sessionid": secrets.token_hex(12), "redir": "https://steamcommunity.com/login/home/?goto="})
+    moves = d.get("transfer_info") or []
+    if not moves:
+        err = d.get("error")  # EResult: 5 كلمة مرور، 8 رمز غير صالح، 15 مرفوض، 27 منتهٍ؛ غيرها عطل مؤقت
+        raise StoreError("LOGIN" if err in (5, 8, 15, 27) else "خادم دخول ستيم رد بالخطأ %s" % err)
+    why = ""
+    for t in sorted(moves, key=lambda t: "store.steampowered.com" not in t.get("url", "")):
+        if not re.match(r"https://[\w.-]+\.(?:steampowered|steamcommunity)\.com/|https://steamcommunity\.com/", t.get("url", "")):
+            continue  # الرمز لا يُرسل إلا لمواقع ستيم
+        try:
+            _r, cookies = _steam_login_post(t["url"], dict({"steamID": d.get("steamID") or sid}, **(t.get("params") or {})))
+        except StoreError as e:
+            why = str(e)
+            continue
+        for c in cookies:
+            if c.startswith("steamLoginSecure="):
+                tok = urllib.parse.unquote(c.split(";")[0].split("=", 1)[1]).split("||")[-1]
+                exp = float(_jwt_claims(tok).get("exp") or 0)
+                if exp > time.time():
+                    _steam_access.update(tok=tok, exp=exp)
+                    return tok
+    raise StoreError(why or "لم يُرجع ستيم رمز الوصول. حاول «حدّث القوائم» بعد قليل.")
 
 
 def steam_agent_owned():

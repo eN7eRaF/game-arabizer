@@ -571,7 +571,15 @@ def drive():
             w.steamwin_play(_ug)
             w.steam_unified_login = _uw
             app_mod.steamwin_logged_in = lambda: "76561197960278073"
-            def _fake_launch(root, appid, log=None, step=None):
+            _slow = []
+            def _fake_launch(root, appid, log=None, step=None, cancelled=None):
+                if _slow:  # ستيم بطيء: ينتظر حتى يُلغى
+                    step("ستيم يبدأ")
+                    for _ in range(200):
+                        if cancelled():
+                            _calls.append(("cancel", appid))
+                            return
+                        time.sleep(0.05)
                 if step:
                     step("ستيم يبدأ")
                     time.sleep(0.25)  # الخطوة تبقى على الزر حتى تبدأ اللعبة
@@ -597,6 +605,25 @@ def drive():
                 yield 20
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             yield 500
+            # انتظار طويل: الزر يعرض المدة ويصير «إلغاء»، والضغط يوقف التشغيل ويعيد «العب»
+            _ca, app_mod.STEAM_CANCEL_AFTER = app_mod.STEAM_CANCEL_AFTER, 0
+            _slow.append(1)
+            w.steamwin_play(_ug)
+            for _ in range(60):
+                if "إلغاء" in w.game_play.text():
+                    break
+                yield 50
+            assert "إلغاء" in w.game_play.text() and "ستيم يبدأ" in w.game_play.text() and w.game_play.isEnabled(), \
+                w.game_play.text()
+            w.game_play.click()
+            for _ in range(60):
+                if "العب" in w.game_play.text() and w.game_play.isEnabled():
+                    break
+                yield 50
+            assert "العب" in w.game_play.text() and _calls[-1] == ("cancel", "1229880"), (w.game_play.text(), _calls)
+            assert _ug not in w.launching and not w.launch_wait
+            _slow.clear()
+            app_mod.STEAM_CANCEL_AFTER = _ca
             w.game_path = None  # الخطوات التالية تضع ألعاباً أخرى في المسار نفسه وتفتح صفحتها من جديد
             # مجموعة «ستيم لويندوز» في الإعدادات: الحالة وزر التشغيل/الإيقاف وخيار «أبقِ ستيم جاهزاً»
             _srows = w.steam_rows()
@@ -646,7 +673,7 @@ def drive():
             finally:
                 app_mod.steamwin_start, app_mod.steamwin_session, app_mod.steamwin_shutdown = _st, _ss, _sd
             yield 100
-            assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880")], _calls  # معالج الدخول صفحة 3
+            assert _calls == [("wizard", 2), ("wizard", 2), ("launch", "1229880"), ("cancel", "1229880")], _calls  # معالج الدخول صفحة 3
             # اتفاقية الناشر في برنامجنا: «أوافق وألعب» تحفظ الموافقة ثم تُشغَّل اللعبة (بلا نافذة ستيم)
             _eo = {n_: getattr(app_mod, n_) for n_ in ("steamwin_eula_pending", "steamwin_eula_html",
                                                        "steamwin_eula_accept")}

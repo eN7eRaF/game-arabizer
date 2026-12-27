@@ -901,6 +901,8 @@ def set_play_state(self, p, state):
 
 def play_step(self, p, text):
     """أثناء «جاري التشغيل»: الزر يعرض الخطوة الحالية (ستيم يبدأ، مزامنة الحفظ السحابي…)."""
+    if p in getattr(self, "launch_wait", {}):
+        self.launch_wait[p]["text"] = text
     if self.game_path != p:
         return
     self.statusBar().showMessage("⏳ %s…" % text, 20000)
@@ -1241,6 +1243,8 @@ def watch_external(self, p, tries=0, max_tries=40):
     threading.Thread(target=job, daemon=True).start()
 
 def play_or_end(self, p):
+    if self.launch_cancel(p):  # ستيم ما زال يشغّل اللعبة: الزر الآن «إلغاء»
+        return
     sess = self.sessions.get(p)
     if sess is not None:
         if QtWidgets.QMessageBox.question(self, "إنهاء اللعبة", "إغلاق اللعبة الآن؟ احفظ تقدمك أولاً.") \
