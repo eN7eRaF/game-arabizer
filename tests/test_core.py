@@ -1020,6 +1020,20 @@ class ProtonOverride(unittest.TestCase):
             APP.ue_live_save(game, {keys[0]: "ترجمة اللاعب للجملة كلها"}, lambda m: None)
         self.assertEqual(open(tsv, encoding="utf-8", newline="").read(), "%s\\v%s\tترجمة اللاعب للجملة كلها\\v\n" % (l1, l2))
 
+    def test_live_game_card_counts_its_texts(self):
+        """جهاز المستخدم 5.155.0: «المراجعات ونصوص التعريب أين هي؟» — صفحة اللعبة تعرض «راجع الترجمة» وجملة من
+        التعريب حين يكون في بطاقتها نصوص مترجمة، ولعبة تُعرَّب أثناء اللعب بقي عددها صفراً."""
+        game, md = self._live_game("ue-live-count")
+        APP.lib_add_discovered({"name": "UE Count", "path": game, "engine": "unreal", "label": "Unreal Engine"})
+        with open(os.path.join(md, "ar.tsv"), "w", encoding="utf-8", newline="") as f:
+            f.write("Yes\tنعم\nNo\tلا\nThe great pyramid stands in the northern desert.\tيقف الهرم الأكبر في شمال الصحراء.\n")
+        st = {"wait": ["Not yet"]}
+        self.assertTrue(APP.ue_live_counts(game, md, st))
+        e = APP.lib_get(game)
+        self.assertEqual((e["total"], e["done"]), (4, 3))
+        self.assertFalse(APP.ue_live_counts(game, md, st))  # لا تغيير: لا كتابة في المكتبة كل دورة
+        self.assertIn("The great pyramid stands in the northern desert.", APP.ue_live_memory(game))
+
     def test_copyright_signs_are_in_the_replacement_font(self):
         """«℗ SUGIYAMA KOBO» ظهرت بلا علامتها في الشاشة الرئيسية: الخط العربي لا يحملها."""
         for cp in (0x2117, 0x00A9, 0x00AE, 0x2122):

@@ -147,6 +147,11 @@ def game_sample_card(self, p, done):
             mem = tr_load(tr_memory_path(p))
         except Exception:  # noqa
             mem = {}
+        if not mem:  # لعبة تُعرَّب أثناء اللعب: نصوصها ما جمعته الإضافة
+            try:
+                mem = ue_live_memory(p)
+            except Exception:  # noqa
+                mem = {}
         good = [(a, b) for a, b in mem.items()
                 if isinstance(b, str) and has_arabic(b) and 30 <= len(a) <= 170
                 and re.search(r"[A-Za-z]{3}", a) and "\\" not in a and "<" not in a and "[" not in a]
