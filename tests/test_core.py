@@ -11005,10 +11005,10 @@ class SteamProfile(unittest.TestCase):
     def test_running_steam_gets_its_own_command(self):
         self.runs = True
         log = ["old\n"]
-        with mock.patch.object(APP, "steamwin_start", lambda a, l=None: (self.sent.append(a), log.append(self.SEEN % a[0]))), \
+        with mock.patch.object(APP, "steamwin_start", lambda a, l=None: (self.sent.append(a), log.append(self.SEEN % a[1]))), \
                 mock.patch.object(APP, "_steamwin_log_read", lambda n, t=0: "".join(log)), fake_sleep(lambda s: None):
             self.assertTrue(APP.steam_persona_set("online"))
-        self.assertEqual(self.sent, [["steam://friends/status/online"]])
+        self.assertEqual(self.sent, [["-silent", "steam://friends/status/online"]])
         self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)  # ستيم يكتب ملفه بنفسه
 
     SEEN = '[2026-12-28 01:16:38] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox %s"\n'
