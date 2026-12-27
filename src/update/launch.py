@@ -48,7 +48,7 @@ def gui():
         try:
             rc = qt_gui()
             _guard_mark_healthy()  # أُغلق طبيعياً قبل مهلة الفحص: الإصدار سليم
-            return rc
+            _exit_after_gui(rc)
         except Exception as e:  # noqa
             import traceback
             traceback.print_exc()

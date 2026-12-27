@@ -9108,6 +9108,32 @@ class QuitDoesNotDrainPools(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 3, r.stderr[-800:])
 
+    def test_exit_does_not_wait_for_interpreter_teardown(self):
+        """جهاز المستخدم 5.152.0 ← 5.152.2: بعد التحديث فُتح الإصدار الجديد وبقي القديم مفتوحاً معه. النافذة أُغلقت
+        (CLEAN_EXIT في السجل) لكن العملية علقت في تفكيك بايثون، وهناك لا تعمل مهلة _quit_fast: خيطها الخفي يتوقف مع
+        بدء التفكيك. الخروج بعد الواجهة ينهي العملية نفسه ولا يمر بالتفكيك."""
+        code = ("import sys,time; sys.path.insert(0,%r); import harness as H; H.fresh_home(); A=H.load_app();\n"
+                "class Slow:\n    def __del__(self): time.sleep(25)\n"
+                "sys.modules['zz_slow'] = type(sys)('zz_slow'); sys.modules['zz_slow'].x = Slow()\n"
+                "A._quit_fast(0, grace=1); A._exit_after_gui(5)")
+        code = code % os.path.dirname(os.path.abspath(__file__))
+        t0 = time.time()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 5, r.stderr[-800:])
+        self.assertLess(time.time() - t0, 10)
+
+    def test_exit_after_gui_gives_running_work_its_grace(self):
+        code = ("import sys,threading,time; sys.path.insert(0,%r); import harness as H; H.fresh_home(); A=H.load_app();\n"
+                "threading.Thread(target=lambda: (time.sleep(0.5), print('saved', flush=True))).start()\n"
+                "threading.Thread(target=time.sleep, args=(60,)).start(); A._exit_after_gui(0, grace=2)")
+        code = code % os.path.dirname(os.path.abspath(__file__))
+        t0 = time.time()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        self.assertIn("saved", r.stdout)  # عمل قصير جارٍ يكتمل
+        self.assertLess(time.time() - t0, 10)  # والعالق لا يُنتظر
+        self.assertIn("_exit_after_gui(rc)", open(os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "update", "launch.py"), encoding="utf-8").read())
+
 
 class GameTermsBeforeTranslator(unittest.TestCase):
     """5.140.0 (FINAL FANTASY): Google يترجم كلمة القائمة وحدها بمعناها العام: MP «النائب»، Party «حفلة»،
