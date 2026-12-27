@@ -276,8 +276,9 @@ def batch_done(self):
     box.setInformativeText("\n".join(lines[:40]))
     box.exec()
 
-def game_updates_bg(self, only=None):
-    """يفحص في الخلفية الألعاب المعرّبة: إن تحدّثت ملفاتها يعيد تعريبها من الذاكرة (بلا ترجمة من الصفر)."""
+def game_updates_bg(self, only=None, settled=False):
+    """يفحص في الخلفية الألعاب المعرّبة: إن تحدّثت ملفاتها يعيد تعريبها من الذاكرة (بلا ترجمة من الصفر).
+    settled: التحديث انتهى فعلاً (فحص ستيم)، فلا ننتظر أن تهدأ الملفات."""
     if getattr(self, "_gupd_busy", False):
         return
     self._gupd_busy = True
@@ -299,7 +300,7 @@ def game_updates_bg(self, only=None):
                         pass
                     continue
                 r = game_update_check(p)
-                if r and not r["fresh"]:
+                if r and (settled or not r["fresh"]):
                     hits.append((p, r))
         finally:
             self.bridge.ui.emit(lambda: self._game_updates_found(hits))

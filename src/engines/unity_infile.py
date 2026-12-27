@@ -1157,6 +1157,22 @@ def text_lang(s):
     return n[0][1] if n[0][0] >= 2 and n[0][0] > n[1][0] else None
 
 
+# كيف ترسل إضافة الترجمة أثناء اللعب (XUnity) النص: تُكتب عند التعريب، وتُصحَّح قبل كل تشغيل للألعاب المعرّبة سابقاً
+XUNITY_BEHAVIOUR = {
+    "MaxCharactersPerTranslation": "1000",
+    # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
+    "HandleRichText": "False",
+    # النص بأسطره: كانت الإضافة تحذف السطر الجديد من كل نص أطول من 20 حرفاً، فلا يعرف الخادم عدد الأسطر
+    # ويعيد وصفاً من 4 أسطر سطراً واحداً يخرج عن الشاشة (تقرير Koumajou Remilia)
+    "IgnoreWhitespaceInDialogue": "False",
+}
+
+
+def xunity_joined(text):
+    """النص كما كانت الإضافة ترسله بلا أسطر: مفتاح ترجماته المحفوظة قبل إصلاح IgnoreWhitespaceInDialogue."""
+    return " ".join(text.split())
+
+
 def xunity_source_auto(root):
     """إضافة الترجمة أثناء اللعب تترجم أي نص تعرضه اللعبة، بأي لغة: FromLanguage=auto.
     XUnity لا يرسل للترجمة إلا نصاً فيه حروف FromLanguage (‎"ja" = ياباني فقط، ‎"en" = لاتيني فقط، ‎"auto" = الكل).

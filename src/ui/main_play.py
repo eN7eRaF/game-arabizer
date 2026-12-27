@@ -85,7 +85,7 @@ def play(self, p, skip_upd=False, part_ok=False):
             if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                       errors="replace").read():
                 _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"},
-                              "Behaviour": {"HandleRichText": "False"}})
+                              "Behaviour": XUNITY_BEHAVIOUR})
         except Exception:  # noqa
             pass
     proc, err = launch_game(e)

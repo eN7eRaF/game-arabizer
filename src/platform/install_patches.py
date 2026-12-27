@@ -1229,12 +1229,9 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                    "DisableSpamChecks": "True"},
         # الخط العربي كخط أساسي لنصوص TextMeshPro: «الخط الاحتياطي» لا يعمل في بعض الألعاب (مثل Digimon Survive)
         # فتظهر مربعات. ولا نضعه في الاثنين معاً: حزمة الخط لا تُحمَّل مرتين.
-        "Behaviour": {"OverrideFont": ugui_font,
+        "Behaviour": {**XUNITY_BEHAVIOUR, "OverrideFont": ugui_font,
                       "OverrideFontTextMeshPro": tmp_font if tmp_bundle else "",
-                      "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
-                      "MaxCharactersPerTranslation": "1000",
-                      # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
-                      "HandleRichText": "False"},
+                      "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font},
     })
     # لعبة بلا AssetBundle: «اختر الخط» القديم (حزمة) لا يُحمَّل أبداً، فلا نعيد كتابته في إعدادات XUnity
     if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"] and not no_bundles:

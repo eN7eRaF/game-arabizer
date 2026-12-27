@@ -51,6 +51,7 @@ runners/wine_packages.py
 runners/graphics.py
 runners/wine_base.py
 runners/steam_windows.py
+runners/steam_verify.py
 runners/steam_session.py
 library/steam_profile.py
 runners/qsp_mkxp.py

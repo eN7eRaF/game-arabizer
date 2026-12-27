@@ -1881,6 +1881,34 @@ def drive():
         _mm.deleteLater()
         ok("✔ قائمة لعبة غير موجودة: إزالة من المكتبة")
 
+        state["step"] = "steam verify"  # «التحقق من ملفات اللعبة»: سؤال ← فحص في الخلفية ← النتيجة، والتعريب يعود
+        _keep = {k: getattr(app_mod, k) for k in ("steam_verify_kind", "steamwin_verify")}
+        _e0 = dict(app_mod.lib_get(renpy) or {})
+        _q0, _upd0, _toast0 = QtWidgets.QMessageBox.question, w.game_updates_bg, w.toast
+        _asked, _said, _upd = [], [], []
+        app_mod.steam_verify_kind = lambda e_, p_: "win"
+        app_mod.steamwin_verify = lambda p_, a_, pr, st: (st("⏳"), 5 << 20)[1]
+        QtWidgets.QMessageBox.question = lambda *a_, **k_: (_asked.append(a_[2]),
+                                                            QtWidgets.QMessageBox.StandardButton.Yes)[1]
+        w.toast = lambda *a_, **k_: _said.append(a_[0])
+        w.game_updates_bg = lambda only=None, settled=False: _upd.append((only, settled))
+        try:
+            app_mod.lib_set(renpy, appid="42", done=5, restored=None)
+            _vm = w.build_game_menu(renpy, app_mod.lib_get(renpy))
+            _acts = [a_ for s_ in _vm.actions() if s_.menu() for a_ in s_.menu().actions()]
+            next(a_ for a_ in _acts if "التحقق من ملفات" in a_.text()).trigger()
+            yield from until(lambda: _said)
+            assert _asked and "تعريبها من الذاكرة" in _asked[0], _asked
+            assert _said and "أُصلحت" in _said[0], _said
+            assert _upd == [({renpy}, True)], _upd
+            _vm.deleteLater()
+        finally:
+            QtWidgets.QMessageBox.question, w.game_updates_bg, w.toast = _q0, _upd0, _toast0
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+            app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
+        ok("✔ التحقق من ملفات لعبة ستيم وإعادة تعريبها")
+
         state["step"] = "menu icons"  # القوائم بأيقونات مرسومة: لا رمز تعبيري في أول أي عنصر (ومنها الفرعية)
         import unicodedata as _ud
         _gm = w.build_game_menu(renpy, app_mod.lib_get(renpy) or {"name": "renpy"})

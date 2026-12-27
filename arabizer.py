@@ -48,6 +48,10 @@ PATCH_NOTES = [
         "الضغط على لعبة غير مثبتة يفتح صفحتها بصورها ووصفها قبل التنزيل، وزر الغلاف ينزّلها مباشرة",
         "تغيير حالة الظهور وستيم يبدأ كان يفتح نافذته الكاملة على الماك، فتظهر له أيقونتان أو ثلاث في الـDock",
         "قائمة أصدقاء ستيم: لون للمتصل ولمن يلعب الآن",
+        "ألعاب ستيم: «التحقق من ملفات اللعبة وإصلاحها» في قائمة اللعبة ⋮ ← أدوات. ينزّل ستيم التالف والناقص فقط، ثم يعود "
+        "التعريب من الذاكرة",
+        "ألعاب Unity: وصف من عدة أسطر كان يظهر سطراً واحداً يخرج عن الشاشة (Koumajou Remilia). يصل الإصلاح للألعاب "
+        "المعرّبة عند تشغيلها، بلا إعادة تعريب",
     ]},
     {"v": "5.160.0", "date": "2026-12-28", "items": [
         "بطاقة حساب ستيم في المكتبة: صورتك واسمك ورقم حسابك ومستواك، وعمر الحساب وعدد الألعاب ووقت اللعب",
@@ -13803,12 +13807,9 @@ def install_unity_mod(root, log=print, progress=None, source_lang="en"):
                    "DisableSpamChecks": "True"},
         # الخط العربي كخط أساسي لنصوص TextMeshPro: «الخط الاحتياطي» لا يعمل في بعض الألعاب (مثل Digimon Survive)
         # فتظهر مربعات. ولا نضعه في الاثنين معاً: حزمة الخط لا تُحمَّل مرتين.
-        "Behaviour": {"OverrideFont": ugui_font,
+        "Behaviour": {**XUNITY_BEHAVIOUR, "OverrideFont": ugui_font,
                       "OverrideFontTextMeshPro": tmp_font if tmp_bundle else "",
-                      "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font,
-                      "MaxCharactersPerTranslation": "1000",
-                      # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
-                      "HandleRichText": "False"},
+                      "FallbackFontTextMeshPro": "" if tmp_bundle else tmp_font},
     })
     # لعبة بلا AssetBundle: «اختر الخط» القديم (حزمة) لا يُحمَّل أبداً، فلا نعيد كتابته في إعدادات XUnity
     if choice and choice != TMP_RUNTIME and "|" in choice and u["tmp"] and not no_bundles:
@@ -14977,6 +14978,22 @@ def text_lang(s):
         return None
     n = sorted(((sum(1 for w in ws if w in v), k) for k, v in _LANG_WORDS.items()), reverse=True)
     return n[0][1] if n[0][0] >= 2 and n[0][0] > n[1][0] else None
+
+
+# كيف ترسل إضافة الترجمة أثناء اللعب (XUnity) النص: تُكتب عند التعريب، وتُصحَّح قبل كل تشغيل للألعاب المعرّبة سابقاً
+XUNITY_BEHAVIOUR = {
+    "MaxCharactersPerTranslation": "1000",
+    # الجملة كاملة بوسومها: الترجمة قطعاً بين الوسوم تقلب ترتيب الجملة العربية
+    "HandleRichText": "False",
+    # النص بأسطره: كانت الإضافة تحذف السطر الجديد من كل نص أطول من 20 حرفاً، فلا يعرف الخادم عدد الأسطر
+    # ويعيد وصفاً من 4 أسطر سطراً واحداً يخرج عن الشاشة (تقرير Koumajou Remilia)
+    "IgnoreWhitespaceInDialogue": "False",
+}
+
+
+def xunity_joined(text):
+    """النص كما كانت الإضافة ترسله بلا أسطر: مفتاح ترجماته المحفوظة قبل إصلاح IgnoreWhitespaceInDialogue."""
+    return " ".join(text.split())
 
 
 def xunity_source_auto(root):
@@ -21746,7 +21763,7 @@ def unity_clean_autotr(root, wrap=None):
                     except Exception:  # noqa
                         live = {}
                 src = kk.replace("\\n", "\n")
-                lt = live.get(src)
+                lt = live.get(src) or live.get(xunity_joined(src))
                 cur_v = ln[_m.end():]
                 if lt and cur_v.count("\\n") < src.count("\n"):
                     nv = arabize(match_lines(src, lt), "reshape_reverse", 0).replace("\n", "\\n").replace("=", "\\=")
@@ -31691,6 +31708,62 @@ def fetch_steam_logo():
     except Exception:
         return None
     return steam_logo_file()
+# ---------------- ستيم: التحقق من ملفات اللعبة وإصلاحها ----------------
+# ستيم لويندوز المخفي يفحص اللعبة عند بدئه إن طلب ذلك سجلها (appmanifest): StateFlags=6 (مثبتة وتحتاج تحديثاً) مع
+# FullValidateBeforeNextUpdate=1. قيس على الماك: «Verifying Installed» ثم «Fully Installed» بلا نافذة.
+# أما steam://validate فيفتح نافذة ستيم الكاملة، فلا يُستعمل إلا مع تطبيق ستيم الذي ثبّت اللعبة بنفسه.
+
+STEAM_VERIFY_FLAGS = "6"  # UpdateRequired (2) + FullyInstalled (4)
+STEAM_VERIFY_STALL = 600
+
+
+def steam_verify_kind(entry, path):
+    """من يفحص ملفات اللعبة: "win" (ستيم لويندوز المخفي) أو "app" (تطبيق ستيم) أو None (ليست من ستيم)."""
+    e = entry or {}
+    if not e.get("appid"):
+        return None
+    if e.get("steamcmd"):
+        return "win" if sys.platform == "darwin" and steamwin_installed() else None
+    return "app" if "steamapps" in os.path.abspath(path).split(os.sep) and steam_info(path)[0] else None
+
+
+def steamwin_verify_request(appid):
+    """يكتب طلب الفحص في سجل اللعبة. ستيم يجب أن يكون مغلقاً: وهو مفتوح يكتب سجله من ذاكرته فوق الطلب."""
+    st = _steamwin_manifest(appid)
+    if not st:
+        raise RuntimeError("اللعبة ليست في مكتبة ستيم لويندوز. شغّلها مرة من البرنامج ثم أعد الفحص.")
+    st.update(StateFlags=STEAM_VERIFY_FLAGS, FullValidateBeforeNextUpdate="1",
+              BytesToDownload="0", BytesDownloaded="0", BytesToStage="0", BytesStaged="0")
+    mp = os.path.join(steamwin_library(), "steamapps", "appmanifest_%s.acf" % appid)
+    with open(mp + ".part", "w", encoding="utf-8") as f:
+        f.write(vdf_dump({"AppState": st}))
+    os.replace(mp + ".part", mp)
+
+
+def steamwin_verify(path, appid, progress=None, step=print, sleep=time.sleep):
+    """يفحص ملفات اللعبة وينزّل التالف والناقص. يعيد حجم ما أُعيد تنزيله بالبايت (0 = كل الملفات سليمة)."""
+    if not steamwin_logged_in():
+        raise RuntimeError("سجّل الدخول في ستيم أولاً من «الإعدادات ← الحسابات».")
+    step("⏳ أعيد تشغيل ستيم في الخلفية ليبدأ الفحص…")
+    steamwin_shutdown()
+    steamwin_adopt(path, appid)
+    steamwin_verify_request(appid)
+    steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+    step("⏳ ستيم يفحص ملفات اللعبة…")
+    t0, last, need = time.time(), None, 0
+    while True:
+        sleep(2)
+        st = _steamwin_manifest(appid)
+        a, b = steamwin_progress(st, steamwin_staged(appid))
+        need = max(need, b)
+        if st.get("StateFlags") == "4":
+            return need
+        if (a, b, st.get("StateFlags")) != last:
+            last, t0 = (a, b, st.get("StateFlags")), time.time()
+            if progress and b:
+                progress(a, b)
+        elif time.time() - t0 > STEAM_VERIFY_STALL:
+            raise RuntimeError("لم يكمل ستيم الفحص خلال عشر دقائق. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.")
 # ================= جلسة ستيم لويندوز: حالتها وخطوات التشغيل من سجلات ستيم نفسه =================
 # ستيم تحت Wine يحتاج 45–60 ثانية من بدئه حتى يستقبل الأوامر («System startup time» في console_log)، ثم يمر تشغيل
 # اللعبة بخطوات يكتبها سطراً سطراً («GameAction … LaunchApp changed task to …»). البرنامج كان ينتظر 25 ثانية ثم يعيد
@@ -48617,6 +48690,8 @@ def qt_gui():
                 tl.addAction("⬆  فحص وجود نسخة جديدة", lambda *_: (lib_set(p, ver_chk=0, ver_dismiss=None),
                                                                     main.statusBar().showMessage("⏳ أفحص صفحة اللعبة…", 5000),
                                                                     main.new_versions_bg()))
+            if os.path.isdir(p) and steam_verify_kind(it, p):
+                tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
             tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
             if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
                 tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
@@ -48644,6 +48719,45 @@ def qt_gui():
             a = m.addAction("🗑  إلغاء التثبيت…", lambda *_: main.uninstall_ui(p))
             a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
             return m
+
+        def steam_verify_ui(self, p):
+            """«التحقق من ملفات اللعبة»: ستيم يعيد كل ملف تالف أو ناقص أو معدّل، ثم يعود التعريب من الذاكرة إن أُزيل."""
+            e = lib_get(p) or {}
+            name, appid = e.get("name") or game_name(p), str(e.get("appid") or "")
+            kind = steam_verify_kind(e, p)
+            if not kind:
+                return
+            live = set(self.running) | set(getattr(self, "ext_running", {}) or {}) | set(getattr(self, "launching", ()))
+            busy = [x for x in live if x == p or (kind == "win" and (lib_get(x) or {}).get("steamcmd"))]
+            if busy:  # الفحص يعيد تشغيل ستيم: يغلق أي لعبة تعمل عبره
+                QtWidgets.QMessageBox.information(self, "التحقق من الملفات", "«%s» تعمل الآن. أغلقها أولاً ثم أعد الفحص."
+                                                  % ((lib_get(busy[0]) or {}).get("name") or game_name(busy[0])))
+                return
+            if kind == "win" and any(j.get("state") in ("downloading", "queued", "installing") and j.get("store") == "steam" for j in dl_jobs()):
+                QtWidgets.QMessageBox.information(self, "التحقق من الملفات",
+                                                  "ستيم ينزّل لعبة الآن، والفحص يعيد تشغيله. أعد المحاولة بعد انتهاء التنزيل.")
+                return
+            ar = bool(e.get("done") or e.get("updated")) and not e.get("restored")
+            text = "يقارن ستيم ملفات «%s» بالنسخة الأصلية، وينزّل التالف والناقص منها فقط. حفظك لا يتغير." % name
+            if ar:
+                text += "\n\nملفات اللعبة التي عدّلها التعريب ترجع لأصلها، ثم يعيد البرنامج تعريبها من الذاكرة تلقائياً."
+            if QtWidgets.QMessageBox.question(self, "التحقق من الملفات", text + "\n\nأبدأ الفحص؟") \
+                    != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            if kind == "app":
+                self.open_url("steam://validate/%s" % appid)
+                return
+            got = []
+
+            def then():
+                if got[0]:
+                    self.toast("✔ أُصلحت ملفات «%s»" % name, "نزّل ستيم %s بدل الملفات التالفة أو المعدّلة." % fmt_size(got[0]))
+                else:
+                    self.toast("✔ ملفات «%s» سليمة" % name, "لم يجد ستيم ملفاً تالفاً أو ناقصاً.")
+                if ar:
+                    self.game_updates_bg({p}, settled=True)
+            self.install_runtime_ui(lambda pr, st: got.append(steamwin_verify(p, appid, pr, st)), "الملفات التالفة",
+                                    "⏳ أجهّز الفحص…", then, title="التحقق من الملفات")
 
         def uninstall_ui(self, p):
             """مثل GameHub: «إلغاء تثبيت X؟» مع خيار الاحتفاظ بملفات اللعبة."""
@@ -50469,7 +50583,7 @@ def qt_gui():
                     if os.path.isfile(_ic) and "127.0.0.1:%d" % LIVE_PORT in open(_ic, encoding="utf-8-sig",
                                                                               errors="replace").read():
                         _set_ini(_ic, {"Custom": {"EnableShortDelay": "True", "DisableSpamChecks": "True"},
-                                      "Behaviour": {"HandleRichText": "False"}})
+                                      "Behaviour": XUNITY_BEHAVIOUR})
                 except Exception:  # noqa
                     pass
             proc, err = launch_game(e)
@@ -57979,8 +58093,9 @@ def qt_gui():
             box.setInformativeText("\n".join(lines[:40]))
             box.exec()
 
-        def game_updates_bg(self, only=None):
-            """يفحص في الخلفية الألعاب المعرّبة: إن تحدّثت ملفاتها يعيد تعريبها من الذاكرة (بلا ترجمة من الصفر)."""
+        def game_updates_bg(self, only=None, settled=False):
+            """يفحص في الخلفية الألعاب المعرّبة: إن تحدّثت ملفاتها يعيد تعريبها من الذاكرة (بلا ترجمة من الصفر).
+    settled: التحديث انتهى فعلاً (فحص ستيم)، فلا ننتظر أن تهدأ الملفات."""
             if getattr(self, "_gupd_busy", False):
                 return
             self._gupd_busy = True
@@ -58002,7 +58117,7 @@ def qt_gui():
                                 pass
                             continue
                         r = game_update_check(p)
-                        if r and not r["fresh"]:
+                        if r and (settled or not r["fresh"]):
                             hits.append((p, r))
                 finally:
                     self.bridge.ui.emit(lambda: self._game_updates_found(hits))
@@ -62502,7 +62617,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 507), ('core/telemetry.py', 790), ('core/safe_archive.py', 1046), ('core/arabic_text.py', 1193), ('engines/formats_basic.py', 1674), ('engines/renpy_qsp_formats.py', 2198), ('engines/rgss_formats.py', 2938), ('engines/twine_tyrano_godot_formats.py', 4153), ('engines/more_engines.py', 4542), ('engines/web_story.py', 5347), ('engines/gamemaker.py', 5572), ('engines/system4.py', 6152), ('engines/electron_js.py', 6591), ('engines/pgmmv.py', 7077), ('translation/translator.py', 7417), ('engines/presets_detect.py', 8459), ('engines/html_unreal_wolf.py', 8983), ('engines/godot_kirikiri.py', 10705), ('engines/artemis.py', 11563), ('engines/libgdx_java.py', 11889), ('platform/install_patches.py', 12576), ('engines/unity_infile.py', 13824), ('engines/fonts_live_hooks.py', 15799), ('engines/ue4ss_vtable_427.py', 17917), ('engines/ue4ss_compat.py', 18559), ('engines/ue_live_fonts.py', 18678), ('engines/ue_live_edit.py', 18921), ('engines/renpy_runtime.py', 19179), ('engines/renpy_web.py', 20265), ('translation/original_mode.py', 20369), ('translation/names_live_server.py', 20548), ('translation/controller.py', 21300), ('library/library.py', 22410), ('library/covers_sgdb.py', 23433), ('library/youtube.py', 24546), ('library/versions_discovery.py', 24688), ('library/stores.py', 25288), ('library/steam_agent.py', 26529), ('library/storage.py', 26750), ('library/downloads.py', 26942), ('library/steamcmd.py', 27596), ('library/dl_engine.py', 27916), ('library/game_versions.py', 28351), ('library/shops.py', 28529), ('runners/wine_nwjs.py', 29106), ('runners/rpgm_plugin_names.py', 30106), ('runners/wine_packages.py', 30213), ('runners/graphics.py', 30701), ('runners/wine_base.py', 30870), ('runners/steam_windows.py', 30988), ('runners/steam_session.py', 31694), ('library/steam_profile.py', 31901), ('runners/qsp_mkxp.py', 32112), ('runners/godot_runner.py', 33459), ('runners/love_nw_runner.py', 33601), ('runners/electron_runner.py', 33782), ('support/reports.py', 33948), ('support/fd_watch.py', 34763), ('launch/plan.py', 34851), ('launch/needs.py', 35075), ('launch/session.py', 35133), ('launch/profile.py', 35207), ('launch/fallback.py', 35320), ('engines/renpy_sdk_xunity.py', 35358), ('translation/arabize_game.py', 35808), ('screen/screen_core.py', 36289), ('ui/cli.py', 38510), ('ui/tk_gui.py', 38580), ('ui/design_tokens.py', 39145), ('ui/nav_map.py', 39194), ('ui/qt_config.py', 39225), ('ui/qt_start.py', 39771), ('ui/widgets_basic.py', 39960), ('ui/widgets_pages.py', 42034), ('ui/widgets_dl.py', 43919), ('bigscreen/big_shelf.py', 44011), ('ui/screen_overlay.py', 44329), ('ui/web_portal.py', 45188), ('ui/main_window.py', 45239), ('bigscreen/main_bigscreen.py', 45592), ('ui/main_library.py', 45734), ('ui/main_lib_owned.py', 46560), ('ui/main_game_page.py', 46605), ('ui/main_game_layouts.py', 47549), ('ui/main_game_settings.py', 47679), ('ui/main_game_quality.py', 47790), ('ui/main_operations.py', 47955), ('ui/main_downloads.py', 49255), ('ui/main_dl_library.py', 49954), ('ui/main_game_update.py', 50133), ('ui/main_play.py', 50386), ('ui/main_steam.py', 51356), ('ui/main_steam_card.py', 51505), ('ui/launch_panel.py', 51832), ('ui/main_screen.py', 51921), ('update/main_update.py', 52602), ('ui/main_accounts_media.py', 52747), ('ui/main_stores.py', 53533), ('ui/main_shops.py', 54782), ('ui/main_web.py', 55458), ('ui/main_pages.py', 55727), ('ui/main_dialogs.py', 56847), ('ui/main_settings_extra.py', 56893), ('ui/main_nav.py', 57457), ('ui/main_jobs.py', 57705), ('ui/main_editor.py', 58507), ('ui/main_shared.py', 58881), ('bigscreen/gamepad.py', 59196), ('ui/qt_run.py', 60424), ('update/runtime_update.py', 60603), ('update/web_helper.py', 60859), ('update/sync.py', 61398), ('library/shared_library.py', 61628), ('update/icons.py', 62044), ('update/launch.py', 62506)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 511), ('core/telemetry.py', 794), ('core/safe_archive.py', 1050), ('core/arabic_text.py', 1197), ('engines/formats_basic.py', 1678), ('engines/renpy_qsp_formats.py', 2202), ('engines/rgss_formats.py', 2942), ('engines/twine_tyrano_godot_formats.py', 4157), ('engines/more_engines.py', 4546), ('engines/web_story.py', 5351), ('engines/gamemaker.py', 5576), ('engines/system4.py', 6156), ('engines/electron_js.py', 6595), ('engines/pgmmv.py', 7081), ('translation/translator.py', 7421), ('engines/presets_detect.py', 8463), ('engines/html_unreal_wolf.py', 8987), ('engines/godot_kirikiri.py', 10709), ('engines/artemis.py', 11567), ('engines/libgdx_java.py', 11893), ('platform/install_patches.py', 12580), ('engines/unity_infile.py', 13825), ('engines/fonts_live_hooks.py', 15816), ('engines/ue4ss_vtable_427.py', 17934), ('engines/ue4ss_compat.py', 18576), ('engines/ue_live_fonts.py', 18695), ('engines/ue_live_edit.py', 18938), ('engines/renpy_runtime.py', 19196), ('engines/renpy_web.py', 20282), ('translation/original_mode.py', 20386), ('translation/names_live_server.py', 20565), ('translation/controller.py', 21317), ('library/library.py', 22427), ('library/covers_sgdb.py', 23450), ('library/youtube.py', 24563), ('library/versions_discovery.py', 24705), ('library/stores.py', 25305), ('library/steam_agent.py', 26546), ('library/storage.py', 26767), ('library/downloads.py', 26959), ('library/steamcmd.py', 27613), ('library/dl_engine.py', 27933), ('library/game_versions.py', 28368), ('library/shops.py', 28546), ('runners/wine_nwjs.py', 29123), ('runners/rpgm_plugin_names.py', 30123), ('runners/wine_packages.py', 30230), ('runners/graphics.py', 30718), ('runners/wine_base.py', 30887), ('runners/steam_windows.py', 31005), ('runners/steam_verify.py', 31711), ('runners/steam_session.py', 31767), ('library/steam_profile.py', 31974), ('runners/qsp_mkxp.py', 32185), ('runners/godot_runner.py', 33532), ('runners/love_nw_runner.py', 33674), ('runners/electron_runner.py', 33855), ('support/reports.py', 34021), ('support/fd_watch.py', 34836), ('launch/plan.py', 34924), ('launch/needs.py', 35148), ('launch/session.py', 35206), ('launch/profile.py', 35280), ('launch/fallback.py', 35393), ('engines/renpy_sdk_xunity.py', 35431), ('translation/arabize_game.py', 35881), ('screen/screen_core.py', 36362), ('ui/cli.py', 38583), ('ui/tk_gui.py', 38653), ('ui/design_tokens.py', 39218), ('ui/nav_map.py', 39267), ('ui/qt_config.py', 39298), ('ui/qt_start.py', 39844), ('ui/widgets_basic.py', 40033), ('ui/widgets_pages.py', 42107), ('ui/widgets_dl.py', 43992), ('bigscreen/big_shelf.py', 44084), ('ui/screen_overlay.py', 44402), ('ui/web_portal.py', 45261), ('ui/main_window.py', 45312), ('bigscreen/main_bigscreen.py', 45665), ('ui/main_library.py', 45807), ('ui/main_lib_owned.py', 46633), ('ui/main_game_page.py', 46678), ('ui/main_game_layouts.py', 47622), ('ui/main_game_settings.py', 47752), ('ui/main_game_quality.py', 47863), ('ui/main_operations.py', 48028), ('ui/main_downloads.py', 49369), ('ui/main_dl_library.py', 50068), ('ui/main_game_update.py', 50247), ('ui/main_play.py', 50500), ('ui/main_steam.py', 51470), ('ui/main_steam_card.py', 51619), ('ui/launch_panel.py', 51946), ('ui/main_screen.py', 52035), ('update/main_update.py', 52716), ('ui/main_accounts_media.py', 52861), ('ui/main_stores.py', 53647), ('ui/main_shops.py', 54896), ('ui/main_web.py', 55572), ('ui/main_pages.py', 55841), ('ui/main_dialogs.py', 56961), ('ui/main_settings_extra.py', 57007), ('ui/main_nav.py', 57571), ('ui/main_jobs.py', 57819), ('ui/main_editor.py', 58622), ('ui/main_shared.py', 58996), ('bigscreen/gamepad.py', 59311), ('ui/qt_run.py', 60539), ('update/runtime_update.py', 60718), ('update/web_helper.py', 60974), ('update/sync.py', 61513), ('library/shared_library.py', 61743), ('update/icons.py', 62159), ('update/launch.py', 62621)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

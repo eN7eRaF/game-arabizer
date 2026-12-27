@@ -448,7 +448,7 @@ def unity_clean_autotr(root, wrap=None):
                     except Exception:  # noqa
                         live = {}
                 src = kk.replace("\\n", "\n")
-                lt = live.get(src)
+                lt = live.get(src) or live.get(xunity_joined(src))
                 cur_v = ln[_m.end():]
                 if lt and cur_v.count("\\n") < src.count("\n"):
                     nv = arabize(match_lines(src, lt), "reshape_reverse", 0).replace("\n", "\\n").replace("=", "\\=")
