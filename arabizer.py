@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.154.0"
+VERSION = "5.155.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.155.0", "date": "2026-12-27", "rearabize": True, "items": [
+        "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): جملة الحوار التي تقسمها اللعبة على سطرين أو ثلاثة كانت تُترجم سطراً سطراً، أي أنصاف جمل. صارت تُترجم جملة كاملة ثم يوزَّع العربي على الأسطر، فتُقرأ فقرة واحدة سليمة. الحوارات التي تُرجمت بالطريقة القديمة تُترجم من جديد عند ظهورها.",
+        "«راجع الترجمة» يعرض هذه الفقرات جملة واحدة، وتعديلك يوزَّع على أسطرها تلقائياً.",
+    ]},
     {"v": "5.154.0", "date": "2026-12-27", "rearabize": True, "items": [
         "ألعاب Unreal بالترجمة أثناء اللعب (DRAGON QUEST III HD-2D Remake): البرنامج صار يجمع نصوص اللعبة من جداولها وهي تعمل (القوائم، التعاويذ، الأغراض، الوحوش، المتاجر…) ويترجمها في الخلفية قبل أن تظهر، فلا تنتظر ترجمة النص أول مرة تراه. حوار كل مدينة يُجمع عند دخولها. اترك البرنامج مفتوحاً واللعبة تعمل دقائق في أول مرة ليكتمل.",
         "«راجع الترجمة» لهذه الألعاب يعرض نصوص الجداول كلها، لا ما مررت به في اللعب فقط.",
@@ -16631,8 +16635,9 @@ do
 end
 local MISS, TSV = DIR .. "/missing.txt", DIR .. "/ar.tsv"
 local cache, asked, seen, nseen, tsvLen = {}, {}, {}, 0, -1
-local UNESC = { n = "\n", t = "\t", ["\\"] = "\\" }
-local ESC = { ["\\"] = "\\\\", ["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "" }
+-- \v بين أسطر فقرة واحدة قسمتها اللعبة على عناصر متتالية (انظر units): تُطلب وتُترجم جملةً واحدة
+local UNESC = { n = "\n", t = "\t", v = "\v", ["\\"] = "\\" }
+local ESC = { ["\\"] = "\\\\", ["\n"] = "\\n", ["\t"] = "\\t", ["\v"] = "\\v", ["\r"] = "" }
 
 local function want(s)
     if type(s) ~= "string" or #s < 2 or #s > 4000 then return false end
@@ -16649,7 +16654,7 @@ end
 
 -- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
 -- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
-local tsvRev = nil
+local tsvRev, reloaded = nil, false
 local function loadTsv()
     local rev = ""
     local r = io.open(DIR .. "/ar.rev", "rb")
@@ -16671,7 +16676,7 @@ local function loadTsv()
             cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
         end
     end
-    seen, nseen = {}, 0
+    seen, nseen, reloaded = {}, 0, true
 end
 
 local function ask(s)
@@ -16679,7 +16684,7 @@ local function ask(s)
     asked[s] = true
     local f = io.open(MISS, "ab")
     if f then
-        f:write((s:gsub("[\\\n\t\r]", ESC)) .. "\n")
+        f:write((s:gsub("[\\\n\t\r\v]", ESC)) .. "\n")
         f:close()
     end
 end
@@ -16750,6 +16755,44 @@ local function widen(w, k)
     end
 end
 
+-- سطور الفقرة الواحدة. اللعبة تلفّ جملة الحوار على سطرين أو ثلاثة، كل سطر في عنصر نص مستقل هو صف في عمود
+-- (VerticalBox). ترجمة كل سطر وحده ترجمة أنصاف جمل. الصفوف المتتالية التي لم تنتهِ جملتها تُجمع وحدة واحدة
+-- (أسطرها مفصولة بـ \v)، تُترجم جملةً، ويوزَّع العربي على الصفوف نفسها. صفوف القوائم (كلمة أو جملة تامة في كل
+-- صف) تبقى كل صف وحده كما كانت.
+local ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+local function put(w, k, t)
+    w:SetText(FText(t))
+    ours[k], seen[k] = t, t
+    pcall(widen, w, k)
+end
+-- سطر التفّ وجملته لم تنتهِ: طويل (اللعبة لفّته عند حد المربع؛ بند قائمة من كلمات قليلة ليس كذلك) ولا ينتهي
+-- بعلامة نهاية جملة.
+local function continues(s)
+    s = s:gsub("%s+$", "")
+    local _, spaces = s:gsub(" ", "")
+    if #s < 40 or spaces < 4 then return false end
+    local c, c3 = s:sub(-1), s:sub(-3)
+    if c == "." or c == "!" or c == "?" or c == '"' or c == "'" or c == ")" or c == ":" then return false end
+    return not (c3 == "…" or c3 == "♪" or c3 == "”" or c3 == "’")
+end
+-- صف العنصر في عموده: {العمود، الصف} إن كان النص وحده في صفه، وإلا false
+local function rowInfo(w)
+    local p = w
+    for _ = 1, 6 do
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if q and q:IsValid() then
+            if cls(q):find("VerticalBox") then return { q, p } end
+            if (num(function() return q:GetChildrenCount() end) or 1) > 1 then return false end
+        else
+            pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
+            if not q or not q:IsValid() then return false end
+        end
+        p = q
+    end
+    return false
+end
+
 -- يعيد true إن كان نص العنصر غير ما تركناه عليه (اللعبة كتبته للتو)
 local function fix(w)
     if not w or not w:IsValid() then return false end
@@ -16759,14 +16802,87 @@ local function fix(w)
     if seen[k] == s then return false end
     if seen[k] == nil then nseen = nseen + 1 end
     seen[k] = s
+    if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
+    src[k] = s
+    local r = rowOf[k]
+    if r == nil then
+        local okr, v = pcall(rowInfo, w)
+        r = okr and v or false
+        rowOf[k] = r
+    end
+    if r then
+        local key = r[1]:GetAddress()
+        local g = groups[key]
+        if not g then
+            g = { vb = r[1], items = {} }
+            groups[key] = g
+        end
+        g.items[k] = { w, r[2] }
+        if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
+        return true
+    end
     if not want(s) then return true end
     local t = tr(s)
-    if t and t ~= s then
-        w:SetText(FText(t))
-        seen[k] = t
-        pcall(widen, w, k)
-    end
+    if t and t ~= s then put(w, k, t) end
     return true
+end
+
+local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
+local function units(now)
+    for _, g in pairs(groups) do
+        if g.dirty then
+            local rows, n, sig = {}, 0, {}
+            for k, it in pairs(g.items) do
+                local w = it[1]
+                if not w:IsValid() then
+                    g.items[k] = nil
+                else
+                    local i = num(function() return g.vb:GetChildIndex(it[2]) end)
+                    local shown = true
+                    pcall(function() shown = w:IsVisible() ~= false end)
+                    if i and i >= 0 and shown then
+                        n = n + 1
+                        rows[n] = { i, w, k, src[k] or "" }
+                    end
+                end
+            end
+            table.sort(rows, function(a, b) return a[1] < b[1] end)
+            for x = 1, n do sig[x] = rows[x][4] end
+            sig = table.concat(sig, "\n")
+            if sig ~= g.sig then g.sig, g.since = sig, now end
+            local settled, wait, i = now - g.since >= SETTLE, false, 1
+            while i <= n do
+                local j = i
+                if want(rows[i][4]) then
+                    while j < n and rows[j + 1][1] == rows[j][1] + 1 and continues(rows[j][4]) and want(rows[j + 1][4]) do
+                        j = j + 1
+                    end
+                    if (j > i or continues(rows[i][4])) and not settled then
+                        wait = true
+                    else
+                        local parts = {}
+                        for x = i, j do parts[#parts + 1] = rows[x][4] end
+                        local t = tr(table.concat(parts, "\v"))
+                        if t then
+                            local out, m = {}, 0
+                            for part in (t .. "\v"):gmatch("(.-)\v") do
+                                m = m + 1
+                                out[m] = part
+                            end
+                            for x = i, j do
+                                local r, y = rows[x], x - i + 1
+                                local tt = out[y] or ""
+                                if x == j and m > y then tt = table.concat(out, " ", y) end
+                                if seen[r[3]] ~= tt and not (j == i and tt == r[4]) then put(r[2], r[3], tt) end
+                            end
+                        end
+                    end
+                end
+                i = j + 1
+            end
+            if not wait then g.dirty = false ndirty = ndirty - 1 end
+        end
+    end
 end
 
 -- عناصر النص: القائمة الكاملة بـ FindAllOf مكلفة (تمر على كل كائنات اللعبة: نحو 35 جزءاً من الألف من الثانية في
@@ -16788,7 +16904,10 @@ local function refresh()
         end
     end
     list, nlist, known = l, n, have
-    if nseen > 50000 then seen, nseen, widened = {}, 0, {} end
+    if nseen > 50000 then
+        seen, nseen, widened = {}, 0, {}
+        ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+    end
 end
 for _, c in ipairs(CLASSES) do
     pcall(function()
@@ -16804,6 +16923,12 @@ local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
     if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
+    if reloaded then -- ترجمات جديدة وصلت: الفقرات تُعاد من أصلها
+        reloaded = false
+        for _, g in pairs(groups) do
+            if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
+        end
+    end
     if t0 - lastFind > FIND_EVERY then lastFind = t0 pcall(refresh) end
     if t0 - lastFull > fullGap then
         lastFull = t0
@@ -16829,6 +16954,7 @@ local function pass()
             end
         end
     end
+    if ndirty > 0 then pcall(units, t0) end
 end
 
 -- نصوص اللعبة من جداول بياناتها (DataTable) المحمّلة في الذاكرة تُكتب في tables.tsv: البرنامج يترجمها قبل أن
@@ -17454,11 +17580,11 @@ def install_engine_live(info, log=print):
 
 
 def _ue_esc(s):
-    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "")
+    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\v", "\\v").replace("\r", "")
 
 
 def _ue_unesc(s):
-    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), s)
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "v": "\v", "\\": "\\"}.get(m.group(1), m.group(0)), s)
 
 
 def ue_live_tsv_repair(tsv, keep=()):
@@ -17544,7 +17670,7 @@ def ue_live_loop(live, stop=None):
 
                     def one(s, mode=mode):
                         try:
-                            return live.translate(s, mode, wait=60, wrap=0)
+                            return ue_live_translate(live, s, mode)
                         except Exception:  # noqa
                             return None
                     done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]
@@ -18584,6 +18710,50 @@ def _ue_tsv_rows(tsv):
     return out
 
 
+def ue_soft_wrap(lines, tr):
+    """يوزّع ترجمة جملة على عدد أسطر الأصل الملتفّة: كل سطر يُملأ حتى عرض أطول سطر في الأصل (المربع يتسع له)،
+    فيقرأ العربي فقرة متصلة والأسطر الأخيرة تفرغ إن قصر. إن طال العربي عن ذلك يُقسم على الأسطر بالتساوي."""
+    k = len(lines)
+    words = (tr or "").split()
+    if k <= 1 or not words:
+        return [" ".join(words)] + [""] * (k - 1)
+    width = max(len(x) for x in lines)
+    out, cur = [], ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > width:
+            out.append(cur)
+            cur = w
+        else:
+            cur = (cur + " " + w) if cur else w
+    out.append(cur)
+    if len(out) > k:  # أطول من المربع: تقسيم متساوٍ على الأسطر المتاحة
+        total = sum(len(w) for w in words) + len(words) - 1
+        out, cur = [], ""
+        for i, w in enumerate(words):
+            cur = (cur + " " + w) if cur else w
+            if len(out) < k - 1 and len(cur) >= total / float(k) and len(words) - i - 1 >= k - 1 - len(out):
+                out.append(cur)
+                cur = ""
+        out.append(cur)
+    return out + [""] * (k - len(out))
+
+
+def ue_live_translate(live, s, mode):
+    """ترجمة نص طلبته الإضافة. الفقرة الملتفّة (أسطرها مفصولة بـ \\v، انظر units في الإضافة) تُترجم جملة واحدة ثم
+    يوزَّع عربيها على عدد الأسطر نفسه؛ التشكيل (لمحرك لا يشكّل) يُطبَّق على كل سطر بعد التوزيع."""
+    if "\v" not in s:
+        return live.translate(s, mode, wait=60, wrap=0)
+    lines = s.split("\v")
+    whole = " ".join(x.strip() for x in lines)
+    t = live.translate(whole, "none", wait=60, wrap=0)
+    if not t or t == whole:
+        return None
+    out = ue_soft_wrap(lines, t)
+    if mode != "none":
+        out = [arabize(x, mode, 0) if x else x for x in out]
+    return "\v".join(out)
+
+
 def ue_tsv_rev(tsv):
     """بعد إعادة كتابة ar.tsv (لا الإضافة إليه): الإضافة داخل اللعبة تقرأ منه ما أُضيف فقط، وتغيُّر ar.rev يجعلها
     تقرؤه كله."""
@@ -18708,7 +18878,8 @@ def ue_live_load(root):
             if k not in mem:
                 keys.append(k)
                 mem[k] = ""
-    return keys, {k: v for k, v in mem.items() if v}
+    # في المحرر تُعرض الفقرة الملتفّة جملة واحدة (وهكذا تُترجم): ue_live_save يعيد توزيعها على أسطرها
+    return [k.replace("\v", " ") for k in keys], {k.replace("\v", " "): v.replace("\v", " ").strip() for k, v in mem.items() if v}
 
 
 def ue_live_save(root, memory, log=print):
@@ -18717,17 +18888,23 @@ def ue_live_save(root, memory, log=print):
     mode = mode if mode in MODES else ENGINE_PRESETS["unreal"][1]
 
     def shown(k, v):
+        if "\v" in k:  # فقرة ملتفّة: ترجمتها جملة واحدة توزَّع على أسطرها
+            parts = ue_soft_wrap(k.split("\v"), v)
+            return "\v".join(p if mode == "none" or not p else arabize(p, mode, 0) for p in parts)
         v = match_lines(k, v)
         return v if mode == "none" else arabize(v, mode, 0)
+
+    def edited(k):
+        return memory.get(k.replace("\v", " ")) if "\v" in k else memory.get(k)
     n = 0
     for md in ue_live_mod_dirs(root):
         tsv = os.path.join(md, "ar.tsv")
         with _UE_TSV_LOCK:
             rows, seen, ch = [], set(), 0
             for k, v in _ue_tsv_rows(tsv):
-                new = shown(k, memory[k]) if memory.get(k) else v
+                new = shown(k, edited(k)) if edited(k) else v
                 ch += new != v
-                seen.add(k)
+                seen.update((k, k.replace("\v", " ")))
                 rows.append((k, new))
             for k, v in memory.items():
                 if v and k not in seen and looks_translatable(k):
@@ -60480,7 +60657,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 437), ('core/telemetry.py', 720), ('core/safe_archive.py', 976), ('core/arabic_text.py', 1123), ('engines/formats_basic.py', 1604), ('engines/renpy_qsp_formats.py', 2128), ('engines/rgss_formats.py', 2868), ('engines/twine_tyrano_godot_formats.py', 4083), ('engines/more_engines.py', 4472), ('engines/web_story.py', 5277), ('engines/gamemaker.py', 5502), ('engines/system4.py', 6082), ('engines/electron_js.py', 6521), ('engines/pgmmv.py', 6979), ('translation/translator.py', 7319), ('engines/presets_detect.py', 8361), ('engines/html_unreal_wolf.py', 8847), ('engines/godot_kirikiri.py', 10569), ('engines/artemis.py', 11427), ('engines/libgdx_java.py', 11753), ('platform/install_patches.py', 12440), ('engines/unity_infile.py', 13642), ('engines/fonts_live_hooks.py', 15617), ('engines/ue4ss_vtable_427.py', 17563), ('engines/ue4ss_compat.py', 18205), ('engines/ue_live_fonts.py', 18324), ('engines/ue_live_edit.py', 18567), ('engines/renpy_runtime.py', 18748), ('engines/renpy_web.py', 19834), ('translation/original_mode.py', 19938), ('translation/names_live_server.py', 20117), ('translation/controller.py', 20869), ('library/library.py', 21979), ('library/covers_sgdb.py', 22992), ('library/youtube.py', 24105), ('library/versions_discovery.py', 24247), ('library/stores.py', 24847), ('library/steam_agent.py', 25989), ('library/storage.py', 26167), ('library/downloads.py', 26359), ('library/steamcmd.py', 26987), ('library/dl_engine.py', 27307), ('library/game_versions.py', 27742), ('library/shops.py', 27920), ('runners/wine_nwjs.py', 28497), ('runners/rpgm_plugin_names.py', 29497), ('runners/wine_packages.py', 29604), ('runners/graphics.py', 30092), ('runners/wine_base.py', 30261), ('runners/steam_windows.py', 30379), ('runners/qsp_mkxp.py', 31128), ('runners/godot_runner.py', 32475), ('runners/love_nw_runner.py', 32617), ('runners/electron_runner.py', 32798), ('support/reports.py', 32915), ('support/fd_watch.py', 33730), ('launch/plan.py', 33818), ('launch/needs.py', 34042), ('launch/session.py', 34100), ('launch/profile.py', 34174), ('launch/fallback.py', 34287), ('engines/renpy_sdk_xunity.py', 34325), ('translation/arabize_game.py', 34775), ('screen/screen_core.py', 35256), ('ui/cli.py', 37477), ('ui/tk_gui.py', 37547), ('ui/design_tokens.py', 38112), ('ui/nav_map.py', 38161), ('ui/qt_config.py', 38192), ('ui/qt_start.py', 38726), ('ui/widgets_basic.py', 38915), ('ui/widgets_pages.py', 40970), ('bigscreen/big_shelf.py', 42824), ('ui/screen_overlay.py', 43142), ('ui/web_portal.py', 44001), ('ui/main_window.py', 44052), ('bigscreen/main_bigscreen.py', 44397), ('ui/main_library.py', 44539), ('ui/main_game_page.py', 45332), ('ui/main_game_layouts.py', 46262), ('ui/main_game_settings.py', 46392), ('ui/main_game_quality.py', 46503), ('ui/main_operations.py', 46668), ('ui/main_downloads.py', 47949), ('ui/main_game_update.py', 48644), ('ui/main_play.py', 48897), ('ui/launch_panel.py', 49822), ('ui/main_screen.py', 49911), ('update/main_update.py', 50592), ('ui/main_accounts_media.py', 50737), ('ui/main_stores.py', 51521), ('ui/main_shops.py', 52774), ('ui/main_web.py', 53443), ('ui/main_pages.py', 53712), ('ui/main_dialogs.py', 54830), ('ui/main_settings_extra.py', 54876), ('ui/main_nav.py', 55440), ('ui/main_jobs.py', 55685), ('ui/main_editor.py', 56485), ('ui/main_shared.py', 56859), ('bigscreen/gamepad.py', 57174), ('ui/qt_run.py', 58402), ('update/runtime_update.py', 58581), ('update/web_helper.py', 58837), ('update/sync.py', 59376), ('library/shared_library.py', 59606), ('update/icons.py', 60022), ('update/launch.py', 60484)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 441), ('core/telemetry.py', 724), ('core/safe_archive.py', 980), ('core/arabic_text.py', 1127), ('engines/formats_basic.py', 1608), ('engines/renpy_qsp_formats.py', 2132), ('engines/rgss_formats.py', 2872), ('engines/twine_tyrano_godot_formats.py', 4087), ('engines/more_engines.py', 4476), ('engines/web_story.py', 5281), ('engines/gamemaker.py', 5506), ('engines/system4.py', 6086), ('engines/electron_js.py', 6525), ('engines/pgmmv.py', 6983), ('translation/translator.py', 7323), ('engines/presets_detect.py', 8365), ('engines/html_unreal_wolf.py', 8851), ('engines/godot_kirikiri.py', 10573), ('engines/artemis.py', 11431), ('engines/libgdx_java.py', 11757), ('platform/install_patches.py', 12444), ('engines/unity_infile.py', 13646), ('engines/fonts_live_hooks.py', 15621), ('engines/ue4ss_vtable_427.py', 17689), ('engines/ue4ss_compat.py', 18331), ('engines/ue_live_fonts.py', 18450), ('engines/ue_live_edit.py', 18693), ('engines/renpy_runtime.py', 18925), ('engines/renpy_web.py', 20011), ('translation/original_mode.py', 20115), ('translation/names_live_server.py', 20294), ('translation/controller.py', 21046), ('library/library.py', 22156), ('library/covers_sgdb.py', 23169), ('library/youtube.py', 24282), ('library/versions_discovery.py', 24424), ('library/stores.py', 25024), ('library/steam_agent.py', 26166), ('library/storage.py', 26344), ('library/downloads.py', 26536), ('library/steamcmd.py', 27164), ('library/dl_engine.py', 27484), ('library/game_versions.py', 27919), ('library/shops.py', 28097), ('runners/wine_nwjs.py', 28674), ('runners/rpgm_plugin_names.py', 29674), ('runners/wine_packages.py', 29781), ('runners/graphics.py', 30269), ('runners/wine_base.py', 30438), ('runners/steam_windows.py', 30556), ('runners/qsp_mkxp.py', 31305), ('runners/godot_runner.py', 32652), ('runners/love_nw_runner.py', 32794), ('runners/electron_runner.py', 32975), ('support/reports.py', 33092), ('support/fd_watch.py', 33907), ('launch/plan.py', 33995), ('launch/needs.py', 34219), ('launch/session.py', 34277), ('launch/profile.py', 34351), ('launch/fallback.py', 34464), ('engines/renpy_sdk_xunity.py', 34502), ('translation/arabize_game.py', 34952), ('screen/screen_core.py', 35433), ('ui/cli.py', 37654), ('ui/tk_gui.py', 37724), ('ui/design_tokens.py', 38289), ('ui/nav_map.py', 38338), ('ui/qt_config.py', 38369), ('ui/qt_start.py', 38903), ('ui/widgets_basic.py', 39092), ('ui/widgets_pages.py', 41147), ('bigscreen/big_shelf.py', 43001), ('ui/screen_overlay.py', 43319), ('ui/web_portal.py', 44178), ('ui/main_window.py', 44229), ('bigscreen/main_bigscreen.py', 44574), ('ui/main_library.py', 44716), ('ui/main_game_page.py', 45509), ('ui/main_game_layouts.py', 46439), ('ui/main_game_settings.py', 46569), ('ui/main_game_quality.py', 46680), ('ui/main_operations.py', 46845), ('ui/main_downloads.py', 48126), ('ui/main_game_update.py', 48821), ('ui/main_play.py', 49074), ('ui/launch_panel.py', 49999), ('ui/main_screen.py', 50088), ('update/main_update.py', 50769), ('ui/main_accounts_media.py', 50914), ('ui/main_stores.py', 51698), ('ui/main_shops.py', 52951), ('ui/main_web.py', 53620), ('ui/main_pages.py', 53889), ('ui/main_dialogs.py', 55007), ('ui/main_settings_extra.py', 55053), ('ui/main_nav.py', 55617), ('ui/main_jobs.py', 55862), ('ui/main_editor.py', 56662), ('ui/main_shared.py', 57036), ('bigscreen/gamepad.py', 57351), ('ui/qt_run.py', 58579), ('update/runtime_update.py', 58758), ('update/web_helper.py', 59014), ('update/sync.py', 59553), ('library/shared_library.py', 59783), ('update/icons.py', 60199), ('update/launch.py', 60661)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

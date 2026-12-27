@@ -1016,8 +1016,9 @@ do
 end
 local MISS, TSV = DIR .. "/missing.txt", DIR .. "/ar.tsv"
 local cache, asked, seen, nseen, tsvLen = {}, {}, {}, 0, -1
-local UNESC = { n = "\n", t = "\t", ["\\"] = "\\" }
-local ESC = { ["\\"] = "\\\\", ["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "" }
+-- \v بين أسطر فقرة واحدة قسمتها اللعبة على عناصر متتالية (انظر units): تُطلب وتُترجم جملةً واحدة
+local UNESC = { n = "\n", t = "\t", v = "\v", ["\\"] = "\\" }
+local ESC = { ["\\"] = "\\\\", ["\n"] = "\\n", ["\t"] = "\\t", ["\v"] = "\\v", ["\r"] = "" }
 
 local function want(s)
     if type(s) ~= "string" or #s < 2 or #s > 4000 then return false end
@@ -1034,7 +1035,7 @@ end
 
 -- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
 -- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
-local tsvRev = nil
+local tsvRev, reloaded = nil, false
 local function loadTsv()
     local rev = ""
     local r = io.open(DIR .. "/ar.rev", "rb")
@@ -1056,7 +1057,7 @@ local function loadTsv()
             cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
         end
     end
-    seen, nseen = {}, 0
+    seen, nseen, reloaded = {}, 0, true
 end
 
 local function ask(s)
@@ -1064,7 +1065,7 @@ local function ask(s)
     asked[s] = true
     local f = io.open(MISS, "ab")
     if f then
-        f:write((s:gsub("[\\\n\t\r]", ESC)) .. "\n")
+        f:write((s:gsub("[\\\n\t\r\v]", ESC)) .. "\n")
         f:close()
     end
 end
@@ -1135,6 +1136,44 @@ local function widen(w, k)
     end
 end
 
+-- سطور الفقرة الواحدة. اللعبة تلفّ جملة الحوار على سطرين أو ثلاثة، كل سطر في عنصر نص مستقل هو صف في عمود
+-- (VerticalBox). ترجمة كل سطر وحده ترجمة أنصاف جمل. الصفوف المتتالية التي لم تنتهِ جملتها تُجمع وحدة واحدة
+-- (أسطرها مفصولة بـ \v)، تُترجم جملةً، ويوزَّع العربي على الصفوف نفسها. صفوف القوائم (كلمة أو جملة تامة في كل
+-- صف) تبقى كل صف وحده كما كانت.
+local ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+local function put(w, k, t)
+    w:SetText(FText(t))
+    ours[k], seen[k] = t, t
+    pcall(widen, w, k)
+end
+-- سطر التفّ وجملته لم تنتهِ: طويل (اللعبة لفّته عند حد المربع؛ بند قائمة من كلمات قليلة ليس كذلك) ولا ينتهي
+-- بعلامة نهاية جملة.
+local function continues(s)
+    s = s:gsub("%s+$", "")
+    local _, spaces = s:gsub(" ", "")
+    if #s < 40 or spaces < 4 then return false end
+    local c, c3 = s:sub(-1), s:sub(-3)
+    if c == "." or c == "!" or c == "?" or c == '"' or c == "'" or c == ")" or c == ":" then return false end
+    return not (c3 == "…" or c3 == "♪" or c3 == "”" or c3 == "’")
+end
+-- صف العنصر في عموده: {العمود، الصف} إن كان النص وحده في صفه، وإلا false
+local function rowInfo(w)
+    local p = w
+    for _ = 1, 6 do
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if q and q:IsValid() then
+            if cls(q):find("VerticalBox") then return { q, p } end
+            if (num(function() return q:GetChildrenCount() end) or 1) > 1 then return false end
+        else
+            pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
+            if not q or not q:IsValid() then return false end
+        end
+        p = q
+    end
+    return false
+end
+
 -- يعيد true إن كان نص العنصر غير ما تركناه عليه (اللعبة كتبته للتو)
 local function fix(w)
     if not w or not w:IsValid() then return false end
@@ -1144,14 +1183,87 @@ local function fix(w)
     if seen[k] == s then return false end
     if seen[k] == nil then nseen = nseen + 1 end
     seen[k] = s
+    if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
+    src[k] = s
+    local r = rowOf[k]
+    if r == nil then
+        local okr, v = pcall(rowInfo, w)
+        r = okr and v or false
+        rowOf[k] = r
+    end
+    if r then
+        local key = r[1]:GetAddress()
+        local g = groups[key]
+        if not g then
+            g = { vb = r[1], items = {} }
+            groups[key] = g
+        end
+        g.items[k] = { w, r[2] }
+        if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
+        return true
+    end
     if not want(s) then return true end
     local t = tr(s)
-    if t and t ~= s then
-        w:SetText(FText(t))
-        seen[k] = t
-        pcall(widen, w, k)
-    end
+    if t and t ~= s then put(w, k, t) end
     return true
+end
+
+local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
+local function units(now)
+    for _, g in pairs(groups) do
+        if g.dirty then
+            local rows, n, sig = {}, 0, {}
+            for k, it in pairs(g.items) do
+                local w = it[1]
+                if not w:IsValid() then
+                    g.items[k] = nil
+                else
+                    local i = num(function() return g.vb:GetChildIndex(it[2]) end)
+                    local shown = true
+                    pcall(function() shown = w:IsVisible() ~= false end)
+                    if i and i >= 0 and shown then
+                        n = n + 1
+                        rows[n] = { i, w, k, src[k] or "" }
+                    end
+                end
+            end
+            table.sort(rows, function(a, b) return a[1] < b[1] end)
+            for x = 1, n do sig[x] = rows[x][4] end
+            sig = table.concat(sig, "\n")
+            if sig ~= g.sig then g.sig, g.since = sig, now end
+            local settled, wait, i = now - g.since >= SETTLE, false, 1
+            while i <= n do
+                local j = i
+                if want(rows[i][4]) then
+                    while j < n and rows[j + 1][1] == rows[j][1] + 1 and continues(rows[j][4]) and want(rows[j + 1][4]) do
+                        j = j + 1
+                    end
+                    if (j > i or continues(rows[i][4])) and not settled then
+                        wait = true
+                    else
+                        local parts = {}
+                        for x = i, j do parts[#parts + 1] = rows[x][4] end
+                        local t = tr(table.concat(parts, "\v"))
+                        if t then
+                            local out, m = {}, 0
+                            for part in (t .. "\v"):gmatch("(.-)\v") do
+                                m = m + 1
+                                out[m] = part
+                            end
+                            for x = i, j do
+                                local r, y = rows[x], x - i + 1
+                                local tt = out[y] or ""
+                                if x == j and m > y then tt = table.concat(out, " ", y) end
+                                if seen[r[3]] ~= tt and not (j == i and tt == r[4]) then put(r[2], r[3], tt) end
+                            end
+                        end
+                    end
+                end
+                i = j + 1
+            end
+            if not wait then g.dirty = false ndirty = ndirty - 1 end
+        end
+    end
 end
 
 -- عناصر النص: القائمة الكاملة بـ FindAllOf مكلفة (تمر على كل كائنات اللعبة: نحو 35 جزءاً من الألف من الثانية في
@@ -1173,7 +1285,10 @@ local function refresh()
         end
     end
     list, nlist, known = l, n, have
-    if nseen > 50000 then seen, nseen, widened = {}, 0, {} end
+    if nseen > 50000 then
+        seen, nseen, widened = {}, 0, {}
+        ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+    end
 end
 for _, c in ipairs(CLASSES) do
     pcall(function()
@@ -1189,6 +1304,12 @@ local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
     if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
+    if reloaded then -- ترجمات جديدة وصلت: الفقرات تُعاد من أصلها
+        reloaded = false
+        for _, g in pairs(groups) do
+            if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
+        end
+    end
     if t0 - lastFind > FIND_EVERY then lastFind = t0 pcall(refresh) end
     if t0 - lastFull > fullGap then
         lastFull = t0
@@ -1214,6 +1335,7 @@ local function pass()
             end
         end
     end
+    if ndirty > 0 then pcall(units, t0) end
 end
 
 -- نصوص اللعبة من جداول بياناتها (DataTable) المحمّلة في الذاكرة تُكتب في tables.tsv: البرنامج يترجمها قبل أن
@@ -1839,11 +1961,11 @@ def install_engine_live(info, log=print):
 
 
 def _ue_esc(s):
-    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "")
+    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\v", "\\v").replace("\r", "")
 
 
 def _ue_unesc(s):
-    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), s)
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "v": "\v", "\\": "\\"}.get(m.group(1), m.group(0)), s)
 
 
 def ue_live_tsv_repair(tsv, keep=()):
@@ -1929,7 +2051,7 @@ def ue_live_loop(live, stop=None):
 
                     def one(s, mode=mode):
                         try:
-                            return live.translate(s, mode, wait=60, wrap=0)
+                            return ue_live_translate(live, s, mode)
                         except Exception:  # noqa
                             return None
                     done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]

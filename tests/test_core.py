@@ -983,6 +983,43 @@ class ProtonOverride(unittest.TestCase):
             APP.ue_live_save(game, {"Yes": "أجل"}, lambda m: None)
         self.assertNotEqual(open(os.path.join(md, "ar.rev")).read(), r1)
 
+    def test_wrapped_paragraph_is_translated_whole_and_spread_over_its_lines(self):
+        """الإضافة تطلب أسطر الفقرة الملتفّة وحدة واحدة (مفصولة بـ \v): المترجم يرى الجملة كاملة، والعربي يوزَّع على
+        عدد الأسطر نفسه، كل سطر حتى عرض أطول سطر في الأصل."""
+        l1 = "*: In the northern part of the desert stands the great pyramid, ancestral"
+        l2 = "burial place of our kings and queens."
+        got = []
+
+        class Live:
+            def translate(self, s, mode, wait=0, wrap=0):
+                got.append((s, mode))
+                return "*: في الجزء الشمالي من الصحراء يقف الهرم الأكبر، مدفن أجداد ملوكنا وملكاتنا منذ القدم."
+        out = APP.ue_live_translate(Live(), l1 + "\v" + l2, "none")
+        self.assertEqual(got, [(l1 + " " + l2, "none")])  # جملة واحدة للمترجم
+        a, b = out.split("\v")
+        self.assertEqual((a + " " + b).strip(), "*: في الجزء الشمالي من الصحراء يقف الهرم الأكبر، مدفن أجداد ملوكنا وملكاتنا منذ القدم.")
+        self.assertLessEqual(len(a), len(l1))
+        self.assertTrue(b)
+        self.assertEqual(APP.ue_soft_wrap([l1, l2], "نص قصير"), ["نص قصير", ""])  # العربي أقصر: السطر الثاني يفرغ
+        long = " ".join(["كلمة"] * 60)
+        parts = APP.ue_soft_wrap([l1, l2], long)
+        self.assertEqual(len(parts), 2)  # أطول من المربع: يبقى على عدد الأسطر
+        self.assertEqual(" ".join(parts), long)
+        self.assertLess(abs(len(parts[0]) - len(parts[1])), 12)
+        self.assertEqual(APP._ue_unesc(APP._ue_esc("a\vb\nc")), "a\vb\nc")
+        self.assertNotIn("\v", APP._ue_esc("a\vb"))  # في الملف رمز مكتوب لا حرف تحكم
+        # في المحرر: الفقرة جملة واحدة، وتعديلها يعود على أسطرها
+        game, md = self._live_game("ue-live-para")
+        tsv = os.path.join(md, "ar.tsv")
+        with open(tsv, "w", encoding="utf-8", newline="") as f:
+            f.write("%s\\v%s\tسطر أول\\vسطر ثانٍ\n" % (l1, l2))
+        keys, mem = APP.ue_live_load(game)
+        self.assertEqual(keys, [l1 + " " + l2])
+        self.assertEqual(mem[keys[0]], "سطر أول سطر ثانٍ")
+        with mock.patch.object(APP, "live_memory_add", lambda m: None):
+            APP.ue_live_save(game, {keys[0]: "ترجمة اللاعب للجملة كلها"}, lambda m: None)
+        self.assertEqual(open(tsv, encoding="utf-8", newline="").read(), "%s\\v%s\tترجمة اللاعب للجملة كلها\\v\n" % (l1, l2))
+
     def test_copyright_signs_are_in_the_replacement_font(self):
         """«℗ SUGIYAMA KOBO» ظهرت بلا علامتها في الشاشة الرئيسية: الخط العربي لا يحملها."""
         for cp in (0x2117, 0x00A9, 0x00AE, 0x2122):
@@ -1008,6 +1045,8 @@ class ProtonOverride(unittest.TestCase):
         t.GetAddress = function(self) return self end
         t.GetClass = function(self) return { GetFName = function() return { ToString = function() return self.cls end } end } end
         t.GetChildrenCount = function(self) return self.n or 1 end
+        t.GetChildIndex = function(self, child) return child.index or 0 end
+        t.IsVisible = function(self) return self.hidden ~= true end
         t.GetParent = function(self) return self.parent end
         t.GetOuter = function(self) return { GetOuter = function() return self.owner end } end
         return t
@@ -1056,6 +1095,15 @@ class ProtonOverride(unittest.TestCase):
             for i, v in ipairs(t.cols[col].values) do out[i] = { get = function() return { ToString = function() return v end } end } end
             return out
         end })
+    end
+    -- صفوف عمود واحد (سطور حوار أو بنود قائمة): كل نص وحده في صفه
+    function column(...)
+        local col, out = obj("VerticalBox", { n = select("#", ...) }), {}
+        for i, s in ipairs({ ... }) do
+            local row = obj("CanvasPanel", { parent = col, index = i - 1 })
+            out[i] = text("RichTextBlock", s, nil, row)
+        end
+        return out
     end
     function run(dt) NOW = NOW + dt for _, f in ipairs(LOOPS) do f() end end
     function born(w) for _, f in ipairs(NEWOBJ) do f(w) end end
@@ -1163,6 +1211,57 @@ class ProtonOverride(unittest.TestCase):
         a.text = "Yes"
         run(0.5)
         self.assertEqual(a.text, "أجل")
+
+    def test_wrapped_dialogue_lines_are_translated_as_one_sentence(self):
+        """طلب المستخدم (DRAGON QUEST III): اللعبة تلفّ جملة الحوار على أسطر، كل سطر عنصر مستقل، وكنا نترجم كل سطر
+        وحده: أنصاف جمل. الأسطر التي لم تنتهِ جملتها تُطلب وحدة واحدة ويوزَّع عربيها على الصفوف."""
+        l1 = "*: In the northern part of the desert stands the great pyramid, ancestral"
+        l2 = "burial place of our kings and queens."
+        l3 = "*: I would dearly love to see it."
+        lua, d, src = self._lua_mod("ue-lua-para", "%s\\v%s\tفي شمال الصحراء يقف الهرم الأكبر،\\vمدفن ملوكنا وملكاتنا.\n" % (l1, l2))
+        rows = lua.eval("column")(l1, "", "")
+        lua.execute(src)
+        run = lua.eval("run")
+        run(0.004)
+        self.assertEqual(rows[1].text, l1)  # سطر لم تنتهِ جملته: ننتظر باقيه ولا نطلبه وحده
+        rows[2].text, rows[3].text = l2, l3  # اللعبة كتبت الباقي بعد إطار
+        run(0.004)
+        run(0.06)
+        run(0.004)
+        self.assertEqual(rows[1].text, "في شمال الصحراء يقف الهرم الأكبر،")
+        self.assertEqual(rows[2].text, "مدفن ملوكنا وملكاتنا.")
+        asked = open(os.path.join(d, "missing.txt"), encoding="utf-8").read().split("\n")
+        self.assertEqual([a for a in asked if a], [l3])  # الجملة التامة تُطلب وحدها، والسطر الأول لم يُطلب منفرداً
+        rows[1].text = l1  # اللعبة أعادت كتابة سطر (المؤشر): يُصحَّح من الفقرة نفسها فوراً
+        run(0.004)
+        self.assertEqual(rows[1].text, "في شمال الصحراء يقف الهرم الأكبر،")
+        self.assertEqual(rows[2].text, "مدفن ملوكنا وملكاتنا.")
+        # رسالة جديدة أقصر: الصف الثاني فرغ
+        with open(os.path.join(d, "ar.tsv"), "a", encoding="utf-8", newline="") as f:
+            f.write("%s\tأودّ أن أراه.\n" % l3)
+        rows[1].text, rows[2].text, rows[3].text = l3, "", ""
+        run(0.5)
+        self.assertEqual([rows[1].text, rows[2].text], ["أودّ أن أراه.", ""])
+
+    def test_arabic_shorter_than_the_lines_leaves_the_last_rows_empty(self):
+        l1, l2, l3 = "*: Well met, brave adventurer! Do you hear the voices of the", "dead floating to us upon the cold and silent desert night", "wind? Verily, I do!"
+        lua, d, src = self._lua_mod("ue-lua-short", "%s\\v%s\\v%s\tأهلاً أيها المغامر الشجاع! أتسمع أصوات الموتى\\vتحملها إلينا ريح الليل؟ أنا أسمعها!\\v\n" % (l1, l2, l3))
+        rows = lua.eval("column")(l1, l2, l3)
+        lua.execute(src)
+        run = lua.eval("run")
+        run(0.004)
+        run(0.06)
+        self.assertEqual([rows[1].text, rows[2].text, rows[3].text],
+                         ["أهلاً أيها المغامر الشجاع! أتسمع أصوات الموتى", "تحملها إلينا ريح الليل؟ أنا أسمعها!", ""])
+
+    def test_menu_rows_stay_one_text_each(self):
+        lua, d, src = self._lua_mod("ue-lua-menu", "Heal\tعلاج\nHeal one ally\tعالج حليفاً\nFight\tقتال\n")  # بند من كلمات بلا نقطة ليس سطراً ملتفاً
+        rows = lua.eval("column")("Heal", "Heal one ally", "Fight")
+        lua.execute(src)
+        lua.eval("run")(0.004)
+        self.assertEqual([rows[1].text, rows[2].text, rows[3].text], ["علاج", "عالج حليفاً", "قتال"])
+        self.assertFalse(os.path.exists(os.path.join(d, "missing.txt")) and
+                         open(os.path.join(d, "missing.txt"), encoding="utf-8").read().strip())
 
     def test_arabic_line_reaches_the_right_edge_of_its_row(self):
         """جهاز المستخدم: «الحوارات تبدأ من نصف مربع الحوار». سطر الحوار مربع عرضه 600 مثبّت يساراً والإنجليزي يمتد

@@ -19,6 +19,50 @@ def _ue_tsv_rows(tsv):
     return out
 
 
+def ue_soft_wrap(lines, tr):
+    """يوزّع ترجمة جملة على عدد أسطر الأصل الملتفّة: كل سطر يُملأ حتى عرض أطول سطر في الأصل (المربع يتسع له)،
+    فيقرأ العربي فقرة متصلة والأسطر الأخيرة تفرغ إن قصر. إن طال العربي عن ذلك يُقسم على الأسطر بالتساوي."""
+    k = len(lines)
+    words = (tr or "").split()
+    if k <= 1 or not words:
+        return [" ".join(words)] + [""] * (k - 1)
+    width = max(len(x) for x in lines)
+    out, cur = [], ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > width:
+            out.append(cur)
+            cur = w
+        else:
+            cur = (cur + " " + w) if cur else w
+    out.append(cur)
+    if len(out) > k:  # أطول من المربع: تقسيم متساوٍ على الأسطر المتاحة
+        total = sum(len(w) for w in words) + len(words) - 1
+        out, cur = [], ""
+        for i, w in enumerate(words):
+            cur = (cur + " " + w) if cur else w
+            if len(out) < k - 1 and len(cur) >= total / float(k) and len(words) - i - 1 >= k - 1 - len(out):
+                out.append(cur)
+                cur = ""
+        out.append(cur)
+    return out + [""] * (k - len(out))
+
+
+def ue_live_translate(live, s, mode):
+    """ترجمة نص طلبته الإضافة. الفقرة الملتفّة (أسطرها مفصولة بـ \\v، انظر units في الإضافة) تُترجم جملة واحدة ثم
+    يوزَّع عربيها على عدد الأسطر نفسه؛ التشكيل (لمحرك لا يشكّل) يُطبَّق على كل سطر بعد التوزيع."""
+    if "\v" not in s:
+        return live.translate(s, mode, wait=60, wrap=0)
+    lines = s.split("\v")
+    whole = " ".join(x.strip() for x in lines)
+    t = live.translate(whole, "none", wait=60, wrap=0)
+    if not t or t == whole:
+        return None
+    out = ue_soft_wrap(lines, t)
+    if mode != "none":
+        out = [arabize(x, mode, 0) if x else x for x in out]
+    return "\v".join(out)
+
+
 def ue_tsv_rev(tsv):
     """بعد إعادة كتابة ar.tsv (لا الإضافة إليه): الإضافة داخل اللعبة تقرأ منه ما أُضيف فقط، وتغيُّر ar.rev يجعلها
     تقرؤه كله."""
@@ -143,7 +187,8 @@ def ue_live_load(root):
             if k not in mem:
                 keys.append(k)
                 mem[k] = ""
-    return keys, {k: v for k, v in mem.items() if v}
+    # في المحرر تُعرض الفقرة الملتفّة جملة واحدة (وهكذا تُترجم): ue_live_save يعيد توزيعها على أسطرها
+    return [k.replace("\v", " ") for k in keys], {k.replace("\v", " "): v.replace("\v", " ").strip() for k, v in mem.items() if v}
 
 
 def ue_live_save(root, memory, log=print):
@@ -152,17 +197,23 @@ def ue_live_save(root, memory, log=print):
     mode = mode if mode in MODES else ENGINE_PRESETS["unreal"][1]
 
     def shown(k, v):
+        if "\v" in k:  # فقرة ملتفّة: ترجمتها جملة واحدة توزَّع على أسطرها
+            parts = ue_soft_wrap(k.split("\v"), v)
+            return "\v".join(p if mode == "none" or not p else arabize(p, mode, 0) for p in parts)
         v = match_lines(k, v)
         return v if mode == "none" else arabize(v, mode, 0)
+
+    def edited(k):
+        return memory.get(k.replace("\v", " ")) if "\v" in k else memory.get(k)
     n = 0
     for md in ue_live_mod_dirs(root):
         tsv = os.path.join(md, "ar.tsv")
         with _UE_TSV_LOCK:
             rows, seen, ch = [], set(), 0
             for k, v in _ue_tsv_rows(tsv):
-                new = shown(k, memory[k]) if memory.get(k) else v
+                new = shown(k, edited(k)) if edited(k) else v
                 ch += new != v
-                seen.add(k)
+                seen.update((k, k.replace("\v", " ")))
                 rows.append((k, new))
             for k, v in memory.items():
                 if v and k not in seen and looks_translatable(k):
