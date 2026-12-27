@@ -196,7 +196,8 @@ def steam_agent_owned():
     """كل ألعاب حسابك (حتى التي لم تلعبها) مع وقت اللعب وآخر تشغيل، بصيغة قائمة «المنصات»."""
     tok, sid = steam_agent_access_token(), str(_steam_agent_acc().get("sid") or "")
     d = _sreq(STEAM_API + "/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(
-        {"access_token": tok, "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1}))
+        {"access_token": tok, "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1,
+         "skip_unvetted_apps": 0}))  # بدونه يُخفي ستيم الألعاب «محدودة الميزات» (991 بدل 1219 عند المستخدم)
     games = ((d or {}).get("response") or {}).get("games")
     if games is None:
         raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")

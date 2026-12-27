@@ -46,6 +46,8 @@ PATCH_NOTES = [
         "حالة الظهور من البطاقة (على الماك): متصل أو مشغول أو غير مرئي. وإن كان ستيم مغلقاً تقول البطاقة ذلك",
         "أصدقاؤك: من المتصل ومن يلعب الآن، مع بحث. الضغط على صديق يفتح محادثته في ستيم",
         "زر ستيم في رأس المكتبة يُظهر البطاقة أو يطويها",
+        "قائمة ألعاب ستيم كانت ناقصة: ألعاب كثيرة يخفيها ستيم افتراضياً. اضغط «حدّث القوائم» في «المتاجر» لتظهر",
+        "توهّج الغلاف في المكتبة كان يترك لونين مختلفين حول الألعاب عند الانتقال من غلاف إلى آخر",
     ]},
     {"v": "5.159.1", "date": "2026-12-27", "items": [
         "ألعاب ستيم الحديثة (مثل DRAGON QUEST VII Reimagined) كانت بلا غلاف في «المنصات» والتنزيلات",
@@ -26713,7 +26715,8 @@ def steam_agent_owned():
     """كل ألعاب حسابك (حتى التي لم تلعبها) مع وقت اللعب وآخر تشغيل، بصيغة قائمة «المنصات»."""
     tok, sid = steam_agent_access_token(), str(_steam_agent_acc().get("sid") or "")
     d = _sreq(STEAM_API + "/IPlayerService/GetOwnedGames/v1/?" + urllib.parse.urlencode(
-        {"access_token": tok, "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1}))
+        {"access_token": tok, "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1,
+         "skip_unvetted_apps": 0}))  # بدونه يُخفي ستيم الألعاب «محدودة الميزات» (991 بدل 1219 عند المستخدم)
     games = ((d or {}).get("response") or {}).get("games")
     if games is None:
         raise StoreError("لم يُرجع ستيم ألعاب حسابك. حاول «حدّث القوائم» بعد قليل.")
@@ -31925,13 +31928,36 @@ def _steam_profile_auth():
 
 
 def _steam_people(ids, auth):
-    """بيانات حسابات ستيم (ملخص علني)، مئة في كل طلب: {الرقم: الملخص}."""
-    out = {}
+    """بيانات حسابات ستيم: {الرقم: {name, avatar, created, state, game}}. بدخول QR من GetPlayerLinkDetails (واجهات
+    ISteamUser ترد 400 على رمز الوصول: تريد مفتاح API)، وبالمفتاح من GetPlayerSummaries."""
+    import base64
+    out, playing = {}, {}
     for i in range(0, len(ids), 100):
-        d = _sreq(STEAM_API + "/ISteamUser/GetPlayerSummaries/v2/?" + urllib.parse.urlencode(
-            dict(auth, steamids=",".join(ids[i:i + 100]))))
-        for p in ((d or {}).get("response") or {}).get("players") or []:
-            out[str(p.get("steamid"))] = p
+        part = ids[i:i + 100]
+        if "key" in auth:
+            d = _sreq(STEAM_API + "/ISteamUser/GetPlayerSummaries/v2/?" + urllib.parse.urlencode(
+                dict(auth, steamids=",".join(part))))
+            for p in ((d or {}).get("response") or {}).get("players") or []:
+                out[str(p.get("steamid"))] = {
+                    "name": p.get("personaname") or "", "avatar": p.get("avatarfull") or "",
+                    "created": int(p.get("timecreated") or 0), "state": int(p.get("personastate") or 0),
+                    "game": p.get("gameextrainfo") or ""}
+            continue
+        d = _sreq(STEAM_API + "/IPlayerService/GetPlayerLinkDetails/v1/?" + urllib.parse.urlencode(
+            dict(auth, **{"steamids[%d]" % n: x for n, x in enumerate(part)})))
+        for a in ((d or {}).get("response") or {}).get("accounts") or []:
+            pub, prv = a.get("public_data") or {}, a.get("private_data") or {}
+            sid, sha = str(pub.get("steamid") or ""), base64.b64decode(pub.get("sha_digest_avatar") or "").hex()
+            out[sid] = {"name": pub.get("persona_name") or "",
+                        "avatar": "https://avatars.steamstatic.com/%s_full.jpg" % sha if sha.strip("0") else "",
+                        "created": int(prv.get("time_created") or 0), "state": int(prv.get("persona_state") or 0),
+                        "game": prv.get("game_extra_info") or ""}
+            app = int(prv.get("game_id") or 0)
+            if app and not out[sid]["game"]:
+                playing[sid] = str(app)
+    names = steam_store_items(set(playing.values())) if playing else {}
+    for sid, app in playing.items():
+        out[sid]["game"] = (names.get(app) or {}).get("name") or "لعبة"
     return out
 
 
@@ -31950,21 +31976,25 @@ def steam_profile_fetch():
 
     def me():
         m = _steam_people([sid], auth)[sid]
-        p.update(name=m.get("personaname") or "", avatar=m.get("avatarfull") or "", created=int(m.get("timecreated") or 0))
+        p.update({k: m[k] for k in ("name", "avatar", "created") if m[k]})
 
     def level():
         p["level"] = int(ask("/IPlayerService/GetSteamLevel/v1/")["player_level"])
 
     def games():
-        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1)
+        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1, skip_unvetted_apps=0)
         p.update(games=int(g["game_count"]), minutes=sum(int(x.get("playtime_forever") or 0) for x in g.get("games") or []))
 
     def friends():
-        ids = [str(f["steamid"]) for f in ask("/ISteamUser/GetFriendList/v1/", relationship="friend")["friendslist"]["friends"]]
+        if "key" in auth:
+            ids = [str(f["steamid"]) for f in
+                   ask("/ISteamUser/GetFriendList/v1/", relationship="friend")["friendslist"]["friends"]]
+        else:  # efriendrelationship 3 = صديق (غيره طلبات ومحظورون)
+            ids = [str(f["ulfriendid"]) for f in ask("/IFriendsListService/GetFriendsList/v1/")["friendslist"]["friends"]
+                   if f.get("efriendrelationship") == 3]
         who = _steam_people(ids, auth)
         p["friends"] = steam_friends_sorted([{
-            "sid": i, "name": w.get("personaname") or i, "state": int(w.get("personastate") or 0),
-            "game": w.get("gameextrainfo") or ""} for i, w in who.items()])
+            "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"]} for i, w in who.items()])
     fails = 0
     for part in (me, level, games, friends):
         try:
@@ -58145,7 +58175,9 @@ def qt_gui():
                                     best, bs = cc, sc
                         c = QtGui.QColor.fromHsv(best.hsvHue(), min(200, max(90, best.hsvSaturation())), 230)
                         cache[k] = c
-                    self._amb_c = c
+                    if c != getattr(self, "_amb_c", None):  # من غلاف إلى غلاف: التوهّج كامل أصلاً فلا حركة ترسم الصفحة، ويبقى
+                        self._amb_c = c                     # لون قديم حول الألعاب ولون جديد خلفها
+                        self.home_page.update()
                 except Exception:  # noqa
                     return
             an = getattr(self, "_amb_an", None)
@@ -62343,7 +62375,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 497), ('core/telemetry.py', 780), ('core/safe_archive.py', 1036), ('core/arabic_text.py', 1183), ('engines/formats_basic.py', 1664), ('engines/renpy_qsp_formats.py', 2188), ('engines/rgss_formats.py', 2928), ('engines/twine_tyrano_godot_formats.py', 4143), ('engines/more_engines.py', 4532), ('engines/web_story.py', 5337), ('engines/gamemaker.py', 5562), ('engines/system4.py', 6142), ('engines/electron_js.py', 6581), ('engines/pgmmv.py', 7067), ('translation/translator.py', 7407), ('engines/presets_detect.py', 8449), ('engines/html_unreal_wolf.py', 8973), ('engines/godot_kirikiri.py', 10695), ('engines/artemis.py', 11553), ('engines/libgdx_java.py', 11879), ('platform/install_patches.py', 12566), ('engines/unity_infile.py', 13814), ('engines/fonts_live_hooks.py', 15789), ('engines/ue4ss_vtable_427.py', 17907), ('engines/ue4ss_compat.py', 18549), ('engines/ue_live_fonts.py', 18668), ('engines/ue_live_edit.py', 18911), ('engines/renpy_runtime.py', 19169), ('engines/renpy_web.py', 20255), ('translation/original_mode.py', 20359), ('translation/names_live_server.py', 20538), ('translation/controller.py', 21290), ('library/library.py', 22400), ('library/covers_sgdb.py', 23423), ('library/youtube.py', 24536), ('library/versions_discovery.py', 24678), ('library/stores.py', 25278), ('library/steam_agent.py', 26519), ('library/storage.py', 26739), ('library/downloads.py', 26931), ('library/steamcmd.py', 27585), ('library/dl_engine.py', 27905), ('library/game_versions.py', 28340), ('library/shops.py', 28518), ('runners/wine_nwjs.py', 29095), ('runners/rpgm_plugin_names.py', 30095), ('runners/wine_packages.py', 30202), ('runners/graphics.py', 30690), ('runners/wine_base.py', 30859), ('runners/steam_windows.py', 30977), ('runners/steam_session.py', 31683), ('library/steam_profile.py', 31890), ('runners/qsp_mkxp.py', 32051), ('runners/godot_runner.py', 33398), ('runners/love_nw_runner.py', 33540), ('runners/electron_runner.py', 33721), ('support/reports.py', 33887), ('support/fd_watch.py', 34702), ('launch/plan.py', 34790), ('launch/needs.py', 35014), ('launch/session.py', 35072), ('launch/profile.py', 35146), ('launch/fallback.py', 35259), ('engines/renpy_sdk_xunity.py', 35297), ('translation/arabize_game.py', 35747), ('screen/screen_core.py', 36228), ('ui/cli.py', 38449), ('ui/tk_gui.py', 38519), ('ui/design_tokens.py', 39084), ('ui/nav_map.py', 39133), ('ui/qt_config.py', 39164), ('ui/qt_start.py', 39708), ('ui/widgets_basic.py', 39897), ('ui/widgets_pages.py', 41956), ('ui/widgets_dl.py', 43820), ('bigscreen/big_shelf.py', 43912), ('ui/screen_overlay.py', 44230), ('ui/web_portal.py', 45089), ('ui/main_window.py', 45140), ('bigscreen/main_bigscreen.py', 45493), ('ui/main_library.py', 45635), ('ui/main_game_page.py', 46445), ('ui/main_game_layouts.py', 47389), ('ui/main_game_settings.py', 47519), ('ui/main_game_quality.py', 47630), ('ui/main_operations.py', 47795), ('ui/main_downloads.py', 49095), ('ui/main_dl_library.py', 49794), ('ui/main_game_update.py', 49973), ('ui/main_play.py', 50226), ('ui/main_steam.py', 51196), ('ui/main_steam_card.py', 51345), ('ui/launch_panel.py', 51671), ('ui/main_screen.py', 51760), ('update/main_update.py', 52441), ('ui/main_accounts_media.py', 52586), ('ui/main_stores.py', 53372), ('ui/main_shops.py', 54625), ('ui/main_web.py', 55301), ('ui/main_pages.py', 55570), ('ui/main_dialogs.py', 56690), ('ui/main_settings_extra.py', 56736), ('ui/main_nav.py', 57300), ('ui/main_jobs.py', 57548), ('ui/main_editor.py', 58348), ('ui/main_shared.py', 58722), ('bigscreen/gamepad.py', 59037), ('ui/qt_run.py', 60265), ('update/runtime_update.py', 60444), ('update/web_helper.py', 60700), ('update/sync.py', 61239), ('library/shared_library.py', 61469), ('update/icons.py', 61885), ('update/launch.py', 62347)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 499), ('core/telemetry.py', 782), ('core/safe_archive.py', 1038), ('core/arabic_text.py', 1185), ('engines/formats_basic.py', 1666), ('engines/renpy_qsp_formats.py', 2190), ('engines/rgss_formats.py', 2930), ('engines/twine_tyrano_godot_formats.py', 4145), ('engines/more_engines.py', 4534), ('engines/web_story.py', 5339), ('engines/gamemaker.py', 5564), ('engines/system4.py', 6144), ('engines/electron_js.py', 6583), ('engines/pgmmv.py', 7069), ('translation/translator.py', 7409), ('engines/presets_detect.py', 8451), ('engines/html_unreal_wolf.py', 8975), ('engines/godot_kirikiri.py', 10697), ('engines/artemis.py', 11555), ('engines/libgdx_java.py', 11881), ('platform/install_patches.py', 12568), ('engines/unity_infile.py', 13816), ('engines/fonts_live_hooks.py', 15791), ('engines/ue4ss_vtable_427.py', 17909), ('engines/ue4ss_compat.py', 18551), ('engines/ue_live_fonts.py', 18670), ('engines/ue_live_edit.py', 18913), ('engines/renpy_runtime.py', 19171), ('engines/renpy_web.py', 20257), ('translation/original_mode.py', 20361), ('translation/names_live_server.py', 20540), ('translation/controller.py', 21292), ('library/library.py', 22402), ('library/covers_sgdb.py', 23425), ('library/youtube.py', 24538), ('library/versions_discovery.py', 24680), ('library/stores.py', 25280), ('library/steam_agent.py', 26521), ('library/storage.py', 26742), ('library/downloads.py', 26934), ('library/steamcmd.py', 27588), ('library/dl_engine.py', 27908), ('library/game_versions.py', 28343), ('library/shops.py', 28521), ('runners/wine_nwjs.py', 29098), ('runners/rpgm_plugin_names.py', 30098), ('runners/wine_packages.py', 30205), ('runners/graphics.py', 30693), ('runners/wine_base.py', 30862), ('runners/steam_windows.py', 30980), ('runners/steam_session.py', 31686), ('library/steam_profile.py', 31893), ('runners/qsp_mkxp.py', 32081), ('runners/godot_runner.py', 33428), ('runners/love_nw_runner.py', 33570), ('runners/electron_runner.py', 33751), ('support/reports.py', 33917), ('support/fd_watch.py', 34732), ('launch/plan.py', 34820), ('launch/needs.py', 35044), ('launch/session.py', 35102), ('launch/profile.py', 35176), ('launch/fallback.py', 35289), ('engines/renpy_sdk_xunity.py', 35327), ('translation/arabize_game.py', 35777), ('screen/screen_core.py', 36258), ('ui/cli.py', 38479), ('ui/tk_gui.py', 38549), ('ui/design_tokens.py', 39114), ('ui/nav_map.py', 39163), ('ui/qt_config.py', 39194), ('ui/qt_start.py', 39738), ('ui/widgets_basic.py', 39927), ('ui/widgets_pages.py', 41986), ('ui/widgets_dl.py', 43850), ('bigscreen/big_shelf.py', 43942), ('ui/screen_overlay.py', 44260), ('ui/web_portal.py', 45119), ('ui/main_window.py', 45170), ('bigscreen/main_bigscreen.py', 45523), ('ui/main_library.py', 45665), ('ui/main_game_page.py', 46475), ('ui/main_game_layouts.py', 47419), ('ui/main_game_settings.py', 47549), ('ui/main_game_quality.py', 47660), ('ui/main_operations.py', 47825), ('ui/main_downloads.py', 49125), ('ui/main_dl_library.py', 49824), ('ui/main_game_update.py', 50003), ('ui/main_play.py', 50256), ('ui/main_steam.py', 51226), ('ui/main_steam_card.py', 51375), ('ui/launch_panel.py', 51701), ('ui/main_screen.py', 51790), ('update/main_update.py', 52471), ('ui/main_accounts_media.py', 52616), ('ui/main_stores.py', 53402), ('ui/main_shops.py', 54655), ('ui/main_web.py', 55331), ('ui/main_pages.py', 55600), ('ui/main_dialogs.py', 56720), ('ui/main_settings_extra.py', 56766), ('ui/main_nav.py', 57330), ('ui/main_jobs.py', 57578), ('ui/main_editor.py', 58380), ('ui/main_shared.py', 58754), ('bigscreen/gamepad.py', 59069), ('ui/qt_run.py', 60297), ('update/runtime_update.py', 60476), ('update/web_helper.py', 60732), ('update/sync.py', 61271), ('library/shared_library.py', 61501), ('update/icons.py', 61917), ('update/launch.py', 62379)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

@@ -599,7 +599,9 @@ def ambient(self, pm):
                             best, bs = cc, sc
                 c = QtGui.QColor.fromHsv(best.hsvHue(), min(200, max(90, best.hsvSaturation())), 230)
                 cache[k] = c
-            self._amb_c = c
+            if c != getattr(self, "_amb_c", None):  # من غلاف إلى غلاف: التوهّج كامل أصلاً فلا حركة ترسم الصفحة، ويبقى
+                self._amb_c = c                     # لون قديم حول الألعاب ولون جديد خلفها
+                self.home_page.update()
         except Exception:  # noqa
             return
     an = getattr(self, "_amb_an", None)

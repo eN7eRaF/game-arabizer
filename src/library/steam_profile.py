@@ -37,13 +37,36 @@ def _steam_profile_auth():
 
 
 def _steam_people(ids, auth):
-    """بيانات حسابات ستيم (ملخص علني)، مئة في كل طلب: {الرقم: الملخص}."""
-    out = {}
+    """بيانات حسابات ستيم: {الرقم: {name, avatar, created, state, game}}. بدخول QR من GetPlayerLinkDetails (واجهات
+    ISteamUser ترد 400 على رمز الوصول: تريد مفتاح API)، وبالمفتاح من GetPlayerSummaries."""
+    import base64
+    out, playing = {}, {}
     for i in range(0, len(ids), 100):
-        d = _sreq(STEAM_API + "/ISteamUser/GetPlayerSummaries/v2/?" + urllib.parse.urlencode(
-            dict(auth, steamids=",".join(ids[i:i + 100]))))
-        for p in ((d or {}).get("response") or {}).get("players") or []:
-            out[str(p.get("steamid"))] = p
+        part = ids[i:i + 100]
+        if "key" in auth:
+            d = _sreq(STEAM_API + "/ISteamUser/GetPlayerSummaries/v2/?" + urllib.parse.urlencode(
+                dict(auth, steamids=",".join(part))))
+            for p in ((d or {}).get("response") or {}).get("players") or []:
+                out[str(p.get("steamid"))] = {
+                    "name": p.get("personaname") or "", "avatar": p.get("avatarfull") or "",
+                    "created": int(p.get("timecreated") or 0), "state": int(p.get("personastate") or 0),
+                    "game": p.get("gameextrainfo") or ""}
+            continue
+        d = _sreq(STEAM_API + "/IPlayerService/GetPlayerLinkDetails/v1/?" + urllib.parse.urlencode(
+            dict(auth, **{"steamids[%d]" % n: x for n, x in enumerate(part)})))
+        for a in ((d or {}).get("response") or {}).get("accounts") or []:
+            pub, prv = a.get("public_data") or {}, a.get("private_data") or {}
+            sid, sha = str(pub.get("steamid") or ""), base64.b64decode(pub.get("sha_digest_avatar") or "").hex()
+            out[sid] = {"name": pub.get("persona_name") or "",
+                        "avatar": "https://avatars.steamstatic.com/%s_full.jpg" % sha if sha.strip("0") else "",
+                        "created": int(prv.get("time_created") or 0), "state": int(prv.get("persona_state") or 0),
+                        "game": prv.get("game_extra_info") or ""}
+            app = int(prv.get("game_id") or 0)
+            if app and not out[sid]["game"]:
+                playing[sid] = str(app)
+    names = steam_store_items(set(playing.values())) if playing else {}
+    for sid, app in playing.items():
+        out[sid]["game"] = (names.get(app) or {}).get("name") or "لعبة"
     return out
 
 
@@ -62,21 +85,25 @@ def steam_profile_fetch():
 
     def me():
         m = _steam_people([sid], auth)[sid]
-        p.update(name=m.get("personaname") or "", avatar=m.get("avatarfull") or "", created=int(m.get("timecreated") or 0))
+        p.update({k: m[k] for k in ("name", "avatar", "created") if m[k]})
 
     def level():
         p["level"] = int(ask("/IPlayerService/GetSteamLevel/v1/")["player_level"])
 
     def games():
-        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1)
+        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1, skip_unvetted_apps=0)
         p.update(games=int(g["game_count"]), minutes=sum(int(x.get("playtime_forever") or 0) for x in g.get("games") or []))
 
     def friends():
-        ids = [str(f["steamid"]) for f in ask("/ISteamUser/GetFriendList/v1/", relationship="friend")["friendslist"]["friends"]]
+        if "key" in auth:
+            ids = [str(f["steamid"]) for f in
+                   ask("/ISteamUser/GetFriendList/v1/", relationship="friend")["friendslist"]["friends"]]
+        else:  # efriendrelationship 3 = صديق (غيره طلبات ومحظورون)
+            ids = [str(f["ulfriendid"]) for f in ask("/IFriendsListService/GetFriendsList/v1/")["friendslist"]["friends"]
+                   if f.get("efriendrelationship") == 3]
         who = _steam_people(ids, auth)
         p["friends"] = steam_friends_sorted([{
-            "sid": i, "name": w.get("personaname") or i, "state": int(w.get("personastate") or 0),
-            "game": w.get("gameextrainfo") or ""} for i, w in who.items()])
+            "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"]} for i, w in who.items()])
     fails = 0
     for part in (me, level, games, friends):
         try:
