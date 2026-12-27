@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.159.0"
+VERSION = "5.159.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.159.1", "date": "2026-12-27", "items": [
+        "ألعاب ستيم الحديثة (مثل DRAGON QUEST VII Reimagined) كانت بلا غلاف في «المنصات» والتنزيلات",
+        "رقم الإصدار أسفل الشريط الجانبي ونص الإشعارات الطويلة كانا يُقصّان على الماك",
+    ]},
     {"v": "5.159.0", "date": "2026-12-27", "items": [
         "اللعبة تظهر في مكتبتك لحظة الضغط على «نزّل»، من أي متجر: غلافها واسمها، والغلاف يتلوّن من أسفله كلما تقدّم "
         "التنزيل، وتحته شريط ذهبي بالنسبة والسرعة والوقت الباقي",
@@ -26356,34 +26360,68 @@ def store_tall_url(g):
     return g.get("tall") or ""
 
 
+def steam_capsule_url(appid):
+    """رابط الغلاف الطولي من بيانات متجر ستيم. ألعاب السنوات الأخيرة غلافها في مسار خاص بكل نسخة، فالرابط الثابت
+    لا يجده (DRAGON QUEST VII Reimagined: 404)."""
+    q = {"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
+         "data_request": {"include_assets": True}}
+    d = _sreq("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
+              urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
+    for it in (d.get("response") or {}).get("store_items") or []:
+        a = it.get("assets") or {}
+        if a.get("asset_url_format") and a.get("library_capsule"):
+            return "https://shared.cloudflare.steamstatic.com/store_item_assets/" + \
+                a["asset_url_format"].replace("${FILENAME}", a["library_capsule"])
+    return ""
+
+
+def _store_tall_path(g):
+    return store_art_path(g)[:-4] + "_tall.jpg"
+
+
+def _store_tall_known(g):
+    """المسار إن كان الغلاف الطولي محفوظاً، و"" إن عُرف أن اللعبة بلا غلاف طولي (ملف بحرف واحد)، وNone إن لم يُسأل عنه.
+    الملف الفارغ من إصدارات قبل steam_capsule_url: يُسأل عنه من جديد."""
+    p = _store_tall_path(g)
+    n = os.path.getsize(p) if os.path.exists(p) else 0
+    return p if n > 1 else "" if n == 1 or not store_tall_url(g) else None
+
+
 def store_cover_fetch(g):
-    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم بملف فارغ فلا يُطلب كل مرة."""
-    tall = store_art_path(g)[:-4] + "_tall.jpg"
-    if os.path.exists(tall):
-        if os.path.getsize(tall) > 0:
-            return tall
-    elif store_tall_url(g):
+    """أفضل صورة لغلاف اللعبة: الطولي، وإلا العريضة. ما ليس له غلاف طولي يُعلَّم فلا يُطلب كل مرة."""
+    tall = _store_tall_known(g)
+    if tall:
+        return tall
+    if tall is None:
+        p = _store_tall_path(g)
+
+        def get(url):
+            try:
+                download(url, p, timeout=20, curl_timeout=40)
+            except urllib.error.HTTPError:
+                return False
+            with open(p, "rb") as f:
+                return f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
         try:
-            download(store_tall_url(g), tall, timeout=20, curl_timeout=40)
-            with open(tall, "rb") as f:
-                ok = f.read(3) in (b"\xff\xd8\xff", b"\x89PN", b"RIF")  # JPEG / PNG / WebP لا صفحة خطأ
-            if ok:
-                return tall
-            open(tall, "wb").close()
-        except urllib.error.HTTPError:
-            open(tall, "wb").close()
-        except Exception:  # noqa — بلا إنترنت: نحاول في المرة القادمة
-            pass
+            if get(store_tall_url(g)):
+                return p
+            url = steam_capsule_url(g["id"]) if g.get("store") == "steam" else ""
+            if url and get(url):
+                return p
+            with open(p, "wb") as f:
+                f.write(b"-")
+        except Exception as ex:  # noqa — بلا إنترنت: نحاول في المرة القادمة
+            _diag("store cover %s: %r" % (g["key"], ex))
     return store_art_fetch(g)
 
 
 def store_cover_cached(g):
     """الغلاف المحفوظ على الجهاز بلا إنترنت، أو None: (المسار، هل البحث عنه انتهى)."""
-    tall = store_art_path(g)[:-4] + "_tall.jpg"
-    if os.path.exists(tall) and os.path.getsize(tall) > 0:
+    tall = _store_tall_known(g)
+    if tall:
         return tall, True
     p = store_art_path(g)
-    done = os.path.exists(tall) or not store_tall_url(g)
+    done = tall is not None
     return (p, done) if os.path.exists(p) else (None, done and not g.get("image"))
 
 
@@ -39247,7 +39285,7 @@ def qss(theme, accent=None):
     QToolButton#nav:hover { background: %(panel2)s; }
     QToolButton#nav:checked { background: transparent; }
     QLabel#railName { color: %(text)s; font-size: 16px; font-weight: 600; }
-    QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
+    QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 0; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
@@ -41562,14 +41600,10 @@ def qt_gui():
             h.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
             v = QtWidgets.QVBoxLayout()
             v.setSpacing(3)
-            t = QtWidgets.QLabel(title)
-            t.setObjectName("toastTitle")
-            t.setWordWrap(True)
+            t = ar_label(title, "toastTitle", True)
             v.addWidget(t)
             if body:
-                b = QtWidgets.QLabel(body)
-                b.setObjectName("toastBody")
-                b.setWordWrap(True)
+                b = ar_label(body, "toastBody", True)
                 v.addWidget(b)
             if actions:
                 ar = QtWidgets.QHBoxLayout()
@@ -41600,6 +41634,13 @@ def qt_gui():
             self.tm.timeout.connect(self._tick)
             self.closing = False
             self.adjustSize()
+
+        def adjustSize(self):
+            """الارتفاع من النص الملتف بخطه الفعلي: الحجم المقترح يحسب الأسطر بخط لم تُطبَّق أنماطه فيُقص النص."""
+            for w in self.findChildren(QtWidgets.QWidget):
+                w.ensurePolished()
+            self.layout().invalidate()
+            self.setFixedHeight(self.layout().totalHeightForWidth(self.width()))
 
         def _tick(self):
             if self.underMouse():
@@ -45051,7 +45092,7 @@ def qt_gui():
             fl.setSpacing(2)
             ver = QtWidgets.QPushButton(VERSION)
             ver.setObjectName("verLbl")
-            ver.setMinimumWidth(62)  # الشريط المصغّر 70: «5.158.0» كان يُقص طرفاه
+            ver.setMinimumWidth(1)  # لا يتجاوز عرض الشريط: عرض أكبر منه كان يدفع الرقم خارج النافذة فيُقص آخره
             ver.setCursor(Qt.CursorShape.PointingHandCursor)
             ver.setToolTip("فحص التحديث الآن")
             ver.clicked.connect(lambda *_: self.check_update_now())
@@ -45102,7 +45143,8 @@ def qt_gui():
                         box_.setDirection(d_.LeftToRight if on else d_.TopToBottom)
                     for w_ in (logo, self.rail_btn):
                         hl.setAlignment(w_, al)
-                    fl.setAlignment(ver, (Qt.AlignmentFlag.AlignLeft | al) if on else al)  # Left = بداية السطر (اليمين)
+                    # ممدداً: من بداية السطر (Left = اليمين). مطوياً: بعرض الشريط كله والرقم في وسطه
+                    fl.setAlignment(ver, (Qt.AlignmentFlag.AlignLeft | al) if on else Qt.AlignmentFlag(0))
                     fl.setAlignment(quit_btn, al)
                     fl.setStretch(0, 1 if on else 0)
                     for w_ in (self.rail_btn, quit_btn):
@@ -61785,7 +61827,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 487), ('core/telemetry.py', 770), ('core/safe_archive.py', 1026), ('core/arabic_text.py', 1173), ('engines/formats_basic.py', 1654), ('engines/renpy_qsp_formats.py', 2178), ('engines/rgss_formats.py', 2918), ('engines/twine_tyrano_godot_formats.py', 4133), ('engines/more_engines.py', 4522), ('engines/web_story.py', 5327), ('engines/gamemaker.py', 5552), ('engines/system4.py', 6132), ('engines/electron_js.py', 6571), ('engines/pgmmv.py', 7057), ('translation/translator.py', 7397), ('engines/presets_detect.py', 8439), ('engines/html_unreal_wolf.py', 8963), ('engines/godot_kirikiri.py', 10685), ('engines/artemis.py', 11543), ('engines/libgdx_java.py', 11869), ('platform/install_patches.py', 12556), ('engines/unity_infile.py', 13804), ('engines/fonts_live_hooks.py', 15779), ('engines/ue4ss_vtable_427.py', 17897), ('engines/ue4ss_compat.py', 18539), ('engines/ue_live_fonts.py', 18658), ('engines/ue_live_edit.py', 18901), ('engines/renpy_runtime.py', 19159), ('engines/renpy_web.py', 20245), ('translation/original_mode.py', 20349), ('translation/names_live_server.py', 20528), ('translation/controller.py', 21280), ('library/library.py', 22390), ('library/covers_sgdb.py', 23413), ('library/youtube.py', 24526), ('library/versions_discovery.py', 24668), ('library/stores.py', 25268), ('library/steam_agent.py', 26474), ('library/storage.py', 26694), ('library/downloads.py', 26886), ('library/steamcmd.py', 27540), ('library/dl_engine.py', 27860), ('library/game_versions.py', 28295), ('library/shops.py', 28473), ('runners/wine_nwjs.py', 29050), ('runners/rpgm_plugin_names.py', 30050), ('runners/wine_packages.py', 30157), ('runners/graphics.py', 30645), ('runners/wine_base.py', 30814), ('runners/steam_windows.py', 30932), ('runners/steam_session.py', 31638), ('runners/qsp_mkxp.py', 31845), ('runners/godot_runner.py', 33192), ('runners/love_nw_runner.py', 33334), ('runners/electron_runner.py', 33515), ('support/reports.py', 33681), ('support/fd_watch.py', 34496), ('launch/plan.py', 34584), ('launch/needs.py', 34808), ('launch/session.py', 34866), ('launch/profile.py', 34940), ('launch/fallback.py', 35053), ('engines/renpy_sdk_xunity.py', 35091), ('translation/arabize_game.py', 35541), ('screen/screen_core.py', 36022), ('ui/cli.py', 38243), ('ui/tk_gui.py', 38313), ('ui/design_tokens.py', 38878), ('ui/nav_map.py', 38927), ('ui/qt_config.py', 38958), ('ui/qt_start.py', 39492), ('ui/widgets_basic.py', 39681), ('ui/widgets_pages.py', 41736), ('ui/widgets_dl.py', 43600), ('bigscreen/big_shelf.py', 43692), ('ui/screen_overlay.py', 44010), ('ui/web_portal.py', 44869), ('ui/main_window.py', 44920), ('bigscreen/main_bigscreen.py', 45272), ('ui/main_library.py', 45414), ('ui/main_game_page.py', 46215), ('ui/main_game_layouts.py', 47159), ('ui/main_game_settings.py', 47289), ('ui/main_game_quality.py', 47400), ('ui/main_operations.py', 47565), ('ui/main_downloads.py', 48865), ('ui/main_dl_library.py', 49564), ('ui/main_game_update.py', 49743), ('ui/main_play.py', 49996), ('ui/main_steam.py', 50966), ('ui/launch_panel.py', 51115), ('ui/main_screen.py', 51204), ('update/main_update.py', 51885), ('ui/main_accounts_media.py', 52030), ('ui/main_stores.py', 52814), ('ui/main_shops.py', 54067), ('ui/main_web.py', 54743), ('ui/main_pages.py', 55012), ('ui/main_dialogs.py', 56132), ('ui/main_settings_extra.py', 56178), ('ui/main_nav.py', 56742), ('ui/main_jobs.py', 56990), ('ui/main_editor.py', 57790), ('ui/main_shared.py', 58164), ('bigscreen/gamepad.py', 58479), ('ui/qt_run.py', 59707), ('update/runtime_update.py', 59886), ('update/web_helper.py', 60142), ('update/sync.py', 60681), ('library/shared_library.py', 60911), ('update/icons.py', 61327), ('update/launch.py', 61789)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 491), ('core/telemetry.py', 774), ('core/safe_archive.py', 1030), ('core/arabic_text.py', 1177), ('engines/formats_basic.py', 1658), ('engines/renpy_qsp_formats.py', 2182), ('engines/rgss_formats.py', 2922), ('engines/twine_tyrano_godot_formats.py', 4137), ('engines/more_engines.py', 4526), ('engines/web_story.py', 5331), ('engines/gamemaker.py', 5556), ('engines/system4.py', 6136), ('engines/electron_js.py', 6575), ('engines/pgmmv.py', 7061), ('translation/translator.py', 7401), ('engines/presets_detect.py', 8443), ('engines/html_unreal_wolf.py', 8967), ('engines/godot_kirikiri.py', 10689), ('engines/artemis.py', 11547), ('engines/libgdx_java.py', 11873), ('platform/install_patches.py', 12560), ('engines/unity_infile.py', 13808), ('engines/fonts_live_hooks.py', 15783), ('engines/ue4ss_vtable_427.py', 17901), ('engines/ue4ss_compat.py', 18543), ('engines/ue_live_fonts.py', 18662), ('engines/ue_live_edit.py', 18905), ('engines/renpy_runtime.py', 19163), ('engines/renpy_web.py', 20249), ('translation/original_mode.py', 20353), ('translation/names_live_server.py', 20532), ('translation/controller.py', 21284), ('library/library.py', 22394), ('library/covers_sgdb.py', 23417), ('library/youtube.py', 24530), ('library/versions_discovery.py', 24672), ('library/stores.py', 25272), ('library/steam_agent.py', 26512), ('library/storage.py', 26732), ('library/downloads.py', 26924), ('library/steamcmd.py', 27578), ('library/dl_engine.py', 27898), ('library/game_versions.py', 28333), ('library/shops.py', 28511), ('runners/wine_nwjs.py', 29088), ('runners/rpgm_plugin_names.py', 30088), ('runners/wine_packages.py', 30195), ('runners/graphics.py', 30683), ('runners/wine_base.py', 30852), ('runners/steam_windows.py', 30970), ('runners/steam_session.py', 31676), ('runners/qsp_mkxp.py', 31883), ('runners/godot_runner.py', 33230), ('runners/love_nw_runner.py', 33372), ('runners/electron_runner.py', 33553), ('support/reports.py', 33719), ('support/fd_watch.py', 34534), ('launch/plan.py', 34622), ('launch/needs.py', 34846), ('launch/session.py', 34904), ('launch/profile.py', 34978), ('launch/fallback.py', 35091), ('engines/renpy_sdk_xunity.py', 35129), ('translation/arabize_game.py', 35579), ('screen/screen_core.py', 36060), ('ui/cli.py', 38281), ('ui/tk_gui.py', 38351), ('ui/design_tokens.py', 38916), ('ui/nav_map.py', 38965), ('ui/qt_config.py', 38996), ('ui/qt_start.py', 39530), ('ui/widgets_basic.py', 39719), ('ui/widgets_pages.py', 41777), ('ui/widgets_dl.py', 43641), ('bigscreen/big_shelf.py', 43733), ('ui/screen_overlay.py', 44051), ('ui/web_portal.py', 44910), ('ui/main_window.py', 44961), ('bigscreen/main_bigscreen.py', 45314), ('ui/main_library.py', 45456), ('ui/main_game_page.py', 46257), ('ui/main_game_layouts.py', 47201), ('ui/main_game_settings.py', 47331), ('ui/main_game_quality.py', 47442), ('ui/main_operations.py', 47607), ('ui/main_downloads.py', 48907), ('ui/main_dl_library.py', 49606), ('ui/main_game_update.py', 49785), ('ui/main_play.py', 50038), ('ui/main_steam.py', 51008), ('ui/launch_panel.py', 51157), ('ui/main_screen.py', 51246), ('update/main_update.py', 51927), ('ui/main_accounts_media.py', 52072), ('ui/main_stores.py', 52856), ('ui/main_shops.py', 54109), ('ui/main_web.py', 54785), ('ui/main_pages.py', 55054), ('ui/main_dialogs.py', 56174), ('ui/main_settings_extra.py', 56220), ('ui/main_nav.py', 56784), ('ui/main_jobs.py', 57032), ('ui/main_editor.py', 57832), ('ui/main_shared.py', 58206), ('bigscreen/gamepad.py', 58521), ('ui/qt_run.py', 59749), ('update/runtime_update.py', 59928), ('update/web_helper.py', 60184), ('update/sync.py', 60723), ('library/shared_library.py', 60953), ('update/icons.py', 61369), ('update/launch.py', 61831)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

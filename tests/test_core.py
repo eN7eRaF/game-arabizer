@@ -10972,6 +10972,43 @@ class NavSections(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class SteamCovers(unittest.TestCase):
+    """غلاف ألعاب ستيم الحديثة في مسار خاص: الرابط الثابت يعيد 404 (DRAGON QUEST VII Reimagined)."""
+    G = {"key": "steam:2499860", "store": "steam", "id": "2499860", "image": None}
+
+    def run_fetch(self, items, served):
+        asked = []
+
+        def dl(url, out, **kw):
+            asked.append(url)
+            if url not in served:
+                raise APP.urllib.error.HTTPError(url, 404, "nf", {}, None)
+            with open(out, "wb") as f:
+                f.write(b"\xff\xd8\xff" + b"0" * 50)
+        with mock.patch.object(APP, "download", dl), mock.patch.object(APP, "STORE_ART_DIR", self.d), \
+                mock.patch.object(APP, "_sreq", lambda *a, **k: {"response": {"store_items": items}}):
+            r = APP.store_cover_fetch(self.G)
+            return r, asked, APP.store_cover_cached(self.G)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def test_new_games_take_the_path_from_the_store(self):
+        it = [{"appid": 2499860, "assets": {"asset_url_format": "steam/apps/2499860/${FILENAME}?t=1",
+                                            "library_capsule": "abc/library_600x900.jpg"}}]
+        want = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/2499860/abc/library_600x900.jpg?t=1"
+        open(os.path.join(self.d, "steam_2499860_tall.jpg"), "wb").close()  # علامة «بلا غلاف» من إصدار سابق
+        r, asked, cached = self.run_fetch(it, {want})
+        self.assertEqual(asked[-1], want)
+        self.assertEqual((r, True), cached)
+
+    def test_game_without_a_cover_is_asked_once(self):
+        r, asked, cached = self.run_fetch([], ())
+        self.assertIsNone(r)
+        self.assertEqual(cached, (None, True))
+        self.assertEqual(self.run_fetch([], ())[1], [])
+
+
 class DownloadsInLibrary(unittest.TestCase):
     """ما يتنزّل يظهر بطاقات في المكتبة، بلا أن يدخل ملفها قبل اكتماله."""
     def job(self, key, status, **kw):

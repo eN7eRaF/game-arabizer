@@ -291,7 +291,7 @@ def qss(theme, accent=None):
     QToolButton#nav:hover { background: %(panel2)s; }
     QToolButton#nav:checked { background: transparent; }
     QLabel#railName { color: %(text)s; font-size: 16px; font-weight: 600; }
-    QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 4px; font-size: 12px; }
+    QPushButton#verLbl { color: %(faint)s; background: transparent; border: none; padding: 2px 0; font-size: 12px; }
     QPushButton#verLbl:hover { color: %(text)s; }
     QFrame#toast { background: %(panel)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QFrame#toast[tone="warn"] { border-color: %(warn)s; }
