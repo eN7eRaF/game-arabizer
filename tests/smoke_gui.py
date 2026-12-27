@@ -1376,6 +1376,69 @@ def drive():
         shot(w, "toast-long")
         w._toasts[-1].dismiss()
 
+        state["step"] = "steam account card"  # بطاقة حساب ستيم وحالة الظهور في المكتبة
+        _sz, _old = w.size(), {k_: getattr(app_mod, k_) for k_ in (
+            "store_account", "steam_persona_here", "steamwin_session", "steam_persona_set", "steam_profile_fetch", "steam_persona")}
+        _ses, _per, _picked = ["ready"], ["invisible"], []
+        assert w.steam_col.isHidden() and w.steam_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
+        app_mod.store_account = lambda k_: {"id": "76561198138123739", "name": "abukarar"} if k_ == "steam" else _old["store_account"](k_)
+        app_mod.steam_persona_here = lambda: True
+        app_mod.steam_persona = lambda: _per[0]
+        app_mod.steamwin_session = lambda: (_ses[0], "")
+        app_mod.steam_persona_set = lambda k_: (_picked.append(k_), _per.__setitem__(0, k_), True)[-1]
+        app_mod.steam_profile_fetch = lambda: app_mod.steam_profile_cached()
+        with open(app_mod._steam_profile_file(), "w", encoding="utf-8") as f_:
+            json.dump({"sid": "76561198138123739", "name": "abukarar", "level": 108, "created": int(time.time() - 12.6 * 31556952),
+                       "games": 1219, "minutes": 1220178, "t": time.time(), "friends": [
+                           {"sid": "76561198000000001", "name": "Zed", "state": 1, "game": "FINAL FANTASY"},
+                           {"sid": "76561198000000002", "name": "Amy", "state": 0, "game": ""}]}, f_)
+        try:
+            w.go(0)
+            w.resize(1400, 820)
+            yield 200
+            w.steam_card_sync()
+            w.steam_card_tick()
+            yield from until(lambda: w.steam_ses == "ready" and w.steam_col.isVisible())
+            c_ = w.steam_card
+            assert w.steam_col.isVisible() and "غير مرئي" in c_.state.text() and c_.note.isHidden(), c_.state.text()
+            assert (c_.lvl.text(), c_.nm.text()) == ("108", "abukarar"), (c_.lvl.text(), c_.nm.text())
+            assert [x_.text().strip("\u200f") for x_ in c_.nums.values()] == ["12.6 سنة", "1,219", "20,336 س"]
+            assert "1 / 2" in c_.fr.text(), c_.fr.text()
+            for x_ in list(c_.nums.values()) + [c_.fr, c_.state]:
+                assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
+            _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
+            assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
+            shot(w, "steam-card")
+            w.steam_persona_pick("away")
+            yield from until(lambda: "بعيد" in c_.state.text())
+            assert _picked == ["away"] and "بعيد" in c_.state.text(), (_picked, c_.state.text())
+            _ses[0] = "stopped"
+            w.steam_card_tick()
+            yield from until(lambda: c_.note.isVisible())
+            assert "غير متصل" in c_.note.text() and "بعيد" in c_.note.text(), c_.note.text()
+            shot(w, "steam-card-stopped")
+            w.steam_friends_dialog()
+            yield 300
+            _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
+            assert [b_.accessibleName() for b_ in _fr][1] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
+            w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
+            assert _fr[0].isHidden() and not _fr[1].isHidden(), "بحث الأصدقاء لا يعمل"
+            w.steam_dlg.close()
+            w.steam_chip.click()  # طيّ وإظهار، ويُحفظ
+            assert w.steam_col.isHidden() and app_mod.load_cfg().get("steam_card") is False
+            w.steam_chip.click()
+            assert not w.steam_col.isHidden()
+            w.resize(960, 640)
+            yield 200
+            assert w.steam_col.isHidden() and w.steam_chip.isVisible(), "البطاقة تزاحم الألعاب في نافذة ضيقة"
+        finally:
+            for k_, v_ in _old.items():
+                setattr(app_mod, k_, v_)
+            app_mod.steam_profile_forget()
+            w.resize(_sz)
+            w.steam_card_sync()
+        ok("✔ بطاقة حساب ستيم: الأرقام والأصدقاء، تغيير الظهور، تنبيه ستيم المغلق، والطي")
+
         state["step"] = "downloads in library"  # ما يتنزّل يظهر بطاقةً في المكتبة، وصفحته فيها شريطه
         def _dlj(k_, st_, **kw_):
             return dict({"key": k_, "store": "itch", "id": 995, "title": "Smoke Card", "image": None, "url": "https://x.itch.io/y",

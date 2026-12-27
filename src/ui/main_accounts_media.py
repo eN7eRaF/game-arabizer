@@ -117,6 +117,8 @@ def accounts_after_link(self):
     except (RuntimeError, AttributeError):
         pass
     self.accounts_check(force=True)
+    self.steam_card_sync()
+    self.steam_card_tick()
     if getattr(self, "shop_list", None) is not None:
         self.shop_after_link()
     if getattr(self, "stores_list", None) is not None:

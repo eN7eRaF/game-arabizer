@@ -10972,6 +10972,119 @@ class NavSections(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class SteamProfile(unittest.TestCase):
+    """بطاقة حساب ستيم وحالة الظهور. صيغة localconfig من جهاز المستخدم (2026-12-28)."""
+    SID = "76561198138123739"
+    CONF = '\t\t"PersonaName"\t\t"abukarar"\n\t\t"FriendStoreLocalPrefs_177858011"\t\t"{\\"ePersonaState\\":7,\\"strNonFriendsAllowedToMsg\\":\\"\\"}"\n'
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        d = os.path.join(self.tmp, "userdata", "177858011", "config")
+        os.makedirs(d)
+        self.conf = os.path.join(d, "localconfig.vdf")
+        with open(self.conf, "w", encoding="utf-8", newline="") as f:
+            f.write(self.CONF)
+        self.cfg, self.sent, self.runs = {}, [], False
+        for n, v in (("CACHE_DIR", self.tmp), ("_steamwin_localconfig", lambda: self.conf), ("load_cfg", lambda: dict(self.cfg)),
+                     ("save_cfg", self.cfg.update), ("steamwin_running", lambda: self.runs),
+                     ("steamwin_start", lambda a, log=None: self.sent.append(a)),
+                     ("store_account", lambda k: {"id": self.SID, "key": "K"})):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def test_persona_is_read_from_steam_settings(self):
+        self.assertEqual(APP.steam_persona(), "invisible")
+
+    def test_closed_steam_gets_the_state_in_its_settings(self):
+        self.assertFalse(APP.steam_persona_set("away"))
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF.replace('State\\":7', 'State\\":3'))
+        self.assertEqual((APP.steam_persona(), self.sent), ("away", []))
+
+    def test_running_steam_gets_its_own_command(self):
+        self.runs = True
+        log = ["old\n"]
+        with mock.patch.object(APP, "steamwin_start", lambda a, l=None: (self.sent.append(a), log.append(self.SEEN % a[0]))), \
+                mock.patch.object(APP, "_steamwin_log_read", lambda n, t=0: "".join(log)), fake_sleep(lambda s: None):
+            self.assertTrue(APP.steam_persona_set("online"))
+        self.assertEqual(self.sent, [["steam://friends/status/online"]])
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)  # ستيم يكتب ملفه بنفسه
+
+    SEEN = '[2026-12-28 01:16:38] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox %s"\n'
+
+    def test_refused_state_is_not_reported_as_changed(self):
+        """«مشغول» على جهاز المستخدم: ستيم استلم الأمر ورفضه، والبطاقة قالت إنها تغيّرت."""
+        self.runs, u = True, "steam://friends/status/away"
+        bad = self.SEEN % u + 'ExecuteSteamURL: "%s"\n' % u + "SteamStartup.cpp (1833) : Assertion Failed: %s should be supported in React now!\n" % u
+        for new, why in ((bad, "لا يقبل"), ("", "لم يستلم")):
+            log = [self.SEEN % u]
+            with mock.patch.object(APP, "steamwin_start", lambda a, l=None: log.append(new)), \
+                    mock.patch.object(APP, "_steamwin_log_read", lambda n, x=0: "".join(log)), fake_sleep(lambda s: None):
+                with self.assertRaisesRegex(RuntimeError, why):
+                    APP.steam_persona_set("away", patience=0.05)
+        self.assertNotIn("steam_persona", self.cfg)
+        self.assertEqual(APP.steam_persona(), "invisible")
+
+    def test_profile_keeps_what_did_arrive(self):
+        def sreq(url, **k):
+            if "GetPlayerSummaries" in url:
+                return {"response": {"players": [
+                    {"steamid": self.SID, "personaname": "abukarar", "avatarfull": "https://a/x.jpg", "timecreated": 1400000000},
+                    {"steamid": "2", "personaname": "Zed", "personastate": 1, "gameextrainfo": "FF"},
+                    {"steamid": "3", "personaname": "amy", "personastate": 0}, {"steamid": "4", "personaname": "Bob", "personastate": 3}]}}
+            if "GetSteamLevel" in url:
+                raise APP.StoreError("https://x/?key=SECRET&y 500")
+            if "GetFriendList" in url:
+                return {"friendslist": {"friends": [{"steamid": "2"}, {"steamid": "3"}, {"steamid": "4"}]}}
+            return {"response": {"game_count": 1219, "games": [{"playtime_forever": 90}, {"playtime_forever": 30}]}}
+        with open(os.path.join(self.tmp, "steam_profile.json"), "w") as f:
+            json.dump({"sid": self.SID, "level": 108}, f)
+        with mock.patch.object(APP, "_sreq", sreq):
+            p = APP.steam_profile_fetch()
+        self.assertEqual((p["level"], p["games"], p["minutes"], p["name"]), (108, 1219, 120, "abukarar"))
+        self.assertEqual([f["name"] for f in p["friends"] if f["sid"] != self.SID], ["Zed", "Bob", "amy"])
+        self.assertNotIn("SECRET", open(os.path.join(self.tmp, "logs", "accounts.log"), encoding="utf-8").read())
+        self.assertNotIn("SECRET", open(os.path.join(self.tmp, "steam_profile.json")).read())
+        n = APP.steam_profile_numbers(p, now=1400000000 + 31556952 * 12.6)
+        self.assertEqual((n["age"], n["games"], n["hours"]), ("12.6 سنة", "1,219", "2 س"))
+        self.assertEqual(APP.steam_profile_numbers({}), {"age": "—", "games": "—", "hours": "—", "friends": "—"})
+
+    def test_qr_login_uses_the_services_that_take_its_token(self):
+        """ISteamUser يرد 400 على رمز الوصول («Required parameter 'key' is missing»، من جهاز المستخدم)."""
+        urls = []
+
+        def sreq(url, **k):
+            urls.append(url)
+            if "ISteamUser" in url:
+                raise APP.StoreError("HTTP 400 Bad Request")
+            if "GetPlayerLinkDetails" in url:
+                return {"response": {"accounts": [
+                    {"public_data": {"steamid": self.SID, "persona_name": "abukarar", "sha_digest_avatar": "/u8="},
+                     "private_data": {"time_created": 1400000000, "persona_state": 0}},
+                    {"public_data": {"steamid": "2", "persona_name": "Zed"}, "private_data": {"persona_state": 1, "game_id": "570"}},
+                    {"public_data": {"steamid": "3", "persona_name": "amy"}, "private_data": {}}]}}
+            if "GetFriendsList" in url:
+                return {"response": {"friendslist": {"friends": [
+                    {"ulfriendid": "2", "efriendrelationship": 3}, {"ulfriendid": "3", "efriendrelationship": 3},
+                    {"ulfriendid": "9", "efriendrelationship": 5}]}}}
+            return {"response": {"game_count": 5, "games": [], "player_level": 7}}
+        with mock.patch.object(APP, "_sreq", sreq), mock.patch.object(APP, "store_account", lambda k: {"via": "agent"}), \
+                mock.patch.object(APP, "_steam_agent_acc", lambda: {"sid": self.SID}), \
+                mock.patch.object(APP, "steam_agent_access_token", lambda: "T"), \
+                mock.patch.object(APP, "steam_store_items", lambda a: {"570": {"name": "Dota 2"}}):
+            p = APP.steam_profile_fetch()
+        self.assertEqual(p["avatar"], "https://avatars.steamstatic.com/feef_full.jpg")
+        self.assertEqual((p["name"], p["created"], p["level"]), ("abukarar", 1400000000, 7))
+        self.assertEqual([(f["name"], f["game"]) for f in p["friends"] if f["sid"] != self.SID], [("Zed", "Dota 2"), ("amy", "")])
+        self.assertFalse([u for u in urls if "ISteamUser" in u])
+        self.assertNotIn("9", re.findall(r"steamids%5B\d%5D=(\d+)", " ".join(urls)))
+
+    def test_nothing_arrived_is_an_error(self):
+        with mock.patch.object(APP, "_sreq", mock.Mock(side_effect=OSError("net"))):
+            self.assertRaises(APP.StoreError, APP.steam_profile_fetch)
+
+
 class SteamCovers(unittest.TestCase):
     """غلاف ألعاب ستيم الحديثة في مسار خاص: الرابط الثابت يعيد 404 (DRAGON QUEST VII Reimagined)."""
     G = {"key": "steam:2499860", "store": "steam", "id": "2499860", "image": None}
