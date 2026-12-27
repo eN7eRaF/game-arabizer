@@ -72,14 +72,32 @@ def electron_version(d):
     return None
 
 
+# macOS يحجب بعض إصدارات Electron الرسمية بعينها («Malware Blocked and Moved to Trash»: يرفض فتح Electron.app
+# وينقله إلى السلة). 31.7.7 حُجب على جهاز المستخدم (My 4 Housemates، 2026-12-27) وأبلغت عنه مشاريع أخرى.
+# لا نلتف على حجب النظام (لا إعادة توقيع): اللعبة تُشغَّل بإصدار أحدث يقبله، جُرّب على الجهاز نفسه.
+ELECTRON_MAC_BLOCKED = ("31.7.7",)
+ELECTRON_MAC_FALLBACK = "41.0.3"
+
+
+def electron_runtime_version(ver):
+    """الإصدار الذي تُشغَّل به اللعبة فعلاً: إصدارها، إلا على الماك إن حجبه النظام فالإصدار الأحدث المقبول.
+    حجب إصدار غير المعروفة يُعرف بأثره: مجلده عندنا فيه ملفات Electron (version) بلا Electron.app."""
+    if sys.platform != "darwin" or ver == ELECTRON_MAC_FALLBACK:
+        return ver
+    home = os.path.join(electron_home(), ver)
+    removed = os.path.isfile(os.path.join(home, "version")) and not os.path.isdir(os.path.join(home, "Electron.app"))
+    return ELECTRON_MAC_FALLBACK if ver in ELECTRON_MAC_BLOCKED or removed else ver
+
+
 def electron_plan(root):
-    """(مجلد كود اللعبة أو app.asar، الإصدار) للتشغيل الأصلي، أو None."""
+    """(مجلد كود اللعبة أو app.asar، إصدار Electron الذي تُشغَّل به) للتشغيل الأصلي، أو None."""
     d = electron_dir(root)
     if not d:
         return None
     ver = electron_version(d)
     if not ver:
         return None
+    ver = electron_runtime_version(ver)
     app = os.path.join(d, "resources", "app")
     if not os.path.isfile(os.path.join(app, "package.json")):
         app = os.path.join(d, "resources", "app.asar")

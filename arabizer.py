@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.157.1"
+VERSION = "5.157.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.157.2", "date": "2026-12-27", "items": [
+        "ألعاب Electron على الماك (My 4 Housemates): النظام كان يقول «Malware Blocked and Moved to Trash» ولا تفتح اللعبة. macOS يحجب نسخة Electron 31.7.7 الرسمية بعينها، وهي التي بُنيت بها اللعبة. صار البرنامج يشغّل هذه الألعاب بنسخة Electron أحدث يقبلها النظام. اضغط «العب» مرة أخرى.",
+    ]},
     {"v": "5.157.1", "date": "2026-12-27", "items": [
         "ألعاب Electron المستخرجة من مثبّتها (My 4 Housemates): كانت تُشغَّل بمشغّل ألعاب ويندوز فتتعثر. السبب أن هذه الألعاب لا تحمل ملف رقم إصدار Electron، فلم يعرف البرنامج أي نسخة يحمّل. صار يقرأ الرقم من مشغّل اللعبة نفسه، فتعمل على جهازك مباشرة بلا Wine.",
         "«العب» على لعبة مجلدها فيه ملف مضغوط أو مثبّت فقط: كان يقول «لم أجد ملف تشغيل». صار يفك اللعبة مباشرة.",
@@ -33458,14 +33461,32 @@ def electron_version(d):
     return None
 
 
+# macOS يحجب بعض إصدارات Electron الرسمية بعينها («Malware Blocked and Moved to Trash»: يرفض فتح Electron.app
+# وينقله إلى السلة). 31.7.7 حُجب على جهاز المستخدم (My 4 Housemates، 2026-12-27) وأبلغت عنه مشاريع أخرى.
+# لا نلتف على حجب النظام (لا إعادة توقيع): اللعبة تُشغَّل بإصدار أحدث يقبله، جُرّب على الجهاز نفسه.
+ELECTRON_MAC_BLOCKED = ("31.7.7",)
+ELECTRON_MAC_FALLBACK = "41.0.3"
+
+
+def electron_runtime_version(ver):
+    """الإصدار الذي تُشغَّل به اللعبة فعلاً: إصدارها، إلا على الماك إن حجبه النظام فالإصدار الأحدث المقبول.
+    حجب إصدار غير المعروفة يُعرف بأثره: مجلده عندنا فيه ملفات Electron (version) بلا Electron.app."""
+    if sys.platform != "darwin" or ver == ELECTRON_MAC_FALLBACK:
+        return ver
+    home = os.path.join(electron_home(), ver)
+    removed = os.path.isfile(os.path.join(home, "version")) and not os.path.isdir(os.path.join(home, "Electron.app"))
+    return ELECTRON_MAC_FALLBACK if ver in ELECTRON_MAC_BLOCKED or removed else ver
+
+
 def electron_plan(root):
-    """(مجلد كود اللعبة أو app.asar، الإصدار) للتشغيل الأصلي، أو None."""
+    """(مجلد كود اللعبة أو app.asar، إصدار Electron الذي تُشغَّل به) للتشغيل الأصلي، أو None."""
     d = electron_dir(root)
     if not d:
         return None
     ver = electron_version(d)
     if not ver:
         return None
+    ver = electron_runtime_version(ver)
     app = os.path.join(d, "resources", "app")
     if not os.path.isfile(os.path.join(app, "package.json")):
         app = os.path.join(d, "resources", "app.asar")
@@ -61271,7 +61292,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 466), ('core/telemetry.py', 749), ('core/safe_archive.py', 1005), ('core/arabic_text.py', 1152), ('engines/formats_basic.py', 1633), ('engines/renpy_qsp_formats.py', 2157), ('engines/rgss_formats.py', 2897), ('engines/twine_tyrano_godot_formats.py', 4112), ('engines/more_engines.py', 4501), ('engines/web_story.py', 5306), ('engines/gamemaker.py', 5531), ('engines/system4.py', 6111), ('engines/electron_js.py', 6550), ('engines/pgmmv.py', 7036), ('translation/translator.py', 7376), ('engines/presets_detect.py', 8418), ('engines/html_unreal_wolf.py', 8942), ('engines/godot_kirikiri.py', 10664), ('engines/artemis.py', 11522), ('engines/libgdx_java.py', 11848), ('platform/install_patches.py', 12535), ('engines/unity_infile.py', 13783), ('engines/fonts_live_hooks.py', 15758), ('engines/ue4ss_vtable_427.py', 17876), ('engines/ue4ss_compat.py', 18518), ('engines/ue_live_fonts.py', 18637), ('engines/ue_live_edit.py', 18880), ('engines/renpy_runtime.py', 19138), ('engines/renpy_web.py', 20224), ('translation/original_mode.py', 20328), ('translation/names_live_server.py', 20507), ('translation/controller.py', 21259), ('library/library.py', 22369), ('library/covers_sgdb.py', 23392), ('library/youtube.py', 24505), ('library/versions_discovery.py', 24647), ('library/stores.py', 25247), ('library/steam_agent.py', 26445), ('library/storage.py', 26623), ('library/downloads.py', 26815), ('library/steamcmd.py', 27443), ('library/dl_engine.py', 27763), ('library/game_versions.py', 28198), ('library/shops.py', 28376), ('runners/wine_nwjs.py', 28953), ('runners/rpgm_plugin_names.py', 29953), ('runners/wine_packages.py', 30060), ('runners/graphics.py', 30548), ('runners/wine_base.py', 30717), ('runners/steam_windows.py', 30835), ('runners/steam_session.py', 31541), ('runners/qsp_mkxp.py', 31718), ('runners/godot_runner.py', 33065), ('runners/love_nw_runner.py', 33207), ('runners/electron_runner.py', 33388), ('support/reports.py', 33536), ('support/fd_watch.py', 34351), ('launch/plan.py', 34439), ('launch/needs.py', 34663), ('launch/session.py', 34721), ('launch/profile.py', 34795), ('launch/fallback.py', 34908), ('engines/renpy_sdk_xunity.py', 34946), ('translation/arabize_game.py', 35396), ('screen/screen_core.py', 35877), ('ui/cli.py', 38098), ('ui/tk_gui.py', 38168), ('ui/design_tokens.py', 38733), ('ui/nav_map.py', 38782), ('ui/qt_config.py', 38813), ('ui/qt_start.py', 39347), ('ui/widgets_basic.py', 39536), ('ui/widgets_pages.py', 41591), ('bigscreen/big_shelf.py', 43445), ('ui/screen_overlay.py', 43763), ('ui/web_portal.py', 44622), ('ui/main_window.py', 44673), ('bigscreen/main_bigscreen.py', 45019), ('ui/main_library.py', 45161), ('ui/main_game_page.py', 45954), ('ui/main_game_layouts.py', 46892), ('ui/main_game_settings.py', 47022), ('ui/main_game_quality.py', 47133), ('ui/main_operations.py', 47298), ('ui/main_downloads.py', 48594), ('ui/main_game_update.py', 49289), ('ui/main_play.py', 49542), ('ui/main_steam.py', 50502), ('ui/launch_panel.py', 50611), ('ui/main_screen.py', 50700), ('update/main_update.py', 51381), ('ui/main_accounts_media.py', 51526), ('ui/main_stores.py', 52310), ('ui/main_shops.py', 53563), ('ui/main_web.py', 54232), ('ui/main_pages.py', 54501), ('ui/main_dialogs.py', 55621), ('ui/main_settings_extra.py', 55667), ('ui/main_nav.py', 56231), ('ui/main_jobs.py', 56476), ('ui/main_editor.py', 57276), ('ui/main_shared.py', 57650), ('bigscreen/gamepad.py', 57965), ('ui/qt_run.py', 59193), ('update/runtime_update.py', 59372), ('update/web_helper.py', 59628), ('update/sync.py', 60167), ('library/shared_library.py', 60397), ('update/icons.py', 60813), ('update/launch.py', 61275)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 469), ('core/telemetry.py', 752), ('core/safe_archive.py', 1008), ('core/arabic_text.py', 1155), ('engines/formats_basic.py', 1636), ('engines/renpy_qsp_formats.py', 2160), ('engines/rgss_formats.py', 2900), ('engines/twine_tyrano_godot_formats.py', 4115), ('engines/more_engines.py', 4504), ('engines/web_story.py', 5309), ('engines/gamemaker.py', 5534), ('engines/system4.py', 6114), ('engines/electron_js.py', 6553), ('engines/pgmmv.py', 7039), ('translation/translator.py', 7379), ('engines/presets_detect.py', 8421), ('engines/html_unreal_wolf.py', 8945), ('engines/godot_kirikiri.py', 10667), ('engines/artemis.py', 11525), ('engines/libgdx_java.py', 11851), ('platform/install_patches.py', 12538), ('engines/unity_infile.py', 13786), ('engines/fonts_live_hooks.py', 15761), ('engines/ue4ss_vtable_427.py', 17879), ('engines/ue4ss_compat.py', 18521), ('engines/ue_live_fonts.py', 18640), ('engines/ue_live_edit.py', 18883), ('engines/renpy_runtime.py', 19141), ('engines/renpy_web.py', 20227), ('translation/original_mode.py', 20331), ('translation/names_live_server.py', 20510), ('translation/controller.py', 21262), ('library/library.py', 22372), ('library/covers_sgdb.py', 23395), ('library/youtube.py', 24508), ('library/versions_discovery.py', 24650), ('library/stores.py', 25250), ('library/steam_agent.py', 26448), ('library/storage.py', 26626), ('library/downloads.py', 26818), ('library/steamcmd.py', 27446), ('library/dl_engine.py', 27766), ('library/game_versions.py', 28201), ('library/shops.py', 28379), ('runners/wine_nwjs.py', 28956), ('runners/rpgm_plugin_names.py', 29956), ('runners/wine_packages.py', 30063), ('runners/graphics.py', 30551), ('runners/wine_base.py', 30720), ('runners/steam_windows.py', 30838), ('runners/steam_session.py', 31544), ('runners/qsp_mkxp.py', 31721), ('runners/godot_runner.py', 33068), ('runners/love_nw_runner.py', 33210), ('runners/electron_runner.py', 33391), ('support/reports.py', 33557), ('support/fd_watch.py', 34372), ('launch/plan.py', 34460), ('launch/needs.py', 34684), ('launch/session.py', 34742), ('launch/profile.py', 34816), ('launch/fallback.py', 34929), ('engines/renpy_sdk_xunity.py', 34967), ('translation/arabize_game.py', 35417), ('screen/screen_core.py', 35898), ('ui/cli.py', 38119), ('ui/tk_gui.py', 38189), ('ui/design_tokens.py', 38754), ('ui/nav_map.py', 38803), ('ui/qt_config.py', 38834), ('ui/qt_start.py', 39368), ('ui/widgets_basic.py', 39557), ('ui/widgets_pages.py', 41612), ('bigscreen/big_shelf.py', 43466), ('ui/screen_overlay.py', 43784), ('ui/web_portal.py', 44643), ('ui/main_window.py', 44694), ('bigscreen/main_bigscreen.py', 45040), ('ui/main_library.py', 45182), ('ui/main_game_page.py', 45975), ('ui/main_game_layouts.py', 46913), ('ui/main_game_settings.py', 47043), ('ui/main_game_quality.py', 47154), ('ui/main_operations.py', 47319), ('ui/main_downloads.py', 48615), ('ui/main_game_update.py', 49310), ('ui/main_play.py', 49563), ('ui/main_steam.py', 50523), ('ui/launch_panel.py', 50632), ('ui/main_screen.py', 50721), ('update/main_update.py', 51402), ('ui/main_accounts_media.py', 51547), ('ui/main_stores.py', 52331), ('ui/main_shops.py', 53584), ('ui/main_web.py', 54253), ('ui/main_pages.py', 54522), ('ui/main_dialogs.py', 55642), ('ui/main_settings_extra.py', 55688), ('ui/main_nav.py', 56252), ('ui/main_jobs.py', 56497), ('ui/main_editor.py', 57297), ('ui/main_shared.py', 57671), ('bigscreen/gamepad.py', 57986), ('ui/qt_run.py', 59214), ('update/runtime_update.py', 59393), ('update/web_helper.py', 59649), ('update/sync.py', 60188), ('library/shared_library.py', 60418), ('update/icons.py', 60834), ('update/launch.py', 61296)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
