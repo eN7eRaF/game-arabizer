@@ -1452,7 +1452,7 @@ def drive():
             w.stores_populate()
             yield 200
             assert w.lib_seg.btns["not"].isVisible() and w.owned_host.isHidden()
-            w.lib_seg.btns["not"].click()
+            w.lib_seg.btns["not"].toggle()  # كما يفعل VoiceOver: قلب الزر بلا نقرة
             yield from until(lambda: w.owned_host.isVisible() and w.owned_list.count() == 3)
             _names = lambda: [w.owned_list.item(i_).text() for i_ in range(w.owned_list.count())]  # noqa: E731
             assert _names() == ["Alpha", "Zelda-like", "Beta"], _names()
