@@ -1409,13 +1409,13 @@ def drive():
             _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
             assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
             shot(w, "steam-card")
-            w.steam_persona_pick("busy")
-            yield from until(lambda: "مشغول" in c_.state.text())
-            assert _picked == ["busy"] and "مشغول" in c_.state.text(), (_picked, c_.state.text())
+            w.steam_persona_pick("away")
+            yield from until(lambda: "بعيد" in c_.state.text())
+            assert _picked == ["away"] and "بعيد" in c_.state.text(), (_picked, c_.state.text())
             _ses[0] = "stopped"
             w.steam_card_tick()
             yield from until(lambda: c_.note.isVisible())
-            assert "غير متصل" in c_.note.text() and "مشغول" in c_.note.text(), c_.note.text()
+            assert "غير متصل" in c_.note.text() and "بعيد" in c_.note.text(), c_.note.text()
             shot(w, "steam-card-stopped")
             w.steam_friends_dialog()
             yield 300

@@ -10998,15 +10998,33 @@ class SteamProfile(unittest.TestCase):
         self.assertEqual(APP.steam_persona(), "invisible")
 
     def test_closed_steam_gets_the_state_in_its_settings(self):
-        self.assertFalse(APP.steam_persona_set("busy"))
-        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF.replace('State\\":7', 'State\\":2'))
-        self.assertEqual((APP.steam_persona(), self.sent), ("busy", []))
+        self.assertFalse(APP.steam_persona_set("away"))
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF.replace('State\\":7', 'State\\":3'))
+        self.assertEqual((APP.steam_persona(), self.sent), ("away", []))
 
     def test_running_steam_gets_its_own_command(self):
         self.runs = True
-        self.assertTrue(APP.steam_persona_set("online"))
+        log = ["old\n"]
+        with mock.patch.object(APP, "steamwin_start", lambda a, l=None: (self.sent.append(a), log.append(self.SEEN % a[0]))), \
+                mock.patch.object(APP, "_steamwin_log_read", lambda n, t=0: "".join(log)), fake_sleep(lambda s: None):
+            self.assertTrue(APP.steam_persona_set("online"))
         self.assertEqual(self.sent, [["steam://friends/status/online"]])
         self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)  # ستيم يكتب ملفه بنفسه
+
+    SEEN = '[2026-12-28 01:16:38] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox %s"\n'
+
+    def test_refused_state_is_not_reported_as_changed(self):
+        """«مشغول» على جهاز المستخدم: ستيم استلم الأمر ورفضه، والبطاقة قالت إنها تغيّرت."""
+        self.runs, u = True, "steam://friends/status/away"
+        bad = self.SEEN % u + 'ExecuteSteamURL: "%s"\n' % u + "SteamStartup.cpp (1833) : Assertion Failed: %s should be supported in React now!\n" % u
+        for new, why in ((bad, "لا يقبل"), ("", "لم يستلم")):
+            log = [self.SEEN % u]
+            with mock.patch.object(APP, "steamwin_start", lambda a, l=None: log.append(new)), \
+                    mock.patch.object(APP, "_steamwin_log_read", lambda n, x=0: "".join(log)), fake_sleep(lambda s: None):
+                with self.assertRaisesRegex(RuntimeError, why):
+                    APP.steam_persona_set("away", patience=0.05)
+        self.assertNotIn("steam_persona", self.cfg)
+        self.assertEqual(APP.steam_persona(), "invisible")
 
     def test_profile_keeps_what_did_arrive(self):
         def sreq(url, **k):

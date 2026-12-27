@@ -2,7 +2,8 @@
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
 # الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
 # ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
-STEAM_PERSONA = {"online": (1, "متصل"), "busy": (2, "مشغول"), "invisible": (7, "غير مرئي")}
+# ما تقبله واجهة ستيم الحالية (steamui: friends/status/…). «مشغول» (busy) أُلغي منها: الأمر يُهمل بلا أثر
+STEAM_PERSONA = {"online": (1, "متصل"), "away": (3, "بعيد"), "invisible": (7, "غير مرئي")}
 STEAM_FRIEND_STATES = {0: "غير متصل", 1: "متصل", 2: "مشغول", 3: "بعيد", 4: "غفوة", 5: "متصل", 6: "متصل"}
 STEAM_PROFILE_AGE = 600  # ثوانٍ: أقدم منها تُجلب من جديد عند فتح المكتبة
 
@@ -146,7 +147,7 @@ def steam_persona_here():
 
 
 def steam_persona():
-    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / busy / invisible، أو "" إن لم تُعرف."""
+    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / away / invisible، أو "" إن لم تُعرف."""
     want = load_cfg().get("steam_persona")
     if want in STEAM_PERSONA:
         return want
@@ -177,13 +178,34 @@ def steam_persona_write(key):
     return True
 
 
-def steam_persona_set(key):
-    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن."""
+def steam_url_result(console, url):
+    """ماذا فعل ستيم بأمرنا الأخير (من console_log): "" لم يصله، «refused» لا يعرفه، «ok» استلمه. المقبول يترك سطر
+    ExecCommandLine وحده (تنفذه واجهته)، والمرفوض يتبعه «Assertion Failed: … should be supported»."""
+    i = max((m.start() for m in re.finditer(r"ExecCommandLine: .*%s\b" % re.escape(url), console)), default=-1)
+    if i < 0:
+        return ""
+    return "refused" if "Assertion Failed: %s should" % url in console[i:] else "ok"
+
+
+def steam_persona_set(key, patience=20):
+    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن.
+    RuntimeError إن لم يستلم ستيم الأمر أو رفضه (فلا نقول «تغيّرت» وهي لم تتغير)."""
+    live = steamwin_running()
+    if live:
+        url, before = "steam://friends/status/" + key, len(_steamwin_log_read("console_log.txt", 0))
+        steamwin_start([url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+        end, got = time.time() + patience, ""
+        while not got and time.time() < end:
+            time.sleep(1)
+            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
+        if got == "ok":  # الرفض يُكتب بعد الاستلام مباشرة
+            time.sleep(1)
+            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
+        if got != "ok":
+            raise RuntimeError("ستيم لا يقبل هذه الحالة" if got else "ستيم لم يستلم الأمر. حاول بعد قليل")
     c = load_cfg()
     c["steam_persona"] = key
     save_cfg(c)
-    if steamwin_running():
-        steamwin_start(["steam://friends/status/" + key], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-        return True
-    steam_persona_write(key)
-    return False
+    if not live:
+        steam_persona_write(key)
+    return live

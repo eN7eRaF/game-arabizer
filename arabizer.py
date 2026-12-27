@@ -43,7 +43,7 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 PATCH_NOTES = [
     {"v": "5.160.0", "date": "2026-12-28", "items": [
         "بطاقة حساب ستيم في المكتبة: صورتك واسمك ورقم حسابك ومستواك، وعمر الحساب وعدد الألعاب ووقت اللعب",
-        "حالة الظهور من البطاقة (على الماك): متصل أو مشغول أو غير مرئي. وإن كان ستيم مغلقاً تقول البطاقة ذلك",
+        "حالة الظهور من البطاقة (على الماك): متصل أو بعيد أو غير مرئي. وإن كان ستيم مغلقاً تقول البطاقة ذلك",
         "أصدقاؤك: من المتصل ومن يلعب الآن، مع بحث. الضغط على صديق يفتح محادثته في ستيم",
         "زر ستيم في رأس المكتبة يُظهر البطاقة أو يطويها",
         "قائمة ألعاب ستيم كانت تنقصها ألعاب يخفيها ستيم افتراضياً (المحدودة الميزات). اضغط «حدّث القوائم» في «المتاجر» لتظهر",
@@ -31893,7 +31893,8 @@ def steamwin_prewarm(entry, log=None):
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
 # الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
 # ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
-STEAM_PERSONA = {"online": (1, "متصل"), "busy": (2, "مشغول"), "invisible": (7, "غير مرئي")}
+# ما تقبله واجهة ستيم الحالية (steamui: friends/status/…). «مشغول» (busy) أُلغي منها: الأمر يُهمل بلا أثر
+STEAM_PERSONA = {"online": (1, "متصل"), "away": (3, "بعيد"), "invisible": (7, "غير مرئي")}
 STEAM_FRIEND_STATES = {0: "غير متصل", 1: "متصل", 2: "مشغول", 3: "بعيد", 4: "غفوة", 5: "متصل", 6: "متصل"}
 STEAM_PROFILE_AGE = 600  # ثوانٍ: أقدم منها تُجلب من جديد عند فتح المكتبة
 
@@ -32037,7 +32038,7 @@ def steam_persona_here():
 
 
 def steam_persona():
-    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / busy / invisible، أو "" إن لم تُعرف."""
+    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / away / invisible، أو "" إن لم تُعرف."""
     want = load_cfg().get("steam_persona")
     if want in STEAM_PERSONA:
         return want
@@ -32068,16 +32069,37 @@ def steam_persona_write(key):
     return True
 
 
-def steam_persona_set(key):
-    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن."""
+def steam_url_result(console, url):
+    """ماذا فعل ستيم بأمرنا الأخير (من console_log): "" لم يصله، «refused» لا يعرفه، «ok» استلمه. المقبول يترك سطر
+    ExecCommandLine وحده (تنفذه واجهته)، والمرفوض يتبعه «Assertion Failed: … should be supported»."""
+    i = max((m.start() for m in re.finditer(r"ExecCommandLine: .*%s\b" % re.escape(url), console)), default=-1)
+    if i < 0:
+        return ""
+    return "refused" if "Assertion Failed: %s should" % url in console[i:] else "ok"
+
+
+def steam_persona_set(key, patience=20):
+    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن.
+    RuntimeError إن لم يستلم ستيم الأمر أو رفضه (فلا نقول «تغيّرت» وهي لم تتغير)."""
+    live = steamwin_running()
+    if live:
+        url, before = "steam://friends/status/" + key, len(_steamwin_log_read("console_log.txt", 0))
+        steamwin_start([url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+        end, got = time.time() + patience, ""
+        while not got and time.time() < end:
+            time.sleep(1)
+            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
+        if got == "ok":  # الرفض يُكتب بعد الاستلام مباشرة
+            time.sleep(1)
+            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
+        if got != "ok":
+            raise RuntimeError("ستيم لا يقبل هذه الحالة" if got else "ستيم لم يستلم الأمر. حاول بعد قليل")
     c = load_cfg()
     c["steam_persona"] = key
     save_cfg(c)
-    if steamwin_running():
-        steamwin_start(["steam://friends/status/" + key], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-        return True
-    steam_persona_write(key)
-    return False
+    if not live:
+        steam_persona_write(key)
+    return live
 # ---------------- mkxp-z: تشغيل RPG Maker XP / VX / VX Ace أصلياً على ماك (بدون Wine) ----------------
 MKXPZ_BASE = "https://github.com/m5kro/mkxp-z/releases/download/launcher/"
 RTP_NAMES = {1: "Standard", 2: "RPGVX", 3: "RPGVXace"}
@@ -51492,7 +51514,7 @@ def qt_gui():
             c.state.setVisible(here)
             live = ses == "ready"
             name = STEAM_PERSONA.get(key, (0, "حالة الظهور"))[1]
-            dot = {"online": "ok", "busy": "warn"}.get(key, "muted") if live else "muted"
+            dot = {"online": "ok", "away": "warn"}.get(key, "muted") if live else "muted"
             c.state.setText("●  " + name)
             set_tone(c.state, dot)
             self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
@@ -51587,6 +51609,7 @@ def qt_gui():
 
 
         def steam_persona_pick(self, key):
+            self.steam_card.state.setText("●  جارٍ التغيير…")
             def job():
                 err = ""
                 try:
@@ -62375,7 +62398,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 499), ('core/telemetry.py', 782), ('core/safe_archive.py', 1038), ('core/arabic_text.py', 1185), ('engines/formats_basic.py', 1666), ('engines/renpy_qsp_formats.py', 2190), ('engines/rgss_formats.py', 2930), ('engines/twine_tyrano_godot_formats.py', 4145), ('engines/more_engines.py', 4534), ('engines/web_story.py', 5339), ('engines/gamemaker.py', 5564), ('engines/system4.py', 6144), ('engines/electron_js.py', 6583), ('engines/pgmmv.py', 7069), ('translation/translator.py', 7409), ('engines/presets_detect.py', 8451), ('engines/html_unreal_wolf.py', 8975), ('engines/godot_kirikiri.py', 10697), ('engines/artemis.py', 11555), ('engines/libgdx_java.py', 11881), ('platform/install_patches.py', 12568), ('engines/unity_infile.py', 13816), ('engines/fonts_live_hooks.py', 15791), ('engines/ue4ss_vtable_427.py', 17909), ('engines/ue4ss_compat.py', 18551), ('engines/ue_live_fonts.py', 18670), ('engines/ue_live_edit.py', 18913), ('engines/renpy_runtime.py', 19171), ('engines/renpy_web.py', 20257), ('translation/original_mode.py', 20361), ('translation/names_live_server.py', 20540), ('translation/controller.py', 21292), ('library/library.py', 22402), ('library/covers_sgdb.py', 23425), ('library/youtube.py', 24538), ('library/versions_discovery.py', 24680), ('library/stores.py', 25280), ('library/steam_agent.py', 26521), ('library/storage.py', 26742), ('library/downloads.py', 26934), ('library/steamcmd.py', 27588), ('library/dl_engine.py', 27908), ('library/game_versions.py', 28343), ('library/shops.py', 28521), ('runners/wine_nwjs.py', 29098), ('runners/rpgm_plugin_names.py', 30098), ('runners/wine_packages.py', 30205), ('runners/graphics.py', 30693), ('runners/wine_base.py', 30862), ('runners/steam_windows.py', 30980), ('runners/steam_session.py', 31686), ('library/steam_profile.py', 31893), ('runners/qsp_mkxp.py', 32081), ('runners/godot_runner.py', 33428), ('runners/love_nw_runner.py', 33570), ('runners/electron_runner.py', 33751), ('support/reports.py', 33917), ('support/fd_watch.py', 34732), ('launch/plan.py', 34820), ('launch/needs.py', 35044), ('launch/session.py', 35102), ('launch/profile.py', 35176), ('launch/fallback.py', 35289), ('engines/renpy_sdk_xunity.py', 35327), ('translation/arabize_game.py', 35777), ('screen/screen_core.py', 36258), ('ui/cli.py', 38479), ('ui/tk_gui.py', 38549), ('ui/design_tokens.py', 39114), ('ui/nav_map.py', 39163), ('ui/qt_config.py', 39194), ('ui/qt_start.py', 39738), ('ui/widgets_basic.py', 39927), ('ui/widgets_pages.py', 41986), ('ui/widgets_dl.py', 43850), ('bigscreen/big_shelf.py', 43942), ('ui/screen_overlay.py', 44260), ('ui/web_portal.py', 45119), ('ui/main_window.py', 45170), ('bigscreen/main_bigscreen.py', 45523), ('ui/main_library.py', 45665), ('ui/main_game_page.py', 46475), ('ui/main_game_layouts.py', 47419), ('ui/main_game_settings.py', 47549), ('ui/main_game_quality.py', 47660), ('ui/main_operations.py', 47825), ('ui/main_downloads.py', 49125), ('ui/main_dl_library.py', 49824), ('ui/main_game_update.py', 50003), ('ui/main_play.py', 50256), ('ui/main_steam.py', 51226), ('ui/main_steam_card.py', 51375), ('ui/launch_panel.py', 51701), ('ui/main_screen.py', 51790), ('update/main_update.py', 52471), ('ui/main_accounts_media.py', 52616), ('ui/main_stores.py', 53402), ('ui/main_shops.py', 54655), ('ui/main_web.py', 55331), ('ui/main_pages.py', 55600), ('ui/main_dialogs.py', 56720), ('ui/main_settings_extra.py', 56766), ('ui/main_nav.py', 57330), ('ui/main_jobs.py', 57578), ('ui/main_editor.py', 58380), ('ui/main_shared.py', 58754), ('bigscreen/gamepad.py', 59069), ('ui/qt_run.py', 60297), ('update/runtime_update.py', 60476), ('update/web_helper.py', 60732), ('update/sync.py', 61271), ('library/shared_library.py', 61501), ('update/icons.py', 61917), ('update/launch.py', 62379)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 499), ('core/telemetry.py', 782), ('core/safe_archive.py', 1038), ('core/arabic_text.py', 1185), ('engines/formats_basic.py', 1666), ('engines/renpy_qsp_formats.py', 2190), ('engines/rgss_formats.py', 2930), ('engines/twine_tyrano_godot_formats.py', 4145), ('engines/more_engines.py', 4534), ('engines/web_story.py', 5339), ('engines/gamemaker.py', 5564), ('engines/system4.py', 6144), ('engines/electron_js.py', 6583), ('engines/pgmmv.py', 7069), ('translation/translator.py', 7409), ('engines/presets_detect.py', 8451), ('engines/html_unreal_wolf.py', 8975), ('engines/godot_kirikiri.py', 10697), ('engines/artemis.py', 11555), ('engines/libgdx_java.py', 11881), ('platform/install_patches.py', 12568), ('engines/unity_infile.py', 13816), ('engines/fonts_live_hooks.py', 15791), ('engines/ue4ss_vtable_427.py', 17909), ('engines/ue4ss_compat.py', 18551), ('engines/ue_live_fonts.py', 18670), ('engines/ue_live_edit.py', 18913), ('engines/renpy_runtime.py', 19171), ('engines/renpy_web.py', 20257), ('translation/original_mode.py', 20361), ('translation/names_live_server.py', 20540), ('translation/controller.py', 21292), ('library/library.py', 22402), ('library/covers_sgdb.py', 23425), ('library/youtube.py', 24538), ('library/versions_discovery.py', 24680), ('library/stores.py', 25280), ('library/steam_agent.py', 26521), ('library/storage.py', 26742), ('library/downloads.py', 26934), ('library/steamcmd.py', 27588), ('library/dl_engine.py', 27908), ('library/game_versions.py', 28343), ('library/shops.py', 28521), ('runners/wine_nwjs.py', 29098), ('runners/rpgm_plugin_names.py', 30098), ('runners/wine_packages.py', 30205), ('runners/graphics.py', 30693), ('runners/wine_base.py', 30862), ('runners/steam_windows.py', 30980), ('runners/steam_session.py', 31686), ('library/steam_profile.py', 31893), ('runners/qsp_mkxp.py', 32103), ('runners/godot_runner.py', 33450), ('runners/love_nw_runner.py', 33592), ('runners/electron_runner.py', 33773), ('support/reports.py', 33939), ('support/fd_watch.py', 34754), ('launch/plan.py', 34842), ('launch/needs.py', 35066), ('launch/session.py', 35124), ('launch/profile.py', 35198), ('launch/fallback.py', 35311), ('engines/renpy_sdk_xunity.py', 35349), ('translation/arabize_game.py', 35799), ('screen/screen_core.py', 36280), ('ui/cli.py', 38501), ('ui/tk_gui.py', 38571), ('ui/design_tokens.py', 39136), ('ui/nav_map.py', 39185), ('ui/qt_config.py', 39216), ('ui/qt_start.py', 39760), ('ui/widgets_basic.py', 39949), ('ui/widgets_pages.py', 42008), ('ui/widgets_dl.py', 43872), ('bigscreen/big_shelf.py', 43964), ('ui/screen_overlay.py', 44282), ('ui/web_portal.py', 45141), ('ui/main_window.py', 45192), ('bigscreen/main_bigscreen.py', 45545), ('ui/main_library.py', 45687), ('ui/main_game_page.py', 46497), ('ui/main_game_layouts.py', 47441), ('ui/main_game_settings.py', 47571), ('ui/main_game_quality.py', 47682), ('ui/main_operations.py', 47847), ('ui/main_downloads.py', 49147), ('ui/main_dl_library.py', 49846), ('ui/main_game_update.py', 50025), ('ui/main_play.py', 50278), ('ui/main_steam.py', 51248), ('ui/main_steam_card.py', 51397), ('ui/launch_panel.py', 51724), ('ui/main_screen.py', 51813), ('update/main_update.py', 52494), ('ui/main_accounts_media.py', 52639), ('ui/main_stores.py', 53425), ('ui/main_shops.py', 54678), ('ui/main_web.py', 55354), ('ui/main_pages.py', 55623), ('ui/main_dialogs.py', 56743), ('ui/main_settings_extra.py', 56789), ('ui/main_nav.py', 57353), ('ui/main_jobs.py', 57601), ('ui/main_editor.py', 58403), ('ui/main_shared.py', 58777), ('bigscreen/gamepad.py', 59092), ('ui/qt_run.py', 60320), ('update/runtime_update.py', 60499), ('update/web_helper.py', 60755), ('update/sync.py', 61294), ('library/shared_library.py', 61524), ('update/icons.py', 61940), ('update/launch.py', 62402)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

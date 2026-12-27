@@ -119,7 +119,7 @@ def steam_state_paint(self):
     c.state.setVisible(here)
     live = ses == "ready"
     name = STEAM_PERSONA.get(key, (0, "حالة الظهور"))[1]
-    dot = {"online": "ok", "busy": "warn"}.get(key, "muted") if live else "muted"
+    dot = {"online": "ok", "away": "warn"}.get(key, "muted") if live else "muted"
     c.state.setText("●  " + name)
     set_tone(c.state, dot)
     self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
@@ -214,6 +214,7 @@ def steam_persona_menu(self, at=None):
 
 
 def steam_persona_pick(self, key):
+    self.steam_card.state.setText("●  جارٍ التغيير…")
     def job():
         err = ""
         try:
