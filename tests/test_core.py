@@ -11392,6 +11392,7 @@ class SteamProfile(unittest.TestCase):
             if "GetFriendsList" in url:
                 return {"response": {"friendslist": {"friends": [
                     {"ulfriendid": "2", "efriendrelationship": 3}, {"ulfriendid": "3", "efriendrelationship": 3},
+                    {"ulfriendid": "103582791429521412", "efriendrelationship": 3},  # مجموعة لا صديق
                     {"ulfriendid": "9", "efriendrelationship": 5}]}}}
             return {"response": {"game_count": 5, "games": [], "player_level": 7}}
         with mock.patch.object(APP, "_sreq", sreq), mock.patch.object(APP, "store_account", lambda k: {"via": "agent"}), \
@@ -11403,29 +11404,7 @@ class SteamProfile(unittest.TestCase):
         self.assertEqual((p["name"], p["created"], p["level"]), ("abukarar", 1400000000, 7))
         self.assertEqual([(f["name"], f["game"]) for f in p["friends"] if f["sid"] != self.SID], [("Zed", "Dota 2"), ("amy", "")])
         self.assertFalse([u for u in urls if "ISteamUser" in u])
-        self.assertNotIn("9", re.findall(r"steamids%5B\d%5D=(\d+)", " ".join(urls)))
-
-    def test_friends_steam_left_out_are_asked_again(self):
-        """جهاز المستخدم: 40 صديقاً، والطلب الواحد أعاد 26. البقية يُسأل عنهم من جديد، ومن لا بيانات له يبقى باسمه المحفوظ."""
-        ids = [str(100 + i) for i in range(40)]
-
-        def sreq(url, **k):
-            if "GetPlayerLinkDetails" in url:
-                ask = re.findall(r"steamids%5B\d+%5D=(\d+)", url)
-                got = [x for x in ask if x != "139"][:26]
-                return {"response": {"accounts": [{"public_data": {"steamid": x, "persona_name": "n" + x},
-                                                   "private_data": {"persona_state": 1}} for x in got]}}
-            if "GetFriendsList" in url:
-                return {"response": {"friendslist": {"friends": [{"ulfriendid": x, "efriendrelationship": 3} for x in ids]}}}
-            return {"response": {"game_count": 5, "games": [], "player_level": 7}}
-        with mock.patch.object(APP, "_sreq", sreq), mock.patch.object(APP, "store_account", lambda k: {"via": "agent"}), \
-                mock.patch.object(APP, "_steam_agent_acc", lambda: {"sid": self.SID}), \
-                mock.patch.object(APP, "steam_agent_access_token", lambda: "T"), \
-                mock.patch.object(APP, "steam_local_friends", lambda: {"139": "Hidden"}):
-            p = APP.steam_profile_fetch()
-        self.assertEqual(sorted(f["sid"] for f in p["friends"]), ids)
-        self.assertEqual([(f["name"], f["state"]) for f in p["friends"] if f["sid"] == "139"], [("Hidden", None)])
-        self.assertEqual(APP.steam_profile_numbers(p)["friends"], "39 / 40")
+        self.assertFalse({"9", "103582791429521412"} & set(re.findall(r"steamids%5B\d%5D=(\d+)", " ".join(urls))))
 
     def test_nothing_arrived_is_an_error(self):
         with mock.patch.object(APP, "_sreq", mock.Mock(side_effect=OSError("net"))):

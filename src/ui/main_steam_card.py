@@ -359,7 +359,7 @@ def steam_friends_dialog(self):
     bv.setSpacing(4)
     rows, want = [], []
     for f in fr:
-        st = "يلعب " + _ltr(f["game"]) if f["game"] else "حالته مخفية" if f["state"] is None else STEAM_FRIEND_STATES.get(f["state"], "متصل")
+        st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
         b = button("", "cardRow", lambda s=f["sid"]: self.open_url("https://steamcommunity.com/chat/friend/%d" % (
             int(s) - 76561197960265728)), "افتح المحادثة في ستيم")
         b.setAccessibleName("%s، %s" % (f["name"], st))
