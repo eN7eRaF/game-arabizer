@@ -1418,9 +1418,13 @@ def drive():
             assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
             for x_ in list(c_.nums.values()) + [c_.fr_n, c_.state]:
                 assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
+            assert c_.state.height() >= 26, "شارة الحالة أقصر من ضعف زاويتها: تُرسم مربعة (%d)" % c_.state.height()
             _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
             assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
             shot(w, "steam-card")
+            c_.faces.set_faces([(None, x_) for x_ in "ABC"])
+            yield 100
+            assert c_.fr_t.x() >= c_.faces.x() + c_.faces.width() and c_.fr_t.width() >= c_.fr_t.sizeHint().width(), "الوجوه فوق «الأصدقاء»"
             w.steam_persona_pick("away")
             yield from until(lambda: "بعيد" in c_.state.text())
             assert _picked == ["away"] and "بعيد" in c_.state.text(), (_picked, c_.state.text())

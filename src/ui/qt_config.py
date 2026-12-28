@@ -471,7 +471,7 @@ def qss(theme, accent=None):
     QPushButton#cardRow { background: %(panel2)s; border: 1px solid transparent; min-height: 40px; padding: 0 12px; text-align: left; }
     QPushButton#cardRow:hover, QPushButton#cardRow:focus { border-color: %(border2)s; }
     QPushButton#cardState { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px;
-                            font-size: 12px; color: %(text)s; }
+                            min-height: 20px; font-size: 12px; color: %(text)s; }
     QPushButton#cardState:hover, QPushButton#cardState:focus { background: %(panel2)s; border-color: %(muted)s; }
     QLabel#steamName { font-size: 16px; font-weight: 600; }
     QLabel#cardCount { background: %(panel3)s; border-radius: 8px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
