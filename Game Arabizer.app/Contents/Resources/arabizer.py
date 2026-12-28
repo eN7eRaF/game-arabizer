@@ -15,6 +15,7 @@
 
 import argparse
 import collections
+import contextlib
 import csv
 import io
 import json
@@ -32,7 +33,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.163.2"
+VERSION = "5.164.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +42,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.164.0", "date": "2026-12-28", "items": [
+        "ألعاب ستيم بلا إنترنت: حين ينقطع اتصالك يبدأ ستيم بوضعه بلا اتصال وتعمل اللعبة التي شغّلتها من قبل. وتختاره لأي "
+        "لعبة دائماً من إعداداتها ← التشغيل ← «اللعب بلا اتصال»",
+    ]},
     {"v": "5.163.2", "date": "2026-12-28", "items": [
         "صفحة اللعبة: أول فتح لها بعد تشغيل البرنامج كان يرتّبها لنافذة ضيقة، فتنزل بطاقة التعريب والمعلومات أسفل الصفحة "
         "والنافذة واسعة",
@@ -31920,6 +31925,7 @@ def steamwin_start(args=(), log=None, _n=0):
     import subprocess
     if _n == 0:
         steamwin_library_settle()
+        steamwin_mode_settle()
     if _n == 0 and _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
         steamwin_shutdown()
     cmd, env = steamwin_command(args)
@@ -32154,6 +32160,7 @@ STEAM_STATES = {
     "connecting": "ستيم يتصل بحسابك",
     "ready": "ستيم جاهز",
     "offline": "ستيم بلا اتصال",
+    "offline_mode": "ستيم جاهز للّعب بلا اتصال",
 }
 # خطوات تشغيل اللعبة كما يسمّيها ستيم في console_log، بترتيبها على جهاز المستخدم
 STEAM_TASKS = {
@@ -32219,6 +32226,8 @@ def steamwin_session():
     """حالة ستيم لويندوز الآن: (المفتاح، النص للاعب)."""
     key = steam_session_state(_steamwin_log_read("console_log.txt"), _steamwin_log_read("connection_log.txt"),
                               _steamwin_log_read("bootstrap_log.txt", tail=8192), steamwin_running())
+    if key in ("connecting", "offline") and steamwin_offline_now():
+        key = "offline_mode"
     return key, STEAM_STATES[key]
 
 
@@ -32232,7 +32241,10 @@ def steamwin_kicked():
 
 
 def steamwin_reconnect():
-    """قبل تشغيل لعبة أو تنزيلها: النسخة المفصولة تُغلق ليبدأ ستيم ويدخل من جديد. لا تُغلق ولعبة تعمل عبرها."""
+    """قبل تشغيل لعبة أو تنزيلها: النسخة المفصولة، أو التي في وضع بلا اتصال، تُغلق ليبدأ ستيم ويدخل من جديد. لا تُغلق
+    ولعبة تعمل عبرها."""
+    if steamwin_switch(False):
+        return True
     if not steamwin_kicked() or steamwin_game_open():
         return False
     steamwin_shutdown()
@@ -32264,13 +32276,25 @@ def steam_launch_progress(console_new, appid):
 
 
 def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, cancelled=None):
+    """يشغّل اللعبة عبر ستيم (_steamwin_launch) متصلاً، أو بلا اتصال إن اختاره اللاعب لها أو انقطع الإنترنت."""
+    why = steam_offline_reason(lib_get(root))
+    if why:
+        steamwin_switch(True)
+        if step and why == "no-internet":
+            step("لا إنترنت: ستيم يبدأ بلا اتصال")
+    else:
+        steamwin_reconnect()
+    with steam_mode(why):
+        return _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, why)
+
+
+def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline):
     """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، يرسل ‎-applaunch‎، ثم يتابع في سجلات ستيم
     حتى تبدأ عملية اللعبة. step(نص) تُستدعى عند كل خطوة جديدة (لزر «العب»).
     الأمر يُرسل مرة واحدة وستيم ينفّذه حين يكتمل بدؤه. يُعاد تشغيل ستيم مرة واحدة فقط إن لم يصله الأمر وصمتت سجلاته
     كلها stuck ثانية. cancelled() صحيحة ← يُغلق ستيم (وإلا نفّذ الأمر المرسل لاحقاً) ويعيد None.
     RuntimeError إن رفض ستيم تشغيل اللعبة، أو لم يصله الأمر خلال patience ثانية."""
     appid = str(appid)
-    steamwin_reconnect()
     if not steamwin_registered(appid):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
@@ -32279,7 +32303,8 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
     if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_runs)
         try:
             with open(log, "a", encoding="utf-8") as f:
-                f.write("[arabizer] steam before launch: %s\n" % steamwin_session()[0])
+                f.write("[arabizer] steam before launch: %s%s\n" % (
+                    steamwin_session()[0], ", offline: " + offline if offline else ""))
                 f.write("[arabizer] applaunch %s %s @%d\n" % (appid, os.path.basename(os.path.abspath(root)), time.time()))
         except OSError:
             pass
@@ -32298,6 +32323,8 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
             steamwin_stop_client()
             return None
         phase, task = steam_launch_progress(_steamwin_log_read("console_log.txt", since), appid)
+        if phase == "failed" and offline:
+            raise RuntimeError("ستيم رفض تشغيلها بلا اتصال (%s). شغّلها مرة والإنترنت متصل، ثم تعمل بعدها بلا اتصال." % task)
         if phase == "failed":
             raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
         if phase == "running":
@@ -32364,8 +32391,80 @@ def steamwin_prewarm(entry, log=None):
         return "not-steam"
     if not steamwin_registered(str(appid)):
         steamwin_adopt(root, str(appid))
-    steamwin_start(["-silent"], log)
+    with steam_mode(entry.get("steam_offline")):
+        steamwin_start(["-silent"], log)
     return "started"
+# ================= اللعب بلا اتصال: وضع ستيم الرسمي «Offline Mode» =================
+# ستيم يقرأ الوضع عند بدئه من سطر حسابه في loginusers.vdf ‎(WantsOfflineMode)‎، وهو ما تكتبه قائمته «Go Offline» نفسها.
+# نكتبه قبل بدئه فقط: ستيم المفتوح يكتب الملف عند إغلاقه فيضيع تعديلنا. واللعبة يجب أن تكون شُغّلت مرة متصلة.
+# الوضع يخص التشغيلة المطلوبة وحدها (steam_mode): أي بدء آخر لستيم (تنزيل، حساب، فحص ملفات) يكون متصلاً.
+_STEAM_WANT = {"offline": False}
+STEAM_NET_HOSTS = ("api.steampowered.com", "store.steampowered.com")
+
+
+@contextlib.contextmanager
+def steam_mode(offline):
+    """ما يبدأ من ستيم داخلها يبدأ بهذا الوضع."""
+    old, _STEAM_WANT["offline"] = _STEAM_WANT["offline"], bool(offline)
+    try:
+        yield
+    finally:
+        _STEAM_WANT["offline"] = old
+
+
+def _steam_users():
+    """(ملف الحسابات كله، سطر الحساب المحفوظ فيه أو None)."""
+    try:
+        with open(os.path.join(steamwin_dir(), "config", "loginusers.vdf"), encoding="utf-8", errors="replace") as f:
+            d = vdf_load(f.read())
+    except OSError:
+        return {}, None
+    return d, (d.get("users") or {}).get(steamwin_logged_in())
+
+
+def steamwin_offline_now():
+    """وضع ستيم المحفوظ، وهو وضع النسخة المفتوحة إن كانت مفتوحة."""
+    return (_steam_users()[1] or {}).get("WantsOfflineMode") == "1"
+
+
+def steamwin_mode_settle():
+    """قبل بدء ستيم وهو مغلق: يكتب الوضع المطلوب له."""
+    want, (d, me) = _STEAM_WANT["offline"], _steam_users()
+    if me is None or (me.get("WantsOfflineMode") == "1") == want or steamwin_running():
+        return
+    # بلا الثاني يسأل ستيم «ابدأ بلا اتصال؟» في نافذة لا يراها اللاعب
+    me.update(WantsOfflineMode="1" if want else "0", SkipOfflineModeWarning="1" if want else "0")
+    p = os.path.join(steamwin_dir(), "config", "loginusers.vdf")
+    with open(p + ".part", "w", encoding="utf-8") as f:
+        f.write(vdf_dump(d))
+    os.replace(p + ".part", p)
+
+
+def steamwin_switch(offline):
+    """ستيم مفتوح بالوضع الآخر يُغلق ليبدأ بالمطلوب. يعيد True إن أُغلق. لا يُغلق ولعبة تعمل عبره."""
+    if not steamwin_running() or steamwin_offline_now() == bool(offline) or steamwin_game_open():
+        return False
+    steamwin_shutdown()
+    return True
+
+
+def steam_net_down():
+    """لا طريق إلى خوادم ستيم الآن؟"""
+    import socket
+    for h in STEAM_NET_HOSTS:
+        try:
+            socket.create_connection((h, 443), timeout=4).close()
+            return False
+        except OSError:
+            continue
+    return True
+
+
+def steam_offline_reason(e):
+    """لماذا تُشغَّل هذه اللعبة بلا اتصال: «choice» اختاره اللاعب لها، «no-internet» الإنترنت مقطوع، أو "" (متصلة)."""
+    if (e or {}).get("steam_offline"):
+        return "choice"
+    return "no-internet" if steamwin_session()[0] != "ready" and steam_net_down() else ""
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
 # الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
 # ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
@@ -48464,6 +48563,13 @@ def qt_gui():
                 stc.setChecked(e.get("launch") != "direct")
                 stc.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), self.open_game(p)))
                 frows.append(self.set_row("التشغيل عبر Steam", "للألعاب التي تتحقق من حسابك.", stc))
+            if e.get("steamcmd") and e.get("appid") and steamwin_installed():
+                ofc = QtWidgets.QCheckBox()
+                ofc.setChecked(bool(e.get("steam_offline")))
+                ofc.toggled.connect(lambda on: lib_set(p, steam_offline=bool(on) or None))
+                frows.append(self.set_row(
+                    "اللعب بلا اتصال", "يشغّل ستيم بوضعه بلا اتصال مع هذه اللعبة: لا تظهر لأصدقائك، ولا يُرفع حفظك إلى السحابة حتى "
+                    "تشغّلها متصلاً. تحتاج أن تكون شغّلتها مرة والإنترنت متصل. وحين ينقطع الإنترنت يفعل البرنامج هذا وحده.", ofc))
             fc = self.set_group("ملف التشغيل", frows)
             sec["run"].append(fc)
 
@@ -52983,7 +53089,7 @@ def qt_gui():
             self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
             c.note.setText("" if live or not here or not ses else
                            "ستيم مغلق الآن، فتظهر لأصدقائك غير متصل. يبدأ بحالة «%s»." % name if ses == "stopped" else
-                           STEAM_STATES.get(ses, "") + "…")
+                           STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES.get(ses, "") + "…")
             c.note.setVisible(bool(c.note.text()))
 
 
@@ -64307,7 +64413,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 556), ('core/telemetry.py', 839), ('core/safe_archive.py', 1095), ('core/arabic_text.py', 1242), ('engines/formats_basic.py', 1723), ('engines/renpy_qsp_formats.py', 2247), ('engines/rgss_formats.py', 2987), ('engines/twine_tyrano_godot_formats.py', 4202), ('engines/more_engines.py', 4591), ('engines/web_story.py', 5396), ('engines/gamemaker.py', 5621), ('engines/system4.py', 6201), ('engines/electron_js.py', 6640), ('engines/pgmmv.py', 7126), ('translation/translator.py', 7466), ('engines/presets_detect.py', 8517), ('engines/html_unreal_wolf.py', 9041), ('engines/wolf_archive3.py', 10767), ('engines/godot_kirikiri.py', 10907), ('engines/artemis.py', 11765), ('engines/libgdx_java.py', 12091), ('platform/install_patches.py', 12778), ('engines/unity_infile.py', 14023), ('engines/fonts_live_hooks.py', 16014), ('engines/ue4ss_vtable_427.py', 18132), ('engines/ue4ss_compat.py', 18774), ('engines/ue_live_fonts.py', 18893), ('engines/ue_live_edit.py', 19136), ('engines/renpy_runtime.py', 19394), ('engines/renpy_web.py', 20480), ('translation/original_mode.py', 20584), ('translation/names_live_server.py', 20763), ('translation/controller.py', 21515), ('library/library.py', 22625), ('library/covers_sgdb.py', 23648), ('library/youtube.py', 24802), ('library/versions_discovery.py', 24944), ('library/stores.py', 25544), ('library/steam_agent.py', 26792), ('library/storage.py', 27013), ('library/downloads.py', 27205), ('library/steamcmd.py', 27864), ('library/dl_engine.py', 28184), ('library/game_versions.py', 28619), ('library/shops.py', 28797), ('runners/wine_nwjs.py', 29374), ('runners/rpgm_plugin_names.py', 30374), ('runners/wine_packages.py', 30481), ('runners/graphics.py', 30969), ('runners/wine_base.py', 31138), ('runners/steam_windows.py', 31256), ('runners/steam_library.py', 31973), ('runners/steam_verify.py', 32088), ('runners/steam_session.py', 32144), ('library/steam_profile.py', 32369), ('library/steam_local.py', 32586), ('library/install_options.py', 32742), ('library/steam_uninstall.py', 32950), ('runners/qsp_mkxp.py', 33042), ('runners/godot_runner.py', 34389), ('runners/love_nw_runner.py', 34531), ('runners/electron_runner.py', 34712), ('support/reports.py', 34878), ('support/fd_watch.py', 35693), ('launch/plan.py', 35781), ('launch/needs.py', 36005), ('launch/session.py', 36063), ('launch/profile.py', 36137), ('launch/fallback.py', 36250), ('engines/renpy_sdk_xunity.py', 36288), ('translation/arabize_game.py', 36738), ('screen/screen_core.py', 37233), ('ui/cli.py', 39454), ('ui/tk_gui.py', 39524), ('ui/design_tokens.py', 40089), ('ui/nav_map.py', 40138), ('ui/qt_config.py', 40169), ('ui/qt_start.py', 40718), ('ui/widgets_basic.py', 40907), ('ui/widgets_pages.py', 42984), ('ui/widgets_dl.py', 44900), ('ui/widgets_steam.py', 44992), ('bigscreen/big_shelf.py', 45150), ('ui/screen_overlay.py', 45468), ('ui/web_portal.py', 46327), ('ui/main_window.py', 46378), ('bigscreen/main_bigscreen.py', 46731), ('ui/main_library.py', 46873), ('ui/main_lib_owned.py', 47701), ('ui/main_game_page.py', 47745), ('ui/main_game_sections.py', 48426), ('ui/main_game_layouts.py', 48707), ('ui/main_game_settings.py', 48918), ('ui/main_game_quality.py', 49029), ('ui/main_operations.py', 49194), ('ui/main_downloads.py', 50552), ('ui/main_dl_library.py', 51255), ('ui/main_game_update.py', 51434), ('ui/main_play.py', 51687), ('ui/main_steam.py', 52657), ('ui/main_steam_card.py', 52806), ('ui/main_steam_game.py', 53208), ('ui/launch_panel.py', 53334), ('ui/main_screen.py', 53423), ('update/main_update.py', 54104), ('ui/main_accounts_media.py', 54249), ('ui/main_stores.py', 55035), ('ui/main_shops.py', 56287), ('ui/main_shop_game.py', 56774), ('ui/install_dialog.py', 56953), ('ui/main_web.py', 57259), ('ui/main_pages.py', 57528), ('ui/main_dialogs.py', 58648), ('ui/main_settings_extra.py', 58694), ('ui/main_nav.py', 59258), ('ui/main_jobs.py', 59509), ('ui/main_editor.py', 60312), ('ui/main_shared.py', 60686), ('bigscreen/gamepad.py', 61001), ('ui/qt_run.py', 62229), ('update/runtime_update.py', 62408), ('update/web_helper.py', 62664), ('update/sync.py', 63203), ('library/shared_library.py', 63433), ('update/icons.py', 63849), ('update/launch.py', 64311)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 39), ('core/startup_guard.py', 561), ('core/telemetry.py', 844), ('core/safe_archive.py', 1100), ('core/arabic_text.py', 1247), ('engines/formats_basic.py', 1728), ('engines/renpy_qsp_formats.py', 2252), ('engines/rgss_formats.py', 2992), ('engines/twine_tyrano_godot_formats.py', 4207), ('engines/more_engines.py', 4596), ('engines/web_story.py', 5401), ('engines/gamemaker.py', 5626), ('engines/system4.py', 6206), ('engines/electron_js.py', 6645), ('engines/pgmmv.py', 7131), ('translation/translator.py', 7471), ('engines/presets_detect.py', 8522), ('engines/html_unreal_wolf.py', 9046), ('engines/wolf_archive3.py', 10772), ('engines/godot_kirikiri.py', 10912), ('engines/artemis.py', 11770), ('engines/libgdx_java.py', 12096), ('platform/install_patches.py', 12783), ('engines/unity_infile.py', 14028), ('engines/fonts_live_hooks.py', 16019), ('engines/ue4ss_vtable_427.py', 18137), ('engines/ue4ss_compat.py', 18779), ('engines/ue_live_fonts.py', 18898), ('engines/ue_live_edit.py', 19141), ('engines/renpy_runtime.py', 19399), ('engines/renpy_web.py', 20485), ('translation/original_mode.py', 20589), ('translation/names_live_server.py', 20768), ('translation/controller.py', 21520), ('library/library.py', 22630), ('library/covers_sgdb.py', 23653), ('library/youtube.py', 24807), ('library/versions_discovery.py', 24949), ('library/stores.py', 25549), ('library/steam_agent.py', 26797), ('library/storage.py', 27018), ('library/downloads.py', 27210), ('library/steamcmd.py', 27869), ('library/dl_engine.py', 28189), ('library/game_versions.py', 28624), ('library/shops.py', 28802), ('runners/wine_nwjs.py', 29379), ('runners/rpgm_plugin_names.py', 30379), ('runners/wine_packages.py', 30486), ('runners/graphics.py', 30974), ('runners/wine_base.py', 31143), ('runners/steam_windows.py', 31261), ('runners/steam_library.py', 31979), ('runners/steam_verify.py', 32094), ('runners/steam_session.py', 32150), ('runners/steam_offline.py', 32397), ('library/steam_profile.py', 32468), ('library/steam_local.py', 32685), ('library/install_options.py', 32841), ('library/steam_uninstall.py', 33049), ('runners/qsp_mkxp.py', 33141), ('runners/godot_runner.py', 34488), ('runners/love_nw_runner.py', 34630), ('runners/electron_runner.py', 34811), ('support/reports.py', 34977), ('support/fd_watch.py', 35792), ('launch/plan.py', 35880), ('launch/needs.py', 36104), ('launch/session.py', 36162), ('launch/profile.py', 36236), ('launch/fallback.py', 36349), ('engines/renpy_sdk_xunity.py', 36387), ('translation/arabize_game.py', 36837), ('screen/screen_core.py', 37332), ('ui/cli.py', 39553), ('ui/tk_gui.py', 39623), ('ui/design_tokens.py', 40188), ('ui/nav_map.py', 40237), ('ui/qt_config.py', 40268), ('ui/qt_start.py', 40817), ('ui/widgets_basic.py', 41006), ('ui/widgets_pages.py', 43083), ('ui/widgets_dl.py', 44999), ('ui/widgets_steam.py', 45091), ('bigscreen/big_shelf.py', 45249), ('ui/screen_overlay.py', 45567), ('ui/web_portal.py', 46426), ('ui/main_window.py', 46477), ('bigscreen/main_bigscreen.py', 46830), ('ui/main_library.py', 46972), ('ui/main_lib_owned.py', 47800), ('ui/main_game_page.py', 47844), ('ui/main_game_sections.py', 48525), ('ui/main_game_layouts.py', 48813), ('ui/main_game_settings.py', 49024), ('ui/main_game_quality.py', 49135), ('ui/main_operations.py', 49300), ('ui/main_downloads.py', 50658), ('ui/main_dl_library.py', 51361), ('ui/main_game_update.py', 51540), ('ui/main_play.py', 51793), ('ui/main_steam.py', 52763), ('ui/main_steam_card.py', 52912), ('ui/main_steam_game.py', 53314), ('ui/launch_panel.py', 53440), ('ui/main_screen.py', 53529), ('update/main_update.py', 54210), ('ui/main_accounts_media.py', 54355), ('ui/main_stores.py', 55141), ('ui/main_shops.py', 56393), ('ui/main_shop_game.py', 56880), ('ui/install_dialog.py', 57059), ('ui/main_web.py', 57365), ('ui/main_pages.py', 57634), ('ui/main_dialogs.py', 58754), ('ui/main_settings_extra.py', 58800), ('ui/main_nav.py', 59364), ('ui/main_jobs.py', 59615), ('ui/main_editor.py', 60418), ('ui/main_shared.py', 60792), ('bigscreen/gamepad.py', 61107), ('ui/qt_run.py', 62335), ('update/runtime_update.py', 62514), ('update/web_helper.py', 62770), ('update/sync.py', 63309), ('library/shared_library.py', 63539), ('update/icons.py', 63955), ('update/launch.py', 64417)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
