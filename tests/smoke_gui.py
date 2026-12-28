@@ -1472,7 +1472,10 @@ def drive():
             assert _names() == ["Zelda-like"], _names()
             w.lib_search.clear()
             yield from until(lambda: w.owned_list.count() == 3)
-            w.owned_list.itemActivated.emit(w.owned_list.item(0))
+            _or = w.owned_list.visualItemRect(w.owned_list.item(0))
+            from PySide6.QtTest import QTest
+            QTest.mouseClick(w.owned_list.viewport(), Qt.MouseButton.LeftButton,
+                             pos=w.owned_list.dele.art_rect(_or).topLeft() + QtCore.QPoint(20, 20))  # ضغطة واحدة تفتحها
             yield from until(lambda: w.pages.currentIndex() == 8)
             assert w.pages.currentIndex() == 8 and w.shop_game == "steam:2" and w.shop_go.isVisible(), w.shop_game
             assert "Steam" in w.shop_go.text() or "ويندوز" in w.shop_go.text(), w.shop_go.text()
