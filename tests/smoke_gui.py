@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
@@ -583,7 +584,7 @@ def drive():
             w.steamwin_play(_ug)
             w.steam_unified_login = _uw
             app_mod.steamwin_logged_in = lambda: "76561197960278073"
-            _slow = []
+            _slow, _seen = [], threading.Event()
             def _fake_launch(root, appid, log=None, step=None, cancelled=None):
                 if _slow:  # ستيم بطيء: ينتظر حتى يُلغى
                     step("ستيم يبدأ")
@@ -594,7 +595,7 @@ def drive():
                         time.sleep(0.05)
                 if step:
                     step("ستيم يبدأ")
-                    time.sleep(0.25)  # الخطوة تبقى على الزر حتى تبدأ اللعبة
+                    _seen.wait(20)  # الخطوة تبقى على الزر حتى يراها الفحص (كان 0.25 ث تفوته على جهاز بطيء)
                 _calls.append(("launch", appid))
             app_mod.steamwin_launch = _fake_launch
             _prew = []
@@ -611,12 +612,11 @@ def drive():
             finally:
                 app_mod.steamwin_prewarm, app_mod.plan_launch = _op, _pl
             w.steamwin_play(_ug)
-            for _ in range(20):
-                if "ستيم يبدأ" in w.game_play.text():
-                    break
-                yield 20
+            yield from until(lambda: "ستيم يبدأ" in w.game_play.text())
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
-            yield 500
+            _seen.set()
+            yield from until(lambda: _ug not in w.launching)
+            assert _calls[-1] == ("launch", "1229880"), _calls
             # انتظار طويل: الزر يعرض المدة ويصير «إلغاء»، والضغط يوقف التشغيل ويعيد «العب»
             _ca, app_mod.STEAM_CANCEL_AFTER = app_mod.STEAM_CANCEL_AFTER, 0
             _slow.append(1)
