@@ -4525,6 +4525,7 @@ class SteamForWindows(unittest.TestCase):
                 mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
                 mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(int(clock[0]))), \
                 mock.patch.object(APP, "steamwin_stop_client", lambda: downs.append("client")), \
+                mock.patch.object(APP, "steam_net_down", lambda: False), \
                 mock.patch.object(APP.time, "time", lambda: clock[0]), \
                 fake_sleep(sleep):
             r = APP.steamwin_launch(self.game, "2701660", step=steps.append, **kw)
@@ -9600,6 +9601,73 @@ class SteamKicked(unittest.TestCase):
                     mock.patch.object(APP, "steamwin_shutdown", lambda: shut.append(1)):
                 self.assertEqual(APP.steamwin_reconnect(), want, why)
             self.assertEqual(bool(shut), want)
+
+
+class SteamOffline(unittest.TestCase):
+    """اللعب بلا اتصال: الوضع الرسمي في ستيم (WantsOfflineMode في loginusers.vdf، من ملف جهاز المستخدم)."""
+    USERS = ('"users"\n{\n\t"7656"\n\t{\n\t\t"AccountName"\t\t"a b"\n\t\t"RememberPassword"\t\t"1"\n'
+             '\t\t"WantsOfflineMode"\t\t"0"\n\t\t"SkipOfflineModeWarning"\t\t"0"\n\t\t"AutoLogin"\t\t"1"\n\t}\n}\n')
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.makedirs(os.path.join(self.dir, "config"))
+        self.f = os.path.join(self.dir, "config", "loginusers.vdf")
+        open(self.f, "w").write(self.USERS)
+        self.run, self.shut, self.game, self.down = [False], [], [False], [False]
+        for n, v in (("steamwin_dir", lambda: self.dir), ("steamwin_running", lambda: self.run[0]),
+                     ("steamwin_game_open", lambda: self.game[0]), ("steam_net_down", lambda: self.down[0]),
+                     ("steamwin_shutdown", lambda: (self.shut.append(1), self.run.__setitem__(0, False)))):
+            m = mock.patch.object(APP, n, v)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_file_written_only_while_closed_and_keeps_the_rest(self):
+        with APP.steam_mode(True):
+            self.run[0] = True
+            APP.steamwin_mode_settle()  # يعمل الآن: يكتبه ستيم نفسه عند إغلاقه، فلا نلمسه
+            self.assertFalse(APP.steamwin_offline_now())
+            self.run[0] = False
+            APP.steamwin_mode_settle()
+        self.assertTrue(APP.steamwin_offline_now())
+        self.assertEqual(APP.steamwin_logged_in(), "7656")
+        self.assertIn('"SkipOfflineModeWarning"\t\t"1"', open(self.f).read())
+        APP.steamwin_mode_settle()  # أي تشغيل بعده (تنزيل، حالة الظهور) يعود متصلاً
+        self.assertEqual(open(self.f).read(), self.USERS)
+
+    def test_missing_file_is_harmless(self):
+        os.remove(self.f)
+        with APP.steam_mode(True):
+            APP.steamwin_mode_settle()
+        self.assertFalse(os.path.exists(self.f))
+        self.assertFalse(APP.steamwin_offline_now())
+
+    def test_switch_closes_a_steam_in_the_other_mode(self):
+        self.run[0] = True
+        self.assertTrue(APP.steamwin_switch(True))
+        self.assertEqual(len(self.shut), 1)
+        self.run[0] = True
+        self.assertFalse(APP.steamwin_switch(False))  # متصل أصلاً
+        self.game[0] = True
+        self.assertFalse(APP.steamwin_switch(True))  # لعبة تعمل عبره: لا يُغلق
+        self.assertEqual(len(self.shut), 1)
+
+    def test_when_to_play_offline(self):
+        with mock.patch.object(APP, "steamwin_session", lambda: ("stopped", "")):
+            self.assertEqual(APP.steam_offline_reason({}), "")
+            self.assertEqual(APP.steam_offline_reason({"steam_offline": True}), "choice")
+            self.down[0] = True
+            self.assertEqual(APP.steam_offline_reason({}), "no-internet")
+        with mock.patch.object(APP, "steamwin_session", lambda: ("ready", "")):
+            self.assertEqual(APP.steam_offline_reason({}), "")  # داخل بحسابه الآن: لا نشك في الإنترنت
+
+    def test_download_leaves_offline_mode(self):
+        open(self.f, "w").write(self.USERS.replace('WantsOfflineMode"\t\t"0"', 'WantsOfflineMode"\t\t"1"'))
+        self.run[0] = True
+        with mock.patch.object(APP, "steam_session_state", lambda *a: "offline"):
+            self.assertEqual(APP.steamwin_session()[0], "offline_mode")
+            self.assertTrue(APP.steamwin_reconnect())
+        self.assertEqual(len(self.shut), 1)
 
 
 class GameVersionsUpdate(unittest.TestCase):

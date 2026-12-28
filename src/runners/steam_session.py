@@ -12,6 +12,7 @@ STEAM_STATES = {
     "connecting": "ستيم يتصل بحسابك",
     "ready": "ستيم جاهز",
     "offline": "ستيم بلا اتصال",
+    "offline_mode": "ستيم جاهز للّعب بلا اتصال",
 }
 # خطوات تشغيل اللعبة كما يسمّيها ستيم في console_log، بترتيبها على جهاز المستخدم
 STEAM_TASKS = {
@@ -77,6 +78,8 @@ def steamwin_session():
     """حالة ستيم لويندوز الآن: (المفتاح، النص للاعب)."""
     key = steam_session_state(_steamwin_log_read("console_log.txt"), _steamwin_log_read("connection_log.txt"),
                               _steamwin_log_read("bootstrap_log.txt", tail=8192), steamwin_running())
+    if key in ("connecting", "offline") and steamwin_offline_now():
+        key = "offline_mode"
     return key, STEAM_STATES[key]
 
 
@@ -90,7 +93,10 @@ def steamwin_kicked():
 
 
 def steamwin_reconnect():
-    """قبل تشغيل لعبة أو تنزيلها: النسخة المفصولة تُغلق ليبدأ ستيم ويدخل من جديد. لا تُغلق ولعبة تعمل عبرها."""
+    """قبل تشغيل لعبة أو تنزيلها: النسخة المفصولة، أو التي في وضع بلا اتصال، تُغلق ليبدأ ستيم ويدخل من جديد. لا تُغلق
+    ولعبة تعمل عبرها."""
+    if steamwin_switch(False):
+        return True
     if not steamwin_kicked() or steamwin_game_open():
         return False
     steamwin_shutdown()
@@ -122,13 +128,25 @@ def steam_launch_progress(console_new, appid):
 
 
 def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, cancelled=None):
+    """يشغّل اللعبة عبر ستيم (_steamwin_launch) متصلاً، أو بلا اتصال إن اختاره اللاعب لها أو انقطع الإنترنت."""
+    why = steam_offline_reason(lib_get(root))
+    if why:
+        steamwin_switch(True)
+        if step and why == "no-internet":
+            step("لا إنترنت: ستيم يبدأ بلا اتصال")
+    else:
+        steamwin_reconnect()
+    with steam_mode(why):
+        return _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, why)
+
+
+def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline):
     """يشغّل لعبة ستيم من ستيم لويندوز: يضعها في مكتبته (يغلقه أولاً إن احتاج)، يرسل ‎-applaunch‎، ثم يتابع في سجلات ستيم
     حتى تبدأ عملية اللعبة. step(نص) تُستدعى عند كل خطوة جديدة (لزر «العب»).
     الأمر يُرسل مرة واحدة وستيم ينفّذه حين يكتمل بدؤه. يُعاد تشغيل ستيم مرة واحدة فقط إن لم يصله الأمر وصمتت سجلاته
     كلها stuck ثانية. cancelled() صحيحة ← يُغلق ستيم (وإلا نفّذ الأمر المرسل لاحقاً) ويعيد None.
     RuntimeError إن رفض ستيم تشغيل اللعبة، أو لم يصله الأمر خلال patience ثانية."""
     appid = str(appid)
-    steamwin_reconnect()
     if not steamwin_registered(appid):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
@@ -137,7 +155,8 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
     if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_runs)
         try:
             with open(log, "a", encoding="utf-8") as f:
-                f.write("[arabizer] steam before launch: %s\n" % steamwin_session()[0])
+                f.write("[arabizer] steam before launch: %s%s\n" % (
+                    steamwin_session()[0], ", offline: " + offline if offline else ""))
                 f.write("[arabizer] applaunch %s %s @%d\n" % (appid, os.path.basename(os.path.abspath(root)), time.time()))
         except OSError:
             pass
@@ -156,6 +175,8 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
             steamwin_stop_client()
             return None
         phase, task = steam_launch_progress(_steamwin_log_read("console_log.txt", since), appid)
+        if phase == "failed" and offline:
+            raise RuntimeError("ستيم رفض تشغيلها بلا اتصال (%s). شغّلها مرة والإنترنت متصل، ثم تعمل بعدها بلا اتصال." % task)
         if phase == "failed":
             raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
         if phase == "running":
@@ -222,5 +243,6 @@ def steamwin_prewarm(entry, log=None):
         return "not-steam"
     if not steamwin_registered(str(appid)):
         steamwin_adopt(root, str(appid))
-    steamwin_start(["-silent"], log)
+    with steam_mode(entry.get("steam_offline")):
+        steamwin_start(["-silent"], log)
     return "started"

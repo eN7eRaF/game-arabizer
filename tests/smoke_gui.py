@@ -618,6 +618,12 @@ def drive():
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             w.open_game(_ug)
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            _ofc = next(c_ for c_ in w.findChildren(QtWidgets.QCheckBox) if c_.accessibleName() == "اللعب بلا اتصال")
+            assert not _ofc.isChecked()
+            _ofc.click()  # «اللعب بلا اتصال» لهذه اللعبة وحدها
+            assert app_mod.lib_get(_ug).get("steam_offline") is True
+            _ofc.click()
+            assert not app_mod.lib_get(_ug).get("steam_offline")
             _seen.set()
             yield from until(lambda: _ug not in w.launching)
             assert _calls[-1] == ("launch", "1229880"), _calls
