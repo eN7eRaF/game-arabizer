@@ -42,8 +42,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 
 PATCH_NOTES = [
     {"v": "5.163.1", "date": "2026-12-28", "items": [
-        "ألعاب WOLF RPG الحديثة (3.x) التي بياناتها في أرشيفات ‎.wolf‎ تُعرَّب الآن مباشرة، مثل Living With Sister: "
-        "Monochrome Fantasy من ستيم",
+        "ألعاب WOLF RPG الحديثة (3.x) التي بياناتها في أرشيفات ‎.wolf‎ تُعرَّب الآن مباشرة",
+        "صفحة اللعبة بشكل «لوحة معلومات»: حالة التعريب وزره انتقلا بجانب المعرض، وكانا تحته يُقصّان أسفل النافذة. "
+        "وفي النافذة المتوسطة كانت البطاقة الجانبية تخرج عن حافة الصفحة، وفي القصيرة كان «العب» يُقصّ",
+        "شريط التعريب يعرض النسبة من البداية. كان يبقى «…» دقائق على جهاز فيه نموذج ترجمة محلي",
+        "عدد الألعاب أعلى المكتبة يطابق عدد «الكل»: كان يحسب أجزاء اللعبة الواحدة ألعاباً",
         "فتح تطبيق ستيم على الجهاز كان يفصل ستيم الذي يشغّل ألعابك من البرنامج («ستيم بلا اتصال»): يعيد اتصاله الآن حين "
         "تضغط «العب» أو تنزّل لعبة",
         "بطاقة ستيم على الماك: وجوه الأصدقاء لا تغطي كلمة «الأصدقاء»، وشارة الحالة بزوايا دائرية",
@@ -8417,13 +8420,22 @@ class Translator:
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
-        local = self._local_short(texts, stop) if self.kind in ("google", "ms", "ms_free") else {}
+        # النسبة واحدة على كل النصوص: النموذج المحلي يأخذ دقائق لمئات الكلمات القصيرة، ثم تكمل الخدمة من حيث وصل
+        total, seen = len(texts), [0]
+
+        def part(d, _n):
+            seen[0] = d
+            if progress:
+                progress(d, total)
+        local = self._local_short(texts, stop, part) if self.kind in ("google", "ms", "ms_free") else {}
         rest = [t for t in texts if t not in local]
-        res, errs = self._translate_core(rest, progress, stop) if rest else ({}, [])
+        base = min(seen[0], total - 1)  # ما رفضناه من المحلي يعود للخدمة: النسبة تبطئ ولا ترجع للخلف
+        res, errs = self._translate_core(rest, progress and (
+            lambda d, n: progress(base + d * (total - base) // max(1, n), total)), stop) if rest else ({}, [])
         res.update(local)
         return res, errs
 
-    def _local_short(self, texts, stop=None):
+    def _local_short(self, texts, stop=None, progress=None):
         """كلمات القوائم القصيرة للنموذج المحلي إن وُجد: Google لا يقبل سياقاً فيعطيها معناها العام
         (Party «حفلة»)، والنموذج يراها متجاورة ويعرف أنها من لعبة. أي فشل ← تبقى لـ Google."""
         short = [t for t in texts if _is_short_ui(t)]
@@ -8436,7 +8448,7 @@ class Translator:
             lt = Translator("ollama", model=m, source_lang=self.source_lang, notes=self.notes,
                             glossary=list(self.glossary), expand=self.expand)
             lt._ready = True
-            res, _ = lt._translate_core(short, None, stop)
+            res, _ = lt._translate_core(short, progress, stop)
             out = {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
             # النموذج الصغير يخترع أحياناً: جملة مكان الاسم، أو كلمة واحدة لنصين مختلفين (Ed و Jasper ← «أمي»،
             # تقرير Best Mom). ما لا يصلح ترجمة لعنوان قصير يُترك لـ Google
@@ -44371,10 +44383,16 @@ def qt_gui():
             except RuntimeError:
                 pass
 
-        def resizeEvent(self, ev):
-            super().resizeEvent(ev)
-            if getattr(self, "on_width", None) is not None and ev.size().width() != ev.oldSize().width():
-                self.on_width(ev.size().width())
+        def eventFilter(self, o, ev):
+            # الترتيب يتبع عرض مساحة العرض لا عرض الصفحة: الصفحة لا تنزل تحت أدنى عرض لمحتواها، فكانت لا تعلم أن
+            # النافذة ضاقت وتبقى بعمودين يُقصّ ثانيهما
+            try:
+                if ev.type() == QtCore.QEvent.Type.Resize and o is self.parentWidget() \
+                        and getattr(self, "on_width", None) is not None and ev.size() != ev.oldSize():
+                    self.on_width(ev.size().width())
+            except RuntimeError:  # صفحة تُستبدل الآن
+                pass
+            return False
 
         def paintEvent(self, ev):
             if self.color is None or cfg.get("theme", "dark") == "light" or not cfg.get("ambient", False):
@@ -44397,6 +44415,7 @@ def qt_gui():
             super().__init__()
             self.main, self.name, self.items, self.path = main, name, list(items), path
             self.n_hidden = 0
+            self.max_h = 620
             self.cur = -1
             self.player = self.video = self.audio = None
             self.art = WideArt(18)
@@ -44844,7 +44863,7 @@ def qt_gui():
         def resizeEvent(self, ev):
             super().resizeEvent(ev)
             w = self.width()
-            ah = min(620, int(w * 9 / 16))
+            ah = min(self.max_h, int(w * 9 / 16))
             k = 5 if w >= 420 else 4
             tw = min(132, (w - 32 - (k - 1) * 10) // k)  # مصغّرات صغيرة داخل الصورة، والبقية بالتمرير
             th = int(tw * 10 / 16)
@@ -44863,6 +44882,12 @@ def qt_gui():
                     b.setProperty("side", side)
                     b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
             self.place_overlays()
+
+        def set_max_h(self, h):
+            """أقصى ارتفاع للمعرض، ليبقى ما تحته ظاهراً في النافذة القصيرة."""
+            if h != self.max_h:
+                self.max_h = h
+                self.setFixedHeight(min(h, int(self.width() * 9 / 16)))
 
         def wheelEvent(self, e):
             e.ignore()
@@ -47326,16 +47351,18 @@ def qt_gui():
 
 
         def update_home_hero(self, items):
+            """سطر عدد الألعاب و«أكمل اللعب». العدد للبطاقات (أجزاء اللعبة الواحدة بطاقة)، كعدد تبويب «الكل»."""
             recent = [x for x in items if x.get("last_played") and os.path.exists(x.get("path", ""))]
             try:
-                done_n = sum(1 for x in items if game_status(x)[1] in ("ok", "info"))
+                cards = lib_collapse_groups(items)
+                done_n = sum(1 for x in cards if game_status(x)[1] in ("ok", "info"))
                 secs = sum(x.get("playtime") or 0 for x in items)
                 texts = sum(x.get("done") or 0 for x in items)
                 self.lib_count.setToolTip("%s بالعربية، ووقت اللعب %s" % (
                     ar_texts(texts), ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
-                games = ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-                self.lib_count.setText("" if not items else games + (
-                    "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(items) else
+                games = ar_n(len(cards), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
+                self.lib_count.setText("" if not cards else games + (
+                    "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(cards) else
                     "، كلها تتكلم العربية" if done_n else "، لم تُعرّب بعد"))
                 self.accounts_side_update(items)
             except Exception as ex:  # noqa
@@ -48304,6 +48331,7 @@ def qt_gui():
             if before is not None:
                 before()
             scroll.setWidget(body)
+            scroll.viewport().installEventFilter(body)  # يتبع عرض النافذة (AmbientBody.eventFilter)، ويزول مع الصفحة
             try:
                 body.resize(scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
                 body.layout().activate()
@@ -48789,7 +48817,8 @@ def qt_gui():
             sl.setSpacing(DS_SPACE[4])
             main_l = QtWidgets.QVBoxLayout()
             main_l.setSpacing(DS_SPACE[3])
-            if hub:  # لوحة معلومات: الاسم أعلى الصفحة، المعرض وتحته «العب» في وسطه، ثم التعريب؛ ومعلومات اللعبة في لوحة جانبية
+            pill = None
+            if hub:  # لوحة معلومات: الاسم أعلى الصفحة، المعرض وتحته «العب» في وسطه؛ والتعريب ومعلومات اللعبة في لوحة جانبية
                 hd = QtWidgets.QVBoxLayout()
                 hd.setSpacing(DS_SPACE[1])
                 put(hd, "head")
@@ -48806,11 +48835,9 @@ def qt_gui():
                 for k in ("play", "seg", "settings", "more"):
                     put(pl, k)
                 main_l.addWidget(pill, 0, Qt.AlignmentFlag.AlignHCenter)
-                if ar is not None:
-                    main_l.addWidget(ar)
                 for k in ("sample", "desc"):
                     put(main_l, k)
-                for g in (info, links, ach):
+                for g in (ar, info, links, ach):  # التعريب بجانب المعرض: تحته كان يُقصّ أسفل النافذة، واللوحة فارغة بجانبه
                     if g is not None:
                         sl.addWidget(g)
                 two.addLayout(main_l, 1)  # المعرض في بداية السطر، واللوحة في آخره
@@ -48838,6 +48865,20 @@ def qt_gui():
                 m = 48 if w >= 900 else 28
                 v.setContentsMargins(m, 28, m, 40)
                 wide = w >= 880
+                if play is not None:
+                    play.ensurePolished()  # نص أطول من «العب» («ثبّت (نسخة ويندوز)») يوسّع زره ولا يُقصّ
+                    play.setFixedWidth(max(220 if w >= 1080 else 180 if wide else 150, play.sizeHint().width()))
+                if pill is not None:
+                    # شريط «العب» لا يضيق عن أزراره: إن لم يتسع بجانب اللوحة نزلت تحته، وإلا خرجت الصفحة عن النافذة
+                    pill.layout().activate()
+                    wide = wide and w - 2 * m - 320 - DS_SPACE[6] >= pill.sizeHint().width()
+                    if not BIGMODE["on"]:  # الاسم فوق المعرض و«العب» تحته: كلاهما ظاهر بلا تمرير
+                        B["stage"].set_max_h(min(620, max(240, self.height() - 290)))
+                    if ar is not None:  # نافذة ضيقة: التعريب تحت «العب» مباشرة، لا بعد الوصف الطويل
+                        to, at = (sl, 0) if wide else (main_l, main_l.indexOf(pill) + 1)
+                        if to.indexOf(ar) < 0:
+                            (main_l if wide else sl).removeWidget(ar)
+                            to.insertWidget(at, ar)
                 two.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight if wide else QtWidgets.QBoxLayout.Direction.TopToBottom)
                 two.setSpacing(DS_SPACE[6] + DS_SPACE[3] if w >= 1080 else DS_SPACE[6] if wide else DS_SPACE[5])
                 if wide:
@@ -48845,9 +48886,6 @@ def qt_gui():
                 else:
                     side.setMinimumWidth(0)
                     side.setMaximumWidth(16777215)
-                if play is not None:
-                    play.ensurePolished()  # نص أطول من «العب» («ثبّت (نسخة ويندوز)») يوسّع زره ولا يُقصّ
-                    play.setFixedWidth(max(220 if w >= 1080 else 180 if wide else 150, play.sizeHint().width()))
                 lg = "1" if len(name) * (1 if w >= 1080 else 1.3) > 40 else "0"  # الاسم الطويل: خط أصغر
                 if title.property("long") != lg:
                     title.setProperty("long", lg)
@@ -64264,7 +64302,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 549), ('core/telemetry.py', 832), ('core/safe_archive.py', 1088), ('core/arabic_text.py', 1235), ('engines/formats_basic.py', 1716), ('engines/renpy_qsp_formats.py', 2240), ('engines/rgss_formats.py', 2980), ('engines/twine_tyrano_godot_formats.py', 4195), ('engines/more_engines.py', 4584), ('engines/web_story.py', 5389), ('engines/gamemaker.py', 5614), ('engines/system4.py', 6194), ('engines/electron_js.py', 6633), ('engines/pgmmv.py', 7119), ('translation/translator.py', 7459), ('engines/presets_detect.py', 8501), ('engines/html_unreal_wolf.py', 9025), ('engines/wolf_archive3.py', 10751), ('engines/godot_kirikiri.py', 10891), ('engines/artemis.py', 11749), ('engines/libgdx_java.py', 12075), ('platform/install_patches.py', 12762), ('engines/unity_infile.py', 14007), ('engines/fonts_live_hooks.py', 15998), ('engines/ue4ss_vtable_427.py', 18116), ('engines/ue4ss_compat.py', 18758), ('engines/ue_live_fonts.py', 18877), ('engines/ue_live_edit.py', 19120), ('engines/renpy_runtime.py', 19378), ('engines/renpy_web.py', 20464), ('translation/original_mode.py', 20568), ('translation/names_live_server.py', 20747), ('translation/controller.py', 21499), ('library/library.py', 22609), ('library/covers_sgdb.py', 23632), ('library/youtube.py', 24786), ('library/versions_discovery.py', 24928), ('library/stores.py', 25528), ('library/steam_agent.py', 26776), ('library/storage.py', 26997), ('library/downloads.py', 27189), ('library/steamcmd.py', 27848), ('library/dl_engine.py', 28168), ('library/game_versions.py', 28603), ('library/shops.py', 28781), ('runners/wine_nwjs.py', 29358), ('runners/rpgm_plugin_names.py', 30358), ('runners/wine_packages.py', 30465), ('runners/graphics.py', 30953), ('runners/wine_base.py', 31122), ('runners/steam_windows.py', 31240), ('runners/steam_library.py', 31957), ('runners/steam_verify.py', 32072), ('runners/steam_session.py', 32128), ('library/steam_profile.py', 32353), ('library/steam_local.py', 32570), ('library/install_options.py', 32726), ('library/steam_uninstall.py', 32934), ('runners/qsp_mkxp.py', 33026), ('runners/godot_runner.py', 34373), ('runners/love_nw_runner.py', 34515), ('runners/electron_runner.py', 34696), ('support/reports.py', 34862), ('support/fd_watch.py', 35677), ('launch/plan.py', 35765), ('launch/needs.py', 35989), ('launch/session.py', 36047), ('launch/profile.py', 36121), ('launch/fallback.py', 36234), ('engines/renpy_sdk_xunity.py', 36272), ('translation/arabize_game.py', 36722), ('screen/screen_core.py', 37217), ('ui/cli.py', 39438), ('ui/tk_gui.py', 39508), ('ui/design_tokens.py', 40073), ('ui/nav_map.py', 40122), ('ui/qt_config.py', 40153), ('ui/qt_start.py', 40702), ('ui/widgets_basic.py', 40891), ('ui/widgets_pages.py', 42968), ('ui/widgets_dl.py', 44871), ('ui/widgets_steam.py', 44963), ('bigscreen/big_shelf.py', 45121), ('ui/screen_overlay.py', 45439), ('ui/web_portal.py', 46298), ('ui/main_window.py', 46349), ('bigscreen/main_bigscreen.py', 46702), ('ui/main_library.py', 46844), ('ui/main_lib_owned.py', 47670), ('ui/main_game_page.py', 47714), ('ui/main_game_sections.py', 48393), ('ui/main_game_layouts.py', 48674), ('ui/main_game_settings.py', 48875), ('ui/main_game_quality.py', 48986), ('ui/main_operations.py', 49151), ('ui/main_downloads.py', 50509), ('ui/main_dl_library.py', 51212), ('ui/main_game_update.py', 51391), ('ui/main_play.py', 51644), ('ui/main_steam.py', 52614), ('ui/main_steam_card.py', 52763), ('ui/main_steam_game.py', 53165), ('ui/launch_panel.py', 53291), ('ui/main_screen.py', 53380), ('update/main_update.py', 54061), ('ui/main_accounts_media.py', 54206), ('ui/main_stores.py', 54992), ('ui/main_shops.py', 56244), ('ui/main_shop_game.py', 56731), ('ui/install_dialog.py', 56910), ('ui/main_web.py', 57216), ('ui/main_pages.py', 57485), ('ui/main_dialogs.py', 58605), ('ui/main_settings_extra.py', 58651), ('ui/main_nav.py', 59215), ('ui/main_jobs.py', 59466), ('ui/main_editor.py', 60269), ('ui/main_shared.py', 60643), ('bigscreen/gamepad.py', 60958), ('ui/qt_run.py', 62186), ('update/runtime_update.py', 62365), ('update/web_helper.py', 62621), ('update/sync.py', 63160), ('library/shared_library.py', 63390), ('update/icons.py', 63806), ('update/launch.py', 64268)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 552), ('core/telemetry.py', 835), ('core/safe_archive.py', 1091), ('core/arabic_text.py', 1238), ('engines/formats_basic.py', 1719), ('engines/renpy_qsp_formats.py', 2243), ('engines/rgss_formats.py', 2983), ('engines/twine_tyrano_godot_formats.py', 4198), ('engines/more_engines.py', 4587), ('engines/web_story.py', 5392), ('engines/gamemaker.py', 5617), ('engines/system4.py', 6197), ('engines/electron_js.py', 6636), ('engines/pgmmv.py', 7122), ('translation/translator.py', 7462), ('engines/presets_detect.py', 8513), ('engines/html_unreal_wolf.py', 9037), ('engines/wolf_archive3.py', 10763), ('engines/godot_kirikiri.py', 10903), ('engines/artemis.py', 11761), ('engines/libgdx_java.py', 12087), ('platform/install_patches.py', 12774), ('engines/unity_infile.py', 14019), ('engines/fonts_live_hooks.py', 16010), ('engines/ue4ss_vtable_427.py', 18128), ('engines/ue4ss_compat.py', 18770), ('engines/ue_live_fonts.py', 18889), ('engines/ue_live_edit.py', 19132), ('engines/renpy_runtime.py', 19390), ('engines/renpy_web.py', 20476), ('translation/original_mode.py', 20580), ('translation/names_live_server.py', 20759), ('translation/controller.py', 21511), ('library/library.py', 22621), ('library/covers_sgdb.py', 23644), ('library/youtube.py', 24798), ('library/versions_discovery.py', 24940), ('library/stores.py', 25540), ('library/steam_agent.py', 26788), ('library/storage.py', 27009), ('library/downloads.py', 27201), ('library/steamcmd.py', 27860), ('library/dl_engine.py', 28180), ('library/game_versions.py', 28615), ('library/shops.py', 28793), ('runners/wine_nwjs.py', 29370), ('runners/rpgm_plugin_names.py', 30370), ('runners/wine_packages.py', 30477), ('runners/graphics.py', 30965), ('runners/wine_base.py', 31134), ('runners/steam_windows.py', 31252), ('runners/steam_library.py', 31969), ('runners/steam_verify.py', 32084), ('runners/steam_session.py', 32140), ('library/steam_profile.py', 32365), ('library/steam_local.py', 32582), ('library/install_options.py', 32738), ('library/steam_uninstall.py', 32946), ('runners/qsp_mkxp.py', 33038), ('runners/godot_runner.py', 34385), ('runners/love_nw_runner.py', 34527), ('runners/electron_runner.py', 34708), ('support/reports.py', 34874), ('support/fd_watch.py', 35689), ('launch/plan.py', 35777), ('launch/needs.py', 36001), ('launch/session.py', 36059), ('launch/profile.py', 36133), ('launch/fallback.py', 36246), ('engines/renpy_sdk_xunity.py', 36284), ('translation/arabize_game.py', 36734), ('screen/screen_core.py', 37229), ('ui/cli.py', 39450), ('ui/tk_gui.py', 39520), ('ui/design_tokens.py', 40085), ('ui/nav_map.py', 40134), ('ui/qt_config.py', 40165), ('ui/qt_start.py', 40714), ('ui/widgets_basic.py', 40903), ('ui/widgets_pages.py', 42980), ('ui/widgets_dl.py', 44896), ('ui/widgets_steam.py', 44988), ('bigscreen/big_shelf.py', 45146), ('ui/screen_overlay.py', 45464), ('ui/web_portal.py', 46323), ('ui/main_window.py', 46374), ('bigscreen/main_bigscreen.py', 46727), ('ui/main_library.py', 46869), ('ui/main_lib_owned.py', 47697), ('ui/main_game_page.py', 47741), ('ui/main_game_sections.py', 48421), ('ui/main_game_layouts.py', 48702), ('ui/main_game_settings.py', 48913), ('ui/main_game_quality.py', 49024), ('ui/main_operations.py', 49189), ('ui/main_downloads.py', 50547), ('ui/main_dl_library.py', 51250), ('ui/main_game_update.py', 51429), ('ui/main_play.py', 51682), ('ui/main_steam.py', 52652), ('ui/main_steam_card.py', 52801), ('ui/main_steam_game.py', 53203), ('ui/launch_panel.py', 53329), ('ui/main_screen.py', 53418), ('update/main_update.py', 54099), ('ui/main_accounts_media.py', 54244), ('ui/main_stores.py', 55030), ('ui/main_shops.py', 56282), ('ui/main_shop_game.py', 56769), ('ui/install_dialog.py', 56948), ('ui/main_web.py', 57254), ('ui/main_pages.py', 57523), ('ui/main_dialogs.py', 58643), ('ui/main_settings_extra.py', 58689), ('ui/main_nav.py', 59253), ('ui/main_jobs.py', 59504), ('ui/main_editor.py', 60307), ('ui/main_shared.py', 60681), ('bigscreen/gamepad.py', 60996), ('ui/qt_run.py', 62224), ('update/runtime_update.py', 62403), ('update/web_helper.py', 62659), ('update/sync.py', 63198), ('library/shared_library.py', 63428), ('update/icons.py', 63844), ('update/launch.py', 64306)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

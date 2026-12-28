@@ -117,7 +117,8 @@ def game_layout(self, kind, B, v, title, name):
     sl.setSpacing(DS_SPACE[4])
     main_l = QtWidgets.QVBoxLayout()
     main_l.setSpacing(DS_SPACE[3])
-    if hub:  # لوحة معلومات: الاسم أعلى الصفحة، المعرض وتحته «العب» في وسطه، ثم التعريب؛ ومعلومات اللعبة في لوحة جانبية
+    pill = None
+    if hub:  # لوحة معلومات: الاسم أعلى الصفحة، المعرض وتحته «العب» في وسطه؛ والتعريب ومعلومات اللعبة في لوحة جانبية
         hd = QtWidgets.QVBoxLayout()
         hd.setSpacing(DS_SPACE[1])
         put(hd, "head")
@@ -134,11 +135,9 @@ def game_layout(self, kind, B, v, title, name):
         for k in ("play", "seg", "settings", "more"):
             put(pl, k)
         main_l.addWidget(pill, 0, Qt.AlignmentFlag.AlignHCenter)
-        if ar is not None:
-            main_l.addWidget(ar)
         for k in ("sample", "desc"):
             put(main_l, k)
-        for g in (info, links, ach):
+        for g in (ar, info, links, ach):  # التعريب بجانب المعرض: تحته كان يُقصّ أسفل النافذة، واللوحة فارغة بجانبه
             if g is not None:
                 sl.addWidget(g)
         two.addLayout(main_l, 1)  # المعرض في بداية السطر، واللوحة في آخره
@@ -166,6 +165,20 @@ def game_layout(self, kind, B, v, title, name):
         m = 48 if w >= 900 else 28
         v.setContentsMargins(m, 28, m, 40)
         wide = w >= 880
+        if play is not None:
+            play.ensurePolished()  # نص أطول من «العب» («ثبّت (نسخة ويندوز)») يوسّع زره ولا يُقصّ
+            play.setFixedWidth(max(220 if w >= 1080 else 180 if wide else 150, play.sizeHint().width()))
+        if pill is not None:
+            # شريط «العب» لا يضيق عن أزراره: إن لم يتسع بجانب اللوحة نزلت تحته، وإلا خرجت الصفحة عن النافذة
+            pill.layout().activate()
+            wide = wide and w - 2 * m - 320 - DS_SPACE[6] >= pill.sizeHint().width()
+            if not BIGMODE["on"]:  # الاسم فوق المعرض و«العب» تحته: كلاهما ظاهر بلا تمرير
+                B["stage"].set_max_h(min(620, max(240, self.height() - 290)))
+            if ar is not None:  # نافذة ضيقة: التعريب تحت «العب» مباشرة، لا بعد الوصف الطويل
+                to, at = (sl, 0) if wide else (main_l, main_l.indexOf(pill) + 1)
+                if to.indexOf(ar) < 0:
+                    (main_l if wide else sl).removeWidget(ar)
+                    to.insertWidget(at, ar)
         two.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight if wide else QtWidgets.QBoxLayout.Direction.TopToBottom)
         two.setSpacing(DS_SPACE[6] + DS_SPACE[3] if w >= 1080 else DS_SPACE[6] if wide else DS_SPACE[5])
         if wide:
@@ -173,9 +186,6 @@ def game_layout(self, kind, B, v, title, name):
         else:
             side.setMinimumWidth(0)
             side.setMaximumWidth(16777215)
-        if play is not None:
-            play.ensurePolished()  # نص أطول من «العب» («ثبّت (نسخة ويندوز)») يوسّع زره ولا يُقصّ
-            play.setFixedWidth(max(220 if w >= 1080 else 180 if wide else 150, play.sizeHint().width()))
         lg = "1" if len(name) * (1 if w >= 1080 else 1.3) > 40 else "0"  # الاسم الطويل: خط أصغر
         if title.property("long") != lg:
             title.setProperty("long", lg)

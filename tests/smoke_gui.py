@@ -2062,10 +2062,18 @@ def drive():
         assert w.game_play.isVisible() and w.gp["bar"].isVisible(), "قطع الصفحة ناقصة في شكل لوحة المعلومات"
         assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() > w.game_stage.mapTo(w, QtCore.QPoint(0, w.game_stage.height())).y(), \
             "لوحة المعلومات: «العب» تحت المعرض"
+        _gx = lambda x_: QtCore.QRect(x_.mapTo(w, QtCore.QPoint(0, 0)), x_.size())
+        assert _gx(w.gp["bar"]).top() < _gx(w.game_stage).bottom() and not _gx(w.gp["bar"]).intersects(_gx(w.game_stage)), \
+            "حالة التعريب بجانب المعرض، لا تحته حيث تُقصّ"
         shot(w, "game_page_hub")
         _sz0 = w.size()
         w.resize(820, 700)  # نافذة ضيقة: اللوحة تنزل تحت المعرض
         yield 300
+        _sc = next(x_ for x_ in w.findChildren(QtWidgets.QScrollArea) if x_.widget() and x_.widget().isAncestorOf(w.game_stage)
+                   and x_.isVisible())
+        assert _sc.widget().width() <= _sc.viewport().width(), "الصفحة أعرض من النافذة فتُقصّ البطاقة الجانبية"
+        assert _gx(w.gp["bar"]).top() > _gx(w.game_play).bottom(), "نافذة ضيقة: التعريب تحت «العب» مباشرة"
+        assert _gx(w.game_play).bottom() < w.height(), "«العب» مقصوص أسفل النافذة القصيرة"
         shot(w, "game_page_hub_narrow")
         w.resize(_sz0)
         _glc.setCurrentIndex(_glc.findData("bar"))

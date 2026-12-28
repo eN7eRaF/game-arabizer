@@ -10388,6 +10388,23 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertFalse(out["The castle gates are closed tonight."].startswith("محلي"))
         self.assertEqual(self.sent[0][0], "ollama")
 
+    def test_local_labels_report_progress(self):
+        """النموذج المحلي يأخذ دقائق لمئات الكلمات القصيرة، وكان الشريط بلا نسبة حتى ينتهي."""
+        APP._local_ctx_model = lambda: "gemma3:4b"
+        words = ["Blue %s Key" % w for w in ("Iron", "Gold", "Wood", "Stone", "Glass", "Bone", "Silk", "Salt", "Rust",
+                                             "Moon", "Sun", "Star", "Rain", "Snow", "Wind", "Fire")]
+        long = ["The castle gates are closed tonight, number %s." % w for w in ("one", "two", "three", "four")]
+        seen, at = [], []
+        llm = APP.Translator._llm
+        APP.Translator._llm = lambda tr, masked: (at.append(len(seen)), llm(tr, masked))[1]
+        out, errs = APP.Translator("google", source_lang="en").translate(words + long, lambda d, n: seen.append((d, n)))
+        self.assertEqual(errs, [])
+        self.assertGreater(len(at), 1)
+        self.assertGreater(at[1], 0, "لا نسبة قبل الدفعة المحلية الثانية")
+        self.assertEqual({n for _d, n in seen}, {20})
+        self.assertEqual([d for d, _n in seen], sorted(d for d, _n in seen), "النسبة لا ترجع للخلف")
+        self.assertEqual(seen[-1], (20, 20))
+
     def test_local_nonsense_for_a_label_is_not_kept(self):
         """Best Mom: النموذج المحلي أعاد للأسماء جملاً وكلمة واحدة لاسمين (Ava ← «أنتَ مُحَقّقٌ.»، Ed و Jasper ← «أمي»)،
         فحُفظت وصارت كل الشخصيات «أمي». ما لا يصلح ترجمةً لعنوان قصير يُترك لـ Google."""

@@ -592,6 +592,7 @@ def game_body_swap(self, scroll, body, fit, glow, before=None):
     if before is not None:
         before()
     scroll.setWidget(body)
+    scroll.viewport().installEventFilter(body)  # يتبع عرض النافذة (AmbientBody.eventFilter)، ويزول مع الصفحة
     try:
         body.resize(scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
         body.layout().activate()
