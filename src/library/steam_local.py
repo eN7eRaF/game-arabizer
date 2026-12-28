@@ -84,6 +84,12 @@ def steam_download_size(appid, info=None):
     return down, disk
 
 
+def steam_ach_icon(appid, name):
+    """ملف أيقونة الإنجاز في ذاكرة ستيم. اسمه بصمة SHA-1 لاسم الأيقونة كما في بيانات اللعبة (مع ‎.jpg‎)، لا الاسم نفسه."""
+    import hashlib
+    return _steam_cache("achievementscache", str(appid), hashlib.sha1(name.encode()).hexdigest()) if name else ""
+
+
 def steam_achievements(appid):
     """إنجازات اللعبة من ذاكرة ستيم: [{name, desc, hidden, done, t, icon}]، المفتوح أولاً (الأحدث قبله).
     [] إن لم يشغّلها اللاعب عبر ستيم لويندوز بعد، أو كانت بلا إنجازات."""
@@ -113,7 +119,7 @@ def steam_achievements(appid):
             ic = str(disp.get("icon" if done else "icon_gray") or "")
             out.append({"name": text("name"), "desc": text("desc"), "hidden": str(disp.get("hidden") or "0") == "1",
                         "done": done, "t": int((got.get("AchievementTimes") or {}).get(bit) or 0) if done else 0,
-                        "icon": _steam_cache("achievementscache", str(appid), os.path.splitext(ic)[0]) if ic else ""})
+                        "icon": steam_ach_icon(appid, ic)})
     return sorted(out, key=lambda a: (not a["done"], -a["t"]))
 
 

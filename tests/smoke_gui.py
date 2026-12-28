@@ -1920,8 +1920,12 @@ def drive():
         class _Tr:
             def translate(self, xs):
                 return {x: "معرّب " + x for x in xs}, 0
+        _aic = os.path.join(app_mod.CACHE_DIR, "ach_icon")  # بلا امتداد، كما يحفظها ستيم
+        _apm = QtGui.QPixmap(64, 64)
+        _apm.fill(QtGui.QColor("#3aa0ff"))
+        assert _apm.save(_aic, "JPG")
         app_mod.steam_achievements = lambda a_: [
-            {"name": "Thrifty Spender", "desc": "Obtained 10,000 gil.", "hidden": False, "done": True, "t": 1772026243, "icon": ""},
+            {"name": "Thrifty Spender", "desc": "Obtained 10,000 gil.", "hidden": False, "done": True, "t": 1772026243, "icon": _aic},
             {"name": "Secret", "desc": "Spoiler", "hidden": True, "done": False, "t": 0, "icon": ""}]
         app_mod.steamwin_installed = lambda: True
         app_mod.make_live_translator = lambda *a_: _Tr()
@@ -1930,6 +1934,8 @@ def drive():
             w.open_game(renpy)
             yield 200
             _b = next(b for b in w.game_body.findChildren(QtWidgets.QPushButton) if b.accessibleName() == "achAllBtn")
+            _ai = next(x for x in w.game_body.findChildren(QtWidgets.QLabel) if x.toolTip() == "Thrifty Spender")
+            assert _ai.pixmap().toImage().pixelColor(20, 20).blue() > 200, "أيقونة الإنجاز لا تظهر"
             shot(w, "ach_page")
             _b.click()
             _d = w.steam_dlg

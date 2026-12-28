@@ -4413,6 +4413,12 @@ class SteamForWindows(unittest.TestCase):
         self.assertEqual(APP.steam_download_size("1332010"), (5000, 6000))  # ويندوز فقط، بلا إضافة ولا لغة أخرى
         self.assertEqual(APP.steam_download_size("5"), (0, 0))
 
+    def test_achievement_icon_file_name(self):
+        """ستيم يسمّي ملف الأيقونة ببصمة SHA-1 لاسمها مع ‎.jpg‎ (زوج حقيقي من Koumajou Remilia)."""
+        self.assertEqual(APP.steam_ach_icon("1229880", "a9e7c63cca929e6b3d0b562e5e2ae7304c3bc9e1.jpg"),
+                         os.path.join(self.steam, "appcache", "achievementscache", "1229880", "6286f9a52b45714fbbb0f2d3d0e9b8044fd0ef03"))
+        self.assertEqual(APP.steam_ach_icon("1229880", ""), "")
+
     def test_achievements_from_steam_cache(self):
         folder = os.path.join(self.steam, "appcache", "stats")
         os.makedirs(folder)
@@ -4428,8 +4434,8 @@ class SteamForWindows(unittest.TestCase):
                 "data": -2147483647, "AchievementTimes": {"0": 100, "31": 200}}}}))  # البتّان 0 و31
             got = APP.steam_achievements("42")
             self.assertEqual([(a["name"], a["done"]) for a in got], [("Last", True), ("First", True), ("Second", False)])
-            self.assertTrue(got[0]["icon"].endswith(os.path.join("42", "aa")))
-            self.assertTrue(got[2]["icon"].endswith("bb") and got[2]["hidden"])
+            self.assertTrue(got[2]["hidden"])
+            self.assertNotEqual(got[0]["icon"], got[2]["icon"])  # المقفل بأيقونته الرمادية
             self.assertEqual(APP.steam_achievements("43"), [])
 
     def test_download_needs_steam_login(self):
