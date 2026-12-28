@@ -400,6 +400,7 @@ def steamwin_download(j, stop, progress=None, log=print):
     if not steamwin_logged_in():
         raise StoreError("LOGIN")
     dest, appid = j["dest"], str(j["id"])
+    steamwin_reconnect()
     changed = steamwin_queue_download(dest, appid, j.get("title") or appid, j.get("branch") or "", j.get("dlc_off") or ())
     logp = os.path.join(CACHE_DIR, "logs", "steamwin.log")
     if changed:  # مكتبة جديدة في libraryfolders.vdf: ستيم يقرؤها عند تشغيله فقط

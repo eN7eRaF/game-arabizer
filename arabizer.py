@@ -42,6 +42,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 
 PATCH_NOTES = [
     {"v": "5.163.1", "date": "2026-12-28", "items": [
+        "ألعاب WOLF RPG الحديثة (3.x) التي بياناتها في أرشيفات ‎.wolf‎ تُعرَّب الآن مباشرة، مثل Living With Sister: "
+        "Monochrome Fantasy من ستيم",
+        "فتح تطبيق ستيم على الجهاز كان يفصل ستيم الذي يشغّل ألعابك من البرنامج («ستيم بلا اتصال»): يعيد اتصاله الآن حين "
+        "تضغط «العب» أو تنزّل لعبة",
         "بطاقة ستيم على الماك: وجوه الأصدقاء لا تغطي كلمة «الأصدقاء»، وشارة الحالة بزوايا دائرية",
         "صفحة اللعبة: زر الخيارات (⋮) انتقل من وسط بطاقة المعلومات إلى جانب «إعدادات اللعبة»",
         "معلومات اللعبة: النوع بالعربية، وتاريخ الإصدار تاريخ حقيقي. كان يظهر لألعاب itch.io مثل «11 days ago» ولا يتغير",
@@ -10228,8 +10232,10 @@ def _dxa_head(path, n=48):
         return b""
 
 
-def wolf_v2_archive(path):
-    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+def wolf_archive_ok(path):
+    """هل نستطيع فك هذا الأرشيف ‎.wolf‎؟ من WOLF 2.x (رأسه يُفك بأحد مفاتيحها إلى «DX» الإصدار 5 أو 6) أو من 3.x."""
+    if wolf3_archive(path):
+        return True
     raw = _dxa_head(path)
     head = raw[:4]
     if len(head) < 4:
@@ -10284,9 +10290,11 @@ def _dxa_unpress(src):
 
 
 def dxa_read(path, names_only=False):
-    """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6). يعيد {المسار: بايتات} أو None.
+    """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6) أو 3.x (الإصدار 8). يعيد {المسار: بايتات} أو None.
     البنية كما في أداة WolfDec مفتوحة المصدر (مكتبة DXLib)."""
     import struct
+    if wolf3_archive(path):
+        return dxa8_read(path, names_only)
     with open(path, "rb") as fh:
         raw = fh.read()
     for key in _dxa_keys(raw):
@@ -10391,7 +10399,7 @@ def wolf_repack(root, log=print):
     arc = os.path.join(root, "Data.wolf")
     orig = os.path.join(root, BACKUP_DIR, "Data.wolf")
     if not os.path.isfile(orig):
-        if not (os.path.isfile(arc) and wolf_v2_archive(arc)):
+        if not (os.path.isfile(arc) and wolf_archive_ok(arc)):
             return 0
         _backup_once(root, arc)
     if not os.path.isfile(orig) or not os.path.isdir(os.path.join(root, "Data", "BasicData")):
@@ -10465,7 +10473,7 @@ def wolf_original_bytes(root, rel):
                 _WOLF_ARC_MEMO.clear()  # أرشيف واحد في الذاكرة (قد يكون مئات الميغابايت)
                 try:
                     _WOLF_ARC_MEMO[mk] = {k.replace("\\", "/").lower(): v for k, v in (dxa_read(a) or {}).items()} \
-                        if wolf_v2_archive(a) else {}
+                        if wolf_archive_ok(a) else {}
                 except Exception:  # noqa
                     _WOLF_ARC_MEMO[mk] = {}
             data = _WOLF_ARC_MEMO[mk].get(key.lower())
@@ -10481,13 +10489,13 @@ def wolf_files(f):
     if not os.path.isfile(gd):
         arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
         v2 = [a for a in arcs if os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS + ("Data",)
-              and wolf_v2_archive(a)]
+              and wolf_archive_ok(a) and not wolf3_whole(a)]
         if any(os.path.basename(a).lower() in ("basicdata.wolf", "data.wolf") for a in v2):
             # WOLF 2.x (Sister Travel، Leanna): نفك أرشيفي النصوص عند التعريب، والنصوص Shift-JIS بحروف بديلة للعربية
             return wolf2_plan(f, v2), ""
         if arcs:
-            return None, ("بيانات هذه اللعبة مضغوطة في أرشيفات ‎.wolf‎؛ فكّها أولاً بأداة مثل WolfDec "
-                          "ثم اختر مجلد اللعبة من جديد.")
+            return None, ("بيانات هذه اللعبة في أرشيفات ‎.wolf‎ لا يستطيع البرنامج فتحها. شغّل لها «ترجمة الشاشة»: "
+                          "تعرض العربية فوق اللعبة أثناء اللعب.")
         return None, "لم أجد Data/BasicData/Game.dat."
     head = open(gd, "rb").read(16)
     if head[:6] != WOLF_MAGIC:
@@ -10576,7 +10584,7 @@ def wolf2_unpack(root, log=print):
             [(root, "Data")]:
         a = os.path.join(d, stem + ".wolf")
         out = os.path.join(root, "Data") if stem == "Data" else os.path.join(root, "Data", stem)
-        if not os.path.isfile(a) or not wolf_v2_archive(a):
+        if not os.path.isfile(a) or not wolf_archive_ok(a) or wolf3_whole(a):
             continue
         files = dxa_read(a)
         if not files:
@@ -10740,6 +10748,146 @@ def install_wolf_font(info, log=print):
     return True
 
 
+# ---------------- أرشيفات WOLF RPG Editor 3.x ‎(.wolf بصيغة DXLib الإصدار 8)‎ ----------------
+# البنية كما في مكتبة DXLib وأداة UberWolf ‎(MIT، Sinflower)‎: رأس 64 بايتاً واضح، ثم جداول الأسماء والملفات مضغوطة
+# ‎(Huffman ثم LZ)‎، ولكل ملف مفتاح XOR من كلمة المحرك واسم الملف. الكلمات هنا ثابتة في المحرك نفسه لكل ألعابه.
+# الألعاب التي وضع لها مطوّرها كلمة خاصة ‎(WOLF Pro)‎ لا نفتحها: لها «ترجمة الشاشة».
+_WOLF3_WORDS = {
+    0x12C: bytes.fromhex("0F53E13E8EB54191521655AE34C98F79592F596B95199B1B359A2FDEC97C1296C314B50F53E13E8E"),  # 3.00
+    0x13A: bytes.fromhex("31F90136A3E38D3C7BC37D25AD6328191BF78E6CC4E5E27682EA4FED61DAE0445BB6463B06D5CEB67858D07C82"),  # 3.14
+}
+
+
+def _dxa8_key(word):
+    """مفتاح 7 بايتات: CRC32 للحروف الزوجية ثم الفردية من الكلمة."""
+    import zlib
+    return zlib.crc32(word[::2]).to_bytes(4, "little") + zlib.crc32(word[1::2]).to_bytes(4, "little")[:3]
+
+
+def _dxa8_xor(data, key, pos):
+    pos %= len(key)
+    n = len(data)
+    ks = (key[pos:] + key * (n // len(key) + 2))[:n]
+    return (int.from_bytes(data, "little") ^ int.from_bytes(ks, "little")).to_bytes(n, "little")
+
+
+def _dxa_unhuffman(src):
+    """فك Huffman كما تكتبه DXLib: الحجمان، ثم فروق أوزان البايتات الـ256، ثم البتات (الأدنى أولاً داخل كل بايت)."""
+    pos = 0
+
+    def bits(n):  # رأس البيانات: البت الأعلى أولاً
+        nonlocal pos
+        end = pos + n
+        v = int.from_bytes(src[pos >> 3:(end + 7) >> 3], "big") >> (-end & 7) & ((1 << n) - 1)
+        pos = end
+        return v
+    size = bits(bits(6) + 1)
+    bits(bits(6) + 1)
+    weight = []
+    for _i in range(256):
+        n, minus = (bits(3) + 1) * 2, bits(1)
+        d = bits(n)
+        weight.append(((weight[-1] if weight else 0) + (-d if minus and weight else d)) & 0xFFFF)
+    child, alive = [None] * 256, list(range(256))
+    while len(alive) > 1:
+        a = b = -1  # الأقل وزناً ثم الذي يليه، والأسبق عند التساوي (كما يبنيها الضاغط)
+        for i in alive:
+            if a < 0 or weight[a] > weight[i]:
+                a, b = i, a
+            elif b < 0 or weight[b] > weight[i]:
+                b = i
+        weight.append(weight[a] + weight[b])
+        child.append((a, b))
+        alive = [i for i in alive if i != a and i != b] + [len(child) - 1]
+    root, out, node = len(child) - 1, bytearray(), len(child) - 1
+    for byte in memoryview(src)[(pos + 7) >> 3:]:
+        for _b in range(8):
+            node = child[node][byte & 1]
+            byte >>= 1
+            if node < 256:
+                out.append(node)
+                if len(out) == size:
+                    return bytes(out)
+                node = root
+    if len(out) != size:
+        raise ValueError("أرشيف WOLF: بيانات Huffman ناقصة")
+    return bytes(out)
+
+
+def wolf3_archive(path):
+    """هل نستطيع فك هذا الأرشيف؟ (DXLib الإصدار 8 بكلمة معروفة للمحرك)"""
+    h = _dxa_head(path, 64)
+    return len(h) == 64 and h[:4] == b"DX\x08\x00" and int.from_bytes(h[46:48], "little") in _WOLF3_WORDS
+
+
+def wolf3_whole(path):
+    """أرشيف 3.x واحد لكل البيانات ‎(Data.wolf)‎: لا نكتب هذه الصيغة، واللعبة لا تقرأ غيره. لا يُعرَّب من ملفاته."""
+    return os.path.basename(path).lower() == "data.wolf" and wolf3_archive(path)
+
+
+def dxa8_read(path, names_only=False):
+    """يفك أرشيف WOLF 3.x: ‎{المسار: بايتات}‎، أو None إن كانت كلمته غير معروفة."""
+    import struct
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if raw[:4] != b"DX\x08\x00" or len(raw) < 64:
+        return None
+    _hd, _v, hsize, dstart, ntab, ftab, dtab, _cp, flags, hkb = struct.unpack_from("<HHIQQQQIIB", raw, 0)
+    word = _WOLF3_WORDS.get(flags >> 16)
+    if word is None:
+        return None
+    nokey, none = bool(flags & 1), 0xFFFFFFFFFFFFFFFF
+
+    def plain(data, key, at):
+        return data if nokey else _dxa8_xor(data, key, at)
+    if flags & 2:
+        hb = plain(raw[ntab:ntab + hsize], _dxa8_key(word), 0)
+    else:
+        hb = _dxa_unpress(_dxa_unhuffman(plain(raw[ntab:], _dxa8_key(word), 0)))
+    if len(hb) != hsize:
+        raise ValueError("أرشيف WOLF: جدول الملفات غير سليم")
+    kb = hkb * 1024
+    files = {}
+
+    def cstr(i):
+        return hb[i:hb.index(b"\0", i)]
+
+    def names(a):
+        """(الاسم بحروف كبيرة كما يدخل في المفتاح، الاسم الأصلي)"""
+        up = cstr(a + 4)
+        return up, cstr(a + 4 + struct.unpack_from("<H", hb, a)[0] * 4) or up
+
+    def content(off, size, press, huff, key):
+        body = press if press != none else size  # ما بعد فك Huffman
+        if huff == none:
+            data = plain(raw[off:off + body], key, size)
+        else:
+            data = _dxa_unhuffman(plain(raw[off:off + huff], key, size))
+            if hkb != 0xFF and body > kb * 2:  # Huffman لأول الملف وآخره فقط، والوسط كما هو
+                mid = plain(raw[off + huff:off + huff + body - kb * 2], key, size + huff)
+                data = data[:kb] + mid + data[kb:]
+        return _dxa_unpress(data) if press != none else data
+
+    def walk(daddr, pre, tail, depth=0):
+        if depth > 32:
+            raise ValueError("أرشيف WOLF: مجلدات متداخلة بلا نهاية")
+        _da, _pa, num, fha = struct.unpack_from("<QQQQ", hb, dtab + daddr)
+        for i in range(num):
+            na, attr, da, size, press, huff = struct.unpack_from("<QQ24xQQQQ", hb, ftab + fha + i * 72)
+            up, nm = names(na)
+            rel = pre + nm.decode("cp932", "replace")
+            if attr & 0x10:
+                walk(da, rel + "/", up + tail, depth + 1)
+                continue
+            if names_only:
+                files[rel] = None
+                continue
+            data = content(dstart + da, size, press, huff, _dxa8_key(word + up + tail)) if size else b""
+            if len(data) != size:
+                raise ValueError("أرشيف WOLF: حجم %s غير صحيح" % rel)
+            files[rel] = data
+    walk(0, "", b"")
+    return files
 # ---------- Godot: أرشيف ‎.pck‎ (منفصل أو مدمج في الملف التنفيذي) ----------
 GODOT_TEXT_EXT = (".json", ".csv", ".tscn", ".tres", ".dtl", ".dialogue")
 
@@ -31490,6 +31638,7 @@ def steamwin_download(j, stop, progress=None, log=print):
     if not steamwin_logged_in():
         raise StoreError("LOGIN")
     dest, appid = j["dest"], str(j["id"])
+    steamwin_reconnect()
     changed = steamwin_queue_download(dest, appid, j.get("title") or appid, j.get("branch") or "", j.get("dlc_off") or ())
     logp = os.path.join(CACHE_DIR, "logs", "steamwin.log")
     if changed:  # مكتبة جديدة في libraryfolders.vdf: ستيم يقرؤها عند تشغيله فقط
@@ -32057,6 +32206,23 @@ def steamwin_session():
     return key, STEAM_STATES[key]
 
 
+def steamwin_kicked():
+    """فتح اللاعب تطبيق ستيم على الجهاز نفسه، ففصل خادم ستيم حسابه من النسخة المخفية ‎(Session Replaced)‎. وهي لا تعود
+    وحدها أبداً («not auto reconnecting»)."""
+    if steamwin_session()[0] != "offline":
+        return False
+    last = [x for x in _steamwin_log_read("connection_log.txt", tail=8192).splitlines() if "ConnectionDisconnected(" in x]
+    return bool(last) and "Session Replaced" in last[-1]
+
+
+def steamwin_reconnect():
+    """قبل تشغيل لعبة أو تنزيلها: النسخة المفصولة تُغلق ليبدأ ستيم ويدخل من جديد. لا تُغلق ولعبة تعمل عبرها."""
+    if not steamwin_kicked() or steamwin_game_open():
+        return False
+    steamwin_shutdown()
+    return True
+
+
 def steam_launch_progress(console_new, appid):
     """أين وصل تشغيل اللعبة، مما كتبه ستيم في console_log منذ أُرسل الأمر: («waiting»، "") لم يصله الأمر بعد،
     («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها."""
@@ -32088,6 +32254,7 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
     كلها stuck ثانية. cancelled() صحيحة ← يُغلق ستيم (وإلا نفّذ الأمر المرسل لاحقاً) ويعيد None.
     RuntimeError إن رفض ستيم تشغيل اللعبة، أو لم يصله الأمر خلال patience ثانية."""
     appid = str(appid)
+    steamwin_reconnect()
     if not steamwin_registered(appid):
         steamwin_shutdown()
         steamwin_adopt(root, appid)
@@ -64097,7 +64264,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 545), ('core/telemetry.py', 828), ('core/safe_archive.py', 1084), ('core/arabic_text.py', 1231), ('engines/formats_basic.py', 1712), ('engines/renpy_qsp_formats.py', 2236), ('engines/rgss_formats.py', 2976), ('engines/twine_tyrano_godot_formats.py', 4191), ('engines/more_engines.py', 4580), ('engines/web_story.py', 5385), ('engines/gamemaker.py', 5610), ('engines/system4.py', 6190), ('engines/electron_js.py', 6629), ('engines/pgmmv.py', 7115), ('translation/translator.py', 7455), ('engines/presets_detect.py', 8497), ('engines/html_unreal_wolf.py', 9021), ('engines/godot_kirikiri.py', 10743), ('engines/artemis.py', 11601), ('engines/libgdx_java.py', 11927), ('platform/install_patches.py', 12614), ('engines/unity_infile.py', 13859), ('engines/fonts_live_hooks.py', 15850), ('engines/ue4ss_vtable_427.py', 17968), ('engines/ue4ss_compat.py', 18610), ('engines/ue_live_fonts.py', 18729), ('engines/ue_live_edit.py', 18972), ('engines/renpy_runtime.py', 19230), ('engines/renpy_web.py', 20316), ('translation/original_mode.py', 20420), ('translation/names_live_server.py', 20599), ('translation/controller.py', 21351), ('library/library.py', 22461), ('library/covers_sgdb.py', 23484), ('library/youtube.py', 24638), ('library/versions_discovery.py', 24780), ('library/stores.py', 25380), ('library/steam_agent.py', 26628), ('library/storage.py', 26849), ('library/downloads.py', 27041), ('library/steamcmd.py', 27700), ('library/dl_engine.py', 28020), ('library/game_versions.py', 28455), ('library/shops.py', 28633), ('runners/wine_nwjs.py', 29210), ('runners/rpgm_plugin_names.py', 30210), ('runners/wine_packages.py', 30317), ('runners/graphics.py', 30805), ('runners/wine_base.py', 30974), ('runners/steam_windows.py', 31092), ('runners/steam_library.py', 31808), ('runners/steam_verify.py', 31923), ('runners/steam_session.py', 31979), ('library/steam_profile.py', 32186), ('library/steam_local.py', 32403), ('library/install_options.py', 32559), ('library/steam_uninstall.py', 32767), ('runners/qsp_mkxp.py', 32859), ('runners/godot_runner.py', 34206), ('runners/love_nw_runner.py', 34348), ('runners/electron_runner.py', 34529), ('support/reports.py', 34695), ('support/fd_watch.py', 35510), ('launch/plan.py', 35598), ('launch/needs.py', 35822), ('launch/session.py', 35880), ('launch/profile.py', 35954), ('launch/fallback.py', 36067), ('engines/renpy_sdk_xunity.py', 36105), ('translation/arabize_game.py', 36555), ('screen/screen_core.py', 37050), ('ui/cli.py', 39271), ('ui/tk_gui.py', 39341), ('ui/design_tokens.py', 39906), ('ui/nav_map.py', 39955), ('ui/qt_config.py', 39986), ('ui/qt_start.py', 40535), ('ui/widgets_basic.py', 40724), ('ui/widgets_pages.py', 42801), ('ui/widgets_dl.py', 44704), ('ui/widgets_steam.py', 44796), ('bigscreen/big_shelf.py', 44954), ('ui/screen_overlay.py', 45272), ('ui/web_portal.py', 46131), ('ui/main_window.py', 46182), ('bigscreen/main_bigscreen.py', 46535), ('ui/main_library.py', 46677), ('ui/main_lib_owned.py', 47503), ('ui/main_game_page.py', 47547), ('ui/main_game_sections.py', 48226), ('ui/main_game_layouts.py', 48507), ('ui/main_game_settings.py', 48708), ('ui/main_game_quality.py', 48819), ('ui/main_operations.py', 48984), ('ui/main_downloads.py', 50342), ('ui/main_dl_library.py', 51045), ('ui/main_game_update.py', 51224), ('ui/main_play.py', 51477), ('ui/main_steam.py', 52447), ('ui/main_steam_card.py', 52596), ('ui/main_steam_game.py', 52998), ('ui/launch_panel.py', 53124), ('ui/main_screen.py', 53213), ('update/main_update.py', 53894), ('ui/main_accounts_media.py', 54039), ('ui/main_stores.py', 54825), ('ui/main_shops.py', 56077), ('ui/main_shop_game.py', 56564), ('ui/install_dialog.py', 56743), ('ui/main_web.py', 57049), ('ui/main_pages.py', 57318), ('ui/main_dialogs.py', 58438), ('ui/main_settings_extra.py', 58484), ('ui/main_nav.py', 59048), ('ui/main_jobs.py', 59299), ('ui/main_editor.py', 60102), ('ui/main_shared.py', 60476), ('bigscreen/gamepad.py', 60791), ('ui/qt_run.py', 62019), ('update/runtime_update.py', 62198), ('update/web_helper.py', 62454), ('update/sync.py', 62993), ('library/shared_library.py', 63223), ('update/icons.py', 63639), ('update/launch.py', 64101)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 549), ('core/telemetry.py', 832), ('core/safe_archive.py', 1088), ('core/arabic_text.py', 1235), ('engines/formats_basic.py', 1716), ('engines/renpy_qsp_formats.py', 2240), ('engines/rgss_formats.py', 2980), ('engines/twine_tyrano_godot_formats.py', 4195), ('engines/more_engines.py', 4584), ('engines/web_story.py', 5389), ('engines/gamemaker.py', 5614), ('engines/system4.py', 6194), ('engines/electron_js.py', 6633), ('engines/pgmmv.py', 7119), ('translation/translator.py', 7459), ('engines/presets_detect.py', 8501), ('engines/html_unreal_wolf.py', 9025), ('engines/wolf_archive3.py', 10751), ('engines/godot_kirikiri.py', 10891), ('engines/artemis.py', 11749), ('engines/libgdx_java.py', 12075), ('platform/install_patches.py', 12762), ('engines/unity_infile.py', 14007), ('engines/fonts_live_hooks.py', 15998), ('engines/ue4ss_vtable_427.py', 18116), ('engines/ue4ss_compat.py', 18758), ('engines/ue_live_fonts.py', 18877), ('engines/ue_live_edit.py', 19120), ('engines/renpy_runtime.py', 19378), ('engines/renpy_web.py', 20464), ('translation/original_mode.py', 20568), ('translation/names_live_server.py', 20747), ('translation/controller.py', 21499), ('library/library.py', 22609), ('library/covers_sgdb.py', 23632), ('library/youtube.py', 24786), ('library/versions_discovery.py', 24928), ('library/stores.py', 25528), ('library/steam_agent.py', 26776), ('library/storage.py', 26997), ('library/downloads.py', 27189), ('library/steamcmd.py', 27848), ('library/dl_engine.py', 28168), ('library/game_versions.py', 28603), ('library/shops.py', 28781), ('runners/wine_nwjs.py', 29358), ('runners/rpgm_plugin_names.py', 30358), ('runners/wine_packages.py', 30465), ('runners/graphics.py', 30953), ('runners/wine_base.py', 31122), ('runners/steam_windows.py', 31240), ('runners/steam_library.py', 31957), ('runners/steam_verify.py', 32072), ('runners/steam_session.py', 32128), ('library/steam_profile.py', 32353), ('library/steam_local.py', 32570), ('library/install_options.py', 32726), ('library/steam_uninstall.py', 32934), ('runners/qsp_mkxp.py', 33026), ('runners/godot_runner.py', 34373), ('runners/love_nw_runner.py', 34515), ('runners/electron_runner.py', 34696), ('support/reports.py', 34862), ('support/fd_watch.py', 35677), ('launch/plan.py', 35765), ('launch/needs.py', 35989), ('launch/session.py', 36047), ('launch/profile.py', 36121), ('launch/fallback.py', 36234), ('engines/renpy_sdk_xunity.py', 36272), ('translation/arabize_game.py', 36722), ('screen/screen_core.py', 37217), ('ui/cli.py', 39438), ('ui/tk_gui.py', 39508), ('ui/design_tokens.py', 40073), ('ui/nav_map.py', 40122), ('ui/qt_config.py', 40153), ('ui/qt_start.py', 40702), ('ui/widgets_basic.py', 40891), ('ui/widgets_pages.py', 42968), ('ui/widgets_dl.py', 44871), ('ui/widgets_steam.py', 44963), ('bigscreen/big_shelf.py', 45121), ('ui/screen_overlay.py', 45439), ('ui/web_portal.py', 46298), ('ui/main_window.py', 46349), ('bigscreen/main_bigscreen.py', 46702), ('ui/main_library.py', 46844), ('ui/main_lib_owned.py', 47670), ('ui/main_game_page.py', 47714), ('ui/main_game_sections.py', 48393), ('ui/main_game_layouts.py', 48674), ('ui/main_game_settings.py', 48875), ('ui/main_game_quality.py', 48986), ('ui/main_operations.py', 49151), ('ui/main_downloads.py', 50509), ('ui/main_dl_library.py', 51212), ('ui/main_game_update.py', 51391), ('ui/main_play.py', 51644), ('ui/main_steam.py', 52614), ('ui/main_steam_card.py', 52763), ('ui/main_steam_game.py', 53165), ('ui/launch_panel.py', 53291), ('ui/main_screen.py', 53380), ('update/main_update.py', 54061), ('ui/main_accounts_media.py', 54206), ('ui/main_stores.py', 54992), ('ui/main_shops.py', 56244), ('ui/main_shop_game.py', 56731), ('ui/install_dialog.py', 56910), ('ui/main_web.py', 57216), ('ui/main_pages.py', 57485), ('ui/main_dialogs.py', 58605), ('ui/main_settings_extra.py', 58651), ('ui/main_nav.py', 59215), ('ui/main_jobs.py', 59466), ('ui/main_editor.py', 60269), ('ui/main_shared.py', 60643), ('bigscreen/gamepad.py', 60958), ('ui/qt_run.py', 62186), ('update/runtime_update.py', 62365), ('update/web_helper.py', 62621), ('update/sync.py', 63160), ('library/shared_library.py', 63390), ('update/icons.py', 63806), ('update/launch.py', 64268)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

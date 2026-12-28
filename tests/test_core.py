@@ -4216,6 +4216,7 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
                 mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
                 mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
+                mock.patch.object(APP, "steamwin_reconnect", lambda: False), \
                 fake_sleep(sleep):
             out = APP.steamwin_download({"id": "698780", "title": "DDLC", "dest": dest}, lambda: False,
                                         lambda a, b: seen.append((a, b)))
@@ -4297,6 +4298,7 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
                 mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None), \
                 mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
+                mock.patch.object(APP, "steamwin_reconnect", lambda: False), \
                 mock.patch.object(APP, "steamwin_staged", lambda appid: staged[0]), \
                 fake_sleep(sleep):
             APP.steamwin_download({"id": "2701660", "title": "DQ3", "dest": dest}, lambda: False,
@@ -9302,7 +9304,7 @@ class WolfV2Archive(unittest.TestCase):
             f.write(self._dxa({"Game.dat": self._gamedat(), "CommonEvent.dat": b"", "test.txt": b""}, press=("test.txt",)))
         with open(os.path.join(g, "MapData.wolf"), "wb") as f:
             f.write(self._dxa({"Map001.mps": self._map(msg)}))
-        self.assertTrue(APP.wolf_v2_archive(os.path.join(g, "BasicData.wolf")))
+        self.assertTrue(APP.wolf_archive_ok(os.path.join(g, "BasicData.wolf")))
         files = APP.dxa_read(os.path.join(g, "BasicData.wolf"))
         self.assertEqual(files["test.txt"], b"ABCDEFGHABCDEFGH")  # فك الضغط
         self.assertEqual(files["Game.dat"], self._gamedat())
@@ -9449,7 +9451,7 @@ class WolfV2Archive(unittest.TestCase):
             f.write(self._dxa({"BasicData/Game.dat": self._gamedat(), "BasicData/CommonEvent.dat": b"",
                                "MapData/Map001.mps": self._map(b"Where am I right now?"),
                                "Picture/cg.png": b"\x89PNG"}, key=key))
-        self.assertTrue(APP.wolf_v2_archive(os.path.join(g, "Data.wolf")))
+        self.assertTrue(APP.wolf_archive_ok(os.path.join(g, "Data.wolf")))
         info = APP.detect_game(g)
         self.assertEqual(info["engine"], "wolf")
         self.assertEqual(info["note"], "")
@@ -9503,8 +9505,101 @@ class WolfV2Archive(unittest.TestCase):
         os.makedirs(g2, exist_ok=True)
         with open(os.path.join(g2, "BasicData.wolf"), "wb") as f:
             f.write(b"\x11\x22\x33\x44" + b"\x00" * 60)
-        self.assertFalse(APP.wolf_v2_archive(os.path.join(g2, "BasicData.wolf")))
-        self.assertIn("WolfDec", APP.wolf_files(g2)[1])
+        self.assertFalse(APP.wolf_archive_ok(os.path.join(g2, "BasicData.wolf")))
+        self.assertIn("ترجمة الشاشة", APP.wolf_files(g2)[1])
+
+
+class Wolf3Archives(unittest.TestCase):
+    """أرشيفات WOLF 3.14 (DXLib 8): تقرير Living With Sister من ستيم، 2026-12-28. ملفاتها الحقيقية: 5990 نصاً."""
+    NONE = 0xFFFFFFFFFFFFFFFF
+
+    @staticmethod
+    def _huff(data):
+        """ضاغط Huffman بصيغة DXLib (أوزان بفرق 16 بت)."""
+        w = [data.count(bytes([i])) for i in range(256)]
+        out = "".join(format(x, "06b") + format(n, "0%db" % (x + 1)) for x, n in ((31, len(data)), (31, 0)))
+        for i, x in enumerate(w):
+            d = x - (w[i - 1] if i else 0)
+            out += "111" + ("1" if d < 0 else "0") + format(abs(d), "016b")
+        head = int(out.ljust((len(out) + 7) // 8 * 8, "0"), 2).to_bytes((len(out) + 7) // 8, "big")
+        nodes, code = [(x, i, [i]) for i, x in enumerate(w)], [""] * 256
+        while len(nodes) > 1:
+            nodes.sort(key=lambda t: t[:2])
+            a, b = nodes[:2]
+            for bit, side in (("0", a), ("1", b)):
+                for i in side[2]:
+                    code[i] = bit + code[i]
+            nodes = nodes[2:] + [(a[0] + b[0], 256 + 256 - len(nodes), a[2] + b[2])]
+        bits = "".join(code[c] for c in data)
+        return head + bytes(int(bits[i:i + 8][::-1], 2) for i in range(0, len(bits), 8))
+
+    def _archive(self, files, ver=0x13A, sub="Sub"):
+        import struct
+        word, kb = APP._WOLF3_WORDS.get(ver, b"unknown word"), 12
+        names, nat, body, heads = bytearray(), {}, bytearray(), {}
+
+        def name(n):
+            if n not in nat:
+                nat[n] = len(names)
+                r = n.encode("cp932")
+                ln = (len(r) + 4) // 4
+                names.extend(struct.pack("<HH", ln, 0) + r.upper().ljust(ln * 4, b"\0") + r.ljust(ln * 4, b"\0"))
+            return nat[n]
+        name("")
+        name(sub)
+        for path, data in files.items():
+            d, _, n = path.rpartition("/")
+            key = APP._dxa8_key(word + n.encode("cp932").upper() + (d.encode("cp932").upper() if d else b""))
+            mid = b""
+            src = data
+            if len(data) > kb * 2048:
+                src, mid = data[:kb * 1024] + data[-kb * 1024:], data[kb * 1024:-kb * 1024]
+            h = self._huff(src)
+            heads.setdefault(d, []).append(struct.pack("<QQ24xQQQQ", name(n), 0x20, len(body), len(data), self.NONE, len(h)))
+            body += APP._dxa8_xor(h, key, len(data)) + APP._dxa8_xor(mid, key, len(data) + len(h))
+        top = heads.get("", [])
+        nroot = len(top) + 1
+        ft = struct.pack("<QQ24xQQQQ", 0, 0x10, 0, 0, self.NONE, self.NONE) + b"".join(top) + \
+            struct.pack("<QQ24xQQQQ", nat[sub], 0x10, 32, 0, self.NONE, self.NONE) + b"".join(heads.get(sub, []))
+        dt = struct.pack("<QQQQ", 0, self.NONE, nroot, 72) + \
+            struct.pack("<QQQQ", 72 * nroot, 0, len(heads.get(sub, [])), 72 * (nroot + 1))
+        hb = bytes(names) + ft + dt
+        head = struct.pack("<HHIQQQQIIB15x", 0x5844, 8, len(hb), 64, 64 + len(body), len(names), len(names) + len(ft), 932,
+                           ver << 16 | 2, kb)
+        return head + bytes(body) + APP._dxa8_xor(hb, APP._dxa8_key(word), 0)
+
+    def test_read(self):
+        big = bytes((i * i >> 3) & 0xFF for i in range(60000))
+        files = {"Game.dat": b"WOLF" * 40, "ゲーム.txt": "نص".encode("utf-8") * 9, "Sub/Map.mps": big}
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "BasicData.wolf")
+            with open(p, "wb") as f:
+                f.write(self._archive(files))
+            self.assertTrue(APP.wolf_archive_ok(p))
+            self.assertEqual(APP.dxa_read(p), files)
+            self.assertEqual(sorted(APP.dxa_read(p, names_only=True)), sorted(files))
+            whole = os.path.join(d, "Data.wolf")  # أرشيف واحد لكل شيء: لا نكتب صيغته، فلا نعد بتعريبه
+            os.replace(p, whole)
+            self.assertTrue(APP.wolf3_whole(whole))
+            self.assertIsNone(APP.wolf_files(d)[0])
+            with open(p, "wb") as f:  # كلمة خاصة بالمطوّر
+                f.write(self._archive(files, ver=1000))
+            self.assertFalse(APP.wolf_archive_ok(p))
+
+
+class SteamKicked(unittest.TestCase):
+    def test_reconnects_only_when_replaced(self):
+        """جهاز المستخدم: فتح تطبيق ستيم فصل النسخة المخفية، وبقيت «بلا اتصال»."""
+        gone = "[t] [Logged Off, 4, 0] [U:1:1] ConnectionDisconnected('x') : '%s' (1.1.1.1:1, WebSocket)\n"
+        for why, state, game, want in (("Session Replaced", "offline", False, True), ("Session Replaced", "ready", False, False),
+                                       ("Session Replaced", "offline", True, False), ("Timeout", "offline", False, False)):
+            shut = []
+            with mock.patch.object(APP, "steamwin_session", lambda: (state, "")), \
+                    mock.patch.object(APP, "_steamwin_log_read", lambda *a, **k: gone % why), \
+                    mock.patch.object(APP, "steamwin_game_open", lambda: game), \
+                    mock.patch.object(APP, "steamwin_shutdown", lambda: shut.append(1)):
+                self.assertEqual(APP.steamwin_reconnect(), want, why)
+            self.assertEqual(bool(shut), want)
 
 
 class GameVersionsUpdate(unittest.TestCase):
