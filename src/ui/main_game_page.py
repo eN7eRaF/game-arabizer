@@ -515,7 +515,7 @@ def open_game_build(self, p):
     prov = PROVIDER_SPECS.get(e.get("tr_provider") or cfg.get("provider", "google"), {}).get("name", "")
     pt_, ago_ = fmt_playtime(e.get("playtime")), fmt_ago(e.get("last_played"))
     facts = [(k_, str(x_)) for k_, x_ in (
-        ("النوع", (media or {}).get("genres")), ("المطوّر", (media or {}).get("dev")),
+        ("النوع", genres_ar((media or {}).get("genres"))), ("المطوّر", (media or {}).get("dev")),
         ("الناشر", (media or {}).get("pub")), ("تاريخ الإصدار", (media or {}).get("date")),
         ("المحرك", eng + ((" " + ver) if ver else ""))) if x_]
     cloud_ = steamwin_cloud_state(e["appid"]) if e.get("steamcmd") and e.get("appid") and steamwin_installed() else None
@@ -535,9 +535,9 @@ def open_game_build(self, p):
             B["ach"] = ach
     except Exception as ex:  # noqa — بيانات ستيم المحفوظة لا تمنع فتح الصفحة
         print("achievements:", ex)
-    more = button(" خيارات", "quiet", None, "إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # كلمة واحدة، والتفصيل في القائمة
+    more = button("", "pillIcon", None, "خيارات: إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # بجانب «إعدادات اللعبة»
     more.setAccessibleName("gameMoreBtn")
-    more.setIcon(make_icon("dots", colors["muted"], 18))
+    more.setIcon(make_icon("dots", colors["text"], 18))
     more.clicked.connect(lambda *_: self.build_game_menu(p, lib_get(p) or e).popup(
         more.mapToGlobal(QtCore.QPoint(0, more.height() + 4))))
     B["more"] = more

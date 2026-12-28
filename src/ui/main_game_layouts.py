@@ -100,12 +100,12 @@ def game_layout(self, kind, B, v, title, name):
         put(hd, "head")
         put(hd, "parts")
         row.addLayout(hd, 1)
-        for k in ("seg", "settings", "play"):
+        for k in ("seg", "settings", "more", "play"):
             put(row, k, 0, Qt.AlignmentFlag.AlignBottom)
         return row
     hub = kind == "hub"
     ar = group("التعريب", ("status", "abtn", "tools", "mid"), True)
-    info = group("معلومات اللعبة" if hub else B.get("info_title") or "التشغيل والمعلومات", ("details", "more"), True)
+    info = group("معلومات اللعبة" if hub else B.get("info_title") or "التشغيل والمعلومات", ("details",), True)
     links = group("روابط التنزيل", ("links",), True)
     dl = group("التنزيل", ("dl",), True)
     ach = group("إنجازات ستيم", ("ach",), True)
@@ -131,7 +131,7 @@ def game_layout(self, kind, B, v, title, name):
         pl = QtWidgets.QHBoxLayout(pill)
         pl.setContentsMargins(DS_SPACE[1], DS_SPACE[1], DS_SPACE[1], DS_SPACE[1])
         pl.setSpacing(DS_SPACE[1])
-        for k in ("play", "seg", "settings"):
+        for k in ("play", "seg", "settings", "more"):
             put(pl, k)
         main_l.addWidget(pill, 0, Qt.AlignmentFlag.AlignHCenter)
         if ar is not None:

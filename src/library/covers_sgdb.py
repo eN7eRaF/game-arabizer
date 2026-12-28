@@ -404,7 +404,8 @@ def _itch_page(url):
                            "thumb": "https://img.youtube.com/vi/%s/hqdefault.jpg" % vid, "name": "YouTube"})
     rows = {}
     for m in re.finditer(r'(?is)<tr>\s*<td>([^<]+)</td>\s*<td>(.*?)</td>\s*</tr>', page):
-        rows[m.group(1).strip().lower()] = _strip_html(m.group(2), 160)
+        when = re.search(r'(?is)<abbr[^>]*title="(\d{1,2} \w+ \d{4})[^"]*"', m.group(2))  # «11 days ago» تصير غلطاً غداً
+        rows[m.group(1).strip().lower()] = when.group(1) if when else _strip_html(m.group(2), 160)
     desc = re.search(r'(?is)<div class="formatted_description[^"]*"[^>]*>(.*?)</div>\s*(?:<div class="more_information|<div class="game_info)', page)
     og = re.search(r'(?i)<meta[^>]*property="og:image"[^>]*content="([^"]+)"', page)
     return {"shots": shots[:20], "movies": movies[:3], "rows": rows,
@@ -518,6 +519,45 @@ def genre_ar(genres):
         if ar:
             return ar
     return ""
+
+
+def genres_ar(genres):
+    """كل أنواع اللعبة بالعربية؛ ما لا نعرف ترجمته يبقى كما هو."""
+    out = []
+    for g in re.split(r"[،,]", genres or ""):
+        g = genre_ar(g) or g.strip()
+        if g and g not in out:
+            out.append(g)
+    return "، ".join(out)
+
+
+MONTHS_AR = ("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
+
+
+def date_ar(s, seen=None):
+    """تاريخ الإصدار بشكل واحد («17 ديسمبر 2026») من كل المتاجر. seen: متى جُلب، لتاريخ نسبي مثل «11 days ago»."""
+    s = (s or "").strip()
+    en = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+    m = re.match(r"(\d{4})-(\d\d)-(\d\d)", s)
+    if m:
+        y, mo, d = (int(x) for x in m.groups())
+        return "%d %s %d" % (d, MONTHS_AR[mo - 1], y) if 1 <= mo <= 12 else s
+    m = re.match(r"(\d{1,2}) ([A-Za-z]{3})[a-z]*\.?,? (\d{4})", s) or re.match(r"([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})", s)
+    if m:
+        d, mo = (m.group(1), m.group(2)) if m.group(1).isdigit() else (m.group(2), m.group(1))
+        return "%d %s %s" % (int(d), MONTHS_AR[en.index(mo.lower())], m.group(3)) if mo.lower() in en else s
+    m = re.match(r"(\d+|an?) (minute|hour|day|week|month|year)s? ago$", s, re.I)
+    if m:
+        if not seen:
+            return ""
+        n, days = 1 if m.group(1)[0] in "aA" else int(m.group(1)), {"day": 1, "week": 7, "month": 30.4, "year": 365.25}
+        unit = m.group(2).lower()
+        t = time.localtime(seen - n * days.get(unit, 0) * 86400)
+        if unit == "year":
+            return str(t.tm_year)
+        return ("%s %d" % (MONTHS_AR[t.tm_mon - 1], t.tm_year)) if unit == "month" else \
+            "%d %s %d" % (t.tm_mday, MONTHS_AR[t.tm_mon - 1], t.tm_year)
+    return re.sub(r"[,،] (?=\d{4}$)", " ", s)
 
 
 def _page_imgs(page, url):
@@ -969,6 +1009,7 @@ def game_media(entry, allow_net=True):
             d.setdefault("source", "Steam")
             if d.get("source") == "Steam" and d.get("appid") and not d.get("page"):
                 d["page"] = "https://store.steampowered.com/app/%s" % d["appid"]
+            d["date"] = date_ar(d.get("date"), os.path.getmtime(out))
             return d
         except Exception:  # noqa
             pass

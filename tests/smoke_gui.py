@@ -3376,7 +3376,7 @@ def drive():
                  if b_.objectName() in ("bigAct", "bigActMain") and b_.isVisible()]
         assert len(_acts) == 3 and "الإعدادات" not in _acts, "أزرار صفحة اللعبة الكبيرة: %s" % _acts
         assert sum(1 for b_ in w.findChildren(QtWidgets.QPushButton)
-                   if b_.isVisible() and b_.text().strip() == "خيارات") == 1, "زر «خيارات» ليس واحداً"
+                   if b_.isVisible() and b_.accessibleName() == "gameMoreBtn") == 1, "زر «خيارات» ليس واحداً"
         pad.direction(0, 1)
         yield 150
         pad.back()

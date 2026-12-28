@@ -775,8 +775,9 @@ def uninstall_ui(self, p):
     if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
         return
     keep_ = keep.isChecked()
-    if self.pages.currentIndex() == 4:
+    if self.pages.currentIndex() in (4, PAGE_GAME_SETTINGS):  # لا تبقى صفحة لعبة لم تعد في المكتبة ولا يُرجع إليها
         self.go(0)
+        self.game_path = None
     if not keep_:
         self.toast("جارٍ إلغاء تثبيت «%s»" % name, "تُنقل ملفاتها إلى سلة المهملات.")
 

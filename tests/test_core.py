@@ -11212,6 +11212,22 @@ class InstallOptions(unittest.TestCase):
                 self.assertFalse(os.path.exists(r))
 
 
+class GameFactsText(unittest.TestCase):
+    def test_dates_and_genres(self):
+        seen = time.mktime((2026, 12, 28, 12, 0, 0, 0, 0, -1))
+        for a, b in (("2024-03-22", "22 مارس 2024"), ("17 December 2026", "17 ديسمبر 2026"), ("Dec 8, 2022", "8 ديسمبر 2022"),
+                     ("8 Dec, 2022", "8 ديسمبر 2022"), ("22 مارس, 2024", "22 مارس 2024"), ("11 days ago", "17 ديسمبر 2026"),
+                     ("2 years ago", "2024"), ("", ""), ("2026", "2026"), ("Coming soon", "Coming soon")):
+            self.assertEqual(APP.date_ar(a, seen), b, a)
+        self.assertEqual(APP.date_ar("11 days ago"), "")  # لا نعرف متى جُلب: لا نخمّن
+        self.assertEqual(APP.genres_ar("Simulation, Role Playing, Roguelike, RPG"), "محاكاة، تقمص أدوار، Roguelike")
+
+    def test_itch_keeps_real_date(self):
+        page = '<tr><td>Published</td><td><abbr title="17 December 2026 @ 14:03 UTC">11 days ago</abbr></td></tr>'
+        with mock.patch.object(APP, "_http_text", lambda *a, **k: page):
+            self.assertEqual(APP._itch_page("https://x.itch.io/y")["rows"]["published"], "17 December 2026")
+
+
 class VerifyVerdict(unittest.TestCase):
     def test_never_healthy_without_arabization(self):
         """جهاز المستخدم: Living With Sister لم تُعرَّب، والفحص قال «التعريب سليم»."""

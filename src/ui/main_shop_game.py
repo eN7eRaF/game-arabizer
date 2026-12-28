@@ -159,7 +159,7 @@ def shop_game_render(self, g, msg=""):
     f95 = g["shop"] == "f95"
     B["details"], _rows = self.game_facts([(k, "\u2068%s\u2069" % x) for k, x in (
         ("النوع", g.get("genre")), ("المطوّر", g.get("dev")),
-        ("آخر تحديث" if f95 else "تاريخ الإصدار", g.get("when") if f95 else g.get("date") or g.get("when")),
+        ("آخر تحديث" if f95 else "تاريخ الإصدار", g.get("when") if f95 else date_ar(g.get("date")) or g.get("when")),
         ("المحرك", g.get("engine")), ("النسخة", g.get("ver")), ("الحالة", g.get("status")),
         ("النظام", "، ".join({"windows": "Windows", "mac": "macOS", "linux": "Linux"}.get(x, x)
                              for x in g.get("works") or [])),
