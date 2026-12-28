@@ -911,11 +911,16 @@ def set_game_runner(self, p, k):
     QtCore.QTimer.singleShot(0, lambda: self.game_path == p and self.open_game(p))
 
 def set_play_state(self, p, state):
-    """زر التشغيل بأسلوب GameHub: تشغيل ← جاري التشغيل… ← إنهاء اللعبة."""
+    """زر التشغيل بأسلوب GameHub: تشغيل ← جاري التشغيل… ← إنهاء اللعبة. ما دام ستيم يشغّل اللعبة لا يرجع لـ «العب»
+    (إعادة بناء الصفحة وتحديث حالة المكتبة كانا يرجعانه)، ويبقى عليه نص الخطوة الحالية."""
+    step = ""
+    if state != "running" and p in getattr(self, "launching", ()):
+        state, step = "starting", (getattr(self, "launch_wait", {}).get(p) or {}).get("text") or ""
+    step = step and step + "…"
     bb = getattr(self, "big_play", None)  # الزر الكبير في وضع الشاشة الكبيرة
     if bb is not None:
         try:
-            bb.setText({"running": " إنهاء اللعبة", "starting": " جاري التشغيل…"}.get(state, " العب"))
+            bb.setText({"running": " إنهاء اللعبة", "starting": step or " جاري التشغيل…"}.get(state, " العب"))
             bb.setIcon(make_icon("stop" if state == "running" else "play", colors["on_accent"], 28))
             bb.setEnabled(state != "starting" and os.path.exists(p))
         except RuntimeError:
@@ -931,7 +936,7 @@ def set_play_state(self, p, state):
             b.setEnabled(True)
         elif state == "starting":
             b.setIcon(QtGui.QIcon())
-            b.setText("جاري التشغيل…")
+            b.setText(step or "جاري التشغيل…")
             b.setEnabled(False)
         else:
             b.setIcon(make_icon("play", colors["on_accent"], 18))

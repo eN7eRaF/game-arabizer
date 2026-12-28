@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
@@ -583,7 +584,7 @@ def drive():
             w.steamwin_play(_ug)
             w.steam_unified_login = _uw
             app_mod.steamwin_logged_in = lambda: "76561197960278073"
-            _slow = []
+            _slow, _seen = [], threading.Event()
             def _fake_launch(root, appid, log=None, step=None, cancelled=None):
                 if _slow:  # ستيم بطيء: ينتظر حتى يُلغى
                     step("ستيم يبدأ")
@@ -594,7 +595,7 @@ def drive():
                         time.sleep(0.05)
                 if step:
                     step("ستيم يبدأ")
-                    time.sleep(0.25)  # الخطوة تبقى على الزر حتى تبدأ اللعبة
+                    _seen.wait(20)  # الخطوة تبقى على الزر حتى يراها الفحص (كان 0.25 ث تفوته على جهاز بطيء)
                 _calls.append(("launch", appid))
             app_mod.steamwin_launch = _fake_launch
             _prew = []
@@ -611,12 +612,15 @@ def drive():
             finally:
                 app_mod.steamwin_prewarm, app_mod.plan_launch = _op, _pl
             w.steamwin_play(_ug)
-            for _ in range(20):
-                if "ستيم يبدأ" in w.game_play.text():
-                    break
-                yield 20
+            yield from until(lambda: "ستيم يبدأ" in w.game_play.text())
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
-            yield 500
+            w.sync_running(_ug)  # تحديث المكتبة أو إعادة بناء الصفحة أثناء الانتظار لا يرجعان الزر لـ «العب»
+            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            w.open_game(_ug)
+            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            _seen.set()
+            yield from until(lambda: _ug not in w.launching)
+            assert _calls[-1] == ("launch", "1229880"), _calls
             # انتظار طويل: الزر يعرض المدة ويصير «إلغاء»، والضغط يوقف التشغيل ويعيد «العب»
             _ca, app_mod.STEAM_CANCEL_AFTER = app_mod.STEAM_CANCEL_AFTER, 0
             _slow.append(1)
@@ -1908,6 +1912,38 @@ def drive():
                 setattr(app_mod, k, v)
             app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
         ok("✔ التحقق من ملفات لعبة ستيم وإعادة تعريبها")
+
+        state["step"] = "steam achievements"  # بطاقة الإنجازات في صفحة اللعبة، وقائمتها معرّبة
+        _keep = {k: getattr(app_mod, k) for k in ("steam_achievements", "steamwin_installed", "make_live_translator")}
+        _e0 = dict(app_mod.lib_get(renpy) or {})
+
+        class _Tr:
+            def translate(self, xs):
+                return {x: "معرّب " + x for x in xs}, 0
+        app_mod.steam_achievements = lambda a_: [
+            {"name": "Thrifty Spender", "desc": "Obtained 10,000 gil.", "hidden": False, "done": True, "t": 1772026243, "icon": ""},
+            {"name": "Secret", "desc": "Spoiler", "hidden": True, "done": False, "t": 0, "icon": ""}]
+        app_mod.steamwin_installed = lambda: True
+        app_mod.make_live_translator = lambda *a_: _Tr()
+        try:
+            app_mod.lib_set(renpy, appid="42", steamcmd=True)
+            w.open_game(renpy)
+            yield 200
+            _b = next(b for b in w.game_body.findChildren(QtWidgets.QPushButton) if b.accessibleName() == "achAllBtn")
+            shot(w, "ach_page")
+            _b.click()
+            _d = w.steam_dlg
+            yield from until(lambda: any("معرّب Thrifty" in x.text() for x in _d.findChildren(QtWidgets.QLabel)))
+            _t = [x.text() for x in _d.findChildren(QtWidgets.QLabel)]
+            assert any("معرّب Thrifty" in x for x in _t), _t
+            assert not any("Spoiler" in x for x in _t) and any("إنجاز مخفي" in x for x in _t), _t
+            shot(_d, "ach_dialog")
+            _d.close()
+        finally:
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+            app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "steamcmd")})
+        ok("✔ إنجازات ستيم في صفحة اللعبة")
 
         state["step"] = "menu icons"  # القوائم بأيقونات مرسومة: لا رمز تعبيري في أول أي عنصر (ومنها الفرعية)
         import unicodedata as _ud

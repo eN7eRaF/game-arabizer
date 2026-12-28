@@ -256,6 +256,7 @@ def steamwin_set_user(user):
 
 def steamwin_adopt(game_dir, appid):
     """يضع لعبة SteamCMD في مكتبة ستيم بلا نقلها. يعيد True إن تغيّر libraryfolders.vdf (يجب أن يكون ستيم مغلقاً)."""
+    steamwin_unhold(appid)
     lib = steamwin_library()
     apps = os.path.join(lib, "steamapps")
     src = os.path.join(game_dir, "steamapps", "appmanifest_%s.acf" % appid)
@@ -321,6 +322,7 @@ STEAMWIN_FLAG_UPDATE = "1026"  # StateFlags: UpdateRequired (2) + UpdateStarted 
 
 
 def steamwin_queue_download(game_dir, appid, name):
+    steamwin_unhold(appid)
     lib = steamwin_library()
     apps = os.path.join(lib, "steamapps")
     inst = _safe_dirname(name) or str(appid)
@@ -333,7 +335,11 @@ def steamwin_queue_download(game_dir, appid, name):
         os.symlink(os.path.abspath(game_dir), link)
     mp = os.path.join(apps, "appmanifest_%s.acf" % appid)
     st = _steamwin_manifest(appid)
-    if st.get("StateFlags") != "4":  # مثبتة كاملة: لا يُعاد تحميلها
+    # مثبتة كاملة: لا يُعاد تحميلها. وسجل يقول «مثبتة» ومجلدها فارغ (حُذفت خارج البرنامج): تُنزَّل من جديد
+    if st.get("StateFlags") != "4" or not os.listdir(game_dir):
+        for k in ("InstalledDepots", "BytesDownloaded", "BytesToDownload", "BytesToStage", "BytesStaged"):
+            if st.get("StateFlags") == "4":
+                st.pop(k, None)
         st.update(appid=str(appid), Universe="1", name=name, StateFlags=STEAMWIN_FLAG_UPDATE, installdir=inst,
                   AutoUpdateBehavior="0", AllowOtherDownloadsWhileRunning="1")
         sid = steamwin_logged_in()
@@ -401,7 +407,8 @@ def steamwin_download(j, stop, progress=None, log=print):
         steamwin_start(["-silent"], logp)
     t0, last, kicked = time.time(), (-1, -1), changed
     while True:
-        if stop():
+        if stop():  # إيقاف مؤقت أو إلغاء: ستيم يكمل وحده في الخلفية إن لم يُمنع
+            steamwin_library_change(appid, "hold")
             raise DlStopped()
         st = _steamwin_manifest(appid)
         a, b = steamwin_progress(st, steamwin_staged(appid))
@@ -655,6 +662,8 @@ def steamwin_start(args=(), log=None, _n=0):
     بعد تحديثه الذاتي يكتب ستيم «launching Steam...» ثم لا يُفتح تحت Wine (5.137.1 على جهاز المستخدم): يُعاد تشغيله
     بالأمر نفسه حتى يفتح."""
     import subprocess
+    if _n == 0:
+        steamwin_library_settle()
     if _n == 0 and _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
         steamwin_shutdown()
     cmd, env = steamwin_command(args)

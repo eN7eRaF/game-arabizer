@@ -1235,6 +1235,8 @@ def uninstall_game(entry, keep_files=False):
     if err:
         return "error", "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
     lib_remove(p)
+    if entry.get("steamcmd") and appid:  # وإلا بقي سجلها في ستيم «مثبتة»: لا تنزل ثانية، أو ينزّلها ستيم من نفسه
+        steamwin_library_change(appid, "forget")
     d = stores_load()
     if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
         d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}

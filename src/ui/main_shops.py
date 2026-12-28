@@ -430,6 +430,14 @@ def shop_entry(self, g):
     return shop_lib_entry(g, self.shop_lib) or (self.stores_games.get(g["key"]) or {}).get("entry")
 
 
+def shop_steam_size(self, g):
+    """حجم تنزيل لعبة ستيم تملكها، من بيانات ستيم المحفوظة؛ أو نص فارغ إن لم يُعرف."""
+    if g["shop"] != "steam" or not self.stores_games.get(g["key"]) or not steamwin_installed():
+        return ""
+    down, disk = steam_download_size(g["id"])
+    return "%s (تشغل %s)" % (fmt_size(down), fmt_size(disk)) if down else ""
+
+
 def shop_action_text(self, g):
     e, mine = self.shop_entry(g), self.stores_games.get(g["key"])
     if e:
@@ -586,7 +594,7 @@ def shop_game_render(self, g, msg=""):
     facts = [("النسخة", g.get("ver"), ""), ("التقييم", shop_rate(g), "accent"),
              ("آخر تحديث" if g["shop"] == "f95" else "الصدور", g.get("when") if g["shop"] == "f95" else g.get("date") or g.get("when"), ""),
              ("النوع", g.get("genre"), ""), ("المحرك", g.get("engine"), ""),
-             ("الحالة", g.get("status"), ""), ("السعر", shop_price(g), ""),
+             ("حجم التنزيل", self.shop_steam_size(g), ""), ("الحالة", g.get("status"), ""), ("السعر", shop_price(g), ""),
              ("النظام", "، ".join({"windows": "Windows", "mac": "macOS", "linux": "Linux"}.get(x, x) for x in g.get("works") or []), ""),
              ("التعريب", {True: "يدعمه البرنامج", False: "محركها غير مدعوم"}.get(ok_, ""), "ok" if ok_ else "muted")]
     gr = QtWidgets.QGridLayout()

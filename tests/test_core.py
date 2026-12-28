@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -4301,6 +4302,135 @@ class SteamForWindows(unittest.TestCase):
             APP.steamwin_download({"id": "2701660", "title": "DQ3", "dest": dest}, lambda: False,
                                   lambda a, b: seen.append((a, b)))
         self.assertEqual(seen, [(10, 1000), (250, 1000), (500, 1000), (750, 1000)])
+
+    def _paused(self, running, game_open=False, stop="hold"):
+        dest = os.path.join(HOME, "Games", "Steam", "DDLC")
+        APP.steamwin_queue_download(dest, "698780", "DDLC")
+        os.makedirs(os.path.join(self.lib, "steamapps", "downloading", "698780"), exist_ok=True)
+        calls = []
+        with mock.patch.object(APP, "steamwin_running", lambda: running), \
+                mock.patch.object(APP, "steamwin_game_open", lambda: game_open), \
+                mock.patch.object(APP, "steamwin_shutdown", lambda: calls.append("stop")):
+            if stop == "hold":
+                with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"), \
+                        mock.patch.object(APP, "steamwin_start", lambda *a, **k: None), \
+                        mock.patch.object(APP, "steamwin_restart_for_downloads", lambda: None):
+                    with self.assertRaises(APP.DlStopped):
+                        APP.steamwin_download({"id": "698780", "title": "DDLC", "dest": dest}, lambda: True)
+            else:
+                APP.steamwin_library_change("698780", stop)
+        return dest, calls, os.path.join(self.lib, "steamapps", "appmanifest_698780.acf")
+
+    def test_pause_really_stops_steam(self):
+        """«إيقاف مؤقت»: ستيم كان يكمل التنزيل وحده في الخلفية. السجل يُخفى عنه وهو مغلق، ويرجع عند الإكمال."""
+        dest, calls, mp = self._paused(True)
+        self.assertEqual(calls, ["stop"])
+        self.assertFalse(os.path.isfile(mp))
+        self.assertTrue(os.path.isdir(os.path.join(self.lib, "steamapps", "downloading", "698780")))  # ما نزل يبقى
+        APP.steamwin_queue_download(dest, "698780", "DDLC")
+        self.assertEqual(APP._steamwin_manifest("698780")["StateFlags"], "1026")
+
+    def test_change_waits_while_a_steam_game_runs(self):
+        """لعبة تعمل عبر ستيم: إغلاقه يغلقها، فالإزالة تنتظر تشغيله القادم."""
+        _d, calls, mp = self._paused(True, game_open=True, stop="forget")
+        self.assertEqual(calls, [])
+        self.assertTrue(os.path.isfile(mp))
+        with mock.patch.object(APP, "steamwin_running", lambda: True):
+            APP.steamwin_library_settle()
+        self.assertTrue(os.path.isfile(mp))
+        with mock.patch.object(APP, "steamwin_running", lambda: False):
+            APP.steamwin_library_settle()
+        self.assertFalse(os.path.isfile(mp))
+        self.assertEqual(APP._steamwin_pending(), {})
+
+    def test_uninstall_then_download_again(self):
+        """لعبة ستيم حُذفت من البرنامج: سجلها كان يبقى «مثبتة» في ستيم، فيعود تنزيلها «مكتملاً» بلا ملفات."""
+        APP.steamwin_adopt(self.game, "1229880")
+        link = os.path.join(self.lib, "steamapps", "common", "Koumajou Remilia Scarlet Symphony")
+        self.assertTrue(os.path.islink(link))
+
+        def trash(path):
+            shutil.rmtree(path)
+        with mock.patch.object(APP, "move_to_trash", trash), \
+                mock.patch.object(APP, "steamwin_running", lambda: False):
+            st, _m = APP.uninstall_game({"path": self.game, "appid": "1229880", "steamcmd": True, "name": "K"})
+        self.assertEqual(st, "trashed")
+        self.assertFalse(os.path.lexists(link))
+        self.assertFalse(APP.steamwin_registered("1229880"))
+        APP.steamwin_queue_download(self.game, "1229880", "Koumajou Remilia")
+        self.assertEqual(APP._steamwin_manifest("1229880")["StateFlags"], "1026")
+
+    def test_deleted_outside_the_app_downloads_again(self):
+        APP.steamwin_adopt(self.game, "1229880")
+        shutil.rmtree(self.game)
+        APP.steamwin_queue_download(self.game, "1229880", "Koumajou Remilia")
+        self.assertEqual(APP._steamwin_manifest("1229880")["StateFlags"], "1026")
+
+    @staticmethod
+    def _bin_kv(d, names=None):
+        """يكتب KeyValues الثنائية كما يكتبها ستيم (names: جدول الأسماء في appinfo الجديد)."""
+        out = b""
+        for k, v in d.items():
+            if names is None:
+                key = k.encode("utf-8") + b"\0"
+            else:
+                if k not in names:
+                    names.append(k)
+                key = struct.pack("<I", names.index(k))
+            if isinstance(v, dict):
+                out += b"\0" + key + SteamForWindows._bin_kv(v, names)
+            elif isinstance(v, str):
+                out += b"\1" + key + v.encode("utf-8") + b"\0"
+            else:
+                out += b"\2" + key + struct.pack("<i", v)
+        return out + b"\x08"
+
+    def test_download_size_from_steam_cache(self):
+        """حجم التنزيل قبل البدء: من appcache/appinfo/*.vdf (رأس 44، فهرس 80 لكل لعبة، جدول أسماء، بيانات)."""
+        pub = lambda size, down: {"manifests": {"public": {"gid": "1", "size": str(size), "download": down}}}  # noqa: E731
+        apps = {10: {"appinfo": {"common": {"name": "Other"}}}, 1332010: {"appinfo": {"common": {"name": "Stray"}, "depots": {
+            "228988": {"depotfromapp": 228980, "sharedinstall": 1},
+            "1332011": dict(pub(6000, 5000), config={"oslist": "windows"}),
+            "1332012": dict(pub(8000, 7000), config={"oslist": "macos"}),
+            "1332013": dict(pub(100, 90), dlcappid=99),
+            "1332014": dict(pub(300, 200), config={"language": "japanese"}),
+            "branches": {"public": {"buildid": 1}}}}}}
+        names, blobs = [], []
+        for d in apps.values():
+            blobs.append(b"\x11" * 20 + self._bin_kv(d, names))
+        idx = off = b""
+        off = 0
+        for a, b in zip(apps, blobs):
+            idx += struct.pack("<III", a, off, len(b)) + b"\0" * 68
+            off += len(b)
+        tab = b"\0".join(n.encode() for n in names) + b"\0"
+        head = struct.pack("<9I", 0x0756442A, 1, 76, 256, len(apps), len(idx), len(names), len(tab), off) + b"\0" * 8
+        folder = os.path.join(self.steam, "appcache", "appinfo")
+        os.makedirs(folder)
+        Path(folder, "appinfo_4c.vdf").write_bytes(head + idx + tab + b"".join(blobs))
+        Path(folder, "appinfo_4d.vdf").write_bytes(b"broken")  # ملف تالف لا يوقف البحث
+        self.assertEqual(APP.steam_appinfo(1332010)["common"]["name"], "Stray")
+        self.assertEqual(APP.steam_download_size("1332010"), (5000, 6000))  # ويندوز فقط، بلا إضافة ولا لغة أخرى
+        self.assertEqual(APP.steam_download_size("5"), (0, 0))
+
+    def test_achievements_from_steam_cache(self):
+        folder = os.path.join(self.steam, "appcache", "stats")
+        os.makedirs(folder)
+        ach = lambda n, **k: {"name": n, "display": dict({"name": {"english": n, "token": "T"},  # noqa: E731
+                                                          "desc": {"english": "d " + n}, "hidden": 0,
+                                                          "icon": "aa.jpg", "icon_gray": "bb.jpg"}, **k)}
+        Path(folder, "UserGameStatsSchema_42.bin").write_bytes(self._bin_kv({"42": {"stats": {
+            "1": {"bits": {"0": ach("First"), "1": ach("Second", hidden=1), "31": ach("Last")}},
+            "2": {"name": "deaths", "type": "1"}}}}))
+        with mock.patch.object(APP, "steamwin_logged_in", lambda: "76561198138123739"):
+            self.assertEqual(sum(a["done"] for a in APP.steam_achievements("42")), 0)  # لم يلعبها بعد
+            Path(folder, "UserGameStats_177858011_42.bin").write_bytes(self._bin_kv({"cache": {"crc": 1, "1": {
+                "data": -2147483647, "AchievementTimes": {"0": 100, "31": 200}}}}))  # البتّان 0 و31
+            got = APP.steam_achievements("42")
+            self.assertEqual([(a["name"], a["done"]) for a in got], [("Last", True), ("First", True), ("Second", False)])
+            self.assertTrue(got[0]["icon"].endswith(os.path.join("42", "aa")))
+            self.assertTrue(got[2]["icon"].endswith("bb") and got[2]["hidden"])
+            self.assertEqual(APP.steam_achievements("43"), [])
 
     def test_download_needs_steam_login(self):
         with mock.patch.object(APP, "steamwin_logged_in", lambda: ""):
@@ -11001,14 +11131,15 @@ class NavSections(unittest.TestCase):
         self.assertEqual([t for _k, t in APP.GAME_SET_SECTIONS],
                          ["التعريب", "التشغيل", "الرسوميات", "الأداء", "المكوّنات", "متقدم"])
         self.assertEqual((APP.PAGE_GAME_SETTINGS, APP.nav_section_page(APP.PAGE_GAME_SETTINGS)), (11, 0))
-        src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui",
-                                "main_game_page.py"), encoding="utf-8").read()
+        ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        src, sections = (Path(ui, n).read_text(encoding="utf-8") for n in ("main_game_page.py", "main_game_sections.py"))
         self.assertNotIn("game_settings_open", src)  # لا قسم مطوي في صفحة اللعبة: الإعدادات في صفحتها
         self.assertIn("self.game_settings_fill(p, nm_, sec)", src)
         # أقسام الإعدادات كلها مجموعات صفوف موحّدة: لا بطاقات قديمة فيها
-        self.assertNotIn("infoPanel", src)
+        self.assertNotIn("infoPanel", src + sections)
         self.assertEqual(src.count('setObjectName("bigCard")'), 2)  # بطاقة الملاحظة ووصف اللعبة، في النظرة العامة فقط
-        self.assertGreaterEqual(src.count("self.set_group("), 8)
+        self.assertNotIn("bigCard", sections)
+        self.assertGreaterEqual(sections.count("self.set_group("), 8)
 
     def test_game_page_layouts_share_blocks(self):
         """شكلا صفحة اللعبة ترتيبان للقطع نفسها: open_game لا يضع قطعة في مكان بنفسه."""

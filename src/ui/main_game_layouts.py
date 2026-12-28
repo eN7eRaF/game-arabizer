@@ -44,6 +44,7 @@ def game_layout(self, kind, B, v, title, name):
     hub = kind == "hub"
     ar = group("التعريب", ("status", "abtn", "tools", "mid"), True)
     info = group("معلومات اللعبة" if hub else "التشغيل والمعلومات", ("details", "more"), True)
+    ach = group("إنجازات ستيم", ("ach",), True)
     play = B.get("play")
     two = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
     side = QtWidgets.QWidget()
@@ -71,8 +72,9 @@ def game_layout(self, kind, B, v, title, name):
             main_l.addWidget(ar)
         for k in ("sample", "desc"):
             put(main_l, k)
-        if info is not None:
-            sl.addWidget(info)
+        for g in (info, ach):
+            if g is not None:
+                sl.addWidget(g)
         two.addLayout(main_l, 1)  # المعرض في بداية السطر، واللوحة في آخره
         two.addWidget(side, 0, Qt.AlignmentFlag.AlignTop)
     else:  # مدمج: شريط الغلاف والاسم و«العب»، ثم المعرض وبجانبه بطاقتا التعريب والتشغيل
@@ -81,7 +83,7 @@ def game_layout(self, kind, B, v, title, name):
         ln.setObjectName("hline")
         ln.setFixedHeight(1)
         v.addWidget(ln)
-        for g in (ar, info):
+        for g in (ar, info, ach):
             if g is not None:
                 sl.addWidget(g)
         for k in ("stage", "sample", "desc"):
