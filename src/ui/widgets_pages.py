@@ -947,6 +947,22 @@ class StoreGrid(QtWidgets.QListWidget):
 
 class OwnedGrid(StoreGrid):
     """ألعاب حساباتك غير المثبتة داخل المكتبة: الضغط على اللعبة يفتح صفحتها، وزر الغلاف ينزّلها."""
+    def mouseReleaseEvent(self, ev):
+        pos = ev.position().toPoint()
+        idx = self._over(pos)
+        g = self.game(idx) if idx is not None and ev.button() == Qt.MouseButton.LeftButton else None
+        on_btn = g and self.dele.btn_rect(self.visualRect(idx)).contains(pos)
+        super().mouseReleaseEvent(ev)
+        if g and not on_btn:
+            self.main.owned_open(g)
+
+    def keyPressEvent(self, ev):  # Enter. لا itemActivated: على الماك ضغطتان لا ضغطة، فكانت الضغطة لا تفتح شيئاً
+        it = self.currentItem()
+        if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and it is not None:
+            self.main.owned_open(self.main.stores_games.get(it.data(Qt.ItemDataRole.UserRole)))
+            return
+        super().keyPressEvent(ev)
+
     def area(self):
         return self.main.lib_scroll
 

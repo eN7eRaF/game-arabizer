@@ -373,7 +373,9 @@ def dl_status_text(self, j):
         return ("على %s: نزّله من المتصفح ويلتقطه البرنامج من مجلد التنزيلات، أو اختر الملف بنفسك"
                 % (j.get("ext_host") or "موقع خارجي").replace("www.", ""))
     if st == "paused":
-        part = dl_dir_done(dl_archive_dir(j["store"], j["title"]))
+        # ستيم يكتب في مجلد تنزيله هو، لا في مجلد ملفات التثبيت: كان الموقوف يعرض «0 B»
+        part = steamwin_staged(j["id"]) if j["store"] == "steam" and steamwin_installed() else \
+            dl_dir_done(dl_archive_dir(j["store"], j["title"]))
         tot = j.get("size") or 0
         return "موقوف" + ("، %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                             ("، %s" % fmt_size(part) if part else ""))

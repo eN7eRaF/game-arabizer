@@ -34,6 +34,7 @@ def _steamwin_manifest_path(appid):
 
 def _steamwin_library_do(appid, what):
     """ينفّذ المطلوب على ملفات المكتبة، وستيم مغلق."""
+    import glob
     import shutil
     mp = _steamwin_manifest_path(appid)
     if what == "hold":
@@ -53,6 +54,8 @@ def _steamwin_library_do(appid, what):
     if link and os.path.islink(link):  # الرابط فقط: ملفات اللعبة نفسها في مجلدها، وحذفها قرار من طلب الإزالة
         os.remove(link)
     shutil.rmtree(os.path.join(apps, "downloading", str(appid)), ignore_errors=True)
+    for f in glob.glob(os.path.join(apps, "downloading", "state_%s_*" % appid)):  # حالة كل جزء (depot)
+        os.remove(f)
     lfp = os.path.join(steamwin_dir(), "steamapps", "libraryfolders.vdf")
     try:
         with open(lfp, encoding="utf-8", errors="replace") as f:

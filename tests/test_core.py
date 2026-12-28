@@ -4307,6 +4307,7 @@ class SteamForWindows(unittest.TestCase):
         dest = os.path.join(HOME, "Games", "Steam", "DDLC")
         APP.steamwin_queue_download(dest, "698780", "DDLC")
         os.makedirs(os.path.join(self.lib, "steamapps", "downloading", "698780"), exist_ok=True)
+        Path(self.lib, "steamapps", "downloading", "state_698780_698781.patch").write_bytes(b"x")
         calls = []
         with mock.patch.object(APP, "steamwin_running", lambda: running), \
                 mock.patch.object(APP, "steamwin_game_open", lambda: game_open), \
@@ -4341,6 +4342,7 @@ class SteamForWindows(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_running", lambda: False):
             APP.steamwin_library_settle()
         self.assertFalse(os.path.isfile(mp))
+        self.assertEqual(os.listdir(os.path.join(self.lib, "steamapps", "downloading")), [])  # ولا ملف حالة
         self.assertEqual(APP._steamwin_pending(), {})
 
     def test_uninstall_then_download_again(self):

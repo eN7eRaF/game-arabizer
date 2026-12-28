@@ -510,6 +510,13 @@ def store_action(self, g):
     if steam_needs_windows_copy(g):  # ستيم على الماك يرفض لعبة بلا نسخة ماك: SteamCMD يحمّل نسخة ويندوز
         self.steam_windows_download(g)
         return
+    if g["store"] == "steam" and sys.platform == "darwin" and "windows" in (g.get("works") or []) \
+            and steamwin_installed() and steamwin_logged_in():  # لها نسختان: لا نفتح تطبيق ستيم بلا سؤال
+        pick = self.steam_copy_ask(g)
+        if pick == "win":
+            self.steam_windows_download(g)
+        if pick != "mac":
+            return
     if g["store"] in ("steam", "epic"):
         uri = store_install_uri(g)
         if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
@@ -709,6 +716,21 @@ def store_link_dialog(self, kind, manual=False):
         self.accounts_after_link()
         return True
     return False
+
+
+def steam_copy_ask(self, g):
+    """لعبة ستيم لها نسخة ماك ونسخة ويندوز: "win" أو "mac" أو None (إلغاء)."""
+    box = QtWidgets.QMessageBox(self)
+    box.setWindowTitle(g["title"])
+    box.setText("للعبة نسختان. أيهما تنزّل؟\n\n"
+                "• نسخة ويندوز: تنزل وتعمل من داخل البرنامج.\n"
+                "• نسخة الماك: ينزّلها تطبيق ستيم في نافذته، وقد تكون أسرع في اللعب.")
+    win = box.addButton("نسخة ويندوز", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    mac = box.addButton("نسخة الماك", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(win)
+    box.exec()
+    return {win: "win", mac: "mac"}.get(box.clickedButton())
 
 
 def steam_windows_download(self, g):

@@ -5,7 +5,6 @@ def build_lib_owned(self):
     lw = self.owned_list = OwnedGrid(self)
     lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     lw.customContextMenuRequested.connect(lw.menu)
-    lw.itemActivated.connect(lambda it: self.owned_open(self.stores_games.get(it.data(Qt.ItemDataRole.UserRole))))
     self.owned_host = StoreGridHost(lw)
     self.owned_host.hide()
     return self.owned_host
