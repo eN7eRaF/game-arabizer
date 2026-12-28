@@ -873,7 +873,7 @@ class StoreGrid(QtWidgets.QListWidget):
         self.main.store_action(g)
 
     def menu(self, pos):
-        self.main.stores_menu(pos)
+        self.main.stores_menu(pos, self)
 
     def status(self, g):
         return self.main.stores_status(g)
@@ -899,6 +899,21 @@ class StoreGrid(QtWidgets.QListWidget):
         if pad is not None and idx.isValid() and pad.cur is self:
             r = self.visualRect(idx)
             pad._follow(self.area(), self, r)
+
+    def fill(self, games):
+        """يملأ الشبكة بالألعاب ويبقي المختارة منها."""
+        cur = self.currentItem()
+        sel = cur.data(Qt.ItemDataRole.UserRole) if cur is not None else None
+        self.setUpdatesEnabled(False)
+        self.clear()
+        for g in games:
+            it = QtWidgets.QListWidgetItem(g["title"])
+            it.setData(Qt.ItemDataRole.UserRole, g["key"])
+            it.setToolTip(self.main.stores_item_tip(g))
+            self.addItem(it)
+            if g["key"] == sel:
+                self.setCurrentItem(it)
+        self.setUpdatesEnabled(True)
 
     def wheelEvent(self, ev):
         ev.ignore()  # الصفحة هي التي تتحرك
@@ -928,6 +943,12 @@ class StoreGrid(QtWidgets.QListWidget):
         if ev.button() == Qt.MouseButton.LeftButton and idx is not None \
                 and self.dele.btn_rect(self.visualRect(idx)).contains(pos):
             self.act(self.game(idx))
+
+
+class OwnedGrid(StoreGrid):
+    """ألعاب حساباتك غير المثبتة داخل المكتبة: الضغط على اللعبة يفتح صفحتها، وزر الغلاف ينزّلها."""
+    def area(self):
+        return self.main.lib_scroll
 
 
 class StoreGridHost(QtWidgets.QWidget):

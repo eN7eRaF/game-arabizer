@@ -454,6 +454,8 @@ def qss(theme, accent=None):
     QFrame#acctCell[first="true"] { border-right: 1px solid transparent; }
     QLabel#acctName { font-size: 16px; font-weight: 500; }
     QLabel#acctSub { font-size: 13px; color: %(muted)s; }
+    QLabel#acctSub[tone="ok"] { color: %(ok)s; }
+    QLabel#acctSub[tone="accent"] { color: %(accent)s; }
     QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
     QPushButton#f95StoreBtn, QPushButton#itchStoreBtn, QPushButton#steamStoreBtn,
     QPushButton#gogStoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;

@@ -193,7 +193,8 @@ def steam_persona_set(key, patience=20):
     live = steamwin_running()
     if live:
         url, before = "steam://friends/status/" + key, len(_steamwin_log_read("console_log.txt", 0))
-        steamwin_start([url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+        # ‎-silent‎: إن أُغلق ستيم للتو بدأ بهذا الأمر، وبلاه يفتح نافذته الكاملة وأيقوناتها في الـDock
+        steamwin_start(["-silent", url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
         end, got = time.time() + patience, ""
         while not got and time.time() < end:
             time.sleep(1)

@@ -664,6 +664,8 @@ def build_game_menu(self, p, it):
         tl.addAction("⬆  فحص وجود نسخة جديدة", lambda *_: (lib_set(p, ver_chk=0, ver_dismiss=None),
                                                             main.statusBar().showMessage("⏳ أفحص صفحة اللعبة…", 5000),
                                                             main.new_versions_bg()))
+    if os.path.isdir(p) and steam_verify_kind(it, p):
+        tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
     tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
     if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
         tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
@@ -691,6 +693,45 @@ def build_game_menu(self, p, it):
     a = m.addAction("🗑  إلغاء التثبيت…", lambda *_: main.uninstall_ui(p))
     a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
     return m
+
+def steam_verify_ui(self, p):
+    """«التحقق من ملفات اللعبة»: ستيم يعيد كل ملف تالف أو ناقص أو معدّل، ثم يعود التعريب من الذاكرة إن أُزيل."""
+    e = lib_get(p) or {}
+    name, appid = e.get("name") or game_name(p), str(e.get("appid") or "")
+    kind = steam_verify_kind(e, p)
+    if not kind:
+        return
+    live = set(self.running) | set(getattr(self, "ext_running", {}) or {}) | set(getattr(self, "launching", ()))
+    busy = [x for x in live if x == p or (kind == "win" and (lib_get(x) or {}).get("steamcmd"))]
+    if busy:  # الفحص يعيد تشغيل ستيم: يغلق أي لعبة تعمل عبره
+        QtWidgets.QMessageBox.information(self, "التحقق من الملفات", "«%s» تعمل الآن. أغلقها أولاً ثم أعد الفحص."
+                                          % ((lib_get(busy[0]) or {}).get("name") or game_name(busy[0])))
+        return
+    if kind == "win" and any(j.get("state") in ("downloading", "queued", "installing") and j.get("store") == "steam" for j in dl_jobs()):
+        QtWidgets.QMessageBox.information(self, "التحقق من الملفات",
+                                          "ستيم ينزّل لعبة الآن، والفحص يعيد تشغيله. أعد المحاولة بعد انتهاء التنزيل.")
+        return
+    ar = bool(e.get("done") or e.get("updated")) and not e.get("restored")
+    text = "يقارن ستيم ملفات «%s» بالنسخة الأصلية، وينزّل التالف والناقص منها فقط. حفظك لا يتغير." % name
+    if ar:
+        text += "\n\nملفات اللعبة التي عدّلها التعريب ترجع لأصلها، ثم يعيد البرنامج تعريبها من الذاكرة تلقائياً."
+    if QtWidgets.QMessageBox.question(self, "التحقق من الملفات", text + "\n\nأبدأ الفحص؟") \
+            != QtWidgets.QMessageBox.StandardButton.Yes:
+        return
+    if kind == "app":
+        self.open_url("steam://validate/%s" % appid)
+        return
+    got = []
+
+    def then():
+        if got[0]:
+            self.toast("✔ أُصلحت ملفات «%s»" % name, "نزّل ستيم %s بدل الملفات التالفة أو المعدّلة." % fmt_size(got[0]))
+        else:
+            self.toast("✔ ملفات «%s» سليمة" % name, "لم يجد ستيم ملفاً تالفاً أو ناقصاً.")
+        if ar:
+            self.game_updates_bg({p}, settled=True)
+    self.install_runtime_ui(lambda pr, st: got.append(steamwin_verify(p, appid, pr, st)), "الملفات التالفة",
+                            "⏳ أجهّز الفحص…", then, title="التحقق من الملفات")
 
 def uninstall_ui(self, p):
     """مثل GameHub: «إلغاء تثبيت X؟» مع خيار الاحتفاظ بملفات اللعبة."""

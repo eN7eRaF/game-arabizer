@@ -1439,6 +1439,55 @@ def drive():
             w.steam_card_sync()
         ok("✔ بطاقة حساب ستيم: الأرقام والأصدقاء، تغيير الظهور، تنبيه ستيم المغلق، والطي")
 
+        state["step"] = "not installed in library"  # ألعاب الحسابات غير المثبتة داخل المكتبة
+        _old = {k_: getattr(app_mod, k_) for k_ in ("store_all", "store_account", "shop_detail")}
+        _g = lambda st_, i_, t_, **k_: dict({"key": "%s:%s" % (st_, i_), "store": st_, "id": i_, "title": t_, "url": "https://x/" + i_,  # noqa: E731
+                                             "image": "", "works": ["windows"], "path": None, "in_lib": False, "entry": None}, **k_)
+        app_mod.store_account = lambda k_: {"name": "x", "id": "1"} if k_ in ("steam", "gog") else None
+        app_mod.store_all = lambda *a_: [_g("steam", "1", "Zelda-like", last_played=5), _g("steam", "2", "Alpha", last_played=9),
+                                         _g("gog", "3", "Beta"), _g("steam", "4", "Here", path=renpy, in_lib=True)]
+        app_mod.shop_detail = lambda g_: dict(g_, desc="A town.", shots=[], tags=[])
+        try:
+            w.go(0)
+            w.stores_populate()
+            yield 200
+            assert w.lib_seg.btns["not"].isVisible() and w.owned_host.isHidden()
+            w.lib_seg.btns["not"].toggle()  # كما يفعل VoiceOver: قلب الزر بلا نقرة
+            yield from until(lambda: w.owned_host.isVisible() and w.owned_list.count() == 3)
+            _names = lambda: [w.owned_list.item(i_).text() for i_ in range(w.owned_list.count())]  # noqa: E731
+            assert _names() == ["Alpha", "Zelda-like", "Beta"], _names()
+            assert not w.tiles and "3 ألعاب" in w.lib_count.text(), w.lib_count.text()
+            assert set(w.source_tabs) == {"all", "Steam", "GOG"}, list(w.source_tabs)
+            shot(w, "library-not-installed")
+            w.lib_source_set("GOG")
+            yield from until(lambda: _names() == ["Beta"])
+            assert _names() == ["Beta"], _names()
+            w.lib_source_set("all")
+            w.lib_search.setText("zel")
+            yield from until(lambda: _names() == ["Zelda-like"])
+            assert _names() == ["Zelda-like"], _names()
+            w.lib_search.clear()
+            yield from until(lambda: w.owned_list.count() == 3)
+            w.owned_list.itemActivated.emit(w.owned_list.item(0))
+            yield from until(lambda: w.pages.currentIndex() == 8)
+            assert w.pages.currentIndex() == 8 and w.shop_game == "steam:2" and w.shop_go.isVisible(), w.shop_game
+            assert "Steam" in w.shop_go.text() or "ويندوز" in w.shop_go.text(), w.shop_go.text()
+            w.go_back()
+            assert w.pages.currentIndex() == 0
+            assert app_mod.load_cfg().get("lib_filter") != "not", "المكتبة ستفتح على غير المثبتة"
+            w.lib_filter_set("all")
+            yield from until(lambda: w.owned_host.isHidden() and renpy in w.tiles)
+            assert w.owned_host.isHidden() and renpy in w.tiles, "الألعاب المثبتة لم تعد"
+        finally:
+            for k_, v_ in _old.items():
+                setattr(app_mod, k_, v_)
+            w.lib_filter = "all"
+            w.stores_populate()
+            w.refresh_library()
+        yield 300
+        assert w.lib_seg.btns["not"].isHidden(), "«غير مثبتة» ظاهرة بلا حساب مرتبط"
+        ok("✔ المكتبة: ألعاب الحسابات غير المثبتة ببحثها ومصادرها، وصفحة اللعبة قبل التنزيل")
+
         state["step"] = "downloads in library"  # ما يتنزّل يظهر بطاقةً في المكتبة، وصفحته فيها شريطه
         def _dlj(k_, st_, **kw_):
             return dict({"key": k_, "store": "itch", "id": 995, "title": "Smoke Card", "image": None, "url": "https://x.itch.io/y",
@@ -1831,6 +1880,34 @@ def drive():
         assert any("إزالة من المكتبة" in a.text() for a in _mm.actions()), [a.text() for a in _mm.actions()]
         _mm.deleteLater()
         ok("✔ قائمة لعبة غير موجودة: إزالة من المكتبة")
+
+        state["step"] = "steam verify"  # «التحقق من ملفات اللعبة»: سؤال ← فحص في الخلفية ← النتيجة، والتعريب يعود
+        _keep = {k: getattr(app_mod, k) for k in ("steam_verify_kind", "steamwin_verify")}
+        _e0 = dict(app_mod.lib_get(renpy) or {})
+        _q0, _upd0, _toast0 = QtWidgets.QMessageBox.question, w.game_updates_bg, w.toast
+        _asked, _said, _upd = [], [], []
+        app_mod.steam_verify_kind = lambda e_, p_: "win"
+        app_mod.steamwin_verify = lambda p_, a_, pr, st: (st("⏳"), 5 << 20)[1]
+        QtWidgets.QMessageBox.question = lambda *a_, **k_: (_asked.append(a_[2]),
+                                                            QtWidgets.QMessageBox.StandardButton.Yes)[1]
+        w.toast = lambda *a_, **k_: _said.append(a_[0])
+        w.game_updates_bg = lambda only=None, settled=False: _upd.append((only, settled))
+        try:
+            app_mod.lib_set(renpy, appid="42", done=5, restored=None)
+            _vm = w.build_game_menu(renpy, app_mod.lib_get(renpy))
+            _acts = [a_ for s_ in _vm.actions() if s_.menu() for a_ in s_.menu().actions()]
+            next(a_ for a_ in _acts if "التحقق من ملفات" in a_.text()).trigger()
+            yield from until(lambda: _said)
+            assert _asked and "تعريبها من الذاكرة" in _asked[0], _asked
+            assert _said and "أُصلحت" in _said[0], _said
+            assert _upd == [({renpy}, True)], _upd
+            _vm.deleteLater()
+        finally:
+            QtWidgets.QMessageBox.question, w.game_updates_bg, w.toast = _q0, _upd0, _toast0
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+            app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
+        ok("✔ التحقق من ملفات لعبة ستيم وإعادة تعريبها")
 
         state["step"] = "menu icons"  # القوائم بأيقونات مرسومة: لا رمز تعبيري في أول أي عنصر (ومنها الفرعية)
         import unicodedata as _ud

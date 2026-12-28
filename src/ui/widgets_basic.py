@@ -1100,10 +1100,25 @@ def segment(options, cb):
     h.setContentsMargins(3, 3, 3, 3)
     h.setSpacing(0)
     grp = QtWidgets.QButtonGroup(f)
-    f.btns = {}
+    f.btns, f.last = {}, None
+
+    def pick(k):
+        f.last = k
+        cb(k)
+
+    def toggled(b, k, on):  # VoiceOver يقلب الزر بلا «clicked»: كان الاختيار يتغير شكلاً ولا يحدث شيء
+        def late():
+            try:
+                if b.isChecked() and f.last != k:
+                    pick(k)
+            except RuntimeError:  # أُغلقت الصفحة
+                pass
+        if on:
+            QtCore.QTimer.singleShot(0, late)
     for k, t in options:
-        b = button(t, "segBtn", lambda k=k: cb(k))
+        b = button(t, "segBtn", lambda k=k: pick(k))
         b.setCheckable(True)
+        b.toggled.connect(lambda on, b=b, k=k: toggled(b, k, on))
         grp.addButton(b)
         h.addWidget(b)
         f.btns[k] = b

@@ -352,19 +352,9 @@ def stores_populate(self, games=None):
     state = self.stores_show.currentData()
     for k, b in self.stores_seg.btns.items():
         b.setChecked(k == state)
-    sel = (self.stores_game() or {}).get("key")
     shown = store_filter(games, flt, self.stores_os.currentData(), state,
                          self.stores_search.text(), self.stores_sort.currentData())
-    lw.setUpdatesEnabled(False)
-    lw.clear()
-    for g in shown:
-        it = QtWidgets.QListWidgetItem(g["title"])
-        it.setData(Qt.ItemDataRole.UserRole, g["key"])
-        it.setToolTip(self.stores_item_tip(g))
-        lw.addItem(it)
-        if g["key"] == sel:
-            lw.setCurrentItem(it)
-    lw.setUpdatesEnabled(True)
+    lw.fill(shown)
     linked = [k for k in STORE_ORDER if store_account(k)]
     errs = getattr(self, "stores_errs", None) or []
     loading = getattr(self, "_stores_loading", False)
@@ -391,6 +381,9 @@ def stores_populate(self, games=None):
     self.stores_build_chips()
     self.stores_ready_sync(games)
     self.stores_host.fit()
+    self.lib_seg.btns["not"].setVisible(bool(linked))
+    if self.lib_filter == "not":  # المكتبة تعرض القائمة نفسها
+        self.refresh_library()
     self.accounts_side_update()
 
 
@@ -450,6 +443,7 @@ def stores_want_art(self, g):
 def stores_art_arrived(self):
     try:
         self.stores_list.viewport().update()
+        self.owned_list.viewport().update()
         for c in self.stores_ready.cards:
             c.sync_art()
     except RuntimeError:
@@ -477,8 +471,9 @@ def stores_action_text(self, g):
         return "حمّل نسخة ويندوز"
     return "ثبّت من %s" % STORE_NAMES[g["store"]]
 
-def stores_menu(self, pos):
-    g = self.stores_game(self.stores_list.itemAt(pos))
+def stores_menu(self, pos, lw=None):
+    lw = lw or self.stores_list
+    g = self.stores_games.get(lw.itemAt(pos).data(Qt.ItemDataRole.UserRole)) if lw.itemAt(pos) is not None else None
     if not g:
         return
     m = QtWidgets.QMenu(self)
@@ -490,12 +485,13 @@ def stores_menu(self, pos):
     m.addSeparator()
     m.addAction("🔄 تحديث القائمة", lambda: self.stores_refresh(True))
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    m.popup(self.stores_list.viewport().mapToGlobal(pos))
+    m.popup(lw.viewport().mapToGlobal(pos))
 
 def stores_update_item(self, key):
     """تغيّرت حالة لعبة (تحميل أو تثبيت): يُعاد رسم الشبكة فقط."""
     try:
         self.stores_list.viewport().update()
+        self.owned_list.viewport().update()
     except (RuntimeError, AttributeError):
         pass
 

@@ -135,6 +135,7 @@ def build_home(self):
     self.grids = []
     self.sections_box.insertWidget(0, self.build_lib_hero())
     self.sections_box.insertWidget(1, self.build_lib_bar())
+    self.sections_box.insertWidget(2, self.build_lib_owned())
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
     mid = QtWidgets.QHBoxLayout()
@@ -372,7 +373,9 @@ def build_lib_bar(self):
     tr = QtWidgets.QHBoxLayout(tail)
     tr.setContentsMargins(0, 0, 0, 0)
     tr.setSpacing(8)
-    self.lib_seg = segment([("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب")], self.lib_filter_set)
+    self.lib_seg = segment([("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب"), ("not", "غير مثبتة")],
+                           self.lib_filter_set)
+    self.lib_seg.btns["not"].setVisible(any(store_account(k) for k in STORE_ORDER))
     self.lib_seg.btns[self.lib_filter].setChecked(True)
     tr.addWidget(self.lib_seg)
     self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
@@ -430,8 +433,12 @@ def lib_set_sort(self, i):
 
 
 def lib_filter_set(self, k):
-    self.lib_filter = cfg["lib_filter"] = k
-    save_cfg(cfg)
+    self.lib_filter = k
+    if k != "not":  # المكتبة تفتح دائماً على ما هو على الجهاز
+        cfg["lib_filter"] = k
+        save_cfg(cfg)
+    elif not self.stores_games:
+        self.stores_shown()
     self.lib_seg.btns[k].setChecked(True)
     self.refresh_library()
     self.lib_fade()
@@ -445,7 +452,7 @@ def lib_source_set(self, k):
 
 def lib_fade(self):
     """ألعاب التصفية الجديدة تظهر بتدرّج بدل أن تتبدل فجأة."""
-    for w in ([self.shelf] if self.shelf.isVisible() else self.grids):
+    for w in ([self.shelf] if self.shelf.isVisible() else [self.owned_host] if self.owned_host.isVisible() else self.grids):
         self.fade_in(w, DS_MOTION["base"], slide=False)
 
 
@@ -697,11 +704,16 @@ def _do_refresh_library(self):
     self.lib_dl_keys = [j["key"] for j in dls]
     every = every or dls
     dls = [j for j in dls if q in (j.get("title") or "").lower()]
-    self.lib_tabs_sync(items + [{"source": STORE_NAMES.get(j.get("store"), "")} for j in dls])
+    owned = self.lib_filter == "not" and not BIGMODE["on"]
+    self.owned_host.setVisible(owned)
+    if not owned:
+        self.lib_tabs_sync(items + [{"source": STORE_NAMES.get(j.get("store"), "")} for j in dls])
     dls = [j for j in dls if self.lib_source in ("all", STORE_NAMES.get(j.get("store")))] if self.lib_filter == "all" else []
     if self.lib_source != "all":
         items = [x for x in items if game_source_name(x) == self.lib_source]
     f = self.lib_filter
+    if owned:
+        items, dls = [], []
     if f == "done":
         items = [x for x in items if game_status(x)[1] in ("ok", "info")]
     elif f == "wait":
@@ -716,7 +728,7 @@ def _do_refresh_library(self):
         items.sort(key=lambda x: -(x.get("playtime") or 0))
     else:
         items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
-    self.home_stack.setCurrentIndex(1 if every else 0)
+    self.home_stack.setCurrentIndex(1 if every or owned else 0)
     if BIGMODE["on"]:
         self.shelf.set_items(items)
     self.big_shelf_sync()
@@ -727,6 +739,8 @@ def _do_refresh_library(self):
         one = next(iter(hits.values()), "") if len(hits) == 1 else ""
         if one:
             self.lib_count.setText("«%s» في %s" % (one[:60], (lib_get(next(iter(hits))) or {}).get("name", "")))
+    if owned:
+        self.owned_show(q)
     if q or f != "all" or self.lib_source != "all" or cfg.get("lib_recent", True) is False:
         self.cont_card.hide()
     for w in self.sections:
@@ -785,7 +799,9 @@ def _do_refresh_library(self):
         self.sections.append(sec)
         self.grids.append(g)
     self.dl_tiles_sync()
-    if not self.sections and every:
+    if owned:
+        pass
+    elif not self.sections and every:
         sec = empty_state("search", "لا توجد ألعاب بهذا البحث أو الفلتر",
                           "جرّب كلمة أخرى، أو اعرض كل الألعاب.", "اعرض كل الألعاب", self.lib_reset_view)
         self.sections_box.insertWidget(pos, sec)
