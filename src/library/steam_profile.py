@@ -92,7 +92,8 @@ def steam_profile_fetch():
         p["level"] = int(ask("/IPlayerService/GetSteamLevel/v1/")["player_level"])
 
     def games():
-        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1, skip_unvetted_apps=0)
+        g = ask("/IPlayerService/GetOwnedGames/v1/", include_played_free_games=1, include_free_sub=1,
+                skip_unvetted_apps=0)
         p.update(games=int(g["game_count"]), minutes=sum(int(x.get("playtime_forever") or 0) for x in g.get("games") or []))
 
     def friends():
@@ -103,10 +104,17 @@ def steam_profile_fetch():
             ids = [str(f["ulfriendid"]) for f in ask("/IFriendsListService/GetFriendsList/v1/")["friendslist"]["friends"]
                    if f.get("efriendrelationship") == 3]
         who = _steam_people(ids, auth)
-        p["friends_n"] = len(ids)
+        rest = [i for i in ids if i not in who]
+        for n in range(0, len(rest), 10):  # الطلب الكبير يعيد بعضهم فقط (26 من 40 عند المستخدم): البقية على دفعات صغيرة
+            who.update(_steam_people(rest[n:n + 10], auth))
+        rest = [i for i in ids if i not in who]
+        if rest:  # من لا يعطينا ستيم بياناته: اسمه مما يحفظه ستيم على الجهاز، وحالته غير معروفة
+            _diag("steam friends: %d of %d without details" % (len(rest), len(ids)))
+            names = steam_local_friends()
+            who.update({i: {"name": names.get(i, ""), "avatar": "", "state": None, "game": ""} for i in rest})
         p["friends"] = steam_friends_sorted([{
             "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"],
-            "avatar": w["avatar"]} for i, w in who.items()])
+            "avatar": w["avatar"]} for i, w in who.items() if i in ids])
     fails = 0
     for part in (me, level, games, friends):
         try:
@@ -127,6 +135,19 @@ def steam_friends_sorted(fr):
     return sorted(fr, key=lambda f: (0 if f["game"] else 1 if f["state"] else 2, f["name"].lower()))
 
 
+def steam_local_friends():
+    """أسماء الأصدقاء كما يحفظها ستيم لويندوز في إعدادات الحساب: {الرقم: الاسم}."""
+    path = _steamwin_localconfig()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            d = vdf_load(f.read())
+    except (OSError, TypeError):
+        return {}
+    fr = (d.get("UserLocalConfigStore") or {}).get("friends") or {}
+    return {str(int(k) + 76561197960265728): v["name"] for k, v in fr.items()
+            if k.isdigit() and isinstance(v, dict) and v.get("name")}
+
+
 def steam_friends_online(p):
     return [f for f in p.get("friends") or [] if f["state"] or f["game"]]
 
@@ -138,7 +159,7 @@ def steam_profile_numbers(p, now=None):
     return {"age": "%.1f سنة" % years if years else "—",
             "games": "{:,}".format(p["games"]) if "games" in p else "—",
             "hours": "{:,} س".format(round(p["minutes"] / 60)) if "minutes" in p else "—",
-            "friends": "%d / %d" % (len(steam_friends_online(p)), max(len(fr), p.get("friends_n") or 0)) if fr is not None else "—"}
+            "friends": "%d / %d" % (len(steam_friends_online(p)), len(fr)) if fr is not None else "—"}
 
 
 # ---------- حالة الظهور (ستيم لويندوز المخفي) ----------
