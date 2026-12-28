@@ -48,6 +48,7 @@ PATCH_NOTES = [
         "نافذة تثبيت جديدة: مكان التثبيت (ومنه قرص خارجي) والمساحة المتاحة، واختصار على سطح المكتب",
         "ألعاب ستيم في نافذة التثبيت: نسخة ويندوز أو الماك، والحجم قبل البدء، والإصدارات القديمة والتجريبية التي ينشرها "
         "المطوّر، والإضافات التي تملكها تختار ما ينزل منها",
+        "بطاقة حساب ستيم بتصميم جديد: صورتك حولها لون حالتك وعليها مستواك، ووجوه أصدقائك المتصلين الآن",
         "إلغاء تثبيت ألعاب تطبيق ستيم (الماك وويندوز) يتم كله من داخل البرنامج، بلا نافذة ستيم",
     ]},
     {"v": "5.162.2", "date": "2026-12-28", "items": [
@@ -32237,8 +32238,10 @@ def steam_profile_fetch():
             ids = [str(f["ulfriendid"]) for f in ask("/IFriendsListService/GetFriendsList/v1/")["friendslist"]["friends"]
                    if f.get("efriendrelationship") == 3]
         who = _steam_people(ids, auth)
+        p["friends_n"] = len(ids)
         p["friends"] = steam_friends_sorted([{
-            "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"]} for i, w in who.items()])
+            "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"],
+            "avatar": w["avatar"]} for i, w in who.items()])
     fails = 0
     for part in (me, level, games, friends):
         try:
@@ -32259,6 +32262,10 @@ def steam_friends_sorted(fr):
     return sorted(fr, key=lambda f: (0 if f["game"] else 1 if f["state"] else 2, f["name"].lower()))
 
 
+def steam_friends_online(p):
+    return [f for f in p.get("friends") or [] if f["state"] or f["game"]]
+
+
 def steam_profile_numbers(p, now=None):
     """أرقام البطاقة نصوصاً: {"age", "games", "hours", "friends"}، و«—» لما لم يصل."""
     fr = p.get("friends")
@@ -32266,7 +32273,7 @@ def steam_profile_numbers(p, now=None):
     return {"age": "%.1f سنة" % years if years else "—",
             "games": "{:,}".format(p["games"]) if "games" in p else "—",
             "hours": "{:,} س".format(round(p["minutes"] / 60)) if "minutes" in p else "—",
-            "friends": "%d / %d" % (sum(1 for f in fr if f["state"] or f["game"]), len(fr)) if fr is not None else "—"}
+            "friends": "%d / %d" % (len(steam_friends_online(p)), max(len(fr), p.get("friends_n") or 0)) if fr is not None else "—"}
 
 
 # ---------- حالة الظهور (ستيم لويندوز المخفي) ----------
@@ -40378,16 +40385,20 @@ def qss(theme, accent=None):
     QPushButton#acctState[tone="ok"] { color: %(ok)s; }
     QPushButton#acctState[tone="warn"] { color: %(warn)s; }
     QPushButton#acctState[tone="accent"] { color: %(accent)s; }
-    QPushButton#tagPill[tone="ok"] { color: %(ok)s; }
-    QPushButton#tagPill[tone="warn"] { color: %(warn)s; }
-    QPushButton#tagPill[tone="muted"] { color: %(muted)s; }
     QFrame#steamCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QPushButton#cardIcon { border: none; padding: 6px; border-radius: 8px; }
-    QPushButton#cardSid { border: none; padding: 0; color: %(muted)s; font-size: 12px; }
+    QPushButton#cardSid { border: none; padding: 0; min-width: 0; text-align: right; color: %(muted)s; font-size: 12px; }
     QPushButton#cardSid:hover, QPushButton#cardSid:focus { color: %(text)s; background: transparent; }
     QPushButton#cardRow { background: %(panel2)s; border: 1px solid transparent; min-height: 40px; padding: 0 12px; text-align: left; }
     QPushButton#cardRow:hover, QPushButton#cardRow:focus { border-color: %(border2)s; }
-    QLabel#cardLevel { border: 1px solid %(accent)s; border-radius: 12px; font-size: 14px; font-weight: 600; }
+    QPushButton#cardState { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px;
+                            font-size: 12px; color: %(text)s; }
+    QPushButton#cardState:hover, QPushButton#cardState:focus { background: %(panel2)s; border-color: %(muted)s; }
+    QLabel#steamName { font-size: 16px; font-weight: 600; }
+    QLabel#cardCount { background: %(panel3)s; border-radius: 8px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
+    QFrame#cardStats { background: %(panel2)s; border-radius: 12px; }
+    QLabel#cardNum { font-size: 16px; font-weight: 600; }
+    QLabel#cardNumKey { font-size: 12px; color: %(muted)s; }
     QFrame#readyCard { background: %(panel)s; border: none; border-radius: 16px; }
     QLabel#readyName { font-size: 16px; font-weight: 500; }
     QListWidget#storesGrid { background: transparent; border: none; outline: none; }
@@ -40958,6 +40969,8 @@ def qt_gui():
 
     # ---- أيقونات خطية بسيطة (SVG) ----
     ICON_SVG = {
+        "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>'
+                 '<path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.6c2.1.8 3.5 2.7 3.5 5.4"/>',
         "chev_l": '<path d="M15 5l-7 7 7 7"/>',  # سهما المعرض: رسم لا حرف (‹ › تقلبهما الواجهة العربية)
         "chev_r": '<path d="M9 5l7 7-7 7"/>',
         "power": '<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>',
@@ -40977,6 +40990,7 @@ def qt_gui():
         "panel_open": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M9 10l-2 2 2 2"/>',
         "panel_close": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16M7 10l2 2-2 2"/>',
         "filter": '<path d="M4 6h16M7 12h10M10 18h4"/>',
+        "copy": '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>',
         "swap": '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/>',
         "refresh": '<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/>',
         "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -44716,6 +44730,164 @@ def qt_gui():
             return m
 
 
+    # ================= عناصر مرسومة لبطاقة حساب ستيم: خلفيتها، الصورة وحولها حالتك، ووجوه الأصدقاء =================
+    def round_pixmap(pm, size, dpr, circle=True, radius=0):
+        """الصورة مقصوصة من وسطها بمقاس size وبحواف دائرية، بدقة الشاشة."""
+        n = int(size * dpr)
+        out = QtGui.QPixmap(n, n)
+        out.fill(Qt.GlobalColor.transparent)
+        s = pm.scaled(n, n, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        p = QtGui.QPainter(out)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        path = QtGui.QPainterPath()
+        if circle:
+            path.addEllipse(0, 0, n, n)
+        else:
+            path.addRoundedRect(0, 0, n, n, radius * dpr, radius * dpr)
+        p.setClipPath(path)
+        p.drawPixmap(-(s.width() - n) // 2, -(s.height() - n) // 2, s)
+        p.end()
+        out.setDevicePixelRatio(dpr)
+        return out
+
+
+    class SteamCardFrame(QtWidgets.QFrame):
+        """إطار البطاقة، وفي أعلاه ضوء خفيف بلون صورة الحساب."""
+        def __init__(self):
+            super().__init__()
+            self.tone = None
+
+        def set_tone(self, c):
+            self.tone = c
+            self.update()
+
+        def paintEvent(self, ev):
+            super().paintEvent(ev)
+            if self.tone is None:
+                return
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 15, 15)
+            p.setClipPath(path)
+            g = QtGui.QRadialGradient(QtCore.QPointF(self.width() * 0.85, 0), self.width() * 0.95)
+            c = self.tone
+            g.setColorAt(0.0, QtGui.QColor(c.red(), c.green(), c.blue(), 70))
+            g.setColorAt(1.0, QtGui.QColor(c.red(), c.green(), c.blue(), 0))
+            p.fillRect(self.rect(), QtGui.QBrush(g))
+            p.end()
+
+
+    class SteamAvatar(QtWidgets.QWidget):
+        """صورة الحساب: حلقة بلون حالة الظهور، ومستوى الحساب شارة ذهبية على حافتها السفلى."""
+        S = 64
+
+        def __init__(self):
+            super().__init__()
+            self.setFixedSize(self.S + 8, self.S + 16)
+            self.pm, self.letter, self.level, self.ring = None, "", "", "muted"
+
+        def set_image(self, path, letter=""):
+            pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+            self.pm, self.letter = (None if pm.isNull() else pm), letter
+            self.update()
+
+        def set_level(self, text):
+            self.level = str(text or "")
+            self.setAccessibleName("مستوى الحساب %s" % self.level if self.level else "صورة الحساب")
+            self.setToolTip("مستوى الحساب في ستيم: %s" % self.level if self.level else "")
+            self.update()
+
+        def set_ring(self, key):
+            self.ring = key
+            self.update()
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            box = QtCore.QRectF(4, 4, self.S, self.S)
+            ring = QtGui.QColor(colors[self.ring])
+            if self.ring == "muted":
+                ring.setAlpha(110)
+            p.setPen(QtGui.QPen(ring, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(box.adjusted(-2, -2, 2, 2))
+            inner = box.adjusted(3, 3, -3, -3)
+            if self.pm is not None:
+                p.drawPixmap(inner.topLeft(), round_pixmap(self.pm, inner.width(), self.devicePixelRatioF()))
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(colors["panel3"]))
+                p.drawEllipse(inner)
+                p.setPen(QtGui.QColor(colors["text"]))
+                f = QtGui.QFont(self.font())
+                f.setPixelSize(22)
+                p.setFont(f)
+                p.drawText(inner, int(Qt.AlignmentFlag.AlignCenter), self.letter)
+            if self.level:
+                f = QtGui.QFont(self.font())
+                f.setPixelSize(12)
+                f.setWeight(QtGui.QFont.Weight.Bold)
+                p.setFont(f)
+                w = max(26, QtGui.QFontMetrics(f).horizontalAdvance(self.level) + 14)
+                r = QtCore.QRectF((self.width() - w) / 2, self.S - 5, w, 20)
+                p.setPen(QtGui.QPen(QtGui.QColor(colors["panel"]), 2))
+                p.setBrush(QtGui.QColor(colors["accent"]))
+                p.drawRoundedRect(r, 10, 10)
+                p.setPen(QtGui.QColor(colors["on_accent"]))
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), self.level)
+            p.end()
+
+
+    class FaceRow(QtWidgets.QWidget):
+        """وجوه دائرية متداخلة (الأصدقاء المتصلون الآن). faces: [(مسار الصورة أو None، الاسم)]."""
+        def __init__(self, size=26, back="panel2"):
+            super().__init__()
+            self.size_, self.back, self.faces = size, back, []
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.setFixedSize(0, size)
+
+        def set_faces(self, faces):
+            self.faces = [(QtGui.QPixmap(p) if p else QtGui.QPixmap(), n) for p, n in faces]
+            s = self.size_
+            self.setFixedSize(s + (len(faces) - 1) * int(s * 0.68) if faces else 0, s)
+            self.update()
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            s, step = self.size_, int(self.size_ * 0.68)
+            for i in range(len(self.faces) - 1, -1, -1):  # الأول (من يلعب) فوق الباقين، وهو في بداية السطر
+                pm, name = self.faces[i]
+                r = QtCore.QRectF(self.width() - s - i * step, 0, s, s)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(colors[self.back]))
+                p.drawEllipse(r)
+                q = r.adjusted(2, 2, -2, -2)
+                if not pm.isNull():
+                    p.drawPixmap(q.topLeft(), round_pixmap(pm, q.width(), self.devicePixelRatioF()))
+                    continue
+                p.setBrush(QtGui.QColor.fromHsv(sum(map(ord, name)) * 37 % 360, 90, 120))
+                p.drawEllipse(q)
+                f = QtGui.QFont(self.font())
+                f.setPixelSize(int(s * 0.42))
+                p.setFont(f)
+                p.setPen(QtGui.QColor("#FFFFFF"))
+                p.drawText(q, int(Qt.AlignmentFlag.AlignCenter), name[:1].upper())
+            p.end()
+
+
+    def dot_icon(color, size=10):
+        pm = QtGui.QPixmap(size * 2, size * 2)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QtGui.QPainter(pm)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor(color))
+        p.drawEllipse(1, 1, size * 2 - 2, size * 2 - 2)
+        p.end()
+        pm.setDevicePixelRatio(2)
+        return QtGui.QIcon(pm)
     # ================= مكتبة الشاشة الكبيرة («السهل الممتنع»): صورة اللعبة تملأ الشاشة، وصف أغلفة تحتها =================
     class PadHints(QtWidgets.QWidget):
         """تلميحات أزرار يد التحكم أسفل الشاشة: حرف في دائرة، وما يفعله بجانبه."""
@@ -52361,21 +52533,26 @@ def qt_gui():
 
         def build_steam_card(self):
             """عمود بجانب الألعاب: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُطوى من زر ستيم في رأس المكتبة."""
-            c = self.steam_card = QtWidgets.QFrame()
+            c = self.steam_card = SteamCardFrame()
             c.setObjectName("steamCard")
             c.setFixedWidth(self.STEAM_CARD_W)
-            v = QtWidgets.QVBoxLayout(c)
-            v.setContentsMargins(16, 14, 16, 16)
-            v.setSpacing(14)
+            ov = QtWidgets.QVBoxLayout(c)
+            ov.setContentsMargins(0, 0, 0, 0)
+            ov.setSpacing(0)
             start = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
 
+            # ---- الرأس: ستيم، كيف يراك أصدقاؤك، الحساب، التحديث ----
             top = QtWidgets.QHBoxLayout()
-            top.setSpacing(6)
+            top.setContentsMargins(12, 10, 16, 10)
+            top.setSpacing(4)
             logo = QtWidgets.QLabel()
             logo.setPixmap(brand_icon("steam", colors["text"], 20).pixmap(20, 20))
             top.addWidget(logo)
-            c.state = button("", "tagPill", self.steam_persona_menu, "كيف يراك أصدقاؤك في ستيم")
+            top.addSpacing(4)
+            top.addWidget(label("Steam", "acctName"))
             top.addStretch(1)
+            c.state = button("", "cardState", self.steam_persona_menu, "كيف يراك أصدقاؤك في ستيم")
+            c.state.setIconSize(QtCore.QSize(10, 10))
             top.addWidget(c.state)
             c.sw = button("", "cardIcon", self.steam_account_menu, "الحساب")
             c.sw.setAccessibleName("الحساب")
@@ -52385,42 +52562,78 @@ def qt_gui():
             c.re.setIcon(make_icon("refresh", colors["muted"], 16))
             top.addWidget(c.sw)
             top.addWidget(c.re)
-            v.addLayout(top)
+            ov.addLayout(top)
+            ln = QtWidgets.QFrame()
+            ln.setObjectName("hline")
+            ln.setFixedHeight(1)
+            ov.addWidget(ln)
 
+            v = QtWidgets.QVBoxLayout()
+            v.setContentsMargins(16, 14, 16, 16)
+            v.setSpacing(12)
+            ov.addLayout(v)
             who = QtWidgets.QHBoxLayout()
             who.setSpacing(12)
-            c.pic = WideArt(12)
-            c.pic.setFixedSize(52, 52)
+            c.pic = SteamAvatar()
             who.addWidget(c.pic)
             nv = QtWidgets.QVBoxLayout()
-            nv.setSpacing(0)
-            c.nm = ElideLabel("", "acctName")
+            nv.setSpacing(2)
+            c.nm = ElideLabel("", "steamName")
             c.nm.setTextFormat(Qt.TextFormat.PlainText)
             c.nm.setAlignment(start)
             c.sid = button("", "cardSid", self.steam_copy_sid, "انسخ رقم الحساب")
+            c.sid.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            c.sid.setIcon(make_icon("copy", colors["muted"], 13))
+            c.sid.setIconSize(QtCore.QSize(13, 13))
+            nv.addStretch(1)
             nv.addWidget(c.nm)
-            nv.addWidget(c.sid, 0, Qt.AlignmentFlag.AlignLeft)  # Left = بداية السطر (اليمين)
+            nv.addWidget(c.sid, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+            nv.addStretch(1)
             who.addLayout(nv, 1)
-            c.lvl = label("", "cardLevel")
-            c.lvl.setToolTip("مستوى الحساب في ستيم")
-            c.lvl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            c.lvl.setFixedSize(44, 36)
-            who.addWidget(c.lvl, 0, Qt.AlignmentFlag.AlignVCenter)
             v.addLayout(who)
 
+            # ---- الأصدقاء: وجوه المتصلين الآن وعددهم ----
             c.fr = button("", "cardRow", self.steam_friends_dialog, "من المتصل من أصدقائك الآن")
+            c.fr.setMinimumHeight(46)
+            fh = QtWidgets.QHBoxLayout(c.fr)
+            fh.setContentsMargins(10, 0, 12, 0)
+            fh.setSpacing(8)
+            ui = QtWidgets.QLabel()
+            ui.setPixmap(make_icon("users", colors["text"], 18).pixmap(18, 18))
+            ch = QtWidgets.QLabel()
+            ch.setPixmap(make_icon("chev_l", colors["muted"], 14).pixmap(14, 14))
+            c.faces = FaceRow()
+            c.fr_n = label("", "cardCount")
+            fh.addWidget(ui)
+            fh.addWidget(ar_label("الأصدقاء", "acctName"))
+            fh.addStretch(1)
+            for x in (c.faces, c.fr_n, ch):
+                fh.addWidget(x, 0, Qt.AlignmentFlag.AlignVCenter)
+            for x in c.fr.findChildren(QtWidgets.QLabel):
+                x.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             v.addWidget(c.fr)
-            row = QtWidgets.QHBoxLayout()
-            row.setSpacing(8)
+
+            # ---- أرقام الحساب ----
+            box = QtWidgets.QFrame()
+            box.setObjectName("cardStats")
+            row = QtWidgets.QHBoxLayout(box)
+            row.setContentsMargins(4, 12, 4, 12)
+            row.setSpacing(0)
             c.nums = {}
-            for k, t in (("age", "العمر"), ("games", "الألعاب"), ("hours", "وقت اللعب")):
+            for i, (k, t) in enumerate((("age", "العمر"), ("games", "الألعاب"), ("hours", "وقت اللعب"))):
+                if i:
+                    vl = QtWidgets.QFrame()
+                    vl.setObjectName("hline")
+                    vl.setFixedWidth(1)
+                    row.addWidget(vl)
                 cell = QtWidgets.QVBoxLayout()
-                cell.setSpacing(0)
-                cell.addWidget(ar_label(t, "acctSub"))
-                c.nums[k] = ar_label("—", "gpVal")
-                cell.addWidget(c.nums[k])
+                cell.setSpacing(2)
+                c.nums[k] = ar_label("—", "cardNum")
+                for x in (c.nums[k], ar_label(t, "cardNumKey")):
+                    x.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    cell.addWidget(x)
                 row.addLayout(cell, 1)
-            v.addLayout(row)
+            v.addWidget(box)
             c.note = ar_label("", "acctSub", True)
             v.addWidget(c.note)
 
@@ -52452,19 +52665,29 @@ def qt_gui():
             sid = str(p.get("sid") or "")
             c.sid.setText(sid)
             c.sid.setVisible(bool(sid))
-            c.lvl.setText(str(p.get("level", "")))
-            c.lvl.setVisible("level" in p)
+            c.pic.set_level(p.get("level", ""))
             n = steam_profile_numbers(p)
             for k, w in c.nums.items():
                 w.setText("\u200f" + n[k])
-            c.fr.setText("الأصدقاء  ·  %s متصلون" % _ltr(n["friends"]) if p.get("friends") is not None else "الأصدقاء")
-            c.fr.setEnabled(bool(p.get("friends")))
+            fr = p.get("friends")
+            c.fr_n.setText(_ltr(n["friends"]))
+            c.fr_n.setVisible(fr is not None)
+            c.fr.setAccessibleName("الأصدقاء، المتصلون %s" % n["friends"])
+            c.fr.setEnabled(bool(fr))
+            c.faces.set_faces([(self.steam_face(f), f["name"]) for f in steam_friends_online(p)[:4]])
             pic = media_file(p["avatar"]) if p.get("avatar") else None
             pic = pic if pic and os.path.isfile(pic) else None
             if pic != getattr(c, "pic_path", 0):
                 c.pic_path = pic
-                c.pic.set_image(pic, c.nm.text()[:1])
+                c.pic.set_image(pic, c.nm.text()[:1].upper())
+                c.set_tone(image_tone(c.pic.pm) if c.pic.pm is not None else None)
             self.steam_state_paint()
+
+
+        def steam_face(self, f):
+            """صورة الصديق المحفوظة، أو None."""
+            p = media_file(f["avatar"]) if f.get("avatar") else None
+            return p if p and os.path.isfile(p) else None
 
 
         def steam_state_paint(self):
@@ -52475,8 +52698,9 @@ def qt_gui():
             live = ses == "ready"
             name = STEAM_PERSONA.get(key, (0, "حالة الظهور"))[1]
             dot = {"online": "ok", "away": "warn"}.get(key, "muted") if live else "muted"
-            c.state.setText("●  " + name)
-            set_tone(c.state, dot)
+            c.state.setText(" " + name)
+            c.state.setIcon(dot_icon(colors[dot]))
+            c.pic.set_ring(dot if here else "muted")
             self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
             c.note.setText("" if live or not here or not ses else
                            "ستيم مغلق الآن، فتظهر لأصدقائك غير متصل. يبدأ بحالة «%s»." % name if ses == "stopped" else
@@ -52536,6 +52760,8 @@ def qt_gui():
                 try:
                     p = steam_profile_fetch()
                     p.get("avatar") and fetch_media_file(p["avatar"])
+                    for f in steam_friends_online(p)[:4]:
+                        f.get("avatar") and fetch_media_file(f["avatar"])
                 except Exception as ex:  # noqa
                     err = "انتهى دخول ستيم. ادخل من جديد من زر الحساب." if store_check_state(ex, "steam card") == "bad" else \
                         "تعذر الوصول إلى ستيم الآن."
@@ -52569,7 +52795,7 @@ def qt_gui():
 
 
         def steam_persona_pick(self, key):
-            self.steam_card.state.setText("●  جارٍ التغيير…")
+            self.steam_card.state.setText(" جارٍ التغيير…")
             def job():
                 err = ""
                 try:
@@ -52656,14 +52882,21 @@ def qt_gui():
             bv = QtWidgets.QVBoxLayout(box)
             bv.setContentsMargins(0, 0, 0, 0)
             bv.setSpacing(4)
-            rows = []
+            rows, want = [], []
             for f in fr:
                 st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
                 b = button("", "cardRow", lambda s=f["sid"]: self.open_url("https://steamcommunity.com/chat/friend/%d" % (
                     int(s) - 76561197960265728)), "افتح المحادثة في ستيم")
                 b.setAccessibleName("%s، %s" % (f["name"], st))
+                b.setMinimumHeight(48)
                 h = QtWidgets.QHBoxLayout(b)
-                h.setContentsMargins(12, 0, 12, 0)
+                h.setContentsMargins(12, 0, 8, 0)
+                h.setSpacing(10)
+                face = FaceRow(34)
+                face.set_faces([(self.steam_face(f), f["name"])])
+                if f.get("avatar") and not self.steam_face(f):
+                    want.append((face, f))
+                h.addWidget(face)
                 nm = ElideLabel(f["name"], "acctName")
                 nm.setTextFormat(Qt.TextFormat.PlainText)
                 nm.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
@@ -52681,6 +52914,18 @@ def qt_gui():
             sa.setWidget(box)
             v.addWidget(sa, 1)
             d.show()
+
+            def faces_job():
+                for face, f in want:
+                    if fetch_media_file(f["avatar"]):
+                        def put(face=face, f=f):
+                            try:
+                                face.set_faces([(self.steam_face(f), f["name"])])
+                            except RuntimeError:  # أُغلقت النافذة
+                                pass
+                        self.bridge.ui.emit(put)
+            if want:
+                threading.Thread(target=faces_job, daemon=True).start()
         # ================= ستيم في صفحة اللعبة: الإنجازات =================
         def ach_block(self, e):
             """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تكن للعبة إنجازات محفوظة عند ستيم."""
@@ -63783,7 +64028,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 536), ('core/telemetry.py', 819), ('core/safe_archive.py', 1075), ('core/arabic_text.py', 1222), ('engines/formats_basic.py', 1703), ('engines/renpy_qsp_formats.py', 2227), ('engines/rgss_formats.py', 2967), ('engines/twine_tyrano_godot_formats.py', 4182), ('engines/more_engines.py', 4571), ('engines/web_story.py', 5376), ('engines/gamemaker.py', 5601), ('engines/system4.py', 6181), ('engines/electron_js.py', 6620), ('engines/pgmmv.py', 7106), ('translation/translator.py', 7446), ('engines/presets_detect.py', 8488), ('engines/html_unreal_wolf.py', 9012), ('engines/godot_kirikiri.py', 10734), ('engines/artemis.py', 11592), ('engines/libgdx_java.py', 11918), ('platform/install_patches.py', 12605), ('engines/unity_infile.py', 13850), ('engines/fonts_live_hooks.py', 15841), ('engines/ue4ss_vtable_427.py', 17959), ('engines/ue4ss_compat.py', 18601), ('engines/ue_live_fonts.py', 18720), ('engines/ue_live_edit.py', 18963), ('engines/renpy_runtime.py', 19221), ('engines/renpy_web.py', 20307), ('translation/original_mode.py', 20411), ('translation/names_live_server.py', 20590), ('translation/controller.py', 21342), ('library/library.py', 22452), ('library/covers_sgdb.py', 23475), ('library/youtube.py', 24588), ('library/versions_discovery.py', 24730), ('library/stores.py', 25330), ('library/steam_agent.py', 26578), ('library/storage.py', 26799), ('library/downloads.py', 26991), ('library/steamcmd.py', 27650), ('library/dl_engine.py', 27970), ('library/game_versions.py', 28405), ('library/shops.py', 28583), ('runners/wine_nwjs.py', 29160), ('runners/rpgm_plugin_names.py', 30160), ('runners/wine_packages.py', 30267), ('runners/graphics.py', 30755), ('runners/wine_base.py', 30924), ('runners/steam_windows.py', 31042), ('runners/steam_library.py', 31758), ('runners/steam_verify.py', 31873), ('runners/steam_session.py', 31929), ('library/steam_profile.py', 32136), ('library/steam_local.py', 32347), ('library/install_options.py', 32503), ('library/steam_uninstall.py', 32711), ('runners/qsp_mkxp.py', 32803), ('runners/godot_runner.py', 34150), ('runners/love_nw_runner.py', 34292), ('runners/electron_runner.py', 34473), ('support/reports.py', 34639), ('support/fd_watch.py', 35454), ('launch/plan.py', 35542), ('launch/needs.py', 35766), ('launch/session.py', 35824), ('launch/profile.py', 35898), ('launch/fallback.py', 36011), ('engines/renpy_sdk_xunity.py', 36049), ('translation/arabize_game.py', 36499), ('screen/screen_core.py', 36980), ('ui/cli.py', 39201), ('ui/tk_gui.py', 39271), ('ui/design_tokens.py', 39836), ('ui/nav_map.py', 39885), ('ui/qt_config.py', 39916), ('ui/qt_start.py', 40461), ('ui/widgets_basic.py', 40650), ('ui/widgets_pages.py', 42724), ('ui/widgets_dl.py', 44627), ('bigscreen/big_shelf.py', 44719), ('ui/screen_overlay.py', 45037), ('ui/web_portal.py', 45896), ('ui/main_window.py', 45947), ('bigscreen/main_bigscreen.py', 46300), ('ui/main_library.py', 46442), ('ui/main_lib_owned.py', 47268), ('ui/main_game_page.py', 47312), ('ui/main_game_sections.py', 47989), ('ui/main_game_layouts.py', 48270), ('ui/main_game_settings.py', 48471), ('ui/main_game_quality.py', 48582), ('ui/main_operations.py', 48747), ('ui/main_downloads.py', 50103), ('ui/main_dl_library.py', 50806), ('ui/main_game_update.py', 50985), ('ui/main_play.py', 51238), ('ui/main_steam.py', 52208), ('ui/main_steam_card.py', 52357), ('ui/main_steam_game.py', 52684), ('ui/launch_panel.py', 52810), ('ui/main_screen.py', 52899), ('update/main_update.py', 53580), ('ui/main_accounts_media.py', 53725), ('ui/main_stores.py', 54511), ('ui/main_shops.py', 55763), ('ui/main_shop_game.py', 56250), ('ui/install_dialog.py', 56429), ('ui/main_web.py', 56735), ('ui/main_pages.py', 57004), ('ui/main_dialogs.py', 58124), ('ui/main_settings_extra.py', 58170), ('ui/main_nav.py', 58734), ('ui/main_jobs.py', 58985), ('ui/main_editor.py', 59788), ('ui/main_shared.py', 60162), ('bigscreen/gamepad.py', 60477), ('ui/qt_run.py', 61705), ('update/runtime_update.py', 61884), ('update/web_helper.py', 62140), ('update/sync.py', 62679), ('library/shared_library.py', 62909), ('update/icons.py', 63325), ('update/launch.py', 63787)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 537), ('core/telemetry.py', 820), ('core/safe_archive.py', 1076), ('core/arabic_text.py', 1223), ('engines/formats_basic.py', 1704), ('engines/renpy_qsp_formats.py', 2228), ('engines/rgss_formats.py', 2968), ('engines/twine_tyrano_godot_formats.py', 4183), ('engines/more_engines.py', 4572), ('engines/web_story.py', 5377), ('engines/gamemaker.py', 5602), ('engines/system4.py', 6182), ('engines/electron_js.py', 6621), ('engines/pgmmv.py', 7107), ('translation/translator.py', 7447), ('engines/presets_detect.py', 8489), ('engines/html_unreal_wolf.py', 9013), ('engines/godot_kirikiri.py', 10735), ('engines/artemis.py', 11593), ('engines/libgdx_java.py', 11919), ('platform/install_patches.py', 12606), ('engines/unity_infile.py', 13851), ('engines/fonts_live_hooks.py', 15842), ('engines/ue4ss_vtable_427.py', 17960), ('engines/ue4ss_compat.py', 18602), ('engines/ue_live_fonts.py', 18721), ('engines/ue_live_edit.py', 18964), ('engines/renpy_runtime.py', 19222), ('engines/renpy_web.py', 20308), ('translation/original_mode.py', 20412), ('translation/names_live_server.py', 20591), ('translation/controller.py', 21343), ('library/library.py', 22453), ('library/covers_sgdb.py', 23476), ('library/youtube.py', 24589), ('library/versions_discovery.py', 24731), ('library/stores.py', 25331), ('library/steam_agent.py', 26579), ('library/storage.py', 26800), ('library/downloads.py', 26992), ('library/steamcmd.py', 27651), ('library/dl_engine.py', 27971), ('library/game_versions.py', 28406), ('library/shops.py', 28584), ('runners/wine_nwjs.py', 29161), ('runners/rpgm_plugin_names.py', 30161), ('runners/wine_packages.py', 30268), ('runners/graphics.py', 30756), ('runners/wine_base.py', 30925), ('runners/steam_windows.py', 31043), ('runners/steam_library.py', 31759), ('runners/steam_verify.py', 31874), ('runners/steam_session.py', 31930), ('library/steam_profile.py', 32137), ('library/steam_local.py', 32354), ('library/install_options.py', 32510), ('library/steam_uninstall.py', 32718), ('runners/qsp_mkxp.py', 32810), ('runners/godot_runner.py', 34157), ('runners/love_nw_runner.py', 34299), ('runners/electron_runner.py', 34480), ('support/reports.py', 34646), ('support/fd_watch.py', 35461), ('launch/plan.py', 35549), ('launch/needs.py', 35773), ('launch/session.py', 35831), ('launch/profile.py', 35905), ('launch/fallback.py', 36018), ('engines/renpy_sdk_xunity.py', 36056), ('translation/arabize_game.py', 36506), ('screen/screen_core.py', 36987), ('ui/cli.py', 39208), ('ui/tk_gui.py', 39278), ('ui/design_tokens.py', 39843), ('ui/nav_map.py', 39892), ('ui/qt_config.py', 39923), ('ui/qt_start.py', 40472), ('ui/widgets_basic.py', 40661), ('ui/widgets_pages.py', 42738), ('ui/widgets_dl.py', 44641), ('ui/widgets_steam.py', 44733), ('bigscreen/big_shelf.py', 44891), ('ui/screen_overlay.py', 45209), ('ui/web_portal.py', 46068), ('ui/main_window.py', 46119), ('bigscreen/main_bigscreen.py', 46472), ('ui/main_library.py', 46614), ('ui/main_lib_owned.py', 47440), ('ui/main_game_page.py', 47484), ('ui/main_game_sections.py', 48161), ('ui/main_game_layouts.py', 48442), ('ui/main_game_settings.py', 48643), ('ui/main_game_quality.py', 48754), ('ui/main_operations.py', 48919), ('ui/main_downloads.py', 50275), ('ui/main_dl_library.py', 50978), ('ui/main_game_update.py', 51157), ('ui/main_play.py', 51410), ('ui/main_steam.py', 52380), ('ui/main_steam_card.py', 52529), ('ui/main_steam_game.py', 52929), ('ui/launch_panel.py', 53055), ('ui/main_screen.py', 53144), ('update/main_update.py', 53825), ('ui/main_accounts_media.py', 53970), ('ui/main_stores.py', 54756), ('ui/main_shops.py', 56008), ('ui/main_shop_game.py', 56495), ('ui/install_dialog.py', 56674), ('ui/main_web.py', 56980), ('ui/main_pages.py', 57249), ('ui/main_dialogs.py', 58369), ('ui/main_settings_extra.py', 58415), ('ui/main_nav.py', 58979), ('ui/main_jobs.py', 59230), ('ui/main_editor.py', 60033), ('ui/main_shared.py', 60407), ('bigscreen/gamepad.py', 60722), ('ui/qt_run.py', 61950), ('update/runtime_update.py', 62129), ('update/web_helper.py', 62385), ('update/sync.py', 62924), ('library/shared_library.py', 63154), ('update/icons.py', 63570), ('update/launch.py', 64032)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

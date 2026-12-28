@@ -81,6 +81,7 @@ ui/qt_start.py
 ui/widgets_basic.py
 ui/widgets_pages.py
 ui/widgets_dl.py
+ui/widgets_steam.py
 bigscreen/big_shelf.py
 ui/screen_overlay.py
 ui/web_portal.py

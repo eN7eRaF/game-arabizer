@@ -1391,10 +1391,18 @@ def drive():
         app_mod.steamwin_session = lambda: (_ses[0], "")
         app_mod.steam_persona_set = lambda k_: (_picked.append(k_), _per.__setitem__(0, k_), True)[-1]
         app_mod.steam_profile_fetch = lambda: app_mod.steam_profile_cached()
+        _faces = {}
+        for _n, _c in (("me", "#8E1F2B"), ("zed", "#2B6C8E"), ("bo", "#3E8E4F")):
+            _im = QtGui.QImage(184, 184, QtGui.QImage.Format.Format_RGB32)
+            _im.fill(QtGui.QColor(_c))
+            _faces[_n] = "https://avatars.test/%s.png" % _n
+            os.makedirs(os.path.dirname(app_mod.media_file(_faces[_n])), exist_ok=True)
+            assert _im.save(app_mod.media_file(_faces[_n]), "PNG")
         with open(app_mod._steam_profile_file(), "w", encoding="utf-8") as f_:
             json.dump({"sid": "76561198138123739", "name": "abukarar", "level": 108, "created": int(time.time() - 12.6 * 31556952),
-                       "games": 1219, "minutes": 1220178, "t": time.time(), "friends": [
-                           {"sid": "76561198000000001", "name": "Zed", "state": 1, "game": "FINAL FANTASY"},
+                       "games": 1219, "minutes": 1220178, "t": time.time(), "avatar": _faces["me"], "friends": [
+                           {"sid": "76561198000000001", "name": "Zed", "state": 1, "game": "FINAL FANTASY", "avatar": _faces["zed"]},
+                           {"sid": "76561198000000003", "name": "Bo", "state": 3, "game": "", "avatar": _faces["bo"]},
                            {"sid": "76561198000000002", "name": "Amy", "state": 0, "game": ""}]}, f_)
         try:
             w.go(0)
@@ -1405,10 +1413,10 @@ def drive():
             yield from until(lambda: w.steam_ses == "ready" and w.steam_col.isVisible())
             c_ = w.steam_card
             assert w.steam_col.isVisible() and "غير مرئي" in c_.state.text() and c_.note.isHidden(), c_.state.text()
-            assert (c_.lvl.text(), c_.nm.text()) == ("108", "abukarar"), (c_.lvl.text(), c_.nm.text())
+            assert (c_.pic.level, c_.nm.text()) == ("108", "abukarar"), (c_.pic.level, c_.nm.text())
             assert [x_.text().strip("\u200f") for x_ in c_.nums.values()] == ["12.6 سنة", "1,219", "20,336 س"]
-            assert "1 / 2" in c_.fr.text(), c_.fr.text()
-            for x_ in list(c_.nums.values()) + [c_.fr, c_.state]:
+            assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
+            for x_ in list(c_.nums.values()) + [c_.fr_n, c_.state]:
                 assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
             _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
             assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
@@ -1423,10 +1431,11 @@ def drive():
             shot(w, "steam-card-stopped")
             w.steam_friends_dialog()
             yield 300
+            shot(w.steam_dlg, "steam-friends")
             _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
-            assert [b_.accessibleName() for b_ in _fr][1] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
+            assert [b_.accessibleName() for b_ in _fr][2] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
-            assert _fr[0].isHidden() and not _fr[1].isHidden(), "بحث الأصدقاء لا يعمل"
+            assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()
             w.steam_chip.click()  # طيّ وإظهار، ويُحفظ
             assert w.steam_col.isHidden() and app_mod.load_cfg().get("steam_card") is False

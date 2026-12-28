@@ -464,16 +464,20 @@ def qss(theme, accent=None):
     QPushButton#acctState[tone="ok"] { color: %(ok)s; }
     QPushButton#acctState[tone="warn"] { color: %(warn)s; }
     QPushButton#acctState[tone="accent"] { color: %(accent)s; }
-    QPushButton#tagPill[tone="ok"] { color: %(ok)s; }
-    QPushButton#tagPill[tone="warn"] { color: %(warn)s; }
-    QPushButton#tagPill[tone="muted"] { color: %(muted)s; }
     QFrame#steamCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QPushButton#cardIcon { border: none; padding: 6px; border-radius: 8px; }
-    QPushButton#cardSid { border: none; padding: 0; color: %(muted)s; font-size: 12px; }
+    QPushButton#cardSid { border: none; padding: 0; min-width: 0; text-align: right; color: %(muted)s; font-size: 12px; }
     QPushButton#cardSid:hover, QPushButton#cardSid:focus { color: %(text)s; background: transparent; }
     QPushButton#cardRow { background: %(panel2)s; border: 1px solid transparent; min-height: 40px; padding: 0 12px; text-align: left; }
     QPushButton#cardRow:hover, QPushButton#cardRow:focus { border-color: %(border2)s; }
-    QLabel#cardLevel { border: 1px solid %(accent)s; border-radius: 12px; font-size: 14px; font-weight: 600; }
+    QPushButton#cardState { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px;
+                            font-size: 12px; color: %(text)s; }
+    QPushButton#cardState:hover, QPushButton#cardState:focus { background: %(panel2)s; border-color: %(muted)s; }
+    QLabel#steamName { font-size: 16px; font-weight: 600; }
+    QLabel#cardCount { background: %(panel3)s; border-radius: 8px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
+    QFrame#cardStats { background: %(panel2)s; border-radius: 12px; }
+    QLabel#cardNum { font-size: 16px; font-weight: 600; }
+    QLabel#cardNumKey { font-size: 12px; color: %(muted)s; }
     QFrame#readyCard { background: %(panel)s; border: none; border-radius: 16px; }
     QLabel#readyName { font-size: 16px; font-weight: 500; }
     QListWidget#storesGrid { background: transparent; border: none; outline: none; }
