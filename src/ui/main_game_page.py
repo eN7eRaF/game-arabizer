@@ -421,8 +421,10 @@ def open_game_build(self, p):
     _sb.setToolTip(("تعمل مع هذه اللعبة؛ اضغط لإيقافها.\n" if _scr_on else "") +
                    "يقرأ نص اللعبة من الشاشة ويعرض العربية فوقه — لأي لعبة، حتى التي لا يدعم البرنامج محركها.\n"
                    "تبدأ تلقائياً مع تشغيل اللعبة، و%s يشغّلها ويوقفها من داخل اللعبة." % screen_hotkey_text())
-    _vb = button(" فحص التعريب", "pillBtn", lambda: self.verify_ui(p))
+    _vb = None if tone == "plain" or _orig else button(" فحص التعريب", "pillBtn", lambda: self.verify_ui(p))  # لا تعريب يُفحص
     for b_, ic_ in ((_sb, "screen"), (_vb, "shield_check")):
+        if b_ is None:
+            continue
         b_.setIcon(make_icon(ic_, colors.get("accent" if b_ is _sb and _scr_on else "text", "#EBEBEB"), 17))
         b_.setIconSize(QtCore.QSize(17, 17))
         two.addWidget(b_, 1)
@@ -521,7 +523,7 @@ def open_game_build(self, p):
         facts.append(("الحفظ السحابي", "متزامن، %s" % fmt_ago(cloud_)))
     B["details"], rows_ = self.game_facts(facts + [
         ("الخدمة", prov), ("الخط", ""),
-        ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or "لم تُلعب بعد")])
+        ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or ("أقل من دقيقة، %s" % ago_ if ago_ else "لم تُلعب بعد"))])
     font_row = rows_["الخط"]  # يُعرف بعد فحص التعريب (quality_render)
     for x_ in font_row:
         x_.hide()

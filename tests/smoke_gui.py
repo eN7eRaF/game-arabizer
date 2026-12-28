@@ -2073,6 +2073,14 @@ def drive():
         w.open_game(w.game_path)
         yield 400
         assert w._gl_built == "bar" and w.game_play.isVisible()
+        _chk = lambda: any("فحص التعريب" in b_.text() for b_ in w.game_body.findChildren(QtWidgets.QPushButton))  # noqa: E731
+        _gp0 = w.game_path
+        for _e in [x for x in app_mod.lib_load() if os.path.isdir(x["path"]) and not x.get("original")][:12]:
+            w.open_game(_e["path"])
+            yield 30
+            assert _chk() == (app_mod.game_status(_e)[1] != "plain"), "زر «فحص التعريب» للعبة %s" % _e.get("name")
+        w.open_game(_gp0)
+        yield 100
         # صورة المستخدم (5.148.0): خطأ أثناء بناء الصفحة («Too many open files») ترك «العب» وبطاقة الملاحظات نافذتين طافيتين
         _tl0 = set(QtWidgets.QApplication.topLevelWidgets())
         _body0 = w.game_body

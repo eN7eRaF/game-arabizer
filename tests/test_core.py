@@ -11212,6 +11212,20 @@ class InstallOptions(unittest.TestCase):
                 self.assertFalse(os.path.exists(r))
 
 
+class VerifyVerdict(unittest.TestCase):
+    def test_never_healthy_without_arabization(self):
+        """جهاز المستخدم: Living With Sister لم تُعرَّب، والفحص قال «التعريب سليم»."""
+        with tempfile.TemporaryDirectory() as d:
+            plain = {"path": d, "engine": "wolf", "total": 0, "done": 0}
+            self.assertEqual(APP.verify_verdict(plain, [])[0], "none")
+            self.assertEqual(APP.verify_verdict(plain, [("ok", "x")])[0], "none")
+            done = dict(plain, total=5, done=5)
+            self.assertEqual(APP.verify_verdict(done, [])[0], "none")
+            self.assertEqual(APP.verify_verdict(dict(done, original=True), [("ok", "x")])[0], "none")
+            self.assertEqual([APP.verify_verdict(done, i)[0] for i in (
+                [("ok", "x")], [("ok", "x"), ("warn", "y")], [("warn", "y"), ("bad", "z")])], ["ok", "warn", "bad"])
+
+
 class NavSections(unittest.TestCase):
     """هيكل الأقسام (5.143.0): ستة أقسام بأسمائها، «التنزيلات» صفحة وحدها، و«الترجمة» تجمع الجاري
     والمراجعة والمسرد، و«ترجمة الشاشة» صفحة لا زر أمر."""
