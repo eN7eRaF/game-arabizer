@@ -103,8 +103,10 @@ def steam_profile_fetch():
             ids = [str(f["ulfriendid"]) for f in ask("/IFriendsListService/GetFriendsList/v1/")["friendslist"]["friends"]
                    if f.get("efriendrelationship") == 3]
         who = _steam_people(ids, auth)
+        p["friends_n"] = len(ids)
         p["friends"] = steam_friends_sorted([{
-            "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"]} for i, w in who.items()])
+            "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"],
+            "avatar": w["avatar"]} for i, w in who.items()])
     fails = 0
     for part in (me, level, games, friends):
         try:
@@ -125,6 +127,10 @@ def steam_friends_sorted(fr):
     return sorted(fr, key=lambda f: (0 if f["game"] else 1 if f["state"] else 2, f["name"].lower()))
 
 
+def steam_friends_online(p):
+    return [f for f in p.get("friends") or [] if f["state"] or f["game"]]
+
+
 def steam_profile_numbers(p, now=None):
     """أرقام البطاقة نصوصاً: {"age", "games", "hours", "friends"}، و«—» لما لم يصل."""
     fr = p.get("friends")
@@ -132,7 +138,7 @@ def steam_profile_numbers(p, now=None):
     return {"age": "%.1f سنة" % years if years else "—",
             "games": "{:,}".format(p["games"]) if "games" in p else "—",
             "hours": "{:,} س".format(round(p["minutes"] / 60)) if "minutes" in p else "—",
-            "friends": "%d / %d" % (sum(1 for f in fr if f["state"] or f["game"]), len(fr)) if fr is not None else "—"}
+            "friends": "%d / %d" % (len(steam_friends_online(p)), max(len(fr), p.get("friends_n") or 0)) if fr is not None else "—"}
 
 
 # ---------- حالة الظهور (ستيم لويندوز المخفي) ----------

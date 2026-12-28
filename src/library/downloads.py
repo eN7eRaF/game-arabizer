@@ -103,9 +103,9 @@ def dl_jobs():
     return sorted(dl_load().values(), key=lambda j: (order.get(j.get("status"), 4), -(j.get("t") or 0)))
 
 
-def dl_enqueue(g, upload=None):
+def dl_enqueue(g, upload=None, opts=None):
     """يضيف لعبة من المنصة لقائمة التنزيل. upload: ملف محدد من ملفاتها (جزء أو نسخة) حين يكون لها أكثر من ملف؛
-    يصير تنزيلاً مستقلاً بمجلد خاص. يعيد سجله."""
+    يصير تنزيلاً مستقلاً بمجلد خاص. opts: خيارات نافذة التثبيت (install_sheet). يعيد سجله."""
     with DL_LOCK:
         d = dl_load()
         key, title = g["key"], g["title"]
@@ -114,7 +114,10 @@ def dl_enqueue(g, upload=None):
             part = upload_part_label(g["title"], upload)
             title = "%s — %s" % (g["title"], part) if part else g["title"]
         j = d.get(key) or {}
-        dest = j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))
+        opts = opts or {}
+        dest = os.path.join(opts["dest_root"], _safe_dirname(title)) if opts.get("dest_root") else \
+            j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))
+        j.update({k: opts[k] for k in ("branch", "dlc_off", "shortcut") if k in opts})
         j.update(key=key, base_key=g["key"], store=g["store"], id=g["id"], title=title, url=g.get("url"),
                  image=g.get("image"), dl_key=g.get("dl_key"), dest=dest, status="queued", err=None, t=time.time())
         if upload:

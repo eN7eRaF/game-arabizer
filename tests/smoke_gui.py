@@ -1391,10 +1391,18 @@ def drive():
         app_mod.steamwin_session = lambda: (_ses[0], "")
         app_mod.steam_persona_set = lambda k_: (_picked.append(k_), _per.__setitem__(0, k_), True)[-1]
         app_mod.steam_profile_fetch = lambda: app_mod.steam_profile_cached()
+        _faces = {}
+        for _n, _c in (("me", "#8E1F2B"), ("zed", "#2B6C8E"), ("bo", "#3E8E4F")):
+            _im = QtGui.QImage(184, 184, QtGui.QImage.Format.Format_RGB32)
+            _im.fill(QtGui.QColor(_c))
+            _faces[_n] = "https://avatars.test/%s.png" % _n
+            os.makedirs(os.path.dirname(app_mod.media_file(_faces[_n])), exist_ok=True)
+            assert _im.save(app_mod.media_file(_faces[_n]), "PNG")
         with open(app_mod._steam_profile_file(), "w", encoding="utf-8") as f_:
             json.dump({"sid": "76561198138123739", "name": "abukarar", "level": 108, "created": int(time.time() - 12.6 * 31556952),
-                       "games": 1219, "minutes": 1220178, "t": time.time(), "friends": [
-                           {"sid": "76561198000000001", "name": "Zed", "state": 1, "game": "FINAL FANTASY"},
+                       "games": 1219, "minutes": 1220178, "t": time.time(), "avatar": _faces["me"], "friends": [
+                           {"sid": "76561198000000001", "name": "Zed", "state": 1, "game": "FINAL FANTASY", "avatar": _faces["zed"]},
+                           {"sid": "76561198000000003", "name": "Bo", "state": 3, "game": "", "avatar": _faces["bo"]},
                            {"sid": "76561198000000002", "name": "Amy", "state": 0, "game": ""}]}, f_)
         try:
             w.go(0)
@@ -1405,10 +1413,10 @@ def drive():
             yield from until(lambda: w.steam_ses == "ready" and w.steam_col.isVisible())
             c_ = w.steam_card
             assert w.steam_col.isVisible() and "غير مرئي" in c_.state.text() and c_.note.isHidden(), c_.state.text()
-            assert (c_.lvl.text(), c_.nm.text()) == ("108", "abukarar"), (c_.lvl.text(), c_.nm.text())
+            assert (c_.pic.level, c_.nm.text()) == ("108", "abukarar"), (c_.pic.level, c_.nm.text())
             assert [x_.text().strip("\u200f") for x_ in c_.nums.values()] == ["12.6 سنة", "1,219", "20,336 س"]
-            assert "1 / 2" in c_.fr.text(), c_.fr.text()
-            for x_ in list(c_.nums.values()) + [c_.fr, c_.state]:
+            assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
+            for x_ in list(c_.nums.values()) + [c_.fr_n, c_.state]:
                 assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
             _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
             assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
@@ -1423,10 +1431,11 @@ def drive():
             shot(w, "steam-card-stopped")
             w.steam_friends_dialog()
             yield 300
+            shot(w.steam_dlg, "steam-friends")
             _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
-            assert [b_.accessibleName() for b_ in _fr][1] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
+            assert [b_.accessibleName() for b_ in _fr][2] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
-            assert _fr[0].isHidden() and not _fr[1].isHidden(), "بحث الأصدقاء لا يعمل"
+            assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()
             w.steam_chip.click()  # طيّ وإظهار، ويُحفظ
             assert w.steam_col.isHidden() and app_mod.load_cfg().get("steam_card") is False
@@ -1537,6 +1546,9 @@ def drive():
             assert names[:2] == ["إيقاف مؤقت", "إلغاء التنزيل"], names
             assert w.navs[w.nav_page.index(0)].isChecked(), "لعبة فُتحت من المكتبة والقسم المحدد غيرها"
             assert not w.shop_go.isVisible(), "«نزّل وثبّت» ظاهر أثناء التنزيل"
+            _hd = next(x_ for x_ in w.shop_game_scroll.widget().findChildren(QtWidgets.QLabel) if x_.objectName() == "gameName")
+            assert w.shop_dl.mapTo(w, QtCore.QPoint(0, 0)).y() > _hd.mapTo(w, QtCore.QPoint(0, 0)).y() and \
+                w.shop_dl.width() > w.shop_game_scroll.width() * 0.7, "بطاقة التنزيل ليست أعلى الصفحة بعرضها"
             shot(w, "game-downloading")
             w.dl_prog.pop(_ck)
             app_mod.dl_update(_ck, status="paused", got=800, size=1000)
@@ -1852,6 +1864,17 @@ def drive():
             w.shop_open_game(w.shop_items["steam:3"])
             yield 400
             assert "اشترها من Steam" in w.shop_go.text(), w.shop_go.text()
+            for _k in ("hub", "bar"):  # الشكل المختار في الإعدادات يصل صفحة اللعبة قبل التنزيل أيضاً
+                w.game_layout_cb.setCurrentIndex(w.game_layout_cb.findData(_k))
+                w.game_layout_cb.activated.emit(w.game_layout_cb.currentIndex())
+                w.go(0)
+                w.go(8)
+                yield 300
+                _sb = w.shop_game_scroll.widget()
+                assert w.shop_gl == _k and type(_sb).__name__ == "AmbientBody", w.shop_gl
+                assert bool(_sb.findChildren(QtWidgets.QFrame, "playPill")) == (_k == "hub"), _k
+                assert w.shop_go.objectName() == "playBig" and w.shop_go.width() >= w.shop_go.sizeHint().width(), "زر مقصوص"
+                shot(w, "shop_game_" + _k)
             next(b_ for b_ in w.shop_game_scroll.widget().findChildren(QtWidgets.QPushButton) if b_.text() == "Tag 5").click()
             yield 400
             assert w.pages.currentIndex() == 7 and _calls[-1][1] == ["1005"], _calls[-1]
@@ -2558,6 +2581,9 @@ def drive():
             _kick = w.dl_kick
             w.dl_kick = lambda: None
             w.store_action(g_)
+            yield 100
+            assert not app_mod.dl_load().get("steam:999001"), "بدأ التنزيل قبل اختيار مكان التثبيت"
+            w.inst_dlg.ok.click()
             w.dl_kick = _kick
             _j = app_mod.dl_load().get("steam:999001") or {}
             assert _j.get("status") == "queued" and os.path.basename(os.path.dirname(_j["dest"])) == "Steam", _j
@@ -2565,6 +2591,70 @@ def drive():
             w.stores_busy.discard("steam:999001")
             app_mod.steamcmd_path, app_mod.steamcmd_user = _sp, _su
             del w.install_runtime_ui, w.steam_unified_login
+            # نافذة التثبيت: لعبة لها نسختان وفرع قديم وإضافات، ومكان آخر
+            _GB = 1024 ** 3
+            _man = lambda n: {"manifests": {"public": {"download": n, "size": 2 * n}, "old": {"download": n // 2, "size": n}}}  # noqa: E731
+            _dd = {"info": {"depots": {"11": _man(_GB // 4), "branches": {}}}, "more": 3,
+                   "branches": [("public", "", 9), ("old", "Legacy 1.5", 5)],
+                   "dlc": [{"id": "21", "name": "Ashes", "down": _GB // 4, "disk": _GB // 2},
+                           {"id": "22", "name": "Bonus", "down": 0, "disk": 0}]}
+            _so = {k_: getattr(app_mod, k_) for k_ in ("steamwin_installed", "steamwin_logged_in", "steam_install_info", "disk_free")}
+            app_mod.steamwin_installed = lambda: True
+            app_mod.steamwin_logged_in = lambda: "76561198000000002"
+            app_mod.steam_install_info = lambda a_: _dd
+            app_mod.disk_free = lambda p_: 30 * _GB
+            _opened, w.store_open_install = [], lambda x_: _opened.append(x_["key"])
+            w.dl_kick = lambda: None
+            _root2 = os.path.join(app_mod.CACHE_DIR, "disk two")
+            os.makedirs(_root2, exist_ok=True)
+            try:
+                g_["works"] = ["windows", "mac"]
+                w.store_action(g_)
+                _d = w.inst_dlg
+                yield from until(lambda: _d.branch.count() == 2)
+                yield 150
+                assert "512 MB" in _d.size_lbl.text() and "30 GB" in _d.free_lbl.text(), (_d.size_lbl.text(), _d.free_lbl.text())
+                shot(_d, "install_sheet")
+                assert _d.width() == 600 and _d.height() < 820 and all(
+                    x_.height() >= x_.heightForWidth(x_.width()) for x_ in _d.findChildren(QtWidgets.QLabel)
+                    if x_.isVisible() and x_.wordWrap()), "نص مقصوص في نافذة التثبيت: %s" % _d.size()
+                _d.dlc["21"].setChecked(False)
+                assert "256 MB" in _d.size_lbl.text() and "22" not in _d.dlc, _d.size_lbl.text()
+                _d.branch.setCurrentIndex(1)
+                assert "128 MB" in _d.size_lbl.text(), _d.size_lbl.text()
+                app_mod.disk_free = lambda p_: 1024
+                _d.branch.setCurrentIndex(0)
+                assert not _d.ok.isEnabled() and "لا تكفي" in _d.free_lbl.text(), "يبدأ التنزيل بلا مساحة"
+                app_mod.disk_free = lambda p_: 30 * _GB
+                w.install_root_use("steam", _root2)
+                _d.loc.addItem("two", _root2)
+                _d.loc.setCurrentIndex(_d.loc.count() - 1)
+                _d.branch.setCurrentIndex(1)
+                _d.short.setChecked(True)
+                _d.ver_seg.btns["mac"].click()
+                yield 100
+                assert not _d.loc.isVisible() and _d.ok.text() == "افتح ستيم", _d.ok.text()
+                shot(_d, "install_sheet_mac")
+                _d.ver_seg.btns["win"].click()
+                yield 100
+                assert _d.loc.isVisible() and _d.ok.text() == "ثبّت"
+                _d.ok.click()
+                _j = app_mod.dl_load()["steam:999001"]
+                assert _j["dest"] == os.path.join(_root2, "Not Installed Game") and _j["branch"] == "old" and \
+                    _j["dlc_off"] == ["21"] and _j["shortcut"] is True and not _opened, _j
+                app_mod.dl_cancel("steam:999001")
+                w.stores_busy.discard("steam:999001")
+                w.store_action(g_)
+                yield 200
+                assert w.inst_dlg.loc.currentData() == _root2, "لم يتذكر آخر مكان"
+                w.inst_dlg.ver_seg.btns["mac"].click()
+                w.inst_dlg.ok.click()
+                assert _opened == ["steam:999001"] and "steam:999001" not in app_mod.dl_load(), _opened
+            finally:
+                for k_, v_ in _so.items():
+                    setattr(app_mod, k_, v_)
+                del w.store_open_install
+                w.dl_kick = _kick
         finally:
             app_mod.sys.platform = _plat
             g_.clear()

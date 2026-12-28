@@ -11121,6 +11121,97 @@ class DesignTokens(unittest.TestCase):
         self.assertEqual(APP.DS_RAIL_W, 200)
 
 
+class InstallOptions(unittest.TestCase):
+    """خيارات نافذة التثبيت: ما تملكه من إضافات، الفروع، الحجم، وما يصل إلى سجل ستيم."""
+
+    INFO = {"common": {"name": "Echoes"}, "extended": {"listofdlc": "21,22,23"}, "depots": {
+        "11": {"manifests": {"public": {"download": 100, "size": 200}, "old": {"download": 10, "size": 20}}},
+        "21": {"dlcappid": "21", "manifests": {"public": {"download": 5, "size": 7}}},
+        "branches": {"old": {"description": "Legacy", "timeupdated": 5}, "public": {"timeupdated": 9},
+                     "secret": {"pwdrequired": 1}, "local": {"lcsrequired": 1}, "beta": {"timeupdated": 7}}}}
+
+    def test_owned_from_packageinfo(self):
+        import struct
+
+        def pk(pid, apps):
+            kv = b"\x00%d\x00\x00appids\x00" % pid + b"".join(
+                b"\x02%d\x00" % i + struct.pack("<i", a) for i, a in enumerate(apps)) + b"\x08\x08\x08"
+            return struct.pack("<I", pid) + b"\0" * 32 + kv
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "_steam_cache", lambda *a: os.path.join(d, *a)):
+            self.assertEqual(APP.steam_owned_apps(), set())
+            p = os.path.join(d, "packageinfo.vdf")
+            with open(p, "wb") as f:
+                f.write(struct.pack("<II", 0x06565528, 1) + pk(7, [10, 80]) + pk(9, [21]) + b"\xff" * 4)
+            self.assertEqual(APP.steam_owned_apps(), {10, 80, 21})
+            with open(p, "wb") as f:  # صيغة لا نعرفها: لا تخمين
+                f.write(struct.pack("<II", 0x06565599, 1) + pk(7, [10]))
+            os.utime(p, (1, 1))
+            self.assertEqual(APP.steam_owned_apps(), set())
+
+    def test_branches_dlc_and_size(self):
+        self.assertEqual([b[0] for b in APP.steam_branches(self.INFO)], ["public", "old"])
+        dlc, more = APP.steam_dlcs(self.INFO, {21, 22}, {"21": {"common": {"name": "Echoes: Ashes"}},
+                                                         "22": {"common": {"name": "Soundtrack"}}})
+        self.assertEqual((dlc, more), ([{"id": "21", "name": "Ashes", "down": 5, "disk": 7},
+                                        {"id": "22", "name": "Soundtrack", "down": 0, "disk": 0}], 1))
+        data = {"info": self.INFO, "dlc": dlc}
+        self.assertEqual(APP.steam_install_size(data), (105, 207))
+        self.assertEqual(APP.steam_install_size(data, "public", ["21"]), (100, 200))
+        self.assertEqual(APP.steam_install_size(data, "old", ["21"]), (10, 20))
+
+    def test_choice_reaches_manifest(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "steamwin_library", lambda: os.path.join(d, "lib")), \
+                mock.patch.object(APP, "steamwin_dir", lambda: os.path.join(d, "steam")), \
+                mock.patch.object(APP, "steamwin_logged_in", lambda: "765"):
+            APP.steamwin_queue_download(os.path.join(d, "g"), "55", "Echoes", "old", ["21", "23"])
+            uc = APP._steamwin_manifest("55")["UserConfig"]
+            self.assertEqual((uc["BetaKey"], uc["DisabledDLC"]), ("old", "21,23"))
+            APP.steamwin_queue_download(os.path.join(d, "g"), "55", "Echoes", "public", [])
+            self.assertFalse(APP._steamwin_manifest("55").get("UserConfig"))
+
+    def test_uninstall_native_steam_game(self):
+        """لعبة من تطبيق ستيم: يُغلق ستيم، ملفاتها إلى السلة، سجلها يُزال، ثم يعود ستيم. ولا تُلمس لعبة ليست هي."""
+        with tempfile.TemporaryDirectory() as d:
+            sa = os.path.join(d, "steamapps")
+            g, other = os.path.join(sa, "common", "Echoes"), os.path.join(sa, "common", "Other")
+            os.makedirs(g)
+            os.makedirs(other)
+            mp = os.path.join(sa, "appmanifest_55.acf")
+            with open(mp, "w", encoding="utf-8") as f:
+                f.write('"AppState"\n{\n\t"appid"\t\t"55"\n\t"installdir"\t\t"Echoes"\n}\n')
+            log, up = [], [True]
+
+            def trash(p):
+                log.append("trash " + os.path.basename(p))
+                os.rmdir(p)
+            with mock.patch.object(APP, "IS_LINUX", False), mock.patch.object(APP, "steam_app_running", lambda: up[0]), \
+                    mock.patch.object(APP, "steam_app_reopen", lambda: log.append("open")):
+                self.assertEqual(APP.steam_app_uninstall(other, "55", trash), "STEAM")
+                with mock.patch.object(APP, "steam_app_quit", lambda: False):
+                    self.assertIn("أغلقه", APP.steam_app_uninstall(g, "55", trash))
+                self.assertTrue(os.path.isdir(g) and os.path.isfile(mp) and not log)
+                with mock.patch.object(APP, "steam_app_quit", lambda: log.append("quit") or True):
+                    self.assertIsNone(APP.steam_app_uninstall(g, "55", trash))
+            self.assertEqual(log, ["quit", "trash Echoes", "open"])
+            self.assertFalse(os.path.exists(mp) or os.path.exists(g))
+            self.assertTrue(os.path.isdir(other))
+
+    def test_shortcut(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "CACHE_DIR", d):
+            for plat in ("darwin", "linux"):
+                with mock.patch.object(APP.sys, "platform", plat), mock.patch.object(APP.os, "name", "posix"):
+                    r = APP.game_shortcut_create("/G/It's \"x\"", "A: b", "/l/arabizer.py", {256: b"p", 512: b"q"}, d)
+                self.assertTrue(os.path.exists(r))
+                run = os.path.join(r, "Contents", "MacOS", "play") if plat == "darwin" else r
+                self.assertIn("play", _read(run))
+                self.assertNotIn(":", os.path.basename(r))
+                if plat == "darwin":
+                    import shlex
+                    self.assertEqual(shlex.split(_read(run).splitlines()[1])[2:], ["/l/arabizer.py", "play", "/G/It's \"x\""])
+                APP.game_shortcut_remove({"shortcut": r})
+                self.assertFalse(os.path.exists(r))
+
+
 class NavSections(unittest.TestCase):
     """هيكل الأقسام (5.143.0): ستة أقسام بأسمائها، «التنزيلات» صفحة وحدها، و«الترجمة» تجمع الجاري
     والمراجعة والمسرد، و«ترجمة الشاشة» صفحة لا زر أمر."""
@@ -11145,7 +11236,7 @@ class NavSections(unittest.TestCase):
         self.assertIn("self.game_settings_fill(p, nm_, sec)", src)
         # أقسام الإعدادات كلها مجموعات صفوف موحّدة: لا بطاقات قديمة فيها
         self.assertNotIn("infoPanel", src + sections)
-        self.assertEqual(src.count('setObjectName("bigCard")'), 2)  # بطاقة الملاحظة ووصف اللعبة، في النظرة العامة فقط
+        self.assertEqual(src.count('setObjectName("bigCard")'), 1)  # بطاقة الملاحظة، في النظرة العامة فقط
         self.assertNotIn("bigCard", sections)
         self.assertGreaterEqual(sections.count("self.set_group("), 8)
 
@@ -11157,11 +11248,20 @@ class NavSections(unittest.TestCase):
         body = src[src.index("def open_game(self, p):"):src.index("self.game_layout(self._gl_built, B, v, t, nm_)")]
         self.assertIn('B["cover"] = ', body)  # الغلاف الصغير بجانب الاسم
         for key in ("head", "stage", "status", "play", "tools", "settings", "mid", "details", "more"):
-            self.assertIn('B["%s"] = ' % key, body)
+            self.assertRegex(body, r'B\["%s"\](, \w+)? = ' % key)
         self.assertNotIn("rcol", body)
         self.assertNotIn("lcol", body)
         lay = open(os.path.join(root, "main_game_layouts.py"), encoding="utf-8").read()
         self.assertNotIn("lib_get(", lay[:lay.index("def game_layout_combo")])  # الترتيب لا يقرأ بيانات اللعبة
+
+    def test_game_page_same_shape_before_download(self):
+        """صفحة اللعبة قبل التنزيل تبني القطع نفسها وتمر من game_layout: لا ترتيب خاصاً بها يبتعد عن صفحة المكتبة."""
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
+        shop, lib = (_read(os.path.join(root, x)) for x in ("main_shop_game.py", "main_game_page.py"))
+        for name in ("game_layout", "game_head", "game_cover", "game_facts", "game_about", "game_body_swap"):
+            self.assertIn("self.%s(" % name, shop)
+            self.assertIn("self.%s(" % name, lib)
+        self.assertNotIn("setStretch", shop)
 
     def test_translation_tabs(self):
         self.assertEqual(APP.TR_TABS, [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")])

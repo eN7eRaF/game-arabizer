@@ -321,7 +321,7 @@ def _steamwin_register(lib, appid):
 STEAMWIN_FLAG_UPDATE = "1026"  # StateFlags: UpdateRequired (2) + UpdateStarted (1024)
 
 
-def steamwin_queue_download(game_dir, appid, name):
+def steamwin_queue_download(game_dir, appid, name, branch="", dlc_off=()):
     steamwin_unhold(appid)
     lib = steamwin_library()
     apps = os.path.join(lib, "steamapps")
@@ -342,6 +342,7 @@ def steamwin_queue_download(game_dir, appid, name):
                 st.pop(k, None)
         st.update(appid=str(appid), Universe="1", name=name, StateFlags=STEAMWIN_FLAG_UPDATE, installdir=inst,
                   AutoUpdateBehavior="0", AllowOtherDownloadsWhileRunning="1")
+        steamwin_choice(st, branch, dlc_off)
         sid = steamwin_logged_in()
         if sid:
             st["LastOwner"] = sid
@@ -399,7 +400,7 @@ def steamwin_download(j, stop, progress=None, log=print):
     if not steamwin_logged_in():
         raise StoreError("LOGIN")
     dest, appid = j["dest"], str(j["id"])
-    changed = steamwin_queue_download(dest, appid, j.get("title") or appid)
+    changed = steamwin_queue_download(dest, appid, j.get("title") or appid, j.get("branch") or "", j.get("dlc_off") or ())
     logp = os.path.join(CACHE_DIR, "logs", "steamwin.log")
     if changed:  # مكتبة جديدة في libraryfolders.vdf: ستيم يقرؤها عند تشغيله فقط
         steamwin_restart_for_downloads()

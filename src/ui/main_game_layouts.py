@@ -3,6 +3,68 @@
 # open_game يبني قطع الصفحة مرة واحدة (B: الرأس، الحالة، «العب»، المعرض، الأدوات…)، وهنا ترتيبها.
 # الشكل يُختار من الإعدادات ← المظهر والمكتبة (GAME_LAYOUTS)، وكل شكل ترتيب مختلف للقطع نفسها:
 # ميزة جديدة تُضاف قطعةً في open_game فتظهر في الشكلين، ولا تُكتب مرتين.
+# وصفحة اللعبة قبل التنزيل (main_shop_game) تبني القطع نفسها وتمر من هنا: لا شكل خاصاً بها.
+def game_head(self, name, sub):
+    """اسم اللعبة وتحته سطر نوعها ومطوّرها ومصدرها: (عنوان الاسم، التخطيط)."""
+    t = label(name, "gameName", True)
+    t.setTextFormat(Qt.TextFormat.PlainText)
+    t.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+    hv = QtWidgets.QVBoxLayout()
+    hv.setSpacing(6)
+    hv.addWidget(t)
+    sl = ar_label(sub, "pageSub", True)
+    sl.setTextFormat(Qt.TextFormat.PlainText)
+    hv.addWidget(sl)
+    return t, hv
+
+def game_cover(self, path, name):
+    """الغلاف الصغير بجانب الاسم (الشكل المدمج)."""
+    c = WideArt(8)
+    c.set_image(path, name)
+    c.setFixedSize(54, 72)
+    return c
+
+def game_facts(self, rows):
+    """جدول معلومات اللعبة: (الجدول، {الاسم: (عنوانه، قيمته)}). القيمة نص أو عنصر جاهز."""
+    dg = QtWidgets.QGridLayout()
+    dg.setHorizontalSpacing(20)
+    dg.setVerticalSpacing(8)
+    dg.setColumnStretch(1, 1)
+    out = {}
+    for r, (k, x) in enumerate(rows):
+        kl = label(k, "gpKey")
+        if isinstance(x, str):
+            x = label(x, "gpVal", True)
+            x.setTextFormat(Qt.TextFormat.PlainText)
+        x.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
+        dg.addWidget(kl, r, 0, Qt.AlignmentFlag.AlignTop)
+        dg.addWidget(x, r, 1)
+        out[k] = (kl, x)
+    return dg, out
+
+def game_about(self, text, root=None, tags=()):
+    """بطاقة «عن اللعبة»: الوصف مترجماً وزر أصله، وتحته الوسوم."""
+    dc = QtWidgets.QFrame()
+    dc.setObjectName("bigCard")
+    dl = QtWidgets.QVBoxLayout(dc)
+    dl.setContentsMargins(26, 22, 26, 22)
+    dl.setSpacing(10)
+    dh = QtWidgets.QHBoxLayout()
+    dh.addWidget(label("عن اللعبة", "cardTitle"))
+    dh.addStretch(1)
+    dl.addLayout(dh)
+    if text:
+        dd, sw = self.desc_translated(text, root)
+        dh.addWidget(sw)
+        dl.addWidget(dd)
+    if tags:
+        tw = QtWidgets.QWidget()
+        fl = FlowLayout(tw, 8)
+        for b in tags:
+            fl.addWidget(b)
+        dl.addWidget(tw)
+    return dc
+
 def game_layout(self, kind, B, v, title, name):
     """يرتّب قطع صفحة اللعبة في v حسب الشكل، ويعيد دالة الملاءمة مع عرض النافذة."""
     def put(lay, key, *a):
@@ -43,7 +105,9 @@ def game_layout(self, kind, B, v, title, name):
         return row
     hub = kind == "hub"
     ar = group("التعريب", ("status", "abtn", "tools", "mid"), True)
-    info = group("معلومات اللعبة" if hub else "التشغيل والمعلومات", ("details", "more"), True)
+    info = group("معلومات اللعبة" if hub else B.get("info_title") or "التشغيل والمعلومات", ("details", "more"), True)
+    links = group("روابط التنزيل", ("links",), True)
+    dl = group("التنزيل", ("dl",), True)
     ach = group("إنجازات ستيم", ("ach",), True)
     play = B.get("play")
     two = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
@@ -59,6 +123,8 @@ def game_layout(self, kind, B, v, title, name):
         put(hd, "head")
         put(hd, "parts")
         v.addLayout(hd)
+        if dl is not None:
+            v.addWidget(dl)
         put(main_l, "stage")
         pill = QtWidgets.QFrame()
         pill.setObjectName("playPill")
@@ -72,7 +138,7 @@ def game_layout(self, kind, B, v, title, name):
             main_l.addWidget(ar)
         for k in ("sample", "desc"):
             put(main_l, k)
-        for g in (info, ach):
+        for g in (info, links, ach):
             if g is not None:
                 sl.addWidget(g)
         two.addLayout(main_l, 1)  # المعرض في بداية السطر، واللوحة في آخره
@@ -83,7 +149,9 @@ def game_layout(self, kind, B, v, title, name):
         ln.setObjectName("hline")
         ln.setFixedHeight(1)
         v.addWidget(ln)
-        for g in (ar, info, ach):
+        if dl is not None:  # بعرض الصفحة: ما ينتظره اللاعب الآن
+            v.addWidget(dl)
+        for g in (ar, info, links, ach):
             if g is not None:
                 sl.addWidget(g)
         for k in ("stage", "sample", "desc"):
@@ -106,7 +174,8 @@ def game_layout(self, kind, B, v, title, name):
             side.setMinimumWidth(0)
             side.setMaximumWidth(16777215)
         if play is not None:
-            play.setFixedWidth(220 if w >= 1080 else 180 if wide else 150)
+            play.ensurePolished()  # نص أطول من «العب» («ثبّت (نسخة ويندوز)») يوسّع زره ولا يُقصّ
+            play.setFixedWidth(max(220 if w >= 1080 else 180 if wide else 150, play.sizeHint().width()))
         lg = "1" if len(name) * (1 if w >= 1080 else 1.3) > 40 else "0"  # الاسم الطويل: خط أصغر
         if title.property("long") != lg:
             title.setProperty("long", lg)

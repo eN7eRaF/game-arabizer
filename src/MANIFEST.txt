@@ -56,6 +56,8 @@ runners/steam_verify.py
 runners/steam_session.py
 library/steam_profile.py
 library/steam_local.py
+library/install_options.py
+library/steam_uninstall.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
 runners/love_nw_runner.py
@@ -79,6 +81,7 @@ ui/qt_start.py
 ui/widgets_basic.py
 ui/widgets_pages.py
 ui/widgets_dl.py
+ui/widgets_steam.py
 bigscreen/big_shelf.py
 ui/screen_overlay.py
 ui/web_portal.py
@@ -105,6 +108,8 @@ update/main_update.py
 ui/main_accounts_media.py
 ui/main_stores.py
 ui/main_shops.py
+ui/main_shop_game.py
+ui/install_dialog.py
 ui/main_web.py
 ui/main_pages.py
 ui/main_dialogs.py

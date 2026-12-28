@@ -512,35 +512,31 @@ def store_action(self, g):
         return
     if g["store"] == "steam" and sys.platform == "darwin" and "windows" in (g.get("works") or []) \
             and steamwin_installed() and steamwin_logged_in():  # لها نسختان: لا نفتح تطبيق ستيم بلا سؤال
-        pick = self.steam_copy_ask(g)
-        if pick == "win":
-            self.steam_windows_download(g)
-        if pick != "mac":
-            return
+        self.steam_windows_download(g, mac=lambda: self.store_open_install(g))
+        return
     if g["store"] in ("steam", "epic"):
-        uri = store_install_uri(g)
-        if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
-            QtWidgets.QMessageBox.information(
-                self, g["title"], "تثبيت ألعاب Epic يحتاج برنامج Epic Games Launcher" +
-                (" — وعلى لينكس / Steam Deck استخدم برنامج Heroic (ادخل فيه بحساب Epic نفسه)." if IS_LINUX else
-                 ".\nثبّته من epicgames.com ثم أعد المحاولة."))
-            if IS_LINUX:
-                return
-        if not uri:
-            self.open_url(g.get("url"))
+        self.store_open_install(g)
+        return
+    self.install_sheet(g, lambda opts: self.store_dl_start(g, opts))
+
+def store_open_install(self, g):
+    """يفتح تثبيت اللعبة في برنامج متجرها (Steam أو Epic)، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
+    uri = store_install_uri(g)
+    if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
+        QtWidgets.QMessageBox.information(
+            self, g["title"], "تثبيت ألعاب Epic يحتاج برنامج Epic Games Launcher" +
+            (" — وعلى لينكس / Steam Deck استخدم برنامج Heroic (ادخل فيه بحساب Epic نفسه)." if IS_LINUX else
+             ".\nثبّته من epicgames.com ثم أعد المحاولة."))
+        if IS_LINUX:
             return
-        self.open_url(uri)
-        self.stores_pending.add(g["key"])
-        self.stores_update_item(g["key"])
-        self.toast("فُتح التثبيت في %s" % STORE_NAMES[g["store"]],
-                   "أكمل التثبيت هناك؛ ستظهر «%s» في مكتبتك تلقائياً عند اكتماله." % g["title"])
+    if not uri:
+        self.open_url(g.get("url"))
         return
-    dest = store_games_dir(g["store"])
-    if QtWidgets.QMessageBox.question(
-            self, g["title"], "تحميل «%s» من %s وتثبيتها في:\n%s" % (g["title"], STORE_NAMES[g["store"]], dest)) != \
-            QtWidgets.QMessageBox.StandardButton.Yes:
-        return
-    self.store_dl_start(g)
+    self.open_url(uri)
+    self.stores_pending.add(g["key"])
+    self.stores_update_item(g["key"])
+    self.toast("فُتح التثبيت في %s" % STORE_NAMES[g["store"]],
+               "أكمل التثبيت هناك؛ ستظهر «%s» في مكتبتك تلقائياً عند اكتماله." % g["title"])
 
 def stores_watch(self):
     """يتحقق من الألعاب التي فُتح تثبيتها في Steam/Epic: عند اكتماله تُضاف للمكتبة ويظهر إشعار."""
@@ -718,27 +714,14 @@ def store_link_dialog(self, kind, manual=False):
     return False
 
 
-def steam_copy_ask(self, g):
-    """لعبة ستيم لها نسخة ماك ونسخة ويندوز: "win" أو "mac" أو None (إلغاء)."""
-    box = QtWidgets.QMessageBox(self)
-    box.setWindowTitle(g["title"])
-    box.setText("للعبة نسختان. أيهما تنزّل؟\n\n"
-                "• نسخة ويندوز: تنزل وتعمل من داخل البرنامج.\n"
-                "• نسخة الماك: ينزّلها تطبيق ستيم في نافذته، وقد تكون أسرع في اللعب.")
-    win = box.addButton("نسخة ويندوز", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    mac = box.addButton("نسخة الماك", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-    box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    box.setDefaultButton(win)
-    box.exec()
-    return {win: "win", mac: "mac"}.get(box.clickedButton())
-
-
-def steam_windows_download(self, g):
+def steam_windows_download(self, g, mac=None):
     """«حمّل نسخة ويندوز»: عبر ستيم لويندوز المخفي إن كان داخلاً (دخول QR)، وإلا SteamCMD بكلمة المرور."""
-    if steamwin_installed() and steamwin_logged_in():
+    def start(opts):
         self.dl_boot()
-        dl_enqueue(g)
+        dl_enqueue(g, None, opts)
         self._dl_after_enqueue(g)
+    if steamwin_installed() and steamwin_logged_in():
+        self.install_sheet(g, start, mac)
         return
     if sys.platform == "darwin" and steam_agent_sid():  # دخلت برمز QR: يبقى تجهيز ستيم لويندوز (صفحة 3)
         self.steam_unified_login(lambda: self.steam_windows_download(g), page=2)
@@ -750,9 +733,7 @@ def steam_windows_download(self, g):
     if not steamcmd_user():
         self.steam_unified_login(lambda: self.steam_windows_download(g), pw_first=True)
         return
-    self.dl_boot()
-    dl_enqueue(g)
-    self._dl_after_enqueue(g)
+    self.install_sheet(g, start)
 
 
 def qr_pixmap(self, text, size):
