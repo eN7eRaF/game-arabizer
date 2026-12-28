@@ -566,7 +566,7 @@ def set_row(self, title, desc, control, below=None, icon=None):
     if control is not None:
         if isinstance(control, QtWidgets.QCheckBox):
             control.setAccessibleName(title)
-            control.setProperty("bare", True)
+            switch_only(control)
             control.setCursor(Qt.CursorShape.PointingHandCursor)
         hl.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
     if below is not None:

@@ -7,6 +7,7 @@ def game_sections(self, p, e, sec, how, media, info):
     exists = os.path.exists(p)
     self.game_sec_file(p, e, sec, how)
     if exists:
+        self.game_sec_steam(p, e, sec)
         self.game_sec_patches(p, e, sec)
         self.game_sec_text(p, e, sec)
     self.game_sec_names(p, e, sec)
@@ -40,15 +41,25 @@ def game_sec_file(self, p, e, sec, how):
         stc.setChecked(e.get("launch") != "direct")
         stc.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), self.open_game(p)))
         frows.append(self.set_row("التشغيل عبر Steam", "للألعاب التي تتحقق من حسابك.", stc))
-    if e.get("steamcmd") and e.get("appid") and steamwin_installed():
-        ofc = QtWidgets.QCheckBox()
-        ofc.setChecked(bool(e.get("steam_offline")))
-        ofc.toggled.connect(lambda on: lib_set(p, steam_offline=bool(on) or None))
-        frows.append(self.set_row(
-            "اللعب بلا اتصال", "يشغّل ستيم بوضعه بلا اتصال مع هذه اللعبة: لا تظهر لأصدقائك، ولا يُرفع حفظك إلى السحابة حتى "
-            "تشغّلها متصلاً. تحتاج أن تكون شغّلتها مرة والإنترنت متصل. وحين ينقطع الإنترنت يفعل البرنامج هذا وحده.", ofc))
     fc = self.set_group("ملف التشغيل", frows)
     sec["run"].append(fc)
+
+def game_sec_steam(self, p, e, sec):
+    """لعبة تعمل عبر ستيم لويندوز: اللعب بلا اتصال، وإضافاتها، وفحص ملفاتها."""
+    if not (e.get("steamcmd") and e.get("appid") and steamwin_installed()):
+        return
+    ofc = QtWidgets.QCheckBox()
+    ofc.setChecked(bool(e.get("steam_offline")))
+    ofc.toggled.connect(lambda on: lib_set(p, steam_offline=bool(on) or None))
+    rows = [self.set_row(
+        "اللعب بلا اتصال", "يشغّل ستيم بوضعه بلا اتصال مع هذه اللعبة: لا تظهر لأصدقائك، ولا يُرفع حفظك إلى السحابة حتى "
+        "تشغّلها متصلاً. تحتاج أن تكون شغّلتها مرة والإنترنت متصل. وحين ينقطع الإنترنت يفعل البرنامج هذا وحده.", ofc)]
+    if steam_verify_kind(e, p) == "win":
+        rows += [self.set_row("إضافات اللعبة", "ما تملكه من إضافاتها، وتختار ما يبقى على جهازك.",
+                              button("إدارة الإضافات…", "pillBtn", lambda: self.dlc_ui(p))),
+                 self.set_row("ملفات اللعبة", "يفحصها ستيم وينزّل التالف والناقص منها فقط.",
+                              button("تحقق وأصلح…", "pillBtn", lambda: self.steam_verify_ui(p)))]
+    sec["run"].append(self.set_group("ستيم", rows))
 
 def game_sec_patches(self, p, e, sec):
     """الباتشات المركّبة، وما ضاع منها بعد إعادة تنزيل اللعبة."""

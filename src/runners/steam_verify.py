@@ -18,29 +18,30 @@ def steam_verify_kind(entry, path):
     return "app" if "steamapps" in os.path.abspath(path).split(os.sep) and steam_info(path)[0] else None
 
 
-def steamwin_verify_request(appid):
-    """يكتب طلب الفحص في سجل اللعبة. ستيم يجب أن يكون مغلقاً: وهو مفتوح يكتب سجله من ذاكرته فوق الطلب."""
+def _steamwin_request(appid, change):
+    """يكتب في سجل اللعبة أن ستيم يراجعها عند بدئه، مع التغيير change(st). ستيم يجب أن يكون مغلقاً: وهو مفتوح يكتب سجله
+    من ذاكرته فوق الطلب."""
     st = _steamwin_manifest(appid)
     if not st:
-        raise RuntimeError("اللعبة ليست في مكتبة ستيم لويندوز. شغّلها مرة من البرنامج ثم أعد الفحص.")
-    st.update(StateFlags=STEAM_VERIFY_FLAGS, FullValidateBeforeNextUpdate="1",
-              BytesToDownload="0", BytesDownloaded="0", BytesToStage="0", BytesStaged="0")
+        raise RuntimeError("اللعبة ليست في مكتبة ستيم لويندوز. شغّلها مرة من البرنامج ثم أعد المحاولة.")
+    st.update(StateFlags=STEAM_VERIFY_FLAGS, BytesToDownload="0", BytesDownloaded="0", BytesToStage="0", BytesStaged="0")
+    change(st)
     mp = os.path.join(steamwin_library(), "steamapps", "appmanifest_%s.acf" % appid)
     with open(mp + ".part", "w", encoding="utf-8") as f:
         f.write(vdf_dump({"AppState": st}))
     os.replace(mp + ".part", mp)
 
 
-def steamwin_verify(path, appid, progress=None, step=print, sleep=time.sleep):
-    """يفحص ملفات اللعبة وينزّل التالف والناقص. يعيد حجم ما أُعيد تنزيله بالبايت (0 = كل الملفات سليمة)."""
+def _steamwin_review(path, appid, change, doing, progress, step, sleep):
+    """يغلق ستيم، ويكتب الطلب، ويشغّله، وينتظر حتى تعود اللعبة «مثبتة كاملة». يعيد حجم ما نُزّل بالبايت."""
     if not steamwin_logged_in():
         raise RuntimeError("سجّل الدخول في ستيم أولاً من «الإعدادات ← الحسابات».")
-    step("⏳ أعيد تشغيل ستيم في الخلفية ليبدأ الفحص…")
+    step("⏳ أعيد تشغيل ستيم في الخلفية…")
     steamwin_shutdown()
     steamwin_adopt(path, appid)
-    steamwin_verify_request(appid)
+    _steamwin_request(appid, change)
     steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-    step("⏳ ستيم يفحص ملفات اللعبة…")
+    step("⏳ " + doing)
     t0, last, need = time.time(), None, 0
     while True:
         sleep(2)
@@ -54,4 +55,23 @@ def steamwin_verify(path, appid, progress=None, step=print, sleep=time.sleep):
             if progress and b:
                 progress(a, b)
         elif time.time() - t0 > STEAM_VERIFY_STALL:
-            raise RuntimeError("لم يكمل ستيم الفحص خلال عشر دقائق. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.")
+            raise RuntimeError("لم يكمل ستيم العمل خلال عشر دقائق. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.")
+
+
+def steamwin_verify(path, appid, progress=None, step=print, sleep=time.sleep):
+    """يفحص ملفات اللعبة وينزّل التالف والناقص. يعيد حجم ما أُعيد تنزيله بالبايت (0 = كل الملفات سليمة)."""
+    return _steamwin_review(path, appid, lambda st: st.update(FullValidateBeforeNextUpdate="1"),
+                            "ستيم يفحص ملفات اللعبة…", progress, step, sleep)
+
+
+def steamwin_dlc_set(path, appid, off, progress=None, step=print, sleep=time.sleep):
+    """يستبعد إضافات off من لعبة مثبتة ويرجع غيرها: ستيم يحذف ملفات المستبعدة وينزّل الراجعة. بلا فحص كامل للملفات،
+    فلا ترجع ملفات التعريب إلى أصلها. RuntimeError إن أنهى ستيم عمله والمستبعدة ما زالت مثبتة."""
+    def change(st):
+        steamwin_choice(st, (st.get("UserConfig") or {}).get("BetaKey") or "", off)
+    got = _steamwin_review(path, appid, change, "ستيم يطبّق اختيارك…", progress, step, sleep)
+    here = {str(x.get("dlcappid")) for x in (_steamwin_manifest(appid).get("InstalledDepots") or {}).values()
+            if isinstance(x, dict)}
+    if here & set(off):
+        raise RuntimeError("أنهى ستيم عمله ولم يُزل الإضافة. أعد المحاولة، وإن تكرر فأرسل تقريراً.")
+    return got
