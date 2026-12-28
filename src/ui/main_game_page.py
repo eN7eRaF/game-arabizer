@@ -577,7 +577,6 @@ def game_body_swap(self, scroll, body, fit, glow, before=None):
     """يضع محتوى صفحة لعبة (قبل التنزيل أو بعده) مكان السابق، مرتّباً بعرضه الصحيح ولونه من صورته.
     glow: مسار الصورة أو الصورة نفسها."""
     body.on_width = fit
-    fit(scroll.viewport().width())
     old_body = scroll.takeWidget()  # لا نحذف الصفحة القديمة فوراً (قد تكون قائمتها مفتوحة)
     if old_body is not None:
         old_body.hide()
@@ -591,8 +590,10 @@ def game_body_swap(self, scroll, body, fit, glow, before=None):
         pass
     if before is not None:
         before()
+    # بعد إظهار الصفحة لا قبله: أول فتح يكون مكانها بمقاسه الابتدائي الصغير. وكل تغيّر بعده يصل بالمرشّح
+    fit(scroll.viewport().width())
+    scroll.viewport().installEventFilter(body)  # AmbientBody.eventFilter، ويزول مع الصفحة
     scroll.setWidget(body)
-    scroll.viewport().installEventFilter(body)  # يتبع عرض النافذة (AmbientBody.eventFilter)، ويزول مع الصفحة
     try:
         body.resize(scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
         body.layout().activate()
