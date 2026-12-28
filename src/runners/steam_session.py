@@ -129,12 +129,10 @@ def steam_launch_progress(console_new, appid):
 
 def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, cancelled=None):
     """يشغّل اللعبة عبر ستيم (_steamwin_launch) متصلاً، أو بلا اتصال إن اختاره اللاعب لها أو انقطع الإنترنت."""
-    why = steam_offline_reason(lib_get(root))
-    if why:
-        steamwin_switch(True)
-        if step and why == "no-internet":
-            step("لا إنترنت: ستيم يبدأ بلا اتصال")
-    else:
+    why, tell = steam_offline_reason(lib_get(root)), step or (lambda text: None)
+    if why == "no-internet":
+        tell("لا إنترنت: تعمل بلا اتصال")
+    if not steamwin_switch(why, tell) and not why:
         steamwin_reconnect()
     with steam_mode(why):
         return _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, why)

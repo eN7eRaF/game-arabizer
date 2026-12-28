@@ -9617,7 +9617,8 @@ class SteamOffline(unittest.TestCase):
         self.run, self.shut, self.game, self.down = [False], [], [False], [False]
         for n, v in (("steamwin_dir", lambda: self.dir), ("steamwin_running", lambda: self.run[0]),
                      ("steamwin_game_open", lambda: self.game[0]), ("steam_net_down", lambda: self.down[0]),
-                     ("steamwin_shutdown", lambda: (self.shut.append(1), self.run.__setitem__(0, False)))):
+                     ("steamwin_shutdown", lambda: (self.shut.append("all"), self.run.__setitem__(0, False))),
+                     ("steamwin_stop_client", lambda: (self.shut.append("client"), self.run.__setitem__(0, False)))):
             m = mock.patch.object(APP, n, v)
             m.start()
             self.addCleanup(m.stop)
@@ -9652,6 +9653,22 @@ class SteamOffline(unittest.TestCase):
         self.assertFalse(APP.steamwin_switch(True))  # لعبة تعمل عبره: لا يُغلق
         self.assertEqual(len(self.shut), 1)
 
+    def test_launch_switches_fast_and_says_so(self):
+        """جهاز المستخدم (5.164.0): التبديل انتظر كل بيئة Wine دقيقتين، والزر «جاري التشغيل» بلا سبب."""
+        for want, first in ((True, "ستيم يبدأ بلا اتصال"), (False, "ستيم يعود متصلاً")):
+            open(self.f, "w").write(self.USERS.replace('WantsOfflineMode"\t\t"0"',
+                                                       'WantsOfflineMode"\t\t"%d"' % (not want)))
+            self.run[0], steps, self.shut[:] = True, [], []
+            with mock.patch.object(APP, "lib_get", lambda p: {"steam_offline": want}), \
+                    mock.patch.object(APP, "_steamwin_launch", lambda *a: "P"):
+                self.assertEqual(APP.steamwin_launch("/g", "1", step=steps.append), "P")
+            self.assertEqual((self.shut, steps), (["client"], [first]))
+            self.shut[:] = []
+            with mock.patch.object(APP, "lib_get", lambda p: {"steam_offline": want}), \
+                    mock.patch.object(APP, "_steamwin_launch", lambda *a: "P"):
+                APP.steamwin_launch("/g", "1", step=steps.append)  # مغلق الآن: لا شيء يُبدَّل
+            self.assertEqual((self.shut, steps), ([], [first]))
+
     def test_when_to_play_offline(self):
         with mock.patch.object(APP, "steamwin_session", lambda: ("stopped", "")):
             self.assertEqual(APP.steam_offline_reason({}), "")
@@ -9667,7 +9684,7 @@ class SteamOffline(unittest.TestCase):
         with mock.patch.object(APP, "steam_session_state", lambda *a: "offline"):
             self.assertEqual(APP.steamwin_session()[0], "offline_mode")
             self.assertTrue(APP.steamwin_reconnect())
-        self.assertEqual(len(self.shut), 1)
+        self.assertEqual(self.shut, ["all"])  # بعده تُعدَّل مكتبة ستيم: ينتظر كل بيئته
 
 
 class GameVersionsUpdate(unittest.TestCase):

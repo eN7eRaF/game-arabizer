@@ -45,11 +45,16 @@ def steamwin_mode_settle():
     os.replace(p + ".part", p)
 
 
-def steamwin_switch(offline):
-    """ستيم مفتوح بالوضع الآخر يُغلق ليبدأ بالمطلوب. يعيد True إن أُغلق. لا يُغلق ولعبة تعمل عبره."""
+def steamwin_switch(offline, step=None):
+    """ستيم مفتوح بالوضع الآخر يُغلق ليبدأ بالمطلوب. يعيد True إن أُغلق. لا يُغلق ولعبة تعمل عبره.
+    step: تشغيل لعبة ينتظره اللاعب، فيكفي أن يخرج ستيم نفسه (ثوانٍ). وبلاه ينتظر كل بيئة Wine (حتى 90 ثانية)."""
     if not steamwin_running() or steamwin_offline_now() == bool(offline) or steamwin_game_open():
         return False
-    steamwin_shutdown()
+    if step:
+        step("ستيم يبدأ بلا اتصال" if offline else "ستيم يعود متصلاً")
+        steamwin_stop_client()
+    else:
+        steamwin_shutdown()
     return True
 
 
