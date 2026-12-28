@@ -232,7 +232,7 @@ def game_sec_info(self, p, e, sec, how, media, info):
     rows = []
     if media:
         rows += [("المطوّر", media.get("dev")), ("الناشر", media.get("pub")), ("تاريخ الإصدار", media.get("date")),
-                 ("النوع", media.get("genres"))]
+                 ("النوع", genres_ar(media.get("genres")))]
     rows += [("المحرك", eng + ((" " + ver) if ver else "")), ("التشغيل", launch_txt),
              ("آخر لعب", fmt_ago(e.get("last_played")) or "—")]
     rows = [(k_, v_) for k_, v_ in rows if v_]

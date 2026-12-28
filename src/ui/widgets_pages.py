@@ -1405,10 +1405,16 @@ class AmbientBody(QtWidgets.QWidget):
         except RuntimeError:
             pass
 
-    def resizeEvent(self, ev):
-        super().resizeEvent(ev)
-        if getattr(self, "on_width", None) is not None and ev.size().width() != ev.oldSize().width():
-            self.on_width(ev.size().width())
+    def eventFilter(self, o, ev):
+        # الترتيب يتبع عرض مساحة العرض لا عرض الصفحة: الصفحة لا تنزل تحت أدنى عرض لمحتواها، فكانت لا تعلم أن
+        # النافذة ضاقت وتبقى بعمودين يُقصّ ثانيهما
+        try:
+            if ev.type() == QtCore.QEvent.Type.Resize and o is self.parentWidget() \
+                    and getattr(self, "on_width", None) is not None and ev.size() != ev.oldSize():
+                self.on_width(ev.size().width())
+        except RuntimeError:  # صفحة تُستبدل الآن
+            pass
+        return False
 
     def paintEvent(self, ev):
         if self.color is None or cfg.get("theme", "dark") == "light" or not cfg.get("ambient", False):
@@ -1431,6 +1437,7 @@ class MediaStage(QtWidgets.QWidget):
         super().__init__()
         self.main, self.name, self.items, self.path = main, name, list(items), path
         self.n_hidden = 0
+        self.max_h = 620
         self.cur = -1
         self.player = self.video = self.audio = None
         self.art = WideArt(18)
@@ -1878,7 +1885,7 @@ class MediaStage(QtWidgets.QWidget):
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         w = self.width()
-        ah = min(620, int(w * 9 / 16))
+        ah = min(self.max_h, int(w * 9 / 16))
         k = 5 if w >= 420 else 4
         tw = min(132, (w - 32 - (k - 1) * 10) // k)  # مصغّرات صغيرة داخل الصورة، والبقية بالتمرير
         th = int(tw * 10 / 16)
@@ -1897,6 +1904,12 @@ class MediaStage(QtWidgets.QWidget):
                 b.setProperty("side", side)
                 b.setIcon(make_icon("chev_" + side, "#FFFFFF", 18))
         self.place_overlays()
+
+    def set_max_h(self, h):
+        """أقصى ارتفاع للمعرض، ليبقى ما تحته ظاهراً في النافذة القصيرة."""
+        if h != self.max_h:
+            self.max_h = h
+            self.setFixedHeight(min(h, int(self.width() * 9 / 16)))
 
     def wheelEvent(self, e):
         e.ignore()

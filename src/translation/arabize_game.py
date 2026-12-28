@@ -384,6 +384,20 @@ def verify_game(root, proj=None):
     return out
 
 
+def verify_verdict(entry, items):
+    """نتيجة الفحص: (none|ok|warn|bad، العنوان). none: لا تعريب في اللعبة أو لا شيء فُحص، فلا يُقال «سليم»."""
+    if game_status(entry)[1] == "plain":
+        return "none", "لم تُعرَّب هذه اللعبة بعد، فلا يوجد تعريب يُفحص"
+    if entry.get("original"):
+        return "none", "اللعبة الآن بلغتها الأصلية. اختر «بالعربية» ثم افحص التعريب"
+    if not items:
+        return "none", "لم أجد نصوصاً معرّبة أفحصها في هذه اللعبة"
+    for st, t in (("bad", "وجدت مشكلة تحتاج إصلاحاً"), ("warn", "التعريب يعمل مع ملاحظات")):
+        if any(x == st for x, _m in items):
+            return st, t
+    return "ok", "التعريب سليم ✔"
+
+
 def verify_summary(items):
     icon = {"ok": "✔", "warn": "⚠", "bad": "✘"}
     return "\n".join("%s %s" % (icon.get(st, "•"), msg) for st, msg in items)

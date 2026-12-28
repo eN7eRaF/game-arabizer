@@ -775,8 +775,9 @@ def uninstall_ui(self, p):
     if d.exec() != QtWidgets.QDialog.DialogCode.Accepted:
         return
     keep_ = keep.isChecked()
-    if self.pages.currentIndex() == 4:
+    if self.pages.currentIndex() in (4, PAGE_GAME_SETTINGS):  # لا تبقى صفحة لعبة لم تعد في المكتبة ولا يُرجع إليها
         self.go(0)
+        self.game_path = None
     if not keep_:
         self.toast("جارٍ إلغاء تثبيت «%s»" % name, "تُنقل ملفاتها إلى سلة المهملات.")
 
@@ -895,15 +896,16 @@ def verify_ui(self, p):
         items = verify_game(p, proj)
     except Exception as ex:  # noqa
         items = [("bad", "تعذر الفحص: %s" % ex)]
-    worst = "bad" if any(st == "bad" for st, _ in items) else ("warn" if any(st == "warn" for st, _ in items) else "ok")
+    worst, title = verify_verdict(lib_get(p) or {"path": p}, items)
     box = QtWidgets.QMessageBox(self)
     box.setWindowTitle("فحص التعريب")
-    box.setIcon({"ok": QtWidgets.QMessageBox.Icon.Information, "warn": QtWidgets.QMessageBox.Icon.Warning,
-                 "bad": QtWidgets.QMessageBox.Icon.Critical}[worst])
-    box.setText({"ok": "التعريب سليم ✔", "warn": "التعريب يعمل مع ملاحظات", "bad": "وجدت مشكلة تحتاج إصلاحاً"}[worst])
-    box.setInformativeText(verify_summary(items))
+    box.setIcon({"warn": QtWidgets.QMessageBox.Icon.Warning, "bad": QtWidgets.QMessageBox.Icon.Critical}.get(
+        worst, QtWidgets.QMessageBox.Icon.Information))
+    box.setText(title)
+    if worst != "none":
+        box.setInformativeText(verify_summary(items))
     fix = None
-    if worst != "ok":
+    if worst in ("warn", "bad"):
         fix = box.addButton("إصلاح (متابعة التعريب / تحديث)", QtWidgets.QMessageBox.ButtonRole.ActionRole)
     box.addButton("حسناً", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
     box.exec()

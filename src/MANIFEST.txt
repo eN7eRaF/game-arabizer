@@ -18,6 +18,7 @@ engines/pgmmv.py
 translation/translator.py
 engines/presets_detect.py
 engines/html_unreal_wolf.py
+engines/wolf_archive3.py
 engines/godot_kirikiri.py
 engines/artemis.py
 engines/libgdx_java.py

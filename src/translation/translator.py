@@ -960,13 +960,22 @@ class Translator:
         return out, errs
 
     def _translate(self, texts, progress=None, stop=None):
-        local = self._local_short(texts, stop) if self.kind in ("google", "ms", "ms_free") else {}
+        # النسبة واحدة على كل النصوص: النموذج المحلي يأخذ دقائق لمئات الكلمات القصيرة، ثم تكمل الخدمة من حيث وصل
+        total, seen = len(texts), [0]
+
+        def part(d, _n):
+            seen[0] = d
+            if progress:
+                progress(d, total)
+        local = self._local_short(texts, stop, part) if self.kind in ("google", "ms", "ms_free") else {}
         rest = [t for t in texts if t not in local]
-        res, errs = self._translate_core(rest, progress, stop) if rest else ({}, [])
+        base = min(seen[0], total - 1)  # ما رفضناه من المحلي يعود للخدمة: النسبة تبطئ ولا ترجع للخلف
+        res, errs = self._translate_core(rest, progress and (
+            lambda d, n: progress(base + d * (total - base) // max(1, n), total)), stop) if rest else ({}, [])
         res.update(local)
         return res, errs
 
-    def _local_short(self, texts, stop=None):
+    def _local_short(self, texts, stop=None, progress=None):
         """كلمات القوائم القصيرة للنموذج المحلي إن وُجد: Google لا يقبل سياقاً فيعطيها معناها العام
         (Party «حفلة»)، والنموذج يراها متجاورة ويعرف أنها من لعبة. أي فشل ← تبقى لـ Google."""
         short = [t for t in texts if _is_short_ui(t)]
@@ -979,7 +988,7 @@ class Translator:
             lt = Translator("ollama", model=m, source_lang=self.source_lang, notes=self.notes,
                             glossary=list(self.glossary), expand=self.expand)
             lt._ready = True
-            res, _ = lt._translate_core(short, None, stop)
+            res, _ = lt._translate_core(short, progress, stop)
             out = {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
             # النموذج الصغير يخترع أحياناً: جملة مكان الاسم، أو كلمة واحدة لنصين مختلفين (Ed و Jasper ← «أمي»،
             # تقرير Best Mom). ما لا يصلح ترجمة لعنوان قصير يُترك لـ Google

@@ -484,16 +484,18 @@ def lib_tabs_sync(self, items):
 
 
 def update_home_hero(self, items):
+    """سطر عدد الألعاب و«أكمل اللعب». العدد للبطاقات (أجزاء اللعبة الواحدة بطاقة)، كعدد تبويب «الكل»."""
     recent = [x for x in items if x.get("last_played") and os.path.exists(x.get("path", ""))]
     try:
-        done_n = sum(1 for x in items if game_status(x)[1] in ("ok", "info"))
+        cards = lib_collapse_groups(items)
+        done_n = sum(1 for x in cards if game_status(x)[1] in ("ok", "info"))
         secs = sum(x.get("playtime") or 0 for x in items)
         texts = sum(x.get("done") or 0 for x in items)
         self.lib_count.setToolTip("%s بالعربية، ووقت اللعب %s" % (
             ar_texts(texts), ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
-        games = ar_n(len(items), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-        self.lib_count.setText("" if not items else games + (
-            "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(items) else
+        games = ar_n(len(cards), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
+        self.lib_count.setText("" if not cards else games + (
+            "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(cards) else
             "، كلها تتكلم العربية" if done_n else "، لم تُعرّب بعد"))
         self.accounts_side_update(items)
     except Exception as ex:  # noqa

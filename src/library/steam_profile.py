@@ -99,11 +99,11 @@ def steam_profile_fetch():
         if "key" in auth:
             ids = [str(f["steamid"]) for f in
                    ask("/ISteamUser/GetFriendList/v1/", relationship="friend")["friendslist"]["friends"]]
-        else:  # efriendrelationship 3 = صديق (غيره طلبات ومحظورون)
+        else:  # efriendrelationship 3 = صديق (غيره طلبات ومحظورون). والقائمة تضم مجموعات ستيم أيضاً: GameHub يعدّها
+            # أصدقاء (40 بدل 26 عند المستخدم)، ونوعها في الرقم 7 لا 1
             ids = [str(f["ulfriendid"]) for f in ask("/IFriendsListService/GetFriendsList/v1/")["friendslist"]["friends"]
-                   if f.get("efriendrelationship") == 3]
+                   if f.get("efriendrelationship") == 3 and (int(f["ulfriendid"]) >> 52) & 15 in (0, 1)]
         who = _steam_people(ids, auth)
-        p["friends_n"] = len(ids)
         p["friends"] = steam_friends_sorted([{
             "sid": i, "name": w["name"] or i, "state": w["state"], "game": w["game"],
             "avatar": w["avatar"]} for i, w in who.items()])
@@ -138,7 +138,7 @@ def steam_profile_numbers(p, now=None):
     return {"age": "%.1f سنة" % years if years else "—",
             "games": "{:,}".format(p["games"]) if "games" in p else "—",
             "hours": "{:,} س".format(round(p["minutes"] / 60)) if "minutes" in p else "—",
-            "friends": "%d / %d" % (len(steam_friends_online(p)), max(len(fr), p.get("friends_n") or 0)) if fr is not None else "—"}
+            "friends": "%d / %d" % (len(steam_friends_online(p)), len(fr)) if fr is not None else "—"}
 
 
 # ---------- حالة الظهور (ستيم لويندوز المخفي) ----------

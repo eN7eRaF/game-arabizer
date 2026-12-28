@@ -1209,8 +1209,10 @@ def _dxa_head(path, n=48):
         return b""
 
 
-def wolf_v2_archive(path):
-    """هل الأرشيف ‎.wolf‎ من WOLF RPG Editor 2.x؟ (رأسه يُفك بأحد مفاتيح 2.x إلى «DX» الإصدار 5 أو 6)."""
+def wolf_archive_ok(path):
+    """هل نستطيع فك هذا الأرشيف ‎.wolf‎؟ من WOLF 2.x (رأسه يُفك بأحد مفاتيحها إلى «DX» الإصدار 5 أو 6) أو من 3.x."""
+    if wolf3_archive(path):
+        return True
     raw = _dxa_head(path)
     head = raw[:4]
     if len(head) < 4:
@@ -1265,9 +1267,11 @@ def _dxa_unpress(src):
 
 
 def dxa_read(path, names_only=False):
-    """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6). يعيد {المسار: بايتات} أو None.
+    """يفك أرشيف ‎.wolf‎ من WOLF RPG Editor 2.x (DXLib الإصدار 5 أو 6) أو 3.x (الإصدار 8). يعيد {المسار: بايتات} أو None.
     البنية كما في أداة WolfDec مفتوحة المصدر (مكتبة DXLib)."""
     import struct
+    if wolf3_archive(path):
+        return dxa8_read(path, names_only)
     with open(path, "rb") as fh:
         raw = fh.read()
     for key in _dxa_keys(raw):
@@ -1372,7 +1376,7 @@ def wolf_repack(root, log=print):
     arc = os.path.join(root, "Data.wolf")
     orig = os.path.join(root, BACKUP_DIR, "Data.wolf")
     if not os.path.isfile(orig):
-        if not (os.path.isfile(arc) and wolf_v2_archive(arc)):
+        if not (os.path.isfile(arc) and wolf_archive_ok(arc)):
             return 0
         _backup_once(root, arc)
     if not os.path.isfile(orig) or not os.path.isdir(os.path.join(root, "Data", "BasicData")):
@@ -1446,7 +1450,7 @@ def wolf_original_bytes(root, rel):
                 _WOLF_ARC_MEMO.clear()  # أرشيف واحد في الذاكرة (قد يكون مئات الميغابايت)
                 try:
                     _WOLF_ARC_MEMO[mk] = {k.replace("\\", "/").lower(): v for k, v in (dxa_read(a) or {}).items()} \
-                        if wolf_v2_archive(a) else {}
+                        if wolf_archive_ok(a) else {}
                 except Exception:  # noqa
                     _WOLF_ARC_MEMO[mk] = {}
             data = _WOLF_ARC_MEMO[mk].get(key.lower())
@@ -1462,13 +1466,13 @@ def wolf_files(f):
     if not os.path.isfile(gd):
         arcs = glob.glob(os.path.join(glob.escape(f), "*.wolf")) or glob.glob(os.path.join(glob.escape(f), "Data", "*.wolf"))
         v2 = [a for a in arcs if os.path.splitext(os.path.basename(a))[0] in WOLF2_ARCS + ("Data",)
-              and wolf_v2_archive(a)]
+              and wolf_archive_ok(a) and not wolf3_whole(a)]
         if any(os.path.basename(a).lower() in ("basicdata.wolf", "data.wolf") for a in v2):
             # WOLF 2.x (Sister Travel، Leanna): نفك أرشيفي النصوص عند التعريب، والنصوص Shift-JIS بحروف بديلة للعربية
             return wolf2_plan(f, v2), ""
         if arcs:
-            return None, ("بيانات هذه اللعبة مضغوطة في أرشيفات ‎.wolf‎؛ فكّها أولاً بأداة مثل WolfDec "
-                          "ثم اختر مجلد اللعبة من جديد.")
+            return None, ("بيانات هذه اللعبة في أرشيفات ‎.wolf‎ لا يستطيع البرنامج فتحها. شغّل لها «ترجمة الشاشة»: "
+                          "تعرض العربية فوق اللعبة أثناء اللعب.")
         return None, "لم أجد Data/BasicData/Game.dat."
     head = open(gd, "rb").read(16)
     if head[:6] != WOLF_MAGIC:
@@ -1557,7 +1561,7 @@ def wolf2_unpack(root, log=print):
             [(root, "Data")]:
         a = os.path.join(d, stem + ".wolf")
         out = os.path.join(root, "Data") if stem == "Data" else os.path.join(root, "Data", stem)
-        if not os.path.isfile(a) or not wolf_v2_archive(a):
+        if not os.path.isfile(a) or not wolf_archive_ok(a) or wolf3_whole(a):
             continue
         files = dxa_read(a)
         if not files:

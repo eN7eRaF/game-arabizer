@@ -1418,9 +1418,13 @@ def drive():
             assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
             for x_ in list(c_.nums.values()) + [c_.fr_n, c_.state]:
                 assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
+            assert c_.state.height() >= 26, "شارة الحالة أقصر من ضعف زاويتها: تُرسم مربعة (%d)" % c_.state.height()
             _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
             assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
             shot(w, "steam-card")
+            c_.faces.set_faces([(None, x_) for x_ in "ABC"])
+            yield 100
+            assert c_.fr_t.x() >= c_.faces.x() + c_.faces.width() and c_.fr_t.width() >= c_.fr_t.sizeHint().width(), "الوجوه فوق «الأصدقاء»"
             w.steam_persona_pick("away")
             yield from until(lambda: "بعيد" in c_.state.text())
             assert _picked == ["away"] and "بعيد" in c_.state.text(), (_picked, c_.state.text())
@@ -2058,10 +2062,18 @@ def drive():
         assert w.game_play.isVisible() and w.gp["bar"].isVisible(), "قطع الصفحة ناقصة في شكل لوحة المعلومات"
         assert w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y() > w.game_stage.mapTo(w, QtCore.QPoint(0, w.game_stage.height())).y(), \
             "لوحة المعلومات: «العب» تحت المعرض"
+        _gx = lambda x_: QtCore.QRect(x_.mapTo(w, QtCore.QPoint(0, 0)), x_.size())
+        assert _gx(w.gp["bar"]).top() < _gx(w.game_stage).bottom() and not _gx(w.gp["bar"]).intersects(_gx(w.game_stage)), \
+            "حالة التعريب بجانب المعرض، لا تحته حيث تُقصّ"
         shot(w, "game_page_hub")
         _sz0 = w.size()
         w.resize(820, 700)  # نافذة ضيقة: اللوحة تنزل تحت المعرض
         yield 300
+        _sc = next(x_ for x_ in w.findChildren(QtWidgets.QScrollArea) if x_.widget() and x_.widget().isAncestorOf(w.game_stage)
+                   and x_.isVisible())
+        assert _sc.widget().width() <= _sc.viewport().width(), "الصفحة أعرض من النافذة فتُقصّ البطاقة الجانبية"
+        assert _gx(w.gp["bar"]).top() > _gx(w.game_play).bottom(), "نافذة ضيقة: التعريب تحت «العب» مباشرة"
+        assert _gx(w.game_play).bottom() < w.height(), "«العب» مقصوص أسفل النافذة القصيرة"
         shot(w, "game_page_hub_narrow")
         w.resize(_sz0)
         _glc.setCurrentIndex(_glc.findData("bar"))
@@ -2069,6 +2081,14 @@ def drive():
         w.open_game(w.game_path)
         yield 400
         assert w._gl_built == "bar" and w.game_play.isVisible()
+        _chk = lambda: any("فحص التعريب" in b_.text() for b_ in w.game_body.findChildren(QtWidgets.QPushButton))  # noqa: E731
+        _gp0 = w.game_path
+        for _e in [x for x in app_mod.lib_load() if os.path.isdir(x["path"]) and not x.get("original")][:12]:
+            w.open_game(_e["path"])
+            yield 30
+            assert _chk() == (app_mod.game_status(_e)[1] != "plain"), "زر «فحص التعريب» للعبة %s" % _e.get("name")
+        w.open_game(_gp0)
+        yield 100
         # صورة المستخدم (5.148.0): خطأ أثناء بناء الصفحة («Too many open files») ترك «العب» وبطاقة الملاحظات نافذتين طافيتين
         _tl0 = set(QtWidgets.QApplication.topLevelWidgets())
         _body0 = w.game_body
@@ -3364,7 +3384,7 @@ def drive():
                  if b_.objectName() in ("bigAct", "bigActMain") and b_.isVisible()]
         assert len(_acts) == 3 and "الإعدادات" not in _acts, "أزرار صفحة اللعبة الكبيرة: %s" % _acts
         assert sum(1 for b_ in w.findChildren(QtWidgets.QPushButton)
-                   if b_.isVisible() and b_.text().strip() == "خيارات") == 1, "زر «خيارات» ليس واحداً"
+                   if b_.isVisible() and b_.accessibleName() == "gameMoreBtn") == 1, "زر «خيارات» ليس واحداً"
         pad.direction(0, 1)
         yield 150
         pad.back()

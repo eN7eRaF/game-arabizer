@@ -80,6 +80,23 @@ def steamwin_session():
     return key, STEAM_STATES[key]
 
 
+def steamwin_kicked():
+    """فتح اللاعب تطبيق ستيم على الجهاز نفسه، ففصل خادم ستيم حسابه من النسخة المخفية ‎(Session Replaced)‎. وهي لا تعود
+    وحدها أبداً («not auto reconnecting»)."""
+    if steamwin_session()[0] != "offline":
+        return False
+    last = [x for x in _steamwin_log_read("connection_log.txt", tail=8192).splitlines() if "ConnectionDisconnected(" in x]
+    return bool(last) and "Session Replaced" in last[-1]
+
+
+def steamwin_reconnect():
+    """قبل تشغيل لعبة أو تنزيلها: النسخة المفصولة تُغلق ليبدأ ستيم ويدخل من جديد. لا تُغلق ولعبة تعمل عبرها."""
+    if not steamwin_kicked() or steamwin_game_open():
+        return False
+    steamwin_shutdown()
+    return True
+
+
 def steam_launch_progress(console_new, appid):
     """أين وصل تشغيل اللعبة، مما كتبه ستيم في console_log منذ أُرسل الأمر: («waiting»، "") لم يصله الأمر بعد،
     («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها."""
@@ -111,6 +128,7 @@ def steamwin_launch(root, appid, log=None, step=None, patience=300, stuck=75, ca
     كلها stuck ثانية. cancelled() صحيحة ← يُغلق ستيم (وإلا نفّذ الأمر المرسل لاحقاً) ويعيد None.
     RuntimeError إن رفض ستيم تشغيل اللعبة، أو لم يصله الأمر خلال patience ثانية."""
     appid = str(appid)
+    steamwin_reconnect()
     if not steamwin_registered(appid):
         steamwin_shutdown()
         steamwin_adopt(root, appid)

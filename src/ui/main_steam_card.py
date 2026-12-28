@@ -78,7 +78,9 @@ def build_steam_card(self):
     c.faces = FaceRow()
     c.fr_n = label("", "cardCount")
     fh.addWidget(ui)
-    fh.addWidget(ar_label("الأصدقاء", "acctName"))
+    c.fr_t = ar_label("الأصدقاء", "acctName")
+    c.fr_t.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Preferred)  # خط الماك أعرض
+    fh.addWidget(c.fr_t)
     fh.addStretch(1)
     for x in (c.faces, c.fr_n, ch):
         fh.addWidget(x, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -147,7 +149,7 @@ def steam_card_sync(self):
     c.fr_n.setVisible(fr is not None)
     c.fr.setAccessibleName("الأصدقاء، المتصلون %s" % n["friends"])
     c.fr.setEnabled(bool(fr))
-    c.faces.set_faces([(self.steam_face(f), f["name"]) for f in steam_friends_online(p)[:4]])
+    c.faces.set_faces([(self.steam_face(f), f["name"]) for f in steam_friends_online(p)[:3]])
     pic = media_file(p["avatar"]) if p.get("avatar") else None
     pic = pic if pic and os.path.isfile(pic) else None
     if pic != getattr(c, "pic_path", 0):
@@ -233,7 +235,7 @@ def steam_card_fetch(self, asked=False):
         try:
             p = steam_profile_fetch()
             p.get("avatar") and fetch_media_file(p["avatar"])
-            for f in steam_friends_online(p)[:4]:
+            for f in steam_friends_online(p)[:3]:
                 f.get("avatar") and fetch_media_file(f["avatar"])
         except Exception as ex:  # noqa
             err = "انتهى دخول ستيم. ادخل من جديد من زر الحساب." if store_check_state(ex, "steam card") == "bad" else \
