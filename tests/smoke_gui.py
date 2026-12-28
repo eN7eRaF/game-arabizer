@@ -614,6 +614,10 @@ def drive():
             w.steamwin_play(_ug)
             yield from until(lambda: "ستيم يبدأ" in w.game_play.text())
             assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            w.sync_running(_ug)  # تحديث المكتبة أو إعادة بناء الصفحة أثناء الانتظار لا يرجعان الزر لـ «العب»
+            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
+            w.open_game(_ug)
+            assert "ستيم يبدأ" in w.game_play.text() and not w.game_play.isEnabled(), w.game_play.text()
             _seen.set()
             yield from until(lambda: _ug not in w.launching)
             assert _calls[-1] == ("launch", "1229880"), _calls
