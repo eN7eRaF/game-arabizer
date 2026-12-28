@@ -1980,6 +1980,29 @@ def drive():
                 setattr(app_mod, k, v)
         ok("✔ إدارة إضافات لعبة ستيم مثبتة")
 
+        state["step"] = "steam cloud conflict"  # «أي حفظ يبقى؟»: الوقتان، والاختيار يُطبَّق ثم تُشغَّل اللعبة، و«لاحقاً» لا يغيّر شيئاً
+        _keep = {k: getattr(app_mod, k) for k in ("steam_cloud_conflicts", "steam_cloud_resolve")}
+        _done, _again = [], []
+        app_mod.steam_cloud_conflicts = lambda a_: [("s", int(time.time()) - 7200, int(time.time()) - 86400 * 3)]
+        app_mod.steam_cloud_resolve = lambda a_, p_, k_: (_done.append(k_), app_mod.CACHE_DIR)[1]
+        try:
+            _cd = w.cloud_conflict_ui(renpy, lambda: _again.append(1))
+            yield 150
+            shot(_cd, "cloud_conflict")
+            _txt = " ".join(l_.text() for l_ in _cd.findChildren(QtWidgets.QLabel))
+            assert "حفظ هذا الجهاز (الأحدث)" in _txt and "حفظ السحابة (" not in _txt, _txt
+            _cd.reject()
+            yield 100
+            assert not _done and not _again
+            _cd = w.cloud_conflict_ui(renpy, lambda: _again.append(1))
+            _cd.pick["cloud"].click()
+            yield from until(lambda: _again)
+            assert _done == ["cloud"], _done
+        finally:
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+        ok("✔ تعارض الحفظ السحابي: اختيار ثم تشغيل")
+
         state["step"] = "steam achievements"  # بطاقة الإنجازات في صفحة اللعبة، وقائمتها معرّبة
         _keep = {k: getattr(app_mod, k) for k in ("steam_achievements", "steamwin_installed", "make_live_translator")}
         _e0 = dict(app_mod.lib_get(renpy) or {})
@@ -2102,6 +2125,17 @@ def drive():
         _gx = lambda x_: QtCore.QRect(x_.mapTo(w, QtCore.QPoint(0, 0)), x_.size())
         assert _gx(w.gp["bar"]).top() < _gx(w.game_stage).bottom() and not _gx(w.gp["bar"]).intersects(_gx(w.game_stage)), \
             "حالة التعريب بجانب المعرض، لا تحته حيث تُقصّ"
+        _pt = w.game_play.text()  # خطوة تشغيل طويلة على الزر لا تقلب ترتيب الصفحة
+        w.game_play.setProperty("pstate", "starting")
+        w.game_play.setText("مزامنة الحفظ السحابي، 1:25 إلغاء التشغيل…")
+        w.resize(1240, w.height())
+        w.game_scroll.widget().on_width(1030)
+        yield 100
+        assert w.gp["bar"].mapTo(w, QtCore.QPoint(0, 0)).y() < w.game_play.mapTo(w, QtCore.QPoint(0, 0)).y(), "نص الزر قلب الترتيب"
+        w.game_play.setProperty("pstate", "idle")
+        w.game_play.setText(_pt)
+        w.game_scroll.widget().on_width(w.game_scroll.viewport().width())
+        yield 100
         shot(w, "game_page_hub")
         w.go(0)  # أول فتح لصفحة لعبة: مكانها ما زال بمقاسه الابتدائي (640) حتى تظهر
         _vp = w.game_scroll.verticalScrollBarPolicy()  # بلا ظهور شريط التمرير وقتها: كان ظهوره يصحح الترتيب صدفةً

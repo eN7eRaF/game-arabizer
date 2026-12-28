@@ -928,7 +928,7 @@ def steamwin_play(self, p):
     step = lambda text: self.bridge.ui.emit(lambda: self.play_step(p, text))  # noqa: E731
 
     def job():
-        err = None
+        err, clash = None, False
         try:
             if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
                 stack = steamwin_stack(prof, dx)
@@ -945,6 +945,8 @@ def steamwin_play(self, p):
             steamwin_launch(p, e["appid"], slog, step, cancelled=stop.is_set)
             if not stop.is_set():
                 lib_set(p, last_played=time.time())
+        except SteamCloudConflict:
+            clash = True
         except Exception as ex:  # noqa
             err = friendly_error(ex)
 
@@ -956,7 +958,11 @@ def steamwin_play(self, p):
                 if self.game_path == p:
                     self.set_play_state(p, "idle")
                 return
-            if err:
+            if clash:
+                if self.game_path == p:
+                    self.set_play_state(p, "idle")
+                self.cloud_conflict_ui(p, lambda: self.steamwin_play(p))
+            elif err:
                 if self.game_path == p:
                     self.set_play_state(p, "idle")
                 QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل اللعبة من ستيم: %s" % err)

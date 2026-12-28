@@ -171,7 +171,11 @@ def game_layout(self, kind, B, v, title, name):
         if pill is not None:
             # شريط «العب» لا يضيق عن أزراره: إن لم يتسع بجانب اللوحة نزلت تحته، وإلا خرجت الصفحة عن النافذة
             pill.layout().activate()
-            wide = wide and w - 2 * m - 320 - DS_SPACE[6] >= pill.sizeHint().width()
+            free = w - 2 * m - 320 - DS_SPACE[6] - (pill.sizeHint().width() - play.width() if play is not None else 0)
+            step = play is not None and play.property("pstate") == "starting"  # خطوة عابرة طويلة لا تقلب ترتيب الصفحة
+            wide = wide and free >= (180 if step else play.width() if play is not None else 0)
+            if wide and step:
+                play.setFixedWidth(min(play.width(), free))
             if not BIGMODE["on"]:  # الاسم فوق المعرض و«العب» تحته: كلاهما ظاهر بلا تمرير
                 B["stage"].set_max_h(min(620, max(240, self.height() - 290)))
             if ar is not None:  # نافذة ضيقة: التعريب تحت «العب» مباشرة، لا بعد الوصف الطويل
