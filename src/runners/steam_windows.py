@@ -666,6 +666,7 @@ def steamwin_start(args=(), log=None, _n=0):
     import subprocess
     if _n == 0:
         steamwin_library_settle()
+        steamwin_mode_settle()
     if _n == 0 and _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
         steamwin_shutdown()
     cmd, env = steamwin_command(args)

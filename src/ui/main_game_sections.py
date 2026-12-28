@@ -40,6 +40,13 @@ def game_sec_file(self, p, e, sec, how):
         stc.setChecked(e.get("launch") != "direct")
         stc.toggled.connect(lambda on: (lib_set(p, launch="steam" if on else "direct"), self.open_game(p)))
         frows.append(self.set_row("التشغيل عبر Steam", "للألعاب التي تتحقق من حسابك.", stc))
+    if e.get("steamcmd") and e.get("appid") and steamwin_installed():
+        ofc = QtWidgets.QCheckBox()
+        ofc.setChecked(bool(e.get("steam_offline")))
+        ofc.toggled.connect(lambda on: lib_set(p, steam_offline=bool(on) or None))
+        frows.append(self.set_row(
+            "اللعب بلا اتصال", "يشغّل ستيم بوضعه بلا اتصال مع هذه اللعبة: لا تظهر لأصدقائك، ولا يُرفع حفظك إلى السحابة حتى "
+            "تشغّلها متصلاً. تحتاج أن تكون شغّلتها مرة والإنترنت متصل. وحين ينقطع الإنترنت يفعل البرنامج هذا وحده.", ofc))
     fc = self.set_group("ملف التشغيل", frows)
     sec["run"].append(fc)
 

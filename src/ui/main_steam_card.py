@@ -179,7 +179,7 @@ def steam_state_paint(self):
     self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
     c.note.setText("" if live or not here or not ses else
                    "ستيم مغلق الآن، فتظهر لأصدقائك غير متصل. يبدأ بحالة «%s»." % name if ses == "stopped" else
-                   STEAM_STATES.get(ses, "") + "…")
+                   STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES.get(ses, "") + "…")
     c.note.setVisible(bool(c.note.text()))
 
 
