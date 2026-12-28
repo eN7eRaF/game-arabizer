@@ -1409,8 +1409,8 @@ class AmbientBody(QtWidgets.QWidget):
         # الترتيب يتبع عرض مساحة العرض لا عرض الصفحة: الصفحة لا تنزل تحت أدنى عرض لمحتواها، فكانت لا تعلم أن
         # النافذة ضاقت وتبقى بعمودين يُقصّ ثانيهما
         try:
-            if ev.type() == QtCore.QEvent.Type.Resize and o is self.parentWidget() \
-                    and getattr(self, "on_width", None) is not None and ev.size() != ev.oldSize():
+            if ev.type() == QtCore.QEvent.Type.Resize and getattr(self, "on_width", None) is not None \
+                    and ev.size() != ev.oldSize():
                 self.on_width(ev.size().width())
         except RuntimeError:  # صفحة تُستبدل الآن
             pass

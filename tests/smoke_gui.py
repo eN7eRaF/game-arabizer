@@ -2066,6 +2066,15 @@ def drive():
         assert _gx(w.gp["bar"]).top() < _gx(w.game_stage).bottom() and not _gx(w.gp["bar"]).intersects(_gx(w.game_stage)), \
             "حالة التعريب بجانب المعرض، لا تحته حيث تُقصّ"
         shot(w, "game_page_hub")
+        w.go(0)  # أول فتح لصفحة لعبة: مكانها ما زال بمقاسه الابتدائي (640) حتى تظهر
+        _vp = w.game_scroll.verticalScrollBarPolicy()  # بلا ظهور شريط التمرير وقتها: كان ظهوره يصحح الترتيب صدفةً
+        w.game_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        w.game_scroll.resize(640, 480)
+        w.open_game(renpy)
+        yield 400
+        assert w.game_scroll.viewport().width() > 1000 and w.game_scroll.widget().layout().contentsMargins().left() == 48 and \
+            _gx(w.gp["bar"]).top() < _gx(w.game_stage).bottom(), "أول فتح للصفحة رُتّب لنافذة ضيقة"
+        w.game_scroll.setVerticalScrollBarPolicy(_vp)
         _sz0 = w.size()
         w.resize(820, 700)  # نافذة ضيقة: اللوحة تنزل تحت المعرض
         yield 300
