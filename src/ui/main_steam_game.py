@@ -13,7 +13,7 @@ def dlc_rows(self, rows, checks, changed):
         r = QtWidgets.QHBoxLayout()
         r.setSpacing(12)
         c = QtWidgets.QCheckBox()
-        c.setProperty("bare", "true")
+        switch_only(c)
         c.setChecked(x.get("on", True) or not x["disk"])
         c.setAccessibleName(x["name"])
         c.setEnabled(bool(x["disk"]))  # بلا ملفات: تفتحها اللعبة وحدها، فلا شيء يُستبعد

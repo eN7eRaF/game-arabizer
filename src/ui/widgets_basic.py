@@ -478,6 +478,12 @@ class DialogPolisher(QtCore.QObject):
             polish_dialog(obj)
         return False
 
+def switch_only(c):
+    """مفتاح تشغيل بلا نص بجانبه. على الماك يوسّع Qt مكان المربع لهوامش مربعات النظام، فيخرج مفتاحنا 7 بكسل عن طرف
+    صفه ويُقصّ: التخطيط يأخذ حدوده الحقيقية."""
+    c.setProperty("bare", True)
+    c.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+
 def make_icon(name, color="#C9CDD6", size=24):
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 24 24" fill="none" '
            'stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
