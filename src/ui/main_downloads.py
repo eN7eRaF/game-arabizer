@@ -18,7 +18,7 @@ def dl_boot(self):
     self.dlw_timer.start(3000)
 
 
-def store_dl_start(self, g):
+def store_dl_start(self, g, opts=None):
     """زر «تحميل» في صفحة المنصات: يضيف للقائمة ويبدأ إن لم يكن تنزيل آخر يعمل. لعبة itch فيها أكثر من ملف
     (أجزاء I / II / III أو نسخ متعددة): تختار ما تريد، وكل جزء يُثبَّت في مجلده."""
     self.dl_boot()
@@ -38,7 +38,7 @@ def store_dl_start(self, g):
         if not picks:
             return
     for up in picks:
-        dl_enqueue(g, up)
+        dl_enqueue(g, up, opts)
     self._dl_after_enqueue(g)
 
 
@@ -149,6 +149,8 @@ def dl_finished(self, key, path, msg, root):
         self.toast("✔ " + title, msg or "")
         if root:
             lib_set(root, dl_fresh=True)
+            if j.get("shortcut"):
+                self.install_shortcut(root)
         left = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(path, "_download"))
                 for f in fs if f.lower().endswith((".pkg", ".dmg"))]
         if left:

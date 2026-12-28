@@ -359,7 +359,6 @@ def qss(theme, accent=None):
     QLabel[tone="accent"] { color: %(accent)s; }
     QLabel[tone="muted"] { color: %(muted)s; }
     QLabel#emptyIcon { font-size: 56px; }
-    QLabel#shopDesc { font-size: 14px; }
     QLabel#wizDot { border-radius: 4px; background: %(wait)s; }
     QLabel#wizDot[on="true"] { background: %(accent)s; }
     QLabel#steamLogo { background: #171A21; color: #C7D5E0; border-radius: 12px; padding: 10px 16px; font-weight: 600; }

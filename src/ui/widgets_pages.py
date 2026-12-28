@@ -1598,8 +1598,10 @@ class MediaStage(QtWidgets.QWidget):
         """لون المشهد الحالي إلى خلفية الصفحة (توهّج يتبع الصورة أو الفيديو)."""
         try:
             self.update()  # توهّج الحواف يتبع المشهد الجديد
-            body = getattr(self.main, "game_body", None)
-            if body is None or not hasattr(body, "set_tone"):
+            body = self.parentWidget()  # صفحة المعرض نفسه: صفحة المتجر كانت تلوّن صفحة لعبة المكتبة
+            while body is not None and not isinstance(body, AmbientBody):
+                body = body.parentWidget()
+            if body is None:
                 return
             c = image_tone(img if img is not None else self.art.pm)
             if c is not None:

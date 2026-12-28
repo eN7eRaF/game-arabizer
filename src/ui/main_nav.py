@@ -140,6 +140,9 @@ def on_page_changed(self, i):
     if i == 4 and getattr(self, "game_path", None) and \
             getattr(self, "_gl_built", None) not in (None, self.game_layout_kind()):
         QtCore.QTimer.singleShot(0, lambda: self.open_game(self.game_path))  # تغيّر شكل صفحة اللعبة من الإعدادات
+    if i == 8 and self.shop_gl not in (None, self.game_layout_kind()) and self.shop_g and \
+            self.shop_g["key"] == self.shop_game:
+        QtCore.QTimer.singleShot(0, lambda: self.shop_game_render(self.shop_g))
     self.side_wrap.setVisible(not BIGMODE["on"])
     self.big_sync(i)
 

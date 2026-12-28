@@ -245,25 +245,16 @@ def open_game_build(self, p):
     B = {}  # قطع الصفحة: تُبنى هنا مرة واحدة، وترتّبها game_layout حسب الشكل المختار في الإعدادات
     _parts = lib_group_members(e) if e.get("group") else []
     nm_ = (e.get("group_name") or e.get("name", "")) if len(_parts) > 1 else e.get("name", "")
-    t = label(nm_, "gameName", True)
-    t.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-    hv = QtWidgets.QVBoxLayout()
-    hv.setSpacing(6)
-    hv.addWidget(t)
     src_ = game_source_name(e)
     who_ = " ".join(x for x in (genre_ar((media or {}).get("genres")),
                                 ("من " + media["dev"]) if media and media.get("dev") else "") if x)
     sub_ = "، ".join(x for x in (who_,
                                  ("محرك " + eng) if eng else "",
                                  "على جهازك" if src_ == "جهازي" else "عبر " + src_) if x)
-    hv.addWidget(ar_label(sub_, "pageSub", True))
-    B["head"] = hv
+    t, B["head"] = self.game_head(nm_, sub_)
     _cov = find_cover(e, allow_net=False)
     if _cov and os.path.isfile(_cov):  # غلاف صغير بجانب الاسم (الشكل المدمج)
-        cv_ = WideArt(8)
-        cv_.set_image(_cov, nm_)
-        cv_.setFixedSize(54, 72)
-        B["cover"] = cv_
+        B["cover"] = self.game_cover(_cov, nm_)
     tr = QtWidgets.QVBoxLayout()
     tr.setSpacing(8)
     _vers = e.get("group_kind") == "versions"
@@ -520,33 +511,22 @@ def open_game_build(self, p):
     # ---- التفاصيل ----
     live = e.get("engine") in ("unity", "renpy")
     prov = PROVIDER_SPECS.get(e.get("tr_provider") or cfg.get("provider", "google"), {}).get("name", "")
-    dg = QtWidgets.QGridLayout()
-    dg.setHorizontalSpacing(20)
-    dg.setVerticalSpacing(8)
-    dg.setColumnStretch(1, 1)
     pt_, ago_ = fmt_playtime(e.get("playtime")), fmt_ago(e.get("last_played"))
-    font_lbl = label("", "gpVal", True)
-    facts = [(k_, label(str(x_), "gpVal", True)) for k_, x_ in (
+    facts = [(k_, str(x_)) for k_, x_ in (
         ("النوع", (media or {}).get("genres")), ("المطوّر", (media or {}).get("dev")),
         ("الناشر", (media or {}).get("pub")), ("تاريخ الإصدار", (media or {}).get("date")),
         ("المحرك", eng + ((" " + ver) if ver else ""))) if x_]
     cloud_ = steamwin_cloud_state(e["appid"]) if e.get("steamcmd") and e.get("appid") and steamwin_installed() else None
     if cloud_:  # من سجل ستيم لويندوز نفسه
-        facts.append(("الحفظ السحابي", label("متزامن، %s" % fmt_ago(cloud_), "gpVal", True)))
-    for r_, (k_, v_) in enumerate(facts + [("الخدمة", label(prov, "gpVal", True)), ("الخط", font_lbl),
-                                           ("وقت اللعب", label("%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else
-                                                               pt_ or "لم تُلعب بعد", "gpVal", True))]):
-        kl_ = label(k_, "gpKey")
-        dg.addWidget(kl_, r_, 0, Qt.AlignmentFlag.AlignTop)
-        v_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-        dg.addWidget(v_, r_, 1)
-        if v_ is font_lbl:  # يُعرف بعد فحص التعريب (quality_render)
-            kl_.hide()
-            v_.hide()
-            font_row = (kl_, v_)
-        elif k_ == "الخدمة" and live:
-            v_.setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
-    B["details"] = dg
+        facts.append(("الحفظ السحابي", "متزامن، %s" % fmt_ago(cloud_)))
+    B["details"], rows_ = self.game_facts(facts + [
+        ("الخدمة", prov), ("الخط", ""),
+        ("وقت اللعب", "%s، آخرها %s" % (pt_, ago_) if pt_ and ago_ else pt_ or "لم تُلعب بعد")])
+    font_row = rows_["الخط"]  # يُعرف بعد فحص التعريب (quality_render)
+    for x_ in font_row:
+        x_.hide()
+    if live:
+        rows_["الخدمة"][1].setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
     try:
         ach = self.ach_block(e)
         if ach is not None:
@@ -570,19 +550,7 @@ def open_game_build(self, p):
 
     # ---- عن اللعبة (وصف Steam) ----
     if media and media.get("desc"):
-        dc = QtWidgets.QFrame()
-        dc.setObjectName("bigCard")
-        dl = QtWidgets.QVBoxLayout(dc)
-        dl.setContentsMargins(26, 22, 26, 22)
-        dl.setSpacing(10)
-        dh = QtWidgets.QHBoxLayout()
-        dh.addWidget(label("عن اللعبة", "cardTitle"))
-        dh.addStretch(1)
-        dd, d_sw = self.desc_translated(media["desc"], p)
-        dh.addWidget(d_sw)
-        dl.addLayout(dh)
-        dl.addWidget(dd)
-        B["desc"] = dc  # وصف اللعبة من نظرتها العامة، لا من إعداداتها
+        B["desc"] = self.game_about(media["desc"], p)  # وصف اللعبة من نظرتها العامة، لا من إعداداتها
 
     self.game_sections(p, e, sec, how, media, {"eng": eng, "ver": ver, "rl": rl, "n_hidden": n_hidden})
     self._gl_built = self.game_layout_kind()
@@ -595,32 +563,40 @@ def open_game_build(self, p):
 
 def game_page_show(self, body, fit, glow):
     """يستبدل الصفحة المعروضة بالجديدة بعد اكتمال بنائها."""
+    # الصفحة الظاهرة أولاً ثم المحتوى: كان يُرتَّب بعرض صفحة مخفية قديم، ويُرسم لحظةً مقصوصاً ومنزاحاً
+    # (العنوان مقطوع وعمود فارغ) قبل أن يُعاد ترتيبه. ولا انزلاق بالموضع: يثبّت الموضع القديم إن تغيّر العرض.
+    def show_page():
+        if self.pages.currentIndex() not in (4, PAGE_GAME_SETTINGS):  # تغيير من صفحة إعداداتها يبقيك فيها
+            self.go(4)
+    self.game_body_swap(self.game_scroll, body, fit, glow, show_page)
+    self.fade_in(body, DS_MOTION["base"], slide=False)
+
+def game_body_swap(self, scroll, body, fit, glow, before=None):
+    """يضع محتوى صفحة لعبة (قبل التنزيل أو بعده) مكان السابق، مرتّباً بعرضه الصحيح ولونه من صورته.
+    glow: مسار الصورة أو الصورة نفسها."""
     body.on_width = fit
-    fit(self.game_scroll.viewport().width())
-    old_body = self.game_scroll.takeWidget()  # لا نحذف الصفحة القديمة فوراً (قد تكون قائمتها مفتوحة)
+    fit(scroll.viewport().width())
+    old_body = scroll.takeWidget()  # لا نحذف الصفحة القديمة فوراً (قد تكون قائمتها مفتوحة)
     if old_body is not None:
         old_body.hide()
         old_body.deleteLater()
     body.setObjectName("scrollBody")
     # خلفية الصفحة تأخذ لون الغلاف أولاً، ثم تتبع الصورة أو الفيديو المعروض (مثل GameHub)
     try:
-        glow_src = glow()
-        body.set_tone(image_tone(QtGui.QImage(glow_src)) if glow_src else None)
+        src = glow()
+        body.set_tone(image_tone(QtGui.QImage(src) if isinstance(src, str) else src) if src else None)
     except Exception:  # noqa
         pass
-    # الصفحة الظاهرة أولاً ثم المحتوى: كان يُرتَّب بعرض صفحة مخفية قديم، ويُرسم لحظةً مقصوصاً ومنزاحاً
-    # (العنوان مقطوع وعمود فارغ) قبل أن يُعاد ترتيبه. ولا انزلاق بالموضع: يثبّت الموضع القديم إن تغيّر العرض.
-    if self.pages.currentIndex() not in (4, PAGE_GAME_SETTINGS):  # تغيير من صفحة إعداداتها يبقيك فيها
-        self.go(4)
-    self.game_scroll.setWidget(body)
+    if before is not None:
+        before()
+    scroll.setWidget(body)
     try:
-        body.resize(self.game_scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
+        body.resize(scroll.viewport().width(), max(body.sizeHint().height(), body.height()))
         body.layout().activate()
-        QtCore.QCoreApplication.sendPostedEvents(self.game_scroll, 0)  # ظهر شريط التمرير: يضيق مكان الصفحة الآن لا لاحقاً
+        QtCore.QCoreApplication.sendPostedEvents(scroll, 0)  # ظهر شريط التمرير: يضيق مكان الصفحة الآن لا لاحقاً
         body.layout().activate()
     except RuntimeError:
         pass
-    self.fade_in(body, DS_MOTION["base"], slide=False)
 
 def discover_ui(self):
     """نافذة اكتشاف الألعاب المثبتة واختيار ما يُضاف إلى المكتبة."""

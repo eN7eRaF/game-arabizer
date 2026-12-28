@@ -36,38 +36,47 @@ def _steam_cache(*parts):
     return os.path.join(steamwin_dir(), "appcache", *parts)
 
 
-def steam_appinfo(appid):
-    """بيانات اللعبة كما يعرفها ستيم (common وextended وdepots)، أو {} إن لم يحفظها بعد."""
+def steam_appinfos(appids):
+    """بيانات عدة ألعاب أو إضافات بقراءة واحدة للملفات: {الرقم نصاً: بياناتها كما يعرفها ستيم}. ما لم يحفظه ستيم لا يظهر."""
     import glob
     import struct
-    want = int(appid)
-    for f in glob.glob(_steam_cache("appinfo", "*.vdf")):
+    want, out = {int(a) for a in appids}, {}
+    for f in glob.glob(_steam_cache("appinfo", "*.vdf")) if want else []:
         try:
             with open(f, "rb") as h:
                 head = h.read(44)
                 _m, ver, _b, _nb, n, index, n_names, names_len, _data = struct.unpack("<9I", head[:36])
                 if ver != 1 or index != n * 80:
                     continue
-                idx = h.read(index)
+                idx, names = h.read(index), None
                 for k in range(n):
                     app, off, size = struct.unpack_from("<III", idx, k * 80)
-                    if app != want:
+                    if app not in want:
                         continue
-                    names = [x.decode("utf-8", "replace") for x in h.read(names_len).split(b"\0")[:n_names]]
+                    if names is None:
+                        h.seek(44 + index)
+                        names = [x.decode("utf-8", "replace") for x in h.read(names_len).split(b"\0")[:n_names]]
                     h.seek(44 + index + names_len + off + 20)  # 20: بصمة SHA-1 قبل البيانات
                     d = _steam_bin_kv(h.read(size - 20), 0, names)[0]
-                    return d.get("appinfo") or d
+                    out[str(app)] = d.get("appinfo") or d
         except (OSError, struct.error, ValueError, IndexError) as ex:
             _diag("steam appinfo %s: %r" % (os.path.basename(f), ex))
-    return {}
+        if len(out) == len(want):
+            break
+    return out
 
 
-def steam_download_size(appid, info=None):
-    """(ما ينزل، ما تشغله على القرص) لنسخة ويندوز بالبايت، بلا الإضافات المدفوعة واللغات الأخرى. (0، 0) إن لم يُعرف."""
-    dep = (steam_appinfo(appid) if info is None else info).get("depots") or {}
+def steam_appinfo(appid):
+    """بيانات اللعبة كما يعرفها ستيم (common وextended وdepots)، أو {} إن لم يحفظها بعد."""
+    return steam_appinfos([appid]).get(str(int(appid))) or {}
+
+
+def _steam_depots_size(info, branch, want):
+    """(ما ينزل، ما يشغل) لملفات ويندوز الإنجليزية من الفرع، لكل مستودع يقبله want."""
+    dep = info.get("depots") or {}
     down = disk = 0
     for k, x in dep.items():
-        if not k.isdigit() or not isinstance(x, dict) or x.get("depotfromapp") or x.get("dlcappid"):
+        if not k.isdigit() or not isinstance(x, dict) or x.get("depotfromapp") or not want(x):
             continue
         c = x.get("config") or {}
         if c.get("oslist") and "windows" not in str(c["oslist"]):
@@ -77,11 +86,16 @@ def steam_download_size(appid, info=None):
         if str(c.get("osarch") or "") == "32" and any(
                 str((y.get("config") or {}).get("osarch") or "") == "64" for y in dep.values() if isinstance(y, dict)):
             continue
-        pub = (x.get("manifests") or {}).get("public")
-        if isinstance(pub, dict):
-            down += int(pub.get("download") or 0)
-            disk += int(pub.get("size") or 0)
+        man = (x.get("manifests") or {}).get(branch)
+        if isinstance(man, dict):
+            down += int(man.get("download") or 0)
+            disk += int(man.get("size") or 0)
     return down, disk
+
+
+def steam_download_size(appid, info=None, branch="public"):
+    """(ما ينزل، ما تشغله على القرص) لنسخة ويندوز بالبايت، بلا الإضافات المدفوعة واللغات الأخرى. (0، 0) إن لم يُعرف."""
+    return _steam_depots_size(steam_appinfo(appid) if info is None else info, branch, lambda x: not x.get("dlcappid"))
 
 
 def steam_ach_icon(appid, name):

@@ -1218,22 +1218,27 @@ def move_to_trash(path):
 
 
 def uninstall_game(entry, keep_files=False):
-    """إلغاء تثبيت لعبة: تُزال من المكتبة دائماً؛ ومع حذف الملفات: Steam يتولى ألعابه (steam://uninstall)،
-    وغيرها يُنقل مجلدها إلى سلة المهملات. يعيد (الحالة، رسالة): removed / steam / trashed / error."""
+    """إلغاء تثبيت لعبة: تُزال من المكتبة دائماً، ومع حذف الملفات يُنقل مجلدها إلى سلة المهملات (وألعاب تطبيق ستيم يُزال
+    سجلها منه أيضاً). يعيد (الحالة، رسالة): removed / trashed / error، أو steam: رابط يكمله ستيم (لينكس وستيم دك)."""
     p = os.path.abspath(entry.get("path") or "")
     if keep_files:
         lib_remove(p)
         return "removed", None
     appid = entry.get("appid") or steam_info(p)[0]
     if appid and "steamapps" in p.split(os.sep) and not gamehub_appid(p):
+        err = steam_app_uninstall(p, appid)
+        if err not in (None, "STEAM"):
+            return "error", err
+        game_shortcut_remove(entry)
         lib_remove(p)
-        return "steam", "steam://uninstall/%s" % appid
+        return ("steam", "steam://uninstall/%s" % appid) if err else ("trashed", p)
     target, why = uninstall_target(entry)
     if not target:
         return "error", why
     err = move_to_trash(target)
     if err:
         return "error", "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
+    game_shortcut_remove(entry)
     lib_remove(p)
     if entry.get("steamcmd") and appid:  # وإلا بقي سجلها في ستيم «مثبتة»: لا تنزل ثانية، أو ينزّلها ستيم من نفسه
         steamwin_library_change(appid, "forget")
