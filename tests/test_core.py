@@ -11356,6 +11356,61 @@ class InstallOptions(unittest.TestCase):
         self.assertEqual(APP.steam_install_size(data, "public", ["21"]), (100, 200))
         self.assertEqual(APP.steam_install_size(data, "old", ["21"]), (10, 20))
 
+    def test_dlc_files_listed_in_its_own_data(self):
+        """Koumajou Remilia على جهاز المستخدم: مستودع الإضافة في بياناتها هي ‎(hasdepotsindlc)‎، فقالت النافذة «بلا تنزيل»
+        وحجمها 41 ميغابايت."""
+        dep = lambda n: {"dlcappid": 22, "manifests": {"public": {"download": n, "size": n * 2}}}  # noqa: E731
+        own = {"22": {"common": {"name": "Art"}, "depots": {"22": dep(40), "branches": {}}},
+               "21": {"common": {"name": "Ashes"}, "depots": {"21": dep(99)}}}  # في الاثنين: لا يُحسب مرتين
+        dlc, _more = APP.steam_dlcs(self.INFO, {21, 22}, own)
+        self.assertEqual([(x["id"], x["down"], x["disk"]) for x in dlc], [("21", 5, 7), ("22", 40, 80)])
+
+    def test_dlc_after_install(self):
+        """إدارة الإضافات بعد التثبيت: الحالة من سجل اللعبة، والتغيير يُكتب وستيم مغلق، والنتيجة تُقرأ مما ثبّته ستيم."""
+        with tempfile.TemporaryDirectory() as d:
+            apps = os.path.join(d, "steamapps")
+            os.makedirs(apps)
+            mp = os.path.join(apps, "appmanifest_55.acf")
+            man = {"appid": "55", "StateFlags": "4", "BytesToDownload": "900", "InstalledDepots": {
+                "11": {"size": "1"}, "21": {"size": "7", "dlcappid": "21"}}, "UserConfig": {"BetaKey": "old"}}
+            write = lambda: open(mp, "w").write(APP.vdf_dump({"AppState": man}))  # noqa: E731
+            write()
+            order, obey = [], [True]
+            data = {"info": self.INFO, "branches": [], "more": 1, "dlc": [
+                {"id": "21", "name": "Ashes", "down": 5, "disk": 7}, {"id": "22", "name": "OST", "down": 0, "disk": 0}]}
+
+            def start(args, log=None):
+                order.append("start")
+                man.clear()
+                man.update(APP._steamwin_manifest("55"))
+
+            def sleep(_t):
+                if obey[0]:
+                    off = (man.get("UserConfig") or {}).get("DisabledDLC", "").split(",")
+                    man["InstalledDepots"].pop("21", None)
+                    if "21" not in off:
+                        man["InstalledDepots"]["21"] = {"size": "7", "dlcappid": "21"}
+                man["StateFlags"] = "4"
+                write()
+            with mock.patch.object(APP, "steamwin_library", lambda: d), mock.patch.object(APP, "steamwin_adopt", lambda *a: False), \
+                    mock.patch.object(APP, "steam_install_info", lambda a: data), \
+                    mock.patch.object(APP, "steamwin_logged_in", lambda: "765"), \
+                    mock.patch.object(APP, "steamwin_shutdown", lambda: order.append("stop")), \
+                    mock.patch.object(APP, "steamwin_start", start):
+                st = APP.steam_dlc_state("55")
+                self.assertEqual([(x["id"], x["on"]) for x in st["dlc"]], [("21", True), ("22", True)])
+                APP.steamwin_dlc_set(d, "55", ["21"], None, lambda t: None, sleep)
+                self.assertEqual(order, ["stop", "start"])
+                self.assertEqual(man["UserConfig"], {"BetaKey": "old", "DisabledDLC": "21"})  # فرع اللعبة لا يتغير
+                self.assertNotIn("FullValidateBeforeNextUpdate", man)  # لا يُعيد ملفات التعريب إلى أصلها
+                self.assertFalse(APP.steam_dlc_state("55")["dlc"][0]["on"])
+                APP.steamwin_dlc_set(d, "55", [], None, lambda t: None, sleep)
+                self.assertNotIn("DisabledDLC", man.get("UserConfig") or {})
+                self.assertTrue(APP.steam_dlc_state("55")["dlc"][0]["on"])
+                obey[0] = False  # ستيم انتهى ولم يُزلها: لا نقول «تم»
+                with self.assertRaises(RuntimeError):
+                    APP.steamwin_dlc_set(d, "55", ["21"], None, lambda t: None, sleep)
+
     def test_choice_reaches_manifest(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(APP, "steamwin_library", lambda: os.path.join(d, "lib")), \
                 mock.patch.object(APP, "steamwin_dir", lambda: os.path.join(d, "steam")), \

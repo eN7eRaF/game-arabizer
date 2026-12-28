@@ -85,7 +85,9 @@ def steam_dlcs(info, owned=None, infos=None):
         nm = ((infos.get(x) or {}).get("common") or {}).get("name")
         if not nm:
             continue
-        down, disk = _steam_depots_size(info, "public", lambda d, x=x: str(d.get("dlcappid") or "") == x)
+        # ملفاتها في بيانات اللعبة، أو في بيانات الإضافة نفسها ‎(hasdepotsindlc)‎
+        depots = {k: y for src in (infos[x], info) for k, y in (src.get("depots") or {}).items()}
+        down, disk = _steam_depots_size({"depots": depots}, "public", lambda d, x=x: str(d.get("dlcappid") or "") == x)
         game = str((info.get("common") or {}).get("name") or "")
         short = re.sub(r"^[\s:\-–—]+", "", nm[len(game):]) if game and nm.startswith(game) else ""
         out.append({"id": x, "name": short or nm, "down": down, "disk": disk})
@@ -99,6 +101,16 @@ def steam_install_info(appid):
         return None
     dlc, more = steam_dlcs(info)
     return {"info": info, "branches": steam_branches(info), "dlc": dlc, "more": more}
+
+
+def steam_dlc_state(appid):
+    """إضافات لعبة مثبتة: مثل steam_install_info، ومع كل إضافة on: مختارة الآن أم مستبعدة."""
+    data = steam_install_info(appid)
+    if data:
+        off = str((_steamwin_manifest(appid).get("UserConfig") or {}).get("DisabledDLC") or "").split(",")
+        for x in data["dlc"]:
+            x["on"] = x["id"] not in off
+    return data
 
 
 def steam_install_size(data, branch="public", off=()):

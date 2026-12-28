@@ -666,6 +666,8 @@ def build_game_menu(self, p, it):
                                                             main.new_versions_bg()))
     if os.path.isdir(p) and steam_verify_kind(it, p):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
+        if steam_verify_kind(it, p) == "win":
+            tl.addAction("📦  إضافات اللعبة…", lambda *_: main.dlc_ui(p))
     tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
     if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
         tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
@@ -694,6 +696,20 @@ def build_game_menu(self, p, it):
     a.setToolTip("إزالة اللعبة من المكتبة، مع حذف ملفاتها أو الاحتفاظ بها")
     return m
 
+def steam_busy_for(self, p, title, kind="win"):
+    """عمل يعيد تشغيل ستيم المخفي (فحص، إضافات) لا يبدأ ولعبة تعمل عبره أو تنزيل جارٍ. يقول للاعب السبب ويعيد True."""
+    live = set(self.running) | set(getattr(self, "ext_running", {}) or {}) | set(getattr(self, "launching", ()))
+    busy = [x for x in live if x == p or (kind == "win" and (lib_get(x) or {}).get("steamcmd"))]
+    text = ""
+    if busy:
+        text = "«%s» تعمل الآن. أغلقها أولاً ثم أعد المحاولة." % ((lib_get(busy[0]) or {}).get("name") or game_name(busy[0]))
+    elif kind == "win" and any(j.get("state") in ("downloading", "queued", "installing") and j.get("store") == "steam"
+                               for j in dl_jobs()):
+        text = "ستيم ينزّل لعبة الآن، وهذا يعيد تشغيله. أعد المحاولة بعد انتهاء التنزيل."
+    if text:
+        QtWidgets.QMessageBox.information(self, title, text)
+    return bool(text)
+
 def steam_verify_ui(self, p):
     """«التحقق من ملفات اللعبة»: ستيم يعيد كل ملف تالف أو ناقص أو معدّل، ثم يعود التعريب من الذاكرة إن أُزيل."""
     e = lib_get(p) or {}
@@ -701,15 +717,7 @@ def steam_verify_ui(self, p):
     kind = steam_verify_kind(e, p)
     if not kind:
         return
-    live = set(self.running) | set(getattr(self, "ext_running", {}) or {}) | set(getattr(self, "launching", ()))
-    busy = [x for x in live if x == p or (kind == "win" and (lib_get(x) or {}).get("steamcmd"))]
-    if busy:  # الفحص يعيد تشغيل ستيم: يغلق أي لعبة تعمل عبره
-        QtWidgets.QMessageBox.information(self, "التحقق من الملفات", "«%s» تعمل الآن. أغلقها أولاً ثم أعد الفحص."
-                                          % ((lib_get(busy[0]) or {}).get("name") or game_name(busy[0])))
-        return
-    if kind == "win" and any(j.get("state") in ("downloading", "queued", "installing") and j.get("store") == "steam" for j in dl_jobs()):
-        QtWidgets.QMessageBox.information(self, "التحقق من الملفات",
-                                          "ستيم ينزّل لعبة الآن، والفحص يعيد تشغيله. أعد المحاولة بعد انتهاء التنزيل.")
+    if self.steam_busy_for(p, "التحقق من الملفات", kind):
         return
     ar = bool(e.get("done") or e.get("updated")) and not e.get("restored")
     text = "يقارن ستيم ملفات «%s» بالنسخة الأصلية، وينزّل التالف والناقص منها فقط. حفظك لا يتغير." % name

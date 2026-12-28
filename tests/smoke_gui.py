@@ -1949,6 +1949,37 @@ def drive():
             app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
         ok("✔ التحقق من ملفات لعبة ستيم وإعادة تعريبها")
 
+        state["step"] = "steam dlc"  # «إدارة الإضافات»: المملوكة بمربعاتها، والتغيير وحده يفعّل «طبّق»
+        _keep = {k: getattr(app_mod, k) for k in ("steam_dlc_state", "steamwin_dlc_set")}
+        _set, _said, _toast0 = [], [], w.toast
+        app_mod.steam_dlc_state = lambda a_: {"more": 3, "dlc": [
+            {"id": "21", "name": "OST & Wallpaper", "down": 33 << 20, "disk": 47 << 20, "on": True},
+            {"id": "22", "name": "Costume", "down": 0, "disk": 0, "on": True},
+            {"id": "23", "name": "Art Book", "down": 40 << 20, "disk": 41 << 20, "on": False}]}
+        app_mod.steamwin_dlc_set = lambda p_, a_, off_, pr, st: _set.append(off_)
+        w.toast = lambda *a_, **k_: _said.append(a_[0])
+        try:
+            _dd = w.dlc_ui(renpy)
+            yield from until(lambda: _dd.rows)
+            assert sorted(_dd.checks) == ["21", "23"] and not _dd.ok.isEnabled() and "3 إضافات" in _dd.note.text(), _dd.note.text()
+            yield 150
+            shot(_dd, "dlc_dialog")
+            assert _dd.note.height() >= _dd.note.heightForWidth(_dd.note.width()) and \
+                _dd.checks["23"].mapTo(_dd, QtCore.QPoint(0, 0)).y() < _dd.ok.y() - 20, "نافذة الإضافات مقصوصة"
+            _dd.checks["21"].click()
+            _dd.checks["23"].click()
+            assert _dd.ok.isEnabled() and "ينزل" in _dd.sum.text() and "يُحذف" in _dd.sum.text(), _dd.sum.text()
+            yield 100
+            shot(_dd, "dlc_dialog_changed")
+            _dd.ok.click()
+            yield from until(lambda: _said)
+            assert _set == [["21"]], _set
+        finally:
+            w.toast = _toast0
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+        ok("✔ إدارة إضافات لعبة ستيم مثبتة")
+
         state["step"] = "steam achievements"  # بطاقة الإنجازات في صفحة اللعبة، وقائمتها معرّبة
         _keep = {k: getattr(app_mod, k) for k in ("steam_achievements", "steamwin_installed", "make_live_translator")}
         _e0 = dict(app_mod.lib_get(renpy) or {})

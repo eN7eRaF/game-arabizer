@@ -214,43 +214,10 @@ def install_sheet(self, g, go, mac=None):
         for k, desc, _t in (data or {}).get("branches", [])[1:]:
             d.branch.addItem("\u2068%s\u2069" % (k + (" (%s)" % desc if desc else "")), k)
         rows = (data or {}).get("dlc", [])
-        host = QtWidgets.QWidget()
-        hl = QtWidgets.QVBoxLayout(host)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.setSpacing(12)
-        for x in rows:
-            r = QtWidgets.QHBoxLayout()
-            r.setSpacing(12)
-            c = QtWidgets.QCheckBox()
-            c.setProperty("bare", "true")
-            c.setChecked(True)
-            c.setAccessibleName(x["name"])
-            c.setEnabled(bool(x["disk"]))  # بلا ملفات: تفتحها اللعبة وحدها، فلا شيء يُستبعد
-            if x["disk"]:
-                c.toggled.connect(sync)
-                d.dlc[x["id"]] = c
-            r.addWidget(c)
-            n = ElideLabel(x["name"], "acctName")
-            n.setTextFormat(Qt.TextFormat.PlainText)
-            n.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-            r.addWidget(n, 1)
-            r.addWidget(ar_label(fmt_size(x["down"]) if x["disk"] else "ضمن اللعبة، بلا تنزيل", "acctSub"))
-            hl.addLayout(r)
-        if len(rows) > 5:
-            sc = QtWidgets.QScrollArea()
-            sc.setWidgetResizable(True)
-            sc.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-            sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            sc.setWidget(host)
-            sc.setFixedHeight(190)
-            host = sc
         if rows:
-            dlc_l.addWidget(host)
-        more = (data or {}).get("more")
-        if rows and more:
-            dlc_l.addWidget(ar_label("ولها %s لا تملكها" % (
-                "إضافة أخرى" if more == 1 else "إضافتان" if more == 2 else
-                "%d إضافات" % more if more <= 10 else "%d إضافة" % more), "muted", True))
+            dlc_l.addWidget(self.dlc_rows(rows, d.dlc, sync))
+            if data["more"]:
+                dlc_l.addWidget(ar_label("ولها %s لا تملكها" % ar_n(data["more"], *self.DLC_MORE), "muted", True))
         sync()
 
     def job():
