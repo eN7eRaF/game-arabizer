@@ -51,9 +51,11 @@ runners/wine_packages.py
 runners/graphics.py
 runners/wine_base.py
 runners/steam_windows.py
+runners/steam_library.py
 runners/steam_verify.py
 runners/steam_session.py
 library/steam_profile.py
+library/steam_local.py
 runners/qsp_mkxp.py
 runners/godot_runner.py
 runners/love_nw_runner.py
@@ -96,6 +98,7 @@ ui/main_game_update.py
 ui/main_play.py
 ui/main_steam.py
 ui/main_steam_card.py
+ui/main_steam_game.py
 ui/launch_panel.py
 ui/main_screen.py
 update/main_update.py

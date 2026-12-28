@@ -1909,6 +1909,38 @@ def drive():
             app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "done", "restored")})
         ok("✔ التحقق من ملفات لعبة ستيم وإعادة تعريبها")
 
+        state["step"] = "steam achievements"  # بطاقة الإنجازات في صفحة اللعبة، وقائمتها معرّبة
+        _keep = {k: getattr(app_mod, k) for k in ("steam_achievements", "steamwin_installed", "make_live_translator")}
+        _e0 = dict(app_mod.lib_get(renpy) or {})
+
+        class _Tr:
+            def translate(self, xs):
+                return {x: "معرّب " + x for x in xs}, 0
+        app_mod.steam_achievements = lambda a_: [
+            {"name": "Thrifty Spender", "desc": "Obtained 10,000 gil.", "hidden": False, "done": True, "t": 1772026243, "icon": ""},
+            {"name": "Secret", "desc": "Spoiler", "hidden": True, "done": False, "t": 0, "icon": ""}]
+        app_mod.steamwin_installed = lambda: True
+        app_mod.make_live_translator = lambda *a_: _Tr()
+        try:
+            app_mod.lib_set(renpy, appid="42", steamcmd=True)
+            w.open_game(renpy)
+            yield 200
+            _b = next(b for b in w.game_body.findChildren(QtWidgets.QPushButton) if b.accessibleName() == "achAllBtn")
+            shot(w, "ach_page")
+            _b.click()
+            _d = w.steam_dlg
+            yield from until(lambda: any("معرّب Thrifty" in x.text() for x in _d.findChildren(QtWidgets.QLabel)))
+            _t = [x.text() for x in _d.findChildren(QtWidgets.QLabel)]
+            assert any("معرّب Thrifty" in x for x in _t), _t
+            assert not any("Spoiler" in x for x in _t) and any("إنجاز مخفي" in x for x in _t), _t
+            shot(_d, "ach_dialog")
+            _d.close()
+        finally:
+            for k, v in _keep.items():
+                setattr(app_mod, k, v)
+            app_mod.lib_set(renpy, **{k: _e0.get(k) for k in ("appid", "steamcmd")})
+        ok("✔ إنجازات ستيم في صفحة اللعبة")
+
         state["step"] = "menu icons"  # القوائم بأيقونات مرسومة: لا رمز تعبيري في أول أي عنصر (ومنها الفرعية)
         import unicodedata as _ud
         _gm = w.build_game_menu(renpy, app_mod.lib_get(renpy) or {"name": "renpy"})

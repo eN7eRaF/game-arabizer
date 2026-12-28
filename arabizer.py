@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.161.0"
+VERSION = "5.162.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -41,6 +41,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.162.0", "date": "2026-12-28", "items": [
+        "ألعاب ستيم: بطاقة الإنجازات في صفحة اللعبة، وقائمتها كاملة بالعربية (تظهر بعد أول تشغيل عبر ستيم)",
+        "ألعاب ستيم غير المثبتة: حجم التنزيل ظاهر في صفحتها قبل البدء",
+        "«إيقاف مؤقت» و«إلغاء» لتنزيل ستيم يوقفانه فعلاً: كان ستيم يكمله وحده في الخلفية",
+        "لعبة ستيم ألغيت تثبيتها كانت لا تنزل مرة أخرى: ستيم يظنها مثبتة",
+    ]},
     {"v": "5.161.0", "date": "2026-12-28", "items": [
         "المكتبة: اختيار جديد «غير مثبتة» يعرض ألعاب حساباتك التي ليست على جهازك (Steam وEpic وGOG وitch.io)، بالبحث "
         "والمصدر والترتيب نفسه",
@@ -26538,6 +26544,8 @@ def uninstall_game(entry, keep_files=False):
     if err:
         return "error", "تعذّر نقل ملفات اللعبة إلى سلة المهملات:\n%s" % err
     lib_remove(p)
+    if entry.get("steamcmd") and appid:  # وإلا بقي سجلها في ستيم «مثبتة»: لا تنزل ثانية، أو ينزّلها ستيم من نفسه
+        steamwin_library_change(appid, "forget")
     d = stores_load()
     if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
         d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
@@ -27488,6 +27496,8 @@ def dl_cancel(key, delete_files=True):
             d.pop(key, None)
             _store_rm_empty(j.get("dest") or "")
         dl_save(d)
+    if j["store"] == "steam" and not j.get("installed_ver") and j.get("status") != "done":  # وما نزل منها في مكتبة ستيم
+        threading.Thread(target=steamwin_library_change, args=(str(j["id"]), "forget"), daemon=True).start()
 
 
 def dl_archive_info(j):
@@ -31259,6 +31269,7 @@ def steamwin_set_user(user):
 
 def steamwin_adopt(game_dir, appid):
     """يضع لعبة SteamCMD في مكتبة ستيم بلا نقلها. يعيد True إن تغيّر libraryfolders.vdf (يجب أن يكون ستيم مغلقاً)."""
+    steamwin_unhold(appid)
     lib = steamwin_library()
     apps = os.path.join(lib, "steamapps")
     src = os.path.join(game_dir, "steamapps", "appmanifest_%s.acf" % appid)
@@ -31324,6 +31335,7 @@ STEAMWIN_FLAG_UPDATE = "1026"  # StateFlags: UpdateRequired (2) + UpdateStarted 
 
 
 def steamwin_queue_download(game_dir, appid, name):
+    steamwin_unhold(appid)
     lib = steamwin_library()
     apps = os.path.join(lib, "steamapps")
     inst = _safe_dirname(name) or str(appid)
@@ -31336,7 +31348,11 @@ def steamwin_queue_download(game_dir, appid, name):
         os.symlink(os.path.abspath(game_dir), link)
     mp = os.path.join(apps, "appmanifest_%s.acf" % appid)
     st = _steamwin_manifest(appid)
-    if st.get("StateFlags") != "4":  # مثبتة كاملة: لا يُعاد تحميلها
+    # مثبتة كاملة: لا يُعاد تحميلها. وسجل يقول «مثبتة» ومجلدها فارغ (حُذفت خارج البرنامج): تُنزَّل من جديد
+    if st.get("StateFlags") != "4" or not os.listdir(game_dir):
+        for k in ("InstalledDepots", "BytesDownloaded", "BytesToDownload", "BytesToStage", "BytesStaged"):
+            if st.get("StateFlags") == "4":
+                st.pop(k, None)
         st.update(appid=str(appid), Universe="1", name=name, StateFlags=STEAMWIN_FLAG_UPDATE, installdir=inst,
                   AutoUpdateBehavior="0", AllowOtherDownloadsWhileRunning="1")
         sid = steamwin_logged_in()
@@ -31404,7 +31420,8 @@ def steamwin_download(j, stop, progress=None, log=print):
         steamwin_start(["-silent"], logp)
     t0, last, kicked = time.time(), (-1, -1), changed
     while True:
-        if stop():
+        if stop():  # إيقاف مؤقت أو إلغاء: ستيم يكمل وحده في الخلفية إن لم يُمنع
+            steamwin_library_change(appid, "hold")
             raise DlStopped()
         st = _steamwin_manifest(appid)
         a, b = steamwin_progress(st, steamwin_staged(appid))
@@ -31658,6 +31675,8 @@ def steamwin_start(args=(), log=None, _n=0):
     بعد تحديثه الذاتي يكتب ستيم «launching Steam...» ثم لا يُفتح تحت Wine (5.137.1 على جهاز المستخدم): يُعاد تشغيله
     بالأمر نفسه حتى يفتح."""
     import subprocess
+    if _n == 0:
+        steamwin_library_settle()
     if _n == 0 and _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
         steamwin_shutdown()
     cmd, env = steamwin_command(args)
@@ -31708,6 +31727,118 @@ def fetch_steam_logo():
     except Exception:
         return None
     return steam_logo_file()
+# ---------------- مكتبة ستيم لويندوز: إيقاف تنزيل وإزالة لعبة ----------------
+# ستيم يعمل وحده في الخلفية: يكمل كل لعبة سجلها (appmanifest) يقول «تحتاج تحديثاً»، ولا يعلم أن اللاعب أوقف التنزيل
+# أو حذف اللعبة في برنامجنا. فالإيقاف المؤقت يخفي السجل عنه (‎.hold‎) وهو مغلق، والإزالة تمحوه مع رابط اللعبة وما
+# نزل منها. إن كانت لعبة تعمل عبره الآن لا يُغلق: يُؤجَّل العمل إلى تشغيله القادم (pending.json).
+
+def _steamwin_pending_file():
+    return os.path.join(steamwin_library(), "pending.json")
+
+
+def _steamwin_pending():
+    try:
+        with open(_steamwin_pending_file(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _steamwin_pending_set(appid, what):
+    """what: forget أو hold، أو None لإلغاء المؤجَّل (اللاعب نزّلها أو أضافها من جديد)."""
+    d = _steamwin_pending()
+    if what:
+        d[str(appid)] = what
+    elif d.pop(str(appid), None) is None:
+        return
+    os.makedirs(steamwin_library(), exist_ok=True)
+    with open(_steamwin_pending_file(), "w", encoding="utf-8") as f:
+        json.dump(d, f)
+
+
+def _steamwin_manifest_path(appid):
+    return os.path.join(steamwin_library(), "steamapps", "appmanifest_%s.acf" % appid)
+
+
+def _steamwin_library_do(appid, what):
+    """ينفّذ المطلوب على ملفات المكتبة، وستيم مغلق."""
+    import shutil
+    mp = _steamwin_manifest_path(appid)
+    if what == "hold":
+        if os.path.isfile(mp):
+            os.replace(mp, mp + ".hold")
+        return
+    apps = os.path.dirname(mp)
+    inst = None
+    for f in (mp, mp + ".hold"):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as h:
+                inst = (vdf_load(h.read()).get("AppState") or {}).get("installdir") or inst
+            os.remove(f)
+        except OSError:
+            pass
+    link = os.path.join(apps, "common", inst) if inst else ""
+    if link and os.path.islink(link):  # الرابط فقط: ملفات اللعبة نفسها في مجلدها، وحذفها قرار من طلب الإزالة
+        os.remove(link)
+    shutil.rmtree(os.path.join(apps, "downloading", str(appid)), ignore_errors=True)
+    lfp = os.path.join(steamwin_dir(), "steamapps", "libraryfolders.vdf")
+    try:
+        with open(lfp, encoding="utf-8", errors="replace") as f:
+            lf = vdf_load(f.read())
+    except OSError:
+        return
+    for v in (lf.get("libraryfolders") or {}).values():
+        if isinstance(v, dict) and isinstance(v.get("apps"), dict):
+            v["apps"].pop(str(appid), None)
+    with open(lfp, "w", encoding="utf-8") as f:
+        f.write(vdf_dump(lf))
+
+
+def steamwin_game_open():
+    """لعبة من مكتبتنا تعمل الآن عبر ستيم لويندوز؟ إغلاق ستيم يغلقها."""
+    import subprocess
+    try:
+        r = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa
+        return True
+    rx = re.compile(r"%s[\\/]steamapps[\\/]common[\\/]" % re.escape(os.path.basename(steamwin_library())), re.I)
+    return any(rx.search(x) for x in (r.stdout or "").splitlines())
+
+
+def steamwin_library_change(appid, what):
+    """يوقف تنزيل لعبة (hold) أو يزيلها من ستيم لويندوز (forget). ستيم المفتوح يُغلق أولاً، إلا إن كانت لعبة تعمل عبره
+    فيُؤجَّل إلى تشغيله القادم. يعيد True إن تم الآن."""
+    if not steamwin_installed():
+        return False
+    if steamwin_running():
+        if steamwin_game_open():
+            _steamwin_pending_set(appid, what)
+            return False
+        steamwin_shutdown()
+    _steamwin_pending_set(appid, None)
+    _steamwin_library_do(appid, what)
+    return True
+
+
+def steamwin_library_settle():
+    """قبل تشغيل ستيم وهو مغلق: ما أُجّل من إيقاف وإزالة."""
+    d = _steamwin_pending()
+    if not d or steamwin_running():
+        return
+    for appid, what in d.items():
+        _steamwin_library_do(appid, what)
+        _steamwin_pending_set(appid, None)
+
+
+def steamwin_unhold(appid):
+    """اللاعب أكمل التنزيل أو شغّل اللعبة: يرجع السجل المخفي كما كان، ويُلغى أي عمل مؤجَّل عليها."""
+    _steamwin_pending_set(appid, None)
+    mp = _steamwin_manifest_path(appid)
+    if os.path.isfile(mp + ".hold"):
+        if os.path.isfile(mp):
+            os.remove(mp + ".hold")
+        else:
+            os.replace(mp + ".hold", mp)
 # ---------------- ستيم: التحقق من ملفات اللعبة وإصلاحها ----------------
 # ستيم لويندوز المخفي يفحص اللعبة عند بدئه إن طلب ذلك سجلها (appmanifest): StateFlags=6 (مثبتة وتحتاج تحديثاً) مع
 # FullValidateBeforeNextUpdate=1. قيس على الماك: «Verifying Installed» ثم «Fully Installed» بلا نافذة.
@@ -32182,6 +32313,142 @@ def steam_persona_set(key, patience=20):
     if not live:
         steam_persona_write(key)
     return live
+# ---------------- بيانات ستيم المحفوظة على الجهاز: حجم اللعبة وإنجازاتها ----------------
+# ستيم لويندوز المخفي يحفظ بيانات ألعاب الحساب في appcache، فتُقرأ بلا إنترنت ولا مفتاح:
+#   appinfo/appinfo_XX.vdf      256 ملفاً: رأس 44 بايت، فهرس (80 بايت لكل لعبة)، جدول أسماء، ثم بياناتها (KeyValues)
+#   stats/UserGameStatsSchema_<لعبة>.bin   أسماء الإنجازات وأيقوناتها، وUserGameStats_<حساب>_<لعبة>.bin ما فُتح منها
+
+def _steam_bin_kv(b, i=0, names=None):
+    """KeyValues الثنائية من الموضع i: (قاموس، الموضع التالي). names: جدول الأسماء إن كانت المفاتيح أرقاماً فيه."""
+    import struct
+    d = {}
+    while i < len(b):
+        t = b[i]
+        i += 1
+        if t in (8, 11):
+            break
+        if names is None:
+            e = b.index(0, i)
+            k, i = b[i:e].decode("utf-8", "replace"), e + 1
+        else:
+            k, i = names[struct.unpack_from("<I", b, i)[0]], i + 4
+        if t == 0:
+            d[k], i = _steam_bin_kv(b, i, names)
+        elif t == 1:
+            e = b.index(0, i)
+            d[k], i = b[i:e].decode("utf-8", "replace"), e + 1
+        elif t in (2, 3, 4, 6):
+            d[k], i = struct.unpack_from("<f" if t == 3 else "<i", b, i)[0], i + 4
+        elif t in (7, 10):
+            d[k], i = struct.unpack_from("<Q", b, i)[0], i + 8
+        else:
+            raise ValueError("نوع غير معروف %d في بيانات ستيم" % t)
+    return d, i
+
+
+def _steam_cache(*parts):
+    return os.path.join(steamwin_dir(), "appcache", *parts)
+
+
+def steam_appinfo(appid):
+    """بيانات اللعبة كما يعرفها ستيم (common وextended وdepots)، أو {} إن لم يحفظها بعد."""
+    import glob
+    import struct
+    want = int(appid)
+    for f in glob.glob(_steam_cache("appinfo", "*.vdf")):
+        try:
+            with open(f, "rb") as h:
+                head = h.read(44)
+                _m, ver, _b, _nb, n, index, n_names, names_len, _data = struct.unpack("<9I", head[:36])
+                if ver != 1 or index != n * 80:
+                    continue
+                idx = h.read(index)
+                for k in range(n):
+                    app, off, size = struct.unpack_from("<III", idx, k * 80)
+                    if app != want:
+                        continue
+                    names = [x.decode("utf-8", "replace") for x in h.read(names_len).split(b"\0")[:n_names]]
+                    h.seek(44 + index + names_len + off + 20)  # 20: بصمة SHA-1 قبل البيانات
+                    d = _steam_bin_kv(h.read(size - 20), 0, names)[0]
+                    return d.get("appinfo") or d
+        except (OSError, struct.error, ValueError, IndexError) as ex:
+            _diag("steam appinfo %s: %r" % (os.path.basename(f), ex))
+    return {}
+
+
+def steam_download_size(appid, info=None):
+    """(ما ينزل، ما تشغله على القرص) لنسخة ويندوز بالبايت، بلا الإضافات المدفوعة واللغات الأخرى. (0، 0) إن لم يُعرف."""
+    dep = (steam_appinfo(appid) if info is None else info).get("depots") or {}
+    down = disk = 0
+    for k, x in dep.items():
+        if not k.isdigit() or not isinstance(x, dict) or x.get("depotfromapp") or x.get("dlcappid"):
+            continue
+        c = x.get("config") or {}
+        if c.get("oslist") and "windows" not in str(c["oslist"]):
+            continue
+        if c.get("language") not in (None, "", "english") or c.get("lowviolence"):
+            continue
+        if str(c.get("osarch") or "") == "32" and any(
+                str((y.get("config") or {}).get("osarch") or "") == "64" for y in dep.values() if isinstance(y, dict)):
+            continue
+        pub = (x.get("manifests") or {}).get("public")
+        if isinstance(pub, dict):
+            down += int(pub.get("download") or 0)
+            disk += int(pub.get("size") or 0)
+    return down, disk
+
+
+def steam_achievements(appid):
+    """إنجازات اللعبة من ذاكرة ستيم: [{name, desc, hidden, done, t, icon}]، المفتوح أولاً (الأحدث قبله).
+    [] إن لم يشغّلها اللاعب عبر ستيم لويندوز بعد، أو كانت بلا إنجازات."""
+    sid = steamwin_logged_in()
+    if not sid:
+        return []
+    acc = int(sid) - 76561197960265728
+
+    def load(name):
+        try:
+            with open(_steam_cache("stats", name), "rb") as f:
+                return _steam_bin_kv(f.read())[0]
+        except (OSError, ValueError, IndexError):
+            return {}
+    stats = (load("UserGameStatsSchema_%s.bin" % appid).get(str(appid)) or {}).get("stats") or {}
+    mine = load("UserGameStats_%s_%s.bin" % (acc, appid)).get("cache") or {}
+    out = []
+    for sk, st in stats.items():
+        got = mine.get(sk) if isinstance(mine.get(sk), dict) else {}
+        for bit, a in ((st.get("bits") or {}) if isinstance(st, dict) else {}).items():
+            disp = a.get("display") or {}
+
+            def text(k):
+                v = disp.get(k)
+                return (v.get("arabic") or v.get("english") or "") if isinstance(v, dict) else str(v or "")
+            done = bool((int(got.get("data") or 0) >> int(bit)) & 1)
+            ic = str(disp.get("icon" if done else "icon_gray") or "")
+            out.append({"name": text("name"), "desc": text("desc"), "hidden": str(disp.get("hidden") or "0") == "1",
+                        "done": done, "t": int((got.get("AchievementTimes") or {}).get(bit) or 0) if done else 0,
+                        "icon": _steam_cache("achievementscache", str(appid), os.path.splitext(ic)[0]) if ic else ""})
+    return sorted(out, key=lambda a: (not a["done"], -a["t"]))
+
+
+def _ach_ar_file(appid):
+    return os.path.join(CACHE_DIR, "desc_ar", "ach_%s.json" % appid)
+
+
+def ach_ar_load(appid):
+    """ترجمات الإنجازات المحفوظة: {النص الأصلي: العربي}."""
+    try:
+        with open(_ach_ar_file(appid), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def ach_ar_save(appid, d):
+    os.makedirs(os.path.dirname(_ach_ar_file(appid)), exist_ok=True)
+    with open(_ach_ar_file(appid), "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    return d
 # ---------------- mkxp-z: تشغيل RPG Maker XP / VX / VX Ace أصلياً على ماك (بدون Wine) ----------------
 MKXPZ_BASE = "https://github.com/m5kro/mkxp-z/releases/download/launcher/"
 RTP_NAMES = {1: "Standard", 2: "RPGVX", 3: "RPGVXace"}
@@ -47223,6 +47490,12 @@ def qt_gui():
                 elif k_ == "الخدمة" and live:
                     v_.setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
             B["details"] = dg
+            try:
+                ach = self.ach_block(e)
+                if ach is not None:
+                    B["ach"] = ach
+            except Exception as ex:  # noqa — بيانات ستيم المحفوظة لا تمنع فتح الصفحة
+                print("achievements:", ex)
             more = button(" خيارات", "quiet", None, "إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # كلمة واحدة، والتفصيل في القائمة
             more.setAccessibleName("gameMoreBtn")
             more.setIcon(make_icon("dots", colors["muted"], 18))
@@ -47696,6 +47969,7 @@ def qt_gui():
             hub = kind == "hub"
             ar = group("التعريب", ("status", "abtn", "tools", "mid"), True)
             info = group("معلومات اللعبة" if hub else "التشغيل والمعلومات", ("details", "more"), True)
+            ach = group("إنجازات ستيم", ("ach",), True)
             play = B.get("play")
             two = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight)
             side = QtWidgets.QWidget()
@@ -47723,8 +47997,9 @@ def qt_gui():
                     main_l.addWidget(ar)
                 for k in ("sample", "desc"):
                     put(main_l, k)
-                if info is not None:
-                    sl.addWidget(info)
+                for g in (info, ach):
+                    if g is not None:
+                        sl.addWidget(g)
                 two.addLayout(main_l, 1)  # المعرض في بداية السطر، واللوحة في آخره
                 two.addWidget(side, 0, Qt.AlignmentFlag.AlignTop)
             else:  # مدمج: شريط الغلاف والاسم و«العب»، ثم المعرض وبجانبه بطاقتا التعريب والتشغيل
@@ -47733,7 +48008,7 @@ def qt_gui():
                 ln.setObjectName("hline")
                 ln.setFixedHeight(1)
                 v.addWidget(ln)
-                for g in (ar, info):
+                for g in (ar, info, ach):
                     if g is not None:
                         sl.addWidget(g)
                 for k in ("stage", "sample", "desc"):
@@ -51975,6 +52250,132 @@ def qt_gui():
             sa.setWidget(box)
             v.addWidget(sa, 1)
             d.show()
+        # ================= ستيم في صفحة اللعبة: الإنجازات =================
+        def ach_block(self, e):
+            """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تكن للعبة إنجازات محفوظة عند ستيم."""
+            if not (e.get("appid") and e.get("steamcmd") and steamwin_installed()):
+                return None
+            items = steam_achievements(e["appid"])
+            if not items:
+                return None
+            n = sum(1 for a in items if a["done"])
+            v = QtWidgets.QVBoxLayout()
+            v.setSpacing(DS_SPACE[2])
+            h = QtWidgets.QHBoxLayout()
+            h.addWidget(ar_label("%d من %d" % (n, len(items)), "gpState"), 1)
+            allb = button("كل الإنجازات", "goldLink", lambda: self.ach_dialog(e))
+            allb.setAccessibleName("achAllBtn")
+            h.addWidget(allb)
+            v.addLayout(h)
+            bar = ProgressLine(2)
+            bar.setRange(0, len(items))
+            bar.setValue(n)
+            v.addWidget(bar)
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(DS_SPACE[2])
+            for a in items[:5]:
+                ic = self.ach_icon(a, 40)
+                ic.setToolTip(a["name"])
+                row.addWidget(ic)
+            row.addStretch(1)
+            v.addLayout(row)
+            return v
+
+
+        def ach_icon(self, a, size):
+            lb = QtWidgets.QLabel()
+            lb.setFixedSize(size, size)
+            dpr = self.devicePixelRatioF()
+            pm = QtGui.QPixmap(a["icon"]) if a["icon"] and os.path.isfile(a["icon"]) else QtGui.QPixmap()
+            if pm.isNull():  # ستيم لم ينزّل أيقونته بعد
+                pm = make_icon("target", colors["muted"], 22).pixmap(22, 22)
+            else:
+                pm = pm.scaled(int(size * dpr), int(size * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+                pm.setDevicePixelRatio(dpr)
+            lb.setPixmap(pm)
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            return lb
+
+
+        def ach_dialog(self, e):
+            """كل الإنجازات: المفتوحة أولاً. الأسماء والأوصاف بالعربية بخدمة الترجمة المختارة (تُحفظ فلا تُترجم مرتين)."""
+            items = steam_achievements(e["appid"])
+            d = self.steam_dlg = QtWidgets.QDialog(self)
+            d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            d.setWindowTitle("إنجازات %s" % (e.get("name") or ""))
+            d.resize(520, 620)
+            v = QtWidgets.QVBoxLayout(d)
+            v.setContentsMargins(20, 20, 20, 20)
+            v.setSpacing(DS_SPACE[3])
+            rows = []
+
+            def pick(k):
+                for a, f, _n, _d in rows:
+                    f.setVisible(k == "all" or a["done"] == (k == "done"))
+            n = sum(1 for a in items if a["done"])
+            seg = segment([("all", "الكل %d" % len(items)), ("done", "مفتوحة %d" % n), ("left", "باقية %d" % (len(items) - n))], pick)
+            seg.btns["all"].setChecked(True)
+            v.addWidget(seg, 0, Qt.AlignmentFlag.AlignLeft)
+            sa = QtWidgets.QScrollArea()
+            sa.setWidgetResizable(True)
+            sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            box = QtWidgets.QWidget()
+            box.setObjectName("scrollBody")
+            bv = QtWidgets.QVBoxLayout(box)
+            bv.setContentsMargins(0, 0, 0, 0)
+            bv.setSpacing(DS_SPACE[1])
+            right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
+            for a in items:
+                f = QtWidgets.QFrame()
+                h = QtWidgets.QHBoxLayout(f)
+                h.setContentsMargins(0, DS_SPACE[2], 0, DS_SPACE[2])
+                h.setSpacing(DS_SPACE[3])
+                h.addWidget(self.ach_icon(a, 48), 0, Qt.AlignmentFlag.AlignTop)
+                tv = QtWidgets.QVBoxLayout()
+                tv.setSpacing(2)
+                nm = label("", "acctName", True)
+                ds = label("", "acctSub", True)
+                for w in (nm, ds):
+                    w.setTextFormat(Qt.TextFormat.PlainText)
+                    w.setAlignment(right)
+                    tv.addWidget(w)
+                h.addLayout(tv, 1)
+                if a["t"]:
+                    h.addWidget(label(time.strftime("%Y-%m-%d", time.localtime(a["t"])), "acctSub"), 0, Qt.AlignmentFlag.AlignTop)
+                bv.addWidget(f)
+                rows.append((a, f, nm, ds))
+            bv.addStretch(1)
+
+            def fill(ar):
+                for a, _f, nm, ds in rows:
+                    nm.setText("\u200f" + ar.get(a["name"], a["name"]))
+                    secret = a["hidden"] and not a["done"]
+                    ds.setText("\u200f" + ("إنجاز مخفي: يظهر وصفه حين تفتحه" if secret else ar.get(a["desc"], a["desc"])))
+                    ds.setVisible(bool(secret or a["desc"]))
+            texts = [t for a in items for t in (a["name"], a["desc"]) if t and not has_arabic(t)]
+            saved = ach_ar_load(e["appid"])
+            fill(saved)
+            todo = [t for t in dict.fromkeys(texts) if t not in saved]
+            if todo and cfg.get("desc_ar", True) is not False:
+                def job():
+                    try:
+                        res, _ = make_live_translator(cfg, None).translate(todo)
+                    except Exception:  # noqa — تبقى بلغتها، وتُترجم حين تُفتح القائمة مرة أخرى
+                        return
+                    ar = ach_ar_save(e["appid"], dict(saved, **{k: x for k, x in res.items() if x}))
+
+                    def show():
+                        try:
+                            fill(ar)
+                        except RuntimeError:  # أُغلقت النافذة قبل أن تصل الترجمة
+                            pass
+                    self.bridge.ui.emit(show)
+                threading.Thread(target=job, daemon=True).start()
+            sa.setWidget(box)
+            v.addWidget(sa, 1)
+            d.show()
         # ================= «خصائص التشغيل» لألعاب ويندوز (الرسوميات والأداء) =================
         # كل خيار أوله «تلقائي»: البرنامج يختار ويجرّب البدائل وحده (src/launch/). ما يغيّره اللاعب هنا يُحفظ في
         # launch_props["user"] ويغلب التلقائي، و«رجوع للتلقائي» يمسحه.
@@ -55356,6 +55757,14 @@ def qt_gui():
             return shop_lib_entry(g, self.shop_lib) or (self.stores_games.get(g["key"]) or {}).get("entry")
 
 
+        def shop_steam_size(self, g):
+            """حجم تنزيل لعبة ستيم تملكها، من بيانات ستيم المحفوظة؛ أو نص فارغ إن لم يُعرف."""
+            if g["shop"] != "steam" or not self.stores_games.get(g["key"]) or not steamwin_installed():
+                return ""
+            down, disk = steam_download_size(g["id"])
+            return "%s (تشغل %s)" % (fmt_size(down), fmt_size(disk)) if down else ""
+
+
         def shop_action_text(self, g):
             e, mine = self.shop_entry(g), self.stores_games.get(g["key"])
             if e:
@@ -55512,7 +55921,7 @@ def qt_gui():
             facts = [("النسخة", g.get("ver"), ""), ("التقييم", shop_rate(g), "accent"),
                      ("آخر تحديث" if g["shop"] == "f95" else "الصدور", g.get("when") if g["shop"] == "f95" else g.get("date") or g.get("when"), ""),
                      ("النوع", g.get("genre"), ""), ("المحرك", g.get("engine"), ""),
-                     ("الحالة", g.get("status"), ""), ("السعر", shop_price(g), ""),
+                     ("حجم التنزيل", self.shop_steam_size(g), ""), ("الحالة", g.get("status"), ""), ("السعر", shop_price(g), ""),
                      ("النظام", "، ".join({"windows": "Windows", "mac": "macOS", "linux": "Linux"}.get(x, x) for x in g.get("works") or []), ""),
                      ("التعريب", {True: "يدعمه البرنامج", False: "محركها غير مدعوم"}.get(ok_, ""), "ok" if ok_ else "muted")]
             gr = QtWidgets.QGridLayout()
@@ -62649,7 +63058,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 511), ('core/telemetry.py', 794), ('core/safe_archive.py', 1050), ('core/arabic_text.py', 1197), ('engines/formats_basic.py', 1678), ('engines/renpy_qsp_formats.py', 2202), ('engines/rgss_formats.py', 2942), ('engines/twine_tyrano_godot_formats.py', 4157), ('engines/more_engines.py', 4546), ('engines/web_story.py', 5351), ('engines/gamemaker.py', 5576), ('engines/system4.py', 6156), ('engines/electron_js.py', 6595), ('engines/pgmmv.py', 7081), ('translation/translator.py', 7421), ('engines/presets_detect.py', 8463), ('engines/html_unreal_wolf.py', 8987), ('engines/godot_kirikiri.py', 10709), ('engines/artemis.py', 11567), ('engines/libgdx_java.py', 11893), ('platform/install_patches.py', 12580), ('engines/unity_infile.py', 13825), ('engines/fonts_live_hooks.py', 15816), ('engines/ue4ss_vtable_427.py', 17934), ('engines/ue4ss_compat.py', 18576), ('engines/ue_live_fonts.py', 18695), ('engines/ue_live_edit.py', 18938), ('engines/renpy_runtime.py', 19196), ('engines/renpy_web.py', 20282), ('translation/original_mode.py', 20386), ('translation/names_live_server.py', 20565), ('translation/controller.py', 21317), ('library/library.py', 22427), ('library/covers_sgdb.py', 23450), ('library/youtube.py', 24563), ('library/versions_discovery.py', 24705), ('library/stores.py', 25305), ('library/steam_agent.py', 26546), ('library/storage.py', 26767), ('library/downloads.py', 26959), ('library/steamcmd.py', 27613), ('library/dl_engine.py', 27933), ('library/game_versions.py', 28368), ('library/shops.py', 28546), ('runners/wine_nwjs.py', 29123), ('runners/rpgm_plugin_names.py', 30123), ('runners/wine_packages.py', 30230), ('runners/graphics.py', 30718), ('runners/wine_base.py', 30887), ('runners/steam_windows.py', 31005), ('runners/steam_verify.py', 31711), ('runners/steam_session.py', 31767), ('library/steam_profile.py', 31974), ('runners/qsp_mkxp.py', 32185), ('runners/godot_runner.py', 33532), ('runners/love_nw_runner.py', 33674), ('runners/electron_runner.py', 33855), ('support/reports.py', 34021), ('support/fd_watch.py', 34836), ('launch/plan.py', 34924), ('launch/needs.py', 35148), ('launch/session.py', 35206), ('launch/profile.py', 35280), ('launch/fallback.py', 35393), ('engines/renpy_sdk_xunity.py', 35431), ('translation/arabize_game.py', 35881), ('screen/screen_core.py', 36362), ('ui/cli.py', 38583), ('ui/tk_gui.py', 38653), ('ui/design_tokens.py', 39218), ('ui/nav_map.py', 39267), ('ui/qt_config.py', 39298), ('ui/qt_start.py', 39844), ('ui/widgets_basic.py', 40033), ('ui/widgets_pages.py', 42107), ('ui/widgets_dl.py', 43992), ('bigscreen/big_shelf.py', 44084), ('ui/screen_overlay.py', 44402), ('ui/web_portal.py', 45261), ('ui/main_window.py', 45312), ('bigscreen/main_bigscreen.py', 45665), ('ui/main_library.py', 45807), ('ui/main_lib_owned.py', 46633), ('ui/main_game_page.py', 46678), ('ui/main_game_sections.py', 47373), ('ui/main_game_layouts.py', 47654), ('ui/main_game_settings.py', 47784), ('ui/main_game_quality.py', 47895), ('ui/main_operations.py', 48060), ('ui/main_downloads.py', 49401), ('ui/main_dl_library.py', 50100), ('ui/main_game_update.py', 50279), ('ui/main_play.py', 50532), ('ui/main_steam.py', 51502), ('ui/main_steam_card.py', 51651), ('ui/launch_panel.py', 51978), ('ui/main_screen.py', 52067), ('update/main_update.py', 52748), ('ui/main_accounts_media.py', 52893), ('ui/main_stores.py', 53679), ('ui/main_shops.py', 54928), ('ui/main_web.py', 55604), ('ui/main_pages.py', 55873), ('ui/main_dialogs.py', 56993), ('ui/main_settings_extra.py', 57039), ('ui/main_nav.py', 57603), ('ui/main_jobs.py', 57851), ('ui/main_editor.py', 58654), ('ui/main_shared.py', 59028), ('bigscreen/gamepad.py', 59343), ('ui/qt_run.py', 60571), ('update/runtime_update.py', 60750), ('update/web_helper.py', 61006), ('update/sync.py', 61545), ('library/shared_library.py', 61775), ('update/icons.py', 62191), ('update/launch.py', 62653)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 38), ('core/startup_guard.py', 517), ('core/telemetry.py', 800), ('core/safe_archive.py', 1056), ('core/arabic_text.py', 1203), ('engines/formats_basic.py', 1684), ('engines/renpy_qsp_formats.py', 2208), ('engines/rgss_formats.py', 2948), ('engines/twine_tyrano_godot_formats.py', 4163), ('engines/more_engines.py', 4552), ('engines/web_story.py', 5357), ('engines/gamemaker.py', 5582), ('engines/system4.py', 6162), ('engines/electron_js.py', 6601), ('engines/pgmmv.py', 7087), ('translation/translator.py', 7427), ('engines/presets_detect.py', 8469), ('engines/html_unreal_wolf.py', 8993), ('engines/godot_kirikiri.py', 10715), ('engines/artemis.py', 11573), ('engines/libgdx_java.py', 11899), ('platform/install_patches.py', 12586), ('engines/unity_infile.py', 13831), ('engines/fonts_live_hooks.py', 15822), ('engines/ue4ss_vtable_427.py', 17940), ('engines/ue4ss_compat.py', 18582), ('engines/ue_live_fonts.py', 18701), ('engines/ue_live_edit.py', 18944), ('engines/renpy_runtime.py', 19202), ('engines/renpy_web.py', 20288), ('translation/original_mode.py', 20392), ('translation/names_live_server.py', 20571), ('translation/controller.py', 21323), ('library/library.py', 22433), ('library/covers_sgdb.py', 23456), ('library/youtube.py', 24569), ('library/versions_discovery.py', 24711), ('library/stores.py', 25311), ('library/steam_agent.py', 26554), ('library/storage.py', 26775), ('library/downloads.py', 26967), ('library/steamcmd.py', 27623), ('library/dl_engine.py', 27943), ('library/game_versions.py', 28378), ('library/shops.py', 28556), ('runners/wine_nwjs.py', 29133), ('runners/rpgm_plugin_names.py', 30133), ('runners/wine_packages.py', 30240), ('runners/graphics.py', 30728), ('runners/wine_base.py', 30897), ('runners/steam_windows.py', 31015), ('runners/steam_library.py', 31730), ('runners/steam_verify.py', 31842), ('runners/steam_session.py', 31898), ('library/steam_profile.py', 32105), ('library/steam_local.py', 32316), ('runners/qsp_mkxp.py', 32452), ('runners/godot_runner.py', 33799), ('runners/love_nw_runner.py', 33941), ('runners/electron_runner.py', 34122), ('support/reports.py', 34288), ('support/fd_watch.py', 35103), ('launch/plan.py', 35191), ('launch/needs.py', 35415), ('launch/session.py', 35473), ('launch/profile.py', 35547), ('launch/fallback.py', 35660), ('engines/renpy_sdk_xunity.py', 35698), ('translation/arabize_game.py', 36148), ('screen/screen_core.py', 36629), ('ui/cli.py', 38850), ('ui/tk_gui.py', 38920), ('ui/design_tokens.py', 39485), ('ui/nav_map.py', 39534), ('ui/qt_config.py', 39565), ('ui/qt_start.py', 40111), ('ui/widgets_basic.py', 40300), ('ui/widgets_pages.py', 42374), ('ui/widgets_dl.py', 44259), ('bigscreen/big_shelf.py', 44351), ('ui/screen_overlay.py', 44669), ('ui/web_portal.py', 45528), ('ui/main_window.py', 45579), ('bigscreen/main_bigscreen.py', 45932), ('ui/main_library.py', 46074), ('ui/main_lib_owned.py', 46900), ('ui/main_game_page.py', 46945), ('ui/main_game_sections.py', 47646), ('ui/main_game_layouts.py', 47927), ('ui/main_game_settings.py', 48059), ('ui/main_game_quality.py', 48170), ('ui/main_operations.py', 48335), ('ui/main_downloads.py', 49676), ('ui/main_dl_library.py', 50375), ('ui/main_game_update.py', 50554), ('ui/main_play.py', 50807), ('ui/main_steam.py', 51777), ('ui/main_steam_card.py', 51926), ('ui/main_steam_game.py', 52253), ('ui/launch_panel.py', 52379), ('ui/main_screen.py', 52468), ('update/main_update.py', 53149), ('ui/main_accounts_media.py', 53294), ('ui/main_stores.py', 54080), ('ui/main_shops.py', 55329), ('ui/main_web.py', 56013), ('ui/main_pages.py', 56282), ('ui/main_dialogs.py', 57402), ('ui/main_settings_extra.py', 57448), ('ui/main_nav.py', 58012), ('ui/main_jobs.py', 58260), ('ui/main_editor.py', 59063), ('ui/main_shared.py', 59437), ('bigscreen/gamepad.py', 59752), ('ui/qt_run.py', 60980), ('update/runtime_update.py', 61159), ('update/web_helper.py', 61415), ('update/sync.py', 61954), ('library/shared_library.py', 62184), ('update/icons.py', 62600), ('update/launch.py', 63062)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

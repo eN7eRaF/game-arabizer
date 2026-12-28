@@ -531,6 +531,8 @@ def dl_cancel(key, delete_files=True):
             d.pop(key, None)
             _store_rm_empty(j.get("dest") or "")
         dl_save(d)
+    if j["store"] == "steam" and not j.get("installed_ver") and j.get("status") != "done":  # وما نزل منها في مكتبة ستيم
+        threading.Thread(target=steamwin_library_change, args=(str(j["id"]), "forget"), daemon=True).start()
 
 
 def dl_archive_info(j):

@@ -547,6 +547,12 @@ def open_game_build(self, p):
         elif k_ == "الخدمة" and live:
             v_.setToolTip("الترجمة الحية تعمل أثناء اللعب: أي نص جديد يُترجم ويُحفظ تلقائياً.")
     B["details"] = dg
+    try:
+        ach = self.ach_block(e)
+        if ach is not None:
+            B["ach"] = ach
+    except Exception as ex:  # noqa — بيانات ستيم المحفوظة لا تمنع فتح الصفحة
+        print("achievements:", ex)
     more = button(" خيارات", "quiet", None, "إزالة التعريب، فتح مجلد اللعبة، إرسال تقرير")  # كلمة واحدة، والتفصيل في القائمة
     more.setAccessibleName("gameMoreBtn")
     more.setIcon(make_icon("dots", colors["muted"], 18))
