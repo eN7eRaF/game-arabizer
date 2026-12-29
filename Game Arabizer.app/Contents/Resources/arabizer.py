@@ -33,7 +33,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.165.0"
+VERSION = "5.166.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -42,6 +42,16 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.166.0", "date": "2026-12-28", "items": [
+        "ألعاب ستيم: حين يختلف حفظك على هذا الجهاز عن السحابة تسألك نافذة أي حفظ يبقى، مع تاريخ كل منهما. ويُنسخ حفظ هذا "
+        "الجهاز احتياطياً قبل أي تغيير. كان الزر يبقى معلّقاً على «مزامنة الحفظ السحابي» بلا نهاية",
+        "رسالة واضحة حين تفشل مزامنة الحفظ، أو تكون اللعبة مفتوحة على جهاز آخر",
+        "صفحة اللعبة لا يتغير ترتيبها أثناء تشغيل اللعبة",
+        "كان البرنامج يظن أن بعض ألعاب Ren'Py «تحدّثت» لأنه هو من حدّث ملفاته فيها: رسالة وتجمّد ثوانٍ كل 20 دقيقة، وسؤال "
+        "«أعيد تعريبها؟» عند التشغيل بلا داعٍ",
+        "رسائل التنبيه الطويلة كان يظهر جزء منها فقط",
+        "إن تجمّد البرنامج تماماً يعرف في التشغيل التالي أين توقف، ويصل ذلك مع التقارير لنصلحه",
+    ]},
     {"v": "5.165.0", "date": "2026-12-28", "items": [
         "إضافات ألعاب ستيم بعد التثبيت: من إعدادات اللعبة ← التشغيل ← «إدارة الإضافات» تحذف ما لا تريده لتوفّر مساحة، "
         "وتعيده متى شئت",
@@ -1072,8 +1082,25 @@ def tel_game_problem(kind, game, engine=None, detail="", extra=None):
                            extra=extra or {}, fingerprint="game:%s:%s:%s" % (kind, engine or "", game))
 
 
+def log_hung(log_text):
+    """هل انتهت الجلسة والواجهة متجمّدة؟ (ui_hang_arm كتب مكان التوقف ولم ترجع الواجهة بعده ولم يُغلق البرنامج طبيعياً)."""
+    i = log_text.rfind("Timeout (")
+    return i >= 0 and "HANG_END" not in log_text[i:] and "CLEAN_EXIT" not in log_text
+
+
+def tel_hang_title(log_text):
+    """خيط الواجهة آخر خيط يكتبه faulthandler، وأول سطر فيه مكان توقفه."""
+    main = log_text[log_text.rfind("Timeout ("):].rsplit("\nThread 0x", 1)[-1]
+    fn = re.search(r'File "[^"]*", line \d+ in ([^\n]+)', main)
+    return "تجمّد في الجلسة السابقة%s" % ((" (في %s)" % fn.group(1).strip()) if fn else "")
+
+
 def tel_report_prev_crash(log_text):
-    """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ): نرسل أهم سطر منه."""
+    """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ) أو بتجمّد دائم: نرسل أهم سطر منه."""
+    if log_text and "Fatal Python error" not in log_text and log_hung(log_text):
+        head = tel_hang_title(log_text)
+        return tel_capture_msg(head, level="fatal", tags={"kind": "hang"},
+                               extra={"session_log": log_text[log_text.rfind("Timeout ("):][:6000]}, fingerprint=head)
     if not log_text or "Fatal Python error" not in log_text:
         # خطأ عادي (Traceback) في جلسة أُغلقت بلا CLEAN_EXIT وصلنا وقت حدوثه: لا نعيده كانهيار (Sentry APP-2)
         return False
@@ -23058,10 +23085,10 @@ def _fp_stat(path):
 
 
 def _fp_ours(rel):
-    """ملف من إضافاتنا التي تكتب وهي تعمل مع اللعبة (BepInEx في Unity، ArabizerLive في Unreal): ليس من ملفات اللعبة،
-    وتغيّره ليس تحديثاً لها."""
+    """ملف وضعناه نحن: إضافة تكتب وهي تعمل مع اللعبة (BepInEx، ArabizerLive)، أو ملف نحدّثه مع كل إصدار من البرنامج
+    (zz_arabizer.rpy، arabizer_ar.json، الخطوط). ليس من ملفات اللعبة، وتغيّره ليس تحديثاً لها."""
     parts = rel.replace("\\", "/").split("/")
-    return parts[0] == "BepInEx" or UE_LIVE_MOD in parts
+    return parts[0] == "BepInEx" or UE_LIVE_MOD in parts or "arabizer" in parts[-1].lower()
 
 
 def update_fp_save(root):
@@ -23095,7 +23122,7 @@ def update_fp_save(root):
         for fn in fns:
             n += 1
             rel = os.path.relpath(os.path.join(dp, fn), root)
-            if rel in files or _fp_ours(rel) or "arabizer" in fn.lower() or fn.lower().endswith(skip_ext) or fn == "package.json" \
+            if rel in files or _fp_ours(rel) or fn.lower().endswith(skip_ext) or fn == "package.json" \
                     or fn.lower().startswith(("persistent", "output_log", "player")):
                 continue
             st = _fp_stat(os.path.join(dp, fn))
@@ -23112,7 +23139,7 @@ def update_fp_save(root):
 
 
 def game_update_check(root):
-    """هل تغيّرت ملفات اللعبة منذ آخر تعريب؟ يعيد None أو {"files": [...], "sig": bool, "fresh": bool}."""
+    """هل تغيّرت ملفات اللعبة منذ آخر تعريب؟ يعيد None أو {"files": [...], "sig": bool, "fresh": bool, "newest": وقت آخر تغيير}."""
     root = os.path.abspath(root)
     try:
         fp = json.load(open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8"))
@@ -23137,7 +23164,7 @@ def game_update_check(root):
     if not changed and not sig:
         return None
     # ملفات تغيّرت للتو: ربما التحديث ما زال جارياً — ننتظر
-    return {"files": changed, "sig": sig, "fresh": time.time() - newest < 120}
+    return {"files": changed, "sig": sig, "fresh": time.time() - newest < 120, "newest": newest}
 
 
 def game_update_adopt(root, changed, log=print):
@@ -32283,7 +32310,8 @@ def steamwin_reconnect():
 
 def steam_launch_progress(console_new, appid):
     """أين وصل تشغيل اللعبة، مما كتبه ستيم في console_log منذ أُرسل الأمر: («waiting»، "") لم يصله الأمر بعد،
-    («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها."""
+    («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها، («cloud»، السبب)
+    توقف عند السحابة وينتظر جواباً (cloudconflict أو syncfailed أو pendingcloudsessions)."""
     m = re.search(r"-applaunch %s\b" % re.escape(str(appid)), console_new)
     if not m:
         return "waiting", ""
@@ -32295,9 +32323,12 @@ def steam_launch_progress(console_new, appid):
             m = re.search(r"LaunchApp failed with (\w+)", ln)
             if m:
                 return "failed", m.group(1)
+            m = re.search(r'LaunchApp waiting for user response to SynchronizingCloud "(\w+)"', ln)
+            if m:
+                phase, task = "cloud", m.group(1)
             m = re.search(r"LaunchApp changed task to (\w+)", ln)
             if m:
-                task = m.group(1)
+                phase, task = "task", m.group(1)
                 if task == "Completed":
                     phase = "running"
         elif "Game process added : AppID %s " % appid in ln:
@@ -32355,6 +32386,11 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
             raise RuntimeError("ستيم رفض تشغيلها بلا اتصال (%s). شغّلها مرة والإنترنت متصل، ثم تعمل بعدها بلا اتصال." % task)
         if phase == "failed":
             raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
+        if phase == "cloud":  # نافذته مخفية: السؤال يُعرض في برنامجنا، والتشغيل يُعاد بعد الجواب
+            steamwin_stop_client()
+            if task == "cloudconflict":
+                raise SteamCloudConflict(appid)
+            raise RuntimeError(STEAM_CLOUD_WAITS.get(task) or "توقف ستيم عند مزامنة حفظك (%s)." % task)
         if phase == "running":
             break
         now = sizes()
@@ -32498,6 +32534,100 @@ def steam_offline_reason(e):
     if (e or {}).get("steam_offline"):
         return "choice"
     return "no-internet" if steamwin_session()[0] != "ready" and steam_net_down() else ""
+# ================= تعارض الحفظ السحابي =================
+# تغيّر الحفظ على هذا الجهاز وعلى جهاز آخر معاً: ستيم يتوقف قبل تشغيل اللعبة وينتظر جواباً في نافذته المخفية
+# ‎(«waiting for user response to SynchronizingCloud "cloudconflict"»)‎. هو يعلّم كل ملف متعارض في سجل مزامنة اللعبة
+# ‎(remotecache.vdf: syncstate 4)‎ ومعه وقت النسختين. الجواب يُكتب في السجل نفسه وستيم مغلق، ثم يزامن هو كعادته:
+# لا نحذف حفظاً ولا نرفعه ولا ننزّله بأنفسنا. جُرّب على حفظ حقيقي ‎(Digimon Survive، 2026-12-28)‎.
+_CLOUD_CONFLICT = "4"
+# أين يحفظ ستيم كل نوع من الملفات ‎(root في السجل)‎: مجلد داخل مجلد المستخدم في بيئة ويندوز
+_CLOUD_ROOTS = {"2": ("Documents",), "3": ("AppData", "Local"), "4": ("AppData", "Roaming"), "9": ("Saved Games",),
+                "12": ("AppData", "LocalLow")}
+STEAM_CLOUD_WAITS = {  # ما يتوقف عنده ستيم غير التعارض، وما يفعله اللاعب
+    "syncfailed": "تعذرت مزامنة حفظك مع سحابة ستيم. أعد المحاولة، أو فعّل «اللعب بلا اتصال» من إعدادات اللعبة.",
+    "pendingcloudsessions": "اللعبة مفتوحة على جهاز آخر، أو لم يكتمل رفع حفظها منه. أغلقها هناك وانتظر رفع الحفظ، ثم أعد "
+                            "المحاولة.",
+}
+
+
+class SteamCloudConflict(RuntimeError):
+    """ستيم ينتظر أن يختار اللاعب أي حفظ يبقى."""
+
+
+def _steam_user_dir(*parts):
+    """مجلد الحساب في ستيم لويندوز، أو "" إن لم يكن فيه حساب."""
+    sid = steamwin_logged_in()
+    return os.path.join(steamwin_dir(), "userdata", str(int(sid) - 76561197960265728), *parts) if sid.isdigit() else ""
+
+
+def _steam_cloud_cache(appid):
+    """(مسار سجل المزامنة، محتواه، قسم اللعبة فيه)."""
+    p = _steam_user_dir(str(appid), "remotecache.vdf")
+    try:
+        with open(p, encoding="utf-8", errors="surrogateescape") as f:
+            d = vdf_load(f.read())
+    except OSError:
+        return p, {}, {}
+    return p, d, d.get(str(appid)) or {}
+
+
+def steam_cloud_conflicts(appid):
+    """الملفات المتعارضة: [(اسمها في السحابة، وقت نسخة الجهاز، وقت نسخة السحابة)]."""
+    num = lambda x: int(x) if str(x).isdigit() else 0  # noqa: E731
+    return [(k, num(x.get("localtime")), num(x.get("remotetime"))) for k, x in _steam_cloud_cache(appid)[2].items()
+            if isinstance(x, dict) and x.get("syncstate") == _CLOUD_CONFLICT]
+
+
+def _steam_cloud_path(appid, name, root, game_dir):
+    """مكان ملف من السحابة على الجهاز، أو "" إن لم نعرف مجلده."""
+    parts = name.replace("\\", "/").split("/")
+    if root == "0":
+        return _steam_user_dir(str(appid), "remote", *parts)
+    if root == "1":
+        return os.path.join(game_dir, *parts)
+    users = os.path.join(steamwin_prefix(), "drive_c", "users")
+    if root in _CLOUD_ROOTS:
+        for u in sorted(os.listdir(users) if os.path.isdir(users) else []):
+            if u.lower() != "public":
+                return os.path.join(users, u, *(_CLOUD_ROOTS[root] + tuple(parts)))
+    return ""
+
+
+def steam_cloud_backup(appid, game_dir):
+    """ينسخ كل ملفات حفظ اللعبة على هذا الجهاز إلى مجلد بتاريخ اليوم. يعيد المجلد.
+    RuntimeError إن كان ملف متعارض في مكان لا نعرفه: لا نستبدل حفظاً بلا نسخة منه."""
+    import shutil
+    out = os.path.join(CACHE_DIR, "save-backups", str(appid), time.strftime("%Y-%m-%d %H.%M.%S"))
+    for name, x in _steam_cloud_cache(appid)[2].items():
+        if not isinstance(x, dict):
+            continue
+        p = _steam_cloud_path(appid, name, x.get("root"), game_dir)
+        if not p and x.get("syncstate") == _CLOUD_CONFLICT:
+            raise RuntimeError("لا يعرف البرنامج مكان حفظ هذه اللعبة على جهازك، فلن يغيّره. افتح ستيم وحل التعارض منه.")
+        if p and os.path.isfile(p):
+            dst = os.path.join(out, x.get("root") or "", *name.replace("\\", "/").split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(p, dst)
+    return out
+
+
+def steam_cloud_resolve(appid, game_dir, keep):
+    """يختار الحفظ الباقي: «here» نسخة هذا الجهاز (يرفعها ستيم)، أو «cloud» نسخة السحابة (ينزّلها). ستيم يجب أن يكون
+    مغلقاً. حفظ الجهاز يُنسخ أولاً دائماً. يعيد مجلد النسخة."""
+    if steamwin_running():
+        raise RuntimeError("ستيم ما زال يعمل. أعد المحاولة بعد لحظة.")
+    out = steam_cloud_backup(appid, game_dir)
+    p, d, files = _steam_cloud_cache(appid)
+    for x in files.values():
+        if isinstance(x, dict) and x.get("syncstate") == _CLOUD_CONFLICT:
+            # ستيم لا يأخذ بكلمة syncstate، بل يحكم من الوقتين: وقت الجهاز ≠ وقت الملف ← «عُدّل هنا» فيرفعه، ووقت السحابة ≠
+            # وقتها عنده ← «نسخة أحدث هناك» فينزّلها. فنصفّر واحداً فقط: الاثنان معاً تعارض من جديد
+            x["syncstate"] = "1"
+            x.update({"localtime": "1", "time": "1"} if keep == "here" else {"remotetime": "1"})
+    with open(p + ".part", "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(vdf_dump(d))
+    os.replace(p + ".part", p)
+    return out
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
 # الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
 # ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
@@ -40662,7 +40792,8 @@ def qss(theme, accent=None):
     QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
     QLabel#dlgError { color: %(bad)s; font-size: 13px; }
-    QMessageBox QLabel#qt_msgbox_label { font-size: 14px; font-weight: 500; min-width: 320px; }
+    QMessageBox QLabel#qt_msgbox_label { font-size: 14px; font-weight: 500; }
+    QMessageBox QDialogButtonBox { min-width: 370px; }
     QMessageBox QLabel#qt_msgbox_informativelabel { font-size: 13px; color: %(muted)s; }
     QLabel[tone="ok"] { color: %(ok)s; }
     QLabel[tone="bad"] { color: %(bad)s; }
@@ -49044,7 +49175,11 @@ def qt_gui():
                 if pill is not None:
                     # شريط «العب» لا يضيق عن أزراره: إن لم يتسع بجانب اللوحة نزلت تحته، وإلا خرجت الصفحة عن النافذة
                     pill.layout().activate()
-                    wide = wide and w - 2 * m - 320 - DS_SPACE[6] >= pill.sizeHint().width()
+                    free = w - 2 * m - 320 - DS_SPACE[6] - (pill.sizeHint().width() - play.width() if play is not None else 0)
+                    step = play is not None and play.property("pstate") == "starting"  # خطوة عابرة طويلة لا تقلب ترتيب الصفحة
+                    wide = wide and free >= (180 if step else play.width() if play is not None else 0)
+                    if wide and step:
+                        play.setFixedWidth(min(play.width(), free))
                     if not BIGMODE["on"]:  # الاسم فوق المعرض و«العب» تحته: كلاهما ظاهر بلا تمرير
                         B["stage"].set_max_h(min(620, max(240, self.height() - 290)))
                     if ar is not None:  # نافذة ضيقة: التعريب تحت «العب» مباشرة، لا بعد الوصف الطويل
@@ -52789,7 +52924,7 @@ def qt_gui():
             step = lambda text: self.bridge.ui.emit(lambda: self.play_step(p, text))  # noqa: E731
 
             def job():
-                err = None
+                err, clash = None, False
                 try:
                     if exe:  # طريقة الرسوميات لهذه اللعبة (DXMT أو DXVK) قبل أن يشغّلها ستيم؛ فشلها لا يمنع اللعب
                         stack = steamwin_stack(prof, dx)
@@ -52806,6 +52941,8 @@ def qt_gui():
                     steamwin_launch(p, e["appid"], slog, step, cancelled=stop.is_set)
                     if not stop.is_set():
                         lib_set(p, last_played=time.time())
+                except SteamCloudConflict:
+                    clash = True
                 except Exception as ex:  # noqa
                     err = friendly_error(ex)
 
@@ -52817,7 +52954,11 @@ def qt_gui():
                         if self.game_path == p:
                             self.set_play_state(p, "idle")
                         return
-                    if err:
+                    if clash:
+                        if self.game_path == p:
+                            self.set_play_state(p, "idle")
+                        self.cloud_conflict_ui(p, lambda: self.steamwin_play(p))
+                    elif err:
                         if self.game_path == p:
                             self.set_play_state(p, "idle")
                         QtWidgets.QMessageBox.warning(self, "ستيم لويندوز", "تعذّر تشغيل اللعبة من ستيم: %s" % err)
@@ -53508,6 +53649,71 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
             d.setWindowModality(Qt.WindowModality.WindowModal)
             d.show()
+            return d
+
+
+        def cloud_conflict_ui(self, p, then):
+            """حفظ اللعبة تغيّر على هذا الجهاز وعلى جهاز آخر: يختار اللاعب أيهما يبقى، ثم then() (التشغيل من جديد)."""
+            e = lib_get(p) or {}
+            name, appid = e.get("name") or game_name(p), str(e.get("appid") or "")
+            files = steam_cloud_conflicts(appid)
+            here, cloud = max([x[1] for x in files] or [0]), max([x[2] for x in files] or [0])
+            d = self.cloud_dlg = QtWidgets.QDialog(self)
+            d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            d.setWindowTitle("أي حفظ يبقى؟")
+            d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            d.setFixedWidth(560)
+            v = QtWidgets.QVBoxLayout(d)
+            v.setContentsMargins(28, 24, 28, 24)
+            v.setSpacing(DS_SPACE[4])
+            v.addWidget(ar_label("أي حفظ يبقى؟", "cardTitle", True))
+            v.addWidget(ar_label("تغيّر حفظ \u2068%s\u2069 على هذا الجهاز وعلى جهاز آخر، ولا يمكن الجمع بينهما." % name, "muted", True))
+            d.pick = {}
+
+            def choose(keep):
+                d.accept()
+                got = []
+
+                def ok():
+                    self.toast("نُسخ حفظ هذا الجهاز احتياطياً", "إن احتجته: افتح المجلد.", tone="info",
+                               actions=[("افتح المجلد", lambda: self.open_folder(got[0]))])
+                    then()
+                self.install_runtime_ui(lambda _pr, _st: got.append(steam_cloud_resolve(appid, p, keep)), "الحفظ السحابي",
+                                        "⏳ أنسخ حفظك احتياطياً…", ok, title="الحفظ السحابي")
+            for keep, title, t, note in (
+                    ("here", "حفظ هذا الجهاز", here, "يُرفع إلى السحابة ويستبدل ما فيها"),
+                    ("cloud", "حفظ السحابة", cloud, "ينزل إلى هذا الجهاز ويستبدل ما فيه")):
+                c = QtWidgets.QFrame()
+                c.setObjectName("bigCard")
+                h = QtWidgets.QHBoxLayout(c)
+                h.setContentsMargins(16, 14, 16, 14)
+                h.setSpacing(DS_SPACE[3])
+                tv = QtWidgets.QVBoxLayout()
+                tv.setSpacing(4)
+                newest = " (الأحدث)" if t and t == max(here, cloud) and here != cloud else ""
+                tv.addWidget(ar_label(title + newest, "acctName"))
+                tv.addWidget(ar_label("%s، %s" % (fmt_ago(t), time.strftime("\u2068%Y-%m-%d %H:%M\u2069", time.localtime(t)))
+                                      if t else "وقته غير معروف", "acctSub", True))
+                tv.addWidget(ar_label(note, "acctSub", True))
+                h.addLayout(tv, 1)
+                b = d.pick[keep] = button("أبقِ هذا", "pillBtn", lambda keep=keep: choose(keep))
+                b.setAccessibleName("أبقِ " + title)
+                b.setAutoDefault(False)  # الاختيار يستبدل حفظاً: لا يقع بضغطة Enter
+                h.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+                v.addWidget(c)
+            v.addWidget(ar_label("ينسخ البرنامج حفظ هذا الجهاز احتياطياً قبل أي تغيير. أما حفظ السحابة فلا يُسترجع إن استبدلته.",
+                                 "muted", True))
+            row = QtWidgets.QHBoxLayout()
+            row.addStretch(1)
+            later = button("لاحقاً", "pillBtn", d.reject, "لا يتغير شيء، ولا تبدأ اللعبة")
+            later.setDefault(True)
+            row.addWidget(later)
+            v.addLayout(row)
+            v.activate()
+            d.setFixedHeight(max(v.totalHeightForWidth(d.width()), v.totalMinimumSize().height()))
+            d.setWindowModality(Qt.WindowModality.WindowModal)
+            d.show()
+            later.setFocus()
             return d
 
 
@@ -60159,16 +60365,23 @@ def qt_gui():
 
         def _game_updates_found(self, hits):
             self._gupd_busy = False
+            seen = self.__dict__.setdefault("_gupd_seen", {})  # اللعبة ← التحديث الذي عولج: الفحص يتكرر كل 20 دقيقة، والبصمة لا
+            changed = False                                    # تتجدد إلا بعد تعريب ناجح
             for p, r in hits:
-                if p in self.running or p == getattr(self, "job_root", None) or p in self.jq:
+                if p in self.running or p == getattr(self, "job_root", None) or p in self.jq or seen.get(p) == r["newest"]:
                     continue
+                seen[p] = r["newest"]
+                changed = True
                 game_update_adopt(p, r["files"])
                 lib_set(p, outdated=time.time())
-                self.statusBar().showMessage("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…"
-                                             % (lib_get(p) or {}).get("name", game_name(p)), 10000)
-                if cfg.get("auto_rearabize", True) is not False:
+                auto = cfg.get("auto_rearabize", True) is not False
+                self.statusBar().showMessage(
+                    ("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…" if auto else
+                     "⟳ «%s» تحدّثت بعد تعريبها. أعد تعريبها من صفحتها (الجديد فقط يُترجم).")
+                    % (lib_get(p) or {}).get("name", game_name(p)), 10000)
+                if auto:
                     self.start_job(p, batch_label="⟳ تحديث: ")
-            if hits:
+            if changed:
                 self.refresh_library()
 
         def start_job(self, folder, batch_label="", from_queue=False):
@@ -62645,7 +62858,7 @@ def qt_gui():
     try:  # مراقب التجمّد: نبضة من الواجهة، وخيط يسجّل مكان التوقف إن تأخرت
         _ui_hb = [time.monotonic()]
         _ui_hb_t = QtCore.QTimer(app)
-        _ui_hb_t.timeout.connect(lambda: _ui_hb.__setitem__(0, time.monotonic()))
+        _ui_hb_t.timeout.connect(lambda: (_ui_hb.__setitem__(0, time.monotonic()), ui_hang_arm()))
         _ui_hb_t.start(200)
         ui_freeze_watch(_ui_hb, threading.main_thread().ident)
         fd_limit_raise()
@@ -62780,6 +62993,10 @@ def _setup_crash_log():
                 tel_report_prev_crash(old[-20000:])  # في الخلفية: لا يؤخر الفتح
                 with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
                     f.write(old)
+            elif log_hung(old):  # تجمّد ولم يرجع حتى أُغلق إجبارياً
+                tel_report_prev_crash(old[-20000:])
+                with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
+                    f.write(old[:200] + "\n…\n" + old[-60000:])
         f = open(CRASH_LOG, "w", encoding="utf-8", buffering=1)
         f.write("Game Arabizer %s | %s | Python %s\n" % (VERSION, sys.platform, sys.version.split()[0]))
         faulthandler.enable(f, all_threads=True)
@@ -62792,6 +63009,24 @@ def _setup_crash_log():
         tel_install_thread_hook()
     except Exception:  # noqa
         pass
+
+
+_HANG_END = "HANG_END"
+_hang_t = [0.0]
+
+
+def ui_hang_arm(after=8.0):
+    """تجمّد كامل: خيط علق وهو يمسك قفل بايثون، فلا يعمل أي خيط بايثون آخر (ومنها مراقب التجمّد). faulthandler يعدّ
+    بخيط C بلا القفل: إن لم تُجدَّد المهلة يكتب في سجل الجلسة أين يقف كل خيط. تُجدَّد مع نبضة الواجهة."""
+    import faulthandler
+    now = time.monotonic()
+    f = getattr(_setup_crash_log, "f", None)
+    if f is None or now - _hang_t[0] < min(2.0, after / 4):
+        return
+    if _hang_t[0] and now - _hang_t[0] > after:  # كُتب ثم رجعت الواجهة (أو نام الجهاز): ليس تجمّداً دائماً
+        f.write("\n%s\n" % _HANG_END)
+    _hang_t[0] = now
+    faulthandler.dump_traceback_later(after, file=f)
 
 
 def _mark_clean_exit():
@@ -64579,7 +64814,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 39), ('core/startup_guard.py', 571), ('core/telemetry.py', 854), ('core/safe_archive.py', 1110), ('core/arabic_text.py', 1257), ('engines/formats_basic.py', 1738), ('engines/renpy_qsp_formats.py', 2262), ('engines/rgss_formats.py', 3002), ('engines/twine_tyrano_godot_formats.py', 4217), ('engines/more_engines.py', 4606), ('engines/web_story.py', 5411), ('engines/gamemaker.py', 5636), ('engines/system4.py', 6216), ('engines/electron_js.py', 6655), ('engines/pgmmv.py', 7141), ('translation/translator.py', 7481), ('engines/presets_detect.py', 8532), ('engines/html_unreal_wolf.py', 9056), ('engines/wolf_archive3.py', 10782), ('engines/godot_kirikiri.py', 10922), ('engines/artemis.py', 11780), ('engines/libgdx_java.py', 12106), ('platform/install_patches.py', 12793), ('engines/unity_infile.py', 14038), ('engines/fonts_live_hooks.py', 16029), ('engines/ue4ss_vtable_427.py', 18147), ('engines/ue4ss_compat.py', 18789), ('engines/ue_live_fonts.py', 18908), ('engines/ue_live_edit.py', 19151), ('engines/renpy_runtime.py', 19409), ('engines/renpy_web.py', 20495), ('translation/original_mode.py', 20599), ('translation/names_live_server.py', 20778), ('translation/controller.py', 21530), ('library/library.py', 22640), ('library/covers_sgdb.py', 23663), ('library/youtube.py', 24817), ('library/versions_discovery.py', 24959), ('library/stores.py', 25559), ('library/steam_agent.py', 26807), ('library/storage.py', 27028), ('library/downloads.py', 27220), ('library/steamcmd.py', 27879), ('library/dl_engine.py', 28199), ('library/game_versions.py', 28634), ('library/shops.py', 28812), ('runners/wine_nwjs.py', 29389), ('runners/rpgm_plugin_names.py', 30389), ('runners/wine_packages.py', 30496), ('runners/graphics.py', 30984), ('runners/wine_base.py', 31153), ('runners/steam_windows.py', 31271), ('runners/steam_library.py', 31989), ('runners/steam_verify.py', 32104), ('runners/steam_session.py', 32180), ('runners/steam_offline.py', 32425), ('library/steam_profile.py', 32501), ('library/steam_local.py', 32718), ('library/install_options.py', 32874), ('library/steam_uninstall.py', 33094), ('runners/qsp_mkxp.py', 33186), ('runners/godot_runner.py', 34533), ('runners/love_nw_runner.py', 34675), ('runners/electron_runner.py', 34856), ('support/reports.py', 35022), ('support/fd_watch.py', 35837), ('launch/plan.py', 35925), ('launch/needs.py', 36149), ('launch/session.py', 36207), ('launch/profile.py', 36281), ('launch/fallback.py', 36394), ('engines/renpy_sdk_xunity.py', 36432), ('translation/arabize_game.py', 36882), ('screen/screen_core.py', 37377), ('ui/cli.py', 39598), ('ui/tk_gui.py', 39668), ('ui/design_tokens.py', 40233), ('ui/nav_map.py', 40282), ('ui/qt_config.py', 40313), ('ui/qt_start.py', 40862), ('ui/widgets_basic.py', 41051), ('ui/widgets_pages.py', 43134), ('ui/widgets_dl.py', 45050), ('ui/widgets_steam.py', 45142), ('bigscreen/big_shelf.py', 45300), ('ui/screen_overlay.py', 45618), ('ui/web_portal.py', 46477), ('ui/main_window.py', 46528), ('bigscreen/main_bigscreen.py', 46881), ('ui/main_library.py', 47023), ('ui/main_lib_owned.py', 47851), ('ui/main_game_page.py', 47895), ('ui/main_game_sections.py', 48576), ('ui/main_game_layouts.py', 48875), ('ui/main_game_settings.py', 49086), ('ui/main_game_quality.py', 49197), ('ui/main_operations.py', 49362), ('ui/main_downloads.py', 50728), ('ui/main_dl_library.py', 51431), ('ui/main_game_update.py', 51610), ('ui/main_play.py', 51863), ('ui/main_steam.py', 52833), ('ui/main_steam_card.py', 52982), ('ui/main_steam_game.py', 53384), ('ui/launch_panel.py', 53639), ('ui/main_screen.py', 53728), ('update/main_update.py', 54409), ('ui/main_accounts_media.py', 54554), ('ui/main_stores.py', 55340), ('ui/main_shops.py', 56592), ('ui/main_shop_game.py', 57079), ('ui/install_dialog.py', 57258), ('ui/main_web.py', 57531), ('ui/main_pages.py', 57800), ('ui/main_dialogs.py', 58920), ('ui/main_settings_extra.py', 58966), ('ui/main_nav.py', 59530), ('ui/main_jobs.py', 59781), ('ui/main_editor.py', 60584), ('ui/main_shared.py', 60958), ('bigscreen/gamepad.py', 61273), ('ui/qt_run.py', 62501), ('update/runtime_update.py', 62680), ('update/web_helper.py', 62936), ('update/sync.py', 63475), ('library/shared_library.py', 63705), ('update/icons.py', 64121), ('update/launch.py', 64583)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 39), ('core/startup_guard.py', 581), ('core/telemetry.py', 864), ('core/safe_archive.py', 1137), ('core/arabic_text.py', 1284), ('engines/formats_basic.py', 1765), ('engines/renpy_qsp_formats.py', 2289), ('engines/rgss_formats.py', 3029), ('engines/twine_tyrano_godot_formats.py', 4244), ('engines/more_engines.py', 4633), ('engines/web_story.py', 5438), ('engines/gamemaker.py', 5663), ('engines/system4.py', 6243), ('engines/electron_js.py', 6682), ('engines/pgmmv.py', 7168), ('translation/translator.py', 7508), ('engines/presets_detect.py', 8559), ('engines/html_unreal_wolf.py', 9083), ('engines/wolf_archive3.py', 10809), ('engines/godot_kirikiri.py', 10949), ('engines/artemis.py', 11807), ('engines/libgdx_java.py', 12133), ('platform/install_patches.py', 12820), ('engines/unity_infile.py', 14065), ('engines/fonts_live_hooks.py', 16056), ('engines/ue4ss_vtable_427.py', 18174), ('engines/ue4ss_compat.py', 18816), ('engines/ue_live_fonts.py', 18935), ('engines/ue_live_edit.py', 19178), ('engines/renpy_runtime.py', 19436), ('engines/renpy_web.py', 20522), ('translation/original_mode.py', 20626), ('translation/names_live_server.py', 20805), ('translation/controller.py', 21557), ('library/library.py', 22667), ('library/covers_sgdb.py', 23690), ('library/youtube.py', 24844), ('library/versions_discovery.py', 24986), ('library/stores.py', 25586), ('library/steam_agent.py', 26834), ('library/storage.py', 27055), ('library/downloads.py', 27247), ('library/steamcmd.py', 27906), ('library/dl_engine.py', 28226), ('library/game_versions.py', 28661), ('library/shops.py', 28839), ('runners/wine_nwjs.py', 29416), ('runners/rpgm_plugin_names.py', 30416), ('runners/wine_packages.py', 30523), ('runners/graphics.py', 31011), ('runners/wine_base.py', 31180), ('runners/steam_windows.py', 31298), ('runners/steam_library.py', 32016), ('runners/steam_verify.py', 32131), ('runners/steam_session.py', 32207), ('runners/steam_offline.py', 32461), ('runners/steam_cloud.py', 32537), ('library/steam_profile.py', 32631), ('library/steam_local.py', 32848), ('library/install_options.py', 33004), ('library/steam_uninstall.py', 33224), ('runners/qsp_mkxp.py', 33316), ('runners/godot_runner.py', 34663), ('runners/love_nw_runner.py', 34805), ('runners/electron_runner.py', 34986), ('support/reports.py', 35152), ('support/fd_watch.py', 35967), ('launch/plan.py', 36055), ('launch/needs.py', 36279), ('launch/session.py', 36337), ('launch/profile.py', 36411), ('launch/fallback.py', 36524), ('engines/renpy_sdk_xunity.py', 36562), ('translation/arabize_game.py', 37012), ('screen/screen_core.py', 37507), ('ui/cli.py', 39728), ('ui/tk_gui.py', 39798), ('ui/design_tokens.py', 40363), ('ui/nav_map.py', 40412), ('ui/qt_config.py', 40443), ('ui/qt_start.py', 40993), ('ui/widgets_basic.py', 41182), ('ui/widgets_pages.py', 43265), ('ui/widgets_dl.py', 45181), ('ui/widgets_steam.py', 45273), ('bigscreen/big_shelf.py', 45431), ('ui/screen_overlay.py', 45749), ('ui/web_portal.py', 46608), ('ui/main_window.py', 46659), ('bigscreen/main_bigscreen.py', 47012), ('ui/main_library.py', 47154), ('ui/main_lib_owned.py', 47982), ('ui/main_game_page.py', 48026), ('ui/main_game_sections.py', 48707), ('ui/main_game_layouts.py', 49006), ('ui/main_game_settings.py', 49221), ('ui/main_game_quality.py', 49332), ('ui/main_operations.py', 49497), ('ui/main_downloads.py', 50863), ('ui/main_dl_library.py', 51566), ('ui/main_game_update.py', 51745), ('ui/main_play.py', 51998), ('ui/main_steam.py', 52974), ('ui/main_steam_card.py', 53123), ('ui/main_steam_game.py', 53525), ('ui/launch_panel.py', 53845), ('ui/main_screen.py', 53934), ('update/main_update.py', 54615), ('ui/main_accounts_media.py', 54760), ('ui/main_stores.py', 55546), ('ui/main_shops.py', 56798), ('ui/main_shop_game.py', 57285), ('ui/install_dialog.py', 57464), ('ui/main_web.py', 57737), ('ui/main_pages.py', 58006), ('ui/main_dialogs.py', 59126), ('ui/main_settings_extra.py', 59172), ('ui/main_nav.py', 59736), ('ui/main_jobs.py', 59987), ('ui/main_editor.py', 60797), ('ui/main_shared.py', 61171), ('bigscreen/gamepad.py', 61486), ('ui/qt_run.py', 62714), ('update/runtime_update.py', 62893), ('update/web_helper.py', 63171), ('update/sync.py', 63710), ('library/shared_library.py', 63940), ('update/icons.py', 64356), ('update/launch.py', 64818)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
