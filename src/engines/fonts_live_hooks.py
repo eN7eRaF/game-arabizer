@@ -1282,9 +1282,10 @@ local function rowInfo(w)
         if q and q:IsValid() then
             local c = cls(q)
             if c:find("VerticalBox") then return { q, p, line } end
-            if (num(function() return q:GetChildrenCount() end) or 1) > 1 then
-                if p ~= w or c ~= "HorizontalBox" then return false end
+            if p == w and c == "HorizontalBox" then -- قد تُضاف بقية القطع إليه أثناء الكتابة
                 line = q
+            elseif (num(function() return q:GetChildrenCount() end) or 1) > 1 then
+                return false
             end
         else
             pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
@@ -1293,6 +1294,13 @@ local function rowInfo(w)
         p = q
     end
     return false
+end
+local function placed(w, r) -- هل ما زال في المكان الذي عرفناه؟
+    local ok, v = pcall(function()
+        return r[1]:IsValid() and r[2]:IsValid() and r[1]:GetChildIndex(r[2]) >= 0
+            and (not r[3] or (r[3]:IsValid() and r[3]:GetChildIndex(w) >= 0))
+    end)
+    return ok and v
 end
 -- كائن جديد في عنوان كائن حُذف: ما عُرف عن القديم لا يخصه
 local function forget(k)
@@ -1343,6 +1351,10 @@ local function fix(w)
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
     local old, r = src[k], rowOf[k]
     src[k], changed[k] = s, clock
+    if r and not placed(w, r) then -- اللعبة تعيد استعمال القطع في أسطر وصفحات أخرى
+        if groups[r[4]] then groups[r[4]].items[k] = nil end
+        r = nil
+    end
     if r == nil or (r == false and old ~= s) then -- قد يكون أُضيف إلى عمود بعد أن رأيناه
         local okr, v = pcall(rowInfo, w)
         r = okr and v or false
@@ -1352,22 +1364,13 @@ local function fix(w)
     if r then
         local g = groups[r[4]]
         if not g then
-            g = { vb = r[1], items = {}, moved = {}, hid = {} }
+            g = { vb = r[1], items = {}, moved = {}, dim = {}, text = {} }
             groups[r[4]] = g
         end
         if grew(k, old, s) then g.typed = clock + TYPED_FOR end
-        local new = not g.items[k]
         g.items[k] = { w, r[2], r[3] }
         g.next = 0
         if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
-        if new and r[3] then -- بقية قطع السطر تُعرف معه، لا في المراجعة الكاملة التالية
-            for i = 0, (num(function() return r[3]:GetChildrenCount() end) or 0) - 1 do
-                pcall(function()
-                    local c = r[3]:GetChildAt(i)
-                    if c:IsValid() and cls(c):find("TextBlock$") and rowOf[c:GetAddress()] == nil then fix(c) end
-                end)
-            end
-        end
         return true
     end
     if grew(k, old, s) then typing[k] = true end
@@ -1405,30 +1408,67 @@ local function lineText(parts, typed)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- السطر العربي يبدأ من يمين العمود. الصف كما صممته اللعبة (وسط، يمين) لا يُمس، ويعود كما كان مع نص لم يُترجم
-local RIGHT, COLLAPSED, SHOWN = 3, 1, 4
-local function toRight(g, row)
-    if g.moved[row:GetAddress()] then return end
+-- السطر العربي يبدأ من يمين العمود، أو يتوسطه إن وسّطت اللعبة سطرها. اللعبة توسّط بحشوة يسار تحسبها من عرض الإنجليزي
+-- ((العرض - السطر) / 2)، فالعربي الأقصر يبقى أقرب لليسار (مقدمة DRAGON QUEST VII): الحشوة تُزال والمحاذاة توسّطه.
+-- الصف الذي حاذته اللعبة نفسها (وسط، يمين) أو أزاحته لغير التوسيط لا يُمس.
+local CENTER, RIGHT = 2, 3
+local function boxWidth(p) -- عرض أقرب صندوق ثابت العرض
+    for _ = 1, 6 do
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if not q or not q:IsValid() then return nil end
+        local v = num(function() return q.WidthOverride end)
+        if v and v > 0 and q.bOverride_WidthOverride ~= false then return v end
+        p = q
+    end
+    return nil
+end
+local function align(g, row, s)
     pcall(function()
         local sl = row.Slot
         if not sl or not sl:IsValid() or cls(sl) ~= "VerticalBoxSlot" then return end
-        local ha = num(function() return sl.HorizontalAlignment end)
-        if ha ~= 0 and ha ~= 1 then return end
-        -- سطر أزاحته اللعبة عن أول العمود (وسّطته بحساب عرضه): ليس سطراً يبدأ من الحافة
-        if (num(function() return sl.Padding.Left end) or 0) > 0 then return end
-        if (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then return end
-        sl:SetHorizontalAlignment(RIGHT)
-        g.moved[row:GetAddress()] = ha
+        local a, ha = row:GetAddress(), num(function() return sl.HorizontalAlignment end)
+        local m = g.moved[a]
+        if not m and ha ~= 0 and ha ~= 1 then return end
+        local left, to = num(function() return sl.Padding.Left end) or 0, RIGHT
+        if left > 0 then
+            local box, w = boxWidth(g.vb), num(function() return row:GetDesiredSize().X end)
+            if not box or not w or math.abs(left - (box - w) / 2) > box * 0.03 then return end
+            g.centre = true
+        elseif (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then
+            return
+        end
+        if g.centre then to = CENTER end
+        if not m then m = { ha } g.moved[a] = m end
+        if left > 0 then
+            local d = sl.Padding
+            m[2], m[3] = { Left = left, Top = d.Top, Right = d.Right, Bottom = d.Bottom }, s
+            sl:SetPadding({ Left = 0, Top = d.Top, Right = d.Right, Bottom = d.Bottom })
+        end
+        if ha ~= to then sl:SetHorizontalAlignment(to) end
     end)
 end
--- ظهور قطعة: ما كانت عليه يُحفظ في g.hid[عنوانها] ويُعاد
-local function show(g, c, vis)
-    local k = c[3]
-    if vis == nil then
-        if g.hid[k] ~= nil then c[2]:SetVisibility(g.hid[k]) g.hid[k] = nil end
-    elseif (vis == COLLAPSED) == (c[2]:IsVisible() ~= false) then
-        if g.hid[k] == nil then g.hid[k] = c[2]:GetVisibility() end
-        c[2]:SetVisibility(vis)
+local function unalign(g, row, s)
+    local a = row:GetAddress()
+    local m = g.moved[a]
+    if not m then return end
+    g.moved[a] = nil
+    pcall(function()
+        row.Slot:SetHorizontalAlignment(m[1])
+        if m[2] and m[3] == s and row.Slot.Padding.Left == 0 then row.Slot:SetPadding(m[2]) end
+    end)
+end
+-- الجملة تُكتب الآن وعربيها محفوظ: السطر شفاف حتى تكتمل، فلا يظهر الإنجليزي ثم العربي. الشفافية وحدها: إخفاء القطع أو نقل
+-- النص بينها يختلط بما تخفيه اللعبة وتعيد استعماله. لا تطول: units تعود للسطر حين ينتهي وقته
+local function dim(g, row, on)
+    local a = row:GetAddress()
+    if on and not g.dim[a] then
+        local o = num(function() return row.RenderOpacity end) or 1
+        g.dim[a] = o
+        row:SetRenderOpacity(0)
+    elseif not on and g.dim[a] then
+        row:SetRenderOpacity(g.dim[a])
+        g.dim[a] = nil
     end
 end
 
@@ -1436,100 +1476,93 @@ end
 local BLANK = " "
 local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
 
--- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟، قطع فارغة أخفتها اللعبة }
-local function groupRows(g, typed)
-    local rows, at, n, sig = {}, {}, 0, {}
+-- الأصل الذي كتبته اللعبة في العنصر الآن: يُقرأ من العنصر نفسه، إلا ما كتبناه نحن
+local function original(w, k)
+    local t = w:GetText():ToString()
+    if ours[k] == t and src[k] then return src[k] end
+    if src[k] ~= t then src[k], changed[k] = t, clock end
+    seen[k] = t
+    return t
+end
+-- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟ }. قطع السطر المقطّع تُقرأ من
+-- اللعبة كل مرة: تُضاف وتُخفى ويُعاد استعمالها بين الصفحات، فما عُرف عنها قبل قليل قد لا يصح.
+local function groupRows(g, ga)
+    local rows, n, sig, boxes = {}, 0, {}, {}
     for k, it in pairs(g.items) do
-        local w, row = it[1], it[2]
-        if not w:IsValid() or not row:IsValid() then
-            g.items[k], g.hid[k] = nil, nil
-        else
-            local i = num(function() return g.vb:GetChildIndex(row) end)
-            local c = it[3] and (it[3]:IsValid() and num(function() return it[3]:GetChildIndex(w) end) or -1) or 0
-            local shown, there = true, true
-            pcall(function() there = row:IsVisible() ~= false end)
-            pcall(function() shown = g.hid[k] ~= nil or w:IsVisible() ~= false end)
-            if i and i >= 0 and c and c >= 0 and there and (shown or (it[3] and (src[k] or "") == "")) then
-                local r = at[i]
-                if not r then
-                    r = { i, {}, nil, it[3] ~= nil, {} }
-                    at[i], n = r, n + 1
-                    rows[n] = r
-                end
-                local l = r[shown and 2 or 5]
-                l[#l + 1] = { c, w, k, src[k] or "", row }
+        local w, row, line = it[1], it[2], it[3]
+        if not w:IsValid() or not placed(w, { g.vb, row, line }) then
+            g.items[k] = nil
+            if rowOf[k] and rowOf[k][4] == ga then rowOf[k], seen[k] = nil, nil end
+        elseif row:IsVisible() ~= false then
+            local a = row:GetAddress()
+            if line then
+                boxes[a] = it
+            elseif w:IsVisible() ~= false then
+                n = n + 1
+                rows[n] = { g.vb:GetChildIndex(row), { { 0, w, k, original(w, k), row } }, nil, false }
             end
+        end
+    end
+    for _, it in pairs(boxes) do
+        local row, line, parts = it[2], it[3], {}
+        for i = 0, line:GetChildrenCount() - 1 do
+            local c = line:GetChildAt(i)
+            if c:IsValid() and c:IsVisible() ~= false and cls(c):find("TextBlock$") then
+                local k = c:GetAddress()
+                parts[#parts + 1] = { i, c, k, original(c, k), row }
+                g.items[k] = { c, row, line }
+                rowOf[k] = { g.vb, row, line, ga }
+            end
+        end
+        if #parts > 0 then
+            n = n + 1
+            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true }
         end
     end
     table.sort(rows, function(a, b) return a[1] < b[1] end)
     for x = 1, n do
         local r, t = rows[x], {}
-        table.sort(r[2], function(a, b) return a[1] < b[1] end)
         for y, c in ipairs(r[2]) do t[y] = c[4] end
         sig[x] = table.concat(t, "\t")
+        -- الكتابة تُعرف من السطر كله: حرفها ينتقل من قطعة إلى قطعة
+        local whole, key = table.concat(t), r[2][1][5]:GetAddress()
+        if g.text[key] ~= whole then
+            if grew(key, g.text[key], whole) then g.typed = clock + TYPED_FOR end
+            g.text[key] = whole
+        end
+    end
+    local typed = g.typed and clock < g.typed
+    for x = 1, n do
+        local r = rows[x]
         if r[4] then r[3] = lineText(r[2], typed) else r[3] = r[2][1][4] end
     end
-    return rows, n, table.concat(sig, "\n")
-end
-
-local function shapeOf(r) -- ترتيب الجملة المقطّعة كما وضعته اللعبة، قبل أن نغيّره
-    local c = r[4] and r[2][1]
-    if c and nshapes[2] < 60 then pcall(layout, c[2], r[3] or c[4], 2) end
+    return rows, n, table.concat(sig, "\n"), typed
 end
 
 -- الجملة اكتملت: عربي السطر في أول قطعة فيها نص، والبقية فارغة
 local function putRow(g, r, t)
-    local first = true
-    if r[4] and not g.moved[r[2][1][5]:GetAddress()] then shapeOf(r) toRight(g, r[2][1][5]) end
+    local first, row = true, r[2][1][5]
+    if r[4] then
+        pcall(layout, r[2][1][2], r[3], 2) -- كما وضعته اللعبة، قبل أن نغيّره
+        align(g, row, r[3])
+    end
     for _, c in ipairs(r[2]) do
         local x = c[4] ~= "" and BLANK or ""
         if first and (c[4] ~= "" or not r[4]) then first, x = false, t ~= "" and t or BLANK end
         if seen[c[3]] ~= x then put(c[2], c[3], x) end
-        show(g, c)
     end
-end
-
--- الجملة تُكتب الآن وعربيها محفوظ: القطع التي تكتب فيها اللعبة تُخفى (كتابتها فوق نصنا مع كل حرف تجعله يومض)، والعربي في
--- قطعة لا تكتب فيها الآن. يعيد false إن لم توجد: ننتظر النهاية.
-local function leadRow(g, r, t)
-    local host = nil
-    for _, l in ipairs({ r[2], r[5] }) do
-        for _, c in ipairs(l) do
-            if c[4] == "" and (host == nil or ours[c[3]] == seen[c[3]] and seen[c[3]] ~= "") then host = c end
-        end
-    end
-    if not host then
-        for _, c in ipairs(r[2]) do
-            if clock - (changed[c[3]] or 0) > 0.1 then host = c break end
-        end
-    end
-    if not host then return false end
-    if not g.moved[host[5]:GetAddress()] then shapeOf(r) toRight(g, host[5]) end
-    t = t ~= "" and t or BLANK
-    for _, c in ipairs(r[2]) do
-        if c ~= host then
-            show(g, c, COLLAPSED)
-            if c[4] == "" and seen[c[3]] ~= "" then put(c[2], c[3], "") end
-        end
-    end
-    if seen[host[3]] ~= t then put(host[2], host[3], t) heat(host[2], host[3]) end -- قد تفرغها اللعبة مع كل حرف
-    show(g, host, SHOWN)
-    return true
+    dim(g, row, false)
 end
 
 -- نص لم يُترجم: السطر المقطّع يعود كما كتبته اللعبة
-local function englishRow(g, r)
-    if not r[4] or not r[2][1] then return end
+local function englishRow(g, r, hide)
+    if not r[4] then return end
     local row = r[2][1][5]
     for _, c in ipairs(r[2]) do
-        if ours[c[3]] ~= nil and seen[c[3]] == ours[c[3]] and seen[c[3]] ~= c[4] then put(c[2], c[3], c[4]) end
-        show(g, c)
+        if seen[c[3]] ~= c[4] or c[2]:GetText():ToString() ~= c[4] then put(c[2], c[3], c[4]) end
     end
-    local ha = g.moved[row:GetAddress()]
-    if ha ~= nil then
-        g.moved[row:GetAddress()] = nil
-        pcall(function() row.Slot:SetHorizontalAlignment(ha) end)
-    end
+    unalign(g, row, r[3])
+    dim(g, row, hide)
 end
 
 local function lines(t, from, to) -- عربي الفقرة على أسطرها: ما زاد يُضم إلى الأخير
@@ -1551,8 +1584,7 @@ local function units(now)
                 g.dirty, groups[ga], ndirty = false, nil, ndirty - 1
                 for k in pairs(g.items) do rowOf[k], seen[k] = nil, nil end
             else
-                local typed = g.typed and now < g.typed
-                local rows, n, sig = groupRows(g, typed)
+                local rows, n, sig, typed = groupRows(g, ga)
                 if sig ~= g.sig then g.sig, g.since = sig, now end
                 local age, due, i, last = now - g.since, nil, 1, 0
                 for x = 1, n do
@@ -1590,12 +1622,12 @@ local function units(now)
                             wait = SETTLE
                         end
                         local t, a = known(s), nil
+                        if typed then
+                            a = lead(s)
+                            if a == s then wait = 0 end -- محفوظة، ولا جملة أطول تبدأ بها: اكتملت
+                        end
                         if hold(t and wait or math.max(wait, ASK)) then
-                            a = typed and lead(s)
-                            local at = a and lines(cache[a], i, math.huge)
-                            for x = i, j do
-                                if not (a and rows[x][4] and leadRow(g, rows[x], at(x))) then englishRow(g, rows[x]) end
-                            end
+                            for x = i, j do englishRow(g, rows[x], a) end
                         else
                             t = tr(s)
                             local at = t and t ~= s and lines(t, i, j)

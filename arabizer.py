@@ -50,7 +50,8 @@ PATCH_NOTES = [
         "إن انهارت أداة الترجمة أثناء اللعب داخل لعبة Unreal يعرف البرنامج ذلك ويوقفها لها، بدل أن تبدو الترجمة مفعّلة ولا تعمل",
         "ألعاب Unreal بالترجمة أثناء اللعب: كل نص يظهر بالعربية فور ترجمته، ولا ينتظر بقية نصوص الشاشة. والبرنامج أخف أثناء اللعب",
         "DRAGON QUEST VII Reimagined: الحوار يُترجم جملةً كاملة بعد أن تكتمل كتابته ويُعرض من اليمين. كانت كلماته تُترجم قطعاً ويظهر معكوساً",
-        "الحوار الذي تُرجم من قبل يظهر بالعربية من أول كلماته، ولا ينتظر أن تكمل اللعبة كتابته بالإنجليزية",
+        "الحوار الذي تُرجم من قبل لا يظهر بالإنجليزية أولاً: يظهر بالعربية لحظة اكتماله",
+        "DRAGON QUEST VII Reimagined: نص المقدمة يتوسط الشاشة، وكان أقرب إلى اليسار",
         "ألعاب Unreal بالترجمة أثناء اللعب: أُصلح سبب توقف مفاجئ («Fatal error!») عند الانتقال بين الشاشات",
         "لعبة مترجمة أثناء اللعب لم تعد تظهر «جديدة» في المكتبة بعد إعادة تعريبها",
         "صفحة اللعبة: مقطع العرض كان قد يملأ ذاكرة الجهاز حتى يثقل كله. أُصلح ذلك، وصار المقطع يتوقف وحده أثناء اللعب وحين تصغّر النافذة",
@@ -17415,9 +17416,10 @@ local function rowInfo(w)
         if q and q:IsValid() then
             local c = cls(q)
             if c:find("VerticalBox") then return { q, p, line } end
-            if (num(function() return q:GetChildrenCount() end) or 1) > 1 then
-                if p ~= w or c ~= "HorizontalBox" then return false end
+            if p == w and c == "HorizontalBox" then -- قد تُضاف بقية القطع إليه أثناء الكتابة
                 line = q
+            elseif (num(function() return q:GetChildrenCount() end) or 1) > 1 then
+                return false
             end
         else
             pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
@@ -17426,6 +17428,13 @@ local function rowInfo(w)
         p = q
     end
     return false
+end
+local function placed(w, r) -- هل ما زال في المكان الذي عرفناه؟
+    local ok, v = pcall(function()
+        return r[1]:IsValid() and r[2]:IsValid() and r[1]:GetChildIndex(r[2]) >= 0
+            and (not r[3] or (r[3]:IsValid() and r[3]:GetChildIndex(w) >= 0))
+    end)
+    return ok and v
 end
 -- كائن جديد في عنوان كائن حُذف: ما عُرف عن القديم لا يخصه
 local function forget(k)
@@ -17476,6 +17485,10 @@ local function fix(w)
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
     local old, r = src[k], rowOf[k]
     src[k], changed[k] = s, clock
+    if r and not placed(w, r) then -- اللعبة تعيد استعمال القطع في أسطر وصفحات أخرى
+        if groups[r[4]] then groups[r[4]].items[k] = nil end
+        r = nil
+    end
     if r == nil or (r == false and old ~= s) then -- قد يكون أُضيف إلى عمود بعد أن رأيناه
         local okr, v = pcall(rowInfo, w)
         r = okr and v or false
@@ -17485,22 +17498,13 @@ local function fix(w)
     if r then
         local g = groups[r[4]]
         if not g then
-            g = { vb = r[1], items = {}, moved = {}, hid = {} }
+            g = { vb = r[1], items = {}, moved = {}, dim = {}, text = {} }
             groups[r[4]] = g
         end
         if grew(k, old, s) then g.typed = clock + TYPED_FOR end
-        local new = not g.items[k]
         g.items[k] = { w, r[2], r[3] }
         g.next = 0
         if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
-        if new and r[3] then -- بقية قطع السطر تُعرف معه، لا في المراجعة الكاملة التالية
-            for i = 0, (num(function() return r[3]:GetChildrenCount() end) or 0) - 1 do
-                pcall(function()
-                    local c = r[3]:GetChildAt(i)
-                    if c:IsValid() and cls(c):find("TextBlock$") and rowOf[c:GetAddress()] == nil then fix(c) end
-                end)
-            end
-        end
         return true
     end
     if grew(k, old, s) then typing[k] = true end
@@ -17538,30 +17542,67 @@ local function lineText(parts, typed)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- السطر العربي يبدأ من يمين العمود. الصف كما صممته اللعبة (وسط، يمين) لا يُمس، ويعود كما كان مع نص لم يُترجم
-local RIGHT, COLLAPSED, SHOWN = 3, 1, 4
-local function toRight(g, row)
-    if g.moved[row:GetAddress()] then return end
+-- السطر العربي يبدأ من يمين العمود، أو يتوسطه إن وسّطت اللعبة سطرها. اللعبة توسّط بحشوة يسار تحسبها من عرض الإنجليزي
+-- ((العرض - السطر) / 2)، فالعربي الأقصر يبقى أقرب لليسار (مقدمة DRAGON QUEST VII): الحشوة تُزال والمحاذاة توسّطه.
+-- الصف الذي حاذته اللعبة نفسها (وسط، يمين) أو أزاحته لغير التوسيط لا يُمس.
+local CENTER, RIGHT = 2, 3
+local function boxWidth(p) -- عرض أقرب صندوق ثابت العرض
+    for _ = 1, 6 do
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if not q or not q:IsValid() then return nil end
+        local v = num(function() return q.WidthOverride end)
+        if v and v > 0 and q.bOverride_WidthOverride ~= false then return v end
+        p = q
+    end
+    return nil
+end
+local function align(g, row, s)
     pcall(function()
         local sl = row.Slot
         if not sl or not sl:IsValid() or cls(sl) ~= "VerticalBoxSlot" then return end
-        local ha = num(function() return sl.HorizontalAlignment end)
-        if ha ~= 0 and ha ~= 1 then return end
-        -- سطر أزاحته اللعبة عن أول العمود (وسّطته بحساب عرضه): ليس سطراً يبدأ من الحافة
-        if (num(function() return sl.Padding.Left end) or 0) > 0 then return end
-        if (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then return end
-        sl:SetHorizontalAlignment(RIGHT)
-        g.moved[row:GetAddress()] = ha
+        local a, ha = row:GetAddress(), num(function() return sl.HorizontalAlignment end)
+        local m = g.moved[a]
+        if not m and ha ~= 0 and ha ~= 1 then return end
+        local left, to = num(function() return sl.Padding.Left end) or 0, RIGHT
+        if left > 0 then
+            local box, w = boxWidth(g.vb), num(function() return row:GetDesiredSize().X end)
+            if not box or not w or math.abs(left - (box - w) / 2) > box * 0.03 then return end
+            g.centre = true
+        elseif (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then
+            return
+        end
+        if g.centre then to = CENTER end
+        if not m then m = { ha } g.moved[a] = m end
+        if left > 0 then
+            local d = sl.Padding
+            m[2], m[3] = { Left = left, Top = d.Top, Right = d.Right, Bottom = d.Bottom }, s
+            sl:SetPadding({ Left = 0, Top = d.Top, Right = d.Right, Bottom = d.Bottom })
+        end
+        if ha ~= to then sl:SetHorizontalAlignment(to) end
     end)
 end
--- ظهور قطعة: ما كانت عليه يُحفظ في g.hid[عنوانها] ويُعاد
-local function show(g, c, vis)
-    local k = c[3]
-    if vis == nil then
-        if g.hid[k] ~= nil then c[2]:SetVisibility(g.hid[k]) g.hid[k] = nil end
-    elseif (vis == COLLAPSED) == (c[2]:IsVisible() ~= false) then
-        if g.hid[k] == nil then g.hid[k] = c[2]:GetVisibility() end
-        c[2]:SetVisibility(vis)
+local function unalign(g, row, s)
+    local a = row:GetAddress()
+    local m = g.moved[a]
+    if not m then return end
+    g.moved[a] = nil
+    pcall(function()
+        row.Slot:SetHorizontalAlignment(m[1])
+        if m[2] and m[3] == s and row.Slot.Padding.Left == 0 then row.Slot:SetPadding(m[2]) end
+    end)
+end
+-- الجملة تُكتب الآن وعربيها محفوظ: السطر شفاف حتى تكتمل، فلا يظهر الإنجليزي ثم العربي. الشفافية وحدها: إخفاء القطع أو نقل
+-- النص بينها يختلط بما تخفيه اللعبة وتعيد استعماله. لا تطول: units تعود للسطر حين ينتهي وقته
+local function dim(g, row, on)
+    local a = row:GetAddress()
+    if on and not g.dim[a] then
+        local o = num(function() return row.RenderOpacity end) or 1
+        g.dim[a] = o
+        row:SetRenderOpacity(0)
+    elseif not on and g.dim[a] then
+        row:SetRenderOpacity(g.dim[a])
+        g.dim[a] = nil
     end
 end
 
@@ -17569,100 +17610,93 @@ end
 local BLANK = " "
 local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
 
--- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟، قطع فارغة أخفتها اللعبة }
-local function groupRows(g, typed)
-    local rows, at, n, sig = {}, {}, 0, {}
+-- الأصل الذي كتبته اللعبة في العنصر الآن: يُقرأ من العنصر نفسه، إلا ما كتبناه نحن
+local function original(w, k)
+    local t = w:GetText():ToString()
+    if ours[k] == t and src[k] then return src[k] end
+    if src[k] ~= t then src[k], changed[k] = t, clock end
+    seen[k] = t
+    return t
+end
+-- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟ }. قطع السطر المقطّع تُقرأ من
+-- اللعبة كل مرة: تُضاف وتُخفى ويُعاد استعمالها بين الصفحات، فما عُرف عنها قبل قليل قد لا يصح.
+local function groupRows(g, ga)
+    local rows, n, sig, boxes = {}, 0, {}, {}
     for k, it in pairs(g.items) do
-        local w, row = it[1], it[2]
-        if not w:IsValid() or not row:IsValid() then
-            g.items[k], g.hid[k] = nil, nil
-        else
-            local i = num(function() return g.vb:GetChildIndex(row) end)
-            local c = it[3] and (it[3]:IsValid() and num(function() return it[3]:GetChildIndex(w) end) or -1) or 0
-            local shown, there = true, true
-            pcall(function() there = row:IsVisible() ~= false end)
-            pcall(function() shown = g.hid[k] ~= nil or w:IsVisible() ~= false end)
-            if i and i >= 0 and c and c >= 0 and there and (shown or (it[3] and (src[k] or "") == "")) then
-                local r = at[i]
-                if not r then
-                    r = { i, {}, nil, it[3] ~= nil, {} }
-                    at[i], n = r, n + 1
-                    rows[n] = r
-                end
-                local l = r[shown and 2 or 5]
-                l[#l + 1] = { c, w, k, src[k] or "", row }
+        local w, row, line = it[1], it[2], it[3]
+        if not w:IsValid() or not placed(w, { g.vb, row, line }) then
+            g.items[k] = nil
+            if rowOf[k] and rowOf[k][4] == ga then rowOf[k], seen[k] = nil, nil end
+        elseif row:IsVisible() ~= false then
+            local a = row:GetAddress()
+            if line then
+                boxes[a] = it
+            elseif w:IsVisible() ~= false then
+                n = n + 1
+                rows[n] = { g.vb:GetChildIndex(row), { { 0, w, k, original(w, k), row } }, nil, false }
             end
+        end
+    end
+    for _, it in pairs(boxes) do
+        local row, line, parts = it[2], it[3], {}
+        for i = 0, line:GetChildrenCount() - 1 do
+            local c = line:GetChildAt(i)
+            if c:IsValid() and c:IsVisible() ~= false and cls(c):find("TextBlock$") then
+                local k = c:GetAddress()
+                parts[#parts + 1] = { i, c, k, original(c, k), row }
+                g.items[k] = { c, row, line }
+                rowOf[k] = { g.vb, row, line, ga }
+            end
+        end
+        if #parts > 0 then
+            n = n + 1
+            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true }
         end
     end
     table.sort(rows, function(a, b) return a[1] < b[1] end)
     for x = 1, n do
         local r, t = rows[x], {}
-        table.sort(r[2], function(a, b) return a[1] < b[1] end)
         for y, c in ipairs(r[2]) do t[y] = c[4] end
         sig[x] = table.concat(t, "\t")
+        -- الكتابة تُعرف من السطر كله: حرفها ينتقل من قطعة إلى قطعة
+        local whole, key = table.concat(t), r[2][1][5]:GetAddress()
+        if g.text[key] ~= whole then
+            if grew(key, g.text[key], whole) then g.typed = clock + TYPED_FOR end
+            g.text[key] = whole
+        end
+    end
+    local typed = g.typed and clock < g.typed
+    for x = 1, n do
+        local r = rows[x]
         if r[4] then r[3] = lineText(r[2], typed) else r[3] = r[2][1][4] end
     end
-    return rows, n, table.concat(sig, "\n")
-end
-
-local function shapeOf(r) -- ترتيب الجملة المقطّعة كما وضعته اللعبة، قبل أن نغيّره
-    local c = r[4] and r[2][1]
-    if c and nshapes[2] < 60 then pcall(layout, c[2], r[3] or c[4], 2) end
+    return rows, n, table.concat(sig, "\n"), typed
 end
 
 -- الجملة اكتملت: عربي السطر في أول قطعة فيها نص، والبقية فارغة
 local function putRow(g, r, t)
-    local first = true
-    if r[4] and not g.moved[r[2][1][5]:GetAddress()] then shapeOf(r) toRight(g, r[2][1][5]) end
+    local first, row = true, r[2][1][5]
+    if r[4] then
+        pcall(layout, r[2][1][2], r[3], 2) -- كما وضعته اللعبة، قبل أن نغيّره
+        align(g, row, r[3])
+    end
     for _, c in ipairs(r[2]) do
         local x = c[4] ~= "" and BLANK or ""
         if first and (c[4] ~= "" or not r[4]) then first, x = false, t ~= "" and t or BLANK end
         if seen[c[3]] ~= x then put(c[2], c[3], x) end
-        show(g, c)
     end
-end
-
--- الجملة تُكتب الآن وعربيها محفوظ: القطع التي تكتب فيها اللعبة تُخفى (كتابتها فوق نصنا مع كل حرف تجعله يومض)، والعربي في
--- قطعة لا تكتب فيها الآن. يعيد false إن لم توجد: ننتظر النهاية.
-local function leadRow(g, r, t)
-    local host = nil
-    for _, l in ipairs({ r[2], r[5] }) do
-        for _, c in ipairs(l) do
-            if c[4] == "" and (host == nil or ours[c[3]] == seen[c[3]] and seen[c[3]] ~= "") then host = c end
-        end
-    end
-    if not host then
-        for _, c in ipairs(r[2]) do
-            if clock - (changed[c[3]] or 0) > 0.1 then host = c break end
-        end
-    end
-    if not host then return false end
-    if not g.moved[host[5]:GetAddress()] then shapeOf(r) toRight(g, host[5]) end
-    t = t ~= "" and t or BLANK
-    for _, c in ipairs(r[2]) do
-        if c ~= host then
-            show(g, c, COLLAPSED)
-            if c[4] == "" and seen[c[3]] ~= "" then put(c[2], c[3], "") end
-        end
-    end
-    if seen[host[3]] ~= t then put(host[2], host[3], t) heat(host[2], host[3]) end -- قد تفرغها اللعبة مع كل حرف
-    show(g, host, SHOWN)
-    return true
+    dim(g, row, false)
 end
 
 -- نص لم يُترجم: السطر المقطّع يعود كما كتبته اللعبة
-local function englishRow(g, r)
-    if not r[4] or not r[2][1] then return end
+local function englishRow(g, r, hide)
+    if not r[4] then return end
     local row = r[2][1][5]
     for _, c in ipairs(r[2]) do
-        if ours[c[3]] ~= nil and seen[c[3]] == ours[c[3]] and seen[c[3]] ~= c[4] then put(c[2], c[3], c[4]) end
-        show(g, c)
+        if seen[c[3]] ~= c[4] or c[2]:GetText():ToString() ~= c[4] then put(c[2], c[3], c[4]) end
     end
-    local ha = g.moved[row:GetAddress()]
-    if ha ~= nil then
-        g.moved[row:GetAddress()] = nil
-        pcall(function() row.Slot:SetHorizontalAlignment(ha) end)
-    end
+    unalign(g, row, r[3])
+    dim(g, row, hide)
 end
 
 local function lines(t, from, to) -- عربي الفقرة على أسطرها: ما زاد يُضم إلى الأخير
@@ -17684,8 +17718,7 @@ local function units(now)
                 g.dirty, groups[ga], ndirty = false, nil, ndirty - 1
                 for k in pairs(g.items) do rowOf[k], seen[k] = nil, nil end
             else
-                local typed = g.typed and now < g.typed
-                local rows, n, sig = groupRows(g, typed)
+                local rows, n, sig, typed = groupRows(g, ga)
                 if sig ~= g.sig then g.sig, g.since = sig, now end
                 local age, due, i, last = now - g.since, nil, 1, 0
                 for x = 1, n do
@@ -17723,12 +17756,12 @@ local function units(now)
                             wait = SETTLE
                         end
                         local t, a = known(s), nil
+                        if typed then
+                            a = lead(s)
+                            if a == s then wait = 0 end -- محفوظة، ولا جملة أطول تبدأ بها: اكتملت
+                        end
                         if hold(t and wait or math.max(wait, ASK)) then
-                            a = typed and lead(s)
-                            local at = a and lines(cache[a], i, math.huge)
-                            for x = i, j do
-                                if not (a and rows[x][4] and leadRow(g, rows[x], at(x))) then englishRow(g, rows[x]) end
-                            end
+                            for x = i, j do englishRow(g, rows[x], a) end
                         else
                             t = tr(s)
                             local at = t and t ~= s and lines(t, i, j)
@@ -66622,7 +66655,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 625), ('core/telemetry.py', 908), ('core/safe_archive.py', 1181), ('core/arabic_text.py', 1328), ('engines/formats_basic.py', 1809), ('engines/renpy_qsp_formats.py', 2333), ('engines/rgss_formats.py', 3073), ('engines/twine_tyrano_godot_formats.py', 4288), ('engines/more_engines.py', 4677), ('engines/web_story.py', 5482), ('engines/gamemaker.py', 5707), ('engines/system4.py', 6287), ('engines/electron_js.py', 6726), ('engines/pgmmv.py', 7212), ('translation/translator.py', 7552), ('engines/presets_detect.py', 8605), ('engines/html_unreal_wolf.py', 9129), ('engines/wolf_archive3.py', 10888), ('engines/godot_kirikiri.py', 11028), ('engines/artemis.py', 11886), ('engines/libgdx_java.py', 12212), ('platform/install_patches.py', 12899), ('engines/unity_infile.py', 14144), ('engines/fonts_live_hooks.py', 16135), ('engines/ue4ss_vtable_427.py', 18646), ('engines/ue4ss_compat.py', 19288), ('engines/ue_live_fonts.py', 19536), ('engines/ue_live_edit.py', 19794), ('engines/renpy_runtime.py', 20053), ('engines/renpy_web.py', 21139), ('translation/original_mode.py', 21243), ('translation/names_live_server.py', 21422), ('translation/controller.py', 22184), ('library/library.py', 23294), ('library/covers_sgdb.py', 24317), ('library/youtube.py', 25471), ('library/versions_discovery.py', 25613), ('library/stores.py', 26213), ('library/steam_agent.py', 27464), ('library/storage.py', 27739), ('library/downloads.py', 27931), ('library/steam_app.py', 28591), ('library/steamcmd.py', 28632), ('library/dl_engine.py', 28952), ('library/game_versions.py', 29387), ('library/shops.py', 29565), ('runners/wine_nwjs.py', 30142), ('runners/rpgm_plugin_names.py', 31148), ('runners/wine_packages.py', 31255), ('runners/graphics.py', 31743), ('runners/wine_base.py', 31912), ('runners/steam_windows.py', 32030), ('runners/steam_library.py', 32780), ('runners/steam_verify.py', 32895), ('runners/steam_session.py', 32971), ('runners/steam_quiet.py', 33253), ('runners/steam_exit.py', 33298), ('runners/steam_offline.py', 33380), ('runners/steam_cloud.py', 33456), ('runners/steam_settings.py', 33550), ('library/steam_profile.py', 33778), ('library/steam_local.py', 33959), ('library/install_options.py', 34115), ('library/steam_uninstall.py', 34335), ('runners/qsp_mkxp.py', 34427), ('runners/godot_runner.py', 35774), ('runners/love_nw_runner.py', 35916), ('runners/electron_runner.py', 36097), ('support/reports.py', 36263), ('support/fd_watch.py', 37078), ('launch/plan.py', 37166), ('launch/needs.py', 37390), ('launch/session.py', 37448), ('launch/profile.py', 37522), ('launch/fallback.py', 37635), ('engines/renpy_sdk_xunity.py', 37673), ('translation/arabize_game.py', 38125), ('screen/screen_core.py', 38620), ('ui/cli.py', 40841), ('ui/tk_gui.py', 40911), ('ui/design_tokens.py', 41476), ('ui/nav_map.py', 41525), ('ui/qt_config.py', 41556), ('ui/qt_start.py', 42106), ('ui/widgets_basic.py', 42295), ('ui/widgets_pages.py', 44378), ('ui/widgets_dl.py', 46333), ('ui/widgets_steam.py', 46425), ('bigscreen/big_shelf.py', 46583), ('ui/screen_overlay.py', 46901), ('ui/web_portal.py', 47760), ('ui/main_window.py', 47811), ('bigscreen/main_bigscreen.py', 48165), ('ui/main_library.py', 48307), ('ui/main_lib_owned.py', 49135), ('ui/main_game_page.py', 49179), ('ui/main_game_sections.py', 49860), ('ui/main_game_layouts.py', 50159), ('ui/main_game_settings.py', 50374), ('ui/main_game_quality.py', 50485), ('ui/main_operations.py', 50650), ('ui/main_downloads.py', 52017), ('ui/main_dl_library.py', 52731), ('ui/main_dl_app.py', 52914), ('ui/main_game_update.py', 53001), ('ui/main_play.py', 53254), ('ui/main_steam.py', 54230), ('ui/main_steam_settings.py', 54380), ('ui/main_steam_card.py', 54599), ('ui/main_steam_chat.py', 54993), ('ui/main_steam_exit.py', 55078), ('ui/main_steam_game.py', 55115), ('ui/launch_panel.py', 55435), ('ui/main_screen.py', 55524), ('update/main_update.py', 56205), ('ui/main_accounts_media.py', 56333), ('ui/main_stores.py', 57119), ('ui/main_shops.py', 58378), ('ui/main_shop_game.py', 58867), ('ui/install_dialog.py', 59046), ('ui/main_web.py', 59319), ('ui/main_pages.py', 59588), ('ui/main_dialogs.py', 60710), ('ui/main_settings_extra.py', 60756), ('ui/main_nav.py', 61320), ('ui/main_jobs.py', 61571), ('ui/main_editor.py', 62381), ('ui/main_shared.py', 62759), ('bigscreen/gamepad.py', 63074), ('ui/qt_run.py', 64302), ('update/runtime_update.py', 64484), ('update/web_helper.py', 64791), ('update/steam_chat.py', 65330), ('update/sync.py', 65518), ('library/shared_library.py', 65748), ('update/icons.py', 66164), ('update/launch.py', 66626)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 626), ('core/telemetry.py', 909), ('core/safe_archive.py', 1182), ('core/arabic_text.py', 1329), ('engines/formats_basic.py', 1810), ('engines/renpy_qsp_formats.py', 2334), ('engines/rgss_formats.py', 3074), ('engines/twine_tyrano_godot_formats.py', 4289), ('engines/more_engines.py', 4678), ('engines/web_story.py', 5483), ('engines/gamemaker.py', 5708), ('engines/system4.py', 6288), ('engines/electron_js.py', 6727), ('engines/pgmmv.py', 7213), ('translation/translator.py', 7553), ('engines/presets_detect.py', 8606), ('engines/html_unreal_wolf.py', 9130), ('engines/wolf_archive3.py', 10889), ('engines/godot_kirikiri.py', 11029), ('engines/artemis.py', 11887), ('engines/libgdx_java.py', 12213), ('platform/install_patches.py', 12900), ('engines/unity_infile.py', 14145), ('engines/fonts_live_hooks.py', 16136), ('engines/ue4ss_vtable_427.py', 18679), ('engines/ue4ss_compat.py', 19321), ('engines/ue_live_fonts.py', 19569), ('engines/ue_live_edit.py', 19827), ('engines/renpy_runtime.py', 20086), ('engines/renpy_web.py', 21172), ('translation/original_mode.py', 21276), ('translation/names_live_server.py', 21455), ('translation/controller.py', 22217), ('library/library.py', 23327), ('library/covers_sgdb.py', 24350), ('library/youtube.py', 25504), ('library/versions_discovery.py', 25646), ('library/stores.py', 26246), ('library/steam_agent.py', 27497), ('library/storage.py', 27772), ('library/downloads.py', 27964), ('library/steam_app.py', 28624), ('library/steamcmd.py', 28665), ('library/dl_engine.py', 28985), ('library/game_versions.py', 29420), ('library/shops.py', 29598), ('runners/wine_nwjs.py', 30175), ('runners/rpgm_plugin_names.py', 31181), ('runners/wine_packages.py', 31288), ('runners/graphics.py', 31776), ('runners/wine_base.py', 31945), ('runners/steam_windows.py', 32063), ('runners/steam_library.py', 32813), ('runners/steam_verify.py', 32928), ('runners/steam_session.py', 33004), ('runners/steam_quiet.py', 33286), ('runners/steam_exit.py', 33331), ('runners/steam_offline.py', 33413), ('runners/steam_cloud.py', 33489), ('runners/steam_settings.py', 33583), ('library/steam_profile.py', 33811), ('library/steam_local.py', 33992), ('library/install_options.py', 34148), ('library/steam_uninstall.py', 34368), ('runners/qsp_mkxp.py', 34460), ('runners/godot_runner.py', 35807), ('runners/love_nw_runner.py', 35949), ('runners/electron_runner.py', 36130), ('support/reports.py', 36296), ('support/fd_watch.py', 37111), ('launch/plan.py', 37199), ('launch/needs.py', 37423), ('launch/session.py', 37481), ('launch/profile.py', 37555), ('launch/fallback.py', 37668), ('engines/renpy_sdk_xunity.py', 37706), ('translation/arabize_game.py', 38158), ('screen/screen_core.py', 38653), ('ui/cli.py', 40874), ('ui/tk_gui.py', 40944), ('ui/design_tokens.py', 41509), ('ui/nav_map.py', 41558), ('ui/qt_config.py', 41589), ('ui/qt_start.py', 42139), ('ui/widgets_basic.py', 42328), ('ui/widgets_pages.py', 44411), ('ui/widgets_dl.py', 46366), ('ui/widgets_steam.py', 46458), ('bigscreen/big_shelf.py', 46616), ('ui/screen_overlay.py', 46934), ('ui/web_portal.py', 47793), ('ui/main_window.py', 47844), ('bigscreen/main_bigscreen.py', 48198), ('ui/main_library.py', 48340), ('ui/main_lib_owned.py', 49168), ('ui/main_game_page.py', 49212), ('ui/main_game_sections.py', 49893), ('ui/main_game_layouts.py', 50192), ('ui/main_game_settings.py', 50407), ('ui/main_game_quality.py', 50518), ('ui/main_operations.py', 50683), ('ui/main_downloads.py', 52050), ('ui/main_dl_library.py', 52764), ('ui/main_dl_app.py', 52947), ('ui/main_game_update.py', 53034), ('ui/main_play.py', 53287), ('ui/main_steam.py', 54263), ('ui/main_steam_settings.py', 54413), ('ui/main_steam_card.py', 54632), ('ui/main_steam_chat.py', 55026), ('ui/main_steam_exit.py', 55111), ('ui/main_steam_game.py', 55148), ('ui/launch_panel.py', 55468), ('ui/main_screen.py', 55557), ('update/main_update.py', 56238), ('ui/main_accounts_media.py', 56366), ('ui/main_stores.py', 57152), ('ui/main_shops.py', 58411), ('ui/main_shop_game.py', 58900), ('ui/install_dialog.py', 59079), ('ui/main_web.py', 59352), ('ui/main_pages.py', 59621), ('ui/main_dialogs.py', 60743), ('ui/main_settings_extra.py', 60789), ('ui/main_nav.py', 61353), ('ui/main_jobs.py', 61604), ('ui/main_editor.py', 62414), ('ui/main_shared.py', 62792), ('bigscreen/gamepad.py', 63107), ('ui/qt_run.py', 64335), ('update/runtime_update.py', 64517), ('update/web_helper.py', 64824), ('update/steam_chat.py', 65363), ('update/sync.py', 65551), ('library/shared_library.py', 65781), ('update/icons.py', 66197), ('update/launch.py', 66659)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
