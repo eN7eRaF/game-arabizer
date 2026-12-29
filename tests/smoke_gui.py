@@ -3296,7 +3296,10 @@ def drive():
         def line_px(x):
             return ln.grab().toImage().pixelColor(x, 2).name()
         ln.setValue(40)
-        yield 900
+        for _ in range(50):  # نحو 36 خطوة من مؤقّت 16 جزءاً من الألف: جهاز بطيء (ماك GitHub) يحتاج أكثر من ثانية
+            yield 100
+            if not ln._tm.isActive():
+                break
         assert (line_px(190), line_px(10)) == ("#e0bc72", "#2e2f32"), "الخط لا يمتلئ من اليمين: %s %s" % (
             line_px(190), line_px(10))
         assert not ln._tm.isActive(), "مؤقّت الخط يعمل بلا حركة"
