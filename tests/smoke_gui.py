@@ -1444,6 +1444,16 @@ def drive():
             shot(w.steam_dlg, "steam-friends")
             _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
             assert [b_.accessibleName() for b_ in _fr][2] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
+            _open, _urls, _has = QtGui.QDesktopServices.openUrl, [], app_mod.store_launcher_present
+            try:  # المحادثة في تطبيق ستيم، والمتصفح فقط إن لم يفتحها
+                app_mod.store_launcher_present = lambda k_: True
+                QtGui.QDesktopServices.openUrl = lambda u_: _urls.append(u_.toString()) or len(_urls) > 1
+                _fr[0].click()
+                assert [u_.split(":")[0] for u_ in _urls] == ["steam", "https"], _urls
+                _fr[0].click()
+                assert len(_urls) == 3 and _urls[2].startswith("steam://friends/message/7656"), _urls
+            finally:
+                QtGui.QDesktopServices.openUrl, app_mod.store_launcher_present = _open, _has
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()

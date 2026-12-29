@@ -151,7 +151,6 @@ try:  # مراقب التجمّد: نبضة من الواجهة، وخيط يس�
     ui_freeze_watch(_ui_hb, threading.main_thread().ident)
     fd_limit_raise()
     fd_watch()
-    steam_dock_watch()
 except Exception:  # noqa
     pass
 # تنظيف الذاكرة الدوري في خيط الواجهة وحده: حين يعمل داخل خيط خلفي قد يحذف عناصر Qt من غير خيطها فيُغلق البرنامج

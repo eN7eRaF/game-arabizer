@@ -334,6 +334,14 @@ def steam_account_swap(self):
     self.store_link_dialog("steam")
 
 
+def steam_chat_open(self, sid):
+    """محادثة صديق في تطبيق ستيم، وفي المتصفح إن لم يكن التطبيق مثبتاً (مجلده قد يبقى بعد حذفه: لا أحد يفتح الرابط)."""
+    for u in steam_chat_urls(sid):
+        if QtGui.QDesktopServices.openUrl(QtCore.QUrl(u)):
+            return u
+    return None
+
+
 def steam_friends_dialog(self):
     """قائمة الأصدقاء: من يلعب أولاً ثم المتصلون. الضغط على صديق يفتح محادثته في ستيم."""
     fr = steam_profile_cached().get("friends") or []
@@ -360,8 +368,7 @@ def steam_friends_dialog(self):
     rows, want = [], []
     for f in fr:
         st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
-        b = button("", "cardRow", lambda s=f["sid"]: self.open_url("https://steamcommunity.com/chat/friend/%d" % (
-            int(s) - 76561197960265728)), "افتح المحادثة في ستيم")
+        b = button("", "cardRow", lambda s=f["sid"]: self.steam_chat_open(s), "افتح المحادثة في ستيم")
         b.setAccessibleName("%s، %s" % (f["name"], st))
         b.setMinimumHeight(48)
         h = QtWidgets.QHBoxLayout(b)

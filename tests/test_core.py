@@ -9792,33 +9792,6 @@ class SteamOffline(unittest.TestCase):
         self.assertEqual(self.shut, ["all"])  # بعده تُعدَّل مكتبة ستيم: ينتظر كل بيئته
 
 
-class SteamDock(unittest.TestCase):
-    def test_only_steam_processes_lose_their_icon(self):
-        ps = ('  11 C:\\Program Files (x86)\\Steam\\steam.exe -silent\n  12 C:\\Program Files (x86)\\Steam\\bin\\cef\\steamwebhelper.exe -x "a"\n'
-              '  13 Z:\\Games\\steamapps\\common\\Digimon Survive\\DigimonSurvive.exe\n  14 /Applications/Steam.app/Contents/MacOS/steam_osx\n'
-              '  15 grep steam.exe.log\n 16 "C:\\Program Files (x86)\\Steam\\steam.exe" -x\n')
-        self.assertEqual(APP._steam_ui_pids(ps), {11, 12, 16})
-        row = ' 1) "%s" ASN:0x0-0x1: \n    bundleID=[ NULL ]\n    executable path="/x/wine"\n    pid = %d type="%s" flavor=3 Version="?"\n'
-        kind = {11: "Foreground", 12: "UIElement", 13: "Foreground", 14: "Foreground"}
-        calls = []
-
-        def run(a, **k):
-            calls.append(a)
-            if a[1] == "setinfo":
-                kind[int(a[3].split("=")[1])] = a[4].split("=")[1]
-            out = ps if a[0].endswith("ps") else "".join(row % ("wine", p, t) for p, t in kind.items())
-            return types.SimpleNamespace(stdout=out)
-        with mock.patch.object(APP.sys, "platform", "darwin"), mock.patch("subprocess.run", run), \
-                mock.patch.object(APP, "steamwin_logged_in", lambda: "7"):
-            self.assertEqual(APP.steam_dock_hide(), 1)
-            self.assertEqual([c[3] for c in calls if c[1] == "setinfo"], ["pid=11"])
-            self.assertEqual((kind[13], kind[14]), ("Foreground", "Foreground"))
-            self.assertEqual(APP.steam_dock_hide(), 0)
-            with mock.patch.object(APP, "steamwin_logged_in", lambda: ""):  # نافذة الدخول
-                del calls[:]
-                self.assertEqual((APP.steam_dock_hide(), calls), (0, []))
-
-
 class SteamSettings(unittest.TestCase):
     """خيارات ستيم من برنامجنا. الملفات بشكلها على جهاز المستخدم ‎(2026-12-29)‎."""
     CONF = ('"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
@@ -11928,6 +11901,16 @@ class NavSections(unittest.TestCase):
                     if '"العمليات"' in code or "العمليات ←" in code:
                         bad.append("%s:%d" % (f, n))
         self.assertEqual(bad, [])
+
+
+class SteamChat(unittest.TestCase):
+    def test_friend_chat_opens_in_the_steam_app(self):
+        """طلب المستخدم 2026-12-29: المحادثة تفتح في تطبيق ستيم نفسه على كل نظام، لا في صفحة المتصفح."""
+        sid, web = "76561198138123739", "https://steamcommunity.com/chat/friend/177858011"
+        with mock.patch.object(APP, "store_launcher_present", lambda k: k == "steam"):
+            self.assertEqual(APP.steam_chat_urls(sid), ["steam://friends/message/" + sid, web])
+        with mock.patch.object(APP, "store_launcher_present", lambda k: False):
+            self.assertEqual(APP.steam_chat_urls(sid), [web])
 
 
 class SteamProfile(unittest.TestCase):

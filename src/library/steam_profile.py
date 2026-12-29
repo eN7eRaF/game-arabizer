@@ -127,6 +127,13 @@ def steam_friends_sorted(fr):
     return sorted(fr, key=lambda f: (0 if f["game"] else 1 if f["state"] else 2, f["name"].lower()))
 
 
+def steam_chat_urls(sid):
+    """روابط محادثة صديق بالترتيب: تطبيق ستيم نفسه (الرابط واحد على كل الأنظمة، ويفتح ستيم إن كان مغلقاً)، ثم المتصفح
+    لمن ليس عنده التطبيق. ستيم ويندوز المخفي على الماك لا يستقبل هذه الروابط."""
+    web = "https://steamcommunity.com/chat/friend/%d" % (int(sid) - 76561197960265728)
+    return (["steam://friends/message/%s" % sid] if store_launcher_present("steam") else []) + [web]
+
+
 def steam_friends_online(p):
     return [f for f in p.get("friends") or [] if f["state"] or f["game"]]
 
