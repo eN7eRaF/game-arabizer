@@ -56,6 +56,8 @@ runners/steam_windows.py
 runners/steam_library.py
 runners/steam_verify.py
 runners/steam_session.py
+runners/steam_quiet.py
+runners/steam_exit.py
 runners/steam_offline.py
 runners/steam_cloud.py
 runners/steam_settings.py
@@ -108,6 +110,8 @@ ui/main_play.py
 ui/main_steam.py
 ui/main_steam_settings.py
 ui/main_steam_card.py
+ui/main_steam_chat.py
+ui/main_steam_exit.py
 ui/main_steam_game.py
 ui/launch_panel.py
 ui/main_screen.py
@@ -129,6 +133,7 @@ bigscreen/gamepad.py
 ui/qt_run.py
 update/runtime_update.py
 update/web_helper.py
+update/steam_chat.py
 update/sync.py
 library/shared_library.py
 update/icons.py

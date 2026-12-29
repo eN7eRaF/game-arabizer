@@ -166,20 +166,23 @@ def steam_face(self, f):
 
 
 def steam_state_paint(self):
-    """شارة الظهور وزر الرأس: الحالة التي اخترتها، وتنبيه إن كان ستيم مغلقاً (فلا يراك أحد متصلاً)."""
+    """شارة الظهور وزر الرأس: الحالة التي اخترتها، وتنبيه إن كانت الدردشة مغلقة (فلا يراك أحد متصلاً)."""
     c, key, ses = self.steam_card, steam_persona(), self.steam_ses
     here = steam_persona_here()
     c.state.setVisible(here)
-    live = ses == "ready"
+    live = getattr(self, "steam_chat_state", "") == "ready"
     name = STEAM_PERSONA.get(key, (0, "حالة الظهور"))[1]
     dot = {"online": "ok", "away": "warn"}.get(key, "muted") if live else "muted"
     c.state.setText(" " + name)
     c.state.setIcon(dot_icon(colors[dot]))
     c.pic.set_ring(dot if here else "muted")
-    self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
-    c.note.setText("" if live or not here or not ses else
-                   "ستيم مغلق الآن، فتظهر لأصدقائك غير متصل. يبدأ بحالة «%s»." % name if ses == "stopped" else
-                   STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES.get(ses, "") + "…")
+    self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "غير متصل بالدردشة") if here else ""))
+    c.note.setText("" if not here or not ses else
+                   STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES[ses] + "…" if ses in ("starting", "connecting") else
+                   "تتصل بأصدقائك…" if self.steam_chat_running() and not getattr(self, "steam_chat_state", "") else
+                   "تظهر لأصدقائك غير متصل حتى تفتح الدردشة." if not live else
+                   # دردشة ستيم تتجاهل NotifyOneOnOneChatRequested وأنت غير مرئي (قُرئ من كودها)
+                   "«غير مرئي»: تصلك الرسائل، ولا تصلك المكالمات." if key == "invisible" else "")
     c.note.setVisible(bool(c.note.text()))
 
 
@@ -209,7 +212,7 @@ def steam_card_tick(self):
 
     def job():
         try:
-            ses = steamwin_session()[0]
+            ses = steamwin_session()[0] if steamwin_installed() else "none"
         except Exception as ex:  # noqa
             _diag("steam card session: %r" % ex)
             ses = ""
@@ -260,8 +263,9 @@ def steam_persona_menu(self, at=None):
             a = m.addAction(t, lambda k=k: self.steam_persona_pick(k))
             a.setCheckable(True)
             a.setChecked(k == cur)
+        m.addSeparator()
+        m.addAction("افتح الدردشة", lambda: self.steam_chat_open())
         if self.steam_ses == "stopped":
-            m.addSeparator()
             m.addAction("شغّل ستيم في الخلفية", self.steam_card_start)
     else:
         m.addAction("حدّث بيانات الحساب", lambda: self.steam_card_fetch(True))
@@ -270,23 +274,12 @@ def steam_persona_menu(self, at=None):
 
 
 def steam_persona_pick(self, key):
-    self.steam_card.state.setText(" جارٍ التغيير…")
-    def job():
-        err = ""
-        try:
-            now = steam_persona_set(key)
-        except Exception as ex:  # noqa
-            now, err = False, friendly_error(ex)
-
-        def done():
-            self.steam_state_paint()
-            t = STEAM_PERSONA[key][1]
-            if err:
-                self.toast("حالة الظهور", "تعذر تغييرها: " + err, tone="warn")
-            elif not now:
-                self.toast("حالة الظهور: " + t, "ستيم مغلق الآن. يبدأ بهذه الحالة حين يعمل.", tone="info")
-        self.bridge.ui.emit(done)
-    threading.Thread(target=job, daemon=True).start()
+    steam_persona_set(key)
+    if self.steam_chat_running():
+        self.web_send(self.steam_chat_proc, cmd="persona", value=STEAM_PERSONA[key][0])
+    else:
+        self.steam_chat_background()
+    self.steam_state_paint()
 
 
 def steam_card_start(self):
@@ -334,16 +327,8 @@ def steam_account_swap(self):
     self.store_link_dialog("steam")
 
 
-def steam_chat_open(self, sid):
-    """محادثة صديق في تطبيق ستيم، وفي المتصفح إن لم يكن التطبيق مثبتاً (مجلده قد يبقى بعد حذفه: لا أحد يفتح الرابط)."""
-    for u in steam_chat_urls(sid):
-        if QtGui.QDesktopServices.openUrl(QtCore.QUrl(u)):
-            return u
-    return None
-
-
 def steam_friends_dialog(self):
-    """قائمة الأصدقاء: من يلعب أولاً ثم المتصلون. الضغط على صديق يفتح محادثته في ستيم."""
+    """قائمة الأصدقاء: من يلعب أولاً ثم المتصلون. الضغط على صديق يفتح محادثته."""
     fr = steam_profile_cached().get("friends") or []
     d = self.steam_dlg = QtWidgets.QDialog(self)
     d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -368,7 +353,7 @@ def steam_friends_dialog(self):
     rows, want = [], []
     for f in fr:
         st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
-        b = button("", "cardRow", lambda s=f["sid"]: self.steam_chat_open(s), "افتح المحادثة في ستيم")
+        b = button("", "cardRow", lambda s=f["sid"]: (d.accept(), self.steam_chat_open(s)), "افتح المحادثة")
         b.setAccessibleName("%s، %s" % (f["name"], st))
         b.setMinimumHeight(48)
         h = QtWidgets.QHBoxLayout(b)

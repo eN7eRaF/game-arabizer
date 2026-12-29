@@ -1,10 +1,10 @@
 # @arabizer-part indent=8
 # ================= الدخول من الموقع الرسمي + متجر F95zone (المتصفح في عملية مستقلة) =================
-def web_ready(self):
-    """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل."""
+def web_ready(self, ask=True):
+    """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل. ask=False: بلا سؤال."""
     if web_engine_installed():
         return True
-    if QtWidgets.QMessageBox.question(
+    if not ask or QtWidgets.QMessageBox.question(
             self, "المتصفح المدمج",
             "صفحات الدخول الرسمية ومتجر F95zone تُفتح بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
             "تثبيتها الآن؟ سيُعاد تشغيل البرنامج بعدها.") != QtWidgets.QMessageBox.StandardButton.Yes:
@@ -14,7 +14,7 @@ def web_ready(self):
     return False
 
 
-def web_spawn(self, args, on_event, on_exit, safe=False):
+def web_spawn(self, args, on_event, on_exit, safe=False, flag="--web"):
     """يشغّل نافذة المتصفح في عملية مستقلة (انهيارها لا يُسقط البرنامج). on_event(dict) لكل سطر JSON."""
     pr = QtCore.QProcess(self)
     env = QtCore.QProcessEnvironment()
@@ -62,7 +62,7 @@ def web_spawn(self, args, on_event, on_exit, safe=False):
     pr.readyReadStandardError.connect(err)
     pr.finished.connect(fin)
     script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
-    pr.start(sys.executable, [script, "--web", json.dumps(args, ensure_ascii=False)])
+    pr.start(sys.executable, [script, flag, json.dumps(args, ensure_ascii=False)])
     return pr
 
 

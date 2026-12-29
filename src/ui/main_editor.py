@@ -351,10 +351,14 @@ def closeEvent(self, e):
                                            | QtWidgets.QMessageBox.StandardButton.No
                                            | QtWidgets.QMessageBox.StandardButton.Cancel)
         if r == QtWidgets.QMessageBox.StandardButton.Cancel:
+            self.restarting = False
             e.ignore()
             return
         if r == QtWidgets.QMessageBox.StandardButton.Yes:
             self.save_to_game()
+    if self.steam_keeps_app():
+        e.ignore()
+        return
     self.stop.set()
     try:
         if getattr(self, "screen", None) is not None:

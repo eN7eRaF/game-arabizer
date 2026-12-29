@@ -1,7 +1,6 @@
 # @arabizer-part indent=0
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
-# الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
-# ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
+# الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور تطبقها نافذة الدردشة (update/steam_chat.py).
 # ما تقبله واجهة ستيم الحالية (steamui: friends/status/…). «مشغول» (busy) أُلغي منها: الأمر يُهمل بلا أثر
 STEAM_PERSONA = {"online": (1, "متصل"), "away": (3, "بعيد"), "invisible": (7, "غير مرئي")}
 STEAM_FRIEND_STATES = {0: "غير متصل", 1: "متصل", 2: "مشغول", 3: "بعيد", 4: "غفوة", 5: "متصل", 6: "متصل"}
@@ -141,19 +140,19 @@ def steam_profile_numbers(p, now=None):
             "friends": "%d / %d" % (len(steam_friends_online(p)), len(fr)) if fr is not None else "—"}
 
 
-# ---------- حالة الظهور (ستيم لويندوز المخفي) ----------
+# ---------- حالة الظهور ----------
 def _steam_persona_rx():
     acc = os.path.basename(os.path.dirname(os.path.dirname(_steamwin_localconfig())))
     return re.compile(r'("FriendStoreLocalPrefs_%s"\s+"[^\n]*?\\"ePersonaState\\":)(\d+)' % re.escape(acc))
 
 
 def steam_persona_here():
-    """هل يملك البرنامج حالة الظهور؟ (ستيم لويندوز مثبت وداخل بحسابك)"""
-    return steamwin_installed() and bool(steamwin_logged_in())
+    """هل يملك البرنامج حالة الظهور؟ نعم لكل حساب مربوط: الدردشة نافذة من البرنامج على كل الأنظمة."""
+    return bool(store_account("steam"))
 
 
 def steam_persona():
-    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / away / invisible، أو "" إن لم تُعرف."""
+    """الحالة التي سيظهر بها حسابك في الدردشة: online / away / invisible، أو "" إن لم تُعرف."""
     want = load_cfg().get("steam_persona")
     if want in STEAM_PERSONA:
         return want
@@ -165,25 +164,6 @@ def steam_persona():
     return next((k for k, (n, _t) in STEAM_PERSONA.items() if m and n == int(m.group(2))), "")
 
 
-def steam_persona_write(key):
-    """يكتب الحالة في إعدادات ستيم وهو مغلق (يكتب الملف من ذاكرته وهو مفتوح فيضيع التعديل). True إن كُتبت."""
-    path = _steamwin_localconfig()
-    try:
-        with open(path, encoding="utf-8", newline="") as f:
-            text = f.read()
-    except (OSError, UnicodeDecodeError):
-        return False
-    new, n = _steam_persona_rx().subn(lambda m: m.group(1) + str(STEAM_PERSONA[key][0]), text)
-    if not n:
-        return False
-    if new != text:
-        tmp = path + ".arabizer.tmp"
-        with open(tmp, "w", encoding="utf-8", newline="") as f:
-            f.write(new)
-        os.replace(tmp, path)
-    return True
-
-
 def steam_url_result(console, url):
     """ماذا فعل ستيم بأمرنا الأخير (من console_log): "" لم يصله، «refused» لا يعرفه، «ok» استلمه. المقبول يترك سطر
     ExecCommandLine وحده (تنفذه واجهته)، والمرفوض يتبعه «Assertion Failed: … should be supported»."""
@@ -193,26 +173,10 @@ def steam_url_result(console, url):
     return "refused" if "Assertion Failed: %s should" % url in console[i:] else "ok"
 
 
-def steam_persona_set(key, patience=20):
-    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن.
-    RuntimeError إن لم يستلم ستيم الأمر أو رفضه (فلا نقول «تغيّرت» وهي لم تتغير)."""
-    live = steamwin_running()
-    if live:
-        url, before = "steam://friends/status/" + key, len(_steamwin_log_read("console_log.txt", 0))
-        # ‎-silent‎: إن أُغلق ستيم للتو بدأ بهذا الأمر، وبلاه يفتح نافذته الكاملة وأيقوناتها في الـDock
-        steamwin_start(["-silent", url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-        end, got = time.time() + patience, ""
-        while not got and time.time() < end:
-            time.sleep(1)
-            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
-        if got == "ok":  # الرفض يُكتب بعد الاستلام مباشرة
-            time.sleep(1)
-            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
-        if got != "ok":
-            raise RuntimeError("ستيم لا يقبل هذه الحالة" if got else "ستيم لم يستلم الأمر. حاول بعد قليل")
+def steam_persona_set(key):
+    """يحفظ حالة الظهور. تطبقها نافذة الدردشة الآن إن كانت مفتوحة، وإلا حين تُفتح: ستيم المخفي خارج الدردشة دائماً."""
+    if key not in STEAM_PERSONA:
+        raise ValueError(key)
     c = load_cfg()
     c["steam_persona"] = key
     save_cfg(c)
-    if not live:
-        steam_persona_write(key)
-    return live

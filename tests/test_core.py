@@ -4190,6 +4190,15 @@ class SteamAgent(unittest.TestCase):
         self.assertEqual(seen[0][1]["nonce"], self.vault["t"])
         self.assertEqual(seen[1][1], {"steamID": "76561198138123739", "nonce": "n1", "auth": "a1"})
 
+    def test_chat_gets_the_community_token(self):
+        self._logged()
+        post, seen = self._web()
+        with mock.patch.object(APP, "_steam_login_post", post), mock.patch.dict(APP._steam_access, clear=True):
+            val = APP.steam_agent_web_cookie()
+            APP.steam_agent_web_cookie()
+        self.assertTrue(val.startswith("76561198138123739||"))
+        self.assertEqual([u for u, _f in seen][1:], ["https://steamcommunity.com/login/settoken"])
+
     def test_renewal_failures_are_told_apart(self):
         self._logged()
         for fin, want in (({"success": False, "error": 15}, "LOGIN"), ({"success": False, "error": 8}, "LOGIN"),
@@ -4604,6 +4613,7 @@ class SteamForWindows(unittest.TestCase):
             tick(int(clock[0]), lambda text: open(cl, "a").write(text), starts)
         with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
                 mock.patch.object(APP, "steamwin_running", lambda: True), \
+                mock.patch.object(APP, "steamwin_started", lambda: ""), \
                 mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
                 mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(int(clock[0]))), \
                 mock.patch.object(APP, "steamwin_stop_client", lambda: downs.append("client")), \
@@ -4649,11 +4659,18 @@ class SteamForWindows(unittest.TestCase):
 
     def test_launch_cancel_stops_steam(self):
         """إلغاء أثناء الانتظار: يُغلق ستيم (وإلا شغّل اللعبة لاحقاً حين يصله الأمر المرسل)."""
-        flag = []
-        r, starts, downs, steps, t = self._launch(lambda sec, w, st: flag.append(1) if sec == 20 else None,
-                                                  cancelled=lambda: bool(flag))
-        self.assertEqual((r, len(starts), downs), (None, 1, ["client"]))
-        self.assertLess(t, 23)
+        up = self._CONSOLE_UP + "[2026-12-27 15:42:25] ExecCommandLine: steam.exe -silent\n"
+        for boot, sent in ((None, 0), (5, 1)):  # ستيم ما زال يبدأ: الأمر لم يُرسل بعد. وبعد بدئه: أُرسل
+            flag, done = [], []
+
+            def tick(sec, w, st):
+                if boot and sec >= boot and not done:
+                    done.append(w(up))
+                if sec == 20:
+                    flag.append(1)
+            r, starts, downs, steps, t = self._launch(tick, cancelled=lambda: bool(flag))
+            self.assertEqual((r, len(starts), downs), (None, sent, ["client"]))
+            self.assertLess(t, 23)
 
     def test_cancel_waits_for_steam_not_the_whole_prefix(self):
         """جهاز المستخدم: ‎-shutdown‎ أغلق ستيم في ثانيتين، وانتظار بيئة Wine كلها أبقى «جاري الإلغاء» أكثر من دقيقة."""
@@ -11904,13 +11921,126 @@ class NavSections(unittest.TestCase):
 
 
 class SteamChat(unittest.TestCase):
-    def test_friend_chat_opens_in_the_steam_app(self):
-        """طلب المستخدم 2026-12-29: المحادثة تفتح في تطبيق ستيم نفسه على كل نظام، لا في صفحة المتصفح."""
-        sid, web = "76561198138123739", "https://steamcommunity.com/chat/friend/177858011"
-        with mock.patch.object(APP, "steam_app_here", lambda: True):
-            self.assertEqual(APP.steam_chat_urls(sid), ["steam://friends/message/" + sid, web])
-        with mock.patch.object(APP, "steam_app_here", lambda: False):
-            self.assertEqual(APP.steam_chat_urls(sid), [web])
+    """دردشة الأصدقاء في نافذة من البرنامج (طلب المستخدم 2026-12-29)، وستيم المخفي خارج الدردشة."""
+    def test_friend_page_and_links(self):
+        self.assertEqual(APP.steam_chat_url("76561198138123739"), "https://steamcommunity.com/chat/friend/177858011")
+        self.assertEqual(APP.steam_chat_url(), "https://steamcommunity.com/chat/")
+        for h, want in (("steamcommunity.com", True), ("store.steampowered.com", True), ("evil-steamcommunity.com", False),
+                        ("steamcommunity.com.evil.net", False), ("", False)):
+            self.assertEqual(APP.steam_chat_site(h), want, h)
+
+    def test_hidden_steam_leaves_friends_after_every_login(self):
+        ses, sent, ans = ["starting"], [], ["", "ok"]
+        with mock.patch.object(APP, "steamwin_session", lambda: (ses[0], "")), \
+                mock.patch.object(APP, "steam_url_send", lambda u: (sent.append(u), ans.pop(0))[1]):
+            prev = APP.steam_quiet_step("")
+            self.assertEqual((prev, sent), ("starting", []))
+            ses[0] = "ready"
+            prev = APP.steam_quiet_step(prev)
+            self.assertNotEqual(prev, "ready")  # واجهته لم تجهز بعد: يُعاد
+            prev = APP.steam_quiet_step(prev)
+            self.assertEqual((prev, sent), ("ready", ["steam://friends/status/offline"] * 2))
+            self.assertEqual(APP.steam_quiet_step(prev), "ready")
+            self.assertEqual(len(sent), 2)  # مرة لكل دخول
+            ses[0] = "offline"
+            prev = APP.steam_quiet_step(prev)
+            ses[0] = "ready"
+            ans.append("ok")
+            APP.steam_quiet_step(prev)
+        self.assertEqual(len(sent), 3)
+
+
+class SteamBootOrder(unittest.TestCase):
+    """أمر يصل ستيم المخفي قبل أن ينفّذ أمر بدئه ‎(-silent)‎ يجعل ستيم يعدّ أمر البدء تشغيلاً ثانياً، فيُظهر نافذته وأيقونته
+    في الـDock (سجل جهاز المستخدم 2026-12-29 15:22:58)."""
+    UP = "[2026-12-29 15:22:48] Client version: 1797911173\n[2026-12-29 15:22:57] System startup time: 8.79 seconds\n"
+    OWN = '[2026-12-29 15:22:58] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox -silent"\n'
+    BOOT = '[2026-12-29 15:22:47] Startup - Steam Client launched with: "x"\n'
+
+    def test_when_boot_is_done(self):
+        old = self.UP.replace("15:2", "14:2") + self.OWN.replace("15:2", "14:2")
+        for console, want in ((self.UP + self.OWN, True), (self.UP, False), ("", False), (old, False),
+                              (old + self.UP, False),  # أمر جلسة سابقة لا يُحسب
+                              (self.UP + "[2026-12-29 15:23:03] STARTUP main window never reported drawn\n", True)):
+            self.assertEqual(APP.steam_boot_done(console, self.BOOT), want, console)
+
+    def _send(self, fn):
+        log, sent = [self.UP], []
+
+        def nap(_s):
+            if len(log) == 1:
+                log.append(self.OWN)
+        with mock.patch.object(APP, "steamwin_running", lambda: True), fake_sleep(nap), \
+                mock.patch.object(APP, "_steamwin_log_read",
+                                  lambda n, *a, **k: self.BOOT if n == "bootstrap_log.txt" else "".join(log)), \
+                mock.patch.object(APP, "steamwin_start", lambda a, *k: sent.append((list(a), len(log)))):
+            fn()
+        return sent
+
+    def test_command_waits_for_steams_own_start(self):
+        sent = self._send(lambda: APP.steam_url_send("steam://friends/status/offline", patience=0.05))
+        self.assertEqual(sent, [(["-silent", "steam://friends/status/offline"], 2)])
+
+    def test_wait_ends_when_cancelled_or_closed(self):
+        with mock.patch.object(APP, "steamwin_running", lambda: True), fake_sleep(lambda s: self.fail("لم يتوقف")), \
+                mock.patch.object(APP, "_steamwin_log_read", lambda n, *a, **k: self.UP):
+            APP.steam_boot_wait(cancelled=lambda: True)
+        with mock.patch.object(APP, "steamwin_running", lambda: False), fake_sleep(lambda s: self.fail("لم يتوقف")), \
+                mock.patch.object(APP, "_steamwin_log_read", lambda n, *a, **k: self.UP):
+            APP.steam_boot_wait()
+
+
+class SteamExit(unittest.TestCase):
+    """ستيم المخفي يُغلق مع البرنامج إغلاقاً سليماً، ولا تبدأ نسختان منه معاً، ولا تبقى عمليات يتيمة."""
+    ROOT = "/Users/x/.game_arabizer/wine-steam/v"
+    PS = "  101 C:\\\\windows\\\\system32\\\\winedevice.exe \n  102 C:\\\\windows\\\\system32\\\\winedevice.exe \n" \
+         "  103 /usr/bin/python3 arabizer.py\n"
+
+    def test_orphans_are_ours_only(self):
+        """جهاز المستخدم: 29 عملية winedevice.exe يتيمة. عمليات Wine لبرامج أخرى (CrossOver، GameHub) لا تُمس."""
+        mine, other = [self.ROOT + "/wswine.bundle/bin/wine"], ["/Applications/CrossOver.app/bin/wine"]
+        self.assertEqual(APP.steam_orphans(self.PS, {101: mine, 102: other, 103: mine}, self.ROOT), [101])
+        self.assertEqual(APP.steam_orphans(self.PS, {101: ["/Users/x/.game_arabizer/wine-steam/v2/wine"]}, self.ROOT), [])
+        game = self.PS + "  104 Z:\\\\Games\\\\DQ\\\\Game.exe -x\n"
+        self.assertEqual(APP.steam_orphans(game, {101: mine, 104: mine}, self.ROOT), [])
+
+    def _close(self, answers):
+        log, run = [], [True]
+        with mock.patch.object(APP, "steamwin_running", lambda: run[0]), mock.patch.object(APP, "_diag", lambda *_a: None), \
+                mock.patch.object(APP, "steamwin_stop_client", lambda *a: (log.append("asked"), run.__setitem__(0, not answers))), \
+                mock.patch.object(APP, "steamwin_kill", lambda: (log.append("killed"), run.__setitem__(0, False))), \
+                mock.patch.object(APP, "steamwin_sweep", lambda: log.append("sweep")):
+            APP.steam_close()
+        return log
+
+    def test_close_asks_first_then_forces_a_stuck_steam(self):
+        self.assertEqual(self._close(True), ["asked", "sweep"])
+        self.assertEqual(self._close(False), ["asked", "killed", "sweep"])
+
+    def test_timeout_does_not_wait_for_a_process_that_will_not_die(self):
+        gone = threading.Event()
+        self.addCleanup(gone.set)
+        pr = mock.Mock()
+        pr.communicate.side_effect = subprocess.TimeoutExpired("x", 1)
+        pr.wait.side_effect = lambda *a, **k: gone.wait(10)
+        t0 = time.time()
+        with mock.patch("subprocess.Popen", lambda *a, **k: pr):
+            self.assertEqual(APP._run(["wine"], 1), (-9, "timeout"))
+        self.assertLess(time.time() - t0, 2)
+        self.assertTrue(pr.kill.called)
+
+    def test_old_log_is_not_the_steam_that_just_started(self):
+        """جهاز المستخدم 16:08:51: ستيم بدأ للتو وسجلاته للجلسة السابقة، فأُرسل له أمر وبدأت نسختان وعلق."""
+        ps = "    ELAPSED COMMAND\n      %s /w/wine C:\\\\Steam\\\\steam.exe -silent\n   00:01 /w/wine C:\\Steam\\steam.exe -silent steam://x\n"
+        up = SteamBootOrder.UP + SteamBootOrder.OWN
+        conn = "[2026-12-29 15:22:53] [Logged On, 4, 3] [U:1:1] x\n"
+        now = time.mktime(time.strptime("2026-12-29 16:08:51", "%Y-%m-%d %H:%M:%S"))
+        for el, want in (("00:03", "starting"), ("46:08", "ready"), ("01:46:08", "ready")):
+            with mock.patch("subprocess.run", lambda *a, **k: mock.Mock(stdout=ps % el)), \
+                    mock.patch.object(APP.time, "time", lambda: now):
+                started = APP.steamwin_started()
+            self.assertEqual(APP.steam_session_state(up, conn, "", True, started), want, (el, started))
+            self.assertEqual(APP.steam_boot_done(up, "", started), want == "ready")
 
 
 class SteamAppInstall(unittest.TestCase):
@@ -11985,34 +12115,25 @@ class SteamProfile(unittest.TestCase):
     def test_persona_is_read_from_steam_settings(self):
         self.assertEqual(APP.steam_persona(), "invisible")
 
-    def test_closed_steam_gets_the_state_in_its_settings(self):
-        self.assertFalse(APP.steam_persona_set("away"))
-        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF.replace('State\\":7', 'State\\":3'))
-        self.assertEqual((APP.steam_persona(), self.sent), ("away", []))
-
-    def test_running_steam_gets_its_own_command(self):
-        self.runs = True
-        log = ["old\n"]
-        with mock.patch.object(APP, "steamwin_start", lambda a, l=None: (self.sent.append(a), log.append(self.SEEN % a[1]))), \
-                mock.patch.object(APP, "_steamwin_log_read", lambda n, t=0: "".join(log)), fake_sleep(lambda s: None):
-            self.assertTrue(APP.steam_persona_set("online"))
-        self.assertEqual(self.sent, [["-silent", "steam://friends/status/online"]])
-        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)  # ستيم يكتب ملفه بنفسه
+    def test_state_is_kept_for_the_chat(self):
+        APP.steam_persona_set("away")
+        self.assertEqual((APP.steam_persona(), self.sent), ("away", []))  # لا يُرسل إلى ستيم المخفي: يعيده إلى الدردشة
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)
+        with self.assertRaises(ValueError):
+            APP.steam_persona_set("busy")
 
     SEEN = '[2026-12-28 01:16:38] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox %s"\n'
 
-    def test_refused_state_is_not_reported_as_changed(self):
-        """«مشغول» على جهاز المستخدم: ستيم استلم الأمر ورفضه، والبطاقة قالت إنها تغيّرت."""
-        self.runs, u = True, "steam://friends/status/away"
-        bad = self.SEEN % u + 'ExecuteSteamURL: "%s"\n' % u + "SteamStartup.cpp (1833) : Assertion Failed: %s should be supported in React now!\n" % u
-        for new, why in ((bad, "لا يقبل"), ("", "لم يستلم")):
-            log = [self.SEEN % u]
+    def test_command_answer_comes_from_steam_log(self):
+        """ستيم يستلم الأمر ثم قد يرفضه («مشغول» على جهاز المستخدم)، وقد لا يستلمه."""
+        u = "steam://friends/status/away"
+        ok = self.SEEN % u
+        bad = ok + 'ExecuteSteamURL: "%s"\n' % u + "SteamStartup.cpp (1833) : Assertion Failed: %s should be supported in React now!\n" % u
+        for new, want in ((ok, "ok"), (bad, "refused"), ("", "")):
+            log = [ok]  # أمر سابق لا يُحسب
             with mock.patch.object(APP, "steamwin_start", lambda a, l=None: log.append(new)), \
                     mock.patch.object(APP, "_steamwin_log_read", lambda n, x=0: "".join(log)), fake_sleep(lambda s: None):
-                with self.assertRaisesRegex(RuntimeError, why):
-                    APP.steam_persona_set("away", patience=0.05)
-        self.assertNotIn("steam_persona", self.cfg)
-        self.assertEqual(APP.steam_persona(), "invisible")
+                self.assertEqual(APP.steam_url_send(u, patience=0.05), want)
 
     def test_profile_keeps_what_did_arrive(self):
         def sreq(url, **k):

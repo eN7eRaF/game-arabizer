@@ -1,6 +1,6 @@
 # @arabizer-part indent=0
-# ================= تطبيق ستيم الرسمي (ماك وويندوز ولينكس): المحادثات وتثبيت الألعاب =================
-# البرنامج هو الواجهة، وتطبيق ستيم ينفّذ: يفتح محادثة الصديق، وينزّل اللعبة ويثبّتها. الروابط steam:// واحدة على كل الأنظمة.
+# ================= تطبيق ستيم الرسمي (ماك وويندوز ولينكس): تثبيت الألعاب =================
+# البرنامج هو الواجهة، وتطبيق ستيم ينفّذ: ينزّل اللعبة ويثبّتها. الروابط steam:// واحدة على كل الأنظمة.
 # التقدم يُقرأ من سجل اللعبة في مكتبته (appmanifest)، فلا يعتمد على بقاء البرنامج مفتوحاً. ستيم ويندوز المخفي على الماك شيء آخر.
 STEAM_APP_GET = "https://store.steampowered.com/about/"
 
@@ -10,12 +10,6 @@ def steam_app_here():
     if sys.platform == "darwin":
         return any(os.path.isdir(os.path.join(d, "Steam.app")) for d in ("/Applications", os.path.expanduser("~/Applications")))
     return bool(steam_roots())
-
-
-def steam_chat_urls(sid):
-    """روابط محادثة صديق بالترتيب: تطبيق ستيم نفسه (ويُفتح إن كان مغلقاً)، ثم المتصفح لمن ليس عنده التطبيق."""
-    web = "https://steamcommunity.com/chat/friend/%d" % (int(sid) - 76561197960265728)
-    return (["steam://friends/message/%s" % sid] if steam_app_here() else []) + [web]
 
 
 def steam_app_install_state(appid):

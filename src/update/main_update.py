@@ -106,34 +106,17 @@ def restart_new_version(self):
     if self.busy:
         QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعريب تعمل الآن؛ أعد التشغيل بعد انتهائها.")
         return
+    if sys.platform == "darwin" and steamwin_installed() and steamwin_game_open():
+        QtWidgets.QMessageBox.information(self, "انتظر", "لعبة تعمل عبر ستيم الآن، وإعادة التشغيل تغلقها. أعد التشغيل بعد انتهائها.")
+        return
+    self.restarting = True
     inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
     try:
         self.live.stop() if hasattr(self, "live") and hasattr(self.live, "stop") else None
     except Exception:  # noqa
         pass
-    import subprocess
     if sys.platform == "darwin":
-        # على الماك يجب أن يُفتح التطبيق نفسه من جديد (لا Python وحده)، بعد أن يُغلق هذا
-        # نفتح نفس نسخة التطبيق التي تعمل الآن (لا أي نسخة قديمة أخرى على الجهاز)، ثم نُغلق هذه
-        bundle = None
-        for pid in (os.getpid(), os.getppid()):
-            try:
-                r = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "bundlepath", "-app", "pid=%d" % pid],
-                                   capture_output=True, text=True, timeout=5)
-                m = re.search(r'"LSBundlePath"\s*=\s*"([^"]+\.app)"', r.stdout or "")
-                if m:
-                    bundle = m.group(1)
-                    break
-            except Exception:  # noqa
-                pass
-        try:
-            with open(os.path.join(CACHE_DIR, "restart.flag"), "w") as f:
-                f.write(str(time.time()))
-        except OSError:
-            pass
-        cmd = ["/usr/bin/open", "-n", "-a", bundle] if bundle else ["/usr/bin/open", "-n", "-b", "app.gamearabizer"]
-        _env = {k: v for k, v in os.environ.items() if k != "ARABIZER_NO_REDIRECT"}
-        subprocess.Popen(cmd, env=_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # على الماك يُفتح التطبيق نفسه من جديد (لا Python وحده) بعد أن يُغلق هذا وستيم المخفي: mac_open_again في qt_run
         try:
             self.live.stop()
         except Exception:  # noqa

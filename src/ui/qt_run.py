@@ -151,6 +151,7 @@ try:  # مراقب التجمّد: نبضة من الواجهة، وخيط يس�
     ui_freeze_watch(_ui_hb, threading.main_thread().ident)
     fd_limit_raise()
     fd_watch()
+    steam_quiet_watch()
 except Exception:  # noqa
     pass
 # تنظيف الذاكرة الدوري في خيط الواجهة وحده: حين يعمل داخل خيط خلفي قد يحذف عناصر Qt من غير خيطها فيُغلق البرنامج
@@ -174,6 +175,8 @@ _gc_t = QtCore.QTimer(app)
 _gc_t.timeout.connect(_gc_tick)
 _gc_t.start(1000)
 rc = app.exec()
+if steam_close_at_quit(app) or getattr(w, "restarting", False):
+    mac_open_again()
 _mark_clean_exit()
 return _quit_fast(rc)
 
