@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.168.0"
+VERSION = "5.169.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,14 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.169.0", "date": "2026-12-29", "items": [
+        "دردشة أصدقاء ستيم في نافذة من البرنامج: اضغط على صديق وتحدث معه، ولو كنت تلعب. تبقى متصلة بعد إغلاق نافذتها فيصلك إشعار "
+        "برسائل أصدقائك",
+        "حالة الظهور (متصل، بعيد، غير مرئي) تعمل على كل الأنظمة، ويراها أصدقاؤك حين تختارها، بلا فتح محادثة",
+        "الماك: ستيم المخفي خارج دردشة الأصدقاء، فلا تُظهر رسائلهم ومكالماتهم نوافذه وأيقونته في الـDock",
+        "الماك: ستيم المخفي يُغلق حين تغلق البرنامج، وإن كانت لعبة تعمل عبره فبعد أن تنهيها",
+        "الماك: فتح محادثة صديق لم يعد يفتح ستيم الماك ويفصل اللعبة التي تعمل",
+    ]},
     {"v": "5.168.0", "date": "2026-12-29", "items": [
         "ألعاب ينزّلها تطبيق ستيم الرسمي تظهر في «التنزيلات» وفي مكتبتك بتقدّمها، وتُضاف وحدها عند اكتمالها، ولو أغلقت البرنامج قبلها",
         "إن لم يكن تطبيق ستيم مثبتاً يخبرك البرنامج ويعطيك رابط تنزيله",
@@ -27000,6 +27008,7 @@ def steam_qr_poll(sess):
     acc = {"sid": sid, "name": r.get("account_name") or ""}
     with open(_steam_agent_file(), "w", encoding="utf-8") as f:
         json.dump(acc, f, ensure_ascii=False)
+    _steam_access.clear()  # رمز حساب سابق
     if r.get("access_token"):
         _steam_access.update(tok=r["access_token"], exp=float(_jwt_claims(r["access_token"]).get("exp") or 0))
     return acc
@@ -27035,14 +27044,12 @@ def _steam_login_post(url, form, cookie=""):
         return {}, cookies
 
 
-def steam_agent_access_token():
-    """رمز وصول صالح. رمزنا من نوع «متصفح» (platform_type 2)، وستيم يرفض تجديد هذا النوع بـ GenerateAccessTokenForApp
+def _steam_agent_site_token(host):
+    """(رمز وصول، انتهاؤه) لموقع من مواقع ستيم. رمزنا من نوع «متصفح» (platform_type 2)، وستيم يرفض تجديد هذا النوع بـ GenerateAccessTokenForApp
     (AccessDenied، موثّق في node-steam-session)؛ المتصفح نفسه يجدده بتبادل صفحة الدخول: finalizelogin يعطي رمزاً
     لكل موقع، وsettoken يعيده في كعكة steamLoginSecure = «رقم الحساب||رمز الوصول». قبل 5.158.0 كان الدخول ينتهي
     بعد يوم (عمر أول رمز وصول) مع أن رمز التجديد صالح شهوراً."""
     import secrets
-    if _steam_access.get("tok") and time.time() < _steam_access.get("exp", 0) - 120:
-        return _steam_access["tok"]
     ref, sid = _steam_secret_load(), str(_steam_agent_acc().get("sid") or "")
     if not ref or not sid:
         raise StoreError("LOGIN")
@@ -27053,7 +27060,7 @@ def steam_agent_access_token():
         err = d.get("error")  # EResult: 5 كلمة مرور، 8 رمز غير صالح، 15 مرفوض، 27 منتهٍ؛ غيرها عطل مؤقت
         raise StoreError("LOGIN" if err in (5, 8, 15, 27) else "خادم دخول ستيم رد بالخطأ %s" % err)
     why = ""
-    for t in sorted(moves, key=lambda t: "store.steampowered.com" not in t.get("url", "")):
+    for t in sorted(moves, key=lambda t: host not in t.get("url", "")):
         if not re.match(r"https://[\w.-]+\.(?:steampowered|steamcommunity)\.com/|https://steamcommunity\.com/", t.get("url", "")):
             continue  # الرمز لا يُرسل إلا لمواقع ستيم
         try:
@@ -27066,9 +27073,24 @@ def steam_agent_access_token():
                 tok = urllib.parse.unquote(c.split(";")[0].split("=", 1)[1]).split("||")[-1]
                 exp = float(_jwt_claims(tok).get("exp") or 0)
                 if exp > time.time():
-                    _steam_access.update(tok=tok, exp=exp)
-                    return tok
+                    return tok, exp
     raise StoreError(why or "لم يُرجع ستيم رمز الوصول. حاول «حدّث القوائم» بعد قليل.")
+
+
+def steam_agent_access_token():
+    """رمز وصول صالح لخدمات ستيم، في الذاكرة حتى ينتهي."""
+    if not _steam_access.get("tok") or time.time() > _steam_access.get("exp", 0) - 120:
+        tok, exp = _steam_agent_site_token("store.steampowered.com")
+        _steam_access.update(tok=tok, exp=exp)
+    return _steam_access["tok"]
+
+
+def steam_agent_web_cookie():
+    """كعكة دخولك لموقع مجتمع ستيم (نافذة الدردشة): لكل موقع رمزه، ورمز المتجر لا يقبله المجتمع."""
+    if not _steam_access.get("web") or time.time() > _steam_access.get("web_exp", 0) - 120:
+        tok, exp = _steam_agent_site_token("steamcommunity.com")
+        _steam_access.update(web=tok, web_exp=exp)
+    return "%s||%s" % (steam_agent_sid(), _steam_access["web"])
 
 
 def steam_agent_owned():
@@ -27984,8 +28006,8 @@ def dl_thumb_path(j, allow_net=False):
                 if c:
                     return c
     return None
-# ================= تطبيق ستيم الرسمي (ماك وويندوز ولينكس): المحادثات وتثبيت الألعاب =================
-# البرنامج هو الواجهة، وتطبيق ستيم ينفّذ: يفتح محادثة الصديق، وينزّل اللعبة ويثبّتها. الروابط steam:// واحدة على كل الأنظمة.
+# ================= تطبيق ستيم الرسمي (ماك وويندوز ولينكس): تثبيت الألعاب =================
+# البرنامج هو الواجهة، وتطبيق ستيم ينفّذ: ينزّل اللعبة ويثبّتها. الروابط steam:// واحدة على كل الأنظمة.
 # التقدم يُقرأ من سجل اللعبة في مكتبته (appmanifest)، فلا يعتمد على بقاء البرنامج مفتوحاً. ستيم ويندوز المخفي على الماك شيء آخر.
 STEAM_APP_GET = "https://store.steampowered.com/about/"
 
@@ -27995,12 +28017,6 @@ def steam_app_here():
     if sys.platform == "darwin":
         return any(os.path.isdir(os.path.join(d, "Steam.app")) for d in ("/Applications", os.path.expanduser("~/Applications")))
     return bool(steam_roots())
-
-
-def steam_chat_urls(sid):
-    """روابط محادثة صديق بالترتيب: تطبيق ستيم نفسه (ويُفتح إن كان مغلقاً)، ثم المتصفح لمن ليس عنده التطبيق."""
-    web = "https://steamcommunity.com/chat/friend/%d" % (int(sid) - 76561197960265728)
-    return (["steam://friends/message/%s" % sid] if steam_app_here() else []) + [web]
 
 
 def steam_app_install_state(appid):
@@ -29845,14 +29861,20 @@ def find_wine():
 
 
 def _run(cmd, timeout=60, env=None):
+    """ينفّذ أمراً ويعيد (رمزه، مخرجاته). المهلة مضمونة: subprocess.run ينتظر بعد القتل بلا حد، وعملية Wine عالقة لا تموت
+    (جهاز المستخدم 2026-12-29: إغلاق ستيم العالق لم يعد أبداً)."""
     import subprocess
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env, creationflags=_NOWIN)
-        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        return -9, "timeout"
+        pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, creationflags=_NOWIN)
     except OSError as e:
         return -1, "%s" % e
+    try:
+        out, err = pr.communicate(timeout=timeout)
+        return pr.returncode, (out + err).decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        pr.kill()
+        threading.Thread(target=pr.wait, daemon=True).start()
+        return -9, "timeout"
 
 
 def _admin_sh(cmd):
@@ -31931,14 +31953,45 @@ def steamwin_eula_pending(appid):
     return [e for e in eulas if done.get(e["id"]) != e["version"]]
 
 
-def steamwin_running():
+def _steamwin_ages():
+    """منذ كم ثانية بدأت كل عملية لستيم لويندوز."""
     import subprocess
     try:
-        r = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["ps", "-axo", "etime,command"], capture_output=True, text=True, timeout=10)
     except Exception:  # noqa
-        return False
-    return any(re.search(r"[\\/]steam\.exe\b", ln, re.I) and "steamwebhelper" not in ln.lower()
-               for ln in (r.stdout or "").splitlines())
+        return []
+    out = []
+    for ln in (r.stdout or "").splitlines():
+        m = re.match(r"\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s", ln)
+        if m and re.search(r"[\\/]steam\.exe\b", ln, re.I) and "steamwebhelper" not in ln.lower():
+            d, h, mi, s = (int(x or 0) for x in m.groups())
+            out.append(((d * 24 + h) * 60 + mi) * 60 + s)
+    return out
+
+
+def steamwin_kill():
+    """آخر حل لستيم عالق لا يستجيب لأمر الإغلاق، ولا لعبة تعمل عبره: تُنهى بيئة Wine كلها، ثم عملياته مباشرة."""
+    import signal
+    import subprocess
+    cmd, env = steamwin_command([])
+    _run([os.path.join(os.path.dirname(cmd[0]), "wineserver"), "-k"], 20, env)
+    r = subprocess.run(["ps", "-axo", "pid,command"], capture_output=True, text=True, timeout=10)
+    for ln in (r.stdout or "").splitlines():
+        if re.search(r"[\\/]steam(webhelper)?\.exe\b", ln, re.I):
+            try:
+                os.kill(int(ln.split()[0]), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+
+
+def steamwin_running():
+    return bool(_steamwin_ages())
+
+
+def steamwin_started():
+    """وقت بدء ستيم الذي يعمل الآن بصيغة سجلاته، أو "". أقدم عملية: كل أمر يُمرَّر إليه عملية عابرة بالاسم نفسه."""
+    ages = _steamwin_ages()
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - max(ages) - 2)) if ages else ""
 
 
 def steamwin_eula_accept(appid, eulas):
@@ -32387,19 +32440,43 @@ def _steamwin_log_read(name, since=None, tail=65536):
         return ""
 
 
-def steam_session_state(console, connection, bootstrap, running):
+def _steam_last_session(console, bootstrap, started=""):
+    """(سطور آخر جلسة في console_log، وقت بدئها). السطور فارغة إن بدأت تشغيلة أحدث منها ولم تكتب شيئاً بعد: بشهادة
+    bootstrap_log، أو وقت بدء العملية نفسها (started) قبل أن تكتب في أي سجل."""
+    i = console.rfind("Client version:")  # أول سطر تكتبه كل تشغيلة
+    began = console[console.rfind("[", 0, i) + 1:i].split("]")[0] if i >= 0 else ""
+    j = bootstrap.rfind("] Startup - Steam Client launched")  # يُكتب قبل أي سطر في console_log
+    booted = bootstrap[bootstrap.rfind("[", 0, j) + 1:j] if j >= 0 else ""
+    return "" if max(booted, started) > began else console[max(i, 0):], began
+
+
+def steam_boot_done(console, bootstrap, started=""):
+    """هل نفّذ ستيم أمر بدئه؟ يكتبه ExecCommandLine بعد اكتمال البدء بثانية. أمر يسبقه يجعل ستيم يعدّ أمر بدئه تشغيلاً
+    ثانياً فيُظهر نافذته وأيقونته. وسطر النافذة الرئيسية بعده بثوانٍ احتياط لجلسة لم تكتبه."""
+    session = _steam_last_session(console, bootstrap, started)[0]
+    i = session.find("System startup time:")
+    return i >= 0 and ("ExecCommandLine:" in session[i:] or "STARTUP main window" in session[i:])
+
+
+def steam_boot_wait(patience=60, cancelled=None, step=None):
+    """قبل كل أمر يُرسل إلى ستيم المخفي: ينتظر أن ينهي بدأه إن كان يبدأ الآن. step(نص) تُستدعى إن انتظرنا."""
+    end = time.time() + patience
+    while time.time() < end and not (cancelled and cancelled()) and steamwin_running() and not steam_boot_done(
+            _steamwin_log_read("console_log.txt", 0), _steamwin_log_read("bootstrap_log.txt", tail=8192), steamwin_started()):
+        if step:  # السجل كاملاً: بعد ساعات من العمل يبعد سطر البدء عن آخر السجل
+            step(STEAM_STATES["starting"])
+        time.sleep(0.5)
+
+
+def steam_session_state(console, connection, bootstrap, running, started=""):
     """حالة جلسة ستيم (مفتاح في STEAM_STATES) من أواخر سجلاته الثلاثة. «ready» = بدأ كاملاً (يستقبل الأوامر) ودخل الحساب."""
     if not running:
         return "stopped"
     last = (bootstrap.strip().splitlines() or [""])[-1]
     if "Downloading update" in last:
         return "updating"
-    i = console.rfind("Client version:")  # أول سطر تكتبه كل تشغيلة
-    session = console[i:] if i >= 0 else console
-    began = console[console.rfind("[", 0, i) + 1:i].split("]")[0] if i >= 0 else ""
-    j = bootstrap.rfind("] Startup - Steam Client launched")  # يُكتب قبل أي سطر في console_log
-    booted = bootstrap[bootstrap.rfind("[", 0, j) + 1:j] if j >= 0 else ""
-    if booted > began or "System startup time:" not in session:
+    session, began = _steam_last_session(console, bootstrap, started)
+    if "System startup time:" not in session:
         return "starting"  # تشغيلة أحدث من آخر جلسة في console_log، أو جلسة لم يكتمل بدؤها
     state = ""
     for m in _STEAM_CONN_RE.finditer(connection):
@@ -32411,7 +32488,7 @@ def steam_session_state(console, connection, bootstrap, running):
 def steamwin_session():
     """حالة ستيم لويندوز الآن: (المفتاح، النص للاعب)."""
     key = steam_session_state(_steamwin_log_read("console_log.txt"), _steamwin_log_read("connection_log.txt"),
-                              _steamwin_log_read("bootstrap_log.txt", tail=8192), steamwin_running())
+                              _steamwin_log_read("bootstrap_log.txt", tail=8192), steamwin_running(), steamwin_started())
     if key in ("connecting", "offline") and steamwin_offline_now():
         key = "offline_mode"
     return key, STEAM_STATES[key]
@@ -32488,6 +32565,16 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
         steamwin_adopt(root, appid)
     args = ["-silent", "-applaunch", appid]
     since = _steamwin_log_size()
+    told = []
+
+    def tell(text):
+        if step and text and text not in told:
+            told.append(text)
+            step(text)
+    steam_boot_wait(cancelled=cancelled, step=tell)
+    if cancelled and cancelled():  # أُلغي قبل إرسال الأمر
+        steamwin_stop_client()
+        return None
     if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_runs)
         try:
             with open(log, "a", encoding="utf-8") as f:
@@ -32497,12 +32584,6 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
         except OSError:
             pass
     proc = steamwin_start(args, log)
-    told = []
-
-    def tell(text):
-        if step and text and text not in told:
-            told.append(text)
-            step(text)
     sizes = lambda: tuple(_steamwin_log_size(n) for n in _STEAM_LOGS)  # noqa: E731
     t0 = quiet_since = time.time()
     seen, restarted = sizes(), False
@@ -32587,6 +32668,133 @@ def steamwin_prewarm(entry, log=None):
     with steam_mode(entry.get("steam_offline")):
         steamwin_start(["-silent"], log)
     return "started"
+# ================= ستيم المخفي خارج دردشة الأصدقاء =================
+# كل نافذة يفتحها ستيم المخفي (مكالمة صديق، رسالة) تُظهر أيقونته في الـDock وتبقى. دردشة الأصدقاء في نافذة من البرنامج
+# (steam_chat.py)، فيخرج هو منها بأمره الرسمي «غير متصل». الأمر للجلسة وحدها ولا يُحفظ في الحساب، فيُرسل بعد كل دخول.
+STEAM_QUIET_URL = "steam://friends/status/offline"
+
+
+def steam_url_send(url, patience=20):
+    """يرسل أمر steam:// إلى ستيم المخفي وهو يعمل: "ok"، أو "refused" لا يعرفه، أو "" لم يستلمه."""
+    steam_boot_wait()
+    before = len(_steamwin_log_read("console_log.txt", 0))
+    # ‎-silent‎: إن أُغلق ستيم للتو بدأ بهذا الأمر، وبلاه يفتح نافذته الكاملة وأيقوناتها في الـDock
+    steamwin_start(["-silent", url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+    end, got = time.time() + patience, ""
+    while not got and time.time() < end:
+        time.sleep(1)
+        got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
+    if got == "ok":  # الرفض يُكتب بعد الاستلام مباشرة
+        time.sleep(1)
+        got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
+    return got
+
+
+def steam_quiet_step(prev):
+    """خطوة المراقب: حين يصير ستيم المخفي داخلاً بحسابك يُخرج من الدردشة. يعيد الحالة التي تُقارن بها الخطوة التالية."""
+    now = steamwin_session()[0]
+    if now != "ready" or prev == "ready":
+        return now
+    got = steam_url_send(STEAM_QUIET_URL)  # واجهته قد لا تكون جاهزة بعد دخوله مباشرة: يُعاد في الخطوة التالية
+    _diag("steam quiet: %s" % (got or "no answer"))
+    return "ready" if got == "ok" else ""
+
+
+def steam_quiet_watch(every=5):
+    if sys.platform != "darwin":  # ستيم المخفي على الماك وحده
+        return
+
+    def loop():
+        prev = ""
+        while True:
+            time.sleep(every)
+            try:
+                prev = steam_quiet_step(prev) if steamwin_installed() else ""
+            except Exception as ex:  # noqa — لا يوقف البرنامج
+                _diag("steam quiet: %r" % ex)
+    threading.Thread(target=loop, daemon=True, name="steam-quiet").start()
+# ================= إغلاق ستيم المخفي قبل أن ينتهي البرنامج =================
+# حين تنتهي عملية البرنامج يقتل الماك كل ما بدأته (SIGTERM)، ولو في جلسة مستقلة. فستيم كان يموت بلا إغلاق سليم، ويترك عملية
+# winedevice.exe يتيمة كل مرة (29 منها على جهاز المستخدم في يومين، 2026-12-29)، ولا تستطيع عملية منفصلة إغلاقه بعده: أمرها
+# يبدأ ستيم جديداً. لذلك يغلقه البرنامج نفسه بعد إخفاء نافذته وقبل أن ينتهي.
+_WINE_SYSTEM = frozenset(("winedevice", "services", "explorer", "plugplay", "svchost", "rpcss", "conhost", "tabtip", "wineboot", "start",
+                          "winemenubuilder", "steam", "steamwebhelper", "steamservice", "steamerrorreporter",
+                          "steamerrorreporter64", "gameoverlayui", "gameoverlayui64"))
+
+
+def steam_orphans(ps, opened, root):
+    """عمليات Wine الباقية من بيئة ستيم بعد إغلاقه. ps: أسطر «pid command»، opened: ‎{pid: ملفات برنامجه}‎، root: مجلد Wine
+    الخاص بستيم. برنامج آخر يعمل بها (لعبة) ← لا شيء: خدماتها له."""
+    out = []
+    for ln in ps.splitlines():
+        m = re.match(r"\s*(\d+)\s+(.*)", ln)
+        exe = m and re.search(r"([^\\/]+)\.exe\b", m.group(2), re.I)
+        if not exe or not any(f.startswith(root + os.sep) for f in opened.get(int(m.group(1)), ())):
+            continue
+        if exe.group(1).lower() not in _WINE_SYSTEM:
+            return []
+        out.append(int(m.group(1)))
+    return out
+
+
+def steamwin_sweep():
+    """ينهي ما بقي من بيئة ستيم وهو مغلق. يعيد عدد ما أُنهي."""
+    import signal
+    import subprocess
+    if sys.platform != "darwin" or steamwin_running() or steamwin_game_open():
+        return 0
+
+    def out(cmd):
+        return subprocess.run(cmd, capture_output=True, timeout=20).stdout.decode("utf-8", "replace")
+    try:
+        ps = "\n".join(x for x in out(["ps", "-axo", "pid,command"]).splitlines() if ".exe" in x.lower())
+        pids = re.findall(r"(?m)^\s*(\d+)", ps)
+        opened, pid = {}, 0
+        for ln in out(["/usr/sbin/lsof", "-a", "-d", "txt", "-p", ",".join(pids), "-Fpn"]).splitlines() if pids else ():
+            if ln[:1] == "p":
+                pid = int(ln[1:])
+            elif ln[:1] == "n":
+                opened.setdefault(pid, []).append(ln[1:])
+        found = steam_orphans(ps, opened, os.path.realpath(_steamwin_wine_dir()))
+    except (OSError, ValueError, subprocess.SubprocessError) as ex:
+        _diag("steam sweep: %r" % ex)
+        return 0
+    for p in found:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+    if found:
+        _diag("steam sweep: %d" % len(found))
+    return len(found)
+
+
+def steam_close():
+    """يغلق ستيم المخفي بأمره الرسمي (يحفظ ويزامن)، ويُنهيه إن علق، ولا يترك شيئاً من بيئته."""
+    if steamwin_running():
+        t0 = time.time()
+        steamwin_stop_client(15)
+        stuck = steamwin_running()
+        if stuck:
+            steamwin_kill()
+        _diag("steam close: %s in %.1fs" % ("forced" if stuck else "ok", time.time() - t0))
+    steamwin_sweep()
+
+
+def steam_close_at_quit(app, limit=45):
+    """آخر ما يفعله البرنامج، ونافذته مغلقة. يعيد True إن فتحه اللاعب من جديد أثناء ذلك: يُفتح بعد أن ينتهي."""
+    if sys.platform != "darwin" or not steamwin_installed() or not steamwin_running():
+        return False
+    mac_accessory_mode(True)  # تختفي أيقونته من الـDock مع نافذته
+    again = []
+    app.applicationStateChanged.connect(lambda s: getattr(s, "name", "") == "ApplicationActive" and again.append(1))
+    t = threading.Thread(target=steam_close, daemon=True)
+    t.start()
+    end = time.time() + limit
+    while t.is_alive() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.05)
+    return bool(again)
 # ================= اللعب بلا اتصال: وضع ستيم الرسمي «Offline Mode» =================
 # ستيم يقرأ الوضع عند بدئه من سطر حسابه في loginusers.vdf ‎(WantsOfflineMode)‎، وهو ما تكتبه قائمته «Go Offline» نفسها.
 # نكتبه قبل بدئه فقط: ستيم المفتوح يكتب الملف عند إغلاقه فيضيع تعديلنا. واللعبة يجب أن تكون شُغّلت مرة متصلة.
@@ -32986,8 +33194,7 @@ def steam_repair():
                     pass
         return before - steam_cache_size()
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
-# الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
-# ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
+# الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور تطبقها نافذة الدردشة (update/steam_chat.py).
 # ما تقبله واجهة ستيم الحالية (steamui: friends/status/…). «مشغول» (busy) أُلغي منها: الأمر يُهمل بلا أثر
 STEAM_PERSONA = {"online": (1, "متصل"), "away": (3, "بعيد"), "invisible": (7, "غير مرئي")}
 STEAM_FRIEND_STATES = {0: "غير متصل", 1: "متصل", 2: "مشغول", 3: "بعيد", 4: "غفوة", 5: "متصل", 6: "متصل"}
@@ -33127,19 +33334,19 @@ def steam_profile_numbers(p, now=None):
             "friends": "%d / %d" % (len(steam_friends_online(p)), len(fr)) if fr is not None else "—"}
 
 
-# ---------- حالة الظهور (ستيم لويندوز المخفي) ----------
+# ---------- حالة الظهور ----------
 def _steam_persona_rx():
     acc = os.path.basename(os.path.dirname(os.path.dirname(_steamwin_localconfig())))
     return re.compile(r'("FriendStoreLocalPrefs_%s"\s+"[^\n]*?\\"ePersonaState\\":)(\d+)' % re.escape(acc))
 
 
 def steam_persona_here():
-    """هل يملك البرنامج حالة الظهور؟ (ستيم لويندوز مثبت وداخل بحسابك)"""
-    return steamwin_installed() and bool(steamwin_logged_in())
+    """هل يملك البرنامج حالة الظهور؟ نعم لكل حساب مربوط: الدردشة نافذة من البرنامج على كل الأنظمة."""
+    return bool(store_account("steam"))
 
 
 def steam_persona():
-    """الحالة التي سيظهر بها حسابك من ستيم لويندوز: online / away / invisible، أو "" إن لم تُعرف."""
+    """الحالة التي سيظهر بها حسابك في الدردشة: online / away / invisible، أو "" إن لم تُعرف."""
     want = load_cfg().get("steam_persona")
     if want in STEAM_PERSONA:
         return want
@@ -33151,25 +33358,6 @@ def steam_persona():
     return next((k for k, (n, _t) in STEAM_PERSONA.items() if m and n == int(m.group(2))), "")
 
 
-def steam_persona_write(key):
-    """يكتب الحالة في إعدادات ستيم وهو مغلق (يكتب الملف من ذاكرته وهو مفتوح فيضيع التعديل). True إن كُتبت."""
-    path = _steamwin_localconfig()
-    try:
-        with open(path, encoding="utf-8", newline="") as f:
-            text = f.read()
-    except (OSError, UnicodeDecodeError):
-        return False
-    new, n = _steam_persona_rx().subn(lambda m: m.group(1) + str(STEAM_PERSONA[key][0]), text)
-    if not n:
-        return False
-    if new != text:
-        tmp = path + ".arabizer.tmp"
-        with open(tmp, "w", encoding="utf-8", newline="") as f:
-            f.write(new)
-        os.replace(tmp, path)
-    return True
-
-
 def steam_url_result(console, url):
     """ماذا فعل ستيم بأمرنا الأخير (من console_log): "" لم يصله، «refused» لا يعرفه، «ok» استلمه. المقبول يترك سطر
     ExecCommandLine وحده (تنفذه واجهته)، والمرفوض يتبعه «Assertion Failed: … should be supported»."""
@@ -33179,29 +33367,13 @@ def steam_url_result(console, url):
     return "refused" if "Assertion Failed: %s should" % url in console[i:] else "ok"
 
 
-def steam_persona_set(key, patience=20):
-    """يغيّر حالة الظهور: فوراً إن كان ستيم يعمل، وإلا يبدأ بها في المرة القادمة. يعيد True إن طُبقت الآن.
-    RuntimeError إن لم يستلم ستيم الأمر أو رفضه (فلا نقول «تغيّرت» وهي لم تتغير)."""
-    live = steamwin_running()
-    if live:
-        url, before = "steam://friends/status/" + key, len(_steamwin_log_read("console_log.txt", 0))
-        # ‎-silent‎: إن أُغلق ستيم للتو بدأ بهذا الأمر، وبلاه يفتح نافذته الكاملة وأيقوناتها في الـDock
-        steamwin_start(["-silent", url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
-        end, got = time.time() + patience, ""
-        while not got and time.time() < end:
-            time.sleep(1)
-            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
-        if got == "ok":  # الرفض يُكتب بعد الاستلام مباشرة
-            time.sleep(1)
-            got = steam_url_result(_steamwin_log_read("console_log.txt", 0)[before:], url)
-        if got != "ok":
-            raise RuntimeError("ستيم لا يقبل هذه الحالة" if got else "ستيم لم يستلم الأمر. حاول بعد قليل")
+def steam_persona_set(key):
+    """يحفظ حالة الظهور. تطبقها نافذة الدردشة الآن إن كانت مفتوحة، وإلا حين تُفتح: ستيم المخفي خارج الدردشة دائماً."""
+    if key not in STEAM_PERSONA:
+        raise ValueError(key)
     c = load_cfg()
     c["steam_persona"] = key
     save_cfg(c)
-    if not live:
-        steam_persona_write(key)
-    return live
 # ---------------- بيانات ستيم المحفوظة على الجهاز: حجم اللعبة وإنجازاتها ----------------
 # ستيم لويندوز المخفي يحفظ بيانات ألعاب الحساب في appcache، فتُقرأ بلا إنترنت ولا مفتاح:
 #   appinfo/appinfo_XX.vdf      256 ملفاً: رأس 44 بايت، فهرس (80 بايت لكل لعبة)، جدول أسماء، ثم بياناتها (KeyValues)
@@ -47277,6 +47449,7 @@ def qt_gui():
                 QtCore.QTimer.singleShot(8000, lambda: threading.Thread(target=_self_art, daemon=True).start())
             QtCore.QTimer.singleShot(12000, self.github_update_bg)
             QtCore.QTimer.singleShot(6000, self.steam_keep_ready)  # خيار «أبقِ ستيم جاهزاً» (مطفأ افتراضياً)
+            QtCore.QTimer.singleShot(9000, self.steam_chat_at_start)
             QtCore.QTimer.singleShot(5000, self.adopt_sessions)  # ألعاب ستيم/GameHub ما زالت تعمل من قبل فتح البرنامج
             QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
@@ -50716,8 +50889,9 @@ def qt_gui():
             msg = "إغلاق معرّب الألعاب؟"
             if self.busy:
                 msg += "\n\nفيه تعريب يعمل الآن — يُحفظ ما تُرجم ويكمل من حيث وقف حين تفتح البرنامج."
-            if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes:
-                self.close()
+            if sys.platform == "darwin" and steamwin_installed() and steamwin_game_open():
+                msg += "\n\nلعبة تعمل عبر ستيم الآن: تُغلق النافذة، ويُغلق البرنامج وستيم بعد أن تنهي اللعبة."
+            if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes and self.close():
                 QtWidgets.QApplication.quit()
 
         def refine_toggle(self, p, on):
@@ -53527,6 +53701,7 @@ def qt_gui():
             def job():
                 slog = os.path.join(CACHE_DIR, "logs", "steamwin.log")
                 try:
+                    steamwin_sweep()  # ما بقي من إغلاق مفاجئ سابق
                     if not (steamwin_installed() and steamwin_logged_in()) or steamwin_running():
                         return
                     steamwin_start(["-silent"], slog)
@@ -53965,20 +54140,23 @@ def qt_gui():
 
 
         def steam_state_paint(self):
-            """شارة الظهور وزر الرأس: الحالة التي اخترتها، وتنبيه إن كان ستيم مغلقاً (فلا يراك أحد متصلاً)."""
+            """شارة الظهور وزر الرأس: الحالة التي اخترتها، وتنبيه إن كانت الدردشة مغلقة (فلا يراك أحد متصلاً)."""
             c, key, ses = self.steam_card, steam_persona(), self.steam_ses
             here = steam_persona_here()
             c.state.setVisible(here)
-            live = ses == "ready"
+            live = getattr(self, "steam_chat_state", "") == "ready"
             name = STEAM_PERSONA.get(key, (0, "حالة الظهور"))[1]
             dot = {"online": "ok", "away": "warn"}.get(key, "muted") if live else "muted"
             c.state.setText(" " + name)
             c.state.setIcon(dot_icon(colors[dot]))
             c.pic.set_ring(dot if here else "muted")
-            self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "ستيم مغلق") if here else ""))
-            c.note.setText("" if live or not here or not ses else
-                           "ستيم مغلق الآن، فتظهر لأصدقائك غير متصل. يبدأ بحالة «%s»." % name if ses == "stopped" else
-                           STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES.get(ses, "") + "…")
+            self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "غير متصل بالدردشة") if here else ""))
+            c.note.setText("" if not here or not ses else
+                           STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES[ses] + "…" if ses in ("starting", "connecting") else
+                           "تتصل بأصدقائك…" if self.steam_chat_running() and not getattr(self, "steam_chat_state", "") else
+                           "تظهر لأصدقائك غير متصل حتى تفتح الدردشة." if not live else
+                           # دردشة ستيم تتجاهل NotifyOneOnOneChatRequested وأنت غير مرئي (قُرئ من كودها)
+                           "«غير مرئي»: تصلك الرسائل، ولا تصلك المكالمات." if key == "invisible" else "")
             c.note.setVisible(bool(c.note.text()))
 
 
@@ -54008,7 +54186,7 @@ def qt_gui():
 
             def job():
                 try:
-                    ses = steamwin_session()[0]
+                    ses = steamwin_session()[0] if steamwin_installed() else "none"
                 except Exception as ex:  # noqa
                     _diag("steam card session: %r" % ex)
                     ses = ""
@@ -54059,8 +54237,9 @@ def qt_gui():
                     a = m.addAction(t, lambda k=k: self.steam_persona_pick(k))
                     a.setCheckable(True)
                     a.setChecked(k == cur)
+                m.addSeparator()
+                m.addAction("افتح الدردشة", lambda: self.steam_chat_open())
                 if self.steam_ses == "stopped":
-                    m.addSeparator()
                     m.addAction("شغّل ستيم في الخلفية", self.steam_card_start)
             else:
                 m.addAction("حدّث بيانات الحساب", lambda: self.steam_card_fetch(True))
@@ -54069,23 +54248,12 @@ def qt_gui():
 
 
         def steam_persona_pick(self, key):
-            self.steam_card.state.setText(" جارٍ التغيير…")
-            def job():
-                err = ""
-                try:
-                    now = steam_persona_set(key)
-                except Exception as ex:  # noqa
-                    now, err = False, friendly_error(ex)
-
-                def done():
-                    self.steam_state_paint()
-                    t = STEAM_PERSONA[key][1]
-                    if err:
-                        self.toast("حالة الظهور", "تعذر تغييرها: " + err, tone="warn")
-                    elif not now:
-                        self.toast("حالة الظهور: " + t, "ستيم مغلق الآن. يبدأ بهذه الحالة حين يعمل.", tone="info")
-                self.bridge.ui.emit(done)
-            threading.Thread(target=job, daemon=True).start()
+            steam_persona_set(key)
+            if self.steam_chat_running():
+                self.web_send(self.steam_chat_proc, cmd="persona", value=STEAM_PERSONA[key][0])
+            else:
+                self.steam_chat_background()
+            self.steam_state_paint()
 
 
         def steam_card_start(self):
@@ -54133,16 +54301,8 @@ def qt_gui():
             self.store_link_dialog("steam")
 
 
-        def steam_chat_open(self, sid):
-            """محادثة صديق في تطبيق ستيم، وفي المتصفح إن لم يكن التطبيق مثبتاً (مجلده قد يبقى بعد حذفه: لا أحد يفتح الرابط)."""
-            for u in steam_chat_urls(sid):
-                if QtGui.QDesktopServices.openUrl(QtCore.QUrl(u)):
-                    return u
-            return None
-
-
         def steam_friends_dialog(self):
-            """قائمة الأصدقاء: من يلعب أولاً ثم المتصلون. الضغط على صديق يفتح محادثته في ستيم."""
+            """قائمة الأصدقاء: من يلعب أولاً ثم المتصلون. الضغط على صديق يفتح محادثته."""
             fr = steam_profile_cached().get("friends") or []
             d = self.steam_dlg = QtWidgets.QDialog(self)
             d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -54167,7 +54327,7 @@ def qt_gui():
             rows, want = [], []
             for f in fr:
                 st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
-                b = button("", "cardRow", lambda s=f["sid"]: self.steam_chat_open(s), "افتح المحادثة في ستيم")
+                b = button("", "cardRow", lambda s=f["sid"]: (d.accept(), self.steam_chat_open(s)), "افتح المحادثة")
                 b.setAccessibleName("%s، %s" % (f["name"], st))
                 b.setMinimumHeight(48)
                 h = QtWidgets.QHBoxLayout(b)
@@ -54207,6 +54367,128 @@ def qt_gui():
                         self.bridge.ui.emit(put)
             if want:
                 threading.Thread(target=faces_job, daemon=True).start()
+        # ================= دردشة أصدقاء ستيم: فتحها وإشعاراتها وحالة الظهور =================
+        def steam_chat_running(self):
+            pr = getattr(self, "steam_chat_proc", None)
+            try:
+                return pr is not None and pr.state() != QtCore.QProcess.ProcessState.NotRunning
+            except RuntimeError:
+                return False
+
+
+        def steam_chat_open(self, sid=""):
+            """محادثة صديق في نافذة الدردشة داخل البرنامج. تبقى متصلة بعد إغلاق نافذتها فتصل الرسائل والمكالمات."""
+            if self.steam_chat_running():
+                self.web_send(self.steam_chat_proc, cmd="open", sid=sid)
+            elif self.web_ready():
+                self.steam_chat_start(cmd="open", sid=sid)
+
+
+        def steam_chat_background(self):
+            """تتصل الدردشة بلا نافذة، فتظهر لأصدقائك بالحالة التي اخترتها. لا سؤال ولا صفحة دخول من تلقاء نفسها."""
+            if self.steam_chat_running() or not steam_persona_here() or not self.web_ready(ask=False):
+                return
+
+            def go():
+                if not self.steam_chat_running():
+                    self.steam_chat_start(cmd="load")
+                    self.steam_state_paint()
+            threading.Thread(target=lambda: steam_agent_sid() and self.bridge.ui.emit(go), daemon=True).start()  # يقرأ سلسلة المفاتيح
+
+
+        def steam_chat_at_start(self):
+            """عند فتح البرنامج: من اختار الظهور لأصدقائه يظهر. «غير مرئي» لا يحتاج عملية متصفح تعمل طوال الوقت."""
+            if steam_persona() in ("online", "away"):
+                self.steam_chat_background()
+
+
+        def steam_chat_start(self, **first):
+            self.steam_chat_state, self._steam_chat_relogin = "", 0
+            pr = self.web_spawn({"persona": STEAM_PERSONA.get(steam_persona() or "online", (1,))[0]}, self.steam_chat_event,
+                                self.steam_chat_exit, flag="--chat")
+            self.steam_chat_proc = pr
+            self.steam_chat_login(lambda: self.web_send(pr, **first))
+
+
+        def steam_chat_login(self, then):
+            """يسلّم النافذة دخولك إلى ستيم (في الذاكرة فقط). بلا دخول محفوظ تعرض صفحة دخول ستيم نفسها."""
+            pr = self.steam_chat_proc
+
+            def job():
+                try:
+                    val = steam_agent_web_cookie()
+                except Exception as ex:  # noqa
+                    _diag("steam chat login: %s" % (ex if isinstance(ex, StoreError) else type(ex).__name__))
+                    val = ""
+
+                def go():
+                    if val:
+                        self.web_send(pr, cmd="cookie", value=val)
+                    then()
+                self.bridge.ui.emit(go)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def steam_chat_event(self, ev):
+            if ev.get("state"):
+                self.steam_chat_state = ev["state"]
+                _diag("steam chat: " + ev["state"])
+                if ev["state"] == "login" and self._steam_chat_relogin < 1 and steam_agent_sid():  # انتهى الرمز: واحد جديد مرة
+                    self._steam_chat_relogin += 1
+                    _steam_access.pop("web", None)
+                    self.steam_chat_login(lambda: self.web_send(self.steam_chat_proc, cmd="load"))
+                self.steam_state_paint()
+            elif ev.get("notify"):
+                n = ev["notify"]
+                _diag("steam chat: notify")  # بلا اسم ولا نص
+                self.toast(n.get("title") or "أصدقاء ستيم", n.get("body") or "", tone="info", ms=15000, actions=(
+                    ("افتح الدردشة", lambda: self.web_send(self.steam_chat_proc, cmd="click", id=n["id"])),))
+            elif "persona" in ev:
+                _diag("steam chat persona: %s" % ev["persona"])
+
+
+        def steam_chat_exit(self, crashed, _n):
+            self.steam_chat_state = ""
+            self.steam_state_paint()
+            if crashed:
+                self.toast("أصدقاء ستيم", "أُغلقت الدردشة بسبب خطأ. افتحها من جديد من بطاقة ستيم.", tone="warn")
+        # ================= إغلاق النافذة ولعبة تعمل عبر ستيم المخفي =================
+        def steam_keeps_app(self):
+            """لعبة تعمل عبر ستيم المخفي: نهاية البرنامج تنهيه وتنهيها معه. تُخفى النافذة، ويُغلق البرنامج بعد أن تنتهي اللعبة.
+    الضغط على أيقونته في الـDock يعيد النافذة."""
+            if sys.platform != "darwin" or getattr(self, "restarting", False) or not steamwin_installed() or not steamwin_game_open():
+                return False
+            app = QtWidgets.QApplication.instance()
+            if getattr(self, "steam_wait_t", None) is None:
+                t = self.steam_wait_t = QtCore.QTimer(self)
+                t.setInterval(5000)
+                t.timeout.connect(self.steam_wait_tick)
+                app.applicationStateChanged.connect(self.steam_wait_state)
+            self.steam_wait_free = 0
+            app.setQuitOnLastWindowClosed(False)
+            self.hide()
+            self.steam_wait_t.start()
+            return True
+
+
+        def steam_wait_tick(self):
+            self.steam_wait_free = 0 if steamwin_game_open() else self.steam_wait_free + 1
+            if self.steam_wait_free >= 3:  # بين لعبة ومشغّلها قد تمر ثوانٍ بلا عملية
+                self.steam_wait_stop()
+                self.close()
+                QtWidgets.QApplication.quit()
+
+
+        def steam_wait_stop(self):
+            self.steam_wait_t.stop()
+            QtWidgets.QApplication.instance().setQuitOnLastWindowClosed(True)
+
+
+        def steam_wait_state(self, state):
+            if state == Qt.ApplicationState.ApplicationActive and self.steam_wait_t.isActive():
+                self.steam_wait_stop()
+                self.show()
+                self.raise_()
         # ================= ستيم في صفحة اللعبة: الإضافات والإنجازات =================
         DLC_MORE = ("إضافة أخرى", "إضافتان", "إضافات", "إضافة")
 
@@ -55404,34 +55686,17 @@ def qt_gui():
             if self.busy:
                 QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعريب تعمل الآن؛ أعد التشغيل بعد انتهائها.")
                 return
+            if sys.platform == "darwin" and steamwin_installed() and steamwin_game_open():
+                QtWidgets.QMessageBox.information(self, "انتظر", "لعبة تعمل عبر ستيم الآن، وإعادة التشغيل تغلقها. أعد التشغيل بعد انتهائها.")
+                return
+            self.restarting = True
             inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
             try:
                 self.live.stop() if hasattr(self, "live") and hasattr(self.live, "stop") else None
             except Exception:  # noqa
                 pass
-            import subprocess
             if sys.platform == "darwin":
-                # على الماك يجب أن يُفتح التطبيق نفسه من جديد (لا Python وحده)، بعد أن يُغلق هذا
-                # نفتح نفس نسخة التطبيق التي تعمل الآن (لا أي نسخة قديمة أخرى على الجهاز)، ثم نُغلق هذه
-                bundle = None
-                for pid in (os.getpid(), os.getppid()):
-                    try:
-                        r = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "bundlepath", "-app", "pid=%d" % pid],
-                                           capture_output=True, text=True, timeout=5)
-                        m = re.search(r'"LSBundlePath"\s*=\s*"([^"]+\.app)"', r.stdout or "")
-                        if m:
-                            bundle = m.group(1)
-                            break
-                    except Exception:  # noqa
-                        pass
-                try:
-                    with open(os.path.join(CACHE_DIR, "restart.flag"), "w") as f:
-                        f.write(str(time.time()))
-                except OSError:
-                    pass
-                cmd = ["/usr/bin/open", "-n", "-a", bundle] if bundle else ["/usr/bin/open", "-n", "-b", "app.gamearabizer"]
-                _env = {k: v for k, v in os.environ.items() if k != "ARABIZER_NO_REDIRECT"}
-                subprocess.Popen(cmd, env=_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                # على الماك يُفتح التطبيق نفسه من جديد (لا Python وحده) بعد أن يُغلق هذا وستيم المخفي: mac_open_again في qt_run
                 try:
                     self.live.stop()
                 except Exception:  # noqa
@@ -58429,11 +58694,11 @@ def qt_gui():
                 self.toast("لم يُنشأ اختصار سطح المكتب", "تأكد أن البرنامج مسموح له بالكتابة على سطح المكتب.", "warn")
                 return None
         # ================= الدخول من الموقع الرسمي + متجر F95zone (المتصفح في عملية مستقلة) =================
-        def web_ready(self):
-            """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل."""
+        def web_ready(self, ask=True):
+            """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل. ask=False: بلا سؤال."""
             if web_engine_installed():
                 return True
-            if QtWidgets.QMessageBox.question(
+            if not ask or QtWidgets.QMessageBox.question(
                     self, "المتصفح المدمج",
                     "صفحات الدخول الرسمية ومتجر F95zone تُفتح بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
                     "تثبيتها الآن؟ سيُعاد تشغيل البرنامج بعدها.") != QtWidgets.QMessageBox.StandardButton.Yes:
@@ -58443,7 +58708,7 @@ def qt_gui():
             return False
 
 
-        def web_spawn(self, args, on_event, on_exit, safe=False):
+        def web_spawn(self, args, on_event, on_exit, safe=False, flag="--web"):
             """يشغّل نافذة المتصفح في عملية مستقلة (انهيارها لا يُسقط البرنامج). on_event(dict) لكل سطر JSON."""
             pr = QtCore.QProcess(self)
             env = QtCore.QProcessEnvironment()
@@ -58491,7 +58756,7 @@ def qt_gui():
             pr.readyReadStandardError.connect(err)
             pr.finished.connect(fin)
             script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
-            pr.start(sys.executable, [script, "--web", json.dumps(args, ensure_ascii=False)])
+            pr.start(sys.executable, [script, flag, json.dumps(args, ensure_ascii=False)])
             return pr
 
 
@@ -61842,10 +62107,14 @@ def qt_gui():
                                                    | QtWidgets.QMessageBox.StandardButton.No
                                                    | QtWidgets.QMessageBox.StandardButton.Cancel)
                 if r == QtWidgets.QMessageBox.StandardButton.Cancel:
+                    self.restarting = False
                     e.ignore()
                     return
                 if r == QtWidgets.QMessageBox.StandardButton.Yes:
                     self.save_to_game()
+            if self.steam_keeps_app():
+                e.ignore()
+                return
             self.stop.set()
             try:
                 if getattr(self, "screen", None) is not None:
@@ -63559,6 +63828,7 @@ def qt_gui():
         ui_freeze_watch(_ui_hb, threading.main_thread().ident)
         fd_limit_raise()
         fd_watch()
+        steam_quiet_watch()
     except Exception:  # noqa
         pass
     # تنظيف الذاكرة الدوري في خيط الواجهة وحده: حين يعمل داخل خيط خلفي قد يحذف عناصر Qt من غير خيطها فيُغلق البرنامج
@@ -63582,6 +63852,8 @@ def qt_gui():
     _gc_t.timeout.connect(_gc_tick)
     _gc_t.start(1000)
     rc = app.exec()
+    if steam_close_at_quit(app) or getattr(w, "restarting", False):
+        mac_open_again()
     _mark_clean_exit()
     return _quit_fast(rc)
 
@@ -63730,6 +64002,35 @@ def _mark_clean_exit():
         _setup_crash_log.f.write("\nCLEAN_EXIT\n")
         _setup_crash_log.f.flush()
     except Exception:  # noqa
+        pass
+
+
+def mac_open_again():
+    """يفتح نسخة التطبيق التي تعمل الآن نفسها من جديد (لا أي نسخة قديمة أخرى على الجهاز)."""
+    import subprocess
+    if sys.platform != "darwin":
+        return
+    bundle = None
+    for pid in (os.getpid(), os.getppid()):
+        try:
+            r = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "bundlepath", "-app", "pid=%d" % pid],
+                               capture_output=True, text=True, timeout=5)
+            m = re.search(r'"LSBundlePath"\s*=\s*"([^"]+\.app)"', r.stdout or "")
+            if m:
+                bundle = m.group(1)
+                break
+        except Exception:  # noqa
+            pass
+    try:
+        with open(os.path.join(CACHE_DIR, "restart.flag"), "w") as f:
+            f.write(str(time.time()))
+    except OSError:
+        pass
+    cmd = ["/usr/bin/open", "-n", "-a", bundle] if bundle else ["/usr/bin/open", "-n", "-b", "app.gamearabizer"]
+    env = {k: v for k, v in os.environ.items() if k != "ARABIZER_NO_REDIRECT"}
+    try:  # ننتظر الأمر: ما يبدأه البرنامج يُقتل معه حين ينتهي
+        subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
         pass
 
 
@@ -64403,6 +64704,194 @@ def web_helper_main(argv):
     if not state["done"] and mode == "login":
         emit(result={"cancel": True})
     return rc
+# ================= دردشة أصدقاء ستيم في نافذة من البرنامج =================
+# صفحة ستيم الرسمية (steamcommunity.com/chat) بدخول اللاعب نفسه، في عملية مستقلة كالمتصفح المدمج: `arabizer.py --chat '<json>'`.
+# لماذا الويب لا تطبيق ستيم: ستيم يفصل الحساب من أحد التطبيقين إن عملا على الجهاز نفسه («Session Replaced» في سجل جهاز
+# المستخدم)، فمحادثة في ستيم الماك كانت تفصل اللعبة التي تعمل عبر ستيم المخفي. الدخول يصلها عبر stdin ولا يُكتب في القرص.
+STEAM_CHAT_HOME = "https://steamcommunity.com/chat/"
+
+
+def steam_chat_url(sid=""):
+    """صفحة الدردشة، أو محادثة صديق برقم حسابه."""
+    return STEAM_CHAT_HOME + ("friend/%d" % (int(sid) - 76561197960265728) if sid else "")
+
+
+def steam_chat_site(host):
+    """المواقع التي تبقى داخل نافذة الدردشة: ستيم نفسه، ولا غير. الروابط التي يرسلها الأصدقاء تُفتح في متصفح الجهاز."""
+    host = (host or "").lower()
+    return any(host == d or host.endswith("." + d) for d in ("steamcommunity.com", "steampowered.com"))
+
+
+# واجهة الدردشة نفسها تعرضها الصفحة باسم g_FriendsUIApp. كل نداء محروس: تغيّرها عند Valve يعيد false ولا يعطل الصفحة
+_STEAM_CHAT_OPEN = """(function(){try{var a=window.g_FriendsUIApp;if(!a||!a.UIStore||!a.UIStore.ShowFriendChatDialog)return false;
+a.UIStore.ShowFriendChatDialog(a.GetDefaultBrowserContext(),%d,true);return true}catch(e){return false}})()"""
+_STEAM_CHAT_STATE = """(function(){try{var a=window.g_FriendsUIApp;if(!a||!a.FriendStore||!a.FriendStore.SetUserPersonaState)
+return false;a.FriendStore.SetUserPersonaState(%d);return true}catch(e){return false}})()"""
+
+
+def steam_chat_main(argv):
+    """نافذة الدردشة. تطبع أحداثاً JSON: state (login / ready)، notify، hidden، persona. وتقرأ أوامر: cookie، load (بلا
+    نافذة)، open، persona، click، quit."""
+    import queue as _q
+    args = json.loads(argv[0]) if argv else {}
+
+    def emit(**kw):
+        sys.stdout.write(json.dumps(kw, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
+    from PySide6.QtCore import Qt
+    QtCore.QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    from PySide6 import QtWebEngineCore as C, QtWebEngineWidgets as W
+    app = QtWidgets.QApplication([sys.argv[0]])
+    app.setApplicationName("Game Arabizer Chat")
+    app.setQuitOnLastWindowClosed(False)
+    if sys.platform == "darwin":  # بلا أيقونة ثانية في الـDock: النافذة جزء من البرنامج
+        mac_accessory_mode(True)
+    base = os.path.join(CACHE_DIR, "web", "steam-chat")
+    os.makedirs(base, exist_ok=True)
+    prof = C.QWebEngineProfile("steam-chat", app)
+    prof.setPersistentStoragePath(os.path.join(base, "storage"))
+    prof.setCachePath(os.path.join(base, "cache"))
+    # الكوكيز في الذاكرة فقط: مع AllowPersistentCookies كتب المتصفح رمز الدخول على القرص رغم أنه بلا تاريخ انتهاء
+    prof.setPersistentCookiesPolicy(C.QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+    prof.setHttpUserAgent(re.sub(r"\s*QtWebEngine/[\d.]+", "", prof.httpUserAgent() or "").strip())
+
+    class Win(QtWidgets.QWidget):
+        def closeEvent(self, ev):  # تبقى الدردشة متصلة لتصل الرسائل والمكالمات؛ تُغلق مع البرنامج
+            ev.ignore()
+            self.hide()
+            emit(hidden=True)
+    w = Win()
+    w.setWindowTitle("دردشة ستيم")
+    w.setStyleSheet("background: #1e2024;")
+    w.resize(1000, 700)
+    v = QtWidgets.QVBoxLayout(w)
+    v.setContentsMargins(0, 0, 0, 0)
+
+    class Page(C.QWebEnginePage):
+        def acceptNavigationRequest(self, url, kind, is_main):
+            if is_main and url.scheme() in ("http", "https") and not steam_chat_site(url.host()):
+                QtGui.QDesktopServices.openUrl(url)
+                return False
+            return super().acceptNavigationRequest(url, kind, is_main)
+
+        def createWindow(self, _t):  # رابط في نافذة جديدة: متصفح الجهاز
+            p = C.QWebEnginePage(prof, self)
+
+            def go(u):
+                if u.scheme() in ("http", "https"):
+                    QtGui.QDesktopServices.openUrl(u)
+                    p.deleteLater()
+            p.urlChanged.connect(go)
+            return p
+    page = Page(prof, w)
+    page.setBackgroundColor(QtGui.QColor("#1e2024"))
+    view = W.QWebEngineView(w)
+    view.setPage(page)
+    v.addWidget(view)
+
+    def show():
+        w.showNormal()
+        w.raise_()
+        w.activateWindow()
+
+    if hasattr(page, "permissionRequested"):  # الإشعارات والميكروفون لصفحة ستيم وحدها
+        def ask(p):
+            T = C.QWebEnginePermission.PermissionType
+            ok = p.permissionType() in (T.Notifications, T.MediaAudioCapture) and steam_chat_site(p.origin().host())
+            p.grant() if ok else p.deny()
+        page.permissionRequested.connect(ask)
+    else:  # PySide6 قبل 6.8
+        def ask_old(origin, feat):
+            F, P = C.QWebEnginePage.Feature, C.QWebEnginePage.PermissionPolicy
+            ok = feat in (F.Notifications, F.MediaAudioCapture) and steam_chat_site(origin.host())
+            page.setFeaturePermission(origin, feat, P.PermissionGrantedByUser if ok else P.PermissionDeniedByUser)
+        page.featurePermissionRequested.connect(ask_old)
+    notes = {}
+
+    def notify(n):
+        notes[str(len(notes))] = n
+        n.show()
+        emit(notify={"id": str(len(notes) - 1), "title": n.title(), "body": n.message()})
+    prof.setNotificationPresenter(notify)
+    state = {"now": "", "persona": args.get("persona"), "tries": 0}
+
+    def persona():
+        """بعد تحميل الصفحة تحتاج واجهتها ثواني حتى تتصل: نعيد المحاولة."""
+        if state["persona"] is None:
+            return
+
+        def got(ok):
+            state["tries"] += 1
+            if ok or state["tries"] > 15:
+                emit(persona=bool(ok))
+            else:
+                QtCore.QTimer.singleShot(2000, persona)
+        page.runJavaScript(_STEAM_CHAT_STATE % int(state["persona"]), 0, got)
+
+    def loaded(ok):
+        now = "login" if "/login" in view.url().path() else "ready" if ok else "error"
+        if ok and now != state["now"] or not ok:
+            state["now"] = now
+            emit(state=now)
+        if now == "ready":
+            state["tries"] = 0
+            persona()
+    view.loadFinished.connect(loaded)
+
+    def cookie(val):
+        c = QtNetwork.QNetworkCookie(b"steamLoginSecure", urllib.parse.quote(val, safe="").encode())
+        c.setDomain("steamcommunity.com")
+        c.setPath("/")
+        c.setSecure(True)
+        c.setHttpOnly(True)
+        prof.cookieStore().setCookie(c, QtCore.QUrl(STEAM_CHAT_HOME))  # بلا تاريخ انتهاء: في الذاكرة فقط
+
+    def open_friend(sid):
+        show()
+        if state["now"] != "ready" or not sid:
+            if state["now"] != "ready":
+                view.load(QtCore.QUrl(steam_chat_url(sid)))
+            return
+        page.runJavaScript(_STEAM_CHAT_OPEN % (int(sid) - 76561197960265728), 0,  # بلا إعادة تحميل: لا تنقطع مكالمة جارية
+                           lambda ok: None if ok else view.load(QtCore.QUrl(steam_chat_url(sid))))
+    cmds = _q.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            try:
+                cmds.put(json.loads(line))
+            except ValueError:
+                pass
+        cmds.put({"cmd": "quit"})
+    threading.Thread(target=reader, daemon=True).start()
+
+    def poll():
+        while not cmds.empty():
+            c = cmds.get_nowait()
+            k = c.get("cmd")
+            if k == "cookie":
+                cookie(c["value"])
+            elif k == "load":  # تتصل بلا نافذة: حالتك تظهر لأصدقائك وتصلك إشعاراتهم
+                if state["now"] != "ready":
+                    view.load(QtCore.QUrl(STEAM_CHAT_HOME))
+            elif k == "open":
+                open_friend(c.get("sid") or "")
+            elif k == "persona":
+                state.update(persona=c["value"], tries=0)
+                persona()
+            elif k == "click":
+                show()
+                n = notes.get(c.get("id"))
+                if n is not None:
+                    n.click()
+            elif k == "quit":
+                app.quit()
+    t = QtCore.QTimer(w)
+    t.timeout.connect(poll)
+    t.start(200)
+    emit(ready=True)
+    return app.exec()
 # ---------- مشاركة التعريبات بين الأجهزة (ملف أو GitHub) ----------
 def tr_game_key(root):
     """هوية اللعبة بين الأجهزة: رقم ستيم إن وُجد، وإلا اسمها مبسّطاً (المسارات تختلف بين الماك والدك)."""
@@ -65510,7 +65999,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 602), ('core/telemetry.py', 885), ('core/safe_archive.py', 1158), ('core/arabic_text.py', 1305), ('engines/formats_basic.py', 1786), ('engines/renpy_qsp_formats.py', 2310), ('engines/rgss_formats.py', 3050), ('engines/twine_tyrano_godot_formats.py', 4265), ('engines/more_engines.py', 4654), ('engines/web_story.py', 5459), ('engines/gamemaker.py', 5684), ('engines/system4.py', 6264), ('engines/electron_js.py', 6703), ('engines/pgmmv.py', 7189), ('translation/translator.py', 7529), ('engines/presets_detect.py', 8580), ('engines/html_unreal_wolf.py', 9104), ('engines/wolf_archive3.py', 10830), ('engines/godot_kirikiri.py', 10970), ('engines/artemis.py', 11828), ('engines/libgdx_java.py', 12154), ('platform/install_patches.py', 12841), ('engines/unity_infile.py', 14086), ('engines/fonts_live_hooks.py', 16077), ('engines/ue4ss_vtable_427.py', 18211), ('engines/ue4ss_compat.py', 18853), ('engines/ue_live_fonts.py', 18972), ('engines/ue_live_edit.py', 19215), ('engines/renpy_runtime.py', 19473), ('engines/renpy_web.py', 20559), ('translation/original_mode.py', 20663), ('translation/names_live_server.py', 20842), ('translation/controller.py', 21594), ('library/library.py', 22704), ('library/covers_sgdb.py', 23727), ('library/youtube.py', 24881), ('library/versions_discovery.py', 25023), ('library/stores.py', 25623), ('library/steam_agent.py', 26874), ('library/storage.py', 27135), ('library/downloads.py', 27327), ('library/steam_app.py', 27987), ('library/steamcmd.py', 28034), ('library/dl_engine.py', 28354), ('library/game_versions.py', 28789), ('library/shops.py', 28967), ('runners/wine_nwjs.py', 29544), ('runners/rpgm_plugin_names.py', 30544), ('runners/wine_packages.py', 30651), ('runners/graphics.py', 31139), ('runners/wine_base.py', 31308), ('runners/steam_windows.py', 31426), ('runners/steam_library.py', 32145), ('runners/steam_verify.py', 32260), ('runners/steam_session.py', 32336), ('runners/steam_offline.py', 32590), ('runners/steam_cloud.py', 32666), ('runners/steam_settings.py', 32760), ('library/steam_profile.py', 32988), ('library/steam_local.py', 33205), ('library/install_options.py', 33361), ('library/steam_uninstall.py', 33581), ('runners/qsp_mkxp.py', 33673), ('runners/godot_runner.py', 35020), ('runners/love_nw_runner.py', 35162), ('runners/electron_runner.py', 35343), ('support/reports.py', 35509), ('support/fd_watch.py', 36324), ('launch/plan.py', 36412), ('launch/needs.py', 36636), ('launch/session.py', 36694), ('launch/profile.py', 36768), ('launch/fallback.py', 36881), ('engines/renpy_sdk_xunity.py', 36919), ('translation/arabize_game.py', 37369), ('screen/screen_core.py', 37864), ('ui/cli.py', 40085), ('ui/tk_gui.py', 40155), ('ui/design_tokens.py', 40720), ('ui/nav_map.py', 40769), ('ui/qt_config.py', 40800), ('ui/qt_start.py', 41350), ('ui/widgets_basic.py', 41539), ('ui/widgets_pages.py', 43622), ('ui/widgets_dl.py', 45538), ('ui/widgets_steam.py', 45630), ('bigscreen/big_shelf.py', 45788), ('ui/screen_overlay.py', 46106), ('ui/web_portal.py', 46965), ('ui/main_window.py', 47016), ('bigscreen/main_bigscreen.py', 47369), ('ui/main_library.py', 47511), ('ui/main_lib_owned.py', 48339), ('ui/main_game_page.py', 48383), ('ui/main_game_sections.py', 49064), ('ui/main_game_layouts.py', 49363), ('ui/main_game_settings.py', 49578), ('ui/main_game_quality.py', 49689), ('ui/main_operations.py', 49854), ('ui/main_downloads.py', 51220), ('ui/main_dl_library.py', 51934), ('ui/main_dl_app.py', 52117), ('ui/main_game_update.py', 52204), ('ui/main_play.py', 52457), ('ui/main_steam.py', 53433), ('ui/main_steam_settings.py', 53582), ('ui/main_steam_card.py', 53801), ('ui/main_steam_game.py', 54210), ('ui/launch_panel.py', 54530), ('ui/main_screen.py', 54619), ('update/main_update.py', 55300), ('ui/main_accounts_media.py', 55445), ('ui/main_stores.py', 56231), ('ui/main_shops.py', 57490), ('ui/main_shop_game.py', 57979), ('ui/install_dialog.py', 58158), ('ui/main_web.py', 58431), ('ui/main_pages.py', 58700), ('ui/main_dialogs.py', 59822), ('ui/main_settings_extra.py', 59868), ('ui/main_nav.py', 60432), ('ui/main_jobs.py', 60683), ('ui/main_editor.py', 61493), ('ui/main_shared.py', 61867), ('bigscreen/gamepad.py', 62182), ('ui/qt_run.py', 63410), ('update/runtime_update.py', 63589), ('update/web_helper.py', 63867), ('update/sync.py', 64406), ('library/shared_library.py', 64636), ('update/icons.py', 65052), ('update/launch.py', 65514)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 610), ('core/telemetry.py', 893), ('core/safe_archive.py', 1166), ('core/arabic_text.py', 1313), ('engines/formats_basic.py', 1794), ('engines/renpy_qsp_formats.py', 2318), ('engines/rgss_formats.py', 3058), ('engines/twine_tyrano_godot_formats.py', 4273), ('engines/more_engines.py', 4662), ('engines/web_story.py', 5467), ('engines/gamemaker.py', 5692), ('engines/system4.py', 6272), ('engines/electron_js.py', 6711), ('engines/pgmmv.py', 7197), ('translation/translator.py', 7537), ('engines/presets_detect.py', 8588), ('engines/html_unreal_wolf.py', 9112), ('engines/wolf_archive3.py', 10838), ('engines/godot_kirikiri.py', 10978), ('engines/artemis.py', 11836), ('engines/libgdx_java.py', 12162), ('platform/install_patches.py', 12849), ('engines/unity_infile.py', 14094), ('engines/fonts_live_hooks.py', 16085), ('engines/ue4ss_vtable_427.py', 18219), ('engines/ue4ss_compat.py', 18861), ('engines/ue_live_fonts.py', 18980), ('engines/ue_live_edit.py', 19223), ('engines/renpy_runtime.py', 19481), ('engines/renpy_web.py', 20567), ('translation/original_mode.py', 20671), ('translation/names_live_server.py', 20850), ('translation/controller.py', 21602), ('library/library.py', 22712), ('library/covers_sgdb.py', 23735), ('library/youtube.py', 24889), ('library/versions_discovery.py', 25031), ('library/stores.py', 25631), ('library/steam_agent.py', 26882), ('library/storage.py', 27157), ('library/downloads.py', 27349), ('library/steam_app.py', 28009), ('library/steamcmd.py', 28050), ('library/dl_engine.py', 28370), ('library/game_versions.py', 28805), ('library/shops.py', 28983), ('runners/wine_nwjs.py', 29560), ('runners/rpgm_plugin_names.py', 30566), ('runners/wine_packages.py', 30673), ('runners/graphics.py', 31161), ('runners/wine_base.py', 31330), ('runners/steam_windows.py', 31448), ('runners/steam_library.py', 32198), ('runners/steam_verify.py', 32313), ('runners/steam_session.py', 32389), ('runners/steam_quiet.py', 32671), ('runners/steam_exit.py', 32716), ('runners/steam_offline.py', 32798), ('runners/steam_cloud.py', 32874), ('runners/steam_settings.py', 32968), ('library/steam_profile.py', 33196), ('library/steam_local.py', 33377), ('library/install_options.py', 33533), ('library/steam_uninstall.py', 33753), ('runners/qsp_mkxp.py', 33845), ('runners/godot_runner.py', 35192), ('runners/love_nw_runner.py', 35334), ('runners/electron_runner.py', 35515), ('support/reports.py', 35681), ('support/fd_watch.py', 36496), ('launch/plan.py', 36584), ('launch/needs.py', 36808), ('launch/session.py', 36866), ('launch/profile.py', 36940), ('launch/fallback.py', 37053), ('engines/renpy_sdk_xunity.py', 37091), ('translation/arabize_game.py', 37541), ('screen/screen_core.py', 38036), ('ui/cli.py', 40257), ('ui/tk_gui.py', 40327), ('ui/design_tokens.py', 40892), ('ui/nav_map.py', 40941), ('ui/qt_config.py', 40972), ('ui/qt_start.py', 41522), ('ui/widgets_basic.py', 41711), ('ui/widgets_pages.py', 43794), ('ui/widgets_dl.py', 45710), ('ui/widgets_steam.py', 45802), ('bigscreen/big_shelf.py', 45960), ('ui/screen_overlay.py', 46278), ('ui/web_portal.py', 47137), ('ui/main_window.py', 47188), ('bigscreen/main_bigscreen.py', 47542), ('ui/main_library.py', 47684), ('ui/main_lib_owned.py', 48512), ('ui/main_game_page.py', 48556), ('ui/main_game_sections.py', 49237), ('ui/main_game_layouts.py', 49536), ('ui/main_game_settings.py', 49751), ('ui/main_game_quality.py', 49862), ('ui/main_operations.py', 50027), ('ui/main_downloads.py', 51394), ('ui/main_dl_library.py', 52108), ('ui/main_dl_app.py', 52291), ('ui/main_game_update.py', 52378), ('ui/main_play.py', 52631), ('ui/main_steam.py', 53607), ('ui/main_steam_settings.py', 53757), ('ui/main_steam_card.py', 53976), ('ui/main_steam_chat.py', 54370), ('ui/main_steam_exit.py', 54455), ('ui/main_steam_game.py', 54492), ('ui/launch_panel.py', 54812), ('ui/main_screen.py', 54901), ('update/main_update.py', 55582), ('ui/main_accounts_media.py', 55710), ('ui/main_stores.py', 56496), ('ui/main_shops.py', 57755), ('ui/main_shop_game.py', 58244), ('ui/install_dialog.py', 58423), ('ui/main_web.py', 58696), ('ui/main_pages.py', 58965), ('ui/main_dialogs.py', 60087), ('ui/main_settings_extra.py', 60133), ('ui/main_nav.py', 60697), ('ui/main_jobs.py', 60948), ('ui/main_editor.py', 61758), ('ui/main_shared.py', 62136), ('bigscreen/gamepad.py', 62451), ('ui/qt_run.py', 63679), ('update/runtime_update.py', 63861), ('update/web_helper.py', 64168), ('update/steam_chat.py', 64707), ('update/sync.py', 64895), ('library/shared_library.py', 65125), ('update/icons.py', 65541), ('update/launch.py', 66003)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
@@ -65594,6 +66083,8 @@ def gui():
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--web":  # نافذة المتصفح المدمج (عملية مستقلة يشغّلها البرنامج)
         sys.exit(web_helper_main(sys.argv[2:]))
+    if len(sys.argv) > 2 and sys.argv[1] == "--chat":  # نافذة دردشة ستيم (عملية مستقلة كذلك)
+        sys.exit(steam_chat_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--overlay":  # طبقة الترجمة على شاشة وضع الألعاب الأولى (ستيم دك)
         sys.exit(overlay_helper_main(sys.argv[2:]))
     sys.exit(cli(sys.argv[1:]) if len(sys.argv) > 1 else gui())
