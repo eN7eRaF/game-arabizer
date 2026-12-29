@@ -1726,6 +1726,40 @@ class ProtonOverride(unittest.TestCase):
             lua.eval("run")(0.2)
         self.assertEqual(self._asked(d), ["make the most out of metallic monster\\vencounters! Now, onward!"])
 
+    def test_last_word_alone_on_its_line_stays_in_its_sentence(self):
+        """DRAGON QUEST VII: «Your poor mother will be worried about» طُلبت بلا كلمتها الأخيرة «you.»، لأن الكلمة القصيرة وحدها في سطر
+        لا تُترجم (مثل «Lv.»). هي هنا بقية جملة، ومثلها «I?»، سواء كُتبت حرفاً حرفاً أو ظهرت الصفحة كاملة."""
+        for i, (one, two) in enumerate((("Your poor mother will be worried about", "you."), ("You are a lot braver than", "I?"))):
+            lua, d, src = self._lua_mod("ue-lua-last%d" % i, "")
+            p = lua.eval("panel")(2)
+            lua.execute(src)
+            self._type_out(lua, p, [(one,), (two,)])
+            for _ in range(600):
+                lua.eval("run")(0.004)
+            self.assertEqual(self._asked(d), [one + "\\v" + two])
+        for i, two in enumerate(("you.", "villains!")):
+            one = "Pit your wits against the most legendarily lethal"
+            lua, d, src = self._lua_mod("ue-lua-last-page%d" % i, "")
+            p = lua.eval("panel")(2)
+            p.say(1, one)
+            p.say(2, two)
+            lua.execute(src)
+            for _ in range(3):
+                lua.eval("run")(0.2)
+            self.assertEqual(self._asked(d), [one + "\\v" + two])
+
+    def test_value_under_a_long_text_is_not_its_last_word(self):
+        one = "The number of monsters you have defeated in this land"
+        lua, d, src = self._lua_mod("ue-lua-value", "")
+        p = lua.eval("panel")(2)
+        p.say(1, one)
+        p.say(2, "34")
+        lua.execute(src)
+        for _ in range(3):
+            lua.eval("run")(0.2)
+        self.assertEqual(self._asked(d), [one])
+        self.assertEqual(p.shown(2), "34||")
+
     def test_spaces_around_a_saved_text_do_not_ask_again(self):
         lua, d, src = self._lua_mod("ue-lua-space", "There are no Special Rewards\tلا مكافآت خاصة\n")
         w = lua.eval('text("TextBlock", "There are no Special Rewards ")')

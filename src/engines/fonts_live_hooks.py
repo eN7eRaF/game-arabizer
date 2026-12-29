@@ -1601,6 +1601,23 @@ local function units(now)
                     local _, spaces = a:gsub(" ", "")
                     return typed or continues(a) or (spaces >= 3 and b:find("^%l") ~= nil)
                 end
+                -- نص السطر التالي إن كان بقية هذا. كلمة وحدها («you.»، «I?») لا تُترجم نصاً مستقلاً (want)، لكنها هنا آخر الجملة
+                local function rest(j)
+                    local a, b = rows[j], rows[j + 1]
+                    if not b or b[1] - a[1] > 2 then return nil end
+                    local s = b[3]
+                    if not s and b[4] then
+                        for _, c in ipairs(b[2]) do
+                            if c[4] ~= "" then
+                                if s then return nil end
+                                s = trim(c[4])
+                            end
+                        end
+                    end
+                    if not s or not open(a[3], s) then return nil end
+                    local word = s:find(typed and "%w" or "^%l") and not s:find("[\128-\255]")
+                    return (want(s) or word) and s or nil
+                end
                 while i <= n do
                     local j, r = i, rows[i]
                     if r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
@@ -1609,9 +1626,11 @@ local function units(now)
                             if seen[c[3]] == c[4] then single(c[2], c[3], c[4], typed) end
                         end
                     elseif want(r[3]) then
-                        while j < n and rows[j + 1][1] - rows[j][1] <= 2 and rows[j + 1][3] and open(rows[j][3], rows[j + 1][3])
-                            and want(rows[j + 1][3]) do
+                        local more = rest(j)
+                        while more do
                             j = j + 1
+                            rows[j][3] = more
+                            more = rest(j)
                         end
                         local parts = {}
                         for x = i, j do parts[#parts + 1] = rows[x][3] end
