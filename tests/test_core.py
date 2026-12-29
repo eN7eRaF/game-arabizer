@@ -11132,6 +11132,17 @@ class ShortUiToLocalModel(unittest.TestCase):
         self.assertFalse(out["The castle gates are closed tonight."].startswith("محلي"))
         self.assertEqual(self.sent[0][0], "ollama")
 
+    def test_local_model_is_not_started_while_playing(self):
+        """جهاز المستخدم (DRAGON QUEST VII): النموذج المحلي أخذ 4 غ.ب من الذاكرة بجانب اللعبة، وانتظرته بقية الشاشة."""
+        asked = []
+        APP._local_ctx_model = lambda: (asked.append(1), "gemma3:4b")[1]
+        srv = APP.LiveServer(lambda: APP.Translator("google", source_lang="en"))
+        with mock.patch.object(APP, "live_memory_add", lambda m: None):
+            self.assertTrue(APP.has_arabic(srv.translate("Phoenix Down Shard", "none")))
+        self.assertEqual((asked, self.sent), ([], []))
+        APP.Translator("google", source_lang="en").translate(["Wind Crystal Shard"])  # التعريب قبل اللعب: كما كان
+        self.assertEqual(len(asked), 1)
+
     def test_local_labels_report_progress(self):
         """النموذج المحلي يأخذ دقائق لمئات الكلمات القصيرة، وكان الشريط بلا نسبة حتى ينتهي."""
         APP._local_ctx_model = lambda: "gemma3:4b"

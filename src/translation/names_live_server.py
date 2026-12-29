@@ -503,6 +503,7 @@ class LiveServer:
             if not skip_primary:
                 try:
                     tr0 = self.get_translator()
+                    tr0.local_short = False  # النموذج المحلي يأخذ ذاكرة اللعبة (4 غ.ب) ويؤخّر بقية الشاشة
                     res, errs = tr0.translate(texts)
                     if errs and not res:
                         err = errs[0][1]
@@ -517,6 +518,7 @@ class LiveServer:
                 try:
                     alt = Translator("google", source_lang=getattr(tr0, "source_lang", "auto") or "auto",
                                      glossary=list(getattr(tr0, "glossary", []) or []))
+                    alt.local_short = False
                     r2, _e2 = alt.translate(left)
                     res = dict(res)
                     res.update({k: v for k, v in r2.items() if v})
