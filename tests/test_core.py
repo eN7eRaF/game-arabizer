@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -9732,6 +9733,176 @@ class SteamOffline(unittest.TestCase):
             self.assertEqual(APP.steamwin_session()[0], "offline_mode")
             self.assertTrue(APP.steamwin_reconnect())
         self.assertEqual(self.shut, ["all"])  # بعده تُعدَّل مكتبة ستيم: ينتظر كل بيئته
+
+
+class SteamDock(unittest.TestCase):
+    def test_only_steam_processes_lose_their_icon(self):
+        ps = ('  11 C:\\Program Files (x86)\\Steam\\steam.exe -silent\n  12 C:\\Program Files (x86)\\Steam\\bin\\cef\\steamwebhelper.exe -x "a"\n'
+              '  13 Z:\\Games\\steamapps\\common\\Digimon Survive\\DigimonSurvive.exe\n  14 /Applications/Steam.app/Contents/MacOS/steam_osx\n'
+              '  15 grep steam.exe.log\n 16 "C:\\Program Files (x86)\\Steam\\steam.exe" -x\n')
+        self.assertEqual(APP._steam_ui_pids(ps), {11, 12, 16})
+        row = ' 1) "%s" ASN:0x0-0x1: \n    bundleID=[ NULL ]\n    executable path="/x/wine"\n    pid = %d type="%s" flavor=3 Version="?"\n'
+        kind = {11: "Foreground", 12: "UIElement", 13: "Foreground", 14: "Foreground"}
+        calls = []
+
+        def run(a, **k):
+            calls.append(a)
+            if a[1] == "setinfo":
+                kind[int(a[3].split("=")[1])] = a[4].split("=")[1]
+            out = ps if a[0].endswith("ps") else "".join(row % ("wine", p, t) for p, t in kind.items())
+            return types.SimpleNamespace(stdout=out)
+        with mock.patch.object(APP.sys, "platform", "darwin"), mock.patch("subprocess.run", run), \
+                mock.patch.object(APP, "steamwin_logged_in", lambda: "7"):
+            self.assertEqual(APP.steam_dock_hide(), 1)
+            self.assertEqual([c[3] for c in calls if c[1] == "setinfo"], ["pid=11"])
+            self.assertEqual((kind[13], kind[14]), ("Foreground", "Foreground"))
+            self.assertEqual(APP.steam_dock_hide(), 0)
+            with mock.patch.object(APP, "steamwin_logged_in", lambda: ""):  # نافذة الدخول
+                del calls[:]
+                self.assertEqual((APP.steam_dock_hide(), calls), (0, []))
+
+
+class SteamSettings(unittest.TestCase):
+    """خيارات ستيم من برنامجنا. الملفات بشكلها على جهاز المستخدم ‎(2026-12-29)‎."""
+    CONF = ('"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+            '\t\t\t\t"AutoUpdateWindowEnabled"\t\t"0"\n\t\t\t\t"CellIDServerOverride"\t\t"126"\n'
+            '\t\t\t\t"x"\t\t"{\\"a\\":\\"c:\\\\d\\"}"\n\t\t\t}\n\t\t}\n\t}\n}\n')
+    SHARED = ('"UserRoamingConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+              '\t\t\t\t"SurveyDate"\t\t"2017-09-23"\n\t\t\t}\n\t\t}\n\t}\n}\n')
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.user = os.path.join(self.dir, "userdata", "177858011")
+        self.run, self.game, self.did = [False], [False], []
+        self.cfg = {}
+        for n, v in (("steamwin_dir", lambda: self.dir), ("steamwin_prefix", lambda: self.dir),
+                     ("steamwin_logged_in", lambda: "76561198138123739"), ("steamwin_installed", lambda: True),
+                     ("steamwin_running", lambda: self.run[0]), ("steamwin_game_open", lambda: self.game[0]),
+                     ("load_cfg", lambda: dict(self.cfg)), ("save_cfg", lambda c: (self.cfg.clear(), self.cfg.update(c))),
+                     ("steamwin_stop_client", lambda: (self.did.append("stop"), self.run.__setitem__(0, False))),
+                     ("steamwin_start", lambda a=(), log=None: (self.did.append(("start",) + tuple(a)), APP.steam_settings_settle()))):
+            m = mock.patch.object(APP, n, v)
+            m.start()
+            self.addCleanup(m.stop)
+        self.conf = self.put("config/config.vdf", self.CONF)
+        self.shared = self.put("userdata/177858011/7/remote/sharedconfig.vdf", self.SHARED)
+
+    def put(self, rel, text):
+        p = os.path.join(self.dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        return p
+
+    def test_one_value_changes_and_nothing_else(self):
+        path = ("InstallConfigStore", "software", "VALVE", "Steam", "CellIDServerOverride")
+        self.assertEqual(APP.vdf_get(self.CONF, path), "126")
+        self.assertEqual(APP.vdf_put(self.CONF, path, "127"), self.CONF.replace('"126"', '"127"'))
+        new = APP.vdf_put(self.CONF, path[:-1] + ("New", "Deep"), "1")
+        self.assertEqual(APP.vdf_get(new, path[:-1] + ("New", "Deep")), "1")
+        self.assertEqual(APP.vdf_get(new, path), "126")
+        self.assertRaises(ValueError, APP.vdf_put, "", path, "1")
+        self.assertRaises(ValueError, APP.vdf_put, "garbage", path, "1")
+
+    def test_closed_now_running_restarts_and_game_waits(self):
+        self.assertEqual(APP.steam_region(), "126")
+        self.assertTrue(APP.steam_setting_set("region", "127"))  # مغلق: يُكتب فوراً ولا يُشغَّل ستيم
+        self.assertEqual((_read(self.conf), self.did), (self.CONF.replace('"126"', '"127"'), []))
+        self.run[0] = True
+        self.assertTrue(APP.steam_setting_set("region", "4"))
+        self.assertEqual((self.did, APP.steam_region()), (["stop", ("start", "-silent")], "4"))
+        self.run[0], self.game[0] = True, True  # لعبة تعمل عبره: لا يُغلق، ويُطبَّق في بدئه القادم
+        self.assertFalse(APP.steam_setting_set("region", "5"))
+        self.assertEqual(len(self.did), 2)
+        self.assertIn('"4"', _read(self.conf))
+        self.assertEqual(APP.steam_region(), "5")  # الواجهة تعرض ما اختاره
+        APP.steam_settings_settle()  # ما زال يعمل
+        self.assertIn('"4"', _read(self.conf))
+        self.run[0] = False
+        APP.steam_settings_settle()
+        self.assertIn('"5"', _read(self.conf))
+        self.assertFalse(self.cfg.get("steam_pending"))
+
+    def test_cloud_is_on_until_turned_off(self):
+        self.assertTrue(APP.steam_cloud_on())
+        APP.steam_setting_set("cloud", "0")
+        self.assertFalse(APP.steam_cloud_on())
+        self.assertIn('"SurveyDate"\t\t"2017-09-23"', _read(self.shared))
+        APP.steam_setting_set("cloud", "1")
+        self.assertTrue(APP.steam_cloud_on())
+
+    def test_regions_from_steam_itself(self):
+        self.put("public/steamui_english.txt", '\ufeff\r\n"lang"\r\n{\r\n"DownloadRegion_sa_riyadh"\t"Saudi Arabia - Riyadh"\r\n'
+                 '"DownloadRegion_us_dc"   "US - Washington, DC"\r\n"DownloadRegion_zz_new"\t"Newland - City"\r\n}')
+        info = {"config": {"client_cell_list": {"44": {"loc_name": "us_dc"}, "300": {"loc_name": "zz_new"},
+                                                "126": {"loc_name": "sa_riyadh"}, "9": {}}}}
+        with mock.patch.object(APP, "steam_appinfo", lambda a: info if str(a) == "7" else {}):
+            self.assertEqual(APP.steam_regions(), [("126", "السعودية - الرياض"), ("300", "Newland - City"),
+                                                   ("44", "أمريكا - Washington, DC")])
+        with mock.patch.object(APP, "steam_appinfo", lambda a: {}):
+            self.assertEqual(APP.steam_regions(), [])
+
+    def test_hidden_games_follow_steam(self):
+        self.assertEqual(APP.steam_hidden_ids(), set())
+        row = lambda added, gone=(): json.dumps([["user-collections.hidden", {"key": "user-collections.hidden", "value": json.dumps(  # noqa: E731
+            {"id": "hidden", "added": added, "removed": list(gone)})}], ["x", {"key": "x", "is_deleted": True}]])
+        p = "userdata/177858011/config/cloudstorage/cloud-storage-namespace-1.json"
+        self.put(p, row([10, 20, 30], [30]))
+        self.assertEqual(APP.steam_hidden_ids(), {"10", "20"})
+        games = [{"key": "steam:" + a, "store": "steam", "id": a, "title": a} for a in ("10", "20", "40")]
+        with mock.patch.object(APP, "store_account", lambda k: {"sid": "1"} if k == "steam" else None), \
+                mock.patch.object(APP, "store_owned_cached", lambda k: games), \
+                mock.patch.object(APP, "store_installed_map", lambda: {"steam:20": self.dir}), \
+                mock.patch.object(APP, "lib_load", lambda: []):
+            self.assertEqual([g["id"] for g in APP.store_all()], ["20", "40"])  # المثبتة لا تختفي أبداً
+            self.cfg["steam_hide"] = False
+            self.assertEqual([g["id"] for g in APP.store_all()], ["10", "20", "40"])
+
+    def test_repair_drops_caches_and_keeps_account_saves_and_games(self):
+        gone = [self.put(r, "x" * 10) for r in ("appcache/packageinfo.vdf", "appcache/appinfo/a.vdf", "appcache/librarycache/1/a.jpg",
+                                                "drive_c/users/me/AppData/Local/Steam/htmlcache/Cache/f")]
+        kept = [self.put(r, "k") for r in ("appcache/stats/UserGameStats_1_2.bin", "config/loginusers.vdf", "steamapps/appmanifest_1.acf",
+                                           "drive_c/users/me/AppData/Local/Steam/local.vdf", "userdata/177858011/10/remote/save")]
+        self.assertEqual(APP.steam_cache_size(), 40)
+        self.run[0], self.game[0] = True, True
+        self.assertRaises(RuntimeError, APP.steam_repair)
+        self.assertTrue(all(os.path.exists(x) for x in gone))
+        self.game[0] = False
+        self.assertEqual(APP.steam_repair(), 40)
+        self.assertEqual(self.did, ["stop", ("start", "-silent")])
+        self.assertFalse(any(os.path.exists(x) for x in gone))
+        self.assertTrue(all(os.path.exists(x) for x in kept))
+
+    def test_product_key(self):
+        """الردود من صفحة تفعيل المفاتيح في متجر ستيم ‎(purchase_result_details)‎."""
+        self.assertEqual(APP.steam_key_clean(" aaaaa-bbbbb ccccc\n"), "AAAAA-BBBBB-CCCCC")
+        self.assertEqual(APP.steam_key_clean("https://store.steampowered.com/account/registerkey?key=AAAAA-BBBBB-CCCCC"),
+                         "AAAAA-BBBBB-CCCCC")
+        for bad in ("", "AAAA-BBBBB-CCCCC", "hello"):
+            self.assertRaises(APP.StoreError, APP.steam_key_clean, bad)
+        sent = []
+        ans = [{"success": 1, "purchase_result_details": 0,
+                "purchase_receipt_info": {"line_items": [{"line_item_description": "Portal"}, {"line_item_description": "Portal 2"}]}}]
+
+        def post(url, form, cookie=""):
+            sent.append((url, form, cookie))
+            return ans[0], []
+        with mock.patch.object(APP, "_steam_login_post", post), mock.patch.object(APP, "steam_agent_access_token", lambda: "TOK"), \
+                mock.patch.object(APP, "_steam_agent_acc", lambda: {"sid": "7656"}):
+            self.assertEqual(APP.steam_key_activate("AAAAA-BBBBB-CCCCC"), ["Portal", "Portal 2"])
+            url, form, cookie = sent[0]
+            self.assertTrue(url.startswith("https://store.steampowered.com/"))
+            self.assertEqual(form["product_key"], "AAAAA-BBBBB-CCCCC")
+            self.assertIn("sessionid=" + form["sessionid"], cookie)
+            self.assertIn("steamLoginSecure=7656%7C%7CTOK", cookie)
+            for code, word in ((9, "يملك"), (13, "منطقتك"), (14, "غير صحيح"), (15, "حساب آخر"), (24, "الأساسية"), (53, "محاولات"),
+                               (99, "99")):
+                ans[0] = {"success": 2, "purchase_result_details": code}
+                with self.assertRaises(APP.StoreError) as e:
+                    APP.steam_key_activate("AAAAA-BBBBB-CCCCC")
+                self.assertIn(word, str(e.exception))
+                self.assertNotIn("AAAAA", str(e.exception))
 
 
 class SteamCloudChoice(unittest.TestCase):

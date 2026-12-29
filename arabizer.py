@@ -28,12 +28,13 @@ import struct
 import sys
 import threading
 import time
+import types
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.166.0"
+VERSION = "5.167.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -42,6 +43,15 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.167.0", "date": "2026-12-29", "items": [
+        "الإعدادات ← ستيم: قسم جديد يجمع خيارات ستيم في مكان واحد، بلا فتح نافذته",
+        "الحفظ السحابي: تشغيله وإيقافه",
+        "منطقة التنزيل: اختر الخادم الأقرب إليك، ومنها الرياض ودبي والكويت",
+        "تفعيل مفتاح لعبة: الصقه فتُضاف لعبته إلى حسابك، مع سبب واضح إن لم يُقبل",
+        "الألعاب التي أخفيتها في مكتبة ستيم لا تظهر بين ألعابك غير المثبتة. وتُظهرها من القسم نفسه",
+        "إصلاح بيانات ستيم: حين لا تظهر ألعابك أو يعلق ستيم. يحذف بياناته المؤقتة ولا يمس حسابك ولا حفظك ولا ألعابك",
+        "الماك: إشعارات ستيم (مثل «اكتمل التثبيت») كانت تترك أيقونته في الـDock",
+    ]},
     {"v": "5.166.0", "date": "2026-12-28", "items": [
         "ألعاب ستيم: حين يختلف حفظك على هذا الجهاز عن السحابة تسألك نافذة أي حفظ يبقى، مع تاريخ كل منهما. ويُنسخ حفظ هذا "
         "الجهاز احتياطياً قبل أي تغيير. كان الزر يبقى معلّقاً على «مزامنة الحفظ السحابي» بلا نهاية",
@@ -26346,6 +26356,7 @@ def store_all(kinds=None):
     for kind in kinds or STORE_ORDER:
         if not store_account(kind):
             continue
+        hide = steam_hidden_ids() if kind == "steam" and load_cfg().get("steam_hide", True) is not False else ()
         for g in store_owned_cached(kind):
             g = dict(g)
             p = inst.get(g["key"])
@@ -26357,6 +26368,8 @@ def store_all(kinds=None):
             if p:
                 ap = os.path.abspath(p)
                 le = lib.get(ap) or next((e for x, e in lib.items() if x.startswith(ap + os.sep)), None)
+            if str(g["id"]) in hide and not p:  # أخفاها في ستيم. المثبتة تظهر دائماً
+                continue
             g["in_lib"] = bool(le)
             g["entry"] = le
             g["arabized"] = bool(le and le.get("done"))
@@ -26922,6 +26935,11 @@ def _steam_agent_acc():
         return {}
 
 
+def steam_agent_known():
+    """هل دخل وكيلنا بحساب؟ بلا قراءة سلسلة المفاتيح (بطيئة على خيط الواجهة)."""
+    return bool(_steam_agent_acc().get("sid"))
+
+
 def steam_agent_sid():
     """رقم حسابك إن كان وكيلنا داخلاً، وإلا ""."""
     return str(_steam_agent_acc().get("sid") or "") if _steam_secret_load() else ""
@@ -26960,13 +26978,15 @@ def steam_qr_poll(sess):
     return acc
 
 
-def _steam_login_post(url, form):
-    """طلب إلى خادم دخول ستيم: (الرد JSON، كعكات Set-Cookie). فيه رمز التجديد: عند مشكلة شهادات بايثون الماك يُستعمل
+def _steam_login_post(url, form, cookie=""):
+    """طلب إلى خادم دخول ستيم أو متجره: (الرد JSON، كعكات Set-Cookie). فيه رمز الدخول: عند مشكلة شهادات بايثون الماك يُستعمل
     curl بمعاملاته من stdin (‎--config -‎) كي لا يظهر الرمز في قائمة العمليات."""
     import subprocess
     body = urllib.parse.urlencode(form)
     hd = {"User-Agent": BROWSER_UA, "Accept": "application/json", "Origin": "https://steamcommunity.com",
           "Referer": "https://steamcommunity.com/"}
+    if cookie:  # صفحة في المتجر باسم الحساب
+        hd.update({"Cookie": cookie, "Origin": "https://store.steampowered.com", "Referer": "https://store.steampowered.com/account/registerkey"})
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=body.encode(), headers=hd), timeout=40) as r:
             raw, cookies = r.read().decode("utf-8", "replace"), r.headers.get_all("Set-Cookie") or []
@@ -27043,6 +27063,39 @@ def steam_agent_owned():
                         "playtime": int(g.get("playtime_forever") or 0) * 60,
                         "last_played": int(g.get("rtime_last_played") or 0)})
     return out
+
+
+# ---------- تفعيل مفتاح لعبة ----------
+_STEAM_KEY_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{5}(?:[-\s]+[A-Z0-9]{5}){2,4})(?![A-Z0-9])")
+_STEAM_KEY_WHY = {9: "حسابك يملك هذه اللعبة من قبل.", 13: "هذا المفتاح لا يعمل في منطقتك.",
+                  14: "المفتاح غير صحيح. راجع الحروف المتشابهة: O و0، وI و1، وB و8.",
+                  15: "المفتاح مستعمل في حساب آخر.", 24: "هذه إضافة، وحسابك لا يملك لعبتها الأساسية.",
+                  36: "يجب أن تُفعَّل اللعبة على PlayStation أولاً.", 50: "هذا رمز رصيد لمحفظة ستيم وليس مفتاح لعبة.",
+                  53: "محاولات كثيرة. ستيم يوقف التفعيل نحو ساعة، ثم أعد المحاولة."}
+
+
+def steam_key_clean(text):
+    """المفتاح بصيغته من نص لُصق (بمسافات، أو داخل رابط). StoreError إن لم يكن فيه مفتاح."""
+    m = _STEAM_KEY_RE.search((text or "").upper())
+    if not m:
+        raise StoreError("اكتب المفتاح كاملاً، مثل AAAAA-BBBBB-CCCCC.")
+    return "-".join(re.split(r"[-\s]+", m.group(1)))
+
+
+def steam_key_activate(key):
+    """يفعّل المفتاح على حسابك بالطلب نفسه الذي ترسله صفحة المتجر. يعيد أسماء ما أُضيف. لا يُكتب المفتاح في أي سجل."""
+    import secrets
+    tok, ses = steam_agent_access_token(), secrets.token_hex(12)
+    d, _c = _steam_login_post(
+        "https://store.steampowered.com/account/ajaxregisterkey/", {"product_key": steam_key_clean(key), "sessionid": ses},
+        "sessionid=%s; steamLoginSecure=%s" % (ses, urllib.parse.quote("%s||%s" % (_steam_agent_acc().get("sid"), tok), safe="")))
+    info = d.get("purchase_receipt_info") or {}
+    if d.get("success") == 1:
+        return [x.get("line_item_description") or "" for x in info.get("line_items") or []]
+    if not d:
+        raise StoreError("لم يرد متجر ستيم كما يجب. لم يُفعَّل شيء؛ حاول بعد قليل.")
+    code = d.get("purchase_result_details") or info.get("result_detail")
+    raise StoreError(_STEAM_KEY_WHY.get(code) or "لم يقبل ستيم المفتاح (الرمز %s)." % code)
 
 
 def steam_agent_logout():
@@ -31963,6 +32016,7 @@ def steamwin_start(args=(), log=None, _n=0):
     if _n == 0:
         steamwin_library_settle()
         steamwin_mode_settle()
+        steam_settings_settle()
     if _n == 0 and _steamwin_prepare():  # ستيم مفتوح بالإعدادات القديمة (نافذة سوداء في 5.136.0): يُغلق ويُفتح بالجديدة
         steamwin_shutdown()
     cmd, env = steamwin_command(args)
@@ -32415,7 +32469,7 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
     else:
         if phase == "waiting":
             raise RuntimeError("ستيم لم يستجب خلال %d دقائق (حالته: %s). تحقق من اتصالك بالإنترنت، ثم أوقف ستيم من "
-                               "الإعدادات ← الحسابات واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
+                               "الإعدادات ← ستيم واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
     return proc
 
 
@@ -32628,6 +32682,272 @@ def steam_cloud_resolve(appid, game_dir, keep):
         f.write(vdf_dump(d))
     os.replace(p + ".part", p)
     return out
+# ================= خيارات ستيم لويندوز من برنامجنا: السحابة، منطقة التنزيل، الألعاب المخفية، إصلاح بياناته =================
+# نافذة ستيم مخفية عن اللاعب، فخياراتها هنا. كل خيار يُكتب في ملف ستيم نفسه حيث تكتبه نافذته، وهو مغلق (المفتوح يكتب ملفاته
+# من ذاكرته عند إغلاقه فيضيع التعديل). ما اختاره اللاعب ولعبة تعمل عبر ستيم ينتظر في steam_pending حتى بدئه القادم.
+_VDF_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([{}])')
+_STEAM_KEYS = {  # الخيار ← (الملف، مكانه فيه). cloud_enabled في ستيم من نوع UserRoaming: يتبع الحساب إلى كل أجهزته
+    "region": (lambda: os.path.join(steamwin_dir(), "config", "config.vdf"),
+               ("InstallConfigStore", "Software", "Valve", "Steam", "CellIDServerOverride")),
+    "cloud": (lambda: _steam_user_dir("7", "remote", "sharedconfig.vdf"),
+              ("UserRoamingConfigStore", "Software", "Valve", "Steam", "CloudEnabled")),
+}
+
+
+def _vdf_find(text, path):
+    """(مكان القيمة أو None، عمق أقرب كتلة موجودة من المسار، نهاية قوسها الفاتح). ستيم لا يفرّق بين الحروف الكبيرة والصغيرة."""
+    path = [x.lower() for x in path]
+    stack, key, best = [], None, (0, None)
+    for m in _VDF_TOKEN.finditer(text):
+        if m.group(2) == "{":
+            stack.append((key or "").lower())
+            key = None
+            if stack == path[:len(stack)] and len(stack) > best[0]:
+                best = (len(stack), m.end())
+        elif m.group(2):
+            if stack:
+                stack.pop()
+            key = None
+        elif key is None:
+            key = m.group(1)
+        else:
+            if stack + [key.lower()] == path:
+                return m.span(1), len(stack), None
+            key = None
+    return None, best[0], best[1]
+
+
+def vdf_get(text, path):
+    span = _vdf_find(text, path)[0]
+    return text[span[0]:span[1]] if span else None
+
+
+def vdf_put(text, path, value):
+    """يغيّر قيمة واحدة في ملف ستيم النصي ويترك بقيته كما هي حرفاً بحرف (إعادة كتابة الملف كله قد تفسد نصوصاً فيه).
+    ValueError إن لم يكن الملف بالشكل المعروف."""
+    span, depth, at = _vdf_find(text, path)
+    if span:
+        return text[:span[0]] + value + text[span[1]:]
+    if not depth:
+        raise ValueError("ملف ستيم غير مفهوم")
+    rest, out = path[depth:], []
+    for i, k in enumerate(rest[:-1]):
+        t = "\t" * (depth + i)
+        out += ['%s"%s"' % (t, k), t + "{"]
+    out.append('%s"%s"\t\t"%s"' % ("\t" * (len(path) - 1), rest[-1], value))
+    out += ["\t" * (depth + i) + "}" for i in range(len(rest) - 2, -1, -1)]
+    return text[:at] + "\n" + "\n".join(out) + text[at:]
+
+
+def _steam_setting(key):
+    """القيمة التي اختارها اللاعب وتنتظر، وإلا ما في ملف ستيم، أو None."""
+    want = (load_cfg().get("steam_pending") or {}).get(key)
+    if want is not None:
+        return want
+    path, where = _STEAM_KEYS[key]
+    try:
+        with open(path(), encoding="utf-8", errors="replace") as f:
+            return vdf_get(f.read(), where)
+    except OSError:
+        return None
+
+
+def steam_region():
+    """رقم منطقة التنزيل، أو "" (يختارها ستيم)."""
+    return _steam_setting("region") or ""
+
+
+def steam_cloud_on():
+    return _steam_setting("cloud") != "0"  # بلا قيمة: مفعّلة
+
+
+def steam_settings_settle():
+    """قبل بدء ستيم وهو مغلق: يكتب الخيارات المنتظرة."""
+    c = load_cfg()
+    todo = c.get("steam_pending") or {}
+    if not todo or steamwin_running():
+        return
+    for key, value in list(todo.items()):
+        try:
+            path, where = _STEAM_KEYS[key]
+            p = path()
+            with open(p, encoding="utf-8", newline="") as f:
+                text = f.read()
+            new = vdf_put(text, where, value)
+            if new != text:
+                with open(p + ".part", "w", encoding="utf-8", newline="") as f:
+                    f.write(new)
+                os.replace(p + ".part", p)
+        except (OSError, ValueError, KeyError) as ex:
+            _diag("steam setting %s: %r" % (key, ex))
+            continue  # يبقى منتظراً: ستيم لم يكتب ملفه بعد (قبل أول دخول)
+        todo.pop(key)
+    c["steam_pending"] = todo
+    save_cfg(c)
+
+
+@contextlib.contextmanager
+def _steam_closed():
+    """ستيم مغلق داخلها، ويعود كما كان بعدها. RuntimeError إن كانت لعبة تعمل عبره."""
+    was = steamwin_running()
+    if was:
+        if steamwin_game_open():
+            raise RuntimeError("لعبة تعمل الآن عبر ستيم. أغلقها ثم أعد المحاولة.")
+        steamwin_stop_client()
+        if steamwin_running():
+            raise RuntimeError("ستيم لم يُغلق. أعد المحاولة بعد قليل.")
+    try:
+        yield
+    finally:
+        if was:
+            steamwin_start(["-silent"], os.path.join(CACHE_DIR, "logs", "steamwin.log"))
+
+
+def steam_setting_set(key, value):
+    """يطبّق خياراً. True إن طُبّق الآن، وFalse إن انتظر بدء ستيم القادم."""
+    c = load_cfg()
+    c["steam_pending"] = dict(c.get("steam_pending") or {}, **{key: value})
+    save_cfg(c)
+    try:
+        with _steam_closed():
+            steam_settings_settle()
+    except RuntimeError:
+        return False
+    return key not in (load_cfg().get("steam_pending") or {})
+
+
+# ---------- منطقة التنزيل: القائمة وأرقامها من بيانات ستيم نفسه (التطبيق 7)، وأسماؤها من ملف لغته ----------
+_REGIONS_NEAR = {  # تُعرض أولاً، بأسمائها كاملة بالعربية
+    "sa_riyadh": "السعودية - الرياض", "ua_dubai": "الإمارات", "kuwait": "الكويت", "eg_cairo": "مصر - القاهرة",
+    "ma_rabat": "شمال غرب أفريقيا", "tr_istanbul": "تركيا - إسطنبول", "tr_ankara": "تركيا - أنقرة", "tr_izmir": "تركيا - إزمير",
+    "gr_athens": "اليونان", "it_milan": "إيطاليا - ميلانو", "it_rome": "إيطاليا - روما", "fr_marseille": "فرنسا - مرسيليا",
+    "fr_paris": "فرنسا - باريس", "de_frankfurt": "ألمانيا - فرانكفورت", "nl_amsterdam": "هولندا", "uk_london": "بريطانيا - لندن",
+    "in_mumbai": "الهند - مومباي", "pk_karachi": "باكستان - كراتشي", "singapore": "سنغافورة"}
+_REGIONS_AR = {
+    "US": "أمريكا", "UK": "بريطانيا", "Germany": "ألمانيا", "Russia": "روسيا", "South Korea": "كوريا الجنوبية", "Taiwan": "تايوان",
+    "France": "فرنسا", "Romania": "رومانيا", "Canada": "كندا", "New Zealand": "نيوزيلندا", "Brazil": "البرازيل",
+    "South Africa": "جنوب أفريقيا", "Japan": "اليابان", "China": "الصين", "Thailand": "تايلاند", "India": "الهند", "Italy": "إيطاليا",
+    "Poland": "بولندا", "Spain": "إسبانيا", "Denmark": "الدنمارك", "Czech Republic": "التشيك", "Indonesia": "إندونيسيا",
+    "Philippines": "الفلبين", "Australia": "أستراليا", "Sweden": "السويد", "Norway": "النرويج", "Finland": "فنلندا", "Ireland": "أيرلندا",
+    "Cambodia": "كمبوديا", "Vietnam": "فيتنام", "Malaysia": "ماليزيا", "Ukraine": "أوكرانيا", "Belgium": "بلجيكا",
+    "Switzerland": "سويسرا", "Austria": "النمسا", "Hungary": "المجر", "Mexico": "المكسيك", "Argentina": "الأرجنتين", "Chile": "تشيلي",
+    "Peru": "بيرو", "Colombia": "كولومبيا", "Turkey": "تركيا", "Luxembourg": "لوكسمبورغ", "Africa": "أفريقيا",
+    "Central America": "أمريكا الوسطى", "Caribbean": "الكاريبي", "Kazakhstan": "كازاخستان", "Mongolia": "منغوليا",
+    "Venezuela": "فنزويلا", "Ecuador": "الإكوادور", "Bolivia": "بوليفيا", "Belarus": "بيلاروسيا", "Caucasus": "القوقاز",
+    "Central Asia": "آسيا الوسطى", "Pacific Islands": "جزر المحيط الهادئ", "Portugal": "البرتغال", "Bulgaria": "بلغاريا",
+    "Croatia": "كرواتيا", "Lithuania": "ليتوانيا", "Latvia": "لاتفيا", "Canary Islands": "جزر الكناري", "Mauritius": "موريشيوس",
+    "Reunion": "ريونيون", "Guam": "غوام", "Iceland, Greenland, Faroe Islands": "آيسلندا وغرينلاند وجزر فارو"}
+
+
+def steam_regions():
+    """[(الرقم، الاسم)]: القريبة أولاً ثم البقية بالأبجدية. فارغة إن لم يحفظ ستيم قائمته بعد."""
+    cells = (steam_appinfo(7).get("config") or {}).get("client_cell_list") or {}
+    try:
+        with open(os.path.join(steamwin_dir(), "public", "steamui_english.txt"), encoding="utf-8", errors="replace") as f:
+            names = dict(re.findall(r'"DownloadRegion_([^"]+)"\s+"([^"]+)"', f.read()))
+    except OSError:
+        names = {}
+    near, rest = list(_REGIONS_NEAR), []
+    for num, x in cells.items():
+        code = (x or {}).get("loc_name") if isinstance(x, dict) else None
+        if not code:
+            continue
+        land, dash, city = names.get(code, code).partition(" - ")
+        name = _REGIONS_NEAR.get(code) or _REGIONS_AR.get(land, land) + dash + city
+        rest.append((near.index(code) if code in near else len(near), name, str(num)))
+    return [(num, name) for _i, name, num in sorted(rest)]
+
+
+# ---------- الألعاب المخفية في ستيم ----------
+def steam_hidden_ids():
+    """أرقام الألعاب التي أخفاها اللاعب في مكتبة ستيم (مجموعة «Hidden» كما حفظها ستيم على الجهاز)."""
+    try:
+        with open(_steam_user_dir("config", "cloudstorage", "cloud-storage-namespace-1.json"), encoding="utf-8") as f:
+            for key, x in json.load(f):
+                if key == "user-collections.hidden" and not x.get("is_deleted"):
+                    d = json.loads(x.get("value") or "{}")
+                    return {str(a) for a in d.get("added") or []} - {str(a) for a in d.get("removed") or []}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return set()
+
+
+# ---------- إصلاح بيانات ستيم ----------
+def _steam_cache_paths():
+    """ما يعيد ستيم تنزيله وحده: بيانات المتجر والصور وصفحات واجهته. لا يدخل فيها الحساب ولا الحفظ ولا الألعاب، ولا
+    appcache/stats (إنجازات فُتحت بلا اتصال ولم تصل ستيم بعد)."""
+    import glob
+    out = [p for p in glob.glob(_steam_cache("*")) if os.path.basename(p) != "stats"]
+    return out + glob.glob(os.path.join(steamwin_prefix(), "drive_c", "users", "*", "AppData", "Local", "Steam", "htmlcache"))
+
+
+def steam_cache_size():
+    return sum(dir_size(p) for p in _steam_cache_paths())
+
+
+def steam_repair():
+    """يحذف بيانات ستيم المؤقتة وهو مغلق. يعيد ما تحرّر بالبايت."""
+    import shutil
+    with _steam_closed():
+        before = steam_cache_size()
+        for p in _steam_cache_paths():
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        return before - steam_cache_size()
+# ================= ستيم المخفي بلا أيقونة في الـDock (الماك) =================
+# كل نافذة يفتحها ستيم، ولو إشعاراً لثوانٍ («اكتمل التثبيت»، صديق بدأ لعبة)، يحوّل Wine عمليتها إلى تطبيق عادي، وتبقى أيقونتها في
+# الـDock حتى يُغلق ستيم (المستخدم 2026-12-29). ليس في Wine خيار يمنعه، وخيار ستيم لإيقاف الإشعارات يتبع الحساب إلى أجهزته
+# الأخرى. أداة النظام lsappinfo تعيد العملية وحدها «بلا أيقونة»، ونوافذها تبقى تعمل. الألعاب لا تُمس: أسماء ستيم وحدها.
+_LSAPPINFO = "/usr/bin/lsappinfo"
+
+
+def _steam_ui_pids(ps):
+    """أرقام عمليات ستيم المخفي من ‎ps -axo pid=,command=‎."""
+    rx = re.compile(r"^\s*(\d+)\s+(?:.*[\\/])?(%s)(?:\s|\"|$)" % "|".join(re.escape(x) for x in STEAMWIN_UI_EXES), re.I)
+    return {int(m.group(1)) for m in map(rx.match, (ps or "").splitlines()) if m}
+
+
+def _dock_pids(listing):
+    """أرقام التطبيقات التي لها أيقونة، من ‎lsappinfo list‎."""
+    return {int(p) for p, t in re.findall(r"\bpid\s*=\s*(\d+)[^\n]*?\btype\s*=\s*\"(\w+)\"", listing or "") if t == "Foreground"}
+
+
+def steam_dock_hide():
+    """يزيل أيقونة ستيم المخفي من الـDock إن ظهرت. يعيد عدد ما أُزيل. لا شيء قبل الدخول: نافذة الدخول تحتاج أيقونتها."""
+    import subprocess
+    run = lambda *a: subprocess.run(a, capture_output=True, text=True, errors="replace", timeout=15).stdout  # noqa: E731
+    if sys.platform != "darwin" or not steamwin_logged_in():
+        return 0
+    try:
+        mine = _steam_ui_pids(run("/bin/ps", "-axo", "pid=,command="))
+        shown = mine & _dock_pids(run(_LSAPPINFO, "list")) if mine else set()
+        for pid in shown:
+            run(_LSAPPINFO, "setinfo", "-app", "pid=%d" % pid, "ApplicationType=UIElement")
+        if shown:
+            left = shown & _dock_pids(run(_LSAPPINFO, "list"))
+            _diag("steam dock icon: hid %d of %d" % (len(shown) - len(left), len(shown)))
+            return len(shown) - len(left)
+    except (OSError, subprocess.SubprocessError) as ex:
+        _diag("steam dock icon: %r" % ex)
+    return 0
+
+
+def steam_dock_watch(every=4.0):
+    """خيط يبقي ستيم المخفي بلا أيقونة ما دام البرنامج مفتوحاً."""
+    if sys.platform != "darwin":
+        return
+
+    def loop():
+        while True:
+            time.sleep(every)
+            if steamwin_installed():
+                steam_dock_hide()
+    threading.Thread(target=loop, daemon=True, name="steam-dock").start()
 # ================= بطاقة حساب ستيم: الصورة والمستوى والأصدقاء والأرقام، وحالة الظهور =================
 # الأرقام من Web API الرسمي بدخول اللاعب نفسه. حالة الظهور يملكها ستيم المفتوح: تُغيَّر بأمره الرسمي
 # ‎steam://friends/status/…‎، وهو مغلق تُكتب في إعداداته (كما يحفظها هو) فيبدأ بها.
@@ -52973,7 +53293,7 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
         # ================= ستيم لويندوز في الواجهة: حالته، تشغيله وإيقافه، وإبقاؤه جاهزاً =================
         def steam_rows(self):
-            """صفوف مجموعة «ستيم لويندوز» في إعدادات الحسابات: حالته الآن مع زر تشغيل/إيقاف، وخيار إبقائه جاهزاً."""
+            """صفوف مجموعة «ستيم لويندوز» في إعدادات ستيم: حالته الآن مع زر تشغيل/إيقاف، وخيار إبقائه جاهزاً."""
             self.steam_state_lbl = label("…", "setDesc", True)
             self.steam_state_btn = button("تشغيل ستيم", "pillBtn", self.steam_toggle)
             self.steam_state_btn.setEnabled(False)
@@ -53110,7 +53430,7 @@ def qt_gui():
                     pass
             if not off and secs >= 40 and w["text"] in (STEAM_STATES["starting"], STEAM_STATES["connecting"]):
                 self.statusBar().showMessage("ستيم يحتاج حتى دقيقة في أول تشغيل بعد فتح الجهاز. «أبقِ ستيم جاهزاً» في "
-                                             "الإعدادات ← الحسابات يختصرها.", 5000)
+                                             "الإعدادات ← ستيم يختصرها.", 5000)
 
         def launch_cancel(self, p):
             """ضغط الزر أثناء الانتظار: True إن كان إلغاءً."""
@@ -53120,6 +53440,225 @@ def qt_gui():
             w["stop"].set()
             self.launch_tick()
             return True
+        # ================= الإعدادات ← ستيم =================
+        def steam_section(self):
+            """بطاقات القسم. ما يخص ستيم لويندوز يظهر إن كان مثبتاً، وما يخص الحساب يظهر دائماً. القيم تُقرأ في الخلفية عند فتحه."""
+            srow, here = self.set_srow, steamwin_installed()
+            self.steam_set = s = types.SimpleNamespace(loading=False)
+            out = []
+            if here:
+                out.append(self.set_group("ستيم لويندوز", self.steam_rows()))
+                s.cloud = Switch()
+                s.cloud.setObjectName("steamCloud")
+                s.cloud.setChecked(True)
+                s.cloud.toggled.connect(self.steam_cloud_toggle)
+                s.region = QtWidgets.QComboBox()
+                s.region.setObjectName("steamRegion")
+                s.region.setMinimumWidth(220)
+                s.region.setMaxVisibleItems(14)
+                s.region.currentIndexChanged.connect(self.steam_region_pick)
+                s.region_note = label("خادم ستيم الذي تنزل منه ألعابك. الأقرب إليك أسرع غالباً. إن كان التنزيل بطيئاً فجرّب غيره.", "setDesc", True)
+                out.append(self.set_group("الحفظ والتنزيل", [
+                    srow("الحفظ السحابي", "ينقل حفظ ألعابك بين أجهزتك عبر ستيم. هذا خيار حسابك نفسه: ما تختاره هنا يصل إلى أجهزتك الأخرى.",
+                         s.cloud),
+                    srow("منطقة التنزيل", s.region_note, s.region)]))
+                for w in (s.cloud, s.region):
+                    w.setEnabled(False)
+            rows = [srow("تفعيل مفتاح لعبة", "مفتاح اشتريته أو وصلك هدية: تُضاف لعبته إلى حسابك وتظهر في المكتبة.",
+                         button("فعّل مفتاحاً", "pillBtn", self.steam_key_dialog))]
+            if here:
+                s.hide = Switch()
+                s.hide.setObjectName("steamHide")
+                s.hide.setChecked(load_cfg().get("steam_hide", True) is not False)
+                s.hide.toggled.connect(self.steam_hide_toggle)
+                s.hide_note = label("ما أخفيته في مكتبة ستيم لا يظهر هنا بين ألعابك غير المثبتة.", "setDesc", True)
+                rows.append(srow("إخفاء ألعابك المخفية", s.hide_note, s.hide))
+            out.append(self.set_group("ألعاب حسابك", rows))
+            if here:
+                s.fix_note = label(self.STEAM_FIX_NOTE % "", "setDesc", True)
+                s.fix = button("إصلاح", "pillBtn", self.steam_repair_ui)
+                out.append(self.set_group("إن واجهت مشكلة", [srow("إصلاح بيانات ستيم", s.fix_note, s.fix)]))
+            return out
+
+        STEAM_FIX_NOTE = ("إن لم تظهر ألعابك أو صورها، أو علق ستيم عند البدء. يحذف بياناته المؤقتة%s وينزّلها من جديد. لا يمس حسابك ولا "
+                          "حفظك ولا ألعابك.")
+
+        def steam_bg(self, work, done):
+            """work() في الخلفية ثم done(النتيجة، الخطأ) في الواجهة، ولا شيء إن أُغلقت الإعدادات قبلها."""
+            def job():
+                res = err = None
+                try:
+                    res = work()
+                except Exception as ex:  # noqa
+                    err = friendly_error(ex)
+                    if not isinstance(ex, (RuntimeError, StoreError)):
+                        _diag("steam settings: %r" % ex)
+
+                def ui():
+                    try:
+                        done(res, err)
+                    except RuntimeError:
+                        pass
+                self.bridge.ui.emit(ui)
+            threading.Thread(target=job, daemon=True).start()
+
+        def steam_settings_load(self):
+            """يقرأ قيم القسم من ملفات ستيم ويعرضها."""
+            s = getattr(self, "steam_set", None)
+            if s is None or not hasattr(s, "cloud") or s.loading:
+                return
+            s.loading = True
+
+            def show(res, err):
+                s.loading = False
+                if err or not res:
+                    return
+                on, regions, cur, hidden, size = res
+                for w in (s.cloud, s.region):
+                    w.blockSignals(True)
+                s.cloud.setChecked(on)
+                s.region.clear()
+                if not cur:
+                    s.region.addItem("يختارها ستيم", "")
+                for num, name in regions:
+                    s.region.addItem(name, num)
+                i = s.region.findData(cur)
+                if i < 0:
+                    s.region.insertItem(0, "المنطقة %s" % cur, cur)
+                    i = 0
+                s.region.setCurrentIndex(i)
+                for w in (s.cloud, s.region):
+                    w.blockSignals(False)
+                s.cloud.setEnabled(True)
+                s.region.setEnabled(bool(regions))
+                s.hide_note.setText("في حسابك %s مخفية. لا تظهر هنا بين ألعابك غير المثبتة." % ar_n(hidden, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
+                                    if hidden else "لم تُخفِ أي لعبة في مكتبة ستيم. ما تخفيه هناك لا يظهر هنا.")
+                s.fix_note.setText(self.STEAM_FIX_NOTE % (" (%s)" % fmt_size(size) if size else ""))
+            self.steam_bg(lambda: (steam_cloud_on(), steam_regions(), steam_region(), len(steam_hidden_ids()), steam_cache_size()), show)
+
+        def steam_setting_apply(self, w, key, value, what):
+            """يطبّق خياراً ويقول هل طُبّق الآن أم ينتظر. w يُقفل حتى ينتهي."""
+            w.setEnabled(False)
+
+            def done(now, err):
+                w.setEnabled(True)
+                if err:
+                    self.toast("تعذّر تغيير الخيار", err, "warn")
+                    self.steam_settings_load()
+                else:
+                    self.statusBar().showMessage(
+                        "✔ %s" % what if now else "%s: يبدأ حين يُغلق ستيم ويُفتح من جديد (لعبة تعمل عبره الآن)." % what, 8000)
+            self.steam_bg(lambda: steam_setting_set(key, value), done)
+
+        def steam_cloud_toggle(self, on):
+            c = self.steam_set.cloud
+            if not on and QtWidgets.QMessageBox.question(
+                    self, "الحفظ السحابي", "إيقاف الحفظ السحابي؟\nلن يُرفع حفظ ألعابك ولن ينزل، على هذا الجهاز وعلى أجهزتك الأخرى بالحساب نفسه. "
+                    "ما هو في السحابة يبقى فيها.") != QtWidgets.QMessageBox.StandardButton.Yes:
+                c.blockSignals(True)
+                c.setChecked(True)
+                c.blockSignals(False)
+                return
+            self.steam_setting_apply(c, "cloud", "1" if on else "0", "الحفظ السحابي مفعّل" if on else "أُوقف الحفظ السحابي")
+
+        def steam_region_pick(self, _i):
+            r = self.steam_set.region
+            if r.currentData():
+                self.steam_setting_apply(r, "region", r.currentData(), "تنزل ألعابك الآن من: %s" % r.currentText())
+
+        def steam_hide_toggle(self, on):
+            c = load_cfg()
+            c["steam_hide"] = cfg["steam_hide"] = bool(on)
+            save_cfg(c)
+            self.stores_populate()
+            self.refresh_library()
+
+        def steam_repair_ui(self):
+            if QtWidgets.QMessageBox.question(
+                    self, "إصلاح ستيم", "إصلاح بيانات ستيم الآن؟\nيُغلق ستيم ويحذف بياناته المؤقتة. بدؤه بعدها أبطأ مرة واحدة ويحتاج "
+                    "إنترنت.") != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            s = self.steam_set
+            s.fix.setEnabled(False)
+            s.fix.setText("جاري الإصلاح…")
+
+            def done(freed, err):
+                s.fix.setEnabled(True)
+                s.fix.setText("إصلاح")
+                if err:
+                    self.toast("لم يُصلَح ستيم", err, "warn")
+                else:
+                    self.toast("أُصلحت بيانات ستيم", "تحرّر %s. يعيد ستيم تنزيل ما يحتاجه عند بدئه." % fmt_size(freed), "ok")
+                self.steam_settings_load()
+            self.steam_bg(steam_repair, done)
+
+        def steam_key_dialog(self):
+            """نافذة تفعيل المفتاح: المفتاح يذهب إلى متجر ستيم وحده ولا يُحفظ."""
+            if not steam_agent_known():
+                self.toast("ادخل بحسابك أولاً", "التفعيل يضيف اللعبة إلى حسابك في ستيم.", "warn",
+                           [("دخول", lambda: self.store_link_dialog("steam"))])
+                return
+            d = self.steam_key_dlg = QtWidgets.QDialog(self)
+            d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            d.setWindowTitle("تفعيل مفتاح لعبة")
+            d.setFixedWidth(480)
+            v = QtWidgets.QVBoxLayout(d)
+            v.setContentsMargins(28, 24, 28, 24)
+            v.setSpacing(DS_SPACE[3])
+            v.addWidget(ar_label("تفعيل مفتاح لعبة", "cardTitle", True))
+            v.addWidget(ar_label("الصق المفتاح كما وصلك. التفعيل نهائي: تُضاف اللعبة إلى حسابك ولا يُنقل المفتاح بعدها إلى حساب آخر.", "muted", True))
+            e = d.key = QtWidgets.QLineEdit()
+            e.setPlaceholderText("AAAAA-BBBBB-CCCCC")
+            e.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            e.setAccessibleName("مفتاح اللعبة")
+            v.addWidget(e)
+            msg = d.msg = label("", "dlgError", True)
+            msg.hide()
+            v.addWidget(msg)
+            row = QtWidgets.QHBoxLayout()
+            row.addStretch(1)
+            no = button("إلغاء", "pillBtn", d.reject)
+            no.setAutoDefault(False)
+            ok = d.ok = button("فعّل", "accent", None)
+            row.addWidget(no)
+            row.addWidget(ok)
+            v.addLayout(row)
+
+            def say(t):
+                msg.setText(t)
+                msg.setVisible(bool(t))
+                d.adjustSize()
+
+            def go():
+                try:
+                    key = steam_key_clean(e.text())
+                except StoreError as ex:
+                    say(str(ex))
+                    return
+                e.setText(key)
+                say("")
+                for w in (e, ok, no):
+                    w.setEnabled(False)
+                ok.setText("جاري التفعيل…")
+
+                def done(names, err):
+                    if err:
+                        for w in (e, ok, no):
+                            w.setEnabled(True)
+                        ok.setText("فعّل")
+                        say("انتهى دخولك إلى ستيم. ادخل من جديد من الإعدادات ← الحسابات." if err == "LOGIN" else err)
+                        return
+                    d.accept()
+                    self.toast("فُعّل المفتاح", "أُضيفت إلى حسابك: %s" % "، ".join(n for n in names if n) if any(names) else
+                               "أُضيفت اللعبة إلى حسابك.", "ok")
+                    self.stores_refresh(True)
+                self.steam_bg(lambda: steam_key_activate(key), done)
+            ok.clicked.connect(go)
+            e.returnPressed.connect(go)
+            ok.setAutoDefault(False)
+            d.setWindowModality(Qt.WindowModality.WindowModal)
+            d.show()
+            e.setFocus()
         # ================= بطاقة حساب ستيم في المكتبة (steam_profile.py) =================
         STEAM_CARD_W = 300
         STEAM_CARD_MIN = 1000  # عرض صفحة المكتبة الذي تتسع عنده البطاقة بجانب الألعاب
@@ -58523,8 +59062,6 @@ def qt_gui():
             v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
                                "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
             v5.addWidget(self.set_group("المنصات", arows))
-            if steamwin_installed():  # ستيم لويندوز داخل المشغّل المدمج (الماك): حالته وتشغيله من هنا
-                v5.addWidget(self.set_group("ستيم لويندوز", self.steam_rows()))
             v5.addWidget(self.set_group("أغلفة الألعاب", [
                 srow("مفتاح SteamGridDB", "مع مفتاحه المجاني يجلب البرنامج أغلفة لكل الألعاب وليس ألعاب Steam فقط، "
                      "وتختار الغلاف أو الأيقونة من قائمة أي لعبة.",
@@ -58773,6 +59310,8 @@ def qt_gui():
                     sections.insert(len(sections) if at is None else at, (key_, title_, head_, fn_()))
                 except Exception as _ex:  # noqa
                     print("settings %s:" % key_, _ex)
+            if steamwin_installed() or steam_agent_known():
+                add(next(i for i, s_ in enumerate(sections) if s_[0] == "accounts") + 1, "steam", "ستيم", None, self.steam_section)
             add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
                 None, lambda: [self.build_patch_notes_section(srow, rows_card)])
             if c4 is not None:
@@ -58866,6 +59405,8 @@ def qt_gui():
                         self.fade_in(stack.currentWidget().widget(), DS_MOTION["base"])
                     if key == "storage":
                         self.storage_refresh()
+                    elif key == "steam":
+                        self.steam_settings_load()
                     elif key == "support":
                         self.report_form_games()
                         self.report_history()
@@ -62863,6 +63404,7 @@ def qt_gui():
         ui_freeze_watch(_ui_hb, threading.main_thread().ident)
         fd_limit_raise()
         fd_watch()
+        steam_dock_watch()
     except Exception:  # noqa
         pass
     # تنظيف الذاكرة الدوري في خيط الواجهة وحده: حين يعمل داخل خيط خلفي قد يحذف عناصر Qt من غير خيطها فيُغلق البرنامج
@@ -64814,7 +65356,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 39), ('core/startup_guard.py', 581), ('core/telemetry.py', 864), ('core/safe_archive.py', 1137), ('core/arabic_text.py', 1284), ('engines/formats_basic.py', 1765), ('engines/renpy_qsp_formats.py', 2289), ('engines/rgss_formats.py', 3029), ('engines/twine_tyrano_godot_formats.py', 4244), ('engines/more_engines.py', 4633), ('engines/web_story.py', 5438), ('engines/gamemaker.py', 5663), ('engines/system4.py', 6243), ('engines/electron_js.py', 6682), ('engines/pgmmv.py', 7168), ('translation/translator.py', 7508), ('engines/presets_detect.py', 8559), ('engines/html_unreal_wolf.py', 9083), ('engines/wolf_archive3.py', 10809), ('engines/godot_kirikiri.py', 10949), ('engines/artemis.py', 11807), ('engines/libgdx_java.py', 12133), ('platform/install_patches.py', 12820), ('engines/unity_infile.py', 14065), ('engines/fonts_live_hooks.py', 16056), ('engines/ue4ss_vtable_427.py', 18174), ('engines/ue4ss_compat.py', 18816), ('engines/ue_live_fonts.py', 18935), ('engines/ue_live_edit.py', 19178), ('engines/renpy_runtime.py', 19436), ('engines/renpy_web.py', 20522), ('translation/original_mode.py', 20626), ('translation/names_live_server.py', 20805), ('translation/controller.py', 21557), ('library/library.py', 22667), ('library/covers_sgdb.py', 23690), ('library/youtube.py', 24844), ('library/versions_discovery.py', 24986), ('library/stores.py', 25586), ('library/steam_agent.py', 26834), ('library/storage.py', 27055), ('library/downloads.py', 27247), ('library/steamcmd.py', 27906), ('library/dl_engine.py', 28226), ('library/game_versions.py', 28661), ('library/shops.py', 28839), ('runners/wine_nwjs.py', 29416), ('runners/rpgm_plugin_names.py', 30416), ('runners/wine_packages.py', 30523), ('runners/graphics.py', 31011), ('runners/wine_base.py', 31180), ('runners/steam_windows.py', 31298), ('runners/steam_library.py', 32016), ('runners/steam_verify.py', 32131), ('runners/steam_session.py', 32207), ('runners/steam_offline.py', 32461), ('runners/steam_cloud.py', 32537), ('library/steam_profile.py', 32631), ('library/steam_local.py', 32848), ('library/install_options.py', 33004), ('library/steam_uninstall.py', 33224), ('runners/qsp_mkxp.py', 33316), ('runners/godot_runner.py', 34663), ('runners/love_nw_runner.py', 34805), ('runners/electron_runner.py', 34986), ('support/reports.py', 35152), ('support/fd_watch.py', 35967), ('launch/plan.py', 36055), ('launch/needs.py', 36279), ('launch/session.py', 36337), ('launch/profile.py', 36411), ('launch/fallback.py', 36524), ('engines/renpy_sdk_xunity.py', 36562), ('translation/arabize_game.py', 37012), ('screen/screen_core.py', 37507), ('ui/cli.py', 39728), ('ui/tk_gui.py', 39798), ('ui/design_tokens.py', 40363), ('ui/nav_map.py', 40412), ('ui/qt_config.py', 40443), ('ui/qt_start.py', 40993), ('ui/widgets_basic.py', 41182), ('ui/widgets_pages.py', 43265), ('ui/widgets_dl.py', 45181), ('ui/widgets_steam.py', 45273), ('bigscreen/big_shelf.py', 45431), ('ui/screen_overlay.py', 45749), ('ui/web_portal.py', 46608), ('ui/main_window.py', 46659), ('bigscreen/main_bigscreen.py', 47012), ('ui/main_library.py', 47154), ('ui/main_lib_owned.py', 47982), ('ui/main_game_page.py', 48026), ('ui/main_game_sections.py', 48707), ('ui/main_game_layouts.py', 49006), ('ui/main_game_settings.py', 49221), ('ui/main_game_quality.py', 49332), ('ui/main_operations.py', 49497), ('ui/main_downloads.py', 50863), ('ui/main_dl_library.py', 51566), ('ui/main_game_update.py', 51745), ('ui/main_play.py', 51998), ('ui/main_steam.py', 52974), ('ui/main_steam_card.py', 53123), ('ui/main_steam_game.py', 53525), ('ui/launch_panel.py', 53845), ('ui/main_screen.py', 53934), ('update/main_update.py', 54615), ('ui/main_accounts_media.py', 54760), ('ui/main_stores.py', 55546), ('ui/main_shops.py', 56798), ('ui/main_shop_game.py', 57285), ('ui/install_dialog.py', 57464), ('ui/main_web.py', 57737), ('ui/main_pages.py', 58006), ('ui/main_dialogs.py', 59126), ('ui/main_settings_extra.py', 59172), ('ui/main_nav.py', 59736), ('ui/main_jobs.py', 59987), ('ui/main_editor.py', 60797), ('ui/main_shared.py', 61171), ('bigscreen/gamepad.py', 61486), ('ui/qt_run.py', 62714), ('update/runtime_update.py', 62893), ('update/web_helper.py', 63171), ('update/sync.py', 63710), ('library/shared_library.py', 63940), ('update/icons.py', 64356), ('update/launch.py', 64818)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 591), ('core/telemetry.py', 874), ('core/safe_archive.py', 1147), ('core/arabic_text.py', 1294), ('engines/formats_basic.py', 1775), ('engines/renpy_qsp_formats.py', 2299), ('engines/rgss_formats.py', 3039), ('engines/twine_tyrano_godot_formats.py', 4254), ('engines/more_engines.py', 4643), ('engines/web_story.py', 5448), ('engines/gamemaker.py', 5673), ('engines/system4.py', 6253), ('engines/electron_js.py', 6692), ('engines/pgmmv.py', 7178), ('translation/translator.py', 7518), ('engines/presets_detect.py', 8569), ('engines/html_unreal_wolf.py', 9093), ('engines/wolf_archive3.py', 10819), ('engines/godot_kirikiri.py', 10959), ('engines/artemis.py', 11817), ('engines/libgdx_java.py', 12143), ('platform/install_patches.py', 12830), ('engines/unity_infile.py', 14075), ('engines/fonts_live_hooks.py', 16066), ('engines/ue4ss_vtable_427.py', 18184), ('engines/ue4ss_compat.py', 18826), ('engines/ue_live_fonts.py', 18945), ('engines/ue_live_edit.py', 19188), ('engines/renpy_runtime.py', 19446), ('engines/renpy_web.py', 20532), ('translation/original_mode.py', 20636), ('translation/names_live_server.py', 20815), ('translation/controller.py', 21567), ('library/library.py', 22677), ('library/covers_sgdb.py', 23700), ('library/youtube.py', 24854), ('library/versions_discovery.py', 24996), ('library/stores.py', 25596), ('library/steam_agent.py', 26847), ('library/storage.py', 27108), ('library/downloads.py', 27300), ('library/steamcmd.py', 27959), ('library/dl_engine.py', 28279), ('library/game_versions.py', 28714), ('library/shops.py', 28892), ('runners/wine_nwjs.py', 29469), ('runners/rpgm_plugin_names.py', 30469), ('runners/wine_packages.py', 30576), ('runners/graphics.py', 31064), ('runners/wine_base.py', 31233), ('runners/steam_windows.py', 31351), ('runners/steam_library.py', 32070), ('runners/steam_verify.py', 32185), ('runners/steam_session.py', 32261), ('runners/steam_offline.py', 32515), ('runners/steam_cloud.py', 32591), ('runners/steam_settings.py', 32685), ('runners/steam_dock.py', 32902), ('library/steam_profile.py', 32951), ('library/steam_local.py', 33168), ('library/install_options.py', 33324), ('library/steam_uninstall.py', 33544), ('runners/qsp_mkxp.py', 33636), ('runners/godot_runner.py', 34983), ('runners/love_nw_runner.py', 35125), ('runners/electron_runner.py', 35306), ('support/reports.py', 35472), ('support/fd_watch.py', 36287), ('launch/plan.py', 36375), ('launch/needs.py', 36599), ('launch/session.py', 36657), ('launch/profile.py', 36731), ('launch/fallback.py', 36844), ('engines/renpy_sdk_xunity.py', 36882), ('translation/arabize_game.py', 37332), ('screen/screen_core.py', 37827), ('ui/cli.py', 40048), ('ui/tk_gui.py', 40118), ('ui/design_tokens.py', 40683), ('ui/nav_map.py', 40732), ('ui/qt_config.py', 40763), ('ui/qt_start.py', 41313), ('ui/widgets_basic.py', 41502), ('ui/widgets_pages.py', 43585), ('ui/widgets_dl.py', 45501), ('ui/widgets_steam.py', 45593), ('bigscreen/big_shelf.py', 45751), ('ui/screen_overlay.py', 46069), ('ui/web_portal.py', 46928), ('ui/main_window.py', 46979), ('bigscreen/main_bigscreen.py', 47332), ('ui/main_library.py', 47474), ('ui/main_lib_owned.py', 48302), ('ui/main_game_page.py', 48346), ('ui/main_game_sections.py', 49027), ('ui/main_game_layouts.py', 49326), ('ui/main_game_settings.py', 49541), ('ui/main_game_quality.py', 49652), ('ui/main_operations.py', 49817), ('ui/main_downloads.py', 51183), ('ui/main_dl_library.py', 51886), ('ui/main_game_update.py', 52065), ('ui/main_play.py', 52318), ('ui/main_steam.py', 53294), ('ui/main_steam_settings.py', 53443), ('ui/main_steam_card.py', 53662), ('ui/main_steam_game.py', 54064), ('ui/launch_panel.py', 54384), ('ui/main_screen.py', 54473), ('update/main_update.py', 55154), ('ui/main_accounts_media.py', 55299), ('ui/main_stores.py', 56085), ('ui/main_shops.py', 57337), ('ui/main_shop_game.py', 57824), ('ui/install_dialog.py', 58003), ('ui/main_web.py', 58276), ('ui/main_pages.py', 58545), ('ui/main_dialogs.py', 59667), ('ui/main_settings_extra.py', 59713), ('ui/main_nav.py', 60277), ('ui/main_jobs.py', 60528), ('ui/main_editor.py', 61338), ('ui/main_shared.py', 61712), ('bigscreen/gamepad.py', 62027), ('ui/qt_run.py', 63255), ('update/runtime_update.py', 63435), ('update/web_helper.py', 63713), ('update/sync.py', 64252), ('library/shared_library.py', 64482), ('update/icons.py', 64898), ('update/launch.py', 65360)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

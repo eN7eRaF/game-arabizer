@@ -519,8 +519,6 @@ def build_settings(self):
     v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
                        "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
     v5.addWidget(self.set_group("المنصات", arows))
-    if steamwin_installed():  # ستيم لويندوز داخل المشغّل المدمج (الماك): حالته وتشغيله من هنا
-        v5.addWidget(self.set_group("ستيم لويندوز", self.steam_rows()))
     v5.addWidget(self.set_group("أغلفة الألعاب", [
         srow("مفتاح SteamGridDB", "مع مفتاحه المجاني يجلب البرنامج أغلفة لكل الألعاب وليس ألعاب Steam فقط، "
              "وتختار الغلاف أو الأيقونة من قائمة أي لعبة.",
@@ -769,6 +767,8 @@ def build_settings_shell(self, c1, c4, c5):
             sections.insert(len(sections) if at is None else at, (key_, title_, head_, fn_()))
         except Exception as _ex:  # noqa
             print("settings %s:" % key_, _ex)
+    if steamwin_installed() or steam_agent_known():
+        add(next(i for i, s_ in enumerate(sections) if s_[0] == "accounts") + 1, "steam", "ستيم", None, self.steam_section)
     add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
         None, lambda: [self.build_patch_notes_section(srow, rows_card)])
     if c4 is not None:
@@ -862,6 +862,8 @@ def build_settings_shell(self, c1, c4, c5):
                 self.fade_in(stack.currentWidget().widget(), DS_MOTION["base"])
             if key == "storage":
                 self.storage_refresh()
+            elif key == "steam":
+                self.steam_settings_load()
             elif key == "support":
                 self.report_form_games()
                 self.report_history()

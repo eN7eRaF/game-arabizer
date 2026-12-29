@@ -57,6 +57,8 @@ runners/steam_verify.py
 runners/steam_session.py
 runners/steam_offline.py
 runners/steam_cloud.py
+runners/steam_settings.py
+runners/steam_dock.py
 library/steam_profile.py
 library/steam_local.py
 library/install_options.py
@@ -103,6 +105,7 @@ ui/main_dl_library.py
 ui/main_game_update.py
 ui/main_play.py
 ui/main_steam.py
+ui/main_steam_settings.py
 ui/main_steam_card.py
 ui/main_steam_game.py
 ui/launch_panel.py

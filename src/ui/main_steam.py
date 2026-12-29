@@ -1,7 +1,7 @@
 # @arabizer-part indent=8
 # ================= ستيم لويندوز في الواجهة: حالته، تشغيله وإيقافه، وإبقاؤه جاهزاً =================
 def steam_rows(self):
-    """صفوف مجموعة «ستيم لويندوز» في إعدادات الحسابات: حالته الآن مع زر تشغيل/إيقاف، وخيار إبقائه جاهزاً."""
+    """صفوف مجموعة «ستيم لويندوز» في إعدادات ستيم: حالته الآن مع زر تشغيل/إيقاف، وخيار إبقائه جاهزاً."""
     self.steam_state_lbl = label("…", "setDesc", True)
     self.steam_state_btn = button("تشغيل ستيم", "pillBtn", self.steam_toggle)
     self.steam_state_btn.setEnabled(False)
@@ -138,7 +138,7 @@ def launch_tick(self):
             pass
     if not off and secs >= 40 and w["text"] in (STEAM_STATES["starting"], STEAM_STATES["connecting"]):
         self.statusBar().showMessage("ستيم يحتاج حتى دقيقة في أول تشغيل بعد فتح الجهاز. «أبقِ ستيم جاهزاً» في "
-                                     "الإعدادات ← الحسابات يختصرها.", 5000)
+                                     "الإعدادات ← ستيم يختصرها.", 5000)
 
 def launch_cancel(self, p):
     """ضغط الزر أثناء الانتظار: True إن كان إلغاءً."""
