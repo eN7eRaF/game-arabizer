@@ -46,7 +46,8 @@ def steam_chat_main(argv):
     prof = C.QWebEngineProfile("steam-chat", app)
     prof.setPersistentStoragePath(os.path.join(base, "storage"))
     prof.setCachePath(os.path.join(base, "cache"))
-    prof.setPersistentCookiesPolicy(C.QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
+    # الكوكيز في الذاكرة فقط: مع AllowPersistentCookies كتب المتصفح رمز الدخول على القرص رغم أنه بلا تاريخ انتهاء
+    prof.setPersistentCookiesPolicy(C.QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
     prof.setHttpUserAgent(re.sub(r"\s*QtWebEngine/[\d.]+", "", prof.httpUserAgent() or "").strip())
 
     class Win(QtWidgets.QWidget):
@@ -55,7 +56,7 @@ def steam_chat_main(argv):
             self.hide()
             emit(hidden=True)
     w = Win()
-    w.setWindowTitle("أصدقاء ستيم")
+    w.setWindowTitle("دردشة ستيم")
     w.setStyleSheet("background: #1e2024;")
     w.resize(1000, 700)
     v = QtWidgets.QVBoxLayout(w)

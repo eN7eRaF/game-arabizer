@@ -1456,6 +1456,10 @@ def drive():
                 _fr[0].click()
                 yield from until(lambda: any(isinstance(x_, dict) and x_.get("cmd") == "open" for x_ in _cm))
                 assert _cm[0] == ("--chat", {"persona": 3}) and _cm[-1] == {"cmd": "open", "sid": "76561198000000001"}, _cm
+                yield 200
+                assert not any(x_.isVisible() and x_.windowTitle() == "أصدقاء ستيم" for x_ in app.topLevelWidgets()), "قائمة الأصدقاء بقيت فوق المحادثة"
+                w.steam_friends_dialog()
+                _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
                 _fr[1].click()
                 assert _cm[-1]["sid"] == "76561198000000003" and sum(isinstance(x_, tuple) for x_ in _cm) == 1, _cm
                 w.steam_chat_event({"state": "ready"})
@@ -1470,6 +1474,8 @@ def drive():
             finally:
                 for k_ in ("web_ready", "steam_chat_running", "web_spawn", "web_send"):
                     w.__dict__.pop(k_, None)
+            w.steam_friends_dialog()
+            _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()

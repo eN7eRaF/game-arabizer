@@ -156,7 +156,12 @@ sys.exit(app.exec())
             out, err = p.communicate()
     else:
         out, err = p.communicate()
-    ok = '"ready"' in first and alive and p.returncode == 0
+    # رمز الدخول في الذاكرة فقط: كتبه المتصفح مرة في ملف الكوكيز على جهاز المستخدم رغم أنه بلا تاريخ انتهاء
+    disk = [f for r, _d, fs in os.walk(os.path.join(home, ".game_arabizer", "web", "steam-chat")) for f in fs
+            if b"steamLoginSecure" in open(os.path.join(r, f), "rb").read()]
+    ok = '"ready"' in first and alive and p.returncode == 0 and not disk
+    if disk:
+        print("✘ رمز الدخول على القرص:", disk)
     print("%s chat alive=%s rc=%s %s" % ("✔" if ok else "✘", alive, p.returncode, out.strip()[:300]))
     if not ok:
         print(err[-6000:])

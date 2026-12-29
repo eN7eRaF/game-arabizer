@@ -348,7 +348,7 @@ def steam_friends_dialog(self):
     rows, want = [], []
     for f in fr:
         st = "يلعب " + _ltr(f["game"]) if f["game"] else STEAM_FRIEND_STATES.get(f["state"], "متصل")
-        b = button("", "cardRow", lambda s=f["sid"]: self.steam_chat_open(s), "افتح المحادثة")
+        b = button("", "cardRow", lambda s=f["sid"]: (d.accept(), self.steam_chat_open(s)), "افتح المحادثة")
         b.setAccessibleName("%s، %s" % (f["name"], st))
         b.setMinimumHeight(48)
         h = QtWidgets.QHBoxLayout(b)
