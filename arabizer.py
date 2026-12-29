@@ -50,6 +50,7 @@ PATCH_NOTES = [
         "إن انهارت أداة الترجمة أثناء اللعب داخل لعبة Unreal يعرف البرنامج ذلك ويوقفها لها، بدل أن تبدو الترجمة مفعّلة ولا تعمل",
         "ألعاب Unreal بالترجمة أثناء اللعب: كل نص يظهر بالعربية فور ترجمته، ولا ينتظر بقية نصوص الشاشة. والبرنامج أخف أثناء اللعب",
         "DRAGON QUEST VII Reimagined: الحوار يُترجم جملةً كاملة بعد أن تكتمل كتابته ويُعرض من اليمين. كانت كلماته تُترجم قطعاً ويظهر معكوساً",
+        "الحوار الذي تُرجم من قبل يظهر بالعربية من أول كلماته، ولا ينتظر أن تكمل اللعبة كتابته بالإنجليزية",
         "ألعاب Unreal بالترجمة أثناء اللعب: أُصلح سبب توقف مفاجئ («Fatal error!») عند الانتقال بين الشاشات",
         "لعبة مترجمة أثناء اللعب لم تعد تظهر «جديدة» في المكتبة بعد إعادة تعريبها",
         "صفحة اللعبة: مقطع العرض كان قد يملأ ذاكرة الجهاز حتى يثقل كله. أُصلح ذلك، وصار المقطع يتوقف وحده أثناء اللعب وحين تصغّر النافذة",
@@ -17168,6 +17169,7 @@ end
 -- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
 -- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
 local tsvRev, reloaded = nil, false
+local LEAD, LEAD_KEY, starts = 8, 20, {}
 local function loadTsv()
     local rev = ""
     local r = io.open(DIR .. "/ar.rev", "rb")
@@ -17186,7 +17188,14 @@ local function loadTsv()
     for line in data:sub(1, last):gmatch("[^\n]+") do
         local a, b = line:match("^(.-)\t(.*)$")
         if a and b then
-            cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
+            a = a:gsub("\\(.)", UNESC)
+            if cache[a] == nil and #a >= LEAD_KEY then -- فهرس الجمل ببدايتها (انظر lead)
+                local h = a:sub(1, LEAD)
+                local l = starts[h]
+                if not l then l = {} starts[h] = l end
+                l[#l + 1] = a
+            end
+            cache[a] = b:gsub("\r$", ""):gsub("\\(.)", UNESC)
         end
     end
     seen, nseen, reloaded = {}, 0, true
@@ -17202,11 +17211,29 @@ local function ask(s)
     end
 end
 
+local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+local function known(s) return cache[s] or cache[trim(s)] end
 local function tr(s)
-    local t = cache[s]
+    local t = known(s)
     if t then return t end
-    ask(s)
+    ask(trim(s))
     return nil
+end
+-- الجملة المحفوظة التي s بدايتها، إن لم يكن غيرها. البدايات المحفوظة من قبل (مراحل كتابة الجملة نفسها) ليست غيرها.
+local function lead(s)
+    local l = #s >= LEAD and s:find("%s") and starts[s:sub(1, LEAD)]
+    if not l then return nil end
+    local best = nil
+    for _, a in ipairs(l) do
+        if a:sub(1, #s) == s and cache[a] ~= a then
+            if best == nil or a:sub(1, #best) == best then
+                best = a
+            elseif best:sub(1, #a) ~= a then
+                return nil
+            end
+        end
+    end
+    return best
 end
 
 local function cls(o)
@@ -17274,13 +17301,26 @@ end
 -- صف) تبقى كل صف وحده كما كانت.
 local ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
 local clock = 0 -- وقت المراجعة الجارية
+local HOT_FOR, hot, nhot = 3, {}, 0 -- عناصر تُراجَع كل بضعة أجزاء من الألف (انظر pass)
+local function heat(w, k)
+    if not hot[k] then nhot = nhot + 1 end
+    hot[k] = { w, clock + HOT_FOR }
+end
 
 -- اللعبة تكتب الحوار حرفاً حرفاً: كل مرحلة بداية للتي بعدها لا نص مستقل. النص الجديد لا يُطلب إلا بعد أن يثبت، وما يُكتب
 -- الآن لا يُترجم (ولو كان محفوظاً: «tel» بداية «tell» وليست «هاتف») حتى يكتمل. الوقفة عند علامة نهاية الجملة أقصر.
-local ASK, DONE, PAUSE, TYPED_FOR = 0.15, 0.35, 0.7, 60
-local typing, pend, npend = {}, {}, 0
-local function grew(old, s)
-    return old ~= nil and #s > #old and #s - #old <= 12 and old:find("%a") ~= nil and s:sub(1, #old) == old
+local ASK, DONE, PAUSE, TYPED_FOR = 0.15, 0.45, 2, 60
+local typing, pend, npend, changed = {}, {}, 0, {}
+local growth = {} -- الكتابة حرفاً حرفاً: زيادتان صغيرتان متتاليتان. زيادة واحدة قد تكون بنداً آخر («Herb» ثم «Herbs»)
+local function grew(k, old, s)
+    local g = growth[k]
+    if not (old and #s > #old and #s - #old <= 4 and old ~= "" and s:sub(1, #old) == old) then
+        growth[k] = nil
+        return false
+    end
+    local n = g and clock - g[2] < 0.5 and g[1] + 1 or 1
+    growth[k] = { n, clock }
+    return n >= 2
 end
 local function ended(s)
     s = s:gsub("%s+$", "")
@@ -17290,17 +17330,19 @@ local function ended(s)
 end
 
 -- كيف وضعت اللعبة نصوصها: أول نص من كل ترتيب (سلسلة آبائه) يُكتب في layout.txt قبل أن نغيّره. يدخل تقرير المشكلة،
--- فتُعرف منه المحاذاة التي تتوقعها اللعبة («المقدمة أقرب لليسار») بلا إضافة أخرى. مرة لكل ترتيب، وبحد أقصى.
-local shapes, nshapes, walks, LAYOUT = {}, 0, 0, DIR .. "/layout.txt"
+-- فتُعرف منه المحاذاة التي تتوقعها اللعبة («المقدمة أقرب لليسار») بلا إضافة أخرى. مرة لكل ترتيب، وبحد أقصى، لما يظهر على
+-- الشاشة فقط (اللعبة تحمّل قوائم كثيرة مخفية)، وللجمل المقطّعة حصتها.
+local shapes, nshapes, walks, LAYOUT = {}, { 0, 0 }, 0, DIR .. "/layout.txt"
 do
     local f = io.open(LAYOUT, "wb") -- لكل تشغيل ملفه
     if f then f:close() end
 end
-local function layout(w, s)
-    if nshapes >= 60 or walks >= 300 then return end -- لا تأخذ من وقت اللعبة
+local function layout(w, s, kind)
+    if nshapes[kind] >= 60 or walks >= 3000 then return end -- لا تأخذ من وقت اللعبة
     walks = walks + 1
     local out, key, p = {}, {}, w
     for d = 1, 14 do
+        if d > 1 and not p:IsVisible() then return end
         local c, a = cls(p), {}
         local function add(name, f)
             local v = num(f)
@@ -17342,7 +17384,7 @@ local function layout(w, s)
     end
     key = table.concat(key, "<")
     if shapes[key] then return end
-    shapes[key], nshapes = true, nshapes + 1
+    shapes[key], nshapes[kind] = true, nshapes[kind] + 1
     local f = io.open(LAYOUT, "ab")
     if f then
         f:write((s:sub(1, 60):gsub("[\\\n\t\r\v]", ESC)) .. "\t" .. table.concat(out, " < ") .. "\n")
@@ -17351,7 +17393,7 @@ local function layout(w, s)
 end
 
 local function put(w, k, t)
-    if ours[k] == nil and src[k] and src[k] ~= "" then pcall(layout, w, src[k]) end
+    if ours[k] == nil and src[k] and src[k] ~= "" then pcall(layout, w, src[k], 1) end
     w:SetText(FText(t))
     ours[k], seen[k] = t, t
     pcall(widen, w, k)
@@ -17393,13 +17435,13 @@ local function forget(k)
         if g then g.items[k] = nil end
     end
     if pend[k] then pend[k] = nil npend = npend - 1 end
-    seen[k], ours[k], src[k], rowOf[k], widened[k], typing[k] = nil, nil, nil, nil, nil, nil
+    seen[k], ours[k], src[k], rowOf[k], widened[k], typing[k], changed[k], growth[k] = nil, nil, nil, nil, nil, nil, nil, nil
 end
 
 -- نص مستقل: المحفوظ يظهر فوراً، والجديد يُطلب حين يثبت
 local function single(w, k, s, typed)
     if not want(s) then return end
-    local t = not typed and cache[s]
+    local t = not typed and known(s)
     if t then
         if t ~= s then put(w, k, t) end
         return
@@ -17433,7 +17475,7 @@ local function fix(w)
     seen[k] = s
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
     local old, r = src[k], rowOf[k]
-    src[k] = s
+    src[k], changed[k] = s, clock
     if r == nil or (r == false and old ~= s) then -- قد يكون أُضيف إلى عمود بعد أن رأيناه
         local okr, v = pcall(rowInfo, w)
         r = okr and v or false
@@ -17443,10 +17485,10 @@ local function fix(w)
     if r then
         local g = groups[r[4]]
         if not g then
-            g = { vb = r[1], items = {}, moved = {} }
+            g = { vb = r[1], items = {}, moved = {}, hid = {} }
             groups[r[4]] = g
         end
-        if grew(old, s) then g.typed = clock + TYPED_FOR end
+        if grew(k, old, s) then g.typed = clock + TYPED_FOR end
         local new = not g.items[k]
         g.items[k] = { w, r[2], r[3] }
         g.next = 0
@@ -17461,7 +17503,7 @@ local function fix(w)
         end
         return true
     end
-    if grew(old, s) then typing[k] = true end
+    if grew(k, old, s) then typing[k] = true end
     single(w, k, s, typing[k])
     return true
 end
@@ -17496,11 +17538,12 @@ local function lineText(parts, typed)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- السطر العربي يبدأ من يمين العمود. الصف كما صممته اللعبة (وسط، يمين) لا يُمس، ويعود كما كان حين تكتب اللعبة نصاً جديداً
-local RIGHT = 3
+-- السطر العربي يبدأ من يمين العمود. الصف كما صممته اللعبة (وسط، يمين) لا يُمس، ويعود كما كان مع نص لم يُترجم
+local RIGHT, COLLAPSED, SHOWN = 3, 1, 4
 local function toRight(g, row)
+    if g.moved[row:GetAddress()] then return end
     pcall(function()
-        local sl = row:GetAddress() and row.Slot
+        local sl = row.Slot
         if not sl or not sl:IsValid() or cls(sl) ~= "VerticalBoxSlot" then return end
         local ha = num(function() return sl.HorizontalAlignment end)
         if ha ~= 0 and ha ~= 1 then return end
@@ -17508,13 +17551,17 @@ local function toRight(g, row)
         if (num(function() return sl.Padding.Left end) or 0) > 0 then return end
         if (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then return end
         sl:SetHorizontalAlignment(RIGHT)
-        g.moved[row:GetAddress()] = { row, ha }
+        g.moved[row:GetAddress()] = ha
     end)
 end
-local function back(g)
-    for a, m in pairs(g.moved) do
-        g.moved[a] = nil
-        pcall(function() if m[1]:IsValid() then m[1].Slot:SetHorizontalAlignment(m[2]) end end)
+-- ظهور قطعة: ما كانت عليه يُحفظ في g.hid[عنوانها] ويُعاد
+local function show(g, c, vis)
+    local k = c[3]
+    if vis == nil then
+        if g.hid[k] ~= nil then c[2]:SetVisibility(g.hid[k]) g.hid[k] = nil end
+    elseif (vis == COLLAPSED) == (c[2]:IsVisible() ~= false) then
+        if g.hid[k] == nil then g.hid[k] = c[2]:GetVisibility() end
+        c[2]:SetVisibility(vis)
     end
 end
 
@@ -17522,26 +17569,28 @@ end
 local BLANK = " "
 local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
 
--- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف }
+-- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟، قطع فارغة أخفتها اللعبة }
 local function groupRows(g, typed)
     local rows, at, n, sig = {}, {}, 0, {}
     for k, it in pairs(g.items) do
         local w, row = it[1], it[2]
         if not w:IsValid() or not row:IsValid() then
-            g.items[k] = nil
+            g.items[k], g.hid[k] = nil, nil
         else
             local i = num(function() return g.vb:GetChildIndex(row) end)
             local c = it[3] and (it[3]:IsValid() and num(function() return it[3]:GetChildIndex(w) end) or -1) or 0
-            local shown = true
-            pcall(function() shown = w:IsVisible() ~= false and row:IsVisible() ~= false end)
-            if i and i >= 0 and c and c >= 0 and shown then
+            local shown, there = true, true
+            pcall(function() there = row:IsVisible() ~= false end)
+            pcall(function() shown = g.hid[k] ~= nil or w:IsVisible() ~= false end)
+            if i and i >= 0 and c and c >= 0 and there and (shown or (it[3] and (src[k] or "") == "")) then
                 local r = at[i]
                 if not r then
-                    r = { i, {}, nil, it[3] ~= nil }
+                    r = { i, {}, nil, it[3] ~= nil, {} }
                     at[i], n = r, n + 1
                     rows[n] = r
                 end
-                r[2][#r[2] + 1] = { c, w, k, src[k] or "", row }
+                local l = r[shown and 2 or 5]
+                l[#l + 1] = { c, w, k, src[k] or "", row }
             end
         end
     end
@@ -17556,18 +17605,75 @@ local function groupRows(g, typed)
     return rows, n, table.concat(sig, "\n")
 end
 
+local function shapeOf(r) -- ترتيب الجملة المقطّعة كما وضعته اللعبة، قبل أن نغيّره
+    local c = r[4] and r[2][1]
+    if c and nshapes[2] < 60 then pcall(layout, c[2], r[3] or c[4], 2) end
+end
+
+-- الجملة اكتملت: عربي السطر في أول قطعة فيها نص، والبقية فارغة
 local function putRow(g, r, t)
     local first = true
+    if r[4] and not g.moved[r[2][1][5]:GetAddress()] then shapeOf(r) toRight(g, r[2][1][5]) end
     for _, c in ipairs(r[2]) do
-        local x = BLANK
+        local x = c[4] ~= "" and BLANK or ""
         if first and (c[4] ~= "" or not r[4]) then first, x = false, t ~= "" and t or BLANK end
-        if x ~= BLANK or c[4] ~= "" then
-            if x ~= BLANK and r[4] and not g.moved[c[5]:GetAddress()] then
-                pcall(layout, c[2], c[4])
-                toRight(g, c[5])
-            end
-            if seen[c[3]] ~= x then put(c[2], c[3], x) end
+        if seen[c[3]] ~= x then put(c[2], c[3], x) end
+        show(g, c)
+    end
+end
+
+-- الجملة تُكتب الآن وعربيها محفوظ: القطع التي تكتب فيها اللعبة تُخفى (كتابتها فوق نصنا مع كل حرف تجعله يومض)، والعربي في
+-- قطعة لا تكتب فيها الآن. يعيد false إن لم توجد: ننتظر النهاية.
+local function leadRow(g, r, t)
+    local host = nil
+    for _, l in ipairs({ r[2], r[5] }) do
+        for _, c in ipairs(l) do
+            if c[4] == "" and (host == nil or ours[c[3]] == seen[c[3]] and seen[c[3]] ~= "") then host = c end
         end
+    end
+    if not host then
+        for _, c in ipairs(r[2]) do
+            if clock - (changed[c[3]] or 0) > 0.1 then host = c break end
+        end
+    end
+    if not host then return false end
+    if not g.moved[host[5]:GetAddress()] then shapeOf(r) toRight(g, host[5]) end
+    t = t ~= "" and t or BLANK
+    for _, c in ipairs(r[2]) do
+        if c ~= host then
+            show(g, c, COLLAPSED)
+            if c[4] == "" and seen[c[3]] ~= "" then put(c[2], c[3], "") end
+        end
+    end
+    if seen[host[3]] ~= t then put(host[2], host[3], t) heat(host[2], host[3]) end -- قد تفرغها اللعبة مع كل حرف
+    show(g, host, SHOWN)
+    return true
+end
+
+-- نص لم يُترجم: السطر المقطّع يعود كما كتبته اللعبة
+local function englishRow(g, r)
+    if not r[4] or not r[2][1] then return end
+    local row = r[2][1][5]
+    for _, c in ipairs(r[2]) do
+        if ours[c[3]] ~= nil and seen[c[3]] == ours[c[3]] and seen[c[3]] ~= c[4] then put(c[2], c[3], c[4]) end
+        show(g, c)
+    end
+    local ha = g.moved[row:GetAddress()]
+    if ha ~= nil then
+        g.moved[row:GetAddress()] = nil
+        pcall(function() row.Slot:SetHorizontalAlignment(ha) end)
+    end
+end
+
+local function lines(t, from, to) -- عربي الفقرة على أسطرها: ما زاد يُضم إلى الأخير
+    local out, m = {}, 0
+    for part in (t .. "\v"):gmatch("(.-)\v") do
+        m = m + 1
+        out[m] = part
+    end
+    return function(x)
+        local y = x - from + 1
+        return x == to and m > y and table.concat(out, " ", y) or out[y] or ""
     end
 end
 
@@ -17580,49 +17686,58 @@ local function units(now)
             else
                 local typed = g.typed and now < g.typed
                 local rows, n, sig = groupRows(g, typed)
-                if sig ~= g.sig then
-                    g.sig, g.since = sig, now
-                    if next(g.moved) then back(g) end
+                if sig ~= g.sig then g.sig, g.since = sig, now end
+                local age, due, i, last = now - g.since, nil, 1, 0
+                for x = 1, n do
+                    for _, c in ipairs(rows[x][2]) do if c[4] ~= "" then last = x end end
                 end
-                local age, due, i = now - g.since, nil, 1
                 local function hold(t) -- لم يحن وقته بعد: متى نعود؟
                     if age >= t then return false end
                     due = math.min(due or math.huge, g.since + t)
                     return true
                 end
+                -- هل السطر التالي بقية هذا؟ ما يُكتب حرفاً حرفاً حوار، والسطر الذي يبدأ بحرف صغير بقية ما قبله
+                local function open(a, b)
+                    if ended(a) then return false end
+                    local _, spaces = a:gsub(" ", "")
+                    return typed or continues(a) or (spaces >= 3 and b:find("^%l") ~= nil)
+                end
                 while i <= n do
                     local j, r = i, rows[i]
-                    if r[3] == nil then -- نصوص مستقلة في صف واحد
+                    if r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
+                        englishRow(g, r)
                         for _, c in ipairs(r[2]) do
                             if seen[c[3]] == c[4] then single(c[2], c[3], c[4], typed) end
                         end
                     elseif want(r[3]) then
-                        local open = function(x) return not ended(x) and (typed or continues(x)) end
-                        while j < n and rows[j + 1][1] - rows[j][1] <= 2 and rows[j + 1][3] and open(rows[j][3]) and want(rows[j + 1][3]) do
+                        while j < n and rows[j + 1][1] - rows[j][1] <= 2 and rows[j + 1][3] and open(rows[j][3], rows[j + 1][3])
+                            and want(rows[j + 1][3]) do
                             j = j + 1
                         end
                         local parts = {}
                         for x = i, j do parts[#parts + 1] = rows[x][3] end
                         local s, wait = table.concat(parts, "\v"), 0
-                        if typed then
-                            wait = ended(rows[n][3] or s) and DONE or PAUSE
-                        elseif j > i or continues(r[3]) then
+                        if typed and j == last then
+                            wait = ended(s) and DONE or PAUSE
+                        elseif not typed and (j > i or continues(r[3])) then
                             wait = SETTLE
                         end
-                        if not hold(cache[s] and wait or math.max(wait, ASK)) then
-                            local t = tr(s)
-                            if t and t ~= s then
-                                local out, m = {}, 0
-                                for part in (t .. "\v"):gmatch("(.-)\v") do
-                                    m = m + 1
-                                    out[m] = part
-                                end
-                                for x = i, j do
-                                    local y = x - i + 1
-                                    putRow(g, rows[x], x == j and m > y and table.concat(out, " ", y) or out[y] or "")
-                                end
+                        local t, a = known(s), nil
+                        if hold(t and wait or math.max(wait, ASK)) then
+                            a = typed and lead(s)
+                            local at = a and lines(cache[a], i, math.huge)
+                            for x = i, j do
+                                if not (a and rows[x][4] and leadRow(g, rows[x], at(x))) then englishRow(g, rows[x]) end
+                            end
+                        else
+                            t = tr(s)
+                            local at = t and t ~= s and lines(t, i, j)
+                            for x = i, j do
+                                if at then putRow(g, rows[x], at(x)) else englishRow(g, rows[x]) end
                             end
                         end
+                    else
+                        englishRow(g, r)
                     end
                     i = j + 1
                 end
@@ -17643,7 +17758,6 @@ end
 -- نصوصها مع كل حركة) يُراجَع كل بضعة أجزاء من الألف، فلا يظهر الأصل ثم العربي.
 local CLASSES = { "TextBlock", "RichTextBlock" }
 local list, nlist, known = {}, 0, {}
-local hot, nhot = {}, 0
 local function refresh()
     local l, n, have = {}, 0, {}
     for _, c in ipairs(CLASSES) do
@@ -17659,7 +17773,7 @@ local function refresh()
     if nseen > 50000 then
         seen, nseen, widened = {}, 0, {}
         ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
-        typing, pend, npend = {}, {}, 0
+        typing, pend, npend, changed, growth = {}, {}, 0, {}, {}
     end
 end
 for _, c in ipairs(CLASSES) do
@@ -17672,7 +17786,7 @@ for _, c in ipairs(CLASSES) do
     end)
 end
 
-local HOT_FOR, FULL_EVERY, FIND_EVERY = 3, 0.1, 5
+local FULL_EVERY, FIND_EVERY = 0.1, 5
 local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
@@ -17691,11 +17805,7 @@ local function pass()
         for i = 1, nlist do
             local w = list[i]
             local ok, changed = pcall(fix, w)
-            if ok and changed then
-                local k = w:GetAddress()
-                if not hot[k] then nhot = nhot + 1 end
-                hot[k] = { w, t0 + HOT_FOR }
-            end
+            if ok and changed then heat(w, w:GetAddress()) end
         end
         -- المراجعة الكاملة لا تأخذ أكثر من نحو 5% من وقت اللعبة مهما كثرت العناصر أو بطؤ الجهاز
         fullGap = math.max(FULL_EVERY, (os.clock() - t0) * 20)
@@ -66512,7 +66622,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 624), ('core/telemetry.py', 907), ('core/safe_archive.py', 1180), ('core/arabic_text.py', 1327), ('engines/formats_basic.py', 1808), ('engines/renpy_qsp_formats.py', 2332), ('engines/rgss_formats.py', 3072), ('engines/twine_tyrano_godot_formats.py', 4287), ('engines/more_engines.py', 4676), ('engines/web_story.py', 5481), ('engines/gamemaker.py', 5706), ('engines/system4.py', 6286), ('engines/electron_js.py', 6725), ('engines/pgmmv.py', 7211), ('translation/translator.py', 7551), ('engines/presets_detect.py', 8604), ('engines/html_unreal_wolf.py', 9128), ('engines/wolf_archive3.py', 10887), ('engines/godot_kirikiri.py', 11027), ('engines/artemis.py', 11885), ('engines/libgdx_java.py', 12211), ('platform/install_patches.py', 12898), ('engines/unity_infile.py', 14143), ('engines/fonts_live_hooks.py', 16134), ('engines/ue4ss_vtable_427.py', 18536), ('engines/ue4ss_compat.py', 19178), ('engines/ue_live_fonts.py', 19426), ('engines/ue_live_edit.py', 19684), ('engines/renpy_runtime.py', 19943), ('engines/renpy_web.py', 21029), ('translation/original_mode.py', 21133), ('translation/names_live_server.py', 21312), ('translation/controller.py', 22074), ('library/library.py', 23184), ('library/covers_sgdb.py', 24207), ('library/youtube.py', 25361), ('library/versions_discovery.py', 25503), ('library/stores.py', 26103), ('library/steam_agent.py', 27354), ('library/storage.py', 27629), ('library/downloads.py', 27821), ('library/steam_app.py', 28481), ('library/steamcmd.py', 28522), ('library/dl_engine.py', 28842), ('library/game_versions.py', 29277), ('library/shops.py', 29455), ('runners/wine_nwjs.py', 30032), ('runners/rpgm_plugin_names.py', 31038), ('runners/wine_packages.py', 31145), ('runners/graphics.py', 31633), ('runners/wine_base.py', 31802), ('runners/steam_windows.py', 31920), ('runners/steam_library.py', 32670), ('runners/steam_verify.py', 32785), ('runners/steam_session.py', 32861), ('runners/steam_quiet.py', 33143), ('runners/steam_exit.py', 33188), ('runners/steam_offline.py', 33270), ('runners/steam_cloud.py', 33346), ('runners/steam_settings.py', 33440), ('library/steam_profile.py', 33668), ('library/steam_local.py', 33849), ('library/install_options.py', 34005), ('library/steam_uninstall.py', 34225), ('runners/qsp_mkxp.py', 34317), ('runners/godot_runner.py', 35664), ('runners/love_nw_runner.py', 35806), ('runners/electron_runner.py', 35987), ('support/reports.py', 36153), ('support/fd_watch.py', 36968), ('launch/plan.py', 37056), ('launch/needs.py', 37280), ('launch/session.py', 37338), ('launch/profile.py', 37412), ('launch/fallback.py', 37525), ('engines/renpy_sdk_xunity.py', 37563), ('translation/arabize_game.py', 38015), ('screen/screen_core.py', 38510), ('ui/cli.py', 40731), ('ui/tk_gui.py', 40801), ('ui/design_tokens.py', 41366), ('ui/nav_map.py', 41415), ('ui/qt_config.py', 41446), ('ui/qt_start.py', 41996), ('ui/widgets_basic.py', 42185), ('ui/widgets_pages.py', 44268), ('ui/widgets_dl.py', 46223), ('ui/widgets_steam.py', 46315), ('bigscreen/big_shelf.py', 46473), ('ui/screen_overlay.py', 46791), ('ui/web_portal.py', 47650), ('ui/main_window.py', 47701), ('bigscreen/main_bigscreen.py', 48055), ('ui/main_library.py', 48197), ('ui/main_lib_owned.py', 49025), ('ui/main_game_page.py', 49069), ('ui/main_game_sections.py', 49750), ('ui/main_game_layouts.py', 50049), ('ui/main_game_settings.py', 50264), ('ui/main_game_quality.py', 50375), ('ui/main_operations.py', 50540), ('ui/main_downloads.py', 51907), ('ui/main_dl_library.py', 52621), ('ui/main_dl_app.py', 52804), ('ui/main_game_update.py', 52891), ('ui/main_play.py', 53144), ('ui/main_steam.py', 54120), ('ui/main_steam_settings.py', 54270), ('ui/main_steam_card.py', 54489), ('ui/main_steam_chat.py', 54883), ('ui/main_steam_exit.py', 54968), ('ui/main_steam_game.py', 55005), ('ui/launch_panel.py', 55325), ('ui/main_screen.py', 55414), ('update/main_update.py', 56095), ('ui/main_accounts_media.py', 56223), ('ui/main_stores.py', 57009), ('ui/main_shops.py', 58268), ('ui/main_shop_game.py', 58757), ('ui/install_dialog.py', 58936), ('ui/main_web.py', 59209), ('ui/main_pages.py', 59478), ('ui/main_dialogs.py', 60600), ('ui/main_settings_extra.py', 60646), ('ui/main_nav.py', 61210), ('ui/main_jobs.py', 61461), ('ui/main_editor.py', 62271), ('ui/main_shared.py', 62649), ('bigscreen/gamepad.py', 62964), ('ui/qt_run.py', 64192), ('update/runtime_update.py', 64374), ('update/web_helper.py', 64681), ('update/steam_chat.py', 65220), ('update/sync.py', 65408), ('library/shared_library.py', 65638), ('update/icons.py', 66054), ('update/launch.py', 66516)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 625), ('core/telemetry.py', 908), ('core/safe_archive.py', 1181), ('core/arabic_text.py', 1328), ('engines/formats_basic.py', 1809), ('engines/renpy_qsp_formats.py', 2333), ('engines/rgss_formats.py', 3073), ('engines/twine_tyrano_godot_formats.py', 4288), ('engines/more_engines.py', 4677), ('engines/web_story.py', 5482), ('engines/gamemaker.py', 5707), ('engines/system4.py', 6287), ('engines/electron_js.py', 6726), ('engines/pgmmv.py', 7212), ('translation/translator.py', 7552), ('engines/presets_detect.py', 8605), ('engines/html_unreal_wolf.py', 9129), ('engines/wolf_archive3.py', 10888), ('engines/godot_kirikiri.py', 11028), ('engines/artemis.py', 11886), ('engines/libgdx_java.py', 12212), ('platform/install_patches.py', 12899), ('engines/unity_infile.py', 14144), ('engines/fonts_live_hooks.py', 16135), ('engines/ue4ss_vtable_427.py', 18646), ('engines/ue4ss_compat.py', 19288), ('engines/ue_live_fonts.py', 19536), ('engines/ue_live_edit.py', 19794), ('engines/renpy_runtime.py', 20053), ('engines/renpy_web.py', 21139), ('translation/original_mode.py', 21243), ('translation/names_live_server.py', 21422), ('translation/controller.py', 22184), ('library/library.py', 23294), ('library/covers_sgdb.py', 24317), ('library/youtube.py', 25471), ('library/versions_discovery.py', 25613), ('library/stores.py', 26213), ('library/steam_agent.py', 27464), ('library/storage.py', 27739), ('library/downloads.py', 27931), ('library/steam_app.py', 28591), ('library/steamcmd.py', 28632), ('library/dl_engine.py', 28952), ('library/game_versions.py', 29387), ('library/shops.py', 29565), ('runners/wine_nwjs.py', 30142), ('runners/rpgm_plugin_names.py', 31148), ('runners/wine_packages.py', 31255), ('runners/graphics.py', 31743), ('runners/wine_base.py', 31912), ('runners/steam_windows.py', 32030), ('runners/steam_library.py', 32780), ('runners/steam_verify.py', 32895), ('runners/steam_session.py', 32971), ('runners/steam_quiet.py', 33253), ('runners/steam_exit.py', 33298), ('runners/steam_offline.py', 33380), ('runners/steam_cloud.py', 33456), ('runners/steam_settings.py', 33550), ('library/steam_profile.py', 33778), ('library/steam_local.py', 33959), ('library/install_options.py', 34115), ('library/steam_uninstall.py', 34335), ('runners/qsp_mkxp.py', 34427), ('runners/godot_runner.py', 35774), ('runners/love_nw_runner.py', 35916), ('runners/electron_runner.py', 36097), ('support/reports.py', 36263), ('support/fd_watch.py', 37078), ('launch/plan.py', 37166), ('launch/needs.py', 37390), ('launch/session.py', 37448), ('launch/profile.py', 37522), ('launch/fallback.py', 37635), ('engines/renpy_sdk_xunity.py', 37673), ('translation/arabize_game.py', 38125), ('screen/screen_core.py', 38620), ('ui/cli.py', 40841), ('ui/tk_gui.py', 40911), ('ui/design_tokens.py', 41476), ('ui/nav_map.py', 41525), ('ui/qt_config.py', 41556), ('ui/qt_start.py', 42106), ('ui/widgets_basic.py', 42295), ('ui/widgets_pages.py', 44378), ('ui/widgets_dl.py', 46333), ('ui/widgets_steam.py', 46425), ('bigscreen/big_shelf.py', 46583), ('ui/screen_overlay.py', 46901), ('ui/web_portal.py', 47760), ('ui/main_window.py', 47811), ('bigscreen/main_bigscreen.py', 48165), ('ui/main_library.py', 48307), ('ui/main_lib_owned.py', 49135), ('ui/main_game_page.py', 49179), ('ui/main_game_sections.py', 49860), ('ui/main_game_layouts.py', 50159), ('ui/main_game_settings.py', 50374), ('ui/main_game_quality.py', 50485), ('ui/main_operations.py', 50650), ('ui/main_downloads.py', 52017), ('ui/main_dl_library.py', 52731), ('ui/main_dl_app.py', 52914), ('ui/main_game_update.py', 53001), ('ui/main_play.py', 53254), ('ui/main_steam.py', 54230), ('ui/main_steam_settings.py', 54380), ('ui/main_steam_card.py', 54599), ('ui/main_steam_chat.py', 54993), ('ui/main_steam_exit.py', 55078), ('ui/main_steam_game.py', 55115), ('ui/launch_panel.py', 55435), ('ui/main_screen.py', 55524), ('update/main_update.py', 56205), ('ui/main_accounts_media.py', 56333), ('ui/main_stores.py', 57119), ('ui/main_shops.py', 58378), ('ui/main_shop_game.py', 58867), ('ui/install_dialog.py', 59046), ('ui/main_web.py', 59319), ('ui/main_pages.py', 59588), ('ui/main_dialogs.py', 60710), ('ui/main_settings_extra.py', 60756), ('ui/main_nav.py', 61320), ('ui/main_jobs.py', 61571), ('ui/main_editor.py', 62381), ('ui/main_shared.py', 62759), ('bigscreen/gamepad.py', 63074), ('ui/qt_run.py', 64302), ('update/runtime_update.py', 64484), ('update/web_helper.py', 64791), ('update/steam_chat.py', 65330), ('update/sync.py', 65518), ('library/shared_library.py', 65748), ('update/icons.py', 66164), ('update/launch.py', 66626)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

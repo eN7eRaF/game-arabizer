@@ -1222,7 +1222,10 @@ class ProtonOverride(unittest.TestCase):
         t.GetClass = function(self) return { GetFName = function() return { ToString = function() return self.cls end } end } end
         t.GetChildrenCount = function(self) return self.n or 1 end
         t.GetChildIndex = function(self, child) return child.index or 0 end
-        t.IsVisible = function(self) return self.hidden ~= true end
+        t.vis = 0
+        t.GetVisibility = function(self) return self.vis end
+        t.SetVisibility = function(self, v) self.vis = v end
+        t.IsVisible = function(self) return self.hidden ~= true and self.vis ~= 1 and self.vis ~= 2 end
         t.GetParent = function(self) return self.parent end
         t.GetOuter = function(self) return { GetOuter = function() return self.owner end } end
         return t
@@ -1306,7 +1309,8 @@ class ProtonOverride(unittest.TestCase):
             end
         end
         function p.shown(row)
-            local r = p.rows[row]
+            local r = {}
+            for x, w in ipairs(p.rows[row]) do r[x] = { text = w:IsVisible() and w.text or "" } end
             return (r[1].text .. "|" .. r[2].text .. "|" .. r[3].text .. "|"):gsub(" *|", "|"):sub(1, -2)
         end
         return p
@@ -1459,7 +1463,7 @@ class ProtonOverride(unittest.TestCase):
         except OSError:
             return []
 
-    def _type_out(self, lua, p, rows):
+    def _type_out(self, lua, p, rows, each=None):
         """اللعبة تكتب الحوار حرفاً حرفاً (حرف كل 1/30 ثانية): القطعة الأولى تكبر، ثم الوسطى، ثم الأخيرة، سطراً بعد سطر."""
         run = lua.eval("run")
         for i, chunks in enumerate(rows):
@@ -1470,6 +1474,8 @@ class ProtonOverride(unittest.TestCase):
                     p.say(i + 1, *now)
                     for _ in range(8):
                         run(0.004)
+                    if each:
+                        each()
 
     def test_dialogue_typed_in_pieces_is_one_sentence_from_the_right(self):
         """DRAGON QUEST VII على جهاز المستخدم: «tell me» انقسمت إلى tel ثم l me، فصارت «الهاتف» و«لي ماذا تفعل؟»، و134 من
@@ -1481,7 +1487,7 @@ class ProtonOverride(unittest.TestCase):
         lua.execute(src)
         run = lua.eval("run")
         self._type_out(lua, p, [(l1,), ("", "tel", "l me what you're up to?")])
-        for _ in range(100):
+        for _ in range(150):
             run(0.004)
         self.assertEqual(self._asked(d), [l1 + "\\v" + l2])  # طلب واحد: الجملة كاملة، لا بداياتها ولا قطعها
         with open(os.path.join(d, "ar.tsv"), "a", encoding="utf-8", newline="") as f:
@@ -1498,7 +1504,7 @@ class ProtonOverride(unittest.TestCase):
         run(0.004)
         self._type_out(lua, p, [("Well, I don't care ", "an", "yway!")])
         self.assertEqual(p.rows[1].box.Slot.HorizontalAlignment, 0)
-        for _ in range(100):
+        for _ in range(150):
             run(0.004)
         self.assertEqual(self._asked(d)[1:], ["Well, I don't care anyway!"])
 
@@ -1515,7 +1521,7 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual([p.rows[1].box.Slot.HorizontalAlignment for p in ps], [3, 2, 0])
 
     def test_known_dialogue_is_not_translated_until_the_line_is_complete(self):
-        """«te» و«tel» و«So» قد تكون محفوظة من قبل: لا توضع مكان كلمة تُكتب. والجملة المحفوظة تظهر فور اكتمالها."""
+        """لا كلام كافياً بعد ليُعرف أي جملة هي. «te» و«tel» و«So» قد تكون محفوظة من قبل: لا توضع مكان كلمة تُكتب. والجملة المحفوظة تظهر فور اكتمالها."""
         whole = "There are no special rewards available to claim."
         lua, d, src = self._lua_mod("ue-lua-known", "There\tهناك\nav\tأف\nThere are no\tلا\n%s\tلا مكافآت خاصة الآن.\n" % whole)
         p = lua.eval("panel")(2)
@@ -1530,9 +1536,95 @@ class ProtonOverride(unittest.TestCase):
                     run(0.004)
                     seen.add(p.rows[1][1].text)
         self.assertFalse([t for t in seen if re.search("[\u0600-\u06FF]", t) and t not in ("هناك", "لا مكافآت خاصة الآن.")], seen)
-        for _ in range(100):
+        for _ in range(150):
             run(0.004)
         self.assertEqual(p.shown(1), "لا مكافآت خاصة الآن.||")
+        self.assertEqual(self._asked(d), [])
+
+    def test_saved_dialogue_is_arabic_from_its_first_letters(self):
+        """سؤال المستخدم (2026-12-29): «نص تُرجم سابقاً يعيد ترجمته، لماذا لا يستورده مباشرة؟». كان محفوظاً، لكن اللعبة تكتبه
+        بالإنجليزية حرفاً حرفاً والإضافة تنتظر نهايته. يُعرف من بدايته، فيظهر عربيه وتُخفى الحروف التي تُكتب."""
+        l1, l2 = "So that's how it's going to be, is it? You're still not going to", "tell me what you're up to?"
+        a1, a2 = "هكذا إذن سيكون الأمر؟", "ألن تخبرني بما تخطط له؟"
+        old = "So that's how it's going to be, is it? You're\tبداية قديمة\n"  # محفوظ من جلسة سابقة: مرحلة لا جملة
+        lua, d, src = self._lua_mod("ue-lua-lead", old + "%s\\v%s\t%s\\v%s\n" % (l1, l2, a1, a2))
+        p, seen = lua.eval("panel")(3), []
+        lua.execute(src)
+        run = lua.eval("run")
+        typed = [(l1,), ("", "tel", "l me what you're up to?")]
+        self._type_out(lua, p, typed, lambda: seen.append((p.shown(1).strip("|"), p.shown(2).strip("|"))))
+        first = [x[0] for x in seen]
+        self.assertLessEqual(first.index(a1), 12)  # من أول كلمتين
+        self.assertEqual(set(first[first.index(a1):]), {a1})  # ثم لا يعود الإنجليزي
+        second = [x[1] for x in seen if x[1]]
+        self.assertLessEqual(len([x for x in second if x != a2]), 2, second)  # حرف ظاهر عند انتقال الكتابة بين القطع
+        self.assertEqual(second[-1], a2)
+        for _ in range(150):
+            run(0.004)
+        self.assertEqual([p.shown(1).strip("|"), p.shown(2).strip("|")], [a1, a2])
+        self.assertEqual(self._asked(d), [])
+        # رسالة جديدة غير معروفة: القطع المخفية تعود، ولا يبقى من العربي شيء، ولو لم تكتب اللعبة إلا في القطعة الأولى
+        for i in (1, 2, 3):
+            p.say(i, "")
+        self._type_out(lua, p, [("Well, I don't care anyway",)])
+        self.assertEqual([p.shown(1), p.shown(2)], ["Well, I don't care anyway||", "||"])
+        self.assertEqual(p.rows[1].box.Slot.HorizontalAlignment, 0)
+        self.assertEqual([p.rows[1][c].vis for c in (1, 2, 3)], [0, 0, 0])
+
+    def test_menu_item_that_becomes_a_longer_name_is_not_typing(self):
+        lua, d, src = self._lua_mod("ue-lua-longer", "Herb\tعشبة\nHerbs\tأعشاب\nIron\tحديد\nIron Claws\tمخالب حديدية\n")
+        rows, one = lua.eval("column")("Herb"), lua.eval('text("TextBlock", "Iron")')
+        lua.execute(src)
+        run = lua.eval("run")
+        run(0.2)
+        rows[1].text, one.text = "Herb", "Iron"
+        run(0.004)
+        rows[1].text, one.text = "Herbs", "Iron Claws"
+        run(0.004)
+        self.assertEqual([rows[1].text, one.text], ["أعشاب", "مخالب حديدية"])
+
+    def test_two_saved_sentences_with_one_beginning_wait_until_they_differ(self):
+        lua, d, src = self._lua_mod("ue-lua-two", "Welcome to the town of Pilchard Bay!\tأهلاً بك في خليج السردين!\n"
+                                    "Welcome to the town of Emberdale!\tأهلاً بك في وادي الجمر!\n")
+        p, seen = lua.eval("panel")(1), []
+        lua.execute(src)
+        self._type_out(lua, p, [("Welcome to the town of Emberdale!",)], lambda: seen.append(p.shown(1).strip("|")))
+        n = len("Welcome to the town of ")
+        self.assertFalse([x for x in seen[:n] if "أهلاً" in x])
+        self.assertEqual(set(seen[n:]), {"أهلاً بك في وادي الجمر!"})
+
+    def test_a_pause_in_the_middle_of_a_sentence_is_not_its_end(self):
+        """«I'd better be getting off to be» طُلبت ثم الجملة كاملة: اللعبة توقفت لحظة وسط الكتابة."""
+        lua, d, src = self._lua_mod("ue-lua-pause", "")
+        p = lua.eval("panel")(2)
+        lua.execute(src)
+        run, half, whole = lua.eval("run"), "I'd better be getting off to be", "I'd better be getting off to bed."
+        self._type_out(lua, p, [(half,)])
+        for _ in range(300):  # 1.2 ثانية
+            run(0.004)
+        self.assertEqual(self._asked(d), [])
+        p.say(1, whole)
+        for _ in range(150):
+            run(0.004)
+        self.assertEqual(self._asked(d), [whole])
+
+    def test_short_wrapped_line_joins_the_line_that_continues_it(self):
+        """«…out of metallic monster» و«encounters! Now, onward…» طُلبا نصّين: السطر أقصر من 40 حرفاً، والتالي يبدأ بحرف صغير."""
+        lua, d, src = self._lua_mod("ue-lua-lower", "")
+        p = lua.eval("panel")(2)
+        p.say(1, "make the most out of metallic monster")
+        p.say(2, "encounters! Now, onward!")
+        lua.execute(src)
+        for _ in range(3):
+            lua.eval("run")(0.2)
+        self.assertEqual(self._asked(d), ["make the most out of metallic monster\\vencounters! Now, onward!"])
+
+    def test_spaces_around_a_saved_text_do_not_ask_again(self):
+        lua, d, src = self._lua_mod("ue-lua-space", "There are no Special Rewards\tلا مكافآت خاصة\n")
+        w = lua.eval('text("TextBlock", "There are no Special Rewards ")')
+        lua.execute(src)
+        lua.eval("run")(0.2)
+        self.assertEqual(w.text, "لا مكافآت خاصة")
         self.assertEqual(self._asked(d), [])
 
     def test_label_and_value_in_one_row_stay_two_texts(self):
@@ -1561,7 +1653,7 @@ class ProtonOverride(unittest.TestCase):
             w.text = whole[:n]
             for _ in range(8):
                 run(0.004)
-        for _ in range(100):
+        for _ in range(150):
             run(0.004)
         self.assertEqual(self._asked(d), [whole])
 
@@ -1583,6 +1675,7 @@ class ProtonOverride(unittest.TestCase):
         """المقدمة في DRAGON QUEST VII: العربي أقرب لليسار من المنتصف، ولا شيء في التقرير يقول كيف وضعت اللعبة سطرها.
         أول نص من كل ترتيب يُكتب مع سلسلة آبائه ومحاذاتها قبل أن نغيّره، مرة واحدة."""
         lua, d, src = self._lua_mod("ue-lua-layout", "Hello there\tمرحباً بك\nHi there\tأهلاً\n")
+        lua.eval("dialogue")("Hello there").parent.vis = 1  # قائمة محمّلة لا تظهر: 60 منها ملأت الملف قبل الحوار
         for s in ("Hello there", "Hi there"):
             lua.eval("dialogue")(s)
         lua.execute(src)
