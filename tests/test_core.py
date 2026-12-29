@@ -914,6 +914,44 @@ class ProtonOverride(unittest.TestCase):
         os.utime(dmp, (now + 10, now + 10))
         self.assertTrue(APP.ue_live_crash_guard(game))
 
+    def test_rearabizing_with_a_new_profile_really_brings_the_mod_back(self):
+        """DRAGON QUEST VII على جهاز المستخدم: بعد إصلاح انهيار UE4SS أوقف الحارس الإضافة في أول «إعادة تعريب» بملف الانهيار
+        القديم، ثم قالت الثانية «تم تجهيز اللعبة» وبقي dwmapi.dll موقوفاً، فلا تُحمَّل الإضافة."""
+        real = APP.ue_game_font_prefetch
+        self.addCleanup(setattr, APP, "ue_game_font_prefetch", real)
+        APP.ue_game_font_prefetch = lambda root, log=None: None
+        nolog = lambda m: None  # noqa: E731
+        for case in ("dump", "stopped", "lost", "manual", "again"):
+            with self.subTest(case):
+                game = os.path.join(HOME, "ue4ss-back-" + case)
+                b = os.path.join(game, "Game", "Binaries", "Win64")
+                os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+                self.addCleanup(shutil.rmtree, game, True)
+                for n in ("G.exe", "UE4SS.dll", "UE4SS.log", os.path.join("Mods", "ArabizerLive", "Scripts", "main.lua")):
+                    _write(os.path.join(b, n), "x")
+                proxy, now = os.path.join(b, "dwmapi.dll"), time.time()
+                _write(proxy if case == "dump" else proxy + ".arabizer-off", "x")
+                dmp = os.path.join(b, "crash_2026_12_29.dmp")
+                _write(dmp, "x")
+                os.utime(dmp, (now + 1, now + 1))
+                APP.lib_add_discovered({"name": case, "path": game, "engine": "unreal", "label": "Unreal Engine"})
+                APP.lib_set(game, ue4ss_profile=APP.UE4SS_PROFILE_VER if case == "again" else "old")
+                if case in ("stopped", "manual", "again"):
+                    APP.lib_set(game, ue4ss_crash=now + 5)
+                if case == "manual":
+                    APP.lib_set(game, ue4ss_off="manual")
+                back = case not in ("manual", "again")  # أوقفها اللاعب، أو انهارت بالإعداد الحالي: تبقى موقوفة
+                self.assertEqual(APP.install_unreal_live({"root": game}, nolog), back)
+                self.assertEqual(APP.ue_live_active(game), back)
+                self.assertEqual(bool((APP.lib_get(game) or {}).get("ue4ss_crash")), not back)
+                if back:
+                    os.utime(dmp, (now - 60, now - 60))
+                    self.assertFalse(APP.ue_live_crash_guard(game))  # الانهيار القديم لا يوقفها عند اللعب
+                    self.assertTrue(APP.ue_live_active(game))
+                    os.utime(dmp, (now + 30, now + 30))
+                    self.assertTrue(APP.ue_live_crash_guard(game))  # انهيار جديد بالإعداد الحالي يوقفها
+                    self.assertFalse(APP.install_unreal_live({"root": game}, nolog))
+
     def test_live_mod_scans_instead_of_hooking_settext(self):
         lua = APP.UE_LIVE_LUA
         self.assertNotIn("RegisterHook", lua)  # UE4SS 3.0.1: خطأ في السجل مع كل نداء ولا ترجمة

@@ -1950,12 +1950,14 @@ def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
     e = lib_get(root) or {}
-    if e.get("ue4ss_crash") and e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off"):
+    fresh = e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off")
+    if fresh and e.get("ue4ss_crash"):
         # توقفت بإعداد أقدم مما نضبطه الآن (خطاف LoadMap، جدول الدوال): محاولة واحدة بالإعداد الجديد.
         # ue4ss_profile يُكتب بعد التثبيت، فتوقف جديد يوقفها نهائياً كما كان. ما أوقفه اللاعب بيده (ue4ss_off) يبقى.
         lib_set(root, ue4ss_crash=None)
         log("Unreal: إضافة الترجمة أوقفت هذه اللعبة بإعداد أقدم — تُجرَّب مرة أخرى بالإعداد الجديد")
-    ue_live_crash_guard(root, log)  # ما أوقفه حكم خاطئ من إصدار سابق يعود هنا أيضاً، لا عند اللعب فقط
+    if not fresh:  # ما أوقفه حكم خاطئ يعود هنا أيضاً. وانهيار بإعداد أقدم ليس دليلاً على الإعداد الذي نضبطه الآن
+        ue_live_crash_guard(root, log)
     if (lib_get(root) or {}).get("ue4ss_crash"):
         log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
             "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")
@@ -1986,6 +1988,9 @@ def install_unreal_live(info, log=print):
     if not ue4ss_listener_fix(root, b, dll_dir, log):
         log("Unreal: محرك هذه اللعبة معدّل وUE4SS المثبتة فيها لا تناسبه، فلا تُضاف الترجمة أثناء اللعب — استخدم «ترجمة الشاشة»")
         return False
+    proxy = os.path.join(b, "dwmapi.dll")
+    if os.path.isfile(proxy + ".arabizer-off") and not os.path.isfile(proxy):
+        os.replace(proxy + ".arabizer-off", proxy)  # موقوفة من قبل وتُجرَّب الآن: بلا هذا الملف لا تُحمَّل UE4SS
     mdir = os.path.join(mods, UE_LIVE_MOD)
     if not os.path.isdir(mdir):
         _record_installed(root, [os.path.relpath(mdir, root)])
