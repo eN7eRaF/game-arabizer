@@ -516,7 +516,7 @@ def build_settings(self):
     v5 = QtWidgets.QVBoxLayout(c5)
     v5.setContentsMargins(0, 0, 0, 0)
     v5.setSpacing(DS_SPACE[5])
-    v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «ألعابي في المنصات» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
+    v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «المتاجر ← ألعابي» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
                        "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
     v5.addWidget(self.set_group("المنصات", arows))
     v5.addWidget(self.set_group("أغلفة الألعاب", [

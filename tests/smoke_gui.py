@@ -1865,8 +1865,7 @@ def drive():
         w.go(0)
         w.accounts_side_update()
         yield 200
-        _fb = w.findChild(QtWidgets.QPushButton, "f95StoreBtn")
-        assert _fb is not None, "زر متجر F95zone مفقود في بطاقة الحساب"
+        assert not w.shop_seg.btns["f95"].isHidden(), "متجر F95zone مفقود من الشريط بعد الدخول"
         assert not w.acct_ui["f95"]["card"].isHidden(), "بطاقة F95zone (وزر المتجر) مخفية بعد الدخول"
         if not _had:
             _c.pop("f95_cookie", None)
@@ -1874,6 +1873,7 @@ def drive():
             w.accounts_side_update()
             yield 100
             assert w.acct_ui["f95"]["card"].isHidden(), "بطاقة F95zone ظاهرة بلا دخول"
+            assert w.shop_seg.btns["f95"].isHidden(), "متجر F95zone في الشريط بلا دخول"
         assert app_mod.load_cfg  # noqa
         _wp = w.f95_game_title({"id": "1", "title": "Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone"})
         assert _wp == ("My Game", "v1.2"), _wp
@@ -1930,7 +1930,7 @@ def drive():
             w.open_shop("f95")
             yield 500
             assert w.pages.currentIndex() == 7 and w.shop_list.count() == 30, (w.pages.currentIndex(), w.shop_list.count())
-            assert w.navs[w.nav_page.index(6)].isChecked()
+            assert w.navs[w.nav_page.index(7)].isChecked()
             _l1 = app_mod.lib_load()  # تحديثات ألعابك أول متجر F95zone: صف كامل لكل لعبة، وفيه المحرك
             app_mod.lib_save([dict(e_, page_url="https://f95zone.to/threads/a.77/", new_ver="9.9", label="Ren'Py")
                               if e_["path"] == renpy else e_ for e_ in _l1])
@@ -1975,12 +1975,18 @@ def drive():
             w.go_back()
             yield 200
             assert w.pages.currentIndex() == 7 and w.shop_list.count() == 1, "الرجوع لا يعيد القائمة كما كانت"
-            w.go_back()
+            w.go_back()  # لا صفحة وسيطة: الرجوع من المتجر للمكتبة، و«المتاجر» تفتح آخر متجر كما تركته
             yield 200
-            assert w.pages.currentIndex() == 6
-            w.open_shop("itch")
+            assert w.pages.currentIndex() == 0 and not w.shop_bar_top.isVisible()
+            w.navs[w.nav_page.index(7)].click()
+            yield 200
+            assert w.pages.currentIndex() == 7 and w.shop == "f95" and w.shop_list.count() == 1 and w.shop_seg.btns["f95"].isChecked()
+            w.shop_seg.btns["mine"].click()
+            yield 200
+            assert w.pages.currentIndex() == 6 and w.shop_bar_top.isVisible() and w.navs[w.nav_page.index(7)].isChecked()
+            w.shop_seg.btns["itch"].click()
             yield 400
-            assert w.shop_front_box.isVisible() and not w.shop_host.isVisible() and w.shop_title.text() == "itch.io"
+            assert w.shop_front_box.isVisible() and not w.shop_host.isVisible() and w.shop_seg.btns["itch"].isChecked() and app_mod.load_cfg()["shop_last"] == "itch"
             shot(w, "shop_front_itch")
             w.shop_all_btn.click()
             yield 400
@@ -1998,7 +2004,7 @@ def drive():
             assert len(boxes) == _n + 1 and "18" in boxes[-1][1], boxes[_n:]
             _p.close_panel()
             w._glass = None
-            w.open_shop("steam")  # متجر بنفس الشكل: كل وسومه في اللوحة، والبحث فيها، واختيار أكثر من وسم
+            w.shop_seg.btns["steam"].click()  # متجر بنفس الشكل: كل وسومه في اللوحة، والبحث فيها، واختيار أكثر من وسم
             yield 500
             _cards = lambda: [c_ for c_ in w.shop_front_box.findChildren(QtWidgets.QAbstractButton, "shopCard") if c_.isVisible()]  # noqa: E731
             assert w.shop_front_on() and w.shop_hero is not None and _fronts == ["itch", "steam"], _fronts  # جُلبت مرة واحدة لكل متجر
@@ -2024,10 +2030,17 @@ def drive():
             assert _fronts == ["itch", "steam", "steam"] and w.shop_hero.cur == 2, (_fronts, w.shop_hero.cur)
             w.shop_search.setText("st")
             yield 900
-            assert w.shop_host.isVisible() and not w.shop_front_box.isVisible() and w.shop_back.text() == "Steam", w.shop_back.text()
+            assert w.shop_host.isVisible() and not w.shop_front_box.isVisible() and w.shop_back.isVisible() and "Steam" in w.shop_back.text(), w.shop_back.text()
             w.go_back()
             yield 200
             assert w.pages.currentIndex() == 7 and w.shop_front_on() and not w.shop_search.text(), "الرجوع من البحث لا يعيد الواجهة"
+            assert not w.shop_back.isVisible()
+            w.shop_all_btn.click()
+            yield 300
+            assert w.shop_host.isVisible(), "تبويب المتجر تراجع عن «كل الألعاب» وحده"
+            w.shop_seg.btns["steam"].click()  # المتجر المفتوح نفسه: يعود إلى واجهته
+            yield 200
+            assert w.shop_front_on()
             next(b_ for b_ in w.shop_front_box.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "عرض الكل: الجديد").click()
             yield 400
             assert w.shop_sort["steam"] == "new" and w.shop_tabs["new"].isChecked() and w.shop_host.isVisible(), w.shop_sort
@@ -2065,6 +2078,18 @@ def drive():
                 assert bool(_sb.findChildren(QtWidgets.QFrame, "playPill")) == (_k == "hub"), _k
                 assert w.shop_go.objectName() == "playBig" and w.shop_go.width() >= w.shop_go.sizeHint().width(), "زر مقصوص"
                 shot(w, "shop_game_" + _k)
+                # صورة المستخدم (5.170.0): غلاف محفوظ في شكل لا يعرضه بقي بلا أب فظهر نافذة مستقلة فوق الصفحة
+                _cvf, _png = app_mod.store_cover_cached, os.path.join(app_mod.CACHE_DIR, "cover_test.png")
+                _pm = QtGui.QPixmap(60, 80)
+                _pm.fill(QtGui.QColor("red"))
+                _pm.save(_png)
+                app_mod.store_cover_cached = lambda *_a: (_png, True)
+                _tl0 = set(QtWidgets.QApplication.topLevelWidgets())
+                w.shop_open_game(w.shop_items["steam:3"])
+                yield 300
+                _stray = [x for x in QtWidgets.QApplication.topLevelWidgets() if x not in _tl0 and x.isVisible()]
+                app_mod.store_cover_cached = _cvf
+                assert not _stray, "نافذة طافية من صفحة اللعبة في المتجر (%s): %s" % (_k, [type(x).__name__ for x in _stray])
             next(b_ for b_ in w.shop_game_scroll.widget().findChildren(QtWidgets.QPushButton) if b_.text() == "Tag 5").click()
             yield 400
             assert w.pages.currentIndex() == 7 and _calls[-1][1] == ["1005"], _calls[-1]
@@ -2934,6 +2959,7 @@ def drive():
         assert w.pages.currentIndex() == 6, "صفحة «ألعابي في المنصات» لم تُفتح"
         assert w.stores_chips["steam"].isChecked() and w.stores_chips["steam"].n == "1", "تبويب المنصة وعدد ألعابها"
         assert not w.stores_empty.isVisible() and w.acct_strip.isVisible()
+        shot(w, "shop_mine")
         assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
         g_ = w.stores_games["steam:999001"]
         assert not w.stores_list.dele.cover(g_, 160, 240).isNull(), "لعبة بلا صورة بلا غلاف بديل"
@@ -3799,10 +3825,14 @@ def drive():
         with open(app_mod._owned_cache("steam"), "w", encoding="utf-8") as f:
             json.dump([{"key": "steam:%d" % n, "store": "steam", "id": str(n), "title": "Game %d" % n, "image": ""}
                        for n in range(1, 7)], f)
-        assert any(k == 6 for _, k in w.big_tabs), "تبويب «ألعابي في المنصات» غير موجود في الشاشة الكبيرة"
+        assert any(k == 7 for _, k in w.big_tabs), "تبويب «المتاجر» غير موجود في الشاشة الكبيرة"
         w.big_section(1)
         yield 600
-        assert w.pages.currentIndex() == 6, "L1/R1 لم ينتقل إلى «ألعابي في المنصات»"
+        assert w.pages.currentIndex() == 7 and w.shop_bar_top.isVisible(), "L1/R1 لم ينتقل إلى «المتاجر»"
+        shot(w, "shop_big")
+        w.shop_seg.btns["mine"].click()
+        yield 400
+        assert w.pages.currentIndex() == 6
         assert w.stores_list.count() == 6, w.stores_list.count()
         pad._set(w.stores_list)
         yield 100

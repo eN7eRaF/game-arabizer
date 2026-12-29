@@ -55,7 +55,7 @@ def install_sheet(self, g, go, mac=None):
     ch = QtWidgets.QHBoxLayout(card)
     ch.setContentsMargins(16, 16, 16, 16)
     ch.setSpacing(16)
-    cov = self.shop_cover(g, lambda: refit())
+    cov = self.shop_cover(g, card, lambda: refit())
     cov.setFixedSize(84, 112)
     ch.addWidget(cov)
     cv = QtWidgets.QVBoxLayout()
