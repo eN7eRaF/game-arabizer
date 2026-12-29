@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.169.0"
+VERSION = "5.169.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,22 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.169.1", "date": "2026-12-29", "rearabize": True, "items": [
+        "ألعاب Unreal التي لا تُقرأ نصوصها من ملفاتها (مثل DRAGON QUEST VII Reimagined): كان التعريب يتوقف برسالة ضغط Oodle. "
+        "صار البرنامج يجهّزها للترجمة أثناء اللعب",
+        "DRAGON QUEST VII Reimagined: محركها معدّل، فكانت أداة الترجمة أثناء اللعب (UE4SS) تنهار عند فتحها. صارت تُضبط عليه",
+        "إن انهارت أداة الترجمة أثناء اللعب داخل لعبة Unreal يعرف البرنامج ذلك ويوقفها لها، بدل أن تبدو الترجمة مفعّلة ولا تعمل",
+        "ألعاب Unreal بالترجمة أثناء اللعب: كل نص يظهر بالعربية فور ترجمته، ولا ينتظر بقية نصوص الشاشة. والبرنامج أخف أثناء اللعب",
+        "DRAGON QUEST VII Reimagined: الحوار يُترجم جملةً كاملة بعد أن تكتمل كتابته ويُعرض من اليمين. كانت كلماته تُترجم قطعاً ويظهر معكوساً",
+        "الحوار الذي تُرجم من قبل لا يظهر بالإنجليزية أولاً: يظهر بالعربية لحظة اكتماله",
+        "DRAGON QUEST VII Reimagined: نص المقدمة يتوسط الشاشة، وكان أقرب إلى اليسار",
+        "ألعاب Unreal بالترجمة أثناء اللعب: أُصلح سبب توقف مفاجئ («Fatal error!») عند الانتقال بين الشاشات",
+        "لعبة مترجمة أثناء اللعب لم تعد تظهر «جديدة» في المكتبة بعد إعادة تعريبها",
+        "صفحة اللعبة: مقطع العرض كان قد يملأ ذاكرة الجهاز حتى يثقل كله. أُصلح ذلك، وصار المقطع يتوقف وحده أثناء اللعب وحين تصغّر النافذة",
+        "الترجمة أثناء اللعب بخدمة سريعة مثل Google لا تشغّل النموذج المحلي بجانبها، فتبقى الذاكرة للعبة",
+        "لعبة Unreal توقفت فيها أداة الترجمة أثناء اللعب بإصدار أقدم: إعادة تعريبها تعيد الأداة فعلاً، وكانت تبقى موقوفة رغم رسالة النجاح",
+        "ألعاب Unreal بالترجمة أثناء اللعب: الخط العربي يُضاف أيضاً حين تكون خطوط اللعبة مضغوطة ولا تُقرأ، فلا يبقى النص فارغاً",
+    ]},
     {"v": "5.169.0", "date": "2026-12-29", "items": [
         "دردشة أصدقاء ستيم في نافذة من البرنامج: اضغط على صديق وتحدث معه، ولو كنت تلعب. تبقى متصلة بعد إغلاق نافذتها فيصلك إشعار "
         "برسائل أصدقائك",
@@ -8154,6 +8170,8 @@ def unwrap_emph(src):
 
 
 class Translator:
+    local_short = True  # كلمات القوائم القصيرة للنموذج المحلي إن وُجد (_local_short). أثناء اللعب: False
+
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
         g, soft = [], {}
@@ -8502,7 +8520,7 @@ class Translator:
             seen[0] = d
             if progress:
                 progress(d, total)
-        local = self._local_short(texts, stop, part) if self.kind in ("google", "ms", "ms_free") else {}
+        local = self._local_short(texts, stop, part) if self.local_short and self.kind in ("google", "ms", "ms_free") else {}
         rest = [t for t in texts if t not in local]
         base = min(seen[0], total - 1)  # ما رفضناه من المحلي يعود للخدمة: النسبة تبطئ ولا ترجع للخلف
         res, errs = self._translate_core(rest, progress and (
@@ -9550,11 +9568,25 @@ def oodle_decompressor(pak_path):
     return _OODLE[dll]
 
 
+def pak_codec(path, info, e):
+    """(نوع ضغط الملف أو ""، أداة فك Oodle أو None). يرمي ValueError بالسبب إن كان الملف لا يُقرأ على هذا الجهاز."""
+    if e["enc"]:
+        raise ValueError("الملف مشفّر داخل الأرشيف")
+    if not e["cm"]:
+        return "", None
+    name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
+    if info["ver"] < 8:
+        name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
+    kind = name.lower()
+    if kind not in ("zlib", "gzip", "oodle"):
+        raise ValueError("ضغط %s غير مدعوم" % name)
+    return kind, oodle_decompressor(path) if kind == "oodle" else None
+
+
 def pak_read(path, info, e):
     """يقرأ ملفاً من الأرشيف: غير مضغوط، أو zlib/gzip، أو Oodle (بمكتبة اللعبة نفسها على ويندوز)."""
     import zlib
-    if e["enc"]:
-        raise ValueError("الملف مشفّر داخل الأرشيف")
+    kind, oodle = pak_codec(path, info, e)
     ver = info["ver"]
     hdr = 8 + 8 + 8 + 4 + (8 if ver == 1 else 0) + 20 + ((4 + 16 * len(e["blocks"])) if (e["cm"] and ver >= 3) else 0) + \
         (5 if ver >= 3 else 0)
@@ -9562,13 +9594,6 @@ def pak_read(path, info, e):
         if not e["cm"]:
             fh.seek(e["off"] + hdr)
             return fh.read(e["usize"])
-        name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
-        if ver < 8:
-            name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
-        kind = name.lower()
-        if kind not in ("zlib", "gzip", "oodle"):
-            raise ValueError("ضغط %s غير مدعوم" % name)
-        oodle = oodle_decompressor(path) if kind == "oodle" else None
         bsz = e.get("bsz") or e["usize"]
         out = b""
         nb = len(e["blocks"])
@@ -9901,6 +9926,29 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     return out
 
 
+def ue_usable_locres(pk, info, locs, work):
+    """(ملفات النصوص التي تُقرأ على هذا الجهاز، سبب تركها). القائمة فارغة إن لم يكن في ملفات اللعبة نفسها نص: ملفات
+    المحرك (Engine/…) رسائل داخلية لا يراها اللاعب، ولعبة نصوصها في مكان آخر تُعرَّب أثناء اللعب.
+    DRAGON QUEST VII: ‏Game.locres فارغ ونصوصها في ‎.ucas‎، وملفات المحرك بضغط Oodle كانت توقف التعريب."""
+    ok, why, has_text = [], "", False
+    for n in locs:
+        dst = os.path.join(work, *n.split("/"))
+        own = not _ue_full_name(info.get("mount"), n).startswith("Engine/")
+        try:
+            if os.path.isfile(dst) and os.path.getsize(dst):  # استُخرج من قبل: engine_pre_prepare يستعمله كما هو
+                with open(dst, "rb") as f:
+                    data = f.read() if own and not has_text else b""
+            else:
+                pak_codec(pk, info, info["files"][n])
+                data = pak_read(pk, info, info["files"][n]) if own and not has_text else b""
+            has_text = has_text or bool(own and data and any(t.strip() for t in locres_parse(data)[2]))
+            ok.append(n)
+        except Exception as ex:  # noqa — ملف واحد لا يُقرأ لا يوقف البقية
+            if own:
+                why = str(ex)
+    return (ok, "") if has_text else ([], why or "ملفات ‎.locres‎ في هذه اللعبة فارغة؛ نصوصها في مكان آخر من ملفاتها.")
+
+
 def detect_unreal_pak(f, names):
     """لعبة Unreal: نبحث في ‎*/Content/Paks/*.pak‎ عن ملفات الترجمة ‎.locres‎ (لغة المصدر، غالباً en)."""
     paks = []
@@ -9913,6 +9961,7 @@ def detect_unreal_pak(f, names):
     if not paks:
         return None
     note, best = "", None
+    work = os.path.join(f, "_arabizer_work", "unreal")
     for pk in sorted(paks, key=os.path.getsize):
         try:
             info = pak_open(pk)
@@ -9928,13 +9977,15 @@ def detect_unreal_pak(f, names):
             cul = parts[-2].lower() if len(parts) >= 2 else ""
             by.setdefault(cul, []).append(n)
         cul = "en" if "en" in by else next((c for c in by if c.startswith("en")), sorted(by)[0])
-        best = (pk, info, by[cul], cul)
-        break
+        use, why = ue_usable_locres(pk, info, by[cul], work)
+        if use:
+            best = (pk, info, use, cul)
+            break
+        note = why
     if not best:
         return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0], "root": f, "files": [],
                 "note": note or "لم أجد ملفات ترجمة ‎(.locres)‎ في أرشيفات اللعبة؛ نصوصها مكتوبة داخل ملفاتها مباشرة."}
     pk, info, locs, cul = best
-    work = os.path.join(f, "_arabizer_work", "unreal")
     return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0] + " (‎.locres‎ — %s)" % cul, "root": f,
             "files": [os.path.join(work, *n.split("/")) for n in locs], "note": "",
             "ue_pak": pk, "ue_locres": locs, "work": work, "ue_mount": info["mount"]}
@@ -17119,6 +17170,7 @@ end
 -- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
 -- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
 local tsvRev, reloaded = nil, false
+local LEAD, LEAD_KEY, starts = 8, 20, {}
 local function loadTsv()
     local rev = ""
     local r = io.open(DIR .. "/ar.rev", "rb")
@@ -17137,7 +17189,14 @@ local function loadTsv()
     for line in data:sub(1, last):gmatch("[^\n]+") do
         local a, b = line:match("^(.-)\t(.*)$")
         if a and b then
-            cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
+            a = a:gsub("\\(.)", UNESC)
+            if cache[a] == nil and #a >= LEAD_KEY then -- فهرس الجمل ببدايتها (انظر lead)
+                local h = a:sub(1, LEAD)
+                local l = starts[h]
+                if not l then l = {} starts[h] = l end
+                l[#l + 1] = a
+            end
+            cache[a] = b:gsub("\r$", ""):gsub("\\(.)", UNESC)
         end
     end
     seen, nseen, reloaded = {}, 0, true
@@ -17153,11 +17212,29 @@ local function ask(s)
     end
 end
 
+local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+local function known(s) return cache[s] or cache[trim(s)] end
 local function tr(s)
-    local t = cache[s]
+    local t = known(s)
     if t then return t end
-    ask(s)
+    ask(trim(s))
     return nil
+end
+-- الجملة المحفوظة التي s بدايتها، إن لم يكن غيرها. البدايات المحفوظة من قبل (مراحل كتابة الجملة نفسها) ليست غيرها.
+local function lead(s)
+    local l = #s >= LEAD and s:find("%s") and starts[s:sub(1, LEAD)]
+    if not l then return nil end
+    local best = nil
+    for _, a in ipairs(l) do
+        if a:sub(1, #s) == s and cache[a] ~= a then
+            if best == nil or a:sub(1, #best) == best then
+                best = a
+            elseif best:sub(1, #a) ~= a then
+                return nil
+            end
+        end
+    end
+    return best
 end
 
 local function cls(o)
@@ -17224,7 +17301,111 @@ end
 -- (أسطرها مفصولة بـ \v)، تُترجم جملةً، ويوزَّع العربي على الصفوف نفسها. صفوف القوائم (كلمة أو جملة تامة في كل
 -- صف) تبقى كل صف وحده كما كانت.
 local ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+local clock = 0 -- وقت المراجعة الجارية
+local HOT_FOR, hot, nhot = 3, {}, 0 -- عناصر تُراجَع كل بضعة أجزاء من الألف (انظر pass)
+local function heat(w, k)
+    if not hot[k] then nhot = nhot + 1 end
+    hot[k] = { w, clock + HOT_FOR }
+end
+
+-- اللعبة تكتب الحوار حرفاً حرفاً: كل مرحلة بداية للتي بعدها لا نص مستقل. النص الجديد لا يُطلب إلا بعد أن يثبت، وما يُكتب
+-- الآن لا يُترجم (ولو كان محفوظاً: «tel» بداية «tell» وليست «هاتف») حتى يكتمل. الوقفة عند علامة نهاية الجملة أقصر.
+local ASK, DONE, PAUSE, TYPED_FOR = 0.15, 0.45, 2, 60
+local typing, pend, npend, changed = {}, {}, 0, {}
+local passes = 0
+-- متى كتبت اللعبة في القطعة نصاً آخر لا بقية ما فيها: صفحة أو رسالة جديدة
+local replaced = {}
+local function rewrote(k, old, s)
+    if old and old ~= "" and s:sub(1, #old) ~= old then replaced[k] = clock end
+end
+local growth = {} -- الكتابة حرفاً حرفاً: زيادتان صغيرتان متتاليتان. زيادة واحدة قد تكون بنداً آخر («Herb» ثم «Herbs»)
+local function grew(k, old, s)
+    local g = growth[k]
+    if not (old and #s > #old and #s - #old <= 4 and old ~= "" and s:sub(1, #old) == old) then
+        growth[k] = nil
+        return false
+    end
+    local n = g and clock - g[2] < 0.5 and g[1] + 1 or 1
+    growth[k] = { n, clock }
+    return n >= 2
+end
+local function ended(s)
+    local n
+    repeat -- علامة الاقتباس بعد اسم («as ‘favourites’») ليست نهاية جملة: ما قبلها يقرر
+        n = #s
+        s = s:gsub("[%s\"')]+$", "")
+        local c3 = s:sub(-3)
+        if c3 == "”" or c3 == "’" then s = s:sub(1, -4) end
+    until #s == n
+    local c, c3 = s:sub(-1), s:sub(-3)
+    return c == "." or c == "!" or c == "?" or c == ":" or c3 == "…" or c3 == "♪"
+end
+
+-- كيف وضعت اللعبة نصوصها: أول نص من كل ترتيب (سلسلة آبائه) يُكتب في layout.txt قبل أن نغيّره. يدخل تقرير المشكلة،
+-- فتُعرف منه المحاذاة التي تتوقعها اللعبة («المقدمة أقرب لليسار») بلا إضافة أخرى. مرة لكل ترتيب، وبحد أقصى، لما يظهر على
+-- الشاشة فقط (اللعبة تحمّل قوائم كثيرة مخفية)، وللجمل المقطّعة حصتها.
+local shapes, nshapes, walks, LAYOUT = {}, { 0, 0 }, 0, DIR .. "/layout.txt"
+do
+    local f = io.open(LAYOUT, "wb") -- لكل تشغيل ملفه
+    if f then f:close() end
+end
+local function layout(w, s, kind)
+    if nshapes[kind] >= 60 or walks >= 3000 then return end -- لا تأخذ من وقت اللعبة
+    walks = walks + 1
+    local out, key, p = {}, {}, w
+    for d = 1, 14 do
+        if d > 1 and not p:IsVisible() then return end
+        local c, a = cls(p), {}
+        local function add(name, f)
+            local v = num(f)
+            if v then a[#a + 1] = name .. "=" .. string.format("%g", v) end
+        end
+        if d == 1 then add("just", function() return p.Justification end) end
+        add("w", function() return p:GetDesiredSize().X end)
+        add("box", function() return p.WidthOverride end)
+        local sl = p.Slot
+        if sl and sl:IsValid() then
+            local sc = cls(sl)
+            a[#a + 1] = sc
+            if sc == "CanvasPanelSlot" then
+                add("min", function() return sl.LayoutData.Anchors.Minimum.X end)
+                add("max", function() return sl.LayoutData.Anchors.Maximum.X end)
+                add("align", function() return sl.LayoutData.Alignment.X end)
+                add("left", function() return sl.LayoutData.Offsets.Left end)
+                add("right", function() return sl.LayoutData.Offsets.Right end)
+                a[#a + 1] = "auto=" .. tostring(sl.bAutoSize)
+            else
+                add("ha", function() return sl.HorizontalAlignment end)
+                add("left", function() return sl.Padding.Left end)
+                add("right", function() return sl.Padding.Right end)
+            end
+        end
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if q and q:IsValid() then
+            local i, n = num(function() return q:GetChildIndex(p) end), num(function() return q:GetChildrenCount() end)
+            a[#a + 1] = string.format("%g/%g", i or -1, n or -1)
+        else
+            q = nil
+            pcall(function() q = p:GetOuter():GetOuter() end)
+            if q and not q:IsValid() then q = nil end
+        end
+        out[d], key[d] = c .. "(" .. table.concat(a, " ") .. ")", c
+        if not q or c == "" then break end
+        p = q
+    end
+    key = table.concat(key, "<")
+    if shapes[key] then return end
+    shapes[key], nshapes[kind] = true, nshapes[kind] + 1
+    local f = io.open(LAYOUT, "ab")
+    if f then
+        f:write((s:sub(1, 60):gsub("[\\\n\t\r\v]", ESC)) .. "\t" .. table.concat(out, " < ") .. "\n")
+        f:close()
+    end
+end
+
 local function put(w, k, t)
+    if ours[k] == nil and src[k] and src[k] ~= "" then pcall(layout, w, src[k], 1) end
     w:SetText(FText(t))
     ours[k], seen[k] = t, t
     pcall(widen, w, k)
@@ -17234,20 +17415,23 @@ end
 local function continues(s)
     s = s:gsub("%s+$", "")
     local _, spaces = s:gsub(" ", "")
-    if #s < 40 or spaces < 4 then return false end
-    local c, c3 = s:sub(-1), s:sub(-3)
-    if c == "." or c == "!" or c == "?" or c == '"' or c == "'" or c == ")" or c == ":" then return false end
-    return not (c3 == "…" or c3 == "♪" or c3 == "”" or c3 == "’")
+    return #s >= 40 and spaces >= 4 and not ended(s)
 end
--- صف العنصر في عموده: {العمود، الصف} إن كان النص وحده في صفه، وإلا false
+-- مكان العنصر في عموده: { العمود، الصف، السطر المقطّع إن كان النص قطعة منه }، وإلا false. السطر المقطّع
+-- (DRAGON QUEST VII) صندوق أفقي (HorizontalBox) فيه نصوص متجاورة، واللعبة تقسم الجملة عليها ولو وسط الكلمة.
 local function rowInfo(w)
-    local p = w
+    local p, line = w, nil
     for _ = 1, 6 do
         local q = nil
         pcall(function() q = p:GetParent() end)
         if q and q:IsValid() then
-            if cls(q):find("VerticalBox") then return { q, p } end
-            if (num(function() return q:GetChildrenCount() end) or 1) > 1 then return false end
+            local c = cls(q)
+            if c:find("VerticalBox") then return { q, p, line } end
+            if p == w and c == "HorizontalBox" then -- قد تُضاف بقية القطع إليه أثناء الكتابة
+                line = q
+            elseif (num(function() return q:GetChildrenCount() end) or 1) > 1 then
+                return false
+            end
         else
             pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
             if not q or not q:IsValid() then return false end
@@ -17255,6 +17439,50 @@ local function rowInfo(w)
         p = q
     end
     return false
+end
+local function placed(w, r) -- هل ما زال في المكان الذي عرفناه؟
+    local ok, v = pcall(function()
+        return r[1]:IsValid() and r[2]:IsValid() and r[1]:GetChildIndex(r[2]) >= 0
+            and (not r[3] or (r[3]:IsValid() and r[3]:GetChildIndex(w) >= 0))
+    end)
+    return ok and v
+end
+-- كائن جديد في عنوان كائن حُذف: ما عُرف عن القديم لا يخصه
+local function forget(k)
+    local r = rowOf[k]
+    if r then
+        local g = groups[r[4]]
+        if g then g.items[k] = nil end
+    end
+    if pend[k] then pend[k] = nil npend = npend - 1 end
+    seen[k], ours[k], src[k], rowOf[k], widened[k], typing[k], changed[k], growth[k] = nil, nil, nil, nil, nil, nil, nil, nil
+    replaced[k] = nil
+end
+
+-- نص مستقل: المحفوظ يظهر فوراً، والجديد يُطلب حين يثبت
+local function single(w, k, s, typed)
+    if not want(s) then return end
+    local t = not typed and known(s)
+    if t then
+        if t ~= s then put(w, k, t) end
+        return
+    end
+    if not pend[k] then npend = npend + 1 end
+    pend[k] = { w, s, clock + (typed and (ended(s) and DONE or PAUSE) or ASK) }
+end
+local function pending()
+    for k, x in pairs(pend) do
+        if clock >= x[3] then
+            pend[k] = nil
+            npend = npend - 1
+            typing[k] = nil
+            local w, s = x[1], x[2]
+            if src[k] == s and ours[k] ~= seen[k] and w:IsValid() and w:GetText():ToString() == s then
+                local t = tr(s)
+                if t and t ~= s then put(w, k, t) end
+            end
+        end
+    end
 end
 
 -- يعيد true إن كان نص العنصر غير ما تركناه عليه (اللعبة كتبته للتو)
@@ -17267,84 +17495,354 @@ local function fix(w)
     if seen[k] == nil then nseen = nseen + 1 end
     seen[k] = s
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
-    src[k] = s
-    local r = rowOf[k]
-    if r == nil then
+    local old, r = src[k], rowOf[k]
+    src[k], changed[k] = s, clock
+    rewrote(k, old, s)
+    if r and not placed(w, r) then -- اللعبة تعيد استعمال القطع في أسطر وصفحات أخرى
+        if groups[r[4]] then groups[r[4]].items[k] = nil end
+        r = nil
+    end
+    if r == nil or (r == false and old ~= s) then -- قد يكون أُضيف إلى عمود بعد أن رأيناه
         local okr, v = pcall(rowInfo, w)
         r = okr and v or false
         rowOf[k] = r
+        if r then r[4] = r[1]:GetAddress() end
     end
     if r then
-        local key = r[1]:GetAddress()
-        local g = groups[key]
+        local g = groups[r[4]]
         if not g then
-            g = { vb = r[1], items = {} }
-            groups[key] = g
+            g = { vb = r[1], items = {}, moved = {}, dim = {}, text = {} }
+            groups[r[4]] = g
         end
-        g.items[k] = { w, r[2] }
+        if grew(k, old, s) then g.typed = clock + TYPED_FOR end
+        g.items[k] = { w, r[2], r[3] }
+        g.next = 0
         if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
         return true
     end
-    if not want(s) then return true end
-    local t = tr(s)
-    if t and t ~= s then put(w, k, t) end
+    if grew(k, old, s) then typing[k] = true end
+    single(w, k, s, typing[k])
     return true
 end
 
-local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
-local function units(now)
-    for _, g in pairs(groups) do
-        if g.dirty then
-            local rows, n, sig = {}, 0, {}
-            for k, it in pairs(g.items) do
-                local w = it[1]
-                if not w:IsValid() then
-                    g.items[k] = nil
-                else
-                    local i = num(function() return g.vb:GetChildIndex(it[2]) end)
-                    local shown = true
-                    pcall(function() shown = w:IsVisible() ~= false end)
-                    if i and i >= 0 and shown then
-                        n = n + 1
-                        rows[n] = { i, w, k, src[k] or "" }
-                    end
-                end
+-- هل القطعتان المتجاورتان نص واحد مقطوع؟ المسافة في طرف إحداهما أو الكلمة المقسومة تدل على ذلك؛ «Attack» و«34»
+-- أو «Yes» و«No» في صف قائمة نصّان. يعيد (متصلتان، بيقين).
+local function glued(a, b)
+    local x, y = a:sub(-1), b:sub(1, 1)
+    local first = b:match("^%s*(.)") or ""
+    if x:find("%s") or y:find("%s") then return true, first:find("%l") ~= nil end
+    if x:find("%w") and y:find("%w") then
+        if y:find("%l") then return not b:find("^%l%d"), true end -- «Potion» و«x3»: اسم وعدد
+        return x:find("%d") ~= nil and y:find("%d") ~= nil, false
+    end
+    return true, false
+end
+-- سطر من قطعه (مرتبة): نصه كاملاً إن كانت جملة واحدة، وإلا nil
+local function lineText(parts, typed)
+    local s, sure, n = "", typed, 0
+    for _, c in ipairs(parts) do
+        if c[4] ~= "" then
+            if n > 0 then
+                local ok, yes = glued(s, c[4])
+                if not ok then return nil end
+                sure = sure or yes
             end
-            table.sort(rows, function(a, b) return a[1] < b[1] end)
-            for x = 1, n do sig[x] = rows[x][4] end
-            sig = table.concat(sig, "\n")
-            if sig ~= g.sig then g.sig, g.since = sig, now end
-            local settled, wait, i = now - g.since >= SETTLE, false, 1
-            while i <= n do
-                local j = i
-                if want(rows[i][4]) then
-                    while j < n and rows[j + 1][1] == rows[j][1] + 1 and continues(rows[j][4]) and want(rows[j + 1][4]) do
-                        j = j + 1
-                    end
-                    if (j > i or continues(rows[i][4])) and not settled then
-                        wait = true
-                    else
-                        local parts = {}
-                        for x = i, j do parts[#parts + 1] = rows[x][4] end
-                        local t = tr(table.concat(parts, "\v"))
-                        if t then
-                            local out, m = {}, 0
-                            for part in (t .. "\v"):gmatch("(.-)\v") do
-                                m = m + 1
-                                out[m] = part
-                            end
-                            for x = i, j do
-                                local r, y = rows[x], x - i + 1
-                                local tt = out[y] or ""
-                                if x == j and m > y then tt = table.concat(out, " ", y) end
-                                if seen[r[3]] ~= tt and not (j == i and tt == r[4]) then put(r[2], r[3], tt) end
-                            end
+            s, n = s .. c[4], n + 1
+        end
+    end
+    local _, spaces = s:gsub("%S%s+%S", "")
+    if n == 0 or not (sure or spaces >= 2) then return nil end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- السطر العربي يبدأ من يمين العمود، أو يتوسطه إن وسّطت اللعبة سطرها. اللعبة توسّط بحشوة يسار تحسبها من عرض الإنجليزي
+-- ((العرض - السطر) / 2)، فالعربي الأقصر يبقى أقرب لليسار (مقدمة DRAGON QUEST VII): الحشوة تُزال والمحاذاة توسّطه.
+-- الصف الذي حاذته اللعبة نفسها (وسط، يمين) أو أزاحته لغير التوسيط لا يُمس.
+local CENTER, RIGHT = 2, 3
+local function boxWidth(p) -- عرض أقرب صندوق ثابت العرض
+    for _ = 1, 6 do
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if not q or not q:IsValid() then return nil end
+        local v = num(function() return q.WidthOverride end)
+        if v and v > 0 and q.bOverride_WidthOverride ~= false then return v end
+        p = q
+    end
+    return nil
+end
+local function align(g, row, s)
+    pcall(function()
+        local sl = row.Slot
+        if not sl or not sl:IsValid() or cls(sl) ~= "VerticalBoxSlot" then return end
+        local a, ha = row:GetAddress(), num(function() return sl.HorizontalAlignment end)
+        local m = g.moved[a]
+        if not m and ha ~= 0 and ha ~= 1 then return end
+        local left, to = num(function() return sl.Padding.Left end) or 0, RIGHT
+        if left > 0 then
+            local box, w = boxWidth(g.vb), num(function() return row:GetDesiredSize().X end)
+            if not box or not w or math.abs(left - (box - w) / 2) > box * 0.03 then return end
+            g.centre = true
+        elseif (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then
+            return
+        end
+        if g.centre then to = CENTER end
+        if not m then m = { ha } g.moved[a] = m end
+        if left > 0 then
+            local d = sl.Padding
+            m[2], m[3] = { Left = left, Top = d.Top, Right = d.Right, Bottom = d.Bottom }, s
+            sl:SetPadding({ Left = 0, Top = d.Top, Right = d.Right, Bottom = d.Bottom })
+        end
+        if ha ~= to then sl:SetHorizontalAlignment(to) end
+    end)
+end
+local function unalign(g, row, s)
+    local a = row:GetAddress()
+    local m = g.moved[a]
+    if not m then return end
+    g.moved[a] = nil
+    pcall(function()
+        row.Slot:SetHorizontalAlignment(m[1])
+        if m[2] and m[3] == s and row.Slot.Padding.Left == 0 then row.Slot:SetPadding(m[2]) end
+    end)
+end
+-- الجملة تُكتب الآن وعربيها محفوظ: السطر شفاف حتى تكتمل، فلا يظهر الإنجليزي ثم العربي. الشفافية وحدها: إخفاء القطع أو نقل
+-- النص بينها يختلط بما تخفيه اللعبة وتعيد استعماله. لا تطول: units تعود للسطر حين ينتهي وقته
+local function dim(g, row, on)
+    local a = row:GetAddress()
+    if on and not g.dim[a] then
+        local o = num(function() return row.RenderOpacity end) or 1
+        g.dim[a] = o
+        row:SetRenderOpacity(0)
+    elseif not on and g.dim[a] then
+        row:SetRenderOpacity(g.dim[a])
+        g.dim[a] = nil
+    end
+end
+
+-- مكان النص الفارغ مسافة لا فراغ: حين تفرغه اللعبة لرسالة جديدة نعرف أنها كتبته، فلا يبقى أصله القديم في الجملة
+local BLANK = " "
+local STALE = 1
+local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
+
+-- الأصل الذي كتبته اللعبة في العنصر الآن: يُقرأ من العنصر نفسه، إلا ما كتبناه نحن
+local function original(w, k)
+    local t = w:GetText():ToString()
+    if ours[k] == t and src[k] then return src[k] end
+    if src[k] ~= t then
+        rewrote(k, src[k], t)
+        src[k], changed[k] = t, clock
+    end
+    seen[k] = t
+    return t
+end
+-- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟ }. قطع السطر المقطّع تُقرأ من
+-- اللعبة كل مرة: تُضاف وتُخفى ويُعاد استعمالها بين الصفحات، فما عُرف عنها قبل قليل قد لا يصح.
+local function groupRows(g, ga)
+    local rows, n, sig, boxes = {}, 0, {}, {}
+    for k, it in pairs(g.items) do
+        local w, row, line = it[1], it[2], it[3]
+        if not w:IsValid() or not placed(w, { g.vb, row, line }) then
+            g.items[k] = nil
+            if rowOf[k] and rowOf[k][4] == ga then rowOf[k], seen[k] = nil, nil end
+        elseif row:IsVisible() ~= false then
+            local a = row:GetAddress()
+            if line then
+                boxes[a] = it
+            elseif w:IsVisible() ~= false then
+                n = n + 1
+                rows[n] = { g.vb:GetChildIndex(row), { { 0, w, k, original(w, k), row } }, nil, false }
+            end
+        end
+    end
+    for _, it in pairs(boxes) do
+        local row, line, parts = it[2], it[3], {}
+        for i = 0, line:GetChildrenCount() - 1 do
+            local c = line:GetChildAt(i)
+            if c:IsValid() and c:IsVisible() ~= false and cls(c):find("TextBlock$") then
+                local k = c:GetAddress()
+                parts[#parts + 1] = { i, c, k, original(c, k), row }
+                g.items[k] = { c, row, line }
+                rowOf[k] = { g.vb, row, line, ga }
+            end
+        end
+        -- صفحة جديدة كُتبت في أول السطر، والقطع بعدها من القديمة حتى تخفيها اللعبة: ما وضعنا عربيه منها لا يُعدّ من السطر،
+        -- وغيره قد يكون نصاً صحيحاً تكرر فيُنتظر. بعد ثانية بلا إخفاء هي من الصفحة.
+        local cut, late = -100, nil
+        for _, c in ipairs(parts) do
+            local k = c[3]
+            if c[4] ~= "" and (changed[k] or 0) < cut and clock - cut < STALE then
+                late = cut + STALE
+                if ours[k] == seen[k] then c[4] = "" else g.doubt = clock end
+            end
+            cut = math.max(cut, replaced[k] or -100)
+        end
+        if #parts > 0 then
+            n = n + 1
+            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true, late }
+        end
+    end
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    for x = 1, n do
+        local r, t = rows[x], {}
+        for y, c in ipairs(r[2]) do t[y] = c[4] end
+        sig[x] = table.concat(t, "\t")
+        -- الكتابة تُعرف من السطر كله: حرفها ينتقل من قطعة إلى قطعة
+        local whole, key = table.concat(t), r[2][1][5]:GetAddress()
+        if g.text[key] ~= whole then
+            if grew(key, g.text[key], whole) then g.typed = clock + TYPED_FOR end
+            g.text[key] = whole
+        end
+    end
+    local typed = g.typed and clock < g.typed
+    for x = 1, n do
+        local r = rows[x]
+        if r[4] then r[3] = lineText(r[2], typed) else r[3] = r[2][1][4] end
+    end
+    return rows, n, table.concat(sig, "\n"), typed
+end
+
+-- الجملة اكتملت: عربي السطر في أول قطعة فيها نص، والبقية فارغة
+local function putRow(g, r, t)
+    local first, row = true, r[2][1][5]
+    if r[4] then
+        pcall(layout, r[2][1][2], r[3], 2) -- كما وضعته اللعبة، قبل أن نغيّره
+        align(g, row, r[3])
+    end
+    for _, c in ipairs(r[2]) do
+        local x = c[4] ~= "" and BLANK or ""
+        if first and (c[4] ~= "" or not r[4]) then first, x = false, t ~= "" and t or BLANK end
+        if seen[c[3]] ~= x then put(c[2], c[3], x) end
+    end
+    dim(g, row, false)
+end
+
+-- نص لم يُترجم: السطر المقطّع يعود كما كتبته اللعبة
+local function englishRow(g, r, hide)
+    if not r[4] then return end
+    local row = r[2][1][5]
+    for _, c in ipairs(r[2]) do
+        if seen[c[3]] ~= c[4] or c[2]:GetText():ToString() ~= c[4] then put(c[2], c[3], c[4]) end
+    end
+    unalign(g, row, r[3])
+    dim(g, row, hide)
+end
+
+local function lines(t, from, to) -- عربي الفقرة على أسطرها: ما زاد يُضم إلى الأخير
+    local out, m = {}, 0
+    for part in (t .. "\v"):gmatch("(.-)\v") do
+        m = m + 1
+        out[m] = part
+    end
+    return function(x)
+        local y = x - from + 1
+        return x == to and m > y and table.concat(out, " ", y) or out[y] or ""
+    end
+end
+
+local function units(now)
+    for ga, g in pairs(groups) do
+        if g.dirty and now >= (g.next or 0) then
+            if not g.vb:IsValid() then
+                g.dirty, groups[ga], ndirty = false, nil, ndirty - 1
+                for k in pairs(g.items) do rowOf[k], seen[k] = nil, nil end
+            else
+                local rows, n, sig, typed = groupRows(g, ga)
+                if sig ~= g.sig then g.sig, g.since, g.pass = sig, now, passes end
+                local age, due, i, last = now - g.since, nil, 1, 0
+                for x = 1, n do
+                    for _, c in ipairs(rows[x][2]) do if c[4] ~= "" then last = x end end
+                end
+                for x = 1, n do
+                    if rows[x][5] then due = math.min(due or math.huge, rows[x][5]) end
+                end
+                local function hold(t, new) -- لم يحن وقته بعد: متى نعود؟
+                    -- النص الجديد يثبت مراجعتين أيضاً: توقُّف اللعبة لحظة تحميل ليس ثباتاً
+                    if age >= t and not (new and passes - g.pass < 2) then return false end
+                    due = math.min(due or math.huge, g.since + t)
+                    return true
+                end
+                -- هل السطر التالي بقية هذا؟ ما يُكتب حرفاً حرفاً حوار، والسطر الذي يبدأ بحرف صغير بقية ما قبله
+                local function open(a, b)
+                    if ended(a) then return false end
+                    local _, spaces = a:gsub(" ", "")
+                    return typed or continues(a) or (spaces >= 3 and b:find("^%l") ~= nil)
+                end
+                -- نص السطر التالي إن كان بقية هذا. كلمة وحدها («you.»، «I?») لا تُترجم نصاً مستقلاً (want)، لكنها هنا آخر الجملة
+                local function rest(j)
+                    local a, b = rows[j], rows[j + 1]
+                    if not b or b[1] - a[1] > 2 then return nil end
+                    local s = b[3]
+                    if not s and b[4] then s = lineText(b[2], true) end -- «equipment» و«.»: السطر المفتوح قبلها يؤكد أنها جملة
+                    if not s or not open(a[3], s) then return nil end
+                    local word = s:find(typed and "%w" or "^%l") and not s:find("[\128-\255]")
+                    return (want(s) or word) and s or nil
+                end
+                -- ما على الصف كله عربيّنا، ولم تكتب اللعبة فيه شيئاً بعده
+                local function left(r)
+                    local any = false
+                    for _, c in ipairs(r[2]) do
+                        if c[4] ~= "" then
+                            if ours[c[3]] ~= seen[c[3]] or ours[c[3]] == c[4] then return false end
+                            any = true
                         end
                     end
+                    return any
                 end
-                i = j + 1
+                while i <= n do
+                    local j, r = i, rows[i]
+                    if r[3] == nil and left(r) then
+                        -- بقية صفحة تُرجمت: تبقى كما هي
+                    elseif r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
+                        englishRow(g, r)
+                        for _, c in ipairs(r[2]) do
+                            if seen[c[3]] == c[4] then single(c[2], c[3], c[4], typed) end
+                        end
+                    elseif want(r[3]) then
+                        local more = rest(j)
+                        while more do
+                            j = j + 1
+                            rows[j][3] = more
+                            more = rest(j)
+                        end
+                        local parts = {}
+                        for x = i, j do parts[#parts + 1] = rows[x][3] end
+                        local s, wait = table.concat(parts, "\v"), 0
+                        if typed and j == last then
+                            wait = ended(s) and DONE or PAUSE
+                        elseif not typed and (j > i or continues(r[3])) then
+                            wait = SETTLE
+                        end
+                        local t, a = known(s), nil
+                        if typed then
+                            a = lead(s)
+                            if a == s then wait = 0 end -- محفوظة، ولا جملة أطول تبدأ بها: اكتملت
+                        end
+                        local old = t == nil
+                        for x = i, j do old = old and left(rows[x]) end
+                        if not t and g.doubt == clock then wait = math.max(wait, DONE) end
+                        if old then
+                            -- بقية صفحة تُرجمت وأُخفي أولها أو آخرها: ليست نصاً جديداً
+                        elseif hold(t and wait or math.max(wait, ASK), not t) then
+                            for x = i, j do englishRow(g, rows[x], a) end
+                        else
+                            t = tr(s)
+                            local at = t and t ~= s and lines(t, i, j)
+                            for x = i, j do
+                                if at then putRow(g, rows[x], at(x)) else englishRow(g, rows[x]) end
+                            end
+                        end
+                    else
+                        englishRow(g, r)
+                    end
+                    i = j + 1
+                end
+                if due then
+                    g.next = due
+                else
+                    g.dirty = false
+                    ndirty = ndirty - 1
+                end
             end
-            if not wait then g.dirty = false ndirty = ndirty - 1 end
         end
     end
 end
@@ -17355,7 +17853,6 @@ end
 -- نصوصها مع كل حركة) يُراجَع كل بضعة أجزاء من الألف، فلا يظهر الأصل ثم العربي.
 local CLASSES = { "TextBlock", "RichTextBlock" }
 local list, nlist, known = {}, 0, {}
-local hot, nhot = {}, 0
 local function refresh()
     local l, n, have = {}, 0, {}
     for _, c in ipairs(CLASSES) do
@@ -17371,25 +17868,29 @@ local function refresh()
     if nseen > 50000 then
         seen, nseen, widened = {}, 0, {}
         ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+        typing, pend, npend, changed, growth, replaced = {}, {}, 0, {}, {}, {}
     end
 end
 for _, c in ipairs(CLASSES) do
     pcall(function()
         NotifyOnNewObject("/Script/UMG." .. c, function(o)
             local k = o:GetAddress()
+            forget(k)
             if not known[k] then known[k] = true nlist = nlist + 1 list[nlist] = o end
         end)
     end)
 end
 
-local HOT_FOR, FULL_EVERY, FIND_EVERY = 3, 0.1, 5
+local FULL_EVERY, FIND_EVERY = 0.1, 5
 local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
+    clock, passes = t0, passes + 1
     if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
     if reloaded then -- ترجمات جديدة وصلت: الفقرات تُعاد من أصلها
         reloaded = false
         for _, g in pairs(groups) do
+            g.next = 0
             if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
         end
     end
@@ -17399,11 +17900,7 @@ local function pass()
         for i = 1, nlist do
             local w = list[i]
             local ok, changed = pcall(fix, w)
-            if ok and changed then
-                local k = w:GetAddress()
-                if not hot[k] then nhot = nhot + 1 end
-                hot[k] = { w, t0 + HOT_FOR }
-            end
+            if ok and changed then heat(w, w:GetAddress()) end
         end
         -- المراجعة الكاملة لا تأخذ أكثر من نحو 5% من وقت اللعبة مهما كثرت العناصر أو بطؤ الجهاز
         fullGap = math.max(FULL_EVERY, (os.clock() - t0) * 20)
@@ -17418,6 +17915,7 @@ local function pass()
             end
         end
     end
+    if npend > 0 then pcall(pending) end
     if ndirty > 0 then pcall(units, t0) end
 end
 
@@ -17982,6 +18480,10 @@ def ue_live_crash_guard(root, log=lambda m: None):
             except OSError:
                 pass
         runs += ue_crash_reporter_runs(root, since)
+        if not runs:  # UE4SS نفسها انهارت: تكتب crash_….dmp بجانبها، وقد لا تُغلق اللعبة ولا يظهر تقرير أعطال
+            for fp in glob.glob(os.path.join(glob.escape(d), "crash_*.dmp")):
+                if os.path.getmtime(fp) > since:
+                    runs.append({"launch": None, "crash": os.path.getmtime(fp), "gpu": False, "next": None})
         if stopped:  # ما بعد الإيقاف تشغيلات بلا الإضافة: ليست دليلاً عليها ولا لها
             runs = [r for r in runs if (r["launch"] or r["crash"] or 0) <= stopped]
         mod_dir = os.path.dirname(os.path.dirname(lua))
@@ -18029,12 +18531,14 @@ def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
     e = lib_get(root) or {}
-    if e.get("ue4ss_crash") and e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off"):
+    fresh = e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off")
+    if fresh and e.get("ue4ss_crash"):
         # توقفت بإعداد أقدم مما نضبطه الآن (خطاف LoadMap، جدول الدوال): محاولة واحدة بالإعداد الجديد.
         # ue4ss_profile يُكتب بعد التثبيت، فتوقف جديد يوقفها نهائياً كما كان. ما أوقفه اللاعب بيده (ue4ss_off) يبقى.
         lib_set(root, ue4ss_crash=None)
         log("Unreal: إضافة الترجمة أوقفت هذه اللعبة بإعداد أقدم — تُجرَّب مرة أخرى بالإعداد الجديد")
-    ue_live_crash_guard(root, log)  # ما أوقفه حكم خاطئ من إصدار سابق يعود هنا أيضاً، لا عند اللعب فقط
+    if not fresh:  # ما أوقفه حكم خاطئ يعود هنا أيضاً. وانهيار بإعداد أقدم ليس دليلاً على الإعداد الذي نضبطه الآن
+        ue_live_crash_guard(root, log)
     if (lib_get(root) or {}).get("ue4ss_crash"):
         log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
             "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")
@@ -18062,6 +18566,12 @@ def install_unreal_live(info, log=print):
     mods = os.path.join(dll_dir, "Mods")
     if not os.path.isdir(mods) and os.path.isdir(os.path.join(b, "Mods")):
         mods = os.path.join(b, "Mods")  # تخطيط UE4SS 2.x
+    if not ue4ss_listener_fix(root, b, dll_dir, log):
+        log("Unreal: محرك هذه اللعبة معدّل وUE4SS المثبتة فيها لا تناسبه، فلا تُضاف الترجمة أثناء اللعب — استخدم «ترجمة الشاشة»")
+        return False
+    proxy = os.path.join(b, "dwmapi.dll")
+    if os.path.isfile(proxy + ".arabizer-off") and not os.path.isfile(proxy):
+        os.replace(proxy + ".arabizer-off", proxy)  # موقوفة من قبل وتُجرَّب الآن: بلا هذا الملف لا تُحمَّل UE4SS
     mdir = os.path.join(mods, UE_LIVE_MOD)
     if not os.path.isdir(mdir):
         _record_installed(root, [os.path.relpath(mdir, root)])
@@ -18147,11 +18657,36 @@ def ue_live_tsv_repair(tsv, keep=()):
         return n
 
 
+def _ue_live_job(live, s, mode, tsv, ready, asked):
+    """يترجم نصاً طلبته اللعبة ويكتبه في ar.tsv فور جهوزه: نص بطيء لا يؤخّر بقية الشاشة."""
+    try:
+        out = ue_live_translate(live, s, mode)
+    except Exception:  # noqa
+        out = None
+    try:
+        if out and out != s:
+            ready.append((s, out))
+            with _UE_TSV_LOCK:
+                done = []  # ما جهز معه يُكتب معه
+                while ready:
+                    done.append(ready.pop(0))
+                if done:
+                    now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
+                    rows = ["%s\t%s\n" % (_ue_esc(k), _ue_esc(v)) for k, v in done if k not in now]
+                    if rows:
+                        with open(tsv, "a", encoding="utf-8", newline="") as f:
+                            f.writelines(rows)
+    except OSError:
+        pass
+    finally:
+        asked.discard(s)
+
+
 def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(6)
-    offs, dirs, repaired, tables = {}, {}, set(), {}
+    pool = ThreadPoolExecutor(30)  # كدفعة LiveServer: الشاشة كلها في طلب واحد. الخيوط تنتظر فقط
+    offs, dirs, repaired, tables, jobs = {}, {}, set(), {}, {}
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -18163,7 +18698,7 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
-                    if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
+                    if ue_needs_font_pak(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
                         ue_live_fonts_kick(root, md)
                     try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
                         ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
@@ -18192,25 +18727,12 @@ def ue_live_loop(live, stop=None):
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
                     except OSError:
                         pass
-                    todo = []
+                    ready, asked = jobs.setdefault(tsv, ([], set()))
                     for ln in chunk[:cut].decode("utf-8", "replace").split("\n"):
                         s = _ue_unesc(ln.rstrip("\r"))
-                        if s and s not in have and s not in todo and looks_translatable(s) and len(s) < 4000:
-                            todo.append(s)
-
-                    def one(s, mode=mode):
-                        try:
-                            return ue_live_translate(live, s, mode)
-                        except Exception:  # noqa
-                            return None
-                    done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]
-                    if done:
-                        with _UE_TSV_LOCK:
-                            now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
-                            rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in done if s not in now]
-                            if rows:
-                                with open(tsv, "a", encoding="utf-8", newline="") as f:
-                                    f.writelines(rows)
+                        if s and s not in have and s not in asked and looks_translatable(s) and len(s) < 4000:
+                            asked.add(s)
+                            pool.submit(_ue_live_job, live, s, mode, tsv, ready, asked)
         except Exception:  # noqa
             pass
         time.sleep(1.5)
@@ -18864,7 +19386,7 @@ CheckValidObject
 # Kingdom Hearts 3)، فتنزاح الخانة ولا يعمل شيء: لا ترجمة أثناء اللعب، وخطاف LoadMap يوقف اللعبة.
 # الحل الذي يدعمه UE4SS: ملف VTableLayout.ini بجانبه. نكتبه حين يختلف ما في ملف اللعبة عن المتوقع، لا لقائمة ألعاب.
 
-UE4SS_PROFILE_VER = "2"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
+UE4SS_PROFILE_VER = "4"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
 UE_VTABLE_STOCK = {"4.27": (68, lambda: UE4SS_VTABLE_427)}  # الإصدار ← (خانة ProcessEvent الأصلية، القالب)
 # بداية UObject::ProcessEvent في 4.2x: حفظ المسجلات، ثم قراءة InternalIndex (‎[rcx+0Ch]‎) ومقارنته بعدد الكائنات
 _UE_PE_HEAD = re.compile(rb"\x40\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xEC..\x00\x00\x48\x8D\x6C\x24.", re.S)
@@ -18902,24 +19424,32 @@ def ue_engine_version(data):
     return m.group(1).decode("utf-16-le") if m else ""
 
 
+def ue_process_event(data):
+    """((عنوان التحميل، الأقسام)، كود ‎.text‎، موضع UObject::ProcessEvent فيه)، أو None إن لم تُعرف الدالة بيقين (بدايتها
+    تطابق مكاناً واحداً فقط)."""
+    ps = pe_sections(data)
+    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+        return None
+    _, toff, tsz = ps[1][".text"]
+    text = data[toff:toff + tsz]
+    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
+            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
+    return (ps, text, hits[0]) if len(hits) == 1 else None
+
+
 def ue_process_event_slot(data):
     """رقم خانة UObject::ProcessEvent في جداول الدوال الافتراضية داخل ملف اللعبة، أو None إن لم تُعرف بيقين.
     الدالة تُعرف ببدايتها (واحدة فقط تطابق)، ثم يُبحث عن عنوانها في ‎.rdata‎: يظهر في جدول كل صنف، والجداول متلاصقة،
     فأصغر مسافة إلى بداية سلسلة مؤشرات الكود هي الخانة."""
     import struct
-    ps = pe_sections(data)
-    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+    found = ue_process_event(data)
+    if not found:
         return None
-    base, secs = ps
-    tva, toff, tsz = secs[".text"]
-    rva, roff, rsz = secs[".rdata"]
-    text = data[toff:toff + tsz]
-    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
-            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
-    if len(hits) != 1:
-        return None
+    (base, secs), _text, at = found
+    tva, _toff, tsz = secs[".text"]
+    _rva, roff, rsz = secs[".rdata"]
     lo, hi = base + tva, base + tva + tsz
-    key = struct.pack("<Q", lo + hits[0])
+    key = struct.pack("<Q", lo + at)
     rd = data[roff:roff + rsz]
     best, seen, pos = None, 0, 0
     while True:
@@ -18935,6 +19465,16 @@ def ue_process_event_slot(data):
             k += 1
         best = k if best is None else min(best, k)
     return best if seen >= 50 else None  # ProcessEvent في جدول كل صنف: مئات المرات؛ أقل من ذلك ليست هي
+
+
+def ue_game_exe(bin_dir):
+    """محتوى ملف اللعبة نفسها (أكبر ‎.exe‎ في مجلدها)، أو b"" إن لم يوجد أو كان أكبر من المعقول."""
+    exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
+                  if n.lower().endswith(".exe"))
+    if not exes or exes[-1][0] > UE_EXE_MAX:
+        return b""
+    with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
+        return f.read()
 
 
 def ue4ss_vtable_layout(version, extra):
@@ -18954,12 +19494,7 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
         if os.path.isfile(ini):
             with open(ini, encoding="utf-8", errors="replace") as f:
                 old = f.read().replace("\r\n", "\n")
-        exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
-                      if n.lower().endswith(".exe"))
-        if not exes or exes[-1][0] > UE_EXE_MAX:
-            return 0
-        with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
-            data = f.read()
+        data = ue_game_exe(bin_dir)
     except OSError:
         return 0
     ver = ue_engine_version(data)
@@ -18977,6 +19512,122 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
     log("Unreal %s: محرك هذه اللعبة معدّل (ProcessEvent في الخانة %d لا %d) — كُتب VTableLayout.ini لـ UE4SS"
         % (ver, slot, UE_VTABLE_STOCK[ver][0]))
     return extra
+
+
+# ---------------- حقل زائد في GUObjectArray (DRAGON QUEST VII Reimagined) ----------------
+# UE4SS تسجّل نفسها في قائمتي مراقبة إنشاء الكائنات وحذفها داخل GUObjectArray (‎+0x68‎ و‎+0x78‎ في 4.27)، وتحتاج الثانية
+# لتعرف أن كائناً حُذف. محرك DRAGON QUEST VII فيه عدّاد قبلهما فصارتا في ‎+0x70‎ و‎+0x80‎: قرأت عنواناً فارغاً وانهارت عند البدء.
+# لا إعداد في UE4SS 3.0.1 لهذا المكان، فتُعدَّل نسختها في مجلد هذه اللعبة وحدها: الدوال الأربع التي تستعمل القائمتين تقرأ
+# عنواناً ثانياً = عنوان GUObjectArray + المقدار الزائد، يُحسب حين تضبط UE4SS العنوان الأول. المواضع تخص UE4SS_v3.0.1.zip.
+_UE_LISTENER_LOCK = 0x88  # مكان قفل قائمة الحذف في المحرك الأصلي، وقائمتها قبله بـ 0x10
+_UE_NUM_OBJECTS = 0x24  # عدد الكائنات في GUObjectArray: أول ما تقارن به ProcessEvent
+_UE4SS_ARRAY, _UE4SS_ARRAY2 = 0xEE2A18, 0xEEFC40  # متغير العنوان، وفراغ في آخر ‎.data‎ للعنوان الثاني
+_UE4SS_SET, _UE4SS_SET2 = 0x528B60, 0x528B86  # الدالة التي تضبط العنوان، والفراغ الذي تُكمل فيه
+_UE4SS_READS = ((0x5651A8, b"\x48\x8B\x05"), (0x5651FA, b"\x48\x8B\x1D"), (0x565470, b"\x4C\x8B\x15"),  # قائمة الإنشاء
+                (0x565308, b"\x48\x8B\x05"), (0x56535D, b"\x48\x8B\x1D"), (0x5654C0, b"\x4C\x8B\x15"))  # قائمة الحذف
+
+
+def ue_listener_shift(data):
+    """بكم بايت أُزيحت قائمتا مراقبة الكائنات في ملف اللعبة عن مكانهما الأصلي؟ 0 = لا إزاحة أو لا دليل كافياً.
+    عنوان GUObjectArray من ProcessEvent، ثم أين يقفل كود اللعبة قفل قائمة الحذف (‎lea rcx,[القفل]‎ ثم نداء نظام)."""
+    import struct
+    found = ue_process_event(data)
+    if not found:
+        return 0
+    (_base, secs), text, at = found
+    tva = secs[".text"][0]
+    p = text.index(b"\x3B\x05", at)
+    arr = tva + p + 6 + struct.unpack_from("<i", text, p + 2)[0] - _UE_NUM_OBJECTS
+    locks, used = set(), set()
+    for m in re.finditer(rb"\x48\x8D\x0D", text):
+        q = m.start()
+        if q + 9 > len(text):
+            break
+        off = tva + q + 7 + struct.unpack_from("<i", text, q + 3)[0] - arr
+        if 0x60 <= off <= _UE_LISTENER_LOCK + 0x20 and off % 8 == 0:
+            used.add(off)
+            if off >= _UE_LISTENER_LOCK and text[q + 7:q + 9] == b"\xFF\x15":
+                locks.add(off)
+    if len(locks) != 1:
+        return 0
+    lock = locks.pop()
+    return lock - _UE_LISTENER_LOCK if lock - 0x10 in used else 0
+
+
+def ue4ss_listener_code(shift):
+    """[(الموضع في UE4SS.dll، الكود)] لإزاحة shift؛ 0 = الكود الأصلي."""
+    import struct
+
+    def rip(op, at, target):  # تعليمة طولها 7 بايت عنوانها نسبي لما بعدها
+        return op + struct.pack("<i", target - at - 7)
+    head, tail = rip(b"\x48\x89\x15", _UE4SS_SET, _UE4SS_ARRAY), b""
+    if shift:  # mov [العنوان],rdx ؛ add rdx,shift ؛ jmp ← mov [العنوان الثاني],rdx ؛ ret
+        head += b"\x48\x83\xC2" + bytes([shift, 0xEB, _UE4SS_SET2 - _UE4SS_SET - 13])
+        tail = rip(b"\x48\x89\x15", _UE4SS_SET2, _UE4SS_ARRAY2)
+    else:
+        head += b"\xC3"
+    out = [(_UE4SS_SET, head.ljust(16, b"\xCC")), (_UE4SS_SET2, (tail and tail + b"\xC3").ljust(10, b"\xCC"))]
+    out += [(at, rip(op, at, _UE4SS_ARRAY2 if shift else _UE4SS_ARRAY)) for at, op in _UE4SS_READS]
+    return [(at - 0xC00, code) for at, code in out]  # ‎.text‎: العنوان 0x1000 في الموضع 0x400
+
+
+# ‎IsValid()‎ في إضافات Lua: UE4SS 3.0.1 تقرأ رقم الكائن من ذاكرته ثم تسأل قائمة الكائنات الحية عن عنوانه. كائن حُذف وعادت
+# ذاكرته للنظام يُسقط اللعبة عند القراءة، وpcall لا تمنع هذا النوع. النداءات نفسها بترتيب آمن: السؤال أولاً. أربع نسخ من الدالة.
+_UE4SS_ISVALID = (0x38A406, 0x38A493, 0x3B2356, 0x3B23E3)
+_UE4SS_OBJECTS, _UE4SS_INDEX, _UE4SS_ALIVE = 0xEE29D8, 0x4BAA20, 0x3A0C60  # مصفوفة الكائنات، ورقم الكائن، والقائمة الحية
+
+
+def ue4ss_isvalid_code(safe):
+    """[(الموضع في UE4SS.dll، الكود)] لجزء الفحص في IsValid: الأصلي، أو الآمن (بالطول نفسه)."""
+    import struct
+    out = []
+    for at in _UE4SS_ISVALID:
+        def rel(op, pos, target):
+            return op + struct.pack("<i", target - pos - len(op) - 4)
+        ask = 0 if safe else 60  # مكان سؤال القائمة الحية في الكود
+        read = 13 if safe else 0
+        reading = (b"\x48\x89\x5C\x24\x30" + rel(b"\x48\x8B\x1D", at + read + 5, _UE4SS_OBJECTS)
+                   + b"\x48\x89\x7C\x24\x38\x48\x8B\x3B" + rel(b"\xE8", at + read + 20, _UE4SS_INDEX)
+                   + b"\x8B\xD0\x48\x8B\xCB\xFF\x57\x70\x48\x8B\xD0\x48\x8B\xCB\xFF\x57\x08"
+                   + b"\x48\x8B\x7C\x24\x38\x48\x8B\x5C\x24\x30\x84\xC0")
+        alive, obj = rel(b"\xE8", at + ask, _UE4SS_ALIVE) + b"\x84\xC0", b"\x48\x8B\x4E\x70"
+        code = alive + b"\x74\x40" + obj + reading + b"\x75\x04" if safe else reading + b"\x75\x11" + obj + alive + b"\x74\x04"
+        out.append((at - 0xC00, code))
+    return out
+
+
+def ue4ss_listener_fix(root, bin_dir, dll_dir, log=print):
+    """يضبط نسخة UE4SS في مجلد اللعبة على مكان قائمتي مراقبة الكائنات في ملفها. يعيد False إن كانت UE4SS ستنهار مع هذه
+    اللعبة ولا نستطيع ضبطها (نسخة لا نعرفها، أو ملف لا يُكتب). ومعه ترتيب IsValid الآمن في كل لعبة."""
+    dll = os.path.join(dll_dir, "UE4SS.dll")
+    try:
+        shift = ue_listener_shift(ue_game_exe(bin_dir))
+        with open(dll, "rb") as f:
+            data = f.read()
+    except OSError:
+        return True  # لا يُعرف شيء: كما كان
+    now = next((n for n in (0, 8, 16, 24, 32)
+                if all(data[at:at + len(c)] == c for at, c in ue4ss_listener_code(n))), None)
+    if now is None:
+        return not shift
+    known = all(data[at:at + len(c)] == c for at, c in ue4ss_isvalid_code(False))
+    if now == shift and not known:
+        return True
+    new = bytearray(data)
+    for at, c in ue4ss_listener_code(shift) + (ue4ss_isvalid_code(True) if known else []):
+        new[at:at + len(c)] = c
+    try:
+        _backup_once(root, dll)
+        with open(dll + ".tmp", "wb") as f:
+            f.write(new)
+        os.replace(dll + ".tmp", dll)
+    except OSError as ex:
+        log("Unreal: تعذر ضبط UE4SS على محرك هذه اللعبة: %s" % ex)
+        return not shift or now == shift
+    if now == shift:
+        return True
+    log("Unreal: محرك هذه اللعبة معدّل (قوائم الكائنات مزاحة %d بايت) — ضُبطت UE4SS عليه" % shift)
+    return True
 # ---------------- خطوط عربية للعبة Unreal لا تُقرأ خطوطها (أرشيف مشفّر الفهرس) ----------------
 # الترجمة أثناء اللعب تضع النص العربي، وخطوط اللعبة بلا حروف عربية فيظهر فراغاً. خطوط Unreal ملفات ‎.ufont‎ تُقرأ
 # بمسارها عند أول استعمال، فملف بالمسار نفسه في أرشيف ‎*_P.pak‎ يحل محلها. المسارات تكتبها إضافتنا من داخل اللعبة
@@ -19146,22 +19797,37 @@ _UE_FONTS_READABLE = {}
 
 
 def ue_fonts_readable(root):
-    """هل تُقرأ أرشيفات اللعبة (فتُدمج العربية في خطوطها نفسها بـ ue_font_patches)؟ أرشيف مشفّر الفهرس لا يُفتح،
-    وله طريق هذا الملف. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
+    """هل تُقرأ خطوط اللعبة نفسها من أرشيفاتها على هذا الجهاز؟ فهرس مفتوح لا يكفي: خطوط DRAGON QUEST VII ظاهرة فيه
+    ومضغوطة بـ Oodle. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
     import glob
     if root not in _UE_FONTS_READABLE:
-        ok = False
+        seen = ok = 0
         for pak in sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", "*.pak"))):
             if os.path.basename(pak) in (UE_FONTS_PAK, UE_PATCH):
                 continue
             try:
-                ok = bool(pak_open(pak)["files"])
-            except Exception:  # noqa
-                ok = False
-            if ok:
-                break
-        _UE_FONTS_READABLE[root] = ok
+                info = pak_open(pak)
+            except Exception:  # noqa — فهرس مشفّر
+                continue
+            for n, e in info["files"].items():
+                if not n.lower().endswith(".ufont") or _ue_full_name(info.get("mount"), n).startswith("Engine/"):
+                    continue
+                seen += 1
+                try:
+                    pak_codec(pak, info, e)
+                    ok += 1
+                except Exception:  # noqa
+                    pass
+        _UE_FONTS_READABLE[root] = bool(seen) and ok == seen
     return _UE_FONTS_READABLE[root]
+
+
+def ue_needs_font_pak(root):
+    """هل تحتاج اللعبة أرشيف الخط العربي (ue_live_fonts_pak)؟ نعم، إلا إن دُمجت العربية في خطوطها نفسها: يحدث ذلك مع
+    كتابة أرشيف الترقيع (ue_font_patches) حين تُقرأ خطوطها. لعبة تُعرَّب أثناء اللعب فقط ليس لها أرشيف ترقيع."""
+    import glob
+    patched = glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", UE_PATCH))
+    return not (patched and ue_fonts_readable(root))
 
 
 _UE_FONTS_JOBS = {}  # اللعبة ← {"running", "retry" (وقت أقرب محاولة بعد فشل), "seen" (بصمة fonts.txt المعالجة)}
@@ -19208,9 +19874,9 @@ def ue_live_fonts_kick(root, mod_dir):
 
 
 def ue_game_font_prefetch(root, log=print):
-    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لا تُقرأ أرشيفاتها، حيث يرى اللاعب التقدم
+    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لم تُدمج العربية في خطوطها، حيث يرى اللاعب التقدم
     والخطأ، فلا يبقى لوقت اللعب إلا البناء."""
-    if ue_fonts_readable(root):
+    if not ue_needs_font_pak(root):
         return
     kind = (lib_get(root) or {}).get("ue_font")
     kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
@@ -19392,12 +20058,13 @@ def ue_live_counts(root, mod_dir, state):
         size = os.path.getsize(tsv)
     except OSError:
         return False
-    if size == state.get("counted"):
+    e = lib_get(root) or {}
+    if size == state.get("counted") and (e.get("done") or not state.get("done")):  # إعادة التعريب تصفّر عدد البطاقة: يُعاد
         return False
     state["counted"] = size
     done = sum(1 for _k, v in _ue_tsv_rows(tsv) if v.strip())
+    state["done"] = done
     total = done + len(state.get("wait") or [])
-    e = lib_get(root) or {}
     if (e.get("total") or 0, e.get("done") or 0) == (total, done):
         return False
     lib_set(root, total=total, done=done)
@@ -21304,6 +21971,7 @@ class LiveServer:
         self.new = {}  # ما تُرجم هنا ولم يُحفظ بعد: نضيفه إلى الملف ولا نكتب نسختنا كلها فوقه
         self.mem_sig = None
         self.lock = threading.Lock()
+        self.reload_lock = threading.Lock()
         self.reload()
         self.count = 0
         self.httpd = None
@@ -21350,6 +22018,7 @@ class LiveServer:
             if not skip_primary:
                 try:
                     tr0 = self.get_translator()
+                    tr0.local_short = False  # النموذج المحلي يأخذ ذاكرة اللعبة (4 غ.ب) ويؤخّر بقية الشاشة
                     res, errs = tr0.translate(texts)
                     if errs and not res:
                         err = errs[0][1]
@@ -21364,6 +22033,7 @@ class LiveServer:
                 try:
                     alt = Translator("google", source_lang=getattr(tr0, "source_lang", "auto") or "auto",
                                      glossary=list(getattr(tr0, "glossary", []) or []))
+                    alt.local_short = False
                     r2, _e2 = alt.translate(left)
                     res = dict(res)
                     res.update({k: v for k, v in r2.items() if v})
@@ -21386,15 +22056,19 @@ class LiveServer:
                     ev.set()
 
     def reload(self):
-        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً."""
-        try:
-            st = os.stat(self.mem_path)
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return
-        if sig == self.mem_sig:
-            return
-        d = _live_memory()
+        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً.
+        الملف كبير (17 م.ب عند المستخدم) وقراءته توقف بقية البرنامج: طلبات متزامنة تكفيها قراءة واحدة."""
+        with self.reload_lock:
+            try:
+                st = os.stat(self.mem_path)
+                sig = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return
+            if sig == self.mem_sig:
+                return
+            self._merge(_live_memory(), sig)
+
+    def _merge(self, d, sig):
         with self.lock:
             self.mem_sig = sig
             self.memory.update(d)
@@ -21509,7 +22183,10 @@ class LiveServer:
         with self.lock:
             new, self.new = self.new, {}
         try:
-            live_memory_add(new)
+            with self.reload_lock:
+                got = live_memory_add(new)
+                if got:
+                    self._merge(*got)  # حفظنا نحن: لا حاجة لقراءة الملف كله ثانية
         except Exception as ex:  # noqa
             print("live_memory:", ex)
             with self.lock:
@@ -37343,9 +38020,9 @@ def _live_memory():
 
 def live_memory_add(new):
     """يضيف ترجمات إلى الذاكرة المشتركة live_memory.json دون أن يمحو ما فيها. الكتابة في ملف مؤقت ثم استبدال:
-    توقف في منتصفها لا يُتلف الذاكرة."""
+    توقف في منتصفها لا يُتلف الذاكرة. يعيد (الذاكرة كلها بعد الإضافة، بصمة ملفها)، أو None بلا جديد."""
     if not new:
-        return
+        return None
     p = os.path.join(CACHE_DIR, "live_memory.json")
     with _LIVE_LOCK:
         d = _live_memory()
@@ -37363,6 +38040,8 @@ def live_memory_add(new):
                 if i == 11:
                     raise
                 time.sleep(0.05)
+        st = os.stat(p)
+        return d, (st.st_mtime_ns, st.st_size)
 
 
 def unarabize(shown):
@@ -45300,6 +45979,10 @@ def qt_gui():
             self.vid_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.vid_lbl.hide()
             self.hold_until = 0.0
+            self.vtick = QtCore.QTimer(self)  # يسأل عن آخر إطار (video_step) ما دام مقطع يعمل
+            self.vtick.setTimerType(Qt.TimerType.PreciseTimer)
+            self.vtick.setInterval(16)
+            self.vtick.timeout.connect(self.video_step)
             self.select(0, user=False)
             # عرض الصور تلقائياً واحدة تلو الأخرى (يتوقف عند مرور الفأرة، أو بعد اختيارك صورة، أو أثناء مقطع)
             self.auto = QtCore.QTimer(self)
@@ -45316,8 +45999,8 @@ def qt_gui():
 
         def _autoplay(self, i):
             try:
-                if not self.isVisible() or getattr(self, "playing_video", False) or time.time() < self.hold_until:
-                    return  # اخترت شيئاً بنفسك، أو تركت الصفحة
+                if not self.video_allowed() or getattr(self, "playing_video", False) or time.time() < self.hold_until:
+                    return  # لعبة تعمل، أو اخترت شيئاً بنفسك، أو تركت الصفحة
                 self._muted_auto = True
                 self.select(i, user=False)
                 self.art.setToolTip("اضغط لتشغيل الصوت")
@@ -45408,8 +46091,43 @@ def qt_gui():
             except RuntimeError:
                 pass
 
+        def video_allowed(self):
+            """المقطع يعمل وحده حين تراه فقط: لا أثناء لعبة تعمل أو تبدأ، ولا ونافذة البرنامج مصغّرة أو صفحته مخفية."""
+            m = self.main
+            return self.isVisible() and not self.window().isMinimized() and not (
+                getattr(m, "running", None) or getattr(m, "ext_running", None) or getattr(m, "launching", None))
+
+        def video_ticking(self, on):
+            self._vid_ok, self._vid_held, self._last_frame = self.video_allowed(), False, None
+            self.vtick.start() if on else self.vtick.stop()
+
+        def video_step(self):
+            """آخر إطار من المقطع. إشارة لكل إطار (videoFrameChanged) كانت تنتظر في صف الواجهة وتحجز ذاكرة كل إطار حين
+        تتجمّد: 22 غ.ب على ماك المستخدم. السؤال عن الأخير لا يُراكم شيئاً."""
+            try:
+                if not getattr(self, "playing_video", False) or self.player is None:
+                    self.vtick.stop()
+                    return
+                allowed = self.video_allowed()
+                if allowed != self._vid_ok:  # عند التغيّر فقط: مقطع شغّلته بنفسك أثناء اللعب يبقى
+                    self._vid_ok = allowed
+                    if not allowed and not self.art.play_mark:
+                        self._vid_held = True
+                        self.player.pause()
+                    elif allowed and self._vid_held:
+                        self._vid_held = False
+                        self.player.play()
+                f = self.sink.videoFrame()
+                if f != self._last_frame:
+                    self._last_frame = f
+                    self._video_frame(f)
+            except RuntimeError:
+                pass
+
         def stop_video(self):
             try:
+                self.vtick.stop()
+                self._last_frame = None
                 if self.player is not None:
                     self.player.stop()
                 if getattr(self, "player_a", None) is not None:
@@ -45561,7 +46279,6 @@ def qt_gui():
                     self.player.setAudioOutput(self.audio)
                     self.sink = QtMultimedia.QVideoSink(self)
                     self.player.setVideoSink(self.sink)
-                    self.sink.videoFrameChanged.connect(self._video_frame)
                     self.player.positionChanged.connect(self._video_pos)
                     self.player.durationChanged.connect(self.vid_caption)
                     self.player.playbackStateChanged.connect(self._video_state)
@@ -45584,6 +46301,7 @@ def qt_gui():
                 self.player.play()
                 if self.sep_audio:
                     self.player_a.play()
+                self.video_ticking(True)
             except Exception:  # noqa — بدون مكتبة الفيديو: نعرض تنزيلها أو نفتح المقطع خارج البرنامج
                 it = self.items[self.cur] if 0 <= self.cur < len(self.items) else {}
                 self.main.video_fallback(url, it.get("store"), lambda: self.cur >= 0 and self.select(self.cur))
@@ -65999,7 +66717,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 610), ('core/telemetry.py', 893), ('core/safe_archive.py', 1166), ('core/arabic_text.py', 1313), ('engines/formats_basic.py', 1794), ('engines/renpy_qsp_formats.py', 2318), ('engines/rgss_formats.py', 3058), ('engines/twine_tyrano_godot_formats.py', 4273), ('engines/more_engines.py', 4662), ('engines/web_story.py', 5467), ('engines/gamemaker.py', 5692), ('engines/system4.py', 6272), ('engines/electron_js.py', 6711), ('engines/pgmmv.py', 7197), ('translation/translator.py', 7537), ('engines/presets_detect.py', 8588), ('engines/html_unreal_wolf.py', 9112), ('engines/wolf_archive3.py', 10838), ('engines/godot_kirikiri.py', 10978), ('engines/artemis.py', 11836), ('engines/libgdx_java.py', 12162), ('platform/install_patches.py', 12849), ('engines/unity_infile.py', 14094), ('engines/fonts_live_hooks.py', 16085), ('engines/ue4ss_vtable_427.py', 18219), ('engines/ue4ss_compat.py', 18861), ('engines/ue_live_fonts.py', 18980), ('engines/ue_live_edit.py', 19223), ('engines/renpy_runtime.py', 19481), ('engines/renpy_web.py', 20567), ('translation/original_mode.py', 20671), ('translation/names_live_server.py', 20850), ('translation/controller.py', 21602), ('library/library.py', 22712), ('library/covers_sgdb.py', 23735), ('library/youtube.py', 24889), ('library/versions_discovery.py', 25031), ('library/stores.py', 25631), ('library/steam_agent.py', 26882), ('library/storage.py', 27157), ('library/downloads.py', 27349), ('library/steam_app.py', 28009), ('library/steamcmd.py', 28050), ('library/dl_engine.py', 28370), ('library/game_versions.py', 28805), ('library/shops.py', 28983), ('runners/wine_nwjs.py', 29560), ('runners/rpgm_plugin_names.py', 30566), ('runners/wine_packages.py', 30673), ('runners/graphics.py', 31161), ('runners/wine_base.py', 31330), ('runners/steam_windows.py', 31448), ('runners/steam_library.py', 32198), ('runners/steam_verify.py', 32313), ('runners/steam_session.py', 32389), ('runners/steam_quiet.py', 32671), ('runners/steam_exit.py', 32716), ('runners/steam_offline.py', 32798), ('runners/steam_cloud.py', 32874), ('runners/steam_settings.py', 32968), ('library/steam_profile.py', 33196), ('library/steam_local.py', 33377), ('library/install_options.py', 33533), ('library/steam_uninstall.py', 33753), ('runners/qsp_mkxp.py', 33845), ('runners/godot_runner.py', 35192), ('runners/love_nw_runner.py', 35334), ('runners/electron_runner.py', 35515), ('support/reports.py', 35681), ('support/fd_watch.py', 36496), ('launch/plan.py', 36584), ('launch/needs.py', 36808), ('launch/session.py', 36866), ('launch/profile.py', 36940), ('launch/fallback.py', 37053), ('engines/renpy_sdk_xunity.py', 37091), ('translation/arabize_game.py', 37541), ('screen/screen_core.py', 38036), ('ui/cli.py', 40257), ('ui/tk_gui.py', 40327), ('ui/design_tokens.py', 40892), ('ui/nav_map.py', 40941), ('ui/qt_config.py', 40972), ('ui/qt_start.py', 41522), ('ui/widgets_basic.py', 41711), ('ui/widgets_pages.py', 43794), ('ui/widgets_dl.py', 45710), ('ui/widgets_steam.py', 45802), ('bigscreen/big_shelf.py', 45960), ('ui/screen_overlay.py', 46278), ('ui/web_portal.py', 47137), ('ui/main_window.py', 47188), ('bigscreen/main_bigscreen.py', 47542), ('ui/main_library.py', 47684), ('ui/main_lib_owned.py', 48512), ('ui/main_game_page.py', 48556), ('ui/main_game_sections.py', 49237), ('ui/main_game_layouts.py', 49536), ('ui/main_game_settings.py', 49751), ('ui/main_game_quality.py', 49862), ('ui/main_operations.py', 50027), ('ui/main_downloads.py', 51394), ('ui/main_dl_library.py', 52108), ('ui/main_dl_app.py', 52291), ('ui/main_game_update.py', 52378), ('ui/main_play.py', 52631), ('ui/main_steam.py', 53607), ('ui/main_steam_settings.py', 53757), ('ui/main_steam_card.py', 53976), ('ui/main_steam_chat.py', 54370), ('ui/main_steam_exit.py', 54455), ('ui/main_steam_game.py', 54492), ('ui/launch_panel.py', 54812), ('ui/main_screen.py', 54901), ('update/main_update.py', 55582), ('ui/main_accounts_media.py', 55710), ('ui/main_stores.py', 56496), ('ui/main_shops.py', 57755), ('ui/main_shop_game.py', 58244), ('ui/install_dialog.py', 58423), ('ui/main_web.py', 58696), ('ui/main_pages.py', 58965), ('ui/main_dialogs.py', 60087), ('ui/main_settings_extra.py', 60133), ('ui/main_nav.py', 60697), ('ui/main_jobs.py', 60948), ('ui/main_editor.py', 61758), ('ui/main_shared.py', 62136), ('bigscreen/gamepad.py', 62451), ('ui/qt_run.py', 63679), ('update/runtime_update.py', 63861), ('update/web_helper.py', 64168), ('update/steam_chat.py', 64707), ('update/sync.py', 64895), ('library/shared_library.py', 65125), ('update/icons.py', 65541), ('update/launch.py', 66003)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 626), ('core/telemetry.py', 909), ('core/safe_archive.py', 1182), ('core/arabic_text.py', 1329), ('engines/formats_basic.py', 1810), ('engines/renpy_qsp_formats.py', 2334), ('engines/rgss_formats.py', 3074), ('engines/twine_tyrano_godot_formats.py', 4289), ('engines/more_engines.py', 4678), ('engines/web_story.py', 5483), ('engines/gamemaker.py', 5708), ('engines/system4.py', 6288), ('engines/electron_js.py', 6727), ('engines/pgmmv.py', 7213), ('translation/translator.py', 7553), ('engines/presets_detect.py', 8606), ('engines/html_unreal_wolf.py', 9130), ('engines/wolf_archive3.py', 10889), ('engines/godot_kirikiri.py', 11029), ('engines/artemis.py', 11887), ('engines/libgdx_java.py', 12213), ('platform/install_patches.py', 12900), ('engines/unity_infile.py', 14145), ('engines/fonts_live_hooks.py', 16136), ('engines/ue4ss_vtable_427.py', 18741), ('engines/ue4ss_compat.py', 19383), ('engines/ue_live_fonts.py', 19631), ('engines/ue_live_edit.py', 19889), ('engines/renpy_runtime.py', 20148), ('engines/renpy_web.py', 21234), ('translation/original_mode.py', 21338), ('translation/names_live_server.py', 21517), ('translation/controller.py', 22279), ('library/library.py', 23389), ('library/covers_sgdb.py', 24412), ('library/youtube.py', 25566), ('library/versions_discovery.py', 25708), ('library/stores.py', 26308), ('library/steam_agent.py', 27559), ('library/storage.py', 27834), ('library/downloads.py', 28026), ('library/steam_app.py', 28686), ('library/steamcmd.py', 28727), ('library/dl_engine.py', 29047), ('library/game_versions.py', 29482), ('library/shops.py', 29660), ('runners/wine_nwjs.py', 30237), ('runners/rpgm_plugin_names.py', 31243), ('runners/wine_packages.py', 31350), ('runners/graphics.py', 31838), ('runners/wine_base.py', 32007), ('runners/steam_windows.py', 32125), ('runners/steam_library.py', 32875), ('runners/steam_verify.py', 32990), ('runners/steam_session.py', 33066), ('runners/steam_quiet.py', 33348), ('runners/steam_exit.py', 33393), ('runners/steam_offline.py', 33475), ('runners/steam_cloud.py', 33551), ('runners/steam_settings.py', 33645), ('library/steam_profile.py', 33873), ('library/steam_local.py', 34054), ('library/install_options.py', 34210), ('library/steam_uninstall.py', 34430), ('runners/qsp_mkxp.py', 34522), ('runners/godot_runner.py', 35869), ('runners/love_nw_runner.py', 36011), ('runners/electron_runner.py', 36192), ('support/reports.py', 36358), ('support/fd_watch.py', 37173), ('launch/plan.py', 37261), ('launch/needs.py', 37485), ('launch/session.py', 37543), ('launch/profile.py', 37617), ('launch/fallback.py', 37730), ('engines/renpy_sdk_xunity.py', 37768), ('translation/arabize_game.py', 38220), ('screen/screen_core.py', 38715), ('ui/cli.py', 40936), ('ui/tk_gui.py', 41006), ('ui/design_tokens.py', 41571), ('ui/nav_map.py', 41620), ('ui/qt_config.py', 41651), ('ui/qt_start.py', 42201), ('ui/widgets_basic.py', 42390), ('ui/widgets_pages.py', 44473), ('ui/widgets_dl.py', 46428), ('ui/widgets_steam.py', 46520), ('bigscreen/big_shelf.py', 46678), ('ui/screen_overlay.py', 46996), ('ui/web_portal.py', 47855), ('ui/main_window.py', 47906), ('bigscreen/main_bigscreen.py', 48260), ('ui/main_library.py', 48402), ('ui/main_lib_owned.py', 49230), ('ui/main_game_page.py', 49274), ('ui/main_game_sections.py', 49955), ('ui/main_game_layouts.py', 50254), ('ui/main_game_settings.py', 50469), ('ui/main_game_quality.py', 50580), ('ui/main_operations.py', 50745), ('ui/main_downloads.py', 52112), ('ui/main_dl_library.py', 52826), ('ui/main_dl_app.py', 53009), ('ui/main_game_update.py', 53096), ('ui/main_play.py', 53349), ('ui/main_steam.py', 54325), ('ui/main_steam_settings.py', 54475), ('ui/main_steam_card.py', 54694), ('ui/main_steam_chat.py', 55088), ('ui/main_steam_exit.py', 55173), ('ui/main_steam_game.py', 55210), ('ui/launch_panel.py', 55530), ('ui/main_screen.py', 55619), ('update/main_update.py', 56300), ('ui/main_accounts_media.py', 56428), ('ui/main_stores.py', 57214), ('ui/main_shops.py', 58473), ('ui/main_shop_game.py', 58962), ('ui/install_dialog.py', 59141), ('ui/main_web.py', 59414), ('ui/main_pages.py', 59683), ('ui/main_dialogs.py', 60805), ('ui/main_settings_extra.py', 60851), ('ui/main_nav.py', 61415), ('ui/main_jobs.py', 61666), ('ui/main_editor.py', 62476), ('ui/main_shared.py', 62854), ('bigscreen/gamepad.py', 63169), ('ui/qt_run.py', 64397), ('update/runtime_update.py', 64579), ('update/web_helper.py', 64886), ('update/steam_chat.py', 65425), ('update/sync.py', 65613), ('library/shared_library.py', 65843), ('update/icons.py', 66259), ('update/launch.py', 66721)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

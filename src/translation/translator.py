@@ -619,6 +619,8 @@ def unwrap_emph(src):
 
 
 class Translator:
+    local_short = True  # كلمات القوائم القصيرة للنموذج المحلي إن وُجد (_local_short). أثناء اللعب: False
+
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
         g, soft = [], {}
@@ -967,7 +969,7 @@ class Translator:
             seen[0] = d
             if progress:
                 progress(d, total)
-        local = self._local_short(texts, stop, part) if self.kind in ("google", "ms", "ms_free") else {}
+        local = self._local_short(texts, stop, part) if self.local_short and self.kind in ("google", "ms", "ms_free") else {}
         rest = [t for t in texts if t not in local]
         base = min(seen[0], total - 1)  # ما رفضناه من المحلي يعود للخدمة: النسبة تبطئ ولا ترجع للخلف
         res, errs = self._translate_core(rest, progress and (

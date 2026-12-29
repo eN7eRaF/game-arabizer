@@ -456,6 +456,7 @@ class LiveServer:
         self.new = {}  # ما تُرجم هنا ولم يُحفظ بعد: نضيفه إلى الملف ولا نكتب نسختنا كلها فوقه
         self.mem_sig = None
         self.lock = threading.Lock()
+        self.reload_lock = threading.Lock()
         self.reload()
         self.count = 0
         self.httpd = None
@@ -502,6 +503,7 @@ class LiveServer:
             if not skip_primary:
                 try:
                     tr0 = self.get_translator()
+                    tr0.local_short = False  # النموذج المحلي يأخذ ذاكرة اللعبة (4 غ.ب) ويؤخّر بقية الشاشة
                     res, errs = tr0.translate(texts)
                     if errs and not res:
                         err = errs[0][1]
@@ -516,6 +518,7 @@ class LiveServer:
                 try:
                     alt = Translator("google", source_lang=getattr(tr0, "source_lang", "auto") or "auto",
                                      glossary=list(getattr(tr0, "glossary", []) or []))
+                    alt.local_short = False
                     r2, _e2 = alt.translate(left)
                     res = dict(res)
                     res.update({k: v for k, v in r2.items() if v})
@@ -538,15 +541,19 @@ class LiveServer:
                     ev.set()
 
     def reload(self):
-        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً."""
-        try:
-            st = os.stat(self.mem_path)
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return
-        if sig == self.mem_sig:
-            return
-        d = _live_memory()
+        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً.
+        الملف كبير (17 م.ب عند المستخدم) وقراءته توقف بقية البرنامج: طلبات متزامنة تكفيها قراءة واحدة."""
+        with self.reload_lock:
+            try:
+                st = os.stat(self.mem_path)
+                sig = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return
+            if sig == self.mem_sig:
+                return
+            self._merge(_live_memory(), sig)
+
+    def _merge(self, d, sig):
         with self.lock:
             self.mem_sig = sig
             self.memory.update(d)
@@ -661,7 +668,10 @@ class LiveServer:
         with self.lock:
             new, self.new = self.new, {}
         try:
-            live_memory_add(new)
+            with self.reload_lock:
+                got = live_memory_add(new)
+                if got:
+                    self._merge(*got)  # حفظنا نحن: لا حاجة لقراءة الملف كله ثانية
         except Exception as ex:  # noqa
             print("live_memory:", ex)
             with self.lock:

@@ -440,11 +440,25 @@ def oodle_decompressor(pak_path):
     return _OODLE[dll]
 
 
+def pak_codec(path, info, e):
+    """(نوع ضغط الملف أو ""، أداة فك Oodle أو None). يرمي ValueError بالسبب إن كان الملف لا يُقرأ على هذا الجهاز."""
+    if e["enc"]:
+        raise ValueError("الملف مشفّر داخل الأرشيف")
+    if not e["cm"]:
+        return "", None
+    name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
+    if info["ver"] < 8:
+        name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
+    kind = name.lower()
+    if kind not in ("zlib", "gzip", "oodle"):
+        raise ValueError("ضغط %s غير مدعوم" % name)
+    return kind, oodle_decompressor(path) if kind == "oodle" else None
+
+
 def pak_read(path, info, e):
     """يقرأ ملفاً من الأرشيف: غير مضغوط، أو zlib/gzip، أو Oodle (بمكتبة اللعبة نفسها على ويندوز)."""
     import zlib
-    if e["enc"]:
-        raise ValueError("الملف مشفّر داخل الأرشيف")
+    kind, oodle = pak_codec(path, info, e)
     ver = info["ver"]
     hdr = 8 + 8 + 8 + 4 + (8 if ver == 1 else 0) + 20 + ((4 + 16 * len(e["blocks"])) if (e["cm"] and ver >= 3) else 0) + \
         (5 if ver >= 3 else 0)
@@ -452,13 +466,6 @@ def pak_read(path, info, e):
         if not e["cm"]:
             fh.seek(e["off"] + hdr)
             return fh.read(e["usize"])
-        name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
-        if ver < 8:
-            name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
-        kind = name.lower()
-        if kind not in ("zlib", "gzip", "oodle"):
-            raise ValueError("ضغط %s غير مدعوم" % name)
-        oodle = oodle_decompressor(path) if kind == "oodle" else None
         bsz = e.get("bsz") or e["usize"]
         out = b""
         nb = len(e["blocks"])
@@ -791,6 +798,29 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     return out
 
 
+def ue_usable_locres(pk, info, locs, work):
+    """(ملفات النصوص التي تُقرأ على هذا الجهاز، سبب تركها). القائمة فارغة إن لم يكن في ملفات اللعبة نفسها نص: ملفات
+    المحرك (Engine/…) رسائل داخلية لا يراها اللاعب، ولعبة نصوصها في مكان آخر تُعرَّب أثناء اللعب.
+    DRAGON QUEST VII: ‏Game.locres فارغ ونصوصها في ‎.ucas‎، وملفات المحرك بضغط Oodle كانت توقف التعريب."""
+    ok, why, has_text = [], "", False
+    for n in locs:
+        dst = os.path.join(work, *n.split("/"))
+        own = not _ue_full_name(info.get("mount"), n).startswith("Engine/")
+        try:
+            if os.path.isfile(dst) and os.path.getsize(dst):  # استُخرج من قبل: engine_pre_prepare يستعمله كما هو
+                with open(dst, "rb") as f:
+                    data = f.read() if own and not has_text else b""
+            else:
+                pak_codec(pk, info, info["files"][n])
+                data = pak_read(pk, info, info["files"][n]) if own and not has_text else b""
+            has_text = has_text or bool(own and data and any(t.strip() for t in locres_parse(data)[2]))
+            ok.append(n)
+        except Exception as ex:  # noqa — ملف واحد لا يُقرأ لا يوقف البقية
+            if own:
+                why = str(ex)
+    return (ok, "") if has_text else ([], why or "ملفات ‎.locres‎ في هذه اللعبة فارغة؛ نصوصها في مكان آخر من ملفاتها.")
+
+
 def detect_unreal_pak(f, names):
     """لعبة Unreal: نبحث في ‎*/Content/Paks/*.pak‎ عن ملفات الترجمة ‎.locres‎ (لغة المصدر، غالباً en)."""
     paks = []
@@ -803,6 +833,7 @@ def detect_unreal_pak(f, names):
     if not paks:
         return None
     note, best = "", None
+    work = os.path.join(f, "_arabizer_work", "unreal")
     for pk in sorted(paks, key=os.path.getsize):
         try:
             info = pak_open(pk)
@@ -818,13 +849,15 @@ def detect_unreal_pak(f, names):
             cul = parts[-2].lower() if len(parts) >= 2 else ""
             by.setdefault(cul, []).append(n)
         cul = "en" if "en" in by else next((c for c in by if c.startswith("en")), sorted(by)[0])
-        best = (pk, info, by[cul], cul)
-        break
+        use, why = ue_usable_locres(pk, info, by[cul], work)
+        if use:
+            best = (pk, info, use, cul)
+            break
+        note = why
     if not best:
         return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0], "root": f, "files": [],
                 "note": note or "لم أجد ملفات ترجمة ‎(.locres)‎ في أرشيفات اللعبة؛ نصوصها مكتوبة داخل ملفاتها مباشرة."}
     pk, info, locs, cul = best
-    work = os.path.join(f, "_arabizer_work", "unreal")
     return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0] + " (‎.locres‎ — %s)" % cul, "root": f,
             "files": [os.path.join(work, *n.split("/")) for n in locs], "note": "",
             "ue_pak": pk, "ue_locres": locs, "work": work, "ue_mount": info["mount"]}

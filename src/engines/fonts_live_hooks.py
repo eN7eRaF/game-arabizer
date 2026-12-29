@@ -1036,6 +1036,7 @@ end
 -- ar.tsv يكبر بالترجمة المسبقة إلى آلاف الأسطر: يُقرأ منه ما أُضيف فقط. حين يعيد البرنامج كتابته (المحرر،
 -- الإصلاح) يغيّر ar.rev فيُقرأ كله من جديد.
 local tsvRev, reloaded = nil, false
+local LEAD, LEAD_KEY, starts = 8, 20, {}
 local function loadTsv()
     local rev = ""
     local r = io.open(DIR .. "/ar.rev", "rb")
@@ -1054,7 +1055,14 @@ local function loadTsv()
     for line in data:sub(1, last):gmatch("[^\n]+") do
         local a, b = line:match("^(.-)\t(.*)$")
         if a and b then
-            cache[(a:gsub("\\(.)", UNESC))] = (b:gsub("\r$", ""):gsub("\\(.)", UNESC))
+            a = a:gsub("\\(.)", UNESC)
+            if cache[a] == nil and #a >= LEAD_KEY then -- فهرس الجمل ببدايتها (انظر lead)
+                local h = a:sub(1, LEAD)
+                local l = starts[h]
+                if not l then l = {} starts[h] = l end
+                l[#l + 1] = a
+            end
+            cache[a] = b:gsub("\r$", ""):gsub("\\(.)", UNESC)
         end
     end
     seen, nseen, reloaded = {}, 0, true
@@ -1070,11 +1078,29 @@ local function ask(s)
     end
 end
 
+local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+local function known(s) return cache[s] or cache[trim(s)] end
 local function tr(s)
-    local t = cache[s]
+    local t = known(s)
     if t then return t end
-    ask(s)
+    ask(trim(s))
     return nil
+end
+-- الجملة المحفوظة التي s بدايتها، إن لم يكن غيرها. البدايات المحفوظة من قبل (مراحل كتابة الجملة نفسها) ليست غيرها.
+local function lead(s)
+    local l = #s >= LEAD and s:find("%s") and starts[s:sub(1, LEAD)]
+    if not l then return nil end
+    local best = nil
+    for _, a in ipairs(l) do
+        if a:sub(1, #s) == s and cache[a] ~= a then
+            if best == nil or a:sub(1, #best) == best then
+                best = a
+            elseif best:sub(1, #a) ~= a then
+                return nil
+            end
+        end
+    end
+    return best
 end
 
 local function cls(o)
@@ -1141,7 +1167,111 @@ end
 -- (أسطرها مفصولة بـ \v)، تُترجم جملةً، ويوزَّع العربي على الصفوف نفسها. صفوف القوائم (كلمة أو جملة تامة في كل
 -- صف) تبقى كل صف وحده كما كانت.
 local ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+local clock = 0 -- وقت المراجعة الجارية
+local HOT_FOR, hot, nhot = 3, {}, 0 -- عناصر تُراجَع كل بضعة أجزاء من الألف (انظر pass)
+local function heat(w, k)
+    if not hot[k] then nhot = nhot + 1 end
+    hot[k] = { w, clock + HOT_FOR }
+end
+
+-- اللعبة تكتب الحوار حرفاً حرفاً: كل مرحلة بداية للتي بعدها لا نص مستقل. النص الجديد لا يُطلب إلا بعد أن يثبت، وما يُكتب
+-- الآن لا يُترجم (ولو كان محفوظاً: «tel» بداية «tell» وليست «هاتف») حتى يكتمل. الوقفة عند علامة نهاية الجملة أقصر.
+local ASK, DONE, PAUSE, TYPED_FOR = 0.15, 0.45, 2, 60
+local typing, pend, npend, changed = {}, {}, 0, {}
+local passes = 0
+-- متى كتبت اللعبة في القطعة نصاً آخر لا بقية ما فيها: صفحة أو رسالة جديدة
+local replaced = {}
+local function rewrote(k, old, s)
+    if old and old ~= "" and s:sub(1, #old) ~= old then replaced[k] = clock end
+end
+local growth = {} -- الكتابة حرفاً حرفاً: زيادتان صغيرتان متتاليتان. زيادة واحدة قد تكون بنداً آخر («Herb» ثم «Herbs»)
+local function grew(k, old, s)
+    local g = growth[k]
+    if not (old and #s > #old and #s - #old <= 4 and old ~= "" and s:sub(1, #old) == old) then
+        growth[k] = nil
+        return false
+    end
+    local n = g and clock - g[2] < 0.5 and g[1] + 1 or 1
+    growth[k] = { n, clock }
+    return n >= 2
+end
+local function ended(s)
+    local n
+    repeat -- علامة الاقتباس بعد اسم («as ‘favourites’») ليست نهاية جملة: ما قبلها يقرر
+        n = #s
+        s = s:gsub("[%s\"')]+$", "")
+        local c3 = s:sub(-3)
+        if c3 == "”" or c3 == "’" then s = s:sub(1, -4) end
+    until #s == n
+    local c, c3 = s:sub(-1), s:sub(-3)
+    return c == "." or c == "!" or c == "?" or c == ":" or c3 == "…" or c3 == "♪"
+end
+
+-- كيف وضعت اللعبة نصوصها: أول نص من كل ترتيب (سلسلة آبائه) يُكتب في layout.txt قبل أن نغيّره. يدخل تقرير المشكلة،
+-- فتُعرف منه المحاذاة التي تتوقعها اللعبة («المقدمة أقرب لليسار») بلا إضافة أخرى. مرة لكل ترتيب، وبحد أقصى، لما يظهر على
+-- الشاشة فقط (اللعبة تحمّل قوائم كثيرة مخفية)، وللجمل المقطّعة حصتها.
+local shapes, nshapes, walks, LAYOUT = {}, { 0, 0 }, 0, DIR .. "/layout.txt"
+do
+    local f = io.open(LAYOUT, "wb") -- لكل تشغيل ملفه
+    if f then f:close() end
+end
+local function layout(w, s, kind)
+    if nshapes[kind] >= 60 or walks >= 3000 then return end -- لا تأخذ من وقت اللعبة
+    walks = walks + 1
+    local out, key, p = {}, {}, w
+    for d = 1, 14 do
+        if d > 1 and not p:IsVisible() then return end
+        local c, a = cls(p), {}
+        local function add(name, f)
+            local v = num(f)
+            if v then a[#a + 1] = name .. "=" .. string.format("%g", v) end
+        end
+        if d == 1 then add("just", function() return p.Justification end) end
+        add("w", function() return p:GetDesiredSize().X end)
+        add("box", function() return p.WidthOverride end)
+        local sl = p.Slot
+        if sl and sl:IsValid() then
+            local sc = cls(sl)
+            a[#a + 1] = sc
+            if sc == "CanvasPanelSlot" then
+                add("min", function() return sl.LayoutData.Anchors.Minimum.X end)
+                add("max", function() return sl.LayoutData.Anchors.Maximum.X end)
+                add("align", function() return sl.LayoutData.Alignment.X end)
+                add("left", function() return sl.LayoutData.Offsets.Left end)
+                add("right", function() return sl.LayoutData.Offsets.Right end)
+                a[#a + 1] = "auto=" .. tostring(sl.bAutoSize)
+            else
+                add("ha", function() return sl.HorizontalAlignment end)
+                add("left", function() return sl.Padding.Left end)
+                add("right", function() return sl.Padding.Right end)
+            end
+        end
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if q and q:IsValid() then
+            local i, n = num(function() return q:GetChildIndex(p) end), num(function() return q:GetChildrenCount() end)
+            a[#a + 1] = string.format("%g/%g", i or -1, n or -1)
+        else
+            q = nil
+            pcall(function() q = p:GetOuter():GetOuter() end)
+            if q and not q:IsValid() then q = nil end
+        end
+        out[d], key[d] = c .. "(" .. table.concat(a, " ") .. ")", c
+        if not q or c == "" then break end
+        p = q
+    end
+    key = table.concat(key, "<")
+    if shapes[key] then return end
+    shapes[key], nshapes[kind] = true, nshapes[kind] + 1
+    local f = io.open(LAYOUT, "ab")
+    if f then
+        f:write((s:sub(1, 60):gsub("[\\\n\t\r\v]", ESC)) .. "\t" .. table.concat(out, " < ") .. "\n")
+        f:close()
+    end
+end
+
 local function put(w, k, t)
+    if ours[k] == nil and src[k] and src[k] ~= "" then pcall(layout, w, src[k], 1) end
     w:SetText(FText(t))
     ours[k], seen[k] = t, t
     pcall(widen, w, k)
@@ -1151,20 +1281,23 @@ end
 local function continues(s)
     s = s:gsub("%s+$", "")
     local _, spaces = s:gsub(" ", "")
-    if #s < 40 or spaces < 4 then return false end
-    local c, c3 = s:sub(-1), s:sub(-3)
-    if c == "." or c == "!" or c == "?" or c == '"' or c == "'" or c == ")" or c == ":" then return false end
-    return not (c3 == "…" or c3 == "♪" or c3 == "”" or c3 == "’")
+    return #s >= 40 and spaces >= 4 and not ended(s)
 end
--- صف العنصر في عموده: {العمود، الصف} إن كان النص وحده في صفه، وإلا false
+-- مكان العنصر في عموده: { العمود، الصف، السطر المقطّع إن كان النص قطعة منه }، وإلا false. السطر المقطّع
+-- (DRAGON QUEST VII) صندوق أفقي (HorizontalBox) فيه نصوص متجاورة، واللعبة تقسم الجملة عليها ولو وسط الكلمة.
 local function rowInfo(w)
-    local p = w
+    local p, line = w, nil
     for _ = 1, 6 do
         local q = nil
         pcall(function() q = p:GetParent() end)
         if q and q:IsValid() then
-            if cls(q):find("VerticalBox") then return { q, p } end
-            if (num(function() return q:GetChildrenCount() end) or 1) > 1 then return false end
+            local c = cls(q)
+            if c:find("VerticalBox") then return { q, p, line } end
+            if p == w and c == "HorizontalBox" then -- قد تُضاف بقية القطع إليه أثناء الكتابة
+                line = q
+            elseif (num(function() return q:GetChildrenCount() end) or 1) > 1 then
+                return false
+            end
         else
             pcall(function() q = p:GetOuter():GetOuter() end) -- جذر شجرة واجهة: الواجهة المالكة ثم أبوها
             if not q or not q:IsValid() then return false end
@@ -1172,6 +1305,50 @@ local function rowInfo(w)
         p = q
     end
     return false
+end
+local function placed(w, r) -- هل ما زال في المكان الذي عرفناه؟
+    local ok, v = pcall(function()
+        return r[1]:IsValid() and r[2]:IsValid() and r[1]:GetChildIndex(r[2]) >= 0
+            and (not r[3] or (r[3]:IsValid() and r[3]:GetChildIndex(w) >= 0))
+    end)
+    return ok and v
+end
+-- كائن جديد في عنوان كائن حُذف: ما عُرف عن القديم لا يخصه
+local function forget(k)
+    local r = rowOf[k]
+    if r then
+        local g = groups[r[4]]
+        if g then g.items[k] = nil end
+    end
+    if pend[k] then pend[k] = nil npend = npend - 1 end
+    seen[k], ours[k], src[k], rowOf[k], widened[k], typing[k], changed[k], growth[k] = nil, nil, nil, nil, nil, nil, nil, nil
+    replaced[k] = nil
+end
+
+-- نص مستقل: المحفوظ يظهر فوراً، والجديد يُطلب حين يثبت
+local function single(w, k, s, typed)
+    if not want(s) then return end
+    local t = not typed and known(s)
+    if t then
+        if t ~= s then put(w, k, t) end
+        return
+    end
+    if not pend[k] then npend = npend + 1 end
+    pend[k] = { w, s, clock + (typed and (ended(s) and DONE or PAUSE) or ASK) }
+end
+local function pending()
+    for k, x in pairs(pend) do
+        if clock >= x[3] then
+            pend[k] = nil
+            npend = npend - 1
+            typing[k] = nil
+            local w, s = x[1], x[2]
+            if src[k] == s and ours[k] ~= seen[k] and w:IsValid() and w:GetText():ToString() == s then
+                local t = tr(s)
+                if t and t ~= s then put(w, k, t) end
+            end
+        end
+    end
 end
 
 -- يعيد true إن كان نص العنصر غير ما تركناه عليه (اللعبة كتبته للتو)
@@ -1184,84 +1361,354 @@ local function fix(w)
     if seen[k] == nil then nseen = nseen + 1 end
     seen[k] = s
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
-    src[k] = s
-    local r = rowOf[k]
-    if r == nil then
+    local old, r = src[k], rowOf[k]
+    src[k], changed[k] = s, clock
+    rewrote(k, old, s)
+    if r and not placed(w, r) then -- اللعبة تعيد استعمال القطع في أسطر وصفحات أخرى
+        if groups[r[4]] then groups[r[4]].items[k] = nil end
+        r = nil
+    end
+    if r == nil or (r == false and old ~= s) then -- قد يكون أُضيف إلى عمود بعد أن رأيناه
         local okr, v = pcall(rowInfo, w)
         r = okr and v or false
         rowOf[k] = r
+        if r then r[4] = r[1]:GetAddress() end
     end
     if r then
-        local key = r[1]:GetAddress()
-        local g = groups[key]
+        local g = groups[r[4]]
         if not g then
-            g = { vb = r[1], items = {} }
-            groups[key] = g
+            g = { vb = r[1], items = {}, moved = {}, dim = {}, text = {} }
+            groups[r[4]] = g
         end
-        g.items[k] = { w, r[2] }
+        if grew(k, old, s) then g.typed = clock + TYPED_FOR end
+        g.items[k] = { w, r[2], r[3] }
+        g.next = 0
         if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
         return true
     end
-    if not want(s) then return true end
-    local t = tr(s)
-    if t and t ~= s then put(w, k, t) end
+    if grew(k, old, s) then typing[k] = true end
+    single(w, k, s, typing[k])
     return true
 end
 
-local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
-local function units(now)
-    for _, g in pairs(groups) do
-        if g.dirty then
-            local rows, n, sig = {}, 0, {}
-            for k, it in pairs(g.items) do
-                local w = it[1]
-                if not w:IsValid() then
-                    g.items[k] = nil
-                else
-                    local i = num(function() return g.vb:GetChildIndex(it[2]) end)
-                    local shown = true
-                    pcall(function() shown = w:IsVisible() ~= false end)
-                    if i and i >= 0 and shown then
-                        n = n + 1
-                        rows[n] = { i, w, k, src[k] or "" }
-                    end
-                end
+-- هل القطعتان المتجاورتان نص واحد مقطوع؟ المسافة في طرف إحداهما أو الكلمة المقسومة تدل على ذلك؛ «Attack» و«34»
+-- أو «Yes» و«No» في صف قائمة نصّان. يعيد (متصلتان، بيقين).
+local function glued(a, b)
+    local x, y = a:sub(-1), b:sub(1, 1)
+    local first = b:match("^%s*(.)") or ""
+    if x:find("%s") or y:find("%s") then return true, first:find("%l") ~= nil end
+    if x:find("%w") and y:find("%w") then
+        if y:find("%l") then return not b:find("^%l%d"), true end -- «Potion» و«x3»: اسم وعدد
+        return x:find("%d") ~= nil and y:find("%d") ~= nil, false
+    end
+    return true, false
+end
+-- سطر من قطعه (مرتبة): نصه كاملاً إن كانت جملة واحدة، وإلا nil
+local function lineText(parts, typed)
+    local s, sure, n = "", typed, 0
+    for _, c in ipairs(parts) do
+        if c[4] ~= "" then
+            if n > 0 then
+                local ok, yes = glued(s, c[4])
+                if not ok then return nil end
+                sure = sure or yes
             end
-            table.sort(rows, function(a, b) return a[1] < b[1] end)
-            for x = 1, n do sig[x] = rows[x][4] end
-            sig = table.concat(sig, "\n")
-            if sig ~= g.sig then g.sig, g.since = sig, now end
-            local settled, wait, i = now - g.since >= SETTLE, false, 1
-            while i <= n do
-                local j = i
-                if want(rows[i][4]) then
-                    while j < n and rows[j + 1][1] == rows[j][1] + 1 and continues(rows[j][4]) and want(rows[j + 1][4]) do
-                        j = j + 1
-                    end
-                    if (j > i or continues(rows[i][4])) and not settled then
-                        wait = true
-                    else
-                        local parts = {}
-                        for x = i, j do parts[#parts + 1] = rows[x][4] end
-                        local t = tr(table.concat(parts, "\v"))
-                        if t then
-                            local out, m = {}, 0
-                            for part in (t .. "\v"):gmatch("(.-)\v") do
-                                m = m + 1
-                                out[m] = part
-                            end
-                            for x = i, j do
-                                local r, y = rows[x], x - i + 1
-                                local tt = out[y] or ""
-                                if x == j and m > y then tt = table.concat(out, " ", y) end
-                                if seen[r[3]] ~= tt and not (j == i and tt == r[4]) then put(r[2], r[3], tt) end
-                            end
+            s, n = s .. c[4], n + 1
+        end
+    end
+    local _, spaces = s:gsub("%S%s+%S", "")
+    if n == 0 or not (sure or spaces >= 2) then return nil end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- السطر العربي يبدأ من يمين العمود، أو يتوسطه إن وسّطت اللعبة سطرها. اللعبة توسّط بحشوة يسار تحسبها من عرض الإنجليزي
+-- ((العرض - السطر) / 2)، فالعربي الأقصر يبقى أقرب لليسار (مقدمة DRAGON QUEST VII): الحشوة تُزال والمحاذاة توسّطه.
+-- الصف الذي حاذته اللعبة نفسها (وسط، يمين) أو أزاحته لغير التوسيط لا يُمس.
+local CENTER, RIGHT = 2, 3
+local function boxWidth(p) -- عرض أقرب صندوق ثابت العرض
+    for _ = 1, 6 do
+        local q = nil
+        pcall(function() q = p:GetParent() end)
+        if not q or not q:IsValid() then return nil end
+        local v = num(function() return q.WidthOverride end)
+        if v and v > 0 and q.bOverride_WidthOverride ~= false then return v end
+        p = q
+    end
+    return nil
+end
+local function align(g, row, s)
+    pcall(function()
+        local sl = row.Slot
+        if not sl or not sl:IsValid() or cls(sl) ~= "VerticalBoxSlot" then return end
+        local a, ha = row:GetAddress(), num(function() return sl.HorizontalAlignment end)
+        local m = g.moved[a]
+        if not m and ha ~= 0 and ha ~= 1 then return end
+        local left, to = num(function() return sl.Padding.Left end) or 0, RIGHT
+        if left > 0 then
+            local box, w = boxWidth(g.vb), num(function() return row:GetDesiredSize().X end)
+            if not box or not w or math.abs(left - (box - w) / 2) > box * 0.03 then return end
+            g.centre = true
+        elseif (num(function() return g.vb.Slot.LayoutData.Offsets.Left end) or 0) > 0 then
+            return
+        end
+        if g.centre then to = CENTER end
+        if not m then m = { ha } g.moved[a] = m end
+        if left > 0 then
+            local d = sl.Padding
+            m[2], m[3] = { Left = left, Top = d.Top, Right = d.Right, Bottom = d.Bottom }, s
+            sl:SetPadding({ Left = 0, Top = d.Top, Right = d.Right, Bottom = d.Bottom })
+        end
+        if ha ~= to then sl:SetHorizontalAlignment(to) end
+    end)
+end
+local function unalign(g, row, s)
+    local a = row:GetAddress()
+    local m = g.moved[a]
+    if not m then return end
+    g.moved[a] = nil
+    pcall(function()
+        row.Slot:SetHorizontalAlignment(m[1])
+        if m[2] and m[3] == s and row.Slot.Padding.Left == 0 then row.Slot:SetPadding(m[2]) end
+    end)
+end
+-- الجملة تُكتب الآن وعربيها محفوظ: السطر شفاف حتى تكتمل، فلا يظهر الإنجليزي ثم العربي. الشفافية وحدها: إخفاء القطع أو نقل
+-- النص بينها يختلط بما تخفيه اللعبة وتعيد استعماله. لا تطول: units تعود للسطر حين ينتهي وقته
+local function dim(g, row, on)
+    local a = row:GetAddress()
+    if on and not g.dim[a] then
+        local o = num(function() return row.RenderOpacity end) or 1
+        g.dim[a] = o
+        row:SetRenderOpacity(0)
+    elseif not on and g.dim[a] then
+        row:SetRenderOpacity(g.dim[a])
+        g.dim[a] = nil
+    end
+end
+
+-- مكان النص الفارغ مسافة لا فراغ: حين تفرغه اللعبة لرسالة جديدة نعرف أنها كتبته، فلا يبقى أصله القديم في الجملة
+local BLANK = " "
+local STALE = 1
+local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
+
+-- الأصل الذي كتبته اللعبة في العنصر الآن: يُقرأ من العنصر نفسه، إلا ما كتبناه نحن
+local function original(w, k)
+    local t = w:GetText():ToString()
+    if ours[k] == t and src[k] then return src[k] end
+    if src[k] ~= t then
+        rewrote(k, src[k], t)
+        src[k], changed[k] = t, clock
+    end
+    seen[k] = t
+    return t
+end
+-- صفوف العمود مرتبة: { الترتيب، قطعه { ترتيبها، العنصر، عنوانه، أصله، صفه }، نص الصف، مقطّع؟ }. قطع السطر المقطّع تُقرأ من
+-- اللعبة كل مرة: تُضاف وتُخفى ويُعاد استعمالها بين الصفحات، فما عُرف عنها قبل قليل قد لا يصح.
+local function groupRows(g, ga)
+    local rows, n, sig, boxes = {}, 0, {}, {}
+    for k, it in pairs(g.items) do
+        local w, row, line = it[1], it[2], it[3]
+        if not w:IsValid() or not placed(w, { g.vb, row, line }) then
+            g.items[k] = nil
+            if rowOf[k] and rowOf[k][4] == ga then rowOf[k], seen[k] = nil, nil end
+        elseif row:IsVisible() ~= false then
+            local a = row:GetAddress()
+            if line then
+                boxes[a] = it
+            elseif w:IsVisible() ~= false then
+                n = n + 1
+                rows[n] = { g.vb:GetChildIndex(row), { { 0, w, k, original(w, k), row } }, nil, false }
+            end
+        end
+    end
+    for _, it in pairs(boxes) do
+        local row, line, parts = it[2], it[3], {}
+        for i = 0, line:GetChildrenCount() - 1 do
+            local c = line:GetChildAt(i)
+            if c:IsValid() and c:IsVisible() ~= false and cls(c):find("TextBlock$") then
+                local k = c:GetAddress()
+                parts[#parts + 1] = { i, c, k, original(c, k), row }
+                g.items[k] = { c, row, line }
+                rowOf[k] = { g.vb, row, line, ga }
+            end
+        end
+        -- صفحة جديدة كُتبت في أول السطر، والقطع بعدها من القديمة حتى تخفيها اللعبة: ما وضعنا عربيه منها لا يُعدّ من السطر،
+        -- وغيره قد يكون نصاً صحيحاً تكرر فيُنتظر. بعد ثانية بلا إخفاء هي من الصفحة.
+        local cut, late = -100, nil
+        for _, c in ipairs(parts) do
+            local k = c[3]
+            if c[4] ~= "" and (changed[k] or 0) < cut and clock - cut < STALE then
+                late = cut + STALE
+                if ours[k] == seen[k] then c[4] = "" else g.doubt = clock end
+            end
+            cut = math.max(cut, replaced[k] or -100)
+        end
+        if #parts > 0 then
+            n = n + 1
+            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true, late }
+        end
+    end
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    for x = 1, n do
+        local r, t = rows[x], {}
+        for y, c in ipairs(r[2]) do t[y] = c[4] end
+        sig[x] = table.concat(t, "\t")
+        -- الكتابة تُعرف من السطر كله: حرفها ينتقل من قطعة إلى قطعة
+        local whole, key = table.concat(t), r[2][1][5]:GetAddress()
+        if g.text[key] ~= whole then
+            if grew(key, g.text[key], whole) then g.typed = clock + TYPED_FOR end
+            g.text[key] = whole
+        end
+    end
+    local typed = g.typed and clock < g.typed
+    for x = 1, n do
+        local r = rows[x]
+        if r[4] then r[3] = lineText(r[2], typed) else r[3] = r[2][1][4] end
+    end
+    return rows, n, table.concat(sig, "\n"), typed
+end
+
+-- الجملة اكتملت: عربي السطر في أول قطعة فيها نص، والبقية فارغة
+local function putRow(g, r, t)
+    local first, row = true, r[2][1][5]
+    if r[4] then
+        pcall(layout, r[2][1][2], r[3], 2) -- كما وضعته اللعبة، قبل أن نغيّره
+        align(g, row, r[3])
+    end
+    for _, c in ipairs(r[2]) do
+        local x = c[4] ~= "" and BLANK or ""
+        if first and (c[4] ~= "" or not r[4]) then first, x = false, t ~= "" and t or BLANK end
+        if seen[c[3]] ~= x then put(c[2], c[3], x) end
+    end
+    dim(g, row, false)
+end
+
+-- نص لم يُترجم: السطر المقطّع يعود كما كتبته اللعبة
+local function englishRow(g, r, hide)
+    if not r[4] then return end
+    local row = r[2][1][5]
+    for _, c in ipairs(r[2]) do
+        if seen[c[3]] ~= c[4] or c[2]:GetText():ToString() ~= c[4] then put(c[2], c[3], c[4]) end
+    end
+    unalign(g, row, r[3])
+    dim(g, row, hide)
+end
+
+local function lines(t, from, to) -- عربي الفقرة على أسطرها: ما زاد يُضم إلى الأخير
+    local out, m = {}, 0
+    for part in (t .. "\v"):gmatch("(.-)\v") do
+        m = m + 1
+        out[m] = part
+    end
+    return function(x)
+        local y = x - from + 1
+        return x == to and m > y and table.concat(out, " ", y) or out[y] or ""
+    end
+end
+
+local function units(now)
+    for ga, g in pairs(groups) do
+        if g.dirty and now >= (g.next or 0) then
+            if not g.vb:IsValid() then
+                g.dirty, groups[ga], ndirty = false, nil, ndirty - 1
+                for k in pairs(g.items) do rowOf[k], seen[k] = nil, nil end
+            else
+                local rows, n, sig, typed = groupRows(g, ga)
+                if sig ~= g.sig then g.sig, g.since, g.pass = sig, now, passes end
+                local age, due, i, last = now - g.since, nil, 1, 0
+                for x = 1, n do
+                    for _, c in ipairs(rows[x][2]) do if c[4] ~= "" then last = x end end
+                end
+                for x = 1, n do
+                    if rows[x][5] then due = math.min(due or math.huge, rows[x][5]) end
+                end
+                local function hold(t, new) -- لم يحن وقته بعد: متى نعود؟
+                    -- النص الجديد يثبت مراجعتين أيضاً: توقُّف اللعبة لحظة تحميل ليس ثباتاً
+                    if age >= t and not (new and passes - g.pass < 2) then return false end
+                    due = math.min(due or math.huge, g.since + t)
+                    return true
+                end
+                -- هل السطر التالي بقية هذا؟ ما يُكتب حرفاً حرفاً حوار، والسطر الذي يبدأ بحرف صغير بقية ما قبله
+                local function open(a, b)
+                    if ended(a) then return false end
+                    local _, spaces = a:gsub(" ", "")
+                    return typed or continues(a) or (spaces >= 3 and b:find("^%l") ~= nil)
+                end
+                -- نص السطر التالي إن كان بقية هذا. كلمة وحدها («you.»، «I?») لا تُترجم نصاً مستقلاً (want)، لكنها هنا آخر الجملة
+                local function rest(j)
+                    local a, b = rows[j], rows[j + 1]
+                    if not b or b[1] - a[1] > 2 then return nil end
+                    local s = b[3]
+                    if not s and b[4] then s = lineText(b[2], true) end -- «equipment» و«.»: السطر المفتوح قبلها يؤكد أنها جملة
+                    if not s or not open(a[3], s) then return nil end
+                    local word = s:find(typed and "%w" or "^%l") and not s:find("[\128-\255]")
+                    return (want(s) or word) and s or nil
+                end
+                -- ما على الصف كله عربيّنا، ولم تكتب اللعبة فيه شيئاً بعده
+                local function left(r)
+                    local any = false
+                    for _, c in ipairs(r[2]) do
+                        if c[4] ~= "" then
+                            if ours[c[3]] ~= seen[c[3]] or ours[c[3]] == c[4] then return false end
+                            any = true
                         end
                     end
+                    return any
                 end
-                i = j + 1
+                while i <= n do
+                    local j, r = i, rows[i]
+                    if r[3] == nil and left(r) then
+                        -- بقية صفحة تُرجمت: تبقى كما هي
+                    elseif r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
+                        englishRow(g, r)
+                        for _, c in ipairs(r[2]) do
+                            if seen[c[3]] == c[4] then single(c[2], c[3], c[4], typed) end
+                        end
+                    elseif want(r[3]) then
+                        local more = rest(j)
+                        while more do
+                            j = j + 1
+                            rows[j][3] = more
+                            more = rest(j)
+                        end
+                        local parts = {}
+                        for x = i, j do parts[#parts + 1] = rows[x][3] end
+                        local s, wait = table.concat(parts, "\v"), 0
+                        if typed and j == last then
+                            wait = ended(s) and DONE or PAUSE
+                        elseif not typed and (j > i or continues(r[3])) then
+                            wait = SETTLE
+                        end
+                        local t, a = known(s), nil
+                        if typed then
+                            a = lead(s)
+                            if a == s then wait = 0 end -- محفوظة، ولا جملة أطول تبدأ بها: اكتملت
+                        end
+                        local old = t == nil
+                        for x = i, j do old = old and left(rows[x]) end
+                        if not t and g.doubt == clock then wait = math.max(wait, DONE) end
+                        if old then
+                            -- بقية صفحة تُرجمت وأُخفي أولها أو آخرها: ليست نصاً جديداً
+                        elseif hold(t and wait or math.max(wait, ASK), not t) then
+                            for x = i, j do englishRow(g, rows[x], a) end
+                        else
+                            t = tr(s)
+                            local at = t and t ~= s and lines(t, i, j)
+                            for x = i, j do
+                                if at then putRow(g, rows[x], at(x)) else englishRow(g, rows[x]) end
+                            end
+                        end
+                    else
+                        englishRow(g, r)
+                    end
+                    i = j + 1
+                end
+                if due then
+                    g.next = due
+                else
+                    g.dirty = false
+                    ndirty = ndirty - 1
+                end
             end
-            if not wait then g.dirty = false ndirty = ndirty - 1 end
         end
     end
 end
@@ -1272,7 +1719,6 @@ end
 -- نصوصها مع كل حركة) يُراجَع كل بضعة أجزاء من الألف، فلا يظهر الأصل ثم العربي.
 local CLASSES = { "TextBlock", "RichTextBlock" }
 local list, nlist, known = {}, 0, {}
-local hot, nhot = {}, 0
 local function refresh()
     local l, n, have = {}, 0, {}
     for _, c in ipairs(CLASSES) do
@@ -1288,25 +1734,29 @@ local function refresh()
     if nseen > 50000 then
         seen, nseen, widened = {}, 0, {}
         ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
+        typing, pend, npend, changed, growth, replaced = {}, {}, 0, {}, {}, {}
     end
 end
 for _, c in ipairs(CLASSES) do
     pcall(function()
         NotifyOnNewObject("/Script/UMG." .. c, function(o)
             local k = o:GetAddress()
+            forget(k)
             if not known[k] then known[k] = true nlist = nlist + 1 list[nlist] = o end
         end)
     end)
 end
 
-local HOT_FOR, FULL_EVERY, FIND_EVERY = 3, 0.1, 5
+local FULL_EVERY, FIND_EVERY = 0.1, 5
 local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
+    clock, passes = t0, passes + 1
     if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
     if reloaded then -- ترجمات جديدة وصلت: الفقرات تُعاد من أصلها
         reloaded = false
         for _, g in pairs(groups) do
+            g.next = 0
             if not g.dirty then g.dirty = true ndirty = ndirty + 1 end
         end
     end
@@ -1316,11 +1766,7 @@ local function pass()
         for i = 1, nlist do
             local w = list[i]
             local ok, changed = pcall(fix, w)
-            if ok and changed then
-                local k = w:GetAddress()
-                if not hot[k] then nhot = nhot + 1 end
-                hot[k] = { w, t0 + HOT_FOR }
-            end
+            if ok and changed then heat(w, w:GetAddress()) end
         end
         -- المراجعة الكاملة لا تأخذ أكثر من نحو 5% من وقت اللعبة مهما كثرت العناصر أو بطؤ الجهاز
         fullGap = math.max(FULL_EVERY, (os.clock() - t0) * 20)
@@ -1335,6 +1781,7 @@ local function pass()
             end
         end
     end
+    if npend > 0 then pcall(pending) end
     if ndirty > 0 then pcall(units, t0) end
 end
 
@@ -1899,6 +2346,10 @@ def ue_live_crash_guard(root, log=lambda m: None):
             except OSError:
                 pass
         runs += ue_crash_reporter_runs(root, since)
+        if not runs:  # UE4SS نفسها انهارت: تكتب crash_….dmp بجانبها، وقد لا تُغلق اللعبة ولا يظهر تقرير أعطال
+            for fp in glob.glob(os.path.join(glob.escape(d), "crash_*.dmp")):
+                if os.path.getmtime(fp) > since:
+                    runs.append({"launch": None, "crash": os.path.getmtime(fp), "gpu": False, "next": None})
         if stopped:  # ما بعد الإيقاف تشغيلات بلا الإضافة: ليست دليلاً عليها ولا لها
             runs = [r for r in runs if (r["launch"] or r["crash"] or 0) <= stopped]
         mod_dir = os.path.dirname(os.path.dirname(lua))
@@ -1946,12 +2397,14 @@ def install_unreal_live(info, log=print):
     """يثبّت UE4SS (إن لم يكن مثبتاً) وإضافة ArabizerLive في نسخة ويندوز من لعبة Unreal. يعيد True إن نجح."""
     root = info["root"]
     e = lib_get(root) or {}
-    if e.get("ue4ss_crash") and e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off"):
+    fresh = e.get("ue4ss_profile") != UE4SS_PROFILE_VER and not e.get("ue4ss_off")
+    if fresh and e.get("ue4ss_crash"):
         # توقفت بإعداد أقدم مما نضبطه الآن (خطاف LoadMap، جدول الدوال): محاولة واحدة بالإعداد الجديد.
         # ue4ss_profile يُكتب بعد التثبيت، فتوقف جديد يوقفها نهائياً كما كان. ما أوقفه اللاعب بيده (ue4ss_off) يبقى.
         lib_set(root, ue4ss_crash=None)
         log("Unreal: إضافة الترجمة أوقفت هذه اللعبة بإعداد أقدم — تُجرَّب مرة أخرى بالإعداد الجديد")
-    ue_live_crash_guard(root, log)  # ما أوقفه حكم خاطئ من إصدار سابق يعود هنا أيضاً، لا عند اللعب فقط
+    if not fresh:  # ما أوقفه حكم خاطئ يعود هنا أيضاً. وانهيار بإعداد أقدم ليس دليلاً على الإعداد الذي نضبطه الآن
+        ue_live_crash_guard(root, log)
     if (lib_get(root) or {}).get("ue4ss_crash"):
         log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
             "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")
@@ -1979,6 +2432,12 @@ def install_unreal_live(info, log=print):
     mods = os.path.join(dll_dir, "Mods")
     if not os.path.isdir(mods) and os.path.isdir(os.path.join(b, "Mods")):
         mods = os.path.join(b, "Mods")  # تخطيط UE4SS 2.x
+    if not ue4ss_listener_fix(root, b, dll_dir, log):
+        log("Unreal: محرك هذه اللعبة معدّل وUE4SS المثبتة فيها لا تناسبه، فلا تُضاف الترجمة أثناء اللعب — استخدم «ترجمة الشاشة»")
+        return False
+    proxy = os.path.join(b, "dwmapi.dll")
+    if os.path.isfile(proxy + ".arabizer-off") and not os.path.isfile(proxy):
+        os.replace(proxy + ".arabizer-off", proxy)  # موقوفة من قبل وتُجرَّب الآن: بلا هذا الملف لا تُحمَّل UE4SS
     mdir = os.path.join(mods, UE_LIVE_MOD)
     if not os.path.isdir(mdir):
         _record_installed(root, [os.path.relpath(mdir, root)])
@@ -2064,11 +2523,36 @@ def ue_live_tsv_repair(tsv, keep=()):
         return n
 
 
+def _ue_live_job(live, s, mode, tsv, ready, asked):
+    """يترجم نصاً طلبته اللعبة ويكتبه في ar.tsv فور جهوزه: نص بطيء لا يؤخّر بقية الشاشة."""
+    try:
+        out = ue_live_translate(live, s, mode)
+    except Exception:  # noqa
+        out = None
+    try:
+        if out and out != s:
+            ready.append((s, out))
+            with _UE_TSV_LOCK:
+                done = []  # ما جهز معه يُكتب معه
+                while ready:
+                    done.append(ready.pop(0))
+                if done:
+                    now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
+                    rows = ["%s\t%s\n" % (_ue_esc(k), _ue_esc(v)) for k, v in done if k not in now]
+                    if rows:
+                        with open(tsv, "a", encoding="utf-8", newline="") as f:
+                            f.writelines(rows)
+    except OSError:
+        pass
+    finally:
+        asked.discard(s)
+
+
 def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(6)
-    offs, dirs, repaired, tables = {}, {}, set(), {}
+    pool = ThreadPoolExecutor(30)  # كدفعة LiveServer: الشاشة كلها في طلب واحد. الخيوط تنتظر فقط
+    offs, dirs, repaired, tables, jobs = {}, {}, set(), {}, {}
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -2080,7 +2564,7 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
-                    if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
+                    if ue_needs_font_pak(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
                         ue_live_fonts_kick(root, md)
                     try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
                         ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
@@ -2109,25 +2593,12 @@ def ue_live_loop(live, stop=None):
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
                     except OSError:
                         pass
-                    todo = []
+                    ready, asked = jobs.setdefault(tsv, ([], set()))
                     for ln in chunk[:cut].decode("utf-8", "replace").split("\n"):
                         s = _ue_unesc(ln.rstrip("\r"))
-                        if s and s not in have and s not in todo and looks_translatable(s) and len(s) < 4000:
-                            todo.append(s)
-
-                    def one(s, mode=mode):
-                        try:
-                            return ue_live_translate(live, s, mode)
-                        except Exception:  # noqa
-                            return None
-                    done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]
-                    if done:
-                        with _UE_TSV_LOCK:
-                            now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
-                            rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in done if s not in now]
-                            if rows:
-                                with open(tsv, "a", encoding="utf-8", newline="") as f:
-                                    f.writelines(rows)
+                        if s and s not in have and s not in asked and looks_translatable(s) and len(s) < 4000:
+                            asked.add(s)
+                            pool.submit(_ue_live_job, live, s, mode, tsv, ready, asked)
         except Exception:  # noqa
             pass
         time.sleep(1.5)
