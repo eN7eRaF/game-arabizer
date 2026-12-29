@@ -14,7 +14,7 @@ def web_ready(self):
     return False
 
 
-def web_spawn(self, args, on_event, on_exit, safe=False):
+def web_spawn(self, args, on_event, on_exit, safe=False, flag="--web"):
     """يشغّل نافذة المتصفح في عملية مستقلة (انهيارها لا يُسقط البرنامج). on_event(dict) لكل سطر JSON."""
     pr = QtCore.QProcess(self)
     env = QtCore.QProcessEnvironment()
@@ -62,7 +62,7 @@ def web_spawn(self, args, on_event, on_exit, safe=False):
     pr.readyReadStandardError.connect(err)
     pr.finished.connect(fin)
     script = os.path.abspath(sys.modules[__name__].__file__) if __name__ in sys.modules else os.path.abspath(sys.argv[0])
-    pr.start(sys.executable, [script, "--web", json.dumps(args, ensure_ascii=False)])
+    pr.start(sys.executable, [script, flag, json.dumps(args, ensure_ascii=False)])
     return pr
 
 

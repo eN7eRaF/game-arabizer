@@ -1388,14 +1388,14 @@ def drive():
 
         state["step"] = "steam account card"  # بطاقة حساب ستيم وحالة الظهور في المكتبة
         _sz, _old = w.size(), {k_: getattr(app_mod, k_) for k_ in (
-            "store_account", "steam_persona_here", "steamwin_session", "steam_persona_set", "steam_profile_fetch", "steam_persona")}
+            "store_account", "steamwin_installed", "steamwin_session", "steam_persona_set", "steam_profile_fetch", "steam_persona")}
         _ses, _per, _picked = ["ready"], ["invisible"], []
         assert w.steam_col.isHidden() and w.steam_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
         app_mod.store_account = lambda k_: {"id": "76561198138123739", "name": "abukarar"} if k_ == "steam" else _old["store_account"](k_)
-        app_mod.steam_persona_here = lambda: True
+        app_mod.steamwin_installed = lambda: True
         app_mod.steam_persona = lambda: _per[0]
         app_mod.steamwin_session = lambda: (_ses[0], "")
-        app_mod.steam_persona_set = lambda k_: (_picked.append(k_), _per.__setitem__(0, k_), True)[-1]
+        app_mod.steam_persona_set = lambda k_: (_picked.append(k_), _per.__setitem__(0, k_))[0]
         app_mod.steam_profile_fetch = lambda: app_mod.steam_profile_cached()
         _faces = {}
         for _n, _c in (("me", "#8E1F2B"), ("zed", "#2B6C8E"), ("bo", "#3E8E4F")):
@@ -1418,7 +1418,7 @@ def drive():
             w.steam_card_tick()
             yield from until(lambda: w.steam_ses == "ready" and w.steam_col.isVisible())
             c_ = w.steam_card
-            assert w.steam_col.isVisible() and "غير مرئي" in c_.state.text() and c_.note.isHidden(), c_.state.text()
+            assert w.steam_col.isVisible() and "غير مرئي" in c_.state.text() and "الدردشة" in c_.note.text(), (c_.state.text(), c_.note.text())
             assert (c_.pic.level, c_.nm.text()) == ("108", "abukarar"), (c_.pic.level, c_.nm.text())
             assert [x_.text().strip("\u200f") for x_ in c_.nums.values()] == ["12.6 سنة", "1,219", "20,336 س"]
             assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
@@ -1434,26 +1434,42 @@ def drive():
             w.steam_persona_pick("away")
             yield from until(lambda: "بعيد" in c_.state.text())
             assert _picked == ["away"] and "بعيد" in c_.state.text(), (_picked, c_.state.text())
+            _ses[0] = "connecting"
+            w.steam_card_tick()
+            yield from until(lambda: "الدردشة" not in c_.note.text())
             _ses[0] = "stopped"
             w.steam_card_tick()
-            yield from until(lambda: c_.note.isVisible())
-            assert "غير متصل" in c_.note.text() and "بعيد" in c_.note.text(), c_.note.text()
+            yield from until(lambda: "غير متصل" in c_.note.text())
             shot(w, "steam-card-stopped")
             w.steam_friends_dialog()
             yield 300
             shot(w.steam_dlg, "steam-friends")
             _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
             assert [b_.accessibleName() for b_ in _fr][2] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
-            _open, _urls, _has = QtGui.QDesktopServices.openUrl, [], app_mod.steam_app_here
-            try:  # المحادثة في تطبيق ستيم، والمتصفح فقط إن لم يفتحها
-                app_mod.steam_app_here = lambda: True
-                QtGui.QDesktopServices.openUrl = lambda u_: _urls.append(u_.toString()) or len(_urls) > 1
+            # المحادثة في نافذة من البرنامج: تُفتح مرة، ثم تستلم الصديق التالي دون عملية ثانية
+            _sp, _cm, _run = w.web_spawn, [], [False]
+            try:
+                w.web_ready = lambda: True
+                w.steam_chat_running = lambda: _run[0]
+                w.web_spawn = lambda a_, ev_, ex_, flag="": (_cm.append((flag, a_)), _run.__setitem__(0, True))[0]
+                w.web_send = lambda pr_, **k_: _cm.append(k_)
                 _fr[0].click()
-                assert [u_.split(":")[0] for u_ in _urls] == ["steam", "https"], _urls
-                _fr[0].click()
-                assert len(_urls) == 3 and _urls[2].startswith("steam://friends/message/7656"), _urls
+                yield from until(lambda: any(isinstance(x_, dict) and x_.get("cmd") == "open" for x_ in _cm))
+                assert _cm[0] == ("--chat", {"persona": 3}) and _cm[-1] == {"cmd": "open", "sid": "76561198000000001"}, _cm
+                _fr[1].click()
+                assert _cm[-1]["sid"] == "76561198000000003" and sum(isinstance(x_, tuple) for x_ in _cm) == 1, _cm
+                w.steam_chat_event({"state": "ready"})
+                assert c_.note.isHidden(), c_.note.text()
+                w.steam_persona_pick("online")
+                assert _cm[-1] == {"cmd": "persona", "value": 1}, _cm
+                w.steam_chat_event({"notify": {"id": "0", "title": "Zed", "body": "يتصل بك"}})
+                yield 200
+                shot(w, "steam-chat-note")
+                w.steam_chat_exit(False, 1)
+                assert "الدردشة" in c_.note.text()
             finally:
-                QtGui.QDesktopServices.openUrl, app_mod.steam_app_here = _open, _has
+                for k_ in ("web_ready", "steam_chat_running", "web_spawn", "web_send"):
+                    w.__dict__.pop(k_, None)
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()

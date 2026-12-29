@@ -128,6 +128,7 @@ def steam_qr_poll(sess):
     acc = {"sid": sid, "name": r.get("account_name") or ""}
     with open(_steam_agent_file(), "w", encoding="utf-8") as f:
         json.dump(acc, f, ensure_ascii=False)
+    _steam_access.clear()  # رمز حساب سابق
     if r.get("access_token"):
         _steam_access.update(tok=r["access_token"], exp=float(_jwt_claims(r["access_token"]).get("exp") or 0))
     return acc
@@ -163,14 +164,12 @@ def _steam_login_post(url, form, cookie=""):
         return {}, cookies
 
 
-def steam_agent_access_token():
-    """رمز وصول صالح. رمزنا من نوع «متصفح» (platform_type 2)، وستيم يرفض تجديد هذا النوع بـ GenerateAccessTokenForApp
+def _steam_agent_site_token(host):
+    """(رمز وصول، انتهاؤه) لموقع من مواقع ستيم. رمزنا من نوع «متصفح» (platform_type 2)، وستيم يرفض تجديد هذا النوع بـ GenerateAccessTokenForApp
     (AccessDenied، موثّق في node-steam-session)؛ المتصفح نفسه يجدده بتبادل صفحة الدخول: finalizelogin يعطي رمزاً
     لكل موقع، وsettoken يعيده في كعكة steamLoginSecure = «رقم الحساب||رمز الوصول». قبل 5.158.0 كان الدخول ينتهي
     بعد يوم (عمر أول رمز وصول) مع أن رمز التجديد صالح شهوراً."""
     import secrets
-    if _steam_access.get("tok") and time.time() < _steam_access.get("exp", 0) - 120:
-        return _steam_access["tok"]
     ref, sid = _steam_secret_load(), str(_steam_agent_acc().get("sid") or "")
     if not ref or not sid:
         raise StoreError("LOGIN")
@@ -181,7 +180,7 @@ def steam_agent_access_token():
         err = d.get("error")  # EResult: 5 كلمة مرور، 8 رمز غير صالح، 15 مرفوض، 27 منتهٍ؛ غيرها عطل مؤقت
         raise StoreError("LOGIN" if err in (5, 8, 15, 27) else "خادم دخول ستيم رد بالخطأ %s" % err)
     why = ""
-    for t in sorted(moves, key=lambda t: "store.steampowered.com" not in t.get("url", "")):
+    for t in sorted(moves, key=lambda t: host not in t.get("url", "")):
         if not re.match(r"https://[\w.-]+\.(?:steampowered|steamcommunity)\.com/|https://steamcommunity\.com/", t.get("url", "")):
             continue  # الرمز لا يُرسل إلا لمواقع ستيم
         try:
@@ -194,9 +193,24 @@ def steam_agent_access_token():
                 tok = urllib.parse.unquote(c.split(";")[0].split("=", 1)[1]).split("||")[-1]
                 exp = float(_jwt_claims(tok).get("exp") or 0)
                 if exp > time.time():
-                    _steam_access.update(tok=tok, exp=exp)
-                    return tok
+                    return tok, exp
     raise StoreError(why or "لم يُرجع ستيم رمز الوصول. حاول «حدّث القوائم» بعد قليل.")
+
+
+def steam_agent_access_token():
+    """رمز وصول صالح لخدمات ستيم، في الذاكرة حتى ينتهي."""
+    if not _steam_access.get("tok") or time.time() > _steam_access.get("exp", 0) - 120:
+        tok, exp = _steam_agent_site_token("store.steampowered.com")
+        _steam_access.update(tok=tok, exp=exp)
+    return _steam_access["tok"]
+
+
+def steam_agent_web_cookie():
+    """كعكة دخولك لموقع مجتمع ستيم (نافذة الدردشة): لكل موقع رمزه، ورمز المتجر لا يقبله المجتمع."""
+    if not _steam_access.get("web") or time.time() > _steam_access.get("web_exp", 0) - 120:
+        tok, exp = _steam_agent_site_token("steamcommunity.com")
+        _steam_access.update(web=tok, web_exp=exp)
+    return "%s||%s" % (steam_agent_sid(), _steam_access["web"])
 
 
 def steam_agent_owned():

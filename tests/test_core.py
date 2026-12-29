@@ -4190,6 +4190,15 @@ class SteamAgent(unittest.TestCase):
         self.assertEqual(seen[0][1]["nonce"], self.vault["t"])
         self.assertEqual(seen[1][1], {"steamID": "76561198138123739", "nonce": "n1", "auth": "a1"})
 
+    def test_chat_gets_the_community_token(self):
+        self._logged()
+        post, seen = self._web()
+        with mock.patch.object(APP, "_steam_login_post", post), mock.patch.dict(APP._steam_access, clear=True):
+            val = APP.steam_agent_web_cookie()
+            APP.steam_agent_web_cookie()
+        self.assertTrue(val.startswith("76561198138123739||"))
+        self.assertEqual([u for u, _f in seen][1:], ["https://steamcommunity.com/login/settoken"])
+
     def test_renewal_failures_are_told_apart(self):
         self._logged()
         for fin, want in (({"success": False, "error": 15}, "LOGIN"), ({"success": False, "error": 8}, "LOGIN"),
@@ -11904,13 +11913,33 @@ class NavSections(unittest.TestCase):
 
 
 class SteamChat(unittest.TestCase):
-    def test_friend_chat_opens_in_the_steam_app(self):
-        """طلب المستخدم 2026-12-29: المحادثة تفتح في تطبيق ستيم نفسه على كل نظام، لا في صفحة المتصفح."""
-        sid, web = "76561198138123739", "https://steamcommunity.com/chat/friend/177858011"
-        with mock.patch.object(APP, "steam_app_here", lambda: True):
-            self.assertEqual(APP.steam_chat_urls(sid), ["steam://friends/message/" + sid, web])
-        with mock.patch.object(APP, "steam_app_here", lambda: False):
-            self.assertEqual(APP.steam_chat_urls(sid), [web])
+    """دردشة الأصدقاء في نافذة من البرنامج (طلب المستخدم 2026-12-29)، وستيم المخفي خارج الدردشة."""
+    def test_friend_page_and_links(self):
+        self.assertEqual(APP.steam_chat_url("76561198138123739"), "https://steamcommunity.com/chat/friend/177858011")
+        self.assertEqual(APP.steam_chat_url(), "https://steamcommunity.com/chat/")
+        for h, want in (("steamcommunity.com", True), ("store.steampowered.com", True), ("evil-steamcommunity.com", False),
+                        ("steamcommunity.com.evil.net", False), ("", False)):
+            self.assertEqual(APP.steam_chat_site(h), want, h)
+
+    def test_hidden_steam_leaves_friends_after_every_login(self):
+        ses, sent, ans = ["starting"], [], ["", "ok"]
+        with mock.patch.object(APP, "steamwin_session", lambda: (ses[0], "")), \
+                mock.patch.object(APP, "steam_url_send", lambda u: (sent.append(u), ans.pop(0))[1]):
+            prev = APP.steam_quiet_step("")
+            self.assertEqual((prev, sent), ("starting", []))
+            ses[0] = "ready"
+            prev = APP.steam_quiet_step(prev)
+            self.assertNotEqual(prev, "ready")  # واجهته لم تجهز بعد: يُعاد
+            prev = APP.steam_quiet_step(prev)
+            self.assertEqual((prev, sent), ("ready", ["steam://friends/status/offline"] * 2))
+            self.assertEqual(APP.steam_quiet_step(prev), "ready")
+            self.assertEqual(len(sent), 2)  # مرة لكل دخول
+            ses[0] = "offline"
+            prev = APP.steam_quiet_step(prev)
+            ses[0] = "ready"
+            ans.append("ok")
+            APP.steam_quiet_step(prev)
+        self.assertEqual(len(sent), 3)
 
 
 class SteamAppInstall(unittest.TestCase):
@@ -11985,34 +12014,25 @@ class SteamProfile(unittest.TestCase):
     def test_persona_is_read_from_steam_settings(self):
         self.assertEqual(APP.steam_persona(), "invisible")
 
-    def test_closed_steam_gets_the_state_in_its_settings(self):
-        self.assertFalse(APP.steam_persona_set("away"))
-        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF.replace('State\\":7', 'State\\":3'))
-        self.assertEqual((APP.steam_persona(), self.sent), ("away", []))
-
-    def test_running_steam_gets_its_own_command(self):
-        self.runs = True
-        log = ["old\n"]
-        with mock.patch.object(APP, "steamwin_start", lambda a, l=None: (self.sent.append(a), log.append(self.SEEN % a[1]))), \
-                mock.patch.object(APP, "_steamwin_log_read", lambda n, t=0: "".join(log)), fake_sleep(lambda s: None):
-            self.assertTrue(APP.steam_persona_set("online"))
-        self.assertEqual(self.sent, [["-silent", "steam://friends/status/online"]])
-        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)  # ستيم يكتب ملفه بنفسه
+    def test_state_is_kept_for_the_chat(self):
+        APP.steam_persona_set("away")
+        self.assertEqual((APP.steam_persona(), self.sent), ("away", []))  # لا يُرسل إلى ستيم المخفي: يعيده إلى الدردشة
+        self.assertEqual(open(self.conf, encoding="utf-8").read(), self.CONF)
+        with self.assertRaises(ValueError):
+            APP.steam_persona_set("busy")
 
     SEEN = '[2026-12-28 01:16:38] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox %s"\n'
 
-    def test_refused_state_is_not_reported_as_changed(self):
-        """«مشغول» على جهاز المستخدم: ستيم استلم الأمر ورفضه، والبطاقة قالت إنها تغيّرت."""
-        self.runs, u = True, "steam://friends/status/away"
-        bad = self.SEEN % u + 'ExecuteSteamURL: "%s"\n' % u + "SteamStartup.cpp (1833) : Assertion Failed: %s should be supported in React now!\n" % u
-        for new, why in ((bad, "لا يقبل"), ("", "لم يستلم")):
-            log = [self.SEEN % u]
+    def test_command_answer_comes_from_steam_log(self):
+        """ستيم يستلم الأمر ثم قد يرفضه («مشغول» على جهاز المستخدم)، وقد لا يستلمه."""
+        u = "steam://friends/status/away"
+        ok = self.SEEN % u
+        bad = ok + 'ExecuteSteamURL: "%s"\n' % u + "SteamStartup.cpp (1833) : Assertion Failed: %s should be supported in React now!\n" % u
+        for new, want in ((ok, "ok"), (bad, "refused"), ("", "")):
+            log = [ok]  # أمر سابق لا يُحسب
             with mock.patch.object(APP, "steamwin_start", lambda a, l=None: log.append(new)), \
                     mock.patch.object(APP, "_steamwin_log_read", lambda n, x=0: "".join(log)), fake_sleep(lambda s: None):
-                with self.assertRaisesRegex(RuntimeError, why):
-                    APP.steam_persona_set("away", patience=0.05)
-        self.assertNotIn("steam_persona", self.cfg)
-        self.assertEqual(APP.steam_persona(), "invisible")
+                self.assertEqual(APP.steam_url_send(u, patience=0.05), want)
 
     def test_profile_keeps_what_did_arrive(self):
         def sreq(url, **k):

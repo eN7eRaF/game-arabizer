@@ -138,6 +138,29 @@ sys.exit(app.exec())
             print(err[-6000:])
             if not safe:  # الوضع الآمن (عملية واحدة) احتياط؛ على أجهزة الفحص يفشل لنقص الذاكرة الافتراضية لـ V8
                 bad += 1
+    # نافذة دردشة ستيم: تفتح، وتستلم الدخول عبر stdin، وتخفيها الإغلاق لا تنهيها، ثم تُغلق بأمر
+    env = dict(m.web_helper_env(), HOME=home, USERPROFILE=home, ARABIZER_NO_REDIRECT="1", PYTHONFAULTHANDLER="1")
+    p = subprocess.Popen([sys.executable, SCRIPT, "--chat", json.dumps({"persona": 7})], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
+    first = p.stdout.readline()
+    for c in ({"cmd": "cookie", "value": "76561198000000001||x.y.z"}, {"cmd": "open", "sid": "76561198000000002"}):
+        p.stdin.write(json.dumps(c) + "\n")
+        p.stdin.flush()
+    time.sleep(8)
+    alive = p.poll() is None
+    if alive:
+        try:
+            out, err = p.communicate(json.dumps({"cmd": "quit"}) + "\n", timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, err = p.communicate()
+    else:
+        out, err = p.communicate()
+    ok = '"ready"' in first and alive and p.returncode == 0
+    print("%s chat alive=%s rc=%s %s" % ("✔" if ok else "✘", alive, p.returncode, out.strip()[:300]))
+    if not ok:
+        print(err[-6000:])
+        bad += 1
     return 1 if bad else 0
 
 
