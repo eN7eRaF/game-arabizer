@@ -1508,6 +1508,10 @@ class MediaStage(QtWidgets.QWidget):
         self.vid_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.vid_lbl.hide()
         self.hold_until = 0.0
+        self.vtick = QtCore.QTimer(self)  # يسأل عن آخر إطار (video_step) ما دام مقطع يعمل
+        self.vtick.setTimerType(Qt.TimerType.PreciseTimer)
+        self.vtick.setInterval(16)
+        self.vtick.timeout.connect(self.video_step)
         self.select(0, user=False)
         # عرض الصور تلقائياً واحدة تلو الأخرى (يتوقف عند مرور الفأرة، أو بعد اختيارك صورة، أو أثناء مقطع)
         self.auto = QtCore.QTimer(self)
@@ -1524,8 +1528,8 @@ class MediaStage(QtWidgets.QWidget):
 
     def _autoplay(self, i):
         try:
-            if not self.isVisible() or getattr(self, "playing_video", False) or time.time() < self.hold_until:
-                return  # اخترت شيئاً بنفسك، أو تركت الصفحة
+            if not self.video_allowed() or getattr(self, "playing_video", False) or time.time() < self.hold_until:
+                return  # لعبة تعمل، أو اخترت شيئاً بنفسك، أو تركت الصفحة
             self._muted_auto = True
             self.select(i, user=False)
             self.art.setToolTip("اضغط لتشغيل الصوت")
@@ -1616,8 +1620,43 @@ class MediaStage(QtWidgets.QWidget):
         except RuntimeError:
             pass
 
+    def video_allowed(self):
+        """المقطع يعمل وحده حين تراه فقط: لا أثناء لعبة تعمل أو تبدأ، ولا ونافذة البرنامج مصغّرة أو صفحته مخفية."""
+        m = self.main
+        return self.isVisible() and not self.window().isMinimized() and not (
+            getattr(m, "running", None) or getattr(m, "ext_running", None) or getattr(m, "launching", None))
+
+    def video_ticking(self, on):
+        self._vid_ok, self._vid_held, self._last_frame = self.video_allowed(), False, None
+        self.vtick.start() if on else self.vtick.stop()
+
+    def video_step(self):
+        """آخر إطار من المقطع. إشارة لكل إطار (videoFrameChanged) كانت تنتظر في صف الواجهة وتحجز ذاكرة كل إطار حين
+        تتجمّد: 22 غ.ب على ماك المستخدم. السؤال عن الأخير لا يُراكم شيئاً."""
+        try:
+            if not getattr(self, "playing_video", False) or self.player is None:
+                self.vtick.stop()
+                return
+            allowed = self.video_allowed()
+            if allowed != self._vid_ok:  # عند التغيّر فقط: مقطع شغّلته بنفسك أثناء اللعب يبقى
+                self._vid_ok = allowed
+                if not allowed and not self.art.play_mark:
+                    self._vid_held = True
+                    self.player.pause()
+                elif allowed and self._vid_held:
+                    self._vid_held = False
+                    self.player.play()
+            f = self.sink.videoFrame()
+            if f != self._last_frame:
+                self._last_frame = f
+                self._video_frame(f)
+        except RuntimeError:
+            pass
+
     def stop_video(self):
         try:
+            self.vtick.stop()
+            self._last_frame = None
             if self.player is not None:
                 self.player.stop()
             if getattr(self, "player_a", None) is not None:
@@ -1769,7 +1808,6 @@ class MediaStage(QtWidgets.QWidget):
                 self.player.setAudioOutput(self.audio)
                 self.sink = QtMultimedia.QVideoSink(self)
                 self.player.setVideoSink(self.sink)
-                self.sink.videoFrameChanged.connect(self._video_frame)
                 self.player.positionChanged.connect(self._video_pos)
                 self.player.durationChanged.connect(self.vid_caption)
                 self.player.playbackStateChanged.connect(self._video_state)
@@ -1792,6 +1830,7 @@ class MediaStage(QtWidgets.QWidget):
             self.player.play()
             if self.sep_audio:
                 self.player_a.play()
+            self.video_ticking(True)
         except Exception:  # noqa — بدون مكتبة الفيديو: نعرض تنزيلها أو نفتح المقطع خارج البرنامج
             it = self.items[self.cur] if 0 <= self.cur < len(self.items) else {}
             self.main.video_fallback(url, it.get("store"), lambda: self.cur >= 0 and self.select(self.cur))

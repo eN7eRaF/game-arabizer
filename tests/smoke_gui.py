@@ -1132,6 +1132,52 @@ def drive():
             st_.playing_video, art_.fast = False, False
             ok("✔ إطار فيديو 1080p: %.1f ms" % new_)
             assert new_ < 60, "إطار الفيديو بطيء: %.1f ms" % new_
+            # جهاز المستخدم (ماك، 2026-12-29): إشارة لكل إطار تراكمت حين تجمّدت الواجهة (22 غ.ب)، والمقطع يعمل أثناء اللعب.
+            # الواجهة تأخذ آخر إطار حين تتفرغ، والمقطع يتوقف أثناء اللعب ويكمل بعده
+            class _Sink:
+                asked, frame = 0, None
+
+                def videoFrame(self):
+                    self.asked += 1
+                    return self.frame
+
+            class _Player:
+                calls = ()
+
+                def play(self):
+                    self.calls += ("play",)
+
+                def pause(self):
+                    self.calls += ("pause",)
+
+                def stop(self):
+                    self.calls += ("stop",)
+            keep_, sink_, pl_ = (st_.player, getattr(st_, "sink", None)), _Sink(), _Player()
+            seen_, real_vf = [], st_._video_frame
+            st_.player, st_.sink, st_._video_frame = pl_, sink_, lambda f: seen_.append(f)
+            try:
+                sink_.frame = "a"
+                st_.playing_video = True
+                st_.video_ticking(True)
+                yield 120
+                time.sleep(0.4)  # الواجهة متجمّدة: لا شيء يتراكم
+                n_ = sink_.asked
+                app.processEvents()
+                assert sink_.asked - n_ <= 2, "الإطارات تراكمت أثناء تجمّد الواجهة: %d" % (sink_.asked - n_)
+                assert seen_ == ["a"], "الإطار نفسه رُسم أكثر من مرة: %s" % seen_
+                w.launching = {"some-game"}
+                yield from until(lambda: pl_.calls == ("pause",))
+                assert not st_.video_allowed()
+                w.launching = set()
+                yield from until(lambda: pl_.calls == ("pause", "play"))
+                st_.stop_video()
+                assert not st_.vtick.isActive()
+            finally:
+                w.launching = set()
+                st_.stop_video()
+                st_._video_frame = real_vf
+                st_.player, st_.sink = keep_
+            ok("✔ مقطع العرض: لا تتراكم إطاراته، ويتوقف أثناء اللعب")
             st_.select(st_.cur, user=False)
         assert not st_.grab().isNull()  # رسم التوهّج والقناع بلا أخطاء
         # زر التعريب بحالاته + «العب معرّبة» + بطاقة جودة التعريب
