@@ -1449,7 +1449,7 @@ def drive():
             # المحادثة في نافذة من البرنامج: تُفتح مرة، ثم تستلم الصديق التالي دون عملية ثانية
             _sp, _cm, _run = w.web_spawn, [], [False]
             try:
-                w.web_ready = lambda: True
+                w.web_ready = lambda ask=True: True
                 w.steam_chat_running = lambda: _run[0]
                 w.web_spawn = lambda a_, ev_, ex_, flag="": (_cm.append((flag, a_)), _run.__setitem__(0, True))[0]
                 w.web_send = lambda pr_, **k_: _cm.append(k_)
@@ -1473,8 +1473,27 @@ def drive():
                 w.steam_chat_event({"notify": {"id": "0", "title": "Zed", "body": "يتصل بك"}})
                 yield 200
                 shot(w, "steam-chat-note")
+                _run[0] = False
                 w.steam_chat_exit(False, 1)
                 assert "الدردشة" in c_.note.text()
+                # اختيار الحالة وفتح البرنامج يصلان الدردشة بلا نافذة (كان لا بد من فتح محادثة حتى تتغير الحالة)
+                _sid0 = app_mod.steam_agent_sid
+                app_mod.steam_agent_sid = lambda: "76561198138123739"
+                try:
+                    for _go, _key, _want in ((lambda: w.steam_persona_pick("online"), "online", 1), (w.steam_chat_at_start, "online", 1),
+                                             (w.steam_chat_at_start, "invisible", 0)):
+                        _run[0], _cm[:] = False, []
+                        _per[0] = _key
+                        _go()
+                        yield 300
+                        assert sum(isinstance(x_, tuple) for x_ in _cm) == _want, (_key, _cm)
+                        if _want:
+                            yield from until(lambda: {"cmd": "load"} in _cm)
+                            assert not any(isinstance(x_, dict) and x_.get("cmd") == "open" for x_ in _cm), _cm
+                            assert "تتصل" in c_.note.text(), c_.note.text()
+                finally:
+                    app_mod.steam_agent_sid = _sid0
+                    _run[0] = False
             finally:
                 for k_ in ("web_ready", "steam_chat_running", "web_spawn", "web_send"):
                     w.__dict__.pop(k_, None)

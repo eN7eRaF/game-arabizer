@@ -11942,6 +11942,46 @@ class SteamChat(unittest.TestCase):
         self.assertEqual(len(sent), 3)
 
 
+class SteamBootOrder(unittest.TestCase):
+    """أمر يصل ستيم المخفي قبل أن ينفّذ أمر بدئه ‎(-silent)‎ يجعل ستيم يعدّ أمر البدء تشغيلاً ثانياً، فيُظهر نافذته وأيقونته
+    في الـDock (سجل جهاز المستخدم 2026-12-29 15:22:58)."""
+    UP = "[2026-12-29 15:22:48] Client version: 1797911173\n[2026-12-29 15:22:57] System startup time: 8.79 seconds\n"
+    OWN = '[2026-12-29 15:22:58] ExecCommandLine: ""C:\\Steam\\steam.exe" -no-cef-sandbox -silent"\n'
+    BOOT = '[2026-12-29 15:22:47] Startup - Steam Client launched with: "x"\n'
+
+    def test_when_boot_is_done(self):
+        old = self.UP.replace("15:2", "14:2") + self.OWN.replace("15:2", "14:2")
+        for console, want in ((self.UP + self.OWN, True), (self.UP, False), ("", False), (old, False),
+                              (old + self.UP, False),  # أمر جلسة سابقة لا يُحسب
+                              (self.UP + "[2026-12-29 15:23:03] STARTUP main window never reported drawn\n", True)):
+            self.assertEqual(APP.steam_boot_done(console, self.BOOT), want, console)
+
+    def _send(self, fn):
+        log, sent = [self.UP], []
+
+        def nap(_s):
+            if len(log) == 1:
+                log.append(self.OWN)
+        with mock.patch.object(APP, "steamwin_running", lambda: True), fake_sleep(nap), \
+                mock.patch.object(APP, "_steamwin_log_read",
+                                  lambda n, *a, **k: self.BOOT if n == "bootstrap_log.txt" else "".join(log)), \
+                mock.patch.object(APP, "steamwin_start", lambda a, *k: sent.append((list(a), len(log)))):
+            fn()
+        return sent
+
+    def test_command_waits_for_steams_own_start(self):
+        sent = self._send(lambda: APP.steam_url_send("steam://friends/status/offline", patience=0.05))
+        self.assertEqual(sent, [(["-silent", "steam://friends/status/offline"], 2)])
+
+    def test_wait_ends_when_cancelled_or_closed(self):
+        with mock.patch.object(APP, "steamwin_running", lambda: True), fake_sleep(lambda s: self.fail("لم يتوقف")), \
+                mock.patch.object(APP, "_steamwin_log_read", lambda n, *a, **k: self.UP):
+            APP.steam_boot_wait(cancelled=lambda: True)
+        with mock.patch.object(APP, "steamwin_running", lambda: False), fake_sleep(lambda s: self.fail("لم يتوقف")), \
+                mock.patch.object(APP, "_steamwin_log_read", lambda n, *a, **k: self.UP):
+            APP.steam_boot_wait()
+
+
 class SteamAppInstall(unittest.TestCase):
     """ألعاب ينزّلها تطبيق ستيم الرسمي، وتقدّمها في برنامجنا (طلب المستخدم 2026-12-29)."""
     def setUp(self):

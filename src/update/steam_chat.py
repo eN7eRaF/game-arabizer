@@ -25,7 +25,8 @@ return false;a.FriendStore.SetUserPersonaState(%d);return true}catch(e){return f
 
 
 def steam_chat_main(argv):
-    """نافذة الدردشة. تطبع أحداثاً JSON: state (login / ready)، notify، hidden، persona. وتقرأ أوامر: cookie، open، persona، quit."""
+    """نافذة الدردشة. تطبع أحداثاً JSON: state (login / ready)، notify، hidden، persona. وتقرأ أوامر: cookie، load (بلا
+    نافذة)، open، persona، click، quit."""
     import queue as _q
     args = json.loads(argv[0]) if argv else {}
 
@@ -166,6 +167,9 @@ def steam_chat_main(argv):
             k = c.get("cmd")
             if k == "cookie":
                 cookie(c["value"])
+            elif k == "load":  # تتصل بلا نافذة: حالتك تظهر لأصدقائك وتصلك إشعاراتهم
+                if state["now"] != "ready":
+                    view.load(QtCore.QUrl(STEAM_CHAT_HOME))
             elif k == "open":
                 open_friend(c.get("sid") or "")
             elif k == "persona":

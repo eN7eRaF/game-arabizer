@@ -7,6 +7,7 @@ STEAM_QUIET_URL = "steam://friends/status/offline"
 
 def steam_url_send(url, patience=20):
     """يرسل أمر steam:// إلى ستيم المخفي وهو يعمل: "ok"، أو "refused" لا يعرفه، أو "" لم يستلمه."""
+    steam_boot_wait()
     before = len(_steamwin_log_read("console_log.txt", 0))
     # ‎-silent‎: إن أُغلق ستيم للتو بدأ بهذا الأمر، وبلاه يفتح نافذته الكاملة وأيقوناتها في الـDock
     steamwin_start(["-silent", url], os.path.join(CACHE_DIR, "logs", "steamwin.log"))

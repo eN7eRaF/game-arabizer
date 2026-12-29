@@ -53,6 +53,33 @@ def _steamwin_log_read(name, since=None, tail=65536):
         return ""
 
 
+def _steam_last_session(console, bootstrap):
+    """(سطور آخر جلسة في console_log، وقت بدئها). السطور فارغة إن بدأت تشغيلة أحدث منها ولم تكتب شيئاً بعد."""
+    i = console.rfind("Client version:")  # أول سطر تكتبه كل تشغيلة
+    began = console[console.rfind("[", 0, i) + 1:i].split("]")[0] if i >= 0 else ""
+    j = bootstrap.rfind("] Startup - Steam Client launched")  # يُكتب قبل أي سطر في console_log
+    booted = bootstrap[bootstrap.rfind("[", 0, j) + 1:j] if j >= 0 else ""
+    return "" if booted > began else console[max(i, 0):], began
+
+
+def steam_boot_done(console, bootstrap):
+    """هل نفّذ ستيم أمر بدئه؟ يكتبه ExecCommandLine بعد اكتمال البدء بثانية. أمر يسبقه يجعل ستيم يعدّ أمر بدئه تشغيلاً
+    ثانياً فيُظهر نافذته وأيقونته. وسطر النافذة الرئيسية بعده بثوانٍ احتياط لجلسة لم تكتبه."""
+    session = _steam_last_session(console, bootstrap)[0]
+    i = session.find("System startup time:")
+    return i >= 0 and ("ExecCommandLine:" in session[i:] or "STARTUP main window" in session[i:])
+
+
+def steam_boot_wait(patience=60, cancelled=None, step=None):
+    """قبل كل أمر يُرسل إلى ستيم المخفي: ينتظر أن ينهي بدأه إن كان يبدأ الآن. step(نص) تُستدعى إن انتظرنا."""
+    end = time.time() + patience
+    while time.time() < end and not (cancelled and cancelled()) and steamwin_running() and not steam_boot_done(
+            _steamwin_log_read("console_log.txt", 0), _steamwin_log_read("bootstrap_log.txt", tail=8192)):
+        if step:  # السجل كاملاً: بعد ساعات من العمل يبعد سطر البدء عن آخر السجل
+            step(STEAM_STATES["starting"])
+        time.sleep(0.5)
+
+
 def steam_session_state(console, connection, bootstrap, running):
     """حالة جلسة ستيم (مفتاح في STEAM_STATES) من أواخر سجلاته الثلاثة. «ready» = بدأ كاملاً (يستقبل الأوامر) ودخل الحساب."""
     if not running:
@@ -60,12 +87,8 @@ def steam_session_state(console, connection, bootstrap, running):
     last = (bootstrap.strip().splitlines() or [""])[-1]
     if "Downloading update" in last:
         return "updating"
-    i = console.rfind("Client version:")  # أول سطر تكتبه كل تشغيلة
-    session = console[i:] if i >= 0 else console
-    began = console[console.rfind("[", 0, i) + 1:i].split("]")[0] if i >= 0 else ""
-    j = bootstrap.rfind("] Startup - Steam Client launched")  # يُكتب قبل أي سطر في console_log
-    booted = bootstrap[bootstrap.rfind("[", 0, j) + 1:j] if j >= 0 else ""
-    if booted > began or "System startup time:" not in session:
+    session, began = _steam_last_session(console, bootstrap)
+    if "System startup time:" not in session:
         return "starting"  # تشغيلة أحدث من آخر جلسة في console_log، أو جلسة لم يكتمل بدؤها
     state = ""
     for m in _STEAM_CONN_RE.finditer(connection):
@@ -154,6 +177,13 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
         steamwin_adopt(root, appid)
     args = ["-silent", "-applaunch", appid]
     since = _steamwin_log_size()
+    told = []
+
+    def tell(text):
+        if step and text and text not in told:
+            told.append(text)
+            step(text)
+    steam_boot_wait(cancelled=cancelled, step=tell)
     if log:  # السجل مشترك بين ألعاب ستيم: علامة تقول أي لعبة بدأت هنا (ue_crash_reporter_runs)
         try:
             with open(log, "a", encoding="utf-8") as f:
@@ -163,12 +193,6 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
         except OSError:
             pass
     proc = steamwin_start(args, log)
-    told = []
-
-    def tell(text):
-        if step and text and text not in told:
-            told.append(text)
-            step(text)
     sizes = lambda: tuple(_steamwin_log_size(n) for n in _STEAM_LOGS)  # noqa: E731
     t0 = quiet_since = time.time()
     seen, restarted = sizes(), False

@@ -179,6 +179,7 @@ def steam_state_paint(self):
     self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "غير متصل بالدردشة") if here else ""))
     c.note.setText("" if not here or not ses else
                    STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES[ses] + "…" if ses in ("starting", "connecting") else
+                   "تتصل بأصدقائك…" if self.steam_chat_running() and not getattr(self, "steam_chat_state", "") else
                    "تظهر لأصدقائك غير متصل حتى تفتح الدردشة." if not live else
                    # دردشة ستيم تتجاهل NotifyOneOnOneChatRequested وأنت غير مرئي (قُرئ من كودها)
                    "«غير مرئي»: تصلك الرسائل، ولا تصلك المكالمات." if key == "invisible" else "")
@@ -276,6 +277,8 @@ def steam_persona_pick(self, key):
     steam_persona_set(key)
     if self.steam_chat_running():
         self.web_send(self.steam_chat_proc, cmd="persona", value=STEAM_PERSONA[key][0])
+    else:
+        self.steam_chat_background()
     self.steam_state_paint()
 
 

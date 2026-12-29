@@ -1,10 +1,10 @@
 # @arabizer-part indent=8
 # ================= الدخول من الموقع الرسمي + متجر F95zone (المتصفح في عملية مستقلة) =================
-def web_ready(self):
-    """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل."""
+def web_ready(self, ask=True):
+    """المتصفح المدمج مثبت؟ إن لم يكن: يعرض تثبيته (مرة واحدة) ثم إعادة التشغيل. ask=False: بلا سؤال."""
     if web_engine_installed():
         return True
-    if QtWidgets.QMessageBox.question(
+    if not ask or QtWidgets.QMessageBox.question(
             self, "المتصفح المدمج",
             "صفحات الدخول الرسمية ومتجر F95zone تُفتح بمتصفح مدمج يحتاج إضافة (مرة واحدة، حوالي 150 ميغابايت).\n"
             "تثبيتها الآن؟ سيُعاد تشغيل البرنامج بعدها.") != QtWidgets.QMessageBox.StandardButton.Yes:
