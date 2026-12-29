@@ -1178,6 +1178,12 @@ end
 -- الآن لا يُترجم (ولو كان محفوظاً: «tel» بداية «tell» وليست «هاتف») حتى يكتمل. الوقفة عند علامة نهاية الجملة أقصر.
 local ASK, DONE, PAUSE, TYPED_FOR = 0.15, 0.45, 2, 60
 local typing, pend, npend, changed = {}, {}, 0, {}
+local passes = 0
+-- متى كتبت اللعبة في القطعة نصاً آخر لا بقية ما فيها: صفحة أو رسالة جديدة
+local replaced = {}
+local function rewrote(k, old, s)
+    if old and old ~= "" and s:sub(1, #old) ~= old then replaced[k] = clock end
+end
 local growth = {} -- الكتابة حرفاً حرفاً: زيادتان صغيرتان متتاليتان. زيادة واحدة قد تكون بنداً آخر («Herb» ثم «Herbs»)
 local function grew(k, old, s)
     local g = growth[k]
@@ -1190,10 +1196,15 @@ local function grew(k, old, s)
     return n >= 2
 end
 local function ended(s)
-    s = s:gsub("%s+$", "")
+    local n
+    repeat -- علامة الاقتباس بعد اسم («as ‘favourites’») ليست نهاية جملة: ما قبلها يقرر
+        n = #s
+        s = s:gsub("[%s\"')]+$", "")
+        local c3 = s:sub(-3)
+        if c3 == "”" or c3 == "’" then s = s:sub(1, -4) end
+    until #s == n
     local c, c3 = s:sub(-1), s:sub(-3)
-    if c == "." or c == "!" or c == "?" or c == '"' or c == "'" or c == ")" or c == ":" then return true end
-    return c3 == "…" or c3 == "♪" or c3 == "”" or c3 == "’"
+    return c == "." or c == "!" or c == "?" or c == ":" or c3 == "…" or c3 == "♪"
 end
 
 -- كيف وضعت اللعبة نصوصها: أول نص من كل ترتيب (سلسلة آبائه) يُكتب في layout.txt قبل أن نغيّره. يدخل تقرير المشكلة،
@@ -1311,6 +1322,7 @@ local function forget(k)
     end
     if pend[k] then pend[k] = nil npend = npend - 1 end
     seen[k], ours[k], src[k], rowOf[k], widened[k], typing[k], changed[k], growth[k] = nil, nil, nil, nil, nil, nil, nil, nil
+    replaced[k] = nil
 end
 
 -- نص مستقل: المحفوظ يظهر فوراً، والجديد يُطلب حين يثبت
@@ -1351,6 +1363,7 @@ local function fix(w)
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
     local old, r = src[k], rowOf[k]
     src[k], changed[k] = s, clock
+    rewrote(k, old, s)
     if r and not placed(w, r) then -- اللعبة تعيد استعمال القطع في أسطر وصفحات أخرى
         if groups[r[4]] then groups[r[4]].items[k] = nil end
         r = nil
@@ -1474,13 +1487,17 @@ end
 
 -- مكان النص الفارغ مسافة لا فراغ: حين تفرغه اللعبة لرسالة جديدة نعرف أنها كتبته، فلا يبقى أصله القديم في الجملة
 local BLANK = " "
+local STALE = 1
 local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
 
 -- الأصل الذي كتبته اللعبة في العنصر الآن: يُقرأ من العنصر نفسه، إلا ما كتبناه نحن
 local function original(w, k)
     local t = w:GetText():ToString()
     if ours[k] == t and src[k] then return src[k] end
-    if src[k] ~= t then src[k], changed[k] = t, clock end
+    if src[k] ~= t then
+        rewrote(k, src[k], t)
+        src[k], changed[k] = t, clock
+    end
     seen[k] = t
     return t
 end
@@ -1514,9 +1531,20 @@ local function groupRows(g, ga)
                 rowOf[k] = { g.vb, row, line, ga }
             end
         end
+        -- صفحة جديدة كُتبت في أول السطر، والقطع بعدها من القديمة حتى تخفيها اللعبة: ما وضعنا عربيه منها لا يُعدّ من السطر،
+        -- وغيره قد يكون نصاً صحيحاً تكرر فيُنتظر. بعد ثانية بلا إخفاء هي من الصفحة.
+        local cut, late = -100, nil
+        for _, c in ipairs(parts) do
+            local k = c[3]
+            if c[4] ~= "" and (changed[k] or 0) < cut and clock - cut < STALE then
+                late = cut + STALE
+                if ours[k] == seen[k] then c[4] = "" else g.doubt = clock end
+            end
+            cut = math.max(cut, replaced[k] or -100)
+        end
         if #parts > 0 then
             n = n + 1
-            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true }
+            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true, late }
         end
     end
     table.sort(rows, function(a, b) return a[1] < b[1] end)
@@ -1585,13 +1613,17 @@ local function units(now)
                 for k in pairs(g.items) do rowOf[k], seen[k] = nil, nil end
             else
                 local rows, n, sig, typed = groupRows(g, ga)
-                if sig ~= g.sig then g.sig, g.since = sig, now end
+                if sig ~= g.sig then g.sig, g.since, g.pass = sig, now, passes end
                 local age, due, i, last = now - g.since, nil, 1, 0
                 for x = 1, n do
                     for _, c in ipairs(rows[x][2]) do if c[4] ~= "" then last = x end end
                 end
-                local function hold(t) -- لم يحن وقته بعد: متى نعود؟
-                    if age >= t then return false end
+                for x = 1, n do
+                    if rows[x][5] then due = math.min(due or math.huge, rows[x][5]) end
+                end
+                local function hold(t, new) -- لم يحن وقته بعد: متى نعود؟
+                    -- النص الجديد يثبت مراجعتين أيضاً: توقُّف اللعبة لحظة تحميل ليس ثباتاً
+                    if age >= t and not (new and passes - g.pass < 2) then return false end
                     due = math.min(due or math.huge, g.since + t)
                     return true
                 end
@@ -1606,21 +1638,27 @@ local function units(now)
                     local a, b = rows[j], rows[j + 1]
                     if not b or b[1] - a[1] > 2 then return nil end
                     local s = b[3]
-                    if not s and b[4] then
-                        for _, c in ipairs(b[2]) do
-                            if c[4] ~= "" then
-                                if s then return nil end
-                                s = trim(c[4])
-                            end
-                        end
-                    end
+                    if not s and b[4] then s = lineText(b[2], true) end -- «equipment» و«.»: السطر المفتوح قبلها يؤكد أنها جملة
                     if not s or not open(a[3], s) then return nil end
                     local word = s:find(typed and "%w" or "^%l") and not s:find("[\128-\255]")
                     return (want(s) or word) and s or nil
                 end
+                -- ما على الصف كله عربيّنا، ولم تكتب اللعبة فيه شيئاً بعده
+                local function left(r)
+                    local any = false
+                    for _, c in ipairs(r[2]) do
+                        if c[4] ~= "" then
+                            if ours[c[3]] ~= seen[c[3]] or ours[c[3]] == c[4] then return false end
+                            any = true
+                        end
+                    end
+                    return any
+                end
                 while i <= n do
                     local j, r = i, rows[i]
-                    if r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
+                    if r[3] == nil and left(r) then
+                        -- بقية صفحة تُرجمت: تبقى كما هي
+                    elseif r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
                         englishRow(g, r)
                         for _, c in ipairs(r[2]) do
                             if seen[c[3]] == c[4] then single(c[2], c[3], c[4], typed) end
@@ -1645,7 +1683,12 @@ local function units(now)
                             a = lead(s)
                             if a == s then wait = 0 end -- محفوظة، ولا جملة أطول تبدأ بها: اكتملت
                         end
-                        if hold(t and wait or math.max(wait, ASK)) then
+                        local old = t == nil
+                        for x = i, j do old = old and left(rows[x]) end
+                        if not t and g.doubt == clock then wait = math.max(wait, DONE) end
+                        if old then
+                            -- بقية صفحة تُرجمت وأُخفي أولها أو آخرها: ليست نصاً جديداً
+                        elseif hold(t and wait or math.max(wait, ASK), not t) then
                             for x = i, j do englishRow(g, rows[x], a) end
                         else
                             t = tr(s)
@@ -1691,7 +1734,7 @@ local function refresh()
     if nseen > 50000 then
         seen, nseen, widened = {}, 0, {}
         ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
-        typing, pend, npend, changed, growth = {}, {}, 0, {}, {}
+        typing, pend, npend, changed, growth, replaced = {}, {}, 0, {}, {}, {}
     end
 end
 for _, c in ipairs(CLASSES) do
@@ -1708,7 +1751,7 @@ local FULL_EVERY, FIND_EVERY = 0.1, 5
 local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
-    clock = t0
+    clock, passes = t0, passes + 1
     if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
     if reloaded then -- ترجمات جديدة وصلت: الفقرات تُعاد من أصلها
         reloaded = false

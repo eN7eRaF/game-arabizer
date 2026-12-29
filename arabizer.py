@@ -17312,6 +17312,12 @@ end
 -- الآن لا يُترجم (ولو كان محفوظاً: «tel» بداية «tell» وليست «هاتف») حتى يكتمل. الوقفة عند علامة نهاية الجملة أقصر.
 local ASK, DONE, PAUSE, TYPED_FOR = 0.15, 0.45, 2, 60
 local typing, pend, npend, changed = {}, {}, 0, {}
+local passes = 0
+-- متى كتبت اللعبة في القطعة نصاً آخر لا بقية ما فيها: صفحة أو رسالة جديدة
+local replaced = {}
+local function rewrote(k, old, s)
+    if old and old ~= "" and s:sub(1, #old) ~= old then replaced[k] = clock end
+end
 local growth = {} -- الكتابة حرفاً حرفاً: زيادتان صغيرتان متتاليتان. زيادة واحدة قد تكون بنداً آخر («Herb» ثم «Herbs»)
 local function grew(k, old, s)
     local g = growth[k]
@@ -17324,10 +17330,15 @@ local function grew(k, old, s)
     return n >= 2
 end
 local function ended(s)
-    s = s:gsub("%s+$", "")
+    local n
+    repeat -- علامة الاقتباس بعد اسم («as ‘favourites’») ليست نهاية جملة: ما قبلها يقرر
+        n = #s
+        s = s:gsub("[%s\"')]+$", "")
+        local c3 = s:sub(-3)
+        if c3 == "”" or c3 == "’" then s = s:sub(1, -4) end
+    until #s == n
     local c, c3 = s:sub(-1), s:sub(-3)
-    if c == "." or c == "!" or c == "?" or c == '"' or c == "'" or c == ")" or c == ":" then return true end
-    return c3 == "…" or c3 == "♪" or c3 == "”" or c3 == "’"
+    return c == "." or c == "!" or c == "?" or c == ":" or c3 == "…" or c3 == "♪"
 end
 
 -- كيف وضعت اللعبة نصوصها: أول نص من كل ترتيب (سلسلة آبائه) يُكتب في layout.txt قبل أن نغيّره. يدخل تقرير المشكلة،
@@ -17445,6 +17456,7 @@ local function forget(k)
     end
     if pend[k] then pend[k] = nil npend = npend - 1 end
     seen[k], ours[k], src[k], rowOf[k], widened[k], typing[k], changed[k], growth[k] = nil, nil, nil, nil, nil, nil, nil, nil
+    replaced[k] = nil
 end
 
 -- نص مستقل: المحفوظ يظهر فوراً، والجديد يُطلب حين يثبت
@@ -17485,6 +17497,7 @@ local function fix(w)
     if ours[k] == s then return false end -- ما كتبناه نحن (بعد إعادة قراءة الترجمات)
     local old, r = src[k], rowOf[k]
     src[k], changed[k] = s, clock
+    rewrote(k, old, s)
     if r and not placed(w, r) then -- اللعبة تعيد استعمال القطع في أسطر وصفحات أخرى
         if groups[r[4]] then groups[r[4]].items[k] = nil end
         r = nil
@@ -17608,13 +17621,17 @@ end
 
 -- مكان النص الفارغ مسافة لا فراغ: حين تفرغه اللعبة لرسالة جديدة نعرف أنها كتبته، فلا يبقى أصله القديم في الجملة
 local BLANK = " "
+local STALE = 1
 local SETTLE = 0.05 -- السطر الثاني قد يُكتب بعد الأول بإطار: الفقرة تُطلب حين تستقر صفوفها
 
 -- الأصل الذي كتبته اللعبة في العنصر الآن: يُقرأ من العنصر نفسه، إلا ما كتبناه نحن
 local function original(w, k)
     local t = w:GetText():ToString()
     if ours[k] == t and src[k] then return src[k] end
-    if src[k] ~= t then src[k], changed[k] = t, clock end
+    if src[k] ~= t then
+        rewrote(k, src[k], t)
+        src[k], changed[k] = t, clock
+    end
     seen[k] = t
     return t
 end
@@ -17648,9 +17665,20 @@ local function groupRows(g, ga)
                 rowOf[k] = { g.vb, row, line, ga }
             end
         end
+        -- صفحة جديدة كُتبت في أول السطر، والقطع بعدها من القديمة حتى تخفيها اللعبة: ما وضعنا عربيه منها لا يُعدّ من السطر،
+        -- وغيره قد يكون نصاً صحيحاً تكرر فيُنتظر. بعد ثانية بلا إخفاء هي من الصفحة.
+        local cut, late = -100, nil
+        for _, c in ipairs(parts) do
+            local k = c[3]
+            if c[4] ~= "" and (changed[k] or 0) < cut and clock - cut < STALE then
+                late = cut + STALE
+                if ours[k] == seen[k] then c[4] = "" else g.doubt = clock end
+            end
+            cut = math.max(cut, replaced[k] or -100)
+        end
         if #parts > 0 then
             n = n + 1
-            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true }
+            rows[n] = { g.vb:GetChildIndex(row), parts, nil, true, late }
         end
     end
     table.sort(rows, function(a, b) return a[1] < b[1] end)
@@ -17719,13 +17747,17 @@ local function units(now)
                 for k in pairs(g.items) do rowOf[k], seen[k] = nil, nil end
             else
                 local rows, n, sig, typed = groupRows(g, ga)
-                if sig ~= g.sig then g.sig, g.since = sig, now end
+                if sig ~= g.sig then g.sig, g.since, g.pass = sig, now, passes end
                 local age, due, i, last = now - g.since, nil, 1, 0
                 for x = 1, n do
                     for _, c in ipairs(rows[x][2]) do if c[4] ~= "" then last = x end end
                 end
-                local function hold(t) -- لم يحن وقته بعد: متى نعود؟
-                    if age >= t then return false end
+                for x = 1, n do
+                    if rows[x][5] then due = math.min(due or math.huge, rows[x][5]) end
+                end
+                local function hold(t, new) -- لم يحن وقته بعد: متى نعود؟
+                    -- النص الجديد يثبت مراجعتين أيضاً: توقُّف اللعبة لحظة تحميل ليس ثباتاً
+                    if age >= t and not (new and passes - g.pass < 2) then return false end
                     due = math.min(due or math.huge, g.since + t)
                     return true
                 end
@@ -17740,21 +17772,27 @@ local function units(now)
                     local a, b = rows[j], rows[j + 1]
                     if not b or b[1] - a[1] > 2 then return nil end
                     local s = b[3]
-                    if not s and b[4] then
-                        for _, c in ipairs(b[2]) do
-                            if c[4] ~= "" then
-                                if s then return nil end
-                                s = trim(c[4])
-                            end
-                        end
-                    end
+                    if not s and b[4] then s = lineText(b[2], true) end -- «equipment» و«.»: السطر المفتوح قبلها يؤكد أنها جملة
                     if not s or not open(a[3], s) then return nil end
                     local word = s:find(typed and "%w" or "^%l") and not s:find("[\128-\255]")
                     return (want(s) or word) and s or nil
                 end
+                -- ما على الصف كله عربيّنا، ولم تكتب اللعبة فيه شيئاً بعده
+                local function left(r)
+                    local any = false
+                    for _, c in ipairs(r[2]) do
+                        if c[4] ~= "" then
+                            if ours[c[3]] ~= seen[c[3]] or ours[c[3]] == c[4] then return false end
+                            any = true
+                        end
+                    end
+                    return any
+                end
                 while i <= n do
                     local j, r = i, rows[i]
-                    if r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
+                    if r[3] == nil and left(r) then
+                        -- بقية صفحة تُرجمت: تبقى كما هي
+                    elseif r[3] == nil then -- نصوص مستقلة في صف واحد، أو صف فارغ
                         englishRow(g, r)
                         for _, c in ipairs(r[2]) do
                             if seen[c[3]] == c[4] then single(c[2], c[3], c[4], typed) end
@@ -17779,7 +17817,12 @@ local function units(now)
                             a = lead(s)
                             if a == s then wait = 0 end -- محفوظة، ولا جملة أطول تبدأ بها: اكتملت
                         end
-                        if hold(t and wait or math.max(wait, ASK)) then
+                        local old = t == nil
+                        for x = i, j do old = old and left(rows[x]) end
+                        if not t and g.doubt == clock then wait = math.max(wait, DONE) end
+                        if old then
+                            -- بقية صفحة تُرجمت وأُخفي أولها أو آخرها: ليست نصاً جديداً
+                        elseif hold(t and wait or math.max(wait, ASK), not t) then
                             for x = i, j do englishRow(g, rows[x], a) end
                         else
                             t = tr(s)
@@ -17825,7 +17868,7 @@ local function refresh()
     if nseen > 50000 then
         seen, nseen, widened = {}, 0, {}
         ours, src, rowOf, groups, ndirty = {}, {}, {}, {}, 0
-        typing, pend, npend, changed, growth = {}, {}, 0, {}, {}
+        typing, pend, npend, changed, growth, replaced = {}, {}, 0, {}, {}, {}
     end
 end
 for _, c in ipairs(CLASSES) do
@@ -17842,7 +17885,7 @@ local FULL_EVERY, FIND_EVERY = 0.1, 5
 local lastFull, lastFind, lastTsv, fullGap = -100, -100, -100, FULL_EVERY
 local function pass()
     local t0 = os.clock()
-    clock = t0
+    clock, passes = t0, passes + 1
     if t0 - lastTsv > 0.4 then lastTsv = t0 loadTsv() end
     if reloaded then -- ترجمات جديدة وصلت: الفقرات تُعاد من أصلها
         reloaded = false
@@ -66674,7 +66717,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 626), ('core/telemetry.py', 909), ('core/safe_archive.py', 1182), ('core/arabic_text.py', 1329), ('engines/formats_basic.py', 1810), ('engines/renpy_qsp_formats.py', 2334), ('engines/rgss_formats.py', 3074), ('engines/twine_tyrano_godot_formats.py', 4289), ('engines/more_engines.py', 4678), ('engines/web_story.py', 5483), ('engines/gamemaker.py', 5708), ('engines/system4.py', 6288), ('engines/electron_js.py', 6727), ('engines/pgmmv.py', 7213), ('translation/translator.py', 7553), ('engines/presets_detect.py', 8606), ('engines/html_unreal_wolf.py', 9130), ('engines/wolf_archive3.py', 10889), ('engines/godot_kirikiri.py', 11029), ('engines/artemis.py', 11887), ('engines/libgdx_java.py', 12213), ('platform/install_patches.py', 12900), ('engines/unity_infile.py', 14145), ('engines/fonts_live_hooks.py', 16136), ('engines/ue4ss_vtable_427.py', 18698), ('engines/ue4ss_compat.py', 19340), ('engines/ue_live_fonts.py', 19588), ('engines/ue_live_edit.py', 19846), ('engines/renpy_runtime.py', 20105), ('engines/renpy_web.py', 21191), ('translation/original_mode.py', 21295), ('translation/names_live_server.py', 21474), ('translation/controller.py', 22236), ('library/library.py', 23346), ('library/covers_sgdb.py', 24369), ('library/youtube.py', 25523), ('library/versions_discovery.py', 25665), ('library/stores.py', 26265), ('library/steam_agent.py', 27516), ('library/storage.py', 27791), ('library/downloads.py', 27983), ('library/steam_app.py', 28643), ('library/steamcmd.py', 28684), ('library/dl_engine.py', 29004), ('library/game_versions.py', 29439), ('library/shops.py', 29617), ('runners/wine_nwjs.py', 30194), ('runners/rpgm_plugin_names.py', 31200), ('runners/wine_packages.py', 31307), ('runners/graphics.py', 31795), ('runners/wine_base.py', 31964), ('runners/steam_windows.py', 32082), ('runners/steam_library.py', 32832), ('runners/steam_verify.py', 32947), ('runners/steam_session.py', 33023), ('runners/steam_quiet.py', 33305), ('runners/steam_exit.py', 33350), ('runners/steam_offline.py', 33432), ('runners/steam_cloud.py', 33508), ('runners/steam_settings.py', 33602), ('library/steam_profile.py', 33830), ('library/steam_local.py', 34011), ('library/install_options.py', 34167), ('library/steam_uninstall.py', 34387), ('runners/qsp_mkxp.py', 34479), ('runners/godot_runner.py', 35826), ('runners/love_nw_runner.py', 35968), ('runners/electron_runner.py', 36149), ('support/reports.py', 36315), ('support/fd_watch.py', 37130), ('launch/plan.py', 37218), ('launch/needs.py', 37442), ('launch/session.py', 37500), ('launch/profile.py', 37574), ('launch/fallback.py', 37687), ('engines/renpy_sdk_xunity.py', 37725), ('translation/arabize_game.py', 38177), ('screen/screen_core.py', 38672), ('ui/cli.py', 40893), ('ui/tk_gui.py', 40963), ('ui/design_tokens.py', 41528), ('ui/nav_map.py', 41577), ('ui/qt_config.py', 41608), ('ui/qt_start.py', 42158), ('ui/widgets_basic.py', 42347), ('ui/widgets_pages.py', 44430), ('ui/widgets_dl.py', 46385), ('ui/widgets_steam.py', 46477), ('bigscreen/big_shelf.py', 46635), ('ui/screen_overlay.py', 46953), ('ui/web_portal.py', 47812), ('ui/main_window.py', 47863), ('bigscreen/main_bigscreen.py', 48217), ('ui/main_library.py', 48359), ('ui/main_lib_owned.py', 49187), ('ui/main_game_page.py', 49231), ('ui/main_game_sections.py', 49912), ('ui/main_game_layouts.py', 50211), ('ui/main_game_settings.py', 50426), ('ui/main_game_quality.py', 50537), ('ui/main_operations.py', 50702), ('ui/main_downloads.py', 52069), ('ui/main_dl_library.py', 52783), ('ui/main_dl_app.py', 52966), ('ui/main_game_update.py', 53053), ('ui/main_play.py', 53306), ('ui/main_steam.py', 54282), ('ui/main_steam_settings.py', 54432), ('ui/main_steam_card.py', 54651), ('ui/main_steam_chat.py', 55045), ('ui/main_steam_exit.py', 55130), ('ui/main_steam_game.py', 55167), ('ui/launch_panel.py', 55487), ('ui/main_screen.py', 55576), ('update/main_update.py', 56257), ('ui/main_accounts_media.py', 56385), ('ui/main_stores.py', 57171), ('ui/main_shops.py', 58430), ('ui/main_shop_game.py', 58919), ('ui/install_dialog.py', 59098), ('ui/main_web.py', 59371), ('ui/main_pages.py', 59640), ('ui/main_dialogs.py', 60762), ('ui/main_settings_extra.py', 60808), ('ui/main_nav.py', 61372), ('ui/main_jobs.py', 61623), ('ui/main_editor.py', 62433), ('ui/main_shared.py', 62811), ('bigscreen/gamepad.py', 63126), ('ui/qt_run.py', 64354), ('update/runtime_update.py', 64536), ('update/web_helper.py', 64843), ('update/steam_chat.py', 65382), ('update/sync.py', 65570), ('library/shared_library.py', 65800), ('update/icons.py', 66216), ('update/launch.py', 66678)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 626), ('core/telemetry.py', 909), ('core/safe_archive.py', 1182), ('core/arabic_text.py', 1329), ('engines/formats_basic.py', 1810), ('engines/renpy_qsp_formats.py', 2334), ('engines/rgss_formats.py', 3074), ('engines/twine_tyrano_godot_formats.py', 4289), ('engines/more_engines.py', 4678), ('engines/web_story.py', 5483), ('engines/gamemaker.py', 5708), ('engines/system4.py', 6288), ('engines/electron_js.py', 6727), ('engines/pgmmv.py', 7213), ('translation/translator.py', 7553), ('engines/presets_detect.py', 8606), ('engines/html_unreal_wolf.py', 9130), ('engines/wolf_archive3.py', 10889), ('engines/godot_kirikiri.py', 11029), ('engines/artemis.py', 11887), ('engines/libgdx_java.py', 12213), ('platform/install_patches.py', 12900), ('engines/unity_infile.py', 14145), ('engines/fonts_live_hooks.py', 16136), ('engines/ue4ss_vtable_427.py', 18741), ('engines/ue4ss_compat.py', 19383), ('engines/ue_live_fonts.py', 19631), ('engines/ue_live_edit.py', 19889), ('engines/renpy_runtime.py', 20148), ('engines/renpy_web.py', 21234), ('translation/original_mode.py', 21338), ('translation/names_live_server.py', 21517), ('translation/controller.py', 22279), ('library/library.py', 23389), ('library/covers_sgdb.py', 24412), ('library/youtube.py', 25566), ('library/versions_discovery.py', 25708), ('library/stores.py', 26308), ('library/steam_agent.py', 27559), ('library/storage.py', 27834), ('library/downloads.py', 28026), ('library/steam_app.py', 28686), ('library/steamcmd.py', 28727), ('library/dl_engine.py', 29047), ('library/game_versions.py', 29482), ('library/shops.py', 29660), ('runners/wine_nwjs.py', 30237), ('runners/rpgm_plugin_names.py', 31243), ('runners/wine_packages.py', 31350), ('runners/graphics.py', 31838), ('runners/wine_base.py', 32007), ('runners/steam_windows.py', 32125), ('runners/steam_library.py', 32875), ('runners/steam_verify.py', 32990), ('runners/steam_session.py', 33066), ('runners/steam_quiet.py', 33348), ('runners/steam_exit.py', 33393), ('runners/steam_offline.py', 33475), ('runners/steam_cloud.py', 33551), ('runners/steam_settings.py', 33645), ('library/steam_profile.py', 33873), ('library/steam_local.py', 34054), ('library/install_options.py', 34210), ('library/steam_uninstall.py', 34430), ('runners/qsp_mkxp.py', 34522), ('runners/godot_runner.py', 35869), ('runners/love_nw_runner.py', 36011), ('runners/electron_runner.py', 36192), ('support/reports.py', 36358), ('support/fd_watch.py', 37173), ('launch/plan.py', 37261), ('launch/needs.py', 37485), ('launch/session.py', 37543), ('launch/profile.py', 37617), ('launch/fallback.py', 37730), ('engines/renpy_sdk_xunity.py', 37768), ('translation/arabize_game.py', 38220), ('screen/screen_core.py', 38715), ('ui/cli.py', 40936), ('ui/tk_gui.py', 41006), ('ui/design_tokens.py', 41571), ('ui/nav_map.py', 41620), ('ui/qt_config.py', 41651), ('ui/qt_start.py', 42201), ('ui/widgets_basic.py', 42390), ('ui/widgets_pages.py', 44473), ('ui/widgets_dl.py', 46428), ('ui/widgets_steam.py', 46520), ('bigscreen/big_shelf.py', 46678), ('ui/screen_overlay.py', 46996), ('ui/web_portal.py', 47855), ('ui/main_window.py', 47906), ('bigscreen/main_bigscreen.py', 48260), ('ui/main_library.py', 48402), ('ui/main_lib_owned.py', 49230), ('ui/main_game_page.py', 49274), ('ui/main_game_sections.py', 49955), ('ui/main_game_layouts.py', 50254), ('ui/main_game_settings.py', 50469), ('ui/main_game_quality.py', 50580), ('ui/main_operations.py', 50745), ('ui/main_downloads.py', 52112), ('ui/main_dl_library.py', 52826), ('ui/main_dl_app.py', 53009), ('ui/main_game_update.py', 53096), ('ui/main_play.py', 53349), ('ui/main_steam.py', 54325), ('ui/main_steam_settings.py', 54475), ('ui/main_steam_card.py', 54694), ('ui/main_steam_chat.py', 55088), ('ui/main_steam_exit.py', 55173), ('ui/main_steam_game.py', 55210), ('ui/launch_panel.py', 55530), ('ui/main_screen.py', 55619), ('update/main_update.py', 56300), ('ui/main_accounts_media.py', 56428), ('ui/main_stores.py', 57214), ('ui/main_shops.py', 58473), ('ui/main_shop_game.py', 58962), ('ui/install_dialog.py', 59141), ('ui/main_web.py', 59414), ('ui/main_pages.py', 59683), ('ui/main_dialogs.py', 60805), ('ui/main_settings_extra.py', 60851), ('ui/main_nav.py', 61415), ('ui/main_jobs.py', 61666), ('ui/main_editor.py', 62476), ('ui/main_shared.py', 62854), ('bigscreen/gamepad.py', 63169), ('ui/qt_run.py', 64397), ('update/runtime_update.py', 64579), ('update/web_helper.py', 64886), ('update/steam_chat.py', 65425), ('update/sync.py', 65613), ('library/shared_library.py', 65843), ('update/icons.py', 66259), ('update/launch.py', 66721)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

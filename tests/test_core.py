@@ -1760,6 +1760,72 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual(self._asked(d), [one])
         self.assertEqual(p.shown(2), "34||")
 
+    _FLEE = ("If you ever want to run away from a battle, press", "and select ‘Flee’ from the ‘Tactics’ menu.")
+    _ORDERS = ("You can issue orders. Press ", " on the ‘Party’ menu to access ‘Tactics’ and", "choose how everyone fights.")
+
+    def test_piece_left_from_the_last_page_is_not_part_of_the_new_one(self):
+        """نصائح DRAGON QUEST VII (6dbb09a): «…run away from a battle, press  on the ‘Party’ menu to access ‘Tactics’ and\\vand select
+        ‘Flee’…» خليط صفحتين: كُتبت الصفحة الجديدة وبقيت قطعة من القديمة ظاهرة لحظات قبل أن تخفيها اللعبة."""
+        a, b, c = self._ORDERS
+        for name, rows in (("known", "%s%s\\v%s\tيمكنك إصدار الأوامر\\vواختيار الأسلوب\n" % (a, b, c)), ("new", "")):
+            lua, d, src = self._lua_mod("ue-lua-stale-" + name, rows)
+            p = lua.eval("panel")(2)
+            p.page(1, a, "", b)
+            p.page(2, c)
+            lua.execute(src)
+            run = lua.eval("run")
+            for _ in range(200):
+                run(0.004)
+            before = self._asked(d)
+            p.rows[1][1].text, p.rows[2][1].text = self._FLEE
+            for _ in range(75):  # 0.3 ثانية
+                run(0.004)
+            p.page(1, self._FLEE[0])
+            for _ in range(300):
+                run(0.004)
+            self.assertEqual(self._asked(d)[len(before):], ["\\v".join(self._FLEE)], name)
+
+    def test_rows_left_from_a_translated_page_are_not_asked(self):
+        """«‘Battle Speed’ from the ‘Tactics’ menu.» طُلب وحده بعد جملته الكاملة: الصفحة تُغلق صفاً صفاً، وما بقي منها ليس نصاً جديداً."""
+        one = ("To change speed, open the menu during any battle and select", "‘Battle Speed’ from the ‘Tactics’ menu.")
+        lua, d, src = self._lua_mod("ue-lua-leftover", "%s\\v%s\tلتغيير السرعة\\vافتح القائمة\n" % one)
+        p = lua.eval("panel")(2)
+        p.page(1, one[0])
+        p.page(2, "‘Battle Speed", "’ from the ‘Tactics’ menu.")
+        lua.execute(src)
+        run = lua.eval("run")
+        for _ in range(100):
+            run(0.004)
+        self.assertEqual(p.shown(1), "لتغيير السرعة||")
+        p.page(1)
+        with open(os.path.join(d, "ar.tsv"), "a", encoding="utf-8", newline="") as f:
+            f.write("Items\tالأغراض\n")  # كل ترجمة تصل تعيد مراجعة ما على الشاشة
+        for _ in range(300):
+            run(0.004)
+        self.assertEqual(self._asked(d), [])
+        p.page(1, one[0])  # والصفحة نفسها تعود
+        p.page(2, "‘Battle Speed", "’ from the ‘Tactics’ menu.")
+        for _ in range(100):
+            run(0.004)
+        self.assertEqual(p.shown(1), "لتغيير السرعة||")
+
+    def test_last_line_in_pieces_and_quoted_name_stay_in_the_sentence(self):
+        """من سجل النصائح: «equipment» و«‘Tactics» و«’ menu.» و«for quick access during fights.» طُلبت وحدها. السطر الأخير مقطّع، وعلامة
+        الاقتباس بعد اسم ليست نهاية جملة."""
+        for i, (one, two) in enumerate((
+                ("Everything you carry falls into two categories: items and", ("equipment", ".")),
+                ("Simply press the button and select ‘Equipment’ from the", ("‘Tactics", "’ menu.")),
+                ("You can designate frequently used items as ‘favourites’", ("for quick access during fights.",)),
+                ("Claim them all by navigating to the ‘Claim Special Rewards’", ("tab found in the ", "‘System’", " menu.")))):
+            lua, d, src = self._lua_mod("ue-lua-pieces%d" % i, "")
+            p = lua.eval("panel")(2)
+            p.say(1, one)
+            p.say(2, *two)
+            lua.execute(src)
+            for _ in range(200):
+                lua.eval("run")(0.004)
+            self.assertEqual(self._asked(d), [one + "\\v" + "".join(two)])
+
     def test_spaces_around_a_saved_text_do_not_ask_again(self):
         lua, d, src = self._lua_mod("ue-lua-space", "There are no Special Rewards\tلا مكافآت خاصة\n")
         w = lua.eval('text("TextBlock", "There are no Special Rewards ")')
