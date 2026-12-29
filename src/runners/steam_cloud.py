@@ -85,10 +85,10 @@ def steam_cloud_resolve(appid, game_dir, keep):
     p, d, files = _steam_cloud_cache(appid)
     for x in files.values():
         if isinstance(x, dict) and x.get("syncstate") == _CLOUD_CONFLICT:
-            if keep == "here":  # «نسخة الجهاز تغيّرت بعد نسخة السحابة هذه» ← رفع
-                x["syncstate"] = "2"
-            else:  # «نسخة الجهاز لم تتغير، ومزامنتها أقدم من نسخة السحابة» ← تنزيل
-                x.update(syncstate="1", remotetime="1", time="1", localtime="1")
+            # ستيم لا يأخذ بكلمة syncstate، بل يحكم من الوقتين: وقت الجهاز ≠ وقت الملف ← «عُدّل هنا» فيرفعه، ووقت السحابة ≠
+            # وقتها عنده ← «نسخة أحدث هناك» فينزّلها. فنصفّر واحداً فقط: الاثنان معاً تعارض من جديد
+            x["syncstate"] = "1"
+            x.update({"localtime": "1", "time": "1"} if keep == "here" else {"remotetime": "1"})
     with open(p + ".part", "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(vdf_dump(d))
     os.replace(p + ".part", p)

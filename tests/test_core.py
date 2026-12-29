@@ -9724,7 +9724,11 @@ class SteamCloudChoice(unittest.TestCase):
         self.assertEqual(APP.steam_cloud_conflicts("55"), [])
 
     def test_choice_backs_up_and_touches_only_the_conflict(self):
-        for keep, want in (("here", {"syncstate": "2", "remotetime": "1798488197"}), ("cloud", {"syncstate": "1", "remotetime": "1"})):
+        # ستيم يقرر من الوقتين لا من syncstate: وقت الجهاز ≠ وقت الملف ← «تعديل جديد»، ووقت السحابة ≠ وقتها هناك ← «نسخة
+        # أحدث هناك». أحدهما وحده يحسم، وكلاهما معاً تعارض من جديد
+        for keep, want in (("here", {"syncstate": "1", "localtime": "1", "time": "1", "remotetime": "1798488197", "sha": "77"}),
+                           ("cloud", {"syncstate": "1", "localtime": "1798488475", "time": "1798488475", "remotetime": "1",
+                                      "sha": "77"})):
             open(self.vdf, "w", encoding="utf-8").write(APP.vdf_dump(self.data))
             out = APP.steam_cloud_resolve("871980", "/g", keep)
             got = self.now()
