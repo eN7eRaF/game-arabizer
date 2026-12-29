@@ -1536,6 +1536,63 @@ class ProtonOverride(unittest.TestCase):
         self.assertFalse(os.path.isfile(os.path.join(b, "dwmapi.dll")))
         self.assertTrue((APP.lib_get(game) or {}).get("ue4ss_crash"))
 
+    def test_graphics_crash_or_later_good_run_does_not_stop_the_plugin(self):
+        """جهاز المستخدم (تقرير 2026-12-29): DRAGON QUEST I & II توقفت بعد دقيقتين لأن بطاقة الرسوميات فُقدت مع DXVK،
+        وDRAGON QUEST III توقفت عند إغلاقها بعد 6 دقائق ثم فُتحت بعدها مرة قصيرة سليمة محت آثار الأولى. في الحالتين
+        أوقف الحارس إضافة الترجمة فبقيت اللعبة إنجليزية."""
+        import time as _t
+        game = os.path.join(HOME, "Games", "Steam", "DQ12")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        mod = os.path.join(b, "Mods", "ArabizerLive")
+        os.makedirs(os.path.join(mod, "Scripts"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        for n in ("DQ12.exe", "UE4SS.dll", "dwmapi.dll"):
+            _write(os.path.join(b, n), "x")
+        now = int(_t.time())
+        lua, ulog, miss = (os.path.join(mod, "Scripts", "main.lua"), os.path.join(b, "UE4SS.log"),
+                           os.path.join(mod, "missing.txt"))
+        for fp, t in ((lua, now - 9000), (ulog, now - 4970), (miss, now - 4911)):  # أثر الإضافة 59 ثانية فقط
+            _write(fp, "x")
+            os.utime(fp, (t, t))
+        logs = os.path.join(APP.CACHE_DIR, "logs")
+        os.makedirs(logs, exist_ok=True)
+        sw = os.path.join(logs, "steamwin.log")
+        self.addCleanup(lambda: os.path.exists(sw) and os.remove(sw))
+        mark, crash = "[arabizer] applaunch 2 DQ12 @%d\n", "info:  Game: CrashReportClient.exe\n"
+        lost = "err:   DxvkSubmissionQueue: Command submission failed: VK_ERROR_DEVICE_LOST\n"
+        proxy = os.path.join(b, "dwmapi.dll")
+        APP.lib_save(APP.lib_load() + [{"path": game, "name": "DQ12", "engine": "unreal"}])
+        self.addCleanup(APP.lib_remove, game)
+
+        def stopped():
+            if os.path.isfile(proxy):
+                os.replace(proxy, proxy + ".arabizer-off")
+            APP.lib_set(game, ue4ss_crash=float(now - 4000))
+            os.utime(lua, (now - 1000, now - 1000))  # «إعادة التعريب» بعد الإيقاف تكتب الإضافة من جديد
+        # الرسوميات فُقدت
+        _write(sw, mark % (now - 5000) + lost + crash)
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        stopped()  # وما أوقفه الإصدار السابق يعود، ولو طال السجل بعدها
+        _write(sw, mark % (now - 5000) + lost + crash + "[arabizer] applaunch 3 Other @%d\n" % (now - 100) + "info: x\n" * 200000)
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(proxy))
+        self.assertFalse((APP.lib_get(game) or {}).get("ue4ss_crash"))
+        os.utime(lua, (now - 9000, now - 9000))
+        # توقفت مرة، ثم حُمّلت الإضافة في تشغيلة بعدها بلا توقف: لا تمنع اللعبة من العمل
+        _write(sw, mark % (now - 8000) + crash + mark % (now - 5000) + "info:  fine\n")
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        stopped()
+        self.assertFalse(APP.ue_live_crash_guard(game))
+        self.assertTrue(os.path.isfile(proxy))
+        os.utime(lua, (now - 9000, now - 9000))
+        # فقد الرسوميات في تشغيلة سابقة لا يبرّئ توقف بدء بعدها، ولا توقفان متتاليان
+        _write(sw, mark % (now - 8000) + lost + crash + mark % (now - 5000) + crash)
+        self.assertTrue(APP.ue_live_crash_guard(game))
+        os.replace(proxy + ".arabizer-off", proxy)
+        # التشغيلة التالية بدأت ولم تُحمَّل الإضافة فيها: لا تبرّئ
+        _write(sw, mark % (now - 4980) + crash + mark % (now - 100))
+        self.assertTrue(APP.ue_live_crash_guard(game))
+
     def test_ue4ss_crash_in_proton_appdata(self):
         """ستيم دك: تقرير التوقف داخل مجلد Proton باسم مشروع مختلف عن مجلد اللعبة."""
         import time as _t
@@ -9834,13 +9891,17 @@ class SteamSettings(unittest.TestCase):
 
     def test_regions_from_steam_itself(self):
         self.put("public/steamui_english.txt", '\ufeff\r\n"lang"\r\n{\r\n"DownloadRegion_sa_riyadh"\t"Saudi Arabia - Riyadh"\r\n'
-                 '"DownloadRegion_us_dc"   "US - Washington, DC"\r\n"DownloadRegion_zz_new"\t"Newland - City"\r\n}')
+                 '"DownloadRegion_us_dc"   "US - Washington, DC"\r\n"DownloadRegion_zz_new""Newland - City"\r\n}')
+        seen = os.path.join(APP.CACHE_DIR, "steam_regions.json")
+        self.addCleanup(lambda: os.path.exists(seen) and os.remove(seen))
         info = {"config": {"client_cell_list": {"44": {"loc_name": "us_dc"}, "300": {"loc_name": "zz_new"},
                                                 "126": {"loc_name": "sa_riyadh"}, "9": {}}}}
         with mock.patch.object(APP, "steam_appinfo", lambda a: info if str(a) == "7" else {}):
-            self.assertEqual(APP.steam_regions(), [("126", "السعودية - الرياض"), ("300", "Newland - City"),
-                                                   ("44", "أمريكا - Washington, DC")])
+            got = APP.steam_regions()
+            self.assertEqual(got, [("126", "السعودية - الرياض"), ("300", "Newland - City"), ("44", "أمريكا - Washington, DC")])
         with mock.patch.object(APP, "steam_appinfo", lambda a: {}):
+            self.assertEqual(APP.steam_regions(), got)  # بعد «إصلاح ستيم»: القائمة عنده فارغة حتى ينزّلها
+            os.remove(seen)
             self.assertEqual(APP.steam_regions(), [])
 
     def test_hidden_games_follow_steam(self):
@@ -9860,16 +9921,16 @@ class SteamSettings(unittest.TestCase):
             self.assertEqual([g["id"] for g in APP.store_all()], ["10", "20", "40"])
 
     def test_repair_drops_caches_and_keeps_account_saves_and_games(self):
-        gone = [self.put(r, "x" * 10) for r in ("appcache/packageinfo.vdf", "appcache/appinfo/a.vdf", "appcache/librarycache/1/a.jpg",
+        gone = [self.put(r, "x" * 10) for r in ("appcache/packageinfo.vdf", "appcache/appinfo/a.vdf",
                                                 "drive_c/users/me/AppData/Local/Steam/htmlcache/Cache/f")]
-        kept = [self.put(r, "k") for r in ("appcache/stats/UserGameStats_1_2.bin", "config/loginusers.vdf", "steamapps/appmanifest_1.acf",
+        kept = [self.put(r, "k") for r in ("appcache/stats/UserGameStats_1_2.bin", "appcache/librarycache/1/a.jpg", "config/loginusers.vdf", "steamapps/appmanifest_1.acf",
                                            "drive_c/users/me/AppData/Local/Steam/local.vdf", "userdata/177858011/10/remote/save")]
-        self.assertEqual(APP.steam_cache_size(), 40)
+        self.assertEqual(APP.steam_cache_size(), 30)
         self.run[0], self.game[0] = True, True
         self.assertRaises(RuntimeError, APP.steam_repair)
         self.assertTrue(all(os.path.exists(x) for x in gone))
         self.game[0] = False
-        self.assertEqual(APP.steam_repair(), 40)
+        self.assertEqual(APP.steam_repair(), 30)
         self.assertEqual(self.did, ["stop", ("start", "-silent")])
         self.assertFalse(any(os.path.exists(x) for x in gone))
         self.assertTrue(all(os.path.exists(x) for x in kept))
