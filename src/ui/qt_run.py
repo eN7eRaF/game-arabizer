@@ -146,7 +146,7 @@ QtCore.QTimer.singleShot(_guard_delay_ms(), _healthy_check)
 try:  # مراقب التجمّد: نبضة من الواجهة، وخيط يسجّل مكان التوقف إن تأخرت
     _ui_hb = [time.monotonic()]
     _ui_hb_t = QtCore.QTimer(app)
-    _ui_hb_t.timeout.connect(lambda: _ui_hb.__setitem__(0, time.monotonic()))
+    _ui_hb_t.timeout.connect(lambda: (_ui_hb.__setitem__(0, time.monotonic()), ui_hang_arm()))
     _ui_hb_t.start(200)
     ui_freeze_watch(_ui_hb, threading.main_thread().ident)
     fd_limit_raise()

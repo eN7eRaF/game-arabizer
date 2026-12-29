@@ -1921,6 +1921,33 @@ def drive():
         _mm.deleteLater()
         ok("✔ قائمة لعبة غير موجودة: إزالة من المكتبة")
 
+        state["step"] = "game updated once"  # التحديث نفسه يُعالَج مرة، لا كل 20 دقيقة (والمكتبة لا تُبنى من جديد)
+        _f = w._game_updates_found.__func__
+        _cf = dict(zip(_f.__code__.co_freevars, _f.__closure__))["cfg"].cell_contents
+        _keep = (w.start_job, w.refresh_library, app_mod.game_update_adopt, _cf.get("auto_rearabize"),
+                 (app_mod.lib_get(renpy) or {}).get("outdated"))
+        _n = {"job": 0, "lib": 0}
+        w.start_job = lambda *a_, **k_: _n.__setitem__("job", _n["job"] + 1)
+        w.refresh_library = lambda: _n.__setitem__("lib", _n["lib"] + 1)
+        app_mod.game_update_adopt = lambda *a_, **k_: 0
+        try:
+            _hit = lambda t: [(renpy, {"files": [], "sig": True, "fresh": False, "newest": t})]  # noqa: E731
+            _cf["auto_rearabize"] = False
+            for t_ in (5, 5, 5):
+                w._game_updates_found(_hit(t_))
+            assert _n == {"job": 0, "lib": 1}, _n
+            assert "أعيد تعريبها" not in w.statusBar().currentMessage(), w.statusBar().currentMessage()
+            _cf["auto_rearabize"] = True
+            for t_ in (6, 6):
+                w._game_updates_found(_hit(t_))
+            assert _n == {"job": 1, "lib": 2}, _n
+        finally:
+            w.start_job, w.refresh_library, app_mod.game_update_adopt = _keep[:3]
+            _cf["auto_rearabize"] = _keep[3]
+            app_mod.lib_set(renpy, outdated=_keep[4])
+            w._gupd_seen = {}
+        ok("✔ تحديث اللعبة يُعالَج مرة واحدة")
+
         state["step"] = "steam verify"  # «التحقق من ملفات اللعبة»: سؤال ← فحص في الخلفية ← النتيجة، والتعريب يعود
         _keep = {k: getattr(app_mod, k) for k in ("steam_verify_kind", "steamwin_verify")}
         _e0 = dict(app_mod.lib_get(renpy) or {})
@@ -2232,6 +2259,9 @@ def drive():
         yield 200
         assert _mb.layoutDirection() == Qt.LayoutDirection.RightToLeft, "رسالة التأكيد ليست باتجاه عربي"
         assert (_y.objectName(), _n.objectName()) == ("accent", "quiet"), (_y.objectName(), _n.objectName())
+        # عرض أدنى على النص نفسه يجعل Qt يظنه يكفيه، فلا يلفّه: رسائل طويلة ظهر منها 320 نقطة على شاشات أعرض من 840
+        # (ماك المستخدم، 5.166.0). شاشة الفحص 800 تخفي ذلك، فنفحص السبب
+        assert _mb.findChild(QtWidgets.QLabel, "qt_msgbox_label").minimumWidth() < 100
         assert _mb.property("ds_icon") == "alert", "أيقونة النظام بدل أيقونة البرنامج المرسومة"
         shot(_mb, "message-box")
         _mb.close()

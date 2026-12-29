@@ -3183,6 +3183,30 @@ class ScreenRegions(unittest.TestCase):
 class UiFreezeWatch(unittest.TestCase):
     """ستيم دك: «بمجرد ما أفتح البرنامج شوي يتجمد». المراقب يسجّل مكان توقف الواجهة (يدخل التقرير)."""
 
+    def test_hang_that_never_returns_is_recorded(self):
+        """جهاز المستخدم (5.166.0): تجمّد كامل لم يرجع، والمراقب نفسه توقف لأن خيطاً يمسك قفل بايثون. faulthandler يكتب بلا القفل."""
+        code = ("import re, sys, importlib.util as u; s = u.spec_from_file_location('ar', %r); m = u.module_from_spec(s); "
+                "s.loader.exec_module(m); f = open(sys.argv[1], 'w', buffering=1); m._setup_crash_log.f = f\n"
+                "f.write('Game Arabizer 9.9.9\\n')\n"
+                "import ctypes, time\n"
+                "def stuck_for_test(t): (ctypes.PyDLL('msvcrt')._sleep(int(t * 1000)) if sys.platform == 'win32' "
+                "else ctypes.PyDLL(None).usleep(int(t * 1e6)))\n"  # PyDLL لا يترك قفل بايثون
+                "m.ui_hang_arm(0.5); stuck_for_test(0.9)\n"
+                "if sys.argv[2] == 'back': time.sleep(0.2); m.ui_hang_arm(0.5)\n"
+                "import os; os._exit(0)\n" % os.path.join(H.REPO, "arabizer.py"))
+        for how, hung in (("stuck", True), ("back", False)):
+            p = os.path.join(HOME, "hang-%s.log" % how)
+            subprocess.run([sys.executable, "-c", code, p, how], check=True, timeout=120)
+            log = _read(p)
+            self.assertIn("stuck_for_test", log)
+            self.assertEqual(APP.log_hung(log), hung, log[-800:])
+            sent = []
+            with mock.patch.object(APP, "tel_capture_msg", lambda t, **k: sent.append((t, k["tags"])) or True):
+                APP.tel_report_prev_crash(log)
+            self.assertEqual(len(sent), int(hung))
+        self.assertIn("تجمّد", APP.tel_hang_title(_read(os.path.join(HOME, "hang-stuck.log"))))
+        self.assertFalse(APP.log_hung("Timeout (0:00:08)!\n...\nCLEAN_EXIT\n"))
+
     def test_logs_stack_of_stuck_thread(self):
         tmp = tempfile.mkdtemp(prefix="frz-")
         try:
@@ -5274,6 +5298,29 @@ class UnityMemoryKept(unittest.TestCase):
         self.assertIsNone(APP.game_update_check(g))
         _write(os.path.join(g, "game.bin"), "real update")
         self.assertTrue(APP.game_update_check(g)["sig"])
+
+    def test_our_rewritten_files_are_not_an_update(self):
+        """جهاز المستخدم (5.166.0، Seeds of Chaos): كل إصدار جديد يحدّث zz_arabizer.rpy وarabizer_ar.json داخل اللعبة، فظنّها
+        البرنامج «تحدّثت»: رسالة وإعادة بناء المكتبة كل 20 دقيقة."""
+        g = os.path.join(HOME, "FpRenpyGame")
+        self.addCleanup(shutil.rmtree, g, True)
+        ours = [os.path.join("game", n) for n in ("zz_arabizer.rpy", "arabizer_ar.json", "arabizer_font.ttf")]
+        for rel in ours + [os.path.join("game", "scripts.rpa")]:
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            _write(os.path.join(g, rel), "1")
+        b = os.path.join(g, APP.BACKUP_DIR)
+        os.makedirs(b, exist_ok=True)
+        _write(os.path.join(b, "installed.json"), json.dumps(ours))
+        APP.update_fp_save(g)
+        fp = json.load(open(os.path.join(b, APP.FP_NAME), encoding="utf-8"))
+        self.assertEqual(fp["files"], {})
+        fp["files"] = {rel: [1, 1] for rel in ours}  # بصمة كتبها إصدار سابق
+        _write(os.path.join(b, APP.FP_NAME), json.dumps(fp))
+        self.assertIsNone(APP.game_update_check(g))
+        _write(os.path.join(g, "game", "scripts.rpa"), "real update")
+        os.utime(os.path.join(g, "game", "scripts.rpa"), (1000, 1000))
+        r = APP.game_update_check(g)
+        self.assertEqual((r["sig"], r["newest"]), (True, 1000))
 
     def test_live_mod_files_are_not_an_update(self):
         """جهاز المستخدم (5.156.0، DRAGON QUEST III): «اللعبة تحدّثت… أعيد تعريبها؟» عند كل «العب». إضافتنا في Unreal

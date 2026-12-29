@@ -102,6 +102,10 @@ def _setup_crash_log():
                 tel_report_prev_crash(old[-20000:])  # في الخلفية: لا يؤخر الفتح
                 with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
                     f.write(old)
+            elif log_hung(old):  # تجمّد ولم يرجع حتى أُغلق إجبارياً
+                tel_report_prev_crash(old[-20000:])
+                with open(os.path.join(os.path.dirname(CRASH_LOG), "last_crash.log"), "w", encoding="utf-8") as f:
+                    f.write(old[:200] + "\n…\n" + old[-60000:])
         f = open(CRASH_LOG, "w", encoding="utf-8", buffering=1)
         f.write("Game Arabizer %s | %s | Python %s\n" % (VERSION, sys.platform, sys.version.split()[0]))
         faulthandler.enable(f, all_threads=True)
@@ -114,6 +118,24 @@ def _setup_crash_log():
         tel_install_thread_hook()
     except Exception:  # noqa
         pass
+
+
+_HANG_END = "HANG_END"
+_hang_t = [0.0]
+
+
+def ui_hang_arm(after=8.0):
+    """تجمّد كامل: خيط علق وهو يمسك قفل بايثون، فلا يعمل أي خيط بايثون آخر (ومنها مراقب التجمّد). faulthandler يعدّ
+    بخيط C بلا القفل: إن لم تُجدَّد المهلة يكتب في سجل الجلسة أين يقف كل خيط. تُجدَّد مع نبضة الواجهة."""
+    import faulthandler
+    now = time.monotonic()
+    f = getattr(_setup_crash_log, "f", None)
+    if f is None or now - _hang_t[0] < min(2.0, after / 4):
+        return
+    if _hang_t[0] and now - _hang_t[0] > after:  # كُتب ثم رجعت الواجهة (أو نام الجهاز): ليس تجمّداً دائماً
+        f.write("\n%s\n" % _HANG_END)
+    _hang_t[0] = now
+    faulthandler.dump_traceback_later(after, file=f)
 
 
 def _mark_clean_exit():
