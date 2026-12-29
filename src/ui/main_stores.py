@@ -335,7 +335,11 @@ def stores_status(self, g):
         return tile_state(self, g["entry"])[:2]
     if g.get("path"):
         return "على جهازك", "text"
-    if g["key"] in self.stores_pending:
+    app = (dl_load().get(g["key"]) or {}).get("status") == "app"
+    if app or g["key"] in self.stores_pending:
+        pr = (getattr(self, "dl_prog", None) or {}).get(g["key"]) if app else None
+        if pr:
+            return "ينزّلها ستيم %d٪" % (pr[0] * 100 // pr[1]), "accent"
         return "بانتظار اكتمال التثبيت", "accent"
     return "غير مثبتة", "faint"
 
@@ -520,7 +524,10 @@ def store_action(self, g):
     self.install_sheet(g, lambda opts: self.store_dl_start(g, opts))
 
 def store_open_install(self, g):
-    """يفتح تثبيت اللعبة في برنامج متجرها (Steam أو Epic)، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
+    """يفتح تثبيت اللعبة في برنامج متجرها، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
+    if g["store"] == "steam":
+        self.steam_app_install(g)
+        return
     uri = store_install_uri(g)
     if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
         QtWidgets.QMessageBox.information(

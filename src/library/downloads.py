@@ -42,7 +42,7 @@ def dl_base_key(key):
 
 
 # حالات التنزيل المفتوح (لم يكتمل ولم يُلغَ)، بترتيب ظهوره في المكتبة
-DL_OPEN_STATES = ("downloading", "installing", "queued", "paused", "browser", "error")
+DL_OPEN_STATES = ("downloading", "installing", "queued", "app", "paused", "browser", "error")
 
 
 def dl_library_jobs(jobs, lib, busy=()):
@@ -99,7 +99,7 @@ def dl_update(key, **kw):
 
 def dl_jobs():
     """كل التنزيلات بالترتيب: الجارية ثم المنتظرة ثم الموقوفة ثم المكتملة (الأحدث أولاً)."""
-    order = {"downloading": 0, "installing": 0, "browser": 1, "queued": 1, "paused": 2, "error": 2, "done": 3}
+    order = {"downloading": 0, "installing": 0, "app": 1, "browser": 1, "queued": 1, "paused": 2, "error": 2, "done": 3}
     return sorted(dl_load().values(), key=lambda j: (order.get(j.get("status"), 4), -(j.get("t") or 0)))
 
 
@@ -114,6 +114,7 @@ def dl_enqueue(g, upload=None, opts=None):
             part = upload_part_label(g["title"], upload)
             title = "%s — %s" % (g["title"], part) if part else g["title"]
         j = d.get(key) or {}
+        j.pop("via", None)  # كانت من تطبيق ستيم، والآن ينزّلها البرنامج
         opts = opts or {}
         dest = os.path.join(opts["dest_root"], _safe_dirname(title)) if opts.get("dest_root") else \
             j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))

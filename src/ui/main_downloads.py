@@ -15,6 +15,7 @@ def dl_boot(self):
             dl_update(j["key"], status="paused")
     self.dlw_timer = QtCore.QTimer(self)
     self.dlw_timer.timeout.connect(self.dl_watch_browser)
+    self.dlw_timer.timeout.connect(self.dl_app_watch)
     self.dlw_timer.start(3000)
 
 
@@ -208,6 +209,9 @@ def dl_resume(self, key):
             return
         self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
     jj = dl_load().get(key) or {}
+    if jj.get("via") == "app":  # ثبّتها تطبيق ستيم: وهو من يعيد تنزيلها
+        self.steam_app_install(jj)
+        return
     if jj.get("store") == "f95" and not jj.get("direct") or jj.get("relink"):
         self.dl_open_browser(key)
         return
@@ -345,6 +349,8 @@ def dl_forget(self, key):
             d = dl_load()
             d.pop(key, None)
             dl_save(d)
+        self.dl_prog.pop(key, None)
+        self.stores_update_item(dl_base_key(key))
     self.dl_page_refresh(True)
 
 
@@ -363,6 +369,8 @@ def dl_status_text(self, j):
             if b > a:
                 t += "، %s" % _ltr(fmt_eta((b - a) / sp) + " left")
         return t
+    if st == "app":
+        return self.dl_app_text(j)
     if st == "installing":
         return "تُفك الملفات وتُثبَّت اللعبة…"
     if st == "queued":
@@ -416,7 +424,7 @@ def dl_row(self, j):
         x.setAlignment(right)
         mid.addWidget(x)
     bar = ProgressLine(2)
-    bar.setVisible(st in ("downloading", "paused", "installing"))
+    bar.setVisible(st in ("downloading", "app", "paused", "installing"))
     mid.addWidget(bar)
     h.addLayout(mid, 1)
     busy = key in self.dl_busy_ops
@@ -436,6 +444,9 @@ def dl_row(self, j):
     elif st == "paused":
         act("استئناف", lambda: self.dl_resume(key), gold=True)
         ico("close", "إلغاء", lambda: self.dl_cancel_ui(key))
+    elif st == "app":
+        act("افتح ستيم", lambda: self.dl_app_open(key), gold=True)
+        ico("close", "إزالة من القائمة. التنزيل في ستيم لا يتوقف", lambda: self.dl_forget(key))
     elif st == "browser":
         act("افتح الرابط", lambda: self.dl_open_browser(key), gold=True)
         act("اختر الملف", lambda: self.dl_import_ui(key), "ملف نزّلته بنفسك من الرابط", name="dlImport")
@@ -589,7 +600,7 @@ def dl_row_tick(self, row):
     row._info.setText("\u200f" + self.dl_status_text(j))
     st = j.get("status")
     row._bar.set_waiting(st == "paused")
-    if st == "downloading":
+    if st in ("downloading", "app"):
         a, b, _ = self.dl_prog.get(j["key"], (0, j.get("size") or 0, 0))
         row._bar.setRange(0, 1000)
         row._bar.setValue(int(1000 * a / b) if b else 0)

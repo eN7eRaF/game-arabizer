@@ -42,6 +42,7 @@ library/stores.py
 library/steam_agent.py
 library/storage.py
 library/downloads.py
+library/steam_app.py
 library/steamcmd.py
 library/dl_engine.py
 library/game_versions.py
@@ -101,6 +102,7 @@ ui/main_game_quality.py
 ui/main_operations.py
 ui/main_downloads.py
 ui/main_dl_library.py
+ui/main_dl_app.py
 ui/main_game_update.py
 ui/main_play.py
 ui/main_steam.py

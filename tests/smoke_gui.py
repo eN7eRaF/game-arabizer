@@ -1444,16 +1444,16 @@ def drive():
             shot(w.steam_dlg, "steam-friends")
             _fr = [b_ for b_ in w.steam_dlg.findChildren(QtWidgets.QPushButton) if b_.objectName() == "cardRow"]
             assert [b_.accessibleName() for b_ in _fr][2] == "Amy، غير متصل" and "FINAL FANTASY" in _fr[0].accessibleName()
-            _open, _urls, _has = QtGui.QDesktopServices.openUrl, [], app_mod.store_launcher_present
+            _open, _urls, _has = QtGui.QDesktopServices.openUrl, [], app_mod.steam_app_here
             try:  # المحادثة في تطبيق ستيم، والمتصفح فقط إن لم يفتحها
-                app_mod.store_launcher_present = lambda k_: True
+                app_mod.steam_app_here = lambda: True
                 QtGui.QDesktopServices.openUrl = lambda u_: _urls.append(u_.toString()) or len(_urls) > 1
                 _fr[0].click()
                 assert [u_.split(":")[0] for u_ in _urls] == ["steam", "https"], _urls
                 _fr[0].click()
                 assert len(_urls) == 3 and _urls[2].startswith("steam://friends/message/7656"), _urls
             finally:
-                QtGui.QDesktopServices.openUrl, app_mod.store_launcher_present = _open, _has
+                QtGui.QDesktopServices.openUrl, app_mod.steam_app_here = _open, _has
             w.steam_dlg.findChild(QtWidgets.QLineEdit).setText("am")
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()
@@ -2864,10 +2864,48 @@ def drive():
                 w.inst_dlg.ver_seg.btns["mac"].click()
                 w.inst_dlg.ok.click()
                 assert _opened == ["steam:999001"] and "steam:999001" not in app_mod.dl_load(), _opened
+                # نسخة الماك: ينزّلها تطبيق ستيم، وتقدّمها في «التنزيلات» ثم تُضاف إلى المكتبة
+                del w.store_open_install
+                _so.update({k_: getattr(app_mod, k_) for k_ in ("steam_app_here", "steam_app_install_state")})
+                _as, _ur = [("wait", 0, 0, None)], []
+                app_mod.steam_app_here = lambda: True
+                app_mod.steam_app_install_state = lambda a_: _as[0]
+                w.open_url = _ur.append
+                w.store_open_install(g_)
+                assert _ur == ["steam://install/999001"] and app_mod.dl_load()["steam:999001"]["status"] == "app", _ur
+                _pg = w.pages.currentIndex()
+                w.open_downloads()
+                yield 200
+                assert "وافق" in w.dl_rows[("dl", "steam:999001")]._info.text()
+                _as[0] = ("get", _GB, 4 * _GB, None)
+                w.dl_app_watch()
+                yield from until(lambda: "steam:999001" in w.dl_prog)
+                w.dl_page_refresh()
+                _rw = w.dl_rows[("dl", "steam:999001")]
+                assert "1 GB / 4 GB" in _rw._info.text() and _rw._bar.value() == 250, (_rw._info.text(), _rw._bar.value())
+                yield 100
+                shot(w, "downloads-steam-app")
+                w.dl_app_open("steam:999001")
+                assert _ur[-1] == "steam://open/downloads", _ur
+                _inst = os.path.join(app_mod.CACHE_DIR, "mac game")
+                os.makedirs(_inst, exist_ok=True)
+                _as[0] = ("done", 0, 0, _inst)
+                w.dl_app_watch()
+                yield from until(lambda: app_mod.dl_load()["steam:999001"]["status"] == "done")
+                _rt = app_mod.store_lib_path({"path": _inst})
+                assert _rt and "steam:999001" not in w.dl_prog, "لم تُضف إلى المكتبة"
+                w.dl_resume("steam:999001")  # «تحميل من جديد»: من ستيم، لا نسخة ويندوز
+                assert app_mod.dl_load()["steam:999001"]["status"] == "app" and _ur[-1] == "steam://install/999001"
+                w.dl_forget("steam:999001")
+                assert "steam:999001" not in app_mod.dl_load()
+                app_mod.lib_remove(_rt)
+                w.refresh_library()
+                w.pages.setCurrentIndex(_pg)
             finally:
                 for k_, v_ in _so.items():
                     setattr(app_mod, k_, v_)
-                del w.store_open_install
+                for k_ in ("store_open_install", "open_url"):
+                    w.__dict__.pop(k_, None)
                 w.dl_kick = _kick
         finally:
             app_mod.sys.platform = _plat
