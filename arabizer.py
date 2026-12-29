@@ -46,6 +46,8 @@ PATCH_NOTES = [
     {"v": "5.169.1", "date": "2026-12-29", "items": [
         "ألعاب Unreal التي لا تُقرأ نصوصها من ملفاتها (مثل DRAGON QUEST VII Reimagined): كان التعريب يتوقف برسالة ضغط Oodle. "
         "صار البرنامج يجهّزها للترجمة أثناء اللعب",
+        "DRAGON QUEST VII Reimagined: محركها معدّل، فكانت أداة الترجمة أثناء اللعب (UE4SS) تنهار عند فتحها. صارت تُضبط عليه",
+        "إن انهارت أداة الترجمة أثناء اللعب داخل لعبة Unreal يعرف البرنامج ذلك ويوقفها لها، بدل أن تبدو الترجمة مفعّلة ولا تعمل",
         "ألعاب Unreal بالترجمة أثناء اللعب: الخط العربي يُضاف أيضاً حين تكون خطوط اللعبة مضغوطة ولا تُقرأ، فلا يبقى النص فارغاً",
     ]},
     {"v": "5.169.0", "date": "2026-12-29", "items": [
@@ -18020,6 +18022,10 @@ def ue_live_crash_guard(root, log=lambda m: None):
             except OSError:
                 pass
         runs += ue_crash_reporter_runs(root, since)
+        if not runs:  # UE4SS نفسها انهارت: تكتب crash_….dmp بجانبها، وقد لا تُغلق اللعبة ولا يظهر تقرير أعطال
+            for fp in glob.glob(os.path.join(glob.escape(d), "crash_*.dmp")):
+                if os.path.getmtime(fp) > since:
+                    runs.append({"launch": None, "crash": os.path.getmtime(fp), "gpu": False, "next": None})
         if stopped:  # ما بعد الإيقاف تشغيلات بلا الإضافة: ليست دليلاً عليها ولا لها
             runs = [r for r in runs if (r["launch"] or r["crash"] or 0) <= stopped]
         mod_dir = os.path.dirname(os.path.dirname(lua))
@@ -18100,6 +18106,9 @@ def install_unreal_live(info, log=print):
     mods = os.path.join(dll_dir, "Mods")
     if not os.path.isdir(mods) and os.path.isdir(os.path.join(b, "Mods")):
         mods = os.path.join(b, "Mods")  # تخطيط UE4SS 2.x
+    if not ue4ss_listener_fix(root, b, dll_dir, log):
+        log("Unreal: محرك هذه اللعبة معدّل وUE4SS المثبتة فيها لا تناسبه، فلا تُضاف الترجمة أثناء اللعب — استخدم «ترجمة الشاشة»")
+        return False
     mdir = os.path.join(mods, UE_LIVE_MOD)
     if not os.path.isdir(mdir):
         _record_installed(root, [os.path.relpath(mdir, root)])
@@ -18902,7 +18911,7 @@ CheckValidObject
 # Kingdom Hearts 3)، فتنزاح الخانة ولا يعمل شيء: لا ترجمة أثناء اللعب، وخطاف LoadMap يوقف اللعبة.
 # الحل الذي يدعمه UE4SS: ملف VTableLayout.ini بجانبه. نكتبه حين يختلف ما في ملف اللعبة عن المتوقع، لا لقائمة ألعاب.
 
-UE4SS_PROFILE_VER = "2"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
+UE4SS_PROFILE_VER = "3"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
 UE_VTABLE_STOCK = {"4.27": (68, lambda: UE4SS_VTABLE_427)}  # الإصدار ← (خانة ProcessEvent الأصلية، القالب)
 # بداية UObject::ProcessEvent في 4.2x: حفظ المسجلات، ثم قراءة InternalIndex (‎[rcx+0Ch]‎) ومقارنته بعدد الكائنات
 _UE_PE_HEAD = re.compile(rb"\x40\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xEC..\x00\x00\x48\x8D\x6C\x24.", re.S)
@@ -18940,24 +18949,32 @@ def ue_engine_version(data):
     return m.group(1).decode("utf-16-le") if m else ""
 
 
+def ue_process_event(data):
+    """((عنوان التحميل، الأقسام)، كود ‎.text‎، موضع UObject::ProcessEvent فيه)، أو None إن لم تُعرف الدالة بيقين (بدايتها
+    تطابق مكاناً واحداً فقط)."""
+    ps = pe_sections(data)
+    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+        return None
+    _, toff, tsz = ps[1][".text"]
+    text = data[toff:toff + tsz]
+    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
+            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
+    return (ps, text, hits[0]) if len(hits) == 1 else None
+
+
 def ue_process_event_slot(data):
     """رقم خانة UObject::ProcessEvent في جداول الدوال الافتراضية داخل ملف اللعبة، أو None إن لم تُعرف بيقين.
     الدالة تُعرف ببدايتها (واحدة فقط تطابق)، ثم يُبحث عن عنوانها في ‎.rdata‎: يظهر في جدول كل صنف، والجداول متلاصقة،
     فأصغر مسافة إلى بداية سلسلة مؤشرات الكود هي الخانة."""
     import struct
-    ps = pe_sections(data)
-    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+    found = ue_process_event(data)
+    if not found:
         return None
-    base, secs = ps
-    tva, toff, tsz = secs[".text"]
-    rva, roff, rsz = secs[".rdata"]
-    text = data[toff:toff + tsz]
-    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
-            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
-    if len(hits) != 1:
-        return None
+    (base, secs), _text, at = found
+    tva, _toff, tsz = secs[".text"]
+    _rva, roff, rsz = secs[".rdata"]
     lo, hi = base + tva, base + tva + tsz
-    key = struct.pack("<Q", lo + hits[0])
+    key = struct.pack("<Q", lo + at)
     rd = data[roff:roff + rsz]
     best, seen, pos = None, 0, 0
     while True:
@@ -18973,6 +18990,16 @@ def ue_process_event_slot(data):
             k += 1
         best = k if best is None else min(best, k)
     return best if seen >= 50 else None  # ProcessEvent في جدول كل صنف: مئات المرات؛ أقل من ذلك ليست هي
+
+
+def ue_game_exe(bin_dir):
+    """محتوى ملف اللعبة نفسها (أكبر ‎.exe‎ في مجلدها)، أو b"" إن لم يوجد أو كان أكبر من المعقول."""
+    exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
+                  if n.lower().endswith(".exe"))
+    if not exes or exes[-1][0] > UE_EXE_MAX:
+        return b""
+    with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
+        return f.read()
 
 
 def ue4ss_vtable_layout(version, extra):
@@ -18992,12 +19019,7 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
         if os.path.isfile(ini):
             with open(ini, encoding="utf-8", errors="replace") as f:
                 old = f.read().replace("\r\n", "\n")
-        exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
-                      if n.lower().endswith(".exe"))
-        if not exes or exes[-1][0] > UE_EXE_MAX:
-            return 0
-        with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
-            data = f.read()
+        data = ue_game_exe(bin_dir)
     except OSError:
         return 0
     ver = ue_engine_version(data)
@@ -19015,6 +19037,94 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
     log("Unreal %s: محرك هذه اللعبة معدّل (ProcessEvent في الخانة %d لا %d) — كُتب VTableLayout.ini لـ UE4SS"
         % (ver, slot, UE_VTABLE_STOCK[ver][0]))
     return extra
+
+
+# ---------------- حقل زائد في GUObjectArray (DRAGON QUEST VII Reimagined) ----------------
+# UE4SS تسجّل نفسها في قائمتي مراقبة إنشاء الكائنات وحذفها داخل GUObjectArray (‎+0x68‎ و‎+0x78‎ في 4.27)، وتحتاج الثانية
+# لتعرف أن كائناً حُذف. محرك DRAGON QUEST VII فيه عدّاد قبلهما فصارتا في ‎+0x70‎ و‎+0x80‎: قرأت عنواناً فارغاً وانهارت عند البدء.
+# لا إعداد في UE4SS 3.0.1 لهذا المكان، فتُعدَّل نسختها في مجلد هذه اللعبة وحدها: الدوال الأربع التي تستعمل القائمتين تقرأ
+# عنواناً ثانياً = عنوان GUObjectArray + المقدار الزائد، يُحسب حين تضبط UE4SS العنوان الأول. المواضع تخص UE4SS_v3.0.1.zip.
+_UE_LISTENER_LOCK = 0x88  # مكان قفل قائمة الحذف في المحرك الأصلي، وقائمتها قبله بـ 0x10
+_UE_NUM_OBJECTS = 0x24  # عدد الكائنات في GUObjectArray: أول ما تقارن به ProcessEvent
+_UE4SS_ARRAY, _UE4SS_ARRAY2 = 0xEE2A18, 0xEEFC40  # متغير العنوان، وفراغ في آخر ‎.data‎ للعنوان الثاني
+_UE4SS_SET, _UE4SS_SET2 = 0x528B60, 0x528B86  # الدالة التي تضبط العنوان، والفراغ الذي تُكمل فيه
+_UE4SS_READS = ((0x5651A8, b"\x48\x8B\x05"), (0x5651FA, b"\x48\x8B\x1D"), (0x565470, b"\x4C\x8B\x15"),  # قائمة الإنشاء
+                (0x565308, b"\x48\x8B\x05"), (0x56535D, b"\x48\x8B\x1D"), (0x5654C0, b"\x4C\x8B\x15"))  # قائمة الحذف
+
+
+def ue_listener_shift(data):
+    """بكم بايت أُزيحت قائمتا مراقبة الكائنات في ملف اللعبة عن مكانهما الأصلي؟ 0 = لا إزاحة أو لا دليل كافياً.
+    عنوان GUObjectArray من ProcessEvent، ثم أين يقفل كود اللعبة قفل قائمة الحذف (‎lea rcx,[القفل]‎ ثم نداء نظام)."""
+    import struct
+    found = ue_process_event(data)
+    if not found:
+        return 0
+    (_base, secs), text, at = found
+    tva = secs[".text"][0]
+    p = text.index(b"\x3B\x05", at)
+    arr = tva + p + 6 + struct.unpack_from("<i", text, p + 2)[0] - _UE_NUM_OBJECTS
+    locks, used = set(), set()
+    for m in re.finditer(rb"\x48\x8D\x0D", text):
+        q = m.start()
+        if q + 9 > len(text):
+            break
+        off = tva + q + 7 + struct.unpack_from("<i", text, q + 3)[0] - arr
+        if 0x60 <= off <= _UE_LISTENER_LOCK + 0x20 and off % 8 == 0:
+            used.add(off)
+            if off >= _UE_LISTENER_LOCK and text[q + 7:q + 9] == b"\xFF\x15":
+                locks.add(off)
+    if len(locks) != 1:
+        return 0
+    lock = locks.pop()
+    return lock - _UE_LISTENER_LOCK if lock - 0x10 in used else 0
+
+
+def ue4ss_listener_code(shift):
+    """[(الموضع في UE4SS.dll، الكود)] لإزاحة shift؛ 0 = الكود الأصلي."""
+    import struct
+
+    def rip(op, at, target):  # تعليمة طولها 7 بايت عنوانها نسبي لما بعدها
+        return op + struct.pack("<i", target - at - 7)
+    head, tail = rip(b"\x48\x89\x15", _UE4SS_SET, _UE4SS_ARRAY), b""
+    if shift:  # mov [العنوان],rdx ؛ add rdx,shift ؛ jmp ← mov [العنوان الثاني],rdx ؛ ret
+        head += b"\x48\x83\xC2" + bytes([shift, 0xEB, _UE4SS_SET2 - _UE4SS_SET - 13])
+        tail = rip(b"\x48\x89\x15", _UE4SS_SET2, _UE4SS_ARRAY2)
+    else:
+        head += b"\xC3"
+    out = [(_UE4SS_SET, head.ljust(16, b"\xCC")), (_UE4SS_SET2, (tail and tail + b"\xC3").ljust(10, b"\xCC"))]
+    out += [(at, rip(op, at, _UE4SS_ARRAY2 if shift else _UE4SS_ARRAY)) for at, op in _UE4SS_READS]
+    return [(at - 0xC00, code) for at, code in out]  # ‎.text‎: العنوان 0x1000 في الموضع 0x400
+
+
+def ue4ss_listener_fix(root, bin_dir, dll_dir, log=print):
+    """يضبط نسخة UE4SS في مجلد اللعبة على مكان قائمتي مراقبة الكائنات في ملفها. يعيد False إن كانت UE4SS ستنهار مع هذه
+    اللعبة ولا نستطيع ضبطها (نسخة لا نعرفها، أو ملف لا يُكتب)."""
+    dll = os.path.join(dll_dir, "UE4SS.dll")
+    try:
+        shift = ue_listener_shift(ue_game_exe(bin_dir))
+        with open(dll, "rb") as f:
+            data = f.read()
+    except OSError:
+        return True  # لا يُعرف شيء: كما كان
+    now = next((n for n in (0, 8, 16, 24, 32)
+                if all(data[at:at + len(c)] == c for at, c in ue4ss_listener_code(n))), None)
+    if now is None:
+        return not shift
+    if now == shift:
+        return True
+    new = bytearray(data)
+    for at, c in ue4ss_listener_code(shift):
+        new[at:at + len(c)] = c
+    try:
+        _backup_once(root, dll)
+        with open(dll + ".tmp", "wb") as f:
+            f.write(new)
+        os.replace(dll + ".tmp", dll)
+    except OSError as ex:
+        log("Unreal: تعذر ضبط UE4SS على محرك هذه اللعبة: %s" % ex)
+        return False
+    log("Unreal: محرك هذه اللعبة معدّل (قوائم الكائنات مزاحة %d بايت) — ضُبطت UE4SS عليه" % shift)
+    return True
 # ---------------- خطوط عربية للعبة Unreal لا تُقرأ خطوطها (أرشيف مشفّر الفهرس) ----------------
 # الترجمة أثناء اللعب تضع النص العربي، وخطوط اللعبة بلا حروف عربية فيظهر فراغاً. خطوط Unreal ملفات ‎.ufont‎ تُقرأ
 # بمسارها عند أول استعمال، فملف بالمسار نفسه في أرشيف ‎*_P.pak‎ يحل محلها. المسارات تكتبها إضافتنا من داخل اللعبة
@@ -66052,7 +66162,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 615), ('core/telemetry.py', 898), ('core/safe_archive.py', 1171), ('core/arabic_text.py', 1318), ('engines/formats_basic.py', 1799), ('engines/renpy_qsp_formats.py', 2323), ('engines/rgss_formats.py', 3063), ('engines/twine_tyrano_godot_formats.py', 4278), ('engines/more_engines.py', 4667), ('engines/web_story.py', 5472), ('engines/gamemaker.py', 5697), ('engines/system4.py', 6277), ('engines/electron_js.py', 6716), ('engines/pgmmv.py', 7202), ('translation/translator.py', 7542), ('engines/presets_detect.py', 8593), ('engines/html_unreal_wolf.py', 9117), ('engines/wolf_archive3.py', 10876), ('engines/godot_kirikiri.py', 11016), ('engines/artemis.py', 11874), ('engines/libgdx_java.py', 12200), ('platform/install_patches.py', 12887), ('engines/unity_infile.py', 14132), ('engines/fonts_live_hooks.py', 16123), ('engines/ue4ss_vtable_427.py', 18257), ('engines/ue4ss_compat.py', 18899), ('engines/ue_live_fonts.py', 19018), ('engines/ue_live_edit.py', 19276), ('engines/renpy_runtime.py', 19534), ('engines/renpy_web.py', 20620), ('translation/original_mode.py', 20724), ('translation/names_live_server.py', 20903), ('translation/controller.py', 21655), ('library/library.py', 22765), ('library/covers_sgdb.py', 23788), ('library/youtube.py', 24942), ('library/versions_discovery.py', 25084), ('library/stores.py', 25684), ('library/steam_agent.py', 26935), ('library/storage.py', 27210), ('library/downloads.py', 27402), ('library/steam_app.py', 28062), ('library/steamcmd.py', 28103), ('library/dl_engine.py', 28423), ('library/game_versions.py', 28858), ('library/shops.py', 29036), ('runners/wine_nwjs.py', 29613), ('runners/rpgm_plugin_names.py', 30619), ('runners/wine_packages.py', 30726), ('runners/graphics.py', 31214), ('runners/wine_base.py', 31383), ('runners/steam_windows.py', 31501), ('runners/steam_library.py', 32251), ('runners/steam_verify.py', 32366), ('runners/steam_session.py', 32442), ('runners/steam_quiet.py', 32724), ('runners/steam_exit.py', 32769), ('runners/steam_offline.py', 32851), ('runners/steam_cloud.py', 32927), ('runners/steam_settings.py', 33021), ('library/steam_profile.py', 33249), ('library/steam_local.py', 33430), ('library/install_options.py', 33586), ('library/steam_uninstall.py', 33806), ('runners/qsp_mkxp.py', 33898), ('runners/godot_runner.py', 35245), ('runners/love_nw_runner.py', 35387), ('runners/electron_runner.py', 35568), ('support/reports.py', 35734), ('support/fd_watch.py', 36549), ('launch/plan.py', 36637), ('launch/needs.py', 36861), ('launch/session.py', 36919), ('launch/profile.py', 36993), ('launch/fallback.py', 37106), ('engines/renpy_sdk_xunity.py', 37144), ('translation/arabize_game.py', 37594), ('screen/screen_core.py', 38089), ('ui/cli.py', 40310), ('ui/tk_gui.py', 40380), ('ui/design_tokens.py', 40945), ('ui/nav_map.py', 40994), ('ui/qt_config.py', 41025), ('ui/qt_start.py', 41575), ('ui/widgets_basic.py', 41764), ('ui/widgets_pages.py', 43847), ('ui/widgets_dl.py', 45763), ('ui/widgets_steam.py', 45855), ('bigscreen/big_shelf.py', 46013), ('ui/screen_overlay.py', 46331), ('ui/web_portal.py', 47190), ('ui/main_window.py', 47241), ('bigscreen/main_bigscreen.py', 47595), ('ui/main_library.py', 47737), ('ui/main_lib_owned.py', 48565), ('ui/main_game_page.py', 48609), ('ui/main_game_sections.py', 49290), ('ui/main_game_layouts.py', 49589), ('ui/main_game_settings.py', 49804), ('ui/main_game_quality.py', 49915), ('ui/main_operations.py', 50080), ('ui/main_downloads.py', 51447), ('ui/main_dl_library.py', 52161), ('ui/main_dl_app.py', 52344), ('ui/main_game_update.py', 52431), ('ui/main_play.py', 52684), ('ui/main_steam.py', 53660), ('ui/main_steam_settings.py', 53810), ('ui/main_steam_card.py', 54029), ('ui/main_steam_chat.py', 54423), ('ui/main_steam_exit.py', 54508), ('ui/main_steam_game.py', 54545), ('ui/launch_panel.py', 54865), ('ui/main_screen.py', 54954), ('update/main_update.py', 55635), ('ui/main_accounts_media.py', 55763), ('ui/main_stores.py', 56549), ('ui/main_shops.py', 57808), ('ui/main_shop_game.py', 58297), ('ui/install_dialog.py', 58476), ('ui/main_web.py', 58749), ('ui/main_pages.py', 59018), ('ui/main_dialogs.py', 60140), ('ui/main_settings_extra.py', 60186), ('ui/main_nav.py', 60750), ('ui/main_jobs.py', 61001), ('ui/main_editor.py', 61811), ('ui/main_shared.py', 62189), ('bigscreen/gamepad.py', 62504), ('ui/qt_run.py', 63732), ('update/runtime_update.py', 63914), ('update/web_helper.py', 64221), ('update/steam_chat.py', 64760), ('update/sync.py', 64948), ('library/shared_library.py', 65178), ('update/icons.py', 65594), ('update/launch.py', 66056)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 617), ('core/telemetry.py', 900), ('core/safe_archive.py', 1173), ('core/arabic_text.py', 1320), ('engines/formats_basic.py', 1801), ('engines/renpy_qsp_formats.py', 2325), ('engines/rgss_formats.py', 3065), ('engines/twine_tyrano_godot_formats.py', 4280), ('engines/more_engines.py', 4669), ('engines/web_story.py', 5474), ('engines/gamemaker.py', 5699), ('engines/system4.py', 6279), ('engines/electron_js.py', 6718), ('engines/pgmmv.py', 7204), ('translation/translator.py', 7544), ('engines/presets_detect.py', 8595), ('engines/html_unreal_wolf.py', 9119), ('engines/wolf_archive3.py', 10878), ('engines/godot_kirikiri.py', 11018), ('engines/artemis.py', 11876), ('engines/libgdx_java.py', 12202), ('platform/install_patches.py', 12889), ('engines/unity_infile.py', 14134), ('engines/fonts_live_hooks.py', 16125), ('engines/ue4ss_vtable_427.py', 18266), ('engines/ue4ss_compat.py', 18908), ('engines/ue_live_fonts.py', 19128), ('engines/ue_live_edit.py', 19386), ('engines/renpy_runtime.py', 19644), ('engines/renpy_web.py', 20730), ('translation/original_mode.py', 20834), ('translation/names_live_server.py', 21013), ('translation/controller.py', 21765), ('library/library.py', 22875), ('library/covers_sgdb.py', 23898), ('library/youtube.py', 25052), ('library/versions_discovery.py', 25194), ('library/stores.py', 25794), ('library/steam_agent.py', 27045), ('library/storage.py', 27320), ('library/downloads.py', 27512), ('library/steam_app.py', 28172), ('library/steamcmd.py', 28213), ('library/dl_engine.py', 28533), ('library/game_versions.py', 28968), ('library/shops.py', 29146), ('runners/wine_nwjs.py', 29723), ('runners/rpgm_plugin_names.py', 30729), ('runners/wine_packages.py', 30836), ('runners/graphics.py', 31324), ('runners/wine_base.py', 31493), ('runners/steam_windows.py', 31611), ('runners/steam_library.py', 32361), ('runners/steam_verify.py', 32476), ('runners/steam_session.py', 32552), ('runners/steam_quiet.py', 32834), ('runners/steam_exit.py', 32879), ('runners/steam_offline.py', 32961), ('runners/steam_cloud.py', 33037), ('runners/steam_settings.py', 33131), ('library/steam_profile.py', 33359), ('library/steam_local.py', 33540), ('library/install_options.py', 33696), ('library/steam_uninstall.py', 33916), ('runners/qsp_mkxp.py', 34008), ('runners/godot_runner.py', 35355), ('runners/love_nw_runner.py', 35497), ('runners/electron_runner.py', 35678), ('support/reports.py', 35844), ('support/fd_watch.py', 36659), ('launch/plan.py', 36747), ('launch/needs.py', 36971), ('launch/session.py', 37029), ('launch/profile.py', 37103), ('launch/fallback.py', 37216), ('engines/renpy_sdk_xunity.py', 37254), ('translation/arabize_game.py', 37704), ('screen/screen_core.py', 38199), ('ui/cli.py', 40420), ('ui/tk_gui.py', 40490), ('ui/design_tokens.py', 41055), ('ui/nav_map.py', 41104), ('ui/qt_config.py', 41135), ('ui/qt_start.py', 41685), ('ui/widgets_basic.py', 41874), ('ui/widgets_pages.py', 43957), ('ui/widgets_dl.py', 45873), ('ui/widgets_steam.py', 45965), ('bigscreen/big_shelf.py', 46123), ('ui/screen_overlay.py', 46441), ('ui/web_portal.py', 47300), ('ui/main_window.py', 47351), ('bigscreen/main_bigscreen.py', 47705), ('ui/main_library.py', 47847), ('ui/main_lib_owned.py', 48675), ('ui/main_game_page.py', 48719), ('ui/main_game_sections.py', 49400), ('ui/main_game_layouts.py', 49699), ('ui/main_game_settings.py', 49914), ('ui/main_game_quality.py', 50025), ('ui/main_operations.py', 50190), ('ui/main_downloads.py', 51557), ('ui/main_dl_library.py', 52271), ('ui/main_dl_app.py', 52454), ('ui/main_game_update.py', 52541), ('ui/main_play.py', 52794), ('ui/main_steam.py', 53770), ('ui/main_steam_settings.py', 53920), ('ui/main_steam_card.py', 54139), ('ui/main_steam_chat.py', 54533), ('ui/main_steam_exit.py', 54618), ('ui/main_steam_game.py', 54655), ('ui/launch_panel.py', 54975), ('ui/main_screen.py', 55064), ('update/main_update.py', 55745), ('ui/main_accounts_media.py', 55873), ('ui/main_stores.py', 56659), ('ui/main_shops.py', 57918), ('ui/main_shop_game.py', 58407), ('ui/install_dialog.py', 58586), ('ui/main_web.py', 58859), ('ui/main_pages.py', 59128), ('ui/main_dialogs.py', 60250), ('ui/main_settings_extra.py', 60296), ('ui/main_nav.py', 60860), ('ui/main_jobs.py', 61111), ('ui/main_editor.py', 61921), ('ui/main_shared.py', 62299), ('bigscreen/gamepad.py', 62614), ('ui/qt_run.py', 63842), ('update/runtime_update.py', 64024), ('update/web_helper.py', 64331), ('update/steam_chat.py', 64870), ('update/sync.py', 65058), ('library/shared_library.py', 65288), ('update/icons.py', 65704), ('update/launch.py', 66166)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

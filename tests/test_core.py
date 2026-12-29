@@ -834,6 +834,86 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual(APP.ue4ss_vtable_fix(game, b, b, log=lambda m: None), 0)
         self.assertFalse(os.path.exists(os.path.join(b, "VTableLayout.ini")))
 
+    @classmethod
+    def _fake_listener_exe(cls, crit):
+        """ملف لعبة فيه كود يقفل قائمة «حذف الكائنات» عند الإزاحة crit من GUObjectArray (الأصل 0x88) ثم يقرأ القائمة قبلها."""
+        data = bytearray(cls._fake_ue_exe(68))
+        text = 0x400
+        g = 0x1200 + 36 - 0x24  # عدد الكائنات (+0x24) هو ما تقارن به ProcessEvent في الملف المصنوع
+
+        def lea(at, off):
+            data[text + at:text + at + 7] = b"\x48\x8D\x0D" + struct.pack("<i", g + off - (0x1000 + at + 7))
+        for at in (0x400, 0x440):
+            lea(at, crit)
+            data[text + at + 7:text + at + 13] = b"\xFF\x15\0\0\0\0"
+        lea(0x480, crit - 0x10)
+        lea(0x4C0, 0x30)  # قفل قائمة الكائنات نفسها: ليس المقصود
+        data[text + 0x4C7:text + 0x4CD] = b"\xFF\x15\0\0\0\0"
+        return bytes(data)
+
+    def test_engine_with_an_extra_field_in_the_object_array_gets_a_patched_ue4ss(self):
+        """DRAGON QUEST VII Reimagined على جهاز المستخدم: UE4SS تنهار عند بدء اللعبة (UE4SS+0x565323، عنوان فارغ) قبل إضافتنا.
+        في محرك اللعبة حقل زائد (8 بايت) قبل قائمتي مراقبة الكائنات، وUE4SS تقرؤهما من مكانهما الأصلي."""
+        self.assertEqual(APP.ue_listener_shift(self._fake_listener_exe(0x88)), 0)
+        self.assertEqual(APP.ue_listener_shift(self._fake_listener_exe(0x90)), 8)
+        self.assertEqual(APP.ue_listener_shift(self._fake_ue_exe(68)), 0)  # لا دليل: لا تعديل
+        self.assertEqual(APP.ue_listener_shift(b"not a program"), 0)
+        game = os.path.join(HOME, "ue-listeners")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(b, exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        exe, dll = os.path.join(b, "Game.exe"), os.path.join(b, "UE4SS.dll")
+
+        def put(path, data):
+            with open(path, "wb") as f:
+                f.write(data)
+
+        def get():
+            with open(dll, "rb") as f:
+                return f.read()
+
+        def fix():
+            return APP.ue4ss_listener_fix(game, b, b, log=lambda m: None)
+        stock = bytearray(0x570000)
+        for off, code in APP.ue4ss_listener_code(0):
+            stock[off:off + len(code)] = code
+        stock = bytes(stock)
+        put(dll, stock)
+        put(exe, self._fake_listener_exe(0x88))
+        self.assertTrue(fix())
+        self.assertEqual(get(), stock)  # محرك غير معدّل: لا تُمس
+        put(exe, self._fake_listener_exe(0x90))
+        self.assertTrue(fix())
+        patched = get()
+        self.assertNotEqual(patched, stock)
+        self.assertEqual(len(patched), len(stock))
+        self.assertTrue(fix())
+        self.assertEqual(get(), patched)  # مرة ثانية: لا تغيير
+        put(exe, self._fake_listener_exe(0x88))  # تحديث للعبة أزال الحقل: تعود الأصلية
+        self.assertTrue(fix())
+        self.assertEqual(get(), stock)
+        put(exe, self._fake_listener_exe(0x90))
+        put(dll, b"another version" * 9)
+        self.assertFalse(fix())  # نسخة لا نعرفها: لا تُعدَّل، وستنهار مع هذه اللعبة
+        self.assertEqual(get(), b"another version" * 9)
+
+    def test_ue4ss_own_crash_dump_stops_the_mod(self):
+        """DRAGON QUEST VII: UE4SS انهارت وكتبت crash_….dmp بجانبها فقط، فلم ينتبه الحارس وبقي اللاعب يظن أن الترجمة تعمل."""
+        game = os.path.join(HOME, "ue4ss-dmp")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(os.path.join(b, "Mods", "ArabizerLive", "Scripts"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        for n in ("G.exe", "UE4SS.dll", "dwmapi.dll", "UE4SS.log", os.path.join("Mods", "ArabizerLive", "Scripts", "main.lua")):
+            _write(os.path.join(b, n), "x")
+        now, dmp = time.time(), os.path.join(b, "crash_2026_12_29.dmp")
+        _write(dmp, "x")
+        os.utime(dmp, (now - 500, now - 500))
+        self.assertFalse(APP.ue_live_crash_guard(game))  # من قبل التثبيت
+        os.utime(dmp, (now + 600, now + 600))
+        self.assertFalse(APP.ue_live_crash_guard(game))  # عملت عشر دقائق ثم توقفت: ليست سبب توقف البدء
+        os.utime(dmp, (now + 10, now + 10))
+        self.assertTrue(APP.ue_live_crash_guard(game))
+
     def test_live_mod_scans_instead_of_hooking_settext(self):
         lua = APP.UE_LIVE_LUA
         self.assertNotIn("RegisterHook", lua)  # UE4SS 3.0.1: خطأ في السجل مع كل نداء ولا ترجمة

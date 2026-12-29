@@ -5,7 +5,7 @@
 # Kingdom Hearts 3)، فتنزاح الخانة ولا يعمل شيء: لا ترجمة أثناء اللعب، وخطاف LoadMap يوقف اللعبة.
 # الحل الذي يدعمه UE4SS: ملف VTableLayout.ini بجانبه. نكتبه حين يختلف ما في ملف اللعبة عن المتوقع، لا لقائمة ألعاب.
 
-UE4SS_PROFILE_VER = "2"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
+UE4SS_PROFILE_VER = "3"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
 UE_VTABLE_STOCK = {"4.27": (68, lambda: UE4SS_VTABLE_427)}  # الإصدار ← (خانة ProcessEvent الأصلية، القالب)
 # بداية UObject::ProcessEvent في 4.2x: حفظ المسجلات، ثم قراءة InternalIndex (‎[rcx+0Ch]‎) ومقارنته بعدد الكائنات
 _UE_PE_HEAD = re.compile(rb"\x40\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xEC..\x00\x00\x48\x8D\x6C\x24.", re.S)
@@ -43,24 +43,32 @@ def ue_engine_version(data):
     return m.group(1).decode("utf-16-le") if m else ""
 
 
+def ue_process_event(data):
+    """((عنوان التحميل، الأقسام)، كود ‎.text‎، موضع UObject::ProcessEvent فيه)، أو None إن لم تُعرف الدالة بيقين (بدايتها
+    تطابق مكاناً واحداً فقط)."""
+    ps = pe_sections(data)
+    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+        return None
+    _, toff, tsz = ps[1][".text"]
+    text = data[toff:toff + tsz]
+    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
+            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
+    return (ps, text, hits[0]) if len(hits) == 1 else None
+
+
 def ue_process_event_slot(data):
     """رقم خانة UObject::ProcessEvent في جداول الدوال الافتراضية داخل ملف اللعبة، أو None إن لم تُعرف بيقين.
     الدالة تُعرف ببدايتها (واحدة فقط تطابق)، ثم يُبحث عن عنوانها في ‎.rdata‎: يظهر في جدول كل صنف، والجداول متلاصقة،
     فأصغر مسافة إلى بداية سلسلة مؤشرات الكود هي الخانة."""
     import struct
-    ps = pe_sections(data)
-    if not ps or ".text" not in ps[1] or ".rdata" not in ps[1]:
+    found = ue_process_event(data)
+    if not found:
         return None
-    base, secs = ps
-    tva, toff, tsz = secs[".text"]
-    rva, roff, rsz = secs[".rdata"]
-    text = data[toff:toff + tsz]
-    hits = [m.start() for m in _UE_PE_HEAD.finditer(text)
-            if b"\x8B\x41\x0C" in text[m.start():m.start() + 120] and b"\x3B\x05" in text[m.start():m.start() + 120]]
-    if len(hits) != 1:
-        return None
+    (base, secs), _text, at = found
+    tva, _toff, tsz = secs[".text"]
+    _rva, roff, rsz = secs[".rdata"]
     lo, hi = base + tva, base + tva + tsz
-    key = struct.pack("<Q", lo + hits[0])
+    key = struct.pack("<Q", lo + at)
     rd = data[roff:roff + rsz]
     best, seen, pos = None, 0, 0
     while True:
@@ -76,6 +84,16 @@ def ue_process_event_slot(data):
             k += 1
         best = k if best is None else min(best, k)
     return best if seen >= 50 else None  # ProcessEvent في جدول كل صنف: مئات المرات؛ أقل من ذلك ليست هي
+
+
+def ue_game_exe(bin_dir):
+    """محتوى ملف اللعبة نفسها (أكبر ‎.exe‎ في مجلدها)، أو b"" إن لم يوجد أو كان أكبر من المعقول."""
+    exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
+                  if n.lower().endswith(".exe"))
+    if not exes or exes[-1][0] > UE_EXE_MAX:
+        return b""
+    with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
+        return f.read()
 
 
 def ue4ss_vtable_layout(version, extra):
@@ -95,12 +113,7 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
         if os.path.isfile(ini):
             with open(ini, encoding="utf-8", errors="replace") as f:
                 old = f.read().replace("\r\n", "\n")
-        exes = sorted((os.path.getsize(os.path.join(bin_dir, n)), n) for n in os.listdir(bin_dir)
-                      if n.lower().endswith(".exe"))
-        if not exes or exes[-1][0] > UE_EXE_MAX:
-            return 0
-        with open(os.path.join(bin_dir, exes[-1][1]), "rb") as f:
-            data = f.read()
+        data = ue_game_exe(bin_dir)
     except OSError:
         return 0
     ver = ue_engine_version(data)
@@ -118,3 +131,91 @@ def ue4ss_vtable_fix(root, bin_dir, dll_dir, log=print):
     log("Unreal %s: محرك هذه اللعبة معدّل (ProcessEvent في الخانة %d لا %d) — كُتب VTableLayout.ini لـ UE4SS"
         % (ver, slot, UE_VTABLE_STOCK[ver][0]))
     return extra
+
+
+# ---------------- حقل زائد في GUObjectArray (DRAGON QUEST VII Reimagined) ----------------
+# UE4SS تسجّل نفسها في قائمتي مراقبة إنشاء الكائنات وحذفها داخل GUObjectArray (‎+0x68‎ و‎+0x78‎ في 4.27)، وتحتاج الثانية
+# لتعرف أن كائناً حُذف. محرك DRAGON QUEST VII فيه عدّاد قبلهما فصارتا في ‎+0x70‎ و‎+0x80‎: قرأت عنواناً فارغاً وانهارت عند البدء.
+# لا إعداد في UE4SS 3.0.1 لهذا المكان، فتُعدَّل نسختها في مجلد هذه اللعبة وحدها: الدوال الأربع التي تستعمل القائمتين تقرأ
+# عنواناً ثانياً = عنوان GUObjectArray + المقدار الزائد، يُحسب حين تضبط UE4SS العنوان الأول. المواضع تخص UE4SS_v3.0.1.zip.
+_UE_LISTENER_LOCK = 0x88  # مكان قفل قائمة الحذف في المحرك الأصلي، وقائمتها قبله بـ 0x10
+_UE_NUM_OBJECTS = 0x24  # عدد الكائنات في GUObjectArray: أول ما تقارن به ProcessEvent
+_UE4SS_ARRAY, _UE4SS_ARRAY2 = 0xEE2A18, 0xEEFC40  # متغير العنوان، وفراغ في آخر ‎.data‎ للعنوان الثاني
+_UE4SS_SET, _UE4SS_SET2 = 0x528B60, 0x528B86  # الدالة التي تضبط العنوان، والفراغ الذي تُكمل فيه
+_UE4SS_READS = ((0x5651A8, b"\x48\x8B\x05"), (0x5651FA, b"\x48\x8B\x1D"), (0x565470, b"\x4C\x8B\x15"),  # قائمة الإنشاء
+                (0x565308, b"\x48\x8B\x05"), (0x56535D, b"\x48\x8B\x1D"), (0x5654C0, b"\x4C\x8B\x15"))  # قائمة الحذف
+
+
+def ue_listener_shift(data):
+    """بكم بايت أُزيحت قائمتا مراقبة الكائنات في ملف اللعبة عن مكانهما الأصلي؟ 0 = لا إزاحة أو لا دليل كافياً.
+    عنوان GUObjectArray من ProcessEvent، ثم أين يقفل كود اللعبة قفل قائمة الحذف (‎lea rcx,[القفل]‎ ثم نداء نظام)."""
+    import struct
+    found = ue_process_event(data)
+    if not found:
+        return 0
+    (_base, secs), text, at = found
+    tva = secs[".text"][0]
+    p = text.index(b"\x3B\x05", at)
+    arr = tva + p + 6 + struct.unpack_from("<i", text, p + 2)[0] - _UE_NUM_OBJECTS
+    locks, used = set(), set()
+    for m in re.finditer(rb"\x48\x8D\x0D", text):
+        q = m.start()
+        if q + 9 > len(text):
+            break
+        off = tva + q + 7 + struct.unpack_from("<i", text, q + 3)[0] - arr
+        if 0x60 <= off <= _UE_LISTENER_LOCK + 0x20 and off % 8 == 0:
+            used.add(off)
+            if off >= _UE_LISTENER_LOCK and text[q + 7:q + 9] == b"\xFF\x15":
+                locks.add(off)
+    if len(locks) != 1:
+        return 0
+    lock = locks.pop()
+    return lock - _UE_LISTENER_LOCK if lock - 0x10 in used else 0
+
+
+def ue4ss_listener_code(shift):
+    """[(الموضع في UE4SS.dll، الكود)] لإزاحة shift؛ 0 = الكود الأصلي."""
+    import struct
+
+    def rip(op, at, target):  # تعليمة طولها 7 بايت عنوانها نسبي لما بعدها
+        return op + struct.pack("<i", target - at - 7)
+    head, tail = rip(b"\x48\x89\x15", _UE4SS_SET, _UE4SS_ARRAY), b""
+    if shift:  # mov [العنوان],rdx ؛ add rdx,shift ؛ jmp ← mov [العنوان الثاني],rdx ؛ ret
+        head += b"\x48\x83\xC2" + bytes([shift, 0xEB, _UE4SS_SET2 - _UE4SS_SET - 13])
+        tail = rip(b"\x48\x89\x15", _UE4SS_SET2, _UE4SS_ARRAY2)
+    else:
+        head += b"\xC3"
+    out = [(_UE4SS_SET, head.ljust(16, b"\xCC")), (_UE4SS_SET2, (tail and tail + b"\xC3").ljust(10, b"\xCC"))]
+    out += [(at, rip(op, at, _UE4SS_ARRAY2 if shift else _UE4SS_ARRAY)) for at, op in _UE4SS_READS]
+    return [(at - 0xC00, code) for at, code in out]  # ‎.text‎: العنوان 0x1000 في الموضع 0x400
+
+
+def ue4ss_listener_fix(root, bin_dir, dll_dir, log=print):
+    """يضبط نسخة UE4SS في مجلد اللعبة على مكان قائمتي مراقبة الكائنات في ملفها. يعيد False إن كانت UE4SS ستنهار مع هذه
+    اللعبة ولا نستطيع ضبطها (نسخة لا نعرفها، أو ملف لا يُكتب)."""
+    dll = os.path.join(dll_dir, "UE4SS.dll")
+    try:
+        shift = ue_listener_shift(ue_game_exe(bin_dir))
+        with open(dll, "rb") as f:
+            data = f.read()
+    except OSError:
+        return True  # لا يُعرف شيء: كما كان
+    now = next((n for n in (0, 8, 16, 24, 32)
+                if all(data[at:at + len(c)] == c for at, c in ue4ss_listener_code(n))), None)
+    if now is None:
+        return not shift
+    if now == shift:
+        return True
+    new = bytearray(data)
+    for at, c in ue4ss_listener_code(shift):
+        new[at:at + len(c)] = c
+    try:
+        _backup_once(root, dll)
+        with open(dll + ".tmp", "wb") as f:
+            f.write(new)
+        os.replace(dll + ".tmp", dll)
+    except OSError as ex:
+        log("Unreal: تعذر ضبط UE4SS على محرك هذه اللعبة: %s" % ex)
+        return False
+    log("Unreal: محرك هذه اللعبة معدّل (قوائم الكائنات مزاحة %d بايت) — ضُبطت UE4SS عليه" % shift)
+    return True

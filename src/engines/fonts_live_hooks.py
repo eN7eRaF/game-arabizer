@@ -1899,6 +1899,10 @@ def ue_live_crash_guard(root, log=lambda m: None):
             except OSError:
                 pass
         runs += ue_crash_reporter_runs(root, since)
+        if not runs:  # UE4SS نفسها انهارت: تكتب crash_….dmp بجانبها، وقد لا تُغلق اللعبة ولا يظهر تقرير أعطال
+            for fp in glob.glob(os.path.join(glob.escape(d), "crash_*.dmp")):
+                if os.path.getmtime(fp) > since:
+                    runs.append({"launch": None, "crash": os.path.getmtime(fp), "gpu": False, "next": None})
         if stopped:  # ما بعد الإيقاف تشغيلات بلا الإضافة: ليست دليلاً عليها ولا لها
             runs = [r for r in runs if (r["launch"] or r["crash"] or 0) <= stopped]
         mod_dir = os.path.dirname(os.path.dirname(lua))
@@ -1979,6 +1983,9 @@ def install_unreal_live(info, log=print):
     mods = os.path.join(dll_dir, "Mods")
     if not os.path.isdir(mods) and os.path.isdir(os.path.join(b, "Mods")):
         mods = os.path.join(b, "Mods")  # تخطيط UE4SS 2.x
+    if not ue4ss_listener_fix(root, b, dll_dir, log):
+        log("Unreal: محرك هذه اللعبة معدّل وUE4SS المثبتة فيها لا تناسبه، فلا تُضاف الترجمة أثناء اللعب — استخدم «ترجمة الشاشة»")
+        return False
     mdir = os.path.join(mods, UE_LIVE_MOD)
     if not os.path.isdir(mdir):
         _record_installed(root, [os.path.relpath(mdir, root)])
