@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.169.1"
+VERSION = "5.170.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.170.0", "date": "2026-12-29", "items": [
+        "المتاجر بشكل جديد: Steam وGOG يُفتحان على لعبة بارزة بصورة كبيرة تبدّلها بنفسك، ثم العروض، والأكثر مبيعاً بترتيبها، والجديد. "
+        "ولكل صف «عرض الكل»",
+        "itch.io يُفتح على ألعاب مختارة يدعمها التعريب، ثم المخفّضة والمجانية",
+        "العروض والأسعار والألعاب الجديدة تُقرأ من المتجر نفسه عند فتحه، وتتجدد إن عدت إليه بعد نصف ساعة",
+        "الشبكة كما كانت للبحث والأنواع والوسوم: من «كل الألعاب» أو «عرض الكل»، و«رجوع» يعيدك إلى واجهة المتجر",
+        "F95zone: تحديثات ألعابك في صفوف أكبر أول الصفحة"]},
     {"v": "5.169.1", "date": "2026-12-29", "rearabize": True, "items": [
         "ألعاب Unreal التي لا تُقرأ نصوصها من ملفاتها (مثل DRAGON QUEST VII Reimagined): كان التعريب يتوقف برسالة ضغط Oodle. "
         "صار البرنامج يجهّزها للترجمة أثناء اللعب",
@@ -30028,7 +30035,7 @@ def itch_cells(page):
         out.append({"key": "itch:" + gid.group(1), "shop": "itch", "id": gid.group(1), "title": html_text(a.group(2)),
                     "ver": "", "dev": one("game_author"), "rating": round(float(rate.group(1)), 1) if rate else 0, "when": "",
                     "image": html.unescape(img.group(1)) if img else "", "engine": "", "status": "", "works": plats,
-                    "genre": one("game_genre"), "price": "" if price in ("", "$0") else price, "short": one("game_text"),
+                    "genre": one("game_genre"), "price": "" if price in ("", "$0") else price, "off": one("sale_tag"), "short": one("game_text"),
                     "tags": [], "url": url, "web": bool(re.search(r"(?i)web_flag|Play in browser", c)) and not plats})
     return out
 
@@ -30076,7 +30083,7 @@ def steam_rows(page):
                     "image": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/%s/header.jpg" % i,
                     "image2": html.unescape(img.group(1)) if img else "", "engine": "", "status": "", "tags": [],
                     "tag_ids": re.findall(r"\d+", (re.search(r'data-ds-tagids="([^"]*)"', c) or ["", ""])[1]),
-                    "price": "" if free else price, "free": free, "off": one("discount_pct"),
+                    "price": "" if free else price, "free": free, "off": one("discount_pct"), "base": one("discount_original_price"),
                     "works": [k for k, w in (("windows", "win"), ("mac", "mac"), ("linux", "linux"))
                               if re.search(r"platform_img %s\b" % w, c)],
                     "url": "https://store.steampowered.com/app/%s/" % i})
@@ -30136,6 +30143,8 @@ def gog_item(g):
             "image": fix(g.get("coverHorizontal") or g.get("logo")), "engine": "", "status": "",
             "genre": "، ".join(shop_tag_ar(x["name"]) for x in (g.get("genres") or [])[:2]),
             "price": pr.get("final") or "" if amount else "", "free": bool(pr) and not amount, "off": pr.get("discount") or "",
+            "base": (pr.get("base") or "") if pr.get("discount") else "", "tall": fix(g.get("coverVertical")),
+            "hero": fix(g.get("galaxyBackgroundImage")),
             "tags": [x["name"] for x in g.get("tags") or []],
             "works": [{"osx": "mac"}.get(x, x) for x in g.get("operatingSystems") or []],
             "url": g.get("storeLink") or "https://www.gog.com/en/game/%s" % (g.get("slug") or "")}
@@ -30234,6 +30243,110 @@ def shop_engine_ok(it):
     if any(x.lower().replace(" ", "") in e for x in SHOP_AR_ENGINES) or "rpgmaker" in e or "renpy" in e or "twine" in e:
         return True
     return False if it["shop"] == "f95" else None
+# ---------------- واجهة المتجر: لعبة بارزة ثم صفوف (العروض، الأكثر مبيعاً، الجديد) من قوائم المتجر نفسه ----------------
+# بيانات فقط. تُقرأ من الموقع عند فتح المتجر، وتُعد قديمة بعد SHOP_FRONT_AGE فتُجلب من جديد: الأسعار والعروض تتغير.
+SHOP_FRONT_AGE = 1800
+STEAM_ART = "https://shared.fastly.steamstatic.com/store_item_assets/"
+# كل صف: (الاسم، العنوان، الشكل، العدد، ترتيب «عرض الكل»، فلاترها)
+SHOP_FRONT = {
+    "steam": (("deals", "العروض", "deal", 3, "top", {"price": ["specials=1"]}), ("top", "الأكثر مبيعاً", "rank", 8, "top", {}),
+              ("new", "الجديد", "poster", 6, "new", {})),
+    "gog": (("deals", "العروض", "deal", 3, "bestselling", {"price": ["discounted=eq:true"]}),
+            ("top", "الأكثر مبيعاً", "rank", 8, "bestselling", {}), ("new", "الجديد", "poster", 6, "storeReleaseDate", {})),
+    "itch": (("pick", "ألعاب تستحق وقتك", "feature", 3, "", {}), ("deals", "مخفّضة الآن", "mini", 6, "", {"السعر": ["on-sale"]}),
+             ("free", "العبها مجاناً", "small", 5, "", {"السعر": ["free"]}))}
+ITCH_MADE = (("made-with-renpy", "Ren'Py"), ("made-with-godot", "Godot"), ("made-with-rpg-maker", "RPG Maker"),
+             ("made-with-unity", "Unity"))  # صفحات itch.io حسب المحرك: القائمة العادية لا تذكره
+SHOP_HERO_N = 4
+
+
+def steam_art(games):
+    """صور الواجهة ووصفها من Steam: مساراتها فيها رمز يتغير لكل لعبة، فلا تُبنى من رقمها."""
+    if not games:
+        return
+    q = {"ids": [{"appid": int(g["id"])} for g in games], "context": {"language": "arabic", "country_code": "SA"},
+         "data_request": {"include_assets": True, "include_basic_info": True}}
+    d = json.loads(_http_text("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?" + urllib.parse.urlencode(
+        {"input_json": json.dumps(q, separators=(",", ":"))}), timeout=25))
+    got = {str(x.get("appid") or x.get("id")): x for x in (d.get("response") or {}).get("store_items") or []}
+    for g in games:
+        x = got.get(g["id"]) or {}
+        a = x.get("assets") or {}
+
+        def url(*names, a=a):
+            f = next((a[n] for n in names if a.get(n)), "")
+            return STEAM_ART + a["asset_url_format"].replace("${FILENAME}", f) if f and a.get("asset_url_format") else ""
+        g["hero"], g["tall"] = url("library_hero"), url("library_capsule_2x", "library_capsule")
+        g["image"] = url("header") or g["image"]
+        g["short"] = html_text((x.get("basic_info") or {}).get("short_description"))
+
+
+def shop_turns(lists):
+    """واحد من كل قائمة بالدور، بلا تكرار: لا يملأ محرك واحد الصف كله."""
+    out, seen = [], set()
+    for i in range(max([len(x) for x in lists] or [0])):
+        for x in lists:
+            if i < len(x) and x[i]["key"] not in seen:
+                seen.add(x[i]["key"])
+                out.append(x[i])
+    return out
+
+
+def shop_front(kind):
+    """صفوف واجهة المتجر: [{id, title, style, games, sort, sel}]، والأول «hero» في Steam وGOG.
+    صف تعذر جلبه يُترك وحده؛ وإن تعذرت كلها يُرفع الخطأ."""
+    from concurrent.futures import ThreadPoolExecutor
+    rows = SHOP_FRONT[kind]
+    jobs = {r[0]: (lambda r=r: shop_list(kind, 1, "", r[4], r[5])[0]) for r in rows if r[0] not in ("pick", "free")}
+    if kind == "itch":
+        for slug, name in ITCH_MADE:
+            jobs[slug] = lambda slug=slug, name=name: [dict(g, engine=name) for g in itch_list(1, "", "", (slug,))[0]]
+    got, err = {}, None
+    with ThreadPoolExecutor(len(jobs)) as ex:
+        fut = {k: ex.submit(f) for k, f in jobs.items()}
+        for k, f in fut.items():
+            try:
+                got[k] = f.result()
+            except Exception as e:  # noqa — صف واحد لا يمنع البقية
+                err = e
+    if err is not None and not any(got.values()):
+        raise err
+    if kind == "itch":
+        ok = lambda g: g["image"] and not SHOP_ADULT_RX.search(g["title"] + " " + g.get("short", ""))  # noqa: E731
+        made = shop_turns([[g for g in got.get(s) or [] if ok(g) and g["works"]] for s, _n in ITCH_MADE])
+        got["pick"] = [g for g in made if g.get("short")][:3]
+        used = {g["key"] for g in got["pick"]}
+        got["free"] = [g for g in made if not g["price"] and g["key"] not in used]
+        got["deals"] = [g for g in got.get("deals") or [] if ok(g) and g["price"]]
+    else:
+        got["deals"] = [g for g in got.get("deals") or [] if g.get("off")]
+    hero = []
+    if kind != "itch":
+        pool = shop_turns([got["deals"] + (got.get("top") or [])])
+        cand = pool[:SHOP_HERO_N * 2]
+        if kind == "steam":
+            show = {g["key"]: g for r in rows for g in (got.get(r[0]) or [])[:r[3] + SHOP_HERO_N]}
+            show.update((g["key"], g) for g in cand)
+            try:
+                steam_art(list(show.values()))
+            except Exception:  # noqa — بلا الصور الكبيرة تبقى صورة القائمة
+                pass
+            for r in rows:  # اللعبة نفسها في صفين: نسختان من القائمة، والصور جُلبت لواحدة
+                got[r[0]] = [dict(g, **{k: show[g["key"]][k] for k in ("hero", "tall", "image", "short") if k in show[g["key"]]})
+                             if g["key"] in show else g for g in got.get(r[0]) or []]
+            cand = [show[g["key"]] for g in cand]
+        hero = ([g for g in cand if g.get("hero")] or cand)[:SHOP_HERO_N]
+    used = {g["key"] for g in hero}
+    out = [{"id": "hero", "title": "", "style": "hero", "games": hero, "sort": "", "sel": {}}] if hero else []
+    for rid, title, style, n, sort, sel in rows:
+        games = [g for g in got.get(rid) or [] if rid != "deals" or g["key"] not in used][:n]
+        if games:
+            out.append({"id": rid, "title": title, "style": style, "games": games, "sort": sort, "sel": sel})
+    if not out:
+        raise RuntimeError("لم يعرض المتجر أي لعبة")
+    return out
+
+
 # ---------------- تشغيل ألعاب ويندوز على ماك/لينكس (Proton / GameHub / CrossOver / Wine / تطبيق آخر) ----------------
 WIN_RUNNERS = [("", "لم يُحدد — اسألني عند التشغيل"), ("proton", "Proton (من Steam)"), ("gamehub", "GameHub"),
                ("crossover", "CrossOver"), ("wine", "Wine"), ("custom", "تطبيق آخر (Whisky / Sikarugir / ...)")]
@@ -42079,6 +42192,9 @@ def qss(theme, accent=None):
     QPushButton#playBig:disabled { background: %(panel3)s; color: %(muted)s; border-color: %(panel3)s; }
     QPushButton#quiet, QPushButton#goldLink { background: transparent; border: 1px solid transparent; border-radius: 8px;
                                               color: %(muted)s; padding: 4px 0; font-size: 13px; }
+    QPushButton#heroBtn { background: rgba(28, 29, 31, 0.72); color: #EBEBEB; border: 1px solid rgba(235, 235, 235, 0.24);
+        border-radius: 12px; padding: 0 16px; font-size: 14px; }
+    QPushButton#heroBtn:hover, QPushButton#heroBtn:focus { border-color: #EBEBEB; }
     QPushButton#quiet:hover { color: %(text)s; }
     QPushButton#goldLink { color: %(accent)s; font-size: 14px; }
     QPushButton#goldLink:hover { color: %(accent2)s; }
@@ -46423,6 +46539,413 @@ def qt_gui():
 
         def wheelEvent(self, e):
             e.ignore()
+
+
+    # ================= بطاقات واجهة المتجر: لكل صف شكله (العروض، الأكثر مبيعاً، الجديد…) =================
+    # الشكل: (نسبة ارتفاع الصورة إلى عرضها، ارتفاع ما تحتها، أقل عرض للبطاقة، أكثر عدد أعمدة، المسافة بينها)
+    SHOP_CARD = {"deal": (212 / 456, 72, 280, 3, 16), "rank": (0, 76, 420, 2, 40), "poster": (1.5, 72, 150, 6, 16),
+                 "feature": (0.8, 116, 280, 3, 24), "mini": (0, 112, 300, 3, 16), "small": (0.8, 52, 170, 5, 16),
+                 "thumb": (443 / 1372, 0, 100, 4, 12)}
+    SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "thumb": 0}
+    _AR_LINE = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+
+
+    def shop_iso(t, whole=None):
+        """النص باتجاهه هو داخل سطر عربي: وإلا انتقلت «!» و«…» إلى أول الاسم الإنجليزي. whole: الفقرة التي منها السطر."""
+        m = re.search(r"[A-Za-z\u00C0-\u024F]|[\u0590-\u08FF\u200F]", whole or t)
+        return ("\u2067" if m and m.group() > "\u0500" else "\u2066") + t + "\u2069"
+
+
+    def shop_text(p, r, text, px, tone="text", bold=False, strike=False):
+        """سطر واحد من يمين المستطيل، يُختصر إن طال. يعيد عرضه."""
+        f = QtGui.QFont(p.font())
+        f.setPixelSize(px)
+        f.setWeight(QtGui.QFont.Weight.DemiBold if bold else QtGui.QFont.Weight.Normal)
+        f.setStrikeOut(strike)
+        p.setFont(f)
+        p.setPen(QtGui.QColor(colors.get(tone, tone)))
+        fm = QtGui.QFontMetrics(f)
+        t = fm.elidedText(text or "", Qt.TextElideMode.ElideRight, int(r.width()))
+        p.drawText(r, _AR_LINE, shop_iso(t))
+        return fm.horizontalAdvance(t)
+
+
+    def shop_para(p, r, text, px, tone, lines):
+        """فقرة محاذاة يميناً بعدد سطور محدود، آخرها ينتهي بـ «…» إن بقي نص. يعيد ارتفاعها."""
+        f = QtGui.QFont(p.font())
+        f.setPixelSize(px)
+        f.setWeight(QtGui.QFont.Weight.Normal)
+        f.setStrikeOut(False)
+        fm, step = QtGui.QFontMetrics(f), round(px * 1.6)
+        lay = QtGui.QTextLayout(text or "", f)
+        o = QtGui.QTextOption()
+        o.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
+        lay.setTextOption(o)
+        lay.beginLayout()
+        cuts = []
+        while True:
+            ln = lay.createLine()
+            if not ln.isValid():
+                break
+            ln.setLineWidth(r.width())
+            cuts.append(ln.textStart())
+        lay.endLayout()
+        p.setFont(f)
+        p.setPen(QtGui.QColor(colors.get(tone, tone)))
+        n = min(lines, len(cuts))
+        for i in range(n):
+            last = i == n - 1
+            s = (text[cuts[i]:] if last else text[cuts[i]:cuts[i + 1]]).strip()
+            p.drawText(QtCore.QRectF(r.x(), r.y() + i * step, r.width(), step), _AR_LINE,
+                       shop_iso(fm.elidedText(s, Qt.TextElideMode.ElideRight, int(r.width())) if last else s, text))
+        return n * step
+
+
+    def shop_chip(p, right, cy, text, px):
+        """شريحة الخصم الذهبية، يمينها عند right ووسطها عند cy. تعيد عرضها."""
+        f = QtGui.QFont(p.font())
+        f.setPixelSize(px)
+        f.setWeight(QtGui.QFont.Weight.DemiBold)
+        f.setStrikeOut(False)
+        p.setFont(f)
+        w, h = QtGui.QFontMetrics(f).horizontalAdvance(text) + px, round(px * 1.7)
+        r = QtCore.QRectF(right - w, cy - h / 2, w, h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor(colors["accent"]))
+        k = 8 if px >= 20 else 4
+        p.drawRoundedRect(r, k, k)
+        p.setPen(QtGui.QColor(colors["on_accent"]))
+        p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), "\u2066%s\u2069" % text)
+        return w
+
+
+    def shop_cost(g):
+        """السعر بلا الخصم: «مجانية» أو الرقم محصوراً باتجاهه، أو فارغ إن لم يذكره المتجر."""
+        if g.get("free") or (g["shop"] == "itch" and not g.get("price")):
+            return "مجانية"
+        return "\u2066%s\u2069" % g["price"] if g.get("price") else ""
+
+
+    class ShopCard(QtWidgets.QAbstractButton):
+        """لعبة في واجهة المتجر. الضغط يفتح صفحتها، والزر الأيمن قائمتها."""
+        def __init__(self, main, g, style, rank=0):
+            super().__init__()
+            self.main, self.g, self.style_, self.rank = main, g, style, rank
+            self._pm = (None, None)
+            self.draw = {"deal": self._deal, "rank": self._rank, "poster": self._poster, "feature": self._feature,
+                         "mini": self._mini, "small": self._small, "thumb": self._thumb}[style]
+            self.setObjectName("shopCard")
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+            self.setToolTip(g["title"])
+            self.setAccessibleName("، ".join(x for x in ("%d" % rank if rank else "", g["title"], shop_cost(g), g.get("off") or "") if x))
+            if style == "thumb":
+                self.setCheckable(True)
+            else:
+                self.clicked.connect(lambda *_: main.shop_open_game(g))
+
+        def contextMenuEvent(self, ev):
+            self.main.shop_menu_for(self.g, ev.globalPos())
+
+        def url(self):
+            g = self.g
+            return (g.get("hero") if self.style_ == "thumb" else g.get("tall") if self.style_ == "poster" else "") or g["image"]
+
+        def art(self, p, r, k):
+            """الصورة في مستطيلها بزوايا دائرية، ثم إطار ذهبي للمختارة أو التي عليها التركيز."""
+            path = self.main.shop_art(self.url(), self.g["image"] if self.url() != self.g["image"] else self.g.get("image2") or "")
+            d = self.devicePixelRatioF()
+            w, h = round(r.width() * d), round(r.height() * d)
+            key = (path, w, h)
+            if self._pm[0] != key:
+                pm = (portrait_cover if self.style_ == "poster" else wide_cover)(path, w, h, self.g["title"], round(k * d))
+                pm.setDevicePixelRatio(d)
+                self._pm = (key, pm)
+            p.drawPixmap(r.topLeft(), self._pm[1])
+            if self.style_ == "thumb":
+                clip = QtGui.QPainterPath()
+                clip.addRoundedRect(r, k, k)
+                p.fillPath(clip, QtGui.QColor(12, 12, 13, 90 if self.isChecked() or self.underMouse() else 150))
+            elif self.underMouse():
+                clip = QtGui.QPainterPath()
+                clip.addRoundedRect(r, k, k)
+                p.fillPath(clip, QtGui.QColor(255, 255, 255, 18))
+
+        def badge(self, p, r):
+            t = self.main.shop_list.badge(self.g)
+            if not t:
+                return
+            f = QtGui.QFont(p.font())
+            f.setPixelSize(12)
+            f.setWeight(QtGui.QFont.Weight.Normal)
+            f.setStrikeOut(False)
+            p.setFont(f)
+            w = QtGui.QFontMetrics(f).horizontalAdvance(t) + 20
+            b = QtCore.QRectF(r.right() - w - 8, r.y() + 8, w, 26)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(20, 20, 20, 225))
+            p.drawRoundedRect(b, 13, 13)
+            p.setPen(QtGui.QColor(DS_PALETTE["dark"]["ok"]))
+            p.drawText(b, int(Qt.AlignmentFlag.AlignCenter), t)
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.setFont(self.font())
+            self.draw(p, self.g, float(self.width()), float(self.height()), 2 if BIGMODE["on"] else 0)
+            if self.hasFocus() or self.isChecked():
+                p.setPen(QtGui.QPen(QtGui.QColor(colors["accent"]), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 12, 12)
+
+        def box(self, p, w, h):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QtGui.QColor(colors["panel"]))
+            p.drawRoundedRect(QtCore.QRectF(0, 0, w, h), 12, 12)
+
+        def _thumb(self, p, g, w, h, b):
+            self.art(p, QtCore.QRectF(0, 0, w, h), 12)
+            shop_text(p, QtCore.QRectF(12, h - 32 - b, w - 24, 24), g["title"], 14 + b, DS_PALETTE["dark"]["text"], True)
+
+        def _deal(self, p, g, w, h, b):
+            self.box(p, w, h)
+            ah = w * SHOP_CARD["deal"][0]
+            a = QtCore.QRectF(0, 0, w, ah)
+            self.art(p, a, 12)
+            self.badge(p, a)
+            mid, cw = ah + (h - ah) / 2, 0
+            if g.get("off"):
+                f = QtGui.QFont(p.font())
+                f.setPixelSize(20)
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
+                cw = QtGui.QFontMetrics(f).horizontalAdvance(g["off"]) + 20
+                shop_chip(p, 16 + cw, mid, g["off"], 20)
+            x, tw = 16 + cw + 12, w - 16 - cw - 28
+            shop_text(p, QtCore.QRectF(x, mid - 26 - b, tw, 24 + b), g["title"], 14 + b)
+            n = shop_text(p, QtCore.QRectF(x, mid + 1, tw, 24 + b), shop_cost(g), 16 + b, "text", True)
+            if g.get("base") and tw - n > 70:
+                shop_text(p, QtCore.QRectF(x, mid + 1, tw - n - 8, 24 + b), "\u2066%s\u2069" % g["base"], 12 + b, "muted", strike=True)
+
+        def _rank(self, p, g, w, h, b):
+            r = QtCore.QRectF(w - 36, 0, 32, h)
+            shop_text(p, r, str(self.rank), 20 + b, "muted", True)
+            aw, ah = 120 + b * 8, (120 + b * 8) * SHOP_CARD["deal"][0]
+            a = QtCore.QRectF(w - 44 - aw, (h - ah) / 2, aw, ah)
+            self.art(p, a, 8)
+            cost = shop_cost(g)
+            f = QtGui.QFont(p.font())
+            f.setPixelSize(14 + b)
+            f.setWeight(QtGui.QFont.Weight.DemiBold)
+            pw = QtGui.QFontMetrics(f).horizontalAdvance(cost) + 4
+            shop_text(p, QtCore.QRectF(8, 0, pw, h), cost, 14 + b, "text", True)
+            x0 = pw + 20
+            if g.get("off"):
+                f.setPixelSize(12 + b)
+                cw = QtGui.QFontMetrics(f).horizontalAdvance(g["off"]) + 12 + b
+                shop_chip(p, x0 + cw, h / 2, g["off"], 12 + b)
+                x0 += cw + 12
+            tw = a.x() - 16 - x0
+            sub = self.main.shop_list.badge(g) or shop_rate(g) or g.get("genre") or ""
+            y = h / 2 - (24 if sub else 12)
+            shop_text(p, QtCore.QRectF(x0, y, tw, 24), g["title"], 14 + b)
+            shop_text(p, QtCore.QRectF(x0, y + 24, tw, 22), sub, 12 + b, "ok" if self.main.shop_list.badge(g) else "muted")
+            p.fillRect(QtCore.QRectF(0, h - 1, w, 1), QtGui.QColor(colors["border"]))
+
+        def _poster(self, p, g, w, h, b):
+            a = QtCore.QRectF(0, 0, w, w * 1.5)
+            self.art(p, a, 12)
+            self.badge(p, a)
+            y = a.bottom() + 6
+            shop_text(p, QtCore.QRectF(0, y, w, 22 + b), g["title"], 14 + b)
+            shop_text(p, QtCore.QRectF(0, y + 22 + b, w, 20 + b), g.get("when") or "", 12 + b, "muted")
+            n = shop_text(p, QtCore.QRectF(0, y + 42 + 2 * b, w, 22 + b), shop_cost(g), 13 + b)
+            if g.get("off"):
+                shop_chip(p, w - n - 8, y + 53 + 2.5 * b, g["off"], 12 + b)
+
+        def _feature(self, p, g, w, h, b):
+            a = QtCore.QRectF(0, 0, w, w * 0.8)
+            self.art(p, a, 16)
+            self.badge(p, a)
+            y = a.bottom() + 10
+            shop_text(p, QtCore.QRectF(0, y, w, 28 + b), g["title"], 20 + b, "text", True)
+            shop_para(p, QtCore.QRectF(0, y + 30 + b, w, 48), g.get("short") or "", 14 + b, "muted", 2)
+            n = shop_text(p, QtCore.QRectF(0, h - 26 - b, w, 24 + b), shop_cost(g), 14 + b, "text", True)
+            if shop_engine_ok(g):
+                f = QtGui.QFont(p.font())
+                f.setPixelSize(12 + b)
+                t = "يدعمها التعريب"
+                tw = QtGui.QFontMetrics(f).horizontalAdvance(t) + 6
+                if tw < w - n - 12:
+                    shop_text(p, QtCore.QRectF(0, h - 26 - b, tw, 24 + b), t, 12 + b, "ok")
+
+        def _mini(self, p, g, w, h, b):
+            self.box(p, w, h)
+            ah = h - 24
+            aw = ah * 1.25
+            self.art(p, QtCore.QRectF(w - 12 - aw, 12, aw, ah), 8)
+            tw = w - aw - 40
+            y = h / 2 - 36 - b
+            shop_text(p, QtCore.QRectF(12, y, tw, 24), g["title"], 14 + b)
+            shop_text(p, QtCore.QRectF(12, y + 24, tw, 22), g.get("short") or g.get("dev") or "", 12 + b, "muted")
+            n = shop_text(p, QtCore.QRectF(12, y + 48, tw, 24), shop_cost(g), 14 + b, "text", True)
+            if g.get("off"):
+                shop_chip(p, 12 + tw - n - 8, y + 60, g["off"], 12 + b)
+
+        def _small(self, p, g, w, h, b):
+            a = QtCore.QRectF(0, 0, w, w * 0.8)
+            self.art(p, a, 12)
+            self.badge(p, a)
+            y = a.bottom() + 6
+            shop_text(p, QtCore.QRectF(0, y, w, 22 + b), g["title"], 14 + b)
+            shop_text(p, QtCore.QRectF(0, y + 22 + b, w, 20 + b), "\u200f%s%s" % (
+                g.get("engine") or "", "، يدعمها التعريب" if shop_engine_ok(g) else ""), 12 + b, "muted")
+
+
+    class ShopRow(QtWidgets.QWidget):
+        """صف بطاقات من شكل واحد، يبدأ من اليمين. ما لا يملأ سطراً كاملاً يُخفى، والترتيب المرقّم عمودان من أعلى لأسفل."""
+        def __init__(self, cards, style):
+            super().__init__()
+            self.cards, self.style_ = cards, style
+            for c in cards:
+                c.setParent(self)
+
+        def place(self):
+            ratio, foot, minw, most, gap = SHOP_CARD[self.style_]
+            foot = SHOP_CARD_BIG[self.style_] if BIGMODE["on"] else foot
+            n, w = len(self.cards), self.width()
+            cols = max(1, min(most, n, (w + gap) // (minw + gap)))
+            cw = (w - gap * (cols - 1)) // cols
+            ch = round(cw * ratio) + foot
+            if self.style_ == "rank":
+                rows = -(-n // cols)
+                show, vg = n, 0
+            else:
+                show, vg = n // cols * cols, gap
+                rows = show // cols
+            for i, c in enumerate(self.cards):
+                r, k = (i % rows, i // rows) if self.style_ == "rank" else divmod(i, cols)
+                c.setVisible(i < show)
+                c.setGeometry(w - (cw + gap) * k - cw, r * (ch + vg), cw, ch)
+            self.setFixedHeight(rows * ch + (rows - 1) * vg)
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            if ev.size().width() != ev.oldSize().width():
+                self.place()
+
+
+    class ShopHero(QtWidgets.QWidget):
+        """اللعبة البارزة: صورتها العريضة واسمها ووصفها وسعرها، وتحتها ألعاب أخرى يختار منها اللاعب. لا تتبدل وحدها."""
+        def __init__(self, main, games):
+            super().__init__()
+            self.main, self.games, self.cur = main, games, 0
+            self._pm = (None, None)
+            self.buy = button("", "accentPill", lambda: main.shop_download(self.g))
+            self.more = button("صفحة اللعبة", "heroBtn", lambda: main.shop_open_game(self.g))
+            for b in (self.buy, self.more):
+                b.setParent(self)
+            self.thumbs = [ShopCard(main, g, "thumb") for g in games]
+            for i, t in enumerate(self.thumbs):
+                t.clicked.connect(lambda *_, i=i: self.pick(i))
+            self.row = ShopRow(self.thumbs, "thumb")
+            self.row.setParent(self)
+            self.row.setVisible(len(games) > 1)
+            self.pick(0)
+
+        @property
+        def g(self):
+            return self.games[self.cur]
+
+        def pick(self, i):
+            self.cur = i
+            for k, t in enumerate(self.thumbs):
+                t.setChecked(k == i)
+            self.sync()
+
+        def sync(self):
+            """زر الشراء يتبع حال اللعبة: تملكها، أو في مكتبتك، أو تُشترى."""
+            self.buy.setText(self.main.shop_action_text(self.g))
+            self.place()
+            self.update()
+
+        def place(self):
+            w = self.width()
+            self.h = max(320, min(440, round(w * 0.36)))
+            one = w < 640
+            self.tw = w - 48 if one else min(440, round(w * 0.42))
+            self.right = w - (24 if one else 40)
+            x = self.right
+            for b in (self.buy, self.more):
+                s = b.sizeHint()
+                bw = s.width()
+                b.setGeometry(x - bw, self.h - 44 - 32, bw, 44)
+                x -= bw + 12
+            self.row.setGeometry(0, self.h + 12, w, 10)
+            self.row.place()
+            self.setFixedHeight(self.h + (12 + self.row.height() if len(self.games) > 1 else 0))
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            if ev.size().width() != ev.oldSize().width():
+                self.place()
+
+        def mousePressEvent(self, ev):
+            ev.accept()  # وإلا ذهبت الضغطة إلى الصفحة ولم يصل رفعها هنا
+
+        def mouseReleaseEvent(self, ev):
+            if ev.button() == Qt.MouseButton.LeftButton and self.rect().contains(ev.position().toPoint()) and ev.position().y() < self.h:
+                self.main.shop_open_game(self.g)
+
+        def contextMenuEvent(self, ev):
+            self.main.shop_menu_for(self.g, ev.globalPos())
+
+        def paintEvent(self, ev):
+            g, w, h = self.g, self.width(), self.h
+            dark = DS_PALETTE["dark"]
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setFont(self.font())
+            d = self.devicePixelRatioF()
+            path = self.main.shop_art(g.get("hero") or g["image"], g["image"])
+            key = (path, round(w * d), round(h * d))
+            if self._pm[0] != key:
+                pm = wide_cover(path, key[1], key[2], "", round(16 * d))
+                pm.setDevicePixelRatio(d)
+                self._pm = (key, pm)
+            p.drawPixmap(0, 0, self._pm[1])
+            # ظل من اليمين يكفي عرض النص، ليُقرأ فوق أي صورة وفي المظهرين
+            clip = QtGui.QPainterPath()
+            clip.addRoundedRect(QtCore.QRectF(0, 0, w, h), 16, 16)
+            gr = QtGui.QLinearGradient(w, 0, w - (w - self.right + self.tw) * 1.5, 0)
+            for at, a in ((0, 240), (0.55, 215), (1, 0)):
+                gr.setColorAt(at, QtGui.QColor(12, 12, 13, a))
+            p.fillPath(clip, gr)
+            x, tw, b = self.right - self.tw, self.tw, 2 if BIGMODE["on"] else 0
+            y = h - 76 - 48  # من أسفل لأعلى: السعر فوق الزرين، ثم التقييم، ثم الوصف، ثم الاسم
+            right = float(self.right)
+            if g.get("off"):
+                right -= shop_chip(p, right, y + 17, g["off"], 20) + 12
+            n = shop_text(p, QtCore.QRectF(x, y, right - x, 34), shop_cost(g), 20, dark["text"], True)
+            if g.get("base"):
+                shop_text(p, QtCore.QRectF(x, y, right - x - n - 12, 34), "\u2066%s\u2069" % g["base"], 14, dark["muted"], strike=True)
+            sub = "، ".join(t for t in (self.main.shop_list.badge(g), shop_rate(g), g.get("genre") or "") if t)
+            if sub:
+                y -= 32
+                shop_text(p, QtCore.QRectF(x, y, tw, 24), sub, 13 + b, dark["muted"])
+            lines = min(4, max(0, (y - 24 - 48) // 26))
+            text = g.get("short") or ""
+            probe = QtCore.QRectF(x, 0, tw, 10)
+            if text and lines:
+                f = QtGui.QFont(self.font())
+                f.setPixelSize(16)
+                need = QtGui.QFontMetrics(f).boundingRect(QtCore.QRect(0, 0, int(tw), 2000), int(Qt.TextFlag.TextWordWrap), text)
+                lines = min(lines, max(1, round(need.height() / QtGui.QFontMetrics(f).lineSpacing())))
+                y -= lines * 26 + 12
+                probe.moveTop(y)
+                shop_para(p, probe, text, 16, "#D6D6D6", lines)
+            shop_text(p, QtCore.QRectF(x, y - 52, tw, 44), g["title"], 32 if tw > 340 else 26, dark["text"], True)
 
 
     # ================= بطاقة لعبة تتنزّل، في المكتبة نفسها =================
@@ -58482,11 +59005,19 @@ def qt_gui():
                     m = 48 if wide else 28
                     outer.setContentsMargins(m - 14, 32, m, 0)
                     main_.shop_search.setFixedWidth(280 if wide else 200)
+                    site.setText(" افتح في الموقع" if wide else "")  # الضيقة: الأيقونة وحدها، وإلا قُصّ السطر تحت اسم المتجر
 
             class UpdRow(QtWidgets.QWidget):
-                cards, H = [], 92
+                cards, H, H_F95 = [], 92, 140
 
                 def place(self):
+                    if main_.shop == "f95":  # تحديثات ألعابك هي واجهة هذا المتجر: صفوف كاملة بصور أكبر
+                        for i, c_ in enumerate(self.cards):
+                            c_.setVisible(True)
+                            c_.setGeometry(0, i * (self.H_F95 + 12), self.width(), self.H_F95)
+                        self.setFixedHeight(max(1, len(self.cards) * (self.H_F95 + 12) - 12))
+                        return
+                    self.setFixedHeight(self.H)
                     n = 3 if self.width() >= 900 else 2 if self.width() >= 560 else 1
                     w = (self.width() - 18 * (n - 1)) // n
                     for i, c_ in enumerate(self.cards):
@@ -58503,13 +59034,15 @@ def qt_gui():
             self.shop_token, self.shop_page_n, self.shop_more, self.shop_loading = 0, 0, False, False
             self.shop_art_req, self.shop_art_pool = set(), None
             self.shop_go = None
+            self.shop_all, self.shop_fronts = False, {}  # «عرض الكل» مفتوح، وواجهة كل متجر: (وقت جلبها، صفوفها)
+            self.shop_front_now, self.shop_hero, self.shop_front_busy = None, None, set()
             page = ShopPage()
             outer = QtWidgets.QVBoxLayout(page)
             outer.setSpacing(24)
             top = QtWidgets.QVBoxLayout()
             top.setContentsMargins(14, 0, 0, 0)
             top.setSpacing(8)
-            self.shop_back = self.shop_back_link("المنصات", self.go_back)
+            self.shop_back = self.shop_back_link("المنصات", lambda: self.go_back())
             top.addWidget(self.shop_back, 0, Qt.AlignmentFlag.AlignLeft)
             head = QtWidgets.QHBoxLayout()
             head.setSpacing(12)
@@ -58530,7 +59063,10 @@ def qt_gui():
             self.shop_search_t.timeout.connect(lambda: self.shop_load())
             self.shop_search.textChanged.connect(lambda *_: self.shop_search_t.start())
             head.addWidget(self.shop_search, 0, Qt.AlignmentFlag.AlignVCenter)
-            site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site())
+            self.shop_all_btn = button("كل الألعاب", "pillBtn", lambda: self.shop_show_all(), "كل ألعاب المتجر، بالأنواع والوسوم")
+            head.addWidget(self.shop_all_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+            site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site(), "افتح في الموقع")
+            site.setAccessibleName("افتح في الموقع")
             site.setIcon(make_icon("globe", colors["text"], 17))
             head.addWidget(site, 0, Qt.AlignmentFlag.AlignVCenter)
             top.addLayout(head)
@@ -58558,6 +59094,12 @@ def qt_gui():
             uv.addWidget(self.shop_upd)
             self.shop_upd_box.hide()
             v.addWidget(self.shop_upd_box)
+
+            self.shop_front_box = QtWidgets.QWidget()
+            self.shop_front_l = QtWidgets.QVBoxLayout(self.shop_front_box)
+            self.shop_front_l.setContentsMargins(0, 0, 0, 0)
+            self.shop_front_l.setSpacing(DS_SPACE[6])
+            v.addWidget(self.shop_front_box)
 
             self.shop_bar = QtWidgets.QWidget()
             bl = QtWidgets.QHBoxLayout(self.shop_bar)
@@ -58591,7 +59133,7 @@ def qt_gui():
             self.shop_art_t = QtCore.QTimer(page)
             self.shop_art_t.setSingleShot(True)
             self.shop_art_t.setInterval(120)
-            self.shop_art_t.timeout.connect(lambda: lw.viewport().update())
+            self.shop_art_t.timeout.connect(lambda: (lw.viewport().update(), self.shop_front_art()))
             sb = scroll.verticalScrollBar()
             sb.valueChanged.connect(lambda val: val > sb.maximum() - 700 and self.shop_load(more=True))
             return page
@@ -58607,8 +59149,10 @@ def qt_gui():
 
         def open_shop(self, kind):
             """زر «المتجر» في صفحة المنصات."""
-            if self.shop != kind or not self.shop_items:
-                self.shop = kind
+            if self.shop != kind or not (self.shop_items or self.shop_fronts.get(kind)):
+                self.shop, self.shop_all = kind, False
+                if kind in SHOP_FRONT:  # كل متجر يُفتح على واجهته، لا على فلتر بقي من زيارة سابقة
+                    self.shop_sel[kind] = {}
                 self.shop_search.clear()
                 self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
                 self.shop_search.setPlaceholderText("ابحث باسم اللعبة أو المطوّر" if kind == "f95" else "ابحث في %s" % STORE_NAMES[kind])
@@ -58637,6 +59181,9 @@ def qt_gui():
                     b.setChecked(k == self.shop_sort[self.shop])
             self.shop_back.setVisible(not BIGMODE["on"])  # فيها «رجوع» في الشريط العلوي
             self.shop_lib_sync()
+            if self.shop_title.text() and self.shop_front_on():  # عدت إلى المتجر: تتجدد الواجهة إن مر عليها نصف ساعة
+                self.shop_view_sync()
+                self.shop_front_load()
 
 
         def shop_who(self):
@@ -58680,6 +59227,7 @@ def qt_gui():
 
 
         def shop_sel_changed(self):
+            self.shop_all = True  # إزالة آخر فلتر تعرض كل الألعاب، ولا تقفز بك إلى الواجهة
             self.shop_adult_ok()
             self.shop_filter_label()
             self.shop_search_t.start()  # عدة اختيارات متتالية: طلب واحد
@@ -58708,7 +59256,7 @@ def qt_gui():
                     hit = (grp["id"], grp["free"](name))
             if not hit:
                 return
-            self.shop_sel[self.shop] = {hit[0]: [hit[1]]}
+            self.shop_sel[self.shop], self.shop_all = {hit[0]: [hit[1]]}, True
             self.shop_adult_ok()
             if not self.shop_sel[self.shop][hit[0]]:
                 return
@@ -58721,7 +59269,11 @@ def qt_gui():
 
         def shop_load(self, more=False):
             """يجلب القائمة في الخلفية. more: الصفحة التالية. نتيجة طلب قديم (غيّرت التبويب قبل وصولها) تُهمل."""
-            if more and (self.shop_loading or not self.shop_more):
+            if more and (self.shop_loading or not self.shop_more or self.shop_front_on()):
+                return
+            if not more and self.shop_view_sync():
+                self.shop_scroll.verticalScrollBar().setValue(0)
+                self.shop_front_load()
                 return
             kind, q, sort = self.shop, self.shop_search.text().strip(), self.shop_sort[self.shop]
             sel = {k: list(v) for k, v in self.shop_sel[kind].items()}
@@ -58731,7 +59283,6 @@ def qt_gui():
             self.shop_loading = True
             for k, b in self.shop_tabs.items():
                 b.setChecked(k == sort)
-            self.shop_bar.setVisible(not (kind == "itch" and q))  # بحث itch.io بلا ترتيب ولا فلاتر
             if not more:
                 self.shop_items, self.shop_more = {}, False
                 self.shop_list.clear()
@@ -58770,19 +59321,25 @@ def qt_gui():
                     self.shop_host.fit()
                     self.shop_say("" if self.shop_items else "لا ألعاب بهذا الاختيار.")
                 self.bridge.ui.emit(done)
-                if any(g["id"] == "tags" for g in self.shop_fac.get(kind) or []) or isinstance(err, F95LoginNeeded):
-                    return
-                try:  # خيارات الفلترة بعد القائمة: تأخرها أو تعطلها لا يمنع الألعاب، ويُعاد طلبها مع القائمة التالية
-                    fac = shop_facets(kind)
-                except Exception:  # noqa
-                    return
-
-                def filters():
-                    self.shop_fac[kind] = fac
-                    if kind == self.shop:
-                        self.shop_filter_label()
-                self.bridge.ui.emit(filters)
+                if not isinstance(err, F95LoginNeeded):
+                    self.shop_fac_load(kind)
             threading.Thread(target=job, daemon=True).start()
+
+
+        def shop_fac_load(self, kind):
+            """خيارات الفلترة بعد القائمة (في خيط الجلب): تأخرها أو تعطلها لا يمنع الألعاب، ويُعاد طلبها مع القائمة التالية."""
+            if any(g["id"] == "tags" for g in self.shop_fac.get(kind) or []):
+                return
+            try:
+                fac = shop_facets(kind)
+            except Exception:  # noqa
+                return
+
+            def filters():
+                self.shop_fac[kind] = fac
+                if kind == self.shop:
+                    self.shop_filter_label()
+            self.bridge.ui.emit(filters)
 
 
         def shop_say(self, msg, act=""):
@@ -58795,6 +59352,8 @@ def qt_gui():
         def shop_retry_click(self):
             if self.shop == "f95" and not _f95_cookie():
                 self.store_link_dialog("f95")
+            elif self.shop_front_on():
+                self.shop_front_load(force=True)
             else:
                 self.shop_load(more=bool(self.shop_items))
 
@@ -58830,9 +59389,11 @@ def qt_gui():
             h.setContentsMargins(14, 14, 14, 14)
             h.setSpacing(16)
             art = QtWidgets.QLabel()
-            art.setFixedSize(112, 64)
+            wide = self.shop == "f95"
+            aw, ah = (192, 108) if wide else (112, 64)
+            art.setFixedSize(aw, ah)
             d = self.devicePixelRatioF()
-            pm = wide_cover(find_wide(e, allow_net=False) or find_cover(e, allow_net=False), round(112 * d), round(64 * d),
+            pm = wide_cover(find_wide(e, allow_net=False) or find_cover(e, allow_net=False), round(aw * d), round(ah * d),
                             e.get("name") or "", round(10 * d))
             pm.setDevicePixelRatio(d)
             art.setPixmap(pm)
@@ -58849,6 +59410,8 @@ def qt_gui():
                 colors["accent"], html.escape(e["new_ver"]), "، عندك \u2068v%s\u2069" % html.escape(have) if have else ""), "acctSub")
             vl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
             cv.addWidget(vl)
+            if wide and e.get("label"):
+                cv.addWidget(ar_label("\u2068%s\u2069" % e["label"], "acctSub"))
             cv.addStretch(1)
             h.addLayout(cv, 1)
             b = button("حدّث", "accentPill", lambda: self.game_update_start(e["path"]))
@@ -58885,7 +59448,11 @@ def qt_gui():
 
         def shop_menu(self, pos):
             it = self.shop_list.itemAt(pos)
-            g = self.shop_items.get(it.data(Qt.ItemDataRole.UserRole)) if it is not None else None
+            self.shop_menu_for(self.shop_items.get(it.data(Qt.ItemDataRole.UserRole)) if it is not None else None,
+                               self.shop_list.viewport().mapToGlobal(pos))
+
+
+        def shop_menu_for(self, g, at):
             if not g:
                 return
             m = QtWidgets.QMenu(self)
@@ -58893,7 +59460,7 @@ def qt_gui():
             m.addAction("افتح صفحتها", lambda: self.shop_open_game(g))
             m.addAction(self.shop_action_text(g), lambda: self.shop_download(g))
             m.addAction("افتح في الموقع", lambda: self.shop_open_site(g))
-            m.popup(self.shop_list.viewport().mapToGlobal(pos))
+            m.popup(at)
 
 
         def shop_entry(self, g):
@@ -58959,6 +59526,132 @@ def qt_gui():
             self.toast("نزّلها من صفحتها في المتصفح", "يلتقط البرنامج الملف من مجلد التنزيلات ويثبّته. "
                        "اربط حسابك في itch.io لتنزل الألعاب هنا مباشرة.",
                        actions=(("اربط الحساب", lambda: self.store_link_dialog("itch")),))
+        # ================= واجهة المتجر: لعبة بارزة وصفوف قبل الشبكة (الشبكة للبحث و«عرض الكل» والفلاتر) =================
+        def shop_front_on(self):
+            """الواجهة هي الظاهرة؟ لا بحث ولا فلتر ولا «عرض الكل»."""
+            return self.shop in SHOP_FRONT and not self.shop_all and not self.shop_search.text().strip() and \
+                not any(self.shop_sel[self.shop].values())
+
+
+        def shop_view_sync(self):
+            """الواجهة أو الشبكة: ما يظهر من كل منهما، ووجهة «رجوع»."""
+            on = self.shop_front_on()
+            self.shop_front_box.setVisible(on)
+            self.shop_all_btn.setVisible(on)
+            self.shop_host.setVisible(not on)
+            self.shop_bar.setVisible(not on and not (self.shop == "itch" and bool(self.shop_search.text().strip())))
+            self.shop_back.setText(STORE_NAMES[self.shop] if self.shop in SHOP_FRONT and not on else "المنصات")
+            return on
+
+
+        def shop_to_front(self):
+            """من الشبكة إلى واجهة المتجر نفسه. False: الواجهة ظاهرة أصلاً أو لا واجهة لهذا المتجر."""
+            if self.shop not in SHOP_FRONT or self.shop_front_on():
+                return False
+            self.shop_all, self.shop_sel[self.shop] = False, {}
+            self.shop_search.clear()
+            self.shop_search_t.stop()
+            self.shop_filter_label()
+            self.shop_load()
+            return True
+
+
+        def shop_show_all(self, sort="", sel=None):
+            """«عرض الكل»: الشبكة بترتيب الصف وفلتره."""
+            self.shop_all = True
+            self.shop_sort[self.shop] = sort or SHOP_SORTS[self.shop][0][0]
+            self.shop_sel[self.shop] = {k: list(v) for k, v in (sel or {}).items()}
+            self.shop_filter_label()
+            self.shop_load()
+
+
+        def shop_front_load(self, force=False):
+            """يعرض الواجهة المحفوظة فوراً، ويجلبها من المتجر إن لم تكن موجودة أو مر عليها نصف ساعة."""
+            kind = self.shop
+            at, rows = self.shop_fronts.get(kind) or (0, None)
+            self.shop_token += 1  # نتيجة شبكة طُلبت قبلها لا تُعرض فوقها
+            self.shop_loading = False
+            if rows:
+                self.shop_front_render(kind, at, rows)
+            else:
+                self.shop_front_clear()
+            fresh = rows and not force and time.time() - at < SHOP_FRONT_AGE
+            self.shop_say("" if rows else "جارٍ جلب الألعاب…")
+            if fresh or kind in self.shop_front_busy:
+                return
+            self.shop_front_busy.add(kind)
+
+            def job():
+                new, err = None, None
+                try:
+                    new = shop_front(kind)
+                except Exception as ex:  # noqa
+                    err = ex
+
+                def done():
+                    self.shop_front_busy.discard(kind)
+                    if new:
+                        self.shop_fronts[kind] = (time.time(), new)
+                    if kind != self.shop or not self.shop_front_on():  # انتقلت إلى متجر آخر أو إلى الشبكة قبل وصولها
+                        return
+                    if new:
+                        self.shop_front_render(kind, *self.shop_fronts[kind])
+                        self.shop_say("")
+                    else:  # ما عُرض من قبل يبقى، مع تنبيه أن أسعاره قد تكون تغيّرت
+                        self.shop_say(("تعذر تحديث العروض: " if rows else "تعذر جلب القائمة: ") + friendly_error(err), "أعد المحاولة")
+                self.bridge.ui.emit(done)
+                self.shop_fac_load(kind)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def shop_front_clear(self):
+            self.shop_front_now, self.shop_hero = None, None
+            while self.shop_front_l.count():
+                w = self.shop_front_l.takeAt(0).widget()
+                w.hide()
+                w.deleteLater()
+
+
+        def shop_front_render(self, kind, at, rows):
+            """يبني الصفوف مرة لكل نسخة من البيانات (أو عند الانتقال بين الوضع العادي والشاشة الكبيرة)."""
+            now = (kind, at, BIGMODE["on"])
+            if now == self.shop_front_now:
+                self.shop_front_art()
+                return
+            keep = self.shop_hero.g["key"] if self.shop_hero is not None and self.shop_front_now[0] == kind else ""
+            self.shop_front_clear()
+            self.shop_front_now = now
+            for s in rows:
+                if s["style"] == "hero":
+                    w = self.shop_hero = ShopHero(self, s["games"])
+                    i = next((i for i, g in enumerate(s["games"]) if g["key"] == keep), 0)
+                    if i:  # تجدّدت البيانات وأنت على لعبة منها: تبقى عليها
+                        w.pick(i)
+                    self.shop_front_l.addWidget(w)
+                    continue
+                w = QtWidgets.QWidget()
+                v = QtWidgets.QVBoxLayout(w)
+                v.setContentsMargins(0, 0, 0, 0)
+                v.setSpacing(DS_SPACE[2])
+                h = QtWidgets.QHBoxLayout()
+                h.addWidget(ar_label(s["title"], "pageH1"), 1)
+                b = button("عرض الكل", "quiet", lambda s=s: self.shop_show_all(s["sort"], s["sel"]))
+                b.setAccessibleName("عرض الكل: " + s["title"])
+                h.addWidget(b)
+                v.addLayout(h)
+                v.addWidget(ShopRow([ShopCard(self, g, s["style"], i + 1 if s["style"] == "rank" else 0)
+                                     for i, g in enumerate(s["games"])], s["style"]))
+                self.shop_front_l.addWidget(w)
+
+
+        def shop_front_art(self):
+            """وصلت صورة أو تغيّر حال لعبة: تُرسم البطاقات من جديد."""
+            if self.shop_hero is not None:
+                self.shop_hero.sync()
+            for c in self.shop_front_box.findChildren(ShopCard):
+                c.update()
+
+
         # ================= صفحة اللعبة قبل التنزيل (من المتاجر ومن «غير مثبتة») =================
         # الصفحة نفسها التي تراها بعد التثبيت (main_game_page): القطع نفسها في B، والترتيب نفسه من game_layout.
         # الفرق في المحتوى فقط: «نزّل وثبّت» مكان «العب»، وبطاقتا التنزيل وروابطه.
@@ -61585,6 +62278,8 @@ def qt_gui():
             if self.pages.currentIndex() == 8 and self.shop_from_lib:  # لعبة تتنزّل فُتحت من المكتبة
                 self.go(0)
                 return
+            if self.pages.currentIndex() == 7 and self.shop_to_front():  # «عرض الكل» أو بحث ← واجهة المتجر
+                return
             if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
                 self.go(self.pages.currentIndex() - 1)
                 return
@@ -63987,7 +64682,9 @@ def qt_gui():
                 return self.main.shelf.covers[self.main.shelf.cur]
             if self.main.pages.currentIndex() == 3 and self.main.set_pill.target() is not None:
                 return self.main.set_pill.target()  # الإعدادات: القسم المفتوح
-            if self.main.pages.currentIndex() == 7 and self.main.shop_list.count():
+            if self.main.pages.currentIndex() == 7 and self.main.shop_front_on() and self.main.shop_hero is not None:
+                return self.main.shop_hero.buy
+            if self.main.pages.currentIndex() == 7 and self.main.shop_list.isVisible() and self.main.shop_list.count():
                 return self.main.shop_list
             if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
                 return self.main.shop_go
@@ -66717,7 +67414,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 626), ('core/telemetry.py', 909), ('core/safe_archive.py', 1182), ('core/arabic_text.py', 1329), ('engines/formats_basic.py', 1810), ('engines/renpy_qsp_formats.py', 2334), ('engines/rgss_formats.py', 3074), ('engines/twine_tyrano_godot_formats.py', 4289), ('engines/more_engines.py', 4678), ('engines/web_story.py', 5483), ('engines/gamemaker.py', 5708), ('engines/system4.py', 6288), ('engines/electron_js.py', 6727), ('engines/pgmmv.py', 7213), ('translation/translator.py', 7553), ('engines/presets_detect.py', 8606), ('engines/html_unreal_wolf.py', 9130), ('engines/wolf_archive3.py', 10889), ('engines/godot_kirikiri.py', 11029), ('engines/artemis.py', 11887), ('engines/libgdx_java.py', 12213), ('platform/install_patches.py', 12900), ('engines/unity_infile.py', 14145), ('engines/fonts_live_hooks.py', 16136), ('engines/ue4ss_vtable_427.py', 18741), ('engines/ue4ss_compat.py', 19383), ('engines/ue_live_fonts.py', 19631), ('engines/ue_live_edit.py', 19889), ('engines/renpy_runtime.py', 20148), ('engines/renpy_web.py', 21234), ('translation/original_mode.py', 21338), ('translation/names_live_server.py', 21517), ('translation/controller.py', 22279), ('library/library.py', 23389), ('library/covers_sgdb.py', 24412), ('library/youtube.py', 25566), ('library/versions_discovery.py', 25708), ('library/stores.py', 26308), ('library/steam_agent.py', 27559), ('library/storage.py', 27834), ('library/downloads.py', 28026), ('library/steam_app.py', 28686), ('library/steamcmd.py', 28727), ('library/dl_engine.py', 29047), ('library/game_versions.py', 29482), ('library/shops.py', 29660), ('runners/wine_nwjs.py', 30237), ('runners/rpgm_plugin_names.py', 31243), ('runners/wine_packages.py', 31350), ('runners/graphics.py', 31838), ('runners/wine_base.py', 32007), ('runners/steam_windows.py', 32125), ('runners/steam_library.py', 32875), ('runners/steam_verify.py', 32990), ('runners/steam_session.py', 33066), ('runners/steam_quiet.py', 33348), ('runners/steam_exit.py', 33393), ('runners/steam_offline.py', 33475), ('runners/steam_cloud.py', 33551), ('runners/steam_settings.py', 33645), ('library/steam_profile.py', 33873), ('library/steam_local.py', 34054), ('library/install_options.py', 34210), ('library/steam_uninstall.py', 34430), ('runners/qsp_mkxp.py', 34522), ('runners/godot_runner.py', 35869), ('runners/love_nw_runner.py', 36011), ('runners/electron_runner.py', 36192), ('support/reports.py', 36358), ('support/fd_watch.py', 37173), ('launch/plan.py', 37261), ('launch/needs.py', 37485), ('launch/session.py', 37543), ('launch/profile.py', 37617), ('launch/fallback.py', 37730), ('engines/renpy_sdk_xunity.py', 37768), ('translation/arabize_game.py', 38220), ('screen/screen_core.py', 38715), ('ui/cli.py', 40936), ('ui/tk_gui.py', 41006), ('ui/design_tokens.py', 41571), ('ui/nav_map.py', 41620), ('ui/qt_config.py', 41651), ('ui/qt_start.py', 42201), ('ui/widgets_basic.py', 42390), ('ui/widgets_pages.py', 44473), ('ui/widgets_dl.py', 46428), ('ui/widgets_steam.py', 46520), ('bigscreen/big_shelf.py', 46678), ('ui/screen_overlay.py', 46996), ('ui/web_portal.py', 47855), ('ui/main_window.py', 47906), ('bigscreen/main_bigscreen.py', 48260), ('ui/main_library.py', 48402), ('ui/main_lib_owned.py', 49230), ('ui/main_game_page.py', 49274), ('ui/main_game_sections.py', 49955), ('ui/main_game_layouts.py', 50254), ('ui/main_game_settings.py', 50469), ('ui/main_game_quality.py', 50580), ('ui/main_operations.py', 50745), ('ui/main_downloads.py', 52112), ('ui/main_dl_library.py', 52826), ('ui/main_dl_app.py', 53009), ('ui/main_game_update.py', 53096), ('ui/main_play.py', 53349), ('ui/main_steam.py', 54325), ('ui/main_steam_settings.py', 54475), ('ui/main_steam_card.py', 54694), ('ui/main_steam_chat.py', 55088), ('ui/main_steam_exit.py', 55173), ('ui/main_steam_game.py', 55210), ('ui/launch_panel.py', 55530), ('ui/main_screen.py', 55619), ('update/main_update.py', 56300), ('ui/main_accounts_media.py', 56428), ('ui/main_stores.py', 57214), ('ui/main_shops.py', 58473), ('ui/main_shop_game.py', 58962), ('ui/install_dialog.py', 59141), ('ui/main_web.py', 59414), ('ui/main_pages.py', 59683), ('ui/main_dialogs.py', 60805), ('ui/main_settings_extra.py', 60851), ('ui/main_nav.py', 61415), ('ui/main_jobs.py', 61666), ('ui/main_editor.py', 62476), ('ui/main_shared.py', 62854), ('bigscreen/gamepad.py', 63169), ('ui/qt_run.py', 64397), ('update/runtime_update.py', 64579), ('update/web_helper.py', 64886), ('update/steam_chat.py', 65425), ('update/sync.py', 65613), ('library/shared_library.py', 65843), ('update/icons.py', 66259), ('update/launch.py', 66721)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 633), ('core/telemetry.py', 916), ('core/safe_archive.py', 1189), ('core/arabic_text.py', 1336), ('engines/formats_basic.py', 1817), ('engines/renpy_qsp_formats.py', 2341), ('engines/rgss_formats.py', 3081), ('engines/twine_tyrano_godot_formats.py', 4296), ('engines/more_engines.py', 4685), ('engines/web_story.py', 5490), ('engines/gamemaker.py', 5715), ('engines/system4.py', 6295), ('engines/electron_js.py', 6734), ('engines/pgmmv.py', 7220), ('translation/translator.py', 7560), ('engines/presets_detect.py', 8613), ('engines/html_unreal_wolf.py', 9137), ('engines/wolf_archive3.py', 10896), ('engines/godot_kirikiri.py', 11036), ('engines/artemis.py', 11894), ('engines/libgdx_java.py', 12220), ('platform/install_patches.py', 12907), ('engines/unity_infile.py', 14152), ('engines/fonts_live_hooks.py', 16143), ('engines/ue4ss_vtable_427.py', 18748), ('engines/ue4ss_compat.py', 19390), ('engines/ue_live_fonts.py', 19638), ('engines/ue_live_edit.py', 19896), ('engines/renpy_runtime.py', 20155), ('engines/renpy_web.py', 21241), ('translation/original_mode.py', 21345), ('translation/names_live_server.py', 21524), ('translation/controller.py', 22286), ('library/library.py', 23396), ('library/covers_sgdb.py', 24419), ('library/youtube.py', 25573), ('library/versions_discovery.py', 25715), ('library/stores.py', 26315), ('library/steam_agent.py', 27566), ('library/storage.py', 27841), ('library/downloads.py', 28033), ('library/steam_app.py', 28693), ('library/steamcmd.py', 28734), ('library/dl_engine.py', 29054), ('library/game_versions.py', 29489), ('library/shops.py', 29667), ('library/shop_front.py', 30246), ('runners/wine_nwjs.py', 30350), ('runners/rpgm_plugin_names.py', 31356), ('runners/wine_packages.py', 31463), ('runners/graphics.py', 31951), ('runners/wine_base.py', 32120), ('runners/steam_windows.py', 32238), ('runners/steam_library.py', 32988), ('runners/steam_verify.py', 33103), ('runners/steam_session.py', 33179), ('runners/steam_quiet.py', 33461), ('runners/steam_exit.py', 33506), ('runners/steam_offline.py', 33588), ('runners/steam_cloud.py', 33664), ('runners/steam_settings.py', 33758), ('library/steam_profile.py', 33986), ('library/steam_local.py', 34167), ('library/install_options.py', 34323), ('library/steam_uninstall.py', 34543), ('runners/qsp_mkxp.py', 34635), ('runners/godot_runner.py', 35982), ('runners/love_nw_runner.py', 36124), ('runners/electron_runner.py', 36305), ('support/reports.py', 36471), ('support/fd_watch.py', 37286), ('launch/plan.py', 37374), ('launch/needs.py', 37598), ('launch/session.py', 37656), ('launch/profile.py', 37730), ('launch/fallback.py', 37843), ('engines/renpy_sdk_xunity.py', 37881), ('translation/arabize_game.py', 38333), ('screen/screen_core.py', 38828), ('ui/cli.py', 41049), ('ui/tk_gui.py', 41119), ('ui/design_tokens.py', 41684), ('ui/nav_map.py', 41733), ('ui/qt_config.py', 41764), ('ui/qt_start.py', 42317), ('ui/widgets_basic.py', 42506), ('ui/widgets_pages.py', 44589), ('ui/widgets_shop.py', 46544), ('ui/widgets_dl.py', 46951), ('ui/widgets_steam.py', 47043), ('bigscreen/big_shelf.py', 47201), ('ui/screen_overlay.py', 47519), ('ui/web_portal.py', 48378), ('ui/main_window.py', 48429), ('bigscreen/main_bigscreen.py', 48783), ('ui/main_library.py', 48925), ('ui/main_lib_owned.py', 49753), ('ui/main_game_page.py', 49797), ('ui/main_game_sections.py', 50478), ('ui/main_game_layouts.py', 50777), ('ui/main_game_settings.py', 50992), ('ui/main_game_quality.py', 51103), ('ui/main_operations.py', 51268), ('ui/main_downloads.py', 52635), ('ui/main_dl_library.py', 53349), ('ui/main_dl_app.py', 53532), ('ui/main_game_update.py', 53619), ('ui/main_play.py', 53872), ('ui/main_steam.py', 54848), ('ui/main_steam_settings.py', 54998), ('ui/main_steam_card.py', 55217), ('ui/main_steam_chat.py', 55611), ('ui/main_steam_exit.py', 55696), ('ui/main_steam_game.py', 55733), ('ui/launch_panel.py', 56053), ('ui/main_screen.py', 56142), ('update/main_update.py', 56823), ('ui/main_accounts_media.py', 56951), ('ui/main_stores.py', 57737), ('ui/main_shops.py', 58996), ('ui/main_shop_front.py', 59529), ('ui/main_shop_game.py', 59655), ('ui/install_dialog.py', 59834), ('ui/main_web.py', 60107), ('ui/main_pages.py', 60376), ('ui/main_dialogs.py', 61498), ('ui/main_settings_extra.py', 61544), ('ui/main_nav.py', 62108), ('ui/main_jobs.py', 62361), ('ui/main_editor.py', 63171), ('ui/main_shared.py', 63549), ('bigscreen/gamepad.py', 63864), ('ui/qt_run.py', 65094), ('update/runtime_update.py', 65276), ('update/web_helper.py', 65583), ('update/steam_chat.py', 66122), ('update/sync.py', 66310), ('library/shared_library.py', 66540), ('update/icons.py', 66956), ('update/launch.py', 67418)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

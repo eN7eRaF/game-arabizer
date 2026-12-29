@@ -430,6 +430,9 @@ def qss(theme, accent=None):
     QPushButton#playBig:disabled { background: %(panel3)s; color: %(muted)s; border-color: %(panel3)s; }
     QPushButton#quiet, QPushButton#goldLink { background: transparent; border: 1px solid transparent; border-radius: 8px;
                                               color: %(muted)s; padding: 4px 0; font-size: 13px; }
+    QPushButton#heroBtn { background: rgba(28, 29, 31, 0.72); color: #EBEBEB; border: 1px solid rgba(235, 235, 235, 0.24);
+        border-radius: 12px; padding: 0 16px; font-size: 14px; }
+    QPushButton#heroBtn:hover, QPushButton#heroBtn:focus { border-color: #EBEBEB; }
     QPushButton#quiet:hover { color: %(text)s; }
     QPushButton#goldLink { color: %(accent)s; font-size: 14px; }
     QPushButton#goldLink:hover { color: %(accent2)s; }

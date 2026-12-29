@@ -172,6 +172,8 @@ def go_back(self):
     if self.pages.currentIndex() == 8 and self.shop_from_lib:  # لعبة تتنزّل فُتحت من المكتبة
         self.go(0)
         return
+    if self.pages.currentIndex() == 7 and self.shop_to_front():  # «عرض الكل» أو بحث ← واجهة المتجر
+        return
     if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
         self.go(self.pages.currentIndex() - 1)
         return
