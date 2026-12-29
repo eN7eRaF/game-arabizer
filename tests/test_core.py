@@ -4613,6 +4613,7 @@ class SteamForWindows(unittest.TestCase):
             tick(int(clock[0]), lambda text: open(cl, "a").write(text), starts)
         with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
                 mock.patch.object(APP, "steamwin_running", lambda: True), \
+                mock.patch.object(APP, "steamwin_started", lambda: ""), \
                 mock.patch.object(APP, "steamwin_start", lambda args, log=None: starts.append(args) or "P"), \
                 mock.patch.object(APP, "steamwin_shutdown", lambda: downs.append(int(clock[0]))), \
                 mock.patch.object(APP, "steamwin_stop_client", lambda: downs.append("client")), \
@@ -4658,11 +4659,18 @@ class SteamForWindows(unittest.TestCase):
 
     def test_launch_cancel_stops_steam(self):
         """إلغاء أثناء الانتظار: يُغلق ستيم (وإلا شغّل اللعبة لاحقاً حين يصله الأمر المرسل)."""
-        flag = []
-        r, starts, downs, steps, t = self._launch(lambda sec, w, st: flag.append(1) if sec == 20 else None,
-                                                  cancelled=lambda: bool(flag))
-        self.assertEqual((r, len(starts), downs), (None, 1, ["client"]))
-        self.assertLess(t, 23)
+        up = self._CONSOLE_UP + "[2026-12-27 15:42:25] ExecCommandLine: steam.exe -silent\n"
+        for boot, sent in ((None, 0), (5, 1)):  # ستيم ما زال يبدأ: الأمر لم يُرسل بعد. وبعد بدئه: أُرسل
+            flag, done = [], []
+
+            def tick(sec, w, st):
+                if boot and sec >= boot and not done:
+                    done.append(w(up))
+                if sec == 20:
+                    flag.append(1)
+            r, starts, downs, steps, t = self._launch(tick, cancelled=lambda: bool(flag))
+            self.assertEqual((r, len(starts), downs), (None, sent, ["client"]))
+            self.assertLess(t, 23)
 
     def test_cancel_waits_for_steam_not_the_whole_prefix(self):
         """جهاز المستخدم: ‎-shutdown‎ أغلق ستيم في ثانيتين، وانتظار بيئة Wine كلها أبقى «جاري الإلغاء» أكثر من دقيقة."""
@@ -11980,6 +11988,94 @@ class SteamBootOrder(unittest.TestCase):
         with mock.patch.object(APP, "steamwin_running", lambda: False), fake_sleep(lambda s: self.fail("لم يتوقف")), \
                 mock.patch.object(APP, "_steamwin_log_read", lambda n, *a, **k: self.UP):
             APP.steam_boot_wait()
+
+
+class SteamExit(unittest.TestCase):
+    """ستيم المخفي يُغلق مع البرنامج، ولا يُغلق على لعبة تعمل، ولا تبدأ نسختان منه معاً."""
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.run, self.game, self.log = [True], [False], []
+        for n, v in (("CACHE_DIR", d), ("steamwin_running", lambda: self.run[0]), ("steamwin_game_open", lambda: self.game[0]),
+                     ("steamwin_stop_client", lambda *a: (self.log.append(APP._steam_exit_read().get("state")),
+                                                          self.run.__setitem__(0, False))),
+                     ("steamwin_kill", lambda: (self.log.append("killed"), self.run.__setitem__(0, False))),
+                     ("_diag", lambda *_a: None)):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+
+    def _exit(self, nap=lambda s: None):
+        APP._steam_exit_write("me", "waiting")
+        clock = [1000.0]
+        with mock.patch.object(APP.time, "time", lambda: clock[0]), \
+                fake_sleep(lambda s: (clock.__setitem__(0, clock[0] + s), nap(clock[0]))):
+            APP.steam_exit_main(["me"])
+        return clock[0] - 1000
+
+    def test_closes_with_the_app(self):
+        self.assertEqual(self._exit(), 0)
+        self.assertEqual((self.log, APP._steam_exit_read()), (["closing"], {}))
+
+    def test_waits_for_the_game_and_its_cloud_save(self):
+        self.game[0] = True
+        t = self._exit(lambda now: self.game.__setitem__(0, now < 1600))
+        self.assertGreaterEqual(t, 600 + APP.STEAM_EXIT_AFTER_GAME)
+        self.assertEqual(self.log, ["closing"])
+
+    def test_reopened_app_keeps_steam(self):
+        self.game[0] = True
+        self._exit(lambda now: now > 1100 and APP.steam_exit_settle())
+        self.assertEqual((self.log, self.run[0]), ([], True))
+
+    def test_stuck_steam_is_forced(self):
+        with mock.patch.object(APP, "steamwin_stop_client", lambda *a: self.log.append("asked")):
+            self._exit()
+        self.assertEqual(self.log, ["asked", "killed"])
+
+    @unittest.skipIf(os.name == "nt", "ستيم المخفي على الماك وحده")
+    def test_helper_survives_the_term_signal_macos_sends_at_quit(self):
+        real, got = subprocess.Popen, []
+        code = "import sys, time; print('up', flush=True); time.sleep(1); print('alive', flush=True)"
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(APP, "steamwin_installed", lambda: True), \
+                mock.patch("subprocess.Popen", lambda cmd, **k: got.append((cmd, real([sys.executable, "-c", code], **k))) or got[0][1]):
+            self.assertTrue(APP.steam_exit_begin())
+        cmd, pr = got[0]
+        self.assertEqual(cmd[2], "--steam-exit")
+        pr.terminate()  # قبل أن تبدأ بايثون: لا معالج إشارات بعد
+        pr.wait(20)
+        self.assertIn("alive", _read(os.path.join(APP.CACHE_DIR, "logs", "steam_exit.log")))
+
+    def test_timeout_does_not_wait_for_a_process_that_will_not_die(self):
+        gone = threading.Event()
+        self.addCleanup(gone.set)
+        pr = mock.Mock()
+        pr.communicate.side_effect = subprocess.TimeoutExpired("x", 1)
+        pr.wait.side_effect = lambda *a, **k: gone.wait(10)
+        t0 = time.time()
+        with mock.patch("subprocess.Popen", lambda *a, **k: pr):
+            self.assertEqual(APP._run(["wine"], 1), (-9, "timeout"))
+        self.assertLess(time.time() - t0, 2)
+        self.assertTrue(pr.kill.called)
+
+    def test_new_run_waits_for_closing_steam(self):
+        APP._steam_exit_write("old", "closing")
+        naps = []
+        with fake_sleep(lambda s: (naps.append(s), len(naps) == 4 and APP._steam_exit_clear())):
+            APP.steam_exit_settle()
+        self.assertEqual(len(naps), 4)
+
+    def test_old_log_is_not_the_steam_that_just_started(self):
+        """جهاز المستخدم 16:08:51: ستيم بدأ للتو وسجلاته للجلسة السابقة، فأُرسل له أمر وبدأت نسختان وعلق."""
+        ps = "    ELAPSED COMMAND\n      %s /w/wine C:\\\\Steam\\\\steam.exe -silent\n   00:01 /w/wine C:\\Steam\\steam.exe -silent steam://x\n"
+        up = SteamBootOrder.UP + SteamBootOrder.OWN
+        conn = "[2026-12-29 15:22:53] [Logged On, 4, 3] [U:1:1] x\n"
+        now = time.mktime(time.strptime("2026-12-29 16:08:51", "%Y-%m-%d %H:%M:%S"))
+        for el, want in (("00:03", "starting"), ("46:08", "ready"), ("01:46:08", "ready")):
+            with mock.patch("subprocess.run", lambda *a, **k: mock.Mock(stdout=ps % el)), \
+                    mock.patch.object(APP.time, "time", lambda: now):
+                started = APP.steamwin_started()
+            self.assertEqual(APP.steam_session_state(up, conn, "", True, started), want, (el, started))
+            self.assertEqual(APP.steam_boot_done(up, "", started), want == "ready")
 
 
 class SteamAppInstall(unittest.TestCase):

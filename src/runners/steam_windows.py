@@ -507,14 +507,45 @@ def steamwin_eula_pending(appid):
     return [e for e in eulas if done.get(e["id"]) != e["version"]]
 
 
-def steamwin_running():
+def _steamwin_ages():
+    """منذ كم ثانية بدأت كل عملية لستيم لويندوز."""
     import subprocess
     try:
-        r = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["ps", "-axo", "etime,command"], capture_output=True, text=True, timeout=10)
     except Exception:  # noqa
-        return False
-    return any(re.search(r"[\\/]steam\.exe\b", ln, re.I) and "steamwebhelper" not in ln.lower()
-               for ln in (r.stdout or "").splitlines())
+        return []
+    out = []
+    for ln in (r.stdout or "").splitlines():
+        m = re.match(r"\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s", ln)
+        if m and re.search(r"[\\/]steam\.exe\b", ln, re.I) and "steamwebhelper" not in ln.lower():
+            d, h, mi, s = (int(x or 0) for x in m.groups())
+            out.append(((d * 24 + h) * 60 + mi) * 60 + s)
+    return out
+
+
+def steamwin_kill():
+    """آخر حل لستيم عالق لا يستجيب لأمر الإغلاق، ولا لعبة تعمل عبره: تُنهى بيئة Wine كلها، ثم عملياته مباشرة."""
+    import signal
+    import subprocess
+    cmd, env = steamwin_command([])
+    _run([os.path.join(os.path.dirname(cmd[0]), "wineserver"), "-k"], 20, env)
+    r = subprocess.run(["ps", "-axo", "pid,command"], capture_output=True, text=True, timeout=10)
+    for ln in (r.stdout or "").splitlines():
+        if re.search(r"[\\/]steam(webhelper)?\.exe\b", ln, re.I):
+            try:
+                os.kill(int(ln.split()[0]), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+
+
+def steamwin_running():
+    return bool(_steamwin_ages())
+
+
+def steamwin_started():
+    """وقت بدء ستيم الذي يعمل الآن بصيغة سجلاته، أو "". أقدم عملية: كل أمر يُمرَّر إليه عملية عابرة بالاسم نفسه."""
+    ages = _steamwin_ages()
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - max(ages) - 2)) if ages else ""
 
 
 def steamwin_eula_accept(appid, eulas):
@@ -665,6 +696,7 @@ def steamwin_start(args=(), log=None, _n=0):
     بالأمر نفسه حتى يفتح."""
     import subprocess
     if _n == 0:
+        steam_exit_settle()
         steamwin_library_settle()
         steamwin_mode_settle()
         steam_settings_settle()

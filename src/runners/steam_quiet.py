@@ -37,6 +37,7 @@ def steam_quiet_watch(every=5):
 
     def loop():
         prev = ""
+        steam_exit_settle()  # أول ما يُلغى: إغلاق ينتظر لعبة من التشغيلة السابقة
         while True:
             time.sleep(every)
             try:

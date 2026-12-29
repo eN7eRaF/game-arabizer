@@ -303,14 +303,20 @@ def find_wine():
 
 
 def _run(cmd, timeout=60, env=None):
+    """ينفّذ أمراً ويعيد (رمزه، مخرجاته). المهلة مضمونة: subprocess.run ينتظر بعد القتل بلا حد، وعملية Wine عالقة لا تموت
+    (جهاز المستخدم 2026-12-29: إغلاق ستيم العالق لم يعد أبداً)."""
     import subprocess
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env, creationflags=_NOWIN)
-        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        return -9, "timeout"
+        pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, creationflags=_NOWIN)
     except OSError as e:
         return -1, "%s" % e
+    try:
+        out, err = pr.communicate(timeout=timeout)
+        return pr.returncode, (out + err).decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        pr.kill()
+        threading.Thread(target=pr.wait, daemon=True).start()
+        return -9, "timeout"
 
 
 def _admin_sh(cmd):

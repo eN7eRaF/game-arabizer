@@ -106,6 +106,7 @@ def restart_new_version(self):
     if self.busy:
         QtWidgets.QMessageBox.information(self, "انتظر", "هناك عملية تعريب تعمل الآن؛ أعد التشغيل بعد انتهائها.")
         return
+    self.restarting = True
     inst = os.path.join(CACHE_DIR, "app", "arabizer.py")
     try:
         self.live.stop() if hasattr(self, "live") and hasattr(self.live, "stop") else None

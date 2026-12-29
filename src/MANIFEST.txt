@@ -57,6 +57,7 @@ runners/steam_library.py
 runners/steam_verify.py
 runners/steam_session.py
 runners/steam_quiet.py
+runners/steam_exit.py
 runners/steam_offline.py
 runners/steam_cloud.py
 runners/steam_settings.py
