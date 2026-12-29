@@ -272,7 +272,6 @@ def steamwin_prewarm(entry, log=None):
         return "not-steam"
     if not (steamwin_installed() and steamwin_logged_in()):
         return "no-login"
-    steam_exit_settle()
     if steamwin_running():
         return "running"
     if not uses_steamworks(root):

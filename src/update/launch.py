@@ -84,8 +84,6 @@ if __name__ == "__main__":
         sys.exit(web_helper_main(sys.argv[2:]))
     if len(sys.argv) > 2 and sys.argv[1] == "--chat":  # نافذة دردشة ستيم (عملية مستقلة كذلك)
         sys.exit(steam_chat_main(sys.argv[2:]))
-    if len(sys.argv) > 2 and sys.argv[1] == "--steam-exit":  # يغلق ستيم المخفي بعد إغلاق البرنامج
-        sys.exit(steam_exit_main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--overlay":  # طبقة الترجمة على شاشة وضع الألعاب الأولى (ستيم دك)
         sys.exit(overlay_helper_main(sys.argv[2:]))
     sys.exit(cli(sys.argv[1:]) if len(sys.argv) > 1 else gui())

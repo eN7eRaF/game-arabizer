@@ -175,8 +175,8 @@ _gc_t = QtCore.QTimer(app)
 _gc_t.timeout.connect(_gc_tick)
 _gc_t.start(1000)
 rc = app.exec()
-if not getattr(w, "restarting", False):  # إعادة تشغيل بعد تحديث: ستيم يبقى للنسخة الجديدة
-    steam_exit_begin()
+if steam_close_at_quit(app) or getattr(w, "restarting", False):
+    mac_open_again()
 _mark_clean_exit()
 return _quit_fast(rc)
 

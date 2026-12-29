@@ -696,7 +696,6 @@ def steamwin_start(args=(), log=None, _n=0):
     بالأمر نفسه حتى يفتح."""
     import subprocess
     if _n == 0:
-        steam_exit_settle()
         steamwin_library_settle()
         steamwin_mode_settle()
         steam_settings_settle()

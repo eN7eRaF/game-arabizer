@@ -1476,6 +1476,27 @@ def drive():
                 _run[0] = False
                 w.steam_chat_exit(False, 1)
                 assert "الدردشة" in c_.note.text()
+                # لعبة تعمل عبر ستيم المخفي: إغلاق النافذة يخفيها، وأيقونة البرنامج تعيدها، وبعد اللعبة يُغلق
+                _pl0, _go0, _q = sys.platform, app_mod.steamwin_game_open, []
+                _close0, _quit0 = w.close, QtWidgets.QApplication.quit
+                try:
+                    sys.platform, app_mod.steamwin_game_open = "darwin", lambda: True
+                    assert w.steam_keeps_app() and w.isHidden() and w.steam_wait_t.isActive()
+                    w.steam_wait_state(QtCore.Qt.ApplicationState.ApplicationActive)
+                    assert w.isVisible() and not w.steam_wait_t.isActive()
+                    assert w.steam_keeps_app()
+                    w.steam_wait_tick()
+                    app_mod.steamwin_game_open = lambda: False
+                    w.close, QtWidgets.QApplication.quit = (lambda: _q.append("close")), (lambda: _q.append("quit"))
+                    for _i in range(3):
+                        assert not _q
+                        w.steam_wait_tick()
+                    assert _q == ["close", "quit"], _q
+                    assert not w.steam_keeps_app(), "لا لعبة: يُغلق مباشرة"
+                finally:
+                    sys.platform, app_mod.steamwin_game_open, QtWidgets.QApplication.quit = _pl0, _go0, _quit0
+                    w.__dict__.pop("close", None)
+                    w.show()
                 # اختيار الحالة وفتح البرنامج يصلان الدردشة بلا نافذة (كان لا بد من فتح محادثة حتى تتغير الحالة)
                 _sid0 = app_mod.steam_agent_sid
                 app_mod.steam_agent_sid = lambda: "76561198138123739"

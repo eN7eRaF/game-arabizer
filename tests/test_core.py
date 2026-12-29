@@ -11991,59 +11991,31 @@ class SteamBootOrder(unittest.TestCase):
 
 
 class SteamExit(unittest.TestCase):
-    """ستيم المخفي يُغلق مع البرنامج، ولا يُغلق على لعبة تعمل، ولا تبدأ نسختان منه معاً."""
-    def setUp(self):
-        d = tempfile.mkdtemp()
-        self.run, self.game, self.log = [True], [False], []
-        for n, v in (("CACHE_DIR", d), ("steamwin_running", lambda: self.run[0]), ("steamwin_game_open", lambda: self.game[0]),
-                     ("steamwin_stop_client", lambda *a: (self.log.append(APP._steam_exit_read().get("state")),
-                                                          self.run.__setitem__(0, False))),
-                     ("steamwin_kill", lambda: (self.log.append("killed"), self.run.__setitem__(0, False))),
-                     ("_diag", lambda *_a: None)):
-            p_ = mock.patch.object(APP, n, v)
-            p_.start()
-            self.addCleanup(p_.stop)
+    """ستيم المخفي يُغلق مع البرنامج إغلاقاً سليماً، ولا تبدأ نسختان منه معاً، ولا تبقى عمليات يتيمة."""
+    ROOT = "/Users/x/.game_arabizer/wine-steam/v"
+    PS = "  101 C:\\\\windows\\\\system32\\\\winedevice.exe \n  102 C:\\\\windows\\\\system32\\\\winedevice.exe \n" \
+         "  103 /usr/bin/python3 arabizer.py\n"
 
-    def _exit(self, nap=lambda s: None):
-        APP._steam_exit_write("me", "waiting")
-        clock = [1000.0]
-        with mock.patch.object(APP.time, "time", lambda: clock[0]), \
-                fake_sleep(lambda s: (clock.__setitem__(0, clock[0] + s), nap(clock[0]))):
-            APP.steam_exit_main(["me"])
-        return clock[0] - 1000
+    def test_orphans_are_ours_only(self):
+        """جهاز المستخدم: 29 عملية winedevice.exe يتيمة. عمليات Wine لبرامج أخرى (CrossOver، GameHub) لا تُمس."""
+        mine, other = [self.ROOT + "/wswine.bundle/bin/wine"], ["/Applications/CrossOver.app/bin/wine"]
+        self.assertEqual(APP.steam_orphans(self.PS, {101: mine, 102: other, 103: mine}, self.ROOT), [101])
+        self.assertEqual(APP.steam_orphans(self.PS, {101: ["/Users/x/.game_arabizer/wine-steam/v2/wine"]}, self.ROOT), [])
+        game = self.PS + "  104 Z:\\\\Games\\\\DQ\\\\Game.exe -x\n"
+        self.assertEqual(APP.steam_orphans(game, {101: mine, 104: mine}, self.ROOT), [])
 
-    def test_closes_with_the_app(self):
-        self.assertEqual(self._exit(), 0)
-        self.assertEqual((self.log, APP._steam_exit_read()), (["closing"], {}))
+    def _close(self, answers):
+        log, run = [], [True]
+        with mock.patch.object(APP, "steamwin_running", lambda: run[0]), mock.patch.object(APP, "_diag", lambda *_a: None), \
+                mock.patch.object(APP, "steamwin_stop_client", lambda *a: (log.append("asked"), run.__setitem__(0, not answers))), \
+                mock.patch.object(APP, "steamwin_kill", lambda: (log.append("killed"), run.__setitem__(0, False))), \
+                mock.patch.object(APP, "steamwin_sweep", lambda: log.append("sweep")):
+            APP.steam_close()
+        return log
 
-    def test_waits_for_the_game_and_its_cloud_save(self):
-        self.game[0] = True
-        t = self._exit(lambda now: self.game.__setitem__(0, now < 1600))
-        self.assertGreaterEqual(t, 600 + APP.STEAM_EXIT_AFTER_GAME)
-        self.assertEqual(self.log, ["closing"])
-
-    def test_reopened_app_keeps_steam(self):
-        self.game[0] = True
-        self._exit(lambda now: now > 1100 and APP.steam_exit_settle())
-        self.assertEqual((self.log, self.run[0]), ([], True))
-
-    def test_stuck_steam_is_forced(self):
-        with mock.patch.object(APP, "steamwin_stop_client", lambda *a: self.log.append("asked")):
-            self._exit()
-        self.assertEqual(self.log, ["asked", "killed"])
-
-    @unittest.skipIf(os.name == "nt", "ستيم المخفي على الماك وحده")
-    def test_helper_survives_the_term_signal_macos_sends_at_quit(self):
-        real, got = subprocess.Popen, []
-        code = "import sys, time; print('up', flush=True); time.sleep(1); print('alive', flush=True)"
-        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(APP, "steamwin_installed", lambda: True), \
-                mock.patch("subprocess.Popen", lambda cmd, **k: got.append((cmd, real([sys.executable, "-c", code], **k))) or got[0][1]):
-            self.assertTrue(APP.steam_exit_begin())
-        cmd, pr = got[0]
-        self.assertEqual(cmd[2], "--steam-exit")
-        pr.terminate()  # قبل أن تبدأ بايثون: لا معالج إشارات بعد
-        pr.wait(20)
-        self.assertIn("alive", _read(os.path.join(APP.CACHE_DIR, "logs", "steam_exit.log")))
+    def test_close_asks_first_then_forces_a_stuck_steam(self):
+        self.assertEqual(self._close(True), ["asked", "sweep"])
+        self.assertEqual(self._close(False), ["asked", "killed", "sweep"])
 
     def test_timeout_does_not_wait_for_a_process_that_will_not_die(self):
         gone = threading.Event()
@@ -12056,13 +12028,6 @@ class SteamExit(unittest.TestCase):
             self.assertEqual(APP._run(["wine"], 1), (-9, "timeout"))
         self.assertLess(time.time() - t0, 2)
         self.assertTrue(pr.kill.called)
-
-    def test_new_run_waits_for_closing_steam(self):
-        APP._steam_exit_write("old", "closing")
-        naps = []
-        with fake_sleep(lambda s: (naps.append(s), len(naps) == 4 and APP._steam_exit_clear())):
-            APP.steam_exit_settle()
-        self.assertEqual(len(naps), 4)
 
     def test_old_log_is_not_the_steam_that_just_started(self):
         """جهاز المستخدم 16:08:51: ستيم بدأ للتو وسجلاته للجلسة السابقة، فأُرسل له أمر وبدأت نسختان وعلق."""

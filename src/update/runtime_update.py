@@ -146,6 +146,35 @@ def _mark_clean_exit():
         pass
 
 
+def mac_open_again():
+    """يفتح نسخة التطبيق التي تعمل الآن نفسها من جديد (لا أي نسخة قديمة أخرى على الجهاز)."""
+    import subprocess
+    if sys.platform != "darwin":
+        return
+    bundle = None
+    for pid in (os.getpid(), os.getppid()):
+        try:
+            r = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "bundlepath", "-app", "pid=%d" % pid],
+                               capture_output=True, text=True, timeout=5)
+            m = re.search(r'"LSBundlePath"\s*=\s*"([^"]+\.app)"', r.stdout or "")
+            if m:
+                bundle = m.group(1)
+                break
+        except Exception:  # noqa
+            pass
+    try:
+        with open(os.path.join(CACHE_DIR, "restart.flag"), "w") as f:
+            f.write(str(time.time()))
+    except OSError:
+        pass
+    cmd = ["/usr/bin/open", "-n", "-a", bundle] if bundle else ["/usr/bin/open", "-n", "-b", "app.gamearabizer"]
+    env = {k: v for k, v in os.environ.items() if k != "ARABIZER_NO_REDIRECT"}
+    try:  # ننتظر الأمر: ما يبدأه البرنامج يُقتل معه حين ينتهي
+        subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _quit_fast(rc=0, grace=4.0):
     """بعد إغلاق النافذة: لا ننتظر أعمالاً لم تبدأ. بايثون عند الخروج ينهي كل ما في طوابير ThreadPoolExecutor
     (أغلفة مئات ألعاب المتاجر)، فبقي البرنامج «يعمل في الخلفية» دقائق بعد التحديث. نلغي ما لم يبدأ،

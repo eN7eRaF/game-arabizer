@@ -111,6 +111,7 @@ ui/main_steam.py
 ui/main_steam_settings.py
 ui/main_steam_card.py
 ui/main_steam_chat.py
+ui/main_steam_exit.py
 ui/main_steam_game.py
 ui/launch_panel.py
 ui/main_screen.py

@@ -864,8 +864,9 @@ def quit_app(self):
     msg = "إغلاق معرّب الألعاب؟"
     if self.busy:
         msg += "\n\nفيه تعريب يعمل الآن — يُحفظ ما تُرجم ويكمل من حيث وقف حين تفتح البرنامج."
-    if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes:
-        self.close()
+    if sys.platform == "darwin" and steamwin_installed() and steamwin_game_open():
+        msg += "\n\nلعبة تعمل عبر ستيم الآن: تُغلق النافذة، ويُغلق البرنامج وستيم بعد أن تنهي اللعبة."
+    if QtWidgets.QMessageBox.question(self, "إغلاق", msg) == QtWidgets.QMessageBox.StandardButton.Yes and self.close():
         QtWidgets.QApplication.quit()
 
 def refine_toggle(self, p, on):

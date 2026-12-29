@@ -96,7 +96,7 @@ def steam_keep_ready(self):
     def job():
         slog = os.path.join(CACHE_DIR, "logs", "steamwin.log")
         try:
-            steam_exit_settle()
+            steamwin_sweep()  # ما بقي من إغلاق مفاجئ سابق
             if not (steamwin_installed() and steamwin_logged_in()) or steamwin_running():
                 return
             steamwin_start(["-silent"], slog)
