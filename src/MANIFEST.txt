@@ -47,6 +47,7 @@ library/steamcmd.py
 library/dl_engine.py
 library/game_versions.py
 library/shops.py
+library/shop_front.py
 runners/wine_nwjs.py
 runners/rpgm_plugin_names.py
 runners/wine_packages.py
@@ -87,6 +88,7 @@ ui/qt_config.py
 ui/qt_start.py
 ui/widgets_basic.py
 ui/widgets_pages.py
+ui/widgets_shop.py
 ui/widgets_dl.py
 ui/widgets_steam.py
 bigscreen/big_shelf.py
@@ -119,6 +121,7 @@ update/main_update.py
 ui/main_accounts_media.py
 ui/main_stores.py
 ui/main_shops.py
+ui/main_shop_front.py
 ui/main_shop_game.py
 ui/install_dialog.py
 ui/main_web.py

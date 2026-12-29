@@ -11,11 +11,19 @@ def build_shop_page(self):
             m = 48 if wide else 28
             outer.setContentsMargins(m - 14, 32, m, 0)
             main_.shop_search.setFixedWidth(280 if wide else 200)
+            site.setText(" افتح في الموقع" if wide else "")  # الضيقة: الأيقونة وحدها، وإلا قُصّ السطر تحت اسم المتجر
 
     class UpdRow(QtWidgets.QWidget):
-        cards, H = [], 92
+        cards, H, H_F95 = [], 92, 140
 
         def place(self):
+            if main_.shop == "f95":  # تحديثات ألعابك هي واجهة هذا المتجر: صفوف كاملة بصور أكبر
+                for i, c_ in enumerate(self.cards):
+                    c_.setVisible(True)
+                    c_.setGeometry(0, i * (self.H_F95 + 12), self.width(), self.H_F95)
+                self.setFixedHeight(max(1, len(self.cards) * (self.H_F95 + 12) - 12))
+                return
+            self.setFixedHeight(self.H)
             n = 3 if self.width() >= 900 else 2 if self.width() >= 560 else 1
             w = (self.width() - 18 * (n - 1)) // n
             for i, c_ in enumerate(self.cards):
@@ -32,13 +40,15 @@ def build_shop_page(self):
     self.shop_token, self.shop_page_n, self.shop_more, self.shop_loading = 0, 0, False, False
     self.shop_art_req, self.shop_art_pool = set(), None
     self.shop_go = None
+    self.shop_all, self.shop_fronts = False, {}  # «عرض الكل» مفتوح، وواجهة كل متجر: (وقت جلبها، صفوفها)
+    self.shop_front_now, self.shop_hero, self.shop_front_busy = None, None, set()
     page = ShopPage()
     outer = QtWidgets.QVBoxLayout(page)
     outer.setSpacing(24)
     top = QtWidgets.QVBoxLayout()
     top.setContentsMargins(14, 0, 0, 0)
     top.setSpacing(8)
-    self.shop_back = self.shop_back_link("المنصات", self.go_back)
+    self.shop_back = self.shop_back_link("المنصات", lambda: self.go_back())
     top.addWidget(self.shop_back, 0, Qt.AlignmentFlag.AlignLeft)
     head = QtWidgets.QHBoxLayout()
     head.setSpacing(12)
@@ -59,7 +69,10 @@ def build_shop_page(self):
     self.shop_search_t.timeout.connect(lambda: self.shop_load())
     self.shop_search.textChanged.connect(lambda *_: self.shop_search_t.start())
     head.addWidget(self.shop_search, 0, Qt.AlignmentFlag.AlignVCenter)
-    site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site())
+    self.shop_all_btn = button("كل الألعاب", "pillBtn", lambda: self.shop_show_all(), "كل ألعاب المتجر، بالأنواع والوسوم")
+    head.addWidget(self.shop_all_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+    site = button(" افتح في الموقع", "pillBtn", lambda: self.shop_open_site(), "افتح في الموقع")
+    site.setAccessibleName("افتح في الموقع")
     site.setIcon(make_icon("globe", colors["text"], 17))
     head.addWidget(site, 0, Qt.AlignmentFlag.AlignVCenter)
     top.addLayout(head)
@@ -87,6 +100,12 @@ def build_shop_page(self):
     uv.addWidget(self.shop_upd)
     self.shop_upd_box.hide()
     v.addWidget(self.shop_upd_box)
+
+    self.shop_front_box = QtWidgets.QWidget()
+    self.shop_front_l = QtWidgets.QVBoxLayout(self.shop_front_box)
+    self.shop_front_l.setContentsMargins(0, 0, 0, 0)
+    self.shop_front_l.setSpacing(DS_SPACE[6])
+    v.addWidget(self.shop_front_box)
 
     self.shop_bar = QtWidgets.QWidget()
     bl = QtWidgets.QHBoxLayout(self.shop_bar)
@@ -120,7 +139,7 @@ def build_shop_page(self):
     self.shop_art_t = QtCore.QTimer(page)
     self.shop_art_t.setSingleShot(True)
     self.shop_art_t.setInterval(120)
-    self.shop_art_t.timeout.connect(lambda: lw.viewport().update())
+    self.shop_art_t.timeout.connect(lambda: (lw.viewport().update(), self.shop_front_art()))
     sb = scroll.verticalScrollBar()
     sb.valueChanged.connect(lambda val: val > sb.maximum() - 700 and self.shop_load(more=True))
     return page
@@ -136,8 +155,10 @@ def shop_back_link(self, text, cb):
 
 def open_shop(self, kind):
     """زر «المتجر» في صفحة المنصات."""
-    if self.shop != kind or not self.shop_items:
-        self.shop = kind
+    if self.shop != kind or not (self.shop_items or self.shop_fronts.get(kind)):
+        self.shop, self.shop_all = kind, False
+        if kind in SHOP_FRONT:  # كل متجر يُفتح على واجهته، لا على فلتر بقي من زيارة سابقة
+            self.shop_sel[kind] = {}
         self.shop_search.clear()
         self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
         self.shop_search.setPlaceholderText("ابحث باسم اللعبة أو المطوّر" if kind == "f95" else "ابحث في %s" % STORE_NAMES[kind])
@@ -166,6 +187,9 @@ def shop_shown(self):
             b.setChecked(k == self.shop_sort[self.shop])
     self.shop_back.setVisible(not BIGMODE["on"])  # فيها «رجوع» في الشريط العلوي
     self.shop_lib_sync()
+    if self.shop_title.text() and self.shop_front_on():  # عدت إلى المتجر: تتجدد الواجهة إن مر عليها نصف ساعة
+        self.shop_view_sync()
+        self.shop_front_load()
 
 
 def shop_who(self):
@@ -209,6 +233,7 @@ def shop_adult_ok(self):
 
 
 def shop_sel_changed(self):
+    self.shop_all = True  # إزالة آخر فلتر تعرض كل الألعاب، ولا تقفز بك إلى الواجهة
     self.shop_adult_ok()
     self.shop_filter_label()
     self.shop_search_t.start()  # عدة اختيارات متتالية: طلب واحد
@@ -237,7 +262,7 @@ def shop_by_tag(self, g, name):
             hit = (grp["id"], grp["free"](name))
     if not hit:
         return
-    self.shop_sel[self.shop] = {hit[0]: [hit[1]]}
+    self.shop_sel[self.shop], self.shop_all = {hit[0]: [hit[1]]}, True
     self.shop_adult_ok()
     if not self.shop_sel[self.shop][hit[0]]:
         return
@@ -250,7 +275,11 @@ def shop_by_tag(self, g, name):
 
 def shop_load(self, more=False):
     """يجلب القائمة في الخلفية. more: الصفحة التالية. نتيجة طلب قديم (غيّرت التبويب قبل وصولها) تُهمل."""
-    if more and (self.shop_loading or not self.shop_more):
+    if more and (self.shop_loading or not self.shop_more or self.shop_front_on()):
+        return
+    if not more and self.shop_view_sync():
+        self.shop_scroll.verticalScrollBar().setValue(0)
+        self.shop_front_load()
         return
     kind, q, sort = self.shop, self.shop_search.text().strip(), self.shop_sort[self.shop]
     sel = {k: list(v) for k, v in self.shop_sel[kind].items()}
@@ -260,7 +289,6 @@ def shop_load(self, more=False):
     self.shop_loading = True
     for k, b in self.shop_tabs.items():
         b.setChecked(k == sort)
-    self.shop_bar.setVisible(not (kind == "itch" and q))  # بحث itch.io بلا ترتيب ولا فلاتر
     if not more:
         self.shop_items, self.shop_more = {}, False
         self.shop_list.clear()
@@ -299,19 +327,25 @@ def shop_load(self, more=False):
             self.shop_host.fit()
             self.shop_say("" if self.shop_items else "لا ألعاب بهذا الاختيار.")
         self.bridge.ui.emit(done)
-        if any(g["id"] == "tags" for g in self.shop_fac.get(kind) or []) or isinstance(err, F95LoginNeeded):
-            return
-        try:  # خيارات الفلترة بعد القائمة: تأخرها أو تعطلها لا يمنع الألعاب، ويُعاد طلبها مع القائمة التالية
-            fac = shop_facets(kind)
-        except Exception:  # noqa
-            return
-
-        def filters():
-            self.shop_fac[kind] = fac
-            if kind == self.shop:
-                self.shop_filter_label()
-        self.bridge.ui.emit(filters)
+        if not isinstance(err, F95LoginNeeded):
+            self.shop_fac_load(kind)
     threading.Thread(target=job, daemon=True).start()
+
+
+def shop_fac_load(self, kind):
+    """خيارات الفلترة بعد القائمة (في خيط الجلب): تأخرها أو تعطلها لا يمنع الألعاب، ويُعاد طلبها مع القائمة التالية."""
+    if any(g["id"] == "tags" for g in self.shop_fac.get(kind) or []):
+        return
+    try:
+        fac = shop_facets(kind)
+    except Exception:  # noqa
+        return
+
+    def filters():
+        self.shop_fac[kind] = fac
+        if kind == self.shop:
+            self.shop_filter_label()
+    self.bridge.ui.emit(filters)
 
 
 def shop_say(self, msg, act=""):
@@ -324,6 +358,8 @@ def shop_say(self, msg, act=""):
 def shop_retry_click(self):
     if self.shop == "f95" and not _f95_cookie():
         self.store_link_dialog("f95")
+    elif self.shop_front_on():
+        self.shop_front_load(force=True)
     else:
         self.shop_load(more=bool(self.shop_items))
 
@@ -359,9 +395,11 @@ def shop_upd_card(self, e):
     h.setContentsMargins(14, 14, 14, 14)
     h.setSpacing(16)
     art = QtWidgets.QLabel()
-    art.setFixedSize(112, 64)
+    wide = self.shop == "f95"
+    aw, ah = (192, 108) if wide else (112, 64)
+    art.setFixedSize(aw, ah)
     d = self.devicePixelRatioF()
-    pm = wide_cover(find_wide(e, allow_net=False) or find_cover(e, allow_net=False), round(112 * d), round(64 * d),
+    pm = wide_cover(find_wide(e, allow_net=False) or find_cover(e, allow_net=False), round(aw * d), round(ah * d),
                     e.get("name") or "", round(10 * d))
     pm.setDevicePixelRatio(d)
     art.setPixmap(pm)
@@ -378,6 +416,8 @@ def shop_upd_card(self, e):
         colors["accent"], html.escape(e["new_ver"]), "، عندك \u2068v%s\u2069" % html.escape(have) if have else ""), "acctSub")
     vl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
     cv.addWidget(vl)
+    if wide and e.get("label"):
+        cv.addWidget(ar_label("\u2068%s\u2069" % e["label"], "acctSub"))
     cv.addStretch(1)
     h.addLayout(cv, 1)
     b = button("حدّث", "accentPill", lambda: self.game_update_start(e["path"]))
@@ -414,7 +454,11 @@ def shop_open_site(self, g=None):
 
 def shop_menu(self, pos):
     it = self.shop_list.itemAt(pos)
-    g = self.shop_items.get(it.data(Qt.ItemDataRole.UserRole)) if it is not None else None
+    self.shop_menu_for(self.shop_items.get(it.data(Qt.ItemDataRole.UserRole)) if it is not None else None,
+                       self.shop_list.viewport().mapToGlobal(pos))
+
+
+def shop_menu_for(self, g, at):
     if not g:
         return
     m = QtWidgets.QMenu(self)
@@ -422,7 +466,7 @@ def shop_menu(self, pos):
     m.addAction("افتح صفحتها", lambda: self.shop_open_game(g))
     m.addAction(self.shop_action_text(g), lambda: self.shop_download(g))
     m.addAction("افتح في الموقع", lambda: self.shop_open_site(g))
-    m.popup(self.shop_list.viewport().mapToGlobal(pos))
+    m.popup(at)
 
 
 def shop_entry(self, g):

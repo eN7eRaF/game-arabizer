@@ -370,7 +370,7 @@ def itch_cells(page):
         out.append({"key": "itch:" + gid.group(1), "shop": "itch", "id": gid.group(1), "title": html_text(a.group(2)),
                     "ver": "", "dev": one("game_author"), "rating": round(float(rate.group(1)), 1) if rate else 0, "when": "",
                     "image": html.unescape(img.group(1)) if img else "", "engine": "", "status": "", "works": plats,
-                    "genre": one("game_genre"), "price": "" if price in ("", "$0") else price, "short": one("game_text"),
+                    "genre": one("game_genre"), "price": "" if price in ("", "$0") else price, "off": one("sale_tag"), "short": one("game_text"),
                     "tags": [], "url": url, "web": bool(re.search(r"(?i)web_flag|Play in browser", c)) and not plats})
     return out
 
@@ -418,7 +418,7 @@ def steam_rows(page):
                     "image": "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/%s/header.jpg" % i,
                     "image2": html.unescape(img.group(1)) if img else "", "engine": "", "status": "", "tags": [],
                     "tag_ids": re.findall(r"\d+", (re.search(r'data-ds-tagids="([^"]*)"', c) or ["", ""])[1]),
-                    "price": "" if free else price, "free": free, "off": one("discount_pct"),
+                    "price": "" if free else price, "free": free, "off": one("discount_pct"), "base": one("discount_original_price"),
                     "works": [k for k, w in (("windows", "win"), ("mac", "mac"), ("linux", "linux"))
                               if re.search(r"platform_img %s\b" % w, c)],
                     "url": "https://store.steampowered.com/app/%s/" % i})
@@ -478,6 +478,8 @@ def gog_item(g):
             "image": fix(g.get("coverHorizontal") or g.get("logo")), "engine": "", "status": "",
             "genre": "، ".join(shop_tag_ar(x["name"]) for x in (g.get("genres") or [])[:2]),
             "price": pr.get("final") or "" if amount else "", "free": bool(pr) and not amount, "off": pr.get("discount") or "",
+            "base": (pr.get("base") or "") if pr.get("discount") else "", "tall": fix(g.get("coverVertical")),
+            "hero": fix(g.get("galaxyBackgroundImage")),
             "tags": [x["name"] for x in g.get("tags") or []],
             "works": [{"osx": "mac"}.get(x, x) for x in g.get("operatingSystems") or []],
             "url": g.get("storeLink") or "https://www.gog.com/en/game/%s" % (g.get("slug") or "")}

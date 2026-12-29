@@ -11522,6 +11522,69 @@ class Shops(unittest.TestCase):
             for k, f in saved.items():
                 setattr(APP, k, f)
 
+    def test_front(self):
+        """واجهة المتجر: صفوف مختلفة من قوائمه نفسها، وصف تعذر جلبه لا يمنع البقية."""
+        saved = {n: getattr(APP, n) for n in ("_http_text", "steam_list", "itch_list", "gog_list")}
+        mk = lambda s, i, **k: dict({"key": "%s:%s" % (s, i), "shop": s, "id": str(i), "title": "G%s" % i, "image": "u%s" % i,  # noqa: E731
+                                     "price": "$5", "off": "", "works": ["windows"], "short": "tale", "engine": ""}, **k)
+        art = {"response": {"store_items": [{"appid": i, "basic_info": {"short_description": "وصف &amp; %d" % i}, "assets": {
+            "asset_url_format": "steam/apps/%d/${FILENAME}?t=9" % i, "header": "h.jpg", "library_capsule": "c.jpg",
+            **({} if i == 2 else {"library_hero": "ab/hero.jpg"})}} for i in range(1, 60)]}}
+
+        def steam(page, search, sort, tags, os_, price):
+            if price:
+                return [mk("steam", i, off="-50%" if i != 3 else "") for i in range(1, 10)], True
+            if sort == "new":
+                raise OSError("down")
+            return [mk("steam", i) for i in range(1, 30)], True
+        try:
+            APP.steam_list, APP._http_text = steam, lambda u, timeout=0: json.dumps(art)
+            r = {s["id"]: s for s in APP.shop_front("steam")}
+            self.assertEqual(list(r), ["hero", "deals", "top"])  # «الجديد» تعذر جلبه
+            self.assertEqual([g["id"] for g in r["hero"]["games"]], ["1", "4", "5", "6"])  # 2 بلا صورة عريضة، و3 بلا خصم
+            self.assertEqual([g["id"] for g in r["deals"]["games"]], ["2", "7", "8"])  # لا تتكرر لعبة بارزة في العروض
+            self.assertEqual([g["id"] for g in r["top"]["games"]], [str(i) for i in range(1, 9)])  # بترتيب المتجر
+            g = r["hero"]["games"][0]
+            self.assertEqual((g["hero"], g["short"]), (APP.STEAM_ART + "steam/apps/1/ab/hero.jpg?t=9", "وصف & 1"))
+            self.assertEqual(r["top"]["games"][0]["image"], APP.STEAM_ART + "steam/apps/1/h.jpg?t=9")
+            self.assertEqual((r["deals"]["sort"], r["deals"]["sel"]), ("top", {"price": ["specials=1"]}))
+
+            def broken(u, timeout=0):
+                raise OSError("no art")
+            APP._http_text = broken  # بلا الصور الكبيرة: الواجهة تبقى بصور القائمة
+            self.assertEqual(APP.shop_front("steam")[0]["games"][0]["image"], "u1")
+            APP.steam_list = lambda *a: broken("")
+            self.assertRaises(OSError, APP.shop_front, "steam")
+
+            def itch(page, search, sort, parts):
+                p = parts[0]
+                if p == "on-sale":
+                    return [mk("itch", 90, off="-20%"), mk("itch", 91, price="", off="-50%")], True
+                n = {"made-with-renpy": 10, "made-with-godot": 20, "made-with-rpg-maker": 30, "made-with-unity": 40}[p]
+                return [mk("itch", n, price="", title="Adult tale"), mk("itch", n + 1, price=""), mk("itch", n + 2, price=""),
+                        mk("itch", n + 3, price="", works=[])], True
+            APP.itch_list = itch
+            r = {s["id"]: s["games"] for s in APP.shop_front("itch")}
+            self.assertEqual([(g["id"], g["engine"]) for g in r["pick"]], [("11", "Ren'Py"), ("21", "Godot"), ("31", "RPG Maker")])
+            self.assertTrue(all(APP.shop_engine_ok(g) for g in r["pick"] + r["free"]))
+            self.assertEqual([g["id"] for g in r["free"]], ["41", "12", "22", "32", "42"])
+            self.assertEqual([g["id"] for g in r["deals"]], ["90"])  # خصم على لعبة مجانية ليس عرضاً
+        finally:
+            for k, f in saved.items():
+                setattr(APP, k, f)
+
+    def test_front_prices(self):
+        """السعر قبل الخصم وصور GOG العريضة والطولية تصل الواجهة."""
+        g = APP.gog_item({"id": 1, "coverVertical": "https://i/v.jpg", "galaxyBackgroundImage": "//i/b.jpg",
+                          "price": {"final": "$4.99", "base": "$9.99", "discount": "-50%", "finalMoney": {"amount": "4.99"}}})
+        self.assertEqual((g["base"], g["tall"], g["hero"]), ("$9.99", "https://i/v.jpg", "https://i/b.jpg"))
+        s = APP.steam_rows('<a data-ds-appid="7" class="search_result_row"><span class="title">T</span><div class="discount_pct">-50%</div>'
+                           '<div class="discount_original_price">$20</div><div class="discount_final_price">$10</div></a>')[0]
+        self.assertEqual((s["base"], s["price"], s["off"]), ("$20", "$10", "-50%"))
+        i = APP.itch_cells('<div class="game_cell" data-game_id="5"><a class="title game_link" href="https://d.itch.io/two">Two</a>'
+                           '<div class="price_value">$7.49</div><div class="sale_tag">-50%</div></div>')[0]
+        self.assertEqual((i["price"], i["off"]), ("$7.49", "-50%"))
+
     def test_in_library(self):
         idx = APP.shop_lib_index([{"name": "a", "page_url": "https://f95zone.to/threads/a-b.12/"},
                                 {"name": "b", "page_url": "https://Dev.itch.io/lantern/"}])

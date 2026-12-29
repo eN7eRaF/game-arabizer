@@ -1881,7 +1881,7 @@ def drive():
 
         state["step"] = "in-app shops"  # متجرا F95zone وitch.io داخل البرنامج: قائمة، صفحات، صفحة لعبة، رجوع
         _sv = {n: getattr(app_mod, n) for n in ("f95_query", "f95_meta", "itch_list", "shop_detail", "_f95_cookie", "steam_list",
-                                                "shop_cache",
+                                                "shop_cache", "shop_front",
                                                 "fetch_media_file", "store_account")}
         _calls = []
 
@@ -1908,6 +1908,19 @@ def drive():
              "rate": "92٪ إيجابية", "when": "2026", "image": "", "engine": "", "status": "", "tags": ["Action", "Tag 5"],
              "price": "$9.99", "off": "-15%", "works": ["windows"], "url": "https://store.steampowered.com/app/%d/" % _i}
             for _i in range(12)])[1:] + (False,)
+        _fronts = []
+
+        def _front(kind):  # واجهة المتجر ببيانات تجريبية، بشكل shop_front نفسه
+            _fronts.append(kind)
+            g_ = lambda i, **k: dict({"key": "%s:%d" % (kind, i), "shop": kind, "id": str(i), "title": "Front %d" % i, "dev": "Dev",  # noqa: E731
+                                      "image": "", "price": "$9.99", "base": "$19.99", "off": "-50%", "rate": "92٪ إيجابية",
+                                      "short": "وصف قصير للعبة يظهر بجانب صورتها. " * 4, "engine": "Ren'Py" if kind == "itch" else "",
+                                      "when": "11 نوفمبر, 2026", "tags": [], "url": "https://x/%d" % i, "works": ["windows"]}, **k)
+            return ([] if kind == "itch" else [{"id": "hero", "title": "", "style": "hero", "games": [g_(i) for i in range(4)],
+                                                "sort": "", "sel": {}}]) + [
+                {"id": r_[0], "title": r_[1], "style": r_[2], "games": [g_(10 + i) for i in range(r_[3])], "sort": r_[4], "sel": r_[5]}
+                for r_ in app_mod.SHOP_FRONT[kind]]
+        app_mod.shop_front = _front
         app_mod.itch_list = lambda *a: (app_mod.itch_cells(
             '<div class="game_cell" data-game_id="5"><a class="title game_link" href="https://d.itch.io/two">Two</a></div>'), False)
         _of, _picked = w.open_f95_store, []
@@ -1918,6 +1931,16 @@ def drive():
             yield 500
             assert w.pages.currentIndex() == 7 and w.shop_list.count() == 30, (w.pages.currentIndex(), w.shop_list.count())
             assert w.navs[w.nav_page.index(6)].isChecked()
+            _l1 = app_mod.lib_load()  # تحديثات ألعابك أول متجر F95zone: صف كامل لكل لعبة، وفيه المحرك
+            app_mod.lib_save([dict(e_, page_url="https://f95zone.to/threads/a.77/", new_ver="9.9", label="Ren'Py")
+                              if e_["path"] == renpy else e_ for e_ in _l1])
+            w.shop_lib_sync()
+            yield 100
+            _uc = [c_ for c_ in w.shop_upd.cards if c_.isVisible()]
+            assert len(_uc) == 1 and _uc[0].width() == w.shop_upd.width() and _uc[0].height() == 140, [c_.geometry() for c_ in _uc]
+            assert any("Ren'Py" in x_.text() for x_ in _uc[0].findChildren(QtWidgets.QLabel)), "المحرك لا يظهر"
+            app_mod.lib_save(_l1)
+            w.shop_lib_sync()
             for _i in range(8):  # عرض يقبل القسمة على الأعمدة تماماً كان يُسقط آخر عمود ويترك فراغاً
                 w.shop_host.setFixedWidth(1274 + _i)
                 w.shop_host.fit()
@@ -1957,7 +1980,11 @@ def drive():
             assert w.pages.currentIndex() == 6
             w.open_shop("itch")
             yield 400
-            assert w.shop_list.count() == 1 and w.shop_title.text() == "itch.io", w.shop_title.text()
+            assert w.shop_front_box.isVisible() and not w.shop_host.isVisible() and w.shop_title.text() == "itch.io"
+            shot(w, "shop_front_itch")
+            w.shop_all_btn.click()
+            yield 400
+            assert w.shop_list.count() == 1 and w.shop_host.isVisible(), w.shop_list.count()
             app_mod.itch_list = lambda *a: (_calls.append(("itch", list(a[3]))), ([], False))[1]
             w.shop_filter_btn.click()  # وسم للكبار: يُسأل عن العمر مرة، ووسم ليس في القائمة يُجرَّب
             yield 200
@@ -1973,6 +2000,37 @@ def drive():
             w._glass = None
             w.open_shop("steam")  # متجر بنفس الشكل: كل وسومه في اللوحة، والبحث فيها، واختيار أكثر من وسم
             yield 500
+            _cards = lambda: [c_ for c_ in w.shop_front_box.findChildren(QtWidgets.QAbstractButton, "shopCard") if c_.isVisible()]  # noqa: E731
+            assert w.shop_front_on() and w.shop_hero is not None and _fronts == ["itch", "steam"], _fronts  # جُلبت مرة واحدة لكل متجر
+            assert not w.shop_bar.isVisible() and "Steam" in w.shop_hero.buy.text(), w.shop_hero.buy.text()
+            assert len(_cards()) >= 4 + 3 + 8, len(_cards())
+            shot(w, "shop_front_steam")
+            yield 400
+            assert w.shop_hero.cur == 0, "اللعبة البارزة تبدّلت وحدها"
+            w.shop_hero.thumbs[2].click()
+            assert w.shop_hero.g["key"] == "steam:2" and w.shop_hero.thumbs[2].isChecked(), w.shop_hero.g
+            for _c in _cards():  # لا بطاقة تخرج عن عرض الصفحة
+                assert _c.x() >= 0 and _c.geometry().right() <= _c.parentWidget().width(), (_c.style_, _c.geometry())
+            next(c_ for c_ in _cards() if c_.style_ == "rank").click()
+            yield 300
+            assert w.pages.currentIndex() == 8 and w.shop_game == "steam:10", w.shop_game
+            w.go_back()
+            yield 200
+            assert w.shop_front_on() and w.shop_hero.cur == 2 and _fronts == ["itch", "steam"], (w.shop_hero.cur, _fronts)
+            w.shop_fronts["steam"] = (time.time() - app_mod.SHOP_FRONT_AGE - 1, w.shop_fronts["steam"][1])
+            w.go(0)
+            w.go(7)  # مر نصف ساعة: تُجلب العروض من جديد، واللعبة التي اخترتها تبقى
+            yield 400
+            assert _fronts == ["itch", "steam", "steam"] and w.shop_hero.cur == 2, (_fronts, w.shop_hero.cur)
+            w.shop_search.setText("st")
+            yield 900
+            assert w.shop_host.isVisible() and not w.shop_front_box.isVisible() and w.shop_back.text() == "Steam", w.shop_back.text()
+            w.go_back()
+            yield 200
+            assert w.pages.currentIndex() == 7 and w.shop_front_on() and not w.shop_search.text(), "الرجوع من البحث لا يعيد الواجهة"
+            next(b_ for b_ in w.shop_front_box.findChildren(QtWidgets.QPushButton) if b_.accessibleName() == "عرض الكل: الجديد").click()
+            yield 400
+            assert w.shop_sort["steam"] == "new" and w.shop_tabs["new"].isChecked() and w.shop_host.isVisible(), w.shop_sort
             assert w.shop_list.count() == 12, w.shop_list.count()
             w.shop_filter_btn.click()
             yield 300
