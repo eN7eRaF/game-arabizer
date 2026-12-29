@@ -1466,6 +1466,10 @@ def drive():
                 assert c_.note.isHidden(), c_.note.text()
                 w.steam_persona_pick("online")
                 assert _cm[-1] == {"cmd": "persona", "value": 1}, _cm
+                w.steam_persona_pick("invisible")  # ستيم يتجاهل مكالمات الأصدقاء في هذه الحالة: نقولها للاعب
+                assert "المكالمات" in c_.note.text() and not c_.note.isHidden(), c_.note.text()
+                w.steam_persona_pick("online")
+                assert c_.note.isHidden(), c_.note.text()
                 w.steam_chat_event({"notify": {"id": "0", "title": "Zed", "body": "يتصل بك"}})
                 yield 200
                 shot(w, "steam-chat-note")

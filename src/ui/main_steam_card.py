@@ -179,7 +179,9 @@ def steam_state_paint(self):
     self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "غير متصل بالدردشة") if here else ""))
     c.note.setText("" if not here or not ses else
                    STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES[ses] + "…" if ses in ("starting", "connecting") else
-                   "" if live else "تظهر لأصدقائك غير متصل حتى تفتح الدردشة.")
+                   "تظهر لأصدقائك غير متصل حتى تفتح الدردشة." if not live else
+                   # دردشة ستيم تتجاهل NotifyOneOnOneChatRequested وأنت غير مرئي (قُرئ من كودها)
+                   "«غير مرئي»: تصلك الرسائل، ولا تصلك المكالمات." if key == "invisible" else "")
     c.note.setVisible(bool(c.note.text()))
 
 

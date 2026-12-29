@@ -52,6 +52,7 @@ def steam_chat_event(self, ev):
         self.steam_state_paint()
     elif ev.get("notify"):
         n = ev["notify"]
+        _diag("steam chat: notify")  # بلا اسم ولا نص
         self.toast(n.get("title") or "أصدقاء ستيم", n.get("body") or "", tone="info", ms=15000, actions=(
             ("افتح الدردشة", lambda: self.web_send(self.steam_chat_proc, cmd="click", id=n["id"])),))
     elif "persona" in ev:
