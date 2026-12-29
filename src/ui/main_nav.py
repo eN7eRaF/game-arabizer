@@ -88,6 +88,8 @@ def shop_switch_sync(self, i=None):
     i = self.pages.currentIndex() if i is None else i
     self.shop_bar_top.setVisible(i in (6, 7))
     self.shop_seg.btns["f95"].setVisible(bool(store_account("f95")))  # متجره لا يُقرأ بلا حساب
+    if i not in (6, 7):  # يُنادى أيضاً وصفحات البرنامج تُبنى، قبل أن يوجد متجر مختار
+        return
     k = "mine" if i == 6 else self.shop
     self.shop_seg.last = k  # تبديل من البرنامج لا ضغطة: لا يفتح شيئاً
     self.shop_seg.btns[k].setChecked(True)
