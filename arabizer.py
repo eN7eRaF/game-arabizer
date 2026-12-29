@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.167.1"
+VERSION = "5.168.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.168.0", "date": "2026-12-29", "items": [
+        "ألعاب ينزّلها تطبيق ستيم الرسمي تظهر في «التنزيلات» وفي مكتبتك بتقدّمها، وتُضاف وحدها عند اكتمالها، ولو أغلقت البرنامج قبلها",
+        "إن لم يكن تطبيق ستيم مثبتاً يخبرك البرنامج ويعطيك رابط تنزيله",
+    ]},
     {"v": "5.167.1", "date": "2026-12-29", "items": [
         "DRAGON QUEST I & II وIII HD-2D: كانت ترجع إنجليزية لأن البرنامج يوقف إضافة الترجمة بعد توقف اللعبة، ولو كان سببه "
         "الرسوميات أو إغلاقها. تعود الترجمة وحدها عند التشغيل القادم",
@@ -26454,7 +26458,7 @@ def store_install_uri(g):
 
 def store_launcher_present(kind):
     if kind == "steam":
-        return bool(steam_roots())
+        return steam_app_here()
     if kind == "epic":
         return any(os.path.exists(p) for p in ("/Applications/Epic Games Launcher.app", r"C:\Program Files (x86)\Epic Games",
                                                 r"C:\Program Files\Epic Games"))
@@ -27363,7 +27367,7 @@ def dl_base_key(key):
 
 
 # حالات التنزيل المفتوح (لم يكتمل ولم يُلغَ)، بترتيب ظهوره في المكتبة
-DL_OPEN_STATES = ("downloading", "installing", "queued", "paused", "browser", "error")
+DL_OPEN_STATES = ("downloading", "installing", "queued", "app", "paused", "browser", "error")
 
 
 def dl_library_jobs(jobs, lib, busy=()):
@@ -27420,7 +27424,7 @@ def dl_update(key, **kw):
 
 def dl_jobs():
     """كل التنزيلات بالترتيب: الجارية ثم المنتظرة ثم الموقوفة ثم المكتملة (الأحدث أولاً)."""
-    order = {"downloading": 0, "installing": 0, "browser": 1, "queued": 1, "paused": 2, "error": 2, "done": 3}
+    order = {"downloading": 0, "installing": 0, "app": 1, "browser": 1, "queued": 1, "paused": 2, "error": 2, "done": 3}
     return sorted(dl_load().values(), key=lambda j: (order.get(j.get("status"), 4), -(j.get("t") or 0)))
 
 
@@ -27435,6 +27439,7 @@ def dl_enqueue(g, upload=None, opts=None):
             part = upload_part_label(g["title"], upload)
             title = "%s — %s" % (g["title"], part) if part else g["title"]
         j = d.get(key) or {}
+        j.pop("via", None)  # كانت من تطبيق ستيم، والآن ينزّلها البرنامج
         opts = opts or {}
         dest = os.path.join(opts["dest_root"], _safe_dirname(title)) if opts.get("dest_root") else \
             j.get("dest") or os.path.join(store_games_dir(g["store"]), _safe_dirname(title))
@@ -27979,6 +27984,53 @@ def dl_thumb_path(j, allow_net=False):
                 if c:
                     return c
     return None
+# ================= تطبيق ستيم الرسمي (ماك وويندوز ولينكس): المحادثات وتثبيت الألعاب =================
+# البرنامج هو الواجهة، وتطبيق ستيم ينفّذ: يفتح محادثة الصديق، وينزّل اللعبة ويثبّتها. الروابط steam:// واحدة على كل الأنظمة.
+# التقدم يُقرأ من سجل اللعبة في مكتبته (appmanifest)، فلا يعتمد على بقاء البرنامج مفتوحاً. ستيم ويندوز المخفي على الماك شيء آخر.
+STEAM_APP_GET = "https://store.steampowered.com/about/"
+
+
+def steam_app_here():
+    """هل تطبيق ستيم مثبت؟ مجلد بياناته يبقى بعد حذف التطبيق على الماك، فلا يكفي هناك."""
+    if sys.platform == "darwin":
+        return any(os.path.isdir(os.path.join(d, "Steam.app")) for d in ("/Applications", os.path.expanduser("~/Applications")))
+    return bool(steam_roots())
+
+
+def steam_chat_urls(sid):
+    """روابط محادثة صديق بالترتيب: تطبيق ستيم نفسه (ويُفتح إن كان مغلقاً)، ثم المتصفح لمن ليس عنده التطبيق."""
+    web = "https://steamcommunity.com/chat/friend/%d" % (int(sid) - 76561197960265728)
+    return (["steam://friends/message/%s" % sid] if steam_app_here() else []) + [web]
+
+
+def steam_app_install_state(appid):
+    """(الحالة، المحمّل، الكل، مجلد اللعبة) من مكتبات تطبيق ستيم: "wait" لم يوافق اللاعب بعد في نافذة ستيم، و"get" ينزّلها،
+    و"done" مثبتة."""
+    for root in steam_roots():
+        for lib in dict.fromkeys(p.replace("\\\\", "\\") for p in _steam_libraries(root)):
+            apps = os.path.join(lib, "steamapps")
+            try:
+                with open(os.path.join(apps, "appmanifest_%s.acf" % appid), encoding="utf-8", errors="replace") as f:
+                    st = vdf_load(f.read()).get("AppState") or {}
+            except OSError:
+                continue
+            flags = str(st.get("StateFlags") or "0")
+            path = os.path.join(apps, "common", st.get("installdir") or "")
+            if flags.isdigit() and int(flags) & 4 and st.get("installdir") and os.path.isdir(path):
+                return "done", 0, 0, path
+            a, b = steamwin_progress(st, steamwin_staged(appid, lib))
+            return "get", a, b, None
+    return "wait", 0, 0, None
+
+
+def dl_app_add(g):
+    """يسجّل في التنزيلات لعبة ينزّلها تطبيق ستيم (status: app). لا تدخل طابور البرنامج ولا تُوقف منه."""
+    with DL_LOCK:
+        d = dl_load()
+        d[g["key"]] = {"key": g["key"], "base_key": g["key"], "store": g["store"], "id": g["id"], "title": g["title"],
+                       "url": g.get("url"), "image": g.get("image"), "dest": None, "status": "app", "via": "app", "err": None,
+                       "files": [], "t": time.time()}
+        dl_save(d)
 # ================= ألعاب ستيم الخاصة بويندوز على الماك: SteamCMD =================
 # برنامج ستيم على الماك يرفض تثبيت لعبة بلا نسخة ماك. SteamCMD (أداة Valve الرسمية) يحمّل نسخة ويندوز
 # بخيار SteamCmdForcePlatformType، ثم تعمل بالمشغّل المدمج (Wine). دخول ستيم الموحّد (اختيار المستخدم 2026-12-24):
@@ -31732,10 +31784,10 @@ def _steamwin_manifest(appid):
         return {}
 
 
-def steamwin_staged(appid):
+def steamwin_staged(appid, lib=None):
     """ما كتبه ستيم حتى الآن في مجلد تنزيل اللعبة (steamapps/downloading/<appid>)، بالبايت المحجوز على القرص:
     ستيم ينشئ الملف الكبير بحجمه الكامل ثم يملؤه، فحجم الملف لا يدل على شيء والمحجوز يدل."""
-    total, stack = 0, [os.path.join(steamwin_library(), "steamapps", "downloading", str(appid))]
+    total, stack = 0, [os.path.join(lib or steamwin_library(), "steamapps", "downloading", str(appid))]
     while stack:
         try:
             with os.scandir(stack.pop()) as it:
@@ -33059,13 +33111,6 @@ def steam_profile_fetch():
 def steam_friends_sorted(fr):
     """من يلعب أولاً، ثم المتصلون، ثم غير المتصلين؛ وبالاسم داخل كل مجموعة."""
     return sorted(fr, key=lambda f: (0 if f["game"] else 1 if f["state"] else 2, f["name"].lower()))
-
-
-def steam_chat_urls(sid):
-    """روابط محادثة صديق بالترتيب: تطبيق ستيم نفسه (الرابط واحد على كل الأنظمة، ويفتح ستيم إن كان مغلقاً)، ثم المتصفح
-    لمن ليس عنده التطبيق. ستيم ويندوز المخفي على الماك لا يستقبل هذه الروابط."""
-    web = "https://steamcommunity.com/chat/friend/%d" % (int(sid) - 76561197960265728)
-    return (["steam://friends/message/%s" % sid] if store_launcher_present("steam") else []) + [web]
 
 
 def steam_friends_online(p):
@@ -51188,6 +51233,7 @@ def qt_gui():
                     dl_update(j["key"], status="paused")
             self.dlw_timer = QtCore.QTimer(self)
             self.dlw_timer.timeout.connect(self.dl_watch_browser)
+            self.dlw_timer.timeout.connect(self.dl_app_watch)
             self.dlw_timer.start(3000)
 
 
@@ -51381,6 +51427,9 @@ def qt_gui():
                     return
                 self.web_dls.pop(key, None)  # النافذة أُغلقت: نفتح صفحة اللعبة لتنزيلها من جديد (المسار التالي)
             jj = dl_load().get(key) or {}
+            if jj.get("via") == "app":  # ثبّتها تطبيق ستيم: وهو من يعيد تنزيلها
+                self.steam_app_install(jj)
+                return
             if jj.get("store") == "f95" and not jj.get("direct") or jj.get("relink"):
                 self.dl_open_browser(key)
                 return
@@ -51518,6 +51567,8 @@ def qt_gui():
                     d = dl_load()
                     d.pop(key, None)
                     dl_save(d)
+                self.dl_prog.pop(key, None)
+                self.stores_update_item(dl_base_key(key))
             self.dl_page_refresh(True)
 
 
@@ -51536,6 +51587,8 @@ def qt_gui():
                     if b > a:
                         t += "، %s" % _ltr(fmt_eta((b - a) / sp) + " left")
                 return t
+            if st == "app":
+                return self.dl_app_text(j)
             if st == "installing":
                 return "تُفك الملفات وتُثبَّت اللعبة…"
             if st == "queued":
@@ -51589,7 +51642,7 @@ def qt_gui():
                 x.setAlignment(right)
                 mid.addWidget(x)
             bar = ProgressLine(2)
-            bar.setVisible(st in ("downloading", "paused", "installing"))
+            bar.setVisible(st in ("downloading", "app", "paused", "installing"))
             mid.addWidget(bar)
             h.addLayout(mid, 1)
             busy = key in self.dl_busy_ops
@@ -51609,6 +51662,9 @@ def qt_gui():
             elif st == "paused":
                 act("استئناف", lambda: self.dl_resume(key), gold=True)
                 ico("close", "إلغاء", lambda: self.dl_cancel_ui(key))
+            elif st == "app":
+                act("افتح ستيم", lambda: self.dl_app_open(key), gold=True)
+                ico("close", "إزالة من القائمة. التنزيل في ستيم لا يتوقف", lambda: self.dl_forget(key))
             elif st == "browser":
                 act("افتح الرابط", lambda: self.dl_open_browser(key), gold=True)
                 act("اختر الملف", lambda: self.dl_import_ui(key), "ملف نزّلته بنفسك من الرابط", name="dlImport")
@@ -51762,7 +51818,7 @@ def qt_gui():
             row._info.setText("\u200f" + self.dl_status_text(j))
             st = j.get("status")
             row._bar.set_waiting(st == "paused")
-            if st == "downloading":
+            if st in ("downloading", "app"):
                 a, b, _ = self.dl_prog.get(j["key"], (0, j.get("size") or 0, 0))
                 row._bar.setRange(0, 1000)
                 row._bar.setValue(int(1000 * a / b) if b else 0)
@@ -51915,6 +51971,8 @@ def qt_gui():
                     mins = max(1, round((b - a) / sp / 60))
                     parts += [_ltr(fmt_size(sp) + "/s"), "%d س" % round(mins / 60) if mins >= 90 else "%d د" % mins]
                 return " · ".join(parts), "accent", r, False
+            if st == "app":
+                return ("ينزّلها ستيم · " + pc if j["key"] in self.dl_prog else "وافق عليها في ستيم"), "accent", r, False
             return {"queued": ("في انتظار دورها", "faint", r, True), "installing": ("تُثبَّت الآن…", "accent", 1.0, False),
                     "paused": ("موقوفة" + (" عند " + pc if r else ""), "muted", r, True),
                     "browser": ("بانتظار الملف من المتصفح", "muted", r, True)}.get(st, ("تعذّر التنزيل", "bad", r, True))
@@ -51923,6 +51981,8 @@ def qt_gui():
         def dl_actions(self, key):
             """ما يمكن فعله بتنزيل الآن: [(النص، الدالة)]، الأساسي أولاً ثم الإلغاء."""
             st = self.dl_state(dl_load().get(key) or {"key": key})
+            if st == "app":
+                return [("افتح ستيم", lambda: self.dl_app_open(key)), ("إزالة من القائمة", lambda: self.dl_forget(key))]
             first = {"downloading": ("إيقاف مؤقت", self.dl_pause), "queued": ("إيقاف مؤقت", self.dl_pause),
                      "paused": ("استئناف", self.dl_resume), "error": ("أعد المحاولة", self.dl_resume),
                      "browser": ("افتح الرابط", self.dl_open_browser)}.get(st)
@@ -52054,6 +52114,93 @@ def qt_gui():
                     self.go(0)
                     return
             self.shop_game_render(g)
+        # ================= ألعاب ينزّلها تطبيق ستيم الرسمي، وتقدّمها في «التنزيلات» =================
+        def steam_app_install(self, g):
+            """يفتح تثبيت اللعبة في تطبيق ستيم، ويتابعه البرنامج من صفحة «التنزيلات» حتى يضيفها إلى المكتبة."""
+            if not steam_app_here():
+                box = QtWidgets.QMessageBox(self)
+                box.setWindowTitle(g["title"])
+                box.setText("تطبيق ستيم غير مثبت على جهازك.")
+                box.setInformativeText("هذه اللعبة ينزّلها تطبيق ستيم الرسمي. ثبّته وادخل فيه بحسابك، ثم أعد المحاولة.")
+                get = box.addButton("تنزيل ستيم", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+                box.addButton("إلغاء", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+                box.exec()
+                if box.clickedButton() is get:
+                    self.open_url(STEAM_APP_GET)
+                return
+            self.dl_boot()
+            self.open_url(store_install_uri(g))
+            dl_app_add(g)
+            self.stores_update_item(g["key"])
+            self.dl_page_refresh(True)
+            self.toast("فُتح التثبيت في ستيم", "وافق على التثبيت في نافذته. تتابع «%s» من «التنزيلات»، وتُضاف إلى مكتبتك عند اكتمالها."
+                       % g["title"], actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+
+
+        def dl_app_watch(self):
+            """كل 3 ثوانٍ: أين وصل تطبيق ستيم في ألعابه؟"""
+            jobs = [j for j in dl_jobs() if j.get("status") == "app"]
+            if not jobs or getattr(self, "_dl_app_busy", False):
+                return
+            self._dl_app_busy = True
+
+            def job():
+                got = []
+                for j in jobs:
+                    try:
+                        st, a, b, path = steam_app_install_state(j["id"])
+                        root = store_add_to_library({"store": "steam", "id": j["id"], "key": j["key"], "title": j["title"],
+                                                     "url": j.get("url"), "path": path}) if st == "done" else None
+                        got.append((j, st, a, b, path, root))
+                    except Exception as ex:  # noqa — لعبة لا تُقرأ لا توقف متابعة غيرها
+                        _diag("steam app install %s: %r" % (j.get("id"), ex))
+
+                def done():
+                    self._dl_app_busy = False
+                    for x in got:
+                        self.dl_app_apply(*x)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def dl_app_apply(self, j, st, a, b, path, root):
+            key = j["key"]
+            if (dl_load().get(key) or {}).get("status") != "app":  # أُزيلت من القائمة أثناء القراءة
+                return
+            if st != "done":
+                spd = self.__dict__.setdefault("_dl_app_spd", {}).setdefault(key, {})
+                if st == "get" and b:
+                    self.dl_prog[key] = (a, b, dl_speed_update(spd, a))
+                else:
+                    self.dl_prog.pop(key, None)
+                self.stores_update_item(key)
+                return
+            self.dl_prog.pop(key, None)
+            self.__dict__.get("_dl_app_spd", {}).pop(key, None)
+            dl_update(key, status="done", dest=path, done_t=time.time())
+            if root:
+                lib_set(root, dl_fresh=True)
+            self.toast("✔ ثُبّتت «%s»" % j["title"], "أضيفت إلى مكتبتك وجاهزة للتعريب.",
+                       actions=(("افتحها", lambda: self.open_game(root)),) if root else ())
+            self.refresh_library()
+            self.stores_populate()
+            self.dl_page_refresh(True)
+
+
+        def dl_app_text(self, j):
+            """سطر الحال تحت اسم اللعبة."""
+            a, b, sp = self.dl_prog.get(j["key"], (0, 0, 0))
+            if not b:
+                return "وافق على التثبيت في نافذة ستيم"
+            t = "ينزّلها ستيم، %s" % _ltr("%s / %s" % (fmt_size(a), fmt_size(b)))
+            return t + ("، %s" % _ltr(fmt_size(sp) + "/s") if sp > 1 else "")
+
+
+        def dl_app_open(self, key):
+            """نافذة ستيم: تنزيلاته إن بدأ، وإلا نافذة التثبيت نفسها من جديد."""
+            j = dl_load().get(key)
+            if j:
+                self.open_url("steam://open/downloads" if key in self.dl_prog else store_install_uri(j))
         # ================= تحديث الألعاب وإصداراتها (زر «تحديث» في صفحة اللعبة) =================
         def game_update_start(self, p):
             """ينزّل النسخة الجديدة إلى مجلد جديد: F95zone من المتجر المدمج (تختار رابط التحميل)، و itch.io من المتصفح
@@ -56417,7 +56564,11 @@ def qt_gui():
                 return tile_state(self, g["entry"])[:2]
             if g.get("path"):
                 return "على جهازك", "text"
-            if g["key"] in self.stores_pending:
+            app = (dl_load().get(g["key"]) or {}).get("status") == "app"
+            if app or g["key"] in self.stores_pending:
+                pr = (getattr(self, "dl_prog", None) or {}).get(g["key"]) if app else None
+                if pr:
+                    return "ينزّلها ستيم %d٪" % (pr[0] * 100 // pr[1]), "accent"
                 return "بانتظار اكتمال التثبيت", "accent"
             return "غير مثبتة", "faint"
 
@@ -56602,7 +56753,10 @@ def qt_gui():
             self.install_sheet(g, lambda opts: self.store_dl_start(g, opts))
 
         def store_open_install(self, g):
-            """يفتح تثبيت اللعبة في برنامج متجرها (Steam أو Epic)، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
+            """يفتح تثبيت اللعبة في برنامج متجرها، وتُضاف إلى المكتبة وحدها بعد اكتماله."""
+            if g["store"] == "steam":
+                self.steam_app_install(g)
+                return
             uri = store_install_uri(g)
             if g["store"] == "epic" and (IS_LINUX or not store_launcher_present("epic")):
                 QtWidgets.QMessageBox.information(
@@ -57801,8 +57955,10 @@ def qt_gui():
                 self.store_action(self.stores_games[g["key"]])
                 return
             if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
-                here = g["shop"] == "steam" and g.get("free") and store_launcher_present("steam")
-                self.open_url("steam://install/%s" % g["id"] if here else g["url"])
+                if g["shop"] == "steam" and g.get("free") and steam_app_here():
+                    self.steam_app_install(dict(g, store="steam"))
+                else:
+                    self.open_url(g["url"])
                 return
             if g.get("price") and not g.get("files"):
                 self.open_url(g["url"])
@@ -65354,7 +65510,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 598), ('core/telemetry.py', 881), ('core/safe_archive.py', 1154), ('core/arabic_text.py', 1301), ('engines/formats_basic.py', 1782), ('engines/renpy_qsp_formats.py', 2306), ('engines/rgss_formats.py', 3046), ('engines/twine_tyrano_godot_formats.py', 4261), ('engines/more_engines.py', 4650), ('engines/web_story.py', 5455), ('engines/gamemaker.py', 5680), ('engines/system4.py', 6260), ('engines/electron_js.py', 6699), ('engines/pgmmv.py', 7185), ('translation/translator.py', 7525), ('engines/presets_detect.py', 8576), ('engines/html_unreal_wolf.py', 9100), ('engines/wolf_archive3.py', 10826), ('engines/godot_kirikiri.py', 10966), ('engines/artemis.py', 11824), ('engines/libgdx_java.py', 12150), ('platform/install_patches.py', 12837), ('engines/unity_infile.py', 14082), ('engines/fonts_live_hooks.py', 16073), ('engines/ue4ss_vtable_427.py', 18207), ('engines/ue4ss_compat.py', 18849), ('engines/ue_live_fonts.py', 18968), ('engines/ue_live_edit.py', 19211), ('engines/renpy_runtime.py', 19469), ('engines/renpy_web.py', 20555), ('translation/original_mode.py', 20659), ('translation/names_live_server.py', 20838), ('translation/controller.py', 21590), ('library/library.py', 22700), ('library/covers_sgdb.py', 23723), ('library/youtube.py', 24877), ('library/versions_discovery.py', 25019), ('library/stores.py', 25619), ('library/steam_agent.py', 26870), ('library/storage.py', 27131), ('library/downloads.py', 27323), ('library/steamcmd.py', 27982), ('library/dl_engine.py', 28302), ('library/game_versions.py', 28737), ('library/shops.py', 28915), ('runners/wine_nwjs.py', 29492), ('runners/rpgm_plugin_names.py', 30492), ('runners/wine_packages.py', 30599), ('runners/graphics.py', 31087), ('runners/wine_base.py', 31256), ('runners/steam_windows.py', 31374), ('runners/steam_library.py', 32093), ('runners/steam_verify.py', 32208), ('runners/steam_session.py', 32284), ('runners/steam_offline.py', 32538), ('runners/steam_cloud.py', 32614), ('runners/steam_settings.py', 32708), ('library/steam_profile.py', 32936), ('library/steam_local.py', 33160), ('library/install_options.py', 33316), ('library/steam_uninstall.py', 33536), ('runners/qsp_mkxp.py', 33628), ('runners/godot_runner.py', 34975), ('runners/love_nw_runner.py', 35117), ('runners/electron_runner.py', 35298), ('support/reports.py', 35464), ('support/fd_watch.py', 36279), ('launch/plan.py', 36367), ('launch/needs.py', 36591), ('launch/session.py', 36649), ('launch/profile.py', 36723), ('launch/fallback.py', 36836), ('engines/renpy_sdk_xunity.py', 36874), ('translation/arabize_game.py', 37324), ('screen/screen_core.py', 37819), ('ui/cli.py', 40040), ('ui/tk_gui.py', 40110), ('ui/design_tokens.py', 40675), ('ui/nav_map.py', 40724), ('ui/qt_config.py', 40755), ('ui/qt_start.py', 41305), ('ui/widgets_basic.py', 41494), ('ui/widgets_pages.py', 43577), ('ui/widgets_dl.py', 45493), ('ui/widgets_steam.py', 45585), ('bigscreen/big_shelf.py', 45743), ('ui/screen_overlay.py', 46061), ('ui/web_portal.py', 46920), ('ui/main_window.py', 46971), ('bigscreen/main_bigscreen.py', 47324), ('ui/main_library.py', 47466), ('ui/main_lib_owned.py', 48294), ('ui/main_game_page.py', 48338), ('ui/main_game_sections.py', 49019), ('ui/main_game_layouts.py', 49318), ('ui/main_game_settings.py', 49533), ('ui/main_game_quality.py', 49644), ('ui/main_operations.py', 49809), ('ui/main_downloads.py', 51175), ('ui/main_dl_library.py', 51878), ('ui/main_game_update.py', 52057), ('ui/main_play.py', 52310), ('ui/main_steam.py', 53286), ('ui/main_steam_settings.py', 53435), ('ui/main_steam_card.py', 53654), ('ui/main_steam_game.py', 54063), ('ui/launch_panel.py', 54383), ('ui/main_screen.py', 54472), ('update/main_update.py', 55153), ('ui/main_accounts_media.py', 55298), ('ui/main_stores.py', 56084), ('ui/main_shops.py', 57336), ('ui/main_shop_game.py', 57823), ('ui/install_dialog.py', 58002), ('ui/main_web.py', 58275), ('ui/main_pages.py', 58544), ('ui/main_dialogs.py', 59666), ('ui/main_settings_extra.py', 59712), ('ui/main_nav.py', 60276), ('ui/main_jobs.py', 60527), ('ui/main_editor.py', 61337), ('ui/main_shared.py', 61711), ('bigscreen/gamepad.py', 62026), ('ui/qt_run.py', 63254), ('update/runtime_update.py', 63433), ('update/web_helper.py', 63711), ('update/sync.py', 64250), ('library/shared_library.py', 64480), ('update/icons.py', 64896), ('update/launch.py', 65358)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 602), ('core/telemetry.py', 885), ('core/safe_archive.py', 1158), ('core/arabic_text.py', 1305), ('engines/formats_basic.py', 1786), ('engines/renpy_qsp_formats.py', 2310), ('engines/rgss_formats.py', 3050), ('engines/twine_tyrano_godot_formats.py', 4265), ('engines/more_engines.py', 4654), ('engines/web_story.py', 5459), ('engines/gamemaker.py', 5684), ('engines/system4.py', 6264), ('engines/electron_js.py', 6703), ('engines/pgmmv.py', 7189), ('translation/translator.py', 7529), ('engines/presets_detect.py', 8580), ('engines/html_unreal_wolf.py', 9104), ('engines/wolf_archive3.py', 10830), ('engines/godot_kirikiri.py', 10970), ('engines/artemis.py', 11828), ('engines/libgdx_java.py', 12154), ('platform/install_patches.py', 12841), ('engines/unity_infile.py', 14086), ('engines/fonts_live_hooks.py', 16077), ('engines/ue4ss_vtable_427.py', 18211), ('engines/ue4ss_compat.py', 18853), ('engines/ue_live_fonts.py', 18972), ('engines/ue_live_edit.py', 19215), ('engines/renpy_runtime.py', 19473), ('engines/renpy_web.py', 20559), ('translation/original_mode.py', 20663), ('translation/names_live_server.py', 20842), ('translation/controller.py', 21594), ('library/library.py', 22704), ('library/covers_sgdb.py', 23727), ('library/youtube.py', 24881), ('library/versions_discovery.py', 25023), ('library/stores.py', 25623), ('library/steam_agent.py', 26874), ('library/storage.py', 27135), ('library/downloads.py', 27327), ('library/steam_app.py', 27987), ('library/steamcmd.py', 28034), ('library/dl_engine.py', 28354), ('library/game_versions.py', 28789), ('library/shops.py', 28967), ('runners/wine_nwjs.py', 29544), ('runners/rpgm_plugin_names.py', 30544), ('runners/wine_packages.py', 30651), ('runners/graphics.py', 31139), ('runners/wine_base.py', 31308), ('runners/steam_windows.py', 31426), ('runners/steam_library.py', 32145), ('runners/steam_verify.py', 32260), ('runners/steam_session.py', 32336), ('runners/steam_offline.py', 32590), ('runners/steam_cloud.py', 32666), ('runners/steam_settings.py', 32760), ('library/steam_profile.py', 32988), ('library/steam_local.py', 33205), ('library/install_options.py', 33361), ('library/steam_uninstall.py', 33581), ('runners/qsp_mkxp.py', 33673), ('runners/godot_runner.py', 35020), ('runners/love_nw_runner.py', 35162), ('runners/electron_runner.py', 35343), ('support/reports.py', 35509), ('support/fd_watch.py', 36324), ('launch/plan.py', 36412), ('launch/needs.py', 36636), ('launch/session.py', 36694), ('launch/profile.py', 36768), ('launch/fallback.py', 36881), ('engines/renpy_sdk_xunity.py', 36919), ('translation/arabize_game.py', 37369), ('screen/screen_core.py', 37864), ('ui/cli.py', 40085), ('ui/tk_gui.py', 40155), ('ui/design_tokens.py', 40720), ('ui/nav_map.py', 40769), ('ui/qt_config.py', 40800), ('ui/qt_start.py', 41350), ('ui/widgets_basic.py', 41539), ('ui/widgets_pages.py', 43622), ('ui/widgets_dl.py', 45538), ('ui/widgets_steam.py', 45630), ('bigscreen/big_shelf.py', 45788), ('ui/screen_overlay.py', 46106), ('ui/web_portal.py', 46965), ('ui/main_window.py', 47016), ('bigscreen/main_bigscreen.py', 47369), ('ui/main_library.py', 47511), ('ui/main_lib_owned.py', 48339), ('ui/main_game_page.py', 48383), ('ui/main_game_sections.py', 49064), ('ui/main_game_layouts.py', 49363), ('ui/main_game_settings.py', 49578), ('ui/main_game_quality.py', 49689), ('ui/main_operations.py', 49854), ('ui/main_downloads.py', 51220), ('ui/main_dl_library.py', 51934), ('ui/main_dl_app.py', 52117), ('ui/main_game_update.py', 52204), ('ui/main_play.py', 52457), ('ui/main_steam.py', 53433), ('ui/main_steam_settings.py', 53582), ('ui/main_steam_card.py', 53801), ('ui/main_steam_game.py', 54210), ('ui/launch_panel.py', 54530), ('ui/main_screen.py', 54619), ('update/main_update.py', 55300), ('ui/main_accounts_media.py', 55445), ('ui/main_stores.py', 56231), ('ui/main_shops.py', 57490), ('ui/main_shop_game.py', 57979), ('ui/install_dialog.py', 58158), ('ui/main_web.py', 58431), ('ui/main_pages.py', 58700), ('ui/main_dialogs.py', 59822), ('ui/main_settings_extra.py', 59868), ('ui/main_nav.py', 60432), ('ui/main_jobs.py', 60683), ('ui/main_editor.py', 61493), ('ui/main_shared.py', 61867), ('bigscreen/gamepad.py', 62182), ('ui/qt_run.py', 63410), ('update/runtime_update.py', 63589), ('update/web_helper.py', 63867), ('update/sync.py', 64406), ('library/shared_library.py', 64636), ('update/icons.py', 65052), ('update/launch.py', 65514)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

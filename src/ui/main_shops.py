@@ -467,8 +467,10 @@ def shop_download(self, g):
         self.store_action(self.stores_games[g["key"]])
         return
     if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
-        here = g["shop"] == "steam" and g.get("free") and store_launcher_present("steam")
-        self.open_url("steam://install/%s" % g["id"] if here else g["url"])
+        if g["shop"] == "steam" and g.get("free") and steam_app_here():
+            self.steam_app_install(dict(g, store="steam"))
+        else:
+            self.open_url(g["url"])
         return
     if g.get("price") and not g.get("files"):
         self.open_url(g["url"])

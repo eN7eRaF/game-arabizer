@@ -11907,10 +11907,57 @@ class SteamChat(unittest.TestCase):
     def test_friend_chat_opens_in_the_steam_app(self):
         """طلب المستخدم 2026-12-29: المحادثة تفتح في تطبيق ستيم نفسه على كل نظام، لا في صفحة المتصفح."""
         sid, web = "76561198138123739", "https://steamcommunity.com/chat/friend/177858011"
-        with mock.patch.object(APP, "store_launcher_present", lambda k: k == "steam"):
+        with mock.patch.object(APP, "steam_app_here", lambda: True):
             self.assertEqual(APP.steam_chat_urls(sid), ["steam://friends/message/" + sid, web])
-        with mock.patch.object(APP, "store_launcher_present", lambda k: False):
+        with mock.patch.object(APP, "steam_app_here", lambda: False):
             self.assertEqual(APP.steam_chat_urls(sid), [web])
+
+
+class SteamAppInstall(unittest.TestCase):
+    """ألعاب ينزّلها تطبيق ستيم الرسمي، وتقدّمها في برنامجنا (طلب المستخدم 2026-12-29)."""
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.lib = tempfile.mkdtemp()
+        for d in (self.root, self.lib):
+            self.addCleanup(shutil.rmtree, d, True)
+            os.makedirs(os.path.join(d, "steamapps"))
+        with open(os.path.join(self.root, "steamapps", "libraryfolders.vdf"), "w", encoding="utf-8") as f:
+            f.write('"libraryfolders"\n{\n"0"\n{\n"path"\t\t"%s"\n}\n"1"\n{\n"path"\t\t"%s"\n}\n}\n' % (
+                self.root.replace("\\", "\\\\"), self.lib.replace("\\", "\\\\")))
+        p = mock.patch.object(APP, "steam_roots", lambda: [self.root])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def manifest(self, **kw):
+        with open(os.path.join(self.lib, "steamapps", "appmanifest_620.acf"), "w", encoding="utf-8") as f:
+            f.write(APP.vdf_dump({"AppState": dict({"appid": "620", "name": "Portal 2", "installdir": "Portal 2"}, **kw)}))
+
+    def test_progress_from_a_second_library(self):
+        self.assertEqual(APP.steam_app_install_state("620")[0], "wait")  # لم يوافق في نافذة ستيم بعد
+        self.manifest(StateFlags="1026", BytesToDownload="1000", BytesDownloaded="250")
+        self.assertEqual(APP.steam_app_install_state("620"), ("get", 250, 1000, None))
+        self.manifest(StateFlags="4")
+        self.assertEqual(APP.steam_app_install_state("620")[0], "get")  # السجل قبل الملفات: ليست مثبتة بعد
+        game = os.path.join(self.lib, "steamapps", "common", "Portal 2")
+        os.makedirs(game)
+        self.assertEqual(APP.steam_app_install_state("620"), ("done", 0, 0, game))
+
+    def test_job_survives_restart_and_windows_copy_replaces_it(self):
+        g = {"key": "steam:620", "store": "steam", "id": "620", "title": "Portal 2"}
+        before = APP.dl_load()
+        self.addCleanup(APP.dl_save, before)
+        APP.dl_app_add(g)
+        j = APP.dl_load()["steam:620"]
+        self.assertEqual((j["status"], j["via"]), ("app", "app"))
+        self.assertIn("steam:620", [x["key"] for x in APP.dl_library_jobs(APP.dl_jobs(), [])])
+        j = APP.dl_enqueue(g)
+        self.assertEqual((j["status"], j.get("via")), ("queued", None))
+
+    def test_mac_needs_the_app_not_its_leftover_folder(self):
+        with mock.patch.object(APP.sys, "platform", "darwin"), mock.patch.object(APP.os.path, "isdir", lambda p: False):
+            self.assertFalse(APP.steam_app_here())
+        with mock.patch.object(APP.sys, "platform", "linux"):
+            self.assertTrue(APP.steam_app_here())
 
 
 class SteamProfile(unittest.TestCase):

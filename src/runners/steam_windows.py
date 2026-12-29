@@ -360,10 +360,10 @@ def _steamwin_manifest(appid):
         return {}
 
 
-def steamwin_staged(appid):
+def steamwin_staged(appid, lib=None):
     """ما كتبه ستيم حتى الآن في مجلد تنزيل اللعبة (steamapps/downloading/<appid>)، بالبايت المحجوز على القرص:
     ستيم ينشئ الملف الكبير بحجمه الكامل ثم يملؤه، فحجم الملف لا يدل على شيء والمحجوز يدل."""
-    total, stack = 0, [os.path.join(steamwin_library(), "steamapps", "downloading", str(appid))]
+    total, stack = 0, [os.path.join(lib or steamwin_library(), "steamapps", "downloading", str(appid))]
     while stack:
         try:
             with os.scandir(stack.pop()) as it:

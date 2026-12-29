@@ -39,6 +39,8 @@ def dl_card_state(self, j):
             mins = max(1, round((b - a) / sp / 60))
             parts += [_ltr(fmt_size(sp) + "/s"), "%d س" % round(mins / 60) if mins >= 90 else "%d د" % mins]
         return " · ".join(parts), "accent", r, False
+    if st == "app":
+        return ("ينزّلها ستيم · " + pc if j["key"] in self.dl_prog else "وافق عليها في ستيم"), "accent", r, False
     return {"queued": ("في انتظار دورها", "faint", r, True), "installing": ("تُثبَّت الآن…", "accent", 1.0, False),
             "paused": ("موقوفة" + (" عند " + pc if r else ""), "muted", r, True),
             "browser": ("بانتظار الملف من المتصفح", "muted", r, True)}.get(st, ("تعذّر التنزيل", "bad", r, True))
@@ -47,6 +49,8 @@ def dl_card_state(self, j):
 def dl_actions(self, key):
     """ما يمكن فعله بتنزيل الآن: [(النص، الدالة)]، الأساسي أولاً ثم الإلغاء."""
     st = self.dl_state(dl_load().get(key) or {"key": key})
+    if st == "app":
+        return [("افتح ستيم", lambda: self.dl_app_open(key)), ("إزالة من القائمة", lambda: self.dl_forget(key))]
     first = {"downloading": ("إيقاف مؤقت", self.dl_pause), "queued": ("إيقاف مؤقت", self.dl_pause),
              "paused": ("استئناف", self.dl_resume), "error": ("أعد المحاولة", self.dl_resume),
              "browser": ("افتح الرابط", self.dl_open_browser)}.get(st)

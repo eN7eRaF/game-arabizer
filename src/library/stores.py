@@ -837,7 +837,7 @@ def store_install_uri(g):
 
 def store_launcher_present(kind):
     if kind == "steam":
-        return bool(steam_roots())
+        return steam_app_here()
     if kind == "epic":
         return any(os.path.exists(p) for p in ("/Applications/Epic Games Launcher.app", r"C:\Program Files (x86)\Epic Games",
                                                 r"C:\Program Files\Epic Games"))
