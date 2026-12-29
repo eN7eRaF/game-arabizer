@@ -168,22 +168,37 @@ _UE_FONTS_READABLE = {}
 
 
 def ue_fonts_readable(root):
-    """هل تُقرأ أرشيفات اللعبة (فتُدمج العربية في خطوطها نفسها بـ ue_font_patches)؟ أرشيف مشفّر الفهرس لا يُفتح،
-    وله طريق هذا الملف. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
+    """هل تُقرأ خطوط اللعبة نفسها من أرشيفاتها على هذا الجهاز؟ فهرس مفتوح لا يكفي: خطوط DRAGON QUEST VII ظاهرة فيه
+    ومضغوطة بـ Oodle. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
     import glob
     if root not in _UE_FONTS_READABLE:
-        ok = False
+        seen = ok = 0
         for pak in sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", "*.pak"))):
             if os.path.basename(pak) in (UE_FONTS_PAK, UE_PATCH):
                 continue
             try:
-                ok = bool(pak_open(pak)["files"])
-            except Exception:  # noqa
-                ok = False
-            if ok:
-                break
-        _UE_FONTS_READABLE[root] = ok
+                info = pak_open(pak)
+            except Exception:  # noqa — فهرس مشفّر
+                continue
+            for n, e in info["files"].items():
+                if not n.lower().endswith(".ufont") or _ue_full_name(info.get("mount"), n).startswith("Engine/"):
+                    continue
+                seen += 1
+                try:
+                    pak_codec(pak, info, e)
+                    ok += 1
+                except Exception:  # noqa
+                    pass
+        _UE_FONTS_READABLE[root] = bool(seen) and ok == seen
     return _UE_FONTS_READABLE[root]
+
+
+def ue_needs_font_pak(root):
+    """هل تحتاج اللعبة أرشيف الخط العربي (ue_live_fonts_pak)؟ نعم، إلا إن دُمجت العربية في خطوطها نفسها: يحدث ذلك مع
+    كتابة أرشيف الترقيع (ue_font_patches) حين تُقرأ خطوطها. لعبة تُعرَّب أثناء اللعب فقط ليس لها أرشيف ترقيع."""
+    import glob
+    patched = glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", UE_PATCH))
+    return not (patched and ue_fonts_readable(root))
 
 
 _UE_FONTS_JOBS = {}  # اللعبة ← {"running", "retry" (وقت أقرب محاولة بعد فشل), "seen" (بصمة fonts.txt المعالجة)}
@@ -230,9 +245,9 @@ def ue_live_fonts_kick(root, mod_dir):
 
 
 def ue_game_font_prefetch(root, log=print):
-    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لا تُقرأ أرشيفاتها، حيث يرى اللاعب التقدم
+    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لم تُدمج العربية في خطوطها، حيث يرى اللاعب التقدم
     والخطأ، فلا يبقى لوقت اللعب إلا البناء."""
-    if ue_fonts_readable(root):
+    if not ue_needs_font_pak(root):
         return
     kind = (lib_get(root) or {}).get("ue_font")
     kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT

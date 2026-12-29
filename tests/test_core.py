@@ -6071,6 +6071,111 @@ class Uninstall(unittest.TestCase):
         self.assertTrue(os.path.isdir(g))  # Steam يحذفها بنفسه
 
 
+class UnrealTextOutOfReach(unittest.TestCase):
+    """تقرير DRAGON QUEST VII Reimagined (ماك): فهرس الأرشيف مفتوح، وملف نصوص اللعبة فارغ (نصوصها في ‎.ucas‎)، وملفات المحرك
+    مضغوطة بـ Oodle. كان التعريب يتوقف بخطأ Oodle ولا تُجرَّب الترجمة أثناء اللعب، ولا يُبنى أرشيف الخط العربي."""
+
+    GAME, ENGINE = "DQ7R/Content/Localization/Game/en/Game.locres", "Engine/Content/Localization/Engine/en/Engine.locres"
+    FONT = "DQ7R/Content/Fonts/FONTF_IW4RD3.ufont"
+
+    def _pak(self, path, files):
+        """أرشيف من الإصدار 8: {الاسم: (البيانات، مضغوط بـ Oodle؟)}. بيانات Oodle هنا وهمية: لا أداة تفكها."""
+        body, idx = b"", b""
+        for name, (data, oodle) in files.items():
+            off, hdr = len(body), 53 + (20 if oodle else 0)
+            e = struct.pack("<qqqI", off, len(data), len(data), int(oodle)) + b"\0" * 20
+            if oodle:
+                e += struct.pack("<Iqq", 1, off + hdr, off + hdr + len(data))
+            e += b"\0" + struct.pack("<I", len(data))
+            self.assertEqual(len(e), hdr)
+            body += e + data
+            idx += APP._ue_wstring(name) + e
+        idx = APP._ue_wstring("../../../") + struct.pack("<i", len(files)) + idx
+        foot = b"\0" * 17 + struct.pack("<Iiqq", APP.PAK_MAGIC, 8, len(body), len(idx)) + b"\0" * 20 + \
+            b"Oodle".ljust(32, b"\0") + b"\0" * 128
+        with open(path, "wb") as f:
+            f.write(body + idx + foot)
+
+    def _locres(self, *texts):
+        return GtaDefinitive._locres(self, [("", "K%d" % i, t) for i, t in enumerate(texts)])
+
+    def _game(self, files, pak="pakchunk0-WindowsNoEditor.pak"):
+        root = tempfile.mkdtemp(dir=HOME)
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "Engine"))
+        paks = os.path.join(root, "DQ7R", "Content", "Paks")
+        os.makedirs(paks)
+        self._pak(os.path.join(paks, pak), files)
+        return root, paks
+
+    def _found(self, root):
+        info = APP.detect_game(root)
+        self.assertEqual(info["engine"], "unreal")
+        return info, sorted(info.get("ue_locres") or [])
+
+    def test_empty_game_text_goes_to_live_translation(self):
+        root, _ = self._game({self.GAME: (self._locres(), False), self.ENGINE: (b"x" * 40, True)})
+        self.assertEqual(self._found(root)[0]["files"], [])
+        with mock.patch.object(APP, "install_engine_live", return_value=True) as live:
+            res = APP.arabize_game(root, dict(APP.load_cfg()), APP.Callbacks())
+        self.assertTrue(live.called)
+        self.assertTrue(res["ok"], res)
+
+    def test_unreadable_game_text_goes_to_live_and_keeps_the_reason(self):
+        root, _ = self._game({self.GAME: (b"x" * 40, True)})
+        info, _ = self._found(root)
+        self.assertEqual(info["files"], [])
+        self.assertIn("Oodle", info["note"])
+
+    def test_readable_game_text_is_not_stopped_by_unreadable_engine_text(self):
+        root, _ = self._game({self.GAME: (self._locres("New Game"), False), self.ENGINE: (b"x" * 40, True)})
+        self.assertEqual(self._found(root)[1], [self.GAME])
+
+    def test_readable_game_stays_as_it_was(self):
+        root, _ = self._game({self.GAME: (self._locres("New Game"), False), self.ENGINE: (self._locres("Error"), False)})
+        self.assertEqual(self._found(root)[1], [self.GAME, self.ENGINE])
+
+    def test_game_text_in_a_bigger_archive_is_found(self):
+        root, paks = self._game({self.GAME: (self._locres("New Game", "x" * 500), False)})
+        self._pak(os.path.join(paks, "a.pak"), {self.ENGINE: (self._locres("Error"), False)})
+        self.assertEqual(self._found(root)[1], [self.GAME])
+
+    def test_text_extracted_before_is_still_used(self):
+        """نصوص استُخرجت على ويندوز من قبل (مجلد العمل موجود): اللعبة تبقى على طريقتها ولو لم يُفك Oodle هنا."""
+        root, _ = self._game({self.GAME: (b"x" * 40, True)})
+        dst = os.path.join(root, "_arabizer_work", "unreal", *self.GAME.split("/"))
+        os.makedirs(os.path.dirname(dst))
+        with open(dst, "wb") as f:
+            f.write(self._locres("New Game"))
+        self.assertEqual(self._found(root)[1], [self.GAME])
+
+    def test_arabic_font_archive_is_needed_unless_the_game_fonts_were_merged(self):
+        root, paks = self._game({self.FONT: (b"x" * 40, True)})
+        self.assertTrue(APP.ue_needs_font_pak(root))  # الفهرس مفتوح والخط نفسه لا يُقرأ
+        APP.pak_write(os.path.join(paks, APP.UE_PATCH), "../../../", {self.GAME: b"x"})
+        self.assertTrue(APP.ue_needs_font_pak(root))  # الترقيع كُتب بلا خطوط
+        root, paks = self._game({self.FONT: (b"x" * 40, False)})
+        self.assertTrue(APP.ue_needs_font_pak(root))  # يُقرأ، لكن لا أرشيف ترقيع دُمجت فيه (ترجمة أثناء اللعب فقط)
+        APP.pak_write(os.path.join(paks, APP.UE_PATCH), "../../../", {self.GAME: b"x"})
+        self.assertFalse(APP.ue_needs_font_pak(root))
+
+    def test_live_loop_builds_the_font_archive_for_an_open_index(self):
+        root, _ = self._game({self.FONT: (b"x" * 40, True)})
+        md = os.path.join(root, "DQ7R", "Binaries", "Win64", "Mods", APP.UE_LIVE_MOD)
+        os.makedirs(os.path.join(md, "Scripts"))
+        _write(os.path.join(md, "Scripts", "main.lua"), "")
+        stop, kicked = threading.Event(), []
+
+        def kick(r, d):
+            kicked.append((r, d))
+            stop.set()
+        with mock.patch.object(APP, "lib_load", lambda: [{"path": root, "engine": "unreal"}]), \
+                mock.patch.object(APP, "live_tr_on", lambda r: True), \
+                mock.patch.object(APP, "ue_live_fonts_kick", kick), fake_sleep(lambda s: stop.set()):
+            APP.ue_live_loop(None, stop)
+        self.assertEqual(kicked, [(root, md)])
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 

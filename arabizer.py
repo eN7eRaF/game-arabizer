@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.169.0"
+VERSION = "5.169.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.169.1", "date": "2026-12-29", "items": [
+        "ألعاب Unreal التي لا تُقرأ نصوصها من ملفاتها (مثل DRAGON QUEST VII Reimagined): كان التعريب يتوقف برسالة ضغط Oodle. "
+        "صار البرنامج يجهّزها للترجمة أثناء اللعب",
+        "ألعاب Unreal بالترجمة أثناء اللعب: الخط العربي يُضاف أيضاً حين تكون خطوط اللعبة مضغوطة ولا تُقرأ، فلا يبقى النص فارغاً",
+    ]},
     {"v": "5.169.0", "date": "2026-12-29", "items": [
         "دردشة أصدقاء ستيم في نافذة من البرنامج: اضغط على صديق وتحدث معه، ولو كنت تلعب. تبقى متصلة بعد إغلاق نافذتها فيصلك إشعار "
         "برسائل أصدقائك",
@@ -9550,11 +9555,25 @@ def oodle_decompressor(pak_path):
     return _OODLE[dll]
 
 
+def pak_codec(path, info, e):
+    """(نوع ضغط الملف أو ""، أداة فك Oodle أو None). يرمي ValueError بالسبب إن كان الملف لا يُقرأ على هذا الجهاز."""
+    if e["enc"]:
+        raise ValueError("الملف مشفّر داخل الأرشيف")
+    if not e["cm"]:
+        return "", None
+    name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
+    if info["ver"] < 8:
+        name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
+    kind = name.lower()
+    if kind not in ("zlib", "gzip", "oodle"):
+        raise ValueError("ضغط %s غير مدعوم" % name)
+    return kind, oodle_decompressor(path) if kind == "oodle" else None
+
+
 def pak_read(path, info, e):
     """يقرأ ملفاً من الأرشيف: غير مضغوط، أو zlib/gzip، أو Oodle (بمكتبة اللعبة نفسها على ويندوز)."""
     import zlib
-    if e["enc"]:
-        raise ValueError("الملف مشفّر داخل الأرشيف")
+    kind, oodle = pak_codec(path, info, e)
     ver = info["ver"]
     hdr = 8 + 8 + 8 + 4 + (8 if ver == 1 else 0) + 20 + ((4 + 16 * len(e["blocks"])) if (e["cm"] and ver >= 3) else 0) + \
         (5 if ver >= 3 else 0)
@@ -9562,13 +9581,6 @@ def pak_read(path, info, e):
         if not e["cm"]:
             fh.seek(e["off"] + hdr)
             return fh.read(e["usize"])
-        name = info["comp"][e["cm"]] if e["cm"] < len(info["comp"]) else "Zlib"
-        if ver < 8:
-            name = {1: "Zlib", 2: "Gzip", 4: "Custom"}.get(e["cm"], "Zlib")
-        kind = name.lower()
-        if kind not in ("zlib", "gzip", "oodle"):
-            raise ValueError("ضغط %s غير مدعوم" % name)
-        oodle = oodle_decompressor(path) if kind == "oodle" else None
         bsz = e.get("bsz") or e["usize"]
         out = b""
         nb = len(e["blocks"])
@@ -9901,6 +9913,29 @@ def ue_font_patches(info, log=print, max_size=6 * 1024 * 1024):
     return out
 
 
+def ue_usable_locres(pk, info, locs, work):
+    """(ملفات النصوص التي تُقرأ على هذا الجهاز، سبب تركها). القائمة فارغة إن لم يكن في ملفات اللعبة نفسها نص: ملفات
+    المحرك (Engine/…) رسائل داخلية لا يراها اللاعب، ولعبة نصوصها في مكان آخر تُعرَّب أثناء اللعب.
+    DRAGON QUEST VII: ‏Game.locres فارغ ونصوصها في ‎.ucas‎، وملفات المحرك بضغط Oodle كانت توقف التعريب."""
+    ok, why, has_text = [], "", False
+    for n in locs:
+        dst = os.path.join(work, *n.split("/"))
+        own = not _ue_full_name(info.get("mount"), n).startswith("Engine/")
+        try:
+            if os.path.isfile(dst) and os.path.getsize(dst):  # استُخرج من قبل: engine_pre_prepare يستعمله كما هو
+                with open(dst, "rb") as f:
+                    data = f.read() if own and not has_text else b""
+            else:
+                pak_codec(pk, info, info["files"][n])
+                data = pak_read(pk, info, info["files"][n]) if own and not has_text else b""
+            has_text = has_text or bool(own and data and any(t.strip() for t in locres_parse(data)[2]))
+            ok.append(n)
+        except Exception as ex:  # noqa — ملف واحد لا يُقرأ لا يوقف البقية
+            if own:
+                why = str(ex)
+    return (ok, "") if has_text else ([], why or "ملفات ‎.locres‎ في هذه اللعبة فارغة؛ نصوصها في مكان آخر من ملفاتها.")
+
+
 def detect_unreal_pak(f, names):
     """لعبة Unreal: نبحث في ‎*/Content/Paks/*.pak‎ عن ملفات الترجمة ‎.locres‎ (لغة المصدر، غالباً en)."""
     paks = []
@@ -9913,6 +9948,7 @@ def detect_unreal_pak(f, names):
     if not paks:
         return None
     note, best = "", None
+    work = os.path.join(f, "_arabizer_work", "unreal")
     for pk in sorted(paks, key=os.path.getsize):
         try:
             info = pak_open(pk)
@@ -9928,13 +9964,15 @@ def detect_unreal_pak(f, names):
             cul = parts[-2].lower() if len(parts) >= 2 else ""
             by.setdefault(cul, []).append(n)
         cul = "en" if "en" in by else next((c for c in by if c.startswith("en")), sorted(by)[0])
-        best = (pk, info, by[cul], cul)
-        break
+        use, why = ue_usable_locres(pk, info, by[cul], work)
+        if use:
+            best = (pk, info, use, cul)
+            break
+        note = why
     if not best:
         return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0], "root": f, "files": [],
                 "note": note or "لم أجد ملفات ترجمة ‎(.locres)‎ في أرشيفات اللعبة؛ نصوصها مكتوبة داخل ملفاتها مباشرة."}
     pk, info, locs, cul = best
-    work = os.path.join(f, "_arabizer_work", "unreal")
     return {"engine": "unreal", "label": ENGINE_PRESETS["unreal"][0] + " (‎.locres‎ — %s)" % cul, "root": f,
             "files": [os.path.join(work, *n.split("/")) for n in locs], "note": "",
             "ue_pak": pk, "ue_locres": locs, "work": work, "ue_mount": info["mount"]}
@@ -18163,7 +18201,7 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
-                    if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
+                    if ue_needs_font_pak(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
                         ue_live_fonts_kick(root, md)
                     try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
                         ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
@@ -19146,22 +19184,37 @@ _UE_FONTS_READABLE = {}
 
 
 def ue_fonts_readable(root):
-    """هل تُقرأ أرشيفات اللعبة (فتُدمج العربية في خطوطها نفسها بـ ue_font_patches)؟ أرشيف مشفّر الفهرس لا يُفتح،
-    وله طريق هذا الملف. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
+    """هل تُقرأ خطوط اللعبة نفسها من أرشيفاتها على هذا الجهاز؟ فهرس مفتوح لا يكفي: خطوط DRAGON QUEST VII ظاهرة فيه
+    ومضغوطة بـ Oodle. النتيجة تُحفظ لكل لعبة ما دام البرنامج مفتوحاً."""
     import glob
     if root not in _UE_FONTS_READABLE:
-        ok = False
+        seen = ok = 0
         for pak in sorted(glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", "*.pak"))):
             if os.path.basename(pak) in (UE_FONTS_PAK, UE_PATCH):
                 continue
             try:
-                ok = bool(pak_open(pak)["files"])
-            except Exception:  # noqa
-                ok = False
-            if ok:
-                break
-        _UE_FONTS_READABLE[root] = ok
+                info = pak_open(pak)
+            except Exception:  # noqa — فهرس مشفّر
+                continue
+            for n, e in info["files"].items():
+                if not n.lower().endswith(".ufont") or _ue_full_name(info.get("mount"), n).startswith("Engine/"):
+                    continue
+                seen += 1
+                try:
+                    pak_codec(pak, info, e)
+                    ok += 1
+                except Exception:  # noqa
+                    pass
+        _UE_FONTS_READABLE[root] = bool(seen) and ok == seen
     return _UE_FONTS_READABLE[root]
+
+
+def ue_needs_font_pak(root):
+    """هل تحتاج اللعبة أرشيف الخط العربي (ue_live_fonts_pak)؟ نعم، إلا إن دُمجت العربية في خطوطها نفسها: يحدث ذلك مع
+    كتابة أرشيف الترقيع (ue_font_patches) حين تُقرأ خطوطها. لعبة تُعرَّب أثناء اللعب فقط ليس لها أرشيف ترقيع."""
+    import glob
+    patched = glob.glob(os.path.join(glob.escape(root), "*", "Content", "Paks", UE_PATCH))
+    return not (patched and ue_fonts_readable(root))
 
 
 _UE_FONTS_JOBS = {}  # اللعبة ← {"running", "retry" (وقت أقرب محاولة بعد فشل), "seen" (بصمة fonts.txt المعالجة)}
@@ -19208,9 +19261,9 @@ def ue_live_fonts_kick(root, mod_dir):
 
 
 def ue_game_font_prefetch(root, log=print):
-    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لا تُقرأ أرشيفاتها، حيث يرى اللاعب التقدم
+    """أثناء «إعادة التعريب»: ينزّل الخط العربي ويجهّز أداة الخطوط للعبة لم تُدمج العربية في خطوطها، حيث يرى اللاعب التقدم
     والخطأ، فلا يبقى لوقت اللعب إلا البناء."""
-    if ue_fonts_readable(root):
+    if not ue_needs_font_pak(root):
         return
     kind = (lib_get(root) or {}).get("ue_font")
     kind = kind if kind in UE_GAME_FONTS else UE_GAME_FONT_DEFAULT
@@ -65999,7 +66052,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 610), ('core/telemetry.py', 893), ('core/safe_archive.py', 1166), ('core/arabic_text.py', 1313), ('engines/formats_basic.py', 1794), ('engines/renpy_qsp_formats.py', 2318), ('engines/rgss_formats.py', 3058), ('engines/twine_tyrano_godot_formats.py', 4273), ('engines/more_engines.py', 4662), ('engines/web_story.py', 5467), ('engines/gamemaker.py', 5692), ('engines/system4.py', 6272), ('engines/electron_js.py', 6711), ('engines/pgmmv.py', 7197), ('translation/translator.py', 7537), ('engines/presets_detect.py', 8588), ('engines/html_unreal_wolf.py', 9112), ('engines/wolf_archive3.py', 10838), ('engines/godot_kirikiri.py', 10978), ('engines/artemis.py', 11836), ('engines/libgdx_java.py', 12162), ('platform/install_patches.py', 12849), ('engines/unity_infile.py', 14094), ('engines/fonts_live_hooks.py', 16085), ('engines/ue4ss_vtable_427.py', 18219), ('engines/ue4ss_compat.py', 18861), ('engines/ue_live_fonts.py', 18980), ('engines/ue_live_edit.py', 19223), ('engines/renpy_runtime.py', 19481), ('engines/renpy_web.py', 20567), ('translation/original_mode.py', 20671), ('translation/names_live_server.py', 20850), ('translation/controller.py', 21602), ('library/library.py', 22712), ('library/covers_sgdb.py', 23735), ('library/youtube.py', 24889), ('library/versions_discovery.py', 25031), ('library/stores.py', 25631), ('library/steam_agent.py', 26882), ('library/storage.py', 27157), ('library/downloads.py', 27349), ('library/steam_app.py', 28009), ('library/steamcmd.py', 28050), ('library/dl_engine.py', 28370), ('library/game_versions.py', 28805), ('library/shops.py', 28983), ('runners/wine_nwjs.py', 29560), ('runners/rpgm_plugin_names.py', 30566), ('runners/wine_packages.py', 30673), ('runners/graphics.py', 31161), ('runners/wine_base.py', 31330), ('runners/steam_windows.py', 31448), ('runners/steam_library.py', 32198), ('runners/steam_verify.py', 32313), ('runners/steam_session.py', 32389), ('runners/steam_quiet.py', 32671), ('runners/steam_exit.py', 32716), ('runners/steam_offline.py', 32798), ('runners/steam_cloud.py', 32874), ('runners/steam_settings.py', 32968), ('library/steam_profile.py', 33196), ('library/steam_local.py', 33377), ('library/install_options.py', 33533), ('library/steam_uninstall.py', 33753), ('runners/qsp_mkxp.py', 33845), ('runners/godot_runner.py', 35192), ('runners/love_nw_runner.py', 35334), ('runners/electron_runner.py', 35515), ('support/reports.py', 35681), ('support/fd_watch.py', 36496), ('launch/plan.py', 36584), ('launch/needs.py', 36808), ('launch/session.py', 36866), ('launch/profile.py', 36940), ('launch/fallback.py', 37053), ('engines/renpy_sdk_xunity.py', 37091), ('translation/arabize_game.py', 37541), ('screen/screen_core.py', 38036), ('ui/cli.py', 40257), ('ui/tk_gui.py', 40327), ('ui/design_tokens.py', 40892), ('ui/nav_map.py', 40941), ('ui/qt_config.py', 40972), ('ui/qt_start.py', 41522), ('ui/widgets_basic.py', 41711), ('ui/widgets_pages.py', 43794), ('ui/widgets_dl.py', 45710), ('ui/widgets_steam.py', 45802), ('bigscreen/big_shelf.py', 45960), ('ui/screen_overlay.py', 46278), ('ui/web_portal.py', 47137), ('ui/main_window.py', 47188), ('bigscreen/main_bigscreen.py', 47542), ('ui/main_library.py', 47684), ('ui/main_lib_owned.py', 48512), ('ui/main_game_page.py', 48556), ('ui/main_game_sections.py', 49237), ('ui/main_game_layouts.py', 49536), ('ui/main_game_settings.py', 49751), ('ui/main_game_quality.py', 49862), ('ui/main_operations.py', 50027), ('ui/main_downloads.py', 51394), ('ui/main_dl_library.py', 52108), ('ui/main_dl_app.py', 52291), ('ui/main_game_update.py', 52378), ('ui/main_play.py', 52631), ('ui/main_steam.py', 53607), ('ui/main_steam_settings.py', 53757), ('ui/main_steam_card.py', 53976), ('ui/main_steam_chat.py', 54370), ('ui/main_steam_exit.py', 54455), ('ui/main_steam_game.py', 54492), ('ui/launch_panel.py', 54812), ('ui/main_screen.py', 54901), ('update/main_update.py', 55582), ('ui/main_accounts_media.py', 55710), ('ui/main_stores.py', 56496), ('ui/main_shops.py', 57755), ('ui/main_shop_game.py', 58244), ('ui/install_dialog.py', 58423), ('ui/main_web.py', 58696), ('ui/main_pages.py', 58965), ('ui/main_dialogs.py', 60087), ('ui/main_settings_extra.py', 60133), ('ui/main_nav.py', 60697), ('ui/main_jobs.py', 60948), ('ui/main_editor.py', 61758), ('ui/main_shared.py', 62136), ('bigscreen/gamepad.py', 62451), ('ui/qt_run.py', 63679), ('update/runtime_update.py', 63861), ('update/web_helper.py', 64168), ('update/steam_chat.py', 64707), ('update/sync.py', 64895), ('library/shared_library.py', 65125), ('update/icons.py', 65541), ('update/launch.py', 66003)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 615), ('core/telemetry.py', 898), ('core/safe_archive.py', 1171), ('core/arabic_text.py', 1318), ('engines/formats_basic.py', 1799), ('engines/renpy_qsp_formats.py', 2323), ('engines/rgss_formats.py', 3063), ('engines/twine_tyrano_godot_formats.py', 4278), ('engines/more_engines.py', 4667), ('engines/web_story.py', 5472), ('engines/gamemaker.py', 5697), ('engines/system4.py', 6277), ('engines/electron_js.py', 6716), ('engines/pgmmv.py', 7202), ('translation/translator.py', 7542), ('engines/presets_detect.py', 8593), ('engines/html_unreal_wolf.py', 9117), ('engines/wolf_archive3.py', 10876), ('engines/godot_kirikiri.py', 11016), ('engines/artemis.py', 11874), ('engines/libgdx_java.py', 12200), ('platform/install_patches.py', 12887), ('engines/unity_infile.py', 14132), ('engines/fonts_live_hooks.py', 16123), ('engines/ue4ss_vtable_427.py', 18257), ('engines/ue4ss_compat.py', 18899), ('engines/ue_live_fonts.py', 19018), ('engines/ue_live_edit.py', 19276), ('engines/renpy_runtime.py', 19534), ('engines/renpy_web.py', 20620), ('translation/original_mode.py', 20724), ('translation/names_live_server.py', 20903), ('translation/controller.py', 21655), ('library/library.py', 22765), ('library/covers_sgdb.py', 23788), ('library/youtube.py', 24942), ('library/versions_discovery.py', 25084), ('library/stores.py', 25684), ('library/steam_agent.py', 26935), ('library/storage.py', 27210), ('library/downloads.py', 27402), ('library/steam_app.py', 28062), ('library/steamcmd.py', 28103), ('library/dl_engine.py', 28423), ('library/game_versions.py', 28858), ('library/shops.py', 29036), ('runners/wine_nwjs.py', 29613), ('runners/rpgm_plugin_names.py', 30619), ('runners/wine_packages.py', 30726), ('runners/graphics.py', 31214), ('runners/wine_base.py', 31383), ('runners/steam_windows.py', 31501), ('runners/steam_library.py', 32251), ('runners/steam_verify.py', 32366), ('runners/steam_session.py', 32442), ('runners/steam_quiet.py', 32724), ('runners/steam_exit.py', 32769), ('runners/steam_offline.py', 32851), ('runners/steam_cloud.py', 32927), ('runners/steam_settings.py', 33021), ('library/steam_profile.py', 33249), ('library/steam_local.py', 33430), ('library/install_options.py', 33586), ('library/steam_uninstall.py', 33806), ('runners/qsp_mkxp.py', 33898), ('runners/godot_runner.py', 35245), ('runners/love_nw_runner.py', 35387), ('runners/electron_runner.py', 35568), ('support/reports.py', 35734), ('support/fd_watch.py', 36549), ('launch/plan.py', 36637), ('launch/needs.py', 36861), ('launch/session.py', 36919), ('launch/profile.py', 36993), ('launch/fallback.py', 37106), ('engines/renpy_sdk_xunity.py', 37144), ('translation/arabize_game.py', 37594), ('screen/screen_core.py', 38089), ('ui/cli.py', 40310), ('ui/tk_gui.py', 40380), ('ui/design_tokens.py', 40945), ('ui/nav_map.py', 40994), ('ui/qt_config.py', 41025), ('ui/qt_start.py', 41575), ('ui/widgets_basic.py', 41764), ('ui/widgets_pages.py', 43847), ('ui/widgets_dl.py', 45763), ('ui/widgets_steam.py', 45855), ('bigscreen/big_shelf.py', 46013), ('ui/screen_overlay.py', 46331), ('ui/web_portal.py', 47190), ('ui/main_window.py', 47241), ('bigscreen/main_bigscreen.py', 47595), ('ui/main_library.py', 47737), ('ui/main_lib_owned.py', 48565), ('ui/main_game_page.py', 48609), ('ui/main_game_sections.py', 49290), ('ui/main_game_layouts.py', 49589), ('ui/main_game_settings.py', 49804), ('ui/main_game_quality.py', 49915), ('ui/main_operations.py', 50080), ('ui/main_downloads.py', 51447), ('ui/main_dl_library.py', 52161), ('ui/main_dl_app.py', 52344), ('ui/main_game_update.py', 52431), ('ui/main_play.py', 52684), ('ui/main_steam.py', 53660), ('ui/main_steam_settings.py', 53810), ('ui/main_steam_card.py', 54029), ('ui/main_steam_chat.py', 54423), ('ui/main_steam_exit.py', 54508), ('ui/main_steam_game.py', 54545), ('ui/launch_panel.py', 54865), ('ui/main_screen.py', 54954), ('update/main_update.py', 55635), ('ui/main_accounts_media.py', 55763), ('ui/main_stores.py', 56549), ('ui/main_shops.py', 57808), ('ui/main_shop_game.py', 58297), ('ui/install_dialog.py', 58476), ('ui/main_web.py', 58749), ('ui/main_pages.py', 59018), ('ui/main_dialogs.py', 60140), ('ui/main_settings_extra.py', 60186), ('ui/main_nav.py', 60750), ('ui/main_jobs.py', 61001), ('ui/main_editor.py', 61811), ('ui/main_shared.py', 62189), ('bigscreen/gamepad.py', 62504), ('ui/qt_run.py', 63732), ('update/runtime_update.py', 63914), ('update/web_helper.py', 64221), ('update/steam_chat.py', 64760), ('update/sync.py', 64948), ('library/shared_library.py', 65178), ('update/icons.py', 65594), ('update/launch.py', 66056)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

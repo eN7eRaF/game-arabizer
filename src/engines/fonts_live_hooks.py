@@ -2080,7 +2080,7 @@ def ue_live_loop(live, stop=None):
                 mode = g.get("ar_mode") if g.get("ar_mode") in MODES else ENGINE_PRESETS["unreal"][1]
                 for md in dirs[root]:
                     miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
-                    if not ue_fonts_readable(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
+                    if ue_needs_font_pak(root):  # خطوط اللعبة عرفتها الإضافة: أرشيف الخط العربي، في خيطه
                         ue_live_fonts_kick(root, md)
                     try:  # نصوص جداول اللعبة: تُترجم في الخلفية قبل أن تظهر
                         ue_live_tables_step(live, md, mode, tables.setdefault(md, {}))
