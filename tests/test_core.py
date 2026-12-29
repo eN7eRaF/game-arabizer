@@ -1192,6 +1192,9 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual((e["total"], e["done"]), (4, 3))
         self.assertFalse(APP.ue_live_counts(game, md, st))  # لا تغيير: لا كتابة في المكتبة كل دورة
         self.assertIn("The great pyramid stands in the northern desert.", APP.ue_live_memory(game))
+        APP.lib_set(game, total=0, done=0)  # «إعادة التعريب» تصفّر العدد والبرنامج مفتوح: كانت البطاقة تبقى «جديدة»
+        self.assertTrue(APP.ue_live_counts(game, md, st))
+        self.assertEqual(APP.lib_get(game)["done"], 3)
 
     def test_copyright_signs_are_in_the_replacement_font(self):
         """«℗ SUGIYAMA KOBO» ظهرت بلا علامتها في الشاشة الرئيسية: الخط العربي لا يحملها."""

@@ -171,12 +171,13 @@ def ue_live_counts(root, mod_dir, state):
         size = os.path.getsize(tsv)
     except OSError:
         return False
-    if size == state.get("counted"):
+    e = lib_get(root) or {}
+    if size == state.get("counted") and (e.get("done") or not state.get("done")):  # إعادة التعريب تصفّر عدد البطاقة: يُعاد
         return False
     state["counted"] = size
     done = sum(1 for _k, v in _ue_tsv_rows(tsv) if v.strip())
+    state["done"] = done
     total = done + len(state.get("wait") or [])
-    e = lib_get(root) or {}
     if (e.get("total") or 0, e.get("done") or 0) == (total, done):
         return False
     lib_set(root, total=total, done=done)
