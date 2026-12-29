@@ -1707,9 +1707,13 @@ def _ue_crash_dirs(root):
     return out
 
 
+_UE_GPU_LOST = re.compile(r"error_device_(?:lost|removed|hung|reset)")  # بطاقة الرسوميات فُقدت (DXVK/MoltenVK أو DirectX)
+
+
 def ue_crash_reporter_runs(root, since):
     """تشغيلات بعد since شغّلت فيها اللعبة نافذة تقرير الأعطال (CrashReportClient.exe)، من سجل تشغيلها عندنا:
-    قائمة {"launch": وقت بدء التشغيلة أو None، "crash": وقت التوقف أو None}.
+    قائمة {"launch": وقت بدء التشغيلة أو None، "crash": وقت التوقف أو None، "gpu": توقفت لأن الرسوميات فُقدت،
+    "next": وقت تشغيلتها التالية أو None}.
     سجلها الخاص (تشغيل مباشر) كله لها، فيكفي أنه كُتب بعد since، وآخر كتابة فيه وقت التوقف. سجل ستيم المدمج مشترك
     بين الألعاب وبلا توقيت ويتراكم: يُحسب التوقف فقط بعد علامة تشغيل هذه اللعبة التي نكتبها (steamwin_launch) ووقتها
     بعد since. 5.151.3 قرأ ذيل السجل كله، فبقي توقفان قديمان يوقفان الإضافة في كل تشغيل بعد إعادة تثبيتها.
@@ -1725,19 +1729,23 @@ def ue_crash_reporter_runs(root, since):
                 continue
             with open(fp, "rb") as f:
                 f.seek(0, 2)
-                f.seek(max(0, f.tell() - 600000))
+                f.seek(max(0, f.tell() - 16000000))  # سجل ستيم يكبر بسرعة، ودليل ما أوقفه الحارس قد يكون قبل أيام
                 tail = f.read().decode("utf-8", "replace").lower()
         except OSError:
             continue
-        mine, launch, counted = not shared, None, False
+        mine, launch, counted, gpu = not shared, None, False, False
         for ln in tail.splitlines():
             if ln.startswith("[arabizer] applaunch "):
                 m = re.match(r"\[arabizer\] applaunch \S+ (.*) @(\d+)\s*$", ln)
                 mine = bool(m) and m.group(1) == name.lower() and int(m.group(2)) > since
-                launch, counted = (int(m.group(2)) if mine else None), False
+                launch, counted, gpu = (int(m.group(2)) if mine else None), False, False
+                if mine and runs and runs[-1]["launch"] and not runs[-1]["next"]:
+                    runs[-1]["next"] = launch
+            elif mine and not counted and _UE_GPU_LOST.search(ln):
+                gpu = True
             elif mine and not counted and "crashreportclient.exe" in ln:
                 counted = True
-                runs.append({"launch": launch, "crash": None if shared else written})
+                runs.append({"launch": launch, "crash": None if shared else written, "gpu": gpu, "next": None})
     return runs
 
 
@@ -1747,11 +1755,17 @@ UE_LIVE_HEALTHY_SECS = 60  # توقف البدء مع UE4SS يحدث في ثوا
 def _ue_live_ran_healthy(ue4ss_dir, mod_dir, run):
     """هل عملت اللعبة مع الإضافة UE_LIVE_HEALTHY_SECS على الأقل في التشغيلة التي توقفت؟ عندها التوقف ليس توقف بدء
     (غالباً عند إغلاق اللعبة)، ولا تُوقف الإضافة. البدء: كتابة UE4SS.log (عند تحميل UE4SS). النهاية: وقت التوقف إن
-    عُرف، وإلا آخر ما كتبته الإضافة نفسها (النصوص الجديدة، الجداول، الخطوط)."""
+    عُرف، وإلا آخر ما كتبته الإضافة نفسها (النصوص الجديدة، الجداول، الخطوط).
+    وليست سببه أيضاً حين فُقدت الرسوميات، أو حُمّلت الإضافة في التشغيلة التالية (آثارها محت آثار هذه، وتوقف التالية
+    إن حدث يُحاسَب وحده)."""
+    if run.get("gpu"):
+        return True
     try:
         start = os.path.getmtime(os.path.join(ue4ss_dir, "UE4SS.log"))
     except OSError:
         return False
+    if (run.get("next") and start >= run["next"] - 5) or (run.get("crash") and start > run["crash"] + 60):
+        return True
     if run.get("launch") and start < run["launch"] - 5:
         return False  # UE4SS لم يُحمَّل في هذه التشغيلة: سجله من تشغيلة أقدم
     end = run.get("crash")
@@ -1873,14 +1887,15 @@ def ue_live_crash_guard(root, log=lambda m: None):
         stopped = e.get("ue4ss_crash") if os.path.isfile(proxy + ".arabizer-off") and not e.get("ue4ss_off") else None
         if not os.path.isfile(lua) or not (os.path.isfile(proxy) or stopped):
             continue
-        since = os.path.getmtime(lua) - 5
+        # ما أُوقف يُراجَع بكل ما قبل إيقافه: «إعادة التعريب» بعده تكتب main.lua من جديد فلا يدل وقته على شيء
+        since = 0 if stopped else os.path.getmtime(lua) - 5
         runs = []
         for cd in _ue_crash_dirs(root):
             try:
                 for n in os.listdir(cd):
                     fp = os.path.join(cd, n)
                     if os.path.isdir(fp) and os.path.getmtime(fp) > since:
-                        runs.append({"launch": None, "crash": os.path.getmtime(fp)})
+                        runs.append({"launch": None, "crash": os.path.getmtime(fp), "gpu": False, "next": None})
             except OSError:
                 pass
         runs += ue_crash_reporter_runs(root, since)
@@ -1895,7 +1910,7 @@ def ue_live_crash_guard(root, log=lambda m: None):
                 try:
                     os.replace(proxy + ".arabizer-off", proxy)
                     lib_set(root, ue4ss_crash=None)
-                    log("Unreal: إضافة الترجمة أُوقفت بعد توقف عند إغلاق اللعبة لا عند بدئها — أُعيدت")
+                    log("Unreal: إضافة الترجمة أُوقفت بعد توقف لم تكن سببه (الرسوميات، أو إغلاق اللعبة) — أُعيدت")
                 except OSError as ex:
                     log("تعذّر إعادة UE4SS: %s" % ex)
             return False
@@ -1936,6 +1951,7 @@ def install_unreal_live(info, log=print):
         # ue4ss_profile يُكتب بعد التثبيت، فتوقف جديد يوقفها نهائياً كما كان. ما أوقفه اللاعب بيده (ue4ss_off) يبقى.
         lib_set(root, ue4ss_crash=None)
         log("Unreal: إضافة الترجمة أوقفت هذه اللعبة بإعداد أقدم — تُجرَّب مرة أخرى بالإعداد الجديد")
+    ue_live_crash_guard(root, log)  # ما أوقفه حكم خاطئ من إصدار سابق يعود هنا أيضاً، لا عند اللعب فقط
     if (lib_get(root) or {}).get("ue4ss_crash"):
         log("Unreal: إضافة الترجمة أثناء اللعب (UE4SS) أوقفت هذه اللعبة من قبل، فلا تُثبَّت لها — "
             "استخدم «ترجمة الشاشة» (Ctrl+Alt+A)")

@@ -153,15 +153,16 @@ _REGIONS_AR = {
     "Venezuela": "فنزويلا", "Ecuador": "الإكوادور", "Bolivia": "بوليفيا", "Belarus": "بيلاروسيا", "Caucasus": "القوقاز",
     "Central Asia": "آسيا الوسطى", "Pacific Islands": "جزر المحيط الهادئ", "Portugal": "البرتغال", "Bulgaria": "بلغاريا",
     "Croatia": "كرواتيا", "Lithuania": "ليتوانيا", "Latvia": "لاتفيا", "Canary Islands": "جزر الكناري", "Mauritius": "موريشيوس",
-    "Reunion": "ريونيون", "Guam": "غوام", "Iceland, Greenland, Faroe Islands": "آيسلندا وغرينلاند وجزر فارو"}
+    "Reunion": "ريونيون", "Israel": "إسرائيل", "Guam": "غوام", "Iceland, Greenland, Faroe Islands": "آيسلندا وغرينلاند وجزر فارو"}
 
 
 def steam_regions():
-    """[(الرقم، الاسم)]: القريبة أولاً ثم البقية بالأبجدية. فارغة إن لم يحفظ ستيم قائمته بعد."""
+    """[(الرقم، الاسم)]: القريبة أولاً ثم البقية بالأبجدية. بعد «إصلاح ستيم» لا قائمة عنده حتى ينزّلها: آخر قائمة رأيناها."""
+    seen = os.path.join(CACHE_DIR, "steam_regions.json")
     cells = (steam_appinfo(7).get("config") or {}).get("client_cell_list") or {}
     try:
         with open(os.path.join(steamwin_dir(), "public", "steamui_english.txt"), encoding="utf-8", errors="replace") as f:
-            names = dict(re.findall(r'"DownloadRegion_([^"]+)"\s+"([^"]+)"', f.read()))
+            names = dict(re.findall(r'"DownloadRegion_([^"]+)"\s*"([^"]+)"', f.read()))
     except OSError:
         names = {}
     near, rest = list(_REGIONS_NEAR), []
@@ -172,7 +173,17 @@ def steam_regions():
         land, dash, city = names.get(code, code).partition(" - ")
         name = _REGIONS_NEAR.get(code) or _REGIONS_AR.get(land, land) + dash + city
         rest.append((near.index(code) if code in near else len(near), name, str(num)))
-    return [(num, name) for _i, name, num in sorted(rest)]
+    out = [(num, name) for _i, name, num in sorted(rest)]
+    try:
+        if out:
+            with open(seen, "w", encoding="utf-8") as f:
+                json.dump(out, f, ensure_ascii=False)
+        else:
+            with open(seen, encoding="utf-8") as f:
+                out = [(num, name) for num, name in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        pass
+    return out
 
 
 # ---------- الألعاب المخفية في ستيم ----------
@@ -191,10 +202,10 @@ def steam_hidden_ids():
 
 # ---------- إصلاح بيانات ستيم ----------
 def _steam_cache_paths():
-    """ما يعيد ستيم تنزيله وحده: بيانات المتجر والصور وصفحات واجهته. لا يدخل فيها الحساب ولا الحفظ ولا الألعاب، ولا
-    appcache/stats (إنجازات فُتحت بلا اتصال ولم تصل ستيم بعد)."""
+    """ما يعيد ستيم تنزيله وحده: بيانات المتجر وصفحات واجهته. لا يدخل فيها الحساب ولا الحفظ ولا الألعاب، ولا
+    appcache/stats (إنجازات فُتحت بلا اتصال ولم تصل ستيم بعد)، ولا صور المكتبة (مئات الميجابايت لا تسبب هذه المشاكل)."""
     import glob
-    out = [p for p in glob.glob(_steam_cache("*")) if os.path.basename(p) != "stats"]
+    out = [p for p in glob.glob(_steam_cache("*")) if os.path.basename(p) not in ("stats", "librarycache")]
     return out + glob.glob(os.path.join(steamwin_prefix(), "drive_c", "users", "*", "AppData", "Local", "Steam", "htmlcache"))
 
 
