@@ -210,7 +210,7 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
     else:
         if phase == "waiting":
             raise RuntimeError("ستيم لم يستجب خلال %d دقائق (حالته: %s). تحقق من اتصالك بالإنترنت، ثم أوقف ستيم من "
-                               "الإعدادات ← الحسابات واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
+                               "الإعدادات ← ستيم واضغط «العب» من جديد." % (patience // 60, steamwin_session()[1]))
     return proc
 
 

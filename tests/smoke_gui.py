@@ -2277,6 +2277,78 @@ def drive():
         yield 150
         ok("✔ النوافذ والرسائل: حقول وأزرار وأيقونات موحّدة")
 
+        state["step"] = "steam settings"  # الإعدادات ← ستيم: القيم من ملفاته، والخيار يُطبَّق ويقول ما حدث، والمفتاح
+        _keep = {n_: getattr(app_mod, n_) for n_ in ("steamwin_installed", "steam_agent_known", "steam_cloud_on", "steam_regions",
+                                                     "steam_region", "steam_hidden_ids", "steam_cache_size", "steam_setting_set",
+                                                     "steam_repair", "steam_key_activate")}
+        _set, _q0, _toast0, _said, _ans = [], QtWidgets.QMessageBox.question, w.toast, [], [QtWidgets.QMessageBox.StandardButton.No]
+        app_mod.steamwin_installed = app_mod.steam_agent_known = app_mod.steam_cloud_on = lambda: True
+        app_mod.steam_regions = lambda: [("126", "السعودية - الرياض"), ("127", "الإمارات"), ("44", "أمريكا - Washington, DC")]
+        app_mod.steam_region, app_mod.steam_cache_size = (lambda: "127"), (lambda: 900 << 20)
+        app_mod.steam_hidden_ids = lambda: {"1", "2", "3"}
+        app_mod.steam_setting_set = lambda k_, v_: (_set.append((k_, v_)), v_ != "44")[1]
+        app_mod.steam_repair = lambda: 5 << 20
+        QtWidgets.QMessageBox.question = lambda *a_, **k_: _ans[0]
+        w.toast = lambda *a_, **k_: _said.append(a_)
+        _host = QtWidgets.QWidget()
+        try:
+            _hv = QtWidgets.QVBoxLayout(_host)
+            for c_ in w.steam_section():
+                _hv.addWidget(c_)
+            w.steam_timer.stop()
+            _s = w.steam_set
+            assert not _s.cloud.isEnabled() and not _s.region.isEnabled()  # لا تُغيَّر قيمة قبل قراءتها
+            _host.resize(640, 900)
+            _host.show()
+            w.steam_settings_load()
+            yield from until(lambda: _s.region.isEnabled())
+            assert (_s.region.currentData(), _s.region.count(), _s.cloud.isChecked()) == ("127", 3, True) and not _set
+            assert "ثلاث" in _s.hide_note.text() or "3" in _s.hide_note.text(), _s.hide_note.text()
+            assert "900" in _s.fix_note.text(), _s.fix_note.text()
+            shot(_host, "steam-settings")
+            _s.region.setCurrentIndex(0)
+            yield from until(lambda: _s.region.isEnabled() and _set)
+            assert _set == [("region", "126")] and "الرياض" in w.statusBar().currentMessage(), (_set, w.statusBar().currentMessage())
+            _s.region.setCurrentIndex(2)  # لعبة تعمل: ينتظر
+            yield from until(lambda: "لعبة تعمل" in w.statusBar().currentMessage())
+            _s.cloud.setChecked(False)  # يسأل أولاً؛ «لا» تعيده
+            assert _s.cloud.isChecked() and len(_set) == 2
+            _ans[0] = QtWidgets.QMessageBox.StandardButton.Yes
+            _s.cloud.setChecked(False)
+            yield from until(lambda: len(_set) == 3)
+            assert _set[-1] == ("cloud", "0")
+            _s.fix.click()
+            yield from until(lambda: _said)
+            assert "أُصلحت" in _said[0][0] and _s.fix.isEnabled(), _said
+            _keys = []
+
+            def _act(k_):
+                _keys.append(k_)
+                if len(_keys) == 1:
+                    raise app_mod.StoreError("المفتاح مستعمل في حساب آخر.")
+                return ["Portal"]
+            app_mod.steam_key_activate = _act
+            w.steam_key_dialog()
+            _d = w.steam_key_dlg
+            _d.ok.click()
+            assert not _keys and _d.msg.isVisible(), "مفتاح فارغ أُرسل"
+            _d.key.setText("aaaaa bbbbb ccccc")
+            _d.ok.click()
+            yield from until(lambda: "حساب آخر" in _d.msg.text())
+            shot(_d, "steam-key")
+            assert _d.ok.isEnabled() and _keys == ["AAAAA-BBBBB-CCCCC"], _keys
+            _sr, w.stores_refresh = w.stores_refresh, lambda *a_: _said.append(("refresh",))
+            _d.ok.click()
+            yield from until(lambda: ("refresh",) in _said)
+            del w.stores_refresh
+            assert any("Portal" in str(x_) for x_ in _said), _said
+        finally:
+            _host.close()
+            QtWidgets.QMessageBox.question, w.toast = _q0, _toast0
+            for k_, v_ in _keep.items():
+                setattr(app_mod, k_, v_)
+        ok("✔ الإعدادات ← ستيم: السحابة والمنطقة والمفتاح والإصلاح")
+
         state["step"] = "sections"  # الأقسام الستة: «التنزيلات» صفحة وحدها، و«الترجمة» بتبويباتها الثلاثة
         tr_nav = w.navs[w.nav_page.index(5)]
         w.navs[w.nav_page.index(app_mod.PAGE_DOWNLOADS)].click()

@@ -762,6 +762,7 @@ def store_all(kinds=None):
     for kind in kinds or STORE_ORDER:
         if not store_account(kind):
             continue
+        hide = steam_hidden_ids() if kind == "steam" and load_cfg().get("steam_hide", True) is not False else ()
         for g in store_owned_cached(kind):
             g = dict(g)
             p = inst.get(g["key"])
@@ -773,6 +774,8 @@ def store_all(kinds=None):
             if p:
                 ap = os.path.abspath(p)
                 le = lib.get(ap) or next((e for x, e in lib.items() if x.startswith(ap + os.sep)), None)
+            if str(g["id"]) in hide and not p:  # أخفاها في ستيم. المثبتة تظهر دائماً
+                continue
             g["in_lib"] = bool(le)
             g["entry"] = le
             g["arabized"] = bool(le and le.get("done"))

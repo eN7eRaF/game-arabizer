@@ -90,6 +90,11 @@ def _steam_agent_acc():
         return {}
 
 
+def steam_agent_known():
+    """هل دخل وكيلنا بحساب؟ بلا قراءة سلسلة المفاتيح (بطيئة على خيط الواجهة)."""
+    return bool(_steam_agent_acc().get("sid"))
+
+
 def steam_agent_sid():
     """رقم حسابك إن كان وكيلنا داخلاً، وإلا ""."""
     return str(_steam_agent_acc().get("sid") or "") if _steam_secret_load() else ""
@@ -128,13 +133,15 @@ def steam_qr_poll(sess):
     return acc
 
 
-def _steam_login_post(url, form):
-    """طلب إلى خادم دخول ستيم: (الرد JSON، كعكات Set-Cookie). فيه رمز التجديد: عند مشكلة شهادات بايثون الماك يُستعمل
+def _steam_login_post(url, form, cookie=""):
+    """طلب إلى خادم دخول ستيم أو متجره: (الرد JSON، كعكات Set-Cookie). فيه رمز الدخول: عند مشكلة شهادات بايثون الماك يُستعمل
     curl بمعاملاته من stdin (‎--config -‎) كي لا يظهر الرمز في قائمة العمليات."""
     import subprocess
     body = urllib.parse.urlencode(form)
     hd = {"User-Agent": BROWSER_UA, "Accept": "application/json", "Origin": "https://steamcommunity.com",
           "Referer": "https://steamcommunity.com/"}
+    if cookie:  # صفحة في المتجر باسم الحساب
+        hd.update({"Cookie": cookie, "Origin": "https://store.steampowered.com", "Referer": "https://store.steampowered.com/account/registerkey"})
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=body.encode(), headers=hd), timeout=40) as r:
             raw, cookies = r.read().decode("utf-8", "replace"), r.headers.get_all("Set-Cookie") or []
@@ -211,6 +218,39 @@ def steam_agent_owned():
                         "playtime": int(g.get("playtime_forever") or 0) * 60,
                         "last_played": int(g.get("rtime_last_played") or 0)})
     return out
+
+
+# ---------- تفعيل مفتاح لعبة ----------
+_STEAM_KEY_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{5}(?:[-\s]+[A-Z0-9]{5}){2,4})(?![A-Z0-9])")
+_STEAM_KEY_WHY = {9: "حسابك يملك هذه اللعبة من قبل.", 13: "هذا المفتاح لا يعمل في منطقتك.",
+                  14: "المفتاح غير صحيح. راجع الحروف المتشابهة: O و0، وI و1، وB و8.",
+                  15: "المفتاح مستعمل في حساب آخر.", 24: "هذه إضافة، وحسابك لا يملك لعبتها الأساسية.",
+                  36: "يجب أن تُفعَّل اللعبة على PlayStation أولاً.", 50: "هذا رمز رصيد لمحفظة ستيم وليس مفتاح لعبة.",
+                  53: "محاولات كثيرة. ستيم يوقف التفعيل نحو ساعة، ثم أعد المحاولة."}
+
+
+def steam_key_clean(text):
+    """المفتاح بصيغته من نص لُصق (بمسافات، أو داخل رابط). StoreError إن لم يكن فيه مفتاح."""
+    m = _STEAM_KEY_RE.search((text or "").upper())
+    if not m:
+        raise StoreError("اكتب المفتاح كاملاً، مثل AAAAA-BBBBB-CCCCC.")
+    return "-".join(re.split(r"[-\s]+", m.group(1)))
+
+
+def steam_key_activate(key):
+    """يفعّل المفتاح على حسابك بالطلب نفسه الذي ترسله صفحة المتجر. يعيد أسماء ما أُضيف. لا يُكتب المفتاح في أي سجل."""
+    import secrets
+    tok, ses = steam_agent_access_token(), secrets.token_hex(12)
+    d, _c = _steam_login_post(
+        "https://store.steampowered.com/account/ajaxregisterkey/", {"product_key": steam_key_clean(key), "sessionid": ses},
+        "sessionid=%s; steamLoginSecure=%s" % (ses, urllib.parse.quote("%s||%s" % (_steam_agent_acc().get("sid"), tok), safe="")))
+    info = d.get("purchase_receipt_info") or {}
+    if d.get("success") == 1:
+        return [x.get("line_item_description") or "" for x in info.get("line_items") or []]
+    if not d:
+        raise StoreError("لم يرد متجر ستيم كما يجب. لم يُفعَّل شيء؛ حاول بعد قليل.")
+    code = d.get("purchase_result_details") or info.get("result_detail")
+    raise StoreError(_STEAM_KEY_WHY.get(code) or "لم يقبل ستيم المفتاح (الرمز %s)." % code)
 
 
 def steam_agent_logout():
