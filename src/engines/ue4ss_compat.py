@@ -5,7 +5,7 @@
 # Kingdom Hearts 3)، فتنزاح الخانة ولا يعمل شيء: لا ترجمة أثناء اللعب، وخطاف LoadMap يوقف اللعبة.
 # الحل الذي يدعمه UE4SS: ملف VTableLayout.ini بجانبه. نكتبه حين يختلف ما في ملف اللعبة عن المتوقع، لا لقائمة ألعاب.
 
-UE4SS_PROFILE_VER = "3"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
+UE4SS_PROFILE_VER = "4"  # يُرفع حين يتغير ما نضبطه في UE4SS: لعبة أُوقفت إضافتها بإعداد أقدم تُجرَّب مرة أخرى
 UE_VTABLE_STOCK = {"4.27": (68, lambda: UE4SS_VTABLE_427)}  # الإصدار ← (خانة ProcessEvent الأصلية، القالب)
 # بداية UObject::ProcessEvent في 4.2x: حفظ المسجلات، ثم قراءة InternalIndex (‎[rcx+0Ch]‎) ومقارنته بعدد الكائنات
 _UE_PE_HEAD = re.compile(rb"\x40\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xEC..\x00\x00\x48\x8D\x6C\x24.", re.S)
@@ -190,9 +190,34 @@ def ue4ss_listener_code(shift):
     return [(at - 0xC00, code) for at, code in out]  # ‎.text‎: العنوان 0x1000 في الموضع 0x400
 
 
+# ‎IsValid()‎ في إضافات Lua: UE4SS 3.0.1 تقرأ رقم الكائن من ذاكرته ثم تسأل قائمة الكائنات الحية عن عنوانه. كائن حُذف وعادت
+# ذاكرته للنظام يُسقط اللعبة عند القراءة، وpcall لا تمنع هذا النوع. النداءات نفسها بترتيب آمن: السؤال أولاً. أربع نسخ من الدالة.
+_UE4SS_ISVALID = (0x38A406, 0x38A493, 0x3B2356, 0x3B23E3)
+_UE4SS_OBJECTS, _UE4SS_INDEX, _UE4SS_ALIVE = 0xEE29D8, 0x4BAA20, 0x3A0C60  # مصفوفة الكائنات، ورقم الكائن، والقائمة الحية
+
+
+def ue4ss_isvalid_code(safe):
+    """[(الموضع في UE4SS.dll، الكود)] لجزء الفحص في IsValid: الأصلي، أو الآمن (بالطول نفسه)."""
+    import struct
+    out = []
+    for at in _UE4SS_ISVALID:
+        def rel(op, pos, target):
+            return op + struct.pack("<i", target - pos - len(op) - 4)
+        ask = 0 if safe else 60  # مكان سؤال القائمة الحية في الكود
+        read = 13 if safe else 0
+        reading = (b"\x48\x89\x5C\x24\x30" + rel(b"\x48\x8B\x1D", at + read + 5, _UE4SS_OBJECTS)
+                   + b"\x48\x89\x7C\x24\x38\x48\x8B\x3B" + rel(b"\xE8", at + read + 20, _UE4SS_INDEX)
+                   + b"\x8B\xD0\x48\x8B\xCB\xFF\x57\x70\x48\x8B\xD0\x48\x8B\xCB\xFF\x57\x08"
+                   + b"\x48\x8B\x7C\x24\x38\x48\x8B\x5C\x24\x30\x84\xC0")
+        alive, obj = rel(b"\xE8", at + ask, _UE4SS_ALIVE) + b"\x84\xC0", b"\x48\x8B\x4E\x70"
+        code = alive + b"\x74\x40" + obj + reading + b"\x75\x04" if safe else reading + b"\x75\x11" + obj + alive + b"\x74\x04"
+        out.append((at - 0xC00, code))
+    return out
+
+
 def ue4ss_listener_fix(root, bin_dir, dll_dir, log=print):
     """يضبط نسخة UE4SS في مجلد اللعبة على مكان قائمتي مراقبة الكائنات في ملفها. يعيد False إن كانت UE4SS ستنهار مع هذه
-    اللعبة ولا نستطيع ضبطها (نسخة لا نعرفها، أو ملف لا يُكتب)."""
+    اللعبة ولا نستطيع ضبطها (نسخة لا نعرفها، أو ملف لا يُكتب). ومعه ترتيب IsValid الآمن في كل لعبة."""
     dll = os.path.join(dll_dir, "UE4SS.dll")
     try:
         shift = ue_listener_shift(ue_game_exe(bin_dir))
@@ -204,10 +229,11 @@ def ue4ss_listener_fix(root, bin_dir, dll_dir, log=print):
                 if all(data[at:at + len(c)] == c for at, c in ue4ss_listener_code(n))), None)
     if now is None:
         return not shift
-    if now == shift:
+    known = all(data[at:at + len(c)] == c for at, c in ue4ss_isvalid_code(False))
+    if now == shift and not known:
         return True
     new = bytearray(data)
-    for at, c in ue4ss_listener_code(shift):
+    for at, c in ue4ss_listener_code(shift) + (ue4ss_isvalid_code(True) if known else []):
         new[at:at + len(c)] = c
     try:
         _backup_once(root, dll)
@@ -216,6 +242,8 @@ def ue4ss_listener_fix(root, bin_dir, dll_dir, log=print):
         os.replace(dll + ".tmp", dll)
     except OSError as ex:
         log("Unreal: تعذر ضبط UE4SS على محرك هذه اللعبة: %s" % ex)
-        return False
+        return not shift or now == shift
+    if now == shift:
+        return True
     log("Unreal: محرك هذه اللعبة معدّل (قوائم الكائنات مزاحة %d بايت) — ضُبطت UE4SS عليه" % shift)
     return True

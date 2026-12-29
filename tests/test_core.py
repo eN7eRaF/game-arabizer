@@ -897,6 +897,37 @@ class ProtonOverride(unittest.TestCase):
         self.assertFalse(fix())  # نسخة لا نعرفها: لا تُعدَّل، وستنهار مع هذه اللعبة
         self.assertEqual(get(), b"another version" * 9)
 
+    def test_ue4ss_checks_that_an_object_still_exists_before_reading_it(self):
+        """DRAGON QUEST VII على جهاز المستخدم («Fatal error!» عند UE4SS+0x4baaaf): IsValid في UE4SS 3.0.1 تقرأ ذاكرة الكائن ثم
+        تسأل قائمة الكائنات الحية عنه، فكائن حُذف وعادت ذاكرته للنظام يُسقط اللعبة. السؤال يسبق القراءة الآن، في كل لعبة."""
+        game = os.path.join(HOME, "ue-isvalid")
+        b = os.path.join(game, "Game", "Binaries", "Win64")
+        os.makedirs(b, exist_ok=True)
+        self.addCleanup(shutil.rmtree, game, True)
+        dll = os.path.join(b, "UE4SS.dll")
+        stock = bytearray(0x570000)
+        for off, code in APP.ue4ss_listener_code(0) + APP.ue4ss_isvalid_code(False):
+            stock[off:off + len(code)] = code
+        for crit in (0x88, 0x90):  # محرك أصلي، ومحرك فيه الحقل الزائد
+            with open(os.path.join(b, "Game.exe"), "wb") as f:
+                f.write(self._fake_listener_exe(crit))
+            with open(dll, "wb") as f:
+                f.write(stock)
+            for _ in range(2):
+                self.assertTrue(APP.ue4ss_listener_fix(game, b, b, log=lambda m: None))
+                with open(dll, "rb") as f:
+                    now = f.read()
+                self.assertEqual(len(now), len(stock))
+                for off, code in APP.ue4ss_isvalid_code(True):
+                    self.assertEqual(now[off:off + len(code)], code)
+                for off, code in APP.ue4ss_listener_code(crit - 0x88):
+                    self.assertEqual(now[off:off + len(code)], code)
+        # النداء الأول في الكود الجديد هو سؤال قائمة الكائنات الحية (0x3A0C60)، لا قراءة الكائن (0x4BAA20)
+        import struct
+        for off, code in APP.ue4ss_isvalid_code(True):
+            self.assertEqual(code[0], 0xE8)
+            self.assertEqual(off + 0xC00 + 5 + struct.unpack_from("<i", code, 1)[0], 0x3A0C60)
+
     def test_ue4ss_own_crash_dump_stops_the_mod(self):
         """DRAGON QUEST VII: UE4SS انهارت وكتبت crash_….dmp بجانبها فقط، فلم ينتبه الحارس وبقي اللاعب يظن أن الترجمة تعمل."""
         game = os.path.join(HOME, "ue4ss-dmp")
@@ -1247,6 +1278,36 @@ class ProtonOverride(unittest.TestCase):
         end
         return out
     end
+    -- لوحة نص كما سُجّلت في DRAGON QUEST VII: عمود ممدود على عرض اللوحة، أسطره في الصفوف 0 و2 و4 (بينها صفوف بلا نص)، وكل سطر
+    -- HorizontalBox فيه ثلاث قطع نص متجاورة. say(...) تكتب القطع كما تكتبها اللعبة.
+    function panel(lines)
+        local s = canvas_slot(0, 0)
+        s.bAutoSize, s.LayoutData.Anchors.Maximum.X = true, 1
+        local col, p = obj("VerticalBox", { n = lines * 2, Slot = s }), { rows = {} }
+        for i = 1, lines do
+            local slot = obj("VerticalBoxSlot", { HorizontalAlignment = 0 })
+            slot.SetHorizontalAlignment = function(self, v) self.HorizontalAlignment = v end
+            local hb, r = obj("HorizontalBox", { parent = col, index = i * 2 - 2, n = 3, Slot = slot }), {}
+            for c = 1, 3 do
+                r[c] = text("TextBlock", "", obj("HorizontalBoxSlot", { HorizontalAlignment = 0 }), hb)
+                r[c].index = c - 1
+            end
+            hb.GetChildAt = function(self, x) return r[x + 1] end
+            r.box = hb
+            p.rows[i] = r
+        end
+        function p.say(row, a, b, c)
+            for x, t in ipairs({ a, b or "", c or "" }) do
+                local w = p.rows[row][x]
+                if w.text ~= t then w.text = t end
+            end
+        end
+        function p.shown(row)
+            local r = p.rows[row]
+            return (r[1].text .. "|" .. r[2].text .. "|" .. r[3].text .. "|"):gsub(" *|", "|"):sub(1, -2)
+        end
+        return p
+    end
     function run(dt) NOW = NOW + dt for _, f in ipairs(LOOPS) do f() end end
     function born(w) for _, f in ipairs(NEWOBJ) do f(w) end end
     """
@@ -1293,6 +1354,7 @@ class ProtonOverride(unittest.TestCase):
         self.assertEqual(a.sets, n)  # نص لم يتغير لا يُكتب ثانية
         lua.eval("born")(lua.eval('text("TextBlock", "New Game")'))  # نص بلا ترجمة بعد: يُطلب من البرنامج
         run(0.2)
+        run(0.2)  # يُطلب بعد أن يثبت: ما يُكتب حرفاً حرفاً لا تُطلب بداياته
         self.assertIn("New Game", open(os.path.join(d, "missing.txt"), encoding="utf-8").read())
 
     def test_live_mod_writes_the_game_text_tables(self):
@@ -1372,6 +1434,7 @@ class ProtonOverride(unittest.TestCase):
         run(0.004)
         self.assertEqual(rows[1].text, "في شمال الصحراء يقف الهرم الأكبر،")
         self.assertEqual(rows[2].text, "مدفن ملوكنا وملكاتنا.")
+        run(0.15)
         asked = open(os.path.join(d, "missing.txt"), encoding="utf-8").read().split("\n")
         self.assertEqual([a for a in asked if a], [l3])  # الجملة التامة تُطلب وحدها، والسطر الأول لم يُطلب منفرداً
         rows[1].text = l1  # اللعبة أعادت كتابة سطر (المؤشر): يُصحَّح من الفقرة نفسها فوراً
@@ -1385,6 +1448,148 @@ class ProtonOverride(unittest.TestCase):
         run(0.5)
         self.assertEqual([rows[1].text, rows[2].text], ["أودّ أن أراه.", ""])
 
+    @staticmethod
+    def _asked(d):
+        try:
+            with open(os.path.join(d, "missing.txt"), encoding="utf-8") as f:
+                return [x for x in f.read().split("\n") if x]
+        except OSError:
+            return []
+
+    def _type_out(self, lua, p, rows):
+        """اللعبة تكتب الحوار حرفاً حرفاً (حرف كل 1/30 ثانية): القطعة الأولى تكبر، ثم الوسطى، ثم الأخيرة، سطراً بعد سطر."""
+        run = lua.eval("run")
+        for i, chunks in enumerate(rows):
+            now = ["", "", ""]
+            for c, whole in enumerate(chunks):
+                for n in range(1, len(whole) + 1):
+                    now[c] = whole[:n]
+                    p.say(i + 1, *now)
+                    for _ in range(8):
+                        run(0.004)
+
+    def test_dialogue_typed_in_pieces_is_one_sentence_from_the_right(self):
+        """DRAGON QUEST VII على جهاز المستخدم: «tell me» انقسمت إلى tel ثم l me، فصارت «الهاتف» و«لي ماذا تفعل؟»، و134 من
+        165 نصاً أُرسلت للترجمة كانت بدايات للنص التالي، والسطر العربي يبدأ من اليسار بترتيب معكوس."""
+        l1 = "So that's how it's going to be, is it? You're still not going to"
+        l2 = "tell me what you're up to?"
+        lua, d, src = self._lua_mod("ue-lua-typed", "tel\tالهاتف\nSo that's\tهذا\n")
+        p = lua.eval("panel")(3)
+        lua.execute(src)
+        run = lua.eval("run")
+        self._type_out(lua, p, [(l1,), ("", "tel", "l me what you're up to?")])
+        for _ in range(100):
+            run(0.004)
+        self.assertEqual(self._asked(d), [l1 + "\\v" + l2])  # طلب واحد: الجملة كاملة، لا بداياتها ولا قطعها
+        with open(os.path.join(d, "ar.tsv"), "a", encoding="utf-8", newline="") as f:
+            f.write("%s\\v%s\tهكذا إذن سيكون الأمر؟\\vألن تخبرني بما تخطط له؟\n" % (l1, l2))
+        run(0.5)
+        run(0.004)
+        self.assertEqual(p.shown(1), "هكذا إذن سيكون الأمر؟||")
+        self.assertEqual(p.shown(2), "|ألن تخبرني بما تخطط له؟|")
+        self.assertEqual([p.rows[i].box.Slot.HorizontalAlignment for i in (1, 2)], [3, 3])  # من يمين المربع
+
+        # الرسالة التالية: اللعبة تفرغ القطع ثم تكتب. لا يبقى أثر للسابقة، والإنجليزي يُكتب من اليسار كما صممته اللعبة
+        for i in (1, 2, 3):
+            p.say(i, "")
+        run(0.004)
+        self._type_out(lua, p, [("Well, I don't care ", "an", "yway!")])
+        self.assertEqual(p.rows[1].box.Slot.HorizontalAlignment, 0)
+        for _ in range(100):
+            run(0.004)
+        self.assertEqual(self._asked(d)[1:], ["Well, I don't care anyway!"])
+
+    def test_lines_the_game_moved_or_centred_keep_their_place(self):
+        lua, d, src = self._lua_mod("ue-lua-centre", "Long ago, in a land\tقديماً في أرض\n")
+        ps = [lua.eval("panel")(1) for _ in range(3)]
+        for p in ps:
+            p.say(1, "Long ago, ", "in", " a land")
+        ps[1].rows[1].box.Slot.HorizontalAlignment = 2
+        ps[2].rows[1].box.Slot.Padding = lua.eval("{ Left = 300 }")
+        lua.execute(src)
+        lua.eval("run")(0.2)
+        self.assertEqual([p.shown(1) for p in ps], ["قديماً في أرض||"] * 3)
+        self.assertEqual([p.rows[1].box.Slot.HorizontalAlignment for p in ps], [3, 2, 0])
+
+    def test_known_dialogue_is_not_translated_until_the_line_is_complete(self):
+        """«te» و«tel» و«So» قد تكون محفوظة من قبل: لا توضع مكان كلمة تُكتب. والجملة المحفوظة تظهر فور اكتمالها."""
+        whole = "There are no special rewards available to claim."
+        lua, d, src = self._lua_mod("ue-lua-known", "There\tهناك\nav\tأف\nThere are no\tلا\n%s\tلا مكافآت خاصة الآن.\n" % whole)
+        p = lua.eval("panel")(2)
+        lua.execute(src)
+        run, seen = lua.eval("run"), set()
+        for chunks in (("There are no special rewards ",), ("There are no special rewards ", "av"),
+                       ("There are no special rewards ", "av", "ailable to claim.")):
+            full = chunks[-1]
+            for n in range(1, len(full) + 1):
+                p.say(1, *(chunks[:-1] + (full[:n],)))
+                for _ in range(8):
+                    run(0.004)
+                    seen.add(p.rows[1][1].text)
+        self.assertFalse([t for t in seen if re.search("[\u0600-\u06FF]", t) and t not in ("هناك", "لا مكافآت خاصة الآن.")], seen)
+        for _ in range(100):
+            run(0.004)
+        self.assertEqual(p.shown(1), "لا مكافآت خاصة الآن.||")
+        self.assertEqual(self._asked(d), [])
+
+    def test_label_and_value_in_one_row_stay_two_texts(self):
+        """صف قائمة فيه اسم وقيمة متجاوران ليس جملة مقطّعة: كل نص وحده، في مكانه، وبلا انتظار."""
+        lua, d, src = self._lua_mod("ue-lua-label", "Attack\tهجوم\nYes\tنعم\nNo\tلا\n")
+        p = lua.eval("panel")(2)
+        p.say(1, "Attack", "34")
+        p.say(2, "Yes", "No")
+        lua.execute(src)
+        lua.eval("run")(0.004)
+        self.assertEqual([p.shown(1), p.shown(2)], ["هجوم|34|", "نعم|لا|"])
+        p.say(1, "Medicinal herb", "x3")
+        p.say(2, "HP", ":", "120")
+        for _ in range(3):
+            lua.eval("run")(0.2)
+        self.assertEqual(sorted(self._asked(d)), ["HP", "Medicinal herb"])
+        self.assertEqual(p.rows[1].box.Slot.HorizontalAlignment, 0)
+
+    def test_text_typed_in_one_box_is_asked_when_it_is_complete(self):
+        """«Adventure log successfully cr…» في عنصر واحد يكبر حرفاً حرفاً: طلب واحد."""
+        lua, d, src = self._lua_mod("ue-lua-one", "")
+        w = lua.eval('text("TextBlock", "")')
+        lua.execute(src)
+        run, whole = lua.eval("run"), "Adventure log successfully created."
+        for n in range(1, len(whole) + 1):
+            w.text = whole[:n]
+            for _ in range(8):
+                run(0.004)
+        for _ in range(100):
+            run(0.004)
+        self.assertEqual(self._asked(d), [whole])
+
+    def test_a_reused_address_does_not_inherit_the_old_object(self):
+        """عنوان كائن حُذف يُعطى لكائن جديد: ما عُرف عن القديم (عموده وصفه) لا يُستعمل له."""
+        lua, d, src = self._lua_mod("ue-lua-reuse", "Yes\tنعم\nHeal\tعلاج\n")
+        rows = lua.eval("column")("Heal")
+        lua.execute(src)
+        run = lua.eval("run")
+        run(0.004)
+        self.assertEqual(rows[1].text, "علاج")
+        w = rows[1]
+        w.parent, w.text = None, "Yes"
+        lua.eval("born")(w)
+        run(0.2)
+        self.assertEqual(w.text, "نعم")
+
+    def test_layout_of_translated_texts_is_written_for_reports(self):
+        """المقدمة في DRAGON QUEST VII: العربي أقرب لليسار من المنتصف، ولا شيء في التقرير يقول كيف وضعت اللعبة سطرها.
+        أول نص من كل ترتيب يُكتب مع سلسلة آبائه ومحاذاتها قبل أن نغيّره، مرة واحدة."""
+        lua, d, src = self._lua_mod("ue-lua-layout", "Hello there\tمرحباً بك\nHi there\tأهلاً\n")
+        for s in ("Hello there", "Hi there"):
+            lua.eval("dialogue")(s)
+        lua.execute(src)
+        lua.eval("run")(0.004)
+        with open(os.path.join(d, "layout.txt"), encoding="utf-8") as f:
+            t = f.read()
+        self.assertEqual(t.count("Hello there") + t.count("Hi there"), 1)
+        for x in ("RichTextBlock", "CanvasPanelSlot", "VerticalBox", "NicolaSizeBox", "just=0"):
+            self.assertIn(x, t)
+
     def test_arabic_shorter_than_the_lines_leaves_the_last_rows_empty(self):
         l1, l2, l3 = "*: Well met, brave adventurer! Do you hear the voices of the", "dead floating to us upon the cold and silent desert night", "wind? Verily, I do!"
         lua, d, src = self._lua_mod("ue-lua-short", "%s\\v%s\\v%s\tأهلاً أيها المغامر الشجاع! أتسمع أصوات الموتى\\vتحملها إلينا ريح الليل؟ أنا أسمعها!\\v\n" % (l1, l2, l3))
@@ -1393,8 +1598,14 @@ class ProtonOverride(unittest.TestCase):
         run = lua.eval("run")
         run(0.004)
         run(0.06)
-        self.assertEqual([rows[1].text, rows[2].text, rows[3].text],
+        self.assertEqual([rows[1].text, rows[2].text, rows[3].text.strip()],
                          ["أهلاً أيها المغامر الشجاع! أتسمع أصوات الموتى", "تحملها إلينا ريح الليل؟ أنا أسمعها!", ""])
+        # رسالة تالية من سطر واحد: اللعبة تفرغ الصف الذي أفرغناه نحن أيضاً، فلا يعود أصله القديم إلى الجملة
+        rows[1].text, rows[2].text, rows[3].text = "Good night!", "", ""
+        for _ in range(3):
+            run(0.2)
+        self.assertEqual(self._asked(d), ["Good night!"])
+        self.assertEqual([rows[1].text, rows[2].text, rows[3].text], ["Good night!", "", ""])
 
     def test_menu_rows_stay_one_text_each(self):
         lua, d, src = self._lua_mod("ue-lua-menu", "Heal\tعلاج\nHeal one ally\tعالج حليفاً\nFight\tقتال\n")  # بند من كلمات بلا نقطة ليس سطراً ملتفاً
