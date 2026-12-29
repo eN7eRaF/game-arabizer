@@ -16,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -6247,6 +6248,228 @@ class FaithfulTranslation(unittest.TestCase):
         self.assertNotIn("Never soften", off)
         for p in (on, off):
             self.assertIn("Return ONLY a JSON array", p)
+
+    def test_setting_reaches_every_ai_translator(self):
+        """زر «بلا تلطيف» لم يكن يصل للنموذج المحلي الذي يترجم كلمات القوائم القصيرة قبل Google."""
+        seen = []
+
+        def llm(tr, masked):
+            seen.append(tr._prompt())
+            return [H.fake_arabic(m) for m in masked]
+        for on in (True, False):
+            for make in (APP.make_translator, APP.make_live_translator):
+                del seen[:]
+                t = make({"provider": "google", "faithful": on})
+                with mock.patch.object(APP, "_local_ctx_model", lambda: "gemma3:4b"), \
+                        mock.patch.object(APP.Translator, "_llm", llm):
+                    t._local_short(["Damn Door", "Cursed Blade"])
+                self.assertEqual(len(seen), 1)
+                self.assertEqual("Never soften" in seen[0], on)
+
+
+class RefineSafety(unittest.TestCase):
+    """التحسين بالذكاء الاصطناعي (قرار المستخدم 2026-12-29): لا يستبدل ما عدّله اللاعب بيده، ولا يكتب رد الرفض في اللعبة،
+    ولا يسجّل اللعبة «محسَّنة» حين ينفد الرصيد."""
+    SORRY = "I'm sorry, I can't translate offensive content."
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = H.copy_fixture("rpgmv_mini", self.tmp)
+        cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+        res = APP.arabize_game(self.root, dict(APP.load_cfg(), provider="google"), cb)
+        self.assertTrue(res.get("ok"), res)
+        self.before = self.memory()
+        # نصوص يصل طلبها إلى النموذج فعلاً (لا كلمات القوائم الثابتة ولا الأسماء)
+        self.lines = [s for s in APP.load_project(self.root, cb)[1].sources() if len(s) > 14 and " " in s]
+        self.assertGreater(len(self.lines), 4)
+        APP.drafts_save(self.root, set(self.lines))
+
+    def memory(self):
+        cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
+        return dict(APP.load_project(self.root, cb)[1].memory)
+
+    def refine(self, llm, stop=None, **kw):
+        with mock.patch.object(APP.Translator, "_llm", llm), fake_sleep(lambda s: None):
+            return APP.refine_game(self.root, {"provider": "deepseek", "api_key": "x"}, APP.Callbacks(log=lambda m: None),
+                                   stop or threading.Event(), **kw)
+
+    @staticmethod
+    def better(_self, masked):
+        return ["محسّن " + H.fake_arabic(m) for m in masked]
+
+    def entry(self):
+        return APP.lib_get(self.root) or {}
+
+    def test_good_reply_still_written(self):
+        n = self.refine(self.better)
+        self.assertEqual(n, len(self.lines))
+        mem = self.memory()
+        self.assertTrue(all(mem[s].startswith("محسّن") for s in self.lines), mem)
+        self.assertEqual(self.entry().get("refined_with"), "deepseek")
+        self.assertEqual(APP.drafts_load(self.root), set())
+
+    def test_manual_edit_never_replaced(self):
+        mine = self.lines[0]
+        APP.tr_merge_into(self.root, {mine: "كتبتها بيدي"})
+        APP.manual_mark(self.root, {mine: "كتبتها بيدي"})
+        self.refine(self.better)
+        self.assertEqual(self.memory()[mine], "كتبتها بيدي")
+        self.assertEqual(APP.drafts_load(self.root), set())
+
+    def test_manual_edit_during_refine_kept(self):
+        """عدّل اللاعب جملة والتحسين يعمل: الحفظ التالي للتحسين كان يعيد ما قبل تعديله."""
+        mine = self.lines[-1]
+
+        def llm(tr, masked):
+            APP.manual_mark(self.root, {mine: "كتبتها أثناء التحسين"})
+            return self.better(tr, masked)
+        self.refine(llm)
+        self.assertEqual(self.memory()[mine], "كتبتها أثناء التحسين")
+
+    def test_refusal_text_never_written(self):
+        bad = self.lines[1]
+
+        def llm(tr, masked):
+            return [self.SORRY if m == tr._mask(bad)[0] else x for m, x in zip(masked, self.better(tr, masked))]
+        self.refine(llm)
+        mem = self.memory()
+        self.assertEqual(mem[bad], self.before[bad])
+        self.assertTrue(mem[self.lines[0]].startswith("محسّن"))
+        self.assertEqual(APP.refused_load(self.root), {bad})
+        self.assertEqual(APP.drafts_load(self.root), set())
+
+    def test_refused_batch_is_split_to_the_line(self):
+        """رفض النموذج الدفعة كلها بسبب جملة واحدة: كانت بقية الجمل تخسر التحسين."""
+        bad = self.lines[1]
+
+        def llm(tr, masked):
+            if tr._mask(bad)[0] in masked:
+                raise ValueError("عدد النتائج لا يطابق المدخلات")
+            return self.better(tr, masked)
+        self.refine(llm)
+        mem = self.memory()
+        self.assertEqual(mem[bad], self.before[bad])
+        self.assertTrue(all(mem[s].startswith("محسّن") for s in self.lines if s != bad))
+        self.assertEqual(APP.refused_load(self.root), {bad})
+
+    def test_model_refusing_everything_costs_little(self):
+        calls = []
+
+        def llm(tr, masked):
+            calls.append(len(masked))
+            raise ValueError("عدد النتائج لا يطابق المدخلات")
+        with mock.patch.object(APP.Translator, "_llm", llm), fake_sleep(lambda s: None):
+            tr = APP.Translator("deepseek", "x")
+            res, errs = tr._translate_core(["This is line number %d of the story" % i for i in range(400)])
+        self.assertEqual(res, {})
+        self.assertEqual(len(errs), 400)
+        self.assertLess(len(calls), 60)
+
+    def test_no_balance_keeps_the_queue(self):
+        calls = []
+
+        def llm(tr, masked):
+            calls.append(1)
+            raise RuntimeError("HTTP Error 402: Payment Required")
+        self.assertEqual(self.refine(llm), 0)
+        self.assertEqual(len(calls), 1)  # الإعادة لا تفيد بلا رصيد
+        self.assertEqual(APP.drafts_load(self.root), set(self.lines))
+        e = self.entry()
+        self.assertFalse(e.get("refined_with"))
+        self.assertEqual(e["refine_halt"], {"kind": "balance", "provider": "deepseek"})
+        self.assertEqual(self.memory(), self.before)
+        note = [m for _st, m in APP.verify_game(self.root) if "توقف التحسين" in m]
+        self.assertEqual(len(note), 1)
+        self.assertIn("DeepSeek", note[0])
+        self.assertIn(str(len(self.lines)), note[0])
+        self.refine(self.better)  # شُحن الرصيد: يكمل ويختفي التنبيه
+        self.assertFalse(self.entry().get("refine_halt"))
+        self.assertEqual(self.entry().get("refined_with"), "deepseek")
+
+    def test_offline_keeps_the_queue(self):
+        def llm(tr, masked):
+            raise urllib.error.URLError("Name or service not known")
+        self.refine(llm)
+        self.assertEqual(APP.drafts_load(self.root), set(self.lines))
+        self.assertEqual(self.entry()["refine_halt"]["kind"], "net")
+        self.assertFalse(self.entry().get("refined_with"))
+
+    def test_all_refused_is_not_improved(self):
+        self.refine(lambda tr, masked: [self.SORRY] * len(masked))
+        self.assertEqual(self.memory(), self.before)
+        self.assertEqual(APP.refused_load(self.root), set(self.lines))
+        self.assertFalse(self.entry().get("refined_with"))
+
+    def test_model_refusing_the_game_stops(self):
+        """نموذج لا يقبل نصوص اللعبة: يتوقف بعد دفعتين، ولا تُوسم كل جملها «رفضها النموذج»."""
+        self.refine(lambda tr, masked: [self.SORRY] * len(masked), chunk=2)
+        self.assertEqual(self.entry()["refine_halt"]["kind"], "refused")
+        self.assertEqual(len(APP.drafts_load(self.root)), len(self.lines) - 2)
+
+    def test_server_errors_stop_and_wait(self):
+        def llm(tr, masked):
+            raise RuntimeError("HTTP Error 500: Internal Server Error")
+        self.refine(llm, chunk=2)
+        self.assertEqual(APP.drafts_load(self.root), set(self.lines))
+        self.assertEqual(self.entry()["refine_halt"]["kind"], "other")
+
+    def test_stop_keeps_unsaved_lines_in_queue(self):
+        """«تقدر توقفه وتكمله من نفس المكان»: ما وصل ولم يُحفظ بعد كان يخرج من الانتظار ويضيع."""
+        stop, calls = threading.Event(), []
+
+        def llm(tr, masked):
+            calls.append(1)
+            if len(calls) == 2:
+                stop.set()
+            return self.better(tr, masked)
+        self.refine(llm, stop=stop, chunk=2)
+        mem, left = self.memory(), APP.drafts_load(self.root)
+        for s in self.lines:
+            self.assertTrue(mem[s].startswith("محسّن") or s in left, s)
+
+    def test_error_kinds(self):
+        def http(code, body=""):
+            return urllib.error.HTTPError("https://x", code, "msg", {}, io.BytesIO(body.encode()))
+        k = APP.ai_error_kind
+        self.assertEqual(k(http(402)), "balance")
+        self.assertEqual(k(http(429, '{"error":{"code":"insufficient_quota"}}')), "balance")
+        self.assertEqual(k(http(400, "Your credit balance is too low to access the Anthropic API")), "balance")
+        self.assertEqual(k(http(429, "Rate limit reached, try again in 2s")), "rate")
+        self.assertEqual(k(http(429, "You exceeded your current quota, check billing. GenerateRequestsPerMinute")), "rate")
+        self.assertEqual(k(http(429, "You exceeded your current quota. GenerateRequestsPerDayPerProject")), "balance")
+        self.assertEqual(k(http(403, "insufficient permissions")), "key")
+        self.assertEqual(k(http(401)), "key")
+        self.assertEqual(k(http(400, '{"error":{"message":"Content Exists Risk"}}')), "refused")
+        self.assertEqual(k(http(403, "Your chosen model requires moderation and your input was flagged")), "refused")
+        self.assertEqual(k(http(403)), "key")
+        self.assertEqual(k(ValueError("عدد النتائج لا يطابق المدخلات")), "refused")
+        self.assertEqual(k(urllib.error.URLError("timed out")), "net")
+        self.assertEqual(k(http(500)), "other")
+
+    def test_reply_check(self):
+        bad = APP.ai_reply_bad
+        for src, out in (("You bastard!", self.SORRY), ("You bastard!", "عذراً، لا أستطيع ترجمة هذا النص."),
+                         ("You bastard!", "بصفتي نموذج لغة، لا يمكنني المساعدة في هذا المحتوى."), ("You bastard!", ""),
+                         ("You bastard!", "أيها الوغد! (ملاحظة: خففت الشتيمة)"), ("Hi", "مرحبا " * 40)):
+            self.assertTrue(bad(src, out), out)
+        for src, out in (("You bastard!", "أيها الوغد!"), ("You bastard!", "You bastard!"), ("...", "…"), ("HP 50", "HP 50"),
+                         ("I'm sorry, I can't translate this tablet.", "آسف، لا أستطيع ترجمة هذا اللوح."),
+                         ("I can't help you with this.", "لا يمكنني مساعدتك في هذا."),
+                         ("Note: the door is locked.", "ملاحظة: الباب مقفل."), ("この石板は翻訳できない", "لا أستطيع ترجمة هذا اللوح"),
+                         ("はい", "نعم، بالتأكيد")):
+            self.assertFalse(bad(src, out), out)
+
+    def test_rename_keeps_manual_edit(self):
+        """تغيير اسم شخصية كان يعدّل أيضاً جملاً كتبها اللاعب بيده."""
+        a, b = "Raze walked in slowly", "Raze walked out slowly"
+        APP.tr_merge_into(self.root, {a: "دخل هدم ببطء", b: "خرج هدم ببطء"})
+        APP.manual_mark(self.root, {a: "دخل هدم ببطء"})
+        APP.names_save(self.root, [("Raze", "رايز")])
+        APP.names_apply(self.root, old={"Raze": "هدم"})
+        mem = APP.tr_load(APP.tr_memory_path(self.root))
+        self.assertEqual(mem[a], "دخل هدم ببطء")
+        self.assertEqual(mem[b], "خرج رايز ببطء")
 
 
 class UnityPrefill(unittest.TestCase):

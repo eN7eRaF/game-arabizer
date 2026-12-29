@@ -129,6 +129,7 @@ def load_into_editor(self, info, proj):
     except Exception:  # noqa
         self.flags = set()
     self.model.flagged = self.flags
+    self.model.refused = refused_load(info["root"]) if info else set()
     self._mem0 = dict(proj.memory)  # لنعرف ما عدّله المستخدم بيده (التصحيحات اليدوية تُحفظ وتُشارك)
     self.model.mem0 = self._mem0
     self.model.manual = manual_load(info["root"]) if info else {}
@@ -196,12 +197,20 @@ def detail_save(self):
     if s in getattr(self, "flags", ()) and self.info:
         self.flags.discard(s)
         flags_save(self.info["root"], [x for x in flags_load(self.info["root"]) if x != s])
+    self._refused_drop([s])
     self.model.refresh()
     self.mark_dirty()
     r = self.table.currentIndex().row()
     if r + 1 < self.fmodel.rowCount():
         self.table.setCurrentIndex(self.fmodel.index(r + 1, 2))
     self.d_tr.setFocus()
+
+def _refused_drop(self, srcs):
+    """جمل رفضها النموذج وراجعها اللاعب أو تُرجمت من جديد: تخرج من «تحتاج نظرة»."""
+    seen = self.model.refused & set(srcs)
+    if seen and self.info:
+        self.model.refused -= seen
+        refused_mark(self.info["root"], drop=seen)
 
 def detail_auto(self):
     s = getattr(self, "_cur", None)
@@ -242,6 +251,7 @@ def run_translate(self, todo):
 def _after_translate(self):
     m0 = getattr(self, "_mem0", None)
     if m0 is not None:  # ترجمة آلية: ليست تصحيحاً يدوياً
+        self._refused_drop([s for s in getattr(self, "_tr_todo", ()) if m0.get(s) != self.proj.memory.get(s)])
         for s in getattr(self, "_tr_todo", ()):
             m0[s] = self.proj.memory.get(s)
     self.set_busy(False)
@@ -312,6 +322,7 @@ def save_to_game(self):
                     pass
                 self._mem0 = self.model.mem0 = dict(mem)
                 self.model.manual = manual_load(self.info["root"])
+                self._refused_drop(self.model.manual)
             self.statusBar().showMessage("✔ حُفظت تعديلاتك على اللعبة", 6000)
         self.dirty = False
         self.model.refresh()

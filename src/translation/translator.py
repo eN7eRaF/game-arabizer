@@ -567,6 +567,68 @@ def friendly_error(e):
     return t
 
 
+# ---------------- ردود الذكاء الاصطناعي: سبب الفشل، والرد الذي ليس ترجمة ----------------
+AI_REFUSED = "رفضها النموذج"
+TOKEN_LOST = "فُقد متغير/وسم أثناء الترجمة"
+AI_FATAL = ("balance", "key")  # لا تنجح بالإعادة: تتوقف الخدمة فوراً
+_BALANCE_RX = re.compile(r"HTTP Error 402|insufficient[ _](?:quota|balance|credit|funds)|credit balance|billing|"
+                         r"exceeded your current quota|per ?day", re.I)
+_FLAGGED_RX = re.compile(r"content exists risk|content[ _]?(policy|filter|management)|moderation|flagged|safety", re.I)
+
+
+def ai_error_kind(e):
+    """سبب فشل الطلب: balance (نفد الرصيد أو حصة اليوم)، key (المفتاح مرفوض)، rate (ضغط مؤقت)، net (لا اتصال)،
+    refused (رفض النص نفسه أو أعاد غير ما طُلب)، other."""
+    code, t = getattr(e, "code", None), str(e)
+    if isinstance(e, urllib.error.HTTPError):  # السبب في جسم الرد: 429 قد يعني ضغطاً أو رصيداً انتهى
+        if not hasattr(e, "ai_body"):
+            try:
+                e.ai_body = e.read().decode("utf-8", "replace")[:4000]
+            except Exception:  # noqa
+                e.ai_body = ""
+        t += " " + e.ai_body
+    if code in (400, 403, 422) and _FLAGGED_RX.search(t):
+        return "refused"
+    # حصة الدقيقة في Gemini وGroq تذكر الفوترة أيضاً: ضغط مؤقت لا رصيد انتهى
+    if _BALANCE_RX.search(t) and not (re.search(r"per ?minute", t, re.I) and not re.search(r"per ?day", t, re.I)):
+        return "balance"
+    if code == 429 or isinstance(e, RateLimited):
+        return "rate"
+    if code in (401, 403):
+        return "key"
+    if code is None and isinstance(e, ValueError):  # ليس قائمة JSON بالعدد المطلوب
+        return "refused"
+    if code is None and isinstance(e, OSError):
+        return "net"
+    return "other"
+
+
+_REPLY_NOT_TR = [  # (ما يقوله النموذج عن نفسه، كلمات في الأصل تجعله ترجمة صحيحة)
+    (re.compile(r"(?:لا|لن|لم)\s+(?:أستطيع|يمكنني|أتمكن|أقدر|يمكن)\s+(?:\S+\s+){0,3}(?:ترجم\S*|الترجمة|أترجم)"),
+     re.compile(r"translat|interpret|deciph|traduc|tradui|übersetz|перев|翻訳|訳|翻译|번역", re.I)),
+    (re.compile(r"نموذج(?:\s+ال)?\s*لغ|ك?ذكاء اصطناعي|(?:هذا|لهذا) المحتوى"),
+     re.compile(r"\bA\.?I\b|artificial|language model|content|人工|コンテンツ|内容", re.I)),
+    (re.compile(r"ملاحظة المترجم|(?:^|[(\[\n])\s*(?:ملاحظة|Note)\s*[:：]", re.I), re.compile(r"[:：]")),
+]
+_CJK_RX = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def ai_reply_bad(src, out):
+    """هل رد النموذج ليس ترجمة: اعتذار، أو ملاحظة منه، أو نص بلا عربية، أو أطول من المعقول؟
+    ما أعاده كما هو ليس رفضاً (استثناء القاصرين في FAITHFUL_RULE، والرموز والأسماء): يبقى كما كان يُعامل."""
+    s, o = (src or "").strip(), (out or "").strip()
+    if not o:
+        return bool(s)
+    plain = [re.sub(r"[\W_]+", "", x).lower() for x in (s, o)]
+    if plain[0] == plain[1]:
+        return False
+    if not has_arabic(o):
+        return bool(re.search(r"[^\W\d_]", o))
+    if len(o) > (8 if _CJK_RX.search(s) else 3) * len(s) + 80:
+        return True
+    return any(rx.search(o) and not ok.search(s) for rx, ok in _REPLY_NOT_TR)
+
+
 _ACTOR_CODE = re.compile(r"\\[nN]\[(\d+)\]")
 _NAMEBOX = re.compile(r"(\\n[cr]?<[^>\n]*>)")
 
@@ -620,6 +682,9 @@ def unwrap_emph(src):
 
 class Translator:
     local_short = True  # كلمات القوائم القصيرة للنموذج المحلي إن وُجد (_local_short). أثناء اللعب: False
+    patient = False  # التحسين في الخلفية: ينتظر الضغط المؤقت، ويتوقف إن تعذرت الخدمة بدل أن يمر على كل النصوص
+    halt = None  # سبب توقف خدمة الذكاء الاصطناعي (ai_error_kind)، أو None
+    _bad_run = 0  # دفعات متتالية لم ينجح منها شيء
 
     def __init__(self, provider="google", api_key="", model="", base_url="", source_lang="auto", notes="", glossary=None,
                  region="", expand=None):
@@ -790,7 +855,7 @@ class Translator:
                     if tr is None:  # نص طويل أو ضاعت وسومه: نترجم أجزاءه النصية فقط ونبقي الوسوم مكانها
                         tr = self._google_seg(masked, toks)
                     if tr is None:
-                        return src, None, "فُقد متغير/وسم أثناء الترجمة"
+                        return src, None, TOKEN_LOST
                     return src, tr, None
                 except RateLimited as e:
                     return src, None, str(e)
@@ -900,7 +965,7 @@ class Translator:
                         continue
                     tr = restore_tokens(outs[k], toks)
                     if tr is None:
-                        errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
+                        errors.append((src, TOKEN_LOST))
                     else:
                         result[src] = tr
                 tr_recent_add(stop, [(src, self._unglos(result[src])) for src, _, _ in batch if src in result])
@@ -990,6 +1055,7 @@ class Translator:
             lt = Translator("ollama", model=m, source_lang=self.source_lang, notes=self.notes,
                             glossary=list(self.glossary), expand=self.expand)
             lt._ready = True
+            lt.faithful = self.faithful
             res, _ = lt._translate_core(short, progress, stop)
             out = {k: lt._unglos(v) for k, v in res.items() if v and has_arabic(lt._unglos(v))}
             # النموذج الصغير يخترع أحياناً: جملة مكان الاسم، أو كلمة واحدة لنصين مختلفين (Ed و Jasper ← «أمي»،
@@ -1028,27 +1094,72 @@ class Translator:
         if self.kind == "deepl":
             return self._mt_all(items, self._deepl_call, 50, 25000, progress, stop)
         B = 10 if self.provider in ("ollama", "lmstudio", "custom") else 40
+        self.halt = None
         for b in range(0, len(items), B):
             if stop and stop.is_set():
                 break
             batch = items[b:b + B]
-            for attempt in range(3):
-                try:
-                    outs = self._llm([m for _, m, _ in batch])
-                    for (src, _, toks), o in zip(batch, outs):
-                        tr = restore_tokens(o, toks)
-                        if tr is None:
-                            errors.append((src, "فُقد متغير/وسم أثناء الترجمة"))
-                        else:
-                            result[src] = tr
-                    tr_recent_add(stop, [(src, self._unglos(result[src])) for src, _, _ in batch if src in result])
-                    break
-                except Exception as e:  # noqa
-                    if attempt == 2:
-                        errors.extend((src, str(e)) for src, _, _ in batch)
-                    time.sleep(2 * (attempt + 1))
+            if self.halt:
+                errors.extend((src, self._halt_msg) for src, _, _ in batch)
+                continue
+            got, errs, kind = self._ai_batch(batch, stop)
+            result.update(got)
+            errors.extend(errs)
+            tr_recent_add(stop, [(src, self._unglos(got[src])) for src, _, _ in batch if src in got])
+            if errs and not got and all(e == AI_REFUSED for _, e in errs) and len(batch) > 1:
+                kind = "refused"  # نموذج لا يقبل نصوص اللعبة كلها
+            self._bad_run = self._bad_run + 1 if kind else 0
+            if kind in AI_FATAL or (self.patient and (kind in ("rate", "net") or self._bad_run >= 2)):
+                self.halt, self._halt_msg = kind, errs[-1][1]
             if progress:
                 progress(min(b + B, len(items)), len(items))
         return result, errors
 
+    def _ai_try(self, batch, stop=None, first=True):
+        """طلب واحد للنموذج مع إعادة المحاولة. يعيد (الردود أو None، سبب الفشل، رسالته)."""
+        waits = {"rate": (5, 20, 40) if self.patient else (2, 4), "refused": (2,) if first and not self._bad_run else ()}
+        attempt = 0
+        while True:
+            try:
+                return self._llm([m for _, m, _ in batch]), None, ""
+            except Exception as e:  # noqa
+                kind, msg = ai_error_kind(e), str(e)
+            w = () if kind in AI_FATAL else waits.get(kind, (2, 4))
+            if attempt >= len(w) or (stop and stop.is_set()):
+                return None, kind, msg
+            for _ in range(w[attempt]):  # ثانية ثانية: الإيقاف لا ينتظر انتهاء المهلة
+                if not (stop and stop.is_set()):
+                    time.sleep(1)
+            attempt += 1
 
+    def _ai_batch(self, batch, stop=None):
+        """يترجم دفعة. رفضها النموذج كلها ← تُقسم حتى تُعزل الجملة السبب، فلا تخسر بقية الجمل
+        (إلا بعد دفعة لم ينجح منها شيء: لا نصرف الرصيد على نموذج يرفض كل شيء).
+        يعيد (الترجمات، الأخطاء، سبب الفشل أو None). الرد الذي ليس ترجمة لا يُعاد، بل يُسجَّل AI_REFUSED."""
+        result, errors, todo, budget = {}, [], [batch], 16
+        while todo:
+            part = todo.pop(0)
+            if stop and stop.is_set():
+                break
+            outs, kind, msg = self._ai_try(part, stop, part is batch)
+            if outs is None and kind != "refused":
+                errors.extend((src, msg) for p in [part] + todo for src, _, _ in p)
+                return result, errors, kind
+            if outs is None:
+                if len(part) > 1 and budget > 0 and not self._bad_run:
+                    budget -= 1
+                    h = len(part) // 2
+                    todo[:0] = [part[:h], part[h:]]
+                else:
+                    errors.extend((src, AI_REFUSED) for src, _, _ in part)
+                continue
+            for (src, masked, toks), o in zip(part, outs):
+                if ai_reply_bad(self._unglos(masked), self._unglos(o)):
+                    errors.append((src, AI_REFUSED))
+                    continue
+                tr = restore_tokens(o, toks)
+                if tr is None:
+                    errors.append((src, TOKEN_LOST))
+                else:
+                    result[src] = tr
+        return result, errors, None
