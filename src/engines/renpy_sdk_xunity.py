@@ -254,9 +254,9 @@ def _live_memory():
 
 def live_memory_add(new):
     """يضيف ترجمات إلى الذاكرة المشتركة live_memory.json دون أن يمحو ما فيها. الكتابة في ملف مؤقت ثم استبدال:
-    توقف في منتصفها لا يُتلف الذاكرة."""
+    توقف في منتصفها لا يُتلف الذاكرة. يعيد (الذاكرة كلها بعد الإضافة، بصمة ملفها)، أو None بلا جديد."""
     if not new:
-        return
+        return None
     p = os.path.join(CACHE_DIR, "live_memory.json")
     with _LIVE_LOCK:
         d = _live_memory()
@@ -274,6 +274,8 @@ def live_memory_add(new):
                 if i == 11:
                     raise
                 time.sleep(0.05)
+        st = os.stat(p)
+        return d, (st.st_mtime_ns, st.st_size)
 
 
 def unarabize(shown):

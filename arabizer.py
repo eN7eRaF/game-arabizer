@@ -48,6 +48,7 @@ PATCH_NOTES = [
         "صار البرنامج يجهّزها للترجمة أثناء اللعب",
         "DRAGON QUEST VII Reimagined: محركها معدّل، فكانت أداة الترجمة أثناء اللعب (UE4SS) تنهار عند فتحها. صارت تُضبط عليه",
         "إن انهارت أداة الترجمة أثناء اللعب داخل لعبة Unreal يعرف البرنامج ذلك ويوقفها لها، بدل أن تبدو الترجمة مفعّلة ولا تعمل",
+        "ألعاب Unreal بالترجمة أثناء اللعب: كل نص يظهر بالعربية فور ترجمته، ولا ينتظر بقية نصوص الشاشة. والبرنامج أخف أثناء اللعب",
         "لعبة Unreal توقفت فيها أداة الترجمة أثناء اللعب بإصدار أقدم: إعادة تعريبها تعيد الأداة فعلاً، وكانت تبقى موقوفة رغم رسالة النجاح",
         "ألعاب Unreal بالترجمة أثناء اللعب: الخط العربي يُضاف أيضاً حين تكون خطوط اللعبة مضغوطة ولا تُقرأ، فلا يبقى النص فارغاً",
     ]},
@@ -18200,11 +18201,36 @@ def ue_live_tsv_repair(tsv, keep=()):
         return n
 
 
+def _ue_live_job(live, s, mode, tsv, ready, asked):
+    """يترجم نصاً طلبته اللعبة ويكتبه في ar.tsv فور جهوزه: نص بطيء لا يؤخّر بقية الشاشة."""
+    try:
+        out = ue_live_translate(live, s, mode)
+    except Exception:  # noqa
+        out = None
+    try:
+        if out and out != s:
+            ready.append((s, out))
+            with _UE_TSV_LOCK:
+                done = []  # ما جهز معه يُكتب معه
+                while ready:
+                    done.append(ready.pop(0))
+                if done:
+                    now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
+                    rows = ["%s\t%s\n" % (_ue_esc(k), _ue_esc(v)) for k, v in done if k not in now]
+                    if rows:
+                        with open(tsv, "a", encoding="utf-8", newline="") as f:
+                            f.writelines(rows)
+    except OSError:
+        pass
+    finally:
+        asked.discard(s)
+
+
 def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(6)
-    offs, dirs, repaired, tables = {}, {}, set(), {}
+    pool = ThreadPoolExecutor(30)  # كدفعة LiveServer: الشاشة كلها في طلب واحد. الخيوط تنتظر فقط
+    offs, dirs, repaired, tables, jobs = {}, {}, set(), {}, {}
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -18245,25 +18271,12 @@ def ue_live_loop(live, stop=None):
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
                     except OSError:
                         pass
-                    todo = []
+                    ready, asked = jobs.setdefault(tsv, ([], set()))
                     for ln in chunk[:cut].decode("utf-8", "replace").split("\n"):
                         s = _ue_unesc(ln.rstrip("\r"))
-                        if s and s not in have and s not in todo and looks_translatable(s) and len(s) < 4000:
-                            todo.append(s)
-
-                    def one(s, mode=mode):
-                        try:
-                            return ue_live_translate(live, s, mode)
-                        except Exception:  # noqa
-                            return None
-                    done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]
-                    if done:
-                        with _UE_TSV_LOCK:
-                            now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
-                            rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in done if s not in now]
-                            if rows:
-                                with open(tsv, "a", encoding="utf-8", newline="") as f:
-                                    f.writelines(rows)
+                        if s and s not in have and s not in asked and looks_translatable(s) and len(s) < 4000:
+                            asked.add(s)
+                            pool.submit(_ue_live_job, live, s, mode, tsv, ready, asked)
         except Exception:  # noqa
             pass
         time.sleep(1.5)
@@ -21473,6 +21486,7 @@ class LiveServer:
         self.new = {}  # ما تُرجم هنا ولم يُحفظ بعد: نضيفه إلى الملف ولا نكتب نسختنا كلها فوقه
         self.mem_sig = None
         self.lock = threading.Lock()
+        self.reload_lock = threading.Lock()
         self.reload()
         self.count = 0
         self.httpd = None
@@ -21555,15 +21569,19 @@ class LiveServer:
                     ev.set()
 
     def reload(self):
-        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً."""
-        try:
-            st = os.stat(self.mem_path)
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return
-        if sig == self.mem_sig:
-            return
-        d = _live_memory()
+        """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً.
+        الملف كبير (17 م.ب عند المستخدم) وقراءته توقف بقية البرنامج: طلبات متزامنة تكفيها قراءة واحدة."""
+        with self.reload_lock:
+            try:
+                st = os.stat(self.mem_path)
+                sig = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return
+            if sig == self.mem_sig:
+                return
+            self._merge(_live_memory(), sig)
+
+    def _merge(self, d, sig):
         with self.lock:
             self.mem_sig = sig
             self.memory.update(d)
@@ -21678,7 +21696,10 @@ class LiveServer:
         with self.lock:
             new, self.new = self.new, {}
         try:
-            live_memory_add(new)
+            with self.reload_lock:
+                got = live_memory_add(new)
+                if got:
+                    self._merge(*got)  # حفظنا نحن: لا حاجة لقراءة الملف كله ثانية
         except Exception as ex:  # noqa
             print("live_memory:", ex)
             with self.lock:
@@ -37512,9 +37533,9 @@ def _live_memory():
 
 def live_memory_add(new):
     """يضيف ترجمات إلى الذاكرة المشتركة live_memory.json دون أن يمحو ما فيها. الكتابة في ملف مؤقت ثم استبدال:
-    توقف في منتصفها لا يُتلف الذاكرة."""
+    توقف في منتصفها لا يُتلف الذاكرة. يعيد (الذاكرة كلها بعد الإضافة، بصمة ملفها)، أو None بلا جديد."""
     if not new:
-        return
+        return None
     p = os.path.join(CACHE_DIR, "live_memory.json")
     with _LIVE_LOCK:
         d = _live_memory()
@@ -37532,6 +37553,8 @@ def live_memory_add(new):
                 if i == 11:
                     raise
                 time.sleep(0.05)
+        st = os.stat(p)
+        return d, (st.st_mtime_ns, st.st_size)
 
 
 def unarabize(shown):
@@ -66168,7 +66191,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 618), ('core/telemetry.py', 901), ('core/safe_archive.py', 1174), ('core/arabic_text.py', 1321), ('engines/formats_basic.py', 1802), ('engines/renpy_qsp_formats.py', 2326), ('engines/rgss_formats.py', 3066), ('engines/twine_tyrano_godot_formats.py', 4281), ('engines/more_engines.py', 4670), ('engines/web_story.py', 5475), ('engines/gamemaker.py', 5700), ('engines/system4.py', 6280), ('engines/electron_js.py', 6719), ('engines/pgmmv.py', 7205), ('translation/translator.py', 7545), ('engines/presets_detect.py', 8596), ('engines/html_unreal_wolf.py', 9120), ('engines/wolf_archive3.py', 10879), ('engines/godot_kirikiri.py', 11019), ('engines/artemis.py', 11877), ('engines/libgdx_java.py', 12203), ('platform/install_patches.py', 12890), ('engines/unity_infile.py', 14135), ('engines/fonts_live_hooks.py', 16126), ('engines/ue4ss_vtable_427.py', 18272), ('engines/ue4ss_compat.py', 18914), ('engines/ue_live_fonts.py', 19134), ('engines/ue_live_edit.py', 19392), ('engines/renpy_runtime.py', 19650), ('engines/renpy_web.py', 20736), ('translation/original_mode.py', 20840), ('translation/names_live_server.py', 21019), ('translation/controller.py', 21771), ('library/library.py', 22881), ('library/covers_sgdb.py', 23904), ('library/youtube.py', 25058), ('library/versions_discovery.py', 25200), ('library/stores.py', 25800), ('library/steam_agent.py', 27051), ('library/storage.py', 27326), ('library/downloads.py', 27518), ('library/steam_app.py', 28178), ('library/steamcmd.py', 28219), ('library/dl_engine.py', 28539), ('library/game_versions.py', 28974), ('library/shops.py', 29152), ('runners/wine_nwjs.py', 29729), ('runners/rpgm_plugin_names.py', 30735), ('runners/wine_packages.py', 30842), ('runners/graphics.py', 31330), ('runners/wine_base.py', 31499), ('runners/steam_windows.py', 31617), ('runners/steam_library.py', 32367), ('runners/steam_verify.py', 32482), ('runners/steam_session.py', 32558), ('runners/steam_quiet.py', 32840), ('runners/steam_exit.py', 32885), ('runners/steam_offline.py', 32967), ('runners/steam_cloud.py', 33043), ('runners/steam_settings.py', 33137), ('library/steam_profile.py', 33365), ('library/steam_local.py', 33546), ('library/install_options.py', 33702), ('library/steam_uninstall.py', 33922), ('runners/qsp_mkxp.py', 34014), ('runners/godot_runner.py', 35361), ('runners/love_nw_runner.py', 35503), ('runners/electron_runner.py', 35684), ('support/reports.py', 35850), ('support/fd_watch.py', 36665), ('launch/plan.py', 36753), ('launch/needs.py', 36977), ('launch/session.py', 37035), ('launch/profile.py', 37109), ('launch/fallback.py', 37222), ('engines/renpy_sdk_xunity.py', 37260), ('translation/arabize_game.py', 37710), ('screen/screen_core.py', 38205), ('ui/cli.py', 40426), ('ui/tk_gui.py', 40496), ('ui/design_tokens.py', 41061), ('ui/nav_map.py', 41110), ('ui/qt_config.py', 41141), ('ui/qt_start.py', 41691), ('ui/widgets_basic.py', 41880), ('ui/widgets_pages.py', 43963), ('ui/widgets_dl.py', 45879), ('ui/widgets_steam.py', 45971), ('bigscreen/big_shelf.py', 46129), ('ui/screen_overlay.py', 46447), ('ui/web_portal.py', 47306), ('ui/main_window.py', 47357), ('bigscreen/main_bigscreen.py', 47711), ('ui/main_library.py', 47853), ('ui/main_lib_owned.py', 48681), ('ui/main_game_page.py', 48725), ('ui/main_game_sections.py', 49406), ('ui/main_game_layouts.py', 49705), ('ui/main_game_settings.py', 49920), ('ui/main_game_quality.py', 50031), ('ui/main_operations.py', 50196), ('ui/main_downloads.py', 51563), ('ui/main_dl_library.py', 52277), ('ui/main_dl_app.py', 52460), ('ui/main_game_update.py', 52547), ('ui/main_play.py', 52800), ('ui/main_steam.py', 53776), ('ui/main_steam_settings.py', 53926), ('ui/main_steam_card.py', 54145), ('ui/main_steam_chat.py', 54539), ('ui/main_steam_exit.py', 54624), ('ui/main_steam_game.py', 54661), ('ui/launch_panel.py', 54981), ('ui/main_screen.py', 55070), ('update/main_update.py', 55751), ('ui/main_accounts_media.py', 55879), ('ui/main_stores.py', 56665), ('ui/main_shops.py', 57924), ('ui/main_shop_game.py', 58413), ('ui/install_dialog.py', 58592), ('ui/main_web.py', 58865), ('ui/main_pages.py', 59134), ('ui/main_dialogs.py', 60256), ('ui/main_settings_extra.py', 60302), ('ui/main_nav.py', 60866), ('ui/main_jobs.py', 61117), ('ui/main_editor.py', 61927), ('ui/main_shared.py', 62305), ('bigscreen/gamepad.py', 62620), ('ui/qt_run.py', 63848), ('update/runtime_update.py', 64030), ('update/web_helper.py', 64337), ('update/steam_chat.py', 64876), ('update/sync.py', 65064), ('library/shared_library.py', 65294), ('update/icons.py', 65710), ('update/launch.py', 66172)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 619), ('core/telemetry.py', 902), ('core/safe_archive.py', 1175), ('core/arabic_text.py', 1322), ('engines/formats_basic.py', 1803), ('engines/renpy_qsp_formats.py', 2327), ('engines/rgss_formats.py', 3067), ('engines/twine_tyrano_godot_formats.py', 4282), ('engines/more_engines.py', 4671), ('engines/web_story.py', 5476), ('engines/gamemaker.py', 5701), ('engines/system4.py', 6281), ('engines/electron_js.py', 6720), ('engines/pgmmv.py', 7206), ('translation/translator.py', 7546), ('engines/presets_detect.py', 8597), ('engines/html_unreal_wolf.py', 9121), ('engines/wolf_archive3.py', 10880), ('engines/godot_kirikiri.py', 11020), ('engines/artemis.py', 11878), ('engines/libgdx_java.py', 12204), ('platform/install_patches.py', 12891), ('engines/unity_infile.py', 14136), ('engines/fonts_live_hooks.py', 16127), ('engines/ue4ss_vtable_427.py', 18285), ('engines/ue4ss_compat.py', 18927), ('engines/ue_live_fonts.py', 19147), ('engines/ue_live_edit.py', 19405), ('engines/renpy_runtime.py', 19663), ('engines/renpy_web.py', 20749), ('translation/original_mode.py', 20853), ('translation/names_live_server.py', 21032), ('translation/controller.py', 21792), ('library/library.py', 22902), ('library/covers_sgdb.py', 23925), ('library/youtube.py', 25079), ('library/versions_discovery.py', 25221), ('library/stores.py', 25821), ('library/steam_agent.py', 27072), ('library/storage.py', 27347), ('library/downloads.py', 27539), ('library/steam_app.py', 28199), ('library/steamcmd.py', 28240), ('library/dl_engine.py', 28560), ('library/game_versions.py', 28995), ('library/shops.py', 29173), ('runners/wine_nwjs.py', 29750), ('runners/rpgm_plugin_names.py', 30756), ('runners/wine_packages.py', 30863), ('runners/graphics.py', 31351), ('runners/wine_base.py', 31520), ('runners/steam_windows.py', 31638), ('runners/steam_library.py', 32388), ('runners/steam_verify.py', 32503), ('runners/steam_session.py', 32579), ('runners/steam_quiet.py', 32861), ('runners/steam_exit.py', 32906), ('runners/steam_offline.py', 32988), ('runners/steam_cloud.py', 33064), ('runners/steam_settings.py', 33158), ('library/steam_profile.py', 33386), ('library/steam_local.py', 33567), ('library/install_options.py', 33723), ('library/steam_uninstall.py', 33943), ('runners/qsp_mkxp.py', 34035), ('runners/godot_runner.py', 35382), ('runners/love_nw_runner.py', 35524), ('runners/electron_runner.py', 35705), ('support/reports.py', 35871), ('support/fd_watch.py', 36686), ('launch/plan.py', 36774), ('launch/needs.py', 36998), ('launch/session.py', 37056), ('launch/profile.py', 37130), ('launch/fallback.py', 37243), ('engines/renpy_sdk_xunity.py', 37281), ('translation/arabize_game.py', 37733), ('screen/screen_core.py', 38228), ('ui/cli.py', 40449), ('ui/tk_gui.py', 40519), ('ui/design_tokens.py', 41084), ('ui/nav_map.py', 41133), ('ui/qt_config.py', 41164), ('ui/qt_start.py', 41714), ('ui/widgets_basic.py', 41903), ('ui/widgets_pages.py', 43986), ('ui/widgets_dl.py', 45902), ('ui/widgets_steam.py', 45994), ('bigscreen/big_shelf.py', 46152), ('ui/screen_overlay.py', 46470), ('ui/web_portal.py', 47329), ('ui/main_window.py', 47380), ('bigscreen/main_bigscreen.py', 47734), ('ui/main_library.py', 47876), ('ui/main_lib_owned.py', 48704), ('ui/main_game_page.py', 48748), ('ui/main_game_sections.py', 49429), ('ui/main_game_layouts.py', 49728), ('ui/main_game_settings.py', 49943), ('ui/main_game_quality.py', 50054), ('ui/main_operations.py', 50219), ('ui/main_downloads.py', 51586), ('ui/main_dl_library.py', 52300), ('ui/main_dl_app.py', 52483), ('ui/main_game_update.py', 52570), ('ui/main_play.py', 52823), ('ui/main_steam.py', 53799), ('ui/main_steam_settings.py', 53949), ('ui/main_steam_card.py', 54168), ('ui/main_steam_chat.py', 54562), ('ui/main_steam_exit.py', 54647), ('ui/main_steam_game.py', 54684), ('ui/launch_panel.py', 55004), ('ui/main_screen.py', 55093), ('update/main_update.py', 55774), ('ui/main_accounts_media.py', 55902), ('ui/main_stores.py', 56688), ('ui/main_shops.py', 57947), ('ui/main_shop_game.py', 58436), ('ui/install_dialog.py', 58615), ('ui/main_web.py', 58888), ('ui/main_pages.py', 59157), ('ui/main_dialogs.py', 60279), ('ui/main_settings_extra.py', 60325), ('ui/main_nav.py', 60889), ('ui/main_jobs.py', 61140), ('ui/main_editor.py', 61950), ('ui/main_shared.py', 62328), ('bigscreen/gamepad.py', 62643), ('ui/qt_run.py', 63871), ('update/runtime_update.py', 64053), ('update/web_helper.py', 64360), ('update/steam_chat.py', 64899), ('update/sync.py', 65087), ('library/shared_library.py', 65317), ('update/icons.py', 65733), ('update/launch.py', 66195)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

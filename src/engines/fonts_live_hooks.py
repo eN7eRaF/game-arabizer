@@ -2076,11 +2076,36 @@ def ue_live_tsv_repair(tsv, keep=()):
         return n
 
 
+def _ue_live_job(live, s, mode, tsv, ready, asked):
+    """يترجم نصاً طلبته اللعبة ويكتبه في ar.tsv فور جهوزه: نص بطيء لا يؤخّر بقية الشاشة."""
+    try:
+        out = ue_live_translate(live, s, mode)
+    except Exception:  # noqa
+        out = None
+    try:
+        if out and out != s:
+            ready.append((s, out))
+            with _UE_TSV_LOCK:
+                done = []  # ما جهز معه يُكتب معه
+                while ready:
+                    done.append(ready.pop(0))
+                if done:
+                    now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
+                    rows = ["%s\t%s\n" % (_ue_esc(k), _ue_esc(v)) for k, v in done if k not in now]
+                    if rows:
+                        with open(tsv, "a", encoding="utf-8", newline="") as f:
+                            f.writelines(rows)
+    except OSError:
+        pass
+    finally:
+        asked.discard(s)
+
+
 def ue_live_loop(live, stop=None):
     """جسر Unreal: يقرأ missing.txt من إضافة ArabizerLive، يترجم عبر LiveServer، ويضيف النتائج إلى ar.tsv."""
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(6)
-    offs, dirs, repaired, tables = {}, {}, set(), {}
+    pool = ThreadPoolExecutor(30)  # كدفعة LiveServer: الشاشة كلها في طلب واحد. الخيوط تنتظر فقط
+    offs, dirs, repaired, tables, jobs = {}, {}, set(), {}, {}
     while not (stop and stop.is_set()):
         try:
             for g in lib_load():
@@ -2121,25 +2146,12 @@ def ue_live_loop(live, stop=None):
                             have = {_ue_unesc(ln.split("\t", 1)[0]) for ln in f}
                     except OSError:
                         pass
-                    todo = []
+                    ready, asked = jobs.setdefault(tsv, ([], set()))
                     for ln in chunk[:cut].decode("utf-8", "replace").split("\n"):
                         s = _ue_unesc(ln.rstrip("\r"))
-                        if s and s not in have and s not in todo and looks_translatable(s) and len(s) < 4000:
-                            todo.append(s)
-
-                    def one(s, mode=mode):
-                        try:
-                            return ue_live_translate(live, s, mode)
-                        except Exception:  # noqa
-                            return None
-                    done = [(s, out) for s, out in zip(todo, pool.map(one, todo)) if out and out != s]
-                    if done:
-                        with _UE_TSV_LOCK:
-                            now = {k for k, _ in _ue_tsv_rows(tsv)}  # المحرر قد حفظ نصاً منها أثناء الترجمة: كلمته تبقى
-                            rows = ["%s\t%s\n" % (_ue_esc(s), _ue_esc(out)) for s, out in done if s not in now]
-                            if rows:
-                                with open(tsv, "a", encoding="utf-8", newline="") as f:
-                                    f.writelines(rows)
+                        if s and s not in have and s not in asked and looks_translatable(s) and len(s) < 4000:
+                            asked.add(s)
+                            pool.submit(_ue_live_job, live, s, mode, tsv, ready, asked)
         except Exception:  # noqa
             pass
         time.sleep(1.5)

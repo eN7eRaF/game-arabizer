@@ -6294,6 +6294,87 @@ class UnrealTextOutOfReach(unittest.TestCase):
         self.assertEqual(kicked, [(root, md)])
 
 
+class UeLiveFirstScreen(unittest.TestCase):
+    """DRAGON QUEST VII على جهاز المستخدم: أول شاشة انتظرت نحو 3 دقائق وترجماتها جاهزة، وواجهة البرنامج تتجمّد أثناءها."""
+
+    def test_ready_translations_do_not_wait_for_the_slowest(self):
+        root = os.path.join(HOME, "ue-first-screen")
+        md = os.path.join(root, "Mods", "ArabizerLive")
+        os.makedirs(md, exist_ok=True)
+        self.addCleanup(shutil.rmtree, root, True)
+        miss, tsv = os.path.join(md, "missing.txt"), os.path.join(md, "ar.tsv")
+        first = ["Menu line number %s" % w for w in ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                                                    "ten", "eleven", "twelve")]
+        _write(miss, "".join(s + "\n" for s in first))
+        slow, together, stop, asked = threading.Event(), threading.Barrier(len(first)), threading.Event(), []
+
+        def translate(live, s, mode):
+            asked.append(s)
+            if s in first:
+                together.wait(10)  # الشاشة كلها تُطلب معاً، فيجمعها الخادم في طلب واحد
+            if s == first[0]:
+                slow.wait(20)
+            return "ترجمة " + s
+
+        def rows():
+            return {k for k, _ in APP._ue_tsv_rows(tsv)}
+
+        def until(want):
+            end = time.time() + 8
+            while time.time() < end and not want <= rows():
+                time.sleep(0.05)
+            return rows()
+        with mock.patch.object(APP, "lib_load", lambda: [{"path": root, "engine": "unreal"}]), \
+                mock.patch.object(APP, "live_tr_on", lambda r: True), \
+                mock.patch.object(APP, "ue_live_mod_dirs", lambda r: [md]), \
+                mock.patch.object(APP, "ue_needs_font_pak", lambda r: False), \
+                mock.patch.object(APP, "ue_live_tables_step", lambda *a: None), \
+                mock.patch.object(APP, "ue_live_counts", lambda *a: None), \
+                mock.patch.object(APP, "ue_live_translate", translate):
+            th = threading.Thread(target=APP.ue_live_loop, args=(None, stop), daemon=True)
+            th.start()
+            try:
+                self.assertEqual(until(set(first[1:])), set(first[1:]))
+                with open(miss, "a", encoding="utf-8") as f:  # اللاعب فتح شاشة أخرى، والنص نفسه طُلب ثانية
+                    f.write("Another screen\n%s\n" % first[0])
+                self.assertIn("Another screen", until({"Another screen"}))
+                slow.set()
+                self.assertIn(first[0], until({first[0]}))
+            finally:
+                slow.set()
+                stop.set()
+                th.join(10)
+        self.assertEqual(sorted(asked), sorted(first + ["Another screen"]))  # كل نص مرة واحدة
+        self.assertEqual(len(APP._ue_tsv_rows(tsv)), len(first) + 1)
+
+    def test_own_save_does_not_read_the_whole_memory_again(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cache = mock.patch.object(APP, "CACHE_DIR", tmp)
+        cache.start()
+        self.addCleanup(cache.stop)
+        srv = APP.LiveServer(lambda: None)
+        real, reads = APP._live_memory, []
+
+        def counted():
+            reads.append(1)
+            return real()
+        with mock.patch.object(APP, "_live_memory", counted):
+            srv.memory["Own line"] = srv.new["Own line"] = "سطر"
+            srv.save()
+            n = len(reads)
+            srv.reload()
+            self.assertEqual(len(reads), n)
+            APP.live_memory_add({"Other window line": "سطر آخر"})  # كتبه غيره: يُقرأ
+            n = len(reads)
+            ts = [threading.Thread(target=srv.reload) for _ in range(6)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            self.assertEqual(len(reads), n + 1)  # ستة طلبات معاً: قراءة واحدة
+        self.assertEqual(srv.memory["Other window line"], "سطر آخر")
+        self.assertEqual(real()["Own line"], "سطر")
+
+
 class GtaDefinitive(unittest.TestCase):
     """GTA الثلاثية DE: القوائم بنص معكوس مشكّل مسبقاً والحوارات كما هي، وخطوط اللعبة تُضاف لها العربية."""
 
