@@ -220,8 +220,25 @@ def tel_game_problem(kind, game, engine=None, detail="", extra=None):
                            extra=extra or {}, fingerprint="game:%s:%s:%s" % (kind, engine or "", game))
 
 
+def log_hung(log_text):
+    """هل انتهت الجلسة والواجهة متجمّدة؟ (ui_hang_arm كتب مكان التوقف ولم ترجع الواجهة بعده ولم يُغلق البرنامج طبيعياً)."""
+    i = log_text.rfind("Timeout (")
+    return i >= 0 and "HANG_END" not in log_text[i:] and "CLEAN_EXIT" not in log_text
+
+
+def tel_hang_title(log_text):
+    """خيط الواجهة آخر خيط يكتبه faulthandler، وأول سطر فيه مكان توقفه."""
+    main = log_text[log_text.rfind("Timeout ("):].rsplit("\nThread 0x", 1)[-1]
+    fn = re.search(r'File "[^"]*", line \d+ in ([^\n]+)', main)
+    return "تجمّد في الجلسة السابقة%s" % ((" (في %s)" % fn.group(1).strip()) if fn else "")
+
+
 def tel_report_prev_crash(log_text):
-    """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ): نرسل أهم سطر منه."""
+    """session.log من جلسة انتهت بانهيار (Fatal Python error / Segmentation / خطأ) أو بتجمّد دائم: نرسل أهم سطر منه."""
+    if log_text and "Fatal Python error" not in log_text and log_hung(log_text):
+        head = tel_hang_title(log_text)
+        return tel_capture_msg(head, level="fatal", tags={"kind": "hang"},
+                               extra={"session_log": log_text[log_text.rfind("Timeout ("):][:6000]}, fingerprint=head)
     if not log_text or "Fatal Python error" not in log_text:
         # خطأ عادي (Traceback) في جلسة أُغلقت بلا CLEAN_EXIT وصلنا وقت حدوثه: لا نعيده كانهيار (Sentry APP-2)
         return False

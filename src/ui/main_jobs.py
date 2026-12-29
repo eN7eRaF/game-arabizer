@@ -380,16 +380,23 @@ def new_versions_bg(self, force=False):
 
 def _game_updates_found(self, hits):
     self._gupd_busy = False
+    seen = self.__dict__.setdefault("_gupd_seen", {})  # اللعبة ← التحديث الذي عولج: الفحص يتكرر كل 20 دقيقة، والبصمة لا
+    changed = False                                    # تتجدد إلا بعد تعريب ناجح
     for p, r in hits:
-        if p in self.running or p == getattr(self, "job_root", None) or p in self.jq:
+        if p in self.running or p == getattr(self, "job_root", None) or p in self.jq or seen.get(p) == r["newest"]:
             continue
+        seen[p] = r["newest"]
+        changed = True
         game_update_adopt(p, r["files"])
         lib_set(p, outdated=time.time())
-        self.statusBar().showMessage("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…"
-                                     % (lib_get(p) or {}).get("name", game_name(p)), 10000)
-        if cfg.get("auto_rearabize", True) is not False:
+        auto = cfg.get("auto_rearabize", True) is not False
+        self.statusBar().showMessage(
+            ("⟳ «%s» تحدّثت — أعيد تعريبها من الذاكرة (الجديد فقط يُترجم)…" if auto else
+             "⟳ «%s» تحدّثت بعد تعريبها. أعد تعريبها من صفحتها (الجديد فقط يُترجم).")
+            % (lib_get(p) or {}).get("name", game_name(p)), 10000)
+        if auto:
             self.start_job(p, batch_label="⟳ تحديث: ")
-    if hits:
+    if changed:
         self.refresh_library()
 
 def start_job(self, folder, batch_label="", from_queue=False):

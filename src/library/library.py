@@ -420,10 +420,10 @@ def _fp_stat(path):
 
 
 def _fp_ours(rel):
-    """ملف من إضافاتنا التي تكتب وهي تعمل مع اللعبة (BepInEx في Unity، ArabizerLive في Unreal): ليس من ملفات اللعبة،
-    وتغيّره ليس تحديثاً لها."""
+    """ملف وضعناه نحن: إضافة تكتب وهي تعمل مع اللعبة (BepInEx، ArabizerLive)، أو ملف نحدّثه مع كل إصدار من البرنامج
+    (zz_arabizer.rpy، arabizer_ar.json، الخطوط). ليس من ملفات اللعبة، وتغيّره ليس تحديثاً لها."""
     parts = rel.replace("\\", "/").split("/")
-    return parts[0] == "BepInEx" or UE_LIVE_MOD in parts
+    return parts[0] == "BepInEx" or UE_LIVE_MOD in parts or "arabizer" in parts[-1].lower()
 
 
 def update_fp_save(root):
@@ -457,7 +457,7 @@ def update_fp_save(root):
         for fn in fns:
             n += 1
             rel = os.path.relpath(os.path.join(dp, fn), root)
-            if rel in files or _fp_ours(rel) or "arabizer" in fn.lower() or fn.lower().endswith(skip_ext) or fn == "package.json" \
+            if rel in files or _fp_ours(rel) or fn.lower().endswith(skip_ext) or fn == "package.json" \
                     or fn.lower().startswith(("persistent", "output_log", "player")):
                 continue
             st = _fp_stat(os.path.join(dp, fn))
@@ -474,7 +474,7 @@ def update_fp_save(root):
 
 
 def game_update_check(root):
-    """هل تغيّرت ملفات اللعبة منذ آخر تعريب؟ يعيد None أو {"files": [...], "sig": bool, "fresh": bool}."""
+    """هل تغيّرت ملفات اللعبة منذ آخر تعريب؟ يعيد None أو {"files": [...], "sig": bool, "fresh": bool, "newest": وقت آخر تغيير}."""
     root = os.path.abspath(root)
     try:
         fp = json.load(open(os.path.join(root, BACKUP_DIR, FP_NAME), encoding="utf-8"))
@@ -499,7 +499,7 @@ def game_update_check(root):
     if not changed and not sig:
         return None
     # ملفات تغيّرت للتو: ربما التحديث ما زال جارياً — ننتظر
-    return {"files": changed, "sig": sig, "fresh": time.time() - newest < 120}
+    return {"files": changed, "sig": sig, "fresh": time.time() - newest < 120, "newest": newest}
 
 
 def game_update_adopt(root, changed, log=print):

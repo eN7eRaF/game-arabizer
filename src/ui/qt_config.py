@@ -351,7 +351,8 @@ def qss(theme, accent=None):
     QFrame#playPill { background: %(panel2)s; border: 1px solid %(border2)s; border-radius: 16px; }
     QLabel#setGroup { font-size: 13px; font-weight: 600; color: %(muted)s; }
     QLabel#dlgError { color: %(bad)s; font-size: 13px; }
-    QMessageBox QLabel#qt_msgbox_label { font-size: 14px; font-weight: 500; min-width: 320px; }
+    QMessageBox QLabel#qt_msgbox_label { font-size: 14px; font-weight: 500; }
+    QMessageBox QDialogButtonBox { min-width: 370px; }
     QMessageBox QLabel#qt_msgbox_informativelabel { font-size: 13px; color: %(muted)s; }
     QLabel[tone="ok"] { color: %(ok)s; }
     QLabel[tone="bad"] { color: %(bad)s; }

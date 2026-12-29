@@ -56,6 +56,7 @@ runners/steam_library.py
 runners/steam_verify.py
 runners/steam_session.py
 runners/steam_offline.py
+runners/steam_cloud.py
 library/steam_profile.py
 library/steam_local.py
 library/install_options.py

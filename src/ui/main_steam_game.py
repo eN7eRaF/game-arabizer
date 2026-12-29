@@ -129,6 +129,71 @@ def dlc_ui(self, p):
     return d
 
 
+def cloud_conflict_ui(self, p, then):
+    """حفظ اللعبة تغيّر على هذا الجهاز وعلى جهاز آخر: يختار اللاعب أيهما يبقى، ثم then() (التشغيل من جديد)."""
+    e = lib_get(p) or {}
+    name, appid = e.get("name") or game_name(p), str(e.get("appid") or "")
+    files = steam_cloud_conflicts(appid)
+    here, cloud = max([x[1] for x in files] or [0]), max([x[2] for x in files] or [0])
+    d = self.cloud_dlg = QtWidgets.QDialog(self)
+    d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    d.setWindowTitle("أي حفظ يبقى؟")
+    d.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    d.setFixedWidth(560)
+    v = QtWidgets.QVBoxLayout(d)
+    v.setContentsMargins(28, 24, 28, 24)
+    v.setSpacing(DS_SPACE[4])
+    v.addWidget(ar_label("أي حفظ يبقى؟", "cardTitle", True))
+    v.addWidget(ar_label("تغيّر حفظ \u2068%s\u2069 على هذا الجهاز وعلى جهاز آخر، ولا يمكن الجمع بينهما." % name, "muted", True))
+    d.pick = {}
+
+    def choose(keep):
+        d.accept()
+        got = []
+
+        def ok():
+            self.toast("نُسخ حفظ هذا الجهاز احتياطياً", "إن احتجته: افتح المجلد.", tone="info",
+                       actions=[("افتح المجلد", lambda: self.open_folder(got[0]))])
+            then()
+        self.install_runtime_ui(lambda _pr, _st: got.append(steam_cloud_resolve(appid, p, keep)), "الحفظ السحابي",
+                                "⏳ أنسخ حفظك احتياطياً…", ok, title="الحفظ السحابي")
+    for keep, title, t, note in (
+            ("here", "حفظ هذا الجهاز", here, "يُرفع إلى السحابة ويستبدل ما فيها"),
+            ("cloud", "حفظ السحابة", cloud, "ينزل إلى هذا الجهاز ويستبدل ما فيه")):
+        c = QtWidgets.QFrame()
+        c.setObjectName("bigCard")
+        h = QtWidgets.QHBoxLayout(c)
+        h.setContentsMargins(16, 14, 16, 14)
+        h.setSpacing(DS_SPACE[3])
+        tv = QtWidgets.QVBoxLayout()
+        tv.setSpacing(4)
+        newest = " (الأحدث)" if t and t == max(here, cloud) and here != cloud else ""
+        tv.addWidget(ar_label(title + newest, "acctName"))
+        tv.addWidget(ar_label("%s، %s" % (fmt_ago(t), time.strftime("\u2068%Y-%m-%d %H:%M\u2069", time.localtime(t)))
+                              if t else "وقته غير معروف", "acctSub", True))
+        tv.addWidget(ar_label(note, "acctSub", True))
+        h.addLayout(tv, 1)
+        b = d.pick[keep] = button("أبقِ هذا", "pillBtn", lambda keep=keep: choose(keep))
+        b.setAccessibleName("أبقِ " + title)
+        b.setAutoDefault(False)  # الاختيار يستبدل حفظاً: لا يقع بضغطة Enter
+        h.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+        v.addWidget(c)
+    v.addWidget(ar_label("ينسخ البرنامج حفظ هذا الجهاز احتياطياً قبل أي تغيير. أما حفظ السحابة فلا يُسترجع إن استبدلته.",
+                         "muted", True))
+    row = QtWidgets.QHBoxLayout()
+    row.addStretch(1)
+    later = button("لاحقاً", "pillBtn", d.reject, "لا يتغير شيء، ولا تبدأ اللعبة")
+    later.setDefault(True)
+    row.addWidget(later)
+    v.addLayout(row)
+    v.activate()
+    d.setFixedHeight(max(v.totalHeightForWidth(d.width()), v.totalMinimumSize().height()))
+    d.setWindowModality(Qt.WindowModality.WindowModal)
+    d.show()
+    later.setFocus()
+    return d
+
+
 def ach_block(self, e):
     """بطاقة الإنجازات: كم فُتح منها، وآخر ما فُتح، وزر القائمة. None إن لم تكن للعبة إنجازات محفوظة عند ستيم."""
     if not (e.get("appid") and e.get("steamcmd") and steamwin_installed()):

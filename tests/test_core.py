@@ -3183,6 +3183,30 @@ class ScreenRegions(unittest.TestCase):
 class UiFreezeWatch(unittest.TestCase):
     """ستيم دك: «بمجرد ما أفتح البرنامج شوي يتجمد». المراقب يسجّل مكان توقف الواجهة (يدخل التقرير)."""
 
+    def test_hang_that_never_returns_is_recorded(self):
+        """جهاز المستخدم (5.166.0): تجمّد كامل لم يرجع، والمراقب نفسه توقف لأن خيطاً يمسك قفل بايثون. faulthandler يكتب بلا القفل."""
+        code = ("import re, sys, importlib.util as u; s = u.spec_from_file_location('ar', %r); m = u.module_from_spec(s); "
+                "s.loader.exec_module(m); f = open(sys.argv[1], 'w', buffering=1); m._setup_crash_log.f = f\n"
+                "f.write('Game Arabizer 9.9.9\\n')\n"
+                "import ctypes, time\n"
+                "def stuck_for_test(t): (ctypes.PyDLL('msvcrt')._sleep(int(t * 1000)) if sys.platform == 'win32' "
+                "else ctypes.PyDLL(None).usleep(int(t * 1e6)))\n"  # PyDLL لا يترك قفل بايثون
+                "m.ui_hang_arm(0.5); stuck_for_test(0.9)\n"
+                "if sys.argv[2] == 'back': time.sleep(0.2); m.ui_hang_arm(0.5)\n"
+                "import os; os._exit(0)\n" % os.path.join(H.REPO, "arabizer.py"))
+        for how, hung in (("stuck", True), ("back", False)):
+            p = os.path.join(HOME, "hang-%s.log" % how)
+            subprocess.run([sys.executable, "-c", code, p, how], check=True, timeout=120)
+            log = _read(p)
+            self.assertIn("stuck_for_test", log)
+            self.assertEqual(APP.log_hung(log), hung, log[-800:])
+            sent = []
+            with mock.patch.object(APP, "tel_capture_msg", lambda t, **k: sent.append((t, k["tags"])) or True):
+                APP.tel_report_prev_crash(log)
+            self.assertEqual(len(sent), int(hung))
+        self.assertIn("تجمّد", APP.tel_hang_title(_read(os.path.join(HOME, "hang-stuck.log"))))
+        self.assertFalse(APP.log_hung("Timeout (0:00:08)!\n...\nCLEAN_EXIT\n"))
+
     def test_logs_stack_of_stuck_thread(self):
         tmp = tempfile.mkdtemp(prefix="frz-")
         try:
@@ -5274,6 +5298,29 @@ class UnityMemoryKept(unittest.TestCase):
         self.assertIsNone(APP.game_update_check(g))
         _write(os.path.join(g, "game.bin"), "real update")
         self.assertTrue(APP.game_update_check(g)["sig"])
+
+    def test_our_rewritten_files_are_not_an_update(self):
+        """جهاز المستخدم (5.166.0، Seeds of Chaos): كل إصدار جديد يحدّث zz_arabizer.rpy وarabizer_ar.json داخل اللعبة، فظنّها
+        البرنامج «تحدّثت»: رسالة وإعادة بناء المكتبة كل 20 دقيقة."""
+        g = os.path.join(HOME, "FpRenpyGame")
+        self.addCleanup(shutil.rmtree, g, True)
+        ours = [os.path.join("game", n) for n in ("zz_arabizer.rpy", "arabizer_ar.json", "arabizer_font.ttf")]
+        for rel in ours + [os.path.join("game", "scripts.rpa")]:
+            os.makedirs(os.path.dirname(os.path.join(g, rel)), exist_ok=True)
+            _write(os.path.join(g, rel), "1")
+        b = os.path.join(g, APP.BACKUP_DIR)
+        os.makedirs(b, exist_ok=True)
+        _write(os.path.join(b, "installed.json"), json.dumps(ours))
+        APP.update_fp_save(g)
+        fp = json.load(open(os.path.join(b, APP.FP_NAME), encoding="utf-8"))
+        self.assertEqual(fp["files"], {})
+        fp["files"] = {rel: [1, 1] for rel in ours}  # بصمة كتبها إصدار سابق
+        _write(os.path.join(b, APP.FP_NAME), json.dumps(fp))
+        self.assertIsNone(APP.game_update_check(g))
+        _write(os.path.join(g, "game", "scripts.rpa"), "real update")
+        os.utime(os.path.join(g, "game", "scripts.rpa"), (1000, 1000))
+        r = APP.game_update_check(g)
+        self.assertEqual((r["sig"], r["newest"]), (True, 1000))
 
     def test_live_mod_files_are_not_an_update(self):
         """جهاز المستخدم (5.156.0، DRAGON QUEST III): «اللعبة تحدّثت… أعيد تعريبها؟» عند كل «العب». إضافتنا في Unreal
@@ -9685,6 +9732,92 @@ class SteamOffline(unittest.TestCase):
             self.assertEqual(APP.steamwin_session()[0], "offline_mode")
             self.assertTrue(APP.steamwin_reconnect())
         self.assertEqual(self.shut, ["all"])  # بعده تُعدَّل مكتبة ستيم: ينتظر كل بيئته
+
+
+class SteamCloudChoice(unittest.TestCase):
+    """تعارض الحفظ السحابي: نصوص ستيم وسجله كما ظهرا على جهاز المستخدم مع Digimon Survive ‎(2026-12-28)‎."""
+    F = "©BANDAI NAMCO Entertainment Inc_/DIGIMON SURVIVE/Savedata/177858011/ListSave000%d.dat"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.run = [False]
+        steam = os.path.join(self.dir, "drive_c", "Steam")
+        for n, v in (("steamwin_prefix", lambda: self.dir), ("steamwin_dir", lambda: steam),
+                     ("steamwin_logged_in", lambda: "76561198138123739"), ("steamwin_running", lambda: self.run[0]),
+                     ("CACHE_DIR", os.path.join(self.dir, "cache"))):
+            m = mock.patch.object(APP, n, v)
+            m.start()
+            self.addCleanup(m.stop)
+        os.makedirs(os.path.join(self.dir, "drive_c", "users", "Public"))
+        self.low = os.path.join(self.dir, "drive_c", "users", "me", "AppData", "LocalLow")
+        self.vdf = os.path.join(steam, "userdata", "177858011", "871980", "remotecache.vdf")
+        os.makedirs(os.path.dirname(self.vdf))
+        ent = lambda st, loc, rem: {"root": "12", "size": "3", "localtime": loc, "time": loc, "remotetime": rem,  # noqa: E731
+                                    "sha": "77", "syncstate": st, "persiststate": "0"}
+        self.data = {"871980": {"ChangeNumber": "0", "OSType": "0", self.F % 2: ent("4", "1798488475", "1798488197"),
+                                self.F % 3: ent("1", "1746094333", "1746094332")}}
+        open(self.vdf, "w", encoding="utf-8").write(APP.vdf_dump(self.data))
+        for i in (2, 3):
+            p = os.path.join(self.low, *(self.F % i).split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w").write("s%d" % i)
+
+    def now(self):
+        return APP.vdf_load(open(self.vdf, encoding="utf-8").read())["871980"]
+
+    def test_conflict_files_and_times(self):
+        self.assertEqual(APP.steam_cloud_conflicts("871980"), [(self.F % 2, 1798488475, 1798488197)])
+        self.assertEqual(APP.steam_cloud_conflicts("55"), [])
+
+    def test_choice_backs_up_and_touches_only_the_conflict(self):
+        # ستيم يقرر من الوقتين لا من syncstate: وقت الجهاز ≠ وقت الملف ← «تعديل جديد»، ووقت السحابة ≠ وقتها هناك ← «نسخة
+        # أحدث هناك». أحدهما وحده يحسم، وكلاهما معاً تعارض من جديد
+        for keep, want in (("here", {"syncstate": "1", "localtime": "1", "time": "1", "remotetime": "1798488197", "sha": "77"}),
+                           ("cloud", {"syncstate": "1", "localtime": "1798488475", "time": "1798488475", "remotetime": "1",
+                                      "sha": "77"})):
+            open(self.vdf, "w", encoding="utf-8").write(APP.vdf_dump(self.data))
+            out = APP.steam_cloud_resolve("871980", "/g", keep)
+            got = self.now()
+            self.assertEqual({k: got[self.F % 2][k] for k in want}, want)
+            self.assertEqual(got[self.F % 3], self.data["871980"][self.F % 3])
+            for i in (2, 3):  # النسخة كاملة، والحفظ نفسه لم يُلمس
+                self.assertEqual(open(os.path.join(out, "12", *(self.F % i).split("/"))).read(), "s%d" % i)
+                self.assertEqual(open(os.path.join(self.low, *(self.F % i).split("/"))).read(), "s%d" % i)
+
+    def test_refuses_what_it_cannot_protect(self):
+        before = open(self.vdf, encoding="utf-8").read()
+        self.run[0] = True
+        self.assertRaises(RuntimeError, APP.steam_cloud_resolve, "871980", "/g", "cloud")
+        self.run[0] = False
+        self.assertEqual(open(self.vdf, encoding="utf-8").read(), before)
+        self.data["871980"][self.F % 2]["root"] = "99"  # مجلد لا نعرفه
+        open(self.vdf, "w", encoding="utf-8").write(APP.vdf_dump(self.data))
+        self.assertRaises(RuntimeError, APP.steam_cloud_resolve, "871980", "/g", "cloud")
+        self.assertEqual(self.now()[self.F % 2]["syncstate"], "4")
+
+    def test_launch_stops_at_the_question(self):
+        act = "[2026-12-28 23:08:33] GameAction [AppID 871980, ActionID 1] : LaunchApp "
+        heard = 'ExecCommandLine: ""steam.exe" -silent -applaunch 871980"\n' + act + 'changed task to SynchronizingCloud with ""\n'
+        ask = act + 'waiting for user response to SynchronizingCloud "%s"\n'
+        pr = APP.steam_launch_progress
+        self.assertEqual(pr(heard, "871980"), ("task", "SynchronizingCloud"))
+        self.assertEqual(pr(heard + ask % "cloudconflict", "871980"), ("cloud", "cloudconflict"))
+        self.assertEqual(pr(heard + ask % "cloudconflict" + act + 'changed task to CreatingProcess with ""\n', "871980"),
+                         ("task", "CreatingProcess"))  # أُجيب في نافذة ستيم
+        for detail, exc, words in (("cloudconflict", APP.SteamCloudConflict, ""), ("syncfailed", RuntimeError, "بلا اتصال"),
+                                   ("pendingcloudsessions", RuntimeError, "جهاز آخر")):
+            stopped = []
+            with mock.patch.object(APP, "steamwin_registered", lambda a: True), \
+                    mock.patch.object(APP, "steamwin_start", lambda *a: "P"), \
+                    mock.patch.object(APP, "steam_offline_reason", lambda e: ""), \
+                    mock.patch.object(APP, "steamwin_reconnect", lambda: False), \
+                    mock.patch.object(APP, "steamwin_stop_client", lambda: stopped.append(1)), \
+                    mock.patch.object(APP, "_steamwin_log_read", lambda *a, **k: heard + ask % detail):
+                with self.assertRaises(exc) as c:
+                    APP.steamwin_launch("/g", "871980")
+            self.assertIn(words, str(c.exception))
+            self.assertEqual((stopped, detail == "cloudconflict"), ([1], isinstance(c.exception, APP.SteamCloudConflict)))
 
 
 class GameVersionsUpdate(unittest.TestCase):

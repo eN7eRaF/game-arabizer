@@ -105,7 +105,8 @@ def steamwin_reconnect():
 
 def steam_launch_progress(console_new, appid):
     """أين وصل تشغيل اللعبة، مما كتبه ستيم في console_log منذ أُرسل الأمر: («waiting»، "") لم يصله الأمر بعد،
-    («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها."""
+    («task»، الخطوة)، («running»، الخطوة) بدأت عملية اللعبة، («failed»، رمز الخطأ) رفض ستيم تشغيلها، («cloud»، السبب)
+    توقف عند السحابة وينتظر جواباً (cloudconflict أو syncfailed أو pendingcloudsessions)."""
     m = re.search(r"-applaunch %s\b" % re.escape(str(appid)), console_new)
     if not m:
         return "waiting", ""
@@ -117,9 +118,12 @@ def steam_launch_progress(console_new, appid):
             m = re.search(r"LaunchApp failed with (\w+)", ln)
             if m:
                 return "failed", m.group(1)
+            m = re.search(r'LaunchApp waiting for user response to SynchronizingCloud "(\w+)"', ln)
+            if m:
+                phase, task = "cloud", m.group(1)
             m = re.search(r"LaunchApp changed task to (\w+)", ln)
             if m:
-                task = m.group(1)
+                phase, task = "task", m.group(1)
                 if task == "Completed":
                     phase = "running"
         elif "Game process added : AppID %s " % appid in ln:
@@ -177,6 +181,11 @@ def _steamwin_launch(root, appid, log, step, patience, stuck, cancelled, offline
             raise RuntimeError("ستيم رفض تشغيلها بلا اتصال (%s). شغّلها مرة والإنترنت متصل، ثم تعمل بعدها بلا اتصال." % task)
         if phase == "failed":
             raise RuntimeError("ستيم رفض تشغيل اللعبة (%s). افتح ستيم وتأكد أن اللعبة في حسابك ومحدّثة." % task)
+        if phase == "cloud":  # نافذته مخفية: السؤال يُعرض في برنامجنا، والتشغيل يُعاد بعد الجواب
+            steamwin_stop_client()
+            if task == "cloudconflict":
+                raise SteamCloudConflict(appid)
+            raise RuntimeError(STEAM_CLOUD_WAITS.get(task) or "توقف ستيم عند مزامنة حفظك (%s)." % task)
         if phase == "running":
             break
         now = sizes()
