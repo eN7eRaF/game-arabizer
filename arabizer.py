@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.176.1"
+VERSION = "5.176.2"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,10 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.176.2", "date": "2026-12-30", "rearabize": True, "items": [
+        "ألعاب RPG Maker MV و MZ: الخيار الطويل يبقى في سطر واحد، ويصغر خطه إن ضاقت النافذة. كان سطره الثاني يُكتب فوق الخيار الذي بعده",
+        "الشروط المكتوبة داخل الخيارات مثل if(v[60]>=99) لا تُترجم، فلا تظهر في القائمة ولا تكشف خيارات أخفتها اللعبة",
+        "أسماء الأماكن فوق الأبواب والشخصيات، والنصوص العائمة مثل المال والحالة، تُترجم في الألعاب التي تعرضها بإضافتي EventInformation وFTKR_PopupSpriteMessage"]},
     {"v": "5.176.1", "date": "2026-12-30", "items": [
         "لا إشعارات منبثقة حين ينتقل تحسين الترجمة بين خدمات الذكاء الاصطناعي أو يتوقف. الحال وسبب التوقف في صفحة «العمليات»",
         "خدمة نفد رصيدها أو تعطلت لا تُجرَّب من جديد مع كل لعبة: ينتقل البرنامج إلى التالية مباشرة"]},
@@ -2062,13 +2066,18 @@ RPGM_SYS_LISTS = {"elements", "skillTypes", "weaponTypes", "armorTypes", "equipT
 _RPGM_ASSETS = {}
 
 
+def _rpgm_base(data_file):
+    """مجلد اللعبة (الذي فيه data وjs وimg) لملف بيانات، ولو كان الملف في النسخة الاحتياطية."""
+    p = os.path.abspath(data_file)
+    sep = re.escape(os.sep)
+    p = re.sub(sep + re.escape(BACKUP_DIR) + r"[^" + sep + "]*" + sep, lambda m: os.sep, p, count=1)
+    return os.path.dirname(os.path.dirname(p))
+
+
 def _rpgm_asset_names(data_file):
     """أسماء ملفات الصور والأصوات في اللعبة (بدون الامتداد). بعض الإضافات تبني اسم الصورة من نص القائمة
     (img/menus/main/commands/Items.png)، فترجمة هذا النص تجعل الصورة مفقودة وتتوقف اللعبة."""
-    p = os.path.abspath(data_file)
-    sep = re.escape(os.sep)
-    p = re.sub(sep + re.escape(BACKUP_DIR) + r"[^" + sep + "]*" + sep, lambda m: os.sep, p, count=1)  # النسخة الاحتياطية ← مكانها في اللعبة
-    base = os.path.dirname(os.path.dirname(p))
+    base = _rpgm_base(data_file)
     if base in _RPGM_ASSETS:
         return _RPGM_ASSETS[base]
     names = set()
@@ -2083,19 +2092,115 @@ def _rpgm_asset_names(data_file):
     return names
 
 
+# نصوص تُرسم في سطر واحد (القوائم والأسماء والخيارات): تقسيمها يكتب سطرها الثاني فوق العنصر الذي بعدها
+RPGM_ONE_LINE_KEYS = {"name", "nickname", "displayName", "gameTitle", "currencyUnit"}
+# شرط داخل نص الخيار (MPP_ChoiceEX وأمثالها): if(v[60]>=99) يخفيه وen(s[3]) يعطّله. كود تنفذه الإضافة لا كلام
+_RPGM_CHOICE_COND = re.compile(r"\s*\b(?:if|en)\((?=[^)]*(?:\b[sv]\[|\$game|[<>=]=|[<>]))[^)]+\)")
+# EventInformation: «info:الاسم,حجم الخط» في تعليق الحدث يُكتب فوقه. الإضافة تقسم عند المسافة والفاصلة والنقطتين
+_RPGM_LABEL = re.compile(r"((?:^|[ \u3000])info[:：,])([^:：,]+?)(?=[ \u3000]+info|[,:：]|\s*$)", re.I)
+# FTKR_PopupSpriteMessage: النص معامل واحد في الأمر، والمسافة فيه تُكتب \_
+_RPGM_POPUP = re.compile(r"(PSM_(?:(?:SHOW_POPUP|ポップアップ表示)(?: +[^ ]+){5}|(?:SHOW_POPUP_B|ポップアップ表示B)(?: +[^ ]+){4}) +"
+                         r"[\u3000]*)([^ ]+)", re.I)
+
+
+# كلمة كاملة: ليست قطعة من كلمة قُطّعت بـ \_ واحدة (Stam\_ina)
+_RPGM_WHOLE_WORD = re.compile(r"(?<![A-Za-z\\])(?<![A-Za-z]\\_)[A-Za-z]{2,}(?![A-Za-z]|\\_[A-Za-z])")
+
+
+def _rpgm_has_plugin(data_file, name):
+    """إضافة مفعّلة في js/plugins.js؟"""
+    try:
+        t = _read_text(os.path.join(_rpgm_base(data_file), "js", "plugins.js"))[0]
+    except OSError:
+        return False
+    return bool(re.search(r'"name"\s*:\s*"%s"\s*,\s*"status"\s*:\s*true' % re.escape(name), t))
+
+
+def _join_split_words(text, vocab):
+    """كلمة قطّعها المطوّر بمسافات («Stam ina») تُجمع إن كانت مجموعةً في نصوص اللعبة، وإحدى قطعها ليست كلمة فيها."""
+    parts, i = re.split(r"([A-Za-z]+)", text), 1
+    while i < len(parts):
+        for n in range(4, 0, -1):
+            j = i + 2 * n
+            if j < len(parts) and all(x == " " for x in parts[i + 1:j:2]):
+                bits = parts[i:j + 1:2]
+                if "".join(bits).lower() in vocab and any(b.lower() not in vocab for b in bits):
+                    parts[i:j + 1] = ["".join(bits)]
+                    break
+        i += 2
+    return "".join(parts)
+
+
 class RpgMakerHandler(JsonHandler):
     name = "RPG Maker MV/MZ"
 
-    def extract(self, path):
+    def __init__(self):
+        self.one_line = set()  # معرّفات نصوص السطر الواحد: لا تُلف عند الكتابة
+        self._labels = False
+        self._vocab = frozenset()
+
+    def _load(self, path):
+        data, txt, bom = JsonHandler._load(self, path)
+        self._labels = _rpgm_has_plugin(path, "EventInformation")
+        self._vocab = frozenset()
+        if "PSM_" in txt:
+            self._vocab = frozenset(w.lower() for _p, v in self._walk(data, []) for w in _RPGM_WHOLE_WORD.findall(v))
+        return data, txt, bom
+
+    @staticmethod
+    def _kind(data, p):
+        """رقم أمر الحدث الذي منه النص، أو None."""
+        if "parameters" not in p:
+            return None
+        node = data
+        for k in p[:p.index("parameters")]:
+            node = node[k]
+        return node.get("code")
+
+    def _slot(self, code, v):
+        """(ما قبل النص، النص الذي يُترجم، ما بعده): الأجزاء التي تقرؤها الإضافات كوداً تبقى خارج الترجمة."""
+        if code in (102, 402):
+            conds = _RPGM_CHOICE_COND.findall(v)
+            if conds:
+                return "".join(c.strip() for c in conds), _RPGM_CHOICE_COND.sub("", v).strip(), ""
+        elif code in (108, 408):
+            m = _RPGM_LABEL.search(v)
+            return v[:m.end(1)], " ".join(m.group(2).replace("_", " ").split()), v[m.end(2):]
+        elif code == 356:
+            m = _RPGM_POPUP.match(v)
+            words = " ".join(m.group(2).replace("\\_", " ").split(" ")).strip()
+            return m.group(1), _join_split_words(re.sub(" {2,}", " ", words), self._vocab), v[m.end():]
+        return "", v, ""
+
+    @staticmethod
+    def _fit(code, t):
+        """الترجمة كما يقبلها الأمر: لا فاصل فيها يقطعها."""
+        if code in (108, 408):
+            return re.sub("[:：]", "", t).replace(",", "،").replace(" ", "\u00a0")
+        return t.replace(" ", "\\_") if code == 356 else t
+
+    def _entries(self, path, data):
+        """[(المعرّف، رقم الأمر، ما قبل النص، النص، ما بعده)] لما يُترجم في الملف."""
         assets = _rpgm_asset_names(path)
-        return [(p, v) for p, v in JsonHandler.extract(self, path) if v.strip().lower() not in assets]
+        out = []
+        for p, v in self._walk(data, []):
+            code = self._kind(data, p)
+            pre, core, post = self._slot(code, v)
+            if core.strip() and v.strip().lower() not in assets and (core == v or looks_translatable(core)):
+                out.append((json.dumps(p, ensure_ascii=False), code, pre, core, post))
+        return out
+
+    def extract(self, path):
+        rows = self._entries(path, self._load(path)[0])
+        self.one_line = {pid for pid, code, *_ in rows
+                         if code in (101, 102, 108, 320, 324, 356, 402, 408)
+                         or code is None and json.loads(pid)[-1] in RPGM_ONE_LINE_KEYS}
+        return [(pid, core) for pid, _code, _pre, core, _post in rows]
 
     def write(self, path, out_path, tr):
-        assets = _rpgm_asset_names(path)
-        data, _, _ = self._load(path)
-        keep = {json.dumps(p, ensure_ascii=False) for p, v in self._walk(data, []) if v.strip().lower() in assets}
-        JsonHandler.write(self, path, out_path, {k: v for k, v in tr.items() if k not in keep})
-
+        rows = self._entries(path, self._load(path)[0])
+        JsonHandler.write(self, path, out_path, {pid: pre + self._fit(code, tr[pid]) + post
+                                                 for pid, code, pre, _core, post in rows if pid in tr})
 
     def _walk(self, node, path, in_terms=False):
         if isinstance(node, dict):
@@ -2112,6 +2217,9 @@ class RpgMakerHandler(JsonHandler):
                     for i, ch in enumerate(prm[0]):
                         if isinstance(ch, str) and ch.strip():
                             yield path + ["parameters", 0, i], ch
+                elif code == 356 and prm and isinstance(prm[0], str) and _RPGM_POPUP.match(prm[0]) or \
+                        code in (108, 408) and self._labels and prm and isinstance(prm[0], str) and _RPGM_LABEL.search(prm[0]):
+                    idxs = [0]
                 for i in idxs:
                     if isinstance(prm[i], str) and prm[i].strip():
                         yield path + ["parameters", i], prm[i]
@@ -8985,6 +9093,7 @@ class Project:
                 out_path = os.path.join(out_dir, rel)
             tr = {}
             tagged = isinstance(f["handler"], RpgMakerHandler) and rpgm_speaker_tag(f["path"])
+            one_line = getattr(f["handler"], "one_line", ())  # خيار أو اسم: سطر واحد مهما طال
             for eid, src in f["entries"]:
                 t = self.memory.get(src)
                 if t and not code_intact(src, t):
@@ -8995,7 +9104,7 @@ class Project:
                         tr[eid] = "%s[%s]%s%s" % (m.group(1), arabize(m.group(2), mode, 0, strip_harakat), m.group(3),
                                                   arabize(t[m.end():], mode, wrap, strip_harakat))
                     else:
-                        tr[eid] = arabize(t, mode, wrap, strip_harakat)
+                        tr[eid] = arabize(t, mode, 0 if eid in one_line else wrap, strip_harakat)
                     if isinstance(f["handler"], RpgMakerHandler) and "<" in tr[eid]:
                         tr[eid] = self._namebox_ar(tr[eid], mode, strip_harakat)
             if not tr and not keep_untranslated:
@@ -16595,6 +16704,29 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
         Window_ChoiceList.prototype.getChoiceLines = function (text) {
             if (!SHAPED.test(String(text)) || !this.maxChoiceWidth) { return _gcl.apply(this, arguments); }
             return rewrap(this, String(text).replace(/^\{[^}]+\}\s*/, ""), this.maxChoiceWidth() - 24);
+        };
+    }
+    // خيار عربي أعرض من نافذته يُصغَّر خطه ليبقى في سطره (كان يُقسم سطرين فوق الخيار الذي بعده — تقرير Natsumi)
+    if (typeof Window_ChoiceList !== "undefined" && Window_ChoiceList.prototype.drawItem
+            && !Window_ChoiceList.prototype.getChoiceLines) {
+        var _cdi = Window_ChoiceList.prototype.drawItem;
+        Window_ChoiceList.prototype.drawItem = function (index) {
+            var k = 1;
+            try {
+                var text = this.commandName(index);
+                if (AR.test(text) && text.indexOf("\n") < 0) {
+                    var room = (this.itemLineRect ? this.itemLineRect(index) : this.itemRectForText(index)).width;
+                    var need = this.textSizeEx ? this.textSizeEx(text).width : this.textWidthEx(text);
+                    if (room > 0 && need > room) { k = Math.max(0.5, room / need); }
+                }
+            } catch (e) { k = 1; }
+            if (k === 1) { return _cdi.apply(this, arguments); }
+            var reset = this.resetFontSettings;
+            this.resetFontSettings = function () {
+                reset.apply(this, arguments);
+                this.contents.fontSize = Math.floor(this.contents.fontSize * k);
+            };
+            try { return _cdi.apply(this, arguments); } finally { delete this.resetFontSettings; }
         };
     }
     // إضافات الرسائل (Yanfly Message Core) تدمج أسطر الرسالة حين يكون «التفاف الكلمات» مفعلاً ثم تعيد تقسيمها،
@@ -68909,7 +69041,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 692), ('core/telemetry.py', 975), ('core/safe_archive.py', 1248), ('core/arabic_text.py', 1395), ('engines/formats_basic.py', 1876), ('engines/renpy_qsp_formats.py', 2400), ('engines/rgss_formats.py', 3140), ('engines/twine_tyrano_godot_formats.py', 4355), ('engines/more_engines.py', 4744), ('engines/web_story.py', 5549), ('engines/gamemaker.py', 5774), ('engines/system4.py', 6354), ('engines/electron_js.py', 6793), ('engines/pgmmv.py', 7279), ('translation/translator.py', 7619), ('engines/presets_detect.py', 8821), ('engines/html_unreal_wolf.py', 9345), ('engines/wolf_archive3.py', 11104), ('engines/godot_kirikiri.py', 11244), ('engines/artemis.py', 12102), ('engines/libgdx_java.py', 12428), ('platform/install_patches.py', 13115), ('engines/unity_infile.py', 14360), ('engines/fonts_live_hooks.py', 16351), ('engines/ue4ss_vtable_427.py', 18956), ('engines/ue4ss_compat.py', 19598), ('engines/ue_live_fonts.py', 19846), ('engines/ue_live_edit.py', 20104), ('engines/renpy_runtime.py', 20363), ('engines/renpy_web.py', 21449), ('translation/original_mode.py', 21553), ('translation/names_live_server.py', 21732), ('translation/controller.py', 22499), ('library/library.py', 23637), ('library/covers_sgdb.py', 24667), ('library/youtube.py', 25822), ('library/versions_discovery.py', 25964), ('library/store_secret.py', 26564), ('library/stores.py', 26645), ('library/steam_agent.py', 27995), ('library/storage.py', 28225), ('library/downloads.py', 28417), ('library/steam_app.py', 29075), ('library/steamcmd.py', 29116), ('library/dl_engine.py', 29436), ('library/game_versions.py', 29871), ('library/shops.py', 30049), ('library/shop_front.py', 30630), ('runners/wine_nwjs.py', 30746), ('runners/rpgm_plugin_names.py', 31752), ('runners/wine_packages.py', 31859), ('runners/graphics.py', 32347), ('runners/wine_base.py', 32516), ('runners/steam_windows.py', 32634), ('runners/steam_library.py', 33384), ('runners/steam_verify.py', 33499), ('runners/steam_session.py', 33575), ('runners/steam_quiet.py', 33857), ('runners/steam_exit.py', 33902), ('runners/steam_offline.py', 33984), ('runners/steam_cloud.py', 34060), ('runners/steam_settings.py', 34154), ('library/steam_profile.py', 34382), ('library/store_card.py', 34563), ('library/steam_local.py', 34638), ('library/install_options.py', 34794), ('library/steam_uninstall.py', 35014), ('runners/qsp_mkxp.py', 35106), ('runners/godot_runner.py', 36453), ('runners/love_nw_runner.py', 36595), ('runners/electron_runner.py', 36776), ('support/reports.py', 36942), ('support/fd_watch.py', 37757), ('launch/plan.py', 37845), ('launch/needs.py', 38069), ('launch/session.py', 38127), ('launch/profile.py', 38201), ('launch/fallback.py', 38314), ('engines/renpy_sdk_xunity.py', 38352), ('translation/arabize_game.py', 38804), ('screen/screen_core.py', 39450), ('screen/screen_translate.py', 41699), ('ui/cli.py', 41846), ('ui/tk_gui.py', 41916), ('ui/design_tokens.py', 42481), ('ui/nav_map.py', 42530), ('ui/qt_config.py', 42560), ('ui/qt_start.py', 43108), ('ui/widgets_basic.py', 43294), ('ui/widgets_pages.py', 45396), ('ui/widgets_shop.py', 47352), ('ui/widgets_dl.py', 47761), ('ui/widgets_platform.py', 47853), ('bigscreen/big_shelf.py', 48011), ('ui/screen_overlay.py', 48329), ('ui/web_portal.py', 49175), ('ui/main_window.py', 49226), ('bigscreen/main_bigscreen.py', 49586), ('ui/main_library.py', 49730), ('ui/main_lib_owned.py', 50546), ('ui/main_game_page.py', 50705), ('ui/main_game_sections.py', 51386), ('ui/main_game_layouts.py', 51685), ('ui/main_game_settings.py', 51900), ('ui/main_game_quality.py', 52011), ('ui/main_operations.py', 52178), ('ui/main_downloads.py', 53595), ('ui/main_dl_library.py', 54313), ('ui/main_dl_app.py', 54496), ('ui/main_game_update.py', 54583), ('ui/main_play.py', 54836), ('ui/main_steam.py', 55812), ('ui/main_platform.py', 55962), ('ui/main_steam_settings.py', 56311), ('ui/main_steam_card.py', 56497), ('ui/main_store_card.py', 56727), ('ui/main_store_settings.py', 56864), ('ui/main_steam_chat.py', 56951), ('ui/main_steam_exit.py', 57036), ('ui/main_steam_game.py', 57073), ('ui/launch_panel.py', 57393), ('ui/main_screen.py', 57482), ('update/main_update.py', 58163), ('ui/main_accounts_media.py', 58291), ('ui/main_stores.py', 59076), ('ui/main_shops.py', 60030), ('ui/main_shop_front.py', 60562), ('ui/main_shop_game.py', 60696), ('ui/install_dialog.py', 60877), ('ui/main_web.py', 61150), ('ui/main_store_login.py', 61393), ('ui/main_pages.py', 61632), ('ui/main_dialogs.py', 62763), ('ui/main_settings_extra.py', 62809), ('ui/main_nav.py', 63428), ('ui/main_jobs.py', 63713), ('ui/main_editor.py', 64528), ('ui/main_shared.py', 64917), ('bigscreen/gamepad.py', 65232), ('ui/qt_run.py', 66461), ('update/runtime_update.py', 66636), ('update/web_login_head.py', 66946), ('update/web_helper.py', 67058), ('update/steam_chat.py', 67617), ('update/sync.py', 67805), ('library/shared_library.py', 68035), ('update/icons.py', 68451), ('update/launch.py', 68913)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 696), ('core/telemetry.py', 979), ('core/safe_archive.py', 1252), ('core/arabic_text.py', 1399), ('engines/formats_basic.py', 1880), ('engines/renpy_qsp_formats.py', 2508), ('engines/rgss_formats.py', 3248), ('engines/twine_tyrano_godot_formats.py', 4463), ('engines/more_engines.py', 4852), ('engines/web_story.py', 5657), ('engines/gamemaker.py', 5882), ('engines/system4.py', 6462), ('engines/electron_js.py', 6901), ('engines/pgmmv.py', 7387), ('translation/translator.py', 7727), ('engines/presets_detect.py', 8929), ('engines/html_unreal_wolf.py', 9454), ('engines/wolf_archive3.py', 11213), ('engines/godot_kirikiri.py', 11353), ('engines/artemis.py', 12211), ('engines/libgdx_java.py', 12537), ('platform/install_patches.py', 13224), ('engines/unity_infile.py', 14469), ('engines/fonts_live_hooks.py', 16460), ('engines/ue4ss_vtable_427.py', 19088), ('engines/ue4ss_compat.py', 19730), ('engines/ue_live_fonts.py', 19978), ('engines/ue_live_edit.py', 20236), ('engines/renpy_runtime.py', 20495), ('engines/renpy_web.py', 21581), ('translation/original_mode.py', 21685), ('translation/names_live_server.py', 21864), ('translation/controller.py', 22631), ('library/library.py', 23769), ('library/covers_sgdb.py', 24799), ('library/youtube.py', 25954), ('library/versions_discovery.py', 26096), ('library/store_secret.py', 26696), ('library/stores.py', 26777), ('library/steam_agent.py', 28127), ('library/storage.py', 28357), ('library/downloads.py', 28549), ('library/steam_app.py', 29207), ('library/steamcmd.py', 29248), ('library/dl_engine.py', 29568), ('library/game_versions.py', 30003), ('library/shops.py', 30181), ('library/shop_front.py', 30762), ('runners/wine_nwjs.py', 30878), ('runners/rpgm_plugin_names.py', 31884), ('runners/wine_packages.py', 31991), ('runners/graphics.py', 32479), ('runners/wine_base.py', 32648), ('runners/steam_windows.py', 32766), ('runners/steam_library.py', 33516), ('runners/steam_verify.py', 33631), ('runners/steam_session.py', 33707), ('runners/steam_quiet.py', 33989), ('runners/steam_exit.py', 34034), ('runners/steam_offline.py', 34116), ('runners/steam_cloud.py', 34192), ('runners/steam_settings.py', 34286), ('library/steam_profile.py', 34514), ('library/store_card.py', 34695), ('library/steam_local.py', 34770), ('library/install_options.py', 34926), ('library/steam_uninstall.py', 35146), ('runners/qsp_mkxp.py', 35238), ('runners/godot_runner.py', 36585), ('runners/love_nw_runner.py', 36727), ('runners/electron_runner.py', 36908), ('support/reports.py', 37074), ('support/fd_watch.py', 37889), ('launch/plan.py', 37977), ('launch/needs.py', 38201), ('launch/session.py', 38259), ('launch/profile.py', 38333), ('launch/fallback.py', 38446), ('engines/renpy_sdk_xunity.py', 38484), ('translation/arabize_game.py', 38936), ('screen/screen_core.py', 39582), ('screen/screen_translate.py', 41831), ('ui/cli.py', 41978), ('ui/tk_gui.py', 42048), ('ui/design_tokens.py', 42613), ('ui/nav_map.py', 42662), ('ui/qt_config.py', 42692), ('ui/qt_start.py', 43240), ('ui/widgets_basic.py', 43426), ('ui/widgets_pages.py', 45528), ('ui/widgets_shop.py', 47484), ('ui/widgets_dl.py', 47893), ('ui/widgets_platform.py', 47985), ('bigscreen/big_shelf.py', 48143), ('ui/screen_overlay.py', 48461), ('ui/web_portal.py', 49307), ('ui/main_window.py', 49358), ('bigscreen/main_bigscreen.py', 49718), ('ui/main_library.py', 49862), ('ui/main_lib_owned.py', 50678), ('ui/main_game_page.py', 50837), ('ui/main_game_sections.py', 51518), ('ui/main_game_layouts.py', 51817), ('ui/main_game_settings.py', 52032), ('ui/main_game_quality.py', 52143), ('ui/main_operations.py', 52310), ('ui/main_downloads.py', 53727), ('ui/main_dl_library.py', 54445), ('ui/main_dl_app.py', 54628), ('ui/main_game_update.py', 54715), ('ui/main_play.py', 54968), ('ui/main_steam.py', 55944), ('ui/main_platform.py', 56094), ('ui/main_steam_settings.py', 56443), ('ui/main_steam_card.py', 56629), ('ui/main_store_card.py', 56859), ('ui/main_store_settings.py', 56996), ('ui/main_steam_chat.py', 57083), ('ui/main_steam_exit.py', 57168), ('ui/main_steam_game.py', 57205), ('ui/launch_panel.py', 57525), ('ui/main_screen.py', 57614), ('update/main_update.py', 58295), ('ui/main_accounts_media.py', 58423), ('ui/main_stores.py', 59208), ('ui/main_shops.py', 60162), ('ui/main_shop_front.py', 60694), ('ui/main_shop_game.py', 60828), ('ui/install_dialog.py', 61009), ('ui/main_web.py', 61282), ('ui/main_store_login.py', 61525), ('ui/main_pages.py', 61764), ('ui/main_dialogs.py', 62895), ('ui/main_settings_extra.py', 62941), ('ui/main_nav.py', 63560), ('ui/main_jobs.py', 63845), ('ui/main_editor.py', 64660), ('ui/main_shared.py', 65049), ('bigscreen/gamepad.py', 65364), ('ui/qt_run.py', 66593), ('update/runtime_update.py', 66768), ('update/web_login_head.py', 67078), ('update/web_helper.py', 67190), ('update/steam_chat.py', 67749), ('update/sync.py', 67937), ('library/shared_library.py', 68167), ('update/icons.py', 68583), ('update/launch.py', 69045)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

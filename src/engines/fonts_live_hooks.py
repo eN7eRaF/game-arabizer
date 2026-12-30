@@ -248,6 +248,29 @@ RPGM_LIVE_JS = r"""// Arabizer_Live.js — أضافه معرّب الألعاب:
             return rewrap(this, String(text).replace(/^\{[^}]+\}\s*/, ""), this.maxChoiceWidth() - 24);
         };
     }
+    // خيار عربي أعرض من نافذته يُصغَّر خطه ليبقى في سطره (كان يُقسم سطرين فوق الخيار الذي بعده — تقرير Natsumi)
+    if (typeof Window_ChoiceList !== "undefined" && Window_ChoiceList.prototype.drawItem
+            && !Window_ChoiceList.prototype.getChoiceLines) {
+        var _cdi = Window_ChoiceList.prototype.drawItem;
+        Window_ChoiceList.prototype.drawItem = function (index) {
+            var k = 1;
+            try {
+                var text = this.commandName(index);
+                if (AR.test(text) && text.indexOf("\n") < 0) {
+                    var room = (this.itemLineRect ? this.itemLineRect(index) : this.itemRectForText(index)).width;
+                    var need = this.textSizeEx ? this.textSizeEx(text).width : this.textWidthEx(text);
+                    if (room > 0 && need > room) { k = Math.max(0.5, room / need); }
+                }
+            } catch (e) { k = 1; }
+            if (k === 1) { return _cdi.apply(this, arguments); }
+            var reset = this.resetFontSettings;
+            this.resetFontSettings = function () {
+                reset.apply(this, arguments);
+                this.contents.fontSize = Math.floor(this.contents.fontSize * k);
+            };
+            try { return _cdi.apply(this, arguments); } finally { delete this.resetFontSettings; }
+        };
+    }
     // إضافات الرسائل (Yanfly Message Core) تدمج أسطر الرسالة حين يكون «التفاف الكلمات» مفعلاً ثم تعيد تقسيمها،
     // فيختلط ترتيب الجمل العربية المجهّزة سطراً سطراً. نوقفه للنص العربي فقط (أسطره مقسّمة مسبقاً).
     if (typeof Window_Base !== "undefined" && Window_Base.prototype.setWordWrap) {
