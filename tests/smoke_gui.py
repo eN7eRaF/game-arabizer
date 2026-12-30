@@ -1349,8 +1349,62 @@ def drive():
         assert n_, "رد المحادثة لم يصل اللعبة"
         assert renpy not in w.refine_paused and w.chat_root is None, "بقي تحسين اللعبة موقوفاً بعد إغلاق النافذة"
         ok("✔ حسّن عبر المحادثة: نسخ الدفعة، وأخذ الرد من الحافظة، والحفظ في اللعبة")
+
+        # قاموس اللعبة: يعمل في الخلفية بلا نافذة، ويصحح الجملة التي فيها المصطلح وحدها، والبحث الفاشل لا يوقفه
+        state["step"] = "game glossary"
+        t_end = time.time() + 40
+        while w.glossary_root or w.glossary_queue:
+            assert time.time() < t_end, "القاموس لم ينتهِ: %s %s" % (w.glossary_root, w.glossary_queue)
+            yield 200
+        cb_ = app_mod.Callbacks(log=lambda m: None, status=lambda m: None)
+        inf_, pj_ = app_mod.load_project(renpy, cb_)
+        src_ = [s_ for s_ in pj_.memory if len(s_.split()) > 3 and re.search("[A-Za-z]{4}", s_)][0]
+        term_ = re.findall("[A-Za-z]{4,}", src_)[0]
+        pj_.memory[src_] = "جملة فيها %s هنا" % term_
+        app_mod.save_project(inf_, pj_, {}, cb_)
+        keep_ = {k_: v_ for k_, v_ in app_mod.load_project(renpy, cb_)[1].memory.items() if term_ not in k_}
+        app_mod.names_save(renpy, [[term_, "مصطلحي"]] + app_mod.names_load(renpy))
+        n0_ = len(w.ops_done)
+        w.open_game(renpy)  # قد يبدأ القاموس من فتح الصفحة نفسها
+        yield 400
+        assert w.findChild(QtWidgets.QComboBox, "namesRule") is not None, "قاعدة كتابة المصطلحات غير موجودة"
+        assert any(en_ == term_ and ed_.text() == "مصطلحي" for en_, ed_ in w._name_edits), "المصطلح غير معروض"
+        w.glossary_queue_add(renpy)
+        t_end = time.time() + 40
+        while len(w.ops_done) == n0_ or w.glossary_root:
+            assert time.time() < t_end, "القاموس لم يصحح شيئاً"
+            yield 200
+        now_ = app_mod.load_project(renpy, cb_)[1].memory
+        assert now_[src_] == "جملة فيها مصطلحي هنا", now_[src_]
+        assert all(now_.get(k_) == v_ for k_, v_ in keep_.items()), "تغيّرت جملة لا مصطلح فيها"
+        # أكثر من 60 مصطلحاً: تعديل المعروض لا يحذف ما لا يظهر
+        was_ = app_mod.names_load(renpy)
+        kinds_ = [("Cyan", "سيان", "person"), ("Narshe", "نارشي", "place"), ("Cure Potion", "جرعة شفاء", "item")]
+        app_mod.names_save(renpy, [[a_, b_] for a_, b_, _k in kinds_] + [["Hero%d" % i_, "بطل%d" % i_] for i_ in range(67)])
+        gm_ = app_mod.glossary_meta(renpy)
+        gm_["terms"].update({a_: {"kind": k_, "ar": b_} for a_, b_, k_ in kinds_})
+        app_mod.glossary_meta_save(renpy, gm_)
+        w.open_game(renpy)
+        yield 300
+        w._name_edits[0][1].setText("سيان الفارس")
+        w.save_names_ui(renpy)
+        got_ = dict(x_[:2] for x_ in app_mod.names_load(renpy))
+        assert len(got_) == 70 and got_["Cyan"] == "سيان الفارس" and got_["Hero66"] == "بطل66", (len(got_), got_.get("Cyan"))
+        w.open_game_settings(None, "ar")
+        yield 300
+        for sc_ in w.pages.currentWidget().findChildren(QtWidgets.QScrollArea):
+            if sc_.isAncestorOf(w._name_edits[2][1]):
+                sc_.ensureWidgetVisible(w._name_edits[2][1], 0, 200)
+        yield 200
+        shot(w, "game_glossary")
+        app_mod.names_save(renpy, was_)
+        w.gs_back.click()
+        yield 200
+        ok("✔ قاموس اللعبة: تصحيح الجمل المتأثرة وحدها في الخلفية، بلا إنترنت أيضاً")
         state["step"] = "ai refine hint"
         app_mod.lib_set(renpy, refined_with=None)
+        w.open_game(renpy)
+        yield 400
         w.quality_start(renpy, app_mod.lib_get(renpy) or {})
         t_end = time.time() + 15
         while True:

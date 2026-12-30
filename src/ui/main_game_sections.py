@@ -152,40 +152,6 @@ def game_sec_text(self, p, e, sec):
             self.set_row("عدد الأحرف في السطر", "إذا خرج النص العربي عن نافذة الحوار حدّده (جرّب 50 إلى 60). يُطبَّق على "
                          "الترجمات المحفوظة وعلى الجديدة أثناء اللعب.", self.set_ctl(usp, button("تطبيق", "pillBtn", _uw)))]))
 
-def game_sec_names(self, p, e, sec):
-    """أسماء الشخصيات بالعربية."""
-    pairs = names_load(p)
-    if names_applied(p) is None and getattr(self, "_names_orig_for", None) != p:
-        self._names_orig = {x[0]: x[1] for x in pairs}  # الكتابة الحالية = المطبّقة في الترجمات
-        self._names_orig_for = p
-    nbtns = [button("اكتشاف الأسماء الآن", "pillBtn", lambda: self.detect_names_ui(p))]
-    if pairs and (e.get("done") or 0) > 0:
-        nbtns.append(button("✔ تطبيق الأسماء على اللعبة", "pillBtn", lambda: self.apply_names_ui(p)))
-    nrows = [self.set_row("الأسماء بالعربية", "تُكتب مرة واحدة وتثبت في كل الترجمة. عدّل أي اسم ثم اضغط «تطبيق الأسماء على "
-                          "اللعبة»: يتغيّر في كل النصوص المعرّبة فوراً بدون ترجمة من جديد." if pairs else
-                          "لا توجد أسماء بعد. تُكتشف تلقائياً عند التعريب، أو اضغط «اكتشاف الأسماء الآن».",
-                          self.set_ctl(*nbtns))]
-    self._name_edits = []
-    for en, ar in pairs[:60]:
-        ed = QtWidgets.QLineEdit(ar)
-        ed.setFixedWidth(220)
-        ed.editingFinished.connect(lambda p=p: self.save_names_ui(p))
-        rm = button("✕", "flat", lambda en=en, p=p: (names_save(p, [x for x in names_load(p) if x[0] != en]),
-                                                     self.open_game(p)), "حذف الاسم")
-        nrows.append(self.set_row(en, "", self.set_ctl(ed, rm)))
-        self._name_edits.append((en, ed))
-    n_en = QtWidgets.QLineEdit()
-    n_en.setPlaceholderText("كما في اللعبة (مثل Akane)")
-    n_en.setFixedWidth(180)
-    n_ar = QtWidgets.QLineEdit()
-    n_ar.setPlaceholderText("بالعربي (مثل أكاني)")
-    n_ar.setFixedWidth(160)
-    nrows.append(self.set_row("إضافة اسم", "", self.set_ctl(n_en, n_ar, button(
-        "إضافة", "pillBtn", lambda: n_en.text().strip() and n_ar.text().strip() and (
-            names_save(p, [x for x in names_load(p) if x[0] != n_en.text().strip()] +
-                       [[n_en.text().strip(), n_ar.text().strip()]]), self.open_game(p))))))
-    sec["ar"].append(self.set_group("أسماء الشخصيات", nrows))
-
 def game_sec_runner(self, p, e, sec, how):
     """المشغّل، وخصائص الرسوميات والأداء لألعاب ويندوز."""
     native_ok = bool(rpgm_app_dir(p) or renpy_native_plan(p) or nw_native_plan(p, unpack=False)

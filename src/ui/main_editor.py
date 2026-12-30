@@ -313,6 +313,8 @@ def save_to_game(self):
             n = self.proj.export(out, mode, cfg_wrap(cfg), bool(cfg.get("strip")), log=self.on_log)
             QtWidgets.QMessageBox.information(self, "تم", "صُدِّر %d ملف إلى:\n%s" % (n, out))
         else:
+            if getattr(self, "_mem0", None) is not None:
+                memory_refresh(self.info["root"], self.proj.memory, self._mem0)
             save_project(self.info, self.proj, cfg, self.callbacks())
             m0, mem = getattr(self, "_mem0", None), self.proj.memory
             if m0 is not None:

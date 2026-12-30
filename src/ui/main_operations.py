@@ -529,9 +529,9 @@ def pause_refine(self):
 def _next_refine(self):
     if self.refine_root or self.busy or not self.refine_queue or self.refine_hold:
         return
-    root = next((r for r in self.refine_queue if r not in self.refine_paused), None)
+    root = next((r for r in self.refine_queue if r not in self.refine_paused and not self.glossary_holds(r)), None)
     if not root:
-        return
+        return  # بعد القاموس تُستأنف القائمة (_next_glossary)
     self.refine_queue.remove(root)
     self.refine_root = root
     self.refine_stop = threading.Event()
@@ -580,6 +580,7 @@ def _next_refine(self):
                 self.refine_share_ask(root, name)
             if not stop.is_set():
                 QtCore.QTimer.singleShot(2000, self._next_refine)
+            QtCore.QTimer.singleShot(2500, self._next_glossary)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
