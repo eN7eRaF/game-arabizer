@@ -107,6 +107,7 @@ def ai_refine_ask(self, p):
            if len(refine_services(cfg, prov)) > 1 else ""))
     if r != QtWidgets.QMessageBox.StandardButton.Yes:
         return
+    self.refine_down.clear()  # بدأه اللاعب بنفسه: تُجرَّب خدمته الآن
     self.ai_refine_start(p, prov, srcs)
 
 

@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.176.0"
+VERSION = "5.176.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.176.1", "date": "2026-12-30", "items": [
+        "لا إشعارات منبثقة حين ينتقل تحسين الترجمة بين خدمات الذكاء الاصطناعي أو يتوقف. الحال وسبب التوقف في صفحة «العمليات»",
+        "خدمة نفد رصيدها أو تعطلت لا تُجرَّب من جديد مع كل لعبة: ينتقل البرنامج إلى التالية مباشرة"]},
     {"v": "5.176.0", "date": "2026-12-30", "items": [
         "متجر F95zone صار له واجهة مثل بقية المتاجر: ألعاب بارزة، ثم آخر التحديثات، والأعلى تقييماً، والأكثر إعجاباً",
         "البارزة فيه مما تحدّث حديثاً ويدعم البرنامج محركه، فتتبدل مع الموقع",
@@ -39278,10 +39281,11 @@ def ai_reachable(p, cfg):
         return False
 
 
-def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
+def refine_game(root, cfg, cb, stop, chunk=40, save_every=100, down=None):
     """يحسّن الترجمات السريعة بالذكاء الاصطناعي على دفعات، ويحفظها في اللعبة كل فترة. يعيد عدد ما حُسّن.
     تعذرت الخدمة (رصيد، مفتاح، عطل) ← يكمل بالتالية (refine_services). تعذرت كلها ← يبقى الباقي في الانتظار،
-    والسبب في refine_halt. جملة رفضها النموذج تُجرَّب في خدمتين غيره، إلا استثناء القاصرين."""
+    والسبب في refine_halt. جملة رفضها النموذج تُجرَّب في خدمتين غيره، إلا استثناء القاصرين.
+    down: خدمات تعذرت مع ألعاب قبلها {الخدمة: السبب}، لا تُجرَّب، ويُضاف إليها ما تعذر الآن."""
     drafts = drafts_load(root)
     if not drafts:
         return 0
@@ -39297,10 +39301,15 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
     cur = ep or cfg.get("provider") or "ai"
     services = refine_services(cfg, cur)
     lib_set(root, refine_halt=None)
-    trs, fails = {}, {}  # مترجم كل خدمة / الخدمات التي تعذرت وسببها
+    trs = {}  # مترجم كل خدمة
+    fails = {p: k for p, k in (down or {}).items() if p in services}  # الخدمات التي تعذرت وسببها
+    alive = next((p for p in services if p not in fails), None)
+    if alive and alive != cur:
+        cur = alive
+        cb.service(cur, "")
     done, by = 0, {}  # by: كم جملة حسّنتها كل خدمة
     fresh, refused = set(), set()  # وصلت ولم تُحفظ في اللعبة بعد / رفضها النموذج
-    halted = False
+    halted = not alive
 
     def ask(p, texts, patient):
         """يعيد (الترجمات، الأخطاء، سبب توقف الخدمة أو None)."""
@@ -39341,7 +39350,7 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         fresh.clear()
         drafts_save(root, drafts)
     for i in range(0, len(todo), chunk):
-        if stop.is_set():
+        if stop.is_set() or halted:
             break
         left, got, no = todo[i:i + chunk], {}, set()
         done += len(left)
@@ -39380,8 +39389,6 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         cb.progress(done, len(todo))
         if len(fresh) >= save_every and not _refine_blocked(root):
             save()
-        if halted:
-            break
     improved = sum(by.values())
     if fresh and not stop.is_set() and not _refine_blocked(root):
         save()
@@ -39395,6 +39402,8 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         old = some if isinstance(some, dict) else {}
         some = {p: old.get(p, 0) + by.get(p, 0) for p in list(old) + [x for x in by if x not in old]}
         lib_set(root, refine_some=some)
+    if down is not None:  # الرفض يخص نصوص هذه اللعبة، لا الخدمة
+        down.update({p: k for p, k in fails.items() if k != "refused"})
     if drafts and not stop.is_set():
         fails.setdefault(cur, "other")
         lib_set(root, refine_halt=_halt_record(fails))
@@ -49248,7 +49257,7 @@ def qt_gui():
             self.job_from_queue = False
             self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
             self.refine_paused = set()
-            self.refine_told = set()  # (لعبة، خدمة) أُشعر اللاعب بالانتقال إليها
+            self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
             self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
             self.refine_info = None
             self.job_root, self.job_stage, self.job_prog, self.job_status = None, 0, (0, 0), ""
@@ -52652,34 +52661,40 @@ def qt_gui():
         def refine_continue(self, p):
             """«أكمل» في صفحة اللعبة بعد توقف التحسين (شحن الرصيد، أصلح المفتاح، عاد الاتصال)."""
             self.refine_wait.pop(p, None)
+            self.refine_down.clear()
             lib_set(p, refine_halt=None)
             if p != self.refine_root and p not in self.refine_queue:
                 self.refine_queue.insert(0, p)
             self._next_refine()
             self.quality_start(p, lib_get(p) or {})
 
-        def refine_halted(self, root, name):
-            """توقفت خدمة الذكاء الاصطناعي: رسالة واحدة بالسبب، والباقي في الانتظار. يعيد True إن توقفت."""
+        def refine_halted(self, root):
+            """توقفت خدمة الذكاء الاصطناعي: السبب في «العمليات» وصفحة اللعبة، بلا إشعار منبثق (قرار المستخدم).
+    الباقي في الانتظار. يعيد True إن توقفت."""
             e = lib_get(root) or {}
             why = refine_halt_text(e)
             if not why:
                 return False
             long = e["refine_halt"].get("kind") in ("balance", "key", "refused")
             self.refine_wait[root] = time.time() + (86400 if long else 600)
-            self.toast(why, "بقي %s بترجمة Google في «%s». تكمله من صفحة اللعبة."
-                       % (ar_n(len(drafts_load(root)), "نص واحد", "نصان", "نصوص", "نصاً"), name), "warn",
-                       [("صفحة اللعبة", lambda r=root: self.open_game(r))], 15000)
+            # سطر واحد لكل لعبة مهما تكررت المحاولة
+            self.ops_done[:] = [x for x in self.ops_done if not (x[0] == root and x[2].startswith("⚠ توقف التحسين"))]
+            self.ops_done.insert(0, (root, "تحسين", "⚠ " + why, time.time()))
+            self.ops_refresh()
             if getattr(self, "gp", None) and self.gp.get("root") == root:
                 self.quality_start(root, e)
             return True
 
-        def refine_switched(self, root, name, p, why):
-            """انتقل التحسين إلى خدمة أخرى من خدمات اللاعب: إشعار مرة واحدة لكل لعبة وخدمة (قد تكون مدفوعة)."""
-            if (root, p) in self.refine_told:
-                return
-            self.refine_told.add((root, p))
-            self.toast("يكمل التحسين بـ" + provider_spec(p)["name"], "%s، فانتقل تحسين «%s» إلى خدمتك التالية." % (why, name), "info",
-                       [("ترتيب الخدمات", self.ai_order_dialog)], 12000)
+        def refine_down_now(self):
+            """خدمات تعذرت قريباً، فلا تُجرَّب مع كل لعبة: {الخدمة: السبب}. مفتاح جديد لها يعيد تجربتها."""
+            keys = cfg.get("keys") or {}
+            return {p: k for p, (k, until, key) in self.refine_down.items() if time.time() < until and key == keys.get(p)}
+
+        def refine_down_note(self, down):
+            keys = cfg.get("keys") or {}
+            for p, k in down.items():
+                if p not in self.refine_down_now():
+                    self.refine_down[p] = (k, time.time() + (86400 if k in ("balance", "key") else 600), keys.get(p))
 
         def pause_refine(self):
             if self.refine_root:
@@ -52709,28 +52724,30 @@ def qt_gui():
                 self.bridge.ui.emit(self.rail_job.sync)
 
             def service(p, why):
-                how[0] = "بـ" + provider_spec(p)["name"]
-                mixed.append(p)
-                self.bridge.ui.emit(lambda: self.refine_switched(root, name, p, why))
+                how[0] = "بـ" + provider_spec(p)["name"]  # يظهر في «العمليات»
+                if why:
+                    mixed.append(p)
             cb = Callbacks(log=lambda m: None, status=lambda m: None, progress=prog, stop=stop, service=service)
             prog(0, total[0])
+            down = self.refine_down_now()
 
             def job():
                 n, err = 0, None
                 try:
-                    n = refine_game(root, snap, cb, stop)
+                    n = refine_game(root, snap, cb, stop, down=down)
                 except Exception as ex:  # noqa
                     err = str(ex)
 
                 def done():
                     self.refine_root = None
                     self.refine_info = None
+                    self.refine_down_note(down)
                     how_ = "بخدماتك للذكاء الاصطناعي" if mixed else how[0]
                     self.rail_job.sync()
                     self.ops_refresh()
                     if err:
                         self.statusBar().showMessage("تعذر تحسين ترجمة %s: %s" % (name, friendly_error(err)), 10000)
-                    elif not stop.is_set() and self.refine_halted(root, name):
+                    elif not stop.is_set() and self.refine_halted(root):
                         pass
                     elif n and not stop.is_set():
                         self.ops_done.insert(0, (root, "تحسين", "✔ حُسّن %d نص %s" % (n, how_), time.time()))
@@ -63801,6 +63818,7 @@ def qt_gui():
                    if len(refine_services(cfg, prov)) > 1 else ""))
             if r != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
+            self.refine_down.clear()  # بدأه اللاعب بنفسه: تُجرَّب خدمته الآن
             self.ai_refine_start(p, prov, srcs)
 
 
@@ -68891,7 +68909,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 689), ('core/telemetry.py', 972), ('core/safe_archive.py', 1245), ('core/arabic_text.py', 1392), ('engines/formats_basic.py', 1873), ('engines/renpy_qsp_formats.py', 2397), ('engines/rgss_formats.py', 3137), ('engines/twine_tyrano_godot_formats.py', 4352), ('engines/more_engines.py', 4741), ('engines/web_story.py', 5546), ('engines/gamemaker.py', 5771), ('engines/system4.py', 6351), ('engines/electron_js.py', 6790), ('engines/pgmmv.py', 7276), ('translation/translator.py', 7616), ('engines/presets_detect.py', 8818), ('engines/html_unreal_wolf.py', 9342), ('engines/wolf_archive3.py', 11101), ('engines/godot_kirikiri.py', 11241), ('engines/artemis.py', 12099), ('engines/libgdx_java.py', 12425), ('platform/install_patches.py', 13112), ('engines/unity_infile.py', 14357), ('engines/fonts_live_hooks.py', 16348), ('engines/ue4ss_vtable_427.py', 18953), ('engines/ue4ss_compat.py', 19595), ('engines/ue_live_fonts.py', 19843), ('engines/ue_live_edit.py', 20101), ('engines/renpy_runtime.py', 20360), ('engines/renpy_web.py', 21446), ('translation/original_mode.py', 21550), ('translation/names_live_server.py', 21729), ('translation/controller.py', 22496), ('library/library.py', 23634), ('library/covers_sgdb.py', 24664), ('library/youtube.py', 25819), ('library/versions_discovery.py', 25961), ('library/store_secret.py', 26561), ('library/stores.py', 26642), ('library/steam_agent.py', 27992), ('library/storage.py', 28222), ('library/downloads.py', 28414), ('library/steam_app.py', 29072), ('library/steamcmd.py', 29113), ('library/dl_engine.py', 29433), ('library/game_versions.py', 29868), ('library/shops.py', 30046), ('library/shop_front.py', 30627), ('runners/wine_nwjs.py', 30743), ('runners/rpgm_plugin_names.py', 31749), ('runners/wine_packages.py', 31856), ('runners/graphics.py', 32344), ('runners/wine_base.py', 32513), ('runners/steam_windows.py', 32631), ('runners/steam_library.py', 33381), ('runners/steam_verify.py', 33496), ('runners/steam_session.py', 33572), ('runners/steam_quiet.py', 33854), ('runners/steam_exit.py', 33899), ('runners/steam_offline.py', 33981), ('runners/steam_cloud.py', 34057), ('runners/steam_settings.py', 34151), ('library/steam_profile.py', 34379), ('library/store_card.py', 34560), ('library/steam_local.py', 34635), ('library/install_options.py', 34791), ('library/steam_uninstall.py', 35011), ('runners/qsp_mkxp.py', 35103), ('runners/godot_runner.py', 36450), ('runners/love_nw_runner.py', 36592), ('runners/electron_runner.py', 36773), ('support/reports.py', 36939), ('support/fd_watch.py', 37754), ('launch/plan.py', 37842), ('launch/needs.py', 38066), ('launch/session.py', 38124), ('launch/profile.py', 38198), ('launch/fallback.py', 38311), ('engines/renpy_sdk_xunity.py', 38349), ('translation/arabize_game.py', 38801), ('screen/screen_core.py', 39441), ('screen/screen_translate.py', 41690), ('ui/cli.py', 41837), ('ui/tk_gui.py', 41907), ('ui/design_tokens.py', 42472), ('ui/nav_map.py', 42521), ('ui/qt_config.py', 42551), ('ui/qt_start.py', 43099), ('ui/widgets_basic.py', 43285), ('ui/widgets_pages.py', 45387), ('ui/widgets_shop.py', 47343), ('ui/widgets_dl.py', 47752), ('ui/widgets_platform.py', 47844), ('bigscreen/big_shelf.py', 48002), ('ui/screen_overlay.py', 48320), ('ui/web_portal.py', 49166), ('ui/main_window.py', 49217), ('bigscreen/main_bigscreen.py', 49577), ('ui/main_library.py', 49721), ('ui/main_lib_owned.py', 50537), ('ui/main_game_page.py', 50696), ('ui/main_game_sections.py', 51377), ('ui/main_game_layouts.py', 51676), ('ui/main_game_settings.py', 51891), ('ui/main_game_quality.py', 52002), ('ui/main_operations.py', 52169), ('ui/main_downloads.py', 53578), ('ui/main_dl_library.py', 54296), ('ui/main_dl_app.py', 54479), ('ui/main_game_update.py', 54566), ('ui/main_play.py', 54819), ('ui/main_steam.py', 55795), ('ui/main_platform.py', 55945), ('ui/main_steam_settings.py', 56294), ('ui/main_steam_card.py', 56480), ('ui/main_store_card.py', 56710), ('ui/main_store_settings.py', 56847), ('ui/main_steam_chat.py', 56934), ('ui/main_steam_exit.py', 57019), ('ui/main_steam_game.py', 57056), ('ui/launch_panel.py', 57376), ('ui/main_screen.py', 57465), ('update/main_update.py', 58146), ('ui/main_accounts_media.py', 58274), ('ui/main_stores.py', 59059), ('ui/main_shops.py', 60013), ('ui/main_shop_front.py', 60545), ('ui/main_shop_game.py', 60679), ('ui/install_dialog.py', 60860), ('ui/main_web.py', 61133), ('ui/main_store_login.py', 61376), ('ui/main_pages.py', 61615), ('ui/main_dialogs.py', 62746), ('ui/main_settings_extra.py', 62792), ('ui/main_nav.py', 63411), ('ui/main_jobs.py', 63696), ('ui/main_editor.py', 64510), ('ui/main_shared.py', 64899), ('bigscreen/gamepad.py', 65214), ('ui/qt_run.py', 66443), ('update/runtime_update.py', 66618), ('update/web_login_head.py', 66928), ('update/web_helper.py', 67040), ('update/steam_chat.py', 67599), ('update/sync.py', 67787), ('library/shared_library.py', 68017), ('update/icons.py', 68433), ('update/launch.py', 68895)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 692), ('core/telemetry.py', 975), ('core/safe_archive.py', 1248), ('core/arabic_text.py', 1395), ('engines/formats_basic.py', 1876), ('engines/renpy_qsp_formats.py', 2400), ('engines/rgss_formats.py', 3140), ('engines/twine_tyrano_godot_formats.py', 4355), ('engines/more_engines.py', 4744), ('engines/web_story.py', 5549), ('engines/gamemaker.py', 5774), ('engines/system4.py', 6354), ('engines/electron_js.py', 6793), ('engines/pgmmv.py', 7279), ('translation/translator.py', 7619), ('engines/presets_detect.py', 8821), ('engines/html_unreal_wolf.py', 9345), ('engines/wolf_archive3.py', 11104), ('engines/godot_kirikiri.py', 11244), ('engines/artemis.py', 12102), ('engines/libgdx_java.py', 12428), ('platform/install_patches.py', 13115), ('engines/unity_infile.py', 14360), ('engines/fonts_live_hooks.py', 16351), ('engines/ue4ss_vtable_427.py', 18956), ('engines/ue4ss_compat.py', 19598), ('engines/ue_live_fonts.py', 19846), ('engines/ue_live_edit.py', 20104), ('engines/renpy_runtime.py', 20363), ('engines/renpy_web.py', 21449), ('translation/original_mode.py', 21553), ('translation/names_live_server.py', 21732), ('translation/controller.py', 22499), ('library/library.py', 23637), ('library/covers_sgdb.py', 24667), ('library/youtube.py', 25822), ('library/versions_discovery.py', 25964), ('library/store_secret.py', 26564), ('library/stores.py', 26645), ('library/steam_agent.py', 27995), ('library/storage.py', 28225), ('library/downloads.py', 28417), ('library/steam_app.py', 29075), ('library/steamcmd.py', 29116), ('library/dl_engine.py', 29436), ('library/game_versions.py', 29871), ('library/shops.py', 30049), ('library/shop_front.py', 30630), ('runners/wine_nwjs.py', 30746), ('runners/rpgm_plugin_names.py', 31752), ('runners/wine_packages.py', 31859), ('runners/graphics.py', 32347), ('runners/wine_base.py', 32516), ('runners/steam_windows.py', 32634), ('runners/steam_library.py', 33384), ('runners/steam_verify.py', 33499), ('runners/steam_session.py', 33575), ('runners/steam_quiet.py', 33857), ('runners/steam_exit.py', 33902), ('runners/steam_offline.py', 33984), ('runners/steam_cloud.py', 34060), ('runners/steam_settings.py', 34154), ('library/steam_profile.py', 34382), ('library/store_card.py', 34563), ('library/steam_local.py', 34638), ('library/install_options.py', 34794), ('library/steam_uninstall.py', 35014), ('runners/qsp_mkxp.py', 35106), ('runners/godot_runner.py', 36453), ('runners/love_nw_runner.py', 36595), ('runners/electron_runner.py', 36776), ('support/reports.py', 36942), ('support/fd_watch.py', 37757), ('launch/plan.py', 37845), ('launch/needs.py', 38069), ('launch/session.py', 38127), ('launch/profile.py', 38201), ('launch/fallback.py', 38314), ('engines/renpy_sdk_xunity.py', 38352), ('translation/arabize_game.py', 38804), ('screen/screen_core.py', 39450), ('screen/screen_translate.py', 41699), ('ui/cli.py', 41846), ('ui/tk_gui.py', 41916), ('ui/design_tokens.py', 42481), ('ui/nav_map.py', 42530), ('ui/qt_config.py', 42560), ('ui/qt_start.py', 43108), ('ui/widgets_basic.py', 43294), ('ui/widgets_pages.py', 45396), ('ui/widgets_shop.py', 47352), ('ui/widgets_dl.py', 47761), ('ui/widgets_platform.py', 47853), ('bigscreen/big_shelf.py', 48011), ('ui/screen_overlay.py', 48329), ('ui/web_portal.py', 49175), ('ui/main_window.py', 49226), ('bigscreen/main_bigscreen.py', 49586), ('ui/main_library.py', 49730), ('ui/main_lib_owned.py', 50546), ('ui/main_game_page.py', 50705), ('ui/main_game_sections.py', 51386), ('ui/main_game_layouts.py', 51685), ('ui/main_game_settings.py', 51900), ('ui/main_game_quality.py', 52011), ('ui/main_operations.py', 52178), ('ui/main_downloads.py', 53595), ('ui/main_dl_library.py', 54313), ('ui/main_dl_app.py', 54496), ('ui/main_game_update.py', 54583), ('ui/main_play.py', 54836), ('ui/main_steam.py', 55812), ('ui/main_platform.py', 55962), ('ui/main_steam_settings.py', 56311), ('ui/main_steam_card.py', 56497), ('ui/main_store_card.py', 56727), ('ui/main_store_settings.py', 56864), ('ui/main_steam_chat.py', 56951), ('ui/main_steam_exit.py', 57036), ('ui/main_steam_game.py', 57073), ('ui/launch_panel.py', 57393), ('ui/main_screen.py', 57482), ('update/main_update.py', 58163), ('ui/main_accounts_media.py', 58291), ('ui/main_stores.py', 59076), ('ui/main_shops.py', 60030), ('ui/main_shop_front.py', 60562), ('ui/main_shop_game.py', 60696), ('ui/install_dialog.py', 60877), ('ui/main_web.py', 61150), ('ui/main_store_login.py', 61393), ('ui/main_pages.py', 61632), ('ui/main_dialogs.py', 62763), ('ui/main_settings_extra.py', 62809), ('ui/main_nav.py', 63428), ('ui/main_jobs.py', 63713), ('ui/main_editor.py', 64528), ('ui/main_shared.py', 64917), ('bigscreen/gamepad.py', 65232), ('ui/qt_run.py', 66461), ('update/runtime_update.py', 66636), ('update/web_login_head.py', 66946), ('update/web_helper.py', 67058), ('update/steam_chat.py', 67617), ('update/sync.py', 67805), ('library/shared_library.py', 68035), ('update/icons.py', 68451), ('update/launch.py', 68913)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

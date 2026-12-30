@@ -479,10 +479,11 @@ def ai_reachable(p, cfg):
         return False
 
 
-def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
+def refine_game(root, cfg, cb, stop, chunk=40, save_every=100, down=None):
     """يحسّن الترجمات السريعة بالذكاء الاصطناعي على دفعات، ويحفظها في اللعبة كل فترة. يعيد عدد ما حُسّن.
     تعذرت الخدمة (رصيد، مفتاح، عطل) ← يكمل بالتالية (refine_services). تعذرت كلها ← يبقى الباقي في الانتظار،
-    والسبب في refine_halt. جملة رفضها النموذج تُجرَّب في خدمتين غيره، إلا استثناء القاصرين."""
+    والسبب في refine_halt. جملة رفضها النموذج تُجرَّب في خدمتين غيره، إلا استثناء القاصرين.
+    down: خدمات تعذرت مع ألعاب قبلها {الخدمة: السبب}، لا تُجرَّب، ويُضاف إليها ما تعذر الآن."""
     drafts = drafts_load(root)
     if not drafts:
         return 0
@@ -498,10 +499,15 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
     cur = ep or cfg.get("provider") or "ai"
     services = refine_services(cfg, cur)
     lib_set(root, refine_halt=None)
-    trs, fails = {}, {}  # مترجم كل خدمة / الخدمات التي تعذرت وسببها
+    trs = {}  # مترجم كل خدمة
+    fails = {p: k for p, k in (down or {}).items() if p in services}  # الخدمات التي تعذرت وسببها
+    alive = next((p for p in services if p not in fails), None)
+    if alive and alive != cur:
+        cur = alive
+        cb.service(cur, "")
     done, by = 0, {}  # by: كم جملة حسّنتها كل خدمة
     fresh, refused = set(), set()  # وصلت ولم تُحفظ في اللعبة بعد / رفضها النموذج
-    halted = False
+    halted = not alive
 
     def ask(p, texts, patient):
         """يعيد (الترجمات، الأخطاء، سبب توقف الخدمة أو None)."""
@@ -542,7 +548,7 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         fresh.clear()
         drafts_save(root, drafts)
     for i in range(0, len(todo), chunk):
-        if stop.is_set():
+        if stop.is_set() or halted:
             break
         left, got, no = todo[i:i + chunk], {}, set()
         done += len(left)
@@ -581,8 +587,6 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         cb.progress(done, len(todo))
         if len(fresh) >= save_every and not _refine_blocked(root):
             save()
-        if halted:
-            break
     improved = sum(by.values())
     if fresh and not stop.is_set() and not _refine_blocked(root):
         save()
@@ -596,6 +600,8 @@ def refine_game(root, cfg, cb, stop, chunk=40, save_every=100):
         old = some if isinstance(some, dict) else {}
         some = {p: old.get(p, 0) + by.get(p, 0) for p in list(old) + [x for x in by if x not in old]}
         lib_set(root, refine_some=some)
+    if down is not None:  # الرفض يخص نصوص هذه اللعبة، لا الخدمة
+        down.update({p: k for p, k in fails.items() if k != "refused"})
     if drafts and not stop.is_set():
         fails.setdefault(cur, "other")
         lib_set(root, refine_halt=_halt_record(fails))

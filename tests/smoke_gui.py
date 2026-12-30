@@ -1232,6 +1232,8 @@ def drive():
 
         state["step"] = "ai refine halted"  # نفد الرصيد: سبب وزر «أكمل» في صفحة اللعبة، والباقي في الانتظار
         old_llm_ = app_mod.Translator._llm
+        told_, old_toast_ = [], w.toast
+        w.toast = lambda *a_, **k_: (told_.append(a_[0]), old_toast_(*a_, **k_))[1]
 
         def no_money_(self_, masked_):
             raise RuntimeError("HTTP Error 402: Payment Required")
@@ -1245,6 +1247,8 @@ def drive():
         finally:
             app_mod.Translator._llm = old_llm_
         assert app_mod.drafts_load(renpy) and not (app_mod.lib_get(renpy) or {}).get("refined_with")
+        assert not told_, "إشعار منبثق عند توقف التحسين: %s" % told_
+        assert [x_ for x_ in w.ops_done if x_[0] == renpy and "نفد رصيد DeepSeek" in x_[2]], w.ops_done
         w.resume_refines()
         assert not w.refine_root, "أعاد المحاولة وحده فوراً بلا رصيد"
 
@@ -1271,13 +1275,12 @@ def drive():
         assert not (app_mod.lib_get(renpy) or {}).get("refine_halt")
         ok("✔ نفاد رصيد الذكاء الاصطناعي: السبب في صفحة اللعبة، و«أكمل» يكمل من حيث توقف")
 
-        state["step"] = "ai refine switch"  # نفد رصيد خدمة وعند اللاعب أخرى: يكمل بها وحده ويُشعره مرة
+        state["step"] = "ai refine switch"  # نفد رصيد خدمة وعند اللاعب أخرى: يكمل بها وحده بلا إشعار
         f_ = w._next_refine.__func__
         live_ = dict(zip(f_.__code__.co_freevars, f_.__closure__))["cfg"].cell_contents
-        keys0_, told_ = dict(live_.get("keys") or {}), []
+        keys0_ = dict(live_.get("keys") or {})
         live_["keys"] = {"deepseek": "a", "gemini": "b"}
-        old_toast_ = w.toast
-        w.toast = lambda *a_, **k_: (told_.append(a_[0]), old_toast_(*a_, **k_))[1]
+        del told_[:]
         app_mod.lib_set(renpy, refined_with=None)
 
         def one_broke_(self_, masked_):
@@ -1296,9 +1299,11 @@ def drive():
             live_["keys"] = keys0_
             del w.toast
         assert (app_mod.lib_get(renpy) or {}).get("refined_with") == "gemini"
-        assert len([x_ for x_ in told_ if "Google Gemini" in x_]) == 1, told_
+        assert not [x_ for x_ in told_ if "اكتمل" not in x_], "إشعار منبثق عند الانتقال: %s" % told_
+        assert w.refine_down.get("deepseek"), "لم يتذكر الخدمة المتعطلة"
+        w.refine_down.clear()
         shot(w, "refine_switched")
-        ok("✔ نفد رصيد خدمة: يكمل التحسين بخدمة اللاعب الأخرى ويُشعره مرة واحدة")
+        ok("✔ نفد رصيد خدمة: يكمل التحسين بخدمة اللاعب الأخرى بلا إشعار")
 
         state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
         assert app_mod.machine_translated(dict(done=5, tr_provider="google"), {"provider": "google"})

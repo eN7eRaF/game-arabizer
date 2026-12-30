@@ -6761,6 +6761,33 @@ class RefineSwitch(_RefineCase):
         self.assertEqual(self.by(self.lines[0]), "gemini")
         self.assertEqual(self.entry().get("refined_with"), "deepseek")
 
+    def test_dead_service_is_remembered_for_the_next_game(self):
+        """عدة ألعاب في الانتظار: كانت كل لعبة تجرّب الخدمة التي نفد رصيدها من جديد."""
+        down = {}
+        self.run_with({"deepseek": self.NO_MONEY}, down=down)
+        self.assertEqual(down, {"deepseek": "balance"})
+        del self.used[:]
+        APP.drafts_save(self.root, set(self.lines))
+        APP.lib_set(self.root, refine_provider="deepseek")
+        self.run_with({"deepseek": self.NO_MONEY}, down=down)
+        self.assertEqual(set(self.used), {"gemini"})
+        self.assertEqual(APP.drafts_load(self.root), set())
+
+    def test_all_dead_asks_nobody(self):
+        down = {"deepseek": "balance", "gemini": "key", "openai": "balance"}
+        self.assertEqual(self.run_with(down=down), 0)
+        self.assertEqual(self.used, [])
+        self.assertEqual(APP.drafts_load(self.root), set(self.lines))
+        self.assertIn("مفتاح Google Gemini لا يعمل", APP.refine_halt_text(self.entry()))
+
+    def test_refusing_model_is_not_dead_for_other_games(self):
+        down = {}
+
+        def refuse(tr, masked):
+            return [self.SORRY] * len(masked)
+        self.run_with(dict.fromkeys(self.CFG["keys"], refuse), down=down, chunk=2)
+        self.assertEqual(down, {})
+
     def test_curl_reply_code_is_read(self):
         """بايثون بلا شهادات: الطلب يمر عبر curl، ورمز الرد (نفد الرصيد) كان يظهر كأنه انقطاع اتصال."""
         def no_ssl(*_a, **_k):

@@ -485,34 +485,40 @@ def resume_refines(self):
 def refine_continue(self, p):
     """«أكمل» في صفحة اللعبة بعد توقف التحسين (شحن الرصيد، أصلح المفتاح، عاد الاتصال)."""
     self.refine_wait.pop(p, None)
+    self.refine_down.clear()
     lib_set(p, refine_halt=None)
     if p != self.refine_root and p not in self.refine_queue:
         self.refine_queue.insert(0, p)
     self._next_refine()
     self.quality_start(p, lib_get(p) or {})
 
-def refine_halted(self, root, name):
-    """توقفت خدمة الذكاء الاصطناعي: رسالة واحدة بالسبب، والباقي في الانتظار. يعيد True إن توقفت."""
+def refine_halted(self, root):
+    """توقفت خدمة الذكاء الاصطناعي: السبب في «العمليات» وصفحة اللعبة، بلا إشعار منبثق (قرار المستخدم).
+    الباقي في الانتظار. يعيد True إن توقفت."""
     e = lib_get(root) or {}
     why = refine_halt_text(e)
     if not why:
         return False
     long = e["refine_halt"].get("kind") in ("balance", "key", "refused")
     self.refine_wait[root] = time.time() + (86400 if long else 600)
-    self.toast(why, "بقي %s بترجمة Google في «%s». تكمله من صفحة اللعبة."
-               % (ar_n(len(drafts_load(root)), "نص واحد", "نصان", "نصوص", "نصاً"), name), "warn",
-               [("صفحة اللعبة", lambda r=root: self.open_game(r))], 15000)
+    # سطر واحد لكل لعبة مهما تكررت المحاولة
+    self.ops_done[:] = [x for x in self.ops_done if not (x[0] == root and x[2].startswith("⚠ توقف التحسين"))]
+    self.ops_done.insert(0, (root, "تحسين", "⚠ " + why, time.time()))
+    self.ops_refresh()
     if getattr(self, "gp", None) and self.gp.get("root") == root:
         self.quality_start(root, e)
     return True
 
-def refine_switched(self, root, name, p, why):
-    """انتقل التحسين إلى خدمة أخرى من خدمات اللاعب: إشعار مرة واحدة لكل لعبة وخدمة (قد تكون مدفوعة)."""
-    if (root, p) in self.refine_told:
-        return
-    self.refine_told.add((root, p))
-    self.toast("يكمل التحسين بـ" + provider_spec(p)["name"], "%s، فانتقل تحسين «%s» إلى خدمتك التالية." % (why, name), "info",
-               [("ترتيب الخدمات", self.ai_order_dialog)], 12000)
+def refine_down_now(self):
+    """خدمات تعذرت قريباً، فلا تُجرَّب مع كل لعبة: {الخدمة: السبب}. مفتاح جديد لها يعيد تجربتها."""
+    keys = cfg.get("keys") or {}
+    return {p: k for p, (k, until, key) in self.refine_down.items() if time.time() < until and key == keys.get(p)}
+
+def refine_down_note(self, down):
+    keys = cfg.get("keys") or {}
+    for p, k in down.items():
+        if p not in self.refine_down_now():
+            self.refine_down[p] = (k, time.time() + (86400 if k in ("balance", "key") else 600), keys.get(p))
 
 def pause_refine(self):
     if self.refine_root:
@@ -542,28 +548,30 @@ def _next_refine(self):
         self.bridge.ui.emit(self.rail_job.sync)
 
     def service(p, why):
-        how[0] = "بـ" + provider_spec(p)["name"]
-        mixed.append(p)
-        self.bridge.ui.emit(lambda: self.refine_switched(root, name, p, why))
+        how[0] = "بـ" + provider_spec(p)["name"]  # يظهر في «العمليات»
+        if why:
+            mixed.append(p)
     cb = Callbacks(log=lambda m: None, status=lambda m: None, progress=prog, stop=stop, service=service)
     prog(0, total[0])
+    down = self.refine_down_now()
 
     def job():
         n, err = 0, None
         try:
-            n = refine_game(root, snap, cb, stop)
+            n = refine_game(root, snap, cb, stop, down=down)
         except Exception as ex:  # noqa
             err = str(ex)
 
         def done():
             self.refine_root = None
             self.refine_info = None
+            self.refine_down_note(down)
             how_ = "بخدماتك للذكاء الاصطناعي" if mixed else how[0]
             self.rail_job.sync()
             self.ops_refresh()
             if err:
                 self.statusBar().showMessage("تعذر تحسين ترجمة %s: %s" % (name, friendly_error(err)), 10000)
-            elif not stop.is_set() and self.refine_halted(root, name):
+            elif not stop.is_set() and self.refine_halted(root):
                 pass
             elif n and not stop.is_set():
                 self.ops_done.insert(0, (root, "تحسين", "✔ حُسّن %d نص %s" % (n, how_), time.time()))
