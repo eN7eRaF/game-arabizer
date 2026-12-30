@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.171.2"
+VERSION = "5.172.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,14 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.172.0", "date": "2026-12-30", "items": [
+        "الدخول إلى GOG وEpic Games بنافذة جديدة: صفحة المنصة الرسمية بإطار البرنامج، ثم تقدّم جلب ألعابك. وإن لم يكتمل الدخول "
+        "تعرف السبب وتحاول من جديد من المكان نفسه",
+        "إن طلب Epic Games خطوة في حسابك (مثل شروط جديدة) يفتح لك البرنامج صفحتها ثم يكمل الدخول",
+        "رمز دخولك إلى GOG وEpic Games صار في سلسلة مفاتيح الماك مثل ستيم، وفي ملف لا يقرؤه إلا حسابك على ويندوز ولينكس. "
+        "ينتقل وحده، ولا تحتاج إلى الدخول من جديد",
+        "انقطاع الإنترنت أو توقف موقع GOG أو Epic Games لم يعد يظهر كأن دخولك انتهى",
+        "تنزيل لعبة GOG توقف لأن الجلسة انتهت: «أعد المحاولة» يفتح الدخول ثم يكمل التنزيل وحده"]},
     {"v": "5.171.2", "date": "2026-12-30", "items": [
         "تجهيز داخلي لبطاقات GOG وEpic Games القادمة بجانب بطاقة ستيم. لا يتغير شيء في شكل ستيم ولا في عمله"]},
     {"v": "5.171.1", "date": "2026-12-30", "items": [
@@ -26465,11 +26473,92 @@ def find_launch(entry):
     return None
 
 
+# ================= رموز دخول المنصات (سرّ مثل كلمة المرور) =================
+# مكان واحد لكل منصة: سلسلة مفاتيح الماك، وإلا ملف لا يقرؤه إلا المستخدم. لا تُكتب في stores.json ولا في السجلات.
+_SECRET_LINE_MAX = 3900  # ‎security -i‎ يقرأ سطراً طوله 4096 على الأكثر ويقصّ ما بعده: الأطول يذهب إلى الملف
+
+
+def _keychain_on():
+    return sys.platform == "darwin" and not os.environ.get("ARABIZER_NO_KEYCHAIN")  # المتغير للفحوص: لا تمس رموز المستخدم
+
+
+def _secret_service(kind):
+    return "app.gamearabizer." + kind  # بلا مسافات: يُكتب في ‎security -i‎ بلا علامات تنصيص
+
+
+def _secret_file(kind):
+    return os.path.join(CACHE_DIR, "steam_agent.token" if kind == "steam" else "store_%s.token" % kind)
+
+
+def _security(args, stdin=None):
+    """أداة سلسلة المفاتيح: (رمز الخروج، المخرجات). رمز الخروج None = لم تعمل أصلاً."""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/bin/security"] + args, input=stdin, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return r.returncode, r.stdout.decode("utf-8", "replace").strip()
+
+
+def _keychain_read(kind):
+    return _security(["find-generic-password", "-a", "refresh", "-s", _secret_service(kind), "-w"])
+
+
+def _keychain_delete(kind):
+    _security(["delete-generic-password", "-a", "refresh", "-s", _secret_service(kind)])
+
+
+def secret_save(kind, token):
+    """يحفظ الرمز ويتأكد بقراءته أنه حُفظ كاملاً. OSError إن لم يُحفظ في أي مكان."""
+    f = _secret_file(kind)
+    if _keychain_on():
+        cmd = "add-generic-password -U -a refresh -s %s -w %s\n" % (_secret_service(kind), token)
+        if len(cmd.encode()) <= _SECRET_LINE_MAX and re.fullmatch(r"[\w\-.~+/=|%:]+", token, re.A):
+            _security(["-i"], cmd.encode())  # الأمر من stdin: الرمز لا يظهر في قائمة العمليات
+            if _keychain_read(kind) == (0, token):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+                return
+        _keychain_delete(kind)  # لا يبقى فيها رمز ناقص أو قديم
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    fd = os.open(f + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as h:
+        h.write(token)
+    os.replace(f + ".tmp", f)
+
+
+def secret_load(kind):
+    """الرمز المحفوظ، أو "" إن لم يوجد. StoreError إن وُجدت سلسلة المفاتيح وتعذرت قراءتها الآن: هذا ليس خروجاً."""
+    try:
+        with open(_secret_file(kind), encoding="utf-8") as f:  # الملف موجود فقط حين لم تقبله السلسلة
+            t = f.read().strip()
+        if t:
+            return t
+    except OSError:
+        pass
+    if _keychain_on():
+        rc, t = _keychain_read(kind)
+        if rc == 0:
+            return t
+        if rc != 44:  # 44 = لا يوجد
+            raise StoreError("تعذرت قراءة سلسلة مفاتيح الماك الآن. حاول بعد قليل.")
+    return ""
+
+
+def secret_delete(kind):
+    if _keychain_on():
+        _keychain_delete(kind)
+    try:
+        os.remove(_secret_file(kind))
+    except OSError:
+        pass
 # =====================================================================
 # ألعابي في المنصات: ربط حسابات Steam وEpic وGOG وitch.io، عرض كل ألعابك، وتثبيتها بضغطة
 # =====================================================================
 # الدخول دائماً من صفحة المنصة الرسمية في متصفحك؛ البرنامج لا يرى كلمة المرور ولا يحفظها.
-# نحفظ رمز الدخول فقط في ~/.game_arabizer/stores.json (صلاحية القراءة لك وحدك).
+# رمز الدخول (refresh) في سلسلة المفاتيح أو ملف خاص (store_secret.py)، ورمز الوصول في الذاكرة فقط. وفي stores.json اسم الحساب ورقمه.
 STORES_FILE = os.path.join(CACHE_DIR, "stores.json")
 STORE_ORDER = ("steam", "epic", "gog", "itch")
 ACCT_KINDS = STORE_ORDER + ("f95",)
@@ -26521,7 +26610,14 @@ STEAM_KEY_URL = "https://steamcommunity.com/dev/apikey"
 
 
 class StoreError(RuntimeError):
-    pass
+    """http: رمز رد المنصة (0 = لم يصل رد). code: اسم الخطأ عندها. url: صفحة تطلب من اللاعب إكمالها."""
+
+    def __init__(self, msg="", http=0, code="", url=""):
+        super().__init__(msg)
+        self.http, self.code, self.url = http, code, url
+
+
+_STORES_LOCK = threading.RLock()  # قراءة stores.json ثم كتابته خطوة واحدة: خيطان معاً كانا يمحوان تعديل أحدهما
 
 
 # ---------- التخزين ----------
@@ -26560,12 +26656,24 @@ def store_account(kind):
 
 
 def _store_set(kind, acc):
-    d = stores_load()
-    if acc is None:
-        d.pop(kind, None)
-    else:
-        d[kind] = acc
-    stores_save(d)
+    with _STORES_LOCK:
+        d = stores_load()
+        if acc is None:
+            d.pop(kind, None)
+        else:
+            d[kind] = acc
+        stores_save(d)
+
+
+def store_install_set(keys, dest):
+    """يسجّل مجلد لعبة ثبّتها البرنامج. أول مفتاح يُستبدل، والبقية تُكتب إن لم تكن مسجّلة."""
+    with _STORES_LOCK:
+        d = stores_load()
+        inst = d.setdefault("installs", {})
+        inst[keys[0]] = dest
+        for k in keys[1:]:
+            inst.setdefault(k, dest)
+        stores_save(d)
 
 
 def store_logout_list_only(kind):
@@ -26585,6 +26693,12 @@ def store_logout(kind):
         save_cfg(c)
     elif kind == "f95":
         f95_logout()
+    elif kind in STORE_TOKENS:
+        with _STORES_LOCK:
+            _store_gen[kind] = _store_gen.get(kind, 0) + 1  # تجديد جارٍ الآن لا يعيد الحساب بعد الخروج
+            _store_access.pop(kind, None)
+            _store_set(kind, None)
+        secret_delete(kind)
     else:
         _store_set(kind, None)
     if kind == "steam":  # خروج واحد: قائمة الألعاب ودخول SteamCMD (تحميل ألعاب ويندوز على الماك) معاً
@@ -26619,14 +26733,7 @@ def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=Fal
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hd), timeout=timeout) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")
-        msg = ""
-        try:
-            j = json.loads(body)
-            msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
-        except ValueError:
-            pass
-        raise StoreError("HTTP %d %s" % (e.code, msg or e.reason))
+        raise _sreq_error(e.code, e.read(), e.reason)
     except urllib.error.URLError as e:
         if not re.search(r"SSL|CERTIFICATE|certificate", str(e)):
             raise StoreError(friendly_error(e))
@@ -26635,9 +26742,23 @@ def _sreq(url, form=None, headers=None, auth=None, ua=None, timeout=40, text=Fal
             args += ["-H", "%s: %s" % (k, v)]
         if data is not None:
             args += ["--data-binary", data.decode()]
-        raw = _curl(args + [url], timeout)
+        # ‎--no-fail‎ مع رمز الرد في آخر سطر: سبب الرفض يصل كما في الطلب العادي (‎--fail‎ يخفيه)
+        raw, _, code = _curl(args + ["--no-fail", "-w", "\n%{http_code}", url], timeout).rpartition(b"\n")
+        if int(code or 0) >= 400:
+            raise _sreq_error(int(code), raw, "")
     s = raw.decode("utf-8", "replace")
     return s if text else json.loads(s)
+
+
+def _sreq_error(http, body, reason):
+    msg = code = url = ""
+    try:
+        j = json.loads(body.decode("utf-8", "replace"))
+        msg = j.get("errorMessage") or j.get("error_description") or j.get("message") or j.get("error") or ""
+        code, url = str(j.get("errorCode") or j.get("error") or ""), str(j.get("continuationUrl") or "")
+    except (ValueError, AttributeError):
+        pass
+    return StoreError("HTTP %d %s" % (http, msg or reason), http=http, code=code, url=url)
 
 
 def store_code_from(text, kind):
@@ -26873,40 +26994,125 @@ def _steam_owned(acc):
     return out
 
 
+# ---------- رموز GOG وEpic ----------
+_store_access = {}  # {المنصة: (رمز الوصول، وقت انتهائه)} في الذاكرة فقط
+_store_gen = {}  # يزيد مع كل دخول وخروج: رد تجديد بدأ قبله يُهمل
+_STORE_LOCK = {"epic": threading.Lock(), "gog": threading.Lock()}  # تجديد واحد في الوقت نفسه: الرمز القديم يبطل بعده
+
+
+def _epic_oauth(form):
+    return _sreq(EPIC_OAUTH, form=dict(form, token_type="eg1"), auth=EPIC_CLIENT, ua=EPIC_UA)
+
+
+def _gog_oauth(form):
+    return _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
+        dict(form, client_id=GOG_CLIENT[0], client_secret=GOG_CLIENT[1])))
+
+
+STORE_TOKENS = {"epic": _epic_oauth, "gog": _gog_oauth}
+
+
+def _store_keep(kind, r, old=None, gen=None):
+    """يحفظ رد الدخول أو التجديد، ويعيد بيانات الحساب بلا رموز. old: الحساب قبل التجديد (None = دخول جديد)."""
+    exp = time.time() + int(r.get("expires_in") or 3600) - 120
+    with _STORES_LOCK:
+        if old is None:
+            _store_gen[kind] = _store_gen.get(kind, 0) + 1
+        elif gen != _store_gen.get(kind, 0):
+            raise StoreError("حساب %s غير مرتبط" % STORE_NAMES[kind])  # خرج أثناء التجديد
+        acc = dict(old or {})
+        ref = r.get("refresh_token") or acc.get("refresh")
+        acc.update(name=r.get("displayName") or acc.get("name") or "",
+                   id=r.get("account_id") or r.get("user_id") or acc.get("id"))
+        _store_access[kind] = (r["access_token"], exp)
+        if ref and "refresh" not in acc:
+            try:
+                secret_save(kind, ref)
+                ref = None
+            except OSError as ex:
+                _diag("%s secret save: %r" % (kind, ex))
+        if ref:  # دخول من إصدار سابق لم يُنقل بعد (store_secrets_move): يبقى حيث كان
+            acc.update(refresh=ref, access=r["access_token"], expires=exp)
+        _store_set(kind, acc)
+    return {k: v for k, v in acc.items() if k not in ("access", "refresh", "expires")}
+
+
+def _store_login(kind, code, **extra):
+    with _STORE_LOCK[kind]:
+        return _store_keep(kind, STORE_TOKENS[kind](dict(extra, grant_type="authorization_code", code=code)))
+
+
+def _store_token(kind):
+    """رمز وصول صالح. لا يقول «انتهت الجلسة» إلا إن رفضت المنصة الرمز نفسه (400 أو 401)؛ ما عداه عطل مؤقت."""
+    nm = STORE_NAMES[kind]
+    with _STORE_LOCK[kind]:
+        with _STORES_LOCK:
+            gen, a = _store_gen.get(kind, 0), store_account(kind)
+        if not a:
+            raise StoreError("حساب %s غير مرتبط" % nm)
+        tok, exp = _store_access.get(kind) or (a.get("access"), float(a.get("expires") or 0))
+        if tok and time.time() < exp:
+            return tok
+        ref = a.get("refresh") or secret_load(kind)
+        ended = "انتهت جلسة %s. ادخل من جديد." % nm
+        if not ref:
+            raise StoreError(ended)
+        try:
+            r = STORE_TOKENS[kind]({"grant_type": "refresh_token", "refresh_token": ref})
+        except StoreError as e:
+            _diag("%s token: %s %s" % (kind, e, e.code))
+            if e.http in (400, 401):
+                raise StoreError(ended)
+            raise StoreError("تعذر الوصول إلى %s الآن." % nm)
+        _store_keep(kind, r, a, gen)
+        return _store_access[kind][0]
+
+
+def store_secrets_move():
+    """ينقل رموز من دخل بإصدار سابق من stores.json إلى سلسلة المفاتيح، بلا خروج: النسخة القديمة لا تُحذف إلا بعد
+    قراءة الجديدة كما هي. يعمل بعد أن يثبت أن الإصدار سليم، فالإصدار السابق (إن رجع إليه الحارس) يجد دخوله."""
+    for kind in STORE_TOKENS:
+        if not (store_account(kind) or {}).get("refresh"):
+            continue
+        with _STORE_LOCK[kind], _STORES_LOCK:
+            a = store_account(kind) or {}
+            ref = a.get("refresh")
+            if not ref:
+                continue
+            try:
+                secret_save(kind, ref)
+                if secret_load(kind) != ref:
+                    raise OSError("القراءة لا تطابق")
+            except (OSError, StoreError) as ex:
+                _diag("%s secret move: %r" % (kind, ex))
+                continue
+            if a.get("access"):
+                _store_access.setdefault(kind, (a["access"], float(a.get("expires") or 0)))
+            _store_set(kind, {k: v for k, v in a.items() if k not in ("access", "refresh", "expires")})
+
+
 # ---------- Epic ----------
-def _epic_keep(r, old=None):
-    acc = dict(old or {})
-    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
-                "expires": time.time() + int(r.get("expires_in") or 7200) - 120,
-                "name": r.get("displayName") or acc.get("name") or "", "id": r.get("account_id") or acc.get("id")})
-    _store_set("epic", acc)
-    return acc
+def epic_step_url(ex):
+    """الصفحة التي يطلب Epic إكمالها قبل الدخول (شروط جديدة، تأكيد البريد)، أو None إن كان الخطأ غير ذلك."""
+    if not str(getattr(ex, "code", "")).endswith("corrective_action_required"):
+        return None
+    u = urllib.parse.urlparse(ex.url)
+    ours = u.scheme == "https" and re.search(r"(^|\.)epicgames\.com$", u.hostname or "")
+    return ex.url if ours else "https://www.epicgames.com/account/personal"
 
 
 def epic_login(pasted):
     code = store_code_from(pasted, "epic")
     if not code:
         raise StoreError("الصق كل ما ظهر في الصفحة بعد تسجيل الدخول (فيه authorizationCode).")
-    r = _sreq(EPIC_OAUTH, form={"grant_type": "authorization_code", "code": code, "token_type": "eg1"},
-              auth=EPIC_CLIENT, ua=EPIC_UA)
-    return _epic_keep(r)
+    return _store_login("epic", code)
 
 
 def _epic_token():
-    a = store_account("epic")
-    if not a:
-        raise StoreError("حساب Epic غير مرتبط")
-    if time.time() < float(a.get("expires") or 0):
-        return a["access"]
-    try:
-        r = _sreq(EPIC_OAUTH, form={"grant_type": "refresh_token", "refresh_token": a.get("refresh") or "",
-                                    "token_type": "eg1"}, auth=EPIC_CLIENT, ua=EPIC_UA)
-    except StoreError:
-        raise StoreError("انتهت جلسة Epic. اربط الحساب من جديد.")
-    return _epic_keep(r, a)["access"]
+    return _store_token("epic")
 
 
-def _epic_owned(acc):
+def _epic_owned(acc, progress=None):
     tok = _epic_token()
     hd = {"Authorization": "bearer " + tok}
     recs, cursor = [], None
@@ -26938,53 +27144,39 @@ def _epic_owned(acc):
                 "works": [w for w in ("windows", "mac", "linux") if w in plats or (w == "windows" and "win32" in plats)],
                 "url": "https://store.epicgames.com/browse?q=" + urllib.parse.quote(it.get("title") or r["appName"])}
     from concurrent.futures import ThreadPoolExecutor
+    out = []
     with ThreadPoolExecutor(8) as ex:
-        out = [g for g in ex.map(one, recs) if g]
+        for i, g in enumerate(ex.map(one, recs), 1):
+            if g:
+                out.append(g)
+            if progress and (i % 10 == 0 or i == len(recs)):
+                progress(i, len(recs))
     return out
 
 
 # ---------- GOG ----------
-def _gog_keep(r, old=None):
-    acc = dict(old or {})
-    acc.update({"access": r["access_token"], "refresh": r.get("refresh_token") or acc.get("refresh"),
-                "expires": time.time() + int(r.get("expires_in") or 3600) - 120, "id": r.get("user_id") or acc.get("id")})
-    _store_set("gog", acc)
-    return acc
-
-
 def gog_login(pasted):
     code = store_code_from(pasted, "gog")
     if not code:
         raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
-    r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
-        {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "authorization_code",
-         "code": code, "redirect_uri": GOG_REDIRECT}))
-    acc = _gog_keep(r)
+    acc = _store_login("gog", code, redirect_uri=GOG_REDIRECT)
     try:
-        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + acc["access"]})
+        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
         acc["name"] = u.get("username") or ""
-        _store_set("gog", acc)
+        with _STORES_LOCK:
+            cur = store_account("gog")
+            if cur:
+                _store_set("gog", dict(cur, name=acc["name"]))
     except Exception:  # noqa
         pass
     return acc
 
 
 def _gog_token():
-    a = store_account("gog")
-    if not a:
-        raise StoreError("حساب GOG غير مرتبط")
-    if time.time() < float(a.get("expires") or 0):
-        return a["access"]
-    try:
-        r = _sreq("https://auth.gog.com/token?" + urllib.parse.urlencode(
-            {"client_id": GOG_CLIENT[0], "client_secret": GOG_CLIENT[1], "grant_type": "refresh_token",
-             "refresh_token": a.get("refresh") or ""}))
-    except StoreError:
-        raise StoreError("انتهت جلسة GOG. اربط الحساب من جديد.")
-    return _gog_keep(r, a)["access"]
+    return _store_token("gog")
 
 
-def _gog_owned(acc):
+def _gog_owned(acc, progress=None):
     hd = {"Authorization": "Bearer " + _gog_token()}
     out, page, pages = [], 1, 1
     while page <= pages and page <= 100:
@@ -26996,6 +27188,8 @@ def _gog_owned(acc):
                         "image": ("https:" + img + "_392.jpg") if img.startswith("//") else img,
                         "url": "https://www.gog.com" + (p.get("url") or ""),
                         "works": [k.lower() for k, v in (p.get("worksOn") or {}).items() if v]})
+        if progress:
+            progress(len(out), int(d.get("totalProducts") or len(out)))
         page += 1
     return out
 
@@ -27116,8 +27310,8 @@ def itch_pick_upload(uploads, plat=None):
 
 
 # ---------- مكتبة كل المنصات ----------
-def store_owned(kind, refresh=False):
-    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]."""
+def store_owned(kind, refresh=False, progress=None):
+    """ألعابك في منصة (تُحفظ 12 ساعة): [{key, store, id, title, image, url, ...}]. progress(وصل، الكل) لـ GOG وEpic."""
     acc = store_account(kind)
     if not acc:
         return []
@@ -27129,7 +27323,8 @@ def store_owned(kind, refresh=False):
                     return json.load(f)
         except (OSError, ValueError):
             pass
-    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](acc)
+    games = {"steam": _steam_owned, "epic": _epic_owned, "gog": _gog_owned, "itch": _itch_owned}[kind](
+        acc, *((progress,) if progress and kind in STORE_TOKENS else ()))
     games.sort(key=lambda g: g["title"].lower())
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
@@ -27711,19 +27906,19 @@ def uninstall_game(entry, keep_files=False):
     lib_remove(p)
     if entry.get("steamcmd") and appid:  # وإلا بقي سجلها في ستيم «مثبتة»: لا تنزل ثانية، أو ينزّلها ستيم من نفسه
         steamwin_library_change(appid, "forget")
-    d = stores_load()
-    if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
-        d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
-        stores_save(d)
+    with _STORES_LOCK:
+        d = stores_load()
+        if any(os.path.abspath(v) == target for v in (d.get("installs") or {}).values()):
+            d["installs"] = {k: v for k, v in d["installs"].items() if os.path.abspath(v) != target}
+            stores_save(d)
     return "trashed", target
 # ================= وكيلنا لحساب ستيم (بلا SteamCMD ولا كلمة مرور ولا مفتاح API) =================
 # طلب المستخدم (2026-12-24): مثل GameHub «تسجّل دخولك مرة وتجيك ألعابك ومكتبتك ووقت اللعب» لكن بطريقة رسمية. وكيل
 # GameHub مغلق ومقفل (SteamAgent.vmp.exe)؛ نحن نستعمل نظام الدخول الرسمي نفسه الذي تستعمله صفحة ستيم في المتصفح:
 # IAuthenticationService عبر HTTPS (رمز QR يُمسح من تطبيق ستيم في الجوال)، ثم Web API برمز الوصول (GetOwnedGames).
-# رمز التجديد (refresh token) سرّ مثل كلمة المرور: في سلسلة مفاتيح الماك (Keychain)، لا في ملف ولا في السجلات.
+# رمز التجديد (refresh token) سرّ مثل كلمة المرور: في سلسلة مفاتيح الماك (store_secret.py)، لا في السجلات.
 STEAM_API = "https://api.steampowered.com"
 STEAM_AGENT_DEVICE = "Game Arabizer"
-_STEAM_KEYCHAIN = ("app.gamearabizer.steam", "refresh")  # بلا مسافات: يُكتب في ‎security -i‎ بلا علامات تنصيص
 _steam_access = {}  # رمز الوصول في الذاكرة فقط (يعيش يوماً تقريباً)
 
 
@@ -27731,63 +27926,19 @@ def _steam_agent_file():
     return os.path.join(CACHE_DIR, "steam_agent.json")
 
 
-def _steam_secret_file():
-    return os.path.join(CACHE_DIR, "steam_agent.token")
-
-
 def _steam_secret_save(token):
-    import subprocess
-    if sys.platform == "darwin":  # ‎security -i‎ يقرأ الأمر من stdin: الرمز لا يظهر في قائمة العمليات
-        cmd = "add-generic-password -U -a %s -s %s -w %s\n" % (_STEAM_KEYCHAIN[1], _STEAM_KEYCHAIN[0], token)
-        try:
-            subprocess.run(["/usr/bin/security", "-i"], input=cmd.encode(), capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        if _steam_keychain_read() == token:  # تأكدنا أنه حُفظ فعلاً، وإلا ملف خاص بالمستخدم وحده
-            try:
-                os.remove(_steam_secret_file())
-            except OSError:
-                pass
-            return
-    fd = os.open(_steam_secret_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(token)
-
-
-def _steam_keychain_read():
-    import subprocess
-    try:
-        r = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
-                            _STEAM_KEYCHAIN[0], "-w"], capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return r.stdout.decode().strip() if r.returncode == 0 else ""
+    secret_save("steam", token)
 
 
 def _steam_secret_load():
-    if sys.platform == "darwin":
-        t = _steam_keychain_read()
-        if t:
-            return t
     try:
-        with open(_steam_secret_file(), encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
+        return secret_load("steam")
+    except StoreError:
         return ""
 
 
 def _steam_secret_delete():
-    import subprocess
-    if sys.platform == "darwin":
-        try:
-            subprocess.run(["/usr/bin/security", "delete-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
-                            _STEAM_KEYCHAIN[0]], capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            pass
-    try:
-        os.remove(_steam_secret_file())
-    except OSError:
-        pass
+    secret_delete("steam")
 
 
 def _jwt_claims(tok):
@@ -28553,11 +28704,7 @@ def dl_install(j, files, update=False, log=print):
         if os.path.exists(c) and c.lower().endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".rar", ".7z")):
             os.remove(c)
     _store_rm_empty(work)
-    d = stores_load()
-    d.setdefault("installs", {})[j["key"]] = dest
-    if j.get("base_key"):
-        d["installs"].setdefault(j["base_key"], dest)
-    stores_save(d)
+    store_install_set([k for k in (j["key"], j.get("base_key")) if k], dest)
     return dest, ("✔ حُدّثت اللعبة." if update and msg.startswith("✔") else msg)
 
 
@@ -42316,6 +42463,10 @@ def qss(theme, accent=None):
     QLabel[tone="accent"] { color: %(accent)s; }
     QLabel[tone="muted"] { color: %(muted)s; }
     QLabel#emptyIcon { font-size: 56px; }
+    QFrame#loginState { background: %(panel2)s; border: none; border-radius: 12px; }
+    QLabel#loginIcon { background: %(panel3)s; border-radius: 20px; }
+    QProgressBar#loginBar { background: %(panel3)s; height: 4px; min-height: 4px; max-height: 4px; border-radius: 0; }
+    QProgressBar#loginBar::chunk { border-radius: 0; }
     QLabel#wizDot { border-radius: 4px; background: %(wait)s; }
     QLabel#wizDot[on="true"] { background: %(accent)s; }
     QLabel#steamLogo { background: #171A21; color: #C7D5E0; border-radius: 12px; padding: 10px 16px; font-weight: 600; }
@@ -43055,6 +43206,7 @@ def qt_gui():
         "palette": '<path d="M12 21a9 9 0 1 1 9-9c0 1.7-1.3 3-3 3h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.7 1.7 0 0 1-1.2 2.9z"/>'
                    '<circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>',
         "sparkle": '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/>',
+        "lock": '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
         "home": '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>',
         "gamepad": '<rect x="2" y="7" width="20" height="10" rx="5"/><path d="M7 10v4M5 12h4M15 11h.01M18 13h.01"/>',
         "history": '<path d="M12 8v4l3 2"/><path d="M3.05 11a9 9 0 1 1 .5 4M3 5v6h6"/>',
@@ -48860,6 +49012,7 @@ def qt_gui():
             self.gupd_timer.timeout.connect(lambda: self.game_updates_bg())
             self.gupd_timer.start(20 * 60 * 1000)
             QtCore.QTimer.singleShot(25000, lambda: self.game_updates_bg())
+            QtCore.QTimer.singleShot(20000, lambda: self.store_secrets_bg())
             # «نسخة جديدة متوفرة» لألعاب F95zone و itch.io (كل لعبة تُفحص مرة يومياً)
             self.nver_timer = QtCore.QTimer(self)
             self.nver_timer.timeout.connect(lambda: self.new_versions_bg())
@@ -53068,6 +53221,10 @@ def qt_gui():
             jj = dl_load().get(key) or {}
             if jj.get("via") == "app":  # ثبّتها تطبيق ستيم: وهو من يعيد تنزيلها
                 self.steam_app_install(jj)
+                return
+            if jj.get("store") in STORE_TOKENS and "انتهت جلسة" in (jj.get("err") or "") and \
+                    (self.acct_info.get(jj["store"]) or ("",))[0] != "ok":  # يدخل، ثم يكمل التنزيل وحده
+                self.store_login(jj["store"], then=lambda: (dl_update(key, err=None), self.dl_resume(key)))
                 return
             if jj.get("store") == "f95" and not jj.get("direct") or jj.get("relink"):
                 self.dl_open_browser(key)
@@ -58597,6 +58754,8 @@ def qt_gui():
                 return self.f95_login_dialog()
             if not manual and kind == "steam" and sys.platform == "darwin":  # دخول واحد لقائمة الألعاب وSteamCMD
                 return self.steam_unified_login()
+            if not manual and kind in STORE_TOKENS:
+                return self.store_login(kind)
             if not manual and kind in WEB_LOGIN:
                 r = self.web_login(kind)
                 if r is not None:
@@ -60469,16 +60628,16 @@ def qt_gui():
 
 
         def web_login(self, kind):
-            """صفحة الدخول الرسمية في نافذة مستقلة؛ بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
+            """Steam وitch.io وF95zone (وGOG وEpic في store_login): صفحة الدخول الرسمية في نافذة مستقلة؛
+    بعد الدخول (والتحقق) يُربط الحساب تلقائياً. يعيد True إن رُبط."""
             if not self.web_ready():
                 return None
-            url, title = WEB_LOGIN[kind]
             dlg = QtWidgets.QProgressDialog("🔒 سجّل دخولك في نافذة %s التي فُتحت (صفحة المنصة الرسمية — البرنامج لا يرى كلمة المرور).\n"
                                             "تُغلق وحدها بعد الدخول." % STORE_NAMES.get(kind, kind), "إلغاء", 0, 0, self)
             dlg.setWindowTitle("ربط %s" % STORE_NAMES.get(kind, kind))
             dlg.setMinimumWidth(480)
             dlg.setWindowModality(Qt.WindowModality.WindowModal)
-            state = {"res": None, "done": None, "err": None, "manual": False, "pr": None, "safe": False}
+            state = {"res": None, "done": None, "err": None}
             loop = QtCore.QEventLoop()
 
             def link(res):
@@ -60493,12 +60652,6 @@ def qt_gui():
                             c["f95_cookie"] = res["cookie"]
                             save_cfg(c)
                             state["done"] = "✔ تم الدخول إلى F95zone"
-                        elif k == "gog":
-                            gog_login(res["url"])
-                            state["done"] = "✔ رُبط GOG — %d لعبة" % len(store_owned("gog", refresh=True))
-                        elif k == "epic":
-                            epic_login(res["text"])
-                            state["done"] = "✔ رُبط Epic — %d لعبة" % len(store_owned("epic", refresh=True))
                         elif k == "itch":
                             nm = itch_whoami(res["key"])
                             if not nm:
@@ -60513,41 +60666,21 @@ def qt_gui():
                 dlg.setLabelText("⏳ تم الدخول — جاري ربط الحساب وجلب ألعابك...")
                 threading.Thread(target=job, daemon=True).start()
 
-            def on_event(ev):
-                if ev.get("result") is not None:
-                    r = ev["result"]
-                    if r.get("cancel"):
-                        loop.quit()
-                    else:
-                        state["res"] = r
-                        link(r)
+            def got(res):
+                state["res"] = res
+                link(res)
 
-            def on_exit(crashed, n):
-                if state["res"]:
-                    return
-                if crashed and not state["safe"]:  # انهارت النافذة: مرة أخرى بوضع العملية الواحدة
-                    state["safe"] = True
-                    state["pr"] = self.web_spawn(args, on_event, on_exit, safe=True)
-                    return
+            def ended(crashed):
                 if crashed:
                     state["err"] = "تعذر فتح نافذة المتصفح المدمج (التفاصيل في logs/web_helper.log) — أرسل «تقرير مشكلة»."
                 loop.quit()
-            args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": [980, 760],
-                    "note": "🔒 الصفحة الرسمية — البرنامج لا يرى كلمة المرور"}
-            state["pr"] = self.web_spawn(args, on_event, on_exit)
+            page = self.web_login_page(kind, got, ended)
             dlg.canceled.connect(loop.quit)  # الدخول من المتصفح فقط: «إلغاء» يغلق نافذة الدخول
             dlg.show()
             loop.exec()
             dlg.close()
             if state["res"] is None:
-                self.web_send(state["pr"], cmd="quit")
-                try:
-                    if state["pr"] is not None and state["pr"].state() == QtCore.QProcess.ProcessState.Running:
-                        state["pr"].kill()
-                except RuntimeError:
-                    pass
-            if state["manual"]:
-                return self.f95_login_dialog(manual=True) if kind == "f95" else self.store_link_dialog(kind, manual=True)
+                self.web_page_close(page)
             if state["err"]:
                 QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
                 return False
@@ -60662,6 +60795,243 @@ def qt_gui():
 
         def f95_game_title(self, thread):
             return f95_title_parse((thread or {}).get("title") or "", (thread or {}).get("id", ""))
+        # ================= الدخول إلى GOG وEpic Games: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
+        LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800]}  # صفحتاهما عمود واحد
+
+
+        def web_login_page(self, kind, on_result, on_end, on_ready=None, why=""):
+            """صفحة الدخول الرسمية في عملية مستقلة. on_result(النتيجة)، أو on_end إن أُغلقت قبله: False أغلقها اللاعب، True انهارت،
+    "net" لم تُفتح الصفحة (بلا اتصال).
+    يعيد حالتها: ["pr"] العملية الجارية. انهيار أول مرة يعيد فتحها بوضع العملية الواحدة."""
+            url, title = WEB_LOGIN[kind]
+            st = {"pr": None, "safe": False, "got": False}
+            icon = ('<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="{c}" '
+                    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>')
+            logo = BRAND_SVG.get(BRAND_KIND.get(kind, ""))
+            c = load_cfg()
+            args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
+                    "net_end": kind in STORE_TOKENS,
+                    "head": {"name": STORE_NAMES[kind], "why": why, "theme": c.get("theme", "dark"), "accent": c.get("accent"),
+                             "logo": '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24">'
+                                     '<path fill="{c}" d="%s"/></svg>' % logo if logo else icon % ICON_SVG["globe"],
+                             "icons": {k: icon % ICON_SVG[k] for k in ("lock", "refresh", "back")}}}
+
+            def on_event(ev):
+                if ev.get("ready") and on_ready:
+                    on_ready()
+                r = ev.get("result")
+                if r and r.get("net"):
+                    st["got"] = True
+                    on_end("net")
+                elif r and not r.get("cancel"):
+                    st["got"] = True
+                    on_result(r)
+
+            def on_exit(crashed, _n):
+                if st["got"]:
+                    return
+                if crashed and not st["safe"]:
+                    st["safe"] = True
+                    st["pr"] = self.web_spawn(args, on_event, on_exit, safe=True)
+                    return
+                on_end(crashed)
+            st["pr"] = self.web_spawn(args, on_event, on_exit)
+            return st
+
+
+        def web_page_close(self, st):
+            """يغلق نافذة الدخول إن بقيت مفتوحة."""
+            pr = (st or {}).get("pr")
+            try:
+                if pr is not None and pr.state() == QtCore.QProcess.ProcessState.Running:
+                    self.web_send(pr, cmd="quit")
+                    pr.kill()
+            except RuntimeError:
+                pass
+
+
+        def store_login(self, kind, then=None):
+            """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت)."""
+            old = getattr(self, "_store_login", None)
+            if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
+                self.web_send(old["page"]["pr"], cmd="raise")
+                return
+            if old:
+                old["close"]()
+            if not self.web_ready():
+                return
+            nm = STORE_NAMES[kind]
+            d, v = self.ds_dialog("الدخول إلى " + nm, 440)
+            d.setObjectName("storeLogin")
+            d.setWindowModality(Qt.WindowModality.WindowModal)
+            s = self._store_login = {"kind": kind, "phase": "", "page": None, "dlg": d}
+            head = QtWidgets.QHBoxLayout()
+            head.setSpacing(DS_SPACE[2])
+            logo = QtWidgets.QLabel()
+            logo.setPixmap(brand_icon(kind, colors["text"], 28).pixmap(28, 28))
+            head.addWidget(logo)
+            head.addWidget(ar_label("الدخول إلى " + nm, "setH1"), 1)
+            v.addLayout(head)
+            box = QtWidgets.QFrame()
+            box.setObjectName("loginState")
+            bh = QtWidgets.QHBoxLayout(box)
+            bh.setContentsMargins(DS_SPACE[3], DS_SPACE[4], DS_SPACE[3], DS_SPACE[4])
+            bh.setSpacing(DS_SPACE[2])
+            ic = QtWidgets.QLabel()
+            ic.setObjectName("loginIcon")
+            ic.setFixedSize(40, 40)
+            ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            bh.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+            bv = QtWidgets.QVBoxLayout()
+            bv.setSpacing(DS_SPACE[0])
+            t1, t2 = ar_label("", "setTitle", True), ar_label("", "setDesc", True)
+            t1.setAccessibleName("حالة الدخول")
+            bar = QtWidgets.QProgressBar()
+            bar.setObjectName("loginBar")
+            bar.setTextVisible(False)
+            bar.setFixedHeight(4)
+            for x in (t1, t2):
+                x.setTextFormat(Qt.TextFormat.PlainText)
+                bv.addWidget(x)
+            bv.addSpacing(DS_SPACE[1])
+            bv.addWidget(bar)
+            bv.addStretch(1)
+            bh.addLayout(bv, 1)
+            v.addWidget(box)
+            foot = QtWidgets.QHBoxLayout()
+            foot.setSpacing(DS_SPACE[2])
+            foot.addStretch(1)
+            quiet, gold = button("", "pillBtn"), button("", "accent")
+            foot.addWidget(quiet)
+            foot.addWidget(gold)
+            v.addLayout(foot)
+            acts = {}
+            quiet.clicked.connect(lambda *_: acts["quiet"]())
+            gold.clicked.connect(lambda *_: acts["gold"]())
+
+            def show(phase, icon, tone, title, sub, no, yes=None, busy=False):
+                """حالة واحدة: أيقونة وعنوان وشرح وزران. no وyes: (نص الزر، ما يفعله)."""
+                s["phase"] = phase
+                ic.setPixmap(make_icon(icon, colors[tone], 40).pixmap(20, 20))
+                t1.setText("\u200f" + title)
+                t2.setText("\u200f" + sub)
+                bar.setVisible(busy)
+                bar.setRange(0, 0)
+                for b, a, k in ((quiet, no, "quiet"), (gold, yes, "gold")):
+                    b.setVisible(bool(a))
+                    if a:
+                        b.setText(a[0])
+                        acts[k] = a[1]
+                gold.setDefault(bool(yes))
+                (gold if yes else quiet).setFocus()
+                d.adjustSize()
+                if not d.isVisible():
+                    d.show()
+
+            def close():
+                s["closed"] = True
+                self.web_page_close(s["page"])
+                if getattr(self, "_store_login", None) is s:
+                    self._store_login = None
+                d.hide()
+                d.deleteLater()
+            s["close"] = close
+            d.rejected.connect(lambda: s.get("closed") or close())
+
+            def page():
+                info = (self.acct_info.get(kind) or ("",))[0] if store_account(kind) else ""
+                why = "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
+                show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
+                     ("إلغاء", close), busy=True)
+
+                def ready():
+                    if not s.get("closed") and s["phase"] == "open":
+                        s["phase"] = "page"
+                        d.hide()  # نافذة واحدة أمام اللاعب: صفحة الدخول
+                s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why)
+
+            def end(crashed):
+                if s.get("closed"):
+                    return
+                if crashed == "net":
+                    fail(None)
+                    return
+                if not crashed:  # أغلقها بنفسه
+                    close()
+                    return
+                show("fail", "alert", "warn", "تعذر فتح صفحة الدخول", "نافذة المتصفح المدمج توقفت. ادخل من متصفحك، أو أرسل تقرير مشكلة.",
+                     ("إلغاء", close), ("ادخل من متصفحك", lambda: (close(), self.store_link_dialog(kind, manual=True))))
+
+            def link(res):
+                show("link", "refresh", "accent", "تم الدخول، نجلب ألعابك", "قد يأخذ هذا دقيقة إن كانت كثيرة.",
+                     ("أكمل في الخلفية", d.hide), busy=True)
+
+                def got(a, b):
+                    def ui():
+                        if not s.get("closed") and s["phase"] == "link" and b:
+                            t2.setText("\u200fوصلنا %d من %d." % (a, b))
+                            bar.setRange(0, b)
+                            bar.setValue(a)
+                    self.bridge.ui.emit(ui)
+
+                def job():
+                    acc = n = err = None
+                    try:
+                        acc = gog_login(res["url"]) if kind == "gog" else epic_login(res["text"])
+                        try:
+                            n = len(store_owned(kind, True, got))
+                        except Exception as ex:  # noqa — دخل فعلاً: القائمة وحدها تأخرت
+                            _diag("%s list after login: %r" % (kind, ex))
+                    except Exception as ex:  # noqa
+                        err = ex
+                        _diag("%s login: %r %s" % (kind, ex, getattr(ex, "code", "")))
+
+                    def ui():
+                        if not s.get("closed"):
+                            fail(err) if err is not None else done(acc, n)
+                    self.bridge.ui.emit(ui)
+                threading.Thread(target=job, daemon=True).start()
+
+            def done(acc, n):
+                hidden = not d.isVisible()  # اختار «أكمل في الخلفية»: إشعار بدل نافذة تقاطعه
+                title = "اتصل حساب " + (acc.get("name") or nm)
+                sub = "لم تصل قائمة ألعابك الآن. حدّثها بعد قليل من «ألعابي»." if n is None else \
+                    ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") + " في حسابك."
+                self.acct_info[kind] = ("ok", acc.get("name"))
+                self.accounts_after_link()
+                if hidden or then:
+                    close()
+                    self.toast(title, sub)
+                    if then:
+                        then()
+                    return
+                show("done", "check", "ok", title, sub, None, ("اعرض ألعابي", lambda: (close(), self.stores_open(kind))))
+                QtCore.QTimer.singleShot(8000, lambda: s.get("closed") or close())
+
+            def fail(err):
+                http, step = getattr(err, "http", 0), epic_step_url(err) if kind == "epic" else None
+                no, again = ("إلغاء", close), ("حاول من جديد", page)
+                if step:
+                    sub = "مثل الموافقة على شروط جديدة أو تأكيد البريد. أكملها في الموقع، ثم ارجع هنا لتكمل الدخول."
+
+                    def go():
+                        self.open_url(step)
+                        show("step", "alert", "warn", "Epic Games يطلب خطوة في حسابك", sub, no, ("أكملتها، تابع", page))
+                    show("step", "alert", "warn", "Epic Games يطلب خطوة في حسابك", sub, no, ("أكملها في الموقع", go))
+                elif http in (400, 401):
+                    show("fail", "alert", "warn", "لم يقبل %s الدخول" % nm, "رمز الدخول مؤقت، ويبطل إن تأخر وصوله. حاول من جديد.", no, again)
+                elif http:
+                    show("fail", "alert", "warn", "%s لا يستجيب الآن" % nm, "ردّ الموقع بخطأ %d. حاول بعد قليل." % http, no, again)
+                else:
+                    show("fail", "alert", "warn", "لم نصل إلى " + nm, "انقطع الاتصال أثناء الدخول. لم يتغير شيء في حساباتك، وتستطيع المحاولة من جديد.",
+                         no, again)
+            page()
+
+
+        def store_secrets_bg(self):
+            """ينقل رموز الدخول القديمة إلى سلسلة المفاتيح بعد أن يثبت أن هذا الإصدار سليم (لا رجوع بعده)."""
+            if _GUARD["healthy"]:
+                threading.Thread(target=store_secrets_move, daemon=True).start()
         # ================= صفحة المراجعة =================
         def build_editor(self):
             main_ = self
@@ -65918,6 +66288,103 @@ def github_upload_report(path, token, repo=None):
     return (res.get("content") or {}).get("html_url") or rel
 
 
+# ================= رأس نافذة الدخول إلى المنصات =================
+def web_login_head(args, view):
+    """رأس نافذة الدخول بشكل البرنامج بدل شريط المتصفح: شعار المنصة، ومن يرى كلمة المرور، واسم الموقع المفتوح الآن.
+    يعمل في عملية المتصفح المستقلة. args["head"]: ما ترسمه الواجهة (الاسم، الشعار، الأيقونات، المظهر)."""
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtCore import Qt
+    hd = args["head"]
+    c = qss(hd.get("theme"), hd.get("accent"))[0]
+    fam = [f for p in [_plex_path(x) for x in UI_PLEX] if os.path.exists(p)
+           for f in QtGui.QFontDatabase.applicationFontFamilies(QtGui.QFontDatabase.addApplicationFont(p))]
+    host = QtWidgets.QWidget()
+    host.setObjectName("loginHead")
+    host.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    if fam:
+        fo = QtWidgets.QApplication.font()
+        fo.setFamilies(list(dict.fromkeys(fam)) + [fo.family()])
+        QtWidgets.QApplication.setFont(fo)
+    host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    host.setStyleSheet("""
+        QWidget#loginHead { background: %(panel2)s; }
+        QLabel { color: %(muted)s; font-size: 13px; }
+        QLabel#loginTitle { color: %(text)s; font-size: 16px; font-weight: 600; }
+        QLabel#loginWhy { color: %(accent)s; }
+        QFrame#loginSite { background: %(panel)s; }
+        QToolButton { border: 1px solid transparent; border-radius: 8px; padding: 6px; }
+        QToolButton:hover { background: %(panel3)s; }
+        QToolButton:focus { border-color: %(muted)s; }
+        QProgressBar { background: %(panel)s; border: none; max-height: 2px; min-height: 2px; }
+        QProgressBar::chunk { background: %(accent)s; }""" % c)
+
+    def pic(svg, color, size):
+        pm = QtGui.QPixmap()
+        pm.loadFromData(svg.replace("{c}", color).replace("{s}", str(size * 2)).encode("utf-8"), "SVG")
+        pm.setDevicePixelRatio(2.0)
+        return pm
+
+    def text(t, name=None):
+        lb = QtWidgets.QLabel("\u200f" + t)
+        lb.setObjectName(name or "")
+        lb.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+        lb.setWordWrap(True)
+        return lb
+    v = QtWidgets.QVBoxLayout(host)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(0)
+    top = QtWidgets.QHBoxLayout()
+    top.setContentsMargins(20, 12, 20, 12)
+    top.setSpacing(12)
+    logo = QtWidgets.QLabel()
+    logo.setPixmap(pic(hd["logo"], c["text"], 26))
+    top.addWidget(logo)
+    tv = QtWidgets.QVBoxLayout()
+    tv.setSpacing(2)
+    tv.addWidget(text("الدخول إلى " + hd["name"], "loginTitle"))
+    if hd.get("why"):
+        tv.addWidget(text(hd["why"], "loginWhy"))
+    tv.addWidget(text("كلمة المرور تكتبها في صفحة %s نفسها. البرنامج لا يراها ولا يحفظها." % hd["name"]))
+    top.addLayout(tv, 1)
+    v.addLayout(top)
+    site = QtWidgets.QFrame()
+    site.setObjectName("loginSite")
+    sh = QtWidgets.QHBoxLayout(site)
+    sh.setContentsMargins(20, 4, 14, 4)
+    sh.setSpacing(8)
+    lock, addr = QtWidgets.QLabel(), QtWidgets.QLabel("")
+    addr.setObjectName("loginHost")
+    addr.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    lock.setPixmap(pic(hd["icons"]["lock"], c["ok"], 14))
+    sh.addWidget(lock)
+    sh.addWidget(addr)
+    sh.addStretch(1)
+    for ic, tip, fn in (("refresh", "أعد تحميل الصفحة", view.reload), ("back", "رجوع", view.back)):
+        b = QtWidgets.QToolButton()
+        b.setIcon(QtGui.QIcon(pic(hd["icons"][ic], c["muted"], 16)))
+        b.setIconSize(QtCore.QSize(16, 16))
+        b.setToolTip(tip)
+        b.setAccessibleName(tip)
+        b.clicked.connect(lambda *_, f=fn: f())
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        sh.addWidget(b)
+    v.addWidget(site)
+    bar = QtWidgets.QProgressBar()
+    bar.setTextVisible(False)
+    v.addWidget(bar)
+
+    def where(u):
+        safe = u.scheme() == "https"
+        lock.setVisible(safe)
+        addr.setText("\u200e" + (u.host() or ""))
+        addr.setStyleSheet("color: %s;" % c["ok" if safe else "warn"])
+
+    def progress(n):
+        bar.setValue(n if n < 100 else 0)
+    view.urlChanged.connect(where)
+    view.loadProgress.connect(progress)
+    where(QtCore.QUrl(args.get("url") or ""))
+    return host
 # ================= المتصفح المدمج في عملية مستقلة =================
 # QtWebEngine (Chromium) داخل عملية البرنامج نفسه كان يُسقط البرنامج كله على الماك (Segmentation fault عند فتح صفحة
 # الدخول: MachPortRendezvous … Permission denied). الآن يعمل في عملية منفصلة: `arabizer.py --web '<json>'`،
@@ -66020,7 +66487,9 @@ def web_helper_main(argv):
     app.setQuitOnLastWindowClosed(False)
     w = Win()
     w.setWindowTitle(args.get("title") or "Game Arabizer")
-    w.resize(*(args.get("size") or (1100, 800)))
+    sz = args.get("size") or (1100, 800)
+    scr = app.primaryScreen().availableGeometry() if app.primaryScreen() else QtCore.QRect(0, 0, 1280, 800)
+    w.resize(min(sz[0], scr.width()), min(sz[1], scr.height() - 40))
     v = QtWidgets.QVBoxLayout(w)
     v.setContentsMargins(0, 0, 0, 0)
     v.setSpacing(0)
@@ -66139,7 +66608,12 @@ def web_helper_main(argv):
     bar.addWidget(cp)
     note = QtWidgets.QLabel(args.get("note") or "")
     bar.addWidget(note)
-    v.addLayout(bar)
+    barw = QtWidgets.QWidget()
+    barw.setLayout(bar)
+    if args.get("head"):  # نافذة دخول: رأسها بشكل البرنامج، وشريط المتصفح مخفي
+        v.addWidget(web_login_head(args, view))
+        barw.hide()
+    v.addWidget(barw)
     findbar = QtWidgets.QWidget()  # البحث داخل الصفحة (Ctrl+F)، Esc يغلقه
     fl = QtWidgets.QHBoxLayout(findbar)
     fl.setContentsMargins(8, 0, 8, 4)
@@ -66196,6 +66670,7 @@ def web_helper_main(argv):
         if state["done"]:
             return
         state["done"] = True
+        w.hide()  # صفحة Epic الأخيرة تعرض رمز الدخول نصاً: لا تبقى أمامه
         emit(result=kw)
         QtCore.QTimer.singleShot(300, app.quit)
 
@@ -66278,6 +66753,11 @@ def web_helper_main(argv):
     view.urlChanged.connect(url_changed)
 
     def loaded(_ok):
+        if args.get("net_end") and not state.get("opened"):  # أول صفحة: بلا إنترنت تظهر صفحة خطأ إنجليزية من المتصفح
+            state["opened"], state["loading"] = _ok, False
+            if not _ok:  # تحويل يقطع التحميل الأول يصل هنا أيضاً: لا يُعدّ فشلاً إن بدأ تحميل بعده
+                QtCore.QTimer.singleShot(2000, lambda: state["opened"] or state["loading"] or finish(net=True))
+                return
         th = state["thread"]
         if th and "/threads/" in view.url().toString():
             th["title"] = view.title() or th.get("title")
@@ -66287,6 +66767,7 @@ def web_helper_main(argv):
                     "p.querySelectorAll('b,strong,span')).filter(function(e){return /^\\s*downloads?\\s*:?\\s*$/i.test("
                     "e.textContent)});if(a.length)a[a.length-1].scrollIntoView({block:'center'});})()", 0, lambda *_: None)
         check_login()
+    view.loadStarted.connect(lambda: state.__setitem__("loading", True))
     view.loadFinished.connect(loaded)
 
     # ---------- التنزيلات (متجر F95zone) ----------
@@ -66433,6 +66914,10 @@ def web_helper_main(argv):
                 w.showNormal()
                 w.raise_()
                 w.activateWindow()
+            elif c.get("cmd") == "raise":
+                w.showNormal()
+                w.raise_()
+                w.activateWindow()
             elif c.get("cmd") in ("quit", "parent_gone") and not reqs:
                 app.quit()
             elif c.get("cmd") == "parent_gone":
@@ -66452,6 +66937,7 @@ def web_helper_main(argv):
                                  lambda: w.grab().save(os.environ["ARABIZER_WEB_SHOT"]))
     w.show()
     w.raise_()
+    view.setFocus()
     emit(ready=True)
     rc = app.exec()
     if not state["done"] and mode == "login":
@@ -67752,7 +68238,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 648), ('core/telemetry.py', 931), ('core/safe_archive.py', 1204), ('core/arabic_text.py', 1351), ('engines/formats_basic.py', 1832), ('engines/renpy_qsp_formats.py', 2356), ('engines/rgss_formats.py', 3096), ('engines/twine_tyrano_godot_formats.py', 4311), ('engines/more_engines.py', 4700), ('engines/web_story.py', 5505), ('engines/gamemaker.py', 5730), ('engines/system4.py', 6310), ('engines/electron_js.py', 6749), ('engines/pgmmv.py', 7235), ('translation/translator.py', 7575), ('engines/presets_detect.py', 8739), ('engines/html_unreal_wolf.py', 9263), ('engines/wolf_archive3.py', 11022), ('engines/godot_kirikiri.py', 11162), ('engines/artemis.py', 12020), ('engines/libgdx_java.py', 12346), ('platform/install_patches.py', 13033), ('engines/unity_infile.py', 14278), ('engines/fonts_live_hooks.py', 16269), ('engines/ue4ss_vtable_427.py', 18874), ('engines/ue4ss_compat.py', 19516), ('engines/ue_live_fonts.py', 19764), ('engines/ue_live_edit.py', 20022), ('engines/renpy_runtime.py', 20281), ('engines/renpy_web.py', 21367), ('translation/original_mode.py', 21471), ('translation/names_live_server.py', 21650), ('translation/controller.py', 22412), ('library/library.py', 23549), ('library/covers_sgdb.py', 24572), ('library/youtube.py', 25726), ('library/versions_discovery.py', 25868), ('library/stores.py', 26468), ('library/steam_agent.py', 27719), ('library/storage.py', 27994), ('library/downloads.py', 28186), ('library/steam_app.py', 28846), ('library/steamcmd.py', 28887), ('library/dl_engine.py', 29207), ('library/game_versions.py', 29642), ('library/shops.py', 29820), ('library/shop_front.py', 30399), ('runners/wine_nwjs.py', 30503), ('runners/rpgm_plugin_names.py', 31509), ('runners/wine_packages.py', 31616), ('runners/graphics.py', 32104), ('runners/wine_base.py', 32273), ('runners/steam_windows.py', 32391), ('runners/steam_library.py', 33141), ('runners/steam_verify.py', 33256), ('runners/steam_session.py', 33332), ('runners/steam_quiet.py', 33614), ('runners/steam_exit.py', 33659), ('runners/steam_offline.py', 33741), ('runners/steam_cloud.py', 33817), ('runners/steam_settings.py', 33911), ('library/steam_profile.py', 34139), ('library/steam_local.py', 34320), ('library/install_options.py', 34476), ('library/steam_uninstall.py', 34696), ('runners/qsp_mkxp.py', 34788), ('runners/godot_runner.py', 36135), ('runners/love_nw_runner.py', 36277), ('runners/electron_runner.py', 36458), ('support/reports.py', 36624), ('support/fd_watch.py', 37439), ('launch/plan.py', 37527), ('launch/needs.py', 37751), ('launch/session.py', 37809), ('launch/profile.py', 37883), ('launch/fallback.py', 37996), ('engines/renpy_sdk_xunity.py', 38034), ('translation/arabize_game.py', 38486), ('screen/screen_core.py', 39022), ('ui/cli.py', 41243), ('ui/tk_gui.py', 41313), ('ui/design_tokens.py', 41878), ('ui/nav_map.py', 41927), ('ui/qt_config.py', 41958), ('ui/qt_start.py', 42506), ('ui/widgets_basic.py', 42693), ('ui/widgets_pages.py', 44778), ('ui/widgets_shop.py', 46733), ('ui/widgets_dl.py', 47140), ('ui/widgets_platform.py', 47232), ('bigscreen/big_shelf.py', 47390), ('ui/screen_overlay.py', 47708), ('ui/web_portal.py', 48567), ('ui/main_window.py', 48618), ('bigscreen/main_bigscreen.py', 48976), ('ui/main_library.py', 49118), ('ui/main_lib_owned.py', 49947), ('ui/main_game_page.py', 49991), ('ui/main_game_sections.py', 50672), ('ui/main_game_layouts.py', 50971), ('ui/main_game_settings.py', 51186), ('ui/main_game_quality.py', 51297), ('ui/main_operations.py', 51464), ('ui/main_downloads.py', 52859), ('ui/main_dl_library.py', 53573), ('ui/main_dl_app.py', 53756), ('ui/main_game_update.py', 53843), ('ui/main_play.py', 54096), ('ui/main_steam.py', 55072), ('ui/main_platform.py', 55222), ('ui/main_steam_settings.py', 55471), ('ui/main_steam_card.py', 55657), ('ui/main_steam_chat.py', 55903), ('ui/main_steam_exit.py', 55988), ('ui/main_steam_game.py', 56025), ('ui/launch_panel.py', 56345), ('ui/main_screen.py', 56434), ('update/main_update.py', 57115), ('ui/main_accounts_media.py', 57243), ('ui/main_stores.py', 58029), ('ui/main_shops.py', 59271), ('ui/main_shop_front.py', 59809), ('ui/main_shop_game.py', 59942), ('ui/install_dialog.py', 60123), ('ui/main_web.py', 60396), ('ui/main_pages.py', 60665), ('ui/main_dialogs.py', 61787), ('ui/main_settings_extra.py', 61833), ('ui/main_nav.py', 62397), ('ui/main_jobs.py', 62686), ('ui/main_editor.py', 63498), ('ui/main_shared.py', 63887), ('bigscreen/gamepad.py', 64202), ('ui/qt_run.py', 65432), ('update/runtime_update.py', 65614), ('update/web_helper.py', 65921), ('update/steam_chat.py', 66460), ('update/sync.py', 66648), ('library/shared_library.py', 66878), ('update/icons.py', 67294), ('update/launch.py', 67756)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 656), ('core/telemetry.py', 939), ('core/safe_archive.py', 1212), ('core/arabic_text.py', 1359), ('engines/formats_basic.py', 1840), ('engines/renpy_qsp_formats.py', 2364), ('engines/rgss_formats.py', 3104), ('engines/twine_tyrano_godot_formats.py', 4319), ('engines/more_engines.py', 4708), ('engines/web_story.py', 5513), ('engines/gamemaker.py', 5738), ('engines/system4.py', 6318), ('engines/electron_js.py', 6757), ('engines/pgmmv.py', 7243), ('translation/translator.py', 7583), ('engines/presets_detect.py', 8747), ('engines/html_unreal_wolf.py', 9271), ('engines/wolf_archive3.py', 11030), ('engines/godot_kirikiri.py', 11170), ('engines/artemis.py', 12028), ('engines/libgdx_java.py', 12354), ('platform/install_patches.py', 13041), ('engines/unity_infile.py', 14286), ('engines/fonts_live_hooks.py', 16277), ('engines/ue4ss_vtable_427.py', 18882), ('engines/ue4ss_compat.py', 19524), ('engines/ue_live_fonts.py', 19772), ('engines/ue_live_edit.py', 20030), ('engines/renpy_runtime.py', 20289), ('engines/renpy_web.py', 21375), ('translation/original_mode.py', 21479), ('translation/names_live_server.py', 21658), ('translation/controller.py', 22420), ('library/library.py', 23557), ('library/covers_sgdb.py', 24580), ('library/youtube.py', 25734), ('library/versions_discovery.py', 25876), ('library/store_secret.py', 26476), ('library/stores.py', 26557), ('library/steam_agent.py', 27915), ('library/storage.py', 28145), ('library/downloads.py', 28337), ('library/steam_app.py', 28993), ('library/steamcmd.py', 29034), ('library/dl_engine.py', 29354), ('library/game_versions.py', 29789), ('library/shops.py', 29967), ('library/shop_front.py', 30546), ('runners/wine_nwjs.py', 30650), ('runners/rpgm_plugin_names.py', 31656), ('runners/wine_packages.py', 31763), ('runners/graphics.py', 32251), ('runners/wine_base.py', 32420), ('runners/steam_windows.py', 32538), ('runners/steam_library.py', 33288), ('runners/steam_verify.py', 33403), ('runners/steam_session.py', 33479), ('runners/steam_quiet.py', 33761), ('runners/steam_exit.py', 33806), ('runners/steam_offline.py', 33888), ('runners/steam_cloud.py', 33964), ('runners/steam_settings.py', 34058), ('library/steam_profile.py', 34286), ('library/steam_local.py', 34467), ('library/install_options.py', 34623), ('library/steam_uninstall.py', 34843), ('runners/qsp_mkxp.py', 34935), ('runners/godot_runner.py', 36282), ('runners/love_nw_runner.py', 36424), ('runners/electron_runner.py', 36605), ('support/reports.py', 36771), ('support/fd_watch.py', 37586), ('launch/plan.py', 37674), ('launch/needs.py', 37898), ('launch/session.py', 37956), ('launch/profile.py', 38030), ('launch/fallback.py', 38143), ('engines/renpy_sdk_xunity.py', 38181), ('translation/arabize_game.py', 38633), ('screen/screen_core.py', 39169), ('ui/cli.py', 41390), ('ui/tk_gui.py', 41460), ('ui/design_tokens.py', 42025), ('ui/nav_map.py', 42074), ('ui/qt_config.py', 42105), ('ui/qt_start.py', 42657), ('ui/widgets_basic.py', 42844), ('ui/widgets_pages.py', 44930), ('ui/widgets_shop.py', 46885), ('ui/widgets_dl.py', 47292), ('ui/widgets_platform.py', 47384), ('bigscreen/big_shelf.py', 47542), ('ui/screen_overlay.py', 47860), ('ui/web_portal.py', 48719), ('ui/main_window.py', 48770), ('bigscreen/main_bigscreen.py', 49129), ('ui/main_library.py', 49271), ('ui/main_lib_owned.py', 50100), ('ui/main_game_page.py', 50144), ('ui/main_game_sections.py', 50825), ('ui/main_game_layouts.py', 51124), ('ui/main_game_settings.py', 51339), ('ui/main_game_quality.py', 51450), ('ui/main_operations.py', 51617), ('ui/main_downloads.py', 53012), ('ui/main_dl_library.py', 53730), ('ui/main_dl_app.py', 53913), ('ui/main_game_update.py', 54000), ('ui/main_play.py', 54253), ('ui/main_steam.py', 55229), ('ui/main_platform.py', 55379), ('ui/main_steam_settings.py', 55628), ('ui/main_steam_card.py', 55814), ('ui/main_steam_chat.py', 56060), ('ui/main_steam_exit.py', 56145), ('ui/main_steam_game.py', 56182), ('ui/launch_panel.py', 56502), ('ui/main_screen.py', 56591), ('update/main_update.py', 57272), ('ui/main_accounts_media.py', 57400), ('ui/main_stores.py', 58186), ('ui/main_shops.py', 59430), ('ui/main_shop_front.py', 59968), ('ui/main_shop_game.py', 60101), ('ui/install_dialog.py', 60282), ('ui/main_web.py', 60555), ('ui/main_store_login.py', 60798), ('ui/main_pages.py', 61035), ('ui/main_dialogs.py', 62157), ('ui/main_settings_extra.py', 62203), ('ui/main_nav.py', 62767), ('ui/main_jobs.py', 63056), ('ui/main_editor.py', 63868), ('ui/main_shared.py', 64257), ('bigscreen/gamepad.py', 64572), ('ui/qt_run.py', 65802), ('update/runtime_update.py', 65984), ('update/web_login_head.py', 66291), ('update/web_helper.py', 66388), ('update/steam_chat.py', 66946), ('update/sync.py', 67134), ('library/shared_library.py', 67364), ('update/icons.py', 67780), ('update/launch.py', 68242)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
