@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.178.0"
+VERSION = "5.179.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.179.0", "date": "2026-12-30", "items": [
+        "ألعاب GOG على الماك ولينكس وستيم دك تُثبَّت من البرنامج مباشرة: تنزل ملفاتها وتُضاف إلى مكتبتك جاهزة للتعريب والتشغيل، بلا مثبّت تشغّله بنفسك",
+        "الإيقاف والاستئناف يكملان من حيث توقف التنزيل، ويُفحص كل جزء قبل أن يُكتب",
+        "تحديث لعبة GOG ينزّل ما تغيّر وحده. تعريبك وحفظك يبقيان، وما تغيّر من نصوصها يُعاد تعريبه من الذاكرة",
+        "البرنامج يفحص كل يوم وجود نسخة أحدث من ألعاب GOG التي ثبّتها، ويظهر زر «حدّث» في صفحة اللعبة",
+        "«تحقق وأصلح» في إعدادات اللعبة: يقارن ملفاتها بنسخة GOG، وينزّل التالف والناقص منها وحده",
+        "ألعاب GOG القديمة التي تعمل بـ DOSBox تُشغَّل بالطريقة التي حددها GOG"]},
     {"v": "5.178.0", "date": "2026-12-30", "items": [
         "قاموس لكل لعبة يعرف نوع كل مصطلح: الشخصيات والأماكن تُكتب بلفظها (Cyan «سيان» لا «سماوي»)، والتعاويذ والأغراض بمعناها إن كان واضحاً",
         "يبحث البرنامج وحده عن ويكي اللعبة ليعرف الأنواع والأسماء المنشورة بالعربية، ولا يرسل إلا اسم اللعبة ومصطلحاتها. إن لم يجد شيئاً أو انقطع الإنترنت يُبنى القاموس من نصوص اللعبة",
@@ -26909,6 +26916,9 @@ def find_launch(entry):
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],
                     "exe": max(exes, key=lambda p: _exe_score(p, root))}
+    gt = gog_launch_task(root)[0] if entry.get("source") == "GOG" else None  # كما حدده GOG: قد يكون داخل مجلد (DOSBOX)
+    if gt:
+        return {"kind": "win", "target": gt}
     if exes:
         return {"kind": "win", "target": max(exes, key=lambda p: _exe_score(p, root))}
     return None
@@ -28891,6 +28901,8 @@ def dl_enqueue(g, upload=None, opts=None):
                  image=g.get("image"), dl_key=g.get("dl_key"), dest=dest, status="queued", err=None, t=time.time())
         if g["store"] == "gog":  # تُحفظ مع اللعبة: تغيير اللغة لاحقاً لا يظهر كأنه تحديث لها
             j["lang"] = gog_lang()
+            j["works"] = g.get("works") or j.get("works") or next(
+                (x.get("works") for x in store_owned_cached("gog") if x["key"] == g["key"]), None) or []
         if upload:
             j.update(upload_id=upload["id"], ext_host=upload.get("host") if upload.get("storage") == "external" else None)
         j.setdefault("files", [])
@@ -29165,6 +29177,12 @@ def dl_run(key, stop, progress=None, log=print):
                 raise
             dl_update(key, status="done", done_t=time.time(), err=None, net=None, login=None)
             return dest, None
+        if gog_files_mode(j):  # بالملفات: ينزّل الناقص والمختلف وحده
+            said = lambda t, key=key: dl_update(key, net=t)  # noqa: E731
+            r = gog_files_run(j, stop, progress, log, said)
+            if r:
+                dl_update(key, status="done", done_t=time.time(), err=None, net=None, **r[2])
+                return r[:2]
         files_, plat, ver = dl_resolve(j)
         update = bool(j.get("installed_ver")) and ver != j.get("installed_ver")
         tot = sum(f.get("size") or 0 for f in files_)
@@ -29295,8 +29313,10 @@ def dl_cancel(key, delete_files=True):
             adir = dl_archive_dir(j["store"], j["title"])
             if os.path.isdir(adir):
                 shutil.rmtree(adir, ignore_errors=True)
+            if j["store"] == "gog" and j.get("dest"):  # ما نزل بالملفات، واللعبة المثبتة لا تُمس
+                shutil.rmtree(os.path.join(j["dest"], "_download"), ignore_errors=True)
         if j.get("installed_ver"):
-            j.update(status="done", err=None)
+            j.update(status="done", err=None, verify=None)
         else:
             d.pop(key, None)
             _store_rm_empty(j.get("dest") or "")
@@ -29352,10 +29372,10 @@ def dl_check_updates(keys=None):
         if j.get("status") != "done" or not j.get("installed_ver"):
             continue
         try:
-            _files, _plat, ver = dl_resolve(j)
+            ver = gog_latest_ver(j) if gog_files_mode(j) else dl_resolve(j)[2]
         except Exception:  # noqa
             continue
-        if ver != j["installed_ver"]:
+        if ver and ver != j["installed_ver"]:
             dl_update(key, update_ver=ver)
             out.append(key)
         else:
@@ -30221,6 +30241,737 @@ def dl_archive_broken(path):
     if low.endswith(".rar") and not re.search(r"\.part(?!0*1\.)\d+\.rar$", low):
         return not head.startswith(b"Rar!\x1a\x07")
     return False
+# ================= ألعاب GOG بالملفات: تثبيت وتحديث وتحقق =================
+# GOG يصف كل نسخة (build) بقائمة ملفاتها، وكل ملف أجزاء مضغوطة لكل جزء بصمته. نقارن القائمة بما على الجهاز وننزّل
+# الناقص والمختلف وحده في ‎_download/gog‎ داخل مجلد اللعبة، ولا تُمس اللعبة حتى يكتمل كله.
+# التعريب: الملف الذي عرّبناه تُقارن نسخته الأصلية المحفوظة (BACKUP_DIR) لا نسخته المعرّبة. إن بقي أصله كما هو لا يُلمس،
+# وإن تغيّر حلّ الجديد مكان الاثنين، ثم تعيد الواجهة تعريبه من الذاكرة.
+# واجهة غير رسمية: إن تغيّرت بقي تنزيل المثبّت (dl_resolve) لما لم يُثبَّت بعد، وعملت الألعاب المثبتة كما هي.
+GOG_CONTENT = "https://content-system.gog.com"
+GOG_CONN = 6
+GOG_BAD_MAX = 4  # مرات متتالية يصل فيها الجزء نفسه تالفاً أو يُرفض رابطه قبل أن نتوقف
+GOG_TOOLS = "tools"  # أدوات GOG المشتركة (DOSBox وأخواتها) مكان رقم المنتج: روابطها عامة بلا حساب
+GOG_LANG_ALT = {"br": "pt-br", "jp": "ja", "cn": "zh"}
+dl_game_busy = [None]  # الواجهة تضع هنا دالة: مجلد اللعبة ← سبب يمنع تبديل ملفاتها الآن أو None
+
+
+def gog_json(url, headers=None):
+    """وصف نسخة أو قائمة ملفات: JSON مضغوط بـ zlib، أو كما هو."""
+    import zlib
+    hd = {"User-Agent": "GameArabizer/" + VERSION}
+    hd.update(headers or {})
+    for wait in (1, 4, None):
+        try:
+            with _dl_open(url, hd) as r:
+                b = r.read()
+            break
+        except _DlRetry as e:
+            if wait is None:
+                raise StoreError("تعذر الوصول إلى GOG الآن. تأكد من الإنترنت ثم أعد المحاولة.")
+            print("gog retry:", e)
+            time.sleep(wait)
+    if b[:1] == b"\x78" or b[:2] == b"\x1f\x8b":
+        b = zlib.decompress(b, 47)
+    return json.loads(b.decode("utf-8"))
+
+
+def gog_hash_path(h):
+    return "%s/%s/%s" % (h[:2], h[2:4], h)
+
+
+def gog_build(pid, os_):
+    """أحدث نسخة منشورة للجميع بالصيغة الثانية، أو None."""
+    try:
+        d = gog_json("%s/products/%s/os/%s/builds?generation=2" % (GOG_CONTENT, pid, os_))
+    except DlLinkExpired:  # 404: لا نسخة لهذا النظام
+        return None
+    c = [b for b in d.get("items") or [] if int(b.get("generation") or 0) == 2 and not b.get("branch")
+         and b.get("public") is not False and b.get("link")]
+    return max(c, key=lambda b: str(b.get("date_published") or "")) if c else None
+
+
+def gog_files_mode(j):
+    """هل تُدار ملفات اللعبة هنا؟ ما ثبّته مثبّت GOG يبقى عليه حتى يطلب اللاعب التحقق من ملفاته. وعلى ويندوز يثبّت
+    مثبّت GOG نفسه: يضع مكونات ويندوز وسجل النظام التي تحتاجها اللعبة."""
+    if j.get("store") != "gog":
+        return False
+    if j.get("gog_files") or j.get("verify"):
+        return True
+    return not j.get("installed_ver") and os.name != "nt"
+
+
+def gog_pick_build(j):
+    """(النظام، النسخة) التي تناسب الجهاز، أو None إن كان مثبّت GOG هو الطريق."""
+    if j.get("os"):
+        want = (j["os"],)
+    elif sys.platform == "darwin":
+        want = ("osx",) if "mac" in (j.get("works") or []) else ("osx", "windows")
+    elif os.name == "nt":
+        want = ("windows",)
+    else:  # نسخ لينكس تأتي بمثبّت فقط
+        want = () if "linux" in (j.get("works") or []) else ("windows",)
+    for o in want:
+        b = gog_build(j["id"], o)
+        if b:
+            return o, b
+    return None
+
+
+def gog_owned_ids():
+    d = _sreq("https://embed.gog.com/user/data/games", headers={"Authorization": "Bearer " + _gog_token()})
+    return {str(x) for x in d.get("owned") or []}
+
+
+def gog_products(meta, pid, owned):
+    """اللعبة نفسها وما يملكه اللاعب من إضافاتها."""
+    ids = [str(p.get("productId")) for p in meta.get("products") or []]
+    return [str(pid)] + sorted(x for x in dict.fromkeys(ids) if x != str(pid) and x in owned)
+
+
+def gog_ver(build, prods):
+    return "build:%s|%s" % (build.get("build_id"), ",".join(prods[1:]))
+
+
+def gog_latest_ver(j):
+    """رقم آخر نسخة كما يُحفظ في installed_ver، أو None إن لم تعد للعبة نسخة بالملفات."""
+    got = gog_pick_build(j)
+    return gog_ver(got[1], gog_products(gog_json(got[1]["link"]), j["id"], gog_owned_ids())) if got else None
+
+
+def gog_lang_match(langs, code):
+    """هل قائمة لغات الجزء (en-US، de-DE، ‎*‎) فيها لغة اللاعب؟"""
+    code = GOG_LANG_ALT.get(code, code).lower()
+    low = [str(x).lower() for x in langs or ["*"]]
+    return "*" in low or any(x == code or x.split("-")[0] == code.split("-")[0] for x in low)
+
+
+def gog_depots(meta, prods, lang):
+    """أجزاء اللعبة المطلوبة: ما يملكه اللاعب، بلغته (وإلا الإنجليزية)، وبنسخة 64 بت إن وُجدت."""
+    ds = [d for d in meta.get("depots") or [] if str(d.get("productId")) in prods and d.get("manifest")]
+    spoken = [d for d in ds if not gog_lang_match(d.get("languages"), "\0")]
+    if spoken and not any(gog_lang_match(d.get("languages"), lang) for d in spoken):
+        lang = "en" if any(gog_lang_match(d.get("languages"), "en") for d in spoken) else str(spoken[0]["languages"][0])
+    ds = [d for d in ds if gog_lang_match(d.get("languages"), lang)]
+    if any("64" in [str(b) for b in d.get("osBitness") or []] for d in ds):
+        ds = [d for d in ds if not d.get("osBitness") or "64" in [str(b) for b in d["osBitness"]]]
+    return ds
+
+
+def gog_rel(path):
+    """مسار ملف من القائمة نسبةً إلى مجلد اللعبة، أو None إن خرج منه."""
+    parts = [x for x in str(path or "").replace("\\", "/").split("/") if x not in ("", ".")]
+    if not parts or ".." in parts or ":" in parts[0] or "\0" in str(path) or parts[0] in (BACKUP_DIR, "_download"):
+        return None
+    return "/".join(parts)
+
+
+def gog_read_depot(items, pid, out, prefix, cases):
+    """يضيف ملفات قائمة واحدة إلى out: files وlinks وparts (بصمة الجزء ← أين يُنزَّل)."""
+    d = items.get("depot") or {}
+    box, off = [], 0
+    for c in (d.get("smallFilesContainer") or {}).get("chunks") or []:
+        box.append((off, int(c["size"]), c))
+        off += int(c["size"])
+    for it in d.get("items") or []:
+        kind, rel = it.get("type"), gog_rel(it.get("path"))
+        if not rel or kind not in ("DepotFile", "DepotLink"):
+            continue
+        extra = "support" in (it.get("flags") or [])
+        if extra:  # ملفات المثبّت: يُنسخ منها إلى اللعبة ما تحت app وحده، ولا يحل محل ملف فيها
+            if not rel.startswith("app/"):
+                continue
+            rel = rel[4:]
+        if cases is not None:  # أسماء ويندوز لا تفرّق بين الحروف: ‎Data‎ و‎data‎ مجلد واحد
+            done = ""
+            for x in rel.split("/"):
+                k = done.lower() + "/" + x.lower()
+                x = cases.setdefault(k, x)
+                done = done + "/" + x if done else x
+            rel = done
+        rel = prefix + rel
+        if kind == "DepotLink":
+            tgt = str(it.get("target") or "").replace("\\", "/")
+            if tgt and not tgt.startswith("/") and not os.path.normpath(
+                    os.path.join(os.path.dirname(rel), tgt)).startswith(".."):
+                out["links"][rel] = tgt
+            continue
+        if (extra or pid == GOG_TOOLS) and rel in out["files"]:
+            continue
+        cs = it.get("chunks") or []
+        f = {"size": sum(int(c["size"]) for c in cs), "chunks": [[c["md5"], int(c["size"])] for c in cs]}
+        if "executable" in (it.get("flags") or []):
+            f["x"] = 1
+        if extra:
+            f["extra"] = 1
+        ref = it.get("sfcRef")
+        if ref and box:
+            f["_box"] = (pid, id(box), int(ref["offset"]))
+            out["boxes"][(pid, id(box))] = box
+        out["files"][rel] = f
+        for c in cs:
+            out["parts"].setdefault(c["md5"], (c["compressedMd5"], int(c.get("compressedSize") or c["size"]), pid))
+
+
+def gog_tools(meta, lang):
+    """قوائم ملفات الأدوات التي تعمل بها اللعبة من داخل مجلدها (DOSBox وScummVM وnGlide)، أو []. مكونات ويندوز التي لها
+    مثبّت (‎__redist‎) ليست منها: بيئة ألعاب ويندوز في البرنامج فيها مثلها."""
+    want = set(meta.get("dependencies") or [])
+    if not want:
+        return []
+    link = gog_json(GOG_CONTENT + "/dependencies/repository?generation=2")["repository_manifest"]
+    ds = [d for d in gog_json(link).get("depots") or [] if d.get("dependencyId") in want
+          and not (d.get("executable") or {}).get("path") and gog_lang_match(d.get("languages"), lang)]
+    return [(gog_json(link.split("/meta/")[0] + "/meta/" + gog_hash_path(d["manifest"])), GOG_TOOLS) for d in ds]
+
+
+def gog_plan(j, picked=None):
+    """وصف آخر نسخة: {ver, os, files, links, parts, boxes}، أو None إن لم تكن لها نسخة بالملفات."""
+    got = picked or gog_pick_build(j)
+    if not got:
+        return None
+    os_, b = got
+    meta = gog_json(b["link"])
+    prods = gog_products(meta, j["id"], gog_owned_ids())
+    base = b["link"].split("/meta/")[0] + "/meta/"
+    lists = [(gog_json(base + gog_hash_path(d["manifest"])), str(d["productId"]))
+             for d in gog_depots(meta, prods, j.get("lang") or "en")]
+    prefix = ""
+    if os_ == "windows":
+        lists += gog_tools(meta, j.get("lang") or "en")
+    if os_ == "osx" and str(meta.get("installDirectory") or "").endswith(".app"):  # المجلد نفسه تطبيق، وإلا فالتطبيق داخله
+        prefix = _safe_dirname(str(meta["installDirectory"]).replace("\\", "/").rsplit("/", 1)[-1]) + "/"
+    out = {"ver": gog_ver(b, prods), "os": os_, "name": str(b.get("version_name") or ""), "files": {}, "links": {},
+           "parts": {}, "boxes": {}, "_keep": lists}
+    cases = {} if os_ == "windows" and os.name != "nt" else None
+    for x, pid in lists:
+        gog_read_depot(x, pid, out, prefix, cases)
+    if not out["files"]:
+        raise StoreError("لم أستطع قراءة قائمة ملفات اللعبة من GOG.")
+    return out
+
+
+# ---------- ما على الجهاز ----------
+def _gog_record_path(j):
+    return os.path.join(CACHE_DIR, "gog_files", "%s.json" % j["id"])
+
+
+def gog_record(j):
+    """قائمة ملفات النسخة المثبتة كما حُفظت بعد تثبيتها، أو None."""
+    try:
+        with open(_gog_record_path(j), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if d.get("dest") == j["dest"] and d.get("files") else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def gog_record_save(j, plan):
+    p = _gog_record_path(j)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    files = {r: {k: v for k, v in f.items() if k[0] != "_"} for r, f in plan["files"].items()}
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"dest": j["dest"], "ver": plan["ver"], "files": files, "links": plan["links"]}, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+def gog_backup_roots(dest):
+    """المجلدات التي فيها نسخة احتياطية من التعريب داخل اللعبة."""
+    out = []
+    for dp, dns, _f in os.walk(dest):
+        if BACKUP_DIR in dns:
+            out.append(dp)
+        dns[:] = [d for d in dns if d not in (BACKUP_DIR, "_download") and not d.startswith(".arabizer")]
+        if os.path.relpath(dp, dest).count(os.sep) >= 5:
+            dns[:] = []
+    return out
+
+
+def gog_backup_of(dest, rel, roots):
+    """النسخة الأصلية المحفوظة لهذا الملف، أو None إن لم يعدّله التعريب."""
+    p = os.path.join(dest, *rel.split("/"))
+    for r in roots:
+        if p.startswith(r + os.sep):
+            b = os.path.join(r, BACKUP_DIR, os.path.relpath(p, r))
+            if os.path.isfile(b):
+                return b
+    return None
+
+
+def _gog_parts_ok(path, chunks, stop=None, tick=None):
+    """بصمات أجزاء الملف السليمة في مكانها: [True/False لكل جزء]."""
+    import hashlib
+    out = []
+    try:
+        with open(path, "rb") as f:
+            for md5, size in chunks:
+                if stop and stop():
+                    raise DlStopped()
+                b = f.read(size)
+                out.append(len(b) == size and hashlib.md5(b).hexdigest() == md5)
+                if tick:
+                    tick(size)
+            if f.read(1):  # أطول من الأصل
+                out = [False] * len(chunks) if not chunks else out[:-1] + [False]
+    except OSError:
+        return [False] * len(chunks)
+    return out
+
+
+def gog_diff(j, plan, full, stop=None, say=None):
+    """الملفات التي تُكتب: {المسار: [سليم محلياً؟ لكل جزء]}، وقائمة ما حُذف في النسخة الجديدة. full: يقرأ كل الملفات
+    ويقارن بصماتها (التحقق)، وإلا يقارن القائمتين ويكفيه وجود الملف: لا يعيد ما عدّلته اللعبة من إعداداتها."""
+    dest, rec = j["dest"], gog_record(j)
+    old = (rec or {}).get("files") or {}
+    roots = gog_backup_roots(dest) if os.path.isdir(dest) else []
+    full = full or not old and bool(j.get("installed_ver"))
+    need, seen = {}, [0, -1]
+    total = sum(f["size"] for f in plan["files"].values()) or 1
+
+    def tick(n):
+        seen[0] += n
+        pc = seen[0] * 100 // total
+        if say and pc != seen[1]:
+            seen[1] = pc
+            say("يتحقق من الملفات %d٪" % min(pc, 100))
+    for rel, f in plan["files"].items():
+        p = gog_backup_of(dest, rel, roots) or os.path.join(dest, *rel.split("/"))
+        here = os.path.isfile(p)
+        if f.get("extra"):
+            if not here:
+                need[rel] = [False] * len(f["chunks"])
+            continue
+        if not here:
+            need[rel] = [False] * len(f["chunks"])
+        elif full:
+            ok = _gog_parts_ok(p, f["chunks"], stop, tick)
+            if not all(ok) or not f["chunks"] and os.path.getsize(p):
+                need[rel] = ok
+        elif (old.get(rel) or {}).get("chunks") != f["chunks"]:
+            need[rel] = [False] * len(f["chunks"])
+    gone = [rel for rel, f in old.items() if rel not in plan["files"] and not f.get("extra") and gog_rel(rel)]
+    return need, gone
+
+
+# ---------- التنزيل ----------
+class _GogLinks:
+    """روابط التنزيل المؤقتة، لكل منتج (اللعبة وكل إضافة). تُجدَّد حين يرفضها الخادم."""
+
+    def __init__(self):
+        self.lock, self.got = threading.Lock(), {}
+
+    def url(self, pid, h, turn=0, dead=None):
+        """(رابط الجزء، رقم الدفعة). dead: رقم الدفعة التي رفضها الخادم، فتُطلب غيرها."""
+        with self.lock:
+            n, urls = self.got.get(pid, (0, None))
+            if urls is None or dead == n:
+                if pid == GOG_TOOLS:
+                    d = gog_json(GOG_CONTENT + "/open_link?generation=2&_version=2&path=/dependencies/store/")
+                else:
+                    d = _sreq("%s/products/%s/secure_link?_version=2&generation=2&path=/" % (GOG_CONTENT, pid),
+                              headers={"Authorization": "Bearer " + _gog_token()})
+                urls = sorted((u for u in d.get("urls") or [] if u.get("url_format")), key=lambda u: bool(u.get("fallback_only")))
+                if not urls:
+                    raise StoreError("GOG لم يُرجع رابط تحميل اللعبة.")
+                n += 1
+                self.got[pid] = (n, urls)
+        u = urls[turn % len(urls)]
+        out, ps = u["url_format"], dict(u.get("parameters") or {})
+        if "{path}" not in out:
+            out = out.rstrip("/") + "{path}"
+        ps["path"] = str(ps.get("path") or "").rstrip("/") + "/" + gog_hash_path(h)
+        for k, v in ps.items():
+            out = out.replace("{%s}" % k, str(v))
+        return out, n
+
+
+def gog_jobs(plan, need):
+    """أعمال التنزيل: كل جزء مرة واحدة ولو تكرر في ملفات. الملفات الصغيرة تُؤخذ من حزمتها إن كان أكثرها مطلوباً.
+    [{id, z: بصمة المضغوط, zsize, md5, size, pid, to: [(الملف، مكانه فيه، بدايته في الجزء، طوله)]}]"""
+    import hashlib
+    jobs, boxed = {}, {}
+    for rel, ok in need.items():
+        b = plan["files"][rel].get("_box")
+        if b and not any(ok):
+            boxed.setdefault(b[:2], []).append((rel, b[2]))
+
+    def add(md5, size, z, zsize, pid, to):
+        jobs.setdefault((pid, z), {"z": z, "zsize": zsize, "md5": md5, "size": size, "pid": pid, "to": []})["to"].append(to)
+    taken = set()
+    for k, rels in boxed.items():
+        box = plan["boxes"][k]
+        if len(rels) < 3 or 2 * sum(plan["files"][r]["size"] for r, _o in rels) < sum(n for _o, n, _c in box):
+            continue
+        for rel, off in rels:
+            end = off + plan["files"][rel]["size"]
+            for o, n, c in box:
+                a, z_ = max(o, off), min(o + n, end)
+                if a < z_:
+                    add(c["md5"], n, c["compressedMd5"], int(c.get("compressedSize") or n), k[0], (rel, a - off, a - o, z_ - a))
+            taken.add(rel)
+    for rel, ok in need.items():
+        if rel in taken:
+            continue
+        off = 0
+        for good, (md5, size) in zip(ok, plan["files"][rel]["chunks"]):
+            if not good:
+                z, zsize, pid = plan["parts"][md5]
+                add(md5, size, z, zsize, pid, (rel, off, 0, size))
+            off += size
+    for x in jobs.values():
+        x["id"] = x["z"] + ":" + hashlib.md5(json.dumps(sorted(x["to"])).encode("utf-8")).hexdigest()[:12]
+    return list(jobs.values())
+
+
+def _gog_staged(stage, rel):
+    return os.path.join(stage, "files", *rel.split("/"))
+
+
+def _gog_write(stage, to, data):
+    for rel, off, at, n in to:
+        with open(_gog_staged(stage, rel), "r+b") as f:
+            f.seek(off)
+            f.write(data[at:at + n])
+
+
+def _gog_reuse(j, plan, need, stage, jobs, done, stop):
+    """أجزاء موجودة على الجهاز (في النسخة الحالية من اللعبة) تُنسخ بدل تنزيلها. يعيد الأعمال الباقية."""
+    import hashlib
+    dest, old = j["dest"], (gog_record(j) or {}).get("files") or {}
+    roots, src, open_ = gog_backup_roots(dest), {}, {}
+    want = {x["md5"] for x in jobs}
+    for rel, f in old.items():
+        off = 0
+        for md5, size in f["chunks"]:
+            if md5 in want:
+                src.setdefault(md5, (rel, off))
+            off += size
+    for rel, ok in need.items():  # الأجزاء السليمة من ملف ناقص أو تالف
+        off = 0
+        for good, (md5, size) in zip(ok, plan["files"][rel]["chunks"]):
+            if good:
+                k = "keep:%s:%d" % (rel, off)
+                if k not in done:
+                    if stop():
+                        raise DlStopped()
+                    p = gog_backup_of(dest, rel, roots) or os.path.join(dest, *rel.split("/"))
+                    with open(p, "rb") as f:
+                        f.seek(off)
+                        _gog_write(stage, [(rel, off, 0, size)], f.read(size))
+                    done.add(k)
+            off += size
+    left = []
+    try:
+        for x in jobs:
+            if x["id"] in done:
+                continue
+            at = src.get(x["md5"])
+            if at:
+                if stop():
+                    raise DlStopped()
+                try:
+                    if at[0] not in open_:
+                        if len(open_) > 32:
+                            open_.popitem()[1].close()
+                        open_[at[0]] = open(gog_backup_of(dest, at[0], roots) or os.path.join(dest, *at[0].split("/")), "rb")
+                    open_[at[0]].seek(at[1])
+                    b = open_[at[0]].read(x["size"])
+                    if hashlib.md5(b).hexdigest() == x["md5"]:
+                        _gog_write(stage, x["to"], b)
+                        done.add(x["id"])
+                        continue
+                except OSError:
+                    pass
+            left.append(x)
+    finally:
+        for f in open_.values():
+            f.close()
+    return left
+
+
+def gog_fetch(stage, jobs, done, save, progress, stop, say, links=None, sleep=None):
+    """ينزّل الأجزاء على عدة اتصالات، ويفحص بصمة كل جزء قبل كتابته. done: ما اكتمل، ويُحفظ أثناء العمل (save)."""
+    import hashlib
+    import zlib
+    sleep = sleep or time.sleep
+    links = links or _GogLinks()
+    lock, todo = threading.Lock(), collections.deque(sorted((x for x in jobs if x["id"] not in done), key=lambda x: -x["zsize"]))
+    total = sum(x["zsize"] for x in jobs)
+    sh = {"got": total - sum(x["zsize"] for x in todo), "err": None, "end": False, "t": time.time(), "wait": 0}
+
+    def halt():
+        return sh["end"] or sh["err"] is not None or stop()
+
+    def one(x):
+        tries = bad = turn = 0
+        dead = None
+        while not halt():
+            part = 0
+            try:
+                url, n = links.url(x["pid"], x["z"], turn, dead)
+                dead, buf = None, []
+                with _dl_open(url) as r:
+                    while True:
+                        if halt():
+                            return False
+                        try:
+                            b = r.read(DL_CHUNK)
+                        except Exception as e:  # noqa — انقطاع في المنتصف
+                            raise _DlRetry(str(e))
+                        if not b:
+                            break
+                        buf.append(b)
+                        part += len(b)
+                        with lock:
+                            sh["got"] += len(b)
+                            sh["t"] = time.time()
+                z = b"".join(buf)
+                try:
+                    raw = zlib.decompress(z) if hashlib.md5(z).hexdigest() == x["z"] else b""
+                except zlib.error:
+                    raw = b""
+                if hashlib.md5(raw).hexdigest() != x["md5"]:
+                    bad, turn = bad + 1, turn + 1
+                    if bad >= GOG_BAD_MAX:
+                        raise StoreError("وصل جزء من اللعبة تالفاً أكثر من مرة. أعد المحاولة لاحقاً.")
+                    raise _DlRetry("جزء تالف")
+                _gog_write(stage, x["to"], raw)
+                with lock:
+                    done.add(x["id"])
+                    sh["got"] += x["zsize"] - part
+                return True
+            except (_DlRetry, DlLinkExpired) as e:
+                with lock:
+                    sh["got"] -= part
+                    sh["wait"] += 1
+                try:
+                    if isinstance(e, DlLinkExpired):
+                        dead, bad = n, bad + 1
+                        if bad >= GOG_BAD_MAX:
+                            raise StoreError("رفض GOG تنزيل ملفات اللعبة. أعد المحاولة لاحقاً.")
+                    else:
+                        turn += 1
+                        _dl_wait(DL_BACKOFF[min(tries, len(DL_BACKOFF) - 1)], halt, sleep)
+                        tries += 1
+                finally:
+                    with lock:
+                        sh["wait"] -= 1
+        return False
+
+    def worker():
+        try:
+            while not halt():
+                with lock:
+                    if not todo:
+                        return
+                    x = todo.popleft()
+                if not one(x):
+                    return
+        except DlStopped:
+            pass
+        except Exception as e:  # noqa — يوقف الباقين، ويصل اللاعب سببه
+            with lock:
+                sh["err"] = sh["err"] or e
+    ts = [threading.Thread(target=worker, daemon=True) for _ in range(min(GOG_CONN, len(todo)))]
+    for t in ts:
+        t.start()
+    t_save, waiting = time.time(), False
+    try:
+        while any(t.is_alive() for t in ts):
+            if progress:
+                progress(sh["got"], total)
+            if stop():
+                break
+            idle = time.time() - sh["t"]
+            if idle > DL_GIVE_UP:
+                raise StoreError("انقطع الاتصال بالخادم طويلاً (يمكنك استئناف التحميل).")
+            if (sh["wait"] > 0 and idle > 8) != waiting:
+                waiting = not waiting
+                say("بانتظار الإنترنت" if waiting else None)
+            if time.time() - t_save > DL_SAVE_EVERY:
+                with lock:
+                    save()
+                t_save = time.time()
+            sleep(0.1)
+    finally:
+        stopped = stop()
+        sh["end"] = True
+        for t in ts:
+            t.join(3)
+        with lock:
+            save()
+        if waiting:
+            say(None)
+    if sh["err"] is not None:
+        raise sh["err"]
+    if stopped or any(x["id"] not in done for x in jobs):
+        raise DlStopped()
+    if progress and total:
+        progress(total, total)
+
+
+# ---------- التثبيت والتحديث والتحقق ----------
+def _gog_commit(j, plan, need, gone, stage):
+    """اكتمل كل شيء: تنتقل الملفات إلى مكانها. قابل للتكرار إن انقطع: ما نُقل لا يعود في stage."""
+    import shutil
+    dest, roots = j["dest"], gog_backup_roots(j["dest"])
+    apps = set()
+    for rel in need:
+        s, p = _gog_staged(stage, rel), os.path.join(dest, *rel.split("/"))
+        if not os.path.isfile(s):
+            continue
+        if plan["files"].get(rel, {}).get("x") and os.name != "nt":
+            os.chmod(s, 0o755)
+        b = gog_backup_of(dest, rel, roots)
+        if b:
+            shutil.copy2(s, b)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        os.replace(s, p)
+    for rel in gone:
+        p = os.path.join(dest, *rel.split("/"))
+        for x in (gog_backup_of(dest, rel, roots), p):
+            if x and os.path.isfile(x):
+                os.remove(x)
+    if os.name != "nt":
+        for rel, tgt in plan["links"].items():
+            p = os.path.join(dest, *rel.split("/"))
+            if not os.path.lexists(p):
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                os.symlink(tgt, p)
+    for r in roots:  # تطبيق ماك فيه تعريب: توقيعه يُعاد بعد كل تغيير
+        for x in _orig_backup_rels(r):
+            full = os.path.join(r, x)
+            if ".app" + os.sep + "Contents" in full:
+                apps.add(full.split(".app" + os.sep, 1)[0] + ".app")
+    if need or gone:
+        for a in sorted(apps):
+            _mac_resign(a, lambda *_: None)
+    fix_exec_bits(dest)
+
+
+def gog_launch_task(root):
+    """(ملف التشغيل، وسائطه) كما حددهما GOG في ‎goggame-*.info‎ للعبة ويندوز، أو (None, "")."""
+    for p in sorted(glob.glob(os.path.join(glob.escape(root), "goggame-*.info"))):
+        try:
+            with open(p, encoding="utf-8-sig") as f:
+                d = json.load(f)
+            if str(d.get("rootGameId") or d.get("gameId")) != str(d.get("gameId")):  # إضافة لا لعبة
+                continue
+            for t in d.get("playTasks") or []:
+                rel = gog_rel(t.get("path"))
+                if t.get("isPrimary") and t.get("type") == "FileTask" and rel and rel.lower().endswith(".exe"):
+                    exe = os.path.join(root, *rel.split("/"))
+                    if os.path.isfile(exe):
+                        return exe, str(t.get("arguments") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None, ""
+
+
+def gog_files_run(j, stop, progress=None, log=print, say=None):
+    """يثبّت اللعبة أو يحدّثها أو يتحقق منها (j["verify"]). يعيد (المجلد، رسالة، تغييرات السجل)، أو None إن كان مثبّت GOG
+    هو الطريق. الإيقاف يحفظ ما نُزّل، والاستئناف يكمله."""
+    import shutil
+    say = say or (lambda t: None)
+    progress = progress or (lambda a, b: None)
+    dest, verify = j["dest"], bool(j.get("verify"))
+    had = bool(j.get("installed_ver")) and os.path.isdir(dest)
+    say("يقرأ قائمة الملفات")
+    plan = gog_plan(j)
+    if not plan:
+        say(None)
+        if verify:
+            return dest, "لا يتيح GOG فحص ملفات هذه اللعبة. أعد تثبيتها إن لم تعمل.", {"verify": None, "did": "verify", "changed": 0}
+        if had:
+            raise StoreError("لم أجد نسخة هذه اللعبة في GOG الآن. أعد المحاولة لاحقاً.")
+        return None
+    stage = os.path.join(dest, "_download", "gog")
+    stp = os.path.join(stage, "state.json")
+    try:
+        with open(stp, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if st.get("ver") != plan["ver"] or st.get("lang") != j.get("lang"):
+        shutil.rmtree(stage, ignore_errors=True)
+        st = {}
+    if st.get("commit"):  # انقطع والملفات تُنقل: نكمل النقل
+        need, gone = {r: [] for r in st["commit"][0]}, st["commit"][1]
+    else:
+        need, gone = gog_diff(j, plan, verify, stop, say)
+    done = set(st.get("done") or [])
+
+    def save(commit=None):
+        with open(stp + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"ver": plan["ver"], "lang": j.get("lang"), "done": sorted(done), "commit": commit}, f)
+        os.replace(stp + ".tmp", stp)
+    if (need or gone) and not st.get("commit"):
+        size = sum(plan["files"][r]["size"] for r in need)
+        free, have = disk_free(dest), 0
+        jobs = gog_jobs(plan, need)
+        fresh = set()
+        for rel in need:
+            s = _gog_staged(stage, rel)
+            if os.path.isfile(s) and os.path.getsize(s) == plan["files"][rel]["size"]:
+                have += plan["files"][rel]["size"]
+            else:
+                fresh.add(rel)
+        if free is not None and size - have > free:
+            raise StoreError("المساحة لا تكفي: تحتاج %s أخرى." % fmt_size(size - have - free))
+        os.makedirs(stage, exist_ok=True)
+        for rel in fresh:
+            s = _gog_staged(stage, rel)
+            os.makedirs(os.path.dirname(s), exist_ok=True)
+            with open(s, "wb") as f:
+                f.truncate(plan["files"][rel]["size"])
+        done -= {x["id"] for x in jobs if any(t[0] in fresh for t in x["to"])}
+        done -= {k for k in done if k.startswith("keep:") and k[5:].rsplit(":", 1)[0] in fresh}
+        say("يستعمل ما على جهازك" if had else None)
+        try:
+            left = _gog_reuse(j, plan, need, stage, jobs, done, stop)
+        finally:
+            save()
+        say(None)
+        ids = {x["id"] for x in left}
+        gog_fetch(stage, [x for x in jobs if x["id"] in ids or x["id"] in (st.get("done") or ())], done, save, progress, stop, say)
+    if need or gone or not had:
+        why = dl_game_busy[0](dest) if dl_game_busy[0] and had else None
+        if why:
+            raise StoreError(why)
+        if had:
+            for r in [dest] + gog_backup_roots(dest):  # «العب بدون تعريب»: التعريب يرجع أولاً، وإلا اختلطت النسختان
+                if orig_mode_on(r):
+                    orig_mode_set(r, False)
+        os.makedirs(stage, exist_ok=True)
+        save([sorted(need), gone])
+        dl_update(j["key"], status="installing", net=None)
+        try:
+            _gog_commit(j, plan, need, gone, stage)
+        except PermissionError:
+            raise StoreError("ملفات اللعبة مستعملة الآن. أغلق اللعبة ثم أعد المحاولة.")
+    gog_record_save(j, plan)
+    shutil.rmtree(os.path.join(dest, "_download"), ignore_errors=True)
+    store_install_set([k for k in (j["key"], j.get("base_key")) if k], dest)
+    say(None)
+    n = len(need) + len(gone)
+    if not had:
+        msg = "✔ ثُبّتت اللعبة وأضيفت إلى مكتبتك."
+    elif verify:
+        msg = "أُصلح %s." % ar_n(n, "ملف واحد", "ملفان", "ملفات", "ملفاً") if n else "كل ملفات اللعبة سليمة."
+    else:
+        msg = "✔ حُدّثت اللعبة."
+    return dest, msg, {"installed_ver": plan["ver"], "ver": plan["ver"], "gog_files": True, "os": plan["os"], "files": [],
+                       "ver_name": plan["name"], "verify": None, "update_ver": None,
+                       "did": ("verify" if verify else "update") if had else "install", "changed": n if had else 0}
+
+
+def gog_job_for(path):
+    """سجل تنزيل لعبة GOG التي ثبّتها البرنامج في هذا المجلد، أو None."""
+    p = os.path.abspath(path)
+    for j in dl_load().values():
+        d = os.path.abspath(j["dest"]) if j.get("dest") else None
+        if j.get("store") == "gog" and j.get("installed_ver") and d and (p == d or p.startswith(d + os.sep)):
+            return j
+    return None
 # ---------------- تحديث الألعاب: النسخة الجديدة بجانب القديمة، وكلاهما إصدار لبطاقة واحدة ----------------
 # زر «تحديث» في صفحة اللعبة ينزّل النسخة الجديدة إلى مجلد جديد (لا تُلمس القديمة)، ثم يجعل المجلدين إصدارين
 # لبطاقة واحدة في المكتبة (مثل الألعاب ذات الأجزاء)، وينقل الحفظ وإعدادات التشغيل، ويعرّب الجديد فقط
@@ -50472,9 +51223,9 @@ def qt_gui():
             QtCore.QTimer.singleShot(20000, lambda: self.store_secrets_bg())
             # «نسخة جديدة متوفرة» لألعاب F95zone و itch.io (كل لعبة تُفحص مرة يومياً)
             self.nver_timer = QtCore.QTimer(self)
-            self.nver_timer.timeout.connect(lambda: self.new_versions_bg())
+            self.nver_timer.timeout.connect(lambda: (self.new_versions_bg(), self.store_updates_bg()))
             self.nver_timer.start(3 * 3600 * 1000)
-            QtCore.QTimer.singleShot(60000, lambda: self.new_versions_bg())
+            QtCore.QTimer.singleShot(60000, lambda: (self.new_versions_bg(), self.store_updates_bg()))
             # فهرس مكتبة التعريبات المشتركة (يتجدد كل 6 ساعات)
             self.shared_timer = QtCore.QTimer(self)
             self.shared_timer.timeout.connect(lambda: self.shared_bg_refresh())
@@ -52189,6 +52940,8 @@ def qt_gui():
                                    if can_upd else
                                    "بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
                                    "muted", True))
+            if exists:
+                self.store_game_note(p, note_card)
             _arcs = game_dir_archives(p) if exists and e.get("engine") in (None, "", "custom") else []
             if _arcs:  # مجلد اللعبة فيه ملف مضغوط فقط (تقرير Futa Concoction)
                 note_card().addWidget(self.game_unpack_card(p, _arcs[0]))
@@ -52392,6 +53145,7 @@ def qt_gui():
             self.game_sec_file(p, e, sec, how)
             if exists:
                 self.game_sec_steam(p, e, sec)
+                self.game_sec_store(p, e, sec)
                 self.game_sec_patches(p, e, sec)
                 self.game_sec_text(p, e, sec)
             self.game_sec_names(p, e, sec)
@@ -53863,6 +54617,8 @@ def qt_gui():
                 tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
                 if steam_verify_kind(it, p) == "win":
                     tl.addAction("📦  إضافات اللعبة…", lambda *_: main.dlc_ui(p))
+            if os.path.isdir(p) and main.store_game_job(p):
+                tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
             tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
             if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
                 tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))
@@ -54566,6 +55322,7 @@ def qt_gui():
             if getattr(self, "dl_ready", False):
                 return
             self.dl_ready = True
+            dl_game_busy[0] = self.store_game_busy
             self.dl_active = None      # مفتاح التنزيل الجاري
             self.dl_stop_ev = None
             self.dl_cancel_after = set()
@@ -54680,6 +55437,10 @@ def qt_gui():
                                                          "title": j.get("title"), "url": j.get("url"), "path": path})
                             if root and j.get("store") == "steam":
                                 lib_set(root, steamcmd=True)  # نسخة ويندوز بلا برنامج ستيم: لرسالة الحماية إن توقفت
+                            elif root and j.get("did") == "install" and j.get("os") == "windows":
+                                args = gog_launch_task(root)[1]  # وسائط حددها GOG (ألعاب DOSBox لا تبدأ إلا بها)
+                                if args:
+                                    launch_set(root, "auto", args=args.replace("\\", "\\\\"))  # shlex يأكل الشرطة الواحدة
                         except Exception:  # noqa
                             root = None
                 except Exception as ex:  # noqa
@@ -54707,6 +55468,9 @@ def qt_gui():
                 self.dl_patch_ready(key, path)
             elif path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
                 self.game_update_installed(j["update_of"], root, j.get("ver") or "")
+            elif path and j.get("did") in ("update", "verify"):  # لعبة مثبتة: ملفاتها حُدّثت أو فُحصت في مكانها
+                self.toast("✔ " + title, (msg or "").replace("✔ ", ""))
+                self.store_files_done(j, root)
             elif path:
                 self.toast("✔ " + title, msg or "")
                 if root:
@@ -54830,6 +55594,8 @@ def qt_gui():
                     self.toast("تحديثات الألعاب", ("نسخة أحدث متوفرة: " + "، ".join(n for n in names if n)) if found else
                                "كل الألعاب المحمّلة بآخر نسخة.", tone="ok" if not found else "info")
                     self.dl_page_refresh(True)
+                    if found and self.game_path and self.pages.currentIndex() in (4, PAGE_GAME_SETTINGS):
+                        self.open_game(self.game_path)  # زر «حدّث» يظهر فيها
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
@@ -54950,7 +55716,7 @@ def qt_gui():
             if st == "paused":
                 # ستيم يكتب في مجلد تنزيله هو، لا في مجلد ملفات التثبيت: كان الموقوف يعرض «0 B»
                 part = steamwin_staged(j["id"]) if j["store"] == "steam" and steamwin_installed() else \
-                    dl_dir_done(dl_archive_dir(j["store"], j["title"]))
+                    dl_dir_done(dl_archive_dir(j["store"], j["title"])) or j.get("got") or 0
                 tot = j.get("size") or 0
                 return "موقوف" + ("، %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                                     ("، %s" % fmt_size(part) if part else ""))
@@ -55027,6 +55793,8 @@ def qt_gui():
                     act("تحديث", lambda: self.dl_update_game(key), "تحميل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
                 if ok:
                     act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المحمّل، دون تحميل", name="dlReinstall")
+                elif j.get("gog_files") and os.path.isdir(j.get("dest") or ""):
+                    act("تحقق وأصلح", lambda: self.store_verify_ui(j["dest"]), "يفحص ملفات اللعبة وينزّل التالف والناقص منها وحده")
                 else:
                     act("تحميل من جديد", lambda: self.dl_resume(key))
                 if os.path.isdir(j.get("dest") or ""):
@@ -57829,6 +58597,140 @@ def qt_gui():
             page = ("صفحتي في " + STORE_NAMES[kind], "https://www.gog.com/u/" + urllib.parse.quote(name)) if kind == "gog" and name else None
             first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
             self.platform_account_menu(self.store_cards[kind], page, at, ("إعدادات " + STORE_NAMES[kind], kind), first)
+        # ================= لعبة من متجر برموز (GOG الآن) في صفحتها: تحديثها، والتحقق من ملفاتها =================
+        STORE_UPD_AGE = 20 * 3600  # ثوانٍ بين فحصين لوجود نسخة أحدث من اللعبة
+
+
+        def store_game_busy(self, dest):
+            """سبب يمنع تبديل ملفات اللعبة الآن (تعمل، أو تُعرَّب)، أو None. يُسأل من خيط التنزيل قبل نقل الملفات."""
+            d = os.path.abspath(dest)
+
+            def mine(p):
+                p = os.path.abspath(p or "/")
+                return p == d or p.startswith(d + os.sep)
+            if any(mine(p) for p in set(self.running) | set(getattr(self, "ext_running", {}) or {}) | set(getattr(self, "launching", ()))):
+                return "اللعبة تعمل الآن. أغلقها ثم أعد المحاولة. ما نزل محفوظ."
+            if self.busy and mine(getattr(self, "job_root", None)):
+                return "اللعبة تُعرَّب الآن. أعد المحاولة بعد انتهاء التعريب. ما نزل محفوظ."
+            return None
+
+
+        def store_game_job(self, p):
+            """سجل اللعبة في التنزيلات إن كان البرنامج يدير ملفاتها، أو None."""
+            j = gog_job_for(p)
+            return j if j and (j.get("gog_files") or glob.glob(os.path.join(glob.escape(j["dest"]), "goggame-*.info"))) else None
+
+
+        def store_game_update(self, key):
+            """ينزّل ما تغيّر في النسخة الأحدث وحده، ثم يعود التعريب من الذاكرة."""
+            self.dl_resume(key)
+            self.toast("⬇ تحديث " + ((dl_load().get(key) or {}).get("title") or ""),
+                       "ينزل ما تغيّر وحده، وحفظك وتعريبك باقيان. لا تفتح اللعبة حتى يكتمل.",
+                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+
+
+        def store_verify_ui(self, p):
+            j = self.store_game_job(p)
+            if not j:
+                return
+            title = "التحقق من الملفات"
+            if j.get("status") in ("downloading", "installing", "queued"):
+                QtWidgets.QMessageBox.information(self, title, "«%s» في التنزيلات الآن. أعد المحاولة بعد انتهائها." % j["title"])
+                return
+            why = self.store_game_busy(j["dest"])
+            if why:
+                QtWidgets.QMessageBox.information(self, title, why)
+                return
+            text = ("يقارن البرنامج ملفات «%s» بآخر نسخة في GOG، وينزّل الناقص والتالف منها وحده. "
+                    "إعداداتك التي تحفظها اللعبة داخل مجلدها قد ترجع لأصلها." % j["title"])
+            e = lib_get(p) or {}
+            if e.get("done") or e.get("updated"):
+                text += "\n\nتعريبك يبقى. وما يُستبدل من ملفاته يُعاد تعريبه من الذاكرة."
+            if QtWidgets.QMessageBox.question(self, title, text + "\n\nأبدأ الفحص؟") != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            dl_update(j["key"], verify=True)
+            self.dl_resume(j["key"])
+            self.toast("بدأ فحص «%s»" % j["title"], "تجد تقدّمه في «التنزيلات».",
+                       actions=(("عرض التنزيلات", lambda: self.open_downloads()),))
+
+
+        def store_files_done(self, j, root):
+            """اكتمل تحديث لعبة مثبتة أو فحصها: ما تبدّل من ملفات لعبة معرّبة يُعاد تعريبه من الذاكرة."""
+            e = lib_get(root) or {} if root else {}
+            if root and j.get("changed"):
+                lib_set(root, original=None)
+                if (e.get("done") or e.get("updated")) and not e.get("restored"):
+                    r = game_update_check(root) or {"files": []}
+                    self._game_updates_found([(root, dict(r, newest=time.time()))])
+            self.refresh_library()
+            if root and self.game_path == root and self.pages.currentIndex() in (4, PAGE_GAME_SETTINGS):
+                self.open_game(root)
+
+
+        def store_game_note(self, p, card):
+            """تنبيه «نسخة أحدث» في صفحة اللعبة، وتقدّم التحديث في مكانه."""
+            j = self.store_game_job(p)
+            if not j or not j.get("update_ver") and j.get("status") == "done":
+                return
+            busy = j.get("status") != "done"
+            row = QtWidgets.QHBoxLayout()
+            text = self.dl_status_text(j) if busy else "نسخة أحدث متوفرة في " + STORE_NAMES[j["store"]]
+            t = ar_label(text, "cardTitle", True)
+            t.setTextFormat(Qt.TextFormat.PlainText)
+            row.addWidget(t, 1)
+            b = button("عرض التنزيلات", "pillBtn", lambda: self.open_downloads()) if busy else \
+                button("حدّث", "accentPill", lambda: (self.store_game_update(j["key"]), self.open_game(p)))
+            b.setAccessibleName("storeUpdateBtn")
+            row.addWidget(b)
+            box = card()
+            box.addLayout(row)
+            if not busy:
+                box.addWidget(ar_label("ينزل ما تغيّر وحده. حفظك وتعريبك باقيان، ولا يُترجم إلا الجديد.", "muted", True))
+
+
+        def game_sec_store(self, p, e, sec):
+            """قسم المتجر في إعدادات اللعبة: نسختها، وفحص ملفاتها."""
+            j = self.store_game_job(p)
+            if not j:
+                return
+            have = j.get("ver_name") or ""
+            state = "نسخة أحدث متوفرة." if j.get("update_ver") else "تُفحص كل يوم، ويظهر الجديد هنا وفي صفحة اللعبة."
+            upd = button("حدّث", "accentPill", lambda: self.store_game_update(j["key"])) if j.get("update_ver") else \
+                button("افحص الآن", "pillBtn", lambda: self.dl_check_updates_ui([j["key"]]))
+            sec["run"].append(self.set_group("متجر " + STORE_NAMES[j["store"]], [
+                self.set_row("نسخة اللعبة", "\u200f" + ("عندك \u2068%s\u2069. " % have if have else "") + state, upd),
+                self.set_row("ملفات اللعبة", "يفحصها البرنامج وينزّل التالف والناقص منها وحده.",
+                             button("تحقق وأصلح…", "pillBtn", lambda: self.store_verify_ui(p)))]))
+
+
+        def store_updates_bg(self):
+            """يفحص في الخلفية نسخ ألعاب المتاجر المثبتة، مرة كل يوم لكل لعبة. النتيجة في صفحة اللعبة والتنزيلات."""
+            if getattr(self, "_store_upd_busy", False):
+                return
+            now = time.time()
+            keys = [j["key"] for j in dl_load().values() if j.get("gog_files") and j.get("status") == "done"
+                    and store_account(j["store"]) and os.path.isdir(j.get("dest") or "") and now - (j.get("chk_t") or 0) > self.STORE_UPD_AGE]
+            if not keys:
+                return
+            self._store_upd_busy = True
+
+            def job():
+                try:
+                    for k in keys:
+                        dl_update(k, chk_t=now)
+                    found = dl_check_updates(keys)
+                except Exception as ex:  # noqa
+                    _diag("store updates: %r" % ex)
+                    found = []
+
+                def done():
+                    self._store_upd_busy = False
+                    names = [(dl_load().get(k) or {}).get("title") or "" for k in found]
+                    if names:
+                        self.statusBar().showMessage("نسخة أحدث متوفرة: " + "، ".join(names), 10000)
+                        self.dl_page_refresh(True)
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
         # ================= الإعدادات ← GOG: الحساب، ومكان التثبيت، ولغة الألعاب، والإصلاح =================
         def store_section(self, kind):
             """بطاقات القسم. بلا حساب مرتبط يبقى صف الدخول وحده."""
@@ -70216,7 +71118,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 712), ('core/telemetry.py', 995), ('core/safe_archive.py', 1268), ('core/arabic_text.py', 1415), ('engines/formats_basic.py', 1896), ('engines/renpy_qsp_formats.py', 2524), ('engines/rgss_formats.py', 3264), ('engines/twine_tyrano_godot_formats.py', 4479), ('engines/more_engines.py', 4868), ('engines/web_story.py', 5673), ('engines/gamemaker.py', 5898), ('engines/system4.py', 6478), ('engines/electron_js.py', 6917), ('engines/pgmmv.py', 7403), ('translation/translator.py', 7743), ('engines/presets_detect.py', 8953), ('engines/html_unreal_wolf.py', 9478), ('engines/wolf_archive3.py', 11237), ('engines/godot_kirikiri.py', 11377), ('engines/artemis.py', 12235), ('engines/libgdx_java.py', 12561), ('platform/install_patches.py', 13248), ('engines/unity_infile.py', 14493), ('engines/fonts_live_hooks.py', 16484), ('engines/ue4ss_vtable_427.py', 19112), ('engines/ue4ss_compat.py', 19754), ('engines/ue_live_fonts.py', 20002), ('engines/ue_live_edit.py', 20260), ('engines/renpy_runtime.py', 20519), ('engines/renpy_web.py', 21763), ('translation/original_mode.py', 21867), ('translation/names_live_server.py', 22046), ('translation/controller.py', 22813), ('library/library.py', 23990), ('library/covers_sgdb.py', 25020), ('library/youtube.py', 26175), ('library/versions_discovery.py', 26317), ('library/store_secret.py', 26917), ('library/stores.py', 26998), ('library/steam_agent.py', 28348), ('library/storage.py', 28578), ('library/downloads.py', 28770), ('library/steam_app.py', 29428), ('library/steamcmd.py', 29469), ('library/dl_engine.py', 29789), ('library/game_versions.py', 30224), ('library/shops.py', 30402), ('library/shop_front.py', 30983), ('runners/wine_nwjs.py', 31099), ('runners/rpgm_plugin_names.py', 32105), ('runners/wine_packages.py', 32212), ('runners/graphics.py', 32700), ('runners/wine_base.py', 32869), ('runners/steam_windows.py', 32987), ('runners/steam_library.py', 33737), ('runners/steam_verify.py', 33852), ('runners/steam_session.py', 33928), ('runners/steam_quiet.py', 34210), ('runners/steam_exit.py', 34255), ('runners/steam_offline.py', 34337), ('runners/steam_cloud.py', 34413), ('runners/steam_settings.py', 34507), ('library/steam_profile.py', 34735), ('library/store_card.py', 34916), ('library/steam_local.py', 34991), ('library/install_options.py', 35147), ('library/steam_uninstall.py', 35367), ('runners/qsp_mkxp.py', 35459), ('runners/godot_runner.py', 36806), ('runners/love_nw_runner.py', 36948), ('runners/electron_runner.py', 37129), ('support/reports.py', 37295), ('support/fd_watch.py', 38110), ('launch/plan.py', 38198), ('launch/needs.py', 38422), ('launch/session.py', 38480), ('launch/profile.py', 38554), ('launch/fallback.py', 38667), ('engines/renpy_sdk_xunity.py', 38705), ('translation/arabize_game.py', 39157), ('translation/chat_refine.py', 39804), ('translation/game_glossary.py', 39961), ('screen/screen_core.py', 40443), ('screen/screen_translate.py', 42692), ('ui/cli.py', 42839), ('ui/tk_gui.py', 42909), ('ui/design_tokens.py', 43474), ('ui/nav_map.py', 43523), ('ui/qt_config.py', 43553), ('ui/qt_start.py', 44101), ('ui/widgets_basic.py', 44287), ('ui/widgets_pages.py', 46389), ('ui/widgets_shop.py', 48345), ('ui/widgets_dl.py', 48754), ('ui/widgets_platform.py', 48846), ('bigscreen/big_shelf.py', 49004), ('ui/screen_overlay.py', 49322), ('ui/web_portal.py', 50168), ('ui/main_window.py', 50219), ('bigscreen/main_bigscreen.py', 50586), ('ui/main_library.py', 50730), ('ui/main_lib_owned.py', 51546), ('ui/main_game_page.py', 51705), ('ui/main_game_sections.py', 52386), ('ui/main_game_layouts.py', 52651), ('ui/main_game_settings.py', 52866), ('ui/main_game_quality.py', 52977), ('ui/main_operations.py', 53144), ('ui/main_downloads.py', 54563), ('ui/main_dl_library.py', 55281), ('ui/main_dl_app.py', 55464), ('ui/main_game_update.py', 55551), ('ui/main_play.py', 55804), ('ui/main_steam.py', 56780), ('ui/main_platform.py', 56930), ('ui/main_steam_settings.py', 57279), ('ui/main_steam_card.py', 57465), ('ui/main_store_card.py', 57695), ('ui/main_store_settings.py', 57832), ('ui/main_steam_chat.py', 57919), ('ui/main_steam_exit.py', 58004), ('ui/main_steam_game.py', 58041), ('ui/launch_panel.py', 58361), ('ui/main_screen.py', 58450), ('update/main_update.py', 59131), ('ui/main_accounts_media.py', 59259), ('ui/main_stores.py', 60046), ('ui/main_shops.py', 61000), ('ui/main_shop_front.py', 61532), ('ui/main_shop_game.py', 61666), ('ui/install_dialog.py', 61847), ('ui/main_web.py', 62120), ('ui/main_store_login.py', 62363), ('ui/main_pages.py', 62602), ('ui/main_dialogs.py', 63733), ('ui/main_settings_extra.py', 63779), ('ui/main_nav.py', 64398), ('ui/main_jobs.py', 64683), ('ui/main_chat_refine.py', 65505), ('ui/main_glossary.py', 65678), ('ui/main_editor.py', 65833), ('ui/main_shared.py', 66224), ('bigscreen/gamepad.py', 66539), ('ui/qt_run.py', 67768), ('update/runtime_update.py', 67943), ('update/web_login_head.py', 68253), ('update/web_helper.py', 68365), ('update/steam_chat.py', 68924), ('update/sync.py', 69112), ('library/shared_library.py', 69342), ('update/icons.py', 69758), ('update/launch.py', 70220)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 719), ('core/telemetry.py', 1002), ('core/safe_archive.py', 1275), ('core/arabic_text.py', 1422), ('engines/formats_basic.py', 1903), ('engines/renpy_qsp_formats.py', 2531), ('engines/rgss_formats.py', 3271), ('engines/twine_tyrano_godot_formats.py', 4486), ('engines/more_engines.py', 4875), ('engines/web_story.py', 5680), ('engines/gamemaker.py', 5905), ('engines/system4.py', 6485), ('engines/electron_js.py', 6924), ('engines/pgmmv.py', 7410), ('translation/translator.py', 7750), ('engines/presets_detect.py', 8960), ('engines/html_unreal_wolf.py', 9485), ('engines/wolf_archive3.py', 11244), ('engines/godot_kirikiri.py', 11384), ('engines/artemis.py', 12242), ('engines/libgdx_java.py', 12568), ('platform/install_patches.py', 13255), ('engines/unity_infile.py', 14500), ('engines/fonts_live_hooks.py', 16491), ('engines/ue4ss_vtable_427.py', 19119), ('engines/ue4ss_compat.py', 19761), ('engines/ue_live_fonts.py', 20009), ('engines/ue_live_edit.py', 20267), ('engines/renpy_runtime.py', 20526), ('engines/renpy_web.py', 21770), ('translation/original_mode.py', 21874), ('translation/names_live_server.py', 22053), ('translation/controller.py', 22820), ('library/library.py', 23997), ('library/covers_sgdb.py', 25027), ('library/youtube.py', 26182), ('library/versions_discovery.py', 26324), ('library/store_secret.py', 26927), ('library/stores.py', 27008), ('library/steam_agent.py', 28358), ('library/storage.py', 28588), ('library/downloads.py', 28780), ('library/steam_app.py', 29448), ('library/steamcmd.py', 29489), ('library/dl_engine.py', 29809), ('library/gog_files.py', 30244), ('library/game_versions.py', 30975), ('library/shops.py', 31153), ('library/shop_front.py', 31734), ('runners/wine_nwjs.py', 31850), ('runners/rpgm_plugin_names.py', 32856), ('runners/wine_packages.py', 32963), ('runners/graphics.py', 33451), ('runners/wine_base.py', 33620), ('runners/steam_windows.py', 33738), ('runners/steam_library.py', 34488), ('runners/steam_verify.py', 34603), ('runners/steam_session.py', 34679), ('runners/steam_quiet.py', 34961), ('runners/steam_exit.py', 35006), ('runners/steam_offline.py', 35088), ('runners/steam_cloud.py', 35164), ('runners/steam_settings.py', 35258), ('library/steam_profile.py', 35486), ('library/store_card.py', 35667), ('library/steam_local.py', 35742), ('library/install_options.py', 35898), ('library/steam_uninstall.py', 36118), ('runners/qsp_mkxp.py', 36210), ('runners/godot_runner.py', 37557), ('runners/love_nw_runner.py', 37699), ('runners/electron_runner.py', 37880), ('support/reports.py', 38046), ('support/fd_watch.py', 38861), ('launch/plan.py', 38949), ('launch/needs.py', 39173), ('launch/session.py', 39231), ('launch/profile.py', 39305), ('launch/fallback.py', 39418), ('engines/renpy_sdk_xunity.py', 39456), ('translation/arabize_game.py', 39908), ('translation/chat_refine.py', 40555), ('translation/game_glossary.py', 40712), ('screen/screen_core.py', 41194), ('screen/screen_translate.py', 43443), ('ui/cli.py', 43590), ('ui/tk_gui.py', 43660), ('ui/design_tokens.py', 44225), ('ui/nav_map.py', 44274), ('ui/qt_config.py', 44304), ('ui/qt_start.py', 44852), ('ui/widgets_basic.py', 45038), ('ui/widgets_pages.py', 47140), ('ui/widgets_shop.py', 49096), ('ui/widgets_dl.py', 49505), ('ui/widgets_platform.py', 49597), ('bigscreen/big_shelf.py', 49755), ('ui/screen_overlay.py', 50073), ('ui/web_portal.py', 50919), ('ui/main_window.py', 50970), ('bigscreen/main_bigscreen.py', 51337), ('ui/main_library.py', 51481), ('ui/main_lib_owned.py', 52297), ('ui/main_game_page.py', 52456), ('ui/main_game_sections.py', 53139), ('ui/main_game_layouts.py', 53405), ('ui/main_game_settings.py', 53620), ('ui/main_game_quality.py', 53731), ('ui/main_operations.py', 53898), ('ui/main_downloads.py', 55319), ('ui/main_dl_library.py', 56049), ('ui/main_dl_app.py', 56232), ('ui/main_game_update.py', 56319), ('ui/main_play.py', 56572), ('ui/main_steam.py', 57548), ('ui/main_platform.py', 57698), ('ui/main_steam_settings.py', 58047), ('ui/main_steam_card.py', 58233), ('ui/main_store_card.py', 58463), ('ui/main_store_game.py', 58600), ('ui/main_store_settings.py', 58734), ('ui/main_steam_chat.py', 58821), ('ui/main_steam_exit.py', 58906), ('ui/main_steam_game.py', 58943), ('ui/launch_panel.py', 59263), ('ui/main_screen.py', 59352), ('update/main_update.py', 60033), ('ui/main_accounts_media.py', 60161), ('ui/main_stores.py', 60948), ('ui/main_shops.py', 61902), ('ui/main_shop_front.py', 62434), ('ui/main_shop_game.py', 62568), ('ui/install_dialog.py', 62749), ('ui/main_web.py', 63022), ('ui/main_store_login.py', 63265), ('ui/main_pages.py', 63504), ('ui/main_dialogs.py', 64635), ('ui/main_settings_extra.py', 64681), ('ui/main_nav.py', 65300), ('ui/main_jobs.py', 65585), ('ui/main_chat_refine.py', 66407), ('ui/main_glossary.py', 66580), ('ui/main_editor.py', 66735), ('ui/main_shared.py', 67126), ('bigscreen/gamepad.py', 67441), ('ui/qt_run.py', 68670), ('update/runtime_update.py', 68845), ('update/web_login_head.py', 69155), ('update/web_helper.py', 69267), ('update/steam_chat.py', 69826), ('update/sync.py', 70014), ('library/shared_library.py', 70244), ('update/icons.py', 70660), ('update/launch.py', 71122)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
