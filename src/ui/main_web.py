@@ -158,7 +158,7 @@ def web_login(self, kind):
         QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
         return False
     if state["done"]:
-        self.toast(state["done"], "ألعابك الآن في «ألعابي في المنصات»." if kind != "f95" else "",
+        self.toast(state["done"], "ألعابك الآن في «المتاجر ← ألعابي»." if kind != "f95" else "",
                    actions=(("اعرضها", lambda: self.stores_open(kind)),) if kind != "f95" else ())
         self.accounts_after_link()
         return True
@@ -187,7 +187,7 @@ def open_f95_store(self, url=None, pick=False):
                 c["f95_cookie"] = ev["f95_cookie"]
                 save_cfg(c)
                 if first:
-                    self.toast("✔ تم الدخول إلى F95zone", "صار متجر F95zone في «ألعابي في المنصات».")
+                    self.toast("✔ تم الدخول إلى F95zone", "صار متجر F95zone في «المتاجر».")
                     self.accounts_after_link()
             return
         d = ev.get("dl")

@@ -59,6 +59,41 @@ def tr_tabs_sync(self, i):
     if on and i in self.tr_seg.btns:
         self.tr_seg.btns[i].setChecked(True)
 
+def build_shop_switch(self):
+    """شريط قسم «المتاجر»: المتاجر، و«ألعابي» (حساباتك وما فيها). يظهر فوق صفحتيهما ويبدّل بينها بلا صفحة وسيطة."""
+    class ShopSwitch(QtWidgets.QFrame):
+        def resizeEvent(self, ev):  # هوامش الصفحات نفسها
+            super().resizeEvent(ev)
+            m = 48 if self.width() >= 900 else 28
+            h.setContentsMargins(m, DS_SPACE[5], m, 0)
+    f = ShopSwitch()
+    h = QtWidgets.QHBoxLayout(f)
+    self.shop_seg = segment([(k, STORE_NAMES[k]) for k in SHOP_KINDS] + [("mine", "ألعابي")], self.shop_switch_to)
+    h.addWidget(self.shop_seg)
+    h.addStretch(1)
+    return f
+
+def shop_switch_to(self, k):
+    """ضغطة على متجر: يُفتح مباشرة. وعلى المتجر المفتوح نفسه: ترجع من الشبكة إلى واجهته."""
+    if k == "mine":
+        self.go(6)
+    elif self.pages.currentIndex() == 7 and k == self.shop:
+        self.shop_to_front()
+    else:
+        self.open_shop(k)
+
+def shop_switch_sync(self, i=None):
+    if getattr(self, "shop_seg", None) is None:
+        return
+    i = self.pages.currentIndex() if i is None else i
+    self.shop_bar_top.setVisible(i in (6, 7))
+    self.shop_seg.btns["f95"].setVisible(bool(store_account("f95")))  # متجره لا يُقرأ بلا حساب
+    if i not in (6, 7):  # يُنادى أيضاً وصفحات البرنامج تُبنى، قبل أن يوجد متجر مختار
+        return
+    k = "mine" if i == 6 else self.shop
+    self.shop_seg.last = k  # تبديل من البرنامج لا ضغطة: لا يفتح شيئاً
+    self.shop_seg.btns[k].setChecked(True)
+
 def fade_in(self, w, ms=None, slide=True):
     """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
     قبله لانتهى وقتها أثناء التجهيز على جهاز بطيء (ستيم دك) فتظهر الصفحة فجأة."""
@@ -129,7 +164,7 @@ def on_page_changed(self, i):
     if pad is not None:
         pad.hints()
     if prev != i:
-        if i in (4, 3, 7, 8):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
+        if i in (4, 3, 8):  # صفحة لعبة أو الإعدادات: نتذكر من أين جئنا
             if prev != PAGE_GAME_SETTINGS and (not self.page_hist or self.page_hist[-1] != prev):
                 self.page_hist.append(prev)
             self.page_hist = self.page_hist[-10:]
@@ -137,6 +172,7 @@ def on_page_changed(self, i):
             self.page_hist = []
     self._cur_page = i
     self.tr_tabs_sync(i)
+    self.shop_switch_sync(i)
     if i == 4 and getattr(self, "game_path", None) and \
             getattr(self, "_gl_built", None) not in (None, self.game_layout_kind()):
         QtCore.QTimer.singleShot(0, lambda: self.open_game(self.game_path))  # تغيّر شكل صفحة اللعبة من الإعدادات
@@ -174,8 +210,8 @@ def go_back(self):
         return
     if self.pages.currentIndex() == 7 and self.shop_to_front():  # «عرض الكل» أو بحث ← واجهة المتجر
         return
-    if self.pages.currentIndex() in (7, 8):  # صفحة اللعبة في المتجر ← المتجر ← المنصات
-        self.go(self.pages.currentIndex() - 1)
+    if self.pages.currentIndex() == 8:  # صفحة اللعبة في المتجر ← المتجر
+        self.go(7)
         return
     target = self.page_hist.pop() if self.page_hist else 0
     if target in (3, 4):

@@ -9,7 +9,7 @@ def build_stores_page(self):
             super().resizeEvent(ev)
             w = self.width()
             m = 48 if w >= 900 else 28
-            outer.setContentsMargins(m - 14, 32, m, 0)
+            outer.setContentsMargins(m - 14, DS_SPACE[4], m, 0)
             wide = w >= 900
             main_.stores_search.setFixedWidth(260 if wide else 180)
             main_.stores_rb.setText(" حدّث القوائم" if wide else "")
@@ -75,12 +75,8 @@ def build_stores_page(self):
     head = QtWidgets.QHBoxLayout()
     head.setContentsMargins(14, 0, 0, 0)
     head.setSpacing(12)
-    tv = QtWidgets.QVBoxLayout()
-    tv.setSpacing(0)
-    tv.addWidget(label("المنصات", "pageH1"))
     self.stores_sub = label("", "pageSub")
-    tv.addWidget(self.stores_sub)
-    head.addLayout(tv, 1)
+    head.addWidget(self.stores_sub, 1)
     self.stores_search = QtWidgets.QLineEdit()
     self.stores_search.setObjectName("searchBox")
     self.stores_search.setPlaceholderText("ابحث في ألعابك")
@@ -129,16 +125,7 @@ def build_stores_page(self):
             w_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
             w_.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         fv.addWidget(nm)
-        if kind in SHOP_KINDS:  # متجر الموقع داخل البرنامج
-            r2 = QtWidgets.QHBoxLayout()
-            r2.addWidget(sub_, 1)
-            fb = button("المتجر", "link", lambda k=kind: self.open_shop(k),
-                        "تصفّح ألعاب %s داخل البرنامج" % STORE_NAMES[kind])
-            fb.setObjectName(kind + "StoreBtn")
-            r2.addWidget(fb)
-            fv.addLayout(r2)
-        else:
-            fv.addWidget(sub_)
+        fv.addWidget(sub_)
         fv.addStretch(1)
         f.hide()
         self.acct_ui[kind] = dict(card=f, state=st, name=nm, sub=sub_)
@@ -254,10 +241,6 @@ def stores_link_menu(self):
     for k in ACCT_KINDS:
         if not store_account(k):
             m.addAction(brand_icon(k, colors["text"], 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
-    m.addSeparator()  # متاجر تُتصفح بلا حساب، وبطاقة الحساب (وفيها زر المتجر) لا تظهر قبل الربط
-    for k in SHOP_KINDS:
-        if k != "f95" and not store_account(k):
-            m.addAction(brand_icon(k, colors["text"], 18), "تصفّح متجر %s بلا حساب" % STORE_NAMES[k], lambda k=k: self.open_shop(k))
     b = self.stores_link_btn
     m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 
@@ -714,7 +697,7 @@ def store_link_dialog(self, kind, manual=False):
         threading.Thread(target=job, daemon=True).start()
     bb.accepted.connect(go)
     if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-        self.toast(result.get("ok", "✔ تم الربط"), "ألعابك الآن في «ألعابي في المنصات».",
+        self.toast(result.get("ok", "✔ تم الربط"), "ألعابك الآن في «المتاجر ← ألعابي».",
                    actions=(("اعرضها", lambda: self.stores_open(kind)),))
         self.accounts_after_link()
         return True
@@ -953,7 +936,7 @@ def steam_unified_login(self, then=None, page=0, pw_first=False):
     for x in steps3:
         l3.addWidget(x)
     stack.addWidget(f3)
-    TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «المنصات» مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
+    TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «ألعابي» مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
                                 "على الماك. بلا كلمة مرور: وافق من تطبيق ستيم في جوالك."),
               ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
               ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "

@@ -9,9 +9,9 @@ def build_shop_page(self):
             super().resizeEvent(ev)
             wide = self.width() >= 900
             m = 48 if wide else 28
-            outer.setContentsMargins(m - 14, 32, m, 0)
+            outer.setContentsMargins(m - 14, DS_SPACE[4], m, 0)
             main_.shop_search.setFixedWidth(280 if wide else 200)
-            site.setText(" افتح في الموقع" if wide else "")  # الضيقة: الأيقونة وحدها، وإلا قُصّ السطر تحت اسم المتجر
+            site.setText(" افتح في الموقع" if wide else "")  # الضيقة: الأيقونة وحدها، وإلا قُصّ سطر الحساب
 
     class UpdRow(QtWidgets.QWidget):
         cards, H, H_F95 = [], 92, 140
@@ -34,7 +34,8 @@ def build_shop_page(self):
             super().resizeEvent(ev)
             self.place()
 
-    self.shop, self.shop_items, self.shop_lib = "f95", {}, {}
+    self.shop = cfg.get("shop_last") if cfg.get("shop_last") in SHOP_KINDS else "steam"  # آخر متجر فتحته
+    self.shop_opened, self.shop_items, self.shop_lib = False, {}, {}
     self.shop_sort = {k: SHOP_SORTS[k][0][0] for k in SHOP_KINDS}
     self.shop_fac, self.shop_sel = {}, {k: {} for k in SHOP_KINDS}  # خيارات كل متجر، وما اخترته منها
     self.shop_token, self.shop_page_n, self.shop_more, self.shop_loading = 0, 0, False, False
@@ -48,18 +49,12 @@ def build_shop_page(self):
     top = QtWidgets.QVBoxLayout()
     top.setContentsMargins(14, 0, 0, 0)
     top.setSpacing(8)
-    self.shop_back = self.shop_back_link("المنصات", lambda: self.go_back())
+    self.shop_back = self.shop_back_link("", lambda: self.go_back())
     top.addWidget(self.shop_back, 0, Qt.AlignmentFlag.AlignLeft)
     head = QtWidgets.QHBoxLayout()
     head.setSpacing(12)
-    tv = QtWidgets.QVBoxLayout()
-    tv.setSpacing(0)
-    self.shop_title = label("", "pageH1")
-    self.shop_title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
-    self.shop_sub = ar_label("", "pageSub")
-    tv.addWidget(self.shop_title)
-    tv.addWidget(self.shop_sub)
-    head.addLayout(tv, 1)
+    self.shop_sub = ar_label("", "pageSub")  # اسم المتجر في الشريط فوق الصفحة
+    head.addWidget(self.shop_sub, 1)
     self.shop_search = QtWidgets.QLineEdit()
     self.shop_search.setObjectName("searchBox")
     self.shop_search.setClearButtonEnabled(True)
@@ -154,23 +149,35 @@ def shop_back_link(self, text, cb):
 
 
 def open_shop(self, kind):
-    """زر «المتجر» في صفحة المنصات."""
-    if self.shop != kind or not (self.shop_items or self.shop_fronts.get(kind)):
-        self.shop, self.shop_all = kind, False
-        if kind in SHOP_FRONT:  # كل متجر يُفتح على واجهته، لا على فلتر بقي من زيارة سابقة
-            self.shop_sel[kind] = {}
-        self.shop_search.clear()
-        self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
-        self.shop_search.setPlaceholderText("ابحث باسم اللعبة أو المطوّر" if kind == "f95" else "ابحث في %s" % STORE_NAMES[kind])
-        self.shop_title.setText(STORE_NAMES[kind])
-        self.shop_filter_label()
-        self.shop_load()
-    self.shop_who()
+    """يفتح المتجر، ويتذكره لتبدأ منه «المتاجر» في المرة القادمة."""
+    if not self.shop_opened or self.shop != kind or not (self.shop_items or self.shop_fronts.get(kind)):
+        self.shop_set(kind)
     self.go(7)
+    self.shop_switch_sync()
+
+
+def shop_set(self, kind):
+    self.shop, self.shop_all, self.shop_opened = kind, False, True
+    if cfg.get("shop_last") != kind:
+        cfg["shop_last"] = kind
+        save_cfg(cfg)
+    if kind in SHOP_FRONT:  # كل متجر يُفتح على واجهته، لا على فلتر بقي من زيارة سابقة
+        self.shop_sel[kind] = {}
+    self.shop_search.clear()
+    self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
+    self.shop_search.setPlaceholderText("ابحث باسم اللعبة أو المطوّر" if kind == "f95" else "ابحث في %s" % STORE_NAMES[kind])
+    self.shop_filter_label()
+    self.shop_load()
 
 
 def shop_shown(self):
     """عند فتح الصفحة: التبويبات بحجم الوضع الحالي (عادي أو شاشة كبيرة)، وما تغيّر في مكتبتك."""
+    if self.shop == "f95" and not store_account("f95"):  # سجّلت الخروج منه: لا تبويب له
+        self.shop_set("steam")
+    elif not self.shop_opened:
+        self.shop_set(self.shop)
+    self.shop_switch_sync()
+    self.shop_who()
     now = (self.shop, BIGMODE["on"])
     if now != getattr(self, "_shop_tabs_now", None):
         self._shop_tabs_now = now
@@ -185,10 +192,8 @@ def shop_shown(self):
             self.shop_tabs_l.addWidget(b)
             self.shop_tabs[k] = b
             b.setChecked(k == self.shop_sort[self.shop])
-    self.shop_back.setVisible(not BIGMODE["on"])  # فيها «رجوع» في الشريط العلوي
     self.shop_lib_sync()
-    if self.shop_title.text() and self.shop_front_on():  # عدت إلى المتجر: تتجدد الواجهة إن مر عليها نصف ساعة
-        self.shop_view_sync()
+    if self.shop_view_sync():  # عدت إلى المتجر: تتجدد الواجهة إن مر عليها نصف ساعة
         self.shop_front_load()
 
 
@@ -250,7 +255,7 @@ def shop_filter_label(self):
 
 def shop_by_tag(self, g, name):
     """ضغطة على وسم في صفحة اللعبة: كل ألعاب المتجر بهذا الوسم."""
-    if self.shop != g["shop"]:
+    if self.shop != g["shop"] or not self.shop_opened:
         self.open_shop(g["shop"])
     want = name.lower().replace("-", " ")
     hit = None
@@ -367,7 +372,7 @@ def shop_retry_click(self):
 def shop_after_link(self):
     """رُبط حساب والمتجر ينتظره: تُجلب القائمة من جديد."""
     self.shop_who()
-    if self.shop_title.text() and not self.shop_items and not self.shop_loading:
+    if self.shop_opened and not self.shop_items and not self.shop_loading:
         self.shop_load()
 
 
@@ -507,7 +512,7 @@ def shop_download(self, g):
     if g["shop"] == "f95":
         self.open_f95_store(g["url"], pick=True)
         return
-    if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد من صفحة المنصات
+    if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد من «ألعابي»
         self.store_action(self.stores_games[g["key"]])
         return
     if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
@@ -518,7 +523,7 @@ def shop_download(self, g):
         return
     if g.get("price") and not g.get("files"):
         self.open_url(g["url"])
-        self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في صفحة المنصات وتنزل من هناك." % g["title"])
+        self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في «المتاجر ← ألعابي» وتنزل من هناك." % g["title"])
         return
     job = {"key": g["key"], "store": "itch", "id": g["id"], "title": g["title"], "url": g["url"], "image": g["image"]}
     if store_account("itch"):
