@@ -42,25 +42,6 @@ def steam_section(self):
 STEAM_FIX_NOTE = ("إن لم تظهر ألعابك، أو علق ستيم عند البدء. يحذف بياناته المؤقتة%s وينزّلها من جديد. لا يمس حسابك ولا "
                   "حفظك ولا ألعابك.")
 
-def steam_bg(self, work, done):
-    """work() في الخلفية ثم done(النتيجة، الخطأ) في الواجهة، ولا شيء إن أُغلقت الإعدادات قبلها."""
-    def job():
-        res = err = None
-        try:
-            res = work()
-        except Exception as ex:  # noqa
-            err = friendly_error(ex)
-            if not isinstance(ex, (RuntimeError, StoreError)):
-                _diag("steam settings: %r" % ex)
-
-        def ui():
-            try:
-                done(res, err)
-            except RuntimeError:
-                pass
-        self.bridge.ui.emit(ui)
-    threading.Thread(target=job, daemon=True).start()
-
 def steam_settings_load(self):
     """يقرأ قيم القسم من ملفات ستيم ويعرضها."""
     s = getattr(self, "steam_set", None)
@@ -93,7 +74,7 @@ def steam_settings_load(self):
         s.hide_note.setText("في حسابك %s مخفية. لا تظهر هنا بين ألعابك غير المثبتة." % ar_n(hidden, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
                             if hidden else "لم تُخفِ أي لعبة في مكتبة ستيم. ما تخفيه هناك لا يظهر هنا.")
         s.fix_note.setText(self.STEAM_FIX_NOTE % (" (%s)" % fmt_size(size) if size else ""))
-    self.steam_bg(lambda: (steam_cloud_on(), steam_regions(), steam_region(), len(steam_hidden_ids()), steam_cache_size()), show)
+    self.platform_bg(lambda: (steam_cloud_on(), steam_regions(), steam_region(), len(steam_hidden_ids()), steam_cache_size()), show)
 
 def steam_setting_apply(self, w, key, value, what):
     """يطبّق خياراً ويقول هل طُبّق الآن أم ينتظر. w يُقفل حتى ينتهي."""
@@ -107,7 +88,7 @@ def steam_setting_apply(self, w, key, value, what):
         else:
             self.statusBar().showMessage(
                 "✔ %s" % what if now else "%s: يبدأ حين يُغلق ستيم ويُفتح من جديد (لعبة تعمل عبره الآن)." % what, 8000)
-    self.steam_bg(lambda: steam_setting_set(key, value), done)
+    self.platform_bg(lambda: steam_setting_set(key, value), done)
 
 def steam_cloud_toggle(self, on):
     c = self.steam_set.cloud
@@ -133,23 +114,9 @@ def steam_hide_toggle(self, on):
     self.refresh_library()
 
 def steam_repair_ui(self):
-    if QtWidgets.QMessageBox.question(
-            self, "إصلاح ستيم", "إصلاح بيانات ستيم الآن؟\nيُغلق ستيم ويحذف بياناته المؤقتة. بدؤه بعدها أبطأ مرة واحدة ويحتاج "
-            "إنترنت.") != QtWidgets.QMessageBox.StandardButton.Yes:
-        return
-    s = self.steam_set
-    s.fix.setEnabled(False)
-    s.fix.setText("جاري الإصلاح…")
-
-    def done(freed, err):
-        s.fix.setEnabled(True)
-        s.fix.setText("إصلاح")
-        if err:
-            self.toast("لم يُصلَح ستيم", err, "warn")
-        else:
-            self.toast("أُصلحت بيانات ستيم", "تحرّر %s. يعيد ستيم تنزيل ما يحتاجه عند بدئه." % fmt_size(freed), "ok")
-        self.steam_settings_load()
-    self.steam_bg(steam_repair, done)
+    self.platform_repair(
+        "steam", self.steam_set.fix, "إصلاح بيانات ستيم الآن؟\nيُغلق ستيم ويحذف بياناته المؤقتة. بدؤه بعدها أبطأ مرة واحدة ويحتاج "
+        "إنترنت.", steam_repair, "تحرّر %s. يعيد ستيم تنزيل ما يحتاجه عند بدئه.", self.steam_settings_load)
 
 def steam_key_dialog(self):
     """نافذة تفعيل المفتاح: المفتاح يذهب إلى متجر ستيم وحده ولا يُحفظ."""
@@ -211,7 +178,7 @@ def steam_key_dialog(self):
             self.toast("فُعّل المفتاح", "أُضيفت إلى حسابك: %s" % "، ".join(n for n in names if n) if any(names) else
                        "أُضيفت اللعبة إلى حسابك.", "ok")
             self.stores_refresh(True)
-        self.steam_bg(lambda: steam_key_activate(key), done)
+        self.platform_bg(lambda: steam_key_activate(key), done)
     ok.clicked.connect(go)
     e.returnPressed.connect(go)
     ok.setAutoDefault(False)

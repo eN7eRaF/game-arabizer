@@ -90,7 +90,7 @@ ui/widgets_basic.py
 ui/widgets_pages.py
 ui/widgets_shop.py
 ui/widgets_dl.py
-ui/widgets_steam.py
+ui/widgets_platform.py
 bigscreen/big_shelf.py
 ui/screen_overlay.py
 ui/web_portal.py
@@ -110,6 +110,7 @@ ui/main_dl_app.py
 ui/main_game_update.py
 ui/main_play.py
 ui/main_steam.py
+ui/main_platform.py
 ui/main_steam_settings.py
 ui/main_steam_card.py
 ui/main_steam_chat.py

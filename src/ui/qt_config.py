@@ -463,7 +463,7 @@ def qss(theme, accent=None):
     QPushButton#acctState[tone="ok"] { color: %(ok)s; }
     QPushButton#acctState[tone="warn"] { color: %(warn)s; }
     QPushButton#acctState[tone="accent"] { color: %(accent)s; }
-    QFrame#steamCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
+    QFrame#platformCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QPushButton#cardIcon { border: none; padding: 6px; border-radius: 8px; }
     QPushButton#cardSid { border: none; padding: 0; min-width: 0; text-align: right; color: %(muted)s; font-size: 12px; }
     QPushButton#cardSid:hover, QPushButton#cardSid:focus { color: %(text)s; background: transparent; }
@@ -472,7 +472,7 @@ def qss(theme, accent=None):
     QPushButton#cardState { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px;
                             min-height: 20px; font-size: 12px; color: %(text)s; }
     QPushButton#cardState:hover, QPushButton#cardState:focus { background: %(panel2)s; border-color: %(muted)s; }
-    QLabel#steamName { font-size: 16px; font-weight: 600; }
+    QLabel#platformName { font-size: 16px; font-weight: 600; }
     QLabel#cardCount { background: %(panel3)s; border-radius: 8px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
     QFrame#cardStats { background: %(panel2)s; border-radius: 12px; }
     QLabel#cardNum { font-size: 16px; font-weight: 600; }
