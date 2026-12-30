@@ -121,6 +121,8 @@ def dl_enqueue(g, upload=None, opts=None):
         j.update({k: opts[k] for k in ("branch", "dlc_off", "shortcut") if k in opts})
         j.update(key=key, base_key=g["key"], store=g["store"], id=g["id"], title=title, url=g.get("url"),
                  image=g.get("image"), dl_key=g.get("dl_key"), dest=dest, status="queued", err=None, t=time.time())
+        if g["store"] == "gog":  # تُحفظ مع اللعبة: تغيير اللغة لاحقاً لا يظهر كأنه تحديث لها
+            j["lang"] = gog_lang()
         if upload:
             j.update(upload_id=upload["id"], ext_host=upload.get("host") if upload.get("storage") == "external" else None)
         j.setdefault("files", [])
@@ -140,7 +142,7 @@ def dl_resolve(j):
     if kind == "gog":
         hd = {"Authorization": "Bearer " + _gog_token()}
         d = _sreq("https://api.gog.com/products/%s?expand=downloads" % j["id"], headers=hd)
-        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"))
+        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"), lang=j.get("lang") or "en")
         if not inst:
             raise StoreError("لا يوجد مثبّت متاح لهذه اللعبة في GOG.")
         out = []

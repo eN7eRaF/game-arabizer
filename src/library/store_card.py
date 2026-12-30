@@ -1,0 +1,76 @@
+# @arabizer-part indent=0
+# ================= بيانات بطاقة المتجر (GOG): صاحب الحساب وأرقام ألعابه، ولغة التنزيل، والإصلاح =================
+# لغات ألعاب GOG كما يسميها. الأولى المعتادة: الترجمة منها أدق
+GOG_LANGS = (("en", "الإنجليزية"), ("ar", "العربية"), ("fr", "الفرنسية"), ("de", "الألمانية"), ("es", "الإسبانية"),
+             ("it", "الإيطالية"), ("br", "البرتغالية"), ("ru", "الروسية"), ("pl", "البولندية"), ("tr", "التركية"),
+             ("jp", "اليابانية"), ("ko", "الكورية"), ("cn", "الصينية"))
+
+
+def gog_lang():
+    """اللغة التي تنزل بها ألعاب GOG الجديدة."""
+    c = load_cfg().get("gog_lang")
+    return c if c in dict(GOG_LANGS) else "en"
+
+
+def _gog_avatar(url):
+    """GOG يرسل رابط الصورة بلا امتداد، ولا يفتح إلا به (‎.jpg‎ = ‏256×256)."""
+    u = str(url or "")
+    u = "https:" + u if u.startswith("//") else u
+    if not u.startswith("https://"):
+        return ""
+    return u if re.search(r"\.(jpe?g|png|webp)$", u) else u + ".jpg"
+
+
+def store_profile_fetch(kind):
+    """اسم صاحب الحساب وصورته من المنصة، ويحفظهما مع الحساب. لا يُحفظ من الرد غيرهما (فيه بريد اللاعب ورصيده)."""
+    if kind != "gog":
+        return
+    was = (store_account(kind) or {}).get("id")
+    u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
+    with _STORES_LOCK:
+        cur = store_account(kind)
+        if cur and cur.get("id") == was and u.get("username"):  # لم يتبدل الحساب أثناء الطلب
+            _store_set(kind, dict(cur, name=u["username"], avatar=_gog_avatar(u.get("avatar"))))
+
+
+def store_list_time(kind):
+    """متى جُلبت قائمة ألعاب الحساب آخر مرة (0 = لم تُجلب)."""
+    try:
+        return os.path.getmtime(_owned_cache(kind))
+    except OSError:
+        return 0
+
+
+def store_counts(kinds):
+    """{المنصة: {games: ألعاب الحساب، here: المثبتة، ar: المعرّبة}}، بلا إنترنت."""
+    out = {k: {"games": 0, "here": 0, "ar": 0} for k in kinds}
+    for g in store_all(kinds):
+        n = out[g["store"]]
+        n["games"] += 1
+        n["here"] += bool(g.get("path"))
+        n["ar"] += bool(g.get("arabized"))
+    return out
+
+
+def store_repair(kind):
+    """إصلاح بيانات المتجر: رمز وصول جديد، وقائمة وصور تُجلب من جديد. القائمة القديمة تبقى حتى تصل الجديدة.
+    لا يمس الحساب ولا الألعاب ولا حفظها. يعيد حجم الصور المحذوفة."""
+    old = store_owned_cached(kind)
+    with _STORE_LOCK[kind]:
+        _store_access.pop(kind, None)
+        with _STORES_LOCK:
+            a = store_account(kind)
+            if a and a.get("access"):
+                _store_set(kind, {k: v for k, v in a.items() if k not in ("access", "expires")})
+    new = store_owned(kind, True)
+    store_profile_fetch(kind)
+    freed = 0
+    urls = {g.get("image") for g in old + new} | {(store_account(kind) or {}).get("avatar")}
+    for p in {media_file(u) for u in urls if u}:
+        try:
+            n = os.path.getsize(p)
+            os.remove(p)
+            freed += n
+        except OSError:
+            pass
+    return freed

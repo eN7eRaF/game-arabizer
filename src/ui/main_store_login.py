@@ -1,11 +1,12 @@
 # @arabizer-part indent=8
 # ================= الدخول إلى GOG وEpic Games: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
 LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800]}  # صفحتاهما عمود واحد
+LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
-def web_login_page(self, kind, on_result, on_end, on_ready=None, why=""):
+def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False):
     """صفحة الدخول الرسمية في عملية مستقلة. on_result(النتيجة)، أو on_end إن أُغلقت قبله: False أغلقها اللاعب، True انهارت،
-    "net" لم تُفتح الصفحة (بلا اتصال).
+    "net" لم تُفتح الصفحة (بلا اتصال). fresh: الدخول بحساب آخر، فلا يدخل الموقع بالحساب الذي يتذكره.
     يعيد حالتها: ["pr"] العملية الجارية. انهيار أول مرة يعيد فتحها بوضع العملية الواحدة."""
     url, title = WEB_LOGIN[kind]
     st = {"pr": None, "safe": False, "got": False}
@@ -14,7 +15,7 @@ def web_login_page(self, kind, on_result, on_end, on_ready=None, why=""):
     logo = BRAND_SVG.get(BRAND_KIND.get(kind, ""))
     c = load_cfg()
     args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
-            "net_end": kind in STORE_TOKENS,
+            "net_end": kind in STORE_TOKENS, "fresh": self.LOGIN_SITES.get(kind) if fresh else None,
             "head": {"name": STORE_NAMES[kind], "why": why, "theme": c.get("theme", "dark"), "accent": c.get("accent"),
                      "logo": '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24">'
                              '<path fill="{c}" d="%s"/></svg>' % logo if logo else icon % ICON_SVG["globe"],
@@ -54,8 +55,9 @@ def web_page_close(self, st):
         pass
 
 
-def store_login(self, kind, then=None):
-    """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت)."""
+def store_login(self, kind, then=None, swap=False):
+    """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
+    swap: بحساب آخر، والحالي يبقى حتى ينجح الدخول."""
     old = getattr(self, "_store_login", None)
     if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
         self.web_send(old["page"]["pr"], cmd="raise")
@@ -144,7 +146,7 @@ def store_login(self, kind, then=None):
 
     def page():
         info = (self.acct_info.get(kind) or ("",))[0] if store_account(kind) else ""
-        why = "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
+        why = "ادخل بحسابك الآخر. يبقى الحالي متصلاً حتى تنهي الدخول." if swap else "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
         show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
              ("إلغاء", close), busy=True)
 
@@ -152,7 +154,7 @@ def store_login(self, kind, then=None):
             if not s.get("closed") and s["phase"] == "open":
                 s["phase"] = "page"
                 d.hide()  # نافذة واحدة أمام اللاعب: صفحة الدخول
-        s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why)
+        s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why, swap)
 
     def end(crashed):
         if s.get("closed"):

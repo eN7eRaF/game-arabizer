@@ -64,6 +64,7 @@ runners/steam_offline.py
 runners/steam_cloud.py
 runners/steam_settings.py
 library/steam_profile.py
+library/store_card.py
 library/steam_local.py
 library/install_options.py
 library/steam_uninstall.py
@@ -114,6 +115,8 @@ ui/main_steam.py
 ui/main_platform.py
 ui/main_steam_settings.py
 ui/main_steam_card.py
+ui/main_store_card.py
+ui/main_store_settings.py
 ui/main_steam_chat.py
 ui/main_steam_exit.py
 ui/main_steam_game.py

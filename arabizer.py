@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.173.0"
+VERSION = "5.174.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,12 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.174.0", "date": "2026-12-30", "items": [
+        "بطاقة GOG بجانب ألعابك في المكتبة: اسمك وصورتك في GOG، وحالة الاتصال، وكم لعبة عندك وكم منها مثبت وكم معرّب",
+        "إن انتهت جلسة GOG أو انقطع الاتصال تقول لك البطاقة ذلك، والدخول من جديد بزر واحد فيها",
+        "كل بطاقة تُطوى إلى سطر واحد من السهم في رأسها، وزر الحسابات أعلى المكتبة يخفي البطاقات كلها",
+        "قسم GOG في الإعدادات: الحساب، ومكان التثبيت، واللغة التي تنزل بها ألعابك، وإصلاح القائمة والصور",
+        "تبديل حساب GOG من بطاقته أو من الإعدادات: حسابك الحالي يبقى متصلاً حتى يكتمل الدخول بالآخر"]},
     {"v": "5.173.0", "date": "2026-12-30", "items": [
         "عندك أكثر من خدمة ذكاء اصطناعي؟ إن نفد رصيد إحداها أو تعطلت أثناء تحسين الترجمة، يكمل البرنامج وحده بالتالية من حيث "
         "وصل، ويُشعرك بذلك",
@@ -25714,7 +25720,8 @@ def fmt_ago(ts):
     if d < 90:
         return "الآن"
     if d < 3600:
-        return "منذ %d دقيقة" % (d // 60)
+        m = int(d // 60)
+        return "منذ دقيقة" if m == 1 else ("منذ دقيقتين" if m == 2 else "منذ %d دقائق" % m if m <= 10 else "منذ %d دقيقة" % m)
     if d < 86400:
         h = int(d // 3600)
         return "منذ ساعة" if h == 1 else ("منذ ساعتين" if h == 2 else "منذ %d ساعات" % h if h <= 10 else "منذ %d ساعة" % h)
@@ -27048,6 +27055,12 @@ def _store_keep(kind, r, old=None, gen=None):
     with _STORES_LOCK:
         if old is None:
             _store_gen[kind] = _store_gen.get(kind, 0) + 1
+            was, now = (store_account(kind) or {}).get("id"), r.get("account_id") or r.get("user_id")
+            if was and str(was) != str(now):  # حساب آخر: قائمة السابق لا تظهر له
+                try:
+                    os.remove(_owned_cache(kind))
+                except OSError:
+                    pass
         elif gen != _store_gen.get(kind, 0):
             raise StoreError("حساب %s غير مرتبط" % STORE_NAMES[kind])  # خرج أثناء التجديد
         acc = dict(old or {})
@@ -27191,14 +27204,10 @@ def gog_login(pasted):
         raise StoreError("الصق رابط الصفحة التي وصلت إليها بعد تسجيل الدخول (فيه code=).")
     acc = _store_login("gog", code, redirect_uri=GOG_REDIRECT)
     try:
-        u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
-        acc["name"] = u.get("username") or ""
-        with _STORES_LOCK:
-            cur = store_account("gog")
-            if cur:
-                _store_set("gog", dict(cur, name=acc["name"]))
-    except Exception:  # noqa
-        pass
+        store_profile_fetch("gog")
+        acc["name"] = (store_account("gog") or acc).get("name") or ""
+    except Exception as ex:  # noqa — دخل فعلاً: الاسم والصورة تجلبهما البطاقة لاحقاً
+        _diag("gog profile after login: %r" % ex)
     return acc
 
 
@@ -28486,6 +28495,8 @@ def dl_enqueue(g, upload=None, opts=None):
         j.update({k: opts[k] for k in ("branch", "dlc_off", "shortcut") if k in opts})
         j.update(key=key, base_key=g["key"], store=g["store"], id=g["id"], title=title, url=g.get("url"),
                  image=g.get("image"), dl_key=g.get("dl_key"), dest=dest, status="queued", err=None, t=time.time())
+        if g["store"] == "gog":  # تُحفظ مع اللعبة: تغيير اللغة لاحقاً لا يظهر كأنه تحديث لها
+            j["lang"] = gog_lang()
         if upload:
             j.update(upload_id=upload["id"], ext_host=upload.get("host") if upload.get("storage") == "external" else None)
         j.setdefault("files", [])
@@ -28505,7 +28516,7 @@ def dl_resolve(j):
     if kind == "gog":
         hd = {"Authorization": "Bearer " + _gog_token()}
         d = _sreq("https://api.gog.com/products/%s?expand=downloads" % j["id"], headers=hd)
-        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"))
+        inst, plat = gog_pick_installer((d.get("downloads") or {}).get("installers"), lang=j.get("lang") or "en")
         if not inst:
             raise StoreError("لا يوجد مثبّت متاح لهذه اللعبة في GOG.")
         out = []
@@ -34494,6 +34505,81 @@ def steam_persona_set(key):
     c = load_cfg()
     c["steam_persona"] = key
     save_cfg(c)
+# ================= بيانات بطاقة المتجر (GOG): صاحب الحساب وأرقام ألعابه، ولغة التنزيل، والإصلاح =================
+# لغات ألعاب GOG كما يسميها. الأولى المعتادة: الترجمة منها أدق
+GOG_LANGS = (("en", "الإنجليزية"), ("ar", "العربية"), ("fr", "الفرنسية"), ("de", "الألمانية"), ("es", "الإسبانية"),
+             ("it", "الإيطالية"), ("br", "البرتغالية"), ("ru", "الروسية"), ("pl", "البولندية"), ("tr", "التركية"),
+             ("jp", "اليابانية"), ("ko", "الكورية"), ("cn", "الصينية"))
+
+
+def gog_lang():
+    """اللغة التي تنزل بها ألعاب GOG الجديدة."""
+    c = load_cfg().get("gog_lang")
+    return c if c in dict(GOG_LANGS) else "en"
+
+
+def _gog_avatar(url):
+    """GOG يرسل رابط الصورة بلا امتداد، ولا يفتح إلا به (‎.jpg‎ = ‏256×256)."""
+    u = str(url or "")
+    u = "https:" + u if u.startswith("//") else u
+    if not u.startswith("https://"):
+        return ""
+    return u if re.search(r"\.(jpe?g|png|webp)$", u) else u + ".jpg"
+
+
+def store_profile_fetch(kind):
+    """اسم صاحب الحساب وصورته من المنصة، ويحفظهما مع الحساب. لا يُحفظ من الرد غيرهما (فيه بريد اللاعب ورصيده)."""
+    if kind != "gog":
+        return
+    was = (store_account(kind) or {}).get("id")
+    u = _sreq("https://embed.gog.com/userData.json", headers={"Authorization": "Bearer " + _gog_token()})
+    with _STORES_LOCK:
+        cur = store_account(kind)
+        if cur and cur.get("id") == was and u.get("username"):  # لم يتبدل الحساب أثناء الطلب
+            _store_set(kind, dict(cur, name=u["username"], avatar=_gog_avatar(u.get("avatar"))))
+
+
+def store_list_time(kind):
+    """متى جُلبت قائمة ألعاب الحساب آخر مرة (0 = لم تُجلب)."""
+    try:
+        return os.path.getmtime(_owned_cache(kind))
+    except OSError:
+        return 0
+
+
+def store_counts(kinds):
+    """{المنصة: {games: ألعاب الحساب، here: المثبتة، ar: المعرّبة}}، بلا إنترنت."""
+    out = {k: {"games": 0, "here": 0, "ar": 0} for k in kinds}
+    for g in store_all(kinds):
+        n = out[g["store"]]
+        n["games"] += 1
+        n["here"] += bool(g.get("path"))
+        n["ar"] += bool(g.get("arabized"))
+    return out
+
+
+def store_repair(kind):
+    """إصلاح بيانات المتجر: رمز وصول جديد، وقائمة وصور تُجلب من جديد. القائمة القديمة تبقى حتى تصل الجديدة.
+    لا يمس الحساب ولا الألعاب ولا حفظها. يعيد حجم الصور المحذوفة."""
+    old = store_owned_cached(kind)
+    with _STORE_LOCK[kind]:
+        _store_access.pop(kind, None)
+        with _STORES_LOCK:
+            a = store_account(kind)
+            if a and a.get("access"):
+                _store_set(kind, {k: v for k, v in a.items() if k not in ("access", "expires")})
+    new = store_owned(kind, True)
+    store_profile_fetch(kind)
+    freed = 0
+    urls = {g.get("image") for g in old + new} | {(store_account(kind) or {}).get("avatar")}
+    for p in {media_file(u) for u in urls if u}:
+        try:
+            n = os.path.getsize(p)
+            os.remove(p)
+            freed += n
+        except OSError:
+            pass
+    return freed
 # ---------------- بيانات ستيم المحفوظة على الجهاز: حجم اللعبة وإنجازاتها ----------------
 # ستيم لويندوز المخفي يحفظ بيانات ألعاب الحساب في appcache، فتُقرأ بلا إنترنت ولا مفتاح:
 #   appinfo/appinfo_XX.vdf      256 ملفاً: رأس 44 بايت، فهرس (80 بايت لكل لعبة)، جدول أسماء، ثم بياناتها (KeyValues)
@@ -42713,6 +42799,8 @@ def qss(theme, accent=None):
     QPushButton#cardState { background: transparent; border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px;
                             min-height: 20px; font-size: 12px; color: %(text)s; }
     QPushButton#cardState:hover, QPushButton#cardState:focus { background: %(panel2)s; border-color: %(muted)s; }
+    QLabel#cardPill { border: 1px solid %(border2)s; border-radius: 12px; padding: 3px 10px; min-height: 18px; font-size: 12px; }
+    QLabel#cardPill[tone="warn"], QLabel#acctSub[tone="warn"] { color: %(warn)s; }
     QLabel#platformName { font-size: 16px; font-weight: 600; }
     QLabel#cardCount { background: %(panel3)s; border-radius: 8px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
     QFrame#cardStats { background: %(panel2)s; border-radius: 12px; }
@@ -43292,6 +43380,8 @@ def qt_gui():
                  '<path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.6c2.1.8 3.5 2.7 3.5 5.4"/>',
         "chev_l": '<path d="M15 5l-7 7 7 7"/>',  # سهما المعرض: رسم لا حرف (‹ › تقلبهما الواجهة العربية)
         "chev_r": '<path d="M9 5l7 7-7 7"/>',
+        "chev_u": '<path d="M5 15l7-7 7 7"/>',
+        "chev_d": '<path d="M5 9l7 7 7-7"/>',
         "power": '<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>',
         "library": '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
                    '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
@@ -43504,6 +43594,20 @@ def qt_gui():
         except Exception:  # noqa
             return make_icon("globe", color, size)
         return QtGui.QIcon(pm) if not pm.isNull() else make_icon("globe", color, size)
+
+
+    def brand_row_icon(kinds, color, size=18, gap=10):
+        """شعارات عدة منصات في أيقونة واحدة (زر الحسابات في رأس المكتبة). يعيد (الأيقونة، حجمها)."""
+        w = len(kinds) * size + max(0, len(kinds) - 1) * gap
+        pm = QtGui.QPixmap(max(1, w) * 2, size * 2)
+        pm.setDevicePixelRatio(2.0)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QtGui.QPainter(pm)
+        for i, k in enumerate(reversed(kinds)):  # الأولى في بداية السطر العربي
+            p.drawPixmap(QtCore.QRectF(i * (size + gap), 0, size, size), brand_icon(k, color, size).pixmap(size * 2, size * 2),
+                         QtCore.QRectF())
+        p.end()
+        return QtGui.QIcon(pm), QtCore.QSize(w, size)
 
 
     def brand_chip(text, kind=None):
@@ -49434,6 +49538,7 @@ def qt_gui():
                     main_.lib_search.setFixedWidth(300 if w >= 900 else 220)
                     main_.lib_kbd_sync()
                     main_.steam_card_sync()
+                    main_.store_cards_sync()
             page = HomePage()
             self.home_page = page
             outer = QtWidgets.QVBoxLayout(page)
@@ -49483,10 +49588,8 @@ def qt_gui():
             self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
                 QtCore.QPoint(0, self.main_btn.height() + 6))))
             hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-            self.steam_chip = button("", "pillIcon", self.steam_card_toggle, "حساب ستيم")
-            self.steam_chip.setAccessibleName("حساب ستيم")
-            self.steam_chip.setIcon(brand_icon("steam", colors["text"], 18))
-            hdr_box.addWidget(self.steam_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.platform_chip = button("", "pillIcon", self.platform_cards_toggle, "حساباتك")
+            hdr_box.addWidget(self.platform_chip, 0, Qt.AlignmentFlag.AlignVCenter)
             left.addLayout(hdr_box)
             # الحالة والمصدر والترتيب: تُختار من صف التبويبات (build_lib_bar)
             f0 = cfg.get("lib_filter", "all")
@@ -49545,7 +49648,7 @@ def qt_gui():
             mid = QtWidgets.QHBoxLayout()
             mid.setSpacing(24)
             mid.addWidget(self.home_stack, 1)
-            mid.addWidget(self.build_platform_col([self.build_steam_card()]))
+            mid.addWidget(self.build_platform_col([self.build_steam_card()] + self.build_store_cards()))
             left.addLayout(mid, 1)
             holder = QtWidgets.QWidget()  # المكتبة المعتادة، وبدلها صف الأغلفة في الشاشة الكبيرة
             hv = QtWidgets.QVBoxLayout(holder)
@@ -49577,6 +49680,8 @@ def qt_gui():
 
         def accounts_side_update(self, items=None):
             """يحدّث سطر الحسابات في صفحة المنصات من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
+            self.store_cards_sync()
+            self.store_counts_soon()
             if not getattr(self, "acct_ui", None):
                 return
             if items is None:
@@ -55528,7 +55633,7 @@ def qt_gui():
             return True
         # ================= الأساس المشترك للمنصات: بطاقة الحساب في المكتبة، وأعمال قسم الإعدادات =================
         # كل منصة تعطي ما عندها فقط (حالة، سطر تحت الاسم، صفوف، أرقام)، وما لا تعطيه لا يظهر له مكان.
-        # ستيم: main_steam_card.py وmain_steam_settings.py
+        # ستيم: main_steam_card.py وmain_steam_settings.py. وGOG: main_store_card.py وmain_store_settings.py
         PLATFORM_CARD_W = 300
         PLATFORM_CARD_MIN = 1000  # عرض صفحة المكتبة الذي تتسع عنده البطاقات بجانب الألعاب
         PLATFORM_AR = {"steam": "ستيم"}  # اسم المنصة داخل جملة عربية؛ وغيرها باسمه في STORE_NAMES
@@ -55538,8 +55643,9 @@ def qt_gui():
             return self.PLATFORM_AR.get(kind) or STORE_NAMES[kind]
 
 
-        def platform_card(self, kind, title, refresh, account, stats, state=None, sub=None, rows=()):
-            """بطاقة حساب. refresh وaccount: زرا الرأس. stats: [(المفتاح، العنوان)]. state وsub وrows: عناصر المنصة إن كان عندها."""
+        def platform_card(self, kind, title, refresh, account, stats, state=None, sub=None, rows=(), foot=None):
+            """بطاقة حساب. refresh وaccount: زرا الرأس. stats: [(المفتاح، العنوان)]. state وsub وrows وfoot: عناصر المنصة إن كان عندها.
+    تُطوى إلى سطر فيه اسمها واسم الحساب."""
             c = PlatformCardFrame()
             c.kind, c.fetching = kind, False
             c.setObjectName("platformCard")
@@ -55558,25 +55664,43 @@ def qt_gui():
             top.addSpacing(4)
             top.addWidget(label(title, "acctName"))
             top.addStretch(1)
+            c.short = ElideLabel("", "acctSub")  # وهي مطوية: اسم الحساب، أو ما يحتاج انتباهك
+            c.short.setTextFormat(Qt.TextFormat.PlainText)
+            c.short.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+            top.addWidget(c.short, 6)
+            c.tools = QtWidgets.QWidget()
+            c.tools.setObjectName("scrollBody")
+            tools = QtWidgets.QHBoxLayout(c.tools)
+            tools.setContentsMargins(0, 0, 0, 0)
+            tools.setSpacing(4)
+            top.addWidget(c.tools)
             if state is not None:
-                top.addWidget(state)
+                tools.addWidget(state)
             for k, icon, tip, fn in (("sw", "swap", "الحساب", account), ("re", "refresh", "حدّث بيانات الحساب", refresh)):
                 b = button("", "cardIcon", fn, tip)
                 b.setAccessibleName(tip)
                 b.setIcon(make_icon(icon, colors["muted"], 16))
                 setattr(c, k, b)
-                top.addWidget(b)
+                tools.addWidget(b)
+            c.fold = button("", "cardIcon", lambda: self.platform_card_fold(c), "")
+            top.addWidget(c.fold)
             ov.addLayout(top)
+            c.body = QtWidgets.QWidget()
+            c.body.setObjectName("scrollBody")
+            bv = QtWidgets.QVBoxLayout(c.body)
+            bv.setContentsMargins(0, 0, 0, 0)
+            bv.setSpacing(0)
+            ov.addWidget(c.body)
             ln = QtWidgets.QFrame()
             ln.setObjectName("hline")
             ln.setFixedHeight(1)
-            ov.addWidget(ln)
+            bv.addWidget(ln)
 
             # ---- صاحب الحساب ----
             v = QtWidgets.QVBoxLayout()
             v.setContentsMargins(16, 14, 16, 16)
             v.setSpacing(12)
-            ov.addLayout(v)
+            bv.addLayout(v)
             who = QtWidgets.QHBoxLayout()
             who.setSpacing(12)
             c.pic = AccountAvatar()
@@ -55619,10 +55743,33 @@ def qt_gui():
             v.addWidget(box)
             c.note = ar_label("", "acctSub", True)
             v.addWidget(c.note)
-            tab = [x for x in (state, c.sw, c.re, sub, *rows) if x is not None]  # التنقل بلوحة المفاتيح بترتيب الظهور
+            if foot is not None:
+                v.addWidget(foot)
+            tab = [x for x in (state, c.sw, c.re, c.fold, sub, *rows, foot) if x is not None]  # التنقل بلوحة المفاتيح بترتيب الظهور
             for a, b in zip(tab, tab[1:]):
                 QtWidgets.QWidget.setTabOrder(a, b)
+            self.platform_card_folded(c, kind in (cfg.get("cards_folded") or ()))
             return c
+
+
+        def platform_card_folded(self, c, on):
+            """شكل البطاقة: مطوية إلى سطر، أو مفتوحة."""
+            c.is_folded = on
+            c.body.setVisible(not on)
+            c.tools.setVisible(not on)
+            c.short.setVisible(on)
+            tip = ("افتح بطاقة " if on else "اطوِ بطاقة ") + self.platform_ar(c.kind)
+            c.fold.setToolTip(tip)
+            c.fold.setAccessibleName(tip)
+            c.fold.setIcon(make_icon("chev_d" if on else "chev_u", colors["muted"], 16))
+
+
+        def platform_card_fold(self, c):
+            self.platform_card_folded(c, not c.is_folded)
+            f = [k for k, x in self.platform_cards.items() if x.is_folded]
+            d = load_cfg()
+            d["cards_folded"] = cfg["cards_folded"] = f
+            save_cfg(d)
 
 
         def platform_card_row(self, icon, title, fn, tip, extra=None):
@@ -55650,15 +55797,23 @@ def qt_gui():
 
 
         def build_platform_col(self, cards):
-            """عمود البطاقات بجانب الألعاب: البطاقات أعلاه، وما تحتها فراغ."""
-            col = self.platform_col = QtWidgets.QWidget()
-            v = QtWidgets.QVBoxLayout(col)
-            v.setContentsMargins(14, 0, 0, 0)  # بمحاذاة رأس الصفحة (هامشها الأيسر أصغر لشريط التمرير)
+            """عمود البطاقات بجانب الألعاب: البطاقات أعلاه، وما تحتها فراغ. يُمرَّر إن لم تتسع لها النافذة."""
+            col = self.platform_col = QtWidgets.QScrollArea()
+            col.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            col.setWidgetResizable(True)
+            col.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            col.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            col.setFixedWidth(self.PLATFORM_CARD_W + 14)  # بمحاذاة رأس الصفحة (هامشها الأيسر أصغر لشريط التمرير)
+            box = QtWidgets.QWidget()
+            box.setObjectName("scrollBody")
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
             v.setSpacing(14)
             self.platform_cards = {c.kind: c for c in cards}
             for c in cards:
-                v.addWidget(c)
+                v.addWidget(c, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute)
             v.addStretch(1)
+            col.setWidget(box)
             return col
 
 
@@ -55673,9 +55828,53 @@ def qt_gui():
             self.platform_col.setVisible(bool(shown) and self.platform_cards_fit())
 
 
+        def platform_linked(self):
+            """المنصات المرتبطة التي لها بطاقة، بترتيبها."""
+            return [] if BIGMODE["on"] else [k for k in self.platform_cards if store_account(k)]
+
+
+        def platform_cards_sync(self):
+            """البطاقات وزرها في رأس المكتبة: للحسابات المرتبطة فقط، والعمود يُطوى كله من الزر."""
+            on = self.platform_linked()
+            self.platform_chip.setVisible(bool(on))
+            self.platform_cards_show(set(on) if cfg.get("steam_card", True) is not False else set())
+            if on and on != getattr(self, "_chip_kinds", None):
+                self._chip_kinds = on
+                icon, size = brand_row_icon(on, colors["text"])
+                self.platform_chip.setIcon(icon)
+                self.platform_chip.setIconSize(size)
+                tip = "حساب " + self.platform_ar(on[0]) if len(on) == 1 else "حساباتك: " + "، ".join(map(self.platform_ar, on))
+                self.platform_chip.setToolTip(tip)
+                self.platform_chip.setAccessibleName(tip)
+
+
+        def platform_cards_toggle(self):
+            """زر الحسابات: يُظهر البطاقات أو يخفيها. في نافذة ضيقة لا تتسع لها: قائمة الحساب مباشرة."""
+            if not self.platform_cards_fit():
+                on = self.platform_linked()
+                menus = {"steam": self.steam_persona_menu}
+                opens = {k: menus.get(k) or (lambda at, k=k: self.store_card_menu(k, at)) for k in on}
+                if len(on) == 1:
+                    opens[on[0]](self.platform_chip)
+                    return
+                m = QtWidgets.QMenu(self)
+                for k in on:
+                    m.addAction(brand_icon(k, colors["text"], 18), "حساب " + self.platform_ar(k), lambda k=k: opens[k](self.platform_chip))
+                m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                m.popup(self.platform_chip.mapToGlobal(QtCore.QPoint(0, self.platform_chip.height() + 6)))
+                return
+            c = load_cfg()
+            c["steam_card"] = cfg["steam_card"] = self.platform_col.isHidden()
+            save_cfg(c)
+            self.steam_card_sync()
+            self.steam_card_tick()
+            self.store_cards_sync()
+
+
         def platform_card_who(self, c, name, avatar):
             """اسم الحساب وصورته المحفوظة، ولون البطاقة منها. بلا صورة: أول حرف من الاسم."""
             c.nm.setText(name)
+            c.short.setText(name)
             pic = media_file(avatar) if avatar else None
             pic = pic if pic and os.path.isfile(pic) else None
             if pic != getattr(c, "pic_path", 0):
@@ -55710,31 +55909,37 @@ def qt_gui():
             threading.Thread(target=job, daemon=True).start()
 
 
-        def platform_account_menu(self, c, page=None):
-            """قائمة زر الحساب. page: (النص، الرابط) لصفحة اللاعب في المنصة، إن كانت لها صفحة."""
+        def platform_account_menu(self, c, page=None, at=None, settings=("إعدادات الحسابات", "accounts"), first=None):
+            """قائمة زر الحساب. page: (النص، الرابط) لصفحة اللاعب في المنصة، إن كانت لها صفحة. first: (النص، الفعل) قبل البقية."""
+            at = at or c.sw
             m = QtWidgets.QMenu(self)
             a = m.addAction(c.nm.text())
             a.setCheckable(True)
             a.setChecked(True)
-            m.addAction("ادخل بحساب آخر…", lambda: self.platform_account_swap(c))
+            if first:
+                m.addAction(*first)
+            m.addAction("ادخل بحساب آخر…", lambda: self.platform_account_swap(c.kind))
             m.addSeparator()
             if page:
                 m.addAction(page[0], lambda: self.open_url(page[1]))
-            m.addAction("إعدادات الحسابات", lambda: self.show_settings("accounts"))
+            m.addAction(settings[0], lambda: self.show_settings(settings[1]))
             m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            m.popup(c.sw.mapToGlobal(QtCore.QPoint(0, c.sw.height() + 6)))
+            m.popup(at.mapToGlobal(QtCore.QPoint(0, at.height() + 6)))
 
 
-        def platform_account_swap(self, c):
-            """يبدّل الحساب: خروج من الحالي ثم نافذة الدخول."""
-            if QtWidgets.QMessageBox.question(
-                    self, "حساب " + self.platform_ar(c.kind), "يخرج البرنامج من «%s» ثم تدخل بالحساب الآخر.\nألعابك المثبتة وتعريبها يبقيان كما هما."
-                    % c.nm.text()) != QtWidgets.QMessageBox.StandardButton.Yes:
+        def platform_account_swap(self, kind):
+            """يبدّل الحساب. GOG وEpic: الحالي يبقى حتى ينجح الدخول بالآخر. ستيم: خروج من الحالي ثم نافذة الدخول."""
+            if kind in STORE_TOKENS:
+                self.store_login(kind, swap=True)
                 return
-            store_logout(c.kind)
-            self.acct_info.pop(c.kind, None)
+            if QtWidgets.QMessageBox.question(
+                    self, "حساب " + self.platform_ar(kind), "يخرج البرنامج من «%s» ثم تدخل بالحساب الآخر.\nألعابك المثبتة وتعريبها يبقيان كما هما."
+                    % self.platform_cards[kind].nm.text()) != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            store_logout(kind)
+            self.acct_info.pop(kind, None)
             self.accounts_after_link()
-            self.store_link_dialog(c.kind)
+            self.store_link_dialog(kind)
 
 
         # ---------- قسم المنصة في الإعدادات ----------
@@ -55759,7 +55964,7 @@ def qt_gui():
 
 
         def platform_repair(self, kind, btn, ask, work, said, after):
-            """زر «إصلاح»: يسأل، ثم work() في الخلفية، ثم يقول كم تحرّر (said فيه ‎%s للحجم) ويعيد قراءة القسم بـ after()."""
+            """زر «إصلاح»: يسأل، ثم work() في الخلفية، ثم يقول ما حدث (said، و‎%s‎ فيه للحجم الذي تحرّر) ويعيد قراءة القسم بـ after()."""
             ar = self.platform_ar(kind)
             if QtWidgets.QMessageBox.question(self, "إصلاح " + ar, ask) != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
@@ -55772,7 +55977,7 @@ def qt_gui():
                 if err:
                     self.toast("لم يُصلَح " + ar, err, "warn")
                 else:
-                    self.toast("أُصلحت بيانات " + ar, said % fmt_size(freed), "ok")
+                    self.toast("أُصلحت بيانات " + ar, said % fmt_size(freed) if "%s" in said else said, "ok")
                 after()
             self.platform_bg(work, done)
         # ================= الإعدادات ← ستيم =================
@@ -55964,7 +56169,7 @@ def qt_gui():
         # ================= بطاقة حساب ستيم في المكتبة (steam_profile.py) =================
         # شكلها من الأساس المشترك (main_platform.py)، وهنا ما يخص ستيم وحده
         def build_steam_card(self):
-            """بطاقة ستيم: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُطوى عمودها من زر ستيم في رأس المكتبة."""
+            """بطاقة ستيم: حالة الظهور، الحساب ومستواه، الأصدقاء، وأرقامه. يُخفى عمودها من زر الحسابات في رأس المكتبة."""
             state = button("", "cardState", self.steam_persona_menu, "كيف يراك أصدقاؤك في ستيم")
             state.setIconSize(QtCore.QSize(10, 10))
             sid = button("", "cardSid", self.steam_copy_sid, "انسخ رقم الحساب")
@@ -55987,10 +56192,8 @@ def qt_gui():
 
         def steam_card_sync(self):
             """يعرض آخر بيانات محفوظة، ويُظهر البطاقة وزرها فقط والحساب مرتبط والصفحة تتسع."""
-            linked = bool(store_account("steam")) and not BIGMODE["on"]
-            self.steam_chip.setVisible(linked)
-            self.platform_cards_show({"steam"} if linked and cfg.get("steam_card", True) is not False else set())
-            if not linked:
+            self.platform_cards_sync()
+            if "steam" not in self.platform_linked():
                 return
             c, p = self.steam_card, steam_profile_cached()
             acc = store_account("steam") or {}
@@ -56028,7 +56231,6 @@ def qt_gui():
             c.state.setText(" " + name)
             c.state.setIcon(dot_icon(colors[dot]))
             c.pic.set_ring(dot if here else "muted")
-            self.steam_chip.setToolTip("حساب ستيم" + ("، " + (name if live else "غير متصل بالدردشة") if here else ""))
             c.note.setText("" if not here or not ses else
                            STEAM_STATES[ses] if ses == "offline_mode" else STEAM_STATES[ses] + "…" if ses in ("starting", "connecting") else
                            "تتصل بأصدقائك…" if self.steam_chat_running() and not getattr(self, "steam_chat_state", "") else
@@ -56036,19 +56238,6 @@ def qt_gui():
                            # دردشة ستيم تتجاهل NotifyOneOnOneChatRequested وأنت غير مرئي (قُرئ من كودها)
                            "«غير مرئي»: تصلك الرسائل، ولا تصلك المكالمات." if key == "invisible" else "")
             c.note.setVisible(bool(c.note.text()))
-
-
-        def steam_card_toggle(self):
-            """زر ستيم في رأس المكتبة: يُظهر البطاقة أو يطويها. في نافذة ضيقة لا تتسع لها: قائمة الحالة مباشرة."""
-            if not self.platform_cards_fit():
-                self.steam_persona_menu(self.steam_chip)
-                return
-            cfg["steam_card"] = self.platform_col.isHidden()
-            c = load_cfg()
-            c["steam_card"] = cfg["steam_card"]
-            save_cfg(c)
-            self.steam_card_sync()
-            self.steam_card_tick()
 
 
         def steam_card_tick(self):
@@ -56207,6 +56396,231 @@ def qt_gui():
                         self.bridge.ui.emit(put)
             if want:
                 threading.Thread(target=faces_job, daemon=True).start()
+        # ================= بطاقة حساب المتجر (GOG الآن) في المكتبة (store_card.py) =================
+        # شكلها من الأساس المشترك (main_platform.py). لا يظهر فيها إلا ما تعطيه المنصة: الاسم والصورة وأرقام الألعاب
+        STORE_CARDS = ("gog",)
+        STORE_CARD_AGE = 3600  # ثوانٍ: قائمة أقدم منها تُجلب من جديد والبطاقة ظاهرة
+        STORE_CARD_STATE = {"ok": ("متصل", "ok"), "bad": ("انتهت الجلسة", "warn"), "net": ("لا اتصال", "muted"), "": ("جارٍ التحقق", "muted")}
+
+
+        def build_store_cards(self):
+            self.store_cards, self.store_nums, self._store_try = {}, {}, {}
+            if not hasattr(self, "acct_info"):  # صفحة «ألعابي» تُبنى بعد المكتبة
+                self.acct_info = {}
+            for kind in self.STORE_CARDS:
+                st, sub = QtWidgets.QLabel(), ar_label("", "cardNumKey")
+                st.setObjectName("cardPill")
+                again = button("ادخل من جديد", "accent", lambda k=kind: self.store_link_dialog(k))
+                c = self.store_cards[kind] = self.platform_card(
+                    kind, STORE_NAMES[kind], lambda k=kind: self.store_card_fetch(k, True), lambda k=kind: self.store_card_menu(k),
+                    (("games", "الألعاب"), ("here", "المثبتة"), ("ar", "المعرّبة")), sub=sub, foot=again)
+                c.tools.layout().insertWidget(0, st)
+                c.state, c.sub, c.again = st, sub, again
+            self.store_count_t = QtCore.QTimer(self)  # دفعة تحديثات للمكتبة = عدّ واحد
+            self.store_count_t.setSingleShot(True)
+            self.store_count_t.setInterval(400)
+            self.store_count_t.timeout.connect(self.store_counts_run)
+            self.store_card_t = QtCore.QTimer(self)
+            self.store_card_t.setInterval(5000)
+            self.store_card_t.timeout.connect(self.store_cards_tick)
+            self.store_card_t.start()
+            return list(self.store_cards.values())
+
+
+        def store_cards_sync(self):
+            """يعرض ما هو محفوظ: الاسم والصورة والحالة وعمر القائمة والأرقام. بلا إنترنت."""
+            if not getattr(self, "platform_cards", None) or not getattr(self, "store_cards", None):
+                return
+            self.platform_cards_sync()
+            for kind in self.platform_linked():
+                if kind not in self.store_cards:
+                    continue
+                c, acc, nm = self.store_cards[kind], store_account(kind) or {}, STORE_NAMES[kind]
+                key = (self.acct_info.get(kind) or ("",))[0]
+                name = acc.get("name") or "حساب " + nm
+                self.platform_card_who(c, name, acc.get("avatar"))
+                text, tone = self.STORE_CARD_STATE[key]
+                c.state.setText(text)
+                for w in (c.state, c.short):
+                    set_tone(w, "warn" if key == "bad" else None)
+                c.short.setText(text if key == "bad" else name)
+                c.pic.set_ring(tone)
+                t = store_list_time(kind)
+                c.sub.setText("\u200f" + ("حُدّثت القائمة: " if key in ("ok", "") else "آخر قائمة محفوظة: ") + fmt_ago(t) if t else "")
+                c.sub.setVisible(bool(t))
+                c.note.setText("\u200f" + {"bad": "ألعابك المثبتة تعمل كالمعتاد. ادخل من جديد لتنزيل الألعاب وتحديثها.",
+                                           "net": "تعذر الوصول إلى %s الآن. نعيد المحاولة وحدنا." % nm}.get(key, ""))
+                c.note.setVisible(key in ("bad", "net"))
+                c.again.setVisible(key == "bad")
+                n = self.store_nums.get(kind)
+                for k, w in c.nums.items():
+                    w.setText("\u200f" + ("{:,}".format(n[k]) if n and t else "—"))
+
+
+        def store_counts_soon(self):
+            if getattr(self, "store_cards", None) and any(k in self.store_cards for k in self.platform_linked()):
+                self.store_count_t.start()
+
+
+        def store_counts_run(self):
+            """يعدّ ألعاب الحساب والمثبت والمعرّب منها في الخلفية (يقرأ مجلدات المتاجر كلها)."""
+            if getattr(self, "_store_counting", False):
+                self.store_count_t.start()
+                return
+            self._store_counting = True
+            kinds = [k for k in self.platform_linked() if k in self.store_cards]
+
+            def job():
+                try:
+                    res = store_counts(kinds)
+                except Exception as ex:  # noqa
+                    _diag("store counts: %r" % ex)
+                    res = {}
+
+                def done():
+                    self._store_counting = False
+                    self.store_nums.update(res)
+                    self.store_cards_sync()
+                self.bridge.ui.emit(done)
+            threading.Thread(target=job, daemon=True).start()
+
+
+        def store_cards_tick(self):
+            """والبطاقة ظاهرة: يجلب القائمة إن قدمت، ويعيد المحاولة كل دقيقتين إن انقطع الاتصال."""
+            for kind, c in self.store_cards.items():
+                if not c.isVisible() or not store_account(kind) or getattr(self, "_acct_checking", False):
+                    continue
+                key, now = (self.acct_info.get(kind) or ("",))[0], time.time()
+                if key == "bad" or now - self._store_try.get(kind, 0) < 120:
+                    continue
+                if key == "net" or now - store_list_time(kind) > self.STORE_CARD_AGE or "avatar" not in (store_account(kind) or {}):
+                    self.store_card_fetch(kind)
+
+
+        def store_card_fetch(self, kind, asked=False):
+            """يجلب الاسم والصورة وقائمة الألعاب في الخلفية، والحالة تتبع النتيجة."""
+            c, res = self.store_cards[kind], []
+            if c.fetching:
+                return
+            self._store_try[kind] = time.time()
+
+            def work():
+                try:
+                    store_owned(kind, True)
+                except Exception as ex:  # noqa
+                    res.append(store_check_state(ex))
+                    raise
+                res.append("ok")
+                try:  # القائمة وصلت: الصورة وحدها تنتظر
+                    store_profile_fetch(kind)
+                    pic = (store_account(kind) or {}).get("avatar")
+                    pic and fetch_media_file(pic)
+                except Exception as ex:  # noqa
+                    _diag("%s profile: %r" % (kind, ex))
+
+            def sync():
+                acc = store_account(kind)
+                if acc and res:
+                    self.acct_info[kind] = (res[0], acc.get("name") if res[0] == "ok" else None)
+                self.accounts_side_update()
+                self.store_settings_load()
+                if acc and res[:1] == ["ok"] and self.pages.currentIndex() == 6:
+                    self.stores_populate()
+            self.platform_card_fetch(c, work, sync, asked)
+
+
+        def store_card_menu(self, kind, at=None):
+            name = (store_account(kind) or {}).get("name")
+            page = ("صفحتي في " + STORE_NAMES[kind], "https://www.gog.com/u/" + urllib.parse.quote(name)) if kind == "gog" and name else None
+            first = ("ادخل من جديد", lambda: self.store_link_dialog(kind)) if (self.acct_info.get(kind) or ("",))[0] == "bad" else None
+            self.platform_account_menu(self.store_cards[kind], page, at, ("إعدادات " + STORE_NAMES[kind], kind), first)
+        # ================= الإعدادات ← GOG: الحساب، ومكان التثبيت، ولغة الألعاب، والإصلاح =================
+        def store_section(self, kind):
+            """بطاقات القسم. بلا حساب مرتبط يبقى صف الدخول وحده."""
+            if not hasattr(self, "store_set"):
+                self.store_set = {}
+            s = self.store_set[kind] = types.SimpleNamespace()
+            srow, nm = self.set_srow, STORE_NAMES[kind]
+            s.acc = label("", "setDesc", True)
+            s.acc.setTextFormat(Qt.TextFormat.PlainText)
+            s.enter = button("دخول", "accentPill", lambda: self.store_link_dialog(kind))
+            s.swap = button("بدّل الحساب", "pillBtn", lambda: self.platform_account_swap(kind))
+            s.out = button("خروج", "dangerPill", lambda: self.account_toggle(kind))
+            out = [self.set_group("الحساب", [srow("حسابك في " + nm, s.acc, self.set_ctl(s.enter, s.swap, s.out))])]
+            s.where = label("", "setDesc", True)
+            s.where.setTextFormat(Qt.TextFormat.PlainText)
+            rows = [srow("مكان التثبيت", s.where, button("غيّره…", "pillBtn", lambda: self.store_root_pick(kind)))]
+            if kind == "gog":
+                s.lang = QtWidgets.QComboBox()
+                s.lang.setObjectName("gogLang")
+                s.lang.setAccessibleName("لغة الألعاب")
+                s.lang.setMinimumWidth(180)
+                for k, t in GOG_LANGS:
+                    s.lang.addItem(t, k)
+                s.lang.setCurrentIndex(max(0, s.lang.findData(gog_lang())))
+                s.lang.currentIndexChanged.connect(self.gog_lang_pick)
+                rows.append(srow("لغة الألعاب", "اللغة التي تنزل بها اللعبة ثم تُعرّب، لما تثبّته من الآن. الإنجليزية أدق للترجمة، "
+                                 "وتنزل بها اللعبة إن لم تتوفر لغتك.", s.lang))
+            s.fix = button("إصلاح", "pillBtn", lambda: self.store_repair_ui(kind))
+            s.more = [self.set_group("التثبيت", rows), self.set_group("إن واجهت مشكلة", [
+                srow("إصلاح بيانات " + nm, "إن لم تظهر ألعابك أو صورها: يجلب القائمة والصور من جديد. لا يمس حسابك ولا ألعابك ولا حفظك.",
+                     s.fix)])]
+            self.store_settings_load()
+            return out + s.more
+
+
+        def store_settings_load(self):
+            """حالة الحساب ومكان التثبيت كما هما الآن."""
+            for kind, s in getattr(self, "store_set", {}).items():
+                if not hasattr(s, "more"):
+                    continue
+                acc, key = store_account(kind), (self.acct_info.get(kind) or ("",))[0]
+                try:
+                    name = (acc or {}).get("name") or ""
+                    n = len(store_owned_cached(kind)) if acc else 0
+                    state = {"bad": "انتهت الجلسة. ألعابك المثبتة تعمل كالمعتاد.", "net": "تعذر الوصول إلى %s الآن." % STORE_NAMES[kind],
+                             "ok": "متصل."}.get(key, "مرتبط.")
+                    s.acc.setText("\u200f" + (("\u2068%s\u2069، " % name if name else "") + state + (
+                        " " + ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") + " في حسابك." if n else "")
+                        if acc else "لم تدخل بعد. ادخل لترى ألعابك هنا وتنزّلها من البرنامج."))
+                    s.enter.setText("ادخل من جديد" if acc else "دخول")
+                    s.enter.setVisible(not acc or key == "bad")
+                    s.swap.setVisible(bool(acc) and key != "bad")
+                    s.out.setVisible(bool(acc))
+                    s.where.setText("\u2068%s\u2069" % install_root_name(self.install_root_last(kind)))
+                    for g in s.more:
+                        g.setVisible(bool(acc))
+                except RuntimeError:  # أُعيد بناء الإعدادات
+                    return
+
+
+        def store_root_pick(self, kind):
+            p = QtWidgets.QFileDialog.getExistingDirectory(self, "أين تُثبَّت ألعاب %s؟" % STORE_NAMES[kind], self.install_root_last(kind))
+            if not p:
+                return
+            p = os.path.abspath(p)
+            if not os.access(p, os.W_OK):
+                self.toast("اختر مجلداً آخر", "لا يستطيع البرنامج الكتابة في هذا المجلد.", "warn")
+                return
+            self.install_root_use(kind, p)
+            self.store_settings_load()
+            self.statusBar().showMessage("تُثبَّت ألعاب %s الجديدة في: %s" % (STORE_NAMES[kind], install_root_name(p)), 6000)
+
+
+        def gog_lang_pick(self, _i):
+            c = load_cfg()
+            c["gog_lang"] = cfg["gog_lang"] = self.store_set["gog"].lang.currentData()
+            save_cfg(c)
+
+
+        def store_repair_ui(self, kind):
+            nm = STORE_NAMES[kind]
+
+            def after():
+                self.acct_info.pop(kind, None)
+                self.store_card_fetch(kind)
+            self.platform_repair(kind, self.store_set[kind].fix, "إصلاح بيانات %s الآن؟\nيجلب قائمة ألعابك وصورها من جديد. حسابك وألعابك كما هي." % nm,
+                                 lambda: store_repair(kind), "وصلت قائمة ألعابك من جديد، والصور تُجلب حين تفتح «ألعابي».", after)
         # ================= دردشة أصدقاء ستيم: فتحها وإشعاراتها وحالة الظهور =================
         def steam_chat_running(self):
             pr = getattr(self, "steam_chat_proc", None)
@@ -57667,6 +58081,7 @@ def qt_gui():
             self.accounts_check(force=True)
             self.steam_card_sync()
             self.steam_card_tick()
+            self.store_settings_load()
             if getattr(self, "shop_list", None) is not None:
                 self.shop_after_link()
             if getattr(self, "stores_list", None) is not None:
@@ -60947,11 +61362,12 @@ def qt_gui():
             return f95_title_parse((thread or {}).get("title") or "", (thread or {}).get("id", ""))
         # ================= الدخول إلى GOG وEpic Games: صفحة المنصة بإطارنا، ثم نافذة صغيرة بالحالة =================
         LOGIN_SIZE = {"gog": [620, 780], "epic": [620, 800]}  # صفحتاهما عمود واحد
+        LOGIN_SITES = {"gog": ["gog.com"], "epic": ["epicgames.com"]}  # مواقع يُنسى دخولها حين يبدّل اللاعب حسابه
 
 
-        def web_login_page(self, kind, on_result, on_end, on_ready=None, why=""):
+        def web_login_page(self, kind, on_result, on_end, on_ready=None, why="", fresh=False):
             """صفحة الدخول الرسمية في عملية مستقلة. on_result(النتيجة)، أو on_end إن أُغلقت قبله: False أغلقها اللاعب، True انهارت،
-    "net" لم تُفتح الصفحة (بلا اتصال).
+    "net" لم تُفتح الصفحة (بلا اتصال). fresh: الدخول بحساب آخر، فلا يدخل الموقع بالحساب الذي يتذكره.
     يعيد حالتها: ["pr"] العملية الجارية. انهيار أول مرة يعيد فتحها بوضع العملية الواحدة."""
             url, title = WEB_LOGIN[kind]
             st = {"pr": None, "safe": False, "got": False}
@@ -60960,7 +61376,7 @@ def qt_gui():
             logo = BRAND_SVG.get(BRAND_KIND.get(kind, ""))
             c = load_cfg()
             args = {"mode": "login", "kind": kind, "url": url, "title": title, "size": self.LOGIN_SIZE.get(kind, [980, 760]),
-                    "net_end": kind in STORE_TOKENS,
+                    "net_end": kind in STORE_TOKENS, "fresh": self.LOGIN_SITES.get(kind) if fresh else None,
                     "head": {"name": STORE_NAMES[kind], "why": why, "theme": c.get("theme", "dark"), "accent": c.get("accent"),
                              "logo": '<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 24 24">'
                                      '<path fill="{c}" d="%s"/></svg>' % logo if logo else icon % ICON_SVG["globe"],
@@ -61000,8 +61416,9 @@ def qt_gui():
                 pass
 
 
-        def store_login(self, kind, then=None):
-            """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت)."""
+        def store_login(self, kind, then=None, swap=False):
+            """الدخول إلى GOG أو Epic Games. then: ما يُكمل بعد نجاحه (مثل تنزيل توقف لأن الجلسة انتهت).
+    swap: بحساب آخر، والحالي يبقى حتى ينجح الدخول."""
             old = getattr(self, "_store_login", None)
             if old and old["kind"] == kind and old["phase"] == "page":  # نافذتها مفتوحة خلف البرنامج: تظهر بدل ثانية
                 self.web_send(old["page"]["pr"], cmd="raise")
@@ -61090,7 +61507,7 @@ def qt_gui():
 
             def page():
                 info = (self.acct_info.get(kind) or ("",))[0] if store_account(kind) else ""
-                why = "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
+                why = "ادخل بحسابك الآخر. يبقى الحالي متصلاً حتى تنهي الدخول." if swap else "انتهت جلسة %s. ألعابك المثبتة وتعريبها كما هي." % nm if info == "bad" or then else ""
                 show("open", "globe", "text", "نفتح صفحة " + nm, "تكتب بياناتك في الصفحة نفسها، وتُغلق وحدها بعد الدخول.",
                      ("إلغاء", close), busy=True)
 
@@ -61098,7 +61515,7 @@ def qt_gui():
                     if not s.get("closed") and s["phase"] == "open":
                         s["phase"] = "page"
                         d.hide()  # نافذة واحدة أمام اللاعب: صفحة الدخول
-                s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why)
+                s["page"] = self.web_login_page(kind, lambda r: s.get("closed") or link(r), end, ready, why, swap)
 
             def end(crashed):
                 if s.get("closed"):
@@ -61956,6 +62373,9 @@ def qt_gui():
                     print("settings %s:" % key_, _ex)
             if steamwin_installed() or steam_agent_known():
                 add(next(i for i, s_ in enumerate(sections) if s_[0] == "accounts") + 1, "steam", "ستيم", None, self.steam_section)
+            for k_ in self.STORE_CARDS:
+                add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates"), k_, self.platform_ar(k_), None,
+                    lambda k_=k_: self.store_section(k_))
             add(next(i for i, s_ in enumerate(sections) if s_[0] == "updates") + 1, "notes", "ملاحظات التحديث",
                 None, lambda: [self.build_patch_notes_section(srow, rows_card)])
             if c4 is not None:
@@ -62051,6 +62471,8 @@ def qt_gui():
                         self.storage_refresh()
                     elif key == "steam":
                         self.steam_settings_load()
+                    elif key in self.STORE_CARDS:
+                        self.store_settings_load()
                     elif key == "support":
                         self.report_form_games()
                         self.report_history()
@@ -66600,6 +67022,21 @@ def web_login_head(args, view):
     view.loadProgress.connect(progress)
     where(QtCore.QUrl(args.get("url") or ""))
     return host
+
+
+def web_forget_sites(db, sites):
+    """الدخول بحساب آخر: يحذف كوكيز هذه المواقع وحدها قبل أن يفتح المتصفح ملفها، وإلا دخل الموقع بالحساب الذي يتذكره.
+    (من واجهة المتصفح لا تُعرف الكوكيز المحفوظة قبل فتح الموقع: loadAllCookies لا يعيدها.)"""
+    if not sites or not os.path.isfile(db):
+        return
+    import contextlib
+    import sqlite3
+    try:
+        with contextlib.closing(sqlite3.connect(db, timeout=5)) as c, c:
+            for d in sites:
+                c.execute("DELETE FROM cookies WHERE host_key IN (?, ?) OR host_key LIKE ?", (d, "." + d, "%." + d))
+    except sqlite3.Error as ex:
+        _diag("forget sites: %r" % ex)
 # ================= المتصفح المدمج في عملية مستقلة =================
 # QtWebEngine (Chromium) داخل عملية البرنامج نفسه كان يُسقط البرنامج كله على الماك (Segmentation fault عند فتح صفحة
 # الدخول: MachPortRendezvous … Permission denied). الآن يعمل في عملية منفصلة: `arabizer.py --web '<json>'`،
@@ -66669,6 +67106,7 @@ def web_helper_main(argv):
     app.setApplicationName("Game Arabizer Web")
     base = os.path.join(CACHE_DIR, "web")
     os.makedirs(base, exist_ok=True)
+    web_forget_sites(os.path.join(base, "storage", "Cookies"), args.get("fresh"))
     prof = C.QWebEngineProfile("arabizer", app)
     prof.setPersistentStoragePath(os.path.join(base, "storage"))
     prof.setCachePath(os.path.join(base, "cache"))
@@ -68453,7 +68891,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 662), ('core/telemetry.py', 945), ('core/safe_archive.py', 1218), ('core/arabic_text.py', 1365), ('engines/formats_basic.py', 1846), ('engines/renpy_qsp_formats.py', 2370), ('engines/rgss_formats.py', 3110), ('engines/twine_tyrano_godot_formats.py', 4325), ('engines/more_engines.py', 4714), ('engines/web_story.py', 5519), ('engines/gamemaker.py', 5744), ('engines/system4.py', 6324), ('engines/electron_js.py', 6763), ('engines/pgmmv.py', 7249), ('translation/translator.py', 7589), ('engines/presets_detect.py', 8776), ('engines/html_unreal_wolf.py', 9300), ('engines/wolf_archive3.py', 11059), ('engines/godot_kirikiri.py', 11199), ('engines/artemis.py', 12057), ('engines/libgdx_java.py', 12383), ('platform/install_patches.py', 13070), ('engines/unity_infile.py', 14315), ('engines/fonts_live_hooks.py', 16306), ('engines/ue4ss_vtable_427.py', 18911), ('engines/ue4ss_compat.py', 19553), ('engines/ue_live_fonts.py', 19801), ('engines/ue_live_edit.py', 20059), ('engines/renpy_runtime.py', 20318), ('engines/renpy_web.py', 21404), ('translation/original_mode.py', 21508), ('translation/names_live_server.py', 21687), ('translation/controller.py', 22449), ('library/library.py', 23587), ('library/covers_sgdb.py', 24610), ('library/youtube.py', 25764), ('library/versions_discovery.py', 25906), ('library/store_secret.py', 26506), ('library/stores.py', 26587), ('library/steam_agent.py', 27945), ('library/storage.py', 28175), ('library/downloads.py', 28367), ('library/steam_app.py', 29023), ('library/steamcmd.py', 29064), ('library/dl_engine.py', 29384), ('library/game_versions.py', 29819), ('library/shops.py', 29997), ('library/shop_front.py', 30576), ('runners/wine_nwjs.py', 30680), ('runners/rpgm_plugin_names.py', 31686), ('runners/wine_packages.py', 31793), ('runners/graphics.py', 32281), ('runners/wine_base.py', 32450), ('runners/steam_windows.py', 32568), ('runners/steam_library.py', 33318), ('runners/steam_verify.py', 33433), ('runners/steam_session.py', 33509), ('runners/steam_quiet.py', 33791), ('runners/steam_exit.py', 33836), ('runners/steam_offline.py', 33918), ('runners/steam_cloud.py', 33994), ('runners/steam_settings.py', 34088), ('library/steam_profile.py', 34316), ('library/steam_local.py', 34497), ('library/install_options.py', 34653), ('library/steam_uninstall.py', 34873), ('runners/qsp_mkxp.py', 34965), ('runners/godot_runner.py', 36312), ('runners/love_nw_runner.py', 36454), ('runners/electron_runner.py', 36635), ('support/reports.py', 36801), ('support/fd_watch.py', 37616), ('launch/plan.py', 37704), ('launch/needs.py', 37928), ('launch/session.py', 37986), ('launch/profile.py', 38060), ('launch/fallback.py', 38173), ('engines/renpy_sdk_xunity.py', 38211), ('translation/arabize_game.py', 38663), ('screen/screen_core.py', 39303), ('ui/cli.py', 41524), ('ui/tk_gui.py', 41594), ('ui/design_tokens.py', 42159), ('ui/nav_map.py', 42208), ('ui/qt_config.py', 42239), ('ui/qt_start.py', 42791), ('ui/widgets_basic.py', 42978), ('ui/widgets_pages.py', 45064), ('ui/widgets_shop.py', 47019), ('ui/widgets_dl.py', 47426), ('ui/widgets_platform.py', 47518), ('bigscreen/big_shelf.py', 47676), ('ui/screen_overlay.py', 47994), ('ui/web_portal.py', 48853), ('ui/main_window.py', 48904), ('bigscreen/main_bigscreen.py', 49264), ('ui/main_library.py', 49406), ('ui/main_lib_owned.py', 50235), ('ui/main_game_page.py', 50279), ('ui/main_game_sections.py', 50960), ('ui/main_game_layouts.py', 51259), ('ui/main_game_settings.py', 51474), ('ui/main_game_quality.py', 51585), ('ui/main_operations.py', 51752), ('ui/main_downloads.py', 53162), ('ui/main_dl_library.py', 53880), ('ui/main_dl_app.py', 54063), ('ui/main_game_update.py', 54150), ('ui/main_play.py', 54403), ('ui/main_steam.py', 55379), ('ui/main_platform.py', 55529), ('ui/main_steam_settings.py', 55778), ('ui/main_steam_card.py', 55964), ('ui/main_steam_chat.py', 56210), ('ui/main_steam_exit.py', 56295), ('ui/main_steam_game.py', 56332), ('ui/launch_panel.py', 56652), ('ui/main_screen.py', 56741), ('update/main_update.py', 57422), ('ui/main_accounts_media.py', 57550), ('ui/main_stores.py', 58336), ('ui/main_shops.py', 59580), ('ui/main_shop_front.py', 60118), ('ui/main_shop_game.py', 60251), ('ui/install_dialog.py', 60432), ('ui/main_web.py', 60705), ('ui/main_store_login.py', 60948), ('ui/main_pages.py', 61185), ('ui/main_dialogs.py', 62311), ('ui/main_settings_extra.py', 62357), ('ui/main_nav.py', 62980), ('ui/main_jobs.py', 63269), ('ui/main_editor.py', 64083), ('ui/main_shared.py', 64472), ('bigscreen/gamepad.py', 64787), ('ui/qt_run.py', 66017), ('update/runtime_update.py', 66199), ('update/web_login_head.py', 66506), ('update/web_helper.py', 66603), ('update/steam_chat.py', 67161), ('update/sync.py', 67349), ('library/shared_library.py', 67579), ('update/icons.py', 67995), ('update/launch.py', 68457)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 668), ('core/telemetry.py', 951), ('core/safe_archive.py', 1224), ('core/arabic_text.py', 1371), ('engines/formats_basic.py', 1852), ('engines/renpy_qsp_formats.py', 2376), ('engines/rgss_formats.py', 3116), ('engines/twine_tyrano_godot_formats.py', 4331), ('engines/more_engines.py', 4720), ('engines/web_story.py', 5525), ('engines/gamemaker.py', 5750), ('engines/system4.py', 6330), ('engines/electron_js.py', 6769), ('engines/pgmmv.py', 7255), ('translation/translator.py', 7595), ('engines/presets_detect.py', 8782), ('engines/html_unreal_wolf.py', 9306), ('engines/wolf_archive3.py', 11065), ('engines/godot_kirikiri.py', 11205), ('engines/artemis.py', 12063), ('engines/libgdx_java.py', 12389), ('platform/install_patches.py', 13076), ('engines/unity_infile.py', 14321), ('engines/fonts_live_hooks.py', 16312), ('engines/ue4ss_vtable_427.py', 18917), ('engines/ue4ss_compat.py', 19559), ('engines/ue_live_fonts.py', 19807), ('engines/ue_live_edit.py', 20065), ('engines/renpy_runtime.py', 20324), ('engines/renpy_web.py', 21410), ('translation/original_mode.py', 21514), ('translation/names_live_server.py', 21693), ('translation/controller.py', 22455), ('library/library.py', 23593), ('library/covers_sgdb.py', 24616), ('library/youtube.py', 25771), ('library/versions_discovery.py', 25913), ('library/store_secret.py', 26513), ('library/stores.py', 26594), ('library/steam_agent.py', 27954), ('library/storage.py', 28184), ('library/downloads.py', 28376), ('library/steam_app.py', 29034), ('library/steamcmd.py', 29075), ('library/dl_engine.py', 29395), ('library/game_versions.py', 29830), ('library/shops.py', 30008), ('library/shop_front.py', 30587), ('runners/wine_nwjs.py', 30691), ('runners/rpgm_plugin_names.py', 31697), ('runners/wine_packages.py', 31804), ('runners/graphics.py', 32292), ('runners/wine_base.py', 32461), ('runners/steam_windows.py', 32579), ('runners/steam_library.py', 33329), ('runners/steam_verify.py', 33444), ('runners/steam_session.py', 33520), ('runners/steam_quiet.py', 33802), ('runners/steam_exit.py', 33847), ('runners/steam_offline.py', 33929), ('runners/steam_cloud.py', 34005), ('runners/steam_settings.py', 34099), ('library/steam_profile.py', 34327), ('library/store_card.py', 34508), ('library/steam_local.py', 34583), ('library/install_options.py', 34739), ('library/steam_uninstall.py', 34959), ('runners/qsp_mkxp.py', 35051), ('runners/godot_runner.py', 36398), ('runners/love_nw_runner.py', 36540), ('runners/electron_runner.py', 36721), ('support/reports.py', 36887), ('support/fd_watch.py', 37702), ('launch/plan.py', 37790), ('launch/needs.py', 38014), ('launch/session.py', 38072), ('launch/profile.py', 38146), ('launch/fallback.py', 38259), ('engines/renpy_sdk_xunity.py', 38297), ('translation/arabize_game.py', 38749), ('screen/screen_core.py', 39389), ('ui/cli.py', 41610), ('ui/tk_gui.py', 41680), ('ui/design_tokens.py', 42245), ('ui/nav_map.py', 42294), ('ui/qt_config.py', 42325), ('ui/qt_start.py', 42879), ('ui/widgets_basic.py', 43066), ('ui/widgets_pages.py', 45168), ('ui/widgets_shop.py', 47123), ('ui/widgets_dl.py', 47530), ('ui/widgets_platform.py', 47622), ('bigscreen/big_shelf.py', 47780), ('ui/screen_overlay.py', 48098), ('ui/web_portal.py', 48957), ('ui/main_window.py', 49008), ('bigscreen/main_bigscreen.py', 49368), ('ui/main_library.py', 49510), ('ui/main_lib_owned.py', 50340), ('ui/main_game_page.py', 50384), ('ui/main_game_sections.py', 51065), ('ui/main_game_layouts.py', 51364), ('ui/main_game_settings.py', 51579), ('ui/main_game_quality.py', 51690), ('ui/main_operations.py', 51857), ('ui/main_downloads.py', 53267), ('ui/main_dl_library.py', 53985), ('ui/main_dl_app.py', 54168), ('ui/main_game_update.py', 54255), ('ui/main_play.py', 54508), ('ui/main_steam.py', 55484), ('ui/main_platform.py', 55634), ('ui/main_steam_settings.py', 55983), ('ui/main_steam_card.py', 56169), ('ui/main_store_card.py', 56399), ('ui/main_store_settings.py', 56537), ('ui/main_steam_chat.py', 56624), ('ui/main_steam_exit.py', 56709), ('ui/main_steam_game.py', 56746), ('ui/launch_panel.py', 57066), ('ui/main_screen.py', 57155), ('update/main_update.py', 57836), ('ui/main_accounts_media.py', 57964), ('ui/main_stores.py', 58751), ('ui/main_shops.py', 59995), ('ui/main_shop_front.py', 60533), ('ui/main_shop_game.py', 60666), ('ui/install_dialog.py', 60847), ('ui/main_web.py', 61120), ('ui/main_store_login.py', 61363), ('ui/main_pages.py', 61602), ('ui/main_dialogs.py', 62733), ('ui/main_settings_extra.py', 62779), ('ui/main_nav.py', 63402), ('ui/main_jobs.py', 63691), ('ui/main_editor.py', 64505), ('ui/main_shared.py', 64894), ('bigscreen/gamepad.py', 65209), ('ui/qt_run.py', 66439), ('update/runtime_update.py', 66621), ('update/web_login_head.py', 66928), ('update/web_helper.py', 67040), ('update/steam_chat.py', 67599), ('update/sync.py', 67787), ('library/shared_library.py', 68017), ('update/icons.py', 68433), ('update/launch.py', 68895)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

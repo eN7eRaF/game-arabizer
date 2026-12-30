@@ -1106,7 +1106,8 @@ def fmt_ago(ts):
     if d < 90:
         return "الآن"
     if d < 3600:
-        return "منذ %d دقيقة" % (d // 60)
+        m = int(d // 60)
+        return "منذ دقيقة" if m == 1 else ("منذ دقيقتين" if m == 2 else "منذ %d دقائق" % m if m <= 10 else "منذ %d دقيقة" % m)
     if d < 86400:
         h = int(d // 3600)
         return "منذ ساعة" if h == 1 else ("منذ ساعتين" if h == 2 else "منذ %d ساعات" % h if h <= 10 else "منذ %d ساعة" % h)

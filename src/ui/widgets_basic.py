@@ -316,6 +316,8 @@ ICON_SVG = {
              '<path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.6c2.1.8 3.5 2.7 3.5 5.4"/>',
     "chev_l": '<path d="M15 5l-7 7 7 7"/>',  # سهما المعرض: رسم لا حرف (‹ › تقلبهما الواجهة العربية)
     "chev_r": '<path d="M9 5l7 7-7 7"/>',
+    "chev_u": '<path d="M5 15l7-7 7 7"/>',
+    "chev_d": '<path d="M5 9l7 7 7-7"/>',
     "power": '<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>',
     "library": '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
                '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
@@ -528,6 +530,20 @@ def brand_icon(kind, color="#E8EAF0", size=20):
     except Exception:  # noqa
         return make_icon("globe", color, size)
     return QtGui.QIcon(pm) if not pm.isNull() else make_icon("globe", color, size)
+
+
+def brand_row_icon(kinds, color, size=18, gap=10):
+    """شعارات عدة منصات في أيقونة واحدة (زر الحسابات في رأس المكتبة). يعيد (الأيقونة، حجمها)."""
+    w = len(kinds) * size + max(0, len(kinds) - 1) * gap
+    pm = QtGui.QPixmap(max(1, w) * 2, size * 2)
+    pm.setDevicePixelRatio(2.0)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(pm)
+    for i, k in enumerate(reversed(kinds)):  # الأولى في بداية السطر العربي
+        p.drawPixmap(QtCore.QRectF(i * (size + gap), 0, size, size), brand_icon(k, color, size).pixmap(size * 2, size * 2),
+                     QtCore.QRectF())
+    p.end()
+    return QtGui.QIcon(pm), QtCore.QSize(w, size)
 
 
 def brand_chip(text, kind=None):

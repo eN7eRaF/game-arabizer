@@ -96,3 +96,18 @@ def web_login_head(args, view):
     view.loadProgress.connect(progress)
     where(QtCore.QUrl(args.get("url") or ""))
     return host
+
+
+def web_forget_sites(db, sites):
+    """الدخول بحساب آخر: يحذف كوكيز هذه المواقع وحدها قبل أن يفتح المتصفح ملفها، وإلا دخل الموقع بالحساب الذي يتذكره.
+    (من واجهة المتصفح لا تُعرف الكوكيز المحفوظة قبل فتح الموقع: loadAllCookies لا يعيدها.)"""
+    if not sites or not os.path.isfile(db):
+        return
+    import contextlib
+    import sqlite3
+    try:
+        with contextlib.closing(sqlite3.connect(db, timeout=5)) as c, c:
+            for d in sites:
+                c.execute("DELETE FROM cookies WHERE host_key IN (?, ?) OR host_key LIKE ?", (d, "." + d, "%." + d))
+    except sqlite3.Error as ex:
+        _diag("forget sites: %r" % ex)
