@@ -81,6 +81,7 @@ launch/profile.py
 launch/fallback.py
 engines/renpy_sdk_xunity.py
 translation/arabize_game.py
+translation/chat_refine.py
 screen/screen_core.py
 screen/screen_translate.py
 ui/cli.py
@@ -137,6 +138,7 @@ ui/main_dialogs.py
 ui/main_settings_extra.py
 ui/main_nav.py
 ui/main_jobs.py
+ui/main_chat_refine.py
 ui/main_editor.py
 ui/main_shared.py
 bigscreen/gamepad.py

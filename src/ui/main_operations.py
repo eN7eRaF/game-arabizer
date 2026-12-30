@@ -631,6 +631,7 @@ def build_game_menu(self, p, it):
     ra.setToolTip("الترجمة الأساسية دائماً بـ Google وMicrosoft؛ هذا يحسّنها بالذكاء الاصطناعي المختار في الإعدادات")
     ra.toggled.connect(lambda on, p=p: main.refine_toggle(p, on))
     t.addAction("✨  حسّن الآن بخدمة أخرى…", lambda *_: main.ai_refine_ask(p))
+    t.addAction("✨  حسّن عبر محادثة مجانية (بلا مفتاح)…", lambda *_: main.chat_refine_open(p))
     if it.get("engine") == "renpy" and os.path.exists(p):
         st = renpy_script_enabled(p)
         if st is True:

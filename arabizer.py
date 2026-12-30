@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.176.3"
+VERSION = "5.177.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,11 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.177.0", "date": "2026-12-30", "items": [
+        "جديد: حسّن ترجمة لعبتك عبر محادثة مجانية مثل DeepSeek أو Copilot، بلا مفتاح. البرنامج ينسخ لك دفعة جمل، فتلصقها في المحادثة وتنسخ ردها، فيصل اللعبة وتُنسخ الدفعة التالية",
+        "زر «عبر محادثة» في صفحة اللعبة بجانب «حسّن الترجمة»، وفي قائمتها ⋮. يبدأ بالجمل التي رُفضت من قبل، ويحفظ كل دفعة فتكمل لاحقاً من المكان نفسه",
+        "«بلا تلطيف» والمسرد يصلان المحادثة أيضاً. وما عدّلته بيدك لا يُستبدل، ورد الرفض لا يُكتب في اللعبة",
+        "وصف خدمة Cerebras صُحّح: لم تعد لها حصة مجانية يومية"]},
     {"v": "5.176.3", "date": "2026-12-30", "rearabize": True, "items": [
         "ألعاب Ren'Py التي يظهر حوارها داخل مربع بشريط تمرير (مثل Lust in suburbs): أول حرف من كل سطر لم يعد يُقطع",
         "اسم المتحدث يُكتب كاسمه حتى لو كان له معنى: Mark صار «مارك» بدل «علامة»",
@@ -7919,7 +7924,7 @@ PROVIDER_SPECS = {
                        desc="سريع جداً، وفيه حصة مجانية."),
     "cerebras":   dict(name="Cerebras", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.cerebras.ai/v1", model="gpt-oss-120b", url="https://cloud.cerebras.ai/",
-                       desc="سريع جداً، وفيه حصة مجانية يومية كبيرة."),
+                       desc="سريع جداً. رصيد تجريبي لشهر ويطلب بطاقة، ثم مدفوع حسب الاستخدام."),
     "mistral":    dict(name="Mistral", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.mistral.ai/v1", model="mistral-small-latest",
                        url="https://console.mistral.ai/api-keys", desc="نماذج أوروبية جيدة وأسعار مناسبة."),
@@ -8479,14 +8484,18 @@ class Translator:
         self.notes = notes
         self.faithful = True  # الألفاظ بقوتها في الأصل (الإعدادات ← الترجمة)
 
-    def _prompt(self):
-        p = ("You are a professional video game localizer. Translate every string in the JSON array into natural "
+    def _prompt(self, chat=False):
+        """تعليمات النموذج. chat: للصق في محادثة («حسّن عبر المحادثة»)، كل جملة بمفتاحها."""
+        p = ("You are a professional video game localizer. Translate every string in the JSON %s into natural "
              "Modern Standard Arabic suitable for video games (menus, dialogue, items). Keep it concise for UI text. "
              "Tokens like ⟦0⟧ or ⟦G0⟧ are placeholders/tags/fixed terms: keep each one exactly, in a sensible position. "
              "The strings are consecutive lines from the same game, in order: use the neighbouring lines as context "
              "for who is speaking, gender agreement, tone and pronouns, and keep every name and term consistent. "
              + (FAITHFUL_RULE if self.faithful else "") +
-             "Do not add explanations. Return ONLY a JSON array of strings with the same length and order.")
+             "Do not add explanations. " +
+             ("Reply with ONLY one code block holding a JSON object with the same keys, one key per line."
+              if chat else "Return ONLY a JSON array of strings with the same length and order."))
+        p = p.replace("%s", "object" if chat else "array", 1)
         if self.notes.strip():
             p += "\nGame context / glossary from the user:\n" + self.notes.strip()
         return p
@@ -8754,6 +8763,10 @@ class Translator:
             return self.glossary[i][1] or self.glossary[i][0]
         return re.sub(r"⟦\s*G\s*(\d+)\s*⟧", rep, s)
 
+    def finish_tr(self, src, tr):
+        """آخر ما يمر به كل رد قبل كتابته: المسرد، والأسماء، وإصلاح الأخطاء المعروفة."""
+        return repair_translation(src, fix_latin_names(fix_name_tr(src, self._unglos(tr))))
+
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
         exact = {}
@@ -8772,7 +8785,7 @@ class Translator:
             learn_name(t.strip())
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
-        out = {k: repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v)))) for k, v in res.items()}
+        out = {k: self.finish_tr(k, v) for k, v in res.items()}
         left = {k: unwrap_emph(k) for k, v in out.items() if tag_word_left(k, v)}
         if left and not (stop and stop.is_set()):
             # كلمة بين وسمَي تأكيد بقيت إنجليزية («<i>are</i>»): المترجم يتجاهل ما بين علامتين، فنترجم الجملة بلا الوسمين
@@ -8783,7 +8796,7 @@ class Translator:
             for k, u in left.items():
                 v2 = res2.get(u)
                 if v2 and has_arabic(v2):
-                    out[k] = repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v2))))
+                    out[k] = self.finish_tr(k, v2)
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs
@@ -39589,8 +39602,8 @@ def ai_providers_ready(cfg):
 
 
 # ترتيب الانتقال حين لا يغيّره اللاعب: ما فيه حصة مجانية، ثم المدفوعة، ثم المحلية
-AI_FREE = ("gemini", "groq", "cerebras", "openrouter")
-AI_ORDER = AI_FREE + ("deepseek", "mistral", "openai", "xai", "anthropic", "ollama", "lmstudio")
+AI_FREE = ("gemini", "groq", "openrouter")
+AI_ORDER = AI_FREE + ("cerebras", "deepseek", "mistral", "openai", "xai", "anthropic", "ollama", "lmstudio")
 
 
 def _ai_rank(cfg, p):
@@ -39787,6 +39800,163 @@ def _refine_blocked(root):
     return bool(e.get("restored") or e.get("original"))
 
 
+# ---------------- «حسّن عبر المحادثة»: دفعات يلصقها اللاعب في محادثة مجانية وينسخ ردها، بلا مفتاح ----------------
+# البرنامج لا يكتب في المحادثة ولا يقرأ صفحتها: شروط Copilot وDeepSeek تمنع الاستخدام الآلي (DECISIONS.md)
+CHAT_SITES = (("DeepSeek", "https://chat.deepseek.com/"), ("Copilot", "https://copilot.microsoft.com/"))
+CHAT_SIZES = (20, 40, 80)
+
+
+def _chat_seen_path(root):
+    return refused_path(root)[:-5] + ".chat.json"
+
+
+def _chat_seen_load(root):
+    """ما مرّ على المحادثة (حُسّن، أو رُفض، أو أعادته كما هو): لا يُعرض مرة ثانية."""
+    try:
+        return set(json.load(open(_chat_seen_path(root), encoding="utf-8")))
+    except Exception:  # noqa
+        return set()
+
+
+def _chat_worth(s):
+    """جملة يفيدها السياق، لا كلمة قائمة ولا اسم (لها ترجمة ثابتة)."""
+    t = s.strip()
+    long_ = len(t) >= 6 if _CJK_RX.search(t) else len(t) >= 12 and " " in t
+    return long_ and known_ui(s) is None and not looks_like_name(s)
+
+
+def chat_parse(text, code):
+    """ردود الدفعة code من نص منسوخ: {رقم الجملة: ترجمتها}. النسخ من صفحة المحادثة قد يغيّر علامات الاقتباس أو يقطع
+    الآخر، والنموذج قد ينسى تهريب علامة داخل الجملة: ما لم يكتمل يُترك ولا يُكتب ناقصاً."""
+    key = re.compile(r"[\"“”„]?\b%s-(\d+)[\"“”]?\s*[:：]\s*" % re.escape(code))
+    a, b = text.find("{"), text.rfind("}")
+    if 0 <= a < b:
+        try:
+            d = json.loads(text[a:b + 1])
+            got = {int(k.split("-")[1]): v for k, v in d.items()
+                   if isinstance(v, str) and re.fullmatch(re.escape(code) + r"-\d+", k)}
+            if got:
+                return got
+        except (ValueError, AttributeError):
+            pass
+    parts, out = key.split(text), {}
+    for n, raw in zip(parts[1::2], parts[2::2]):
+        raw = re.split(r"\n\s*(?:\}|```)", raw)[0].strip()
+        m = re.fullmatch(r"[\"“„](.*)[\"”“]\s*,?\s*\}?", raw, re.S)
+        if not m:
+            continue
+        v = re.sub(r'(?<!\\)"', r'\\"', m.group(1)).replace("\n", "\\n")
+        try:
+            out[int(n)] = json.loads('"%s"' % v)
+        except ValueError:
+            continue
+    return out
+
+
+class ChatRefine:
+    """جلسة لعبة واحدة: prompt() الدفعة الحالية، feed() الرد، skip() تخطيها، save() يكتب في اللعبة."""
+
+    def __init__(self, root, cfg):
+        self.root, self.cfg = root, cfg
+        self.quiet = Callbacks(log=lambda m: None, status=lambda m: None)
+        self.info, self.proj = load_project(root, self.quiet)
+        self.tr = make_translator(cfg, root)
+        self.lock = threading.Lock()
+        e, seen, mine = lib_get(root) or {}, _chat_seen_load(root), manual_load(root)
+        drafts, refused = drafts_load(root), refused_load(root)
+        # حسّنتها خدمة من قبل ← لا يبقى إلا ما لم يصله الدور أو ما رفضته
+        some = e.get("refined_with") not in (None, "", "chat") or e.get("refine_some")
+        self.todo = [s for s in dict.fromkeys(self.proj.sources())
+                     if s not in seen and s not in mine and self.proj.memory.get(s)
+                     and (s in refused or (_chat_worth(s) and (s in drafts or not some)))]
+        self.todo.sort(key=lambda s: s not in refused)  # ثابت: ترتيب المشهد يبقى
+        self.sent, self.code, self.items, self.text, self.size = [], "", {}, "", 0
+        self.got, self.no, self.kept, self.done = {}, set(), set(), 0
+
+    def left(self):
+        return len(self.todo)
+
+    def prompt(self, size=40):
+        """نص الدفعة الحالية جاهزاً للصق، أو "" إن انتهت الجمل. النص نفسه حتى يصل ردها أو يتغير حجمها."""
+        if self.code and size == self.size:
+            return self.text
+        self.sent, room = [], 200 * size
+        for s in self.todo[:size]:
+            room -= len(s)
+            if self.sent and room < 0:
+                break
+            self.sent.append(s)
+        self.code, self.size = "", size
+        if not self.sent:
+            return ""
+        import hashlib
+        h = hashlib.md5("\x00".join(self.sent).encode("utf-8")).hexdigest()
+        self.code = "".join(chr(97 + int(x, 16)) for x in h[:3])  # يميّز رد هذه الدفعة من رد قديم في الحافظة
+        self.items = {n: (s,) + self.tr._mask(s) for n, s in enumerate(self.sent, 1)}
+        self.text = self.tr._prompt(chat=True) + "\n\n" + json.dumps(
+            {"%s-%d" % (self.code, n): m for n, (_, m, _) in self.items.items()}, ensure_ascii=False, indent=0)
+        return self.text
+
+    def feed(self, text):
+        """رد المحادثة. يعيد None إن لم يكن رد هذه الدفعة، أو {ok, refused, same, missing}."""
+        if not self.code or not text:
+            return None
+        ans = {n: v for n, v in chat_parse(text, self.code).items() if n in self.items}
+        if not ans or all(v.strip() == self.items[n][1].strip() for n, v in ans.items()):
+            return None  # نص آخر، أو الدفعة نفسها قبل ترجمتها
+        got, no, same = {}, set(), set()
+        for n, o in ans.items():
+            src, masked, toks = self.items[n]
+            if ai_reply_bad(self.tr._unglos(masked), self.tr._unglos(o)):
+                no.add(src)
+                continue
+            t = restore_tokens(o, toks)
+            if t is None or not has_arabic(self.tr._unglos(t)):
+                same.add(src)  # أعادها كما هي (استثناء القاصرين) أو أضاع رمزاً: تبقى ترجمتها السابقة
+            else:
+                got[src] = self.tr.finish_tr(src, t)
+        self._take(got, no, same)
+        return {"ok": len(got), "refused": len(no), "same": len(same), "missing": len(self.sent) - len(ans)}
+
+    def skip(self):
+        """رفضت المحادثة الدفعة كلها: تبقى ترجمتها السابقة، ولا تُعرض من جديد."""
+        self._take({}, set(self.sent), set())
+
+    def _take(self, got, no, same):
+        with self.lock:
+            self.got.update(got)
+            self.no |= no
+            self.kept |= same
+        over = set(got) | no | same
+        sent = set(self.sent)
+        # ما نسيه النموذج من الدفعة يعود آخر القائمة
+        self.todo = [s for s in self.todo if s not in sent] + [s for s in self.sent if s not in over]
+        self.done += len(got)
+        self.code = ""
+
+    def save(self):
+        """يكتب ما وصل في اللعبة. يعيد False إن أُزيل تعريبها."""
+        with self.lock:
+            got, no, same = self.got, self.no, self.kept
+            self.got, self.no, self.kept = {}, set(), set()
+            if _refine_blocked(self.root):
+                return False
+            mine = manual_load(self.root)
+            got = {s: t for s, t in got.items() if s not in mine}
+            have = set(self.proj.sources())
+            self.proj.memory.update(got)
+            self.proj.memory.update({s: t for s, t in mine.items() if s in have})
+            if got:
+                save_project(self.info, self.proj, self.cfg, self.quiet)
+            over = set(got) | no | same
+            drafts_save(self.root, drafts_load(self.root) - over)
+            refused_mark(self.root, add=no, drop=got)
+            p = _chat_seen_path(self.root)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            _write_text(p, json.dumps(sorted(_chat_seen_load(self.root) | over), ensure_ascii=False))
+            if self.done and not self.todo and not (lib_get(self.root) or {}).get("refined_with"):
+                lib_set(self.root, refined_with="chat")
+            return True
 # =====================================================================
 # ترجمة الشاشة (OCR) — لأي لعبة لا يدعم البرنامج محركها
 #   نصوّر نافذة اللعبة ← نقرأ النص (Vision المدمج في الماك / Tesseract على لينكس وستيم دك)
@@ -49597,6 +49767,7 @@ def qt_gui():
             self.job_from_queue = False
             self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
             self.refine_paused = set()
+            self.chat_root = None
             self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
             self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
             self.refine_info = None
@@ -52448,11 +52619,9 @@ def qt_gui():
             hl.addWidget(label(text, "qText", True), 1)
             fv.addLayout(hl)
             if btns:
-                br = QtWidgets.QHBoxLayout()
-                br.setSpacing(8)
+                br = FlowLayout(None, 8)  # تلتف لسطر ثانٍ في النافذة الضيقة بدل أن تُقص
                 for b in btns:
                     br.addWidget(b)
-                br.addStretch(1)
                 fv.addLayout(br)
 
 
@@ -52465,6 +52634,8 @@ def qt_gui():
             self.quality_row_fill(f, "ai", "الترجمة الحالية آلية (%s): تترجم كل جملة وحدها فتخطئ أحياناً في المتكلم والمذكر "
                                   "والمؤنث. الذكاء الاصطناعي يترجم المشهد كاملاً فتطلع الحوارات طبيعية." % prov, (
                                       button("حسّن الترجمة", "pillBtn", lambda: self.ai_refine_ask(p)),
+                                      button("عبر محادثة", "pillBtn", lambda: self.chat_refine_open(p),
+                                             "بلا مفتاح: تلصق النص في محادثة مثل DeepSeek وتنسخ ردها"),
                                       button("✕", "pillBtn", lambda: (lib_set(p, refine_hint_off=True), f.hide()),
                                              "إخفاء هذا الاقتراح")))
             ql.addWidget(f)
@@ -53147,6 +53318,7 @@ def qt_gui():
             ra.setToolTip("الترجمة الأساسية دائماً بـ Google وMicrosoft؛ هذا يحسّنها بالذكاء الاصطناعي المختار في الإعدادات")
             ra.toggled.connect(lambda on, p=p: main.refine_toggle(p, on))
             t.addAction("✨  حسّن الآن بخدمة أخرى…", lambda *_: main.ai_refine_ask(p))
+            t.addAction("✨  حسّن عبر محادثة مجانية (بلا مفتاح)…", lambda *_: main.chat_refine_open(p))
             if it.get("engine") == "renpy" and os.path.exists(p):
                 st = renpy_script_enabled(p)
                 if st is True:
@@ -63644,7 +63816,7 @@ def qt_gui():
 
 
         SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "search_hist", "f95_user", "shared_gh_login",
-                         "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "win_runner", "win_runner_app", "win_proton")
+                         "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "chat_batch", "win_runner", "win_runner_app", "win_proton")
 
 
         def settings_reset_ui(self):
@@ -64125,13 +64297,17 @@ def qt_gui():
                 box.setText("يحتاج مفتاح خدمة ذكاء اصطناعي")
                 box.setInformativeText("الذكاء الاصطناعي يترجم المشهد كاملاً: يعرف المتكلم ويطابق المذكر والمؤنث "
                                        "ويثبّت الأسماء، فتطلع الجمل طبيعية أكثر من Google.\n\n"
-                                       "فيه خدمات بحصة مجانية يومية: Google Gemini وCerebras وGroq وOpenRouter. "
-                                       "أضف مفتاح أي منها في الإعدادات (بدون تغيير خدمة الترجمة الأساسية) ثم ارجع هنا.")
+                                       "فيه خدمات بحصة مجانية يومية: Google Gemini وGroq وOpenRouter. "
+                                       "أضف مفتاح أي منها في الإعدادات (بدون تغيير خدمة الترجمة الأساسية) ثم ارجع هنا.\n\n"
+                                       "وبلا مفتاح: الصق النص بنفسك في محادثة مجانية مثل DeepSeek وانسخ ردها.")
+                chat = box.addButton("عبر محادثة مجانية", QtWidgets.QMessageBox.ButtonRole.ActionRole)
                 go = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
                 box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
                 box.exec()
                 if box.clickedButton() is go:
                     self.show_settings("translate")
+                elif box.clickedButton() is chat:
+                    self.chat_refine_open(p)
                 return
             prov = provs[0]
             if len(provs) > 1:
@@ -64439,7 +64615,7 @@ def qt_gui():
             seen = self.__dict__.setdefault("_gupd_seen", {})  # اللعبة ← التحديث الذي عولج: الفحص يتكرر كل 20 دقيقة، والبصمة لا
             changed = False                                    # تتجدد إلا بعد تعريب ناجح
             for p, r in hits:
-                if p in self.running or p == getattr(self, "job_root", None) or p in self.jq or seen.get(p) == r["newest"]:
+                if p in self.running or p in (getattr(self, "job_root", None), self.chat_root) or p in self.jq or seen.get(p) == r["newest"]:
                     continue
                 seen[p] = r["newest"]
                 changed = True
@@ -64865,6 +65041,179 @@ def qt_gui():
                 self.live_lbl.setText("تعمل الآن: عُرّب %s أثناء اللعب." % ar_texts(self.live_n))
             else:
                 self.live_lbl.setText(text[:120])
+        # ================= «حسّن عبر المحادثة»: نافذة الدفعات (المنطق في translation/chat_refine.py) =================
+        def chat_refine_open(self, p, tries=240):
+            """يفتح النافذة بعد أن يتوقف تحسين اللعبة في الخلفية: لو حفظ الاثنان معاً لمحا أحدهما عمل الآخر."""
+            if (self.busy and p == getattr(self, "job_root", None)) or p in self.jq:
+                QtWidgets.QMessageBox.information(self, "حسّن عبر المحادثة", "انتظر حتى ينتهي تعريب اللعبة، ثم حسّن ترجمتها.")
+                return
+            mine = p not in self.refine_paused  # أوقفناه نحن ← نكمله عند الإغلاق
+            self.refine_paused.add(p)
+
+            def resume():
+                if mine:
+                    self.refine_paused.discard(p)
+                QtCore.QTimer.singleShot(0, self._next_refine)
+
+            def begin(left):
+                if self.refine_root == p:  # يُنهي الطلب الذي بيده ويحفظ
+                    if left <= 0:
+                        resume()
+                        self.statusBar().showMessage("تحسين اللعبة في الخلفية لم يتوقف بعد. جرّب بعد قليل.", 8000)
+                        return
+                    self.pause_refine()
+                    self.statusBar().showMessage("إيقاف تحسين اللعبة في الخلفية أولاً…", 2000)
+                    QtCore.QTimer.singleShot(500, lambda: begin(left - 1))
+                    return
+                self.chat_root = p  # لا يبدأ تعريبها من جديد والنافذة مفتوحة
+                try:
+                    self.chat_refine_dialog(p)
+                except Exception as ex:  # noqa
+                    QtWidgets.QMessageBox.warning(self, "تعذر", friendly_error(str(ex)))
+                finally:
+                    self.chat_root = None
+                    resume()
+            begin(tries)
+
+
+        def chat_refine_dialog(self, p):
+            ses = ChatRefine(p, cfg)
+            if not ses.left():
+                QtWidgets.QMessageBox.information(self, "حسّن عبر المحادثة",
+                                                  "لا توجد جمل تنتظر التحسين في هذه اللعبة." if lib_get(p) else
+                                                  "عرّب اللعبة أولاً، ثم حسّن ترجمتها.")
+                return
+            clip = QtWidgets.QApplication.clipboard()
+            d, v = self.ds_dialog("حسّن عبر المحادثة", 560,
+                                  "محادثة مجانية تحسّن ترجمة «%s» بلا مفتاح: الصق الدفعة فيها، ثم انسخ ردها. "
+                                  "البرنامج يأخذ الرد من الحافظة وينسخ لك الدفعة التالية." % game_name(p))
+            count = label("", "cardTitle")
+            v.addWidget(count)
+            state = label("", "setDesc", True)
+            state.setObjectName("chatState")
+            v.addWidget(state)
+
+            def row(*btns):
+                r = QtWidgets.QHBoxLayout()
+                r.setSpacing(DS_SPACE[1])
+                for b in btns:
+                    r.addWidget(b)
+                r.addStretch(1)
+                v.addLayout(r)
+                return btns
+
+            def size():
+                n = cfg.get("chat_batch")
+                return n if n in CHAT_SIZES else CHAT_SIZES[1]
+
+            def show(note=""):
+                n = ses.left()
+                if not n:
+                    count.setText("✔ اكتملت كل الجمل")
+                else:
+                    count.setText("الدفعة %d  •  بقي %s، نحو %s" % (
+                        box["no"], ar_n(n, "جملة واحدة", "جملتان", "جمل", "جملة"),
+                        ar_n(-(-n // size()), "دفعة واحدة", "دفعتين", "دفعات", "دفعة")))
+                state.setText(note)
+                for b in acts:
+                    b.setEnabled(bool(n))
+
+            def copy(note=""):
+                t = ses.prompt(size())
+                if t:
+                    clip.setText(t)
+                    note += ("\n" if note else "") + "نُسخت الدفعة. الصقها في المحادثة، ثم انسخ الرد كاملاً."
+                else:
+                    note += "\nأعد تشغيل اللعبة لترى التحسين."
+                show(note.strip())
+
+            def store():
+                def job():
+                    try:
+                        msg = "" if ses.save() else "أُزيل تعريب اللعبة، فلم يُحفظ شيء."
+                    except Exception as ex:  # noqa
+                        msg = "تعذر الحفظ: " + friendly_error(str(ex))
+                    if msg:
+                        self.bridge.ui.emit(lambda: failed(msg))
+                th = threading.Thread(target=job, daemon=True)
+                box["saves"].append(th)
+                th.start()
+
+            def failed(msg):
+                try:
+                    state.setText("✘ " + msg)
+                except RuntimeError:  # أُغلقت النافذة
+                    self.statusBar().showMessage("✘ " + msg, 10000)
+
+            def take(asked=False):
+                r = ses.feed(clip.text())
+                if r is None:
+                    if asked:
+                        show("✘ ليس في الحافظة رد هذه الدفعة. انسخ رد المحادثة كاملاً، ثم اضغط «ألصق الرد».")
+                    return
+                box["no"] += 1
+                store()
+                out = ["✔ وصل الرد: حُسّنت %s." % ar_n(r["ok"], "جملة واحدة", "جملتان", "جمل", "جملة") if r["ok"] else
+                       "وصل الرد ولم يحسّن شيئاً."]
+                if r["refused"]:
+                    out.append("رفضت المحادثة %s: بقيت ترجمتها السابقة، وتجدها في «مراجعة الترجمة»."
+                               % ar_n(r["refused"], "جملة واحدة", "جملتين", "جمل", "جملة"))
+                if r["same"]:
+                    out.append("لم يصلح رد %s: بقيت ترجمتها السابقة." % ar_n(r["same"], "جملة واحدة", "جملتين", "جمل", "جملة"))
+                if r["missing"]:
+                    out.append("نقصت من الرد %s، وتعود في دفعة لاحقة." % ar_n(r["missing"], "جملة واحدة", "جملتان", "جمل", "جملة"))
+                copy(" ".join(out))
+
+            def skip():
+                ses.skip()
+                box["no"] += 1
+                store()
+                copy("بقيت الدفعة بترجمتها السابقة، وتجدها في «مراجعة الترجمة».")
+
+            def resize(i):
+                cfg["chat_batch"] = CHAT_SIZES[i]
+                save_cfg(cfg)
+                copy()
+
+            def active(st):  # الماك لا يخبر بتغيّر الحافظة إلا عند الرجوع إلى البرنامج
+                if st == Qt.ApplicationState.ApplicationActive:
+                    take()
+
+            box = {"no": 1, "saves": []}
+            row(*[button("افتح " + name, "pillBtn", lambda *_, u=url: QtGui.QDesktopServices.openUrl(QtCore.QUrl(u)))
+                  for name, url in CHAT_SITES])
+            acts = row(button("ألصق الرد", "pillBtn", lambda: take(True)),
+                       button("انسخ الدفعة من جديد", "pillBtn", lambda: copy()),
+                       button("تخطَّ الدفعة", "pillBtn", skip, "حين ترفضها المحادثة كلها: تبقى ترجمتها السابقة"))
+            sizes = QtWidgets.QComboBox()
+            sizes.setObjectName("chatSize")
+            sizes.addItems([ar_n(n, "", "", "جمل", "جملة") for n in CHAT_SIZES])
+            sizes.setCurrentIndex(CHAT_SIZES.index(size()))
+            sizes.currentIndexChanged.connect(resize)
+            v.addWidget(self.ds_field("حجم الدفعة", sizes, "إن قالت المحادثة إن النص طويل، أو توقف ردها في منتصفه، فاختر أقل."))
+            v.addWidget(label("تنفع أي محادثة أخرى أيضاً. وقد ترفض المحادثات الجمل الجنسية أو المسيئة. "
+                              "توقف متى شئت: ما وصل محفوظ، وتكمل لاحقاً من المكان نفسه.", "setDesc", True))
+            end = QtWidgets.QHBoxLayout()
+            end.addStretch(1)
+            end.addWidget(button("إغلاق", "quiet", d.reject))
+            v.addLayout(end)
+
+            copy()
+            app_ = QtWidgets.QApplication.instance()
+            clip.dataChanged.connect(take)
+            app_.applicationStateChanged.connect(active)
+            try:
+                d.exec()
+            finally:
+                clip.dataChanged.disconnect(take)
+                app_.applicationStateChanged.disconnect(active)
+                for th in box["saves"]:  # يُكمل الحفظ قبل أن يعود التحسين في الخلفية إلى الملفات نفسها
+                    th.join()
+            if ses.done:
+                self.ops_done.insert(0, (p, "تحسين", "✔ حُسّن %d نص عبر المحادثة" % ses.done, time.time()))
+                self.ops_refresh()
+                self.refresh_library()
+                self.quality_start(p, lib_get(p) or {})
         # ================= المكتبة: إجراءات =================
         def open_folder(self, p):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(p))
@@ -69249,7 +69598,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 700), ('core/telemetry.py', 983), ('core/safe_archive.py', 1256), ('core/arabic_text.py', 1403), ('engines/formats_basic.py', 1884), ('engines/renpy_qsp_formats.py', 2512), ('engines/rgss_formats.py', 3252), ('engines/twine_tyrano_godot_formats.py', 4467), ('engines/more_engines.py', 4856), ('engines/web_story.py', 5661), ('engines/gamemaker.py', 5886), ('engines/system4.py', 6466), ('engines/electron_js.py', 6905), ('engines/pgmmv.py', 7391), ('translation/translator.py', 7731), ('engines/presets_detect.py', 8933), ('engines/html_unreal_wolf.py', 9458), ('engines/wolf_archive3.py', 11217), ('engines/godot_kirikiri.py', 11357), ('engines/artemis.py', 12215), ('engines/libgdx_java.py', 12541), ('platform/install_patches.py', 13228), ('engines/unity_infile.py', 14473), ('engines/fonts_live_hooks.py', 16464), ('engines/ue4ss_vtable_427.py', 19092), ('engines/ue4ss_compat.py', 19734), ('engines/ue_live_fonts.py', 19982), ('engines/ue_live_edit.py', 20240), ('engines/renpy_runtime.py', 20499), ('engines/renpy_web.py', 21743), ('translation/original_mode.py', 21847), ('translation/names_live_server.py', 22026), ('translation/controller.py', 22793), ('library/library.py', 23976), ('library/covers_sgdb.py', 25006), ('library/youtube.py', 26161), ('library/versions_discovery.py', 26303), ('library/store_secret.py', 26903), ('library/stores.py', 26984), ('library/steam_agent.py', 28334), ('library/storage.py', 28564), ('library/downloads.py', 28756), ('library/steam_app.py', 29414), ('library/steamcmd.py', 29455), ('library/dl_engine.py', 29775), ('library/game_versions.py', 30210), ('library/shops.py', 30388), ('library/shop_front.py', 30969), ('runners/wine_nwjs.py', 31085), ('runners/rpgm_plugin_names.py', 32091), ('runners/wine_packages.py', 32198), ('runners/graphics.py', 32686), ('runners/wine_base.py', 32855), ('runners/steam_windows.py', 32973), ('runners/steam_library.py', 33723), ('runners/steam_verify.py', 33838), ('runners/steam_session.py', 33914), ('runners/steam_quiet.py', 34196), ('runners/steam_exit.py', 34241), ('runners/steam_offline.py', 34323), ('runners/steam_cloud.py', 34399), ('runners/steam_settings.py', 34493), ('library/steam_profile.py', 34721), ('library/store_card.py', 34902), ('library/steam_local.py', 34977), ('library/install_options.py', 35133), ('library/steam_uninstall.py', 35353), ('runners/qsp_mkxp.py', 35445), ('runners/godot_runner.py', 36792), ('runners/love_nw_runner.py', 36934), ('runners/electron_runner.py', 37115), ('support/reports.py', 37281), ('support/fd_watch.py', 38096), ('launch/plan.py', 38184), ('launch/needs.py', 38408), ('launch/session.py', 38466), ('launch/profile.py', 38540), ('launch/fallback.py', 38653), ('engines/renpy_sdk_xunity.py', 38691), ('translation/arabize_game.py', 39143), ('screen/screen_core.py', 39790), ('screen/screen_translate.py', 42039), ('ui/cli.py', 42186), ('ui/tk_gui.py', 42256), ('ui/design_tokens.py', 42821), ('ui/nav_map.py', 42870), ('ui/qt_config.py', 42900), ('ui/qt_start.py', 43448), ('ui/widgets_basic.py', 43634), ('ui/widgets_pages.py', 45736), ('ui/widgets_shop.py', 47692), ('ui/widgets_dl.py', 48101), ('ui/widgets_platform.py', 48193), ('bigscreen/big_shelf.py', 48351), ('ui/screen_overlay.py', 48669), ('ui/web_portal.py', 49515), ('ui/main_window.py', 49566), ('bigscreen/main_bigscreen.py', 49926), ('ui/main_library.py', 50070), ('ui/main_lib_owned.py', 50886), ('ui/main_game_page.py', 51045), ('ui/main_game_sections.py', 51726), ('ui/main_game_layouts.py', 52025), ('ui/main_game_settings.py', 52240), ('ui/main_game_quality.py', 52351), ('ui/main_operations.py', 52518), ('ui/main_downloads.py', 53935), ('ui/main_dl_library.py', 54653), ('ui/main_dl_app.py', 54836), ('ui/main_game_update.py', 54923), ('ui/main_play.py', 55176), ('ui/main_steam.py', 56152), ('ui/main_platform.py', 56302), ('ui/main_steam_settings.py', 56651), ('ui/main_steam_card.py', 56837), ('ui/main_store_card.py', 57067), ('ui/main_store_settings.py', 57204), ('ui/main_steam_chat.py', 57291), ('ui/main_steam_exit.py', 57376), ('ui/main_steam_game.py', 57413), ('ui/launch_panel.py', 57733), ('ui/main_screen.py', 57822), ('update/main_update.py', 58503), ('ui/main_accounts_media.py', 58631), ('ui/main_stores.py', 59416), ('ui/main_shops.py', 60370), ('ui/main_shop_front.py', 60902), ('ui/main_shop_game.py', 61036), ('ui/install_dialog.py', 61217), ('ui/main_web.py', 61490), ('ui/main_store_login.py', 61733), ('ui/main_pages.py', 61972), ('ui/main_dialogs.py', 63103), ('ui/main_settings_extra.py', 63149), ('ui/main_nav.py', 63768), ('ui/main_jobs.py', 64053), ('ui/main_editor.py', 64868), ('ui/main_shared.py', 65257), ('bigscreen/gamepad.py', 65572), ('ui/qt_run.py', 66801), ('update/runtime_update.py', 66976), ('update/web_login_head.py', 67286), ('update/web_helper.py', 67398), ('update/steam_chat.py', 67957), ('update/sync.py', 68145), ('library/shared_library.py', 68375), ('update/icons.py', 68791), ('update/launch.py', 69253)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 705), ('core/telemetry.py', 988), ('core/safe_archive.py', 1261), ('core/arabic_text.py', 1408), ('engines/formats_basic.py', 1889), ('engines/renpy_qsp_formats.py', 2517), ('engines/rgss_formats.py', 3257), ('engines/twine_tyrano_godot_formats.py', 4472), ('engines/more_engines.py', 4861), ('engines/web_story.py', 5666), ('engines/gamemaker.py', 5891), ('engines/system4.py', 6471), ('engines/electron_js.py', 6910), ('engines/pgmmv.py', 7396), ('translation/translator.py', 7736), ('engines/presets_detect.py', 8946), ('engines/html_unreal_wolf.py', 9471), ('engines/wolf_archive3.py', 11230), ('engines/godot_kirikiri.py', 11370), ('engines/artemis.py', 12228), ('engines/libgdx_java.py', 12554), ('platform/install_patches.py', 13241), ('engines/unity_infile.py', 14486), ('engines/fonts_live_hooks.py', 16477), ('engines/ue4ss_vtable_427.py', 19105), ('engines/ue4ss_compat.py', 19747), ('engines/ue_live_fonts.py', 19995), ('engines/ue_live_edit.py', 20253), ('engines/renpy_runtime.py', 20512), ('engines/renpy_web.py', 21756), ('translation/original_mode.py', 21860), ('translation/names_live_server.py', 22039), ('translation/controller.py', 22806), ('library/library.py', 23989), ('library/covers_sgdb.py', 25019), ('library/youtube.py', 26174), ('library/versions_discovery.py', 26316), ('library/store_secret.py', 26916), ('library/stores.py', 26997), ('library/steam_agent.py', 28347), ('library/storage.py', 28577), ('library/downloads.py', 28769), ('library/steam_app.py', 29427), ('library/steamcmd.py', 29468), ('library/dl_engine.py', 29788), ('library/game_versions.py', 30223), ('library/shops.py', 30401), ('library/shop_front.py', 30982), ('runners/wine_nwjs.py', 31098), ('runners/rpgm_plugin_names.py', 32104), ('runners/wine_packages.py', 32211), ('runners/graphics.py', 32699), ('runners/wine_base.py', 32868), ('runners/steam_windows.py', 32986), ('runners/steam_library.py', 33736), ('runners/steam_verify.py', 33851), ('runners/steam_session.py', 33927), ('runners/steam_quiet.py', 34209), ('runners/steam_exit.py', 34254), ('runners/steam_offline.py', 34336), ('runners/steam_cloud.py', 34412), ('runners/steam_settings.py', 34506), ('library/steam_profile.py', 34734), ('library/store_card.py', 34915), ('library/steam_local.py', 34990), ('library/install_options.py', 35146), ('library/steam_uninstall.py', 35366), ('runners/qsp_mkxp.py', 35458), ('runners/godot_runner.py', 36805), ('runners/love_nw_runner.py', 36947), ('runners/electron_runner.py', 37128), ('support/reports.py', 37294), ('support/fd_watch.py', 38109), ('launch/plan.py', 38197), ('launch/needs.py', 38421), ('launch/session.py', 38479), ('launch/profile.py', 38553), ('launch/fallback.py', 38666), ('engines/renpy_sdk_xunity.py', 38704), ('translation/arabize_game.py', 39156), ('translation/chat_refine.py', 39803), ('screen/screen_core.py', 39960), ('screen/screen_translate.py', 42209), ('ui/cli.py', 42356), ('ui/tk_gui.py', 42426), ('ui/design_tokens.py', 42991), ('ui/nav_map.py', 43040), ('ui/qt_config.py', 43070), ('ui/qt_start.py', 43618), ('ui/widgets_basic.py', 43804), ('ui/widgets_pages.py', 45906), ('ui/widgets_shop.py', 47862), ('ui/widgets_dl.py', 48271), ('ui/widgets_platform.py', 48363), ('bigscreen/big_shelf.py', 48521), ('ui/screen_overlay.py', 48839), ('ui/web_portal.py', 49685), ('ui/main_window.py', 49736), ('bigscreen/main_bigscreen.py', 50097), ('ui/main_library.py', 50241), ('ui/main_lib_owned.py', 51057), ('ui/main_game_page.py', 51216), ('ui/main_game_sections.py', 51897), ('ui/main_game_layouts.py', 52196), ('ui/main_game_settings.py', 52411), ('ui/main_game_quality.py', 52522), ('ui/main_operations.py', 52689), ('ui/main_downloads.py', 54107), ('ui/main_dl_library.py', 54825), ('ui/main_dl_app.py', 55008), ('ui/main_game_update.py', 55095), ('ui/main_play.py', 55348), ('ui/main_steam.py', 56324), ('ui/main_platform.py', 56474), ('ui/main_steam_settings.py', 56823), ('ui/main_steam_card.py', 57009), ('ui/main_store_card.py', 57239), ('ui/main_store_settings.py', 57376), ('ui/main_steam_chat.py', 57463), ('ui/main_steam_exit.py', 57548), ('ui/main_steam_game.py', 57585), ('ui/launch_panel.py', 57905), ('ui/main_screen.py', 57994), ('update/main_update.py', 58675), ('ui/main_accounts_media.py', 58803), ('ui/main_stores.py', 59588), ('ui/main_shops.py', 60542), ('ui/main_shop_front.py', 61074), ('ui/main_shop_game.py', 61208), ('ui/install_dialog.py', 61389), ('ui/main_web.py', 61662), ('ui/main_store_login.py', 61905), ('ui/main_pages.py', 62144), ('ui/main_dialogs.py', 63275), ('ui/main_settings_extra.py', 63321), ('ui/main_nav.py', 63940), ('ui/main_jobs.py', 64225), ('ui/main_chat_refine.py', 65044), ('ui/main_editor.py', 65217), ('ui/main_shared.py', 65606), ('bigscreen/gamepad.py', 65921), ('ui/qt_run.py', 67150), ('update/runtime_update.py', 67325), ('update/web_login_head.py', 67635), ('update/web_helper.py', 67747), ('update/steam_chat.py', 68306), ('update/sync.py', 68494), ('library/shared_library.py', 68724), ('update/icons.py', 69140), ('update/launch.py', 69602)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

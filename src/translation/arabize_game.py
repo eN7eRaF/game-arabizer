@@ -448,8 +448,8 @@ def ai_providers_ready(cfg):
 
 
 # ترتيب الانتقال حين لا يغيّره اللاعب: ما فيه حصة مجانية، ثم المدفوعة، ثم المحلية
-AI_FREE = ("gemini", "groq", "cerebras", "openrouter")
-AI_ORDER = AI_FREE + ("deepseek", "mistral", "openai", "xai", "anthropic", "ollama", "lmstudio")
+AI_FREE = ("gemini", "groq", "openrouter")
+AI_ORDER = AI_FREE + ("cerebras", "deepseek", "mistral", "openai", "xai", "anthropic", "ollama", "lmstudio")
 
 
 def _ai_rank(cfg, p):

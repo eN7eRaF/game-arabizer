@@ -6664,6 +6664,7 @@ class RefineSwitch(_RefineCase):
         self.assertEqual(APP.refine_services(cfg, "groq")[0], "groq")  # اختارها للعبة بنفسه
         self.assertEqual(APP.refine_services({"provider": "google", "keys": {}}, "deepseek"), ["deepseek"])
         self.assertNotIn("ollama", APP.refine_services(cfg, "deepseek"))
+        self.assertNotIn("cerebras", APP.AI_FREE)  # رصيد تجريبي لشهر وببطاقة منذ يوليو 2026
         self.assertEqual(APP.refine_services(dict(cfg, provider="ollama"), "openai")[-1], "ollama")
 
     def test_no_balance_moves_on_from_same_line(self):
@@ -6812,6 +6813,135 @@ class RefineSwitch(_RefineCase):
             self.run_with(dict.fromkeys(self.CFG["keys"], llm), cfg=dict(self.CFG, faithful=on))
             self.assertEqual(set(seen), set(self.CFG["keys"]))
             self.assertEqual({"Never soften" in p for p in seen.values()}, {on})
+
+
+class RefineByChat(_RefineCase):
+    """«حسّن عبر المحادثة»: اللاعب يلصق الدفعة في محادثة مجانية وينسخ الرد، بلا مفتاح ولا طلب من البرنامج."""
+
+    def setUp(self):
+        super().setUp()
+        APP.drafts_save(self.root, set())
+
+    def chat(self, **cfg):
+        return APP.ChatRefine(self.root, dict({"provider": "google"}, **cfg))
+
+    @staticmethod
+    def asked(text):
+        """ما في الدفعة: {المفتاح: النص}"""
+        return json.loads(text[text.rindex("\n{") + 1:])
+
+    def answer(self, text, change=None):
+        d = {k: "محسّن " + H.fake_arabic(v) for k, v in self.asked(text).items()}
+        d.update(change or {})
+        return d
+
+    @staticmethod
+    def shown(d):
+        return "بالتأكيد!\n```json\n" + json.dumps(d, ensure_ascii=False, indent=1) + "\n```\nهل تريد \"المزيد\"؟"
+
+    def test_reply_goes_into_the_game(self):
+        c = self.chat()
+        n = c.left()
+        t = c.prompt()
+        self.assertEqual(len(self.asked(t)), n)
+        r = c.feed(self.shown(self.answer(t)))
+        self.assertEqual((r["ok"], r["refused"], r["missing"]), (n, 0, 0))
+        self.assertTrue(c.save())
+        mem = self.memory()
+        for s in c.sent:
+            self.assertTrue(mem[s].startswith("محسّن "), mem[s])
+        self.assertEqual(c.prompt(), "")
+        self.assertEqual(self.chat().left(), 0)  # لا تُعرض من جديد بعد إغلاق النافذة
+        self.assertFalse(APP.machine_translated(dict(self.entry(), done=5, tr_provider="google"), {}))
+
+    def test_rule_and_glossary_reach_the_chat(self):
+        on, off = self.chat().prompt(), self.chat(faithful=False).prompt()
+        self.assertIn("Never soften", on)
+        self.assertIn("sexualizes a minor", on)
+        self.assertNotIn("Never soften", off)
+        self.assertIn("العالم السفلي", self.chat(notes="Hell = العالم السفلي").prompt())
+        self.assertIn("same keys", on)
+
+    def test_other_text_is_ignored(self):
+        c = self.chat()
+        t = c.prompt()
+        for x in ("", "كلمة سر نسختها", t, '{"zz-1": "شيء"}', "I'm sorry, I can't help with that."):
+            self.assertIsNone(c.feed(x), x[:30])
+        self.assertEqual(c.prompt(), t)  # الدفعة نفسها ما لم يصل ردها
+        old = self.chat()
+        old.prompt()
+        c.feed(self.shown(self.answer(t)))
+        self.assertIsNone(c.feed(self.shown(self.answer(t))), "رد دفعة سابقة قُبل مرة ثانية")
+
+    def test_broken_json_forms(self):
+        c = self.chat()
+        t = c.prompt()
+        ks = list(self.asked(t))
+        self.assertGreater(len(ks), 3)
+        reply = ('“%s”: “قال: نعم”,\n"%s": "قال لها "نعم", ثم ذهب",\n"%s": "سطر\\nثان",\n"%s": "جملة مقطو'
+                 % tuple(ks[:4]))
+        self.assertEqual(APP.chat_parse(reply, ks[0].split("-")[0]),
+                         {1: "قال: نعم", 2: 'قال لها "نعم", ثم ذهب', 3: "سطر\nثان"})
+
+    def test_missing_lines_come_back(self):
+        c = self.chat()
+        a = self.answer(c.prompt())
+        n = len(a)
+        gone = list(a)[1]
+        del a[gone]
+        self.assertEqual(c.feed(self.shown(a))["missing"], 1)
+        self.assertEqual(c.left(), 1)
+        self.assertEqual(len(self.asked(c.prompt())), 1)
+        self.assertGreater(n, 1)
+
+    def test_refusal_and_unchanged_keep_the_old_translation(self):
+        c = self.chat()
+        a = self.answer(c.prompt())
+        ks = list(a)
+        src = dict(zip(ks, c.sent))
+        a[ks[0]] = self.SORRY
+        a[ks[1]] = self.asked(c.prompt())[ks[1]]  # استثناء القاصرين: يعيدها كما هي
+        r = c.feed(self.shown(a))
+        self.assertEqual((r["ok"], r["refused"], r["same"]), (len(ks) - 2, 1, 1))
+        c.save()
+        mem = self.memory()
+        for k in ks[:2]:
+            self.assertEqual(mem[src[k]], self.before[src[k]])
+        self.assertEqual(APP.refused_load(self.root), {src[ks[0]]})
+        self.assertEqual(self.chat().left(), 0)
+
+    def test_skip_marks_refused(self):
+        c = self.chat()
+        c.prompt()
+        n = len(c.sent)
+        c.skip()
+        c.save()
+        self.assertEqual(len(APP.refused_load(self.root)), n)
+        self.assertEqual(self.memory(), self.before)
+
+    def test_manual_edit_is_kept(self):
+        mine = self.lines[0]
+        c = self.chat()
+        a = self.answer(c.prompt())
+        APP.manual_mark(self.root, {mine: "كتبتها بيدي"})
+        c.feed(self.shown(a))
+        c.save()
+        self.assertEqual(self.memory()[mine], "كتبتها بيدي")
+        c2 = self.chat()
+        self.assertNotIn(mine, c2.todo)
+
+    def test_refused_first_and_size(self):
+        APP.refused_mark(self.root, add={self.lines[-1]})
+        c = self.chat()
+        self.assertEqual(c.todo[0], self.lines[-1])
+        self.assertEqual(len(self.asked(c.prompt(2))), 2)
+
+    def test_removed_arabization_is_not_written(self):
+        c = self.chat()
+        c.feed(self.shown(self.answer(c.prompt())))
+        APP.lib_set(self.root, restored=True)
+        self.assertFalse(c.save())
+        self.assertEqual(self.memory(), self.before)
 
 
 class UnityPrefill(unittest.TestCase):

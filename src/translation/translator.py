@@ -190,7 +190,7 @@ PROVIDER_SPECS = {
                        desc="سريع جداً، وفيه حصة مجانية."),
     "cerebras":   dict(name="Cerebras", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.cerebras.ai/v1", model="gpt-oss-120b", url="https://cloud.cerebras.ai/",
-                       desc="سريع جداً، وفيه حصة مجانية يومية كبيرة."),
+                       desc="سريع جداً. رصيد تجريبي لشهر ويطلب بطاقة، ثم مدفوع حسب الاستخدام."),
     "mistral":    dict(name="Mistral", group="ذكاء اصطناعي", kind="oai", key=True,
                        base="https://api.mistral.ai/v1", model="mistral-small-latest",
                        url="https://console.mistral.ai/api-keys", desc="نماذج أوروبية جيدة وأسعار مناسبة."),
@@ -750,14 +750,18 @@ class Translator:
         self.notes = notes
         self.faithful = True  # الألفاظ بقوتها في الأصل (الإعدادات ← الترجمة)
 
-    def _prompt(self):
-        p = ("You are a professional video game localizer. Translate every string in the JSON array into natural "
+    def _prompt(self, chat=False):
+        """تعليمات النموذج. chat: للصق في محادثة («حسّن عبر المحادثة»)، كل جملة بمفتاحها."""
+        p = ("You are a professional video game localizer. Translate every string in the JSON %s into natural "
              "Modern Standard Arabic suitable for video games (menus, dialogue, items). Keep it concise for UI text. "
              "Tokens like ⟦0⟧ or ⟦G0⟧ are placeholders/tags/fixed terms: keep each one exactly, in a sensible position. "
              "The strings are consecutive lines from the same game, in order: use the neighbouring lines as context "
              "for who is speaking, gender agreement, tone and pronouns, and keep every name and term consistent. "
              + (FAITHFUL_RULE if self.faithful else "") +
-             "Do not add explanations. Return ONLY a JSON array of strings with the same length and order.")
+             "Do not add explanations. " +
+             ("Reply with ONLY one code block holding a JSON object with the same keys, one key per line."
+              if chat else "Return ONLY a JSON array of strings with the same length and order."))
+        p = p.replace("%s", "object" if chat else "array", 1)
         if self.notes.strip():
             p += "\nGame context / glossary from the user:\n" + self.notes.strip()
         return p
@@ -1025,6 +1029,10 @@ class Translator:
             return self.glossary[i][1] or self.glossary[i][0]
         return re.sub(r"⟦\s*G\s*(\d+)\s*⟧", rep, s)
 
+    def finish_tr(self, src, tr):
+        """آخر ما يمر به كل رد قبل كتابته: المسرد، والأسماء، وإصلاح الأخطاء المعروفة."""
+        return repair_translation(src, fix_latin_names(fix_name_tr(src, self._unglos(tr))))
+
     def translate(self, texts, progress=None, stop=None):
         """يعيد dict: source -> translation (للناجح فقط) وقائمة الأخطاء."""
         exact = {}
@@ -1043,7 +1051,7 @@ class Translator:
             learn_name(t.strip())
         res, errs = self._translate([t for t in texts if t not in names], progress, stop) if len(names) < len(texts) \
             else ({}, [])
-        out = {k: repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v)))) for k, v in res.items()}
+        out = {k: self.finish_tr(k, v) for k, v in res.items()}
         left = {k: unwrap_emph(k) for k, v in out.items() if tag_word_left(k, v)}
         if left and not (stop and stop.is_set()):
             # كلمة بين وسمَي تأكيد بقيت إنجليزية («<i>are</i>»): المترجم يتجاهل ما بين علامتين، فنترجم الجملة بلا الوسمين
@@ -1054,7 +1062,7 @@ class Translator:
             for k, u in left.items():
                 v2 = res2.get(u)
                 if v2 and has_arabic(v2):
-                    out[k] = repair_translation(k, fix_latin_names(fix_name_tr(k, self._unglos(v2))))
+                    out[k] = self.finish_tr(k, v2)
         out.update({k: v for k, v in names.items() if v})
         out.update(exact)
         return out, errs
