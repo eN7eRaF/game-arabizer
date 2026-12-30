@@ -1317,6 +1317,49 @@ def drive():
             yield 200
         hint_ = [f_ for f_ in w.findChildren(QtWidgets.QFrame) if f_.property("aiHint") and f_.isVisible()][0]
         assert any("حسّن الترجمة" in b_.text() for b_ in hint_.findChildren(QtWidgets.QPushButton))
+        # «عبر محادثة مجانية»: تُنسخ الدفعة، ورد المحادثة المنسوخ يصل اللعبة وحده ثم تُنسخ التي بعدها
+        state["step"] = "chat refine"
+        clip_, seen_, live_["chat_batch"] = QtWidgets.QApplication.clipboard(), [], 20
+
+        def chat_dlg_(d_):
+            d_.show()
+            t_ = clip_.text()
+            QtWidgets.QApplication.processEvents()
+            shot(d_, "chat_refine")
+            assert "Never soften" in t_, "الدفعة لم تُنسخ: " + t_[:80]
+            ask_ = json.loads(t_[t_.rindex("\n{") + 1:])
+            st_ = d_.findChild(QtWidgets.QLabel, "chatState")
+            [b_ for b_ in d_.findChildren(QtWidgets.QPushButton) if b_.text() == "ألصق الرد"][0].click()
+            assert st_.text().startswith("✘"), st_.text()  # ما زالت الدفعة نفسها في الحافظة
+            clip_.setText("```json\n" + json.dumps({k_: "سطر محسّن بالمحادثة" for k_ in ask_}, ensure_ascii=False) + "\n```")
+            QtWidgets.QApplication.processEvents()
+            shot(d_, "chat_refine_done")
+            seen_.extend([len(ask_), st_.text()])
+            return 1
+        ex0_ = QtWidgets.QDialog.exec
+        QtWidgets.QDialog.exec = chat_dlg_
+        try:
+            [b_ for b_ in hint_.findChildren(QtWidgets.QPushButton) if "محادثة" in b_.text()][0].click()
+        finally:
+            QtWidgets.QDialog.exec = ex0_
+            live_.pop("chat_batch")
+        assert seen_ and "وصل الرد" in seen_[1], seen_
+        _, pj_ = app_mod.load_project(renpy, app_mod.Callbacks(log=lambda m: None, status=lambda m: None))
+        n_ = [v_ for v_ in pj_.memory.values() if v_ == "سطر محسّن بالمحادثة"]
+        assert n_, "رد المحادثة لم يصل اللعبة"
+        assert renpy not in w.refine_paused and w.chat_root is None, "بقي تحسين اللعبة موقوفاً بعد إغلاق النافذة"
+        ok("✔ حسّن عبر المحادثة: نسخ الدفعة، وأخذ الرد من الحافظة، والحفظ في اللعبة")
+        state["step"] = "ai refine hint"
+        app_mod.lib_set(renpy, refined_with=None)
+        w.quality_start(renpy, app_mod.lib_get(renpy) or {})
+        t_end = time.time() + 15
+        while True:
+            yield 300
+            hint_ = [f_ for f_ in w.findChildren(QtWidgets.QFrame) if f_.property("aiHint") and f_.isVisible()]
+            if hint_:
+                break
+            assert time.time() < t_end, "الاقتراح لم يعد"
+        hint_ = hint_[-1]
         [b_ for b_ in hint_.findChildren(QtWidgets.QPushButton) if b_.text() == "✕"][0].click()
         assert (app_mod.lib_get(renpy) or {}).get("refine_hint_off"), "✕ لم يُحفظ"
         w.quality_start(renpy, app_mod.lib_get(renpy) or {})  # البطاقة قد تُرسم من جديد: الاقتراح لا يرجع

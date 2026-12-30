@@ -99,11 +99,9 @@ def quality_row_fill(self, f, tone, text, btns):
     hl.addWidget(label(text, "qText", True), 1)
     fv.addLayout(hl)
     if btns:
-        br = QtWidgets.QHBoxLayout()
-        br.setSpacing(8)
+        br = FlowLayout(None, 8)  # تلتف لسطر ثانٍ في النافذة الضيقة بدل أن تُقص
         for b in btns:
             br.addWidget(b)
-        br.addStretch(1)
         fv.addLayout(br)
 
 
@@ -116,6 +114,8 @@ def quality_ai_row(self, p, e, ql):
     self.quality_row_fill(f, "ai", "الترجمة الحالية آلية (%s): تترجم كل جملة وحدها فتخطئ أحياناً في المتكلم والمذكر "
                           "والمؤنث. الذكاء الاصطناعي يترجم المشهد كاملاً فتطلع الحوارات طبيعية." % prov, (
                               button("حسّن الترجمة", "pillBtn", lambda: self.ai_refine_ask(p)),
+                              button("عبر محادثة", "pillBtn", lambda: self.chat_refine_open(p),
+                                     "بلا مفتاح: تلصق النص في محادثة مثل DeepSeek وتنسخ ردها"),
                               button("✕", "pillBtn", lambda: (lib_set(p, refine_hint_off=True), f.hide()),
                                      "إخفاء هذا الاقتراح")))
     ql.addWidget(f)

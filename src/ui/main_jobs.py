@@ -74,13 +74,17 @@ def ai_refine_ask(self, p):
         box.setText("يحتاج مفتاح خدمة ذكاء اصطناعي")
         box.setInformativeText("الذكاء الاصطناعي يترجم المشهد كاملاً: يعرف المتكلم ويطابق المذكر والمؤنث "
                                "ويثبّت الأسماء، فتطلع الجمل طبيعية أكثر من Google.\n\n"
-                               "فيه خدمات بحصة مجانية يومية: Google Gemini وCerebras وGroq وOpenRouter. "
-                               "أضف مفتاح أي منها في الإعدادات (بدون تغيير خدمة الترجمة الأساسية) ثم ارجع هنا.")
+                               "فيه خدمات بحصة مجانية يومية: Google Gemini وGroq وOpenRouter. "
+                               "أضف مفتاح أي منها في الإعدادات (بدون تغيير خدمة الترجمة الأساسية) ثم ارجع هنا.\n\n"
+                               "وبلا مفتاح: الصق النص بنفسك في محادثة مجانية مثل DeepSeek وانسخ ردها.")
+        chat = box.addButton("عبر محادثة مجانية", QtWidgets.QMessageBox.ButtonRole.ActionRole)
         go = box.addButton("فتح الإعدادات", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         box.addButton("لاحقاً", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is go:
             self.show_settings("translate")
+        elif box.clickedButton() is chat:
+            self.chat_refine_open(p)
         return
     prov = provs[0]
     if len(provs) > 1:
@@ -388,7 +392,7 @@ def _game_updates_found(self, hits):
     seen = self.__dict__.setdefault("_gupd_seen", {})  # اللعبة ← التحديث الذي عولج: الفحص يتكرر كل 20 دقيقة، والبصمة لا
     changed = False                                    # تتجدد إلا بعد تعريب ناجح
     for p, r in hits:
-        if p in self.running or p == getattr(self, "job_root", None) or p in self.jq or seen.get(p) == r["newest"]:
+        if p in self.running or p in (getattr(self, "job_root", None), self.chat_root) or p in self.jq or seen.get(p) == r["newest"]:
             continue
         seen[p] = r["newest"]
         changed = True

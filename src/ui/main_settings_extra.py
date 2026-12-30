@@ -497,7 +497,7 @@ def lib_reset_view(self):
 
 
 SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "search_hist", "f95_user", "shared_gh_login",
-                 "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "win_runner", "win_runner_app", "win_proton")
+                 "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "chat_batch", "win_runner", "win_runner_app", "win_proton")
 
 
 def settings_reset_ui(self):
