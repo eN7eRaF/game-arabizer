@@ -721,6 +721,8 @@ def build_game_menu(self, p, it):
         tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.steam_verify_ui(p))
         if steam_verify_kind(it, p) == "win":
             tl.addAction("📦  إضافات اللعبة…", lambda *_: main.dlc_ui(p))
+    if os.path.isdir(p) and main.store_game_job(p):
+        tl.addAction("🩺  التحقق من ملفات اللعبة وإصلاحها…", lambda *_: main.store_verify_ui(p))
     tl.addAction("📤  إنشاء تقرير مشكلة (أرسله لي)", lambda *_: main.report_ui(p))
     if it.get("engine") == "unity" and os.path.isdir(os.path.join(p, "BepInEx")):
         tl.addAction("🔤  مربعات بدل الحروف؟ اختر الخط…", lambda *_: main.tmp_font_cycle_ui(p))

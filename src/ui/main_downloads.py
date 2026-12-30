@@ -5,6 +5,7 @@ def dl_boot(self):
     if getattr(self, "dl_ready", False):
         return
     self.dl_ready = True
+    dl_game_busy[0] = self.store_game_busy
     self.dl_active = None      # مفتاح التنزيل الجاري
     self.dl_stop_ev = None
     self.dl_cancel_after = set()
@@ -119,6 +120,10 @@ def dl_kick(self):
                                                  "title": j.get("title"), "url": j.get("url"), "path": path})
                     if root and j.get("store") == "steam":
                         lib_set(root, steamcmd=True)  # نسخة ويندوز بلا برنامج ستيم: لرسالة الحماية إن توقفت
+                    elif root and j.get("did") == "install" and j.get("os") == "windows":
+                        args = gog_launch_task(root)[1]  # وسائط حددها GOG (ألعاب DOSBox لا تبدأ إلا بها)
+                        if args:
+                            launch_set(root, "auto", args=args.replace("\\", "\\\\"))  # shlex يأكل الشرطة الواحدة
                 except Exception:  # noqa
                     root = None
         except Exception as ex:  # noqa
@@ -146,6 +151,9 @@ def dl_finished(self, key, path, msg, root):
         self.dl_patch_ready(key, path)
     elif path and j.get("update_of"):  # تحديث لعبة في المكتبة: إصدار جديد بجانب القديم
         self.game_update_installed(j["update_of"], root, j.get("ver") or "")
+    elif path and j.get("did") in ("update", "verify"):  # لعبة مثبتة: ملفاتها حُدّثت أو فُحصت في مكانها
+        self.toast("✔ " + title, (msg or "").replace("✔ ", ""))
+        self.store_files_done(j, root)
     elif path:
         self.toast("✔ " + title, msg or "")
         if root:
@@ -269,6 +277,8 @@ def dl_check_updates_ui(self, keys=None):
             self.toast("تحديثات الألعاب", ("نسخة أحدث متوفرة: " + "، ".join(n for n in names if n)) if found else
                        "كل الألعاب المحمّلة بآخر نسخة.", tone="ok" if not found else "info")
             self.dl_page_refresh(True)
+            if found and self.game_path and self.pages.currentIndex() in (4, PAGE_GAME_SETTINGS):
+                self.open_game(self.game_path)  # زر «حدّث» يظهر فيها
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
@@ -389,7 +399,7 @@ def dl_status_text(self, j):
     if st == "paused":
         # ستيم يكتب في مجلد تنزيله هو، لا في مجلد ملفات التثبيت: كان الموقوف يعرض «0 B»
         part = steamwin_staged(j["id"]) if j["store"] == "steam" and steamwin_installed() else \
-            dl_dir_done(dl_archive_dir(j["store"], j["title"]))
+            dl_dir_done(dl_archive_dir(j["store"], j["title"])) or j.get("got") or 0
         tot = j.get("size") or 0
         return "موقوف" + ("، %s من %s" % (_ltr(fmt_size(part)), _ltr(fmt_size(tot))) if tot else
                             ("، %s" % fmt_size(part) if part else ""))
@@ -466,6 +476,8 @@ def dl_row(self, j):
             act("تحديث", lambda: self.dl_update_game(key), "تحميل النسخة الأحدث وتثبيتها فوق الحالية", gold=True)
         if ok:
             act("إعادة التثبيت", lambda: self.dl_reinstall_ui(key), "من الملف المحمّل، دون تحميل", name="dlReinstall")
+        elif j.get("gog_files") and os.path.isdir(j.get("dest") or ""):
+            act("تحقق وأصلح", lambda: self.store_verify_ui(j["dest"]), "يفحص ملفات اللعبة وينزّل التالف والناقص منها وحده")
         else:
             act("تحميل من جديد", lambda: self.dl_resume(key))
         if os.path.isdir(j.get("dest") or ""):

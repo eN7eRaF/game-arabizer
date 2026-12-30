@@ -1536,6 +1536,79 @@ def drive():
         w.go(0)
         ok("✔ العمليات: النسبة والمراحل وآخر الجمل والسجل، والرسائل القصيرة عائمة")
 
+        state["step"] = "gog game files"  # لعبة GOG مثبتة بالملفات: تنبيه النسخة الأحدث، والتحديث، والفحص. بلا إنترنت
+        _gr = {n_: getattr(app_mod, n_) for n_ in ("gog_files_run", "gog_latest_ver", "store_account")}
+        _q1, _upds, _gf0 = QtWidgets.QMessageBox.question, [], w._game_updates_found
+        _gd1 = os.path.join(app_mod.store_games_dir("gog"), "Smoke GOG")
+        os.makedirs(_gd1, exist_ok=True)
+        with open(os.path.join(_gd1, "index.html"), "w") as _f:
+            _f.write("<html></html>")
+        app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else _gr["store_account"](k_)
+        app_mod.gog_latest_ver = lambda j_: "build:2|"
+
+        def _run(j_, stop, progress=None, log=print, say=None):
+            say("يتحقق من الملفات 40٪")
+            progress(5, 10)
+            time.sleep(0.3)
+            _v = bool(j_.get("verify"))
+            return _gd1, "أُصلح ملفان." if _v else "✔ حُدّثت اللعبة.", {
+                "installed_ver": "build:2|", "gog_files": True, "ver_name": "1.2", "verify": None, "update_ver": None,
+                "did": "verify" if _v else "update", "changed": 2}
+        app_mod.gog_files_run = _run
+        app_mod.dl_save({"gog:77": {"key": "gog:77", "store": "gog", "id": "77", "title": "Smoke GOG", "dest": _gd1, "status": "done",
+                                    "files": [], "t": time.time(), "installed_ver": "build:1|", "gog_files": True, "ver_name": "1.1"}})
+        app_mod.lib_add_discovered({"name": "Smoke GOG", "path": _gd1, "engine": "custom", "label": "", "source": "GOG"})
+        app_mod.lib_set(_gd1, done=5, total=5)
+        w._game_updates_found = lambda hits: _upds.extend(h_[0] for h_ in hits)
+        QtWidgets.QMessageBox.question = lambda *a_, **k_: QtWidgets.QMessageBox.StandardButton.Yes
+        try:
+            w.open_game(_gd1)
+            yield 200
+            _btn = lambda: next((b_ for b_ in w.findChildren(QtWidgets.QPushButton)  # noqa: E731
+                                 if b_.accessibleName() == "storeUpdateBtn" and b_.isVisible()), None)
+            assert _btn() is None, "تنبيه تحديث بلا تحديث"
+            w.store_updates_bg()
+            yield from until(lambda: app_mod.dl_load()["gog:77"].get("update_ver"))
+            w.open_game(_gd1)
+            yield from until(lambda: _btn() is not None)
+            assert _btn().text() == "حدّث", _btn().text()
+            shot(w, "gog-game-update")
+            _btn().click()
+            yield from until(lambda: app_mod.dl_load()["gog:77"].get("installed_ver") == "build:2|" and not w.dl_active)
+            yield from until(lambda: _upds)
+            assert _upds == [_gd1] and not app_mod.dl_load()["gog:77"].get("update_ver"), _upds
+            assert not (app_mod.lib_get(_gd1) or {}).get("dl_fresh"), "لعبة محدّثة ظهرت كأنها جديدة"
+            yield from until(lambda: _btn() is None)
+            assert _btn() is None
+
+            class _Alive:
+                pid = 1
+
+                def poll(self):
+                    return None
+            w.sessions[_gd1] = app_mod.GameSession(_gd1, proc=_Alive(), t0=time.time())  # تعمل: لا تُستبدل ملفاتها
+            assert "تعمل الآن" in app_mod.dl_game_busy[0](_gd1) and app_mod.dl_game_busy[0](_gd1 + "x") is None
+            w.sessions.pop(_gd1, None)
+            w.store_verify_ui(_gd1)
+            yield from until(lambda: len(_upds) == 2 and not w.dl_active)
+            assert len(_upds) == 2 and app_mod.dl_load()["gog:77"]["did"] == "verify", app_mod.dl_load()["gog:77"]
+            w.open_game_settings(_gd1, "run")
+            yield 300
+            shot(w, "gog-game-settings")
+            w.go(app_mod.PAGE_DOWNLOADS)
+            w.dl_page_refresh(True)
+            yield 200
+            _t = [b_.text() for b_ in w.dl_rows[("dl", "gog:77")].findChildren(QtWidgets.QPushButton)]
+            assert "تحقق وأصلح" in _t, _t
+        finally:
+            for n_, f_ in _gr.items():
+                setattr(app_mod, n_, f_)
+            QtWidgets.QMessageBox.question = _q1
+            w._game_updates_found = _gf0
+            app_mod.lib_remove(_gd1)
+            w.dl_forget("gog:77")
+        ok("✔ لعبة GOG بالملفات: تنبيه النسخة الأحدث، والتحديث، والفحص، وإعادة التعريب بعدهما")
+
         state["step"] = "downloads manager"  # قسم التنزيلات: إيقاف/استئناف/إعادة تثبيت من الملف المحمّل
         import zipfile as _zf
         _src = os.path.join(os.path.expanduser("~"), "dl_src.zip")

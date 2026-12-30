@@ -594,6 +594,9 @@ def find_launch(entry):
         if rp:
             return {"kind": "renpy_sdk", "target": rp[0], "ver": rp[1],
                     "exe": max(exes, key=lambda p: _exe_score(p, root))}
+    gt = gog_launch_task(root)[0] if entry.get("source") == "GOG" else None  # كما حدده GOG: قد يكون داخل مجلد (DOSBOX)
+    if gt:
+        return {"kind": "win", "target": gt}
     if exes:
         return {"kind": "win", "target": max(exes, key=lambda p: _exe_score(p, root))}
     return None
