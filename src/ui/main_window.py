@@ -33,6 +33,7 @@ class Main(QtWidgets.QMainWindow):
         self.job_from_queue = False
         self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
         self.refine_paused = set()
+        self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
         self.refine_info = None
         self.job_root, self.job_stage, self.job_prog, self.job_status = None, 0, (0, 0), ""
         self.job_total = 0        # نصوص اللعبة الجارية (تُعرف عند بدء الترجمة)

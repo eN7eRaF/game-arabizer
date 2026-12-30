@@ -18,7 +18,7 @@ class TextModel(QtCore.QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self.rows, self.mem, self._tok = [], {}, {}
-        self.mem0, self.manual, self.flagged, self.terms = {}, {}, set(), set()
+        self.mem0, self.manual, self.flagged, self.refused, self.terms = {}, {}, set(), set(), set()
 
     def load(self, rows, mem):
         self.beginResetModel()
@@ -42,7 +42,7 @@ class TextModel(QtCore.QAbstractTableModel):
         return s in self.manual or (self.mem.get(s) or "") != (self.mem0.get(s) or "")
 
     def needs_look(self, s):
-        return s in self.flagged or self.state(s) == 2
+        return s in self.flagged or s in self.refused or self.state(s) == 2
 
     def badge(self, s):
         """(النص، اللون): سبب واحد لكل صف، الأهم أولاً. الجملة العادية بلا شارة."""
@@ -50,6 +50,8 @@ class TextModel(QtCore.QAbstractTableModel):
             return "أبلغت عنها", "warn"
         if self.state(s) == 2:
             return "تحتاج نظرة", "muted"
+        if s in self.refused:  # بقيت بترجمتها السابقة، وقد تكون مخففة
+            return AI_REFUSED, "warn"
         if self.state(s) == 0:
             return "لم تُترجم", "faint"
         if self.is_edited(s):

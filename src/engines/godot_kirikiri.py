@@ -830,7 +830,7 @@ def forget_translations(root):
             paths += [_game_cache_path(g), os.path.join(g, "arabizer_ar.json")]
     except Exception:  # noqa
         pass
-    paths.append(_draft_path(root))
+    paths += [_draft_path(root), refused_path(root)]
     for p in dict.fromkeys(paths):
         try:
             if os.path.isfile(p):

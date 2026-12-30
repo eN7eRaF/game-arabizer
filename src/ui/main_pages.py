@@ -54,7 +54,7 @@ def build_editor(self):
         b.clicked.connect(lambda *_, k=k: self.ed_filter(k))
         tabs.addWidget(b)
         self.ed_tabs[k] = b
-    self.ed_tabs["look"].setToolTip("وسوم أو رموز ناقصة في الترجمة، وما أبلغت عنه بـ F8 داخل اللعبة")
+    self.ed_tabs["look"].setToolTip("وسوم أو رموز ناقصة في الترجمة، وما رفضه الذكاء الاصطناعي، وما أبلغت عنه بـ F8 داخل اللعبة")
     tb.addLayout(tabs)
     tb.addStretch(1)
     self.ed_retr = button("", "pillBtn", self.ed_retranslate)

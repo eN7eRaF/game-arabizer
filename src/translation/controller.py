@@ -90,8 +90,10 @@ def refine_enabled(root):
 def make_live_translator(cfg, root=None):
     """للترجمة أثناء اللعب: النماذج المحلية بطيئة جداً، فنستخدم خدمة سريعة إلا إذا اختار المستخدم غير ذلك."""
     if is_ai_provider(cfg.get("provider")) and cfg.get("live_fast", True):
-        return Translator(cfg.get("live_fast_provider", "google"), source_lang=(cfg.get("source_lang") or "auto"),
-                          glossary=list(cfg.get("glossary") or []) + names_glossary(root), expand=actor_words(root))
+        t = Translator(cfg.get("live_fast_provider", "google"), source_lang=(cfg.get("source_lang") or "auto"),
+                       glossary=list(cfg.get("glossary") or []) + names_glossary(root), expand=actor_words(root))
+        t.faithful = cfg.get("faithful", True) is not False
+        return t
     return make_translator(cfg, root)
 
 
@@ -525,6 +527,30 @@ def known_ui(s):
     return s[:len(s) - len(s.lstrip())] + v + s[len(s.rstrip()):]
 
 
+# ---------------- جمل رفضها النموذج: تبقى ترجمتها السابقة وتظهر في «مراجعة الترجمة» ----------------
+def refused_path(root):
+    import hashlib
+    return os.path.join(CACHE_DIR, "refused", hashlib.md5(os.path.abspath(root).encode("utf-8")).hexdigest()[:12] + ".json")
+
+
+def refused_load(root):
+    try:
+        return set(json.load(open(refused_path(root), encoding="utf-8")))
+    except Exception:  # noqa
+        return set()
+
+
+def refused_mark(root, add=(), drop=()):
+    """يضيف ما رفضه النموذج ويزيل ما تُرجم بعدها أو صحّحه اللاعب."""
+    cur = refused_load(root)
+    new = (cur - set(drop)) | set(add)
+    if new == cur:
+        return
+    p = refused_path(root)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    _write_text(p, json.dumps(sorted(new), ensure_ascii=False))
+
+
 def translate_project(proj, cfg, cb, todo=None, draft_root=None):
     _mine = manual_load(draft_root) if draft_root else {}
     for _s in list(proj.sources()):  # العبارات الشائعة بترجمتها الصحيحة دائماً (وتصحيح أي ترجمة خاطئة سابقة)
@@ -894,7 +920,8 @@ def _memory_files(root):
 def names_apply(root, old=None):
     """يطبّق أسماء الشخصيات الحالية على كل الترجمات المحفوظة دون ترجمة جديدة:
     الكتابة العربية القديمة للاسم تُستبدل بالجديدة، والاسم الذي بقي بالإنجليزي في الترجمة يُكتب بالعربي.
-    يعيد عدد الترجمات التي تغيّرت."""
+    يعيد عدد الترجمات التي تغيّرت. ما كتبه اللاعب بيده لا يتغيّر."""
+    mine = manual_load(root)
     pairs = [(a, b) for a, b in ((x[0], x[1]) for x in names_load(root)) if a and b]
     old = names_applied(root) if old is None else old
     old = old or {}
@@ -915,7 +942,7 @@ def names_apply(root, old=None):
             continue
         n = 0
         for src, tr in list(mem.items()):
-            if not isinstance(tr, str) or not tr:
+            if not isinstance(tr, str) or not tr or src in mine:
                 continue
             new = tr
             for rx_en, rx_old, ar in rules:

@@ -110,7 +110,8 @@ def ai_refine_ask(self, p):
 
 def _refine_sources(self, p):
     info, proj = load_project(p, Callbacks(log=lambda m: None, status=lambda m: None))
-    return [s for s in dict.fromkeys(proj.sources()) if proj.memory.get(s)]
+    mine = manual_load(p)  # ما كتبه اللاعب بيده لا يُحسَّن
+    return [s for s in dict.fromkeys(proj.sources()) if proj.memory.get(s) and s not in mine]
 
 
 def ai_refine_start(self, p, prov, srcs=None):
@@ -124,7 +125,8 @@ def ai_refine_start(self, p, prov, srcs=None):
         return False
     lib_set(p, refine_hint_off=None)
     drafts_save(p, drafts_load(p) | set(srcs))
-    lib_set(p, refine_provider=prov, refine_on=True)
+    lib_set(p, refine_provider=prov, refine_on=True, refine_halt=None)
+    self.refine_wait.pop(p, None)
     if p != self.refine_root:
         if p in self.refine_queue:
             self.refine_queue.remove(p)

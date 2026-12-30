@@ -476,9 +476,35 @@ def resume_refines(self):
             continue
         if not fast_first_enabled(cfg) and not e.get("refine_provider"):
             continue
+        if time.time() < self.refine_wait.get(r, 0) or (e.get("refine_halt") or {}).get("kind") == "refused":
+            continue  # توقف التحسين (رصيد، مفتاح، …): «أكمل» في صفحة اللعبة يعيده الآن، وفتح البرنامج يجرّب مرة
         if r and os.path.exists(r) and drafts_load(r) and r not in self.refine_queue and r != self.refine_root:
             self.refine_queue.append(r)
     self._next_refine()
+
+def refine_continue(self, p):
+    """«أكمل» في صفحة اللعبة بعد توقف التحسين (شحن الرصيد، أصلح المفتاح، عاد الاتصال)."""
+    self.refine_wait.pop(p, None)
+    lib_set(p, refine_halt=None)
+    if p != self.refine_root and p not in self.refine_queue:
+        self.refine_queue.insert(0, p)
+    self._next_refine()
+    self.quality_start(p, lib_get(p) or {})
+
+def refine_halted(self, root, name):
+    """توقفت خدمة الذكاء الاصطناعي: رسالة واحدة بالسبب، والباقي في الانتظار. يعيد True إن توقفت."""
+    e = lib_get(root) or {}
+    why = refine_halt_text(e)
+    if not why:
+        return False
+    long = e["refine_halt"].get("kind") in ("balance", "key", "refused")
+    self.refine_wait[root] = time.time() + (86400 if long else 600)
+    self.toast(why, "بقي %s بترجمة Google في «%s». تكمله من صفحة اللعبة."
+               % (ar_n(len(drafts_load(root)), "نص واحد", "نصان", "نصوص", "نصاً"), name), "warn",
+               [("صفحة اللعبة", lambda r=root: self.open_game(r))], 15000)
+    if getattr(self, "gp", None) and self.gp.get("root") == root:
+        self.quality_start(root, e)
+    return True
 
 def pause_refine(self):
     if self.refine_root:
@@ -522,6 +548,8 @@ def _next_refine(self):
             self.ops_refresh()
             if err:
                 self.statusBar().showMessage("تعذر تحسين ترجمة %s: %s" % (name, friendly_error(err)), 10000)
+            elif not stop.is_set() and self.refine_halted(root, name):
+                pass
             elif n and not stop.is_set():
                 self.ops_done.insert(0, (root, "تحسين", "✔ حُسّن %d نص %s" % (n, how), time.time()))
                 self.statusBar().showMessage("✔ حُسّنت ترجمة %s %s (%d نص). أعد تشغيل اللعبة لترى التحسين." % (name, how, n), 15000)

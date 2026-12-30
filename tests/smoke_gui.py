@@ -973,6 +973,18 @@ def drive():
         w.ed_filter("all")
         yield 200
         shot(w, "review")
+        app_mod.refused_mark(rpgm, add=["Go now"])  # رفضها النموذج: تظهر في «تحتاج نظرة» حتى يراجعها اللاعب
+        w.dirty = False
+        w.load_into_editor({"root": rpgm, "engine": "custom"}, pr_)
+        yield 200
+        assert w.model.badge("Go now")[0] == "رفضها النموذج" and w.ed_tabs["look"].n == "1"
+        w.ed_tabs["look"].click()
+        yield 100
+        shot(w, "review_refused")
+        w.detail_save()
+        yield 100
+        assert w.ed_tabs["look"].n == "0" and not app_mod.refused_load(rpgm)
+        w.ed_filter("all")
         w.dirty = False
         w.gloss.setRowCount(0)
         w.save_gloss()
@@ -1235,6 +1247,47 @@ def drive():
         assert not app_mod.orig_mode_on(renpy) and os.path.isfile(zz_), "التعريب لم يرجع"
         assert w.game_ar_btn.isChecked()
         ok("✔ «العب بدون تعريب»: الأصل يرجع والتعريب يرجع كما كان")
+
+        state["step"] = "ai refine halted"  # نفد الرصيد: سبب وزر «أكمل» في صفحة اللعبة، والباقي في الانتظار
+        old_llm_ = app_mod.Translator._llm
+
+        def no_money_(self_, masked_):
+            raise RuntimeError("HTTP Error 402: Payment Required")
+        app_mod.Translator._llm = no_money_
+        try:
+            assert w.ai_refine_start(renpy, "deepseek")
+            t_end = time.time() + 30
+            while not (app_mod.lib_get(renpy) or {}).get("refine_halt") or w.refine_root:
+                assert time.time() < t_end, "التحسين لم يتوقف عند نفاد الرصيد"
+                yield 200
+        finally:
+            app_mod.Translator._llm = old_llm_
+        assert app_mod.drafts_load(renpy) and not (app_mod.lib_get(renpy) or {}).get("refined_with")
+        w.resume_refines()
+        assert not w.refine_root, "أعاد المحاولة وحده فوراً بلا رصيد"
+
+        def more_btn_():
+            out_ = []
+            for b_ in w.findChildren(QtWidgets.QPushButton):
+                try:
+                    if b_.text().strip() == "أكمل" and b_.isVisible():
+                        out_.append(b_)
+                except RuntimeError:
+                    pass
+            return out_
+        t_end = time.time() + 15
+        while not more_btn_():
+            assert time.time() < t_end, "زر «أكمل» لم يظهر بعد توقف التحسين"
+            yield 200
+        shot(w, "refine_halted")
+        more_btn_()[0].click()
+        t_end = time.time() + 30
+        while app_mod.drafts_load(renpy) or w.refine_root:
+            assert time.time() < t_end, "«أكمل» لم يكمل التحسين"
+            yield 200
+        assert (app_mod.lib_get(renpy) or {}).get("refined_with") == "deepseek"
+        assert not (app_mod.lib_get(renpy) or {}).get("refine_halt")
+        ok("✔ نفاد رصيد الذكاء الاصطناعي: السبب في صفحة اللعبة، و«أكمل» يكمل من حيث توقف")
 
         state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
         assert app_mod.machine_translated(dict(done=5, tr_provider="google"), {"provider": "google"})
