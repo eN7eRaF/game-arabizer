@@ -217,7 +217,7 @@ class Main(QtWidgets.QMainWindow):
         self.tr_tabs = self.build_tr_tabs()  # تبويبات قسم «الترجمة» فوق صفحاته الثلاث
         self.tr_tabs.hide()
         cv_.addWidget(self.tr_tabs)
-        self.shop_bar_top = self.build_shop_switch()  # المتاجر و«ألعابي» فوق صفحتي قسم «المتاجر»
+        self.shop_bar_top = self.build_shop_switch()  # التبديل بين المتاجر فوق صفحة «المتاجر»
         self.shop_bar_top.hide()
         cv_.addWidget(self.shop_bar_top)
         cv_.addWidget(self.pages, 1)
@@ -273,18 +273,18 @@ class Main(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(5000, self.adopt_sessions)  # ألعاب ستيم/GameHub ما زالت تعمل من قبل فتح البرنامج
         QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
+        self.build_stores_state()
         self.pages.addWidget(self.build_home())
         self.pages.addWidget(self.build_editor())
         self.pages.addWidget(self.build_glossary())
         self.pages.addWidget(self.build_settings())
         self.pages.addWidget(self.build_game_page())
         self.pages.addWidget(self.build_ops_page())
-        self.pages.addWidget(self.build_stores_page())
+        self.pages.addWidget(self.build_game_settings_page())  # PAGE_GAME_SETTINGS
         self.pages.addWidget(self.build_shop_page())
         self.pages.addWidget(self.build_shop_game())
         self.pages.addWidget(self.build_downloads_page())  # PAGE_DOWNLOADS
         self.pages.addWidget(self.build_screen_page())  # PAGE_SCREEN
-        self.pages.addWidget(self.build_game_settings_page())  # PAGE_GAME_SETTINGS
 
         self.icons_sync()
 

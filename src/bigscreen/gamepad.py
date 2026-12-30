@@ -826,14 +826,13 @@ class PadNav(QtCore.QObject):
             return self.main.shop_list
         if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
             return self.main.shop_go
-        if self.main.pages.currentIndex() == 6 and self.main.stores_host.isVisible() and self.main.stores_list.count():
-            cards = self.main.stores_ready.cards if self.main.stores_ready_box.isVisible() else []
-            return cards[0].go_b if cards else self.main.stores_list  # المنصات: «عرّب» الأولى، وإلا الألعاب
+        if self.main.pages.currentIndex() == 0 and self.main.owned_host.isVisible() and self.main.owned_list.count():
+            return self.main.owned_list
         # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
         return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
     def _list_step(self, lw, dx, dy):
-        """داخل شبكة قائمة (ألعابي في المنصات): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
+        """داخل شبكة قائمة (ألعاب غير مثبتة، أو متجر): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
         (يعمل مع العربية من اليمين لليسار)، وعند الحافة يخرج التحديد من الشبكة."""
         if lw.count() == 0:
             return False

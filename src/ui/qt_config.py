@@ -457,16 +457,10 @@ def qss(theme, accent=None):
     QLabel#contTitle { font-size: 26px; font-weight: 600; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
     QLabel#contPct[full="true"] { color: %(ok)s; }
-    QFrame#acctCell { background: transparent; border: none; border-right: 1px solid %(border)s; }
-    QFrame#acctCell[first="true"] { border-right: 1px solid transparent; }
     QLabel#acctName { font-size: 16px; font-weight: 500; }
     QLabel#acctSub { font-size: 13px; color: %(muted)s; }
     QLabel#acctSub[tone="ok"] { color: %(ok)s; }
     QLabel#acctSub[tone="accent"] { color: %(accent)s; }
-    QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
-    QPushButton#acctState[tone="ok"] { color: %(ok)s; }
-    QPushButton#acctState[tone="warn"] { color: %(warn)s; }
-    QPushButton#acctState[tone="accent"] { color: %(accent)s; }
     QFrame#platformCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QPushButton#cardIcon { border: none; padding: 6px; border-radius: 8px; }
     QPushButton#cardSid { border: none; padding: 0; min-width: 0; text-align: right; color: %(muted)s; font-size: 12px; }

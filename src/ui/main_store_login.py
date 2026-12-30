@@ -201,7 +201,7 @@ def store_login(self, kind, then=None, swap=False):
     def done(acc, n):
         hidden = not d.isVisible()  # اختار «أكمل في الخلفية»: إشعار بدل نافذة تقاطعه
         title = "اتصل حساب " + (acc.get("name") or nm)
-        sub = "لم تصل قائمة ألعابك الآن. حدّثها بعد قليل من «ألعابي»." if n is None else \
+        sub = "لم تصل قائمة ألعابك الآن. اضغط «حدّث القوائم» في المكتبة بعد قليل." if n is None else \
             ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") + " في حسابك."
         self.acct_info[kind] = ("ok", acc.get("name"))
         self.accounts_after_link()
@@ -211,7 +211,7 @@ def store_login(self, kind, then=None, swap=False):
             if then:
                 then()
             return
-        show("done", "check", "ok", title, sub, None, ("اعرض ألعابي", lambda: (close(), self.stores_open(kind))))
+        show("done", "check", "ok", title, sub, None, ("اعرض ألعابه", lambda: (close(), self.stores_open(kind))))
         QtCore.QTimer.singleShot(8000, lambda: s.get("closed") or close())
 
     def fail(err):

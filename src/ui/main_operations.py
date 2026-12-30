@@ -843,8 +843,7 @@ def uninstall_ui(self, p):
         else:
             self.toast("أُزيلت «%s» من المكتبة" % name, "ملفات اللعبة باقية في مكانها.")
         self.refresh_library()
-        if getattr(self, "stores_list", None) is not None:
-            self.stores_populate()
+        self.stores_populate()
 
     def job():  # إغلاق ستيم ونقل لعبة كبيرة إلى قرص آخر قد يطولان: لا تتجمد النافذة
         try:

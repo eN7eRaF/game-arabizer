@@ -919,26 +919,6 @@ def drive():
         t_ = next(iter(w.tiles.values()))
         assert abs(t_.art.height() - t_.art.width() * 1.5) <= 1, "الغلاف ليس 2:3: %s" % t_.art.size()
         ok("✔ المكتبة: تبويبات المصدر، واختيار الحالة، والترتيب، وأغلفة 2:3")
-        # لوحة الفلاتر الزجاجية (صفحة المنصات)
-        w.go(6)
-        yield 300
-        w.stores_filter_btn.click()
-        yield 300
-        gl = w._glass
-        assert gl is not None and gl.isVisible() and gl.bg is not None, "لوحة الفلترة لم تظهر"
-        assert gl.bg.width() == gl.width() and abs(gl.bg.devicePixelRatio() - 1.0) < 0.01, "خلفية اللوحة بحجم خاطئ"
-        for _cb, _i, c_ in gl.chips:  # فحص 5.79: الشرائح كانت تخرج تحت حدود اللوحة
-            r_ = QtCore.QRect(c_.mapTo(gl, QtCore.QPoint(0, 0)), c_.size())
-            assert gl.rect().contains(r_), "شريحة «%s» خارج اللوحة" % c_.text()
-        [c for cb, i, c in gl.chips if c.text() == "المعرّبة"][0].click()
-        yield 200
-        assert "المعرّبة" in w.stores_filter_btn.text(), w.stores_filter_btn.text()
-        gl.reset()
-        gl.close_panel()
-        w._glass = None
-        w.go(0)
-        yield 200
-        ok("✔ الشريط الجانبي يتمدد بالأسماء، ولوحة الفلترة الزجاجية تعمل")
         # الحالات الفارغة: بحث بلا نتائج ← «اعرض كل الألعاب»
         w.lib_search.setText("zzzz-لا-توجد")
         yield 700
@@ -2322,13 +2302,11 @@ def drive():
         w.accounts_side_update()
         yield 200
         assert not w.shop_seg.btns["f95"].isHidden(), "متجر F95zone مفقود من الشريط بعد الدخول"
-        assert not w.acct_ui["f95"]["card"].isHidden(), "بطاقة F95zone (وزر المتجر) مخفية بعد الدخول"
         if not _had:
             _c.pop("f95_cookie", None)
             app_mod.save_cfg(_c)
             w.accounts_side_update()
             yield 100
-            assert w.acct_ui["f95"]["card"].isHidden(), "بطاقة F95zone ظاهرة بلا دخول"
             assert w.shop_seg.btns["f95"].isHidden(), "متجر F95zone في الشريط بلا دخول"
         assert app_mod.load_cfg  # noqa
         _wp = w.f95_game_title({"id": "1", "title": "Ren'Py - Completed - My Game [v1.2] [Dev] | F95zone"})
@@ -2437,9 +2415,7 @@ def drive():
             w.navs[w.nav_page.index(7)].click()
             yield 200
             assert w.pages.currentIndex() == 7 and w.shop == "f95" and w.shop_list.count() == 1 and w.shop_seg.btns["f95"].isChecked()
-            w.shop_seg.btns["mine"].click()
-            yield 200
-            assert w.pages.currentIndex() == 6 and w.shop_bar_top.isVisible() and w.navs[w.nav_page.index(7)].isChecked()
+            assert set(w.shop_seg.btns) == set(app_mod.SHOP_KINDS) and w.shop_bar_top.isVisible(), "في شريط المتاجر غير المتاجر"
             w.shop_seg.btns["itch"].click()
             yield 400
             assert w.shop_front_box.isVisible() and not w.shop_host.isVisible() and w.shop_seg.btns["itch"].isChecked() and app_mod.load_cfg()["shop_last"] == "itch"
@@ -3403,30 +3379,24 @@ def drive():
         app_mod.stores_save({})
         w.stores_open("all")
         yield 400
-        assert w.stores_empty.isVisible(), "حالة «اربط حساباتك» لم تظهر بلا حسابات"
-        w.go(0)  # الرجوع للمكتبة: فتح الصفحة من جديد بعد ربط الحساب يعرض ألعابه
-        yield 300
-        # ألعابي في المنصات: حساب Steam محفوظ وقائمة ألعاب محفوظة (بلا إنترنت)، ولعبة مثبتة من المكتبة
+        assert w.pages.currentIndex() == 0 and w.lib_filter == "all", "بلا حسابات: المكتبة كما هي"
+        # ألعاب الحسابات: حساب Steam محفوظ وقائمة ألعاب محفوظة (بلا إنترنت)، ولعبة مثبتة من المكتبة
         app_mod.stores_save({"steam": {"id": "76561198000000002", "name": "Tester", "key": ""}})
         with open(app_mod._owned_cache("steam"), "w", encoding="utf-8") as f:
             json.dump([{"key": "steam:999001", "store": "steam", "id": "999001", "title": "Not Installed Game", "image": ""}], f)
         w.stores_open("steam")
         yield 500
-        assert w.pages.currentIndex() == 6, "صفحة «ألعابي في المنصات» لم تُفتح"
-        assert w.stores_chips["steam"].isChecked() and w.stores_chips["steam"].n == "1", "تبويب المنصة وعدد ألعابها"
-        assert not w.stores_empty.isVisible() and w.acct_strip.isVisible()
-        shot(w, "shop_mine")
-        assert w.stores_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.stores_list.count()
+        assert w.pages.currentIndex() == 0 and w.lib_filter == "not" and w.owned_host.isVisible(), "«غير مثبتة» لم تُفتح"
+        assert w.source_tabs["Steam"].isChecked() and w.owned_filter.isVisible() and w.owned_rb.isVisible(), "تبويب المتجر أو الأدوات"
+        assert w.owned_list.count() == 1, "ألعاب المنصة لم تظهر: %d" % w.owned_list.count()
         g_ = w.stores_games["steam:999001"]
-        assert not w.stores_list.dele.cover(g_, 160, 240).isNull(), "لعبة بلا صورة بلا غلاف بديل"
+        assert not w.owned_list.dele.cover(g_, 160, 240).isNull(), "لعبة بلا صورة بلا غلاف بديل"
         assert w.stores_status(g_)[0] == "غير مثبتة", w.stores_status(g_)
-        r_ = w.stores_list.visualRect(w.stores_list.model().index(0, 0))
-        a_ = w.stores_list.dele.art_rect(r_)
-        assert abs(a_.height() - a_.width() * 1.5) <= 1 and w.stores_host.rect().right() - w.stores_list.mapTo(
-            w.stores_host, a_.topRight()).x() in (0, 1), "الغلاف ليس 2:3 أو ليس على حافة الصفحة"
-        w.stores_list.setCurrentRow(0)
-        yield 100
-        assert "Steam" in w.stores_action_text(w.stores_game()), "زر التثبيت لم يظهر"
+        r_ = w.owned_list.visualRect(w.owned_list.model().index(0, 0))
+        a_ = w.owned_list.dele.art_rect(r_)
+        assert abs(a_.height() - a_.width() * 1.5) <= 1 and w.owned_host.rect().right() - w.owned_list.mapTo(
+            w.owned_host, a_.topRight()).x() in (0, 1), "الغلاف ليس 2:3 أو ليس على حافة الصفحة"
+        assert "Steam" in w.stores_action_text(g_), "زر التثبيت لم يظهر"
         # الماك: لعبة ستيم بلا نسخة ماك ← «حمّل نسخة ويندوز» بـ SteamCMD (لا رابط ستيم الذي يرفضها)
         _plat, _gw = app_mod.sys.platform, dict(g_)
         app_mod.sys.platform = "darwin"
@@ -3709,51 +3679,88 @@ def drive():
             assert _r2 is True and _step2["n"] == 2, ("معالج QR لم يكتمل", _step2)
             assert ("76561198138123739", "agent") in _links, _links
             ok("✔ دخول ستيم برمز QR: بلا كلمة مرور، ثم ستيم لويندوز")
-        w.stores_search.setText("zzz")
-        yield 100
-        assert w.stores_list.count() == 0, "البحث في ألعاب المنصات لا يعمل"
-        w.stores_search.setText("")
-        w.stores_os.setCurrentIndex(w.stores_os.findData("mac"))  # فلتر النظام: اللعبة بلا نظام معروف تختفي
-        yield 100
-        assert w.stores_list.count() == 0, "فلتر النظام لا يعمل"
-        w.stores_os.setCurrentIndex(0)
-        yield 100
-        assert w.stores_list.count() == 1
-        w.accounts_side_update()
-        assert w.acct_ui["steam"]["card"].isVisible() and "Tester" in w.acct_ui["steam"]["name"].text(), "حساب Steam لم يظهر"
-        _c = app_mod.load_cfg()
-        _keep = _c.get("f95_cookie")
-        _c["f95_cookie"] = "xf_user=test"
-        app_mod.save_cfg(_c)
-        w.accounts_side_update()
-        ws_ = [u_["card"].width() for u_ in w.acct_ui.values() if u_["card"].isVisible()]
-        assert len(ws_) >= 2 and max(ws_) - min(ws_) <= 1, "أعمدة الحسابات غير متساوية: %s" % ws_
-        _c["f95_cookie"] = _keep
-        app_mod.save_cfg(_c)
-        w.accounts_side_update()
-        # مثبتة ولم تُعرّب: تظهر في القسم الأول بزر «عرّب»، وتختفي من «غير مثبتة»
-        app_mod.lib_set(renpy)
-        _im = app_mod.store_installed_map
-        app_mod.store_installed_map = lambda: {"steam:999001": "/nowhere/game"}
-        w.stores_populate()
+        # النظام: لوحة زجاجية، واللعبة بلا نظام معروف تختفي
+        w.stores_populate()  # العناصر من جديد: التجارب أعلاه غيّرت أنظمتها
+        w.owned_filter.click()
+        yield 300
+        gl = w._glass
+        assert gl is not None and gl.isVisible() and gl.bg is not None, "لوحة الفلترة لم تظهر"
+        assert gl.bg.width() == gl.width() and abs(gl.bg.devicePixelRatio() - 1.0) < 0.01, "خلفية اللوحة بحجم خاطئ"
+        for _cb, _i, c_ in gl.chips:  # فحص 5.79: الشرائح كانت تخرج تحت حدود اللوحة
+            r_ = QtCore.QRect(c_.mapTo(gl, QtCore.QPoint(0, 0)), c_.size())
+            assert gl.rect().contains(r_), "شريحة «%s» خارج اللوحة" % c_.text()
+        shot(w, "library-owned-filter")
+        [c for cb, i, c in gl.chips if c.text() == "macOS"][0].click()
+        yield 300
+        assert "macOS" in w.owned_filter.text() and w.owned_list.count() == 0 and "النظام" in w.lib_count.text(), w.lib_count.text()
+        gl.reset()
+        gl.close_panel()
+        w._glass = None
+        _sz = w.size()  # أضيق نافذة وأطول اسم نظام: الأزرار كلها داخل الصفحة
+        w.resize(w.minimumSize())
+        w.owned_os.setCurrentIndex(w.owned_os.findData("deck"))
+        yield 400
+        shot(w, "library-owned-narrow")
+        _vp = w.lib_scroll.viewport()
+        for b_ in (w.lib_seg, w.owned_filter, w.owned_rb, w.lib_more):
+            assert _vp.rect().adjusted(-1, -9999, 1, 9999).contains(QtCore.QRect(b_.mapTo(_vp, QtCore.QPoint(0, 0)), b_.size())), \
+                "«%s» خارج الصفحة في النافذة الضيقة" % (b_.accessibleName() or b_.objectName())
+        w.owned_os.setCurrentIndex(0)
+        w.resize(_sz)
+        yield 300
+        assert w.owned_list.count() == 1 and "macOS" not in w.owned_filter.text()
+        _rf, w.stores_refresh = [], lambda force=False: _rf.append(force)
+        w.owned_rb.click()
+        del w.stores_refresh
+        assert _rf == [True], "«حدّث القوائم» لا يجلب من جديد"
+        w.stores_errs = ["Steam: انقطع الإنترنت"]
+        w.refresh_library()
         yield 200
-        assert w.stores_ready_box.isVisible() and len(w.stores_ready.cards) == 1, "«مثبتة ولم تُعرّب بعد» لم يظهر"
-        w.stores_seg.btns["not"].click()
-        yield 250
-        assert w.stores_list.count() == 0 and w.stores_msg.isVisible() and not w.stores_seg.btns["all"].isChecked()
-        w.stores_seg.btns["all"].click()
-        yield 250
-        app_mod.store_installed_map = _im
+        assert "لم تتحدّث قائمة Steam" in w.lib_count.text() and "انقطع" in w.lib_count.toolTip(), w.lib_count.text()
+        w.stores_errs = []
+        # ثبّتها متجرها من خارج البرنامج: صف أعلى «الكل» و«بانتظار التعريب» حتى تدخل المكتبة أو يزيلها المستخدم
+        _inst = os.path.join(app_mod.CACHE_DIR, "outside install")
+        os.makedirs(_inst, exist_ok=True)
+        _im = app_mod.store_installed_map
+        app_mod.store_installed_map = lambda: {"steam:999001": _inst}
+        w.lib_filter_set("all")
+        w._stores_scan_t = 0
+        w.go(0)  # العودة للمكتبة تكفي: لا تحديث يدوي
+        yield from until(lambda: w.lib_new_box.isVisible())
+        assert w.lib_new_box.isVisible() and [c_.g["key"] for c_ in w.lib_new.cards] == ["steam:999001"], "المثبتة خارج المكتبة لم تظهر"
+        yield 300
+        shot(w, "library-installed-outside")
+        w.lib_filter_set("done")
+        yield 200
+        assert w.lib_new_box.isHidden()
+        w.lib_filter_set("not")
+        yield 200
+        assert w.lib_new_box.isHidden() and w.owned_list.count() == 0, "المثبتة ما زالت في «غير مثبتة»"
+        w.lib_filter_set("wait")
+        yield 200
+        assert w.lib_new_box.isVisible()
+        app_mod.lib_add_discovered({"name": "Not Installed Game", "path": _inst, "engine": "custom", "label": ""})
+        w.refresh_library()
+        yield 300
+        assert w.lib_new_box.isHidden() and _inst in w.tiles, "بقيت بعد دخولها المكتبة"
+        app_mod.lib_remove(_inst)
+        w.refresh_library()
         w.stores_populate()
-        yield 100
-        assert w.stores_list.count() == 1 and not w.stores_ready_box.isVisible()
+        yield 300
+        assert w.lib_new_box.isHidden(), "ما أزاله المستخدم بنفسه يُعرض عليه من جديد"
+        app_mod.store_installed_map = _im
+        w.lib_filter_set("not")
+        w.stores_populate()
+        yield 300
+        assert w.owned_list.count() == 1 and w.lib_new_box.isHidden()
         app_mod.store_logout("steam")
         w.accounts_after_link()
         yield 200
-        assert w.stores_list.count() == 0, "تسجيل الخروج لم يُخفِ ألعاب Steam"
-        w.go(0)
+        assert w.owned_list.count() == 0, "تسجيل الخروج لم يُخفِ ألعاب Steam"
+        w.lib_filter_set("all")
         yield 300
-        ok("✔ ألعابي في المنصات: الربط المحفوظ، القائمة، البحث، وتسجيل الخروج")
+        assert w.owned_rb.isHidden() and w.owned_filter.isHidden(), "أدوات «غير مثبتة» بقيت بعد تركها"
+        ok("✔ ألعاب الحسابات في المكتبة: الربط المحفوظ، والنظام، والتحديث، وما ثبّته متجره، وتسجيل الخروج")
 
         state["step"] = "game update versions"  # زر «تحديث»: النسخة الجديدة إصدار ثانٍ للبطاقة نفسها، ثم سؤال القديمة
         app_mod.lib_set(rpgm, page_url="https://f95zone.to/threads/tiny-test-quest.424242/", new_ver="2.0")
@@ -4286,21 +4293,28 @@ def drive():
         yield 600
         assert w.pages.currentIndex() == 7 and w.shop_bar_top.isVisible(), "L1/R1 لم ينتقل إلى «المتاجر»"
         shot(w, "shop_big")
-        w.shop_seg.btns["mine"].click()
-        yield 400
-        assert w.pages.currentIndex() == 6
-        assert w.stores_list.count() == 6, w.stores_list.count()
-        pad._set(w.stores_list)
+        w.go(0)
+        yield 300
+        m_ = w.build_lib_filter_menu()  # X في يد التحكم
+        next(a_ for a_ in m_.actions() if a_.text() == "غير مثبتة").trigger()
+        yield from until(lambda: w.owned_host.isVisible() and w.owned_list.count() == 6)
+        assert w.owned_list.count() == 6 and w.shelf.isHidden() and pad._first() is w.owned_list, w.owned_list.count()
+        shot(w, "library-not-installed-big")
+        pad._set(w.owned_list)
         yield 100
+        w.owned_list.setCurrentRow(-1)
         pad.direction(0, 1)  # أول ضغطة: تحديد أول لعبة
         pad.direction(-1, 0)
         yield 150
-        assert w.stores_list.currentRow() >= 1, "يد التحكم لا تتنقل بين ألعاب المنصات: %d" % w.stores_list.currentRow()
+        assert w.owned_list.currentRow() >= 1, "يد التحكم لا تتنقل بين ألعاب المنصات: %d" % w.owned_list.currentRow()
         pad.direction(0, -1)
         for _ in range(6):
             pad.direction(0, -1)
             yield 60
-        assert not isinstance(pad.cur, QtWidgets.QListWidget) and w.stores_list.currentRow() < 0, "لا خروج من الشبكة لأعلى"
+        assert not isinstance(pad.cur, QtWidgets.QListWidget) and w.owned_list.currentRow() < 0, "لا خروج من الشبكة لأعلى"
+        w.big_go_back()  # B: من «غير مثبتة» إلى صف الأغلفة
+        yield 300
+        assert w.lib_filter == "all" and w.owned_host.isHidden() and w.shelf.isVisible(), "الرجوع من «غير مثبتة»"
         app_mod.store_logout("steam")
         w.show_settings("storage")  # التخزين في الشاشة الكبيرة: يد التحكم تتنقل بين الأقسام وأزرار التنظيف
         yield 600

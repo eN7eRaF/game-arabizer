@@ -512,7 +512,7 @@ def shop_download(self, g):
     if g["shop"] == "f95":
         self.open_f95_store(g["url"], pick=True)
         return
-    if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد من «ألعابي»
+    if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد
         self.store_action(self.stores_games[g["key"]])
         return
     if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
@@ -523,7 +523,7 @@ def shop_download(self, g):
         return
     if g.get("price") and not g.get("files"):
         self.open_url(g["url"])
-        self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في «المتاجر ← ألعابي» وتنزل من هناك." % g["title"])
+        self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في المكتبة، «غير مثبتة»، وتنزل من هناك." % g["title"])
         return
     job = {"key": g["key"], "store": "itch", "id": g["id"], "title": g["title"], "url": g["url"], "image": g["image"]}
     if store_account("itch"):
