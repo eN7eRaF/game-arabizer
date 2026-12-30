@@ -1289,6 +1289,35 @@ def drive():
         assert not (app_mod.lib_get(renpy) or {}).get("refine_halt")
         ok("✔ نفاد رصيد الذكاء الاصطناعي: السبب في صفحة اللعبة، و«أكمل» يكمل من حيث توقف")
 
+        state["step"] = "ai refine switch"  # نفد رصيد خدمة وعند اللاعب أخرى: يكمل بها وحده ويُشعره مرة
+        f_ = w._next_refine.__func__
+        live_ = dict(zip(f_.__code__.co_freevars, f_.__closure__))["cfg"].cell_contents
+        keys0_, told_ = dict(live_.get("keys") or {}), []
+        live_["keys"] = {"deepseek": "a", "gemini": "b"}
+        old_toast_ = w.toast
+        w.toast = lambda *a_, **k_: (told_.append(a_[0]), old_toast_(*a_, **k_))[1]
+        app_mod.lib_set(renpy, refined_with=None)
+
+        def one_broke_(self_, masked_):
+            if self_.provider == "deepseek":
+                raise RuntimeError("HTTP Error 402: Payment Required")
+            return old_llm_(self_, masked_)
+        app_mod.Translator._llm = one_broke_
+        try:
+            assert w.ai_refine_start(renpy, "deepseek")
+            t_end = time.time() + 30
+            while app_mod.drafts_load(renpy) or w.refine_root:
+                assert time.time() < t_end, "التحسين لم يكمل بالخدمة الأخرى"
+                yield 200
+        finally:
+            app_mod.Translator._llm = old_llm_
+            live_["keys"] = keys0_
+            del w.toast
+        assert (app_mod.lib_get(renpy) or {}).get("refined_with") == "gemini"
+        assert len([x_ for x_ in told_ if "Google Gemini" in x_]) == 1, told_
+        shot(w, "refine_switched")
+        ok("✔ نفد رصيد خدمة: يكمل التحسين بخدمة اللاعب الأخرى ويُشعره مرة واحدة")
+
         state["step"] = "ai refine hint"  # تعريب Google: اقتراح «حسّن الترجمة» في بطاقة الجودة + ✕ يخفيه
         assert app_mod.machine_translated(dict(done=5, tr_provider="google"), {"provider": "google"})
         assert not app_mod.machine_translated(dict(done=5, tr_provider="google", refined_with="deepseek"), {})
@@ -1323,6 +1352,36 @@ def drive():
         ar_.setChecked(True)
         assert app_mod.load_cfg().get("auto_refine"), "خيار «حسّن تلقائياً» لم يُحفظ"
         ar_.setChecked(False)
+        # ترتيب خدمات الذكاء الاصطناعي: السهم يقدّم، والمفتاح يستثني، والحفظ يصل للتحسين
+        live_["keys"] = {"deepseek": "a", "gemini": "b", "openai": "c"}
+        seen_ = []
+
+        def order_dlg_(d_):
+            d_.show()
+            QtWidgets.QApplication.processEvents()
+            [b_ for b_ in d_.findChildren(QtWidgets.QToolButton) if b_.property("aiMove") == "openai:-1"][0].click()
+            QtWidgets.QApplication.processEvents()
+            sw_ = [x_ for x_ in d_.findChildren(QtWidgets.QCheckBox, "aiUse_deepseek") if x_.isVisible()]
+            sw_[0].setChecked(False)
+            QtWidgets.QApplication.processEvents()
+            shot(d_, "ai_order")
+            [b_ for b_ in d_.findChildren(QtWidgets.QPushButton) if b_.text() == "حفظ"][0].click()
+            seen_.append(d_.windowTitle())
+            return 1
+        ex0_ = QtWidgets.QDialog.exec
+        QtWidgets.QDialog.exec = order_dlg_
+        try:
+            w.findChild(QtWidgets.QPushButton, "aiOrder").click()
+        finally:
+            QtWidgets.QDialog.exec = ex0_
+        c_ = app_mod.load_cfg()
+        assert seen_ and c_["ai_order"][:3] == ["gemini", "openai", "deepseek"], c_.get("ai_order")
+        assert app_mod.refine_services(c_, "gemini") == ["gemini", "openai"], app_mod.refine_services(c_, "gemini")
+        for k_ in ("ai_order", "ai_skip"):
+            live_.pop(k_)
+        live_["keys"] = keys0_
+        app_mod.save_cfg(live_)
+
         assert w.findChild(QtWidgets.QCheckBox, "unityPrefill") is not None, "خيار الترجمة المسبقة لألعاب Unity غير موجود"
         w.go(0)
         yield 200

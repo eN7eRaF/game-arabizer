@@ -6267,9 +6267,8 @@ class FaithfulTranslation(unittest.TestCase):
                 self.assertEqual("Never soften" in seen[0], on)
 
 
-class RefineSafety(unittest.TestCase):
-    """التحسين بالذكاء الاصطناعي (قرار المستخدم 2026-12-29): لا يستبدل ما عدّله اللاعب بيده، ولا يكتب رد الرفض في اللعبة،
-    ولا يسجّل اللعبة «محسَّنة» حين ينفد الرصيد."""
+class _RefineCase(unittest.TestCase):
+    """لعبة صغيرة معرّبة بـ Google وجملها في انتظار التحسين."""
     SORRY = "I'm sorry, I can't translate offensive content."
 
     def setUp(self):
@@ -6289,9 +6288,12 @@ class RefineSafety(unittest.TestCase):
         cb = APP.Callbacks(log=lambda m: None, status=lambda m: None)
         return dict(APP.load_project(self.root, cb)[1].memory)
 
-    def refine(self, llm, stop=None, **kw):
+    def refine(self, llm, stop=None, cfg=None, service=None, **kw):
+        cb = APP.Callbacks(log=lambda m: None)
+        if service:
+            cb.service = service
         with mock.patch.object(APP.Translator, "_llm", llm), fake_sleep(lambda s: None):
-            return APP.refine_game(self.root, {"provider": "deepseek", "api_key": "x"}, APP.Callbacks(log=lambda m: None),
+            return APP.refine_game(self.root, cfg or {"provider": "deepseek", "api_key": "x"}, cb,
                                    stop or threading.Event(), **kw)
 
     @staticmethod
@@ -6300,6 +6302,11 @@ class RefineSafety(unittest.TestCase):
 
     def entry(self):
         return APP.lib_get(self.root) or {}
+
+
+class RefineSafety(_RefineCase):
+    """التحسين بالذكاء الاصطناعي (قرار المستخدم 2026-12-29): لا يستبدل ما عدّله اللاعب بيده، ولا يكتب رد الرفض في اللعبة،
+    ولا يسجّل اللعبة «محسَّنة» حين ينفد الرصيد."""
 
     def test_good_reply_still_written(self):
         n = self.refine(self.better)
@@ -6470,6 +6477,166 @@ class RefineSafety(unittest.TestCase):
         mem = APP.tr_load(APP.tr_memory_path(self.root))
         self.assertEqual(mem[a], "دخل هدم ببطء")
         self.assertEqual(mem[b], "خرج رايز ببطء")
+
+
+class RefineSwitch(_RefineCase):
+    """نفد رصيد الخدمة أو رفض النموذج جملة: يكمل البرنامج وحده بخدمة أخرى عند اللاعب (قرار المستخدم 2026-12-29)."""
+    CFG = {"provider": "google", "keys": {"deepseek": "a", "gemini": "b", "openai": "c"}}
+
+    def setUp(self):
+        super().setUp()
+        APP.lib_set(self.root, refine_provider="deepseek")
+        self.used = []
+
+    def run_with(self, broken=(), cfg=None, reach=True, **kw):
+        """broken: {الخدمة: خطأ أو دالة(tr, masked)}"""
+        broken = dict(broken)
+
+        def llm(tr, masked):
+            self.used.append(tr.provider)
+            b = broken.get(tr.provider)
+            if isinstance(b, Exception):
+                raise b
+            return b(tr, masked) if b else ["%s %s" % (tr.provider, x) for x in self.better(tr, masked)]
+        with mock.patch.object(APP, "ai_reachable", lambda p, cfg=None: reach):
+            return self.refine(llm, cfg=cfg or self.CFG, **kw)
+
+    NO_MONEY = RuntimeError("HTTP Error 402: Payment Required")
+
+    def by(self, s):
+        return self.memory()[s].split(" ")[0]
+
+    def test_order(self):
+        keys = {p: "k" for p in ("anthropic", "openai", "deepseek", "gemini", "groq", "openrouter")}
+        cfg = {"provider": "google", "keys": keys}
+        self.assertEqual(APP.refine_services(cfg, "deepseek"),
+                         ["deepseek", "gemini", "groq", "openrouter", "openai", "anthropic"])
+        cfg.update(ai_order=["openai", "gemini"], ai_skip=["groq", "anthropic"])
+        self.assertEqual(APP.refine_services(cfg, "deepseek"), ["deepseek", "openai", "gemini", "openrouter"])
+        self.assertEqual(APP.refine_services(cfg, "groq")[0], "groq")  # اختارها للعبة بنفسه
+        self.assertEqual(APP.refine_services({"provider": "google", "keys": {}}, "deepseek"), ["deepseek"])
+        self.assertNotIn("ollama", APP.refine_services(cfg, "deepseek"))
+        self.assertEqual(APP.refine_services(dict(cfg, provider="ollama"), "openai")[-1], "ollama")
+
+    def test_no_balance_moves_on_from_same_line(self):
+        n = self.run_with({"deepseek": self.NO_MONEY})
+        self.assertEqual(n, len(self.lines))
+        self.assertEqual(set(map(self.by, self.lines)), {"gemini"})
+        self.assertEqual(self.used.count("deepseek"), 1)
+        self.assertNotIn("openai", self.used)
+        self.assertEqual(APP.drafts_load(self.root), set())
+        self.assertEqual(self.entry().get("refined_with"), "gemini")
+        self.assertFalse(self.entry().get("refine_halt"))
+
+    def test_done_lines_are_not_sent_again(self):
+        calls = []
+
+        def once(tr, masked):
+            calls.append(list(masked))
+            if len(calls) > 1:
+                raise self.NO_MONEY
+            return ["deepseek " + x for x in self.better(tr, masked)]
+        self.run_with({"deepseek": once}, chunk=2)
+        self.assertEqual([self.by(s) for s in self.lines[:3]], ["deepseek", "deepseek", "gemini"])
+
+    def test_switch_is_announced(self):
+        said = []
+        self.run_with({"deepseek": self.NO_MONEY}, service=lambda p, why: said.append((p, why)))
+        self.assertEqual(said, [("gemini", "نفد رصيد DeepSeek أو حصته")])
+
+    def test_all_failed(self):
+        self.run_with({"deepseek": self.NO_MONEY, "gemini": self.NO_MONEY, "openai": RuntimeError("HTTP Error 500")})
+        self.assertEqual(self.memory(), self.before)
+        self.assertEqual(APP.drafts_load(self.root), set(self.lines))
+        t = APP.refine_halt_text(self.entry())
+        for w in ("نفد رصيد DeepSeek", "نفد رصيد Google Gemini", "عطل في خدمة OpenAI"):
+            self.assertIn(w, t)
+        self.assertFalse(self.entry().get("refined_with"))
+
+    def test_offline_does_not_switch(self):
+        down = urllib.error.URLError("no route")
+        self.run_with({"deepseek": down}, reach=False)
+        self.assertEqual(set(self.used), {"deepseek"})
+        self.assertEqual(self.entry()["refine_halt"], {"kind": "net", "provider": "deepseek"})
+        self.run_with({"deepseek": down}, reach=True)  # الخدمة وحدها متوقفة والإنترنت يعمل
+        self.assertEqual(APP.drafts_load(self.root), set())
+
+    def test_refused_line_goes_alone_to_two_others_at_most(self):
+        bad, seen = self.lines[1], []
+
+        def refuse(tr, masked):
+            seen.append((tr.provider, len(masked)))
+            return [self.SORRY if m == tr._mask(bad)[0] else tr.provider + " " + x
+                    for m, x in zip(masked, self.better(tr, masked))]
+        cfg = {"provider": "google", "keys": dict(self.CFG["keys"], groq="d")}
+        self.run_with(dict.fromkeys(("deepseek", "gemini", "groq", "openai"), refuse), cfg=cfg)
+        self.assertEqual(seen[1:], [("gemini", 1), ("groq", 1)])
+        self.assertEqual(self.memory()[bad], self.before[bad])
+        self.assertEqual(APP.refused_load(self.root), {bad})
+        del seen[:]
+        APP.drafts_save(self.root, {bad})
+        APP.lib_set(self.root, refine_provider="deepseek")
+        self.run_with(dict.fromkeys(("deepseek", "gemini"), refuse), cfg=cfg)
+        self.assertEqual(self.by(bad), "groq")
+        self.assertEqual(APP.refused_load(self.root), set())
+
+    def test_minor_refusal_is_never_sent_elsewhere(self):
+        """استثناء القاصرين: لا يُلتف عليه بخدمة أخرى، سواء أعاد النموذج الجملة كما هي أو قال السبب."""
+        bad = self.lines[1]
+        for reply in ("I can't translate content that sexualizes a minor.", "لا أستطيع ترجمة هذا: فيه قاصر.", None):
+            del self.used[:]
+            APP.drafts_save(self.root, {bad})
+            APP.lib_set(self.root, refine_provider="deepseek")
+            self.run_with({"deepseek": lambda tr, masked: [reply or m for m in masked]})
+            self.assertEqual(set(self.used), {"deepseek"}, reply)
+
+        def whole(tr, masked):
+            raise APP.AIReplyError("I cannot help with sexual content involving minors.")
+        del self.used[:]
+        APP.drafts_save(self.root, {bad})
+        APP.lib_set(self.root, refine_provider="deepseek")
+        self.run_with({"deepseek": whole})
+        self.assertEqual(set(self.used), {"deepseek"})
+
+    def test_local_choice_stays_on_the_device(self):
+        """من اختار نموذجاً على جهازه لا تُرسل نصوصه إلى خدمة على الإنترنت وإن حُفظ مفتاحها."""
+        self.assertEqual(APP.refine_services(dict(self.CFG, provider="ollama"), "ollama"), ["ollama"])
+
+    def test_most_lines_name_the_service(self):
+        """توقف وأُكمل لاحقاً بخدمة أخرى: الأكثر عملاً في كل المرات هي التي تُسجَّل."""
+        APP.drafts_save(self.root, set(self.lines[1:]))
+        stop = threading.Event()
+        self.run_with(cfg={"provider": "google", "keys": {"deepseek": "a"}}, stop=stop)
+        APP.drafts_save(self.root, {self.lines[0]})
+        APP.lib_set(self.root, refine_provider="gemini", refine_some={"deepseek": len(self.lines) - 1})
+        self.run_with()
+        self.assertEqual(self.by(self.lines[0]), "gemini")
+        self.assertEqual(self.entry().get("refined_with"), "deepseek")
+
+    def test_curl_reply_code_is_read(self):
+        """بايثون بلا شهادات: الطلب يمر عبر curl، ورمز الرد (نفد الرصيد) كان يظهر كأنه انقطاع اتصال."""
+        def no_ssl(*_a, **_k):
+            raise urllib.error.URLError("CERTIFICATE_VERIFY_FAILED")
+
+        def curl(_args, _t):
+            raise RuntimeError("curl: (22) The requested URL returned error: 402")
+        with mock.patch.object(APP.urllib.request, "urlopen", no_ssl), mock.patch.object(APP, "_curl", curl):
+            with self.assertRaises(urllib.error.HTTPError) as c:
+                APP._http_raw("https://api.example.test/x")
+            self.assertEqual(APP.ai_error_kind(c.exception), "balance")
+            self.assertTrue(APP.ai_reachable("deepseek", self.CFG))
+
+    def test_faithful_rule_reaches_every_service(self):
+        seen = {}
+
+        def llm(tr, masked):
+            seen[tr.provider] = tr._prompt()
+            raise self.NO_MONEY
+        for on in (True, False):
+            seen.clear()
+            self.run_with(dict.fromkeys(self.CFG["keys"], llm), cfg=dict(self.CFG, faithful=on))
+            self.assertEqual(set(seen), set(self.CFG["keys"]))
+            self.assertEqual({"Never soften" in p for p in seen.values()}, {on})
 
 
 class UnityPrefill(unittest.TestCase):

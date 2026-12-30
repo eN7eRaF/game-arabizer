@@ -101,8 +101,10 @@ def ai_refine_ask(self, p):
         self, "تحسين الترجمة بالذكاء الاصطناعي",
         "سيعيد %s ترجمة %d نص من «%s» مشهداً مشهداً بالترتيب، في الخلفية وأنت تستخدم البرنامج أو تلعب.\n\n"
         "• الترجمة الحالية تبقى شغالة، وتُستبدل بالأحسن أولاً بأول (تظهر بعد إعادة تشغيل اللعبة).\n"
-        "• تقدر توقفه وتكمله لاحقاً من نفس المكان.\n• يستهلك من حصة الخدمة اليومية.\n\nأبدأ؟"
-        % (provider_spec(prov)["name"], len(srcs), game_name(p)))
+        "• تقدر توقفه وتكمله لاحقاً من نفس المكان.\n• يستهلك من حصة الخدمة اليومية.%s\n\nأبدأ؟"
+        % (provider_spec(prov)["name"], len(srcs), game_name(p),
+           "\n• إن نفد رصيدها أو رفضت جملة، يكمل بخدماتك الأخرى (ترتيبها في الإعدادات)."
+           if len(refine_services(cfg, prov)) > 1 else ""))
     if r != QtWidgets.QMessageBox.StandardButton.Yes:
         return
     self.ai_refine_start(p, prov, srcs)
@@ -147,7 +149,7 @@ def after_machine_tr(self, rt, r):
         e = lib_get(rt) or {}
         if not machine_translated(e, cfg) or drafts_load(rt):
             return False
-        provs = ai_providers_ready(cfg)
+        provs = [x for x in ai_providers_ready(cfg) if x not in (cfg.get("ai_skip") or ())]
         if cfg.get("auto_refine") and provs:
             QtCore.QTimer.singleShot(1200, lambda: self.ai_refine_start(rt, provs[0]))
             return False

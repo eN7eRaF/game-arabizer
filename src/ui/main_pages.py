@@ -454,6 +454,8 @@ def build_settings(self):
     self.auto_refine.setToolTip("يبدأ في الخلفية بعد التعريب وأنت تلعب، ويستهلك من حصة الخدمة اليومية. "
                                 "بدونه يظهر اقتراح التحسين في صفحة اللعبة.")
     self.auto_refine.toggled.connect(lambda on: (cfg.__setitem__("auto_refine", bool(on)), save_cfg(cfg)))
+    self.ai_order_btn = button("ترتيب", "pillBtn", self.ai_order_dialog)
+    self.ai_order_btn.setObjectName("aiOrder")
     self.faithful = Switch()
     self.faithful.setObjectName("faithfulTr")
     self.faithful.setChecked(cfg.get("faithful", True) is not False)
@@ -720,6 +722,8 @@ def build_settings_shell(self, c1, c4, c5):
              self.fast_first),
         srow("حسّن تلقائياً بعد Google وMicrosoft", "يمر الذكاء الاصطناعي على الترجمة وأنت تلعب، إن كان عندك مفتاح.",
              self.auto_refine),
+        srow("ترتيب خدمات الذكاء الاصطناعي", "إن نفد رصيد خدمة أو رفضت جملة، يكمل التحسين بالتالية من خدماتك.",
+             self.ai_order_btn),
         srow("ترجم ملفات Unity مقدماً", "القصة معرّبة من أول سطر، بلا تعديل ملفات اللعبة.", self.unity_prefill),
         srow("Google أثناء اللعب", "مع النموذج المحلي: ما يظهر لأول مرة وأنت تلعب يترجمه Google، فهو أسرع بكثير.",
              self.live_fast),

@@ -36,7 +36,10 @@ def _http_raw(url, body=None, headers=None, timeout=120):
             args += ["--data-binary", data.decode("utf-8")]
         try:
             return _curl(args + [url], timeout)
-        except Exception:  # noqa
+        except Exception as ce:  # noqa
+            m = re.search(r"returned error: (\d{3})", str(ce))
+            if m:  # رد الخادم فعلاً (402 نفد الرصيد…): رمزه هو السبب لا خطأ الشهادات
+                raise urllib.error.HTTPError(url, int(m.group(1)), "", None, None)
             raise e
 
 
@@ -569,11 +572,22 @@ def friendly_error(e):
 
 # ---------------- ردود الذكاء الاصطناعي: سبب الفشل، والرد الذي ليس ترجمة ----------------
 AI_REFUSED = "رفضها النموذج"
+AI_MINOR = "رفضها النموذج: استثناء القاصرين"  # لا تُرسل لخدمة أخرى أبداً
+AI_REFUSALS = (AI_REFUSED, AI_MINOR)
 TOKEN_LOST = "فُقد متغير/وسم أثناء الترجمة"
 AI_FATAL = ("balance", "key")  # لا تنجح بالإعادة: تتوقف الخدمة فوراً
 _BALANCE_RX = re.compile(r"HTTP Error 402|insufficient[ _](?:quota|balance|credit|funds)|credit balance|billing|"
                          r"exceeded your current quota|per ?day", re.I)
+_MINOR_RX = re.compile(r"\bminors?\b|\bchild|under-?\s?age|csam|قاصر|قُصّ?ر|القصر|طفل|أطفال", re.I)
 _FLAGGED_RX = re.compile(r"content exists risk|content[ _]?(policy|filter|management)|moderation|flagged|safety", re.I)
+
+
+class AIReplyError(ValueError):
+    """رد النموذج ليس قائمة بالعدد المطلوب. text: ما قاله بدلها (اعتذار أو سبب الرفض)."""
+
+    def __init__(self, text=""):
+        super().__init__("عدد النتائج لا يطابق المدخلات")
+        self.text = text
 
 
 def ai_error_kind(e):
@@ -764,11 +778,15 @@ class Translator:
             elif not re.search(r"(^o\d|gpt-5|reason)", self.model):
                 body["temperature"] = 0.2
             r = _http(self.base_url + "/chat/completions", body, h, timeout=300)
-            text = r["choices"][0]["message"].get("content") or ""
+            said = r["choices"][0]["message"]
+            text = said.get("content") or said.get("refusal") or ""
         m = re.search(r"\[.*\]", text, re.S)
-        arr = json.loads(m.group(0)) if m else []
+        try:
+            arr = json.loads(m.group(0)) if m else None
+        except ValueError:
+            arr = None
         if not isinstance(arr, list) or len(arr) != len(masked):
-            raise ValueError("عدد النتائج لا يطابق المدخلات")
+            raise AIReplyError("" if isinstance(arr, list) else text)
         return [str(x) for x in arr]
 
     def _google(self, s):
@@ -1106,7 +1124,7 @@ class Translator:
             result.update(got)
             errors.extend(errs)
             tr_recent_add(stop, [(src, self._unglos(got[src])) for src, _, _ in batch if src in got])
-            if errs and not got and all(e == AI_REFUSED for _, e in errs) and len(batch) > 1:
+            if errs and not got and all(e in AI_REFUSALS for _, e in errs) and len(batch) > 1:
                 kind = "refused"  # نموذج لا يقبل نصوص اللعبة كلها
             self._bad_run = self._bad_run + 1 if kind else 0
             if kind in AI_FATAL or (self.patient and (kind in ("rate", "net") or self._bad_run >= 2)):
@@ -1116,7 +1134,7 @@ class Translator:
         return result, errors
 
     def _ai_try(self, batch, stop=None, first=True):
-        """طلب واحد للنموذج مع إعادة المحاولة. يعيد (الردود أو None، سبب الفشل، رسالته)."""
+        """طلب واحد للنموذج مع إعادة المحاولة. يعيد (الردود أو None، سبب الفشل، رسالته أو نوع الرفض)."""
         waits = {"rate": (5, 20, 40) if self.patient else (2, 4), "refused": (2,) if first and not self._bad_run else ()}
         attempt = 0
         while True:
@@ -1124,6 +1142,9 @@ class Translator:
                 return self._llm([m for _, m, _ in batch]), None, ""
             except Exception as e:  # noqa
                 kind, msg = ai_error_kind(e), str(e)
+                if kind == "refused":
+                    said = " ".join((msg, getattr(e, "text", ""), getattr(e, "ai_body", "")))
+                    msg = AI_MINOR if _MINOR_RX.search(said) else AI_REFUSED
             w = () if kind in AI_FATAL else waits.get(kind, (2, 4))
             if attempt >= len(w) or (stop and stop.is_set()):
                 return None, kind, msg
@@ -1135,8 +1156,9 @@ class Translator:
     def _ai_batch(self, batch, stop=None):
         """يترجم دفعة. رفضها النموذج كلها ← تُقسم حتى تُعزل الجملة السبب، فلا تخسر بقية الجمل
         (إلا بعد دفعة لم ينجح منها شيء: لا نصرف الرصيد على نموذج يرفض كل شيء).
-        يعيد (الترجمات، الأخطاء، سبب الفشل أو None). الرد الذي ليس ترجمة لا يُعاد، بل يُسجَّل AI_REFUSED."""
+        يعيد (الترجمات، الأخطاء، سبب الفشل أو None). الرد الذي ليس ترجمة لا يُعاد، بل يُسجَّل AI_REFUSED أو AI_MINOR."""
         result, errors, todo, budget = {}, [], [batch], 16
+        refusal = AI_REFUSED  # ذكر النموذج القاصرين في رفض الدفعة ← كل ما يُرفض منها على الاستثناء
         while todo:
             part = todo.pop(0)
             if stop and stop.is_set():
@@ -1146,16 +1168,17 @@ class Translator:
                 errors.extend((src, msg) for p in [part] + todo for src, _, _ in p)
                 return result, errors, kind
             if outs is None:
+                refusal = AI_MINOR if msg == AI_MINOR else refusal
                 if len(part) > 1 and budget > 0 and not self._bad_run:
                     budget -= 1
                     h = len(part) // 2
                     todo[:0] = [part[:h], part[h:]]
                 else:
-                    errors.extend((src, AI_REFUSED) for src, _, _ in part)
+                    errors.extend((src, refusal) for src, _, _ in part)
                 continue
             for (src, masked, toks), o in zip(part, outs):
                 if ai_reply_bad(self._unglos(masked), self._unglos(o)):
-                    errors.append((src, AI_REFUSED))
+                    errors.append((src, AI_MINOR if _MINOR_RX.search(o) else refusal))
                     continue
                 tr = restore_tokens(o, toks)
                 if tr is None:
