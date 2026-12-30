@@ -1377,6 +1377,21 @@ def drive():
         now_ = app_mod.load_project(renpy, cb_)[1].memory
         assert now_[src_] == "جملة فيها مصطلحي هنا", now_[src_]
         assert all(now_.get(k_) == v_ for k_, v_ in keep_.items()), "تغيّرت جملة لا مصطلح فيها"
+        # لعبة عُرّبت قبل القاموس: يمر عليها البرنامج وحده، بلا فتح صفحتها ولا أي ضغطة من اللاعب
+        w.go(0)
+        inf_, pj_ = app_mod.load_project(renpy, cb_)
+        pj_.memory[src_] = "جملة فيها %s هنا" % term_
+        app_mod.save_project(inf_, pj_, {}, cb_)
+        app_mod.lib_set(renpy, glossary_at=None)
+        w.game_path = None
+        w.glossary_bg.start(0)
+        t_end = time.time() + 40
+        while app_mod.load_project(renpy, cb_)[1].memory[src_] != "جملة فيها مصطلحي هنا":
+            assert time.time() < t_end, "قاموس اللعبة السابقة لم يعمل وحده"
+            yield 200
+        while w.glossary_root:
+            yield 200
+        assert w.glossary_bg.isActive(), "لا يعود المرور على الألعاب لاحقاً"
         # أكثر من 60 مصطلحاً: تعديل المعروض لا يحذف ما لا يظهر
         was_ = app_mod.names_load(renpy)
         kinds_ = [("Cyan", "سيان", "person"), ("Narshe", "نارشي", "place"), ("Cure Potion", "جرعة شفاء", "item")]

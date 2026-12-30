@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.179.0"
+VERSION = "5.179.1"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,9 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.179.1", "date": "2026-12-31", "items": [
+        "قاموس اللعبة يصل كل ألعابك المعرّبة من قبل وحده: يمر عليها البرنامج في الخلفية، لعبة بعد لعبة، بلا فتح صفحتها",
+        "إن انقطع الإنترنت أثناء البحث عن مصطلحات لعبة، يعيد البرنامج المحاولة وحده لاحقاً"]},
     {"v": "5.179.0", "date": "2026-12-30", "items": [
         "ألعاب GOG على الماك ولينكس وستيم دك تُثبَّت من البرنامج مباشرة: تنزل ملفاتها وتُضاف إلى مكتبتك جاهزة للتعريب والتشغيل، بلا مثبّت تشغّله بنفسك",
         "الإيقاف والاستئناف يكملان من حيث توقف التنزيل، ويُفحص كل جزء قبل أن يُكتب",
@@ -51008,6 +51011,10 @@ def qt_gui():
             self.glossary_timer = QtCore.QTimer(self)
             self.glossary_timer.setSingleShot(True)
             self.glossary_timer.timeout.connect(self._next_glossary)
+            self.glossary_bg = QtCore.QTimer(self)
+            self.glossary_bg.setSingleShot(True)
+            self.glossary_bg.timeout.connect(self.glossary_resume)
+            self.glossary_bg.start(30000)
             self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
             self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
             self.refine_info = None
@@ -66579,17 +66586,35 @@ def qt_gui():
                 self.quality_start(p, lib_get(p) or {})
         # ================= قاموس اللعبة في الخلفية (المنطق في translation/game_glossary.py) =================
         def glossary_queue_add(self, p):
-            """بعد التعريب، أو عند فتح لعبة عُرّبت قبل القاموس، أو بعد تعديل مصطلح: بلا سؤال ولا إشعار."""
-            if p and p != self.glossary_root and p not in self.glossary_queue:
-                self.glossary_queue.append(p)
-                self.glossary_since[p] = time.time()
+            """بعد التعريب، أو عند فتح صفحة اللعبة، أو بعد تعديل مصطلح: بلا سؤال ولا إشعار، وقبل ألعاب glossary_resume."""
+            if p and p != self.glossary_root:
+                if p in self.glossary_queue:
+                    self.glossary_queue.remove(p)
+                self.glossary_queue.insert(0, p)
+                self.glossary_since.setdefault(p, time.time())
             QtCore.QTimer.singleShot(0, self._next_glossary)
 
 
+        def glossary_due(self, p, e):
+            """لعبة معرّبة لم يكتمل قاموسها (عُرّبت قبل 5.178.0، أو انقطع الإنترنت أثناء البحث)."""
+            return bool(p and (e.get("done") or 0) > 0 and not e.get("restored") and not e.get("original")
+                        and cfg.get("auto_names", True) and not e.get("glossary_at") and p not in self.glossary_tried)
+
+
         def glossary_page_opened(self, p, e):
-            if (e.get("done") or 0) > 0 and not e.get("restored") and not e.get("original") and cfg.get("auto_names", True) \
-                    and not e.get("glossary_at") and p not in self.glossary_tried:
+            if self.glossary_due(p, e):
                 self.glossary_queue_add(p)
+
+
+        def glossary_resume(self):
+            """بعد فتح البرنامج ثم كل 3 ساعات: يمر وحده على كل الألعاب المعرّبة التي لم يكتمل قاموسها، بلا فتح صفحتها."""
+            self.glossary_bg.start(3 * 3600 * 1000)
+            self.glossary_tried.clear()
+            for e in lib_load():
+                p = e.get("path")
+                if self.glossary_due(p, e) and p != self.glossary_root and p not in self.glossary_queue and os.path.exists(p):
+                    self.glossary_queue.append(p)  # بلا glossary_since: لا يؤخر التحسين بالذكاء الاصطناعي
+            self._next_glossary()
 
 
         def glossary_holds(self, p):
@@ -66651,8 +66676,12 @@ def qt_gui():
                     if r and r["fixed"]:
                         self.ops_done.insert(0, (root, "القاموس", "✔ صُحّحت المصطلحات في " + ar_texts(r["fixed"]), time.time()))
                         self.ops_refresh()
+                    if root not in self.glossary_queue:
+                        self.glossary_since.pop(root, None)
                     say(self.glossary_state(root))
-                    QtCore.QTimer.singleShot(500, self._next_glossary)
+                    # ما عرّبه اللاعب الآن يبدأ فوراً، والألعاب السابقة بينها مهلة فلا يثقل الجهاز
+                    now = any(q in self.glossary_since for q in self.glossary_queue)
+                    QtCore.QTimer.singleShot(500 if now else 15000, self._next_glossary)
                     QtCore.QTimer.singleShot(800, self.resume_refines)
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
@@ -71118,7 +71147,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 719), ('core/telemetry.py', 1002), ('core/safe_archive.py', 1275), ('core/arabic_text.py', 1422), ('engines/formats_basic.py', 1903), ('engines/renpy_qsp_formats.py', 2531), ('engines/rgss_formats.py', 3271), ('engines/twine_tyrano_godot_formats.py', 4486), ('engines/more_engines.py', 4875), ('engines/web_story.py', 5680), ('engines/gamemaker.py', 5905), ('engines/system4.py', 6485), ('engines/electron_js.py', 6924), ('engines/pgmmv.py', 7410), ('translation/translator.py', 7750), ('engines/presets_detect.py', 8960), ('engines/html_unreal_wolf.py', 9485), ('engines/wolf_archive3.py', 11244), ('engines/godot_kirikiri.py', 11384), ('engines/artemis.py', 12242), ('engines/libgdx_java.py', 12568), ('platform/install_patches.py', 13255), ('engines/unity_infile.py', 14500), ('engines/fonts_live_hooks.py', 16491), ('engines/ue4ss_vtable_427.py', 19119), ('engines/ue4ss_compat.py', 19761), ('engines/ue_live_fonts.py', 20009), ('engines/ue_live_edit.py', 20267), ('engines/renpy_runtime.py', 20526), ('engines/renpy_web.py', 21770), ('translation/original_mode.py', 21874), ('translation/names_live_server.py', 22053), ('translation/controller.py', 22820), ('library/library.py', 23997), ('library/covers_sgdb.py', 25027), ('library/youtube.py', 26182), ('library/versions_discovery.py', 26324), ('library/store_secret.py', 26927), ('library/stores.py', 27008), ('library/steam_agent.py', 28358), ('library/storage.py', 28588), ('library/downloads.py', 28780), ('library/steam_app.py', 29448), ('library/steamcmd.py', 29489), ('library/dl_engine.py', 29809), ('library/gog_files.py', 30244), ('library/game_versions.py', 30975), ('library/shops.py', 31153), ('library/shop_front.py', 31734), ('runners/wine_nwjs.py', 31850), ('runners/rpgm_plugin_names.py', 32856), ('runners/wine_packages.py', 32963), ('runners/graphics.py', 33451), ('runners/wine_base.py', 33620), ('runners/steam_windows.py', 33738), ('runners/steam_library.py', 34488), ('runners/steam_verify.py', 34603), ('runners/steam_session.py', 34679), ('runners/steam_quiet.py', 34961), ('runners/steam_exit.py', 35006), ('runners/steam_offline.py', 35088), ('runners/steam_cloud.py', 35164), ('runners/steam_settings.py', 35258), ('library/steam_profile.py', 35486), ('library/store_card.py', 35667), ('library/steam_local.py', 35742), ('library/install_options.py', 35898), ('library/steam_uninstall.py', 36118), ('runners/qsp_mkxp.py', 36210), ('runners/godot_runner.py', 37557), ('runners/love_nw_runner.py', 37699), ('runners/electron_runner.py', 37880), ('support/reports.py', 38046), ('support/fd_watch.py', 38861), ('launch/plan.py', 38949), ('launch/needs.py', 39173), ('launch/session.py', 39231), ('launch/profile.py', 39305), ('launch/fallback.py', 39418), ('engines/renpy_sdk_xunity.py', 39456), ('translation/arabize_game.py', 39908), ('translation/chat_refine.py', 40555), ('translation/game_glossary.py', 40712), ('screen/screen_core.py', 41194), ('screen/screen_translate.py', 43443), ('ui/cli.py', 43590), ('ui/tk_gui.py', 43660), ('ui/design_tokens.py', 44225), ('ui/nav_map.py', 44274), ('ui/qt_config.py', 44304), ('ui/qt_start.py', 44852), ('ui/widgets_basic.py', 45038), ('ui/widgets_pages.py', 47140), ('ui/widgets_shop.py', 49096), ('ui/widgets_dl.py', 49505), ('ui/widgets_platform.py', 49597), ('bigscreen/big_shelf.py', 49755), ('ui/screen_overlay.py', 50073), ('ui/web_portal.py', 50919), ('ui/main_window.py', 50970), ('bigscreen/main_bigscreen.py', 51337), ('ui/main_library.py', 51481), ('ui/main_lib_owned.py', 52297), ('ui/main_game_page.py', 52456), ('ui/main_game_sections.py', 53139), ('ui/main_game_layouts.py', 53405), ('ui/main_game_settings.py', 53620), ('ui/main_game_quality.py', 53731), ('ui/main_operations.py', 53898), ('ui/main_downloads.py', 55319), ('ui/main_dl_library.py', 56049), ('ui/main_dl_app.py', 56232), ('ui/main_game_update.py', 56319), ('ui/main_play.py', 56572), ('ui/main_steam.py', 57548), ('ui/main_platform.py', 57698), ('ui/main_steam_settings.py', 58047), ('ui/main_steam_card.py', 58233), ('ui/main_store_card.py', 58463), ('ui/main_store_game.py', 58600), ('ui/main_store_settings.py', 58734), ('ui/main_steam_chat.py', 58821), ('ui/main_steam_exit.py', 58906), ('ui/main_steam_game.py', 58943), ('ui/launch_panel.py', 59263), ('ui/main_screen.py', 59352), ('update/main_update.py', 60033), ('ui/main_accounts_media.py', 60161), ('ui/main_stores.py', 60948), ('ui/main_shops.py', 61902), ('ui/main_shop_front.py', 62434), ('ui/main_shop_game.py', 62568), ('ui/install_dialog.py', 62749), ('ui/main_web.py', 63022), ('ui/main_store_login.py', 63265), ('ui/main_pages.py', 63504), ('ui/main_dialogs.py', 64635), ('ui/main_settings_extra.py', 64681), ('ui/main_nav.py', 65300), ('ui/main_jobs.py', 65585), ('ui/main_chat_refine.py', 66407), ('ui/main_glossary.py', 66580), ('ui/main_editor.py', 66735), ('ui/main_shared.py', 67126), ('bigscreen/gamepad.py', 67441), ('ui/qt_run.py', 68670), ('update/runtime_update.py', 68845), ('update/web_login_head.py', 69155), ('update/web_helper.py', 69267), ('update/steam_chat.py', 69826), ('update/sync.py', 70014), ('library/shared_library.py', 70244), ('update/icons.py', 70660), ('update/launch.py', 71122)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 722), ('core/telemetry.py', 1005), ('core/safe_archive.py', 1278), ('core/arabic_text.py', 1425), ('engines/formats_basic.py', 1906), ('engines/renpy_qsp_formats.py', 2534), ('engines/rgss_formats.py', 3274), ('engines/twine_tyrano_godot_formats.py', 4489), ('engines/more_engines.py', 4878), ('engines/web_story.py', 5683), ('engines/gamemaker.py', 5908), ('engines/system4.py', 6488), ('engines/electron_js.py', 6927), ('engines/pgmmv.py', 7413), ('translation/translator.py', 7753), ('engines/presets_detect.py', 8963), ('engines/html_unreal_wolf.py', 9488), ('engines/wolf_archive3.py', 11247), ('engines/godot_kirikiri.py', 11387), ('engines/artemis.py', 12245), ('engines/libgdx_java.py', 12571), ('platform/install_patches.py', 13258), ('engines/unity_infile.py', 14503), ('engines/fonts_live_hooks.py', 16494), ('engines/ue4ss_vtable_427.py', 19122), ('engines/ue4ss_compat.py', 19764), ('engines/ue_live_fonts.py', 20012), ('engines/ue_live_edit.py', 20270), ('engines/renpy_runtime.py', 20529), ('engines/renpy_web.py', 21773), ('translation/original_mode.py', 21877), ('translation/names_live_server.py', 22056), ('translation/controller.py', 22823), ('library/library.py', 24000), ('library/covers_sgdb.py', 25030), ('library/youtube.py', 26185), ('library/versions_discovery.py', 26327), ('library/store_secret.py', 26930), ('library/stores.py', 27011), ('library/steam_agent.py', 28361), ('library/storage.py', 28591), ('library/downloads.py', 28783), ('library/steam_app.py', 29451), ('library/steamcmd.py', 29492), ('library/dl_engine.py', 29812), ('library/gog_files.py', 30247), ('library/game_versions.py', 30978), ('library/shops.py', 31156), ('library/shop_front.py', 31737), ('runners/wine_nwjs.py', 31853), ('runners/rpgm_plugin_names.py', 32859), ('runners/wine_packages.py', 32966), ('runners/graphics.py', 33454), ('runners/wine_base.py', 33623), ('runners/steam_windows.py', 33741), ('runners/steam_library.py', 34491), ('runners/steam_verify.py', 34606), ('runners/steam_session.py', 34682), ('runners/steam_quiet.py', 34964), ('runners/steam_exit.py', 35009), ('runners/steam_offline.py', 35091), ('runners/steam_cloud.py', 35167), ('runners/steam_settings.py', 35261), ('library/steam_profile.py', 35489), ('library/store_card.py', 35670), ('library/steam_local.py', 35745), ('library/install_options.py', 35901), ('library/steam_uninstall.py', 36121), ('runners/qsp_mkxp.py', 36213), ('runners/godot_runner.py', 37560), ('runners/love_nw_runner.py', 37702), ('runners/electron_runner.py', 37883), ('support/reports.py', 38049), ('support/fd_watch.py', 38864), ('launch/plan.py', 38952), ('launch/needs.py', 39176), ('launch/session.py', 39234), ('launch/profile.py', 39308), ('launch/fallback.py', 39421), ('engines/renpy_sdk_xunity.py', 39459), ('translation/arabize_game.py', 39911), ('translation/chat_refine.py', 40558), ('translation/game_glossary.py', 40715), ('screen/screen_core.py', 41197), ('screen/screen_translate.py', 43446), ('ui/cli.py', 43593), ('ui/tk_gui.py', 43663), ('ui/design_tokens.py', 44228), ('ui/nav_map.py', 44277), ('ui/qt_config.py', 44307), ('ui/qt_start.py', 44855), ('ui/widgets_basic.py', 45041), ('ui/widgets_pages.py', 47143), ('ui/widgets_shop.py', 49099), ('ui/widgets_dl.py', 49508), ('ui/widgets_platform.py', 49600), ('bigscreen/big_shelf.py', 49758), ('ui/screen_overlay.py', 50076), ('ui/web_portal.py', 50922), ('ui/main_window.py', 50973), ('bigscreen/main_bigscreen.py', 51344), ('ui/main_library.py', 51488), ('ui/main_lib_owned.py', 52304), ('ui/main_game_page.py', 52463), ('ui/main_game_sections.py', 53146), ('ui/main_game_layouts.py', 53412), ('ui/main_game_settings.py', 53627), ('ui/main_game_quality.py', 53738), ('ui/main_operations.py', 53905), ('ui/main_downloads.py', 55326), ('ui/main_dl_library.py', 56056), ('ui/main_dl_app.py', 56239), ('ui/main_game_update.py', 56326), ('ui/main_play.py', 56579), ('ui/main_steam.py', 57555), ('ui/main_platform.py', 57705), ('ui/main_steam_settings.py', 58054), ('ui/main_steam_card.py', 58240), ('ui/main_store_card.py', 58470), ('ui/main_store_game.py', 58607), ('ui/main_store_settings.py', 58741), ('ui/main_steam_chat.py', 58828), ('ui/main_steam_exit.py', 58913), ('ui/main_steam_game.py', 58950), ('ui/launch_panel.py', 59270), ('ui/main_screen.py', 59359), ('update/main_update.py', 60040), ('ui/main_accounts_media.py', 60168), ('ui/main_stores.py', 60955), ('ui/main_shops.py', 61909), ('ui/main_shop_front.py', 62441), ('ui/main_shop_game.py', 62575), ('ui/install_dialog.py', 62756), ('ui/main_web.py', 63029), ('ui/main_store_login.py', 63272), ('ui/main_pages.py', 63511), ('ui/main_dialogs.py', 64642), ('ui/main_settings_extra.py', 64688), ('ui/main_nav.py', 65307), ('ui/main_jobs.py', 65592), ('ui/main_chat_refine.py', 66414), ('ui/main_glossary.py', 66587), ('ui/main_editor.py', 66764), ('ui/main_shared.py', 67155), ('bigscreen/gamepad.py', 67470), ('ui/qt_run.py', 68699), ('update/runtime_update.py', 68874), ('update/web_login_head.py', 69184), ('update/web_helper.py', 69296), ('update/steam_chat.py', 69855), ('update/sync.py', 70043), ('library/shared_library.py', 70273), ('update/icons.py', 70689), ('update/launch.py', 71151)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)
