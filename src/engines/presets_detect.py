@@ -166,6 +166,7 @@ class Project:
                 out_path = os.path.join(out_dir, rel)
             tr = {}
             tagged = isinstance(f["handler"], RpgMakerHandler) and rpgm_speaker_tag(f["path"])
+            one_line = getattr(f["handler"], "one_line", ())  # خيار أو اسم: سطر واحد مهما طال
             for eid, src in f["entries"]:
                 t = self.memory.get(src)
                 if t and not code_intact(src, t):
@@ -176,7 +177,7 @@ class Project:
                         tr[eid] = "%s[%s]%s%s" % (m.group(1), arabize(m.group(2), mode, 0, strip_harakat), m.group(3),
                                                   arabize(t[m.end():], mode, wrap, strip_harakat))
                     else:
-                        tr[eid] = arabize(t, mode, wrap, strip_harakat)
+                        tr[eid] = arabize(t, mode, 0 if eid in one_line else wrap, strip_harakat)
                     if isinstance(f["handler"], RpgMakerHandler) and "<" in tr[eid]:
                         tr[eid] = self._namebox_ar(tr[eid], mode, strip_harakat)
             if not tr and not keep_untranslated:

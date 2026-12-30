@@ -188,13 +188,18 @@ RPGM_SYS_LISTS = {"elements", "skillTypes", "weaponTypes", "armorTypes", "equipT
 _RPGM_ASSETS = {}
 
 
+def _rpgm_base(data_file):
+    """مجلد اللعبة (الذي فيه data وjs وimg) لملف بيانات، ولو كان الملف في النسخة الاحتياطية."""
+    p = os.path.abspath(data_file)
+    sep = re.escape(os.sep)
+    p = re.sub(sep + re.escape(BACKUP_DIR) + r"[^" + sep + "]*" + sep, lambda m: os.sep, p, count=1)
+    return os.path.dirname(os.path.dirname(p))
+
+
 def _rpgm_asset_names(data_file):
     """أسماء ملفات الصور والأصوات في اللعبة (بدون الامتداد). بعض الإضافات تبني اسم الصورة من نص القائمة
     (img/menus/main/commands/Items.png)، فترجمة هذا النص تجعل الصورة مفقودة وتتوقف اللعبة."""
-    p = os.path.abspath(data_file)
-    sep = re.escape(os.sep)
-    p = re.sub(sep + re.escape(BACKUP_DIR) + r"[^" + sep + "]*" + sep, lambda m: os.sep, p, count=1)  # النسخة الاحتياطية ← مكانها في اللعبة
-    base = os.path.dirname(os.path.dirname(p))
+    base = _rpgm_base(data_file)
     if base in _RPGM_ASSETS:
         return _RPGM_ASSETS[base]
     names = set()
@@ -209,19 +214,115 @@ def _rpgm_asset_names(data_file):
     return names
 
 
+# نصوص تُرسم في سطر واحد (القوائم والأسماء والخيارات): تقسيمها يكتب سطرها الثاني فوق العنصر الذي بعدها
+RPGM_ONE_LINE_KEYS = {"name", "nickname", "displayName", "gameTitle", "currencyUnit"}
+# شرط داخل نص الخيار (MPP_ChoiceEX وأمثالها): if(v[60]>=99) يخفيه وen(s[3]) يعطّله. كود تنفذه الإضافة لا كلام
+_RPGM_CHOICE_COND = re.compile(r"\s*\b(?:if|en)\((?=[^)]*(?:\b[sv]\[|\$game|[<>=]=|[<>]))[^)]+\)")
+# EventInformation: «info:الاسم,حجم الخط» في تعليق الحدث يُكتب فوقه. الإضافة تقسم عند المسافة والفاصلة والنقطتين
+_RPGM_LABEL = re.compile(r"((?:^|[ \u3000])info[:：,])([^:：,]+?)(?=[ \u3000]+info|[,:：]|\s*$)", re.I)
+# FTKR_PopupSpriteMessage: النص معامل واحد في الأمر، والمسافة فيه تُكتب \_
+_RPGM_POPUP = re.compile(r"(PSM_(?:(?:SHOW_POPUP|ポップアップ表示)(?: +[^ ]+){5}|(?:SHOW_POPUP_B|ポップアップ表示B)(?: +[^ ]+){4}) +"
+                         r"[\u3000]*)([^ ]+)", re.I)
+
+
+# كلمة كاملة: ليست قطعة من كلمة قُطّعت بـ \_ واحدة (Stam\_ina)
+_RPGM_WHOLE_WORD = re.compile(r"(?<![A-Za-z\\])(?<![A-Za-z]\\_)[A-Za-z]{2,}(?![A-Za-z]|\\_[A-Za-z])")
+
+
+def _rpgm_has_plugin(data_file, name):
+    """إضافة مفعّلة في js/plugins.js؟"""
+    try:
+        t = _read_text(os.path.join(_rpgm_base(data_file), "js", "plugins.js"))[0]
+    except OSError:
+        return False
+    return bool(re.search(r'"name"\s*:\s*"%s"\s*,\s*"status"\s*:\s*true' % re.escape(name), t))
+
+
+def _join_split_words(text, vocab):
+    """كلمة قطّعها المطوّر بمسافات («Stam ina») تُجمع إن كانت مجموعةً في نصوص اللعبة، وإحدى قطعها ليست كلمة فيها."""
+    parts, i = re.split(r"([A-Za-z]+)", text), 1
+    while i < len(parts):
+        for n in range(4, 0, -1):
+            j = i + 2 * n
+            if j < len(parts) and all(x == " " for x in parts[i + 1:j:2]):
+                bits = parts[i:j + 1:2]
+                if "".join(bits).lower() in vocab and any(b.lower() not in vocab for b in bits):
+                    parts[i:j + 1] = ["".join(bits)]
+                    break
+        i += 2
+    return "".join(parts)
+
+
 class RpgMakerHandler(JsonHandler):
     name = "RPG Maker MV/MZ"
 
-    def extract(self, path):
+    def __init__(self):
+        self.one_line = set()  # معرّفات نصوص السطر الواحد: لا تُلف عند الكتابة
+        self._labels = False
+        self._vocab = frozenset()
+
+    def _load(self, path):
+        data, txt, bom = JsonHandler._load(self, path)
+        self._labels = _rpgm_has_plugin(path, "EventInformation")
+        self._vocab = frozenset()
+        if "PSM_" in txt:
+            self._vocab = frozenset(w.lower() for _p, v in self._walk(data, []) for w in _RPGM_WHOLE_WORD.findall(v))
+        return data, txt, bom
+
+    @staticmethod
+    def _kind(data, p):
+        """رقم أمر الحدث الذي منه النص، أو None."""
+        if "parameters" not in p:
+            return None
+        node = data
+        for k in p[:p.index("parameters")]:
+            node = node[k]
+        return node.get("code")
+
+    def _slot(self, code, v):
+        """(ما قبل النص، النص الذي يُترجم، ما بعده): الأجزاء التي تقرؤها الإضافات كوداً تبقى خارج الترجمة."""
+        if code in (102, 402):
+            conds = _RPGM_CHOICE_COND.findall(v)
+            if conds:
+                return "".join(c.strip() for c in conds), _RPGM_CHOICE_COND.sub("", v).strip(), ""
+        elif code in (108, 408):
+            m = _RPGM_LABEL.search(v)
+            return v[:m.end(1)], " ".join(m.group(2).replace("_", " ").split()), v[m.end(2):]
+        elif code == 356:
+            m = _RPGM_POPUP.match(v)
+            words = " ".join(m.group(2).replace("\\_", " ").split(" ")).strip()
+            return m.group(1), _join_split_words(re.sub(" {2,}", " ", words), self._vocab), v[m.end():]
+        return "", v, ""
+
+    @staticmethod
+    def _fit(code, t):
+        """الترجمة كما يقبلها الأمر: لا فاصل فيها يقطعها."""
+        if code in (108, 408):
+            return re.sub("[:：]", "", t).replace(",", "،").replace(" ", "\u00a0")
+        return t.replace(" ", "\\_") if code == 356 else t
+
+    def _entries(self, path, data):
+        """[(المعرّف، رقم الأمر، ما قبل النص، النص، ما بعده)] لما يُترجم في الملف."""
         assets = _rpgm_asset_names(path)
-        return [(p, v) for p, v in JsonHandler.extract(self, path) if v.strip().lower() not in assets]
+        out = []
+        for p, v in self._walk(data, []):
+            code = self._kind(data, p)
+            pre, core, post = self._slot(code, v)
+            if core.strip() and v.strip().lower() not in assets and (core == v or looks_translatable(core)):
+                out.append((json.dumps(p, ensure_ascii=False), code, pre, core, post))
+        return out
+
+    def extract(self, path):
+        rows = self._entries(path, self._load(path)[0])
+        self.one_line = {pid for pid, code, *_ in rows
+                         if code in (101, 102, 108, 320, 324, 356, 402, 408)
+                         or code is None and json.loads(pid)[-1] in RPGM_ONE_LINE_KEYS}
+        return [(pid, core) for pid, _code, _pre, core, _post in rows]
 
     def write(self, path, out_path, tr):
-        assets = _rpgm_asset_names(path)
-        data, _, _ = self._load(path)
-        keep = {json.dumps(p, ensure_ascii=False) for p, v in self._walk(data, []) if v.strip().lower() in assets}
-        JsonHandler.write(self, path, out_path, {k: v for k, v in tr.items() if k not in keep})
-
+        rows = self._entries(path, self._load(path)[0])
+        JsonHandler.write(self, path, out_path, {pid: pre + self._fit(code, tr[pid]) + post
+                                                 for pid, code, pre, _core, post in rows if pid in tr})
 
     def _walk(self, node, path, in_terms=False):
         if isinstance(node, dict):
@@ -238,6 +339,9 @@ class RpgMakerHandler(JsonHandler):
                     for i, ch in enumerate(prm[0]):
                         if isinstance(ch, str) and ch.strip():
                             yield path + ["parameters", 0, i], ch
+                elif code == 356 and prm and isinstance(prm[0], str) and _RPGM_POPUP.match(prm[0]) or \
+                        code in (108, 408) and self._labels and prm and isinstance(prm[0], str) and _RPGM_LABEL.search(prm[0]):
+                    idxs = [0]
                 for i in idxs:
                     if isinstance(prm[i], str) and prm[i].strip():
                         yield path + ["parameters", i], prm[i]

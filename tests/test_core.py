@@ -14094,5 +14094,118 @@ class DownloadsInLibrary(unittest.TestCase):
         self.assertEqual(APP.dl_art_key({"key": "steam:9", "store": "steam", "id": 9})["key"], "steam:9")
 
 
+class NatsumiOneLineTexts(unittest.TestCase):
+    """تقرير Natsumi and the Absurd Academy (RPG Maker MV): خيار طويل قُسم سطرين فوق الذي بعده، وشرط الخيار if(…)
+    تُرجم فظهر نصاً وظهرت خيارات مخفية، واسم المكان فوق الباب وسطر المال بقيا بالإنجليزي لأنهما داخل أوامر إضافات."""
+    LONG = "Very sturdy shoes (Improves agility)(15000 Yen)"
+    LONG_AR = "أحذية متينة للغاية (تحسين خفة الحركة)(15000 ين)"
+    MODE = "reshape_reverse_lro"
+
+    def _run(self, lst, memory, plugins=("EventInformation",)):
+        """يستخرج من قائمة أوامر، ويكتبها بترجمات معطاة. يعيد (النصوص المستخرجة، الأوامر بعد الكتابة)."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "data"))
+        os.makedirs(os.path.join(d, "js"))
+        _write(os.path.join(d, "js", "plugins.js"), "var $plugins =\n[\n" + ",\n".join(
+            '{"name":"%s","status":true,"description":"","parameters":{}}' % n for n in plugins) + "\n];\n")
+        fp = os.path.join(d, "data", "Map001.json")
+        _write(fp, json.dumps({"events": [{"pages": [{"list": lst}]}]}))
+        h = APP.RpgMakerHandler()
+        p = APP.Project()
+        p.files = [{"path": fp, "root": d, "handler": h, "entries": h.extract(fp), "out": fp}]
+        p.memory = dict(memory)
+        p.export("", self.MODE, 40, log=lambda *_: None)
+        return p.sources(), json.loads(_read(fp))["events"][0]["pages"][0]["list"]
+
+    def test_long_choice_stays_on_one_line(self):
+        src, out = self._run([{"code": 102, "parameters": [[self.LONG, "Cancel"], 1]},
+                              {"code": 402, "parameters": [0, self.LONG]},
+                              {"code": 401, "parameters": [self.LONG]}], {self.LONG: self.LONG_AR})
+        self.assertNotIn("\n", out[0]["parameters"][0][0])
+        self.assertNotIn("\n", out[1]["parameters"][1])
+        self.assertIn("\n", out[2]["parameters"][0])  # نافذة الحوار تبقى تُلف
+
+    def test_choice_condition_is_code(self):
+        a, b, c = "if(v[60]>=99)", "Taser(4000 Yen)if(v[60]>=99)", "en(!s[3]) Buy"
+        src, out = self._run([{"code": 102, "parameters": [[a, b, c, "Buy if(you want)"], 1]}],
+                             {"Taser(4000 Yen)": "صاعق (4000 ين)", "Buy": "شراء"})
+        self.assertEqual(src, ["Taser(4000 Yen)", "Buy", "Buy if(you want)"])
+        got = out[0]["parameters"][0]
+        self.assertEqual(got[0], a)
+        self.assertIn("if(v[60]>=99)", got[1])
+        self.assertEqual(got[1].replace("if(v[60]>=99)", ""), APP.arabize("صاعق (4000 ين)", self.MODE))
+        self.assertEqual(got[2], "en(!s[3])" + APP.arabize("شراء", self.MODE))
+
+    def test_event_label(self):
+        lst = [{"code": 108, "parameters": ["info:Health_Center"]}, {"code": 408, "parameters": ["infoMove:0,0"]},
+               {"code": 108, "parameters": ["info:School Entrance,40 infoMove:5,-20"]}]
+        src, out = self._run(lst, {"Health Center": "المركز الصحي", "School Entrance": "مدخل: المدرسة, هنا"})
+        self.assertEqual(src, ["Health Center", "School Entrance"])
+        t = out[0]["parameters"][0]
+        self.assertEqual(t, "info:" + APP.arabize("المركز الصحي", self.MODE).replace(" ", "\u00a0"))
+        self.assertEqual(out[1]["parameters"][0], "infoMove:0,0")
+        # الإضافة تقسم السطر عند المسافة والفاصلة والنقطتين: لا يبقى منها شيء داخل الاسم
+        m = re.fullmatch(r"info:([^ ,:]+),40 infoMove:5,-20", out[2]["parameters"][0])
+        self.assertTrue(m and H.has_arabic(m.group(1)), out[2])
+
+    def test_comments_untouched_without_plugin(self):
+        lst = [{"code": 108, "parameters": ["info:Health_Center"]}]
+        self.assertEqual(self._run(lst, {"Health Center": "المركز الصحي"}, plugins=()), ([], lst))
+
+    def test_popup_text(self):
+        pre = "PSM_SHOW_POPUP 1 1 0 400 -1 "
+        lst = [{"code": 356, "parameters": [pre + "\u3000Money:\\_\\v[17]\\_Yen -c"]},
+               {"code": 356, "parameters": ["PSM_ERASE_POPUP 9 0"]}, {"code": 356, "parameters": ["CommonSave load"]}]
+        src, out = self._run(lst, {"Money: \\v[17] Yen": "المال: \\v[17] ين"})
+        self.assertEqual(src, ["Money: \\v[17] Yen"])
+        t = out[0]["parameters"][0]
+        self.assertTrue(t.startswith(pre + "\u3000") and t.endswith(" -c"), t)
+        self.assertEqual(len(t.split(" ")), 8, t)  # الأمر يُقسم عند المسافة: النص معامل واحد
+        self.assertIn("\\v[17]", t)
+        self.assertTrue(H.has_arabic(t))
+        self.assertEqual(out[1:], lst[1:])
+
+    def test_popup_split_words_joined(self):
+        pop = "PSM_SHOW_POPUP 6 3 90 530 -1 "
+        src, _ = self._run([{"code": 401, "parameters": ["My stamina rises"]},
+                            {"code": 356, "parameters": [pop + "Agility\\_\\_increased!"]},
+                            {"code": 356, "parameters": [pop + "Ag\\_ility\\_\\v[28]"]},
+                            {"code": 356, "parameters": [pop + "Stam\\_ina(Atk)\\_\\v[13]"]},
+                            {"code": 356, "parameters": [pop + "Ero\\_\\_greatly\\_\\_decreased!"]}], {})
+        self.assertEqual(src[1:], ["Agility increased!", "Agility \\v[28]", "Stamina(Atk) \\v[13]", "Ero greatly decreased!"])
+
+    def test_choice_wider_than_window_shrinks(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node غير موجود")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "js"))
+        _write(os.path.join(d, "js", "plugins.js"), "var $plugins =\n[\n];\n")
+        self.assertTrue(APP.install_rpgm_live(d, d, self.MODE, 40, log=lambda m: None))
+        js = os.path.join(d, "js", "plugins", "Arabizer_Live.js")
+        code = """
+const vm=require('vm'),fs=require('fs');
+const c=vm.createContext({setInterval(){},log:[]});c.window=c;
+vm.runInContext(`
+function Window_Base(){this.contents={fontSize:28,height:100};}
+Window_Base.prototype.resetFontSettings=function(){this.contents.fontSize=28;};
+Window_Base.prototype.drawTextEx=function(t,x,y){this.resetFontSettings();var w=t.length*this.contents.fontSize;
+  if(y<100)log.push([this.contents.fontSize,w]);return w;};
+Window_Base.prototype.textWidthEx=function(t){return this.drawTextEx(t,0,this.contents.height);};
+function Window_ChoiceList(){Window_Base.call(this);}
+Window_ChoiceList.prototype=Object.create(Window_Base.prototype);
+Window_ChoiceList.prototype.itemRectForText=function(){return {x:0,y:0,width:560};};
+Window_ChoiceList.prototype.commandName=function(i){return (i?'\\ufe8e'.repeat(40):'\\ufe8e'.repeat(10));};
+Window_ChoiceList.prototype.drawItem=function(i){var r=this.itemRectForText(i);this.drawTextEx(this.commandName(i),r.x,r.y);};
+`,c);
+vm.runInContext(fs.readFileSync(%s,'utf8'),c);
+vm.runInContext('var w=new Window_ChoiceList();w.drawItem(0);w.drawItem(1);w.drawItem(0);',c);
+console.log(JSON.stringify(c.log));""" % json.dumps(js)
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), "[[28,280],[14,560],[28,280]]", r.stderr[-800:])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
