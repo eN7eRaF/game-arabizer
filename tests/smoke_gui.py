@@ -2348,8 +2348,9 @@ def drive():
             _fronts.append(kind)
             g_ = lambda i, **k: dict({"key": "%s:%d" % (kind, i), "shop": kind, "id": str(i), "title": "Front %d" % i, "dev": "Dev",  # noqa: E731
                                       "image": "", "price": "$9.99", "base": "$19.99", "off": "-50%", "rate": "92٪ إيجابية",
-                                      "short": "وصف قصير للعبة يظهر بجانب صورتها. " * 4, "engine": "Ren'Py" if kind == "itch" else "",
-                                      "when": "11 نوفمبر, 2026", "tags": [], "url": "https://x/%d" % i, "works": ["windows"]}, **k)
+                                      "short": "وصف قصير للعبة يظهر بجانب صورتها. " * 4, "engine": "" if kind == "steam" else "Ren'Py", "ver": "v0.%d" % i,
+                                      "when": "11 نوفمبر, 2026", "tags": [], "url": "https://x/%d" % i, "works": ["windows"]},
+                                     **dict({"price": "", "base": "", "off": "", "rate": "", "rating": 4.6, "when": "قبل 3 ساعات"} if kind == "f95" else {}, **k))
             return ([] if kind == "itch" else [{"id": "hero", "title": "", "style": "hero", "games": [g_(i) for i in range(4)],
                                                 "sort": "", "sel": {}}]) + [
                 {"id": r_[0], "title": r_[1], "style": r_[2], "games": [g_(10 + i) for i in range(r_[3])], "sort": r_[4], "sel": r_[5]}
@@ -2360,21 +2361,42 @@ def drive():
         _of, _picked = w.open_f95_store, []
         w.open_f95_store = lambda url=None, pick=False: _picked.append((url, pick))
         try:
-            w.go(6)
+            w.go(0)
             w.open_shop("f95")
             yield 500
-            assert w.pages.currentIndex() == 7 and w.shop_list.count() == 30, (w.pages.currentIndex(), w.shop_list.count())
-            assert w.navs[w.nav_page.index(7)].isChecked()
-            _l1 = app_mod.lib_load()  # تحديثات ألعابك أول متجر F95zone: صف كامل لكل لعبة، وفيه المحرك
+            _cards = lambda: [c_ for c_ in w.shop_front_box.findChildren(QtWidgets.QAbstractButton, "shopCard") if c_.isVisible()]  # noqa: E731
+            assert w.shop_front_on() and w.shop_hero is not None and not w.shop_host.isVisible() and not _calls, _calls
+            assert len(_cards()) >= 4 + 8 + 8 + 6, len(_cards())
+            for _c in _cards():
+                assert _c.x() >= 0 and _c.geometry().right() <= _c.parentWidget().width(), (_c.style_, _c.geometry())
+            _l1 = app_mod.lib_load()  # تحديثات ألعابك بعد البارزة وقبل الصفوف
             app_mod.lib_save([dict(e_, page_url="https://f95zone.to/threads/a.77/", new_ver="9.9", label="Ren'Py")
                               if e_["path"] == renpy else e_ for e_ in _l1])
             w.shop_lib_sync()
-            yield 100
+            yield 200
             _uc = [c_ for c_ in w.shop_upd.cards if c_.isVisible()]
-            assert len(_uc) == 1 and _uc[0].width() == w.shop_upd.width() and _uc[0].height() == 140, [c_.geometry() for c_ in _uc]
-            assert any("Ren'Py" in x_.text() for x_ in _uc[0].findChildren(QtWidgets.QLabel)), "المحرك لا يظهر"
+            _y = lambda x_: x_.mapTo(w.shop_front_box, QtCore.QPoint(0, 0)).y()  # noqa: E731
+            _r1 = next(c_ for c_ in _cards() if c_.style_ == "tile")
+            assert len(_uc) == 1 and _y(w.shop_hero) < _y(_uc[0]) < _y(_r1), [_y(x_) for x_ in (w.shop_hero, w.shop_upd, _r1)]
+            shot(w, "shop_front_f95")
+            w.shop_scroll.verticalScrollBar().setValue(w.shop_scroll.verticalScrollBar().maximum())
+            yield 200
+            shot(w, "shop_front_f95_low")
             app_mod.lib_save(_l1)
             w.shop_lib_sync()
+            _said, w.store_link_dialog = [], lambda k_, *a_: _said.append(k_)
+            w.shop_say_error(app_mod.F95LoginNeeded("انتهى الدخول"), "")
+            w.shop_retry.click()  # الجلسة منتهية والرمز محفوظ: الدخول، لا المحاولة نفسها
+            del w.store_link_dialog
+            assert _said == ["f95"], _said
+            w.shop_after_link()
+            yield 300
+            assert not w.shop_retry.isVisible() and _fronts == ["f95", "f95"], _fronts
+            _fronts.clear()
+            w.shop_all_btn.click()
+            yield 400
+            assert w.pages.currentIndex() == 7 and w.shop_list.count() == 30, (w.pages.currentIndex(), w.shop_list.count())
+            assert w.navs[w.nav_page.index(7)].isChecked()
             for _i in range(8):  # عرض يقبل القسمة على الأعمدة تماماً كان يُسقط آخر عمود ويترك فراغاً
                 w.shop_host.setFixedWidth(1274 + _i)
                 w.shop_host.fit()
@@ -2409,12 +2431,19 @@ def drive():
             w.go_back()
             yield 200
             assert w.pages.currentIndex() == 7 and w.shop_list.count() == 1, "الرجوع لا يعيد القائمة كما كانت"
-            w.go_back()  # لا صفحة وسيطة: الرجوع من المتجر للمكتبة، و«المتاجر» تفتح آخر متجر كما تركته
+            w.go(0)  # «المتاجر» تفتح آخر متجر كما تركته
             yield 200
             assert w.pages.currentIndex() == 0 and not w.shop_bar_top.isVisible()
             w.navs[w.nav_page.index(7)].click()
             yield 200
             assert w.pages.currentIndex() == 7 and w.shop == "f95" and w.shop_list.count() == 1 and w.shop_seg.btns["f95"].isChecked()
+            w.go_back()
+            yield 300
+            assert w.pages.currentIndex() == 7 and w.shop_front_on() and _fronts == [], "الرجوع من الشبكة لا يعيد واجهة F95zone"
+            w.go_back()  # لا صفحة وسيطة: الرجوع من الواجهة للمكتبة
+            yield 200
+            assert w.pages.currentIndex() == 0
+            w.go(7)
             assert set(w.shop_seg.btns) == set(app_mod.SHOP_KINDS) and w.shop_bar_top.isVisible(), "في شريط المتاجر غير المتاجر"
             w.shop_seg.btns["itch"].click()
             yield 400
@@ -2438,7 +2467,6 @@ def drive():
             w._glass = None
             w.shop_seg.btns["steam"].click()  # متجر بنفس الشكل: كل وسومه في اللوحة، والبحث فيها، واختيار أكثر من وسم
             yield 500
-            _cards = lambda: [c_ for c_ in w.shop_front_box.findChildren(QtWidgets.QAbstractButton, "shopCard") if c_.isVisible()]  # noqa: E731
             assert w.shop_front_on() and w.shop_hero is not None and _fronts == ["itch", "steam"], _fronts  # جُلبت مرة واحدة لكل متجر
             assert not w.shop_bar.isVisible() and "Steam" in w.shop_hero.buy.text(), w.shop_hero.buy.text()
             assert len(_cards()) >= 4 + 3 + 8, len(_cards())
