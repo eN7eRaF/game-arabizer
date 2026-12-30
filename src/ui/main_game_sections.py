@@ -8,6 +8,7 @@ def game_sections(self, p, e, sec, how, media, info):
     self.game_sec_file(p, e, sec, how)
     if exists:
         self.game_sec_steam(p, e, sec)
+        self.game_sec_store(p, e, sec)
         self.game_sec_patches(p, e, sec)
         self.game_sec_text(p, e, sec)
     self.game_sec_names(p, e, sec)

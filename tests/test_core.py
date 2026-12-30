@@ -12437,6 +12437,286 @@ class DlEngine(unittest.TestCase):
             self.assertFalse(rx.search(n), n)
 
 
+class GogFiles(unittest.TestCase):
+    """ألعاب GOG بالملفات، بخادم وهمي بصيغة GOG: تثبيت، وإيقاف وإكمال، وتحديث ينزّل المتغيّر وحده، وتحقق، والتعريب باقٍ."""
+
+    def setUp(self):
+        import hashlib
+        import zlib
+        self.md5 = lambda b: hashlib.md5(b).hexdigest()
+        self.zip = zlib.compress
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.dest = os.path.join(self.tmp, "Games", "Hero")
+        for n, v in (("CACHE_DIR", self.tmp), ("STORES_FILE", os.path.join(self.tmp, "stores.json")),
+                     ("DL_STATE", os.path.join(self.tmp, "dl.json")), ("_gog_token", lambda: "TOK"), ("DL_BACKOFF", (0.01,))):
+            self._patch(n, v)
+        self.web, self.hits, self.owned, self.bad, self.links = {}, [], ["1"], {}, 0
+        self._patch("_dl_open", self._open)
+        self._patch("_sreq", self._sreq)
+        plat = mock.patch.object(APP.sys, "platform", "darwin")
+        plat.start()
+        self.addCleanup(plat.stop)
+        self._patch("_mac_resign", lambda *a: None)
+        APP.dl_enqueue({"store": "gog", "id": "1", "key": "gog:1", "title": "Hero", "works": ["windows"]},
+                       opts={"dest_root": os.path.dirname(self.dest)})
+
+    def _patch(self, n, v):
+        p_ = mock.patch.object(APP, n, v)
+        p_.start()
+        self.addCleanup(p_.stop)
+
+    def _sreq(self, url, headers=None, **k):
+        self.assertEqual(headers["Authorization"], "Bearer TOK")
+        if "user/data/games" in url:
+            return {"owned": [int(x) for x in self.owned]}
+        self.links += 1
+        pid = re.search(r"products/(\d+)/secure_link", url).group(1)
+        return {"urls": [{"url_format": "{base_url}/t={token}{path}", "parameters": {
+            "base_url": "https://cdn.test", "token": "T%d" % self.links, "path": "/store/" + pid}}]}
+
+    def _open(self, url, headers=None, *a, **k):
+        self.assertNotIn("Authorization", headers or {})  # رمز اللاعب لا يصل خادم الملفات
+        u = re.sub(r"/t=T\d+", "", url)
+        if u in self.bad:
+            r = self.bad[u].pop(0) if self.bad[u] else None
+            if isinstance(r, Exception):
+                raise r
+            if r is not None:
+                return io.BytesIO(r)
+        if u not in self.web:
+            raise APP.DlLinkExpired("404")
+        if "/store/" in u:
+            self.hits.append(u.rsplit("/", 1)[1])
+        return io.BytesIO(self.web[u])
+
+    def _chunk(self, b, pid="1"):
+        z = self.zip(b)
+        self.web["https://cdn.test/store/%s/%s" % (pid, APP.gog_hash_path(self.md5(z)))] = z
+        return {"md5": self.md5(b), "compressedMd5": self.md5(z), "size": len(b), "compressedSize": len(z)}
+
+    def _meta(self, o):
+        b = self.zip(json.dumps(o).encode())
+        self.web["https://cdn.test/v2/meta/" + APP.gog_hash_path(self.md5(b))] = b
+        return self.md5(b)
+
+    def _publish(self, build, depots, os_="windows", **extra):
+        """depots: [(المنتج، اللغات، {المسار: محتوى أو [أجزاء]}، مسارات داخل الحزمة، أعلام)]"""
+        ds = []
+        for pid, langs, files, boxed, flags in depots:
+            items, box = [], b""
+            for path, data in files.items():
+                cs = data if isinstance(data, list) else [data]
+                it = {"type": "DepotFile", "path": path, "chunks": [self._chunk(c, pid) for c in cs], "flags": flags.get(path, [])}
+                if path in boxed:
+                    it["sfcRef"] = {"offset": len(box), "size": len(data)}
+                    box += data
+                items.append(it)
+            d = {"items": items + [{"type": "DepotDirectory", "path": "empty"}, {"type": "DepotFile", "path": "../evil", "chunks": []}]}
+            if box:
+                half = len(box) // 2
+                d["smallFilesContainer"] = {"chunks": [self._chunk(box[:half], pid), self._chunk(box[half:], pid)]}
+            ds.append({"productId": pid, "languages": langs, "manifest": self._meta({"depot": d})})
+        m = self._meta(dict({"depots": ds, "installDirectory": "Hero", "products": [{"productId": "1"}, {"productId": "2"}]}, **extra))
+        items = [{"build_id": build, "generation": 2, "public": True, "branch": None, "date_published": "2026-0%s" % build,
+                  "version_name": "v" + build, "link": "https://cdn.test/v2/meta/" + APP.gog_hash_path(m)},
+                 {"build_id": "99", "generation": 2, "public": True, "branch": "beta", "date_published": "2027", "link": "x"}]
+        self.web["%s/products/1/os/%s/builds?generation=2" % (APP.GOG_CONTENT, os_)] = json.dumps({"items": items}).encode()
+
+    def _v1(self, build="1", **over):
+        files = {"Hero.exe": b"MZ" + b"e" * 50, "Data\\big.bin": [b"A" * 5000, b"B" * 5000, b"C" * 10], "data\\text.txt": b"Hello",
+                 "empty.dat": []}
+        small = {"data/s%d.txt" % i: b"small %d" % i for i in range(6)}
+        files.update(small)
+        files.update(over)
+        files = {k: v for k, v in files.items() if v is not None}
+        self._publish(build, [("1", ["*"], files, [k for k in small if k in files], {}),
+                              ("1", ["en-US"], {"lang.txt": b"english"}, [], {}), ("1", ["de-DE"], {"lang.txt": b"deutsch"}, [], {}),
+                              ("2", ["*"], {"dlc.txt": b"DLC"}, [], {})])
+
+    def _run(self, stop=lambda: False, **kw):
+        if kw:
+            APP.dl_update("gog:1", **kw)
+        self.hits.clear()
+        seen = []
+        r = APP.dl_run("gog:1", stop, lambda a, b: seen.append((a, b)))
+        self.job = APP.dl_load()["gog:1"]
+        for a, b in seen:
+            self.assertLessEqual(a, b)
+        return r
+
+    def _read(self, rel):
+        with open(os.path.join(self.dest, *rel.split("/")), "rb") as f:
+            return f.read()
+
+    def test_install(self):
+        self._v1()
+        path, msg = self._run()
+        self.assertEqual((path, self.job["status"], self.job["installed_ver"], self.job["did"]), (self.dest, "done", "build:1|", "install"), self.job)
+        self.assertEqual(self._read("Data/big.bin"), b"A" * 5000 + b"B" * 5000 + b"C" * 10)
+        self.assertEqual((self._read("Data/text.txt"), self._read("empty.dat")), (b"Hello", b""))  # ‎Data‎ و‎data‎ مجلد واحد
+        self.assertEqual([self._read("Data/s%d.txt" % i) for i in range(6)], [b"small %d" % i for i in range(6)])
+        self.assertEqual(self._read("lang.txt"), b"english")
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "dlc.txt")))  # إضافة لا يملكها
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "Games", "evil")))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "_download")))
+        self.assertEqual(len(self.hits), 3 + 1 + 1 + 2 + 1, "الملفات الصغيرة تنزل بحزمتها")
+        self.assertEqual(APP.stores_load()["installs"]["gog:1"], self.dest)
+        self.assertEqual(APP.dl_check_updates(["gog:1"]), [])
+        self.owned = ["1", "2"]  # اشترى الإضافة: تظهر تحديثاً
+        self.assertEqual(APP.dl_check_updates(["gog:1"]), ["gog:1"])
+        self._run()
+        self.assertEqual((self._read("dlc.txt"), len(self.hits)), (b"DLC", 1))
+
+    def test_stop_resume_and_cancel(self):
+        self._v1()
+        n = [0]
+
+        def stop():
+            n[0] = len(self.hits)
+            return n[0] >= 3
+        self.assertEqual(self._run(stop), (None, None))
+        self.assertEqual(self.job["status"], "paused")
+        first = set(self.hits)
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "Hero.exe")))  # لا شيء في مكانه قبل اكتمال الكل
+        self.assertEqual(self._run()[0], self.dest)
+        self.assertLess(len(self.hits), 8, first)
+        self.assertEqual(self._read("Data/big.bin")[-10:], b"C" * 10)
+        self._v1("2", **{"new.txt": b"new"})
+        n[0] = 0
+        self.assertEqual(self._run(lambda: "new.txt" and len(self.hits) >= 1), (None, None))
+        APP.dl_cancel("gog:1")
+        j = APP.dl_load()["gog:1"]
+        self.assertEqual((j["status"], j["installed_ver"]), ("done", "build:1|"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "_download")))
+        self.assertEqual(self._read("Hero.exe")[:2], b"MZ")
+
+    def test_update_keeps_arabic_and_settings(self):
+        self._v1(**{"story.txt": b"story one", "menu.txt": b"menu one", "old.txt": b"bye", "cfg.ini": b"vol=1"})
+        self._run()
+        b = os.path.join(self.dest, APP.BACKUP_DIR)
+        os.makedirs(b)
+        for n in ("story.txt", "menu.txt"):
+            shutil.move(os.path.join(self.dest, n), os.path.join(b, n))
+            with open(os.path.join(self.dest, n), "wb") as f:
+                f.write("عربي".encode())
+        with open(os.path.join(self.dest, "cfg.ini"), "wb") as f:
+            f.write(b"vol=9 mine")
+        with open(os.path.join(self.dest, "save.sav"), "wb") as f:
+            f.write(b"save")
+        self._v1("2", **{"story.txt": b"story two", "menu.txt": b"menu one", "cfg.ini": b"vol=1",
+                         "Data\\big.bin": [b"A" * 5000, b"D" * 5000, b"C" * 10]})
+        self.assertEqual(APP.dl_check_updates(["gog:1"]), ["gog:1"])
+        self._run()
+        self.assertEqual((self.job["did"], self.job["installed_ver"], self.job["update_ver"]), ("update", "build:2|", None), self.job)
+        self.assertEqual(len(self.hits), 2, "ينزل الجزء المتغيّر وحده")
+        self.assertEqual(self._read("Data/big.bin"), b"A" * 5000 + b"D" * 5000 + b"C" * 10)
+        self.assertEqual(self._read("story.txt"), b"story two")  # أصله تغيّر: يُعاد تعريبه
+        self.assertEqual(self._read(APP.BACKUP_DIR + "/story.txt"), b"story two")
+        self.assertEqual(self._read("menu.txt"), "عربي".encode())  # أصله كما هو: التعريب لا يُلمس
+        self.assertEqual((self._read("cfg.ini"), self._read("save.sav")), (b"vol=9 mine", b"save"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "old.txt")))
+
+    def test_verify_repairs_only_damage(self):
+        self._v1(**{"story.txt": b"story one"})
+        self._run()
+        b = os.path.join(self.dest, APP.BACKUP_DIR)
+        os.makedirs(b)
+        shutil.move(os.path.join(self.dest, "story.txt"), os.path.join(b, "story.txt"))
+        with open(os.path.join(self.dest, "story.txt"), "wb") as f:
+            f.write("عربي".encode())
+        _p, msg = self._run(verify=True)
+        self.assertEqual((msg, self.hits, self.job["changed"], self.job.get("verify")), ("كل ملفات اللعبة سليمة.", [], 0, None))
+        with open(os.path.join(self.dest, "Data", "big.bin"), "r+b") as f:
+            f.seek(6000)
+            f.write(b"XX")
+        os.remove(os.path.join(self.dest, "Hero.exe"))
+        _p, msg = self._run(verify=True)
+        self.assertEqual((msg, len(self.hits)), ("أُصلح ملفان.", 2))
+        self.assertEqual(self._read("Data/big.bin"), b"A" * 5000 + b"B" * 5000 + b"C" * 10)
+        self.assertEqual((self._read("Hero.exe")[:2], self._read("story.txt")), (b"MZ", "عربي".encode()))
+
+    def test_bad_links_and_damaged_parts(self):
+        self._v1()
+        k = [u for u in self.web if "/store/" in u]
+        self.bad = {k[0]: [APP.DlLinkExpired("403")], k[1]: [b"junk", APP._DlRetry("cut")]}
+        self.assertEqual(self._run()[0], self.dest)
+        self.assertGreaterEqual(self.links, 2)
+        self._v1("2", **{"x.txt": b"xx"})
+        self.bad = {u: [b"junk"] * 9 for u in self.web if "/store/" in u}
+        self.assertIsNone(self._run()[0])
+        self.assertEqual(self.job["status"], "error")
+        self.assertIn("تالفاً", self.job["err"])
+        self.bad = {}
+        self.assertEqual(self._run()[0], self.dest)
+
+    def test_running_game_waits_with_download_kept(self):
+        self._v1()
+        self._run()
+        self._v1("2", **{"x.txt": b"xx"})
+        with mock.patch.object(APP, "dl_game_busy", [lambda d: "تعمل الآن"]):
+            self.assertEqual(self._run()[0], None)
+        self.assertEqual((self.job["err"], os.path.exists(os.path.join(self.dest, "x.txt"))), ("تعمل الآن", False))
+        self._run()
+        self.assertEqual((self.hits, self._read("x.txt")), ([], b"xx"))
+
+    def test_dosbox_comes_from_gog_tools(self):
+        """ألعاب DOS في GOG بلا DOSBox: يأتي من مستودع أدواته، ولا يحل محل ملف في اللعبة. مثبّتات ويندوز لا تنزل."""
+        box = self._meta({"depot": {"items": [
+            {"type": "DepotFile", "path": "DOSBOX/DOSBox.exe", "chunks": [self._chunk(b"MZbox", "tools")]},
+            {"type": "DepotFile", "path": "conf.ini", "chunks": [self._chunk(b"theirs", "tools")]}]}})
+        repo = self._meta({"depots": [
+            {"dependencyId": "DOSBox", "manifest": box, "languages": ["*"], "executable": {"path": ""}},
+            {"dependencyId": "ScummVM", "manifest": "none", "languages": ["*"], "executable": {"path": ""}},
+            {"dependencyId": "MSVC2013", "manifest": "none", "languages": ["*"], "executable": {"path": "__redist/x.exe"}}]})
+        self.web[APP.GOG_CONTENT + "/dependencies/repository?generation=2"] = json.dumps(
+            {"repository_manifest": "https://cdn.test/v2/meta/" + APP.gog_hash_path(repo)}).encode()
+        self.web[APP.GOG_CONTENT + "/open_link?generation=2&_version=2&path=/dependencies/store/"] = json.dumps(
+            {"urls": [{"url_format": "https://no.test/x", "fallback_only": True}, {"url_format": "https://cdn.test/store/tools"}]}).encode()
+        self._publish("1", [("1", ["*"], {"GAME.COM": b"dos", "conf.ini": b"ours"}, [], {})], dependencies=["DOSBox", "MSVC2013"])
+        self.assertEqual(self._run()[0], self.dest, self.job)
+        self.assertEqual((self._read("DOSBOX/DOSBox.exe"), self._read("conf.ini")), (b"MZbox", b"ours"))
+
+    def test_mac_app_inside_folder(self):
+        """Hollow Knight: التطبيق داخل مجلد، ومعه Contents فيه بيانات GOG."""
+        self._publish("1", [("1", ["*"], {"Hero.app/Contents/Info.plist": b"p", "Contents/Resources/goggame-1.info": b"{}"}, [], {})], "osx")
+        self._run()
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "Hero.app", "Contents", "Info.plist")))
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "Contents", "Resources", "goggame-1.info")))
+
+    def test_mac_bundle_and_support_files(self):
+        self._publish("1", [("1", ["*"], {"Contents/MacOS/Hero": b"\xcf\xfa\xed\xfe..", "app/Contents/x.ini": b"x", "tmp/y": b"y"}, [],
+                             {"Contents/MacOS/Hero": ["executable"], "app/Contents/x.ini": ["support"], "tmp/y": ["support"]})], "osx",
+                      installDirectory="Hero.app")
+        self._run()
+        p = os.path.join(self.dest, "Hero.app", "Contents")
+        self.assertTrue(os.access(os.path.join(p, "MacOS", "Hero"), os.X_OK) or os.name == "nt")
+        self.assertEqual(sorted(os.listdir(p)), ["MacOS", "x.ini"])
+
+    def test_where_the_installer_stays(self):
+        ok = APP.gog_files_mode
+        self.assertTrue(ok({"store": "gog"}) or os.name == "nt")
+        self.assertFalse(ok({"store": "gog", "installed_ver": "1.0|5"}))
+        self.assertTrue(ok({"store": "gog", "installed_ver": "1.0|5", "verify": True}))
+        self.assertFalse(ok({"store": "itch"}))
+        self._v1()
+        self.assertIsNone(APP.gog_pick_build({"id": "1", "works": ["windows", "mac"]}))  # نسخة ماك بمثبّت فقط
+        self.assertEqual(APP.gog_pick_build({"id": "1", "works": ["windows"]})[0], "windows")
+
+    def test_launch_task(self):
+        os.makedirs(os.path.join(self.dest, "DOSBOX"))
+        open(os.path.join(self.dest, "DOSBOX", "dosbox.exe"), "w").close()
+        info = {"gameId": "1", "rootGameId": "1", "playTasks": [
+            {"type": "FileTask", "path": "manual.pdf"},
+            {"isPrimary": True, "type": "FileTask", "path": "DOSBOX\\dosbox.exe", "arguments": "-conf a.conf"}]}
+        with open(os.path.join(self.dest, "goggame-1.info"), "w") as f:
+            json.dump(info, f)
+        exe = os.path.join(self.dest, "DOSBOX", "dosbox.exe")
+        self.assertEqual(APP.gog_launch_task(self.dest), (exe, "-conf a.conf"))
+        if os.name != "nt":
+            self.assertEqual(APP.find_launch({"path": self.dest, "source": "GOG"}), {"kind": "win", "target": exe})
+
+
 class ArtemisEngine(unittest.TestCase):
     """تقرير Busty Mom Impregnation Netori: محرك Artemis (root.pfs + root.pfs.001). النصوص في scenario/*.txt بترميز
     Shift-JIS؛ نكتب أرشيفاً جديداً بعد آخر أرشيف (الأحدث يغلب): نصوص بحروف بديلة + خط اللعبة يرسمها عربية."""

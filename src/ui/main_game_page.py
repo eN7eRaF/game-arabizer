@@ -486,6 +486,8 @@ def open_game_build(self, p):
                            if can_upd else
                            "بعد ما تنزّلها: أضف مجلدها الجديد، وتنتقل له ترجمات هذه النسخة تلقائياً فلا يُترجم إلا الجديد.",
                            "muted", True))
+    if exists:
+        self.store_game_note(p, note_card)
     _arcs = game_dir_archives(p) if exists and e.get("engine") in (None, "", "custom") else []
     if _arcs:  # مجلد اللعبة فيه ملف مضغوط فقط (تقرير Futa Concoction)
         note_card().addWidget(self.game_unpack_card(p, _arcs[0]))
