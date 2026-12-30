@@ -1,7 +1,7 @@
 # @arabizer-part indent=8
 # ================= متجرا F95zone وitch.io داخل البرنامج: القائمة وصفحة اللعبة =================
 def build_shop_page(self):
-    """قائمة المتجر: تحديثات ألعابك، ثم الألعاب بصورها، وتُجلب صفحات أخرى كلما نزلت."""
+    """صفحة المتجر: واجهته، أو شبكة كل الألعاب بصورها، وتُجلب صفحات أخرى كلما نزلت."""
     main_ = self
 
     class ShopPage(QtWidgets.QWidget):
@@ -14,16 +14,9 @@ def build_shop_page(self):
             site.setText(" افتح في الموقع" if wide else "")  # الضيقة: الأيقونة وحدها، وإلا قُصّ سطر الحساب
 
     class UpdRow(QtWidgets.QWidget):
-        cards, H, H_F95 = [], 92, 140
+        cards, H = [], 92
 
         def place(self):
-            if main_.shop == "f95":  # تحديثات ألعابك هي واجهة هذا المتجر: صفوف كاملة بصور أكبر
-                for i, c_ in enumerate(self.cards):
-                    c_.setVisible(True)
-                    c_.setGeometry(0, i * (self.H_F95 + 12), self.width(), self.H_F95)
-                self.setFixedHeight(max(1, len(self.cards) * (self.H_F95 + 12) - 12))
-                return
-            self.setFixedHeight(self.H)
             n = 3 if self.width() >= 900 else 2 if self.width() >= 560 else 1
             w = (self.width() - 18 * (n - 1)) // n
             for i, c_ in enumerate(self.cards):
@@ -40,7 +33,7 @@ def build_shop_page(self):
     self.shop_fac, self.shop_sel = {}, {k: {} for k in SHOP_KINDS}  # خيارات كل متجر، وما اخترته منها
     self.shop_token, self.shop_page_n, self.shop_more, self.shop_loading = 0, 0, False, False
     self.shop_art_req, self.shop_art_pool = set(), None
-    self.shop_go = None
+    self.shop_go, self.shop_login = None, False
     self.shop_all, self.shop_fronts = False, {}  # «عرض الكل» مفتوح، وواجهة كل متجر: (وقت جلبها، صفوفها)
     self.shop_front_now, self.shop_hero, self.shop_front_busy = None, None, set()
     page = ShopPage()
@@ -94,12 +87,16 @@ def build_shop_page(self):
     self.shop_upd.setFixedHeight(UpdRow.H)
     uv.addWidget(self.shop_upd)
     self.shop_upd_box.hide()
-    v.addWidget(self.shop_upd_box)
 
-    self.shop_front_box = QtWidgets.QWidget()
-    self.shop_front_l = QtWidgets.QVBoxLayout(self.shop_front_box)
-    self.shop_front_l.setContentsMargins(0, 0, 0, 0)
-    self.shop_front_l.setSpacing(DS_SPACE[6])
+    self.shop_front_box = QtWidgets.QWidget()  # البارزة، ثم تحديثات ألعابك، ثم صفوف المتجر
+    fl = QtWidgets.QVBoxLayout(self.shop_front_box)
+    self.shop_hero_l, self.shop_front_l = QtWidgets.QVBoxLayout(), QtWidgets.QVBoxLayout()
+    for x in (fl, self.shop_hero_l, self.shop_front_l):
+        x.setContentsMargins(0, 0, 0, 0)
+        x.setSpacing(DS_SPACE[6])
+    fl.addLayout(self.shop_hero_l)
+    fl.addWidget(self.shop_upd_box)
+    fl.addLayout(self.shop_front_l)
     v.addWidget(self.shop_front_box)
 
     self.shop_bar = QtWidgets.QWidget()
@@ -161,8 +158,7 @@ def shop_set(self, kind):
     if cfg.get("shop_last") != kind:
         cfg["shop_last"] = kind
         save_cfg(cfg)
-    if kind in SHOP_FRONT:  # كل متجر يُفتح على واجهته، لا على فلتر بقي من زيارة سابقة
-        self.shop_sel[kind] = {}
+    self.shop_sel[kind] = {}  # كل متجر يُفتح على واجهته، لا على فلتر بقي من زيارة سابقة
     self.shop_search.clear()
     self.shop_search_t.stop()  # تُجلب القائمة الآن، لا بعد المهلة
     self.shop_search.setPlaceholderText("ابحث باسم اللعبة أو المطوّر" if kind == "f95" else "ابحث في %s" % STORE_NAMES[kind])
@@ -304,9 +300,6 @@ def shop_load(self, more=False):
     def job():
         items, nxt, err = [], False, None
         try:
-            if kind == "f95":
-                if not _f95_cookie():
-                    raise F95LoginNeeded("سجّل الدخول بحسابك في F95zone لتظهر القائمة هنا.")
             items, nxt = shop_list(kind, n, q, sort, sel)
         except Exception as ex:  # noqa
             err = ex
@@ -316,9 +309,7 @@ def shop_load(self, more=False):
                 return
             self.shop_loading = False
             if err is not None:
-                login = isinstance(err, F95LoginNeeded)
-                self.shop_say(str(err) if login else "تعذر جلب القائمة: " + friendly_error(err),
-                              "سجّل الدخول" if login else "أعد المحاولة")
+                self.shop_say_error(err, "تعذر جلب القائمة: ")
                 return
             self.shop_page_n, self.shop_more = n, nxt and bool(items)
             for g in items:
@@ -360,8 +351,13 @@ def shop_say(self, msg, act=""):
     self.shop_retry.setVisible(bool(act))
 
 
+def shop_say_error(self, err, what):
+    self.shop_login = isinstance(err, F95LoginNeeded)  # بلا دخول، أو انتهت جلسته: الزر يفتح الدخول لا المحاولة نفسها
+    self.shop_say(str(err) if self.shop_login else what + friendly_error(err), "سجّل الدخول" if self.shop_login else "أعد المحاولة")
+
+
 def shop_retry_click(self):
-    if self.shop == "f95" and not _f95_cookie():
+    if self.shop_login:
         self.store_link_dialog("f95")
     elif self.shop_front_on():
         self.shop_front_load(force=True)
@@ -372,8 +368,9 @@ def shop_retry_click(self):
 def shop_after_link(self):
     """رُبط حساب والمتجر ينتظره: تُجلب القائمة من جديد."""
     self.shop_who()
-    if self.shop_opened and not self.shop_items and not self.shop_loading:
-        self.shop_load()
+    if self.shop_opened and (self.shop_login or not self.shop_items) and not self.shop_loading:
+        self.shop_login = False
+        self.shop_front_load(force=True) if self.shop_front_on() else self.shop_load()
 
 
 def shop_lib_sync(self):
@@ -400,8 +397,7 @@ def shop_upd_card(self, e):
     h.setContentsMargins(14, 14, 14, 14)
     h.setSpacing(16)
     art = QtWidgets.QLabel()
-    wide = self.shop == "f95"
-    aw, ah = (192, 108) if wide else (112, 64)
+    aw, ah = 112, 64
     art.setFixedSize(aw, ah)
     d = self.devicePixelRatioF()
     pm = wide_cover(find_wide(e, allow_net=False) or find_cover(e, allow_net=False), round(aw * d), round(ah * d),
@@ -421,8 +417,6 @@ def shop_upd_card(self, e):
         colors["accent"], html.escape(e["new_ver"]), "، عندك \u2068v%s\u2069" % html.escape(have) if have else ""), "acctSub")
     vl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
     cv.addWidget(vl)
-    if wide and e.get("label"):
-        cv.addWidget(ar_label("\u2068%s\u2069" % e["label"], "acctSub"))
     cv.addStretch(1)
     h.addLayout(cv, 1)
     b = button("حدّث", "accentPill", lambda: self.game_update_start(e["path"]))

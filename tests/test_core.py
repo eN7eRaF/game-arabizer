@@ -12458,6 +12458,31 @@ class Shops(unittest.TestCase):
             for k, f in saved.items():
                 setattr(APP, k, f)
 
+    def test_front_f95(self):
+        """F95zone بلا أسعار: البارزة الأعلى تقييماً مما تحدّث حديثاً ومحركه مدعوم، ثم صفوفه بترتيب الموقع."""
+        row = lambda i, rate, eng=7: {"thread_id": i, "title": "G%d" % i, "creator": "Dev", "version": "v%d" % i, "prefixes": [eng],  # noqa: E731
+                                      "tags": [], "rating": rate, "cover": "//c/%d.png" % i, "date": "3 hrs"}
+        calls = []
+
+        def q(page=1, search="", sort="date", prefixes=(), tags=(), rows=30):
+            calls.append((sort, page))
+            if sort == "likes":
+                raise OSError("down")
+            if sort == "rating":
+                return [row(900 + i, 5) for i in range(30)], 9
+            return [row(page * 100 + i, 3 + i % 3 / 2, 7) for i in range(9)] + [row(page * 100 + 50, 5, 9)], 9
+        with mock.patch.multiple(APP, f95_query=q, _f95_cookie=lambda: "x",
+                                 f95_meta=lambda: {"prefixes": {"7": "Ren'Py", "9": "Flash"}, "tags": {}}):
+            r = {s["id"]: s for s in APP.shop_front("f95")}
+        self.assertEqual(list(r), ["hero", "new", "top"])  # «الأكثر إعجاباً» تعذر جلبه، والبقية تظهر
+        self.assertEqual(sorted(calls), [("date", 1), ("date", 2), ("likes", 1), ("rating", 1)])
+        self.assertEqual([g["id"] for g in r["hero"]["games"]], ["102", "105", "108", "202"])  # Flash أعلى تقييماً ولا نعرّبه
+        self.assertEqual([g["id"] for g in r["new"]["games"]], [str(100 + i) for i in range(8)])
+        self.assertIn("Dev", r["hero"]["games"][0]["short"])
+        self.assertEqual((r["top"]["sort"], r["top"]["sel"]), ("rating", {}))
+        with mock.patch.object(APP, "_f95_cookie", lambda: ""):
+            self.assertRaises(APP.F95LoginNeeded, APP.shop_front, "f95")
+
     def test_front_prices(self):
         """السعر قبل الخصم وصور GOG العريضة والطولية تصل الواجهة."""
         g = APP.gog_item({"id": 1, "coverVertical": "https://i/v.jpg", "galaxyBackgroundImage": "//i/b.jpg",

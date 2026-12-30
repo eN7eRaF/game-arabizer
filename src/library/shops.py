@@ -178,6 +178,8 @@ def shop_list(kind, page=1, search="", sort="", sel=None):
     sel = sel or {}
     pick = lambda *k: [v for i in k for v in sel.get(i) or []]  # noqa: E731
     if kind == "f95":
+        if not _f95_cookie():
+            raise F95LoginNeeded("سجّل الدخول بحسابك في F95zone لتظهر ألعابه هنا.")
         rows, pages = f95_query(page, search, sort, pick("engine", "type", "status"), pick("tags"))
         meta = f95_meta()
         return [f95_item(r, meta) for r in rows], page < pages

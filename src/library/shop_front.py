@@ -10,7 +10,9 @@ SHOP_FRONT = {
     "gog": (("deals", "العروض", "deal", 3, "bestselling", {"price": ["discounted=eq:true"]}),
             ("top", "الأكثر مبيعاً", "rank", 8, "bestselling", {}), ("new", "الجديد", "poster", 6, "storeReleaseDate", {})),
     "itch": (("pick", "ألعاب تستحق وقتك", "feature", 3, "", {}), ("deals", "مخفّضة الآن", "mini", 6, "", {"السعر": ["on-sale"]}),
-             ("free", "العبها مجاناً", "small", 5, "", {"السعر": ["free"]}))}
+             ("free", "العبها مجاناً", "small", 5, "", {"السعر": ["free"]})),
+    "f95": (("new", "آخر التحديثات", "tile", 8, "date", {}), ("top", "الأعلى تقييماً", "rank", 8, "rating", {}),
+            ("likes", "الأكثر إعجاباً", "mini", 6, "likes", {}))}
 ITCH_MADE = (("made-with-renpy", "Ren'Py"), ("made-with-godot", "Godot"), ("made-with-rpg-maker", "RPG Maker"),
              ("made-with-unity", "Unity"))  # صفحات itch.io حسب المحرك: القائمة العادية لا تذكره
 SHOP_HERO_N = 4
@@ -48,8 +50,16 @@ def shop_turns(lists):
     return out
 
 
+def f95_hero(games):
+    """البارزة في F95zone: الأعلى تقييماً مما تحدّث حديثاً ويدعم البرنامج محركه، فتتبدل مع الموقع لا القائمة الثابتة نفسها."""
+    ok = [g for g in games if g["image"] and shop_engine_ok(g)]
+    best = shop_turns([sorted(ok, key=lambda g: -g["rating"])])[:SHOP_HERO_N]
+    return [dict(g, short="، ".join(x for x in (g["dev"] and "من تطوير \u2068%s\u2069" % g["dev"], g["ver"] and "الإصدار \u2068%s\u2069" % g["ver"],
+                                               g["when"] and "تحدّثت " + g["when"]) if x)) for g in best]
+
+
 def shop_front(kind):
-    """صفوف واجهة المتجر: [{id, title, style, games, sort, sel}]، والأول «hero» في Steam وGOG.
+    """صفوف واجهة المتجر: [{id, title, style, games, sort, sel}]، والأول «hero» إلا في itch.io.
     صف تعذر جلبه يُترك وحده؛ وإن تعذرت كلها يُرفع الخطأ."""
     from concurrent.futures import ThreadPoolExecutor
     rows = SHOP_FRONT[kind]
@@ -57,6 +67,8 @@ def shop_front(kind):
     if kind == "itch":
         for slug, name in ITCH_MADE:
             jobs[slug] = lambda slug=slug, name=name: [dict(g, engine=name) for g in itch_list(1, "", "", (slug,))[0]]
+    if kind == "f95":
+        jobs["new2"] = lambda: shop_list(kind, 2, "", "date", {})[0]
     got, err = {}, None
     with ThreadPoolExecutor(len(jobs)) as ex:
         fut = {k: ex.submit(f) for k, f in jobs.items()}
@@ -76,8 +88,8 @@ def shop_front(kind):
         got["deals"] = [g for g in got.get("deals") or [] if ok(g) and g["price"]]
     else:
         got["deals"] = [g for g in got.get("deals") or [] if g.get("off")]
-    hero = []
-    if kind != "itch":
+    hero = f95_hero((got.get("new") or []) + (got.pop("new2", None) or []) or got.get("top") or []) if kind == "f95" else []
+    if kind in ("steam", "gog"):
         pool = shop_turns([got["deals"] + (got.get("top") or [])])
         cand = pool[:SHOP_HERO_N * 2]
         if kind == "steam":

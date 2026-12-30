@@ -2,13 +2,13 @@
 # ================= واجهة المتجر: لعبة بارزة وصفوف قبل الشبكة (الشبكة للبحث و«عرض الكل» والفلاتر) =================
 def shop_front_on(self):
     """الواجهة هي الظاهرة؟ لا بحث ولا فلتر ولا «عرض الكل»."""
-    return self.shop in SHOP_FRONT and not self.shop_all and not self.shop_search.text().strip() and \
+    return not self.shop_all and not self.shop_search.text().strip() and \
         not any(self.shop_sel[self.shop].values())
 
 
 def shop_in_grid(self):
-    """الشبكة ظاهرة في متجر له واجهة: «رجوع» يعيد إليها."""
-    return self.shop in SHOP_FRONT and not self.shop_front_on()
+    """الشبكة ظاهرة: «رجوع» يعيد إلى واجهة المتجر."""
+    return not self.shop_front_on()
 
 
 def shop_view_sync(self):
@@ -25,7 +25,7 @@ def shop_view_sync(self):
 
 
 def shop_to_front(self):
-    """من الشبكة إلى واجهة المتجر نفسه. False: الواجهة ظاهرة أصلاً أو لا واجهة لهذا المتجر."""
+    """من الشبكة إلى واجهة المتجر نفسه. False: الواجهة ظاهرة أصلاً."""
     if not self.shop_in_grid():
         return False
     self.shop_all, self.shop_sel[self.shop] = False, {}
@@ -78,7 +78,7 @@ def shop_front_load(self, force=False):
                 self.shop_front_render(kind, *self.shop_fronts[kind])
                 self.shop_say("")
             else:  # ما عُرض من قبل يبقى، مع تنبيه أن أسعاره قد تكون تغيّرت
-                self.shop_say(("تعذر تحديث العروض: " if rows else "تعذر جلب القائمة: ") + friendly_error(err), "أعد المحاولة")
+                self.shop_say_error(err, "تعذر تحديث الواجهة: " if rows else "تعذر جلب القائمة: ")
         self.bridge.ui.emit(done)
         self.shop_fac_load(kind)
     threading.Thread(target=job, daemon=True).start()
@@ -86,10 +86,11 @@ def shop_front_load(self, force=False):
 
 def shop_front_clear(self):
     self.shop_front_now, self.shop_hero = None, None
-    while self.shop_front_l.count():
-        w = self.shop_front_l.takeAt(0).widget()
-        w.hide()
-        w.deleteLater()
+    for lay in (self.shop_hero_l, self.shop_front_l):
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
 
 
 def shop_front_render(self, kind, at, rows):
@@ -107,7 +108,7 @@ def shop_front_render(self, kind, at, rows):
             i = next((i for i, g in enumerate(s["games"]) if g["key"] == keep), 0)
             if i:  # تجدّدت البيانات وأنت على لعبة منها: تبقى عليها
                 w.pick(i)
-            self.shop_front_l.addWidget(w)
+            self.shop_hero_l.addWidget(w)
             continue
         w = QtWidgets.QWidget()
         v = QtWidgets.QVBoxLayout(w)

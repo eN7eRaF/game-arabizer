@@ -3,8 +3,9 @@
 # الشكل: (نسبة ارتفاع الصورة إلى عرضها، ارتفاع ما تحتها، أقل عرض للبطاقة، أكثر عدد أعمدة، المسافة بينها)
 SHOP_CARD = {"deal": (212 / 456, 72, 280, 3, 16), "rank": (0, 76, 420, 2, 40), "poster": (1.5, 72, 150, 6, 16),
              "feature": (0.8, 116, 280, 3, 24), "mini": (0, 112, 300, 3, 16), "small": (0.8, 52, 170, 5, 16),
+             "tile": (9 / 16, 52, 210, 4, 16),
              "thumb": (443 / 1372, 0, 100, 4, 12)}
-SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "thumb": 0}
+SHOP_CARD_BIG = {"deal": 84, "rank": 92, "poster": 86, "feature": 140, "mini": 128, "small": 64, "tile": 64, "thumb": 0}
 _AR_LINE = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
 
 
@@ -91,7 +92,7 @@ class ShopCard(QtWidgets.QAbstractButton):
         self.main, self.g, self.style_, self.rank = main, g, style, rank
         self._pm = (None, None)
         self.draw = {"deal": self._deal, "rank": self._rank, "poster": self._poster, "feature": self._feature,
-                     "mini": self._mini, "small": self._small, "thumb": self._thumb}[style]
+                     "mini": self._mini, "small": self._small, "tile": self._small, "thumb": self._thumb}[style]
         self.setObjectName("shopCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -247,18 +248,19 @@ class ShopCard(QtWidgets.QAbstractButton):
         y = h / 2 - 36 - b
         shop_text(p, QtCore.QRectF(12, y, tw, 24), g["title"], 14 + b)
         shop_text(p, QtCore.QRectF(12, y + 24, tw, 22), g.get("short") or g.get("dev") or "", 12 + b, "muted")
-        n = shop_text(p, QtCore.QRectF(12, y + 48, tw, 24), shop_cost(g), 14 + b, "text", True)
+        n = shop_text(p, QtCore.QRectF(12, y + 48, tw, 24), shop_cost(g) or shop_rate(g), 14 + b, "text", True)
         if g.get("off"):
             shop_chip(p, 12 + tw - n - 8, y + 60, g["off"], 12 + b)
 
     def _small(self, p, g, w, h, b):
-        a = QtCore.QRectF(0, 0, w, w * 0.8)
+        a = QtCore.QRectF(0, 0, w, w * SHOP_CARD[self.style_][0])
         self.art(p, a, 12)
         self.badge(p, a)
         y = a.bottom() + 6
         shop_text(p, QtCore.QRectF(0, y, w, 22 + b), g["title"], 14 + b)
-        shop_text(p, QtCore.QRectF(0, y + 22 + b, w, 20 + b), "\u200f%s%s" % (
-            g.get("engine") or "", "، يدعمها التعريب" if shop_engine_ok(g) else ""), 12 + b, "muted")
+        t = "، ".join(x for x in (g.get("ver") and "\u2068%s\u2069" % g["ver"], g.get("when")) if x) if self.style_ == "tile" else \
+            "%s%s" % (g.get("engine") or "", "، يدعمها التعريب" if shop_engine_ok(g) else "")
+        shop_text(p, QtCore.QRectF(0, y + 22 + b, w, 20 + b), "\u200f" + t, 12 + b, "muted")
 
 
 class ShopRow(QtWidgets.QWidget):
@@ -388,9 +390,9 @@ class ShopHero(QtWidgets.QWidget):
         n = shop_text(p, QtCore.QRectF(x, y, right - x, 34), shop_cost(g), 20, dark["text"], True)
         if g.get("base"):
             shop_text(p, QtCore.QRectF(x, y, right - x - n - 12, 34), "\u2066%s\u2069" % g["base"], 14, dark["muted"], strike=True)
-        sub = "، ".join(t for t in (self.main.shop_list.badge(g), shop_rate(g), g.get("genre") or "") if t)
+        sub = "، ".join(t for t in (self.main.shop_list.badge(g), shop_rate(g), g.get("genre") or g.get("engine") or "") if t)
         if sub:
-            y -= 32
+            y += 8 if not shop_cost(g) else -32  # متجر بلا أسعار: التقييم مكان السعر
             shop_text(p, QtCore.QRectF(x, y, tw, 24), sub, 13 + b, dark["muted"])
         lines = min(4, max(0, (y - 24 - 48) // 26))
         text = g.get("short") or ""
