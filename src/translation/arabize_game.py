@@ -382,7 +382,7 @@ def verify_game(root, proj=None):
     left = len(drafts_load(root))
     if left:
         why = refine_halt_text(lib_get(root))
-        add("warn", why + ". بقي %d نص بترجمة Google" % left if why else
+        add("warn", why + ". بقي %s بترجمة Google" % ar_n(left, "نص واحد", "نصان", "نصوص", "نصاً") if why else
             "%d نص بترجمة سريعة، والذكاء الاصطناعي يحسّنها في الخلفية" % left)
     return out
 

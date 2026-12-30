@@ -205,6 +205,7 @@ def accounts_side_update(self, items=None):
             ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
     self.stores_link_btn.setVisible(any(not store_account(k) for k in ACCT_KINDS))
     self.acct_strip.fit()
+    self.shop_switch_sync()
 
 def accounts_check(self, force=False):
     """يتحقق من الحسابات في الخلفية (مرة عند التشغيل، أو عند الضغط على زر التحديث)."""
@@ -810,7 +811,7 @@ def _do_refresh_library(self):
         self.sections.append(sec)
     elif not every:
         sec = empty_state("library", "مكتبتك فارغة",
-                          "أضف مجلد لعبة، أو اربط حساباتك في المنصات لتظهر ألعابك هنا وتعرّبها بضغطة.",
+                          "أضف مجلد لعبة، أو اربط حساباتك من «المتاجر ← ألعابي» لتظهر ألعابك هنا وتعرّبها بضغطة.",
                           "اكتشف ألعابي المثبتة", self.discover_ui)
         self.sections_box.insertWidget(pos, sec)
         self.sections.append(sec)

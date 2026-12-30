@@ -6,6 +6,11 @@ def shop_front_on(self):
         not any(self.shop_sel[self.shop].values())
 
 
+def shop_in_grid(self):
+    """الشبكة ظاهرة في متجر له واجهة: «رجوع» يعيد إليها."""
+    return self.shop in SHOP_FRONT and not self.shop_front_on()
+
+
 def shop_view_sync(self):
     """الواجهة أو الشبكة: ما يظهر من كل منهما، ووجهة «رجوع»."""
     on = self.shop_front_on()
@@ -13,13 +18,15 @@ def shop_view_sync(self):
     self.shop_all_btn.setVisible(on)
     self.shop_host.setVisible(not on)
     self.shop_bar.setVisible(not on and not (self.shop == "itch" and bool(self.shop_search.text().strip())))
-    self.shop_back.setText(STORE_NAMES[self.shop] if self.shop in SHOP_FRONT and not on else "المنصات")
+    self.shop_back.setText("واجهة %s" % STORE_NAMES[self.shop])
+    self.shop_back.setVisible(self.shop_in_grid() and not BIGMODE["on"])  # فيها «رجوع» في الشريط العلوي
+    self.big_sync()
     return on
 
 
 def shop_to_front(self):
     """من الشبكة إلى واجهة المتجر نفسه. False: الواجهة ظاهرة أصلاً أو لا واجهة لهذا المتجر."""
-    if self.shop not in SHOP_FRONT or self.shop_front_on():
+    if not self.shop_in_grid():
         return False
     self.shop_all, self.shop_sel[self.shop] = False, {}
     self.shop_search.clear()

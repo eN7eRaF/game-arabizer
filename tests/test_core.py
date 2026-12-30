@@ -12970,12 +12970,12 @@ class NavSections(unittest.TestCase):
 
     def test_six_named_sections_in_order(self):
         self.assertEqual([(t, pg) for _ic, t, pg in APP.NAV_SECTIONS],
-                         [("المكتبة", 0), ("المتاجر", 6), ("التنزيلات", 9), ("الترجمة", 5), ("ترجمة الشاشة", 10),
+                         [("المكتبة", 0), ("المتاجر", 7), ("التنزيلات", 9), ("الترجمة", 5), ("ترجمة الشاشة", 10),
                           ("الإعدادات", 3)])
 
     def test_pages_map_to_their_section(self):
         self.assertEqual([APP.nav_section_page(i) for i in (0, 1, 2, 3, 5, 6, 7, 8, 9, 10)],
-                         [0, 5, 5, 3, 5, 6, 6, 6, 9, 10])
+                         [0, 5, 5, 3, 5, 7, 7, 7, 9, 10])
         self.assertEqual(APP.nav_section_page(4), 0)  # صفحة اللعبة من المكتبة
 
     def test_game_settings_sections(self):

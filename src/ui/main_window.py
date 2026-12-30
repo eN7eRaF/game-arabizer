@@ -216,6 +216,9 @@ class Main(QtWidgets.QMainWindow):
         self.tr_tabs = self.build_tr_tabs()  # تبويبات قسم «الترجمة» فوق صفحاته الثلاث
         self.tr_tabs.hide()
         cv_.addWidget(self.tr_tabs)
+        self.shop_bar_top = self.build_shop_switch()  # المتاجر و«ألعابي» فوق صفحتي قسم «المتاجر»
+        self.shop_bar_top.hide()
+        cv_.addWidget(self.shop_bar_top)
         cv_.addWidget(self.pages, 1)
         self.page_col = cv_
         h.addWidget(col_, 1)

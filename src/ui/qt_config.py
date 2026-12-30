@@ -460,11 +460,6 @@ def qss(theme, accent=None):
     QLabel#acctSub[tone="ok"] { color: %(ok)s; }
     QLabel#acctSub[tone="accent"] { color: %(accent)s; }
     QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
-    QPushButton#f95StoreBtn, QPushButton#itchStoreBtn, QPushButton#steamStoreBtn,
-    QPushButton#gogStoreBtn { background: transparent; border: none; padding: 0; font-size: 13px; font-weight: 500;
-        min-height: 0; color: %(accent)s; }
-    QPushButton#f95StoreBtn:hover, QPushButton#itchStoreBtn:hover, QPushButton#steamStoreBtn:hover,
-    QPushButton#gogStoreBtn:hover { color: %(accent2)s; }
     QPushButton#acctState[tone="ok"] { color: %(ok)s; }
     QPushButton#acctState[tone="warn"] { color: %(warn)s; }
     QPushButton#acctState[tone="accent"] { color: %(accent)s; }

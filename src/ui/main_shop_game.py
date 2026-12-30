@@ -51,11 +51,13 @@ def shop_stage(self, g):
     return stage
 
 
-def shop_cover(self, g, then=None):
-    """الغلاف الصغير بجانب الاسم، نفسه الذي يبقى بعد التثبيت."""
+def shop_cover(self, g, parent, then=None, shown=True):
+    """الغلاف الصغير بجانب الاسم، نفسه الذي يبقى بعد التثبيت. له أب من البداية: إظهار عنصر بلا أب يفتحه نافذة مستقلة.
+    shown=False: الشكل لا يعرض غلافاً (لوحة معلومات)، وتبقى صورته لألوان الخلفية."""
     path, done = store_cover_cached(g)
     cv = self.game_cover(path, g["title"])
-    cv.setVisible(bool(path))  # بلا غلاف: اسم اللعبة لا يتسع في هذا المقاس
+    cv.setParent(parent)
+    cv.setVisible(shown and bool(path))  # بلا غلاف: اسم اللعبة لا يتسع في هذا المقاس
     if not path and not done:
         def job():
             p = store_cover_fetch(g)
@@ -63,7 +65,7 @@ def shop_cover(self, g, then=None):
             def put():
                 try:
                     cv.set_image(p, g["title"])
-                    cv.show()
+                    cv.setVisible(shown)
                     if then is not None:
                         then()
                 except RuntimeError:  # أُغلقت الصفحة قبل وصوله
@@ -128,7 +130,7 @@ def shop_game_render(self, g, msg=""):
         who, ("محرك " + g["engine"]) if g.get("engine") else "", "عبر " + STORE_NAMES[g["shop"]]) if x))
     if msg:
         B["head"].addWidget(ar_label(msg, "muted", True))
-    B["cover"] = self.shop_cover(g)
+    B["cover"] = self.shop_cover(g, body, shown=self.game_layout_kind() != "hub")
     B["stage"] = stage = self.shop_stage(g)
 
     # ---- «نزّل وثبّت»، وأثناء التنزيل شريطه وأزراره ----

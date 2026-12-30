@@ -58,7 +58,7 @@ def big_sync(self, i=None):
     sec = nav_section_page(i)
     for b, k in self.big_tabs:
         b.setChecked(k == sec)
-    self.big_back.setVisible(i in (4, 7, 8, PAGE_SCREEN, PAGE_GAME_SETTINGS))
+    self.big_back.setVisible(i in (4, 8, PAGE_SCREEN, PAGE_GAME_SETTINGS) or i == 7 and self.shop_in_grid())
 
 def big_shelf_sync(self):
     """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
@@ -97,7 +97,7 @@ def big_go_back(self):
 def big_section(self, d):
     """L1/R1: القسم السابق/التالي."""
     secs = [k for _, k in self.BIG_TABS]
-    i = self.pages.currentIndex()
+    i = nav_section_page(self.pages.currentIndex())
     cur = secs.index(i) if i in secs else 0
     self.go(secs[(cur + d) % len(secs)])
 

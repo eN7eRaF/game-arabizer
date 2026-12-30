@@ -499,7 +499,8 @@ def refine_halted(self, root, name):
         return False
     long = e["refine_halt"].get("kind") in ("balance", "key", "refused")
     self.refine_wait[root] = time.time() + (86400 if long else 600)
-    self.toast(why, "بقي من «%s» %d نص بترجمة Google. تكمله من صفحة اللعبة." % (name, len(drafts_load(root))), "warn",
+    self.toast(why, "بقي %s بترجمة Google في «%s». تكمله من صفحة اللعبة."
+               % (ar_n(len(drafts_load(root)), "نص واحد", "نصان", "نصوص", "نصاً"), name), "warn",
                [("صفحة اللعبة", lambda r=root: self.open_game(r))], 15000)
     if getattr(self, "gp", None) and self.gp.get("root") == root:
         self.quality_start(root, e)
