@@ -92,7 +92,6 @@ if cfg.get("notes_seen") != VERSION:  # بطاقة «ما الجديد» مرة 
 if not cfg.get("onboarded"):
     def _onb():
         cfg["onboarded"] = True
-        cfg["ui_seen"] = "5.112"  # مستخدم جديد: لا داعي لإشعار «الجديد»
         save_cfg(cfg)
         try:
             w._onb = Onboarding(w.centralWidget(), lambda: None)
@@ -103,12 +102,6 @@ if not cfg.get("onboarded"):
     else:
         cfg["onboarded"] = True
         save_cfg(cfg)
-if cfg.get("ui_seen") != "5.112":  # تعريف بالواجهة الجديدة (مرة واحدة)
-    cfg["ui_seen"] = "5.112"
-    save_cfg(cfg)
-    QtCore.QTimer.singleShot(1800, lambda: w.toast(
-        "صفحة المنصات الجديدة", "حساباتك في سطر واحد، وألعابك المثبتة التي تنتظر التعريب أمامك بزر «عرّب».",
-        "ok", [("حسناً", lambda: None)], 9000))
 _rb = _guard_rolled_back_info()
 if _rb:
     # رجعنا تلقائياً من إصدار توقف عند التشغيل: إشعار واضح بدل «أُغلق فجأة»

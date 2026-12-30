@@ -122,9 +122,7 @@ def accounts_after_link(self):
     self.store_settings_load()
     if getattr(self, "shop_list", None) is not None:
         self.shop_after_link()
-    if getattr(self, "stores_list", None) is not None:
-        self.stores_build_chips()
-        self.stores_populate()
+    self.stores_populate()
 
 def f95_login_dialog(self, why="", manual=False):
     """نافذة تسجيل الدخول إلى F95zone. يكتب المستخدم بياناته بنفسه، ونحفظ كوكي الجلسة فقط.

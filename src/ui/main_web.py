@@ -132,7 +132,7 @@ def web_login(self, kind):
         QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
         return False
     if state["done"]:
-        self.toast(state["done"], "ألعابك الآن في «المتاجر ← ألعابي»." if kind != "f95" else "",
+        self.toast(state["done"], "ألعابك الآن في المكتبة، والتي ليست على جهازك في «غير مثبتة»." if kind != "f95" else "",
                    actions=(("اعرضها", lambda: self.stores_open(kind)),) if kind != "f95" else ())
         self.accounts_after_link()
         return True

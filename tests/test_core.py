@@ -2900,22 +2900,29 @@ class Stores(unittest.TestCase):
         self.assertEqual([g["dl_key"] for g in games if g["title"] == "Bought"], [9])
         self.assertEqual(APP.store_installed_map().get("itch:30"), app_dir)
 
-    def test_filters_os_deck_state(self):
-        gs = [{"key": "steam:1", "store": "steam", "title": "B Win", "works": ["windows"], "deck": 3, "playtime": 50},
-              {"key": "gog:2", "store": "gog", "title": "A Mac", "works": ["windows", "mac"], "path": "/x", "in_lib": True,
-               "arabized": True},
-              {"key": "itch:3", "store": "itch", "title": "C Linux", "works": ["linux"], "path": "/y", "playtime": 900}]
-        t = lambda **k: [g["title"] for g in APP.store_filter(gs, **k)]  # noqa: E731
-        self.assertEqual(t(os_="mac"), ["A Mac"])
-        self.assertEqual(t(os_="linux"), ["C Linux"])
-        self.assertEqual(t(os_="deck"), ["B Win"])
-        self.assertEqual(t(state="ar"), ["A Mac"])
-        self.assertEqual(t(state="notar"), ["C Linux"])
-        self.assertEqual(t(state="not"), ["B Win"])
-        self.assertEqual(t(store="gog"), ["A Mac"])
-        self.assertEqual(t(query="lin"), ["C Linux"])
-        self.assertEqual(t(sort="time"), ["C Linux", "B Win", "A Mac"])
-        self.assertEqual(t(), ["A Mac", "C Linux", "B Win"])  # في المكتبة، ثم المثبتة، ثم البقية
+    def test_runs_on(self):
+        win, both, lin, unknown = ({"works": ["windows"], "deck": 3}, {"works": ["windows", "mac"]}, {"works": ["linux"]}, {})
+        t = lambda os_: [APP.store_runs_on(g, os_) for g in (win, both, lin, unknown)]  # noqa: E731
+        self.assertEqual(t("all"), [True] * 4)
+        self.assertEqual(t("mac"), [False, True, False, False])
+        self.assertEqual(t("linux"), [False, False, True, False])
+        self.assertEqual(t("deck"), [True, False, False, False])
+        with mock.patch.object(APP.sys, "platform", "darwin"):  # ويندوز يعمل على الماك بمشغّل، ولينكس لا
+            self.assertEqual(t("here"), [True, True, False, True])
+
+    def test_installed_outside_library(self):
+        """لعبة ثبّتها متجرها تُعرض، إلا ما في المكتبة (أو داخل مجلدها) وما أزاله المستخدم بنفسه."""
+        g = lambda t, p, **k: dict({"title": t, "path": p, "in_lib": False}, **k)  # noqa: E731
+        games = [g("Not Here", None), g("New", "/g/new"), g("Played", "/g/played", playtime=9), g("Known", "/g/known", in_lib=True),
+                 g("Added Now", "/g/added"), g("Removed", "/g/removed"), g("Newer", "/g/new2")]
+        out = APP.store_new_games(games, [{"path": "/g/added/Game"}, {"name": "x"}], ["/g/removed/bin"])
+        self.assertEqual([x["title"] for x in out], ["Played", "New", "Newer"])
+
+    def test_removed_game_is_remembered(self):
+        with tempfile.TemporaryDirectory() as d:
+            APP.lib_add_discovered({"name": "Tiny", "path": d, "engine": "custom", "label": ""})
+            APP.lib_remove(d)
+            self.assertIn(os.path.abspath(d), APP.load_cfg().get("lib_removed") or [])
 
     def test_steam_platforms_batch(self):
         old = APP._sreq
@@ -13629,14 +13636,14 @@ class NavSections(unittest.TestCase):
                           ("الإعدادات", 3)])
 
     def test_pages_map_to_their_section(self):
-        self.assertEqual([APP.nav_section_page(i) for i in (0, 1, 2, 3, 5, 6, 7, 8, 9, 10)],
-                         [0, 5, 5, 3, 5, 7, 7, 7, 9, 10])
+        self.assertEqual([APP.nav_section_page(i) for i in (0, 1, 2, 3, 5, 7, 8, 9, 10)],
+                         [0, 5, 5, 3, 5, 7, 7, 9, 10])
         self.assertEqual(APP.nav_section_page(4), 0)  # صفحة اللعبة من المكتبة
 
     def test_game_settings_sections(self):
         self.assertEqual([t for _k, t in APP.GAME_SET_SECTIONS],
                          ["التعريب", "التشغيل", "الرسوميات", "الأداء", "المكوّنات", "متقدم"])
-        self.assertEqual((APP.PAGE_GAME_SETTINGS, APP.nav_section_page(APP.PAGE_GAME_SETTINGS)), (11, 0))
+        self.assertEqual((APP.PAGE_GAME_SETTINGS, APP.nav_section_page(APP.PAGE_GAME_SETTINGS)), (6, 0))
         ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
         src, sections = (Path(ui, n).read_text(encoding="utf-8") for n in ("main_game_page.py", "main_game_sections.py"))
         self.assertNotIn("game_settings_open", src)  # لا قسم مطوي في صفحة اللعبة: الإعدادات في صفحتها

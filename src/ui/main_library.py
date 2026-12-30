@@ -77,6 +77,7 @@ def build_home(self):
     add_menu.addAction("📄  اختيار ملف تشغيلها (exe أو app)…", self.pick_file)
     add_menu.addSeparator()
     add_menu.addAction("🔍  اكتشاف ألعابي المثبتة تلقائياً", self.discover_ui)
+    add_menu.addAction("🔗  ربط حساب متجر لتظهر ألعابه هنا", lambda: self.show_settings("accounts"))
     self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
         QtCore.QPoint(0, self.main_btn.height() + 6))))
     hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -109,6 +110,8 @@ def build_home(self):
     big = button("🔍  اكتشاف ألعابي المثبتة تلقائياً", "primary", self.discover_ui)
     dv.addWidget(big, 0, Qt.AlignmentFlag.AlignCenter)
     dv.addWidget(button("أو اختر مجلد لعبة بنفسك", "link", self.pick_folder), 0, Qt.AlignmentFlag.AlignCenter)
+    dv.addWidget(button("أو اربط حسابك في متجر لتظهر ألعابه هنا", "link", lambda: self.show_settings("accounts")), 0,
+                 Qt.AlignmentFlag.AlignCenter)
     self.home_stack.addWidget(self.drop)
 
     class LibScroll(QtWidgets.QScrollArea):
@@ -134,7 +137,8 @@ def build_home(self):
     self.grids = []
     self.sections_box.insertWidget(0, self.build_lib_hero())
     self.sections_box.insertWidget(1, self.build_lib_bar())
-    self.sections_box.insertWidget(2, self.build_lib_owned())
+    self.sections_box.insertWidget(2, self.build_lib_new())
+    self.sections_box.insertWidget(3, self.build_lib_owned())
     scroll.setWidget(body)
     self.home_stack.addWidget(scroll)
     mid = QtWidgets.QHBoxLayout()
@@ -150,7 +154,7 @@ def build_home(self):
     self.shelf.hide()
     hv.addWidget(self.shelf)
     self.big_col.shelf = self.shelf
-    self.big_grid = False
+    self.big_grid, self.lib_any = False, False  # lib_any: في المكتبة ألعاب
     return holder
 
 
@@ -170,42 +174,10 @@ def game_platform(e):
         return "gog"
     return None
 
-def accounts_side_update(self, items=None):
-    """يحدّث سطر الحسابات في صفحة المنصات من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
+def accounts_side_update(self):
+    """يحدّث بطاقات الحسابات وشريط المتاجر من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
     self.store_cards_sync()
     self.store_counts_soon()
-    if not getattr(self, "acct_ui", None):
-        return
-    if items is None:
-        items = lib_load()
-    inst = {}
-    for g in getattr(self, "stores_games", {}).values():
-        if g.get("path"):
-            inst[g["store"]] = inst.get(g["store"], 0) + 1
-    n1 = ("لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-    for kind, ui in self.acct_ui.items():
-        acc = store_account(kind)
-        ui["card"].setVisible(bool(acc))
-        if not acc:
-            continue
-        info = self.acct_info.get(kind)  # None = لم نتحقق بعد، أو ("ok"|"bad"|"net", الاسم)
-        tone, txt = ("", "جارٍ التحقق") if info is None else \
-            {"ok": ("ok", "متصل"), "net": ("warn", "لا يمكن الوصول")}.get(info[0], ("accent", "ادخل من جديد"))
-        ui["state"].setText(("● " if tone else "") + txt)
-        ui["state"].setProperty("tone", tone)
-        ui["state"].setEnabled(tone == "accent")  # زر فقط حين تنتهي الجلسة
-        repolish(ui["state"])
-        ui["name"].setText((info[1] if info and info[1] else (acc.get("name") or "")) or "حسابك")
-        mine = [x for x in items if self.game_platform(x) == kind]
-        owned = len(store_owned_cached(kind)) if kind in STORE_ORDER else 0
-        ui["sub"].setText("%s، %d على جهازك" % (ar_n(owned, *n1), inst.get(kind, 0)) if owned else
-                          "%s في مكتبتك" % ar_n(len(mine), *n1) if mine else "لا ألعاب بعد")
-        secs = sum(x.get("playtime") or 0 for x in mine)
-        ui["card"].setToolTip("%d معرّبة من %d في مكتبتك، ووقت اللعب %s" % (
-            sum(1 for x in mine if game_status(x)[1] in ("ok", "info")), len(mine),
-            ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
-    self.stores_link_btn.setVisible(any(not store_account(k) for k in ACCT_KINDS))
-    self.acct_strip.fit()
     self.shop_switch_sync()
 
 def accounts_check(self, force=False):
@@ -246,13 +218,17 @@ def accounts_check(self, force=False):
             except Exception as ex:  # noqa
                 res[k] = (store_check_state(ex, k), None)
 
+        try:
+            all_ = store_all() if any(store_account(k) for k in STORE_ORDER) else []
+        except Exception as ex:  # noqa
+            _diag("accounts games: %r" % ex)
+            all_ = None
+
         def done():
             self._acct_checking = False
             self.acct_info = res
             try:
-                self.accounts_side_update()
-                if self.pages.currentIndex() == 6:
-                    self.stores_populate()
+                self.accounts_side_update() if all_ is None else self.stores_populate(all_)
             except (RuntimeError, AttributeError):
                 pass
         self.bridge.ui.emit(done)
@@ -345,6 +321,9 @@ def hero_play_sync(self):
     self.hero_play.setEnabled(not running)
 
 
+LIB_STATES = [("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب"), ("not", "غير مثبتة")]
+
+
 def build_lib_bar(self):
     """صف التبويبات فوق الأغلفة: المصدر مع العدد، ثم الكل / معرّبة / بانتظار التعريب، ثم ⋮ (الترتيب والتحديث)."""
     main_ = self
@@ -375,11 +354,12 @@ def build_lib_bar(self):
     tr = QtWidgets.QHBoxLayout(tail)
     tr.setContentsMargins(0, 0, 0, 0)
     tr.setSpacing(8)
-    self.lib_seg = segment([("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب"), ("not", "غير مثبتة")],
-                           self.lib_filter_set)
-    self.lib_seg.btns["not"].setVisible(any(store_account(k) for k in STORE_ORDER))
+    self.lib_seg = segment(self.LIB_STATES, self.lib_filter_set)
+    self.lib_seg.btns["not"].setVisible(bool(self.stores_linked()))
     self.lib_seg.btns[self.lib_filter].setChecked(True)
     tr.addWidget(self.lib_seg)
+    for b in self.build_owned_tools(tail):
+        tr.addWidget(b)
     self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
     self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
     self.lib_more.setIcon(make_icon("dots", colors["muted"], 20))
@@ -392,11 +372,13 @@ def build_lib_bar(self):
 
 
 def build_lib_filter_menu(self):
-    """الفلاتر (X في ستيم دك): الكل / معرّبة / بانتظار التعريب، وألعاب ويندوز فقط."""
+    """الفلاتر (X في ستيم دك): الحالات كلها كما في صف التبويبات، وألعاب ويندوز فقط."""
     m = QtWidgets.QMenu(self)
     m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     grp = QtGui.QActionGroup(m)
-    for k, t in (("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب")):
+    for k, t in self.LIB_STATES:
+        if k == "not" and not self.stores_linked():
+            continue
         a = m.addAction(t, lambda k=k: (self.lib_seg.btns[k].setChecked(True), self.lib_filter_set(k)))
         a.setCheckable(True)
         a.setChecked(self.lib_filter == k)
@@ -439,8 +421,10 @@ def lib_filter_set(self, k):
     if k != "not":  # المكتبة تفتح دائماً على ما هو على الجهاز
         cfg["lib_filter"] = k
         save_cfg(cfg)
-    elif not self.stores_games:
-        self.stores_shown()
+    else:
+        self.big_grid = BIGMODE["on"]  # في الشاشة الكبيرة: شبكة، وصف الأغلفة لما على الجهاز
+        if not self.stores_games:
+            self.stores_shown()
     self.lib_seg.btns[k].setChecked(True)
     self.refresh_library()
     self.lib_fade()
@@ -499,7 +483,7 @@ def update_home_hero(self, items):
         self.lib_count.setText("" if not cards else games + (
             "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(cards) else
             "، كلها تتكلم العربية" if done_n else "، لم تُعرّب بعد"))
-        self.accounts_side_update(items)
+        self.accounts_side_update()
     except Exception as ex:  # noqa
         _diag("side panel: %r" % ex)
     if not recent:
@@ -708,8 +692,8 @@ def _do_refresh_library(self):
     self.lib_dl_keys = [j["key"] for j in dls]
     every = every or dls
     dls = [j for j in dls if q in (j.get("title") or "").lower()]
-    owned = self.lib_filter == "not" and not BIGMODE["on"]
-    self.owned_host.setVisible(owned)
+    owned = self.lib_filter == "not"
+    self.owned_sync(owned)
     if not owned:
         self.lib_tabs_sync(items + [{"source": STORE_NAMES.get(j.get("store"), "")} for j in dls])
     dls = [j for j in dls if self.lib_source in ("all", STORE_NAMES.get(j.get("store")))] if self.lib_filter == "all" else []
@@ -732,7 +716,8 @@ def _do_refresh_library(self):
         items.sort(key=lambda x: -(x.get("playtime") or 0))
     else:
         items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
-    self.home_stack.setCurrentIndex(1 if every or owned else 0)
+    self.lib_any = bool(every)
+    self.home_stack.setCurrentIndex(1 if every or self.stores_linked() else 0)
     if BIGMODE["on"]:
         self.shelf.set_items(items)
     self.big_shelf_sync()
@@ -765,7 +750,8 @@ def _do_refresh_library(self):
         parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         if dls:
             parts.insert(0, ("تتنزّل الآن", []))
-    pos = self.sections_box.indexOf(self.lib_bar) + 1
+    self.lib_new_sync()
+    pos = self.sections_box.indexOf(self.lib_new_box) + 1
     for title, part in parts:
         here, dls = dls, []  # التنزيلات في أول قسم وحده
         if not part and not here:
@@ -812,7 +798,7 @@ def _do_refresh_library(self):
         self.sections.append(sec)
     elif not every:
         sec = empty_state("library", "مكتبتك فارغة",
-                          "أضف مجلد لعبة، أو اربط حساباتك من «المتاجر ← ألعابي» لتظهر ألعابك هنا وتعرّبها بضغطة.",
+                          "أضف مجلد لعبة، أو ثبّت لعبة من حساباتك: تجدها في «غير مثبتة».",
                           "اكتشف ألعابي المثبتة", self.discover_ui)
         self.sections_box.insertWidget(pos, sec)
         self.sections.append(sec)

@@ -12,35 +12,25 @@ STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
 STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}
 
 
-def store_filter(games, store="all", os_="all", state="all", query="", sort="name"):
-    """تصفية ألعاب المنصات وترتيبها. os_: all/windows/mac/linux/deck/here. state: all/inst/not/lib/ar/notar."""
-    here = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
-    q = (query or "").strip().lower()
-    out = []
-    for g in games:
-        w = g.get("works") or []
-        if store != "all" and g["store"] != store:
-            continue
-        if q and q not in g["title"].lower():
-            continue
-        if os_ == "deck" and (g.get("deck") or 0) < 2:
-            continue
-        if os_ == "here" and w and here not in w and not (here in ("mac", "linux") and "windows" in w):
-            continue  # «تعمل على جهازي»: نسخة لنظامك، أو ويندوز عبر مشغّل (GameHub / Proton)
-        if os_ in STORE_OS and os_ not in w:
-            continue
-        inst = bool(g.get("path"))
-        if (state == "inst" and not inst) or (state == "not" and inst) or (state == "lib" and not g.get("in_lib")) \
-                or (state == "ar" and not g.get("arabized")) or (state == "notar" and (g.get("arabized") or not inst)):
-            continue
-        out.append(g)
-    if sort == "time":
-        out.sort(key=lambda g: (-(g.get("playtime") or 0), g["title"].lower()))
-    elif sort == "store":
-        out.sort(key=lambda g: (STORE_ORDER.index(g["store"]) if g["store"] in STORE_ORDER else 9, g["title"].lower()))
-    else:
-        out.sort(key=lambda g: (not g.get("in_lib"), not g.get("path"), g["title"].lower()))
-    return out
+def store_runs_on(g, os_="all"):
+    """هل تعمل اللعبة على النظام المختار؟ os_: all/windows/mac/linux/deck/here."""
+    w = g.get("works") or []
+    if os_ == "deck":
+        return (g.get("deck") or 0) >= 2
+    if os_ == "here":  # نسخة لنظامك، أو ويندوز عبر مشغّل (GameHub / Proton). بلا نظام معروف: لا نخفيها
+        here = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
+        return not w or here in w or here != "windows" and "windows" in w
+    return os_ not in STORE_OS or os_ in w
+
+
+def store_new_games(games, lib, ignored=()):
+    """ألعاب ثبّتها متجرها على هذا الجهاز ولم تدخل المكتبة، الأكثر لعباً أولاً. ignored: ما أزاله المستخدم بنفسه."""
+    ab = os.path.abspath
+    inside = lambda p, paths: any(x == p or x.startswith(p + os.sep) for x in paths)  # noqa: E731
+    known = [ab(e["path"]) for e in lib if e.get("path")] + [ab(p) for p in ignored]
+    out = [g for g in games if g.get("path") and not g.get("in_lib") and not inside(ab(g["path"]), known)]
+    return sorted(out, key=lambda g: (-(g.get("playtime") or 0), g["title"].lower()))
+
 
 EPIC_CLIENT = ("34a02cf8f4414e29b15921876da36f9a", "daafbccc737745039dffe53d94fc76cf")  # عميل Epic Launcher العام
 EPIC_UA = "UELauncher/11.0.1-14907503+++Portal+Release-Live Windows/10.0.19041.1.256.64bit"

@@ -3,7 +3,7 @@
 BIG_TABS = [(t, pg) for _ic, t, pg in NAV_SECTIONS if pg != PAGE_SCREEN]
 
 def build_big_bar(self):
-    """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
+    """شريط علوي بالأقسام (مثل Big Picture): المكتبة، المتاجر، العمليات، الإعدادات + الساعة + زر الخروج."""
     bar = QtWidgets.QFrame()
     bar.setObjectName("bigBar")
     bar.setFixedHeight(78)
@@ -63,7 +63,7 @@ def big_sync(self, i=None):
 def big_shelf_sync(self):
     """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
     on = bool(BIGMODE["on"] and not self.big_grid and self.home_stack.currentIndex() == 1
-              and not self.lib_search.text().strip())
+              and self.lib_any and not self.lib_search.text().strip())
     new = on and self.shelf.isHidden()
     self.home_page.setVisible(not on)
     self.shelf.setVisible(on)
@@ -78,6 +78,8 @@ def big_grid_set(self, on):
     self.big_grid = bool(on)
     if not on:
         self.lib_search.clear()
+        if self.lib_filter == "not":  # صف الأغلفة لما على الجهاز
+            self.lib_filter_set("all")
     self.big_shelf_sync()
     pad = getattr(self, "pad", None)
     if pad is not None:
@@ -115,7 +117,7 @@ def set_big(self, on, remember=False):
     if on == BIGMODE["on"]:
         return
     BIGMODE["on"] = on
-    self.big_grid = False
+    self.big_grid = self.lib_filter == "not"  # «غير مثبتة» شبكة دائماً
     f = app.font()
     f.setPixelSize(19 if on else 15)
     app.setFont(f)

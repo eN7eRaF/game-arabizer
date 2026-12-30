@@ -858,7 +858,7 @@ class StoreGrid(QtWidgets.QListWidget):
         return StoreDelegate(self)
 
     def area(self):
-        return self.main.stores_scroll
+        return self.main.lib_scroll
 
     def minw(self):
         return 210 if BIGMODE["on"] else TileGrid.MINW
@@ -962,9 +962,6 @@ class OwnedGrid(StoreGrid):
             self.main.owned_open(self.main.stores_games.get(it.data(Qt.ItemDataRole.UserRole)))
             return
         super().keyPressEvent(ev)
-
-    def area(self):
-        return self.main.lib_scroll
 
 
 class StoreGridHost(QtWidgets.QWidget):
@@ -1070,7 +1067,7 @@ class ShopGrid(StoreGrid):
 
 
 class ReadyCard(QtWidgets.QFrame):
-    """لعبة على الجهاز تنتظر التعريب: غلاف صغير واسمها ومنصتها وزر «عرّب»."""
+    """لعبة ثبّتها متجرها ولم تدخل المكتبة: غلاف صغير واسمها ومتجرها وزر «عرّب». الضغط على البطاقة يضيفها ويفتح صفحتها."""
     def __init__(self, main, g):
         super().__init__()
         self.main, self.g = main, g
@@ -1096,15 +1093,19 @@ class ReadyCard(QtWidgets.QFrame):
         self.go_b = button("عرّب", "accentPill", lambda: main.stores_arabize(g))
         self.go_b.setAccessibleName("عرّب %s" % g["title"])
         h.addWidget(self.go_b)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sync_art()
+
+    def mouseReleaseEvent(self, ev):
+        super().mouseReleaseEvent(ev)
+        if ev.button() == Qt.MouseButton.LeftButton and self.rect().contains(ev.position().toPoint()):
+            self.main.store_action(self.g)
 
     def sync_art(self):
         g = self.g
         path, done = store_cover_cached(g)
         if not done:
             self.main.stores_want_art(g)
-        if not path and g.get("entry"):
-            path = find_cover(g["entry"], allow_net=False)
         d = self.devicePixelRatioF()
         pm = portrait_cover(path, round(58 * d), round(88 * d), g["title"], round(10 * d))
         pm.setDevicePixelRatio(d)

@@ -8,8 +8,6 @@ STORE_CARD_STATE = {"ok": ("متصل", "ok"), "bad": ("انتهت الجلسة",
 
 def build_store_cards(self):
     self.store_cards, self.store_nums, self._store_try = {}, {}, {}
-    if not hasattr(self, "acct_info"):  # صفحة «ألعابي» تُبنى بعد المكتبة
-        self.acct_info = {}
     for kind in self.STORE_CARDS:
         st, sub = QtWidgets.QLabel(), ar_label("", "cardNumKey")
         st.setObjectName("cardPill")
@@ -127,8 +125,9 @@ def store_card_fetch(self, kind, asked=False):
             self.acct_info[kind] = (res[0], acc.get("name") if res[0] == "ok" else None)
         self.accounts_side_update()
         self.store_settings_load()
-        if acc and res[:1] == ["ok"] and self.pages.currentIndex() == 6:
-            self.stores_populate()
+        if acc and res[:1] == ["ok"]:  # قائمة جديدة: تُقرأ في الخلفية، والبطاقة تُحدَّث وأنت تتصفح
+            self._stores_scan_t = 0
+            self.stores_scan()
     self.platform_card_fetch(c, work, sync, asked)
 
 

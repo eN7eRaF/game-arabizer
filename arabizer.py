@@ -34,7 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 APP_NAME = "معرّب الألعاب - Game Arabizer"
-VERSION = "5.174.2"
+VERSION = "5.175.0"
 
 PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل عند الفتح، ويُغلق البرنامج بعد انتهائها (اختصار Steam)
 # ---------------- ملاحظات التحديث (قسم «ملاحظات التحديث» في الإعدادات) ----------------
@@ -43,6 +43,13 @@ PLAY_ON_START = [None]  # «arabizer play مسار»: لعبة تُشغَّل ع
 # النوع من رقم الإصدار: آخر رقم 0 ← «تحديث كبير»، وغيره ← «إصلاح سريع» (يُغيَّر بـ "kind" عند الحاجة).
 
 PATCH_NOTES = [
+    {"v": "5.175.0", "date": "2026-12-30", "items": [
+        "«ألعابي» خرجت من «المتاجر» لأنها نسخة من مكتبتك. قسم المتاجر للشراء والتصفح، وألعابك كلها في المكتبة",
+        "المكتبة ← «غير مثبتة»: زر «حدّث القوائم»، واختيار النظام: ما يعمل على جهازك، أو ما هو موثّق على Steam Deck",
+        "لعبة ثبّتها متجرها من خارج البرنامج تظهر أعلى المكتبة في «مثبتة وليست في مكتبتك»، وتُعرّب بضغطة",
+        "ما تزيله من المكتبة بنفسك لا يُعرض عليك من جديد",
+        "«غير مثبتة» تعمل الآن في الشاشة الكبيرة أيضاً، ومن زر الفلاتر (X) في يد التحكم",
+        "مكتبتك فارغة وحسابك مرتبط؟ ألعاب حسابك تظهر في المكتبة مباشرة"]},
     {"v": "5.174.2", "date": "2026-12-30", "items": [
         "«فحص التحديث» لا يفشل بعد الآن برسالة «الملف المحمّل غير مكتمل» في الدقائق التي يُجهَّز فيها إصدار جديد: "
         "ينزّل لك آخر إصدار منشور"]},
@@ -24145,6 +24152,13 @@ def game_update_adopt(root, changed, log=print):
 def lib_remove(path):
     ap = os.path.abspath(path)
     lib_save([x for x in lib_load() if os.path.abspath(x.get("path", "")) != ap])
+    try:  # أزالها المستخدم وملفاتها باقية: لا تُعرض عليه من جديد بين «مثبتة وليست في مكتبتك»
+        if os.path.isdir(ap):
+            c = load_cfg()
+            c["lib_removed"] = ([p for p in c.get("lib_removed") or [] if p != ap] + [ap])[-200:]
+            save_cfg(c)
+    except Exception:  # noqa
+        pass
     try:  # لعبة GameHub أزالها المستخدم بنفسه: لا نعيد إضافتها تلقائياً
         if gamehub_appid(ap):
             c = load_cfg()
@@ -26632,35 +26646,25 @@ STORE_ART_DIR = os.path.join(CACHE_DIR, "store_art")
 STORE_OS = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}
 
 
-def store_filter(games, store="all", os_="all", state="all", query="", sort="name"):
-    """تصفية ألعاب المنصات وترتيبها. os_: all/windows/mac/linux/deck/here. state: all/inst/not/lib/ar/notar."""
-    here = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
-    q = (query or "").strip().lower()
-    out = []
-    for g in games:
-        w = g.get("works") or []
-        if store != "all" and g["store"] != store:
-            continue
-        if q and q not in g["title"].lower():
-            continue
-        if os_ == "deck" and (g.get("deck") or 0) < 2:
-            continue
-        if os_ == "here" and w and here not in w and not (here in ("mac", "linux") and "windows" in w):
-            continue  # «تعمل على جهازي»: نسخة لنظامك، أو ويندوز عبر مشغّل (GameHub / Proton)
-        if os_ in STORE_OS and os_ not in w:
-            continue
-        inst = bool(g.get("path"))
-        if (state == "inst" and not inst) or (state == "not" and inst) or (state == "lib" and not g.get("in_lib")) \
-                or (state == "ar" and not g.get("arabized")) or (state == "notar" and (g.get("arabized") or not inst)):
-            continue
-        out.append(g)
-    if sort == "time":
-        out.sort(key=lambda g: (-(g.get("playtime") or 0), g["title"].lower()))
-    elif sort == "store":
-        out.sort(key=lambda g: (STORE_ORDER.index(g["store"]) if g["store"] in STORE_ORDER else 9, g["title"].lower()))
-    else:
-        out.sort(key=lambda g: (not g.get("in_lib"), not g.get("path"), g["title"].lower()))
-    return out
+def store_runs_on(g, os_="all"):
+    """هل تعمل اللعبة على النظام المختار؟ os_: all/windows/mac/linux/deck/here."""
+    w = g.get("works") or []
+    if os_ == "deck":
+        return (g.get("deck") or 0) >= 2
+    if os_ == "here":  # نسخة لنظامك، أو ويندوز عبر مشغّل (GameHub / Proton). بلا نظام معروف: لا نخفيها
+        here = "mac" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
+        return not w or here in w or here != "windows" and "windows" in w
+    return os_ not in STORE_OS or os_ in w
+
+
+def store_new_games(games, lib, ignored=()):
+    """ألعاب ثبّتها متجرها على هذا الجهاز ولم تدخل المكتبة، الأكثر لعباً أولاً. ignored: ما أزاله المستخدم بنفسه."""
+    ab = os.path.abspath
+    inside = lambda p, paths: any(x == p or x.startswith(p + os.sep) for x in paths)  # noqa: E731
+    known = [ab(e["path"]) for e in lib if e.get("path")] + [ab(p) for p in ignored]
+    out = [g for g in games if g.get("path") and not g.get("in_lib") and not inside(ab(g["path"]), known)]
+    return sorted(out, key=lambda g: (-(g.get("playtime") or 0), g["title"].lower()))
+
 
 EPIC_CLIENT = ("34a02cf8f4414e29b15921876da36f9a", "daafbccc737745039dffe53d94fc76cf")  # عميل Epic Launcher العام
 EPIC_UA = "UELauncher/11.0.1-14907503+++Portal+Release-Live Windows/10.0.19041.1.256.64bit"
@@ -42497,12 +42501,11 @@ def ds_font(px):
 # =====================================================================
 # هيكل الأقسام: المصدر الوحيد لأقسام الشريط الجانبي وصفحاتها (وثيقة التصميم: «هيكل الأقسام»)
 # أرقام الصفحات في `pages`: 0 المكتبة، 1 مراجعة الترجمة، 2 المسرد، 3 الإعدادات، 4 صفحة اللعبة، 5 التعريب الجاري
-# وانتظاره، 6 «ألعابي» (حساباتك وألعابها)، 7 المتجر، 8 لعبة في متجر، 9 التنزيلات، 10 ترجمة الشاشة،
-# 11 إعدادات اللعبة.
+# وانتظاره، 6 إعدادات اللعبة، 7 المتجر، 8 لعبة في متجر، 9 التنزيلات، 10 ترجمة الشاشة.
 # =====================================================================
 PAGE_DOWNLOADS = 9
 PAGE_SCREEN = 10
-PAGE_GAME_SETTINGS = 11  # إعدادات لعبة بعينها: تُفتح من صفحتها (4) وترجع إليها
+PAGE_GAME_SETTINGS = 6  # إعدادات لعبة بعينها: تُفتح من صفحتها (4) وترجع إليها
 NAV_SECTIONS = [  # (الأيقونة، الاسم، الصفحة التي يفتحها) بترتيب الشريط؛ الإعدادات في أسفله
     ("library", "المكتبة", 0),
     ("store", "المتاجر", 7),
@@ -42512,7 +42515,7 @@ NAV_SECTIONS = [  # (الأيقونة، الاسم، الصفحة التي يف�
     ("settings", "الإعدادات", 3),
 ]
 TR_TABS = [(5, "الجاري والانتظار"), (1, "مراجعة الترجمة"), (2, "المسرد")]  # تبويبات قسم «الترجمة»
-NAV_GROUP = {1: 5, 2: 5, 6: 7, 8: 7}  # صفحة بلا زر ← قسمها
+NAV_GROUP = {1: 5, 2: 5, 8: 7}  # صفحة بلا زر ← قسمها
 
 
 def nav_section_page(i):
@@ -42983,16 +42986,10 @@ def qss(theme, accent=None):
     QLabel#contTitle { font-size: 26px; font-weight: 600; }
     QLabel#contPct { font-size: 13px; color: %(accent)s; }
     QLabel#contPct[full="true"] { color: %(ok)s; }
-    QFrame#acctCell { background: transparent; border: none; border-right: 1px solid %(border)s; }
-    QFrame#acctCell[first="true"] { border-right: 1px solid transparent; }
     QLabel#acctName { font-size: 16px; font-weight: 500; }
     QLabel#acctSub { font-size: 13px; color: %(muted)s; }
     QLabel#acctSub[tone="ok"] { color: %(ok)s; }
     QLabel#acctSub[tone="accent"] { color: %(accent)s; }
-    QPushButton#acctState { background: transparent; border: none; padding: 0; font-size: 12px; min-height: 0; color: %(muted)s; }
-    QPushButton#acctState[tone="ok"] { color: %(ok)s; }
-    QPushButton#acctState[tone="warn"] { color: %(warn)s; }
-    QPushButton#acctState[tone="accent"] { color: %(accent)s; }
     QFrame#platformCard { background: %(panel)s; border: 1px solid %(border)s; border-radius: 16px; }
     QPushButton#cardIcon { border: none; padding: 6px; border-radius: 8px; }
     QPushButton#cardSid { border: none; padding: 0; min-width: 0; text-align: right; color: %(muted)s; font-size: 12px; }
@@ -43215,7 +43212,6 @@ def qt_gui():
         min-height: 46px; padding: 6px 22px; border-radius: 12px; }
     QStackedWidget#pages QLineEdit, QStackedWidget#pages QComboBox, QStackedWidget#pages QAbstractSpinBox,
     QDialog QLineEdit, QDialog QComboBox { min-height: 46px; padding: 2px 14px; border-radius: 12px; }
-    QStackedWidget#pages QPushButton#acctState { min-height: 28px; padding: 0 4px; }
     QStackedWidget#pages QPushButton#setNavBtn { min-height: 28px; padding: 4px 14px; }
     QCheckBox { spacing: 14px; }
     QCheckBox::indicator { width: 48px; height: 28px; }
@@ -46227,7 +46223,7 @@ def qt_gui():
             return StoreDelegate(self)
 
         def area(self):
-            return self.main.stores_scroll
+            return self.main.lib_scroll
 
         def minw(self):
             return 210 if BIGMODE["on"] else TileGrid.MINW
@@ -46331,9 +46327,6 @@ def qt_gui():
                 self.main.owned_open(self.main.stores_games.get(it.data(Qt.ItemDataRole.UserRole)))
                 return
             super().keyPressEvent(ev)
-
-        def area(self):
-            return self.main.lib_scroll
 
 
     class StoreGridHost(QtWidgets.QWidget):
@@ -46439,7 +46432,7 @@ def qt_gui():
 
 
     class ReadyCard(QtWidgets.QFrame):
-        """لعبة على الجهاز تنتظر التعريب: غلاف صغير واسمها ومنصتها وزر «عرّب»."""
+        """لعبة ثبّتها متجرها ولم تدخل المكتبة: غلاف صغير واسمها ومتجرها وزر «عرّب». الضغط على البطاقة يضيفها ويفتح صفحتها."""
         def __init__(self, main, g):
             super().__init__()
             self.main, self.g = main, g
@@ -46465,15 +46458,19 @@ def qt_gui():
             self.go_b = button("عرّب", "accentPill", lambda: main.stores_arabize(g))
             self.go_b.setAccessibleName("عرّب %s" % g["title"])
             h.addWidget(self.go_b)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.sync_art()
+
+        def mouseReleaseEvent(self, ev):
+            super().mouseReleaseEvent(ev)
+            if ev.button() == Qt.MouseButton.LeftButton and self.rect().contains(ev.position().toPoint()):
+                self.main.store_action(self.g)
 
         def sync_art(self):
             g = self.g
             path, done = store_cover_cached(g)
             if not done:
                 self.main.stores_want_art(g)
-            if not path and g.get("entry"):
-                path = find_cover(g["entry"], allow_net=False)
             d = self.devicePixelRatioF()
             pm = portrait_cover(path, round(58 * d), round(88 * d), g["title"], round(10 * d))
             pm.setDevicePixelRatio(d)
@@ -49413,7 +49410,7 @@ def qt_gui():
             self.tr_tabs = self.build_tr_tabs()  # تبويبات قسم «الترجمة» فوق صفحاته الثلاث
             self.tr_tabs.hide()
             cv_.addWidget(self.tr_tabs)
-            self.shop_bar_top = self.build_shop_switch()  # المتاجر و«ألعابي» فوق صفحتي قسم «المتاجر»
+            self.shop_bar_top = self.build_shop_switch()  # التبديل بين المتاجر فوق صفحة «المتاجر»
             self.shop_bar_top.hide()
             cv_.addWidget(self.shop_bar_top)
             cv_.addWidget(self.pages, 1)
@@ -49469,18 +49466,18 @@ def qt_gui():
             QtCore.QTimer.singleShot(5000, self.adopt_sessions)  # ألعاب ستيم/GameHub ما زالت تعمل من قبل فتح البرنامج
             QtCore.QTimer.singleShot(90000, lambda: self.wine_base_bg())  # بيئة ألعاب ويندوز الأساسية (مرة، في الخلفية)
 
+            self.build_stores_state()
             self.pages.addWidget(self.build_home())
             self.pages.addWidget(self.build_editor())
             self.pages.addWidget(self.build_glossary())
             self.pages.addWidget(self.build_settings())
             self.pages.addWidget(self.build_game_page())
             self.pages.addWidget(self.build_ops_page())
-            self.pages.addWidget(self.build_stores_page())
+            self.pages.addWidget(self.build_game_settings_page())  # PAGE_GAME_SETTINGS
             self.pages.addWidget(self.build_shop_page())
             self.pages.addWidget(self.build_shop_game())
             self.pages.addWidget(self.build_downloads_page())  # PAGE_DOWNLOADS
             self.pages.addWidget(self.build_screen_page())  # PAGE_SCREEN
-            self.pages.addWidget(self.build_game_settings_page())  # PAGE_GAME_SETTINGS
 
             self.icons_sync()
 
@@ -49559,7 +49556,7 @@ def qt_gui():
         BIG_TABS = [(t, pg) for _ic, t, pg in NAV_SECTIONS if pg != PAGE_SCREEN]
 
         def build_big_bar(self):
-            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، ألعابي في المنصات، العمليات، الإعدادات + الساعة + زر الخروج."""
+            """شريط علوي بالأقسام (مثل Big Picture): المكتبة، المتاجر، العمليات، الإعدادات + الساعة + زر الخروج."""
             bar = QtWidgets.QFrame()
             bar.setObjectName("bigBar")
             bar.setFixedHeight(78)
@@ -49619,7 +49616,7 @@ def qt_gui():
         def big_shelf_sync(self):
             """صف الأغلفة أو الشبكة المعتادة: الصف في الشاشة الكبيرة فقط، وما دامت في المكتبة ألعاب."""
             on = bool(BIGMODE["on"] and not self.big_grid and self.home_stack.currentIndex() == 1
-                      and not self.lib_search.text().strip())
+                      and self.lib_any and not self.lib_search.text().strip())
             new = on and self.shelf.isHidden()
             self.home_page.setVisible(not on)
             self.shelf.setVisible(on)
@@ -49634,6 +49631,8 @@ def qt_gui():
             self.big_grid = bool(on)
             if not on:
                 self.lib_search.clear()
+                if self.lib_filter == "not":  # صف الأغلفة لما على الجهاز
+                    self.lib_filter_set("all")
             self.big_shelf_sync()
             pad = getattr(self, "pad", None)
             if pad is not None:
@@ -49671,7 +49670,7 @@ def qt_gui():
             if on == BIGMODE["on"]:
                 return
             BIGMODE["on"] = on
-            self.big_grid = False
+            self.big_grid = self.lib_filter == "not"  # «غير مثبتة» شبكة دائماً
             f = app.font()
             f.setPixelSize(19 if on else 15)
             app.setFont(f)
@@ -49775,6 +49774,7 @@ def qt_gui():
             add_menu.addAction("📄  اختيار ملف تشغيلها (exe أو app)…", self.pick_file)
             add_menu.addSeparator()
             add_menu.addAction("🔍  اكتشاف ألعابي المثبتة تلقائياً", self.discover_ui)
+            add_menu.addAction("🔗  ربط حساب متجر لتظهر ألعابه هنا", lambda: self.show_settings("accounts"))
             self.main_btn.clicked.connect(lambda *_: add_menu.popup(self.main_btn.mapToGlobal(
                 QtCore.QPoint(0, self.main_btn.height() + 6))))
             hdr_box.addWidget(self.main_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -49807,6 +49807,8 @@ def qt_gui():
             big = button("🔍  اكتشاف ألعابي المثبتة تلقائياً", "primary", self.discover_ui)
             dv.addWidget(big, 0, Qt.AlignmentFlag.AlignCenter)
             dv.addWidget(button("أو اختر مجلد لعبة بنفسك", "link", self.pick_folder), 0, Qt.AlignmentFlag.AlignCenter)
+            dv.addWidget(button("أو اربط حسابك في متجر لتظهر ألعابه هنا", "link", lambda: self.show_settings("accounts")), 0,
+                         Qt.AlignmentFlag.AlignCenter)
             self.home_stack.addWidget(self.drop)
 
             class LibScroll(QtWidgets.QScrollArea):
@@ -49832,7 +49834,8 @@ def qt_gui():
             self.grids = []
             self.sections_box.insertWidget(0, self.build_lib_hero())
             self.sections_box.insertWidget(1, self.build_lib_bar())
-            self.sections_box.insertWidget(2, self.build_lib_owned())
+            self.sections_box.insertWidget(2, self.build_lib_new())
+            self.sections_box.insertWidget(3, self.build_lib_owned())
             scroll.setWidget(body)
             self.home_stack.addWidget(scroll)
             mid = QtWidgets.QHBoxLayout()
@@ -49848,7 +49851,7 @@ def qt_gui():
             self.shelf.hide()
             hv.addWidget(self.shelf)
             self.big_col.shelf = self.shelf
-            self.big_grid = False
+            self.big_grid, self.lib_any = False, False  # lib_any: في المكتبة ألعاب
             return holder
 
 
@@ -49868,42 +49871,10 @@ def qt_gui():
                 return "gog"
             return None
 
-        def accounts_side_update(self, items=None):
-            """يحدّث سطر الحسابات في صفحة المنصات من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
+        def accounts_side_update(self):
+            """يحدّث بطاقات الحسابات وشريط المتاجر من الحالة المحفوظة (بلا اتصال بالإنترنت)."""
             self.store_cards_sync()
             self.store_counts_soon()
-            if not getattr(self, "acct_ui", None):
-                return
-            if items is None:
-                items = lib_load()
-            inst = {}
-            for g in getattr(self, "stores_games", {}).values():
-                if g.get("path"):
-                    inst[g["store"]] = inst.get(g["store"], 0) + 1
-            n1 = ("لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-            for kind, ui in self.acct_ui.items():
-                acc = store_account(kind)
-                ui["card"].setVisible(bool(acc))
-                if not acc:
-                    continue
-                info = self.acct_info.get(kind)  # None = لم نتحقق بعد، أو ("ok"|"bad"|"net", الاسم)
-                tone, txt = ("", "جارٍ التحقق") if info is None else \
-                    {"ok": ("ok", "متصل"), "net": ("warn", "لا يمكن الوصول")}.get(info[0], ("accent", "ادخل من جديد"))
-                ui["state"].setText(("● " if tone else "") + txt)
-                ui["state"].setProperty("tone", tone)
-                ui["state"].setEnabled(tone == "accent")  # زر فقط حين تنتهي الجلسة
-                repolish(ui["state"])
-                ui["name"].setText((info[1] if info and info[1] else (acc.get("name") or "")) or "حسابك")
-                mine = [x for x in items if self.game_platform(x) == kind]
-                owned = len(store_owned_cached(kind)) if kind in STORE_ORDER else 0
-                ui["sub"].setText("%s، %d على جهازك" % (ar_n(owned, *n1), inst.get(kind, 0)) if owned else
-                                  "%s في مكتبتك" % ar_n(len(mine), *n1) if mine else "لا ألعاب بعد")
-                secs = sum(x.get("playtime") or 0 for x in mine)
-                ui["card"].setToolTip("%d معرّبة من %d في مكتبتك، ووقت اللعب %s" % (
-                    sum(1 for x in mine if game_status(x)[1] in ("ok", "info")), len(mine),
-                    ("%.0f ساعة" % (secs / 3600)) if secs >= 3600 else ("%d دقيقة" % (secs // 60))))
-            self.stores_link_btn.setVisible(any(not store_account(k) for k in ACCT_KINDS))
-            self.acct_strip.fit()
             self.shop_switch_sync()
 
         def accounts_check(self, force=False):
@@ -49944,13 +49915,17 @@ def qt_gui():
                     except Exception as ex:  # noqa
                         res[k] = (store_check_state(ex, k), None)
 
+                try:
+                    all_ = store_all() if any(store_account(k) for k in STORE_ORDER) else []
+                except Exception as ex:  # noqa
+                    _diag("accounts games: %r" % ex)
+                    all_ = None
+
                 def done():
                     self._acct_checking = False
                     self.acct_info = res
                     try:
-                        self.accounts_side_update()
-                        if self.pages.currentIndex() == 6:
-                            self.stores_populate()
+                        self.accounts_side_update() if all_ is None else self.stores_populate(all_)
                     except (RuntimeError, AttributeError):
                         pass
                 self.bridge.ui.emit(done)
@@ -50043,6 +50018,9 @@ def qt_gui():
             self.hero_play.setEnabled(not running)
 
 
+        LIB_STATES = [("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب"), ("not", "غير مثبتة")]
+
+
         def build_lib_bar(self):
             """صف التبويبات فوق الأغلفة: المصدر مع العدد، ثم الكل / معرّبة / بانتظار التعريب، ثم ⋮ (الترتيب والتحديث)."""
             main_ = self
@@ -50073,11 +50051,12 @@ def qt_gui():
             tr = QtWidgets.QHBoxLayout(tail)
             tr.setContentsMargins(0, 0, 0, 0)
             tr.setSpacing(8)
-            self.lib_seg = segment([("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب"), ("not", "غير مثبتة")],
-                                   self.lib_filter_set)
-            self.lib_seg.btns["not"].setVisible(any(store_account(k) for k in STORE_ORDER))
+            self.lib_seg = segment(self.LIB_STATES, self.lib_filter_set)
+            self.lib_seg.btns["not"].setVisible(bool(self.stores_linked()))
             self.lib_seg.btns[self.lib_filter].setChecked(True)
             tr.addWidget(self.lib_seg)
+            for b in self.build_owned_tools(tail):
+                tr.addWidget(b)
             self.lib_more = button("", "pillIcon", None, "الترتيب، وألعاب ويندوز فقط، وتحديث التعريب لكل الألعاب")
             self.lib_more.setAccessibleName("ترتيب المكتبة وخياراتها")
             self.lib_more.setIcon(make_icon("dots", colors["muted"], 20))
@@ -50090,11 +50069,13 @@ def qt_gui():
 
 
         def build_lib_filter_menu(self):
-            """الفلاتر (X في ستيم دك): الكل / معرّبة / بانتظار التعريب، وألعاب ويندوز فقط."""
+            """الفلاتر (X في ستيم دك): الحالات كلها كما في صف التبويبات، وألعاب ويندوز فقط."""
             m = QtWidgets.QMenu(self)
             m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             grp = QtGui.QActionGroup(m)
-            for k, t in (("all", "الكل"), ("done", "معرّبة"), ("wait", "بانتظار التعريب")):
+            for k, t in self.LIB_STATES:
+                if k == "not" and not self.stores_linked():
+                    continue
                 a = m.addAction(t, lambda k=k: (self.lib_seg.btns[k].setChecked(True), self.lib_filter_set(k)))
                 a.setCheckable(True)
                 a.setChecked(self.lib_filter == k)
@@ -50137,8 +50118,10 @@ def qt_gui():
             if k != "not":  # المكتبة تفتح دائماً على ما هو على الجهاز
                 cfg["lib_filter"] = k
                 save_cfg(cfg)
-            elif not self.stores_games:
-                self.stores_shown()
+            else:
+                self.big_grid = BIGMODE["on"]  # في الشاشة الكبيرة: شبكة، وصف الأغلفة لما على الجهاز
+                if not self.stores_games:
+                    self.stores_shown()
             self.lib_seg.btns[k].setChecked(True)
             self.refresh_library()
             self.lib_fade()
@@ -50197,7 +50180,7 @@ def qt_gui():
                 self.lib_count.setText("" if not cards else games + (
                     "، تتكلم %d منها العربية" % done_n if 0 < done_n < len(cards) else
                     "، كلها تتكلم العربية" if done_n else "، لم تُعرّب بعد"))
-                self.accounts_side_update(items)
+                self.accounts_side_update()
             except Exception as ex:  # noqa
                 _diag("side panel: %r" % ex)
             if not recent:
@@ -50406,8 +50389,8 @@ def qt_gui():
             self.lib_dl_keys = [j["key"] for j in dls]
             every = every or dls
             dls = [j for j in dls if q in (j.get("title") or "").lower()]
-            owned = self.lib_filter == "not" and not BIGMODE["on"]
-            self.owned_host.setVisible(owned)
+            owned = self.lib_filter == "not"
+            self.owned_sync(owned)
             if not owned:
                 self.lib_tabs_sync(items + [{"source": STORE_NAMES.get(j.get("store"), "")} for j in dls])
             dls = [j for j in dls if self.lib_source in ("all", STORE_NAMES.get(j.get("store")))] if self.lib_filter == "all" else []
@@ -50430,7 +50413,8 @@ def qt_gui():
                 items.sort(key=lambda x: -(x.get("playtime") or 0))
             else:
                 items.sort(key=lambda x: -max(x.get("last_played") or 0, x.get("updated") or 0, x.get("added") or 0))
-            self.home_stack.setCurrentIndex(1 if every or owned else 0)
+            self.lib_any = bool(every)
+            self.home_stack.setCurrentIndex(1 if every or self.stores_linked() else 0)
             if BIGMODE["on"]:
                 self.shelf.set_items(items)
             self.big_shelf_sync()
@@ -50463,7 +50447,8 @@ def qt_gui():
                 parts = sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))
                 if dls:
                     parts.insert(0, ("تتنزّل الآن", []))
-            pos = self.sections_box.indexOf(self.lib_bar) + 1
+            self.lib_new_sync()
+            pos = self.sections_box.indexOf(self.lib_new_box) + 1
             for title, part in parts:
                 here, dls = dls, []  # التنزيلات في أول قسم وحده
                 if not part and not here:
@@ -50510,7 +50495,7 @@ def qt_gui():
                 self.sections.append(sec)
             elif not every:
                 sec = empty_state("library", "مكتبتك فارغة",
-                                  "أضف مجلد لعبة، أو اربط حساباتك من «المتاجر ← ألعابي» لتظهر ألعابك هنا وتعرّبها بضغطة.",
+                                  "أضف مجلد لعبة، أو ثبّت لعبة من حساباتك: تجدها في «غير مثبتة».",
                                   "اكتشف ألعابي المثبتة", self.discover_ui)
                 self.sections_box.insertWidget(pos, sec)
                 self.sections.append(sec)
@@ -50538,6 +50523,117 @@ def qt_gui():
             return self.owned_host
 
 
+        def build_owned_tools(self, host):
+            """زرّان بجانب التبويبات، وأنت في «غير مثبتة» فقط: النظام الذي تعمل عليه، و«حدّث القوائم»."""
+            self.owned_os = QtWidgets.QComboBox(host)  # مخفية: تختار منها لوحة الفلترة
+            for t, k in (("كل الأنظمة", "all"), ("تعمل على جهازي", "here"), ("Windows", "windows"), ("macOS", "mac"),
+                         ("Linux", "linux"), ("تعمل على Steam Deck", "deck")):
+                if k in ("all", "here"):
+                    self.owned_os.addItem(t, k)
+                else:
+                    self.owned_os.addItem(brand_icon(k, colors["text"], 16), t, k)
+            self.owned_os.hide()
+            self.owned_os.currentIndexChanged.connect(lambda *_: (self.owned_filter_label(), self.refresh_library(), self.lib_fade()))
+            self.owned_filter = button("", "pillBtn", lambda: self.open_glass_filters(
+                self.owned_filter, [("النظام", self.owned_os)], self.owned_filter_label))
+            self.owned_filter.setIcon(make_icon("filter", colors["text"], 16))
+            self.owned_rb = button("", "pillIcon", self.owned_refresh, "حدّث القوائم: يجلب ألعابك من حساباتك من جديد")
+            self.owned_rb.setAccessibleName("حدّث القوائم")
+            self.owned_rb.setIcon(make_icon("refresh", colors["text"], 18))
+            for b in (self.owned_filter, self.owned_rb):
+                b.hide()
+            self.owned_filter_label()
+            return self.owned_filter, self.owned_rb
+
+
+        def owned_filter_label(self):
+            self.filter_btn_text(self.owned_filter, [("", self.owned_os)], "النظام")
+            if getattr(self, "lib_bar", None) is not None:
+                QtCore.QTimer.singleShot(0, self.lib_bar.fit)
+
+
+        def owned_refresh(self):
+            """«حدّث القوائم»: ألعاب كل الحسابات من الإنترنت، والتحقق من الاتصال بها."""
+            self.acct_info.clear()
+            self.stores_refresh(True)
+
+
+        def owned_sync(self, on):
+            """أدوات «غير مثبتة» وشبكتها تظهر معها وتختفي معها."""
+            self.owned_host.setVisible(on)
+            changed = self.owned_rb.isHidden() == on
+            for b in (self.owned_filter, self.owned_rb):
+                b.setVisible(on)
+            self.owned_rb.setEnabled(not self._stores_loading)
+            if changed:
+                QtCore.QTimer.singleShot(0, self.lib_bar.fit)
+
+
+        # ---- مثبتة وليست في المكتبة: ثبّتها متجرها من خارج البرنامج ----
+        def build_lib_new(self):
+            main_ = self
+
+            class NewRow(QtWidgets.QWidget):
+                cards, todo, wide = [], [], False
+
+                def cols(self):
+                    w = self.width() if self.isVisible() else main_.lib_scroll.viewport().width()
+                    return 3 if w >= 860 else 2 if w >= 520 else 1
+
+                def place(self):
+                    n = self.cols()
+                    w = (self.width() - 18 * (n - 1)) // n
+                    for i, c in enumerate(self.cards):
+                        c.setGeometry(self.width() - (w + 18) * (i % n) - w, i // n * 134, w, 116)
+                        c.show()
+                    self.setFixedHeight(max(1, (len(self.cards) + n - 1) // n) * 134 - 18)
+
+                def fill(self):
+                    """يعيد بناء البطاقات إن تغيّرت. الظاهر سطر واحد حتى تطلبها كلها."""
+                    want = self.todo if self.wide else self.todo[:self.cols()]
+                    if [g["key"] for g in want] != [c.g["key"] for c in self.cards]:
+                        for c in self.cards:
+                            c.hide()
+                            c.deleteLater()
+                        self.cards = [ReadyCard(main_, g) for g in want]
+                        for c in self.cards:
+                            c.setParent(self)
+                    self.place()
+                    main_.lib_new_all.setVisible(len(want) < len(self.todo))
+
+                def resizeEvent(self, ev):
+                    super().resizeEvent(ev)
+                    if ev.size().width() != ev.oldSize().width():
+                        QtCore.QTimer.singleShot(0, self.fill)
+            box = self.lib_new_box = QtWidgets.QWidget()
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(12)
+            h = QtWidgets.QHBoxLayout()
+            h.addWidget(label("مثبتة وليست في مكتبتك", "setH2"))
+            h.addStretch(1)
+            self.lib_new_all = button("", "link", lambda: (setattr(self.lib_new, "wide", True), self.lib_new.fill()))
+            h.addWidget(self.lib_new_all)
+            v.addLayout(h)
+            self.lib_new = NewRow()
+            v.addWidget(self.lib_new)
+            box.hide()
+            return box
+
+
+        def lib_new_sync(self):
+            """تظهر في «الكل» و«بانتظار التعريب» بلا بحث، ومن المصدر المختار."""
+            row = self.lib_new
+            row.todo = []
+            if self.lib_filter in ("all", "wait") and not self.lib_search.text().strip() and any(
+                    g.get("path") and not g.get("in_lib") for g in self.stores_games.values()):
+                row.todo = [g for g in store_new_games(self.stores_games.values(), lib_load(), load_cfg().get("lib_removed") or [])
+                            if self.lib_source in ("all", STORE_NAMES[g["store"]])]
+            self.lib_new_all.setText("عرضها كلها (%d)" % len(row.todo))
+            self.lib_new_box.setVisible(bool(row.todo))
+            row.fill()
+
+
         def owned_open(self, g):
             """صفحة اللعبة قبل تثبيتها: صورها ووصفها وزر التنزيل. متجر Epic لا يُقرأ، فالضغطة تثبّتها مباشرة."""
             if not g:
@@ -50552,6 +50648,8 @@ def qt_gui():
         def owned_show(self, q):
             """يعرض ألعاب حساباتك غير المثبتة مكان أغلفة المكتبة، بالبحث والمصدر والترتيب المختار نفسه."""
             games = [g for g in self.stores_games.values() if not g.get("path") and not g.get("in_lib")]
+            every, os_ = len(games), self.owned_os.currentData()
+            games = [g for g in games if store_runs_on(g, os_)]
             if q:
                 games = [g for g in games if q in g["title"].lower()]
             self.lib_tabs_sync([{"source": STORE_NAMES[g["store"]]} for g in games])
@@ -50567,10 +50665,12 @@ def qt_gui():
             self.owned_host.show()
             self.owned_host.fit()
             n = ar_n(len(games), "لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-            loading = getattr(self, "_stores_loading", False)
-            self.lib_count.setText("جارٍ جلب ألعابك…" if loading and not games else
+            self.lib_count.setText("جارٍ جلب ألعابك…" if self._stores_loading else
                                    ("%s لهذا البحث" % n if q else "%s في حساباتك ليست على جهازك" % n) if games else
-                                   "لا نتائج لهذا البحث" if q else "لا ألعاب غير مثبتة")
+                                   "لا نتائج لهذا البحث" if q else "لا ألعاب لهذا النظام" if every else "لا ألعاب غير مثبتة")
+            if self.stores_errs and not self._stores_loading:  # «Steam: السبب» لكل حساب لم تصل قائمته: السبب كاملاً عند الوقوف عليها
+                self.lib_count.setText(self.lib_count.text() + "، ولم تتحدّث قائمة " + " و".join(e.split(":")[0] for e in self.stores_errs))
+                self.lib_count.setToolTip("\n".join(self.stores_errs))
         # ================= صفحة اللعبة (بأسلوب منصات الألعاب) =================
         def build_game_page(self):
             self.game_scroll = QtWidgets.QScrollArea()
@@ -52888,8 +52988,7 @@ def qt_gui():
                 else:
                     self.toast("أُزيلت «%s» من المكتبة" % name, "ملفات اللعبة باقية في مكانها.")
                 self.refresh_library()
-                if getattr(self, "stores_list", None) is not None:
-                    self.stores_populate()
+                self.stores_populate()
 
             def job():  # إغلاق ستيم ونقل لعبة كبيرة إلى قرص آخر قد يطولان: لا تتجمد النافذة
                 try:
@@ -56595,8 +56694,6 @@ def qt_gui():
 
         def build_store_cards(self):
             self.store_cards, self.store_nums, self._store_try = {}, {}, {}
-            if not hasattr(self, "acct_info"):  # صفحة «ألعابي» تُبنى بعد المكتبة
-                self.acct_info = {}
             for kind in self.STORE_CARDS:
                 st, sub = QtWidgets.QLabel(), ar_label("", "cardNumKey")
                 st.setObjectName("cardPill")
@@ -56714,8 +56811,9 @@ def qt_gui():
                     self.acct_info[kind] = (res[0], acc.get("name") if res[0] == "ok" else None)
                 self.accounts_side_update()
                 self.store_settings_load()
-                if acc and res[:1] == ["ok"] and self.pages.currentIndex() == 6:
-                    self.stores_populate()
+                if acc and res[:1] == ["ok"]:  # قائمة جديدة: تُقرأ في الخلفية، والبطاقة تُحدَّث وأنت تتصفح
+                    self._stores_scan_t = 0
+                    self.stores_scan()
             self.platform_card_fetch(c, work, sync, asked)
 
 
@@ -56810,7 +56908,7 @@ def qt_gui():
                 self.acct_info.pop(kind, None)
                 self.store_card_fetch(kind)
             self.platform_repair(kind, self.store_set[kind].fix, "إصلاح بيانات %s الآن؟\nيجلب قائمة ألعابك وصورها من جديد. حسابك وألعابك كما هي." % nm,
-                                 lambda: store_repair(kind), "وصلت قائمة ألعابك من جديد، والصور تُجلب حين تفتح «ألعابي».", after)
+                                 lambda: store_repair(kind), "وصلت قائمة ألعابك من جديد، والصور تُجلب حين تظهر في المكتبة.", after)
         # ================= دردشة أصدقاء ستيم: فتحها وإشعاراتها وحالة الظهور =================
         def steam_chat_running(self):
             pr = getattr(self, "steam_chat_proc", None)
@@ -58274,9 +58372,7 @@ def qt_gui():
             self.store_settings_load()
             if getattr(self, "shop_list", None) is not None:
                 self.shop_after_link()
-            if getattr(self, "stores_list", None) is not None:
-                self.stores_build_chips()
-                self.stores_populate()
+            self.stores_populate()
 
         def f95_login_dialog(self, why="", manual=False):
             """نافذة تسجيل الدخول إلى F95zone. يكتب المستخدم بياناته بنفسه، ونحفظ كوكي الجلسة فقط.
@@ -58938,293 +59034,68 @@ def qt_gui():
                 self.refresh_library()
 
 
-        # ================= ألعابي في المنصات (Steam / Epic / GOG / itch.io) =================
-        def build_stores_page(self):
-            """حساباتك في سطر، ثم ما ينتظر التعريب على جهازك، ثم كل ألعابك بأغلفتها. الصفحة كلها تتحرك معاً."""
-            main_ = self
-
-            class StoresPage(QtWidgets.QWidget):
-                def resizeEvent(self, ev):
-                    super().resizeEvent(ev)
-                    w = self.width()
-                    m = 48 if w >= 900 else 28
-                    outer.setContentsMargins(m - 14, DS_SPACE[4], m, 0)
-                    wide = w >= 900
-                    main_.stores_search.setFixedWidth(260 if wide else 180)
-                    main_.stores_rb.setText(" حدّث القوائم" if wide else "")
-                    main_.stores_rb.setObjectName("pillBtn" if wide else "pillIcon")
-                    repolish(main_.stores_rb)
-                    if main_.stores_ready.todo and len(main_.stores_ready.cards) != min(main_.stores_ready.cols(),
-                                                                                        len(main_.stores_ready.todo)):
-                        main_.stores_ready_sync(list(main_.stores_games.values()))
-                    QtCore.QTimer.singleShot(0, main_.stores_list.viewport().update)
-
-            class Strip(QtWidgets.QWidget):
-                """الحسابات المرتبطة جنباً إلى جنب بينها خط، وتنزل لسطر ثانٍ إن ضاق العرض."""
-                def fit(self):
-                    on = [ui["card"] for ui in main_.acct_ui.values() if not ui["card"].isHidden()]
-                    cols = max(1, min(len(on), self.width() // (230 if BIGMODE["on"] else 185)))
-                    w = self.width() / cols
-                    for i, c_ in enumerate(on):
-                        first = i % cols == 0
-                        c_.layout().setContentsMargins(22, 0, 0 if first else 22, 0)
-                        if c_.property("first") != first:
-                            c_.setProperty("first", first)
-                            repolish(c_)
-                    h = max([c_.sizeHint().height() for c_ in on] or [0])
-                    for i, c_ in enumerate(on):  # من اليمين، بأعمدة متساوية
-                        x = round(self.width() - w * (i % cols + 1))
-                        c_.setGeometry(x, i // cols * (h + 18), round(self.width() - w * (i % cols)) - x, h)
-                    self.setFixedHeight(((len(on) + cols - 1) // cols) * (h + 18) - 18 if on else 0)
-
-                def resizeEvent(self, ev):
-                    super().resizeEvent(ev)
-                    self.fit()
-
-            class ReadyRow(QtWidgets.QWidget):
-                cards, todo = [], []
-
-                def cols(self):
-                    w = self.width() if self.isVisible() else main_.stores_scroll.viewport().width()
-                    return 3 if w >= 860 else 2 if w >= 520 else 1
-
-                def place(self):
-                    n = self.cols()
-                    w = (self.width() - 18 * (n - 1)) // n
-                    for i, c_ in enumerate(self.cards):
-                        c_.setParent(self)
-                        c_.setGeometry(self.width() - (w + 18) * i - w, 0, w, 116)
-                        c_.show()
-
-                def resizeEvent(self, ev):
-                    super().resizeEvent(ev)
-                    self.place()
-
-            self.stores_games = {}
+        # ================= ألعاب حساباتك (Steam / Epic / GOG / itch.io) =================
+        # لا صفحة لها: تعرضها المكتبة (main_lib_owned.py)، والمتاجر والتنزيلات تقرأ منها.
+        def build_stores_state(self):
+            """قوائم الحسابات وما يتنزّل منها. تُجهَّز قبل الصفحات لأن المكتبة أول من يقرؤها."""
+            self.stores_games, self.acct_info = {}, {}
             self.stores_art_req, self.stores_pending, self.stores_busy = set(), set(), set()
-            self.stores_art_pool = None
-            self.stores_filter = "all"
-            self.stores_chips = {}
-            self.acct_ui, self.acct_info = {}, {}
-            page = StoresPage()
-            outer = QtWidgets.QVBoxLayout(page)
-            outer.setSpacing(24)
-
-            # ---- العنوان، والبحث، والتحديث، وربط منصة ----
-            head = QtWidgets.QHBoxLayout()
-            head.setContentsMargins(14, 0, 0, 0)
-            head.setSpacing(12)
-            self.stores_sub = label("", "pageSub")
-            head.addWidget(self.stores_sub, 1)
-            self.stores_search = QtWidgets.QLineEdit()
-            self.stores_search.setObjectName("searchBox")
-            self.stores_search.setPlaceholderText("ابحث في ألعابك")
-            self.stores_search.setClearButtonEnabled(True)
-            self.stores_search.textChanged.connect(lambda *_: self.stores_populate())
-            head.addWidget(self.stores_search, 0, Qt.AlignmentFlag.AlignVCenter)
-            self.stores_rb = button("", "pillBtn", lambda: (self.acct_info.clear(), self.stores_refresh(True)),
-                                    "تحديث قوائم ألعابك من المنصات، والتحقق من الحسابات")
-            self.stores_rb.setAccessibleName("حدّث القوائم")
-            self.stores_rb.setIcon(make_icon("refresh", colors["text"], 18))
-            head.addWidget(self.stores_rb, 0, Qt.AlignmentFlag.AlignVCenter)
-            self.stores_link_btn = button(" اربط منصة", "white", self.stores_link_menu, "أضف حساباً لتظهر ألعابه هنا")
-            self.stores_link_btn.setIcon(make_icon("plus", colors["on_accent"], 18))
-            head.addWidget(self.stores_link_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-            outer.addLayout(head)
-
-            scroll = self.stores_scroll = QtWidgets.QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            body = QtWidgets.QWidget()
-            body.setObjectName("scrollBody")
-            v = QtWidgets.QVBoxLayout(body)
-            v.setContentsMargins(14 if sys.platform == "darwin" else 4, 0, 0, 40)
-            v.setSpacing(26)
-            scroll.setWidget(body)
-            outer.addWidget(scroll, 1)
-
-            # ---- الحسابات ----
-            self.acct_strip = Strip()
-            for kind in ACCT_KINDS:
-                f = QtWidgets.QFrame(self.acct_strip)
-                f.setObjectName("acctCell")
-                fv = QtWidgets.QVBoxLayout(f)
-                fv.setContentsMargins(22, 0, 22, 0)
-                fv.setSpacing(2)
-                r1 = QtWidgets.QHBoxLayout()
-                r1.setSpacing(8)
-                r1.addWidget(label(STORE_NAMES[kind], "acctName"))
-                r1.addStretch(1)
-                st = button("", "acctState", lambda k=kind: self.store_link_dialog(k))
-                r1.addWidget(st)
-                fv.addLayout(r1)
-                nm, sub_ = label("", "acctSub"), label("", "acctSub")
-                for w_ in (nm, sub_):
-                    w_.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-                    w_.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-                fv.addWidget(nm)
-                fv.addWidget(sub_)
-                fv.addStretch(1)
-                f.hide()
-                self.acct_ui[kind] = dict(card=f, state=st, name=nm, sub=sub_)
-            v.addWidget(self.acct_strip)
-
-            # ---- مثبتة ولم تُعرّب بعد ----
-            box = self.stores_ready_box = QtWidgets.QWidget()
-            bv = QtWidgets.QVBoxLayout(box)
-            bv.setContentsMargins(0, 0, 0, 0)
-            bv.setSpacing(12)
-            rh = QtWidgets.QHBoxLayout()
-            rh.addWidget(label("مثبتة ولم تُعرّب بعد", "setH2"))
-            rh.addStretch(1)
-            self.stores_ready_all = button("", "link", lambda: self.stores_show.setCurrentIndex(self.stores_show.findData("notar")))
-            rh.addWidget(self.stores_ready_all)
-            bv.addLayout(rh)
-            self.stores_ready = ReadyRow()
-            self.stores_ready.setFixedHeight(116)
-            bv.addWidget(self.stores_ready)
-            box.hide()
-            v.addWidget(box)
-
-            # ---- التبويبات والحالة والفلترة ----
-            class Bar(QtWidgets.QWidget):
-                def resizeEvent(self, ev):
-                    super().resizeEvent(ev)
-                    self.fit()
-
-                def fit(self):
-                    need = main_.stores_tabs.sizeHint().width() + tail.sizeHint().width() + 24
-                    d_ = QtWidgets.QBoxLayout.Direction
-                    want = d_.TopToBottom if need > self.width() else d_.LeftToRight
-                    if bl.direction() != want:
-                        bl.setDirection(want)
-            bar = self.stores_bar = Bar()
-            bl = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, bar)
-            bl.setContentsMargins(0, 2, 0, 0)
-            bl.setSpacing(14)
-            self.stores_tabs = QtWidgets.QFrame()
-            self.stores_tabs.setObjectName("libTabs")
-            tl = QtWidgets.QHBoxLayout(self.stores_tabs)
-            tl.setContentsMargins(0, 0, 0, 0)
-            tl.setSpacing(22)
-            bl.addWidget(self.stores_tabs, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            bl.addStretch(1)
-            tail = QtWidgets.QWidget()
-            tr = QtWidgets.QHBoxLayout(tail)
-            tr.setContentsMargins(0, 0, 0, 0)
-            tr.setSpacing(8)
-            self.stores_seg = segment([("all", "الكل"), ("inst", "على جهازي"), ("not", "غير مثبتة")],
-                                      lambda k: self.stores_show.setCurrentIndex(self.stores_show.findData(k)))
-            self.stores_seg.btns["all"].group().setExclusive(False)  # حالة أخرى من «فلترة»: لا شيء مختار هنا
-            tr.addWidget(self.stores_seg)
-            # قوائم الفلترة مخفية: تختار منها لوحة «فلترة وترتيب»
-            self.stores_os, self.stores_show, self.stores_sort = (QtWidgets.QComboBox(tail) for _ in range(3))
-            for t, k in (("كل الأنظمة", "all"), ("تعمل على جهازي", "here"), ("Windows", "windows"), ("macOS", "mac"),
-                         ("Linux", "linux"), ("Steam Deck: موثّقة أو تعمل", "deck")):
-                if k in ("all", "here"):
-                    self.stores_os.addItem(t, k)
-                else:
-                    self.stores_os.addItem(brand_icon(k, colors["text"], 16), t, k)
-            for t, k in (("كل الألعاب", "all"), ("المثبتة", "inst"), ("غير المثبتة", "not"), ("في مكتبتي", "lib"),
-                         ("المعرّبة", "ar"), ("مثبتة ولم تُعرّب", "notar")):
-                self.stores_show.addItem(t, k)
-            for t, k in (("المثبتة أولاً", "name"), ("الأكثر لعباً", "time"), ("حسب المنصة", "store")):
-                self.stores_sort.addItem(t, k)
-            self.stores_filter_btn = button("", "pillBtn", lambda: self.open_glass_filters(
-                self.stores_filter_btn, [("النظام", self.stores_os), ("الحالة", self.stores_show), ("الترتيب", self.stores_sort)],
-                self.stores_filter_label))
-            self.stores_filter_btn.setIcon(make_icon("filter", colors["text"], 16))
-            tr.addWidget(self.stores_filter_btn)
-            for cb in (self.stores_os, self.stores_show, self.stores_sort):
-                cb.hide()
-                cb.currentIndexChanged.connect(lambda *_: (self.stores_populate(), self.stores_filter_label(),
-                                                           self.fade_in(self.stores_host, 200, slide=False)))
-            bl.addWidget(tail, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            v.addWidget(bar)
-
-            self.stores_msg = label("", "muted", True)
-            self.stores_msg.hide()
-            v.addWidget(self.stores_msg)
-            self.stores_empty = empty_state("globe", "اربط حساباتك في المنصات",
-                                            "سجّل دخولك في Steam أو Epic Games أو GOG أو itch.io لتظهر كل ألعابك هنا، "
-                                            "وثبّت أي لعبة بضغطة ثم عرّبها.", "اربط منصة", self.stores_link_menu)
-            self.stores_empty.hide()
-            v.addWidget(self.stores_empty, 1)
-            lw = self.stores_list = StoreGrid(self)
-            lw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            lw.customContextMenuRequested.connect(self.stores_menu)
-            lw.itemActivated.connect(lambda it: self.store_action(self.stores_game(it)))
-            self.stores_host = StoreGridHost(lw)
-            v.addWidget(self.stores_host)
-            v.addStretch(1)
-            self.stores_art_t = QtCore.QTimer(page)  # عدة أغلفة تصل معاً: رسمة واحدة
-            self.stores_art_t.setSingleShot(True)
-            self.stores_art_t.setInterval(120)
-            self.stores_art_t.timeout.connect(lambda: self.stores_art_arrived())
-            t = QtCore.QTimer(page)  # ألعاب طلبنا تثبيتها من Steam/Epic: نضيفها للمكتبة حين يكتمل التثبيت
-            t.timeout.connect(lambda: self.stores_watch())
+            self.stores_art_pool, self.stores_errs = None, []
+            self._stores_loading, self._stores_seq, self._stores_scan_t = False, 0, 0
+            t = self.stores_art_t = QtCore.QTimer(self)  # عدة أغلفة تصل معاً: رسمة واحدة
+            t.setSingleShot(True)
+            t.setInterval(120)
+            t.timeout.connect(self.stores_art_arrived)
+            t = self.stores_watch_t = QtCore.QTimer(self)  # ألعاب طلبنا تثبيتها من Steam/Epic: نضيفها للمكتبة حين يكتمل التثبيت
+            t.timeout.connect(self.stores_watch)
             t.start(45000)
-            t2 = QtCore.QTimer(page)  # نسبة التحميل تتقدم وأنت تنظر
-            t2.timeout.connect(lambda: self.stores_busy and page.isVisible() and lw.viewport().update())
-            t2.start(1000)
-            QtCore.QTimer.singleShot(0, self.stores_filter_label)
+            t = self.stores_busy_t = QtCore.QTimer(self)  # نسبة التحميل تتقدم وأنت تنظر
+            t.timeout.connect(lambda: self.stores_busy and self.owned_host.isVisible() and self.owned_list.viewport().update())
+            t.start(1000)
             QtCore.QTimer.singleShot(1500, lambda: self.accounts_check())
-            self.stores_build_chips()
-            return page
 
-        def stores_link_menu(self):
-            """المنصات غير المرتبطة: ضغطة تفتح صفحة الدخول الرسمية."""
-            m = QtWidgets.QMenu(self)
-            m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            for k in ACCT_KINDS:
-                if not store_account(k):
-                    m.addAction(brand_icon(k, colors["text"], 18), STORE_NAMES[k], lambda k=k: self.store_link_dialog(k))
-            b = self.stores_link_btn
-            m.popup(b.mapToGlobal(QtCore.QPoint(0, b.height() + 6)))
 
-        def stores_build_chips(self):
-            """تبويبات المنصات المرتبطة بأعداد ألعابها."""
-            n = {}
-            for g in self.stores_games.values():
-                n[g["store"]] = n.get(g["store"], 0) + 1
-            want = [("all", "الكل", len(self.stores_games))] + [(k, STORE_NAMES[k], n.get(k, 0)) for k in STORE_ORDER
-                                                               if store_account(k)] + [BIGMODE["on"]]
-            if want != getattr(self, "_stores_tabs_now", None):
-                self._stores_tabs_now = want
-                lay = self.stores_tabs.layout()
-                while lay.count():
-                    w = lay.takeAt(0).widget()
-                    w.hide()
-                    w.deleteLater()
-                self.stores_chips = {}
-                for k, t, c in want[:-1]:
-                    b = SourceTab(t, c)
-                    b.clicked.connect(lambda *_, k=k: (setattr(self, "stores_filter", k), self.stores_populate(),
-                                                       self.fade_in(self.stores_host, 200, slide=False)))
-                    lay.addWidget(b)
-                    self.stores_chips[k] = b
-                QtCore.QTimer.singleShot(0, self.stores_bar.fit)
-            for k, b in self.stores_chips.items():
-                b.setChecked(k == self.stores_filter)
+        def stores_linked(self):
+            return [k for k in STORE_ORDER if store_account(k)]
+
 
         def stores_open(self, kind="all"):
-            self.stores_filter = kind if store_account(kind) or kind == "all" else "all"
-            self.stores_build_chips()
-            self.go(6)
+            """ألعاب حسابك التي ليست على جهازك: في المكتبة، «غير مثبتة»، ومن متجر واحد إن حُدّد."""
+            self.lib_search.clear()
+            self.lib_source = STORE_NAMES[kind] if kind in self.stores_linked() else "all"
+            self.owned_os.setCurrentIndex(0)
+            self.lib_filter_set("not" if self.stores_linked() else "all")
+            self.go(0)
+
 
         def stores_shown(self):
-            """عند فتح الصفحة: نعرض المحفوظ فوراً ونحدّث من الإنترنت إن كانت القوائم قديمة."""
-            self.stores_build_chips()
+            """يعرض المحفوظ فوراً، ويجلب من الإنترنت ما لم يُجلب من قبل."""
             self.stores_populate()
-            stale = [k for k in STORE_ORDER if store_account(k) and not os.path.exists(_owned_cache(k))]
-            if stale:
+            if any(not os.path.exists(_owned_cache(k)) for k in self.stores_linked()):
                 self.stores_refresh(False)
+
+
+        def stores_scan(self):
+            """لعبة ثبّتها متجرها أو حُذفت والبرنامج مفتوح: تُقرأ حالة الجهاز في الخلفية عند العودة للمكتبة."""
+            if not self.stores_linked() or self._stores_loading or time.time() - self._stores_scan_t < 60:
+                return
+            self._stores_scan_t = time.time()
+            seq = self._stores_seq
+
+            def job():
+                try:
+                    all_ = store_all()
+                except Exception as ex:  # noqa
+                    _diag("stores scan: %r" % ex)
+                    return
+                self.bridge.ui.emit(lambda: seq == self._stores_seq and self.stores_populate(all_))  # عُرض أحدث منها: تُهمل
+            threading.Thread(target=job, daemon=True).start()
+
 
         def stores_refresh(self, force=False):
             if getattr(self, "_stores_loading", False):
                 return
-            kinds = [k for k in STORE_ORDER if store_account(k)]
+            kinds = self.stores_linked()
             if not kinds:
                 self.stores_populate()
                 return
@@ -59266,71 +59137,15 @@ def qt_gui():
             return "غير مثبتة", "faint"
 
         def stores_populate(self, games=None):
-            lw = getattr(self, "stores_list", None)
-            if lw is None:
-                return
-            if games is None:
-                games = store_all()
-            self.stores_games = {g["key"]: g for g in games}
-            flt = self.stores_filter
-            if flt != "all" and not store_account(flt):
-                flt = self.stores_filter = "all"
-            state = self.stores_show.currentData()
-            for k, b in self.stores_seg.btns.items():
-                b.setChecked(k == state)
-            shown = store_filter(games, flt, self.stores_os.currentData(), state,
-                                 self.stores_search.text(), self.stores_sort.currentData())
-            lw.fill(shown)
-            linked = [k for k in STORE_ORDER if store_account(k)]
-            errs = getattr(self, "stores_errs", None) or []
-            loading = getattr(self, "_stores_loading", False)
-            here = sum(1 for g in games if g.get("path"))
-            n1 = ("لعبة واحدة", "لعبتان", "ألعاب", "لعبة")
-            self.stores_sub.setText("%s في حساباتك، %d منها على جهازك" % (ar_n(len(games), *n1), here) if games else
-                                    "ألعابك في Steam وEpic وGOG وitch.io في مكان واحد")
-            any_acc = any(store_account(k) for k in ACCT_KINDS)
-            self.stores_empty.setVisible(not linked)
-            self.acct_strip.setVisible(any_acc)
-            for w in (self.stores_bar, self.stores_host, self.stores_search, self.stores_rb):
-                w.setVisible(bool(linked))
-            msg = ""
-            if loading:
-                msg = "جارٍ جلب ألعابك…"
-            elif linked and errs:
-                msg = "\n".join(errs)
-            elif linked and not games:
-                msg = "لا توجد ألعاب بعد. اضغط «حدّث القوائم»."
-            elif linked and not shown:
-                msg = "لا ألعاب بهذا الاختيار."
-            self.stores_msg.setText(msg)
-            self.stores_msg.setVisible(bool(msg))
-            self.stores_build_chips()
-            self.stores_ready_sync(games)
-            self.stores_host.fit()
-            self.lib_seg.btns["not"].setVisible(bool(linked))
-            if self.lib_filter == "not":  # المكتبة تعرض القائمة نفسها
+            """قائمة ألعاب الحسابات تغيّرت: كل ما يعرضها في المكتبة يتبعها."""
+            self._stores_seq += 1
+            self.stores_games = {g["key"]: g for g in (store_all() if games is None else games)}
+            self.lib_seg.btns["not"].setVisible(bool(self.stores_linked()))
+            if self.lib_filter == "not":
                 self.refresh_library()
+            else:
+                self.lib_new_sync()
             self.accounts_side_update()
-
-
-        def stores_ready_sync(self, games):
-            """«مثبتة ولم تُعرّب بعد»: أول الألعاب التي على الجهاز وتنتظر التعريب، بزر «عرّب» لكل منها."""
-            def waits(g):
-                if not g.get("path") or g.get("arabized"):
-                    return False
-                return not g.get("entry") or tile_state(self, g["entry"])[1] == "faint" and g["entry"]["path"] not in self.jq
-            todo = [g for g in games if waits(g)]
-            todo.sort(key=lambda g: -(g.get("playtime") or 0))
-            n = self.stores_ready.cols()
-            for c in self.stores_ready.cards:
-                c.hide()
-                c.deleteLater()
-            self.stores_ready.cards = [ReadyCard(self, g) for g in todo[:n]]
-            self.stores_ready.todo = todo
-            self.stores_ready.place()
-            self.stores_ready_box.setVisible(bool(todo))
-            self.stores_ready_all.setVisible(len(todo) > n)
-            self.stores_ready_all.setText("عرضها كلها (%d)" % len(todo))
 
 
         def stores_arabize(self, g):
@@ -59368,19 +59183,12 @@ def qt_gui():
 
         def stores_art_arrived(self):
             try:
-                self.stores_list.viewport().update()
                 self.owned_list.viewport().update()
-                for c in self.stores_ready.cards:
+                for c in self.lib_new.cards:
                     c.sync_art()
             except RuntimeError:
                 pass
 
-
-        def stores_game(self, it=None):
-            it = it or (self.stores_list.currentItem() if getattr(self, "stores_list", None) is not None else None)
-            if it is None:
-                return None
-            return self.stores_games.get(it.data(Qt.ItemDataRole.UserRole))
 
         def stores_action_text(self, g):
             if not g:
@@ -59397,8 +59205,7 @@ def qt_gui():
                 return "حمّل نسخة ويندوز"
             return "ثبّت من %s" % STORE_NAMES[g["store"]]
 
-        def stores_menu(self, pos, lw=None):
-            lw = lw or self.stores_list
+        def stores_menu(self, pos, lw):
             g = self.stores_games.get(lw.itemAt(pos).data(Qt.ItemDataRole.UserRole)) if lw.itemAt(pos) is not None else None
             if not g:
                 return
@@ -59409,14 +59216,13 @@ def qt_gui():
             if g.get("path"):
                 m.addAction("📂 افتح مجلد اللعبة", lambda: self.open_url(QtCore.QUrl.fromLocalFile(g["path"]).toString()))
             m.addSeparator()
-            m.addAction("🔄 تحديث القائمة", lambda: self.stores_refresh(True))
+            m.addAction("🔄 حدّث القوائم", self.owned_refresh)
             m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             m.popup(lw.viewport().mapToGlobal(pos))
 
         def stores_update_item(self, key):
             """تغيّرت حالة لعبة (تحميل أو تثبيت): يُعاد رسم الشبكة فقط."""
             try:
-                self.stores_list.viewport().update()
                 self.owned_list.viewport().update()
             except (RuntimeError, AttributeError):
                 pass
@@ -59431,6 +59237,7 @@ def qt_gui():
                     QtWidgets.QMessageBox.information(self, g["title"], "لم أجد ملفات اللعبة في مجلدها:\n%s" % g["path"])
                     return
                 self.refresh_library()
+                self.stores_populate()
                 self.open_game(p)
                 return
             if steam_needs_windows_copy(g):  # ستيم على الماك يرفض لعبة بلا نسخة ماك: SteamCMD يحمّل نسخة ويندوز
@@ -59496,8 +59303,7 @@ def qt_gui():
                                    actions=(("افتحها", lambda r=root: self.open_game(r)),))
                     if found:
                         self.refresh_library()
-                        if self.pages.currentIndex() == 6:
-                            self.stores_populate()
+                        self.stores_populate()
                 self.bridge.ui.emit(done)
             threading.Thread(target=job, daemon=True).start()
 
@@ -59638,7 +59444,7 @@ def qt_gui():
                 threading.Thread(target=job, daemon=True).start()
             bb.accepted.connect(go)
             if d.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-                self.toast(result.get("ok", "✔ تم الربط"), "ألعابك الآن في «المتاجر ← ألعابي».",
+                self.toast(result.get("ok", "✔ تم الربط"), "ألعابك الآن في المكتبة، والتي ليست على جهازك في «غير مثبتة».",
                            actions=(("اعرضها", lambda: self.stores_open(kind)),))
                 self.accounts_after_link()
                 return True
@@ -59877,7 +59683,7 @@ def qt_gui():
             for x in steps3:
                 l3.addWidget(x)
             stack.addWidget(f3)
-            TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في «ألعابي» مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
+            TITLES = (("حسابك في ستيم", "دخول واحد يُظهر كل ألعابك في المكتبة مع وقت لعبك، ويسمح بتحميل ألعاب ويندوز "
                                         "على الماك. بلا كلمة مرور: وافق من تطبيق ستيم في جوالك."),
                       ("تأكيد الدخول", "ستيم يطلب التأكد أنك صاحب الحساب (Steam Guard)."),
                       ("تشغيل الألعاب المحمية", "بعض ألعاب ستيم لا تعمل إلا وبرنامج ستيم يعمل معها. يجهّز البرنامج ستيم لويندوز داخله "
@@ -60695,7 +60501,7 @@ def qt_gui():
             if g["shop"] == "f95":
                 self.open_f95_store(g["url"], pick=True)
                 return
-            if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد من «ألعابي»
+            if self.stores_games.get(g["key"]):  # تملكها: التثبيت المعتاد
                 self.store_action(self.stores_games[g["key"]])
                 return
             if g["shop"] in ("steam", "gog"):  # الشراء والإضافة إلى حسابك في الموقع الرسمي دائماً
@@ -60706,7 +60512,7 @@ def qt_gui():
                 return
             if g.get("price") and not g.get("files"):
                 self.open_url(g["url"])
-                self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في «المتاجر ← ألعابي» وتنزل من هناك." % g["title"])
+                self.toast("الشراء من موقع itch.io", "بعد الشراء تظهر «%s» في المكتبة، «غير مثبتة»، وتنزل من هناك." % g["title"])
                 return
             job = {"key": g["key"], "store": "itch", "id": g["id"], "title": g["title"], "url": g["url"], "image": g["image"]}
             if store_account("itch"):
@@ -61440,7 +61246,7 @@ def qt_gui():
                 QtWidgets.QMessageBox.warning(self, "ربط %s" % STORE_NAMES.get(kind, kind), state["err"])
                 return False
             if state["done"]:
-                self.toast(state["done"], "ألعابك الآن في «المتاجر ← ألعابي»." if kind != "f95" else "",
+                self.toast(state["done"], "ألعابك الآن في المكتبة، والتي ليست على جهازك في «غير مثبتة»." if kind != "f95" else "",
                            actions=(("اعرضها", lambda: self.stores_open(kind)),) if kind != "f95" else ())
                 self.accounts_after_link()
                 return True
@@ -61752,7 +61558,7 @@ def qt_gui():
             def done(acc, n):
                 hidden = not d.isVisible()  # اختار «أكمل في الخلفية»: إشعار بدل نافذة تقاطعه
                 title = "اتصل حساب " + (acc.get("name") or nm)
-                sub = "لم تصل قائمة ألعابك الآن. حدّثها بعد قليل من «ألعابي»." if n is None else \
+                sub = "لم تصل قائمة ألعابك الآن. اضغط «حدّث القوائم» في المكتبة بعد قليل." if n is None else \
                     ar_n(n, "لعبة واحدة", "لعبتان", "ألعاب", "لعبة") + " في حسابك."
                 self.acct_info[kind] = ("ok", acc.get("name"))
                 self.accounts_after_link()
@@ -61762,7 +61568,7 @@ def qt_gui():
                     if then:
                         then()
                     return
-                show("done", "check", "ok", title, sub, None, ("اعرض ألعابي", lambda: (close(), self.stores_open(kind))))
+                show("done", "check", "ok", title, sub, None, ("اعرض ألعابه", lambda: (close(), self.stores_open(kind))))
                 QtCore.QTimer.singleShot(8000, lambda: s.get("closed") or close())
 
             def fail(err):
@@ -62308,7 +62114,7 @@ def qt_gui():
             v5 = QtWidgets.QVBoxLayout(c5)
             v5.setContentsMargins(0, 0, 0, 0)
             v5.setSpacing(DS_SPACE[5])
-            v5.addWidget(label("اربط حساباتك لتظهر ألعابك في «المتاجر ← ألعابي» وتثبّتها بضغطة. الدخول من صفحة المنصة الرسمية: "
+            v5.addWidget(label("اربط حساباتك لتظهر ألعابك في المكتبة وتثبّت غير المثبتة منها بضغطة. الدخول من صفحة المنصة الرسمية: "
                                "البرنامج لا يرى كلمة المرور ولا يحفظها، ويحفظ رمز الدخول فقط على جهازك.", "setDesc", True))
             v5.addWidget(self.set_group("المنصات", arows))
             v5.addWidget(self.set_group("أغلفة الألعاب", [
@@ -63422,7 +63228,7 @@ def qt_gui():
                 hl.addWidget(r)
 
 
-        # ================= لوحة الفلاتر الزجاجية (المكتبة و«ألعابي في المنصات») =================
+        # ================= لوحة الفلاتر الزجاجية (المكتبة) =================
         def open_glass_filters(self, anchor, groups, after=None):
             old = getattr(self, "_glass", None)
             if old is not None:
@@ -63449,10 +63255,6 @@ def qt_gui():
                 pass
 
 
-        def stores_filter_label(self):
-            self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)], "فلترة وترتيب")
-
-
         # ================= حالات فارغة ومنطقة الخطر (جولة GameHub) =================
         def lib_reset_view(self):
             """«اعرض كل الألعاب»: يمسح البحث ويرجع الفلتر للكل."""
@@ -63467,7 +63269,7 @@ def qt_gui():
             self.refresh_library()
 
 
-        SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
+        SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "search_hist", "f95_user", "shared_gh_login",
                          "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "win_runner", "win_runner_app", "win_proton")
 
 
@@ -63615,10 +63417,9 @@ def qt_gui():
                 self.ops_refresh()
             if i == 7:
                 self.shop_shown()
-            if i == 6 and changed:
-                self.stores_shown()
             if i == 0:
                 self.refresh_library()
+                self.stores_scan()
 
         def nav_open(self, pg):
             """ضغطة على قسم في الشريط. «الترجمة» وأنت في أحد تبويباتها، أو أي قسم وأنت في صفحته، لا تفعل شيئاً."""
@@ -63650,7 +63451,7 @@ def qt_gui():
                 self.tr_seg.btns[i].setChecked(True)
 
         def build_shop_switch(self):
-            """شريط قسم «المتاجر»: المتاجر، و«ألعابي» (حساباتك وما فيها). يظهر فوق صفحتيهما ويبدّل بينها بلا صفحة وسيطة."""
+            """شريط قسم «المتاجر»: يظهر فوق صفحة المتجر ويبدّل بين المتاجر بلا صفحة وسيطة."""
             class ShopSwitch(QtWidgets.QFrame):
                 def resizeEvent(self, ev):  # هوامش الصفحات نفسها
                     super().resizeEvent(ev)
@@ -63658,16 +63459,14 @@ def qt_gui():
                     h.setContentsMargins(m, DS_SPACE[5], m, 0)
             f = ShopSwitch()
             h = QtWidgets.QHBoxLayout(f)
-            self.shop_seg = segment([(k, STORE_NAMES[k]) for k in SHOP_KINDS] + [("mine", "ألعابي")], self.shop_switch_to)
+            self.shop_seg = segment([(k, STORE_NAMES[k]) for k in SHOP_KINDS], self.shop_switch_to)
             h.addWidget(self.shop_seg)
             h.addStretch(1)
             return f
 
         def shop_switch_to(self, k):
             """ضغطة على متجر: يُفتح مباشرة. وعلى المتجر المفتوح نفسه: ترجع من الشبكة إلى واجهته."""
-            if k == "mine":
-                self.go(6)
-            elif self.pages.currentIndex() == 7 and k == self.shop:
+            if self.pages.currentIndex() == 7 and k == self.shop:
                 self.shop_to_front()
             else:
                 self.open_shop(k)
@@ -63676,13 +63475,12 @@ def qt_gui():
             if getattr(self, "shop_seg", None) is None:
                 return
             i = self.pages.currentIndex() if i is None else i
-            self.shop_bar_top.setVisible(i in (6, 7))
+            self.shop_bar_top.setVisible(i == 7)
             self.shop_seg.btns["f95"].setVisible(bool(store_account("f95")))  # متجره لا يُقرأ بلا حساب
-            if i not in (6, 7):  # يُنادى أيضاً وصفحات البرنامج تُبنى، قبل أن يوجد متجر مختار
+            if i != 7:  # يُنادى أيضاً وصفحات البرنامج تُبنى، قبل أن يوجد متجر مختار
                 return
-            k = "mine" if i == 6 else self.shop
-            self.shop_seg.last = k  # تبديل من البرنامج لا ضغطة: لا يفتح شيئاً
-            self.shop_seg.btns[k].setChecked(True)
+            self.shop_seg.last = self.shop  # تبديل من البرنامج لا ضغطة: لا يفتح شيئاً
+            self.shop_seg.btns[self.shop].setChecked(True)
 
         def fade_in(self, w, ms=None, slide=True):
             """انتقال الصفحات: ظهور تدريجي (وانزلاق خفيف للأعلى إن slide). تبدأ الحركة بعد أن تجهز الصفحة: لو بدأ عدّها
@@ -66223,14 +66021,13 @@ def qt_gui():
                 return self.main.shop_list
             if self.main.pages.currentIndex() == 8 and self._alive(self.main.shop_go):
                 return self.main.shop_go
-            if self.main.pages.currentIndex() == 6 and self.main.stores_host.isVisible() and self.main.stores_list.count():
-                cards = self.main.stores_ready.cards if self.main.stores_ready_box.isVisible() else []
-                return cards[0].go_b if cards else self.main.stores_list  # المنصات: «عرّب» الأولى، وإلا الألعاب
+            if self.main.pages.currentIndex() == 0 and self.main.owned_host.isVisible() and self.main.owned_list.count():
+                return self.main.owned_list
             # المحتوى العربي يبدأ من اليمين: أعلى عنصر ثم أقصى اليمين
             return min(pool, key=lambda w: (self._rect(w).top() // 20, -self._rect(w).right()))
 
         def _list_step(self, lw, dx, dy):
-            """داخل شبكة قائمة (ألعابي في المنصات): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
+            """داخل شبكة قائمة (ألعاب غير مثبتة، أو متجر): الاتجاه ينقل لأقرب لعبة في نفس الاتجاه على الشاشة
         (يعمل مع العربية من اليمين لليسار)، وعند الحافة يخرج التحديد من الشبكة."""
             if lw.count() == 0:
                 return False
@@ -66719,7 +66516,6 @@ def qt_gui():
     if not cfg.get("onboarded"):
         def _onb():
             cfg["onboarded"] = True
-            cfg["ui_seen"] = "5.112"  # مستخدم جديد: لا داعي لإشعار «الجديد»
             save_cfg(cfg)
             try:
                 w._onb = Onboarding(w.centralWidget(), lambda: None)
@@ -66730,12 +66526,6 @@ def qt_gui():
         else:
             cfg["onboarded"] = True
             save_cfg(cfg)
-    if cfg.get("ui_seen") != "5.112":  # تعريف بالواجهة الجديدة (مرة واحدة)
-        cfg["ui_seen"] = "5.112"
-        save_cfg(cfg)
-        QtCore.QTimer.singleShot(1800, lambda: w.toast(
-            "صفحة المنصات الجديدة", "حساباتك في سطر واحد، وألعابك المثبتة التي تنتظر التعريب أمامك بزر «عرّب».",
-            "ok", [("حسناً", lambda: None)], 9000))
     _rb = _guard_rolled_back_info()
     if _rb:
         # رجعنا تلقائياً من إصدار توقف عند التشغيل: إشعار واضح بدل «أُغلق فجأة»
@@ -69084,7 +68874,7 @@ def install_app_icons(log=print):
 
 
 # جدول الوحدات لتقارير الأخطاء (يكتبه tools/build.py)
-_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 676), ('core/telemetry.py', 959), ('core/safe_archive.py', 1232), ('core/arabic_text.py', 1379), ('engines/formats_basic.py', 1860), ('engines/renpy_qsp_formats.py', 2384), ('engines/rgss_formats.py', 3124), ('engines/twine_tyrano_godot_formats.py', 4339), ('engines/more_engines.py', 4728), ('engines/web_story.py', 5533), ('engines/gamemaker.py', 5758), ('engines/system4.py', 6338), ('engines/electron_js.py', 6777), ('engines/pgmmv.py', 7263), ('translation/translator.py', 7603), ('engines/presets_detect.py', 8805), ('engines/html_unreal_wolf.py', 9329), ('engines/wolf_archive3.py', 11088), ('engines/godot_kirikiri.py', 11228), ('engines/artemis.py', 12086), ('engines/libgdx_java.py', 12412), ('platform/install_patches.py', 13099), ('engines/unity_infile.py', 14344), ('engines/fonts_live_hooks.py', 16335), ('engines/ue4ss_vtable_427.py', 18940), ('engines/ue4ss_compat.py', 19582), ('engines/ue_live_fonts.py', 19830), ('engines/ue_live_edit.py', 20088), ('engines/renpy_runtime.py', 20347), ('engines/renpy_web.py', 21433), ('translation/original_mode.py', 21537), ('translation/names_live_server.py', 21716), ('translation/controller.py', 22483), ('library/library.py', 23621), ('library/covers_sgdb.py', 24644), ('library/youtube.py', 25799), ('library/versions_discovery.py', 25941), ('library/store_secret.py', 26541), ('library/stores.py', 26622), ('library/steam_agent.py', 27982), ('library/storage.py', 28212), ('library/downloads.py', 28404), ('library/steam_app.py', 29062), ('library/steamcmd.py', 29103), ('library/dl_engine.py', 29423), ('library/game_versions.py', 29858), ('library/shops.py', 30036), ('library/shop_front.py', 30615), ('runners/wine_nwjs.py', 30719), ('runners/rpgm_plugin_names.py', 31725), ('runners/wine_packages.py', 31832), ('runners/graphics.py', 32320), ('runners/wine_base.py', 32489), ('runners/steam_windows.py', 32607), ('runners/steam_library.py', 33357), ('runners/steam_verify.py', 33472), ('runners/steam_session.py', 33548), ('runners/steam_quiet.py', 33830), ('runners/steam_exit.py', 33875), ('runners/steam_offline.py', 33957), ('runners/steam_cloud.py', 34033), ('runners/steam_settings.py', 34127), ('library/steam_profile.py', 34355), ('library/store_card.py', 34536), ('library/steam_local.py', 34611), ('library/install_options.py', 34767), ('library/steam_uninstall.py', 34987), ('runners/qsp_mkxp.py', 35079), ('runners/godot_runner.py', 36426), ('runners/love_nw_runner.py', 36568), ('runners/electron_runner.py', 36749), ('support/reports.py', 36915), ('support/fd_watch.py', 37730), ('launch/plan.py', 37818), ('launch/needs.py', 38042), ('launch/session.py', 38100), ('launch/profile.py', 38174), ('launch/fallback.py', 38287), ('engines/renpy_sdk_xunity.py', 38325), ('translation/arabize_game.py', 38777), ('screen/screen_core.py', 39417), ('screen/screen_translate.py', 41666), ('ui/cli.py', 41813), ('ui/tk_gui.py', 41883), ('ui/design_tokens.py', 42448), ('ui/nav_map.py', 42497), ('ui/qt_config.py', 42528), ('ui/qt_start.py', 43082), ('ui/widgets_basic.py', 43269), ('ui/widgets_pages.py', 45371), ('ui/widgets_shop.py', 47326), ('ui/widgets_dl.py', 47733), ('ui/widgets_platform.py', 47825), ('bigscreen/big_shelf.py', 47983), ('ui/screen_overlay.py', 48301), ('ui/web_portal.py', 49147), ('ui/main_window.py', 49198), ('bigscreen/main_bigscreen.py', 49558), ('ui/main_library.py', 49700), ('ui/main_lib_owned.py', 50530), ('ui/main_game_page.py', 50574), ('ui/main_game_sections.py', 51255), ('ui/main_game_layouts.py', 51554), ('ui/main_game_settings.py', 51769), ('ui/main_game_quality.py', 51880), ('ui/main_operations.py', 52047), ('ui/main_downloads.py', 53457), ('ui/main_dl_library.py', 54175), ('ui/main_dl_app.py', 54358), ('ui/main_game_update.py', 54445), ('ui/main_play.py', 54698), ('ui/main_steam.py', 55674), ('ui/main_platform.py', 55824), ('ui/main_steam_settings.py', 56173), ('ui/main_steam_card.py', 56359), ('ui/main_store_card.py', 56589), ('ui/main_store_settings.py', 56727), ('ui/main_steam_chat.py', 56814), ('ui/main_steam_exit.py', 56899), ('ui/main_steam_game.py', 56936), ('ui/launch_panel.py', 57256), ('ui/main_screen.py', 57345), ('update/main_update.py', 58026), ('ui/main_accounts_media.py', 58154), ('ui/main_stores.py', 58941), ('ui/main_shops.py', 60185), ('ui/main_shop_front.py', 60723), ('ui/main_shop_game.py', 60856), ('ui/install_dialog.py', 61037), ('ui/main_web.py', 61310), ('ui/main_store_login.py', 61553), ('ui/main_pages.py', 61792), ('ui/main_dialogs.py', 62923), ('ui/main_settings_extra.py', 62969), ('ui/main_nav.py', 63592), ('ui/main_jobs.py', 63881), ('ui/main_editor.py', 64695), ('ui/main_shared.py', 65084), ('bigscreen/gamepad.py', 65399), ('ui/qt_run.py', 66629), ('update/runtime_update.py', 66811), ('update/web_login_head.py', 67121), ('update/web_helper.py', 67233), ('update/steam_chat.py', 67792), ('update/sync.py', 67980), ('library/shared_library.py', 68210), ('update/icons.py', 68626), ('update/launch.py', 69088)]
+_SRC_PARTS = [('core/header.py', 1), ('core/patch_notes.py', 40), ('core/startup_guard.py', 683), ('core/telemetry.py', 966), ('core/safe_archive.py', 1239), ('core/arabic_text.py', 1386), ('engines/formats_basic.py', 1867), ('engines/renpy_qsp_formats.py', 2391), ('engines/rgss_formats.py', 3131), ('engines/twine_tyrano_godot_formats.py', 4346), ('engines/more_engines.py', 4735), ('engines/web_story.py', 5540), ('engines/gamemaker.py', 5765), ('engines/system4.py', 6345), ('engines/electron_js.py', 6784), ('engines/pgmmv.py', 7270), ('translation/translator.py', 7610), ('engines/presets_detect.py', 8812), ('engines/html_unreal_wolf.py', 9336), ('engines/wolf_archive3.py', 11095), ('engines/godot_kirikiri.py', 11235), ('engines/artemis.py', 12093), ('engines/libgdx_java.py', 12419), ('platform/install_patches.py', 13106), ('engines/unity_infile.py', 14351), ('engines/fonts_live_hooks.py', 16342), ('engines/ue4ss_vtable_427.py', 18947), ('engines/ue4ss_compat.py', 19589), ('engines/ue_live_fonts.py', 19837), ('engines/ue_live_edit.py', 20095), ('engines/renpy_runtime.py', 20354), ('engines/renpy_web.py', 21440), ('translation/original_mode.py', 21544), ('translation/names_live_server.py', 21723), ('translation/controller.py', 22490), ('library/library.py', 23628), ('library/covers_sgdb.py', 24658), ('library/youtube.py', 25813), ('library/versions_discovery.py', 25955), ('library/store_secret.py', 26555), ('library/stores.py', 26636), ('library/steam_agent.py', 27986), ('library/storage.py', 28216), ('library/downloads.py', 28408), ('library/steam_app.py', 29066), ('library/steamcmd.py', 29107), ('library/dl_engine.py', 29427), ('library/game_versions.py', 29862), ('library/shops.py', 30040), ('library/shop_front.py', 30619), ('runners/wine_nwjs.py', 30723), ('runners/rpgm_plugin_names.py', 31729), ('runners/wine_packages.py', 31836), ('runners/graphics.py', 32324), ('runners/wine_base.py', 32493), ('runners/steam_windows.py', 32611), ('runners/steam_library.py', 33361), ('runners/steam_verify.py', 33476), ('runners/steam_session.py', 33552), ('runners/steam_quiet.py', 33834), ('runners/steam_exit.py', 33879), ('runners/steam_offline.py', 33961), ('runners/steam_cloud.py', 34037), ('runners/steam_settings.py', 34131), ('library/steam_profile.py', 34359), ('library/store_card.py', 34540), ('library/steam_local.py', 34615), ('library/install_options.py', 34771), ('library/steam_uninstall.py', 34991), ('runners/qsp_mkxp.py', 35083), ('runners/godot_runner.py', 36430), ('runners/love_nw_runner.py', 36572), ('runners/electron_runner.py', 36753), ('support/reports.py', 36919), ('support/fd_watch.py', 37734), ('launch/plan.py', 37822), ('launch/needs.py', 38046), ('launch/session.py', 38104), ('launch/profile.py', 38178), ('launch/fallback.py', 38291), ('engines/renpy_sdk_xunity.py', 38329), ('translation/arabize_game.py', 38781), ('screen/screen_core.py', 39421), ('screen/screen_translate.py', 41670), ('ui/cli.py', 41817), ('ui/tk_gui.py', 41887), ('ui/design_tokens.py', 42452), ('ui/nav_map.py', 42501), ('ui/qt_config.py', 42531), ('ui/qt_start.py', 43079), ('ui/widgets_basic.py', 43265), ('ui/widgets_pages.py', 45367), ('ui/widgets_shop.py', 47323), ('ui/widgets_dl.py', 47730), ('ui/widgets_platform.py', 47822), ('bigscreen/big_shelf.py', 47980), ('ui/screen_overlay.py', 48298), ('ui/web_portal.py', 49144), ('ui/main_window.py', 49195), ('bigscreen/main_bigscreen.py', 49555), ('ui/main_library.py', 49699), ('ui/main_lib_owned.py', 50515), ('ui/main_game_page.py', 50674), ('ui/main_game_sections.py', 51355), ('ui/main_game_layouts.py', 51654), ('ui/main_game_settings.py', 51869), ('ui/main_game_quality.py', 51980), ('ui/main_operations.py', 52147), ('ui/main_downloads.py', 53556), ('ui/main_dl_library.py', 54274), ('ui/main_dl_app.py', 54457), ('ui/main_game_update.py', 54544), ('ui/main_play.py', 54797), ('ui/main_steam.py', 55773), ('ui/main_platform.py', 55923), ('ui/main_steam_settings.py', 56272), ('ui/main_steam_card.py', 56458), ('ui/main_store_card.py', 56688), ('ui/main_store_settings.py', 56825), ('ui/main_steam_chat.py', 56912), ('ui/main_steam_exit.py', 56997), ('ui/main_steam_game.py', 57034), ('ui/launch_panel.py', 57354), ('ui/main_screen.py', 57443), ('update/main_update.py', 58124), ('ui/main_accounts_media.py', 58252), ('ui/main_stores.py', 59037), ('ui/main_shops.py', 59991), ('ui/main_shop_front.py', 60529), ('ui/main_shop_game.py', 60662), ('ui/install_dialog.py', 60843), ('ui/main_web.py', 61116), ('ui/main_store_login.py', 61359), ('ui/main_pages.py', 61598), ('ui/main_dialogs.py', 62729), ('ui/main_settings_extra.py', 62775), ('ui/main_nav.py', 63394), ('ui/main_jobs.py', 63679), ('ui/main_editor.py', 64493), ('ui/main_shared.py', 64882), ('bigscreen/gamepad.py', 65197), ('ui/qt_run.py', 66426), ('update/runtime_update.py', 66601), ('update/web_login_head.py', 66911), ('update/web_helper.py', 67023), ('update/steam_chat.py', 67582), ('update/sync.py', 67770), ('library/shared_library.py', 68000), ('update/icons.py', 68416), ('update/launch.py', 68878)]
 def _record_mac_bundle():
     """نحفظ مكان «Game Arabizer.app» حين يُشغَّل منه (لنضع أيقونته)."""
     me = os.path.abspath(__file__)

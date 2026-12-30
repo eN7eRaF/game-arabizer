@@ -85,4 +85,4 @@ def store_repair_ui(self, kind):
         self.acct_info.pop(kind, None)
         self.store_card_fetch(kind)
     self.platform_repair(kind, self.store_set[kind].fix, "إصلاح بيانات %s الآن؟\nيجلب قائمة ألعابك وصورها من جديد. حسابك وألعابك كما هي." % nm,
-                         lambda: store_repair(kind), "وصلت قائمة ألعابك من جديد، والصور تُجلب حين تفتح «ألعابي».", after)
+                         lambda: store_repair(kind), "وصلت قائمة ألعابك من جديد، والصور تُجلب حين تظهر في المكتبة.", after)

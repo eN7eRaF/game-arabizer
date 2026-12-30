@@ -526,6 +526,13 @@ def game_update_adopt(root, changed, log=print):
 def lib_remove(path):
     ap = os.path.abspath(path)
     lib_save([x for x in lib_load() if os.path.abspath(x.get("path", "")) != ap])
+    try:  # أزالها المستخدم وملفاتها باقية: لا تُعرض عليه من جديد بين «مثبتة وليست في مكتبتك»
+        if os.path.isdir(ap):
+            c = load_cfg()
+            c["lib_removed"] = ([p for p in c.get("lib_removed") or [] if p != ap] + [ap])[-200:]
+            save_cfg(c)
+    except Exception:  # noqa
+        pass
     try:  # لعبة GameHub أزالها المستخدم بنفسه: لا نعيد إضافتها تلقائياً
         if gamehub_appid(ap):
             c = load_cfg()

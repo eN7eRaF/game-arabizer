@@ -455,7 +455,7 @@ def report_history(self):
         hl.addWidget(r)
 
 
-# ================= لوحة الفلاتر الزجاجية (المكتبة و«ألعابي في المنصات») =================
+# ================= لوحة الفلاتر الزجاجية (المكتبة) =================
 def open_glass_filters(self, anchor, groups, after=None):
     old = getattr(self, "_glass", None)
     if old is not None:
@@ -482,10 +482,6 @@ def filter_btn_text(self, btn, groups, name="فلترة"):
         pass
 
 
-def stores_filter_label(self):
-    self.filter_btn_text(self.stores_filter_btn, [("", self.stores_os), ("", self.stores_show)], "فلترة وترتيب")
-
-
 # ================= حالات فارغة ومنطقة الخطر (جولة GameHub) =================
 def lib_reset_view(self):
     """«اعرض كل الألعاب»: يمسح البحث ويرجع الفلتر للكل."""
@@ -500,7 +496,7 @@ def lib_reset_view(self):
     self.refresh_library()
 
 
-SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "ui_seen", "search_hist", "f95_user", "shared_gh_login",
+SETTINGS_KEEP = ("glossary", "notes", "notes_seen", "onboarded", "search_hist", "f95_user", "shared_gh_login",
                  "gh_report_repo", "keys", "models", "bases", "ai_order", "ai_skip", "win_runner", "win_runner_app", "win_proton")
 
 
