@@ -141,7 +141,7 @@ def build_home(self):
     mid = QtWidgets.QHBoxLayout()
     mid.setSpacing(24)
     mid.addWidget(self.home_stack, 1)
-    mid.addWidget(self.build_steam_card())
+    mid.addWidget(self.build_platform_col([self.build_steam_card()]))
     left.addLayout(mid, 1)
     holder = QtWidgets.QWidget()  # المكتبة المعتادة، وبدلها صف الأغلفة في الشاشة الكبيرة
     hv = QtWidgets.QVBoxLayout(holder)

@@ -1,5 +1,5 @@
 # @arabizer-part indent=4
-# ================= عناصر مرسومة لبطاقة حساب ستيم: خلفيتها، الصورة وحولها حالتك، ووجوه الأصدقاء =================
+# ================= عناصر مرسومة لبطاقة حساب المنصة: خلفيتها، الصورة وحولها حالتك، ووجوه الأصدقاء =================
 def round_pixmap(pm, size, dpr, circle=True, radius=0):
     """الصورة مقصوصة من وسطها بمقاس size وبحواف دائرية، بدقة الشاشة."""
     n = int(size * dpr)
@@ -20,7 +20,7 @@ def round_pixmap(pm, size, dpr, circle=True, radius=0):
     return out
 
 
-class SteamCardFrame(QtWidgets.QFrame):
+class PlatformCardFrame(QtWidgets.QFrame):
     """إطار البطاقة، وفي أعلاه ضوء خفيف بلون صورة الحساب."""
     def __init__(self):
         super().__init__()
@@ -47,7 +47,7 @@ class SteamCardFrame(QtWidgets.QFrame):
         p.end()
 
 
-class SteamAvatar(QtWidgets.QWidget):
+class AccountAvatar(QtWidgets.QWidget):
     """صورة الحساب: حلقة بلون حالة الظهور، ومستوى الحساب شارة ذهبية على حافتها السفلى."""
     S = 64
 

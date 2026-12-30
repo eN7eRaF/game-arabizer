@@ -1489,7 +1489,7 @@ def drive():
         _sz, _old = w.size(), {k_: getattr(app_mod, k_) for k_ in (
             "store_account", "steamwin_installed", "steamwin_session", "steam_persona_set", "steam_profile_fetch", "steam_persona")}
         _ses, _per, _picked = ["ready"], ["invisible"], []
-        assert w.steam_col.isHidden() and w.steam_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
+        assert w.platform_col.isHidden() and w.steam_chip.isHidden(), "بطاقة ستيم ظاهرة بلا حساب"
         app_mod.store_account = lambda k_: {"id": "76561198138123739", "name": "abukarar"} if k_ == "steam" else _old["store_account"](k_)
         app_mod.steamwin_installed = lambda: True
         app_mod.steam_persona = lambda: _per[0]
@@ -1515,17 +1515,24 @@ def drive():
             yield 200
             w.steam_card_sync()
             w.steam_card_tick()
-            yield from until(lambda: w.steam_ses == "ready" and w.steam_col.isVisible())
+            yield from until(lambda: w.steam_ses == "ready" and w.platform_col.isVisible())
             c_ = w.steam_card
-            assert w.steam_col.isVisible() and "غير مرئي" in c_.state.text() and "الدردشة" in c_.note.text(), (c_.state.text(), c_.note.text())
+            assert w.platform_col.isVisible() and "غير مرئي" in c_.state.text() and "الدردشة" in c_.note.text(), (c_.state.text(), c_.note.text())
             assert (c_.pic.level, c_.nm.text()) == ("108", "abukarar"), (c_.pic.level, c_.nm.text())
             assert [x_.text().strip("\u200f") for x_ in c_.nums.values()] == ["12.6 سنة", "1,219", "20,336 س"]
             assert "2 / 3" in c_.fr_n.text() and [n_ for _p, n_ in c_.faces.faces] == ["Zed", "Bo"] and c_.tone is not None, c_.fr_n.text()
             for x_ in list(c_.nums.values()) + [c_.fr_n, c_.state]:
                 assert x_.fontMetrics().horizontalAdvance(x_.text()) <= x_.width(), "نص مقصوص في بطاقة ستيم: " + x_.text()
+            _tab, _x = [], c_.state  # التنقل بلوحة المفاتيح داخل البطاقة بترتيب الظهور
+            for _i in range(400):
+                _tab += [n_ for n_ in ("state", "sw", "re", "sid", "fr") if getattr(c_, n_) is _x]
+                _x = _x.nextInFocusChain()
+                if _x is c_.state:
+                    break
+            assert _tab == ["state", "sw", "re", "sid", "fr"], _tab
             assert c_.state.height() >= 26, "شارة الحالة أقصر من ضعف زاويتها: تُرسم مربعة (%d)" % c_.state.height()
             _r = w.lib_scroll.mapTo(w.home_page, QtCore.QPoint(0, 0)).x()
-            assert w.steam_col.x() + w.steam_col.width() <= _r, "البطاقة فوق الألعاب"
+            assert w.platform_col.x() + w.platform_col.width() <= _r, "البطاقة فوق الألعاب"
             shot(w, "steam-card")
             c_.faces.set_faces([(None, x_) for x_ in "ABC"])
             yield 100
@@ -1623,12 +1630,12 @@ def drive():
             assert _fr[0].isHidden() and not _fr[2].isHidden(), "بحث الأصدقاء لا يعمل"
             w.steam_dlg.close()
             w.steam_chip.click()  # طيّ وإظهار، ويُحفظ
-            assert w.steam_col.isHidden() and app_mod.load_cfg().get("steam_card") is False
+            assert w.platform_col.isHidden() and app_mod.load_cfg().get("steam_card") is False
             w.steam_chip.click()
-            assert not w.steam_col.isHidden()
+            assert not w.platform_col.isHidden()
             w.resize(960, 640)
             yield 200
-            assert w.steam_col.isHidden() and w.steam_chip.isVisible(), "البطاقة تزاحم الألعاب في نافذة ضيقة"
+            assert w.platform_col.isHidden() and w.steam_chip.isVisible(), "البطاقة تزاحم الألعاب في نافذة ضيقة"
         finally:
             for k_, v_ in _old.items():
                 setattr(app_mod, k_, v_)
@@ -1636,6 +1643,53 @@ def drive():
             w.resize(_sz)
             w.steam_card_sync()
         ok("✔ بطاقة حساب ستيم: الأرقام والأصدقاء، تغيير الظهور، تنبيه ستيم المغلق، والطي")
+
+        state["step"] = "platform base"  # أساس البطاقات: منصة بلا أصدقاء ولا حالة تظهر بما عندها فقط، وبطاقتها تحت بطاقة ستيم
+        _sz, _col0, _cards0, _sent = w.size(), w.platform_col, w.platform_cards, []
+        _g1 = w.platform_card("gog", "GOG", lambda: _sent.append("re"), lambda: _sent.append("sw"), (("games", "الألعاب"), ("ar", "المعرّبة")))
+        _g2 = w.platform_card("epic", "Epic Games", lambda: None, lambda: None, (("games", "الألعاب"),),
+                              rows=(w.platform_card_row("users", "صف", lambda: _sent.append("row"), "صف"),))
+        _host = w.build_platform_col([_g1, _g2])
+        try:
+            _names = lambda c_: {x_.objectName() for x_ in c_.findChildren(QtWidgets.QWidget)}  # noqa: E731
+            assert not _names(_g1) & {"cardState", "cardSid", "cardRow"} and "cardRow" in _names(_g2), _names(_g1)
+            assert list(_g1.nums) == ["games", "ar"]
+            w.platform_card_who(_g1, "Moayad", None)
+            assert (_g1.nm.text(), _g1.pic.letter, _g1.tone) == ("Moayad", "M", None)
+            w.resize(1400, 820)
+            yield 200
+            w.platform_cards_show({"gog"})
+            assert not _host.isHidden() and not _g1.isHidden() and _g2.isHidden()
+            w.platform_cards_show(set())
+            assert _host.isHidden()
+            for x_ in (_g1.re, _g1.sw, _g2.findChild(QtWidgets.QPushButton, "cardRow")):
+                x_.click()
+            assert _sent == ["re", "sw", "row"], _sent
+            _gate, _tst, _synced = threading.Event(), w.toast, []
+            w.toast = lambda *a_, **k_: _sent.append(a_)
+
+            def _work():
+                _gate.wait(5)
+                raise app_mod.StoreError("401")
+            w.platform_card_fetch(_g1, _work, lambda: _synced.append(1), True)
+            w.platform_card_fetch(_g1, _work, lambda: _synced.append(2), True)  # جلب واحد في الوقت نفسه
+            assert not _g1.re.isEnabled()
+            _gate.set()
+            yield from until(lambda: _synced)
+            w.toast = _tst
+            assert _synced == [1] and _g1.re.isEnabled() and "انتهى دخول GOG" in _sent[-1][1], (_synced, _sent)
+            w.platform_cards_show({"gog", "epic"})
+            _host.adjustSize()
+            yield 100
+            shot(_host, "platform-base")
+        finally:
+            w.__dict__.pop("toast", None)
+            w.platform_col, w.platform_cards = _col0, _cards0
+            _host.close()
+            _host.deleteLater()
+            w.resize(_sz)
+            w.steam_card_sync()
+        ok("✔ أساس بطاقات المنصات: كل منصة بما عندها فقط")
 
         state["step"] = "not installed in library"  # ألعاب الحسابات غير المثبتة داخل المكتبة
         _old = {k_: getattr(app_mod, k_) for k_ in ("store_all", "store_account", "shop_detail")}
