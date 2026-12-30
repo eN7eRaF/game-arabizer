@@ -40,6 +40,7 @@ def clean_ocr(s):
     s = (s or "").replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
     s = re.sub(r"(\w)-\s+(\w)", r"\1\2", s)  # كلمة قُسمت بين سطرين
     s = re.sub(r"\s+", " ", s)
+    s = re.sub(r"\bO(?=u(?:i[ct]|iet|ee|al|ant|ar|esti|ot))", "Q", s)  # Quit تُقرأ Ouit في الخطوط المزخرفة
     return _OCR_JUNK_EDGE.sub("", s).strip()
 
 
@@ -116,32 +117,89 @@ def _dist(a, b):
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
 
 
-def text_look(px, w, h, pad, cols=8):
-    """ألوان صندوق الترجمة من صورة اللعبة نفسها. px: بكسلات RGB لمنطقة النص مع هامش pad صفوف فوقها وتحتها.
-    يعيد {"bg": [صف علوي، صف سفلي] كل صف cols ألوان (تدرّج يطابق ما حول النص)، "fg": لون النص الأصلي}، أو None."""
-    if w < cols or h < 2 * pad + 3 or len(px) < w * h * 3:
+def text_look(px, w, h, pad, cols=16, rows=4):
+    """ما يلزم لمحو النص وكتابة العربية مكانه، من صورة اللعبة نفسها. px: بكسلات RGB لمنطقة النص مع هامش pad حولها.
+    يعيد {"bg": rows صفوف كل صف cols ألوان (خلفية النص بلا حروفه)، "fg": لون النص الأصلي، "base": لون الخلفية الغالب،
+    "box": لون صندوق من ألوان ما حول النص، "faint": النص باهت فوق بعض الخلفية فيحتاج ظلاً، "busy": كم تتفاوت الألوان حول النص (0 = لون واحد أو تدرّج ناعم)}، أو None."""
+    if w < cols or h < 2 * pad + rows or len(px) < w * h * 3:
         return None
     at = [[(px[i], px[i + 1], px[i + 2]) for i in range(y * w * 3, (y + 1) * w * 3, 3)] for y in range(h)]
     inner = [c for row in at[pad:h - pad] for c in row]
     base, share = _dominant(inner)
-    bg = []
-    for rows in (at[:pad], at[h - pad:]):
-        line = []
+    side, busy = [], []
+    for band in (at[:pad], at[h - pad:]):
+        far = 0
         for k in range(cols):
-            a, b = k * w // cols, max(k * w // cols + 1, (k + 1) * w // cols)
-            seg = sorted((c for r in rows for c in r[a:b]), key=sum)
-            c = seg[len(seg) // 2] if seg else base
-            # خلفية النص لون واحد تقريباً، والهامش وقع على إطار الصندوق أو سطر مجاور: لون الخلفية هو الصحيح
-            line.append(base if share >= 0.45 and _dist(c, base) > 40 else c)
-        bg.append(line)
-    flat = bg[0] + bg[1]
-    mean = tuple(sum(c[i] for c in flat) // len(flat) for i in range(3))
+            seg = sorted((c for r in band for c in r[k * w // cols:(k + 1) * w // cols]), key=sum)
+            c = seg[len(seg) // 2]
+            side.append(c)
+            far += sum(_dist(p, c) for p in seg) / float(len(seg))
+        busy.append(far / cols)
+    mean = tuple(sum(c[i] for c in side) // len(side) for i in range(3))
+    edge = [c for band in (at[:pad], at[h - pad:]) for r in band for c in r]
+    if share < 0.6 and sum(_dist(c, base) < 40 for c in edge) < 0.12 * len(edge):
+        base = mean  # الأكثر تكراراً داخل المربع لا يظهر حوله: هو الحبر (حروف سميكة، أو نص فوق رسم) لا الخلفية
     # لون النص: الأكثر تكراراً بين البعيد عن الخلفية (حواف الحروف الممزوجة أقل من لبّها)
     d = [(min(_dist(c, mean), _dist(c, base)), c) for c in inner]
     top = max(x for x, _c in d)
     fg = _dominant([c for x, c in d if x >= max(50, top * 0.7)])[0]
-    # يجب أن يُقرأ فوق كل أجزاء التدرّج
-    return {"bg": bg, "fg": readable(fg, flat)}
+    ink = 0.6 * _dist(fg, base) if fg else 0
+    grid = []
+    for j in range(rows):
+        band = at[pad + j * (h - 2 * pad) // rows:pad + (j + 1) * (h - 2 * pad) // rows]
+        line = []
+        for k in range(cols):
+            seg = [c for r in band for c in r[k * w // cols:(k + 1) * w // cols]]
+            free = sorted((c for c in seg if not fg or _dist(c, fg) > ink), key=sum)
+            line.append(free[len(free) // 2] if len(free) * 6 >= len(seg) else None)  # خلية كلها حبر: من جيرانها
+        grid.append(line)
+    for j in range(rows):
+        for k in range(cols):
+            if grid[j][k] is None:
+                near = sorted((abs(j - y) * 2 + abs(k - x), y, x) for y in range(rows) for x in range(cols)
+                              if grid[y][x] is not None)
+                line = near and grid[near[0][1]][near[0][2]]
+                grid[j][k] = line or base
+    if min(busy) < 6:  # خلفية ناعمة: ما فوق النص وتحته أصدق من الفراغ الضيق بين حروف سميكة
+        for j in range(rows):
+            t = (j + 0.5) / rows
+            for k in range(cols):
+                a, b = side[k], side[cols + k]
+                if max(_dist(a, base), _dist(b, base)) < 60:
+                    grid[j][k] = tuple(int(x + (y - x) * t) for x, y in zip(a, b))
+                elif _dist(grid[j][k], base) > 60 and share > 0.45:
+                    grid[j][k] = base
+    flat = sorted((c for line in grid for c in line), key=sum)
+    mid = flat[len(flat) // 2]
+    if fg is None or contrast(fg, mid) < 2.0:  # اللعبة نفسها تعرضه بهذا اللون: لا يُغيَّر إلا إن كان باهتاً حقاً
+        fg = readable(fg, flat)
+    end = 0 if _lum(fg) > _lum(mean) else 255
+    box = base
+    for t in (0.45, 0.6, 0.75) if min(busy) >= 6 else ():  # لون الرسم نفسه، أغمق أو أفتح بقدر ما يُقرأ النص فوقه
+        box = tuple(int(v + (end - v) * t) for v in mean)
+        if contrast(fg, box) >= 4.5:
+            break
+    return {"bg": grid, "fg": fg, "base": base, "box": box, "busy": min(busy), "faint": min(contrast(fg, c) for c in flat) < 3.0}
+
+
+def free_run(px, n, m, base, near=30):
+    """كم خلية متتالية من البداية بلون الخلفية نفسه (تدرّج ناعم مسموح) قبل إطار أو رسم أو نص آخر.
+    px: بكسلات RGB، n خلية مرتبة من طرف النص إلى الخارج، في كل خلية m عيّنة."""
+    last = [base] * m
+    for i in range(n):
+        now = [tuple(px[(i * m + j) * 3:(i * m + j) * 3 + 3]) for j in range(m)]
+        if any(_dist(a, b) > near or _dist(a, base) > 3 * near for a, b in zip(now, last)):
+            return i
+        last = now
+    return n
+
+
+def look_moved(a, b, far=18):
+    """الخلفية نفسها تغيّرت خلف نص ثابت؟ (لعبة تتحرك وراءه)."""
+    if not a or not b:
+        return False
+    ds = [_dist(x, y) for p, q in zip(a["bg"], b["bg"]) for x, y in zip(p, q)]
+    return sum(ds) / float(len(ds)) > far
 
 
 def readable(fg, bgs, need=3.0):
@@ -215,27 +273,67 @@ def is_logo(p, paras, img_h):
     return bool(rest) and p["lh"] > 0.07 * img_h and p["lh"] > 2.2 * rest[len(rest) // 2]
 
 
-def menu_columns(items):
-    """عناصر قائمة متجاورة بحافة يسار واحدة: يعيد {رقم العنصر: (x المشترك، ارتفاع السطر المشترك، رقم القائمة)}.
-    مربعات OCR تختلف ارتفاعاً حسب الحروف (Close / Options) فيختلف حجم الخط بين سطر وآخر بلا داعٍ."""
-    idx = sorted((i for i, it in enumerate(items) if it[5] == 1), key=lambda i: items[i][1])
-    groups = []
-    for i in idx:
-        x, y, _w, h, lh = items[i][:5]
-        for g in groups:
-            px, py, _pw, ph, plh = items[g[-1]][:5]
-            m = max(lh, plh)
-            if abs(x - px) < 0.5 * m and min(lh, plh) > 0.6 * m and 0 <= y - py < 3.5 * m:
-                g.append(i)
-                break
-        else:
-            groups.append([i])
-    out = {}
-    for no, g in enumerate(groups):
-        if len(g) > 1:
-            lhs = sorted(items[i][4] for i in g)
-            for i in g:
-                out[i] = (min(items[k][0] for k in g), lhs[len(lhs) // 2], no)
+def _is_sentence(it):
+    """جملة (حوار أو وصف) لا عنصر قائمة."""
+    t = it[6].rstrip()
+    return it[5] > 1 or len(t) >= 40 or (len(t.split()) >= 3 and t.endswith((".", "!", "?", "؟", "…", "»", '"')))
+
+
+def screen_groups(items):
+    """النصوص التي تُعرض كأنها قطعة واحدة: [(النوع، [أرقام العناصر من الأعلى])]، وكل عنصر في مجموعة واحدة.
+      talk    جمل متتالية بحافة يسار واحدة، وفوقها اسم المتكلم إن كان على الخلفية نفسها
+      left    قائمة بحافة يسار واحدة        center  قائمة حول محور واحد
+      row     عناصر في صف واحد              one     نص وحده"""
+    order = sorted(range(len(items)), key=lambda i: (items[i][1], items[i][0]))
+
+    def rel(a, b, gap):
+        """b تحت a مباشرة: أي حافة تجمعهما؟"""
+        ax, ay, aw, ah, alh = items[a][:5]
+        x, y, w, _h, lh = items[b][:5]
+        m = max(lh, alh)
+        if min(lh, alh) <= 0.6 * m or not -0.3 * m <= y - (ay + ah) < gap * m:
+            return set()
+        return {k for k, d in (("left", x - ax), ("center", x + w / 2.0 - ax - aw / 2.0)) if abs(d) < 0.5 * m}
+
+    def chains(idx, gap):
+        out = []
+        for i in idx:
+            for g in out:
+                common = g[0] & rel(g[1][-1], i, gap)
+                if common:
+                    g[0] = common
+                    g[1].append(i)
+                    break
+            else:
+                out.append([{"left", "center"}, [i]])
+        return out
+
+    talk = [g[1] for g in chains([i for i in order if _is_sentence(items[i])], 1.5)]
+    short = [i for i in order if not _is_sentence(items[i])]
+    menus = [g for g in chains(short, 2.5) if len(g[1]) > 1]
+    left = [i for i in short if not any(i in g[1] for g in menus)]
+    out = []
+    for g in talk:
+        first, name = items[g[0]], None
+        for i in left:  # اسم المتكلم: سطر قصير واحد فوق الجملة، لا قائمة ولا لوحة بلون آخر
+            x, y, _w, h, lh = items[i][:5]
+            a, b = items[i][7], first[7]
+            if -0.3 * lh <= first[1] - (y + h) < 1.5 * lh and abs(x - first[0]) < 2 * lh and \
+                    (not a or not b or _dist(a["base"], b["base"]) < 30):
+                name = i
+        if name is not None:
+            left.remove(name)
+            g.insert(0, name)
+        out.append(("talk", g))
+    for kinds, g in menus:
+        out.append(("left" if "left" in kinds else "center", g))
+    while left:
+        i = left.pop(0)
+        x, y, w, h, lh = items[i][:5]
+        row = [k for k in left if abs(items[k][1] + items[k][3] / 2.0 - y - h / 2.0) < 0.5 * lh
+               and min(lh, items[k][4]) > 0.6 * max(lh, items[k][4])]
+        left = [k for k in left if k not in row]
+        out.append(("row" if row else "one", [i] + row))
     return out
 
 
@@ -258,10 +356,28 @@ def _continues(prev, nxt):
     return " " not in a and len(a) >= 12 and not a.isascii()  # الصينية/اليابانية بلا مسافات
 
 
+def _join_row(ls):
+    """سطر واحد قرأه القارئ قطعاً متجاورة: قطعة واحدة، وإلا تُرجم وسط الجملة وحده وكُتب فوقها."""
+    out = []
+    for ln in sorted((dict(l) for l in ls), key=lambda l: l["x"]):
+        for p in out:
+            lh = min(p["h"], ln["h"])
+            if abs(p["y"] + p["h"] / 2.0 - ln["y"] - ln["h"] / 2.0) < 0.3 * lh and lh > 0.7 * max(p["h"], ln["h"]) \
+                    and -0.3 * lh < ln["x"] - p["x"] - p["w"] < 0.6 * lh:
+                y2 = max(p["y"] + p["h"], ln["y"] + ln["h"])
+                p["y"] = min(p["y"], ln["y"])
+                p["w"], p["h"] = ln["x"] + ln["w"] - p["x"], y2 - p["y"]
+                p["text"] = p["text"].strip() + " " + ln["text"].strip()
+                break
+        else:
+            out.append(ln)
+    return out
+
+
 def merge_lines(lines):
     """يجمع أسطر OCR المتتالية في فقرات (جملة الحوار على سطرين تُترجم كجملة واحدة).
     lines: [{"text","x","y","w","h"}] بإحداثيات الصورة. يعيد الفقرات بالشكل نفسه مع lh (ارتفاع السطر) وn."""
-    ls = sorted((dict(l) for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
+    ls = sorted(_join_row(l for l in lines if (l.get("text") or "").strip()), key=lambda l: (l["y"], l["x"]))
     paras = []
     for ln in ls:
         best = None
@@ -273,6 +389,8 @@ def merge_lines(lines):
                 continue
             if not _continues(last["text"], ln["text"]):  # عناصر قائمة متتالية لا تُدمج
                 continue
+            if gap > 0.55 * lh and ln["text"].strip()[0].isupper() and not last["text"].strip().endswith((",", "-")):
+                continue  # رسالتان متباعدتان كل منهما تبدأ بحرف كبير (شاشة Loren): ليستا جملة التفّت
             if abs(ln["h"] - last["h"]) > 0.45 * lh:  # خط مختلف الحجم = عنصر آخر
                 continue
             ov = min(p["x"] + p["w"], ln["x"] + ln["w"]) - max(p["x"], ln["x"])

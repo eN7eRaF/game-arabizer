@@ -3249,7 +3249,7 @@ def drive():
         def fake_grab(win, n=[0]):
             n[0] += 1
             img = QtGui.QImage(800, 450, QtGui.QImage.Format.Format_RGB32)
-            img.fill(QtGui.QColor(20, 30 + (n[0] % 2) * 40, 40))  # صورة تتغير: كل لقطة تُقرأ
+            img.fill(QtGui.QColor(20, 30 + (n[0] % 2) * 8, 40))  # صورة تتغير: كل لقطة تُقرأ
             return img
         fwin = {"id": -1, "pid": 0, "owner": "Test", "title": "Test Game", "x": 120, "y": 120, "w": 800, "h": 450}
         for rnd in (1, 2):
@@ -3263,19 +3263,55 @@ def drive():
             assert all(H.has_arabic(it["text"]) for it in s_.overlay.items), "نص الطبقة ليس عربياً"
             assert s_.overlay.isVisible() and s_.overlay.geometry().width() == 800, "الطبقة ليست فوق النافذة"
             assert w.screen_btn.accessibleName() == "ترجمة الشاشة (تعمل الآن)" and w.screen_go_btn.text() == "أوقف ترجمة الشاشة", w.screen_btn.accessibleName()
-            cm_ = [x_ for x_ in s_.overlay.items if x_.get("calm")]  # الحوار: صندوق داكن واسع وتحته سطر التلميح
-            assert len(cm_) == 1, "صندوق الحوار الداكن: %d" % len(cm_)
-            r_ = cm_[0]["rect"]
-            pc = s_.overlay.grab().toImage().pixelColor(int(r_.left()) + 4, int(r_.center().y()))
-            assert abs(pc.red() - 25) <= 2 and abs(pc.blue() - 32) <= 2, "لون صندوق الحوار: %s" % pc.name()
-            assert 0 <= r_.left() and r_.right() <= 800 and r_.bottom() <= s_.overlay.height(), "الصندوق خارج النافذة"
+            its_ = s_.overlay.items
+            assert {x_["mode"] for x_ in its_} == {"erase"}, "الافتراضي: يُمحى الأصل وتُكتب العربية مكانه: %s" % [x_["mode"] for x_ in its_]
+            for x_, p_ in zip(its_, sorted(s_.paras, key=lambda q: -len(q["src"]))):
+                box_ = QtCore.QRectF(p_["x"], p_["y"], p_["w"], p_["h"])
+                assert x_["rect"].adjusted(-1, -1, 1, 1).contains(box_), "الأصل يظهر خلف الترجمة"
+                pc = s_.overlay.grab().toImage().pixelColor(int(box_.left()) + 2, int(box_.top()) + 2)
+                assert pc.blue() == 40 and pc.red() == 20 and pc.alpha() == 255, "لون المحو: %s" % pc.name()
+            talk_ = its_[0]
+            assert talk_["ink"].right() > 700 and talk_["size"] >= 20, "الحوار من يمين اللوحة وبحجم الأصل: %s %s" % (
+                talk_["ink"], talk_["size"])
             shot(s_.overlay, "screen_overlay")
-            s_.overlay.calm = False  # خيار «بلون خلفية النص في اللعبة»
+            s_.overlay.blend = False  # خيار «صندوق بلون اللعبة»
             s_.render()
             yield 100
             it = s_.overlay.items[0]
             pc = s_.overlay.grab().toImage().pixelColor(int(it["rect"].left()) + 3, int(it["rect"].center().y()))
-            assert s_.overlay.adapt and pc.blue() == 40 and pc.red() == 20, "لون الصندوق: %s" % pc.name()
+            assert it["mode"] == "box" and pc.blue() == 40 and pc.red() == 20 and pc.alpha() == 255, "لون الصندوق: %s" % pc.name()
+            # شاشة بداية Loren: رسالتان فوق رسم. صندوق بلون الرسم لكل واحدة، يغطي الأصل كله ولا يمس الأخرى
+            s_.overlay.blend = True
+            art_ = {"bg": [[(120, 60, 30)] * 16] * 4, "fg": (255, 250, 230), "base": (0, 0, 0), "box": (66, 33, 16), "busy": 30,
+                    "faint": False, "room": (0, 0, 0, 0)}
+            two_ = [(180, 230, 420, 26, 26, 1, "التوسعة: تم تفعيل قلعة نمار الكبيرة", art_),
+                    (240, 278, 300, 26, 26, 1, "تم تفعيل النسخة الكاملة من اللعبة", art_)]
+            s_.overlay.set_items(two_)
+            a_, b_ = s_.overlay.items
+            im_ = s_.overlay.grab().toImage()
+            assert a_["mode"] == b_["mode"] == "box" and not a_["rect"].intersects(b_["rect"]), (a_["rect"], b_["rect"])
+            for x_, t_ in zip((a_, b_), two_):
+                assert x_["rect"].contains(QtCore.QRectF(*t_[:4])) and x_["rect"].contains(x_["ink"]), "النص خارج صندوقه"
+                pc = im_.pixelColor(int(x_["rect"].left()) + 8, int(x_["rect"].top()) + 3)
+                assert (pc.red(), pc.green(), pc.blue(), pc.alpha()) == (66, 33, 16, 255), "صندوق أسود أو شفاف: %s" % pc.name()
+            # نص أطول بكثير من مكانه: يُصغَّر ويُلفّ، ولا يخرج من النافذة ولا يغطي ما تحته
+            flat_ = dict(art_, busy=0, box=(20, 30, 40), base=(20, 30, 40))
+            s_.overlay.set_items([(500, 200, 60, 24, 24, 1, "ترجمة طويلة جداً لا تتسع في مكان كلمة واحدة قصيرة أبداً", flat_),
+                                  (500, 236, 60, 24, 24, 1, "حفظ", flat_)])
+            a_, b_ = s_.overlay.items
+            assert not a_["ink"].intersects(b_["ink"]) and a_["ink"].left() >= 0 and a_["ink"].right() <= 800, (a_["ink"], b_["ink"])
+            # خلفية تتحرك وراء نص ثابت: صندوق بلون ثابت لا يومض
+            s_.scene = {}
+            for n_ in range(5):
+                ps_ = [{"src": "Hold the gate!", "y": 300, "lh": 30,
+                        "look": dict(flat_, bg=[[(20 + 60 * (n_ % 2), 30, 40)] * 16] * 4, box=(20 + 60 * (n_ % 2), 30, 40))}]
+                s_._settle(ps_)
+            assert ps_[0]["look"].get("moving"), "الخلفية المتحركة لم تُكشف"
+            last_ = ps_[0]["look"]["box"]
+            ps_ = [dict(ps_[0], look=dict(flat_, bg=[[(90, 90, 90)] * 16] * 4, box=(90, 90, 90)))]
+            s_._settle(ps_)
+            assert ps_[0]["look"]["box"] == last_, "لون الصندوق يومض مع الحركة"
+            s_.render()
             if rnd == 2:
                 assert s_.n_tr == 0, "المرة الثانية يجب أن تأتي الترجمات من الذاكرة المحفوظة"
             yield 300
