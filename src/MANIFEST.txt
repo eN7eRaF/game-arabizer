@@ -82,6 +82,7 @@ launch/fallback.py
 engines/renpy_sdk_xunity.py
 translation/arabize_game.py
 screen/screen_core.py
+screen/screen_translate.py
 ui/cli.py
 ui/tk_gui.py
 ui/design_tokens.py

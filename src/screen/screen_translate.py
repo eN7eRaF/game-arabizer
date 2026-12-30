@@ -1,0 +1,148 @@
+# @arabizer-part indent=0
+# ترجمة نصوص الشاشة: الترجمة هنا سباق مع اللاعب، فلا تنتظر جملة خدمة لا ترد. مشتركة بين كل الأنظمة.
+#   نصوص اللقطة الواحدة في طلب واحد، وكل لقطة في طلبها: طلب معلّق لا يوقف ما بعده.
+#   لم يصل الرد خلال مهلة قصيرة ← تُطلب من خدمة أخرى، ويفوز أول رد. والخدمة التي علِقت تُؤخَّر دقيقة.
+
+
+class ScreenTranslator:
+    REST = 60  # ثوانٍ تُجرَّب فيها الخدمة التي لم ترد بعد غيرها لا قبله
+
+    def __init__(self, live, patience=4.0):
+        self.live = live
+        self.patience = patience
+        self.q = queue.Queue()
+        self.bad = {}  # الخدمة ← حتى متى تُؤخَّر
+        self.edge = (None, 0)  # رمز مايكروسوفت المجانية: يُطلب مرة لا مع كل لقطة
+        self.open = True
+        threading.Thread(target=self._collect, daemon=True).start()
+
+    def close(self):
+        self.open = False
+        self.q.put(None)
+
+    def submit(self, text, done, wanted=None):
+        """done(الترجمة، الخطأ) من خيط خلفي. wanted: هل ما زال النص على الشاشة؟ (لا ← done(None, "") بلا طلب)."""
+        self.q.put((text, done, wanted))
+
+    def _collect(self):
+        while self.open:
+            it = self.q.get()
+            batch, size, t_end = [], 0, time.time() + 0.15
+            while it:
+                batch.append(it)
+                size += len(it[0])
+                if len(batch) >= 25 or size > 1500:
+                    break
+                try:
+                    it = self.q.get(timeout=max(0.0, min(0.03, t_end - time.time())))
+                except queue.Empty:
+                    break
+            if batch:
+                threading.Thread(target=self._batch, args=(batch,), daemon=True).start()
+
+    def _batch(self, batch):
+        want = {}
+        try:
+            self.live.reload()
+        except Exception:  # noqa — الذاكرة المشتركة تحسين: الترجمة تكمل بدونها
+            pass
+        for text, done, wanted in batch:
+            if wanted and not wanted():
+                self._tell(done, None, "")
+                continue
+            try:
+                if looks_like_name(text):
+                    learn_name(text.strip())  # الاسم وحده على الشاشة (اسم المتكلم) يثبت كتابته داخل الجمل
+                tr = self.live.peek(text, "none")
+            except Exception:  # noqa
+                tr = None
+            if tr:
+                self._tell(done, tr, None)
+            else:
+                want.setdefault(text, []).append(done)
+        if not want:
+            return
+        try:
+            left, why = self._race(want)
+        except Exception as e:  # noqa
+            left, why = want, str(e)
+        for text, dones in left.items():
+            screen_log("لم تُترجم (%s): %s" % (why, text[:60]))
+            for done in dones:
+                self._tell(done, None, why)
+
+    @staticmethod
+    def _tell(done, tr, err):
+        try:
+            done(tr, err)
+        except Exception as e:  # noqa — النافذة أُغلقت أثناء الترجمة
+            screen_log("تعذر تسليم الترجمة: %s" % e)
+
+    def services(self, first):
+        """الخدمات بترتيب تجربتها. النموذج الذي على الجهاز وحده: من اختاره لا تُرسل نصوصه إلى الإنترنت."""
+        out = [first]
+        if first.provider not in SLOW_PROVIDERS:
+            for p in ("google", "ms_free"):
+                if p != first.provider:
+                    alt = Translator(p, source_lang=first.source_lang, glossary=list(first.glossary), expand=first.expand)
+                    alt.exact = first.exact
+                    out.append(alt)
+        now = time.time()
+        return sorted(out, key=lambda t: self.bad.get(t.provider, 0) > now)
+
+    def _wait(self, tr):
+        """كم ننتظر الخدمة قبل طلب غيرها."""
+        if tr.provider in SLOW_PROVIDERS:
+            return self.patience * 15
+        return self.patience * (3 if is_ai_provider(tr.provider) else 1)
+
+    def _race(self, want):
+        """يترجم نصوص want ويسلّم كل نص حين يصل. يعيد ما لم يصل وسبب ذلك."""
+        cond = threading.Condition()
+        why = {}  # الخدمة ← سبب الفشل ("" = انتهت بلا خطأ)
+
+        def call(tr, texts):
+            err = ""
+            tr._edge = self.edge
+            try:
+                res, errs = tr.translate(texts)
+                if errs and not res:
+                    err = str(errs[0][1])
+            except Exception as e:  # noqa
+                res, err = {}, str(e) or type(e).__name__
+            res = {k: v for k, v in res.items() if v}
+            self.edge = max(self.edge, tr._edge, key=lambda e: e[1])
+            if res:
+                self.bad.pop(tr.provider, None)
+                self.live.remember(res)
+            elif err and err != TOKEN_LOST:
+                self.bad[tr.provider] = time.time() + self.REST
+            with cond:
+                got = [(t, want.pop(t)) for t in texts if t in res and t in want]
+                why[tr.provider] = err
+                cond.notify_all()
+            for t, dones in got:
+                for done in dones:
+                    self._tell(done, self.live._finish(t, res[t], "none", None), None)
+
+        order = self.services(self.live.get_translator())
+        for n, tr in enumerate(order):
+            wait = self._wait(tr)
+            tr.local_short = False  # النموذج المحلي يأخذ ذاكرة اللعبة
+            tr.quick = wait + 2  # رد متأخر قليلاً ما زال ينفع إن تأخرت الثانية أيضاً
+            with cond:
+                texts = list(want)
+            threading.Thread(target=call, args=(tr, texts), daemon=True).start()
+            with cond:
+                cond.wait_for(lambda: not want or tr.provider in why, wait)
+                if not want:
+                    return {}, ""
+                if tr.provider not in why:
+                    self.bad[tr.provider] = time.time() + self.REST
+                    screen_log("%s لم ترد خلال %.0fث%s" % (tr.provider, wait, " — نكمل بخدمة أخرى"
+                                                           if n + 1 < len(order) else ""))
+        with cond:  # المهلة الأخيرة لما تأخر
+            cond.wait_for(lambda: not want or len(why) == len(order), 2)
+            left = dict(want)
+            want.clear()  # رد يصل بعد هذا يُحفظ للمرة القادمة ولا يُسلَّم مرتين
+            return left, " | ".join("%s: %s" % (t.provider, why.get(t.provider, "timed out") or "بلا ترجمة") for t in order)

@@ -526,19 +526,24 @@ class LiveServer:
                         err = "الخدمة المختارة فشلت (%s) — أكملت بـ Google" % str(err)[:120]
                 except Exception:  # noqa
                     pass
+            self.remember(res)
             with self.lock:
-                for t, v in res.items():
-                    if v:
-                        self.memory[t] = self.new[t] = v
-                        self.count += 1
                 evs = [self.inflight.pop(t, None) for t in texts]
-            if self.count and self.count % 10 < len(res):
-                self.save()
             if err:
                 self.on_event("err", err)
             for ev in evs:
                 if ev:
                     ev.set()
+
+    def remember(self, res):
+        """يحفظ ترجمات وصلت (هنا أو من ترجمة الشاشة) في الذاكرة المشتركة."""
+        with self.lock:
+            for t, v in res.items():
+                if v:
+                    self.memory[t] = self.new[t] = v
+                    self.count += 1
+        if self.count and self.count % 10 < len(res):
+            self.save()
 
     def reload(self):
         """لعبة عُرّبت أو حُسّنت والبرنامج مفتوح: ترجماتها الجديدة من الملف تصل للعبة فوراً.

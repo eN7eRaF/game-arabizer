@@ -296,7 +296,7 @@ class ScreenSession(QtCore.QObject):
     """جلسة ترجمة شاشة لنافذة واحدة: تتبع مكانها، تصوّرها دورياً، تقرأ النص في الخلفية،
     تترجم ما لم يُترجم من قبل (مع الذاكرة) وتعرضه في الطبقة."""
 
-    def __init__(self, main, win, root=None, backend=None, grab=None, tr_fn=None, on_end=None, grab_bg=False):
+    def __init__(self, main, win, root=None, backend=None, grab=None, on_end=None, grab_bg=False):
         """grab_bg: دالة التصوير بطيئة (gamescope: أداة خارجية لكل لقطة) فتعمل في خيط خلفي لا يجمّد الواجهة."""
         super().__init__(main)
         self.grab_bg = grab_bg
@@ -307,7 +307,7 @@ class ScreenSession(QtCore.QObject):
         self.src_lang = (cfg.get("source_lang") or "auto").strip() or "auto"
         self.memory = ScreenMemory(screen_mem_key(root, win))
         self.regions = screen_regions_get(screen_mem_key(root, win))  # مناطق القراءة (فارغة = النافذة كلها)
-        self.tr_fn = tr_fn or (lambda t: main.live.translate(t, "none", 90))
+        self.tr = ScreenTranslator(main.live)
         self.grab = grab
         self.on_end = on_end
         self.mac = sys.platform == "darwin" and grab is None and int(win.get("id") or 0) > 0
@@ -332,9 +332,6 @@ class ScreenSession(QtCore.QObject):
         self.n_tr = 0
         self.last_err = ""
         self.tmp = mac_shot_tmp()
-        import concurrent.futures
-        # كل نصوص اللقطة تدخل دفعة الترجمة نفسها (لا تنتظر في طابور: كان النص الأخير يتأخر 15 ثانية)
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=12)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(max(400, int(cfg.get("screen_interval") or 1200)))
         self.timer.timeout.connect(self.tick)
@@ -378,10 +375,7 @@ class ScreenSession(QtCore.QObject):
         self.alive = False
         self.timer.stop()
         self.follow.stop()
-        try:
-            self.pool.shutdown(wait=False)
-        except Exception:  # noqa
-            pass
+        self.tr.close()
         self.memory.save()
         try:
             self.overlay.remote_stop()
@@ -671,13 +665,11 @@ class ScreenSession(QtCore.QObject):
         cap = getattr(self, "t_last_cap", None)
         screen_log("قراءة %.2fث%s: %d نص" % (getattr(self, "t_last_ocr", 0), (" (نوافذ %.2fث، تصوير %.2fث)" % cap)
                                               if cap else "", len(paras)))
-        keys = set()
+        self.prev_keys = {screen_norm(p["src"]) for p in paras}  # قبل الطلب: ما غاب عن الشاشة لا يُرسل
         for p in paras:
             k = screen_norm(p["src"])
-            keys.add(k)
             if self.memory.get(p["src"]) is None and k not in self.inflight and not self._skipped(k):
                 self.request(p["src"])  # فوراً من أول قراءة
-        self.prev_keys = keys
         self.paras = paras
         self.render()
 
@@ -691,18 +683,11 @@ class ScreenSession(QtCore.QObject):
 
         t0 = time.time()
 
-        def job():
-            tr, err = None, None
-            try:
-                tr = self.tr_fn(src)
+        def done(tr, err):
+            if tr:
                 screen_log("ترجمة %.2fث: %s" % (time.time() - t0, src[:60]))
-            except Exception as e:  # noqa
-                err = friendly_error(e)
             self.main.bridge.ui.emit(lambda: self._translated(src, k, tr, err))
-        try:
-            self.pool.submit(job)
-        except RuntimeError:  # الجلسة أُغلقت
-            self.inflight.discard(k)
+        self.tr.submit(src, done, lambda: self.alive and k in self.prev_keys)
 
     def _translated(self, src, k, tr, err):
         self.inflight.discard(k)
@@ -713,10 +698,12 @@ class ScreenSession(QtCore.QObject):
             self.n_tr += 1
             self.render()
             return
+        if err == "":  # غاب عن الشاشة قبل أن يُرسل: يُطلب إن عاد
+            return
         # لم تُترجم (خطأ شبكة، أو بقي النص كما هو مثل اسم): لا نعيد طلبها مع كل لقطة
-        self.skip[k] = time.time() + (60 if err else 3600)
+        self.skip[k] = time.time() + (20 if err else 3600)
         if err:
-            self.last_err = err
+            self.last_err = err = friendly_error(err)
             self.overlay.flash("⚠ " + err[:120], 5000)
 
     def render(self):

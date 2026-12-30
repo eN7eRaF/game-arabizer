@@ -515,6 +515,49 @@ class ScreenTranslate(unittest.TestCase):
         self.assertEqual(m2.get("The elder has been waiting for you."), "الشيخ ينتظرك.")
         self.assertGreaterEqual(len(m2), 2)  # القراءة المختلفة حُفظت أيضاً
 
+    def test_memory_never_answers_for_another_sentence(self):
+        """قياس 2026-12-30: جملة تشبه المحفوظة بنسبة 90% كانت تأخذ ترجمتها وتُحفظ لها: رقم آخر، أو نفي، أو اتجاه، أو جملة
+        ناقصة من حوار يُكتب حرفاً حرفاً."""
+        for saved, shown in (
+                ("Collect 3 potions for the old witch.", "Collect 8 potions for the old witch."),
+                ("Collect 10 potions for the old witch.", "Collect 16 potions for the old witch."),
+                ("I will help you defeat the king tonight.", "I will not help you defeat the king tonight."),
+                ("Take the left path after the old bridge.", "Take the right path after the old bridge."),
+                ("If you fail this time, we are all doomed.", "If you fall this time, we are all doomed."),
+                ("The elder has been waiting for you since the morni", "The elder has been waiting for you since the morning."),
+                ("You could have saved him last night.", "You would have saved him last night.")):
+            m = APP.ScreenMemory("x", path=os.path.join(tempfile.mkdtemp(), "m.json"))
+            m.put(saved, "ترجمة المحفوظة")
+            self.assertIsNone(m.get(shown), shown)
+            self.assertIsNone(m.get(shown.upper() if "I " not in shown else shown), shown)
+            self.assertEqual(m.get(saved), "ترجمة المحفوظة")
+
+    def test_memory_heals_what_the_old_match_saved(self):
+        """ما حفظته المطابقة القديمة خطأً يُطلب من جديد، ولا يُحذف شيء من الملف حتى تصل ترجمته الصحيحة."""
+        path = os.path.join(tempfile.mkdtemp(), "m.json")
+        old = {"collect 3 potions for the witch": "اجمع 3 جرعات", "collect 8 potions for the witch": "اجمع 3 جرعات",
+               "the elder has been waiting": "الشيخ ينتظر", "the eider has been waiting": "الشيخ ينتظر",
+               "new game": "لعبة جديدة", "start a new game": "لعبة جديدة"}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(old, f, ensure_ascii=False)
+        m = APP.ScreenMemory("x", path=path)
+        self.assertEqual(len(m), len(old))
+        self.assertEqual(m.get("Collect 3 potions for the witch"), "اجمع 3 جرعات")
+        self.assertIsNone(m.get("Collect 8 potions for the witch"))
+        for k in ("the elder has been waiting", "the eider has been waiting", "new game", "start a new game"):
+            self.assertEqual(m.get(k), old[k])
+        m.put("Something else to save here", "شيء آخر")
+        m.save()  # لم تصل ترجمتها بعد: الملف يحفظها كما هي، وتبقى مطلوبة في الجلسة القادمة
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual({k: v for k, v in json.load(f).items() if k in old}, old)
+        m = APP.ScreenMemory("x", path=path)
+        self.assertIsNone(m.get("Collect 8 potions for the witch"))
+        m.put("Collect 8 potions for the witch", "اجمع 3 جرعات")  # الخدمة أعادت النص نفسه: لا نسأل عنه كل جلسة
+        m.save()
+        m = APP.ScreenMemory("x", path=path)
+        self.assertEqual(m.get("Collect 8 potions for the witch"), "اجمع 3 جرعات")
+        self.assertEqual(len(m), len(old) + 1)
+
     def test_guess_window_and_hotkey(self):
         wins = [{"id": 1, "pid": 5, "owner": "Finder", "title": "", "w": 1400, "h": 900},
                 {"id": 2, "pid": 9, "owner": "wine64-preloader", "title": "Eternal Quest v1.2", "w": 1280, "h": 720},
@@ -3853,6 +3896,104 @@ class RenpyWeb(unittest.TestCase):
                 self.assertEqual(sum(1 for n in z.namelist() if n == "game/zz_arabizer.rpy"), 1)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class ScreenTranslateWaits(unittest.TestCase):
+    """سجلات ترجمة الشاشة (2026-12-24 و26): 90 ترجمة انتظرت 20 إلى 112 ثانية. طلب واحد لا يصله رد كان يوقف كل ما بعده."""
+
+    def setUp(self):
+        self.stop = threading.Event()  # يحرر الطلبات المعلقة بعد الفحص
+        self.addCleanup(self.stop.set)
+        self.sent = []
+        self.got = {}
+        self.srv = APP.LiveServer(lambda: APP.Translator("google", source_lang="en"))
+        self.st = APP.ScreenTranslator(self.srv, patience=0.4)
+        self.addCleanup(self.st.close)
+        for p in (mock.patch.object(APP.Translator, "_google", self._google()),
+                  mock.patch.object(APP.Translator, "_ms_call", self._ms())):
+            p.start()
+            self.addCleanup(p.stop)
+        self.hang = {"google": 0, "ms": 0}
+        self.fail = set()
+
+    def _svc(self, name, text):
+        self.sent.append((name, text))
+        if name in self.fail:
+            raise RuntimeError("down")
+        if self.hang[name] > 0:
+            self.hang[name] -= 1
+            self.stop.wait(20)
+            raise RuntimeError("timed out")
+
+    def _google(self):
+        def f(tr, q):
+            self._svc("google", q)
+            return "\n".join("جوجل " + H.fake_arabic(x) for x in q.split("\n"))
+        return f
+
+    def _ms(self):
+        def f(tr, texts):
+            self._svc("ms", "\n".join(texts))
+            return ["مايكرو " + H.fake_arabic(x) for x in texts]
+        return f
+
+    def ask(self, *texts, wanted=None):
+        for t in texts:
+            self.st.submit(t, lambda tr, err, t=t: self.got.__setitem__(t, (tr, err)), wanted)
+
+    def wait(self, *texts, limit=5):
+        t0 = time.time()
+        while not all(t in self.got for t in texts):
+            self.assertLess(time.time() - t0, limit, "لم تصل: %s" % [t for t in texts if t not in self.got])
+            time.sleep(0.01)
+        return time.time() - t0
+
+    def test_one_hung_request_moves_to_the_other_service(self):
+        self.hang["google"] = 1
+        a = ["The old bridge is closed today.", "Bring me three red apples."]
+        self.ask(*a)
+        self.assertLess(self.wait(*a), 2)
+        self.assertTrue(all(self.got[t][0].startswith("مايكرو") for t in a), self.got)
+        # والخدمة التي علِقت لا تُنتظر من جديد مع كل جملة
+        self.ask("Nobody answered the door.")
+        self.assertLess(self.wait("Nobody answered the door."), 0.35)
+
+    def test_new_screen_does_not_wait_for_the_stuck_one(self):
+        self.hang["google"], self.hang["ms"] = 1, 1
+        self.ask("The old bridge is closed today.")
+        time.sleep(0.25)
+        self.ask("Bring me three red apples.")
+        self.assertLess(self.wait("Bring me three red apples."), 0.4)
+
+    def test_both_down_fails_soon_with_the_reason(self):
+        self.fail = {"google", "ms"}
+        self.ask("The old bridge is closed today.")
+        self.assertLess(self.wait("The old bridge is closed today."), 2)
+        tr, err = self.got["The old bridge is closed today."]
+        self.assertIsNone(tr)
+        self.assertIn("google", err)
+        self.assertIn("ms_free", err)
+        self.assertEqual(len(self.sent), 2)  # محاولة واحدة لكل خدمة، لا ثلاث محاولات بينها انتظار
+
+    def test_text_that_left_the_screen_is_not_sent(self):
+        self.ask("The old bridge is closed today.", wanted=lambda: False)
+        self.wait("The old bridge is closed today.")
+        self.assertEqual(self.got["The old bridge is closed today."], (None, ""))
+        self.assertEqual(self.sent, [])
+
+    def test_saved_in_the_shared_memory_and_reused(self):
+        self.ask("Bring me three red apples.")
+        self.wait("Bring me three red apples.")
+        self.assertIn("Bring me three red apples.", self.srv.memory)
+        n = len(self.sent)
+        self.got.clear()
+        self.ask("Bring me three red apples.")
+        self.wait("Bring me three red apples.")
+        self.assertEqual(len(self.sent), n)
+
+    def test_model_on_the_device_never_goes_online(self):
+        self.srv.get_translator = lambda: APP.Translator("ollama", model="m", source_lang="en")
+        self.assertEqual([t.provider for t in self.st.services(self.srv.get_translator())], ["ollama"])
 
 
 class ScreenRegions(unittest.TestCase):
