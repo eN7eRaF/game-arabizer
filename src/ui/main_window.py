@@ -34,6 +34,12 @@ class Main(QtWidgets.QMainWindow):
         self.refine_hold = bool(cfg.get("refine_hold"))  # إيقاف التحسين في الخلفية كلياً
         self.refine_paused = set()
         self.chat_root = None
+        self.glossary_root, self.glossary_text, self.glossary_line = None, "", None
+        self.glossary_queue, self.glossary_since, self.glossary_tried = [], {}, set()
+        self.glossary_stop = threading.Event()
+        self.glossary_timer = QtCore.QTimer(self)
+        self.glossary_timer.setSingleShot(True)
+        self.glossary_timer.timeout.connect(self._next_glossary)
         self.refine_down = {}  # خدمة تعذرت ← (السبب، متى تُجرَّب من جديد، مفتاحها)
         self.refine_wait = {}  # لعبة توقف تحسينها (رصيد، اتصال) ← متى يُجرَّب من جديد
         self.refine_info = None

@@ -52,6 +52,10 @@ def patch_offline_translation(mod):
     T._edge_token = lambda self, force=False: "test-token"
     T._llm = lambda self, masked: [fake_arabic(m) for m in masked]
     T._deepl_call = lambda self, texts: [fake_arabic(t) for t in texts]
+    if hasattr(mod, "_wiki_get"):
+        def offline(host, params):
+            raise OSError("offline test")
+        mod._wiki_get = offline  # قاموس اللعبة: لا بحث حقيقي في الفحوص
     if hasattr(mod, "_local_ctx_model"):
         mod._local_ctx_model = lambda: ""  # لا نموذج محلي في الفحوص إلا حين يطلبه الفحص
 

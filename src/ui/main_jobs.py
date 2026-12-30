@@ -447,6 +447,7 @@ def start_job(self, folder, batch_label="", from_queue=False):
         if self.need_key():
             return
     self.pause_refine()
+    self.pause_glossary()
     self.stop.clear()
     self.job_root, self.job_stage, self.job_prog, self.job_status = folder, 0, (0, 0), ""
     self.job_reset(folder)
@@ -699,6 +700,8 @@ def on_finished(self, r):
     if _upd_old:  # تحديث لعبة: بعد تعريب النسخة الجديدة نسأل عن القديمة
         lib_set(r["info"]["root"], upd_ask_old=None)
         QtCore.QTimer.singleShot(900, lambda rt=r["info"]["root"], o=_upd_old: self.game_update_ask_old(rt, o, r))
+    if r.get("ok") and not self.stop.is_set():
+        self.glossary_queue_add(r["info"]["root"])
     QtCore.QTimer.singleShot(300, self._gp_reload_after_job)
     QtCore.QTimer.singleShot(1500, lambda rt=r["info"]["root"]: self.patch_copy_offer(rt))
     if r.get("ok") and game_mode_session():  # ستيم دك: لعبة من خارج Steam تُضاف لمكتبته مرة واحدة

@@ -14,12 +14,12 @@ def chat_refine_open(self, p, tries=240):
         QtCore.QTimer.singleShot(0, self._next_refine)
 
     def begin(left):
-        if self.refine_root == p:  # يُنهي الطلب الذي بيده ويحفظ
+        if p in (self.refine_root, self.glossary_root):  # يُنهي الطلب الذي بيده ويحفظ
             if left <= 0:
                 resume()
                 self.statusBar().showMessage("تحسين اللعبة في الخلفية لم يتوقف بعد. جرّب بعد قليل.", 8000)
                 return
-            self.pause_refine()
+            (self.pause_refine if self.refine_root == p else self.pause_glossary)()
             self.statusBar().showMessage("إيقاف تحسين اللعبة في الخلفية أولاً…", 2000)
             QtCore.QTimer.singleShot(500, lambda: begin(left - 1))
             return

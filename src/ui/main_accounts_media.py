@@ -179,7 +179,8 @@ def import_page_url_ask(self, p):
 # ---------- أسماء الشخصيات ----------
 def save_names_ui(self, p):
     try:
-        names_save(p, [[en, ed.text().strip()] for en, ed in self._name_edits])
+        now = {en: ed.text().strip() for en, ed in self._name_edits}  # المعروض أول 60: الباقي يبقى كما هو
+        names_save(p, [[x[0], now.get(x[0], x[1])] for x in names_load(p)])
         self.statusBar().showMessage("✔ حُفظت الأسماء", 3000)
     except RuntimeError:
         pass
@@ -207,12 +208,13 @@ def apply_names_ui(self, p):
                 QtWidgets.QMessageBox.warning(self, "تطبيق الأسماء", friendly_error(ex))
                 return
             self.statusBar().showMessage("✔ تغيّرت الأسماء في %d نص — جاري تطبيقها على اللعبة…" % n, 8000)
+            self.glossary_tried.discard(p)
             self.start_job(p)  # يعيد كتابة ملفات اللعبة من الترجمات المحفوظة (بدون ترجمة جديدة)
         self.bridge.ui.emit(done)
     threading.Thread(target=job, daemon=True).start()
 
 def detect_names_ui(self, p):
-    self.statusBar().showMessage("جاري اكتشاف أسماء الشخصيات...", 10000)
+    self.statusBar().showMessage("جاري اكتشاف مصطلحات اللعبة...", 10000)
 
     def job():
         try:
@@ -229,11 +231,11 @@ def detect_names_ui(self, p):
                             pass
             before = len(names_load(p))
             pairs = ensure_names(info, proj, dict(cfg, auto_names=True))
-            msg = "✔ وُجد %d اسم جديد" % (len(pairs) - before) if len(pairs) > before else "لم أجد أسماء جديدة"
+            msg = "✔ وُجد %d مصطلح جديد" % (len(pairs) - before) if len(pairs) > before else "لم أجد مصطلحات جديدة"
         except Exception as ex:  # noqa
             msg = "تعذر اكتشاف الأسماء: %s" % friendly_error(ex)
         self.bridge.ui.emit(lambda: (self.statusBar().showMessage(msg, 6000),
-                                     self.game_path == p and self.open_game(p)))
+                                     self.glossary_queue_add(p), self.game_path == p and self.open_game(p)))
     threading.Thread(target=job, daemon=True).start()
 
 # ---------- إدارة صور معرض اللعبة ----------

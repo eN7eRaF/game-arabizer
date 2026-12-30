@@ -6944,6 +6944,231 @@ class RefineByChat(_RefineCase):
         self.assertEqual(self.memory(), self.before)
 
 
+class GameGlossaryRules(unittest.TestCase):
+    """قاموس اللعبة بالأنواع (قرار المستخدم 2026-12-29): الشخصيات والأماكن بلفظها، والتعاويذ والأغراض بمعناها إن كان
+    واضحاً وإلا فبلفظها، ويتغير لكل لعبة. والمصطلح المخفف لا يُفرض."""
+
+    def test_kind_from_wiki_categories(self):
+        # تصنيفات حقيقية من dragonquest.fandom.com (2026-12-30)
+        k = lambda *c: APP.wiki_kind(c, "DRAGON QUEST VII Reimagined")  # noqa: E731
+        self.assertEqual(k("Dragon Quest Monsters: Caravan Heart locations", "Dragon Quest VII locations"), "place")
+        self.assertEqual(k("Articles needing more information", "Dragon Quest III spells",
+                           "Dragon Quest I HD-2D Remake enemy spells"), "spell")
+        self.assertEqual(k("Dragon Quest: Monster Battle Road II Legend monsters", "Dragon Quest Champions monsters"),
+                         "monster")
+        self.assertEqual(k("Dragon Quest Treasures adventurer statues", "Dragon Quest VII characters",
+                           "Dragon Quest VII party members"), "person")
+        self.assertEqual(k("Dragon Quest Builders 2 items", "Dragon Quest III healing items"), "item")
+        self.assertIsNone(k("Articles needing more information"))
+        # اسم اللعبة نفسها فيه كلمة نوع («Quest»، «Monsters»): لا تُحسب
+        self.assertEqual(k("Dragon Quest Monsters: Joker 2 items"), "item")
+
+    def test_arabic_follows_the_kind(self):
+        pick = APP.glossary_ar
+        self.assertEqual(pick("Cyan", "person", "kind", "سيان", "سماوي"), "سيان")
+        self.assertEqual(pick("Vector", "place", "kind", "فيكتور", "ناقل"), "فيكتور")
+        self.assertEqual(pick("Phantom Train", "place", "kind", "فانتوم ترين", "قطار الأشباح"), "قطار الأشباح")
+        self.assertEqual(pick("Medicinal Herb", "item", "kind", "ميديسينال هيرب", "عشبة طبية"), "عشبة طبية")
+        self.assertEqual(pick("Magicite", "item", "kind", "ماجيسايت", "Magicite"), "ماجيسايت")  # لا معنى واضح
+        self.assertEqual(pick("Medicinal Herb", "item", "sound", "ميديسينال هيرب", "عشبة طبية"), "ميديسينال هيرب")
+        self.assertEqual(pick("Cyan", "person", "meaning", "سيان", "سماوي"), "سماوي")
+        self.assertEqual(pick("Celes", "person", "kind", "سيليس", "سماء", "سيليس شير"), "سيليس شير")  # الاسم المنشور أولاً
+
+    def test_softened_term_is_not_forced(self):
+        self.assertTrue(APP.term_softened("Bitch Queen", "الملكة الشريرة"))
+        self.assertFalse(APP.term_softened("Bitch Queen", "الملكة العاهرة"))
+        self.assertTrue(APP.term_softened("The Bastard's Sword", "سيف الرجل"))
+        self.assertFalse(APP.term_softened("Frost Bear", "دب الصقيع"))
+
+    def test_other_languages_do_not_fill_the_glossary(self):
+        en = ["We must go to Vector now.", "The road to Vector is long.", "They took him to Vector and he was lost."]
+        de = ["Wir haben keine Zeit für das, und du bist nicht da.", "Die Zeit ist um und ich habe es nicht.",
+              "Es ist die Zeit für den Krieg und der Welt."] * 3
+        n = APP.names_in_texts(en + de)
+        self.assertIn("Vector", n)
+        self.assertNotIn("Zeit", n)
+
+    def fix(self, src, tr, *rules):
+        return APP.glossary_fix(src, tr, APP.glossary_rules([(en, ar) for en, ar, _ in rules],
+                                                            {en: old for en, _, old in rules}))
+
+    def test_only_the_term_changes_in_the_sentence(self):
+        vec = ("Vector", "فيكتور", ["ناقل"])
+        raze = ("Raze", "رايز", ["هدم"])
+        self.assertEqual(self.fix("We're almost to Vector.", "نحن على وشك الوصول إلى Vector.", vec),
+                         ("نحن على وشك الوصول إلى فيكتور.", False))
+        self.assertEqual(self.fix("It's Raze, I know.", "أنا أعلم أنه رايز.", raze), ("أنا أعلم أنه رايز.", False))
+        self.assertEqual(self.fix("I am Orchid's son! Raze.", "أنا ابن أوركيد! هدم.", raze)[0], "أنا ابن أوركيد! رايز.")
+        self.assertEqual(self.fix("Raze and I", "أنا وهدم", raze)[0], "أنا ورايز")
+        self.assertEqual(self.fix("Go with Raze.", "اذهب مع ريز.", raze)[0], "اذهب مع رايز.")  # شكل آخر للاسم نفسه
+        self.assertEqual(self.fix("Raze", "هدم", raze)[0], "رايز")
+        shadow = ("Shadow", "شادو", ["الظل"])
+        self.assertEqual(self.fix("Give it to Shadow.", "أعطها للظل.", shadow)[0], "أعطها لشادو.")
+
+    def test_unknown_form_waits_and_other_words_stay(self):
+        raze = ("Raze", "رايز", [])
+        old = "إنها جميلة جداً."
+        self.assertEqual(self.fix("Raze is beautiful.", old, raze), (old, True))
+        self.assertEqual(self.fix("They raze the town.", "يهدمون البلدة.", ("Raze", "رايز", ["يهدمون"])),
+                         ("يهدمون البلدة.", False))
+        # الكلمة العادية والاسم في جملة واحدة: لا نعرف أيهما هذه، فلا تُستبدل
+        self.assertEqual(self.fix("Shadow hid in the shadow.", "اختبأ في الظل.", ("Shadow", "شادو", ["الظل"])),
+                         ("اختبأ في الظل.", True))
+        # مصطلح داخل مصطلح أطول: الأطول وحده
+        r = [("Raze Keep", "حصن رايز", []), ("Keep", "كيب", [])]
+        self.assertEqual(self.fix("At Raze Keep.", "عند حصن رايز.", *r), ("عند حصن رايز.", False))
+
+
+class GameGlossaryRun(_RefineCase):
+    """بناء القاموس وتطبيقه في الخلفية: الجمل المتأثرة وحدها، وفشل البحث لا يوقف شيئاً."""
+    CHARS = {"query": {"pages": {"1": {"title": "Harold", "categories": [{"title": "Category:Tiny characters"}]}}}}
+
+    def setUp(self):
+        super().setUp()
+        APP.drafts_save(self.root, set())
+        self.asked = []
+        self.put(*[(s, self.before[s]) for s in self.lines])
+        self.a, self.b, self.c = self.lines[:3]
+
+    def put(self, *kv):
+        """نصوص جديدة في الترجمة المحفوظة كما حفظتها الترجمة الأولى."""
+        APP.tr_merge_into(self.root, dict(kv), prefer_local=False)
+
+    def run_(self, pairs=(), wiki=None, tr=None, cfg=None, during=None):
+        if pairs:
+            APP.names_save(self.root, [list(x) for x in pairs])
+
+        def get(host, params):
+            self.asked.append((host, params))
+            if wiki is None:
+                raise OSError("offline")
+            return wiki(host, params)
+
+        def google(_self, texts, progress=None, stop=None):
+            if during:
+                during()
+            return {t: (tr(t) if tr else "ع " + t) for t in texts}, []
+        sound = {"Harold": "هارولد"}
+        with mock.patch.object(APP, "_wiki_get", get), mock.patch.object(APP.Translator, "translate", google), \
+                mock.patch.object(APP, "transliterate_names", lambda n, c: {x: sound[x] for x in n if x in sound}), \
+                fake_sleep(lambda s: None):
+            return APP.glossary_run(self.root, dict(APP.load_cfg(), **(cfg or {"provider": "google"})),
+                                    APP.Callbacks(log=lambda m: None, status=lambda m: None), threading.Event())
+
+    def word(self, s):
+        """كلمة بحرف كبير من النص نفسه تصلح مصطلحاً في الفحص."""
+        return re.findall(r"[A-Za-z]{4,}", s)[0]
+
+    def test_offline_changes_nothing_and_does_not_fail(self):
+        APP.names_save(self.root, [])
+        before = self.memory()
+        r = self.run_(cfg={"provider": "google", "auto_names": True})
+        self.assertIsNotNone(r)
+        self.assertFalse(r["searched"])
+        after = self.memory()
+        self.assertEqual({k for k in before if before[k] != after.get(k)} - {"Harold"}, set())
+        self.assertFalse(APP.glossary_meta(self.root).get("asked"), "سُجّل البحث الفاشل كأنه تم، فلن يُعاد")
+
+    def test_kinds_come_from_game_files(self):
+        info, proj = APP.load_project(self.root, APP.Callbacks(log=lambda m: None, status=lambda m: None))
+        got = APP.glossary_candidates(info, proj)
+        self.assertEqual(got.get("Harold"), "person")
+        self.assertNotIn("EV001", got)
+
+    def test_only_affected_lines_change(self):
+        w = self.word(self.a)
+        self.put((self.a, "كلمة قديمة هنا"))
+        before = self.memory()
+        r = self.run_([(w, "مصطلح")], tr=lambda t: "ترجمة فيها مصطلح", cfg={"provider": "google", "auto_names": False})
+        after = self.memory()
+        changed = {k for k in before if before[k] != after[k]}
+        self.assertIn(self.a, changed)
+        self.assertEqual(after[self.a], "ترجمة فيها مصطلح")
+        for k in changed:
+            self.assertIn(w, k)
+        self.assertGreaterEqual(r["fixed"], 1)
+
+    def test_old_translation_stays_until_a_right_one_arrives(self):
+        w = self.word(self.a)
+        self.put((self.a, "كلمة قديمة هنا"))
+        self.run_([(w, "مصطلح")], tr=lambda t: "ترجمة بلا الاسم")
+        self.assertEqual(self.memory()[self.a], "كلمة قديمة هنا")
+        n = []
+        self.run_([(w, "مصطلح")], tr=lambda t: n.append(t) or "ترجمة بلا الاسم")
+        self.assertNotIn(self.a, n)  # جُرّبت: لا تُعاد كل مرة
+
+    def test_manual_edits_kept(self):
+        w = self.word(self.a)
+        self.put((self.a, "كتبتها بيدي"))
+        APP.manual_mark(self.root, {self.a: "كتبتها بيدي"})
+        self.run_([(w, "مصطلح")], tr=lambda t: "ترجمة فيها مصطلح")
+        self.assertEqual(self.memory()[self.a], "كتبتها بيدي")
+
+    def test_ai_lines_are_not_sent_back_to_google(self):
+        w = self.word(self.a)
+        self.put((self.a, "جملة حسّنها النموذج"))
+        APP.lib_set(self.root, refined_with="deepseek")
+        self.run_([(w, "مصطلح")], tr=lambda t: "ترجمة فيها مصطلح")
+        self.assertEqual(self.memory()[self.a], "جملة حسّنها النموذج")
+        self.put((self.a, "جملة فيها %s" % w))
+        self.run_([(w, "مصطلح")])
+        self.assertEqual(self.memory()[self.a], "جملة فيها مصطلح")
+
+    def test_line_changed_meanwhile_is_kept(self):
+        w = self.word(self.a)
+        self.put((self.a, "كلمة قديمة هنا"))
+        self.run_([(w, "مصطلح")], tr=lambda t: "ترجمة فيها مصطلح",
+                  during=lambda: self.put((self.a, "وصلت من المحرر")))
+        self.assertEqual(self.memory()[self.a], "وصلت من المحرر")
+
+    def test_players_own_term_never_replaced(self):
+        APP.names_save(self.root, [["Harold", "هارلد كما أريد"]])
+        self.run_()
+        self.assertEqual(dict(APP.names_load(self.root))["Harold"], "هارلد كما أريد")
+
+    def test_wiki_gives_kind_and_only_terms_are_sent(self):
+        APP.names_save(self.root, [])
+
+        def wiki(host, params):
+            if "wikidata" in host:
+                return {"query": {"search": []}, "search": []}
+            return self.CHARS
+        r = self.run_(wiki=wiki, cfg={"provider": "google", "auto_names": True})
+        self.assertTrue(r["searched"])
+        self.assertEqual(dict(APP.names_load(self.root))["Harold"], "هارولد")
+        self.assertEqual(APP.glossary_meta(self.root)["terms"]["Harold"]["kind"], "person")
+        sent = json.dumps(self.asked, ensure_ascii=False)
+        for s in self.lines:
+            if re.search(r"[.!?]", s):  # جمل الحوار لا تُرسل
+                self.assertNotIn(s, sent)
+        self.assertNotIn(self.root, sent)
+
+    def test_wiki_title_case(self):
+        """اللعبة تكتب «Medicinal Herb» وصفحة الويكي «Medicinal herb»."""
+        pg = {"1": {"title": "Medicinal herb", "categories": [{"title": "Category:Healing items"}]}}
+        with mock.patch.object(APP, "_wiki_get", lambda h, p: {"query": {"pages": pg}}), fake_sleep(lambda s: None):
+            self.assertEqual(APP.wiki_kinds("tiny", ["Medicinal Herb"]), {"Medicinal Herb": "item"})
+
+    def test_wrong_wiki_is_not_believed(self):
+        """ويكي باسم قريب لا يعرف إلا مصطلحاً واحداً من مصطلحات اللعبة ليس ويكيها."""
+        with mock.patch.object(APP, "_wiki_get", lambda h, p: self.CHARS), fake_sleep(lambda s: None):
+            self.assertEqual(APP.wiki_kinds("tiny", ["Harold"] + ["Name%s" % c for c in "abcdefghijkl"], "Tiny"), {})
+
+    def test_editor_save_keeps_background_fixes(self):
+        """المحرر مفتوح والقاموس يصحح في الخلفية: حفظ المحرر لا يعيد الجملة التي لم يلمسها اللاعب."""
+        mem = self.memory()
+        mem0 = dict(mem)
+        self.put((self.a, "صحّحها القاموس"), (self.b, "صحّحها القاموس"))
+        mem[self.b] = "كتبها اللاعب"
+        APP.memory_refresh(self.root, mem, mem0)
+        self.assertEqual((mem[self.a], mem[self.b]), ("صحّحها القاموس", "كتبها اللاعب"))
+        self.assertEqual({s for s in mem if mem[s] != mem0.get(s)}, {self.b})  # تعديله وحده يُسجَّل يدوياً
+
+    def test_removed_arabization_is_not_written(self):
+        APP.lib_set(self.root, restored=True)
+        self.assertIsNone(self.run_([("Harold", "هارولد")]))
+
+
 class UnityPrefill(unittest.TestCase):
     """الترجمة المباشرة تترجم النص أول ما يظهر: نكتب ترجمة نصوص الملفات مقدماً لإضافة XUnity."""
 

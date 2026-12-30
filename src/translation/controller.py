@@ -654,9 +654,11 @@ def names_in_texts(texts, min_count=3, limit=40):
     بدل أن يترجمه المترجم كلمةً (Hope ← أمل) أو يكتبه بثلاث طرق."""
     import collections
     mid, lower, speakers = collections.Counter(), set(), collections.Counter()
+    texts = [t for t in texts if t and len(t) <= 2000]
+    langs = [text_lang(t) for t in texts]
+    if "en" in langs:  # لعبة بلغات كثيرة في ملفاتها (FINAL FANTASY VI): الألمانية تكتب كل اسم بحرف كبير (Zeit، Welt)
+        texts = [t for t, g in zip(texts, langs) if g in (None, "en")]
     for t in texts:
-        if not t or len(t) > 2000:
-            continue
         m = _SPEAKER.match(t)
         if m:
             speakers[m.group(1)] += 1
@@ -971,12 +973,7 @@ def names_apply(root, old=None):
     pairs = [(a, b) for a, b in ((x[0], x[1]) for x in names_load(root)) if a and b]
     old = names_applied(root) if old is None else old
     old = old or {}
-    rules = []
-    for en, ar in sorted(pairs, key=lambda x: -len(x[0])):
-        rx_en = re.compile(r"(?<![\w])" + re.escape(en) + r"(?![\w])")
-        o = old.get(en)
-        rx_old = re.compile(r"(?<![\w])" + re.escape(o) + r"(?![\w])") if o and o != ar else None
-        rules.append((rx_en, rx_old, ar))
+    rules = glossary_rules(pairs, {en: [o] for en, o in old.items()})
     changed = 0
     for fp in _memory_files(root):
         try:
@@ -990,24 +987,21 @@ def names_apply(root, old=None):
         for src, tr in list(mem.items()):
             if not isinstance(tr, str) or not tr or src in mine:
                 continue
-            new = tr
-            for rx_en, rx_old, ar in rules:
-                if not rx_en.search(src):
-                    continue
-                if rx_old is not None:
-                    new = rx_old.sub(ar, new)
-                if has_arabic(new):
-                    new = rx_en.sub(ar, new)
+            new = glossary_fix(src, tr, rules)[0]
             if new != tr:
                 mem[src] = new
                 n += 1
         if n:
             _write_text(fp, json.dumps(d, ensure_ascii=False, indent=1))
             changed += n
+    names_applied_save(root, pairs)
+    return changed
+
+
+def names_applied_save(root, pairs):
     p = _names_applied_path(root)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    json.dump(dict(pairs), open(p, "w", encoding="utf-8"), ensure_ascii=False)
-    return changed
+    _write_text(p, json.dumps({x[0]: x[1] for x in pairs}, ensure_ascii=False))
 
 
 def names_glossary(root):
