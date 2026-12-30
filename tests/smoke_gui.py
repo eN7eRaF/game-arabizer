@@ -706,9 +706,11 @@ def drive():
             app_mod.steamwin_eula_html = lambda u_: "<p>The following <b>Terms</b></p>"
             app_mod.steamwin_eula_accept = lambda a_, e_: _acc.append((a_, [x["id"] for x in e_]))
             _we = w.watch_external
-            w.watch_external = lambda p_, t_=0, m_=40: _calls.append(("watch", t_, m_))
+            # متابعة التشغيل السابق تعيد نفسها كل 3 ثوانٍ (t_ > 0)، وتصل هنا على جهاز بطيء: ليست من هذا التشغيل
+            w.watch_external = lambda p_, t_=0, m_=40: t_ or _calls.append(("watch", t_, m_))
             try:
                 del _calls[:]
+                w.watch_external(_ug, 2, 100)
                 w.steamwin_play(_ug)
                 yield 300
                 _dlg, _view, _okb = w._eula_dlg
