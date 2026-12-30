@@ -235,6 +235,9 @@ def _file_version(path):
 
 UPDATE_REPO = "eN7eRaF/game-arabizer"
 UPDATE_RAW = "https://raw.githubusercontent.com/%s/main/" % UPDATE_REPO
+# ما يُنزَّل هو النسخة المنشورة: يكتبها النشر مع version.txt في التزام واحد. arabizer.py في جذر main يتغيّر لحظة الدمج،
+# قبل الفحوص والنشر بدقائق، فكان رقمه يخالف version.txt ويفشل التحديث
+UPDATE_FILE = "Game Arabizer.app/Contents/Resources/arabizer.py"
 
 
 def github_update_fetch(manual=False):
@@ -258,7 +261,7 @@ def github_update_fetch(manual=False):
     if _ver_tuple(rv) <= max(_ver_tuple(have), _ver_tuple(VERSION)):
         return ret("ready" if _ver_tuple(have) > _ver_tuple(VERSION) else "latest", have)
     try:
-        data = _http_raw(UPDATE_RAW + "arabizer.py?t=%d" % int(time.time()), timeout=120)
+        data = _http_raw(UPDATE_RAW + urllib.parse.quote(UPDATE_FILE) + "?t=%d" % int(time.time()), timeout=120)
         txt = data.decode("utf-8")
         m = re.search(r'^VERSION = "([0-9.]+)"', txt[:4000], re.M)
         if not m or m.group(1) != rv:

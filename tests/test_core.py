@@ -7898,6 +7898,25 @@ class StartupGuard(unittest.TestCase):
         r = _run(["-c", code], self.home)
         self.assertIn("RESULT ('latest'", r.stdout, r.stdout + r.stderr)
 
+    def test_update_works_between_merge_and_release(self):
+        """بين دمج إصدار ونشره: arabizer.py في جذر main صار أحدث من version.txt، والتحديث يُنزّل المنشور لا يفشل."""
+        code = ("import importlib.util,sys;s=importlib.util.spec_from_file_location('m',%r);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.cfg_get_safe=lambda k,d=None:d\n"
+                "def raw(url,*a,**k):\n"
+                "    rel=url.split('/main/',1)[1].split('?')[0]\n"
+                "    return {'version.txt': b'99.0.0\\n', 'arabizer.py': b'VERSION = \"99.0.1\"\\n',\n"
+                "            'Game%%20Arabizer.app/Contents/Resources/arabizer.py': b'VERSION = \"99.0.0\"\\n'}[rel]\n"
+                "m._http_raw=raw\n"
+                "print('RESULT', m.github_update_fetch(manual=True))" % H.APP)
+        r = _run(["-c", code], self.home)
+        self.assertIn("RESULT ('new', '99.0.0')", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(APP._guard_file_version(os.path.join(self.appdir, "arabizer.py")), "99.0.0")
+
+    def test_published_copy_matches_version_txt(self):
+        """النسخة التي ينزّلها التحديث يكتبها النشر مع version.txt في التزام واحد، فرقمهما واحد دائماً."""
+        self.assertEqual(APP._file_version(os.path.join(H.REPO, *APP.UPDATE_FILE.split("/"))),
+                         _read(os.path.join(H.REPO, "version.txt")).strip())
+
 
 class DownloadManager(unittest.TestCase):
     """قسم التنزيلات: إيقاف مؤقت واستئناف من حيث توقف، تحديث، وإعادة تثبيت من الملف المحمّل دون تحميل."""
