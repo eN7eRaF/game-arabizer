@@ -1586,8 +1586,25 @@ def region_rects(regions, w, h):
     return out or [(0, 0, w, h)]
 
 
+def screen_fold(k):
+    """المفتاح بلا ما يخلط القارئ بينه من حروف (I وl و1، وO و0، وq وg، وrn وm) وبلا مسافات. نصان بالمفتاح نفسه هما
+    الجملة نفسها. كل فرق آخر (رقم، كلمة، نفي، جملة ناقصة) جملة أخرى لها ترجمتها."""
+    out = []
+    for w in k.split():
+        if w.isdigit() and len(w) > 1:
+            out.append("#%s#" % w)  # الأعداد لا تُقرَّب: 10 ليست 16
+            continue
+        w = w.replace("ail", "a!l")  # fail وfall كلمتان، لا خطأ قراءة
+        out.append(w.translate(_OCR_ALIKE).replace("rn", "m"))
+    return "".join(out)
+
+
+_OCR_ALIKE = str.maketrans("i1|0q5", "lllogs")
+
+
 class ScreenMemory:
-    """النص المقروء ← ترجمته، محفوظ على الجهاز. يطابق القراءات المتقاربة (OCR يخطئ حرفاً أحياناً)."""
+    """النص المقروء ← ترجمته، محفوظ على الجهاز. القراءة التي أخطأت في حرف متشابه تأخذ ترجمة الجملة نفسها."""
+    REV = "\x00rev"  # في الملف: روجع ما حفظته المطابقة القديمة، ومعه ما ينتظر ترجمة جديدة
 
     def __init__(self, key, path=None):
         self.path = path or os.path.join(SCREEN_DIR, "memory", key + ".json")
@@ -1601,9 +1618,28 @@ class ScreenMemory:
                 self.mem = {k: v for k, v in d.items() if isinstance(v, str) and v}
         except Exception:  # noqa
             pass
-        self._buckets = {}
+        rev = self.mem.pop(self.REV, None)
+        # ترجمات أُعطيت لجملة أخرى: تُطلب من جديد، وتبقى في الملف حتى تصل ترجمتها
+        self.redo = set(rev.split("\n")[1:]) & set(self.mem) if rev else self._borrowed()
+        self.folds = {}
         for k in self.mem:
-            self._buckets.setdefault(len(k) // 6, []).append(k)
+            if len(k) >= 12 and k not in self.redo:
+                self.folds.setdefault(screen_fold(k), k)
+
+    def _borrowed(self):
+        """حتى 5.174.0 كانت الجملة تأخذ ترجمة محفوظة تشبهها بنسبة 90% وتُحفظ لها: ترجمة واحدة لجملتين متشابهتين، الثانية
+        في الترتيب هي التي أخذتها."""
+        import difflib
+        same, out = {}, set()
+        for k, v in self.mem.items():
+            if len(k) >= 12:
+                same.setdefault(v, []).append(k)
+        for ks in same.values():
+            for n, k in enumerate(ks[1:], 1):
+                if any(screen_fold(k) != screen_fold(o) and difflib.SequenceMatcher(None, k, o).ratio() >= 0.9
+                       for o in ks[:n]):
+                    out.add(k)
+        return out
 
     def __len__(self):
         return len(self.mem)
@@ -1613,28 +1649,20 @@ class ScreenMemory:
         if not k:
             return None
         with self.lock:
-            v = self.mem.get(k)
+            v = self.mem.get(k) if k not in self.redo else None
             if v or len(k) < 12:
                 return v
-            import difflib
-            best, br = None, 0.0
-            b = len(k) // 6
-            for kk in self._buckets.get(b - 1, []) + self._buckets.get(b, []) + self._buckets.get(b + 1, []):
-                sm = difflib.SequenceMatcher(None, k, kk)
-                if sm.real_quick_ratio() < 0.9 or sm.quick_ratio() < 0.9:
-                    continue
-                r = sm.ratio()
-                if r > br:
-                    best, br = kk, r
-            if best and br >= 0.9:
-                v = self.mem[best]
-                self._put(k, v)  # القراءة المختلفة قليلاً تُحفظ أيضاً: المرة القادمة مطابقة مباشرة
+            o = self.folds.get(screen_fold(k))
+            if o:
+                v = self.mem[o]
+                self._put(k, v)  # المرة القادمة مطابقة مباشرة
                 return v
         return None
 
     def _put(self, k, v):
-        if k not in self.mem:
-            self._buckets.setdefault(len(k) // 6, []).append(k)
+        self.redo.discard(k)
+        if len(k) >= 12:
+            self.folds.setdefault(screen_fold(k), k)
         self.mem[k] = v
         self.dirty += 1
 
@@ -1650,7 +1678,7 @@ class ScreenMemory:
         with self.lock:
             if not self.dirty:
                 return
-            data = json.dumps(self.mem, ensure_ascii=False)
+            data = json.dumps(dict(self.mem, **{self.REV: "\n".join(["1"] + sorted(self.redo))}), ensure_ascii=False)
             self.dirty = 0
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -1671,7 +1699,7 @@ def screen_memory_stats():
                 files += 1
                 try:
                     with open(os.path.join(d, f), encoding="utf-8") as fh:
-                        n += len(json.load(fh))
+                        n += sum(1 for x in json.load(fh) if x != ScreenMemory.REV)
                 except Exception:  # noqa
                     pass
     except OSError:

@@ -16,7 +16,12 @@ def _curl(args, timeout):
     return r.stdout
 
 
-def _http_raw(url, body=None, headers=None, timeout=120):
+def _timed_out(e):
+    return isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+
+
+def _http_raw(url, body=None, headers=None, timeout=120, once=False):
+    """once: انتهت المهلة ← خطأ فوراً، بلا إعادة الطلب بمهلة ثانية عبر curl."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     hdrs = dict(headers or {})
     hdrs["User-Agent"] = "GameArabizer/" + VERSION
@@ -29,6 +34,8 @@ def _http_raw(url, body=None, headers=None, timeout=120):
     except urllib.error.HTTPError:
         raise
     except Exception as e:  # SSL / شهادات / بروكسي -> نجرب curl الخاص بالنظام
+        if once and _timed_out(e):
+            raise
         args = []
         for k, v in hdrs.items():
             args += ["-H", "%s: %s" % (k, v)]
@@ -43,8 +50,8 @@ def _http_raw(url, body=None, headers=None, timeout=120):
             raise e
 
 
-def _http(url, body=None, headers=None, timeout=120):
-    return json.loads(_http_raw(url, body, headers, timeout).decode("utf-8"))
+def _http(url, body=None, headers=None, timeout=120, once=False):
+    return json.loads(_http_raw(url, body, headers, timeout, once).decode("utf-8"))
 
 
 def download(url, dest, progress=None, timeout=60, curl_timeout=3600):
@@ -696,6 +703,7 @@ def unwrap_emph(src):
 
 class Translator:
     local_short = True  # كلمات القوائم القصيرة للنموذج المحلي إن وُجد (_local_short). أثناء اللعب: False
+    quick = None  # ترجمة الشاشة: مهلة الطلب بالثواني، ومحاولة واحدة (من يطلب يكمل بخدمة أخرى). None = المهلات العادية
     patient = False  # التحسين في الخلفية: ينتظر الضغط المؤقت، ويتوقف إن تعذرت الخدمة بدل أن يمر على كل النصوص
     halt = None  # سبب توقف خدمة الذكاء الاصطناعي (ai_error_kind)، أو None
     _bad_run = 0  # دفعات متتالية لم ينجح منها شيء
@@ -795,7 +803,7 @@ class Translator:
         url = ("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&tl=ar&sl=%s&q=%s"
                % (urllib.parse.quote(self.source_lang), urllib.parse.quote(s)))
         try:
-            r = _http(url, timeout=30)
+            r = _http(url, timeout=self.quick or 30, once=bool(self.quick))
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 # Google يوقف الطلبات مؤقتاً: ننتظر فترة تتضاعف (دقيقة ← 10 دقائق) ونستخدم بديلاً حتى تنتهي
@@ -867,7 +875,7 @@ class Translator:
         done = [0]
 
         def single(src, masked, toks):
-            for attempt in range(3):
+            for attempt in range(1 if self.quick else 3):
                 try:
                     tr = self._google_one(masked, toks) if len(masked) <= 1800 else None
                     if tr is None:  # نص طويل أو ضاعت وسومه: نترجم أجزاءه النصية فقط ونبقي الوسوم مكانها
@@ -879,7 +887,8 @@ class Translator:
                     return src, None, str(e)
                 except Exception as e:  # noqa
                     err = str(e)
-                    time.sleep(1.5 * (attempt + 1))
+                    if not self.quick:
+                        time.sleep(1.5 * (attempt + 1))
             return src, None, err
 
         def run(batch):
@@ -895,8 +904,8 @@ class Translator:
                         for (src, _, toks), l in zip(batch, lines):
                             tr = restore_tokens(re.sub(r"\s*⟦\s*L\s*⟧\s*", "\n", l.strip()), toks)
                             outs.append((src, tr, None) if tr is not None else single(src, _m(batch, src), toks))
-                except Exception:  # noqa
-                    outs = None
+                except Exception as e:  # noqa
+                    outs = [(src, None, str(e)) for src, _, _ in batch] if self.quick else None
             if outs is None:
                 outs = [single(s, m, t) for s, m, t in batch]
             with lock:
@@ -922,7 +931,8 @@ class Translator:
     def _edge_token(self, force=False):
         tok, t = self._edge
         if force or not tok or time.time() - t > 480:
-            tok = _http_raw("https://edge.microsoft.com/translate/auth", timeout=20).decode("utf-8").strip()
+            tok = _http_raw("https://edge.microsoft.com/translate/auth", timeout=self.quick or 20,
+                            once=bool(self.quick)).decode("utf-8").strip()
             self._edge = (tok, time.time())
         return tok
 
@@ -932,16 +942,19 @@ class Translator:
         if self.kind == "ms_free":
             url = "https://api-edge.cognitive.microsofttranslator.com/translate?" + q
             try:
-                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token()}, timeout=60)
+                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token()},
+                          timeout=self.quick or 60, once=bool(self.quick))
             except urllib.error.HTTPError as e:
                 if e.code != 401:
                     raise
-                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token(True)}, timeout=60)
+                r = _http(url, body, {"Authorization": "Bearer " + self._edge_token(True)},
+                          timeout=self.quick or 60, once=bool(self.quick))
         else:
             h = {"Ocp-Apim-Subscription-Key": self.api_key}
             if self.region:
                 h["Ocp-Apim-Subscription-Region"] = self.region
-            r = _http("https://api.cognitive.microsofttranslator.com/translate?" + q, body, h, timeout=60)
+            r = _http("https://api.cognitive.microsofttranslator.com/translate?" + q, body, h,
+                      timeout=self.quick or 60, once=bool(self.quick))
         return [x["translations"][0]["text"] for x in r]
 
     def _deepl_call(self, texts):
@@ -949,7 +962,8 @@ class Translator:
         body = {"text": texts, "target_lang": "AR"}
         if self.source_lang not in ("", "auto"):
             body["source_lang"] = self.source_lang.upper()
-        r = _http(base + "/v2/translate", body, {"Authorization": "DeepL-Auth-Key " + self.api_key.strip()}, timeout=60)
+        r = _http(base + "/v2/translate", body, {"Authorization": "DeepL-Auth-Key " + self.api_key.strip()},
+                  timeout=self.quick or 60, once=bool(self.quick))
         return [t["text"] for t in r["translations"]]
 
     def _mt_all(self, items, call, max_n, max_chars, progress, stop):
@@ -969,13 +983,14 @@ class Translator:
             if stop and stop.is_set():
                 return
             outs, err = None, None
-            for attempt in range(3):
+            for attempt in range(1 if self.quick else 3):
                 try:
                     outs = call([m for _, m, _ in batch])
                     break
                 except Exception as e:  # noqa
                     err = str(e)
-                    time.sleep(1.5 * (attempt + 1))
+                    if not self.quick:
+                        time.sleep(1.5 * (attempt + 1))
             with lock:
                 for k, (src, _, toks) in enumerate(batch):
                     if outs is None or k >= len(outs):
@@ -1093,7 +1108,7 @@ class Translator:
         if self.kind == "google":
             result, errors = self._google_all(items, progress, stop)
             limited = [src for src, e in errors if e and "google_429" in e]
-            if limited and not (stop and stop.is_set()):
+            if limited and not self.quick and not (stop and stop.is_set()):
                 # البديل التلقائي: Microsoft المجاني يكمل ما رفضه Google مؤقتاً
                 try:
                     alt = Translator("ms_free", source_lang=self.source_lang,
