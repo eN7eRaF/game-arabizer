@@ -1691,6 +1691,141 @@ def drive():
             w.steam_card_sync()
         ok("✔ أساس بطاقات المنصات: كل منصة بما عندها فقط")
 
+        state["step"] = "store login"  # نافذة الدخول إلى GOG وEpic بكل حالاتها، بصفحة منصة وهمية
+        _sp = []  # ما يصل لعملية الصفحة: الرأس وأيقوناته، وانهيار أول مرة يعيدها بالوضع الآمن
+        w.web_spawn = lambda args, on_event, on_exit, safe=False: _sp.append((args, on_event, on_exit, safe)) or len(_sp)
+        _ends = []
+        _ws = w.web_login_page("gog", _ends.append, _ends.append, lambda: _ends.append("ready"), "سبب")
+        _hd = _sp[0][0]["head"]
+        assert _hd["name"] == "GOG" and _hd["why"] == "سبب" and all("<path" in x_ for x_ in (_hd["logo"], *_hd["icons"].values())), _hd
+        _sp[0][1]({"ready": True})
+        _sp[0][2](True, 0)
+        assert _sp[1][3] and _ws["pr"] == 2 and _ends == ["ready"], (_sp, _ends)
+        _sp[1][1]({"result": {"net": True}})
+        _sp[1][2](False, 1)
+        w.web_login_page("itch", _ends.append, _ends.append)
+        _sp[2][1]({"result": {"kind": "itch", "key": "k"}})
+        assert _ends == ["ready", "net", {"kind": "itch", "key": "k"}] and not _sp[2][0]["net_end"], _ends
+        w.__dict__.pop("web_spawn")
+        _keep = {k_: getattr(app_mod, k_) for k_ in ("gog_login", "epic_login", "store_owned", "store_account")}
+        _pg, _raised, _said, _err = [], [], [], [None]
+        w.web_login_page = lambda kind, res, end, ready=None, why="": _pg.append(
+            {"kind": kind, "res": res, "end": end, "ready": ready, "why": why, "pr": None}) or _pg[-1]
+        w.web_ready = lambda ask=True: True
+        w.web_send = lambda pr, **c_: _raised.append(c_)
+        w.accounts_after_link = lambda: _said.append("sync")
+        w.open_url = lambda u_: _said.append(u_)
+        w.toast = lambda *a_, **k_: _said.append(a_)
+        _go = threading.Event()
+
+        def _login(_x):
+            if _err[0]:
+                raise _err[0]
+            return {"name": "moayad"}
+
+        def _owned(kind, refresh=False, progress=None):
+            progress(48, 86)
+            _go.wait(10)
+            if _err[0]:
+                raise _err[0]
+            return [{}] * 86
+        app_mod.gog_login = app_mod.epic_login = _login
+        app_mod.store_owned = _owned
+        app_mod.store_account = lambda k_: {"name": "moayad"} if k_ == "gog" else None
+
+        def _st():
+            s_ = w._store_login
+            return s_ and (s_["phase"], s_["dlg"].isVisible(), " ".join(x_.text() for x_ in s_["dlg"].findChildren(QtWidgets.QLabel)))
+
+        def _btn(name):
+            return next(b_ for b_ in w._store_login["dlg"].findChildren(QtWidgets.QPushButton) if b_.objectName() == name)
+        try:
+            w.acct_info["gog"] = ("bad", None)
+            w.store_link_dialog("gog")
+            assert _st()[:2] == ("open", True) and "انتهت جلسة GOG" in _pg[-1]["why"], (_st(), _pg)
+            shot(w._store_login["dlg"], "login-open")
+            _pg[-1]["ready"]()
+            assert _st()[:2] == ("page", False), _st()  # نافذة واحدة أمام اللاعب
+            w.store_link_dialog("gog")  # ضغطة ثانية تُظهر الصفحة المفتوحة، لا تفتح أخرى
+            assert len(_pg) == 1 and _raised == [{"cmd": "raise"}], (_pg, _raised)
+            _pg[-1]["res"]({"kind": "gog", "url": "u"})
+            yield from until(lambda: "48" in _st()[2])
+            assert _st()[:2] == ("link", True), _st()
+            shot(w._store_login["dlg"], "login-link")
+            _go.set()
+            yield from until(lambda: _st()[0] == "done")
+            assert "86 لعبة" in _st()[2] and "اتصل حساب moayad" in _st()[2] and "sync" in _said, (_st(), _said)
+            shot(w._store_login["dlg"], "login-done")
+            w._store_login["dlg"].reject()
+            assert w._store_login is None
+
+            w.acct_info.pop("gog", None)
+            for _e, _t in ((OSError("offline"), "لم نصل إلى GOG"), (app_mod.StoreError("x", http=503), "لا يستجيب"),
+                           (app_mod.StoreError("x", http=400), "لم يقبل GOG")):
+                _err[0] = _e
+                w.store_login("gog")
+                assert _pg[-1]["why"] == ""
+                _pg[-1]["ready"]()
+                _pg[-1]["res"]({"kind": "gog", "url": "u"})
+                yield from until(lambda: _st()[0] == "fail")
+                assert _t in _st()[2] and _st()[1], _st()
+                shot(w._store_login["dlg"], "login-fail-%s" % getattr(_e, "http", 0))
+                _n = len(_pg)
+                _btn("accent").click()  # حاول من جديد
+                assert len(_pg) == _n + 1 and _st()[0] == "open"
+                _pg[-1]["end"]("net")
+                assert "لم نصل" in _st()[2]
+                _btn("pillBtn").click()
+                assert w._store_login is None
+
+            _err[0] = app_mod.StoreError("x", http=400, code="errors.com.epicgames.oauth.corrective_action_required",
+                                         url="https://www.epicgames.com/id/step")
+            w.store_login("epic")
+            _pg[-1]["ready"]()
+            _pg[-1]["res"]({"kind": "epic", "text": "t"})
+            yield from until(lambda: _st()[0] == "step")
+            shot(w._store_login["dlg"], "login-epic-step")
+            _btn("accent").click()
+            assert _said[-1] == "https://www.epicgames.com/id/step" and _btn("accent").text() == "أكملتها، تابع", _said
+            _err[0] = None
+            _btn("accent").click()
+            _pg[-1]["ready"]()
+            _go.clear()
+            _pg[-1]["res"]({"kind": "epic", "text": "t"})
+            yield from until(lambda: "48" in _st()[2])
+            _btn("pillBtn").click()  # أكمل في الخلفية: إشعار حين يكتمل
+            _go.set()
+            yield from until(lambda: w._store_login is None)
+            assert _said[-1][0] == "اتصل حساب moayad", _said
+
+            w.store_login("epic")
+            _pg[-1]["ready"]()
+            _pg[-1]["end"](False)  # أغلق الصفحة بنفسه: لا رسالة
+            assert w._store_login is None
+            _then = []
+            w.store_login("gog", then=lambda: _then.append(1))
+            assert "انتهت جلسة" in _pg[-1]["why"]
+            _pg[-1]["res"]({"kind": "gog", "url": "u"})
+            yield from until(lambda: _then)
+            assert w._store_login is None
+            _dlk = app_mod.dl_load  # «أعد المحاولة» لتنزيل أوقفته جلسة منتهية: الدخول أولاً
+            app_mod.dl_load = lambda: {"gog:9": {"store": "gog", "status": "error", "err": "انتهت جلسة GOG. ادخل من جديد."}}
+            w.store_login = lambda kind, then=None: _then.append((kind, bool(then)))
+            w.acct_info.clear()
+            try:
+                w.dl_resume("gog:9")
+            finally:
+                app_mod.dl_load = _dlk
+                w.__dict__.pop("store_login")
+            assert _then[-1] == ("gog", True), _then
+        finally:
+            for k_ in ("web_login_page", "web_ready", "web_send", "accounts_after_link", "open_url", "toast"):
+                w.__dict__.pop(k_, None)
+            for k_, f_ in _keep.items():
+                setattr(app_mod, k_, f_)
+            w.acct_info.clear()
+        ok("✔ الدخول إلى GOG وEpic: ينتظر، يجلب، نجح، فشل وسببه، خطوة Epic، وإكمال ما توقف")
+
         state["step"] = "not installed in library"  # ألعاب الحسابات غير المثبتة داخل المكتبة
         _old = {k_: getattr(app_mod, k_) for k_ in ("store_all", "store_account", "shop_detail")}
         _g = lambda st_, i_, t_, **k_: dict({"key": "%s:%s" % (st_, i_), "store": st_, "id": i_, "title": t_, "url": "https://x/" + i_,  # noqa: E731

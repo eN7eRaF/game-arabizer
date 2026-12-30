@@ -7997,6 +7997,221 @@ class ExternalLinksAndParts(unittest.TestCase):
             APP._extract_rar_7z = orig
 
 
+class StoreSecrets(unittest.TestCase):
+    """رمز الدخول إلى GOG وEpic في سلسلة المفاتيح كما في ستيم: ينتقل بلا خروج أحد، ولا يُحكم بانتهاء الجلسة إلا حين
+    ترفضها المنصة نفسها (كان انقطاع الإنترنت يظهر «انتهت الجلسة»)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for n, v in (("CACHE_DIR", self.tmp), ("STORES_FILE", os.path.join(self.tmp, "stores.json"))):
+            p_ = mock.patch.object(APP, n, v)
+            p_.start()
+            self.addCleanup(p_.stop)
+        APP._store_access.clear()
+        self.addCleanup(APP._store_access.clear)
+
+    def _keychain(self, limit=None, find=None):
+        """أداة security وهمية: تحفظ في قاموس. limit: تقصّ الرمز الأطول. find: رمز خروج القراءة (سلسلة مقفلة مثلاً)."""
+        vault = {}
+
+        def run(args, input=None, **k):  # noqa: A002
+            if args[1] == "-i":
+                w_ = input.decode().split()
+                self.assertEqual(w_[0], "add-generic-password")
+                vault[w_[w_.index("-s") + 1]] = w_[w_.index("-w") + 1][:limit]
+                return types.SimpleNamespace(returncode=0, stdout=b"")
+            svc = args[args.index("-s") + 1]
+            if args[1] == "delete-generic-password":
+                return types.SimpleNamespace(returncode=0 if vault.pop(svc, None) else 44, stdout=b"")
+            if find:
+                return types.SimpleNamespace(returncode=find, stdout=b"")
+            return types.SimpleNamespace(returncode=0 if svc in vault else 44, stdout=vault.get(svc, "").encode() + b"\n")
+        for p_ in (mock.patch.object(APP, "_keychain_on", lambda: True), mock.patch("subprocess.run", run)):
+            p_.start()
+            self.addCleanup(p_.stop)
+        return vault
+
+    def _old_login(self, **kw):
+        APP.stores_save({"gog": dict({"access": "A0", "refresh": "R0", "expires": time.time() + 900, "name": "moayad", "id": "7"}, **kw),
+                         "installs": {"gog:1": "/games/one"}})
+
+    def test_secret_round_trip(self):
+        vault = self._keychain()
+        APP.secret_save("gog", "tok-1")
+        self.assertEqual((vault, APP.secret_load("gog")), ({"app.gamearabizer.gog": "tok-1"}, "tok-1"))
+        self.assertEqual(os.listdir(self.tmp), [])  # لا ملف حين تنجح السلسلة
+        APP.secret_save("steam", "st")  # خدمة ستيم واسمها كما كانا: لا يخرج أحد من ستيم
+        self.assertEqual(vault["app.gamearabizer.steam"], "st")
+        self.assertEqual(APP._steam_secret_load(), "st")
+        APP.secret_delete("gog")
+        self.assertEqual(APP.secret_load("gog"), "")
+
+    def test_truncated_or_long_secret_goes_to_private_file(self):
+        vault = self._keychain(limit=10)
+        for tok in ("x" * 40, "y" * 9000, "has space"):
+            APP.secret_save("epic", tok)
+            self.assertEqual(APP.secret_load("epic"), tok)
+            self.assertEqual(vault, {})  # لا يبقى في السلسلة رمز ناقص يُقرأ بدل الصحيح
+        if os.name != "nt":
+            self.assertTrue(oct(os.stat(APP._secret_file("epic")).st_mode).endswith("600"))
+        APP.secret_save("epic", "short")  # عادت السلسلة تكفي: الملف يُحذف
+        self.assertFalse(os.path.exists(APP._secret_file("epic")))
+        self.assertEqual(APP.secret_load("epic"), "short")
+
+    def test_locked_keychain_is_not_a_logout(self):
+        self._keychain(find=36)
+        APP.stores_save({"gog": {"name": "moayad", "id": "7"}})
+        with self.assertRaises(APP.StoreError) as e:
+            APP._gog_token()
+        self.assertEqual(APP.store_check_state(e.exception), "net")
+        self.assertTrue(APP.store_account("gog"))
+
+    def test_existing_login_moves_without_logout(self):
+        vault = self._keychain()
+        self._old_login()
+        APP.store_secrets_move()
+        d = APP.stores_load()
+        self.assertEqual(d, {"gog": {"name": "moayad", "id": "7"}, "installs": {"gog:1": "/games/one"}})
+        self.assertEqual(vault["app.gamearabizer.gog"], "R0")
+        with mock.patch.object(APP, "_sreq", side_effect=AssertionError("طلب لا لزوم له")):
+            self.assertEqual(APP._gog_token(), "A0")
+        APP.store_secrets_move()  # مرة ثانية: لا شيء
+        self.assertEqual(APP.stores_load(), d)
+
+    def test_failed_move_keeps_old_copy(self):
+        self._old_login()
+        before = APP.stores_load()
+        with mock.patch.object(APP, "secret_save", side_effect=OSError("disk full")):
+            APP.store_secrets_move()
+        self.assertEqual(APP.stores_load(), before)
+        with mock.patch.object(APP, "secret_load", lambda k: "غيره"):  # كُتب ولم يُقرأ كما هو
+            APP.store_secrets_move()
+        self.assertEqual(APP.stores_load(), before)
+
+    def test_refresh_before_and_after_move(self):
+        self._old_login(expires=1)
+        seen = []
+
+        def sreq(url, **k):
+            seen.append(re.search(r"refresh_token=(\w+)", url).group(1))
+            return {"access_token": "A%d" % len(seen), "refresh_token": "R%d" % len(seen), "expires_in": 1, "user_id": "7"}
+        with mock.patch.object(APP, "_sreq", sreq):
+            self.assertEqual(APP._gog_token(), "A1")
+            self.assertEqual(APP.stores_load()["gog"]["refresh"], "R1")  # قبل النقل: حيث كان، فيقرؤه الإصدار السابق إن رجع
+            APP.store_secrets_move()
+            self.assertEqual(APP._gog_token(), "A2")
+            self.assertEqual(APP._gog_token(), "A3")
+        self.assertEqual(seen, ["R0", "R1", "R2"])
+        self.assertEqual((APP.secret_load("gog"), APP.stores_load()["gog"]), ("R3", {"name": "moayad", "id": "7"}))
+
+    def test_only_a_refused_token_ends_the_session(self):
+        for kind, tok in (("gog", APP._gog_token), ("epic", APP._epic_token)):
+            for http, state in ((400, "bad"), (401, "bad"), (500, "net"), (429, "net"), (403, "net"), (0, "net")):
+                APP.stores_save({kind: {"refresh": "R", "expires": 1, "name": "m"}})
+                with mock.patch.object(APP, "_sreq", side_effect=APP.StoreError("HTTP %d x" % http, http=http)):
+                    with self.assertRaises(APP.StoreError) as e:
+                        tok()
+                self.assertEqual(APP.store_check_state(e.exception), state, (kind, http, str(e.exception)))
+                self.assertEqual(APP.store_account(kind)["refresh"], "R")
+
+    def test_one_refresh_at_a_time(self):
+        self._old_login(expires=1)
+        n, got = [], []
+
+        def sreq(url, **k):
+            n.append(1)
+            threading.Event().wait(0.1)
+            return {"access_token": "A", "refresh_token": "R", "expires_in": 3600}
+        with mock.patch.object(APP, "_sreq", sreq):
+            ts = [threading.Thread(target=lambda: got.append(APP._gog_token())) for _ in range(5)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        self.assertEqual((len(n), got), (1, ["A"] * 5))
+
+    def test_logout_during_refresh_stays_logged_out(self):
+        self._old_login(expires=1)
+
+        def sreq(url, **k):
+            APP.store_logout("gog")
+            return {"access_token": "A", "refresh_token": "R", "expires_in": 3600}
+        with mock.patch.object(APP, "_sreq", sreq), self.assertRaises(APP.StoreError):
+            APP._gog_token()
+        self.assertIsNone(APP.store_account("gog"))
+        self.assertEqual((APP.secret_load("gog"), dict(APP._store_access)), ("", {}))
+
+    def test_login_keeps_secret_out_of_stores_json(self):
+        self._keychain()
+
+        def sreq(url, form=None, **k):
+            if "userData" in url:
+                self.assertEqual(k["headers"]["Authorization"], "Bearer ACC")
+                return {"username": "moayad"}
+            return {"access_token": "ACC", "refresh_token": "REF", "expires_in": 3600, "user_id": "7", "account_id": "e7",
+                    "displayName": "Moa"}
+        with mock.patch.object(APP, "_sreq", sreq):
+            self.assertEqual(APP.gog_login("https://embed.gog.com/on_login_success?code=abc")["name"], "moayad")
+            self.assertEqual(APP.epic_login("0123456789abcdef" * 2)["name"], "Moa")
+            self.assertEqual((APP._gog_token(), APP._epic_token()), ("ACC", "ACC"))
+        t = _read(APP.STORES_FILE)
+        self.assertNotIn("ACC", t)
+        self.assertNotIn("REF", t)
+        self.assertEqual(APP.secret_load("epic"), "REF")
+        APP.store_logout("epic")
+        self.assertEqual((APP.secret_load("epic"), APP.secret_load("gog")), ("", "REF"))
+
+    def test_error_details_from_platform(self):
+        body = json.dumps({"errorCode": "errors.com.epicgames.oauth.corrective_action_required", "errorMessage": "Corrective action",
+                           "correctiveAction": "PRIVACY_POLICY_ACCEPTANCE",
+                           "continuationUrl": "https://www.epicgames.com/id/login/correction/privacy-policy?c=1"}).encode()
+        err = urllib.error.HTTPError("https://x", 400, "Bad", {}, io.BytesIO(body))
+        with mock.patch("urllib.request.urlopen", side_effect=err), self.assertRaises(APP.StoreError) as e:
+            APP._sreq("https://x")
+        self.assertEqual((e.exception.http, APP.epic_step_url(e.exception)),
+                         (400, "https://www.epicgames.com/id/login/correction/privacy-policy?c=1"))
+        self.assertIsNone(APP.epic_step_url(APP.StoreError("HTTP 400", http=400, code="invalid_grant")))
+        bad = APP.StoreError("x", code="errors.com.epicgames.oauth.corrective_action_required", url="https://evil.example/epicgames.com")
+        self.assertEqual(APP.epic_step_url(bad), "https://www.epicgames.com/account/personal")  # رابط من غير موقعهم لا يُفتح
+        # بايثون الماك بلا شهادات: الطلب عبر curl، ورمز الخطأ يصل أيضاً
+        ssl_ = urllib.error.URLError("CERTIFICATE_VERIFY_FAILED")
+        with mock.patch("urllib.request.urlopen", side_effect=ssl_), \
+                mock.patch.object(APP, "_curl", lambda a, t: body + b"\n400"), self.assertRaises(APP.StoreError) as e:
+            APP._sreq("https://x")
+        self.assertEqual(e.exception.http, 400)
+        with mock.patch("urllib.request.urlopen", side_effect=ssl_), \
+                mock.patch.object(APP, "_curl", lambda a, t: b'{"a": 1}\n200'):
+            self.assertEqual(APP._sreq("https://x"), {"a": 1})
+
+    def test_owned_progress(self):
+        APP.stores_save({"gog": {"name": "m"}})
+        APP._store_access["gog"] = ("A", time.time() + 900)
+        got = []
+
+        def sreq(url, **k):
+            pg = int(url.split("page=")[1])
+            return {"totalPages": 2, "totalProducts": 3, "products": [{"id": pg * 10 + i, "title": "G"} for i in range(3 - pg)]}
+        with mock.patch.object(APP, "_sreq", sreq):
+            self.assertEqual(len(APP.store_owned("gog", True, lambda a, b: got.append((a, b)))), 3)
+        self.assertEqual(got, [(2, 3), (3, 3)])
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS"), "سلسلة مفاتيح حقيقية: على ماك الفحص فقط")
+    def test_real_keychain(self):
+        import pwd
+        kind = "selftest%d" % os.getpid()
+        tok = "eyJ" + "aB3-_." * 200
+        env = {"HOME": pwd.getpwuid(os.getuid()).pw_dir}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("ARABIZER_NO_KEYCHAIN", None)
+            try:
+                self.assertEqual(APP.secret_load(kind), "")  # «غير موجود» لا «تعذرت القراءة»
+                APP.secret_save(kind, tok)
+                self.assertEqual(APP.secret_load(kind), tok)
+                self.assertFalse(os.path.exists(APP._secret_file(kind)), "سلسلة المفاتيح لم تقبل الرمز")
+            finally:
+                APP.secret_delete(kind)
+            self.assertEqual(APP.secret_load(kind), "")
+
+
 class F95StoreAndWebLogin(unittest.TestCase):
     """متجر F95zone داخل البرنامج والدخول من الصفحات الرسمية."""
 

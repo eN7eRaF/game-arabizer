@@ -369,11 +369,7 @@ def dl_install(j, files, update=False, log=print):
         if os.path.exists(c) and c.lower().endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar", ".rar", ".7z")):
             os.remove(c)
     _store_rm_empty(work)
-    d = stores_load()
-    d.setdefault("installs", {})[j["key"]] = dest
-    if j.get("base_key"):
-        d["installs"].setdefault(j["base_key"], dest)
-    stores_save(d)
+    store_install_set([k for k in (j["key"], j.get("base_key")) if k], dest)
     return dest, ("✔ حُدّثت اللعبة." if update and msg.startswith("✔") else msg)
 
 

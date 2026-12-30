@@ -244,6 +244,7 @@ class Main(QtWidgets.QMainWindow):
         self.gupd_timer.timeout.connect(lambda: self.game_updates_bg())
         self.gupd_timer.start(20 * 60 * 1000)
         QtCore.QTimer.singleShot(25000, lambda: self.game_updates_bg())
+        QtCore.QTimer.singleShot(20000, lambda: self.store_secrets_bg())
         # «نسخة جديدة متوفرة» لألعاب F95zone و itch.io (كل لعبة تُفحص مرة يومياً)
         self.nver_timer = QtCore.QTimer(self)
         self.nver_timer.timeout.connect(lambda: self.new_versions_bg())

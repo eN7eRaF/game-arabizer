@@ -3,10 +3,9 @@
 # طلب المستخدم (2026-12-24): مثل GameHub «تسجّل دخولك مرة وتجيك ألعابك ومكتبتك ووقت اللعب» لكن بطريقة رسمية. وكيل
 # GameHub مغلق ومقفل (SteamAgent.vmp.exe)؛ نحن نستعمل نظام الدخول الرسمي نفسه الذي تستعمله صفحة ستيم في المتصفح:
 # IAuthenticationService عبر HTTPS (رمز QR يُمسح من تطبيق ستيم في الجوال)، ثم Web API برمز الوصول (GetOwnedGames).
-# رمز التجديد (refresh token) سرّ مثل كلمة المرور: في سلسلة مفاتيح الماك (Keychain)، لا في ملف ولا في السجلات.
+# رمز التجديد (refresh token) سرّ مثل كلمة المرور: في سلسلة مفاتيح الماك (store_secret.py)، لا في السجلات.
 STEAM_API = "https://api.steampowered.com"
 STEAM_AGENT_DEVICE = "Game Arabizer"
-_STEAM_KEYCHAIN = ("app.gamearabizer.steam", "refresh")  # بلا مسافات: يُكتب في ‎security -i‎ بلا علامات تنصيص
 _steam_access = {}  # رمز الوصول في الذاكرة فقط (يعيش يوماً تقريباً)
 
 
@@ -14,63 +13,19 @@ def _steam_agent_file():
     return os.path.join(CACHE_DIR, "steam_agent.json")
 
 
-def _steam_secret_file():
-    return os.path.join(CACHE_DIR, "steam_agent.token")
-
-
 def _steam_secret_save(token):
-    import subprocess
-    if sys.platform == "darwin":  # ‎security -i‎ يقرأ الأمر من stdin: الرمز لا يظهر في قائمة العمليات
-        cmd = "add-generic-password -U -a %s -s %s -w %s\n" % (_STEAM_KEYCHAIN[1], _STEAM_KEYCHAIN[0], token)
-        try:
-            subprocess.run(["/usr/bin/security", "-i"], input=cmd.encode(), capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        if _steam_keychain_read() == token:  # تأكدنا أنه حُفظ فعلاً، وإلا ملف خاص بالمستخدم وحده
-            try:
-                os.remove(_steam_secret_file())
-            except OSError:
-                pass
-            return
-    fd = os.open(_steam_secret_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(token)
-
-
-def _steam_keychain_read():
-    import subprocess
-    try:
-        r = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
-                            _STEAM_KEYCHAIN[0], "-w"], capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return r.stdout.decode().strip() if r.returncode == 0 else ""
+    secret_save("steam", token)
 
 
 def _steam_secret_load():
-    if sys.platform == "darwin":
-        t = _steam_keychain_read()
-        if t:
-            return t
     try:
-        with open(_steam_secret_file(), encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
+        return secret_load("steam")
+    except StoreError:
         return ""
 
 
 def _steam_secret_delete():
-    import subprocess
-    if sys.platform == "darwin":
-        try:
-            subprocess.run(["/usr/bin/security", "delete-generic-password", "-a", _STEAM_KEYCHAIN[1], "-s",
-                            _STEAM_KEYCHAIN[0]], capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            pass
-    try:
-        os.remove(_steam_secret_file())
-    except OSError:
-        pass
+    secret_delete("steam")
 
 
 def _jwt_claims(tok):

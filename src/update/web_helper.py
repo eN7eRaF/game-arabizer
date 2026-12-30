@@ -101,7 +101,9 @@ def web_helper_main(argv):
     app.setQuitOnLastWindowClosed(False)
     w = Win()
     w.setWindowTitle(args.get("title") or "Game Arabizer")
-    w.resize(*(args.get("size") or (1100, 800)))
+    sz = args.get("size") or (1100, 800)
+    scr = app.primaryScreen().availableGeometry() if app.primaryScreen() else QtCore.QRect(0, 0, 1280, 800)
+    w.resize(min(sz[0], scr.width()), min(sz[1], scr.height() - 40))
     v = QtWidgets.QVBoxLayout(w)
     v.setContentsMargins(0, 0, 0, 0)
     v.setSpacing(0)
@@ -220,7 +222,12 @@ def web_helper_main(argv):
     bar.addWidget(cp)
     note = QtWidgets.QLabel(args.get("note") or "")
     bar.addWidget(note)
-    v.addLayout(bar)
+    barw = QtWidgets.QWidget()
+    barw.setLayout(bar)
+    if args.get("head"):  # نافذة دخول: رأسها بشكل البرنامج، وشريط المتصفح مخفي
+        v.addWidget(web_login_head(args, view))
+        barw.hide()
+    v.addWidget(barw)
     findbar = QtWidgets.QWidget()  # البحث داخل الصفحة (Ctrl+F)، Esc يغلقه
     fl = QtWidgets.QHBoxLayout(findbar)
     fl.setContentsMargins(8, 0, 8, 4)
@@ -277,6 +284,7 @@ def web_helper_main(argv):
         if state["done"]:
             return
         state["done"] = True
+        w.hide()  # صفحة Epic الأخيرة تعرض رمز الدخول نصاً: لا تبقى أمامه
         emit(result=kw)
         QtCore.QTimer.singleShot(300, app.quit)
 
@@ -359,6 +367,11 @@ def web_helper_main(argv):
     view.urlChanged.connect(url_changed)
 
     def loaded(_ok):
+        if args.get("net_end") and not state.get("opened"):  # أول صفحة: بلا إنترنت تظهر صفحة خطأ إنجليزية من المتصفح
+            state["opened"], state["loading"] = _ok, False
+            if not _ok:  # تحويل يقطع التحميل الأول يصل هنا أيضاً: لا يُعدّ فشلاً إن بدأ تحميل بعده
+                QtCore.QTimer.singleShot(2000, lambda: state["opened"] or state["loading"] or finish(net=True))
+                return
         th = state["thread"]
         if th and "/threads/" in view.url().toString():
             th["title"] = view.title() or th.get("title")
@@ -368,6 +381,7 @@ def web_helper_main(argv):
                     "p.querySelectorAll('b,strong,span')).filter(function(e){return /^\\s*downloads?\\s*:?\\s*$/i.test("
                     "e.textContent)});if(a.length)a[a.length-1].scrollIntoView({block:'center'});})()", 0, lambda *_: None)
         check_login()
+    view.loadStarted.connect(lambda: state.__setitem__("loading", True))
     view.loadFinished.connect(loaded)
 
     # ---------- التنزيلات (متجر F95zone) ----------
@@ -514,6 +528,10 @@ def web_helper_main(argv):
                 w.showNormal()
                 w.raise_()
                 w.activateWindow()
+            elif c.get("cmd") == "raise":
+                w.showNormal()
+                w.raise_()
+                w.activateWindow()
             elif c.get("cmd") in ("quit", "parent_gone") and not reqs:
                 app.quit()
             elif c.get("cmd") == "parent_gone":
@@ -533,6 +551,7 @@ def web_helper_main(argv):
                                  lambda: w.grab().save(os.environ["ARABIZER_WEB_SHOT"]))
     w.show()
     w.raise_()
+    view.setFocus()
     emit(ready=True)
     rc = app.exec()
     if not state["done"] and mode == "login":
